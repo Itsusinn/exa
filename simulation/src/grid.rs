@@ -1,17 +1,22 @@
 use exa_protocol::{AIR, CHUNK_EDGE, WORLD_SIZE};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Only resident sections consume memory. Missing sections are solid/unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
-    pub blocks: BTreeMap<[i32; 3], Vec<u8>>,
+    // In-flight checkpoints share immutable sections. An edit copies only
+    // the touched 4 KiB section when a snapshot still owns it.
+    pub blocks: BTreeMap<[i32; 3], Arc<Vec<u8>>>,
     pub equipment: BTreeMap<u64, exa_protocol::EquipmentSnapshot>,
 }
 impl Grid {
     /// A known empty legacy spawn area, also useful for isolated simulations.
     pub fn empty() -> Self {
         Self {
-            blocks: Self::origins().map(|o| (o, vec![AIR; 4096])).collect(),
+            blocks: Self::origins()
+                .map(|o| (o, Arc::new(vec![AIR; 4096])))
+                .collect(),
             equipment: BTreeMap::new(),
         }
     }
@@ -46,7 +51,7 @@ impl Grid {
     pub fn set(&mut self, p: [i32; 3], block: u8) {
         if exa_protocol::valid_voxel(p) {
             if let Some(b) = self.blocks.get_mut(&Self::origin(p)) {
-                b[Self::local_index(p)] = block;
+                Arc::make_mut(b)[Self::local_index(p)] = block;
             }
         }
     }
@@ -56,7 +61,7 @@ impl Grid {
     pub fn chunk(&self, origin: [i32; 3]) -> Vec<u8> {
         self.blocks
             .get(&origin)
-            .cloned()
+            .map(|section| section.as_ref().clone())
             .unwrap_or_else(|| vec![255; 4096])
     }
     pub fn apply_chunk(&mut self, origin: [i32; 3], blocks: &[u8]) -> bool {
@@ -67,7 +72,7 @@ impl Grid {
         {
             return false;
         }
-        self.blocks.insert(origin, blocks.to_vec());
+        self.blocks.insert(origin, Arc::new(blocks.to_vec()));
         true
     }
     pub fn has_column(&self, c: [i32; 2]) -> bool {
@@ -121,6 +126,22 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshot_preserves_edits_and_shares_untouched_sections() {
+        let mut world = Grid::empty();
+        let snapshot = world.clone();
+        world.set([0, 0, 0], exa_protocol::STONE);
+        assert_eq!(snapshot.get([0, 0, 0]), AIR);
+        assert_eq!(world.get([0, 0, 0]), exa_protocol::STONE);
+        let untouched = [0, 16, 0];
+        assert!(Arc::ptr_eq(
+            &snapshot.blocks[&untouched],
+            &world.blocks[&untouched]
+        ));
+        world.unload_column([0, 0]);
+        assert!(snapshot.has_column([0, 0]));
+    }
+
     #[test]
     fn signed_sections_unload_and_legacy_layout() {
         let mut g = Grid::unknown();

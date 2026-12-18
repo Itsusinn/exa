@@ -7,7 +7,9 @@ mod industry;
 mod inventory;
 mod persistence;
 mod pipe_laying;
+mod regions;
 pub use persistence::lock_world;
+pub use regions::Checkpoint;
 #[cfg(test)]
 mod legacy_fixture;
 #[cfg(test)]
@@ -77,6 +79,7 @@ pub struct VoxelWorld {
     containers: BTreeMap<[i32; 3], ContainerSnapshot>,
     saved_players: BTreeMap<[u8; 16], crate::player_data::PlayerData>,
     save_path: Option<std::path::PathBuf>,
+    checkpoints: regions::Checkpoints,
     spawn_sites: Vec<[f32; 3]>,
     industry_revision: u64,
     next_equipment_id: u64,
@@ -200,6 +203,7 @@ impl VoxelWorld {
             containers,
             saved_players: BTreeMap::new(),
             save_path: None,
+            checkpoints: regions::Checkpoints::default(),
             spawn_sites,
             industry_revision: 0,
             industry_ledger: crate::industry_data::ExchangeLedger::default(),
@@ -579,7 +583,7 @@ impl VoxelWorld {
         );
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).context("decode 3D world")?;
         anyhow::ensure!(
-            matches!(saved.version, 1..=14)
+            matches!(saved.version, 1..=regions::WORLD_VERSION)
                 && saved.size
                     == if saved.version >= 7 {
                         [0, WORLD_HEIGHT, 0]
@@ -612,27 +616,35 @@ impl VoxelWorld {
                 uuid::Uuid::parse_str(&generation)?.to_string() == generation,
                 "invalid chunk checkpoint reference"
             );
-            let archive = crate::chunk_data::read(
-                &path
-                    .with_extension("chunks")
-                    .join(format!("{generation}.rkyv")),
-            )?;
-            anyhow::ensure!(
-                archive.generation == generation && archive.seed == saved.seed,
-                "chunk checkpoint identity mismatch"
-            );
-            anyhow::ensure!(
-                archive.data_version
-                    == if saved.version >= 7 {
-                        3
-                    } else if saved.version == 6 {
-                        2
-                    } else {
-                        1
-                    },
-                "world/chunk version mismatch"
-            );
-            let decoded = archive.restore()?;
+            let (decoded, tick, checkpoints) = if saved.version == regions::WORLD_VERSION {
+                regions::load(path, &generation, saved.seed, &bytes)?
+            } else {
+                let archive = crate::chunk_data::read(
+                    &path
+                        .with_extension("chunks")
+                        .join(format!("{generation}.rkyv")),
+                )?;
+                anyhow::ensure!(
+                    archive.generation == generation && archive.seed == saved.seed,
+                    "chunk checkpoint identity mismatch"
+                );
+                anyhow::ensure!(
+                    archive.data_version
+                        == if saved.version >= 7 {
+                            3
+                        } else if saved.version == 6 {
+                            2
+                        } else {
+                            1
+                        },
+                    "world/chunk version mismatch"
+                );
+                (
+                    archive.restore()?,
+                    archive.last_update,
+                    regions::Checkpoints::default(),
+                )
+            };
             if saved.version >= 6 {
                 let columns = saved
                     .generated_columns
@@ -647,7 +659,8 @@ impl VoxelWorld {
             let mut world = Self::with_map(saved.seed, decoded.terrain);
             world.restore_containers(decoded.containers)?;
             world.load_player_checkpoint(path, generation.clone(), decoded.items)?;
-            world.tick = archive.last_update;
+            world.tick = tick;
+            world.checkpoints = checkpoints;
             if saved.version >= 5 {
                 anyhow::ensure!(
                     saved.entity_archive.as_ref() == Some(&generation),
@@ -662,7 +675,7 @@ impl VoxelWorld {
                 );
                 world.load_industry_checkpoint(path, &generation, saved.version)?;
             }
-            if saved.version < 14 {
+            if saved.version < regions::WORLD_VERSION {
                 containers::backup_version(path, &bytes, saved.version)?;
             }
             return Ok(world);
@@ -704,7 +717,8 @@ impl VoxelWorld {
         containers::backup_version(path, &bytes, saved.version)?;
         Ok(world)
     }
-    pub fn save(&self, path: &Path) -> Result<()> {
+    #[cfg(test)]
+    fn save_v14_fixture(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
@@ -737,16 +751,7 @@ impl VoxelWorld {
         };
         let mut data = b"DNG3D001".to_vec();
         data.extend(rmp_serde::to_vec(&saved)?);
-        let temp = path.with_extension("tmp");
-        use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        f.write_all(&data)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(temp, path).context("replace 3D save")?;
+        std::fs::write(path, data)?;
         Ok(())
     }
 }

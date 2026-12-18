@@ -736,6 +736,7 @@ impl VoxelWorld {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn write_industry_checkpoint(&self, path: &Path, generation: &str) -> Result<()> {
         let archive = crate::industry_data::IndustryArchive::capture(
             &self.terrain,
@@ -950,7 +951,7 @@ mod tests {
         let ledger = w.industry_ledger.clone();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         let ip = path
             .with_extension("industry")
@@ -990,7 +991,7 @@ mod tests {
         let final_equipment = restored.terrain.equipment.clone();
         restored.save(&path).unwrap();
         let current: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(current.version, 14);
+        assert_eq!(current.version, regions::WORLD_VERSION);
         let reloaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(reloaded.terrain.equipment, final_equipment);
         assert_eq!(reloaded.industry_ledger, final_ledger);
@@ -1016,7 +1017,7 @@ mod tests {
         w.next_equipment_id = 2;
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         saved.version = 13;
         let ip = path
@@ -1189,7 +1190,7 @@ mod tests {
         let original = tank.clone();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut manifest: Save =
             rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         manifest.version = 8;
@@ -1236,7 +1237,7 @@ mod tests {
         let ledger = w.industry_ledger.clone();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut manifest: Save =
             rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         manifest.version = 9;
@@ -1266,7 +1267,7 @@ mod tests {
         );
         restored.save(&path).unwrap();
         let current: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(current.version, 14);
+        assert_eq!(current.version, regions::WORLD_VERSION);
         assert_eq!(VoxelWorld::load(&path).unwrap().terrain.equipment, expected);
     }
 
@@ -1306,7 +1307,7 @@ mod tests {
             exa_protocol::AssemblyStatus::Complete
         );
         let manifest: Save = rmp_serde::from_slice(&before[8..]).unwrap();
-        assert_eq!(manifest.version, 14);
+        assert_eq!(manifest.version, regions::WORLD_VERSION);
         let archive_path = path
             .with_extension("industry")
             .join(format!("{}.rkyv", manifest.industry_archive.unwrap()));
@@ -1389,7 +1390,7 @@ mod tests {
         let ledger = w.industry_ledger.clone();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         saved.version = 10;
         let ip = path
@@ -1421,7 +1422,7 @@ mod tests {
         }
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(final_save.version, 14);
+        assert_eq!(final_save.version, regions::WORLD_VERSION);
         assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
     }
 
@@ -1464,7 +1465,7 @@ mod tests {
         let ledger = w.industry_ledger.clone();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         saved.version = 12;
         let ip = path
@@ -1496,7 +1497,7 @@ mod tests {
         }
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(final_save.version, 14);
+        assert_eq!(final_save.version, regions::WORLD_VERSION);
         assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
     }
 
@@ -1535,7 +1536,7 @@ mod tests {
         let ledger = w.industry_ledger.clone();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         saved.version = 11;
         let ip = path
@@ -1567,7 +1568,7 @@ mod tests {
         }
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(final_save.version, 14);
+        assert_eq!(final_save.version, regions::WORLD_VERSION);
         assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
     }
 
@@ -2008,7 +2009,7 @@ mod tests {
         let (w, _rx) = world();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         saved.version = 7;
         saved.industry_archive = None;

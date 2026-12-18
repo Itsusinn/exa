@@ -400,7 +400,7 @@ impl ChunkArchive {
             terrain
                 .blocks
                 .values()
-                .flatten()
+                .flat_map(|blocks| blocks.iter())
                 .filter(|b| **b == CHEST)
                 .count()
                 == containers.len(),

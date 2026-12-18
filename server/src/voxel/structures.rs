@@ -465,7 +465,11 @@ mod tests {
                 (-7, 1, -7)
             };
             assert!(grid.solid(local(&site, building.0, building.1, building.2)));
-            assert!(grid.blocks.values().flatten().all(|&b| valid_block(b)));
+            assert!(grid
+                .blocks
+                .values()
+                .flat_map(|b| b.iter())
+                .all(|&b| valid_block(b)));
             let turn = (site.entropy >> 48) as u8 % 4;
             let camera = rotate([26, 32], turn);
             let (stand, target) = if site.definition.id == "castle" {

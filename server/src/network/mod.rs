@@ -10,6 +10,7 @@ use tracing_futures::Instrument;
 use exa_protocol::{ClientMessage, ServerMessage};
 
 use crate::voxel::VoxelWorld;
+mod checkpoint;
 mod distant;
 mod distillation;
 use distillation::DesignService;
@@ -77,6 +78,8 @@ pub async fn serve_endpoint(
     let mut checkpoint = tokio::time::interval(std::time::Duration::from_secs(30));
     checkpoint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     checkpoint.tick().await;
+    let mut saves = checkpoint::Checkpoints::default();
+    let (save_tx, mut save_rx) = mpsc::channel(1);
     let mut industry_clock = tokio::time::interval(std::time::Duration::from_millis(200));
     industry_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut industry_job: Option<IndustryJob> = None;
@@ -90,10 +93,12 @@ pub async fn serve_endpoint(
                 break;
             }
             _ = tick.tick() => {
+                saves.reap();
                 {
                     let mut world = wm.lock().await;
                     world.tick();
                     distant.poll(&mut world);
+                    saves.start(&world);
                 }
                 designer.lock().await.poll().await;
                 // A busy authority tick must give the QUIC writer/readers an
@@ -118,14 +123,14 @@ pub async fn serve_endpoint(
                     }
                 }
             }
-            _ = checkpoint.tick() => {
-                if let Err(e) = wm.lock().await.checkpoint() { error!(error=%e, "world checkpoint failed; previous save preserved"); }
-            }
+            _ = checkpoint.tick() => saves.request(),
+            Some(()) = save_rx.recv() => saves.request(),
             _ = connections.join_next(), if !connections.is_empty() => {}
             incoming = endpoint.accept() => {
                 match incoming {
                     Some(incoming) => {
                         let wm = wm.clone();
+                        let save_tx = save_tx.clone();
                         let designer = designer.clone();
                         let peer = incoming.remote_address();
                         connections.spawn(
@@ -134,7 +139,7 @@ pub async fn serve_endpoint(
                                     Ok(connection) => {
                                         let addr = connection.remote_address();
                                         info!(%addr, "New QUIC connection");
-                                        if let Err(e) = handle_connection(connection, wm, designer).await {
+                                        if let Err(e) = handle_connection(connection, wm, designer, save_tx).await {
                                             error!(%addr, error = %e, "Connection error");
                                         }
                                     }
@@ -160,6 +165,15 @@ pub async fn serve_endpoint(
     endpoint.close(0u32.into(), b"shutdown");
     // Finish message handlers before the caller takes its final save snapshot.
     while connections.join_next().await.is_some() {}
+    // A shutdown checkpoint must never race a periodic one or finish before it.
+    saves.finish().await;
+    if save_rx.try_recv().is_ok() {
+        saves.request();
+    }
+    if saves.ready() {
+        saves.start(&*wm.lock().await);
+        saves.finish().await;
+    }
     designer.lock().await.shutdown().await;
     // The bounded worker cannot outlive its server session. Discard its result on shutdown;
     // callers persist the last atomically committed batch, never a partial transfer.
@@ -174,6 +188,7 @@ async fn handle_connection(
     connection: Connection,
     wm: Arc<Mutex<VoxelWorld>>,
     designer: Arc<Mutex<DesignService>>,
+    save_tx: mpsc::Sender<()>,
 ) -> Result<()> {
     let (send, recv) =
         tokio::time::timeout(std::time::Duration::from_secs(10), connection.accept_bi()).await??;
@@ -352,9 +367,8 @@ async fn handle_connection(
     designer.lock().await.unregister(player_id);
     let mut wm = wm.lock().await;
     wm.unregister_player(player_id);
-    if let Err(e) = wm.checkpoint() {
-        error!(error=%e, "disconnect checkpoint failed; player retained in memory");
-    }
+    drop(wm);
+    let _ = save_tx.try_send(());
     forwarder.abort();
     info!(player_id, "Player disconnected");
     connection.close(0u32.into(), b"bye");

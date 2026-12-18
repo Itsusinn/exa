@@ -15,9 +15,8 @@ impl Player {
 }
 
 impl VoxelWorld {
-    fn entity_checkpoint(&self, generation: &str) -> Result<crate::entity_data::EntityArchive> {
-        let entities = self
-            .npcs
+    pub(super) fn captured_entities(&self) -> Result<Vec<crate::entity_data::EntityData>> {
+        self.npcs
             .query::<&Npc>()
             .iter()
             .map(|npc| {
@@ -28,9 +27,13 @@ impl VoxelWorld {
                     npc.attack_tick,
                 )
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn entity_checkpoint(&self, generation: &str) -> Result<crate::entity_data::EntityArchive> {
         crate::entity_data::EntityArchive::capture_columns(
-            entities,
+            self.captured_entities()?,
             self.world_seed,
             generation.into(),
             self.tick,
@@ -38,6 +41,7 @@ impl VoxelWorld {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn write_entity_checkpoint(&self, path: &Path, generation: &str) -> Result<()> {
         let archive = self.entity_checkpoint(generation)?;
         let folder = path.with_extension("entities");
@@ -152,22 +156,27 @@ impl VoxelWorld {
         Ok(())
     }
 
-    pub(super) fn write_player_checkpoint(&self, path: &Path) -> Result<String> {
+    pub(super) fn captured_players(&self) -> Result<PlayerArchive> {
         let mut records = self.saved_players.clone();
         for p in self.players.values() {
             if let Some(uuid) = p.uuid {
                 records.insert(uuid, p.saved_data(uuid)?);
             }
         }
+        Ok(PlayerArchive {
+            data_version: DATA_VERSION,
+            players: records.into_values().collect(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn write_player_checkpoint(&self, path: &Path) -> Result<String> {
         let folder = path.with_extension("players");
         std::fs::create_dir_all(&folder)?;
         let generation = uuid::Uuid::new_v4().to_string();
         player_data::write_new(
             &folder.join(format!("{generation}.rkyv")),
-            &PlayerArchive {
-                data_version: DATA_VERSION,
-                players: records.into_values().collect(),
-            },
+            &self.captured_players()?,
         )?;
         // World rename is the commit point. Interrupted writes leave an unused
         // immutable generation; the previous world still names its exact data.
@@ -251,9 +260,7 @@ mod tests {
         assert!(!restored.terrain.has_column([-4, 7]));
         let bytes = std::fs::read(&path).unwrap();
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        let archive_path = path
-            .with_extension("chunks")
-            .join(format!("{}.rkyv", saved.chunk_archive.unwrap()));
+        let archive_path = regions::region_path(&path, &saved.chunk_archive.unwrap(), [-1, 0]);
         let mut archive = crate::chunk_data::read(&archive_path).unwrap();
         archive.chunks.retain(|c| c.x_pos != -3 || c.z_pos != 7);
         std::fs::remove_file(&archive_path).unwrap();
@@ -270,7 +277,7 @@ mod tests {
         terrain::ensure_column(&mut w.terrain, 17, [-3, 7]).unwrap();
         // Build an actual old-format fixture with only old block IDs and two sections.
         for blocks in w.terrain.blocks.values_mut() {
-            for b in blocks {
+            for b in std::sync::Arc::make_mut(blocks) {
                 if *b > CHEST {
                     *b = STONE;
                 }
@@ -280,7 +287,7 @@ mod tests {
         w.npcs.clear();
         register(&mut w, 1, [8; 16], "Explorer");
         w.players.get_mut(&1).unwrap().hp = 61;
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
         saved.version = 6;
@@ -323,11 +330,9 @@ mod tests {
         }
         migrated.save(&path).unwrap();
         assert_eq!(VoxelWorld::load(&path).unwrap().terrain, migrated.terrain);
-        // A missing high section in v7 is corruption, never a migration opportunity.
+        // A missing high section in a current region is corruption.
         let latest: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        let cp = path
-            .with_extension("chunks")
-            .join(format!("{}.rkyv", latest.chunk_archive.unwrap()));
+        let cp = regions::region_path(&path, &latest.chunk_archive.unwrap(), [0, 0]);
         let mut archive = crate::chunk_data::read(&cp).unwrap();
         archive.chunks[0].sections.pop();
         assert!(archive.restore().is_err());
@@ -340,7 +345,7 @@ mod tests {
         w.npcs.clear();
         register(&mut w, 1, [8; 16], "Old explorer");
         w.players.get_mut(&1).unwrap().hp = 63;
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
         saved.version = 5;
@@ -489,7 +494,7 @@ mod tests {
         let path = dir.path().join("world3d.bin");
         let mut w = VoxelWorld::fixture(42);
         register(&mut w, 1, [1; 16], "Legacy");
-        w.save(&path).unwrap();
+        w.save_v14_fixture(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
         let generation = save.player_archive.clone().unwrap();
@@ -816,7 +821,7 @@ mod tests {
         loaded.save(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        assert_eq!(save.version, 14);
+        assert_eq!(save.version, regions::WORLD_VERSION);
         assert!(save.blocks.is_empty() && save.containers.is_empty() && save.items.is_none());
         assert_eq!(save.player_archive, save.chunk_archive);
         let restored = VoxelWorld::load(&path).unwrap();
