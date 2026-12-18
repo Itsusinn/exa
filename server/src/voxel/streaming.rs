@@ -3,6 +3,7 @@ use super::*;
 impl VoxelWorld {
     /// Data only, on the authority thread. Never generate a column twice.
     pub(super) fn stream_chunks(&mut self) {
+        self.cool_saved_sections();
         let mut generation_budget = 2;
         // Rotate priority so sustained exploration by early IDs cannot starve others.
         let mut players: Vec<_> = self.players.keys().copied().collect();

@@ -472,9 +472,8 @@ impl VoxelWorld {
                 let blocks = self.terrain.has_column(column).then(|| {
                     let mut blocks = Vec::with_capacity(32768);
                     for y in (0..WORLD_HEIGHT).step_by(16) {
-                        blocks.extend_from_slice(
-                            &self.terrain.blocks[&[column[0] * 16, y, column[1] * 16]],
-                        );
+                        self.terrain.blocks[&[column[0] * 16, y, column[1] * 16]]
+                            .append_to(&mut blocks);
                     }
                     blocks
                 });

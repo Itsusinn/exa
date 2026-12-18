@@ -1,5 +1,7 @@
+mod section;
 pub use crate::equipment_store::EquipmentStore;
 use exa_protocol::{AIR, CHUNK_EDGE, WORLD_SIZE};
+pub use section::Section;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -8,7 +10,7 @@ use std::sync::Arc;
 pub struct Grid {
     // In-flight checkpoints share immutable sections. An edit copies only
     // the touched 4 KiB section when a snapshot still owns it.
-    pub blocks: BTreeMap<[i32; 3], Arc<Vec<u8>>>,
+    pub blocks: BTreeMap<[i32; 3], Arc<Section>>,
     pub equipment: EquipmentStore,
 }
 impl Grid {
@@ -16,7 +18,7 @@ impl Grid {
     pub fn empty() -> Self {
         Self {
             blocks: Self::origins()
-                .map(|o| (o, Arc::new(vec![AIR; 4096])))
+                .map(|o| (o, Arc::new(Section::raw(vec![AIR; 4096]))))
                 .collect(),
             equipment: EquipmentStore::default(),
         }
@@ -52,7 +54,7 @@ impl Grid {
     pub fn set(&mut self, p: [i32; 3], block: u8) {
         if exa_protocol::valid_voxel(p) {
             if let Some(b) = self.blocks.get_mut(&Self::origin(p)) {
-                Arc::make_mut(b)[Self::local_index(p)] = block;
+                Arc::make_mut(b).make_raw()[Self::local_index(p)] = block;
             }
         }
     }
@@ -62,7 +64,7 @@ impl Grid {
     pub fn chunk(&self, origin: [i32; 3]) -> Vec<u8> {
         self.blocks
             .get(&origin)
-            .map(|section| section.as_ref().clone())
+            .map(|section| section.unpack())
             .unwrap_or_else(|| vec![255; 4096])
     }
     pub fn apply_chunk(&mut self, origin: [i32; 3], blocks: &[u8]) -> bool {
@@ -73,7 +75,8 @@ impl Grid {
         {
             return false;
         }
-        self.blocks.insert(origin, Arc::new(blocks.to_vec()));
+        self.blocks
+            .insert(origin, Arc::new(Section::raw(blocks.to_vec())));
         true
     }
     pub fn has_column(&self, c: [i32; 2]) -> bool {

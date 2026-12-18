@@ -277,7 +277,7 @@ mod tests {
         terrain::ensure_column(&mut w.terrain, 17, [-3, 7]).unwrap();
         // Build an actual old-format fixture with only old block IDs and two sections.
         for blocks in w.terrain.blocks.values_mut() {
-            for b in std::sync::Arc::make_mut(blocks) {
+            for b in std::sync::Arc::make_mut(blocks).make_raw() {
                 if *b > CHEST {
                     *b = STONE;
                 }

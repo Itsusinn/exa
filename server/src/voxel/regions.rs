@@ -8,6 +8,7 @@ use crate::{
     industry_data::{self, ExchangeLedger, IndustryArchive},
     player_data::{self, PlayerArchive},
 };
+use exa_simulation::grid::Section;
 use rkyv::rancor::Error;
 use std::{
     fs,
@@ -15,7 +16,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
 };
 
@@ -146,6 +147,44 @@ struct Committed {
 pub(super) struct Checkpoints {
     next: Arc<AtomicU64>,
     committed: Arc<Mutex<Option<Committed>>>,
+    // At most the latest committed set of replacements. Not the writer lock.
+    cooling: Arc<Mutex<Vec<Replacement>>>,
+}
+
+const COOL_PER_TICK: usize = 64;
+
+struct Replacement {
+    origin: [i32; 3],
+    original: Weak<Section>,
+    packed: Arc<Section>,
+}
+
+impl VoxelWorld {
+    pub(super) fn cool_saved_sections(&mut self) {
+        let Ok(mut pending) = self.checkpoints.cooling.try_lock() else {
+            return;
+        };
+        for _ in 0..COOL_PER_TICK {
+            let Some(replacement) = pending.pop() else {
+                break;
+            };
+            let Some(live) = self.terrain.blocks.get_mut(&replacement.origin) else {
+                continue;
+            };
+            // An edit through Arc::make_mut dissociates the Weak even when the
+            // world is the only strong owner. Replacing a column also invalidates it.
+            if replacement
+                .original
+                .upgrade()
+                .is_some_and(|old| Arc::ptr_eq(&old, live))
+            {
+                *live = replacement.packed;
+            }
+        }
+        if pending.is_empty() && pending.capacity() != 0 {
+            *pending = Vec::new();
+        }
+    }
 }
 
 pub(super) fn load(
@@ -184,7 +223,14 @@ pub(super) fn load(
                     .all(|c| region([c.x_pos, c.z_pos]) == key),
             "region identity or placement mismatch"
         );
-        let part = archive.restore()?;
+        let mut part = archive.restore()?;
+        // Release each validated region's 4 KiB arrays before reading the next.
+        // Both the world and the checkpoint cache share these immutable copies.
+        for section in part.terrain.blocks.values_mut() {
+            if let Some(packed) = section.compact() {
+                *section = Arc::new(packed);
+            }
+        }
         decoded.terrain.blocks.extend(part.terrain.blocks.clone());
         decoded.containers.extend(part.containers.iter().cloned());
         decoded.items.extend(part.items.iter().cloned());
@@ -383,6 +429,7 @@ impl Checkpoint {
             .open(&temp)?;
         pending.0.push(temp.clone());
         let mut regions = BTreeMap::new();
+        let mut cooling = Vec::new();
         for (key, mut data) in partitions {
             data.items.sort_by_key(|i| i.id);
             let old = previous.and_then(|c| c.regions.get(&key));
@@ -408,6 +455,25 @@ impl Checkpoint {
                 pending.0.push(dest);
                 reference
             };
+            for (&origin, section) in &mut data.terrain.blocks {
+                if section.is_compact() {
+                    continue;
+                }
+                let original = Arc::downgrade(section);
+                let cached = old
+                    .and_then(|c| c.data.terrain.blocks.get(&origin))
+                    .filter(|old| old.as_ref() == section.as_ref());
+                if let Some(packed) = cached {
+                    *section = Arc::clone(packed);
+                } else if let Some(packed) = section.compact() {
+                    *section = Arc::new(packed);
+                }
+                cooling.push(Replacement {
+                    origin,
+                    original,
+                    packed: Arc::clone(section),
+                });
+            }
             regions.insert(key, CachedRegion::new(path, reference, data)?);
         }
         let index = Index {
@@ -462,6 +528,13 @@ impl Checkpoint {
             old.retire_obsolete(&committed);
         }
         *writer = Some(committed);
+        // Publish only after the rename. Superseded work is discarded here on
+        // the worker thread, never as an unbounded step of the simulation.
+        if let Ok(mut next) = self.checkpoints.cooling.lock() {
+            let previous = std::mem::replace(&mut *next, cooling);
+            drop(next);
+            drop(previous);
+        }
         Ok(())
     }
 }
@@ -480,6 +553,85 @@ mod tests {
         let save: Save = rmp_serde::from_slice(&fs::read(path).unwrap()[8..]).unwrap();
         assert_eq!(save.version, WORLD_VERSION);
         save.chunk_archive.unwrap()
+    }
+
+    #[test]
+    fn cooling_is_bounded_and_never_resurrects_replaced_sections() {
+        let dir = directory();
+        let path = dir.path().join("world.bin");
+        let mut world = VoxelWorld::fixture(87);
+        let edited = [0, 112, 0];
+        let replaced = [0, 112, 16];
+        let retained = [0, 112, 32];
+        let original = Arc::downgrade(&world.terrain.blocks[&retained]);
+        let total = world.terrain.blocks.len();
+        assert!(total > COOL_PER_TICK);
+        let compact_count =
+            |w: &VoxelWorld| w.terrain.blocks.values().filter(|s| s.is_compact()).count();
+        world.save(&path).unwrap();
+        assert_eq!(compact_count(&world), 0);
+        assert_eq!(Arc::strong_count(&world.terrain.blocks[&edited]), 1);
+        let old = Arc::downgrade(&world.terrain.blocks[&edited]);
+        world.terrain.set(edited, PLANK);
+        assert!(old.upgrade().is_none());
+        assert!(world.terrain.apply_chunk(replaced, &vec![STONE; 4096]));
+
+        let shared = world.checkpoints.clone();
+        let publication = shared.cooling.lock().unwrap();
+        world.cool_saved_sections();
+        assert_eq!(compact_count(&world), 0);
+        drop(publication);
+        let writer = shared.committed.lock().unwrap();
+        world.cool_saved_sections();
+        assert!((1..=COOL_PER_TICK).contains(&compact_count(&world)));
+        for _ in 1..total.div_ceil(COOL_PER_TICK) {
+            world.cool_saved_sections();
+        }
+        assert_eq!(compact_count(&world), total - 2);
+        assert!(original.upgrade().is_none());
+        assert_eq!(world.terrain.get(edited), PLANK);
+        assert_eq!(world.terrain.get(replaced), STONE);
+        assert_eq!(world.terrain.chunk(replaced), vec![STONE; 4096]);
+        drop(writer);
+
+        world.save(&path).unwrap();
+        world.cool_saved_sections();
+        assert_eq!(compact_count(&world), total);
+        let mut loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(loaded.terrain, world.terrain);
+        assert_eq!(compact_count(&loaded), total);
+        assert!(loaded.terrain.solid(edited));
+        assert_eq!(loaded.terrain.chunk(replaced), vec![STONE; 4096]);
+        loaded.terrain.set(edited, AIR);
+        assert_eq!(compact_count(&loaded), total - 1);
+        assert!(!loaded.terrain.solid(edited));
+        assert_eq!(world.terrain.get(edited), PLANK);
+        loaded.save(&path).unwrap();
+        assert_eq!(VoxelWorld::load(&path).unwrap().terrain, loaded.terrain);
+    }
+
+    #[test]
+    fn failed_checkpoint_cannot_publish_new_cold_sections() {
+        let dir = directory();
+        let path = dir.path().join("world.bin");
+        let mut world = VoxelWorld::fixture(87);
+        world.save(&path).unwrap();
+        let original = generation(&path);
+        let pos = [0, 112, 0];
+        world.terrain.set(pos, PLANK);
+        // A late validation error in another region must discard the whole batch.
+        terrain::ensure_column(&mut world.terrain, 87, [16, 16]).unwrap();
+        world.terrain.set([256, 112, 256], 255);
+        assert!(world.save(&path).is_err());
+        assert_eq!(generation(&path), original);
+        for _ in 0..world.terrain.blocks.len().div_ceil(COOL_PER_TICK) {
+            world.cool_saved_sections();
+        }
+        assert!(!world.terrain.blocks[&pos].is_compact());
+        assert_eq!(world.terrain.get(pos), PLANK);
+        let loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(loaded.terrain.get(pos), AIR);
+        assert!(!loaded.terrain.has_column([16, 16]));
     }
 
     #[test]
