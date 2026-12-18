@@ -12,6 +12,8 @@ func diagnostic(message: String) -> void:
 		" captured=",scene.captured," focused=",scene.focused," menu=",scene.hud.menu.visible,
 		" target=",scene.bridge.equipment_target(scene.yaw,scene.pitch),
 		" equipment_count=",scene.state.get("equipment_count",-1),
+		" loaded_sections=",scene.state.get("loaded_sections",-1),
+		" uploaded=",scene.terrain_uploaded.size()," pending=",scene.terrain_pending.size(),
 		" error=",scene.state.get("container_error","")," journal=",scene.state.get("journal",[]))
 
 func check(ok: bool, message: String) -> void:

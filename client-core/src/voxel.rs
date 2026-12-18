@@ -78,12 +78,20 @@ impl Client3d {
         }
     }
     fn dirty_distant_ao(&mut self, column: [i32; 2]) {
-        for y in (0..WORLD_HEIGHT).step_by(16) {
+        // The mesh builder samples fine previews only when the corresponding
+        // authority section is missing. Include the vertical halo at a seam.
+        let [cx, cz] = column.map(|v| v * CHUNK_EDGE);
+        for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
+            if self.terrain.blocks.contains_key(&[cx, y, cz]) {
+                continue;
+            }
             for z in -1..=1 {
                 for x in -1..=1 {
-                    let p = [(column[0] + x) * 16, y, (column[1] + z) * 16];
-                    if self.terrain.blocks.contains_key(&p) {
-                        self.dirty_chunks.insert(p);
+                    for dy in [-CHUNK_EDGE, 0, CHUNK_EDGE] {
+                        let p = [cx + x * CHUNK_EDGE, y + dy, cz + z * CHUNK_EDGE];
+                        if self.terrain.blocks.contains_key(&p) {
+                            self.dirty_chunks.insert(p);
+                        }
                     }
                 }
             }
@@ -323,6 +331,53 @@ mod tests {
         });
         assert!(model.distant.tiles.is_empty());
         assert_eq!(model.distant.epoch, 0);
+    }
+
+    #[test]
+    fn fine_previews_cannot_requeue_a_fully_known_near_column() {
+        let mut model = Client3d::default();
+        let key = DistantTileKey {
+            origin: [0, 0],
+            stride: 1,
+        };
+        model.apply(ServerMessage::DistantView {
+            epoch: 1,
+            center: [0, 0],
+        });
+        for x in [0, 16] {
+            for y in (0..WORLD_HEIGHT).step_by(16) {
+                model.apply(ServerMessage::Chunk3d {
+                    origin: [x, y, 0],
+                    blocks: vec![AIR; 4096],
+                });
+            }
+        }
+        model.dirty_chunks.clear();
+        model.apply(ServerMessage::DistantTile {
+            epoch: 1,
+            key,
+            revision: 1,
+            blocks: vec![STONE; 32768],
+        });
+        assert!(model.dirty_chunks.is_empty());
+        // A missing section can contribute to the halo above/below as well.
+        model.terrain.blocks.remove(&[0, 32, 0]);
+        model.apply(ServerMessage::DistantTile {
+            epoch: 1,
+            key,
+            revision: 2,
+            blocks: vec![DIRT; 32768],
+        });
+        assert_eq!(
+            model.dirty_chunks,
+            BTreeSet::from([
+                [0, 16, 0],
+                [0, 48, 0],
+                [16, 16, 0],
+                [16, 32, 0],
+                [16, 48, 0]
+            ])
+        );
     }
 
     #[test]
