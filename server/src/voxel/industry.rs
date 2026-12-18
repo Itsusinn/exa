@@ -68,6 +68,9 @@ impl VoxelWorld {
     }
 
     fn apply_equipment_command(&mut self, player: u32, command: EquipmentCommand) -> Result<()> {
+        if matches!(command, EquipmentCommand::SetUnitEnabled { .. }) {
+            return self.apply_unit_request(player, command);
+        }
         if let EquipmentCommand::ConfigureThermal {
             id,
             revision,
@@ -150,12 +153,14 @@ impl VoxelWorld {
                     contents: vec![],
                     internal_energy_j: 0.0,
                     enabled: false,
+                    unit_enabled: false,
                     opening: 1.0,
                     pump_reversed: false,
                     pipe_ends: None,
                     tank_size,
                     column_design,
-                    thermal: (kind == EquipmentKind::HeatExchanger)
+                    thermal: kind
+                        .has_thermal_control()
                         .then(exa_protocol::ThermalSettings::default),
                     reading: None,
                 };
@@ -233,7 +238,9 @@ impl VoxelWorld {
                 );
                 (None, Some(id))
             }
-            EquipmentCommand::Configure { .. } | EquipmentCommand::ConfigureThermal { .. } => {
+            EquipmentCommand::Configure { .. }
+            | EquipmentCommand::ConfigureThermal { .. }
+            | EquipmentCommand::SetUnitEnabled { .. } => {
                 unreachable!()
             }
             EquipmentCommand::BeginPipe { .. }
@@ -299,6 +306,71 @@ impl VoxelWorld {
         Ok(())
     }
 
+    fn apply_unit_request(&mut self, player: u32, command: EquipmentCommand) -> Result<()> {
+        let EquipmentCommand::SetUnitEnabled {
+            request_id,
+            id,
+            revision,
+            yaw,
+            pitch,
+            enabled,
+        } = command
+        else {
+            anyhow::bail!("无效单元控制请求。");
+        };
+        anyhow::ensure!(
+            request_id > 0 && request_id <= i64::MAX as u64,
+            "无效单元请求编号。"
+        );
+        let p = self.players.get(&player).context("玩家尚未连接。")?;
+        if let Some((previous, error)) = &p.unit_request {
+            let EquipmentCommand::SetUnitEnabled {
+                request_id: old_request,
+                ..
+            } = previous
+            else {
+                unreachable!("unit request cache only stores unit commands");
+            };
+            if request_id == *old_request {
+                anyhow::ensure!(*previous == command, "单元请求编号重复且内容不同。");
+                return match error {
+                    Some(error) => Err(anyhow::anyhow!(error.clone())),
+                    None => Ok(()),
+                };
+            }
+            anyhow::ensure!(request_id > *old_request, "单元控制请求已过期。");
+        }
+        let result = (|| {
+            let p = self.players.get(&player).context("玩家尚未连接。")?;
+            anyhow::ensure!(
+                p.hp > 0 && p.open_container.is_none() && self.tick >= p.edit_after,
+                "当前无法操作设备。"
+            );
+            anyhow::ensure!(yaw.is_finite() && pitch.is_finite(), "无效视线参数。");
+            anyhow::ensure!(
+                target(&self.terrain, p.body.position, yaw, pitch)
+                    .is_some_and(|hit| hit.equipment == Some(id)),
+                "设备太远或被遮挡。"
+            );
+            let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
+            anyhow::ensure!(old.revision == revision, "设备已变化，请重试。");
+            anyhow::ensure!(old.kind.is_process_unit(), "此设备没有单元运行控制。");
+            let next = inventory::next_revision(self.industry_revision)?;
+            let mut changed = old.clone();
+            changed.unit_enabled = enabled;
+            changed.revision = next;
+            changed.reading = None;
+            anyhow::ensure!(changed.valid(), "无效设备事实。");
+            self.terrain.equipment.insert(id, changed);
+            self.industry_revision = next;
+            self.players.get_mut(&player).unwrap().edit_after = self.tick + 6;
+            Ok(())
+        })();
+        let error = result.as_ref().err().map(ToString::to_string);
+        self.players.get_mut(&player).unwrap().unit_request = Some((command, error));
+        result
+    }
+
     pub fn industry_ledger(&self) -> &crate::industry_data::ExchangeLedger {
         &self.industry_ledger
     }
@@ -326,7 +398,7 @@ impl VoxelWorld {
         let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
         anyhow::ensure!(old.revision == expected, "设备已变化，请重试。");
         anyhow::ensure!(
-            old.kind == EquipmentKind::HeatExchanger && settings.valid(),
+            old.kind.has_thermal_control() && settings.valid(),
             "无效换热设置。"
         );
         let revision = inventory::next_revision(self.industry_revision)?;
@@ -361,8 +433,11 @@ impl VoxelWorld {
             .context("设备不存在。")?
             .clone();
         anyhow::ensure!(
-            changed.kind == EquipmentKind::Vessel,
-            "此指令需要密闭容器。"
+            matches!(
+                changed.kind,
+                EquipmentKind::Vessel | EquipmentKind::Reboiler
+            ),
+            "此指令需要密闭罐或再沸器。"
         );
         let mut ledger = self.industry_ledger.clone();
         if let Some((amounts, t)) = charge {
@@ -413,7 +488,7 @@ impl VoxelWorld {
                 .terrain
                 .equipment
                 .get(&id)
-                .is_some_and(|e| e.kind == EquipmentKind::Vessel)
+                .is_some_and(|e| matches!(e.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler))
         {
             return self.exchange_thermal(player, id, None, None);
         }
@@ -498,6 +573,7 @@ impl VoxelWorld {
                     || device.tank_size != old.tank_size
                     || device.column_design != old.column_design
                     || device.enabled != old.enabled
+                    || device.unit_enabled != old.unit_enabled
                     || device.opening != old.opening
                     || device.pump_reversed != old.pump_reversed
                     || device.thermal != old.thermal
@@ -694,6 +770,8 @@ impl VoxelWorld {
             crate::industry_data::read_v4(&archive_path)?
         } else if version == 12 {
             crate::industry_data::read_v5(&archive_path)?
+        } else if version == 13 {
+            crate::industry_data::read_v6(&archive_path)?
         } else {
             crate::industry_data::read(&archive_path)?
         };
@@ -782,6 +860,230 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    #[test]
+    fn unit_control_is_authoritative_replay_safe_and_independent_of_reading_revision() {
+        let (mut w, _rx) = world();
+        let d = crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]);
+        w.terrain.equipment.insert(1, d);
+        w.next_equipment_id = 2;
+        w.players.get_mut(&1).unwrap().body.position = [1.5, 81.0, 19.0];
+        let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
+        let command = |request_id, revision, enabled| EquipmentCommand::SetUnitEnabled {
+            request_id,
+            id: 1,
+            revision,
+            yaw,
+            pitch,
+            enabled,
+        };
+        let first = command(1, 0, true);
+        w.apply_equipment_command(1, first.clone()).unwrap();
+        let revision = w.industry_revision;
+        assert!(w.terrain.equipment[&1].unit_enabled);
+        w.apply_equipment_command(1, first).unwrap();
+        assert_eq!(w.industry_revision, revision);
+        assert!(w.apply_equipment_command(1, command(1, 0, false)).is_err());
+        assert!(w.terrain.equipment[&1].unit_enabled);
+        // A worker may publish new observations without invalidating a control handle.
+        assert!(w.apply_industry_result(revision, Err("test observation".into())));
+        assert!(w.industry_revision > revision);
+        assert_eq!(w.terrain.equipment[&1].revision, revision);
+        w.tick += 6;
+        w.apply_equipment_command(1, command(2, revision, false))
+            .unwrap();
+        assert!(!w.terrain.equipment[&1].unit_enabled);
+        let stopped = w.terrain.equipment[&1].clone();
+        assert!(w
+            .apply_equipment_command(1, command(1, revision, true))
+            .is_err());
+        w.tick += 6;
+        assert!(w
+            .apply_equipment_command(1, command(3, revision, true))
+            .is_err());
+        assert_eq!(w.terrain.equipment[&1], stopped);
+        w.players.get_mut(&1).unwrap().body.position = [15.0, 81.0, 19.0];
+        assert!(w
+            .apply_equipment_command(1, command(4, stopped.revision, true))
+            .is_err());
+        assert_eq!(w.terrain.equipment[&1], stopped);
+        let mut changed = stopped.clone();
+        changed.unit_enabled = true;
+        assert!(w.apply_industry_result(
+            w.industry_revision,
+            Ok(crate::process::FlowStep {
+                devices: vec![changed],
+                pump_work_j: 0.0,
+            })
+        ));
+        assert!(!w.terrain.equipment[&1].unit_enabled);
+    }
+
+    #[test]
+    fn version_thirteen_migration_preserves_facts_backs_up_and_requires_unit_opt_in() {
+        let (mut w, _) = world();
+        for (id, kind, x) in [
+            (1, EquipmentKind::Reboiler, 0),
+            (2, EquipmentKind::Condenser, 5),
+            (3, EquipmentKind::Tee, 10),
+            (4, EquipmentKind::Vessel, 13),
+        ] {
+            w.terrain
+                .equipment
+                .insert(id, crate::assembly::tests::device(id, kind, [x, 81, 15]));
+        }
+        let legacy = w.terrain.equipment.get_mut(&1).unwrap();
+        legacy.enabled = true;
+        legacy.opening = 0.42;
+        legacy.pump_reversed = true;
+        let energy = crate::process::charge(
+            w.terrain.equipment.get_mut(&4).unwrap(),
+            [1000.0, 1000.0],
+            320.0,
+        )
+        .unwrap();
+        w.industry_ledger.hydro_injected_moles = [1000.0, 1000.0];
+        w.industry_ledger.hydro_injected_energy_j = energy;
+        w.next_equipment_id = 5;
+        let expected = w.terrain.equipment.clone();
+        let ledger = w.industry_ledger.clone();
+        let dir = directory();
+        let path = dir.path().join("world3d.bin");
+        w.save(&path).unwrap();
+        let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
+        let ip = path
+            .with_extension("industry")
+            .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
+        let archive = crate::industry_data::read(&ip).unwrap();
+        std::fs::remove_file(&ip).unwrap();
+        crate::industry_data::write_v6_fixture(&ip, &archive).unwrap();
+        saved.version = 13;
+        let mut bytes = b"DNG3D001".to_vec();
+        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        std::fs::write(&path, &bytes).unwrap();
+        let mut restored = VoxelWorld::load(&path).unwrap();
+        assert_eq!(restored.terrain.equipment, expected);
+        assert_eq!(restored.industry_ledger, ledger);
+        assert_eq!(restored.next_equipment_id, 5);
+        assert_eq!(
+            std::fs::read(path.with_extension("v13.bak")).unwrap(),
+            bytes
+        );
+        for extension in ["chunks", "players", "entities", "industry"] {
+            let backup = dir.path().join(format!("world3d.v13.bak.{extension}"));
+            for file in std::fs::read_dir(path.with_extension(extension)).unwrap() {
+                let file = file.unwrap();
+                assert_eq!(
+                    std::fs::read(file.path()).unwrap(),
+                    std::fs::read(backup.join(file.file_name())).unwrap()
+                );
+            }
+        }
+        let reboiler = restored.terrain.equipment.get_mut(&1).unwrap();
+        reboiler.unit_enabled = true;
+        reboiler.thermal.as_mut().unwrap().mode = exa_protocol::HeatControlMode::Manual;
+        let energy = crate::process::charge(reboiler, [2000.0, 2000.0], 330.0).unwrap();
+        restored.industry_ledger.hydro_injected_moles = [3000.0, 3000.0];
+        restored.industry_ledger.hydro_injected_energy_j += energy;
+        let final_ledger = restored.industry_ledger.clone();
+        let final_equipment = restored.terrain.equipment.clone();
+        restored.save(&path).unwrap();
+        let current: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
+        assert_eq!(current.version, 14);
+        let reloaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(reloaded.terrain.equipment, final_equipment);
+        assert_eq!(reloaded.industry_ledger, final_ledger);
+        let current_ip = path
+            .with_extension("industry")
+            .join(format!("{}.rkyv", current.industry_archive.unwrap()));
+        assert!(crate::industry_data::read_v6(&current_ip).is_err());
+        assert_eq!(
+            crate::industry_data::read(&current_ip)
+                .unwrap()
+                .data_version,
+            7
+        );
+    }
+
+    #[test]
+    fn invalid_version_six_unit_facts_are_rejected_before_backup() {
+        let (mut w, _) = world();
+        w.terrain.equipment.insert(
+            1,
+            crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]),
+        );
+        w.next_equipment_id = 2;
+        let dir = directory();
+        let path = dir.path().join("world3d.bin");
+        w.save(&path).unwrap();
+        let mut saved: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
+        saved.version = 13;
+        let ip = path
+            .with_extension("industry")
+            .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
+        let archive = crate::industry_data::read(&ip).unwrap();
+        let mut bytes = b"DNG3D001".to_vec();
+        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        std::fs::write(&path, &bytes).unwrap();
+        for case in 0..3 {
+            let mut invalid = archive.clone();
+            match case {
+                0 => invalid.equipment[0].internal_energy_j = 1.0,
+                1 => {
+                    invalid.equipment[0].kind = "game:tee".into();
+                    invalid.equipment[0].thermal = None;
+                    invalid.equipment[0]
+                        .contents
+                        .push(crate::industry_data::Component {
+                            material: "icheme:water".into(),
+                            moles: 1.0,
+                        });
+                }
+                _ => invalid.equipment[0].kind = "unknown:unit".into(),
+            }
+            std::fs::remove_file(&ip).unwrap();
+            crate::industry_data::write_v6_fixture(&ip, &invalid).unwrap();
+            let industry_bytes = std::fs::read(&ip).unwrap();
+            assert!(VoxelWorld::load(&path).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(std::fs::read(&ip).unwrap(), industry_bytes);
+            assert!(!path.with_extension("v13.bak").exists());
+        }
+    }
+
+    #[test]
+    fn reboiler_test_supply_tracks_energy_and_protects_nonempty_equipment() {
+        let (mut w, _) = world();
+        w.terrain.equipment.insert(
+            1,
+            crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]),
+        );
+        w.next_equipment_id = 2;
+        w.players.get_mut(&1).unwrap().body.position = [1.5, 81.0, 19.0];
+        let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
+        let p = w.players.get_mut(&1).unwrap();
+        p.yaw = yaw;
+        p.pitch = pitch;
+        w.exchange_thermal(1, 1, Some(([2000.0, 2000.0], 330.0)), None)
+            .unwrap();
+        let charged = w.terrain.equipment[&1].clone();
+        let energy = crate::process::stored_energy_j(&charged);
+        assert_eq!(w.industry_ledger.hydro_injected_moles, [2000.0, 2000.0]);
+        assert_eq!(w.industry_ledger.hydro_injected_energy_j, energy);
+        assert!(w.apply_equipment_command(1, remove(&w, 1)).is_err());
+        assert_eq!(w.terrain.equipment[&1], charged);
+        assert!(w.exchange_water(1, 1, Some((10.0, 300.0))).is_err());
+        assert_eq!(w.terrain.equipment[&1], charged);
+        w.exchange_thermal(1, 1, None, Some(1000.0)).unwrap();
+        assert_eq!(w.industry_ledger.heat_added_j, 1000.0);
+        w.exchange_water(1, 1, None).unwrap();
+        assert!(w.terrain.equipment[&1].is_empty());
+        assert_eq!(w.terrain.equipment[&1].internal_energy_j, 0.0);
+        assert_eq!(w.industry_ledger.hydro_drained_moles, [2000.0, 2000.0]);
+        assert!((w.industry_ledger.hydro_drained_energy_j - energy - 1000.0).abs() < 1e-6);
+        w.apply_equipment_command(1, remove(&w, 1)).unwrap();
+        assert!(w.terrain.equipment.is_empty());
     }
     #[test]
     fn sized_tank_build_is_atomic_costs_one_and_round_trips() {
@@ -964,7 +1266,7 @@ mod tests {
         );
         restored.save(&path).unwrap();
         let current: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(current.version, 13);
+        assert_eq!(current.version, 14);
         assert_eq!(VoxelWorld::load(&path).unwrap().terrain.equipment, expected);
     }
 
@@ -1004,12 +1306,12 @@ mod tests {
             exa_protocol::AssemblyStatus::Complete
         );
         let manifest: Save = rmp_serde::from_slice(&before[8..]).unwrap();
-        assert_eq!(manifest.version, 13);
+        assert_eq!(manifest.version, 14);
         let archive_path = path
             .with_extension("industry")
             .join(format!("{}.rkyv", manifest.industry_archive.unwrap()));
         let mut archive = crate::industry_data::read(&archive_path).unwrap();
-        assert_eq!(archive.data_version, 6);
+        assert_eq!(archive.data_version, 7);
         archive
             .equipment
             .iter_mut()
@@ -1119,7 +1421,7 @@ mod tests {
         }
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(final_save.version, 13);
+        assert_eq!(final_save.version, 14);
         assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
     }
 
@@ -1194,7 +1496,7 @@ mod tests {
         }
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(final_save.version, 13);
+        assert_eq!(final_save.version, 14);
         assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
     }
 
@@ -1265,7 +1567,7 @@ mod tests {
         }
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        assert_eq!(final_save.version, 13);
+        assert_eq!(final_save.version, 14);
         assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
     }
 

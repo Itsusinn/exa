@@ -247,9 +247,10 @@ pub(crate) mod tests {
             contents: vec![],
             internal_energy_j: 0.0,
             enabled: false,
+            unit_enabled: false,
             opening: 1.0,
             pump_reversed: false,
-            thermal: (kind == EquipmentKind::HeatExchanger).then(Default::default),
+            thermal: kind.has_thermal_control().then(Default::default),
             reading: None,
         }
     }

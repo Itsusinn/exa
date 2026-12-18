@@ -146,7 +146,7 @@ impl VoxelWorld {
             Command::IndustryCharge(equipment, amounts, t) => {
                 self.exchange_thermal(id, equipment, Some((amounts, t)), None)?;
                 Ok(format!(
-                    "已向密闭容器 {equipment} 装入测试烃，物料与能量输入已记账。"
+                    "已向密闭罐/再沸器 {equipment} 装入测试烃，物料与能量输入已记账。"
                 ))
             }
             Command::IndustryHeat(equipment, j) => {

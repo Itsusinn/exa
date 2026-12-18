@@ -29,6 +29,7 @@ pub struct Session {
     pub column_design: Option<ColumnDesign>,
     pub assembly_report: Option<AssemblyReport>,
     pub assembly_pending: bool,
+    unit_request: u64,
     assembly_request: u64,
     assembly_master: Option<u64>,
     pub distillation_open: bool,
@@ -70,6 +71,7 @@ impl Default for Session {
             column_design: None,
             assembly_report: None,
             assembly_pending: false,
+            unit_request: 0,
             assembly_request: 0,
             assembly_master: None,
             distillation_open: false,
@@ -165,6 +167,7 @@ impl Session {
         self.column_design = None;
         self.clear_assembly();
         self.assembly_request = 0;
+        self.unit_request = 0;
         self.clear_distillation();
         self.distillation_request = 0;
         self.distillation_cancel_pending = None;
@@ -805,6 +808,47 @@ impl Session {
         }
     }
 
+    pub fn set_unit_enabled(
+        &mut self,
+        id: u64,
+        revision: u64,
+        enabled: bool,
+        yaw: f32,
+        pitch: f32,
+    ) -> bool {
+        if !self.model.ready || self.demo {
+            return false;
+        }
+        let Some(request_id) = self
+            .unit_request
+            .checked_add(1)
+            .filter(|id| *id <= i64::MAX as u64)
+        else {
+            self.model.container_error = "单元控制请求编号已用尽，请重连。".into();
+            return false;
+        };
+        let Some(transport) = &self.transport else {
+            return false;
+        };
+        match transport.send(ClientMessage::Equipment(EquipmentCommand::SetUnitEnabled {
+            request_id,
+            id,
+            revision,
+            yaw,
+            pitch,
+            enabled,
+        })) {
+            Ok(()) => {
+                self.unit_request = request_id;
+                true
+            }
+            Err(error) => {
+                self.model.container_error = error;
+                false
+            }
+        }
+    }
+
     pub fn equipment_target(&self, yaw: f32, pitch: f32) -> Option<&EquipmentSnapshot> {
         if !self.model.ready || self.demo {
             return None;
@@ -857,9 +901,14 @@ impl Session {
             contents: vec![],
             internal_energy_j: 0.0,
             enabled: false,
+            unit_enabled: false,
             opening: 1.0,
             pump_reversed: false,
-            thermal: (kind == EquipmentKind::HeatExchanger).then(ThermalSettings::default),
+            thermal: matches!(
+                kind,
+                EquipmentKind::HeatExchanger | EquipmentKind::Condenser | EquipmentKind::Reboiler
+            )
+            .then(ThermalSettings::default),
             pipe_ends: None,
             reading: None,
         };
@@ -1138,6 +1187,29 @@ mod pipe_tests {
         fn poll(&mut self) -> Option<NetworkEvent> {
             None
         }
+    }
+    #[test]
+    fn unit_control_waits_for_send_and_resets_its_request_sequence_on_disconnect() {
+        let mut session = Session {
+            transport: Some(Box::new(Queue { fail: false })),
+            ..Default::default()
+        };
+        assert!(!session.set_unit_enabled(5, 2, true, 0.0, 0.0));
+        assert_eq!(session.unit_request, 0);
+        session.model.ready = true;
+        session.transport = Some(Box::new(Queue { fail: true }));
+        assert!(!session.set_unit_enabled(5, 2, true, 0.0, 0.0));
+        assert_eq!(session.unit_request, 0);
+        assert_eq!(session.model.container_error, "queue full");
+        session.transport = Some(Box::new(Queue { fail: false }));
+        assert!(session.set_unit_enabled(5, 2, true, 0.0, 0.0));
+        assert_eq!(session.unit_request, 1);
+        assert!(session.set_unit_enabled(5, 3, false, 0.0, 0.0));
+        assert_eq!(session.unit_request, 2);
+        session.unit_request = i64::MAX as u64;
+        assert!(!session.set_unit_enabled(5, 4, true, 0.0, 0.0));
+        session.disconnect();
+        assert_eq!(session.unit_request, 0);
     }
     fn anchor() -> PipeAnchor {
         PipeAnchor {

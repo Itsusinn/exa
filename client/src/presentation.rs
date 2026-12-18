@@ -2,10 +2,10 @@ use crate::mesh::{Mesh, Vertex, NORMALS};
 use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
 pub use exa_simulation::equipment::ports as equipment_ports;
-pub use exa_simulation::equipment::tank_capacity_m3;
 pub use exa_simulation::equipment::{
     collision_boxes as equipment_collision_boxes, tank_nozzle_length_m,
 };
+pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 
 /// Reusable local-space equipment mesh; instances carry their authoritative origin.
 pub fn equipment_shape(kind: EquipmentKind, axis: u8) -> Mesh {
@@ -25,6 +25,7 @@ pub fn tank_capacity_for_size(size: TankSize) -> f64 {
         contents: vec![],
         internal_energy_j: 0.0,
         enabled: false,
+        unit_enabled: false,
         opening: 1.0,
         pump_reversed: false,
         thermal: None,
@@ -70,6 +71,7 @@ pub fn equipment_shape_configured(
         contents: vec![],
         internal_energy_j: 0.0,
         enabled: false,
+        unit_enabled: false,
         opening: 1.0,
         pump_reversed: false,
         thermal: None,
@@ -707,6 +709,7 @@ mod tests {
                         contents: vec![],
                         internal_energy_j: 0.0,
                         enabled: false,
+                        unit_enabled: false,
                         opening: 1.0,
                         pump_reversed: false,
                         thermal: None,
@@ -781,6 +784,7 @@ mod tests {
                     contents: vec![],
                     internal_energy_j: 0.0,
                     enabled: false,
+                    unit_enabled: false,
                     opening: 1.0,
                     pump_reversed: false,
                     thermal: (kind == EquipmentKind::HeatExchanger).then(ThermalSettings::default),
@@ -828,6 +832,7 @@ mod tests {
                             contents: vec![],
                             internal_energy_j: 0.0,
                             enabled: false,
+                            unit_enabled: false,
                             opening: 1.0,
                             pump_reversed: false,
                             thermal: None,
@@ -880,6 +885,7 @@ mod tests {
                     contents: vec![],
                     internal_energy_j: 0.0,
                     enabled: false,
+                    unit_enabled: false,
                     opening: 1.0,
                     pump_reversed: false,
                     thermal: None,
@@ -926,6 +932,7 @@ mod tests {
                     contents: vec![],
                     internal_energy_j: 0.0,
                     enabled: false,
+                    unit_enabled: false,
                     opening: 1.0,
                     pump_reversed: false,
                     thermal: None,

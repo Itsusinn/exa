@@ -2,6 +2,8 @@
 use super::*;
 use crate::thermo;
 use exa_protocol::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
+#[path = "units.rs"]
+mod units;
 
 pub fn charge(
     device: &mut EquipmentSnapshot,
@@ -9,13 +11,13 @@ pub fn charge(
     temperature: f64,
 ) -> Result<f64, String> {
     if !device.valid()
-        || device.kind != EquipmentKind::Vessel
+        || !matches!(device.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler)
         || !device.is_empty()
         || device.internal_energy_j != 0.0
     {
         return Err("charge requires an empty sealed vessel".into());
     }
-    let state = thermo::tv(temperature, tank_capacity_m3(device), amounts)?;
+    let state = thermo::tv(temperature, process_capacity_m3(device), amounts)?;
     let mut next = device.clone();
     next.contents = thermo::materials_from_amounts(amounts);
     next.internal_energy_j = state.internal_energy_j;
@@ -29,7 +31,7 @@ pub fn charge(
 }
 pub fn heat(device: &mut EquipmentSnapshot, joules: f64) -> Result<(), String> {
     if !device.valid()
-        || device.kind != EquipmentKind::Vessel
+        || !matches!(device.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler)
         || device.is_empty()
         || !joules.is_finite()
         || joules.abs() > 1e15
@@ -39,7 +41,7 @@ pub fn heat(device: &mut EquipmentSnapshot, joules: f64) -> Result<(), String> {
     let u = device.internal_energy_j + joules;
     thermo::uv(
         u,
-        tank_capacity_m3(device),
+        process_capacity_m3(device),
         thermo::amounts_from_materials(&device.contents)?,
     )?;
     device.internal_energy_j = u;
@@ -64,7 +66,10 @@ fn diagnostic(device: &mut EquipmentSnapshot, error: &str) {
         status,
         thermal: matches!(
             device.kind,
-            EquipmentKind::Vessel | EquipmentKind::HeatExchanger
+            EquipmentKind::Vessel
+                | EquipmentKind::HeatExchanger
+                | EquipmentKind::Condenser
+                | EquipmentKind::Reboiler
         )
         .then(ThermalReading::default),
     });
@@ -127,7 +132,14 @@ pub fn solve(input: &[EquipmentSnapshot], dt: f64) -> Result<FlowStep, String> {
         group.sort_unstable();
         let batch: Vec<_> = group.iter().map(|&i| devices[i].clone()).collect();
         let result = if batch.iter().any(|d| d.kind.is_planning()) {
-            Err("蒸馏塔尚未运行；冷凝、再沸及三通管组仅检查结构".into())
+            Err("蒸馏塔尚未运行；连接塔的管组保留事实".into())
+        } else if batch
+            .iter()
+            .any(|d| d.kind.is_process_unit() && !d.unit_enabled)
+        {
+            Err("工艺单元尚未运行；请在设备面板逐台启用".into())
+        } else if batch.iter().any(|d| d.kind.is_process_unit()) {
+            units::solve(&batch, dt)
         } else if batch
             .iter()
             .any(|d| matches!(d.kind, EquipmentKind::Vessel | EquipmentKind::HeatExchanger))
@@ -210,7 +222,7 @@ fn state(d: &EquipmentSnapshot) -> Result<Option<State>, String> {
                 hydro: None,
             }))
         }
-        EquipmentKind::Vessel => {
+        EquipmentKind::Vessel | EquipmentKind::Reboiler => {
             if d.is_empty() {
                 if d.internal_energy_j != 0.0 {
                     return Err("empty vessel has energy".into());
@@ -219,7 +231,7 @@ fn state(d: &EquipmentSnapshot) -> Result<Option<State>, String> {
             }
             let s = thermo::uv(
                 d.internal_energy_j,
-                tank_capacity_m3(d),
+                process_capacity_m3(d),
                 thermo::amounts_from_materials(&d.contents)?,
             )?;
             let liquid_volume = s.liquid.as_ref().map_or(0.0, |phase| {
@@ -738,13 +750,17 @@ mod tests {
             contents: vec![],
             internal_energy_j: 0.0,
             enabled: true,
+            unit_enabled: false,
             opening: 1.0,
             pump_reversed: false,
             pipe_ends: None,
             tank_size: None,
             column_design: None,
-            thermal: (kind == EquipmentKind::HeatExchanger)
-                .then(exa_protocol::ThermalSettings::default),
+            thermal: matches!(
+                kind,
+                EquipmentKind::HeatExchanger | EquipmentKind::Condenser | EquipmentKind::Reboiler
+            )
+            .then(exa_protocol::ThermalSettings::default),
             reading: None,
         }
     }

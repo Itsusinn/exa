@@ -16,9 +16,10 @@ fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
         contents: vec![],
         internal_energy_j: 0.0,
         enabled: true,
+        unit_enabled: false,
         opening: 1.0,
         pump_reversed: false,
-        thermal: None,
+        thermal: kind.has_thermal_control().then(Default::default),
         reading: None,
     }
 }

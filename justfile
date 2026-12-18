@@ -146,6 +146,13 @@ godot-industry-thermal:
 godot-industry-thermal-graphics:
     cargo +nightly -Zscript scripts/godot.rs industry-thermal-graphics
 
+# 验证再沸持液、冷凝、有限水换热及液体三通的启停和保存重开
+godot-industry-units:
+    cargo +nightly -Zscript scripts/godot.rs industry-units
+
+godot-industry-units-graphics:
+    cargo +nightly -Zscript scripts/godot.rs industry-units-graphics
+
 # 验证原子铺管、弯头、管架及跨高度回路
 godot-industry-route:
     cargo +nightly -Zscript scripts/godot.rs industry-route

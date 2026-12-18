@@ -159,7 +159,11 @@ func run() -> void:
 	key(KEY_E)
 	scene._process(0.0)
 	check(scene.industry.opened and scene.industry.selected_id == built[2].id,"E opens reboiler through utility nozzle")
-	check(scene.industry.details.text.contains("热媒出口") and scene.industry.details.text.contains("公用工程"),"reboiler inspection distinguishes utility nozzles and limited scope")
+	var inspected_reboiler := at(Vector3i(40,81,44))
+	check(inspected_reboiler.ports[4].role == "热水出口" and scene.industry.details.text.contains("热水出口"),"reboiler fifth nozzle exposes its actual utility-water role")
+	check(scene.industry.details.text.contains("连接蒸馏塔时整组暂停") and scene.industry.details.text.contains("独立单元试验"),"reboiler inspection distinguishes tower pause from supported standalone operation")
+	check(not inspected_reboiler.unit_enabled and scene.industry.unit_controls.visible and scene.industry.unit_switch.text == "启用单元","newly built reboiler requires explicit operating permission")
+	check(scene.industry.thermal_controls.visible and scene.industry.thermal_target_label.text.contains("持液温度"),"reboiler exposes its real holdup thermal controls")
 	await screenshot("loop-reboiler-ports.png")
 	key(KEY_ESCAPE)
 	if not await teleport(Vector3(46,84,35)):

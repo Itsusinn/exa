@@ -6,8 +6,8 @@ use exa_simulation::{equipment::occupied_cells, grid::Grid};
 use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
-pub const DATA_VERSION: u32 = 6;
-const MAGIC: &[u8; 8] = b"DNGIND06";
+pub const DATA_VERSION: u32 = 7;
+const MAGIC: &[u8; 8] = b"DNGIND07";
 
 /// External transfers are explicit; energy includes the fluid's gravitational energy.
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -68,6 +68,7 @@ pub struct EquipmentData {
     pub tank_size: Option<[u8; 2]>,
     /// Bounded MessagePack design facts; numerical results are never archived.
     pub column_design: Option<Vec<u8>>,
+    pub unit_enabled: bool,
 }
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ThermalData {
@@ -133,6 +134,7 @@ impl EquipmentData {
                 .collect(),
             internal_energy_j: value.internal_energy_j,
             enabled: value.enabled,
+            unit_enabled: value.unit_enabled,
             opening: value.opening,
             pump_reversed: value.pump_reversed,
             thermal: value.thermal.as_ref().map(ThermalData::capture),
@@ -176,6 +178,7 @@ impl EquipmentData {
                 .collect(),
             internal_energy_j: self.internal_energy_j,
             enabled: self.enabled,
+            unit_enabled: self.unit_enabled,
             opening: self.opening,
             pump_reversed: self.pump_reversed,
             thermal: self
@@ -306,6 +309,136 @@ pub fn read(path: &Path) -> Result<IndustryArchive> {
     rkyv::from_bytes::<IndustryArchive, Error>(mapped.payload()).context("decode industry archive")
 }
 
+// Exact version-six layout. New operating permission is not inferred from old pump flags.
+#[derive(Archive, Serialize, Deserialize)]
+struct V6Equipment {
+    id: u64,
+    revision: u64,
+    kind: String,
+    origin: [i32; 3],
+    axis: u8,
+    contents: Vec<Component>,
+    internal_energy_j: f64,
+    enabled: bool,
+    opening: f64,
+    pump_reversed: bool,
+    thermal: Option<ThermalData>,
+    pipe_ends: Option<[u8; 2]>,
+    tank_size: Option<[u8; 2]>,
+    column_design: Option<Vec<u8>>,
+}
+
+#[derive(Archive, Serialize, Deserialize)]
+struct V6Archive {
+    data_version: u32,
+    thermo_revision: String,
+    generation: String,
+    seed: u64,
+    last_update: u64,
+    revision: u64,
+    next_id: u64,
+    equipment: Vec<V6Equipment>,
+    ledger: ExchangeLedger,
+}
+
+pub fn read_v6(path: &Path) -> Result<IndustryArchive> {
+    let mapped = MappedArchive::open(path, b"DNGIND06")?;
+    let old = rkyv::from_bytes::<V6Archive, Error>(mapped.payload())
+        .context("decode version-six industry archive")?;
+    anyhow::ensure!(
+        old.data_version == 6,
+        "unsupported version-six industry archive"
+    );
+    let equipment = old
+        .equipment
+        .into_iter()
+        .map(|e| {
+            let phase_unit = matches!(e.kind.as_str(), "game:condenser" | "game:reboiler");
+            if phase_unit {
+                anyhow::ensure!(
+                    e.contents.is_empty() && e.internal_energy_j == 0.0 && e.thermal.is_none(),
+                    "invalid version-six planning equipment facts"
+                );
+            }
+            let current = EquipmentData {
+                id: e.id,
+                revision: e.revision,
+                kind: e.kind,
+                origin: e.origin,
+                axis: e.axis,
+                contents: e.contents,
+                internal_energy_j: e.internal_energy_j,
+                enabled: e.enabled,
+                opening: e.opening,
+                pump_reversed: e.pump_reversed,
+                thermal: if phase_unit {
+                    Some(ThermalData::capture(
+                        &exa_protocol::ThermalSettings::default(),
+                    ))
+                } else {
+                    e.thermal
+                },
+                pipe_ends: e.pipe_ends,
+                tank_size: e.tank_size,
+                column_design: e.column_design,
+                unit_enabled: false,
+            };
+            current.restore()?;
+            Ok(current)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(IndustryArchive {
+        data_version: DATA_VERSION,
+        thermo_revision: old.thermo_revision,
+        generation: old.generation,
+        seed: old.seed,
+        last_update: old.last_update,
+        revision: old.revision,
+        next_id: old.next_id,
+        equipment,
+        ledger: old.ledger,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn write_v6_fixture(path: &Path, archive: &IndustryArchive) -> Result<()> {
+    let old = V6Archive {
+        data_version: 6,
+        thermo_revision: archive.thermo_revision.clone(),
+        generation: archive.generation.clone(),
+        seed: archive.seed,
+        last_update: archive.last_update,
+        revision: archive.revision,
+        next_id: archive.next_id,
+        ledger: archive.ledger.clone(),
+        equipment: archive
+            .equipment
+            .iter()
+            .map(|e| V6Equipment {
+                id: e.id,
+                revision: e.revision,
+                kind: e.kind.clone(),
+                origin: e.origin,
+                axis: e.axis,
+                contents: e.contents.clone(),
+                internal_energy_j: e.internal_energy_j,
+                enabled: e.enabled,
+                opening: e.opening,
+                pump_reversed: e.pump_reversed,
+                thermal: if matches!(e.kind.as_str(), "game:condenser" | "game:reboiler") {
+                    None
+                } else {
+                    e.thermal.clone()
+                },
+                pipe_ends: e.pipe_ends,
+                tank_size: e.tank_size,
+                column_design: e.column_design.clone(),
+            })
+            .collect(),
+    };
+    archive_io::write_new(path, b"DNGIND06", &rkyv::to_bytes::<Error>(&old)?)
+}
+
 // Exact version-five layout, before column designs were appended.
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct V5Equipment {
@@ -370,6 +503,7 @@ pub fn read_v5(path: &Path) -> Result<IndustryArchive> {
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
+                unit_enabled: false,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -484,6 +618,7 @@ pub fn read_v4(path: &Path) -> Result<IndustryArchive> {
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
+                unit_enabled: false,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -595,6 +730,7 @@ pub fn read_v3(path: &Path) -> Result<IndustryArchive> {
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
+                unit_enabled: false,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -702,6 +838,7 @@ pub fn read_v2(path: &Path) -> Result<IndustryArchive> {
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
+                unit_enabled: false,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -809,6 +946,7 @@ pub fn read_legacy(path: &Path) -> Result<IndustryArchive> {
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
+                unit_enabled: false,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,

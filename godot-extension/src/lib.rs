@@ -177,6 +177,22 @@ impl GameBridge {
             .collect()
     }
 
+    #[func]
+    fn set_unit_enabled(
+        &mut self,
+        id: i64,
+        revision: i64,
+        enabled: bool,
+        yaw: f32,
+        pitch: f32,
+    ) -> bool {
+        id > 0
+            && revision >= 0
+            && self
+                .session
+                .set_unit_enabled(id as u64, revision as u64, enabled, yaw, pitch)
+    }
+
     /// Local-space anchors for authored models. No Godot-side collision or port rules.
     #[func]
     fn equipment_model_layout(&self, input: VarDictionary) -> VarDictionary {
@@ -256,6 +272,7 @@ impl GameBridge {
             contents: vec![],
             internal_energy_j: 0.0,
             enabled: false,
+            unit_enabled: false,
             opening: 1.0,
             pump_reversed: false,
             thermal: None,
@@ -1075,14 +1092,8 @@ fn port_role(kind: exa_protocol::EquipmentKind, id: u8) -> &'static str {
     let roles: &[&str] = match kind {
         Column => &["进料", "塔顶产品", "塔底产品"],
         RefluxColumn => &["进料", "塔顶蒸气", "塔底液", "回流入口", "再沸蒸气返回"],
-        Condenser => &["蒸气入口", "冷凝液出口", "冷却介质入口", "冷却介质出口"],
-        Reboiler => &[
-            "塔底液入口",
-            "塔底产品",
-            "返塔蒸气出口",
-            "热媒入口",
-            "热媒出口",
-        ],
+        Condenser => &["蒸气入口", "工艺出口（可两相）", "冷却水入口", "冷却水出口"],
+        Reboiler => &["液体入口", "液体出口", "蒸气出口", "热水入口", "热水出口"],
         Tee => &["主管负面", "主管正面", "支口"],
         _ => &[],
     };
@@ -1107,12 +1118,12 @@ fn equipment_dictionary(device: &exa_protocol::EquipmentSnapshot) -> VarDictiona
         })
         .collect();
     vdict! { "id" => device.id as i64, "revision" => device.revision as i64,
-    "name" => device.kind.item_name(), "kind" => equipment_kind_id(device.kind), "planning" => device.kind.is_planning(),
+    "name" => device.kind.item_name(), "kind" => equipment_kind_id(device.kind), "planning" => device.kind.is_planning(), "process_unit" => device.kind.is_process_unit(),
     "origin" => Vector3i::new(device.origin[0],device.origin[1],device.origin[2]), "axis" => i64::from(device.axis),
     "ports" => &ports, "pipe_ends" => &pipe_ends, "contents" => &contents, "internal_energy_j" => device.internal_energy_j,
     "diameter" => device.size()[0], "height" => device.size()[1], "column_design" => &device.column_design.as_ref().map_or_else(VarDictionary::new,column_design_dictionary),
-    "design_capacity_m3" => presentation::tank_capacity_m3(device),
-    "empty" => device.is_empty(), "enabled" => device.enabled, "opening" => device.opening,
+    "design_capacity_m3" => presentation::process_capacity_m3(device),
+    "empty" => device.is_empty(), "enabled" => device.enabled, "unit_enabled" => device.unit_enabled, "opening" => device.opening,
     "pump_reversed" => device.pump_reversed, "thermal" => &thermal_settings_dictionary(device.thermal.as_ref()), "reading" => &reading_dictionary(device.reading.as_ref()) }
 }
 

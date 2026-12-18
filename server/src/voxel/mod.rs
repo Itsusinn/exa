@@ -35,6 +35,7 @@ struct Player {
     pipe_reply: Option<PipeRouteReply>,
     assembly_report: Option<AssemblyReport>,
     assembly_after: u64,
+    unit_request: Option<(EquipmentCommand, Option<String>)>,
     uuid: Option<[u8; 16]>,
     name: String,
     body: Body,
@@ -234,6 +235,7 @@ impl VoxelWorld {
                 pipe_reply: None,
                 assembly_report: None,
                 assembly_after: 0,
+                unit_request: None,
                 uuid: None,
                 name: String::new(),
                 body: Body {
@@ -577,7 +579,7 @@ impl VoxelWorld {
         );
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).context("decode 3D world")?;
         anyhow::ensure!(
-            matches!(saved.version, 1..=13)
+            matches!(saved.version, 1..=14)
                 && saved.size
                     == if saved.version >= 7 {
                         [0, WORLD_HEIGHT, 0]
@@ -660,7 +662,7 @@ impl VoxelWorld {
                 );
                 world.load_industry_checkpoint(path, &generation, saved.version)?;
             }
-            if saved.version < 13 {
+            if saved.version < 14 {
                 containers::backup_version(path, &bytes, saved.version)?;
             }
             return Ok(world);
@@ -721,7 +723,7 @@ impl VoxelWorld {
         self.write_entity_checkpoint(path, &player_archive)?;
         self.write_industry_checkpoint(path, &player_archive)?;
         let saved = Save {
-            version: 13,
+            version: 14,
             size: [0, WORLD_HEIGHT, 0],
             generated_columns: Some(self.terrain.columns().into_iter().collect()),
             seed: self.world_seed,

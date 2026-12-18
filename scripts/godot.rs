@@ -43,6 +43,8 @@ const ACTIONS: &[&str] = &[
     "industry-flow-graphics",
     "industry-thermal",
     "industry-thermal-graphics",
+    "industry-units",
+    "industry-units-graphics",
     "industry-route",
     "industry-route-graphics",
     "industry-design",
@@ -214,6 +216,14 @@ fn execute() -> Result {
                         "industrial_pipe_routes_are_atomic_and_emit_graphics_fixture",
                     )),
                 ),
+                "industry-units" | "industry-units-graphics" => (
+                    "industry_units",
+                    action == "industry-units",
+                    Some((
+                        "exa-client",
+                        "industrial_units_conserve_sync_and_emit_graphics_fixture",
+                    )),
+                ),
                 "industry-design" | "industry-design-graphics" => (
                     "industry_design",
                     action == "industry-design",
@@ -273,7 +283,7 @@ fn execute() -> Result {
                 if package == "exa-client" {
                     command.args([
                         "--test",
-                        if matches!(test, "column" | "column_loop") {
+                        if matches!(test, "column" | "column_loop" | "industry_units") {
                             test
                         } else {
                             "industry"

@@ -99,9 +99,15 @@ impl EquipmentKind {
     pub fn is_column(self) -> bool {
         matches!(self, Self::Column | Self::RefluxColumn)
     }
-    /// Construction-only equipment pauses its connected process group.
+    pub fn is_process_unit(self) -> bool {
+        matches!(self, Self::Condenser | Self::Reboiler | Self::Tee)
+    }
+    pub fn has_thermal_control(self) -> bool {
+        matches!(self, Self::HeatExchanger | Self::Condenser | Self::Reboiler)
+    }
+    /// Construction-only columns pause their connected process group.
     pub fn is_planning(self) -> bool {
-        self.is_column() || matches!(self, Self::Condenser | Self::Reboiler | Self::Tee)
+        self.is_column()
     }
     pub fn axis_count(self) -> u8 {
         match self {
@@ -280,6 +286,9 @@ pub struct EquipmentSnapshot {
     pub contents: Vec<MaterialAmount>,
     pub internal_energy_j: f64,
     pub enabled: bool,
+    /// Explicit opt-in for phase-change units and the bounded liquid splitter.
+    /// Kept separate from legacy pump controls; migrated units start stopped.
+    pub unit_enabled: bool,
     pub opening: f64,
     pub pump_reversed: bool,
     pub thermal: Option<ThermalSettings>,
@@ -351,8 +360,10 @@ impl EquipmentSnapshot {
                 _ => false,
             }
             && (self.kind != EquipmentKind::PipeRack || self.axis != 1)
-            && (!self.kind.is_planning()
+            && (!(self.kind.is_planning()
+                || matches!(self.kind, EquipmentKind::Condenser | EquipmentKind::Tee))
                 || (self.contents.is_empty() && self.internal_energy_j == 0.0))
+            && (!self.unit_enabled || self.kind.is_process_unit())
             && match (self.kind, self.pipe_ends) {
                 (EquipmentKind::Pipe, Some([a, b])) => a < b && b < 6,
                 (_, None) => true,
@@ -376,8 +387,8 @@ impl EquipmentSnapshot {
             && self.opening.is_finite()
             && (0.0..=1.0).contains(&self.opening)
             && match (&self.thermal, self.kind) {
-                (Some(settings), EquipmentKind::HeatExchanger) => settings.valid(),
-                (None, kind) => kind != EquipmentKind::HeatExchanger,
+                (Some(settings), kind) if kind.has_thermal_control() => settings.valid(),
+                (None, kind) => !kind.has_thermal_control(),
                 _ => false,
             }
             && self.reading.as_ref().is_none_or(EquipmentReading::valid)
@@ -404,6 +415,14 @@ impl EquipmentSnapshot {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EquipmentCommand {
+    SetUnitEnabled {
+        request_id: u64,
+        id: u64,
+        revision: u64,
+        yaw: f32,
+        pitch: f32,
+        enabled: bool,
+    },
     CheckAssembly {
         request_id: u64,
         id: u64,
@@ -578,7 +597,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reflux_components_are_bounded_empty_construction_facts() {
+    fn reflux_components_preserve_geometry_and_bound_operating_facts() {
         for kind in [
             EquipmentKind::RefluxColumn,
             EquipmentKind::Condenser,
@@ -590,6 +609,7 @@ mod tests {
             d.contents.clear();
             d.internal_energy_j = 0.0;
             d.column_design = kind.is_column().then(ColumnDesign::default);
+            d.thermal = kind.has_thermal_control().then(Default::default);
             assert_eq!(EquipmentKind::from_item(kind.item_name()), Some(kind));
             for axis in 0..kind.axis_count() {
                 d.axis = axis;
@@ -604,14 +624,19 @@ mod tests {
             assert!(!d.valid());
             d.axis = 0;
             d.contents = tank().contents;
-            assert!(!d.valid());
+            assert_eq!(d.valid(), kind == EquipmentKind::Reboiler);
             d.contents.clear();
             d.internal_energy_j = 1.0;
-            assert!(!d.valid());
+            assert_eq!(d.valid(), kind == EquipmentKind::Reboiler);
             d.internal_energy_j = 0.0;
             d.thermal = Some(Default::default());
-            assert!(!d.valid());
+            assert_eq!(d.valid(), kind.has_thermal_control());
             d.thermal = None;
+            assert_eq!(d.valid(), !kind.has_thermal_control());
+            d.thermal = kind.has_thermal_control().then(Default::default);
+            d.unit_enabled = true;
+            assert_eq!(d.valid(), kind.is_process_unit());
+            d.unit_enabled = false;
             d.origin[1] = crate::WORLD_HEIGHT - d.size()[1];
             assert!(d.valid());
             d.origin[1] += 1;
@@ -716,6 +741,7 @@ mod tests {
             }],
             internal_energy_j: 1000.0,
             enabled: false,
+            unit_enabled: false,
             opening: 1.0,
             pump_reversed: false,
             thermal: None,
@@ -734,6 +760,14 @@ mod tests {
             state
         );
         for command in [
+            EquipmentCommand::SetUnitEnabled {
+                request_id: 1,
+                id: 4,
+                revision: 3,
+                yaw: 0.0,
+                pitch: 0.0,
+                enabled: true,
+            },
             EquipmentCommand::Place {
                 target: [-1, 0, -1],
                 yaw: 0.0,

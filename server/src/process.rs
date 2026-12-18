@@ -4,7 +4,9 @@
 use exa_protocol::{
     EquipmentKind, EquipmentReading, EquipmentSnapshot, MaterialAmount, MAX_EQUIPMENT,
 };
-use exa_simulation::equipment::{ports, tank_area_m2, tank_capacity_m3, tank_centroid_height_m};
+use exa_simulation::equipment::{
+    ports, process_capacity_m3, process_centroid_height_m, tank_area_m2, tank_capacity_m3,
+};
 use std::collections::{BTreeMap, BTreeSet};
 mod thermal;
 pub use thermal::{charge, heat, solve};
@@ -52,7 +54,7 @@ fn potential(device: &EquipmentSnapshot) -> f64 {
     if device.kind.is_planning() {
         return 0.0;
     }
-    if device.kind == EquipmentKind::Vessel {
+    if matches!(device.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler) {
         // Lumped sealed-vessel model: fixed geometric centre of mass. The legacy
         // open-water model retains its level-dependent gravitational energy.
         let mass: f64 = device
@@ -65,7 +67,7 @@ fn potential(device: &EquipmentSnapshot) -> f64 {
                     .map_or(0.0, |i| c.moles * crate::thermo::MOLAR_MASS_KG[i])
             })
             .sum();
-        return mass * G * (f64::from(device.origin[1]) + tank_centroid_height_m(device));
+        return mass * G * (f64::from(device.origin[1]) + process_centroid_height_m(device));
     }
     let v = volume(device);
     WATER_DENSITY_KG_M3 * v * G * (f64::from(device.origin[1]) + v / (2.0 * tank_area_m2(device)))
@@ -354,6 +356,7 @@ mod tests {
             contents: vec![],
             internal_energy_j: 0.0,
             enabled: false,
+            unit_enabled: false,
             opening: 1.0,
             pump_reversed: false,
             pipe_ends: None,

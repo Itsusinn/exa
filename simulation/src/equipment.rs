@@ -112,6 +112,25 @@ pub fn tank_centroid_height_m(device: &EquipmentSnapshot) -> f64 {
     tank_fill_height_m(device) / 2.0
 }
 
+/// Fixed process model for the 3 x 2 x 3 reboiler. Changing this requires migration.
+pub const REBOILER_VOLUME_M3: f64 = 2.0;
+
+pub fn process_capacity_m3(device: &EquipmentSnapshot) -> f64 {
+    if device.kind == EquipmentKind::Reboiler {
+        REBOILER_VOLUME_M3
+    } else {
+        tank_capacity_m3(device)
+    }
+}
+
+pub fn process_centroid_height_m(device: &EquipmentSnapshot) -> f64 {
+    if device.kind == EquipmentKind::Reboiler {
+        1.0
+    } else {
+        tank_centroid_height_m(device)
+    }
+}
+
 /// The nearest cell-centred row to the axis, retaining local z=0.5 for old tanks.
 pub fn tank_nozzle_z_m(device: &EquipmentSnapshot) -> f32 {
     ((device.size()[0] - 1).max(0) / 2) as f32 + 0.5
@@ -584,12 +603,13 @@ mod tests {
             contents: vec![],
             internal_energy_j: 0.0,
             enabled: false,
+            unit_enabled: false,
             opening: 1.0,
             pump_reversed: false,
             pipe_ends: None,
             tank_size: None,
             column_design: None,
-            thermal: (kind == EquipmentKind::HeatExchanger).then(Default::default),
+            thermal: kind.has_thermal_control().then(Default::default),
             reading: None,
         }
     }

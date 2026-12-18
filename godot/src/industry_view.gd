@@ -20,6 +20,8 @@ var selected_id := 0
 var opened := false
 var placement: Dictionary = {}
 var pump_controls: HBoxContainer
+var unit_controls: HBoxContainer
+var unit_switch: Button
 var valve_controls: HBoxContainer
 var pump_switch: Button
 var pump_direction: Button
@@ -32,12 +34,15 @@ var thermal_controls: VBoxContainer
 var thermal_mode: OptionButton
 var thermal_fraction: SpinBox
 var thermal_target: SpinBox
+var thermal_target_label: Label
 var thermal_apply: Button
 var thermal_reload: Button
 var thermal_facts: Label
 var draft_revision := -1
 var scroll_area: ScrollContainer
 var pending_thermal: Dictionary = {}
+var pending_unit: Variant = null
+var pending_unit_settings: Dictionary = {}
 var route_state: Dictionary = {}
 var route_nodes: Array[MeshInstance3D] = []
 var route_revision := -1
@@ -118,6 +123,7 @@ func _ready() -> void:
 	thermal_controls.add_child(thermal_mode)
 	thermal_fraction = _thermal_number("手动换热比例 (%)",0,100,1,100)
 	thermal_target = _thermal_number("A 侧出口温度目标 (K)",250,600,0.1,330)
+	thermal_target_label = thermal_target.get_parent().get_child(0) as Label
 	var thermal_buttons := HBoxContainer.new()
 	thermal_controls.add_child(thermal_buttons)
 	thermal_apply = Button.new()
@@ -130,6 +136,12 @@ func _ready() -> void:
 	thermal_reload.pressed.connect(func():
 		if records.has(selected_id): _load_thermal_draft(records[selected_id]))
 	thermal_buttons.add_child(thermal_reload)
+	unit_controls = HBoxContainer.new()
+	column.add_child(unit_controls)
+	unit_switch = Button.new()
+	unit_switch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	unit_switch.pressed.connect(_toggle_unit)
+	unit_controls.add_child(unit_switch)
 	pump_controls = HBoxContainer.new()
 	column.add_child(pump_controls)
 	pump_switch = Button.new()
@@ -296,15 +308,23 @@ func update_view(host: Node3D) -> void:
 		else:
 			if pending_revision >= 0 and records[selected_id].revision != pending_revision:
 				pending_revision = -1
-				if not pending_thermal.is_empty() and records[selected_id].get("thermal",{}) != pending_thermal:
+				if pending_unit != null and records[selected_id].get("unit_enabled",false) != pending_unit:
+					feedback.text = "单元状态已被其他操作更新，请核对后重试。"
+				elif not pending_thermal.is_empty() and records[selected_id].get("thermal",{}) != pending_thermal:
 					feedback.text = "设备设置已被其他操作更新，请读取当前设置。"
 				else:
 					feedback.text = "设置已同步"
 					if not pending_thermal.is_empty(): draft_revision = records[selected_id].revision
+					if pending_unit != null and records[selected_id].get("thermal",{}) == pending_unit_settings:
+						draft_revision = records[selected_id].revision
 				pending_thermal.clear()
+				pending_unit = null
+				pending_unit_settings.clear()
 			elif pending_revision >= 0 and Time.get_ticks_msec()-pending_since > 2000:
 				pending_revision = -1
 				pending_thermal.clear()
+				pending_unit = null
+				pending_unit_settings.clear()
 				feedback.text = "未确认更改，请查看状态后重试"
 			if not host.state.container_error.is_empty(): feedback.text = host.state.container_error
 			_describe(records[selected_id])
@@ -384,6 +404,8 @@ func show_device(device: Dictionary) -> void:
 	opened = true
 	pending_revision = -1
 	pending_thermal.clear()
+	pending_unit = null
+	pending_unit_settings.clear()
 	feedback.text = ""
 	assembly_display_key = ""
 	scroll_area.scroll_vertical = 0
@@ -403,9 +425,12 @@ func _describe(device: Dictionary) -> void:
 	if device.kind in [7,8,9,10,11]:
 		for port in device.ports:
 			lines.append("%d %s · %s" % [port.id,port.role,_port_direction(port.normal)])
-		if device.kind in [9,10,11]: lines.append("规划设备 · 尚未运行；接入管组暂停并保留物料。")
-		if device.kind in [9,10]: lines.append("公用工程接口已预留，本阶段不检查供热或冷却能力。")
+		if device.kind in [9,10,11]:
+			lines.append("单元已启用" if device.unit_enabled else "单元已停止 · 连通组保留现有物料")
+			lines.append("连接蒸馏塔时整组暂停；当前支持独立单元试验。")
+		if device.kind in [9,10]: lines.append("换热使用实际冷热水流；温差或流量不足时能力受限。")
 	if device.kind in [0,4]: lines.append("直径 %d m · 高度 %d m · 有效容量 %.1f L" % [device.diameter,device.height,device.design_capacity_m3*1000])
+	elif device.kind == 10: lines.append("有效工艺容积 %.1f L · 真实持液与气液平衡" % (device.design_capacity_m3*1000))
 	if device.kind == 1 and device.get("pipe_ends",[]).size() == 2:
 		var faces := ["−X","+X","−Y","+Y","−Z","+Z"]
 		lines.append("接头  %s ↔ %s" % [faces[device.pipe_ends[0]],faces[device.pipe_ends[1]]])
@@ -424,12 +449,12 @@ func _describe(device: Dictionary) -> void:
 		var statuses := {"disconnected":"未连通","closed":"已隔离","flowing":"输送中","idle":"静止"}
 		lines.append("状态  %s" % statuses.get(reading.status,reading.status))
 		if not str(reading.status).begins_with("暂停："):
-			if device.kind in [0,4]:
+			if device.kind in [0,4,10]:
 				lines.append("液量  %.1f / %.1f L" % [reading.volume_m3*1000,reading.capacity_m3*1000])
 			# A heat exchanger has two independent passages, not one aggregate stream.
 			# Its temperatures and signed flows are presented per side below.
-			if device.kind not in [5,7,8,9,10,11]:
-				lines.append("绝对压力  %s · %s %+.3f L/s" % ["未计算" if reading.pressure_pa == null else "%.2f kPa" % (reading.pressure_pa/1000),"净流入" if device.kind in [0,4] else "流量",reading.flow_m3_s*1000])
+			if device.kind not in [5,7,8,9,11]:
+				lines.append("绝对压力  %s · %s %+.3f L/s" % ["未计算" if reading.pressure_pa == null else "%.2f kPa" % (reading.pressure_pa/1000),"净流入" if device.kind in [0,4,10] else "流量",reading.flow_m3_s*1000])
 				if reading.temperature_k != null: lines.append("温度  %.2f K / %.1f °C" % [reading.temperature_k,reading.temperature_k-273.15])
 				else: lines.append("温度  未计算")
 	if device.kind == 2:
@@ -439,9 +464,15 @@ func _describe(device: Dictionary) -> void:
 	if device.kind == 0: lines.append("开口水罐 · 单液态水模型")
 	elif device.kind == 4: lines.append("密闭罐 · PR78 正丁烷 / 正戊烷")
 	elif device.kind == 5: lines.append("橙色 A 侧 / 蓝色 B 侧 · 两流道只交换热量")
+	elif device.kind == 9: lines.append("工艺侧 / 冷却水侧 · 不持液；出口可能部分冷凝")
+	elif device.kind == 10: lines.append("液体口只出液，顶部口只出气；热水与烃不串料")
+	elif device.kind == 11: lines.append("单入口、双出口液体分流 · 不支持多入口、气体或串联三通")
 	_describe_thermal(device,reading.get("thermal",{}))
 	details.text = "\n".join(lines)
 	pump_controls.visible = device.kind == 2
+	unit_controls.visible = device.kind in [9,10,11]
+	unit_switch.text = "停止单元" if device.get("unit_enabled",false) else "启用单元"
+	unit_switch.disabled = pending_revision >= 0
 	valve_controls.visible = device.kind == 3
 	pump_switch.text = "关闭泵" if device.enabled else "启动泵"
 	pump_direction.text = "反转方向"
@@ -477,7 +508,7 @@ func _describe_assembly() -> void:
 		return
 	if report.get("master_id",0) != selected_id:
 		if records[selected_id].kind == 8:
-			assembly_facts.text = "进料罐、回流罐和两产品罐须独立。\n塔顶经冷凝器进入回流罐，经泵和三通分成回流与馏出；塔底经再沸器分成返汽与产品。\n仅检查九条工艺线路，公用工程和实际运行尚未实现。"
+			assembly_facts.text = "进料罐、回流罐和两产品罐须独立。\n塔顶经冷凝器进入回流罐，经泵和三通分成回流与馏出；塔底经再沸器分成返汽与产品。\n仅检查九条工艺线路，不检查公用工程；完整蒸馏塔仍未运行。"
 			return
 		if records[selected_id].kind == 7:
 			assembly_facts.text = "三个独立密闭罐：进料线一泵一阀，两产品线各一阀。\n仅检查外部连接；塔体暂不运行。"
@@ -536,28 +567,51 @@ func _temperature(value: Variant) -> String:
 	return "无有效读数" if value == null else "%.2f K" % value
 
 func _describe_thermal(device: Dictionary, reading: Dictionary) -> void:
-	thermal_controls.visible = device.kind == 5
-	thermal_facts.visible = not reading.is_empty() or device.kind in [4,5]
+	var exchanges: bool = device.kind in [5,9,10]
+	thermal_controls.visible = exchanges
+	thermal_facts.visible = not reading.is_empty() or device.kind in [4,5,9,10]
+	var target_name: String = {5:"A 侧出口温度",9:"工艺出口温度",10:"持液温度"}.get(device.kind,"出口温度")
+	thermal_mode.set_item_text(2,target_name+"控制")
+	thermal_target_label.text = target_name+"目标 (K)"
 	if reading.is_empty():
 		thermal_facts.text = "等待热过程读数"
 		return
-	var qualities := {"available":"有效","no_flow":"无流动（不代表当前流体温度）","unavailable":"不可用"}
+	var qualities := {"available":"有效","no_flow":"无流动","unavailable":"不可用"}
 	var lines := PackedStringArray(["仪表  %s · 接受步 %d" % [qualities.get(reading.quality,reading.quality),reading.sampled_at_tick]])
 	if reading.quality != "unavailable":
 		if reading.vapor_fraction != null:
-			lines.append("气相摩尔分率  %.2f%%" % (reading.vapor_fraction*100.0))
-			lines.append("相库存 (mol)         液相         气相")
-			for i in range(2): lines.append("%s     %.3f     %.3f" % [["正丁烷","正戊烷"][i],reading.liquid_moles[i],reading.vapor_moles[i]])
-		if device.kind == 5:
-			lines.append("传入 A 侧热功率  %+.3f kW" % (reading.heat_w/1000.0))
-			for i in range(2): lines.append("%s  %s → %s · %+.3f L/s" % [["A 橙","B 蓝"][i],_temperature(reading.inlet_temperature_k[i]),_temperature(reading.outlet_temperature_k[i]),reading.flow_m3_s[i]*1000.0])
-	if device.kind == 5:
+			lines.append("%s  %.2f%%" % ["工艺出口气相摩尔分率" if device.kind == 9 else "气相摩尔分率",reading.vapor_fraction*100.0])
+			if device.kind in [4,10]:
+				lines.append("相库存 (mol)         液相         气相")
+				for i in range(2): lines.append("%s     %.3f     %.3f" % [["正丁烷","正戊烷"][i],reading.liquid_moles[i],reading.vapor_moles[i]])
+		if exchanges:
+			lines.append("传入 %s热功率  %+.3f kW" % ["A 侧" if device.kind == 5 else "工艺侧",reading.heat_w/1000.0])
+			var sides: Array = ["A 橙","B 蓝"] if device.kind == 5 else ["工艺","冷却水" if device.kind == 9 else "热水"]
+			for i in range(2):
+				if device.kind == 10 and i == 0:
+					lines.append("持液温度  %s · 工艺净流入 %+.3f L/s" % [_temperature(reading.outlet_temperature_k[i]),reading.flow_m3_s[i]*1000.0])
+				else: lines.append("%s  %s → %s · %+.3f L/s" % [sides[i],_temperature(reading.inlet_temperature_k[i]),_temperature(reading.outlet_temperature_k[i]),reading.flow_m3_s[i]*1000.0])
+	if exchanges:
 		var states := {"off":"关闭","manual":"手动","regulating":"调节中","limited":"受限，未达到目标"}
 		lines.append("热控制  %s" % states.get(reading.control_state,reading.control_state))
 		var applied: Dictionary = device.get("thermal",{})
-		if not applied.is_empty(): lines.append("已应用：模式 %s · 比例 %.0f%% · 目标 %.1f K" % [["关闭","手动","出口温度"][applied.mode],applied.duty_fraction*100.0,applied.target_temperature_k])
+		if not applied.is_empty(): lines.append("已应用：模式 %s · 比例 %.0f%% · 目标 %.1f K" % [["关闭","手动",target_name][applied.mode],applied.duty_fraction*100.0,applied.target_temperature_k])
 		if draft_revision != device.revision: lines.append("设置版本已变化；读取当前设置后再编辑。")
 	thermal_facts.text = "\n".join(lines)
+
+func _toggle_unit() -> void:
+	if not opened or not records.has(selected_id) or pending_revision >= 0: return
+	var device: Dictionary = records[selected_id]
+	var enabled: bool = not device.get("unit_enabled",false)
+	if not host_view.bridge.set_unit_enabled(selected_id,device.revision,enabled,host_view.yaw,host_view.pitch):
+		feedback.text = "控制未发送，请检查连接后重试。"
+		return
+	pending_revision = device.revision
+	pending_since = Time.get_ticks_msec()
+	pending_unit = enabled
+	pending_unit_settings = device.get("thermal",{}).duplicate(true)
+	feedback.text = "等待服务端确认…"
+	_describe(device)
 
 func _configure(field: String, value: Variant) -> void:
 	if not opened or not records.has(selected_id) or pending_revision >= 0: return
@@ -577,6 +631,8 @@ func close() -> void:
 	selected_id = 0
 	pending_revision = -1
 	pending_thermal.clear()
+	pending_unit = null
+	pending_unit_settings.clear()
 	panel.hide()
 
 func clear() -> void:

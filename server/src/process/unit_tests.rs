@@ -1,0 +1,391 @@
+use super::*;
+#[path = "../../tests/support/units_fixture.rs"]
+mod fixture;
+
+fn prepared() -> Vec<EquipmentSnapshot> {
+    let mut ds = fixture::fixture([0, 20, 0]);
+    for (id, n, t) in [
+        (1, [1500.0; 2], 330.0),
+        (3, [7000.0; 2], 330.0),
+        (4, [200.0; 2], 320.0),
+        (5, [200.0; 2], 310.0),
+        (20, [7000.0; 2], 330.0),
+        (22, [7000.0; 2], 330.0),
+        (23, [7000.0; 2], 330.0),
+    ] {
+        charge(ds.get_mut(&id).unwrap(), n, t).unwrap();
+    }
+    fill_water(ds.get_mut(&6).unwrap(), 4000.0, 365.0).unwrap();
+    fill_water(ds.get_mut(&8).unwrap(), 4000.0, 300.0).unwrap();
+    for d in ds.values_mut() {
+        d.unit_enabled = d.kind.is_process_unit();
+    }
+    ds.into_values().collect()
+}
+fn get(ds: &[EquipmentSnapshot], id: u64) -> &EquipmentSnapshot {
+    ds.iter().find(|d| d.id == id).unwrap()
+}
+fn get_mut(ds: &mut [EquipmentSnapshot], id: u64) -> &mut EquipmentSnapshot {
+    ds.iter_mut().find(|d| d.id == id).unwrap()
+}
+fn n(ds: &[EquipmentSnapshot], id: u64) -> [f64; 2] {
+    thermo::amounts_from_materials(&get(ds, id).contents).unwrap()
+}
+fn changed(ds: &[EquipmentSnapshot], next: &[EquipmentSnapshot], id: u64) -> [f64; 2] {
+    let a = n(ds, id);
+    let b = n(next, id);
+    [b[0] - a[0], b[1] - a[1]]
+}
+fn reading(ds: &[EquipmentSnapshot], id: u64) -> &ThermalReading {
+    let d = get(ds, id);
+    assert!(
+        !d.reading.as_ref().unwrap().status.starts_with("暂停"),
+        "device {id}: {:?}",
+        d.reading
+    );
+    d.reading.as_ref().unwrap().thermal.as_ref().unwrap()
+}
+fn group(ds: &[EquipmentSnapshot], id: u64) -> Vec<EquipmentSnapshot> {
+    let connections = links(ds).unwrap();
+    let start = ds.iter().position(|d| d.id == id).unwrap();
+    let mut seen = BTreeSet::from([start]);
+    let mut queue = vec![start];
+    let mut cursor = 0;
+    while cursor < queue.len() {
+        for &(next, _) in connections[queue[cursor]].iter().flatten() {
+            if seen.insert(next) {
+                queue.push(next)
+            }
+        }
+        cursor += 1;
+    }
+    seen.into_iter().map(|i| ds[i].clone()).collect()
+}
+
+#[test]
+fn reboiler_and_condenser_transfer_the_actual_phases_and_conserve_finite_utilities() {
+    let before = prepared();
+    let state = state(get(&before, 1)).unwrap().unwrap().hydro.unwrap();
+    let phase = state.vapor.as_ref().unwrap();
+    let result = crate::process::solve(&before, 0.2).unwrap();
+    let after = &result.devices;
+    let condensate = changed(&before, after, 5);
+    assert!(
+        condensate.iter().sum::<f64>() > 0.0,
+        "{:?}",
+        get(after, 1).reading
+    );
+    assert!(
+        (condensate[0] / condensate.iter().sum::<f64>() - phase.amounts[0] / phase.moles()).abs()
+            < 1e-8
+    );
+    assert!(changed(&before, after, 4).iter().sum::<f64>() > 0.0);
+    assert!(reading(after, 1).heat_w > 0.0);
+    assert!(reading(after, 2).heat_w < 0.0);
+    let outlet = reading(after, 2).vapor_fraction.unwrap();
+    assert!(
+        (0.0..1.0).contains(&outlet),
+        "outlet vapor fraction {outlet}"
+    );
+    assert!(water_moles(get(after, 6)) < water_moles(get(&before, 6)));
+    assert!(water_moles(get(after, 8)) < water_moles(get(&before, 8)));
+    for id in [1, 3, 4, 5] {
+        assert!(get(after, id)
+            .contents
+            .iter()
+            .all(|c| c.material != WATER_MATERIAL));
+    }
+    for id in [6, 7, 8, 9] {
+        assert!(get(after, id)
+            .contents
+            .iter()
+            .all(|c| c.material == WATER_MATERIAL));
+    }
+    audit(&before, &result).unwrap();
+}
+
+#[test]
+fn units_stop_without_mutation_and_independent_splitter_keeps_running() {
+    let mut before = prepared();
+    get_mut(&mut before, 2).unit_enabled = false;
+    let result = crate::process::solve(&before, 0.2).unwrap();
+    for id in [1, 3, 4, 5, 6, 7, 8, 9] {
+        assert_eq!(get(&before, id).contents, get(&result.devices, id).contents);
+        assert_eq!(
+            get(&before, id).internal_energy_j,
+            get(&result.devices, id).internal_energy_j
+        );
+    }
+    assert!(
+        changed(&before, &result.devices, 22).iter().sum::<f64>() > 0.0,
+        "{:?}",
+        get(&result.devices, 21).reading
+    );
+    audit(&before, &result).unwrap();
+}
+
+#[test]
+fn stopped_utility_pumps_cannot_supply_heat_and_temperature_targets_are_limited() {
+    let mut before = prepared();
+    get_mut(&mut before, 11).enabled = false;
+    get_mut(&mut before, 12).enabled = false;
+    let result = crate::process::solve(&before, 0.2).unwrap();
+    assert_eq!(reading(&result.devices, 1).heat_w, 0.0);
+    assert_eq!(reading(&result.devices, 2).heat_w, 0.0);
+    let mut targets = prepared();
+    for (id, t) in [(1, 390.0), (2, 250.0)] {
+        let control = get_mut(&mut targets, id).thermal.as_mut().unwrap();
+        control.mode = HeatControlMode::OutletTemperature;
+        control.target_temperature_k = t;
+    }
+    let result = crate::process::solve(&targets, 0.2).unwrap();
+    assert_eq!(
+        reading(&result.devices, 1).control_state,
+        ControlState::Limited
+    );
+    assert_eq!(
+        reading(&result.devices, 2).control_state,
+        ControlState::Limited
+    );
+    audit(&targets, &result).unwrap();
+}
+
+#[test]
+fn liquid_splitter_uses_branch_resistance_and_rejects_multiple_inlets() {
+    let before = prepared();
+    let base = crate::process::solve(&before, 0.2).unwrap();
+    let a = changed(&before, &base.devices, 22).iter().sum::<f64>();
+    let b = changed(&before, &base.devices, 23).iter().sum::<f64>();
+    assert!(
+        a > b && b > 0.0,
+        "a={a} b={b} {:?}",
+        get(&base.devices, 21).reading
+    );
+    let mut throttled = before.clone();
+    get_mut(&mut throttled, 26).opening = 0.1;
+    let next = crate::process::solve(&throttled, 0.2).unwrap();
+    let ta = changed(&throttled, &next.devices, 22).iter().sum::<f64>();
+    let tb = changed(&throttled, &next.devices, 23).iter().sum::<f64>();
+    assert!(ta / tb < a / b);
+    audit(&throttled, &next).unwrap();
+    let mut wrong = before;
+    for (id, count, t) in [(20, 200.0, 310.0), (22, 7000.0, 330.0), (23, 7000.0, 330.0)] {
+        let d = get_mut(&mut wrong, id);
+        d.contents.clear();
+        d.internal_energy_j = 0.0;
+        charge(d, [count; 2], t).unwrap();
+    }
+    let next = crate::process::solve(&wrong, 0.2).unwrap();
+    for id in [20, 22, 23] {
+        assert_eq!(get(&wrong, id).contents, get(&next.devices, id).contents);
+        assert_eq!(
+            get(&wrong, id).internal_energy_j,
+            get(&next.devices, id).internal_energy_j
+        );
+    }
+    assert!(get(&next.devices, 21)
+        .reading
+        .as_ref()
+        .unwrap()
+        .status
+        .starts_with("暂停"));
+}
+
+#[test]
+fn phase_ports_and_liquid_pumps_do_not_silently_transport_the_wrong_phase() {
+    let before = prepared();
+    let states: Vec<_> = before.iter().map(state).collect::<Result<_, _>>().unwrap();
+    let reb = before.iter().position(|d| d.id == 1).unwrap();
+    let receiver = before.iter().position(|d| d.id == 5).unwrap();
+    assert!(transfer(
+        &before,
+        &states,
+        End {
+            device: reb,
+            port: 2
+        },
+        End {
+            device: receiver,
+            port: 0
+        },
+        0.001,
+        0.2,
+        PUMP_PRESSURE_PA,
+        vec![],
+        false
+    )
+    .is_err());
+    assert!(transfer(
+        &before,
+        &states,
+        End {
+            device: receiver,
+            port: 0
+        },
+        End {
+            device: reb,
+            port: 2
+        },
+        0.001,
+        0.2,
+        0.0,
+        vec![],
+        false
+    )
+    .is_err());
+    let mut dry = get(&before, 1).clone();
+    dry.contents.clear();
+    dry.internal_energy_j = 0.0;
+    charge(&mut dry, [1.0; 2], 350.0).unwrap();
+    let state = state(&dry).unwrap().unwrap().hydro.unwrap();
+    assert!(state.liquid.is_none());
+    let mut ds = group(&before, 1);
+    *get_mut(&mut ds, 1) = dry;
+    // Isolate the pool with the real finite utility route, closing both process valves.
+    get_mut(&mut ds, 13).opening = 0.0;
+    get_mut(&mut ds, 14).opening = 0.0;
+    let states: Vec<_> = ds
+        .iter()
+        .map(super::state)
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let reb = ds.iter().position(|d| d.id == 1).unwrap();
+    let lines = lines(&ds, &links(&ds).unwrap()).unwrap();
+    let hot = lines
+        .iter()
+        .find(|line| line.passages.iter().any(|p| p.device == reb && p.side == 1))
+        .unwrap();
+    let mut transfers = vec![plan_line(&ds, &states, hot, 0.2).unwrap().unwrap()];
+    let hot_before = transfers[0].packet.h;
+    let (readings, _) = exchange(&ds, &states, &mut transfers, 0.2).unwrap();
+    assert_eq!(readings[&reb].heat_w, 0.0);
+    assert_eq!(transfers[0].packet.h, hot_before);
+    // A pure-gas feed must not enter the separate liquid inlet either.
+    let source = ds.iter().position(|d| d.id == 3).unwrap();
+    let d = &mut ds[source];
+    d.contents.clear();
+    d.internal_energy_j = 0.0;
+    charge(d, [1.0; 2], 350.0).unwrap();
+    let states: Vec<_> = ds
+        .iter()
+        .map(super::state)
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(transfer(
+        &ds,
+        &states,
+        End {
+            device: source,
+            port: 1
+        },
+        End {
+            device: reb,
+            port: 0
+        },
+        0.001,
+        0.2,
+        0.0,
+        vec![],
+        false
+    )
+    .err()
+    .unwrap()
+    .contains("requires liquid"));
+}
+
+#[test]
+fn splitter_refuses_pressure_drop_flashing_and_retains_both_component_inventories() {
+    let mut before = prepared();
+    for id in [22, 23] {
+        let d = get_mut(&mut before, id);
+        d.contents.clear();
+        d.internal_energy_j = 0.0;
+        charge(d, [200.0; 2], 310.0).unwrap();
+    }
+    let after = crate::process::solve(&before, 0.2).unwrap();
+    for id in [20, 22, 23] {
+        assert_eq!(get(&before, id).contents, get(&after.devices, id).contents);
+        assert_eq!(
+            get(&before, id).internal_energy_j,
+            get(&after.devices, id).internal_energy_j
+        );
+    }
+    assert!(get(&after.devices, 21)
+        .reading
+        .as_ref()
+        .unwrap()
+        .status
+        .contains("flashes"));
+    audit(&before, &after).unwrap();
+}
+
+#[test]
+fn backpressure_and_wrong_utility_material_reject_the_whole_process_proposal() {
+    let mut before = prepared();
+    let d = get_mut(&mut before, 5);
+    let compressed = thermo::tp(330.0, 1_990_000.0, [1.0; 2]).unwrap();
+    let n = process_capacity_m3(d) / compressed.volume_m3;
+    d.contents.clear();
+    d.internal_energy_j = 0.0;
+    charge(d, [n; 2], 330.0).unwrap();
+    let after = crate::process::solve(&before, 0.2).unwrap();
+    for id in [1, 3, 4, 5, 6, 7, 8, 9] {
+        assert_eq!(get(&before, id).contents, get(&after.devices, id).contents);
+        assert_eq!(
+            get(&before, id).internal_energy_j,
+            get(&after.devices, id).internal_energy_j
+        );
+    }
+    assert!(get(&after.devices, 1)
+        .reading
+        .as_ref()
+        .unwrap()
+        .status
+        .starts_with("暂停"));
+    let mut wrong = prepared();
+    let d = get_mut(&mut wrong, 3);
+    d.kind = EquipmentKind::Tank;
+    d.contents.clear();
+    d.internal_energy_j = 0.0;
+    fill_water(d, 4000.0, 330.0).unwrap();
+    let after = crate::process::solve(&wrong, 0.2).unwrap();
+    for id in [1, 3, 4, 5, 6, 7, 8, 9] {
+        assert_eq!(get(&wrong, id).contents, get(&after.devices, id).contents);
+        assert_eq!(
+            get(&wrong, id).internal_energy_j,
+            get(&after.devices, id).internal_energy_j
+        );
+    }
+    assert!(get(&after.devices, 1)
+        .reading
+        .as_ref()
+        .unwrap()
+        .status
+        .contains("water"));
+}
+
+#[test]
+fn process_solution_is_independent_of_equipment_identity_order() {
+    let before = prepared();
+    let baseline = crate::process::solve(&before, 0.2).unwrap();
+    let mut reordered = before.clone();
+    for d in &mut reordered {
+        d.id = 10000 - d.id;
+    }
+    reordered.reverse();
+    let after = crate::process::solve(&reordered, 0.2).unwrap();
+    for d in &baseline.devices {
+        let other = get(&after.devices, 10000 - d.id);
+        assert_eq!(d.contents.len(), other.contents.len());
+        for (a, b) in d.contents.iter().zip(&other.contents) {
+            assert_eq!(a.material, b.material);
+            assert!((a.moles - b.moles).abs() < 1e-8, "id {}", d.id);
+        }
+        assert!(
+            (d.internal_energy_j - other.internal_energy_j).abs() < 1e-5,
+            "id {}",
+            d.id
+        );
+    }
+    assert!((baseline.pump_work_j - after.pump_work_j).abs() < 1e-6);
+}
