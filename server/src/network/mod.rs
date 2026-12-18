@@ -116,12 +116,16 @@ async fn serve_loop(
                 saves.reap();
                 wm.with(|world| {
                     world.tick();
-                    distant.poll(world);
+                    distant.tick(world);
                     saves.start(world);
                 }).await;
                 designer.poll().await;
                 // A busy authority tick must give the QUIC writer/readers an
                 // opportunity to run, including on current-thread runtimes.
+                tokio::task::yield_now().await;
+            }
+            Some(outputs) = distant.next(), if distant.running() => {
+                wm.with(|world| distant.complete(world, outputs)).await;
                 tokio::task::yield_now().await;
             }
             _ = industry_clock.tick() => {
@@ -179,9 +183,9 @@ async fn serve_loop(
         }
     }
 
-    // Preview jobs have immutable inputs and never need to access the authority.
-    drop(distant);
     endpoint.close(0u32.into(), b"shutdown");
+    // Cancel immutable previews; no preview can publish into a later session.
+    distant.shutdown().await;
     // Handlers can still be waiting for a command result or trying to submit
     // Logout. Drain until the last sender is dropped before joining any of them.
     drop(commands);

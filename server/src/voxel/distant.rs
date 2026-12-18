@@ -18,7 +18,7 @@ const SOURCE_ENTRIES: usize = 131072;
 const SOURCE_BYTES: usize = 32 * 1024 * 1024;
 const TILE_ENTRIES: usize = 2048;
 const TILE_BYTES: usize = 32 * 1024 * 1024;
-const CACHE_PATCHES: usize = 32;
+pub(crate) const CACHE_PATCHES: usize = 32;
 const QUEUE_RESERVE: usize = SECTIONS_PER_COLUMN + 4;
 const SEND_BYTES: usize = 64 * 1024;
 type Key = DistantTileKey;
@@ -268,7 +268,7 @@ impl State {
 }
 
 pub(crate) struct Input {
-    column: [i32; 2],
+    pub(crate) column: [i32; 2],
     minimum: u8,
     revision: u64,
     seed: u64,
@@ -410,7 +410,26 @@ impl VoxelWorld {
         }
     }
 
-    pub(crate) fn distant_input(&mut self) -> Vec<Input> {
+    #[cfg(test)]
+    pub(crate) fn cold_preview_count(&self) -> usize {
+        self.distant
+            .sources
+            .values()
+            .filter(|source| !source.known)
+            .count()
+    }
+
+    #[cfg(test)]
+    fn distant_input(&mut self) -> Vec<Input> {
+        let mut patches = CACHE_PATCHES;
+        self.distant_batch(BTreeSet::new(), &mut patches)
+    }
+
+    pub(crate) fn distant_batch(
+        &mut self,
+        mut selected: BTreeSet<[i32; 2]>,
+        patches: &mut usize,
+    ) -> Vec<Input> {
         let mut players: Vec<_> = self.players.iter().collect();
         players.sort_by_key(|(id, _)| **id);
         if players.is_empty() {
@@ -420,9 +439,8 @@ impl VoxelWorld {
         players.rotate_left(start);
         self.distant.turn = self.distant.turn.wrapping_add(1);
         let mut requests = Vec::new();
-        let mut selected = BTreeSet::new();
-        let mut patches = CACHE_PATCHES;
         for _ in 0..BATCH_COLUMNS {
+            let before = requests.len();
             for (_, p) in &players {
                 if requests.len() == BATCH_COLUMNS {
                     break;
@@ -438,11 +456,14 @@ impl VoxelWorld {
                     &p.distant.sent,
                     &self.terrain,
                     &selected,
-                    &mut patches,
+                    patches,
                 ) {
                     selected.insert(column);
                     requests.push((column, minimum));
                 }
+            }
+            if requests.len() == before || requests.len() == BATCH_COLUMNS {
+                break;
             }
         }
         requests
