@@ -4,6 +4,11 @@ extends RefCounted
 const Library = preload("res://assets/industry/chemical_equipment.glb")
 const PumpDirection = preload("res://src/pump_direction.gd")
 const SurfaceMaterials = preload("res://src/industry_materials.gd")
+# Stable presentation IDs from godot-extension/src/equipment.rs, not protocol ordinals.
+enum Kind {
+	TANK = 0, PIPE = 1, PUMP = 2, VALVE = 3, VESSEL = 4, HEAT_EXCHANGER = 5,
+	PIPE_RACK = 6, COLUMN = 7, REFLUX_COLUMN = 8, CONDENSER = 9, REBOILER = 10, TEE = 11,
+}
 var components: Dictionary = {}
 var surfaces: Dictionary = {}
 var accents: Array[StandardMaterial3D] = []
@@ -61,34 +66,37 @@ func build(layout: Dictionary) -> ArrayMesh:
 	if layout.is_empty(): return ArrayMesh.new()
 	var kind: int = layout.kind
 	var axis: int = layout.axis
-	if kind in [0,4,7,8]:
+	var tank: bool = layout.tank
+	var column := kind in [Kind.COLUMN,Kind.REFLUX_COLUMN]
+	var joint := kind in [Kind.PIPE,Kind.TEE]
+	if tank or column:
 		_vessel(layout)
-	elif kind in [2,3]:
+	elif kind in [Kind.PUMP,Kind.VALVE]:
 		var basis := PumpDirection.direction_basis(axis,false)
-		_part("pump" if kind == 2 else "valve",Vector3.ONE*0.5-basis*(Vector3.ONE*0.5),Vector3.ONE,basis)
-	elif kind == 5:
+		_part("pump" if kind == Kind.PUMP else "valve",Vector3.ONE*0.5-basis*(Vector3.ONE*0.5),Vector3.ONE,basis)
+	elif kind == Kind.HEAT_EXCHANGER:
 		_part("heat_exchanger")
-	elif kind == 6:
+	elif kind == Kind.PIPE_RACK:
 		var basis := Basis(Vector3.UP,PI*0.5) if axis == 2 else Basis.IDENTITY
 		_part("pipe_rack",Vector3.ONE*0.5-basis*(Vector3.ONE*0.5),Vector3.ONE,basis)
-	elif kind in [9,10]:
-		_part("condenser" if kind == 9 else "reboiler")
+	elif kind in [Kind.CONDENSER,Kind.REBOILER]:
+		_part("condenser" if kind == Kind.CONDENSER else "reboiler")
 		_part("gauge",Vector3(1.5,1.25,0.87))
-	elif kind in [1,11]:
+	elif joint:
 		_part("pipe_joint",Vector3.ONE*0.5)
 	for port in layout.ports:
 		var direction := -Vector3(port.normal)
 		var basis := _along(direction)
-		var length := 0.5 if kind in [1,11] else 0.3
-		if kind in [0,4,7,8]: length = layout.nozzle_length
+		var length := 0.5 if joint else 0.3
+		if tank or column: length = layout.nozzle_length
 		var position: Vector3 = port.position
 		_part("pipe_shaft",position,Vector3(length,1,1),basis)
 		_part("port_flange",position,Vector3.ONE,basis)
-		if kind not in [1,6,11]:
+		if not joint and kind != Kind.PIPE_RACK:
 			var colour := 1 if port.circuit == 1 else 0
-			if kind in [0,4]: colour = 3
-			if kind in [7,8]: colour = [2,3,0,1,0][port.id]
-			if kind in [9,10]: colour = (1 if kind == 9 else 0) if port.circuit == 1 else 3
+			if tank: colour = 3
+			if column: colour = [2,3,0,1,0][port.id]
+			if kind in [Kind.CONDENSER,Kind.REBOILER]: colour = (1 if kind == Kind.CONDENSER else 0) if port.circuit == 1 else 3
 			_part("pipe_shaft",position+direction*0.05,Vector3(0.065,1.12,1.12),basis,accents[colour])
 	var result := ArrayMesh.new()
 	for tool: SurfaceTool in surfaces.values():
@@ -105,15 +113,15 @@ func _vessel(layout: Dictionary) -> void:
 	var origin := Vector3(centre,0,centre)
 	_part("plinth",origin+Vector3(0,0.015,0),Vector3(radius,0.14,radius))
 	var top := height-0.17
-	var head := 0.0 if kind == 0 else 0.28
+	var head := 0.0 if kind == Kind.TANK else 0.28
 	_part("open_shell",origin+Vector3(0,0.15,0),Vector3(radius,top-head-0.15,radius))
 	if head > 0:
 		_part("dished_head",origin+Vector3(0,top-head,0),Vector3(radius,head,radius))
-	if kind == 4:
+	if kind == Kind.VESSEL:
 		_part("plinth",origin+Vector3(0,height-0.20,0),Vector3(0.20,0.19,0.20))
 	for y in [0.18,top-head-0.08]:
 		_part("shell_band",origin+Vector3(0,y,0),Vector3(radius+0.02,0.065,radius+0.02))
-	if kind in [7,8]:
+	if kind in [Kind.COLUMN,Kind.REFLUX_COLUMN]:
 		# Tray spacing is cosmetic; feed band follows the authoritative feed port.
 		for y in range(1,int(height)-1):
 			_part("shell_band",origin+Vector3(0,y+0.46,0),Vector3(radius+0.025,0.055,radius+0.025))

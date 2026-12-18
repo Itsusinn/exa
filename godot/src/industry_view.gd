@@ -3,6 +3,17 @@ extends Node3D
 const Palette = preload("res://src/interface_theme.gd")
 const PumpDirection = preload("res://src/pump_direction.gd")
 const IndustryModels = preload("res://src/industry_models.gd")
+const Kind = IndustryModels.Kind
+const ASSEMBLY_ACTIONS = {
+	Kind.HEAT_EXCHANGER:"检查换热单元结构",
+	Kind.COLUMN:"检查三罐外部接管",
+	Kind.REFLUX_COLUMN:"检查冷凝、回流与再沸工艺接管",
+}
+const THERMAL_TARGETS = {
+	Kind.HEAT_EXCHANGER:"A 侧出口温度",
+	Kind.CONDENSER:"工艺出口温度",
+	Kind.REBOILER:"持液温度",
+}
 var model_library = IndustryModels.new()
 var nodes: Dictionary = {}
 var arrows: Dictionary = {}
@@ -237,7 +248,7 @@ func show_build(host: Node3D) -> bool:
 	close()
 	host_view = host
 	build_opened = true
-	var reflux: bool = host.bridge.column_build_kind() == 8
+	var reflux: bool = host.bridge.column_build_kind() == Kind.REFLUX_COLUMN
 	build_title.text = ("回流蒸馏塔 · 已冻结设计" if reflux else "蒸馏塔 · 已冻结设计") if column else "%s · 建造规格" % spec.name
 	build_diameter.get_parent().visible = not column
 	build_height.get_parent().visible = not column
@@ -291,7 +302,7 @@ func update_view(host: Node3D) -> void:
 				node.mesh = shape_mesh(host,device.kind,device.axis,device.get("pipe_ends",[]),device.get("diameter",2),device.get("height",3),device.get("column_design",{}))
 				node.set_meta("shape",shape_key)
 			if node.position != Vector3(device.origin): node.position = Vector3(device.origin)
-			if device.kind == 2:
+			if device.kind == Kind.PUMP:
 				if not arrows.has(device.id): arrows[device.id] = _new_arrow(node)
 				_set_arrow(arrows[device.id],device.axis,device.pump_reversed)
 			elif arrows.has(device.id):
@@ -332,7 +343,7 @@ func update_view(host: Node3D) -> void:
 	_update_route(host)
 	placement = host.bridge.equipment_preview(host.yaw,host.pitch) if host.captured and not opened and not route_state.get("active",false) else {}
 	preview.visible = not placement.is_empty()
-	preview_arrow.visible = preview.visible and placement.get("kind",-1) == 2
+	preview_arrow.visible = preview.visible and placement.get("kind",-1) == Kind.PUMP
 	if preview.visible:
 		preview.mesh = shape_mesh(host,placement.kind,placement.axis,[],placement.get("diameter",2),placement.get("height",3),placement.get("column_design",{}))
 		preview.position = Vector3(placement.origin)
@@ -373,7 +384,7 @@ func _update_route(host: Node3D) -> void:
 		var cell: Dictionary = cells[i]
 		var shape := Vector2i(cell.first,cell.second)
 		if route_nodes[i].get_meta("route_shape",Vector2i(-1,-1)) != shape:
-			route_nodes[i].mesh = shape_mesh(host,1,0,[cell.first,cell.second])
+			route_nodes[i].mesh = shape_mesh(host,Kind.PIPE,0,[cell.first,cell.second])
 			route_nodes[i].set_meta("route_shape",shape)
 		route_nodes[i].position = Vector3(cell.origin)
 		route_nodes[i].show()
@@ -414,29 +425,33 @@ func show_device(device: Dictionary) -> void:
 	panel.show()
 
 func _describe(device: Dictionary) -> void:
+	var tank: bool = device.tank
+	var stores_liquid: bool = tank or device.kind == Kind.REBOILER
+	var planning: bool = device.planning
+	var process_unit: bool = device.process_unit
 	var lines := PackedStringArray(["%s  #%d" % [device.name,device.id], "位置  %s" % device.origin])
-	if device.kind in [7,8]:
+	if device.kind in [Kind.COLUMN,Kind.REFLUX_COLUMN]:
 		var design: Dictionary = device.column_design
 		var spec: Dictionary = design.spec
 		lines.append("直径 %d m · 高度 %d m · %d 板 · 进料板 %d" % [design.diameter,spec.trays+2,spec.trays,spec.feed_tray])
 		lines.append("设计进料 %.3f mol/s · 丁烷 %.3f · %.2f K · %.1f kPa\n回流比 %.3f · 馏出比例 %.3f" % [spec.feed_mol_s,spec.butane_fraction,spec.feed_temperature_k,spec.pressure_pa/1000.0,spec.reflux_ratio,spec.distillate_fraction])
 		lines.append("未运行 · 仅保存结构参数，未绑定数值审计")
-		lines.append("工艺接管检查不包含冷却水/热媒系统，也不代表热工合格。" if device.kind == 8 else "三罐接管检查不代表完整冷凝、回流、再沸装置或热工合格。")
-	if device.kind in [7,8,9,10,11]:
+		lines.append("工艺接管检查不包含冷却水/热媒系统，也不代表热工合格。" if device.kind == Kind.REFLUX_COLUMN else "三罐接管检查不代表完整冷凝、回流、再沸装置或热工合格。")
+	if planning or process_unit:
 		for port in device.ports:
 			lines.append("%d %s · %s" % [port.id,port.role,_port_direction(port.normal)])
-		if device.kind in [9,10,11]:
+		if process_unit:
 			lines.append("单元已启用" if device.unit_enabled else "单元已停止 · 连通组保留现有物料")
 			lines.append("连接蒸馏塔时整组暂停；当前支持独立单元试验。")
-		if device.kind in [9,10]: lines.append("换热使用实际冷热水流；温差或流量不足时能力受限。")
-	if device.kind in [0,4]: lines.append("直径 %d m · 高度 %d m · 有效容量 %.1f L" % [device.diameter,device.height,device.design_capacity_m3*1000])
-	elif device.kind == 10: lines.append("有效工艺容积 %.1f L · 真实持液与气液平衡" % (device.design_capacity_m3*1000))
-	if device.kind == 1 and device.get("pipe_ends",[]).size() == 2:
+		if device.thermal_control: lines.append("换热使用实际冷热水流；温差或流量不足时能力受限。")
+	if tank: lines.append("直径 %d m · 高度 %d m · 有效容量 %.1f L" % [device.diameter,device.height,device.design_capacity_m3*1000])
+	elif device.kind == Kind.REBOILER: lines.append("有效工艺容积 %.1f L · 真实持液与气液平衡" % (device.design_capacity_m3*1000))
+	if device.kind == Kind.PIPE and device.get("pipe_ends",[]).size() == 2:
 		var faces := ["−X","+X","−Y","+Y","−Z","+Z"]
 		lines.append("接头  %s ↔ %s" % [faces[device.pipe_ends[0]],faces[device.pipe_ends[1]]])
-	elif device.kind == 11: lines.append("三通朝向 %d / 12 · R 切换建造朝向" % [device.axis+1])
-	elif device.kind not in [0,4]: lines.append("方向  %s 轴 · %d 个端口" % [["X","Y","Z"][device.axis],device.ports.size()])
-	if device.kind == 6 and records.values().any(func(other): return other.kind == 1 and other.origin == device.origin):
+	elif device.kind == Kind.TEE: lines.append("三通朝向 %d / %d · R 切换建造朝向" % [device.axis+1,device.axis_count])
+	elif not tank: lines.append("方向  %s 轴 · %d 个端口" % [["X","Y","Z"][device.axis],device.ports.size()])
+	if device.kind == Kind.PIPE_RACK and records.values().any(func(other): return other.kind == Kind.PIPE and other.origin == device.origin):
 		lines.append("正在承托管道 · 先拆管后拆架")
 	elif device.empty: lines.append("库存为空 · 可拆除回收")
 	else:
@@ -449,31 +464,31 @@ func _describe(device: Dictionary) -> void:
 		var statuses := {"disconnected":"未连通","closed":"已隔离","flowing":"输送中","idle":"静止"}
 		lines.append("状态  %s" % statuses.get(reading.status,reading.status))
 		if not str(reading.status).begins_with("暂停："):
-			if device.kind in [0,4,10]:
+			if stores_liquid:
 				lines.append("液量  %.1f / %.1f L" % [reading.volume_m3*1000,reading.capacity_m3*1000])
 			# A heat exchanger has two independent passages, not one aggregate stream.
 			# Its temperatures and signed flows are presented per side below.
-			if device.kind not in [5,7,8,9,11]:
-				lines.append("绝对压力  %s · %s %+.3f L/s" % ["未计算" if reading.pressure_pa == null else "%.2f kPa" % (reading.pressure_pa/1000),"净流入" if device.kind in [0,4,10] else "流量",reading.flow_m3_s*1000])
+			if not planning and device.kind not in [Kind.HEAT_EXCHANGER,Kind.CONDENSER,Kind.TEE]:
+				lines.append("绝对压力  %s · %s %+.3f L/s" % ["未计算" if reading.pressure_pa == null else "%.2f kPa" % (reading.pressure_pa/1000),"净流入" if stores_liquid else "流量",reading.flow_m3_s*1000])
 				if reading.temperature_k != null: lines.append("温度  %.2f K / %.1f °C" % [reading.temperature_k,reading.temperature_k-273.15])
 				else: lines.append("温度  未计算")
-	if device.kind == 2:
+	if device.kind == Kind.PUMP:
 		lines.append("测试动力 · 关闭时隔离流路")
 		lines.append("输送方向  %s%s" % ["−" if device.pump_reversed else "+",["X","Y","Z"][device.axis]])
-	elif device.kind == 3: lines.append("阀门开度  %.0f%%" % (device.opening*100))
-	if device.kind == 0: lines.append("开口水罐 · 单液态水模型")
-	elif device.kind == 4: lines.append("密闭罐 · PR78 正丁烷 / 正戊烷")
-	elif device.kind == 5: lines.append("橙色 A 侧 / 蓝色 B 侧 · 两流道只交换热量")
-	elif device.kind == 9: lines.append("工艺侧 / 冷却水侧 · 不持液；出口可能部分冷凝")
-	elif device.kind == 10: lines.append("液体口只出液，顶部口只出气；热水与烃不串料")
-	elif device.kind == 11: lines.append("单入口、双出口液体分流 · 不支持多入口、气体或串联三通")
+	elif device.kind == Kind.VALVE: lines.append("阀门开度  %.0f%%" % (device.opening*100))
+	if device.kind == Kind.TANK: lines.append("开口水罐 · 单液态水模型")
+	elif device.kind == Kind.VESSEL: lines.append("密闭罐 · PR78 正丁烷 / 正戊烷")
+	elif device.kind == Kind.HEAT_EXCHANGER: lines.append("橙色 A 侧 / 蓝色 B 侧 · 两流道只交换热量")
+	elif device.kind == Kind.CONDENSER: lines.append("工艺侧 / 冷却水侧 · 不持液；出口可能部分冷凝")
+	elif device.kind == Kind.REBOILER: lines.append("液体口只出液，顶部口只出气；热水与烃不串料")
+	elif device.kind == Kind.TEE: lines.append("单入口、双出口液体分流 · 不支持多入口、气体或串联三通")
 	_describe_thermal(device,reading.get("thermal",{}))
 	details.text = "\n".join(lines)
-	pump_controls.visible = device.kind == 2
-	unit_controls.visible = device.kind in [9,10,11]
+	pump_controls.visible = device.kind == Kind.PUMP
+	unit_controls.visible = process_unit
 	unit_switch.text = "停止单元" if device.get("unit_enabled",false) else "启用单元"
 	unit_switch.disabled = pending_revision >= 0
-	valve_controls.visible = device.kind == 3
+	valve_controls.visible = device.kind == Kind.VALVE
 	pump_switch.text = "关闭泵" if device.enabled else "启动泵"
 	pump_direction.text = "反转方向"
 	pump_switch.disabled = pending_revision >= 0
@@ -482,10 +497,11 @@ func _describe(device: Dictionary) -> void:
 		valve_buttons[index].disabled = pending_revision >= 0 or is_equal_approx(device.opening,index*0.25)
 	thermal_apply.disabled = pending_revision >= 0
 	thermal_reload.disabled = pending_revision >= 0
-	assembly_button.visible = device.kind in [5,7,8]
-	assembly_button.text = {5:"检查换热单元结构",7:"检查三罐外部接管",8:"检查冷凝、回流与再沸工艺接管"}.get(device.kind,"")
-	assembly_facts.visible = device.kind in [5,7,8]
-	if device.kind in [5,7,8]: _describe_assembly()
+	var assembly: bool = device.assembly_check
+	assembly_button.visible = assembly
+	assembly_button.text = ASSEMBLY_ACTIONS.get(device.kind,"检查设备结构")
+	assembly_facts.visible = assembly
+	if assembly: _describe_assembly()
 
 func _port_direction(normal: Vector3i) -> String:
 	if normal.x != 0: return "−X" if normal.x < 0 else "+X"
@@ -495,7 +511,7 @@ func _port_direction(normal: Vector3i) -> String:
 func _check_assembly() -> void:
 	if not opened or not records.has(selected_id): return
 	var device: Dictionary = records[selected_id]
-	if device.kind not in [5,7,8]: return
+	if not device.assembly_check: return
 	assembly_started = Time.get_ticks_msec()
 	host_view.bridge.check_assembly(selected_id,device.revision,host_view.yaw,host_view.pitch)
 	_describe_assembly()
@@ -507,10 +523,10 @@ func _describe_assembly() -> void:
 		assembly_facts.text = "等待结构检查…" if assembly_button.disabled else "尚未收到检查结果，可重新检查。"
 		return
 	if report.get("master_id",0) != selected_id:
-		if records[selected_id].kind == 8:
+		if records[selected_id].kind == Kind.REFLUX_COLUMN:
 			assembly_facts.text = "进料罐、回流罐和两产品罐须独立。\n塔顶经冷凝器进入回流罐，经泵和三通分成回流与馏出；塔底经再沸器分成返汽与产品。\n仅检查九条工艺线路，不检查公用工程；完整蒸馏塔仍未运行。"
 			return
-		if records[selected_id].kind == 7:
+		if records[selected_id].kind == Kind.COLUMN:
 			assembly_facts.text = "三个独立密闭罐：进料线一泵一阀，两产品线各一阀。\n仅检查外部连接；塔体暂不运行。"
 			return
 		assembly_facts.text = "模板：两侧各有独立进出罐；每条进料线有一泵一阀。\n仅检查连接与部件，设备运行不受此检查限制。"
@@ -521,10 +537,14 @@ func _describe_assembly() -> void:
 		scroll_area.set_deferred("scroll_vertical",int(assembly_button.position.y))
 	var statuses := {"complete":"结构完整","incomplete":"结构不完整","stale":"结构已变化，请重新检查","rejected":"检查未执行"}
 	var lines := PackedStringArray([statuses.get(report.status,report.status),report.message])
-	var labels: Array = {5:["A 进料","A 出料","B 进料","B 出料"],7:["进料","塔顶产品","塔底产品"],8:["进料","塔顶蒸气","冷凝液","回流泵至三通","回流返回","馏出产品","塔底至再沸器","再沸蒸气返回","塔底产品"]}.get(records[selected_id].kind,[])
+	var labels: Array = {
+		Kind.HEAT_EXCHANGER:["A 进料","A 出料","B 进料","B 出料"],
+		Kind.COLUMN:["进料","塔顶产品","塔底产品"],
+		Kind.REFLUX_COLUMN:["进料","塔顶蒸气","冷凝液","回流泵至三通","回流返回","馏出产品","塔底至再沸器","再沸蒸气返回","塔底产品"],
+	}.get(records[selected_id].kind,[])
 	for line in report.get("lines",[]):
 		var label: String = labels[line.port] if line.port >= 0 and line.port < labels.size() else "线路 %d" % line.port
-		lines.append(line.message if records[selected_id].kind == 8 else "%s：%s" % [label,line.message])
+		lines.append(line.message if records[selected_id].kind == Kind.REFLUX_COLUMN else "%s：%s" % [label,line.message])
 		var parts := PackedStringArray()
 		for part in [["tank_id","罐"],["pump_id","泵"],["valve_id","阀"]]:
 			if line.get(part[0],0) > 0: parts.append("%s #%d" % [part[1],line[part[0]]])
@@ -557,6 +577,7 @@ func _load_thermal_draft(device: Dictionary) -> void:
 
 func _apply_thermal() -> void:
 	if not opened or not records.has(selected_id) or pending_revision >= 0: return
+	if not records[selected_id].thermal_control: return
 	pending_revision = records[selected_id].revision
 	pending_since = Time.get_ticks_msec()
 	feedback.text = "等待服务端确认…"
@@ -567,10 +588,10 @@ func _temperature(value: Variant) -> String:
 	return "无有效读数" if value == null else "%.2f K" % value
 
 func _describe_thermal(device: Dictionary, reading: Dictionary) -> void:
-	var exchanges: bool = device.kind in [5,9,10]
+	var exchanges: bool = device.thermal_control
 	thermal_controls.visible = exchanges
-	thermal_facts.visible = not reading.is_empty() or device.kind in [4,5,9,10]
-	var target_name: String = {5:"A 侧出口温度",9:"工艺出口温度",10:"持液温度"}.get(device.kind,"出口温度")
+	thermal_facts.visible = not reading.is_empty() or exchanges or device.kind == Kind.VESSEL
+	var target_name: String = THERMAL_TARGETS.get(device.kind,"出口温度")
 	thermal_mode.set_item_text(2,target_name+"控制")
 	thermal_target_label.text = target_name+"目标 (K)"
 	if reading.is_empty():
@@ -580,15 +601,15 @@ func _describe_thermal(device: Dictionary, reading: Dictionary) -> void:
 	var lines := PackedStringArray(["仪表  %s · 接受步 %d" % [qualities.get(reading.quality,reading.quality),reading.sampled_at_tick]])
 	if reading.quality != "unavailable":
 		if reading.vapor_fraction != null:
-			lines.append("%s  %.2f%%" % ["工艺出口气相摩尔分率" if device.kind == 9 else "气相摩尔分率",reading.vapor_fraction*100.0])
-			if device.kind in [4,10]:
+			lines.append("%s  %.2f%%" % ["工艺出口气相摩尔分率" if device.kind == Kind.CONDENSER else "气相摩尔分率",reading.vapor_fraction*100.0])
+			if device.kind in [Kind.VESSEL,Kind.REBOILER]:
 				lines.append("相库存 (mol)         液相         气相")
 				for i in range(2): lines.append("%s     %.3f     %.3f" % [["正丁烷","正戊烷"][i],reading.liquid_moles[i],reading.vapor_moles[i]])
 		if exchanges:
-			lines.append("传入 %s热功率  %+.3f kW" % ["A 侧" if device.kind == 5 else "工艺侧",reading.heat_w/1000.0])
-			var sides: Array = ["A 橙","B 蓝"] if device.kind == 5 else ["工艺","冷却水" if device.kind == 9 else "热水"]
+			lines.append("传入 %s热功率  %+.3f kW" % ["A 侧" if device.kind == Kind.HEAT_EXCHANGER else "工艺侧",reading.heat_w/1000.0])
+			var sides: Array = ["A 橙","B 蓝"] if device.kind == Kind.HEAT_EXCHANGER else ["工艺","冷却水" if device.kind == Kind.CONDENSER else "热水"]
 			for i in range(2):
-				if device.kind == 10 and i == 0:
+				if device.kind == Kind.REBOILER and i == 0:
 					lines.append("持液温度  %s · 工艺净流入 %+.3f L/s" % [_temperature(reading.outlet_temperature_k[i]),reading.flow_m3_s[i]*1000.0])
 				else: lines.append("%s  %s → %s · %+.3f L/s" % [sides[i],_temperature(reading.inlet_temperature_k[i]),_temperature(reading.outlet_temperature_k[i]),reading.flow_m3_s[i]*1000.0])
 	if exchanges:
@@ -602,6 +623,7 @@ func _describe_thermal(device: Dictionary, reading: Dictionary) -> void:
 func _toggle_unit() -> void:
 	if not opened or not records.has(selected_id) or pending_revision >= 0: return
 	var device: Dictionary = records[selected_id]
+	if not device.process_unit: return
 	var enabled: bool = not device.get("unit_enabled",false)
 	if not host_view.bridge.set_unit_enabled(selected_id,device.revision,enabled,host_view.yaw,host_view.pitch):
 		feedback.text = "控制未发送，请检查连接后重试。"

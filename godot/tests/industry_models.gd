@@ -57,6 +57,13 @@ func verify(request: Dictionary) -> ArrayMesh:
 func run() -> void:
 	bridge = GameBridge.new()
 	root.add_child(bridge)
+	var names := ["储罐","管道","测试泵","阀门","密闭罐","双流换热器","管架","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通"]
+	for id in names.size():
+		var layout := bridge.equipment_model_layout(input(id,0,2,3,[],specification(2,6,3)))
+		check(layout.get("kind") == id and layout.get("name") == names[id],"stable bridge mapping: "+names[id])
+		check(layout.get("axis_count") == [1,3,3,3,1,1,3,1,1,1,1,12][id],"rotation count: "+names[id])
+		check(layout.get("tank") == (id in [0,4]) and layout.get("planning") == (id in [7,8]),"construction capabilities: "+names[id])
+		check(layout.get("assembly_check") == (id in [5,7,8]) and layout.get("thermal_control") == (id in [5,9,10]) and layout.get("process_unit") == (id in [9,10,11]),"process capabilities: "+names[id])
 	verify_finishes()
 	if "--gallery" in OS.get_cmdline_user_args():
 		await gallery()

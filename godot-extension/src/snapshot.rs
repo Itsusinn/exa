@@ -1,0 +1,130 @@
+//! Godot objects are retained only on the owning bridge's main thread.
+//! Terrain revisions do not track actor, inventory, journal or chest updates.
+use super::{vector, GameBridge};
+use exa_protocol::{Actor3d, ContainerSnapshot, GroundItem3d, InventoryEntry};
+use godot::prelude::*;
+
+type Rows<T> = Option<(Vec<T>, VarArray)>;
+
+#[derive(Default)]
+pub(super) struct SnapshotCache {
+    generation: u64,
+    actors: Rows<Actor3d>,
+    items: Rows<GroundItem3d>,
+    inventory: Rows<InventoryEntry>,
+    slots: Rows<Option<InventoryEntry>>,
+    journal: Rows<String>,
+    container: Option<(Option<ContainerSnapshot>, VarDictionary)>,
+}
+
+// Compare the Rust projection before allocating any Godot objects. Clone of a
+// read-only Godot array shares storage; rebuilding replaces, never mutates it.
+fn rows<'a, T: PartialEq + Clone + 'a>(
+    cache: &mut Rows<T>,
+    values: impl Iterator<Item = &'a T> + Clone,
+    encode: impl Fn(&T) -> Variant,
+) -> VarArray {
+    if let Some((previous, array)) = cache {
+        if previous.iter().eq(values.clone()) {
+            return array.clone();
+        }
+    }
+    let source: Vec<_> = values.cloned().collect();
+    let array = source
+        .iter()
+        .map(encode)
+        .collect::<VarArray>()
+        .into_read_only();
+    *cache = Some((source, array.clone()));
+    array
+}
+
+fn stack(item: &InventoryEntry) -> VarDictionary {
+    vdict! { "name" => item.name.as_str(), "quantity" => i64::from(item.quantity) }
+}
+
+impl SnapshotCache {
+    fn container(&mut self, current: &Option<ContainerSnapshot>) -> VarDictionary {
+        if let Some((previous, view)) = &self.container {
+            if previous == current {
+                return view.clone();
+            }
+        }
+        let view = current.as_ref().map_or_else(VarDictionary::new, |c| {
+            let items = c.items.iter()
+                .map(|i| stack(i).into_read_only().to_variant())
+                .collect::<VarArray>().into_read_only();
+            vdict! { "position" => Vector3i::new(c.position[0],c.position[1],c.position[2]),
+                "revision" => c.revision as i64, "items" => &items, "capacity" => exa_protocol::CONTAINER_SLOTS as i64 }
+        }).into_read_only();
+        self.container = Some((current.clone(), view.clone()));
+        view
+    }
+}
+
+#[godot_api(secondary)]
+impl GameBridge {
+    #[func]
+    pub(super) fn snapshot(&self) -> VarDictionary {
+        let m = &self.session.model;
+        let mut cache = self.snapshots.borrow_mut();
+        if cache.generation != self.session.generation {
+            *cache = SnapshotCache {
+                generation: self.session.generation,
+                ..Default::default()
+            };
+        }
+        let actors = rows(
+            &mut cache.actors,
+            m.actors.iter().filter(|a| a.id != m.player_id),
+            |a| {
+                vdict! { "id" => i64::from(a.id), "kind" => i64::from(a.kind),
+                "position" => vector(a.position), "yaw" => a.yaw,
+                "hp" => a.hp, "max_hp" => a.max_hp }
+                .into_read_only()
+                .to_variant()
+            },
+        );
+        let items = rows(&mut cache.items, m.items.iter(), |i| {
+            vdict! { "id" => i64::from(i.id), "position" => vector(i.position), "name" => i.name.as_str() }
+                .into_read_only().to_variant()
+        });
+        let inventory = rows(
+            &mut cache.inventory,
+            m.inventory.slots.iter().flatten(),
+            |i| stack(i).into_read_only().to_variant(),
+        );
+        let inventory_slots = rows(&mut cache.slots, m.inventory.slots.iter(), |slot| {
+            slot.as_ref()
+                .map_or_else(VarDictionary::new, stack)
+                .into_read_only()
+                .to_variant()
+        });
+        let journal = rows(&mut cache.journal, m.log.iter().map(|e| &e.text), |text| {
+            text.to_variant()
+        });
+        let container = cache.container(&m.container);
+        // Only the fresh outer dictionary belongs to the caller. Every shared
+        // collection inside is frozen, including the individual row dictionaries.
+        vdict! {
+            "ready" => m.ready, "demo" => self.session.demo,
+            "local_running" => self.session.local_running(), "local_error" => self.session.local_error,
+            "shutdown_pending" => self.session.shutdown_pending(),
+            "connected" => self.session.transport.is_some(), "status" => self.session.status.as_str(),
+            "generation" => self.session.generation as i64, "revision" => m.revision as i64,
+            "equipment_revision" => m.equipment_revision as i64,
+            "equipment_count" => m.terrain.equipment.len() as i64,
+            "equipment_axis" => i64::from(self.session.equipment_axis),
+            "loaded_sections" => m.terrain.blocks.len() as i64,
+            "position" => vector(self.movement.position()), "body_position" => vector(m.body.position),
+            "grounded" => m.body.grounded, "hp" => m.hp, "player_id" => i64::from(m.player_id),
+            "flying" => m.flying,
+            "pending" => m.pending.len() as i64,
+            "spawn_rotation" => Vector2::new(m.spawn_rotation[0], m.spawn_rotation[1]),
+            "inventory_slots" => &inventory_slots, "inventory_revision" => m.inventory.revision as i64,
+            "selected_slot" => i64::from(m.inventory.selected), "stack_limit" => exa_protocol::ITEM_STACK_LIMIT,
+            "container" => &container, "container_error" => m.container_error.as_str(),
+            "actors" => &actors, "items" => &items, "inventory" => &inventory, "journal" => &journal
+        }
+    }
+}

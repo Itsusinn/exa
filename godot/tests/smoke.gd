@@ -35,6 +35,12 @@ func run() -> void:
 	var bridge: GameBridge = scene.bridge
 	var first := bridge.snapshot()
 	check(first.ready and first.demo,"offline world and native extension loaded")
+	var repeated := bridge.snapshot()
+	for field in ["actors","items","inventory","inventory_slots","journal","container"]:
+		check(is_same(first[field],repeated[field]) and first[field].is_read_only(),"immutable cached snapshot: "+field)
+	check(first.actors[0].is_read_only() and first.items[0].is_read_only() and first.inventory_slots[0].is_read_only(),"nested cached records are read-only")
+	repeated.erase("actors")
+	check(is_same(first.actors,bridge.snapshot().actors),"caller can edit the outer dictionary without poisoning cached records")
 	check(bridge.chunk_geometry(Vector3i(16,0,16)).vertices.size() > 0,"chunk geometry crosses extension boundary")
 	check(bridge.chunk_geometry(Vector3i(-16,0,0)).is_empty(),"invalid chunk rejected")
 	var start: Vector3 = first.body_position
@@ -43,6 +49,7 @@ func run() -> void:
 		var s := bridge.advance(1.0/120.0,{"forward":1.0,"jump":frame < 4})
 		peak = maxf(peak,s.body_position.y)
 	var last := bridge.snapshot()
+	check(is_same(first.inventory_slots,last.inventory_slots) and is_same(first.items,last.items),"movement preserves unchanged snapshot sections")
 	check(peak > start.y + 1.0 and last.grounded,"jump rises and lands through Rust simulation")
 	check(last.body_position.z > 19.0 and last.body_position.z < 19.4,"stone wall stops native simulated movement")
 	var before: Vector3 = last.body_position
@@ -54,6 +61,7 @@ func run() -> void:
 	check(scene.terrain_updates_last_frame <= 2 and not scene.terrain_pending.is_empty(),"initial terrain work is split across frames")
 	check(scene.terrain_nodes.has(Vector3i(16,0,32)),"nearest terrain is built first")
 	check(scene.entities.size() == 1 and scene.item_nodes.size() == 1,"actors and ground items displayed")
+	check(scene.state.generation != last.generation and not is_same(last.actors,scene.state.actors) and not is_same(last.items,scene.state.items),"new session invalidates cached arrays even for identical scene content")
 	check(scene.captured,"entering gameplay automatically captures mouse")
 	if DisplayServer.get_name() != "headless":
 		check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,"native window captures mouse without a click")
@@ -115,6 +123,9 @@ func run() -> void:
 	var pending_count: int = scene.terrain_pending.size()
 	for i in range(pending_count + 1): scene._process(0.0)
 	check(scene.terrain_pending.is_empty(),"terrain queue drains without a new map revision")
+	scene._clear_world()
+	scene._update_entities()
+	check(scene.entities.size() == 1 and scene.item_nodes.size() == 1,"clearing the scene invalidates entity synchronization")
 	var previous_save := preload("res://src/app_config.gd").environment("SAVE_PATH")
 	var isolated_save := ProjectSettings.globalize_path("res://../target/godot-ui-%d/world3d.bin" % Time.get_ticks_usec())
 	OS.set_environment("EXA_SAVE_PATH", isolated_save)

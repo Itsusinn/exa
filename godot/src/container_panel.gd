@@ -14,6 +14,7 @@ var heading: Label
 var view: Dictionary = {}
 var selected: Dictionary = {}
 var snapshot: Dictionary = {}
+var rendered_selection: Dictionary = {}
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -82,7 +83,19 @@ func clear_selection() -> void:
 	selected = {}
 
 func update_view(state: Dictionary, with_chest: bool) -> void:
+	# Drag payloads depend on both revisions, even if a slot looks identical.
+	var unchanged: bool = (
+		not snapshot.is_empty()
+		and is_same(snapshot.inventory_slots,state.inventory_slots)
+		and snapshot.inventory_revision == state.inventory_revision
+		and snapshot.selected_slot == state.selected_slot
+		and snapshot.container_error == state.container_error
+		and chest_section.visible == with_chest
+		and (not with_chest or is_same(view,state.container))
+		and rendered_selection == selected
+	)
 	snapshot = state
+	if unchanged: return
 	view = state.container if with_chest else {}
 	chest_section.visible = with_chest
 	heading.text = "箱子 / %d 类物品" % view.get("items",[]).size() if with_chest else "物品栏 / 36 格"
@@ -92,6 +105,7 @@ func update_view(state: Dictionary, with_chest: bool) -> void:
 	offset_top = -height/2
 	offset_bottom = height/2
 	if not selected.is_empty() and (selected.inventory_revision != state.inventory_revision or selected.revision != view.get("revision",-1)): clear_selection()
+	rendered_selection = selected.duplicate()
 	feedback.text = state.container_error if not state.container_error.is_empty() else "拖动或左键移动 · 右键拆半 / 放 1 个 · Shift 快速转移"
 	if not selected.is_empty(): feedback.text = "已选中 %d 个 · 点击目标槽位（Esc 取消）" % selected.quantity
 	for i in range(36):

@@ -434,7 +434,7 @@ GPU 节点满载时，已有节点的更新不需要新槽；若新精细网格�
 | `simulation/` (`exa-simulation`) | 平台无关的体素网格查询、固定步长运动、Rapier 角色碰撞、占位及视线检测；由服务端和客户端共用 |
 | `client-core/voxel` (`exa-client-core`) | 三维地图缓存、输入队列、预测与权威状态协调 |
 | `client/` (`exa-client`) | 会话、QUIC 适配器、固定步长调度与显示插值、纯数据网格生成 |
-| `godot-extension/` (`exa-godot`) | 主线程桥接：输入、会话、快照、网格批量传递；不重复实现玩法 |
+| `godot-extension/` (`exa-godot`) | 主线程桥接：输入、会话、分区快照、网格批量传递；不重复实现玩法 |
 | `godot/` | Forward+ 场景、相机、材质、输入、Godot Control UI 与导出设置 |
 | `server/voxel` (`exa-server`) | 权威 3D 世界、地形生成、hecs NPC、战斗、快照与带版本的地图存储 |
 | `simulation/equipment` | 工业设备占用格、局部碰撞形状、六面放置与统一射线；两端共用模型层的端口几何 |

@@ -2,6 +2,10 @@
 
 ## 当前架构
 
+Godot 桥接：`lib.rs` 保留主类和输入调度；`snapshot`、`inventory`、`terrain`、`equipment`、`industry`、`distillation` 按职责拆分，原 60 个方法保留。每帧返回新字典；角色、地面物品、背包、槽位、容器和日志各自比较 Rust 值，未变即复用只读数组/字典，按会话代数失效。Godot 按对象身份跳过未变实体和 UI 刷新。设备交互读取 Rust 提供的能力字段，模型使用独立的具名显示编号。此优化仍有值比较和顶层字典分配，不代表零开销。
+
+本次验证：`just godot-smoke`、`just godot-containers`、`just godot-industry-models`（908 组）、`just godot-industry-units` 与实际 Forward+ 的 `just godot-industry-units-graphics` 通过。图形首轮等待近区队列清空超时，直接复跑成功，未确定唯一原因。另有确定性回归证实：完整近区列无需因远景重传重建，缺段时只更新实际能采样它的相邻段。修复后原图形条件通过，未放宽超时。
+
 工业数值计算拆分：`exa-process` 仅依赖 `exa-model`、Serde 和 serde_json。服务端重导出原 `process`、`thermo`、`distillation` 路径并负责调度、校验和提交；求解器不持有世界，也不依赖网络、ECS 或 Godot。数据源和测试夹具保留原仓库路径，物性修订、能量基准及归档不变。
 
 工业领域拆分：`exa-model` 独立承载设备事实、类型化几何键、端口/容量与蒸馏设计。客户端与服务端网格、求解和归档使用不派生序列化的 `Equipment`；`EquipmentSnapshot` 仅用于协议 21 的通信边界，接收时整批验证后替换，工业归档仍为 v7。物料、控制和读数更新不触发碰撞重放；端口与形状变更由两端共用的几何键判断。

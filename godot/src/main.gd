@@ -23,6 +23,9 @@ const TERRAIN_BUDGET_USEC := 2000
 const TERRAIN_UPDATES_PER_FRAME := 2
 var entities: Dictionary = {}
 var item_nodes: Dictionary = {}
+# Immutable bridge arrays keep their identity until the corresponding data changes.
+var last_actors: Array = []
+var last_items: Array = []
 var actor_meshes: Array[ArrayMesh] = []
 var item_mesh: ArrayMesh
 var material: ShaderMaterial
@@ -534,6 +537,8 @@ func _clear_world() -> void:
 	for node in item_nodes.values(): node.queue_free()
 	entities.clear()
 	item_nodes.clear()
+	last_actors = []
+	last_items = []
 	revision = Vector2i(state.generation,-1)
 
 func _rebuild_terrain() -> void:
@@ -586,8 +591,16 @@ func _remove_terrain(origin: Vector3i, keep_until_replaced: bool = false) -> voi
 	terrain_nodes.erase(origin)
 
 func _update_entities() -> void:
+	if not is_same(last_actors,state.actors):
+		last_actors = state.actors
+		_sync_actors()
+	if not is_same(last_items,state.items):
+		last_items = state.items
+		_sync_items()
+
+func _sync_actors() -> void:
 	var live := {}
-	for actor in state.actors:
+	for actor in last_actors:
 		live[actor.id] = true
 		if not entities.has(actor.id):
 			var node := MeshInstance3D.new()
@@ -601,8 +614,10 @@ func _update_entities() -> void:
 		if not live.has(id):
 			entities[id].queue_free()
 			entities.erase(id)
-	live.clear()
-	for item in state.items:
+
+func _sync_items() -> void:
+	var live := {}
+	for item in last_items:
 		live[item.id] = true
 		if not item_nodes.has(item.id):
 			var node := MeshInstance3D.new()

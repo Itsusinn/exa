@@ -18,8 +18,12 @@ const MenuScript = preload("res://src/menu.gd")
 const Palette = preload("res://src/interface_theme.gd")
 const ContainerPanel = preload("res://src/container_panel.gd")
 const ItemSlot = preload("res://src/item_slot.gd")
+const IndustryModels = preload("res://src/industry_models.gd")
 var hotbar: VBoxContainer
 var hotbar_slots: Array = []
+var last_inventory_slots: Array = []
+var last_selected_slot := -1
+var last_journal: Array = []
 var held_name: Label
 var container_panel: PanelContainer
 var container_open := false
@@ -183,9 +187,13 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	if panel.visible: panel.update_view(state,container_open)
 	else: panel.clear_selection()
 	hotbar.visible = state.ready and not menu.visible and not panel.visible and not equipment_open
-	for i in range(9): hotbar_slots[i].update_slot(state.inventory_slots[i],i == state.selected_slot,false,{})
-	var held: Dictionary = state.inventory_slots[state.selected_slot]
-	held_name.text = "空手" if held.is_empty() else held.name
+	# The bridge reuses read-only arrays until their contents or the session changes.
+	if not is_same(last_inventory_slots,state.inventory_slots) or last_selected_slot != state.selected_slot:
+		last_inventory_slots = state.inventory_slots
+		last_selected_slot = state.selected_slot
+		for i in range(9): hotbar_slots[i].update_slot(last_inventory_slots[i],i == last_selected_slot,false,{})
+		var held: Dictionary = last_inventory_slots[last_selected_slot]
+		held_name.text = "空手" if held.is_empty() else held.name
 	top.visible = state.ready and not menu.visible
 	distant_loading.visible = state.ready and not state.demo and not menu.visible and distant_coverage_ratio<0.999999
 	distant_loading.text = "远景逐步加载 · %d%%" % floori(distant_coverage_ratio*100.0)
@@ -195,8 +203,10 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	health_bar.value = state.hp
 	var p: Vector3 = state.body_position
 	coordinates.text = "X %.1f   Y %.1f   Z %.1f" % [p.x, p.y, p.z]
-	var log_text := "\n".join(PackedStringArray(state.journal))
-	if journal.text != log_text: journal.text = log_text
+	if not is_same(last_journal,state.journal):
+		last_journal = state.journal
+		var log_text := "\n".join(PackedStringArray(last_journal))
+		if journal.text != log_text: journal.text = log_text
 	chat.editable = state.ready and not state.demo
 	reticle.visible = state.ready and not panel.visible and not menu.visible and not container_open and not equipment_open
 	var hint := ""
@@ -206,10 +216,11 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	elif not state.container_error.is_empty(): hint = state.container_error
 	elif not equipment_placement.is_empty():
 		hint = "%s · %s · 右键建造" % [equipment_placement.name,"可放置" if equipment_placement.valid else equipment_placement.reason]
-		if equipment_placement.kind in [0,4]: hint += " · Ø%d × %d m / %.0f L · B 规格" % [equipment_placement.diameter,equipment_placement.height,equipment_placement.design_capacity_m3*1000]
-		if equipment_placement.kind in [1,2,3,6]: hint += " · %s 轴 / R 旋转" % ["X","Y","Z"][equipment_placement.axis]
-		elif equipment_placement.kind == 11: hint += " · 朝向 %d/12 / R 旋转" % [equipment_placement.axis+1]
-		if equipment_placement.kind == 1: hint += " · P 铺管模式"
+		if equipment_placement.tank: hint += " · Ø%d × %d m / %.0f L · B 规格" % [equipment_placement.diameter,equipment_placement.height,equipment_placement.design_capacity_m3*1000]
+		var axis_count: int = equipment_placement.axis_count
+		if axis_count == 3: hint += " · %s 轴 / R 旋转" % ["X","Y","Z"][equipment_placement.axis]
+		elif axis_count > 1: hint += " · 朝向 %d/%d / R 旋转" % [equipment_placement.axis+1,axis_count]
+		if equipment_placement.kind == IndustryModels.Kind.PIPE: hint += " · P 铺管模式"
 		if not equipment_target.is_empty(): hint += " · E 查看 / 左键拆除"
 	elif not equipment_target.is_empty(): hint = "%s · E 查看 / 左键拆除" % equipment_target.name
 	elif not block_target.is_empty():

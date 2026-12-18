@@ -97,8 +97,12 @@ func run() -> void:
 	check(not scene.captured and scene.hud.container_panel.visible,"chest panel releases mouse")
 	var panel = scene.hud.container_panel
 	if scene.hud.container_open and not scene.state.inventory.is_empty():
+		var before_deposit: Dictionary = scene.state
 		panel.player_slots[0].activated.emit("player",0,MOUSE_BUTTON_LEFT,true)
 		check(await settle(func(): return not scene.state.container.is_empty() and scene.state.container.items.size() == 1 and scene.state.inventory.is_empty()),"deposit UI transfers item to shared chest")
+		check(before_deposit.container.items.is_empty() and not before_deposit.inventory.is_empty(),"container update preserves earlier snapshot values")
+		check(not is_same(before_deposit.inventory_slots,scene.state.inventory_slots) and not is_same(before_deposit.container,scene.state.container),"deposit replaces both affected snapshot sections")
+		check(scene.state.container.items.is_read_only() and scene.state.container.items[0].is_read_only(),"container items and their dictionaries are read-only")
 		panel.chest_slots[0].activated.emit("chest",0,MOUSE_BUTTON_LEFT,true)
 		check(await settle(func(): return not scene.state.inventory.is_empty() and scene.state.container.items.is_empty()),"withdraw UI returns item to inventory")
 		panel.player_slots[0].activated.emit("player",0,MOUSE_BUTTON_LEFT,true)
