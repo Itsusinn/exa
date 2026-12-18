@@ -23,16 +23,7 @@ fn anchor_port(grid: &Grid, anchor: PipeAnchor) -> Result<equipment::EquipmentPo
         .into_iter()
         .find(|p| p.id == anchor.port)
         .ok_or("pipe anchor has no such port")?;
-    if grid
-        .equipment
-        .values()
-        .filter(|d| d.id != anchor.id)
-        .any(|d| {
-            equipment::ports(d)
-                .into_iter()
-                .any(|other| equipment::connected(port, other))
-        })
-    {
+    if grid.equipment.port_connected(anchor.id, port) {
         return Err("pipe anchor is already connected".into());
     }
     Ok(port)
@@ -120,27 +111,16 @@ enum Room {
     Rack,
     Blocked,
 }
-fn occupied(grid: &Grid) -> BTreeMap<Cell, Room> {
-    let mut occupied = BTreeMap::new();
-    for device in grid.equipment.values() {
-        for cell in equipment::occupied_cells(device) {
-            occupied
-                .entry(cell)
-                .and_modify(|room| *room = Room::Blocked)
-                .or_insert(if device.kind == EquipmentKind::PipeRack {
-                    Room::Rack
-                } else {
-                    Room::Blocked
-                });
-        }
-    }
-    occupied
-}
-fn room(grid: &Grid, occupied: &BTreeMap<Cell, Room>, cell: Cell) -> Room {
+fn room(grid: &Grid, cell: Cell) -> Room {
     if cell[1] == 0 || grid.get(cell) != AIR {
         return Room::Blocked;
     }
-    occupied.get(&cell).copied().unwrap_or(Room::Free)
+    let mut occupants = grid.equipment.at_cell(cell);
+    match occupants.next() {
+        None => Room::Free,
+        Some(d) if d.kind == EquipmentKind::PipeRack && occupants.next().is_none() => Room::Rack,
+        Some(_) => Room::Blocked,
+    }
 }
 fn admits(room: Room, ends: [u8; 2]) -> bool {
     room == Room::Free || (room == Room::Rack && ends.iter().all(|f| *f != 2 && *f != 3))
@@ -181,7 +161,6 @@ pub fn validate(
         return Err("pipe route no longer matches its endpoints".into());
     }
     let mut seen = BTreeSet::new();
-    let occupied = occupied(grid);
     let mut result = Vec::with_capacity(cells.len());
     for (i, &cell) in cells.iter().enumerate() {
         if !exa_protocol::valid_voxel(cell) || !seen.insert(cell) {
@@ -203,7 +182,7 @@ pub fn validate(
             return Err("pipe route folds back through the same face".into());
         }
         ends.sort_unstable();
-        if !admits(room(grid, &occupied, cell), ends) {
+        if !admits(room(grid, cell), ends) {
             return Err("pipe route is blocked, unknown, or crosses a rack vertically".into());
         }
         result.push(ends);
@@ -219,12 +198,7 @@ pub fn plan(grid: &Grid, start: PipeAnchor, end: PipeAnchor) -> Result<Vec<Cell>
         return Err("pipe route exceeds 32 new cells".into());
     }
     let mut rooms = BTreeMap::new();
-    let occupied = occupied(grid);
-    let mut room_at = |cell| {
-        *rooms
-            .entry(cell)
-            .or_insert_with(|| room(grid, &occupied, cell))
-    };
+    let mut room_at = |cell| *rooms.entry(cell).or_insert_with(|| room(grid, cell));
     if room_at(a) == Room::Blocked || room_at(b) == Room::Blocked {
         return Err("pipe route endpoint is blocked or unknown".into());
     }

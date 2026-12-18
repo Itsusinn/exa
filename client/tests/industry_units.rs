@@ -250,7 +250,7 @@ fn seed_world(path: &Path) -> VoxelWorld {
         .unwrap()
         .path();
     let old = exa_server::industry_data::read(&archive_path).unwrap();
-    world.terrain.equipment = devices;
+    world.terrain.equipment.replace(devices);
     let archive = IndustryArchive::capture(
         &world.terrain,
         old.seed,

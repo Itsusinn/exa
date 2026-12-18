@@ -178,7 +178,7 @@ impl Client3d {
                     return;
                 }
                 self.equipment_server_revision = revision;
-                if self.terrain.equipment != next {
+                if *self.terrain.equipment != next {
                     // Runtime inventories and readings do not affect collision geometry.
                     // Replaying movement at each process update would introduce needless
                     // corrections while a stationary pipe simply transports water.
@@ -190,9 +190,10 @@ impl Client3d {
                                     || old.axis != device.axis
                                     || old.pipe_ends != device.pipe_ends
                                     || old.tank_size != device.tank_size
+                                    || old.column_design != device.column_design
                             })
                         });
-                    self.terrain.equipment = next;
+                    self.terrain.equipment.replace(next);
                     self.equipment_revision += 1;
                     if geometry_changed {
                         self.equipment_geometry_revision += 1;

@@ -136,7 +136,7 @@ mod tests {
     use super::*;
     fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut w = VoxelWorld::fixture(7);
-        w.terrain.equipment = crate::assembly::tests::unit();
+        w.terrain.equipment.replace(crate::assembly::tests::unit());
         w.npcs.clear();
         w.items.clear();
         let (tx, rx) = mpsc::channel(256);

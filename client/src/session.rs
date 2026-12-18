@@ -918,14 +918,7 @@ impl Session {
             reason = "超出世界边界";
         } else if cells.iter().any(|p| self.model.terrain.get(*p) != AIR) {
             reason = "位置被占用或尚未加载";
-        } else if self.model.terrain.equipment.values().any(|other| {
-            if equipment::rack_compatible(&device, other) {
-                return false;
-            }
-            equipment::occupied_cells(other)
-                .iter()
-                .any(|p| cells.contains(p))
-        }) {
+        } else if self.model.terrain.equipment.conflicts(&device) {
             reason = "位置已有设备";
         } else {
             let boxes = equipment::collision_boxes(&device);

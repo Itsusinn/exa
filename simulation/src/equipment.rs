@@ -518,7 +518,8 @@ pub fn target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<WorldH
     }
     let mut closest = None;
     let mut distance = BLOCK_REACH + 1e-5;
-    for device in map.equipment.values() {
+    let end = std::array::from_fn(|i| eye[i] + direction[i] * BLOCK_REACH);
+    for device in map.equipment.candidates(eye, end) {
         if !ray_box(eye, direction, bounds(device)).is_some_and(|(t, _)| t < distance) {
             continue;
         }
@@ -613,6 +614,64 @@ mod tests {
             reading: None,
         }
     }
+    #[test]
+    fn indexed_footprints_are_unique_and_track_replacement_and_mutation() {
+        let mut grid = Grid::unknown();
+        let store = &mut grid.equipment;
+        let mut tank = device(EquipmentKind::Tank, [-1, 1, -17], 0);
+        store.insert(1, tank.clone());
+        let mut remote = device(EquipmentKind::Pipe, [64, 1, 0], 0);
+        remote.id = 2;
+        store.insert(2, remote);
+        let keys = [[-1, -2], [-1, -1], [0, -2], [0, -1]];
+        for key in keys {
+            assert_eq!(store.in_columns([key]).collect::<Vec<_>>(), vec![&tank]);
+        }
+        assert_eq!(store.in_columns(keys).count(), 1);
+        assert_eq!(store.at_cell([0, 3, -16]).count(), 1);
+        assert_eq!(store.at_cell([0, 4, -16]).count(), 0);
+        let copy = store.clone();
+        tank.origin = [15, 1, 15];
+        store.insert(1, tank.clone());
+        assert_eq!(copy.in_columns(keys).count(), 1);
+        assert_eq!(store.in_columns(keys).count(), 0);
+        assert_eq!(store.at_cell([16, 1, 16]).next(), Some(&tank));
+        store.get_mut(&1).unwrap().origin = [-33, 1, 15];
+        assert_eq!(store.at_cell([16, 1, 16]).count(), 0);
+        assert_eq!(store.at_cell([-32, 1, 16]).count(), 1);
+        store.remove(&1);
+        assert_eq!(store.at_cell([-32, 1, 16]).count(), 0);
+        store.replace([(1, tank)].into_iter().collect());
+        assert_eq!(store.in_columns([[4, 0]]).count(), 0);
+        assert_eq!(store.at_cell([16, 1, 16]).count(), 1);
+        store.clear();
+        assert_eq!(store.at_cell([16, 1, 16]).count(), 0);
+    }
+
+    #[test]
+    fn indexed_ports_include_both_sides_of_a_seam_and_same_cell_racks() {
+        let mut map = Grid::unknown();
+        let store = &mut map.equipment;
+        let left = device(EquipmentKind::Pipe, [-17, 1, 0], 0);
+        let mut right = device(EquipmentKind::Pipe, [-16, 1, 0], 0);
+        right.id = 2;
+        store.insert(1, left.clone());
+        store.insert(2, right.clone());
+        assert!(store.port_connected(1, ports(&left)[1]));
+        assert!(store.port_connected(2, ports(&right)[0]));
+        let mut rack = device(EquipmentKind::PipeRack, left.origin, 0);
+        rack.id = 3;
+        assert!(!store.conflicts(&rack));
+        store.insert(3, rack.clone());
+        assert_eq!(store.at_cell(left.origin).count(), 2);
+        assert!(store.conflicts(&rack));
+        assert!(store.conflicts(&left));
+        store.remove(&1);
+        assert!(!store.conflicts(&left));
+        assert!(!store.port_connected(2, ports(&right)[0]));
+        assert!(store.conflicts(&device(EquipmentKind::Pipe, left.origin, 1)));
+    }
+
     #[test]
     fn ports_and_occupancy_work_across_negative_chunk_boundaries() {
         let tank = device(EquipmentKind::Tank, [-1, 1, -1], 0);

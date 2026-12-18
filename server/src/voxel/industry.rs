@@ -221,9 +221,11 @@ impl VoxelWorld {
                 anyhow::ensure!(equipment.is_empty(), "设备中仍有物料，不能拆除。");
                 anyhow::ensure!(
                     equipment.kind != EquipmentKind::PipeRack
-                        || !self.terrain.equipment.values().any(|above| {
-                            above.origin == equipment.origin && above.kind == EquipmentKind::Pipe
-                        }),
+                        || !self
+                            .terrain
+                            .equipment
+                            .at_cell(equipment.origin)
+                            .any(|above| above.kind == EquipmentKind::Pipe),
                     "请先拆除管架承托的管道。"
                 );
                 anyhow::ensure!(
@@ -654,7 +656,9 @@ impl VoxelWorld {
                 {
                     return true;
                 }
-                self.terrain.equipment = step.devices.into_iter().map(|e| (e.id, e)).collect();
+                self.terrain
+                    .equipment
+                    .replace(step.devices.into_iter().map(|e| (e.id, e)).collect());
                 self.industry_ledger = ledger;
             }
             Err(error) => {
@@ -675,9 +679,7 @@ impl VoxelWorld {
                 {
                     return true;
                 }
-                for e in self.terrain.equipment.values_mut() {
-                    e.reading = Some(reading.clone());
-                }
+                self.terrain.equipment.set_readings(&reading);
             }
         }
         self.industry_revision = next;
@@ -685,17 +687,10 @@ impl VoxelWorld {
     }
 
     pub(super) fn equipment_occupies(&self, cell: [i32; 3]) -> bool {
-        self.terrain
-            .equipment
-            .values()
-            .any(|e| occupied_cells(e).contains(&cell))
+        self.terrain.equipment.at_cell(cell).next().is_some()
     }
     pub(super) fn equipment_conflicts(&self, proposed: &EquipmentSnapshot) -> bool {
-        let cells = occupied_cells(proposed);
-        self.terrain.equipment.values().any(|old| {
-            !exa_simulation::equipment::rack_compatible(old, proposed)
-                && occupied_cells(old).iter().any(|cell| cells.contains(cell))
-        })
+        self.terrain.equipment.conflicts(proposed)
     }
 
     pub(super) fn broadcast_equipment(&mut self) {
@@ -711,13 +706,7 @@ impl VoxelWorld {
             let devices = self
                 .terrain
                 .equipment
-                .values()
-                .filter(|equipment| {
-                    occupied_cells(equipment).iter().any(|cell| {
-                        p.sent_columns
-                            .contains(&[cell[0].div_euclid(16), cell[2].div_euclid(16)])
-                    })
-                })
+                .in_columns(p.sent_columns.iter().copied())
                 .cloned()
                 .collect();
             if let Err(error) = p.tx.try_send(ServerMessage::EquipmentState {
@@ -783,7 +772,7 @@ impl VoxelWorld {
             "industry checkpoint identity mismatch"
         );
         let equipment = archive.restore(&self.terrain)?;
-        self.terrain.equipment = equipment;
+        self.terrain.equipment.replace(equipment);
         self.industry_revision = archive.revision;
         self.next_equipment_id = archive.next_id;
         self.industry_ledger = archive.ledger;
@@ -1274,7 +1263,10 @@ mod tests {
     #[test]
     fn reflux_foundation_roundtrips_existing_archive_layout_and_preserves_old_columns() {
         let (mut world, _rx) = world();
-        world.terrain.equipment = crate::assembly::reflux_fixture([0, 81, 0]);
+        world
+            .terrain
+            .equipment
+            .replace(crate::assembly::reflux_fixture([0, 81, 0]));
         let mut legacy = world.terrain.equipment[&1].clone();
         legacy.id = 90;
         legacy.kind = EquipmentKind::Column;

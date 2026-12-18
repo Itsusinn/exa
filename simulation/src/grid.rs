@@ -1,3 +1,4 @@
+pub use crate::equipment_store::EquipmentStore;
 use exa_protocol::{AIR, CHUNK_EDGE, WORLD_SIZE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -8,7 +9,7 @@ pub struct Grid {
     // In-flight checkpoints share immutable sections. An edit copies only
     // the touched 4 KiB section when a snapshot still owns it.
     pub blocks: BTreeMap<[i32; 3], Arc<Vec<u8>>>,
-    pub equipment: BTreeMap<u64, exa_protocol::EquipmentSnapshot>,
+    pub equipment: EquipmentStore,
 }
 impl Grid {
     /// A known empty legacy spawn area, also useful for isolated simulations.
@@ -17,13 +18,13 @@ impl Grid {
             blocks: Self::origins()
                 .map(|o| (o, Arc::new(vec![AIR; 4096])))
                 .collect(),
-            equipment: BTreeMap::new(),
+            equipment: EquipmentStore::default(),
         }
     }
     pub fn unknown() -> Self {
         Self {
             blocks: BTreeMap::new(),
-            equipment: BTreeMap::new(),
+            equipment: EquipmentStore::default(),
         }
     }
     /// Index into the legacy dense save layout, not the streaming world bounds.

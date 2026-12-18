@@ -1,6 +1,7 @@
 //! Deterministic, host-independent character movement shared by authority and prediction.
 use exa_protocol::{Body, PlayerInput};
 pub mod equipment;
+mod equipment_store;
 pub mod grid;
 mod physics;
 pub mod pipe_route;
@@ -117,7 +118,7 @@ pub fn step_player_in_grid(
     };
     let shapes: Vec<_> = map
         .equipment
-        .values()
+        .candidates(nearby.min, nearby.max)
         .filter(|device| nearby.overlaps(&equipment::bounds(device)))
         .flat_map(equipment::collision_boxes)
         .collect();
@@ -144,7 +145,7 @@ pub fn overlaps_grid(position: [f32; 3], map: &grid::Grid) -> bool {
             position[2] + RADIUS,
         ],
     };
-    map.equipment.values().any(|device| {
+    map.equipment.candidates(body.min, body.max).any(|device| {
         body.overlaps(&equipment::bounds(device))
             && equipment::collision_boxes(device)
                 .iter()
@@ -170,7 +171,7 @@ fn clear_line_grid_except(
         return true;
     }
     let direction = std::array::from_fn(|i| (b[i] - a[i]) / length);
-    !map.equipment.values().any(|device| {
+    !map.equipment.candidates(a, b).any(|device| {
         equipment::ray_box(a, direction, equipment::bounds(device))
             .is_some_and(|(t, _)| t < length - 1e-4)
             && equipment::collision_boxes(device).into_iter().any(|shape| {

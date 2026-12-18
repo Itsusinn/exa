@@ -1,7 +1,7 @@
 //! Two-click pipe construction. Validate the complete proposal before changing any fact.
 use super::*;
 use exa_simulation::{
-    equipment::{collision_boxes, connected, ports},
+    equipment::{collision_boxes, ports},
     pipe_route, HEIGHT, RADIUS,
 };
 
@@ -228,13 +228,7 @@ impl VoxelWorld {
     fn require_open_pipe_anchor(&self, anchor: PipeAnchor) -> Result<()> {
         let port = self.pipe_anchor_port(anchor)?;
         anyhow::ensure!(
-            !self
-                .terrain
-                .equipment
-                .values()
-                .filter(|d| d.id != anchor.id)
-                .flat_map(ports)
-                .any(|other| connected(port, other)),
+            !self.terrain.equipment.port_connected(anchor.id, port),
             "铺管端口已经连接。"
         );
         Ok(())
