@@ -1,10 +1,10 @@
 //! Shared test-only reflux process layout. Coordinates are relative to `offset`.
-use exa_protocol::{ColumnDesign, EquipmentKind, EquipmentSnapshot};
-use exa_simulation::equipment::{face_normal, ports};
+use exa_model::geometry::{face_normal, ports};
+use exa_model::{ColumnDesign, Equipment, EquipmentKind};
 use std::collections::BTreeMap;
 
-fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
-    EquipmentSnapshot {
+fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
+    Equipment {
         id,
         revision: 0,
         kind,
@@ -26,7 +26,7 @@ fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
 
 /// Main equipment IDs 1..8, pump/valve IDs 10..15, pipe IDs >=100.
 /// Occupied bounds before offset: x -6..=21, y 0..=9, z -4..=4.
-pub fn fixture(offset: [i32; 3]) -> BTreeMap<u64, EquipmentSnapshot> {
+pub fn fixture(offset: [i32; 3]) -> BTreeMap<u64, Equipment> {
     let mut ds = BTreeMap::new();
     for (id, kind, origin) in [
         (1, EquipmentKind::RefluxColumn, [0, 0, 0]),

@@ -1,15 +1,11 @@
 //! Coupled, bounded lumped-vessel transport. Hydraulic circuits exchange heat but never material.
 use super::*;
 use crate::thermo;
-use exa_protocol::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
+use exa_model::{ControlState, EquipmentGeometry, HeatControlMode, ReadingQuality, ThermalReading};
 #[path = "units.rs"]
 mod units;
 
-pub fn charge(
-    device: &mut EquipmentSnapshot,
-    amounts: [f64; 2],
-    temperature: f64,
-) -> Result<f64, String> {
+pub fn charge(device: &mut Equipment, amounts: [f64; 2], temperature: f64) -> Result<f64, String> {
     if !device.valid()
         || !matches!(device.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler)
         || !device.is_empty()
@@ -29,7 +25,7 @@ pub fn charge(
     *device = next;
     Ok(energy)
 }
-pub fn heat(device: &mut EquipmentSnapshot, joules: f64) -> Result<(), String> {
+pub fn heat(device: &mut Equipment, joules: f64) -> Result<(), String> {
     if !device.valid()
         || !matches!(device.kind, EquipmentKind::Vessel | EquipmentKind::Reboiler)
         || device.is_empty()
@@ -49,7 +45,7 @@ pub fn heat(device: &mut EquipmentSnapshot, joules: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn diagnostic(device: &mut EquipmentSnapshot, error: &str) {
+fn diagnostic(device: &mut Equipment, error: &str) {
     let mut status = String::from("暂停：");
     for c in error.chars() {
         if status.len() + c.len_utf8() > 96 {
@@ -76,7 +72,7 @@ fn diagnostic(device: &mut EquipmentSnapshot, error: &str) {
 }
 
 pub(super) type Links = Vec<Vec<Option<(usize, usize)>>>;
-pub(super) fn links(devices: &[EquipmentSnapshot]) -> Result<Links, String> {
+pub(super) fn links(devices: &[Equipment]) -> Result<Links, String> {
     let mut endpoints = BTreeMap::<[i32; 3], Vec<(usize, usize, [i32; 3])>>::new();
     let mut links: Links = Vec::with_capacity(devices.len());
     for (i, d) in devices.iter().enumerate() {
@@ -104,34 +100,6 @@ pub(super) fn links(devices: &[EquipmentSnapshot]) -> Result<Links, String> {
     Ok(links)
 }
 
-/// Geometry controls the port graph. Pump reversal, valve opening, unit
-/// permissions and inventories are read from the current step, never cached.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Geometry {
-    kind: EquipmentKind,
-    origin: [i32; 3],
-    axis: u8,
-    ends: Option<[u8; 2]>,
-    tank: Option<exa_protocol::TankSize>,
-    column: Option<(u8, u8, u8)>,
-}
-
-impl From<&EquipmentSnapshot> for Geometry {
-    fn from(device: &EquipmentSnapshot) -> Self {
-        Self {
-            kind: device.kind,
-            origin: device.origin,
-            axis: device.axis,
-            ends: device.pipe_ends,
-            tank: device.tank_size,
-            column: device
-                .column_design
-                .as_ref()
-                .map(|d| (d.diameter, d.spec.trays, d.spec.feed_tray)),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 enum Circuit {
     Water(Vec<Path>),
@@ -142,7 +110,8 @@ enum Circuit {
 #[derive(Clone, Debug)]
 pub(crate) struct Group {
     pub ids: Vec<u64>,
-    geometry: Vec<Geometry>,
+    // Cache only port geometry. Controls and inventories come from each step.
+    geometry: Vec<EquipmentGeometry>,
     connections: Links,
     // Trace paths in the worker, once per topology. An unsupported route
     // remains local to this group and does not invalidate other equipment.
@@ -158,24 +127,22 @@ impl PartialEq for Group {
 }
 
 impl Group {
-    pub(crate) fn matches_map(&self, devices: &BTreeMap<u64, EquipmentSnapshot>) -> bool {
+    pub(crate) fn matches_map(&self, devices: &BTreeMap<u64, Equipment>) -> bool {
         self.ids.iter().zip(&self.geometry).all(|(id, geometry)| {
             devices
                 .get(id)
-                .is_some_and(|d| d.id == *id && Geometry::from(d) == *geometry)
+                .is_some_and(|d| d.id == *id && d.geometry() == *geometry)
         })
     }
 
-    pub(crate) fn solve(&self, batch: &[EquipmentSnapshot], dt: f64) -> Result<FlowStep, String> {
+    pub(crate) fn solve(&self, batch: &[Equipment], dt: f64) -> Result<FlowStep, String> {
         validate_step(batch.len(), dt)?;
         if batch.len() != self.ids.len()
             || batch
                 .iter()
                 .zip(&self.ids)
                 .zip(&self.geometry)
-                .any(|((d, id), geometry)| {
-                    d.id != *id || !d.valid() || Geometry::from(d) != *geometry
-                })
+                .any(|((d, id), geometry)| d.id != *id || !d.valid() || d.geometry() != *geometry)
         {
             return Err("invalid equipment or stale process topology".into());
         }
@@ -228,7 +195,7 @@ impl Group {
 
 /// Input is in stable ID order. Connection indices in a Group refer only to
 /// that group's compact snapshot, even when the global IDs are interleaved.
-pub(crate) fn topology(devices: &[EquipmentSnapshot]) -> Result<Vec<Group>, String> {
+pub(crate) fn topology(devices: &[Equipment]) -> Result<Vec<Group>, String> {
     if devices.len() > MAX_EQUIPMENT
         || devices.iter().any(|d| !d.valid())
         || devices.windows(2).any(|d| d[0].id >= d[1].id)
@@ -261,7 +228,7 @@ pub(crate) fn topology(devices: &[EquipmentSnapshot]) -> Result<Vec<Group>, Stri
         }
         groups.push(Group {
             ids: group.iter().map(|&i| devices[i].id).collect(),
-            geometry: group.iter().map(|&i| Geometry::from(&devices[i])).collect(),
+            geometry: group.iter().map(|&i| devices[i].geometry()).collect(),
             connections: group
                 .iter()
                 .map(|&i| {
@@ -286,7 +253,7 @@ fn validate_step(count: usize, dt: f64) -> Result<(), String> {
 
 /// Stand-alone callers can pass arbitrary input order. Use the same group
 /// planning, conservative solve, and diagnostics as the live authority.
-pub fn solve(input: &[EquipmentSnapshot], dt: f64) -> Result<FlowStep, String> {
+pub fn solve(input: &[Equipment], dt: f64) -> Result<FlowStep, String> {
     validate_step(input.len(), dt)?;
     let mut devices = input.to_vec();
     devices.sort_by_key(|d| d.id);
@@ -310,8 +277,8 @@ pub fn solve(input: &[EquipmentSnapshot], dt: f64) -> Result<FlowStep, String> {
         pump_work_j: work,
     })
 }
-fn audit(before: &[EquipmentSnapshot], after: &FlowStep) -> Result<(), String> {
-    let totals = |ds: &[EquipmentSnapshot]| {
+fn audit(before: &[Equipment], after: &FlowStep) -> Result<(), String> {
+    let totals = |ds: &[Equipment]| {
         let mut n = BTreeMap::<&str, f64>::new();
         for d in ds {
             for c in &d.contents {
@@ -347,7 +314,7 @@ struct State {
     volume: f64,
     hydro: Option<thermo::ThermoState>,
 }
-fn state(d: &EquipmentSnapshot) -> Result<Option<State>, String> {
+fn state(d: &Equipment) -> Result<Option<State>, String> {
     match d.kind {
         EquipmentKind::Tank => {
             validate(d)?;
@@ -391,7 +358,7 @@ fn state(d: &EquipmentSnapshot) -> Result<Option<State>, String> {
         }
     }
 }
-fn reservoir(d: &EquipmentSnapshot) -> bool {
+fn reservoir(d: &Equipment) -> bool {
     matches!(d.kind, EquipmentKind::Tank | EquipmentKind::Vessel)
 }
 #[derive(Clone, Debug)]
@@ -400,7 +367,7 @@ struct Route {
     b: usize,
     inline: Vec<(usize, usize, i8)>,
 }
-fn routes(ds: &[EquipmentSnapshot], ls: &Links) -> Result<Vec<Route>, String> {
+fn routes(ds: &[Equipment], ls: &Links) -> Result<Vec<Route>, String> {
     let mut result = vec![];
     for (a, d) in ds.iter().enumerate().filter(|(_, d)| reservoir(d)) {
         for start in 0..2 {
@@ -486,7 +453,7 @@ impl Packet {
     }
 }
 fn plan(
-    ds: &[EquipmentSnapshot],
+    ds: &[Equipment],
     states: &[Option<State>],
     route: Route,
     dt: f64,
@@ -630,7 +597,7 @@ fn plan(
     }))
 }
 fn solve_coupled(
-    input: &[EquipmentSnapshot],
+    input: &[Equipment],
     dt: f64,
     paths: &Result<Vec<Route>, String>,
 ) -> Result<FlowStep, String> {
@@ -659,7 +626,7 @@ fn solve_coupled(
     Err(last)
 }
 fn attempt(
-    input: &[EquipmentSnapshot],
+    input: &[Equipment],
     states: &[Option<State>],
     routes: &[Route],
     dt: f64,
@@ -882,8 +849,8 @@ fn attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
-        EquipmentSnapshot {
+    fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
+        Equipment {
             id,
             revision: 0,
             kind,
@@ -902,11 +869,11 @@ mod tests {
                 kind,
                 EquipmentKind::HeatExchanger | EquipmentKind::Condenser | EquipmentKind::Reboiler
             )
-            .then(exa_protocol::ThermalSettings::default),
+            .then(exa_model::ThermalSettings::default),
             reading: None,
         }
     }
-    fn water_exchanger() -> Vec<EquipmentSnapshot> {
+    fn water_exchanger() -> Vec<Equipment> {
         let mut ds = vec![
             device(1, EquipmentKind::Tank, [0, 10, 0]),
             device(2, EquipmentKind::Pump, [2, 10, 0]),
@@ -930,10 +897,10 @@ mod tests {
     fn column_connected_group_preserves_facts_while_other_group_runs() {
         let mut ds = water_exchanger();
         let mut column = device(100, EquipmentKind::Column, [20, 10, 0]);
-        column.column_design = Some(exa_protocol::ColumnDesign::default());
+        column.column_design = Some(exa_model::ColumnDesign::default());
         let mut vessel = device(101, EquipmentKind::Vessel, [18, 14, 0]);
         charge(&mut vessel, [1000.0, 1000.0], 320.0).unwrap();
-        assert!(exa_simulation::equipment::connected(
+        assert!(exa_model::geometry::connected(
             ports(&vessel)[1],
             ports(&column)[0]
         ));
@@ -964,7 +931,7 @@ mod tests {
             let mut devices = water_exchanger();
             let mut planned = device(100, kind, [20, 10, 0]);
             if kind.is_column() {
-                planned.column_design = Some(exa_protocol::ColumnDesign::default());
+                planned.column_design = Some(exa_model::ColumnDesign::default());
             }
             let connection = ports(&planned)[0];
             let mut source = device(
@@ -973,7 +940,7 @@ mod tests {
                 [18, connection.position[1] as i32, 0],
             );
             charge(&mut source, [1000.0, 1000.0], 320.0).unwrap();
-            assert!(exa_simulation::equipment::connected(
+            assert!(exa_model::geometry::connected(
                 ports(&source)[1],
                 connection
             ));
@@ -993,7 +960,7 @@ mod tests {
     fn sized_sealed_vessel_uses_its_volume_and_centroid() {
         let mut small = device(1, EquipmentKind::Vessel, [0, 10, 0]);
         let mut large = device(2, EquipmentKind::Vessel, [5, 10, 0]);
-        large.tank_size = Some(exa_protocol::TankSize {
+        large.tank_size = Some(exa_model::TankSize {
             diameter: 4,
             height: 8,
         });
@@ -1027,17 +994,17 @@ mod tests {
             device(2, EquipmentKind::Pipe, [4, 10, 0]),
             device(3, EquipmentKind::Tank, [5, 10, 0]),
         ];
-        ds[0].tank_size = Some(exa_protocol::TankSize {
+        ds[0].tank_size = Some(exa_model::TankSize {
             diameter: 4,
             height: 8,
         });
         // D4 nozzles use local z=1.5; align them with the narrow line at z=0.5.
         ds[0].origin[2] = -1;
-        assert!(exa_simulation::equipment::connected(
+        assert!(exa_model::geometry::connected(
             ports(&ds[0])[1],
             ports(&ds[1])[0]
         ));
-        assert!(exa_simulation::equipment::connected(
+        assert!(exa_model::geometry::connected(
             ports(&ds[1])[1],
             ports(&ds[2])[0]
         ));
@@ -1287,7 +1254,7 @@ mod tests {
     fn serial_exchangers_pause_without_identity_dependent_transport() {
         let mut ds = water_exchanger();
         ds[4].kind = EquipmentKind::HeatExchanger;
-        ds[4].thermal = Some(exa_protocol::ThermalSettings {
+        ds[4].thermal = Some(exa_model::ThermalSettings {
             mode: HeatControlMode::Manual,
             ..Default::default()
         });

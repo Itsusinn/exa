@@ -197,7 +197,7 @@ impl Peer {
         .await;
     }
 
-    async fn point_at(&mut self, device: &EquipmentSnapshot) -> (f32, f32) {
+    async fn point_at(&mut self, device: &Equipment) -> (f32, f32) {
         let point = if matches!(device.kind, EquipmentKind::Tank | EquipmentKind::Vessel) {
             [
                 device.origin[0] as f32 + 1.0,
@@ -852,7 +852,7 @@ fn aim(feet: [f32; 3], point: [f32; 3]) -> (f32, f32) {
     (d[0].atan2(-d[2]), d[1].atan2(d[0].hypot(d[2])))
 }
 
-fn facts(device: &EquipmentSnapshot) -> EquipmentSnapshot {
+fn facts(device: &Equipment) -> Equipment {
     let mut value = device.clone();
     value.reading = None;
     value

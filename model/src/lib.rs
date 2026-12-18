@@ -1,0 +1,15 @@
+//! Industrial facts, design constraints and geometry shared without game messages.
+mod distillation;
+pub mod equipment;
+pub mod geometry;
+pub use distillation::*;
+pub use equipment::*;
+
+pub const WORLD_HEIGHT: i32 = 128;
+/// Conservative f32 physics/rendering precision limit.
+pub const WORLD_LIMIT: i32 = 32_768;
+pub fn valid_voxel(p: [i32; 3]) -> bool {
+    (-WORLD_LIMIT..WORLD_LIMIT).contains(&p[0])
+        && (0..WORLD_HEIGHT).contains(&p[1])
+        && (-WORLD_LIMIT..WORLD_LIMIT).contains(&p[2])
+}

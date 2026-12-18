@@ -28,11 +28,11 @@ struct Walk {
 }
 
 struct Graph<'a> {
-    devices: &'a BTreeMap<u64, EquipmentSnapshot>,
+    devices: &'a BTreeMap<u64, Equipment>,
     index: BTreeMap<[i32; 3], Vec<(u64, EquipmentPort)>>,
 }
 impl<'a> Graph<'a> {
-    fn new(devices: &'a BTreeMap<u64, EquipmentSnapshot>) -> Self {
+    fn new(devices: &'a BTreeMap<u64, Equipment>) -> Self {
         let mut index: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for device in devices.values() {
             for port in ports(device) {
@@ -143,7 +143,7 @@ impl<'a> Graph<'a> {
 }
 
 pub(super) fn inspect(
-    devices: &BTreeMap<u64, EquipmentSnapshot>,
+    devices: &BTreeMap<u64, Equipment>,
     master_id: u64,
     request_id: u64,
 ) -> AssemblyReport {

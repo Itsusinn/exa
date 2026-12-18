@@ -4,7 +4,7 @@
 //! the legacy water datum. No aqueous mixing, solids, critical-region continuation,
 //! chemistry, or claim of parity with the complete IChemE property package.
 //! See assets/thermo/README.md for data provenance and numerical qualification.
-use exa_protocol::MaterialAmount;
+use exa_model::MaterialAmount;
 use serde::Deserialize;
 use std::sync::OnceLock;
 

@@ -163,19 +163,18 @@ impl Client3d {
                 }
             }
             ServerMessage::EquipmentState { revision, devices } => {
-                if revision < self.equipment_server_revision
-                    || devices.len() > MAX_EQUIPMENT
-                    || devices.iter().any(|device| !device.valid())
-                {
+                if revision < self.equipment_server_revision || devices.len() > MAX_EQUIPMENT {
                     return;
                 }
-                let next: std::collections::BTreeMap<_, _> = devices
-                    .iter()
-                    .cloned()
-                    .map(|device| (device.id, device))
-                    .collect();
-                if next.len() != devices.len() {
-                    return;
+                // Validate and stage the entire subscription before replacing any live facts.
+                let mut next = std::collections::BTreeMap::new();
+                for snapshot in devices {
+                    let Ok(device) = Equipment::try_from(snapshot) else {
+                        return;
+                    };
+                    if next.insert(device.id, device).is_some() {
+                        return;
+                    }
                 }
                 self.equipment_server_revision = revision;
                 if *self.terrain.equipment != next {
@@ -184,14 +183,10 @@ impl Client3d {
                     // corrections while a stationary pipe simply transports water.
                     let geometry_changed = self.terrain.equipment.len() != next.len()
                         || next.iter().any(|(id, device)| {
-                            self.terrain.equipment.get(id).is_none_or(|old| {
-                                old.kind != device.kind
-                                    || old.origin != device.origin
-                                    || old.axis != device.axis
-                                    || old.pipe_ends != device.pipe_ends
-                                    || old.tank_size != device.tank_size
-                                    || old.column_design != device.column_design
-                            })
+                            self.terrain
+                                .equipment
+                                .get(id)
+                                .is_none_or(|old| old.geometry() != device.geometry())
                         });
                     self.terrain.equipment.replace(next);
                     self.equipment_revision += 1;

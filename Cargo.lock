@@ -248,6 +248,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "exa-client-core",
+ "exa-model",
  "exa-protocol",
  "exa-server",
  "exa-simulation",
@@ -276,9 +277,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "exa-protocol"
 version = "0.1.0"
 dependencies = [
+ "exa-model",
  "rmp-serde",
  "serde",
 ]
@@ -288,6 +297,7 @@ name = "exa-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "exa-model",
  "exa-protocol",
  "exa-simulation",
  "hecs",
@@ -311,6 +321,7 @@ dependencies = [
 name = "exa-simulation"
 version = "0.1.0"
 dependencies = [
+ "exa-model",
  "exa-protocol",
  "rapier3d",
 ]

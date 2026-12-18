@@ -13,7 +13,7 @@ pub fn equipment_shape(kind: EquipmentKind, axis: u8) -> Mesh {
 }
 
 pub fn tank_capacity_for_size(size: TankSize) -> f64 {
-    tank_capacity_m3(&EquipmentSnapshot {
+    tank_capacity_m3(&Equipment {
         id: 1,
         revision: 0,
         kind: EquipmentKind::Tank,
@@ -59,7 +59,7 @@ pub fn equipment_shape_configured(
     } else {
         f32::from(size.height)
     };
-    let template = EquipmentSnapshot {
+    let template = Equipment {
         id: 1,
         revision: 0,
         kind,
@@ -697,7 +697,7 @@ mod tests {
             for diameter in [2, 3, 6] {
                 for height in [3, 6, 12] {
                     let size = TankSize { diameter, height };
-                    let device = EquipmentSnapshot {
+                    let device = Equipment {
                         id: 1,
                         revision: 0,
                         kind,
@@ -773,7 +773,7 @@ mod tests {
                 if kind == EquipmentKind::PipeRack && axis == 1 {
                     continue;
                 }
-                let device = EquipmentSnapshot {
+                let device = Equipment {
                     tank_size: None,
                     column_design: None,
                     id: 1,
@@ -820,7 +820,7 @@ mod tests {
                         };
                         design.spec.trays = trays;
                         design.spec.feed_tray = feed_tray;
-                        let device = EquipmentSnapshot {
+                        let device = Equipment {
                             id: 1,
                             revision: 0,
                             kind,
@@ -873,7 +873,7 @@ mod tests {
             EquipmentKind::Tee,
         ] {
             for axis in 0..kind.axis_count() {
-                let d = EquipmentSnapshot {
+                let d = Equipment {
                     id: 1,
                     revision: 0,
                     kind,
@@ -921,7 +921,7 @@ mod tests {
     fn every_explicit_pipe_join_stays_in_the_shared_arm_collision() {
         for first in 0..6 {
             for second in first + 1..6 {
-                let device = EquipmentSnapshot {
+                let device = Equipment {
                     tank_size: None,
                     column_design: None,
                     id: 1,

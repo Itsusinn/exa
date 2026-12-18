@@ -31,20 +31,20 @@ struct Transfer {
     volume_m3: f64,
 }
 
-fn is_reservoir(d: &EquipmentSnapshot) -> bool {
+fn is_reservoir(d: &Equipment) -> bool {
     matches!(
         d.kind,
         EquipmentKind::Tank | EquipmentKind::Vessel | EquipmentKind::Reboiler
     )
 }
-fn reservoir_port(d: &EquipmentSnapshot, port: usize) -> bool {
+fn reservoir_port(d: &Equipment, port: usize) -> bool {
     match d.kind {
         EquipmentKind::Tank | EquipmentKind::Vessel => port < 2,
         EquipmentKind::Reboiler => port < 3,
         _ => false,
     }
 }
-fn walk(ds: &[EquipmentSnapshot], connections: &Links, a: End) -> Result<Option<Line>, String> {
+fn walk(ds: &[Equipment], connections: &Links, a: End) -> Result<Option<Line>, String> {
     let mut next = connections[a.device][a.port];
     let mut seen = BTreeSet::new();
     let mut passages = vec![];
@@ -91,7 +91,7 @@ fn walk(ds: &[EquipmentSnapshot], connections: &Links, a: End) -> Result<Option<
     Ok(None)
 }
 
-fn lines(ds: &[EquipmentSnapshot], connections: &Links) -> Result<Vec<Line>, String> {
+fn lines(ds: &[Equipment], connections: &Links) -> Result<Vec<Line>, String> {
     let mut result = vec![];
     for (device, d) in ds.iter().enumerate().filter(|(_, d)| is_reservoir(d)) {
         for port in 0..ports(d).len() {
@@ -148,7 +148,7 @@ struct Resistance {
     pump: i8,
     blocked: bool,
 }
-fn resistance(ds: &[EquipmentSnapshot], ps: &[Passage]) -> Result<Resistance, String> {
+fn resistance(ds: &[Equipment], ps: &[Passage]) -> Result<Resistance, String> {
     let mut r = Resistance {
         value: 1e6,
         head: 0.0,
@@ -179,7 +179,7 @@ fn resistance(ds: &[EquipmentSnapshot], ps: &[Passage]) -> Result<Resistance, St
 }
 
 fn selected_phase<'a>(
-    ds: &[EquipmentSnapshot],
+    ds: &[Equipment],
     states: &'a [Option<State>],
     end: End,
 ) -> Option<&'a thermo::Phase> {
@@ -199,22 +199,17 @@ fn phase_density(phase: &thermo::Phase) -> f64 {
         .sum::<f64>()
         / phase.volume_m3()
 }
-fn density(ds: &[EquipmentSnapshot], states: &[Option<State>], end: End) -> Option<f64> {
+fn density(ds: &[Equipment], states: &[Option<State>], end: End) -> Option<f64> {
     if ds[end.device].kind == EquipmentKind::Tank {
         Some(WATER_DENSITY_KG_M3)
     } else {
         selected_phase(ds, states, end).map(phase_density)
     }
 }
-fn port_y(ds: &[EquipmentSnapshot], end: End) -> f64 {
+fn port_y(ds: &[Equipment], end: End) -> f64 {
     f64::from(ports(&ds[end.device])[end.port].position[1])
 }
-fn port_pressure(
-    ds: &[EquipmentSnapshot],
-    states: &[Option<State>],
-    end: End,
-    fallback: f64,
-) -> f64 {
+fn port_pressure(ds: &[Equipment], states: &[Option<State>], end: End, fallback: f64) -> f64 {
     let d = &ds[end.device];
     let Some(s) = &states[end.device] else {
         return if d.kind == EquipmentKind::Tank {
@@ -241,7 +236,7 @@ fn port_pressure(
 
 #[allow(clippy::too_many_arguments)]
 fn transfer(
-    ds: &[EquipmentSnapshot],
+    ds: &[Equipment],
     states: &[Option<State>],
     from: End,
     to: End,
@@ -325,7 +320,7 @@ fn transfer(
 }
 
 fn plan_line(
-    ds: &[EquipmentSnapshot],
+    ds: &[Equipment],
     states: &[Option<State>],
     line: &Line,
     dt: f64,
@@ -365,7 +360,7 @@ fn plan_line(
     transfer(ds, states, from, to, q.abs() * dt, dt, r.head, ps, false)
 }
 
-fn heat_reading(settings: &exa_protocol::ThermalSettings) -> ThermalReading {
+fn heat_reading(settings: &exa_model::ThermalSettings) -> ThermalReading {
     ThermalReading {
         quality: ReadingQuality::NoFlow,
         control_state: match settings.mode {
@@ -386,7 +381,7 @@ fn bounded_heat(capacity: f64, delta_t: f64, ua: f64, dt: f64) -> f64 {
 
 type HeatPlan = (BTreeMap<usize, ThermalReading>, BTreeMap<usize, f64>);
 fn exchange(
-    ds: &[EquipmentSnapshot],
+    ds: &[Equipment],
     states: &[Option<State>],
     transfers: &mut [Transfer],
     dt: f64,
@@ -545,7 +540,7 @@ fn exchange(
 }
 
 fn commit(
-    input: &[EquipmentSnapshot],
+    input: &[Equipment],
     states: &[Option<State>],
     transfers: Vec<Transfer>,
     mut heat_readings: BTreeMap<usize, ThermalReading>,
@@ -647,7 +642,7 @@ fn commit(
     Ok(step)
 }
 
-pub(super) fn paths(input: &[EquipmentSnapshot], connections: &Links) -> Result<Vec<Line>, String> {
+pub(super) fn paths(input: &[Equipment], connections: &Links) -> Result<Vec<Line>, String> {
     if input.iter().any(|d| d.kind == EquipmentKind::Tee) {
         splitter::branches(input, connections)
     } else {
@@ -656,7 +651,7 @@ pub(super) fn paths(input: &[EquipmentSnapshot], connections: &Links) -> Result<
 }
 
 pub(super) fn solve(
-    input: &[EquipmentSnapshot],
+    input: &[Equipment],
     dt: f64,
     paths: &Result<Vec<Line>, String>,
 ) -> Result<FlowStep, String> {

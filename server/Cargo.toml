@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+exa-model = { path = "../model" }
 exa-simulation = { path = "../simulation" }
 hecs = "0.11.2"
 exa-protocol = { path = "../protocol" }

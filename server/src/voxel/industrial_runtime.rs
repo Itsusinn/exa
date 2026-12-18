@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 struct Slot {
     group: Arc<Group>,
-    idle: Option<Vec<EquipmentSnapshot>>,
+    idle: Option<Vec<Equipment>>,
 }
 
 #[derive(Default)]
@@ -16,7 +16,7 @@ pub(crate) struct Runtime {
 
 pub(crate) struct Input {
     group: Arc<Group>,
-    devices: Vec<EquipmentSnapshot>,
+    devices: Vec<Equipment>,
 }
 
 pub(crate) struct Output {
@@ -37,7 +37,7 @@ impl Input {
     }
 }
 
-fn current(world: &VoxelWorld, input: &[EquipmentSnapshot]) -> bool {
+fn current(world: &VoxelWorld, input: &[Equipment]) -> bool {
     input
         .iter()
         .all(|d| world.terrain.equipment.get(&d.id) == Some(d))

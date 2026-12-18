@@ -260,7 +260,7 @@ impl GameBridge {
                 }
             }
         }
-        let device = exa_protocol::EquipmentSnapshot {
+        let device = exa_protocol::Equipment {
             id: 0,
             revision: 0,
             kind,
@@ -1100,7 +1100,7 @@ fn port_role(kind: exa_protocol::EquipmentKind, id: u8) -> &'static str {
     roles.get(usize::from(id)).copied().unwrap_or("")
 }
 
-fn equipment_dictionary(device: &exa_protocol::EquipmentSnapshot) -> VarDictionary {
+fn equipment_dictionary(device: &exa_protocol::Equipment) -> VarDictionary {
     let pipe_ends: VarArray = device
         .pipe_ends
         .into_iter()

@@ -1,12 +1,10 @@
 //! Bounded industrial steps over immutable facts. Legacy open tanks keep their
 //! single-liquid water model; `thermal` adds sealed hydrocarbon equilibrium and
 //! coupled heat exchange. Inline devices have zero holdup (no pipe filling).
-use exa_protocol::{
-    EquipmentKind, EquipmentReading, EquipmentSnapshot, MaterialAmount, MAX_EQUIPMENT,
-};
-use exa_simulation::equipment::{
+use exa_model::geometry::{
     ports, process_capacity_m3, process_centroid_height_m, tank_area_m2, tank_capacity_m3,
 };
+use exa_model::{Equipment, EquipmentKind, EquipmentReading, MaterialAmount, MAX_EQUIPMENT};
 use std::collections::{BTreeMap, BTreeSet};
 mod thermal;
 pub use thermal::{charge, heat, solve};
@@ -26,7 +24,7 @@ const MAX_FLOW: f64 = 0.02;
 
 // Both free surfaces move when volume is transferred. Retain the original
 // expression for equal areas, including the legacy default geometry.
-fn water_equilibrium_volume(drive: f64, from: &EquipmentSnapshot, to: &EquipmentSnapshot) -> f64 {
+fn water_equilibrium_volume(drive: f64, from: &Equipment, to: &Equipment) -> f64 {
     let a = tank_area_m2(from);
     let b = tank_area_m2(to);
     if a == b {
@@ -37,10 +35,10 @@ fn water_equilibrium_volume(drive: f64, from: &EquipmentSnapshot, to: &Equipment
 }
 
 pub struct FlowStep {
-    pub devices: Vec<EquipmentSnapshot>,
+    pub devices: Vec<Equipment>,
     pub pump_work_j: f64,
 }
-pub fn water_moles(device: &EquipmentSnapshot) -> f64 {
+pub fn water_moles(device: &Equipment) -> f64 {
     device
         .contents
         .iter()
@@ -48,10 +46,10 @@ pub fn water_moles(device: &EquipmentSnapshot) -> f64 {
         .map(|c| c.moles)
         .sum()
 }
-fn volume(device: &EquipmentSnapshot) -> f64 {
+fn volume(device: &Equipment) -> f64 {
     water_moles(device) * WATER_MOLAR_MASS_KG / WATER_DENSITY_KG_M3
 }
-fn potential(device: &EquipmentSnapshot) -> f64 {
+fn potential(device: &Equipment) -> f64 {
     if device.kind.is_planning() {
         return 0.0;
     }
@@ -73,10 +71,10 @@ fn potential(device: &EquipmentSnapshot) -> f64 {
     let v = volume(device);
     WATER_DENSITY_KG_M3 * v * G * (f64::from(device.origin[1]) + v / (2.0 * tank_area_m2(device)))
 }
-pub fn stored_energy_j(device: &EquipmentSnapshot) -> f64 {
+pub fn stored_energy_j(device: &Equipment) -> f64 {
     device.internal_energy_j + potential(device)
 }
-fn validate(device: &EquipmentSnapshot) -> Result<(), String> {
+fn validate(device: &Equipment) -> Result<(), String> {
     if !device.valid() {
         return Err("invalid equipment facts".into());
     }
@@ -99,11 +97,7 @@ fn validate(device: &EquipmentSnapshot) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn fill_water(
-    device: &mut EquipmentSnapshot,
-    liters: f64,
-    temp_k: f64,
-) -> Result<(f64, f64), String> {
+pub fn fill_water(device: &mut Equipment, liters: f64, temp_k: f64) -> Result<(f64, f64), String> {
     validate(device)?;
     if device.kind != EquipmentKind::Tank
         || !liters.is_finite()
@@ -127,7 +121,7 @@ pub fn fill_water(
     device.reading = None;
     Ok((moles, stored_energy_j(device) - before))
 }
-pub fn drain_water(device: &mut EquipmentSnapshot) -> Result<(f64, f64), String> {
+pub fn drain_water(device: &mut Equipment) -> Result<(f64, f64), String> {
     validate(device)?;
     if device.kind != EquipmentKind::Tank {
         return Err("only a tank can be drained".into());
@@ -145,7 +139,7 @@ struct Path {
     b: usize,
     inline: Vec<(usize, i8)>,
 }
-fn water_paths(devices: &[EquipmentSnapshot], links: &thermal::Links) -> Vec<Path> {
+fn water_paths(devices: &[Equipment], links: &thermal::Links) -> Vec<Path> {
     let mut paths = Vec::new();
     for (a, tank) in devices
         .iter()
@@ -175,11 +169,7 @@ fn water_paths(devices: &[EquipmentSnapshot], links: &thermal::Links) -> Vec<Pat
 }
 
 /// One bounded step; no input is mutated even if the result fails validation.
-fn solve_water_paths(
-    input: &[EquipmentSnapshot],
-    dt_s: f64,
-    paths: &[Path],
-) -> Result<FlowStep, String> {
+fn solve_water_paths(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<FlowStep, String> {
     if input.len() > MAX_EQUIPMENT
         || !dt_s.is_finite()
         || !(0.0..=0.2).contains(&dt_s)
@@ -233,7 +223,7 @@ fn solve_water_paths(
             }
             continue;
         }
-        let surface = |d: &EquipmentSnapshot| f64::from(d.origin[1]) + volume(d) / tank_area_m2(d);
+        let surface = |d: &Equipment| f64::from(d.origin[1]) + volume(d) / tank_area_m2(d);
         let drive =
             WATER_DENSITY_KG_M3 * G * (surface(&devices[path.a]) - surface(&devices[path.b]))
                 + head;
@@ -328,8 +318,8 @@ fn solve_water_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn device(id: u64, kind: EquipmentKind, x: i32) -> EquipmentSnapshot {
-        EquipmentSnapshot {
+    fn device(id: u64, kind: EquipmentKind, x: i32) -> Equipment {
+        Equipment {
             id,
             revision: 7,
             kind,
@@ -348,7 +338,7 @@ mod tests {
             reading: None,
         }
     }
-    fn circuit(pumped: bool) -> Vec<EquipmentSnapshot> {
+    fn circuit(pumped: bool) -> Vec<Equipment> {
         let mut result = vec![
             device(1, EquipmentKind::Tank, 0),
             device(
@@ -368,13 +358,13 @@ mod tests {
         result[1].enabled = true;
         result
     }
-    fn energy(ds: &[EquipmentSnapshot]) -> f64 {
+    fn energy(ds: &[Equipment]) -> f64 {
         ds.iter().map(stored_energy_j).sum()
     }
-    fn amount(ds: &[EquipmentSnapshot]) -> f64 {
+    fn amount(ds: &[Equipment]) -> f64 {
         ds.iter().map(water_moles).sum()
     }
-    fn solve_water(ds: &[EquipmentSnapshot], dt: f64) -> Result<FlowStep, String> {
+    fn solve_water(ds: &[Equipment], dt: f64) -> Result<FlowStep, String> {
         solve_water_paths(ds, dt, &water_paths(ds, &thermal::links(ds)?))
     }
 
@@ -425,17 +415,17 @@ mod tests {
             device(2, EquipmentKind::Pipe, 4),
             device(3, EquipmentKind::Tank, 5),
         ];
-        ds[0].tank_size = Some(exa_protocol::TankSize {
+        ds[0].tank_size = Some(exa_model::TankSize {
             diameter: 4,
             height: 8,
         });
         // D4 nozzles use local z=1.5; align them with the narrow line at z=0.5.
         ds[0].origin[2] = -1;
-        assert!(exa_simulation::equipment::connected(
+        assert!(exa_model::geometry::connected(
             ports(&ds[0])[1],
             ports(&ds[1])[0]
         ));
-        assert!(exa_simulation::equipment::connected(
+        assert!(exa_model::geometry::connected(
             ports(&ds[1])[1],
             ports(&ds[2])[0]
         ));
@@ -477,7 +467,7 @@ mod tests {
         let mut explicit = ds.clone();
         for d in &mut explicit {
             if d.kind == EquipmentKind::Tank {
-                d.tank_size = Some(exa_protocol::TankSize {
+                d.tank_size = Some(exa_model::TankSize {
                     diameter: 2,
                     height: 3,
                 });

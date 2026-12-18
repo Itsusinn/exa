@@ -34,7 +34,7 @@ struct Player {
     sent_columns: BTreeSet<[i32; 2]>,
     industry_columns: BTreeSet<[i32; 2]>,
     industry_revision: Option<u64>,
-    visible_devices: Vec<EquipmentSnapshot>,
+    visible_devices: Vec<Equipment>,
     pipe_start: Option<PipeAnchor>,
     pipe_reply: Option<PipeRouteReply>,
     assembly_report: Option<AssemblyReport>,

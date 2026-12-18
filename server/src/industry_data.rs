@@ -1,7 +1,8 @@
 //! Persistent equipment facts, committed alongside terrain, players and entities.
 use crate::archive_io::{self, MappedArchive};
 use anyhow::{Context, Result};
-use exa_protocol::{EquipmentKind, EquipmentSnapshot, MaterialAmount, AIR, MAX_EQUIPMENT};
+use exa_model::{Equipment, EquipmentKind, MaterialAmount, MAX_EQUIPMENT};
+use exa_protocol::AIR;
 use exa_simulation::{equipment::occupied_cells, grid::Grid};
 use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
@@ -77,24 +78,24 @@ pub struct ThermalData {
     pub target_temperature_k: f64,
 }
 impl ThermalData {
-    fn capture(t: &exa_protocol::ThermalSettings) -> Self {
+    fn capture(t: &exa_model::ThermalSettings) -> Self {
         Self {
             mode: match t.mode {
-                exa_protocol::HeatControlMode::Off => "off",
-                exa_protocol::HeatControlMode::Manual => "manual",
-                exa_protocol::HeatControlMode::OutletTemperature => "outlet_temperature",
+                exa_model::HeatControlMode::Off => "off",
+                exa_model::HeatControlMode::Manual => "manual",
+                exa_model::HeatControlMode::OutletTemperature => "outlet_temperature",
             }
             .into(),
             duty_fraction: t.duty_fraction,
             target_temperature_k: t.target_temperature_k,
         }
     }
-    fn restore(&self) -> Result<exa_protocol::ThermalSettings> {
-        Ok(exa_protocol::ThermalSettings {
+    fn restore(&self) -> Result<exa_model::ThermalSettings> {
+        Ok(exa_model::ThermalSettings {
             mode: match self.mode.as_str() {
-                "off" => exa_protocol::HeatControlMode::Off,
-                "manual" => exa_protocol::HeatControlMode::Manual,
-                "outlet_temperature" => exa_protocol::HeatControlMode::OutletTemperature,
+                "off" => exa_model::HeatControlMode::Off,
+                "manual" => exa_model::HeatControlMode::Manual,
+                "outlet_temperature" => exa_model::HeatControlMode::OutletTemperature,
                 _ => anyhow::bail!("unknown heat control mode"),
             },
             duty_fraction: self.duty_fraction,
@@ -103,7 +104,7 @@ impl ThermalData {
     }
 }
 impl EquipmentData {
-    fn capture(value: &EquipmentSnapshot) -> Self {
+    fn capture(value: &Equipment) -> Self {
         Self {
             id: value.id,
             revision: value.revision,
@@ -146,7 +147,7 @@ impl EquipmentData {
                 .map(|d| rmp_serde::to_vec(d).expect("serializable column design")),
         }
     }
-    fn restore(&self) -> Result<EquipmentSnapshot> {
+    fn restore(&self) -> Result<Equipment> {
         let kind = match self.kind.as_str() {
             "game:tank" => EquipmentKind::Tank,
             "game:pipe" => EquipmentKind::Pipe,
@@ -162,7 +163,7 @@ impl EquipmentData {
             "game:tee" => EquipmentKind::Tee,
             _ => anyhow::bail!("unknown saved equipment kind"),
         };
-        let value = EquipmentSnapshot {
+        let value = Equipment {
             id: self.id,
             revision: self.revision,
             kind,
@@ -190,7 +191,7 @@ impl EquipmentData {
             column_design: self
                 .column_design
                 .as_ref()
-                .map(|bytes| -> Result<exa_protocol::ColumnDesign> {
+                .map(|bytes| -> Result<exa_model::ColumnDesign> {
                     anyhow::ensure!(bytes.len() <= 1024, "oversized column design");
                     Ok(rmp_serde::from_slice(bytes)?)
                 })
@@ -198,7 +199,7 @@ impl EquipmentData {
             pipe_ends: self.pipe_ends,
             tank_size: self
                 .tank_size
-                .map(|[diameter, height]| exa_protocol::TankSize { diameter, height }),
+                .map(|[diameter, height]| exa_model::TankSize { diameter, height }),
         };
         anyhow::ensure!(value.valid(), "invalid equipment facts");
         Ok(value)
@@ -252,7 +253,7 @@ impl IndustryArchive {
         archive.restore(grid)?;
         Ok(archive)
     }
-    pub fn restore(&self, grid: &Grid) -> Result<BTreeMap<u64, EquipmentSnapshot>> {
+    pub fn restore(&self, grid: &Grid) -> Result<BTreeMap<u64, Equipment>> {
         anyhow::ensure!(
             self.data_version == DATA_VERSION,
             "unsupported industry archive version"
@@ -372,9 +373,7 @@ pub fn read_v6(path: &Path) -> Result<IndustryArchive> {
                 opening: e.opening,
                 pump_reversed: e.pump_reversed,
                 thermal: if phase_unit {
-                    Some(ThermalData::capture(
-                        &exa_protocol::ThermalSettings::default(),
-                    ))
+                    Some(ThermalData::capture(&exa_model::ThermalSettings::default()))
                 } else {
                     e.thermal
                 },

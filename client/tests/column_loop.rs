@@ -211,7 +211,7 @@ fn aim(body: [f32; 3], point: [f32; 3]) -> (f32, f32) {
         dy.atan2(dx.hypot(dz)),
     )
 }
-fn facts(d: &EquipmentSnapshot) -> EquipmentSnapshot {
+fn facts(d: &Equipment) -> Equipment {
     let mut d = d.clone();
     d.reading = None;
     d

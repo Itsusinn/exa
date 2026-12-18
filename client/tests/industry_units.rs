@@ -151,15 +151,15 @@ fn aim(body: [f32; 3], point: [f32; 3]) -> (f32, f32) {
         dy.atan2(dx.hypot(dz)),
     )
 }
-fn facts(d: &EquipmentSnapshot) -> EquipmentSnapshot {
+fn facts(d: &Equipment) -> Equipment {
     let mut d = d.clone();
     d.reading = None;
     d
 }
-fn moles(d: &EquipmentSnapshot) -> f64 {
+fn moles(d: &Equipment) -> f64 {
     d.contents.iter().map(|c| c.moles).sum()
 }
-fn totals(devices: &BTreeMap<u64, EquipmentSnapshot>) -> (BTreeMap<String, f64>, f64) {
+fn totals(devices: &BTreeMap<u64, Equipment>) -> (BTreeMap<String, f64>, f64) {
     let mut amounts = BTreeMap::new();
     for d in devices.values() {
         for c in &d.contents {

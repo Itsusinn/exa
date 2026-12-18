@@ -144,7 +144,7 @@ impl VoxelWorld {
                 );
                 let origin =
                     placement_origin_configured(hit, kind, tank_size, column_design.as_ref());
-                let equipment = EquipmentSnapshot {
+                let equipment = Equipment {
                     id: next_id,
                     revision,
                     kind,
@@ -530,7 +530,7 @@ impl VoxelWorld {
     }
 
     /// No task owns a mutable world reference. The caller runs this immutable batch off-thread.
-    pub fn industry_input(&self) -> Option<(u64, Vec<EquipmentSnapshot>)> {
+    pub fn industry_input(&self) -> Option<(u64, Vec<Equipment>)> {
         (!self.terrain.equipment.is_empty()).then(|| {
             (
                 self.industry_revision,
@@ -594,7 +594,7 @@ impl VoxelWorld {
                     return Err("求解结果改变设备身份或设置。".into());
                 }
             }
-            let totals = |devices: Vec<&EquipmentSnapshot>| {
+            let totals = |devices: Vec<&Equipment>| {
                 let mut moles = BTreeMap::<String, f64>::new();
                 for e in &devices {
                     for c in &e.contents {
@@ -703,7 +703,7 @@ impl VoxelWorld {
     pub(super) fn equipment_occupies(&self, cell: [i32; 3]) -> bool {
         self.terrain.equipment.at_cell(cell).next().is_some()
     }
-    pub(super) fn equipment_conflicts(&self, proposed: &EquipmentSnapshot) -> bool {
+    pub(super) fn equipment_conflicts(&self, proposed: &Equipment) -> bool {
         self.terrain.equipment.conflicts(proposed)
     }
 
@@ -733,7 +733,12 @@ impl VoxelWorld {
             p.visible_devices = devices.into_iter().cloned().collect();
             if let Err(error) = p.tx.try_send(ServerMessage::EquipmentState {
                 revision: self.industry_revision,
-                devices: p.visible_devices.clone(),
+                devices: p
+                    .visible_devices
+                    .iter()
+                    .cloned()
+                    .map(EquipmentSnapshot::from)
+                    .collect(),
             }) {
                 tracing::warn!(player_id=id,tick=self.tick,capacity=p.tx.capacity(),error=%error,"equipment queue unavailable; disconnecting peer");
                 slow.push(id);

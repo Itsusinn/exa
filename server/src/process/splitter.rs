@@ -2,12 +2,7 @@
 //! branch laws, so changing a receiver pressure affects both product flows.
 use super::*;
 
-fn trace(
-    ds: &[EquipmentSnapshot],
-    connections: &Links,
-    tee: usize,
-    port: usize,
-) -> Result<Line, String> {
+fn trace(ds: &[Equipment], connections: &Links, tee: usize, port: usize) -> Result<Line, String> {
     let line = walk(ds, connections, End { device: tee, port })?
         .ok_or("splitter has an unconnected branch")?;
     if !matches!(
@@ -24,7 +19,7 @@ fn trace(
     Ok(line)
 }
 
-pub(super) fn branches(ds: &[EquipmentSnapshot], connections: &Links) -> Result<Vec<Line>, String> {
+pub(super) fn branches(ds: &[Equipment], connections: &Links) -> Result<Vec<Line>, String> {
     let tees: Vec<_> = ds
         .iter()
         .enumerate()
@@ -65,7 +60,7 @@ pub(super) fn branches(ds: &[EquipmentSnapshot], connections: &Links) -> Result<
 }
 
 pub(super) fn solve(
-    ds: &[EquipmentSnapshot],
+    ds: &[Equipment],
     states: &[Option<State>],
     lines: &[Line],
     dt: f64,

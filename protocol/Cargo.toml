@@ -5,5 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+exa-model = { path = "../model" }
 serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
 rmp-serde = "1"

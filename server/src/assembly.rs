@@ -1,8 +1,7 @@
 //! Bounded, request-only inspection of heat units and column external connections.
 //! This is a construction report, never a condition for process execution.
 use exa_protocol::{
-    AssemblyLine, AssemblyReport, AssemblyStatus, EquipmentKind, EquipmentSnapshot, TankSize,
-    MAX_EQUIPMENT,
+    AssemblyLine, AssemblyReport, AssemblyStatus, Equipment, EquipmentKind, TankSize, MAX_EQUIPMENT,
 };
 use exa_simulation::equipment::{connected, ports, EquipmentPort};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +21,7 @@ pub struct Structure {
     reversed: bool,
     design: Option<exa_protocol::ColumnDesign>,
 }
-pub fn structure(devices: &BTreeMap<u64, EquipmentSnapshot>) -> Vec<Structure> {
+pub fn structure(devices: &BTreeMap<u64, Equipment>) -> Vec<Structure> {
     devices
         .values()
         .filter(|d| d.kind != EquipmentKind::PipeRack)
@@ -44,7 +43,7 @@ fn key(port: EquipmentPort) -> [i32; 3] {
 }
 
 pub fn inspect(
-    devices: &BTreeMap<u64, EquipmentSnapshot>,
+    devices: &BTreeMap<u64, Equipment>,
     master_id: u64,
     request_id: u64,
 ) -> AssemblyReport {
@@ -234,8 +233,8 @@ pub fn inspect(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    pub(crate) fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
-        EquipmentSnapshot {
+    pub(crate) fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
+        Equipment {
             id,
             revision: 0,
             kind,
@@ -254,7 +253,7 @@ pub(crate) mod tests {
             reading: None,
         }
     }
-    pub(crate) fn unit() -> BTreeMap<u64, EquipmentSnapshot> {
+    pub(crate) fn unit() -> BTreeMap<u64, Equipment> {
         let mut ds = BTreeMap::from([(1, device(1, EquipmentKind::HeatExchanger, [0, 1, 0]))]);
         for (port, z) in [(0, 0), (2, 2)] {
             let base = 10 + port * 10;

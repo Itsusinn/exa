@@ -1,9 +1,8 @@
 //! Shared device geometry, occupancy and ray selection for authority and prediction.
 use crate::{grid::Grid, EYE_HEIGHT};
-use exa_protocol::{
-    ColumnDesign, EquipmentKind, EquipmentSnapshot, TankSize, AIR, BLOCK_REACH, WATER,
-};
+use exa_protocol::{ColumnDesign, Equipment, EquipmentKind, TankSize, AIR, BLOCK_REACH, WATER};
 
+pub use exa_model::geometry::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollisionBox {
     pub min: [f32; 3],
@@ -16,16 +15,6 @@ impl CollisionBox {
     pub fn contains(&self, point: [f32; 3]) -> bool {
         (0..3).all(|i| point[i] >= self.min[i] && point[i] < self.max[i])
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EquipmentPort {
-    /// Stable within a device. A circuit groups material ports; different circuits
-    /// never mix. Planning devices may have more than two ports in a circuit.
-    pub id: u8,
-    pub circuit: u8,
-    pub position: [f32; 3],
-    pub normal: [i32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,13 +45,7 @@ pub fn placement_origin_configured(
     tank_size: Option<TankSize>,
     column_design: Option<&ColumnDesign>,
 ) -> [i32; 3] {
-    let size = if matches!(kind, EquipmentKind::Tank | EquipmentKind::Vessel) {
-        tank_size.unwrap_or_default().size()
-    } else if kind.is_column() {
-        column_design.map_or(kind.size(), ColumnDesign::size)
-    } else {
-        kind.size()
-    };
+    let size = kind.configured_size(tank_size, column_design);
     std::array::from_fn(|i| match hit.normal[i] {
         -1 => hit.position[i].saturating_sub(size[i]),
         1 => hit.position[i].saturating_add(1),
@@ -70,7 +53,7 @@ pub fn placement_origin_configured(
     })
 }
 
-pub fn bounds(device: &EquipmentSnapshot) -> CollisionBox {
+pub fn bounds(device: &Equipment) -> CollisionBox {
     let min = device.origin.map(|v| v as f32);
     let size = device.size();
     CollisionBox {
@@ -79,7 +62,7 @@ pub fn bounds(device: &EquipmentSnapshot) -> CollisionBox {
     }
 }
 
-pub fn occupied_cells(device: &EquipmentSnapshot) -> Vec<[i32; 3]> {
+pub fn occupied_cells(device: &Equipment) -> Vec<[i32; 3]> {
     let size = device.size();
     (0..size[1])
         .flat_map(|y| (0..size[2]).flat_map(move |z| (0..size[0]).map(move |x| [x, y, z])))
@@ -93,79 +76,9 @@ pub fn occupied_cells(device: &EquipmentSnapshot) -> Vec<[i32; 3]> {
         .collect()
 }
 
-/// The retained cylindrical model excludes the top 0.2 m from fluid capacity.
-pub fn tank_fill_height_m(device: &EquipmentSnapshot) -> f64 {
-    f64::from(device.tank_size_or_default().height) - 0.2
-}
-
-pub fn tank_area_m2(device: &EquipmentSnapshot) -> f64 {
-    let radius = f64::from(device.tank_size_or_default().diameter) / 2.0 - 0.1;
-    std::f64::consts::PI * radius * radius
-}
-
-pub fn tank_capacity_m3(device: &EquipmentSnapshot) -> f64 {
-    tank_area_m2(device) * tank_fill_height_m(device)
-}
-
-/// Fixed lumped mass centre used by the existing sealed-vessel energy model.
-pub fn tank_centroid_height_m(device: &EquipmentSnapshot) -> f64 {
-    tank_fill_height_m(device) / 2.0
-}
-
-/// Fixed process model for the 3 x 2 x 3 reboiler. Changing this requires migration.
-pub const REBOILER_VOLUME_M3: f64 = 2.0;
-
-pub fn process_capacity_m3(device: &EquipmentSnapshot) -> f64 {
-    if device.kind == EquipmentKind::Reboiler {
-        REBOILER_VOLUME_M3
-    } else {
-        tank_capacity_m3(device)
-    }
-}
-
-pub fn process_centroid_height_m(device: &EquipmentSnapshot) -> f64 {
-    if device.kind == EquipmentKind::Reboiler {
-        1.0
-    } else {
-        tank_centroid_height_m(device)
-    }
-}
-
-/// The nearest cell-centred row to the axis, retaining local z=0.5 for old tanks.
-pub fn tank_nozzle_z_m(device: &EquipmentSnapshot) -> f32 {
-    ((device.size()[0] - 1).max(0) / 2) as f32 + 0.5
-}
-
-/// Neck length reaches inside the cylindrical wall; the original neck is 0.4 m.
-pub fn tank_nozzle_length_m(device: &EquipmentSnapshot) -> f32 {
-    let centre = device.size()[0] as f32 / 2.0;
-    let radius = centre - 0.1;
-    let offset = tank_nozzle_z_m(device) - centre;
-    (centre - (radius * radius - offset * offset).max(0.0).sqrt() + 0.1).max(0.4)
-}
-
-/// Face order is part of the protocol: -X, +X, -Y, +Y, -Z, +Z.
-pub fn face_normal(face: u8) -> Option<[i32; 3]> {
-    if face >= 6 {
-        return None;
-    }
-    let mut normal = [0; 3];
-    normal[usize::from(face / 2)] = if face.is_multiple_of(2) { -1 } else { 1 };
-    Some(normal)
-}
-
-/// A pipe's positive reading is from its first face to its second face.
-/// Old pipes retain their axis-aligned pair when no explicit faces were saved.
-pub fn pipe_faces(device: &EquipmentSnapshot) -> [u8; 2] {
-    device
-        .pipe_ends
-        .filter(|ends| ends[0] < ends[1] && ends[1] < 6)
-        .unwrap_or([device.axis.min(2) * 2, device.axis.min(2) * 2 + 1])
-}
-
 /// One independent rack frame may share its cell with one horizontal pipe.
 /// The frame ends at the lower tangent of the pipe (local y = 0.375).
-pub fn rack_compatible(a: &EquipmentSnapshot, b: &EquipmentSnapshot) -> bool {
+pub fn rack_compatible(a: &Equipment, b: &Equipment) -> bool {
     let pipe = match (a.kind, b.kind) {
         (EquipmentKind::PipeRack, EquipmentKind::Pipe) => b,
         (EquipmentKind::Pipe, EquipmentKind::PipeRack) => a,
@@ -174,20 +87,9 @@ pub fn rack_compatible(a: &EquipmentSnapshot, b: &EquipmentSnapshot) -> bool {
     a.origin == b.origin && pipe_faces(pipe).iter().all(|face| *face != 2 && *face != 3)
 }
 
-/// Twelve T fittings: one opposing main pair and one of four perpendicular faces.
-/// Port order is the main negative end, main positive end, then the branch.
-pub fn tee_faces(axis: u8) -> [u8; 3] {
-    let main = (axis / 4).min(2);
-    let branch = (0..6)
-        .filter(|face| face / 2 != main)
-        .nth(usize::from(axis % 4))
-        .expect("four perpendicular faces");
-    [main * 2, main * 2 + 1, branch]
-}
-
 /// Conservative circular tank envelope made of 32 narrow strips, plus its nozzles.
 /// The same geometry is used for picking, server movement and client replay.
-pub fn collision_boxes(device: &EquipmentSnapshot) -> Vec<CollisionBox> {
+pub fn collision_boxes(device: &Equipment) -> Vec<CollisionBox> {
     let origin = device.origin.map(|v| v as f32);
     let translated = |min: [f32; 3], max: [f32; 3]| CollisionBox {
         min: std::array::from_fn(|i| origin[i] + min[i]),
@@ -323,150 +225,6 @@ fn port_neck_box(port: EquipmentPort, length: f32) -> CollisionBox {
     CollisionBox { min, max }
 }
 
-pub fn ports(device: &EquipmentSnapshot) -> Vec<EquipmentPort> {
-    let origin = device.origin.map(|v| v as f32);
-    if device.kind.is_column() {
-        let Some(design) = device.column_design.as_ref().filter(|d| d.valid()) else {
-            return vec![];
-        };
-        let n = f32::from(design.spec.trays);
-        let mut result: Vec<_> = [n + 1.5 - f32::from(design.spec.feed_tray), n + 1.5, 0.5]
-            .into_iter()
-            .enumerate()
-            .map(|(id, y)| EquipmentPort {
-                id: id as u8,
-                circuit: id as u8,
-                position: [
-                    origin[0]
-                        + if id == 0 {
-                            0.0
-                        } else {
-                            f32::from(design.diameter)
-                        },
-                    origin[1] + y,
-                    origin[2] + tank_nozzle_z_m(device),
-                ],
-                normal: [if id == 0 { -1 } else { 1 }, 0, 0],
-            })
-            .collect();
-        if device.kind == EquipmentKind::RefluxColumn {
-            for (id, y, sign) in [(3, n + 0.5, 1), (4, 1.5, -1)] {
-                result.push(EquipmentPort {
-                    id,
-                    circuit: id,
-                    position: [
-                        origin[0] + tank_nozzle_z_m(device),
-                        origin[1] + y,
-                        origin[2]
-                            + if sign > 0 {
-                                f32::from(design.diameter)
-                            } else {
-                                0.0
-                            },
-                    ],
-                    normal: [0, 0, sign],
-                });
-            }
-        }
-        return result;
-    }
-    if matches!(
-        device.kind,
-        EquipmentKind::Condenser | EquipmentKind::Reboiler
-    ) {
-        let mut definitions = if device.kind == EquipmentKind::Condenser {
-            vec![
-                (0, [0.0, 1.5, 0.5], [-1, 0, 0]),
-                (0, [3.0, 1.5, 0.5], [1, 0, 0]),
-            ]
-        } else {
-            vec![
-                (0, [0.0, 0.5, 0.5], [-1, 0, 0]),
-                (0, [3.0, 0.5, 0.5], [1, 0, 0]),
-                (0, [2.5, 2.0, 0.5], [0, 1, 0]),
-            ]
-        };
-        definitions.extend([
-            (1, [0.0, 0.5, 2.5], [-1, 0, 0]),
-            (1, [3.0, 0.5, 2.5], [1, 0, 0]),
-        ]);
-        return definitions
-            .into_iter()
-            .enumerate()
-            .map(|(id, (circuit, p, normal))| EquipmentPort {
-                id: id as u8,
-                circuit,
-                position: std::array::from_fn(|i| origin[i] + p[i]),
-                normal,
-            })
-            .collect();
-    }
-    if device.kind == EquipmentKind::PipeRack {
-        return vec![];
-    }
-    if matches!(device.kind, EquipmentKind::Pipe | EquipmentKind::Tee) {
-        let faces = if device.kind == EquipmentKind::Tee {
-            tee_faces(device.axis).to_vec()
-        } else {
-            pipe_faces(device).to_vec()
-        };
-        return faces
-            .into_iter()
-            .enumerate()
-            .map(|(id, face)| {
-                let normal = face_normal(face).expect("pipe faces are bounded");
-                let position = std::array::from_fn(|i| origin[i] + 0.5 + normal[i] as f32 * 0.5);
-                EquipmentPort {
-                    id: id as u8,
-                    circuit: 0,
-                    position,
-                    normal,
-                }
-            })
-            .collect();
-    }
-    let axis = if matches!(
-        device.kind,
-        EquipmentKind::Tank | EquipmentKind::Vessel | EquipmentKind::HeatExchanger
-    ) {
-        0
-    } else {
-        device.axis.min(2) as usize
-    };
-    let length = device.size()[axis] as f32;
-    let circuits = if device.kind == EquipmentKind::HeatExchanger {
-        2
-    } else {
-        1
-    };
-    (0..circuits)
-        .flat_map(|circuit| {
-            [-1, 1].into_iter().map(move |sign| {
-                let mut position = origin.map(|v| v + 0.5);
-                if circuits == 2 {
-                    position[2] += f32::from(circuit) * 2.0;
-                } else if matches!(device.kind, EquipmentKind::Tank | EquipmentKind::Vessel) {
-                    position[2] = origin[2] + tank_nozzle_z_m(device);
-                }
-                position[axis] = origin[axis] + if sign < 0 { 0.0 } else { length };
-                let mut normal = [0; 3];
-                normal[axis] = sign;
-                EquipmentPort {
-                    id: circuit * 2 + u8::from(sign > 0),
-                    circuit,
-                    position,
-                    normal,
-                }
-            })
-        })
-        .collect()
-}
-
-/// Geometric port connection, shared with the authoritative process graph.
-pub fn connected(a: EquipmentPort, b: EquipmentPort) -> bool {
-    a.position == b.position && (0..3).all(|i| a.normal[i] == -b.normal[i])
-}
-
 pub fn ray_box(
     eye: [f32; 3],
     direction: [f32; 3],
@@ -594,8 +352,8 @@ mod tests {
     use super::*;
     use crate::{overlaps_grid, step_player_in_grid};
     use exa_protocol::{Body, PlayerInput, STONE};
-    fn device(kind: EquipmentKind, origin: [i32; 3], axis: u8) -> EquipmentSnapshot {
-        EquipmentSnapshot {
+    fn device(kind: EquipmentKind, origin: [i32; 3], axis: u8) -> Equipment {
+        Equipment {
             id: 1,
             revision: 0,
             kind,
@@ -727,11 +485,8 @@ mod tests {
                         assert_eq!(p.id as usize, index);
                         assert!(ps[..index].iter().all(|other| other.position != p.position));
                         let along = p.normal.iter().position(|n| *n != 0).unwrap();
-                        for i in 0..3 {
-                            assert_eq!(
-                                p.position[i].fract().abs(),
-                                if i == along { 0.0 } else { 0.5 }
-                            );
+                        for (i, coord) in p.position.iter().enumerate() {
+                            assert_eq!(coord.fract().abs(), if i == along { 0.0 } else { 0.5 });
                         }
                         let inside =
                             std::array::from_fn(|i| p.position[i] - p.normal[i] as f32 * 0.001);

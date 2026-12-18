@@ -849,7 +849,7 @@ impl Session {
         }
     }
 
-    pub fn equipment_target(&self, yaw: f32, pitch: f32) -> Option<&EquipmentSnapshot> {
+    pub fn equipment_target(&self, yaw: f32, pitch: f32) -> Option<&Equipment> {
         if !self.model.ready || self.demo {
             return None;
         }
@@ -858,11 +858,7 @@ impl Session {
     }
 
     /// Local feedback only: the server repeats all reach, occupancy and inventory checks.
-    pub fn equipment_preview(
-        &self,
-        yaw: f32,
-        pitch: f32,
-    ) -> Option<(EquipmentSnapshot, &'static str)> {
+    pub fn equipment_preview(&self, yaw: f32, pitch: f32) -> Option<(Equipment, &'static str)> {
         if !self.model.ready || self.demo {
             return None;
         }
@@ -871,7 +867,7 @@ impl Session {
             return None;
         }
         let hit = equipment::target(&self.model.terrain, self.model.body.position, yaw, pitch)?;
-        let device = EquipmentSnapshot {
+        let device = Equipment {
             id: 1,
             revision: 0,
             kind,

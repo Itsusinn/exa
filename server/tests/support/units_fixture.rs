@@ -1,10 +1,10 @@
 //! Test-only process units and finite utility circuits; no production fixture API.
-use exa_protocol::{EquipmentKind, EquipmentSnapshot, HeatControlMode, ThermalSettings};
-use exa_simulation::equipment::{face_normal, ports};
+use exa_model::geometry::{face_normal, ports};
+use exa_model::{Equipment, EquipmentKind, HeatControlMode, ThermalSettings};
 use std::collections::BTreeMap;
 
-fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
-    EquipmentSnapshot {
+fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
+    Equipment {
         id,
         revision: 0,
         kind,
@@ -30,7 +30,7 @@ fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
 }
 
 struct Builder {
-    devices: BTreeMap<u64, EquipmentSnapshot>,
+    devices: BTreeMap<u64, Equipment>,
     next: u64,
 }
 impl Builder {
@@ -83,7 +83,7 @@ impl Builder {
 /// hot supply/return 6/7, cold supply/return 8/9, pumps 10/11/12,
 /// valves 13..16. Independent liquid tee is 21, vessels 20/22/23,
 /// pump 24, valves 25..27. Pipes start at 100. All units start stopped.
-pub fn fixture(offset: [i32; 3]) -> BTreeMap<u64, EquipmentSnapshot> {
+pub fn fixture(offset: [i32; 3]) -> BTreeMap<u64, Equipment> {
     use EquipmentKind::*;
     let mut b = Builder {
         devices: BTreeMap::new(),

@@ -2,7 +2,7 @@ use super::*;
 #[path = "../../tests/support/units_fixture.rs"]
 mod fixture;
 
-fn prepared() -> Vec<EquipmentSnapshot> {
+fn prepared() -> Vec<Equipment> {
     let mut ds = fixture::fixture([0, 20, 0]);
     for (id, n, t) in [
         (1, [1500.0; 2], 330.0),
@@ -22,21 +22,21 @@ fn prepared() -> Vec<EquipmentSnapshot> {
     }
     ds.into_values().collect()
 }
-fn get(ds: &[EquipmentSnapshot], id: u64) -> &EquipmentSnapshot {
+fn get(ds: &[Equipment], id: u64) -> &Equipment {
     ds.iter().find(|d| d.id == id).unwrap()
 }
-fn get_mut(ds: &mut [EquipmentSnapshot], id: u64) -> &mut EquipmentSnapshot {
+fn get_mut(ds: &mut [Equipment], id: u64) -> &mut Equipment {
     ds.iter_mut().find(|d| d.id == id).unwrap()
 }
-fn n(ds: &[EquipmentSnapshot], id: u64) -> [f64; 2] {
+fn n(ds: &[Equipment], id: u64) -> [f64; 2] {
     thermo::amounts_from_materials(&get(ds, id).contents).unwrap()
 }
-fn changed(ds: &[EquipmentSnapshot], next: &[EquipmentSnapshot], id: u64) -> [f64; 2] {
+fn changed(ds: &[Equipment], next: &[Equipment], id: u64) -> [f64; 2] {
     let a = n(ds, id);
     let b = n(next, id);
     [b[0] - a[0], b[1] - a[1]]
 }
-fn reading(ds: &[EquipmentSnapshot], id: u64) -> &ThermalReading {
+fn reading(ds: &[Equipment], id: u64) -> &ThermalReading {
     let d = get(ds, id);
     assert!(
         !d.reading.as_ref().unwrap().status.starts_with("暂停"),
@@ -45,7 +45,7 @@ fn reading(ds: &[EquipmentSnapshot], id: u64) -> &ThermalReading {
     );
     d.reading.as_ref().unwrap().thermal.as_ref().unwrap()
 }
-fn group(ds: &[EquipmentSnapshot], id: u64) -> Vec<EquipmentSnapshot> {
+fn group(ds: &[Equipment], id: u64) -> Vec<Equipment> {
     let connections = links(ds).unwrap();
     let start = ds.iter().position(|d| d.id == id).unwrap();
     let mut seen = BTreeSet::from([start]);

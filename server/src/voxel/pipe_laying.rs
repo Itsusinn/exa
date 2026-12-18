@@ -125,7 +125,7 @@ impl VoxelWorld {
                 let mut next_id = self.next_equipment_id;
                 let mut devices = Vec::with_capacity(cells.len());
                 for (&origin, pipe_ends) in cells.iter().zip(ends) {
-                    let equipment = EquipmentSnapshot {
+                    let equipment = Equipment {
                         id: next_id,
                         revision,
                         kind: EquipmentKind::Pipe,
@@ -277,8 +277,8 @@ impl VoxelWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> EquipmentSnapshot {
-        EquipmentSnapshot {
+    fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
+        Equipment {
             id,
             revision: 0,
             kind,

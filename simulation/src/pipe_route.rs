@@ -270,10 +270,10 @@ pub fn plan(grid: &Grid, start: PipeAnchor, end: PipeAnchor) -> Result<Vec<Cell>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exa_protocol::{EquipmentSnapshot, STONE};
+    use exa_protocol::{Equipment, STONE};
 
-    fn pipe(id: u64, origin: Cell, axis: u8) -> EquipmentSnapshot {
-        EquipmentSnapshot {
+    fn pipe(id: u64, origin: Cell, axis: u8) -> Equipment {
+        Equipment {
             id,
             revision: 7,
             kind: EquipmentKind::Pipe,
