@@ -112,6 +112,8 @@ pub struct GroundItem3d {
     pub position: [f32; 3],
     #[serde(alias = "name")]
     pub item_id: String,
+    #[serde(default)]
+    pub instance: Option<crate::ItemInstance>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

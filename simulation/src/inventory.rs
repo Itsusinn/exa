@@ -4,13 +4,12 @@ use exa_protocol::{
 };
 
 pub fn insert(limit: u32, slots: &mut [Option<InventoryEntry>], item: &InventoryEntry) -> u32 {
+    if item.instance.is_some() && (item.quantity != 1 || limit != 1) {
+        return 0;
+    }
     let limit = limit.min(ITEM_STACK_LIMIT);
     let mut left = item.quantity;
-    for slot in slots
-        .iter_mut()
-        .flatten()
-        .filter(|s| s.item_id == item.item_id)
-    {
+    for slot in slots.iter_mut().flatten().filter(|s| s.stacks_with(item)) {
         let moved = left.min(limit.saturating_sub(slot.quantity));
         slot.quantity += moved;
         left -= moved;
@@ -21,8 +20,8 @@ pub fn insert(limit: u32, slots: &mut [Option<InventoryEntry>], item: &Inventory
             break;
         }
         *slot = Some(InventoryEntry {
-            item_id: item.item_id.clone(),
             quantity: moved,
+            ..item.clone()
         });
         left -= moved;
     }
@@ -44,7 +43,7 @@ pub fn move_stack(
         return Err("物品数量不足。");
     }
     match &mut inventory.slots[to] {
-        Some(target) if target.item_id == source.item_id => {
+        Some(target) if target.stacks_with(&source) => {
             let moved = quantity.min(limit.saturating_sub(target.quantity));
             if moved == 0 {
                 return Err("目标堆叠已满。");
@@ -60,10 +59,7 @@ pub fn move_stack(
             return Ok(());
         }
         None => {
-            inventory.slots[to] = Some(InventoryEntry {
-                item_id: source.item_id,
-                quantity,
-            });
+            inventory.slots[to] = Some(InventoryEntry { quantity, ..source });
             inventory.slots[from].as_mut().unwrap().quantity -= quantity;
         }
     }
@@ -107,12 +103,44 @@ mod tests {
     use super::*;
     fn item(name: &str, quantity: u32) -> InventoryEntry {
         InventoryEntry {
+            instance: None,
             item_id: name.into(),
             quantity,
         }
     }
     fn count(bag: &PlayerInventory) -> u32 {
         bag.iter().map(|s| s.quantity).sum()
+    }
+
+    #[test]
+    fn distinct_instances_swap_without_merging_or_splitting() {
+        let mut bag = PlayerInventory::default();
+        let tool = |n: u8| InventoryEntry {
+            item_id: exa_protocol::CROWBAR.into(),
+            quantity: 1,
+            instance: Some(exa_protocol::ItemInstance {
+                uuid: [n; 16],
+                durability: 10,
+            }),
+        };
+        assert_eq!(insert(1, &mut bag.slots, &tool(1)), 1);
+        assert_eq!(insert(1, &mut bag.slots, &tool(2)), 1);
+        move_stack(1, &mut bag, 0, 1, 1).unwrap();
+        quick_move(1, &mut bag, 1).unwrap();
+        assert_eq!(bag.slots[9], Some(tool(1)));
+        assert_eq!(bag.slots[0], Some(tool(2)));
+        assert_eq!(
+            insert(
+                1,
+                &mut bag.slots,
+                &InventoryEntry {
+                    quantity: 2,
+                    ..tool(3)
+                }
+            ),
+            0
+        );
+        assert_eq!(count(&bag), 2);
     }
 
     #[test]

@@ -143,6 +143,25 @@ func run() -> void:
 	check(scene.hud.world_clock.text.contains("第 1 天") and scene.hud.world_clock.text.ends_with("08:00"), "first morning calendar")
 	check(not scene.hud.menu.visible, "successful connection dismisses loading menu")
 	check(scene.captured, "successful connection automatically captures mouse")
+	var tool: Dictionary = scene.state.inventory_slots[0]
+	check(tool.get("item_id") == "exa:crowbar" and tool.get("instance_id","").length() == 32, "starter tool has an instance")
+	check(scene.hud.held_name.text.contains("耐久 60/60"), "held tool shows durability")
+	key.keycode = KEY_TAB
+	scene._input(key)
+	scene._process(0.0)
+	check(scene.hud.panel.visible and scene.hud.panel.carry.text.contains("1.25 kg") and scene.hud.panel.carry.text.contains("0.50 L"), "inventory shows carried mass and volume")
+	check(scene.hud.panel.player_slots[0].tooltip_text.contains("耐久 60 / 60"), "tool tooltip shows durability")
+	if DisplayServer.get_name() != "headless":
+		for i in range(300):
+			scene._process(0.0)
+			if scene.state.loaded_sections == 392 and scene.terrain_pending.is_empty(): break
+			await process_frame
+		await RenderingServer.frame_post_draw
+		var screenshot := isolated_save + ".inventory.png"
+		check(root.get_texture().get_image().save_png(screenshot) == OK, "save graphical inventory capture")
+		print("INVENTORY_SCREENSHOT=", screenshot)
+	scene._input(key)
+	scene._process(0.0)
 	scene._leave_game(false)
 	for i in range(300):
 		scene._process(0.0)

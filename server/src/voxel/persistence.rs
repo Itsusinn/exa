@@ -19,7 +19,8 @@ impl VoxelWorld {
     /// offline characters. Convert before backup, without touching the on-disk regions.
     pub(super) fn restore_item_ids(&mut self, version: u32) -> Result<()> {
         let registry = self.registry;
-        let restore = |key: &mut String| -> Result<()> {
+        let mut instances = crate::items::InstanceCheck::default();
+        let mut restore = |key: &mut String, quantity: u32| -> Result<Option<ItemInstance>> {
             if version < 17 {
                 anyhow::ensure!(
                     !key.is_empty() && key.len() <= 128,
@@ -27,27 +28,49 @@ impl VoxelWorld {
                 );
                 *key = registry.migrate_name(key);
             }
-            anyhow::ensure!(ItemRegistry::valid_saved_id(key), "invalid saved item ID");
-            Ok(())
+            if version == 17
+                && registry
+                    .get(key)
+                    .is_some_and(|d| d.durability_max.is_some())
+            {
+                // A previously unknown ID must not mint a tool on upgrade.
+                *key = format!("{LEGACY_PREFIX}{key}");
+            }
+            let (id, instance) = crate::items::split_key(key)?;
+            anyhow::ensure!(
+                version >= 18 || instance.is_none(),
+                "unexpected legacy instance"
+            );
+            anyhow::ensure!(ItemRegistry::valid_saved_id(id), "invalid saved item ID");
+            instances.check(id, quantity, instance)?;
+            if instance.is_some() {
+                *key = id.to_owned();
+            }
+            Ok(instance)
         };
         for player in self.saved_players.values_mut() {
             for item in &mut player.inventory {
-                restore(&mut item.id)?;
+                let instance = restore(&mut item.id, item.count)?;
                 anyhow::ensure!(
                     item.count <= registry.stack_limit(&item.id),
                     "oversized player stack"
                 );
+                if instance.is_some() {
+                    item.id = crate::items::archive_key(&item.id, instance);
+                }
             }
         }
         for chest in self.containers.values_mut() {
             for item in &mut chest.items {
-                restore(&mut item.item_id)?;
+                anyhow::ensure!(item.instance.is_none(), "unexpected inline instance");
+                item.instance = restore(&mut item.item_id, item.quantity)?;
             }
         }
         // v1/v2 have no saved ground items. Their newly spawned supplies already use IDs.
         if version >= 3 {
             for item in &mut self.items {
-                restore(&mut item.item_id)?;
+                anyhow::ensure!(item.instance.is_none(), "unexpected inline instance");
+                item.instance = restore(&mut item.item_id, 1)?;
             }
         }
         Ok(())
@@ -150,6 +173,23 @@ impl VoxelWorld {
                 Ok::<_, anyhow::Error>((record.restore()?, record.health, record.rotation))
             })
             .transpose()?;
+        let starter = if restored.is_none() && self.mode == GameMode::Survival {
+            let durability = self
+                .registry
+                .get(CROWBAR)
+                .and_then(|d| d.durability_max)
+                .context("missing starter tool durability")?;
+            Some(InventoryEntry {
+                item_id: CROWBAR.into(),
+                quantity: 1,
+                instance: Some(ItemInstance {
+                    uuid: *uuid::Uuid::new_v4().as_bytes(),
+                    durability,
+                }),
+            })
+        } else {
+            None
+        };
         self.register_player(id, tx)?;
         let safe = restored.as_ref().is_some_and(|((body, _), health, _)| {
             *health > 0.0 && self.position_available(body.position, id)
@@ -165,6 +205,8 @@ impl VoxelWorld {
             if safe {
                 p.body = body;
             }
+        } else {
+            p.inventory.slots[0] = starter;
         }
         Ok([p.yaw, p.pitch])
     }
@@ -287,6 +329,7 @@ mod tests {
         terrain::ensure_column(&mut w.terrain, 17, [-3, 7]).unwrap();
         w.terrain.set([-40, 20, 115], PLANK);
         w.items.push(GroundItem3d {
+            instance: None,
             id: 70,
             position: [-40.5, 21.0, 115.5],
             item_id: "exa:stone".into(),
@@ -657,6 +700,7 @@ mod tests {
         p.yaw = 1.25;
         p.pitch = -0.4;
         p.inventory.slots[35] = Some(InventoryEntry {
+            instance: None,
             item_id: FIELD_SUPPLIES.into(),
             quantity: 64,
         });
@@ -697,6 +741,7 @@ mod tests {
         w.npcs.clear();
         register(&mut w, 1, [1; 16], "Player");
         w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+            instance: None,
             item_id: FIELD_SUPPLIES.into(),
             quantity: 5,
         });
@@ -823,6 +868,7 @@ mod tests {
             .unwrap()
             .items
             .push(InventoryEntry {
+                instance: None,
                 item_id: "Supplies".into(),
                 quantity: 99,
             });

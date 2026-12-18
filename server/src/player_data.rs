@@ -13,7 +13,7 @@ const HEADER: usize = 16;
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ItemStack {
     pub slot: u8,
-    /// Stable definition ID since world v17. Older worlds store the original label.
+    /// World v18 also supports durable instance keys. See items::archive_key.
     pub id: String,
     pub count: u32,
 }
@@ -65,7 +65,7 @@ impl PlayerData {
                 .filter_map(|(slot, item)| {
                     item.as_ref().map(|item| ItemStack {
                         slot: slot as u8,
-                        id: item.item_id.clone(),
+                        id: crate::items::archive_key(&item.item_id, item.instance),
                         count: item.quantity,
                     })
                 })
@@ -90,8 +90,10 @@ impl PlayerData {
             ..Default::default()
         };
         for item in &self.inventory {
+            let (id, instance) = crate::items::split_key(&item.id)?;
             inventory.slots[item.slot as usize] = Some(exa_protocol::InventoryEntry {
-                item_id: item.id.clone(),
+                instance,
+                item_id: id.to_owned(),
                 quantity: item.count,
             });
         }

@@ -203,6 +203,8 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		for i in range(9): hotbar_slots[i].update_slot(last_inventory_slots[i],i == last_selected_slot,false,{})
 		var held: Dictionary = last_inventory_slots[last_selected_slot]
 		held_name.text = "空手" if held.is_empty() else held.name
+		if held.has("durability"):
+			held_name.text += "  ·  耐久 %d/%d" % [held.durability, held.durability_max]
 	top.visible = state.ready and not menu.visible
 	distant_loading.visible = state.ready and not state.demo and not menu.visible and distant_coverage_ratio<0.999999
 	distant_loading.text = "远景逐步加载 · %d%%" % floori(distant_coverage_ratio*100.0)

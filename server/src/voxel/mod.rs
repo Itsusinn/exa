@@ -227,6 +227,7 @@ impl VoxelWorld {
             players: HashMap::new(),
             npcs,
             items: vec![GroundItem3d {
+                instance: None,
                 id: 1,
                 position: [30.5, 7.0, 30.5],
                 item_id: FIELD_SUPPLIES.into(),
@@ -599,6 +600,25 @@ impl VoxelWorld {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|a| a.0);
         if let Some(target) = target {
+            let bag = &mut self.players.get_mut(&id).unwrap().inventory;
+            let held = &mut bag.slots[usize::from(bag.selected)];
+            if let Some(tool) = held.as_mut().filter(|i| i.item_id == CROWBAR) {
+                let (Some(instance), Ok(next)) = (
+                    tool.instance.as_mut(),
+                    inventory::next_revision(bag.revision),
+                ) else {
+                    return;
+                };
+                let Some(remaining) = instance.durability.checked_sub(1) else {
+                    return;
+                };
+                instance.durability = remaining;
+                bag.revision = next;
+                if remaining == 0 {
+                    *held = None;
+                    self.note(format!("玩家 {id} 的撬棍已损坏。"));
+                }
+            }
             let mut killed = None;
             for (handle, n) in self.npcs.query_mut::<(hecs::Entity, &mut Npc)>() {
                 if n.actor.id == target {
@@ -651,7 +671,7 @@ impl VoxelWorld {
         );
         let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
             (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
-            (16..=17, Some(mode), Some(clock)) => (mode, clock),
+            (16..=18, Some(mode), Some(clock)) => (mode, clock),
             _ => anyhow::bail!("missing or unexpected world mode/calendar"),
         };
         if saved.version >= 4 {
@@ -879,6 +899,7 @@ mod tests {
         },));
         w.players.get_mut(&1).unwrap().hp = 8;
         w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+            instance: None,
             item_id: "exa:supplies".into(),
             quantity: 1,
         });
@@ -926,6 +947,14 @@ mod tests {
             attack: true,
             ..Default::default()
         };
+        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+            item_id: CROWBAR.into(),
+            quantity: 1,
+            instance: Some(ItemInstance {
+                uuid: [1; 16],
+                durability: 2,
+            }),
+        });
         w.tick = 100;
         w.terrain.set([28, 8, 31], STONE);
         w.action(1, attack);
@@ -940,13 +969,22 @@ mod tests {
             },
         );
         assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 30);
+        assert_eq!(w.players[&1].inventory.revision, 0);
         w.tick += 12;
         w.action(1, attack);
         assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 20);
         w.action(1, attack);
         assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 20);
+        let bag = &w.players[&1].inventory;
+        assert_eq!(bag.revision, 1);
+        assert_eq!(
+            bag.slots[0].as_ref().unwrap().instance.unwrap().durability,
+            1
+        );
         w.tick += 12;
         w.action(1, attack);
+        assert_eq!(w.players[&1].inventory.revision, 2);
+        assert!(w.players[&1].inventory.slots[0].is_none());
         w.tick += 12;
         w.action(1, attack);
         assert!(!w.npcs.contains(npc));

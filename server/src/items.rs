@@ -1,7 +1,8 @@
 //! Embedded to keep the standalone server and exported game self-contained.
 use anyhow::{Context, Result};
-use exa_model::item::{ItemDefinition, ItemRegistry};
+use exa_model::item::{ItemDefinition, ItemInstance, ItemRegistry};
 use std::sync::LazyLock;
+use uuid::Uuid;
 
 fn load() -> Result<ItemRegistry> {
     let mut definitions = Vec::new();
@@ -31,10 +32,133 @@ pub fn registry() -> Result<&'static ItemRegistry> {
         .map_err(|e| anyhow::anyhow!("item registry: {e:#}"))
 }
 
+// v18 keeps the immutable rkyv layouts. The reserved prefix cannot occur in a
+// v17 definition ID, and arbitrary v1–16 names are migrated before decoding.
+pub(crate) fn archive_key(id: &str, instance: Option<ItemInstance>) -> String {
+    match instance {
+        Some(i) => format!(
+            "instance:{}:{}:{id}",
+            Uuid::from_bytes(i.uuid).simple(),
+            i.durability
+        ),
+        None => id.to_owned(),
+    }
+}
+
+pub(crate) fn split_key(key: &str) -> Result<(&str, Option<ItemInstance>)> {
+    let Some(rest) = key.strip_prefix("instance:") else {
+        return Ok((key, None));
+    };
+    let (uuid, rest) = rest.split_once(':').context("missing instance UUID")?;
+    let (wear, id) = rest
+        .split_once(':')
+        .context("missing instance durability")?;
+    let instance = ItemInstance {
+        uuid: *Uuid::parse_str(uuid)?.as_bytes(),
+        durability: wear.parse()?,
+    };
+    anyhow::ensure!(
+        archive_key(id, Some(instance)) == key,
+        "noncanonical item instance"
+    );
+    Ok((id, Some(instance)))
+}
+
+#[derive(Default)]
+pub(crate) struct InstanceCheck(std::collections::HashSet<[u8; 16]>);
+
+impl InstanceCheck {
+    pub(crate) fn check(
+        &mut self,
+        id: &str,
+        count: u32,
+        instance: Option<ItemInstance>,
+    ) -> Result<()> {
+        let max = registry()?.get(id).and_then(|d| d.durability_max);
+        match (instance, max) {
+            (None, None) => Ok(()),
+            (Some(i), Some(max))
+                if count == 1
+                    && (1..=max).contains(&i.durability)
+                    && i.uuid != [0; 16]
+                    && self.0.insert(i.uuid) =>
+            {
+                Ok(())
+            }
+            _ => anyhow::bail!("missing, invalid or duplicate item instance for {id}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use exa_protocol::*;
+
+    #[test]
+    fn durable_keys_are_canonical_bounded_and_unique() {
+        let mut check = InstanceCheck::default();
+        let tool = ItemInstance {
+            uuid: [7; 16],
+            durability: 32,
+        };
+        let key = archive_key(CROWBAR, Some(tool));
+        assert_eq!(split_key(&key).unwrap(), (CROWBAR, Some(tool)));
+        for malformed in [
+            "instance:",
+            "instance:bad:3:exa:crowbar",
+            &key.replace(":32:", ":032:"),
+        ] {
+            assert!(split_key(malformed).is_err());
+        }
+        assert!(check.check(CROWBAR, 1, None).is_err());
+        assert!(check.check(CROWBAR, 2, Some(tool)).is_err());
+        assert!(check.check(FIELD_SUPPLIES, 1, Some(tool)).is_err());
+        for durability in [0, 61] {
+            assert!(check
+                .check(CROWBAR, 1, Some(ItemInstance { durability, ..tool }))
+                .is_err());
+        }
+        check.check(CROWBAR, 1, Some(tool)).unwrap();
+        assert!(check
+            .check(
+                CROWBAR,
+                1,
+                Some(ItemInstance {
+                    durability: 5,
+                    ..tool
+                })
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn carried_load_counts_each_stack_once_and_flags_unknown_legacy_items() {
+        let table = registry().unwrap();
+        assert!(table
+            .iter()
+            .all(|d| d.mass_g.is_some() && d.volume_ml.is_some()));
+        let mut bag = PlayerInventory::default();
+        for (slot, item_id, quantity) in [
+            (0, "exa:stone", 3),
+            (35, "exa:stone", 2),
+            (9, "legacy:Box", 4),
+        ] {
+            bag.slots[slot] = Some(InventoryEntry {
+                item_id: item_id.into(),
+                quantity,
+                instance: None,
+            });
+        }
+        assert_eq!(
+            bag.load(table),
+            CarryLoad {
+                mass_g: 13000,
+                volume_ml: 5000,
+                unmeasured: 4
+            }
+        );
+    }
 
     #[test]
     fn every_legacy_key_has_a_stable_binding() {

@@ -148,6 +148,7 @@ impl GameBridge {
     fn item_geometry(&self) -> VarDictionary {
         let mut model = exa_client::session::Model::default();
         model.items.push(exa_protocol::GroundItem3d {
+            instance: None,
             id: 1,
             position: [0.0; 3],
             item_id: String::new(),

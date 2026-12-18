@@ -26,6 +26,13 @@ func update_slot(value: Dictionary, active: bool, chosen: bool, data: Dictionary
 	picked = chosen
 	payload = data
 	tooltip_text = "空槽位" if item.is_empty() else "%s × %d" % [item.name,item.quantity]
+	if item.has("durability"):
+		tooltip_text += "\n耐久 %d / %d   ·   #%s" % [item.durability, item.durability_max, item.instance_id.left(6)]
+	if not item.is_empty():
+		if item.get("mass_g",0) and item.get("volume_ml",0):
+			tooltip_text += "\n%.2f kg   ·   %.2f L" % [item.mass_g / 1000.0, item.volume_ml / 1000.0]
+		else:
+			tooltip_text += "\n重量或体积未知"
 	queue_redraw()
 
 func _draw() -> void:
@@ -124,7 +131,17 @@ func _draw() -> void:
 					draw_colored_polygon(PackedVector2Array([center+Vector2(8,-7),center+Vector2(8,7),center]),Color("b18a54"))
 					draw_line(center,center-Vector2(0,11),Color("c5b091"),2)
 					draw_line(center-Vector2(6,11),center+Vector2(6,-11),Color("c5b091"),3)
-		var count := str(item.quantity)
+		if key == "exa:crowbar":
+			draw_rect(Rect2(center-Vector2(17,17),Vector2(35,31)),Color("202728"))
+			var hook := PackedVector2Array([center+Vector2(-12,11), center+Vector2(-9,10), center+Vector2(9,-11), center+Vector2(12,-11), center+Vector2(14,-8), center+Vector2(12,-5)])
+			draw_polyline(hook, Color("111515"), 6, true)
+			draw_polyline(hook, Color("c3cbc9"), 3, true)
+			draw_line(center+Vector2(-7,8), center+Vector2(7,-9), Color("cf7653"), 4, true)
+		if item.has("durability"):
+			var fraction := clampf(float(item.durability) / maxi(1,item.durability_max),0,1)
+			draw_rect(Rect2(7,size.y-9,size.x-14,3), Palette.INK)
+			draw_rect(Rect2(7,size.y-9,(size.x-14)*fraction,3), Palette.ACCENT if fraction > 0.2 else Color("e8805e"))
+		var count := "" if item.has("durability") else str(item.quantity)
 		var width := font.get_string_size(count,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x
 		draw_string_outline(font,Vector2(size.x-width-4,size.y-5),count,HORIZONTAL_ALIGNMENT_LEFT,-1,16,4,Color("101318"))
 		draw_string(font,Vector2(size.x-width-4,size.y-5),count,HORIZONTAL_ALIGNMENT_LEFT,-1,16,Color.WHITE)

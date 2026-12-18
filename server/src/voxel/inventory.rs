@@ -69,6 +69,7 @@ impl VoxelWorld {
             self.registry.stack_limit(&item.item_id),
             &mut p.inventory.slots,
             &InventoryEntry {
+                instance: item.instance,
                 item_id: item.item_id.clone(),
                 quantity: 1,
             },
@@ -101,6 +102,7 @@ mod tests {
     fn inventory_commands_validate_revisions_and_hotbar_bounds() {
         let mut w = world();
         w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+            instance: None,
             item_id: "exa:supplies".into(),
             quantity: 16,
         });
@@ -145,6 +147,7 @@ mod tests {
             .inventory
             .slots
             .fill(Some(InventoryEntry {
+                instance: None,
                 item_id: "exa:supplies".into(),
                 quantity: 64,
             }));

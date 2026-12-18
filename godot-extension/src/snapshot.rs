@@ -13,6 +13,7 @@ pub(super) struct SnapshotCache {
     items: Rows<GroundItem3d>,
     inventory: Rows<InventoryEntry>,
     slots: Rows<Option<InventoryEntry>>,
+    load: exa_protocol::CarryLoad,
     journal: Rows<String>,
     container: Option<(Option<ContainerSnapshot>, VarDictionary)>,
 }
@@ -46,7 +47,28 @@ fn stack(model: &exa_client::session::Model, item: &InventoryEntry) -> VarDictio
         .map_or(exa_protocol::ITEM_STACK_LIMIT, |r| {
             r.stack_limit(&item.item_id)
         });
-    vdict! { "item_id" => item.item_id.as_str(), "name" => model.item_label(&item.item_id), "stack_limit" => i64::from(limit), "quantity" => i64::from(item.quantity) }
+    let def = model
+        .item_registry
+        .as_ref()
+        .and_then(|r| r.get(&item.item_id));
+    let mut row = vdict! {
+        "item_id" => item.item_id.as_str(), "name" => model.item_label(&item.item_id),
+        "stack_limit" => i64::from(limit), "quantity" => i64::from(item.quantity),
+        "mass_g" => i64::from(def.and_then(|d| d.mass_g).unwrap_or_default()) * i64::from(item.quantity),
+        "volume_ml" => i64::from(def.and_then(|d| d.volume_ml).unwrap_or_default()) * i64::from(item.quantity)
+    };
+    if let Some(instance) = item.instance {
+        row.set(
+            "instance_id",
+            format!("{:032x}", u128::from_be_bytes(instance.uuid)).as_str(),
+        );
+        row.set("durability", i64::from(instance.durability));
+        row.set(
+            "durability_max",
+            i64::from(def.and_then(|d| d.durability_max).unwrap_or_default()),
+        );
+    }
+    row
 }
 
 impl SnapshotCache {
@@ -101,6 +123,17 @@ impl GameBridge {
             m.inventory.slots.iter().flatten(),
             |i| stack(m, i).into_read_only().to_variant(),
         );
+        if cache
+            .slots
+            .as_ref()
+            .is_none_or(|(slots, _)| *slots != m.inventory.slots)
+        {
+            cache.load = m
+                .item_registry
+                .as_ref()
+                .map(|r| m.inventory.load(r))
+                .unwrap_or_default();
+        }
         let inventory_slots = rows(&mut cache.slots, m.inventory.slots.iter(), |slot| {
             slot.as_ref()
                 .map_or_else(VarDictionary::new, |i| stack(m, i))
@@ -136,6 +169,8 @@ impl GameBridge {
             "flying" => m.flying,
             "pending" => m.pending.len() as i64,
             "spawn_rotation" => Vector2::new(m.spawn_rotation[0], m.spawn_rotation[1]),
+            "carry_mass_g" => cache.load.mass_g as i64, "carry_volume_ml" => cache.load.volume_ml as i64,
+            "carry_unmeasured" => cache.load.unmeasured as i64,
             "inventory_slots" => &inventory_slots, "inventory_revision" => m.inventory.revision as i64,
             "selected_slot" => i64::from(m.inventory.selected), "stack_limit" => exa_protocol::ITEM_STACK_LIMIT,
             "container" => &container, "container_error" => m.container_error.as_str(),

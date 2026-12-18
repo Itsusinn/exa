@@ -213,7 +213,7 @@ impl ChunkArchive {
                             .enumerate()
                             .map(|(slot, item)| ItemStack {
                                 slot: slot as u8,
-                                id: item.item_id.clone(),
+                                id: crate::items::archive_key(&item.item_id, item.instance),
                                 count: item.quantity,
                             })
                             .collect(),
@@ -228,7 +228,7 @@ impl ChunkArchive {
                     .map(|i| ItemEntity {
                         id: i.id,
                         position: i.position,
-                        item: i.item_id.clone(),
+                        item: crate::items::archive_key(&i.item_id, i.instance),
                     })
                     .collect(),
             });
@@ -373,6 +373,7 @@ impl ChunkArchive {
                     items: stacks
                         .into_iter()
                         .map(|i| InventoryEntry {
+                            instance: None,
                             item_id: i.id,
                             quantity: i.count,
                         })
@@ -390,6 +391,7 @@ impl ChunkArchive {
                     "invalid ground item entity"
                 );
                 items.push(GroundItem3d {
+                    instance: None,
                     id: item.id,
                     position: item.position,
                     item_id: item.item.clone(),
@@ -452,6 +454,7 @@ mod tests {
             position: [32, 17, 48],
             revision: 7,
             items: vec![InventoryEntry {
+                instance: None,
                 item_id: "exa:supplies".into(),
                 quantity: 123,
             }],
@@ -460,6 +463,7 @@ mod tests {
             &grid,
             &BTreeMap::from([(chest.position, chest)]),
             &[GroundItem3d {
+                instance: None,
                 id: 17,
                 position: [16.5, 18.0, 47.5],
                 item_id: "legacy:Tool".into(),

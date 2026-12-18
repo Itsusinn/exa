@@ -20,7 +20,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 17;
+pub(super) const WORLD_VERSION: u32 = 18;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
@@ -354,6 +354,18 @@ impl Committed {
 
 impl Checkpoint {
     pub fn write(self) -> Result<()> {
+        // Validate all owners together, including offline players and unchanged regions.
+        let mut instances = crate::items::InstanceCheck::default();
+        for item in self.players.players.iter().flat_map(|p| &p.inventory) {
+            let (id, instance) = crate::items::split_key(&item.id)?;
+            instances.check(id, item.count, instance)?;
+        }
+        for item in self.containers.values().flat_map(|c| &c.items) {
+            instances.check(&item.item_id, item.quantity, item.instance)?;
+        }
+        for item in &self.items {
+            instances.check(&item.item_id, 1, item.instance)?;
+        }
         let path = &self.path;
         let mut writer = self
             .checkpoints
@@ -692,6 +704,45 @@ mod tests {
     }
 
     #[test]
+    fn v17_migration_preserves_existing_survival_characters_and_ordinary_items() {
+        let dir = directory();
+        let path = dir.path().join("world.bin");
+        let mut world = VoxelWorld::fixture(5);
+        let (tx, _rx) = mpsc::channel(64);
+        world
+            .register_profile(1, [7; 16], "Alice".into(), tx.clone())
+            .unwrap();
+        world.pickup_item(1, 0);
+        let original = world.players[&1].inventory.slots.clone();
+        world.save(&path).unwrap();
+        let mut saved: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
+        saved.version = 17;
+        saved.mode = Some(GameMode::Survival);
+        let mut bytes = b"DNG3D001".to_vec();
+        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        fs::write(&path, &bytes).unwrap();
+        let mut migrated = VoxelWorld::load(&path).unwrap();
+        assert_eq!(fs::read(path.with_extension("v17.bak")).unwrap(), bytes);
+        migrated
+            .register_profile(1, [7; 16], "Alice".into(), tx.clone())
+            .unwrap();
+        assert_eq!(migrated.players[&1].inventory.slots, original);
+        migrated
+            .register_profile(2, [8; 16], "Bob".into(), tx)
+            .unwrap();
+        assert_eq!(
+            migrated.players[&2].inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .item_id,
+            CROWBAR
+        );
+        migrated.save(&path).unwrap();
+        generation(&path);
+        VoxelWorld::load(&path).unwrap();
+    }
+
+    #[test]
     fn v16_migrates_all_item_owners_once_and_keeps_unknown_names_inert() {
         let dir = directory();
         let path = dir.path().join("world.bin");
@@ -702,7 +753,10 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         w.register_profile(1, [8; 16], "offline".into(), tx.clone())
             .unwrap();
+        // v16 predated starter tools.
+        w.players.get_mut(&1).unwrap().inventory.slots[0] = None;
         w.players.get_mut(&1).unwrap().inventory.slots[35] = Some(InventoryEntry {
+            instance: None,
             item_id: "管道".into(),
             quantity: 7,
         });
@@ -711,6 +765,7 @@ mod tests {
         w.containers.get_mut(&chest).unwrap().items = ["石块", "exa:stone", &"x".repeat(128)]
             .into_iter()
             .map(|name| InventoryEntry {
+                instance: None,
                 item_id: name.into(),
                 quantity: 999,
             })

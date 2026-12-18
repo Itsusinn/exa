@@ -86,6 +86,7 @@ impl VoxelWorld {
                     self.registry.stack_limit(item_id),
                     &mut bag.slots,
                     &InventoryEntry {
+                        instance: None,
                         item_id: item_id.into(),
                         quantity: 1
                     }
@@ -268,6 +269,7 @@ mod tests {
         assert_eq!(
             w.players[&1].inventory.slots[0],
             Some(InventoryEntry {
+                instance: None,
                 item_id: "exa:stone".into(),
                 quantity: 1
             })
@@ -340,6 +342,7 @@ mod tests {
             .inventory
             .slots
             .fill(Some(InventoryEntry {
+                instance: None,
                 item_id: "exa:stone".into(),
                 quantity: 64,
             }));
@@ -369,6 +372,7 @@ mod tests {
                 position: pos,
                 revision: 4,
                 items: vec![InventoryEntry {
+                    instance: None,
                     item_id: "exa:supplies".into(),
                     quantity: 2,
                 }],

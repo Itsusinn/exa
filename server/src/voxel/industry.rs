@@ -29,6 +29,7 @@ impl VoxelWorld {
                     self.registry.stack_limit(id),
                     &mut bag.slots,
                     &InventoryEntry {
+                        instance: None,
                         item_id: id.into(),
                         quantity
                     }
@@ -234,6 +235,7 @@ impl VoxelWorld {
                         self.registry.stack_limit(equipment.kind.item_id()),
                         &mut bag.slots,
                         &InventoryEntry {
+                            instance: None,
                             item_id: equipment.kind.item_id().into(),
                             quantity: 1
                         }
@@ -1879,10 +1881,12 @@ mod tests {
         let (mut w, _rx) = world();
         let p = w.players.get_mut(&1).unwrap();
         p.inventory.slots.fill(Some(InventoryEntry {
+            instance: None,
             item_id: "Full".into(),
             quantity: 64,
         }));
         p.inventory.slots[0] = Some(InventoryEntry {
+            instance: None,
             item_id: TANK_ITEM.into(),
             quantity: 62,
         });
@@ -1940,6 +1944,7 @@ mod tests {
         let p = w.players.get_mut(&1).unwrap();
         p.inventory.selected = 2;
         p.inventory.slots[2] = Some(InventoryEntry {
+            instance: None,
             item_id: "exa:stone".into(),
             quantity: 3,
         });

@@ -21,7 +21,31 @@ impl Default for PlayerInventory {
         }
     }
 }
+/// Whole-inventory totals. Unmeasured legacy items are reported separately.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CarryLoad {
+    pub mass_g: u64,
+    pub volume_ml: u64,
+    pub unmeasured: u64,
+}
+
 impl PlayerInventory {
+    pub fn load(&self, registry: &crate::ItemRegistry) -> CarryLoad {
+        let mut load = CarryLoad::default();
+        for item in self.iter() {
+            let n = u64::from(item.quantity);
+            let def = registry.get(&item.item_id);
+            let mass = def.and_then(|d| d.mass_g);
+            let volume = def.and_then(|d| d.volume_ml);
+            load.mass_g += n * u64::from(mass.unwrap_or_default());
+            load.volume_ml += n * u64::from(volume.unwrap_or_default());
+            if mass.is_none() || volume.is_none() {
+                load.unmeasured += n;
+            }
+        }
+        load
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &InventoryEntry> {
         self.slots.iter().flatten()
     }

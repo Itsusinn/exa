@@ -728,6 +728,98 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
 }
 
 #[tokio::test]
+async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/chest-quic")
+            .join(format!("tools-{}.bin", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
+        let position = generated_chest(&world);
+        let manager = Arc::new(Mutex::new(world));
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        // Use the same reachable spawn in succession, without a sandbox teleport.
+        let mut donated = None;
+        for (revision, name) in [(0, "Alice"), (1, "Bob")] {
+            let (_endpoint, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let (mut send, mut recv) = connection.open_bi().await.unwrap();
+            login(&mut send, &mut recv, name).await;
+            let initial = snapshot(&mut recv, 0).await;
+            let starter = initial.inventory.slots[0].clone().unwrap();
+            assert_eq!(starter.item_id, CROWBAR);
+            assert_eq!(starter.instance.unwrap().durability, 60);
+            write_message(
+                &mut send,
+                &ClientMessage::Container(ContainerCommand::Open { position }),
+            )
+            .await
+            .unwrap();
+            loop {
+                let state = snapshot(&mut recv, 0).await;
+                assert!(
+                    state.container_error.is_empty(),
+                    "{}",
+                    state.container_error
+                );
+                if let Some(c) = state.container {
+                    assert_eq!(c.revision, revision);
+                    if revision == 1 {
+                        assert_eq!(c.items.first(), donated.as_ref());
+                        assert_ne!(donated.as_ref(), Some(&starter));
+                    }
+                    break;
+                }
+            }
+            write_message(
+                &mut send,
+                &ClientMessage::Container(ContainerCommand::Transfer {
+                    position,
+                    revision,
+                    inventory_revision: initial.inventory.revision,
+                    slot: 0,
+                    target: None,
+                    quantity: 1,
+                    deposit: revision == 0,
+                }),
+            )
+            .await
+            .unwrap();
+            loop {
+                let state = snapshot(&mut recv, 0).await;
+                assert!(
+                    state.container_error.is_empty(),
+                    "{}",
+                    state.container_error
+                );
+                if state.inventory.revision == initial.inventory.revision + 1 {
+                    if revision == 0 {
+                        assert!(state.inventory.is_empty());
+                        donated = Some(starter);
+                    } else {
+                        assert_eq!(state.inventory.slots[0], Some(starter));
+                        assert_eq!(state.inventory.slots[1], donated);
+                    }
+                    break;
+                }
+            }
+            connection.close(0u32.into(), b"done");
+            while manager.lock().await.player_count() != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("survival transfer timed out");
+}
+
+#[tokio::test]
 async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reopen() {
     tokio::time::timeout(Duration::from_secs(20), async {
         let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();

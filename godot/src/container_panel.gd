@@ -11,6 +11,7 @@ var chest_section: VBoxContainer
 var details: VBoxContainer
 var feedback: Label
 var heading: Label
+var carry: Label
 var view: Dictionary = {}
 var selected: Dictionary = {}
 var snapshot: Dictionary = {}
@@ -25,6 +26,9 @@ func _ready() -> void:
 	column.add_child(top)
 	heading = _label(top,"物品栏",23)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	carry = _label(top,"",16)
+	carry.modulate = Palette.ACCENT
+	top.add_theme_constant_override("separation",20)
 	var close := Button.new()
 	close.text = "关闭 / Esc"
 	close.pressed.connect(func(): close_requested.emit())
@@ -98,7 +102,10 @@ func update_view(state: Dictionary, with_chest: bool) -> void:
 	if unchanged: return
 	view = state.container if with_chest else {}
 	chest_section.visible = with_chest
-	heading.text = "箱子 / %d 类物品" % view.get("items",[]).size() if with_chest else "物品栏 / 36 格"
+	heading.text = "箱子 / %d 格已用" % view.get("items",[]).size() if with_chest else "物品栏 / 36 格"
+	carry.text = "随身  %.2f kg   ·   %.2f L" % [state.carry_mass_g / 1000.0, state.carry_volume_ml / 1000.0]
+	if state.carry_unmeasured > 0:
+		carry.text += "   ·   %d 件数据不全" % state.carry_unmeasured
 	var height := 650 if with_chest else 450
 	offset_left = -425
 	offset_right = 425

@@ -1030,6 +1030,7 @@ impl Session {
                 max_hp: 30,
             }],
             items: vec![GroundItem3d {
+                instance: None,
                 id: 1,
                 position: [27.0, 7.0, 29.0],
                 item_id: "exa:supplies".into(),
@@ -1311,6 +1312,7 @@ mod pipe_tests {
         };
         session.model.ready = true;
         session.model.inventory.slots[0] = Some(InventoryEntry {
+            instance: None,
             item_id: PIPE_ITEM.into(),
             quantity: 4,
         });

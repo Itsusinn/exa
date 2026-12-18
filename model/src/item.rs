@@ -4,6 +4,15 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 pub const ITEM_STACK_LIMIT: u32 = 64;
+pub const CROWBAR: &str = "exa:crowbar";
+
+/// A durable item's identity follows it across owners and inventory revisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemInstance {
+    pub uuid: [u8; 16],
+    pub durability: u32,
+}
+
 pub const FIELD_SUPPLIES: &str = "exa:field_supplies";
 pub const LEGACY_PREFIX: &str = "legacy:";
 pub const MAX_ITEM_KEY: usize = 128 + LEGACY_PREFIX.len();
@@ -132,6 +141,12 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
             .is_some_and(|d| d.kind == ItemKind::Supply)
         {
             return Err("missing field supplies".into());
+        }
+        if !definitions
+            .get(CROWBAR)
+            .is_some_and(|d| d.durability_max.is_some())
+        {
+            return Err("missing durable crowbar".into());
         }
         Ok(Self {
             definitions,

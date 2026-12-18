@@ -1,4 +1,5 @@
 [
-  {"id":"exa:field_supplies","name":"Field supplies","legacy_name":"Field supplies","kind":"supply","stack_limit":64},
-  {"id":"exa:supplies","name":"Supplies","legacy_name":"Supplies","kind":"supply","stack_limit":64}
+  {"id":"exa:field_supplies","name":"Field supplies","legacy_name":"Field supplies","kind":"supply","stack_limit":64,"mass_g":750,"volume_ml":1000},
+  {"id":"exa:supplies","name":"Supplies","legacy_name":"Supplies","kind":"supply","stack_limit":64,"mass_g":500,"volume_ml":1000},
+  {"id":"exa:crowbar","name":"撬棍","kind":"tool","stack_limit":1,"mass_g":1250,"volume_ml":500,"durability_max":60}
 ]

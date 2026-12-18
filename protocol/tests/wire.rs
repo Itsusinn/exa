@@ -65,8 +65,17 @@ fn inventory_slot_commands_roundtrip() {
     }
     let mut inventory = PlayerInventory::default();
     inventory.slots[35] = Some(InventoryEntry {
+        instance: None,
         item_id: "exa:supplies".into(),
         quantity: 64,
+    });
+    inventory.slots[2] = Some(InventoryEntry {
+        item_id: CROWBAR.into(),
+        quantity: 1,
+        instance: Some(ItemInstance {
+            uuid: [9; 16],
+            durability: 8,
+        }),
     });
     inventory.selected = 8;
     inventory.revision = 17;
@@ -105,6 +114,7 @@ fn container_commands_and_snapshot_roundtrip() {
         position: [26, 7, 30],
         revision: 10,
         items: vec![InventoryEntry {
+            instance: None,
             item_id: "exa:supplies".into(),
             quantity: 2,
         }],

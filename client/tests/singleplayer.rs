@@ -114,6 +114,20 @@ fn survival_clock_syncs_over_loopback_and_saved_mode_wins_on_reopen() {
     let (mode, initial) = session.model.calendar.unwrap();
     assert_eq!(mode, GameMode::Survival);
     assert_eq!(initial.calendar(), (1, 8, 0));
+    let starter = session.model.inventory.slots[0].clone().unwrap();
+    assert_eq!(starter.item_id, exa_protocol::CROWBAR);
+    assert_eq!(starter.instance.unwrap().durability, 60);
+    let registry = session.model.item_registry.as_ref().unwrap();
+    let load = session.model.inventory.load(registry);
+    assert_eq!(
+        (load.mass_g, load.volume_ml, load.unmeasured),
+        (1250, 500, 0)
+    );
+    session.inventory(exa_protocol::InventoryCommand::QuickMove {
+        revision: session.model.inventory.revision,
+        slot: 0,
+    });
+    wait(&mut session, |s| s.model.inventory.slots[9].is_some());
     wait(&mut session, |s| {
         s.model
             .calendar
@@ -130,6 +144,8 @@ fn survival_clock_syncs_over_loopback_and_saved_mode_wins_on_reopen() {
     let (mode, restored) = session.model.calendar.unwrap();
     assert_eq!(mode, GameMode::Survival);
     assert!(restored >= later);
+    assert_eq!(session.model.inventory.len(), 1);
+    assert_eq!(session.model.inventory.slots[9].as_ref(), Some(&starter));
     session.disconnect();
     wait(&mut session, |s| {
         !s.local_running() && !s.shutdown_pending()
