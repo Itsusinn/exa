@@ -49,7 +49,7 @@ impl Runtime {
         if self
             .slots
             .values()
-            .map(|s| s.group.ids.len())
+            .map(|s| s.group.ids().len())
             .sum::<usize>()
             == records.len()
             && self.slots.values().all(|s| s.group.matches_map(records))
@@ -66,12 +66,12 @@ impl Runtime {
         };
         let mut previous = std::mem::take(&mut self.slots);
         for group in groups {
-            let key = group.ids[0];
+            let key = group.ids()[0];
             // Same members and port geometry imply the same links. A merge,
             // split or replacement always gets a fresh token.
             let slot = previous
                 .remove(&key)
-                .filter(|s| s.group.ids == group.ids && s.group.matches_map(records))
+                .filter(|s| s.group.ids() == group.ids() && s.group.matches_map(records))
                 .unwrap_or_else(|| Slot {
                     group: Arc::new(group),
                     idle: None,
@@ -86,7 +86,7 @@ impl Runtime {
             return vec![];
         }
         for Output { input, result } in completed {
-            let Some(slot) = self.slots.get_mut(&input.group.ids[0]) else {
+            let Some(slot) = self.slots.get_mut(&input.group.ids()[0]) else {
                 continue;
             };
             if !Arc::ptr_eq(&slot.group, &input.group) || !current(world, &input.devices) {
@@ -94,7 +94,7 @@ impl Runtime {
             }
             let before = world.industry_revision;
             let succeeded = result.is_ok();
-            if world.commit_group(&input.group.ids, result)
+            if world.commit_group(input.group.ids(), result)
                 && succeeded
                 && before == world.industry_revision
             {
@@ -111,7 +111,7 @@ impl Runtime {
                 slot.idle = None;
                 let devices = slot
                     .group
-                    .ids
+                    .ids()
                     .iter()
                     .map(|id| world.terrain.equipment[id].clone())
                     .collect();
@@ -157,7 +157,7 @@ mod tests {
         w.terrain.equipment.get_mut(&2).unwrap().revision += 1;
         let resumed = rt.advance(&mut w, vec![]);
         assert_eq!(resumed.len(), 1);
-        assert_eq!(resumed[0].group.ids, [2]);
+        assert_eq!(resumed[0].group.ids(), [2]);
     }
 
     #[test]

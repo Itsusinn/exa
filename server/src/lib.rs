@@ -2,11 +2,11 @@ mod archive_io;
 pub mod assembly;
 pub mod chunk_data;
 pub mod config;
-pub mod distillation;
 pub mod entity_data;
 pub mod industry_data;
 pub mod network;
 pub mod player_data;
-pub mod process;
-pub mod thermo;
 pub mod voxel;
+
+// Keep existing host and client code on the original public module paths.
+pub use exa_process::{distillation, process, thermo};

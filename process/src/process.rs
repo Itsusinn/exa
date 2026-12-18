@@ -7,8 +7,7 @@ use exa_model::geometry::{
 use exa_model::{Equipment, EquipmentKind, EquipmentReading, MaterialAmount, MAX_EQUIPMENT};
 use std::collections::{BTreeMap, BTreeSet};
 mod thermal;
-pub use thermal::{charge, heat, solve};
-pub(crate) use thermal::{topology, Group};
+pub use thermal::{charge, heat, solve, topology, Group};
 
 pub const WATER_MATERIAL: &str = "icheme:water";
 pub const WATER_DENSITY_KG_M3: f64 = 1000.0;
@@ -383,8 +382,8 @@ mod tests {
         let sorted: Vec<_> = all.values().cloned().collect();
         let groups = topology(&sorted).unwrap();
         assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].ids, [1, 3, 5, 7]);
-        assert_eq!(groups[1].ids, [2, 4, 6, 8]);
+        assert_eq!(groups[0].ids(), [1, 3, 5, 7]);
+        assert_eq!(groups[1].ids(), [2, 4, 6, 8]);
         let forward = groups[0].solve(&a, 0.2).unwrap();
         assert!(water_moles(&forward.devices[0]) < water_moles(&a[0]));
         a[1].pump_reversed = true;

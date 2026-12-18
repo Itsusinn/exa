@@ -438,8 +438,8 @@ GPU 节点满载时，已有节点的更新不需要新槽；若新精细网格�
 | `godot/` | Forward+ 场景、相机、材质、输入、Godot Control UI 与导出设置 |
 | `server/voxel` (`exa-server`) | 权威 3D 世界、地形生成、hecs NPC、战斗、快照与带版本的地图存储 |
 | `simulation/equipment` | 工业设备占用格、局部碰撞形状、六面放置与统一射线；两端共用模型层的端口几何 |
-| `server/process` | 保留单液水回路；密闭罐输送、热耦合分组、双流换热与守恒校验 |
-| `server/thermo` | 有限正丁烷/正戊烷 PR78 物性、气液平衡与 TP/PH/TV/UV 反求 |
+| `process/` (`exa-process`) | 单液水回路、热耦合分组、输送、换热、分流、相变、守恒校验与蒸馏设计；独立运行 `cargo test -p exa-process --jobs 2` |
+| `process/src/thermo.rs` | 有限正丁烷/正戊烷 PR78 物性、气液平衡与 TP/PH/TV/UV 反求；仍使用 `server/assets/thermo/` 的数据及许可 |
 | `server/voxel/industry`、`server/industry_data` | 设备建造/拆除、控制与注排事务，结果校验、视距订阅和同批次事实/账目归档 |
 
 旧二维世界、存档读取和客户端状态模块已移除，当前只保留三维实现；旧存档文件仍按上述策略保留，不提供自动迁移。浏览器客户端不在当前范围内。

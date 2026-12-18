@@ -114,9 +114,9 @@ fn properties() -> Result<&'static [Property; 2], String> {
     static DATA: OnceLock<Result<[Property; 2], String>> = OnceLock::new();
     DATA.get_or_init(|| {
         Ok([
-            serde_json::from_str(include_str!("../assets/thermo/n_butane.json"))
+            serde_json::from_str(include_str!("../../server/assets/thermo/n_butane.json"))
                 .map_err(|e| format!("butane property data: {e}"))?,
-            serde_json::from_str(include_str!("../assets/thermo/n_pentane.json"))
+            serde_json::from_str(include_str!("../../server/assets/thermo/n_pentane.json"))
                 .map_err(|e| format!("pentane property data: {e}"))?,
         ])
     })
@@ -882,7 +882,7 @@ mod tests {
 
     #[test]
     fn matches_unchanged_java_pr78_kernel_fixture() {
-        for row in include_str!("../assets/thermo/pr78-java-oracle.csv")
+        for row in include_str!("../../server/assets/thermo/pr78-java-oracle.csv")
             .lines()
             .skip(1)
         {

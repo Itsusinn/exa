@@ -1,5 +1,5 @@
 use super::*;
-#[path = "../../tests/support/units_fixture.rs"]
+#[path = "../../../server/tests/support/units_fixture.rs"]
 mod fixture;
 
 fn prepared() -> Vec<Equipment> {

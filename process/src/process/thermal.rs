@@ -108,8 +108,8 @@ enum Circuit {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Group {
-    pub ids: Vec<u64>,
+pub struct Group {
+    ids: Vec<u64>,
     // Cache only port geometry. Controls and inventories come from each step.
     geometry: Vec<EquipmentGeometry>,
     connections: Links,
@@ -127,7 +127,14 @@ impl PartialEq for Group {
 }
 
 impl Group {
-    pub(crate) fn matches_map(&self, devices: &BTreeMap<u64, Equipment>) -> bool {
+    /// Members in the exact order required by [Self::solve].
+    pub fn ids(&self) -> &[u64] {
+        &self.ids
+    }
+
+    /// Check existing members only. A world owner must also account for
+    /// newly added equipment that might join this component.
+    pub fn matches_map(&self, devices: &BTreeMap<u64, Equipment>) -> bool {
         self.ids.iter().zip(&self.geometry).all(|(id, geometry)| {
             devices
                 .get(id)
@@ -135,7 +142,9 @@ impl Group {
         })
     }
 
-    pub(crate) fn solve(&self, batch: &[Equipment], dt: f64) -> Result<FlowStep, String> {
+    /// Evaluate one immutable group snapshot. Reject stale layouts and retain
+    /// inventories with a diagnostic when the physical model cannot advance.
+    pub fn solve(&self, batch: &[Equipment], dt: f64) -> Result<FlowStep, String> {
         validate_step(batch.len(), dt)?;
         if batch.len() != self.ids.len()
             || batch
@@ -195,7 +204,7 @@ impl Group {
 
 /// Input is in stable ID order. Connection indices in a Group refer only to
 /// that group's compact snapshot, even when the global IDs are interleaved.
-pub(crate) fn topology(devices: &[Equipment]) -> Result<Vec<Group>, String> {
+pub fn topology(devices: &[Equipment]) -> Result<Vec<Group>, String> {
     if devices.len() > MAX_EQUIPMENT
         || devices.iter().any(|d| !d.valid())
         || devices.windows(2).any(|d| d[0].id >= d[1].id)

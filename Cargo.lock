@@ -284,6 +284,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-process"
+version = "0.1.0"
+dependencies = [
+ "exa-model",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "exa-protocol"
 version = "0.1.0"
 dependencies = [
@@ -298,6 +307,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "exa-model",
+ "exa-process",
  "exa-protocol",
  "exa-simulation",
  "hecs",

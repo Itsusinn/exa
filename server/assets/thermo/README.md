@@ -56,7 +56,7 @@ required). It compiles the original Java kernel and deterministic math classes i
 `target/thermo-oracle/`; it does not call or copy results from the Rust solver.
 The fixture and data are tracked; compiled Java classes are build outputs.
 
-The binary distillation design calculator (`server/src/distillation.rs`) uses
+The binary distillation design calculator (`process/src/distillation.rs`) uses
 these same phase roots, fugacities and enthalpies at a fixed column pressure.
 It models 2–12 ideal trays, one feed, a saturated-liquid total condenser and an
 equilibrium reboiler. A damped Newton solve closes component and enthalpy balances;
