@@ -975,6 +975,13 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (mut s1, mut r1) = c1.open_bi().await.unwrap();
         let id1 = login(&mut s1, &mut r1, "Alice").await;
+        assert_eq!(
+            read_message(&mut r1).await.unwrap(),
+            ServerMessage::ClockSync {
+                mode: GameMode::Sandbox,
+                clock: WorldClock::default()
+            }
+        );
         let mut map = exa_simulation::grid::Grid::unknown();
         let mut chunks = 0;
         let initial = loop {
@@ -995,6 +1002,11 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
         let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
         let (mut s2, mut r2) = c2.open_bi().await.unwrap();
         let id2 = login(&mut s2, &mut r2, "Bob").await;
+        let ServerMessage::ClockSync { mode, clock } = read_message(&mut r2).await.unwrap() else {
+            panic!("missing join clock");
+        };
+        assert_eq!(mode, GameMode::Sandbox);
+        assert!(clock.elapsed_ticks() > 0 && clock <= manager.lock().await.clock());
         let bob = snapshot(&mut r2, 0).await;
         assert!(bob.actors.iter().any(|a| a.id == id1));
         assert_ne!(id1, id2);

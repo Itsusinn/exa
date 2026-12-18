@@ -7,7 +7,7 @@ mod physics;
 pub mod pipe_route;
 pub mod targeting;
 
-pub const DT: f32 = 1.0 / 30.0;
+pub const DT: f32 = 1.0 / exa_protocol::TICKS_PER_SECOND as f32;
 pub const RADIUS: f32 = 0.29;
 pub const HEIGHT: f32 = 1.75;
 pub const EYE_HEIGHT: f32 = 1.58;

@@ -3,6 +3,7 @@ use exa_simulation::{grid::Grid, step_player_in_grid};
 use std::collections::{BTreeSet, VecDeque};
 
 pub struct Client3d {
+    pub calendar: Option<(GameMode, WorldClock)>,
     pub terrain: Grid,
     pub distant: crate::distant::DistantCache,
     pub revision: u64,
@@ -33,6 +34,7 @@ pub struct Client3d {
 impl Default for Client3d {
     fn default() -> Self {
         Self {
+            calendar: None,
             terrain: Grid::unknown(),
             distant: crate::distant::DistantCache::default(),
             revision: 0,
@@ -153,6 +155,15 @@ impl Client3d {
                 self.revision += 1;
                 for y in (0..WORLD_HEIGHT).step_by(16) {
                     self.dirty_section([column[0] * 16, y, column[1] * 16]);
+                }
+            }
+            ServerMessage::ClockSync { mode, clock } => {
+                if self.player_id != 0
+                    && self
+                        .calendar
+                        .is_none_or(|(current, last)| current == mode && clock >= last)
+                {
+                    self.calendar = Some((mode, clock));
                 }
             }
             ServerMessage::Welcome3d {

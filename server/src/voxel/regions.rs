@@ -20,7 +20,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 15;
+pub(super) const WORLD_VERSION: u32 = 16;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
@@ -266,6 +266,8 @@ pub(super) fn load(
 /// Owned facts for one simulation instant. All filesystem access, region
 /// partitioning, palettization and consistency checks run on the writer.
 pub struct Checkpoint {
+    mode: GameMode,
+    clock: WorldClock,
     path: PathBuf,
     tick: u64,
     seed: u64,
@@ -284,6 +286,8 @@ pub struct Checkpoint {
 impl VoxelWorld {
     fn snapshot_for(&self, path: &Path) -> Result<Checkpoint> {
         Ok(Checkpoint {
+            mode: self.mode,
+            clock: self.clock,
             path: path.into(),
             tick: self.tick,
             seed: self.world_seed,
@@ -498,6 +502,8 @@ impl Checkpoint {
 
         let saved = Save {
             version: WORLD_VERSION,
+            mode: Some(self.mode),
+            clock: Some(self.clock),
             size: [0, WORLD_HEIGHT, 0],
             generated_columns: Some(columns.into_iter().collect()),
             seed: self.seed,
@@ -632,6 +638,90 @@ mod tests {
         let loaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(loaded.terrain.get(pos), AIR);
         assert!(!loaded.terrain.has_column([16, 16]));
+    }
+
+    #[test]
+    fn v15_regional_save_gets_a_fresh_calendar_and_independent_backup() {
+        let dir = directory();
+        let path = dir.path().join("world.bin");
+        let mut world = VoxelWorld::fixture(87);
+        world.tick = 1234;
+        world.save(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        // Exact positional MessagePack layout before the two new fields.
+        let mut legacy = b"DNG3D001".to_vec();
+        legacy.extend(
+            rmp_serde::to_vec(&(
+                15u32,
+                saved.size,
+                saved.seed,
+                saved.blocks,
+                saved.containers,
+                saved.player_archive,
+                saved.items,
+                saved.chunk_archive,
+                saved.entity_archive,
+                saved.generated_columns,
+                saved.industry_archive,
+            ))
+            .unwrap(),
+        );
+        fs::write(&path, &legacy).unwrap();
+        let migrated = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
+        assert_eq!(migrated.tick, 1234);
+        assert_eq!(migrated.clock(), WorldClock::default());
+        assert_eq!(migrated.mode(), GameMode::Sandbox);
+        assert_eq!(fs::read(&path).unwrap(), legacy);
+        migrated.save(&path).unwrap();
+        generation(&path);
+        for file in fs::read_dir(path.with_extension("chunks")).unwrap() {
+            let file = file.unwrap();
+            if file.file_name().to_string_lossy().starts_with("r-") {
+                let backup = path.with_extension("v15.bak.chunks").join(file.file_name());
+                assert_eq!(fs::read(backup).unwrap(), fs::read(file.path()).unwrap());
+            }
+        }
+        assert_eq!(fs::read(path.with_extension("v15.bak")).unwrap(), legacy);
+        assert_eq!(VoxelWorld::load(&path).unwrap().terrain, world.terrain);
+    }
+
+    #[test]
+    fn calendar_pauses_with_npcs_and_preserves_fractional_seconds() {
+        let dir = directory();
+        let path = dir.path().join("world.bin");
+        let mut w = VoxelWorld::fixture(87);
+        w.mode = GameMode::Survival;
+        let (tx, _rx) = mpsc::channel(1024);
+        w.register_player(1, tx.clone()).unwrap();
+        for _ in 0..29 {
+            w.tick();
+        }
+        w.unregister_player(1);
+        let npcs = w.captured_entities().unwrap();
+        for _ in 0..40 {
+            w.tick();
+        }
+        assert_eq!(w.tick, 29);
+        assert_eq!(w.clock().elapsed_ticks(), 29);
+        assert_eq!(npcs, w.captured_entities().unwrap());
+        w.save(&path).unwrap();
+        let mut loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(loaded.mode(), GameMode::Survival);
+        loaded.register_player(2, tx).unwrap();
+        loaded.tick();
+        assert_eq!(loaded.clock().elapsed_seconds(), 1);
+
+        let bytes = fs::read(&path).unwrap();
+        let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        for bad in [None, Some(loaded.clock())] {
+            saved.clock = bad;
+            let mut malformed = b"DNG3D001".to_vec();
+            malformed.extend(rmp_serde::to_vec(&saved).unwrap());
+            fs::write(&path, &malformed).unwrap();
+            assert!(VoxelWorld::load(&path).is_err());
+            assert_eq!(fs::read(&path).unwrap(), malformed);
+        }
     }
 
     #[test]

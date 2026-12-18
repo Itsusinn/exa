@@ -550,6 +550,8 @@ mod tests {
         let w = VoxelWorld::fixture(7);
         let mut saved = Save {
             version: 2,
+            mode: None,
+            clock: None,
             size: WORLD_SIZE,
             seed: 7,
             blocks: w.terrain.legacy_blocks(),

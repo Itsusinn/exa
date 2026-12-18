@@ -120,7 +120,13 @@ impl VoxelWorld {
     fn execute_command(&mut self, id: u32, text: &str) -> Result<String> {
         let p = self.players.get(&id).context("玩家尚未连接。")?;
         let command = parse(text, p.body.position)?;
-        if command == Command::Help {
+        if self.mode == GameMode::Survival {
+            match command {
+                Command::Help => return Ok("生存模式指令：/spawn、/help".into()),
+                Command::Spawn => {}
+                _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),
+            }
+        } else if command == Command::Help {
             return Ok(HELP.into());
         }
         anyhow::ensure!(p.hp > 0, "请等待复活后再使用指令。");
@@ -246,6 +252,33 @@ mod tests {
         let (tx, rx) = mpsc::channel(256);
         w.register_player(1, tx).unwrap();
         (w, rx)
+    }
+
+    #[test]
+    fn survival_commands_cannot_grant_items_fly_or_teleport() {
+        let (mut w, _rx) = world();
+        w.mode = GameMode::Survival;
+        let position = w.players[&1].body.position;
+        for command in [
+            "/tp 10 80 10",
+            "/fly on",
+            "/industry kit",
+            "/industry fill 1 10",
+            "/industry heat 1 100",
+            "/industry charge 1 1 1 300",
+            "/industry drain 1",
+        ] {
+            assert!(w
+                .execute_command(1, command)
+                .unwrap_err()
+                .to_string()
+                .contains("生存模式"));
+        }
+        assert!(!w.players[&1].flying);
+        assert!(w.players[&1].inventory.is_empty());
+        assert_eq!(w.players[&1].body.position, position);
+        assert!(!w.execute_command(1, "/help").unwrap().contains("/fly"));
+        w.execute_command(1, "/spawn").unwrap();
     }
 
     #[test]

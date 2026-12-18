@@ -37,8 +37,20 @@ impl GameBridge {
     }
     #[func]
     fn start_singleplayer(&mut self, path: GString, name: GString) {
+        self.start_singleplayer_mode(path, name, false);
+    }
+
+    #[func]
+    fn start_singleplayer_mode(&mut self, path: GString, name: GString, survival: bool) {
+        use exa_protocol::GameMode;
+        let mode = if survival {
+            GameMode::Survival
+        } else {
+            GameMode::Sandbox
+        };
         self.session.name = name.to_string();
-        self.session.start_singleplayer(path.to_string().into());
+        self.session
+            .start_singleplayer_mode(path.to_string().into(), mode);
         self.reset_motion();
     }
 

@@ -1,5 +1,6 @@
 //! An owned loopback authority. All disk/network work stays off the host thread.
 use anyhow::{Context, Result};
+use exa_protocol::GameMode;
 use exa_server::{network, voxel::VoxelWorld};
 use std::{net::SocketAddr, path::PathBuf};
 use tokio::sync::{mpsc, oneshot};
@@ -17,6 +18,10 @@ pub struct LocalServer {
 
 impl LocalServer {
     pub fn start(path: PathBuf) -> Result<Self> {
+        Self::start_with_mode(path, GameMode::Sandbox)
+    }
+
+    pub fn start_with_mode(path: PathBuf, mode: GameMode) -> Result<Self> {
         let (tx, events) = mpsc::channel(2);
         let (shutdown, rx) = oneshot::channel();
         std::thread::Builder::new()
@@ -26,7 +31,7 @@ impl LocalServer {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()?;
-                    runtime.block_on(run(path, &tx, rx))
+                    runtime.block_on(run(path, mode, &tx, rx))
                 })();
                 let _ = tx.blocking_send(LocalEvent::Finished(result));
             })?;
@@ -63,6 +68,7 @@ impl Drop for LocalServer {
 
 async fn run(
     path: PathBuf,
+    mode: GameMode,
     tx: &mpsc::Sender<LocalEvent>,
     shutdown: oneshot::Receiver<()>,
 ) -> Result<()> {
@@ -71,13 +77,7 @@ async fn run(
     }
     // Held until save completes; a second local client must not overwrite this world.
     let _lock = exa_server::voxel::lock_world(&path)?;
-    VoxelWorld::validate_generation()?;
-    let mut world = if path.exists() {
-        VoxelWorld::load(&path)?
-    } else {
-        VoxelWorld::new(12345)?
-    };
-    world.set_save_path(path.clone());
+    let mut world = VoxelWorld::open_or_create(&path, mode)?;
     let (endpoint, certificate) = network::make_server_endpoint("127.0.0.1:0".parse()?)?;
     tx.send(LocalEvent::Ready(endpoint.local_addr()?, certificate))
         .await

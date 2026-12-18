@@ -139,7 +139,7 @@ async fn serve_loop(
                     }),
                     None => vec![],
                 };
-                let groups = wm.with(|world| industry.advance(world, completed)).await;
+                let groups = wm.with(|world| industry.advance_online(world, completed)).await;
                 if !groups.is_empty() {
                     industry_job = Some(tokio::task::spawn_blocking(move || {
                         groups.into_iter().map(Input::solve).collect()

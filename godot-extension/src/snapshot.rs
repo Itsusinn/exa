@@ -104,9 +104,17 @@ impl GameBridge {
             text.to_variant()
         });
         let container = cache.container(&m.container);
+        let (mode, (day, hour, minute)) = m.calendar.map_or(("", (0, 0, 0)), |(mode, clock)| {
+            let name = match mode {
+                exa_protocol::GameMode::Sandbox => "sandbox",
+                exa_protocol::GameMode::Survival => "survival",
+            };
+            (name, clock.calendar())
+        });
         // Only the fresh outer dictionary belongs to the caller. Every shared
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
+            "game_mode" => mode, "world_day" => day as i64, "world_hour" => hour, "world_minute" => minute,
             "ready" => m.ready, "demo" => self.session.demo,
             "local_running" => self.session.local_running(), "local_error" => self.session.local_error,
             "shutdown_pending" => self.session.shutdown_pending(),

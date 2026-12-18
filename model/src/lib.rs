@@ -1,7 +1,8 @@
-//! Industrial facts, design constraints and geometry shared without game messages.
+//! World time, industrial facts, design constraints and geometry shared without game messages.
 mod distillation;
 pub mod equipment;
 pub mod geometry;
+pub mod time;
 pub use distillation::*;
 pub use equipment::*;
 

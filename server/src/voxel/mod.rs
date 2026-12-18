@@ -69,6 +69,8 @@ struct Npc {
 
 pub struct VoxelWorld {
     pub world_seed: u64,
+    mode: GameMode,
+    clock: WorldClock,
     pub terrain: Grid,
     players: HashMap<u32, Player>,
     npcs: hecs::World,
@@ -93,6 +95,33 @@ impl VoxelWorld {
     pub fn validate_generation() -> Result<()> {
         terrain::validate_structures()
     }
+    /// Both hosts hold the world lock before selecting the new-world defaults.
+    pub fn open_or_create(path: &Path, new_mode: GameMode) -> Result<Self> {
+        let mut world = if path.try_exists()? {
+            Self::load(path)?
+        } else {
+            Self::validate_generation()?;
+            let mut world = Self::new(12345)?;
+            world.mode = new_mode;
+            world
+        };
+        world.set_save_path(path.into());
+        Ok(world)
+    }
+
+    pub fn mode(&self) -> GameMode {
+        self.mode
+    }
+    pub fn clock(&self) -> WorldClock {
+        self.clock
+    }
+    pub(crate) fn clock_sync(&self) -> ServerMessage {
+        ServerMessage::ClockSync {
+            mode: self.mode,
+            clock: self.clock,
+        }
+    }
+
     pub fn new(seed: u64) -> Result<Self> {
         let mut world = Self::with_map(seed, terrain::generate(seed)?);
         world.npcs.clear();
@@ -189,6 +218,8 @@ impl VoxelWorld {
         }
         Self {
             world_seed: seed,
+            mode: GameMode::Sandbox,
+            clock: WorldClock::default(),
             terrain,
             players: HashMap::new(),
             npcs,
@@ -340,7 +371,12 @@ impl VoxelWorld {
         }
     }
     pub fn tick(&mut self) {
+        if self.players.is_empty() {
+            self.cool_saved_sections();
+            return;
+        }
         self.tick += 1;
+        self.clock.advance_tick();
         self.stream_chunks();
         self.broadcast_terrain();
         self.broadcast_equipment();
@@ -484,7 +520,12 @@ impl VoxelWorld {
         actors.extend(self.npcs.query::<&Npc>().iter().map(|n| n.actor.clone()));
         actors.sort_by_key(|a| a.id);
         let mut slow = Vec::new();
+        let sync = self.clock.elapsed_ticks().is_multiple_of(TICKS_PER_SECOND);
         for (&id, p) in &self.players {
+            if sync && p.tx.try_send(self.clock_sync()).is_err() {
+                slow.push(id);
+                continue;
+            }
             if let Err(error) = p.tx.try_send(ServerMessage::World3d(Snapshot3d {
                 seq: p.last_seq,
                 body: p.body,
@@ -605,6 +646,11 @@ impl VoxelWorld {
             saved.version >= 8 || saved.industry_archive.is_none(),
             "unexpected industry reference in legacy world"
         );
+        let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
+            (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
+            (16, Some(mode), Some(clock)) => (mode, clock),
+            _ => anyhow::bail!("missing or unexpected world mode/calendar"),
+        };
         if saved.version >= 4 {
             anyhow::ensure!(
                 saved.blocks.is_empty() && saved.containers.is_empty() && saved.items.is_none(),
@@ -619,7 +665,7 @@ impl VoxelWorld {
                 uuid::Uuid::parse_str(&generation)?.to_string() == generation,
                 "invalid chunk checkpoint reference"
             );
-            let (decoded, tick, checkpoints) = if saved.version == regions::WORLD_VERSION {
+            let (decoded, tick, checkpoints) = if saved.version >= 15 {
                 regions::load(path, &generation, saved.seed, &bytes)?
             } else {
                 let archive = crate::chunk_data::read(
@@ -662,6 +708,12 @@ impl VoxelWorld {
             let mut world = Self::with_map(saved.seed, decoded.terrain);
             world.restore_containers(decoded.containers)?;
             world.load_player_checkpoint(path, generation.clone(), decoded.items)?;
+            anyhow::ensure!(
+                clock.elapsed_ticks() <= tick,
+                "world calendar exceeds simulation tick"
+            );
+            world.clock = clock;
+            world.mode = mode;
             world.tick = tick;
             world.checkpoints = checkpoints;
             if saved.version >= 5 {
@@ -741,6 +793,8 @@ impl VoxelWorld {
         self.write_industry_checkpoint(path, &player_archive)?;
         let saved = Save {
             version: 14,
+            mode: None,
+            clock: None,
             size: [0, WORLD_HEIGHT, 0],
             generated_columns: Some(self.terrain.columns().into_iter().collect()),
             seed: self.world_seed,
@@ -778,6 +832,10 @@ struct Save {
     generated_columns: Option<Vec<[i32; 2]>>,
     #[serde(default)]
     industry_archive: Option<String>,
+    #[serde(default)]
+    mode: Option<GameMode>,
+    #[serde(default)]
+    clock: Option<WorldClock>,
 }
 
 #[cfg(test)]

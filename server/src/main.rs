@@ -14,13 +14,8 @@ async fn main() -> Result<()> {
         PathBuf::from(config::var_os("SAVE_PATH").unwrap_or_else(|| "save/world3d.bin".into()));
     // A failed load is fatal. Never overwrite legacy or malformed saves.
     let _lock = exa_server::voxel::lock_world(&save_path)?;
-    VoxelWorld::validate_generation()?;
-    let mut world = if save_path.exists() {
-        VoxelWorld::load(&save_path)?
-    } else {
-        VoxelWorld::new(12345)?
-    };
-    world.set_save_path(save_path.clone());
+    let mut world = VoxelWorld::open_or_create(&save_path, config::new_world_mode()?)?;
+    tracing::info!(mode=?world.mode(), calendar=?world.clock().calendar(), "World ready");
     let addr = config::var("BIND")
         .unwrap_or_else(|_| "127.0.0.1:9876".into())
         .parse()?;

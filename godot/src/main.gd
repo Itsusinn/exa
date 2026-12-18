@@ -97,7 +97,7 @@ func _ready() -> void:
 	if options.has("capture-frames"): capture_frames = clampi(int(options["capture-frames"]),1,4096)
 	if options.get("lighting", "gi") == "direct": hud.gi_toggle.button_pressed = false
 	if options.has("demo"): _demo()
-	if options.has("singleplayer"): _singleplayer()
+	if options.has("singleplayer"): _singleplayer(options.has("survival"))
 	if options.has("connect"): _connect_game(hud.address.text,hud.player_name.text,hud.certificate.text)
 	state = bridge.snapshot()
 	hud.update_state(state, captured)
@@ -110,7 +110,7 @@ func _parse_options(args: PackedStringArray) -> Dictionary:
 	var i := 0
 	while i < args.size():
 		var key := args[i].trim_prefix("--")
-		if key in ["demo", "connect", "singleplayer"]:
+		if key in ["demo", "connect", "singleplayer", "survival"]:
 			result[key] = true
 		elif key in ["server", "name", "cert", "fov", "yaw", "capture", "capture-frames", "lighting"]:
 			i += 1
@@ -203,11 +203,12 @@ func _connect_game(address: String, player_name: String, certificate: String) ->
 	hud.menu.in_game = false
 	hud.menu.show_page("busy")
 
-func _singleplayer() -> void:
+func _singleplayer(survival := false) -> void:
 	_release_mouse()
 	var save_path := preload("res://src/app_config.gd").environment("SAVE_PATH")
-	if save_path.is_empty(): save_path = "save/world3d.bin"
-	bridge.start_singleplayer(save_path,hud.player_name.text)
+	if save_path.is_empty():
+		save_path = "save/survival/world3d.bin" if survival else "save/world3d.bin"
+	bridge.start_singleplayer_mode(save_path, hud.player_name.text, survival)
 	hud.inventory_open = false
 	entering_game = true
 	hud.menu.in_game = false
@@ -352,7 +353,7 @@ func _input(event: InputEvent) -> void:
 			if pending_action.is_empty() and not entering_game:
 				if hud.menu.visible:
 					if hud.menu.page == "settings": hud.menu.show_page(hud.menu.return_page)
-					elif hud.menu.page == "multiplayer": hud.menu.show_page("home")
+					elif hud.menu.page in ["singleplayer", "multiplayer"]: hud.menu.show_page("home")
 					elif hud.menu.page == "pause": _resume_game()
 				elif state.get("ready", false):
 					hud.inventory_open = false

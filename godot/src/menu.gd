@@ -1,5 +1,5 @@
 extends Control
-signal singleplayer_requested
+signal singleplayer_requested(survival: bool)
 signal connect_requested(address: String, player_name: String, certificate: String)
 signal resume_requested
 signal home_requested
@@ -116,7 +116,7 @@ func _ready() -> void:
 	home_tiles.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(home_tiles)
 	pages.home = home_tiles
-	_tile("单人游戏", "独自启程，探索与生存", Rect2(0,0,1,0.39), func(): singleplayer_requested.emit(), true)
+	_tile("单人游戏", "独自启程，探索与生存", Rect2(0,0,1,0.39), func(): show_page("singleplayer"), true)
 	_tile("多人游戏", "与伙伴一起探索边境", Rect2(0,0.435,1,0.285), func(): show_page("multiplayer"), false, Palette.BLUE)
 	_tile("设置", "画面与操作", Rect2(0,0.765,0.475,0.235), open_settings)
 	_tile("退出游戏", "结束本次行动", Rect2(0.525,0.765,0.475,0.235), func(): quit_requested.emit(), false, Palette.INK)
@@ -139,11 +139,19 @@ func _ready() -> void:
 	subtitle = _text(content, "选择你的探索方式", 15)
 	subtitle.modulate = Palette.MUTED
 	content.add_child(HSeparator.new())
-	for key in ["multiplayer", "settings", "pause", "busy"]:
+	for key in ["singleplayer", "multiplayer", "settings", "pause", "busy"]:
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", 12)
 		content.add_child(column)
 		pages[key] = column
+	var solo: VBoxContainer = pages.singleplayer
+	_button(solo, "沙盒世界  →", func(): singleplayer_requested.emit(false))
+	_text(solo, "自由建造，可用飞行、传送与工业测试指令。", 15).modulate = Palette.MUTED
+	_button(solo, "生存世界  →", func(): singleplayer_requested.emit(true)).name = "Survival"
+	_text(solo, "限制调试指令。当前死亡后仍会保留背包并复活。", 15).modulate = Palette.MUTED
+	var custom_path := preload("res://src/app_config.gd").environment("SAVE_PATH")
+	_text(solo, "两种模式分别存档，进入时自动继续。" if custom_path.is_empty() else "已指定存档路径。模式仅在新建时生效，已有世界沿用原模式。", 14).modulate = ACCENT
+	_button(solo, "返回", func(): show_page("home"))
 	var multi: VBoxContainer = pages.multiplayer
 	address = _field(multi, "服务器地址", "127.0.0.1:9876")
 	player_name = _field(multi, "玩家名称", "Explorer")
@@ -245,9 +253,9 @@ func show_page(next: String) -> void:
 	card.visible = page != "home"
 	glass.visible = in_game
 	pause_title.visible = in_game
-	section_label.text = {"home":"首页  /  HOME", "multiplayer":"联机  /  NETWORK", "settings":"设置  /  SETTINGS", "pause":"行动  /  OPERATIONS", "busy":"连接  /  CONNECTING"}[page]
-	heading.text = {"home":"开始旅程", "multiplayer":"多人游戏", "settings":"设置", "pause":"游戏菜单", "busy":"正在处理"}[page]
-	subtitle.text = {"home":"选择你的探索方式", "multiplayer":"与伙伴一起探索边境", "settings":"调整你的视野与操作", "pause":"世界仍在运行，请注意周围", "busy":"正在准备或关闭世界"}[page]
+	section_label.text = {"home":"首页  /  HOME", "singleplayer":"单人  /  SOLO", "multiplayer":"联机  /  NETWORK", "settings":"设置  /  SETTINGS", "pause":"行动  /  OPERATIONS", "busy":"连接  /  CONNECTING"}[page]
+	heading.text = {"home":"开始旅程", "singleplayer":"单人游戏", "multiplayer":"多人游戏", "settings":"设置", "pause":"游戏菜单", "busy":"正在处理"}[page]
+	subtitle.text = {"home":"选择你的探索方式", "singleplayer":"选择要进入的世界", "multiplayer":"与伙伴一起探索边境", "settings":"调整你的视野与操作", "pause":"世界仍在运行，请注意周围", "busy":"正在准备或关闭世界"}[page]
 	feedback.text = ""
 	hero.visible = not in_game
 	if transition: transition.kill()

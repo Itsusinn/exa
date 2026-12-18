@@ -81,7 +81,19 @@ impl Runtime {
         true
     }
 
-    pub(crate) fn advance(&mut self, world: &mut VoxelWorld, completed: Vec<Output>) -> Vec<Input> {
+    pub(crate) fn advance_online(
+        &mut self,
+        world: &mut VoxelWorld,
+        completed: Vec<Output>,
+    ) -> Vec<Input> {
+        // A pending solve is speculative. Discard it without committing or launching more work.
+        if world.player_count() == 0 {
+            return vec![];
+        }
+        self.advance(world, completed)
+    }
+
+    fn advance(&mut self, world: &mut VoxelWorld, completed: Vec<Output>) -> Vec<Input> {
         if !self.refresh(world) {
             return vec![];
         }
@@ -128,6 +140,27 @@ impl Runtime {
 mod tests {
     use super::*;
     use crate::assembly::tests::device;
+
+    #[test]
+    fn last_logout_discards_pending_work_until_next_login() {
+        let mut w = VoxelWorld::fixture(17);
+        w.terrain
+            .equipment
+            .insert(1, device(1, EquipmentKind::Tank, [0, 81, 0]));
+        let mut rt = Runtime::default();
+        let (tx, _rx) = mpsc::channel(64);
+        w.register_player(1, tx.clone()).unwrap();
+        let work = rt.advance_online(&mut w, vec![]);
+        assert_eq!(work.len(), 1);
+        w.unregister_player(1);
+        let before = w.terrain.equipment[&1].clone();
+        assert!(rt
+            .advance_online(&mut w, work.into_iter().map(Input::solve).collect())
+            .is_empty());
+        assert_eq!(before, w.terrain.equipment[&1]);
+        w.register_player(2, tx).unwrap();
+        assert_eq!(rt.advance_online(&mut w, vec![]).len(), 1);
+    }
 
     #[test]
     fn unrelated_edits_do_not_discard_results_and_steady_groups_sleep() {

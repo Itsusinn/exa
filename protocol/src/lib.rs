@@ -1,3 +1,4 @@
+pub use exa_model::time::{GameMode, WorldClock, TICKS_PER_SECOND};
 pub mod distant;
 pub mod distillation;
 pub use distant::*;

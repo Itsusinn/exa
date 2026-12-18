@@ -130,12 +130,17 @@ func run() -> void:
 	var isolated_save := ProjectSettings.globalize_path("res://../target/godot-ui-%d/world3d.bin" % Time.get_ticks_usec())
 	OS.set_environment("EXA_SAVE_PATH", isolated_save)
 	scene.bridge.set_identity_path(isolated_save + ".client.uuid")
-	scene._singleplayer()
+	scene.hud.menu.show_page("singleplayer")
+	var survival: Button = scene.hud.menu.pages.singleplayer.get_node("Survival")
+	check(survival.is_visible_in_tree(), "single-player mode selector opens")
+	survival.pressed.emit()
 	for i in range(300):
 		scene._process(0.0)
 		if scene.state.ready and not scene.state.demo: break
 		await create_timer(0.02).timeout
 	check(scene.state.ready and not scene.state.demo and scene.state.local_running, "single-player menu starts embedded authority")
+	check(scene.state.game_mode == "survival" and scene.hud.world_clock.is_visible_in_tree(), "survival clock reaches HUD")
+	check(scene.hud.world_clock.text.contains("第 1 天") and scene.hud.world_clock.text.ends_with("08:00"), "first morning calendar")
 	check(not scene.hud.menu.visible, "successful connection dismisses loading menu")
 	check(scene.captured, "successful connection automatically captures mouse")
 	scene._leave_game(false)

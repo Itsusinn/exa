@@ -16,6 +16,15 @@ pub fn var(suffix: &str) -> Result<String, env::VarError> {
         .map_err(env::VarError::NotUnicode)
 }
 
+pub fn new_world_mode() -> anyhow::Result<exa_protocol::GameMode> {
+    use exa_protocol::GameMode;
+    match var("GAME_MODE").as_deref() {
+        Ok("sandbox") | Err(env::VarError::NotPresent) => Ok(GameMode::Sandbox),
+        Ok("survival") => Ok(GameMode::Survival),
+        _ => anyhow::bail!("EXA_GAME_MODE must be sandbox or survival"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

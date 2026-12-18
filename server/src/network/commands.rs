@@ -109,23 +109,24 @@ impl Command {
                 let id = world.allocate_player_id();
                 let (tx, live) = mpsc::channel(64);
                 let (far_tx, distant) = mpsc::channel(crate::voxel::distant::FAR_QUEUE_CAPACITY);
-                let result =
-                    world
-                        .register_profile(id, uuid, name, tx.clone())
-                        .and_then(|rotation| {
-                            if let Err(error) = world.attach_distant_sender(id, far_tx) {
-                                world.unregister_player(id);
-                                return Err(error);
-                            }
-                            designer.register(id, tx, connection);
-                            Ok(Login {
-                                id,
-                                seed: world.world_seed,
-                                rotation,
-                                live,
-                                distant,
-                            })
-                        });
+                let result = tx
+                    .try_send(world.clock_sync())
+                    .context("queue initial world clock")
+                    .and_then(|()| world.register_profile(id, uuid, name, tx.clone()))
+                    .and_then(|rotation| {
+                        if let Err(error) = world.attach_distant_sender(id, far_tx) {
+                            world.unregister_player(id);
+                            return Err(error);
+                        }
+                        designer.register(id, tx, connection);
+                        Ok(Login {
+                            id,
+                            seed: world.world_seed,
+                            rotation,
+                            live,
+                            distant,
+                        })
+                    });
                 if let Err(Ok(_)) = reply.send(result) {
                     designer.unregister(id);
                     world.unregister_player(id);

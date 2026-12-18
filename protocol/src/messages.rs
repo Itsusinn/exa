@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -29,6 +29,10 @@ pub enum ClientMessage {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ServerMessage {
+    ClockSync {
+        mode: crate::GameMode,
+        clock: crate::WorldClock,
+    },
     /// Display-only terrain, separate from the authoritative nearby voxel grid.
     DistantView {
         epoch: u64,
@@ -100,6 +104,12 @@ mod tests {
 
     #[test]
     fn server_session_messages() {
+        let mut clock = crate::WorldClock::default();
+        clock.advance_tick();
+        roundtrip(ServerMessage::ClockSync {
+            mode: crate::GameMode::Survival,
+            clock,
+        });
         roundtrip(ServerMessage::Welcome3d {
             player_id: 1,
             seed: 0xDEAD_BEEF,

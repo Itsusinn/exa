@@ -5,7 +5,7 @@ signal disconnect_requested
 signal chat_requested(text: String)
 signal fov_changed(value: float)
 signal lighting_changed(enabled: bool)
-signal singleplayer_requested
+signal singleplayer_requested(survival: bool)
 signal resume_requested
 signal home_requested
 signal quit_requested
@@ -43,6 +43,7 @@ var address: LineEdit
 var player_name: LineEdit
 var certificate: LineEdit
 var chat: LineEdit
+var world_clock: Label
 var health: Label
 var coordinates: Label
 var journal: RichTextLabel
@@ -76,15 +77,20 @@ func _ready() -> void:
 	distant_loading.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	distant_loading.offset_left = -300
 	distant_loading.offset_right = -22
-	distant_loading.offset_top = 86
+	distant_loading.offset_top = 112
 	distant_loading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	distant_loading.add_theme_font_size_override("font_size",14)
 	distant_loading.modulate = Color(0.9,0.93,0.9,0.75)
 	distant_loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(distant_loading)
+	var summary := VBoxContainer.new()
+	top.add_child(summary)
+	world_clock = label(summary, "", 15)
+	world_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	world_clock.modulate = Palette.ACCENT
 	var vitals := HBoxContainer.new()
 	vitals.add_theme_constant_override("separation", 30)
-	top.add_child(vitals)
+	summary.add_child(vitals)
 	health = label(vitals, "", 17)
 	health.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	health.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -153,7 +159,7 @@ func _ready() -> void:
 	fov_slider = menu.fov_slider
 	gi_toggle = menu.gi_toggle
 	menu.connect_requested.connect(func(a: String, n: String, c: String): connect_requested.emit(a,n,c))
-	menu.singleplayer_requested.connect(func(): singleplayer_requested.emit())
+	menu.singleplayer_requested.connect(singleplayer_requested.emit)
 	menu.resume_requested.connect(func(): resume_requested.emit())
 	menu.home_requested.connect(func(): home_requested.emit())
 	menu.quit_requested.connect(func(): quit_requested.emit())
@@ -200,6 +206,10 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	top.offset_left = -440 if state.get("flying", false) else -338
 	health.text = "HP   %03d / 100" % state.hp if state.ready else ""
 	if state.get("flying", false): health.text += "  ·  飞行"
+	world_clock.visible = state.ready and not state.demo and state.get("world_day", 0) > 0
+	if world_clock.visible:
+		var mode := "生存" if state.game_mode == "survival" else "沙盒"
+		world_clock.text = "%s    ·    第 %d 天    %02d:%02d" % [mode, state.world_day, state.world_hour, state.world_minute]
 	health_bar.value = state.hp
 	var p: Vector3 = state.body_position
 	coordinates.text = "X %.1f   Y %.1f   Z %.1f" % [p.x, p.y, p.z]

@@ -115,12 +115,16 @@ impl Session {
     }
 
     pub fn start_singleplayer(&mut self, path: std::path::PathBuf) {
+        self.start_singleplayer_mode(path, GameMode::Sandbox);
+    }
+
+    pub fn start_singleplayer_mode(&mut self, path: std::path::PathBuf, mode: GameMode) {
         self.disconnect();
         if self.local_running() {
             return;
         }
         self.local_error = false;
-        match LocalServer::start(path) {
+        match LocalServer::start_with_mode(path, mode) {
             Ok(server) => {
                 self.local_server = Some(server);
                 self.status = "正在启动单人世界…".into();
@@ -243,6 +247,7 @@ impl Session {
         if disconnected {
             self.retire_transport();
             self.model.ready = false;
+            self.model.calendar = None;
             self.model.distant = Default::default();
             self.distant_mesher.reset();
             self.model.terrain.equipment.clear();

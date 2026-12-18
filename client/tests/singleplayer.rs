@@ -1,5 +1,5 @@
 use exa_client::session::Session;
-use exa_protocol::PlayerInput;
+use exa_protocol::{GameMode, PlayerInput};
 use std::{
     path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -98,6 +98,38 @@ fn local_world_connects_plays_saves_unlocks_and_reopens() {
     assert_eq!(session.model.inventory.selected, 8);
     assert!(session.model.items.is_empty());
     assert!(exa_simulation::distance(session.model.body.position, position) < 0.2);
+    session.disconnect();
+    wait(&mut session, |s| {
+        !s.local_running() && !s.shutdown_pending()
+    });
+}
+
+#[test]
+fn survival_clock_syncs_over_loopback_and_saved_mode_wins_on_reopen() {
+    let path = test_path("survival");
+    let mut session = Session::default();
+    session.identity_path = path.with_extension("client.uuid");
+    session.start_singleplayer_mode(path.clone(), GameMode::Survival);
+    wait(&mut session, |s| s.model.ready);
+    let (mode, initial) = session.model.calendar.unwrap();
+    assert_eq!(mode, GameMode::Survival);
+    assert_eq!(initial.calendar(), (1, 8, 0));
+    wait(&mut session, |s| {
+        s.model
+            .calendar
+            .is_some_and(|(_, c)| c.elapsed_seconds() > initial.elapsed_seconds())
+    });
+    let (_, later) = session.model.calendar.unwrap();
+    session.disconnect();
+    wait(&mut session, |s| {
+        !s.local_running() && !s.shutdown_pending()
+    });
+    assert!(session.model.calendar.is_none());
+    session.start_singleplayer(path);
+    wait(&mut session, |s| s.model.ready);
+    let (mode, restored) = session.model.calendar.unwrap();
+    assert_eq!(mode, GameMode::Survival);
+    assert!(restored >= later);
     session.disconnect();
     wait(&mut session, |s| {
         !s.local_running() && !s.shutdown_pending()
