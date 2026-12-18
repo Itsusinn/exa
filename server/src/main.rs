@@ -1,7 +1,6 @@
 use anyhow::Result;
 use exa_server::{config, network, voxel::VoxelWorld};
-use std::{path::PathBuf, sync::Arc};
-use tokio::sync::Mutex;
+use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -22,7 +21,6 @@ async fn main() -> Result<()> {
         VoxelWorld::new(12345)?
     };
     world.set_save_path(save_path.clone());
-    let manager = Arc::new(Mutex::new(world));
     let addr = config::var("BIND")
         .unwrap_or_else(|_| "127.0.0.1:9876".into())
         .parse()?;
@@ -47,8 +45,8 @@ async fn main() -> Result<()> {
             _=async {if let Some(s)=seconds {tokio::time::sleep(std::time::Duration::from_secs(s)).await;} else {std::future::pending::<()>().await;}}=>{},
         }
     };
-    network::run_server(addr, manager.clone(), shutdown).await?;
-    manager.lock().await.save(&save_path)?;
+    network::run_server(addr, &mut world, shutdown).await?;
+    world.save(&save_path)?;
     tracing::info!(path=%save_path.display(),"3D world saved");
     Ok(())
 }

@@ -3,7 +3,7 @@ use quinn::{Connection, Endpoint, RecvStream, SendStream, ServerConfig};
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::Mutex;
 use tracing::{debug, error, info, instrument, span, warn, Level};
 use tracing_futures::Instrument;
 
@@ -11,8 +11,10 @@ use exa_protocol::{ClientMessage, ServerMessage};
 
 use crate::voxel::VoxelWorld;
 mod checkpoint;
+mod commands;
 mod distant;
 mod distillation;
+use commands::{Commands, Login, World};
 use distillation::DesignService;
 type IndustryJob =
     tokio::task::JoinHandle<(u64, std::result::Result<crate::process::FlowStep, String>)>;
@@ -50,7 +52,7 @@ pub fn make_server_endpoint(addr: std::net::SocketAddr) -> Result<(Endpoint, Vec
 #[instrument(level = "info", skip(wm, shutdown))]
 pub async fn run_server(
     addr: std::net::SocketAddr,
-    wm: Arc<Mutex<VoxelWorld>>,
+    wm: &mut VoxelWorld,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> Result<()> {
     let (endpoint, certificate) = make_server_endpoint(addr)?;
@@ -61,12 +63,29 @@ pub async fn run_server(
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(&cert_path, certificate)?;
-    serve_endpoint(endpoint, wm, shutdown).await
+    serve_world(endpoint, wm, shutdown).await
 }
 
 pub async fn serve_endpoint(
     endpoint: Endpoint,
     wm: Arc<Mutex<VoxelWorld>>,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<()> {
+    serve_loop(endpoint, World::Shared(wm), shutdown).await
+}
+
+/// Production authority. No network task can borrow the live world.
+pub async fn serve_world(
+    endpoint: Endpoint,
+    world: &mut VoxelWorld,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<()> {
+    serve_loop(endpoint, World::Exclusive(world), shutdown).await
+}
+
+async fn serve_loop(
+    endpoint: Endpoint,
+    mut wm: World<'_>,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> Result<()> {
     info!("Server listening");
@@ -79,11 +98,11 @@ pub async fn serve_endpoint(
     checkpoint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     checkpoint.tick().await;
     let mut saves = checkpoint::Checkpoints::default();
-    let (save_tx, mut save_rx) = mpsc::channel(1);
+    let (commands, mut inbox) = commands::channel();
     let mut industry_clock = tokio::time::interval(std::time::Duration::from_millis(200));
     industry_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut industry_job: Option<IndustryJob> = None;
-    let designer = Arc::new(Mutex::new(DesignService::default()));
+    let mut designer = DesignService::default();
     let mut distant = distant::Service::default();
 
     loop {
@@ -94,13 +113,12 @@ pub async fn serve_endpoint(
             }
             _ = tick.tick() => {
                 saves.reap();
-                {
-                    let mut world = wm.lock().await;
+                wm.with(|world| {
                     world.tick();
-                    distant.poll(&mut world);
-                    saves.start(&world);
-                }
-                designer.lock().await.poll().await;
+                    distant.poll(world);
+                    saves.start(world);
+                }).await;
+                designer.poll().await;
                 // A busy authority tick must give the QUIC writer/readers an
                 // opportunity to run, including on current-thread runtimes.
                 tokio::task::yield_now().await;
@@ -109,12 +127,12 @@ pub async fn serve_endpoint(
                 // One bounded immutable batch; a slow solve cannot enqueue catch-up work or block player ticks.
                 if industry_job.as_ref().is_some_and(|job|job.is_finished()) {
                     match industry_job.take().unwrap().await {
-                        Ok((revision,result))=>{ wm.lock().await.apply_industry_result(revision,result); }
+                        Ok((revision,result))=>{ wm.with(|world|world.apply_industry_result(revision,result)).await; }
                         Err(e)=>{ error!(error=%e,"industrial worker failed; previous facts preserved"); }
                     }
                 }
                 if industry_job.is_none() {
-                    if let Some((revision,devices))=wm.lock().await.industry_input() {
+                    if let Some((revision,devices))=wm.with(|world|world.industry_input()).await {
                         industry_job=Some(tokio::task::spawn_blocking(move || {
                             let result=std::panic::catch_unwind(||crate::process::solve(&devices,0.2))
                                 .unwrap_or_else(|_|Err("industrial worker panicked; previous inventory preserved".into()));
@@ -124,14 +142,14 @@ pub async fn serve_endpoint(
                 }
             }
             _ = checkpoint.tick() => saves.request(),
-            Some(()) = save_rx.recv() => saves.request(),
+            Some(command) = inbox.recv() => {
+                wm.with(|world| command.apply(world, &mut designer, &mut saves)).await;
+            }
             _ = connections.join_next(), if !connections.is_empty() => {}
             incoming = endpoint.accept() => {
                 match incoming {
                     Some(incoming) => {
-                        let wm = wm.clone();
-                        let save_tx = save_tx.clone();
-                        let designer = designer.clone();
+                        let commands = commands.clone();
                         let peer = incoming.remote_address();
                         connections.spawn(
                             async move {
@@ -139,7 +157,7 @@ pub async fn serve_endpoint(
                                     Ok(connection) => {
                                         let addr = connection.remote_address();
                                         info!(%addr, "New QUIC connection");
-                                        if let Err(e) = handle_connection(connection, wm, designer, save_tx).await {
+                                        if let Err(e) = handle_connection(connection, commands).await {
                                             error!(%addr, error = %e, "Connection error");
                                         }
                                     }
@@ -160,21 +178,24 @@ pub async fn serve_endpoint(
         }
     }
 
-    // Cancels unstarted preview work without waiting under the world lock.
+    // Preview jobs have immutable inputs and never need to access the authority.
     drop(distant);
     endpoint.close(0u32.into(), b"shutdown");
-    // Finish message handlers before the caller takes its final save snapshot.
+    // Handlers can still be waiting for a command result or trying to submit
+    // Logout. Drain until the last sender is dropped before joining any of them.
+    drop(commands);
+    while let Some(command) = inbox.recv().await {
+        wm.with(|world| command.apply(world, &mut designer, &mut saves))
+            .await;
+    }
     while connections.join_next().await.is_some() {}
     // A shutdown checkpoint must never race a periodic one or finish before it.
     saves.finish().await;
-    if save_rx.try_recv().is_ok() {
-        saves.request();
-    }
     if saves.ready() {
-        saves.start(&*wm.lock().await);
+        wm.with(|world| saves.start(world)).await;
         saves.finish().await;
     }
-    designer.lock().await.shutdown().await;
+    designer.shutdown().await;
     // The bounded worker cannot outlive its server session. Discard its result on shutdown;
     // callers persist the last atomically committed batch, never a partial transfer.
     if let Some(job) = industry_job {
@@ -183,13 +204,8 @@ pub async fn serve_endpoint(
     Ok(())
 }
 
-#[instrument(level = "debug", skip(connection, wm, designer), fields(addr = %connection.remote_address()))]
-async fn handle_connection(
-    connection: Connection,
-    wm: Arc<Mutex<VoxelWorld>>,
-    designer: Arc<Mutex<DesignService>>,
-    save_tx: mpsc::Sender<()>,
-) -> Result<()> {
+#[instrument(level = "debug", skip(connection, commands), fields(addr = %connection.remote_address()))]
+async fn handle_connection(connection: Connection, commands: Commands) -> Result<()> {
     let (send, recv) =
         tokio::time::timeout(std::time::Duration::from_secs(10), connection.accept_bi()).await??;
     let (mut send, mut recv) = (send, recv);
@@ -199,7 +215,7 @@ async fn handle_connection(
         tokio::time::timeout(std::time::Duration::from_secs(10), read_frame(&mut recv)).await??;
     let msg: ClientMessage = rmp_serde::from_slice(&frame).context("deserialize login")?;
 
-    let (pid, player_rx, distant_rx, design_tx) = match msg {
+    let (pid, player_rx, distant_rx) = match msg {
         ClientMessage::Login {
             version,
             player_name,
@@ -210,22 +226,18 @@ async fn handle_connection(
                 "protocol version mismatch"
             );
             anyhow::ensure!(player_name.len() <= 128, "player name too long");
-            let mut manager = wm.lock().await;
-            let pid = manager.allocate_player_id();
-            let (player_tx, player_rx) = mpsc::channel::<ServerMessage>(64);
-            let (distant_tx, distant_rx) =
-                mpsc::channel::<ServerMessage>(crate::voxel::distant::FAR_QUEUE_CAPACITY);
-
-            let world_seed = manager.world_seed;
-            let rotation = match manager.register_profile(
-                pid,
-                player_uuid,
-                player_name.clone(),
-                player_tx.clone(),
-            ) {
-                Ok(rotation) => rotation,
+            let Login {
+                id: pid,
+                seed: world_seed,
+                rotation,
+                live,
+                distant,
+            } = match commands
+                .login(player_name.clone(), player_uuid, connection.clone())
+                .await
+            {
+                Ok(login) => login,
                 Err(e) => {
-                    drop(manager);
                     write_frame(
                         &mut send,
                         &rmp_serde::to_vec(&ServerMessage::Error {
@@ -240,34 +252,26 @@ async fn handle_connection(
                     return Err(e);
                 }
             };
-            manager.attach_distant_sender(pid, distant_tx)?;
-            drop(manager);
             if let Err(e) = write_frame(
                 &mut send,
                 &rmp_serde::to_vec(&ServerMessage::Welcome3d {
                     player_id: pid,
-
                     seed: world_seed,
                     rotation,
                 })?,
             )
             .await
             {
-                wm.lock().await.unregister_player(pid);
+                commands.player(pid, ClientMessage::Logout).await?;
                 return Err(e);
             }
             info!(player_id = pid, %player_name, "Player logged in");
-            (pid, player_rx, distant_rx, player_tx)
+            (pid, live, distant)
         }
         _ => anyhow::bail!("expected login message"),
     };
 
-    designer
-        .lock()
-        .await
-        .register(pid, design_tx, connection.clone());
-
-    // Spawn forwarder: SubWorld → client
+    // Spawn forwarder: authority → client
     let send_arc = Arc::new(Mutex::new(send));
     let send_clone = send_arc.clone();
     let writer_connection = connection.clone();
@@ -323,27 +327,6 @@ async fn handle_connection(
             };
 
             match msg {
-                ClientMessage::Input3d { seq, input } => {
-                    wm.lock().await.input(player_id, seq, input)?;
-                }
-                ClientMessage::Chat3d { text } => {
-                    wm.lock().await.chat(player_id, text)?;
-                }
-                ClientMessage::Container(command) => {
-                    wm.lock().await.container_command(player_id, command);
-                }
-                ClientMessage::Inventory(command) => {
-                    wm.lock().await.inventory_command(player_id, command);
-                }
-                ClientMessage::EditBlock(command) => {
-                    wm.lock().await.edit_block(player_id, command);
-                }
-                ClientMessage::Equipment(command) => {
-                    wm.lock().await.equipment_command(player_id, command);
-                }
-                ClientMessage::Distillation(command) => {
-                    designer.lock().await.command(player_id, command);
-                }
                 ClientMessage::Ping { seq } => {
                     let pong = ServerMessage::Pong { seq };
                     let data = rmp_serde::to_vec(&pong)?;
@@ -354,9 +337,8 @@ async fn handle_connection(
                     info!("Player logged out");
                     break;
                 }
-                _ => {
-                    debug!("Unknown message type from client");
-                }
+                ClientMessage::Login { .. } => debug!("Ignoring repeated login"),
+                command => commands.player(player_id, command).await?,
             }
         }
         Ok(())
@@ -364,15 +346,11 @@ async fn handle_connection(
     .await;
 
     // Cleanup
-    designer.lock().await.unregister(player_id);
-    let mut wm = wm.lock().await;
-    wm.unregister_player(player_id);
-    drop(wm);
-    let _ = save_tx.try_send(());
+    let cleanup = commands.player(player_id, ClientMessage::Logout).await;
     forwarder.abort();
     info!(player_id, "Player disconnected");
     connection.close(0u32.into(), b"bye");
-    result
+    result.and(cleanup)
 }
 
 #[instrument(level = "trace")]

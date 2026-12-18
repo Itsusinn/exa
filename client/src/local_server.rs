@@ -1,8 +1,8 @@
 //! An owned loopback authority. All disk/network work stays off the host thread.
 use anyhow::{Context, Result};
 use exa_server::{network, voxel::VoxelWorld};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use std::{net::SocketAddr, path::PathBuf};
+use tokio::sync::{mpsc, oneshot};
 
 pub enum LocalEvent {
     Ready(SocketAddr, Vec<u8>),
@@ -78,19 +78,14 @@ async fn run(
         VoxelWorld::new(12345)?
     };
     world.set_save_path(path.clone());
-    let manager = Arc::new(Mutex::new(world));
     let (endpoint, certificate) = network::make_server_endpoint("127.0.0.1:0".parse()?)?;
     tx.send(LocalEvent::Ready(endpoint.local_addr()?, certificate))
         .await
         .context("local session closed")?;
-    network::serve_endpoint(endpoint, manager.clone(), async {
+    network::serve_world(endpoint, &mut world, async {
         let _ = shutdown.await;
     })
     .await?;
-    manager
-        .lock()
-        .await
-        .save(&path)
-        .context("save single-player world")?;
+    world.save(&path).context("save single-player world")?;
     Ok(())
 }
