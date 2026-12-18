@@ -55,6 +55,7 @@ func run() -> void:
 		scene.bridge.advance(1.0/30.0,{"pickup":true})
 		await create_timer(1.0/30.0).timeout
 	check(await settle(func(): return scene.state.pending == 0 and not scene.state.inventory.is_empty()),"collect existing world item for storage")
+	check(scene.state.inventory[0].item_id == "exa:field_supplies" and scene.state.inventory[0].name == "Field supplies","stable item ID and server label reach the inventory")
 	var bag_key := InputEventKey.new()
 	bag_key.pressed = true
 	bag_key.keycode = KEY_TAB

@@ -70,6 +70,7 @@ func run() -> void:
 	if slot("储罐") < 0:
 		await finish()
 		return
+	check(scene.state.inventory_slots[slot("储罐")].item_id == "exa:tank" and scene.state.inventory_slots[slot("管道")].item_id == "exa:pipe","industrial labels retain stable construction IDs")
 	key(KEY_1+slot("储罐"))
 	check(await settle(func(): return scene.state.selected_slot == slot("储罐")),"hotbar key selects storage tank")
 	var feet: Vector3 = scene.state.body_position

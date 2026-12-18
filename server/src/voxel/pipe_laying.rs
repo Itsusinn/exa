@@ -77,7 +77,7 @@ impl VoxelWorld {
                     .slots
                     .get(usize::from(p.inventory.selected))
                     .and_then(Option::as_ref)
-                    .is_some_and(|item| item.name == PIPE_ITEM && item.quantity > 0),
+                    .is_some_and(|item| item.item_id == PIPE_ITEM && item.quantity > 0),
             "请先选择快捷栏中的管道。"
         );
         match command {
@@ -182,7 +182,7 @@ impl VoxelWorld {
                 let mut needed = cells.len() as u32;
                 for slot in &mut bag.slots {
                     if let Some(item) = slot {
-                        if item.name == PIPE_ITEM {
+                        if item.item_id == PIPE_ITEM {
                             let taken = needed.min(item.quantity);
                             item.quantity -= taken;
                             needed -= taken;
@@ -315,7 +315,7 @@ mod tests {
             .insert(1, device(1, EquipmentKind::Pump, [-2, 81, 0]));
         grid.equipment
             .insert(2, device(2, EquipmentKind::Pump, [2, 82, 0]));
-        let mut w = VoxelWorld::with_map(19, grid);
+        let mut w = VoxelWorld::with_map(19, grid).unwrap();
         w.npcs.clear();
         w.items.clear();
         w.next_equipment_id = 3;
@@ -327,7 +327,7 @@ mod tests {
             .inventory
             .slots
             .iter()
-            .position(|slot| slot.as_ref().is_some_and(|item| item.name == PIPE_ITEM))
+            .position(|slot| slot.as_ref().is_some_and(|item| item.item_id == PIPE_ITEM))
             .unwrap();
         w.players.get_mut(&1).unwrap().inventory.selected = pipe_slot as u8;
         w.players.get_mut(&1).unwrap().body.position = [-0.5, 81.0, 2.5];
@@ -384,7 +384,7 @@ mod tests {
             .slots
             .iter()
             .flatten()
-            .filter(|i| i.name == PIPE_ITEM)
+            .filter(|i| i.item_id == PIPE_ITEM)
             .map(|i| i.quantity)
             .sum()
     }

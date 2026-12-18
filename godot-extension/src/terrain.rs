@@ -13,8 +13,13 @@ impl GameBridge {
         self.session
             .block_target(yaw, pitch)
             .map_or_else(VarDictionary::new, |p| {
+                let item_id = m
+                    .item_registry
+                    .as_ref()
+                    .and_then(|r| r.block_item_id(m.terrain.get(p)))
+                    .unwrap_or("");
                 vdict! { "position" => Vector3i::new(p[0],p[1],p[2]),
-                "name" => exa_protocol::block_item_name(m.terrain.get(p)).unwrap_or("") }
+                "item_id" => item_id, "name" => m.item_label(item_id) }
             })
     }
 
@@ -145,7 +150,7 @@ impl GameBridge {
         model.items.push(exa_protocol::GroundItem3d {
             id: 1,
             position: [0.0; 3],
-            name: String::new(),
+            item_id: String::new(),
         });
         geometry(presentation::actors(&model))
     }

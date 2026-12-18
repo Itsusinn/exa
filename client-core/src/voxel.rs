@@ -3,6 +3,7 @@ use exa_simulation::{grid::Grid, step_player_in_grid};
 use std::collections::{BTreeSet, VecDeque};
 
 pub struct Client3d {
+    pub item_registry: Option<ItemRegistry>,
     pub calendar: Option<(GameMode, WorldClock)>,
     pub terrain: Grid,
     pub distant: crate::distant::DistantCache,
@@ -34,6 +35,7 @@ pub struct Client3d {
 impl Default for Client3d {
     fn default() -> Self {
         Self {
+            item_registry: None,
             calendar: None,
             terrain: Grid::unknown(),
             distant: crate::distant::DistantCache::default(),
@@ -157,6 +159,11 @@ impl Client3d {
                     self.dirty_section([column[0] * 16, y, column[1] * 16]);
                 }
             }
+            ServerMessage::ItemCatalog(items) => {
+                if self.player_id != 0 && self.item_registry.is_none() {
+                    self.item_registry = Some(items);
+                }
+            }
             ServerMessage::ClockSync { mode, clock } => {
                 if self.player_id != 0
                     && self
@@ -257,6 +264,12 @@ impl Client3d {
             _ => {}
         }
     }
+    pub fn item_label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.item_registry
+            .as_ref()
+            .map_or(id, |r| r.display_name(id))
+    }
+
     fn replay_inputs(&mut self) {
         self.body = self.authoritative_body;
         let obstacles: Vec<_> = self

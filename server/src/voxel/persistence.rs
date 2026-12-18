@@ -15,6 +15,44 @@ impl Player {
 }
 
 impl VoxelWorld {
+    /// Older manifests used display names in all three locations, including
+    /// offline characters. Convert before backup, without touching the on-disk regions.
+    pub(super) fn restore_item_ids(&mut self, version: u32) -> Result<()> {
+        let registry = self.registry;
+        let restore = |key: &mut String| -> Result<()> {
+            if version < 17 {
+                anyhow::ensure!(
+                    !key.is_empty() && key.len() <= 128,
+                    "invalid legacy item name"
+                );
+                *key = registry.migrate_name(key);
+            }
+            anyhow::ensure!(ItemRegistry::valid_saved_id(key), "invalid saved item ID");
+            Ok(())
+        };
+        for player in self.saved_players.values_mut() {
+            for item in &mut player.inventory {
+                restore(&mut item.id)?;
+                anyhow::ensure!(
+                    item.count <= registry.stack_limit(&item.id),
+                    "oversized player stack"
+                );
+            }
+        }
+        for chest in self.containers.values_mut() {
+            for item in &mut chest.items {
+                restore(&mut item.item_id)?;
+            }
+        }
+        // v1/v2 have no saved ground items. Their newly spawned supplies already use IDs.
+        if version >= 3 {
+            for item in &mut self.items {
+                restore(&mut item.item_id)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn captured_entities(&self) -> Result<Vec<crate::entity_data::EntityData>> {
         self.npcs
             .query::<&Npc>()
@@ -205,8 +243,8 @@ impl VoxelWorld {
         for item in &items {
             anyhow::ensure!(
                 ids.insert(item.id)
-                    && !item.name.is_empty()
-                    && item.name.len() <= 128
+                    && !item.item_id.is_empty()
+                    && item.item_id.len() <= MAX_ITEM_KEY
                     && valid_position(item.position),
                 "invalid saved ground item"
             );
@@ -251,7 +289,7 @@ mod tests {
         w.items.push(GroundItem3d {
             id: 70,
             position: [-40.5, 21.0, 115.5],
-            name: "石块".into(),
+            item_id: "exa:stone".into(),
         });
         w.save(&path).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
@@ -619,7 +657,7 @@ mod tests {
         p.yaw = 1.25;
         p.pitch = -0.4;
         p.inventory.slots[35] = Some(InventoryEntry {
-            name: "Field supplies".into(),
+            item_id: FIELD_SUPPLIES.into(),
             quantity: 64,
         });
         p.inventory.selected = 8;
@@ -659,7 +697,7 @@ mod tests {
         w.npcs.clear();
         register(&mut w, 1, [1; 16], "Player");
         w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
-            name: "Field supplies".into(),
+            item_id: FIELD_SUPPLIES.into(),
             quantity: 5,
         });
         w.save(&path).unwrap();
@@ -785,7 +823,7 @@ mod tests {
             .unwrap()
             .items
             .push(InventoryEntry {
-                name: "Supplies".into(),
+                item_id: "Supplies".into(),
                 quantity: 99,
             });
         let generation = w.write_player_checkpoint(&path).unwrap();
@@ -795,6 +833,7 @@ mod tests {
         let player_bytes = std::fs::read(&player_path).unwrap();
         let mut original = b"DNG3D001".to_vec();
         // Seven-field v3 fixture predates the chunk reference field.
+        w.items[0].item_id = "Field supplies".into();
         original.extend(
             rmp_serde::to_vec(&(
                 3u32,
@@ -810,6 +849,8 @@ mod tests {
         std::fs::write(&path, &original).unwrap();
         let loaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(loaded.terrain.blocks, w.terrain.blocks);
+        w.containers.get_mut(&[26, 7, 30]).unwrap().items[0].item_id = "exa:supplies".into();
+        w.items[0].item_id = FIELD_SUPPLIES.into();
         assert_eq!(loaded.containers, w.containers);
         assert_eq!(loaded.items, w.items);
         assert_eq!(loaded.saved_players[&[3; 16]].selected_item_slot, 8);

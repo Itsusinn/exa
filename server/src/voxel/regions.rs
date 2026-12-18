@@ -20,7 +20,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 16;
+pub(super) const WORLD_VERSION: u32 = 17;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
@@ -646,6 +646,7 @@ mod tests {
         let path = dir.path().join("world.bin");
         let mut world = VoxelWorld::fixture(87);
         world.tick = 1234;
+        world.items[0].item_id = "Field supplies".into();
         world.save(&path).unwrap();
         let bytes = fs::read(&path).unwrap();
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -673,17 +674,78 @@ mod tests {
         assert_eq!(migrated.clock(), WorldClock::default());
         assert_eq!(migrated.mode(), GameMode::Sandbox);
         assert_eq!(fs::read(&path).unwrap(), legacy);
+        let old_regions: Vec<_> = fs::read_dir(path.with_extension("chunks"))
+            .unwrap()
+            .map(|entry| {
+                let file = entry.unwrap();
+                (file.file_name(), fs::read(file.path()).unwrap())
+            })
+            .collect();
         migrated.save(&path).unwrap();
         generation(&path);
-        for file in fs::read_dir(path.with_extension("chunks")).unwrap() {
-            let file = file.unwrap();
-            if file.file_name().to_string_lossy().starts_with("r-") {
-                let backup = path.with_extension("v15.bak.chunks").join(file.file_name());
-                assert_eq!(fs::read(backup).unwrap(), fs::read(file.path()).unwrap());
-            }
+        for (name, original) in old_regions {
+            let backup = path.with_extension("v15.bak.chunks").join(name);
+            assert_eq!(fs::read(backup).unwrap(), original);
         }
         assert_eq!(fs::read(path.with_extension("v15.bak")).unwrap(), legacy);
         assert_eq!(VoxelWorld::load(&path).unwrap().terrain, world.terrain);
+    }
+
+    #[test]
+    fn v16_migrates_all_item_owners_once_and_keeps_unknown_names_inert() {
+        let dir = directory();
+        let path = dir.path().join("world.bin");
+        let mut w = VoxelWorld::fixture(13);
+        w.mode = GameMode::Survival;
+        w.tick = 100;
+        w.clock.advance_tick();
+        let (tx, _rx) = mpsc::channel(16);
+        w.register_profile(1, [8; 16], "offline".into(), tx.clone())
+            .unwrap();
+        w.players.get_mut(&1).unwrap().inventory.slots[35] = Some(InventoryEntry {
+            item_id: "管道".into(),
+            quantity: 7,
+        });
+        w.unregister_player(1);
+        let chest = [26, 7, 30];
+        w.containers.get_mut(&chest).unwrap().items = ["石块", "exa:stone", &"x".repeat(128)]
+            .into_iter()
+            .map(|name| InventoryEntry {
+                item_id: name.into(),
+                quantity: 999,
+            })
+            .collect();
+        w.items[0].item_id = "Field supplies".into();
+        w.save(&path).unwrap();
+        let mut old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
+        old.version = 16;
+        let mut bytes = b"DNG3D001".to_vec();
+        bytes.extend(rmp_serde::to_vec(&old).unwrap());
+        fs::write(&path, &bytes).unwrap();
+        let upgraded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(upgraded.saved_players[&[8; 16]].inventory[0].id, PIPE_ITEM);
+        upgraded.save(&path).unwrap();
+        assert_eq!(fs::read(path.with_extension("v16.bak")).unwrap(), bytes);
+        let mut reloaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(reloaded.mode, w.mode);
+        assert_eq!(reloaded.clock, w.clock);
+        assert_eq!(reloaded.items[0].item_id, FIELD_SUPPLIES);
+        assert_eq!(reloaded.containers, upgraded.containers);
+        let items = &reloaded.containers[&chest].items;
+        assert_eq!(items[0].item_id, "exa:stone");
+        assert_eq!(items[0].quantity, 999);
+        assert_eq!(items[1].item_id, "legacy:exa:stone");
+        assert_eq!(reloaded.registry.item_block(&items[1].item_id), None);
+        assert_eq!(
+            reloaded.registry.display_name(&items[2].item_id),
+            "x".repeat(128)
+        );
+        reloaded
+            .register_profile(2, [8; 16], "renamed".into(), tx)
+            .unwrap();
+        let pipe = reloaded.players[&2].inventory.slots[35].as_ref().unwrap();
+        assert_eq!((pipe.item_id.as_str(), pipe.quantity), (PIPE_ITEM, 7));
     }
 
     #[test]

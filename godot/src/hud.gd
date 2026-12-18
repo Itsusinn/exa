@@ -142,6 +142,9 @@ func _ready() -> void:
 	held_name = label(hotbar,"空手",15)
 	held_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	held_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for caption: Label in [held_name, interaction_hint]:
+		caption.add_theme_color_override("font_outline_color", Color(0.04,0.06,0.05,0.82))
+		caption.add_theme_constant_override("outline_size", 4)
 	var bar := HBoxContainer.new()
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hotbar.add_child(bar)

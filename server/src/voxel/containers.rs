@@ -142,10 +142,10 @@ impl VoxelWorld {
             let mut names = std::collections::HashSet::new();
             for item in &c.items {
                 anyhow::ensure!(
-                    !item.name.is_empty()
-                        && item.name.len() <= 128
+                    !item.item_id.is_empty()
+                        && item.item_id.len() <= MAX_ITEM_KEY
                         && (1..=CONTAINER_STACK_LIMIT).contains(&item.quantity)
-                        && names.insert(&item.name),
+                        && names.insert(&item.item_id),
                     "invalid container item"
                 );
             }
@@ -221,7 +221,7 @@ impl VoxelWorld {
                         .context("源槽位为空或无效。")?
                         .clone();
                     anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
-                    let existing = contents.iter().position(|s| s.name == source.name);
+                    let existing = contents.iter().position(|s| s.item_id == source.item_id);
                     let total = existing.map_or(quantity, |i| contents[i].quantity + quantity);
                     anyhow::ensure!(
                         total <= CONTAINER_STACK_LIMIT
@@ -232,7 +232,7 @@ impl VoxelWorld {
                         contents[i].quantity = total;
                     } else {
                         contents.push(InventoryEntry {
-                            name: source.name,
+                            item_id: source.item_id,
                             quantity,
                         });
                     }
@@ -245,15 +245,20 @@ impl VoxelWorld {
                     let source = contents.get(index).context("箱内物品已不存在。")?.clone();
                     anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
                     let item = InventoryEntry {
-                        name: source.name,
+                        item_id: source.item_id,
                         quantity,
                     };
+                    let limit = self.registry.stack_limit(&item.item_id);
                     let moved = if let Some(to) = target {
                         let destination =
                             bag.slots.get_mut(to as usize).context("无效目标槽位。")?;
-                        exa_simulation::inventory::insert(std::slice::from_mut(destination), &item)
+                        exa_simulation::inventory::insert(
+                            limit,
+                            std::slice::from_mut(destination),
+                            &item,
+                        )
                     } else {
-                        exa_simulation::inventory::insert(&mut bag.slots, &item)
+                        exa_simulation::inventory::insert(limit, &mut bag.slots, &item)
                     };
                     anyhow::ensure!(moved == quantity, "物品栏空间不足或目标物品不同。");
                     contents[index].quantity -= quantity;
@@ -294,7 +299,7 @@ mod tests {
             .unwrap();
         }
         w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
-            name: "Supplies".into(),
+            item_id: "exa:supplies".into(),
             quantity: 3,
         });
         w
@@ -344,7 +349,7 @@ mod tests {
         let mut w = world();
         let position = CHEST_POS;
         w.containers.get_mut(&position).unwrap().items = vec![InventoryEntry {
-            name: "Supplies".into(),
+            item_id: "exa:supplies".into(),
             quantity: 130,
         }];
         w.players.get_mut(&1).unwrap().inventory = PlayerInventory::default();
@@ -367,7 +372,7 @@ mod tests {
             vec![64, 64, 2]
         );
         w.containers.get_mut(&position).unwrap().items = vec![InventoryEntry {
-            name: "Supplies".into(),
+            item_id: "exa:supplies".into(),
             quantity: 130,
         }];
         w.players
@@ -376,7 +381,7 @@ mod tests {
             .inventory
             .slots
             .fill(Some(InventoryEntry {
-                name: "Supplies".into(),
+                item_id: "exa:supplies".into(),
                 quantity: 64,
             }));
         w.players.get_mut(&1).unwrap().inventory.slots[35] = None;
@@ -456,13 +461,13 @@ mod tests {
         let c = w.containers.get_mut(&CHEST_POS).unwrap();
         c.items = (0..CONTAINER_SLOTS)
             .map(|i| InventoryEntry {
-                name: format!("Item {i}"),
+                item_id: format!("Item {i}"),
                 quantity: 1,
             })
             .collect();
         assert!(w.apply_container_command(1, transfer(0, 1, true)).is_err());
         w.containers.get_mut(&CHEST_POS).unwrap().items[0] = InventoryEntry {
-            name: "Supplies".into(),
+            item_id: "exa:supplies".into(),
             quantity: CONTAINER_STACK_LIMIT,
         };
         assert!(w.apply_container_command(1, transfer(0, 1, true)).is_err());
@@ -533,7 +538,7 @@ mod tests {
             .unwrap()
             .items
             .push(InventoryEntry {
-                name: "Supplies".into(),
+                item_id: "exa:supplies".into(),
                 quantity: 5,
             });
         w.save(&path).unwrap();

@@ -22,7 +22,7 @@ fn streaming_messages_preserve_signed_coordinates() {
 }
 
 #[test]
-fn block_edits_and_item_mapping_roundtrip() {
+fn block_edits_roundtrip() {
     use exa_protocol::*;
     for place in [false, true] {
         let message = ClientMessage::EditBlock(BlockEdit {
@@ -39,14 +39,6 @@ fn block_edits_and_item_mapping_roundtrip() {
             message
         );
     }
-    for block in GRASS..BLOCK_IDS.len() as u8 {
-        if let Some(name) = block_item_name(block) {
-            assert_eq!(item_block(name), Some(block));
-        }
-    }
-    assert_eq!(block_item_name(AIR), None);
-    assert_eq!(block_item_name(WATER), None);
-    assert_eq!(item_block("Field supplies"), None);
 }
 
 #[test]
@@ -73,7 +65,7 @@ fn inventory_slot_commands_roundtrip() {
     }
     let mut inventory = PlayerInventory::default();
     inventory.slots[35] = Some(InventoryEntry {
-        name: "Supplies".into(),
+        item_id: "exa:supplies".into(),
         quantity: 64,
     });
     inventory.selected = 8;
@@ -113,7 +105,7 @@ fn container_commands_and_snapshot_roundtrip() {
         position: [26, 7, 30],
         revision: 10,
         items: vec![InventoryEntry {
-            name: "Supplies".into(),
+            item_id: "exa:supplies".into(),
             quantity: 2,
         }],
     };

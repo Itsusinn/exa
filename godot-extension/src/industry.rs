@@ -58,7 +58,7 @@ impl GameBridge {
             .slots
             .iter()
             .flatten()
-            .filter(|item| item.name == exa_protocol::PIPE_ITEM)
+            .filter(|item| item.item_id == exa_protocol::PIPE_ITEM)
             .map(|item| item.quantity)
             .sum();
         let enough = held as usize >= s.pipe_plan.len();
@@ -111,7 +111,7 @@ impl GameBridge {
             .terrain
             .equipment
             .values()
-            .map(|device| equipment_dictionary(device).to_variant())
+            .map(|device| equipment_dictionary(&self.session.model, device).to_variant())
             .collect()
     }
 
@@ -213,7 +213,7 @@ impl GameBridge {
             thermal: None,
             reading: None,
         };
-        let mut result = equipment_dictionary(&device);
+        let mut result = equipment_dictionary(&self.session.model, &device);
         let boxes: VarArray = presentation::equipment_collision_boxes(&device)
             .iter()
             .map(|b| vdict! { "min" => vector(b.min), "max" => vector(b.max) }.to_variant())
@@ -268,7 +268,9 @@ impl GameBridge {
     fn equipment_target(&self, yaw: f32, pitch: f32) -> VarDictionary {
         self.session
             .equipment_target(yaw, pitch)
-            .map_or_else(VarDictionary::new, equipment_dictionary)
+            .map_or_else(VarDictionary::new, |device| {
+                equipment_dictionary(&self.session.model, device)
+            })
     }
 
     #[func]
@@ -276,7 +278,7 @@ impl GameBridge {
         self.session.equipment_preview(yaw, pitch).map_or_else(
             VarDictionary::new,
             |(device, reason)| {
-                let mut result = equipment_dictionary(&device);
+                let mut result = equipment_dictionary(&self.session.model, &device);
                 result.set("valid", reason.is_empty());
                 result.set("reason", reason);
                 result
@@ -294,7 +296,7 @@ impl GameBridge {
             return VarDictionary::new();
         };
         let size = self.session.tank_size;
-        vdict! { "name" => kind.item_name(), "diameter" => i32::from(size.diameter), "height" => i32::from(size.height) }
+        vdict! { "name" => self.session.model.item_label(kind.item_id()), "diameter" => i32::from(size.diameter), "height" => i32::from(size.height) }
     }
 
     #[func]

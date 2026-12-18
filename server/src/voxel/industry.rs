@@ -10,7 +10,7 @@ impl VoxelWorld {
     pub(super) fn industry_kit(&mut self, id: u32) -> Result<()> {
         let p = self.players.get_mut(&id).context("玩家尚未连接。")?;
         let mut bag = p.inventory.clone();
-        for (name, quantity) in [
+        for (id, quantity) in [
             (TANK_ITEM, 2),
             (PIPE_ITEM, 16),
             (PUMP_ITEM, 2),
@@ -26,9 +26,10 @@ impl VoxelWorld {
         ] {
             anyhow::ensure!(
                 insert(
+                    self.registry.stack_limit(id),
                     &mut bag.slots,
                     &InventoryEntry {
-                        name: name.into(),
+                        item_id: id.into(),
                         quantity
                     }
                 ) == quantity,
@@ -133,7 +134,7 @@ impl VoxelWorld {
                     .as_mut()
                     .context("当前快捷栏为空。")?;
                 anyhow::ensure!(
-                    item.name == kind.item_name() && item.quantity > 0,
+                    item.item_id == kind.item_id() && item.quantity > 0,
                     "当前物品与设备不符。"
                 );
                 let hit = target(&self.terrain, p.body.position, yaw, pitch)
@@ -230,9 +231,10 @@ impl VoxelWorld {
                 );
                 anyhow::ensure!(
                     insert(
+                        self.registry.stack_limit(equipment.kind.item_id()),
                         &mut bag.slots,
                         &InventoryEntry {
-                            name: equipment.kind.item_name().into(),
+                            item_id: equipment.kind.item_id().into(),
                             quantity: 1
                         }
                     ) == 1,
@@ -836,7 +838,7 @@ mod tests {
                 }
             }
         }
-        let mut world = VoxelWorld::with_map(7, grid);
+        let mut world = VoxelWorld::with_map(7, grid).unwrap();
         world.npcs.clear();
         world.items.clear();
         let (tx, rx) = mpsc::channel(256);
@@ -1877,11 +1879,11 @@ mod tests {
         let (mut w, _rx) = world();
         let p = w.players.get_mut(&1).unwrap();
         p.inventory.slots.fill(Some(InventoryEntry {
-            name: "Full".into(),
+            item_id: "Full".into(),
             quantity: 64,
         }));
         p.inventory.slots[0] = Some(InventoryEntry {
-            name: TANK_ITEM.into(),
+            item_id: TANK_ITEM.into(),
             quantity: 62,
         });
         let bag = p.inventory.clone();
@@ -1938,7 +1940,7 @@ mod tests {
         let p = w.players.get_mut(&1).unwrap();
         p.inventory.selected = 2;
         p.inventory.slots[2] = Some(InventoryEntry {
-            name: "石块".into(),
+            item_id: "exa:stone".into(),
             quantity: 3,
         });
         let bag = p.inventory.clone();

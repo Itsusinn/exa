@@ -133,8 +133,11 @@ impl<'a> Graph<'a> {
                 Some((id, entry))
             }
             Some(_) => {
-                walk.faults
-                    .push(format!("需要{}及正确工艺接口", kind.item_name()));
+                walk.faults.push(format!(
+                    "需要{}及正确工艺接口",
+                    crate::items::registry()
+                        .map_or(kind.item_id(), |r| r.display_name(kind.item_id()))
+                ));
                 None
             }
             None => None,

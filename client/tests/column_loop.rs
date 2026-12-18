@@ -95,7 +95,7 @@ impl Peer {
         self.wait(|m| {
             m.inventory
                 .iter()
-                .filter(|i| i.name == REFLUX_COLUMN_ITEM)
+                .filter(|i| i.item_id == REFLUX_COLUMN_ITEM)
                 .map(|i| i.quantity)
                 .sum::<u32>()
                 > before
@@ -108,7 +108,7 @@ impl Peer {
             .await
             .inventory
             .iter()
-            .filter(|i| i.name == name)
+            .filter(|i| i.item_id == name)
             .map(|i| i.quantity)
             .sum()
     }
@@ -125,7 +125,7 @@ impl Peer {
             .inventory
             .slots
             .iter()
-            .position(|i| i.as_ref().is_some_and(|i| i.name == kind.item_name()))
+            .position(|i| i.as_ref().is_some_and(|i| i.item_id == kind.item_id()))
             .unwrap() as u8;
         let slot = if slot >= 9 {
             let m = self.model.lock().await;
@@ -142,7 +142,7 @@ impl Peer {
             self.wait(|m| {
                 m.inventory.slots[8]
                     .as_ref()
-                    .is_some_and(|i| i.name == kind.item_name())
+                    .is_some_and(|i| i.item_id == kind.item_id())
             })
             .await;
             8
@@ -317,7 +317,7 @@ async fn reflux_equipment_and_complete_loop_emit_graphics_fixture() {
         ] {
             a.teleport([40.5, 81.0, z as f32 - 2.5]).await;
             b.teleport([41.5, 81.0, z as f32 - 2.5]).await;
-            let before = a.quantity(kind.item_name()).await + b.quantity(kind.item_name()).await;
+            let before = a.quantity(kind.item_id()).await + b.quantity(kind.item_id()).await;
             let design = kind.is_column().then(ColumnDesign::default);
             let ma = a.place_command(kind, [40, 81, z], design.clone()).await;
             let mb = b.place_command(kind, [40, 81, z], design).await;
@@ -339,13 +339,13 @@ async fn reflux_equipment_and_complete_loop_emit_graphics_fixture() {
             a.wait(|m| m.inventory.revision > 0).await;
             tokio::time::sleep(Duration::from_millis(150)).await;
             assert_eq!(
-                a.quantity(kind.item_name()).await + b.quantity(kind.item_name()).await,
+                a.quantity(kind.item_id()).await + b.quantity(kind.item_id()).await,
                 before - 1
             );
             a.send(ma).await;
             tokio::time::sleep(Duration::from_millis(150)).await;
             assert_eq!(
-                a.quantity(kind.item_name()).await + b.quantity(kind.item_name()).await,
+                a.quantity(kind.item_id()).await + b.quantity(kind.item_id()).await,
                 before - 1
             );
         }

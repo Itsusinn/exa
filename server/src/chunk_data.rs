@@ -213,7 +213,7 @@ impl ChunkArchive {
                             .enumerate()
                             .map(|(slot, item)| ItemStack {
                                 slot: slot as u8,
-                                id: item.name.clone(),
+                                id: item.item_id.clone(),
                                 count: item.quantity,
                             })
                             .collect(),
@@ -228,7 +228,7 @@ impl ChunkArchive {
                     .map(|i| ItemEntity {
                         id: i.id,
                         position: i.position,
-                        item: i.name.clone(),
+                        item: i.item_id.clone(),
                     })
                     .collect(),
             });
@@ -360,7 +360,7 @@ impl ChunkArchive {
                             && slots.insert(item.slot)
                             && names.insert(&item.id)
                             && !item.id.is_empty()
-                            && item.id.len() <= 128
+                            && item.id.len() <= exa_protocol::MAX_ITEM_KEY
                             && (1..=CONTAINER_STACK_LIMIT).contains(&item.count),
                         "invalid chest item"
                     );
@@ -373,7 +373,7 @@ impl ChunkArchive {
                     items: stacks
                         .into_iter()
                         .map(|i| InventoryEntry {
-                            name: i.id,
+                            item_id: i.id,
                             quantity: i.count,
                         })
                         .collect(),
@@ -383,7 +383,7 @@ impl ChunkArchive {
                 anyhow::ensure!(
                     ids.insert(item.id)
                         && !item.item.is_empty()
-                        && item.item.len() <= 128
+                        && item.item.len() <= exa_protocol::MAX_ITEM_KEY
                         && exa_protocol::valid_position(item.position)
                         && (item.position[0] / 16.0).floor() as i32 == chunk.x_pos
                         && (item.position[2] / 16.0).floor() as i32 == chunk.z_pos,
@@ -392,7 +392,7 @@ impl ChunkArchive {
                 items.push(GroundItem3d {
                     id: item.id,
                     position: item.position,
-                    name: item.item.clone(),
+                    item_id: item.item.clone(),
                 });
             }
         }
@@ -452,7 +452,7 @@ mod tests {
             position: [32, 17, 48],
             revision: 7,
             items: vec![InventoryEntry {
-                name: "Supplies".into(),
+                item_id: "exa:supplies".into(),
                 quantity: 123,
             }],
         };
@@ -462,7 +462,7 @@ mod tests {
             &[GroundItem3d {
                 id: 17,
                 position: [16.5, 18.0, 47.5],
-                name: "Tool".into(),
+                item_id: "legacy:Tool".into(),
             }],
             91,
             uuid::Uuid::new_v4().to_string(),

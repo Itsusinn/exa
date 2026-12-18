@@ -298,7 +298,7 @@ mod tests {
             d.internal_energy_j = 0.0;
             d.column_design = kind.is_column().then(ColumnDesign::default);
             d.thermal = kind.has_thermal_control().then(Default::default);
-            assert_eq!(EquipmentKind::from_item(kind.item_name()), Some(kind));
+            assert_eq!(EquipmentKind::from_item(kind.item_id()), Some(kind));
             for axis in 0..kind.axis_count() {
                 d.axis = axis;
                 assert!(d.valid(), "{kind:?} {axis}");

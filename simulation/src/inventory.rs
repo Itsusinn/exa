@@ -3,20 +3,25 @@ use exa_protocol::{
     InventoryEntry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS, ITEM_STACK_LIMIT,
 };
 
-pub fn insert(slots: &mut [Option<InventoryEntry>], item: &InventoryEntry) -> u32 {
+pub fn insert(limit: u32, slots: &mut [Option<InventoryEntry>], item: &InventoryEntry) -> u32 {
+    let limit = limit.min(ITEM_STACK_LIMIT);
     let mut left = item.quantity;
-    for slot in slots.iter_mut().flatten().filter(|s| s.name == item.name) {
-        let moved = left.min(ITEM_STACK_LIMIT.saturating_sub(slot.quantity));
+    for slot in slots
+        .iter_mut()
+        .flatten()
+        .filter(|s| s.item_id == item.item_id)
+    {
+        let moved = left.min(limit.saturating_sub(slot.quantity));
         slot.quantity += moved;
         left -= moved;
     }
     for slot in slots.iter_mut().filter(|s| s.is_none()) {
-        let moved = left.min(ITEM_STACK_LIMIT);
+        let moved = left.min(limit);
         if moved == 0 {
             break;
         }
         *slot = Some(InventoryEntry {
-            name: item.name.clone(),
+            item_id: item.item_id.clone(),
             quantity: moved,
         });
         left -= moved;
@@ -25,6 +30,7 @@ pub fn insert(slots: &mut [Option<InventoryEntry>], item: &InventoryEntry) -> u3
 }
 
 pub fn move_stack(
+    limit: u32,
     inventory: &mut PlayerInventory,
     from: usize,
     to: usize,
@@ -34,12 +40,12 @@ pub fn move_stack(
         return Err("无效槽位或数量。");
     }
     let source = inventory.slots[from].clone().ok_or("源槽位为空。")?;
-    if quantity > source.quantity {
+    if quantity > source.quantity || source.quantity > limit.min(ITEM_STACK_LIMIT) {
         return Err("物品数量不足。");
     }
     match &mut inventory.slots[to] {
-        Some(target) if target.name == source.name => {
-            let moved = quantity.min(ITEM_STACK_LIMIT - target.quantity);
+        Some(target) if target.item_id == source.item_id => {
+            let moved = quantity.min(limit.saturating_sub(target.quantity));
             if moved == 0 {
                 return Err("目标堆叠已满。");
             }
@@ -55,7 +61,7 @@ pub fn move_stack(
         }
         None => {
             inventory.slots[to] = Some(InventoryEntry {
-                name: source.name,
+                item_id: source.item_id,
                 quantity,
             });
             inventory.slots[from].as_mut().unwrap().quantity -= quantity;
@@ -70,7 +76,11 @@ pub fn move_stack(
     Ok(())
 }
 
-pub fn quick_move(inventory: &mut PlayerInventory, from: usize) -> Result<(), &'static str> {
+pub fn quick_move(
+    limit: u32,
+    inventory: &mut PlayerInventory,
+    from: usize,
+) -> Result<(), &'static str> {
     if from >= INVENTORY_SLOTS {
         return Err("无效槽位。");
     }
@@ -80,7 +90,7 @@ pub fn quick_move(inventory: &mut PlayerInventory, from: usize) -> Result<(), &'
     } else {
         0..HOTBAR_SLOTS
     };
-    let moved = insert(&mut inventory.slots[range], &source);
+    let moved = insert(limit, &mut inventory.slots[range], &source);
     if moved == 0 {
         return Err("目标物品栏已满。");
     }
@@ -97,7 +107,7 @@ mod tests {
     use super::*;
     fn item(name: &str, quantity: u32) -> InventoryEntry {
         InventoryEntry {
-            name: name.into(),
+            item_id: name.into(),
             quantity,
         }
     }
@@ -106,24 +116,40 @@ mod tests {
     }
 
     #[test]
+    fn per_definition_limit_applies_to_insert_merge_and_quick_move() {
+        let mut bag = PlayerInventory::default();
+        assert_eq!(insert(4, &mut bag.slots, &item("exa:sample", 7)), 7);
+        move_stack(4, &mut bag, 0, 1, 3).unwrap();
+        assert_eq!(bag.slots[1].as_ref().unwrap().quantity, 4);
+        bag.slots[9] = Some(item("exa:sample", 2));
+        quick_move(4, &mut bag, 0).unwrap();
+        assert_eq!(bag.slots[9].as_ref().unwrap().quantity, 4);
+        assert_eq!(bag.slots[10].as_ref().unwrap().quantity, 1);
+        assert_eq!(count(&bag), 9);
+    }
+
+    #[test]
     fn split_merge_swap_and_quick_move_preserve_items() {
         let mut bag = PlayerInventory::default();
-        assert_eq!(insert(&mut bag.slots, &item("Supplies", 80)), 80);
+        assert_eq!(
+            insert(ITEM_STACK_LIMIT, &mut bag.slots, &item("Supplies", 80)),
+            80
+        );
         assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 64);
         assert_eq!(bag.slots[1].as_ref().unwrap().quantity, 16);
-        move_stack(&mut bag, 0, 9, 32).unwrap();
+        move_stack(ITEM_STACK_LIMIT, &mut bag, 0, 9, 32).unwrap();
         assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 32);
         assert_eq!(bag.slots[9].as_ref().unwrap().quantity, 32);
-        move_stack(&mut bag, 9, 1, 32).unwrap();
+        move_stack(ITEM_STACK_LIMIT, &mut bag, 9, 1, 32).unwrap();
         assert!(bag.slots[9].is_none());
         assert_eq!(bag.slots[1].as_ref().unwrap().quantity, 48);
-        move_stack(&mut bag, 0, 1, 32).unwrap(); // Only available room is merged.
+        move_stack(ITEM_STACK_LIMIT, &mut bag, 0, 1, 32).unwrap(); // Only available room is merged.
         assert_eq!(bag.slots[1].as_ref().unwrap().quantity, 64);
         assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 16);
         bag.slots[10] = Some(item("Other", 4));
-        move_stack(&mut bag, 0, 10, 16).unwrap();
-        assert_eq!(bag.slots[0].as_ref().unwrap().name, "Other");
-        quick_move(&mut bag, 1).unwrap();
+        move_stack(ITEM_STACK_LIMIT, &mut bag, 0, 10, 16).unwrap();
+        assert_eq!(bag.slots[0].as_ref().unwrap().item_id, "Other");
+        quick_move(ITEM_STACK_LIMIT, &mut bag, 1).unwrap();
         assert!(bag.slots[1].is_none());
         assert_eq!(bag.slots[10].as_ref().unwrap().quantity, 64);
         assert_eq!(count(&bag), 84);
@@ -144,13 +170,16 @@ mod tests {
             (2, 1, 1),
         ] {
             let before = bag.clone();
-            assert!(move_stack(&mut bag, from, to, quantity).is_err());
+            assert!(move_stack(ITEM_STACK_LIMIT, &mut bag, from, to, quantity).is_err());
             assert_eq!(bag, before);
         }
         bag.slots.fill(Some(item("Supplies", 64)));
         let before = bag.clone();
-        assert_eq!(insert(&mut bag.slots, &item("Supplies", 1)), 0);
-        assert!(quick_move(&mut bag, 0).is_err());
+        assert_eq!(
+            insert(ITEM_STACK_LIMIT, &mut bag.slots, &item("Supplies", 1)),
+            0
+        );
+        assert!(quick_move(ITEM_STACK_LIMIT, &mut bag, 0).is_err());
         assert_eq!(bag, before);
     }
 }

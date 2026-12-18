@@ -1,0 +1,14 @@
+[
+  {"id":"exa:column","name":"蒸馏塔","legacy_name":"蒸馏塔","kind":{"equipment":"Column"},"stack_limit":64},
+  {"id":"exa:reflux_column","name":"回流蒸馏塔","legacy_name":"回流蒸馏塔","kind":{"equipment":"RefluxColumn"},"stack_limit":64},
+  {"id":"exa:condenser","name":"冷凝器","legacy_name":"冷凝器","kind":{"equipment":"Condenser"},"stack_limit":64},
+  {"id":"exa:reboiler","name":"再沸器","legacy_name":"再沸器","kind":{"equipment":"Reboiler"},"stack_limit":64},
+  {"id":"exa:tee","name":"回流三通","legacy_name":"回流三通","kind":{"equipment":"Tee"},"stack_limit":64},
+  {"id":"exa:tank","name":"储罐","legacy_name":"储罐","kind":{"equipment":"Tank"},"stack_limit":64},
+  {"id":"exa:pipe","name":"管道","legacy_name":"管道","kind":{"equipment":"Pipe"},"stack_limit":64},
+  {"id":"exa:pump","name":"测试泵","legacy_name":"测试泵","kind":{"equipment":"Pump"},"stack_limit":64},
+  {"id":"exa:valve","name":"阀门","legacy_name":"阀门","kind":{"equipment":"Valve"},"stack_limit":64},
+  {"id":"exa:vessel","name":"密闭罐","legacy_name":"密闭罐","kind":{"equipment":"Vessel"},"stack_limit":64},
+  {"id":"exa:heat_exchanger","name":"双流换热器","legacy_name":"双流换热器","kind":{"equipment":"HeatExchanger"},"stack_limit":64},
+  {"id":"exa:pipe_rack","name":"管架","legacy_name":"管架","kind":{"equipment":"PipeRack"},"stack_limit":64}
+]

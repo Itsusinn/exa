@@ -13,7 +13,7 @@ const HEADER: usize = 16;
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ItemStack {
     pub slot: u8,
-    /// The current game's item name is its identity; no Minecraft item registry.
+    /// Stable definition ID since world v17. Older worlds store the original label.
     pub id: String,
     pub count: u32,
 }
@@ -65,7 +65,7 @@ impl PlayerData {
                 .filter_map(|(slot, item)| {
                     item.as_ref().map(|item| ItemStack {
                         slot: slot as u8,
-                        id: item.name.clone(),
+                        id: item.item_id.clone(),
                         count: item.quantity,
                     })
                 })
@@ -91,7 +91,7 @@ impl PlayerData {
         };
         for item in &self.inventory {
             inventory.slots[item.slot as usize] = Some(exa_protocol::InventoryEntry {
-                name: item.id.clone(),
+                item_id: item.id.clone(),
                 quantity: item.count,
             });
         }
@@ -148,7 +148,7 @@ impl PlayerData {
             );
             anyhow::ensure!(
                 !item.id.is_empty()
-                    && item.id.len() <= 128
+                    && item.id.len() <= exa_protocol::MAX_ITEM_KEY
                     && (1..=exa_protocol::ITEM_STACK_LIMIT).contains(&item.count),
                 "invalid inventory item"
             );

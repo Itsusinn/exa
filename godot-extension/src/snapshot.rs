@@ -39,12 +39,19 @@ fn rows<'a, T: PartialEq + Clone + 'a>(
     array
 }
 
-fn stack(item: &InventoryEntry) -> VarDictionary {
-    vdict! { "name" => item.name.as_str(), "quantity" => i64::from(item.quantity) }
+fn stack(model: &exa_client::session::Model, item: &InventoryEntry) -> VarDictionary {
+    let limit = model
+        .item_registry
+        .as_ref()
+        .map_or(exa_protocol::ITEM_STACK_LIMIT, |r| {
+            r.stack_limit(&item.item_id)
+        });
+    vdict! { "item_id" => item.item_id.as_str(), "name" => model.item_label(&item.item_id), "stack_limit" => i64::from(limit), "quantity" => i64::from(item.quantity) }
 }
 
 impl SnapshotCache {
-    fn container(&mut self, current: &Option<ContainerSnapshot>) -> VarDictionary {
+    fn container(&mut self, m: &exa_client::session::Model) -> VarDictionary {
+        let current = &m.container;
         if let Some((previous, view)) = &self.container {
             if previous == current {
                 return view.clone();
@@ -52,7 +59,7 @@ impl SnapshotCache {
         }
         let view = current.as_ref().map_or_else(VarDictionary::new, |c| {
             let items = c.items.iter()
-                .map(|i| stack(i).into_read_only().to_variant())
+                .map(|i| stack(m, i).into_read_only().to_variant())
                 .collect::<VarArray>().into_read_only();
             vdict! { "position" => Vector3i::new(c.position[0],c.position[1],c.position[2]),
                 "revision" => c.revision as i64, "items" => &items, "capacity" => exa_protocol::CONTAINER_SLOTS as i64 }
@@ -86,24 +93,24 @@ impl GameBridge {
             },
         );
         let items = rows(&mut cache.items, m.items.iter(), |i| {
-            vdict! { "id" => i64::from(i.id), "position" => vector(i.position), "name" => i.name.as_str() }
+            vdict! { "id" => i64::from(i.id), "position" => vector(i.position), "item_id" => i.item_id.as_str(), "name" => m.item_label(&i.item_id) }
                 .into_read_only().to_variant()
         });
         let inventory = rows(
             &mut cache.inventory,
             m.inventory.slots.iter().flatten(),
-            |i| stack(i).into_read_only().to_variant(),
+            |i| stack(m, i).into_read_only().to_variant(),
         );
         let inventory_slots = rows(&mut cache.slots, m.inventory.slots.iter(), |slot| {
             slot.as_ref()
-                .map_or_else(VarDictionary::new, stack)
+                .map_or_else(VarDictionary::new, |i| stack(m, i))
                 .into_read_only()
                 .to_variant()
         });
         let journal = rows(&mut cache.journal, m.log.iter().map(|e| &e.text), |text| {
             text.to_variant()
         });
-        let container = cache.container(&m.container);
+        let container = cache.container(m);
         let (mode, (day, hour, minute)) = m.calendar.map_or(("", (0, 0, 0)), |(mode, clock)| {
             let name = match mode {
                 exa_protocol::GameMode::Sandbox => "sandbox",

@@ -39,30 +39,31 @@ func _draw() -> void:
 	if picked: draw_rect(frame.grow(-3),Palette.BLUE,false,1)
 	var font := ThemeDB.fallback_font
 	if not item.is_empty():
+		var key := str(item.get("item_id", ""))
 		var center := size * 0.5
-		var texture: Texture2D = {"石块":Stone,"草方块":Grass,"泥土":Grass,"树叶":Grass,"原木":Bark}.get(item.name,Wood)
+		var texture: Texture2D = {"exa:stone":Stone,"exa:grass":Grass,"exa:dirt":Grass,"exa:leaves":Grass,"exa:wood":Bark}.get(key,Wood)
 		var tint := Color.WHITE
-		if item.name == "泥土": tint = Color("8d6948")
-		elif item.name == "树叶": tint = Color("749a65")
+		if key == "exa:dirt": tint = Color("8d6948")
+		elif key == "exa:leaves": tint = Color("749a65")
 		draw_rect(Rect2(center-Vector2(16,13),Vector2(33,29)),Color(0,0,0,0.45))
 		draw_texture_rect(texture,Rect2(center-Vector2(16,16),Vector2(32,28)),false,tint)
 		draw_rect(Rect2(center-Vector2(16,16),Vector2(32,28)),Color("797468"),false,1)
-		var minerals := {"沙子":"c7b37d","砂岩":"b08f5c","砾石":"7a7a70","黏土":"786e5c","雪块":"e5eff5","冰块":"87bfd6","苔石":"5c7347","玄武岩":"3d4247","煤矿石":"34363a","铁矿石":"a66e4c","铜矿石":"69a37a"}
-		var plants := {"白桦原木":"d1cfb3","白桦树叶":"85a147","松木":"573d2b","松针叶":"305742"}
-		if minerals.has(item.name) or plants.has(item.name):
-			var color := Color(str(minerals.get(item.name,plants.get(item.name,"ffffff"))))
+		var minerals := {"exa:sand":"c7b37d","exa:sandstone":"b08f5c","exa:gravel":"7a7a70","exa:clay":"786e5c","exa:snow":"e5eff5","exa:ice":"87bfd6","exa:moss_stone":"5c7347","exa:basalt":"3d4247","exa:coal_ore":"34363a","exa:iron_ore":"a66e4c","exa:copper_ore":"69a37a"}
+		var plants := {"exa:birch_wood":"d1cfb3","exa:birch_leaves":"85a147","exa:pine_wood":"573d2b","exa:pine_leaves":"305742"}
+		if minerals.has(key) or plants.has(key):
+			var color := Color(str(minerals.get(key,plants.get(key,"ffffff"))))
 			draw_rect(Rect2(center-Vector2(16,16),Vector2(32,28)),color)
 			for n in range(7):
 				var point := center+Vector2((n*11)%27-13,(n*7)%23-13)
 				draw_rect(Rect2(point,Vector2(3,2)),color.darkened(0.25))
-		if item.name == "箱子" or item.name in ["Supplies","Tool"]:
+		if key == "exa:chest" or key in ["exa:supplies","exa:field_supplies"]:
 			draw_line(center-Vector2(15,8),center+Vector2(15,-8),Color("363a32"),2)
 			draw_rect(Rect2(center-Vector2(11,15),Vector2(3,26)),Color("4a4f46"))
 			draw_rect(Rect2(center+Vector2(8,-15),Vector2(3,26)),Color("4a4f46"))
 			draw_rect(Rect2(center-Vector2(2,10),Vector2(4,6)),Palette.MUTED)
-		if item.name in ["储罐","管道","测试泵","阀门","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通"]:
+		if key in ["exa:tank","exa:pipe","exa:pump","exa:valve","exa:column","exa:reflux_column","exa:condenser","exa:reboiler","exa:tee","exa:vessel","exa:pipe_rack","exa:heat_exchanger"]:
 			draw_rect(Rect2(center-Vector2(16,16),Vector2(32,28)),Color("202728"))
-			if item.name in ["蒸馏塔","回流蒸馏塔"]:
+			if key in ["exa:column","exa:reflux_column"]:
 				draw_rect(Rect2(center-Vector2(7,13),Vector2(14,25)),Color("87969b"))
 				draw_ellipse_icon(center-Vector2(0,13),Vector2(7,3),Color("b3bec1"))
 				draw_ellipse_icon(center+Vector2(0,12),Vector2(7,3),Color("62757c"))
@@ -71,22 +72,43 @@ func _draw() -> void:
 				draw_line(center+Vector2(-13,-1),center+Vector2(-7,-1),Color("d2b16d"),3)
 				draw_line(center+Vector2(7,-10),center+Vector2(13,-10),Color("b3bec1"),3)
 				draw_line(center+Vector2(7,10),center+Vector2(13,10),Color("b3bec1"),3)
-				if item.name == "回流蒸馏塔":
+				if key == "exa:reflux_column":
 					draw_polyline(PackedVector2Array([center+Vector2(12,-10),center+Vector2(16,-10),center+Vector2(16,-3),center+Vector2(7,-3)]),Color("70c9b0"),2)
-			elif item.name in ["冷凝器","再沸器"]:
-				var accent := Color("78b7cd") if item.name == "冷凝器" else Color("d5a364")
+			elif key in ["exa:condenser","exa:reboiler"]:
+				var accent := Color("78b7cd") if key == "exa:condenser" else Color("d5a364")
 				draw_rect(Rect2(center-Vector2(13,7),Vector2(26,14)),Color("87969b"))
 				for level in [-4,0,4]: draw_line(center+Vector2(-10,level),center+Vector2(10,level),accent,2)
 				draw_line(center+Vector2(-16,0),center+Vector2(-12,0),Color("b3bec1"),4)
 				draw_line(center+Vector2(12,0),center+Vector2(16,0),Color("b3bec1"),4)
 				draw_line(center+Vector2(-7,7),center+Vector2(-7,12),accent,3)
 				draw_line(center+Vector2(7,7),center+Vector2(7,12),accent,3)
-				if item.name == "再沸器": draw_line(center+Vector2(3,-7),center+Vector2(3,-13),accent,4)
-			elif item.name == "回流三通":
+				if key == "exa:reboiler": draw_line(center+Vector2(3,-7),center+Vector2(3,-13),accent,4)
+			elif key == "exa:tee":
 				draw_line(center-Vector2(14,0),center+Vector2(14,0),Color("a8b5ba"),7)
 				draw_line(center,center-Vector2(0,14),Color("70c9b0"),7)
 				draw_circle(center,5,Color("62757c"))
-			elif item.name == "储罐":
+			elif key == "exa:pipe_rack":
+				for side in [-1,1]:
+					draw_line(center+Vector2(12*side,-5),center+Vector2(12*side,10),Color("87969b"),3)
+					draw_line(center+Vector2(8*side,10),center+Vector2(16*side,10),Color("b3bec1"),3)
+				draw_line(center+Vector2(-15,-3),center+Vector2(15,-3),Color("d2b16d"),4)
+				draw_circle(center-Vector2(0,9),6,Color("b3bec1"))
+				draw_circle(center-Vector2(0,9),3,Color("3a484c"))
+			elif key == "exa:heat_exchanger":
+				draw_rect(Rect2(center-Vector2(12,10),Vector2(24,19)),Color("62757c"))
+				for side in [-1,1]:
+					var fluid := Color("78c2df") if side > 0 else Color("f3aa61")
+					draw_line(center+Vector2(-15,4*side),center+Vector2(15,4*side),fluid,3)
+					draw_line(center+Vector2(10*side,4*side),center+Vector2(5*side,0),fluid,2)
+					draw_line(center+Vector2(10*side,4*side),center+Vector2(5*side,8*side),fluid,2)
+			elif key == "exa:vessel":
+				draw_rect(Rect2(center-Vector2(10,8),Vector2(20,16)),Color("87969b"))
+				draw_ellipse_icon(center-Vector2(0,8),Vector2(10,6),Color("a8b5ba"))
+				draw_ellipse_icon(center+Vector2(0,8),Vector2(10,6),Color("62757c"))
+				draw_line(center-Vector2(10,0),center+Vector2(10,0),Color("d2b16d"),3)
+				draw_circle(center-Vector2(0,5),4,Palette.PAPER)
+				draw_line(center-Vector2(0,5),center+Vector2(2,-7),Palette.INK,2)
+			elif key == "exa:tank":
 				draw_rect(Rect2(center-Vector2(11,12),Vector2(22,23)),Color("87969b"))
 				draw_ellipse_icon(center-Vector2(0,12),Vector2(11,4),Color("b3bec1"))
 				draw_ellipse_icon(center+Vector2(0,11),Vector2(11,4),Color("62757c"))
@@ -94,10 +116,10 @@ func _draw() -> void:
 				draw_line(center-Vector2(13,0),center+Vector2(13,0),Color("a8b5ba"),9)
 				draw_line(center-Vector2(12,6),center-Vector2(12,-6),Color("62757c"),3)
 				draw_line(center+Vector2(12,-6),center+Vector2(12,6),Color("62757c"),3)
-				if item.name == "测试泵":
+				if key == "exa:pump":
 					draw_circle(center,9,Color("527a6b"))
 					draw_colored_polygon(PackedVector2Array([center+Vector2(-3,-5),center+Vector2(5,0),center+Vector2(-3,5)]),Color("ced9d4"))
-				elif item.name == "阀门":
+				elif key == "exa:valve":
 					draw_colored_polygon(PackedVector2Array([center+Vector2(-8,-7),center,center+Vector2(-8,7)]),Color("b18a54"))
 					draw_colored_polygon(PackedVector2Array([center+Vector2(8,-7),center+Vector2(8,7),center]),Color("b18a54"))
 					draw_line(center,center-Vector2(0,11),Color("c5b091"),2)

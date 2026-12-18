@@ -92,7 +92,7 @@ impl Peer {
         self.wait(|m| {
             m.inventory
                 .iter()
-                .filter(|i| i.name == COLUMN_ITEM)
+                .filter(|i| i.item_id == COLUMN_ITEM)
                 .map(|i| i.quantity)
                 .sum::<u32>()
                 > before
@@ -105,7 +105,7 @@ impl Peer {
             .await
             .inventory
             .iter()
-            .filter(|i| i.name == name)
+            .filter(|i| i.item_id == name)
             .map(|i| i.quantity)
             .sum()
     }
@@ -122,7 +122,7 @@ impl Peer {
             .inventory
             .slots
             .iter()
-            .position(|i| i.as_ref().is_some_and(|i| i.name == kind.item_name()))
+            .position(|i| i.as_ref().is_some_and(|i| i.item_id == kind.item_id()))
             .unwrap() as u8;
         assert!(slot < 9);
         self.send(ClientMessage::Inventory(InventoryCommand::Select { slot }))

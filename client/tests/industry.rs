@@ -27,7 +27,7 @@ impl Peer {
             .inventory
             .slots
             .iter()
-            .position(|item| item.as_ref().is_some_and(|item| item.name == name))
+            .position(|item| item.as_ref().is_some_and(|item| item.item_id == name))
             .unwrap() as u8;
         self.send(ClientMessage::Inventory(InventoryCommand::Select { slot }))
             .await;
@@ -158,7 +158,7 @@ impl Peer {
         target: [i32; 3],
         tank_size: Option<TankSize>,
     ) {
-        let name = kind.item_name();
+        let name = kind.item_id();
         let slot = self
             .model
             .lock()
@@ -166,7 +166,7 @@ impl Peer {
             .inventory
             .slots
             .iter()
-            .position(|item| item.as_ref().is_some_and(|i| i.name == name))
+            .position(|item| item.as_ref().is_some_and(|i| i.item_id == name))
             .unwrap() as u8;
         assert!(slot < HOTBAR_SLOTS as u8);
         self.send(ClientMessage::Inventory(InventoryCommand::Select { slot }))
@@ -323,7 +323,7 @@ async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
                 .wait(|m| {
                     m.inventory
                         .iter()
-                        .filter(|i| i.name == TANK_ITEM)
+                        .filter(|i| i.item_id == TANK_ITEM)
                         .map(|i| i.quantity as usize)
                         .sum::<usize>()
                         >= count * 2
@@ -332,7 +332,7 @@ async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
         }
         second.chat("/industry kit").await;
         second
-            .wait(|m| m.inventory.iter().any(|i| i.name == TANK_ITEM))
+            .wait(|m| m.inventory.iter().any(|i| i.item_id == TANK_ITEM))
             .await;
         let mut ids = std::collections::BTreeMap::new();
         for z in [16, 18] {
@@ -429,7 +429,7 @@ async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
             .await;
         let item_count = |bag: &PlayerInventory| {
             bag.iter()
-                .filter(|i| i.name == TANK_ITEM)
+                .filter(|i| i.item_id == TANK_ITEM)
                 .map(|i| i.quantity)
                 .sum::<u32>()
         };
@@ -606,7 +606,11 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
         tokio::time::sleep(Duration::from_millis(550)).await;
         first.chat("/industry kit").await;
         first
-            .wait(|m| m.inventory.iter().any(|item| item.name == PIPE_RACK_ITEM))
+            .wait(|m| {
+                m.inventory
+                    .iter()
+                    .any(|item| item.item_id == PIPE_RACK_ITEM)
+            })
             .await;
         first.place(EquipmentKind::Tank, 0, [-21, 80, 16]).await;
         first.wait(|m| m.terrain.equipment.len() == 1).await;
@@ -670,7 +674,7 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
         tokio::time::sleep(Duration::from_millis(550)).await;
         second.chat("/industry kit").await;
         second
-            .wait(|m| m.inventory.iter().any(|i| i.name == PIPE_ITEM))
+            .wait(|m| m.inventory.iter().any(|i| i.item_id == PIPE_ITEM))
             .await;
         first.select_equipment(PIPE_ITEM).await;
         second.select_equipment(PIPE_ITEM).await;
@@ -895,7 +899,7 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
         tokio::time::sleep(Duration::from_millis(550)).await;
         first.chat("/industry kit").await;
         first
-            .wait(|m| m.inventory.iter().any(|i| i.name == TANK_ITEM))
+            .wait(|m| m.inventory.iter().any(|i| i.item_id == TANK_ITEM))
             .await;
         first.place(EquipmentKind::Tank, 0, [-1, 80, 16]).await;
         first.wait(|m| m.terrain.equipment.len() == 1).await;
@@ -928,7 +932,7 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
                 .await
                 .inventory
                 .iter()
-                .find(|i| i.name == TANK_ITEM)
+                .find(|i| i.item_id == TANK_ITEM)
                 .unwrap()
                 .quantity,
             1
@@ -1013,7 +1017,7 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
                 .await
                 .inventory
                 .iter()
-                .find(|i| i.name == TANK_ITEM)
+                .find(|i| i.item_id == TANK_ITEM)
                 .unwrap()
                 .quantity,
             2
@@ -1064,7 +1068,7 @@ async fn industrial_flow_controls_conserve_and_emit_graphics_fixture() {
         tokio::time::sleep(Duration::from_millis(550)).await;
         first.chat("/industry kit").await;
         first
-            .wait(|m| m.inventory.iter().any(|i| i.name == PUMP_ITEM))
+            .wait(|m| m.inventory.iter().any(|i| i.item_id == PUMP_ITEM))
             .await;
         let mut ids = Vec::new();
         for (x, kind) in [
@@ -1309,7 +1313,7 @@ async fn industrial_thermal_controls_sync_and_emit_graphics_fixture() {
             .wait(|m| {
                 m.inventory
                     .iter()
-                    .any(|i| i.name == TANK_ITEM && i.quantity >= 4)
+                    .any(|i| i.item_id == TANK_ITEM && i.quantity >= 4)
             })
             .await;
         let mut ids = std::collections::BTreeMap::new();

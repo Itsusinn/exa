@@ -33,7 +33,10 @@ impl VoxelWorld {
             let item = bag.slots[c.slot as usize]
                 .as_mut()
                 .context("当前快捷栏为空。")?;
-            let block = item_block(&item.name).context("当前物品不是可放置方块。")?;
+            let block = self
+                .registry
+                .item_block(&item.item_id)
+                .context("当前物品不是可放置方块。")?;
             anyhow::ensure!(item.quantity > 0 && hit.normal != [0; 3], "无法放置方块。");
             let position = std::array::from_fn(|i| hit.position[i] + hit.normal[i]);
             anyhow::ensure!(
@@ -67,7 +70,10 @@ impl VoxelWorld {
             (position, block)
         } else {
             anyhow::ensure!(hit.position[1] > 0, "世界底层不可破坏。");
-            let name = block_item_name(c.expected).context("该方块不可破坏。")?;
+            let item_id = self
+                .registry
+                .block_item_id(c.expected)
+                .context("该方块不可破坏。")?;
             if c.expected == CHEST {
                 let chest = self
                     .containers
@@ -77,9 +83,10 @@ impl VoxelWorld {
             }
             anyhow::ensure!(
                 insert(
+                    self.registry.stack_limit(item_id),
                     &mut bag.slots,
                     &InventoryEntry {
-                        name: name.into(),
+                        item_id: item_id.into(),
                         quantity: 1
                     }
                 ) == 1,
@@ -163,7 +170,7 @@ mod tests {
                 map.set([x, 0, z], STONE);
             }
         }
-        let mut w = VoxelWorld::with_map(1, map);
+        let mut w = VoxelWorld::with_map(1, map).unwrap();
         w.npcs.clear();
         w.items.clear();
         let (tx, mut rx) = mpsc::channel(128);
@@ -236,8 +243,8 @@ mod tests {
             w.apply_block_edit(1, command(&w, false)).unwrap();
             assert_eq!(w.terrain.get([10, 66, 7]), AIR);
             assert_eq!(
-                w.players[&1].inventory.slots[0].as_ref().unwrap().name,
-                block_item_name(block).unwrap()
+                w.players[&1].inventory.slots[0].as_ref().unwrap().item_id,
+                w.registry.block_item_id(block).unwrap()
             );
             w.tick += 6;
             w.apply_block_edit(1, command(&w, true)).unwrap();
@@ -261,7 +268,7 @@ mod tests {
         assert_eq!(
             w.players[&1].inventory.slots[0],
             Some(InventoryEntry {
-                name: "石块".into(),
+                item_id: "exa:stone".into(),
                 quantity: 1
             })
         );
@@ -333,7 +340,7 @@ mod tests {
             .inventory
             .slots
             .fill(Some(InventoryEntry {
-                name: "石块".into(),
+                item_id: "exa:stone".into(),
                 quantity: 64,
             }));
         let before = w.players[&1].inventory.clone();
@@ -362,7 +369,7 @@ mod tests {
                 position: pos,
                 revision: 4,
                 items: vec![InventoryEntry {
-                    name: "Supplies".into(),
+                    item_id: "exa:supplies".into(),
                     quantity: 2,
                 }],
             },

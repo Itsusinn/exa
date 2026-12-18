@@ -69,6 +69,7 @@ struct Npc {
 
 pub struct VoxelWorld {
     pub world_seed: u64,
+    pub(crate) registry: &'static ItemRegistry,
     mode: GameMode,
     clock: WorldClock,
     pub terrain: Grid,
@@ -93,6 +94,7 @@ pub struct VoxelWorld {
 impl VoxelWorld {
     /// Validate the embedded generation assets before accepting a session.
     pub fn validate_generation() -> Result<()> {
+        crate::items::registry()?;
         terrain::validate_structures()
     }
     /// Both hosts hold the world lock before selecting the new-world defaults.
@@ -123,7 +125,7 @@ impl VoxelWorld {
     }
 
     pub fn new(seed: u64) -> Result<Self> {
-        let mut world = Self::with_map(seed, terrain::generate(seed)?);
+        let mut world = Self::with_map(seed, terrain::generate(seed)?)?;
         world.npcs.clear();
         let spawn = *world.spawn_sites.first().context("no safe spawn surface")?;
         world.items[0].position = spawn;
@@ -187,9 +189,9 @@ impl VoxelWorld {
     }
     #[cfg(test)]
     fn fixture(seed: u64) -> Self {
-        Self::with_map(seed, legacy_fixture::generate(seed))
+        Self::with_map(seed, legacy_fixture::generate(seed)).unwrap()
     }
-    fn with_map(seed: u64, terrain: Grid) -> Self {
+    fn with_map(seed: u64, terrain: Grid) -> Result<Self> {
         let spawn_sites = terrain::spawn_sites(&terrain);
         let containers = containers::empty_containers(&terrain);
         // Legacy saves without entity archives retain their original actors.
@@ -216,7 +218,8 @@ impl VoxelWorld {
                 attack_tick: 0,
             },));
         }
-        Self {
+        Ok(Self {
+            registry: crate::items::registry()?,
             world_seed: seed,
             mode: GameMode::Sandbox,
             clock: WorldClock::default(),
@@ -226,7 +229,7 @@ impl VoxelWorld {
             items: vec![GroundItem3d {
                 id: 1,
                 position: [30.5, 7.0, 30.5],
-                name: "Field supplies".into(),
+                item_id: FIELD_SUPPLIES.into(),
             }],
             log: vec![],
             next_id: 1,
@@ -242,7 +245,7 @@ impl VoxelWorld {
             industry_ledger: crate::industry_data::ExchangeLedger::default(),
             next_equipment_id: 1,
             assembly_structure: vec![],
-        }
+        })
     }
     pub fn player_count(&self) -> usize {
         self.players.len()
@@ -648,7 +651,7 @@ impl VoxelWorld {
         );
         let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
             (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
-            (16, Some(mode), Some(clock)) => (mode, clock),
+            (16..=17, Some(mode), Some(clock)) => (mode, clock),
             _ => anyhow::bail!("missing or unexpected world mode/calendar"),
         };
         if saved.version >= 4 {
@@ -705,7 +708,7 @@ impl VoxelWorld {
                     "missing or unexpected generated columns"
                 );
             }
-            let mut world = Self::with_map(saved.seed, decoded.terrain);
+            let mut world = Self::with_map(saved.seed, decoded.terrain)?;
             world.restore_containers(decoded.containers)?;
             world.load_player_checkpoint(path, generation.clone(), decoded.items)?;
             anyhow::ensure!(
@@ -730,6 +733,7 @@ impl VoxelWorld {
                 );
                 world.load_industry_checkpoint(path, &generation, saved.version)?;
             }
+            world.restore_item_ids(saved.version)?;
             if saved.version < regions::WORLD_VERSION {
                 containers::backup_version(path, &bytes, saved.version)?;
             }
@@ -747,7 +751,7 @@ impl VoxelWorld {
                     .all(|b| *b <= if saved.version == 1 { PLANK } else { CHEST }),
             "invalid voxel data"
         );
-        let mut world = Self::with_map(saved.seed, Grid::from_legacy(&saved.blocks));
+        let mut world = Self::with_map(saved.seed, Grid::from_legacy(&saved.blocks))?;
         if saved.version == 1 {
             anyhow::ensure!(
                 saved.containers.is_empty(),
@@ -769,6 +773,7 @@ impl VoxelWorld {
                 "unexpected player data in legacy world"
             );
         }
+        world.restore_item_ids(saved.version)?;
         containers::backup_version(path, &bytes, saved.version)?;
         Ok(world)
     }
@@ -778,10 +783,16 @@ impl VoxelWorld {
             std::fs::create_dir_all(parent)?;
         }
         let player_archive = self.write_player_checkpoint(path)?;
+        let mut items = self.items.clone();
+        for item in &mut items {
+            if item.item_id == FIELD_SUPPLIES {
+                item.item_id = "Field supplies".into();
+            }
+        }
         let chunks = crate::chunk_data::ChunkArchive::capture(
             &self.terrain,
             &self.containers,
-            &self.items,
+            &items,
             self.world_seed,
             player_archive.clone(),
             self.tick,
@@ -868,7 +879,7 @@ mod tests {
         },));
         w.players.get_mut(&1).unwrap().hp = 8;
         w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
-            name: "Supplies".into(),
+            item_id: "exa:supplies".into(),
             quantity: 1,
         });
         w.tick = 29;

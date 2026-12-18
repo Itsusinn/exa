@@ -32,11 +32,26 @@ impl VoxelWorld {
         anyhow::ensure!(revision == p.inventory.revision, "物品栏已变化，请重试。");
         let mut updated = p.inventory.clone();
         updated.revision = next_revision(revision)?;
+        let limit = |slot: u8| {
+            p.inventory
+                .slots
+                .get(slot as usize)
+                .and_then(Option::as_ref)
+                .map_or(0, |item| self.registry.stack_limit(&item.item_id))
+        };
         let result = match command {
             InventoryCommand::Move {
                 from, to, quantity, ..
-            } => move_stack(&mut updated, from as usize, to as usize, quantity),
-            InventoryCommand::QuickMove { slot, .. } => quick_move(&mut updated, slot as usize),
+            } => move_stack(
+                limit(from),
+                &mut updated,
+                from as usize,
+                to as usize,
+                quantity,
+            ),
+            InventoryCommand::QuickMove { slot, .. } => {
+                quick_move(limit(slot), &mut updated, slot as usize)
+            }
             _ => unreachable!(),
         };
         result.map_err(anyhow::Error::msg)?;
@@ -51,9 +66,10 @@ impl VoxelWorld {
         };
         let item = &self.items[item_index];
         if insert(
+            self.registry.stack_limit(&item.item_id),
             &mut p.inventory.slots,
             &InventoryEntry {
-                name: item.name.clone(),
+                item_id: item.item_id.clone(),
                 quantity: 1,
             },
         ) == 0
@@ -64,7 +80,10 @@ impl VoxelWorld {
         p.inventory.revision = revision;
         p.container_error.clear();
         let item = self.items.remove(item_index);
-        self.note(format!("Player {id} picked up {}.", item.name));
+        self.note(format!(
+            "Player {id} picked up {}.",
+            self.registry.display_name(&item.item_id)
+        ));
     }
 }
 
@@ -82,7 +101,7 @@ mod tests {
     fn inventory_commands_validate_revisions_and_hotbar_bounds() {
         let mut w = world();
         w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
-            name: "Supplies".into(),
+            item_id: "exa:supplies".into(),
             quantity: 16,
         });
         let command = InventoryCommand::Move {
@@ -126,7 +145,7 @@ mod tests {
             .inventory
             .slots
             .fill(Some(InventoryEntry {
-                name: "Supplies".into(),
+                item_id: "exa:supplies".into(),
                 quantity: 64,
             }));
         let items = w.items.clone();

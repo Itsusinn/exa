@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 pub const HOTBAR_SLOTS: usize = 9;
 pub const INVENTORY_SLOTS: usize = 36;
-pub const ITEM_STACK_LIMIT: u32 = 64;
+pub use exa_model::item::ITEM_STACK_LIMIT;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerInventory {

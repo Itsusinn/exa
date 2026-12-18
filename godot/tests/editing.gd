@@ -51,6 +51,7 @@ func run() -> void:
 	click(MOUSE_BUTTON_LEFT)
 	check(await settle(func(): return scene.state.inventory_revision > before),"left click mines a block through authority")
 	check(not scene.state.inventory_slots[0].is_empty(),"mined block enters hotbar")
+	check(original_target.item_id.begins_with("exa:") and original_target.item_id == scene.state.inventory_slots[0].item_id and original_target.name == scene.state.inventory_slots[0].name, "target and collected block share definition ID and display label")
 	check(scene.state.inventory_slots[0].get("quantity",0) == 1,"exactly one block collected")
 	check(scene.terrain_nodes.get(Vector3i(48,0,48)) == far_node and far_node.mesh == far_mesh,"unrelated chunk mesh is retained")
 	await create_timer(0.25).timeout

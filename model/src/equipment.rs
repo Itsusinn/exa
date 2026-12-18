@@ -34,18 +34,18 @@ impl ColumnDesign {
     }
 }
 
-pub const COLUMN_ITEM: &str = "蒸馏塔";
-pub const REFLUX_COLUMN_ITEM: &str = "回流蒸馏塔";
-pub const CONDENSER_ITEM: &str = "冷凝器";
-pub const REBOILER_ITEM: &str = "再沸器";
-pub const TEE_ITEM: &str = "回流三通";
-pub const TANK_ITEM: &str = "储罐";
-pub const PIPE_ITEM: &str = "管道";
-pub const PUMP_ITEM: &str = "测试泵";
-pub const VALVE_ITEM: &str = "阀门";
-pub const VESSEL_ITEM: &str = "密闭罐";
-pub const HEAT_EXCHANGER_ITEM: &str = "双流换热器";
-pub const PIPE_RACK_ITEM: &str = "管架";
+pub const COLUMN_ITEM: &str = "exa:column";
+pub const REFLUX_COLUMN_ITEM: &str = "exa:reflux_column";
+pub const CONDENSER_ITEM: &str = "exa:condenser";
+pub const REBOILER_ITEM: &str = "exa:reboiler";
+pub const TEE_ITEM: &str = "exa:tee";
+pub const TANK_ITEM: &str = "exa:tank";
+pub const PIPE_ITEM: &str = "exa:pipe";
+pub const PUMP_ITEM: &str = "exa:pump";
+pub const VALVE_ITEM: &str = "exa:valve";
+pub const VESSEL_ITEM: &str = "exa:vessel";
+pub const HEAT_EXCHANGER_ITEM: &str = "exa:heat_exchanger";
+pub const PIPE_RACK_ITEM: &str = "exa:pipe_rack";
 pub const MAX_PIPE_ROUTE: usize = 32;
 pub const PIPE_START_RANGE: f32 = 32.0;
 // Keep a complete visible equipment message below the transport's 1 MiB frame limit,
@@ -127,7 +127,7 @@ impl EquipmentKind {
             _ => 1,
         }
     }
-    pub fn item_name(self) -> &'static str {
+    pub fn item_id(self) -> &'static str {
         match self {
             Self::RefluxColumn => REFLUX_COLUMN_ITEM,
             Self::Condenser => CONDENSER_ITEM,
@@ -143,22 +143,22 @@ impl EquipmentKind {
             Self::PipeRack => PIPE_RACK_ITEM,
         }
     }
-    pub fn from_item(name: &str) -> Option<Self> {
-        match name {
-            REFLUX_COLUMN_ITEM => Some(Self::RefluxColumn),
-            CONDENSER_ITEM => Some(Self::Condenser),
-            REBOILER_ITEM => Some(Self::Reboiler),
-            TEE_ITEM => Some(Self::Tee),
-            COLUMN_ITEM => Some(Self::Column),
-            TANK_ITEM => Some(Self::Tank),
-            PIPE_ITEM => Some(Self::Pipe),
-            PUMP_ITEM => Some(Self::Pump),
-            VALVE_ITEM => Some(Self::Valve),
-            VESSEL_ITEM => Some(Self::Vessel),
-            HEAT_EXCHANGER_ITEM => Some(Self::HeatExchanger),
-            PIPE_RACK_ITEM => Some(Self::PipeRack),
-            _ => None,
-        }
+    pub const ALL: [Self; 12] = [
+        Self::Column,
+        Self::RefluxColumn,
+        Self::Condenser,
+        Self::Reboiler,
+        Self::Tee,
+        Self::Tank,
+        Self::Pipe,
+        Self::Pump,
+        Self::Valve,
+        Self::Vessel,
+        Self::HeatExchanger,
+        Self::PipeRack,
+    ];
+    pub fn from_item(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.item_id() == id)
     }
     pub fn size(self) -> [i32; 3] {
         match self {

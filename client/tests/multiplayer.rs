@@ -603,8 +603,11 @@ async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
     changed(&mut r2, target, AIR).await;
     let mined = snapshot(&mut r1, 0).await;
     assert_eq!(
-        mined.inventory.slots[0].as_ref().unwrap().name,
-        block_item_name(expected).unwrap()
+        mined.inventory.slots[0].as_ref().unwrap().item_id,
+        exa_server::items::registry()
+            .unwrap()
+            .block_item_id(expected)
+            .unwrap()
     );
     assert_eq!(mined.inventory.slots[0].as_ref().unwrap().quantity, 1);
     tokio::time::sleep(Duration::from_millis(240)).await;
@@ -982,6 +985,10 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
                 clock: WorldClock::default()
             }
         );
+        let ServerMessage::ItemCatalog(catalog) = read_message(&mut r1).await.unwrap() else {
+            panic!("missing item definitions before first snapshot");
+        };
+        assert_eq!(catalog.display_name(PIPE_ITEM), "管道");
         let mut map = exa_simulation::grid::Grid::unknown();
         let mut chunks = 0;
         let initial = loop {
@@ -1007,6 +1014,10 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
         };
         assert_eq!(mode, GameMode::Sandbox);
         assert!(clock.elapsed_ticks() > 0 && clock <= manager.lock().await.clock());
+        assert_eq!(
+            read_message(&mut r2).await.unwrap(),
+            ServerMessage::ItemCatalog(catalog)
+        );
         let bob = snapshot(&mut r2, 0).await;
         assert!(bob.actors.iter().any(|a| a.id == id1));
         assert_ne!(id1, id2);

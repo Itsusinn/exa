@@ -112,6 +112,10 @@ impl Command {
                 let result = tx
                     .try_send(world.clock_sync())
                     .context("queue initial world clock")
+                    .and_then(|()| {
+                        tx.try_send(ServerMessage::ItemCatalog(world.registry.clone()))
+                            .context("queue item catalog")
+                    })
                     .and_then(|()| world.register_profile(id, uuid, name, tx.clone()))
                     .and_then(|rotation| {
                         if let Err(error) = world.attach_distant_sender(id, far_tx) {

@@ -120,7 +120,7 @@ func _item(area: String, index: int) -> Dictionary:
 func _payload(area: String, index: int) -> Dictionary:
 	var item := _item(area,index)
 	if item.is_empty(): return {}
-	return {"kind":"inventory_stack","area":area,"slot":index,"quantity":mini(int(item.quantity),int(snapshot.stack_limit)),"inventory_revision":snapshot.inventory_revision,"revision":view.get("revision",-1),"position":view.get("position",Vector3i.ZERO)}
+	return {"kind":"inventory_stack","area":area,"slot":index,"quantity":mini(int(item.quantity),int(item.get("stack_limit",snapshot.stack_limit))),"inventory_revision":snapshot.inventory_revision,"revision":view.get("revision",-1),"position":view.get("position",Vector3i.ZERO)}
 
 func _activate(area: String, index: int, mouse_button: int, quick: bool) -> void:
 	var source := _payload(area,index)

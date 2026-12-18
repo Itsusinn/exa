@@ -1,0 +1,4 @@
+[
+  {"id":"exa:field_supplies","name":"Field supplies","legacy_name":"Field supplies","kind":"supply","stack_limit":64},
+  {"id":"exa:supplies","name":"Supplies","legacy_name":"Supplies","kind":"supply","stack_limit":64}
+]

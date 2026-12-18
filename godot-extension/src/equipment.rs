@@ -43,7 +43,10 @@ fn port_role(kind: exa_protocol::EquipmentKind, id: u8) -> &'static str {
     roles.get(usize::from(id)).copied().unwrap_or("")
 }
 
-pub(super) fn equipment_dictionary(device: &exa_protocol::Equipment) -> VarDictionary {
+pub(super) fn equipment_dictionary(
+    model: &exa_client::session::Model,
+    device: &exa_protocol::Equipment,
+) -> VarDictionary {
     let pipe_ends: VarArray = device
         .pipe_ends
         .into_iter()
@@ -61,7 +64,7 @@ pub(super) fn equipment_dictionary(device: &exa_protocol::Equipment) -> VarDicti
         })
         .collect();
     vdict! { "id" => device.id as i64, "revision" => device.revision as i64,
-    "name" => device.kind.item_name(), "kind" => equipment_kind_id(device.kind), "planning" => device.kind.is_planning(), "process_unit" => device.kind.is_process_unit(),
+    "name" => model.item_label(device.kind.item_id()), "kind" => equipment_kind_id(device.kind), "planning" => device.kind.is_planning(), "process_unit" => device.kind.is_process_unit(),
     "tank" => is_tank(device.kind), "axis_count" => i32::from(device.kind.axis_count()),
     "thermal_control" => device.kind.has_thermal_control(),
     "assembly_check" => device.kind.is_column() || device.kind == EquipmentKind::HeatExchanger,

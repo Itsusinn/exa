@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-/// Inventory display stacks use a world-independent item definition name.
+/// Stable definition key. Display names are supplied once at login.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InventoryEntry {
-    pub name: String,
+    #[serde(alias = "name")]
+    pub item_id: String,
     pub quantity: u32,
 }
 

@@ -248,6 +248,7 @@ impl Session {
             self.retire_transport();
             self.model.ready = false;
             self.model.calendar = None;
+            self.model.item_registry = None;
             self.model.distant = Default::default();
             self.distant_mesher.reset();
             self.model.terrain.equipment.clear();
@@ -799,7 +800,7 @@ impl Session {
             .slots
             .get(self.model.inventory.selected as usize)
             .and_then(Option::as_ref)
-            .and_then(|item| EquipmentKind::from_item(&item.name))
+            .and_then(|item| EquipmentKind::from_item(&item.item_id))
     }
 
     pub fn configure_equipment(&mut self, command: EquipmentCommand) {
@@ -1009,6 +1010,9 @@ impl Session {
                 blocks: grid.chunk(origin),
             });
         }
+        if let Ok(items) = exa_server::items::registry() {
+            self.model.apply(ServerMessage::ItemCatalog(items.clone()));
+        }
         self.model.apply(ServerMessage::World3d(Snapshot3d {
             flying: false,
             seq: 0,
@@ -1028,7 +1032,7 @@ impl Session {
             items: vec![GroundItem3d {
                 id: 1,
                 position: [27.0, 7.0, 29.0],
-                name: "Supplies".into(),
+                item_id: "exa:supplies".into(),
             }],
             hp: 100,
             inventory: PlayerInventory::default(),
@@ -1307,7 +1311,7 @@ mod pipe_tests {
         };
         session.model.ready = true;
         session.model.inventory.slots[0] = Some(InventoryEntry {
-            name: PIPE_ITEM.into(),
+            item_id: PIPE_ITEM.into(),
             quantity: 4,
         });
         session.cancel_pipe_route();
