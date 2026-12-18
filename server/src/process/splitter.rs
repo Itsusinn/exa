@@ -24,12 +24,7 @@ fn trace(
     Ok(line)
 }
 
-pub(super) fn solve(
-    ds: &[EquipmentSnapshot],
-    states: &[Option<State>],
-    connections: &Links,
-    dt: f64,
-) -> Result<FlowStep, String> {
+pub(super) fn branches(ds: &[EquipmentSnapshot], connections: &Links) -> Result<Vec<Line>, String> {
     let tees: Vec<_> = ds
         .iter()
         .enumerate()
@@ -66,6 +61,17 @@ pub(super) fn solve(
     {
         return Err("splitter cannot mix water with hydrocarbons".into());
     }
+    Ok(lines)
+}
+
+pub(super) fn solve(
+    ds: &[EquipmentSnapshot],
+    states: &[Option<State>],
+    lines: &[Line],
+    dt: f64,
+) -> Result<FlowStep, String> {
+    let tee = lines[0].a.device;
+    let water = ds[lines[0].b.device].kind == EquipmentKind::Tank;
     let rs: Vec<_> = lines
         .iter()
         .map(|line| resistance(ds, &line.passages))

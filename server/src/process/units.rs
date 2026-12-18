@@ -11,15 +11,15 @@ struct End {
     device: usize,
     port: usize,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Passage {
     device: usize,
     side: usize,
     entry: usize,
     direction: i8,
 }
-#[derive(Clone)]
-struct Line {
+#[derive(Clone, Debug)]
+pub(super) struct Line {
     a: End,
     b: End,
     passages: Vec<Passage>,
@@ -647,13 +647,24 @@ fn commit(
     Ok(step)
 }
 
-pub(super) fn solve(input: &[EquipmentSnapshot], dt: f64) -> Result<FlowStep, String> {
-    let states: Vec<_> = input.iter().map(state).collect::<Result<_, _>>()?;
-    let connections = links(input)?;
+pub(super) fn paths(input: &[EquipmentSnapshot], connections: &Links) -> Result<Vec<Line>, String> {
     if input.iter().any(|d| d.kind == EquipmentKind::Tee) {
-        return splitter::solve(input, &states, &connections, dt);
+        splitter::branches(input, connections)
+    } else {
+        lines(input, connections)
     }
-    let lines = lines(input, &connections)?;
+}
+
+pub(super) fn solve(
+    input: &[EquipmentSnapshot],
+    dt: f64,
+    paths: &Result<Vec<Line>, String>,
+) -> Result<FlowStep, String> {
+    let states: Vec<_> = input.iter().map(state).collect::<Result<_, _>>()?;
+    let lines = paths.as_ref().map_err(Clone::clone)?;
+    if input.iter().any(|d| d.kind == EquipmentKind::Tee) {
+        return splitter::solve(input, &states, lines, dt);
+    }
     let mut last = "unit proposal failed".to_owned();
     for retry in 0..8 {
         let step_dt = dt * 0.5_f64.powi(retry);

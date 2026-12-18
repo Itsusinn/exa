@@ -547,12 +547,22 @@ impl VoxelWorld {
         if expected != self.industry_revision {
             return false;
         }
+        let ids = self.terrain.equipment.keys().copied().collect::<Vec<_>>();
+        self.commit_group(&ids, result)
+    }
+
+    // ids is the authority's sorted membership, never supplied by a worker.
+    pub(super) fn commit_group(
+        &mut self,
+        ids: &[u64],
+        result: Result<crate::process::FlowStep, String>,
+    ) -> bool {
         let next = match inventory::next_revision(self.industry_revision) {
             Ok(v) => v,
             Err(_) => return false,
         };
         let outcome = result.and_then(|step| {
-            if step.devices.len() != self.terrain.equipment.len()
+            if step.devices.len() != ids.len()
                 || !step.pump_work_j.is_finite()
                 || step.pump_work_j < 0.0
             {
@@ -565,7 +575,8 @@ impl VoxelWorld {
                     .equipment
                     .get(&device.id)
                     .ok_or("求解设备身份已变化。")?;
-                if !seen.insert(device.id)
+                if ids.binary_search(&device.id).is_err()
+                    || !seen.insert(device.id)
                     || !device.valid()
                     || device.revision != old.revision
                     || device.kind != old.kind
@@ -583,9 +594,9 @@ impl VoxelWorld {
                     return Err("求解结果改变设备身份或设置。".into());
                 }
             }
-            let totals = |devices: &[EquipmentSnapshot]| {
+            let totals = |devices: Vec<&EquipmentSnapshot>| {
                 let mut moles = BTreeMap::<String, f64>::new();
-                for e in devices {
+                for e in &devices {
                     for c in &e.contents {
                         *moles.entry(c.material.clone()).or_default() += c.moles;
                     }
@@ -593,14 +604,14 @@ impl VoxelWorld {
                 (
                     moles,
                     devices
-                        .iter()
+                        .into_iter()
                         .map(crate::process::stored_energy_j)
                         .sum::<f64>(),
                 )
             };
             let (before, energy_before) =
-                totals(&self.terrain.equipment.values().cloned().collect::<Vec<_>>());
-            let (after, energy_after) = totals(&step.devices);
+                totals(ids.iter().map(|id| &self.terrain.equipment[id]).collect());
+            let (after, energy_after) = totals(step.devices.iter().collect());
             let close = |a: f64, b: f64| {
                 a.is_finite()
                     && b.is_finite()
@@ -656,9 +667,9 @@ impl VoxelWorld {
                 {
                     return true;
                 }
-                self.terrain
-                    .equipment
-                    .replace(step.devices.into_iter().map(|e| (e.id, e)).collect());
+                for device in step.devices {
+                    self.terrain.equipment.insert(device.id, device);
+                }
                 self.industry_ledger = ledger;
             }
             Err(error) => {
@@ -671,15 +682,18 @@ impl VoxelWorld {
                     status: bounded_status(&error),
                     thermal: None,
                 };
-                if self
-                    .terrain
-                    .equipment
-                    .values()
+                if ids
+                    .iter()
+                    .map(|id| &self.terrain.equipment[id])
                     .all(|e| e.reading.as_ref() == Some(&reading))
                 {
                     return true;
                 }
-                self.terrain.equipment.set_readings(&reading);
+                for id in ids {
+                    let mut d = self.terrain.equipment[id].clone();
+                    d.reading = Some(reading.clone());
+                    self.terrain.equipment.insert(*id, d);
+                }
             }
         }
         self.industry_revision = next;
@@ -703,15 +717,23 @@ impl VoxelWorld {
             {
                 continue;
             }
-            let devices = self
+            let visible = self
                 .terrain
                 .equipment
-                .in_columns(p.sent_columns.iter().copied())
-                .cloned()
-                .collect();
+                .in_columns(p.sent_columns.iter().copied());
+            // A remote group's step must not resend a stationary factory.
+            // A changed subscription still requires a full replacement.
+            let devices: Vec<_> = visible.collect();
+            if p.industry_columns == p.sent_columns
+                && devices.iter().copied().eq(&p.visible_devices)
+            {
+                p.industry_revision = Some(self.industry_revision);
+                continue;
+            }
+            p.visible_devices = devices.into_iter().cloned().collect();
             if let Err(error) = p.tx.try_send(ServerMessage::EquipmentState {
                 revision: self.industry_revision,
-                devices,
+                devices: p.visible_devices.clone(),
             }) {
                 tracing::warn!(player_id=id,tick=self.tick,capacity=p.tx.capacity(),error=%error,"equipment queue unavailable; disconnecting peer");
                 slow.push(id);
@@ -1945,6 +1967,20 @@ mod tests {
         );
         w.broadcast_equipment();
         assert!(rx.try_recv().is_err());
+        let mut remote = w.terrain.equipment[&1].clone();
+        remote.id = 2;
+        remote.origin = [160, 81, 160];
+        w.terrain.equipment.insert(2, remote);
+        w.industry_revision += 1;
+        w.broadcast_equipment();
+        assert!(rx.try_recv().is_err(), "remote edit resent local equipment");
+        w.terrain.equipment.remove(&2);
+        w.industry_revision += 1;
+        w.broadcast_equipment();
+        assert!(
+            rx.try_recv().is_err(),
+            "remote removal resent local equipment"
+        );
         w.players.get_mut(&1).unwrap().sent_columns = BTreeSet::from([[0, 1]]);
         w.broadcast_equipment();
         assert!(

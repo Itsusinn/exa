@@ -10,6 +10,7 @@ use exa_simulation::equipment::{
 use std::collections::{BTreeMap, BTreeSet};
 mod thermal;
 pub use thermal::{charge, heat, solve};
+pub(crate) use thermal::{topology, Group};
 
 pub const WATER_MATERIAL: &str = "icheme:water";
 pub const WATER_DENSITY_KG_M3: f64 = 1000.0;
@@ -138,34 +139,13 @@ pub fn drain_water(device: &mut EquipmentSnapshot) -> Result<(f64, f64), String>
     Ok(result)
 }
 
+#[derive(Clone, Debug)]
 struct Path {
     a: usize,
     b: usize,
     inline: Vec<(usize, i8)>,
 }
-fn graph(devices: &[EquipmentSnapshot]) -> Result<Vec<Path>, String> {
-    type PortEndpoint = (usize, usize, [i32; 3]);
-    let mut ends: BTreeMap<[i32; 3], Vec<PortEndpoint>> = BTreeMap::new();
-    for (i, d) in devices.iter().enumerate() {
-        for (p, port) in ports(d).iter().enumerate() {
-            ends.entry(port.position.map(|v| (v * 2.0).round() as i32))
-                .or_default()
-                .push((i, p, port.normal));
-        }
-    }
-    let mut links = vec![[None; 2]; devices.len()];
-    for group in ends.values() {
-        if group.len() > 2 {
-            return Err("ambiguous port connection".into());
-        }
-        if let [a, b] = group.as_slice() {
-            if a.0 == b.0 || a.2 != b.2.map(|v| -v) {
-                return Err("invalid facing ports".into());
-            }
-            links[a.0][a.1] = Some((b.0, b.1));
-            links[b.0][b.1] = Some((a.0, a.1));
-        }
-    }
+fn water_paths(devices: &[EquipmentSnapshot], links: &thermal::Links) -> Vec<Path> {
     let mut paths = Vec::new();
     for (a, tank) in devices
         .iter()
@@ -191,11 +171,15 @@ fn graph(devices: &[EquipmentSnapshot]) -> Result<Vec<Path>, String> {
             }
         }
     }
-    Ok(paths)
+    paths
 }
 
 /// One bounded step; no input is mutated even if the result fails validation.
-fn solve_water(input: &[EquipmentSnapshot], dt_s: f64) -> Result<FlowStep, String> {
+fn solve_water_paths(
+    input: &[EquipmentSnapshot],
+    dt_s: f64,
+    paths: &[Path],
+) -> Result<FlowStep, String> {
     if input.len() > MAX_EQUIPMENT
         || !dt_s.is_finite()
         || !(0.0..=0.2).contains(&dt_s)
@@ -204,7 +188,6 @@ fn solve_water(input: &[EquipmentSnapshot], dt_s: f64) -> Result<FlowStep, Strin
         return Err("invalid process step or equipment count".into());
     }
     let mut devices = input.to_vec();
-    devices.sort_by_key(|d| d.id);
     for (i, d) in devices.iter().enumerate() {
         validate(d)?;
         if i > 0 && devices[i - 1].id == d.id {
@@ -213,7 +196,6 @@ fn solve_water(input: &[EquipmentSnapshot], dt_s: f64) -> Result<FlowStep, Strin
     }
     let initial_energy: f64 = devices.iter().map(stored_energy_j).sum();
     let initial_moles: f64 = devices.iter().map(water_moles).sum();
-    let paths = graph(&devices)?;
     let mut rates = vec![0.0; devices.len()];
     let mut connected = vec![false; devices.len()];
     let mut blocked = vec![false; devices.len()];
@@ -392,6 +374,50 @@ mod tests {
     fn amount(ds: &[EquipmentSnapshot]) -> f64 {
         ds.iter().map(water_moles).sum()
     }
+    fn solve_water(ds: &[EquipmentSnapshot], dt: f64) -> Result<FlowStep, String> {
+        solve_water_paths(ds, dt, &water_paths(ds, &thermal::links(ds)?))
+    }
+
+    #[test]
+    fn group_links_are_local_and_cached_paths_observe_live_controls() {
+        let mut a = circuit(true);
+        let mut b = a.clone();
+        for (i, d) in a.iter_mut().enumerate() {
+            d.id = 1 + 2 * i as u64;
+        }
+        for (i, d) in b.iter_mut().enumerate() {
+            d.id = 2 + 2 * i as u64;
+            d.origin[2] += 20;
+        }
+        let mut all: BTreeMap<_, _> = a.iter().chain(&b).map(|d| (d.id, d.clone())).collect();
+        let sorted: Vec<_> = all.values().cloned().collect();
+        let groups = topology(&sorted).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].ids, [1, 3, 5, 7]);
+        assert_eq!(groups[1].ids, [2, 4, 6, 8]);
+        let forward = groups[0].solve(&a, 0.2).unwrap();
+        assert!(water_moles(&forward.devices[0]) < water_moles(&a[0]));
+        a[1].pump_reversed = true;
+        all.insert(a[1].id, a[1].clone());
+        assert!(groups[0].matches_map(&all));
+        let reversed = groups[0].solve(&a, 0.2).unwrap();
+        assert!(water_moles(&reversed.devices[0]) > water_moles(&a[0]));
+        assert_eq!(reversed.devices, solve(&a, 0.2).unwrap().devices);
+        a[2].opening = 0.0;
+        assert_eq!(
+            water_moles(&groups[0].solve(&a, 0.2).unwrap().devices[0]),
+            water_moles(&a[0])
+        );
+        a[2].axis = 1;
+        all.insert(a[2].id, a[2].clone());
+        assert!(!groups[0].matches_map(&all));
+        assert!(groups[1].matches_map(&all));
+        assert!(groups[0].solve(&a, 0.2).is_err());
+        assert!(groups[0].solve(&b, 0.2).is_err());
+        assert!(groups[1].solve(&b, f64::NAN).is_err());
+        assert!(groups[1].solve(&b[..3], 0.2).is_err());
+    }
+
     #[test]
     fn differently_sized_water_tanks_follow_levels_and_conserve_energy() {
         let mut ds = vec![

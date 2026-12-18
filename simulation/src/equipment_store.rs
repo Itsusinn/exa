@@ -1,7 +1,7 @@
 //! Spatial lookup is derived solely from occupied column footprints. Identity,
 //! inventory and control state stay in one ordered map, including at seams.
 use crate::equipment::{bounds, connected, ports, rack_compatible, EquipmentPort};
-use exa_protocol::{EquipmentReading, EquipmentSnapshot, CHUNK_EDGE};
+use exa_protocol::{EquipmentSnapshot, CHUNK_EDGE};
 use std::{
     collections::BTreeMap,
     ops::{Deref, DerefMut},
@@ -87,12 +87,6 @@ impl EquipmentStore {
             self.columns.take();
         }
         self.records = records;
-    }
-
-    pub fn set_readings(&mut self, reading: &EquipmentReading) {
-        for device in self.records.values_mut() {
-            device.reading = Some(reading.clone());
-        }
     }
 
     fn columns(&self) -> &Columns {
@@ -198,7 +192,7 @@ mod tests {
         let original = store.columns.get().unwrap().clone();
         device.enabled = true;
         store.insert(1, device.clone());
-        device.reading = Some(EquipmentReading {
+        device.reading = Some(exa_protocol::EquipmentReading {
             temperature_k: None,
             pressure_pa: None,
             volume_m3: 0.0,

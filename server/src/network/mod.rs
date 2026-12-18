@@ -14,10 +14,10 @@ mod checkpoint;
 mod commands;
 mod distant;
 mod distillation;
+use crate::voxel::industrial_runtime::{Input, Output, Runtime};
 use commands::{Commands, Login, World};
 use distillation::DesignService;
-type IndustryJob =
-    tokio::task::JoinHandle<(u64, std::result::Result<crate::process::FlowStep, String>)>;
+type IndustryJob = tokio::task::JoinHandle<Vec<Output>>;
 
 #[instrument(level = "info")]
 pub fn make_server_endpoint(addr: std::net::SocketAddr) -> Result<(Endpoint, Vec<u8>)> {
@@ -102,6 +102,7 @@ async fn serve_loop(
     let mut industry_clock = tokio::time::interval(std::time::Duration::from_millis(200));
     industry_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut industry_job: Option<IndustryJob> = None;
+    let mut industry = Runtime::default();
     let mut designer = DesignService::default();
     let mut distant = distant::Service::default();
 
@@ -124,21 +125,21 @@ async fn serve_loop(
                 tokio::task::yield_now().await;
             }
             _ = industry_clock.tick() => {
-                // One bounded immutable batch; a slow solve cannot enqueue catch-up work or block player ticks.
-                if industry_job.as_ref().is_some_and(|job|job.is_finished()) {
-                    match industry_job.take().unwrap().await {
-                        Ok((revision,result))=>{ wm.with(|world|world.apply_industry_result(revision,result)).await; }
-                        Err(e)=>{ error!(error=%e,"industrial worker failed; previous facts preserved"); }
-                    }
+                if industry_job.as_ref().is_some_and(|job| !job.is_finished()) {
+                    continue;
                 }
-                if industry_job.is_none() {
-                    if let Some((revision,devices))=wm.with(|world|world.industry_input()).await {
-                        industry_job=Some(tokio::task::spawn_blocking(move || {
-                            let result=std::panic::catch_unwind(||crate::process::solve(&devices,0.2))
-                                .unwrap_or_else(|_|Err("industrial worker panicked; previous inventory preserved".into()));
-                            (revision,result)
-                        }));
-                    }
+                let completed = match industry_job.take() {
+                    Some(job) => job.await.unwrap_or_else(|e| {
+                        error!(error=%e, "industrial worker failed; previous facts preserved");
+                        vec![]
+                    }),
+                    None => vec![],
+                };
+                let groups = wm.with(|world| industry.advance(world, completed)).await;
+                if !groups.is_empty() {
+                    industry_job = Some(tokio::task::spawn_blocking(move || {
+                        groups.into_iter().map(Input::solve).collect()
+                    }));
                 }
             }
             _ = checkpoint.tick() => saves.request(),

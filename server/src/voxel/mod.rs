@@ -3,6 +3,7 @@ mod commands;
 mod containers;
 pub(crate) mod distant;
 mod editing;
+pub(crate) mod industrial_runtime;
 mod industry;
 mod inventory;
 mod persistence;
@@ -33,6 +34,7 @@ struct Player {
     sent_columns: BTreeSet<[i32; 2]>,
     industry_columns: BTreeSet<[i32; 2]>,
     industry_revision: Option<u64>,
+    visible_devices: Vec<EquipmentSnapshot>,
     pipe_start: Option<PipeAnchor>,
     pipe_reply: Option<PipeRouteReply>,
     assembly_report: Option<AssemblyReport>,
@@ -235,6 +237,7 @@ impl VoxelWorld {
                 sent_columns: BTreeSet::new(),
                 industry_columns: BTreeSet::new(),
                 industry_revision: None,
+                visible_devices: vec![],
                 pipe_start: None,
                 pipe_reply: None,
                 assembly_report: None,
