@@ -1,17 +1,26 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use crate::InventoryEntry;
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const HOTBAR_SLOTS: usize = 9;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const INVENTORY_SLOTS: usize = 36;
 pub use exa_model::item::ITEM_STACK_LIMIT;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Serialize, Deserialize))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct PlayerInventory {
     /// Slots 0..9 are the hotbar; 9..36 are the main inventory.
     pub slots: Vec<Option<InventoryEntry>>,
     pub revision: u64,
     pub selected: u8,
 }
+#[cfg(not(verus_keep_ghost))]
 impl Default for PlayerInventory {
     fn default() -> Self {
         Self {
@@ -21,6 +30,7 @@ impl Default for PlayerInventory {
         }
     }
 }
+#[cfg(not(verus_keep_ghost))]
 /// Whole-inventory totals. Unmeasured legacy items are reported separately.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CarryLoad {
@@ -29,6 +39,7 @@ pub struct CarryLoad {
     pub unmeasured: u64,
 }
 
+#[cfg(not(verus_keep_ghost))]
 impl PlayerInventory {
     pub fn load(&self, registry: &crate::ItemRegistry) -> CarryLoad {
         let mut load = CarryLoad::default();
@@ -57,6 +68,7 @@ impl PlayerInventory {
     }
 }
 
+#[cfg(not(verus_keep_ghost))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum InventoryCommand {
     Select {

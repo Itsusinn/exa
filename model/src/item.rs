@@ -3,15 +3,10 @@ use crate::{block::*, EquipmentKind};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 
-pub const ITEM_STACK_LIMIT: u32 = 64;
-pub const CROWBAR: &str = "exa:crowbar";
+mod instance;
+pub use instance::{ItemInstance, ITEM_STACK_LIMIT};
 
-/// A durable item's identity follows it across owners and inventory revisions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemInstance {
-    pub uuid: [u8; 16],
-    pub durability: u32,
-}
+pub const CROWBAR: &str = "exa:crowbar";
 
 pub const FIELD_SUPPLIES: &str = "exa:field_supplies";
 pub const LEGACY_PREFIX: &str = "legacy:";

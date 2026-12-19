@@ -29,11 +29,13 @@ build:
 # 格式化所有 Rust 代码
 fmt:
     cargo fmt --all
+    rustfmt --edition 2021 verification/lib.rs
     rustup run nightly rustfmt --edition 2024 scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs
 
 # 检查 Rust 格式，不修改文件
 fmt-check:
     cargo fmt --all -- --check
+    rustfmt --edition 2021 --check verification/lib.rs
 
 # 严格检查全部 Rust target，警告视为错误
 clippy:

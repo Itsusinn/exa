@@ -1,3 +1,20 @@
 //! Verus entry point. Compile the same implementations that Cargo builds.
+// Only Verus expands the loop attributes in the production source.
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+extern crate self as exa_model;
+extern crate self as exa_protocol;
+
+#[path = "../model/src/item/instance.rs"]
+pub mod item;
 #[path = "../model/src/time.rs"]
 pub mod time;
+pub use item::ItemInstance;
+#[path = "../protocol/src/types.rs"]
+pub mod types;
+pub use types::InventoryEntry;
+#[path = "../protocol/src/inventory.rs"]
+pub mod inventory;
+pub use inventory::*;
+#[path = "../simulation/src/inventory.rs"]
+pub mod operations;

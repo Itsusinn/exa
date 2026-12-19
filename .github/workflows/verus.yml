@@ -42,5 +42,5 @@ jobs:
           "$env:RUNNER_TEMP/just" >> $env:GITHUB_PATH
       - name: Verify production sources without assumptions
         run: just verus
-      - name: Exercise world clock on stable
-        run: cargo +stable test --locked -p exa-model --jobs 2
+      - name: Exercise world clock, protocol and inventory on stable
+        run: cargo +stable test --locked -p exa-model -p exa-protocol -p exa-simulation --jobs 2

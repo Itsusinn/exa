@@ -22,11 +22,24 @@
 
 `cargo test -p exa-model --jobs 2 time::tests` 覆盖开局、整秒、跨日和最后一个可递增步。空服暂停、存档恢复及超前时钟拒绝见 `cargo test -p exa-server --jobs 2 calendar_pauses_with_npcs_and_preserves_fractional_seconds`。服务端调度、Serde 编解码和网络传输尚未纳入证明。
 
+### V2 背包
+
+[槽位操作](../simulation/src/inventory.rs)直接使用 [InventoryEntry 和 stacks_with](../protocol/src/types.rs)、[PlayerInventory](../protocol/src/inventory.rs) 与 [ItemInstance](../model/src/item/instance.rs)。[证明](../simulation/src/inventory/proof.rs)对任意物品 ID 统计所有槽位的数量，也可按同一 ID 和完整实例（16 字节 UUID 与耐久）精确统计。
+
+**调用方前提**　非空槽数量为 1–64，带实例的槽数量为 1。`insert` 接受任意长度的槽位切片，传入数量可大于单槽上限。`move_stack` 和 `quick_move` 要求背包恰有 36 格且传入上限不超过 64，槽号及请求数量允许越界。要保持每种物品自己的上限，调用方须传入该物品的定义上限，并保证已有槽位符合各自定义。证明不检查物品表、UUID 唯一性、耐久合法性或插入来源是否已扣除。
+
+**已证明**
+
+- `stacks_with` 当且仅当双方都不带实例且 ID 相同。`insert` 返回实际增加量，介于 0 与请求数量之间。其他 ID 和其他实例的总数不变。可接收的物品若有余量，目标区已没有空格或可继续合并的槽位。零上限、错误的实例数量或实例上限均拒绝插入，返回 0 时所有槽位不变。
+- 插入和快捷转移先按槽号合并，再按槽号填空。增加数量的槽不超过传入上限与 64 中较小的值。实例不可拆分或合并，身份与耐久一同保留。
+- 两种移动都保持各 ID、各实例的数量、背包长度、版本和选中槽。失败时所有槽位不变。普通移动只改源和目标，支持拆分、按剩余空间部分合并及整组交换。快捷转移只从源格转入另一区域（快捷栏 0–8、背包 9–35），未转入的数量留在源格。
+
+`cargo test --locked -p exa-model -p exa-protocol -p exa-simulation --jobs 2` 包含填充次序、部分合并、极值、错误消息、实例交换和双向快捷转移回归。错误消息文本、服务端版本校验、物品归属、序列化及持久化不在 V2 证明范围内。
+
 ## 后续阶段
 
 | 阶段 | 待验证性质 |
 | --- | --- |
-| V2 背包 | 插入、拆分、合并、交换和快捷转移的数量守恒、单槽上限、实例身份及失败不变性 |
 | V3 物品归属 | 箱子双向提交、拾取余量、遗物仅结算一次和角色世代递增 |
 | V4 区块 | 磁盘调色板编解码往返、内存压缩读写等价和索引边界。评估 [Vest](https://github.com/secure-foundations/vest) 与现有位布局的兼容性，保留既有存档格式 |
 | V5 输入 | 发送成功后入队、序号和确认单调、待重放后缀和生命切换清理 |
