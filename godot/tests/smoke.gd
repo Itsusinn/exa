@@ -116,8 +116,17 @@ func run() -> void:
 	scene._focus_lost()
 	scene._focus_gained()
 	check(not scene.captured,"inventory retains free cursor after window focus returns")
-	scene.hud.log_button.pressed.emit()
+	for frame in 5:
+		await process_frame
+		scene._process(0.0)
+	var gui_click := InputEventMouseButton.new()
+	gui_click.button_index = MOUSE_BUTTON_LEFT
+	gui_click.position = scene.hud.log_button.get_global_rect().get_center()
+	for down in [true,false]:
+		gui_click.pressed = down
+		root.push_input(gui_click,true)
 	scene._process(0.0)
+	check(scene.hud.log_open and not scene.captured and not scene._owns_pointer,"journal GUI click cannot activate world controls")
 	scene.hud.chat.grab_focus()
 	check(scene.hud.chat.has_focus() and not scene.hud.chat.editable, "offline journal cannot send chat")
 	scene._input(key)

@@ -29,6 +29,8 @@ func check_layout(page: String) -> void:
 	await settle()
 	var area: Rect2 = menu.scroll.get_global_rect()
 	check(root.get_visible_rect().encloses(area) and area.end.x <= menu.size.x * 0.51, page + " left column")
+	if page != "busy":
+		check(root.get_visible_rect().encloses(menu.navigation.get_global_rect()) and not menu.navigation.get_global_rect().intersects(area),page+" navigation clears content")
 	var owner := root.gui_get_focus_owner()
 	check(owner != null and menu.pages[page].is_ancestor_of(owner), page + " focus")
 	check(menu.scroll.scroll_vertical == 0, page + " opens at top")
@@ -70,6 +72,10 @@ func check_input() -> void:
 	await key(KEY_DOWN)
 	await key(KEY_ENTER)
 	check(menu.page == "settings" and menu.ui_scale.has_focus(), "settings focus")
+	await key(KEY_PAGEDOWN)
+	check(menu.scroll.scroll_vertical > 0 and menu.scroll.get_global_rect().encloses(root.gui_get_focus_owner().get_global_rect()),"settings page keeps focus visible")
+	await key(KEY_PAGEUP)
+	check(menu.scroll.scroll_vertical == 0 and menu.scroll.get_global_rect().encloses(root.gui_get_focus_owner().get_global_rect()),"settings page returns to top")
 	var number: SpinBox = menu.fov_slider.get_parent().get_child(-1)
 	var field := number.get_line_edit()
 	field.grab_focus()
@@ -93,7 +99,7 @@ func check_session() -> void:
 	check(before.get_ref() == null, "presentation resources released")
 	await key(KEY_ESCAPE)
 	check(menu.page == "pause" and not menu.backdrop and root.get_camera_3d() == scene.camera, "pause keeps world")
-	for size in [Vector2i(800, 500), Vector2i(1280, 720), Vector2i(1280, 800)]:
+	for size in [Vector2i(2560, 1600), Vector2i(800, 500), Vector2i(1280, 720), Vector2i(1280, 800)]:
 		root.size = size
 		await check_layout("pause")
 	menu.open_settings()

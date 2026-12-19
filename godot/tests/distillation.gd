@@ -46,6 +46,11 @@ func check_report(result: Dictionary) -> void:
 	check(view.column_draft() == saved and view.result_note.text.contains("匹配") and chart.rows == result.stages,"import restores draft and geometry without replacing the report")
 	view.fields.diameter.value = 2
 	await check_panel_layout("chart interaction")
+	# Import changes the editor height. Use the same jump as the footer before
+	# injecting clicks so that every plotted point is inside the scroll viewport.
+	view._show_report()
+	for frame in 2: await process_frame
+	check(view.scroll.get_global_rect().encloses(chart.get_global_rect()),"whole chart reachable after import")
 	click_chart(Vector2(chart.TOWER,chart.stage_y(0)))
 	check(chart.selected == 0 and view.stages.get_selected().get_index() == 0,"clicking first tray selects first table row")
 	for series in 3:
@@ -64,7 +69,7 @@ func check_report(result: Dictionary) -> void:
 	var menu = scene.hud.menu
 	var initial_size := root.size
 	var initial_scale: int = menu.ui_scale.selected
-	for dimensions in [Vector2i(800,500),Vector2i(1280,720),Vector2i(1280,800)]:
+	for dimensions in [Vector2i(800,500),Vector2i(1280,720),Vector2i(1280,800),Vector2i(2560,1600)]:
 		root.size = dimensions
 		for index in 4:
 			menu.ui_scale.select(index)
@@ -166,6 +171,27 @@ func run() -> void:
 		return
 	await check_panel_layout("inputs")
 	check_empty("new workspace")
+	key(KEY_F6)
+	await process_frame
+	var first := root.gui_get_focus_owner()
+	check(first != null and scene.distillation.panel.is_ancestor_of(first),"F6 enters designer without changing workspace")
+	key(KEY_F6)
+	await process_frame
+	check(first != root.gui_get_focus_owner() and not scene.captured and not scene.hud.inventory_open,"F6 advances within design")
+	var back := InputEventKey.new()
+	back.keycode = KEY_F6
+	back.pressed = true
+	back.shift_pressed = true
+	root.push_input(back)
+	back.pressed = false
+	root.push_input(back)
+	await process_frame
+	check(root.gui_get_focus_owner() == first,"Shift F6 steps back")
+	key(KEY_PAGEDOWN)
+	await process_frame
+	check(scene.distillation.scroll.scroll_vertical > 0,"page down reveals report")
+	key(KEY_PAGEUP)
+	check(scene.distillation.scroll.scroll_vertical == 0,"page up returns to inputs")
 	var draft: Dictionary = scene.distillation.draft()
 	scene.distillation.fields.trays.value = 12
 	scene.distillation.fields.feed_tray.value = 12
@@ -187,6 +213,11 @@ func run() -> void:
 	await screenshot("distillation-cancelled.png")
 	key(KEY_ESCAPE)
 	check(not scene.distillation.opened and not scene.hud.menu.visible,"Escape closes design before pause menu")
+	var original_size := root.size
+	var original_scale: int = scene.hud.menu.ui_scale.selected
+	root.size = Vector2i(800,500)
+	scene.hud.menu.ui_scale.select(3)
+	scene.hud.menu._apply_ui_scale()
 	key(KEY_J)
 	scene.distillation.calculate.pressed.emit()
 	# The editable draft may change while the immutable submitted input computes.
@@ -199,6 +230,14 @@ func run() -> void:
 		await finish()
 		return
 	var result: Dictionary = reply.result
+	for i in 5: await process_frame
+	var visible_report: Rect2 = scene.distillation.scroll.get_global_rect()
+	check(visible_report.encloses(scene.distillation.reading.get_global_rect()) and visible_report.encloses(scene.distillation.profile.get_global_rect()),"compact calculation scroll keeps chart and reading together")
+	root.size = original_size
+	scene.hud.menu.ui_scale.select(original_scale)
+	scene.hud.menu._apply_ui_scale()
+	scene.distillation.update_view(scene)
+	scene.distillation.scroll.scroll_vertical = 0
 	check(result.stages.size() == result.spec.trays+1,"table includes trays and separate equilibrium reboiler")
 	check(result.distillate_butane_fraction > result.spec.butane_fraction and result.bottoms_butane_fraction < result.spec.butane_fraction,"products separate the light component")
 	check(scene.distillation.stages.get_root().get_child_count() == result.stages.size(),"stage table displays every returned stage")

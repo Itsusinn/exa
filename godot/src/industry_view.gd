@@ -12,6 +12,7 @@ var detail_switch: Button
 var displayed_revision := -1
 var displayed_pending := -1
 const Kind = IndustryModels.Kind
+const VALVE_PRESETS := ["全关","25%","50%","75%","全开"]
 const ASSEMBLY_ACTIONS = {
 	Kind.HEAT_EXCHANGER:"检查换热单元结构",
 	Kind.COLUMN:"检查三罐外部接管",
@@ -160,7 +161,7 @@ func _ready() -> void:
 	thermal_buttons.add_child(thermal_reload)
 	feedback = Label.new()
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feedback.theme_type_variation = Palette.NOTE
+	feedback.add_theme_stylebox_override("normal",Palette.box(Palette.SURFACE,6))
 	column.add_child(feedback)
 	var actions_bar := HBoxContainer.new()
 	column.add_child(actions_bar)
@@ -188,15 +189,12 @@ func _ready() -> void:
 	var opening_label := Label.new()
 	opening_label.text = "开度"
 	valve_controls.add_child(opening_label)
-	for percent in [0,25,50,75,100]:
+	for index in VALVE_PRESETS.size():
 		var button := Button.new()
-		button.text = "%d%%" % percent
-		if percent == 0:
-			button.text = "全关"
-			button.theme_type_variation = Palette.STOP
-		elif percent == 100: button.text = "全开"
+		button.text = VALVE_PRESETS[index]
+		if index == 0: button.theme_type_variation = Palette.STOP
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.pressed.connect(func(): _configure("opening",percent/100.0))
+		button.pressed.connect(func(): _configure("opening",index*0.25))
 		valve_controls.add_child(button)
 		valve_buttons.append(button)
 	var close := Button.new()
@@ -289,7 +287,8 @@ func page_inspection(direction: int) -> void:
 func _fit_panel() -> void:
 	var extent := get_viewport().get_visible_rect().size
 	var compact: bool = v5 and records.get(selected_id,{}).get("kind",-1) in [Kind.PIPE,Kind.PUMP,Kind.VALVE,Kind.PIPE_RACK]
-	var half := (extent * 0.5 - Vector2(12,12)).min(Vector2(332,196 if compact else 248)).floor()
+	# Leave room for two lines of feedback without moving controls during a request.
+	var half := (extent * 0.5 - Vector2(12,12)).min(Vector2(332,216 if compact else 248)).floor()
 	panel.offset_left = -half.x
 	panel.offset_right = half.x
 	panel.offset_top = -half.y
@@ -331,7 +330,7 @@ func show_build(host: Node3D) -> bool:
 	var connection := "喷嘴位于底部两侧。"
 	if column:
 		connection = "五口检查冷凝、回流与再沸接管，塔体暂不运行。" if reflux else "三口仅检查外部接管，塔体暂不运行。"
-	build_note.text = "每台消耗 1 件测试设备，建成后规格固定。\n" + connection
+	build_note.text = "每台消耗 1 件测试设备，建成后规格固定。\n" + connection + "\nF6 切换控件    Shift + F6 返回上一项"
 	if not column:
 		build_diameter.value = spec.diameter
 		build_height.value = spec.height
@@ -593,8 +592,13 @@ func _describe(device: Dictionary) -> void:
 	pump_switch.disabled = pending_revision >= 0
 	pump_direction.disabled = pending_revision >= 0
 	for index in range(valve_buttons.size()):
-		valve_buttons[index].disabled = pending_revision >= 0 or is_equal_approx(device.opening,index*0.25)
+		var current := is_equal_approx(device.opening,index*0.25)
+		var preset: Button = valve_buttons[index]
+		preset.disabled = pending_revision >= 0 or current
+		preset.text = ("✓ " if current else "") + VALVE_PRESETS[index]
+		preset.add_theme_color_override("font_disabled_color",Palette.GOOD if current else Palette.MUTED)
 	thermal_apply.disabled = pending_revision >= 0 or draft_revision != device.revision
+	thermal_reload.theme_type_variation = Palette.PRIMARY if draft_revision != device.revision and pending_revision < 0 else Palette.QUIET
 	thermal_reload.disabled = pending_revision >= 0
 	var assembly: bool = device.assembly_check
 	assembly_button.visible = assembly

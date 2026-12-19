@@ -23,6 +23,9 @@ var actions: Label
 var detail: Label
 var error: Label
 var invalid := false
+var _widths := {}
+var _width := 0.0
+var _plate := Palette.caption_plate()
 
 func _init() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -30,8 +33,10 @@ func _init() -> void:
 	target = _line(Palette.EMPHASIS, Palette.PAPER)
 	target.add_theme_font_override("font", Palette.display_font())
 	actions = _line(Palette.BODY, Palette.ACCENT)
-	detail = _line(Palette.CAPTION, Palette.MUTED)
-	error = _line(Palette.CAPTION, Palette.DANGER)
+	detail = _line(Palette.BODY, Palette.MUTED)
+	error = _line(Palette.BODY, Palette.DANGER)
+	error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	error.max_lines_visible = 2
 	hide()
 
 func _line(pixels: int, color: Color) -> Label:
@@ -42,8 +47,6 @@ func _line(pixels: int, color: Color) -> Label:
 	line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	line.add_theme_font_size_override("font_size", pixels)
 	line.add_theme_color_override("font_color", color)
-	line.add_theme_color_override("font_outline_color", Color(Palette.INK, 0.95))
-	line.add_theme_constant_override("outline_size", 4)
 	add_child(line)
 	return line
 
@@ -95,13 +98,22 @@ func present(hud: CanvasLayer, state: Dictionary, viewport: Vector2) -> void:
 	_show_line(error, "   ·   ".join(errors))
 	visible = target.visible or actions.visible or detail.visible or error.visible
 	if not visible: return
-	size = Vector2(minf(720, viewport.x - 32), get_combined_minimum_size().y)
-	position = Vector2((viewport.x - size.x) * 0.5, viewport.y * 0.5 + 28)
-	if position.y + size.y + Palette.GAP > hud.hotbar.position.y or get_rect().intersects(hud.vitals.get_rect()):
-		position.y = viewport.y * 0.5 - 28 - size.y
+	# Keep the plate tight to the copy and away from the glove on the lower right.
+	size = Vector2(_width, get_combined_minimum_size().y)
+	position = Vector2(roundf((viewport.x - size.x) * 0.5), viewport.y * 0.5 + 36)
+	var bounds := get_rect().grow_individual(12,5,12,5)
+	if _width > viewport.x * 0.48 or bounds.end.y + Palette.GAP > hud.hotbar.position.y or bounds.intersects(hud.vitals.get_rect()):
+		position.y = viewport.y * 0.5 - 36 - size.y
+
+func _draw() -> void:
+	draw_style_box(_plate,Rect2(Vector2.ZERO,size).grow_individual(12,5,12,5))
 
 func _show_line(line: Label, value: String) -> void:
-	if line.text != value: line.text = value
+	if line.text != value:
+		line.text = value
+		_widths[line] = ceilf(line.get_theme_font("font").get_string_size(
+			value,HORIZONTAL_ALIGNMENT_LEFT,-1,line.get_theme_font_size("font_size")).x)
+		_width = minf(720, _widths.values().max() + 4)
 	line.visible = not value.is_empty()
 
 func _build(build: Dictionary, keys: PackedStringArray, facts: PackedStringArray, errors: PackedStringArray) -> String:
@@ -110,6 +122,7 @@ func _build(build: Dictionary, keys: PackedStringArray, facts: PackedStringArray
 	else: keys.append("右键建造")
 	if build.tank or build.kind in [Kind.COLUMN, Kind.REFLUX_COLUMN]:
 		keys.append("B 规格")
+		if not build.tank: keys.append("J 设计")
 		facts.append("Ø%d × %d m" % [build.diameter, build.height])
 		if build.tank: facts.append("%.0f L" % (build.design_capacity_m3 * 1000))
 	if build.axis_count > 1:

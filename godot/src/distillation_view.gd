@@ -60,7 +60,7 @@ func _ready() -> void:
 	var header := HBoxContainer.new()
 	frame.add_child(header)
 	_label(header,"二元蒸馏设计器",Palette.HEADING)
-	var model := _label(header,"正丁烷 / 正戊烷   ·   恒压稳态   ·   规划塔不运行",Palette.NOTE)
+	var model := _label(header,"正丁烷 / 正戊烷   ·   恒压稳态   ·   规划塔不运行",Palette.NOTE,true)
 	model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	result_note = _label(header,"")
 	result_note.add_theme_font_override("font",Palette.display_font())
@@ -87,9 +87,9 @@ func _ready() -> void:
 	_button(footer,"编辑参数",func(): scroll.scroll_vertical = 0,Palette.QUIET)
 	_button(footer,"工艺示意",_show_report,Palette.QUIET)
 	details_button = _button(footer,"逐级数据与复核",func(): scroll.scroll_vertical = int(scroll.get_v_scroll_bar().max_value))
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(spacer)
+	var shortcuts := _label(footer,"F6 切换    PgUp / PgDn 翻页",Palette.NOTE)
+	shortcuts.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	shortcuts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close_button = _button(footer,"返回游戏 · Esc",func(): close_requested.emit(),Palette.QUIET)
 	panel.hide()
 
@@ -119,6 +119,8 @@ func _build_inputs() -> void:
 	_button(buttons,"用于建造",_use_design)
 	_label(editor,"塔径仅影响外形。两种塔共用设计，保存与建造无需计算成功。",Palette.NOTE,true)
 	design_notice = _label(editor,"",Palette.NOTE,true)
+	design_notice.add_theme_stylebox_override("normal",Palette.box(Palette.SURFACE,6))
+	design_notice.hide()
 	design_notice.add_theme_color_override("font_color",Palette.ACCENT)
 
 func _group(title: String) -> GridContainer:
@@ -158,8 +160,10 @@ func _build_report() -> void:
 	drawing.add_child(profile)
 	profile.picked.connect(_select_stage)
 	reading = _label(drawing,"",Palette.NOTE,true)
+	reading.add_theme_font_override("font",Palette.technical_font())
+	reading.add_theme_color_override("font_color",Palette.PAPER)
 	var results := VBoxContainer.new()
-	results.custom_minimum_size.x = 275
+	results.custom_minimum_size.x = 288
 	report.add_child(results)
 	_label(results,"稳态设计结果").add_theme_color_override("font_color",Palette.ACCENT)
 	status = _label(results,"",&"",true)
@@ -207,7 +211,8 @@ func _read_stage() -> void:
 		title,row.get_text(1),row.get_text(2),row.get_text(3),row.get_text(4),row.get_text(5)]
 
 func _show_report() -> void:
-	if opened: scroll.scroll_vertical = int(report.position.y)
+	if not opened: return
+	scroll.scroll_vertical = int(report.position.y + workspace.position.y)
 
 func show_design(host: Node3D) -> bool:
 	if not host.bridge.open_distillation(): return false
@@ -219,6 +224,7 @@ func show_design(host: Node3D) -> bool:
 			fields[name].value = defaults[name] / 1000.0 if name == "pressure_pa" else defaults[name]
 		draft_loaded = true
 		design_notice.text = ""
+		design_notice.hide()
 	opened = true
 	report_key = ""
 	result_spec.clear()
@@ -237,7 +243,10 @@ func _calculate() -> void:
 	if not opened: return
 	host_view.bridge.calculate_distillation(draft())
 	update_view(host_view)
-	# On reopening, defer this until the compact layout has its new scroll range.
+	_queue_report()
+
+func _queue_report() -> void:
+	# Allow the chart, table and scrollbar to negotiate the new scroll range.
 	if not workspace.sort_children.is_connected(_show_report):
 		workspace.sort_children.connect(_show_report,CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 		workspace.queue_sort()
@@ -289,6 +298,8 @@ func update_view(host: Node3D) -> void:
 	var heading: String = names.get(state,"正在提交…" if calculate.disabled else "暂无结果")
 	var message: String = reply.get("message","")
 	status.text = _failure_message(message) if state == "failed" else message
+	if state == "completed":
+		status.text = message.replace("计算完成，","")
 	if status.text.is_empty(): status.text = heading
 	var local: String = reply.get("local_message","")
 	if not local.is_empty():
@@ -299,7 +310,12 @@ func update_view(host: Node3D) -> void:
 	status.add_theme_color_override("font_color",tone)
 	result_note.add_theme_color_override("font_color",tone)
 	result_note.text = heading
+	# The pending chart can hit the end of the scroll range before its title
+	# reaches the top. Keep that anchor when the two-line reading arrives.
+	var follow_report := workspace.vertical and not metrics.visible and reply.has("result") and scroll.scroll_vertical > 0 and is_equal_approx(
+		float(scroll.scroll_vertical),scroll.get_v_scroll_bar().max_value - scroll.get_v_scroll_bar().page)
 	_render_result(reply.get("result",{}))
+	if follow_report: _queue_report()
 	_describe_draft()
 
 func _render_result(result: Dictionary) -> void:
@@ -375,6 +391,7 @@ func column_draft() -> Dictionary:
 	return {"diameter":int(fields.diameter.value),"thermo_revision":"butane-pentane-pr78-cp298-r1","spec":draft()}
 
 func _save_design() -> void:
+	design_notice.show()
 	var design := column_draft()
 	if not host_view.bridge.validate_column_design(design):
 		design_notice.text = "设计参数无效，未保存。"
@@ -405,6 +422,7 @@ func read_saved_design() -> Dictionary:
 	return decoded.design
 
 func _load_design() -> void:
+	design_notice.show()
 	var design := read_saved_design()
 	if design.is_empty():
 		design_notice.text = "无法读取有效设计；原草稿保留。"
@@ -417,6 +435,7 @@ func _load_design() -> void:
 	design_notice.text = "已读取结构设计；计算结果仍独立，不代表热工验证。"
 
 func _use_design() -> void:
+	design_notice.show()
 	if host_view.bridge.use_column_design(column_draft()):
 		design_notice.text = "建造设计已冻结。持蒸馏塔或回流蒸馏塔按 B 查看，右键放置；塔体尚未运行。"
 	else: design_notice.text = "设计参数无效，未用于建造。"

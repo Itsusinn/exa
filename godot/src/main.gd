@@ -524,6 +524,14 @@ func _close_distillation() -> void:
 	if owner: owner.release_focus()
 	_sync_mouse_capture()
 
+# Tab already switches between inventory and world/design. Cycle the visible
+# panel without passing that shortcut on to the world or any hidden controls.
+func _cycle_panel(panel: Control, backwards: bool) -> void:
+	var owner := get_viewport().gui_get_focus_owner()
+	if owner == null or not panel.is_ancestor_of(owner): owner = panel
+	var next := owner.find_prev_valid_focus() if backwards else owner.find_next_valid_focus()
+	if next and panel.is_ancestor_of(next): next.grab_focus()
+
 func _input(event: InputEvent) -> void:
 	if state.get("dead",false): return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -560,13 +568,28 @@ func _input(event: InputEvent) -> void:
 					hud.menu.in_game = true
 					hud.menu.show_page("pause")
 			get_viewport().set_input_as_handled()
+		elif event.keycode in [KEY_PAGEUP,KEY_PAGEDOWN]:
+			var direction := 1 if event.keycode == KEY_PAGEDOWN else -1
+			if industry.opened:
+				industry.page_inspection(direction)
+			elif distillation.opened:
+				var scroll: ScrollContainer = distillation.scroll
+				scroll.scroll_vertical += direction * int(scroll.size.y - 40)
+			elif hud.menu.visible and hud.menu.page == "settings":
+				hud.menu.page_settings(direction)
+			elif hud.communications.is_visible_in_tree():
+				var bar: VScrollBar = hud.journal.get_v_scroll_bar()
+				bar.value += direction * maxf(1,bar.page - 32)
+			else:
+				return
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_F6 and (industry.build_opened or distillation.opened):
+			_cycle_panel(industry.build_panel if industry.build_opened else distillation.panel,event.shift_pressed)
+			get_viewport().set_input_as_handled()
 		elif industry.opened:
 			# Godot needs an initial focus owner before it can traverse the controls.
 			if event.keycode == KEY_TAB and get_viewport().gui_get_focus_owner() == null:
 				industry.focus_inspection(event.shift_pressed)
-				get_viewport().set_input_as_handled()
-			elif event.keycode in [KEY_PAGEUP,KEY_PAGEDOWN]:
-				industry.page_inspection(1 if event.keycode == KEY_PAGEDOWN else -1)
 				get_viewport().set_input_as_handled()
 			return
 		elif event.keycode == KEY_J and captured and focused and state.get("ready",false) and not state.get("demo",false):

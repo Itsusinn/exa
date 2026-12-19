@@ -201,6 +201,19 @@ func run() -> void:
 	scene._process(0.0)
 	check(scene.hud.communications.is_visible_in_tree() and not slots_panel.visible and scene.hud.chat.has_focus() and not scene.captured,"log replaces backpack and allows chat focus")
 	await inspect_layout("log")
+	var journal: RichTextLabel = scene.hud.journal
+	var original := journal.text
+	journal.text = "过往记录与较长的中文段落。".repeat(600)
+	scene.hud.chat.text = "/help"
+	for frame in 4: await process_frame
+	var bar := journal.get_v_scroll_bar()
+	bar.value = bar.max_value
+	var end := bar.value
+	press(KEY_PAGEUP)
+	check(bar.value < end and scene.hud.chat.has_focus(),"journal pages while editing")
+	press(KEY_PAGEDOWN)
+	check(is_equal_approx(bar.value,end) and scene.hud.chat.text == "/help","journal paging retains command draft")
+	journal.text = original
 	scene.hud.chat.text = "   "
 	scene._process(0.0)
 	check(scene.hud.send_chat.disabled, "cannot send blank message")
@@ -280,7 +293,7 @@ func run() -> void:
 	key.keycode = KEY_ESCAPE
 	scene._input(key)
 	check(not scene.hud.container_open and not scene.hud.menu.visible,"Escape closes chest before opening game menu")
-	check(scene.captured,"closing chest automatically recaptures mouse")
+	check(scene.captured and not scene._owns_pointer,"scripted chest returns to virtual controls only")
 	await settle(func(): return scene.state.container.is_empty())
 	check(await open_chest(),"closed chest can reopen")
 	scene._focus_lost()

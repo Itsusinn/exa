@@ -89,6 +89,12 @@ func run() -> void:
 	scene._process(0.0)
 	check(scene.industry.build_opened and not scene.captured,"B opens construction dimensions and releases mouse")
 	check(not scene.hud.reticle.visible and not scene.hud.hotbar.visible,"design panel hides world HUD")
+	key(KEY_F6)
+	await process_frame
+	check(scene.industry.build_diameter.get_line_edit().has_focus(),"F6 focuses first tank dimension")
+	key(KEY_F6)
+	await process_frame
+	check(scene.industry.build_height.get_line_edit().has_focus() and not scene.hud.inventory_open,"F6 focuses height without switching to inventory")
 	var count_before: int = scene.state.equipment_count
 	click(MOUSE_BUTTON_RIGHT)
 	scene._process(0.0)

@@ -63,6 +63,7 @@ var log_button: Button
 var log_open := false
 var inventory_layer: PanelContainer
 var inventory_title: Label
+var inventory_close: Button
 
 const NORMAL := Palette.GOOD
 const DANGER := Palette.DANGER
@@ -160,10 +161,12 @@ func _ready() -> void:
 	reticle.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	reticle.grow_vertical = Control.GROW_DIRECTION_BOTH
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mouse_hint = label(root, "左键点击画面控制视角", Palette.EMPHASIS)
-	mouse_hint.add_theme_constant_override("outline_size", 4)
-	mouse_hint.add_theme_color_override("font_outline_color", Color(GRAPHITE, 0.9))
+	mouse_hint = label(root, "左键开始控制视角    ·    Tab 背包", Palette.BODY)
+	mouse_hint.add_theme_stylebox_override("normal", Palette.caption_plate())
+	mouse_hint.add_theme_color_override("font_color", Palette.PAPER)
 	mouse_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	mouse_hint.offset_top = 48
+	mouse_hint.offset_bottom = 48
 	mouse_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	mouse_hint.grow_vertical = Control.GROW_DIRECTION_BOTH
 	mouse_hint.hide()
@@ -187,11 +190,11 @@ func _ready() -> void:
 	held_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	held_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	held_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	held_name.add_theme_color_override("font_outline_color", Color(GRAPHITE, 0.9))
-	held_name.add_theme_constant_override("outline_size", 4)
+	held_name.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	held_name.add_theme_stylebox_override("normal", Palette.caption_plate())
 	var rail := PanelContainer.new()
 	rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rail.add_theme_stylebox_override("panel", Palette.box(Color(GRAPHITE, 0.80), 4))
+	rail.add_theme_stylebox_override("panel", Palette.box(Color(GRAPHITE, 0.9), 4))
 	hotbar.add_child(rail)
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 2)
@@ -298,8 +301,9 @@ func _build_inventory(root: Control) -> void:
 	panel.carry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(panel.carry)
 	log_button = button(header, "行动记录与聊天", _toggle_journal)
-	var close := button(header, "关闭  Esc", container_close_requested.emit)
-	close.theme_type_variation = Palette.QUIET
+	inventory_close = button(header, "关闭  Esc", container_close_requested.emit)
+	inventory_close.theme_type_variation = Palette.QUIET
+	inventory_close.custom_minimum_size.x = 96
 	content.add_child(panel)
 
 	communications = VBoxContainer.new()
@@ -308,6 +312,7 @@ func _build_inventory(root: Control) -> void:
 	communications.add_child(status)
 	coordinates = label(status, "", Palette.CAPTION)
 	coordinates.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label(status,"PgUp / PgDn 翻页", Palette.CAPTION).add_theme_color_override("font_color",Palette.MUTED)
 	distant_loading = label(status, "", Palette.CAPTION)
 	for value: Label in [coordinates, distant_loading]:
 		value.add_theme_font_override("font", Palette.technical_font())
@@ -316,6 +321,7 @@ func _build_inventory(root: Control) -> void:
 	journal.add_theme_font_size_override("normal_font_size", Palette.BODY)
 	journal.add_theme_constant_override("line_separation", Palette.GAP)
 	journal.add_theme_stylebox_override("normal", Palette.box(Palette.SURFACE))
+	journal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	journal.scroll_following = true
 	journal.selection_enabled = true
 	journal.custom_minimum_size.y = 320
@@ -439,9 +445,12 @@ func _update_hotbar(state: Dictionary, viewport_size: Vector2) -> void:
 		if switched or caption != held_name.text:
 			held_until = Time.get_ticks_msec() + 1800
 			held_name.text = caption
+			var width := Palette.display_font().get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,Palette.EMPHASIS).x
+			held_name.custom_minimum_size.x = minf(500,ceilf(width)+26)
 			held_name.add_theme_color_override("font_color", DANGER if worn_tool else Palette.PAPER)
 	var remaining := held_until - Time.get_ticks_msec()
-	held_name.visible = worn_tool or remaining > 0
+	# The live placement already names the device. Keep durability warnings independent.
+	held_name.visible = worn_tool or (remaining > 0 and (not reticle.visible or equipment_placement.is_empty()))
 	held_name.modulate.a = 1.0 if worn_tool or not feedback.motion else clampf(remaining / 300.0, 0.0, 1.0)
 	hotbar.reset_size()
 	hotbar.position = Vector2((viewport_size.x - hotbar.size.x) * 0.5, viewport_size.y - hotbar.size.y - Palette.INSET)
@@ -488,6 +497,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	hotbar.visible = playing and not inventory_open and not container_open and not container_wanted
 	mouse_hint.visible = hotbar.visible and not captured
+	reticle.visible = captured and hotbar.visible
 	if state.ready: _update_hotbar(state, viewport_size)
 	_update_vitals(state, viewport_size)
 	var can_read := playing and inventory_open and not container_open and not container_wanted
@@ -505,7 +515,9 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	log_button.text = "返回背包" if log_open else ("行动记录" if state.demo else "行动记录与聊天")
 	if panel.visible: panel.update_view(state,container_open)
 	else: panel.clear_selection()
-	if inventory_layer.visible: _layout_inventory(viewport_size)
+	if inventory_layer.visible:
+		inventory_close.text = "关闭  Esc" if panel.selected.is_empty() else "关闭"
+		_layout_inventory(viewport_size)
 	distant_loading.visible = log_open and not state.demo
 	distant_loading.text = "远景覆盖  %d%%" % floori(distant_coverage_ratio * 100.0)
 	world_clock.visible = state.ready and not state.demo and state.get("world_day", 0) > 0
@@ -526,7 +538,6 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	send_chat.visible = chat.editable
 	if log_open: send_chat.disabled = chat.text.strip_edges().is_empty()
 	if opening_log and chat.editable: chat.grab_focus()
-	reticle.visible = captured and hotbar.visible
 	var was_hinting := interaction_hint.visible
 	if reticle.visible: interaction_hint.present(self, state, viewport_size)
 	else: interaction_hint.hide()

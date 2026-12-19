@@ -70,7 +70,8 @@ func _ready() -> void:
 		player_slots[i] = _slot(bar,"player",i)
 		player_slots[i].number = str(i+1)
 	_build_details(body)
-	feedback = _label(self,"",Palette.CAPTION)
+	feedback = _label(self,"",Palette.BODY)
+	feedback.add_theme_stylebox_override("normal", Palette.box(Palette.SURFACE,6))
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feedback.custom_minimum_size.y = 22
 	visibility_changed.connect(_visibility_changed)
@@ -118,6 +119,7 @@ func _build_details(body: Container) -> void:
 	item_name.add_theme_font_override("font", Palette.display_font())
 	preview = Control.new()
 	preview.custom_minimum_size.y = 68
+	preview.add_theme_stylebox_override("panel", Palette.box(Palette.SURFACE,0))
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview.draw.connect(_draw_preview)
 	preview.resized.connect(preview.queue_redraw)
@@ -156,6 +158,7 @@ func _property_row(caption: String, pixels := Palette.BODY) -> Label:
 	return value
 
 func _draw_preview() -> void:
+	preview.draw_style_box(preview.get_theme_stylebox("panel"),Rect2(Vector2.ZERO,preview.size))
 	if preview_item.is_empty(): return
 	var side := minf(152, preview.size.y - 8)
 	var extent := Vector2.ONE * side
@@ -264,16 +267,17 @@ func clear_selection() -> void:
 	selected = {}
 
 func _feedback() -> void:
-	var message := "方向键选择    Enter 移动    空格分堆    Shift + Enter 快速转移"
+	var message := "方向键选格    Enter 选取    空格取半组    Shift + Enter 快速转移"
 	if chest_section.visible: message = "存入时自动合并同类物品，取出时可指定随身空位"
 	if filter_index != 0: message = "高亮「%s」    其他槽位仍可操作" % filters[filter_index].text
 	if not selected.is_empty():
-		message = "已选 %d 个    左键放入目标格    右键放 1 个    Esc 取消" % selected.quantity
+		message = "已选 %d 个    左键 / Enter 放入    右键 / 空格放 1 个    Esc 取消选择" % selected.quantity
 	var error: String = snapshot.container_error
 	feedback.text = message if error.is_empty() else error
 	if not error.is_empty() and not selected.is_empty():
 		feedback.text += "    已选 %d 个    Esc 取消" % selected.quantity
-	feedback.add_theme_color_override("font_color", Palette.MUTED if error.is_empty() else Palette.DANGER)
+	var tone := Palette.PAPER if selected.is_empty() else Palette.GOOD
+	feedback.add_theme_color_override("font_color", tone if error.is_empty() else Palette.DANGER)
 
 func update_view(state: Dictionary, with_chest: bool) -> void:
 	# Drag payloads depend on both revisions, even if a slot looks identical.
@@ -291,7 +295,7 @@ func update_view(state: Dictionary, with_chest: bool) -> void:
 	if unchanged: return
 	view = state.container if with_chest else {}
 	chest_section.visible = with_chest
-	carry.text = "随身  %s    %s" % [Display.measure(state.carry_mass_g, "kg"), Display.measure(state.carry_volume_ml, "L")]
+	carry.text = "%s    ·    %s" % [Display.measure(state.carry_mass_g, "kg"), Display.measure(state.carry_volume_ml, "L")]
 	if state.carry_unmeasured > 0:
 		carry.text += "   ·   %d 件数据不全" % state.carry_unmeasured
 	if not selected.is_empty() and (selected.inventory_revision != state.inventory_revision or selected.revision != view.get("revision",-1)): clear_selection()

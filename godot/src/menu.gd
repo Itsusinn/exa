@@ -39,6 +39,7 @@ var pages: Dictionary = {}
 var heading: Label
 var feedback: Label
 var scroll: ScrollContainer
+var navigation: Label
 var shade: TextureRect
 var backdrop: SubViewport
 var settings := ConfigFile.new()
@@ -65,6 +66,14 @@ func _ready() -> void:
 	scroll.anchor_top = 0.08
 	scroll.anchor_bottom = 0.92
 	add_child(scroll)
+	navigation = _text(self, "", Palette.BODY, Palette.PAPER)
+	navigation.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	navigation.anchor_left = scroll.anchor_left
+	navigation.anchor_right = scroll.anchor_left
+	navigation.anchor_top = scroll.anchor_bottom
+	navigation.anchor_bottom = scroll.anchor_bottom
+	navigation.offset_top = 10
+	navigation.offset_right = 428
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -113,9 +122,9 @@ func _build_singleplayer() -> void:
 	var custom_path := preload("res://src/app_config.gd").environment("SAVE_PATH")
 	_text(solo, "两种模式分别存档，进入时自动继续。" if custom_path.is_empty() else "已指定存档路径。已有世界沿用原模式。", Palette.BODY, Palette.MUTED)
 	_button(solo, "沙盒世界", func(): singleplayer_requested.emit(false), Palette.PRIMARY)
-	_text(solo, "死亡后保留背包并复活。可飞行、传送和测试工业设备。", Palette.BODY)
+	_text(solo, "可飞行、传送、测试工业设备。复活时保留背包。", Palette.BODY)
 	_button(solo, "生存世界", func(): singleplayer_requested.emit(true)).name = "Survival"
-	_text(solo, "角色永久死亡。随身物品留在原地，任何人都能拾取。", Palette.BODY, Palette.DANGER)
+	_text(solo, "角色永久死亡。遗物留在原地，任何人都能拾取。", Palette.BODY, Palette.DANGER)
 	_button(solo, "返回", func(): show_page("home"), Palette.QUIET)
 
 func _build_multiplayer() -> void:
@@ -253,7 +262,7 @@ func show_busy(title: String, can_cancel := true) -> void:
 
 func show_page(next: String) -> void:
 	var changed := page != next or not visible
-	var navigation := page != "busy" and next != "busy"
+	var navigating := page != "busy" and next != "busy"
 	var restore: Control
 	if next == "settings" or next in ["multiplayer", "singleplayer"]:
 		_previous_focus = get_viewport().gui_get_focus_owner()
@@ -266,6 +275,11 @@ func show_page(next: String) -> void:
 		"settings":"设置", "pause":"游戏菜单", "busy":"请稍候…"}[page]
 	set_feedback("")
 	var compact := page in ["home", "pause"]
+	navigation.visible = page != "busy"
+	if page in ["home", "pause"]:
+		navigation.text = "↑ ↓ 选择     Enter 确认" + ("     Esc 继续" if in_game else "")
+	else:
+		navigation.text = "Tab 切换     Esc 返回" + ("     PgUp / PgDn 翻页" if page == "settings" else "")
 	scroll.offset_right = 264 if compact else 428
 	scroll.scroll_vertical = 0
 	# Anchor the contrast gradient to the text column, including at 125% zoom.
@@ -280,7 +294,7 @@ func show_page(next: String) -> void:
 	_fit_shade()
 	show()
 	_sync_backdrop()
-	if changed: page_opened.emit(navigation)
+	if changed: page_opened.emit(navigating)
 	if is_instance_valid(restore) and pages[page].is_ancestor_of(restore):
 		restore.grab_focus()
 	elif page == "multiplayer":
@@ -289,6 +303,22 @@ func show_page(next: String) -> void:
 		return
 	else:
 		pages[page].find_children("*", "Button", true, false)[0].grab_focus()
+
+func page_settings(direction: int) -> void:
+	var previous := scroll.scroll_vertical
+	scroll.scroll_vertical += direction * int(scroll.size.y - 56)
+	if previous == scroll.scroll_vertical: return
+	# Children move during sorting. Choosing from stale rectangles would focus
+	# the previous page, causing follow_focus to undo the scroll.
+	await scroll.sort_children
+	if page != "settings" or not is_visible_in_tree(): return
+	var area := scroll.get_global_rect()
+	var choices: Array[Node] = pages.settings.find_children("*", "Control", true, false)
+	if direction < 0 and scroll.scroll_vertical > 0: choices.reverse()
+	for child: Control in choices:
+		if child.is_visible_in_tree() and child.focus_mode == Control.FOCUS_ALL and area.encloses(child.get_global_rect()):
+			child.grab_focus()
+			break
 
 func _fit_shade() -> void:
 	if size.x > 0:
@@ -414,12 +444,16 @@ func _button(parent: Node, text: String, callback: Callable, role := &"") -> But
 	result.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	result.custom_minimum_size.y = 48
 	result.theme_type_variation = role
+	parent.add_child(result)
 	if parent in [pages.home, pages.pause]:
 		result.add_theme_font_size_override("font_size", Palette.EMPHASIS)
+		for state in ["normal","pressed","hover","hover_pressed"]:
+			var style := result.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+			style.content_margin_left = Palette.INSET
+			result.add_theme_stylebox_override(state,style)
 	if role == Palette.PRIMARY:
 		result.add_theme_color_override("font_hover_pressed_color", Palette.INK)
-		result.add_theme_stylebox_override("hover_pressed", theme.get_stylebox("pressed", role))
-	parent.add_child(result)
+		result.add_theme_stylebox_override("hover_pressed", result.get_theme_stylebox("pressed"))
 	result.pressed.connect(callback)
 	return result
 

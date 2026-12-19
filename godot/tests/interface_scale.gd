@@ -57,7 +57,7 @@ func check_inspection() -> void:
 	valve.reading = {"status":"flowing","flow_m3_s":-0.00123}
 	view.records[valve.id] = valve
 	view.show_device(valve)
-	for dimensions in [Vector2i(800,500),Vector2i(1280,720),Vector2i(1280,800)]:
+	for dimensions in [Vector2i(2560,1600),Vector2i(800,500),Vector2i(1280,720),Vector2i(1280,800)]:
 		root.size = dimensions
 		for index in 4:
 			menu.ui_scale.select(index)

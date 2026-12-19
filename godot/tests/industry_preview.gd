@@ -71,7 +71,7 @@ func prompts() -> void:
 		"valid":false,"reason":"位置被占用或尚未加载"}
 	state.container_error = "服务端已拒绝上次请求"
 	state.remains = [{"reachable":true,"stacks":3}]
-	for dimensions in [Vector2i(800,500), Vector2i(1280,720), Vector2i(1280,800)]:
+	for dimensions in [Vector2i(2560,1600),Vector2i(800,500), Vector2i(1280,720), Vector2i(1280,800)]:
 		root.size = dimensions
 		for index in 4:
 			hud.menu.ui_scale.select(index)
@@ -81,6 +81,12 @@ func prompts() -> void:
 			check(hint.actions.text.begins_with("G ") and hint.actions.text.contains("E 查看") and hint.actions.text.contains("R 旋转"), "executable actions survive server error")
 			check(not hint.actions.text.contains("右键") and not hint.actions.text.contains("拆除"), "no invalid build or nonempty removal")
 			check(hint.detail.text.contains("12/12") and hint.error.text.contains("尚未加载") and hint.error.text.contains(state.container_error), "orientation and errors")
+	state.container_error = "服务端已拒绝上次请求".repeat(9)
+	for i in 4:
+		hud.update_state(state,true)
+		await process_frame
+	check(hint.error.get_line_count() > 1 and hint.error.max_lines_visible == 2,"bounded long diagnostic wraps")
+	check(hint.get_global_rect().end.y < hud.reticle.get_global_rect().position.y,"long plate clears hand and sight")
 	state.remains = []
 	state.container_error = ""
 	hud.equipment_target = {"name":"管架","empty":true}

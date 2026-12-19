@@ -66,15 +66,15 @@ func _draw() -> void:
 	# Passive slots share a rail. Only interactive cells need a hit area.
 	if not on_hud:
 		draw_rect(frame, Palette.HOVER if _hovered else Palette.SURFACE)
-		if _hovered or has_focus():
-			draw_rect(frame.grow(-1), Palette.ACCENT if has_focus() else Palette.MUTED, false, 2)
+		if _hovered:
+			draw_rect(frame.grow(-1), Palette.MUTED, false, 2)
 	elif not item.is_empty():
 		draw_rect(frame, Color(Palette.SURFACE, 0.52))
 	if selected:
 		draw_rect(frame, Color(Palette.ACCENT, 0.16))
 		draw_rect(Rect2(0, 0, size.x, 3), Palette.ACCENT)
 	if picked:
-		draw_rect(frame.grow(-1), Palette.GOOD, false, 2)
+		draw_rect(frame.grow(-1), Palette.GOOD, false, 3)
 	if not item.is_empty():
 		_draw_stack(self, item, size)
 		if not matches and not (_hovered or has_focus() or picked):
@@ -87,6 +87,10 @@ func _draw() -> void:
 			draw_string(Palette.technical_font(), Vector2(4, 14), number, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.CAPTION, Palette.INK)
 		else:
 			_text(self, number, Vector2(4, 14), Palette.CAPTION, Palette.MUTED)
+
+	# Keep keyboard focus outside the selected stack and active hotkey markers.
+	if not on_hud and has_focus():
+		draw_rect(frame.grow(1), Palette.PAPER, false, 2)
 
 static func _text(c: Control, value: String, at: Vector2, px: int, tint: Color) -> void:
 	var font := Palette.technical_font()
@@ -116,8 +120,11 @@ static func _draw_stack(c: Control, stack: Dictionary, extent: Vector2) -> void:
 			_text(c, str(stack.durability), Vector2(extent.x - 21, extent.y - 10), Palette.CAPTION, tint)
 	else:
 		var count := str(stack.quantity)
-		var width := Palette.technical_font().get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, Palette.BODY).x
-		_text(c, count, extent - Vector2(width + 3, 4), Palette.BODY, Palette.PAPER)
+		# The tooltip and details retain the exact stack count.
+		if count.length() > 5: count = "99999+"
+		var pixels := Palette.CAPTION if count.length() > 4 else Palette.BODY
+		var width := Palette.technical_font().get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+		_text(c, count, extent - Vector2(width + 3, 4), pixels, Palette.PAPER)
 
 static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> void:
 	Icons.draw_icon(canvas, item_data, rect)

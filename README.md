@@ -53,6 +53,9 @@ just client
 | Shift + 点击 | 快速转移或存取 |
 | 背包或箱子中的方向键、Enter、空格 | 方向键从当前快捷格开始选择，Enter 对应左键，空格对应右键，Shift + Enter 快速转移 |
 | R / P / B / J | 切换设备朝向 / 两点铺管 / 罐塔规格 / 蒸馏设计器 |
+| PgUp / PgDn | 在设置、行动记录、设备检查或蒸馏设计器中翻页，查看记录时保留聊天草稿 |
+| F6 / Shift + F6 | 在建造规格和蒸馏设计器中切换到下一项 / 上一项，Tab 仍切到背包 |
+| 设备检查中的 Tab / Shift + Tab | 前后切换控件。阀门的勾号标记已生效的开度，金框标记焦点 |
 | `/`、Enter、Esc | 输入指令、发送消息、取消选择或返回菜单 |
 
 ### 生存角色与遗物
@@ -134,6 +137,14 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 近看可见沙上的干草、黏土与水岸的灯心草、雪地露出的岩块，以及林下散落的枯叶和碎石。它们根据客户端已知的方块和邻水情况分布，也会出现在材料相同的人造地面。小物仅供显示，沿用 `EXA_VEGETATION=0` 总开关，关闭后建筑不变。
 
 ## 验证
+
+**V12 界面与操作提示**　在干净的 PowerShell 中使用已安装的扩展，先运行下方[界面回归](#界面回归)。图形短测在新建的隔离单人世界读取游戏视口，仅使用虚拟输入。逐次检查日志与退出码，遇设备丢失或驱动错误立即停止。
+
+```powershell
+godot --path godot --resolution 1280x800 --audio-driver Dummy --disable-vsync --max-fps 60 --script res://tests/review_v12.gd
+```
+
+`V12_PATH` 指向 `target/v12/` 内的本次输出。依次拍摄 1280×800 / 100%、1280×720 / 110%、800×500 / 125%，宽屏画布为 1152×720。自由鼠标、昼夜储罐预览、背包、行动记录和蒸馏计算使用实际单人会话，阀门读数与冲突提示由脚本注入。三行 `V12_TIME` 依次为固定储罐机位的视口 GPU、渲染 CPU 与帧间隔毫秒 p50 / p95。详见 [PLAN](PLAN.md#验证记录)。
 
 **V11 角色与第一人称动作**　默认启用。近看玩家戴黄铜色工帽，敌人穿暗红兜帽。移动时肘膝弯曲，转向时头部先于躯干，掉血时上身后仰。挥击、采掘、放置和拾取手势只表示操作意图，命中看战斗记录。放置扬尘和拾取亮屑沿用 V6 的状态核对。启动前设 `EXA_V11=0` 可对照 V6 造型与动作，`EXA_V6=0` 同时移除两代手部和动作特效。开关独立于设置里的界面动效。
 
@@ -324,7 +335,9 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 
 默认截图位于 `target/{water,lighting,river}-review/`。水面专项检查浅滩、侧壁与天空反射，光照专项对照静态云层、阴影和设备高光。河道专项固定同一批区块与 HUD，比较 `*-v1.png` 和 `*-v2.png`，并将计时写入 `metrics.json`。V1 对照恢复旧材质与日光，仍沿用拆分后的网格。单独设置 `EXA_WATER=0` 只关闭新水面。
 
-**界面回归**　在源码目录使用已安装的扩展，运行 `godot --headless --audio-driver Dummy --path godot --script res://tests/interface_feedback.gd`。脚本在 `target/` 隔离配置和单人世界，串联菜单、HUD、箱子、设备、蒸馏与重连，检查反馈开关和 Dummy 混音。确认日志无错误、退出码为零且有 `INTERFACE_FEEDBACK=PASS`。无窗口运行不会占用桌面鼠标。
+### 界面回归
+
+在源码目录使用已安装的扩展，运行 `godot --headless --audio-driver Dummy --path godot --script res://tests/interface_feedback.gd`。脚本在 `target/` 隔离配置和单人世界，串联菜单、HUD、箱子、设备、蒸馏与重连，检查反馈开关和 Dummy 混音。确认日志无错误、退出码为零且有 `INTERFACE_FEEDBACK=PASS`。无窗口运行不会占用桌面鼠标。
 
 替换为 `res://tests/menu.gd` 检查菜单布局、数字输入、键盘焦点、展示场景隔离和反复进出，`res://tests/interface_scale.gd` 检查缩放、旧配置和转向。`just godot-containers` 生成出生点数据并检查拖放、分堆、键盘转移、箱子重开和聊天焦点。
 
@@ -334,7 +347,7 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 
 运行 `godot --headless --audio-driver Dummy --path godot --script res://tests/distillation.gd` 检查稳态求解、图表联动、导入、缩放、取消及范围外诊断。用 `just godot-column` 和 `just godot-column-loop` 分别准备隔离测试数据并检查两种塔的建造与接管。
 
-图形检查需要实际 GPU 会话。需要截图时可在专用桌面运行 `& $env:GODOT_BIN --path godot --script res://tests/containers.gd`。游戏会捕获鼠标，需保持窗口在前台。测试切换 1280×720 和 800×500，将 HUD、背包、箱子及日志的游戏画面保存到 `CONTAINER_CAPTURE_DIR`。宽屏截图为 1152×720，不含窗口两侧的黑边。
+图形检查需要实际 GPU 会话。箱子截图可用 `godot --path godot --resolution 1280x800 --audio-driver Dummy --disable-vsync --max-fps 60 --script res://tests/containers.gd`。脚本模拟游戏控制，不捕获系统鼠标。测试切换 1280×720 和 800×500，将 HUD、背包、箱子及日志的游戏画面保存到 `CONTAINER_CAPTURE_DIR`。宽屏截图为 1152×720，不含窗口两侧的黑边。
 
 远景检查可用 `EXA_VISUAL_PATH` 指定截图目录。完整远景验收需取消 `EXA_HORIZON_QUICK`，设为 `1` 只检查近区和保护圈。实机键鼠、DPI 和双窗口验收进度见 [PLAN.md](PLAN.md)。
 

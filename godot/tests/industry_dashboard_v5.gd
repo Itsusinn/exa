@@ -172,6 +172,15 @@ func run() -> void:
 			check(screen.encloses(view.panel.get_global_rect()) and screen.encloses(view.panel_close.get_global_rect()),"panel fits scaled small viewport %s %d" % [scale,kind])
 			if kind == Kind.VALVE:
 				check(view.valve_controls.get_global_rect().end.x <= view.panel_close.get_global_rect().position.x,"all five presets fit next to return")
+				check(view.valve_buttons[1].text.contains("✓") and view.valve_buttons[1].disabled,"mark authoritative preset separately from focus")
+				var footer := view.panel_close.get_global_rect()
+				view._feedback("设备设置已被其他操作更新，请读取当前设置。".repeat(3),true)
+				device.reading.flow_m3_s = -123456789.123456
+				view._describe(device)
+				for i in 4: await process_frame
+				check(view.panel_close.get_global_rect() == footer and not footer.intersects(view.feedback.get_global_rect()),"long feedback leaves footer in place")
+				if view.v5:
+					check(view.dashboard.primary.text.contains("-123456789123.456 L/s") and view.dashboard.primary.get_line_count() == 1,"long signed flow stays with its unit")
 			if not view.v5: continue
 			view.detail_switch.button_pressed = true
 			for i in 3: await process_frame

@@ -55,6 +55,12 @@ func check_workspace(page: String) -> void:
 func check_scale() -> void:
 	await layout()
 	var bounds := root.get_visible_rect()
+	hud.update_state(state,false)
+	await process_frame
+	var cue: Label = hud.mouse_hint
+	check(cue.visible and cue.mouse_filter == Control.MOUSE_FILTER_IGNORE and not hud.interaction_hint.visible,"free mouse cue replaces targeting")
+	check(bounds.encloses(cue.get_global_rect()) and not cue.get_global_rect().has_point(bounds.get_center()) and not cue.get_global_rect().intersects(hud.hotbar.get_global_rect()),"free mouse cue clears sight and rail")
+	await layout()
 	for control in [hud.hotbar, hud.top, hud.vitals, hud.held_name, hud.reticle, hud.interaction_hint]:
 		check(control.is_visible_in_tree() and bounds.encloses(control.get_global_rect()), "visible and inside canvas " + control.name)
 	check(not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "flight and critical HP clear rail")
@@ -128,7 +134,7 @@ func run() -> void:
 	hud.container_target = {"position":Vector3i.ZERO}
 	hud.update_state(state, true)
 	hud.held_until = 0
-	for size in [Vector2i(800,500), Vector2i(1280,720), Vector2i(1280,800)]:
+	for size in [Vector2i(2560,1600), Vector2i(800,500), Vector2i(1280,720), Vector2i(1280,800)]:
 		root.size = size
 		for index in 4:
 			hud.menu.ui_scale.select(index)

@@ -31,7 +31,14 @@ func _init() -> void:
 	add_theme_constant_override("separation",Palette.GAP)
 	add_child(header)
 	header.add_theme_constant_override("separation",2)
-	heading = _label(header,Palette.ACCENT,Palette.TITLE)
+	var title := HBoxContainer.new()
+	header.add_child(title)
+	heading = _label(title,Palette.ACCENT,Palette.TITLE)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var navigation := _label(title,Palette.MUTED,Palette.CAPTION)
+	navigation.autowrap_mode = TextServer.AUTOWRAP_OFF
+	navigation.text = "Tab 切换    PgUp / PgDn 翻页"
+	navigation.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	heading.theme_type_variation = Palette.HEADING
 	status = _label(header,Palette.PAPER,Palette.BODY)
 	var card := PanelContainer.new()
@@ -52,6 +59,7 @@ func _init() -> void:
 	row.add_child(data)
 	primary = _label(data,Palette.PAPER,Palette.TITLE)
 	primary.add_theme_font_override("font",Palette.technical_font())
+	primary.resized.connect(_fit_reading)
 	level = ProgressBar.new()
 	level.custom_minimum_size.y = 9
 	level.show_percentage = false
@@ -61,6 +69,7 @@ func _init() -> void:
 	level.add_theme_stylebox_override("fill",Palette.box(Palette.GOOD,0))
 	data.add_child(level)
 	metrics = _label(data,Palette.PAPER,Palette.BODY)
+	metrics.add_theme_constant_override("line_spacing",4)
 	metrics.add_theme_font_override("font",Palette.technical_font())
 	for i in 2:
 		passages.append(_label(data,Palette.PAPER,Palette.BODY))
@@ -173,7 +182,18 @@ func display(device: Dictionary, supported_pipe: bool) -> void:
 	metrics.visible = not values.is_empty()
 	setting.visible = not setting.text.is_empty()
 	_show_passages(kind,thermal,device.thermal_control)
+	_fit_reading()
 	schematic.queue_redraw()
+
+func _fit_reading() -> void:
+	# Preserve the sign, precision and unit. Only step down for wide readings.
+	if primary.size.x <= 0: return
+	var font := Palette.technical_font()
+	var pixels := Palette.TITLE
+	while pixels > Palette.BODY and font.get_string_size(primary.text,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x > primary.size.x:
+		pixels -= 4
+	if primary.get_theme_font_size("font_size") != pixels:
+		primary.add_theme_font_size_override("font_size",pixels)
 
 func _show_passages(kind: int, thermal: Dictionary, enabled: bool) -> void:
 	for label in passages:

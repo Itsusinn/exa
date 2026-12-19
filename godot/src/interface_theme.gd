@@ -65,6 +65,12 @@ static func box(color: Color, margin: int = INSET) -> StyleBoxFlat:
 	style.content_margin_bottom = margin
 	return style
 
+static func caption_plate() -> StyleBoxFlat:
+	var plate := box(Color(INK, 0.91), 5)
+	plate.content_margin_left = 12
+	plate.content_margin_right = 12
+	return plate
+
 static func _frame(color: Color, edge: Color, margin: int) -> StyleBoxFlat:
 	var style := box(color, margin)
 	style.set_border_width_all(1)
@@ -110,7 +116,10 @@ static func create() -> Theme:
 	_action(result, PRIMARY, ACCENT, ACCENT, Color("f6ce8e"), INK)
 	result.set_font("font", PRIMARY, display_font())
 	var bright_focus := focus.duplicate() as StyleBoxFlat
-	bright_focus.border_color = PAPER
+	bright_focus.border_color = INK
+	bright_focus.set_border_width_all(3)
+	bright_focus.draw_center = false
+	bright_focus.set_expand_margin_all(-2)
 	result.set_stylebox("focus", PRIMARY, bright_focus)
 	_action(result, QUIET, Color.TRANSPARENT, Color.TRANSPARENT, HOVER, PAPER)
 	_action(result, STOP, Color("392725"), Color("975b4d"), Color("58332c"), DANGER)
@@ -133,7 +142,12 @@ static func create() -> Theme:
 		result.set_color("font_placeholder_color", type, MUTED)
 		result.set_color("caret_color", type, ACCENT)
 		result.set_color("selection_color", type, Color(ACCENT, 0.32))
-	result.set_stylebox("focus", "HSlider", focus)
+	for type in ["Tree", "RichTextLabel", "HSlider"]:
+		result.set_stylebox("focus", type, focus)
+	var track := box(Color(INK, 0.7), 5)
+	result.set_stylebox("scroll", "VScrollBar", track)
+	for state in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		result.set_stylebox(state, "VScrollBar", box(MUTED if state == "grabber" else ACCENT, 4))
 	result.set_stylebox("slider", "HSlider", box(BORDER, 4))
 	result.set_stylebox("grabber_area", "HSlider", box(GOOD, 4))
 	result.set_stylebox("grabber_area_highlight", "HSlider", box(ACCENT, 4))
