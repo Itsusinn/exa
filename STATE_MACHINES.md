@@ -14,6 +14,8 @@
 | 生存食水 | [Needs](server/src/voxel/needs.rs) 从正常消耗进入零值抢救期，再进入持续扣血。两项都大于零才清除倒计时。扣至零 HP 走原有死亡结算 | 离线或死亡时停止消耗。继任在已验证的角色切换后重置身体并发食水，保留 UUID 的领取和采果时间。区域再生使用世界时钟 |
 | 生存短休 | [Rest](server/src/voxel/recovery.rs) 从无动作到原地短休，开始请求号就是动作 ID。沿用食水请求的连接、世代与去重检查，取消须匹配当前动作，无需背包版本一致。到时、主动取消、移动跳跃、攻击、采掘放置、受伤、返回出生点或断线即结束 | 运动和饥渴先结算，敌人攻击与死亡结算后才允许存活且仍在休息者恢复一次。聊天和菜单不暂停。动作仅属于当前连接，疲劳和回血余量随世代保存，离线冻结，继任重置。本人快照不改变生命切换和运动确认 |
 | 生存体温 | [Thermal](server/src/voxel/thermal.rs) 每 30 个存活在线步按服务端脚位和日历取样，低于 36、35、33°C 依次进入寒冷、失温、严重失温，回暖时按同一阈值退出。遮顶、三面围挡、雪冰和活动按下一次取样刷新，首次采样前显示感知中 | 寒冷隔步累计回血，失温暂停并延长近战间隔。严重失温持续 150 步走统一受伤路径，回到 33°C 清零计时。敌人攻击后统一结算死亡、遗物和剩余短休。体温和秒内余量按世代保存，离线和死亡冻结，继任重置。本人快照中的趋势与庇护不入档，沙盒和漫游不结算 |
+| 生存外伤 | [Injuries](server/src/voxel/injury.rs) 在 NPC 命中时轮换部位，新增损伤并进入流血，包扎后止血，短休恢复到零后解除包扎，同部位再受击可重新流血。腿伤在[共享运动](simulation/src/lib.rs)中生效，权威快照先更新伤势再[重放](client-core/src/voxel.rs) | 饥渴、低温、失血和敌人命中依次走 hurt，零 HP 后不再扣血。失血余量、部位序号和伤势按世代保存，离线及死亡冻结。沙盒和漫游没有外伤 |
+| 自救 | [Dressing](server/src/voxel/injury.rs) 与短休互斥，开始请求号标识动作。仅本人流血部位可开始，90 步内持续检查背包版本、槽位和绷带 ID。主动取消须匹配动作号，移动、攻击、方块操作、传送、受伤或背包变化中断 | 单纯失血仍可包扎。敌人和死亡先结算，存活到最后一步才原子止血、扣一件并更新版本。断线不续，继任无伤。仅向本人发进度和反馈 |
 | 暂停和死亡 | [Activity、LifePhase、Pursuit](server/src/voxel/mod.rs) 由在线人数、死亡记录、位置、生命值和视线推导。NPC 接近和攻击距离有交集 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](server/src/voxel/survival.rs)，按世代确认下一角色 |
 | 保存、重开与迁移 | [Checkpoints](server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。旧档先验证和备份 |
 
@@ -23,7 +25,7 @@
 | --- | --- | --- |
 | 菜单与焦点 | [menu.gd](godot/src/menu.gd) 的 `show_page` 统一切页和焦点，settings 记住返回页。busy 的取消能力取决于当前流程 | 连接可取消，退出保存不可取消。画质预设、自定义、界面缩放和动效偏好独立于当前页面 |
 | 世界输入 | [Pointer](godot/src/main.gd) 从 FREE 经主动点击进入 CAPTURED，脚本使用 VIRTUAL | 失焦、死亡或打开面板时清空按键和动作。首次点击只接管视角，只有持有系统指针时才释放 |
-| 背包、聊天和箱子 | [Overlay](godot/src/hud.gd) 互斥显示 NONE、INVENTORY、JOURNAL、REQUESTING_CHEST、CHEST | 只接受请求位置的箱子。等待超过 3 秒可关闭，已开箱子以服务端快照为准。关闭后迟到的快照不能自行重开 |
+| 背包、聊天和箱子 | [Overlay](godot/src/hud.gd) 互斥显示 NONE、INVENTORY、BODY、JOURNAL、REQUESTING_CHEST、CHEST | 只接受请求位置的箱子。等待超过 3 秒可关闭，已开箱子以服务端快照为准。关闭后迟到的快照不能自行重开 |
 | 食用、饮用、领取与采果 | [会话](client/src/session.rs)成功入队才推进独立请求号。[权威处理](server/src/voxel/needs.rs)核对连接 ID、存活世代、请求号、库存版本和物品或射线目标，先在副本试算，再整体提交。快照携带本人最近一次处理结果 | 相同或更早的请求号不重复处理。失败也占用请求号，断线不重发。换代清理回复，背包、箱子、编辑与设备命令也检查世代。运动确认序号不参与物品操作 |
 | 选取、分堆、拖放 | [container_panel.gd](godot/src/container_panel.gd) 用空选择或带来源、数量及版本的载荷表示操作。快捷转移独立发命令 | 版本变化或取消清除选择。[服务端](server/src/voxel/containers.rs) 重验位置、版本、可达性和容量 |
 | 采掘、放置、拾取反馈 | [Observation](godot/src/action_effects.gd) 从 IDLE 进入 WAITING，重叠操作进入 AMBIGUOUS，850 ms 后允许再次归因 | 只对原目标和相符的权威变化播放反馈。换人、掉线、拒绝、失去地形或版本跳变都放弃归因。[手部动作](godot/src/first_person_view.gd) 只表示意图 |
@@ -66,4 +68,4 @@
 - 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [README](README.md#界面回归)。
 - 工业运行 `just godot-industry-route`、`just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`、`just godot-distillation`。跨场景复查要覆盖取消后重开、旧回复晚到和断线清理。
 
-此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-C 使用协议 28 与世界版本 22。
+此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-D 使用协议 29 与世界版本 23。

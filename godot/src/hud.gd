@@ -36,7 +36,10 @@ var held_name: Label
 var container_panel: ContainerPanel
 # These views share the inventory layer. A closed or superseded request
 # must never reopen a chest from an unrelated snapshot.
-enum Overlay { NONE, INVENTORY, JOURNAL, REQUESTING_CHEST, CHEST }
+var body_button: Button
+var body_page := preload("res://src/body_panel.gd").new()
+var last_feedback := ""
+enum Overlay { NONE, INVENTORY, BODY, JOURNAL, REQUESTING_CHEST, CHEST }
 var overlay := Overlay.NONE
 var _requested_chest := Vector3i.ZERO
 var _requested_at := 0
@@ -51,10 +54,10 @@ var container_wanted: bool:
 		if value: overlay = Overlay.REQUESTING_CHEST
 		elif overlay == Overlay.REQUESTING_CHEST: overlay = Overlay.NONE
 var inventory_open: bool:
-	get: return overlay in [Overlay.INVENTORY, Overlay.JOURNAL]
+	get: return overlay in [Overlay.INVENTORY, Overlay.BODY, Overlay.JOURNAL]
 	set(value):
 		if value and overlay != Overlay.JOURNAL: overlay = Overlay.INVENTORY
-		elif not value and overlay in [Overlay.INVENTORY, Overlay.JOURNAL]: overlay = Overlay.NONE
+		elif not value and overlay in [Overlay.INVENTORY, Overlay.BODY, Overlay.JOURNAL]: overlay = Overlay.NONE
 var log_open: bool:
 	get: return overlay == Overlay.JOURNAL
 	set(value):
@@ -333,11 +336,14 @@ func _build_inventory(root: Control) -> void:
 	container_panel = panel
 	panel.carry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(panel.carry)
+	body_button = button(header, "身体  B", toggle_body)
 	log_button = button(header, "行动记录与聊天", _toggle_journal)
 	inventory_close = button(header, "关闭  Esc", container_close_requested.emit)
 	inventory_close.theme_type_variation = Palette.QUIET
 	inventory_close.custom_minimum_size.x = 96
 	content.add_child(panel)
+	content.add_child(body_page)
+	body_page.hide()
 
 	communications = VBoxContainer.new()
 	content.add_child(communications)
@@ -390,6 +396,14 @@ func chest_should_close(snapshot: Dictionary, now: int) -> bool:
 		Overlay.CHEST:
 			return snapshot.get("position") != _requested_chest
 	return false
+
+func toggle_body() -> void:
+	if overlay == Overlay.BODY:
+		overlay = Overlay.INVENTORY
+	elif overlay == Overlay.INVENTORY and body_button.is_visible_in_tree():
+		overlay = Overlay.BODY
+		panel.clear_selection()
+	feedback.reveal(inventory_layer)
 
 func _toggle_journal() -> void:
 	log_open = not log_open
@@ -466,6 +480,7 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 		var color := DANGER if state.cold_blocks_heal else Palette.PAPER
 		if thermal.get_theme_color("font_color") != color:
 			thermal.add_theme_color_override("font_color", color)
+	var bleeding: bool = state.get("wounds",[]).any(func(w): return w.bleeding > 0)
 	var urgent := false
 	if nutrition.visible:
 		nutrition.text = "饱食 %.2f%%    水分 %.2f%%" % [state.food / 100.0, state.water / 100.0]
@@ -474,7 +489,9 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 			fatigue.text += "   近战间隔 %.1f 秒" % (state.melee_ticks / 30.0)
 		if state.rest_id > 0:
 			fatigue.text += "\n短休剩余 %d 秒   Z 结束" % state.rest_remaining
-			if state.get("cold_blocks_heal", false):
+			if bleeding:
+				fatigue.text += "\n需先止血才能恢复"
+			elif state.get("cold_blocks_heal", false):
 				fatigue.text += "\n失温，回暖至 35°C 才回血"
 			elif state.healing_blocked:
 				fatigue.text += "\n饥渴，食水均超 60% 才回血"
@@ -482,7 +499,9 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 				fatigue.text += "\n%d 秒后恢复 1 HP" % state.heal_in
 		else:
 			fatigue.text += "   Z 短休"
-		urgent = mini(state.food,state.water) <= 2000
+		urgent = bleeding or mini(state.food,state.water) <= 2000
+		if bleeding:
+			status += "  流血！Tab → 身体" if not state.dressing_id else "  流血 · 包扎 %.1f 秒" % (state.dressing_remaining / 30.0)
 		if mini(state.food,state.water) <= 6000:
 			var warning := "饥饿" if state.food <= 6000 else ""
 			if state.water <= 6000: warning += " 口渴"
@@ -519,7 +538,8 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 				survival_notice.text += "  %.2f°C %s" % [state.temperature / 100.0, state.cold]
 			if state.rest_id > 0:
 				survival_notice.text += "   短休 %d 秒" % state.rest_remaining
-				if state.get("cold_blocks_heal", false): survival_notice.text += " · 失温暂停回血"
+				if bleeding: survival_notice.text += " · 需先止血"
+				elif state.get("cold_blocks_heal", false): survival_notice.text += " · 失温暂停回血"
 				elif state.healing_blocked: survival_notice.text += " · 饥渴暂停回血"
 				elif state.hp < 100: survival_notice.text += " · %d 秒后恢复 1 HP" % state.heal_in
 		if survival_notice.get_theme_color("font_color") != tone:
@@ -572,6 +592,8 @@ func _changed_stack(slots: Array) -> void:
 func reset_feedback() -> void:
 	feedback.reset()
 	needs_request = 0
+	last_feedback = ""
+	body_page.selected = 0
 	feedback_until = 0
 	previous_hp = -1
 	hurt_until = 0
@@ -597,7 +619,8 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		log_open = false
 		chat.clear()
 		return
-	if state.get("needs_request",0) != needs_request:
+	if state.get("needs_request",0) != needs_request or state.get("needs_feedback","") != last_feedback:
+		last_feedback = state.get("needs_feedback","")
 		needs_request = state.needs_request
 		feedback_until = Time.get_ticks_msec() + 3000
 	if Time.get_ticks_msec() < feedback_until: state.use_feedback = state.needs_feedback
@@ -616,12 +639,19 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	var opening_log := log_open and not communications.visible
 	communications.visible = log_open
 	panel.visible = playing and overlay in [Overlay.INVENTORY, Overlay.CHEST]
-	inventory_layer.visible = panel.visible or log_open
+	body_button.visible = can_read and not log_open and state.get("wounds",[]).size() == 6 and state.game_mode == "survival" and not state.demo
+	body_page.visible = body_button.visible and overlay == Overlay.BODY
+	body_button.text = "返回背包  B" if body_page.visible else "身体  B"
+	inventory_layer.visible = panel.visible or log_open or body_page.visible
 	panel.carry.visible = panel.visible
 	log_button.visible = can_read
 	inventory_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL if log_open else Control.SIZE_FILL
 	inventory_title.text = "行动记录" if log_open else ("箱子" if container_open else "随身物品")
 	log_button.text = "返回背包" if log_open else ("行动记录" if state.demo else "行动记录与聊天")
+	if body_page.visible:
+		inventory_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		inventory_title.text = "身体状况"
+		body_page.update_view(state)
 	if panel.visible: panel.update_view(state,container_open)
 	else: panel.clear_selection()
 	if inventory_layer.visible:

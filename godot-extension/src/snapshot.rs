@@ -11,6 +11,7 @@ pub(super) struct SnapshotCache {
     generation: u64,
     actors: Rows<Actor3d>,
     items: Rows<GroundItem3d>,
+    wounds: Rows<exa_protocol::Wound>,
     remains: Rows<exa_protocol::RemainsView>,
     inventory: Rows<InventoryEntry>,
     slots: Rows<Option<InventoryEntry>>,
@@ -152,6 +153,16 @@ impl GameBridge {
         });
         let survival = m.survival.as_deref();
         let needs = survival.map(|s| &s.needs);
+        let wounds = rows(
+            &mut cache.wounds,
+            needs.into_iter().flat_map(|n| n.wounds.iter()),
+            |w| {
+                vdict! { "damage"=>w.damage, "bleeding"=>w.bleeding, "bandaged"=>w.bandaged }
+                    .into_read_only()
+                    .to_variant()
+            },
+        );
+        let dressing = needs.and_then(|n| n.dressing);
         let rest = needs.and_then(|n| n.rest);
         use exa_protocol::{Cold, Shelter};
         let t = needs.map(|n| n.thermal).unwrap_or_default();
@@ -191,6 +202,9 @@ impl GameBridge {
         // Only the fresh outer dictionary belongs to the caller. Every shared
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
+            "wounds"=>&wounds, "dressing_id"=>dressing.map_or(0, |d| d.action_id as i64),
+            "dressing_part"=>dressing.map_or(-1, |d| d.part as i32),
+            "dressing_remaining"=>dressing.map_or(0,|d| d.remaining), "dressing_ticks"=>exa_protocol::DRESSING_TICKS,
             "food"=>needs.map_or(0,|v|v.food),"water"=>needs.map_or(0,|v|v.water),
             "temperature"=>t.temperature, "temperature_change"=>i32::from(t.change),
             "cold"=>cold, "shelter"=>shelter, "snow_ground"=>t.snow, "high_ground"=>t.high,

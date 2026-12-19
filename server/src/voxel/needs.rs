@@ -112,6 +112,9 @@ impl Player {
         // The verified constructor has already committed slot zero.
         self.inventory.slots[1] = Some(stack(RATION, 2));
         self.inventory.slots[2] = Some(stack(DRINK, 2));
+        self.inventory.slots[8] = Some(stack(BANDAGE, 2));
+        self.injuries = injury::Injuries::new(self.life.generation);
+        self.dressing = None;
         self.needs = Needs {
             claimed: self.needs.claimed,
             foraged: self.needs.foraged,
@@ -141,6 +144,8 @@ impl VoxelWorld {
     pub(super) fn needs_view(&self, p: &Player) -> NeedsView {
         let n = p.needs;
         NeedsView {
+            wounds: p.injuries.wounds,
+            dressing: p.dressing.map(|d| d.view),
             fatigue: p.recovery.fatigue(),
             melee_ticks: p.melee_ticks(),
             thermal: p.thermal_view(),
@@ -174,6 +179,24 @@ impl VoxelWorld {
         }
         let request_id = r.request_id;
         let result = match r.action {
+            NeedsAction::Bandage {
+                part,
+                slot,
+                item_id,
+            } => self
+                .players
+                .get_mut(&id)
+                .unwrap()
+                .start_dressing(request_id, r.revision, part, slot, &item_id),
+            NeedsAction::CancelBandage { action_id } => {
+                let p = self.players.get_mut(&id).unwrap();
+                if p.dressing.is_some_and(|d| d.view.action_id == action_id) {
+                    p.dressing = None;
+                    Ok("已取消包扎，未消耗绷带。".into())
+                } else {
+                    Err(anyhow::anyhow!("该次包扎已结束。"))
+                }
+            }
             NeedsAction::StartRest => self.players.get_mut(&id).unwrap().start_rest(request_id),
             NeedsAction::CancelRest { action_id } => {
                 self.players.get_mut(&id).unwrap().cancel_rest(action_id)
@@ -202,7 +225,10 @@ impl VoxelWorld {
             Ok(())
         };
         let message = match r.action {
-            NeedsAction::StartRest | NeedsAction::CancelRest { .. } => unreachable!(),
+            NeedsAction::Bandage { .. }
+            | NeedsAction::CancelBandage { .. }
+            | NeedsAction::StartRest
+            | NeedsAction::CancelRest { .. } => unreachable!(),
             NeedsAction::Use { slot, item_id } => {
                 let cell = bag.slots.get_mut(slot as usize).context("无效槽位。")?;
                 let item = cell
@@ -223,8 +249,9 @@ impl VoxelWorld {
                 anyhow::ensure!(view.claim_in == 0, "还需 {} 秒才能领取。", view.claim_in);
                 add(RATION)?;
                 add(DRINK)?;
+                add(BANDAGE)?;
                 n.claimed = Some(self.clock);
-                "已领取口粮和饮用水各一份。".into()
+                "已领取口粮、饮用水和绷带各一份。".into()
             }
             NeedsAction::Gather {
                 target,
@@ -434,6 +461,7 @@ mod tests {
         let original = p.inventory.clone();
         p.inventory.slots.fill(Some(stack(RATION, 64)));
         p.inventory.slots[0] = None;
+        p.inventory.slots[1] = None; // Room for food and water, but no bandage.
         let before = p.inventory.clone();
         w.needs_request(1, request(1, 0, NeedsAction::Claim));
         assert_eq!(w.players[&1].inventory, before);
@@ -448,6 +476,7 @@ mod tests {
                 },
             );
             assert_eq!(w.players[&id].inventory.slots[2], Some(stack(DRINK, 3)));
+            assert_eq!(w.players[&id].inventory.slots[8], Some(stack(BANDAGE, 3)));
         }
         let p = w.players.get_mut(&1).unwrap();
         p.hp = 2;

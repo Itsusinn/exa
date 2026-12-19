@@ -96,6 +96,18 @@ func check_scale() -> void:
 	check(notice.text.contains("30/100") and notice.mouse_filter == Control.MOUSE_FILTER_IGNORE, "HP without focus")
 	check(bounds.encloses(notice.get_global_rect()) and not notice.get_global_rect().intersects(hud.panel.get_global_rect()), "warning clears backpack")
 	check_workspace("bag")
+	state.wounds = []
+	for i in 6: state.wounds.append({"damage":100,"bleeding":3,"bandaged":false})
+	await layout()
+	hud.toggle_body()
+	await layout()
+	var shell: Rect2 = hud.inventory_layer.get_global_rect()
+	check(hud.body_page.is_visible_in_tree() and not hud.panel.visible and not hud.chat.has_focus(), "body replaces backpack without chat")
+	check(bounds.encloses(shell) and bounds.encloses(notice.get_global_rect()) and not shell.intersects(notice.get_global_rect()), "body and critical bleeding warning fit")
+	check(notice.text.contains("流血") and hud.body_page.action.disabled, "urgent bleeding and empty bandage slot")
+	for target in hud.body_page.targets:
+		check(shell.encloses(target.get_global_rect()) and target.text.contains("流血 3 级"),"body location fits")
+	state.wounds = []
 	hud.log_open = true
 	await layout()
 	check(notice.visible and not notice.get_global_rect().intersects(hud.communications.get_global_rect()), "warning clears journal")
@@ -138,7 +150,7 @@ func run() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await process_frame
-	check(drawn == 40 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
+	check(drawn == 41 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
 	for pair in [[12,Palette.DANGER],[13,Palette.ACCENT],[30,Palette.ACCENT],[31,Palette.GOOD]]:
 		check(Slot.condition_color({"durability":pair[0], "durability_max":60}) == pair[1], "tool condition at %d" % pair[0])
 	canvas.queue_free()

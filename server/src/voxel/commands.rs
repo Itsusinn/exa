@@ -122,8 +122,8 @@ impl VoxelWorld {
         let command = parse(text, p.body.position)?;
         if self.mode == GameMode::Survival {
             match command {
-                Command::Help => return Ok("生存模式指令 /spawn、/help。出生区 K 领食水，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或采果。Z 原地短休或结束，移动和受击会打断。".into()),
-                Command::Spawn => p.rest = None,
+                Command::Help => return Ok("生存模式指令 /spawn、/help。出生区 K 领食水与绷带，Tab 身体页包扎，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或采果。Z 原地短休或结束，移动和受击会打断。".into()),
+                Command::Spawn => { p.rest = None; p.interrupt_dressing("传送打断包扎。"); },
                 _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),
             }
         } else if command == Command::Help {

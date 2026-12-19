@@ -984,7 +984,9 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
                 );
                 if state.inventory.revision == initial.inventory.revision + 1 {
                     if revision == 0 {
-                        assert_eq!(state.inventory.len(), 2);
+                        assert_eq!(state.inventory.len(), 3);
+                        let medical = state.inventory.slots[8].as_ref().unwrap();
+                        assert_eq!((medical.item_id.as_str(), medical.quantity), (BANDAGE, 2));
                         donated = Some(starter);
                     } else {
                         assert_eq!(state.inventory.slots[0], Some(starter));
@@ -1581,4 +1583,209 @@ async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
     })
     .await
     .expect("shared shelter QUIC timeout");
+}
+
+#[tokio::test]
+async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
+    tokio::time::timeout(Duration::from_secs(40), async {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/injury-quic")
+            .join(format!("{}.bin", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let manager = Arc::new(Mutex::new(
+            VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
+        ));
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+        let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+        let alice = login_uuid(&mut s1, &mut r1, "Alice", [1; 16]).await;
+        login_uuid(&mut s2, &mut r2, "Bob", [2; 16]).await;
+        // Continuously drain Bob's stream including cold-start terrain. A stalled
+        // peer should be disconnected by the bounded server, not used as an observer.
+        let observer = tokio::spawn(async move {
+            let mut positions = Vec::new();
+            loop {
+                let s = snapshot(&mut r2, 0).await;
+                let n = s.survival.unwrap().needs;
+                assert_eq!(n.wounds, [Wound::default(); 6]);
+                assert!(n.dressing.is_none());
+                if let Some(a) = s.actors.iter().find(|a| a.id == alice) {
+                    if a.hp == 96 {
+                        positions.push(a.position);
+                    }
+                } else if !positions.is_empty() {
+                    return positions;
+                }
+            }
+        });
+        let mut model = exa_client_core::voxel::Client3d::default();
+        model.apply(ServerMessage::Welcome3d {
+            player_id: alice,
+            seed: 0,
+            rotation: [0.; 2],
+        });
+        // Reach a real NPC on the default seed. No privileged wound injection.
+        let mut seq = 0;
+        loop {
+            let msg = read_message(&mut r1).await.unwrap();
+            let current = matches!(&msg,ServerMessage::World3d(s) if s.seq==seq);
+            model.apply(msg);
+            if !current || !model.ready {
+                continue;
+            }
+            if model.hp < 100 {
+                break;
+            }
+            assert!(seq < 350, "enemy unreachable at {:?}", model.body.position);
+            let pos = model.body.position;
+            let target = model
+                .actors
+                .iter()
+                .filter(|a| a.kind == 1)
+                .min_by(|a, b| {
+                    exa_simulation::distance(pos, a.position)
+                        .total_cmp(&exa_simulation::distance(pos, b.position))
+                })
+                .unwrap()
+                .position;
+            let yaw = (target[0] - pos[0]).atan2(pos[2] - target[2]);
+            let mut packet = None;
+            model
+                .input(
+                    PlayerInput {
+                        forward: 1.,
+                        yaw,
+                        jump: true,
+                        ..Default::default()
+                    },
+                    |msg| {
+                        packet = Some(msg);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            seq += 1;
+            write_message(&mut s1, &packet.unwrap()).await.unwrap();
+        }
+        assert_eq!(model.hp, 96);
+        assert_eq!(model.survival.as_ref().unwrap().needs.wounds[4].damage, 16);
+        write_message(
+            &mut s1,
+            &ClientMessage::Chat3d {
+                text: "/spawn".into(),
+            },
+        )
+        .await
+        .unwrap();
+        loop {
+            model.apply(read_message(&mut r1).await.unwrap());
+            if model.body.grounded
+                && model.survival.as_ref().unwrap().needs.near_spawn
+                && model.terrain.nearby_known(model.body.position)
+            {
+                break;
+            }
+        }
+        let motion = PlayerInput {
+            strafe: 1.,
+            ..Default::default()
+        };
+        let stalled = manager.lock().await;
+        for _ in 0..2 {
+            let mut packet = None;
+            model
+                .input(motion, |msg| {
+                    packet = Some(msg);
+                    Ok(())
+                })
+                .unwrap();
+            write_message(&mut s1, &packet.unwrap()).await.unwrap();
+        }
+        let predicted = model.body;
+        assert!((predicted.velocity[0] - exa_simulation::SPEED * 0.96).abs() < 1e-5);
+        drop(stalled);
+        let first = snapshot(&mut r1, seq + 1).await;
+        assert_eq!(first.seq, seq + 1);
+        model.apply(ServerMessage::World3d(first));
+        assert_eq!(model.pending.len(), 1);
+        assert_eq!(model.body, predicted);
+        let second = snapshot(&mut r1, seq + 2).await;
+        assert_eq!(second.body, predicted);
+        model.apply(ServerMessage::World3d(second));
+        assert!(model.pending.is_empty());
+        let dress = |player_id, request_id| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id,
+                generation: 1,
+                request_id,
+                revision: 0,
+                action: NeedsAction::Bandage {
+                    part: BodyPart::LeftLeg,
+                    slot: 8,
+                    item_id: BANDAGE.into(),
+                },
+            })
+        };
+        write_message(&mut s1, &dress(alice, 1)).await.unwrap();
+        loop {
+            let n = snapshot(&mut r1, seq + 2).await.survival.unwrap().needs;
+            if n.request_id == 1 {
+                assert!(n.dressing.is_some(), "{}", n.feedback);
+                break;
+            }
+        }
+        c1.close(0u32.into(), b"disconnect during treatment");
+        while manager.lock().await.player_count() != 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(observer.await.unwrap().contains(&predicted.position));
+        let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
+        let (mut s3, mut r3) = c3.open_bi().await.unwrap();
+        let next = login_uuid(&mut s3, &mut r3, "Alice", [1; 16]).await;
+        let resumed = snapshot(&mut r3, 0).await;
+        let n = resumed.survival.unwrap().needs;
+        assert!(n.dressing.is_none() && n.wounds[4].bleeding == 1);
+        assert_eq!(resumed.inventory.slots[8].as_ref().unwrap().quantity, 2);
+        for packet in [dress(alice, 99), dress(next, 1), dress(next, 1)] {
+            write_message(&mut s3, &packet).await.unwrap();
+        }
+        loop {
+            let s = snapshot(&mut r3, 0).await;
+            let n = s.survival.unwrap().needs;
+            if n.request_id == 0 {
+                continue;
+            }
+            assert_eq!(n.request_id, 1);
+            if n.dressing.is_some() {
+                continue;
+            }
+            assert!(n.wounds[4].bandaged, "{}", n.feedback);
+            assert_eq!(s.inventory.slots[8].as_ref().unwrap().quantity, 1);
+            assert_eq!(s.inventory.revision, 1);
+            break;
+        }
+        write_message(&mut s3, &dress(next, 1)).await.unwrap();
+        write_message(&mut s3, &dress(next, 2)).await.unwrap();
+        loop {
+            let s = snapshot(&mut r3, 0).await;
+            let n = s.survival.unwrap().needs;
+            if n.request_id == 2 {
+                assert!(n.dressing.is_none());
+                assert_eq!(s.inventory.revision, 1);
+                assert_eq!(s.inventory.slots[8].as_ref().unwrap().quantity, 1);
+                break;
+            }
+        }
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("injury QUIC timeout");
 }

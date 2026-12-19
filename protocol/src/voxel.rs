@@ -108,8 +108,49 @@ pub struct RemainsView {
     pub reachable: bool,
 }
 
+/// Discriminants also index the fixed, owner-only wound array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum BodyPart {
+    Head,
+    Torso,
+    LeftArm,
+    RightArm,
+    LeftLeg,
+    RightLeg,
+}
+
+impl BodyPart {
+    pub const ALL: [Self; 6] = [
+        Self::Head,
+        Self::Torso,
+        Self::LeftArm,
+        Self::RightArm,
+        Self::LeftLeg,
+        Self::RightLeg,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wound {
+    pub damage: u8,
+    pub bleeding: u8,
+    pub bandaged: bool,
+}
+
+pub const DRESSING_TICKS: u8 = 90;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DressingView {
+    pub action_id: u64,
+    pub part: BodyPart,
+    pub remaining: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NeedsView {
+    pub wounds: [Wound; 6],
+    pub dressing: Option<DressingView>,
     pub thermal: ThermalView,
     pub fatigue: u16,
     pub melee_ticks: u8,

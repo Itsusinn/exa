@@ -51,7 +51,10 @@ func return_to_bag(where: Vector3) -> bool:
 	# through them with ordinary melee input before sending the pickup.
 	for i in range(480):
 		if scene.state.dead or not scene.state.ready: return false
-		if scene.state.remains.any(func(bag): return bag.reachable): return true
+		if scene.state.remains.any(func(bag): return bag.reachable):
+			# A mid-jump snapshot can become unreachable during screenshot capture.
+			await settle(func(): return scene.state.grounded and scene.state.pending == 0,60)
+			if scene.state.remains.any(func(bag): return bag.reachable): return true
 		var nearest := 2.35
 		var target: Dictionary = {}
 		for actor in scene.state.actors:
@@ -237,6 +240,69 @@ func run() -> void:
 	print("THERMAL_SPAWN=",scene.state.temperature," ",scene.state.shelter," V7=",OS.get_environment("EXA_V7"))
 	await provisions()
 	await short_rest()
+	await encounter()
+	await first_aid()
+	await encounter()
+	await death_and_return(starter)
+
+func first_aid() -> void:
+	if not check(await settle(func(): return scene.state.wounds[4].bleeding > 0,160), "enemy opens left leg wound"): return
+	check(scene.hud.health_warning.text.contains("流血"),"emergency HUD")
+	press(KEY_SLASH)
+	scene.hud.chat.text = "/spawn"
+	scene.hud.chat.text_submitted.emit("/spawn")
+	press(KEY_TAB)
+	if not check(await settle(func(): return scene.state.near_spawn and scene.state.dressing_id == 0,120), "return to safety with wound"): return
+	await capture("bleeding.png")
+	press(KEY_TAB)
+	scene._process(0.0)
+	await click(scene.hud.body_button)
+	var page = scene.hud.body_page
+	if not check(await settle(func(): return page.is_visible_in_tree(),60),"body tab by mouse"): return
+	await click(page.targets[4])
+	scene._process(0.0)
+	check(page.selected == 4 and page.targets[4].text.contains("流血") and page.targets.size() == 6, "six targets and leg warning")
+	check(not scene.hud.survival_notice.get_global_rect().intersects(page.get_global_rect()) and root.get_visible_rect().encloses(page.get_global_rect()), "body fits below warnings")
+	await click(page.action)
+	if not check(await settle(func(): return scene.state.dressing_id > 0,80), "click starts dressing"): return
+	press(KEY_ENTER)
+	check(await settle(func(): return scene.state.dressing_id == 0 and page.status.text.contains("取消"),80), "keyboard cancels with feedback")
+	check(scene.state.inventory_slots[8].quantity == 3,"cancel costs nothing")
+	press(KEY_ENTER)
+	check(await settle(func(): return scene.state.dressing_id > 0,80),"restart dressing")
+	press(KEY_TAB)
+	scene._process(0.0)
+	Input.action_press("jump")
+	scene._process(1.0/30.0)
+	Input.action_release("jump")
+	check(await settle(func(): return scene.state.dressing_id == 0 and scene.state.grounded and scene.state.needs_feedback.contains("移动"),80),"jump interrupts without consuming")
+	press(KEY_TAB)
+	scene._process(0.0)
+	press(KEY_B)
+	scene._process(0.0)
+	check(page.status.text.contains("移动") and scene.state.inventory_slots[8].quantity == 3, "body reports interruption")
+	press(KEY_B)
+	scene._process(0.0)
+	press(KEY_B)
+	scene._process(0.0)
+	press(KEY_UP)
+	scene._process(0.0)
+	press(KEY_DOWN)
+	scene._process(0.0)
+	press(KEY_ENTER)
+	check(await settle(func(): return page.progress.value > 5 and page.status.text.contains("左腿"),80), "keyboard selects and starts dressing")
+	await capture("dressing.png")
+	check(await settle(func(): return scene.state.wounds[4].bandaged and scene.state.inventory_slots[8].quantity == 2,220), "one bandage spent after completion")
+	check(scene.state.wounds[4].damage == 16 and scene.state.wounds[4].bleeding == 0, "damage persists after treatment")
+	await capture("bandaged.png")
+	press(KEY_TAB)
+	scene._process(0.0)
+	press(KEY_Z)
+	check(await settle(func(): return scene.state.wounds[4].damage == 12,350),"rest heals local injury")
+	press(KEY_Z)
+	scene._process(0.0)
+
+func encounter() -> void:
 	for i in range(300):
 		var nearest := INF
 		var point := Vector3.ZERO
@@ -248,6 +314,8 @@ func run() -> void:
 		if nearest < 1.5 or nearest == INF: break
 		await walk_toward(point)
 	print("ENCOUNTER=",scene.state.body_position)
+
+func death_and_return(starter: Dictionary) -> void:
 	var slash := InputEventKey.new()
 	slash.keycode = KEY_SLASH
 	slash.pressed = true
@@ -281,7 +349,7 @@ func run() -> void:
 		await finish()
 		return
 	check(scene.state.temperature == 3680 and scene.state.cold.is_empty(), "successor starts warm")
-	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 3 and scene.state.claim_in > 0 and scene.state.needs_request == 0 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
+	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 4 and scene.state.claim_in > 0 and scene.state.needs_request == 0 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
 	check(scene.hud.hurt_until == 0 and not feedback.critical, "successor has no previous injury")
 	if scene.v6_enabled:
 		check(scene.first_person.visible and scene.first_person._action.is_empty() and scene.action_effects.pending.is_empty(),"successor starts with a fresh hand pose")

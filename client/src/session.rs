@@ -754,6 +754,11 @@ impl Session {
                     action_id: rest.action_id,
                 });
             }
+            if let Some(d) = self.model.survival.as_ref().and_then(|s| s.needs.dressing) {
+                self.needs(NeedsAction::CancelBandage {
+                    action_id: d.action_id,
+                });
+            }
             self.model.container_error = "未瞄准可操作的方块。".into();
             return;
         };

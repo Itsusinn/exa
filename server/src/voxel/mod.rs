@@ -5,6 +5,7 @@ pub(crate) mod distant;
 mod editing;
 pub(crate) mod industrial_runtime;
 mod industry;
+mod injury;
 mod inventory;
 mod needs;
 mod ownership;
@@ -40,6 +41,8 @@ struct Player {
     recovery: recovery::Recovery,
     thermal: thermal::Thermal,
     exposure: thermal::Exposure,
+    injuries: injury::Injuries,
+    dressing: Option<injury::Dressing>,
     rest: Option<recovery::Rest>,
     needs_reply: (u64, String),
     distant: distant::View,
@@ -84,7 +87,7 @@ impl Player {
     fn life_phase(&self) -> LifePhase {
         if self.life.died_at.is_some() {
             LifePhase::AwaitingSuccessor
-        } else if self.hp == 0 || self.body.position[1] < -2.0 {
+        } else if self.hp == 0 {
             LifePhase::Fatal
         } else {
             LifePhase::Alive
@@ -359,6 +362,8 @@ impl VoxelWorld {
                 recovery: recovery::Recovery::new(1),
                 thermal: thermal::Thermal::new(1),
                 exposure: Default::default(),
+                injuries: injury::Injuries::new(1),
+                dressing: None,
                 rest: None,
                 needs_reply: Default::default(),
                 distant: distant::View::default(),
@@ -519,23 +524,38 @@ impl VoxelWorld {
             p.pitch = input.pitch;
             let before = p.body.position;
             let grounded = p.body.grounded;
-            exa_simulation::step_player_in_grid(
+            let mobility = if self.mode == GameMode::Survival {
+                exa_simulation::Mobility::from_wounds(&p.injuries.wounds)
+            } else {
+                Default::default()
+            };
+            exa_simulation::step_player_with_mobility(
                 &mut p.body,
                 input,
                 p.flying,
                 &self.terrain,
                 &obstacles,
+                mobility,
             );
+            if p.body.position[1] < -2.0 {
+                p.hurt(injury::Damage::OutOfWorld);
+                continue;
+            }
             if let Some(a) = occupants.iter_mut().find(|a| a.0 == id) {
                 a.1 = p.body.position;
             }
             if self.mode == GameMode::Survival {
                 let moved = distance(before, p.body.position) > 0.001;
-                let damage = p.needs.tick(moved);
-                p.damage(damage);
+                if p.needs.tick(moved) > 0 {
+                    p.hurt(injury::Damage::HungerOrThirst);
+                }
+                if p.hp == 0 {
+                    continue;
+                }
                 let jumped = grounded && input.jump && p.body.position[1] > before[1];
                 p.exert(input, moved, jumped);
                 p.regulate(&self.terrain, self.clock, moved);
+                p.bleed();
             }
             if p.hp > 0 && (input.attack || input.pickup) {
                 actions.push((id, input));
@@ -578,7 +598,7 @@ impl VoxelWorld {
                     {
                         npc.attack_tick = self.tick;
                         let p = self.players.get_mut(&id).unwrap();
-                        p.damage(4);
+                        p.hurt(injury::Damage::Enemy(self.mode));
                     }
                 }
             }
@@ -620,6 +640,7 @@ impl VoxelWorld {
         }
         for p in self.players.values_mut() {
             if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
+                self.survival_dirty |= p.advance_dressing();
                 p.recover();
             }
             if p.open_container.is_some_and(|position| {

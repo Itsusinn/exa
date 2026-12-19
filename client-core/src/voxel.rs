@@ -1,5 +1,5 @@
 use exa_protocol::*;
-use exa_simulation::{grid::Grid, step_player_in_grid};
+use exa_simulation::{grid::Grid, step_player_with_mobility, Mobility};
 use std::collections::{BTreeSet, VecDeque};
 
 /// Derived from the last authoritative welcome and snapshot. Readiness is
@@ -304,8 +304,16 @@ impl Client3d {
             .map_or(id, |r| r.display_name(id))
     }
 
+    fn mobility(&self) -> Mobility {
+        self.survival
+            .as_deref()
+            .map(|s| Mobility::from_wounds(&s.needs.wounds))
+            .unwrap_or_default()
+    }
+
     fn replay_inputs(&mut self) {
         self.body = self.authoritative_body;
+        let mobility = self.mobility();
         let obstacles: Vec<_> = self
             .actors
             .iter()
@@ -314,12 +322,13 @@ impl Client3d {
             .collect();
         for &(_, input) in &self.pending {
             if self.terrain.nearby_known(self.body.position) {
-                step_player_in_grid(
+                step_player_with_mobility(
                     &mut self.body,
                     input,
                     self.flying,
                     &self.terrain,
                     &obstacles,
+                    mobility,
                 );
             }
         }
@@ -342,6 +351,7 @@ impl Client3d {
         send(ClientMessage::Input3d { seq, input })?;
         self.next_seq += 1;
         self.pending.push_back((seq, input));
+        let mobility = self.mobility();
         let obstacles: Vec<_> = self
             .actors
             .iter()
@@ -349,12 +359,13 @@ impl Client3d {
             .map(|a| a.position)
             .collect();
         if self.terrain.nearby_known(self.body.position) {
-            step_player_in_grid(
+            step_player_with_mobility(
                 &mut self.body,
                 input,
                 self.flying,
                 &self.terrain,
                 &obstacles,
+                mobility,
             );
         }
         Ok(())
@@ -723,10 +734,16 @@ mod tests {
         m.input(input, |_| Ok(())).unwrap();
         let mut changed = snapshot(alive);
         if let ServerMessage::World3d(s) = &mut changed {
-            s.survival.as_mut().unwrap().needs.food = 5000;
+            let n = &mut s.survival.as_mut().unwrap().needs;
+            n.food = 5000;
+            n.wounds[BodyPart::LeftLeg as usize].damage = 100;
         }
         m.apply(changed);
         assert_eq!(m.pending.len(), 1);
+        assert!((m.body.velocity[2] + exa_simulation::SPEED * 0.70).abs() < 1e-6);
+        m.apply(snapshot(alive));
+        assert_eq!(m.pending.len(), 1);
+        assert_eq!(m.body.velocity[2], -exa_simulation::SPEED);
         m.apply(snapshot(dead));
         assert_eq!(m.phase(), WorldPhase::AwaitSuccessor);
         assert!(m.pending.is_empty());
@@ -767,7 +784,7 @@ mod tests {
             container_error: String::new(),
         };
         let mut expected = s.body;
-        step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
+        exa_simulation::step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
         m.apply(ServerMessage::World3d(s.clone()));
         assert!(m.flying);
         assert_eq!(m.body, expected);

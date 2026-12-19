@@ -86,7 +86,7 @@ func present(hud: CanvasLayer, state: Dictionary, viewport: Vector2) -> void:
 	if state.get("life_generation",0) > 0:
 		var verb: String = state.inventory_slots[state.selected_slot].get("use_verb","")
 		if not verb.is_empty(): keys.append("U " + verb)
-		if state.get("near_spawn",false) and state.claim_in == 0: keys.append("K 领应急食水")
+		if state.get("near_spawn",false) and state.claim_in == 0: keys.append("K 领食水与绷带")
 		var action: String = state.get("gather_hint","")
 		if not action.is_empty():
 			# Building rays pass through water. Label the closer drinking surface.

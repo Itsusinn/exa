@@ -15,6 +15,29 @@ impl GameBridge {
     }
 
     #[func]
+    fn bandage(&mut self, part: i64, slot: i64, current_action: i64) -> bool {
+        use exa_protocol::{BodyPart, NeedsAction, BANDAGE};
+        let Ok(action_id) = u64::try_from(current_action) else {
+            return false;
+        };
+        self.session.needs(if action_id == 0 {
+            let Some(&part) = BodyPart::ALL.get(part as usize) else {
+                return false;
+            };
+            let Ok(slot) = slot.try_into() else {
+                return false;
+            };
+            NeedsAction::Bandage {
+                part,
+                slot,
+                item_id: BANDAGE.into(),
+            }
+        } else {
+            NeedsAction::CancelBandage { action_id }
+        })
+    }
+
+    #[func]
     fn rest(&mut self, current_action: i64) -> bool {
         use exa_protocol::NeedsAction;
         let Ok(action_id) = u64::try_from(current_action) else {

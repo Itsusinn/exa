@@ -53,16 +53,21 @@ impl Thermal {
         matches!(self.cold(), Cold::Hypothermia | Cold::Severe)
     }
 
-    pub(super) fn can_heal(self) -> bool {
-        !self.numb() && (self.cold() == Cold::Normal || self.ticks.is_multiple_of(2))
+    pub(super) fn can_heal(self, impaired: bool) -> bool {
+        !self.numb() && self.ticks.is_multiple_of(self.heal_interval(impaired))
     }
 
-    pub(super) fn heal_wait(self, remaining: u16) -> u16 {
-        if self.cold() == Cold::Chilly {
-            2 * remaining - u16::from(self.ticks % 2)
-        } else {
-            remaining
+    fn heal_interval(self, impaired: bool) -> u8 {
+        match (self.cold() == Cold::Chilly, impaired) {
+            (true, true) => 3,
+            (true, false) | (false, true) => 2,
+            _ => 1,
         }
+    }
+
+    pub(super) fn heal_wait(self, remaining: u16, impaired: bool) -> u16 {
+        let interval = self.heal_interval(impaired);
+        u16::from(interval) * remaining - u16::from(self.ticks % interval)
     }
 
     fn advance(
@@ -181,11 +186,15 @@ impl Player {
             .advance(moved, self.rest.is_some(), &mut self.exposure, || {
                 Exposure::sample(self.body.position, clock, |cell| grid.get(cell))
             });
-        self.damage(damage);
+        if damage > 0 {
+            self.hurt(injury::Damage::Cold);
+        }
     }
 
     pub(super) fn melee_ticks(&self) -> u8 {
-        self.recovery.melee_ticks() + if self.thermal.numb() { 6 } else { 0 }
+        self.recovery.melee_ticks()
+            + self.injuries.arm_delay()
+            + if self.thermal.numb() { 6 } else { 0 }
     }
 
     pub(super) fn thermal_view(&self) -> ThermalView {

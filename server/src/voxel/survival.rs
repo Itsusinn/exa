@@ -24,11 +24,17 @@ pub(super) struct SurvivalArchive {
     // The v21 positional archive ends at recovery.
     #[serde(default)]
     pub(super) thermal: Option<BTreeMap<[u8; 16], thermal::Thermal>>,
+    // v22 ends at thermal. A v23 profile must have a matching injury record.
+    #[serde(default)]
+    pub(super) injuries: Option<BTreeMap<[u8; 16], injury::Injuries>>,
 }
 
 impl SurvivalArchive {
     pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {
         self.lives.insert(uuid, p.life);
+        self.injuries
+            .get_or_insert_default()
+            .insert(uuid, p.injuries);
         self.thermal.get_or_insert_default().insert(uuid, p.thermal);
         self.bodies.insert(uuid, p.needs);
         self.recovery
@@ -42,11 +48,13 @@ impl SurvivalArchive {
         clock: WorldClock,
         instances: &mut InstanceCheck,
     ) -> Result<()> {
+        let injuries = self.injuries.as_ref().context("missing injury archive")?;
         let thermal = self.thermal.as_ref().context("missing thermal archive")?;
         let recovery = self.recovery.as_ref().context("missing recovery archive")?;
         anyhow::ensure!(
             players.len() == self.lives.len()
                 && self.bodies.len() == players.len()
+                && injuries.len() == players.len()
                 && thermal.len() == players.len()
                 && recovery.len() == players.len()
                 && self.patches.iter().all(|(&[x, z], &t)| t <= clock
@@ -63,6 +71,7 @@ impl SurvivalArchive {
                 self.bodies
                     .get(&player.uuid)
                     .is_some_and(|n| n.valid(*life, clock))
+                    && injuries.get(&player.uuid).is_some_and(|i| i.valid(*life))
                     && thermal.get(&player.uuid).is_some_and(|t| t.valid(*life))
                     && recovery.get(&player.uuid).is_some_and(|r| r.valid(*life))
                     && life.generation > 0
@@ -117,7 +126,8 @@ impl VoxelWorld {
             return None;
         }
         let mut archive = self.survival.clone();
-        // Require both maps even before the first login.
+        // Require all maps even before the first login.
+        archive.injuries.get_or_insert_default();
         archive.thermal.get_or_insert_default();
         archive.recovery.get_or_insert_default();
         for p in self.players.values() {
@@ -180,6 +190,30 @@ impl VoxelWorld {
                 self.survival
                     .bodies
                     .insert(uuid, needs::Needs::new(life.generation));
+            }
+        }
+        if version < 23 {
+            anyhow::ensure!(
+                self.survival.injuries.is_none(),
+                "unexpected injury records"
+            );
+            self.survival.injuries = Some(
+                self.survival
+                    .lives
+                    .iter()
+                    .map(|(&uuid, life)| (uuid, injury::Injuries::new(life.generation)))
+                    .collect(),
+            );
+            for item in self
+                .survival
+                .columns
+                .values_mut()
+                .flatten()
+                .flat_map(|bag| &mut bag.stacks)
+            {
+                if item.item_id == BANDAGE {
+                    item.item_id = format!("{LEGACY_PREFIX}{BANDAGE}");
+                }
             }
         }
         if version < 22 {
@@ -267,6 +301,7 @@ impl VoxelWorld {
             return;
         }
         p.hp = 0;
+        p.dressing = None;
         p.rest = None;
         p.flying = false;
         p.inbox.clear();
@@ -509,6 +544,11 @@ mod tests {
         check_upgrade(21);
     }
 
+    #[test]
+    fn exact_v22_preserves_temperature_and_initializes_no_wounds() {
+        check_upgrade(22);
+    }
+
     fn check_upgrade(version: u8) {
         let (mut w, _rx) = fixture();
         let request = |request_id, revision, action| NeedsRequest {
@@ -519,6 +559,13 @@ mod tests {
             action,
         };
         w.needs_request(1, request(1, 0, NeedsAction::Claim));
+        for p in w.players.values_mut() {
+            for cell in &mut p.inventory.slots {
+                if cell.as_ref().is_some_and(|s| s.item_id == BANDAGE) {
+                    *cell = None;
+                }
+            }
+        }
         let target = [28, 8, 30];
         w.players.get_mut(&1).unwrap().body.position = [28.5, 7., 32.5];
         w.terrain.set(target, LEAVES);
@@ -563,7 +610,18 @@ mod tests {
         let current = rmp_serde::to_vec(&a).unwrap();
         assert!(bytes.ends_with(&current));
         bytes.truncate(bytes.len() - current.len());
-        let legacy = if version == 21 {
+        let legacy = if version == 22 {
+            rmp_serde::to_vec(&(
+                &a.lives,
+                a.last_id,
+                &a.columns,
+                &a.bodies,
+                &a.patches,
+                &a.recovery,
+                &a.thermal,
+            ))
+            .unwrap()
+        } else if version == 21 {
             rmp_serde::to_vec(&(
                 &a.lives,
                 a.last_id,
@@ -611,9 +669,14 @@ mod tests {
         assert_eq!(p.hp, 43);
         assert_eq!(loaded.needs_view(p).damage_in, 43);
         assert_eq!(p.inventory.slots, old_inventory);
-        assert_eq!(p.thermal, thermal::Thermal::new(1));
+        assert_eq!(p.injuries, injury::Injuries::new(1));
+        if version == 22 {
+            assert_eq!(p.thermal, w.players[&1].thermal);
+        } else {
+            assert_eq!(p.thermal, thermal::Thermal::new(1));
+        }
         assert_eq!(loaded.players[&4].thermal, thermal::Thermal::new(1));
-        if version == 21 {
+        if version >= 21 {
             assert_eq!(p.recovery, w.players[&1].recovery);
         } else {
             assert_eq!(p.recovery, recovery::Recovery::new(1));
@@ -622,7 +685,7 @@ mod tests {
         assert!(loaded.awaiting_successor(4));
         loaded.save(&path).unwrap();
         let upgraded = VoxelWorld::load(&path).unwrap().survival;
-        if version == 21 {
+        if version >= 21 {
             assert_eq!(upgraded.recovery, a.recovery);
         }
         assert_eq!(upgraded.bodies, a.bodies);
@@ -647,6 +710,7 @@ mod tests {
         p.needs = needs::Needs::new(3);
         p.recovery = recovery::Recovery::new(3);
         p.thermal = thermal::Thermal::new(3);
+        p.injuries = injury::Injuries::new(3);
         let inventory = p.inventory.clone();
         w.end_life(2);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/needs");
@@ -719,7 +783,7 @@ mod tests {
         assert!(w.awaiting_successor(1));
         w.new_character(1, u32::MAX - 1);
         let bag = w.players[&1].inventory.clone();
-        assert_eq!(bag.len(), 3);
+        assert_eq!(bag.len(), 4);
         let starter = bag.slots[0].clone().unwrap();
         assert_eq!(starter.item_id, CROWBAR);
         assert_eq!(starter.quantity, 1);
@@ -741,7 +805,8 @@ mod tests {
             [
                 starter,
                 bag.slots[1].clone().unwrap(),
-                bag.slots[2].clone().unwrap()
+                bag.slots[2].clone().unwrap(),
+                bag.slots[8].clone().unwrap()
             ]
         );
     }
@@ -915,7 +980,7 @@ mod tests {
         assert!(w.awaiting_successor(3));
         w.new_character(3, 1);
         let new = w.players[&3].inventory.clone();
-        assert_eq!(new.len(), 3);
+        assert_eq!(new.len(), 4);
         assert_ne!(new, old);
         w.new_character(3, 1);
         assert_eq!(w.players[&3].inventory, new);

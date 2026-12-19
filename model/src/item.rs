@@ -9,6 +9,7 @@ pub use instance::{ItemInstance, CROWBAR, ITEM_STACK_LIMIT};
 pub const FIELD_SUPPLIES: &str = "exa:field_supplies";
 pub const RATION: &str = "exa:ration";
 pub const DRINK: &str = "exa:drinking_water";
+pub const BANDAGE: &str = "exa:bandage";
 pub const BERRIES: &str = "exa:berries";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +159,12 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
             .is_some_and(|d| d.durability_max.is_some())
         {
             return Err("missing durable crowbar".into());
+        }
+        if !definitions
+            .get(BANDAGE)
+            .is_some_and(|d| d.kind == ItemKind::Supply && d.stack_limit >= 2 && d.effect.is_none())
+        {
+            return Err("missing or invalid bandage".into());
         }
         for id in [RATION, DRINK, BERRIES] {
             if !definitions.get(id).is_some_and(|d| {

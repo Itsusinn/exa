@@ -12,6 +12,14 @@ pub struct NeedsRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum NeedsAction {
     StartRest,
+    Bandage {
+        part: crate::BodyPart,
+        slot: u8,
+        item_id: String,
+    },
+    CancelBandage {
+        action_id: u64,
+    },
     CancelRest {
         action_id: u64,
     },
@@ -28,7 +36,7 @@ pub enum NeedsAction {
     },
 }
 
-pub const PROTOCOL_VERSION: u32 = 28;
+pub const PROTOCOL_VERSION: u32 = 29;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -124,6 +132,12 @@ mod tests {
     #[test]
     fn client_session_messages() {
         roundtrip(NeedsAction::StartRest);
+        roundtrip(NeedsAction::Bandage {
+            part: crate::BodyPart::LeftArm,
+            slot: 8,
+            item_id: crate::BANDAGE.into(),
+        });
+        roundtrip(NeedsAction::CancelBandage { action_id: 3 });
         roundtrip(NeedsAction::CancelRest { action_id: 123 });
         roundtrip(ClientMessage::Needs(NeedsRequest {
             player_id: 5,
@@ -151,6 +165,16 @@ mod tests {
     #[test]
     fn private_thermal_readings_roundtrip() {
         roundtrip(crate::NeedsView {
+            wounds: [crate::Wound {
+                damage: 32,
+                bleeding: 2,
+                bandaged: false,
+            }; 6],
+            dressing: Some(crate::DressingView {
+                action_id: 3,
+                part: crate::BodyPart::RightLeg,
+                remaining: 12,
+            }),
             thermal: crate::ThermalView {
                 temperature: 3298,
                 change: -3,

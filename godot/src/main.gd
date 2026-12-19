@@ -138,6 +138,10 @@ func _ready() -> void:
 	hud.inventory_move_requested.connect(func(r: int, f: int, t: int, q: int): bridge.move_inventory(r,f,t,q))
 	hud.inventory_quick_move_requested.connect(func(r: int, s: int): bridge.quick_move_inventory(r,s))
 	hud.container_close_requested.connect(_close_inventory)
+	hud.body_page.treatment.connect(func(part: int, slot: int, action_id: int):
+		if focused and hud.body_page.is_visible_in_tree() and not hud.menu.visible:
+			bridge.bandage(part,slot,action_id)
+	)
 	hud.panel.use_requested.connect(func(slot: int, item_id: String):
 		if focused and hud.panel.is_visible_in_tree() and not hud.menu.visible:
 			bridge.use_stack(slot, item_id)
@@ -595,6 +599,11 @@ func _input(event: InputEvent) -> void:
 					hud.inventory_open = false
 					hud.menu.in_game = true
 					hud.menu.show_page("pause")
+			get_viewport().set_input_as_handled()
+		elif focused and hud.body_button.is_visible_in_tree() and event.keycode == KEY_B:
+			hud.toggle_body()
+			get_viewport().set_input_as_handled()
+		elif focused and hud.body_page.is_visible_in_tree() and hud.body_page.key(event.keycode):
 			get_viewport().set_input_as_handled()
 		elif event.keycode in [KEY_PAGEUP,KEY_PAGEDOWN]:
 			var direction := 1 if event.keycode == KEY_PAGEDOWN else -1

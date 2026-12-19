@@ -27,7 +27,7 @@ var _drum := CylinderMesh.new()
 static func for_item(id: String) -> ArrayMesh:
 	if id.is_empty():
 		return null
-	if not (Icons.BLOCKS.has(id) or id in EQUIPMENT or id in ["exa:crowbar", "exa:ration", "exa:berries", "exa:drinking_water", "exa:supplies", "exa:field_supplies"]):
+	if not (Icons.BLOCKS.has(id) or id in EQUIPMENT or id in ["exa:bandage", "exa:crowbar", "exa:ration", "exa:berries", "exa:drinking_water", "exa:supplies", "exa:field_supplies"]):
 		id = "unknown"
 	if not _cache.has(id):
 		_cache[id] = new()._build(id)
@@ -42,6 +42,11 @@ func _build(id: String) -> ArrayMesh:
 	_drum.bottom_radius = 0.5
 	if Icons.BLOCKS.has(id):
 		_block(id)
+	elif id == "exa:bandage":
+		_box(Vector3.ZERO,Vector3(30,20,14),Color.IVORY)
+		_box(Vector3.ZERO,Vector3(9,21,15),MARINE)
+		for y in [-6,0,6]:
+			_box(Vector3(10,y,7),Vector3(9,1,1),Color("c8baa1"))
 	elif id == "exa:ration":
 		_box(Vector3.ZERO,Vector3(30,22,12),BRASS)
 		_box(Vector3.ZERO,Vector3(12,23,13),MARINE)

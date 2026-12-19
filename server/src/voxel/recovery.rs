@@ -61,6 +61,7 @@ pub(super) struct Rest {
 
 impl Player {
     pub(super) fn start_rest(&mut self, action_id: u64) -> Result<String> {
+        anyhow::ensure!(self.dressing.is_none(), "请先结束包扎。");
         anyhow::ensure!(self.rest.is_none(), "正在短休。");
         anyhow::ensure!(self.body.grounded, "请落地后再短休。");
         self.rest = Some(Rest {
@@ -83,19 +84,17 @@ impl Player {
         self.rest.map(|r| RestView {
             action_id: r.action_id,
             remaining_seconds: r.remaining.div_ceil(SECOND),
-            healing_blocked: !self.needs.nourished() || self.thermal.numb(),
+            healing_blocked: self.injuries.bleeding()
+                || !self.needs.nourished()
+                || self.thermal.numb(),
             heal_in: self
                 .thermal
-                .heal_wait(HEAL_TICKS - self.recovery.heal_ticks)
+                .heal_wait(
+                    HEAL_TICKS - self.recovery.heal_ticks,
+                    self.injuries.impaired(),
+                )
                 .div_ceil(SECOND),
         })
-    }
-
-    pub(super) fn damage(&mut self, amount: i32) {
-        if amount > 0 {
-            self.rest = None;
-            self.hp = (self.hp - amount).max(0);
-        }
     }
 
     pub(super) fn exert(&mut self, input: PlayerInput, moved: bool, jumped: bool) {
@@ -108,6 +107,11 @@ impl Player {
             || input.attack
         {
             self.rest = None;
+            self.interrupt_dressing(if input.attack {
+                "攻击打断包扎。"
+            } else {
+                "移动打断包扎。"
+            });
         }
         if self.rest.is_none() {
             self.recovery.add(if moved { 4 } else { 1 });
@@ -121,11 +125,16 @@ impl Player {
     pub(super) fn recover(&mut self) {
         let Some(rest) = &mut self.rest else { return };
         self.recovery.units = self.recovery.units.saturating_sub(2 * SCALE);
-        if self.hp < 100 && self.needs.nourished() && self.thermal.can_heal() {
+        if (self.hp < 100 || self.injuries.wounds.iter().any(|w| w.damage > 0))
+            && !self.injuries.bleeding()
+            && self.needs.nourished()
+            && self.thermal.can_heal(self.injuries.impaired())
+        {
             self.recovery.heal_ticks += 1;
             if self.recovery.heal_ticks == HEAL_TICKS {
                 self.recovery.heal_ticks = 0;
-                self.hp += 1;
+                self.hp = (self.hp + 1).min(100);
+                self.injuries.heal();
             }
         }
         rest.remaining -= 1;

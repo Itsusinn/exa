@@ -6,6 +6,7 @@ impl VoxelWorld {
         let result = self.apply_block_edit(id, command);
         if let Some(p) = self.players.get_mut(&id) {
             p.rest = None;
+            p.interrupt_dressing("方块操作打断包扎。");
             p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }

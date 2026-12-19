@@ -46,6 +46,12 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bo
 		canvas.draw_rect(Rect2(-9,-7,15,20), COOL)
 		canvas.draw_rect(Rect2(-9,-3,18,10), Palette.PAPER)
 		canvas.draw_line(Vector2(-6,-8), Vector2(-6,11), Color.WHITE, 1.6)
+	elif key == "exa:bandage":
+		canvas.draw_rect(Rect2(-14,-10,28,22), Color("c8baa1"))
+		canvas.draw_rect(Rect2(-14,-12,28,20), Palette.PAPER)
+		canvas.draw_rect(Rect2(-4,-12,8,24), ENAMEL)
+		for y in [-6,0,6]:
+			canvas.draw_line(Vector2(5,y),Vector2(13,y),Color("c8baa1"),1.4)
 	elif key == "exa:ration":
 		canvas.draw_rect(Rect2(-14,-12,28,24), BRASS.darkened(0.36))
 		canvas.draw_rect(Rect2(-14,-10,25,19), BRASS)
