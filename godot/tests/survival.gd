@@ -107,6 +107,7 @@ func run() -> void:
 	var where: Vector3 = scene.state.body_position
 	check(scene.state.hp == 0 and scene.state.inventory.is_empty() and scene.state.pending == 0,"dead player has no inventory or predictions")
 	check(scene.hud.death_screen.visible and not scene.captured and scene.remains_nodes.size() == 1,"death screen releases mouse and leaves a public bag")
+	check(not scene.hud.hotbar.visible and not scene.hud.panel.visible and not scene.hud.communications.visible and not scene.hud.chat.has_focus(),"death hides inventory, hotbar and chat")
 	await capture("death.png")
 	await leave()
 	scene._singleplayer(true)

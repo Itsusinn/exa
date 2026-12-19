@@ -2,6 +2,55 @@ extends SceneTree
 var failed := false
 var scene: Node3D
 var chest_position: Vector3
+var folder: String
+
+func inspect_layout(page: String) -> void:
+	if DisplayServer.get_name() == "headless": return
+	var hud = scene.hud
+	for resolution in [Vector2i(1280,720),Vector2i(800,500)]:
+		root.size = resolution
+		for i in range(8):
+			await process_frame
+			scene._process(0.0)
+		if page in ["bag","chest"]:
+			var slot: Control = hud.panel.player_slots[9] if page == "bag" else hud.panel.chest_slots[0]
+			var hover := InputEventMouseMotion.new()
+			hover.position = slot.get_global_rect().get_center()
+			root.push_input(hover,true)
+			await process_frame
+			check(hud.panel.item_name.text == "Field supplies","resized slot receives hover")
+		await RenderingServer.frame_post_draw
+		var bounds := root.get_visible_rect()
+		for control in [hud.panel,hud.communications,hud.hotbar,hud.top,hud.vitals]:
+			if control.is_visible_in_tree():
+				check(bounds.encloses(control.get_global_rect()),page + " fits " + str(resolution))
+		if page == "bag":
+			check(not hud.panel.get_global_rect().intersects(hud.communications.get_global_rect()),"chat clears bag")
+		var image := root.get_texture().get_image()
+		# Keep-aspect rendering excludes the window's pillarboxes from the texture.
+		if image.get_size() != resolution and root.has_focus() and root.size == resolution:
+			image = DisplayServer.screen_get_image_rect(Rect2i(root.position,root.size))
+		check(image.get_size() == resolution and image.save_png(folder.path_join("%s-%d.png" % [page,resolution.x])) == OK,"capture " + page + str(resolution))
+
+func drag_stack(source: Control, target: Control) -> void:
+	var start := source.get_global_rect().get_center()
+	var finish := target.get_global_rect().get_center()
+	var click := InputEventMouseButton.new()
+	click.position = start
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	root.push_input(click,true)
+	var motion := InputEventMouseMotion.new()
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	motion.relative = finish - start
+	motion.position = finish
+	root.push_input(motion,true)
+	await process_frame
+	check(root.gui_is_dragging(),"mouse motion starts a GUI drag")
+	click.position = finish
+	click.pressed = false
+	root.push_input(click,true)
+	check(not root.gui_is_dragging() and root.gui_is_drag_successful(),"GUI accepts the target slot")
 
 func check(condition: bool, message: String) -> void:
 	if condition: print("PASS: ", message)
@@ -42,6 +91,8 @@ func run() -> void:
 	var previous_save := preload("res://src/app_config.gd").environment("SAVE_PATH")
 	var path := ProjectSettings.globalize_path("res://../target/godot-chest-%d/world3d.bin" % Time.get_ticks_usec())
 	OS.set_environment("EXA_SAVE_PATH",path)
+	folder = path.get_base_dir()
+	print("CONTAINER_CAPTURE_DIR=",folder)
 	scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
@@ -56,6 +107,7 @@ func run() -> void:
 		await create_timer(1.0/30.0).timeout
 	check(await settle(func(): return scene.state.pending == 0 and not scene.state.inventory.is_empty()),"collect existing world item for storage")
 	check(scene.state.inventory[0].item_id == "exa:field_supplies" and scene.state.inventory[0].name == "Field supplies","stable item ID and server label reach the inventory")
+	await inspect_layout("hud")
 	var bag_key := InputEventKey.new()
 	bag_key.pressed = true
 	bag_key.keycode = KEY_TAB
@@ -65,8 +117,22 @@ func run() -> void:
 	check(slots_panel.visible and slots_panel.player_slots.size() == 36,"27 inventory slots plus 9 shared hotbar slots")
 	slots_panel.player_slots[0].activated.emit("player",0,MOUSE_BUTTON_LEFT,true)
 	check(await settle(func(): return not scene.state.inventory_slots[9].is_empty()),"Shift moves hotbar stack into backpack")
-	var drag: Dictionary = slots_panel.player_slots[9].payload.duplicate(true)
-	slots_panel.player_slots[2]._drop_data(Vector2.ZERO,drag)
+	await process_frame
+	slots_panel.player_slots[9].mouse_entered.emit()
+	check(slots_panel.item_name.text == "Field supplies" and slots_panel.mass.text == "0.750 kg" and slots_panel.volume.text == "1.000 L","hover shows backpack stack measurements")
+	await inspect_layout("bag")
+	scene.hud.log_button.pressed.emit()
+	scene._process(0.0)
+	scene.hud.chat.grab_focus()
+	check(scene.hud.log_panel.is_visible_in_tree() and not slots_panel.visible and scene.hud.chat.has_focus() and not scene.captured,"log replaces backpack and allows chat focus")
+	await inspect_layout("log")
+	scene.hud.log_button.pressed.emit()
+	scene._process(0.0)
+	check(slots_panel.visible and not scene.hud.log_panel.visible,"log toggle restores backpack")
+	for i in range(4):
+		await process_frame
+		scene._process(0.0)
+	await drag_stack(slots_panel.player_slots[9],slots_panel.player_slots[2])
 	check(await settle(func(): return not scene.state.inventory_slots[2].is_empty() and scene.state.inventory_slots[9].is_empty()),"slot drag/drop routes through server authority")
 	slots_panel.player_slots[2].activated.emit("player",2,MOUSE_BUTTON_RIGHT,false)
 	scene._process(0.0)
@@ -83,6 +149,7 @@ func run() -> void:
 	check(scene.state.selected_slot == 0,"chat focus prevents hotbar selection")
 	bag_key.keycode = KEY_ESCAPE
 	scene._input(bag_key)
+	check(not scene.hud.chat.has_focus() and not scene.hud.log_open,"Escape releases chat focus and closes log")
 	scene._resume_game()
 	bag_key.keycode = KEY_9
 	scene._input(bag_key)
@@ -105,6 +172,9 @@ func run() -> void:
 		check(before_deposit.container.items.is_empty() and not before_deposit.inventory.is_empty(),"container update preserves earlier snapshot values")
 		check(not is_same(before_deposit.inventory_slots,scene.state.inventory_slots) and not is_same(before_deposit.container,scene.state.container),"deposit replaces both affected snapshot sections")
 		check(scene.state.container.items.is_read_only() and scene.state.container.items[0].is_read_only(),"container items and their dictionaries are read-only")
+		panel.chest_slots[0].mouse_entered.emit()
+		check(panel.preview_item == scene.state.container.items[0] and not scene.hud.communications.visible,"chest details replace carried selection without chat")
+		await inspect_layout("chest")
 		panel.chest_slots[0].activated.emit("chest",0,MOUSE_BUTTON_LEFT,true)
 		check(await settle(func(): return not scene.state.inventory.is_empty() and scene.state.container.items.is_empty()),"withdraw UI returns item to inventory")
 		check(scene.state.carry_mass_g == 750 and scene.state.carry_volume_ml == 1000 and panel.carry.text.contains("0.75 kg"),"withdrawal restores carried totals in the open panel")

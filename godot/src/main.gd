@@ -289,6 +289,7 @@ func _close_container() -> void:
 func _close_inventory() -> void:
 	_close_container()
 	hud.inventory_open = false
+	hud.close_communications()
 	_release_mouse()
 	var owner := get_viewport().gui_get_focus_owner()
 	if owner: owner.release_focus()
@@ -393,6 +394,7 @@ func _input(event: InputEvent) -> void:
 			_close_equipment()
 			_close_container()
 			hud.inventory_open = not hud.inventory_open
+			if not hud.inventory_open: hud.close_communications()
 			_release_mouse()
 			var focus_owner := get_viewport().gui_get_focus_owner()
 			if focus_owner: focus_owner.release_focus()
@@ -401,6 +403,7 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_SLASH and captured and state.get("ready", false) and not state.get("demo", false):
 			bridge.cancel_pipe_route()
 			hud.inventory_open = true
+			hud.log_open = true
 			_release_mouse()
 			hud.update_state(state, false)
 			hud.chat.text = "/"
