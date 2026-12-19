@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+exa-codec = { path = "../codec" }
 exa-model = { path = "../model" }
 serde = { version = "1", features = ["derive"] }
 

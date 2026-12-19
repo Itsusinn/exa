@@ -44,16 +44,16 @@ jobs:
           "$env:RUNNER_TEMP/just" >> $env:GITHUB_PATH
       - name: Verify production sources without assumptions
         run: just verus
-      - name: Verify production codec with Vest
+      - name: Verify production codec, terrain and distant receiver with Vest
         run: just vest
-      - name: Exercise archive and wire frame compatibility on stable
+      - name: Exercise archive, wire frame and distant payload compatibility on stable
         run: cargo +stable test --locked -p exa-codec --jobs 2
       - name: Exercise world clock, protocol, inventory and section storage on stable
         run: cargo +stable test --locked -p exa-model -p exa-protocol -p exa-simulation --jobs 2
       - name: Exercise ownership, chunk archives and regional checkpoints on stable
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival:: archive_io:: chunk_data:: industry_data:: player_data:: entity_data:: voxel::regions::
-      - name: Exercise prediction, execution acknowledgements and replay on stable
+      - name: Exercise prediction, execution acknowledgements, replay and distant cache on stable
         run: |
           cargo +stable test --locked -p exa-client-core --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Client input tests failed.' }
@@ -70,7 +70,7 @@ jobs:
         run: cargo +stable test --locked -p exa-client --jobs 2 --test industry --test industry_units -- --test-threads=1
       - name: Exercise checkpoint scheduling, cancellation and distant meshing
         run: |
-          cargo +stable test --locked -p exa-server --jobs 2 --lib -- network::checkpoint:: network::distillation::
+          cargo +stable test --locked -p exa-server --jobs 2 --lib -- network::checkpoint:: network::distillation:: distant::
           if ($LASTEXITCODE -ne 0) { throw 'Server scheduling tests failed.' }
           cargo +stable test --locked -p exa-client --jobs 2 --lib -- distant::
       - name: Exercise distant terrain and design sessions over QUIC

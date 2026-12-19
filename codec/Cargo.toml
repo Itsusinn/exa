@@ -8,6 +8,7 @@ license.workspace = true
 verify = true
 
 [dependencies]
+exa-model = { path = "../model" }
 vest_lib = "=0.2.4"
 vstd = "=0.0.0-2026-11-22-0344"
 

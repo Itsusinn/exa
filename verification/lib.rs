@@ -53,33 +53,13 @@ pub mod path;
 #[path = "../server/src/voxel/pipe_laying/transaction.rs"]
 pub mod transaction;
 
-// V7 terrain and scheduling.
-#[path = "../model/src/bounds.rs"]
-pub mod bounds;
-pub use bounds::*;
-#[path = "../protocol/src/voxel/column.rs"]
-pub mod column;
-pub use column::*;
-#[path = "../simulation/src/grid/coordinates.rs"]
-pub mod coordinates;
-#[path = "../protocol/src/distant/layout.rs"]
-pub mod layout;
-pub use layout::*;
-#[path = "../model/src/block.rs"]
-pub mod block;
+// V7 scheduling. The terrain and mesh proofs run under just vest (terrain.rs).
 #[path = "../server/src/network/checkpoint/state.rs"]
 pub mod checkpoint;
-#[path = "../client-core/src/distant/receive.rs"]
-pub mod receive;
-#[path = "../server/src/voxel/regions/sequence.rs"]
-pub mod sequence;
-pub use block::valid_block;
 #[path = "../protocol/src/distillation.rs"]
 pub mod design_reply;
-#[path = "../client/src/mesh.rs"]
-pub mod mesh;
-#[path = "../client/src/distant/slot.rs"]
-pub mod slot;
+#[path = "../server/src/voxel/regions/sequence.rs"]
+pub mod sequence;
 pub use design_reply::{DistillationReply, DistillationStatus};
 #[path = "../server/src/network/distillation/delivery.rs"]
 pub mod delivery;

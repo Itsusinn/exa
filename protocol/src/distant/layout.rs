@@ -1,7 +1,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use crate::{valid_block, valid_column, WORLD_HEIGHT, WORLD_LIMIT};
+use crate::{valid_column, WORLD_HEIGHT, WORLD_LIMIT};
 #[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
@@ -265,25 +265,24 @@ verus! {
     }
 }
 
-/* Expose the validated prefix and the exact rejection point.
- * Origin Rust: distant_tile_block_count(key) == Some(blocks.len()) && blocks.iter().all(|&b| valid_block(b))
+/* Move the single ID scan into Vest's predicate on the borrowed payload.
+ * Origin Rust: if distant_tile_block_count(key) != Some(blocks.len()) {
+ *     return false;
+ * }
+ * let mut i = 0;
+ * while i < blocks.len() {
+ *     if !valid_block(blocks[i]) {
+ *         return false;
+ *     }
+ *     i += 1;
+ * }
+ * true
  */
 /// Native tile layout: x + 16 * (z + 16 * y). Never expand it to 1m voxels.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == payload(key,blocks@)))]
 pub fn valid_distant_tile(key: DistantTileKey, blocks: &[u8]) -> bool {
-    if distant_tile_block_count(key) != Some(blocks.len()) {
-        return false;
+    match distant_tile_block_count(key) {
+        Some(expected) => exa_codec::distant::valid_blocks(expected, blocks),
+        None => false,
     }
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= blocks.len(), forall|j:int| 0 <= j < i ==> #[trigger] blocks@[j] < 24,
-        decreases blocks.len() - i,
-    ))]
-    while i < blocks.len() {
-        if !valid_block(blocks[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }

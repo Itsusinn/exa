@@ -243,6 +243,57 @@ mod tests {
     }
 
     #[test]
+    fn malformed_updates_through_client_apply_preserve_cache_and_near_mesh_queue() {
+        use crate::voxel::Client3d;
+        use exa_protocol::ServerMessage;
+
+        let mut client = Client3d::default();
+        client.apply(ServerMessage::DistantView {
+            epoch: 5,
+            center: [0, 0],
+        });
+        let key = DistantTileKey {
+            origin: [0, 0],
+            stride: 1,
+        };
+        let tile = |revision, blocks| ServerMessage::DistantTile {
+            epoch: 5,
+            key,
+            revision,
+            blocks,
+        };
+        let neighbor = [16, 0, 0];
+        client.apply(ServerMessage::Chunk3d {
+            origin: neighbor,
+            blocks: vec![AIR; 4096],
+        });
+        client.apply(tile(7, vec![STONE; 32768]));
+        client.distant.dirty.clear();
+        client.dirty_chunks.clear();
+        let stamp = client.distant.clock;
+        let original = client.distant.tiles[&key].blocks.clone();
+        for mut blocks in [vec![AIR; 32767], vec![AIR; 32769], vec![AIR; 32768]] {
+            if blocks.len() == 32768 {
+                blocks[16384] = 24;
+            }
+            client.apply(tile(8, blocks));
+            let cached = &client.distant.tiles[&key];
+            assert_eq!(cached.revision, 7);
+            assert_eq!((cached.mesh_revision, cached.last_used), (stamp, stamp));
+            assert!(Arc::ptr_eq(&original, &cached.blocks));
+            assert_eq!(client.distant.clock, stamp);
+            assert!(client.distant.dirty.is_empty());
+            assert!(client.dirty_chunks.is_empty());
+        }
+        client.apply(tile(8, vec![23; 32768]));
+        let cached = &client.distant.tiles[&key];
+        assert_eq!((cached.revision, cached.mesh_revision), (8, stamp + 1));
+        assert_eq!(&*cached.blocks, &[23; 32768]);
+        assert!(client.distant.dirty.contains(&key));
+        assert!(client.dirty_chunks.contains(&neighbor));
+    }
+
+    #[test]
     fn every_current_plan_fits_the_cache_without_dropping_desired_tiles() {
         let mut cache = DistantCache::default();
         for (epoch, center) in [(1, [0, 0]), (2, [17, -19]), (3, [-31, 33])] {

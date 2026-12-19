@@ -1,6 +1,6 @@
 # exa 的 Rust 形式化验证
 
-在仓库根目录依次执行 `just verus` 和 `just vest`。前者通过[模块入口](lib.rs)直接引入生产文件，后者用 cargo-verus 验证[生产编解码包](../codec/Cargo.toml)。两个入口都对项目代码使用 `--no-cheating`。[KVerus](https://github.com/asterinas/KVerus) 可辅助编写和审查证明，运行检查无需安装 KVerus。
+在仓库根目录依次执行 `just verus` 和 `just vest`。前者通过[模块入口](lib.rs)直接引入生产文件，后者用 cargo-verus 验证[生产编解码包](../codec/Cargo.toml)和[地形、远景接收与网格槽位](terrain.rs)。两个入口都对项目代码使用 `--no-cheating`。[KVerus](https://github.com/asterinas/KVerus) 可辅助编写和审查证明，运行检查无需安装 KVerus。
 
 ## Windows 本机
 
@@ -136,7 +136,7 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 
 ### V7 地形与调度
 
-Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`，从 156 增至 199 项通过，零错误。至此已完成 V1–V7 的计划范围。计数包括辅助证明、常量和循环。本阶段直接验证生产几何与状态转换，继续使用原有协议和存档布局，未新增编解码或依赖。
+V7 当时在 Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`，从 156 增至 199 项通过，零错误。其中 33 项在 [V10](#v10-远景瓦片载荷) 移至 `just vest`。计数包括辅助证明、常量和循环。本阶段直接验证生产几何与状态转换，继续使用原有协议和存档布局，未新增编解码或依赖。
 
 **区块和远景**
 
@@ -204,3 +204,34 @@ Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`，从 156 增
 | `cargo test --locked -p exa-client --jobs 2 --test distant --test distillation -- --test-threads=1` | 远景 4 项和蒸馏会话 3 项通过，含真实 QUIC 远景流送与 Ping/Pong |
 
 **负对照**　在 `target/` 独立副本中，用同一组严格参数逐次改动一处。读或写改小端、读或写排除上界、写前先缩窄长度、读端放宽一字节、拒绝空正文、缩小接收区、接受短体、接受多余字节、替换接收或发送正文、误报短头，共 13 次各 16 项通过、1 项失败。复原后 17 项通过。
+
+### V10 远景瓦片载荷
+
+**验证入口**　Windows 上用 Verus 0.2026.11.22.1ce6a59 和 Rust 1.100.0。V9 两个入口合计 199 + 17 = 216 项。[地形入口](terrain.rs)将 V7 的世界边界与方块表、列、区块坐标、远景布局、接收、网格类型和槽位共 33 项随生产调用链迁至 `just vest`。原有逐字节循环移入 Vest 谓词，新增谓词方法和精确消费检查。当前 `just verus` 166 项，`just vest` 52 项，合计 218 项，净增 2 项，零错误。旧入口不再重复引入这些文件。两入口均保留 `--no-cheating`，不计依赖。
+
+**生产路径与证明**
+
+- [协议校验](../protocol/src/distant/layout.rs)对任意键和字节切片返回真，当且仅当步幅为 1、2、4、8、16、32 之一，X/Z 原点均按 `16 × stride` 对齐且整个瓦片落在 `[-32768, 32768)`，长度按步幅 1、2、其余合法层分别为 32768、16384、8192 字节，并且每个字节都小于 24。原有 `payload` 规格和几何划分不变。
+- [载荷校验](../codec/src/distant.rs)先拒绝长度不符的切片，再用 `Refined(Varied(expected), BlockIds)` 解析，检查消费量等于输入长度。`Varied` 单独使用允许后缀。谓词借用原切片，单次扫描，遇非法 ID 即返回，调用[模型的 valid_block](../model/src/block.rs)。证明把 `BLOCK_IDS.len()` 与独立规格中的 24 联系起来。普通依赖方向为 `exa-protocol → exa-codec → exa-model`。验证时直接引入同一份模型源码，并在编译期核对原生模型的 ID 表长度。
+- [Incoming::accept](../client-core/src/distant/receive.rs)直接校验所持消息的键和字节，保留 [V7 接收契约](#v7-地形与调度)。给定有递增空间的逻辑时钟，只有视图号非零且匹配、当前需要该键、载荷合法、无旧版本或来源版本严格更新时才返回原消息并将时钟加一。拒绝保留时钟。
+- 验证始于已经解出的 `blocks` 字节。协议 25、消息、存档和缓存策略不变。MessagePack 解码、网络投递、[Client3d::apply](../client-core/src/voxel.rs)、[缓存](../client-core/src/distant.rs)的目标集合和版本查询、安装与淘汰、近区重画通知由原生测试覆盖。
+
+**Windows 回归**
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo test --locked --jobs 2 -p exa-codec -p exa-protocol -p exa-client-core` | 7、23、19 项通过。[字节测试](../codec/tests/distant.rs)遍历全部 ID，[独立旧规则](../protocol/tests/distant_payload.rs)对照所有步幅、双轴边界与错位、截断、尾随、首中末非法值。客户端经真实消息入口拒绝坏更新，保留原缓存、时钟和重画队列，随后接受同版本的合法重发 |
+| `cargo test --locked --jobs 2 -p exa-client -p exa-server --lib -- distant::` | 各 12 项通过，默认忽略服务端冷启动吞吐采样 1 项 |
+| `cargo test --locked --jobs 2 -p exa-client --test distant -- --test-threads=1` 和 `just test-multiplayer` | 真实 QUIC 远景 4 项、多人 12 项通过 |
+
+**负对照**　在 `target/` 的独立副本中逐次只改一处。放行短体、放行尾随、漏查末字节、允许 ID 24、改错第二层长度、放行非法键、用输入长度代替期望长度、绕过谓词、接受旧视图、反转目标判定、允许相同版本、跳过载荷检查、拒绝时推进时钟、返回篡改过的版本，共 14 次均为 51 项通过、1 项失败。复原后 52 项通过。
+
+**热路径小样本**　Windows、Ryzen 9 7900X、Rust 1.100.0，分别链接 `27f0235` 和 V10 的 release 协议库。相同驱动以 `black_box` 传入键和热切片并消费返回值，原点为 `[-512, 0]`，合法 ID 循环 0–23。每组预热 128 次，合法或中末字节改为 24 时每轮 4096 次，首字节改为 24 或长度差一字节时每轮 100 万次。交替先后运行五轮，取每轮平均耗时的中位数。
+
+| 合法步幅 | 旧版 µs/次 | V10 µs/次 |
+| --- | ---: | ---: |
+| 1 | 9.385 | 9.386 |
+| 2 | 4.672 | 4.666 |
+| 4 / 8 / 16 / 32 | 2.355 / 2.350 / 2.355 / 2.363 | 2.342 / 2.340 / 2.345 / 2.356 |
+
+初测内联谓词时，步幅 1 合法载荷约 12.22 µs。保留独立扫描函数后该项接近旧版。六层首字节非法时从 2.37–2.39 增至 3.47–3.49 ns，长短差一字节从 2.22–2.26 增至 2.27–2.31 ns。只测 `valid_distant_tile`，不含分配、解码、缓存、QUIC 或渲染，不能推算端到端性能。

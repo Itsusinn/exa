@@ -34,7 +34,12 @@ fn split(v: i32) -> (i32, usize) {
     let biased = (v as i64 - i32::MIN as i64) as u32;
     let local = biased % CHUNK_EDGE as u32;
     #[cfg(verus_keep_ghost)]
-    proof! { assert(biased == v + 2147483648); assert(local == offset(v)); }
+    proof! {
+        assert(CHUNK_EDGE == 16);
+        assert(biased == v + 2147483648);
+        assert(local == biased as int % 16);
+        assert(local == offset(v));
+    }
     (v - local as i32, local as usize)
 }
 

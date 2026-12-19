@@ -278,6 +278,7 @@ dependencies = [
 name = "exa-codec"
 version = "0.1.0"
 dependencies = [
+ "exa-model",
  "vest_lib",
  "vstd",
 ]
@@ -311,6 +312,7 @@ dependencies = [
 name = "exa-protocol"
 version = "0.1.0"
 dependencies = [
+ "exa-codec",
  "exa-model",
  "rmp-serde",
  "serde",
