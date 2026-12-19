@@ -1,11 +1,13 @@
 //! Bounded pipe planning and the identical structural checks used by authority.
 //! The client searches known terrain. The server accepts only a complete checked
 //! proposal; actor overlap, inventory and the player session are server concerns.
+mod path;
 use crate::{equipment, grid::Grid, EYE_HEIGHT};
 use exa_protocol::{EquipmentKind, PipeAnchor, AIR, BLOCK_REACH, MAX_PIPE_ROUTE};
+use path::{admits, Room};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet, BinaryHeap},
+    collections::{BTreeMap, BinaryHeap},
 };
 
 pub const MAX_ROUTE_EXPANSIONS: usize = 8192;
@@ -92,25 +94,21 @@ fn face(normal: [i32; 3]) -> Result<u8, String> {
         .find(|&f| equipment::face_normal(f) == Some(normal))
         .ok_or_else(|| "pipe route has an invalid face".into())
 }
-fn direction(from: Cell, to: Cell) -> Result<u8, String> {
-    let mut delta = [0; 3];
-    for i in 0..3 {
-        delta[i] = to[i]
-            .checked_sub(from[i])
-            .ok_or("pipe route step overflows coordinates")?;
-    }
-    face(delta)
-}
+/* The checked direction is computed by the shared path scan.
+ * Origin Rust: fn direction(from: Cell, to: Cell) -> Result<u8, String> {
+ *     let mut delta = [0; 3];
+ *     for i in 0..3 {
+ *         delta[i] = to[i]
+ *             .checked_sub(from[i])
+ *             .ok_or("pipe route step overflows coordinates")?;
+ *     }
+ *     face(delta)
+ * }
+ */
 fn manhattan(a: Cell, b: Cell) -> usize {
     (0..3).map(|i| (a[i] - b[i]).unsigned_abs() as usize).sum()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Room {
-    Free,
-    Rack,
-    Blocked,
-}
 fn room(grid: &Grid, cell: Cell) -> Room {
     if cell[1] == 0 || grid.get(cell) != AIR {
         return Room::Blocked;
@@ -122,10 +120,6 @@ fn room(grid: &Grid, cell: Cell) -> Room {
         Some(_) => Room::Blocked,
     }
 }
-fn admits(room: Room, ends: [u8; 2]) -> bool {
-    room == Room::Free || (room == Room::Rack && ends.iter().all(|f| *f != 2 && *f != 3))
-}
-
 fn endpoints(
     grid: &Grid,
     start: PipeAnchor,
@@ -157,37 +151,44 @@ pub fn validate(
         return Err("pipe route must contain 1 to 32 new pipe cells".into());
     }
     let (a, enter, b, leave) = endpoints(grid, start, end)?;
-    if cells.first() != Some(&a) || cells.last() != Some(&b) {
-        return Err("pipe route no longer matches its endpoints".into());
-    }
-    let mut seen = BTreeSet::new();
-    let mut result = Vec::with_capacity(cells.len());
-    for (i, &cell) in cells.iter().enumerate() {
-        if !exa_protocol::valid_voxel(cell) || !seen.insert(cell) {
-            return Err("pipe route repeats a cell or exceeds world bounds".into());
-        }
-        let mut ends = [
-            if i == 0 {
-                enter
-            } else {
-                direction(cell, cells[i - 1])?
-            },
-            if i + 1 == cells.len() {
-                leave
-            } else {
-                direction(cell, cells[i + 1])?
-            },
-        ];
-        if ends[0] == ends[1] {
-            return Err("pipe route folds back through the same face".into());
-        }
-        ends.sort_unstable();
-        if !admits(room(grid, cell), ends) {
-            return Err("pipe route is blocked, unknown, or crosses a rack vertically".into());
-        }
-        result.push(ends);
-    }
-    Ok(result)
+    /* Separate spatial queries from the bounded, verified path scan.
+     * Origin Rust: if cells.first() != Some(&a) || cells.last() != Some(&b) {
+     *         return Err("pipe route no longer matches its endpoints".into());
+     *     }
+     *     let mut seen = BTreeSet::new();
+     *     let mut result = Vec::with_capacity(cells.len());
+     *     for (i, &cell) in cells.iter().enumerate() {
+     *         if !exa_protocol::valid_voxel(cell) || !seen.insert(cell) {
+     *             return Err("pipe route repeats a cell or exceeds world bounds".into());
+     *         }
+     *         let mut ends = [
+     *             if i == 0 {
+     *                 enter
+     *             } else {
+     *                 direction(cell, cells[i - 1])?
+     *             },
+     *             if i + 1 == cells.len() {
+     *                 leave
+     *             } else {
+     *                 direction(cell, cells[i + 1])?
+     *             },
+     *         ];
+     *         if ends[0] == ends[1] {
+     *             return Err("pipe route folds back through the same face".into());
+     *         }
+     *         ends.sort_unstable();
+     *         if !admits(room(grid, cell), ends) {
+     *             return Err("pipe route is blocked, unknown, or crosses a rack vertically".into());
+     *         }
+     *         result.push(ends);
+     *     }
+     *     Ok(result)
+     */
+    let rooms: Vec<_> = cells
+        .iter()
+        .map(|&cell| exa_protocol::valid_voxel(cell).then(|| room(grid, cell)))
+        .collect();
+    path::check(cells, &rooms, a, enter, b, leave).map_err(String::from)
 }
 
 /// Deterministic six-neighbour A*. It never loads terrain and refuses to search
@@ -451,5 +452,43 @@ mod tests {
         g.equipment.get_mut(&2).unwrap().origin = [0, 5, 0];
         g.equipment.get_mut(&2).unwrap().axis = 1;
         assert!(validate(&g, a, b, &[[0, 4, 0]]).is_err());
+    }
+
+    #[test]
+    fn checked_pairs_follow_model_normals_and_reject_nonlocal_loops() {
+        let origin = [0, 4, 0];
+        for face in 0..6 {
+            let normal = equipment::face_normal(face).unwrap();
+            let next = std::array::from_fn(|i| origin[i] + normal[i]);
+            let cells = [origin, next];
+            let rooms = [Some(Room::Free); 2];
+            let side = (face + 2) % 6;
+            let mut expected = [[side, face], [face ^ 1, side]];
+            expected.iter_mut().for_each(|p| p.sort_unstable());
+            assert_eq!(
+                path::check(&cells, &rooms, origin, side, next, side).unwrap(),
+                expected
+            );
+            assert!(path::check(&cells, &rooms, origin, face, next, side).is_err());
+            assert!(path::check(&cells, &rooms, origin, side, next, face ^ 1).is_err());
+            assert!(path::check(&cells, &rooms, next, side, next, side).is_err());
+        }
+        let cells = [origin, [1, 4, 0], [1, 4, 1], [0, 4, 1], origin];
+        assert!(
+            path::check(&cells, &[Some(Room::Free); 5], origin, 0, origin, 1)
+                .unwrap_err()
+                .contains("repeats")
+        );
+        let extreme = [[i32::MIN, 4, 0], [i32::MAX, 4, 0]];
+        assert!(path::check(
+            &extreme,
+            &[Some(Room::Free); 2],
+            extreme[0],
+            0,
+            extreme[1],
+            1
+        )
+        .unwrap_err()
+        .contains("overflows"));
     }
 }

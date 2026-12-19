@@ -37,10 +37,26 @@ impl Input {
     }
 }
 
-fn current(world: &VoxelWorld, input: &[Equipment]) -> bool {
-    input
+/* Feed native equipment equality and Arc identity into the verified membership scan.
+ * Origin Rust: fn current(world: &VoxelWorld, input: &[Equipment]) -> bool {
+ *     input
+ *         .iter()
+ *         .all(|d| world.terrain.equipment.get(&d.id) == Some(d))
+ * }
+ */
+fn current<T>(
+    world: &VoxelWorld,
+    group: &Arc<Group>,
+    token: &Arc<Group>,
+    input: &[Equipment],
+    result: T,
+) -> Option<T> {
+    let same_group = Arc::ptr_eq(group, token);
+    let equal: Vec<_> = input
         .iter()
-        .all(|d| world.terrain.equipment.get(&d.id) == Some(d))
+        .map(|d| world.terrain.equipment.get(&d.id) == Some(d))
+        .collect();
+    industrial_commit::current(same_group, group.ids(), input, &equal, result)
 }
 
 impl Runtime {
@@ -87,9 +103,17 @@ impl Runtime {
         completed: Vec<Output>,
     ) -> Vec<Input> {
         // A pending solve is speculative. Discard it without committing or launching more work.
-        if world.activity() == Activity::Paused {
+        /* Discard all completed payloads before topology refresh when offline.
+         * Origin Rust: if world.activity() == Activity::Paused {
+         *             return vec![];
+         *         }
+         *         self.advance(world, completed)
+         */
+        let Some(completed) =
+            industrial_commit::online_work(world.activity() != Activity::Paused, completed)
+        else {
             return vec![];
-        }
+        };
         self.advance(world, completed)
     }
 
@@ -101,9 +125,15 @@ impl Runtime {
             let Some(slot) = self.slots.get_mut(&input.group.ids()[0]) else {
                 continue;
             };
-            if !Arc::ptr_eq(&slot.group, &input.group) || !current(world, &input.devices) {
+            /* Pass only an admitted worker result to the world.
+             * Origin Rust: if !Arc::ptr_eq(&slot.group, &input.group) || !current(world, &input.devices) {
+             *                 continue;
+             *             }
+             */
+            let Some(result) = current(world, &slot.group, &input.group, &input.devices, result)
+            else {
                 continue;
-            }
+            };
             let before = world.industry_revision;
             let succeeded = result.is_ok();
             if world.commit_group(input.group.ids(), result)
@@ -117,7 +147,14 @@ impl Runtime {
         self.slots
             .values_mut()
             .filter_map(|slot| {
-                if slot.idle.as_ref().is_some_and(|ds| current(world, ds)) {
+                /* Check idle records against their owner group as well.
+                 * Origin Rust: if slot.idle.as_ref().is_some_and(|ds| current(world, ds)) {
+                 */
+                if slot
+                    .idle
+                    .as_ref()
+                    .is_some_and(|ds| current(world, &slot.group, &slot.group, ds, ()).is_some())
+                {
                     return None;
                 }
                 slot.idle = None;
@@ -214,5 +251,81 @@ mod tests {
         let split = rt.advance(&mut w, merged.into_iter().map(Input::solve).collect());
         assert_eq!(split.len(), 2);
         assert!(w.terrain.equipment.values().all(|d| d.reading.is_none()));
+    }
+
+    #[test]
+    fn replaced_token_or_changed_snapshot_cannot_even_publish_an_error() {
+        let mut w = VoxelWorld::fixture(17);
+        w.terrain
+            .equipment
+            .insert(1, device(1, EquipmentKind::Tank, [0, 81, 0]));
+        let mut rt = Runtime::default();
+        for case in 0..3 {
+            let mut input = rt.advance(&mut w, vec![]).pop().unwrap();
+            match case {
+                0 => rt.slots.clear(), // Same IDs and geometry, fresh Arc.
+                1 => input.devices.clear(),
+                _ => input.devices[0].opening = 0.5, // Same ID and revision.
+            }
+            let records = w.terrain.equipment.clone();
+            let ledger = w.industry_ledger.clone();
+            let revision = w.industry_revision;
+            let next = rt.advance(
+                &mut w,
+                vec![Output {
+                    input,
+                    result: Err("stale".into()),
+                }],
+            );
+            assert_eq!(next.len(), 1);
+            assert_eq!(w.industry_revision, revision);
+            assert_eq!(w.industry_ledger, ledger);
+            assert_eq!(w.terrain.equipment, records);
+        }
+    }
+
+    #[test]
+    fn group_publication_preserves_neighbors_and_pauses_only_diagnostics() {
+        let mut w = VoxelWorld::fixture(17);
+        for id in 1..=3 {
+            w.terrain
+                .equipment
+                .insert(id, device(id, EquipmentKind::Tank, [id as i32 * 6, 81, 0]));
+        }
+        let neighbor = w.terrain.equipment[&2].clone();
+        let ledger = w.industry_ledger.clone();
+        let ids = [1, 3];
+        let mut step = crate::process::solve(
+            &[
+                w.terrain.equipment[&1].clone(),
+                w.terrain.equipment[&3].clone(),
+            ],
+            0.2,
+        )
+        .unwrap();
+        step.devices.reverse();
+        assert!(w.commit_group(&ids, Ok(step)));
+        assert_eq!(w.terrain.equipment[&2], neighbor);
+        let before = w.terrain.equipment.clone();
+        let revision = w.industry_revision;
+        let duplicate = FlowStep {
+            devices: vec![before[&1].clone(); 2],
+            pump_work_j: 0.0,
+        };
+        assert!(w.commit_group(&ids, Ok(duplicate)));
+        assert_eq!(w.industry_revision, revision + 1);
+        for id in ids {
+            let mut actual = w.terrain.equipment[&id].clone();
+            assert!(actual.reading.take().unwrap().status.contains("暂停"));
+            actual.reading = before[&id].reading.clone();
+            assert_eq!(actual, before[&id]);
+        }
+        assert_eq!(w.terrain.equipment[&2], neighbor);
+        let paused = w.terrain.equipment.clone();
+        assert!(!w.apply_industry_result(revision, Err("stale".into())));
+        w.industry_revision = i64::MAX as u64;
+        assert!(!w.commit_group(&ids, Err("exhausted".into())));
+        assert_eq!(w.terrain.equipment, paused);
+        assert_eq!(w.industry_ledger, ledger);
     }
 }

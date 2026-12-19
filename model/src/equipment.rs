@@ -1,10 +1,16 @@
 //! Stable equipment identities and facts. Process simulation is not part of the wire layer.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 pub const COLUMN_THERMO_REVISION: &str = "butane-pentane-pr78-cp298-r1";
 
 /// Construction facts only. Validity does not certify a converged process design.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct ColumnDesign {
     pub diameter: u8,
     pub spec: crate::DistillationSpec,
@@ -40,21 +46,26 @@ pub const CONDENSER_ITEM: &str = "exa:condenser";
 pub const REBOILER_ITEM: &str = "exa:reboiler";
 pub const TEE_ITEM: &str = "exa:tee";
 pub const TANK_ITEM: &str = "exa:tank";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PIPE_ITEM: &str = "exa:pipe";
 pub const PUMP_ITEM: &str = "exa:pump";
 pub const VALVE_ITEM: &str = "exa:valve";
 pub const VESSEL_ITEM: &str = "exa:vessel";
 pub const HEAT_EXCHANGER_ITEM: &str = "exa:heat_exchanger";
 pub const PIPE_RACK_ITEM: &str = "exa:pipe_rack";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PIPE_ROUTE: usize = 32;
 pub const PIPE_START_RANGE: f32 = 32.0;
 // Keep a complete visible equipment message below the transport's 1 MiB frame limit,
 // including the worst-case material names and MessagePack overhead.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_EQUIPMENT: usize = 1024;
 pub const MAX_MATERIAL_COMPONENTS: usize = 8;
 
 /// Immutable construction dimensions in metres (one voxel is one metre).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct TankSize {
     pub diameter: u8,
     pub height: u8,
@@ -80,7 +91,9 @@ impl TankSize {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub enum EquipmentKind {
     Tank,
     Pipe,
@@ -171,21 +184,27 @@ impl EquipmentKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct MaterialAmount {
     /// Stable material identifier, independent of display language.
     pub material: String,
     pub moles: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub enum HeatControlMode {
     Off,
     Manual,
     OutletTemperature,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct ThermalSettings {
     pub mode: HeatControlMode,
     pub duty_fraction: f64,
@@ -210,14 +229,18 @@ impl ThermalSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub enum ReadingQuality {
     Available,
     NoFlow,
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub enum ControlState {
     Off,
     Manual,
@@ -226,7 +249,9 @@ pub enum ControlState {
 }
 
 /// Derived observations. Component order is n-butane, n-pentane. Never persisted.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct ThermalReading {
     pub vapor_fraction: Option<f64>,
     pub liquid_moles: [f64; 2],
@@ -281,6 +306,7 @@ impl Default for ThermalReading {
 }
 
 /// In-memory equipment; its layout is neither a message nor a save format.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Equipment {
     pub id: u64,
@@ -349,7 +375,9 @@ impl OperatingState<'_> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct EquipmentReading {
     pub temperature_k: Option<f64>,
     pub pressure_pa: Option<f64>,
@@ -386,6 +414,7 @@ impl Equipment {
         self.kind
             .configured_size(self.tank_size, self.column_design.as_ref())
     }
+    #[cfg(not(verus_keep_ghost))]
     pub fn valid(&self) -> bool {
         let size = self.size();
         self.id != 0

@@ -551,9 +551,15 @@ impl VoxelWorld {
         expected: u64,
         result: Result<crate::process::FlowStep, String>,
     ) -> bool {
-        if expected != self.industry_revision {
+        /* Admit a global result only at its exact revision.
+         * Origin Rust: if expected != self.industry_revision {
+         *             return false;
+         *         }
+         */
+        let Some(result) = industrial_commit::at_revision(expected, self.industry_revision, result)
+        else {
             return false;
-        }
+        };
         let ids = self.terrain.equipment.keys().copied().collect::<Vec<_>>();
         self.commit_group(&ids, result)
     }
@@ -564,10 +570,15 @@ impl VoxelWorld {
         ids: &[u64],
         result: Result<crate::process::FlowStep, String>,
     ) -> bool {
-        let next = match inventory::next_revision(self.industry_revision) {
-            Ok(v) => v,
-            Err(_) => return false,
-        };
+        /* Keep the early refusal and let publication advance the revision.
+         * Origin Rust: let next = match inventory::next_revision(self.industry_revision) {
+         *             Ok(v) => v,
+         *             Err(_) => return false,
+         *         };
+         */
+        if self.industry_revision >= i64::MAX as u64 {
+            return false;
+        }
         let outcome = result.and_then(|step| {
             if step.devices.len() != ids.len()
                 || !step.pump_work_j.is_finite()
@@ -640,7 +651,10 @@ impl VoxelWorld {
             }
             Ok((step, ledger))
         });
-        match outcome {
+        /* Only changed results require a mutable equipment table.
+         * Origin Rust: match outcome {
+         */
+        let changes = match outcome {
             Ok((mut step, ledger)) => {
                 for d in &mut step.devices {
                     if let Some(t) = d.reading.as_mut().and_then(|r| r.thermal.as_mut()) {
@@ -674,10 +688,14 @@ impl VoxelWorld {
                 {
                     return true;
                 }
-                for device in step.devices {
-                    self.terrain.equipment.insert(device.id, device);
-                }
-                self.industry_ledger = ledger;
+                /* Order only after the floating point audit to preserve summation order.
+                 * Origin Rust: for device in step.devices {
+                 *                     self.terrain.equipment.insert(device.id, device);
+                 *                 }
+                 *                 self.industry_ledger = ledger;
+                 */
+                step.devices.sort_unstable_by_key(|d| d.id);
+                Ok((step.devices, ledger))
             }
             Err(error) => {
                 let reading = EquipmentReading {
@@ -696,15 +714,27 @@ impl VoxelWorld {
                 {
                     return true;
                 }
-                for id in ids {
-                    let mut d = self.terrain.equipment[id].clone();
-                    d.reading = Some(reading.clone());
-                    self.terrain.equipment.insert(*id, d);
-                }
+                /* The error branch supplies only diagnostic values, never equipment or a ledger.
+                 * Origin Rust: for id in ids {
+                 *                     let mut d = self.terrain.equipment[id].clone();
+                 *                     d.reading = Some(reading.clone());
+                 *                     self.terrain.equipment.insert(*id, d);
+                 *                 }
+                 *             }
+                 *         }
+                 *         self.industry_revision = next;
+                 *         true
+                 */
+                Err(vec![reading; ids.len()])
             }
-        }
-        self.industry_revision = next;
-        true
+        };
+        industrial_commit::publish(
+            &mut self.terrain.equipment,
+            ids,
+            &mut self.industry_revision,
+            &mut self.industry_ledger,
+            changes,
+        )
     }
 
     pub(super) fn equipment_occupies(&self, cell: [i32; 3]) -> bool {
@@ -2115,6 +2145,34 @@ mod tests {
             crate::industry_data::write_new(&ip, &invalid).unwrap();
             assert!(VoxelWorld::load(&path).is_err());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn nonfinite_work_and_bad_mass_only_pause_a_charged_tank() {
+        let (mut w, _rx) = world();
+        place_tank(&mut w);
+        let (yaw, pitch) = aim(&w, [0.0, 82.4, 16.0]);
+        let p = w.players.get_mut(&1).unwrap();
+        p.yaw = yaw;
+        p.pitch = pitch;
+        w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
+        let ledger = w.industry_ledger.clone();
+        let before = w.terrain.equipment[&1].clone();
+        assert!(!before.contents.is_empty());
+        for pump_work_j in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
+            let mut forged = before.clone();
+            forged.contents[0].moles *= 2.0;
+            let step = crate::process::FlowStep {
+                devices: vec![forged],
+                pump_work_j,
+            };
+            assert!(w.apply_industry_result(w.industry_revision, Ok(step)));
+            let mut actual = w.terrain.equipment[&1].clone();
+            assert!(actual.reading.take().unwrap().status.contains("暂停"));
+            actual.reading = before.reading.clone();
+            assert_eq!(actual, before);
+            assert_eq!(w.industry_ledger, ledger);
         }
     }
 }

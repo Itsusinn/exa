@@ -38,3 +38,17 @@ pub use input::*;
 pub mod client_inputs;
 #[path = "../server/src/voxel/inputs.rs"]
 pub mod server_inputs;
+
+// V6 operates on the same equipment records as the native authority.
+#[path = "../model/src/distillation.rs"]
+pub mod distillation;
+pub use distillation::DistillationSpec;
+#[path = "../model/src/equipment.rs"]
+pub mod equipment;
+pub use equipment::*;
+#[path = "../server/src/voxel/industrial_commit.rs"]
+pub mod industrial_commit;
+#[path = "../simulation/src/pipe_route/path.rs"]
+pub mod path;
+#[path = "../server/src/voxel/pipe_laying/transaction.rs"]
+pub mod transaction;

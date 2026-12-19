@@ -1,9 +1,11 @@
 //! Two-click pipe construction. Validate the complete proposal before changing any fact.
+mod transaction;
 use super::*;
 use exa_simulation::{
     equipment::{collision_boxes, ports},
     pipe_route, HEIGHT, RADIUS,
 };
+use transaction::Request;
 
 impl VoxelWorld {
     pub(super) fn pipe_command(&mut self, player: u32, command: EquipmentCommand) {
@@ -14,21 +16,51 @@ impl VoxelWorld {
             | EquipmentCommand::CancelPipe { request_id } => *request_id,
             _ => return,
         };
-        if request_id == 0 || request_id > i64::MAX as u64 {
-            if let Some(p) = self.players.get_mut(&player) {
-                p.container_error = "无效铺管请求编号。".into();
-            }
-            return;
-        }
+        /* Only new requests can reach the construction transaction.
+         * Origin Rust: if request_id == 0 || request_id > i64::MAX as u64 {
+         *             if let Some(p) = self.players.get_mut(&player) {
+         *                 p.container_error = "无效铺管请求编号。".into();
+         *             }
+         *             return;
+         *         }
+         *         let Some(p) = self.players.get(&player) else {
+         *             return;
+         *         };
+         *         if let Some(last) = &p.pipe_reply {
+         *             if request_id == last.request_id {
+         *                 let _ = p.tx.try_send(ServerMessage::PipeRouteReply(last.clone()));
+         *                 return;
+         *             }
+         *             if request_id < last.request_id {
+         *                 let _ = p.tx.try_send(ServerMessage::PipeRouteReply(PipeRouteReply {
+         *                     request_id,
+         *                     stage: PipeRouteStage::Rejected,
+         *                     anchor: p.pipe_start(),
+         *                     message: "铺管请求已过期。".into(),
+         *                 }));
+         *                 return;
+         *             }
+         *         }
+         */
         let Some(p) = self.players.get(&player) else {
             return;
         };
-        if let Some(last) = &p.pipe_reply {
-            if request_id == last.request_id {
+        let command = match transaction::request(
+            request_id,
+            p.pipe_reply.as_ref().map(|r| (r.request_id, r)),
+            command,
+        ) {
+            Request::Invalid => {
+                if let Some(p) = self.players.get_mut(&player) {
+                    p.container_error = "无效铺管请求编号。".into();
+                }
+                return;
+            }
+            Request::Cached(last) => {
                 let _ = p.tx.try_send(ServerMessage::PipeRouteReply(last.clone()));
                 return;
             }
-            if request_id < last.request_id {
+            Request::Old => {
                 let _ = p.tx.try_send(ServerMessage::PipeRouteReply(PipeRouteReply {
                     request_id,
                     stage: PipeRouteStage::Rejected,
@@ -37,7 +69,8 @@ impl VoxelWorld {
                 }));
                 return;
             }
-        }
+            Request::New(command) => command,
+        };
         let previous = p.pipe_start();
         let result = self.apply_pipe_command(player, command);
         let (stage, anchor, mut message) = match result {
@@ -180,31 +213,43 @@ impl VoxelWorld {
                         .context("设备标识已耗尽。")?;
                     devices.push(equipment);
                 }
-                let mut bag = p.inventory.clone();
-                let mut needed = cells.len() as u32;
-                for slot in &mut bag.slots {
-                    if let Some(item) = slot {
-                        if item.item_id == PIPE_ITEM {
-                            let taken = needed.min(item.quantity);
-                            item.quantity -= taken;
-                            needed -= taken;
-                            if item.quantity == 0 {
-                                *slot = None;
-                            }
-                        }
-                    }
-                }
-                anyhow::ensure!(needed == 0, "背包中的管道数量不足，未放置任何管段。");
-                bag.revision = inventory::next_revision(bag.revision)?;
-                // No fallible operation follows: inventory, IDs and every pipe commit together.
-                for device in devices {
-                    self.terrain.equipment.insert(device.id, device);
-                }
-                self.industry_revision = revision;
-                self.next_equipment_id = next_id;
+                /* Publish the prevalidated batch through a single verified map and inventory transition.
+                 * Origin Rust: let mut bag = p.inventory.clone();
+                 *                 let mut needed = cells.len() as u32;
+                 *                 for slot in &mut bag.slots {
+                 *                     if let Some(item) = slot {
+                 *                         if item.item_id == PIPE_ITEM {
+                 *                             let taken = needed.min(item.quantity);
+                 *                             item.quantity -= taken;
+                 *                             needed -= taken;
+                 *                             if item.quantity == 0 {
+                 *                                 *slot = None;
+                 *                             }
+                 *                         }
+                 *                     }
+                 *                 }
+                 *                 anyhow::ensure!(needed == 0, "背包中的管道数量不足，未放置任何管段。");
+                 *                 bag.revision = inventory::next_revision(bag.revision)?;
+                 *                 // No fallible operation follows: inventory, IDs and every pipe commit together.
+                 *                 for device in devices {
+                 *                     self.terrain.equipment.insert(device.id, device);
+                 *                 }
+                 *                 self.industry_revision = revision;
+                 *                 self.next_equipment_id = next_id;
+                 *                 let p = self.players.get_mut(&player).unwrap();
+                 *                 p.inventory = bag;
+                 *                 p.edit_after = self.tick + 6;
+                 */
                 let p = self.players.get_mut(&player).unwrap();
-                p.inventory = bag;
-                p.edit_after = self.tick + 6;
+                transaction::commit(
+                    &mut self.terrain.equipment,
+                    &mut self.next_equipment_id,
+                    &mut self.industry_revision,
+                    &mut p.inventory,
+                    devices,
+                )
+                .map_err(anyhow::Error::msg)?;
+                p.edit_after = self.tick.saturating_add(6);
                 Ok((PipeRouteStage::Laid, None))
             }
             _ => unreachable!(),
@@ -566,5 +611,140 @@ mod tests {
         w.save(&path).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, w.terrain.equipment);
+    }
+
+    #[test]
+    fn split_stacks_and_final_ids_commit_once_and_replay_exact_reply() {
+        let (mut w, mut rx) = world();
+        let max = i64::MAX as u64;
+        let start = begin(&mut w);
+        let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+        let selected = bag.selected as usize;
+        bag.slots[selected].as_mut().unwrap().quantity = 2;
+        let extra = bag.slots.len() - 1;
+        assert!(bag.slots[extra].is_none());
+        bag.slots[extra] = Some(InventoryEntry {
+            item_id: PIPE_ITEM.into(),
+            quantity: 3,
+            instance: None,
+        });
+        bag.revision = max - 1;
+        let mut expected = bag.clone();
+        expected.slots[selected] = None;
+        expected.slots[extra].as_mut().unwrap().quantity = 1;
+        expected.revision = max;
+        w.next_equipment_id = max - 4;
+        w.industry_revision = max - 1;
+        let command = lay(&mut w, start, max);
+        w.pipe_command(1, command);
+        let reply = w.players[&1].pipe_reply.clone().unwrap();
+        assert_eq!(reply.stage, PipeRouteStage::Laid);
+        assert_eq!(w.industry_revision, max);
+        assert_eq!(w.next_equipment_id, max);
+        for id in max - 4..max {
+            let d = &w.terrain.equipment[&id];
+            assert_eq!((d.id, d.revision, d.kind), (id, max, EquipmentKind::Pipe));
+        }
+        let records = w.terrain.equipment.clone();
+        while rx.try_recv().is_ok() {}
+        for id in [max, max - 1, max] {
+            w.pipe_command(1, EquipmentCommand::CancelPipe { request_id: id });
+            let ServerMessage::PipeRouteReply(sent) = rx.try_recv().unwrap() else {
+                panic!("missing cached reply")
+            };
+            if id == max {
+                assert_eq!(sent, reply);
+            } else {
+                assert_eq!(sent.stage, PipeRouteStage::Rejected);
+            }
+            assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&reply));
+            assert_eq!(w.players[&1].inventory, expected);
+            assert_eq!(w.terrain.equipment, records);
+        }
+    }
+
+    #[test]
+    fn shortages_exhaustion_and_id_conflicts_never_publish_a_prefix() {
+        let max = i64::MAX as u64;
+        for case in 0..5 {
+            let (mut w, _rx) = world();
+            let start = begin(&mut w);
+            let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+            match case {
+                0 => bag.slots[bag.selected as usize].as_mut().unwrap().quantity = 3,
+                1 => bag.revision = max,
+                2 => w.industry_revision = max,
+                3 => w.next_equipment_id = max - 3,
+                _ => {
+                    w.terrain
+                        .equipment
+                        .insert(6, device(6, EquipmentKind::Pipe, [9, 81, 0]));
+                }
+            }
+            let cmd = lay(&mut w, start, 2);
+            let bag = w.players[&1].inventory.clone();
+            let records = w.terrain.equipment.clone();
+            let counters = (
+                w.industry_revision,
+                w.next_equipment_id,
+                w.players[&1].edit_after,
+            );
+            w.pipe_command(1, cmd.clone());
+            let rejected = w.players[&1].pipe_reply.clone().unwrap();
+            assert_eq!(rejected.stage, PipeRouteStage::Rejected);
+            assert_eq!(rejected.anchor, Some(start));
+            w.pipe_command(1, cmd);
+            assert_eq!(w.players[&1].pipe_reply, Some(rejected));
+            assert_eq!(w.players[&1].inventory, bag);
+            assert_eq!(w.terrain.equipment, records);
+            assert_eq!(
+                (
+                    w.industry_revision,
+                    w.next_equipment_id,
+                    w.players[&1].edit_after
+                ),
+                counters
+            );
+        }
+    }
+
+    #[test]
+    fn authority_rechecks_aim_and_last_segment_actor_before_debit() {
+        let (mut w, _rx) = world();
+        let start = begin(&mut w);
+        let bag = w.players[&1].inventory.clone();
+        let records = w.terrain.equipment.clone();
+        let mut wrong = lay(&mut w, start, 2);
+        if let EquipmentCommand::LayPipe { yaw, .. } = &mut wrong {
+            *yaw = (*yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
+        }
+        w.pipe_command(1, wrong);
+        assert_eq!(
+            w.players[&1].pipe_reply.as_ref().unwrap().stage,
+            PipeRouteStage::Rejected
+        );
+        let (tx, _rx2) = mpsc::channel(64);
+        w.register_profile(2, [22; 16], "observer".into(), tx)
+            .unwrap();
+        w.players.get_mut(&2).unwrap().body.position = [1.5, 82.0, 0.5];
+        let cmd = lay(&mut w, start, 3);
+        w.pipe_command(1, cmd.clone());
+        assert!(w.players[&1]
+            .pipe_reply
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("角色"));
+        w.players.get_mut(&2).unwrap().body.position = [5.5, 82.0, 0.5];
+        w.pipe_command(1, cmd);
+        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.terrain.equipment, records);
+        assert_eq!(w.next_equipment_id, 3);
+        let retry = lay(&mut w, start, 4);
+        w.pipe_command(1, retry);
+        assert_eq!(
+            w.players[&1].pipe_reply.as_ref().unwrap().stage,
+            PipeRouteStage::Laid
+        );
     }
 }

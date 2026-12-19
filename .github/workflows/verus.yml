@@ -56,3 +56,8 @@ jobs:
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::tests:: voxel::commands::
       - name: Exercise input backpressure over QUIC
         run: cargo +stable test --locked -p exa-client --jobs 2 --test multiplayer -- stalled_authority_bounds_client_inputs_and_resumes_without_disconnect --exact
+      - name: Exercise pipe transactions and industrial group publication
+        run: |
+          cargo +stable test --locked -p exa-server --jobs 2 -- voxel::pipe_laying:: voxel::industrial_runtime:: voxel::industry::
+      - name: Exercise industrial construction and flow over QUIC
+        run: cargo +stable test --locked -p exa-client --jobs 2 --test industry --test industry_units -- --test-threads=1

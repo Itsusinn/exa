@@ -3,6 +3,7 @@ mod commands;
 mod containers;
 pub(crate) mod distant;
 mod editing;
+mod industrial_commit;
 pub(crate) mod industrial_runtime;
 mod industry;
 mod inputs;

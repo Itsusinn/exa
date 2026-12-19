@@ -1,8 +1,14 @@
 //! Bounded inputs and observations for an isolated binary column calculation.
 //! These are transient design requests, never world inventories or saved equipment.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct DistillationSpec {
     /// Equilibrium trays excluding the total condenser and equilibrium reboiler.
     pub trays: u8,
@@ -41,7 +47,8 @@ impl DistillationSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct DistillationStage {
     /// 1..=trays are trays; trays+1 is the equilibrium reboiler.
     pub number: u8,
@@ -61,7 +68,8 @@ impl DistillationStage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct DistillationResult {
     pub spec: DistillationSpec,
     pub stages: Vec<DistillationStage>,
