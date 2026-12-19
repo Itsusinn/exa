@@ -299,6 +299,7 @@ fn v25_frozen_roads_preserve_started_town_and_back_up_every_archive() {
         assert_eq!(fs::read(copy).unwrap(), data)
     }
     let restored = VoxelWorld::load(&path).unwrap();
+    assert_eq!(restored.towns.roads.rules(), RoadRules::IndependentGuide);
     assert_eq!(restored.towns.roads.protected, old.towns.roads.protected);
     assert_eq!(restored.terrain.get(edit), BASALT);
     assert!(restored.containers[&tool].items.is_empty());
@@ -320,12 +321,94 @@ fn v25_frozen_roads_preserve_started_town_and_back_up_every_archive() {
     }
 }
 
+// Both fixture seeds have no guide road under either rule. Switch the
+// untouched spawn manifest before exploring any disputed connections.
+fn legacy_spawn(world: &VoxelWorld, path: &std::path::Path) -> VoxelWorld {
+    use crate::voxel::Save;
+    use std::fs;
+    world.save(path).unwrap();
+    let mut bytes = fs::read(path).unwrap();
+    let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+    assert_eq!(save.version, 26);
+    save.towns.as_mut().unwrap().roads.as_mut().unwrap().rules = 1;
+    bytes.truncate(8);
+    bytes.extend(rmp_serde::to_vec(&save).unwrap());
+    fs::write(path, bytes).unwrap();
+    VoxelWorld::load(path).unwrap()
+}
+
+#[test]
+fn road_guide_does_not_displace_settlements_and_v26_pins_both_rules() {
+    use crate::voxel::terrain;
+    let dir = directory();
+    let pair = [[-281, 97], [-87, 281]];
+    let first = [-15, 7];
+    let fresh = VoxelWorld::new(46).unwrap();
+    assert_eq!(fresh.towns.roads.rules(), RoadRules::IndependentGuide);
+    let route = fresh.towns.roads.patch(first).unwrap().roads[&pair].clone();
+    let columns = BTreeSet::from_iter(
+        route
+            .footprint()
+            .iter()
+            .map(|t| [t.pos[0].div_euclid(16), t.pos[2].div_euclid(16)]),
+    );
+    let points: Vec<_> = route.centerline.iter().map(|t| t.center.pos).collect();
+    assert_eq!((columns.len(), points.len()), (13, 201));
+    for rules in [RoadRules::Legacy, RoadRules::IndependentGuide] {
+        let path = dir.path().join(format!("world-{}.bin", rules as u32));
+        let mut w = match rules {
+            RoadRules::Legacy => legacy_spawn(&fresh, &path),
+            RoadRules::IndependentGuide => {
+                fresh.save(&path).unwrap();
+                VoxelWorld::load(&path).unwrap()
+            }
+        };
+        assert_eq!(w.towns.roads.rules(), rules);
+        let preview: BTreeMap<_, _> = columns
+            .iter()
+            .map(|&c| (c, terrain::preview(46, c, &w.towns).unwrap()))
+            .collect();
+        for &c in columns.iter().take(6) {
+            w.ensure_column(c).unwrap();
+        }
+        w.save(&path).unwrap();
+        let mut reopened = VoxelWorld::load(&path).unwrap();
+        assert_eq!(reopened.towns.roads.rules(), rules);
+        assert_eq!(reopened.terrain, w.terrain);
+        for &c in columns.iter().rev() {
+            let patch = reopened.towns.roads.patch(c).unwrap();
+            if rules == RoadRules::Legacy {
+                assert!(!patch.roads.contains_key(&pair));
+            } else {
+                assert_eq!(patch.roads[&pair], route);
+            }
+            assert_eq!(
+                terrain::preview(46, c, &reopened.towns).unwrap(),
+                preview[&c]
+            );
+            reopened.ensure_column(c).unwrap();
+        }
+        if rules == RoadRules::IndependentGuide {
+            check_both_ways(&reopened.terrain, &points);
+        }
+    }
+}
+
 #[test]
 fn road_reverse_preview_partial_checkpoint_and_edited_steps() {
+    let fresh = VoxelWorld::new(12345).unwrap();
+    let dir = directory();
+    let legacy = legacy_spawn(&fresh, &dir.path().join("world3d.bin"));
+    assert_eq!(legacy.towns.roads.rules(), RoadRules::Legacy);
+    let old = check_edited_road(legacy);
+    assert_eq!(old.len(), 64);
+    assert_eq!(old, check_edited_road(fresh));
+}
+
+fn check_edited_road(mut w: VoxelWorld) -> Vec<Point> {
     use crate::voxel::terrain;
     let dir = directory();
     let path = dir.path().join("world3d.bin");
-    let mut w = VoxelWorld::new(12345).unwrap();
     let pair = [[-300, -104], [-286, -293]];
     let route = w.towns.roads.patch([-19, -11]).unwrap().roads[&pair].clone();
     let mut cols = BTreeSet::new();
@@ -356,6 +439,7 @@ fn road_reverse_preview_partial_checkpoint_and_edited_steps() {
     w.terrain.set(edit, AIR);
     w.save(&path).unwrap();
     let mut reopened = VoxelWorld::load(&path).unwrap();
+    assert_eq!(reopened.towns.roads.rules(), w.towns.roads.rules());
     for &c in cols.iter().rev() {
         reopened.ensure_column(c).unwrap();
         let mut expected = preview[&c].clone();
@@ -384,6 +468,7 @@ fn road_reverse_preview_partial_checkpoint_and_edited_steps() {
         points.len()
     );
     check_both_ways(&reopened.terrain, &points);
+    points
 }
 
 #[test]
@@ -474,4 +559,156 @@ fn check_both_ways(terrain: &Grid, points: &[Point]) {
             walk(terrain, &mut body, point, m).unwrap_or_else(|| panic!("{body:?} -> {point:?}"));
         }
     }
+}
+
+#[test]
+fn expedition_bridge_survival() {
+    use exa_simulation::distance;
+    let mut w = VoxelWorld::new(200).unwrap();
+    w.mode = GameMode::Survival;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+    w.register_profile(1, [1; 16], "Walker".into(), tx).unwrap();
+    let spawn = w.players[&1].body.position;
+    assert_eq!(spawn, [26.5, 25., 32.5]);
+    assert_eq!(w.npcs.len(), 3);
+    let patch = w.towns.roads.patch([0, 0]).unwrap();
+    let mut path = vec![[26, 32], [25, 32], [25, 31], [24, 31]];
+    path.extend(
+        patch.roads[&[[25, 31], [72, 40]]]
+            .centerline
+            .iter()
+            .map(|s| {
+                let [x, _, z] = s.center.pos;
+                [x, z]
+            }),
+    );
+    // West entrance to the grocer's aisle. Keep the starter loadout and
+    // let the real stream, NPC pursuit, cooldowns and collision run throughout.
+    path.extend((53..=61).map(|x| [x, 40]));
+    path.extend((41..=50).map(|z| [61, z]));
+    let mut seq = 0;
+    let mut travel = |w: &mut VoxelWorld, [x, z]: Xz| {
+        for _ in 0..240 {
+            let p = &w.players[&1];
+            let pos = p.body.position;
+            assert!(p.hp > 0 && !p.flying, "lost at {pos:?}");
+            let dx = x as f32 + 0.5 - pos[0];
+            let dz = z as f32 + 0.5 - pos[2];
+            let enemy = w
+                .npcs
+                .query::<&crate::voxel::Npc>()
+                .iter()
+                .map(|n| n.body.position)
+                .find(|&q| distance(q, pos) < 2.45);
+            let input = if let Some([a, h, b]) = enemy {
+                PlayerInput {
+                    attack: true,
+                    yaw: (a - pos[0]).atan2(pos[2] - b),
+                    pitch: (h + 1. - pos[1] - exa_simulation::EYE_HEIGHT)
+                        .atan2((a - pos[0]).hypot(b - pos[2])),
+                    ..Default::default()
+                }
+            } else {
+                if dx.hypot(dz) < 0.09 && p.body.grounded {
+                    return;
+                }
+                PlayerInput {
+                    forward: if dx.hypot(dz) > 0.08 { 1. } else { 0. },
+                    yaw: dx.atan2(-dz),
+                    ..Default::default()
+                }
+            };
+            seq += 1;
+            w.input_for_life(1, 1, seq, input).unwrap();
+            w.tick();
+            while rx.try_recv().is_ok() {}
+        }
+        panic!("blocked {:?} -> {x},{z}", w.players[&1].body);
+    };
+    for &p in &path {
+        travel(&mut w, p);
+    }
+    let arrival = w.tick;
+    assert!(w.npcs.len() < 3);
+    let position = [63, 29, 50];
+    let feet = w.players[&1].body.position;
+    assert_eq!(
+        exa_simulation::targeted_container(&w.terrain, feet, std::f32::consts::FRAC_PI_2, -0.5),
+        Some(position)
+    );
+    let stock = &w.containers[&position].items[0];
+    assert_eq!(stock.item_id, RATION);
+    let quantity = stock.quantity;
+    w.container_command(1, ContainerCommand::Open { position });
+    w.container_command(
+        1,
+        ContainerCommand::Transfer {
+            position,
+            revision: 0,
+            inventory_revision: w.players[&1].inventory.revision,
+            slot: 0,
+            target: None,
+            quantity,
+            deposit: false,
+        },
+    );
+    assert!(w.containers[&position].items.is_empty());
+    w.container_command(1, ContainerCommand::Close);
+    let request = |w: &mut VoxelWorld, request_id, action| {
+        w.needs_request(
+            1,
+            NeedsRequest {
+                player_id: 1,
+                generation: 1,
+                revision: w.players[&1].inventory.revision,
+                request_id,
+                action,
+            },
+        )
+    };
+    assert!(w.needs_view(&w.players[&1]).food < 10000);
+    request(
+        &mut w,
+        1,
+        NeedsAction::Use {
+            slot: 1,
+            item_id: RATION.into(),
+        },
+    );
+    assert_eq!(w.needs_view(&w.players[&1]).food, 10000);
+    request(&mut w, 2, NeedsAction::Claim);
+    assert_eq!(w.needs_view(&w.players[&1]).claim_in, 0);
+    for &p in path.iter().rev() {
+        travel(&mut w, p);
+    }
+    assert!(distance(w.players[&1].body.position, spawn) < 0.1);
+    request(&mut w, 3, NeedsAction::Claim);
+    let player = &w.players[&1];
+    assert_eq!(w.needs_view(player).claim_in, 1800);
+    let slots = &player.inventory.slots;
+    assert_eq!(slots[1].as_ref().unwrap().quantity, 2 + quantity);
+    let tool = slots[0].as_ref().unwrap().instance.unwrap();
+    assert!(tool.durability < 60);
+    println!(
+        "cells={} arrival={arrival} roundtrip={} hp={} NPCs={} tool={} rations={quantity}",
+        path.len() - 1,
+        w.tick,
+        player.hp,
+        w.npcs.len(),
+        tool.durability
+    );
+    let dir = directory();
+    let save = dir.path().join("world.bin");
+    w.save(&save).unwrap();
+    let mut reopened = VoxelWorld::load(&save).unwrap();
+    reopened.ensure_column([3, 3]).unwrap();
+    assert_eq!(reopened.containers[&position], w.containers[&position]);
+    assert_eq!(reopened.npcs.len(), w.npcs.len());
+    let (tx, _rx) = tokio::sync::mpsc::channel(256);
+    reopened
+        .register_profile(1, [1; 16], "Walker".into(), tx)
+        .unwrap();
+    request(&mut reopened, 4, NeedsAction::Claim);
+    assert_eq!(&reopened.players[&1].inventory.slots, slots);
+    assert_eq!(reopened.needs_view(&reopened.players[&1]).claim_in, 1800);
 }

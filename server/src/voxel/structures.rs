@@ -889,6 +889,60 @@ mod tests {
     }
 
     #[test]
+    fn expedition_village_and_castle_density() {
+        let catalog = catalog().unwrap();
+        for seed in [12345, 17, 200, 91827] {
+            let mut w = VoxelWorld::new(seed).unwrap();
+            let mut counts = [0; 2];
+            let mut total = [0; 4];
+            // Same 1536 m square as expedition_density, with 384 m regions.
+            for x in -2..2 {
+                for z in -2..2 {
+                    let Some(site) = catalog.site(seed, [x, z]) else {
+                        continue;
+                    };
+                    let village = site.definition.id == "village";
+                    counts[usize::from(!village)] += 1;
+                    for col in columns(&site) {
+                        w.ensure_column(col).unwrap();
+                    }
+                    let mut containers = 0;
+                    for (&[a, _, b], chest) in &w.containers {
+                        if (a - site.center[0]).abs() > 24 || (b - site.center[1]).abs() > 24 {
+                            continue;
+                        }
+                        containers += 1;
+                        for item in &chest.items {
+                            let index = [RATION, DRINK, BANDAGE, CROWBAR]
+                                .iter()
+                                .position(|s| *s == item.item_id)
+                                .unwrap();
+                            total[index] += item.quantity;
+                        }
+                    }
+                    assert_eq!(containers, if village { 9 } else { 2 });
+                    if village {
+                        for (dx, dz, id, low) in [
+                            (-9, 10, RATION, 1),
+                            (-9, 13, RATION, 1),
+                            (-13, 10, DRINK, 1),
+                            (-13, 13, DRINK, 1),
+                            (13, 10, BANDAGE, 2),
+                            (13, 13, BANDAGE, 2),
+                        ] {
+                            let stock = &w.containers[&local(&site, dx, 1, dz)].items;
+                            assert_eq!(stock.len(), 1);
+                            assert_eq!(stock[0].item_id, id);
+                            assert!((low..=low + 1).contains(&stock[0].quantity));
+                        }
+                    }
+                }
+            }
+            println!("seed={seed} village/castle={counts:?} ration/water/bandage/tool={total:?}");
+        }
+    }
+
+    #[test]
     fn village_road_reaches_every_stockpile_in_all_four_rotations() {
         let c = catalog().unwrap();
         let mut samples = BTreeMap::new();

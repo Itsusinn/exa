@@ -555,6 +555,82 @@ mod tests {
     }
 
     #[test]
+    fn expedition_sustainable_without_loot() {
+        // Isolate food/water costs from AI and movement. No starter provisions,
+        // no town stock. Exercise the same server actions as H, K and U.
+        for moving in [false, true] {
+            let (mut w, _rx) = world();
+            let p = w.players.get_mut(&1).unwrap();
+            p.inventory.slots.fill(None);
+            let sources = [
+                ([28, 8, 30], WATER, 0.),
+                ([30, 8, 32], LEAVES, std::f32::consts::FRAC_PI_2),
+            ];
+            if moving {
+                p.body.position = [28.5, 7., 32.5];
+                for (target, block, _) in sources {
+                    w.terrain.set(target, block);
+                }
+            }
+            let mut seq = 0;
+            let mut send = |w: &mut VoxelWorld, action| {
+                seq += 1;
+                w.needs_request(1, request(seq, w.players[&1].inventory.revision, action));
+            };
+            let period = if moving { REGROW } else { CLAIM };
+            let mut low = [FULL; 2];
+            for _ in 0..(180 * MINUTE / period) {
+                for _ in 0..period {
+                    w.clock.advance_tick();
+                    assert_eq!(w.players.get_mut(&1).unwrap().needs.tick(moving), 0);
+                }
+                let n = w.players[&1].needs;
+                low = [low[0].min(n.food), low[1].min(n.water)];
+                if moving {
+                    for (target, expected, yaw) in sources {
+                        send(
+                            &mut w,
+                            NeedsAction::Gather {
+                                target,
+                                expected,
+                                yaw,
+                                pitch: 0.,
+                            },
+                        );
+                    }
+                } else {
+                    send(&mut w, NeedsAction::Claim);
+                    assert_eq!(w.needs_view(&w.players[&1]).claim_in, 1800);
+                    let bag = w.players[&1].inventory.clone();
+                    send(&mut w, NeedsAction::Claim);
+                    assert_eq!(w.players[&1].inventory, bag);
+                }
+                let food = if moving { BERRIES } else { RATION };
+                send(
+                    &mut w,
+                    NeedsAction::Use {
+                        slot: 0,
+                        item_id: food.into(),
+                    },
+                );
+                if !moving {
+                    send(
+                        &mut w,
+                        NeedsAction::Use {
+                            slot: 1,
+                            item_id: DRINK.into(),
+                        },
+                    );
+                }
+                let n = w.players[&1].needs;
+                assert_eq!([n.food, n.water], [FULL; 2]);
+            }
+            assert_eq!(low, if moving { [8800, 8000] } else { [7120, 5200] });
+            println!("180 min moving={moving} low={low:?}");
+        }
+    }
+
+    #[test]
     fn water_and_harvest_recheck_first_surface_and_share_patch_across_replacement() {
         let (mut w, _rx) = world();
         let target = [28, 8, 30];

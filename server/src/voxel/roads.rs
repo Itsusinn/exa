@@ -13,7 +13,6 @@ use std::{
 type Xz = [i32; 2];
 pub(super) type Starts = Arc<RwLock<BTreeMap<Xz, Arc<TownLayout>>>>;
 type Frozen = Arc<BTreeSet<Xz>>;
-const RULES: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 pub(in crate::voxel) struct Boundary {
@@ -22,25 +21,33 @@ pub(in crate::voxel) struct Boundary {
     digest: u64,
 }
 impl Boundary {
-    pub(super) fn capture(seed: u64, columns: &BTreeSet<Xz>) -> Self {
+    pub(super) fn capture(seed: u64, columns: &BTreeSet<Xz>, rules: RoadRules) -> Self {
         Self {
-            rules: RULES,
+            rules: rules as u32,
             columns: columns.iter().copied().collect(),
             digest: columns
                 .iter()
                 .fold(seed, |h, &[x, z]| ecology::hash(h, x, 26, z)),
         }
     }
-    pub(super) fn restore(self, seed: u64, known: &BTreeSet<Xz>) -> Result<BTreeSet<Xz>> {
+    pub(super) fn restore(
+        self,
+        seed: u64,
+        known: &BTreeSet<Xz>,
+    ) -> Result<(BTreeSet<Xz>, RoadRules)> {
+        let rules = match self.rules {
+            1 => RoadRules::Legacy,
+            2 => RoadRules::IndependentGuide,
+            _ => anyhow::bail!("unsupported road rules {}", self.rules),
+        };
         let frozen = self.columns.iter().copied().collect();
         ensure!(
-            self.rules == RULES
-                && self.columns.windows(2).all(|w| w[0] < w[1])
+            self.columns.windows(2).all(|w| w[0] < w[1])
                 && self.columns.iter().all(|c| known.contains(c))
-                && Self::capture(seed, &frozen).digest == self.digest,
+                && Self::capture(seed, &frozen, rules).digest == self.digest,
             "invalid road rules or exploration boundary"
         );
-        Ok(frozen)
+        Ok((frozen, rules))
     }
 }
 
@@ -171,8 +178,18 @@ fn complete(net: &RoadNetwork, c: Xz) -> Result<Arc<RoadPatch>> {
 }
 
 impl Roads {
+    #[cfg(test)]
+    pub(super) fn occupancy(&self) -> [usize; 3] {
+        self.net.occupancy()
+    }
+
+    pub(super) fn rules(&self) -> RoadRules {
+        self.net.rules
+    }
+
     pub(super) fn new(
         seed: u64,
+        rules: RoadRules,
         planner: Arc<TownPlanner>,
         started: Starts,
         protected: Frozen,
@@ -190,6 +207,7 @@ impl Roads {
         let net = Arc::new(
             RoadNetwork::new(
                 seed,
+                rules,
                 RoadBounds {
                     limit: WORLD_LIMIT,
                     height: WORLD_HEIGHT,

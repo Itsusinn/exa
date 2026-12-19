@@ -17,6 +17,8 @@ mod commands;
 mod distant;
 mod distillation;
 #[cfg(test)]
+mod expedition;
+#[cfg(test)]
 mod frame_tests;
 use crate::voxel::industrial_runtime::{Input, Output, Runtime};
 use commands::{Commands, Login, World};

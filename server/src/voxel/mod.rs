@@ -3,6 +3,8 @@ mod commands;
 mod containers;
 pub(crate) mod distant;
 mod editing;
+#[cfg(test)]
+mod expedition_tests;
 mod industrial_commit;
 pub(crate) mod industrial_runtime;
 mod industry;

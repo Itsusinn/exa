@@ -412,6 +412,21 @@ impl VoxelWorld {
     }
 
     #[cfg(test)]
+    pub(crate) fn distant_occupancy(&self) -> [usize; 4] {
+        let state = &self.distant;
+        assert!(state.source_bytes <= SOURCE_BYTES && state.sources.len() <= SOURCE_ENTRIES);
+        assert!(state.tile_bytes <= TILE_BYTES && state.tiles.len() <= TILE_ENTRIES);
+        assert_eq!(state.source_lru.len(), state.sources.len());
+        assert_eq!(state.tile_lru.len(), state.tiles.len());
+        [
+            state.sources.len(),
+            state.source_bytes,
+            state.tiles.len(),
+            state.tile_bytes,
+        ]
+    }
+
+    #[cfg(test)]
     pub(crate) fn cold_preview_count(&self) -> usize {
         self.distant
             .sources

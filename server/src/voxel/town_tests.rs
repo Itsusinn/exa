@@ -442,3 +442,138 @@ fn positive_town_grades_only_the_streets_and_lots_and_preserves_deep_caves() {
     }
     assert!(cut && fill && untouched > 1000);
 }
+
+#[test]
+fn expedition_density() {
+    use std::collections::HashSet;
+    for seed in [12345, 17, 200, 91827] {
+        let mut world = VoxelWorld::new(seed).unwrap();
+        let mut towns = 0;
+        let mut buildings = 0;
+        let mut containers = 0;
+        let mut area = 0;
+        let mut totals = [0u32; 4];
+        let mut tools = HashSet::new();
+        // Fixed 1536 m square per seed. Count the entire town for each
+        // accepted region, including homes whose pantry may roll empty.
+        for x in -4..4 {
+            for z in -4..4 {
+                let Some(layout) = world.towns.planner.layout([x, z]) else {
+                    continue;
+                };
+                towns += 1;
+                area += (layout.radius * 2 + 1).pow(2);
+                buildings += layout.lots.len();
+                let mut services = [0; 2];
+                for lot in &layout.lots {
+                    let [a, b] = lot.min.map(|v| v.div_euclid(16));
+                    let [c, d] = lot.max.map(|v| v.div_euclid(16));
+                    for i in a..=c {
+                        for j in b..=d {
+                            world.ensure_column([i, j]).unwrap();
+                        }
+                    }
+                    let mut stock = [0; 4];
+                    let mut groceries = [0; 2];
+                    let mut count = 0;
+                    for (&[i, _, j], chest) in &world.containers {
+                        if !(lot.min[0]..=lot.max[0]).contains(&i)
+                            || !(lot.min[1]..=lot.max[1]).contains(&j)
+                        {
+                            continue;
+                        }
+                        count += 1;
+                        if matches!(lot.usage, BuildingUse::Grocer | BuildingUse::Clinic) {
+                            assert_eq!(chest.items.len(), 1);
+                        }
+                        for item in &chest.items {
+                            let k = [RATION, DRINK, BANDAGE, CROWBAR]
+                                .iter()
+                                .position(|s| *s == item.item_id)
+                                .unwrap();
+                            if lot.usage == BuildingUse::Grocer {
+                                assert!(k < 2 && (1..=2).contains(&item.quantity));
+                                groceries[k] += 1;
+                            }
+                            if lot.usage == BuildingUse::Clinic {
+                                assert!(k == 2 && (2..=3).contains(&item.quantity));
+                            }
+                            if k == 3 {
+                                let tool = item.instance.unwrap();
+                                assert_eq!(item.quantity, 1);
+                                assert!(
+                                    (12..=48).contains(&tool.durability) && tools.insert(tool.uuid)
+                                );
+                            }
+                            stock[k] += item.quantity;
+                            totals[k] += item.quantity;
+                        }
+                    }
+                    containers += count;
+                    match lot.usage {
+                        BuildingUse::Grocer => {
+                            services[0] += 1;
+                            assert_eq!(count, 4);
+                            assert_eq!(groceries, [2, 2]);
+                            assert!(stock[..2].iter().all(|n| (2..=4).contains(n)));
+                        }
+                        BuildingUse::Clinic => {
+                            services[1] += 1;
+                            assert_eq!(count, 2);
+                            assert!((4..=6).contains(&stock[2]));
+                        }
+                        BuildingUse::Warehouse => {
+                            assert_eq!(count, 4);
+                            assert_eq!(stock[3], 1);
+                        }
+                        BuildingUse::Home => assert_eq!(count, 2),
+                    }
+                }
+                assert!(services.iter().all(|&n| n > 0));
+            }
+        }
+        assert!(towns > 0);
+        println!("seed={seed} towns={towns}/64 area={area} lots={buildings} containers={containers} ration/water/bandage/tool={totals:?}");
+    }
+}
+
+impl VoxelWorld {
+    pub(crate) fn expedition_stops() -> Vec<[Column; 2]> {
+        // Plan destinations separately, without warming the measured world.
+        let planner = planner(SEED, Default::default()).unwrap();
+        let mut stops = Vec::new();
+        for x in -8..8 {
+            for z in -8..8 {
+                if let Some(layout) = planner.layout([x, z]) {
+                    let [a, _, b] = layout
+                        .lots
+                        .iter()
+                        .find(|lot| lot.usage == BuildingUse::Grocer)
+                        .unwrap()
+                        .street;
+                    stops.push([a, b]);
+                }
+            }
+        }
+        assert!(stops.len() >= 24);
+        stops
+            .iter()
+            .zip(stops.iter().rev())
+            .take(12)
+            .map(|(&a, &b)| [a, b])
+            .collect()
+    }
+    pub(crate) fn reached_town(&self, id: u32, [x, z]: Column) -> bool {
+        let p = &self.players[&id];
+        assert!(p.sent_columns.len() <= 49);
+        p.teleport.is_none()
+            && p.sent_columns.len() == 49
+            && crate::voxel::column_at(p.body.position) == [x.div_euclid(16), z.div_euclid(16)]
+    }
+    pub(crate) fn expedition_inventory(&self) -> &BTreeMap<[i32; 3], ContainerSnapshot> {
+        &self.containers
+    }
+    pub(crate) fn road_occupancy(&self) -> [usize; 3] {
+        self.towns.roads.occupancy()
+    }
+}

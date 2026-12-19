@@ -142,6 +142,14 @@ type Fifo<K, V> = (BTreeMap<K, V>, VecDeque<K>);
 struct Cache<K, V, const CAP: usize>(Mutex<Fifo<K, V>>);
 
 impl<K: Ord + Copy, V: Clone, const CAP: usize> Cache<K, V, CAP> {
+    #[cfg(test)]
+    fn occupancy(&self) -> usize {
+        let cache = self.0.lock().unwrap();
+        assert_eq!(cache.0.len(), cache.1.len());
+        assert!(cache.0.len() <= CAP);
+        cache.0.len()
+    }
+
     fn new() -> Self {
         Self(Mutex::new((BTreeMap::new(), VecDeque::new())))
     }
@@ -172,8 +180,16 @@ impl<K: Ord + Copy, V: Clone, const CAP: usize> Cache<K, V, CAP> {
 type Sites = Arc<[RoadSite]>;
 type Route = Arc<RoadRoute>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RoadRules {
+    // Original v26 ranked the guide but then discarded its mutual edge.
+    Legacy = 1,
+    IndependentGuide = 2,
+}
+
 pub(crate) struct RoadNetwork {
     seed: u64,
+    pub rules: RoadRules,
     trail: Option<Xz>,
     world: RoadBounds,
     source: Box<dyn RoadSnapshot>,
@@ -207,8 +223,23 @@ impl RoadPatch {
 }
 
 impl RoadNetwork {
+    #[cfg(test)]
+    pub(crate) fn occupancy(&self) -> [usize; 3] {
+        [
+            self.sites.occupancy(),
+            self.attempts.occupancy(),
+            self.patches.occupancy(),
+        ]
+    }
+
+    fn eligible_neighbor(&self, site: &RoadSite) -> bool {
+        !site.exits.is_empty()
+            && (self.rules == RoadRules::Legacy || self.trail != Some(site.center))
+    }
+
     pub fn new(
         seed: u64,
+        rules: RoadRules,
         world: RoadBounds,
         source: impl RoadSnapshot + 'static,
     ) -> Result<Self, NetworkError> {
@@ -217,6 +248,7 @@ impl RoadNetwork {
         }
         Ok(Self {
             seed,
+            rules,
             trail: source.trailhead(),
             world,
             source: Box::new(source),
@@ -405,7 +437,7 @@ impl<'a> RoadJob<'a> {
             .filter_map(|k| self.local.get(&k))
             .flat_map(|v| v.iter())
         {
-            if a.exits.is_empty() || !owners.contains(a.center) {
+            if !self.net.eligible_neighbor(a) || !owners.contains(a.center) {
                 continue;
             }
             let mut nearby = Vec::new();
@@ -416,7 +448,8 @@ impl<'a> RoadJob<'a> {
                 .flat_map(|v| v.iter())
             {
                 let d = distance(a.center, b.center);
-                if d > 0 && d <= REACH && !b.exits.is_empty() && owners.contains(b.center) {
+                if d > 0 && d <= REACH && self.net.eligible_neighbor(b) && owners.contains(b.center)
+                {
                     nearby.push((d, b.center));
                 }
             }
@@ -497,7 +530,9 @@ impl<'a> RoadJob<'a> {
             .filter_map(|k| self.local.get(&k))
             .flat_map(|v| v.iter())
             .filter(|s| {
-                !s.exits.is_empty() && s.center != a && (distance(a, s.center), s.center) < order
+                self.net.eligible_neighbor(s)
+                    && s.center != a
+                    && (distance(a, s.center), s.center) < order
             })
             .nth(1)
             .is_none()
@@ -763,6 +798,7 @@ mod tests {
         }
         RoadNetwork::new(
             seed,
+            RoadRules::IndependentGuide,
             WORLD,
             Snapshot {
                 buckets,
@@ -965,7 +1001,7 @@ mod tests {
             }
         }
         let source = Arc::new(Frozen(AtomicUsize::new(0), AtomicUsize::new(0)));
-        let n = RoadNetwork::new(1, WORLD, source.clone()).unwrap();
+        let n = RoadNetwork::new(1, RoadRules::IndependentGuide, WORLD, source.clone()).unwrap();
         let mut j = n.pair([20, 0], [70, 0]).unwrap();
         assert!(matches!(j.poll(), Err(NetworkError::Unavailable)));
         assert!(finish(j).roads.is_empty());
