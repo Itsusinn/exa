@@ -132,6 +132,27 @@ godot --path godot --script res://tests/surface_v4.gd
 godot --path godot --script res://tests/vegetation_world.gd -- --v4
 ```
 
+**V6 角色、持物与动作** 默认开启。启动前设置 `$env:EXA_V6='0'` 可恢复 V5 角色和统一掉落箱，移除手部和动作粒子。用 `Remove-Item Env:EXA_V6` 后重启恢复默认。工业和地表开关独立。1–9 或滚轮切换持物，左键采掘、右键放置、G 拾取、F 挥击。手势表示操作意图，命中看战斗记录。短时内背包和地形变化相符才显示编辑碎屑，拾取还需本人的拾取记录和掉落消失。快速重叠或延迟过长可能没有粒子。
+
+在仓库根目录运行 `just build` 后，用 PowerShell 复现。Godot .NET 编辑器若提示缺 SDK，先将安装了 SDK 8 的目录放到 PATH 首位。
+
+```powershell
+godot --headless --path godot --editor --import --quit
+foreach ($test in 'actor_visual','item_visual_v6','first_person_view','action_effects','wiring_v6') {
+    godot --headless --path godot --script "res://tests/$test.gd"
+}
+foreach ($mode in '0','1') {
+    $env:EXA_V6=$mode
+    godot --path godot --resolution 1280x800 --disable-vsync --script res://tests/review_v6.gd
+}
+Remove-Item Env:EXA_V6
+just godot-survival-graphics
+just godot-industry-graphics
+just godot-industry-route-graphics
+```
+
+`target/v6e/` 保存两档的采掘、掉落、拾取和同机位对照图。前三组用隔离单人服，`pair` 及后续用冻结的实景和合成角色、物品、姿态与贴墙平面。控制台三行计时依次为视口 GPU、渲染 CPU、帧间隔（毫秒，p50 / p95）。生存和工业专项的截图目录见各自输出。
+
 **V5 工业设备** 默认开启。设置 `$env:EXA_V5='0'` 后重新启动可回退工业模型、材质、仪表和检查面板，`Remove-Item Env:EXA_V5` 后重启恢复默认。地表开关独立。近看设备编号，罐体液量表示液体体积占可用容量的比例，绝压条按读数自动调整显示范围。两者均不提供实测液面高度或额定压力。仪表显示距离 14 米，带 1 米滞回。
 
 按 E 查看设备。滚动或用 Tab 聚焦控件，在下方展开设备明细。泵阀设置与实际流量分列，等待服务端确认后再操作。热控版本变化时保留草稿，可用“读取当前设置”重新载入。缺测和暂停时不沿用旧读数，规划塔只展示设计与接管信息。

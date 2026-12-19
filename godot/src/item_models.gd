@@ -1,0 +1,239 @@
+extends RefCounted
+## One mesh surface per miniature, shared between inventory changes and drops.
+const Icons = preload("res://src/item_slot.gd")
+const EQUIPMENT := [
+	"exa:column", "exa:reflux_column", "exa:condenser", "exa:reboiler", "exa:tee",
+	"exa:tank", "exa:pipe", "exa:pump", "exa:valve", "exa:vessel",
+	"exa:heat_exchanger", "exa:pipe_rack",
+]
+const STEEL := Color("aabcc2")
+const DARK := Color("394951")
+const BRASS := Color("d6a354")
+const RED := Color("bb3929")
+const COOL := Color("64bfdc")
+const HOT := Color("f19944")
+const MARINE := Color("337d79")
+const X_AXIS := Basis(Vector3.DOWN, Vector3.RIGHT, Vector3.BACK)
+const Z_AXIS := Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN)
+static var _cache := {}
+static var _paints := {}
+var _vertices := PackedVector3Array()
+var _normals := PackedVector3Array()
+var _colors := PackedColorArray()
+var _indices := PackedInt32Array()
+var _cube := BoxMesh.new()
+var _drum := CylinderMesh.new()
+
+static func for_item(id: String) -> ArrayMesh:
+	if id.is_empty():
+		return null
+	if not (Icons.BLOCKS.has(id) or id in EQUIPMENT or id in ["exa:crowbar", "exa:supplies", "exa:field_supplies"]):
+		id = "unknown"
+	if not _cache.has(id):
+		_cache[id] = new()._build(id)
+	return _cache[id]
+
+func _build(id: String) -> ArrayMesh:
+	_cube.size = Vector3.ONE
+	_drum.radial_segments = 10
+	_drum.rings = 0
+	_drum.height = 1.0
+	_drum.top_radius = 0.5
+	_drum.bottom_radius = 0.5
+	if Icons.BLOCKS.has(id):
+		_block(id)
+	elif id == "exa:crowbar":
+		_crowbar()
+	elif id in ["exa:supplies", "exa:field_supplies"]:
+		_pack(id == "exa:field_supplies")
+	elif id in EQUIPMENT:
+		_device(id)
+	else:
+		_box(Vector3.ZERO, Vector3.ONE, DARK)
+		_box(Vector3.ZERO, Vector3(1.03, 0.2, 1.03), BRASS)
+		_box(Vector3.ZERO, Vector3(0.2, 1.03, 1.04), BRASS)
+	var bounds := AABB(_vertices[0], Vector3.ZERO)
+	for point in _vertices:
+		bounds = bounds.expand(point)
+	var origin := Vector3.ZERO if id == "exa:crowbar" else bounds.get_center()
+	for i in _vertices.size():
+		_vertices[i] = (_vertices[i] - origin) / bounds.get_longest_axis_size()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _vertices
+	arrays[Mesh.ARRAY_NORMAL] = _normals
+	arrays[Mesh.ARRAY_COLOR] = _colors
+	arrays[Mesh.ARRAY_INDEX] = _indices
+	var mesh := ArrayMesh.new()
+	mesh.resource_name = id
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var metal := id in EQUIPMENT or id == "exa:crowbar"
+	if not _paints.has(metal):
+		var paint := StandardMaterial3D.new()
+		paint.vertex_color_use_as_albedo = true
+		paint.vertex_color_is_srgb = true
+		paint.metallic = 0.46 if metal else 0.0
+		paint.roughness = 0.36 if metal else 0.84
+		_paints[metal] = paint
+	mesh.surface_set_material(0, _paints[metal])
+	return mesh
+
+func _part(shape: PrimitiveMesh, pos: Vector3, size: Vector3, color: Color, axes: Basis) -> void:
+	var arrays := shape.get_mesh_arrays()
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var start := _vertices.size()
+	for i in points.size():
+		_vertices.append(pos + axes * (points[i] * size))
+		_normals.append(axes * (normals[i] / size).normalized())
+		_colors.append(color)
+	for index in arrays[Mesh.ARRAY_INDEX]:
+		_indices.append(start + index)
+
+func _box(pos: Vector3, size: Vector3, color: Color, axes := Basis.IDENTITY) -> void:
+	_part(_cube, pos, size, color, axes)
+
+func _tube(pos: Vector3, diameter: float, length: float, color: Color, axes := Basis.IDENTITY) -> void:
+	_part(_drum, pos, Vector3(diameter, length, diameter), color, axes)
+
+func _crowbar() -> void:
+	_tube(Vector3(0, 25, 0), 5, 82, RED)
+	_tube(Vector3.ZERO, 5.7, 22, Color("392c25"))
+	for y in [-10, -6, -2, 2, 6, 10]:
+		_tube(Vector3(0, y, 0), 6, 1, DARK)
+	_tube(Vector3(0, 12, 0), 5.4, 1.8, HOT)
+	_box(Vector3(0, -19, 0), Vector3(5, 7, 4), STEEL)
+	_box(Vector3(0, -24, -1), Vector3(6, 5, 2), STEEL, Basis(Vector3.RIGHT, 0.35))
+	# Swept elbow and two bare steel claws. The origin stays inside the grip.
+	var path := [Vector3(0, 65, 0), Vector3(0, 70, -3), Vector3(0, 71, -9), Vector3(0, 67, -14)]
+	for i in range(1, path.size()):
+		var segment: Vector3 = path[i] - path[i - 1]
+		_tube((path[i] + path[i - 1]) * 0.5, 5, segment.length() + 2, RED if i < 3 else STEEL, Basis(Vector3.RIGHT, atan2(segment.z, segment.y)))
+	for x in [-1.8, 1.8]:
+		_box(Vector3(x, 64, -15), Vector3(2.5, 8, 2.4), STEEL, Basis(Vector3.RIGHT, 0.32))
+
+func _pack(field: bool) -> void:
+	var fabric := Color("638275") if field else Color("b78550")
+	_box(Vector3.ZERO, Vector3(30, 18, 14), fabric.darkened(0.21))
+	_box(Vector3(0, 6, 0), Vector3(31, 8, 15), fabric)
+	_box(Vector3(0, 13, 0), Vector3(12, 2, 3), DARK)
+	for side in [-1, 1]:
+		_box(Vector3(side * 5, 11, 0), Vector3(2, 4, 3), DARK)
+		_box(Vector3(side * 10, 0, 0), Vector3(3, 21, 16), Color("48352a"))
+		_box(Vector3(side * 10, 1, 8), Vector3(4, 4, 1), BRASS)
+	_box(Vector3(0, 0, 7.6), Vector3(10, 3, 1), Color.IVORY)
+	if field:
+		_box(Vector3(0, 0, 7.6), Vector3(3, 10, 1.1), Color.IVORY)
+
+# Eight by eight flat-colour texels per face. Keep grain and grass vertical
+# on all four sides, and cut across the rings on both ends of a log.
+func _block(id: String) -> void:
+	for normal: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		var up := Vector3.UP if normal.y == 0 else Vector3.BACK
+		var right := up.cross(normal)
+		for y in 8:
+			for x in 8:
+				var tint := _texel(id, x, y, normal.y)
+				var start := _vertices.size()
+				var corner := normal * 0.5 + (right * (x - 4) + up * (y - 4)) / 8
+				for offset: Vector3 in [Vector3.ZERO, up, up + right, right]:
+					_vertices.append(corner + offset / 8)
+					_normals.append(normal)
+					_colors.append(tint)
+				for index in [0, 1, 2, 0, 2, 3]:
+					_indices.append(start + index)
+
+func _texel(id: String, x: int, y: int, vertical: float) -> Color:
+	var base: Color = Icons.BLOCKS[id]
+	var noise := (x * 37 + y * 13 + x * y * 7 + y * y * 3) % 23
+	if id.ends_with("wood"):
+		if vertical != 0:
+			var ring := maxi(absi(2*x - 7), absi(2*y - 7))
+			base = Color("e3ba7f") if ring % 4 == 1 else Color("b08352")
+		elif id == "exa:birch_wood":
+			if noise < 4: base = DARK
+		elif (x + int(noise == 0)) % 3 == 1:
+			base = base.darkened(0.24)
+	elif id in ["exa:grass", "exa:moss_stone"]:
+		if vertical > 0 or (vertical == 0 and y >= 6 + x % 2):
+			base = Color("8ab95a") if id == "exa:grass" else Color("809555")
+	elif Icons.ORES.has(id) and (noise < 4 or (x == 3 and y in [2, 3])):
+		base = Icons.ORES[id]
+	elif id in ["exa:plank", "exa:chest", "exa:clay", "exa:sandstone"]:
+		if y in [2, 5]: base = base.darkened(0.32)
+		if id == "exa:chest":
+			if x in [1, 6] or y == 5: base = DARK
+			if x in [3, 4] and y in [4, 5]: base = BRASS
+	elif id == "exa:ice" and (x - y) in [-3, 2]:
+		base = Color("dbf7ff")
+	var contrast := 0.36 if id.ends_with("leaves") or id == "exa:gravel" else 0.16
+	return base.lerp(Color.WHITE if noise > 11 else Color.BLACK, contrast * absf(noise - 11) / 11.0)
+
+func _device(id: String) -> void:
+	match id:
+		"exa:pipe_rack":
+			for x in [-10, 10]:
+				_box(Vector3(x, 0, 0), Vector3(3, 17, 4), STEEL)
+				_box(Vector3(x, -9, 0), Vector3(7, 2, 9), DARK)
+				_box(Vector3(x * 0.4, 10, 0), Vector3(2, 5, 4), DARK)
+			_box(Vector3(0, 7, 0), Vector3(28, 3, 5), BRASS)
+		"exa:column", "exa:reflux_column":
+			_tube(Vector3.ZERO, 10, 34, STEEL)
+			_tube(Vector3(0, -17, 0), 14, 3, DARK)
+			for y in [-10, 0, 10]:
+				_tube(Vector3(0, y, 0), 11, 1.6, BRASS)
+			if id == "exa:reflux_column":
+				_tube(Vector3(10, 10, 0), 3, 16, MARINE)
+				for y in [3, 17]:
+					_tube(Vector3(6, y, 0), 3, 10, MARINE, X_AXIS)
+		"exa:tank", "exa:vessel":
+			_tube(Vector3.ZERO, 20, 22, STEEL)
+			if id == "exa:tank":
+				_tube(Vector3(0, 11, 0), 22, 2, DARK)
+				_box(Vector3(0, 0, 10), Vector3(4, 16, 2), DARK)
+				_box(Vector3(0, -3, 11), Vector3(2, 9, 1), MARINE)
+				_tube(Vector3(12, -7, 0), 4, 8, STEEL, X_AXIS)
+			else:
+				for side in [-1, 1]:
+					_tube(Vector3(0, side * 12, 0), 16, 3, STEEL)
+					_tube(Vector3(0, side * 14, 0), 10, 2, STEEL)
+				_tube(Vector3.ZERO, 21, 2, BRASS)
+				_tube(Vector3(0, 5, 10), 6, 3, DARK, Z_AXIS)
+				_tube(Vector3(0, 5, 12), 4, 1.2, Color.IVORY, Z_AXIS)
+		"exa:heat_exchanger":
+			_box(Vector3.ZERO, Vector3(19, 14, 10), DARK)
+			for x in [-9, -6, -3, 0, 3, 6, 9]:
+				_box(Vector3(x, 0, 0), Vector3(2, 16, 12), STEEL)
+			for y in [-4, 4]:
+				_tube(Vector3(0, y, 6), 3, 30, COOL if y < 0 else HOT, X_AXIS)
+		"exa:reboiler", "exa:condenser":
+			var tint := HOT if id == "exa:reboiler" else COOL
+			_tube(Vector3.ZERO, 13, 26, STEEL, X_AXIS)
+			_tube(Vector3.ZERO, 5, 34, DARK, X_AXIS)
+			for x in [-9, 9]:
+				_tube(Vector3(x, 0, 0), 15, 2, tint, X_AXIS)
+				_box(Vector3(x, -8, 0), Vector3(3, 6, 10), DARK)
+			if id == "exa:reboiler":
+				_tube(Vector3(3, 7, 0), 9, 8, BRASS)
+				_tube(Vector3(3, 12, 0), 4, 4, STEEL)
+			else:
+				for x in [-6, 6]:
+					_tube(Vector3(x, 7, 0), 3, 6, COOL)
+		_:
+			_tube(Vector3.ZERO, 7, 28, STEEL, X_AXIS)
+			for x in [-12, 12]:
+				_tube(Vector3(x, 0, 0), 11, 2, DARK, X_AXIS)
+			match id:
+				"exa:tee":
+					_tube(Vector3(0, 7, 0), 7, 14, MARINE)
+					_tube(Vector3(0, 13, 0), 11, 2, DARK)
+				"exa:valve":
+					_tube(Vector3.ZERO, 12, 9, BRASS, X_AXIS)
+					_tube(Vector3(0, 8, 0), 3, 10, STEEL)
+					_tube(Vector3(0, 13, 0), 16, 2, RED)
+					_tube(Vector3(0, 14, 0), 6, 2, DARK)
+				"exa:pump":
+					_tube(Vector3.ZERO, 18, 15, MARINE, Z_AXIS)
+					_tube(Vector3(0, 0, 8), 12, 2, DARK, Z_AXIS)
+					_tube(Vector3(0, 0, 9), 5, 2, BRASS, Z_AXIS)
+					_box(Vector3(0, -9, 0), Vector3(22, 3, 18), DARK)

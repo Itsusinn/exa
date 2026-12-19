@@ -8,6 +8,13 @@ const WaterShader = preload("res://materials/water.gdshader")
 const WorldLighting = preload("res://src/world_lighting.gd")
 const DistantView = preload("res://src/distant_view.gd")
 const VegetationView = preload("res://src/vegetation_view.gd")
+const ActorVisual = preload("res://src/actor_visual.gd")
+const ItemVisual = preload("res://src/item_visual.gd")
+const FirstPersonView = preload("res://src/first_person_view.gd")
+const ActionEffects = preload("res://src/action_effects.gd")
+var v6_enabled := preload("res://src/app_config.gd").environment("V6") != "0"
+var first_person: Node3D
+var action_effects: Node3D
 var vegetation := VegetationView.new()
 var bridge: GameBridge
 var camera: Camera3D
@@ -165,6 +172,11 @@ func _setup_world() -> void:
 	camera.position = Vector3(28.5,8.58,32.5)
 	camera.current = true
 	add_child(camera)
+	if v6_enabled:
+		first_person = FirstPersonView.new()
+		camera.add_child(first_person)
+		action_effects = ActionEffects.new()
+		add_child(action_effects)
 	vegetation.camera = camera
 	add_child(vegetation)
 	set_v4_enabled(preload("res://src/app_config.gd").environment("V4") != "0")
@@ -289,6 +301,7 @@ func _disconnect_game() -> void:
 	hud.inventory_open = false
 
 func _release_mouse() -> void:
+	_reset_feedback()
 	captured = false
 	attack = false
 	pickup = false
@@ -459,6 +472,17 @@ func _input(event: InputEvent) -> void:
 					_select_hotbar(i)
 					get_viewport().set_input_as_handled()
 
+func _reset_feedback() -> void:
+	if is_instance_valid(first_person): first_person.reset_view()
+	if is_instance_valid(action_effects): action_effects.reset_effects()
+
+func _intent(action: String) -> void:
+	if not v6_enabled or not state.get("ready",false) or state.dead or state.demo: return
+	first_person.play_action(action)
+	if action == "melee": return
+	var target: Dictionary = {} if action == "pickup" else bridge.block_target(yaw,pitch)
+	action_effects.observe(action,state,target,bridge.visual_cell,Time.get_ticks_msec())
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not captured or not focused or hud.menu.visible: return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -474,7 +498,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT] and state.get("ready",false) and not hud.inventory_open and not hud.container_wanted and not hud.container_open:
-			bridge.edit_block(yaw,pitch,event.button_index == MOUSE_BUTTON_RIGHT)
+			var place: bool = event.button_index == MOUSE_BUTTON_RIGHT
+			_intent("place" if place else "mine")
+			bridge.edit_block(yaw,pitch,place)
 			get_viewport().set_input_as_handled()
 		elif captured and event.button_index == MOUSE_BUTTON_WHEEL_UP: _select_hotbar(hotbar_cursor-1)
 		elif captured and event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _select_hotbar(hotbar_cursor+1)
@@ -490,8 +516,11 @@ func _process(delta: float) -> void:
 		controls.sprint = Input.is_action_pressed("sprint")
 		controls.attack = attack
 		controls.pickup = pickup
+		if attack: _intent("melee")
+		if pickup: _intent("pickup")
 	attack = false
 	pickup = false
+	var previous := state
 	var was_dead: bool = state.get("dead", false)
 	state = bridge.advance(delta,controls)
 	if state.dead and state.ready and (not was_dead or not was_ready):
@@ -572,6 +601,8 @@ func _process(delta: float) -> void:
 		ready_frames += 1
 	elif hud.menu.visible and hud.menu.page == "home" and not entering_game:
 		ready_frames += 1
+	if v6_enabled:
+		_present_feedback(previous,delta)
 	hud.equipment_open = industry.opened or industry.build_opened or distillation.opened
 	hud.distant_coverage_ratio = distant.coverage_ratio
 	hud.update_state(state,captured)
@@ -585,7 +616,19 @@ func _process(delta: float) -> void:
 			capture_pending = true
 			_capture()
 
+func _present_feedback(previous: Dictionary, delta: float) -> void:
+	var active: bool = captured and state.ready and not state.dead
+	if state.ready and previous.get("ready",false):
+		if state.generation != previous.generation or state.life_generation != previous.life_generation or state.player_id != previous.player_id or state.body_position.distance_to(previous.body_position) > 2.0:
+			_reset_feedback()
+		elif active and not previous.dead and state.hp < previous.hp:
+			action_effects.hurt(camera.transform)
+	first_person.present(state,active,delta)
+	action_effects.step(delta)
+	action_effects.confirm(state,bridge.visual_cell,Time.get_ticks_msec())
+
 func _clear_world() -> void:
+	_reset_feedback()
 	vegetation.clear()
 	distillation.reset()
 	industry.clear()
@@ -702,13 +745,17 @@ func _sync_actors() -> void:
 	for actor in last_actors:
 		live[actor.id] = true
 		if not entities.has(actor.id):
-			var node := MeshInstance3D.new()
-			node.mesh = actor_meshes[clampi(actor.kind,0,1)]
-			node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+			var node: Node3D = ActorVisual.new() if v6_enabled else MeshInstance3D.new()
+			if not v6_enabled:
+				node.mesh = actor_meshes[clampi(actor.kind,0,1)]
+				node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 			add_child(node)
 			entities[actor.id] = node
-		entities[actor.id].position = actor.position
-		entities[actor.id].rotation.y = -actor.yaw
+		if v6_enabled:
+			entities[actor.id].sync_actor(actor)
+		else:
+			entities[actor.id].position = actor.position
+			entities[actor.id].rotation.y = -actor.yaw
 	for id in entities.keys():
 		if not live.has(id):
 			entities[id].queue_free()
@@ -751,10 +798,13 @@ func _sync_items() -> void:
 	for item in last_items:
 		live[item.id] = true
 		if not item_nodes.has(item.id):
-			var node := MeshInstance3D.new()
-			node.mesh = item_mesh
+			var node: Node3D = ItemVisual.new() if v6_enabled else MeshInstance3D.new()
+			if not v6_enabled: node.mesh = item_mesh
 			add_child(node)
 			item_nodes[item.id] = node
+		if v6_enabled and item_nodes[item.id].get_meta("visual_id","") != item.item_id:
+			item_nodes[item.id].set_item(item.item_id,false)
+			item_nodes[item.id].set_meta("visual_id",item.item_id)
 		item_nodes[item.id].position = item.position
 	for id in item_nodes.keys():
 		if not live.has(id):

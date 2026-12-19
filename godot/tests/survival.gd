@@ -107,6 +107,8 @@ func run() -> void:
 	var where: Vector3 = scene.state.body_position
 	check(scene.state.hp == 0 and scene.state.inventory.is_empty() and scene.state.pending == 0,"dead player has no inventory or predictions")
 	check(scene.hud.death_screen.visible and not scene.captured and scene.remains_nodes.size() == 1,"death screen releases mouse and leaves a public bag")
+	if scene.v6_enabled:
+		check(not scene.first_person.visible and scene.action_effects.pending.is_empty() and scene.action_effects.motions.is_empty(),"death clears hand and action effects")
 	check(not scene.hud.hotbar.visible and not scene.hud.panel.visible and not scene.hud.communications.visible and not scene.hud.chat.has_focus(),"death hides inventory, hotbar and chat")
 	await capture("death.png")
 	await leave()
@@ -121,6 +123,8 @@ func run() -> void:
 		await finish()
 		return
 	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 1 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
+	if scene.v6_enabled:
+		check(scene.first_person.visible and scene.first_person._action.is_empty() and scene.action_effects.pending.is_empty(),"successor starts with a fresh hand pose")
 	if not check(await return_to_bag(where),"successor reaches the public bag alive"):
 		await finish()
 		return

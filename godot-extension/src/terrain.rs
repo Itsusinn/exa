@@ -5,6 +5,21 @@ use godot::prelude::*;
 
 #[godot_api(secondary)]
 impl GameBridge {
+    /// Presentation only. Unknown or unmapped cells must never count as air.
+    #[func]
+    fn visual_cell(&self, cell: Vector3i) -> GString {
+        let m = &self.session.model;
+        let block = m.terrain.get([cell.x, cell.y, cell.z]);
+        if block == exa_protocol::AIR {
+            return "air".into();
+        }
+        m.item_registry
+            .as_ref()
+            .and_then(|r| r.block_item_id(block))
+            .unwrap_or("")
+            .into()
+    }
+
     #[func]
     fn block_target(&self, yaw: f32, pitch: f32) -> VarDictionary {
         let m = &self.session.model;
