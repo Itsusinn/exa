@@ -4,8 +4,10 @@ use super::*;
 use hecs::Entity;
 
 mod hearing;
+mod steering;
 pub(super) use hearing::Emitter;
 use hearing::Hearing;
+use steering::Steering;
 
 const CELL: f32 = 4.;
 const FULL: f32 = 16.;
@@ -23,6 +25,8 @@ pub(super) struct Npcs {
     cells: HashMap<[i32; 2], Vec<Entity>>,
     last_emitter: u32,
     #[cfg(test)]
+    routes: steering::Stats,
+    #[cfg(test)]
     noise_stats: hearing::Stats,
     #[cfg(test)]
     visits: std::sync::atomic::AtomicUsize,
@@ -31,9 +35,12 @@ pub(super) struct Npcs {
 impl Npcs {
     pub(super) fn spawn(&mut self, (npc,): (Npc,)) -> Entity {
         let key = cell(npc.body.position);
-        let handle = self
-            .world
-            .spawn((npc, None::<Sighting>, Hearing::default()));
+        let handle = self.world.spawn((
+            npc,
+            None::<Sighting>,
+            Hearing::default(),
+            Steering::default(),
+        ));
         self.cells.entry(key).or_default().push(handle);
         handle
     }
@@ -213,39 +220,16 @@ impl Sighting {
 
 enum Intent {
     Idle,
-    Investigate([f32; 3]),
+    Investigate {
+        point: [f32; 3],
+        token: std::sync::Arc<()>,
+    },
     Visible {
         player: u32,
         point: [f32; 3],
         pursuit: Pursuit,
+        token: std::sync::Arc<()>,
     },
-}
-
-impl Intent {
-    fn movement(&self, npc: &Npc) -> PlayerInput {
-        let mut input = PlayerInput {
-            yaw: npc.actor.yaw,
-            ..Default::default()
-        };
-        let (point, advance) = match self {
-            Self::Idle => return input,
-            Self::Investigate(point) => (point, true),
-            Self::Visible { point, pursuit, .. } => (
-                point,
-                matches!(pursuit, Pursuit::Approach | Pursuit::CloseIn),
-            ),
-        };
-        let [x, _, z] = npc.body.position;
-        let dx = point[0] - x;
-        let dz = point[2] - z;
-        if dx != 0. || dz != 0. {
-            input.yaw = dx.atan2(-dz);
-            if advance {
-                input.forward = 0.32;
-            }
-        }
-        input
-    }
 }
 
 fn chest([x, y, z]: [f32; 3]) -> [f32; 3] {
@@ -283,6 +267,7 @@ fn decide(
             player,
             point,
             pursuit,
+            token: p.sight_token.clone(),
         };
     }
 
@@ -293,7 +278,10 @@ fn decide(
         .filter(|last| last.active(origin, players, tick, MEMORY_TICKS))
     {
         hearing.dismiss(tick);
-        return Intent::Investigate(last.point);
+        return Intent::Investigate {
+            point: last.point,
+            token: last.token.clone(),
+        };
     }
     *memory = None;
     hearing.investigate(origin, players, tick)
@@ -303,11 +291,18 @@ impl VoxelWorld {
     pub(super) fn step_npcs(&mut self, occupants: &[(u32, [f32; 3])]) {
         self.npcs
             .listen(&mut self.players, &self.terrain, self.tick);
-        for (network_id, handle) in self.npcs.scheduled(&self.players, self.tick) {
-            let (npc, memory, hearing) = self
+        let due = self.npcs.scheduled(&self.players, self.tick);
+        let mut moves = Vec::with_capacity(due.len());
+        let mut requests = Vec::new();
+        // Resolve sight and damage in ID order, including same-tick deaths.
+        // NPC movement affects neither line of sight nor player positions.
+        for (network_id, handle) in due {
+            let (npc, memory, hearing, steering) = self
                 .npcs
                 .world
-                .query_one_mut::<(&Npc, &mut Option<Sighting>, &mut Hearing)>(handle)
+                .query_one_mut::<(&mut Npc, &mut Option<Sighting>, &mut Hearing, &mut Steering)>(
+                    handle,
+                )
                 .expect("scheduled NPC");
             let intent = decide(
                 npc.body.position,
@@ -317,8 +312,11 @@ impl VoxelWorld {
                 &self.terrain,
                 self.tick,
             );
-            let input = intent.movement(npc);
-            let mut attack_tick = npc.attack_tick;
+            let input = steering.prepare(npc, &intent, &self.terrain, self.tick);
+            if let Some(since) = steering.waiting() {
+                requests.push((since, moves.len()));
+            }
+            moves.push((network_id, handle, input));
             // Selection and damage share this tick's sight check. Neither body
             // nor terrain can change between them. Static goals cannot attack.
             match intent {
@@ -326,8 +324,8 @@ impl VoxelWorld {
                     player,
                     pursuit: Pursuit::CloseIn | Pursuit::InReach,
                     ..
-                } if self.tick >= attack_tick + 30 => {
-                    attack_tick = self.tick;
+                } if self.tick >= npc.attack_tick + 30 => {
+                    npc.attack_tick = self.tick;
                     self.players
                         .get_mut(&player)
                         .unwrap()
@@ -335,10 +333,14 @@ impl VoxelWorld {
                 }
                 _ => {}
             }
-            let body = npc.body;
+        }
+        self.npcs
+            .plan(requests, &mut moves, &self.terrain, self.tick);
+        // Planning may rotate, actual motion and the live collision index never do.
+        for (network_id, handle, input) in moves {
+            let body = self.npcs.npc(handle).body;
             let obstacles = self.npcs.obstacles(network_id, body, occupants);
             self.npcs.update(handle, |npc| {
-                npc.attack_tick = attack_tick;
                 exa_simulation::step_in_grid(&mut npc.body, input, &self.terrain, &obstacles);
                 npc.actor.yaw = input.yaw;
             });

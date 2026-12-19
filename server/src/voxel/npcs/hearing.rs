@@ -113,7 +113,10 @@ impl Hearing {
         if let Some(echo) = &self.echo {
             let last = &echo.point;
             if last.active(origin, players, tick, LIFETIME) {
-                return Intent::Investigate(last.point);
+                return Intent::Investigate {
+                    point: last.point,
+                    token: last.token.clone(),
+                };
             }
             self.dismiss(last.tick);
         }

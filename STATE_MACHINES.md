@@ -21,6 +21,7 @@
 | 丧尸调度与同步 | [Npcs](server/src/voxel/npcs.rs) 在玩家移动和近战后，按存活玩家三维距离取并集。≤16 米每步更新，(16, 32] 米按协议 ID 分六组轮转，再远休眠。每步按协议 ID 依次结算，距离相同的目标按玩家 ID 选择 | 移动跨格立即迁移索引，击杀立即移除，读档从 hecs 实体重建。休眠不补步，绝对攻击时刻保留。碰撞和占位独立查询。每步以接收者当前脚位重算 X/Z 各 ±48 米的快照，传送和重连不沿用旧集合 |
 | 动作发声与听觉 | [Emitter → Npcs::listen](server/src/voxel/npcs/hearing.rs) 从贴地位移、已出手近战和已提交建拆、铺管取样。每人最多暂存四声，满六步丢弃。玩家按 ID 轮转，每步最多八声、16,384 次读格。每声轮查至多 512 个局部候选，向 [propagate](server/src/voxel/acoustics.rs) 交至多 128 个听者 | 仅确定听见时更新单个静态声源，按发声步较新、剩余强度较大、玩家 ID 较小选取。与调度相位无关，不提前移动或唤醒。死亡、成功传送、离线清空待发声和步距。已消费或被视觉覆盖的旧声音不重放。[听觉回归](server/src/voxel/npcs/hearing/tests.rs) |
 | 丧尸感知与调查 | [decide → Intent](server/src/voxel/npcs.rs) 只处理本步调度的丧尸。按三维距离和玩家 ID 选择 13 米内最近可见的存活玩家。仅本步可见目标可受击。优先级为当前可见、静态目击点、静态声源、待机。前两者丢弃听觉记录 | 到点 ≤0.25 米、目击满 120 步或声音满 960 步后放弃对应记录。按世界 tick 检查，唤醒不续期。玩家死亡、传送成功或离线使旧记录失效，实体移除或读档丢弃记忆。[视线回归](server/src/voxel/npcs/tests/vision.rs) |
+| 丧尸行走 | [Steering](server/src/voxel/npcs/steering.rs) 根据当步意图直行或排队。按等待起始步、协议 ID 分配[地面 A*](server/src/voxel/navigation.rs)，每步至多 4 次、合计 480 次展开。成功后按原端点复核下一段，失败冷却。伤害和共享物理位移各自仍按协议 ID 升序执行 | 连续 6 次前进无进展时短暂停步。偏离、封路、目标移动或身体变化后重新判断。待机、贴身停步、调度间隔超过 6 步、实体移除及读档清空路线。等待不延长记忆。[实际世界步回放](server/src/voxel/npcs/tests/walking.rs) |
 | 保存、重开与迁移 | [Checkpoints](server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。旧档先验证和备份 |
 
 ## 界面和操作

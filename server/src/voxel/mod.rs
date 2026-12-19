@@ -12,6 +12,7 @@ mod industry;
 mod injury;
 mod inputs;
 mod inventory;
+mod navigation;
 mod needs;
 mod npcs;
 mod ownership;

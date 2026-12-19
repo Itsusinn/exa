@@ -185,6 +185,10 @@ fn close_wall_rechecks_sight_and_never_attacks_a_memory() {
     assert!(remembered(&w, h).is_some());
     w.terrain.set([33, 7, 34], STONE);
     w.terrain.set([33, 8, 34], STONE);
+    // Enclose the attacker so the full cooldown is spent within melee range.
+    for [x, z] in [[31, 34], [32, 33], [32, 35]] {
+        w.terrain.set([x, 7, z], STONE);
+    }
     for _ in 0..31 {
         let origin = w.npcs.npc(h).body.position;
         let target = w.players[&1].body.position;

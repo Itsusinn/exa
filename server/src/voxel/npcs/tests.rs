@@ -3,6 +3,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 mod vision;
+mod walking;
 
 impl VoxelWorld {
     pub(in crate::voxel) fn spawn_test_npc(&mut self, i: u32, position: [f32; 3]) -> Entity {
@@ -89,6 +90,10 @@ fn crossing_negative_column_reopen_and_stale_index_detection() {
     w.npcs.clear();
     for x in [-2, -1] {
         w.ensure_column([x, 1]).unwrap();
+    }
+    // Crossing the seam is a walking test. Supply a real floor on both sides.
+    for x in -21..=-15 {
+        w.terrain.set([x, 109, 25], STONE);
     }
     let h = w.spawn_test_npc(1, [-15.99, 110., 25.5]);
     let mut rx = player(&mut w, 1, [-20., 110., 25.5]);
@@ -295,17 +300,19 @@ fn locality_profile() {
         }
         let mut times = Vec::new();
         let mut bytes = 0;
+        let mut totals = steering::Stats::default();
         for _ in 0..120 {
             let start = Instant::now();
             w.tick();
             times.push(start.elapsed().as_micros());
+            totals.record(&w.npcs.routes);
             let s = snapshot(&mut rx);
             assert_eq!(s.actors.len(), local as usize + 1);
             bytes = bytes.max(rmp_serde::to_vec(&ServerMessage::World3d(s)).unwrap().len());
         }
         times.sort_unstable();
         let visits = w.npcs.visits.load(Relaxed);
-        eprintln!("local={local} remote={remote} ticks=120 visits={visits} max_bytes={bytes} us p50={} p95={} p99={} peak={}",times[59],times[113],times[118],times[119]);
+        eprintln!("local={local} remote={remote} ticks=120 visits={visits} max_bytes={bytes} {totals:?} us p50={} p95={} p99={} peak={}",times[59],times[113],times[118],times[119]);
         if local == 4 {
             assert_eq!(*baseline.get_or_insert((visits, bytes)), (visits, bytes));
         }

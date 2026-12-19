@@ -128,6 +128,11 @@ fn swing_hit_miss_cooldown_and_no_blind_attacks() {
             for y in 7..=9 {
                 w.terrain.set([32, y, 36], AIR);
             }
+        } else {
+            // Keep the listener inside attack range even if it tries to detour.
+            for [x, z] in [[31, 35], [33, 35], [32, 34]] {
+                w.terrain.set([x, 7, z], STONE);
+            }
         }
         for seq in 1..=13 {
             swing(&mut w, 1, seq);
