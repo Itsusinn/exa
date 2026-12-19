@@ -6,6 +6,7 @@ mod editing;
 pub(crate) mod industrial_runtime;
 mod industry;
 mod inventory;
+mod ownership;
 mod persistence;
 mod pipe_laying;
 mod regions;

@@ -195,76 +195,99 @@ impl VoxelWorld {
                 ..
             } => {
                 anyhow::ensure!(p.open_container == Some(position), "请先打开箱子。");
-                anyhow::ensure!(revision == c.revision, "箱子内容已变化，请重试。");
-                anyhow::ensure!(
-                    inventory_revision == p.inventory.revision,
-                    "物品栏已变化，请重试。"
-                );
-                anyhow::ensure!(
-                    (1..=CONTAINER_STACK_LIMIT).contains(&quantity),
-                    "无效物品或数量。"
-                );
-                let next_revision = c
-                    .revision
-                    .checked_add(1)
-                    .filter(|r| *r <= i64::MAX as u64)
-                    .context("container revision exhausted")?;
-                let next_inventory_revision = inventory::next_revision(inventory_revision)?;
-                let mut bag = p.inventory.clone();
-                let mut contents = c.items.clone();
-                let index = slot as usize;
-                if deposit {
-                    let source = bag
-                        .slots
-                        .get(index)
-                        .and_then(|s| s.as_ref())
-                        .context("源槽位为空或无效。")?
-                        .clone();
-                    anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
-                    let existing = contents.iter().position(|s| s.stacks_with(&source));
-                    let total = existing.map_or(quantity, |i| contents[i].quantity + quantity);
-                    anyhow::ensure!(
-                        total <= CONTAINER_STACK_LIMIT
-                            && (existing.is_some() || contents.len() < CONTAINER_SLOTS),
-                        "箱子已满（24 格，工具独占一格）。"
-                    );
-                    if let Some(i) = existing {
-                        contents[i].quantity = total;
-                    } else {
-                        contents.push(InventoryEntry { quantity, ..source });
-                    }
-                    if source.quantity == quantity {
-                        bag.slots[index] = None;
-                    } else {
-                        bag.slots[index].as_mut().unwrap().quantity -= quantity;
-                    }
+                /* Verify both versions and the all-or-nothing transfer together, with definition lookup kept in the world.
+                 * Origin Rust: anyhow::ensure!(revision == c.revision, "箱子内容已变化，请重试。");
+                 * anyhow::ensure!(
+                 *     inventory_revision == p.inventory.revision,
+                 *     "物品栏已变化，请重试。"
+                 * );
+                 * anyhow::ensure!(
+                 *     (1..=CONTAINER_STACK_LIMIT).contains(&quantity),
+                 *     "无效物品或数量。"
+                 * );
+                 * let next_revision = c
+                 *     .revision
+                 *     .checked_add(1)
+                 *     .filter(|r| *r <= i64::MAX as u64)
+                 *     .context("container revision exhausted")?;
+                 * let next_inventory_revision = inventory::next_revision(inventory_revision)?;
+                 * let mut bag = p.inventory.clone();
+                 * let mut contents = c.items.clone();
+                 * let index = slot as usize;
+                 * if deposit {
+                 *     let source = bag
+                 *         .slots
+                 *         .get(index)
+                 *         .and_then(|s| s.as_ref())
+                 *         .context("源槽位为空或无效。")?
+                 *         .clone();
+                 *     anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
+                 *     let existing = contents.iter().position(|s| s.stacks_with(&source));
+                 *     let total = existing.map_or(quantity, |i| contents[i].quantity + quantity);
+                 *     anyhow::ensure!(
+                 *         total <= CONTAINER_STACK_LIMIT
+                 *             && (existing.is_some() || contents.len() < CONTAINER_SLOTS),
+                 *         "箱子已满（24 格，工具独占一格）。"
+                 *     );
+                 *     if let Some(i) = existing {
+                 *         contents[i].quantity = total;
+                 *     } else {
+                 *         contents.push(InventoryEntry { quantity, ..source });
+                 *     }
+                 *     if source.quantity == quantity {
+                 *         bag.slots[index] = None;
+                 *     } else {
+                 *         bag.slots[index].as_mut().unwrap().quantity -= quantity;
+                 *     }
+                 * } else {
+                 *     let source = contents.get(index).context("箱内物品已不存在。")?.clone();
+                 *     anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
+                 *     let item = InventoryEntry { quantity, ..source };
+                 *     let limit = self.registry.stack_limit(&item.item_id);
+                 *     let moved = if let Some(to) = target {
+                 *         let destination =
+                 *             bag.slots.get_mut(to as usize).context("无效目标槽位。")?;
+                 *         exa_simulation::inventory::insert(
+                 *             limit,
+                 *             std::slice::from_mut(destination),
+                 *             &item,
+                 *         )
+                 *     } else {
+                 *         exa_simulation::inventory::insert(limit, &mut bag.slots, &item)
+                 *     };
+                 *     anyhow::ensure!(moved == quantity, "物品栏空间不足或目标物品不同。");
+                 *     contents[index].quantity -= quantity;
+                 *     if contents[index].quantity == 0 {
+                 *         contents.remove(index);
+                 *     }
+                 * }
+                 * // Commit both copies only after all validation succeeds.
+                 * bag.revision = next_inventory_revision;
+                 * p.inventory = bag;
+                 * c.items = contents;
+                 * c.revision = next_revision;
+                 */
+                let limit = if deposit {
+                    0 // Chest stacks have a separate fixed limit.
                 } else {
-                    let source = contents.get(index).context("箱内物品已不存在。")?.clone();
-                    anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
-                    let item = InventoryEntry { quantity, ..source };
-                    let limit = self.registry.stack_limit(&item.item_id);
-                    let moved = if let Some(to) = target {
-                        let destination =
-                            bag.slots.get_mut(to as usize).context("无效目标槽位。")?;
-                        exa_simulation::inventory::insert(
-                            limit,
-                            std::slice::from_mut(destination),
-                            &item,
-                        )
-                    } else {
-                        exa_simulation::inventory::insert(limit, &mut bag.slots, &item)
-                    };
-                    anyhow::ensure!(moved == quantity, "物品栏空间不足或目标物品不同。");
-                    contents[index].quantity -= quantity;
-                    if contents[index].quantity == 0 {
-                        contents.remove(index);
-                    }
-                }
-                // Commit both copies only after all validation succeeds.
-                bag.revision = next_inventory_revision;
-                p.inventory = bag;
-                c.items = contents;
-                c.revision = next_revision;
+                    c.items
+                        .get(slot as usize)
+                        .map_or(0, |item| self.registry.stack_limit(&item.item_id))
+                };
+                ownership::transfer(
+                    &mut p.inventory,
+                    c,
+                    ownership::Transfer {
+                        revision,
+                        inventory_revision,
+                        slot,
+                        target,
+                        quantity,
+                        deposit,
+                    },
+                    limit,
+                )
+                .map_err(anyhow::Error::msg)?;
             }
             ContainerCommand::Close => unreachable!(),
         }
@@ -535,6 +558,113 @@ mod tests {
             w.containers[&CHEST_POS].items[0].quantity,
             CONTAINER_STACK_LIMIT
         );
+    }
+
+    #[test]
+    fn revision_and_target_failures_preserve_both_snapshots_and_error_priority() {
+        let mut w = world();
+        let max = i64::MAX as u64;
+        w.containers.get_mut(&CHEST_POS).unwrap().items = vec![InventoryEntry {
+            item_id: "exa:supplies".into(),
+            quantity: 998,
+            instance: None,
+        }];
+        let command =
+            |revision, inventory_revision, target, quantity, deposit| ContainerCommand::Transfer {
+                position: CHEST_POS,
+                revision,
+                inventory_revision,
+                slot: 0,
+                target,
+                quantity,
+                deposit,
+            };
+        let reject = |w: &mut VoxelWorld, cmd, expected| {
+            let before = w.players[&1].inventory.clone();
+            let chest = w.containers[&CHEST_POS].clone();
+            assert_eq!(
+                w.apply_container_command(1, cmd).unwrap_err().to_string(),
+                expected
+            );
+            assert_eq!(w.players[&1].inventory, before);
+            assert_eq!(w.containers[&CHEST_POS], chest);
+        };
+        reject(
+            &mut w,
+            command(1, 1, None, 0, true),
+            "箱子内容已变化，请重试。",
+        );
+        reject(
+            &mut w,
+            command(0, 1, None, 1, false),
+            "物品栏已变化，请重试。",
+        );
+        reject(&mut w, command(0, 0, Some(36), 1, false), "无效目标槽位。");
+        reject(
+            &mut w,
+            command(0, 0, Some(0), 62, false),
+            "物品栏空间不足或目标物品不同。",
+        );
+        w.players.get_mut(&1).unwrap().inventory.revision = max - 1;
+        w.containers.get_mut(&CHEST_POS).unwrap().revision = max - 1;
+        w.apply_container_command(1, command(max - 1, max - 1, None, 1, true))
+            .unwrap();
+        assert_eq!(w.containers[&CHEST_POS].items[0].quantity, 999);
+        assert_eq!(w.players[&1].inventory.revision, max);
+        assert_eq!(w.containers[&CHEST_POS].revision, max);
+        reject(
+            &mut w,
+            command(max, max, None, 1, false),
+            "container revision exhausted",
+        );
+        w.containers.get_mut(&CHEST_POS).unwrap().revision = 0;
+        reject(
+            &mut w,
+            command(0, max, None, 1, false),
+            "inventory revision exhausted",
+        );
+    }
+
+    #[test]
+    fn withdrawals_use_the_source_definition_limit_only() {
+        let mut bag = PlayerInventory::default();
+        let stack = |id: &str, quantity| InventoryEntry {
+            item_id: id.into(),
+            quantity,
+            instance: None,
+        };
+        bag.slots[0] = Some(stack("other", 64));
+        bag.slots[8] = Some(stack("small", 4));
+        let mut chest = ContainerSnapshot {
+            position: CHEST_POS,
+            revision: 0,
+            items: vec![stack("small", 12)],
+        };
+        ownership::transfer(
+            &mut bag,
+            &mut chest,
+            ownership::Transfer {
+                revision: 0,
+                inventory_revision: 0,
+                slot: 0,
+                target: None,
+                quantity: 12,
+                deposit: false,
+            },
+            5,
+        )
+        .unwrap();
+        assert_eq!(bag.slots[0], Some(stack("other", 64)));
+        assert_eq!(bag.slots[8], Some(stack("small", 5)));
+        assert_eq!(
+            &bag.slots[1..4],
+            &[
+                Some(stack("small", 5)),
+                Some(stack("small", 5)),
+                Some(stack("small", 1))
+            ]
+        );
+        assert!(chest.items.is_empty());
     }
 
     #[test]

@@ -4,17 +4,24 @@
 
 extern crate self as exa_model;
 extern crate self as exa_protocol;
+extern crate self as exa_simulation;
 
 #[path = "../model/src/item/instance.rs"]
 pub mod item;
 #[path = "../model/src/time.rs"]
 pub mod time;
-pub use item::ItemInstance;
+pub use item::{ItemInstance, CROWBAR};
 #[path = "../protocol/src/types.rs"]
 pub mod types;
 pub use types::InventoryEntry;
 #[path = "../protocol/src/inventory.rs"]
-pub mod inventory;
-pub use inventory::*;
+pub mod protocol_inventory;
+pub use protocol_inventory::*;
 #[path = "../simulation/src/inventory.rs"]
-pub mod operations;
+pub mod inventory;
+pub use time::WorldClock;
+#[path = "../protocol/src/voxel/ownership.rs"]
+pub mod facts;
+pub use facts::*;
+#[path = "../server/src/voxel/ownership.rs"]
+pub mod ownership;

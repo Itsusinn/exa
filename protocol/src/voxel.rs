@@ -1,3 +1,6 @@
+mod ownership;
+pub use ownership::*;
+
 use serde::{Deserialize, Serialize};
 
 pub const CHUNK_EDGE: i32 = 16;
@@ -21,8 +24,6 @@ pub fn valid_column(c: [i32; 2]) -> bool {
         .all(|v| (-WORLD_LIMIT / CHUNK_EDGE..WORLD_LIMIT / CHUNK_EDGE).contains(v))
 }
 pub use exa_model::block::*;
-pub const CONTAINER_SLOTS: usize = 24;
-pub const CONTAINER_STACK_LIMIT: u32 = 999;
 pub const CONTAINER_REACH: f32 = 3.5;
 pub const BLOCK_REACH: f32 = 4.5;
 
@@ -36,14 +37,6 @@ pub struct BlockEdit {
     pub place: bool,
     pub slot: u8,
     pub inventory_revision: u64,
-}
-
-/// Container identity is its voxel coordinate, independent of scene/ECS IDs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ContainerSnapshot {
-    pub position: [i32; 3],
-    pub revision: u64,
-    pub items: Vec<crate::InventoryEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,37 +100,12 @@ pub struct Actor3d {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct GroundItem3d {
-    pub id: u32,
-    pub position: [f32; 3],
-    #[serde(alias = "name")]
-    pub item_id: String,
-    #[serde(default)]
-    pub instance: Option<crate::ItemInstance>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RemainsView {
     pub id: u64,
     /// Display position only. A submerged bag is marked at the water surface.
     pub position: [f32; 3],
     pub stacks: u8,
     pub reachable: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CharacterLife {
-    pub generation: u32,
-    pub died_at: Option<crate::WorldClock>,
-}
-
-impl Default for CharacterLife {
-    fn default() -> Self {
-        Self {
-            generation: 1,
-            died_at: None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

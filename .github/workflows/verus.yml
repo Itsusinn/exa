@@ -44,3 +44,6 @@ jobs:
         run: just verus
       - name: Exercise world clock, protocol and inventory on stable
         run: cargo +stable test --locked -p exa-model -p exa-protocol -p exa-simulation --jobs 2
+      - name: Exercise ownership transitions in the authoritative world
+        run: |
+          cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival::

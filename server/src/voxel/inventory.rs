@@ -1,5 +1,5 @@
 use super::*;
-use exa_simulation::inventory::{insert, move_stack, quick_move};
+use exa_simulation::inventory::{move_stack, quick_move};
 
 pub(super) fn next_revision(revision: u64) -> Result<u64> {
     revision
@@ -61,26 +61,38 @@ impl VoxelWorld {
 
     pub(super) fn pickup_item(&mut self, id: u32, item_index: usize) {
         let p = self.players.get_mut(&id).unwrap();
-        let Ok(revision) = next_revision(p.inventory.revision) else {
-            return;
+        /* Verify insertion and ground removal together before emitting the world event.
+         * Origin Rust: let Ok(revision) = next_revision(p.inventory.revision) else {
+         *     return;
+         * };
+         * let item = &self.items[item_index];
+         * if insert(
+         *     self.registry.stack_limit(&item.item_id),
+         *     &mut p.inventory.slots,
+         *     &InventoryEntry {
+         *         instance: item.instance,
+         *         item_id: item.item_id.clone(),
+         *         quantity: 1,
+         *     },
+         * ) == 0
+         * {
+         *     p.container_error = "物品栏已满，物品留在地面。".into();
+         *     return;
+         * }
+         * p.inventory.revision = revision;
+         * p.container_error.clear();
+         * let item = self.items.remove(item_index);
+         */
+        let limit = self.registry.stack_limit(&self.items[item_index].item_id);
+        let item = match ownership::pickup(&mut p.inventory, &mut self.items, item_index, limit) {
+            Err(_) => return,
+            Ok(None) => {
+                p.container_error = "物品栏已满，物品留在地面。".into();
+                return;
+            }
+            Ok(Some(item)) => item,
         };
-        let item = &self.items[item_index];
-        if insert(
-            self.registry.stack_limit(&item.item_id),
-            &mut p.inventory.slots,
-            &InventoryEntry {
-                instance: item.instance,
-                item_id: item.item_id.clone(),
-                quantity: 1,
-            },
-        ) == 0
-        {
-            p.container_error = "物品栏已满，物品留在地面。".into();
-            return;
-        }
-        p.inventory.revision = revision;
         p.container_error.clear();
-        let item = self.items.remove(item_index);
         self.note(format!(
             "Player {id} picked up {}.",
             self.registry.display_name(&item.item_id)
@@ -136,6 +148,39 @@ mod tests {
             16
         );
         assert_eq!(w.players[&1].inventory.selected, 8);
+    }
+
+    #[test]
+    fn ground_pickup_removes_only_the_accepted_instance_in_place() {
+        let mut w = world();
+        let mut tool = w.items[0].clone();
+        tool.item_id = CROWBAR.into();
+        tool.instance = Some(ItemInstance {
+            uuid: [17; 16],
+            durability: 3,
+        });
+        tool.id = 75;
+        let mut last = w.items[0].clone();
+        last.id = 76;
+        w.items = vec![w.items[0].clone(), tool.clone(), last];
+        let items = w.items.clone();
+        w.players.get_mut(&1).unwrap().inventory.revision = i64::MAX as u64;
+        w.pickup_item(1, 1);
+        assert_eq!(w.items, items);
+        assert!(w.players[&1].inventory.is_empty());
+        w.players.get_mut(&1).unwrap().inventory.revision -= 1;
+        w.pickup_item(1, 1);
+        assert_eq!(w.items, [items[0].clone(), items[2].clone()]);
+        let bag = &w.players[&1].inventory;
+        assert_eq!(bag.revision, i64::MAX as u64);
+        assert_eq!(
+            bag.slots[0],
+            Some(InventoryEntry {
+                item_id: tool.item_id,
+                quantity: 1,
+                instance: tool.instance
+            })
+        );
     }
 
     #[test]

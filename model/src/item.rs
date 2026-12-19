@@ -4,9 +4,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 mod instance;
-pub use instance::{ItemInstance, ITEM_STACK_LIMIT};
-
-pub const CROWBAR: &str = "exa:crowbar";
+pub use instance::{ItemInstance, CROWBAR, ITEM_STACK_LIMIT};
 
 pub const FIELD_SUPPLIES: &str = "exa:field_supplies";
 pub const LEGACY_PREFIX: &str = "legacy:";

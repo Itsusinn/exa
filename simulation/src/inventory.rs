@@ -4,7 +4,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 #[path = "inventory/proof.rs"]
-mod proof;
+pub mod proof;
 #[cfg(verus_keep_ghost)]
 use proof::*;
 
@@ -54,6 +54,36 @@ pub fn insert(limit: u32, slots: &mut [Option<InventoryEntry>], item: &Inventory
      * item.quantity - left
      */
     insert_range(limit, slots, item, 0, slots.len())
+}
+
+/* Share the proven bounded scan with chest withdrawals without constructing a mutable subslice.
+ * Origin Rust: <none; new executable code>
+ */
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires valid(old(slots)@),
+    ensures
+        r.is_err() == (target matches Some(i) && i >= old(slots)@.len()),
+        r.is_err() ==> final(slots)@ == old(slots)@,
+        r matches Ok(n) ==> inserted(old(slots)@, final(slots)@, *item, limit,
+            match target { Some(i) => i as int, None => 0 },
+            match target { Some(i) => i + 1, None => old(slots)@.len() as int }, n),
+))]
+pub fn insert_target(
+    limit: u32,
+    slots: &mut [Option<InventoryEntry>],
+    item: &InventoryEntry,
+    target: Option<u8>,
+) -> Result<u32, &'static str> {
+    match target {
+        Some(to) => {
+            let i = to as usize;
+            if i >= slots.len() {
+                return Err("无效目标槽位。");
+            }
+            Ok(insert_range(limit, slots, item, i, i + 1))
+        }
+        None => Ok(insert(limit, slots, item)),
+    }
 }
 
 /* Verus cannot index a mutable slice by a range. Both callers use this bounded two-pass scan.

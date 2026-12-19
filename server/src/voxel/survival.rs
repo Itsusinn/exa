@@ -1,7 +1,6 @@
 //! A profile survives death. Its current life and the public drops are committed together.
 use super::*;
 use crate::{items::InstanceCheck, player_data::PlayerData};
-use exa_simulation::inventory::insert;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Bag {
@@ -135,28 +134,51 @@ impl VoxelWorld {
             .is_some_and(|p| p.life_phase() == LifePhase::AwaitingSuccessor)
     }
 
+    /* Use the verified constructor for both first login and succession. Keep random identity and registry access outside it.
+     * Origin Rust: pub(super) fn starter(&self) -> Result<InventoryEntry> {
+     *     let durability = self
+     *         .registry
+     *         .get(CROWBAR)
+     *         .and_then(|d| d.durability_max)
+     *         .context("missing starter tool durability")?;
+     *     Ok(InventoryEntry {
+     *         item_id: CROWBAR.into(),
+     *         quantity: 1,
+     *         instance: Some(ItemInstance {
+     *             uuid: *uuid::Uuid::new_v4().as_bytes(),
+     *             durability,
+     *         }),
+     *     })
+     * }
+     */
     pub(super) fn starter(&self) -> Result<InventoryEntry> {
+        self.starter_instance().map(ownership::starter)
+    }
+
+    fn starter_instance(&self) -> Result<ItemInstance> {
         let durability = self
             .registry
             .get(CROWBAR)
             .and_then(|d| d.durability_max)
             .context("missing starter tool durability")?;
-        Ok(InventoryEntry {
-            item_id: CROWBAR.into(),
-            quantity: 1,
-            instance: Some(ItemInstance {
-                uuid: *uuid::Uuid::new_v4().as_bytes(),
-                durability,
-            }),
+        Ok(ItemInstance {
+            uuid: *uuid::Uuid::new_v4().as_bytes(),
+            durability,
         })
     }
 
     pub(super) fn end_life(&mut self, id: u32) {
         let p = self.players.get_mut(&id).unwrap();
-        if p.life_phase() == LifePhase::AwaitingSuccessor {
+        /* Commit life and inventory before publishing any world effects.
+         * Origin Rust: if p.life_phase() == LifePhase::AwaitingSuccessor {
+         *     return;
+         * }
+         * p.life.died_at = Some(self.clock);
+         */
+        let settlement = ownership::end_life(&mut p.life, &mut p.inventory, self.clock);
+        if matches!(settlement, ownership::Settlement::AlreadyDead) {
             return;
         }
-        p.life.died_at = Some(self.clock);
         p.hp = 0;
         p.flying = false;
         p.inbox.clear();
@@ -178,12 +200,15 @@ impl VoxelWorld {
         }
         let position = p.body.position;
         let generation = p.life.generation;
-        let stacks: Vec<_> = std::mem::take(&mut p.inventory)
-            .slots
-            .into_iter()
-            .flatten()
-            .collect();
-        if !stacks.is_empty() {
+        /* Only publish a nonempty first settlement.
+         * Origin Rust: let stacks: Vec<_> = std::mem::take(&mut p.inventory)
+         *     .slots
+         *     .into_iter()
+         *     .flatten()
+         *     .collect();
+         * if !stacks.is_empty() {
+         */
+        if let ownership::Settlement::Drop(stacks) = settlement {
             self.survival.last_id += 1;
             self.survival
                 .columns
@@ -203,27 +228,42 @@ impl VoxelWorld {
         let Some(p) = self.players.get(&id) else {
             return;
         };
-        if self.mode != GameMode::Survival
-            || p.life_phase() != LifePhase::AwaitingSuccessor
-            || p.life.generation != generation
-        {
+        /* Use the same checked successor gate before querying spawn sites and generating a UUID.
+         * Origin Rust: if self.mode != GameMode::Survival
+         *     || p.life_phase() != LifePhase::AwaitingSuccessor
+         *     || p.life.generation != generation
+         * {
+         *     return;
+         * }
+         * let Some(next) = generation.checked_add(1) else {
+         *     return;
+         * };
+         */
+        if self.mode != GameMode::Survival || ownership::successor(p.life, generation).is_none() {
             return;
         }
-        let Some(next) = generation.checked_add(1) else {
-            return;
-        };
         let Some(position) = self.spawn_position(id) else {
             self.players.get_mut(&id).unwrap().container_error =
                 "出生点暂时被占用，请稍后重试。".into();
             return;
         };
-        let Ok(starter) = self.starter() else {
+        /* The verified commit constructs the crowbar from the instance.
+         * Origin Rust: let Ok(starter) = self.starter() else {
+         */
+        let Ok(instance) = self.starter_instance() else {
             return;
         };
         let p = self.players.get_mut(&id).unwrap();
-        p.life = CharacterLife {
-            generation: next,
-            died_at: None,
+        /* Grant the starter in the verified generation commit.
+         * Origin Rust: p.life = CharacterLife {
+         *     generation: next,
+         *     died_at: None,
+         * };
+         */
+        let Some(next) =
+            ownership::new_character(&mut p.life, &mut p.inventory, generation, instance)
+        else {
+            return;
         };
         p.body = Body {
             position,
@@ -237,7 +277,9 @@ impl VoxelWorld {
         p.edit_after = 0;
         p.command_after = 0;
         p.container_error.clear();
-        p.inventory.slots[0] = Some(starter);
+        /* The verified transition already installed the starter.
+         * Origin Rust: p.inventory.slots[0] = Some(starter);
+         */
         self.survival_dirty = true;
         self.note(format!("玩家 {id} 的第 {next} 代角色已进入世界。"));
     }
@@ -305,27 +347,41 @@ impl VoxelWorld {
             return false;
         };
         let p = self.players.get_mut(&id).unwrap();
-        let Ok(next) = inventory::next_revision(p.inventory.revision) else {
-            return true;
-        };
+        /* Resolve definition limits in original order and verify all inserts and remaining stacks together.
+         * Origin Rust: let Ok(next) = inventory::next_revision(p.inventory.revision) else {
+         *     return true;
+         * };
+         * let bags = self.survival.columns.get_mut(&column).unwrap();
+         * let bag = bags.iter_mut().find(|b| b.id == bag_id).unwrap();
+         * let mut moved = 0;
+         * bag.stacks.retain_mut(|item| {
+         *     let n = insert(
+         *         self.registry.stack_limit(&item.item_id),
+         *         &mut p.inventory.slots,
+         *         item,
+         *     );
+         *     item.quantity -= n;
+         *     moved += n;
+         *     item.quantity != 0
+         * });
+         */
         let bags = self.survival.columns.get_mut(&column).unwrap();
         let bag = bags.iter_mut().find(|b| b.id == bag_id).unwrap();
-        let mut moved = 0;
-        bag.stacks.retain_mut(|item| {
-            let n = insert(
-                self.registry.stack_limit(&item.item_id),
-                &mut p.inventory.slots,
-                item,
-            );
-            item.quantity -= n;
-            moved += n;
-            item.quantity != 0
-        });
+        let limits: Vec<_> = bag
+            .stacks
+            .iter()
+            .map(|item| self.registry.stack_limit(&item.item_id))
+            .collect();
+        let Ok(moved) = ownership::collect(&mut p.inventory, &mut bag.stacks, &limits) else {
+            return true;
+        };
         if moved == 0 {
             p.container_error = "背包已满，遗物仍留在原地。".into();
             return true;
         }
-        p.inventory.revision = next;
+        /* The verified collection increments the revision only on a positive transfer.
+         * Origin Rust: p.inventory.revision = next;
+         */
         p.container_error.clear();
         if bag.stacks.is_empty() {
             bags.retain(|b| b.id != bag_id);
@@ -351,6 +407,86 @@ mod tests {
             .unwrap();
         w.register_profile(2, [2; 16], "Bob".into(), tx).unwrap();
         (w, rx)
+    }
+
+    #[test]
+    fn empty_death_repeat_and_generation_exhaustion_never_issue_extra_starters() {
+        let (mut w, _rx) = fixture();
+        let p = w.players.get_mut(&1).unwrap();
+        p.inventory.slots.fill(None);
+        p.inventory.revision = 91;
+        p.inventory.selected = 8;
+        p.life.generation = u32::MAX - 1;
+        w.end_life(1);
+        assert_eq!(w.players[&1].inventory, PlayerInventory::default());
+        assert!(w.survival.columns.is_empty());
+        assert_eq!(w.survival.last_id, 0);
+        assert!(w.take_survival_dirty());
+        w.end_life(1);
+        w.new_character(1, u32::MAX);
+        assert!(!w.take_survival_dirty());
+        assert!(w.awaiting_successor(1));
+        w.new_character(1, u32::MAX - 1);
+        let bag = w.players[&1].inventory.clone();
+        assert_eq!(bag.len(), 1);
+        let starter = bag.slots[0].clone().unwrap();
+        assert_eq!(starter.item_id, CROWBAR);
+        assert_eq!(starter.quantity, 1);
+        assert!(starter.instance.is_some());
+        assert_eq!(w.players[&1].life.generation, u32::MAX);
+        w.new_character(1, u32::MAX - 1);
+        assert_eq!(w.players[&1].inventory, bag);
+        w.end_life(1);
+        let death = w.players[&1].life;
+        assert!(w.take_survival_dirty());
+        w.end_life(1);
+        w.new_character(1, u32::MAX);
+        assert_eq!(w.players[&1].life, death);
+        assert!(w.players[&1].inventory.is_empty());
+        assert!(!w.take_survival_dirty());
+        assert_eq!(w.survival.last_id, 1);
+        assert_eq!(
+            w.survival.columns.values().next().unwrap()[0].stacks,
+            [starter]
+        );
+    }
+
+    #[test]
+    fn mixed_remains_preserve_residue_order_and_limit_indices_after_removal() {
+        let mut bag = PlayerInventory::default();
+        let stack = |id: &str, quantity| InventoryEntry {
+            item_id: id.into(),
+            quantity,
+            instance: None,
+        };
+        let tool = |n| InventoryEntry {
+            item_id: CROWBAR.into(),
+            quantity: 1,
+            instance: Some(ItemInstance {
+                uuid: [n; 16],
+                durability: n.into(),
+            }),
+        };
+        bag.slots.fill(Some(stack("full", 64)));
+        bag.slots[2] = Some(stack("a", 1));
+        bag.slots[3] = Some(stack("b", 4));
+        let mut items = vec![tool(1), stack("a", 2), stack("b", 5), tool(2)];
+        let limits = [1, 3, 5, 1];
+        bag.revision = i64::MAX as u64;
+        let before = items.clone();
+        let original = bag.clone();
+        assert!(ownership::collect(&mut bag, &mut items, &limits).is_err());
+        assert_eq!(bag, original);
+        assert_eq!(items, before);
+        bag.revision = 0;
+        assert_eq!(ownership::collect(&mut bag, &mut items, &limits), Ok(3));
+        assert_eq!(items, [tool(1), stack("b", 4), tool(2)]);
+        assert_eq!(bag.slots[2], Some(stack("a", 3)));
+        assert_eq!(bag.slots[3], Some(stack("b", 5)));
+        assert_eq!(bag.revision, 1);
+        assert_eq!(ownership::collect(&mut bag, &mut items, &[1, 5, 1]), Ok(0));
+        assert_eq!(items, [tool(1), stack("b", 4), tool(2)]);
+        assert_eq!(bag.revision, 1);
     }
 
     #[test]
