@@ -42,7 +42,7 @@ func verify_live_control(kind: int, setting: String) -> void:
 	var rate := "%+.3f L/s" % (current.reading.flow_m3_s*1000.0)
 	check(panel.get_node("Tag").text.contains("#%d" % current.id) and board.heading.text.contains("#%d" % current.id),"matching equipment ID")
 	check(panel.get_node("Control").text.contains(setting),"instrument matches confirmed setting")
-	check(panel.get_node("Flow").text == rate and board.metrics.text.contains(rate),"both displays match authoritative flow")
+	check(panel.get_node("Flow").text == rate and board.primary.text.contains(rate) and not board.setting.text.contains("L/s"),"both displays match authoritative flow")
 func copy_directory(source: String, destination: String) -> bool:
 	if DirAccess.make_dir_recursive_absolute(destination) != OK: return false
 	for name in DirAccess.get_files_at(source):
@@ -128,11 +128,20 @@ func run() -> void:
 	open_device(2)
 	check(not scene.captured and scene.industry.pump_controls.visible,"pump controls release mouse and isolate world input")
 	check(not device(2).enabled,"fixture pump starts isolated")
+	var tab := InputEventKey.new()
+	tab.keycode = KEY_TAB
+	tab.pressed = true
+	root.push_input(tab)
+	await process_frame
+	var focus := root.gui_get_focus_owner()
+	check(scene.industry.opened and not scene.hud.inventory_open and focus != null and scene.industry.panel.is_ancestor_of(focus),"Tab stays in equipment panel")
 	scene.industry.pump_switch.pressed.emit()
+	check(scene.industry.pump_switch.disabled and scene.industry.pump_direction.disabled and scene.industry.feedback.visible,"pending pump locks both commands")
 	check(await settle(func(): return device(2).enabled and scene.industry.pending_revision < 0),"pump starts with authoritative settings echo")
 	check(await settle(func(): return absf(pump_flow()) > 0.000001),"pump drives water against the fixture level difference")
 	check(scene.industry.details.text.contains("测试动力"),"pump panel declares test power")
 	verify_live_control(2,"已启用")
+	check(not scene.industry.feedback.visible and not scene.industry.pump_direction.disabled,"acknowledgement clears pending indicator")
 	await screenshot("pump-running.png")
 	open_device(3)
 	check(scene.industry.valve_controls.visible,"valve panel exposes opening controls")
@@ -150,6 +159,9 @@ func run() -> void:
 	scene.industry.pump_switch.pressed.emit()
 	check(await settle(func(): return not device(2).enabled and scene.industry.pending_revision < 0),"pump shuts down through panel")
 	check(await settle(func(): return absf(pump_flow()) < 0.0000001),"stopped pump isolates transport")
+	if scene.industry.v5:
+		check(scene.industry.dashboard.primary.text.ends_with("  0.000 L/s") and scene.industry.dashboard.setting.text.contains("停机"),"measured zero and stopped setting")
+	check(scene.industry.pump_direction.text.contains("−X") and scene.industry.pump_switch.text == "启动泵","next direction separate from start")
 	await create_timer(0.3).timeout
 	scene.industry.pump_direction.pressed.emit()
 	check(await settle(func(): return device(2).pump_reversed and scene.industry.pending_revision < 0),"pump direction reverses while stopped")

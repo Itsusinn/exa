@@ -197,23 +197,22 @@ static func _number(value: Variant) -> bool:
 	return (value is float or value is int) and is_finite(float(value))
 
 
-static func _tank(panel: Node3D, reading: Dictionary, missing: String) -> void:
-	# Liquid volume / usable capacity is a fraction of model fill height,
-	# not a measured surface elevation in the decorative dished shell.
-	var volume: Variant = reading.get("volume_m3")
+static func liquid_ratio(reading: Dictionary) -> float:
 	var capacity: Variant = reading.get("capacity_m3")
-	var fraction := -1.0
+	var volume: Variant = reading.get("volume_m3")
+	if not _number(capacity) or not _number(volume):
+		return -1.0
+	if capacity <= 0 or volume < 0 or volume > capacity:
+		return -1.0
+	return absf(volume) / capacity
+
+
+static func _tank(panel: Node3D, reading: Dictionary, missing: String) -> void:
+	# This fraction is not a measured surface elevation in the decorative shell.
+	var fraction := liquid_ratio(reading)
 	var amount := ""
-	if (
-		_number(volume)
-		and _number(capacity)
-		and capacity > 0
-		and volume >= 0
-		and volume <= capacity
-	):
-		volume = absf(volume)
-		fraction = float(volume) / float(capacity)
-		amount = "%.3f / %.3f m³" % [volume, capacity]
+	if fraction >= 0:
+		amount = "%.3f / %.3f m³" % [absf(reading.volume_m3), reading.capacity_m3]
 	_write(
 		panel.get_node("Quantity"),
 		"液量  " + ("%.1f%%" % (fraction * 100) if fraction >= 0 else missing)
@@ -253,6 +252,12 @@ static func _inline(
 	_write(panel.get_node("Control"), control)
 	_fill(panel.get_node("Setting"), setting)
 	var flow: Variant = reading.get("flow_m3_s")
+	var label: Label3D = panel.get_node("Flow")
+	label.modulate = LIVE if _number(flow) and flow != 0 else WHITE
+	_write(label, flow_text(flow, missing, "无流量"))
+
+
+static func flow_text(flow: Variant, missing: String, zero := "0.000 L/s") -> String:
 	var feedback := missing
 	var moving: bool = _number(flow) and flow != 0
 	if moving:
@@ -261,7 +266,5 @@ static func _inline(
 		if absf(rate) < 0.0005:
 			feedback = ("+" if rate > 0 else "−") + "<0.0005 L/s"
 	elif _number(flow):
-		feedback = "无流量"
-	var label: Label3D = panel.get_node("Flow")
-	label.modulate = LIVE if moving else WHITE
-	_write(label, feedback)
+		feedback = zero
+	return feedback

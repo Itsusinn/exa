@@ -530,6 +530,15 @@ func _input(event: InputEvent) -> void:
 					hud.menu.in_game = true
 					hud.menu.show_page("pause")
 			get_viewport().set_input_as_handled()
+		elif industry.opened:
+			# Godot needs an initial focus owner before it can traverse the controls.
+			if event.keycode == KEY_TAB and get_viewport().gui_get_focus_owner() == null:
+				industry.focus_inspection(event.shift_pressed)
+				get_viewport().set_input_as_handled()
+			elif event.keycode in [KEY_PAGEUP,KEY_PAGEDOWN]:
+				industry.page_inspection(1 if event.keycode == KEY_PAGEDOWN else -1)
+				get_viewport().set_input_as_handled()
+			return
 		elif event.keycode == KEY_J and captured and focused and state.get("ready",false) and not state.get("demo",false):
 			if distillation.show_design(self):
 				bridge.cancel_pipe_route()

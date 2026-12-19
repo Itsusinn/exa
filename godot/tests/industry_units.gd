@@ -116,7 +116,8 @@ func run() -> void:
 	if not await require(func(): return unit_reading(1).get("heat_w",0.0) > 0.1 and unit_reading(2).get("heat_w",0.0) < -0.1,"finite utility streams heat reboiler and cool condenser"): return
 	if not await require(func(): return unit_reading(2).get("vapor_fraction",null) != null,"condenser publishes actual outlet phase fraction"): return
 	check(scene.industry.thermal_facts.text.contains("工艺出口气相摩尔分率") and not scene.industry.thermal_facts.text.contains("相库存"),"condenser outlet phase is distinct from vessel inventory")
-	check(scene.industry.thermal_facts.text.contains("冷却水"),"condenser utility observations shown separately")
+	var utility: Label = scene.industry.dashboard.passages[1] if scene.industry.v5 else scene.industry.thermal_facts
+	check(utility.visible and utility.text.contains("冷却水") and utility.text.contains("L/s"),"condenser utility observations shown separately")
 	scene.industry.scroll_area.scroll_vertical = 400
 	await screenshot("condenser-outlet.png")
 	panel_bounds()

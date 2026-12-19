@@ -2,10 +2,13 @@ extends VBoxContainer
 ## A read-only projection of one bridge snapshot. No local flow inference.
 const Palette = preload("res://src/interface_theme.gd")
 const Kind = preload("res://src/industry_models.gd").Kind
+const Instruments = preload("res://src/industry_instruments.gd")
 const ORANGE := Color("eea065")
 const COOL := Color("80bdeb")
 const STATES := {"disconnected":"未连通","closed":"已隔离","flowing":"输送中","idle":"静止"}
+var header := VBoxContainer.new()
 var heading: Label
+var setting: Label
 var status: Label
 var schematic: Control
 var primary: Label
@@ -25,12 +28,12 @@ func _label(parent: Container, colour: Color, pixels: int) -> Label:
 	return label
 
 func _init() -> void:
-	add_theme_constant_override("separation",8)
-	heading = Label.new()
-	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_theme_constant_override("separation",Palette.GAP)
+	add_child(header)
+	header.add_theme_constant_override("separation",2)
+	heading = _label(header,Palette.ACCENT,Palette.TITLE)
 	heading.theme_type_variation = Palette.HEADING
-	add_child(heading)
-	status = _label(self,Palette.ACCENT,16)
+	status = _label(header,Palette.PAPER,Palette.BODY)
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel",Palette.box(Palette.SURFACE,12))
 	add_child(card)
@@ -47,20 +50,22 @@ func _init() -> void:
 	data.alignment = BoxContainer.ALIGNMENT_CENTER
 	data.add_theme_constant_override("separation",7)
 	row.add_child(data)
-	primary = _label(data,Palette.ACCENT,Palette.EMPHASIS)
-	primary.add_theme_font_override("font",Palette.display_font())
+	primary = _label(data,Palette.PAPER,Palette.TITLE)
+	primary.add_theme_font_override("font",Palette.technical_font())
 	level = ProgressBar.new()
 	level.custom_minimum_size.y = 9
 	level.show_percentage = false
 	level.max_value = 1.0
 	level.step = 0.0001
 	level.add_theme_stylebox_override("background",Palette.box(Palette.INK,0))
-	level.add_theme_stylebox_override("fill",Palette.box(COOL,0))
+	level.add_theme_stylebox_override("fill",Palette.box(Palette.GOOD,0))
 	data.add_child(level)
-	metrics = _label(data,Palette.PAPER,16)
+	metrics = _label(data,Palette.PAPER,Palette.BODY)
+	metrics.add_theme_font_override("font",Palette.technical_font())
 	for i in 2:
-		passages.append(_label(data,Palette.PAPER,15))
-	ports = _label(self,Palette.MUTED,15)
+		passages.append(_label(data,Palette.PAPER,Palette.BODY))
+	setting = _label(data,Palette.ACCENT,Palette.BODY)
+	ports = _label(self,Palette.MUTED,Palette.CAPTION)
 
 func _temp(value: Variant) -> String:
 	return "未计算" if value == null else "%.2f K" % value
@@ -70,25 +75,58 @@ func _face(normal: Vector3i) -> String:
 	if normal.y: return "−Y" if normal.y < 0 else "+Y"
 	return "−Z" if normal.z < 0 else "+Z"
 
+# Keep the instrument face, expanded inventory and the fallback panel on
+# one validity policy. A sample with no heat transfer may still have one live side.
+static func live_reading(device: Dictionary) -> Dictionary:
+	var sample: Dictionary = device.get("reading",{})
+	if device.planning or device.kind == Kind.PIPE_RACK or not STATES.has(sample.get("status","")):
+		return {}
+	return sample
+
+static func heat_reading(reading: Dictionary) -> Dictionary:
+	var heat: Dictionary = reading.get("thermal",{})
+	return heat if heat.get("quality") in ["available","no_flow"] else {}
+
+static func status_text(kind: int, state: String) -> String:
+	# Signed passage rates can cancel out in the aggregate device status.
+	if state in ["idle","flowing"] and kind in [Kind.HEAT_EXCHANGER,Kind.CONDENSER]:
+		return "双流道独立计量"
+	return STATES.get(state,state if state else "等待运行读数")
+
 func display(device: Dictionary, supported_pipe: bool) -> void:
 	snapshot = device
 	var kind: int = device.kind
-	var reading: Dictionary = device.get("reading",{})
-	var state: String = reading.get("status","等待运行读数")
-	var paused := state.begins_with("暂停：")
-	var valid: bool = STATES.has(state) and not device.planning
+	var reading := live_reading(device)
+	var thermal := heat_reading(reading)
+	var state: String = device.get("reading",{}).get("status","")
+	var paused := state.begins_with("暂停")
 	var storage: bool = device.tank or kind == Kind.REBOILER
-	heading.text = "%s   #%d" % [device.name,device.id]
-	status.text = STATES.get(state,state)
+	var tag: String = Instruments.TAGS.get(kind,"").get_slice(" ",0)
+	heading.text = "%s  #%d" % [(tag + "  " if tag else "") + device.name,device.id]
+	status.text = status_text(kind,state)
+	var colour := Palette.GOOD if state == "flowing" and not reading.is_empty() else Palette.MUTED
 	if device.planning:
-		status.text = "规划设备 · 未运行 · 未绑定数值审计" + ("   " + state if paused else "")
+		status.text = "规划塔 · 未运行 · 工艺未经验证" + ("   " + state if paused else "")
 	elif kind == Kind.PIPE_RACK:
 		status.text = "结构件 · 不参与输送"
 	elif device.process_unit:
-		status.text = ("已允许运行" if device.unit_enabled else "运行许可关闭") + "   /   " + status.text
-	status.add_theme_color_override("font_color",Palette.DANGER if paused else (Palette.GOOD if state == "flowing" and valid else Palette.ACCENT))
+		status.text = ("单元已启用" if device.unit_enabled else "单元已停用") + "   /   " + status.text
+	if device.thermal_control and not reading.is_empty():
+		if thermal.is_empty():
+			status.text += "   /   无热过程读数"
+			colour = Palette.ACCENT
+		elif thermal.control_state == "limited":
+			status.text += "   /   热控受限，未达目标"
+			colour = Palette.DANGER
+		elif thermal.quality == "no_flow":
+			status.text += "   /   换热流量不足"
+			colour = Palette.ACCENT
+		elif thermal.control_state == "regulating":
+			status.text += "   /   温度调节中"
+	status.add_theme_color_override("font_color",Palette.DANGER if paused else colour)
 	primary.text = ""
-	metrics.text = ""
+	setting.text = ""
+	var values := PackedStringArray()
 	fraction = -1.0
 	var ends := PackedStringArray()
 	var roles := PackedStringArray()
@@ -98,60 +136,63 @@ func display(device: Dictionary, supported_pipe: bool) -> void:
 			roles.append("%d  %s  %s" % [port.id,port.role,_face(port.normal)])
 	ports.visible = not roles.is_empty()
 	ports.text = "端口定义 · 不表示已接通\n" + "     /     ".join(roles)
+	var flow := Instruments.flow_text(reading.get("flow_m3_s"),"未测")
 	if storage:
-		primary.text = "液量未计算"
-		metrics.text = "设计容量  %.1f L" % (device.design_capacity_m3*1000.0)
-		if valid and reading.capacity_m3 > 0 and reading.volume_m3 >= 0 and reading.volume_m3 <= reading.capacity_m3:
-			var volume := absf(reading.volume_m3) # Normalize signed zero on empty tanks.
-			fraction = volume/reading.capacity_m3
+		fraction = Instruments.liquid_ratio(reading)
+		primary.text = "液量  未测"
+		if fraction >= 0:
 			primary.text = "液量  %.1f%%" % (fraction*100.0)
-			metrics.text = "%.1f / %.1f L" % [volume*1000.0,reading.capacity_m3*1000.0]
-	elif kind in [Kind.COLUMN,Kind.REFLUX_COLUMN]:
+			values.append("%.1f / %.1f L" % [absf(reading.volume_m3)*1000.0,reading.capacity_m3*1000.0])
+		else:
+			values.append("设计容量  %.1f L" % (device.design_capacity_m3*1000.0))
+		if not reading.is_empty(): values.append("净流入  " + flow)
+	elif device.planning:
 		var spec: Dictionary = device.column_design.spec
 		primary.text = "%d 板   /   第 %d 板进料" % [spec.trays,spec.feed_tray]
-		metrics.text = "塔径 %d m   高 %d m\n设计压力 %.1f kPa\n设计进料 %.3f mol/s" % [device.diameter,device.height,spec.pressure_pa/1000.0,spec.feed_mol_s]
-	elif kind == Kind.PUMP:
-		primary.text = "%s   /   设定方向 %s%s" % ["泵已开启" if device.enabled else "泵已关闭","−" if device.pump_reversed else "+",["X","Y","Z"][device.axis]]
-	elif kind == Kind.VALVE:
-		primary.text = "开度 %.0f%%   /   %s" % [device.opening*100.0," ↔ ".join(ends)]
-		fraction = device.opening
-	elif kind == Kind.PIPE:
-		primary.text = "接头   " + " ↔ ".join(ends)
+		values.append("塔径 %d m   高 %d m\n设计压力 %.1f kPa\n设计进料 %.3f mol/s" % [device.diameter,device.height,spec.pressure_pa/1000.0,spec.feed_mol_s])
+	elif kind in [Kind.PUMP,Kind.VALVE,Kind.PIPE]:
+		primary.text = "实测流量  " + flow
+		if kind == Kind.PUMP:
+			setting.text = "设定   %s    泵向 %s%s" % ["开启" if device.enabled else "停机","−" if device.pump_reversed else "+",["X","Y","Z"][device.axis]]
+		elif kind == Kind.VALVE:
+			setting.text = "设定开度  %.1f%%" % (device.opening*100.0)
+		else:
+			setting.text = "接头   " + " ↔ ".join(ends)
 	elif kind == Kind.PIPE_RACK:
 		primary.text = "正在承托管道" if supported_pipe else "管架空闲"
-		metrics.text = "先拆管后拆架" if supported_pipe else "可承托一根水平管"
+		values.append("先拆管后拆架" if supported_pipe else "可承托一根水平管")
 	elif kind == Kind.TEE:
 		primary.text = "液体分流   /   姿态 %d" % (device.axis+1)
-		metrics.text = "仅支持单入口、双出口"
-	if valid and kind not in [Kind.HEAT_EXCHANGER,Kind.CONDENSER,Kind.PIPE_RACK,Kind.TEE]:
-		if not metrics.text.is_empty(): metrics.text += "\n"
-		var pressure := "未计算" if reading.pressure_pa == null else "%.2f kPa" % (reading.pressure_pa/1000.0)
-		metrics.text += "%s  %+.3f L/s\n绝压  %s\n温度  %s" % [
-			"净流入" if storage else "流量",reading.flow_m3_s*1000.0,pressure,_temp(reading.temperature_k)]
+		values.append("仅支持单入口、双出口")
+	if storage or kind in [Kind.PUMP,Kind.VALVE,Kind.PIPE]:
+		if reading.get("pressure_pa") != null: values.append("绝压    %.2f kPa" % (reading.pressure_pa/1000.0))
+		if reading.get("temperature_k") != null: values.append("温度    " + _temp(reading.temperature_k))
 	level.visible = fraction >= 0
-	_show_passages(kind,reading.get("thermal",{}) if valid else {},device.thermal_control)
-	if level.visible: level.value = fraction
-	metrics.visible = not metrics.text.is_empty()
+	level.value = maxf(fraction,0.0)
+	metrics.text = "\n".join(values)
+	metrics.visible = not values.is_empty()
+	setting.visible = not setting.text.is_empty()
+	_show_passages(kind,thermal,device.thermal_control)
 	schematic.queue_redraw()
 
 func _show_passages(kind: int, thermal: Dictionary, enabled: bool) -> void:
-	for label in passages: label.visible = enabled
+	for label in passages:
+		label.visible = enabled and not thermal.is_empty()
+		label.text = ""
 	if not enabled: return
-	var available: bool = thermal.get("quality","unavailable") != "unavailable"
-	var exchanger := kind == Kind.HEAT_EXCHANGER
 	var boiler := kind == Kind.REBOILER
-	var names := ["A 侧","B 侧"] if exchanger else ["工艺侧","热水" if boiler else "冷却水"]
-	if not boiler: primary.text = "传入%s  " % names[0] + ("%+.3f kW" % (thermal.heat_w/1000.0) if available else "未计算")
+	var names := ["A 侧","B 侧"] if kind == Kind.HEAT_EXCHANGER else ["工艺侧","热水" if boiler else "冷却水"]
+	if not boiler:
+		primary.text = "传入%s  " % names[0] + ("未测" if thermal.is_empty() else "%+.3f kW" % (thermal.heat_w/1000.0))
+	if thermal.is_empty(): return
 	for i in 2:
 		var label := passages[i]
 		label.add_theme_color_override("font_color",_channel_colour(kind,i))
-		label.text = names[i] + "   "
-		if not available:
-			label.text += "未计算"
-		elif boiler and i == 0:
-			label.text += "持液 %s   /   传热 %+.3f kW" % [_temp(thermal.outlet_temperature_k[0]),thermal.heat_w/1000.0]
+		if boiler and i == 0:
+			label.text = "传入持液   %+.3f kW" % (thermal.heat_w/1000.0)
 		else:
-			label.text += "%s → %s\n%+.3f L/s" % [_temp(thermal.inlet_temperature_k[i]),_temp(thermal.outlet_temperature_k[i]),thermal.flow_m3_s[i]*1000.0]
+			label.text = "%s   %s    %s → %s" % [names[i],Instruments.flow_text(thermal.flow_m3_s[i],"未测"),
+				_temp(thermal.inlet_temperature_k[i]),_temp(thermal.outlet_temperature_k[i])]
 
 func _channel_colour(kind: int, index: int) -> Color:
 	if index == 1: return ORANGE if kind == Kind.REBOILER else COOL
@@ -181,7 +222,7 @@ func _draw_device() -> void:
 				g.draw_line(Vector2(64+sign_x*20,y),tip,Palette.ACCENT,2)
 				g.draw_string(Palette.technical_font(),tip+Vector2(3 if sign_x > 0 else -12,5),str(port.id),HORIZONTAL_ALIGNMENT_LEFT,-1,13,Palette.PAPER)
 		elif fraction >= 0:
-			g.draw_rect(Rect2(shell.position.x+3,114-102*fraction,shell.size.x-6,102*fraction),COOL)
+			g.draw_rect(Rect2(shell.position.x+3,114-102*fraction,shell.size.x-6,102*fraction),Palette.GOOD)
 			for tick in 9:
 				g.draw_line(Vector2(31,22+10*tick),Vector2(41,22+10*tick),Palette.SURFACE,2)
 		else:
@@ -213,5 +254,10 @@ func _draw_device() -> void:
 		if kind == Kind.VALVE:
 			for x in [36,92]:
 				g.draw_colored_polygon(PackedVector2Array([centre,Vector2(x,42),Vector2(x,84)]),Palette.ACCENT if snapshot.opening > 0 else steel)
-			g.draw_line(centre,Vector2(64,25),steel,3)
-			g.draw_line(Vector2(48,25),Vector2(80,25),steel,5)
+			var stem: float = 45.0 - 30.0 * snapshot.opening
+			g.draw_line(centre,Vector2(64,stem),steel,3)
+			g.draw_line(Vector2(48,stem),Vector2(80,stem),Palette.ACCENT,5)
+			for tick in 5:
+				var y := 45.0 - 7.5 * tick
+				g.draw_line(Vector2(92,y),Vector2(99,y),steel,1)
+			g.draw_line(Vector2(84,stem),Vector2(91,stem),Palette.ACCENT,3)

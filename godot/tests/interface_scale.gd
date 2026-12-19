@@ -49,6 +49,53 @@ func turn() -> Vector2:
 	scene.captured = false
 	return Vector2(scene.yaw, scene.pitch)
 
+func check_inspection() -> void:
+	menu.hide()
+	var view = scene.industry
+	var valve: Dictionary = scene.bridge.equipment_model_layout({"kind":view.Kind.VALVE,"axis":0})
+	valve.id = 31
+	valve.reading = {"status":"flowing","flow_m3_s":-0.00123}
+	view.records[valve.id] = valve
+	view.show_device(valve)
+	for dimensions in [Vector2i(800,500),Vector2i(1280,720),Vector2i(1280,800)]:
+		root.size = dimensions
+		for index in 4:
+			menu.ui_scale.select(index)
+			menu._apply_ui_scale()
+			for i in 4: await process_frame
+			var screen := root.get_visible_rect()
+			check(screen.encloses(view.panel.get_global_rect()),"inspection fits %s at scale %d" % [dimensions,index])
+			check(view.panel.get_global_rect().encloses(view.panel_close.get_global_rect()),"return stays in footer")
+			for button in view.valve_buttons:
+				check(button.is_visible_in_tree() and not button.get_global_rect().intersects(view.panel_close.get_global_rect()),"valve preset clears return")
+			if view.v5:
+				check(view.scroll_area.get_global_rect().encloses(view.dashboard.primary.get_global_rect()),"flow visible at every scale")
+	var previous: Control
+	for i in 2:
+		inspection_key(KEY_TAB)
+		await process_frame
+		var focus := root.gui_get_focus_owner()
+		check(focus != null and focus != previous and view.panel.is_ancestor_of(focus),"Tab moves within inspection")
+		previous = focus
+	if view.v5:
+		view.detail_switch.button_pressed = true
+		for i in 4: await process_frame
+		inspection_key(KEY_PAGEDOWN)
+		await process_frame
+		check(view.scroll_area.scroll_vertical > 0 and view.scroll_area.get_global_rect().end.y >= view.details.get_global_rect().end.y - 1,"Page Down reaches final detail")
+		inspection_key(KEY_PAGEUP)
+		await process_frame
+		check(view.scroll_area.scroll_vertical == 0,"Page Up returns to flow")
+	view.close()
+
+func inspection_key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	root.push_input(event)
+	event.pressed = false
+	root.push_input(event)
+
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/interface-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	if DirAccess.make_dir_recursive_absolute(folder) != OK:
@@ -94,5 +141,6 @@ func run() -> void:
 	check(primary.get_theme_stylebox("disabled").bg_color != Palette.ACCENT, "disabled primary")
 	await select_scale(0)
 	check(cfg.load(path) == OK and cfg.get_value("interface","scale_percent") == 0, "automatic mode restored")
+	await check_inspection()
 	print("INTERFACE_SCALE ", "FAIL" if failed else "PASS", " ", folder)
 	quit(1 if failed else 0)

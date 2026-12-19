@@ -161,6 +161,7 @@ func run() -> void:
 	scene.industry.thermal_mode.select(1)
 	scene.industry.thermal_fraction.value = 70
 	scene.industry.thermal_apply.pressed.emit()
+	check(scene.industry.thermal_apply.disabled and scene.industry.thermal_reload.disabled,"pending thermal locks apply and reload immediately")
 	check(await settle(func(): return device(5).get("thermal",{}).get("mode",-1) == 1 and scene.industry.pending_revision < 0),"manual thermal control acknowledged")
 	if failed:
 		await finish()
@@ -176,7 +177,12 @@ func run() -> void:
 	if not await open_checked(device(5)):
 		await finish()
 		return
-	check(scene.industry.thermal_facts.text.contains("A 橙") and scene.industry.thermal_facts.text.contains("B 蓝"),"both stream observations shown")
+	if scene.industry.v5:
+		var sides: Array = scene.industry.dashboard.passages
+		for i in 2:
+			check(sides[i].visible and sides[i].text.contains(["A 侧","B 侧"][i]) and sides[i].text.contains("L/s"),"separate stream %d shown" % i)
+	else:
+		check(scene.industry.thermal_facts.text.contains("A 橙") and scene.industry.thermal_facts.text.contains("B 蓝"),"both stream observations shown")
 	await screenshot("thermal-manual.png")
 	scene.industry.thermal_reload.pressed.emit()
 	scene.industry.thermal_mode.select(2)
