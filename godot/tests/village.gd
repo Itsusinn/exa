@@ -10,6 +10,9 @@ func look(point: Vector3) -> void:
 	scene.pitch = atan2(v.y,Vector2(v.x,v.z).length())
 	scene._process(0.0)
 
+# The town route can pause to fend off an approaching guard.
+var before_step: Callable
+
 func walk(x: int, z: int) -> void:
 	if failed: return
 	var point := cell(x,z)
@@ -17,6 +20,7 @@ func walk(x: int, z: int) -> void:
 	while Time.get_ticks_msec()<deadline:
 		var offset: Vector3 = point-scene.state.body_position
 		if offset.length()<0.16: break
+		if before_step.is_valid() and await before_step.call(): continue
 		scene.yaw = atan2(offset.x,-offset.z)
 		scene.pitch = -0.14
 		Input.action_press("forward")

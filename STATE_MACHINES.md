@@ -6,7 +6,7 @@
 
 | 玩家看到的流程 | 状态归属与转换 | 必须保留的边界 |
 | --- | --- | --- |
-| 开始、取消、返回或退出 | [主场景 Flow](godot/src/main.gd) 的 `_update_flow` 处理 HOME → ENTERING → WORLD，离线演示直达 WORLD。RETURNING 和 QUITTING 都等待清理 | 重复退出不能替换首次选择。存档失败返回主页并显示错误，允许用户再次退出 |
+| 开始、取消、返回或退出 | [主场景 Flow](godot/src/main.gd) 的 `_update_flow` 处理 HOME → ENTERING → WORLD，图形启动时先完成窗口及菜单背景首绘，再发起 ENTERING 中保留的单人或联机请求。无窗口模式直接连接，离线演示直达 WORLD。RETURNING 和 QUITTING 都等待清理 | 取消、断开和退出场景清除待发请求。重复退出不能替换首次选择。存档失败返回主页并显示错误，允许用户再次退出 |
 | 联机与本地服 | [Connection](client/src/session/connection.rs) 从 Offline 进入 Demo、Remote 或 Starting。只有 Starting 接受 Ready 并转 Local。停服进入 Saving，Finished 释放本地服 | 已关闭的传输单独等待回收。保存期间迟到的 Ready 不得再发起连接 |
 | 网络断开 | [QuicSession](client/src/network_client.rs) 持有收发队列和一次性停止信号。[Session::tick](client/src/session.rs) 每次最多取 256 个事件 | 区分队列暂空与工作线程消失。断线清空世界。新 Welcome 更新代次、清除请求和网格，沿用同一连接的请求序号 |
 | 出生与角色切换 | [WorldPhase](client-core/src/voxel.rs) 从 AwaitWelcome 到 Loading，首次邻域就绪后进入 Playing 或 AwaitSuccessor。[桥接 advance](godot-extension/src/lib.rs) 在切换时清除一次性动作 | 已就绪的角色遇到未知空间仍被阻挡。死亡界面仍在线。切换时给宿主一帧恢复相机 |
@@ -35,7 +35,8 @@
 | 食用、饮用、领取与采果 | [会话](client/src/session.rs)成功入队才推进独立请求号。[权威处理](server/src/voxel/needs.rs)核对连接 ID、存活世代、请求号、库存版本和物品或射线目标，先在副本试算，再整体提交。快照携带本人最近一次处理结果 | 相同或更早的请求号不重复处理。失败也占用请求号，断线不重发。换代清理回复，背包、箱子、编辑与设备命令也检查世代。运动确认序号不参与物品操作 |
 | 选取、分堆、拖放 | [container_panel.gd](godot/src/container_panel.gd) 用空选择或带来源、数量及版本的载荷表示操作。快捷转移独立发命令 | 版本变化或取消清除选择。[服务端](server/src/voxel/containers.rs) 重验位置、版本、可达性和容量 |
 | 采掘、放置、拾取反馈 | [Observation](godot/src/action_effects.gd) 从 IDLE 进入 WAITING，重叠操作进入 AMBIGUOUS，850 ms 后允许再次归因 | 只对原目标和相符的权威变化播放反馈。换人、掉线、拒绝、失去地形或版本跳变都放弃归因。[手部动作](godot/src/first_person_view.gd) 只表示意图 |
-| 天气、音效和光照 | [时钟与采样](godot/src/weather_driver.gd) 同步前固定 08:00。[Playback](godot/src/world_audio.gd) 在静音、环境声和脚步跟踪之间切换。[GiPhase](godot/src/main.gd) 等待目标地形、恢复、短时补光 | 失焦停声，跨生命重置步距。传送后检查目标 49 列，不能仅按区块总数恢复 GI。关闭 GI 取消逐帧回调 |
+| 天气、音效和光照 | [时钟与采样](godot/src/weather_driver.gd) 同步前固定 08:00。[Playback](godot/src/world_audio.gd) 在静音、环境声、本人步距跟踪和死亡之间切换。[GiPhase](godot/src/main.gd) 等待目标地形、恢复、短时补光 | 失焦、静音、断线停声。死亡保留环境声并清除两类脚步，换生命或会话重建基线。传送后检查目标 49 列，不能仅按区块总数恢复 GI。关闭 GI 取消逐帧回调 |
+| 丧尸脚步 | [ZombieAudio](godot/src/zombie_audio.gd) 从只读演员快照按 ID 累积水平位移，0.94 米重踏、0.71 米拖步交替。15 米内最多 16 条跟踪，3 个空间声部共用世界总线 | 快照复用仍检查停步超过 0.35 秒和出界，移除时停声，长帧或镜头跳变重置。不接收 AI 意图，不计算墙体声阻。[混音](godot/tests/zombie_audio.gd)与[实际遭遇](godot/tests/zombie_encounter.gd)分别验证 |
 | 角色远近切换与手部动作 | [Detail](godot/src/actor_visual.gd) 超过 28 米切远景，回到 24 米以内切近景。[Motion](godot/src/first_person_view.gd) 只对 AIRBORNE → GROUNDED 触发落地反馈 | 远近切换重置步态。飞行中断下落时不触发落地，传送和角色切换清除手部动作 |
 | 降水遮挡与水面 | [GridBinding](godot/src/weather_surface.gd) 区分无有效网格、仅降水和降水与水面共用网格 | 位置过期或干燥时清除。重新启用水面时即使地形修订未变也要重新绑定 |
 | 自动截图 | [Capture](godot/src/main.gd) 等待菜单或世界、进入 CAPTURING、完成或超时 | 只提交一次。近区上传完成不代表远景满覆盖 |

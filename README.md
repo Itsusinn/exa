@@ -178,7 +178,9 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 Forward+ 默认随世界日历改变日月、阴影、云层和环境反射。每六个游戏小时有一轮晴雨变化。附近已知地表的雪和冰覆盖达到 18% 时改为降雪。近处屋顶和树冠遮挡降水，雨停后湿润逐渐消退。天气只影响表现，不积雪、不改变移动和物料。演示和首次时钟同步前固定在 08:00。
 
-设置中的世界音量和静音只控制风、水流、树冠、雨、鸟鸣及本人脚步，失焦时停止播放。启动前设置 `EXA_V7=0` 并重启可恢复 V6 静态日光、静态云和无世界音频，移除变量后重启恢复默认。
+设置中的世界音量和静音控制风、水流、树冠、雨、鸟鸣、本人脚步和附近丧尸的脚步。失焦时停声，死亡页保留环境声并停止两类脚步。启动前设置 `EXA_V7=0` 并重启可恢复 V6 静态日光、静态云和无世界音频，移除变量后重启恢复默认。
+
+丧尸移动时交替发出沉重的落脚声和拖步声。听声可辨方向，越远越轻，距相机 15 米起无声。客户端按快照位移估算步距，不判断追击意图，也不模拟墙体对这些脚步的衰减。密集时最多跟踪 16 只，同时播放 3 声，有些脚步会漏听。
 
 V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠加低强度漫反射并保留暗部纹理。曝光固定。阴影高、极高两档分别计算近处 38、58 米内的体积光，中低档关闭体积光，低档仍使用直射回退。远景按距离逐渐染上天色，加载未完成时仍会看到边界。启动前设置 `EXA_V9=0` 可对照 V8 光照，`EXA_V7=0` 同时关闭 V9。
 
@@ -223,6 +225,44 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 ## 验证
 
 **聚落丧尸**　运行 `cargo test -p exa-server --lib --jobs 2 -- population:: keep_preview warehouse_fight expedition_density expedition_village_and_castle_density --nocapture --test-threads=1`，检查首次探索、身份与占位冲突、满载、跨列追击、重开后搜刮和多镇负载。`just test-multiplayer` 另验两端命中同步、离开返回、重连和重启。下方双窗口争抢的检查点由先行访客通过正常近战击杀仓库守卫后建立，保留两名参赛者的原始物资和脱水条件。
+
+**冷启动与城堡遭遇**　在单独的 PowerShell 窗口完成 `just build`、`just godot-smoke` 后执行。每个图形进程使用全新用户目录。生存起点只调整新角色脚位，主楼守卫由首次探索生成。静态沙盒仅在起点用一次 `/tp`。两条路线都用虚拟输入挥空引敌、步行脱离、迎战、取走工具并重开。Dummy 仅验证软件混音。
+
+```powershell
+$env:CARGO_TARGET_DIR = "$PWD\target"
+$id = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$env:EXA_KEEP_FIXTURE = $id
+cargo test -p exa-server --lib --jobs 2 voxel::population::authority::keep_graphics_start -- --ignored --exact
+if ($LASTEXITCODE) { throw '检查点创建失败' }
+Remove-Item Env:EXA_KEEP_FIXTURE
+$g = $env:GODOT_BIN.Replace('.exe','_console.exe')
+$opts = @('--path', "$PWD\godot", '--rendering-method', 'forward_plus', '--audio-driver', 'Dummy', '--disable-vsync', '--max-fps', '60', '--resolution', '1280x800')
+foreach ($case in 'immediate','menu','cancel','cli','town','survival','static') {
+    $d = "$PWD\target\r4-f2\cold\$id-$case"
+    New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
+    $env:APPDATA = $env:LOCALAPPDATA = $env:USERPROFILE = $env:HOME = $env:TEMP = $env:TMP = $env:DOTNET_CLI_HOME = $d
+    $env:EXA_SETTINGS_PATH = "$d\settings.cfg"
+    $env:EXA_SAVE_PATH = "$d\world3d.bin"
+    $env:EXA_IDENTITY_PATH = "$d\client.uuid"
+    $env:EXA_CERT_PATH = "$d\server.cert.der"
+    $env:EXA_V7 = '1'
+    if ($case -eq 'cli') {
+        & $g @opts -- --singleplayer --capture "$d\entry.png" --capture-frames 300
+        if (!(Test-Path "$d\entry.png")) { throw '未生成世界截图' }
+    } elseif ($case -eq 'town') {
+        & $g @opts --script res://tests/town.gd
+    } elseif ($case -in 'survival','static') {
+        if ($case -eq 'survival') { $env:EXA_KEEP_FIXTURE = $id }
+        else { Remove-Item Env:EXA_KEEP_FIXTURE; $env:EXA_V7 = '0' }
+        & $g @opts --script res://tests/zombie_encounter.gd
+    } else {
+        & $g @opts --script res://tests/startup.gd -- "--$case"
+    }
+    if ($LASTEXITCODE) { throw "$case 失败" }
+}
+```
+
+核对退出码、控制台有无错误和 `STARTUP_RESULT=PASS`、`ENCOUNTER_RESULT=PASS`。命令行直入核对 `CAPTURE_DISTANT` 中 392 段近区及 `entry.png`。遭遇截图和存档见 `ENCOUNTER_EVIDENCE`。首次图形启动可能在菜单绘制时停顿，单人和联机请求会等窗口与背景绘制后再发起。
 
 **丧尸感知、寻路与调度**　运行 `cargo test -p exa-server --lib --jobs 2 -- navigation:: acoustics npc committed_edits cross_chunk_build_remove configure_revision routed_build rejected_route signed_columns expedition_bridge_survival pursuit --nocapture --test-threads=1` 检查视线、动作发声、三维传播、调查、绕障与改道、生命切换、搜索预算、局部负载和种子 200 生存往返。`just test-multiplayer` 检查两名 QUIC 客户端是否连续六次收到相同的丧尸追击或视距外循声状态。
 
@@ -364,6 +404,7 @@ $env:EXA_SETTINGS_PATH="$PWD\target\v7e\settings.cfg"
 godot --headless --path godot --import
 godot --headless --path godot --script res://tests/weather_driver.gd
 godot --headless --audio-driver Dummy --path godot --script res://tests/world_audio.gd -- --wav
+godot --headless --audio-driver Dummy --path godot --script res://tests/zombie_audio.gd
 godot --path godot --script res://tests/sky_cycle.gd
 godot --path godot --script res://tests/weather_surface.gd
 foreach ($mode in 1,0) {

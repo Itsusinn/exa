@@ -97,6 +97,8 @@ var started := Time.get_ticks_msec()
 var options: Dictionary = {}
 enum Flow { HOME, ENTERING, WORLD, RETURNING, QUITTING }
 var flow := Flow.HOME
+var _menu_drawn := DisplayServer.get_name() == "headless"
+var _entry_after_draw: Callable
 var entering_game: bool:
 	get: return flow == Flow.ENTERING
 var pending_action: String:
@@ -182,6 +184,7 @@ func _ready() -> void:
 	_auto_activate_controls = _scripted_input
 	if options.has("capture-frames"): capture_frames = clampi(int(options["capture-frames"]),1,4096)
 	if options.get("lighting", "gi") == "direct": hud.gi_toggle.button_pressed = false
+	if not _menu_drawn: _observe_menu_draw()
 	if options.has("demo"): _demo()
 	if options.has("singleplayer"): _singleplayer(options.has("survival"))
 	if options.has("connect"): _connect_game(hud.address.text,hud.player_name.text,hud.certificate.text)
@@ -406,7 +409,19 @@ func _append_surface(result: ArrayMesh, data: Dictionary, surface: ShaderMateria
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	result.surface_set_material(result.get_surface_count()-1, surface)
 
+func _observe_menu_draw() -> void:
+	# The window first samples the menu texture. Its UPDATE_WHEN_VISIBLE
+	# SubViewport only draws on the next render pass. Either cold draw can
+	# block polling long enough for the authority to disconnect a slow peer.
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	_menu_drawn = true
+	if is_inside_tree() and entering_game and _entry_after_draw.is_valid():
+		_entry_after_draw.call()
+	_entry_after_draw = Callable()
+
 func _demo() -> void:
+	_entry_after_draw = Callable()
 	_release_mouse()
 	bridge.start_demo()
 	flow = Flow.WORLD
@@ -416,24 +431,23 @@ func _demo() -> void:
 	yaw = deg_to_rad(float(options.get("yaw",0)))
 	pitch = -0.10
 
-func _connect_game(address: String, player_name: String, certificate: String) -> void:
+func _begin_entry(start: Callable, title: String) -> void:
 	_release_mouse()
-	bridge.connect_game(address,player_name,certificate)
+	if _menu_drawn: start.call()
+	else: _entry_after_draw = start
 	hud.inventory_open = false
 	flow = Flow.ENTERING
 	hud.menu.in_game = false
-	hud.menu.show_busy("正在连接服务器…")
+	hud.menu.show_busy(title)
+
+func _connect_game(address: String, player_name: String, certificate: String) -> void:
+	_begin_entry(bridge.connect_game.bind(address,player_name,certificate), "正在连接服务器…")
 
 func _singleplayer(survival := false) -> void:
-	_release_mouse()
 	var save_path := preload("res://src/app_config.gd").environment("SAVE_PATH")
 	if save_path.is_empty():
 		save_path = "save/survival/world3d.bin" if survival else "save/world3d.bin"
-	bridge.start_singleplayer_mode(save_path, hud.player_name.text, survival)
-	hud.inventory_open = false
-	flow = Flow.ENTERING
-	hud.menu.in_game = false
-	hud.menu.show_busy("正在进入世界…")
+	_begin_entry(bridge.start_singleplayer_mode.bind(save_path,hud.player_name.text,survival), "正在进入世界…")
 
 func _resume_game() -> void:
 	if not state.get("ready", false): return
@@ -448,7 +462,7 @@ func _leave_game(quit_game: bool) -> void:
 	if flow in [Flow.RETURNING, Flow.QUITTING]: return
 	# A failed save stays visible. A subsequent explicit quit may still close the app.
 	if quit_game and state.get("local_error", false) and not state.get("local_running", false) and not state.get("shutdown_pending", false):
-		get_tree().quit()
+		get_tree().quit(exit_code)
 		return
 	flow = Flow.QUITTING if quit_game else Flow.RETURNING
 	_disconnect_game()
@@ -458,6 +472,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hud): _leave_game(true)
 
 func _disconnect_game() -> void:
+	_entry_after_draw = Callable()
 	hud.reset_feedback()
 	_stop_gi_fill()
 	_reset_weather()
@@ -749,6 +764,7 @@ func _update_flow(was_ready: bool) -> void:
 				hud.menu.set_feedback(state.status + "\n未自动退出，请检查存档错误。")
 			elif exiting: get_tree().quit(exit_code)
 		Flow.ENTERING:
+			if _entry_after_draw.is_valid(): return
 			hud.menu.set_feedback(state.status)
 			if state.ready:
 				flow = Flow.WORLD
@@ -1110,6 +1126,7 @@ func _capture() -> void:
 	_leave_game(true)
 
 func _exit_tree() -> void:
+	_entry_after_draw = Callable()
 	_stop_gi_fill()
 	_release_mouse()
 	if is_instance_valid(bridge): bridge.disconnect_game()

@@ -20,12 +20,36 @@ func ready_near(point: Vector3) -> bool:
 	var section := Vector3i(floori(point.x / 16), floori(point.y / 16), floori(point.z / 16)) * 16
 	return scene.state.ready and scene.state.body_position.distance_to(point) < 0.25 and scene.state.loaded_sections == 392 and scene.terrain_pending.is_empty() and scene.bridge.has_chunk(section)
 
+func defend() -> bool:
+	# Both the warehouse and the shop across the street can pursue us.
+	var reach := 2.25
+	var target: Dictionary = {}
+	for actor in scene.state.actors:
+		var d: float = actor.position.distance_to(scene.state.body_position)
+		if actor.kind == 1 and d < reach:
+			target = actor
+			reach = d
+	if target.is_empty(): return false
+	look(target.position+Vector3.UP)
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_F
+	key.pressed = true
+	scene._unhandled_input(key)
+	scene._process(1.0/30)
+	await create_timer(0.5).timeout
+	scene._process(0.0)
+	print("TOWN_MELEE id=",target.id," from HP=",target.hp," feet=",scene.state.body_position," HP=",scene.state.hp)
+	return true
+
 func warehouse() -> void:
 	await walk(-249,-85)
 	look(cell(-254,-80)+Vector3.UP*2.0)
 	await capture("warehouse.png")
 	await walk(-254,-84)
+	if not check(scene.state.actors.any(func(a): return a.id==0x817f07fb and a.hp==30),"warehouse guard present"): return
+	before_step = defend
 	await walk(-254,-77)
+	if not check(scene.state.hp>0 and not scene.state.dead and not scene.entities.has(0x817f07fb),"aisle clear after melee"): return
 	look(cell(-256,-77)+Vector3.UP*0.25)
 	if not check(await settle(func(): return scene.bridge.block_target(scene.yaw,scene.pitch).get("item_id")=="exa:furniture/toolbox" and not scene.hud.container_target.is_empty(),120),"toolbox targeted from aisle"): return
 	await capture("toolbox.png")
@@ -143,7 +167,9 @@ func run() -> void:
 	scene.hud.menu.loading_settings = true
 	scene._focus_gained()
 	scene._singleplayer()
-	if check(await settle(func(): return scene.state.ready and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty(),1200),"initial world"):
+	var loaded := await settle(func(): return scene.state.ready and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty(),1200)
+	if not loaded: print("TOWN_INITIAL=",scene.state.status," sections=",scene.state.loaded_sections," pending=",scene.terrain_pending.size())
+	if check(loaded,"initial world"):
 		scene._focus_gained()
 		if bridge_fixture.is_empty(): await tour()
 		else: await cross_bridge()
