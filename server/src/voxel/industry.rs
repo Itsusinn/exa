@@ -279,6 +279,7 @@ impl VoxelWorld {
         let p = self.players.get_mut(&player).unwrap();
         p.inventory = bag;
         p.edit_after = self.tick + 6;
+        p.construction(self.tick);
         Ok(())
     }
 
@@ -1777,6 +1778,7 @@ mod tests {
         let old = w.terrain.equipment[&1].revision;
         w.configure_equipment(1, 1, old, yaw, pitch, true, 1.0, false)
             .unwrap();
+        assert_eq!(w.players[&1].pending_sounds(), 1);
         w.tick = 12;
         assert!(w
             .configure_equipment(1, 1, old, yaw, pitch, false, 1.0, false)
@@ -1818,6 +1820,7 @@ mod tests {
     fn cross_chunk_build_remove_and_nonempty_rejection_are_atomic() {
         let (mut w, _rx) = world();
         place_tank(&mut w);
+        assert_eq!(w.players[&1].pending_sounds(), 1);
         let e = &w.terrain.equipment[&1];
         assert_eq!(e.origin, [-1, 81, 15]);
         assert_eq!(
@@ -1851,10 +1854,13 @@ mod tests {
             .contains("物料"));
         assert_eq!(w.players[&1].inventory, bag);
         w.terrain.equipment.get_mut(&1).unwrap().contents.clear();
+        assert_eq!(w.players[&1].pending_sounds(), 1);
         w.apply_equipment_command(1, remove.clone()).unwrap();
+        assert_eq!(w.players[&1].pending_sounds(), 2);
         let bag = w.players[&1].inventory.clone();
         w.tick = 12;
         assert!(w.apply_equipment_command(1, remove).is_err());
+        assert_eq!(w.players[&1].pending_sounds(), 2);
         assert_eq!(w.players[&1].inventory, bag);
         assert!(w.terrain.equipment.is_empty());
         assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 2);

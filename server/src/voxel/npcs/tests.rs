@@ -25,7 +25,11 @@ impl VoxelWorld {
     }
 }
 
-fn player(w: &mut VoxelWorld, id: u32, position: [f32; 3]) -> mpsc::Receiver<ServerMessage> {
+pub(super) fn player(
+    w: &mut VoxelWorld,
+    id: u32,
+    position: [f32; 3],
+) -> mpsc::Receiver<ServerMessage> {
     // Deliberately too small for a column. Isolate simulation and live snapshots.
     let (tx, rx) = mpsc::channel(4);
     w.register_at(id, tx, position).unwrap();
@@ -33,7 +37,7 @@ fn player(w: &mut VoxelWorld, id: u32, position: [f32; 3]) -> mpsc::Receiver<Ser
     rx
 }
 
-fn snapshot(rx: &mut mpsc::Receiver<ServerMessage>) -> Snapshot3d {
+pub(super) fn snapshot(rx: &mut mpsc::Receiver<ServerMessage>) -> Snapshot3d {
     while let Ok(msg) = rx.try_recv() {
         if let ServerMessage::World3d(s) = msg {
             assert!(s.actors.windows(2).all(|p| p[0].id < p[1].id));

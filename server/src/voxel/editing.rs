@@ -140,6 +140,7 @@ impl VoxelWorld {
         }
         p.edit_after = self.tick + 6;
         self.dirty_chunks.insert(Grid::origin(position));
+        p.construction(self.tick);
         Ok(())
     }
 
@@ -381,6 +382,30 @@ mod tests {
         w.save(&path).unwrap();
         assert_eq!(VoxelWorld::load(&path).unwrap().terrain, w.terrain);
     }
+    #[test]
+    fn committed_edits_attract_a_hidden_listener_once_per_transaction() {
+        let (mut w, mut rx) = world();
+        for y in 1..=3 {
+            w.terrain.set([13, y, 10], STONE);
+        }
+        let h = w.spawn_test_npc(1, [17.5, 1., 10.5]);
+        for place in [false, true] {
+            let c = command(&w, place);
+            w.edit_block(1, c.clone());
+            assert!(w.players[&1].container_error.is_empty());
+            w.edit_block(1, c);
+            assert!(!w.players[&1].container_error.is_empty());
+            assert_eq!(w.players[&1].pending_sounds(), 1);
+            let x = w.npcs.npc(h).body.position[0];
+            for _ in 0..6 {
+                w.tick();
+                while rx.try_recv().is_ok() {}
+            }
+            assert_eq!(w.players[&1].pending_sounds(), 0);
+            assert!(w.npcs.npc(h).body.position[0] < x - 0.2);
+        }
+    }
+
     #[test]
     fn break_place_conserve_inventory_broadcast_and_persist() {
         let (mut w, mut rx) = world();

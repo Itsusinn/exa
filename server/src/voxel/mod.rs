@@ -1,3 +1,4 @@
+mod acoustics;
 mod assembly;
 mod commands;
 mod containers;
@@ -46,6 +47,7 @@ use std::{
 use tokio::sync::mpsc;
 
 struct Player {
+    noise: npcs::Emitter,
     // Session-local continuity of this body, including sandbox lives with the same ID.
     sight_token: std::sync::Arc<()>,
     death_cause: Option<DeathCause>,
@@ -414,6 +416,7 @@ impl VoxelWorld {
         self.players.insert(
             id,
             Player {
+                noise: Default::default(),
                 sight_token: Default::default(),
                 life: CharacterLife::default(),
                 death_cause: None,
@@ -663,6 +666,9 @@ impl VoxelWorld {
                 p.regulate(&self.terrain, self.clock, moved);
                 p.bleed();
             }
+            if p.hp > 0 {
+                p.footsteps(before, grounded, self.tick);
+            }
             if p.hp > 0 && (input.attack || input.pickup) {
                 actions.push((id, input));
             }
@@ -681,6 +687,7 @@ impl VoxelWorld {
         for id in dead {
             let p = self.players.get_mut(&id).unwrap();
             p.sight_token = Default::default();
+            p.noise = Default::default();
             p.teleport = None;
             self.cancel_pipe_start(id, "死亡或复活已取消铺管起点。");
             self.players.get_mut(&id).unwrap().open_container = None;
@@ -844,6 +851,9 @@ impl VoxelWorld {
                 if killed { " (defeated)." } else { "." }
             ));
         }
+        // A committed swing makes noise even on a miss. Failed tool
+        // transactions return above without publishing an impact.
+        self.players.get_mut(&id).unwrap().swing(self.tick);
     }
     pub fn load(path: &Path) -> Result<Self> {
         Self::validate_generation()?;

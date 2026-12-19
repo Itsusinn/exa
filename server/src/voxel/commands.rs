@@ -279,6 +279,7 @@ impl VoxelWorld {
         );
         let p = self.players.get_mut(&id).unwrap();
         p.sight_token = Default::default();
+        p.noise = Default::default();
         p.body = Body {
             position,
             ..Default::default()

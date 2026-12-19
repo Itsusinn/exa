@@ -3,6 +3,10 @@
 use super::*;
 use hecs::Entity;
 
+mod hearing;
+pub(super) use hearing::Emitter;
+use hearing::Hearing;
+
 const CELL: f32 = 4.;
 const FULL: f32 = 16.;
 const OUTER: f32 = 32.;
@@ -17,6 +21,9 @@ fn cell([x, _, z]: [f32; 3]) -> [i32; 2] {
 pub(super) struct Npcs {
     world: hecs::World,
     cells: HashMap<[i32; 2], Vec<Entity>>,
+    last_emitter: u32,
+    #[cfg(test)]
+    noise_stats: hearing::Stats,
     #[cfg(test)]
     visits: std::sync::atomic::AtomicUsize,
 }
@@ -24,7 +31,9 @@ pub(super) struct Npcs {
 impl Npcs {
     pub(super) fn spawn(&mut self, (npc,): (Npc,)) -> Entity {
         let key = cell(npc.body.position);
-        let handle = self.world.spawn((npc, None::<Sighting>));
+        let handle = self
+            .world
+            .spawn((npc, None::<Sighting>, Hearing::default()));
         self.cells.entry(key).or_default().push(handle);
         handle
     }
@@ -32,6 +41,7 @@ impl Npcs {
     pub(super) fn clear(&mut self) {
         self.world.clear();
         self.cells.clear();
+        self.last_emitter = 0;
     }
 
     fn unlink(&mut self, key: [i32; 2], handle: Entity) {
@@ -175,13 +185,30 @@ impl Npcs {
 const MEMORY_TICKS: u64 = 4 * TICKS_PER_SECOND;
 const ARRIVAL: f32 = 0.25;
 
-// Derived hecs component. Only the scheduled NPC reads or replaces its one
-// sample. Never save it, and never resolve a remembered point to a live pose.
+// A static observation shared by sight and hearing. Never save it or
+// resolve a remembered point to a live pose.
 struct Sighting {
     player: u32,
     token: std::sync::Arc<()>,
     point: [f32; 3],
     tick: u64,
+}
+
+impl Sighting {
+    fn active(
+        &self,
+        origin: [f32; 3],
+        players: &HashMap<u32, Player>,
+        tick: u64,
+        ttl: u64,
+    ) -> bool {
+        tick - self.tick < ttl
+            && players.get(&self.player).is_some_and(|p| {
+                p.life_phase() == LifePhase::Alive
+                    && std::sync::Arc::ptr_eq(&self.token, &p.sight_token)
+            })
+            && distance(origin, self.point) > ARRIVAL
+    }
 }
 
 enum Intent {
@@ -228,6 +255,7 @@ fn chest([x, y, z]: [f32; 3]) -> [f32; 3] {
 fn decide(
     origin: [f32; 3],
     memory: &mut Option<Sighting>,
+    hearing: &mut Hearing,
     players: &HashMap<u32, Player>,
     terrain: &Grid,
     tick: u64,
@@ -243,6 +271,7 @@ fn decide(
         })
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     if let Some((_, player, p, pursuit)) = visible {
+        hearing.dismiss(tick);
         let point = p.body.position;
         *memory = Some(Sighting {
             player,
@@ -259,31 +288,31 @@ fn decide(
 
     // Death can occur earlier in this same NPC pass, before the token
     // changes at the end of the tick. Check life but never read position here.
-    if let Some(last) = memory.as_ref().filter(|last| {
-        tick - last.tick < MEMORY_TICKS
-            && players.get(&last.player).is_some_and(|p| {
-                p.life_phase() == LifePhase::Alive
-                    && std::sync::Arc::ptr_eq(&last.token, &p.sight_token)
-            })
-            && distance(origin, last.point) > ARRIVAL
-    }) {
+    if let Some(last) = memory
+        .as_ref()
+        .filter(|last| last.active(origin, players, tick, MEMORY_TICKS))
+    {
+        hearing.dismiss(tick);
         return Intent::Investigate(last.point);
     }
     *memory = None;
-    Intent::Idle
+    hearing.investigate(origin, players, tick)
 }
 
 impl VoxelWorld {
     pub(super) fn step_npcs(&mut self, occupants: &[(u32, [f32; 3])]) {
+        self.npcs
+            .listen(&mut self.players, &self.terrain, self.tick);
         for (network_id, handle) in self.npcs.scheduled(&self.players, self.tick) {
-            let (npc, memory) = self
+            let (npc, memory, hearing) = self
                 .npcs
                 .world
-                .query_one_mut::<(&Npc, &mut Option<Sighting>)>(handle)
+                .query_one_mut::<(&Npc, &mut Option<Sighting>, &mut Hearing)>(handle)
                 .expect("scheduled NPC");
             let intent = decide(
                 npc.body.position,
                 memory,
+                hearing,
                 &self.players,
                 &self.terrain,
                 self.tick,

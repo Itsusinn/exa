@@ -2255,6 +2255,15 @@ async fn survival_partial_remains_succession_and_restart_over_quic() {
 
 #[tokio::test]
 async fn visible_pursuit_matches_on_both_quic_clients() {
+    paired_pursuit(false).await;
+}
+
+#[tokio::test]
+async fn audible_swing_beyond_sight_matches_on_both_quic_clients() {
+    paired_pursuit(true).await;
+}
+
+async fn paired_pursuit(audible: bool) {
     async fn movement(recv: &mut quinn::RecvStream, start: &Actor3d) -> Vec<Actor3d> {
         let mut samples = Vec::new();
         while samples.len() < 6 {
@@ -2283,9 +2292,18 @@ async fn visible_pursuit_matches_on_both_quic_clients() {
         login(&mut s1, &mut r1, "Target").await;
         login(&mut s2, &mut r2, "Observer").await;
         let initial = snapshot(&mut r2, 0).await;
-        // Find a clear three-metre lane on the generated surface. Only use the
-        // regular sandbox command to bring a player into sight.
-        let (start, [x, y, z]) = {
+        // Use the natural surface and a regular sandbox teleport. The long
+        // lane starts outside sight but inside unobstructed swing range.
+        let (start, [x, y, z]) = if audible {
+            // Seed 200, one metre down the western slope. 13 horizontal
+            // cells plus one vertical cell leaves exactly one sound unit.
+            let start = initial
+                .actors
+                .iter()
+                .find(|a| a.kind == 1 && a.position[0] == 42.5 && a.position[2] == 24.5)
+                .unwrap();
+            (start, [29.1, 27., 24.5])
+        } else {
             let world = manager.lock().await;
             initial
                 .actors
@@ -2317,6 +2335,30 @@ async fn visible_pursuit_matches_on_both_quic_clients() {
         )
         .await
         .unwrap();
+        if audible {
+            let mut quiet = 0;
+            while quiet < 14 {
+                let s = snapshot(&mut r1, 0).await;
+                if exa_simulation::distance(s.body.position, [x, y, z]) < 0.01 {
+                    let idle = s.actors.iter().find(|a| a.id == start.id).unwrap();
+                    assert!(exa_simulation::distance(idle.position, start.position) < 0.01);
+                    quiet += 1;
+                }
+            }
+            write_message(
+                &mut s1,
+                &ClientMessage::Input3d {
+                    generation: 0,
+                    seq: 1,
+                    input: PlayerInput {
+                        attack: true,
+                        ..Default::default()
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        }
         let (a, b) = tokio::join!(movement(&mut r1, start), movement(&mut r2, start));
         assert_eq!(a, b);
         eprintln!(
@@ -2326,6 +2368,9 @@ async fn visible_pursuit_matches_on_both_quic_clients() {
             a.last().unwrap().position
         );
         let remaining = |zombie: &Actor3d| exa_simulation::distance(zombie.position, [x, y, z]);
+        if audible {
+            assert!(a.iter().all(|actor| remaining(actor) > 13.));
+        }
         assert!(a
             .windows(2)
             .all(|pair| remaining(&pair[1]) < remaining(&pair[0])));

@@ -246,6 +246,7 @@ impl VoxelWorld {
                 )
                 .map_err(anyhow::Error::msg)?;
                 p.edit_after = self.tick.saturating_add(6);
+                p.construction(self.tick);
                 Ok((PipeRouteStage::Laid, None))
             }
             _ => unreachable!(),
@@ -460,7 +461,9 @@ mod tests {
         let before = pipe_count(&w);
         let command = lay(&mut w, start, 2);
         let bag_revision = w.players[&1].inventory.revision;
+        assert_eq!(w.players[&1].pending_sounds(), 0);
         w.pipe_command(1, command.clone());
+        assert_eq!(w.players[&1].pending_sounds(), 1);
         assert_eq!(
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Laid
@@ -480,6 +483,7 @@ mod tests {
         assert_eq!(w.terrain.equipment, facts);
         assert_eq!(w.players[&1].inventory, bag);
         w.pipe_command(1, EquipmentCommand::CancelPipe { request_id: 1 });
+        assert_eq!(w.players[&1].pending_sounds(), 1);
         assert_eq!(w.terrain.equipment, facts);
         assert_eq!(w.players[&1].inventory, bag);
     }
@@ -562,6 +566,7 @@ mod tests {
         w.pipe_command(1, command);
         assert_eq!(w.terrain.equipment, facts);
         assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].pending_sounds(), 0);
         let retry = lay(&mut w, start, 3);
         w.pipe_command(1, retry);
         assert_eq!(
