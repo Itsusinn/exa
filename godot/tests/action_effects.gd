@@ -84,6 +84,13 @@ func run() -> void:
 	s.inventory = [STONE]
 	fx.confirm(s,read_cell,320)
 	check(fx.pending.is_empty() and fx.motions.is_empty(),"reload before inventory cannot confirm a lost target")
+	fx.observe("mine",s,TARGET,read_cell,400)
+	fx.observe("mine",s,TARGET,read_cell,401)
+	fx.observe("mine",s,TARGET,read_cell,402)
+	check(fx.pending.is_empty() and fx.blocked_until == 402 + Effects.TIMEOUT_MS, "ambiguity extends on every overlapping edit")
+	fx.observe("mine",s,TARGET,read_cell,402 + Effects.TIMEOUT_MS)
+	check(not fx.pending.is_empty() and fx.blocked_until == 0, "observation resumes at the deadline")
+	fx.reset_effects()
 	for success in [false,true]:
 		s = snapshot()
 		s.items = [{"id":9,"item_id":"exa:stone","name":"石块","position":Vector3.RIGHT}]

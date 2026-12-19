@@ -37,7 +37,12 @@ var panel: PanelContainer
 var panel_close: Button
 var details: Label
 var selected_id := 0
-var opened := false
+enum PanelMode { CLOSED, INSPECT, BUILD }
+var _mode := PanelMode.CLOSED
+var opened: bool:
+	get: return _mode == PanelMode.INSPECT
+var build_opened: bool:
+	get: return _mode == PanelMode.BUILD
 var placement: Dictionary = {}
 var pump_controls: HBoxContainer
 var unit_controls: HBoxContainer
@@ -48,8 +53,26 @@ var pump_direction: Button
 var valve_buttons: Array[Button] = []
 var feedback: Label
 var host_view: Node3D
-var pending_revision := -1
-var pending_since := 0
+# One outstanding edit per inspector. Its revision and comparison data
+# are discarded together on acknowledgement, timeout or close.
+class PendingChange:
+	enum Kind { CONTROL, THERMAL, UNIT }
+	var kind: Kind
+	var revision: int
+	var started := Time.get_ticks_msec()
+	var expected: Dictionary
+	var previous_thermal: Dictionary
+
+	func _init(type: Kind, device: Dictionary, values: Dictionary) -> void:
+		kind = type
+		revision = device.revision
+		expected = values
+		if kind == Kind.UNIT:
+			previous_thermal = device.get("thermal",{}).duplicate(true)
+
+var _pending: PendingChange
+var pending_revision: int:
+	get: return _pending.revision if _pending else -1
 var thermal_controls: VBoxContainer
 var thermal_mode: OptionButton
 var thermal_fraction: SpinBox
@@ -60,16 +83,12 @@ var thermal_reload: Button
 var thermal_facts: Label
 var draft_revision := -1
 var scroll_area: ScrollContainer
-var pending_thermal: Dictionary = {}
-var pending_unit: Variant = null
-var pending_unit_settings: Dictionary = {}
 var route_state: Dictionary = {}
 var route_nodes: Array[MeshInstance3D] = []
 var route_revision := -1
 var _route_visible := false
 var route_start: MeshInstance3D
 var route_target: MeshInstance3D
-var build_opened := false
 var build_panel: PanelContainer
 var build_diameter: SpinBox
 var build_height: SpinBox
@@ -320,7 +339,7 @@ func show_build(host: Node3D) -> bool:
 	if spec.is_empty() and not column: return false
 	close()
 	host_view = host
-	build_opened = true
+	_mode = PanelMode.BUILD
 	var reflux: bool = host.bridge.column_build_kind() == Kind.REFLUX_COLUMN
 	var equipment_name: String = ("回流蒸馏塔" if reflux else "蒸馏塔") if column else spec.name
 	build_title.text = "%s · 建造规格" % equipment_name
@@ -395,27 +414,7 @@ func update_view(host: Node3D) -> void:
 		if not records.has(selected_id) or host.bridge.equipment_target(host.yaw,host.pitch).get("id",0) != selected_id:
 			close_requested.emit()
 		else:
-			if pending_revision >= 0 and records[selected_id].revision != pending_revision:
-				var draft_current := draft_revision == pending_revision
-				pending_revision = -1
-				if pending_unit != null and records[selected_id].get("unit_enabled",false) != pending_unit:
-					_feedback("单元状态已被其他操作更新，请核对后重试。",true)
-				elif not pending_thermal.is_empty() and records[selected_id].get("thermal",{}) != pending_thermal:
-					_feedback("设备设置已被其他操作更新，请读取当前设置。",true)
-				else:
-					_feedback("")
-					if not pending_thermal.is_empty(): draft_revision = records[selected_id].revision
-					if pending_unit != null and draft_current and records[selected_id].get("thermal",{}) == pending_unit_settings:
-						draft_revision = records[selected_id].revision
-				pending_thermal.clear()
-				pending_unit = null
-				pending_unit_settings.clear()
-			elif pending_revision >= 0 and Time.get_ticks_msec()-pending_since > 2000:
-				pending_revision = -1
-				pending_thermal.clear()
-				pending_unit = null
-				pending_unit_settings.clear()
-				_feedback("未确认更改，请查看状态后重试",true)
+			_resolve_change(records[selected_id],Time.get_ticks_msec())
 			if not host.state.container_error.is_empty(): _feedback(host.state.container_error,true)
 			if not v5 or displayed_revision != current or displayed_pending != pending_revision:
 				_describe(records[selected_id])
@@ -497,11 +496,7 @@ func show_device(device: Dictionary) -> void:
 	if device.is_empty(): return
 	close()
 	selected_id = device.id
-	opened = true
-	pending_revision = -1
-	pending_thermal.clear()
-	pending_unit = null
-	pending_unit_settings.clear()
+	_mode = PanelMode.INSPECT
 	_feedback("")
 	assembly_display_key = ""
 	if v5: detail_switch.button_pressed = false
@@ -554,7 +549,7 @@ func _describe(device: Dictionary) -> void:
 		for item in device.contents: lines.append("%s  %.3f mol" % [names.get(item.material,item.material),item.moles])
 	var reading := Dashboard.live_reading(device)
 	var state: String = device.get("reading",{}).get("status","")
-	if device.kind != Kind.PIPE_RACK and (not planning or state.begins_with("暂停")):
+	if device.kind != Kind.PIPE_RACK and (not planning or Instruments.sample_state(state) == Instruments.Sample.PAUSED):
 		lines.append("状态  " + Dashboard.status_text(device.kind,state))
 	if not reading.is_empty():
 		if stores_liquid and Instruments.liquid_ratio(reading) >= 0:
@@ -699,12 +694,9 @@ func _show_thermal_fields(mode: int) -> void:
 func _apply_thermal() -> void:
 	if not opened or not records.has(selected_id) or pending_revision >= 0: return
 	if not records[selected_id].thermal_control or draft_revision != records[selected_id].revision: return
-	pending_revision = records[selected_id].revision
-	pending_since = Time.get_ticks_msec()
-	_feedback("等待服务端确认…")
-	pending_thermal = {"mode":thermal_mode.selected,"duty_fraction":thermal_fraction.value/100.0,"target_temperature_k":thermal_target.value}
-	host_view.bridge.configure_thermal(selected_id,draft_revision,thermal_mode.selected,thermal_fraction.value/100.0,thermal_target.value,host_view.yaw,host_view.pitch)
-	_describe(records[selected_id])
+	var settings := {"mode":thermal_mode.selected,"duty_fraction":thermal_fraction.value/100.0,"target_temperature_k":thermal_target.value}
+	var sent: bool = host_view.bridge.configure_thermal(selected_id,draft_revision,settings.mode,settings.duty_fraction,settings.target_temperature_k,host_view.yaw,host_view.pitch)
+	_begin_change(sent,PendingChange.Kind.THERMAL,{"thermal":settings})
 
 func _temperature(value: Variant) -> String:
 	return "无有效读数" if value == null else "%.2f K" % value
@@ -718,7 +710,7 @@ func _describe_thermal(device: Dictionary, reading: Dictionary) -> void:
 	var qualities := {"available":"有效","no_flow":"无流动","unavailable":"不可用"}
 	var lines := PackedStringArray()
 	if reading.is_empty():
-		var paused := str(device.get("reading",{}).get("status","")).begins_with("暂停：")
+		var paused := Instruments.sample_state(device.get("reading",{}).get("status","")) == Instruments.Sample.PAUSED
 		if not v5: lines.append("运行暂停 · 无当前热过程读数" if paused else "等待热过程读数")
 	else:
 		if not v5: lines.append("仪表  %s · 接受步 %d" % [qualities.get(reading.quality,reading.quality),reading.sampled_at_tick])
@@ -753,36 +745,54 @@ func _toggle_unit() -> void:
 	var device: Dictionary = records[selected_id]
 	if not device.process_unit: return
 	var enabled: bool = not device.get("unit_enabled",false)
-	if not host_view.bridge.set_unit_enabled(selected_id,device.revision,enabled,host_view.yaw,host_view.pitch):
-		_feedback("控制未发送，请检查连接后重试。",true)
-		return
-	pending_revision = device.revision
-	pending_since = Time.get_ticks_msec()
-	pending_unit = enabled
-	pending_unit_settings = device.get("thermal",{}).duplicate(true)
-	_feedback("等待服务端确认…")
-	_describe(device)
+	var sent: bool = host_view.bridge.set_unit_enabled(selected_id,device.revision,enabled,host_view.yaw,host_view.pitch)
+	_begin_change(sent,PendingChange.Kind.UNIT,{"unit_enabled":enabled})
 
 func _configure(field: String, value: Variant) -> void:
 	if not opened or not records.has(selected_id) or pending_revision >= 0: return
 	var device: Dictionary = records[selected_id].duplicate(true)
 	device[field] = value
-	pending_revision = device.revision
-	pending_since = Time.get_ticks_msec()
+	var sent: bool = host_view.bridge.configure_equipment(selected_id,device.revision,device.enabled,device.opening,device.pump_reversed,host_view.yaw,host_view.pitch)
+	_begin_change(sent,PendingChange.Kind.CONTROL,{field:value})
+
+func _begin_change(sent: bool, kind: PendingChange.Kind, expected: Dictionary) -> void:
+	if not sent:
+		_feedback("控制未发送，请检查连接后重试。",true)
+		return
+	_pending = PendingChange.new(kind,records[selected_id],expected)
 	_feedback("等待服务端确认…")
-	host_view.bridge.configure_equipment(selected_id,device.revision,device.enabled,device.opening,device.pump_reversed,host_view.yaw,host_view.pitch)
 	_describe(records[selected_id])
 
+func _resolve_change(device: Dictionary, now: int) -> void:
+	if not _pending: return
+	var change := _pending
+	if device.revision == change.revision:
+		if now - change.started <= 2000: return
+		_pending = null
+		_feedback("未确认更改，请查看状态后重试",true)
+		return
+	_pending = null
+	for field in change.expected:
+		if device.get(field) != change.expected[field]:
+			if change.kind == PendingChange.Kind.UNIT:
+				_feedback("单元状态已被其他操作更新，请核对后重试。",true)
+			else:
+				_feedback("设备设置已被其他操作更新，请读取当前设置。",true)
+			return
+	_feedback("")
+	match change.kind:
+		PendingChange.Kind.THERMAL:
+			draft_revision = device.revision
+		PendingChange.Kind.UNIT:
+			if draft_revision == change.revision and device.get("thermal",{}) == change.previous_thermal:
+				draft_revision = device.revision
+
 func close() -> void:
-	build_opened = false
+	_mode = PanelMode.CLOSED
 	if is_instance_valid(build_panel): build_panel.hide()
 	if is_instance_valid(host_view): host_view.bridge.clear_assembly()
-	opened = false
 	selected_id = 0
-	pending_revision = -1
-	pending_thermal.clear()
-	pending_unit = null
-	pending_unit_settings.clear()
+	_pending = null
 	panel.hide()
 
 func clear() -> void:

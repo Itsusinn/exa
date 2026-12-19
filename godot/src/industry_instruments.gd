@@ -3,6 +3,8 @@ extends RefCounted
 ## are shared. All measurements and node lifetimes belong to the current device.
 const KIND = preload("res://src/industry_models.gd").Kind
 const Palette = preload("res://src/interface_theme.gd")
+const STATUS_LABELS := {"disconnected":"未连通","closed":"已隔离","flowing":"输送中","idle":"静止"}
+enum Sample { MISSING, PAUSED, LIVE }
 const TAGS := {
 	KIND.TANK: "TK  常压罐",
 	KIND.VESSEL: "V  密闭罐",
@@ -22,6 +24,13 @@ const WHITE := Color("eef4ed")
 static var _enabled := preload("res://src/app_config.gd").environment("V5") != "0"
 static var _boxes := {}
 
+
+# Single adapter for legacy status strings. Unknown diagnostics cannot
+# authorize numeric telemetry, even if the snapshot still contains values.
+static func sample_state(status: String) -> Sample:
+	if STATUS_LABELS.has(status): return Sample.LIVE
+	if status.begins_with("暂停"): return Sample.PAUSED
+	return Sample.MISSING
 
 ## True when a dynamic face was refreshed. The panel owns its last scalar
 ## inputs so replacing the shape also invalidates readings, even for reused IDs.
@@ -51,8 +60,9 @@ static func sync_device(node: MeshInstance3D, device: Dictionary) -> bool:
 		return false
 	var reading: Dictionary = device.get("reading", {})
 	var status := str(reading.get("status", ""))
-	var missing := "已暂停" if status.begins_with("暂停") else "无读数"
-	if status not in ["flowing", "idle", "closed", "disconnected"]:
+	var sample := sample_state(status)
+	var missing := "已暂停" if sample == Sample.PAUSED else "无读数"
+	if sample != Sample.LIVE:
 		reading = {}
 	# Telemetry may change independently of the control revision. Never retain
 	# a mutable reading dictionary or key this cache on the revision alone.

@@ -20,9 +20,13 @@ var bus_name: StringName
 var voices: Array[AudioStreamPlayer] = []
 var rng := RandomNumberGenerator.new()
 var next_call := 0.0
-var active := false
+enum Playback { MUTED, AMBIENT, TRACKING_STEPS }
+var _playback := Playback.MUTED
+var active: bool:
+	get: return _playback != Playback.MUTED
+var walking: bool:
+	get: return _playback == Playback.TRACKING_STEPS
 var last_position := Vector3.ZERO
-var walking := false
 var distance := 0.0
 var generation := -1
 var life := -1
@@ -46,8 +50,7 @@ func setup(owner_node: Node3D) -> void:
 	reset_view()
 
 func reset_view() -> void:
-	active = false
-	walking = false
+	_playback = Playback.MUTED
 	distance = 0.0
 	next_call = rng.randf_range(4.0, 10.0)
 	for voice in voices:
@@ -80,7 +83,7 @@ func present(frame: Dictionary, delta: float) -> void:
 		player = state.player_id
 	AudioServer.set_bus_volume_db(index, linear_to_db(gain))
 	if not active:
-		active = true
+		_playback = Playback.AMBIENT
 		AudioServer.set_bus_mute(index, false)
 	var dt := clampf(delta, 0.0, 0.25)
 	var day := smoothstep(-0.14, 0.22, sin(TAU * (frame.seconds / 86400.0 - 0.25)))
@@ -131,7 +134,7 @@ func _walk(state: Dictionary, floor_id: String, delta: float) -> void:
 	var metres := Vector2(travel.x, travel.z).length()
 	# Allow one extra 30 Hz tick at 4.2 m/s for uneven render timing.
 	if not valid or not walking or delta <= 0 or delta > 0.25 or absf(travel.y) > 0.1 or metres > 4.2 * delta + 0.15:
-		walking = valid
+		_playback = Playback.TRACKING_STEPS if valid else Playback.AMBIENT
 		distance = 0.0
 		return
 	distance += metres

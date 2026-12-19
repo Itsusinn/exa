@@ -165,6 +165,8 @@ func run() -> void:
 	check(root.gui_get_focus_owner().text == "取消", "connection may be cancelled")
 	await key(KEY_ENTER)
 	check(scene.pending_action == "home", "cancel routes to session cleanup")
+	scene._leave_game(true)
+	check(scene.pending_action == "home", "second exit cannot replace an in-progress return")
 	scene._process(0.0)
 	await settle()
 	check(menu.page == "home" and menu.backdrop == view, "cancel restores same backdrop")

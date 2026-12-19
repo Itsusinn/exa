@@ -138,7 +138,21 @@ impl Transport for QuicSession {
             .map_err(|e| format!("Unable to queue action: {e}"))
     }
     fn poll(&mut self) -> Option<NetworkEvent> {
-        self.incoming.try_recv().ok()
+        match self.incoming.try_recv() {
+            Ok(event) => {
+                if matches!(event, NetworkEvent::Disconnected(_)) {
+                    self.shutdown.take();
+                }
+                Some(event)
+            }
+            Err(mpsc::error::TryRecvError::Empty) => None,
+            // A worker that stopped before publishing its terminal event
+            // must not leave the menu waiting for a connection forever.
+            Err(mpsc::error::TryRecvError::Disconnected) => self
+                .shutdown
+                .take()
+                .map(|_| NetworkEvent::Disconnected("网络任务意外结束，请重新连接。".into())),
+        }
     }
     fn close(&mut self) {
         if let Some(tx) = self.shutdown.take() {
@@ -258,4 +272,36 @@ pub async fn read_message(recv: &mut RecvStream) -> Result<ServerMessage> {
     let mut data = vec![0; size];
     recv.read_exact(&mut data).await?;
     Ok(rmp_serde::from_slice(&data)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_exit_reports_exactly_one_terminal_event() {
+        for graceful in [true, false] {
+            let (outgoing, _rx) = mpsc::channel(1);
+            let (events, incoming) = mpsc::channel(1);
+            let (shutdown, _stop) = oneshot::channel();
+            let mut session = QuicSession {
+                outgoing,
+                incoming,
+                shutdown: Some(shutdown),
+                finished: Arc::new(AtomicBool::new(false)),
+            };
+            assert!(session.poll().is_none());
+            if graceful {
+                events
+                    .try_send(NetworkEvent::Disconnected("bye".into()))
+                    .unwrap();
+            }
+            drop(events);
+            let Some(NetworkEvent::Disconnected(reason)) = session.poll() else {
+                panic!("missing disconnect");
+            };
+            assert_eq!(reason == "bye", graceful);
+            assert!(session.poll().is_none());
+        }
+    }
 }

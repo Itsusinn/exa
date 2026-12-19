@@ -73,9 +73,17 @@ fn build(job: &Job) -> Output {
 }
 
 #[derive(Default)]
+enum Worker {
+    #[default]
+    Dormant,
+    Running(SyncSender<Job>),
+    Failed(String),
+}
+
+#[derive(Default)]
 pub(crate) struct Near {
     generation: u64,
-    tx: Option<SyncSender<Job>>,
+    worker: Worker,
     slots: VecDeque<Slot>,
     pending: BTreeSet<Origin>,
     air: BTreeMap<Origin, presentation::AirSection>,
@@ -83,7 +91,6 @@ pub(crate) struct Near {
     pub discarded: u64,
     pub reused: u64,
     pub submitted: u64,
-    pub error: Option<String>,
 }
 
 impl Near {
@@ -92,7 +99,10 @@ impl Near {
             // Retain the worker, not the old world's results or pending keys.
             *self = Self {
                 generation,
-                tx: self.tx.take(),
+                worker: match std::mem::take(&mut self.worker) {
+                    Worker::Failed(_) => Worker::Dormant,
+                    other => other,
+                },
                 ..Self::default()
             };
         }
@@ -126,7 +136,14 @@ impl Near {
         true
     }
 
-    fn start(&mut self) -> std::io::Result<()> {
+    pub fn error(&self) -> Option<&str> {
+        match &self.worker {
+            Worker::Failed(message) => Some(message),
+            _ => None,
+        }
+    }
+
+    fn start() -> std::io::Result<SyncSender<Job>> {
         let (tx, rx) = mpsc::sync_channel::<Job>(LIMIT);
         std::thread::Builder::new()
             .name("near-mesh".into())
@@ -144,8 +161,7 @@ impl Near {
                     }
                 }
             })?;
-        self.tx = Some(tx);
-        Ok(())
+        Ok(tx)
     }
 
     pub fn outstanding(&self) -> usize {
@@ -176,7 +192,7 @@ impl Near {
         feet: [f32; 3],
         mut refresh: impl Iterator<Item = Origin>,
     ) {
-        if self.error.is_some() {
+        if self.error().is_some() {
             return;
         }
         while self.slots.len() < LIMIT {
@@ -201,12 +217,15 @@ impl Near {
             else {
                 break;
             };
-            if self.tx.is_none() {
-                if let Err(e) = self.start() {
-                    self.error = Some(format!("Cannot start terrain worker: {e}"));
-                    break;
-                }
+            if matches!(self.worker, Worker::Dormant) {
+                self.worker = match Self::start() {
+                    Ok(tx) => Worker::Running(tx),
+                    Err(e) => Worker::Failed(format!("Cannot start terrain worker: {e}")),
+                };
             }
+            let Worker::Running(tx) = &self.worker else {
+                break;
+            };
             let (reply, rx) = mpsc::sync_channel(1);
             let live = Arc::new(AtomicBool::new(false));
             let job = Job {
@@ -218,7 +237,7 @@ impl Near {
                 work_us: self.work_us.clone(),
                 reply,
             };
-            match self.tx.as_ref().unwrap().try_send(job) {
+            match tx.try_send(job) {
                 Ok(()) => {
                     self.slots.push_back(Slot {
                         origin,
@@ -230,7 +249,7 @@ impl Near {
                 }
                 Err(mpsc::TrySendError::Full(_)) => break,
                 Err(mpsc::TrySendError::Disconnected(_)) => {
-                    self.error = Some("Terrain worker disconnected".into());
+                    self.worker = Worker::Failed("Terrain worker disconnected".into());
                     break;
                 }
             }
@@ -254,7 +273,7 @@ impl Near {
             }
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.error = Some("Terrain worker stopped unexpectedly".into());
+                self.worker = Worker::Failed("Terrain worker stopped unexpectedly".into());
                 None
             }
         }
@@ -286,13 +305,33 @@ mod tests {
         let start = Instant::now();
         loop {
             near.schedule(model, [-8., 8., -8.], std::iter::empty());
-            assert!(near.error.is_none());
+            assert!(near.error().is_none());
             if near.ready() > 0 && near.ready() == near.outstanding() {
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn failed_worker_can_restart_only_after_generation_change() {
+        let mut near = Near {
+            generation: 1,
+            worker: Worker::Failed("stopped".into()),
+            ..Default::default()
+        };
+        near.reset(1);
+        assert_eq!(near.error(), Some("stopped"));
+        near.reset(2);
+        assert!(matches!(near.worker, Worker::Dormant));
+        let mut model = Model::default();
+        let origin = [0, 0, 0];
+        change(&mut model, origin, AIR);
+        near.dirty(&model, origin);
+        near.schedule(&model, [0.0; 3], std::iter::empty());
+        assert!(matches!(near.worker, Worker::Running(_)));
+        complete(&mut near, &model);
     }
 
     #[test]

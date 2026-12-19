@@ -52,6 +52,13 @@ func _run() -> void:
 	_check(weather._image.get_pixel(0, 0).r == -1.0, "Unknown must stay signed")
 	_check(host.water_material.get_shader_parameter("rain_rate") == 1.0, "Rain on water")
 	_check(host.material.get_shader_parameter("surface_wetness") == 0.75, "Wetness")
+	host.water_material.shader = null
+	weather.present(frame, 0.0)
+	_check(weather._binding == Weather.GridBinding.PRECIPITATION, "Weather without water shader")
+	host.water_material.shader = preload("res://materials/water.gdshader")
+	weather.present(frame, 0.0)
+	_check(weather._binding == Weather.GridBinding.PRECIPITATION_AND_WATER, "Rebind water without new terrain")
+	_check(host.water_material.get_shader_parameter("rain_rate") == 1.0, "Rain resumes on water")
 	var unknown: Image
 	if graphical:
 		unknown = await _capture()

@@ -4,7 +4,9 @@
 use exa_model::geometry::{
     ports, process_capacity_m3, process_centroid_height_m, tank_area_m2, tank_capacity_m3,
 };
-use exa_model::{Equipment, EquipmentKind, EquipmentReading, MaterialAmount, MAX_EQUIPMENT};
+use exa_model::{
+    Equipment, EquipmentKind, EquipmentReading, MaterialAmount, OperatingState, MAX_EQUIPMENT,
+};
 use std::collections::{BTreeMap, BTreeSet};
 mod thermal;
 pub use thermal::{charge, heat, solve, topology, Group};
@@ -289,15 +291,13 @@ fn solve_water_paths(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<F
             },
             flow_m3_s: rates[i],
             status: if !connected[i] {
-                "disconnected"
+                OperatingState::Disconnected
             } else if blocked[i] {
-                "closed"
-            } else if rates[i].abs() > 0.0 {
-                "flowing"
+                OperatingState::Closed
             } else {
-                "idle"
+                OperatingState::from_flow(rates[i])
             }
-            .into(),
+            .status(),
             thermal: None,
         });
     }

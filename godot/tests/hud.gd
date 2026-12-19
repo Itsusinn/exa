@@ -123,6 +123,18 @@ func run() -> void:
 	scene.set_process(false)
 	scene._demo()
 	hud = scene.hud
+	hud.inventory_open = true
+	hud.log_open = true
+	hud.request_chest(Vector3i.ONE,100)
+	check(not hud.inventory_open and not hud.log_open and hud.container_wanted, "request replaces journal")
+	check(not hud.chest_should_close({"position":Vector3i.ZERO},200) and not hud.container_open, "late snapshot cannot open another chest")
+	check(hud.chest_should_close({},3101), "unanswered chest times out")
+	scene._close_container()
+	check(not hud.chest_should_close({"position":Vector3i.ONE},3200) and not hud.container_open, "late reply after close is ignored")
+	hud.request_chest(Vector3i.ONE,3300)
+	check(not hud.chest_should_close({"position":Vector3i.ONE},3400) and hud.container_open and not hud.container_wanted, "matched chest replaces waiting state")
+	check(hud.chest_should_close({},3500), "server close ends the open chest")
+	scene._close_container()
 	hud.menu.loading_settings = true
 	state = scene.bridge.snapshot().duplicate()
 	state.merge({"demo":false, "game_mode":"survival", "world_day":21, "world_hour":23, "world_minute":59,

@@ -87,7 +87,7 @@ impl Runtime {
         completed: Vec<Output>,
     ) -> Vec<Input> {
         // A pending solve is speculative. Discard it without committing or launching more work.
-        if world.player_count() == 0 {
+        if world.activity() == Activity::Paused {
             return vec![];
         }
         self.advance(world, completed)

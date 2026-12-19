@@ -627,7 +627,7 @@ fn commit(
                 0.0
             },
             flow_m3_s: rates[i],
-            status: if rates[i] == 0.0 { "idle" } else { "flowing" }.into(),
+            status: OperatingState::from_flow(rates[i]).status(),
             thermal,
         });
         if !d.valid() {

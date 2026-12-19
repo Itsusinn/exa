@@ -66,6 +66,14 @@ func _run() -> void:
 	state.position.x = 64
 	view.present(state,true,0.01)
 	check(view._action == "" and view._stride == 0 and view._landing == 0,"teleport")
+	state.grounded = false
+	view.present(state,true,0.01)
+	state.flying = true
+	state.grounded = true
+	view.present(state,true,0.01)
+	state.flying = false
+	view.present(state,true,0.01)
+	check(view._landing == 0,"flight interrupts a fall without a landing impulse")
 	state.selected_slot = 1
 	state.inventory_slots[1] = {"item_id":"exa:crowbar","quantity":1}
 	view.present(state,true,0.5)

@@ -37,7 +37,6 @@ struct Player {
     industry_columns: BTreeSet<[i32; 2]>,
     industry_revision: Option<u64>,
     visible_devices: Vec<Equipment>,
-    pipe_start: Option<PipeAnchor>,
     pipe_reply: Option<PipeRouteReply>,
     assembly_report: Option<AssemblyReport>,
     assembly_after: u64,
@@ -62,6 +61,61 @@ struct Player {
     edit_after: u64,
     container_error: String,
 }
+// Derived from authoritative facts. A lethal hit is resolved once at the
+// end of the tick. Only survival waits for an explicit successor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LifePhase {
+    Alive,
+    Fatal,
+    AwaitingSuccessor,
+}
+
+impl Player {
+    fn life_phase(&self) -> LifePhase {
+        if self.life.died_at.is_some() {
+            LifePhase::AwaitingSuccessor
+        } else if self.hp == 0 || self.body.position[1] < -2.0 {
+            LifePhase::Fatal
+        } else {
+            LifePhase::Alive
+        }
+    }
+
+    // Both deduplication and the next lay use the very same acknowledged anchor.
+    fn pipe_start(&self) -> Option<PipeAnchor> {
+        self.pipe_reply.as_ref().and_then(|reply| reply.anchor)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Activity {
+    Paused,
+    Online,
+}
+
+// The two ranges overlap. An enemy can approach and hit on the same tick.
+#[derive(Debug, PartialEq, Eq)]
+enum Pursuit {
+    Idle,
+    Approach,
+    CloseIn,
+    InReach,
+}
+
+impl Pursuit {
+    fn at(distance: f32, visible: impl FnOnce() -> bool) -> Self {
+        if distance >= 13.0 || !visible() {
+            Self::Idle
+        } else if distance >= 1.65 {
+            Self::Approach
+        } else if distance > 1.25 {
+            Self::CloseIn
+        } else {
+            Self::InReach
+        }
+    }
+}
+
 struct Npc {
     uuid: [u8; 16],
     actor: Actor3d,
@@ -254,6 +308,14 @@ impl VoxelWorld {
             assembly_structure: vec![],
         })
     }
+    fn activity(&self) -> Activity {
+        if self.players.is_empty() {
+            Activity::Paused
+        } else {
+            Activity::Online
+        }
+    }
+
     pub fn player_count(&self) -> usize {
         self.players.len()
     }
@@ -288,7 +350,6 @@ impl VoxelWorld {
                 industry_columns: BTreeSet::new(),
                 industry_revision: None,
                 visible_devices: vec![],
-                pipe_start: None,
                 pipe_reply: None,
                 assembly_report: None,
                 assembly_after: 0,
@@ -366,7 +427,7 @@ impl VoxelWorld {
             "client sends inputs faster than simulation"
         );
         p.received = seq;
-        if p.life.died_at.is_none() {
+        if p.life_phase() != LifePhase::AwaitingSuccessor {
             p.inbox.push_back((seq, input));
         }
         Ok(())
@@ -394,7 +455,7 @@ impl VoxelWorld {
         }
     }
     pub fn tick(&mut self) {
-        if self.players.is_empty() {
+        if self.activity() == Activity::Paused {
             self.cool_saved_sections();
             return;
         }
@@ -425,7 +486,7 @@ impl VoxelWorld {
                 .map(|a| a.1)
                 .collect();
             let p = self.players.get_mut(&id).unwrap();
-            if p.life.died_at.is_some() || p.hp == 0 {
+            if p.life_phase() == LifePhase::AwaitingSuccessor || p.hp == 0 {
                 continue;
             }
             let input = if let Some((seq, input)) = p.inbox.pop_front() {
@@ -479,13 +540,16 @@ impl VoxelWorld {
                     p.body.position[1] + 1.0,
                     p.body.position[2],
                 ];
-                if d < 13.0 && clear_line_grid(a, b, &self.terrain) {
+                let pursuit = Pursuit::at(d, || clear_line_grid(a, b, &self.terrain));
+                if pursuit != Pursuit::Idle {
                     input.yaw = (p.body.position[0] - npc.body.position[0])
                         .atan2(npc.body.position[2] - p.body.position[2]);
-                    if d > 1.25 {
+                    if matches!(pursuit, Pursuit::Approach | Pursuit::CloseIn) {
                         input.forward = 0.32;
                     }
-                    if d < 1.65 && self.tick >= npc.attack_tick + 30 {
+                    if matches!(pursuit, Pursuit::CloseIn | Pursuit::InReach)
+                        && self.tick >= npc.attack_tick + 30
+                    {
                         npc.attack_tick = self.tick;
                         let p = self.players.get_mut(&id).unwrap();
                         p.hp = (p.hp - 4).max(0);
@@ -507,7 +571,7 @@ impl VoxelWorld {
         let dead: Vec<_> = self
             .players
             .iter()
-            .filter(|(_, p)| p.life.died_at.is_none() && (p.hp == 0 || p.body.position[1] < -2.0))
+            .filter(|(_, p)| p.life_phase() == LifePhase::Fatal)
             .map(|(&id, _)| id)
             .collect();
         for id in dead {
@@ -539,7 +603,7 @@ impl VoxelWorld {
         let mut actors: Vec<_> = self
             .players
             .iter()
-            .filter(|(_, p)| p.life.died_at.is_none())
+            .filter(|(_, p)| p.life_phase() != LifePhase::AwaitingSuccessor)
             .map(|(&id, p)| Actor3d {
                 id,
                 kind: 0,
@@ -1051,6 +1115,18 @@ mod tests {
         assert!(w.items.is_empty());
         assert_eq!(w.players[&3].inventory.len(), 1);
     }
+    #[test]
+    fn pursuit_preserves_visibility_and_overlapping_attack_range() {
+        assert_eq!(
+            Pursuit::at(13.0, || panic!("outside vision")),
+            Pursuit::Idle
+        );
+        assert_eq!(Pursuit::at(1.0, || false), Pursuit::Idle);
+        assert_eq!(Pursuit::at(1.65, || true), Pursuit::Approach);
+        assert_eq!(Pursuit::at(1.5, || true), Pursuit::CloseIn);
+        assert_eq!(Pursuit::at(1.25, || true), Pursuit::InReach);
+    }
+
     #[test]
     fn slow_clients_are_removed_without_blocking_the_tick() {
         let mut w = VoxelWorld::fixture(1);

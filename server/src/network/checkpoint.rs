@@ -1,37 +1,63 @@
-//! A single ordered writer. While it runs, requests coalesce into one flag,
-//! never a backlog of stale worlds. Only snapshot capture touches the authority.
+//! A single ordered writer. Requests during a write coalesce into one
+//! follow-up. Only snapshot capture touches the authority.
 use crate::voxel::VoxelWorld;
 use anyhow::Result;
 use tokio::task::JoinSet;
 use tracing::error;
 
 #[derive(Default)]
-pub(super) struct Checkpoints {
-    writer: JoinSet<Result<()>>,
-    requested: bool,
+pub(super) enum Checkpoints {
+    #[default]
+    Idle,
+    Requested,
+    Writing(JoinSet<Result<()>>),
+    WritingWithQueuedRequest(JoinSet<Result<()>>),
 }
 
 impl Checkpoints {
     pub(super) fn request(&mut self) {
-        self.requested = true;
+        *self = match std::mem::take(self) {
+            Self::Idle | Self::Requested => Self::Requested,
+            Self::Writing(writer) | Self::WritingWithQueuedRequest(writer) => {
+                Self::WritingWithQueuedRequest(writer)
+            }
+        };
     }
 
     pub(super) fn ready(&self) -> bool {
-        self.requested && self.writer.is_empty()
+        matches!(self, Self::Requested)
     }
 
     pub(super) fn start(&mut self, world: &VoxelWorld) {
         if !self.ready() {
             return;
         }
-        self.requested = false;
+        *self = Self::Idle;
         match world.checkpoint_snapshot() {
             Ok(Some(snapshot)) => {
-                self.writer.spawn_blocking(move || snapshot.write());
+                let mut writer = JoinSet::new();
+                writer.spawn_blocking(move || snapshot.write());
+                *self = Self::Writing(writer);
             }
             Ok(None) => {}
             Err(error) => error!(%error, "world snapshot failed; previous save preserved"),
         }
+    }
+
+    fn writer(&mut self) -> Option<&mut JoinSet<Result<()>>> {
+        match self {
+            Self::Writing(writer) | Self::WritingWithQueuedRequest(writer) => Some(writer),
+            _ => None,
+        }
+    }
+
+    fn completed(&mut self, outcome: Result<Result<()>, tokio::task::JoinError>) {
+        Self::report(outcome);
+        *self = if matches!(self, Self::WritingWithQueuedRequest(_)) {
+            Self::Requested
+        } else {
+            Self::Idle
+        };
     }
 
     fn report(outcome: Result<Result<()>, tokio::task::JoinError>) {
@@ -43,14 +69,16 @@ impl Checkpoints {
     }
 
     pub(super) async fn finish(&mut self) {
-        if let Some(outcome) = self.writer.join_next().await {
-            Self::report(outcome);
+        if let Some(writer) = self.writer() {
+            if let Some(outcome) = writer.join_next().await {
+                self.completed(outcome);
+            }
         }
     }
 
     pub(super) fn reap(&mut self) {
-        if let Some(outcome) = self.writer.try_join_next() {
-            Self::report(outcome);
+        if let Some(outcome) = self.writer().and_then(JoinSet::try_join_next) {
+            self.completed(outcome);
         }
     }
 }
@@ -67,9 +95,9 @@ mod tests {
         let path = dir.path().join("world3d.bin");
         let mut world = VoxelWorld::new(12345).unwrap();
         world.set_save_path(path.clone());
-        let mut saves = Checkpoints::default();
+        let mut saves = Checkpoints::Writing(JoinSet::new());
         let (resume, paused) = tokio::sync::oneshot::channel();
-        saves.writer.spawn(async move {
+        saves.writer().unwrap().spawn(async move {
             paused.await?;
             Ok(())
         });
@@ -78,7 +106,7 @@ mod tests {
             saves.start(&world);
             world.tick();
         }
-        assert_eq!(saves.writer.len(), 1);
+        assert_eq!(saves.writer().unwrap().len(), 1);
         assert!(!path.exists());
         resume.send(()).unwrap();
         saves.finish().await;

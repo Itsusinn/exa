@@ -1,0 +1,65 @@
+# exa 运行时状态机索引
+
+按玩家正在做的事查找状态。表中列出互斥阶段和负责转换的代码。窗口焦点、会话、角色世代、单次请求和后台任务各自独立。例如，玩家可以在菜单里保持在线，设计面板关闭时后台也可能仍在取消计算。
+
+## 进入、游玩与退出
+
+| 玩家看到的流程 | 状态归属与转换 | 必须保留的边界 |
+| --- | --- | --- |
+| 开始、取消、返回或退出 | [主场景 Flow](godot/src/main.gd) 的 `_update_flow` 处理 HOME → ENTERING → WORLD，离线演示直达 WORLD。RETURNING 和 QUITTING 都等待清理 | 重复退出不能替换首次选择。存档失败返回主页并显示错误，允许用户再次退出 |
+| 联机与本地服 | [Connection](client/src/session/connection.rs) 从 Offline 进入 Demo、Remote 或 Starting。只有 Starting 接受 Ready 并转 Local。停服进入 Saving，Finished 释放本地服 | 已关闭的传输单独等待回收。保存期间迟到的 Ready 不得再发起连接 |
+| 网络断开 | [QuicSession](client/src/network_client.rs) 持有收发队列和一次性停止信号。[Session::tick](client/src/session.rs) 每次最多取 256 个事件 | 区分队列暂空与工作线程消失。断线清空世界。新 Welcome 更新代次、清除请求和网格，沿用同一连接的请求序号 |
+| 出生与角色切换 | [WorldPhase](client-core/src/voxel.rs) 从 AwaitWelcome 到 Loading，首次邻域就绪后进入 Playing 或 AwaitSuccessor。[桥接 advance](godot-extension/src/lib.rs) 在切换时清除一次性动作 | 已就绪的角色遇到未知空间仍被阻挡。死亡界面仍在线。切换时给宿主一帧恢复相机 |
+| 运动、飞行、纠正 | [Locomotion](simulation/src/lib.rs) 从权威飞行和接地事实选择地面、空中或飞行规则。[预测队列](client-core/src/voxel.rs) 入队后才预测，快照确认后重放。[Movement](client/src/movement.rs) 插值 | `seq` 只确认已执行输入。飞行优先于接地，仍做碰撞。纠正与新生命不能从旧位置插值 |
+| 暂停和死亡 | [Activity、LifePhase、Pursuit](server/src/voxel/mod.rs) 由在线人数、死亡记录、位置、生命值和视线推导。NPC 接近和攻击距离有交集 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](server/src/voxel/survival.rs)，按世代确认下一角色 |
+| 保存、重开与迁移 | [Checkpoints](server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。旧档先验证和备份 |
+
+## 界面和操作
+
+| 流程 | 状态归属与转换 | 失效或恢复 |
+| --- | --- | --- |
+| 菜单与焦点 | [menu.gd](godot/src/menu.gd) 的 `show_page` 统一切页和焦点，settings 记住返回页。busy 的取消能力取决于当前流程 | 连接可取消，退出保存不可取消。画质预设、自定义、界面缩放和动效偏好独立于当前页面 |
+| 世界输入 | [Pointer](godot/src/main.gd) 从 FREE 经主动点击进入 CAPTURED，脚本使用 VIRTUAL | 失焦、死亡或打开面板时清空按键和动作。首次点击只接管视角，只有持有系统指针时才释放 |
+| 背包、聊天和箱子 | [Overlay](godot/src/hud.gd) 互斥显示 NONE、INVENTORY、JOURNAL、REQUESTING_CHEST、CHEST | 只接受请求位置的箱子。等待超过 3 秒可关闭，已开箱子以服务端快照为准。关闭后迟到的快照不能自行重开 |
+| 选取、分堆、拖放 | [container_panel.gd](godot/src/container_panel.gd) 用空选择或带来源、数量及版本的载荷表示操作。快捷转移独立发命令 | 版本变化或取消清除选择。[服务端](server/src/voxel/containers.rs) 重验位置、版本、可达性和容量 |
+| 采掘、放置、拾取反馈 | [Observation](godot/src/action_effects.gd) 从 IDLE 进入 WAITING，重叠操作进入 AMBIGUOUS，850 ms 后允许再次归因 | 只对原目标和相符的权威变化播放反馈。换人、掉线、拒绝、失去地形或版本跳变都放弃归因。[手部动作](godot/src/first_person_view.gd) 只表示意图 |
+| 天气、音效和光照 | [时钟与采样](godot/src/weather_driver.gd) 同步前固定 08:00。[Playback](godot/src/world_audio.gd) 在静音、环境声和脚步跟踪之间切换。[GiPhase](godot/src/main.gd) 等待目标地形、恢复、短时补光 | 失焦停声，跨生命重置步距。传送后检查目标 49 列，不能仅按区块总数恢复 GI。关闭 GI 取消逐帧回调 |
+| 角色远近切换与手部动作 | [Detail](godot/src/actor_visual.gd) 超过 28 米切远景，回到 24 米以内切近景。[Motion](godot/src/first_person_view.gd) 只对 AIRBORNE → GROUNDED 触发落地反馈 | 远近切换重置步态。飞行中断下落时不触发落地，传送和角色切换清除手部动作 |
+| 降水遮挡与水面 | [GridBinding](godot/src/weather_surface.gd) 区分无有效网格、仅降水和降水与水面共用网格 | 位置过期或干燥时清除。重新启用水面时即使地形修订未变也要重新绑定 |
+| 自动截图 | [Capture](godot/src/main.gd) 等待菜单或世界、进入 CAPTURING、完成或超时 | 只提交一次。近区上传完成不代表远景满覆盖 |
+
+## 建造和工业
+
+| 流程 | 转换入口 | 回应规则 |
+| --- | --- | --- |
+| 设备检查与建造 | [PanelMode 和 PendingChange](godot/src/industry_view.gd) 区分关闭、检查和建造。控制、热参数和单元许可各自携带预期值 | 发送成功才禁用控件。比对新版本与预期值，冲突显示提示，超过 2 秒可人工重试。关闭丢弃等待态 |
+| 铺管 | [Route::receive](client/src/session/requests.rs) 处理 Off → Selecting → Starting → Routing → Laying。成功回到 Selecting，拒绝时按回复决定是否保留起点。取消进入 Cancelling | [服务端](server/src/voxel/pipe_laying.rs) 从最后回复取起点，重复请求重发结果。检查可能使单击当场失效。不能自动重试已提交的整批铺管 |
+| 结构检查 | [Assembly](client/src/session/requests.rs) 从 Idle → Checking → Report。[服务端](server/src/voxel/assembly.rs) 可再发 Stale | 同时核对主设备和请求号。诊断可失效，不改变设备运行许可 |
+| 蒸馏计算 | [Design](client/src/session/requests.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |
+| 蒸馏草稿与建造 | [设计面板](godot/src/distillation_view.gd) 以已提交规格区分草稿、当前结果和过期图表 | 工艺参数变化显示上次结果。塔径仅改变建造几何。保存草稿和建造都不表示求解成功 |
+| 输送、稳态与暂停 | [Runtime](server/src/voxel/industrial_runtime.rs) 按连通组提交，稳态记录输入后休眠。拓扑或设备变化唤醒。空服丢弃在途解 | 提交前同时核对组身份与原始设备。失败保留事实。[OperatingState、ControlState、ReadingQuality](model/src/equipment.rs) 分别描述运行、调节和读数质量 |
+| 设备读数 | [Instruments.sample_state](godot/src/industry_instruments.gd) 统一把既有状态字符串投影成 LIVE、PAUSED 或 MISSING | 零流量是有效读数。暂停或未知状态不得沿用旧液位。双流道独立判断 |
+
+## 地形与异步结果
+
+| 范围 | 转换入口 | 丢弃或交接条件 |
+| --- | --- | --- |
+| 权威近区 | [StreamStep](server/src/voxel/streaming.rs) 每步由位置、已发送列和剩余容量选择卸载、整列加载、暂缓或已同步 | 先卸后装。生产队列为实时更新保留一半容量，整列先预留 8 个槽。持续拥堵使实时队列满时仍移除慢客户端 |
+| 近区网格 | [Near 与 Worker](godot-extension/src/terrain/near.rs) 分别管理待建、在途、可领取的段，以及 Dormant、Running、Failed 工作者 | 世代变化撤销旧槽位。邻块、卸载或设备几何变化撤销结果。空段也是有效交接 |
+| 远景生成 | [服务端调度](server/src/network/distant.rs) 持有批次和列占用记录。[DistantCache](client-core/src/distant.rs) 区分目标、缓存与待重建块 | 失败或部分返回都释放批次占用。临时预览不进入探索、碰撞和存档 |
+| 远景网格 | [MeshSlot](client/src/distant.rs) 从 Idle → Building → Ready → Idle。失效转 Cancelling，故障转 Failed | 取消后等工作端回执。代次、目标或修订失效不得发布。普通移动可复用仍有效的块 |
+| 显示覆盖 | [覆盖选择](godot/src/distant_coverage.gd) 与[显示缓存](godot/src/distant_view.gd) 区分可用、选中和临时回退 | 子层未齐时保留可用父层。近区列收到八段上传才接管。无完整覆盖时单独报告比例 |
+
+## 调用方迁移
+
+- Rust 端用 `Session::connected()` 判断是否持有传输，用 `session.model.phase()` 判断是否能操作角色。启动本地服、握手和等待地形时，两者可能不同。退出时以 `local_running()` 和 `shutdown_pending()` 判断清理是否完成，单独使用 `LocalServer` 的调用方在 `stop()` 后等待 `LocalEvent::Finished`。
+- 原先读取 `Session` 的 `demo`、`assembly_*`、`distillation_*` 请求状态和 `pipe_mode`、`pipe_start`、`pipe_pending` 的地方改用同名查询方法。报告、规格和回复按引用返回。远景错误用 `Mesher::error()` 读取。调用方通过会话操作触发转换，避免直接修改互相关联的字段。
+- Godot 的 `configure_equipment` 和 `configure_thermal` 返回值只表示命令是否进入发送队列。即使返回 `true`，也要等设备修订变化并比对期望值，才能向玩家确认更改。
+
+## 验证入口
+
+- Rust 运行 `just check`、`just test`。实际 QUIC 路径可单独运行 `just test-multiplayer`。发送队列边界见 `temporary_backpressure_pauses_bulk_streaming_but_keeps_live_snapshots`。
+- 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [README](README.md#界面回归)。
+- 工业运行 `just godot-industry-route`、`just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`、`just godot-distillation`。跨场景复查要覆盖取消后重开、旧回复晚到和断线清理。
+
+此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。没有新增存档字段或协议版本。

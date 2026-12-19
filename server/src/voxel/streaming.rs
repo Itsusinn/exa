@@ -1,5 +1,48 @@
 use super::*;
 
+// Recompute from the latest position and actual enqueues every tick. A
+// second teleport must not continue a previous destination's load plan.
+enum StreamStep {
+    Current,
+    Backpressured,
+    Unload(Vec<[i32; 2]>),
+    Load([i32; 2]),
+}
+
+impl Player {
+    fn stream_step(&self, wanted: &[[i32; 2]]) -> StreamStep {
+        // Keep half the production queue for live updates during a short
+        // reader stall. Small channels still fit one column and two live frames.
+        let capacity = self.tx.max_capacity();
+        let reserve = (capacity / 2)
+            .min(capacity.saturating_sub(SECTIONS_PER_COLUMN))
+            .max(2);
+        let budget = self
+            .tx
+            .capacity()
+            .saturating_sub(reserve)
+            .min(SECTIONS_PER_COLUMN);
+        if budget == 0 {
+            return StreamStep::Backpressured;
+        }
+        let obsolete: Vec<_> = self
+            .sent_columns
+            .iter()
+            .copied()
+            .filter(|c| !wanted.contains(c))
+            .take(budget)
+            .collect();
+        if !obsolete.is_empty() {
+            return StreamStep::Unload(obsolete);
+        }
+        match wanted.iter().find(|c| !self.sent_columns.contains(*c)) {
+            None => StreamStep::Current,
+            Some(_) if budget < SECTIONS_PER_COLUMN => StreamStep::Backpressured,
+            Some(&column) => StreamStep::Load(column),
+        }
+    }
+}
+
 impl VoxelWorld {
     /// Data only, on the authority thread. Never generate a column twice.
     pub(super) fn stream_chunks(&mut self) {
@@ -28,71 +71,48 @@ impl VoxelWorld {
                 let z = c[1] - center[1];
                 (x.abs().max(z.abs()), x * x + z * z, *c)
             });
-            let obsolete: Vec<_> = p
-                .sent_columns
-                .iter()
-                .copied()
-                .filter(|c| !wanted.contains(c))
-                .collect();
-            // Reserve room for live snapshots; a slow peer cannot block the tick.
-            let mut budget = 8;
-            for c in obsolete {
-                if budget == 0 || p.tx.capacity() <= 2 {
-                    break;
-                }
-                if p.tx
-                    .try_send(ServerMessage::UnloadColumn { column: c })
-                    .is_err()
-                {
-                    break;
-                }
-                p.sent_columns.remove(&c);
-                budget -= 1;
-            }
-            // Finish unloading before adding: cache size stays bounded even after teleport.
-            if p.sent_columns.iter().any(|c| !wanted.contains(c)) {
-                continue;
-            }
-            for c in wanted {
-                if p.sent_columns.contains(&c) {
+            let column = match p.stream_step(&wanted) {
+                StreamStep::Current | StreamStep::Backpressured => continue,
+                StreamStep::Unload(columns) => {
+                    for column in columns {
+                        if p.tx
+                            .try_send(ServerMessage::UnloadColumn { column })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        p.sent_columns.remove(&column);
+                    }
                     continue;
                 }
-                if budget < SECTIONS_PER_COLUMN || p.tx.capacity() < SECTIONS_PER_COLUMN + 2 {
-                    break;
+                StreamStep::Load(column) => column,
+            };
+            // Reserve the entire batch before generating a column or committing
+            // its subscription. There is no partial-column send on saturation.
+            let Ok(permits) = p.tx.try_reserve_many(SECTIONS_PER_COLUMN) else {
+                continue;
+            };
+            if !self.terrain.has_column(column) {
+                if generation_budget == 0 {
+                    continue;
                 }
-                if !self.terrain.has_column(c) {
-                    if generation_budget == 0 {
-                        break;
-                    }
-                    if let Err(error) =
-                        terrain::ensure_column(&mut self.terrain, self.world_seed, c)
-                    {
-                        tracing::error!(%error, "structure generation failed");
-                        break;
-                    }
-                    generation_budget -= 1;
-                    self.distant.invalidate(c);
+                if let Err(error) =
+                    terrain::ensure_column(&mut self.terrain, self.world_seed, column)
+                {
+                    tracing::error!(%error, "structure generation failed");
+                    continue;
                 }
-                let mut sent = true;
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    let origin = [c[0] * 16, y, c[1] * 16];
-                    if p.tx
-                        .try_send(ServerMessage::Chunk3d {
-                            origin,
-                            blocks: self.terrain.chunk(origin),
-                        })
-                        .is_err()
-                    {
-                        sent = false;
-                        break;
-                    }
-                }
-                if !sent {
-                    break;
-                }
-                p.sent_columns.insert(c);
-                budget -= SECTIONS_PER_COLUMN;
+                generation_budget -= 1;
+                self.distant.invalidate(column);
             }
+            for (permit, y) in permits.zip((0..WORLD_HEIGHT).step_by(16)) {
+                let origin = [column[0] * 16, y, column[1] * 16];
+                permit.send(ServerMessage::Chunk3d {
+                    origin,
+                    blocks: self.terrain.chunk(origin),
+                });
+            }
+            p.sent_columns.insert(column);
         }
     }
 }
@@ -172,6 +192,34 @@ mod tests {
         assert_eq!(w.players[&1].sent_columns.len(), 1);
         assert_eq!(w.terrain.blocks.len(), before + SECTIONS_PER_COLUMN);
     }
+    #[test]
+    fn temporary_backpressure_pauses_bulk_streaming_but_keeps_live_snapshots() {
+        let mut world = VoxelWorld::fixture(17);
+        let (tx, mut rx) = mpsc::channel(64);
+        world.register_player(1, tx).unwrap();
+        // A short stalled reader during login or a teleport must be able to
+        // resume. The live channel remains bounded and never drops a snapshot.
+        for _ in 0..18 {
+            world.tick();
+        }
+        assert_eq!(world.player_count(), 1);
+        let sent = world.players[&1].sent_columns.len();
+        assert!(sent > 0 && sent < 18);
+        let mut snapshots = 0;
+        let mut chunks = 0;
+        while let Ok(message) = rx.try_recv() {
+            match message {
+                ServerMessage::World3d(_) => snapshots += 1,
+                ServerMessage::Chunk3d { .. } => chunks += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(snapshots, 18);
+        assert_eq!(chunks, sent * SECTIONS_PER_COLUMN);
+        world.tick();
+        assert_eq!(world.players[&1].sent_columns.len(), sent + 1);
+    }
+
     #[test]
     fn generation_budget_rotates_between_explorers() {
         let mut w = VoxelWorld::fixture(17);

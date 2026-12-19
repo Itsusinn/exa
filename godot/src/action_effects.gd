@@ -5,8 +5,14 @@ const LIMIT := 48
 const TIMEOUT_MS := 850
 const MAX_DROPS := 16
 const FACES := [Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]
-var pending := {}
-var blocked_until := 0
+enum Observation { IDLE, WAITING, AMBIGUOUS }
+var _observation := Observation.IDLE
+var _deadline := 0
+var _target: Dictionary = {}
+var pending: Dictionary:
+	get: return _target
+var blocked_until: int:
+	get: return _deadline if _observation == Observation.AMBIGUOUS else 0
 var pieces: Array[MeshInstance3D] = []
 var motions: Array[Dictionary] = []
 var materials := {}
@@ -17,18 +23,22 @@ var _detailed: bool
 func _init(detailed := true) -> void:
 	_detailed = detailed
 
+func _stop_observing() -> void:
+	_observation = Observation.IDLE
+	_target = {}
+
 func reset_effects() -> void:
-	pending.clear()
-	blocked_until = 0
+	_stop_observing()
 	for piece in pieces: piece.hide()
 	motions.clear()
 
 func observe(action: String, state: Dictionary, target: Dictionary, read_cell: Callable, now: int) -> void:
-	if now < blocked_until or (not pending.is_empty() and now < pending.until):
-		pending.clear()
-		blocked_until = now + TIMEOUT_MS
+	if _observation != Observation.IDLE and now < _deadline:
+		_target = {}
+		_observation = Observation.AMBIGUOUS
+		_deadline = now + TIMEOUT_MS
 		return
-	pending.clear()
+	_stop_observing()
 	var cells := []
 	var drops := []
 	var item_id := ""
@@ -49,7 +59,9 @@ func observe(action: String, state: Dictionary, target: Dictionary, read_cell: C
 				var cell: Vector3i = target.position + face
 				if read_cell.call(cell) == "air": cells.append(cell)
 		if item_id.is_empty() or cells.is_empty(): return
-	pending = {"action":action, "until":now + TIMEOUT_MS, "cells":cells, "drops":drops,
+	_observation = Observation.WAITING
+	_deadline = now + TIMEOUT_MS
+	_target = {"action":action, "cells":cells, "drops":drops,
 		"id":item_id, "before":state.inventory, "revision":state.inventory_revision,
 		"log":state.journal, "generation":state.generation, "life":state.life_generation,
 		"player":state.player_id, "status":state.status}
@@ -61,23 +73,24 @@ func _quantity(rows: Array, id: String) -> int:
 	return total
 
 func confirm(state: Dictionary, read_cell: Callable, now: int) -> void:
-	if pending.is_empty(): return
-	var p := pending
-	if (not state.ready or not state.connected or state.dead or now >= p.until
+	if now >= _deadline and _observation != Observation.IDLE: _stop_observing()
+	if _observation != Observation.WAITING: return
+	var p := _target
+	if (not state.ready or not state.connected or state.dead
 			or state.generation != p.generation or state.life_generation != p.life
 			or state.player_id != p.player or state.status != p.status
 			or not state.container_error.is_empty()):
-		pending = {}
+		_stop_observing()
 		return
 	if state.inventory_revision == p.revision:
 		# Losing coverage breaks continuity even if the cell reloads before inventory.
 		for cell in p.cells:
 			if read_cell.call(cell) == "":
-				pending = {}
+				_stop_observing()
 				break
 		return
 	if state.inventory_revision != p.revision + 1:
-		pending = {}
+		_stop_observing()
 		return
 	if p.action == "pickup":
 		var removed := []
@@ -89,23 +102,23 @@ func confirm(state: Dictionary, read_cell: Callable, now: int) -> void:
 			removed.append(drop)
 		if removed.size() == 1:
 			_burst(removed[0].position + Vector3.UP * 0.25, Color("e5b562"), 5, 0.032, "pickup")
-		pending = {}
+		_stop_observing()
 		return
 	var placing: bool = p.action == "place"
 	var change := _quantity(state.inventory,p.id) - _quantity(p.before,p.id)
 	if change != (-1 if placing else 1):
-		pending = {}
+		_stop_observing()
 		return
 	# Chunk and inventory snapshots can arrive in either order.
 	var matches := []
 	for cell in p.cells:
 		var actual: String = read_cell.call(cell)
 		if actual.is_empty():
-			pending = {}
+			_stop_observing()
 			return
 		if actual == (p.id if placing else "air"): matches.append(cell)
 	if matches.is_empty(): return
-	pending = {}
+	_stop_observing()
 	if matches.size() != 1: return
 	var center := Vector3(matches[0]) + Vector3.ONE * 0.5
 	if placing:

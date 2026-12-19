@@ -32,7 +32,7 @@ struct GameBridge {
 impl GameBridge {
     #[func]
     fn set_identity_path(&mut self, path: GString) {
-        if self.session.transport.is_none() && !self.session.local_running() {
+        if !self.session.connected() && !self.session.local_running() {
             self.session.identity_path = path.to_string().into();
         }
     }
@@ -100,18 +100,14 @@ impl GameBridge {
 
     #[func]
     fn advance(&mut self, delta: f64, controls: VarDictionary) -> VarDictionary {
-        let was_ready = self.session.model.ready;
-        let was_dead = self.session.model.dead();
+        let before = (self.session.generation, self.session.model.phase());
         self.session.tick();
         self.near.reset(self.session.generation);
-        if was_dead || self.session.model.dead() {
+        let after = (self.session.generation, self.session.model.phase());
+        // On a new world or life, let the host adopt its camera before
+        // accepting controls. Never carry an unconsumed click across the boundary.
+        if before != after || !self.session.model.ready || self.session.model.dead() {
             self.clear_actions();
-            self.movement.sync(&self.session);
-            return self.snapshot();
-        }
-        if !was_ready && self.session.model.ready {
-            // Give the host one frame to adopt the restored camera before it
-            // submits the first input of the new connection.
             self.movement.sync(&self.session);
             return self.snapshot();
         }

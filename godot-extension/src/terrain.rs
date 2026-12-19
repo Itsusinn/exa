@@ -25,7 +25,7 @@ impl GameBridge {
     #[func]
     fn block_target(&self, yaw: f32, pitch: f32) -> VarDictionary {
         let m = &self.session.model;
-        if !m.ready || self.session.demo {
+        if !m.ready || self.session.demo() {
             return VarDictionary::new();
         }
         self.session
@@ -66,7 +66,7 @@ impl GameBridge {
         vdict! {"outstanding"=>near.outstanding() as i64,"ready"=>near.ready() as i64,"pending"=>near.pending() as i64,
         "work_us"=>near.work_us() as i64,"submitted"=>near.submitted as i64,"discarded"=>near.discarded as i64,
         "air"=>near.air() as i64, "reused"=>near.reused as i64,
-        "error"=>near.error.as_deref().unwrap_or("")}
+        "error"=>near.error().unwrap_or("")}
     }
 
     #[func]
@@ -351,7 +351,7 @@ impl GameBridge {
         "max_cached_tiles" => exa_protocol::MAX_CACHED_TILES as i64,
         "max_raw_bytes" => exa_protocol::MAX_DISTANT_CACHE_BYTES as i64,
         "discarded" => mesher.discarded as i64,
-        "error" => mesher.error.as_deref().unwrap_or("") }
+        "error" => mesher.error().unwrap_or("") }
     }
 }
 

@@ -10,10 +10,12 @@ var _image := Image.create_empty(SIDE, SIDE, false, Image.FORMAT_RF)
 var _map: ImageTexture
 var _origin: Vector2i
 var _revision := -1
-var _valid := false
+enum GridBinding { EMPTY, PRECIPITATION, PRECIPITATION_AND_WATER }
+var _binding := GridBinding.EMPTY
+var _valid: bool:
+	get: return _binding != GridBinding.EMPTY
 var _batches: Array[MultiMeshInstance3D] = []
 var _surfaces: Array[ShaderMaterial] = []
-var _water_active := false
 var _density := 1.0
 
 func set_particle_density(value: float) -> void:
@@ -51,14 +53,13 @@ func setup(host: Node3D) -> void:
 	reset_view()
 
 func reset_view() -> void:
-	_valid = false
+	_binding = GridBinding.EMPTY
 	for batch in _batches:
 		batch.hide()
 		batch.multimesh.visible_instance_count = 0
 	_host.material.set_shader_parameter("surface_wetness", 0.0)
 	if _host.water_material.shader == WaterShader:
 		_host.water_material.set_shader_parameter("rain_rate", 0.0)
-	_water_active = false
 
 func present(frame: Dictionary, _delta: float) -> void:
 	var origin: Vector2i = frame.origin
@@ -81,14 +82,13 @@ func present(frame: Dictionary, _delta: float) -> void:
 	if refresh:
 		_revision = frame.sample_revision
 		_origin = origin
-		_valid = true
 		_image.set_data(SIDE, SIDE, false, Image.FORMAT_RF, PackedFloat32Array(Array(heights)).to_byte_array())
 		_map.update(_image)
 		for surface in _surfaces:
 			_bind_grid(surface)
-	if water_enabled and (refresh or not _water_active):
+	if water_enabled and (refresh or _binding != GridBinding.PRECIPITATION_AND_WATER):
 		_bind_grid(water)
-	_water_active = water_enabled
+	_binding = GridBinding.PRECIPITATION_AND_WATER if water_enabled else GridBinding.PRECIPITATION
 	var phase := fposmod(frame.seconds, 64.0)
 	if water_enabled:
 		water.set_shader_parameter("rain_rate", rain)

@@ -44,7 +44,7 @@ fn local_world_connects_plays_saves_unlocks_and_reopens() {
     session.identity_path = path.with_extension("client.uuid");
     session.start_singleplayer(path.clone());
     wait(&mut session, |s| s.model.ready);
-    assert!(!session.demo);
+    assert!(!session.demo());
     assert!(session.model.actors.iter().any(|a| a.kind == 1));
     let initial = session.model.body.position;
     session.chat("singleplayer session".into());
@@ -86,7 +86,7 @@ fn local_world_connects_plays_saves_unlocks_and_reopens() {
         !s.local_running() && !s.shutdown_pending()
     });
     assert!(!session.local_error, "{}", session.status);
-    assert!(session.transport.is_none());
+    assert!(!session.connected());
     exa_server::voxel::VoxelWorld::load(&path).unwrap();
     // A new client session reads the same local UUID even after changing name.
     session = Session::default();
@@ -195,7 +195,7 @@ fn cancel_during_start_does_not_connect_a_stale_session() {
     session.start_singleplayer(path.clone());
     session.disconnect();
     wait(&mut session, |s| !s.local_running());
-    assert!(session.transport.is_none());
+    assert!(!session.connected());
     assert!(!session.model.ready);
     assert!(!session.local_error);
     exa_server::voxel::VoxelWorld::load(&path).unwrap();

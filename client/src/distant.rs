@@ -47,22 +47,38 @@ struct Channels {
     rx: Receiver<Option<ReadyMesh>>,
 }
 
+/// The single CPU slot is retained through cancellation until the worker replies.
+#[derive(Default)]
+enum MeshSlot {
+    #[default]
+    Idle,
+    Building(Key),
+    Cancelling,
+    Ready(ReadyMesh),
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct Mesher {
     channels: Option<Channels>,
     cancellation: Arc<AtomicU64>,
-    active: Option<Key>,
-    ready: Option<ReadyMesh>,
+    slot: MeshSlot,
     preferred: Option<Key>,
     fallback: Vec<DistantTileKey>,
     pub discarded: u64,
-    pub error: Option<String>,
 }
 
 impl Mesher {
     pub fn reset(&mut self) {
         self.cancellation.fetch_add(1, Ordering::Relaxed);
-        self.ready = None;
+        if self.error().is_some() {
+            self.channels = None;
+        }
+        self.slot = if self.in_flight() {
+            MeshSlot::Cancelling
+        } else {
+            MeshSlot::Idle
+        };
         self.preferred = None;
         self.fallback.clear();
         // Keep the active token until its bounded job has acknowledged cancellation;
@@ -78,6 +94,13 @@ impl Mesher {
                 .take(96)
                 .map(|origin| DistantTileKey { origin, stride: 1 }),
         );
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        match &self.slot {
+            MeshSlot::Failed(message) => Some(message),
+            _ => None,
+        }
     }
 
     fn start(&mut self) -> bool {
@@ -102,7 +125,7 @@ impl Mesher {
                 true
             }
             Err(error) => {
-                self.error = Some(format!("Distant mesher could not start: {error}"));
+                self.slot = MeshSlot::Failed(format!("Distant mesher could not start: {error}"));
                 false
             }
         }
@@ -116,38 +139,41 @@ impl Mesher {
         }) {
             self.preferred = None;
         }
-        if self
-            .ready
-            .as_ref()
-            .is_some_and(|r| !r.key.current(model, generation))
-        {
-            self.ready = None;
-            self.discarded += 1;
-        }
-        if let Some(key) = self.active {
-            if !key.current(model, generation) {
-                self.cancellation.fetch_add(1, Ordering::Relaxed);
+        match &self.slot {
+            MeshSlot::Ready(result) if !result.key.current(model, generation) => {
+                self.slot = MeshSlot::Idle;
+                self.discarded += 1;
             }
+            MeshSlot::Building(key) if !key.current(model, generation) => {
+                self.cancellation.fetch_add(1, Ordering::Relaxed);
+                self.slot = MeshSlot::Cancelling;
+            }
+            _ => {}
         }
         if let Some(channels) = &self.channels {
             match channels.rx.try_recv() {
                 Ok(result) => {
-                    self.active = None;
-                    if let Some(result) = result.filter(|r| r.key.current(model, generation)) {
-                        self.ready = Some(result);
-                    } else {
-                        self.discarded += 1;
-                    }
+                    // Even a result already queued before reset is now obsolete.
+                    self.slot = match (&self.slot, result) {
+                        (MeshSlot::Building(key), Some(result))
+                            if result.key == *key && key.current(model, generation) =>
+                        {
+                            MeshSlot::Ready(result)
+                        }
+                        _ => {
+                            self.discarded += 1;
+                            MeshSlot::Idle
+                        }
+                    };
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.active = None;
-                    self.error = Some("Distant mesher stopped unexpectedly".into());
+                    self.slot = MeshSlot::Failed("Distant mesher stopped unexpectedly".into());
                     return;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if !model.ready || self.active.is_some() || self.ready.is_some() || self.error.is_some() {
+        if !model.ready || !matches!(self.slot, MeshSlot::Idle) {
             return;
         }
         let center = model.distant.center;
@@ -209,14 +235,19 @@ impl Mesher {
             blocks: data.blocks.clone(),
         };
         if self.channels.as_ref().unwrap().tx.try_send(job).is_ok() {
-            self.active = Some(key);
+            self.slot = MeshSlot::Building(key);
             self.preferred = None;
         }
     }
 
     pub fn take(&mut self, model: &mut Client3d, generation: u64) -> Option<ReadyMesh> {
         self.pump(model, generation);
-        let mut result = self.ready.take()?;
+        if !self.ready() {
+            return None;
+        }
+        let MeshSlot::Ready(mut result) = std::mem::take(&mut self.slot) else {
+            return None;
+        };
         if !result.key.current(model, generation) {
             return None;
         }
@@ -228,7 +259,10 @@ impl Mesher {
 
     pub fn peek_key(&mut self, model: &mut Client3d, generation: u64) -> Option<Key> {
         self.pump(model, generation);
-        self.ready.as_ref().map(|result| result.key)
+        match &self.slot {
+            MeshSlot::Ready(result) => Some(result.key),
+            _ => None,
+        }
     }
 
     /// Let a completed fine mesh yield to a coarse replacement that can free GPU
@@ -240,12 +274,10 @@ impl Mesher {
         tile: DistantTileKey,
     ) -> bool {
         self.pump(model, generation);
-        let Some(ready) = &self.ready else {
+        let MeshSlot::Ready(ready) = &self.slot else {
             return false;
         };
         if !model.ready
-            || self.error.is_some()
-            || self.active.is_some()
             || ready.key.tile == tile
             || !model.distant.desired.contains(&tile)
             || !model.distant.dirty.contains(&tile)
@@ -267,17 +299,17 @@ impl Mesher {
             return false;
         }
         model.distant.dirty.insert(yielded);
-        self.ready = None;
+        self.slot = MeshSlot::Idle;
         self.preferred = Some(key);
         self.pump(model, generation);
         true
     }
 
     pub fn in_flight(&self) -> bool {
-        self.active.is_some()
+        matches!(self.slot, MeshSlot::Building(_) | MeshSlot::Cancelling)
     }
     pub fn ready(&self) -> bool {
-        self.ready.is_some()
+        matches!(self.slot, MeshSlot::Ready(_))
     }
 }
 
@@ -595,19 +627,42 @@ mod tests {
         job.key.mesh_revision = model.distant.tiles[&tile].mesh_revision;
         assert!(build(&job, &AtomicU64::new(1)).is_none());
         let mut mesher = Mesher::default();
-        mesher.ready = build(&job, &AtomicU64::new(0));
+        mesher.slot = MeshSlot::Ready(build(&job, &AtomicU64::new(0)).unwrap());
         model.distant.view(2, [1, 0]);
         assert_eq!(mesher.take(&mut model, 1).unwrap().key.epoch, 2);
         assert!(!model.distant.dirty.contains(&tile));
-        mesher.ready = build(&job, &AtomicU64::new(0));
+        mesher.slot = MeshSlot::Ready(build(&job, &AtomicU64::new(0)).unwrap());
         model.distant.insert(2, tile, 2, vec![AIR; 32768]);
         assert!(mesher.take(&mut model, 1).is_none());
         assert!(model.distant.dirty.contains(&tile));
-        mesher.ready = build(&job, &AtomicU64::new(0));
+        mesher.slot = MeshSlot::Ready(build(&job, &AtomicU64::new(0)).unwrap());
         assert!(mesher.take(&mut model, 2).is_none());
         model.distant.view(3, [1000, 1000]);
         assert!(model.distant.tiles.is_empty());
         assert!(model.terrain.solid([0, 5, 0]));
+    }
+
+    #[test]
+    fn reset_discards_already_queued_result_even_when_keys_are_reused() {
+        let mut model = Client3d::default();
+        let mut job = job([0, 0], 1, vec![AIR; 32768]);
+        let tile = job.key.tile;
+        model.distant.view(1, [0, 0]);
+        model.distant.insert(1, tile, 1, vec![AIR; 32768]);
+        job.key.mesh_revision = model.distant.tiles[&tile].mesh_revision;
+        assert!(job.key.current(&model, 1));
+        let (tx, _input) = mpsc::sync_channel(1);
+        let (output, rx) = mpsc::sync_channel(1);
+        output.send(build(&job, &AtomicU64::new(0))).unwrap();
+        let mut mesher = Mesher::default();
+        mesher.channels = Some(Channels { tx, rx });
+        mesher.slot = MeshSlot::Building(job.key);
+        mesher.reset();
+        assert!(mesher.in_flight());
+        assert!(mesher.take(&mut model, 1).is_none());
+        assert!(!mesher.in_flight());
+        assert!(model.distant.dirty.contains(&tile));
+        assert_eq!(mesher.discarded, 1);
     }
 
     #[test]
@@ -629,7 +684,7 @@ mod tests {
         let mut job = job([0, 0], 1, vec![AIR; 32768]);
         job.key.mesh_revision = model.distant.tiles[&tile].mesh_revision;
         let mut mesher = Mesher::default();
-        mesher.ready = build(&job, &AtomicU64::new(0));
+        mesher.slot = MeshSlot::Ready(build(&job, &AtomicU64::new(0)).unwrap());
         for _ in 0..2 {
             assert_eq!(mesher.peek_key(&mut model, 1).unwrap().tile, tile);
             assert!(mesher.ready());
@@ -646,7 +701,7 @@ mod tests {
             if let Some(result) = mesher.take(model, 1) {
                 return result;
             }
-            assert!(mesher.error.is_none());
+            assert!(mesher.error().is_none());
             assert!(
                 std::time::Instant::now() < deadline,
                 "bounded mesh worker did not finish"

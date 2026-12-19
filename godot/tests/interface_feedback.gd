@@ -55,7 +55,13 @@ func check_menu() -> void:
 	check(fx.fades.get(menu.scroll) == tween, "same page does not restart fade")
 	key(KEY_ESCAPE)
 	check(menu.page == "home" and fx.fades.size() == 1, "rapid back replaces active transition")
-	await create_timer(0.24).timeout
+	# Dummy mixes on its own clock. A long frame before the key event can
+	# consume a SceneTree timer before a single audio buffer has arrived.
+	var deadline := Time.get_ticks_msec() + 240
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		if capture.get_frames_available() > 0 and not fx.voice.playing and fx.fades.is_empty():
+			break
 	var peak := 0.0
 	for frame in capture.get_buffer(capture.get_frames_available()):
 		peak = maxf(peak, absf(frame.x))
@@ -148,8 +154,18 @@ func check_industry() -> void:
 	view.records[valve.id] = valve
 	view.show_device(valve)
 	check(view.opened and fx.fades.has(view.panel), "device inspection")
+	var control = view.PendingChange.Kind.CONTROL
+	view._begin_change(false,control,{"opening":0.5})
+	check(view.pending_revision < 0 and view.feedback.visible, "failed send does not lock controls")
+	view._begin_change(true,control,{"opening":0.5})
+	view._resolve_change({"revision":valve.revision+1,"opening":0.75},Time.get_ticks_msec())
+	check(view.pending_revision < 0 and view.feedback.visible, "unrelated revision does not acknowledge the requested opening")
+	view._begin_change(true,control,{"opening":0.5})
+	view._resolve_change(valve,Time.get_ticks_msec()+2100)
+	check(view.pending_revision < 0 and view.feedback.visible, "timeout permits manual retry")
+	view._begin_change(true,control,{"opening":0.5})
 	key(KEY_ESCAPE)
-	check(not view.opened and view.panel.modulate.a == 1, "immediate inspection close")
+	check(not view.opened and view.pending_revision < 0 and view.panel.modulate.a == 1, "immediate inspection close discards outstanding edit")
 	key(KEY_J)
 	check(scene.distillation.opened and fx.fades.has(scene.distillation.panel), "designer opens during transition")
 	scene.distillation.calculate.pressed.emit()

@@ -132,7 +132,7 @@ impl VoxelWorld {
     pub(crate) fn awaiting_successor(&self, id: u32) -> bool {
         self.players
             .get(&id)
-            .is_some_and(|p| p.life.died_at.is_some())
+            .is_some_and(|p| p.life_phase() == LifePhase::AwaitingSuccessor)
     }
 
     pub(super) fn starter(&self) -> Result<InventoryEntry> {
@@ -153,7 +153,7 @@ impl VoxelWorld {
 
     pub(super) fn end_life(&mut self, id: u32) {
         let p = self.players.get_mut(&id).unwrap();
-        if p.life.died_at.is_some() {
+        if p.life_phase() == LifePhase::AwaitingSuccessor {
             return;
         }
         p.life.died_at = Some(self.clock);
@@ -204,7 +204,7 @@ impl VoxelWorld {
             return;
         };
         if self.mode != GameMode::Survival
-            || p.life.died_at.is_none()
+            || p.life_phase() != LifePhase::AwaitingSuccessor
             || p.life.generation != generation
         {
             return;

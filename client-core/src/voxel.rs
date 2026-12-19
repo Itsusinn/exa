@@ -2,6 +2,16 @@ use exa_protocol::*;
 use exa_simulation::{grid::Grid, step_player_in_grid};
 use std::collections::{BTreeSet, VecDeque};
 
+/// Derived from the last authoritative welcome and snapshot. Readiness is
+/// latched across later chunk unloads, death still blocks input while ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldPhase {
+    AwaitWelcome,
+    Loading,
+    Playing,
+    AwaitSuccessor,
+}
+
 pub struct Client3d {
     pub survival: Option<Box<SurvivalSnapshot>>,
     pub item_registry: Option<ItemRegistry>,
@@ -273,6 +283,15 @@ impl Client3d {
             _ => {}
         }
     }
+    pub fn phase(&self) -> WorldPhase {
+        match (self.ready, self.player_id, self.dead()) {
+            (false, 0, _) => WorldPhase::AwaitWelcome,
+            (false, _, _) => WorldPhase::Loading,
+            (true, _, true) => WorldPhase::AwaitSuccessor,
+            (true, _, false) => WorldPhase::Playing,
+        }
+    }
+
     pub fn dead(&self) -> bool {
         self.survival
             .as_ref()
@@ -310,7 +329,7 @@ impl Client3d {
         input: PlayerInput,
         send: impl FnOnce(ClientMessage) -> Result<(), String>,
     ) -> Result<(), String> {
-        if !self.ready || self.dead() {
+        if self.phase() != WorldPhase::Playing {
             return Err("Waiting for world data".into());
         }
         if self.pending.len() >= MAX_PENDING_INPUTS {
@@ -694,6 +713,7 @@ mod tests {
             })
         };
         m.apply(snapshot(alive));
+        assert_eq!(m.phase(), WorldPhase::Playing);
         let input = PlayerInput {
             forward: 1.,
             pickup: true,
@@ -701,10 +721,12 @@ mod tests {
         };
         m.input(input, |_| Ok(())).unwrap();
         m.apply(snapshot(dead));
+        assert_eq!(m.phase(), WorldPhase::AwaitSuccessor);
         assert!(m.pending.is_empty());
         assert_eq!(m.body.position, [25., 15., 25.]);
         assert!(m.input(input, |_| panic!("dead input sent")).is_err());
         m.apply(snapshot(next));
+        assert_eq!(m.phase(), WorldPhase::Playing);
         m.input(input, |msg| {
             assert!(matches!(msg, ClientMessage::Input3d { seq: 2, .. }));
             Ok(())

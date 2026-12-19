@@ -46,13 +46,7 @@ pub fn heat(device: &mut Equipment, joules: f64) -> Result<(), String> {
 }
 
 fn diagnostic(device: &mut Equipment, error: &str) {
-    let mut status = String::from("暂停：");
-    for c in error.chars() {
-        if status.len() + c.len_utf8() > 96 {
-            break;
-        }
-        status.push(c);
-    }
+    let status = OperatingState::Paused(error).status();
     device.reading = Some(EquipmentReading {
         temperature_k: None,
         pressure_pa: None,
@@ -843,7 +837,7 @@ fn attempt(
                 0.0
             },
             flow_m3_s: rates[i],
-            status: if rates[i] == 0.0 { "idle" } else { "flowing" }.into(),
+            status: OperatingState::from_flow(rates[i]).status(),
             thermal,
         });
     }

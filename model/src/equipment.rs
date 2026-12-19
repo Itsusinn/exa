@@ -308,6 +308,47 @@ pub struct Equipment {
     pub reading: Option<EquipmentReading>,
 }
 
+/// Derived process state. Keep the existing status strings at the snapshot
+/// boundary, including the UTF-8 byte limit on a pause diagnostic.
+pub enum OperatingState<'a> {
+    Disconnected,
+    Closed,
+    Idle,
+    Flowing,
+    Paused(&'a str),
+}
+
+const STATUS_BYTES: usize = 96;
+
+impl OperatingState<'_> {
+    pub fn from_flow(rate: f64) -> Self {
+        if rate == 0.0 {
+            Self::Idle
+        } else {
+            Self::Flowing
+        }
+    }
+
+    pub fn status(self) -> String {
+        match self {
+            Self::Disconnected => "disconnected".into(),
+            Self::Closed => "closed".into(),
+            Self::Idle => "idle".into(),
+            Self::Flowing => "flowing".into(),
+            Self::Paused(reason) => {
+                let mut status = String::from("暂停：");
+                for c in reason.chars() {
+                    if status.len() + c.len_utf8() > STATUS_BYTES {
+                        break;
+                    }
+                    status.push(c);
+                }
+                status
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EquipmentReading {
     pub temperature_k: Option<f64>,
@@ -333,7 +374,7 @@ impl EquipmentReading {
             && (0.0..=1e9).contains(&self.capacity_m3)
             && self.flow_m3_s.is_finite()
             && self.flow_m3_s.abs() <= 1e9
-            && self.status.len() <= 96
+            && self.status.len() <= STATUS_BYTES
             && self.thermal.as_ref().is_none_or(ThermalReading::valid)
     }
 }
@@ -486,5 +527,20 @@ impl Equipment {
             origin: self.origin,
             shape,
         }
+    }
+}
+
+#[cfg(test)]
+mod operating_state_tests {
+    use super::OperatingState;
+
+    #[test]
+    fn snapshot_labels_and_pause_byte_limit_are_stable() {
+        assert_eq!(OperatingState::Disconnected.status(), "disconnected");
+        assert_eq!(OperatingState::Closed.status(), "closed");
+        assert_eq!(OperatingState::from_flow(-0.0).status(), "idle");
+        assert_eq!(OperatingState::from_flow(-0.001).status(), "flowing");
+        let status = OperatingState::Paused(&"🙂".repeat(40)).status();
+        assert_eq!(status, format!("暂停：{}", "🙂".repeat(21)));
     }
 }

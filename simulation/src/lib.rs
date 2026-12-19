@@ -60,6 +60,15 @@ pub fn step_player_with_actors(
     step_with_geometry(body, input, flying, solid, actors, &[]);
 }
 
+/// Flight overrides floor contact. Ground contact for the next tick is
+/// computed by the shared collision step, never inferred from key presses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Locomotion {
+    Grounded,
+    Airborne,
+    Flying,
+}
+
 fn step_with_geometry(
     body: &mut Body,
     input: PlayerInput,
@@ -71,7 +80,12 @@ fn step_with_geometry(
     if !input.valid() {
         return;
     }
-    let vertical = if flying {
+    let mode = match (flying, body.grounded) {
+        (true, _) => Locomotion::Flying,
+        (false, true) => Locomotion::Grounded,
+        (false, false) => Locomotion::Airborne,
+    };
+    let vertical = if mode == Locomotion::Flying {
         f32::from(input.jump) - f32::from(input.descend)
     } else {
         0.0
@@ -80,18 +94,20 @@ fn step_with_geometry(
         (input.forward * input.forward + input.strafe * input.strafe + vertical * vertical)
             .sqrt()
             .max(1.0);
-    let speed = SPEED * if flying && input.sprint { 3.0 } else { 1.0 };
+    let speed = SPEED
+        * if mode == Locomotion::Flying && input.sprint {
+            3.0
+        } else {
+            1.0
+        };
     let (sin, cos) = input.yaw.sin_cos();
     body.velocity[0] = (sin * input.forward + cos * input.strafe) / length * speed;
     body.velocity[2] = (-cos * input.forward + sin * input.strafe) / length * speed;
-    if flying {
-        body.velocity[1] = vertical / length * speed;
-    } else {
-        if input.jump && body.grounded {
-            body.velocity[1] = 8.2;
-        }
-        body.velocity[1] = (body.velocity[1] - 23.0 * DT).max(-20.0);
-    }
+    body.velocity[1] = match mode {
+        Locomotion::Flying => vertical / length * speed,
+        Locomotion::Grounded if input.jump => 8.2 - 23.0 * DT,
+        Locomotion::Grounded | Locomotion::Airborne => (body.velocity[1] - 23.0 * DT).max(-20.0),
+    };
     physics::move_character(body, &solid, actors, equipment);
 }
 

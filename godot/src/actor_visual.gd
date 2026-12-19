@@ -14,7 +14,10 @@ var _phase := 0.0
 var _travel := 0.0
 var _stride := 0.0
 var _hurt := 0.0
-var _far := false
+enum Detail { NEAR, FAR }
+var _detail := Detail.NEAR
+var _far: bool:
+	get: return _detail == Detail.FAR
 var _lod_timer := 0.0
 var _torso: MeshInstance3D
 var _head: MeshInstance3D
@@ -109,10 +112,14 @@ func _reset_motion() -> void:
 		_pose()
 
 func _update_distance(distance_squared: float) -> void:
-	var far_now := distance_squared > (24.0 ** 2 if _far else 28.0 ** 2)
-	if far_now == _far:
-		return
-	_far = far_now
+	# Keep the current mesh inside the hysteresis band.
+	match _detail:
+		Detail.NEAR:
+			if distance_squared <= 28.0 ** 2: return
+			_detail = Detail.FAR
+		Detail.FAR:
+			if distance_squared > 24.0 ** 2: return
+			_detail = Detail.NEAR
 	_torso.visible = not _far
 	for leg in _legs:
 		leg.visible = not _far

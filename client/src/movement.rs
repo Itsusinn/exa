@@ -39,7 +39,7 @@ impl Movement {
         mut input: impl FnMut() -> PlayerInput,
     ) {
         self.sync(session);
-        if !session.model.ready || session.model.dead() {
+        if session.model.phase() != exa_client_core::voxel::WorldPhase::Playing {
             return;
         }
         self.accumulator = (self.accumulator + elapsed.clamp(0.0, 0.1)).min(0.1);
@@ -173,8 +173,7 @@ mod tests {
     fn full_send_queue_does_not_render_unaccepted_movement() {
         let mut session = Session::default();
         session.load_demo();
-        session.demo = false;
-        session.transport = Some(Box::new(Queue { full: true }));
+        session.attach_test_transport(Queue { full: true });
         let start = session.model.body;
         let mut movement = Movement::default();
         for _ in 0..30 {
@@ -189,8 +188,7 @@ mod tests {
     fn matching_ack_preserves_interpolation_between_prediction_steps() {
         let mut session = Session::default();
         session.load_demo();
-        session.demo = false;
-        session.transport = Some(Box::new(Queue { full: false }));
+        session.attach_test_transport(Queue { full: false });
         let mut movement = Movement::default();
         movement.advance(&mut session, DT, forward);
         let acknowledged = session.model.body;

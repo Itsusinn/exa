@@ -13,7 +13,6 @@ pub enum LocalEvent {
 pub struct LocalServer {
     events: mpsc::Receiver<LocalEvent>,
     shutdown: Option<oneshot::Sender<()>>,
-    pub stopping: bool,
 }
 
 impl LocalServer {
@@ -38,12 +37,10 @@ impl LocalServer {
         Ok(Self {
             events,
             shutdown: Some(shutdown),
-            stopping: false,
         })
     }
 
     pub fn stop(&mut self) {
-        self.stopping = true;
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }

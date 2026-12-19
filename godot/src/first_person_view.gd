@@ -20,7 +20,8 @@ var _phase := 0.0
 var _stride := 0.0
 var _lift := 0.0
 var _landing := 0.0
-var _airborne := false
+enum Motion { GROUNDED, AIRBORNE, FLYING }
+var _motion_phase := Motion.GROUNDED
 var _previous := Vector3.ZERO
 var _session := Vector2i(-1,-1)
 var _detailed: bool
@@ -58,7 +59,7 @@ func reset_view() -> void:
 	_stride = 0.0
 	_lift = 0.0
 	_landing = 0.0
-	_airborne = false
+	_motion_phase = Motion.GROUNDED
 	_gesture = Vector3.ZERO
 	_twist = Vector3.ZERO
 	_from_gesture = Vector3.ZERO
@@ -151,15 +152,17 @@ func _frame(fov: float, aspect: float) -> void:
 
 func _motion(travel: Vector3, grounded: bool, flying: bool, dt: float) -> void:
 	var distance := Vector2(travel.x,travel.z).length()
-	var walking := grounded and not flying
+	var previous := _motion_phase
+	_motion_phase = Motion.GROUNDED if grounded else Motion.AIRBORNE
+	if flying: _motion_phase = Motion.FLYING
+	var walking := _motion_phase == Motion.GROUNDED
 	var speed := minf(1.0,distance / maxf(dt * 3.0,0.001)) if walking else 0.0
 	_stride = move_toward(_stride,speed,dt * 7.0)
 	if walking:
 		_phase = fmod(_phase + distance * 2.9,TAU)
-	if _airborne and walking:
+	if previous == Motion.AIRBORNE and walking:
 		_landing = 1.0
-	_airborne = not grounded and not flying
-	var target := clampf(-travel.y / maxf(dt,0.001) * 0.025,-0.16,0.12) if _airborne else 0.0
+	var target := clampf(-travel.y / maxf(dt,0.001) * 0.025,-0.16,0.12) if _motion_phase == Motion.AIRBORNE else 0.0
 	_lift = lerpf(_lift,target,1.0 - exp(-14.0 * dt))
 	_landing = move_toward(_landing,0.0,dt * 4.2)
 	_switch = move_toward(_switch,0.0,dt * 5.0)

@@ -34,8 +34,32 @@ var last_selected_slot := -1
 var last_journal: Array = []
 var held_name: Label
 var container_panel: ContainerPanel
-var container_open := false
-var container_wanted := false
+# These views share the inventory layer. A closed or superseded request
+# must never reopen a chest from an unrelated snapshot.
+enum Overlay { NONE, INVENTORY, JOURNAL, REQUESTING_CHEST, CHEST }
+var overlay := Overlay.NONE
+var _requested_chest := Vector3i.ZERO
+var _requested_at := 0
+var container_open: bool:
+	get: return overlay == Overlay.CHEST
+	set(value):
+		if value: overlay = Overlay.CHEST
+		elif overlay == Overlay.CHEST: overlay = Overlay.NONE
+var container_wanted: bool:
+	get: return overlay == Overlay.REQUESTING_CHEST
+	set(value):
+		if value: overlay = Overlay.REQUESTING_CHEST
+		elif overlay == Overlay.REQUESTING_CHEST: overlay = Overlay.NONE
+var inventory_open: bool:
+	get: return overlay in [Overlay.INVENTORY, Overlay.JOURNAL]
+	set(value):
+		if value and overlay != Overlay.JOURNAL: overlay = Overlay.INVENTORY
+		elif not value and overlay in [Overlay.INVENTORY, Overlay.JOURNAL]: overlay = Overlay.NONE
+var log_open: bool:
+	get: return overlay == Overlay.JOURNAL
+	set(value):
+		if value and inventory_open: overlay = Overlay.JOURNAL
+		elif not value and overlay == Overlay.JOURNAL: overlay = Overlay.INVENTORY
 var container_target: Dictionary = {}
 var interaction_hint: InteractionHint
 var supporting_pipe := false
@@ -60,7 +84,6 @@ var worn_tool := false
 var held_until := 0
 var communications: VBoxContainer
 var log_button: Button
-var log_open := false
 var inventory_layer: PanelContainer
 var inventory_title: Label
 var inventory_close: Button
@@ -83,7 +106,6 @@ var reticle: Label
 var mouse_hint: Label
 var fov_slider: HSlider
 var gi_toggle: CheckButton
-var inventory_open := false
 var health_bar: ProgressBar
 var distant_loading: Label
 var distant_coverage_ratio := 1.0
@@ -342,6 +364,22 @@ func _submit_chat(text: String) -> void:
 	chat.clear()
 	chat.grab_focus()
 
+func request_chest(position: Vector3i, now: int) -> void:
+	_requested_chest = position
+	_requested_at = now
+	overlay = Overlay.REQUESTING_CHEST
+
+func chest_should_close(snapshot: Dictionary, now: int) -> bool:
+	match overlay:
+		Overlay.REQUESTING_CHEST:
+			if snapshot.get("position") == _requested_chest:
+				overlay = Overlay.CHEST
+			else:
+				return now - _requested_at > 3000
+		Overlay.CHEST:
+			return snapshot.get("position") != _requested_chest
+	return false
+
 func _toggle_journal() -> void:
 	log_open = not log_open
 	feedback.reveal(inventory_layer)
@@ -495,18 +533,18 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	successor_error = ""
 	var playing: bool = state.ready and not menu.visible and not equipment_open
 	var viewport_size := get_viewport().get_visible_rect().size
-	hotbar.visible = playing and not inventory_open and not container_open and not container_wanted
+	hotbar.visible = playing and overlay == Overlay.NONE
 	mouse_hint.visible = hotbar.visible and not captured
 	reticle.visible = captured and hotbar.visible
 	if state.ready: _update_hotbar(state, viewport_size)
 	_update_vitals(state, viewport_size)
-	var can_read := playing and inventory_open and not container_open and not container_wanted
+	var can_read := playing and inventory_open
 	if not can_read:
 		log_open = false
 		if not state.ready: chat.clear()
 	var opening_log := log_open and not communications.visible
 	communications.visible = log_open
-	panel.visible = playing and (inventory_open or container_open) and not log_open
+	panel.visible = playing and overlay in [Overlay.INVENTORY, Overlay.CHEST]
 	inventory_layer.visible = panel.visible or log_open
 	panel.carry.visible = panel.visible
 	log_button.visible = can_read

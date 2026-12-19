@@ -6,7 +6,7 @@ impl GameBridge {
     #[func]
     fn container_target(&self, yaw: f32, pitch: f32) -> VarDictionary {
         let m = &self.session.model;
-        if self.session.demo || !m.ready {
+        if self.session.demo() || !m.ready {
             return VarDictionary::new();
         }
         self.session.container_target(yaw, pitch).map_or_else(

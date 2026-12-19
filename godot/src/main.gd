@@ -21,7 +21,11 @@ var atmosphere: Atmosphere
 var weather_driver := preload("res://src/weather_driver.gd").new()
 var weather_views: Array[Node] = []
 var weather_frame: Dictionary = {}
-var _gi_pending := true
+enum GiPhase { WAITING_FOR_TERRAIN, RESIDENT, FILLING }
+var _gi_phase := GiPhase.WAITING_FOR_TERRAIN
+var _gi_pending: bool:
+	get: return _gi_phase == GiPhase.WAITING_FOR_TERRAIN
+	set(value): _gi_phase = GiPhase.WAITING_FOR_TERRAIN if value else GiPhase.RESIDENT
 var _gi_position := Vector3.INF
 var _gi_fill: Array[OmniLight3D] = []
 var _gi_frame := 0
@@ -70,24 +74,38 @@ var yaw := 0.0
 var pitch := -0.10
 var attack := false
 var pickup := false
-var captured := false
+enum Pointer { FREE, VIRTUAL, CAPTURED }
+var _pointer := Pointer.FREE
+var captured: bool:
+	get: return _pointer != Pointer.FREE
+	set(value):
+		# Scripted controls never acquire the user's desktop pointer.
+		if not value: _release_mouse()
+		elif _pointer == Pointer.FREE: _pointer = Pointer.VIRTUAL
+var _owns_pointer: bool:
+	get: return _pointer == Pointer.CAPTURED
 # Scripted runs exercise world controls without taking the desktop pointer.
 var _scripted_input := OS.get_cmdline_args().has("--script") or OS.get_cmdline_args().has("-s")
 var _auto_activate_controls := false
-var _owns_pointer := false
 var focused := true
 var capture_path := ""
 var capture_frames := 64
 var ready_frames := 0
-var capture_pending := false
-var capture_requires_world := false
+enum Capture { DISABLED, WAIT_MENU, WAIT_WORLD, CAPTURING, FINISHED }
+var _capture_phase := Capture.DISABLED
 var started := Time.get_ticks_msec()
 var options: Dictionary = {}
-var pending_action := ""
-var entering_game := false
-var was_ready := false
+enum Flow { HOME, ENTERING, WORLD, RETURNING, QUITTING }
+var flow := Flow.HOME
+var entering_game: bool:
+	get: return flow == Flow.ENTERING
+var pending_action: String:
+	get:
+		match flow:
+			Flow.RETURNING: return "home"
+			Flow.QUITTING: return "quit"
+		return ""
 var exit_code := 0
-var container_requested_at := 0
 var hotbar_cursor := 0
 var industry: Node3D
 var distillation: CanvasLayer
@@ -143,14 +161,16 @@ func _ready() -> void:
 	_apply_graphics_quality(hud.menu.shadows.selected, hud.menu.particles.selected)
 	get_tree().auto_accept_quit = false
 	options = _parse_options(OS.get_cmdline_user_args())
-	capture_requires_world = options.has("demo") or options.has("connect") or options.has("singleplayer")
 	if options.has("server"): hud.address.text = options.server
 	if options.has("name"): hud.player_name.text = options.name
 	if options.has("cert"): hud.certificate.text = options.cert
 	if options.has("fov"): hud.fov_slider.value = clampf(float(options.fov),55,100)
 	if options.has("yaw"): yaw = deg_to_rad(float(options.yaw))
 	if options.has("capture"): capture_path = options.capture
-	_scripted_input = _scripted_input or not capture_path.is_empty()
+	if not capture_path.is_empty():
+		var needs_world := options.has("demo") or options.has("connect") or options.has("singleplayer")
+		_capture_phase = Capture.WAIT_WORLD if needs_world else Capture.WAIT_MENU
+		_scripted_input = true
 	_auto_activate_controls = _scripted_input
 	if options.has("capture-frames"): capture_frames = clampi(int(options["capture-frames"]),1,4096)
 	if options.get("lighting", "gi") == "direct": hud.gi_toggle.button_pressed = false
@@ -179,13 +199,13 @@ func _sync_static_gi() -> void:
 	var feet: Vector3 = state.body_position
 	if feet.distance_squared_to(_gi_position) >= 16.0 * 16.0:
 		_stop_gi_fill()
-		_gi_pending = true
+		_gi_phase = GiPhase.WAITING_FOR_TERRAIN
 	_gi_position = feet
 	if not _gi_pending: return
 	if not _gi_destination_ready(feet):
 		if environment.sdfgi_enabled: environment.sdfgi_enabled = false
 		return
-	_gi_pending = false
+	_gi_phase = GiPhase.RESIDENT
 	# A vertical jump within resident columns needs no extra toggle.
 	if not environment.sdfgi_enabled and hud.gi_toggle.button_pressed:
 		_resume_static_gi()
@@ -207,7 +227,7 @@ func _resume_static_gi() -> void:
 
 func _reset_static_gi() -> void:
 	_stop_gi_fill()
-	_gi_pending = true
+	_gi_phase = GiPhase.WAITING_FOR_TERRAIN
 	_gi_position = Vector3.INF
 	if not state.get("ready",false):
 		environment.sdfgi_enabled = hud.gi_toggle.button_pressed
@@ -229,6 +249,7 @@ func _set_gi(enabled: bool) -> void:
 			light.omni_attenuation = 0.0
 			add_child(light)
 			_gi_fill.append(light)
+	_gi_phase = GiPhase.FILLING
 	_gi_frame = 0
 	for light in _gi_fill: light.show()
 	_step_gi_fill()
@@ -250,6 +271,7 @@ func _step_gi_fill() -> void:
 	_gi_frame += 1
 
 func _stop_gi_fill() -> void:
+	if _gi_phase == GiPhase.FILLING: _gi_phase = GiPhase.RESIDENT
 	if atmosphere: atmosphere.set_fill(0.0)
 	if RenderingServer.frame_post_draw.is_connected(_step_gi_fill):
 		RenderingServer.frame_post_draw.disconnect(_step_gi_fill)
@@ -379,6 +401,7 @@ func _append_surface(result: ArrayMesh, data: Dictionary, surface: ShaderMateria
 func _demo() -> void:
 	_release_mouse()
 	bridge.start_demo()
+	flow = Flow.WORLD
 	hud.inventory_open = false
 	hud.menu.hide()
 	hud.menu.in_game = true
@@ -389,7 +412,7 @@ func _connect_game(address: String, player_name: String, certificate: String) ->
 	_release_mouse()
 	bridge.connect_game(address,player_name,certificate)
 	hud.inventory_open = false
-	entering_game = true
+	flow = Flow.ENTERING
 	hud.menu.in_game = false
 	hud.menu.show_busy("正在连接服务器…")
 
@@ -400,7 +423,7 @@ func _singleplayer(survival := false) -> void:
 		save_path = "save/survival/world3d.bin" if survival else "save/world3d.bin"
 	bridge.start_singleplayer_mode(save_path, hud.player_name.text, survival)
 	hud.inventory_open = false
-	entering_game = true
+	flow = Flow.ENTERING
 	hud.menu.in_game = false
 	hud.menu.show_busy("正在进入世界…")
 
@@ -414,13 +437,12 @@ func _resume_game() -> void:
 	_sync_mouse_capture()
 
 func _leave_game(quit_game: bool) -> void:
-	if not pending_action.is_empty(): return
+	if flow in [Flow.RETURNING, Flow.QUITTING]: return
 	# A failed save stays visible. A subsequent explicit quit may still close the app.
 	if quit_game and state.get("local_error", false) and not state.get("local_running", false) and not state.get("shutdown_pending", false):
 		get_tree().quit()
 		return
-	entering_game = false
-	pending_action = "quit" if quit_game else "home"
+	flow = Flow.QUITTING if quit_game else Flow.RETURNING
 	_disconnect_game()
 	hud.menu.show_busy("正在退出…", false)
 
@@ -441,12 +463,11 @@ func _disconnect_game() -> void:
 
 func _release_mouse() -> void:
 	_reset_feedback()
-	captured = false
 	attack = false
 	pickup = false
 	if _owns_pointer:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		_owns_pointer = false
+	_pointer = Pointer.FREE
 	for action in ["forward","back","left","right","jump","descend","sprint"]: Input.action_release(action)
 	if is_instance_valid(bridge): bridge.clear_actions()
 
@@ -467,12 +488,14 @@ func _focus_gained() -> void:
 func _sync_mouse_capture(clicked := false) -> void:
 	var owner := get_viewport().gui_get_focus_owner()
 	var ui_focused := owner != null and owner.is_visible_in_tree()
-	var should_capture: bool = focused and state.get("ready",false) and not state.get("dead",false) and pending_action.is_empty() and not entering_game and not hud.menu.visible and not hud.inventory_open and not hud.container_wanted and not hud.container_open and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused
+	var should_capture: bool = (focused and flow == Flow.WORLD and state.get("ready",false)
+		and not state.get("dead",false) and not hud.menu.visible and hud.overlay == HudScript.Overlay.NONE
+		and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused)
 	if should_capture and not captured and (clicked or _auto_activate_controls):
-		captured = true
+		_pointer = Pointer.VIRTUAL
 		if clicked and not _scripted_input and DisplayServer.get_name() != "headless":
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-			_owns_pointer = true
+			_pointer = Pointer.CAPTURED
 	elif not should_capture and captured:
 		_release_mouse()
 
@@ -507,9 +530,7 @@ func _open_container() -> void:
 		return
 	var target := bridge.container_target(yaw,pitch)
 	if target.is_empty(): return
-	hud.container_wanted = true
-	container_requested_at = Time.get_ticks_msec()
-	hud.inventory_open = false
+	hud.request_chest(target.position, Time.get_ticks_msec())
 	bridge.open_container(target.position)
 	_release_mouse()
 
@@ -561,7 +582,7 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			_release_mouse()
-			if pending_action.is_empty() and not entering_game:
+			if flow in [Flow.HOME, Flow.WORLD]:
 				if hud.menu.visible:
 					if hud.menu.page == "settings": hud.menu.show_page(hud.menu.return_page)
 					elif hud.menu.page in ["singleplayer", "multiplayer"]: hud.menu.show_page("home")
@@ -690,10 +711,43 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif captured and event.button_index == MOUSE_BUTTON_WHEEL_UP: _select_hotbar(hotbar_cursor-1)
 		elif captured and event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _select_hotbar(hotbar_cursor+1)
 
+func _update_flow(was_ready: bool) -> void:
+	match flow:
+		Flow.RETURNING, Flow.QUITTING:
+			hud.menu.set_feedback(state.status)
+			if state.local_running or state.shutdown_pending: return
+			var exiting := flow == Flow.QUITTING
+			flow = Flow.HOME
+			hud.menu.in_game = false
+			hud.menu.show_page("home")
+			if state.local_error:
+				hud.menu.set_feedback(state.status + "\n未自动退出，请检查存档错误。")
+			elif exiting: get_tree().quit(exit_code)
+		Flow.ENTERING:
+			hud.menu.set_feedback(state.status)
+			if state.ready:
+				flow = Flow.WORLD
+				hud.menu.in_game = true
+				hud.menu.hide()
+			elif not state.connected and not state.local_running:
+				flow = Flow.HOME
+				hud.menu.show_page("home")
+				hud.menu.set_feedback(state.status)
+		Flow.WORLD:
+			if was_ready and not state.ready:
+				flow = Flow.HOME
+				_reset_static_gi()
+				vegetation.clear()
+				_release_mouse()
+				hud.inventory_open = false
+				hud.menu.in_game = false
+				hud.menu.show_page("home")
+				hud.menu.set_feedback(state.status)
+
 func _process(delta: float) -> void:
 	_sync_mouse_capture()
 	var controls := {"yaw": yaw, "pitch": pitch}
-	if captured and focused and not hud.inventory_open and not hud.menu.visible and not hud.container_wanted and not hud.container_open and not industry.opened and not industry.build_opened and not distillation.opened:
+	if captured:
 		controls.forward = Input.get_action_strength("forward") - Input.get_action_strength("back")
 		controls.strafe = Input.get_action_strength("right") - Input.get_action_strength("left")
 		controls.jump = Input.is_action_pressed("jump")
@@ -706,6 +760,7 @@ func _process(delta: float) -> void:
 	attack = false
 	pickup = false
 	var previous := state
+	var was_ready: bool = state.get("ready", false)
 	var was_dead: bool = state.get("dead", false)
 	state = bridge.advance(delta,controls)
 	if state.dead and state.ready and (not was_dead or not was_ready):
@@ -723,47 +778,15 @@ func _process(delta: float) -> void:
 		yaw = state.spawn_rotation.x
 		pitch = state.spawn_rotation.y
 		hotbar_cursor = state.selected_slot
-	var first_ready: bool = state.ready and not was_ready
-	if hud.container_wanted and not state.container.is_empty():
-		hud.container_open = true
-	elif hud.container_open and state.container.is_empty():
+	var first_ready: bool = state.ready and (not was_ready or state.generation != previous.generation)
+	if not state.ready or hud.chest_should_close(state.container, Time.get_ticks_msec()):
 		_close_container()
-	elif hud.container_wanted and Time.get_ticks_msec() - container_requested_at > 3000:
-		_close_container()
-	if not state.ready: _close_container()
 	if not state.ready: industry.close()
 	distillation.update_view(self)
 	hud.container_target = bridge.container_target(yaw,pitch) if captured else {}
 	hud.block_target = bridge.block_target(yaw,pitch) if captured else {}
 	hud.equipment_target = bridge.equipment_target(yaw,pitch) if captured else {}
-	if not pending_action.is_empty():
-		hud.menu.set_feedback(state.status)
-		if not state.local_running and not state.shutdown_pending:
-			var action := pending_action
-			pending_action = ""
-			hud.menu.in_game = false
-			hud.menu.show_page("home")
-			if state.local_error:
-				hud.menu.set_feedback(state.status + "\n未自动退出，请检查存档错误。")
-			elif action == "quit": get_tree().quit(exit_code)
-	elif entering_game:
-		hud.menu.set_feedback(state.status)
-		if state.ready:
-			entering_game = false
-			hud.menu.in_game = true
-			hud.menu.hide()
-		elif not state.connected and not state.local_running:
-			entering_game = false
-			hud.menu.show_page("home")
-			hud.menu.set_feedback(state.status)
-	elif was_ready and not state.ready:
-		_reset_static_gi()
-		vegetation.clear()
-		_release_mouse()
-		hud.menu.in_game = false
-		hud.menu.show_page("home")
-		hud.menu.set_feedback(state.status)
-	was_ready = state.ready
+	_update_flow(was_ready)
 	_sync_mouse_capture()
 	var next_revision := Vector2i(state.generation,state.revision)
 	if revision.x != next_revision.x:
@@ -787,7 +810,7 @@ func _process(delta: float) -> void:
 		hud.equipment_placement = industry.placement
 		hud.pipe_route = industry.route_state
 		ready_frames += 1
-	elif hud.menu.visible and hud.menu.page == "home" and not entering_game:
+	elif flow == Flow.HOME and hud.menu.visible and hud.menu.page == "home":
 		ready_frames += 1
 	if v6_enabled:
 		_present_feedback(previous,delta)
@@ -799,14 +822,14 @@ func _process(delta: float) -> void:
 			_reset_weather()
 	hud.distant_coverage_ratio = distant.coverage_ratio
 	hud.update_state(state,captured)
-	if not capture_path.is_empty() and not capture_pending:
+	if _capture_phase in [Capture.WAIT_MENU, Capture.WAIT_WORLD]:
 		if Time.get_ticks_msec() - started > 120000:
 			push_error("Capture timed out waiting for world")
-			capture_pending = true
+			_capture_phase = Capture.FINISHED
 			exit_code = 1
 			_leave_game(true)
-		elif (state.ready or (not capture_requires_world and hud.menu.visible and hud.menu.page == "home")) and ready_frames >= capture_frames and terrain_pending.is_empty():
-			capture_pending = true
+		elif (state.ready or (_capture_phase == Capture.WAIT_MENU and hud.menu.visible and hud.menu.page == "home")) and ready_frames >= capture_frames and terrain_pending.is_empty():
+			_capture_phase = Capture.CAPTURING
 			_capture()
 
 func _present_feedback(previous: Dictionary, delta: float) -> void:
@@ -1056,6 +1079,7 @@ func _capture() -> void:
 	var image := get_viewport().get_texture().get_image()
 	var error := image.save_png(capture_path)
 	if error != OK: push_error("Capture save failed: %s" % error)
+	_capture_phase = Capture.FINISHED
 	exit_code = 0 if error == OK else 1
 	_leave_game(true)
 

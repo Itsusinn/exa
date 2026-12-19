@@ -32,16 +32,17 @@ impl VoxelWorld {
                 let _ = p.tx.try_send(ServerMessage::PipeRouteReply(PipeRouteReply {
                     request_id,
                     stage: PipeRouteStage::Rejected,
-                    anchor: p.pipe_start,
+                    anchor: p.pipe_start(),
                     message: "铺管请求已过期。".into(),
                 }));
                 return;
             }
         }
+        let previous = p.pipe_start();
         let result = self.apply_pipe_command(player, command);
-        let (stage, mut message) = match result {
-            Ok(stage) => (stage, String::new()),
-            Err(e) => (PipeRouteStage::Rejected, e.to_string()),
+        let (stage, anchor, mut message) = match result {
+            Ok((stage, anchor)) => (stage, anchor, String::new()),
+            Err(e) => (PipeRouteStage::Rejected, previous, e.to_string()),
         };
         while message.len() > 256 {
             message.pop();
@@ -52,7 +53,7 @@ impl VoxelWorld {
         let reply = PipeRouteReply {
             request_id,
             stage,
-            anchor: p.pipe_start,
+            anchor,
             message,
         };
         p.container_error = reply.message.clone();
@@ -64,11 +65,10 @@ impl VoxelWorld {
         &mut self,
         player: u32,
         command: EquipmentCommand,
-    ) -> Result<PipeRouteStage> {
+    ) -> Result<(PipeRouteStage, Option<PipeAnchor>)> {
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         if matches!(command, EquipmentCommand::CancelPipe { .. }) {
-            self.players.get_mut(&player).unwrap().pipe_start = None;
-            return Ok(PipeRouteStage::Cancelled);
+            return Ok((PipeRouteStage::Cancelled, None));
         }
         anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法铺管。");
         anyhow::ensure!(
@@ -85,8 +85,7 @@ impl VoxelWorld {
                 let anchor = pipe_route::resolve_anchor(&self.terrain, p.body.position, yaw, pitch)
                     .map_err(anyhow::Error::msg)?;
                 self.require_open_pipe_anchor(anchor)?;
-                self.players.get_mut(&player).unwrap().pipe_start = Some(anchor);
-                Ok(PipeRouteStage::Started)
+                Ok((PipeRouteStage::Started, Some(anchor)))
             }
             EquipmentCommand::LayPipe {
                 start,
@@ -97,7 +96,7 @@ impl VoxelWorld {
                 inventory_revision,
                 ..
             } => {
-                anyhow::ensure!(p.pipe_start == Some(start), "铺管起点与服务端记录不符。");
+                anyhow::ensure!(p.pipe_start() == Some(start), "铺管起点与服务端记录不符。");
                 self.require_open_pipe_anchor(start)?;
                 self.require_open_pipe_anchor(end)?;
                 let start_port = self.pipe_anchor_port(start)?;
@@ -206,8 +205,7 @@ impl VoxelWorld {
                 let p = self.players.get_mut(&player).unwrap();
                 p.inventory = bag;
                 p.edit_after = self.tick + 6;
-                p.pipe_start = None;
-                Ok(PipeRouteStage::Laid)
+                Ok((PipeRouteStage::Laid, None))
             }
             _ => unreachable!(),
         }
@@ -241,7 +239,7 @@ impl VoxelWorld {
             .players
             .iter()
             .filter_map(|(&id, p)| {
-                p.pipe_start
+                p.pipe_start()
                     .filter(|anchor| {
                         p.hp <= 0
                             || self.pipe_anchor_port(*anchor).is_err()
@@ -261,7 +259,7 @@ impl VoxelWorld {
         let Some(p) = self.players.get_mut(&player) else {
             return;
         };
-        if p.pipe_start.take().is_none() {
+        if p.pipe_start().is_none() {
             return;
         }
         if let Some(last) = &p.pipe_reply {
@@ -362,7 +360,7 @@ mod tests {
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Started
         );
-        w.players[&1].pipe_start.unwrap()
+        w.players[&1].pipe_start().unwrap()
     }
     fn lay(w: &mut VoxelWorld, start: PipeAnchor, request_id: u64) -> EquipmentCommand {
         w.players.get_mut(&1).unwrap().body.position = [0.5, 82.0, 2.5];
@@ -448,7 +446,7 @@ mod tests {
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Rejected
         );
-        assert!(w.players[&1].pipe_start.is_none());
+        assert!(w.players[&1].pipe_start().is_none());
         assert_eq!(w.players[&1].inventory, initial_bag);
         assert_eq!(w.terrain.equipment, facts);
         assert_eq!(w.next_equipment_id, 3);
@@ -465,7 +463,7 @@ mod tests {
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Started
         );
-        let start = w.players[&1].pipe_start.unwrap();
+        let start = w.players[&1].pipe_start().unwrap();
         w.players.get_mut(&1).unwrap().inventory.selected = 0;
         let command = lay(&mut w, start, 3);
         let bag = w.players[&1].inventory.clone();
@@ -474,7 +472,7 @@ mod tests {
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Rejected
         );
-        assert_eq!(w.players[&1].pipe_start, Some(start));
+        assert_eq!(w.players[&1].pipe_start(), Some(start));
         assert_eq!(w.players[&1].inventory, bag);
         assert_eq!(w.terrain.equipment, facts);
         assert_eq!(w.next_equipment_id, 3);
@@ -483,7 +481,7 @@ mod tests {
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Cancelled
         );
-        assert!(w.players[&1].pipe_start.is_none());
+        assert!(w.players[&1].pipe_start().is_none());
         assert_eq!(w.players[&1].inventory, bag);
     }
     #[test]
@@ -499,7 +497,7 @@ mod tests {
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Rejected
         );
-        assert_eq!(w.players[&1].pipe_start, Some(start));
+        assert_eq!(w.players[&1].pipe_start(), Some(start));
         assert_eq!(w.terrain.equipment, facts);
         assert_eq!(w.players[&1].inventory, bag);
         assert_eq!(w.next_equipment_id, 3);
@@ -530,15 +528,20 @@ mod tests {
         assert_eq!(w.terrain.equipment.len(), 2);
         w.players.get_mut(&1).unwrap().hp = 0;
         w.tick();
-        assert!(w.players[&1].pipe_start.is_none());
+        assert!(w.players[&1].pipe_start().is_none());
         assert_eq!(
             w.players[&1].pipe_reply.as_ref().unwrap().stage,
             PipeRouteStage::Cancelled
         );
-        w.players.get_mut(&1).unwrap().pipe_start = Some(start);
+        w.players.get_mut(&1).unwrap().pipe_reply = Some(PipeRouteReply {
+            request_id: 3,
+            stage: PipeRouteStage::Started,
+            anchor: Some(start),
+            message: String::new(),
+        });
         w.players.get_mut(&1).unwrap().body.position = [40.0, 81.0, 0.5];
         w.expire_pipe_starts();
-        assert!(w.players[&1].pipe_start.is_none());
+        assert!(w.players[&1].pipe_start().is_none());
     }
     #[test]
     fn rack_and_horizontal_pipe_share_one_cell_and_roundtrip_without_refunds() {

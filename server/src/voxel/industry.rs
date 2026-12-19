@@ -686,7 +686,7 @@ impl VoxelWorld {
                     volume_m3: 0.0,
                     capacity_m3: 0.0,
                     flow_m3_s: 0.0,
-                    status: bounded_status(&error),
+                    status: OperatingState::Paused(&error).status(),
                     thermal: None,
                 };
                 if ids
@@ -812,17 +812,6 @@ impl VoxelWorld {
         self.industry_ledger = archive.ledger;
         Ok(())
     }
-}
-
-fn bounded_status(error: &str) -> String {
-    let mut status = String::from("暂停：");
-    for c in error.chars() {
-        if status.len() + c.len_utf8() > 96 {
-            break;
-        }
-        status.push(c);
-    }
-    status
 }
 
 #[cfg(test)]

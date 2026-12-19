@@ -100,13 +100,13 @@ impl GameBridge {
 
     #[func]
     fn distillation_state(&self) -> VarDictionary {
-        let mut state = vdict! {"open" => self.session.distillation_open,
-        "pending" => self.session.distillation_pending,
+        let mut state = vdict! {"open" => self.session.distillation_open(),
+        "pending" => self.session.distillation_pending(),
         "local_message" => self.session.distillation_message.as_str()};
-        if let Some(spec) = &self.session.distillation_spec {
+        if let Some(spec) = self.session.distillation_spec() {
             state.set("submitted_spec", &distillation_spec_dictionary(spec));
         }
-        let Some(reply) = &self.session.distillation_reply else {
+        let Some(reply) = self.session.distillation_reply() else {
             return state;
         };
         state.set("request_id", reply.request_id as i64);

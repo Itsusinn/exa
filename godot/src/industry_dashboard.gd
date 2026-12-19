@@ -5,7 +5,6 @@ const Kind = preload("res://src/industry_models.gd").Kind
 const Instruments = preload("res://src/industry_instruments.gd")
 const ORANGE := Color("eea065")
 const COOL := Color("80bdeb")
-const STATES := {"disconnected":"未连通","closed":"已隔离","flowing":"输送中","idle":"静止"}
 var header := VBoxContainer.new()
 var heading: Label
 var setting: Label
@@ -88,7 +87,7 @@ func _face(normal: Vector3i) -> String:
 # one validity policy. A sample with no heat transfer may still have one live side.
 static func live_reading(device: Dictionary) -> Dictionary:
 	var sample: Dictionary = device.get("reading",{})
-	if device.planning or device.kind == Kind.PIPE_RACK or not STATES.has(sample.get("status","")):
+	if device.planning or device.kind == Kind.PIPE_RACK or Instruments.sample_state(sample.get("status","")) != Instruments.Sample.LIVE:
 		return {}
 	return sample
 
@@ -100,7 +99,7 @@ static func status_text(kind: int, state: String) -> String:
 	# Signed passage rates can cancel out in the aggregate device status.
 	if state in ["idle","flowing"] and kind in [Kind.HEAT_EXCHANGER,Kind.CONDENSER]:
 		return "双流道独立计量"
-	return STATES.get(state,state if state else "等待运行读数")
+	return Instruments.STATUS_LABELS.get(state,state if state else "等待运行读数")
 
 func display(device: Dictionary, supported_pipe: bool) -> void:
 	snapshot = device
@@ -108,7 +107,7 @@ func display(device: Dictionary, supported_pipe: bool) -> void:
 	var reading := live_reading(device)
 	var thermal := heat_reading(reading)
 	var state: String = device.get("reading",{}).get("status","")
-	var paused := state.begins_with("暂停")
+	var paused := Instruments.sample_state(state) == Instruments.Sample.PAUSED
 	var storage: bool = device.tank or kind == Kind.REBOILER
 	var tag: String = Instruments.TAGS.get(kind,"").get_slice(" ",0)
 	heading.text = "%s  #%d" % [(tag + "  " if tag else "") + device.name,device.id]

@@ -71,8 +71,8 @@ impl GameBridge {
         } else {
             s.pipe_status.clone()
         };
-        vdict! {"active"=>s.pipe_mode,"pending"=>s.pipe_pending.is_some(),"revision"=>s.pipe_plan_revision as i64,
-        "start"=>&anchor(s.pipe_start),"target"=>&anchor(s.pipe_target),"cells"=>&cells,
+        vdict! {"active"=>s.pipe_mode(),"pending"=>s.pipe_pending().is_some(),"revision"=>s.pipe_plan_revision as i64,
+        "start"=>&anchor(s.pipe_start()),"target"=>&anchor(s.pipe_target),"cells"=>&cells,
         "length"=>s.pipe_plan.len() as i64,"elbows"=>s.pipe_plan.iter().filter(|(_,ends)|ends[0]/2!=ends[1]/2).count() as i64,
         "materials"=>s.pipe_plan.len() as i64,"held"=>held as i64,"valid"=>!s.pipe_plan.is_empty() && enough,"message"=>status}
     }
@@ -88,9 +88,9 @@ impl GameBridge {
         pump_reversed: bool,
         yaw: f32,
         pitch: f32,
-    ) {
+    ) -> bool {
         if id <= 0 || revision < 0 || !opening.is_finite() || !(0.0..=1.0).contains(&opening) {
-            return;
+            return false;
         }
         self.session
             .configure_equipment(exa_protocol::EquipmentCommand::Configure {
@@ -101,7 +101,7 @@ impl GameBridge {
                 pump_reversed,
                 yaw,
                 pitch,
-            });
+            })
     }
 
     #[func]
@@ -234,12 +234,12 @@ impl GameBridge {
         target_temperature_k: f64,
         yaw: f32,
         pitch: f32,
-    ) {
+    ) -> bool {
         let mode = match mode {
             0 => exa_protocol::HeatControlMode::Off,
             1 => exa_protocol::HeatControlMode::Manual,
             2 => exa_protocol::HeatControlMode::OutletTemperature,
-            _ => return,
+            _ => return false,
         };
         if id <= 0
             || revision < 0
@@ -248,7 +248,7 @@ impl GameBridge {
             || !target_temperature_k.is_finite()
             || !(250.0..=600.0).contains(&target_temperature_k)
         {
-            return;
+            return false;
         }
         self.session
             .configure_equipment(exa_protocol::EquipmentCommand::ConfigureThermal {
@@ -261,7 +261,7 @@ impl GameBridge {
                     duty_fraction,
                     target_temperature_k,
                 },
-            });
+            })
     }
 
     #[func]
@@ -355,8 +355,8 @@ impl GameBridge {
 
     #[func]
     fn assembly_report(&self) -> VarDictionary {
-        let Some(report) = &self.session.assembly_report else {
-            return vdict! { "pending" => self.session.assembly_pending };
+        let Some(report) = self.session.assembly_report() else {
+            return vdict! { "pending" => self.session.assembly_pending() };
         };
         let lines: VarArray = report.lines.iter().map(|line| vdict! {
             "port" => i32::from(line.port), "tank_id" => line.tank_id.unwrap_or(0) as i64,

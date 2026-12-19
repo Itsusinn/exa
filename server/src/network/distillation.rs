@@ -19,12 +19,31 @@ struct Session {
     connection: quinn::Connection,
     latest: Option<DistillationReply>,
 }
+// Cancelling revokes publication immediately. The worker still owns the
+// only compute slot until poll observes that its handle has finished.
+enum Delivery {
+    Running {
+        player: u32,
+        request: u64,
+        cancelled: Arc<AtomicBool>,
+    },
+    Cancelling,
+}
+
 struct Job {
-    player: u32,
-    request: u64,
-    cancelled: Arc<AtomicBool>,
+    delivery: Delivery,
     worker: JoinHandle<Result<DistillationResult, String>>,
 }
+
+impl Job {
+    fn cancel(&mut self) {
+        if let Delivery::Running { cancelled, .. } = &self.delivery {
+            cancelled.store(true, Ordering::Relaxed);
+            self.delivery = Delivery::Cancelling;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct DesignService {
     sessions: HashMap<u32, Session>,
@@ -48,12 +67,19 @@ impl DesignService {
     }
     pub(super) fn unregister(&mut self, player: u32) {
         self.sessions.remove(&player);
-        if let Some(job) = &self.job {
-            if job.player == player {
-                job.cancelled.store(true, Ordering::Relaxed);
+        self.cancel_for(player, None);
+    }
+
+    fn cancel_for(&mut self, player: u32, request: Option<u64>) {
+        if let Some(job) = &mut self.job {
+            if matches!(job.delivery, Delivery::Running {player: owner, request: id, ..}
+                if owner == player && request.is_none_or(|wanted| id == wanted))
+            {
+                job.cancel();
             }
         }
     }
+
     fn send(&self, player: u32, reply: DistillationReply) {
         if let Some(session) = self.sessions.get(&player) {
             if session
@@ -92,11 +118,7 @@ impl DesignService {
                         self.send(player, last);
                         return;
                     }
-                    if let Some(job) = &self.job {
-                        if job.player == player && job.request == request {
-                            job.cancelled.store(true, Ordering::Relaxed);
-                        }
-                    }
+                    self.cancel_for(player, Some(request));
                     self.publish(
                         player,
                         reply(request, DistillationStatus::Cancelled, "计算已取消。"),
@@ -128,11 +150,7 @@ impl DesignService {
                 }
                 // A newer request supersedes the previous one, but its worker
                 // still occupies the only slot until cooperative cancellation ends.
-                if let Some(job) = &self.job {
-                    if job.player == player {
-                        job.cancelled.store(true, Ordering::Relaxed);
-                    }
-                }
+                self.cancel_for(player, None);
                 if !spec.valid() {
                     self.publish(
                         player,
@@ -162,9 +180,11 @@ impl DesignService {
                         .unwrap_or_else(|_| Err("设计计算异常，未发布任何结果。".into()))
                 });
                 self.job = Some(Job {
-                    player,
-                    request,
-                    cancelled,
+                    delivery: Delivery::Running {
+                        player,
+                        request,
+                        cancelled,
+                    },
                     worker,
                 });
                 self.publish(
@@ -192,40 +212,42 @@ impl DesignService {
             .worker
             .await
             .unwrap_or_else(|_| Err("设计后台任务失败。".into()));
+        let Delivery::Running {
+            player, request, ..
+        } = job.delivery
+        else {
+            return;
+        };
         let Some(latest) = self
             .sessions
-            .get(&job.player)
+            .get(&player)
             .and_then(|session| session.latest.as_ref())
         else {
             return;
         };
-        if latest.request_id != job.request || latest.status != DistillationStatus::Running {
+        if latest.request_id != request || latest.status != DistillationStatus::Running {
             return;
         }
-        let answer = if job.cancelled.load(Ordering::Relaxed) {
-            reply(job.request, DistillationStatus::Cancelled, "计算已取消。")
-        } else {
-            match result {
-                Ok(result) if result.valid() => DistillationReply {
-                    request_id: job.request,
-                    status: DistillationStatus::Completed,
-                    message: "计算完成，组分、能量与相平衡校验通过。".into(),
-                    result: Some(result),
-                },
-                Ok(_) => reply(
-                    job.request,
-                    DistillationStatus::Failed,
-                    "计算结果超出允许范围，未发布。",
-                ),
-                Err(error) => reply(job.request, DistillationStatus::Failed, &error),
-            }
+        let answer = match result {
+            Ok(result) if result.valid() => DistillationReply {
+                request_id: request,
+                status: DistillationStatus::Completed,
+                message: "计算完成，组分、能量与相平衡校验通过。".into(),
+                result: Some(result),
+            },
+            Ok(_) => reply(
+                request,
+                DistillationStatus::Failed,
+                "计算结果超出允许范围，未发布。",
+            ),
+            Err(error) => reply(request, DistillationStatus::Failed, &error),
         };
-        self.publish(job.player, answer);
+        self.publish(player, answer);
     }
     pub(super) async fn shutdown(&mut self) {
         self.sessions.clear();
-        if let Some(job) = self.job.take() {
-            job.cancelled.store(true, Ordering::Relaxed);
+        if let Some(mut job) = self.job.take() {
+            job.cancel();
             let _ = job.worker.await;
         }
     }
@@ -260,13 +282,22 @@ mod tests {
         let mut service = DesignService {
             sessions: HashMap::new(),
             job: Some(Job {
-                player: 9,
-                request: 1,
-                cancelled: cancelled.clone(),
+                delivery: Delivery::Running {
+                    player: 9,
+                    request: 1,
+                    cancelled: cancelled.clone(),
+                },
                 worker,
             }),
         };
+        service.cancel_for(9, Some(2));
+        service.unregister(10);
+        assert!(!cancelled.load(Ordering::Relaxed));
         service.unregister(9);
+        assert!(matches!(
+            service.job.as_ref().unwrap().delivery,
+            Delivery::Cancelling
+        ));
         assert!(cancelled.load(Ordering::Relaxed));
         service.poll().await;
         assert!(
