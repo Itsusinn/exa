@@ -125,8 +125,11 @@ impl Peer {
             .position(|i| i.as_ref().is_some_and(|i| i.item_id == kind.item_id()))
             .unwrap() as u8;
         assert!(slot < 9);
-        self.send(ClientMessage::Inventory(InventoryCommand::Select { slot }))
-            .await;
+        self.send(ClientMessage::Inventory(
+            0,
+            InventoryCommand::Select { slot },
+        ))
+        .await;
         self.wait(|m| m.inventory.selected == slot).await;
         let m = self.model.lock().await;
         let (yaw, pitch) = aim(
@@ -137,17 +140,20 @@ impl Peer {
                 origin[2] as f32 + 0.5,
             ],
         );
-        ClientMessage::Equipment(EquipmentCommand::Place {
-            target: [origin[0], origin[1] - 1, origin[2]],
-            yaw,
-            pitch,
-            kind,
-            axis: 0,
-            tank_size: None,
-            column_design: design,
-            inventory_revision: m.inventory.revision,
-            slot,
-        })
+        ClientMessage::Equipment(
+            0,
+            EquipmentCommand::Place {
+                target: [origin[0], origin[1] - 1, origin[2]],
+                yaw,
+                pitch,
+                kind,
+                axis: 0,
+                tank_size: None,
+                column_design: design,
+                inventory_revision: m.inventory.revision,
+                slot,
+            },
+        )
     }
     async fn build(&mut self, kind: EquipmentKind, origin: [i32; 3]) -> u64 {
         self.teleport([origin[0] as f32 + 0.5, origin[1] as f32, 13.5])
@@ -177,13 +183,16 @@ impl Peer {
                 d.origin[2] as f32 + 1.0,
             ],
         );
-        let message = ClientMessage::Equipment(EquipmentCommand::CheckAssembly {
-            request_id,
-            id,
-            revision: d.revision,
-            yaw,
-            pitch,
-        });
+        let message = ClientMessage::Equipment(
+            0,
+            EquipmentCommand::CheckAssembly {
+                request_id,
+                id,
+                revision: d.revision,
+                yaw,
+                pitch,
+            },
+        );
         drop(m);
         self.send(message).await;
         self.wait(|m| {
@@ -422,7 +431,7 @@ async fn column_construction_and_external_connections_emit_graphics_fixture() {
             inventory_revision: m.inventory.revision,
         };
         drop(m);
-        a.send(ClientMessage::Equipment(remove)).await;
+        a.send(ClientMessage::Equipment(0, remove)).await;
         a.wait(|m| !m.terrain.equipment.contains_key(&breakable))
             .await;
         b.wait(|m| {

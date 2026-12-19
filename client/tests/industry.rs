@@ -29,8 +29,11 @@ impl Peer {
             .iter()
             .position(|item| item.as_ref().is_some_and(|item| item.item_id == name))
             .unwrap() as u8;
-        self.send(ClientMessage::Inventory(InventoryCommand::Select { slot }))
-            .await;
+        self.send(ClientMessage::Inventory(
+            0,
+            InventoryCommand::Select { slot },
+        ))
+        .await;
         self.wait(|m| m.inventory.selected == slot).await;
     }
 
@@ -58,11 +61,14 @@ impl Peer {
 
     async fn begin_pipe(&mut self, request_id: u64, anchor: PipeAnchor) {
         let (yaw, pitch) = self.point_port(anchor).await;
-        self.send(ClientMessage::Equipment(EquipmentCommand::BeginPipe {
-            request_id,
-            yaw,
-            pitch,
-        }))
+        self.send(ClientMessage::Equipment(
+            0,
+            EquipmentCommand::BeginPipe {
+                request_id,
+                yaw,
+                pitch,
+            },
+        ))
         .await;
         self.wait(|m| {
             m.pipe_reply
@@ -169,8 +175,11 @@ impl Peer {
             .position(|item| item.as_ref().is_some_and(|i| i.item_id == name))
             .unwrap() as u8;
         assert!(slot < HOTBAR_SLOTS as u8);
-        self.send(ClientMessage::Inventory(InventoryCommand::Select { slot }))
-            .await;
+        self.send(ClientMessage::Inventory(
+            0,
+            InventoryCommand::Select { slot },
+        ))
+        .await;
         self.wait(|m| m.inventory.selected == slot).await;
         let m = self.model.lock().await;
         let (yaw, pitch) = aim(
@@ -183,17 +192,20 @@ impl Peer {
         );
         let inventory_revision = m.inventory.revision;
         drop(m);
-        self.send(ClientMessage::Equipment(EquipmentCommand::Place {
-            target,
-            yaw,
-            pitch,
-            kind,
-            axis,
-            tank_size,
-            column_design: None,
-            inventory_revision,
-            slot,
-        }))
+        self.send(ClientMessage::Equipment(
+            0,
+            EquipmentCommand::Place {
+                target,
+                yaw,
+                pitch,
+                kind,
+                axis,
+                tank_size,
+                column_design: None,
+                inventory_revision,
+                slot,
+            },
+        ))
         .await;
     }
 
@@ -231,15 +243,18 @@ impl Peer {
     async fn configure(&mut self, id: u64, enabled: bool, opening: f64, reversed: bool) {
         let device = self.model.lock().await.terrain.equipment[&id].clone();
         let (yaw, pitch) = self.point_at(&device).await;
-        self.send(ClientMessage::Equipment(EquipmentCommand::Configure {
-            id,
-            revision: device.revision,
-            yaw,
-            pitch,
-            enabled,
-            opening,
-            pump_reversed: reversed,
-        }))
+        self.send(ClientMessage::Equipment(
+            0,
+            EquipmentCommand::Configure {
+                id,
+                revision: device.revision,
+                yaw,
+                pitch,
+                enabled,
+                opening,
+                pump_reversed: reversed,
+            },
+        ))
         .await;
         self.wait(|m| m.terrain.equipment[&id].revision > device.revision)
             .await;
@@ -249,6 +264,7 @@ impl Peer {
         let device = self.model.lock().await.terrain.equipment[&id].clone();
         let (yaw, pitch) = self.point_at(&device).await;
         self.send(ClientMessage::Equipment(
+            0,
             EquipmentCommand::ConfigureThermal {
                 id,
                 revision: device.revision,
@@ -265,13 +281,16 @@ impl Peer {
     async fn check_assembly(&mut self, id: u64, request_id: u64) -> AssemblyReport {
         let device = self.model.lock().await.terrain.equipment[&id].clone();
         let (yaw, pitch) = self.point_at(&device).await;
-        self.send(ClientMessage::Equipment(EquipmentCommand::CheckAssembly {
-            request_id,
-            id,
-            revision: device.revision,
-            yaw,
-            pitch,
-        }))
+        self.send(ClientMessage::Equipment(
+            0,
+            EquipmentCommand::CheckAssembly {
+                request_id,
+                id,
+                revision: device.revision,
+                yaw,
+                pitch,
+            },
+        ))
         .await;
         self.wait(|m| {
             m.assembly_reply
@@ -497,13 +516,16 @@ async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
         let (yaw, pitch) = first.point_at(&valve).await;
         let inventory_revision = first.model.lock().await.inventory.revision;
         first
-            .send(ClientMessage::Equipment(EquipmentCommand::Remove {
-                id: valve.id,
-                revision: valve.revision,
-                yaw,
-                pitch,
-                inventory_revision,
-            }))
+            .send(ClientMessage::Equipment(
+                0,
+                EquipmentCommand::Remove {
+                    id: valve.id,
+                    revision: valve.revision,
+                    yaw,
+                    pitch,
+                    inventory_revision,
+                },
+            ))
             .await;
         first
             .wait(|m| {
@@ -689,15 +711,18 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
         let mut broken = cells.clone();
         broken.push(cells[0]);
         first
-            .send(ClientMessage::Equipment(EquipmentCommand::LayPipe {
-                request_id: 2,
-                start,
-                end,
-                cells: broken,
-                yaw,
-                pitch,
-                inventory_revision: before.revision,
-            }))
+            .send(ClientMessage::Equipment(
+                0,
+                EquipmentCommand::LayPipe {
+                    request_id: 2,
+                    start,
+                    end,
+                    cells: broken,
+                    yaw,
+                    pitch,
+                    inventory_revision: before.revision,
+                },
+            ))
             .await;
         first
             .wait(|m| {
@@ -733,10 +758,10 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
             inventory_revision: other_revision,
         };
         first
-            .send(ClientMessage::Equipment(first_command.clone()))
+            .send(ClientMessage::Equipment(0, first_command.clone()))
             .await;
         second
-            .send(ClientMessage::Equipment(second_command.clone()))
+            .send(ClientMessage::Equipment(0, second_command.clone()))
             .await;
         first
             .wait(|m| m.pipe_reply.as_ref().is_some_and(|r| r.request_id == 3))
@@ -766,9 +791,11 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
         let before_first = first.model.lock().await.inventory.clone();
         let before_second = second.model.lock().await.inventory.clone();
         if a == PipeRouteStage::Laid {
-            first.send(ClientMessage::Equipment(first_command)).await;
+            first.send(ClientMessage::Equipment(0, first_command)).await;
         } else {
-            second.send(ClientMessage::Equipment(second_command)).await;
+            second
+                .send(ClientMessage::Equipment(0, second_command))
+                .await;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(manager.lock().await.terrain.equipment.len(), count);
@@ -961,13 +988,16 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
         let (yaw, pitch) = aim(m.body.position, [0.0, 82.5, 17.0]);
         drop(m);
         first
-            .send(ClientMessage::Equipment(EquipmentCommand::Remove {
-                id: tank.id,
-                revision: tank.revision + 1,
-                yaw,
-                pitch,
-                inventory_revision: before.revision,
-            }))
+            .send(ClientMessage::Equipment(
+                0,
+                EquipmentCommand::Remove {
+                    id: tank.id,
+                    revision: tank.revision + 1,
+                    yaw,
+                    pitch,
+                    inventory_revision: before.revision,
+                },
+            ))
             .await;
         first.wait(|m| !m.container_error.is_empty()).await;
         assert_eq!(first.model.lock().await.inventory, before);
@@ -996,13 +1026,16 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
         );
 
         first
-            .send(ClientMessage::Equipment(EquipmentCommand::Remove {
-                id: tank.id,
-                revision: tank.revision,
-                yaw,
-                pitch,
-                inventory_revision: before.revision,
-            }))
+            .send(ClientMessage::Equipment(
+                0,
+                EquipmentCommand::Remove {
+                    id: tank.id,
+                    revision: tank.revision,
+                    yaw,
+                    pitch,
+                    inventory_revision: before.revision,
+                },
+            ))
             .await;
         first
             .wait(|m| !m.terrain.equipment.contains_key(&tank.id))
@@ -1155,15 +1188,18 @@ async fn industrial_flow_controls_conserve_and_emit_graphics_fixture() {
         let device = second.model.lock().await.terrain.equipment[&valve].clone();
         let (yaw, pitch) = second.point_at(&device).await;
         second
-            .send(ClientMessage::Equipment(EquipmentCommand::Configure {
-                id: valve,
-                revision: device.revision - 1,
-                yaw,
-                pitch,
-                enabled: false,
-                opening: 1.0,
-                pump_reversed: false,
-            }))
+            .send(ClientMessage::Equipment(
+                0,
+                EquipmentCommand::Configure {
+                    id: valve,
+                    revision: device.revision - 1,
+                    yaw,
+                    pitch,
+                    enabled: false,
+                    opening: 1.0,
+                    pump_reversed: false,
+                },
+            ))
             .await;
         second.wait(|m| !m.container_error.is_empty()).await;
         assert_eq!(manager.lock().await.terrain.equipment[&valve].opening, 0.0);
@@ -1512,6 +1548,7 @@ async fn industrial_thermal_controls_sync_and_emit_graphics_fixture() {
         let (yaw, pitch) = second.point_at(&device).await;
         second
             .send(ClientMessage::Equipment(
+                0,
                 EquipmentCommand::ConfigureThermal {
                     id: hx,
                     revision: revision - 1,

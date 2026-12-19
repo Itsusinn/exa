@@ -565,15 +565,18 @@ async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
     let expected = manager.lock().await.terrain.get(target);
     write_message(
         &mut s1,
-        &ClientMessage::EditBlock(BlockEdit {
-            target,
-            expected,
-            yaw: initial_yaw,
-            pitch: initial_pitch,
-            place: false,
-            slot: 0,
-            inventory_revision: initial.inventory.revision,
-        }),
+        &ClientMessage::EditBlock(
+            0,
+            BlockEdit {
+                target,
+                expected,
+                yaw: initial_yaw,
+                pitch: initial_pitch,
+                place: false,
+                slot: 0,
+                inventory_revision: initial.inventory.revision,
+            },
+        ),
     )
     .await
     .unwrap();
@@ -633,15 +636,18 @@ async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
     let placed = std::array::from_fn(|i| hit.position[i] + hit.normal[i]);
     write_message(
         &mut s1,
-        &ClientMessage::EditBlock(BlockEdit {
-            target: anchor,
-            expected: expected_anchor,
-            yaw,
-            pitch,
-            place: true,
-            slot: 0,
-            inventory_revision: current.inventory.revision,
-        }),
+        &ClientMessage::EditBlock(
+            0,
+            BlockEdit {
+                target: anchor,
+                expected: expected_anchor,
+                yaw,
+                pitch,
+                place: true,
+                slot: 0,
+                inventory_revision: current.inventory.revision,
+            },
+        ),
     )
     .await
     .unwrap();
@@ -670,7 +676,7 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
     snapshot(&mut r1, 0).await;
     write_message(
         &mut s1,
-        &ClientMessage::Inventory(InventoryCommand::Select { slot: 7 }),
+        &ClientMessage::Inventory(0, InventoryCommand::Select { slot: 7 }),
     )
     .await
     .unwrap();
@@ -728,6 +734,114 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
 }
 
 #[tokio::test]
+async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/needs-quic")
+            .join(format!("{}.bin", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let manager = Arc::new(Mutex::new(
+            VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
+        ));
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+        let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+        let alice = login_uuid(&mut s1, &mut r1, "Alice", [1; 16]).await;
+        let bob = login_uuid(&mut s2, &mut r2, "Bob", [2; 16]).await;
+        let claim = |player_id| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id,
+                generation: 1,
+                request_id: 1,
+                revision: 0,
+                action: NeedsAction::Claim,
+            })
+        };
+        write_message(
+            &mut s1,
+            &ClientMessage::Inventory(2, InventoryCommand::Select { slot: 7 }),
+        )
+        .await
+        .unwrap();
+        write_message(&mut s2, &claim(alice)).await.unwrap();
+        let a = claim(alice);
+        let b = claim(bob);
+        let (one, two) = tokio::join!(write_message(&mut s1, &a), write_message(&mut s2, &b));
+        one.unwrap();
+        two.unwrap();
+        write_message(&mut s1, &a).await.unwrap();
+        for recv in [&mut r1, &mut r2] {
+            loop {
+                let state = snapshot(recv, 0).await;
+                let n = &state.survival.unwrap().needs;
+                if n.request_id == 1 && n.water < 10000 {
+                    assert!(n.claim_in > 0);
+                    assert_eq!(state.inventory.selected, 0);
+                    assert_eq!(state.inventory.slots[2].as_ref().unwrap().quantity, 3);
+                    break;
+                }
+            }
+        }
+        let drink = |request_id, revision| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id: alice,
+                generation: 1,
+                request_id,
+                revision,
+                action: NeedsAction::Use {
+                    slot: 2,
+                    item_id: DRINK.into(),
+                },
+            })
+        };
+        for r in [drink(2, 1), drink(2, 2), drink(3, 1)] {
+            write_message(&mut s1, &r).await.unwrap();
+        }
+        loop {
+            let state = snapshot(&mut r1, 0).await;
+            if state.survival.unwrap().needs.request_id == 3 {
+                assert_eq!(state.seq, 0);
+                assert_eq!(state.inventory.revision, 2);
+                assert_eq!(state.inventory.slots[2].as_ref().unwrap().quantity, 2);
+                break;
+            }
+        }
+        assert_eq!(snapshot(&mut r2, 0).await.inventory.revision, 1);
+        c1.close(0u32.into(), b"reconnect");
+        while manager.lock().await.player_count() != 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
+        let (mut s3, mut r3) = c3.open_bi().await.unwrap();
+        let next = login_uuid(&mut s3, &mut r3, "Alice", [1; 16]).await;
+        write_message(&mut s3, &drink(9, 0)).await.unwrap();
+        write_message(&mut s3, &claim(next)).await.unwrap();
+        loop {
+            let state = snapshot(&mut r3, 0).await;
+            let n = state.survival.unwrap().needs;
+            if n.request_id != 0 {
+                assert_eq!(n.request_id, 1);
+                assert!(n.claim_in > 0);
+                assert_eq!(state.inventory.slots[2].as_ref().unwrap().quantity, 2);
+                assert_eq!(state.inventory.revision, 0);
+                break;
+            }
+        }
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("survival QUIC timeout");
+}
+
+#[tokio::test]
 async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
     tokio::time::timeout(Duration::from_secs(25), async {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -755,7 +869,7 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
             assert_eq!(starter.instance.unwrap().durability, 60);
             write_message(
                 &mut send,
-                &ClientMessage::Container(ContainerCommand::Open { position }),
+                &ClientMessage::Container(1, ContainerCommand::Open { position }),
             )
             .await
             .unwrap();
@@ -777,15 +891,18 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
             }
             write_message(
                 &mut send,
-                &ClientMessage::Container(ContainerCommand::Transfer {
-                    position,
-                    revision,
-                    inventory_revision: initial.inventory.revision,
-                    slot: 0,
-                    target: None,
-                    quantity: 1,
-                    deposit: revision == 0,
-                }),
+                &ClientMessage::Container(
+                    1,
+                    ContainerCommand::Transfer {
+                        position,
+                        revision,
+                        inventory_revision: initial.inventory.revision,
+                        slot: 0,
+                        target: None,
+                        quantity: 1,
+                        deposit: revision == 0,
+                    },
+                ),
             )
             .await
             .unwrap();
@@ -798,11 +915,11 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
                 );
                 if state.inventory.revision == initial.inventory.revision + 1 {
                     if revision == 0 {
-                        assert!(state.inventory.is_empty());
+                        assert_eq!(state.inventory.len(), 2);
                         donated = Some(starter);
                     } else {
                         assert_eq!(state.inventory.slots[0], Some(starter));
-                        assert_eq!(state.inventory.slots[1], donated);
+                        assert_eq!(state.inventory.slots[3], donated);
                     }
                     break;
                 }
@@ -854,12 +971,15 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         assert_eq!(alice.inventory.len(), 1);
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::Move {
-                revision: 1,
-                from: 0,
-                to: 9,
-                quantity: 1,
-            }),
+            &ClientMessage::Inventory(
+                0,
+                InventoryCommand::Move {
+                    revision: 1,
+                    from: 0,
+                    to: 9,
+                    quantity: 1,
+                },
+            ),
         )
         .await
         .unwrap();
@@ -873,12 +993,15 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         }
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::Move {
-                revision: 1,
-                from: 9,
-                to: 2,
-                quantity: 1,
-            }),
+            &ClientMessage::Inventory(
+                0,
+                InventoryCommand::Move {
+                    revision: 1,
+                    from: 9,
+                    to: 2,
+                    quantity: 1,
+                },
+            ),
         )
         .await
         .unwrap();
@@ -892,16 +1015,19 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         }
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::QuickMove {
-                revision: 2,
-                slot: 9,
-            }),
+            &ClientMessage::Inventory(
+                0,
+                InventoryCommand::QuickMove {
+                    revision: 2,
+                    slot: 9,
+                },
+            ),
         )
         .await
         .unwrap();
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::Select { slot: 8 }),
+            &ClientMessage::Inventory(0, InventoryCommand::Select { slot: 8 }),
         )
         .await
         .unwrap();
@@ -958,7 +1084,7 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         for send in [&mut s1, &mut s2] {
             write_message(
                 send,
-                &ClientMessage::Container(ContainerCommand::Open { position }),
+                &ClientMessage::Container(0, ContainerCommand::Open { position }),
             )
             .await
             .unwrap();
@@ -978,19 +1104,22 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
             }
         }
         let command = |revision, deposit| {
-            ClientMessage::Container(ContainerCommand::Transfer {
-                position,
-                revision,
-                inventory_revision: if deposit && revision == 0 {
-                    3
-                } else {
-                    u64::from(deposit)
+            ClientMessage::Container(
+                0,
+                ContainerCommand::Transfer {
+                    position,
+                    revision,
+                    inventory_revision: if deposit && revision == 0 {
+                        3
+                    } else {
+                        u64::from(deposit)
+                    },
+                    slot: 0,
+                    target: None,
+                    quantity: 1,
+                    deposit,
                 },
-                slot: 0,
-                target: None,
-                quantity: 1,
-                deposit,
-            })
+            )
         };
         write_message(&mut s1, &command(0, true)).await.unwrap();
         loop {

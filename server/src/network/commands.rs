@@ -161,14 +161,26 @@ fn apply_player(
     {
         return Ok(());
     }
+    match &message {
+        ClientMessage::Inventory(g, ..)
+        | ClientMessage::Container(g, ..)
+        | ClientMessage::Equipment(g, ..)
+        | ClientMessage::EditBlock(g, ..)
+            if !world.matches_life(id, *g) =>
+        {
+            return Ok(())
+        }
+        _ => {}
+    }
     match message {
+        ClientMessage::Needs(request) => world.needs_request(id, request),
         ClientMessage::NewCharacter { generation } => world.new_character(id, generation),
         ClientMessage::Input3d { seq, input } => world.input(id, seq, input)?,
         ClientMessage::Chat3d { text } => world.chat(id, text)?,
-        ClientMessage::Container(command) => world.container_command(id, command),
-        ClientMessage::Inventory(command) => world.inventory_command(id, command),
-        ClientMessage::EditBlock(command) => world.edit_block(id, command),
-        ClientMessage::Equipment(command) => world.equipment_command(id, command),
+        ClientMessage::Container(_, command) => world.container_command(id, command),
+        ClientMessage::Inventory(_, command) => world.inventory_command(id, command),
+        ClientMessage::EditBlock(_, command) => world.edit_block(id, command),
+        ClientMessage::Equipment(_, command) => world.equipment_command(id, command),
         ClientMessage::Distillation(command) => designer.command(id, command),
         ClientMessage::Logout => {
             designer.unregister(id);

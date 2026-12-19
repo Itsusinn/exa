@@ -14,6 +14,10 @@ pub(super) struct SurvivalArchive {
     pub(super) lives: BTreeMap<[u8; 16], CharacterLife>,
     last_id: u64,
     columns: BTreeMap<[i32; 2], Vec<Bag>>,
+    #[serde(default)]
+    pub(super) bodies: BTreeMap<[u8; 16], needs::Needs>,
+    #[serde(default)]
+    pub(super) patches: BTreeMap<[i32; 2], WorldClock>,
 }
 
 impl SurvivalArchive {
@@ -24,7 +28,11 @@ impl SurvivalArchive {
         instances: &mut InstanceCheck,
     ) -> Result<()> {
         anyhow::ensure!(
-            players.len() == self.lives.len(),
+            players.len() == self.lives.len()
+                && self.bodies.len() == players.len()
+                && self.patches.iter().all(|(&[x, z], &t)| t <= clock
+                    && (-4096..4096).contains(&x)
+                    && (-4096..4096).contains(&z)),
             "survival profile count mismatch"
         );
         for player in players {
@@ -33,7 +41,10 @@ impl SurvivalArchive {
                 .get(&player.uuid)
                 .context("missing character life")?;
             anyhow::ensure!(
-                life.generation > 0
+                self.bodies
+                    .get(&player.uuid)
+                    .is_some_and(|n| n.valid(*life, clock))
+                    && life.generation > 0
                     && life.died_at.is_none_or(|at| at <= clock)
                     && (player.health == 0.0) == life.died_at.is_some()
                     && (life.died_at.is_none()
@@ -88,6 +99,7 @@ impl VoxelWorld {
         for p in self.players.values() {
             if let Some(uuid) = p.uuid {
                 archive.lives.insert(uuid, p.life);
+                archive.bodies.insert(uuid, p.needs);
             }
         }
         Some(archive)
@@ -120,6 +132,32 @@ impl VoxelWorld {
                     .all(|&c| self.terrain.has_column(c)),
                 "remains outside explored world"
             );
+        }
+        if version < 20 {
+            anyhow::ensure!(
+                self.survival.bodies.is_empty() && self.survival.patches.is_empty(),
+                "unexpected needs records"
+            );
+            for item in self
+                .survival
+                .columns
+                .values_mut()
+                .flatten()
+                .flat_map(|bag| &mut bag.stacks)
+            {
+                if self
+                    .registry
+                    .get(&item.item_id)
+                    .is_some_and(|d| d.effect.is_some())
+                {
+                    item.item_id = format!("{LEGACY_PREFIX}{}", item.item_id);
+                }
+            }
+            for (&uuid, life) in &self.survival.lives {
+                self.survival
+                    .bodies
+                    .insert(uuid, needs::Needs::new(life.generation));
+            }
         }
         Ok(())
     }
@@ -270,6 +308,7 @@ impl VoxelWorld {
             grounded: true,
             ..Default::default()
         };
+        p.provision();
         p.hp = 100;
         p.yaw = 0.0;
         p.pitch = -0.1;
@@ -328,6 +367,7 @@ impl VoxelWorld {
         }
         Some(Box::new(SurvivalSnapshot {
             life: p.life,
+            needs: self.needs_view(p),
             remains,
         }))
     }
@@ -410,6 +450,69 @@ mod tests {
     }
 
     #[test]
+    fn exact_v19_archive_preserves_old_lives_and_bags_without_provisioning() {
+        let (mut w, _rx) = fixture();
+        for p in w.players.values_mut() {
+            p.inventory.slots[1..].fill(None);
+        }
+        let p = w.players.get_mut(&1).unwrap();
+        p.hp = 37;
+        p.life.generation = 3;
+        p.needs = needs::Needs::new(3);
+        let inventory = p.inventory.clone();
+        w.end_life(2);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/needs");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let path = dir.path().join("world.bin");
+        w.save(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        let archive = save.survival.unwrap();
+        let current = rmp_serde::to_vec(&archive).unwrap();
+        assert!(bytes.ends_with(&current));
+        bytes.truncate(bytes.len() - current.len());
+        bytes[9] = 19;
+        bytes.extend(
+            rmp_serde::to_vec(&(&archive.lives, archive.last_id, &archive.columns)).unwrap(),
+        );
+        std::fs::write(&path, &bytes).unwrap();
+        let mut loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(
+            std::fs::read(path.with_extension("v19.bak")).unwrap(),
+            bytes
+        );
+        for ext in ["players", "chunks", "industry", "entities"] {
+            let backup = path.with_extension(format!("v19.bak.{ext}"));
+            for file in std::fs::read_dir(path.with_extension(ext)).unwrap() {
+                let file = file.unwrap();
+                assert_eq!(
+                    std::fs::read(backup.join(file.file_name())).unwrap(),
+                    std::fs::read(file.path()).unwrap()
+                );
+            }
+        }
+        let (tx, _rx) = mpsc::channel(128);
+        loaded
+            .register_profile(3, [1; 16], "new name".into(), tx.clone())
+            .unwrap();
+        loaded
+            .register_profile(4, [2; 16], "other".into(), tx)
+            .unwrap();
+        let p = &loaded.players[&3];
+        assert_eq!(p.inventory, inventory);
+        assert_eq!(p.hp, 37);
+        assert_eq!(p.needs, needs::Needs::new(3));
+        assert!(loaded.awaiting_successor(4));
+        assert_eq!(loaded.survival.last_id, 1);
+        loaded.save(&path).unwrap();
+        assert_eq!(
+            VoxelWorld::load(&path).unwrap().survival.lives,
+            archive.lives
+        );
+    }
+
+    #[test]
     fn empty_death_repeat_and_generation_exhaustion_never_issue_extra_starters() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
@@ -428,7 +531,7 @@ mod tests {
         assert!(w.awaiting_successor(1));
         w.new_character(1, u32::MAX - 1);
         let bag = w.players[&1].inventory.clone();
-        assert_eq!(bag.len(), 1);
+        assert_eq!(bag.len(), 3);
         let starter = bag.slots[0].clone().unwrap();
         assert_eq!(starter.item_id, CROWBAR);
         assert_eq!(starter.quantity, 1);
@@ -447,7 +550,11 @@ mod tests {
         assert_eq!(w.survival.last_id, 1);
         assert_eq!(
             w.survival.columns.values().next().unwrap()[0].stacks,
-            [starter]
+            [
+                starter,
+                bag.slots[1].clone().unwrap(),
+                bag.slots[2].clone().unwrap()
+            ]
         );
     }
 
@@ -509,6 +616,7 @@ mod tests {
                 instance: None,
             })
         };
+        p.inventory.slots[1..].fill(None);
         p.inventory.slots[35] = stack(6);
         p.hp = 0;
         p.open_container = Some([26, 7, 30]);
@@ -619,7 +727,7 @@ mod tests {
         assert!(w.awaiting_successor(3));
         w.new_character(3, 1);
         let new = w.players[&3].inventory.clone();
-        assert_eq!(new.len(), 1);
+        assert_eq!(new.len(), 3);
         assert_ne!(new, old);
         w.new_character(3, 1);
         assert_eq!(w.players[&3].inventory, new);

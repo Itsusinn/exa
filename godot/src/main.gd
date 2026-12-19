@@ -138,6 +138,10 @@ func _ready() -> void:
 	hud.inventory_move_requested.connect(func(r: int, f: int, t: int, q: int): bridge.move_inventory(r,f,t,q))
 	hud.inventory_quick_move_requested.connect(func(r: int, s: int): bridge.quick_move_inventory(r,s))
 	hud.container_close_requested.connect(_close_inventory)
+	hud.panel.use_requested.connect(func(slot: int, item_id: String):
+		if focused and hud.panel.is_visible_in_tree() and not hud.menu.visible:
+			bridge.use_stack(slot, item_id)
+	)
 	hud.fov_changed.connect(func(value: float): camera.fov = value)
 	hud.lighting_changed.connect(_set_gi)
 	hud.singleplayer_requested.connect(_singleplayer)
@@ -664,6 +668,16 @@ func _input(event: InputEvent) -> void:
 			hud.chat.caret_column = 1
 			get_viewport().set_input_as_handled()
 		elif captured and focused and not hud.menu.visible and not hud.inventory_open and not hud.container_open:
+			if state.get("life_generation",0) > 0 and event.keycode in [KEY_U, KEY_K, KEY_H]:
+				if event.keycode == KEY_K:
+					bridge.claim_provisions()
+				elif event.keycode == KEY_H:
+					bridge.gather(yaw,pitch)
+				else:
+					var stack: Dictionary = state.inventory_slots[hotbar_cursor]
+					bridge.use_stack(hotbar_cursor,stack.get("item_id",""))
+				get_viewport().set_input_as_handled()
+				return
 			if event.is_action_pressed("rotate_equipment"):
 				bridge.rotate_equipment()
 				get_viewport().set_input_as_handled()
@@ -783,6 +797,7 @@ func _process(delta: float) -> void:
 		_close_container()
 	if not state.ready: industry.close()
 	distillation.update_view(self)
+	if captured and state.life_generation > 0: state.gather_hint = bridge.gather_hint(yaw,pitch)
 	hud.container_target = bridge.container_target(yaw,pitch) if captured else {}
 	hud.block_target = bridge.block_target(yaw,pitch) if captured else {}
 	hud.equipment_target = bridge.equipment_target(yaw,pitch) if captured else {}

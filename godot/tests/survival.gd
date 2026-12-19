@@ -73,23 +73,106 @@ func return_to_bag(where: Vector3) -> bool:
 		await create_timer(1.0/30.0).timeout
 	return false
 
+func press(code: Key) -> void:
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = code
+	key.physical_keycode = code
+	scene._input(key)
+
+func click(control: Control) -> void:
+	for i in 3: await process_frame
+	var event := InputEventMouseButton.new()
+	event.position = control.get_global_rect().get_center()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	root.push_input(event, true)
+	event.pressed = false
+	root.push_input(event, true)
+
+# Use the same first-surface query as the player. The default spawn is on
+# the riverbank, next to both water and grass.
+func aim_for(action: String) -> bool:
+	for pitch in [-1.4, -1.0, -0.8, -0.6]:
+		for i in range(16):
+			var look := TAU * i / 16.0
+			if scene.bridge.gather_hint(look,pitch) == action:
+				scene.yaw = look
+				scene.pitch = pitch
+				scene._process(0.0)
+				return scene.state.get("gather_hint","") == action
+	return false
+
+func provisions() -> void:
+	var slots: Array = scene.state.inventory_slots
+	check(slots[1].item_id == "exa:ration" and slots[2].item_id == "exa:drinking_water" and slots[1].quantity == 2 and slots[2].quantity == 2, "newborn provisions")
+	check(scene.hud.nutrition.visible and scene.hud.interaction_hint.actions.text.contains("K"), "meters and spawn claim hint")
+	press(KEY_K)
+	if not check(await settle(func(): return scene.state.claim_in > 0 and scene.state.inventory_slots[2].quantity == 3,120), "K claims emergency pair"): return
+	press(KEY_3)
+	check(await settle(func(): return scene.state.selected_slot == 2 and scene.state.water < 10000,120), "authoritative thirst and hotbar")
+	press(KEY_U)
+	check(await settle(func(): return scene.state.inventory_slots[2].quantity == 2 and scene.state.water >= 9998,120), "U drinks one water")
+	await capture("water.png")
+	press(KEY_TAB)
+	check(await settle(func(): return scene.hud.panel.is_visible_in_tree() and scene.state.food < 10000,120), "bag stays live")
+	var panel = scene.hud.panel
+	await click(panel.player_slots[1])
+	scene._process(0.0)
+	check(panel.consume.visible and panel.consume.text.contains("食用"), "own stack use button")
+	var prior: int = scene.state.needs_request
+	press(KEY_U)
+	await capture("provisions.png")
+	scene._process(0.0)
+	check(scene.state.needs_request == prior, "bag blocks world shortcut")
+	await click(panel.consume)
+	check(await settle(func(): return scene.state.inventory_slots[1].quantity == 2 and scene.state.food >= 9998,120), "eat one from bag")
+	press(KEY_TAB)
+	scene._process(0.0)
+	press(KEY_1)
+	await settle(func(): return scene.state.selected_slot == 0,120)
+	check(await settle(func(): return scene.state.water < 10000,120), "thirst returns")
+	if check(aim_for("饮水"), "natural water target"):
+		check(scene.hud.interaction_hint.target.text == "水面", "drinking hint names the first water surface")
+		var revision: int = scene.state.inventory_revision
+		await capture("river.png")
+		press(KEY_H)
+		check(await settle(func(): return scene.state.needs_feedback.contains("水面") and scene.state.water >= 9998,120), "H drinks from the river")
+		check(scene.state.inventory_revision == revision, "direct drinking preserves the bag")
+	check(aim_for("采野果"), "natural foraging target")
+	await capture("needs.png")
+	press(KEY_H)
+	check(await settle(func(): return scene.state.forage_in > 0 and scene.state.inventory_slots[3].get("item_id","") == "exa:berries",120), "H harvests wild berries")
+	scene.pitch = -0.1
+
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/godot-survival-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	print("SURVIVAL_EVIDENCE=",folder)
 	OS.set_environment("EXA_SAVE_PATH",folder.path_join("world3d.bin"))
 	OS.set_environment("EXA_IDENTITY_PATH",folder.path_join("client.uuid"))
+	OS.set_environment("EXA_CERT_PATH",folder.path_join("server.cert.der"))
+	OS.set_environment("EXA_SETTINGS_PATH",folder.path_join("settings.cfg"))
 	scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
 	scene.set_process(false)
+	# Drive a virtual player even when the test window opens in the background.
+	# Native loss/regain and first-click capture are exercised in smoke.gd.
+	scene.set_process_input(false)
+	scene.set_process_unhandled_input(false)
+	root.focus_exited.disconnect(scene._focus_lost)
 	scene.hud.menu.loading_settings = true
 	scene._focus_gained()
 	scene._singleplayer(true)
 	if not check(await settle(func(): return scene.state.ready and scene.state.loaded_sections == 392),"survival world ready"):
 		await finish()
 		return
+	scene._focus_gained()
+	scene._process(0.0)
+	check(scene.captured and not scene._owns_pointer,"scripted controls are virtual")
 	var starter: Dictionary = scene.state.inventory_slots[0]
 	check(scene.state.life_generation == 1 and starter.item_id == "exa:crowbar","first generation with starter tool")
+	await provisions()
 	for i in range(300):
 		var nearest := INF
 		var point := Vector3.ZERO
@@ -133,7 +216,7 @@ func run() -> void:
 	if not check(await settle(func(): return not scene.state.dead and scene.state.life_generation == 2),"double confirmation creates one successor"):
 		await finish()
 		return
-	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 1 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
+	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 3 and scene.state.claim_in > 0 and scene.state.needs_request == 0 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
 	check(scene.hud.hurt_until == 0 and not feedback.critical, "successor has no previous injury")
 	if scene.v6_enabled:
 		check(scene.first_person.visible and scene.first_person._action.is_empty() and scene.action_effects.pending.is_empty(),"successor starts with a fresh hand pose")

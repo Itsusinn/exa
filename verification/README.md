@@ -48,6 +48,8 @@
 - [地面拾取](../server/src/voxel/ownership.rs)只在接收一件时删除对应记录，其余记录顺序不变。[遗物](../server/src/voxel/ownership/remains.rs)逐组插入，按实收数量扣减，只删除取空的组，剩余组的顺序、身份和耐久保持不变。两种拾取均在接收量为正时才加一次版本，满包或版本耗尽时原物保留。
 - [生存角色](../server/src/voxel/ownership/life.rs)首次结算写入死亡时间，清空背包并重置选中槽和版本，按原槽序交出全部非空组。空包不产生遗物，重复结算无效。进入创建操作后，只有已记录死亡、请求世代匹配且世代小于 `u32::MAX` 时才能继任。成功后世代加一，清除死亡标记，只在第一个槽位放一件使用所给实例的撬棍。重复、过期或溢出的请求不会改变角色和背包。
 
+**R2-A 调用边界**　世界层在上述构造成功后另行填充口粮与饮用水，重置生理计时。服务端仍调用已验证的死亡结算、继任和插入函数。食水发放、效果、冷却与跨归档提交不在 V3 的证明内，原生回归见 `cargo test -p exa-server --lib --jobs 2 -- voxel::needs:: voxel::survival::`。
+
 **证明边界**　游戏模式、致死判定、可用出生点、距离与视线、物品表查询、UUID 新鲜性、遗物编号分配及世界索引更新、错误文本、网络和存档均在核心之外。世界层回归包含隔离存档重开、重复实例拒载、竞争转移、遮挡、其他玩家拾取和出生点暂不可用。运行 `cargo test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival::`，跨模块测试沿用 V2 命令。运行 `cargo test --locked -p exa-client --test multiplayer --jobs 2 -- survival_tools_keep shared_chest_transfers --test-threads=1` 检查真实 QUIC 下的工具身份、共享箱子、过期请求和保存重开。
 
 ## 后续阶段

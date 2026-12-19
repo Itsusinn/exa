@@ -6,6 +6,7 @@ mod editing;
 pub(crate) mod industrial_runtime;
 mod industry;
 mod inventory;
+mod needs;
 mod ownership;
 mod persistence;
 mod pipe_laying;
@@ -33,6 +34,8 @@ use tokio::sync::mpsc;
 
 struct Player {
     life: CharacterLife,
+    needs: needs::Needs,
+    needs_reply: (u64, String),
     distant: distant::View,
     sent_columns: BTreeSet<[i32; 2]>,
     industry_columns: BTreeSet<[i32; 2]>,
@@ -346,6 +349,8 @@ impl VoxelWorld {
             id,
             Player {
                 life: CharacterLife::default(),
+                needs: needs::Needs::new(1),
+                needs_reply: Default::default(),
                 distant: distant::View::default(),
                 sent_columns: BTreeSet::new(),
                 industry_columns: BTreeSet::new(),
@@ -389,6 +394,7 @@ impl VoxelWorld {
                     Ok(data) => {
                         if self.mode == GameMode::Survival {
                             self.survival.lives.insert(uuid, p.life);
+                            self.survival.bodies.insert(uuid, p.needs);
                         }
                         self.saved_players.insert(uuid, data);
                     }
@@ -502,6 +508,7 @@ impl VoxelWorld {
             };
             p.yaw = input.yaw;
             p.pitch = input.pitch;
+            let before = p.body.position;
             exa_simulation::step_player_in_grid(
                 &mut p.body,
                 input,
@@ -512,7 +519,11 @@ impl VoxelWorld {
             if let Some(a) = occupants.iter_mut().find(|a| a.0 == id) {
                 a.1 = p.body.position;
             }
-            if input.attack || input.pickup {
+            if self.mode == GameMode::Survival {
+                let moved = distance(before, p.body.position) > 0.001;
+                p.hp = (p.hp - p.needs.tick(moved)).max(0);
+            }
+            if p.hp > 0 && (input.attack || input.pickup) {
                 actions.push((id, input));
             }
         }
@@ -766,7 +777,7 @@ impl VoxelWorld {
         );
         let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
             (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
-            (16..=19, Some(mode), Some(clock)) => (mode, clock),
+            (16..=20, Some(mode), Some(clock)) => (mode, clock),
             _ => anyhow::bail!("missing or unexpected world mode/calendar"),
         };
         anyhow::ensure!(

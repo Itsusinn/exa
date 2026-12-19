@@ -72,6 +72,9 @@ var menu: Control
 var top: PanelContainer
 var vitals: PanelContainer
 var health_fill: StyleBoxFlat
+var nutrition: Label
+var needs_request := 0
+var feedback_until := 0
 var health_warning: Label
 var world_mode: Label
 var survival_notice: Label
@@ -154,6 +157,8 @@ func _ready() -> void:
 	health_bar.add_theme_stylebox_override("background", Palette.box(Palette.BORDER, 0))
 	health_bar.add_theme_stylebox_override("fill", health_fill)
 	meters.add_child(health_bar)
+	nutrition = label(meters, "", Palette.BODY)
+	nutrition.hide()
 	# The design workspace has its own CanvasLayer at 6. This readout must
 	# stay above it without receiving any GUI input or changing focus.
 	var warnings := CanvasLayer.new()
@@ -435,7 +440,20 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 		feedback.clear_damage()
 	var hurt := now < hurt_until
 	var status := "生命垂危" if critical else ("受伤" if hurt else "")
-	var tone := DANGER if critical or hurt else Palette.PAPER
+	nutrition.visible = state.get("game_mode","") == "survival" and state.has("food")
+	var urgent := false
+	if nutrition.visible:
+		nutrition.text = "饱食 %.2f%%    水分 %.2f%%" % [state.food / 100.0, state.water / 100.0]
+		urgent = mini(state.food,state.water) <= 2000
+		if mini(state.food,state.water) <= 6000:
+			var warning := "饥饿" if state.food <= 6000 else ""
+			if state.water <= 6000: warning += " 口渴"
+			if state.damage_in > 0: warning += "  %d 秒后扣血" % state.damage_in
+			status = (status + "  " + warning).strip_edges()
+		var nutrition_color := DANGER if urgent else Palette.PAPER
+		if nutrition.get_theme_color("font_color") != nutrition_color:
+			nutrition.add_theme_color_override("font_color", nutrition_color)
+	var tone := DANGER if critical or hurt or urgent else Palette.PAPER
 	vitals.visible = hotbar.visible
 	health_bar.value = state.hp
 	health_fill.bg_color = DANGER if critical else NORMAL
@@ -457,6 +475,7 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 	survival_notice.visible = state.ready and state.game_mode == "survival" and not menu.visible and not hotbar.visible
 	if survival_notice.visible:
 		survival_notice.text = "%s   HP %d/100" % [status if not status.is_empty() else "生存", state.hp]
+		if nutrition.visible: survival_notice.text += "    " + nutrition.text
 		if survival_notice.get_theme_color("font_color") != tone:
 			survival_notice.add_theme_color_override("font_color", tone)
 		survival_notice.reset_size()
@@ -506,6 +525,8 @@ func _changed_stack(slots: Array) -> void:
 
 func reset_feedback() -> void:
 	feedback.reset()
+	needs_request = 0
+	feedback_until = 0
 	previous_hp = -1
 	hurt_until = 0
 	held_until = 0
@@ -530,6 +551,10 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		log_open = false
 		chat.clear()
 		return
+	if state.get("needs_request",0) != needs_request:
+		needs_request = state.needs_request
+		feedback_until = Time.get_ticks_msec() + 3000
+	if Time.get_ticks_msec() < feedback_until: state.use_feedback = state.needs_feedback
 	successor_error = ""
 	var playing: bool = state.ready and not menu.visible and not equipment_open
 	var viewport_size := get_viewport().get_visible_rect().size

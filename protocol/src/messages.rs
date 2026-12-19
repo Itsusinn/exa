@@ -1,6 +1,30 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 25;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NeedsRequest {
+    pub player_id: u32,
+    pub generation: u32,
+    pub request_id: u64,
+    pub revision: u64,
+    pub action: NeedsAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum NeedsAction {
+    Use {
+        slot: u8,
+        item_id: String,
+    },
+    Claim,
+    Gather {
+        target: [i32; 3],
+        expected: u8,
+        yaw: f32,
+        pitch: f32,
+    },
+}
+
+pub const PROTOCOL_VERSION: u32 = 26;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -20,10 +44,11 @@ pub enum ClientMessage {
     Ping {
         seq: u32,
     },
-    Container(crate::ContainerCommand),
-    Inventory(crate::InventoryCommand),
-    EditBlock(crate::BlockEdit),
-    Equipment(crate::EquipmentCommand),
+    Needs(NeedsRequest),
+    Container(u32, crate::ContainerCommand),
+    Inventory(u32, crate::InventoryCommand),
+    EditBlock(u32, crate::BlockEdit),
+    Equipment(u32, crate::EquipmentCommand),
     Distillation(crate::DistillationCommand),
     NewCharacter {
         generation: u32,
@@ -94,6 +119,16 @@ mod tests {
 
     #[test]
     fn client_session_messages() {
+        roundtrip(ClientMessage::Needs(NeedsRequest {
+            player_id: 5,
+            generation: 2,
+            request_id: 4,
+            revision: 3,
+            action: NeedsAction::Use {
+                slot: 1,
+                item_id: crate::RATION.into(),
+            },
+        }));
         roundtrip(ClientMessage::NewCharacter { generation: 2 });
         roundtrip(ClientMessage::Login {
             version: PROTOCOL_VERSION,

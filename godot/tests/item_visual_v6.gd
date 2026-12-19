@@ -56,7 +56,7 @@ func run() -> void:
 			check(model.mesh == null and not visual.is_processing(), "empty hand")
 			visual.set_item(id, true)
 			check(model.mesh == mesh and visual.get_child_count() == 1, id + " reuse")
-	check(seen.size() == 37 and materials.size() == 2, "catalogue coverage and shared materials")
+	check(seen.size() == 40 and materials.size() == 2, "catalogue coverage and shared materials")
 	var fallback := Models.for_item("missing")
 	for i in 256:
 		visual.set_item("future:%d" % i, false)

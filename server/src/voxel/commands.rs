@@ -122,7 +122,7 @@ impl VoxelWorld {
         let command = parse(text, p.body.position)?;
         if self.mode == GameMode::Survival {
             match command {
-                Command::Help => return Ok("生存模式指令：/spawn、/help".into()),
+                Command::Help => return Ok("生存模式指令 /spawn、/help。出生区 K 领食水，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或采果。".into()),
                 Command::Spawn => {}
                 _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),
             }

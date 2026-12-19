@@ -20,7 +20,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 19;
+pub(super) const WORLD_VERSION: u32 = 20;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
@@ -718,6 +718,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(128);
         w.register_profile(1, [1; 16], "One".into(), tx.clone())
             .unwrap();
+        w.players.get_mut(&1).unwrap().inventory.slots[1..].fill(None);
         w.tick();
         let old = w.players[&1].inventory.clone();
         w.save(&path).unwrap();
@@ -793,8 +794,8 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         w.register_profile(1, [8; 16], "offline".into(), tx.clone())
             .unwrap();
-        // v16 predated starter tools.
-        w.players.get_mut(&1).unwrap().inventory.slots[0] = None;
+        // v16 predated starter tools and provisions.
+        w.players.get_mut(&1).unwrap().inventory.slots.fill(None);
         w.players.get_mut(&1).unwrap().inventory.slots[35] = Some(InventoryEntry {
             instance: None,
             item_id: "管道".into(),

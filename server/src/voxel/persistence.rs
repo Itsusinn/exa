@@ -32,6 +32,10 @@ impl VoxelWorld {
                 );
                 *key = registry.migrate_name(key);
             }
+            if (17..20).contains(&version) && registry.get(key).is_some_and(|d| d.effect.is_some())
+            {
+                *key = format!("{LEGACY_PREFIX}{key}");
+            }
             if version == 17
                 && registry
                     .get(key)
@@ -194,6 +198,9 @@ impl VoxelWorld {
         let p = self.players.get_mut(&id).unwrap();
         p.uuid = Some(uuid);
         p.life = life;
+        if let Some(n) = self.survival.bodies.get(&uuid) {
+            p.needs = *n;
+        }
         p.name = name;
         if let Some(((body, inventory), health, rotation)) = restored {
             p.inventory = inventory;
@@ -211,6 +218,9 @@ impl VoxelWorld {
             }
         } else {
             p.inventory.slots[0] = starter;
+            if self.mode == GameMode::Survival {
+                p.provision();
+            }
         }
         Ok([p.yaw, p.pitch])
     }

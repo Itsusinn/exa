@@ -132,12 +132,15 @@ impl Peer {
             let revision = m.inventory.revision;
             let quantity = m.inventory.slots[slot as usize].as_ref().unwrap().quantity;
             drop(m);
-            self.send(ClientMessage::Inventory(InventoryCommand::Move {
-                revision,
-                from: slot,
-                to: 8,
-                quantity,
-            }))
+            self.send(ClientMessage::Inventory(
+                0,
+                InventoryCommand::Move {
+                    revision,
+                    from: slot,
+                    to: 8,
+                    quantity,
+                },
+            ))
             .await;
             self.wait(|m| {
                 m.inventory.slots[8]
@@ -149,8 +152,11 @@ impl Peer {
         } else {
             slot
         };
-        self.send(ClientMessage::Inventory(InventoryCommand::Select { slot }))
-            .await;
+        self.send(ClientMessage::Inventory(
+            0,
+            InventoryCommand::Select { slot },
+        ))
+        .await;
         self.wait(|m| m.inventory.selected == slot).await;
         let m = self.model.lock().await;
         let (yaw, pitch) = aim(
@@ -161,17 +167,20 @@ impl Peer {
                 origin[2] as f32 + 0.5,
             ],
         );
-        ClientMessage::Equipment(EquipmentCommand::Place {
-            target: [origin[0], origin[1] - 1, origin[2]],
-            yaw,
-            pitch,
-            kind,
-            axis: 0,
-            tank_size: None,
-            column_design: design,
-            inventory_revision: m.inventory.revision,
-            slot,
-        })
+        ClientMessage::Equipment(
+            0,
+            EquipmentCommand::Place {
+                target: [origin[0], origin[1] - 1, origin[2]],
+                yaw,
+                pitch,
+                kind,
+                axis: 0,
+                tank_size: None,
+                column_design: design,
+                inventory_revision: m.inventory.revision,
+                slot,
+            },
+        )
     }
     async fn inspect(&mut self, id: u64, request_id: u64) -> AssemblyReport {
         let m = self.model.lock().await;
@@ -184,13 +193,16 @@ impl Peer {
                 d.origin[2] as f32 + 1.0,
             ],
         );
-        let message = ClientMessage::Equipment(EquipmentCommand::CheckAssembly {
-            request_id,
-            id,
-            revision: d.revision,
-            yaw,
-            pitch,
-        });
+        let message = ClientMessage::Equipment(
+            0,
+            EquipmentCommand::CheckAssembly {
+                request_id,
+                id,
+                revision: d.revision,
+                yaw,
+                pitch,
+            },
+        );
         drop(m);
         self.send(message).await;
         self.wait(|m| {
@@ -415,7 +427,7 @@ async fn reflux_equipment_and_complete_loop_emit_graphics_fixture() {
             inventory_revision: m.inventory.revision,
         };
         drop(m);
-        a.send(ClientMessage::Equipment(remove)).await;
+        a.send(ClientMessage::Equipment(0, remove)).await;
         a.wait(|m| !m.terrain.equipment.contains_key(&id)).await;
         b.wait(|m| {
             m.assembly_reply

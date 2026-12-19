@@ -83,6 +83,19 @@ func present(hud: CanvasLayer, state: Dictionary, viewport: Vector2) -> void:
 				"exa:tank", "exa:vessel": keys.append("B 储罐规格")
 				"exa:pipe": keys.append("P 两点铺管")
 			if title.is_empty() and not keys.is_empty(): title = held.get("name", "")
+	if state.get("life_generation",0) > 0:
+		var verb: String = state.inventory_slots[state.selected_slot].get("use_verb","")
+		if not verb.is_empty(): keys.append("U " + verb)
+		if state.get("near_spawn",false) and state.claim_in == 0: keys.append("K 领应急食水")
+		var action: String = state.get("gather_hint","")
+		if not action.is_empty():
+			# Building rays pass through water. Label the closer drinking surface.
+			if action == "饮水" and hud.container_target.is_empty() and hud.equipment_target.is_empty() and hud.equipment_placement.is_empty():
+				title = "水面"
+			if action == "采野果" and state.forage_in > 0:
+				facts.append("采果还需 %d 秒" % state.forage_in)
+			else: keys.append("H " + action)
+		if not state.get("use_feedback","").is_empty(): facts.append(state.use_feedback)
 	for bag in state.get("remains", []):
 		if bag.reachable:
 			keys.insert(0, "G 拾取遗物包")

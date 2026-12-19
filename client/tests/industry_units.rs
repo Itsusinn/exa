@@ -122,14 +122,17 @@ impl Peer {
         self.teleport(stance).await;
         let model = self.model.lock().await;
         let (yaw, pitch) = aim(model.body.position, target);
-        let command = ClientMessage::Equipment(EquipmentCommand::SetUnitEnabled {
-            request_id,
-            id,
-            revision: model.terrain.equipment[&id].revision,
-            yaw,
-            pitch,
-            enabled,
-        });
+        let command = ClientMessage::Equipment(
+            0,
+            EquipmentCommand::SetUnitEnabled {
+                request_id,
+                id,
+                revision: model.terrain.equipment[&id].revision,
+                yaw,
+                pitch,
+                enabled,
+            },
+        );
         drop(model);
         self.send(command.clone()).await;
         self.wait(|m| {

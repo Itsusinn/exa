@@ -108,9 +108,22 @@ pub struct RemainsView {
     pub reachable: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NeedsView {
+    pub food: u16,
+    pub water: u16,
+    pub damage_in: u16,
+    pub near_spawn: bool,
+    pub claim_in: u16,
+    pub forage_in: u16,
+    pub request_id: u64,
+    pub feedback: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SurvivalSnapshot {
     pub life: CharacterLife,
+    pub needs: NeedsView,
     pub remains: Vec<RemainsView>,
 }
 

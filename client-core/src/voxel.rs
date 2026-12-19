@@ -694,6 +694,7 @@ mod tests {
         let snapshot = |life: CharacterLife| {
             ServerMessage::World3d(Snapshot3d {
                 survival: Some(Box::new(SurvivalSnapshot {
+                    needs: NeedsView::default(),
                     life,
                     remains: vec![],
                 })),
@@ -720,6 +721,12 @@ mod tests {
             ..Default::default()
         };
         m.input(input, |_| Ok(())).unwrap();
+        let mut changed = snapshot(alive);
+        if let ServerMessage::World3d(s) = &mut changed {
+            s.survival.as_mut().unwrap().needs.food = 5000;
+        }
+        m.apply(changed);
+        assert_eq!(m.pending.len(), 1);
         m.apply(snapshot(dead));
         assert_eq!(m.phase(), WorldPhase::AwaitSuccessor);
         assert!(m.pending.is_empty());

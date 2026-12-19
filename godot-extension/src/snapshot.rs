@@ -52,7 +52,13 @@ fn stack(model: &exa_client::session::Model, item: &InventoryEntry) -> VarDictio
         .item_registry
         .as_ref()
         .and_then(|r| r.get(&item.item_id));
+    let (verb, amount) = match def.and_then(|d| d.effect) {
+        Some(exa_protocol::UseEffect::Food(n)) => ("食用", n),
+        Some(exa_protocol::UseEffect::Water(n)) => ("饮用", n),
+        None => ("", 0),
+    };
     let mut row = vdict! {
+        "use_verb"=>verb,"restore"=>i64::from(amount),
         "item_id" => item.item_id.as_str(), "name" => model.item_label(&item.item_id),
         "stack_limit" => i64::from(limit), "quantity" => i64::from(item.quantity),
         "mass_g" => i64::from(def.and_then(|d| d.mass_g).unwrap_or_default()) * i64::from(item.quantity),
@@ -145,6 +151,7 @@ impl GameBridge {
             text.to_variant()
         });
         let survival = m.survival.as_deref();
+        let needs = survival.map(|s| &s.needs);
         let life = survival.map(|s| s.life);
         let (death_day, death_hour, death_minute) = life
             .and_then(|l| l.died_at)
@@ -169,6 +176,13 @@ impl GameBridge {
         // Only the fresh outer dictionary belongs to the caller. Every shared
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
+            "food"=>needs.map_or(0,|v|v.food),"water"=>needs.map_or(0,|v|v.water),
+            "damage_in"=>needs.map_or(0,|v|v.damage_in),
+            "near_spawn"=>needs.is_some_and(|v|v.near_spawn),
+            "claim_in"=>needs.map_or(0,|v|v.claim_in),
+            "forage_in"=>needs.map_or(0,|v|v.forage_in),
+            "needs_request"=>needs.map_or(0,|v|v.request_id as i64),
+            "needs_feedback"=>needs.map_or("",|v|v.feedback.as_str()),
             "life_generation" => life.map_or(0, |l| i64::from(l.generation)), "dead" => m.dead(),
             "death_day" => death_day as i64, "death_hour" => death_hour, "death_minute" => death_minute,
             "remains" => &remains,

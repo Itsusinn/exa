@@ -40,6 +40,25 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bo
 		_block(canvas, key, BLOCKS[key])
 	elif key in ["exa:supplies", "exa:field_supplies"]:
 		_supplies(canvas, key == "exa:field_supplies")
+	elif key == "exa:drinking_water":
+		canvas.draw_rect(Rect2(-5,-16,10,7), ENAMEL)
+		canvas.draw_rect(Rect2(-9,-10,18,25), COOL.darkened(0.25))
+		canvas.draw_rect(Rect2(-9,-7,15,20), COOL)
+		canvas.draw_rect(Rect2(-9,-3,18,10), Palette.PAPER)
+		canvas.draw_line(Vector2(-6,-8), Vector2(-6,11), Color.WHITE, 1.6)
+	elif key == "exa:ration":
+		canvas.draw_rect(Rect2(-14,-12,28,24), BRASS.darkened(0.36))
+		canvas.draw_rect(Rect2(-14,-10,25,19), BRASS)
+		canvas.draw_rect(Rect2(-6,-12,12,24), ENAMEL)
+		for y in [-5, 0, 5]:
+			canvas.draw_line(Vector2(-3,y+1),Vector2(3,y-1),Palette.PAPER,2)
+	elif key == "exa:berries":
+		canvas.draw_line(Vector2(-9,-12),Vector2(2,-6),Color("91c266"),6,true)
+		canvas.draw_line(Vector2(1,-5),Vector2(10,-15),Color("588d47"),5,true)
+		for point in [Vector2(-8,1),Vector2(7,0),Vector2(0,8)]:
+			canvas.draw_circle(point,8,Color("902d45"),true,-1,true)
+			canvas.draw_circle(point-Vector2(1,2),6,Color("db4d61"),true,-1,true)
+			canvas.draw_circle(point-Vector2(3,4),2,Color("ffcfc1"))
 	elif key == "exa:crowbar":
 		_crowbar(canvas)
 	else:

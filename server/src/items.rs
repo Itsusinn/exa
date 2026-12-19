@@ -255,7 +255,10 @@ mod tests {
         dup.push(source[0].clone());
         reject(dup);
         let mut bad = source.clone();
-        bad[0].legacy_name = source[1].legacy_name.clone();
+        bad.iter_mut()
+            .find(|row| row.id == FIELD_SUPPLIES)
+            .unwrap()
+            .legacy_name = Some("Supplies".into());
         reject(bad);
         let mut missing = source.clone();
         missing.retain(|d| d.id != PIPE_ITEM);
@@ -273,10 +276,25 @@ mod tests {
             bad[0].stack_limit = limit;
             reject(bad);
         }
+        for effect in [
+            None,
+            Some(UseEffect::Water(0)),
+            Some(UseEffect::Water(10001)),
+            Some(UseEffect::Food(50)),
+        ] {
+            let mut bad = source.clone();
+            bad.iter_mut().find(|d| d.id == DRINK).unwrap().effect = effect;
+            reject(bad);
+        }
         let mut rows = source;
-        let mut tool = rows[0].clone();
+        let mut tool = rows
+            .iter()
+            .find(|d| d.id == FIELD_SUPPLIES)
+            .unwrap()
+            .clone();
         tool.id = "exa:sample_tool".into();
         tool.legacy_name = None;
+        tool.effect = None;
         tool.kind = ItemKind::Tool;
         tool.durability_max = Some(100);
         rows.push(tool);

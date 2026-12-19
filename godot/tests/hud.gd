@@ -69,6 +69,11 @@ func check_scale() -> void:
 	check(hud.world_clock.text.ends_with("23:59") and hud.world_mode.text.contains("第 9 代"), "calendar and mode")
 	check(hud.held_name.text.contains("耐久 1/60") and hud.held_name.get_theme_color("font_color") == Palette.DANGER, "persistent worn tool")
 	check(hud.health_warning.text.contains("生命垂危") and hud.health_fill.bg_color == Palette.DANGER, "critical health")
+	state.food = 0
+	state.water = 0
+	state.damage_in = 60
+	await layout()
+	check(bounds.encloses(hud.vitals.get_global_rect()) and hud.health_warning.text.contains("60 秒后扣血"), "empty meters show rescue deadline")
 	for slot in hud.hotbar_slots:
 		check(slot.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud.hotbar.get_global_rect().encloses(slot.get_global_rect()), "passive slot")
 	hud.inventory_open = true
@@ -91,6 +96,9 @@ func check_scale() -> void:
 	await layout()
 	check(notice.visible and not notice.get_global_rect().intersects(hud.panel.get_global_rect()), "warning clears chest")
 	check_workspace("chest")
+	state.food = 10000
+	state.water = 9900
+	state.damage_in = 0
 	hud.container_open = false
 
 func run() -> void:
@@ -113,7 +121,7 @@ func run() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await process_frame
-	check(drawn == 37 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
+	check(drawn == 40 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
 	for pair in [[12,Palette.DANGER],[13,Palette.ACCENT],[30,Palette.ACCENT],[31,Palette.GOOD]]:
 		check(Slot.condition_color({"durability":pair[0], "durability_max":60}) == pair[1], "tool condition at %d" % pair[0])
 	canvas.queue_free()
@@ -138,7 +146,7 @@ func run() -> void:
 	hud.menu.loading_settings = true
 	state = scene.bridge.snapshot().duplicate()
 	state.merge({"demo":false, "game_mode":"survival", "world_day":21, "world_hour":23, "world_minute":59,
-		"life_generation":9, "hp":30, "flying":true, "selected_slot":0}, true)
+		"life_generation":9, "food":10000, "water":9900, "hp":30, "flying":true, "selected_slot":0}, true)
 	state.inventory_slots = state.inventory_slots.duplicate()
 	state.inventory_slots[0] = {"item_id":"exa:crowbar", "name":"renamed", "quantity":1, "instance_id":"abcdef",
 		"durability":1, "durability_max":60, "stack_limit":1, "mass_g":1250, "volume_ml":500}
@@ -204,6 +212,14 @@ func run() -> void:
 	await layout()
 	check(not hud.health_warning.visible and hud.health_bar.get_global_rect().is_equal_approx(bar), "steady health scale on recovery")
 	hud.equipment_open = true
+	state.food = 0
+	state.water = 900
+	state.damage_in = 17
+	await layout()
+	check(hud.survival_notice.text.contains("17 秒后扣血") and hud.survival_notice.text.contains("水分 9.00%"), "rescue countdown while in a panel")
+	state.food = 9000
+	state.water = 9200
+	state.damage_in = 0
 	state.hp = 80
 	await layout()
 	check(hud.survival_notice.visible and hud.survival_notice.text.contains("受伤"), "recent hit above critical threshold")

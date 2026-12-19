@@ -200,7 +200,7 @@ func run() -> void:
 	key.keycode = KEY_TAB
 	scene._input(key)
 	scene._process(0.0)
-	check(scene.hud.panel.visible and scene.hud.panel.carry.text.contains("1.25 kg") and scene.hud.panel.carry.text.contains("0.5 L"), "inventory shows carried mass and volume")
+	check(scene.hud.panel.visible and scene.hud.panel.carry.text.contains("2.99 kg") and scene.hud.panel.carry.text.contains("2.5 L"), "inventory shows carried mass and volume")
 	check(scene.hud.panel.player_slots[0].tooltip_text.contains("耐久 60 / 60"), "tool tooltip shows durability")
 	check(scene.hud.panel.durability.text == "60 / 60" and scene.hud.panel.condition.value == 60, "current tool details include durability")
 	if DisplayServer.get_name() != "headless":
