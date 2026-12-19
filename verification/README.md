@@ -22,7 +22,7 @@
 cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.2026.11.22.1ce6a59 --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
 ```
 
-`roots` 只向根包传递 `--no-cheating`，避免与 vstd 的 `--is-vstd` 冲突。Windows 首次验证依赖时 vstd 2354 项、vest_lib 3279 项通过，单独计数。上游仍有可信契约，包括 vstd 对标准库的规格、Vest 的序列到数组公理（`combinators/bytes/spec.rs`）和整数小端转换包装（`combinators/uints/exec.rs`）。依赖验证通过不消除这些信任前提。
+`roots` 只向根包传递 `--no-cheating`，避免与 vstd 的 `--is-vstd` 冲突。Windows 首次验证依赖时 vstd 2354 项、vest_lib 3279 项通过，单独计数。上游仍有可信契约，包括 vstd 对标准库的规格、Vest 的序列到数组公理（`combinators/bytes/spec.rs`）和整数大小端转换包装（`combinators/uints/exec.rs`）。依赖验证通过不消除这些信任前提。
 
 ## 已验证范围
 
@@ -167,7 +167,7 @@ Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`，从 156 增
 
 ### V8 存档公共文件头
 
-`just vest` 在 [exa-codec](../codec/src/archive.rs) 验证 7 项，含常量和辅助证明，零错误。`just verus` 保持 199 项。[服务端](../server/src/archive_io.rs)的 `write_new`、`MappedArchive::open` 直接调用已验证的 `encode`、`valid_length` 和 `decode`。编解码共用 Vest 的 `Pair(Fixed::<8>, U64Le)`，与基于 vstd 小端字节规格的独立布局对照。
+`just vest` 中的[归档模块](../codec/src/archive.rs)通过 7 项，含常量和辅助证明，零错误。`just verus` 保持 199 项。[服务端](../server/src/archive_io.rs)的 `write_new`、`MappedArchive::open` 直接调用已验证的 `encode`、`valid_length` 和 `decode`。编解码共用 Vest 的 `Pair(Fixed::<8>, U64Le)`，与基于 vstd 小端字节规格的独立布局对照。
 
 - 任意 8 字节魔数和 64 位声明长度组成 16 字节文件头，前 8 字节原样保留，后 8 字节按小端序写入。组合器恰好消费 16 字节，读回原值。
 - 编码仅接受 0 到 67,108,848 字节的载荷，先判上限再加 16，返回准确的整文件长度。读取先检查整文件在 16 字节至 64 MiB 之间，再检查魔数，最后要求声明长度等于整文件长度减 16。任意实际载荷缺字节或多字节均拒绝，不对不可信声明做加法。
@@ -177,8 +177,30 @@ Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`，从 156 增
 
 | 命令 | 结果 |
 | --- | --- |
-| `cargo test --locked -p exa-codec --jobs 2` | [2 项](../codec/tests/archive.rs)通过，独立参考字节、合法边界、短头、逐字节损坏、错误顺序、极值和超限 |
+| `cargo test --locked -p exa-codec --test archive --jobs 2` | [2 项](../codec/tests/archive.rs)通过，独立参考字节、合法边界、短头、逐字节损坏、错误顺序、极值和超限 |
 | `cargo test --locked -p exa-server --lib --jobs 2 -- archive_io:: chunk_data:: industry_data:: player_data:: entity_data:: voxel::regions::` | 23 项通过，含 [3 项文件层测试](../server/src/archive_io/tests.rs)，覆盖空载荷、最大文件、对齐、映射期间禁止写入及删除、关闭后释放、不覆盖与失败保护 |
 | `cargo test --locked -p exa-server --lib --jobs 2 -- voxel::industry::` | 27 项通过，含旧版工业归档迁移、备份及损坏拒载 |
 
 **负对照**　在 `target/` 的独立源码副本中使用同一组验证参数，每次只改一处。写入或读取改用大端、反转魔数判断、放行多字节或少字节、读或写排除上限、拒绝空载荷、先加后判上限，共 9 次各 6 项通过、1 项失败。最后一项报告整数溢出风险，复原后 7 项通过。
+
+### V9 网络帧
+
+`just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧](../codec/src/frame.rs)的 10 项（含常量与辅助证明），零错误。依赖单独计数，见[工具链兼容性](#vest-与工具链兼容性)。`just verus` 仍为 199 项。
+
+- 独立字节规格用移位和掩码描述旧版大端 `u32`。`U32Be` 对任意 32 位值写出相同字节。输入不足 4 字节时拒绝，否则恰好消费前 4 字节。声明值超过 1,048,576 时保留原值报错。合法长度包含 0 和上界，4 字节头另计。
+- `encode` 先检查实际切片长度再转为 `u32`，返回帧头和原切片。帧头解出长度等于该正文的长度。`decode` 只为合法长度返回 `Body`，其 `buffer` 创建等长接收区。`finish` 用 `Varied` 校验整个接收区，恰好等长才返回原字节，短体或多字节均拒绝。往返证明允许任意后缀，第二次解析恰好消费当前正文，后缀保持不变。
+
+[客户端](../client/src/network_client.rs)的 `write_message`、`read_message` 和[服务端](../server/src/network/mod.rs)的 `write_frame`、`read_frame` 共用以上执行代码，覆盖登录、登录错误、常规消息、远景和心跳。服务端写入原先直接把长度转为 `u32`，现与客户端一致，在超限时返回 `message too large`，不写帧头。合法字节、协议 25、消息结构和 `rmp_serde` 编码均不变。空正文能通过帧层，随后由消息层拒绝。
+
+**流边界**　适配器先精确读头，检查超限后才分配并精确读正文。缓冲区等长不能证明网络已经填满它，实际短读由 Quinn 的 `read_exact` 报错。连续帧按声明划分，发送方声明错误且后续字节足够时，帧层无法推断原始消息边界。两次读写的顺序、错误上下文、单读者、取消、背压、超时、TLS、QUIC 和 MessagePack 均在纯编解码证明之外。
+
+**Windows 回归**
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo test --locked -p exa-codec --jobs 2` | 归档 2 项和[帧测试](../codec/tests/frame.rs) 3 项通过，覆盖独立旧版字节、缓冲区复用、边界、短头、长短正文、畸形长度和连续帧 |
+| `cargo test --locked --jobs 2 -p exa-client -p exa-server --lib -- network_client:: network::` | 客户端 1 项、服务端 9 项通过，默认忽略 1 项冷启动吞吐采样。[服务端 QUIC 回归](../server/src/network/frame_tests.rs)核对超限拒绝顺序、空帧、最大正文、短读上下文和原始字节 |
+| `just test-multiplayer` | [12 项](../client/tests/multiplayer.rs)通过，含客户端与手写旧格式对端、双客户端同步、背压、断线重连、旧协议和错误证书 |
+| `cargo test --locked -p exa-client --jobs 2 --test distant --test distillation -- --test-threads=1` | 远景 4 项和蒸馏会话 3 项通过，含真实 QUIC 远景流送与 Ping/Pong |
+
+**负对照**　在 `target/` 独立副本中，用同一组严格参数逐次改动一处。读或写改小端、读或写排除上界、写前先缩窄长度、读端放宽一字节、拒绝空正文、缩小接收区、接受短体、接受多余字节、替换接收或发送正文、误报短头，共 13 次各 16 项通过、1 项失败。复原后 17 项通过。

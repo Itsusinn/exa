@@ -9,6 +9,71 @@ use exa_server::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{oneshot, Mutex};
 
+#[tokio::test]
+async fn client_frames_match_legacy_quic_peer() -> anyhow::Result<()> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (server, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+        let (client, peer) = tokio::join!(connect_endpoint(server.local_addr()?, cert), async {
+            server.accept().await.unwrap().await
+        });
+        let (_endpoint, connection) = client?;
+        let peer = peer?;
+        let (mut send, mut recv) = connection.open_bi().await?;
+        let oversized = ClientMessage::Chat3d {
+            text: "x".repeat(1_048_576),
+        };
+        assert_eq!(
+            write_message(&mut send, &oversized)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "message too large"
+        );
+        let ping = ClientMessage::Ping { seq: 0x01020304 };
+        write_message(&mut send, &ping).await?;
+        send.finish()?;
+        let (mut tx, mut rx) = peer.accept_bi().await?;
+        let body = rmp_serde::to_vec(&ping)?;
+        let prefix = u32::try_from(body.len())?.to_be_bytes();
+        assert_eq!(
+            rx.read_to_end(1024).await?,
+            [prefix.as_slice(), &body].concat()
+        );
+
+        // No FIN or body follows until the size error has been delivered.
+        tx.write_all(&1_048_577u32.to_be_bytes()).await?;
+        assert_eq!(
+            read_message(&mut recv).await.unwrap_err().to_string(),
+            "frame too large: 1048577"
+        );
+        tx.write_all(&[0; 4]).await?;
+        for seq in [1, 2] {
+            let body = rmp_serde::to_vec(&ServerMessage::Pong { seq })?;
+            tx.write_all(&u32::try_from(body.len())?.to_be_bytes())
+                .await?;
+            tx.write_all(&body).await?;
+        }
+        // Zero is a valid frame length. Only MessagePack rejects the empty message.
+        let empty = read_message(&mut recv).await.unwrap_err();
+        assert!(empty.is::<rmp_serde::decode::Error>());
+        for expected in [1, 2] {
+            assert!(matches!(read_message(&mut recv).await?,
+                ServerMessage::Pong { seq } if seq == expected));
+        }
+        for (bytes, count) in [(&[0, 0, 0][..], 3), (&[0, 0, 0, 2, 42][..], 1)] {
+            let mut stream = peer.open_uni().await?;
+            stream.write_all(bytes).await?;
+            stream.finish()?;
+            let mut recv = connection.accept_uni().await?;
+            let error = read_message(&mut recv).await.unwrap_err();
+            assert!(matches!(error.downcast_ref::<quinn::ReadExactError>(),
+                Some(quinn::ReadExactError::FinishedEarly(n)) if *n == count));
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await?
+}
+
 fn generated_chest(world: &VoxelWorld) -> [i32; 3] {
     for (origin, blocks) in &world.terrain.blocks {
         if let Some(i) = blocks.iter().position(|b| *b == CHEST) {

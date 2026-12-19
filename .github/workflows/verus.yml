@@ -46,7 +46,7 @@ jobs:
         run: just verus
       - name: Verify production codec with Vest
         run: just vest
-      - name: Exercise archive header compatibility on stable
+      - name: Exercise archive and wire frame compatibility on stable
         run: cargo +stable test --locked -p exa-codec --jobs 2
       - name: Exercise world clock, protocol, inventory and section storage on stable
         run: cargo +stable test --locked -p exa-model -p exa-protocol -p exa-simulation --jobs 2
@@ -58,8 +58,11 @@ jobs:
           cargo +stable test --locked -p exa-client-core --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Client input tests failed.' }
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::tests:: voxel::commands::
-      - name: Exercise input backpressure over QUIC
-        run: cargo +stable test --locked -p exa-client --jobs 2 --test multiplayer -- stalled_authority_bounds_client_inputs_and_resumes_without_disconnect --exact
+      - name: Exercise frame boundaries, legacy peers and input backpressure over QUIC
+        run: |
+          cargo +stable test --locked -p exa-server --jobs 2 --lib -- network::frame_tests::
+          if ($LASTEXITCODE -ne 0) { throw 'Server frame tests failed.' }
+          cargo +stable test --locked -p exa-client --jobs 2 --test multiplayer -- client_frames_match_legacy_quic_peer stalled_authority_bounds_client_inputs_and_resumes_without_disconnect --exact
       - name: Exercise pipe transactions and industrial group publication
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::pipe_laying:: voxel::industrial_runtime:: voxel::industry::

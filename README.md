@@ -89,6 +89,8 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 2. 玩家进入「多人游戏」，填写主机实际 IP 和端口、昵称、本机证书路径。两端[协议版本](protocol/src/messages.rs)须一致，QUIC 连接会校验证书。
 3. 也可运行 `.\exa.exe -- --connect --server 192.168.1.10:9876 --name Alex --cert C:\Games\exa\server.cert.der`，按实际地址和路径替换。服务端按 Ctrl+C 保存并退出。
 
+协议 25 沿用 4 字节大端长度和 MessagePack 正文。单条消息的正文最多 1 MiB，帧头另计。服务端已补齐发送前的上限检查，超限时和客户端一样在写入帧头前报错。
+
 `EXA_GAME_MODE` 只决定新建独立服的模式，默认 `sandbox`。`EXA_SAVE_PATH` 覆盖独立服及两个单人入口的默认路径，同一存档不能同时打开。`EXA_CERT_PATH` 指定独立服证书输出位置。环境变量优先读取 `EXA_*`，兼容旧 `CDDA_*`。
 
 ## 存档与备份
@@ -138,7 +140,7 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 验证
 
-**Rust 形式化验证**　安装[指定版本的 Verus](verification/README.md) 后，在仓库根目录运行 `just verus`。当前覆盖世界时钟、日历换算、背包操作、箱子双向转移、地面与遗物拾取、生存死亡结算、下一代创建，区块数值调色板编解码和内存压缩读写、输入确认和重放、[铺管事务与工业组提交](verification/README.md#v6-工业铺管与后台提交)，以及[区块坐标、远景覆盖、存档调度和异步结果接收](verification/README.md#v7-地形与调度)。另运行 `just vest` 验证[存档公共文件头](verification/README.md#v8-存档公共文件头)的生产读写逻辑。普通构建、`just check` 和 `just test` 继续使用原有工具链，Cargo 自动编译 Vest 和 vstd，无需安装 Verus。
+**Rust 形式化验证**　安装[指定版本的 Verus](verification/README.md) 后，在仓库根目录运行 `just verus`。当前覆盖世界时钟、日历换算、背包操作、箱子双向转移、地面与遗物拾取、生存死亡结算、下一代创建，区块数值调色板编解码和内存压缩读写、输入确认和重放、[铺管事务与工业组提交](verification/README.md#v6-工业铺管与后台提交)，以及[区块坐标、远景覆盖、存档调度和异步结果接收](verification/README.md#v7-地形与调度)。另运行 `just vest` 验证[存档公共文件头](verification/README.md#v8-存档公共文件头)和[网络帧](verification/README.md#v9-网络帧)的生产编解码逻辑。普通构建、`just check` 和 `just test` 继续使用原有工具链，Cargo 自动编译 Vest 和 vstd，无需安装 Verus。
 
 **V12 界面与操作提示**　在干净的 PowerShell 中使用已安装的扩展，先运行下方[界面回归](#界面回归)。图形短测在新建的隔离单人世界读取游戏视口，仅使用虚拟输入。逐次检查日志与退出码，遇设备丢失或驱动错误立即停止。
 

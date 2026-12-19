@@ -1,3 +1,5 @@
+use exa_codec::frame;
+
 use anyhow::{Context, Result};
 use quinn::{Connection, Endpoint, RecvStream, SendStream, ServerConfig};
 use rcgen::generate_simple_self_signed;
@@ -14,6 +16,8 @@ mod checkpoint;
 mod commands;
 mod distant;
 mod distillation;
+#[cfg(test)]
+mod frame_tests;
 use crate::voxel::industrial_runtime::{Input, Output, Runtime};
 use commands::{Commands, Login, World};
 use distillation::DesignService;
@@ -361,27 +365,41 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
 
 #[instrument(level = "trace")]
 async fn read_frame(recv: &mut RecvStream) -> Result<Vec<u8>> {
-    let mut len_buf = [0u8; 4];
+    /* Match the client's pre-allocation bound and retain stream error contexts.
+     * Origin Rust:
+     * let mut len_buf = [0u8; 4];
+     * recv.read_exact(&mut len_buf).await.context("read frame length")?;
+     * let len = u32::from_be_bytes(len_buf) as usize;
+     * if len > 1_048_576 { anyhow::bail!("frame too large: {len}"); }
+     * let mut buf = vec![0u8; len];
+     * recv.read_exact(&mut buf).await.context("read frame body")?;
+     * Ok(buf)
+     */
+    let mut len_buf = [0u8; frame::HEADER];
     recv.read_exact(&mut len_buf)
         .await
         .context("read frame length")?;
-    let len = u32::from_be_bytes(len_buf) as usize;
-
-    if len > 1_048_576 {
-        anyhow::bail!("frame too large: {len}");
-    }
-
-    let mut buf = vec![0u8; len];
+    let body = frame::decode(&len_buf).map_err(|error| match error {
+        frame::Error::TooLarge(len) => anyhow::anyhow!("frame too large: {len}"),
+        frame::Error::ShortHeader => anyhow::anyhow!("read frame length"),
+    })?;
+    let mut buf = body.buffer();
     recv.read_exact(&mut buf).await.context("read frame body")?;
-    Ok(buf)
+    body.finish(buf).context("read frame body")
 }
 
 #[instrument(level = "trace", skip(data))]
 async fn write_frame(send: &mut SendStream, data: &[u8]) -> Result<()> {
-    let len = data.len() as u32;
-    send.write_all(&len.to_be_bytes())
+    /* Reject oversized messages before either write, including lengths above u32.
+     * Origin Rust:
+     * let len = data.len() as u32;
+     * send.write_all(&len.to_be_bytes()).await.context("write frame length")?;
+     * send.write_all(data).await.context("write frame body")?;
+     */
+    let (prefix, body) = frame::encode(data).context("message too large")?;
+    send.write_all(&prefix)
         .await
         .context("write frame length")?;
-    send.write_all(data).await.context("write frame body")?;
+    send.write_all(body).await.context("write frame body")?;
     Ok(())
 }
