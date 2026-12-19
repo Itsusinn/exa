@@ -27,6 +27,7 @@ fn village_survival_walk_fixture_and_kitchen_shelter() {
     for _ in 0..36_000 {
         assert_eq!(p.needs.tick(true), 0);
     }
+    w.warm_region(column_at(w.players[&1].body.position));
     w.stream_chunks();
     assert_eq!(w.terrain.get([916, 35, -1444]), GRAVEL);
     assert!(!exa_simulation::overlaps_grid(start, &w.terrain));
@@ -119,6 +120,7 @@ fn streaming_and_teleport_match_preview_and_reject_archived_uuid_collision_atomi
     let (tx, _rx) = mpsc::channel(128);
     w.register_player(1, tx).unwrap();
     w.players.get_mut(&1).unwrap().body.position = FEET;
+    w.warm_region(column_at(w.players[&1].body.position));
     w.stream_chunks();
     assert_eq!(w.terrain.get(CHEST_POS), CHEST);
     let c = &w.containers[&CHEST_POS];
@@ -128,6 +130,7 @@ fn streaming_and_teleport_match_preview_and_reject_archived_uuid_collision_atomi
     let (tx, _rx) = mpsc::channel(128);
     other.register_player(1, tx).unwrap();
     other.chat(1, "/tp 945.5 36 -1458.5".into()).unwrap();
+    other.finish_travel();
     assert_eq!(other.players[&1].body.position, FEET);
     assert_eq!(&other.containers[&CHEST_POS], c);
 
@@ -163,6 +166,7 @@ fn race_full_bag_loot_to_empty_save_reload_and_demolish() {
             .unwrap();
     }
     w.chat(1, "/tp 945.5 36 -1458.5".into()).unwrap();
+    w.finish_travel();
     let mine = |w: &mut VoxelWorld| {
         w.edit_block(
             1,
@@ -240,6 +244,7 @@ fn generated_tool_survives_hit_death_and_successor_with_same_identity() {
     w.register_profile(1, [1; 16], "P".into(), tx.clone())
         .unwrap();
     w.players.get_mut(&1).unwrap().body.position = FEET;
+    w.warm_region(column_at(w.players[&1].body.position));
     w.stream_chunks();
     open(&mut w, 1);
     let mut tool = w.containers[&CHEST_POS].items[0].clone();

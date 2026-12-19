@@ -259,7 +259,7 @@ const BESIDE_WATER: u8 = 1 << 5;
 fn terrain_tag(neighbors: [u8; 6], block: u8) -> u8 {
     use exa_protocol::{AIR, GRASS, MOSS_STONE, WATER};
     if matches!(block, AIR | WATER)
-        || exa_protocol::furniture(block).is_some()
+        || exa_protocol::block_parts(block).is_some()
         || !exa_protocol::valid_block(block)
     {
         return u8::MAX;

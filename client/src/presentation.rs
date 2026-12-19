@@ -504,7 +504,7 @@ const UV_STEPS: [[i32; 2]; 6] = [
 ];
 
 fn occupied(block: u8) -> bool {
-    !matches!(block, AIR | WATER | 255) && furniture(block).is_none()
+    !matches!(block, AIR | WATER | 255) && block_parts(block).is_none()
 }
 
 // Reuse the exact vertex order and UVs from Mesh, including duplicated corners.
@@ -715,10 +715,10 @@ pub fn visit_terrain_faces(
                     b == AIR
                         || b >= FAR_SOLID
                         || (b == WATER && block != WATER)
-                        || furniture(b).is_some()
+                        || block_parts(b).is_some()
                 };
-                if let Some((kind, facing)) = furniture(block) {
-                    for part in kind.boxes(facing) {
+                if let Some(parts) = block_parts(block) {
+                    for part in parts {
                         let mut mask = 0;
                         for (side, neighbor) in neighbors.into_iter().enumerate() {
                             let on_boundary = if side % 2 == 0 {
@@ -807,6 +807,7 @@ fn furniture_finish(material: FurnitureMaterial) -> ([f32; 3], u32) {
         Steel => ([0.36, 0.43, 0.48], 0),
         Enamel => ([0.85, 0.94, 0.91], 0),
         MedicalMark => ([0.03, 0.50, 0.38], 0),
+        Gravel => terrain_finish(GRAVEL, 3),
         PaintedMetal => ([0.80, 0.27, 0.10], 0),
     }
 }
@@ -823,7 +824,7 @@ pub(crate) fn terrain_finish(block: u8, face: usize) -> ([f32; 3], u32) {
         CHEST => ([0.62, 0.39, 0.18], if face == 5 { 6 } else { 5 }),
         SAND => ([0.78, 0.70, 0.49], 7),
         SANDSTONE => ([0.69, 0.56, 0.36], 8),
-        GRAVEL => ([0.48, 0.48, 0.44], 9),
+        GRAVEL | ROAD_STEP..=ROAD_LANDING => ([0.48, 0.48, 0.44], 9),
         CLAY => ([0.47, 0.43, 0.36], 7),
         SNOW => ([0.90, 0.94, 0.96], 10),
         ICE => ([0.53, 0.75, 0.84], 11),
@@ -922,30 +923,28 @@ mod tests {
     use exa_simulation::grid::Grid;
 
     #[test]
-    fn furniture_mesh_matches_each_part_and_keeps_the_wall_behind_gaps() {
+    fn furniture_and_step_mesh_matches_parts_and_keeps_the_wall_behind_gaps() {
         let mut model = Client3d::default();
         let origin = [-16, 0, 0];
         assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
         let cell = [-1, 2, 4];
-        for kind in FurnitureKind::ALL {
-            for facing in FurnitureFacing::ALL {
-                model.terrain.set(cell, kind.block(facing));
-                let mesh = terrain_sections(&model, origin, None, |_, _, _, _| {});
-                let parts = kind.boxes(facing);
-                assert_eq!(mesh.vertices.len(), 36 * parts.len());
-                for (vertices, part) in mesh.vertices.as_chunks::<36>().0.iter().zip(parts) {
-                    let (lo, hi) = part.bounds_at(cell);
-                    for axis in 0..3 {
-                        assert!(vertices.iter().any(|v| v.position[axis] == lo[axis]));
-                        assert!(vertices.iter().any(|v| v.position[axis] == hi[axis]));
-                        assert!(vertices
-                            .iter()
-                            .all(|v| [lo[axis], hi[axis]].contains(&v.position[axis])));
-                    }
+        for block in 24..=ROAD_LANDING {
+            model.terrain.set(cell, block);
+            let mesh = terrain_sections(&model, origin, None, |_, _, _, _| {});
+            let parts = block_parts(block).unwrap();
+            assert_eq!(mesh.vertices.len(), 36 * parts.len());
+            for (vertices, part) in mesh.vertices.as_chunks::<36>().0.iter().zip(parts) {
+                let (lo, hi) = part.bounds_at(cell);
+                for axis in 0..3 {
+                    assert!(vertices.iter().any(|v| v.position[axis] == lo[axis]));
+                    assert!(vertices.iter().any(|v| v.position[axis] == hi[axis]));
                     assert!(vertices
                         .iter()
-                        .all(|v| (v.color, v.pattern) == furniture_finish(part.material)));
+                        .all(|v| [lo[axis], hi[axis]].contains(&v.position[axis])));
                 }
+                assert!(vertices
+                    .iter()
+                    .all(|v| (v.color, v.pattern) == furniture_finish(part.material)));
             }
         }
         model

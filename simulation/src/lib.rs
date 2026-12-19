@@ -147,7 +147,7 @@ fn step_with_geometry(
         }
         Locomotion::Grounded | Locomotion::Airborne => (body.velocity[1] - 23.0 * DT).max(-20.0),
     };
-    physics::move_character(body, &block_at, actors, equipment);
+    physics::move_character(body, &block_at, actors, equipment, !flying);
 }
 
 /// Authoritative movement and prediction share these exact equipment collision shapes.
@@ -219,9 +219,9 @@ fn player_bounds(position: [f32; 3]) -> equipment::CollisionBox {
 }
 
 pub fn overlaps_block(position: [f32; 3], cell: [i32; 3], block: u8) -> bool {
-    if let Some((kind, facing)) = exa_protocol::furniture(block) {
+    if let Some(parts) = exa_protocol::block_parts(block) {
         let body = player_bounds(position);
-        kind.boxes(facing).iter().any(|part| {
+        parts.iter().any(|part| {
             let (min, max) = part.bounds_at(cell);
             body.overlaps(&equipment::CollisionBox { min, max })
         })
@@ -234,7 +234,7 @@ pub fn overlaps_block(position: [f32; 3], cell: [i32; 3], block: u8) -> bool {
 pub fn overlaps_grid(position: [f32; 3], map: &grid::Grid) -> bool {
     if overlaps(position, &|p| {
         let block = map.get(p);
-        if exa_protocol::furniture(block).is_some() {
+        if exa_protocol::block_parts(block).is_some() {
             overlaps_block(position, p, block)
         } else {
             !matches!(block, exa_protocol::AIR | exa_protocol::WATER)
@@ -327,6 +327,46 @@ pub fn targeted_container(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn road_tread_requires_contact_known_headroom_and_a_real_riser() {
+        use exa_protocol::{AIR, GRAVEL, ROAD_STEP, STONE};
+        let mut g = grid::Grid::empty();
+        for z in 6..=12 {
+            g.set([10, 0, z], GRAVEL);
+        }
+        g.set([10, 1, 8], GRAVEL);
+        let run = |g: &grid::Grid| {
+            let mut b = Body {
+                position: [10.5, 1., 10.5],
+                grounded: true,
+                ..Default::default()
+            };
+            for _ in 0..15 {
+                step_in_grid(
+                    &mut b,
+                    PlayerInput {
+                        forward: 1.,
+                        ..Default::default()
+                    },
+                    g,
+                    &[],
+                );
+                assert!(!overlaps_grid(b.position, g));
+            }
+            b.position
+        };
+        assert!(run(&g)[2] > 9.28);
+        g.set([10, 1, 9], ROAD_STEP + 2);
+        assert!(clear_line_grid([10.5, 1.6, 10.5], [10.5, 1.6, 9.1], &g));
+        assert!(!clear_line_grid([10.5, 1.2, 10.5], [10.5, 1.2, 9.1], &g));
+        assert!(run(&g)[1] > 1.99);
+        g.set([10, 3, 9], STONE);
+        assert!(run(&g)[2] > 9.78);
+        g.set([10, 3, 9], AIR);
+        g.set([10, 1, 8], STONE);
+        assert!(run(&g)[2] > 9.28);
+    }
+
     #[test]
     fn furniture_gaps_faces_and_reach_share_the_same_parts() {
         use exa_protocol::{FurnitureFacing::PosZ, FurnitureKind::*, CHEST};

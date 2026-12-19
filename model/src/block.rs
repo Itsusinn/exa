@@ -25,9 +25,11 @@ pub const PINE_LEAVES: u8 = 20;
 pub const COAL_ORE: u8 = 21;
 pub const IRON_ORE: u8 = 22;
 pub const COPPER_ORE: u8 = 23;
+pub const ROAD_STEP: u8 = 52;
+pub const ROAD_LANDING: u8 = 56;
 /// Append-only IDs: wire values and archive palette names stay stable.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const BLOCK_IDS: [&str; 52] = [
+pub const BLOCK_IDS: [&str; 57] = [
     "game:air",
     "game:grass",
     "game:dirt",
@@ -80,8 +82,13 @@ pub const BLOCK_IDS: [&str; 52] = [
     "game:furniture/toolbox_nx",
     "game:furniture/toolbox_nz",
     "game:furniture/toolbox_px",
+    "game:road/step",
+    "game:road/step_nx",
+    "game:road/step_nz",
+    "game:road/step_px",
+    "game:road/landing",
 ];
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (block < 52)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (block < 57)))]
 pub fn valid_block(block: u8) -> bool {
     (block as usize) < BLOCK_IDS.len()
 }

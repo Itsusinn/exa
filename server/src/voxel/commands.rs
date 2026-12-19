@@ -98,6 +98,10 @@ fn parse_fill(id: &str, liters: &str, temperature: &str) -> Result<Command> {
 impl VoxelWorld {
     pub(super) fn player_command(&mut self, id: u32, text: &str) {
         let result = self.execute_command(id, text);
+        self.command_result(id, result);
+    }
+
+    fn command_result(&mut self, id: u32, result: Result<String>) {
         if let Some(p) = self.players.get_mut(&id) {
             p.command_log.push(LogEntry {
                 text: result.unwrap_or_else(|e| e.to_string()),
@@ -189,54 +193,118 @@ impl VoxelWorld {
                         && position[1] + HEIGHT < WORLD_HEIGHT as f32,
                     "角色身体超出世界边界。"
                 );
-                let center = column_at(position);
-                for z in -1..=1 {
-                    for x in -1..=1 {
-                        let column = [center[0] + x, center[1] + z];
-                        if valid_column(column) && !self.terrain.has_column(column) {
-                            self.ensure_column(column)?;
-                        }
+                self.players.get_mut(&id).unwrap().teleport = None;
+                self.travel(id, position, command == Command::Spawn, &mut 0)
+            }
+        }
+    }
+
+    // The request belongs to this player and life. Cold patches never block
+    // the authority. A superseding destination drops the prior intention.
+    pub(super) fn resume_teleports(&mut self) {
+        let mut budget = 2;
+        let mut ids: Vec<_> = self
+            .players
+            .iter()
+            .filter_map(|(&id, p)| p.teleport.map(|_| id))
+            .collect();
+        ids.sort_unstable();
+        if !ids.is_empty() {
+            let n = ids.len();
+            ids.rotate_left(self.tick as usize % n);
+        }
+        for id in ids {
+            let p = self.players.get_mut(&id).unwrap();
+            let Some(position) = p.teleport.take() else {
+                continue;
+            };
+            if p.hp == 0 {
+                continue;
+            }
+            let result = self.travel(id, position, false, &mut budget);
+            if self.players[&id].teleport.is_none() {
+                self.command_result(id, result)
+            }
+        }
+    }
+
+    fn travel(
+        &mut self,
+        id: u32,
+        position: [f32; 3],
+        spawn: bool,
+        budget: &mut usize,
+    ) -> Result<String> {
+        use exa_simulation::{HEIGHT, RADIUS};
+        let center = column_at(position);
+        if !spawn && !self.terrain.nearby_known(position) {
+            let mut waiting = false;
+            for z in -1..=1 {
+                for x in -1..=1 {
+                    let c = [center[0] + x, center[1] + z];
+                    if !valid_column(c) || self.terrain.has_column(c) {
+                        continue;
+                    }
+                    if *budget == 0 || !self.try_column(c)? {
+                        waiting = true;
+                    } else {
+                        *budget -= 1;
                     }
                 }
-                anyhow::ensure!(
-                    !exa_simulation::overlaps_grid(position, &self.terrain),
-                    "传送落点被方块占用。"
-                );
-                let collides = |other: [f32; 3]| {
-                    (other[0] - position[0]).abs() < RADIUS * 2.0
-                        && (other[2] - position[2]).abs() < RADIUS * 2.0
-                        && (other[1] - position[1]).abs() < HEIGHT
-                };
-                anyhow::ensure!(
-                    !self.players.iter().any(|(&other_id, p)| other_id != id
-                        && p.hp > 0
-                        && collides(p.body.position))
-                        && !self
-                            .npcs
-                            .query::<&Npc>()
-                            .iter()
-                            .any(|n| collides(n.body.position)),
-                    "传送落点被角色占用。"
-                );
-                let p = self.players.get_mut(&id).unwrap();
-                p.body = Body {
-                    position,
-                    ..Default::default()
-                };
-                p.open_container = None;
-                p.container_error.clear();
-                p.exposure = Default::default();
-                // Keep queued input sequence numbers: seq only acknowledges executed input.
-                let destination = if command == Command::Spawn {
-                    "已返回出生点"
-                } else {
-                    "已传送至"
-                };
-                Ok(format!(
-                    "{destination} {:.2} {:.2} {:.2}。",
-                    position[0], position[1], position[2]
-                ))
             }
+            if waiting {
+                self.players.get_mut(&id).unwrap().teleport = Some(position);
+                return Ok("正在准备传送目的地。".into());
+            }
+        }
+        anyhow::ensure!(
+            !exa_simulation::overlaps_grid(position, &self.terrain),
+            "传送落点被方块占用。"
+        );
+        let collides = |other: [f32; 3]| {
+            (other[0] - position[0]).abs() < RADIUS * 2.0
+                && (other[2] - position[2]).abs() < RADIUS * 2.0
+                && (other[1] - position[1]).abs() < HEIGHT
+        };
+        anyhow::ensure!(
+            !self
+                .players
+                .iter()
+                .any(|(&other_id, p)| other_id != id && p.hp > 0 && collides(p.body.position))
+                && !self
+                    .npcs
+                    .query::<&Npc>()
+                    .iter()
+                    .any(|n| collides(n.body.position)),
+            "传送落点被角色占用。"
+        );
+        let p = self.players.get_mut(&id).unwrap();
+        p.body = Body {
+            position,
+            ..Default::default()
+        };
+        p.open_container = None;
+        p.container_error.clear();
+        p.exposure = Default::default();
+        // Keep queued input sequence numbers: seq only acknowledges executed input.
+        let destination = if spawn {
+            "已返回出生点"
+        } else {
+            "已传送至"
+        };
+        Ok(format!(
+            "{destination} {:.2} {:.2} {:.2}。",
+            position[0], position[1], position[2]
+        ))
+    }
+
+    #[cfg(test)]
+    pub(super) fn finish_travel(&mut self) {
+        let start = std::time::Instant::now();
+        while self.players.values().any(|p| p.teleport.is_some()) {
+            assert!(start.elapsed().as_secs() < 30);
+            self.resume_teleports();
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 }
@@ -294,6 +362,7 @@ mod tests {
         .unwrap();
         w.players.get_mut(&1).unwrap().open_container = Some([26, 7, 30]);
         w.execute_command(1, "/tp -200.5 110 300.5").unwrap();
+        w.finish_travel();
         assert!(w.terrain.nearby_known([-200.5, 110.0, 300.5]));
         let p = &w.players[&1];
         assert_eq!(p.body.position, [-200.5, 110.0, 300.5]);
@@ -320,7 +389,16 @@ mod tests {
             format!("/tp {} {} {}", other[0], other[1], other[2]),
         ] {
             w.tick += 15;
-            assert!(w.execute_command(1, &text).is_err());
+            if w.execute_command(1, &text).is_ok() {
+                assert!(w.players[&1].teleport.is_some());
+                w.finish_travel();
+                assert!(w.players[&1]
+                    .command_log
+                    .last()
+                    .unwrap()
+                    .text
+                    .contains("占用"));
+            }
             assert_eq!(w.players[&1].body, original);
         }
         w.tick += 15;
@@ -335,6 +413,7 @@ mod tests {
         let (mut w, _rx) = world();
         let spawn = w.players[&1].body.position;
         w.execute_command(1, "/tp -200.5 110 300.5").unwrap();
+        w.finish_travel();
         let (tx, _other_rx) = mpsc::channel(64);
         w.register_player(2, tx).unwrap();
         assert_eq!(w.players[&2].body.position, spawn);
@@ -373,6 +452,7 @@ mod tests {
     fn spawn_rejects_blocked_spawn_area_and_dead_players() {
         let (mut w, _rx) = world();
         w.execute_command(1, "/tp -200.5 110 300.5").unwrap();
+        w.finish_travel();
         let original = w.players[&1].body;
         w.tick += 15;
         w.players.get_mut(&1).unwrap().hp = 0;

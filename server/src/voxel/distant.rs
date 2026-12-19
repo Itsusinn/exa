@@ -715,6 +715,7 @@ mod tests {
         assert!(sent.contains(&child) && sent.contains(&parent));
         let command = format!("/tp -383.5 {y} 160.5");
         world.chat(1, command.clone()).unwrap();
+        world.finish_travel();
         assert_eq!(column_at(world.players[&1].body.position), column);
         assert!(world.terrain.has_column(column));
         let revision = world.distant.source_revision(column);

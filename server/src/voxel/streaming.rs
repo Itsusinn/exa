@@ -97,9 +97,13 @@ impl VoxelWorld {
                 if generation_budget == 0 {
                     continue;
                 }
-                if let Err(error) = self.ensure_column(column) {
-                    tracing::error!(%error, "structure generation failed");
-                    continue;
+                match self.try_column(column) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        tracing::error!(%error,"structure generation failed");
+                        continue;
+                    }
                 }
                 generation_budget -= 1;
             }
@@ -147,6 +151,11 @@ mod tests {
             "login does not queue the entire map"
         );
         let mut cache = Grid::unknown();
+        for x in [-2, 4] {
+            for z in [-1, 5] {
+                w.warm_region([x, z]);
+            }
+        }
         for _ in 0..49 {
             w.stream_chunks();
             assert!(drain(&mut rx, &mut cache) <= 8);
@@ -158,6 +167,8 @@ mod tests {
         let edited = [28, 6, 32];
         w.terrain.set(edited, PLANK);
         let original = w.players[&1].body;
+        w.warm_region([-9, 13]);
+        w.warm_region([-9, 10]);
         w.players.get_mut(&1).unwrap().body.position = [-128.5, 10.0, 160.5];
         for _ in 0..57 {
             w.stream_chunks();
@@ -190,6 +201,7 @@ mod tests {
         assert!(w.players[&1].sent_columns.is_empty());
         assert_eq!(w.terrain.blocks.len(), before);
         rx.try_recv().unwrap();
+        w.warm_region([-7, -7]);
         w.stream_chunks();
         assert_eq!(w.players[&1].sent_columns.len(), 1);
         assert_eq!(w.terrain.blocks.len(), before + SECTIONS_PER_COLUMN);
@@ -201,6 +213,11 @@ mod tests {
         world.register_player(1, tx).unwrap();
         // A short stalled reader during login or a teleport must be able to
         // resume. The live channel remains bounded and never drops a snapshot.
+        for x in [-2, 4] {
+            for z in [-1, 5] {
+                world.warm_region([x, z]);
+            }
+        }
         for _ in 0..18 {
             world.tick();
         }
@@ -230,6 +247,7 @@ mod tests {
             let (tx, rx) = mpsc::channel(64);
             receivers.push(rx);
             w.register_player(id, tx).unwrap();
+            w.warm_region([id as i32 * -32, 32]);
             w.players.get_mut(&id).unwrap().body.position = [id as f32 * -512.0, 110.0, 512.0];
         }
         let before = w.terrain.columns().len();

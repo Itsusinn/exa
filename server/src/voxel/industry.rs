@@ -1969,6 +1969,7 @@ mod tests {
         assert_eq!(w.players[&1].inventory, bag);
         let old_position = w.players[&1].body.position;
         w.chat(1, "/tp 0 81 16".into()).unwrap();
+        w.finish_travel();
         assert_eq!(w.players[&1].body.position, old_position);
         assert!(w.players[&1]
             .command_log

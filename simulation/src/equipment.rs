@@ -352,8 +352,8 @@ pub(super) fn terrain_hit(
     while t <= reach {
         let block = map.get(cell);
         if Some(cell) != ignored && block != AIR && (water || block != WATER) {
-            let hit = if let Some((kind, facing)) = exa_protocol::furniture(block) {
-                kind.boxes(facing)
+            let hit = if let Some(parts) = exa_protocol::block_parts(block) {
+                parts
                     .iter()
                     .filter_map(|part| {
                         let (min, max) = part.bounds_at(cell);

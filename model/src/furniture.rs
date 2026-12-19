@@ -51,6 +51,7 @@ pub enum FurnitureMaterial {
     Enamel,
     MedicalMark,
     PaintedMetal,
+    Gravel,
 }
 
 /// Axis-aligned bounds in cell units. Parts may share faces but never volume.
@@ -198,9 +199,29 @@ static TOOLBOX: [[FurnitureBox; 6]; 4] = orientations([
     part(Steel, [5, 8, 7], [11, 9, 9]),
 ]);
 
+use crate::block::{ROAD_LANDING, ROAD_STEP};
+
+static STEP: [[FurnitureBox; 1]; 4] = orientations([part(Gravel, [0, 0, 8], [16, 8, 16])]);
+static LANDING: [FurnitureBox; 1] = [part(Gravel, [0, 0, 0], [16, 8, 16])];
+
+pub fn road_step(block: u8) -> bool {
+    (ROAD_STEP..=ROAD_LANDING).contains(&block)
+}
+
+/// Local solids for non-cubic blocks, shared by rays, Rapier and batch meshes.
+pub fn block_parts(block: u8) -> Option<&'static [FurnitureBox]> {
+    if block == ROAD_LANDING {
+        return Some(&LANDING);
+    }
+    if road_step(block) {
+        return Some(&STEP[(block - ROAD_STEP) as usize]);
+    }
+    furniture(block).map(|(kind, facing)| kind.boxes(facing))
+}
+
 const FIRST: u8 = 24;
 const _: () =
-    assert!(FIRST as usize + FurnitureKind::ALL.len() * 4 == crate::block::BLOCK_IDS.len());
+    assert!(FIRST as usize + FurnitureKind::ALL.len() * 4 == crate::block::ROAD_STEP as usize);
 
 impl FurnitureKind {
     /// Append-only groups of four. Only +Z is an inventory item.
@@ -222,10 +243,16 @@ pub fn container_block(block: u8) -> bool {
 }
 
 pub fn rotate_block(block: u8, turns: u8) -> u8 {
+    if (ROAD_STEP..ROAD_LANDING).contains(&block) {
+        return ROAD_STEP + ((block - ROAD_STEP + turns % 4) % 4);
+    }
     furniture(block).map_or(block, |(kind, facing)| kind.block(facing.rotated(turns)))
 }
 
 pub fn inventory_block(block: u8) -> u8 {
+    if (ROAD_STEP..ROAD_LANDING).contains(&block) {
+        return ROAD_STEP;
+    }
     furniture(block).map_or(block, |(kind, _)| kind.block(FurnitureFacing::PosZ))
 }
 

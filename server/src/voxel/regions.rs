@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 25;
+pub(super) const WORLD_VERSION: u32 = 26;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];

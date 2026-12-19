@@ -57,10 +57,13 @@ fn feet([x, y, z]: [i32; 3]) -> [f32; 3] {
 }
 
 // A real 30 Hz character, not just a flood fill of neighboring heights.
-// Stop at each cell so consecutive one-block jumps can land independently.
-fn advance(grid: &Grid, mut body: Body, to: [i32; 3], jump: bool) -> Option<Body> {
-    let [x, y, z] = feet(to);
-    for frame in 0..36 {
+// Stop at each cell and settle on its actual tread before changing direction.
+fn advance(grid: &Grid, mut body: Body, to: [i32; 3]) -> Option<Body> {
+    let [x, mut y, z] = feet(to);
+    if road_step(grid.get([to[0], to[1] + 1, to[2]])) {
+        y += 0.5;
+    }
+    for _ in 0..36 {
         let [a, h, b] = body.position;
         let d = (x - a).hypot(z - b);
         if d < 0.12 && (y - h).abs() < 0.1 && body.grounded {
@@ -71,7 +74,6 @@ fn advance(grid: &Grid, mut body: Body, to: [i32; 3], jump: bool) -> Option<Body
             PlayerInput {
                 forward: if d > 0.1 { 1. } else { 0. },
                 yaw: (x - a).atan2(b - z),
-                jump: jump && frame == 0,
                 ..Default::default()
             },
             grid,
@@ -82,7 +84,7 @@ fn advance(grid: &Grid, mut body: Body, to: [i32; 3], jump: bool) -> Option<Body
 }
 
 #[test]
-fn real_streets_reach_every_shop_with_jumps_and_level_thresholds() {
+fn real_streets_reach_every_shop_without_jumps_and_level_thresholds() {
     let mut w = VoxelWorld::new(SEED).unwrap();
     let start = Instant::now();
     for c in columns(&w) {
@@ -103,7 +105,11 @@ fn real_streets_reach_every_shop_with_jumps_and_level_thresholds() {
         .iter()
         .map(|&[x, y, z]| {
             assert_eq!(grid.get([x, y, z]), GRAVEL);
-            assert!(!overlaps_grid(feet([x, y, z]), grid));
+            let mut p = feet([x, y, z]);
+            if road_step(grid.get([x, y + 1, z])) {
+                p[1] += 0.5;
+            }
+            assert!(!overlaps_grid(p, grid));
             ([x, z], y)
         })
         .collect();
@@ -117,7 +123,7 @@ fn real_streets_reach_every_shop_with_jumps_and_level_thresholds() {
             ..Default::default()
         },
     )]);
-    let mut jumps = 0;
+    let mut climbs = 0;
     while let Some(p) = queue.pop_front() {
         for [dx, dz] in [[1, 0], [0, 1], [-1, 0], [0, -1]] {
             let q = [p[0] + dx, p[1] + dz];
@@ -128,19 +134,16 @@ fn real_streets_reach_every_shop_with_jumps_and_level_thresholds() {
             let target = [q[0], h, q[1]];
             let up = h > roads[&p];
             if up {
-                if jumps == 0 {
-                    assert!(advance(grid, reached[&p], target, false).is_none())
-                }
-                jumps += 1;
+                climbs += 1;
             }
-            let moved = advance(grid, reached[&p], target, up)
+            let moved = advance(grid, reached[&p], target)
                 .unwrap_or_else(|| panic!("{:?} -> {target:?}", reached[&p]));
             reached.insert(q, moved);
             queue.push_back(q);
         }
     }
-    println!("tested {} road cells, {jumps} uphill moves", reached.len());
-    assert!(jumps > 0);
+    println!("tested {} road cells, {climbs} uphill moves", reached.len());
+    assert!(climbs > 0);
     assert_eq!(reached.len(), roads.len());
     let mut turns = BTreeSet::new();
     let mut stock = 0;
@@ -156,8 +159,7 @@ fn real_streets_reach_every_shop_with_jumps_and_level_thresholds() {
             if i == 3 {
                 assert_eq!(cell, lot.entrance)
             }
-            body =
-                advance(grid, body, cell, false).unwrap_or_else(|| panic!("blocked at {cell:?}"));
+            body = advance(grid, body, cell).unwrap_or_else(|| panic!("blocked at {cell:?}"));
             for &pos in w.containers.keys() {
                 if container_reachable(grid, body.position, pos) {
                     reachable.insert(pos);
@@ -358,7 +360,7 @@ fn corrupted_or_wrong_version_town_facts_never_overwrite_a_checkpoint() {
             6 => a.frozen.push([0, 0]),
             7 => save.towns = None,
             8 => save.version = 24,
-            9 => save.version = 26,
+            9 => save.version = 27,
             _ => {}
         }
         let mut bytes = original[..8].to_vec();
@@ -418,6 +420,17 @@ fn positive_town_grades_only_the_streets_and_lots_and_preserves_deep_caves() {
             } else {
                 if (0..2).all(|n| (min[n]..=max[n]).contains(&p[n])) {
                     untouched += 1;
+                } else if towns
+                    .roads
+                    .patch(c)
+                    .unwrap()
+                    .in_column(c)
+                    .unwrap()
+                    .iter()
+                    .any(|t| [t.pos[0], t.pos[2]] == p)
+                {
+                    // Only the new external connectors may change other cells.
+                    continue;
                 }
                 WORLD_HEIGHT
             };

@@ -19,7 +19,7 @@ fn every_byte_at_each_position_of_a_short_slice() {
         let mut blocks = [0, 23, 1, 22, 2, 21, 3];
         for id in 0..=u8::MAX {
             blocks[i] = id;
-            assert_eq!(valid_blocks(7, &blocks), id < 52);
+            assert_eq!(valid_blocks(7, &blocks), id < 57);
         }
     }
 }

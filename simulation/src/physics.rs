@@ -22,18 +22,47 @@ fn insert_box(colliders: &mut ColliderSet, min: [f32; 3], max: [f32; 3]) {
         .insert(ColliderBuilder::cuboid(half.x, half.y, half.z).translation((low + high) * 0.5));
 }
 
+/// A road riser only permits two half-steps. Require actual contact with
+/// the tread (or its swept destination), never just a nearby road block.
+fn climbs_step(feet: [f32; 3], desired: Vector, at: &impl Fn([i32; 3]) -> u8) -> bool {
+    use exa_protocol::{road_step, GRAVEL, PLANK};
+    let [x, y, z] = feet;
+    let level = y.round();
+    let half = (y - level).abs() > 0.48;
+    if !half && (y - level).abs() > 0.02 {
+        return false;
+    }
+    let floor = if half { y.floor() } else { level };
+    let target = [x + desired.x, floor, z + desired.z];
+    let mut tread = false;
+    let mut upper = false;
+    for i in (x - RADIUS - 0.2).floor() as i32..=(x + RADIUS + 0.2).floor() as i32 {
+        for k in (z - RADIUS - 0.2).floor() as i32..=(z + RADIUS + 0.2).floor() as i32 {
+            let p = [i, floor as i32, k];
+            let b = at(p);
+            if road_step(b) {
+                tread |= crate::overlaps_block(if half { [x, floor, z] } else { target }, p, b);
+            } else if half && matches!(b, GRAVEL | PLANK) {
+                upper |= crate::overlaps_block(target, p, b);
+            }
+        }
+    }
+    tread && (!half || upper)
+}
+
 pub(super) fn move_character(
     body: &mut Body,
     block_at: &impl Fn([i32; 3]) -> u8,
     actors: &[[f32; 3]],
     equipment: &[crate::equipment::CollisionBox],
+    walking: bool,
 ) {
     let desired = Vector::from(body.velocity) * DT;
     let center = Vector::from(body.position) + Vector::Y * (HEIGHT * 0.5);
     // Keep the existing box footprint: a capsule would alter corner clearance and
     // block-placement occupancy. The extra margin covers contact recovery/nudging.
     let half = Vector::new(RADIUS, HEIGHT * 0.5, RADIUS);
-    let reach = half + Vector::splat(desired.length() + 0.5);
+    let reach = half + Vector::splat(desired.length() + 0.52);
     let min = (center - reach).floor().to_array().map(|v| v as i32);
     let max = (center + reach).floor().to_array().map(|v| v as i32);
     let mut colliders = ColliderSet::new();
@@ -45,8 +74,8 @@ pub(super) fn move_character(
             for x in min[0]..=max[0] {
                 let cell = [x, y, z];
                 let block = block_at(cell);
-                if let Some((kind, facing)) = exa_protocol::furniture(block) {
-                    for part in kind.boxes(facing) {
+                if let Some(parts) = exa_protocol::block_parts(block) {
+                    for part in parts {
                         let (min, max) = part.bounds_at(cell);
                         insert_box(&mut colliders, min, max);
                     }
@@ -135,12 +164,33 @@ pub(super) fn move_character(
     };
     let mut velocity = Vector::from(body.velocity);
     let mut translation = Vector::ZERO;
+    // Sweep the lift against ceilings, actors, equipment and unknown space.
+    // Settle back by the lifted distance after steering, even on a blocked move.
+    if walking
+        && body.grounded
+        && desired.y < 0.0
+        && desired.y > -0.1
+        && (desired.x != 0.0 || desired.z != 0.0)
+        && climbs_step(body.position, desired, block_at)
+    {
+        let lift = controller.move_shape(
+            DT,
+            &queries,
+            &Cuboid::new(half),
+            &Pose::from_translation(center),
+            Vector::Y * 0.51,
+            |_| {},
+        );
+        if lift.translation.y >= 0.505 {
+            translation.y = 0.505;
+        }
+    }
     body.grounded = false;
     // Separate horizontal steering from gravity, so contact with a floor/wall
     // corner cannot turn vertical motion into unintended horizontal acceleration.
     for delta in [
         Vector::new(desired.x, 0.0, desired.z),
-        Vector::Y * desired.y,
+        Vector::Y * (desired.y - translation.y),
     ] {
         let movement = controller.move_shape(
             DT,

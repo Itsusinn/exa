@@ -5,6 +5,8 @@ use exa_simulation::grid::Grid;
 
 #[path = "ecology.rs"]
 mod ecology;
+#[path = "roads.rs"]
+mod roads;
 #[path = "structures.rs"]
 mod structures;
 #[path = "towns.rs"]
@@ -28,7 +30,7 @@ pub(super) fn standing_position(map: &Grid, x: i32, z: i32) -> Option<[f32; 3]> 
                 | PINE_WOOD
                 | PINE_LEAVES
                 | CHEST
-        ) || furniture(block).is_some()
+        ) || block_parts(block).is_some()
             || y + 3 >= WORLD_HEIGHT
         {
             return None;
@@ -95,13 +97,45 @@ impl VoxelWorld {
         if !valid_column(c) || self.terrain.has_column(c) {
             return Ok(());
         }
+        let patch = self.towns.roads.patch(c)?;
+        self.commit_column(c, &patch)
+    }
+
+    pub(super) fn try_column(&mut self, c: [i32; 2]) -> anyhow::Result<bool> {
+        if !valid_column(c) || self.terrain.has_column(c) {
+            return Ok(true);
+        }
+        let Some(patch) = self.towns.roads.request(c) else {
+            return Ok(false);
+        };
+        self.commit_column(c, &patch)?;
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    pub(super) fn warm_region(&self, c: [i32; 2]) {
+        self.towns.roads.patch(c).unwrap();
+    }
+
+    fn commit_column(
+        &mut self,
+        c: [i32; 2],
+        patch: &super::road_network::RoadPatch,
+    ) -> anyhow::Result<()> {
         let mut containers = Vec::new();
         let start = self.towns.start(c);
-        let blocks = generate_column(
+        let mut blocks = generate_column(
             self.world_seed,
             c,
             start.as_ref().map(|(_, layout)| layout.as_ref()),
             Some(&mut containers),
+        )?;
+        roads::paint(
+            &self.towns.roads,
+            c,
+            &mut blocks,
+            start.as_ref().map(|(_, t)| t.as_ref()),
+            patch,
         )?;
         let mut staged = Grid::unknown();
         for (y, section) in blocks.as_chunks::<4096>().0.iter().enumerate() {
@@ -151,20 +185,34 @@ pub(super) fn ensure_column(map: &mut Grid, seed: u64, c: [i32; 2]) -> anyhow::R
 
 #[cfg(test)]
 pub(super) fn build_column(seed: u64, c: [i32; 2]) -> anyhow::Result<Vec<u8>> {
-    let towns = towns::Towns::new(seed, Default::default())?;
-    preview(seed, c, &towns)
+    thread_local! {static PREVIEW:std::cell::RefCell<Option<(u64,std::sync::Arc<towns::Towns>)>>=const{std::cell::RefCell::new(None)};}
+    PREVIEW.with_borrow_mut(|cache| {
+        if cache.as_ref().is_none_or(|(s, _)| *s != seed) {
+            *cache = Some((seed, towns::Towns::new(seed, Default::default())?));
+        }
+        preview(seed, c, &cache.as_ref().unwrap().1)
+    })
 }
 
 /// A pure preview uses exactly the same terrain and structures as exploration.
 /// The caller decides whether to commit these blocks to the world.
 pub(super) fn preview(seed: u64, c: [i32; 2], towns: &towns::Towns) -> anyhow::Result<Vec<u8>> {
     let start = towns.start(c);
-    generate_column(
+    let mut blocks = generate_column(
         seed,
         c,
         start.as_ref().map(|(_, layout)| layout.as_ref()),
         None,
-    )
+    )?;
+    let patch = towns.roads.patch(c)?;
+    roads::paint(
+        &towns.roads,
+        c,
+        &mut blocks,
+        start.as_ref().map(|(_, t)| t.as_ref()),
+        &patch,
+    )?;
+    Ok(blocks)
 }
 
 fn generate_column(

@@ -1,6 +1,6 @@
 //! World-local town starts. The migration boundary is immutable for the
 //! lifetime of the save. Runtime exploration only adds validated layouts.
-use super::{ecology, structures};
+use super::{ecology, roads, structures};
 use crate::voxel::town_layout::*;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -16,9 +16,10 @@ const RULES: u32 = 1;
 // This index contains facts, unlike the planner's bounded positive/negative
 // cache. No preview or checkpoint holds a lock while generating or doing IO.
 pub(in crate::voxel) struct Towns {
-    planner: TownPlanner,
+    pub(super) roads: roads::Roads,
+    planner: Arc<TownPlanner>,
     frozen: Arc<BTreeSet<Column>>,
-    started: RwLock<BTreeMap<[i32; 2], Arc<TownLayout>>>,
+    started: roads::Starts,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -28,11 +29,14 @@ pub(in crate::voxel) struct Archive {
     frozen: Vec<Column>,
     boundary: u64,
     starts: Vec<([i32; 2], TownLayout)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::voxel) roads: Option<roads::Boundary>,
 }
 
 pub(in crate::voxel) struct Snapshot {
     frozen: Arc<BTreeSet<Column>>,
     starts: Vec<Start>,
+    protected: Arc<BTreeSet<Column>>,
 }
 
 fn boundary(seed: u64, columns: &[Column]) -> u64 {
@@ -47,6 +51,7 @@ impl Snapshot {
         let frozen: Vec<_> = self.frozen.iter().copied().collect();
         Archive {
             rules: RULES,
+            roads: Some(roads::Boundary::capture(seed, &self.protected)),
             templates: structures::revision(),
             boundary: boundary(seed, &frozen),
             frozen,
@@ -62,10 +67,21 @@ impl Snapshot {
 impl Towns {
     pub(in crate::voxel) fn new(seed: u64, columns: BTreeSet<Column>) -> Result<Arc<Self>> {
         let frozen = Arc::new(columns);
+        Self::create(seed, frozen.clone(), frozen)
+    }
+    fn create(
+        seed: u64,
+        frozen: Arc<BTreeSet<Column>>,
+        protected: Arc<BTreeSet<Column>>,
+    ) -> Result<Arc<Self>> {
+        let planner = Arc::new(planner(seed, frozen.clone())?);
+        let started = Arc::new(RwLock::new(BTreeMap::new()));
+        let roads = roads::Roads::new(seed, planner.clone(), started.clone(), protected)?;
         Ok(Arc::new(Self {
-            planner: planner(seed, frozen.clone())?,
+            planner,
             frozen,
-            started: Default::default(),
+            started,
+            roads,
         }))
     }
 
@@ -84,7 +100,19 @@ impl Towns {
                 && boundary(seed, &archive.frozen) == archive.boundary,
             "invalid pre-town exploration boundary"
         );
-        let towns = Self::new(seed, archive.frozen.into_iter().collect())?;
+        let protected = match archive.roads {
+            None => columns.clone(),
+            Some(saved) => saved.restore(seed, &columns)?,
+        };
+        ensure!(
+            archive.frozen.iter().all(|p| protected.contains(p)),
+            "road boundary omits legacy columns"
+        );
+        let towns = Self::create(
+            seed,
+            Arc::new(archive.frozen.into_iter().collect()),
+            Arc::new(protected),
+        )?;
         // Verify once per touched region against its pinned rules, including
         // missing/extra records and all coordinates before using them as indices.
         let touched: BTreeSet<_> = columns
@@ -108,6 +136,7 @@ impl Towns {
     pub(in crate::voxel) fn snapshot(&self) -> Snapshot {
         Snapshot {
             frozen: self.frozen.clone(),
+            protected: self.roads.protected.clone(),
             starts: self
                 .started
                 .read()

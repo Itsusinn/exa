@@ -49,6 +49,9 @@ pub struct ItemDefinition {
 fn valid_id(id: &str) -> bool {
     // v17–24 already allowed arbitrary unknown exa:foo keys. A slash was
     // illegal there, so no previously inert item can become a placeable one.
+    if matches!(id, "exa:road/step" | "exa:road/landing") {
+        return true;
+    }
     if let Some(name) = id.strip_prefix("exa:furniture/") {
         return crate::furniture::FurnitureKind::ALL.iter().any(|kind| {
             let base = kind.block(crate::furniture::FurnitureFacing::PosZ);

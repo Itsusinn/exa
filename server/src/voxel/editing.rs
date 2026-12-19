@@ -274,17 +274,21 @@ mod tests {
         assert!(w.players[&1].inventory.is_empty());
     }
     #[test]
-    fn place_and_collect_all_furniture_at_cardinal_yaws() {
+    fn place_and_collect_furniture_and_road_steps_at_cardinal_yaws() {
         let (mut w, _rx) = world();
         let cell = [24, 1, 24];
         let center = [24.5, 1., 24.5];
-        for kind in FurnitureKind::ALL {
+        for base in FurnitureKind::ALL
+            .map(|k| k.block(FurnitureFacing::PosZ))
+            .into_iter()
+            .chain([ROAD_STEP, ROAD_LANDING])
+        {
             for (turn, facing) in FurnitureFacing::ALL.into_iter().enumerate() {
                 let yaw = turn as f32 * std::f32::consts::FRAC_PI_2;
                 let normal = facing.front_normal();
                 let p = w.players.get_mut(&1).unwrap();
                 p.body.position = std::array::from_fn(|i| center[i] + normal[i] as f32 * 2.);
-                let block = kind.block(facing);
+                let block = rotate_block(base, turn as u8);
                 let item = InventoryEntry {
                     instance: None,
                     quantity: 1,
@@ -304,16 +308,16 @@ mod tests {
                 w.apply_block_edit(1, place.clone()).unwrap();
                 assert_eq!(w.terrain.get(cell), block);
                 assert!(w.players[&1].inventory.is_empty());
-                assert_eq!(w.containers.contains_key(&cell), kind.is_storage());
+                assert_eq!(w.containers.contains_key(&cell), container_block(block));
                 w.tick += 6;
                 assert!(w.apply_block_edit(1, place.clone()).is_err());
-                let part = kind.boxes(facing)[0];
+                let part = block_parts(block).unwrap()[0];
                 let h = (part.min[1] + part.max[1]) * 0.5;
                 let depth = if normal[0] == 0 { 2 } else { 0 };
                 let d =
                     2. + normal[depth] as f32 * (0.5 - (part.min[depth] + part.max[depth]) * 0.5);
                 // Shelves have open centres. Aim at the middle plank.
-                let pitch = if kind == FurnitureKind::Shelf {
+                let pitch = if furniture(block).is_some_and(|(k, _)| k == FurnitureKind::Shelf) {
                     (0.68 - exa_simulation::EYE_HEIGHT).atan2(2.)
                 } else {
                     (h - exa_simulation::EYE_HEIGHT).atan2(d)
@@ -327,7 +331,7 @@ mod tests {
                     ..place
                 };
                 w.apply_block_edit(1, mine)
-                    .unwrap_or_else(|e| panic!("{kind:?} {facing:?}: {e}"));
+                    .unwrap_or_else(|e| panic!("{block} {facing:?}: {e}"));
                 assert_eq!(w.terrain.get(cell), AIR);
                 assert!(!w.containers.contains_key(&cell));
                 assert_eq!(w.players[&1].inventory.slots[0], Some(item));

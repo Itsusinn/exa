@@ -1406,6 +1406,12 @@ async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expec
             )
             .await
             .unwrap();
+            loop {
+                let state = snapshot(&mut rx, 0).await;
+                if state.log.iter().any(|e| e.text.contains("已传送至")) {
+                    break;
+                }
+            }
             write_message(
                 &mut tx,
                 &ClientMessage::Container(0, ContainerCommand::Open { position }),
@@ -2232,4 +2238,93 @@ async fn survival_partial_remains_succession_and_restart_over_quic() {
     })
     .await
     .expect("survival death and restart timed out");
+}
+
+#[tokio::test]
+async fn road_bridge_and_steps_sync_over_quic() {
+    tokio::time::timeout(Duration::from_secs(35), async {
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let manager = Arc::new(Mutex::new(VoxelWorld::new(200).unwrap()));
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
+            let _ = stopped.await;
+        }));
+        let mut peers = Vec::new();
+        for (name, x, z) in [("Walker", 29.5, 25.5), ("Observer", 35.5, 24.5)] {
+            let (ep, conn) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+            let id = login(&mut tx, &mut rx, name).await;
+            write_message(
+                &mut tx,
+                &ClientMessage::Chat3d {
+                    text: format!("/tp {x} 27 {z}"),
+                },
+            )
+            .await
+            .unwrap();
+            let mut grid = exa_simulation::grid::Grid::unknown();
+            let start = loop {
+                match read_message(&mut rx).await.unwrap() {
+                    ServerMessage::Chunk3d { origin, blocks } => {
+                        assert!(grid.apply_chunk(origin, &blocks))
+                    }
+                    ServerMessage::UnloadColumn { column } => grid.unload_column(column),
+                    ServerMessage::World3d(s)
+                        if (s.body.position[0] - x).abs() < 0.01
+                            && s.body.grounded
+                            && grid.nearby_known([41.5, 27., 25.5]) =>
+                    {
+                        break s.body
+                    }
+                    _ => {}
+                }
+            };
+            assert_eq!(grid.get([32, 26, 25]), PLANK);
+            assert!(road_step(grid.get([41, 27, 25])));
+            peers.push((ep, conn, tx, rx, id, grid, start));
+        }
+        let (_e2, c2, _s2, mut r2, _, _, _) = peers.pop().unwrap();
+        let (_e1, c1, mut s1, mut r1, id, map, mut predicted) = peers.pop().unwrap();
+        let input = PlayerInput {
+            strafe: 1.,
+            ..Default::default()
+        };
+        for seq in 1..=125 {
+            write_message(
+                &mut s1,
+                &ClientMessage::Input3d {
+                    generation: 0,
+                    seq,
+                    input,
+                },
+            )
+            .await
+            .unwrap();
+            exa_simulation::step_in_grid(&mut predicted, input, &map, &[]);
+            let (actual, _) = tokio::join!(snapshot(&mut r1, seq), snapshot(&mut r2, 0));
+            assert!(!actual.flying);
+            assert!(
+                exa_simulation::distance(actual.body.position, predicted.position) < 0.03,
+                "seq={seq} {:?} {:?}",
+                actual.body,
+                predicted
+            );
+        }
+        assert!(predicted.position[0] > 46.0 && predicted.position[1] > 28.9);
+        loop {
+            let frame = snapshot(&mut r2, 0).await;
+            if frame.actors.iter().any(|a| {
+                a.id == id && exa_simulation::distance(a.position, predicted.position) < 0.03
+            }) {
+                break;
+            }
+        }
+        c1.close(0u32.into(), b"done");
+        c2.close(0u32.into(), b"done");
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("bridge walk timed out");
 }

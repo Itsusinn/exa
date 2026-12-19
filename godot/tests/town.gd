@@ -1,8 +1,19 @@
 extends "res://tests/village.gd"
 var completed := false
+var bridge_fixture := OS.get_environment("EXA_ROAD_FIXTURE")
 # Default seed, region (-2,-1). One initial teleport to the east exit.
 # Reuse the virtual movement, aim, inventory and capture helpers.
 func cell(x: int, z: int) -> Vector3:
+	if not bridge_fixture.is_empty():
+		var h := 25.0
+		if z == 31 and x <= 22: h = 26
+		if z == 30: h = 26.5
+		if z == 29 or z == 28 or (z == 27 and x <= 22): h = 27
+		if x == 24 and z <= 27: h = 26
+		if z == 25 and x >= 27: h = 27
+		if z == 25 and x >= 42: h = 28
+		if z == 25 and x >= 45: h = 29
+		return Vector3(x + 0.5, h, z + 0.5)
 	return Vector3(x + 0.5, 30 if x <= -276 else 29, z + 0.5)
 
 func ready_near(point: Vector3) -> bool:
@@ -31,24 +42,13 @@ func warehouse() -> void:
 	await walk(-254,-84)
 
 func climb() -> void:
-	await walk(-275,-84)
+	await walk(-273,-84)
 	if failed: return
-	scene.yaw = -PI/2
-	scene.pitch = -0.26
-	for i in 14:
-		Input.action_press("forward")
-		scene._process(1.0/30)
-		Input.action_release("forward")
-		await create_timer(1.0/30).timeout
-	await settle(func(): return scene.state.pending==0 and scene.state.grounded)
-	if not check(scene.state.body_position.x > -275 and scene.state.body_position.y < 29.1,"walking stops at uphill step"): return
+	look(cell(-276,-84))
 	await capture("step.png")
-	Input.action_press("jump")
-	Input.action_press("forward")
-	scene._process(1.0/30)
-	Input.action_release("jump")
-	Input.action_release("forward")
-	await create_timer(1.0/30).timeout
+	await walk(-279,-84)
+	check(scene.state.body_position.y > 29.9, "road steps climb without jumping")
+	await walk(-273,-84)
 	await walk(-279,-84)
 
 func tour() -> void:
@@ -94,11 +94,41 @@ func tour() -> void:
 	check(scene.captured and not scene._owns_pointer and scene.state.loaded_sections == 392,"virtual controls and 49 near columns")
 	completed = not failed
 
+# Seed 200 from the native test. No teleport, jump or flight.
+func cross_bridge() -> void:
+	check(ready_near(cell(26,32)), "road spawn")
+	await walk(25,32)
+	await walk(25,31)
+	await walk(21,31)
+	await walk(21,27)
+	await walk(24,27)
+	await walk(24,25)
+	look(cell(33,25))
+	await capture("approach.png")
+	await walk(33,25)
+	look(cell(36,24))
+	await capture("deck.png")
+	await walk(40,25)
+	look(cell(43,25))
+	await capture("rise.png")
+	await walk(46,25)
+	look(cell(36,25))
+	await capture("bank.png")
+	await walk(33,25)
+	await walk(24,25)
+	check(scene.state.grounded and not scene.state.flying and not scene._owns_pointer, "walked both ways")
+	completed = not failed
+
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/r3d/town-"+str(Time.get_unix_time_from_system()))
 	if DirAccess.make_dir_recursive_absolute(folder) != OK or FileAccess.file_exists(folder.path_join("world3d.bin")):
 		quit(1)
 		return
+	if not bridge_fixture.is_empty():
+		folder = ProjectSettings.globalize_path("res://../target/r3e-"+bridge_fixture)
+		if not bridge_fixture.is_valid_int() or not FileAccess.file_exists(folder.path_join("world3d.bin")):
+			quit(1)
+			return
 	print("TOWN_EVIDENCE=",folder)
 	var names := {"SAVE":"world3d.bin","IDENTITY":"client.uuid","CERT":"server.cert.der","SETTINGS":"settings.cfg"}
 	for key in names:
@@ -113,10 +143,11 @@ func run() -> void:
 	scene.hud.menu.loading_settings = true
 	scene._focus_gained()
 	scene._singleplayer()
-	if check(await settle(func(): return scene.state.ready and scene.state.loaded_sections==392,900),"initial world"):
+	if check(await settle(func(): return scene.state.ready and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty(),1200),"initial world"):
 		scene._focus_gained()
-		await tour()
-	check(completed,"walk, loot and return completed")
+		if bridge_fixture.is_empty(): await tour()
+		else: await cross_bridge()
+	check(completed,"walk completed")
 	await leave()
 	scene.queue_free()
 	await process_frame

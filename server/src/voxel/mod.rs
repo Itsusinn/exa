@@ -21,6 +21,8 @@ pub use regions::Checkpoint;
 mod legacy_fixture;
 #[cfg(test)]
 mod loot_tests;
+mod road_network;
+mod road_route;
 #[cfg(test)]
 mod spawn_tests;
 mod streaming;
@@ -65,6 +67,7 @@ struct Player {
     body: Body,
     flying: bool,
     command_after: u64,
+    teleport: Option<[f32; 3]>,
     command_log: Vec<LogEntry>,
     hp: i32,
     yaw: f32,
@@ -217,11 +220,17 @@ impl VoxelWorld {
         world.npcs.clear();
         let spawn = *world.spawn_sites.first().context("no safe spawn surface")?;
         world.items[0].position = spawn;
+        // Keep the trail passable even before the initial chest is opened.
+        let off_road = |p: &[f32; 3]| {
+            let [x, y, z] = p.map(|v| v.floor() as i32);
+            !matches!(world.terrain.get([x, y - 1, z]), GRAVEL | PLANK)
+        };
         // Retain the initial empty chest, but place it on nearby natural ground.
         let chest = world
             .spawn_sites
             .iter()
             .copied()
+            .filter(off_road)
             .find(|p| {
                 let d = distance(*p, spawn);
                 (2.0..=3.0).contains(&d)
@@ -237,6 +246,7 @@ impl VoxelWorld {
                     .spawn_sites
                     .iter()
                     .copied()
+                    .filter(off_road)
                     .filter(|p| distance(*p, spawn) >= 2.0)
                     .min_by(|a, b| distance(*a, spawn).total_cmp(&distance(*b, spawn)))
             });
@@ -428,6 +438,7 @@ impl VoxelWorld {
                 hp: 100,
                 flying: false,
                 command_after: 0,
+                teleport: None,
                 command_log: vec![],
                 yaw: 0.0,
                 pitch: -0.1,
@@ -563,6 +574,7 @@ impl VoxelWorld {
         }
         self.tick += 1;
         self.clock.advance_tick();
+        self.resume_teleports();
         self.stream_chunks();
         self.broadcast_terrain();
         self.broadcast_equipment();
@@ -720,6 +732,7 @@ impl VoxelWorld {
             .map(|(&id, _)| id)
             .collect();
         for id in dead {
+            self.players.get_mut(&id).unwrap().teleport = None;
             self.cancel_pipe_start(id, "死亡或复活已取消铺管起点。");
             self.players.get_mut(&id).unwrap().open_container = None;
             if self.mode == GameMode::Survival {
@@ -939,7 +952,8 @@ impl VoxelWorld {
             "missing or unexpected survival state"
         );
         anyhow::ensure!(
-            saved.towns.is_some() == (saved.version >= 25),
+            saved.towns.is_some() == (saved.version >= 25)
+                && saved.towns.as_ref().is_some_and(|t| t.roads.is_some()) == (saved.version >= 26),
             "missing or unexpected town archive"
         );
         if saved.version >= 4 {

@@ -365,6 +365,46 @@ impl Catalog {
         })
     }
 
+    // All templates end at radius 20. The remaining four cells of
+    // the terrace blend back into natural ground and allow road grading.
+    pub(super) fn road_sites(
+        &self,
+        seed: u64,
+        r: [i32; 2],
+    ) -> Vec<crate::voxel::road_network::RoadSite> {
+        use crate::voxel::road_network::{Gate, RoadSite, REGION};
+        let span = self.placement.spacing * 16;
+        let mut sites = Vec::new();
+        let lo = r.map(|v| (v * REGION).div_euclid(span));
+        let hi = r.map(|v| (v * REGION + REGION - 1).div_euclid(span));
+        for x in lo[0]..=hi[0] {
+            for z in lo[1]..=hi[1] {
+                let Some(s) = self.site(seed, [x, z]) else {
+                    continue;
+                };
+                if s.center.map(|v| v.div_euclid(REGION)) != r {
+                    continue;
+                }
+                let turns = if s.definition.id == "castle" { 1 } else { 4 };
+                let exits = (0..turns)
+                    .map(|i| {
+                        let outward @ [dx, dz] = rotate([0, 1], (s.entropy >> 48) as u8 % 4 + i);
+                        Gate {
+                            at: [s.center[0] + dx * 20, s.ground, s.center[1] + dz * 20],
+                            outward,
+                        }
+                    })
+                    .collect();
+                sites.push(RoadSite {
+                    center: s.center,
+                    radius: 20,
+                    exits,
+                });
+            }
+        }
+        sites
+    }
+
     fn site(&self, seed: u64, region: [i32; 2]) -> Option<Site<'_>> {
         let (center, entropy) = self.anchor(seed, region);
         let s = surface(seed, center[0], center[1]);
