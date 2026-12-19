@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Install pinned Verus and just
         run: |
-          rustup toolchain install 1.97.1-x86_64-pc-windows-msvc --profile minimal
+          rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Verus toolchain installation failed.' }
           function Install-VerifiedZip($url, $sha256, $name) {
             $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
@@ -36,8 +36,10 @@ jobs:
             }
             Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP $name)
           }
-          Install-VerifiedZip 'https://github.com/verus-lang/verus/releases/download/release/0.2026.08.23.fbbbbcf/verus-0.2026.08.23.fbbbbcf-x86-win.zip' 'a0637569ce8f4f4aaffc8836b228a1ddaba28f6ba179057a74355e3f186e2710' 'verus'
           Install-VerifiedZip 'https://github.com/casey/just/releases/download/1.47.1/just-1.47.1-x86_64-pc-windows-msvc.zip' '0f059a129049e4efaff5ff645182972edb07180248f769c5153a90765643bb7b' 'just'
+          $version = & "$env:RUNNER_TEMP/just/just.exe" --evaluate verus_version
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read the Verus version from justfile.' }
+          Install-VerifiedZip "https://github.com/verus-lang/verus/releases/download/release/$version/verus-$version-x86-win.zip" '3e7d238871baf6fe90d4fa978ee2fdf99f2f4589b198e3eeb1f2ddc7038f08a5' 'verus'
           "$env:RUNNER_TEMP/verus/verus-x86-win" >> $env:GITHUB_PATH
           "$env:RUNNER_TEMP/just" >> $env:GITHUB_PATH
       - name: Verify production sources without assumptions

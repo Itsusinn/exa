@@ -113,6 +113,7 @@
 
 ## 验证与完成标准
 
+- 形式化验证沿用 [Verus 工具链与验证入口](verification/README.md)。后续二进制解析与序列化适合使用组合器时优先使用 Vest，保留既有协议和存档兼容性。验证生产逻辑，区分已证明性质与原生测试覆盖。
 - Windows 大型 Cargo 操作串行运行并使用 `--jobs 2`。保留 `just check` 的格式与严格 Clippy、`just test` 的 Rust 测试；实施时更新 `just build` 等配方以构建扩展及 Godot 客户端，不能沿用已失效的桌面命令。
 - 纯 Rust 协议、模拟、预测与服务端测试继续通过。修改网络会话时运行现有 `client/tests/multiplayer.rs` 的真实 QUIC 集成测试；若重组 crate，迁移测试及入口而非删除覆盖。
 - 按用户要求不执行 WASM 检查，也不要求安装 WASM 编译目标；核心模块通过原生 Rust 检查与测试验证。

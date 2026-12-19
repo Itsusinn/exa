@@ -4,11 +4,26 @@
 
 ## Windows 本机
 
-1. 运行 `rustup toolchain install 1.97.1-x86_64-pc-windows-msvc --profile minimal`。保持项目的 stable 工具链不变。
-2. 下载 [Verus 0.2026.08.23.fbbbbcf](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.08.23.fbbbbcf) 的 `x86-win.zip`。用 `Get-FileHash` 核对 [CI](../.github/workflows/verus.yml) 中的 SHA-256，完整解压，将包含 `verus.exe` 和 `z3.exe` 的目录加入 PATH。
+1. 运行 `rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal`。保持项目的 stable 工具链不变。
+2. 下载 [Verus 0.2026.11.22.1ce6a59](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.11.22.1ce6a59) 的 `x86-win.zip`。用 `Get-FileHash` 核对 [CI](../.github/workflows/verus.yml) 中的 SHA-256，完整解压，将包含 `verus.exe`、`cargo-verus.exe` 和 `z3.exe` 的目录加入 PATH。Windows 上 `just verus` 优先使用 `%LOCALAPPDATA%\Programs\Verus\<版本>\verus-x86-win` 下的程序，找不到时使用 PATH。CI 从 [justfile](../justfile) 读取同一版本号。
 3. 运行 `verus --version` 核对工具链，再执行 `just verus`。CI 在主分支推送、拉取请求和手动触发时运行同一命令。
 
 普通 Cargo 构建不加载证明或依赖 vstd。Verus 设置 `verus_keep_ghost` 后，生产函数上的 `verus_spec` 生效。验证时可排除序列化派生和无关模块，须保留同一份执行逻辑。新增覆盖时一并更新 [入口](lib.rs)、本页的前置条件和原生回归测试。
+
+## Vest 与工具链兼容性
+
+后续新增或重构二进制解析与序列化时，适合用组合器表达的格式优先使用 Vest，例如固定文件头、长度字段和有界载荷。保留既有字节布局、错误语义和兼容策略。对动态位打包、原地编辑和状态转换等操作，可直接用 Verus 验证生产代码。
+
+[Verus 自带的 vstd](https://github.com/verus-lang/verus/blob/release/0.2026.11.22.1ce6a59/source/vstd/Cargo.toml) 与 [Vest 的依赖](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/Cargo.toml#L19-L21) 同为 `0.0.0-2026-11-22-0344`。升级时同步核对这两个版本、Rust 工具链和发行包校验值。
+
+本机在独立 Cargo 项目中固定 `vest_lib = "=0.2.4"`、`vstd = "=0.0.0-2026-11-22-0344"`，设置 `[package.metadata.verus]` 下的 `verify = true`，使用以下命令验证。
+
+```powershell
+cargo +1.100.0 verus verify --locked --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
+cargo +1.100.0 test --locked --jobs 2
+```
+
+`--no-cheating` 只传给根包，依赖仍由 Verus 验证。把它传给 vstd 会与 `--is-vstd` 冲突。实测 vstd 2354 项、vest_lib 3279 项、示例 1 项通过。示例调用 `U64Le.theorem_serialize_parse_roundtrip` 证明任意 64 位长度值的往返，原生测试对照 `to_le_bytes` 并检查 7 字节截断输入。这些是工具链兼容测试，未计入游戏生产代码的验证数量。游戏 workspace 未新增 Vest 依赖。
 
 ## 已验证范围
 
@@ -66,7 +81,7 @@
 
 **开销**　固定版 vstd 缺少 `into_boxed_slice` 契约，内存段保留两个 Vec，以两个字节记录布局。Windows x64 的 `Section` 新旧均为 56 字节。字数组按精确字数申请，调色板可能保留少量余量，多色压缩临时使用 4096 字节栈上标签。与 `279c748` 同进程对照，stable `rustc -O` 单独编译新旧内存段，预热 100 次，7 组各 1200 次取中位数。2、5、17、24、256 色循环输入的每段压缩用时从 6.54–8.25 µs 降至 4.24–5.29 µs，单色从 0.81 到 0.88 µs。96 段混合原始、单色与压缩表示，每 4096 次跨段读取从 5.20 到 5.03 µs。仅反复读取单色段从 2.03 到 2.28 µs。短测受编译布局和噪声影响，未测整服负载。
 
-**Vest 取舍**　核对 [Vest ed481bb3 的位字段示例](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/guide/src/dsl/bits.md)及[基准格式](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_bench/src/micro/bits/bits.vest)。DSL 可以表示固定 64 位整数，字段按声明顺序从高位排列，换字节序也不改变字段次序。这里处理已由 rkyv 读出的字，位宽和尾字占用随段变化。逐布局倒排字段可以表达特例，但[通用 Bits 的互逆条件](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_lib/src/combinators/bits/proof.rs#L8-L21)仍须自行证明。[vest_lib 0.2.4](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_lib/Cargo.toml)还[固定 vstd 2026-11-22-0344](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/Cargo.toml#L19-L21)，项目 Verus 自带 2026-08-23-0033。因此直接证明生产位操作，未引入 Vest，也未尝试编译 Vest 或断言它不支持 `--no-cheating`。
+**Vest 取舍**　核对 [Vest ed481bb3 的位字段示例](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/guide/src/dsl/bits.md)及[基准格式](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_bench/src/micro/bits/bits.vest)。DSL 可以表示固定 64 位整数，字段按声明顺序从高位排列，换字节序也不改变字段次序。这里处理已由 rkyv 读出的字，位宽和尾字占用随段变化。逐布局倒排字段可以表达特例，但[通用 Bits 的互逆条件](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_lib/src/combinators/bits/proof.rs#L8-L21)仍须自行证明。V4 保留对共享位操作的直接 Verus 证明，升级后仍沿用原有位布局和存档格式。
 
 ## 后续阶段
 
