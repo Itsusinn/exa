@@ -1,0 +1,6 @@
+[
+  {"id":"exa:craft/cloth","name":"布料","kind":"supply","stack_limit":64,"mass_g":50,"volume_ml":100},
+  {"id":"exa:craft/scrap","name":"废金属","kind":"supply","stack_limit":64,"mass_g":250,"volume_ml":150},
+  {"id":"exa:craft/stone_knife","name":"石刀","kind":"tool","stack_limit":1,"mass_g":650,"volume_ml":350,"durability_max":24},
+  {"id":"exa:craft/stone_hammer","name":"石锤","kind":"tool","stack_limit":1,"mass_g":1100,"volume_ml":600,"durability_max":40}
+]

@@ -16,6 +16,10 @@ fn load() -> Result<ItemRegistry> {
             "supplies.json",
             include_str!("../assets/items/supplies.json"),
         ),
+        (
+            "crafting.json",
+            include_str!("../assets/items/crafting.json"),
+        ),
     ] {
         definitions.extend(
             serde_json::from_str::<Vec<ItemDefinition>>(data)

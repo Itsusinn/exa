@@ -49,7 +49,15 @@ pub struct ItemDefinition {
 fn valid_id(id: &str) -> bool {
     // v17–24 already allowed arbitrary unknown exa:foo keys. A slash was
     // illegal there, so no previously inert item can become a placeable one.
-    if matches!(id, "exa:road/step" | "exa:road/landing") {
+    if matches!(
+        id,
+        "exa:road/step"
+            | "exa:road/landing"
+            | "exa:craft/cloth"
+            | "exa:craft/scrap"
+            | "exa:craft/stone_knife"
+            | "exa:craft/stone_hammer"
+    ) {
         return true;
     }
     if let Some(name) = id.strip_prefix("exa:furniture/") {
