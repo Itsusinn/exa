@@ -97,7 +97,10 @@ func run() -> void:
 	scene._focus_lost()
 	scene._focus_gained()
 	check(not scene.captured,"inventory retains free cursor after window focus returns")
+	scene.hud.log_button.pressed.emit()
+	scene._process(0.0)
 	scene.hud.chat.grab_focus()
+	check(scene.hud.chat.has_focus() and not scene.hud.chat.editable, "offline journal cannot send chat")
 	scene._input(key)
 	check(not scene.hud.inventory_open and scene.captured,"Tab closes focused inventory and recaptures mouse")
 	scene.hud.fov_slider.value = 85
@@ -141,7 +144,7 @@ func run() -> void:
 	scene._update_entities()
 	check(scene.entities.size() == 1 and scene.item_nodes.size() == 1,"clearing the scene invalidates entity synchronization")
 	var previous_save := preload("res://src/app_config.gd").environment("SAVE_PATH")
-	var isolated_save := ProjectSettings.globalize_path("res://../target/godot-ui-%d/world3d.bin" % Time.get_ticks_usec())
+	var isolated_save := ProjectSettings.globalize_path("res://../target/godot-ui-%d-%d/world3d.bin" % [OS.get_process_id(),Time.get_ticks_usec()])
 	OS.set_environment("EXA_SAVE_PATH", isolated_save)
 	scene.bridge.set_identity_path(isolated_save + ".client.uuid")
 	scene.hud.menu.show_page("singleplayer")
@@ -163,7 +166,7 @@ func run() -> void:
 	key.keycode = KEY_TAB
 	scene._input(key)
 	scene._process(0.0)
-	check(scene.hud.panel.visible and scene.hud.panel.carry.text.contains("1.25 kg") and scene.hud.panel.carry.text.contains("0.50 L"), "inventory shows carried mass and volume")
+	check(scene.hud.panel.visible and scene.hud.panel.carry.text.contains("1.25 kg") and scene.hud.panel.carry.text.contains("0.5 L"), "inventory shows carried mass and volume")
 	check(scene.hud.panel.player_slots[0].tooltip_text.contains("耐久 60 / 60"), "tool tooltip shows durability")
 	check(scene.hud.panel.durability.text == "60 / 60" and scene.hud.panel.condition.value == 60, "current tool details include durability")
 	if DisplayServer.get_name() != "headless":
@@ -198,7 +201,7 @@ func run() -> void:
 func check_configuration_compatibility() -> void:
 	var config = preload("res://src/app_config.gd")
 	check(ProjectSettings.get_setting("application/config/name") == "exa", "project uses the exa name")
-	var folder := ProjectSettings.globalize_path("res://../target/rename-config-%d" % Time.get_ticks_usec())
+	var folder := ProjectSettings.globalize_path("res://../target/rename-config-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	var current := folder.path_join("exa")
 	var legacy := folder.path_join("Dungeon 3D")
 	DirAccess.make_dir_recursive_absolute(current)

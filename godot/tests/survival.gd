@@ -101,6 +101,12 @@ func run() -> void:
 		if nearest < 1.5 or nearest == INF: break
 		await walk_toward(point)
 	print("ENCOUNTER=",scene.state.body_position)
+	var slash := InputEventKey.new()
+	slash.keycode = KEY_SLASH
+	slash.pressed = true
+	scene._input(slash)
+	check(scene.hud.chat.has_focus() and scene.hud.survival_notice.visible, "journal retains live survival status")
+	scene.hud.chat.text = "unsent"
 	if not check(await settle(func(): return scene.state.dead,1600),"enemy damage ends the first life"):
 		await finish()
 		return
@@ -110,6 +116,7 @@ func run() -> void:
 	if scene.v6_enabled:
 		check(not scene.first_person.visible and scene.action_effects.pending.is_empty() and scene.action_effects.motions.is_empty(),"death clears hand and action effects")
 	check(not scene.hud.hotbar.visible and not scene.hud.panel.visible and not scene.hud.communications.visible and not scene.hud.chat.has_focus(),"death hides inventory, hotbar and chat")
+	check(not scene.hud.inventory_layer.visible and scene.hud.chat.text.is_empty(), "death clears draft and shared workspace")
 	check(not scene.hud.survival_notice.visible and not scene.hud.vitals.visible,"death hides survival readouts")
 	await capture("death.png")
 	await leave()

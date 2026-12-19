@@ -564,7 +564,10 @@ func _input(event: InputEvent) -> void:
 			if focus_owner: focus_owner.release_focus()
 			_sync_mouse_capture()
 			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_SLASH and captured and state.get("ready", false) and not state.get("demo", false):
+		elif hud.panel.is_visible_in_tree() and get_viewport().gui_get_focus_owner() == null and event.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
+			hud.panel.player_slots[state.selected_slot].grab_focus()
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_SLASH and (captured or (hud.inventory_open and not hud.log_open)) and state.get("ready", false) and not state.get("demo", false):
 			bridge.cancel_pipe_route()
 			hud.inventory_open = true
 			hud.log_open = true

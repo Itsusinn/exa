@@ -2,6 +2,7 @@ extends Control
 
 const Palette = preload("res://src/interface_theme.gd")
 const Icons = preload("res://src/item_icons.gd")
+const Display = preload("res://src/item_display.gd")
 const BLOCKS := Icons.BLOCKS
 const ORES := Icons.ORES
 
@@ -21,10 +22,18 @@ var number := "":
 			queue_redraw()
 var _hovered := false
 var _dragging := false
+var matches := true:
+	set(value):
+		if value != matches:
+			matches = value
+			queue_redraw()
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(56, 56) if on_hud else Vector2(52, 52)
 	if on_hud: return
+	focus_mode = Control.FOCUS_ALL
+	focus_entered.connect(queue_redraw)
+	focus_exited.connect(queue_redraw)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	mouse_entered.connect(_hover.bind(true))
 	mouse_exited.connect(_hover.bind(false))
@@ -45,14 +54,11 @@ func update_slot(value: Dictionary, active: bool, chosen: bool, data: Dictionary
 	item = value
 	selected = active
 	picked = chosen
-	tooltip_text = "空槽位" if item.is_empty() else "%s × %d" % [item.name, item.quantity]
+	tooltip_text = "空位" if item.is_empty() else "%s × %d" % [Display.item_name(item), item.quantity]
 	if item.has("durability"):
 		tooltip_text += "\n耐久 %d / %d   ·   #%s" % [item.durability, item.durability_max, item.instance_id.left(6)]
 	if not item.is_empty():
-		if item.get("mass_g", 0) and item.get("volume_ml", 0):
-			tooltip_text += "\n%.2f kg   ·   %.2f L" % [item.mass_g / 1000.0, item.volume_ml / 1000.0]
-		else:
-			tooltip_text += "\n重量或体积未知"
+		tooltip_text += "\n重量 %s   体积 %s" % [Display.reading(item,"mass_g","kg"), Display.reading(item,"volume_ml","L")]
 	queue_redraw()
 
 func _draw() -> void:
@@ -60,8 +66,8 @@ func _draw() -> void:
 	# Passive slots share a rail. Only interactive cells need a hit area.
 	if not on_hud:
 		draw_rect(frame, Palette.HOVER if _hovered else Palette.SURFACE)
-		if _hovered:
-			draw_rect(frame.grow(-1), Palette.MUTED, false, 2)
+		if _hovered or has_focus():
+			draw_rect(frame.grow(-1), Palette.ACCENT if has_focus() else Palette.MUTED, false, 2)
 	elif not item.is_empty():
 		draw_rect(frame, Color(Palette.SURFACE, 0.52))
 	if selected:
@@ -71,6 +77,8 @@ func _draw() -> void:
 		draw_rect(frame.grow(-1), Palette.GOOD, false, 2)
 	if not item.is_empty():
 		_draw_stack(self, item, size)
+		if not matches and not (_hovered or has_focus() or picked):
+			draw_rect(frame.grow(-3), Color(Palette.INK, 0.62))
 	if _dragging:
 		draw_rect(frame.grow(-2), Color(Palette.INK, 0.62))
 	if not number.is_empty():
@@ -115,6 +123,9 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> vo
 	Icons.draw_icon(canvas, item_data, rect)
 
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		activated.emit(area,index,MOUSE_BUTTON_RIGHT if event.keycode == KEY_SPACE else MOUSE_BUTTON_LEFT,event.shift_pressed)
+		accept_event()
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
 		activated.emit(area,index,event.button_index,event.shift_pressed)
 		accept_event()

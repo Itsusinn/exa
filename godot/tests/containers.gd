@@ -17,13 +17,16 @@ func inspect_layout(page: String) -> void:
 			hover.position = slot.get_global_rect().get_center()
 			root.push_input(hover,true)
 			# Check this injected motion before a real desktop cursor can supersede it.
-			check(root.gui_get_hovered_control() == slot and hud.panel.item_name.text == "Field supplies","resized slot receives hover")
+			check(root.gui_get_hovered_control() == slot and hud.panel.item_name.text == "野外补给","resized slot receives hover")
 		var bounds := root.get_visible_rect()
-		for control in [hud.panel,hud.communications,hud.hotbar,hud.top,hud.vitals]:
+		for control in [hud.inventory_layer,hud.panel,hud.communications,hud.hotbar,hud.top,hud.vitals]:
 			if control.is_visible_in_tree():
 				check(bounds.encloses(control.get_global_rect()),page + " fits " + str(resolution))
-		if page == "bag":
-			check(not hud.panel.get_global_rect().intersects(hud.communications.get_global_rect()),"chat clears bag")
+		if page in ["bag","chest"]:
+			check(not hud.chat.is_visible_in_tree() and not hud.chat.has_focus(),"chat clears inventory")
+			check(hud.panel.get_global_rect().encloses(hud.panel.details.get_global_rect()), "details fit")
+		if page == "log":
+			check(hud.chat.is_visible_in_tree() and not hud.chat.get_global_rect().intersects(hud.journal.get_global_rect()),"chat clears journal")
 		if DisplayServer.get_name() == "headless": continue
 		await RenderingServer.frame_post_draw
 		var image := root.get_texture().get_image()
@@ -32,6 +35,76 @@ func inspect_layout(page: String) -> void:
 		var expected: Vector2i = Vector2i(1152,720) if resolution.x == 1280 else resolution
 		check(root.size == resolution and image.get_size() == expected, "window and canvas " + str(resolution))
 		check(image.save_png(folder.path_join("%s-%d.png" % [page,resolution.x])) == OK,"capture " + page + str(resolution))
+
+func press(code: Key, shift := false) -> void:
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = code
+	key.physical_keycode = code
+	key.shift_pressed = shift
+	root.push_input(key, true)
+	key.pressed = false
+	root.push_input(key, true)
+
+func click_slot(slot: Control, button: MouseButton) -> void:
+	var click := InputEventMouseButton.new()
+	click.position = slot.get_global_rect().get_center()
+	click.button_index = button
+	click.pressed = true
+	root.push_input(click,true)
+	click.pressed = false
+	root.push_input(click,true)
+
+func split_stacks() -> void:
+	var hud = scene.hud
+	press(KEY_TAB)
+	scene._process(0.0)
+	press(KEY_SLASH)
+	check(hud.chat.has_focus() and hud.chat.text == "/", "slash from backpack focuses command entry")
+	hud.chat.text = "/industry kit"
+	press(KEY_ENTER)
+	if not await settle(func(): return scene.state.inventory_slots[1].get("quantity") == 16):
+		check(false,"Enter sends kit command")
+		return
+	check(hud.chat.text.is_empty() and hud.log_open and not scene.captured, "submit stays in journal")
+	press(KEY_TAB)
+	scene._process(0.0)
+	check(not hud.inventory_open and not hud.chat.has_focus(), "Tab closes focused chat")
+	press(KEY_TAB)
+	for i in 4:
+		scene._process(0.0)
+		await process_frame
+	var panel = hud.panel
+	var pipe = panel.player_slots[1]
+	var target = panel.player_slots[16]
+	check(pipe.item.item_id == "exa:pipe" and panel.spaces["快捷栏"].text.contains("0 / 9"), "full hotbar")
+	press(KEY_UP)
+	check(panel.player_slots[8].has_focus(), "arrows start at current hotbar slot")
+	press(KEY_LEFT)
+	check(panel.player_slots[7].has_focus(), "keyboard focus moves to adjacent slot")
+	press(KEY_ENTER)
+	check(panel.selected.get("slot") == 7, "keyboard selection")
+	press(KEY_ESCAPE)
+	check(panel.selected.is_empty() and panel.visible, "keyboard selection cancelled")
+	panel.filters[1].pressed.emit()
+	check(not pipe.matches and target.matches, "unmatched item is dimmed and empty destination stays available")
+	click_slot(pipe, MOUSE_BUTTON_RIGHT)
+	scene._process(0.0)
+	check(panel.selected.get("quantity") == 8 and panel.item_name.text == "管道", "right click halves unmatched stack")
+	panel.player_slots[0].mouse_entered.emit()
+	check(panel.preview_item == pipe.item and panel.feedback.text.contains("8 个"), "selection pins the source and chosen amount while hovering another item")
+	click_slot(target, MOUSE_BUTTON_LEFT)
+	check(await settle(func(): return target.item.get("quantity") == 8 and pipe.item.quantity == 8), "split validated by server")
+	click_slot(target, MOUSE_BUTTON_LEFT)
+	click_slot(pipe, MOUSE_BUTTON_RIGHT)
+	check(await settle(func(): return target.item.get("quantity") == 7 and pipe.item.quantity == 9), "right click places one")
+	target.grab_focus()
+	press(KEY_SPACE)
+	check(panel.selected.get("quantity") == 4, "odd half rounds up")
+	press(KEY_ESCAPE)
+	press(KEY_ENTER, true)
+	check(await settle(func(): return target.item.is_empty() and pipe.item.quantity == 16), "Shift Enter merges into hotbar")
+	press(KEY_ESCAPE)
 
 func drag_stack(source: Control, target: Control) -> void:
 	var start := source.get_global_rect().get_center()
@@ -90,7 +163,7 @@ func run() -> void:
 		return
 	chest_position = Vector3(fixture.chest[0],fixture.chest[1],fixture.chest[2])
 	var previous_save := preload("res://src/app_config.gd").environment("SAVE_PATH")
-	var path := ProjectSettings.globalize_path("res://../target/godot-chest-%d/world3d.bin" % Time.get_ticks_usec())
+	var path := ProjectSettings.globalize_path("res://../target/godot-chest-%d-%d/world3d.bin" % [OS.get_process_id(),Time.get_ticks_usec()])
 	OS.set_environment("EXA_SAVE_PATH",path)
 	folder = path.get_base_dir()
 	print("CONTAINER_CAPTURE_DIR=",folder)
@@ -120,16 +193,26 @@ func run() -> void:
 	check(await settle(func(): return not scene.state.inventory_slots[9].is_empty()),"Shift moves hotbar stack into backpack")
 	await process_frame
 	slots_panel.player_slots[9].mouse_entered.emit()
-	check(slots_panel.item_name.text == "Field supplies" and slots_panel.mass.text == "0.750 kg" and slots_panel.volume.text == "1.000 L","hover shows backpack stack measurements")
+	check(slots_panel.item_name.text == "野外补给" and slots_panel.mass.text == "0.75 kg" and slots_panel.volume.text == "1 L","hover shows backpack stack measurements")
+	check(slots_panel.player_slots[9].tooltip_text.contains("野外补给") and slots_panel.preview_item.name == "Field supplies", "localized tooltip preserves server label")
+	check(slots_panel.spaces["背包"].text.contains("26 / 27") and slots_panel.spaces["快捷栏"].text.contains("9 / 9"), "free slots per section")
 	await inspect_layout("bag")
 	scene.hud.log_button.pressed.emit()
 	scene._process(0.0)
-	scene.hud.chat.grab_focus()
-	check(scene.hud.log_panel.is_visible_in_tree() and not slots_panel.visible and scene.hud.chat.has_focus() and not scene.captured,"log replaces backpack and allows chat focus")
+	check(scene.hud.communications.is_visible_in_tree() and not slots_panel.visible and scene.hud.chat.has_focus() and not scene.captured,"log replaces backpack and allows chat focus")
 	await inspect_layout("log")
+	scene.hud.chat.text = "   "
+	scene._process(0.0)
+	check(scene.hud.send_chat.disabled, "cannot send blank message")
+	scene.hud.chat.text = "Field supplies 9"
+	scene._process(0.0)
+	check(not scene.hud.send_chat.disabled, "typing enables send")
+	scene.hud.send_chat.pressed.emit()
+	check(await settle(func(): return scene.hud.journal.text.contains("Field supplies 9")), "chat reaches journal without item name substitution")
+	check(scene.hud.chat.has_focus() and scene.hud.chat.text.is_empty(), "sending returns focus to entry")
 	scene.hud.log_button.pressed.emit()
 	scene._process(0.0)
-	check(slots_panel.visible and not scene.hud.log_panel.visible,"log toggle restores backpack")
+	check(slots_panel.visible and not scene.hud.communications.visible and not scene.hud.chat.has_focus(),"log toggle restores backpack")
 	for i in range(4):
 		await process_frame
 		scene._process(0.0)
@@ -143,7 +226,9 @@ func run() -> void:
 	slots_panel.player_slots[2].activated.emit("player",2,MOUSE_BUTTON_LEFT,false)
 	slots_panel.player_slots[0].activated.emit("player",0,MOUSE_BUTTON_LEFT,false)
 	check(await settle(func(): return not scene.state.inventory_slots[0].is_empty() and scene.state.inventory_slots[2].is_empty()),"click-to-move returns item to first hotbar slot")
-	scene.hud.chat.grab_focus()
+	scene.hud.log_button.pressed.emit()
+	scene._process(0.0)
+	check(scene.hud.chat.has_focus(), "chat has focus before hotbar isolation check")
 	bag_key.keycode = KEY_9
 	scene._input(bag_key)
 	scene._process(0.0)
@@ -182,6 +267,7 @@ func run() -> void:
 		check(not is_same(before_deposit.inventory_slots,scene.state.inventory_slots) and not is_same(before_deposit.container,scene.state.container),"deposit replaces both affected snapshot sections")
 		check(scene.state.container.items.is_read_only() and scene.state.container.items[0].is_read_only(),"container items and their dictionaries are read-only")
 		panel.chest_slots[0].mouse_entered.emit()
+		check(panel.spaces["箱子"].text.contains("23 / 24") and panel.amount.text == "1 / 1", "chest free space and withdrawal quantity")
 		check(panel.preview_item == scene.state.container.items[0] and not scene.hud.communications.visible,"chest details replace carried selection without chat")
 		await inspect_layout("chest")
 		panel.chest_slots[0].activated.emit("chest",0,MOUSE_BUTTON_LEFT,true)
@@ -225,6 +311,7 @@ func run() -> void:
 	check(not scene.state.inventory_slots[35].is_empty() and scene.state.selected_slot == 8,"backpack slot and hotbar restore after server restart")
 	check(absf(scene.yaw-1.1) < 0.001 and absf(scene.pitch+0.2) < 0.001,"saved camera orientation restores")
 	check(scene.state.items.is_empty(),"collected ground item stays collected after restart")
+	await split_stacks()
 	print("GODOT_CONTAINER_RESULT=", "FAIL" if failed else "PASS")
 	print("CONTAINER_TEST_SAVE=",path)
 	if preload("res://src/app_config.gd").environment("CHEST_MANUAL") == "1" and not failed:

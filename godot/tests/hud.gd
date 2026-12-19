@@ -2,6 +2,7 @@ extends SceneTree
 ## Source checkout only. Exercise the real canvas callbacks without GPU readback.
 const Icons = preload("res://src/item_icons.gd")
 const Slot = preload("res://src/item_slot.gd")
+const Display = preload("res://src/item_display.gd")
 const Palette = preload("res://src/interface_theme.gd")
 var failed := false
 var drawn := 0
@@ -31,6 +32,26 @@ func layout() -> void:
 		hud.update_state(state, true)
 		await process_frame
 
+func check_workspace(page: String) -> void:
+	var shell: Rect2 = hud.inventory_layer.get_global_rect()
+	check(root.get_visible_rect().encloses(shell), page + " fits")
+	check(not shell.intersects(hud.survival_notice.get_global_rect()), page + " clears warning")
+	var closes := 0
+	for button in hud.inventory_layer.find_children("*","Button",true,false):
+		if button.is_visible_in_tree() and button.text.contains("关闭"): closes += 1
+	check(closes == 1, page + " has one close action")
+	if page == "log":
+		check(hud.chat.is_visible_in_tree() and not hud.panel.visible, "journal owns chat")
+		check(not hud.chat.get_global_rect().intersects(hud.journal.get_global_rect()), "chat clears log")
+		return
+	check(not hud.chat.is_visible_in_tree() and not hud.chat.has_focus(), "inventory clears chat")
+	for slot in hud.panel.player_slots + hud.panel.chest_slots:
+		if not slot.is_visible_in_tree(): continue
+		check(shell.encloses(slot.get_global_rect()), "slot fits")
+		check(not slot.get_global_rect().intersects(hud.panel.details.get_global_rect()), "details clear slots")
+	check(shell.encloses(hud.panel.feedback.get_global_rect()), "feedback fits")
+	check(not hud.panel.feedback.get_global_rect().intersects(hud.panel.details.get_global_rect()), "feedback clears details")
+
 func check_scale() -> void:
 	await layout()
 	var bounds := root.get_visible_rect()
@@ -50,10 +71,11 @@ func check_scale() -> void:
 	check(not hud.reticle.visible and not hud.hotbar.visible and notice.visible, "inventory retains survival warning")
 	check(notice.text.contains("30/100") and notice.mouse_filter == Control.MOUSE_FILTER_IGNORE, "HP without focus")
 	check(bounds.encloses(notice.get_global_rect()) and not notice.get_global_rect().intersects(hud.panel.get_global_rect()), "warning clears backpack")
-	check(not hud.panel.get_global_rect().intersects(hud.communications.get_global_rect()), "backpack clears chat")
+	check_workspace("bag")
 	hud.log_open = true
 	await layout()
 	check(notice.visible and not notice.get_global_rect().intersects(hud.communications.get_global_rect()), "warning clears journal")
+	check_workspace("log")
 	hud.inventory_open = false
 	hud.container_wanted = true
 	await layout()
@@ -62,6 +84,7 @@ func check_scale() -> void:
 	hud.container_open = true
 	await layout()
 	check(notice.visible and not notice.get_global_rect().intersects(hud.panel.get_global_rect()), "warning clears chest")
+	check_workspace("chest")
 	hud.container_open = false
 
 func run() -> void:
@@ -72,7 +95,13 @@ func run() -> void:
 	var ids := []
 	for file in ["blocks", "equipment", "supplies"]:
 		var definitions: Array = JSON.parse_string(FileAccess.get_file_as_string("res://../server/assets/items/%s.json" % file))
-		for entry in definitions: ids.append(entry.id)
+		for entry in definitions:
+			ids.append(entry.id)
+			var expected: String = {"exa:field_supplies":"野外补给", "exa:supplies":"补给品"}.get(entry.id,entry.name)
+			check(Display.item_name({"item_id":entry.id,"name":"renamed"}) == expected,"localized " + entry.id)
+	check(Display.item_name({"item_id":"future:unknown","name":"Field supplies"}) == "Field supplies","no translation by name")
+	check(Display.item_name({"item_id":"future:unknown"}) == "future:unknown","unknown ID fallback")
+	check(Display.measure(1, "kg") == "0.001 kg" and Display.measure(2000, "L") == "2 L","exact measurements")
 	var canvas := Control.new()
 	canvas.draw.connect(draw_catalogue.bind(canvas, ids))
 	root.add_child(canvas)
@@ -93,8 +122,8 @@ func run() -> void:
 	state.merge({"demo":false, "game_mode":"survival", "world_day":21, "world_hour":23, "world_minute":59,
 		"life_generation":9, "hp":30, "flying":true, "selected_slot":0}, true)
 	state.inventory_slots = state.inventory_slots.duplicate()
-	state.inventory_slots[0] = {"item_id":"exa:crowbar", "name":"撬棍", "quantity":1, "instance_id":"abcdef",
-		"durability":1, "durability_max":60, "stack_limit":1}
+	state.inventory_slots[0] = {"item_id":"exa:crowbar", "name":"renamed", "quantity":1, "instance_id":"abcdef",
+		"durability":1, "durability_max":60, "stack_limit":1, "mass_g":1250, "volume_ml":500}
 	hud.block_target = {"name":"箱子"}
 	hud.container_target = {"position":Vector3i.ZERO}
 	hud.update_state(state, true)
@@ -107,6 +136,34 @@ func run() -> void:
 			await check_scale()
 			var factor: float = [clampf(800.0 / size.y, 1, 1.25), 1.0, 1.1, 1.25][index]
 			check(is_equal_approx(root.content_scale_factor, factor), "active canvas scale")
+	hud.inventory_open = true
+	await layout()
+	check(hud.held_name.text.contains("撬棍") and hud.panel.item_name.text == "撬棍", "same translated tool name")
+	check(not hud.panel.filters.back().visible and not hud.panel.carry.text.contains("不全"), "complete catalogue hides missing-data notice")
+	var slot_rect: Rect2 = hud.panel.player_slots[9].get_global_rect()
+	state = state.duplicate()
+	state.inventory_slots = state.inventory_slots.duplicate()
+	state.inventory_slots[9] = {"item_id":"future:old","name":"Field supplies","quantity":1,"volume_ml":1234}
+	state.carry_unmeasured = 1
+	await layout()
+	hud.panel.player_slots[9].mouse_entered.emit()
+	await layout()
+	check(slot_rect.is_equal_approx(hud.panel.player_slots[9].get_global_rect()), "hover and extra filters leave pointer targets fixed")
+	check(hud.panel.filters.back().visible and hud.panel.carry.text.contains("1 件数据不全"), "legacy measurement notice")
+	check(hud.panel.item_name.text == "Field supplies" and hud.panel.mass.text == "未知" and hud.panel.volume.text == "1.234 L", "unknown stack preserves name and known volume")
+	hud.panel.filters.back().pressed.emit()
+	check(hud.panel.player_slots[9].matches and not hud.panel.player_slots[0].matches, "missing measurement highlight")
+	state = state.duplicate()
+	state.inventory_slots = state.inventory_slots.duplicate()
+	state.inventory_slots[9] = {}
+	state.carry_unmeasured = 0
+	hud.inventory_open = false
+	hud.container_open = true
+	state.container = {"items":[{"item_id":"exa:stone","name":"renamed","quantity":999,"mass_g":2597400,"volume_ml":999000,"stack_limit":64}]}
+	await layout()
+	hud.panel.chest_slots[0].mouse_entered.emit()
+	check(hud.panel.filter_index == 0 and hud.panel.amount.text == "999 / 64" and hud.panel.mass.text == "2597.4 kg", "large chest stack and stale filter reset")
+	hud.container_open = false
 	hud.block_target = {}
 	hud.container_target = {}
 	hud.equipment_placement = {"valid":false,"name":"储罐","tank":false,"reason":"有障碍物","axis_count":1,"kind":-1}

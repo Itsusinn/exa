@@ -32,7 +32,7 @@ var last_inventory_slots: Array = []
 var last_selected_slot := -1
 var last_journal: Array = []
 var held_name: Label
-var container_panel: PanelContainer
+var container_panel: ContainerPanel
 var container_open := false
 var container_wanted := false
 var container_target: Dictionary = {}
@@ -55,20 +55,21 @@ var hurt_until := 0
 var worn_tool := false
 var held_until := 0
 var communications: VBoxContainer
-var log_panel: PanelContainer
 var log_button: Button
 var log_open := false
-var inventory_layer: Control
+var inventory_layer: PanelContainer
+var inventory_title: Label
 
 const NORMAL := Palette.GOOD
 const DANGER := Palette.DANGER
 const GRAPHITE := Palette.INK
 
-var panel: PanelContainer
+var panel: ContainerPanel
 var address: LineEdit
 var player_name: LineEdit
 var certificate: LineEdit
 var chat: LineEdit
+var send_chat: Button
 var world_clock: Label
 var health: Label
 var coordinates: Label
@@ -137,14 +138,7 @@ func _ready() -> void:
 	survival_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	survival_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	survival_notice.hide()
-	inventory_layer = Control.new()
-	root.add_child(inventory_layer)
-	inventory_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	inventory_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel = ContainerPanel.new()
-	inventory_layer.add_child(panel)
-	container_panel = panel
-	_build_communications(root)
+	_build_inventory(root)
 	reticle = label(root, "·", Palette.BODY)
 	# Keep the symbol available to HUD readers. Font baselines vary, so draw
 	# the sight itself around the exact centre of the aiming ray.
@@ -169,7 +163,6 @@ func _ready() -> void:
 	container_panel.transfer_requested.connect(func(request: Dictionary): container_transfer_requested.emit(request))
 	container_panel.move_requested.connect(func(r: int, f: int, t: int, q: int): inventory_move_requested.emit(r,f,t,q))
 	container_panel.quick_move_requested.connect(func(r: int, s: int): inventory_quick_move_requested.emit(r,s))
-	container_panel.close_requested.connect(func(): container_close_requested.emit())
 	hotbar = VBoxContainer.new()
 	hotbar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	hotbar.offset_bottom = -16
@@ -268,61 +261,78 @@ func _backplate(root: Control, preset: Control.LayoutPreset) -> PanelContainer:
 	plate.add_theme_stylebox_override("panel", Palette.box(Color(GRAPHITE, 0.84), 8))
 	return plate
 
-func _build_communications(root: Control) -> void:
-	communications = VBoxContainer.new()
-	root.add_child(communications)
-	communications.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	communications.offset_top = -16
-	communications.offset_bottom = -16
-	communications.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	communications.add_theme_constant_override("separation", 8)
-	communications.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	log_panel = PanelContainer.new()
-	communications.add_child(log_panel)
+func _build_inventory(root: Control) -> void:
+	inventory_layer = PanelContainer.new()
+	inventory_layer.custom_minimum_size.x = 832
+	root.add_child(inventory_layer)
 	var content := VBoxContainer.new()
-	log_panel.add_child(content)
+	inventory_layer.add_child(content)
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", Palette.INSET)
 	content.add_child(header)
-	label(header, "行动记录", 17).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	distant_loading = label(header, "", 14)
-	distant_loading.add_theme_color_override("font_color", Palette.MUTED)
-	journal = RichTextLabel.new()
-	journal.add_theme_font_size_override("normal_font_size", 15)
-	journal.scroll_following = true
-	journal.selection_enabled = true
-	content.add_child(journal)
-	coordinates = label(content, "", 14)
+	inventory_title = Label.new()
+	inventory_title.theme_type_variation = Palette.HEADING
+	header.add_child(inventory_title)
+	panel = ContainerPanel.new()
+	container_panel = panel
+	panel.carry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(panel.carry)
+	log_button = button(header, "行动记录与聊天", _toggle_journal)
+	var close := button(header, "关闭  Esc", container_close_requested.emit)
+	close.theme_type_variation = Palette.QUIET
+	content.add_child(panel)
+
+	communications = VBoxContainer.new()
+	content.add_child(communications)
+	var status := HBoxContainer.new()
+	communications.add_child(status)
+	coordinates = label(status, "", Palette.CAPTION)
+	coordinates.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	distant_loading = label(status, "", Palette.CAPTION)
 	for value: Label in [coordinates, distant_loading]:
 		value.add_theme_font_override("font", Palette.technical_font())
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	communications.add_child(row)
-	log_button = button(row, "行动记录", func(): log_open = not log_open)
+		value.add_theme_color_override("font_color", Palette.MUTED)
+	journal = RichTextLabel.new()
+	journal.add_theme_font_size_override("normal_font_size", Palette.BODY)
+	journal.add_theme_constant_override("line_separation", Palette.GAP)
+	journal.add_theme_stylebox_override("normal", Palette.box(Palette.SURFACE))
+	journal.scroll_following = true
+	journal.selection_enabled = true
+	journal.custom_minimum_size.y = 320
+	communications.add_child(journal)
+	var entry := HBoxContainer.new()
+	communications.add_child(entry)
 	chat = LineEdit.new()
 	chat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(chat)
-	chat.text_submitted.connect(func(text: String):
-		if not text.strip_edges().is_empty():
-			log_open = true
-			chat_requested.emit(text)
-			chat.clear())
-	button(row, "关闭  Esc", func(): container_close_requested.emit())
-	communications.hide()
+	entry.add_child(chat)
+	chat.text_submitted.connect(_submit_chat)
+	send_chat = button(entry, "发送  Enter", func(): _submit_chat(chat.text))
+	send_chat.theme_type_variation = Palette.PRIMARY
+	close_communications()
+
+func _submit_chat(text: String) -> void:
+	if not chat.is_visible_in_tree() or not chat.editable or text.strip_edges().is_empty(): return
+	chat_requested.emit(text)
+	chat.clear()
+	chat.grab_focus()
+
+func _toggle_journal() -> void:
+	log_open = not log_open
+	if not log_open: chat.release_focus()
 
 func close_communications() -> void:
 	log_open = false
 	communications.hide()
+	inventory_layer.hide()
 
 func _layout_inventory(viewport_size: Vector2) -> void:
-	# The inventory centers itself in the full viewport. Reserve the chat row
-	# only for the backpack, leaving the chest's own fitting logic intact.
-	var reserved := communications.size.y + 8.0 if communications.visible else 0.0
 	var warning_space := survival_notice.size.y if survival_notice.visible else 0.0
-	var height := maxf(1.0, viewport_size.y - reserved - warning_space - 32.0)
-	var panel_height := maxf(1.0, panel.size.y * panel.scale.y)
-	inventory_layer.pivot_offset = viewport_size * 0.5
-	inventory_layer.scale = Vector2.ONE * minf(1.0, height / panel_height)
-	inventory_layer.position.y = (warning_space - reserved) * 0.5
+	var available := viewport_size - Vector2(32, warning_space + 32)
+	inventory_layer.reset_size()
+	var extent := inventory_layer.size
+	var factor := minf(1.0, minf(available.x / extent.x, available.y / extent.y))
+	inventory_layer.scale = Vector2.ONE * factor
+	inventory_layer.position = ((viewport_size - extent * factor + Vector2(0, warning_space)) * 0.5).round()
 
 func button(parent: Node, text: String, callback: Callable) -> Button:
 	var result := Button.new()
@@ -396,7 +406,7 @@ func _update_hotbar(state: Dictionary, viewport_size: Vector2) -> void:
 		for i in hotbar_slots.size():
 			hotbar_slots[i].update_slot(last_inventory_slots[i], i == last_selected_slot, false, {})
 		var held: Dictionary = last_inventory_slots[last_selected_slot]
-		var caption: String = held.get("name", "空手")
+		var caption := "空手" if held.is_empty() else ItemSlot.Display.item_name(held)
 		worn_tool = ItemSlot.is_worn(held)
 		if held.has("durability"):
 			caption += "  ·  耐久 %d/%d" % [held.durability, held.durability_max]
@@ -418,7 +428,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		death_title.text = "第 %d 代角色已死亡" % state.life_generation
 		death_status.text = state.container_error if successor_error.is_empty() else successor_error
 		death_status.visible = not death_status.text.is_empty()
-		for control in [panel,hotbar,top,vitals,communications,reticle,interaction_hint,survival_notice]: control.hide()
+		for control in [inventory_layer,panel,hotbar,top,vitals,communications,reticle,interaction_hint,survival_notice]: control.hide()
 		previous_hp = -1
 		hurt_until = 0
 		last_selected_slot = -1
@@ -431,24 +441,22 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	hotbar.visible = playing and not inventory_open and not container_open and not container_wanted
 	_update_hotbar(state, viewport_size)
 	_update_vitals(state, viewport_size)
-	communications.visible = playing and inventory_open and not container_open and not container_wanted
-	if not communications.visible:
+	var can_read := playing and inventory_open and not container_open and not container_wanted
+	if not can_read:
 		log_open = false
 		if not state.ready: chat.clear()
-	else:
-		var half_width := minf(352, viewport_size.x * 0.5 - 16)
-		communications.offset_left = -half_width
-		communications.offset_right = half_width
-		log_panel.visible = log_open
-		log_button.text = "返回背包" if log_open else "行动记录"
-		journal.custom_minimum_size.y = clampf(viewport_size.y - 256, 80, 320)
-		communications.size.y = communications.get_combined_minimum_size().y
-		communications.position.y = viewport_size.y - communications.size.y - 16
+	var opening_log := log_open and not communications.visible
+	communications.visible = log_open
 	panel.visible = playing and (inventory_open or container_open) and not log_open
-	if panel.visible:
-		panel.update_view(state,container_open)
-		_layout_inventory(viewport_size)
+	inventory_layer.visible = panel.visible or log_open
+	panel.carry.visible = panel.visible
+	log_button.visible = can_read
+	inventory_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL if log_open else Control.SIZE_FILL
+	inventory_title.text = "行动记录" if log_open else ("箱子" if container_open else "随身物品")
+	log_button.text = "返回背包" if log_open else ("行动记录" if state.demo else "行动记录与聊天")
+	if panel.visible: panel.update_view(state,container_open)
 	else: panel.clear_selection()
+	if inventory_layer.visible: _layout_inventory(viewport_size)
 	distant_loading.visible = log_open and not state.demo
 	distant_loading.text = "远景覆盖  %d%%" % floori(distant_coverage_ratio * 100.0)
 	world_clock.visible = state.ready and not state.demo and state.get("world_day", 0) > 0
@@ -465,7 +473,10 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		var log_text := "\n".join(PackedStringArray(last_journal))
 		if journal.text != log_text: journal.text = log_text
 	chat.editable = state.ready and not state.demo
-	chat.placeholder_text = "离线漫游不可发送消息" if state.demo else "输入消息或 /help，按 Enter 发送"
+	chat.placeholder_text = "离线漫游不可发送消息" if state.demo else "输入消息或 /help"
+	send_chat.visible = chat.editable
+	if log_open: send_chat.disabled = chat.text.strip_edges().is_empty()
+	if opening_log and chat.editable: chat.grab_focus()
 	reticle.visible = captured and hotbar.visible
 	var hint := ""
 	if pipe_route.get("active",false):

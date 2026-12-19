@@ -1,17 +1,18 @@
-extends PanelContainer
+extends VBoxContainer
 signal transfer_requested(request: Dictionary)
 signal move_requested(revision: int, source: int, target: int, quantity: int)
 signal quick_move_requested(revision: int, slot: int)
-signal close_requested
 const Slot = preload("res://src/item_slot.gd")
+const Display = preload("res://src/item_display.gd")
 const Palette = preload("res://src/interface_theme.gd")
+
 var player_slots: Array = []
 var chest_slots: Array = []
 var chest_section: VBoxContainer
+var spaces: Dictionary = {}
 var details: VBoxContainer
 var feedback: Label
-var heading: Label
-var carry: Label
+var carry := Label.new()
 var view: Dictionary = {}
 var selected: Dictionary = {}
 var snapshot: Dictionary = {}
@@ -23,178 +24,165 @@ var hovered_slot: Slot
 var origin: Label
 var item_name: Label
 var amount: Label
+var amount_title: Label
 var mass: Label
 var volume: Label
 var durability: Label
 var condition: ProgressBar
+var move_hint: Label
+var quick_hint: Label
 var filters: Array[Button] = []
 var filter_index := 0
-var numeric_font := Palette.technical_font()
 
 func _ready() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	add_theme_stylebox_override("panel", Palette.box(Palette.INK, 16))
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 8)
-	add_child(column)
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 16)
-	column.add_child(top)
-	heading = Label.new()
-	heading.theme_type_variation = Palette.HEADING
-	top.add_child(heading)
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	carry = _label(top, "", 15)
-	carry.add_theme_font_override("font", numeric_font)
-	carry.add_theme_color_override("font_color", Palette.ACCENT)
-	var close := _button(top, "关闭  Esc")
-	close.pressed.connect(func(): close_requested.emit())
-
+	carry.add_theme_font_override("font", Palette.technical_font())
+	carry.add_theme_color_override("font_color", Palette.GOOD)
 	var body := HBoxContainer.new()
-	body.add_theme_constant_override("separation", 16)
-	column.add_child(body)
+	body.add_theme_constant_override("separation", Palette.INSET)
+	add_child(body)
 	var grids := VBoxContainer.new()
-	grids.add_theme_constant_override("separation", 8)
 	body.add_child(grids)
 	var categories := HBoxContainer.new()
-	categories.add_theme_constant_override("separation", 4)
+	categories.add_theme_constant_override("separation", 2)
 	grids.add_child(categories)
-	for caption in ["全部", "可堆叠", "有耐久", "数据不全"]:
-		var button := _button(categories, caption)
+	for caption in ["全部", "方块", "设备", "工具", "补给", "可堆叠", "其他", "数据不全"]:
+		var button := Button.new()
+		button.text = caption
+		button.toggle_mode = true
+		button.add_theme_font_size_override("font_size", Palette.CAPTION)
 		button.pressed.connect(_filter.bind(filters.size()))
+		categories.add_child(button)
 		filters.append(button)
 
 	chest_section = VBoxContainer.new()
-	chest_section.add_theme_constant_override("separation", 4)
 	grids.add_child(chest_section)
-	_label(chest_section, "箱子    /    Shift + 点击取出", 14)
-	var chest_grid := _grid(chest_section, 8)
-	for i in range(24): chest_slots.append(_slot(chest_grid,"chest",i))
-	_label(grids,"背包",15)
-	var bag_grid := _grid(grids, 9)
+	var chest_grid := _grid(chest_section, "箱子", 8)
+	for i in 24:
+		var slot := _slot(chest_grid, "chest", i)
+		slot.custom_minimum_size = Vector2(59, 46)
+		chest_slots.append(slot)
+	var bag_grid := _grid(grids, "背包", 9)
 	player_slots.resize(36)
 	for i in range(9,36): player_slots[i] = _slot(bag_grid,"player",i)
-	_label(grids,"快捷栏",15)
-	var bar := _grid(grids, 9)
-	for i in range(9):
+	var bar := _grid(grids, "快捷栏", 9)
+	for i in 9:
 		player_slots[i] = _slot(bar,"player",i)
 		player_slots[i].number = str(i+1)
 	_build_details(body)
-	feedback = _label(column,"",14)
+	feedback = _label(self,"",Palette.CAPTION)
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feedback.custom_minimum_size.y = 24
-	minimum_size_changed.connect(_fit)
-	get_viewport().size_changed.connect(_fit)
+	feedback.custom_minimum_size.y = 22
 	visibility_changed.connect(_visibility_changed)
 	hide()
 
 func _visibility_changed() -> void:
-	if visible:
-		_fit.call_deferred()
-		_refresh_details.call_deferred()
-	else:
-		hovered_slot = null
+	if visible: _refresh_details.call_deferred()
+	else: hovered_slot = null
 
-func _fit() -> void:
-	if not visible: return
-	size = get_combined_minimum_size()
-	pivot_offset = size * 0.5
-	position = (get_viewport_rect().size - size) * 0.5
-	var available := get_viewport_rect().size - Vector2(32, 32)
-	scale = Vector2.ONE * clampf(minf(available.x / size.x, available.y / size.y), 0.01, 1.0)
-
-func _grid(parent: Node, columns: int) -> GridContainer:
+func _grid(parent: Node, title: String, columns: int) -> GridContainer:
+	var section := VBoxContainer.new()
+	section.add_theme_constant_override("separation", 4)
+	parent.add_child(section)
+	var row := HBoxContainer.new()
+	section.add_child(row)
+	_label(row, title, Palette.BODY).add_theme_font_override("font", Palette.display_font())
+	var space := _label(row, "", Palette.BODY)
+	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	space.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	space.add_theme_font_override("font", Palette.technical_font())
+	spaces[title] = space
 	var grid := GridContainer.new()
 	grid.columns = columns
 	grid.add_theme_constant_override("h_separation", 4)
 	grid.add_theme_constant_override("v_separation", 4)
-	parent.add_child(grid)
+	section.add_child(grid)
 	return grid
 
-func _button(parent: Node, caption: String) -> Button:
-	var button := Button.new()
-	button.text = caption
-	button.add_theme_font_size_override("font_size", 14)
-	button.add_theme_stylebox_override("normal", Palette.box(Palette.SURFACE, 8))
-	button.add_theme_stylebox_override("hover", Palette.box(Palette.HOVER, 8))
-	button.add_theme_stylebox_override("pressed", Palette.box(Palette.INK, 8))
-	parent.add_child(button)
-	return button
+func _space(title: String, free: int, total: int) -> void:
+	var label: Label = spaces[title]
+	label.text = "空位  %d / %d" % [free, total]
+	label.add_theme_color_override("font_color", Palette.GOOD if free else Palette.ACCENT)
 
 func _build_details(body: Container) -> void:
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", Palette.box(Palette.SURFACE, 16))
-	body.add_child(card)
 	details = VBoxContainer.new()
-	details.custom_minimum_size.x = 240
-	details.add_theme_constant_override("separation", 8)
-	card.add_child(details)
-	origin = _label(details, "", 14)
+	details.custom_minimum_size = Vector2(284, 370)
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.add_theme_constant_override("separation", 5)
+	body.add_child(details)
+	origin = _label(details, "", Palette.CAPTION)
 	origin.add_theme_color_override("font_color", Palette.ACCENT)
+	item_name = _label(details, "", Palette.TITLE)
+	item_name.clip_text = true
+	item_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	item_name.add_theme_font_override("font", Palette.display_font())
 	preview = Control.new()
-	preview.custom_minimum_size.y = 96
+	preview.custom_minimum_size.y = 68
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview.draw.connect(_draw_preview)
 	preview.resized.connect(preview.queue_redraw)
 	details.add_child(preview)
-	item_name = _label(details, "", 20)
-	item_name.clip_text = true
-	item_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	item_name.add_theme_font_override("font", Palette.display_font())
-	details.add_child(HSeparator.new())
-	amount = _property_row("数量 / 上限")
-	mass = _property_row("整组重量")
-	volume = _property_row("整组体积")
-	durability = _property_row("耐久")
+	amount = _property_row("数量 / 上限", Palette.EMPHASIS)
+	amount_title = amount.get_parent().get_child(0)
+	amount.add_theme_color_override("font_color", Palette.ACCENT)
+	durability = _property_row("耐久", Palette.EMPHASIS)
 	condition = ProgressBar.new()
 	condition.show_percentage = false
-	condition.custom_minimum_size.y = 4
-	condition.add_theme_stylebox_override("background", Palette.box(Palette.INK, 0))
+	condition.custom_minimum_size.y = 5
+	condition.add_theme_stylebox_override("background", Palette.box(Palette.SURFACE, 0))
 	details.add_child(condition)
-	details.add_child(HSeparator.new())
-	_hint("左键或拖动", "移动 / 合并 / 交换")
-	_hint("右键", "取半组 / 放入 1 个")
-	_hint("Shift + 点击", "快速转移")
+	mass = _property_row("整组重量")
+	volume = _property_row("整组体积")
+	move_hint = _hint("左键 / 拖动", "")
+	_hint("右键", "取半组或放入 1 个")
+	quick_hint = _hint("Shift + 点击", "")
 
-func _hint(action: String, description: String) -> void:
+func _hint(action: String, description: String) -> Label:
 	var row := HBoxContainer.new()
 	details.add_child(row)
-	_label(row, action, 14).custom_minimum_size.x = 96
-	_label(row, description, 14).add_theme_color_override("font_color", Palette.MUTED)
+	_label(row, action, Palette.CAPTION).custom_minimum_size.x = 100
+	var hint := _label(row, description, Palette.CAPTION)
+	hint.add_theme_color_override("font_color", Palette.MUTED)
+	return hint
 
-func _property_row(caption: String) -> Label:
+func _property_row(caption: String, pixels := Palette.BODY) -> Label:
 	var row := HBoxContainer.new()
 	details.add_child(row)
-	var title := _label(row, caption, 14)
+	var title := _label(row, caption, Palette.CAPTION)
 	title.add_theme_color_override("font_color", Palette.MUTED)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var value := _label(row, "", 15)
-	value.add_theme_font_override("font", numeric_font)
+	var value := _label(row, "", pixels)
+	value.add_theme_font_override("font", Palette.technical_font())
 	return value
 
 func _draw_preview() -> void:
-	var center := preview.size * 0.5
-	var side := minf(160, preview.size.y - 8)
-	var rect := Rect2(center - Vector2.ONE * side * 0.5, Vector2.ONE * side)
-	if preview_item.is_empty():
-		preview.draw_rect(rect.grow(-8), Palette.MUTED, false, 1)
-	else:
-		Slot.draw_icon(preview, preview_item, rect)
+	if preview_item.is_empty(): return
+	var side := minf(152, preview.size.y - 8)
+	var extent := Vector2.ONE * side
+	Slot.draw_icon(preview, preview_item, Rect2((preview.size - extent) * 0.5, extent))
+
+func _tags(item: Dictionary) -> Array:
+	if item.is_empty(): return []
+	var tags := [Display.category(item)]
+	if item.get("stack_limit", 1) > 1: tags.append("可堆叠")
+	if not item.get("mass_g", 0) or not item.get("volume_ml", 0): tags.append("数据不全")
+	return tags
 
 func _filter(index: int) -> void:
-	filter_index = index
-	for i in range(filters.size()):
-		filters[i].add_theme_color_override("font_color", Palette.ACCENT if i == index else Palette.MUTED)
-	for slot in player_slots + chest_slots:
-		var item: Dictionary = slot.item
-		var matches := true
-		if not item.is_empty():
-			match index:
-				1: matches = item.get("stack_limit", 1) > 1
-				2: matches = item.has("durability")
-				3: matches = not item.get("mass_g", 0) or not item.get("volume_ml", 0)
-		slot.modulate = Color.WHITE if matches else Color(1, 1, 1, 0.4)
+	var counts := {}
+	var slots := player_slots + chest_slots
+	for slot in slots:
+		for tag in _tags(slot.item):
+			counts[tag] = counts.get(tag, 0) + 1
+	for button in filters:
+		button.visible = button.text not in ["数据不全", "其他"] or counts.has(button.text)
+		if button.text != "全部":
+			button.tooltip_text = "高亮 %d 组，其他物品仍可操作" % counts.get(button.text, 0)
+	filter_index = index if filters[index].visible else 0
+	for i in filters.size():
+		filters[i].set_pressed_no_signal(i == filter_index)
+	for slot in slots:
+		slot.matches = filter_index == 0 or slot.item.is_empty() or filters[filter_index].text in _tags(slot.item)
+	_feedback()
 
 func _hover(slot: Slot) -> void:
 	hovered_slot = slot
@@ -204,37 +192,52 @@ func _refresh_details() -> void:
 	if snapshot.is_empty(): return
 	var slot: Slot = player_slots[snapshot.selected_slot]
 	var mode := "当前"
+	var focused := get_viewport().gui_get_focus_owner() as Slot
 	if not selected.is_empty():
 		slot = chest_slots[selected.slot] if selected.area == "chest" else player_slots[selected.slot]
 		mode = "选中"
 	elif hovered_slot != null and hovered_slot.is_visible_in_tree() and not hovered_slot.item.is_empty():
 		slot = hovered_slot
 		mode = "查看"
-	var section := "箱子" if slot.area == "chest" else ("快捷栏" if slot.index < 9 else "背包")
+	elif focused != null and focused.is_visible_in_tree() and is_ancestor_of(focused):
+		slot = focused
+		mode = "查看"
+	var chest := slot.area == "chest"
+	var section := "箱子" if chest else ("快捷栏" if slot.index < 9 else "背包")
 	var number: int = slot.index - 8 if section == "背包" else slot.index + 1
-	origin.text = "%s    /    %s  %02d" % [mode, section, number]
+	origin.text = "%s   %s  %02d" % [mode, section, number]
 	preview_item = slot.item
 	preview.queue_redraw()
-	item_name.text = preview_item.get("name", "悬停物品查看详情")
+	var empty := preview_item.is_empty()
+	item_name.text = "空位" if empty else Display.item_name(preview_item)
 	item_name.tooltip_text = item_name.text
-	amount.text = "—" if preview_item.is_empty() else "%d / %d" % [preview_item.quantity, preview_item.get("stack_limit", snapshot.stack_limit)]
-	mass.text = _measure("mass_g", "kg")
-	volume.text = _measure("volume_ml", "L")
+	move_hint.text = "取出到指定格" if chest else "移动、合并或交换"
+	if chest_section.visible:
+		quick_hint.text = "取出到随身物品" if chest else "存入箱子"
+	else:
+		quick_hint.text = "移入背包" if slot.index < 9 else "移到快捷栏"
+	for row in [amount, mass, volume]:
+		row.get_parent().visible = not empty
 	var maximum := int(preview_item.get("durability_max", 0))
-	var current := int(preview_item.get("durability", 0))
-	durability.text = "%d / %d" % [current, maximum] if maximum > 0 else "—"
-	condition.modulate.a = 1.0 if maximum > 0 else 0.0
-	var tint := Slot.condition_color(preview_item) if maximum > 0 else Palette.MUTED
-	durability.add_theme_color_override("font_color", tint)
+	durability.get_parent().visible = maximum > 0
+	condition.visible = maximum > 0
+	if empty:
+		move_hint.text = "选择物品再放入"
+		quick_hint.text = "快速转移"
+		return
+	origin.text += "    ·    " + Display.category(preview_item)
+	amount_title.text = "箱内数量 / 单次可取" if chest else "数量 / 上限"
+	var limit: int = preview_item.get("stack_limit", snapshot.stack_limit)
+	amount.text = "%d / %d" % [preview_item.quantity, mini(preview_item.quantity, limit) if chest else limit]
+	mass.text = Display.reading(preview_item, "mass_g", "kg")
+	volume.text = Display.reading(preview_item, "volume_ml", "L")
 	if maximum > 0:
+		var tint := Slot.condition_color(preview_item)
+		durability.text = "%d / %d" % [preview_item.durability, maximum]
+		durability.add_theme_color_override("font_color", tint)
 		condition.max_value = maximum
-		condition.value = current
+		condition.value = preview_item.durability
 		condition.add_theme_stylebox_override("fill", Palette.box(tint, 0))
-
-func _measure(key: String, unit: String) -> String:
-	if preview_item.is_empty(): return "—"
-	var value := int(preview_item.get(key, 0))
-	return "%.3f %s" % [value / 1000.0, unit] if value > 0 else "未知"
 
 func _label(parent: Node, text: String, size: int) -> Label:
 	var label := Label.new()
@@ -250,12 +253,26 @@ func _slot(parent: Node, area: String, index: int) -> Slot:
 	parent.add_child(slot)
 	slot.mouse_entered.connect(_hover.bind(slot))
 	slot.mouse_exited.connect(_hover.bind(null))
+	slot.focus_entered.connect(_hover.bind(null))
+	slot.focus_exited.connect(_refresh_details.call_deferred)
 	slot.activated.connect(_activate)
 	slot.dropped.connect(_drop)
 	return slot
 
 func clear_selection() -> void:
 	selected = {}
+
+func _feedback() -> void:
+	var message := "方向键选择    Enter 移动    空格分堆    Shift + Enter 快速转移"
+	if chest_section.visible: message = "存入时自动合并同类物品，取出时可指定随身空位"
+	if filter_index != 0: message = "高亮「%s」    其他槽位仍可操作" % filters[filter_index].text
+	if not selected.is_empty():
+		message = "已选 %d 个    左键放入目标格    右键放 1 个    Esc 取消" % selected.quantity
+	var error: String = snapshot.container_error
+	feedback.text = message if error.is_empty() else error
+	if not error.is_empty() and not selected.is_empty():
+		feedback.text += "    已选 %d 个    Esc 取消" % selected.quantity
+	feedback.add_theme_color_override("font_color", Palette.MUTED if error.is_empty() else Palette.DANGER)
 
 func update_view(state: Dictionary, with_chest: bool) -> void:
 	# Drag payloads depend on both revisions, even if a slot looks identical.
@@ -273,22 +290,18 @@ func update_view(state: Dictionary, with_chest: bool) -> void:
 	if unchanged: return
 	view = state.container if with_chest else {}
 	chest_section.visible = with_chest
-	heading.text = "箱子 / %d 格已用" % view.get("items",[]).size() if with_chest else "物品栏 / 36 格"
-	carry.text = "随身  %.2f kg   ·   %.2f L" % [state.carry_mass_g / 1000.0, state.carry_volume_ml / 1000.0]
+	carry.text = "随身  %s    %s" % [Display.measure(state.carry_mass_g, "kg"), Display.measure(state.carry_volume_ml, "L")]
 	if state.carry_unmeasured > 0:
 		carry.text += "   ·   %d 件数据不全" % state.carry_unmeasured
 	if not selected.is_empty() and (selected.inventory_revision != state.inventory_revision or selected.revision != view.get("revision",-1)): clear_selection()
 	rendered_selection = selected.duplicate()
-	feedback.text = state.container_error if not state.container_error.is_empty() else "分类仅高亮匹配物品，所有槽位均可操作"
-	feedback.add_theme_color_override("font_color", Palette.DANGER if not state.container_error.is_empty() else Palette.MUTED)
-	if not selected.is_empty():
-		var prompt := "已选中 %d 个 · 点击目标槽位（Esc 取消）" % selected.quantity
-		feedback.text = prompt if state.container_error.is_empty() else "%s    /    %s" % [state.container_error, prompt]
-	for i in range(36):
+	for i in 36:
 		player_slots[i].update_slot(state.inventory_slots[i],i == state.selected_slot,selected.get("area","") == "player" and selected.get("slot",-1) == i,_payload("player",i))
-	for i in range(24):
+	for i in 24:
 		chest_slots[i].update_slot(_item("chest",i),false,selected.get("area","") == "chest" and selected.get("slot",-1) == i,_payload("chest",i))
-
+	_space("背包", state.inventory_slots.slice(9).count({}), 27)
+	_space("快捷栏", state.inventory_slots.slice(0,9).count({}), 9)
+	_space("箱子", 24 - view.get("items",[]).size(), 24)
 	_filter(filter_index)
 	_refresh_details()
 
