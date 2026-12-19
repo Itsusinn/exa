@@ -77,10 +77,10 @@ impl Peer {
                 .is_some_and(|reply| reply.request_id == request_id)
         })
         .await;
-        assert_eq!(
-            self.model.lock().await.pipe_reply.as_ref().unwrap().stage,
-            PipeRouteStage::Started
-        );
+        let m = self.model.lock().await;
+        let reply = m.pipe_reply.as_ref().unwrap();
+        assert_eq!(reply.stage, PipeRouteStage::Started, "{reply:?}");
+        assert_eq!(reply.anchor, Some(anchor), "{reply:?}");
     }
 
     async fn connect(address: std::net::SocketAddr, cert: Vec<u8>, identity: u8) -> Self {
@@ -707,7 +707,7 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
         first.begin_pipe(1, start).await;
         second.begin_pipe(1, start).await;
         first.teleport([-12.5, 83.0, 13.5]).await;
-        second.teleport([-12.5, 83.0, 20.5]).await;
+        second.teleport([-12.5, 83.0, 19.5]).await;
         let (yaw, pitch) = first.point_port(end).await;
         let before = first.model.lock().await.inventory.clone();
         let mut broken = cells.clone();
@@ -749,7 +749,17 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
             inventory_revision: before.revision,
         };
         let (other_yaw, other_pitch) = second.point_port(end).await;
-        let other_revision = second.model.lock().await.inventory.revision;
+        for (peer, yaw, pitch) in [(&first, yaw, pitch), (&second, other_yaw, other_pitch)] {
+            let m = peer.model.lock().await;
+            assert_eq!(
+                exa_simulation::pipe_route::resolve_anchor(&m.terrain, m.body.position, yaw, pitch),
+                Ok(end),
+                "player {} aiming from {:?}",
+                m.player_id,
+                m.body.position
+            );
+        }
+        let other_before = second.model.lock().await.inventory.clone();
         let second_command = EquipmentCommand::LayPipe {
             request_id: 2,
             start,
@@ -757,7 +767,7 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
             cells: cells.clone(),
             yaw: other_yaw,
             pitch: other_pitch,
-            inventory_revision: other_revision,
+            inventory_revision: other_before.revision,
         };
         first
             .send(ClientMessage::Equipment(0, first_command.clone()))
@@ -771,30 +781,52 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
         second
             .wait(|m| m.pipe_reply.as_ref().is_some_and(|r| r.request_id == 2))
             .await;
-        let a = first.model.lock().await.pipe_reply.as_ref().unwrap().stage;
-        let b = second.model.lock().await.pipe_reply.as_ref().unwrap().stage;
-        assert!(matches!(
-            (a, b),
-            (PipeRouteStage::Laid, PipeRouteStage::Rejected)
-                | (PipeRouteStage::Rejected, PipeRouteStage::Laid)
-        ));
+        let a = first.model.lock().await.pipe_reply.clone().unwrap();
+        let b = second.model.lock().await.pipe_reply.clone().unwrap();
+        // An invalid proposal could be rejected before the winner connects the port.
+        // A rejection due to the race must have already lost its start.
+        assert!(
+            (a.request_id, b.request_id) == (3, 2)
+                && a.anchor.is_none()
+                && b.anchor.is_none()
+                && matches!(
+                    (a.stage, b.stage),
+                    (PipeRouteStage::Laid, PipeRouteStage::Rejected)
+                        | (PipeRouteStage::Rejected, PipeRouteStage::Laid)
+                ),
+            "first={a:?}, second={b:?}"
+        );
         first
             .wait(|m| m.terrain.equipment.len() == 4 + cells.len())
             .await;
         second
             .wait(|m| m.terrain.equipment.len() == 4 + cells.len())
             .await;
-        if a == PipeRouteStage::Laid {
+        if a.stage == PipeRouteStage::Laid {
             first.wait(|m| m.inventory.revision > before.revision).await;
         } else {
-            second.wait(|m| m.inventory.revision > other_revision).await;
+            second
+                .wait(|m| m.inventory.revision > other_before.revision)
+                .await;
         }
         let count = manager.lock().await.terrain.equipment.len();
+        assert_eq!(count, 4 + cells.len());
         let before_first = first.model.lock().await.inventory.clone();
         let before_second = second.model.lock().await.inventory.clone();
-        if a == PipeRouteStage::Laid {
+        let pipes = |bag: &PlayerInventory| {
+            bag.iter()
+                .filter(|item| item.item_id == PIPE_ITEM)
+                .map(|item| item.quantity)
+                .sum::<u32>()
+        };
+        let needed = cells.len() as u32;
+        if a.stage == PipeRouteStage::Laid {
+            assert_eq!(pipes(&before_first) + needed, pipes(&before));
+            assert_eq!(before_second, other_before);
             first.send(ClientMessage::Equipment(0, first_command)).await;
         } else {
+            assert_eq!(pipes(&before_second) + needed, pipes(&other_before));
+            assert_eq!(before_first, before);
             second
                 .send(ClientMessage::Equipment(0, second_command))
                 .await;
