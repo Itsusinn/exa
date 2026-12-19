@@ -2,6 +2,8 @@ use super::*;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
+mod vision;
+
 impl VoxelWorld {
     pub(in crate::voxel) fn spawn_test_npc(&mut self, i: u32, position: [f32; 3]) -> Entity {
         self.npcs.spawn((Npc {
@@ -52,6 +54,28 @@ fn consistent(npcs: &Npcs) -> bool {
                     })
             })
     }) && indexed.len() == npcs.len() as usize
+}
+
+#[test]
+fn nearer_occluded_player_does_not_mask_visible_player_on_either_client() {
+    let mut w = VoxelWorld::fixture(42);
+    w.npcs.clear();
+    let mut a = player(&mut w, 1, [35.5, 7., 34.5]);
+    let mut b = player(&mut w, 2, [32.5, 7., 40.5]);
+    w.terrain.set([34, 8, 34], STONE);
+    let start = [32.5, 7., 34.5];
+    w.spawn_test_npc(1, start);
+    let mut previous = start;
+    for _ in 0..10 {
+        w.tick();
+        let actors = snapshot(&mut a).actors;
+        assert_eq!(actors, snapshot(&mut b).actors);
+        let zombie = &actors[2];
+        assert_eq!(zombie.kind, 1);
+        assert!(zombie.position[2] > previous[2]);
+        assert!((zombie.position[0] - start[0]).abs() < 0.001);
+        previous = zombie.position;
+    }
 }
 
 #[test]

@@ -2254,6 +2254,91 @@ async fn survival_partial_remains_succession_and_restart_over_quic() {
 }
 
 #[tokio::test]
+async fn visible_pursuit_matches_on_both_quic_clients() {
+    async fn movement(recv: &mut quinn::RecvStream, start: &Actor3d) -> Vec<Actor3d> {
+        let mut samples = Vec::new();
+        while samples.len() < 6 {
+            let s = snapshot(recv, 0).await;
+            let zombie = s.actors.into_iter().find(|a| a.id == start.id).unwrap();
+            let [x, _, z] = zombie.position;
+            if (x - start.position[0]).hypot(z - start.position[2]) > 0.02 {
+                samples.push(zombie);
+            }
+        }
+        samples
+    }
+
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let manager = Arc::new(Mutex::new(VoxelWorld::new(200).unwrap()));
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
+        let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+        let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+        login(&mut s1, &mut r1, "Target").await;
+        login(&mut s2, &mut r2, "Observer").await;
+        let initial = snapshot(&mut r2, 0).await;
+        // Find a clear three-metre lane on the generated surface. Only use the
+        // regular sandbox command to bring a player into sight.
+        let (start, [x, y, z]) = {
+            let world = manager.lock().await;
+            initial
+                .actors
+                .iter()
+                .filter(|a| a.kind == 1)
+                .find_map(|a| {
+                    let [x, y, z] = a.position;
+                    [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
+                        .into_iter()
+                        .find_map(|(dx, dz)| {
+                            let at = |i: f32| [x + i * dx, y, z + i * dz];
+                            (1..=3)
+                                .all(|i| {
+                                    let p = at(i as f32);
+                                    let [u, v, w] = p.map(|f| f.floor() as i32);
+                                    world.terrain.solid([u, v - 1, w])
+                                        && !exa_simulation::overlaps_grid(p, &world.terrain)
+                                })
+                                .then_some((a, at(3.)))
+                        })
+                })
+                .expect("clear pursuit lane")
+        };
+        write_message(
+            &mut s1,
+            &ClientMessage::Chat3d {
+                text: format!("/tp {x} {y} {z}"),
+            },
+        )
+        .await
+        .unwrap();
+        let (a, b) = tokio::join!(movement(&mut r1, start), movement(&mut r2, start));
+        assert_eq!(a, b);
+        eprintln!(
+            "Matched pursuit id={} start={:?} end={:?} target={x},{y},{z}",
+            start.id,
+            start.position,
+            a.last().unwrap().position
+        );
+        let remaining = |zombie: &Actor3d| exa_simulation::distance(zombie.position, [x, y, z]);
+        assert!(a
+            .windows(2)
+            .all(|pair| remaining(&pair[1]) < remaining(&pair[0])));
+        c1.close(0u32.into(), b"done");
+        c2.close(0u32.into(), b"done");
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("pursuit snapshots timed out");
+}
+
+#[tokio::test]
 async fn road_bridge_and_steps_sync_over_quic() {
     tokio::time::timeout(Duration::from_secs(35), async {
         let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();

@@ -24,7 +24,7 @@ pub(super) struct Npcs {
 impl Npcs {
     pub(super) fn spawn(&mut self, (npc,): (Npc,)) -> Entity {
         let key = cell(npc.body.position);
-        let handle = self.world.spawn((npc,));
+        let handle = self.world.spawn((npc, None::<Sighting>));
         self.cells.entry(key).or_default().push(handle);
         handle
     }
@@ -172,51 +172,142 @@ impl Npcs {
     }
 }
 
+const MEMORY_TICKS: u64 = 4 * TICKS_PER_SECOND;
+const ARRIVAL: f32 = 0.25;
+
+// Derived hecs component. Only the scheduled NPC reads or replaces its one
+// sample. Never save it, and never resolve a remembered point to a live pose.
+struct Sighting {
+    player: u32,
+    token: std::sync::Arc<()>,
+    point: [f32; 3],
+    tick: u64,
+}
+
+enum Intent {
+    Idle,
+    Investigate([f32; 3]),
+    Visible {
+        player: u32,
+        point: [f32; 3],
+        pursuit: Pursuit,
+    },
+}
+
+impl Intent {
+    fn movement(&self, npc: &Npc) -> PlayerInput {
+        let mut input = PlayerInput {
+            yaw: npc.actor.yaw,
+            ..Default::default()
+        };
+        let (point, advance) = match self {
+            Self::Idle => return input,
+            Self::Investigate(point) => (point, true),
+            Self::Visible { point, pursuit, .. } => (
+                point,
+                matches!(pursuit, Pursuit::Approach | Pursuit::CloseIn),
+            ),
+        };
+        let [x, _, z] = npc.body.position;
+        let dx = point[0] - x;
+        let dz = point[2] - z;
+        if dx != 0. || dz != 0. {
+            input.yaw = dx.atan2(-dz);
+            if advance {
+                input.forward = 0.32;
+            }
+        }
+        input
+    }
+}
+
+fn chest([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [x, y + 1., z]
+}
+
+fn decide(
+    origin: [f32; 3],
+    memory: &mut Option<Sighting>,
+    players: &HashMap<u32, Player>,
+    terrain: &Grid,
+    tick: u64,
+) -> Intent {
+    let visible = players
+        .iter()
+        .filter(|(_, p)| p.life_phase() == LifePhase::Alive)
+        .filter_map(|(&id, p)| {
+            let point = p.body.position;
+            let d = distance(origin, point);
+            let pursuit = Pursuit::at(d, || clear_line_grid(chest(origin), chest(point), terrain));
+            (pursuit != Pursuit::Idle).then_some((d, id, p, pursuit))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    if let Some((_, player, p, pursuit)) = visible {
+        let point = p.body.position;
+        *memory = Some(Sighting {
+            player,
+            token: p.sight_token.clone(),
+            point,
+            tick,
+        });
+        return Intent::Visible {
+            player,
+            point,
+            pursuit,
+        };
+    }
+
+    // Death can occur earlier in this same NPC pass, before the token
+    // changes at the end of the tick. Check life but never read position here.
+    if let Some(last) = memory.as_ref().filter(|last| {
+        tick - last.tick < MEMORY_TICKS
+            && players.get(&last.player).is_some_and(|p| {
+                p.life_phase() == LifePhase::Alive
+                    && std::sync::Arc::ptr_eq(&last.token, &p.sight_token)
+            })
+            && distance(origin, last.point) > ARRIVAL
+    }) {
+        return Intent::Investigate(last.point);
+    }
+    *memory = None;
+    Intent::Idle
+}
+
 impl VoxelWorld {
     pub(super) fn step_npcs(&mut self, occupants: &[(u32, [f32; 3])]) {
         for (network_id, handle) in self.npcs.scheduled(&self.players, self.tick) {
-            let npc = self.npcs.npc(handle);
+            let (npc, memory) = self
+                .npcs
+                .world
+                .query_one_mut::<(&Npc, &mut Option<Sighting>)>(handle)
+                .expect("scheduled NPC");
+            let intent = decide(
+                npc.body.position,
+                memory,
+                &self.players,
+                &self.terrain,
+                self.tick,
+            );
+            let input = intent.movement(npc);
             let mut attack_tick = npc.attack_tick;
-            let target = self
-                .players
-                .iter()
-                .filter(|(_, p)| p.hp > 0)
-                .min_by(|a, b| {
-                    distance(a.1.body.position, npc.body.position)
-                        .total_cmp(&distance(b.1.body.position, npc.body.position))
-                        .then(a.0.cmp(b.0))
-                });
-            let mut input = PlayerInput::default();
-            if let Some((&id, p)) = target {
-                let d = distance(p.body.position, npc.body.position);
-                let a = [
-                    npc.body.position[0],
-                    npc.body.position[1] + 1.0,
-                    npc.body.position[2],
-                ];
-                let b = [
-                    p.body.position[0],
-                    p.body.position[1] + 1.0,
-                    p.body.position[2],
-                ];
-                let pursuit = Pursuit::at(d, || clear_line_grid(a, b, &self.terrain));
-                if pursuit != Pursuit::Idle {
-                    input.yaw = (p.body.position[0] - npc.body.position[0])
-                        .atan2(npc.body.position[2] - p.body.position[2]);
-                    if matches!(pursuit, Pursuit::Approach | Pursuit::CloseIn) {
-                        input.forward = 0.32;
-                    }
-                    if matches!(pursuit, Pursuit::CloseIn | Pursuit::InReach)
-                        && self.tick >= npc.attack_tick + 30
-                    {
-                        attack_tick = self.tick;
-                        let p = self.players.get_mut(&id).unwrap();
-                        p.hurt(injury::Damage::Enemy(self.mode));
-                    }
+            // Selection and damage share this tick's sight check. Neither body
+            // nor terrain can change between them. Static goals cannot attack.
+            match intent {
+                Intent::Visible {
+                    player,
+                    pursuit: Pursuit::CloseIn | Pursuit::InReach,
+                    ..
+                } if self.tick >= attack_tick + 30 => {
+                    attack_tick = self.tick;
+                    self.players
+                        .get_mut(&player)
+                        .unwrap()
+                        .hurt(injury::Damage::Enemy(self.mode));
                 }
+                _ => {}
             }
-            let obstacles = self.npcs.obstacles(network_id, npc.body, occupants);
-            drop(npc);
+            let body = npc.body;
+            let obstacles = self.npcs.obstacles(network_id, body, occupants);
             self.npcs.update(handle, |npc| {
                 npc.attack_tick = attack_tick;
                 exa_simulation::step_in_grid(&mut npc.body, input, &self.terrain, &obstacles);

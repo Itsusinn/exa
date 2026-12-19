@@ -278,6 +278,7 @@ impl VoxelWorld {
             "传送落点被角色占用。"
         );
         let p = self.players.get_mut(&id).unwrap();
+        p.sight_token = Default::default();
         p.body = Body {
             position,
             ..Default::default()

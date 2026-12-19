@@ -46,6 +46,8 @@ use std::{
 use tokio::sync::mpsc;
 
 struct Player {
+    // Session-local continuity of this body, including sandbox lives with the same ID.
+    sight_token: std::sync::Arc<()>,
     death_cause: Option<DeathCause>,
     life: CharacterLife,
     needs: needs::Needs,
@@ -412,6 +414,7 @@ impl VoxelWorld {
         self.players.insert(
             id,
             Player {
+                sight_token: Default::default(),
                 life: CharacterLife::default(),
                 death_cause: None,
                 needs: needs::Needs::new(1),
@@ -676,7 +679,9 @@ impl VoxelWorld {
             .collect();
         dead.sort_unstable();
         for id in dead {
-            self.players.get_mut(&id).unwrap().teleport = None;
+            let p = self.players.get_mut(&id).unwrap();
+            p.sight_token = Default::default();
+            p.teleport = None;
             self.cancel_pipe_start(id, "死亡或复活已取消铺管起点。");
             self.players.get_mut(&id).unwrap().open_container = None;
             if self.mode == GameMode::Survival {
