@@ -181,7 +181,10 @@ impl VoxelWorld {
         }
         p.hp = 0;
         p.flying = false;
-        p.inbox.clear();
+        /* Drop queued actions without resetting session counters.
+         * Origin Rust: p.inbox.clear();
+         */
+        p.inputs.end_life();
         p.container_error.clear();
         p.open_container = None;
         p.body.velocity = [0.0; 3];
@@ -523,7 +526,7 @@ mod tests {
         .unwrap();
         w.tick();
         let p = &w.players[&1];
-        assert!(p.open_container.is_none() && p.inventory.is_empty() && p.inbox.is_empty());
+        assert!(p.open_container.is_none() && p.inventory.is_empty() && p.inputs.inbox.is_empty());
         assert!(p.life.died_at.is_some());
         let mut seen = false;
         while let Ok(msg) = rx.try_recv() {
@@ -574,6 +577,49 @@ mod tests {
     }
 
     #[test]
+    fn input_ack_skips_discarded_and_waiting_actions_across_death() {
+        let (mut w, mut rx) = fixture();
+        w.unregister_player(2);
+        let action = PlayerInput {
+            pickup: true,
+            yaw: 1.,
+            ..Default::default()
+        };
+        w.input(1, 1, PlayerInput::default()).unwrap();
+        w.input(1, 2, action).unwrap();
+        w.tick();
+        assert_eq!(w.players[&1].inputs.inbox, [(2, action)]);
+        w.players.get_mut(&1).unwrap().hp = 0;
+        w.tick();
+        assert!(w.awaiting_successor(1));
+        assert!(w.players[&1].inputs.inbox.is_empty());
+        assert!(w.input(1, 2, action).is_err());
+        w.input(1, 3, action).unwrap();
+        w.tick();
+        let p = &w.players[&1];
+        assert_eq!(p.inputs.received, 3);
+        assert_eq!(p.inputs.last_seq, 1);
+        assert!(p.inputs.inbox.is_empty());
+        w.new_character(1, 1);
+        assert!(!w.awaiting_successor(1));
+        let next = PlayerInput {
+            yaw: -1.,
+            ..Default::default()
+        };
+        w.input(1, 4, next).unwrap();
+        w.tick();
+        assert_eq!(w.players[&1].yaw, next.yaw);
+        assert!(w.players[&1].inputs.inbox.is_empty());
+        let mut acks = Vec::new();
+        while let Ok(message) = rx.try_recv() {
+            if let ServerMessage::World3d(s) = message {
+                acks.push(s.seq);
+            }
+        }
+        assert_eq!(acks, [1, 1, 1, 4]);
+    }
+
+    #[test]
     fn death_survives_reconnect_and_new_life_requires_matching_confirmation() {
         let (mut w, _rx) = fixture();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/life-tests");
@@ -599,7 +645,7 @@ mod tests {
         .unwrap();
         w.tick();
         assert_eq!(w.players[&1].body.position, pos);
-        assert_eq!(w.players[&1].last_seq, 0);
+        assert_eq!(w.players[&1].inputs.last_seq, 0);
         w.unregister_player(1);
         w.save(&path).unwrap();
         let original = std::fs::read(&path).unwrap();

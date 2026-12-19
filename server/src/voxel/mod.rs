@@ -5,6 +5,7 @@ pub(crate) mod distant;
 mod editing;
 pub(crate) mod industrial_runtime;
 mod industry;
+mod inputs;
 mod inventory;
 mod ownership;
 mod persistence;
@@ -26,7 +27,7 @@ use exa_simulation::overlaps;
 use exa_simulation::{clear_line, clear_line_grid, distance, grid::Grid};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
 };
 use tokio::sync::mpsc;
@@ -51,9 +52,12 @@ struct Player {
     hp: i32,
     yaw: f32,
     pitch: f32,
-    last_seq: u32,
-    received: u32,
-    inbox: VecDeque<(u32, PlayerInput)>,
+    /* Keep both counters and the queue in the verified transition.
+     * Origin Rust: last_seq: u32,
+     * received: u32,
+     * inbox: VecDeque<(u32, PlayerInput)>,
+     */
+    inputs: inputs::Inputs,
     tx: mpsc::Sender<ServerMessage>,
     distant_tx: Option<mpsc::Sender<ServerMessage>>,
     inventory: PlayerInventory,
@@ -368,9 +372,12 @@ impl VoxelWorld {
                 command_log: vec![],
                 yaw: 0.0,
                 pitch: -0.1,
-                last_seq: 0,
-                received: 0,
-                inbox: VecDeque::new(),
+                /* Establish the session invariant at registration.
+                 * Origin Rust: last_seq: 0,
+                 * received: 0,
+                 * inbox: VecDeque::new(),
+                 */
+                inputs: inputs::new(),
                 tx,
                 distant_tx: None,
                 inventory: PlayerInventory::default(),
@@ -415,23 +422,36 @@ impl VoxelWorld {
     }
     pub fn input(&mut self, id: u32, seq: u32, input: PlayerInput) -> Result<()> {
         let p = self.players.get_mut(&id).context("unknown player")?;
-        anyhow::ensure!(input.valid(), "invalid movement input");
-        anyhow::ensure!(
-            seq == p
-                .received
-                .checked_add(1)
-                .context("input sequence exhausted")?,
-            "out-of-order input"
-        );
-        anyhow::ensure!(
-            p.inbox.len() < MAX_PENDING_INPUTS,
-            "client sends inputs faster than simulation"
-        );
-        p.received = seq;
-        if p.life_phase() != LifePhase::AwaitingSuccessor {
-            p.inbox.push_back((seq, input));
-        }
-        Ok(())
+        /* Leave float checks and diagnostic strings at the world boundary.
+         * Origin Rust: anyhow::ensure!(input.valid(), "invalid movement input");
+         * anyhow::ensure!(
+         *     seq == p
+         *         .received
+         *         .checked_add(1)
+         *         .context("input sequence exhausted")?,
+         *     "out-of-order input"
+         * );
+         * anyhow::ensure!(
+         *     p.inbox.len() < MAX_PENDING_INPUTS,
+         *     "client sends inputs faster than simulation"
+         * );
+         * p.received = seq;
+         * if p.life_phase() != LifePhase::AwaitingSuccessor {
+         *     p.inbox.push_back((seq, input));
+         * }
+         * Ok(())
+         */
+        let waiting = p.life_phase() == LifePhase::AwaitingSuccessor;
+        p.inputs
+            .receive(seq, input, input.valid(), waiting)
+            .map_err(|reason| {
+                anyhow::anyhow!(match reason {
+                    inputs::Reject::Invalid => "invalid movement input",
+                    inputs::Reject::Exhausted => "input sequence exhausted",
+                    inputs::Reject::OutOfOrder => "out-of-order input",
+                    inputs::Reject::Full => "client sends inputs faster than simulation",
+                })
+            })
     }
     pub fn chat(&mut self, id: u32, text: String) -> Result<()> {
         anyhow::ensure!(text.len() <= 512, "chat too long");
@@ -490,25 +510,43 @@ impl VoxelWorld {
             if p.life_phase() == LifePhase::AwaitingSuccessor || p.hp == 0 {
                 continue;
             }
-            let input = if let Some((seq, input)) = p.inbox.pop_front() {
-                p.last_seq = seq;
-                input
-            } else {
-                PlayerInput {
-                    yaw: p.yaw,
-                    pitch: p.pitch,
-                    ..PlayerInput::default()
-                }
+            /* Publish the consumed sequence only after the movement step returns.
+             * Origin Rust: let input = if let Some((seq, input)) = p.inbox.pop_front() {
+             *     p.last_seq = seq;
+             *     input
+             * } else {
+             *     PlayerInput {
+             *         yaw: p.yaw,
+             *         pitch: p.pitch,
+             *         ..PlayerInput::default()
+             *     }
+             * };
+             * p.yaw = input.yaw;
+             * p.pitch = input.pitch;
+             * exa_simulation::step_player_in_grid(
+             *     &mut p.body,
+             *     input,
+             *     p.flying,
+             *     &self.terrain,
+             *     &obstacles,
+             * );
+             */
+            let idle = PlayerInput {
+                yaw: p.yaw,
+                pitch: p.pitch,
+                ..PlayerInput::default()
             };
-            p.yaw = input.yaw;
-            p.pitch = input.pitch;
-            exa_simulation::step_player_in_grid(
-                &mut p.body,
-                input,
-                p.flying,
-                &self.terrain,
-                &obstacles,
-            );
+            let input = p.inputs.execute(idle, |input| {
+                p.yaw = input.yaw;
+                p.pitch = input.pitch;
+                exa_simulation::step_player_in_grid(
+                    &mut p.body,
+                    input,
+                    p.flying,
+                    &self.terrain,
+                    &obstacles,
+                );
+            });
             if let Some(a) = occupants.iter_mut().find(|a| a.0 == id) {
                 a.1 = p.body.position;
             }
@@ -625,7 +663,10 @@ impl VoxelWorld {
             }
             if let Err(error) = p.tx.try_send(ServerMessage::World3d(Snapshot3d {
                 survival: self.survival_view(p),
-                seq: p.last_seq,
+                /* Project the executed sequence from the verified FIFO.
+                 * Origin Rust: seq: p.last_seq,
+                 */
+                seq: p.inputs.snapshot_seq(),
                 body: p.body,
                 flying: p.flying,
                 actors: actors.clone(),
@@ -1153,6 +1194,76 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"legacy");
     }
     #[test]
+    fn input_errors_and_snapshots_distinguish_reception_from_execution_at_u32_max() {
+        let mut w = VoxelWorld::fixture(42);
+        w.npcs.clear();
+        let (tx, mut rx) = mpsc::channel(512);
+        w.register_player(1, tx).unwrap();
+        let first = PlayerInput {
+            yaw: 0.5,
+            forward: 1.,
+            ..Default::default()
+        };
+        let last = PlayerInput {
+            yaw: -0.75,
+            strafe: -1.,
+            ..Default::default()
+        };
+        let bad = PlayerInput {
+            pitch: f32::NAN,
+            ..first
+        };
+        assert_eq!(
+            w.input(2, 0, bad).unwrap_err().to_string(),
+            "unknown player"
+        );
+        let stream = &mut w.players.get_mut(&1).unwrap().inputs;
+        stream.received = u32::MAX - 2;
+        stream.last_seq = stream.received;
+        assert_eq!(
+            w.input(1, u32::MAX, last).unwrap_err().to_string(),
+            "out-of-order input"
+        );
+        w.input(1, u32::MAX - 1, first).unwrap();
+        assert_eq!(
+            w.input(1, u32::MAX - 1, last).unwrap_err().to_string(),
+            "out-of-order input"
+        );
+        w.input(1, u32::MAX, last).unwrap();
+        assert_eq!(
+            w.input(1, 0, bad).unwrap_err().to_string(),
+            "invalid movement input"
+        );
+        assert_eq!(
+            w.input(1, 0, last).unwrap_err().to_string(),
+            "input sequence exhausted"
+        );
+        let stream = &w.players[&1].inputs;
+        assert_eq!(stream.received, u32::MAX);
+        assert_eq!(stream.last_seq, u32::MAX - 2);
+        assert_eq!(stream.inbox, [(u32::MAX - 1, first), (u32::MAX, last)]);
+        for (seq, yaw, remaining) in [
+            (u32::MAX - 1, first.yaw, 1),
+            (u32::MAX, last.yaw, 0),
+            (u32::MAX, last.yaw, 0),
+        ] {
+            w.tick();
+            let p = &w.players[&1];
+            assert_eq!(p.inputs.inbox.len(), remaining);
+            assert_eq!(p.inputs.received, u32::MAX);
+            assert_eq!(p.inputs.last_seq, seq);
+            assert_eq!(p.yaw, yaw);
+            let mut snapshots = vec![];
+            while let Ok(message) = rx.try_recv() {
+                if let ServerMessage::World3d(s) = message {
+                    snapshots.push((s.seq, s.body));
+                }
+            }
+            assert_eq!(snapshots, [(seq, p.body)]);
+        }
+    }
+
+    #[test]
     fn input_overflow_is_rejected_without_advancing_sequence_or_simulation() {
         let mut w = VoxelWorld::fixture(42);
         let (tx, _rx) = mpsc::channel(64);
@@ -1168,12 +1279,12 @@ mod tests {
             "client sends inputs faster than simulation"
         );
         assert_eq!(w.players[&1].body, start);
-        assert_eq!(w.players[&1].last_seq, 0);
-        assert_eq!(w.players[&1].received, next - 1);
+        assert_eq!(w.players[&1].inputs.last_seq, 0);
+        assert_eq!(w.players[&1].inputs.received, next - 1);
         w.tick();
-        assert_eq!(w.players[&1].last_seq, 1);
+        assert_eq!(w.players[&1].inputs.last_seq, 1);
         w.input(1, next, PlayerInput::default()).unwrap();
-        assert_eq!(w.players[&1].inbox.len(), MAX_PENDING_INPUTS);
+        assert_eq!(w.players[&1].inputs.inbox.len(), MAX_PENDING_INPUTS);
     }
 
     #[test]
@@ -1193,9 +1304,9 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(w.players[&1].last_seq, 0);
+        assert_eq!(w.players[&1].inputs.last_seq, 0);
         w.tick();
-        assert_eq!(w.players[&1].last_seq, 1);
+        assert_eq!(w.players[&1].inputs.last_seq, 1);
         assert!(distance(start, w.players[&1].body.position) < 0.15);
         while rx.try_recv().is_ok() {}
         assert!(w

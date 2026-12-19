@@ -298,11 +298,11 @@ mod tests {
         let p = &w.players[&1];
         assert_eq!(p.body.position, [-200.5, 110.0, 300.5]);
         assert_eq!(p.body.velocity, [0.0; 3]);
-        assert_eq!(p.last_seq, 0);
-        assert_eq!(p.inbox.len(), 1);
+        assert_eq!(p.inputs.last_seq, 0);
+        assert_eq!(p.inputs.inbox.len(), 1);
         assert!(p.open_container.is_none());
         w.tick();
-        assert_eq!(w.players[&1].last_seq, 1);
+        assert_eq!(w.players[&1].inputs.last_seq, 1);
         assert!(w.players[&1].body.position[0] > -200.5);
     }
 
@@ -361,12 +361,12 @@ mod tests {
         assert_eq!(p.inventory, inventory);
         assert!(p.open_container.is_none());
         assert!(p.container_error.is_empty());
-        assert_eq!(p.last_seq, 0);
-        assert_eq!(p.inbox.len(), 1);
+        assert_eq!(p.inputs.last_seq, 0);
+        assert_eq!(p.inputs.inbox.len(), 1);
         assert!(p.command_log.last().unwrap().text.contains("已返回出生点"));
         assert!(w.player_log(&w.players[&2]).is_empty());
         w.tick();
-        assert_eq!(w.players[&1].last_seq, 1);
+        assert_eq!(w.players[&1].inputs.last_seq, 1);
     }
 
     #[test]

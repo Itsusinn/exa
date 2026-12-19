@@ -7,3 +7,6 @@ license.workspace = true
 [dependencies]
 exa-simulation = { path = "../simulation" }
 exa-protocol = { path = "../protocol" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

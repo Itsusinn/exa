@@ -25,9 +25,16 @@ pub mod facts;
 pub use facts::*;
 #[path = "../server/src/chunk_data/codec.rs"]
 pub mod codec;
+#[path = "../protocol/src/voxel/input.rs"]
+pub mod input;
 #[path = "../server/src/voxel/ownership.rs"]
 pub mod ownership;
 #[path = "../simulation/src/palette.rs"]
 pub mod palette;
 #[path = "../simulation/src/grid/section.rs"]
 pub mod section;
+pub use input::*;
+#[path = "../client-core/src/voxel/inputs.rs"]
+pub mod client_inputs;
+#[path = "../server/src/voxel/inputs.rs"]
+pub mod server_inputs;

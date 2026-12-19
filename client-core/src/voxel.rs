@@ -1,3 +1,5 @@
+mod inputs;
+
 use exa_protocol::*;
 use exa_simulation::{grid::Grid, step_player_in_grid};
 use std::collections::{BTreeSet, VecDeque};
@@ -45,6 +47,10 @@ pub struct Client3d {
 }
 impl Default for Client3d {
     fn default() -> Self {
+        /* Start a new input stream only when constructing a new session.
+         * Origin Rust: <none; new executable code>
+         */
+        let (pending, next_seq, last_ack) = inputs::new();
         Self {
             survival: None,
             item_registry: None,
@@ -72,9 +78,14 @@ impl Default for Client3d {
             container: None,
             container_error: String::new(),
             ready: false,
-            pending: VecDeque::new(),
-            next_seq: 1,
-            last_ack: 0,
+            /* Use the verified session origin.
+             * Origin Rust: pending: VecDeque::new(),
+             * next_seq: 1,
+             * last_ack: 0,
+             */
+            pending,
+            next_seq,
+            last_ack,
         }
     }
 }
@@ -252,20 +263,31 @@ impl Client3d {
                 }
             }
             ServerMessage::World3d(s) => {
-                if s.seq < self.last_ack {
+                /* Keep stale snapshots out of both the verified FIFO and the world update.
+                 * Origin Rust: if s.seq < self.last_ack {
+                 *     return;
+                 * }
+                 * if self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life) {
+                 *     self.pending.clear();
+                 *     if self.ready {
+                 *         self.spawn_rotation = [0.0, -0.1];
+                 *     }
+                 * }
+                 * self.survival = s.survival;
+                 * self.last_ack = s.seq;
+                 * while self.pending.front().is_some_and(|(seq, _)| *seq <= s.seq) {
+                 *     self.pending.pop_front();
+                 * }
+                 */
+                let changed =
+                    self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life);
+                if !inputs::acknowledge(&mut self.pending, &mut self.last_ack, s.seq, changed) {
                     return;
                 }
-                if self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life) {
-                    self.pending.clear();
-                    if self.ready {
-                        self.spawn_rotation = [0.0, -0.1];
-                    }
+                if changed && self.ready {
+                    self.spawn_rotation = [0.0, -0.1];
                 }
                 self.survival = s.survival;
-                self.last_ack = s.seq;
-                while self.pending.front().is_some_and(|(seq, _)| *seq <= s.seq) {
-                    self.pending.pop_front();
-                }
                 self.body = s.body;
                 self.authoritative_body = s.body;
                 self.flying = s.flying;
@@ -305,43 +327,74 @@ impl Client3d {
     }
 
     fn replay_inputs(&mut self) {
-        self.body = self.authoritative_body;
+        /* The replay loop takes the authoritative body as its initial state.
+         * Origin Rust: self.body = self.authoritative_body;
+         */
+
         let obstacles: Vec<_> = self
             .actors
             .iter()
             .filter(|a| a.id != self.player_id)
             .map(|a| a.position)
             .collect();
-        for &(_, input) in &self.pending {
-            if self.terrain.nearby_known(self.body.position) {
-                step_player_in_grid(
-                    &mut self.body,
-                    input,
-                    self.flying,
-                    &self.terrain,
-                    &obstacles,
-                );
-            }
-        }
+        /* The verified traversal owns ordering. The world supplies collision queries and physics.
+         * Origin Rust: for &(_, input) in &self.pending {
+         *     if self.terrain.nearby_known(self.body.position) {
+         *         step_player_in_grid(
+         *             &mut self.body,
+         *             input,
+         *             self.flying,
+         *             &self.terrain,
+         *             &obstacles,
+         *         );
+         *     }
+         * }
+         */
+        self.body = inputs::replay(
+            &self.pending,
+            self.authoritative_body,
+            |body| self.terrain.nearby_known(body.position),
+            |mut body, input| {
+                step_player_in_grid(&mut body, input, self.flying, &self.terrain, &obstacles);
+                body
+            },
+        );
     }
     pub fn input(
         &mut self,
         input: PlayerInput,
         send: impl FnOnce(ClientMessage) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.phase() != WorldPhase::Playing {
-            return Err("Waiting for world data".into());
-        }
-        if self.pending.len() >= MAX_PENDING_INPUTS {
-            return Err("Waiting for server input acknowledgement".into());
-        }
-        if !input.valid() || self.next_seq == u32::MAX {
-            return Err("Input queue unavailable".into());
-        }
-        let seq = self.next_seq;
-        send(ClientMessage::Input3d { seq, input })?;
-        self.next_seq += 1;
-        self.pending.push_back((seq, input));
+        /* Keep prediction after the verified send and commit.
+         * Origin Rust: if self.phase() != WorldPhase::Playing {
+         *     return Err("Waiting for world data".into());
+         * }
+         * if self.pending.len() >= MAX_PENDING_INPUTS {
+         *     return Err("Waiting for server input acknowledgement".into());
+         * }
+         * if !input.valid() || self.next_seq == u32::MAX {
+         *     return Err("Input queue unavailable".into());
+         * }
+         * let seq = self.next_seq;
+         * send(ClientMessage::Input3d { seq, input })?;
+         * self.next_seq += 1;
+         * self.pending.push_back((seq, input));
+         */
+        let playing = self.phase() == WorldPhase::Playing;
+        inputs::submit(
+            &mut self.pending,
+            &mut self.next_seq,
+            playing,
+            input.valid(),
+            input,
+            |seq, input| send(ClientMessage::Input3d { seq, input }),
+        )
+        .map_err(|reason| match reason {
+            inputs::Reject::Waiting => String::from("Waiting for world data"),
+            inputs::Reject::Full => String::from("Waiting for server input acknowledgement"),
+            inputs::Reject::Unavailable => String::from("Input queue unavailable"),
+            inputs::Reject::Transport(error) => error,
+        })?;
         let obstacles: Vec<_> = self
             .actors
             .iter()
@@ -620,6 +673,142 @@ mod tests {
         m
     }
     #[test]
+    fn input_rejections_preserve_prediction_and_error_precedence_at_exhaustion() {
+        let mut m = model();
+        m.body.position = [24.5, 1., 24.5];
+        let original = m.body;
+        let bad = PlayerInput {
+            yaw: f32::NAN,
+            ..Default::default()
+        };
+        let input = PlayerInput {
+            forward: 1.,
+            jump: true,
+            ..Default::default()
+        };
+        let forbidden = |_| panic!("rejected input reached the transport");
+        m.ready = false;
+        assert_eq!(
+            m.input(bad, forbidden).unwrap_err(),
+            "Waiting for world data"
+        );
+        m.ready = true;
+        assert_eq!(
+            m.input(bad, forbidden).unwrap_err(),
+            "Input queue unavailable"
+        );
+        assert_eq!(m.next_seq, 1);
+        m.next_seq = u32::MAX - 1;
+        m.last_ack = m.next_seq - 1;
+        assert_eq!(m.input(input, |msg| {
+            assert!(matches!(msg, ClientMessage::Input3d {seq, input: p} if seq == u32::MAX - 1 && p == input));
+            Err("transport closed".into())
+        }).unwrap_err(), "transport closed");
+        assert_eq!(m.body, original);
+        assert_eq!(m.next_seq, u32::MAX - 1);
+        assert!(m.pending.is_empty());
+        m.input(input, |_| Ok(())).unwrap();
+        let predicted = m.body;
+        assert_ne!(original, predicted);
+        assert_eq!(
+            m.input(input, forbidden).unwrap_err(),
+            "Input queue unavailable"
+        );
+        assert_eq!(m.next_seq, u32::MAX);
+        assert_eq!(m.pending, [(u32::MAX - 1, input)]);
+        assert_eq!(m.body, predicted);
+    }
+
+    #[test]
+    fn snapshot_replays_exact_suffix_and_preserves_existing_future_ack_behavior() {
+        let mut m = model();
+        let a = PlayerInput {
+            forward: 1.,
+            attack: true,
+            ..Default::default()
+        };
+        let b = PlayerInput {
+            strafe: -0.75,
+            jump: true,
+            pickup: true,
+            ..Default::default()
+        };
+        let c = PlayerInput {
+            yaw: 1.2,
+            forward: -1.,
+            sprint: true,
+            ..Default::default()
+        };
+        for (i, p) in [a, b, c].into_iter().enumerate() {
+            m.input(p, |msg| {
+                assert!(matches!(msg, ClientMessage::Input3d {seq, input} if input == p && seq == i as u32 + 1));
+                Ok(())
+            }).unwrap();
+        }
+        let mut s = Snapshot3d {
+            survival: None,
+            seq: 1,
+            body: Body {
+                position: [24.5, 5., 24.5],
+                ..Default::default()
+            },
+            flying: true,
+            actors: vec![],
+            items: vec![],
+            hp: 95,
+            inventory: PlayerInventory::default(),
+            log: vec![],
+            container: None,
+            container_error: String::new(),
+        };
+        for x in [24.5, 26.5] {
+            s.body.position[0] = x;
+            s.hp -= 1;
+            let mut expected = s.body;
+            for input in [b, c] {
+                step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
+            }
+            assert_ne!(expected, s.body);
+            m.apply(ServerMessage::World3d(s.clone()));
+            assert_eq!(m.hp, s.hp);
+            assert_eq!(m.authoritative_body, s.body);
+            assert_eq!(m.body, expected);
+            assert_eq!(m.pending, [(2, b), (3, c)]);
+        }
+        let predicted = m.body;
+        m.spawn_rotation = [1., 0.5];
+        m.apply(ServerMessage::World3d(Snapshot3d {
+            seq: 0,
+            body: Body::default(),
+            flying: false,
+            hp: 0,
+            survival: Some(Box::new(SurvivalSnapshot {
+                life: CharacterLife::default(),
+                remains: vec![],
+            })),
+            ..s.clone()
+        }));
+        assert!(m.survival.is_none() && m.flying);
+        assert_eq!(m.spawn_rotation, [1., 0.5]);
+        assert_eq!(m.hp, s.hp);
+        assert_eq!(m.authoritative_body, s.body);
+        assert_eq!(m.body, predicted);
+        assert_eq!(m.pending, [(2, b), (3, c)]);
+        assert_eq!((m.last_ack, m.next_seq), (1, 4));
+
+        // This cannot originate from a correct peer. The client historically accepts it.
+        s.seq = 10;
+        m.apply(ServerMessage::World3d(s.clone()));
+        assert_eq!(m.body, s.body);
+        assert!(m.pending.is_empty());
+        m.input(a, |_| Ok(())).unwrap();
+        assert_eq!((m.last_ack, m.next_seq), (10, 5));
+        assert_eq!(m.pending, [(4, a)]);
+        m.apply(ServerMessage::World3d(s));
+        assert!(m.pending.is_empty());
+    }
+
+    #[test]
     fn unacknowledged_inputs_stop_at_server_capacity_and_resume_after_execution() {
         let mut m = model();
         let input = PlayerInput {
@@ -638,6 +827,17 @@ mod tests {
             }
         }
         let predicted = m.body;
+        assert_eq!(
+            m.input(
+                PlayerInput {
+                    pitch: f32::INFINITY,
+                    ..input
+                },
+                |_| panic!("full window sent")
+            )
+            .unwrap_err(),
+            "Waiting for server input acknowledgement"
+        );
         for _ in 0..64 {
             assert!(m
                 .input(input, |_| panic!("full window must not send"))

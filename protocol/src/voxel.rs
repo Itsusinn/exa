@@ -9,9 +9,8 @@ pub const WORLD_SIZE: [i32; 3] = [64, 32, 64];
 pub use exa_model::{valid_voxel, WORLD_HEIGHT, WORLD_LIMIT};
 pub const SECTIONS_PER_COLUMN: usize = (WORLD_HEIGHT / CHUNK_EDGE) as usize;
 pub const MAX_LOADED_SECTIONS: usize = 49 * SECTIONS_PER_COLUMN;
-/// Server inbox capacity and maximum client inputs awaiting execution acknowledgement.
-/// Includes inputs still in transport so a stalled server cannot overflow its inbox.
-pub const MAX_PENDING_INPUTS: usize = 16;
+mod input;
+pub use input::*;
 pub const VIEW_RADIUS: i32 = 3;
 pub fn valid_position(p: [f32; 3]) -> bool {
     p.iter().all(|v| v.is_finite()) && valid_voxel(p.map(|v| v.floor() as i32))
@@ -64,18 +63,6 @@ pub struct Body {
     pub grounded: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PlayerInput {
-    pub forward: f32,
-    pub strafe: f32,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub jump: bool,
-    pub descend: bool,
-    pub sprint: bool,
-    pub attack: bool,
-    pub pickup: bool,
-}
 impl PlayerInput {
     pub fn valid(&self) -> bool {
         self.forward.is_finite()

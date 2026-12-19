@@ -49,3 +49,10 @@ jobs:
       - name: Exercise ownership, chunk archives and regional checkpoints on stable
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival:: chunk_data:: voxel::regions::
+      - name: Exercise prediction, execution acknowledgements and replay on stable
+        run: |
+          cargo +stable test --locked -p exa-client-core --jobs 2
+          if ($LASTEXITCODE -ne 0) { throw 'Client input tests failed.' }
+          cargo +stable test --locked -p exa-server --jobs 2 -- voxel::tests:: voxel::commands::
+      - name: Exercise input backpressure over QUIC
+        run: cargo +stable test --locked -p exa-client --jobs 2 --test multiplayer -- stalled_authority_bounds_client_inputs_and_resumes_without_disconnect --exact
