@@ -362,7 +362,7 @@ async fn distant_geometry_preserves_facts_without_expanding_collision_or_saved_e
         observer.wait("near world first", |s| s.model.terrain.blocks.len()==MAX_LOADED_SECTIONS).await;
         let before = manager.lock().await.terrain.columns();
         // Inputs must remain usable while the much larger far cache is filling.
-        observer.send(ClientMessage::Input3d { seq:1,input:PlayerInput::default() }).await;
+        observer.send(ClientMessage::Input3d {generation:0, seq:1,input:PlayerInput::default() }).await;
         observer.wait_for("input acknowledgement during distant streaming",Duration::from_secs(3),|s| s.acknowledged>=1).await;
         observer.wait("unknown preview arrives without waiting for the entire 2km horizon", |s| {
             s.model.distant.tiles.keys().any(|key| {

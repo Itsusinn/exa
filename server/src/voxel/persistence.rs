@@ -227,6 +227,12 @@ impl VoxelWorld {
         let p = self.players.get_mut(&id).unwrap();
         p.uuid = Some(uuid);
         p.life = life;
+        p.death_cause = self
+            .survival
+            .deaths
+            .as_ref()
+            .and_then(|d| d.get(&uuid))
+            .map(|d| d.1);
         if let Some((needs, recovery, thermal, injuries)) = body {
             p.injuries = injuries;
             p.needs = needs;

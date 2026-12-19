@@ -47,6 +47,7 @@ impl Peer {
         let (yaw, pitch) = aim(self.model.lock().await.body.position, point);
         self.sequence += 1;
         self.send(ClientMessage::Input3d {
+            generation: 0,
             seq: self.sequence,
             input: PlayerInput {
                 yaw,
@@ -228,6 +229,7 @@ impl Peer {
         let (yaw, pitch) = aim(self.model.lock().await.body.position, point);
         self.sequence += 1;
         self.send(ClientMessage::Input3d {
+            generation: 0,
             seq: self.sequence,
             input: PlayerInput {
                 yaw,

@@ -16,6 +16,7 @@
 | 生存体温 | [Thermal](server/src/voxel/thermal.rs) 每 30 个存活在线步按服务端脚位和日历取样，低于 36、35、33°C 依次进入寒冷、失温、严重失温，回暖时按同一阈值退出。遮顶、三面围挡、雪冰和活动按下一次取样刷新，首次采样前显示感知中 | 寒冷隔步累计回血，失温暂停并延长近战间隔。严重失温持续 150 步走统一受伤路径，回到 33°C 清零计时。敌人攻击后统一结算死亡、遗物和剩余短休。体温和秒内余量按世代保存，离线和死亡冻结，继任重置。本人快照中的趋势与庇护不入档，沙盒和漫游不结算 |
 | 生存外伤 | [Injuries](server/src/voxel/injury.rs) 在 NPC 命中时轮换部位，新增损伤并进入流血，包扎后止血，短休恢复到零后解除包扎，同部位再受击可重新流血。腿伤在[共享运动](simulation/src/lib.rs)中生效，权威快照先更新伤势再[重放](client-core/src/voxel.rs) | 饥渴、低温、失血和敌人命中依次走 hurt，零 HP 后不再扣血。失血余量、部位序号和伤势按世代保存，离线及死亡冻结。沙盒和漫游没有外伤 |
 | 自救 | [Dressing](server/src/voxel/injury.rs) 与短休互斥，开始请求号标识动作。仅本人流血部位可开始，90 步内持续检查背包版本、槽位和绷带 ID。主动取消须匹配动作号，移动、攻击、方块操作、传送、受伤或背包变化中断 | 单纯失血仍可包扎。敌人和死亡先结算，存活到最后一步才原子止血、扣一件并更新版本。断线不续，继任无伤。仅向本人发进度和反馈 |
+| 本人死因 | [hurt](server/src/voxel/injury.rs) 首次归零时确定来源。坠出世界 → 食水（同时空时脱水）→ 失温 → 失血 → 战斗。只有 Fatal 进入一次结算，AwaitingSuccessor 冻结死因和身体 | [世界 v24](server/src/voxel/survival.rs) 只给当前死者保存匹配世代的记录，旧档填未知。断线和重开保留，继任清除。运动包包含世代，旧包只校验接收序号，不执行移动、攻击或拾取，不改变 World3d.seq |
 | 暂停和死亡 | [Activity、LifePhase、Pursuit](server/src/voxel/mod.rs) 由在线人数、死亡记录、位置、生命值和视线推导。NPC 接近和攻击距离有交集 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](server/src/voxel/survival.rs)，按世代确认下一角色 |
 | 保存、重开与迁移 | [Checkpoints](server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。旧档先验证和备份 |
 
@@ -68,4 +69,4 @@
 - 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [README](README.md#界面回归)。
 - 工业运行 `just godot-industry-route`、`just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`、`just godot-distillation`。跨场景复查要覆盖取消后重开、旧回复晚到和断线清理。
 
-此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-D 使用协议 29 与世界版本 23。
+此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-E 使用协议 30 与世界版本 24。

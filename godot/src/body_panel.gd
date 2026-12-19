@@ -73,6 +73,15 @@ func update_view(state: Dictionary) -> void:
 			if slot == -1: slot = i
 			count += stack.quantity
 	summary.text = "饱食 %.1f%%     水分 %.1f%%     疲劳 %.1f%%     体温 %.2f°C     绷带 × %d" % [state.food / 100.0,state.water / 100.0,state.fatigue / 100.0,state.temperature / 100.0,count]
+	var exposure: String = state.shelter
+	if state.snow_ground: exposure += " 雪冰"
+	if state.high_ground: exposure += " 高地"
+	if state.night: exposure += " 夜"
+	if state.active_motion: exposure += " 活动"
+	var recovery := "失温暂停回血" if state.cold_blocks_heal else ("寒冷减慢回血" if not state.cold.is_empty() else "体温正常")
+	summary.text += "\n%s    %s    近战间隔 %.2f 秒" % [exposure,recovery,state.melee_ticks / 30.0]
+	if state.damage_in > 0: summary.text += "    饥渴 %d 秒后扣血" % state.damage_in
+	if state.cold_damage_in > 0: summary.text += "    失温 %d 秒后扣血" % state.cold_damage_in
 	for i in targets.size():
 		var w: Dictionary = state.wounds[i]
 		var condition := "已包扎" if w.bandaged else "无流血"
@@ -89,7 +98,7 @@ func update_view(state: Dictionary) -> void:
 		status.text = "正在包扎%s    还需 %.1f 秒" % [PARTS[state.dressing_part],state.dressing_remaining / 30.0]
 	elif state.rest_id > 0:
 		status.text = "请先关闭背包，按 Z 结束短休。"
-	elif state.has("use_feedback"):
+	elif not state.get("use_feedback","").is_empty():
 		status.text = state.use_feedback
 	elif slot < 0:
 		status.text = "没有绷带。出生区按 K 补给。"

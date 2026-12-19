@@ -363,6 +363,7 @@ async fn column_construction_and_external_connections_emit_graphics_fixture() {
         a.teleport([-4.5, 84.0, 13.5]).await;
         let (yaw, pitch) = aim(a.model.lock().await.body.position, [-4.0, 85.4, 17.0]);
         a.send(ClientMessage::Input3d {
+            generation: 0,
             seq: 1,
             input: PlayerInput {
                 yaw,

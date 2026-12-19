@@ -1271,6 +1271,7 @@ mod tests {
         session.model.ready = true;
         assert!(!session.needs(NeedsAction::Claim));
         session.model.survival = Some(Box::new(SurvivalSnapshot {
+            death_cause: None,
             life: CharacterLife::default(),
             needs: NeedsView::default(),
             remains: vec![],

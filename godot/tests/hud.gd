@@ -79,12 +79,12 @@ func check_scale() -> void:
 	state.rest_remaining = 158
 	state.healing_blocked = true
 	await layout()
-	check(hud.thermal.text.contains("32.99°C ↓ 严重失温") and hud.thermal.text.contains("5 秒") and hud.fatigue.text.contains("35°C"), "cold trend and blocked healing")
+	check(hud.thermal.text.contains("32.99°C ↓ 严重失温") and hud.health_warning.text.contains("5 秒") and hud.fatigue.text.contains("暂停回血"), "cold trend and blocked healing")
 	check(bounds.encloses(hud.vitals.get_global_rect()) and not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "severe cold clears hotbar")
 	state.merge({"temperature":3550,"temperature_change":5,"cold":"寒冷","cold_blocks_heal":false,"cold_damage_in":0,"shelter":"庇护"}, true)
 	await layout()
-	check(hud.thermal.text.contains("↑ 寒冷") and hud.thermal.text.contains("庇护") and hud.thermal.text.contains("减半"), "shelter and slower recovery")
-	check(hud.fatigue.text.contains("近战间隔 0.8") and hud.fatigue.text.contains("158 秒") and hud.fatigue.text.contains("60%"), "rest, melee penalty and healing gate")
+	check(hud.thermal.text.contains("↑ 寒冷") and hud.thermal.text.contains("庇护") and not hud.health_warning.text.contains("寒冷"), "shelter and slower recovery")
+	check(hud.fatigue.text.contains("158 秒") and hud.fatigue.text.contains("暂停回血"), "rest, melee penalty and healing gate")
 	check(not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "rest clears hotbar")
 	check(bounds.encloses(hud.vitals.get_global_rect()) and hud.health_warning.text.contains("60 秒后扣血"), "empty meters show rescue deadline")
 	for slot in hud.hotbar_slots:
@@ -107,6 +107,13 @@ func check_scale() -> void:
 	check(notice.text.contains("流血") and hud.body_page.action.disabled, "urgent bleeding and empty bandage slot")
 	for target in hud.body_page.targets:
 		check(shell.encloses(target.get_global_rect()) and target.text.contains("流血 3 级"),"body location fits")
+	check(hud.body_page.summary.text.contains("近战间隔 0.80") and hud.body_page.summary.text.contains("寒冷减慢回血"),"full recovery and injury details on body page")
+	state.hp = 1
+	state.cold_damage_in = 1
+	await layout()
+	check(notice.text.contains("失温") and notice.text.contains("流血") and not notice.text.contains("脱水") and hud.health_warning.text.count("\n") == 1,"fatal deadline and bleeding take priority")
+	state.cold_damage_in = 0
+	state.hp = 30
 	state.wounds = []
 	hud.log_open = true
 	await layout()
@@ -129,6 +136,15 @@ func check_scale() -> void:
 	state.water = 9900
 	state.damage_in = 0
 	hud.container_open = false
+	state.dead = true
+	state.death_cause = "死因未知"
+	state.body_position = Vector3(-65535.5,127,65535.5)
+	await layout()
+	check(hud.death_title.text.contains("死因未知") and hud.death_health.text.contains("体温") and bounds.encloses(hud.successor.get_parent().get_parent().get_parent().get_global_rect()),"legacy death and buttons fit")
+	state.dead = false
+	state.death_cause = ""
+	state.body_position = Vector3.ZERO
+	await layout()
 
 func run() -> void:
 	var folder := ProjectSettings.globalize_path("res://../target/hud-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])

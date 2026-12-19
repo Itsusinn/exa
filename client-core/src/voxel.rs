@@ -348,7 +348,12 @@ impl Client3d {
             return Err("Input queue unavailable".into());
         }
         let seq = self.next_seq;
-        send(ClientMessage::Input3d { seq, input })?;
+        let generation = self.survival.as_ref().map_or(0, |s| s.life.generation);
+        send(ClientMessage::Input3d {
+            generation,
+            seq,
+            input,
+        })?;
         self.next_seq += 1;
         self.pending.push_back((seq, input));
         let mobility = self.mobility();
@@ -705,6 +710,7 @@ mod tests {
         let snapshot = |life: CharacterLife| {
             ServerMessage::World3d(Snapshot3d {
                 survival: Some(Box::new(SurvivalSnapshot {
+                    death_cause: None,
                     needs: NeedsView::default(),
                     life,
                     remains: vec![],

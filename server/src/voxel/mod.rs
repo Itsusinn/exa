@@ -36,6 +36,7 @@ use std::{
 use tokio::sync::mpsc;
 
 struct Player {
+    death_cause: Option<DeathCause>,
     life: CharacterLife,
     needs: needs::Needs,
     recovery: recovery::Recovery,
@@ -358,6 +359,7 @@ impl VoxelWorld {
             id,
             Player {
                 life: CharacterLife::default(),
+                death_cause: None,
                 needs: needs::Needs::new(1),
                 recovery: recovery::Recovery::new(1),
                 thermal: thermal::Thermal::new(1),
@@ -434,6 +436,28 @@ impl VoxelWorld {
             })
     }
     pub fn input(&mut self, id: u32, seq: u32, input: PlayerInput) -> Result<()> {
+        self.receive_input(id, seq, input, true)
+    }
+
+    pub(crate) fn input_for_life(
+        &mut self,
+        id: u32,
+        generation: u32,
+        seq: u32,
+        input: PlayerInput,
+    ) -> Result<()> {
+        // Old packets still occupy their ordered stream sequence. Only executed
+        // inputs advance last_seq, so a discarded pickup cannot affect a successor.
+        self.receive_input(id, seq, input, self.matches_life(id, generation))
+    }
+
+    fn receive_input(
+        &mut self,
+        id: u32,
+        seq: u32,
+        input: PlayerInput,
+        current: bool,
+    ) -> Result<()> {
         let p = self.players.get_mut(&id).context("unknown player")?;
         anyhow::ensure!(input.valid(), "invalid movement input");
         anyhow::ensure!(
@@ -448,7 +472,7 @@ impl VoxelWorld {
             "client sends inputs faster than simulation"
         );
         p.received = seq;
-        if p.life_phase() != LifePhase::AwaitingSuccessor {
+        if current && p.life_phase() != LifePhase::AwaitingSuccessor {
             p.inbox.push_back((seq, input));
         }
         Ok(())
@@ -547,7 +571,7 @@ impl VoxelWorld {
             if self.mode == GameMode::Survival {
                 let moved = distance(before, p.body.position) > 0.001;
                 if p.needs.tick(moved) > 0 {
-                    p.hurt(injury::Damage::HungerOrThirst);
+                    p.hurt(p.needs.damage_source());
                 }
                 if p.hp == 0 {
                     continue;
@@ -635,6 +659,7 @@ impl VoxelWorld {
                     ..Default::default()
                 };
                 p.hp = 100;
+                p.death_cause = None;
                 p.flying = false;
             }
         }

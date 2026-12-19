@@ -17,6 +17,7 @@ signal successor_requested
 var death_screen: ColorRect
 var death_title: Label
 var death_details: Label
+var death_health: Label
 var death_status: Label
 var successor: Button
 var successor_error := ""
@@ -292,7 +293,8 @@ func _build_death_screen(root: Control) -> void:
 	death_details.modulate = DANGER
 	death_title = label(content,"",Palette.HEADLINE)
 	death_title.add_theme_font_override("font",Palette.display_font())
-	label(content,"随身物品留在死亡地点，任何人都能按 G 拾取。\n下一代将带着一把撬棍，从出生区重新出发。",16).modulate = Palette.MUTED
+	death_health = label(content,"",16)
+	label(content,"遗物包对所有人开放，靠近后按 G 拾取。\n创建下一代后，你将从出生区重新出发。",16).modulate = Palette.MUTED
 	death_status = label(content,"",15)
 	death_status.modulate = DANGER
 	var actions := HBoxContainer.new()
@@ -448,6 +450,36 @@ func _draw_reticle() -> void:
 		reticle.draw_line(start - axis, end + axis, ink, 4, true)
 		reticle.draw_line(start, end, tint, 2, true)
 
+# The same two priorities follow the player into every live overlay.
+func _warnings(state: Dictionary, hurt: bool) -> PackedStringArray:
+	var alerts := PackedStringArray()
+	var bleeding: bool = state.wounds.any(func(w): return w.bleeding > 0)
+	var depletion := ""
+	if state.damage_in > 0:
+		depletion = ("脱水" if state.water == 0 else "饥饿") + " · %d 秒后扣血" % state.damage_in
+	var cold := ""
+	if state.cold_damage_in > 0: cold = "失温 · %d 秒后扣血" % state.cold_damage_in
+	if state.hp <= 2:
+		if not cold.is_empty() and (depletion.is_empty() or state.cold_damage_in < state.damage_in):
+			alerts.append(cold)
+			cold = ""
+		elif not depletion.is_empty():
+			alerts.append(depletion)
+			depletion = ""
+	if bleeding:
+		alerts.append("流血 · 包扎 %.1f 秒" % (state.dressing_remaining / 30.0) if state.dressing_id else "流血 · Tab → 身体")
+	if state.hp <= 30: alerts.append("生命垂危")
+	if not cold.is_empty(): alerts.append(cold)
+	if not depletion.is_empty(): alerts.append(depletion)
+	if state.water > 0 and state.water <= 2000: alerts.append("水分 %.2f%%" % (state.water / 100.0))
+	if state.cold_blocks_heal and state.cold_damage_in == 0: alerts.append("失温 · 寻找庇护")
+	if state.wounds.any(func(w): return w.damage > 0) and not bleeding: alerts.append("伤势 · Z 短休")
+	elif hurt and not bleeding: alerts.append("受伤")
+	if state.water > 2000 and state.water <= 6000: alerts.append("口渴")
+	if state.food > 0 and state.food <= 6000: alerts.append("饥饿")
+	if state.fatigue >= 6000: alerts.append("疲劳")
+	return alerts.slice(0,2)
+
 func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 	var now := Time.get_ticks_msec()
 	var damaged: bool = state.ready and previous_hp >= 0 and state.hp < previous_hp
@@ -465,51 +497,17 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 	thermal.visible = nutrition.visible and state.has("temperature")
 	if thermal.visible:
 		var trend := "↑" if state.temperature_change > 0 else ("↓" if state.temperature_change < 0 else "·")
-		var place: String = state.shelter
-		if state.snow_ground: place += " 雪冰"
-		if state.high_ground: place += " 高地"
-		if state.night: place += " 夜"
-		if state.active_motion: place += " 活动"
-		thermal.text = "%.2f°C %s %s  %s" % [state.temperature / 100.0, trend, state.cold, place]
-		if state.cold_damage_in > 0:
-			thermal.text += "\n%d 秒后扣 2 HP  需顶和三面墙" % state.cold_damage_in
-		elif state.cold_blocks_heal:
-			thermal.text += "\n失温停回血  到庇护处短休"
-		elif not state.cold.is_empty():
-			thermal.text += "\n寒冷，回血减半"
-		var color := DANGER if state.cold_blocks_heal else Palette.PAPER
-		if thermal.get_theme_color("font_color") != color:
-			thermal.add_theme_color_override("font_color", color)
-	var bleeding: bool = state.get("wounds",[]).any(func(w): return w.bleeding > 0)
+		thermal.text = "%.2f°C %s %s  %s" % [state.temperature / 100.0, trend, state.cold, state.shelter]
 	var urgent := false
 	if nutrition.visible:
-		nutrition.text = "饱食 %.2f%%    水分 %.2f%%" % [state.food / 100.0, state.water / 100.0]
-		fatigue.text = "疲劳 %.2f%%" % (state.fatigue / 100.0)
-		if state.melee_ticks > 12:
-			fatigue.text += "   近战间隔 %.1f 秒" % (state.melee_ticks / 30.0)
+		nutrition.text = "饱食 %.1f%%    水分 %.1f%%" % [state.food / 100.0, state.water / 100.0]
+		fatigue.text = "疲劳 %.1f%%    Z 短休" % (state.fatigue / 100.0)
 		if state.rest_id > 0:
-			fatigue.text += "\n短休剩余 %d 秒   Z 结束" % state.rest_remaining
-			if bleeding:
-				fatigue.text += "\n需先止血才能恢复"
-			elif state.get("cold_blocks_heal", false):
-				fatigue.text += "\n失温，回暖至 35°C 才回血"
-			elif state.healing_blocked:
-				fatigue.text += "\n饥渴，食水均超 60% 才回血"
-			elif state.hp < 100:
-				fatigue.text += "\n%d 秒后恢复 1 HP" % state.heal_in
-		else:
-			fatigue.text += "   Z 短休"
-		urgent = bleeding or mini(state.food,state.water) <= 2000
-		if bleeding:
-			status += "  流血！Tab → 身体" if not state.dressing_id else "  流血 · 包扎 %.1f 秒" % (state.dressing_remaining / 30.0)
-		if mini(state.food,state.water) <= 6000:
-			var warning := "饥饿" if state.food <= 6000 else ""
-			if state.water <= 6000: warning += " 口渴"
-			if state.damage_in > 0: warning += "  %d 秒后扣血" % state.damage_in
-			status = (status + "  " + warning).strip_edges()
-		var nutrition_color := DANGER if urgent else Palette.PAPER
-		if nutrition.get_theme_color("font_color") != nutrition_color:
-			nutrition.add_theme_color_override("font_color", nutrition_color)
+			fatigue.text = "短休 %d 秒   Z 结束" % state.rest_remaining
+			if state.healing_blocked: fatigue.text += " · 暂停回血"
+			elif state.hp < 100: fatigue.text += " · %d 秒后回血" % state.heal_in
+		status = "\n".join(_warnings(state,hurt))
+		urgent = not status.is_empty()
 	var tone := DANGER if critical or hurt or urgent else Palette.PAPER
 	vitals.visible = hotbar.visible
 	health_bar.value = state.hp
@@ -531,17 +529,9 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 
 	survival_notice.visible = state.ready and state.game_mode == "survival" and not menu.visible and not hotbar.visible
 	if survival_notice.visible:
-		survival_notice.text = "%s   HP %d/100" % [status if not status.is_empty() else "生存", state.hp]
-		if nutrition.visible:
-			survival_notice.text += "    " + nutrition.text + "\n疲劳 %.1f%%" % (state.fatigue / 100.0)
-			if thermal.visible:
-				survival_notice.text += "  %.2f°C %s" % [state.temperature / 100.0, state.cold]
-			if state.rest_id > 0:
-				survival_notice.text += "   短休 %d 秒" % state.rest_remaining
-				if bleeding: survival_notice.text += " · 需先止血"
-				elif state.get("cold_blocks_heal", false): survival_notice.text += " · 失温暂停回血"
-				elif state.healing_blocked: survival_notice.text += " · 饥渴暂停回血"
-				elif state.hp < 100: survival_notice.text += " · %d 秒后恢复 1 HP" % state.heal_in
+		survival_notice.text = "HP %d/100" % state.hp
+		if state.rest_id > 0: survival_notice.text += "   短休 %d 秒" % state.rest_remaining
+		if not status.is_empty(): survival_notice.text += "    " + status.replace("\n","    ")
 		if survival_notice.get_theme_color("font_color") != tone:
 			survival_notice.add_theme_color_override("font_color", tone)
 		survival_notice.reset_size()
@@ -612,7 +602,11 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		mouse_hint.hide()
 		var pos: Vector3 = state.body_position
 		death_details.text = "第 %d 天  %02d:%02d     ·     X %.1f   Y %.1f   Z %.1f" % [state.death_day,state.death_hour,state.death_minute,pos.x,pos.y,pos.z]
-		death_title.text = "第 %d 代角色已死亡" % state.life_generation
+		death_title.text = "第 %d 代结束   ·   %s" % [state.life_generation,state.death_cause]
+		var cuts := 0
+		for wound in state.wounds:
+			if wound.bleeding > 0: cuts += 1
+		death_health.text = "饱食 %.1f%%    水分 %.1f%%    疲劳 %.1f%%\n体温 %.2f°C    流血 %d 处" % [state.food / 100.0,state.water / 100.0,state.fatigue / 100.0,state.temperature / 100.0,cuts]
 		death_status.text = state.container_error if successor_error.is_empty() else successor_error
 		death_status.visible = not death_status.text.is_empty()
 		for control in [inventory_layer,panel,hotbar,top,vitals,communications,reticle,interaction_hint,survival_notice]: control.hide()

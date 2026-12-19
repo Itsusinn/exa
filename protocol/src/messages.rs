@@ -36,11 +36,12 @@ pub enum NeedsAction {
     },
 }
 
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
     Input3d {
+        generation: u32,
         seq: u32,
         input: crate::PlayerInput,
     },

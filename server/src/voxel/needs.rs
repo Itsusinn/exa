@@ -46,6 +46,25 @@ impl Needs {
             && self.claimed.is_none_or(|t| t <= clock)
             && self.foraged.is_none_or(|t| t <= clock)
     }
+    // One shared deadline. When both are empty, water wins the tie.
+    pub(super) fn damage_source(self) -> injury::Damage {
+        if self.water == 0 {
+            injury::Damage::Dehydration
+        } else {
+            injury::Damage::Starvation
+        }
+    }
+
+    pub(super) fn matches_death(self, cause: DeathCause) -> bool {
+        self.starving()
+            && self.damage_ticks == GRACE - DAMAGE_INTERVAL
+            && matches!(
+                (self.damage_source(), cause),
+                (injury::Damage::Dehydration, DeathCause::Dehydration)
+                    | (injury::Damage::Starvation, DeathCause::Starvation)
+            )
+    }
+
     fn starving(self) -> bool {
         self.food == 0 || self.water == 0
     }
@@ -109,6 +128,7 @@ fn stack(id: &str, quantity: u32) -> InventoryEntry {
 
 impl Player {
     pub(super) fn provision(&mut self) {
+        self.death_cause = None;
         // The verified constructor has already committed slot zero.
         self.inventory.slots[1] = Some(stack(RATION, 2));
         self.inventory.slots[2] = Some(stack(DRINK, 2));
@@ -213,13 +233,13 @@ impl VoxelWorld {
         let mut n = p.needs;
         let mut bag = p.inventory.clone();
         let mut harvest = None;
-        let mut add = |item: &str| -> Result<()> {
+        let mut add = |item: &str, quantity| -> Result<()> {
             anyhow::ensure!(
                 insert(
                     self.registry.stack_limit(item),
                     &mut bag.slots,
-                    &stack(item, 1)
-                ) == 1,
+                    &stack(item, quantity)
+                ) == quantity,
                 "背包空间不足。"
             );
             Ok(())
@@ -247,11 +267,11 @@ impl VoxelWorld {
                 let view = self.needs_view(p);
                 anyhow::ensure!(view.near_spawn, "请回出生区领取（/spawn）。");
                 anyhow::ensure!(view.claim_in == 0, "还需 {} 秒才能领取。", view.claim_in);
-                add(RATION)?;
-                add(DRINK)?;
-                add(BANDAGE)?;
+                add(RATION, 1)?;
+                add(DRINK, 1)?;
+                add(BANDAGE, 2)?;
                 n.claimed = Some(self.clock);
-                "已领取口粮、饮用水和绷带各一份。".into()
+                "已领取口粮和饮用水各一份、绷带两件。".into()
             }
             NeedsAction::Gather {
                 target,
@@ -275,7 +295,7 @@ impl VoxelWorld {
                         REGROW,
                     ));
                     anyhow::ensure!(wait == 0, "此处还需等待 {wait} 秒才能采果。");
-                    add(BERRIES)?;
+                    add(BERRIES, 1)?;
                     harvest = Some(patch);
                     n.foraged = Some(self.clock);
                     "采得一份野果。".into()
@@ -455,6 +475,34 @@ mod tests {
     }
 
     #[test]
+    fn empty_meters_share_one_deadline_and_water_wins_ties() {
+        for (food, water, cause) in [
+            (0, FULL, DeathCause::Starvation),
+            (FULL, 0, DeathCause::Dehydration),
+            (0, 0, DeathCause::Dehydration),
+        ] {
+            let (mut w, _rx) = world();
+            let p = w.players.get_mut(&1).unwrap();
+            p.hp = 4;
+            p.needs.food = food;
+            p.needs.water = water;
+            p.needs.damage_ticks = GRACE - 1;
+            w.tick();
+            assert_eq!(w.players[&1].hp, 2);
+            assert_eq!(w.players[&1].death_cause, None);
+            for _ in 0..DAMAGE_INTERVAL {
+                w.tick();
+            }
+            let p = w.players.get_mut(&1).unwrap();
+            p.hurt(injury::Damage::OutOfWorld);
+            assert_eq!(p.death_cause, Some(cause));
+            assert!(p.inventory.is_empty());
+            assert_eq!(w.survival_view(&w.players[&2]).unwrap().remains.len(), 1);
+            assert_eq!(w.survival_view(&w.players[&2]).unwrap().death_cause, None);
+        }
+    }
+
+    #[test]
     fn emergency_is_atomic_personal_and_survives_lethal_depletion_and_succession() {
         let (mut w, _rx) = world();
         let p = w.players.get_mut(&1).unwrap();
@@ -476,7 +524,7 @@ mod tests {
                 },
             );
             assert_eq!(w.players[&id].inventory.slots[2], Some(stack(DRINK, 3)));
-            assert_eq!(w.players[&id].inventory.slots[8], Some(stack(BANDAGE, 3)));
+            assert_eq!(w.players[&id].inventory.slots[8], Some(stack(BANDAGE, 4)));
         }
         let p = w.players.get_mut(&1).unwrap();
         p.hp = 2;

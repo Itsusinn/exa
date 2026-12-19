@@ -205,8 +205,21 @@ pub struct RestView {
     pub heal_in: u16,
 }
 
+/// Only the owner sees the first fatal event. Older worlds recorded no cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeathCause {
+    Unknown,
+    Combat,
+    BloodLoss,
+    Dehydration,
+    Starvation,
+    Hypothermia,
+    OutOfWorld,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SurvivalSnapshot {
+    pub death_cause: Option<DeathCause>,
     pub life: CharacterLife,
     pub needs: NeedsView,
     pub remains: Vec<RemainsView>,
@@ -231,8 +244,38 @@ pub struct Snapshot3d {
 mod tests {
     use super::*;
     #[test]
+    fn owner_death_roundtrip() {
+        use DeathCause::*;
+        for cause in [
+            Unknown,
+            Combat,
+            BloodLoss,
+            Dehydration,
+            Starvation,
+            Hypothermia,
+            OutOfWorld,
+        ] {
+            let snapshot = SurvivalSnapshot {
+                life: CharacterLife {
+                    generation: 7,
+                    died_at: Some(Default::default()),
+                },
+                death_cause: Some(cause),
+                needs: Default::default(),
+                remains: vec![],
+            };
+            let bytes = rmp_serde::to_vec(&snapshot).unwrap();
+            assert_eq!(
+                rmp_serde::from_slice::<SurvivalSnapshot>(&bytes).unwrap(),
+                snapshot
+            );
+        }
+    }
+
+    #[test]
     fn three_dimensional_messages_roundtrip() {
         let input = crate::ClientMessage::Input3d {
+            generation: 0,
             seq: 12,
             input: PlayerInput {
                 forward: 0.75,

@@ -242,6 +242,13 @@ func run() -> void:
 	await short_rest()
 	await encounter()
 	await first_aid()
+	var hp: int = scene.state.hp
+	await leave()
+	scene._singleplayer(true)
+	if not check(await settle(func(): return scene.state.ready and scene.state.loaded_sections == 392),"reopen after first aid"):
+		await finish()
+		return
+	check(scene.state.hp == hp and scene.state.wounds[4].bandaged and scene.state.wounds[4].damage == 12 and scene.state.inventory_slots[8].quantity == 3 and scene.state.rest_id == 0, "treatment and partial recovery persist without rest")
 	await encounter()
 	await death_and_return(starter)
 
@@ -267,7 +274,7 @@ func first_aid() -> void:
 	if not check(await settle(func(): return scene.state.dressing_id > 0,80), "click starts dressing"): return
 	press(KEY_ENTER)
 	check(await settle(func(): return scene.state.dressing_id == 0 and page.status.text.contains("取消"),80), "keyboard cancels with feedback")
-	check(scene.state.inventory_slots[8].quantity == 3,"cancel costs nothing")
+	check(scene.state.inventory_slots[8].quantity == 4,"cancel costs nothing")
 	press(KEY_ENTER)
 	check(await settle(func(): return scene.state.dressing_id > 0,80),"restart dressing")
 	press(KEY_TAB)
@@ -280,7 +287,7 @@ func first_aid() -> void:
 	scene._process(0.0)
 	press(KEY_B)
 	scene._process(0.0)
-	check(page.status.text.contains("移动") and scene.state.inventory_slots[8].quantity == 3, "body reports interruption")
+	check(page.status.text.contains("移动") and scene.state.inventory_slots[8].quantity == 4, "body reports interruption")
 	press(KEY_B)
 	scene._process(0.0)
 	press(KEY_B)
@@ -292,7 +299,7 @@ func first_aid() -> void:
 	press(KEY_ENTER)
 	check(await settle(func(): return page.progress.value > 5 and page.status.text.contains("左腿"),80), "keyboard selects and starts dressing")
 	await capture("dressing.png")
-	check(await settle(func(): return scene.state.wounds[4].bandaged and scene.state.inventory_slots[8].quantity == 2,220), "one bandage spent after completion")
+	check(await settle(func(): return scene.state.wounds[4].bandaged and scene.state.inventory_slots[8].quantity == 3,220), "one bandage spent after completion")
 	check(scene.state.wounds[4].damage == 16 and scene.state.wounds[4].bleeding == 0, "damage persists after treatment")
 	await capture("bandaged.png")
 	press(KEY_TAB)
@@ -336,19 +343,23 @@ func death_and_return(starter: Dictionary) -> void:
 	var feedback = scene.hud.feedback
 	check(not feedback.voice.playing and feedback.fades.is_empty() and feedback.modulate.a == 0.0,
 		"death clears transient sounds, slot highlights and low health edges")
+	var cause: String = scene.state.death_cause
+	var details: String = scene.hud.death_details.text + scene.hud.death_health.text
+	check(cause in ["战斗","失血"] and scene.hud.death_title.text.contains(cause) and details.contains("流血"),"cause and final vitals")
 	await capture("death.png")
 	await leave()
 	scene._singleplayer(true)
 	if not check(await settle(func(): return scene.state.ready and scene.state.dead),"reopening cannot bypass death"):
 		await finish()
 		return
+	check(scene.state.death_cause == cause and scene.hud.death_details.text + scene.hud.death_health.text == details,"death cause, time, location and vitals survive reopen")
 	check(scene.state.body_position == where and scene.state.remains.size() == 1,"death position and one bag survive restart")
 	scene.hud.successor.pressed.emit()
 	scene.hud.successor.pressed.emit()
 	if not check(await settle(func(): return not scene.state.dead and scene.state.life_generation == 2),"double confirmation creates one successor"):
 		await finish()
 		return
-	check(scene.state.temperature == 3680 and scene.state.cold.is_empty(), "successor starts warm")
+	check(scene.state.death_cause.is_empty() and scene.state.temperature == 3680 and scene.state.cold.is_empty(), "successor starts warm")
 	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 4 and scene.state.claim_in > 0 and scene.state.needs_request == 0 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
 	check(scene.hud.hurt_until == 0 and not feedback.critical, "successor has no previous injury")
 	if scene.v6_enabled:

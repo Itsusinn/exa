@@ -179,6 +179,17 @@ impl GameBridge {
             Shelter::Enclosed => "庇护",
         };
         let life = survival.map(|s| s.life);
+        use exa_protocol::DeathCause;
+        let cause = match survival.and_then(|s| s.death_cause) {
+            None => "",
+            Some(DeathCause::Unknown) => "死因未知",
+            Some(DeathCause::Combat) => "战斗",
+            Some(DeathCause::BloodLoss) => "失血",
+            Some(DeathCause::Dehydration) => "脱水",
+            Some(DeathCause::Starvation) => "饥饿",
+            Some(DeathCause::Hypothermia) => "失温",
+            Some(DeathCause::OutOfWorld) => "坠出世界",
+        };
         let (death_day, death_hour, death_minute) = life
             .and_then(|l| l.died_at)
             .map(|c| c.calendar())
@@ -223,7 +234,7 @@ impl GameBridge {
             "needs_request"=>needs.map_or(0,|v|v.request_id as i64),
             "needs_feedback"=>needs.map_or("",|v|v.feedback.as_str()),
             "life_generation" => life.map_or(0, |l| i64::from(l.generation)), "dead" => m.dead(),
-            "death_day" => death_day as i64, "death_hour" => death_hour, "death_minute" => death_minute,
+            "death_cause" => cause, "death_day" => death_day as i64, "death_hour" => death_hour, "death_minute" => death_minute,
             "remains" => &remains,
             "game_mode" => mode, "world_day" => day as i64, "world_hour" => hour, "world_minute" => minute,
             "elapsed_seconds" => m.calendar.map_or(-1, |(_, clock)| clock.elapsed_seconds() as i64),

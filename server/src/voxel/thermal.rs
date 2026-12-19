@@ -40,7 +40,7 @@ impl Thermal {
             }
     }
 
-    fn cold(self) -> Cold {
+    pub(super) fn cold(self) -> Cold {
         match self.temperature {
             3600.. => Cold::Normal,
             3500.. => Cold::Chilly,
@@ -419,6 +419,26 @@ mod tests {
     }
 
     #[test]
+    fn severe_cold_exhaustion_and_maximum_arm_injury_bound_melee_delay() {
+        let (mut w, _rx) = fixture();
+        let p = w.players.get_mut(&1).unwrap();
+        p.thermal.temperature = MINIMUM;
+        for _ in 0..2000 {
+            p.recovery.hit();
+        }
+        p.injuries.wounds.fill(Wound {
+            damage: 100,
+            bleeding: 3,
+            bandaged: false,
+        });
+        assert_eq!(p.melee_ticks(), 40);
+        assert_eq!(p.thermal.heal_interval(true), 2);
+        p.thermal.temperature = 3500;
+        assert_eq!(p.thermal.heal_interval(true), 3);
+        assert_eq!(p.melee_ticks(), 34);
+    }
+
+    #[test]
     fn simultaneous_cold_and_enemy_hits_interrupt_once_and_leave_one_bag() {
         for hp in [2, 6, 7] {
             let (mut w, _rx) = fixture();
@@ -450,6 +470,14 @@ mod tests {
             w.tick();
             let p = &w.players[&1];
             assert_eq!(p.hp, (hp - 6).max(0));
+            assert_eq!(
+                p.death_cause,
+                match hp {
+                    2 => Some(DeathCause::Hypothermia),
+                    6 => Some(DeathCause::Combat),
+                    _ => None,
+                }
+            );
             assert!(p.rest.is_none());
             if hp == 7 {
                 continue;

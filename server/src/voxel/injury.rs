@@ -79,7 +79,8 @@ fn grade(damage: u8) -> u8 {
 pub(super) enum Damage {
     OutOfWorld,
     Enemy(GameMode),
-    HungerOrThirst,
+    Dehydration,
+    Starvation,
     Cold,
     BloodLoss,
 }
@@ -101,18 +102,23 @@ impl Player {
         if !matches!(source, Damage::BloodLoss) {
             self.interrupt_dressing("受伤打断包扎。");
         }
-        let amount = match source {
-            Damage::OutOfWorld => self.hp,
+        let (amount, cause) = match source {
+            Damage::OutOfWorld => (self.hp, DeathCause::OutOfWorld),
             Damage::Enemy(mode) => {
                 if mode == GameMode::Survival {
                     self.injuries.hit();
                 }
-                4
+                (4, DeathCause::Combat)
             }
-            Damage::HungerOrThirst | Damage::Cold => 2,
-            Damage::BloodLoss => 1,
+            Damage::Dehydration => (2, DeathCause::Dehydration),
+            Damage::Starvation => (2, DeathCause::Starvation),
+            Damage::Cold => (2, DeathCause::Hypothermia),
+            Damage::BloodLoss => (1, DeathCause::BloodLoss),
         };
         self.hp = (self.hp - amount).max(0);
+        if self.hp == 0 {
+            self.death_cause = Some(cause);
+        }
     }
 
     pub(super) fn bleed(&mut self) {
@@ -274,7 +280,7 @@ mod tests {
         let p = w.players.get_mut(&1).unwrap();
         for source in [
             Damage::Cold,
-            Damage::HungerOrThirst,
+            Damage::Starvation,
             Damage::Enemy(GameMode::Sandbox),
         ] {
             p.hurt(source);
@@ -316,6 +322,55 @@ mod tests {
     }
 
     #[test]
+    fn two_encounters_with_two_contacts_each_leave_room_for_self_rescue() {
+        let (mut w, _rx) = fixture();
+        w.needs_request(
+            1,
+            NeedsRequest {
+                action: NeedsAction::Claim,
+                ..request(1)
+            },
+        );
+        for encounter in 0..2 {
+            enemy(&mut w);
+            for _ in 0..60 {
+                w.tick();
+            }
+            w.npcs.clear();
+            for (index, &part) in HIT_ORDER.iter().enumerate().skip(encounter * 2).take(2) {
+                let p = &w.players[&1];
+                assert_eq!(p.injuries.wounds[part as usize].bleeding, 1);
+                let mut r = request(index as u64 + 2);
+                r.revision = p.inventory.revision;
+                if let NeedsAction::Bandage { part: target, .. } = &mut r.action {
+                    *target = part;
+                }
+                w.needs_request(1, r);
+                for _ in 0..DRESSING_TICKS {
+                    w.tick();
+                }
+            }
+            let p = &w.players[&1];
+            println!(
+                "encounter {} hp={} dressings={:?} wounds={:?} cooldown={}",
+                encounter + 1,
+                p.hp,
+                p.inventory.slots[8],
+                p.injuries.wounds,
+                w.needs_view(p).claim_in
+            );
+            assert!(!p.injuries.bleeding() && p.hp >= 75);
+        }
+        assert!(w.players[&1].inventory.slots[8].is_none());
+        w.players.get_mut(&1).unwrap().start_rest(10).unwrap();
+        let hp = w.players[&1].hp;
+        for _ in 0..300 {
+            w.tick();
+        }
+        assert_eq!(w.players[&1].hp, hp + 1);
+    }
+
+    #[test]
     fn bleed_can_kill_on_final_tick_once_and_new_life_rejects_old_action() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
@@ -333,6 +388,7 @@ mod tests {
         assert_eq!(p.hp, 0);
         assert!(p.dressing.is_none() && p.life.died_at.is_some());
         assert_eq!(p.injuries.next_hit, 1);
+        assert_eq!(p.death_cause, Some(DeathCause::BloodLoss));
         let frozen = p.injuries;
         for _ in 0..90 {
             w.tick();

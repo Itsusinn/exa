@@ -316,6 +316,7 @@ async fn industrial_units_conserve_sync_and_emit_graphics_fixture() {
         .await;
         // Inputs and the other player's snapshots still progress during real property work.
         b.send(ClientMessage::Input3d {
+            generation: 0,
             seq: 1,
             input: PlayerInput::default(),
         })
