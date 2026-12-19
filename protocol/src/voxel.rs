@@ -3,7 +3,11 @@ pub use ownership::*;
 
 use serde::{Deserialize, Serialize};
 
-pub const CHUNK_EDGE: i32 = 16;
+/* Keep column validity and the edge constant together.
+ * Origin Rust: pub const CHUNK_EDGE: i32 = 16;
+ */
+mod column;
+pub use column::*;
 /// Legacy spawn area's dimensions; not the streaming world's horizontal bounds.
 pub const WORLD_SIZE: [i32; 3] = [64, 32, 64];
 pub use exa_model::{valid_voxel, WORLD_HEIGHT, WORLD_LIMIT};
@@ -18,10 +22,12 @@ pub fn valid_position(p: [f32; 3]) -> bool {
 pub fn column_at(p: [f32; 3]) -> [i32; 2] {
     [p[0], p[2]].map(|v| (v / CHUNK_EDGE as f32).floor() as i32)
 }
-pub fn valid_column(c: [i32; 2]) -> bool {
-    c.iter()
-        .all(|v| (-WORLD_LIMIT / CHUNK_EDGE..WORLD_LIMIT / CHUNK_EDGE).contains(v))
-}
+/* Use the shared two-axis check.
+ * Origin Rust: pub fn valid_column(c: [i32; 2]) -> bool {
+ *     c.iter()
+ *         .all(|v| (-WORLD_LIMIT / CHUNK_EDGE..WORLD_LIMIT / CHUNK_EDGE).contains(v))
+ * }
+ */
 pub use exa_model::block::*;
 pub const CONTAINER_REACH: f32 = 3.5;
 pub const BLOCK_REACH: f32 = 4.5;

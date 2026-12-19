@@ -1,5 +1,6 @@
 //! An immutable v15 region index and v3 chunk archives. The manifest rename is
 //! the only commit point. The writer cache is never locked by the tick loop.
+mod sequence;
 use super::*;
 use crate::{
     archive_io::{self, MappedArchive},
@@ -377,9 +378,15 @@ impl Checkpoint {
             .committed
             .lock()
             .map_err(|_| anyhow::anyhow!("checkpoint writer poisoned"))?;
-        if let Some(old) = writer.as_ref() {
-            anyhow::ensure!(old.sequence < self.sequence, "stale checkpoint");
-        }
+        /* Apply the strict session-wide sequence check before filtering by path.
+         * Origin Rust: if let Some(old) = writer.as_ref() {
+         *             anyhow::ensure!(old.sequence < self.sequence, "stale checkpoint");
+         *         }
+         */
+        anyhow::ensure!(
+            sequence::newer(writer.as_ref().map(|old| old.sequence), self.sequence),
+            "stale checkpoint"
+        );
         let previous = writer.as_ref().filter(|old| old.path == *path);
         if let Some(old) = previous {
             anyhow::ensure!(
@@ -992,7 +999,24 @@ mod tests {
         world.items.clear();
         world.save(&path).unwrap();
         let bytes = fs::read(&path).unwrap();
-        assert!(delayed.write().is_err());
+        /* Exercise equality under the real commit lock.
+         * Origin Rust: assert!(delayed.write().is_err());
+         */
+
+        assert_eq!(delayed.write().unwrap_err().to_string(), "stale checkpoint");
+        let mut duplicate = world.checkpoint_snapshot().unwrap().unwrap();
+        duplicate.sequence = world
+            .checkpoints
+            .committed
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .sequence;
+        assert_eq!(
+            duplicate.write().unwrap_err().to_string(),
+            "stale checkpoint"
+        );
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(VoxelWorld::load(&path).unwrap().items.is_empty());
 

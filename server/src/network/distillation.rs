@@ -19,28 +19,26 @@ struct Session {
     connection: quinn::Connection,
     latest: Option<DistillationReply>,
 }
-// Cancelling revokes publication immediately. The worker still owns the
-// only compute slot until poll observes that its handle has finished.
-enum Delivery {
-    Running {
-        player: u32,
-        request: u64,
-        cancelled: Arc<AtomicBool>,
-    },
-    Cancelling,
-}
+mod delivery;
+use delivery::Delivery;
 
 struct Job {
-    delivery: Delivery,
+    delivery: Delivery<Arc<AtomicBool>>,
     worker: JoinHandle<Result<DistillationResult, String>>,
 }
 
 impl Job {
-    fn cancel(&mut self) {
-        if let Delivery::Running { cancelled, .. } = &self.delivery {
-            cancelled.store(true, Ordering::Relaxed);
-            self.delivery = Delivery::Cancelling;
-        }
+    /* Keep the store before revocation.
+     * Origin Rust: fn cancel(&mut self) {
+     *         if let Delivery::Running { cancelled, .. } = &self.delivery {
+     *             cancelled.store(true, Ordering::Relaxed);
+     *             self.delivery = Delivery::Cancelling;
+     *         }
+     *     }
+     */
+    fn cancel(&mut self, target: Option<(u32, Option<u64>)>) {
+        self.delivery
+            .cancel(target, |token| token.store(true, Ordering::Relaxed));
     }
 }
 
@@ -72,11 +70,14 @@ impl DesignService {
 
     fn cancel_for(&mut self, player: u32, request: Option<u64>) {
         if let Some(job) = &mut self.job {
-            if matches!(job.delivery, Delivery::Running {player: owner, request: id, ..}
-                if owner == player && request.is_none_or(|wanted| id == wanted))
-            {
-                job.cancel();
-            }
+            /* Check the exact target in the delivery transition.
+             * Origin Rust: if matches!(job.delivery, Delivery::Running {player: owner, request: id, ..}
+             *                 if owner == player && request.is_none_or(|wanted| id == wanted))
+             *             {
+             *                 job.cancel();
+             *             }
+             */
+            job.cancel(Some((player, request)));
         }
     }
 
@@ -212,22 +213,34 @@ impl DesignService {
             .worker
             .await
             .unwrap_or_else(|_| Err("设计后台任务失败。".into()));
-        let Delivery::Running {
-            player, request, ..
-        } = job.delivery
-        else {
+        /* Pass the actual session key and last reply. Only a returned result reaches publish.
+         * Origin Rust: let Delivery::Running {
+         *             player, request, ..
+         *         } = job.delivery
+         *         else {
+         *             return;
+         *         };
+         *         let Some(latest) = self
+         *             .sessions
+         *             .get(&player)
+         *             .and_then(|session| session.latest.as_ref())
+         *         else {
+         *             return;
+         *         };
+         *         if latest.request_id != request || latest.status != DistillationStatus::Running {
+         *             return;
+         *         }
+         */
+        let latest = match &job.delivery {
+            Delivery::Running { player, .. } => self
+                .sessions
+                .get_key_value(player)
+                .and_then(|(&owner, session)| session.latest.as_ref().map(|last| (owner, last))),
+            Delivery::Cancelling => None,
+        };
+        let Some((player, request, result)) = job.delivery.finish(latest, result) else {
             return;
         };
-        let Some(latest) = self
-            .sessions
-            .get(&player)
-            .and_then(|session| session.latest.as_ref())
-        else {
-            return;
-        };
-        if latest.request_id != request || latest.status != DistillationStatus::Running {
-            return;
-        }
         let answer = match result {
             Ok(result) if result.valid() => DistillationReply {
                 request_id: request,
@@ -247,7 +260,10 @@ impl DesignService {
     pub(super) async fn shutdown(&mut self) {
         self.sessions.clear();
         if let Some(mut job) = self.job.take() {
-            job.cancel();
+            /* Shutdown revokes every target.
+             * Origin Rust: job.cancel();
+             */
+            job.cancel(None);
             let _ = job.worker.await;
         }
     }
@@ -268,6 +284,37 @@ fn reply(request_id: u64, status: DistillationStatus, message: &str) -> Distilla
 #[cfg(test)]
 mod tests {
     use super::*;
+    /* Exercise the native boundary of the verified transition.
+     * Origin Rust: <none; new executable code>
+     */
+    #[test]
+    fn delivery_rejects_wrong_owner_superseded_terminal_and_revoked_jobs() {
+        let running = reply(7, DistillationStatus::Running, "");
+        let newer = reply(8, DistillationStatus::Running, "");
+        let terminal = reply(7, DistillationStatus::Cancelled, "");
+        let start = || Delivery::Running {
+            player: 9,
+            request: 7,
+            cancelled: (),
+        };
+        let result = || Err("worker error".to_string());
+        for latest in [
+            None,
+            Some((10, &running)),
+            Some((9, &newer)),
+            Some((9, &terminal)),
+        ] {
+            assert!(start().finish(latest, result()).is_none());
+        }
+        let mut cancelled = start();
+        cancelled.cancel(Some((9, Some(7))), |_| {});
+        assert!(cancelled.finish(Some((9, &running)), result()).is_none());
+        assert_eq!(
+            start().finish(Some((9, &running)), result()),
+            Some((9, 7, result()))
+        );
+    }
+
     #[tokio::test]
     async fn cancelled_worker_keeps_its_slot_until_return_and_shutdown_joins_it() {
         let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));

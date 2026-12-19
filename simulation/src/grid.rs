@@ -1,6 +1,7 @@
+mod coordinates;
 mod section;
 pub use crate::equipment_store::EquipmentStore;
-use exa_protocol::{AIR, CHUNK_EDGE, WORLD_SIZE};
+use exa_protocol::{AIR, WORLD_SIZE};
 pub use section::Section;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -37,11 +38,17 @@ impl Grid {
         Some((p[0] + WORLD_SIZE[0] * (p[2] + WORLD_SIZE[2] * p[1])) as usize)
     }
     pub fn origin(p: [i32; 3]) -> [i32; 3] {
-        p.map(|v| v.div_euclid(CHUNK_EDGE) * CHUNK_EDGE)
+        /* Use the checked section origin.
+         * Origin Rust: p.map(|v| v.div_euclid(CHUNK_EDGE) * CHUNK_EDGE)
+         */
+        coordinates::origin(p)
     }
     fn local_index(p: [i32; 3]) -> usize {
-        let [x, y, z] = p.map(|v| v.rem_euclid(CHUNK_EDGE) as usize);
-        x + 16 * (z + 16 * y)
+        /* Use the same decomposition to address a cell.
+         * Origin Rust: let [x, y, z] = p.map(|v| v.rem_euclid(CHUNK_EDGE) as usize);
+         *         x + 16 * (z + 16 * y)
+         */
+        coordinates::local_index(p)
     }
     pub fn get(&self, p: [i32; 3]) -> u8 {
         if !exa_protocol::valid_voxel(p) {
@@ -133,6 +140,29 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /* Exercise the native boundary of the verified transition.
+     * Origin Rust: <none; new executable code>
+     */
+    #[test]
+    fn signed_extremes_match_euclidean_layout_and_visit_each_cell_once() {
+        for base in [i32::MIN, -32768, -16, 0, 32752, i32::MAX - 15] {
+            let mut seen = [false; 4096];
+            for x in 0..16 {
+                for y in 0..16 {
+                    for z in 0..16 {
+                        let p = [base + x, -16 + y, (i32::MAX - 15) + z];
+                        assert_eq!(Grid::origin(p), p.map(|v| v.div_euclid(16) * 16));
+                        let [a, b, c] = p.map(|v| v.rem_euclid(16) as usize);
+                        let i = Grid::local_index(p);
+                        assert_eq!(i, a + 16 * c + 256 * b);
+                        assert!(!std::mem::replace(&mut seen[i], true));
+                    }
+                }
+            }
+            assert!(seen.into_iter().all(|set| set));
+        }
+    }
+
     #[test]
     fn snapshot_preserves_edits_and_shares_untouched_sections() {
         let mut world = Grid::empty();

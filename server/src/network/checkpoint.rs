@@ -5,59 +5,45 @@ use anyhow::Result;
 use tokio::task::JoinSet;
 use tracing::error;
 
-#[derive(Default)]
-pub(super) enum Checkpoints {
-    #[default]
-    Idle,
-    Requested,
-    Writing(JoinSet<Result<()>>),
-    WritingWithQueuedRequest(JoinSet<Result<()>>),
-}
+mod state;
+pub(super) type Checkpoints = state::State<JoinSet<Result<()>>>;
 
 impl Checkpoints {
-    pub(super) fn request(&mut self) {
-        *self = match std::mem::take(self) {
-            Self::Idle | Self::Requested => Self::Requested,
-            Self::Writing(writer) | Self::WritingWithQueuedRequest(writer) => {
-                Self::WritingWithQueuedRequest(writer)
-            }
-        };
-    }
-
-    pub(super) fn ready(&self) -> bool {
-        matches!(self, Self::Requested)
-    }
-
+    /* Keep snapshot capture and Tokio task creation outside the state machine.
+     * Origin Rust: pub(super) fn start(&mut self, world: &VoxelWorld) {
+     *         if !self.ready() {
+     *             return;
+     *         }
+     *         *self = Self::Idle;
+     *         match world.checkpoint_snapshot() {
+     *             Ok(Some(snapshot)) => {
+     *                 let mut writer = JoinSet::new();
+     *                 writer.spawn_blocking(move || snapshot.write());
+     *                 *self = Self::Writing(writer);
+     *             }
+     *             Ok(None) => {}
+     *             Err(error) => error!(%error, "world snapshot failed; previous save preserved"),
+     *         }
+     *     }
+     */
     pub(super) fn start(&mut self, world: &VoxelWorld) {
-        if !self.ready() {
-            return;
-        }
-        *self = Self::Idle;
-        match world.checkpoint_snapshot() {
+        self.start_with(|| match world.checkpoint_snapshot() {
             Ok(Some(snapshot)) => {
                 let mut writer = JoinSet::new();
                 writer.spawn_blocking(move || snapshot.write());
-                *self = Self::Writing(writer);
+                Some(writer)
             }
-            Ok(None) => {}
-            Err(error) => error!(%error, "world snapshot failed; previous save preserved"),
-        }
-    }
-
-    fn writer(&mut self) -> Option<&mut JoinSet<Result<()>>> {
-        match self {
-            Self::Writing(writer) | Self::WritingWithQueuedRequest(writer) => Some(writer),
-            _ => None,
-        }
+            Ok(None) => None,
+            Err(error) => {
+                error!(%error, "world snapshot failed; previous save preserved");
+                None
+            }
+        });
     }
 
     fn completed(&mut self, outcome: Result<Result<()>, tokio::task::JoinError>) {
         Self::report(outcome);
-        *self = if matches!(self, Self::WritingWithQueuedRequest(_)) {
-            Self::Requested
-        } else {
-            Self::Idle
-        };
+        self.complete();
     }
 
     fn report(outcome: Result<Result<()>, tokio::task::JoinError>) {
@@ -86,6 +72,37 @@ impl Checkpoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /* Exercise the native boundary of the verified transition.
+     * Origin Rust: <none; new executable code>
+     */
+    #[tokio::test]
+    async fn failed_or_aborted_writer_keeps_one_request_and_no_path_consumes_it() {
+        let world = VoxelWorld::new(12345).unwrap();
+        assert!(world.checkpoint_snapshot().unwrap().is_none());
+        for abort in [false, true] {
+            let mut saves = Checkpoints::default();
+            saves.request();
+            saves.start_with(|| {
+                let mut writer = JoinSet::new();
+                if abort {
+                    writer.spawn(std::future::pending()).abort();
+                } else {
+                    writer.spawn(async { Err(anyhow::anyhow!("simulated write failure")) });
+                }
+                Some(writer)
+            });
+            for _ in 0..100 {
+                saves.request();
+                saves.start_with(|| unreachable!("writer still owned"));
+            }
+            saves.finish().await;
+            assert!(saves.ready());
+            saves.start(&world);
+            assert!(matches!(saves, Checkpoints::Idle));
+            saves.start_with(|| unreachable!("request already consumed"));
+        }
+    }
 
     #[tokio::test]
     async fn delayed_disk_coalesces_requests_and_preserves_latest_snapshot() {

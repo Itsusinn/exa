@@ -1,4 +1,8 @@
 //! Pure CPU geometry shared by the Godot presentation adapter.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct Vertex {
     pub position: [f32; 3],
@@ -12,6 +16,7 @@ pub struct Vertex {
     /// Exposed convex edges in UV order: bottom, right, top, left.
     pub bevel_mask: u8,
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Default)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,

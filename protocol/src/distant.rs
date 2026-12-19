@@ -1,49 +1,13 @@
-use crate::{valid_block, valid_column, WORLD_HEIGHT, WORLD_LIMIT};
-use serde::{Deserialize, Serialize};
+use crate::valid_column;
 use std::collections::BTreeSet;
 
 pub const FAR_DISTANCE: i32 = 2048;
-pub const FAR_FINE_RADIUS: i32 = 4;
 pub const MAX_WANTED_TILES: usize = 1024;
 pub const MAX_CACHED_TILES: usize = 1536;
 pub const MAX_DISTANT_CACHE_BYTES: usize = 48 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct DistantTileKey {
-    /// Minimum X/Z world coordinates in metres, aligned to span().
-    pub origin: [i32; 2],
-    pub stride: u8,
-}
-
-impl DistantTileKey {
-    pub fn span(self) -> i32 {
-        16 * i32::from(self.stride)
-    }
-    pub fn y_stride(self) -> u8 {
-        self.stride.min(4)
-    }
-    pub fn children(self) -> Option<[Self; 4]> {
-        if !matches!(self.stride, 2 | 4 | 8 | 16 | 32) || distant_tile_block_count(self).is_none() {
-            return None;
-        }
-        let stride = self.stride / 2;
-        let half = 16 * i32::from(stride);
-        Some(std::array::from_fn(|i| Self {
-            origin: [
-                self.origin[0] + (i as i32 % 2) * half,
-                self.origin[1] + (i as i32 / 2) * half,
-            ],
-            stride,
-        }))
-    }
-    pub fn contains_column(self, column: [i32; 2]) -> bool {
-        valid_column(column)
-            && self.origin.iter().zip(column).all(|(&lo, c)| {
-                let pos = i64::from(c) * 16;
-                i64::from(lo) <= pos && pos < i64::from(lo) + i64::from(self.span())
-            })
-    }
-}
+mod layout;
+pub use layout::*;
 
 #[derive(Clone, Debug, Default)]
 pub struct DistantPlan {
@@ -51,26 +15,6 @@ pub struct DistantPlan {
     /// Includes ancestors as fallback coverage, not only the finest leaves.
     pub nodes: Vec<DistantTileKey>,
     pub leaves: BTreeSet<DistantTileKey>,
-}
-
-pub fn distant_tile_block_count(key: DistantTileKey) -> Option<usize> {
-    if !matches!(key.stride, 1 | 2 | 4 | 8 | 16 | 32) {
-        return None;
-    }
-    let span = key.span();
-    if key
-        .origin
-        .iter()
-        .any(|&v| v.rem_euclid(span) != 0 || v < -WORLD_LIMIT || v > WORLD_LIMIT - span)
-    {
-        return None;
-    }
-    Some(16 * 16 * WORLD_HEIGHT as usize / usize::from(key.y_stride()))
-}
-
-/// Native tile layout: x + 16 * (z + 16 * y). Never expand it to 1m voxels.
-pub fn valid_distant_tile(key: DistantTileKey, blocks: &[u8]) -> bool {
-    distant_tile_block_count(key) == Some(blocks.len()) && blocks.iter().all(|&b| valid_block(b))
 }
 
 pub fn distant_plan(center: [i32; 2]) -> DistantPlan {
@@ -109,14 +53,7 @@ fn visit(key: DistantTileKey, center: [i32; 2], world: [i32; 2], plan: &mut Dist
         })
         .max()
         .unwrap();
-    let guard = (0..2).all(|i| {
-        key.origin[i] < (center[i] + FAR_FINE_RADIUS + 1) * 16
-            && key.origin[i] + key.span() > (center[i] - FAR_FINE_RADIUS) * 16
-    });
-    if let Some(children) = key
-        .children()
-        .filter(|_| guard || distance < 2 * key.span())
-    {
+    if let Some(children) = key.refine(center, distance) {
         for child in children {
             visit(child, center, world, plan);
         }
@@ -128,7 +65,7 @@ fn visit(key: DistantTileKey, center: [i32; 2], world: [i32; 2], plan: &mut Dist
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ServerMessage, AIR};
+    use crate::{ServerMessage, AIR, WORLD_LIMIT};
 
     #[test]
     fn tile_layout_and_protocol_roundtrip() {
@@ -173,6 +110,55 @@ mod tests {
             stride: 32
         })
         .is_none());
+    }
+
+    /* Exercise the native boundary of the verified transition.
+     * Origin Rust: <none; new executable code>
+     */
+    #[test]
+    fn children_match_original_order_and_partition_edge_columns() {
+        for stride in 0..=u8::MAX {
+            let span = i32::from(stride) * 16;
+            for x in [i32::MIN, -32768, -512, -1, 0, 32768 - span, 32768, i32::MAX] {
+                let key = DistantTileKey {
+                    origin: [x, -512],
+                    stride,
+                };
+                let valid = matches!(stride, 1 | 2 | 4 | 8 | 16 | 32)
+                    && x.rem_euclid(span) == 0
+                    && x >= -32768
+                    && x <= 32768 - span;
+                assert_eq!(distant_tile_block_count(key).is_some(), valid);
+                assert!(!key.contains_column([i32::MAX, i32::MIN]));
+                let kids = key.children();
+                assert_eq!(kids.is_some(), valid && stride > 1);
+                let Some(kids) = kids else {
+                    continue;
+                };
+                assert_eq!(
+                    kids,
+                    std::array::from_fn(|i| DistantTileKey {
+                        origin: [
+                            x + (i as i32 % 2) * (span / 2),
+                            -512 + (i as i32 / 2) * (span / 2)
+                        ],
+                        stride: stride / 2,
+                    })
+                );
+                for dx in -1..=i32::from(stride) {
+                    for dz in -1..=i32::from(stride) {
+                        let col = [x / 16 + dx, -32 + dz];
+                        let inside = (0..i32::from(stride)).contains(&dx)
+                            && (0..i32::from(stride)).contains(&dz);
+                        assert_eq!(key.contains_column(col), inside);
+                        assert_eq!(
+                            kids.iter().filter(|k| k.contains_column(col)).count(),
+                            usize::from(inside)
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

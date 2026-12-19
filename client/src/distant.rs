@@ -11,22 +11,31 @@ use std::sync::{
 pub const MAX_FINE_VERTICES: usize = 24_576;
 pub const MAX_COARSE_VERTICES: usize = 4_096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Key {
-    pub generation: u64,
-    pub epoch: u64,
-    pub tile: DistantTileKey,
-    pub revision: u64,
-    pub mesh_revision: u64,
-}
+mod slot;
+use slot::MeshSlot;
+pub use slot::{Key, ReadyMesh};
 
 impl Key {
     fn current(self, model: &Client3d, generation: u64) -> bool {
-        self.generation == generation
-            && model.distant.desired.contains(&self.tile)
-            && model.distant.tiles.get(&self.tile).is_some_and(|c| {
-                (c.revision, c.mesh_revision) == (self.revision, self.mesh_revision)
-            })
+        /* Keep the resident key alongside both revisions for the checked comparison.
+         * Origin Rust: self.generation == generation
+         *             && model.distant.desired.contains(&self.tile)
+         *             && model.distant.tiles.get(&self.tile).is_some_and(|c| {
+         *                 (c.revision, c.mesh_revision) == (self.revision, self.mesh_revision)
+         *             })
+         */
+        self.live(generation, self.resident(model))
+    }
+
+    fn resident(self, model: &Client3d) -> slot::Resident {
+        if !model.distant.desired.contains(&self.tile) {
+            return None;
+        }
+        model
+            .distant
+            .tiles
+            .get_key_value(&self.tile)
+            .map(|(&tile, data)| (tile, data.revision, data.mesh_revision))
     }
 }
 
@@ -36,26 +45,9 @@ struct Job {
     blocks: Arc<[u8]>,
 }
 
-pub struct ReadyMesh {
-    pub key: Key,
-    pub effective_stride: u16,
-    pub mesh: Mesh,
-}
-
 struct Channels {
     tx: SyncSender<Job>,
     rx: Receiver<Option<ReadyMesh>>,
-}
-
-/// The single CPU slot is retained through cancellation until the worker replies.
-#[derive(Default)]
-enum MeshSlot {
-    #[default]
-    Idle,
-    Building(Key),
-    Cancelling,
-    Ready(ReadyMesh),
-    Failed(String),
 }
 
 #[derive(Default)]
@@ -74,11 +66,14 @@ impl Mesher {
         if self.error().is_some() {
             self.channels = None;
         }
-        self.slot = if self.in_flight() {
-            MeshSlot::Cancelling
-        } else {
-            MeshSlot::Idle
-        };
+        /* Retain the in-flight slot until its reply is consumed.
+         * Origin Rust: self.slot = if self.in_flight() {
+         *             MeshSlot::Cancelling
+         *         } else {
+         *             MeshSlot::Idle
+         *         };
+         */
+        self.slot.reset();
         self.preferred = None;
         self.fallback.clear();
         // Keep the active token until its bounded job has acknowledged cancellation;
@@ -154,17 +149,23 @@ impl Mesher {
             match channels.rx.try_recv() {
                 Ok(result) => {
                     // Even a result already queued before reset is now obsolete.
-                    self.slot = match (&self.slot, result) {
-                        (MeshSlot::Building(key), Some(result))
-                            if result.key == *key && key.current(model, generation) =>
-                        {
-                            MeshSlot::Ready(result)
-                        }
-                        _ => {
-                            self.discarded += 1;
-                            MeshSlot::Idle
-                        }
-                    };
+                    /* Feed the worker reply and resident facts to the verified slot.
+                     * Origin Rust: self.slot = match (&self.slot, result) {
+                     *                         (MeshSlot::Building(key), Some(result))
+                     *                             if result.key == *key && key.current(model, generation) =>
+                     *                         {
+                     *                             MeshSlot::Ready(result)
+                     *                         }
+                     *                         _ => {
+                     *                             self.discarded += 1;
+                     *                             MeshSlot::Idle
+                     *                         }
+                     *                     };
+                     */
+                    let resident = result.as_ref().and_then(|done| done.key.resident(model));
+                    if !self.slot.receive(result, generation, resident) {
+                        self.discarded += 1;
+                    }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.slot = MeshSlot::Failed("Distant mesher stopped unexpectedly".into());
@@ -242,17 +243,24 @@ impl Mesher {
 
     pub fn take(&mut self, model: &mut Client3d, generation: u64) -> Option<ReadyMesh> {
         self.pump(model, generation);
-        if !self.ready() {
-            return None;
-        }
-        let MeshSlot::Ready(mut result) = std::mem::take(&mut self.slot) else {
+        /* Recheck at handoff and retag retained meshes with the current view.
+         * Origin Rust: if !self.ready() {
+         *             return None;
+         *         }
+         *         let MeshSlot::Ready(mut result) = std::mem::take(&mut self.slot) else {
+         *             return None;
+         *         };
+         *         if !result.key.current(model, generation) {
+         *             return None;
+         *         }
+         *         // Retained tile jobs survive ordinary view motion; publish in the new view.
+         *         result.key.epoch = model.distant.epoch;
+         */
+        let MeshSlot::Ready(ready) = &self.slot else {
             return None;
         };
-        if !result.key.current(model, generation) {
-            return None;
-        }
-        // Retained tile jobs survive ordinary view motion; publish in the new view.
-        result.key.epoch = model.distant.epoch;
+        let resident = ready.key.resident(model);
+        let result = self.slot.take(generation, resident, model.distant.epoch)?;
         model.distant.dirty.remove(&result.key.tile);
         Some(result)
     }
@@ -515,6 +523,39 @@ mod tests {
             serial: 0,
             blocks: blocks.into(),
         }
+    }
+
+    /* Exercise the native boundary of the verified transition.
+     * Origin Rust: <none; new executable code>
+     */
+    #[test]
+    fn worker_reply_requires_original_job_and_current_residency() {
+        let mut model = Client3d::default();
+        let mut work = job([0, 0], 1, vec![AIR; 32768]);
+        let tile = work.key.tile;
+        assert!(model.distant.view(1, [0, 0]));
+        assert!(model.distant.insert(1, tile, 1, vec![AIR; 32768]));
+        work.key.mesh_revision = model.distant.tiles[&tile].mesh_revision;
+        let key = work.key;
+        let done = || build(&work, &AtomicU64::new(0));
+        assert!(model.distant.view(2, [1, 0]));
+        let resident = key.resident(&model);
+        let mut wrong = MeshSlot::Building(Key { epoch: 2, ..key });
+        assert!(!wrong.receive(done(), 1, resident));
+        assert!(matches!(wrong, MeshSlot::Idle));
+        let mut old = MeshSlot::Building(key);
+        assert!(!old.receive(done(), 2, resident));
+        let mut slot = MeshSlot::Building(key);
+        assert!(slot.receive(done(), 1, resident));
+        assert!(model.distant.view(3, [10, 0]));
+        assert!(model.distant.tiles.contains_key(&tile));
+        assert!(slot.take(1, key.resident(&model), 3).is_none());
+        assert!(model.distant.view(4, [1000, 1000]));
+        assert!(model.distant.view(5, [0, 0]));
+        assert!(model.distant.insert(5, tile, 1, vec![AIR; 32768]));
+        assert_ne!(model.distant.tiles[&tile].mesh_revision, key.mesh_revision);
+        let mut stale = MeshSlot::Building(key);
+        assert!(!stale.receive(done(), 1, key.resident(&model)));
     }
 
     #[test]

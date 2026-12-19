@@ -1,6 +1,11 @@
 //! Transient calculation requests and replies.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub use exa_model::{DistillationResult, DistillationSpec, DistillationStage};
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
+#[cfg(not(verus_keep_ghost))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum DistillationCommand {
     Calculate {
@@ -10,7 +15,11 @@ pub enum DistillationCommand {
     /// Cancels the named request, not a newer request in the same session.
     Cancel { request_id: u64 },
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)
+)]
 pub enum DistillationStatus {
     Running,
     Completed,
@@ -18,7 +27,11 @@ pub enum DistillationStatus {
     Rejected,
     Failed,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    derive(Clone, Debug, PartialEq, Serialize, Deserialize)
+)]
 pub struct DistillationReply {
     pub request_id: u64,
     pub status: DistillationStatus,

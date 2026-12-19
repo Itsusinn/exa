@@ -47,6 +47,7 @@ impl DistillationSpec {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct DistillationStage {
@@ -68,6 +69,7 @@ impl DistillationStage {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct DistillationResult {

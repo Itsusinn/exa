@@ -8,9 +8,13 @@ pub mod time;
 pub use distillation::*;
 pub use equipment::*;
 
-pub const WORLD_HEIGHT: i32 = 128;
-/// Conservative f32 physics/rendering precision limit.
-pub const WORLD_LIMIT: i32 = 32_768;
+/* Share world bounds with the isolated geometry entry.
+ * Origin Rust: pub const WORLD_HEIGHT: i32 = 128;
+ * /// Conservative f32 physics/rendering precision limit.
+ * pub const WORLD_LIMIT: i32 = 32_768;
+ */
+mod bounds;
+pub use bounds::*;
 pub fn valid_voxel(p: [i32; 3]) -> bool {
     (-WORLD_LIMIT..WORLD_LIMIT).contains(&p[0])
         && (0..WORLD_HEIGHT).contains(&p[1])

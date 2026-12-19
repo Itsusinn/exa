@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub const AIR: u8 = 0;
 pub const GRASS: u8 = 1;
 pub const DIRT: u8 = 2;
@@ -23,6 +26,7 @@ pub const COAL_ORE: u8 = 21;
 pub const IRON_ORE: u8 = 22;
 pub const COPPER_ORE: u8 = 23;
 /// Append-only IDs: wire values and archive palette names stay stable.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const BLOCK_IDS: [&str; 24] = [
     "game:air",
     "game:grass",
@@ -49,6 +53,7 @@ pub const BLOCK_IDS: [&str; 24] = [
     "game:iron_ore",
     "game:copper_ore",
 ];
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (block < 24)))]
 pub fn valid_block(block: u8) -> bool {
     (block as usize) < BLOCK_IDS.len()
 }
