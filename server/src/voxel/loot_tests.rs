@@ -12,6 +12,82 @@ fn save_dir() -> tempfile::TempDir {
     tempfile::tempdir_in(root).unwrap()
 }
 
+#[test]
+fn village_survival_walk_fixture_and_kitchen_shelter() {
+    let mut w = VoxelWorld::new(12345).unwrap();
+    w.mode = GameMode::Survival;
+    let (tx, _rx) = mpsc::channel(512);
+    w.register_profile(1, [1; 16], "Explorer".into(), tx)
+        .unwrap();
+    let start = [916.5, 36., -1443.5];
+    let p = w.players.get_mut(&1).unwrap();
+    p.body.position = start;
+    p.inventory.slots.fill(None);
+    p.hurt(injury::Damage::Enemy(GameMode::Survival));
+    for _ in 0..36_000 {
+        assert_eq!(p.needs.tick(true), 0);
+    }
+    w.stream_chunks();
+    assert_eq!(w.terrain.get([916, 35, -1444]), GRAVEL);
+    assert!(!exa_simulation::overlaps_grid(start, &w.terrain));
+    if let Ok(key) = std::env::var("EXA_VILLAGE_FIXTURE") {
+        assert!(!key.is_empty() && key.bytes().all(|c| c.is_ascii_digit()));
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../target/village-{key}"));
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("client.uuid"),
+            uuid::Uuid::from_bytes([1; 16]).to_string(),
+        )
+        .unwrap();
+        w.save(&dir.join("world3d.bin")).unwrap();
+    }
+
+    // The corner between the kitchen counter, front and side walls has
+    // three obstructions at head height. Re-sample using real R2 ticks.
+    for column in [COLUMN, [59, -91], [58, -92]] {
+        w.ensure_column(column).unwrap();
+    }
+    let p = w.players.get_mut(&1).unwrap();
+    p.body.position = [945.5, 36., -1456.5];
+    assert!(!exa_simulation::overlaps_grid(p.body.position, &w.terrain));
+    for expected in [Shelter::Enclosed, Shelter::Open] {
+        for _ in 0..TICKS_PER_SECOND {
+            p.regulate(&w.terrain, w.clock, false);
+        }
+        assert_eq!(p.thermal_view().shelter, expected);
+        if expected == Shelter::Enclosed {
+            for y in 40..=42 {
+                assert!(w.terrain.solid([945, y, -1457]));
+                w.terrain.set([945, y, -1457], AIR);
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_village_keeps_legacy_shop_floor_when_clinic_is_discovered() {
+    let mut w = VoxelWorld::new(12345).unwrap();
+    let shop = [57, -92];
+    w.ensure_column(shop).unwrap();
+    // Model an explored column from before the shop existed.
+    for pos in [[926, 36, -1457], [926, 36, -1461]] {
+        w.containers.remove(&pos).unwrap();
+        w.terrain.set(pos, PLANK);
+    }
+    let dir = save_dir();
+    let path = dir.path().join("world3d.bin");
+    w.save(&path).unwrap();
+    let mut w = VoxelWorld::load(&path).unwrap();
+    w.ensure_column([57, -90]).unwrap();
+    w.ensure_column(shop).unwrap();
+    assert_eq!(w.containers[&[926, 36, -1435]].items[0].item_id, BANDAGE);
+    for pos in [[926, 36, -1457], [926, 36, -1461]] {
+        assert_eq!(w.terrain.get(pos), PLANK);
+        assert!(!w.containers.contains_key(&pos));
+    }
+}
+
 fn open(w: &mut VoxelWorld, id: u32) {
     w.container_command(
         id,

@@ -548,15 +548,22 @@ mod tests {
 
     #[test]
     fn village_preview_renders_chest_without_committing_any_inventory() {
+        for pos in [[945, 36, -1461], [926, 36, -1457], [926, 36, -1435]] {
+            preview_chest(pos);
+        }
+    }
+
+    fn preview_chest([x, y, z]: [i32; 3]) {
         let mut w = VoxelWorld::new(12345).unwrap();
-        let c = [59, -92];
-        let _rx = observer(&mut w, 1, [63, -92], 64);
+        let c = [x.div_euclid(16), z.div_euclid(16)];
+        let _rx = observer(&mut w, 1, [c[0] + 4, c[1]], 64);
         let before = w.containers.clone();
         let (_dir, path) = save_path();
         w.set_save_path(path.clone());
         let outputs = build_batch(single(&mut w, c), &AtomicBool::new(false));
         assert_eq!(
-            outputs[0].summary.get(1).unwrap()[1 + 16 * (11 + 16 * 36)],
+            outputs[0].summary.get(1).unwrap()
+                [(x.rem_euclid(16) + 16 * (z.rem_euclid(16) + 16 * y)) as usize],
             CHEST
         );
         w.apply_distant(outputs);
@@ -567,7 +574,7 @@ mod tests {
         assert_eq!(w.containers, before);
         assert!(!w.terrain.has_column(c));
         w.ensure_column(c).unwrap();
-        assert!(!w.containers[&[945, 36, -1461]].items.is_empty());
+        assert!(!w.containers[&[x, y, z]].items.is_empty());
     }
 
     #[test]

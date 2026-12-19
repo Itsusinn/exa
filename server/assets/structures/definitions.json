@@ -12,10 +12,20 @@
         { "id": "north_west", "containers": [
             { "id": "pantry", "at": [-2,1,2], "table": "pantry", "rolls": 4 }
           ],
-          "offset": [-11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
-        { "id": "north_east", "offset": [11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
-        { "id": "south_west", "offset": [-11,11], "rotation": 2, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
-        { "id": "south_east", "offset": [11,11], "rotation": 2, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] }
+          "offset": [-11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 1 }] },
+        { "id": "north_east", "containers": [
+            { "id": "bedside", "at": [-2,1,2], "table": "provisions", "rolls": 1 }
+          ],
+          "offset": [11,-11], "rotation": 0, "pool": [{ "template": "hall", "weight": 1 }] },
+        { "id": "south_west", "containers": [
+            { "id": "dry_goods", "at": [-2,1,1], "table": "groceries", "rolls": 1 },
+            { "id": "bottles", "at": [2,1,1], "table": "water", "rolls": 1 }
+          ],
+          "offset": [-11,11], "rotation": 2, "pool": [{ "template": "grocer", "weight": 1 }] },
+        { "id": "south_east", "containers": [
+            { "id": "dressings", "at": [-2,1,1], "table": "first_aid", "rolls": 1 }
+          ],
+          "offset": [11,11], "rotation": 2, "pool": [{ "template": "clinic", "weight": 1 }] }
       ]
     },
     {

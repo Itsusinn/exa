@@ -1327,6 +1327,31 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
 }
 #[tokio::test]
 async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
+    race_village_stock(
+        [945, 36, -1461],
+        ["945.5 36 -1458.5", "946.5 36 -1459.5"],
+        CROWBAR,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn village_clinic_and_grocer_share_finite_stock_over_quic() {
+    race_village_stock(
+        [926, 36, -1435],
+        ["926.5 36 -1437.5", "927.5 36 -1437.5"],
+        BANDAGE,
+    )
+    .await;
+    race_village_stock(
+        [926, 36, -1457],
+        ["926.5 36 -1458.5", "927.5 36 -1458.5"],
+        RATION,
+    )
+    .await;
+}
+
+async fn race_village_stock(position: [i32; 3], destinations: [&str; 2], expected: &str) {
     tokio::time::timeout(Duration::from_secs(20), async {
         let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = endpoint.local_addr().unwrap();
@@ -1335,10 +1360,9 @@ async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
         let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
             let _ = stopped.await;
         }));
-        let position = [945, 36, -1461];
         let mut peers = Vec::new();
         let mut initial = None;
-        for (name, destination) in [("Alice", "945.5 36 -1458.5"), ("Bob", "946.5 36 -1459.5")] {
+        for (name, destination) in ["Alice", "Bob"].into_iter().zip(destinations) {
             let (endpoint, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
             let (mut tx, mut rx) = connection.open_bi().await.unwrap();
             login(&mut tx, &mut rx, name).await;
@@ -1365,13 +1389,19 @@ async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
                 );
                 if let Some(view) = state.container {
                     assert_eq!(view.revision, 0);
-                    assert_eq!(view.items[0].instance.unwrap().durability, 15);
+                    assert_eq!(view.items[0].item_id, expected);
+                    if expected == CROWBAR {
+                        assert_eq!(view.items[0].instance.unwrap().durability, 15);
+                    } else {
+                        assert_eq!(view.items.len(), 1);
+                    }
                     assert_eq!(initial.get_or_insert_with(|| view.clone()), &view);
                     break;
                 }
             }
             peers.push((endpoint, connection, tx, rx));
         }
+        let initial = initial.unwrap();
         let take = ClientMessage::Container(
             0,
             ContainerCommand::Transfer {
@@ -1380,14 +1410,13 @@ async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
                 inventory_revision: 0,
                 slot: 0,
                 target: None,
-                quantity: 1,
+                quantity: initial.items[0].quantity,
                 deposit: false,
             },
         );
         for (_, _, tx, _) in &mut peers {
             write_message(tx, &take).await.unwrap();
         }
-        let initial = initial.unwrap();
         let mut won = 0;
         for (_, conn, _, rx) in &mut peers {
             loop {

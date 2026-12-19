@@ -661,6 +661,91 @@ mod tests {
     }
 
     #[test]
+    fn village_road_reaches_every_stockpile_in_all_four_rotations() {
+        let c = catalog().unwrap();
+        let mut samples = BTreeMap::new();
+        for z in -12..=12 {
+            for x in -12..=12 {
+                if let Some(site) = c.site(12345, [x, z]) {
+                    if site.definition.id == "village" {
+                        samples.entry((site.entropy >> 48) % 4).or_insert(site);
+                    }
+                }
+            }
+        }
+        assert_eq!(samples.len(), 4);
+        for site in samples.into_values() {
+            let mut w = VoxelWorld::new(12345).unwrap();
+            let before = w.containers.len();
+            for col in columns(&site) {
+                w.ensure_column(col).unwrap();
+            }
+            assert_eq!(w.containers.len(), before + 5);
+            let grid = &w.terrain;
+            let walk = |x, z| {
+                let [a, y, b] = local(&site, x, 1, z);
+                let feet = [a as f32 + 0.5, y as f32, b as f32 + 0.5];
+                assert!(grid.solid([a, y - 1, b]));
+                assert!(!exa_simulation::overlaps_grid(feet, grid), "{feet:?}");
+                feet
+            };
+            // Follow the spur, then go around the well and up each porch.
+            for (x, z) in (17..=20)
+                .map(|z| (4, z))
+                .chain((2..=4).map(|x| (x, 17)))
+                .chain((14..=17).map(|z| (2, z)))
+                .chain((0..=2).map(|x| (x, 14)))
+                .chain((3..=14).map(|z| (0, z)))
+                .chain((-3..=3).map(|x| (x, 3)))
+            {
+                walk(x, z);
+                assert_eq!(grid.get(local(&site, x, 0, z)), GRAVEL);
+            }
+            for (x, z, dx, stock) in [
+                (-11_i32, -9_i32, -2, None),
+                (11, -9, -2, None),
+                (-11, 10, 2, Some((RATION, 1..=2))),
+                (-11, 10, -2, Some((DRINK, 1..=2))),
+                (11, 10, 2, Some((BANDAGE, 2..=3))),
+            ] {
+                let side = x.signum();
+                for i in 0..=3 {
+                    walk(3 * side, i);
+                }
+                for i in 3..=11 {
+                    walk(i * side, 0);
+                }
+                for i in 1..=z.abs() {
+                    walk(x, i * z.signum());
+                }
+                let feet = walk(x, z);
+                let pos = local(&site, x + dx, 1, z);
+                assert_eq!(grid.get(pos), CHEST);
+                assert!(exa_simulation::container_reachable(grid, feet, pos));
+                let yaw = (pos[0] as f32 + 0.5 - feet[0]).atan2(feet[2] - pos[2] as f32 - 0.5);
+                let pitch = (0.5 - exa_simulation::EYE_HEIGHT).atan2(2.0);
+                assert_eq!(
+                    exa_simulation::targeting::target_block(grid, feet, yaw, pitch)
+                        .unwrap()
+                        .position,
+                    pos
+                );
+                let items = &w.containers[&pos].items;
+                if let Some((id, range)) = stock {
+                    assert_eq!(items.len(), 1);
+                    assert!(range.contains(&items[0].quantity));
+                    assert_eq!(items[0].item_id, id);
+                } else if x > 0 {
+                    assert_eq!(items.len(), 1);
+                    assert!(matches!(items[0].item_id.as_str(), RATION | DRINK));
+                } else {
+                    assert!(items.len() <= 4);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn structure_sites_emit_fixture_and_have_accessible_interiors() {
         let c = catalog().unwrap();
         let mut fixtures = Vec::new();

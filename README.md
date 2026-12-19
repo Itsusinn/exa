@@ -178,7 +178,16 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 村庄、城堡与地表细节
 
-每座新村庄有一间屋子设有储藏箱。靠近后瞄准箱子按 E，可找到口粮、饮用水、绷带或用过的撬棍，也可能是空箱。库存由所有玩家共享，取走的物品不再刷新。非空箱子不能拆，取空后可拆走，放回去仍是空箱。旧存档已经探索过的列不补箱。默认种子的新沙盒可用 `/tp 945.5 36 -1458.5` 进入其中一间屋子，朝负 Z 方向稍向下看。
+沿村口两根浅色顶木柱之间的碎石路走到井边，绕过水井，顺支路进入四间房屋。瞄准箱子按 E，Shift + 左键取整组。首次完整生成的村庄有五个共享箱子。
+
+| 建筑 | 可搜刮物资与用途 |
+| --- | --- |
+| 条纹雨棚、大橱窗的杂货店 | 货架两侧各一箱，口粮和饮用水各 1–2 份。选中快捷栏物品按 U 使用。 |
+| 深色十字、浅色石墙的诊所 | 治疗台对面有 2–3 卷绷带。按 Tab 进入身体页，选中伤处包扎。 |
+| 带烟囱的木屋 | 厨房箱可能有食水、绷带、用过的撬棍，也可能为空。进门右侧靠柜台的墙角有庇护，生存模式下可按 Z 短休。 |
+| 横向屋脊、带小山墙的会堂住宅 | 床边箱有一组口粮或饮用水。床铺、货架和治疗台由普通方块拼成，不能单独使用。 |
+
+物资取走后不刷新。非空箱子不能拆，取空后可拆走，放回去仍是空箱。已探索列不补箱。默认种子的新沙盒可用 `/tp 916.5 36 -1443.5` 到村口，朝正 X 方向沿路进村，或用 `/tp 945.5 36 -1458.5` 进入厨房，朝负 Z 方向稍向下看。
 
 新探索的村庄有带石脚和挑檐的门廊，木屋可看见烟囱，会堂有横向屋脊和小山墙。城门上方加了有顶木廊，沿城墙可见扶壁、垛口和木铺面。构件都是可采掘的普通方块，门窗留空。旧存档已探索的部分保留原样，跨探索边界的建筑可能混有两代外观。要看完整的新样式，请去未探索区域或另开世界。
 
@@ -317,6 +326,16 @@ Remove-Item Env:EXA_V7, Env:EXA_SETTINGS_PATH
 | 画面、2 公里远景、短程流送 | `just godot-visuals`、`just godot-distant`、`just godot-streaming-perf` |
 
 生存图形测试使用虚拟输入，截图目录见 `SURVIVAL_EVIDENCE`。`just test-multiplayer` 覆盖真实 QUIC 下单人休息、另一人活动、过期取消、腿伤预测和纠正、包扎去重、断线重连和双人共用庇护拆墙。另验同服失温死亡、第二人只取一份口粮、继任拒绝旧世代输入和操作、取回余物与停服重开后两人背包逐槽一致。用 `cargo test -p exa-server --lib --jobs 2 -- voxel::injury:: voxel::thermal:: voxel::recovery:: voxel::needs:: voxel::survival:: voxel::editing::` 检查体温阈值、负坐标和未知地形、疲劳、同一步受伤与回血、存档迁移和坏档保护。
+
+在 PowerShell 里运行村庄生存回归。隔离存档中的角色空手、左腿受伤且需要食水，从村口步行去诊所和杂货店，包扎、饮食、进屋短休后撤回村口，重开再走回三只箱子检查库存。测试使用虚拟输入，截图路径见 `VILLAGE_EVIDENCE`。
+
+```powershell
+just build
+$env:EXA_VILLAGE_FIXTURE = Get-Date -Format yyyyMMddHHmmssfff
+cargo test -p exa-server --lib --jobs 2 -- village_survival_walk_fixture_and_kitchen_shelter
+& $env:GODOT_BIN --path (Resolve-Path godot) --audio-driver Dummy --resolution 1280x800 --script res://tests/village.gd
+Remove-Item Env:EXA_VILLAGE_FIXTURE
+```
 
 用以下 PowerShell 命令在独立测试世界通过虚拟输入补屋顶、短休回暖再拆顶。每次生成新的目录，避免复用已编辑的世界。
 

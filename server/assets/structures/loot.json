@@ -5,6 +5,15 @@
     {"weight":2,"kind":"item","id":"exa:bandage","quantity":[1,2]},
     {"weight":1,"kind":"empty"}
   ]},
+  {"id":"groceries","entries":[
+    {"weight":1,"kind":"item","id":"exa:ration","quantity":[1,2]}
+  ]},
+  {"id":"water","entries":[
+    {"weight":1,"kind":"item","id":"exa:drinking_water","quantity":[1,2]}
+  ]},
+  {"id":"first_aid","entries":[
+    {"weight":1,"kind":"item","id":"exa:bandage","quantity":[2,3]}
+  ]},
   {"id":"provisions","entries":[
     {"weight":3,"kind":"item","id":"exa:ration","quantity":[1,3]},
     {"weight":2,"kind":"item","id":"exa:drinking_water","quantity":[1,2]}
