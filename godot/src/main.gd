@@ -4,6 +4,7 @@ const HudScript = preload("res://src/hud.gd")
 const IndustryView = preload("res://src/industry_view.gd")
 const DistillationView = preload("res://src/distillation_view.gd")
 const MaterialShader = preload("res://materials/voxel.gdshader")
+const WaterShader = preload("res://materials/water.gdshader")
 const WorldLighting = preload("res://src/world_lighting.gd")
 const DistantView = preload("res://src/distant_view.gd")
 var bridge: GameBridge
@@ -31,6 +32,7 @@ var last_items: Array = []
 var actor_meshes: Array[ArrayMesh] = []
 var item_mesh: ArrayMesh
 var material: ShaderMaterial
+var water_material := ShaderMaterial.new()
 var state: Dictionary = {}
 var revision := Vector2i(-1, -1)
 var yaw := 0.0
@@ -149,6 +151,7 @@ func _setup_world() -> void:
 	for surface in surfaces:
 		for map in maps:
 			material.set_shader_parameter("%s_%s" % [surface,map],load("res://materials/textures/%s_%s_1k.jpg" % [surfaces[surface],maps[map]]))
+	set_water_enabled(preload("res://src/app_config.gd").environment("WATER") != "0")
 	terrain_root = Node3D.new()
 	terrain_root.name = "TerrainChunks"
 	add_child(terrain_root)
@@ -176,9 +179,26 @@ func _setup_world() -> void:
 	actor_meshes.append(_mesh(bridge.actor_geometry(1)))
 	item_mesh = _mesh(bridge.item_geometry())
 
+# Shared by resident sections and handoff meshes. Switch at a fixed camera
+# without refreshing any geometry or modifying the opaque terrain material.
+func set_water_enabled(enabled: bool) -> void:
+	water_material.shader = WaterShader if enabled else material.shader
+	if not enabled:
+		for parameter in material.shader.get_shader_uniform_list():
+			var value = material.get_shader_parameter(parameter.name)
+			if value != null:
+				water_material.set_shader_parameter(parameter.name,value)
+
 func _mesh(data: Dictionary) -> ArrayMesh:
 	var result := ArrayMesh.new()
-	if data.is_empty() or data.vertices.is_empty(): return result
+	if data.is_empty(): return result
+	_append_surface(result,data,material)
+	if data.has("water"):
+		_append_surface(result,data.water,water_material)
+	return result
+
+func _append_surface(result: ArrayMesh, data: Dictionary, surface: ShaderMaterial) -> void:
+	if data.vertices.is_empty(): return
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = data.vertices
@@ -187,8 +207,7 @@ func _mesh(data: Dictionary) -> ArrayMesh:
 	arrays[Mesh.ARRAY_TEX_UV] = data.uv
 	arrays[Mesh.ARRAY_TEX_UV2] = data.uv2
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	result.surface_set_material(0, material)
-	return result
+	result.surface_set_material(result.get_surface_count()-1, surface)
 
 func _demo() -> void:
 	_release_mouse()

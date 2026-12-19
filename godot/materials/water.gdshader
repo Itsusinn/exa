@@ -1,0 +1,64 @@
+shader_type spatial;
+render_mode blend_mix, diffuse_burley, specular_schlick_ggx;
+
+// Forward+ reversed Z. Opaque terrain already emits the submerged faces.
+// This pass sees the actual bed, banks and any intervening opaque geometry.
+uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
+varying vec3 world_position;
+varying vec3 face_normal;
+
+void vertex() {
+    world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+    face_normal = MODEL_NORMAL_MATRIX * NORMAL;
+}
+
+// Analytic slopes in metres. Filter each wave before it becomes subpixel.
+// Phase uses world XZ on both sides of zero and across section boundaries.
+vec2 slope(vec2 p, vec2 wave, float phase, float strength, vec2 footprint) {
+    float span = dot(abs(wave), footprint);
+    float weight = 1.0 - smoothstep(0.7, 2.9, span);
+    return normalize(wave) * cos(dot(p, wave) + phase) * strength * weight;
+}
+
+void fragment() {
+    vec2 p = world_position.xz;
+    vec2 footprint = fwidth(p);
+    float top = max(face_normal.y, 0.0);
+    // Whole cycles over Godot's default 3600 second TIME rollover.
+    float t = TIME * 6.2831853;
+    // Bend the wave fronts at metre scales so crossing trains do not
+    // form a rigid grid. Keep the same world coordinates across sections.
+    p += 0.28 * sin(vec2(dot(p, vec2(0.81, 1.23)), dot(p, vec2(-1.17, 0.63))) + t * vec2(0.05, -0.04))
+       + 0.07 * sin(vec2(dot(p, vec2(-2.03, 2.51)), dot(p, vec2(2.31, 1.71))) + t * vec2(-0.1, 0.15));
+    footprint = max(footprint, fwidth(p));
+    vec2 swell = slope(p, vec2(3.2, 1.8), -t * 0.25, 0.037, footprint)
+               + slope(p, vec2(-1.6, 5.3), t * 0.35, 0.024, footprint);
+    vec2 ripple = slope(p, vec2(19.4, 9.5), -t * 0.75, 0.025, footprint)
+                + slope(p, vec2(12.6, -28.7), -t * 0.95, 0.016, footprint)
+                + slope(p, vec2(-34.0, -7.3), t * 1.1, 0.010, footprint);
+    vec2 tilt = (swell + ripple) * top;
+    vec3 n = normalize(face_normal + vec3(tilt.x, 0.0, tilt.y));
+    vec3 view_normal = normalize(mat3(VIEW_MATRIX) * n);
+    float variance = dot(dFdx(view_normal), dFdx(view_normal))
+                   + dot(dFdy(view_normal), dFdy(view_normal));
+
+    float z = textureLod(scene_depth, SCREEN_UV, 0.0).r;
+    vec4 hit = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, z, 1.0);
+    // Use ray length, not a vertical depth difference. No hit is optically
+    // thick, preventing bright sky leaks through unloaded terrain or cliffs.
+    float path = z > 0.0 ? max(length(hit.xyz) / max(hit.w, 0.00001) - length(VERTEX), 0.0) : 20.0;
+    float deep = smoothstep(0.15, 4.2, path);
+    float grazing = pow(1.0 - clamp(dot(view_normal, VIEW), 0.0, 1.0), 5.0);
+    float transmission = exp(-0.52 * path) * (1.0 - grazing);
+    float far_fade = smoothstep(26.0, 48.0, length(VERTEX));
+    // Keep exposed vertical walls calm and opaque. Approach the legacy
+    // distant water tint at the outer edge of the near mesh.
+    vec3 body = mix(vec3(0.065, 0.235, 0.205), vec3(0.017, 0.090, 0.122), deep);
+    ALBEDO = mix(body, vec3(0.0685, 0.205, 0.296), far_fade);
+    ALPHA = 1.0 - transmission * top * (1.0 - far_fade);
+    NORMAL = view_normal;
+    ROUGHNESS = mix(sqrt(0.036 + min(variance * 3.0, 0.12)), 0.86, far_fade);
+    // IOR 1.333. Native GGX handles shadowed sun glints and sky radiance
+    // with Schlick Fresnel. Transparent surfaces do not receive opaque SSR.
+    SPECULAR = mix(0.357, 0.5, far_fade);
+}

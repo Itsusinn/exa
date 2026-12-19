@@ -135,7 +135,12 @@ impl GameBridge {
         {
             return VarDictionary::new();
         }
-        geometry(presentation::terrain_chunk(&self.session.model, origin))
+        let (solid, water) = terrain_surfaces(&self.session.model, origin);
+        let mut data = geometry(solid);
+        if !water.vertices.is_empty() {
+            data.set("water", &geometry(water));
+        }
+        data
     }
 
     #[func]
@@ -155,6 +160,37 @@ impl GameBridge {
         });
         geometry(presentation::actors(&model))
     }
+}
+
+fn terrain_surfaces(model: &exa_client::session::Model, origin: [i32; 3]) -> (Mesh, Mesh) {
+    let mut solid = presentation::terrain_chunk(model, origin);
+    let mut water = Mesh::default();
+    // Mesh::face writes opposite corners first. Move the face centre half a
+    // cell inward to recover the owning voxel, including on negative axes.
+    // Pattern 0 also encodes fallback terrain. Pattern 6 is a chest latch.
+    let mut retained = 0;
+    for start in (0..solid.vertices.len()).step_by(6) {
+        let v = solid.vertices[start];
+        let is_water = v.pattern == 0 && {
+            let opposite = solid.vertices[start + 1];
+            let cell = std::array::from_fn(|i| {
+                ((v.position[i] + opposite.position[i] - v.normal[i]) * 0.5).floor() as i32
+            });
+            model.terrain.get(cell) == exa_protocol::WATER
+        };
+        if is_water {
+            water
+                .vertices
+                .extend_from_slice(&solid.vertices[start..start + 6]);
+        } else {
+            if start != retained {
+                solid.vertices.copy_within(start..start + 6, retained);
+            }
+            retained += 6;
+        }
+    }
+    solid.vertices.truncate(retained);
+    (solid, water)
 }
 
 fn game_model_for_actor(kind: i32) -> exa_client::session::Model {
@@ -209,4 +245,34 @@ pub(super) fn geometry(mesh: Mesh) -> VarDictionary {
         }
     }
     vdict! { "vertices" => &vertices, "normals" => &normals, "colors" => &colors, "uv" => &uv, "uv2" => &patterns }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exa_protocol::{AIR, CHEST, ICE, STONE, WATER};
+
+    #[test]
+    fn split_water_preserves_signed_faces_bed_and_chest_latch() {
+        let mut model = exa_client::session::Model::default();
+        let origin = [-16, 0, -16];
+        assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
+        model.terrain.set([-2, 4, -2], WATER);
+        let (solid, water) = terrain_surfaces(&model, origin);
+        assert!(solid.vertices.is_empty());
+        assert_eq!(water.vertices.len(), 36);
+
+        model.terrain.set([-2, 3, -2], STONE);
+        model.terrain.set([-6, 4, -6], CHEST);
+        model.terrain.set([-9, 4, -9], ICE);
+        let (solid, water) = terrain_surfaces(&model, origin);
+        assert_eq!(water.vertices.len(), 30);
+        assert_eq!(solid.vertices.len(), 108);
+        assert!(solid.vertices.iter().any(|v| v.pattern == 6));
+        assert!(solid.vertices.iter().any(|v| v.pattern == 11));
+        assert!(solid
+            .vertices
+            .iter()
+            .any(|v| v.pattern == 2 && v.normal == [0., 1., 0.]));
+    }
 }

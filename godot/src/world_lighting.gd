@@ -3,12 +3,24 @@ extends RefCounted
 ## switches; never update the sky/radiance resource from the frame loop.
 ## ACES and exposure stay fixed so the before/after is a lighting comparison.
 
-static func apply(environment: Environment, sun: DirectionalLight3D, enhanced: bool = true) -> void:
+const DAYLIGHT_SKY = preload("res://src/daylight_sky.gdshader")
+
+## Omitted selects current daylight. Explicit true/false retain both historical
+## profiles, including their original atmosphere, for same-camera reviews.
+static func apply(environment: Environment, sun: DirectionalLight3D, enhanced: Variant = null) -> void:
+	var daylight: bool = enhanced == null
+	_configure(environment,sun,daylight or enhanced == true,daylight)
+
+static func _configure(environment: Environment, sun: DirectionalLight3D, enhanced: bool, daylight: bool) -> void:
 	# Preserve the same sun direction and cascaded-shadow coverage in both profiles.
 	sun.rotation_degrees = Vector3(-38,-35,0)
 	sun.light_color = Color(1.0,0.975,0.92)
 	sun.light_energy = 1.10 if enhanced else 1.0
 	sun.light_angular_distance = 0.8 if enhanced else 1.2
+	if daylight:
+		sun.light_color = Color("fff0da")
+		sun.light_energy = 1.02
+		sun.light_angular_distance = 1.35
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 100
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -19,22 +31,15 @@ static func apply(environment: Environment, sun: DirectionalLight3D, enhanced: b
 	sun.shadow_bias = 0.03
 	sun.shadow_normal_bias = 0.5
 
-	var horizon := Color("bfcbd1")
-	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color("6f92b5") if enhanced else Color("7896b3")
-	sky_material.sky_horizon_color = horizon
-	sky_material.ground_horizon_color = horizon
-	sky_material.ground_bottom_color = Color("3f443d") if enhanced else Color("424b39")
-	sky_material.sky_curve = 0.25 if enhanced else 0.15
-	sky_material.ground_curve = 0.02
-	sky_material.sky_energy_multiplier = 1.0
-	sky_material.ground_energy_multiplier = 1.0
-	sky_material.sun_angle_max = 8.0 if enhanced else 30.0
-	sky_material.sun_curve = 0.15
 	var sky := Sky.new()
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY if enhanced else Sky.PROCESS_MODE_AUTOMATIC
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
-	sky.sky_material = sky_material
+	if daylight:
+		var material := ShaderMaterial.new()
+		material.shader = DAYLIGHT_SKY
+		sky.sky_material = material
+	else:
+		sky.sky_material = _legacy_sky(enhanced)
 	environment.background_mode = Environment.BG_SKY
 	environment.background_energy_multiplier = 1.0
 	environment.sky = sky
@@ -59,6 +64,8 @@ static func apply(environment: Environment, sun: DirectionalLight3D, enhanced: b
 	environment.ssao_radius = 0.45
 	# Voxel contact AO already supplies static creases; avoid double-dark contacts.
 	environment.ssao_intensity = 0.50 if enhanced else 0.65
+	if daylight:
+		environment.ssao_intensity = 0.38
 	environment.ssao_light_affect = 0.0
 	environment.ssao_ao_channel_affect = 0.0
 
@@ -74,6 +81,21 @@ static func apply(environment: Environment, sun: DirectionalLight3D, enhanced: b
 	if not enhanced:
 		# Keep the historical phase-1 lighting reference, including its sky haze.
 		environment.fog_sky_affect = 1.0
+
+static func _legacy_sky(enhanced: bool) -> ProceduralSkyMaterial:
+	var horizon := Color("bfcbd1")
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color("6f92b5") if enhanced else Color("7896b3")
+	sky_material.sky_horizon_color = horizon
+	sky_material.ground_horizon_color = horizon
+	sky_material.ground_bottom_color = Color("3f443d") if enhanced else Color("424b39")
+	sky_material.sky_curve = 0.25 if enhanced else 0.15
+	sky_material.ground_curve = 0.02
+	sky_material.sky_energy_multiplier = 1.0
+	sky_material.ground_energy_multiplier = 1.0
+	sky_material.sun_angle_max = 8.0 if enhanced else 30.0
+	sky_material.sun_curve = 0.15
+	return sky_material
 
 ## Artistic distance layering, not a physical atmospheric scattering integral.
 ## Independent of daylight/GI/material profiles; false restores phase-3A fog.

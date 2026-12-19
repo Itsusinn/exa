@@ -99,6 +99,12 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 - 双流换热器只交换热量。再沸器、冷凝器各需独立的供水罐、泵阀和回水罐。按 E 逐台启用同组单元，泵阀另控。冷凝可能不完全，三通仅支持单入口双出口液体分流。停用单元或物性超出范围时整组暂停并保留库存。
 - 按 J 计算、保存或导入二元稳态设计，持塔按 B 确认规格。设计支持 2–12 块理想板。建塔只校验结构参数，两种塔均可检查接管，含塔管组仍暂停，尚不支持连续蒸馏。
 
+## 水面与日光
+
+Forward+ 默认使用静态云层和暖色日光，太阳与阴影方向一致。云层同时用于天空背景和环境反射，不随游戏日历移动。近处水面按不透明河床的视线深度改变透光率，波纹只改变法线。侧壁保持不透明，远处渐变回粗网格水色。没有水下视效、动态流体或游泳。
+
+透明水面使用天空反射和太阳高光，没有精确的岸边倒影。工业金属保留 [Godot 屏幕空间反射](https://docs.godotengine.org/en/stable/tutorials/3d/environment_and_post_processing.html#screen-space-reflections-ssr)，只能反映屏幕内可见的不透明几何，屏外物体和透明水面不会出现在 SSR 中。
+
 ## 验证
 
 运行 `just` 查看全部命令。大型 Cargo 操作串行执行并使用 `--jobs 2`，不检查 WASM。测试请使用 `target/` 下的独立存档、证书、身份文件和独立端口。
@@ -111,6 +117,17 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 | 箱子、编辑、指令 | `just godot-containers`、`just godot-editing`、`just godot-commands` |
 | 工业回路、换热、单元运行 | `just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`，追加 `-graphics` 做图形检查 |
 | 画面、2 公里远景、短程流送 | `just godot-visuals`、`just godot-distant`、`just godot-streaming-perf` |
+
+在 Windows 图形桌面依次执行以下命令。最后一项复用远景测试的生态点文件，`just test` 或 `just godot-distant` 会生成该文件。
+
+```powershell
+just godot-smoke
+godot --path godot --script res://tests/water.gd
+just godot-lighting
+godot --path godot --script res://tests/river.gd
+```
+
+默认截图位于 `target/{water,lighting,river}-review/`。水面专项检查浅滩、侧壁与天空反射，光照专项对照静态云层、阴影和设备高光。河道专项固定同一批区块与 HUD，比较 `*-v1.png` 和 `*-v2.png`，并将计时写入 `metrics.json`。V1 对照恢复旧材质与日光，仍沿用拆分后的网格。单独设置 `EXA_WATER=0` 只关闭新水面。
 
 图形检查需要实际 GPU 会话。执行 `just godot-containers` 生成出生点数据后，可运行 `& $env:GODOT_BIN --path godot --script res://tests/containers.gd`。保持窗口在前台且无遮挡，测试会切换 1280×720 和 800×500，检查拖放、详情和聊天焦点，将 HUD、背包、箱子及日志截图保存到输出的 `CONTAINER_CAPTURE_DIR`。宽屏截图包含窗口两侧的黑边。
 

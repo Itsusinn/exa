@@ -54,6 +54,7 @@ func run() -> void:
 	check(settled,"offline terrain finishes loading before lighting review")
 	check(scene.terrain_nodes.size() > 0,"actual game terrain exists")
 	check(scene.material != null,"actual voxel shader exists")
+	check(scene.environment.sky.sky_material is ShaderMaterial,"game defaults to V2 daylight")
 	scene.set_process(false)
 	scene.hud.visible = false
 	# Keep this historical phase-two comparison independent of later weathering.
@@ -89,8 +90,37 @@ func run() -> void:
 		var difference := _difference(view.name+"-before",view.name+"-after")
 		report.differences[view.name] = difference
 		check(difference.get("changed_samples",0) >= 16,"profile changes rendered geometry/lighting: "+view.name)
-	# Isolate SSR from sun, sky, GI, camera and exposure changes.
-	_apply_profile(true)
+		# The historical -after capture is enhanced V1. Match its phase-2 fog
+		# and weathering here to isolate the daylight change at the same pose.
+		var pose: Transform3D = scene.camera.transform
+		var direction: Vector3 = scene.sun.global_basis.z
+		var angle: float = scene.sun.light_angular_distance
+		var energy: float = scene.sun.light_energy
+		var ao: float = scene.environment.ssao_intensity
+		Lighting.apply(scene.environment,scene.sun)
+		Lighting.apply_atmosphere(scene.environment,false)
+		var sky: Sky = scene.environment.sky
+		var shader_material := sky.sky_material as ShaderMaterial
+		check(shader_material != null and shader_material.shader == Lighting.DAYLIGHT_SKY,"V2 uses daylight shader")
+		check(sky.process_mode == Sky.PROCESS_MODE_QUALITY and sky.radiance_size == Sky.RADIANCE_SIZE_256,"static radiance budget")
+		check(scene.sun.global_basis.z.is_equal_approx(direction) and scene.sun.shadow_enabled and scene.sun.light_angular_distance > angle,"V2 softens shadows without redirecting the sun")
+		check(scene.sun.light_color.r > scene.sun.light_color.b and scene.sun.light_energy <= energy,"warm sun with bounded direct energy")
+		check(scene.environment.ssao_intensity < ao and scene.environment.sdfgi_enabled,"lighter contact occlusion preserves GI")
+		check(scene.environment.ssr_enabled and scene.environment.ssr_max_steps == 48 and scene.environment.reflected_light_source == Environment.REFLECTION_SOURCE_SKY,"V2 preserves SSR and fallback")
+		check(scene.environment.tonemap_mode == Environment.TONE_MAPPER_ACES and is_equal_approx(scene.environment.tonemap_exposure,1.0),"V2 matches V1 exposure")
+		await _warmup()
+		var current: String = view.name+"-v2"
+		report.views[current] = await _measure()
+		await _capture(current)
+		check(scene.camera.transform.is_equal_approx(pose) and scene.environment.sky == sky,"stable camera and sky through V2 sampling")
+		var delta := _difference(view.name+"-after",current)
+		report.differences[current] = delta
+		check(delta.get("changed_samples",0) >= 16,"V2 changes the V1 render: "+view.name)
+		if view.name == "metal":
+			check(delta.get("white_fraction",1.0) <= delta.get("previous_white_fraction",0.0) + 0.01,"V2 limits added white clipping in equipment view")
+	await _review_sky()
+	# Keep the last V2 metal profile and restored camera for the SSR pair.
+	check(scene.environment.sky.sky_material is ShaderMaterial,"SSR pair uses V2 sky")
 	scene.environment.ssr_enabled = false
 	await _warmup()
 	report.views["metal-ssr-off"] = await _measure()
@@ -111,6 +141,10 @@ func run() -> void:
 	await _warmup()
 	report.views["metal-no-gi"] = await _measure()
 	await _capture("metal-no-gi")
+	Lighting.apply(scene.environment,scene.sun)
+	check(not scene.environment.sdfgi_enabled and scene.environment.reflected_light_source == Environment.REFLECTION_SOURCE_SKY,"V2 preserves sky reflections with GI disabled")
+	Lighting.apply_distance_horizon(scene.environment)
+	check(scene.environment.fog_depth_begin >= 320.0 and scene.environment.fog_depth_end >= 1950.0,"V2 preserves distant terrain visibility")
 	scene.hud.gi_toggle.button_pressed = true
 	check(scene.environment.sdfgi_enabled,"player GI switch restores indirect light")
 	RenderingServer.viewport_set_measure_render_time(viewport_rid,false)
@@ -131,10 +165,46 @@ func _apply_profile(enhanced: bool) -> void:
 	check(scene.environment.tonemap_mode == Environment.TONE_MAPPER_ACES,"profile preserves ACES")
 	check(is_equal_approx(scene.environment.tonemap_exposure,1.0),"comparison uses fixed exposure")
 	check(scene.environment.sky != null,"sky fallback resource exists")
+	check(scene.environment.sky.sky_material is ProceduralSkyMaterial,"both legacy profiles retain procedural sky")
 	check(scene.environment.ssr_enabled == enhanced,"SSR follows selected profile")
 	if enhanced:
 		check(scene.environment.reflected_light_source == Environment.REFLECTION_SOURCE_SKY,"sky reflection fallback remains enabled")
 		check(scene.environment.ssr_max_steps > 0 and scene.environment.ssr_max_steps <= 64,"SSR work is bounded")
+
+func _review_sky() -> void:
+	var original: Transform3D = scene.camera.transform
+	var toward_sun: Vector3 = scene.sun.global_basis.z.normalized()
+	scene.camera.position = Vector3(28.5,160.0,32.5)
+	scene.camera.look_at(scene.camera.position + toward_sun)
+	await _warmup()
+	await _capture("sky-sun-v2")
+	var image := root.get_texture().get_image()
+	var center := Vector2i(Vector2(image.get_size()) * 0.5)
+	var core := image.get_pixelv(center).get_luminance()
+	var ring := image.get_pixelv(center + Vector2i(40,0)).get_luminance()
+	check(core > ring + 0.025,"sun disk aligns with directional shadow caster")
+	# Mirrored pixels have equal elevation and sun alignment. Their difference
+	# isolates cloud structure from the clear sky gradient and solar glow.
+	var away := Vector3(-toward_sun.x,toward_sun.y,-toward_sun.z)
+	scene.camera.look_at(scene.camera.position + away)
+	await _warmup()
+	await _capture("sky-clouds-v2")
+	image = root.get_texture().get_image()
+	var cloud_delta := 0.0
+	var clipped := 0
+	var samples := 0
+	for y in range(0,center.y,4):
+		for x in range(0,image.get_width(),4):
+			var pixel := image.get_pixel(x,y)
+			if pixel.get_luminance() > 0.99: clipped += 1
+			samples += 1
+			var mirror := image.get_pixel(image.get_width()-1-x,y)
+			cloud_delta += absf(pixel.get_luminance()-mirror.get_luminance())
+	cloud_delta /= maxi(samples,1)
+	report["sky"] = {"sun":core,"ring":ring,"cloud_delta":cloud_delta,"clipped":clipped,"samples":samples}
+	check(cloud_delta > 0.008,"cloud field has visible structure")
+	check(clipped < samples * 0.01,"sky away from the sun retains highlight detail")
+	scene.camera.transform = original
 
 func _warmup() -> void:
 	# Let the radiance cubemap and SDFGI history settle after every profile/camera change.
@@ -180,6 +250,8 @@ func _difference(before: String, after: String) -> Dictionary:
 		check(false,"comparison images exist at equal dimensions")
 		return {}
 	var changed := 0
+	var previous_white := 0
+	var white := 0
 	var samples := 0
 	var total := 0.0
 	# Central/lower frame prioritizes geometry over the changed sky background.
@@ -187,11 +259,14 @@ func _difference(before: String, after: String) -> Dictionary:
 		for x in range(int(b.get_width()*0.1),int(b.get_width()*0.9),4):
 			var ca := a.get_pixel(x,y)
 			var cb := b.get_pixel(x,y)
+			if ca.get_luminance() > 0.99: previous_white += 1
+			if cb.get_luminance() > 0.99: white += 1
 			var delta := absf(ca.r-cb.r)+absf(ca.g-cb.g)+absf(ca.b-cb.b)
 			total += delta
 			samples += 1
 			if delta > 0.015: changed += 1
-	return {"changed_samples":changed,"samples":samples,"mean_rgb_abs_sum":total/maxi(samples,1)}
+	return {"changed_samples":changed,"samples":samples,"mean_rgb_abs_sum":total/maxi(samples,1),
+		"previous_white_fraction":float(previous_white)/maxi(samples,1),"white_fraction":float(white)/maxi(samples,1)}
 
 func _add_equipment() -> void:
 	# Add a few real game models before any GI warmup; these are visual targets,

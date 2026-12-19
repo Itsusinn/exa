@@ -42,7 +42,7 @@ func run() -> void:
 		return
 	fixture_sites = data
 	output = preload("res://src/app_config.gd").environment("VISUAL_PATH")
-	if output.is_empty(): output = ProjectSettings.globalize_path("res://../target/distant-review")
+	if output.is_empty(): output = ProjectSettings.globalize_path("res://../target/"+get_script().resource_path.get_file().get_basename()+"-review")
 	if DirAccess.make_dir_recursive_absolute(output)!=OK:
 		push_error("Cannot create distant evidence directory")
 		quit(1)
@@ -79,6 +79,9 @@ func run() -> void:
 	scene.bridge.send_chat("/fly on")
 	check(await _settle(func(): return scene.state.get("flying",false),10.0),"authority enables flight")
 	await create_timer(0.6).timeout
+	await _review_sites()
+
+func _review_sites() -> void:
 	for biome in ["Forest","Desert"]:
 		var site := _site(biome)
 		var point := Vector3(site.x,site.y,site.z)
