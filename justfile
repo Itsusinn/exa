@@ -42,6 +42,10 @@ clippy:
 # 依次执行格式检查和严格 Clippy
 check: fmt-check clippy scripts-check
 
+# 验证 Rust 生产代码的形式化规格，独立于常规 stable 构建
+verus:
+    verus --crate-type lib --edition 2021 --no-cheating verification/lib.rs
+
 # 检查所有 Cargo script 入口；不会启动 Godot 窗口或服务
 scripts-check:
     rustup run nightly rustfmt --check --edition 2024 scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs

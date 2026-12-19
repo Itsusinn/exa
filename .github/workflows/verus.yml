@@ -1,0 +1,46 @@
+name: Verify Rust contracts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verus-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Verus and just
+        run: |
+          rustup toolchain install 1.97.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Verus toolchain installation failed.' }
+          function Install-VerifiedZip($url, $sha256, $name) {
+            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+            Invoke-WebRequest -Uri $url -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $sha256) {
+              throw "Checksum mismatch for $name"
+            }
+            Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP $name)
+          }
+          Install-VerifiedZip 'https://github.com/verus-lang/verus/releases/download/release/0.2026.08.23.fbbbbcf/verus-0.2026.08.23.fbbbbcf-x86-win.zip' 'a0637569ce8f4f4aaffc8836b228a1ddaba28f6ba179057a74355e3f186e2710' 'verus'
+          Install-VerifiedZip 'https://github.com/casey/just/releases/download/1.47.1/just-1.47.1-x86_64-pc-windows-msvc.zip' '0f059a129049e4efaff5ff645182972edb07180248f769c5153a90765643bb7b' 'just'
+          "$env:RUNNER_TEMP/verus/verus-x86-win" >> $env:GITHUB_PATH
+          "$env:RUNNER_TEMP/just" >> $env:GITHUB_PATH
+      - name: Verify production sources without assumptions
+        run: just verus
+      - name: Exercise world clock on stable
+        run: cargo +stable test --locked -p exa-model --jobs 2
