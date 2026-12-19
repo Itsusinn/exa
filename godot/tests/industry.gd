@@ -90,6 +90,30 @@ func run() -> void:
 		await finish()
 		return
 	check(scene.industry.preview.visible,"placement preview appears before construction")
+	var ghost: MeshInstance3D = scene.industry.preview
+	var shared_mesh: Mesh = ghost.mesh
+	var outline: Mesh = ghost.get_node("Guides").mesh
+	check(ghost.material_override == null and ghost.transparency > 0 and outline != null,"placement preserves original materials and adds independent guides")
+	check(scene.hud.interaction_hint.actions.text.contains("右键建造") and scene.hud.interaction_hint.detail.text.contains("L"),"valid tank shows action and capacity separately")
+	key(KEY_B)
+	scene._process(0.0)
+	check(scene.industry.build_opened and not ghost.visible and not scene.hud.interaction_hint.visible,"specification hides preview and hint")
+	var previous_size := root.size
+	root.size = Vector2i(800,500)
+	for index in 4:
+		scene.hud.menu.ui_scale.select(index)
+		scene.hud.menu._apply_ui_scale()
+		for i in 3: await process_frame
+		var panel: Rect2 = scene.industry.build_panel.get_global_rect()
+		check(panel.get_center().distance_to(root.get_visible_rect().get_center()) < 2,"tank panel centred")
+		check(root.get_visible_rect().encloses(panel) and panel.encloses(scene.industry.build_apply.get_global_rect()),"tank specification fits small canvas at scale index %d" % index)
+	root.size = previous_size
+	scene.hud.menu.ui_scale.select(0)
+	scene.hud.menu._apply_ui_scale()
+	scene.industry.build_diameter.value = 6
+	key(KEY_ESCAPE)
+	scene._process(0.0)
+	check(ghost.visible and ghost.mesh == shared_mesh and ghost.get_node("Guides").mesh == outline,"cancelled size draft restores cached preview")
 	await screenshot(path,"industry-preview.png")
 	var origin: Vector3 = Vector3(placement.origin)
 	click(MOUSE_BUTTON_RIGHT)
@@ -101,6 +125,7 @@ func run() -> void:
 	var tank_id: int = devices[0].id
 	check(scene.industry.nodes.has(tank_id),"tank has a cached render instance")
 	var tank_node: Node = scene.industry.nodes[tank_id]
+	check(tank_node.mesh == shared_mesh and tank_node.transparency == 0 and tank_node.material_override == null and not tank_node.has_node("Guides"),"placed tank shares geometry without preview state")
 	for i in range(4): scene._process(0.0)
 	check(scene.industry.nodes[tank_id] == tank_node,"unchanged equipment reuses its render instance")
 	aim(origin+Vector3(1,1.4,1))
@@ -148,6 +173,7 @@ func run() -> void:
 	scene._leave_game(false)
 	check(await settle(func(): return scene.pending_action.is_empty()),"equipment world saves cleanly")
 	check(scene.industry.nodes.is_empty(),"session exit clears equipment instances")
+	check(scene.industry.guides.is_empty() and ghost.mesh == null and ghost.get_node("Guides").mesh == null,"session exit releases preview shapes and guides")
 	scene._singleplayer()
 	check(await settle(func(): return scene.state.ready and scene.state.equipment_count == 2),"equipment reloads with stable identities")
 	scene._focus_gained()

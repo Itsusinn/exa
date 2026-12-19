@@ -93,6 +93,10 @@ func run() -> void:
 	check(route().get("length",100) <= 32 and route().get("elbows",0) > 0,"preview is bounded and contains explicit elbows")
 	check(route().get("materials",0) == route().get("length",-1),"preview material count is one pipe per new cell")
 	check(scene.industry.route_start.visible and scene.industry.route_target.visible,"free target and retained start are marked")
+	var hint = scene.hud.interaction_hint
+	check(hint.actions.text.contains("右键提交") and hint.detail.text.contains("需管道 %d 件" % route().materials) and hint.detail.text.contains("持有 %d 件" % route().held),"route separates submission from required and held material")
+	check(scene.industry.route_start.position == route().start.position and scene.industry.route_target.position == route().target.position,"rings use exact endpoint positions")
+	check(scene.industry.route_nodes.all(func(node): return node.material_override == null and node.transparency > 0 and node.get_node("Guides").mesh != null),"all route segment materials retained")
 	if failed:
 		await finish()
 		return
@@ -108,6 +112,14 @@ func run() -> void:
 	scene._process(0.0)
 	check(not route().get("active",false) and not scene.hud.menu.visible,"Escape cancels route before opening pause menu")
 	check(scene.industry.route_nodes.all(func(node): return not node.visible),"cancelled route ghost is hidden")
+	check(not scene.industry.route_start.visible and not scene.industry.route_target.visible and not hint.actions.text.contains("右键提交"),"cancel clears both endpoint markers and route actions")
+	for i in 3:
+		key(KEY_P)
+		scene._process(0.0)
+		check(not scene.industry.preview.visible and not hint.actions.text.contains("右键建造"),"route replaces single placement")
+		key(KEY_P)
+		scene._process(0.0)
+		check(not scene.industry.route_target.visible and not hint.actions.text.contains("取消草稿"),"rapid toggle clears route guides")
 	check(scene.state.equipment_count == initial_count,"cancelled preview did not place or consume equipment")
 	if not await begin_preview():
 		await finish()
@@ -115,6 +127,7 @@ func run() -> void:
 	scene._focus_lost()
 	scene._process(0.0)
 	check(not route().get("active",false) and route().get("start",{}).is_empty(),"focus loss clears route draft")
+	check(not scene.industry.route_start.visible and not scene.industry.preview.visible and not hint.visible,"focus loss hides markers and hint")
 	scene._focus_gained()
 	if not await begin_preview():
 		await finish()

@@ -25,7 +25,7 @@ const MenuScript = preload("res://src/menu.gd")
 const Palette = preload("res://src/interface_theme.gd")
 const ContainerPanel = preload("res://src/container_panel.gd")
 const ItemSlot = preload("res://src/item_slot.gd")
-const IndustryModels = preload("res://src/industry_models.gd")
+const InteractionHint = preload("res://src/interaction_hint.gd")
 var hotbar: VBoxContainer
 var hotbar_slots: Array = []
 var last_inventory_slots: Array = []
@@ -36,7 +36,8 @@ var container_panel: ContainerPanel
 var container_open := false
 var container_wanted := false
 var container_target: Dictionary = {}
-var interaction_hint: Label
+var interaction_hint: InteractionHint
+var supporting_pipe := false
 var block_target: Dictionary = {}
 var equipment_target: Dictionary = {}
 var equipment_placement: Dictionary = {}
@@ -154,12 +155,8 @@ func _ready() -> void:
 	reticle.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	reticle.grow_vertical = Control.GROW_DIRECTION_BOTH
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	interaction_hint = label(root, "", Palette.BODY)
-	interaction_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	interaction_hint.offset_top = 32
-	interaction_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	interaction_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	interaction_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	interaction_hint = InteractionHint.new()
+	root.add_child(interaction_hint)
 	container_panel.transfer_requested.connect(func(request: Dictionary): container_transfer_requested.emit(request))
 	container_panel.move_requested.connect(func(r: int, f: int, t: int, q: int): inventory_move_requested.emit(r,f,t,q))
 	container_panel.quick_move_requested.connect(func(r: int, s: int): inventory_quick_move_requested.emit(r,s))
@@ -178,9 +175,8 @@ func _ready() -> void:
 	held_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	held_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	held_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for caption: Label in [held_name, interaction_hint]:
-		caption.add_theme_color_override("font_outline_color", Color(GRAPHITE, 0.9))
-		caption.add_theme_constant_override("outline_size", 4)
+	held_name.add_theme_color_override("font_outline_color", Color(GRAPHITE, 0.9))
+	held_name.add_theme_constant_override("outline_size", 4)
 	var rail := PanelContainer.new()
 	rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rail.add_theme_stylebox_override("panel", Palette.box(Color(GRAPHITE, 0.80), 4))
@@ -478,36 +474,11 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	if log_open: send_chat.disabled = chat.text.strip_edges().is_empty()
 	if opening_log and chat.editable: chat.grab_focus()
 	reticle.visible = captured and hotbar.visible
-	var hint := ""
-	if pipe_route.get("active",false):
-		hint = pipe_route.get("message","")
-		if pipe_route.get("length",0) > 0: hint += " · %d 弯头 · %d 件管道" % [pipe_route.get("elbows",0),pipe_route.get("materials",0)]
-	elif not state.container_error.is_empty(): hint = state.container_error
-	elif not equipment_placement.is_empty():
-		hint = "%s · %s" % [equipment_placement.name, "右键建造" if equipment_placement.valid else equipment_placement.reason]
-		if equipment_placement.tank: hint += " · Ø%d × %d m / %.0f L · B 规格" % [equipment_placement.diameter,equipment_placement.height,equipment_placement.design_capacity_m3*1000]
-		var axis_count: int = equipment_placement.axis_count
-		if axis_count == 3: hint += " · %s 轴 / R 旋转" % ["X","Y","Z"][equipment_placement.axis]
-		elif axis_count > 1: hint += " · 朝向 %d/%d / R 旋转" % [equipment_placement.axis+1,axis_count]
-		if equipment_placement.kind == IndustryModels.Kind.PIPE: hint += " · P 铺管模式"
-		if not equipment_target.is_empty(): hint += " · E 查看 / 左键拆除"
-	elif not equipment_target.is_empty(): hint = "%s · E 查看 / 左键拆除" % equipment_target.name
-	elif not block_target.is_empty():
-		hint = block_target.name
-		if not container_target.is_empty(): hint += "  ·  E 打开"
-	for bag in state.get("remains",[]):
-		if bag.reachable:
-			hint = "G  拾取公共遗物包  ·  %d 格物品" % bag.stacks
-			if not state.container_error.is_empty(): hint += "  ·  " + state.container_error
-			break
-	interaction_hint.text = hint
-	var hint_width := minf(768, viewport_size.x - 32)
-	interaction_hint.offset_left = -hint_width * 0.5
-	interaction_hint.offset_right = hint_width * 0.5
-	var invalid: bool = not equipment_placement.is_empty() and not equipment_placement.valid
-	var actionable := not equipment_target.is_empty() or not container_target.is_empty() or not equipment_placement.is_empty()
-	reticle.text = "×" if invalid else ("+" if not hint.is_empty() else "·")
+	if reticle.visible: interaction_hint.present(self, state, viewport_size)
+	else: interaction_hint.hide()
+	var invalid := interaction_hint.visible and interaction_hint.invalid
+	var actionable := interaction_hint.visible and interaction_hint.actions.visible
+	reticle.text = "×" if invalid else ("+" if interaction_hint.visible else "·")
 	var tint := DANGER if invalid else (Palette.ACCENT if actionable else Palette.PAPER)
 	if reticle.get_theme_color("font_color") != tint:
 		reticle.add_theme_color_override("font_color", tint)
-	interaction_hint.visible = captured and reticle.visible and not hint.is_empty()

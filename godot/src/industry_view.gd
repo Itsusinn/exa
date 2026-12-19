@@ -1,6 +1,7 @@
 extends Node3D
 ## Presentation only. Geometry, targeting and placement validation come from Rust.
 const Palette = preload("res://src/interface_theme.gd")
+const Guides = preload("res://src/placement_guides.gd")
 const PumpDirection = preload("res://src/pump_direction.gd")
 const IndustryModels = preload("res://src/industry_models.gd")
 const Instruments = preload("res://src/industry_instruments.gd")
@@ -30,7 +31,7 @@ var meshes: Dictionary = {}
 var records: Dictionary = {}
 var last_revision := -1
 var preview: MeshInstance3D
-var preview_material: StandardMaterial3D
+var guides: Dictionary = {}
 var panel: PanelContainer
 var panel_close: Button
 var details: Label
@@ -83,20 +84,13 @@ var assembly_display_key := ""
 signal close_requested
 
 func _ready() -> void:
-	preview_material = StandardMaterial3D.new()
-	preview_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	preview_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	preview_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	preview = MeshInstance3D.new()
-	preview.material_override = preview_material
-	preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	preview.hide()
+	preview = Guides.ghost()
 	add_child(preview)
 	arrow_mesh = PumpDirection.create_mesh()
 	preview_arrow = _new_arrow(preview)
 	preview_arrow.hide()
-	route_start = _route_marker(Color(0.98,0.72,0.18))
-	route_target = _route_marker(Color(0.2,0.8,1.0))
+	route_start = _route_marker(true)
+	route_target = _route_marker(false)
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
 	panel = PanelContainer.new()
@@ -216,34 +210,35 @@ func _ready() -> void:
 		thermal_facts.add_theme_color_override("font_color",Palette.MUTED)
 		feedback.add_theme_color_override("font_color",Palette.ACCENT)
 	panel.hide()
+	var build_center := CenterContainer.new()
+	build_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	build_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	canvas.add_child(build_center)
 	build_panel = PanelContainer.new()
 	build_panel.theme = Palette.create()
-	build_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	build_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	build_panel.offset_left = -240
-	build_panel.offset_right = 240
-	build_panel.offset_top = -150
-	build_panel.offset_bottom = 150
-	canvas.add_child(build_panel)
+	build_panel.custom_minimum_size.x = 480
+	build_center.add_child(build_panel)
 	var build_column := VBoxContainer.new()
-	build_column.add_theme_constant_override("separation",16)
+	build_column.add_theme_constant_override("separation",12)
 	build_panel.add_child(build_column)
 	build_title = Label.new()
 	build_title.theme_type_variation = Palette.HEADING
 	build_column.add_child(build_title)
-	build_diameter = _build_number(build_column,"直径 (m)",2,6)
-	build_height = _build_number(build_column,"高度 (m)",3,12)
+	build_diameter = _build_number(build_column,"直径",2,6)
+	build_height = _build_number(build_column,"高度",3,12)
 	build_capacity = Label.new()
 	build_capacity.theme_type_variation = Palette.VALUE
-	build_capacity.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_column.add_child(build_capacity)
 	build_diameter.value_changed.connect(func(_value): _update_build_capacity())
 	build_height.value_changed.connect(func(_value): _update_build_capacity())
 	build_note = Label.new()
-	build_note.text = "每台消耗 1 件测试设备\n建成后尺寸固定；喷嘴位于底部两侧。"
+	build_note.theme_type_variation = Palette.NOTE
 	build_column.add_child(build_note)
+	var actions := HBoxContainer.new()
+	build_column.add_child(actions)
 	build_apply = Button.new()
 	build_apply.theme_type_variation = Palette.PRIMARY
+	build_apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	build_apply.text = "应用并预览"
 	build_apply.pressed.connect(func():
 		if host_view.bridge.column_selected():
@@ -251,27 +246,27 @@ func _ready() -> void:
 			return
 		if host_view.bridge.set_tank_build_spec(int(build_diameter.value),int(build_height.value)):
 			close_requested.emit())
-	build_column.add_child(build_apply)
+	actions.add_child(build_apply)
 	build_import = Button.new()
-	build_import.text = "导入已保存塔体设计"
+	build_import.text = "导入塔体设计"
 	build_import.pressed.connect(func():
 		host_view.distillation.host_view = host_view
 		var design: Dictionary = host_view.distillation.read_saved_design()
 		if not design.is_empty() and host_view.bridge.use_column_design(design): _update_build_capacity()
 		else: build_capacity.text = "导入失败，现有建造设计保留。")
-	build_column.add_child(build_import)
+	actions.add_child(build_import)
 	var build_cancel := Button.new()
 	build_cancel.theme_type_variation = Palette.QUIET
 	build_cancel.text = "取消 · Esc"
 	build_cancel.pressed.connect(func(): close_requested.emit())
-	build_column.add_child(build_cancel)
+	actions.add_child(build_cancel)
 	build_panel.hide()
 
 func _build_number(column: VBoxContainer, title: String, minimum: int, maximum: int) -> SpinBox:
 	var row := HBoxContainer.new()
 	column.add_child(row)
 	var label := Label.new()
-	label.text = title
+	label.text = "%s    %d–%d m" % [title,minimum,maximum]
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
 	var input := SpinBox.new()
@@ -290,12 +285,15 @@ func show_build(host: Node3D) -> bool:
 	host_view = host
 	build_opened = true
 	var reflux: bool = host.bridge.column_build_kind() == Kind.REFLUX_COLUMN
-	build_title.text = ("回流蒸馏塔 · 已冻结设计" if reflux else "蒸馏塔 · 已冻结设计") if column else "%s · 建造规格" % spec.name
+	var equipment_name: String = ("回流蒸馏塔" if reflux else "蒸馏塔") if column else spec.name
+	build_title.text = "%s · 建造规格" % equipment_name
 	build_diameter.get_parent().visible = not column
 	build_height.get_parent().visible = not column
 	build_import.visible = column
-	build_note.text = "每台消耗 1 件测试设备；建成后固定。\n塔体暂不运行；三口只作外部接管检查。" if column else "每台消耗 1 件测试设备\n建成后尺寸固定；喷嘴位于底部两侧。"
-	if reflux: build_note.text = "每台消耗 1 件测试设备；建成后固定。\n五口连接冷凝、回流和再沸装置。\n本阶段只检查工艺接管，尚未运行。"
+	var connection := "喷嘴位于底部两侧。"
+	if column:
+		connection = "五口检查冷凝、回流与再沸接管，塔体暂不运行。" if reflux else "三口仅检查外部接管，塔体暂不运行。"
+	build_note.text = "每台消耗 1 件测试设备，建成后规格固定。\n" + connection
 	if not column:
 		build_diameter.value = spec.diameter
 		build_height.value = spec.height
@@ -308,7 +306,7 @@ func _update_build_capacity() -> void:
 		if host_view.bridge.column_selected():
 			var design: Dictionary = host_view.bridge.column_build_design()
 			build_apply.disabled = design.is_empty()
-			build_capacity.text = "请按 J 准备并用于建造，或导入保存设计。" if design.is_empty() else "直径 %d m · 高度 %d m\n%d 板 · 进料板 %d\n仅结构参数，非热工认证。" % [design.diameter,design.spec.trays+2,design.spec.trays,design.spec.feed_tray]
+			build_capacity.text = "导入设计，或返回游戏按 J 准备设计。" if design.is_empty() else "直径 %d m · 高度 %d m\n%d 板 · 进料板 %d\n仅保存结构参数，工艺未经验证。" % [design.diameter,design.spec.trays+2,design.spec.trays,design.spec.feed_tray]
 			return
 		build_apply.disabled = false
 		build_capacity.text = "有效容量  %.1f L" % (host_view.bridge.tank_build_capacity(int(build_diameter.value),int(build_height.value))*1000)
@@ -321,6 +319,7 @@ func shape_mesh(host: Node3D, kind: int, axis: int, pipe_ends: Array = [], diame
 	if not meshes.has(key):
 		var layout: Dictionary = host.bridge.equipment_model_layout({"kind":kind,"axis":axis,"pipe_ends":pipe_ends,"diameter":diameter,"height":height,"column_design":column_design})
 		meshes[key] = model_library.build(layout)
+		guides[meshes[key]] = Guides.new(layout)
 	return meshes[key]
 
 func update_view(host: Node3D) -> void:
@@ -386,7 +385,7 @@ func update_view(host: Node3D) -> void:
 				_describe_assembly()
 	if build_opened and (not host.state.get("ready",false) or host.state.get("hp",0) <= 0 or (host.bridge.tank_build_spec().is_empty() and not host.bridge.column_selected())): close_requested.emit()
 	_update_route(host)
-	var next_placement: Dictionary = host.bridge.equipment_preview(host.yaw,host.pitch) if host.captured and not opened and not route_state.get("active",false) else {}
+	var next_placement: Dictionary = host.bridge.equipment_preview(host.yaw,host.pitch) if host.captured and not opened and not build_opened and not route_state.get("active",false) else {}
 	if placement == next_placement and preview.visible == (not next_placement.is_empty()): return
 	placement = next_placement
 	preview.visible = not placement.is_empty()
@@ -394,54 +393,51 @@ func update_view(host: Node3D) -> void:
 	if preview.visible:
 		preview.mesh = shape_mesh(host,placement.kind,placement.axis,[],placement.get("diameter",2),placement.get("height",3),placement.get("column_design",{}))
 		preview.position = Vector3(placement.origin)
-		preview_material.albedo_color = Color(0.4,0.85,0.55,0.32) if placement.valid else Color(0.95,0.3,0.25,0.32)
+		preview.get_node("Guides").mesh = guides[preview.mesh].overlay(placement.valid, false)
 		if preview_arrow.visible: _set_arrow(preview_arrow,placement.axis,placement.get("pump_reversed",false))
 
-func _route_marker(colour: Color) -> MeshInstance3D:
-	var marker := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(0.16,0.16,0.16)
-	marker.mesh = box
-	var paint := StandardMaterial3D.new()
-	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.albedo_color = colour
-	marker.material_override = paint
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	marker.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+func _route_marker(start: bool) -> MeshInstance3D:
+	var marker := Guides.instance()
+	marker.mesh = Guides.new({}).anchor(start)
 	marker.hide()
 	add_child(marker)
 	return marker
 
+func _mark_anchor(marker: MeshInstance3D, anchor: Dictionary) -> void:
+	if not anchor.is_empty():
+		for port in records.get(anchor.id, {}).get("ports", []):
+			if port.id == anchor.port:
+				marker.position = anchor.position
+				marker.basis = Basis(Quaternion(Vector3.BACK, Vector3(port.normal)))
+				marker.show()
+				return
+	marker.hide()
+
 func _update_route(host: Node3D) -> void:
 	route_state = host.bridge.pipe_route_state(host.yaw,host.pitch)
-	var active: bool = route_state.get("active",false) and host.captured and not opened
+	var active: bool = route_state.get("active",false) and host.captured and not opened and not build_opened
 	route_revision = route_state.get("revision",-1)
 	# Input handling can clear route_state before this frame. Track what was
 	# actually drawn so cancellation still hides the last markers exactly once.
 	if not active and not _route_visible: return
 	_route_visible = active
-	for pair in [[route_start,"start"],[route_target,"target"]]:
-		var anchor: Dictionary = route_state.get(pair[1],{})
-		pair[0].visible = active and not anchor.is_empty()
-		if pair[0].visible: pair[0].position = anchor.position
+	_mark_anchor(route_start, route_state.get("start", {}) if active else {})
+	_mark_anchor(route_target, route_state.get("target", {}) if active else {})
 	var cells: Array = route_state.get("cells",[]) if active else []
 	for i in range(cells.size()):
 		if i >= route_nodes.size():
-			var node := MeshInstance3D.new()
-			node.material_override = preview_material
-			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			var node := Guides.ghost()
 			add_child(node)
 			route_nodes.append(node)
 		var cell: Dictionary = cells[i]
-		var shape := Vector2i(cell.first,cell.second)
-		if route_nodes[i].get_meta("route_shape",Vector2i(-1,-1)) != shape:
+		var shape := Vector3i(cell.first,cell.second,int(route_state.valid))
+		if route_nodes[i].get_meta("route_shape",Vector3i(-1,-1,-1)) != shape:
 			route_nodes[i].mesh = shape_mesh(host,Kind.PIPE,0,[cell.first,cell.second])
+			route_nodes[i].get_node("Guides").mesh = guides[route_nodes[i].mesh].overlay(route_state.valid, true)
 			route_nodes[i].set_meta("route_shape",shape)
 		if route_nodes[i].position != Vector3(cell.origin): route_nodes[i].position = Vector3(cell.origin)
 		if not route_nodes[i].visible: route_nodes[i].show()
 	for i in range(cells.size(),route_nodes.size()): route_nodes[i].hide()
-	if active: preview_material.albedo_color = Color(0.4,0.85,0.55,0.32) if route_state.get("valid",false) else Color(0.95,0.3,0.25,0.32)
 
 func _new_arrow(parent: Node3D) -> MeshInstance3D:
 	var marker := MeshInstance3D.new()
@@ -476,6 +472,9 @@ func show_device(device: Dictionary) -> void:
 	_describe(device)
 	panel.show()
 
+func supports_pipe(device: Dictionary) -> bool:
+	return device.get("kind",-1) == Kind.PIPE_RACK and records.values().any(func(other): return other.kind == Kind.PIPE and other.origin == device.origin)
+
 func _describe(device: Dictionary) -> void:
 	displayed_revision = last_revision
 	displayed_pending = pending_revision
@@ -505,7 +504,7 @@ func _describe(device: Dictionary) -> void:
 		lines.append("接头  %s ↔ %s" % [faces[device.pipe_ends[0]],faces[device.pipe_ends[1]]])
 	elif device.kind == Kind.TEE: lines.append("三通朝向 %d / %d · R 切换建造朝向" % [device.axis+1,device.axis_count])
 	elif not tank: lines.append("方向  %s 轴 · %d 个端口" % [["X","Y","Z"][device.axis],device.ports.size()])
-	var supporting: bool = device.kind == Kind.PIPE_RACK and records.values().any(func(other): return other.kind == Kind.PIPE and other.origin == device.origin)
+	var supporting := supports_pipe(device)
 	if v5: dashboard.display(device,supporting)
 	if supporting:
 		lines.append("正在承托管道 · 先拆管后拆架")
@@ -739,6 +738,9 @@ func clear() -> void:
 	for node in nodes.values(): node.queue_free()
 	nodes.clear()
 	meshes.clear()
+	guides.clear()
+	preview.mesh = null
+	preview.get_node("Guides").mesh = null
 	arrows.clear()
 	records.clear()
 	last_revision = -1
@@ -746,7 +748,9 @@ func clear() -> void:
 	preview_arrow.hide()
 	placement.clear()
 	route_state.clear()
-	for node in route_nodes: node.queue_free()
+	for node in route_nodes:
+		node.hide()
+		node.queue_free()
 	route_nodes.clear()
 	route_start.hide()
 	route_target.hide()

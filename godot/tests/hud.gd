@@ -169,10 +169,10 @@ func run() -> void:
 	hud.equipment_placement = {"valid":false,"name":"储罐","tank":false,"reason":"有障碍物","axis_count":1,"kind":-1}
 	await layout()
 	check(hud.reticle.text == "×" and hud.reticle.get_theme_color("font_color") == Palette.DANGER, "blocked placement")
-	check(hud.interaction_hint.text.contains("有障碍物") and not hud.interaction_hint.text.contains("右键建造"), "blocked placement gives reason")
+	check(hud.interaction_hint.error.text.contains("有障碍物") and not hud.interaction_hint.actions.text.contains("右键建造"), "blocked placement gives reason")
 	hud.equipment_placement.valid = true
 	await layout()
-	check(hud.reticle.text == "+" and hud.interaction_hint.text.contains("右键建造"), "valid placement gives action")
+	check(hud.reticle.text == "+" and hud.interaction_hint.actions.text.contains("右键建造"), "valid placement gives action")
 	hud.equipment_placement = {}
 	state.selected_slot = 1
 	await layout()

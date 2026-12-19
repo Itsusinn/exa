@@ -713,6 +713,7 @@ func _process(delta: float) -> void:
 		_sync_static_gi()
 		_update_entities()
 		industry.update_view(self)
+		hud.supporting_pipe = industry.supports_pipe(hud.equipment_target)
 		vegetation.sync_equipment(state.equipment_geometry_revision,industry.records,terrain_nodes)
 		hud.equipment_placement = industry.placement
 		hud.pipe_route = industry.route_state

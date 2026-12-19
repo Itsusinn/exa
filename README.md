@@ -96,10 +96,12 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 在沙盒输入 `/industry kit` 领取测试设备，背包空间不足时整份拒绝。按 Tab 打开背包，将设备移到快捷栏。持罐按 B 选直径 2–6 格、高度 3–12 格，建成后规格固定。
 
+建造预览保留设备材质，底框标出落点，接口短线指向外侧。圆环表示可建造，受阻时接口改为菱形，底框加叉。准星附近依次显示目标、可用按键、规格与用料，受阻原因单列。按右键提交，实际建造和扣料以服务端确认为准。
+
 **搭建水回路**
 
 1. 放置两个同高常压罐，在相对的 X 轴接口间布置泵和阀门。按 R 调整轴向，黄色箭头表示泵送方向。
-2. 持管按 P，依次右键两个可见的空闲接口。预览后提交，每次最多新铺 32 段，起点保留范围 32 米，终点交互距离 4.5 米。按 P 或 Esc 取消。
+2. 持管按 P，瞄准空闲接口的白色圆环，右键选定起点。黄铜色菱形标出已确认的起点。瞄准另一个接口，核对弯头、管道用量和持有数量，右键提交。每次最多新铺 32 段，起点保留范围 32 米，终点交互距离 4.5 米。按 P 或 Esc 取消草稿，已提交的管路仍以服务端结果为准。
 3. 按 E 查看源罐 ID，近处瞄准它输入 `/industry fill 1 3000 293.15`，注入 3000 升、293.15 K 的水。将示例中的 `1` 换成实际 ID。打开阀门、启动泵，观察流量与两罐液位。`/industry drain 1` 排空指定罐。
 
 **换热与蒸馏**
@@ -272,6 +274,8 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 **界面回归**　`godot --headless --audio-driver Dummy --path godot --script res://tests/menu.gd` 检查菜单布局、数字输入、键盘焦点、展示场景隔离和反复进出。替换为 `res://tests/interface_scale.gd` 检查缩放、旧配置和转向。`just godot-containers` 生成出生点数据并检查拖放、分堆、键盘转移、箱子重开和聊天焦点。无窗口运行不会占用桌面鼠标。
 
 在源码目录用同一无窗口命令运行 `res://tests/hud.gd`，检查准星、生命提示、耐久阈值、面板避让、物品中文名、分类、缺失数据和图标绘制路径。`res://tests/item_visual_v6.gd` 另外检查手持与掉落物的三维模型。
+
+运行 `godot --headless --audio-driver Dummy --path godot --script res://tests/industry_preview.gd` 检查接口方向、材质隔离、提示优先级与缩放布局。用 `just godot-industry` 和 `just godot-industry-route` 检查单人建拆、两点铺管、取消和重开。透明排序、轮廓辨识度与手部遮挡留给图形验收。
 
 图形检查需要实际 GPU 会话。需要截图时可在专用桌面运行 `& $env:GODOT_BIN --path godot --script res://tests/containers.gd`。游戏会捕获鼠标，需保持窗口在前台。测试切换 1280×720 和 800×500，将 HUD、背包、箱子及日志的游戏画面保存到 `CONTAINER_CAPTURE_DIR`。宽屏截图为 1152×720，不含窗口两侧的黑边。
 
