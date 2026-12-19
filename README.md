@@ -140,7 +140,7 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 验证
 
-**Rust 形式化验证**　安装[指定版本的 Verus](verification/README.md) 后，在仓库根目录运行 `just verus`。当前覆盖世界时钟、日历换算、背包操作、箱子双向转移、地面与遗物拾取、生存死亡结算、下一代创建，区块数值调色板编解码和内存压缩读写、输入确认和重放、[铺管事务与工业组提交](verification/README.md#v6-工业铺管与后台提交)，以及[存档调度和蒸馏任务](verification/README.md#v7-地形与调度)。另运行 `just vest` 验证[存档公共文件头](verification/README.md#v8-存档公共文件头)、[网络帧](verification/README.md#v9-网络帧)、[区块坐标、远景覆盖与网格槽位](verification/README.md#v7-地形与调度)，以及[远景瓦片载荷和接收条件](verification/README.md#v10-远景瓦片载荷)。普通构建、`just check` 和 `just test` 继续使用原有工具链，Cargo 自动编译 Vest 和 vstd，无需安装 Verus。
+**Rust 形式化验证**　安装[指定版本的 Verus](verification/README.md) 后，在仓库根目录运行 `just verus`。当前覆盖世界时钟、日历换算、背包操作、箱子双向转移、地面与遗物拾取、生存死亡结算、下一代创建，区块数值调色板编解码和内存压缩读写、输入确认和重放、[铺管事务与工业组提交](verification/README.md#v6-工业铺管与后台提交)，以及[存档调度和蒸馏任务](verification/README.md#v7-地形与调度)。另运行 `just vest` 验证[存档公共文件头](verification/README.md#v8-存档公共文件头)、[网络帧](verification/README.md#v9-网络帧)、[区块坐标、远景覆盖与网格槽位](verification/README.md#v7-地形与调度)、[远景瓦片载荷和接收条件](verification/README.md#v10-远景瓦片载荷)以及[区块调色板位布局与逐字往返](verification/README.md#v11-区块调色板位布局)。普通构建、`just check` 和 `just test` 继续使用原有工具链，Cargo 自动编译 Vest 和 vstd，无需安装 Verus。
 
 **V12 界面与操作提示**　在干净的 PowerShell 中使用已安装的扩展，先运行下方[界面回归](#界面回归)。图形短测在新建的隔离单人世界读取游戏视口，仅使用虚拟输入。逐次检查日志与退出码，遇设备丢失或驱动错误立即停止。
 

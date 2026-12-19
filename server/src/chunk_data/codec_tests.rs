@@ -1,6 +1,8 @@
 use super::codec::{pack, unpack, Invalid};
 use super::*;
 
+mod repack;
+
 // Independent oracle. Interpret each word as digits in base 2^width and
 // rebuild it by Horner's rule in reverse order, without production helpers.
 fn reference(tags: &[u8], n: usize) -> Vec<u64> {
@@ -61,6 +63,41 @@ fn all_disk_widths_match_reference_and_reject_bad_words() {
     }
     for n in [0, 257, usize::MAX] {
         assert_eq!(unpack(&[], n), Err(Invalid::Palette));
+    }
+}
+
+#[test]
+fn canonical_words_round_trip_even_with_unused_palette_entries() {
+    for n in 1usize..=256 {
+        // Include the largest index, leave intermediate entries unused and
+        // vary the final slot independently of the regular word boundaries.
+        let mut tags = [0; BLOCKS];
+        for (i, x) in tags.iter_mut().enumerate() {
+            if (i * 73 + 7) % 29 < 11 || i == BLOCKS - 1 {
+                *x = (n - 1) as u8;
+            }
+        }
+        let words = reference(&tags, n);
+        assert_eq!(repack::repack(&words, n).unwrap(), words);
+    }
+}
+
+#[test]
+fn malformed_words_preserve_diagnostic_priority() {
+    for n in [17usize, 24, 33, 65] {
+        let mut words = reference(&[0; BLOCKS], n);
+        let mid = words.len() / 2;
+        // Earlier bad index wins over later bad padding. Within the same
+        // word padding wins, and the first failing word number is retained.
+        *words.last_mut().unwrap() = u64::MAX;
+        words[mid] = n as u64;
+        assert_eq!(repack::repack(&words, n), Err(Invalid::Index));
+        words[mid] |= 1 << 63;
+        assert_eq!(repack::repack(&words, n), Err(Invalid::Padding(mid)));
+        words.push(0);
+        assert_eq!(repack::repack(&words, n), Err(Invalid::Length));
+        assert_eq!(repack::repack(&words, 1), Err(Invalid::Single));
+        assert_eq!(repack::repack(&words, 257), Err(Invalid::Palette));
     }
 }
 
@@ -148,14 +185,21 @@ fn mapped_payload_matches_reference_and_rejects_semantic_corruption() {
         (0, "nonzero packed padding at word 341"),
         (1, "palette index out of bounds"),
         (2, "invalid packed block data length"),
+        (3, "nonzero packed padding at word 42"),
+        (4, "palette index out of bounds"),
     ] {
         let mut bad = old.clone();
         let data = &mut bad.chunks[0].sections[0].block_states.data;
         match case {
             0 => *data.last_mut().unwrap() |= 1 << 20,
             1 => *data.last_mut().unwrap() |= 31 << 15,
-            _ => {
+            2 => {
                 data.pop();
+                data[0] = u64::MAX;
+            }
+            _ => {
+                data[42] = if case == 3 { u64::MAX } else { 17 };
+                data[43] = u64::MAX;
             }
         }
         let path = dir.path().join(format!("bad-{case}.rkyv"));
