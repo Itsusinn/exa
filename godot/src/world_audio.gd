@@ -1,5 +1,6 @@
 extends Node
-## Offline synthesized PCM. Four independent loop lengths, one bird and one foot.
+## Offline synthesized PCM. Four loops, bird, local foot and spatial NPC steps.
+const ZombieAudio = preload("res://src/zombie_audio.gd")
 const BANK := [
 	preload("res://audio/wind.wav"),
 	preload("res://audio/brook.wav"),
@@ -18,9 +19,10 @@ const STEP_METRES := 1.05
 var host
 var bus_name: StringName
 var voices: Array[AudioStreamPlayer] = []
+var zombies := ZombieAudio.new()
 var rng := RandomNumberGenerator.new()
 var next_call := 0.0
-enum Playback { MUTED, AMBIENT, TRACKING_STEPS }
+enum Playback { MUTED, AMBIENT, TRACKING_STEPS, DEAD }
 var _playback := Playback.MUTED
 var active: bool:
 	get: return _playback != Playback.MUTED
@@ -46,10 +48,12 @@ func setup(owner_node: Node3D) -> void:
 			voice.volume_linear = 0.0
 		add_child(voice)
 		voices.append(voice)
+	zombies.setup(self, bus_name)
 	get_window().focus_exited.connect(reset_view)
 	reset_view()
 
 func reset_view() -> void:
+	zombies.reset()
 	_playback = Playback.MUTED
 	distance = 0.0
 	next_call = rng.randf_range(4.0, 10.0)
@@ -89,7 +93,7 @@ func present(frame: Dictionary, delta: float) -> void:
 	var day := smoothstep(-0.14, 0.22, sin(TAU * (frame.seconds / 86400.0 - 0.25)))
 	var outside := lerpf(0.09, 1.0, frame.exposure)
 	var blend := 1.0 - exp(-dt * 1.5)
-	# Max simultaneous gain 1.35, source peaks <= 0.452 before bus attenuation.
+	# Original layers <= 1.345 plus 3 spatial steps <= 0.54, source peaks <= 0.452.
 	_layer(0, outside * (0.045 + 0.19 * frame.wind) * (1.0 - 0.17 * day), blend)
 	_layer(1, outside * frame.water * 0.23, blend)
 	_layer(2, outside * frame.forest * (0.05 + 0.11 * frame.wind) * (0.72 + 0.28 * day), blend)
@@ -102,7 +106,16 @@ func present(frame: Dictionary, delta: float) -> void:
 			_trigger(BIRD, BIRD, 0.1 * habitat)
 	if voices[BIRD].playing:
 		voices[BIRD].volume_linear = minf(voices[BIRD].volume_linear, 0.1 * habitat)
+	# Keep the ambient mix running. Discard both stride baselines once on death.
+	if state.dead:
+		if _playback != Playback.DEAD:
+			_playback = Playback.DEAD
+			distance = 0.0
+			voices[FOOT].stop()
+			zombies.reset()
+		return
 	_walk(state, frame.floor_id, delta)
+	zombies.present(state, get_viewport().get_camera_3d(), delta)
 
 func _layer(i: int, target: float, blend: float) -> void:
 	var voice := voices[i]
@@ -130,7 +143,7 @@ func _walk(state: Dictionary, floor_id: String, delta: float) -> void:
 	var pos: Vector3 = state.body_position
 	var travel := pos - last_position
 	last_position = pos
-	var valid: bool = state.grounded and not state.flying and not state.dead and not floor_id.is_empty()
+	var valid: bool = state.grounded and not state.flying and not floor_id.is_empty()
 	var metres := Vector2(travel.x, travel.z).length()
 	# Allow one extra 30 Hz tick at 4.2 m/s for uneven render timing.
 	if not valid or not walking or delta <= 0 or delta > 0.25 or absf(travel.y) > 0.1 or metres > 4.2 * delta + 0.15:

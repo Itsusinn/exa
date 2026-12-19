@@ -17,8 +17,10 @@ var frame := {"seconds":28800.0, "exposure":1.0, "rain":1.0, "snow":0.0,
 	"forest":1.0, "water":1.0, "wind":1.0, "floor_id":"exa:grass"}
 var capture := AudioEffectCapture.new()
 var failed := false
+var checks := 0
 
 func check(ok: bool, message: String) -> void:
+	checks += 1
 	if not ok:
 		failed = true
 		push_error(message)
@@ -91,8 +93,18 @@ func run() -> void:
 		check(sound.voices[5].playing and sound.voices[5].stream in Sound.BANK[5 + i], surfaces[i])
 		sound.voices[5].stop()
 	for key in ["flying", "grounded", "dead"]:
+		if key == "dead":
+			advance(8, 0.132)
+			check(sound.voices[Sound.FOOT].playing, "local step before death")
+		var wind := sound.voices[0].get_stream_playback()
 		listener.state[key] = not listener.state[key]
 		advance(12, 0.14)
+		if key == "dead":
+			check(sound.active and not AudioServer.is_bus_mute(bus), "death keeps world bus active")
+			check(sound.voices[0].playing and sound.voices[0].get_stream_playback() == wind,
+				"wind continues through death")
+			check(not sound.voices[Sound.FOOT].playing and not sound.walking and sound.distance == 0.0,
+				"death clears local step and distance")
 		listener.state[key] = not listener.state[key]
 		advance(1)
 		check(not sound.voices[5].playing, key)
@@ -152,5 +164,5 @@ func run() -> void:
 	check(AudioServer.get_bus_count() == probe + 1, "world bus released")
 	AudioServer.remove_bus(probe)
 	check(AudioServer.get_bus_volume_db(0) == master and AudioServer.is_bus_mute(0) == muted, "Master unchanged")
-	print("WORLD_AUDIO peak=", wet, " focus_loss=", unfocused, " mute=", silent)
+	print("WORLD_AUDIO peak=", wet, " focus_loss=", unfocused, " mute=", silent, " checks=", checks)
 	quit(1 if failed else 0)
