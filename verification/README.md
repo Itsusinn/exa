@@ -50,11 +50,28 @@
 
 **证明边界**　游戏模式、致死判定、可用出生点、距离与视线、物品表查询、UUID 新鲜性、遗物编号分配及世界索引更新、错误文本、网络和存档均在核心之外。世界层回归包含隔离存档重开、重复实例拒载、竞争转移、遮挡、其他玩家拾取和出生点暂不可用。运行 `cargo test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival::`，跨模块测试沿用 V2 命令。运行 `cargo test --locked -p exa-client --test multiplayer --jobs 2 -- survival_tools_keep shared_chest_transfers --test-threads=1` 检查真实 QUIC 下的工具身份、共享箱子、过期请求和保存重开。
 
+### V4 区块存档与内存压缩
+
+验证入口编译[共享位操作](../simulation/src/palette.rs)、[磁盘数值编解码器](../server/src/chunk_data/codec.rs)和[内存段](../simulation/src/grid/section.rs)。[BlockStates](../server/src/chunk_data.rs) 在稳定名称和数值 ID 之间转换，沿用区块 v3 的 rkyv 字段和错误消息。Windows 本机 `just verus` 从 48 增至 104 项通过，零错误。计数包括循环和专用求解器产生的验证任务。
+
+**输入与证明**
+
+- 逻辑段固定 4096 格。打包要求调色板长度 n 为 1–256，且每个字节标签小于 n。[位运算证明](../simulation/src/palette/proof.rs)覆盖 1–8 位、每字整槽数、向上取整的字数、任意格的商余定位和移位界限。按低位优先写入，不跨 `u64`，保留此前所有槽并使剩余位为零。末字只认实际用到的槽。
+- 磁盘 `pack` 保证输出表示原标签序列，`unpack` 对任意长度和内容的字切片与任意 n，成功当且仅当长度、填充和所有标签都合法。对表示任一合法序列的输入，解码必成功并逐格等于该序列。单色要求空数据，其余至少 4 位。数值 `capture` 在 ID 上限为 1–256 时精确拒绝长度或 ID 越界，输出严格递增且只含出现过的 ID。`restore` 用给定顺序还原，输出与原 4096 格相等。实际名称表只有 24 项。
+- 内存要求合法段，原始段恰好 4096 字节。压缩后仍合法且[逻辑序列](../simulation/src/grid/section/proof.rs)不变，单色走常量表示，多色按首次出现顺序编号，最低 1 位。已压缩段再次压缩返回 `None`。合法下标的读取、追加和展开都按同一序列取值，追加要求原长度加 4096 不超出 `usize`。`make_raw` 返回原内容的可写切片，借用结束后原始段精确反映切片终值。vstd 的可变切片契约未单独给出终值长度，因此保持段合法的条件是终值长度仍为 4096。[Grid::set](../simulation/src/grid.rs) 使用的 `Section::set` 已证明这个条件，并证明只改变传入下标。
+
+**原生回归与边界**　运行 `cargo test --locked -p exa-simulation --jobs 2 -- grid::` 和 `cargo test --locked -p exa-server --jobs 2 -- chunk_data:: voxel::regions::`。本机分别通过 4 和 16 项。[独立参考编码器](../server/src/chunk_data/codec_tests.rs)按基数逆序累积，覆盖 1–256 项调色板，逐字节比较旧规则生成的 rkyv 载荷，检查首尾槽、填充、越界、截断、重复与未知名称。真实 mmap 读取拒绝语义损坏但结构合法的文件，坏数据不能写出。区域回归覆盖冷却、快照、重开、旧档升级及失败保护。名称解析、错误文本、rkyv、文件系统、原始段构造、`Index` 的断言与转发、迭代器、`Arc` 写时复制和世界坐标换算属于原生边界。证明直接覆盖 `Index` 调用的 `read`。
+
+在 `target/` 副本中单独验证 V4，基线 56 项通过。每次只改一处并复原，将写入位移从 `j * b` 改成 `j`、放过值为 1 的高位填充、放过等于 n 的标签、将任意编辑写入第 0 格，四次均为 55 项通过、1 项失败。前三次违反循环不变量，末次违反编辑后置条件。
+
+**开销**　固定版 vstd 缺少 `into_boxed_slice` 契约，内存段保留两个 Vec，以两个字节记录布局。Windows x64 的 `Section` 新旧均为 56 字节。字数组按精确字数申请，调色板可能保留少量余量，多色压缩临时使用 4096 字节栈上标签。与 `279c748` 同进程对照，stable `rustc -O` 单独编译新旧内存段，预热 100 次，7 组各 1200 次取中位数。2、5、17、24、256 色循环输入的每段压缩用时从 6.54–8.25 µs 降至 4.24–5.29 µs，单色从 0.81 到 0.88 µs。96 段混合原始、单色与压缩表示，每 4096 次跨段读取从 5.20 到 5.03 µs。仅反复读取单色段从 2.03 到 2.28 µs。短测受编译布局和噪声影响，未测整服负载。
+
+**Vest 取舍**　核对 [Vest ed481bb3 的位字段示例](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/guide/src/dsl/bits.md)及[基准格式](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_bench/src/micro/bits/bits.vest)。DSL 可以表示固定 64 位整数，字段按声明顺序从高位排列，换字节序也不改变字段次序。这里处理已由 rkyv 读出的字，位宽和尾字占用随段变化。逐布局倒排字段可以表达特例，但[通用 Bits 的互逆条件](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_lib/src/combinators/bits/proof.rs#L8-L21)仍须自行证明。[vest_lib 0.2.4](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/vest_lib/Cargo.toml)还[固定 vstd 2026-11-22-0344](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/Cargo.toml#L19-L21)，项目 Verus 自带 2026-08-23-0033。因此直接证明生产位操作，未引入 Vest，也未尝试编译 Vest 或断言它不支持 `--no-cheating`。
+
 ## 后续阶段
 
 | 阶段 | 待验证性质 |
 | --- | --- |
-| V4 区块 | 磁盘调色板编解码往返、内存压缩读写等价和索引边界。评估 [Vest](https://github.com/secure-foundations/vest) 与现有位布局的兼容性，保留既有存档格式 |
 | V5 输入 | 发送成功后入队、序号和确认单调、待重放后缀和生命切换清理 |
 | V6 工业 | 铺管连续且无重复、扣料与建造共同提交、拒绝过期计算结果和失败时保留物料 |
 | V7 地形与调度 | 带符号坐标、远景父子覆盖、存档写入请求合并和异步结果失效 |

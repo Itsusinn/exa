@@ -42,8 +42,8 @@ jobs:
           "$env:RUNNER_TEMP/just" >> $env:GITHUB_PATH
       - name: Verify production sources without assumptions
         run: just verus
-      - name: Exercise world clock, protocol and inventory on stable
+      - name: Exercise world clock, protocol, inventory and section storage on stable
         run: cargo +stable test --locked -p exa-model -p exa-protocol -p exa-simulation --jobs 2
-      - name: Exercise ownership transitions in the authoritative world
+      - name: Exercise ownership, chunk archives and regional checkpoints on stable
         run: |
-          cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival::
+          cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival:: chunk_data:: voxel::regions::

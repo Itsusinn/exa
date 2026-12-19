@@ -54,7 +54,10 @@ impl Grid {
     pub fn set(&mut self, p: [i32; 3], block: u8) {
         if exa_protocol::valid_voxel(p) {
             if let Some(b) = self.blocks.get_mut(&Self::origin(p)) {
-                Arc::make_mut(b).make_raw()[Self::local_index(p)] = block;
+                /* Use the verified one-cell writer after isolating the snapshot.
+                 * Origin Rust: Arc::make_mut(b).make_raw()[Self::local_index(p)] = block;
+                 */
+                Arc::make_mut(b).set(Self::local_index(p), block);
             }
         }
     }

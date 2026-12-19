@@ -18,8 +18,12 @@ use std::{
 
 pub const DATA_VERSION: u32 = 3;
 const MAGIC: &[u8; 8] = b"DNGCHK01";
-const BLOCKS: usize = 4096;
+const BLOCKS: usize = exa_simulation::palette::CELLS;
 const IDS: [&str; 24] = exa_protocol::BLOCK_IDS;
+
+mod codec;
+#[cfg(test)]
+mod codec_tests;
 
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct BlockStates {
@@ -72,75 +76,36 @@ pub struct RestoredChunks {
     pub items: Vec<GroundItem3d>,
 }
 
-fn bits(palette_len: usize) -> usize {
-    (usize::BITS - (palette_len - 1).leading_zeros()).max(4) as usize
-}
-
-fn pack(indices: &[u8], palette_len: usize) -> Vec<u64> {
-    if palette_len == 1 {
-        return vec![];
-    }
-    let bits = bits(palette_len);
-    let per_word = 64 / bits;
-    let mut data = vec![0; indices.len().div_ceil(per_word)];
-    for (i, &index) in indices.iter().enumerate() {
-        data[i / per_word] |= u64::from(index) << ((i % per_word) * bits);
-    }
-    data
-}
-
-fn unpack(data: &[u64], palette_len: usize) -> Result<Vec<u8>> {
-    anyhow::ensure!((1..=256).contains(&palette_len), "invalid palette length");
-    if palette_len == 1 {
-        anyhow::ensure!(
-            data.is_empty(),
-            "single-state section must omit packed data"
-        );
-        return Ok(vec![0; BLOCKS]);
-    }
-    let bits = bits(palette_len);
-    let per_word = 64 / bits;
-    anyhow::ensure!(
-        data.len() == BLOCKS.div_ceil(per_word),
-        "invalid packed block data length"
-    );
-    let mask = (1u64 << bits) - 1;
-    let mut indices = Vec::with_capacity(BLOCKS);
-    for (word_index, &word) in data.iter().enumerate() {
-        let used = per_word.min(BLOCKS - indices.len());
-        let used_bits = used * bits;
-        anyhow::ensure!(
-            used_bits == 64 || word >> used_bits == 0,
-            "nonzero packed padding at word {word_index}"
-        );
-        for slot in 0..used {
-            let value = (word >> (slot * bits)) & mask;
-            anyhow::ensure!(value < palette_len as u64, "palette index out of bounds");
-            indices.push(value as u8);
+/* The verified codec returns a typed error. Keep the archive diagnostics here.
+ * Origin Rust: <none; new executable code>
+ */
+impl std::fmt::Display for codec::Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Palette => f.write_str("invalid palette length"),
+            Self::Single => f.write_str("single-state section must omit packed data"),
+            Self::Length => f.write_str("invalid packed block data length"),
+            Self::Padding(w) => write!(f, "nonzero packed padding at word {w}"),
+            Self::Index => f.write_str("palette index out of bounds"),
         }
     }
-    Ok(indices)
 }
+
+impl std::error::Error for codec::Invalid {}
 
 impl BlockStates {
     fn capture(blocks: &[u8]) -> Result<Self> {
-        anyhow::ensure!(
-            blocks.len() == BLOCKS && blocks.iter().all(|b| (*b as usize) < IDS.len()),
-            "invalid runtime section"
-        );
-        let mut palette_ids = blocks.to_vec();
-        palette_ids.sort_unstable();
-        palette_ids.dedup();
-        let indices: Vec<_> = blocks
-            .iter()
-            .map(|b| palette_ids.binary_search(b).unwrap() as u8)
-            .collect();
+        /* Resolve stable names only after validating and packing the numeric IDs.
+         * Origin Rust: data: pack(&indices, palette_ids.len()),
+         */
+        let (palette_ids, data) =
+            codec::capture(blocks, IDS.len()).context("invalid runtime section")?;
         Ok(Self {
             palette: palette_ids
                 .iter()
                 .map(|&b| IDS[b as usize].into())
                 .collect(),
-            data: pack(&indices, palette_ids.len()),
+            data,
         })
     }
     fn restore(&self) -> Result<Vec<u8>> {
@@ -161,10 +126,7 @@ impl BlockStates {
                 Ok(id)
             })
             .collect::<Result<_>>()?;
-        Ok(unpack(&self.data, palette.len())?
-            .iter()
-            .map(|&i| palette[i as usize])
-            .collect())
+        Ok(codec::restore(&self.data, &palette)?)
     }
 }
 
@@ -436,6 +398,7 @@ pub fn read(path: &Path) -> Result<ChunkArchive> {
 
 #[cfg(test)]
 mod tests {
+    use super::codec::{pack, unpack};
     use super::*;
 
     fn sample() -> ChunkArchive {

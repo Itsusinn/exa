@@ -23,5 +23,11 @@ pub use time::WorldClock;
 #[path = "../protocol/src/voxel/ownership.rs"]
 pub mod facts;
 pub use facts::*;
+#[path = "../server/src/chunk_data/codec.rs"]
+pub mod codec;
 #[path = "../server/src/voxel/ownership.rs"]
 pub mod ownership;
+#[path = "../simulation/src/palette.rs"]
+pub mod palette;
+#[path = "../simulation/src/grid/section.rs"]
+pub mod section;

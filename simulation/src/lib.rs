@@ -3,6 +3,8 @@ use exa_protocol::{Body, PlayerInput};
 pub mod equipment;
 mod equipment_store;
 pub mod grid;
+#[doc(hidden)]
+pub mod palette;
 mod physics;
 pub mod pipe_route;
 pub mod targeting;
