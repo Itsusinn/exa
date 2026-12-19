@@ -187,6 +187,20 @@ impl VoxelWorld {
             None
         };
         let life = self.survival.lives.get(&uuid).copied().unwrap_or_default();
+        let body = self
+            .survival
+            .bodies
+            .get(&uuid)
+            .map(|&needs| {
+                let recovery = self
+                    .survival
+                    .recovery
+                    .as_ref()
+                    .and_then(|records| records.get(&uuid))
+                    .context("missing recovery record")?;
+                Ok::<_, anyhow::Error>((needs, *recovery))
+            })
+            .transpose()?;
         if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
             self.register_at(id, tx, body.position)?;
         } else {
@@ -198,8 +212,9 @@ impl VoxelWorld {
         let p = self.players.get_mut(&id).unwrap();
         p.uuid = Some(uuid);
         p.life = life;
-        if let Some(n) = self.survival.bodies.get(&uuid) {
-            p.needs = *n;
+        if let Some((needs, recovery)) = body {
+            p.needs = needs;
+            p.recovery = recovery;
         }
         p.name = name;
         if let Some(((body, inventory), health, rotation)) = restored {

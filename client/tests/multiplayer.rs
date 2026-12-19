@@ -814,20 +814,89 @@ async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
             }
         }
         assert_eq!(snapshot(&mut r2, 0).await.inventory.revision, 1);
+        let rest = |player_id, request_id, action| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id,
+                generation: 1,
+                request_id,
+                revision: 2,
+                action,
+            })
+        };
+        let cancel = |action_id| NeedsAction::CancelRest { action_id };
+        for message in [
+            rest(alice, 4, NeedsAction::StartRest),
+            rest(alice, 5, cancel(4)),
+            rest(alice, 6, NeedsAction::StartRest),
+            rest(alice, 5, cancel(6)),
+            rest(alice, 7, cancel(4)),
+        ] {
+            write_message(&mut s1, &message).await.unwrap();
+        }
+        let resting = loop {
+            let state = snapshot(&mut r1, 0).await;
+            let n = state.survival.unwrap().needs;
+            if n.request_id == 7 {
+                assert_eq!(state.seq, 0);
+                assert_eq!(n.rest.unwrap().action_id, 6);
+                break n;
+            }
+        };
+        let jump = |seq| ClientMessage::Input3d {
+            seq,
+            input: PlayerInput {
+                jump: true,
+                ..Default::default()
+            },
+        };
+        write_message(&mut s2, &jump(1)).await.unwrap();
+        let active = snapshot(&mut r2, 1).await.survival.unwrap().needs;
+        assert!(active.rest.is_none() && active.fatigue >= 2);
+        write_message(
+            &mut s1,
+            &ClientMessage::Chat3d {
+                text: "Still here".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let before = loop {
+            let n = snapshot(&mut r1, 0).await.survival.unwrap().needs;
+            assert_eq!(n.rest.unwrap().action_id, 6);
+            if n.water < resting.water {
+                break n;
+            }
+        };
         c1.close(0u32.into(), b"reconnect");
         while manager.lock().await.player_count() != 1 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        // Bob keeps the world active while Alice's body is frozen.
+        write_message(&mut s2, &jump(2)).await.unwrap();
+        loop {
+            let n = snapshot(&mut r2, 2).await.survival.unwrap().needs;
+            if n.water + 6 < active.water {
+                break;
+            }
+        }
         let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
         let (mut s3, mut r3) = c3.open_bi().await.unwrap();
         let next = login_uuid(&mut s3, &mut r3, "Alice", [1; 16]).await;
+        let resumed = snapshot(&mut r3, 0).await.survival.unwrap().needs;
+        assert!(resumed.rest.is_none());
+        assert_eq!(resumed.fatigue, 0);
+        assert!(before.water.abs_diff(resumed.water) <= 2);
         write_message(&mut s3, &drink(9, 0)).await.unwrap();
+        write_message(&mut s3, &rest(alice, 10, NeedsAction::StartRest))
+            .await
+            .unwrap();
         write_message(&mut s3, &claim(next)).await.unwrap();
         loop {
             let state = snapshot(&mut r3, 0).await;
             let n = state.survival.unwrap().needs;
             if n.request_id != 0 {
                 assert_eq!(n.request_id, 1);
+                assert!(n.rest.is_none());
                 assert!(n.claim_in > 0);
                 assert_eq!(state.inventory.slots[2].as_ref().unwrap().quantity, 2);
                 assert_eq!(state.inventory.revision, 0);

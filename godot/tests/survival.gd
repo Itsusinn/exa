@@ -145,6 +145,34 @@ func provisions() -> void:
 	check(await settle(func(): return scene.state.forage_in > 0 and scene.state.inventory_slots[3].get("item_id","") == "exa:berries",120), "H harvests wild berries")
 	scene.pitch = -0.1
 
+func short_rest() -> void:
+	check(scene.hud.fatigue.text.contains("Z 短休"), "rest shortcut in vitals")
+	press(KEY_Z)
+	if not check(await settle(func(): return scene.state.rest_id > 0,120), "Z starts rest"): return
+	var first: int = scene.state.rest_id
+	var remaining: int = scene.state.rest_remaining
+	check(scene.hud.fatigue.text.contains("Z 结束"), "active rest and cancel hint")
+	await capture("rest.png")
+	press(KEY_TAB)
+	press(KEY_Z)
+	check(await settle(func(): return scene.state.rest_id == first and scene.state.rest_remaining < remaining and scene.hud.survival_notice.text.contains("短休"),120), "rest continues in bag and Z is blocked")
+	press(KEY_TAB)
+	scene._process(0.0)
+	press(KEY_ESCAPE)
+	remaining = scene.state.rest_remaining
+	press(KEY_Z)
+	check(await settle(func(): return scene.hud.menu.visible and scene.state.rest_id == first and scene.state.rest_remaining < remaining,120), "menu does not pause rest or pass through Z")
+	press(KEY_ESCAPE)
+	scene._process(0.0)
+	press(KEY_Z)
+	check(await settle(func(): return scene.state.rest_id == 0,120), "Z ends current rest")
+	press(KEY_Z)
+	check(await settle(func(): return scene.state.rest_id > first,120), "new rest has a distinct ID")
+	Input.action_press("jump")
+	scene._process(1.0/30.0)
+	Input.action_release("jump")
+	check(await settle(func(): return scene.state.rest_id == 0 and scene.state.fatigue >= 2,120), "executed jump interrupts rest and costs fatigue")
+
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/godot-survival-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	print("SURVIVAL_EVIDENCE=",folder)
@@ -173,6 +201,7 @@ func run() -> void:
 	var starter: Dictionary = scene.state.inventory_slots[0]
 	check(scene.state.life_generation == 1 and starter.item_id == "exa:crowbar","first generation with starter tool")
 	await provisions()
+	await short_rest()
 	for i in range(300):
 		var nearest := INF
 		var point := Vector3.ZERO

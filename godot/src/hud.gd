@@ -73,6 +73,7 @@ var top: PanelContainer
 var vitals: PanelContainer
 var health_fill: StyleBoxFlat
 var nutrition: Label
+var fatigue: Label
 var needs_request := 0
 var feedback_until := 0
 var health_warning: Label
@@ -159,6 +160,8 @@ func _ready() -> void:
 	meters.add_child(health_bar)
 	nutrition = label(meters, "", Palette.BODY)
 	nutrition.hide()
+	fatigue = label(meters, "", Palette.BODY)
+	fatigue.hide()
 	# The design workspace has its own CanvasLayer at 6. This readout must
 	# stay above it without receiving any GUI input or changing focus.
 	var warnings := CanvasLayer.new()
@@ -441,9 +444,21 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 	var hurt := now < hurt_until
 	var status := "生命垂危" if critical else ("受伤" if hurt else "")
 	nutrition.visible = state.get("game_mode","") == "survival" and state.has("food")
+	fatigue.visible = nutrition.visible
 	var urgent := false
 	if nutrition.visible:
 		nutrition.text = "饱食 %.2f%%    水分 %.2f%%" % [state.food / 100.0, state.water / 100.0]
+		fatigue.text = "疲劳 %.2f%%" % (state.fatigue / 100.0)
+		if state.melee_ticks > 12:
+			fatigue.text += "   近战间隔 %.1f 秒" % (state.melee_ticks / 30.0)
+		if state.rest_id > 0:
+			fatigue.text += "\n短休剩余 %d 秒   Z 结束" % state.rest_remaining
+			if state.healing_blocked:
+				fatigue.text += "\n饥渴，食水均超 60% 才回血"
+			elif state.hp < 100:
+				fatigue.text += "\n%d 秒后恢复 1 HP" % state.heal_in
+		else:
+			fatigue.text += "   Z 短休"
 		urgent = mini(state.food,state.water) <= 2000
 		if mini(state.food,state.water) <= 6000:
 			var warning := "饥饿" if state.food <= 6000 else ""
@@ -475,7 +490,12 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 	survival_notice.visible = state.ready and state.game_mode == "survival" and not menu.visible and not hotbar.visible
 	if survival_notice.visible:
 		survival_notice.text = "%s   HP %d/100" % [status if not status.is_empty() else "生存", state.hp]
-		if nutrition.visible: survival_notice.text += "    " + nutrition.text
+		if nutrition.visible:
+			survival_notice.text += "    " + nutrition.text + "\n疲劳 %.1f%%" % (state.fatigue / 100.0)
+			if state.rest_id > 0:
+				survival_notice.text += "   短休 %d 秒" % state.rest_remaining
+				if state.healing_blocked: survival_notice.text += " · 饥渴暂停回血"
+				elif state.hp < 100: survival_notice.text += " · %d 秒后恢复 1 HP" % state.heal_in
 		if survival_notice.get_theme_color("font_color") != tone:
 			survival_notice.add_theme_color_override("font_color", tone)
 		survival_notice.reset_size()

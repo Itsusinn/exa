@@ -668,8 +668,10 @@ func _input(event: InputEvent) -> void:
 			hud.chat.caret_column = 1
 			get_viewport().set_input_as_handled()
 		elif captured and focused and not hud.menu.visible and not hud.inventory_open and not hud.container_open:
-			if state.get("life_generation",0) > 0 and event.keycode in [KEY_U, KEY_K, KEY_H]:
-				if event.keycode == KEY_K:
+			if state.get("life_generation",0) > 0 and event.keycode in [KEY_U, KEY_K, KEY_H, KEY_Z]:
+				if event.keycode == KEY_Z:
+					bridge.rest(state.rest_id)
+				elif event.keycode == KEY_K:
 					bridge.claim_provisions()
 				elif event.keycode == KEY_H:
 					bridge.gather(yaw,pitch)

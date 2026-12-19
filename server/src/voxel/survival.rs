@@ -18,18 +18,31 @@ pub(super) struct SurvivalArchive {
     pub(super) bodies: BTreeMap<[u8; 16], needs::Needs>,
     #[serde(default)]
     pub(super) patches: BTreeMap<[i32; 2], WorldClock>,
+    // The v20 positional archive ends at patches. Only migration may fill this map.
+    #[serde(default)]
+    pub(super) recovery: Option<BTreeMap<[u8; 16], recovery::Recovery>>,
 }
 
 impl SurvivalArchive {
+    pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {
+        self.lives.insert(uuid, p.life);
+        self.bodies.insert(uuid, p.needs);
+        self.recovery
+            .get_or_insert_default()
+            .insert(uuid, p.recovery);
+    }
+
     pub(super) fn validate<'a>(
         &self,
         players: impl ExactSizeIterator<Item = &'a PlayerData>,
         clock: WorldClock,
         instances: &mut InstanceCheck,
     ) -> Result<()> {
+        let recovery = self.recovery.as_ref().context("missing recovery archive")?;
         anyhow::ensure!(
             players.len() == self.lives.len()
                 && self.bodies.len() == players.len()
+                && recovery.len() == players.len()
                 && self.patches.iter().all(|(&[x, z], &t)| t <= clock
                     && (-4096..4096).contains(&x)
                     && (-4096..4096).contains(&z)),
@@ -44,6 +57,7 @@ impl SurvivalArchive {
                 self.bodies
                     .get(&player.uuid)
                     .is_some_and(|n| n.valid(*life, clock))
+                    && recovery.get(&player.uuid).is_some_and(|r| r.valid(*life))
                     && life.generation > 0
                     && life.died_at.is_none_or(|at| at <= clock)
                     && (player.health == 0.0) == life.died_at.is_some()
@@ -96,10 +110,11 @@ impl VoxelWorld {
             return None;
         }
         let mut archive = self.survival.clone();
+        // Even a new world with no profiles has an explicit v21 map.
+        archive.recovery.get_or_insert_default();
         for p in self.players.values() {
             if let Some(uuid) = p.uuid {
-                archive.lives.insert(uuid, p.life);
-                archive.bodies.insert(uuid, p.needs);
+                archive.record(uuid, p);
             }
         }
         Some(archive)
@@ -158,6 +173,19 @@ impl VoxelWorld {
                     .bodies
                     .insert(uuid, needs::Needs::new(life.generation));
             }
+        }
+        if version < 21 {
+            anyhow::ensure!(
+                self.survival.recovery.is_none(),
+                "unexpected recovery records"
+            );
+            self.survival.recovery = Some(
+                self.survival
+                    .lives
+                    .iter()
+                    .map(|(&uuid, life)| (uuid, recovery::Recovery::new(life.generation)))
+                    .collect(),
+            );
         }
         Ok(())
     }
@@ -218,6 +246,7 @@ impl VoxelWorld {
             return;
         }
         p.hp = 0;
+        p.rest = None;
         p.flying = false;
         p.inbox.clear();
         p.container_error.clear();
@@ -450,6 +479,105 @@ mod tests {
     }
 
     #[test]
+    fn exact_v20_preserves_needs_cooldowns_and_bags_and_backs_up_before_upgrade() {
+        let (mut w, _rx) = fixture();
+        let request = |request_id, revision, action| NeedsRequest {
+            player_id: 1,
+            generation: 1,
+            request_id,
+            revision,
+            action,
+        };
+        w.needs_request(1, request(1, 0, NeedsAction::Claim));
+        let target = [28, 8, 30];
+        w.players.get_mut(&1).unwrap().body.position = [28.5, 7., 32.5];
+        w.terrain.set(target, LEAVES);
+        w.needs_request(
+            1,
+            request(
+                2,
+                1,
+                NeedsAction::Gather {
+                    target,
+                    expected: LEAVES,
+                    yaw: 0.,
+                    pitch: 0.,
+                },
+            ),
+        );
+        assert_eq!(w.survival.patches.len(), 1);
+        let p = w.players.get_mut(&1).unwrap();
+        p.hp = 43;
+        // Include a running dehydration deadline and fractional costs in the legacy body.
+        for _ in 0..90_500 {
+            assert_eq!(p.needs.tick(true), 0);
+        }
+        w.end_life(2);
+        for _ in 0..13 {
+            w.tick();
+        }
+        let old_inventory = w.players[&1].inventory.slots.clone();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/recovery");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let path = dir.path().join("world.bin");
+        w.save(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        let a = save.survival.unwrap();
+        let current = rmp_serde::to_vec(&a).unwrap();
+        assert!(bytes.ends_with(&current));
+        bytes.truncate(bytes.len() - current.len());
+        // Exact five-field R2-A array, including the original eight-field Needs values.
+        bytes.extend(
+            rmp_serde::to_vec(&(&a.lives, a.last_id, &a.columns, &a.bodies, &a.patches)).unwrap(),
+        );
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(VoxelWorld::load(&path).is_err(), "missing v21 recovery");
+        bytes[9] = 20;
+        std::fs::write(&path, &bytes).unwrap();
+        let mut loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(
+            std::fs::read(path.with_extension("v20.bak")).unwrap(),
+            bytes
+        );
+        for ext in ["players", "chunks", "industry", "entities"] {
+            let backup = path.with_extension(format!("v20.bak.{ext}"));
+            for file in std::fs::read_dir(path.with_extension(ext)).unwrap() {
+                let file = file.unwrap();
+                assert_eq!(
+                    std::fs::read(backup.join(file.file_name())).unwrap(),
+                    std::fs::read(file.path()).unwrap()
+                );
+            }
+        }
+        let (tx, _rx) = mpsc::channel(1024);
+        loaded
+            .register_profile(3, [1; 16], "Alice".into(), tx.clone())
+            .unwrap();
+        loaded
+            .register_profile(4, [2; 16], "Bob".into(), tx)
+            .unwrap();
+        let p = &loaded.players[&3];
+        assert_eq!(p.hp, 43);
+        assert_eq!(loaded.needs_view(p).damage_in, 43);
+        assert_eq!(p.inventory.slots, old_inventory);
+        assert_eq!(p.recovery, recovery::Recovery::new(1));
+        assert!(loaded.needs_view(p).claim_in > 0 && loaded.needs_view(p).forage_in > 0);
+        assert!(loaded.awaiting_successor(4));
+        loaded.save(&path).unwrap();
+        let upgraded = VoxelWorld::load(&path).unwrap().survival;
+        assert_eq!(upgraded.bodies, a.bodies);
+        assert_eq!(upgraded.patches, a.patches);
+        assert_eq!(upgraded.lives, a.lives);
+        assert_eq!(upgraded.last_id, a.last_id);
+        assert_eq!(
+            rmp_serde::to_vec(&upgraded.columns).unwrap(),
+            rmp_serde::to_vec(&a.columns).unwrap()
+        );
+    }
+
+    #[test]
     fn exact_v19_archive_preserves_old_lives_and_bags_without_provisioning() {
         let (mut w, _rx) = fixture();
         for p in w.players.values_mut() {
@@ -459,6 +587,7 @@ mod tests {
         p.hp = 37;
         p.life.generation = 3;
         p.needs = needs::Needs::new(3);
+        p.recovery = recovery::Recovery::new(3);
         let inventory = p.inventory.clone();
         w.end_life(2);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/needs");

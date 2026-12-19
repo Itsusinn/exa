@@ -110,6 +110,9 @@ pub struct RemainsView {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NeedsView {
+    pub fatigue: u16,
+    pub melee_ticks: u8,
+    pub rest: Option<RestView>,
     pub food: u16,
     pub water: u16,
     pub damage_in: u16,
@@ -118,6 +121,14 @@ pub struct NeedsView {
     pub forage_in: u16,
     pub request_id: u64,
     pub feedback: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RestView {
+    pub action_id: u64,
+    pub remaining_seconds: u16,
+    pub healing_blocked: bool,
+    pub heal_in: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

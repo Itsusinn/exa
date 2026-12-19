@@ -10,6 +10,7 @@ mod needs;
 mod ownership;
 mod persistence;
 mod pipe_laying;
+mod recovery;
 mod regions;
 pub use persistence::lock_world;
 pub use regions::Checkpoint;
@@ -35,6 +36,8 @@ use tokio::sync::mpsc;
 struct Player {
     life: CharacterLife,
     needs: needs::Needs,
+    recovery: recovery::Recovery,
+    rest: Option<recovery::Rest>,
     needs_reply: (u64, String),
     distant: distant::View,
     sent_columns: BTreeSet<[i32; 2]>,
@@ -350,6 +353,8 @@ impl VoxelWorld {
             Player {
                 life: CharacterLife::default(),
                 needs: needs::Needs::new(1),
+                recovery: recovery::Recovery::new(1),
+                rest: None,
                 needs_reply: Default::default(),
                 distant: distant::View::default(),
                 sent_columns: BTreeSet::new(),
@@ -393,8 +398,7 @@ impl VoxelWorld {
                 match p.saved_data(uuid) {
                     Ok(data) => {
                         if self.mode == GameMode::Survival {
-                            self.survival.lives.insert(uuid, p.life);
-                            self.survival.bodies.insert(uuid, p.needs);
+                            self.survival.record(uuid, &p);
                         }
                         self.saved_players.insert(uuid, data);
                     }
@@ -509,6 +513,7 @@ impl VoxelWorld {
             p.yaw = input.yaw;
             p.pitch = input.pitch;
             let before = p.body.position;
+            let grounded = p.body.grounded;
             exa_simulation::step_player_in_grid(
                 &mut p.body,
                 input,
@@ -521,7 +526,10 @@ impl VoxelWorld {
             }
             if self.mode == GameMode::Survival {
                 let moved = distance(before, p.body.position) > 0.001;
-                p.hp = (p.hp - p.needs.tick(moved)).max(0);
+                let damage = p.needs.tick(moved);
+                p.damage(damage);
+                let jumped = grounded && input.jump && p.body.position[1] > before[1];
+                p.exert(input, moved, jumped);
             }
             if p.hp > 0 && (input.attack || input.pickup) {
                 actions.push((id, input));
@@ -564,7 +572,7 @@ impl VoxelWorld {
                     {
                         npc.attack_tick = self.tick;
                         let p = self.players.get_mut(&id).unwrap();
-                        p.hp = (p.hp - 4).max(0);
+                        p.damage(4);
                     }
                 }
             }
@@ -605,6 +613,9 @@ impl VoxelWorld {
             }
         }
         for p in self.players.values_mut() {
+            if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
+                p.recover();
+            }
             if p.open_container.is_some_and(|position| {
                 !exa_simulation::container_reachable(&self.terrain, p.body.position, position)
             }) {
@@ -675,7 +686,12 @@ impl VoxelWorld {
                 self.pickup_item(id, i);
             }
         }
-        if !input.attack || self.tick < self.players[&id].attack_tick + 12 {
+        let cooldown = if self.mode == GameMode::Survival {
+            self.players[&id].recovery.melee_ticks()
+        } else {
+            12
+        };
+        if !input.attack || self.tick < self.players[&id].attack_tick + u64::from(cooldown) {
             return;
         }
         self.players.get_mut(&id).unwrap().attack_tick = self.tick;
@@ -724,6 +740,9 @@ impl VoxelWorld {
                     *held = None;
                     self.note(format!("玩家 {id} 的撬棍已损坏。"));
                 }
+            }
+            if self.mode == GameMode::Survival {
+                self.players.get_mut(&id).unwrap().recovery.hit();
             }
             let mut killed = None;
             for (handle, n) in self.npcs.query_mut::<(hecs::Entity, &mut Npc)>() {
@@ -777,7 +796,7 @@ impl VoxelWorld {
         );
         let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
             (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
-            (16..=20, Some(mode), Some(clock)) => (mode, clock),
+            (16..=regions::WORLD_VERSION, Some(mode), Some(clock)) => (mode, clock),
             _ => anyhow::bail!("missing or unexpected world mode/calendar"),
         };
         anyhow::ensure!(

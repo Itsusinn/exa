@@ -152,6 +152,7 @@ impl GameBridge {
         });
         let survival = m.survival.as_deref();
         let needs = survival.map(|s| &s.needs);
+        let rest = needs.and_then(|n| n.rest);
         let life = survival.map(|s| s.life);
         let (death_day, death_hour, death_minute) = life
             .and_then(|l| l.died_at)
@@ -177,6 +178,12 @@ impl GameBridge {
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
             "food"=>needs.map_or(0,|v|v.food),"water"=>needs.map_or(0,|v|v.water),
+            "fatigue"=>needs.map_or(0,|v|v.fatigue),
+            "melee_ticks"=>needs.map_or(0,|v|v.melee_ticks),
+            "rest_id"=>rest.map_or(0,|r|r.action_id as i64),
+            "rest_remaining"=>rest.map_or(0,|r|r.remaining_seconds),
+            "healing_blocked"=>rest.is_some_and(|r|r.healing_blocked),
+            "heal_in"=>rest.map_or(0,|r|r.heal_in),
             "damage_in"=>needs.map_or(0,|v|v.damage_in),
             "near_spawn"=>needs.is_some_and(|v|v.near_spawn),
             "claim_in"=>needs.map_or(0,|v|v.claim_in),

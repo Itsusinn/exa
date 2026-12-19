@@ -72,7 +72,14 @@ func check_scale() -> void:
 	state.food = 0
 	state.water = 0
 	state.damage_in = 60
+	state.fatigue = 10000
+	state.melee_ticks = 24
+	state.rest_id = 7
+	state.rest_remaining = 158
+	state.healing_blocked = true
 	await layout()
+	check(hud.fatigue.text.contains("近战间隔 0.8") and hud.fatigue.text.contains("158 秒") and hud.fatigue.text.contains("60%"), "rest, melee penalty and healing gate")
+	check(not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "rest clears hotbar")
 	check(bounds.encloses(hud.vitals.get_global_rect()) and hud.health_warning.text.contains("60 秒后扣血"), "empty meters show rescue deadline")
 	for slot in hud.hotbar_slots:
 		check(slot.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud.hotbar.get_global_rect().encloses(slot.get_global_rect()), "passive slot")
@@ -96,6 +103,10 @@ func check_scale() -> void:
 	await layout()
 	check(notice.visible and not notice.get_global_rect().intersects(hud.panel.get_global_rect()), "warning clears chest")
 	check_workspace("chest")
+	state.rest_id = 0
+	state.healing_blocked = false
+	state.fatigue = 0
+	state.melee_ticks = 12
 	state.food = 10000
 	state.water = 9900
 	state.damage_in = 0
@@ -232,6 +243,7 @@ func run() -> void:
 	check(not hud.survival_notice.text.contains("受伤"), "new session clears damage")
 	state.game_mode = "sandbox"
 	await layout()
+	check(not hud.fatigue.visible, "sandbox hides fatigue and rest")
 	check(not hud.survival_notice.visible, "no survival alert in sandbox")
 	scene.queue_free()
 	await process_frame

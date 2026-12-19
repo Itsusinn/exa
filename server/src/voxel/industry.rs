@@ -43,6 +43,19 @@ impl VoxelWorld {
     }
 
     pub fn equipment_command(&mut self, player: u32, command: EquipmentCommand) {
+        if self.mode == GameMode::Survival
+            && matches!(
+                command,
+                EquipmentCommand::Place { .. }
+                    | EquipmentCommand::Remove { .. }
+                    | EquipmentCommand::BeginPipe { .. }
+                    | EquipmentCommand::LayPipe { .. }
+            )
+        {
+            if let Some(p) = self.players.get_mut(&player) {
+                p.rest = None;
+            }
+        }
         if let EquipmentCommand::CheckAssembly {
             request_id,
             id,

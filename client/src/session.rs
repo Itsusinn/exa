@@ -748,6 +748,12 @@ impl Session {
             yaw,
             pitch,
         ) else {
+            // No edit packet will reach the server for an empty ray.
+            if let Some(rest) = self.model.survival.as_ref().and_then(|s| s.needs.rest) {
+                self.needs(NeedsAction::CancelRest {
+                    action_id: rest.action_id,
+                });
+            }
             self.model.container_error = "未瞄准可操作的方块。".into();
             return;
         };
@@ -1271,6 +1277,28 @@ mod tests {
         assert_eq!(session.needs_request, 0);
         assert!(session.needs(NeedsAction::Claim));
         assert_eq!(session.needs_request, 1);
+        assert!(session.needs(NeedsAction::StartRest));
+        session.model.survival.as_mut().unwrap().needs.rest = Some(RestView {
+            action_id: 2,
+            remaining_seconds: 180,
+            healing_blocked: false,
+            heal_in: 5,
+        });
+        session.edit_block(0., 1.4, false);
+        assert_eq!(session.needs_request, 3);
+        assert_eq!(
+            session
+                .model
+                .survival
+                .as_ref()
+                .unwrap()
+                .needs
+                .rest
+                .unwrap()
+                .action_id,
+            2,
+            "a cancellation waits for the authoritative snapshot"
+        );
         session.disconnect();
         assert_eq!(session.needs_request, 0);
         assert!(!session.needs(NeedsAction::Claim));

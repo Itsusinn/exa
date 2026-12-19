@@ -12,6 +12,7 @@
 | 出生与角色切换 | [WorldPhase](client-core/src/voxel.rs) 从 AwaitWelcome 到 Loading，首次邻域就绪后进入 Playing 或 AwaitSuccessor。[桥接 advance](godot-extension/src/lib.rs) 在切换时清除一次性动作 | 已就绪的角色遇到未知空间仍被阻挡。死亡界面仍在线。切换时给宿主一帧恢复相机 |
 | 运动、飞行、纠正 | [Locomotion](simulation/src/lib.rs) 从权威飞行和接地事实选择地面、空中或飞行规则。[预测队列](client-core/src/voxel.rs) 入队后才预测，快照确认后重放。[Movement](client/src/movement.rs) 插值 | `seq` 只确认已执行输入。飞行优先于接地，仍做碰撞。纠正与新生命不能从旧位置插值 |
 | 生存食水 | [Needs](server/src/voxel/needs.rs) 从正常消耗进入零值抢救期，再进入持续扣血。两项都大于零才清除倒计时。扣至零 HP 走原有死亡结算 | 离线或死亡时停止消耗。继任在已验证的角色切换后重置身体并发食水，保留 UUID 的领取和采果时间。区域再生使用世界时钟 |
+| 生存短休 | [Rest](server/src/voxel/recovery.rs) 从无动作到原地短休，开始请求号就是动作 ID。沿用食水请求的连接、世代与去重检查，取消须匹配当前动作，无需背包版本一致。到时、主动取消、移动跳跃、攻击、采掘放置、受伤、返回出生点或断线即结束 | 运动和饥渴先结算，敌人攻击与死亡结算后才允许存活且仍在休息者恢复一次。聊天和菜单不暂停。动作仅属于当前连接，疲劳和回血余量随世代保存，离线冻结，继任重置。本人快照不改变生命切换和运动确认 |
 | 暂停和死亡 | [Activity、LifePhase、Pursuit](server/src/voxel/mod.rs) 由在线人数、死亡记录、位置、生命值和视线推导。NPC 接近和攻击距离有交集 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](server/src/voxel/survival.rs)，按世代确认下一角色 |
 | 保存、重开与迁移 | [Checkpoints](server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。旧档先验证和备份 |
 
@@ -64,4 +65,4 @@
 - 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [README](README.md#界面回归)。
 - 工业运行 `just godot-industry-route`、`just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`、`just godot-distillation`。跨场景复查要覆盖取消后重开、旧回复晚到和断线清理。
 
-此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-A 使用协议 26 与世界版本 20。
+此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-B 使用协议 27 与世界版本 21。

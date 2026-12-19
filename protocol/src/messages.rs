@@ -11,6 +11,10 @@ pub struct NeedsRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum NeedsAction {
+    StartRest,
+    CancelRest {
+        action_id: u64,
+    },
     Use {
         slot: u8,
         item_id: String,
@@ -24,7 +28,7 @@ pub enum NeedsAction {
     },
 }
 
-pub const PROTOCOL_VERSION: u32 = 26;
+pub const PROTOCOL_VERSION: u32 = 27;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -119,6 +123,8 @@ mod tests {
 
     #[test]
     fn client_session_messages() {
+        roundtrip(NeedsAction::StartRest);
+        roundtrip(NeedsAction::CancelRest { action_id: 123 });
         roundtrip(ClientMessage::Needs(NeedsRequest {
             player_id: 5,
             generation: 2,

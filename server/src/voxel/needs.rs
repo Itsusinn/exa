@@ -50,6 +50,10 @@ impl Needs {
         self.food == 0 || self.water == 0
     }
 
+    pub(super) fn nourished(self) -> bool {
+        self.food > 6000 && self.water > 6000
+    }
+
     // Idle costs four units per tick. Actual movement costs five.
     pub(super) fn tick(&mut self, moving: bool) -> i32 {
         let was_empty = self.starving();
@@ -114,6 +118,8 @@ impl Player {
             ..Needs::new(self.life.generation)
         };
         self.needs_reply = Default::default();
+        self.recovery = recovery::Recovery::new(self.life.generation);
+        self.rest = None;
     }
 }
 
@@ -133,6 +139,9 @@ impl VoxelWorld {
     pub(super) fn needs_view(&self, p: &Player) -> NeedsView {
         let n = p.needs;
         NeedsView {
+            fatigue: p.recovery.fatigue(),
+            melee_ticks: p.recovery.melee_ticks(),
+            rest: p.rest_view(),
             food: n.food,
             water: n.water,
             damage_in: if n.starving() {
@@ -161,7 +170,13 @@ impl VoxelWorld {
             return;
         }
         let request_id = r.request_id;
-        let result = self.apply_needs(id, r);
+        let result = match r.action {
+            NeedsAction::StartRest => self.players.get_mut(&id).unwrap().start_rest(request_id),
+            NeedsAction::CancelRest { action_id } => {
+                self.players.get_mut(&id).unwrap().cancel_rest(action_id)
+            }
+            _ => self.apply_needs(id, r),
+        };
         self.players.get_mut(&id).unwrap().needs_reply =
             (request_id, result.unwrap_or_else(|e| e.to_string()));
     }
@@ -184,6 +199,7 @@ impl VoxelWorld {
             Ok(())
         };
         let message = match r.action {
+            NeedsAction::StartRest | NeedsAction::CancelRest { .. } => unreachable!(),
             NeedsAction::Use { slot, item_id } => {
                 let cell = bag.slots.get_mut(slot as usize).context("无效槽位。")?;
                 let item = cell
@@ -276,6 +292,66 @@ mod tests {
             revision,
             action,
         }
+    }
+
+    #[test]
+    fn rest_checks_life_order_and_nutrition_without_skipping_time() {
+        let (mut w, _rx) = world();
+        let p = w.players.get_mut(&1).unwrap();
+        p.hp = 90;
+        p.needs.water = 6000;
+        let start = |id| request(id, 0, NeedsAction::StartRest);
+        let cancel = |id, action_id| request(id, 0, NeedsAction::CancelRest { action_id });
+        w.needs_request(1, start(1));
+        w.needs_request(1, start(2));
+        w.chat(1, "hello".into()).unwrap();
+        for _ in 0..151 {
+            w.tick();
+        }
+        let p = &w.players[&1];
+        assert_eq!(w.clock.elapsed_ticks(), 151);
+        assert_eq!(p.hp, 90);
+        assert!(p.needs.food < FULL && p.needs.water < 6000);
+        let view = p.rest_view().unwrap();
+        assert!(view.healing_blocked);
+        assert_eq!(
+            (view.action_id, view.remaining_seconds, view.heal_in),
+            (1, 175, 5)
+        );
+        w.needs_request(1, cancel(3, 1));
+        w.needs_request(1, start(4));
+        w.needs_request(1, cancel(5, 1));
+        w.needs_request(1, cancel(4, 4));
+        w.needs_request(
+            1,
+            NeedsRequest {
+                generation: 2,
+                ..cancel(6, 4)
+            },
+        );
+        assert_eq!(w.players[&1].rest_view().unwrap().action_id, 4);
+        assert_eq!(w.players[&1].last_seq, 0);
+        w.chat(1, "/spawn".into()).unwrap();
+        assert!(w.players[&1].rest.is_none());
+        w.tick();
+        let p = w.players.get_mut(&1).unwrap();
+        p.needs.water = FULL;
+        p.needs.food = 6000;
+        w.needs_request(1, start(6));
+        w.tick();
+        assert!(w.players[&1].rest_view().unwrap().healing_blocked);
+        let p = w.players.get_mut(&1).unwrap();
+        p.needs.food = 0;
+        p.needs.damage_ticks = GRACE - 1;
+        w.tick();
+        assert_eq!(w.players[&1].hp, 88);
+        assert!(w.players[&1].rest.is_none());
+        w.mode = GameMode::Sandbox;
+        w.needs_request(1, start(7));
+        let before = w.players[&1].recovery;
+        w.tick();
+        assert!(w.players[&1].rest.is_none());
+        assert_eq!(w.players[&1].recovery, before);
     }
 
     #[test]
@@ -461,6 +537,9 @@ mod tests {
         w.tick();
         let before = w.players[&1].needs;
         assert!(before.food_cost > 0);
+        let recovery = w.players[&1].recovery;
+        w.needs_request(1, request(2, 1, NeedsAction::StartRest));
+        assert!(w.players[&1].rest.is_some());
         w.unregister_player(1);
         for _ in 0..30 {
             w.tick();
@@ -472,6 +551,8 @@ mod tests {
             .register_profile(4, [1; 16], "again".into(), tx)
             .unwrap();
         assert_eq!(loaded.players[&4].needs, before);
+        assert_eq!(loaded.players[&4].recovery, recovery);
+        assert!(loaded.players[&4].rest.is_none());
         assert_eq!(
             loaded.players[&4].inventory.slots[1],
             Some(stack(RATION, 3))

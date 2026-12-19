@@ -15,6 +15,19 @@ impl GameBridge {
     }
 
     #[func]
+    fn rest(&mut self, current_action: i64) -> bool {
+        use exa_protocol::NeedsAction;
+        let Ok(action_id) = u64::try_from(current_action) else {
+            return false;
+        };
+        self.session.needs(if action_id == 0 {
+            NeedsAction::StartRest
+        } else {
+            NeedsAction::CancelRest { action_id }
+        })
+    }
+
+    #[func]
     fn claim_provisions(&mut self) -> bool {
         self.session.needs(exa_protocol::NeedsAction::Claim)
     }

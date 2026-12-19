@@ -47,6 +47,7 @@ just client
 | 左键 / 右键 | 破坏方块或拆除空设备并收回 / 放置当前快捷栏物品 |
 | F / G / E | 近战 / 拾取 / 打开箱子或设备面板 |
 | U / H / K（仅生存） | 使用当前快捷栏食水 / 瞄准近处水面直饮或草地、树叶采果 / 在出生区领取应急食水 |
+| Z（仅生存） | 原地短休，再按一次结束 |
 | Tab | 打开或关闭背包，点「行动记录与聊天」查看日志并输入消息，点「返回背包」切回 |
 | 1–9 / 滚轮 | 选择快捷栏槽位 |
 | 物品栏左键或拖动 | 移动、合并或整组交换 |
@@ -66,6 +67,14 @@ just client
 - **出生区**　可用 `/spawn` 返回，在出生中心 12 米内按 K 领取一份口粮和一份水。每个 UUID 独立计算，间隔 30 个世界分钟，换代或重开不会刷新。背包装不下整份时可以腾出空间再领。
 - **野外**　瞄准 3 米内没有遮挡的水面按 H 补满水分。瞄准草方块或树叶按 H 采一份野果，不破坏地形。每人间隔 5 分钟，每片 8×8 米区域供所有人共享，10 分钟后再生。拆放方块不重置计时。
 - **警告**　打开菜单或背包时继续消耗，个人离线或死亡后停止。持续移动约 20 分钟出现口渴、33 分钟出现饥饿，约 50 和 83 分钟分别耗尽。任一项归零后有 60 秒补救时间，之后每 5 秒扣 2 HP，直至两项都恢复到零以上。两项同时为零只扣一次。
+
+### 疲劳与短休
+
+左下角显示疲劳值。持续走动约 30 分钟会达到 60%，跳跃、挖到方块和近战命中会加快积累。疲劳达到 60% 和 90% 时，近战间隔从 0.4 秒依次增加到 0.6 秒和 0.8 秒。达到上限仍能移动、跳跃和战斗。
+
+落地站稳后按 **Z**，短休最多 3 分钟。30 秒减轻 18 个百分点，60 秒减轻 36 个百分点，从满疲劳到清零约需 167 秒。饱食和水分都高于 60% 时，每累计休息 5 秒恢复 1 HP。饥饿或口渴会暂停回血，仍能消除疲劳。短休期间食水照常消耗，敌人仍会靠近和攻击，先找安全位置。
+
+移动、跳跃、攻击、采掘、放置、受伤、传回出生点或再按 **Z** 都会结束短休。聊天、打开背包或菜单不会暂停计时，也不会跳过夜晚。离线或死亡后身体停止结算。重连保留疲劳和已累计的回血时间，需要重新按 Z 开始短休。下一代从零疲劳开始，领取和采果冷却照旧。
 
 ### 生存角色与遗物
 
@@ -104,7 +113,8 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 - **备份世界**　每 30 秒及断线时请求保存，正常退出会等待写盘。停服后一起复制 `world3d.bin` 和同目录的 `world3d.chunks/`、`world3d.players/`、`world3d.entities/`、`world3d.industry/`。恢复时使用同一套文件，区块目录须包含区域文件。
 - **升级旧档**　旧版 `DNG3D001` 世界先完整校验并备份清单与已有归档目录（`.vN.bak*`），下次成功保存时升级。版本 1–15 按沙盒迁移，版本 16 起由存档决定模式。回退须恢复整套旧备份。缺失或损坏的归档会阻止加载。二维 `save/world.bin` 不自动迁移或覆盖。当前[世界版本](server/src/voxel/regions.rs)见 `WORLD_VERSION`。
-- **物品兼容**　协议 26 的服务端在登录时下发[物品定义](server/assets/items/README.md)。世界 v20 的生存清单同时保存角色世代、死亡时间、遗物包、饱食水分、消耗余量和补给计时。协议 25 客户端与新服务端不兼容，请同时更新。v19 升级保留 HP、世代、死亡与遗物，旧角色从满饱食、满水分开始。升级 v16–18 的生存存档时老角色归为第一代，保留原背包与已记录的工具 UUID 和耐久。v1–16 的已知旧名按表转换，未知名称保留原文，可转移但不能放置。升级前请确认磁盘能容纳完整备份。
+- **版本兼容**　协议 27 在登录时下发[物品定义](server/assets/items/README.md)，旧客户端与新服务端不兼容，请同时更新。世界 v21 在 v20 生存清单末尾按玩家 UUID 追加世代、疲劳及回血余量。旧角色从零疲劳和零回血进度开始，保留 v20 的饱食水分、消耗和扣血余量、领取与采果记录、HP、物品实例、世代、死亡时间和遗物。短休动作不入档。
+- **早期存档**　v19 升级保留 HP、世代、死亡与遗物，旧角色从满饱食、满水分开始。升级 v16–18 的生存存档时老角色归为第一代，保留原背包与已记录的工具 UUID 和耐久。v1–16 的已知旧名按表转换，未知名称保留原文，可转移但不能放置。升级前请确认磁盘能容纳完整备份。
 - **保留角色**　换电脑时复制 `%APPDATA%\exa\client.uuid`，也可用 `EXA_IDENTITY_PATH` 指定。改昵称不换角色，同一 UUID 不能同时登录。仅有旧 `Dungeon3D\client.uuid` 时继续使用。UUID 不提供账号认证。
 - **设置与设计**　`settings.cfg` 和 `column-design.json` 位于 `%APPDATA%\Godot\app_userdata\exa\`。新文件不存在时沿用旧 `Dungeon 3D` 目录中的对应文件。
 
@@ -272,10 +282,12 @@ Remove-Item Env:EXA_V7, Env:EXA_SETTINGS_PATH
 | --- | --- |
 | 格式、严格 Clippy、Rust 测试、构建 | `just check`、`just test`、`just build` |
 | 真实 QUIC、扩展加载、双桥接实例 | `just test-multiplayer`、`just godot-smoke`、`just godot-multiplayer` |
-| 生存领取、饮食、采果、死亡、重开、创建下一代、取回遗物 | `just godot-survival`、`just godot-survival-graphics` |
+| 生存领取、饮食、采果、短休与打断、死亡、重开、创建下一代、取回遗物 | `just godot-survival`、`just godot-survival-graphics` |
 | 箱子、编辑、指令 | `just godot-containers`、`just godot-editing`、`just godot-commands` |
 | 工业回路、换热、单元运行 | `just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`，追加 `-graphics` 做图形检查 |
 | 画面、2 公里远景、短程流送 | `just godot-visuals`、`just godot-distant`、`just godot-streaming-perf` |
+
+生存图形测试使用虚拟输入，截图目录见 `SURVIVAL_EVIDENCE`。`just test-multiplayer` 覆盖真实 QUIC 下单人休息、另一人活动、过期取消和断线重连。用 `cargo test -p exa-server --lib --jobs 2 -- voxel::recovery:: voxel::needs:: voxel::survival:: voxel::editing::` 检查疲劳阈值、同一步受伤与回血、存档迁移和坏档保护。
 
 在 Windows 图形桌面依次执行以下命令。先运行 `just test` 或 `just godot-ecology` 生成生态点文件。
 
