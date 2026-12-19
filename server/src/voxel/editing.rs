@@ -100,12 +100,21 @@ impl VoxelWorld {
             );
             (hit.position, AIR)
         };
+        let new_revision = if block == CHEST {
+            anyhow::ensure!(!self.containers.contains_key(&position), "箱子位置冲突。");
+            let retired = self.retired_chests.get(&position).copied().unwrap_or(0);
+            anyhow::ensure!(retired < i64::MAX as u64, "箱子版本已耗尽。");
+            retired + 1
+        } else {
+            0
+        };
         // Commit terrain, container and inventory together after all checks pass.
         self.terrain.set(position, block);
         self.distant
             .invalidate([position[0].div_euclid(16), position[2].div_euclid(16)]);
         if c.expected == CHEST && !c.place {
-            self.containers.remove(&position);
+            let previous = self.containers.remove(&position).expect("checked chest");
+            self.retired_chests.insert(position, previous.revision);
             for player in self.players.values_mut() {
                 if player.open_container == Some(position) {
                     player.open_container = None;
@@ -114,11 +123,12 @@ impl VoxelWorld {
             }
         }
         if block == CHEST {
+            self.retired_chests.remove(&position);
             self.containers.insert(
                 position,
                 ContainerSnapshot {
                     position,
-                    revision: 0,
+                    revision: new_revision,
                     items: vec![],
                 },
             );
@@ -419,7 +429,32 @@ mod tests {
         w.tick += 6;
         w.apply_block_edit(1, command(&w, true)).unwrap();
         assert_eq!(w.terrain.get(pos), CHEST);
-        assert_eq!(w.containers[&pos].revision, 0);
+        assert_eq!(w.containers[&pos].revision, 5);
+        // A delayed deposit may arrive after the observer reopens the new chest.
+        let observer = w.players.get_mut(&2).unwrap();
+        observer.body.position = [11.5, 1., 9.5];
+        observer.inventory.slots[0] = Some(InventoryEntry {
+            item_id: "exa:stone".into(),
+            quantity: 1,
+            instance: None,
+        });
+        let before = observer.inventory.clone();
+        w.container_command(2, ContainerCommand::Open { position: pos });
+        assert_eq!(w.players[&2].open_container, Some(pos));
+        w.container_command(
+            2,
+            ContainerCommand::Transfer {
+                position: pos,
+                revision: 4,
+                inventory_revision: before.revision,
+                slot: 0,
+                target: None,
+                quantity: 1,
+                deposit: true,
+            },
+        );
+        assert!(w.players[&2].container_error.contains("变化"));
+        assert_eq!(w.players[&2].inventory, before);
         assert!(w.containers[&pos].items.is_empty());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("world3d.bin");

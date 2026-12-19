@@ -1,3 +1,5 @@
+use super::VoxelWorld;
+use anyhow::ensure;
 use exa_protocol::*;
 use exa_simulation::grid::Grid;
 
@@ -62,18 +64,18 @@ pub(super) fn spawn_sites(map: &Grid) -> Vec<[f32; 3]> {
         .collect()
 }
 
-pub(super) fn generate(seed: u64) -> anyhow::Result<Grid> {
-    let mut map = Grid::unknown();
+pub(super) fn generate(world: &mut VoxelWorld) -> anyhow::Result<()> {
     // Usually the first 4x4 columns suffice. Expand only if the origin is water
     // or lacks safe ground. Never create an artificial island/platform fallback.
     for radius in 0..=4 {
         for z in -radius..4 + radius {
             for x in -radius..4 + radius {
-                ensure_column(&mut map, seed, [x, z])?;
+                world.ensure_column([x, z])?;
             }
         }
-        if spawn_sites(&map).len() >= 64 {
-            return Ok(map);
+        world.spawn_sites = spawn_sites(&world.terrain);
+        if world.spawn_sites.len() >= 64 {
+            return Ok(());
         }
     }
     anyhow::bail!("出生区域没有足够的安全陆地，请使用其他世界种子。")
@@ -83,7 +85,48 @@ pub(super) fn validate_structures() -> anyhow::Result<()> {
     structures::catalog().map(|_| ())
 }
 
-/// World-coordinate generation is independent of exploration order.
+impl VoxelWorld {
+    /// Only the authority creates inventory. Stage all eight sections and all
+    /// anchors before exposing any of them to streaming or checkpoints.
+    pub(super) fn ensure_column(&mut self, c: [i32; 2]) -> anyhow::Result<()> {
+        if !valid_column(c) || self.terrain.has_column(c) {
+            return Ok(());
+        }
+        let mut blocks = ecology::column(self.world_seed, c);
+        let mut containers = Vec::new();
+        structures::apply_column(self.world_seed, c, &mut blocks, Some(&mut containers))?;
+        let mut staged = Grid::unknown();
+        for (y, section) in blocks.as_chunks::<4096>().0.iter().enumerate() {
+            let origin = [c[0] * 16, y as i32 * 16, c[1] * 16];
+            ensure!(
+                !self.terrain.blocks.contains_key(&origin) && staged.apply_chunk(origin, section),
+                "invalid or partially explored column"
+            );
+        }
+        ensure!(staged.has_column(c), "incomplete column");
+        for chest in &containers {
+            ensure!(
+                !self.containers.contains_key(&chest.position)
+                    && staged.get(chest.position) == CHEST,
+                "conflicting structure container"
+            );
+            for tool in chest.items.iter().filter_map(|i| i.instance) {
+                ensure!(
+                    !self.restored_instances.contains(&tool.uuid),
+                    "structure tool already exists in archive"
+                );
+            }
+        }
+        self.terrain.blocks.extend(staged.blocks);
+        self.containers
+            .extend(containers.into_iter().map(|c| (c.position, c)));
+        self.distant.invalidate(c);
+        Ok(())
+    }
+}
+
+/// Geometry-only fixture helper, never used to explore an authoritative world.
+#[cfg(test)]
 pub(super) fn ensure_column(map: &mut Grid, seed: u64, c: [i32; 2]) -> anyhow::Result<()> {
     if map.has_column(c) || !valid_column(c) {
         return Ok(());
@@ -100,6 +143,6 @@ pub(super) fn ensure_column(map: &mut Grid, seed: u64, c: [i32; 2]) -> anyhow::R
 pub(super) fn build_column(seed: u64, c: [i32; 2]) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(valid_column(c), "invalid terrain column");
     let mut blocks = ecology::column(seed, c);
-    structures::apply_column(seed, c, &mut blocks)?;
+    structures::apply_column(seed, c, &mut blocks, None)?;
     Ok(blocks)
 }

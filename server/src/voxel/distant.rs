@@ -547,6 +547,30 @@ mod tests {
     }
 
     #[test]
+    fn village_preview_renders_chest_without_committing_any_inventory() {
+        let mut w = VoxelWorld::new(12345).unwrap();
+        let c = [59, -92];
+        let _rx = observer(&mut w, 1, [63, -92], 64);
+        let before = w.containers.clone();
+        let (_dir, path) = save_path();
+        w.set_save_path(path.clone());
+        let outputs = build_batch(single(&mut w, c), &AtomicBool::new(false));
+        assert_eq!(
+            outputs[0].summary.get(1).unwrap()[1 + 16 * (11 + 16 * 36)],
+            CHEST
+        );
+        w.apply_distant(outputs);
+        assert_eq!(w.containers, before);
+        assert!(!w.terrain.has_column(c) && !path.exists());
+        w.save(&path).unwrap();
+        let mut w = VoxelWorld::load(&path).unwrap();
+        assert_eq!(w.containers, before);
+        assert!(!w.terrain.has_column(c));
+        w.ensure_column(c).unwrap();
+        assert!(!w.containers[&[945, 36, -1461]].items.is_empty());
+    }
+
+    #[test]
     fn unknown_exact_preview_does_not_explore_or_save_and_child_can_arrive_first() {
         let mut world = VoxelWorld::fixture(17);
         let mut rx = observer(&mut world, 1, [-20, 10], 64);

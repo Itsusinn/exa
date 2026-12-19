@@ -194,8 +194,7 @@ impl VoxelWorld {
                     for x in -1..=1 {
                         let column = [center[0] + x, center[1] + z];
                         if valid_column(column) && !self.terrain.has_column(column) {
-                            terrain::ensure_column(&mut self.terrain, self.world_seed, column)?;
-                            self.distant.invalidate(column);
+                            self.ensure_column(column)?;
                         }
                     }
                 }

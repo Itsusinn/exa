@@ -68,6 +68,10 @@ pub(crate) fn split_key(key: &str) -> Result<(&str, Option<ItemInstance>)> {
 pub(crate) struct InstanceCheck(std::collections::HashSet<[u8; 16]>);
 
 impl InstanceCheck {
+    pub(crate) fn contains(&self, id: &[u8; 16]) -> bool {
+        self.0.contains(id)
+    }
+
     pub(crate) fn check(
         &mut self,
         id: &str,

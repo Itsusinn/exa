@@ -20,6 +20,8 @@ pub use regions::Checkpoint;
 #[cfg(test)]
 mod legacy_fixture;
 #[cfg(test)]
+mod loot_tests;
+#[cfg(test)]
 mod spawn_tests;
 mod streaming;
 mod survival;
@@ -159,6 +161,12 @@ pub struct VoxelWorld {
     dirty_chunks: BTreeSet<[i32; 3]>,
     distant: distant::State,
     containers: BTreeMap<[i32; 3], ContainerSnapshot>,
+    // Live starter tools are UUIDv4. Generated UUIDv8 tools encode their
+    // unique source voxel and draw, but imported IDs can be arbitrary.
+    restored_instances: crate::items::InstanceCheck,
+    // Pending commands cannot outlive a connection. Keep the last revision
+    // of each demolished chest until the cell gets a new chest.
+    retired_chests: BTreeMap<[i32; 3], u64>,
     saved_players: BTreeMap<[u8; 16], crate::player_data::PlayerData>,
     save_path: Option<std::path::PathBuf>,
     checkpoints: regions::Checkpoints,
@@ -202,7 +210,8 @@ impl VoxelWorld {
     }
 
     pub fn new(seed: u64) -> Result<Self> {
-        let mut world = Self::with_map(seed, terrain::generate(seed)?)?;
+        let mut world = Self::with_map(seed, Grid::unknown())?;
+        terrain::generate(&mut world)?;
         world.npcs.clear();
         let spawn = *world.spawn_sites.first().context("no safe spawn surface")?;
         world.items[0].position = spawn;
@@ -230,8 +239,17 @@ impl VoxelWorld {
                     .min_by(|a, b| distance(*a, spawn).total_cmp(&distance(*b, spawn)))
             });
         if let Some(position) = chest {
-            world.terrain.set(position.map(|v| v.floor() as i32), CHEST);
-            world.containers = containers::empty_containers(&world.terrain);
+            let position = position.map(|v| v.floor() as i32);
+            anyhow::ensure!(world.terrain.get(position) == AIR, "spawn chest conflict");
+            world.terrain.set(position, CHEST);
+            world.containers.insert(
+                position,
+                ContainerSnapshot {
+                    position,
+                    revision: 0,
+                    items: vec![],
+                },
+            );
         }
         let mut positions = Vec::new();
         for p in world.spawn_sites.iter().copied() {
@@ -317,6 +335,8 @@ impl VoxelWorld {
             dirty_chunks: BTreeSet::new(),
             distant: distant::State::default(),
             containers,
+            restored_instances: Default::default(),
+            retired_chests: BTreeMap::new(),
             saved_players: BTreeMap::new(),
             save_path: None,
             checkpoints: regions::Checkpoints::default(),

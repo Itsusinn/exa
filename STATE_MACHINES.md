@@ -53,6 +53,7 @@
 | --- | --- | --- |
 | 权威近区 | [StreamStep](server/src/voxel/streaming.rs) 每步由位置、已发送列和剩余容量选择卸载、整列加载、暂缓或已同步 | 先卸后装。生产队列为实时更新保留一半容量，整列先预留 8 个槽。持续拥堵使实时队列满时仍移除慢客户端 |
 | 近区网格 | [Near 与 Worker](godot-extension/src/terrain/near.rs) 分别管理待建、在途、可领取的段，以及 Dormant、Running、Failed 工作者 | 世代变化撤销旧槽位。邻块、卸载或设备几何变化撤销结果。空段也是有效交接 |
+| 村庄储藏箱 | [权威列生成](server/src/voxel/terrain.rs)只在整列未知时创建方块和[库存](server/src/voxel/loot.rs)。打开和转移共用[箱子事务](server/src/voxel/containers.rs)，检查世代、可达性及箱子和背包两个版本 | 搜空仍保存箱子，拆除后列仍已探索。同次服务端运行中保留已拆箱子的末次版本，原地重建从下一版开始。断线后旧会话请求失效 |
 | 远景生成 | [服务端调度](server/src/network/distant.rs) 持有批次和列占用记录。[DistantCache](client-core/src/distant.rs) 区分目标、缓存与待重建块 | 失败或部分返回都释放批次占用。临时预览不进入探索、碰撞和存档 |
 | 远景网格 | [MeshSlot](client/src/distant.rs) 从 Idle → Building → Ready → Idle。失效转 Cancelling，故障转 Failed | 取消后等工作端回执。代次、目标或修订失效不得发布。普通移动可复用仍有效的块 |
 | 显示覆盖 | [覆盖选择](godot/src/distant_coverage.gd) 与[显示缓存](godot/src/distant_view.gd) 区分可用、选中和临时回退 | 子层未齐时保留可用父层。近区列收到八段上传才接管。无完整覆盖时单独报告比例 |

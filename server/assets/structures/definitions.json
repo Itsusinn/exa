@@ -7,12 +7,15 @@
       "biomes": ["grassland", "forest", "taiga", "desert", "snow"],
       "terrain_adaptation": "terrace", "max_slope": 7, "max_distance_from_center": 24,
       "pieces": [
-        { "offset": [0,0], "rotation": 0, "pool": [{ "template": "village_paths", "weight": 1 }] },
-        { "offset": [0,0], "rotation": 0, "pool": [{ "template": "well", "weight": 1 }] },
-        { "offset": [-11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
-        { "offset": [11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
-        { "offset": [-11,11], "rotation": 2, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
-        { "offset": [11,11], "rotation": 2, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] }
+        { "id": "paths", "offset": [0,0], "rotation": 0, "pool": [{ "template": "village_paths", "weight": 1 }] },
+        { "id": "well", "offset": [0,0], "rotation": 0, "pool": [{ "template": "well", "weight": 1 }] },
+        { "id": "north_west", "containers": [
+            { "id": "pantry", "at": [-2,1,2], "table": "pantry", "rolls": 4 }
+          ],
+          "offset": [-11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
+        { "id": "north_east", "offset": [11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
+        { "id": "south_west", "offset": [-11,11], "rotation": 2, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] },
+        { "id": "south_east", "offset": [11,11], "rotation": 2, "pool": [{ "template": "cottage", "weight": 2 }, { "template": "hall", "weight": 1 }] }
       ]
     },
     {
@@ -20,16 +23,16 @@
       "biomes": ["grassland", "forest", "taiga", "snow"],
       "terrain_adaptation": "terrace", "max_slope": 8, "max_distance_from_center": 24,
       "pieces": [
-        { "offset": [0,0], "rotation": 0, "pool": [{ "template": "courtyard", "weight": 1 }] },
-        { "offset": [0,-17], "rotation": 0, "pool": [{ "template": "wall", "weight": 1 }] },
-        { "offset": [-17,0], "rotation": 1, "pool": [{ "template": "wall", "weight": 1 }] },
-        { "offset": [17,0], "rotation": 1, "pool": [{ "template": "wall", "weight": 1 }] },
-        { "offset": [0,17], "rotation": 0, "pool": [{ "template": "gate", "weight": 1 }] },
-        { "offset": [-17,-17], "rotation": 0, "pool": [{ "template": "tower", "weight": 1 }] },
-        { "offset": [17,-17], "rotation": 1, "pool": [{ "template": "tower", "weight": 1 }] },
-        { "offset": [17,17], "rotation": 2, "pool": [{ "template": "tower", "weight": 1 }] },
-        { "offset": [-17,17], "rotation": 3, "pool": [{ "template": "tower", "weight": 1 }] },
-        { "offset": [0,-5], "rotation": 0, "pool": [{ "template": "keep", "weight": 1 }] }
+        { "id": "court", "offset": [0,0], "rotation": 0, "pool": [{ "template": "courtyard", "weight": 1 }] },
+        { "id": "north", "offset": [0,-17], "rotation": 0, "pool": [{ "template": "wall", "weight": 1 }] },
+        { "id": "west", "offset": [-17,0], "rotation": 1, "pool": [{ "template": "wall", "weight": 1 }] },
+        { "id": "east", "offset": [17,0], "rotation": 1, "pool": [{ "template": "wall", "weight": 1 }] },
+        { "id": "gate", "offset": [0,17], "rotation": 0, "pool": [{ "template": "gate", "weight": 1 }] },
+        { "id": "nw", "offset": [-17,-17], "rotation": 0, "pool": [{ "template": "tower", "weight": 1 }] },
+        { "id": "ne", "offset": [17,-17], "rotation": 1, "pool": [{ "template": "tower", "weight": 1 }] },
+        { "id": "sw", "offset": [17,17], "rotation": 2, "pool": [{ "template": "tower", "weight": 1 }] },
+        { "id": "se", "offset": [-17,17], "rotation": 3, "pool": [{ "template": "tower", "weight": 1 }] },
+        { "id": "keep", "offset": [0,-5], "rotation": 0, "pool": [{ "template": "keep", "weight": 1 }] }
       ]
     }
   ]

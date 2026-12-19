@@ -89,21 +89,19 @@ impl VoxelWorld {
             };
             // Reserve the entire batch before generating a column or committing
             // its subscription. There is no partial-column send on saturation.
-            let Ok(permits) = p.tx.try_reserve_many(SECTIONS_PER_COLUMN) else {
+            let tx = p.tx.clone();
+            let Ok(permits) = tx.try_reserve_many(SECTIONS_PER_COLUMN) else {
                 continue;
             };
             if !self.terrain.has_column(column) {
                 if generation_budget == 0 {
                     continue;
                 }
-                if let Err(error) =
-                    terrain::ensure_column(&mut self.terrain, self.world_seed, column)
-                {
+                if let Err(error) = self.ensure_column(column) {
                     tracing::error!(%error, "structure generation failed");
                     continue;
                 }
                 generation_budget -= 1;
-                self.distant.invalidate(column);
             }
             for (permit, y) in permits.zip((0..WORLD_HEIGHT).step_by(16)) {
                 let origin = [column[0] * 16, y, column[1] * 16];
@@ -112,7 +110,11 @@ impl VoxelWorld {
                     blocks: self.terrain.chunk(origin),
                 });
             }
-            p.sent_columns.insert(column);
+            self.players
+                .get_mut(&id)
+                .unwrap()
+                .sent_columns
+                .insert(column);
         }
     }
 }

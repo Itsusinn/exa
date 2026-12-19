@@ -84,6 +84,7 @@ impl VoxelWorld {
                 item.instance = restore(&mut item.item_id, 1)?;
             }
         }
+        self.restored_instances = instances;
         Ok(())
     }
 

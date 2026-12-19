@@ -29,6 +29,45 @@ func aim(point: Vector3) -> void:
 	var offset: Vector3 = point-scene.state.body_position-Vector3(0,1.58,0)
 	scene.yaw = atan2(offset.x,-offset.z)
 	scene.pitch = atan2(offset.y,Vector2(offset.x,offset.z).length())
+func check_pantry(pantry: Dictionary) -> void:
+	var stand := Vector3(pantry.stand[0]+0.5,pantry.stand[1],pantry.stand[2]+0.5)
+	var target := Vector3(pantry.position[0]+0.5,pantry.position[1]+0.5,pantry.position[2]+0.5)
+	await create_timer(0.6).timeout
+	scene.bridge.send_chat("/tp %s %s %s" % [stand.x,stand.y,stand.z])
+	if not await settle(func(): return scene.state.body_position.distance_to(stand)<0.1 and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty()):
+		check(false,"reach village pantry")
+		return
+	scene.hud.show()
+	aim(target)
+	scene._open_container()
+	if not await settle(func(): return scene.hud.container_open and not scene.state.container.get("items",[]).is_empty()):
+		check(false,"open stocked village pantry through crosshair")
+		return
+	var first: Dictionary = scene.state.container.items[0]
+	check(first.item_id=="exa:crowbar" and first.get("durability")==15,"pantry shows a worn crowbar")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(folder.path_join("pantry.png"))==OK,"save pantry screenshot")
+	var count: int = scene.state.container.items.size()
+	for i in range(count):
+		var previous: int = scene.state.inventory_revision
+		scene.hud.container_panel.chest_slots[0].activated.emit("chest",0,MOUSE_BUTTON_LEFT,true)
+		if not await settle(func(): return scene.state.inventory_revision>previous and scene.state.container.get("items",[]).size()==count-i-1):
+			check(false,"withdraw village stack")
+			return
+	var tool_id: String = first.get("instance_id","")
+	check(not tool_id.is_empty() and scene.state.inventory_slots[1].get("instance_id")==tool_id,"withdrawal preserves tool identity")
+	scene._leave_game(false)
+	check(await settle(func(): return scene.pending_action.is_empty()),"save emptied pantry")
+	scene._singleplayer()
+	if not await settle(func(): return scene.state.ready and scene.state.body_position.distance_to(stand)<0.1 and scene.state.loaded_sections==392):
+		check(false,"reopen pantry world")
+		return
+	aim(target)
+	scene._open_container()
+	check(await settle(func(): return scene.hud.container_open and scene.state.container.get("items",[null]).is_empty()),"reopened pantry stays empty")
+	check(scene.state.inventory_slots[1].get("instance_id")==tool_id and scene.state.inventory_slots[1].get("durability")==15,"withdrawn tool persists in backpack")
+
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/structures-graphics-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -98,6 +137,9 @@ func run() -> void:
 	aim(target)
 	check(scene.bridge.block_target(scene.yaw,scene.pitch).get("position")!=selected.get("position"),"mined village wall remains absent after restart")
 	check(scene.state.inventory_slots[0].get("quantity",0)==1,"collected building block persists")
+	for site in sites:
+		if site.name=="village-positive":
+			await check_pantry(site.pantry)
 	scene._leave_game(false)
 	check(await settle(func(): return scene.pending_action.is_empty()),"reopened world closes")
 	var file := FileAccess.open(folder.path_join("metrics.json"),FileAccess.WRITE)

@@ -6,6 +6,9 @@ use exa_protocol::*;
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::OnceLock};
 
+#[path = "loot.rs"]
+mod loot;
+const LOOT: &str = include_str!("../../assets/structures/loot.json");
 const DEFINITIONS: &str = include_str!("../../assets/structures/definitions.json");
 const TEMPLATES: &str = include_str!("../../assets/structures/templates.json");
 
@@ -17,6 +20,8 @@ pub(super) struct Catalog {
     structures: Vec<Definition>,
     #[serde(skip)]
     templates: BTreeMap<String, Template>,
+    #[serde(skip)]
+    loot: loot::Loot,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +49,9 @@ enum Adaptation {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Piece {
+    id: String,
+    #[serde(default)]
+    containers: Vec<loot::Anchor>,
     offset: [i32; 2],
     rotation: u8,
     pool: Vec<Choice>,
@@ -73,6 +81,7 @@ impl Catalog {
     fn parse(definitions: &str, templates: &str) -> Result<Self> {
         let mut c: Self =
             serde_json::from_str(definitions).context("structure definitions JSON")?;
+        c.loot = loot::Loot::parse(LOOT)?;
         c.templates = serde_json::from_str(templates).context("structure templates JSON")?;
         ensure!(c.version == 1, "unsupported structure catalog version");
         let p = &c.placement;
@@ -107,7 +116,7 @@ impl Catalog {
                     .position(|id| *id == f.block)
                     .with_context(|| format!("unknown block {} in {name}", f.block))?
                     as u8;
-                // Stateful blocks need a block-entity generation pass before enabling them.
+                // Only explicit anchors may emit stateful blocks.
                 ensure!(
                     f.block_id != CHEST,
                     "chest templates require container generation"
@@ -121,7 +130,7 @@ impl Catalog {
         let mut ids = std::collections::BTreeSet::new();
         for d in &c.structures {
             ensure!(
-                !d.id.is_empty() && ids.insert(&d.id),
+                loot::valid_key(&d.id) && ids.insert(&d.id),
                 "duplicate/empty structure ID"
             );
             ensure!(
@@ -138,7 +147,12 @@ impl Catalog {
                 !d.pieces.is_empty() && d.pieces.len() <= 64,
                 "invalid piece count"
             );
+            let mut pieces = std::collections::BTreeSet::new();
             for piece in &d.pieces {
+                ensure!(
+                    loot::valid_key(&piece.id) && pieces.insert(&piece.id),
+                    "invalid or duplicate piece ID"
+                );
                 ensure!(
                     piece.rotation < 4 && piece.offset.iter().all(|v| (-r..=r).contains(v)),
                     "invalid piece transform"
@@ -167,8 +181,72 @@ impl Catalog {
                     }
                 }
             }
+            c.validate_anchors(d)?;
         }
         Ok(c)
+    }
+
+    // Check all alternatives in the common (unrotated) site frame. A different
+    // piece must never change the floor or paint over an anchor, even with air.
+    fn validate_anchors(&self, d: &Definition) -> Result<()> {
+        let mut occupied = std::collections::BTreeSet::new();
+        for piece in &d.pieces {
+            ensure!(piece.containers.len() <= 8, "too many anchors");
+            let mut ids = std::collections::BTreeSet::new();
+            for anchor in &piece.containers {
+                self.loot.check(anchor)?;
+                ensure!(ids.insert(&anchor.id), "duplicate anchor ID");
+                let [x, y, z] = anchor.at;
+                ensure!(
+                    (-32..=32).contains(&x) && (-32..=32).contains(&z) && (1..=24).contains(&y),
+                    "anchor outside template"
+                );
+                let [dx, dz] = rotate([x, z], piece.rotation);
+                let sx = dx + piece.offset[0];
+                let sz = dz + piece.offset[1];
+                ensure!(
+                    sx.abs().max(sz.abs()) <= d.max_distance_from_center - 4
+                        && occupied.insert([sx, y, sz]),
+                    "overlapping or out of bounds anchor"
+                );
+                for other in &d.pieces {
+                    let [u, v] = rotate(
+                        [sx - other.offset[0], sz - other.offset[1]],
+                        4 - other.rotation,
+                    );
+                    for choice in &other.pool {
+                        let block = |h| {
+                            self.templates[&choice.template]
+                                .fills
+                                .iter()
+                                .rev()
+                                .find(|f| {
+                                    [u, h, v]
+                                        .iter()
+                                        .enumerate()
+                                        .all(|(i, p)| (f.from[i]..=f.to[i]).contains(p))
+                                })
+                                .map(|f| f.block_id)
+                        };
+                        if other.id == piece.id {
+                            ensure!(
+                                block(y) == Some(AIR)
+                                    && block(y - 1).is_some_and(|b| !matches!(b, AIR | WATER)),
+                                "anchor needs empty space over a floor in {}",
+                                choice.template
+                            );
+                        } else {
+                            ensure!(
+                                block(y).is_none() && block(y - 1).is_none(),
+                                "anchor intersects {}",
+                                other.id
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -263,7 +341,12 @@ impl Catalog {
     }
 }
 
-pub(super) fn apply_column(seed: u64, column: [i32; 2], blocks: &mut [u8]) -> Result<()> {
+pub(super) fn apply_column(
+    seed: u64,
+    column: [i32; 2],
+    blocks: &mut [u8],
+    mut containers: Option<&mut Vec<ContainerSnapshot>>,
+) -> Result<()> {
     let catalog = catalog()?;
     let p = &catalog.placement;
     // Radius <= 32 voxels; a one-region halo covers all crossing structures.
@@ -276,14 +359,28 @@ pub(super) fn apply_column(seed: u64, column: [i32; 2], blocks: &mut [u8]) -> Re
                 continue;
             }
             if let Some(site) = catalog.site(seed, [x, z]) {
-                paint(catalog, seed, &site, origin, blocks);
+                paint(
+                    catalog,
+                    seed,
+                    &site,
+                    origin,
+                    blocks,
+                    containers.as_deref_mut(),
+                );
             }
         }
     }
     Ok(())
 }
 
-fn paint(c: &Catalog, seed: u64, site: &Site<'_>, origin: [i32; 2], blocks: &mut [u8]) {
+fn paint(
+    c: &Catalog,
+    seed: u64,
+    site: &Site<'_>,
+    origin: [i32; 2],
+    blocks: &mut [u8],
+    mut containers: Option<&mut Vec<ContainerSnapshot>>,
+) {
     let d = site.definition;
     let r = d.max_distance_from_center;
     let [cx, cz] = site.center;
@@ -358,6 +455,24 @@ fn paint(c: &Catalog, seed: u64, site: &Site<'_>, origin: [i32; 2], blocks: &mut
                 }
             }
         }
+        for anchor in &piece.containers {
+            let [x, y, z] = anchor.at;
+            let [dx, dz] = rotate([x, z], piece.rotation + turn);
+            let x = cx + offset[0] + dx;
+            let z = cz + offset[1] + dz;
+            if !(0..16).contains(&(x - origin[0])) || !(0..16).contains(&(z - origin[1])) {
+                continue;
+            }
+            let y = site.ground + y;
+            blocks[index(x, y, z)] = CHEST;
+            if let Some(out) = &mut containers {
+                let key = loot::keyed(
+                    hash(seed, cx, site.ground, cz),
+                    [&d.id, &piece.id, &anchor.id],
+                );
+                out.push(c.loot.roll(anchor, [x, y, z], key));
+            }
+        }
     }
 }
 
@@ -411,6 +526,21 @@ mod tests {
     fn definitions_reject_unknown_blocks_invalid_bounds_and_references() {
         Catalog::parse(DEFINITIONS, TEMPLATES).unwrap();
         for definitions in [
+            DEFINITIONS.replace("north_west", "north_east"),
+            DEFINITIONS.replace("[-2,1,2]", "[2,1,0]"),
+            DEFINITIONS.replace("[-2,1,2]", "[2147483647,1,2]"),
+            DEFINITIONS.replace("\"table\": \"pantry\"", "\"table\": \"missing\""),
+            DEFINITIONS.replace("\"rolls\": 4", "\"rolls\": 25"),
+            DEFINITIONS.replace("\"rolls\": 4", "\"rolls\": 0"),
+            DEFINITIONS.replace(
+                "\"rolls\": 4 }",
+                r#""rolls": 4 }, { "id":"second", "at":[-2,1,2], "table":"pantry", "rolls":1 }"#,
+            ),
+            DEFINITIONS.replace(
+                "\"rolls\": 4 }",
+                r#""rolls": 4 }, { "id":"pantry", "at":[-1,1,2], "table":"pantry", "rolls":1 }"#,
+            ),
+            DEFINITIONS.replace("\"offset\": [11,-11]", "\"offset\": [-11,-11]"),
             DEFINITIONS.replace("\"spacing\": 24", "\"spacing\": 8"),
             DEFINITIONS.replace("\"rotation\": 0", "\"rotation\": 4"),
             DEFINITIONS.replace("\"cottage\"", "\"missing\""),
@@ -600,7 +730,20 @@ mod tests {
                 stand.map(|v| v as f32 + 0.5),
                 &|p| grid.solid(p)
             ));
-            fixtures.push(serde_json::json!({"id":site.definition.id,
+            let pantry = (site.definition.id == "village").then(|| {
+                let position = local(&site, -13, 1, -9);
+                let stand = local(&site, -11, 1, -9);
+                assert_eq!(grid.get(position), CHEST);
+                let feet = [
+                    stand[0] as f32 + 0.5,
+                    stand[1] as f32,
+                    stand[2] as f32 + 0.5,
+                ];
+                assert!(!exa_simulation::overlaps_grid(feet, &grid));
+                assert!(exa_simulation::container_reachable(&grid, feet, position));
+                serde_json::json!({"position":position,"stand":stand})
+            });
+            fixtures.push(serde_json::json!({"id":site.definition.id,"pantry":pantry,
                 "name":format!("{}-{}",site.definition.id,if site.center[0]<0 {"negative"} else {"positive"}),
                 "center":site.center,"ground":site.ground,"edit_stand":stand,"edit_target":target,
                 "x":site.center[0]+camera[0],"y":site.ground+29,"z":site.center[1]+camera[1],
@@ -623,19 +766,20 @@ mod tests {
         for site in sites(catalog().unwrap()) {
             let columns = columns(&site);
             let mut a = VoxelWorld::new(12345).unwrap();
-            let mut b = Grid::unknown();
+            let mut b = VoxelWorld::new(12345).unwrap();
             for &col in &columns {
-                ensure_column(&mut a.terrain, 12345, col).unwrap();
+                a.ensure_column(col).unwrap();
             }
             for &col in columns.iter().rev() {
-                ensure_column(&mut b, 12345, col).unwrap();
+                b.ensure_column(col).unwrap();
             }
             for &col in &columns {
                 for y in (0..WORLD_HEIGHT).step_by(16) {
                     let o = [col[0] * 16, y, col[1] * 16];
-                    assert_eq!(a.terrain.chunk(o), b.chunk(o));
+                    assert_eq!(a.terrain.chunk(o), b.terrain.chunk(o));
                 }
             }
+            assert_eq!(a.containers, b.containers);
             let edited = local(&site, 0, 0, 0);
             a.terrain.set(edited, BASALT);
             let root =
@@ -646,21 +790,25 @@ mod tests {
             a.save(&path).unwrap();
             let mut loaded = VoxelWorld::load(&path).unwrap();
             for &col in &columns {
-                ensure_column(&mut loaded.terrain, 12345, col).unwrap();
+                loaded.ensure_column(col).unwrap();
             }
             assert_eq!(a.terrain, loaded.terrain);
+            assert_eq!(a.containers, loaded.containers);
             assert_eq!(loaded.terrain.get(edited), BASALT);
 
             // A checkpoint halfway through exploration must not prevent the
             // remaining pieces from matching the original deterministic plan.
             for &col in &columns[columns.len() / 2..] {
                 a.terrain.unload_column(col);
+                a.containers
+                    .retain(|p, _| [p[0].div_euclid(16), p[2].div_euclid(16)] != col);
             }
             a.save(&path).unwrap();
             let mut partial = VoxelWorld::load(&path).unwrap();
             for &col in &columns {
-                ensure_column(&mut partial.terrain, 12345, col).unwrap();
+                partial.ensure_column(col).unwrap();
             }
+            assert_eq!(partial.containers, b.containers);
             for &col in &columns[..columns.len() / 2] {
                 for y in (0..WORLD_HEIGHT).step_by(16) {
                     let o = [col[0] * 16, y, col[1] * 16];
@@ -670,10 +818,21 @@ mod tests {
             for &col in &columns[columns.len() / 2..] {
                 for y in (0..WORLD_HEIGHT).step_by(16) {
                     let o = [col[0] * 16, y, col[1] * 16];
-                    assert_eq!(partial.terrain.chunk(o), b.chunk(o));
+                    assert_eq!(partial.terrain.chunk(o), b.terrain.chunk(o));
                 }
             }
         }
+    }
+    #[test]
+    fn initial_exploration_preserves_pantry_when_adding_spawn_chest() {
+        let position = [59, 29, 31];
+        let w = VoxelWorld::new(200).unwrap();
+        assert_eq!(w.terrain.get(position), CHEST);
+        assert!(!w.containers[&position].items.is_empty());
+        assert!(w
+            .containers
+            .values()
+            .any(|c| c.position != position && c.items.is_empty()));
     }
     #[test]
     fn generation_rejects_water_cliffs_and_world_edges_and_is_seeded() {
@@ -694,7 +853,7 @@ mod tests {
         assert!(rejected > 0);
         assert!(c.site(12345, [-100, -100]).is_none());
         assert!(c.site(12345, [100, 100]).is_none());
-        let mut g = super::super::generate(12345).unwrap();
+        let mut g = VoxelWorld::new(12345).unwrap().terrain;
         let before = g.clone();
         for z in 0..4 {
             for x in 0..4 {

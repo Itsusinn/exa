@@ -1326,6 +1326,98 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
     .expect("chest QUIC integration timed out");
 }
 #[tokio::test]
+async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
+            let _ = stopped.await;
+        }));
+        let position = [945, 36, -1461];
+        let mut peers = Vec::new();
+        let mut initial = None;
+        for (name, destination) in [("Alice", "945.5 36 -1458.5"), ("Bob", "946.5 36 -1459.5")] {
+            let (endpoint, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let (mut tx, mut rx) = connection.open_bi().await.unwrap();
+            login(&mut tx, &mut rx, name).await;
+            write_message(
+                &mut tx,
+                &ClientMessage::Chat3d {
+                    text: format!("/tp {destination}"),
+                },
+            )
+            .await
+            .unwrap();
+            write_message(
+                &mut tx,
+                &ClientMessage::Container(0, ContainerCommand::Open { position }),
+            )
+            .await
+            .unwrap();
+            loop {
+                let state = snapshot(&mut rx, 0).await;
+                assert!(
+                    state.container_error.is_empty(),
+                    "{}",
+                    state.container_error
+                );
+                if let Some(view) = state.container {
+                    assert_eq!(view.revision, 0);
+                    assert_eq!(view.items[0].instance.unwrap().durability, 15);
+                    assert_eq!(initial.get_or_insert_with(|| view.clone()), &view);
+                    break;
+                }
+            }
+            peers.push((endpoint, connection, tx, rx));
+        }
+        let take = ClientMessage::Container(
+            0,
+            ContainerCommand::Transfer {
+                position,
+                revision: 0,
+                inventory_revision: 0,
+                slot: 0,
+                target: None,
+                quantity: 1,
+                deposit: false,
+            },
+        );
+        for (_, _, tx, _) in &mut peers {
+            write_message(tx, &take).await.unwrap();
+        }
+        let initial = initial.unwrap();
+        let mut won = 0;
+        for (_, conn, _, rx) in &mut peers {
+            loop {
+                let state = snapshot(rx, 0).await;
+                if state.inventory.is_empty() && state.container_error.is_empty() {
+                    continue;
+                }
+                let view = state.container.unwrap();
+                assert_eq!(view.revision, 1);
+                assert_eq!(view.items, initial.items[1..]);
+                if state.container_error.is_empty() {
+                    assert_eq!(state.inventory.slots[0].as_ref(), Some(&initial.items[0]));
+                    won += 1;
+                } else {
+                    assert!(state.inventory.is_empty());
+                    assert!(state.container_error.contains("变化"));
+                }
+                break;
+            }
+            conn.close(0u32.into(), b"done");
+        }
+        assert_eq!(won, 1);
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("village loot race timed out");
+}
+
+#[tokio::test]
 async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_quic() {
     tokio::time::timeout(Duration::from_secs(20), async {
         let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
