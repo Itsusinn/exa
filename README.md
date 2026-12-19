@@ -273,7 +273,18 @@ cargo test -p exa-server --lib --jobs 2 expedition -- --nocapture --test-threads
 cargo test -p exa-server --lib --jobs 2 network::expedition::expedition_streaming -- --exact --ignored --nocapture
 ```
 
-**双窗口争抢与继任**　设置 `GODOT_BIN` 为 Godot 4.7.2 可执行文件绝对路径，关闭占用扩展的程序，在当前工作树执行以下命令。测试从仓库过道内的独立生存检查点开始，两人均为 2 HP、水分耗尽并有 60 秒宽限。两个真实 Forward+ 进程通过虚拟输入争抢同一件工具。失败方喝水并取回胜者的遗物。脚本随后验证继任、重连及停服重开。在 `EXPEDITION_EVIDENCE` 所示的 `target/r3f/` 子目录核对四份客户端日志的 `EXPEDITION_RESULT=PASS`、截图和两轮独立服日志。Rust 测试须实际执行一项并输出 `EXPEDITION_AUDIT=PASS`。
+**双窗口城堡遭遇**　在 Windows 图形桌面将 `GODOT_BIN` 设为 Godot 4.7.2 主程序绝对路径（不用 `_console.exe` 包装器），关闭占用扩展的实例。测试在两个独立用户目录冷启动正式工程，用 `--connect` 连接新建沙盒独立服。双端均使用虚拟输入、Forward+ 和 Dummy 声音。
+
+```powershell
+$env:CARGO_TARGET_DIR = "$PWD\target"
+just build
+just godot-smoke
+cargo test -p exa-server --lib --jobs 2 voxel::zombie_tests::zombie_graphics -- --ignored --exact --nocapture
+```
+
+核对实际执行一项且输出 `ZOMBIE_AUDIT=PASS`。在 `ZOMBIE_EVIDENCE` 指向的 `target/r4-g1/` 子目录核对四份客户端日志的 `ZOMBIE_PEER_RESULT=PASS`、截图、六份位置和背包记录以及两轮服务端日志。覆盖 48/49 米同步、14 米挥空引敌、跨列近战、搜刮、逐人重连和独立服重开。
+
+**双窗口争抢与继任**　沿用上述运行环境，在当前工作树执行以下命令。测试从仓库过道内的独立生存检查点开始，两人均为 2 HP、水分耗尽并有 60 秒宽限。两个真实 Forward+ 进程通过虚拟输入争抢同一件工具。失败方喝水并取回胜者的遗物。脚本随后验证继任、重连及停服重开。在 `EXPEDITION_EVIDENCE` 所示的 `target/r3f/` 子目录核对四份客户端日志的 `EXPEDITION_RESULT=PASS`、截图和两轮独立服日志。Rust 测试须实际执行一项并输出 `EXPEDITION_AUDIT=PASS`。
 
 ```powershell
 just build

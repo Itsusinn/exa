@@ -39,7 +39,7 @@ fn starter(p: &Player) -> ItemInstance {
 
 // Same sparse representation as expedition_peer.gd. Include the slot number
 // so swapping two equal-durability tools also fails the disk comparison.
-fn rows(bag: &PlayerInventory) -> Value {
+pub(super) fn rows(bag: &PlayerInventory) -> Value {
     let mut result = Vec::new();
     for (slot, entry) in bag.slots.iter().enumerate() {
         if let Some(item) = entry {
@@ -346,7 +346,31 @@ fn until(seconds: u64, label: &str, mut done: impl FnMut() -> Result<bool>) -> R
     Ok(())
 }
 
-fn round(root: &Path, dir: &Path, godot: &Path, server: &Path, phase: &str) -> Result<()> {
+pub(super) enum Encounter {
+    Warehouse,
+    Keep,
+}
+
+pub(super) fn round(
+    root: &Path,
+    dir: &Path,
+    godot: &Path,
+    server: &Path,
+    phase: &str,
+    encounter: Encounter,
+) -> Result<()> {
+    let (mode, script, result) = match encounter {
+        Encounter::Warehouse => (
+            "survival",
+            "res://tests/expedition_peer.gd",
+            "EXPEDITION_RESULT=PASS",
+        ),
+        Encounter::Keep => (
+            "sandbox",
+            "res://tests/zombie_peer.gd",
+            "ZOMBIE_PEER_RESULT=PASS",
+        ),
+    };
     let address = UdpSocket::bind("127.0.0.1:0")?.local_addr()?.to_string();
     let cert = dir.join(format!("{phase}.der"));
     let save = dir.join("world3d.bin");
@@ -355,7 +379,7 @@ fn round(root: &Path, dir: &Path, godot: &Path, server: &Path, phase: &str) -> R
         Command::new(server)
             .current_dir(dir)
             .env("EXA_BIND", &address)
-            .env("EXA_GAME_MODE", "survival")
+            .env("EXA_GAME_MODE", mode)
             .env("EXA_CERT_PATH", &cert)
             .env("EXA_SAVE_PATH", &save)
             .env("EXA_SHUTDOWN_ON_STDIN_CLOSE", "1")
@@ -374,7 +398,24 @@ fn round(root: &Path, dir: &Path, godot: &Path, server: &Path, phase: &str) -> R
     for role in ROLES {
         let log = dir.join(format!("{phase}-{role}.log"));
         let output = fs::File::create(dir.join(format!("{phase}-{role}.console")))?;
-        let child = Command::new(godot)
+        // Simultaneous cold starts otherwise race to create user://shader_cache.
+        let home = dir.join(format!("user{role}"));
+        if phase == "live" {
+            fs::create_dir(&home)?;
+        }
+        let mut command = Command::new(godot);
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TMP",
+            "TEMP",
+            "DOTNET_CLI_HOME",
+        ] {
+            command.env(key, &home);
+        }
+        command
             .current_dir(dir)
             .arg("--path")
             .arg(root.join("godot"))
@@ -390,8 +431,23 @@ fn round(root: &Path, dir: &Path, godot: &Path, server: &Path, phase: &str) -> R
                 "--resolution",
                 "960x600",
                 "--script",
-                "res://tests/expedition_peer.gd",
-            ])
+                script,
+            ]);
+        if matches!(encounter, Encounter::Keep) {
+            command
+                .env("EXA_V7", "1")
+                .args([
+                    "--",
+                    "--connect",
+                    "--server",
+                    &address,
+                    "--name",
+                    &format!("Court{role}"),
+                    "--cert",
+                ])
+                .arg(&cert);
+        }
+        let child = command
             .env("EXA_EXPEDITION_ROLE", role.to_string())
             .env("EXA_EXPEDITION_PHASE", phase)
             .env("EXA_TEST_ADDRESS", &address)
@@ -423,7 +479,7 @@ fn round(root: &Path, dir: &Path, godot: &Path, server: &Path, phase: &str) -> R
     for role in ROLES {
         let log = fs::read_to_string(dir.join(format!("{phase}-{role}.log")))?;
         anyhow::ensure!(
-            log.contains("EXPEDITION_RESULT=PASS") && !log.contains("ERROR:"),
+            log.contains(result) && !log.contains("ERROR:"),
             "inspect {phase}-{role}.log"
         );
     }
@@ -458,9 +514,9 @@ fn expedition_graphics() -> Result<()> {
         godot.display()
     );
     let (initial, _receivers) = checkpoint(&dir)?;
-    round(root, &dir, &godot, &server, "live")?;
+    round(root, &dir, &godot, &server, "live", Encounter::Warehouse)?;
     audit(&dir, &["live", "reconnect"], &initial)?;
-    round(root, &dir, &godot, &server, "reopen")?;
+    round(root, &dir, &godot, &server, "reopen", Encounter::Warehouse)?;
     audit(&dir, &["live", "reconnect", "reopen"], &initial)?;
     println!("EXPEDITION_AUDIT=PASS");
     Ok(())

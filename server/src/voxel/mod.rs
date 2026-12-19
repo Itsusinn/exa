@@ -36,6 +36,8 @@ mod survival;
 mod terrain;
 mod thermal;
 mod town_layout;
+#[cfg(test)]
+mod zombie_tests;
 use anyhow::{Context, Result};
 use exa_protocol::*;
 #[cfg(test)]
