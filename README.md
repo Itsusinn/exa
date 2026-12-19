@@ -224,6 +224,8 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 验证
 
+**R4 专项复跑**　`just test` 默认忽略五项。用 `cargo test -p exa-server --lib --jobs 2 network::distant::tests::cold_preview_256_columns -- --ignored --exact --nocapture` 测 256 列冷预览吞吐。另四项见下方城堡遭遇起点、生存远行流送、双窗口城堡和双窗口争抢。逐条核对 `1 passed`、`0 ignored`。起点测试只写检查点，须继续跑同编号的 `zombie_encounter.gd`。冷预览和跨镇流送都未计入真实网络与绘制。
+
 **聚落丧尸**　运行 `cargo test -p exa-server --lib --jobs 2 -- population:: keep_preview warehouse_fight expedition_density expedition_village_and_castle_density --nocapture --test-threads=1`，检查首次探索、身份与占位冲突、满载、跨列追击、重开后搜刮和多镇负载。`just test-multiplayer` 另验两端命中同步、离开返回、重连和重启。下方双窗口争抢的检查点由先行访客通过正常近战击杀仓库守卫后建立，保留两名参赛者的原始物资和脱水条件。
 
 **冷启动与城堡遭遇**　在单独的 PowerShell 窗口完成 `just build`、`just godot-smoke` 后执行。每个图形进程使用全新用户目录。生存起点只调整新角色脚位，主楼守卫由首次探索生成。静态沙盒仅在起点用一次 `/tp`。两条路线都用虚拟输入挥空引敌、步行脱离、迎战、取走工具并重开。Dummy 仅验证软件混音。
@@ -569,6 +571,7 @@ $env:EXA_TEST_ADDRESS = $env:EXA_BIND
 
 - **无图形打包检查**　`just scripts-check` 和 `just scripts-test` 检查脚本、运行资源和错误日志处理。两个导出配方在导入与打包时均使用 `--headless --audio-driver Dummy`，不运行导出的客户端。暂存包含 `godot/audio/`，任一阶段输出 `ERROR:` 即失败。验包时另核对 PCK 的 `audio/*.wav.import` 和对应的 `.sample`、模板及扩展 DLL。成功打包不能替代单人重开、TLS 联机和实际音画验收。
 - **Windows 导出**　安装 Godot 4.7.2 标准版 x86_64 模板至 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。关闭占用 DLL 的编辑器和游戏，串行运行 `just export-debug`、`just export-release`。产物在 Cargo 目标目录的 `export-debug/` 和 `export-release/`，配置全局缓存时用 `(cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory` 定位。各包保留配套 EXE、PCK 和 DLL，勿混用。使用独立设置、身份、存档和当前证书，在其他目录启动 EXE，按上文单人或联机参数追加 `--capture 截图绝对路径 --capture-frames 360`，可等待世界就绪、截图并正常退出。单人重开复用同一身份和存档。检查退出码、截图、服务端登录日志和 DLL 哈希，截图不代表远景已齐。
+- **导出复跑**　打包后再为每个图形进程指定各自全新的 `APPDATA` 和 `LOCALAPPDATA`，以免打包时找不到模板。每档从独立目录运行 `.\exa.exe --rendering-method forward_plus --audio-driver Dummy --disable-vsync --max-fps 60 --resolution 960x600 -- --singleplayer --survival --capture <截图绝对路径> --capture-frames 360` 两次，使用不同截图名，复用显式的 `EXA_SAVE_PATH`、`EXA_IDENTITY_PATH` 和 `EXA_SETTINGS_PATH`。第三次改用独立世界，把 `--singleplayer --survival` 换成[联机开服](#联机开服)中的连接参数。检查 `CAPTURE_DISTANT` 的 `loaded_sections` 为 392，远景覆盖另看 `coverage_ratio` 及 `roots_covered` / `roots_total`。`ready` 只表示有远景网格可领取。Dummy 仅检查软件音频，丧尸脚步专项见上方 `zombie_audio.gd`。
 - **发布**　[Windows 发布工作流](.github/workflows/release.yml) 仅手动触发。选择分支、填写指向构建提交的标签，默认直接发布 ZIP 和 `SHA256SUMS.txt`。勾选 `draft` 可保留为草稿，已有 Release 不覆盖。
 - **编辑器**　`just editor` 打开正式项目。可选 MCP 需要 Godot 4.7.2 .NET、.NET SDK 8 和 `godot-cli@0.33.0`。先 `just build`，再 `just godot-mcp`。操作前查询 `editor | select projectPath, editedScene` 确认指向本仓库 `godot/`。暂存项目排除 MCP 插件及编辑器 .NET 配置。Mono 编辑器可能在打包时写入默认程序集名 `exa`，当前标准模板包内无托管程序集。
 
