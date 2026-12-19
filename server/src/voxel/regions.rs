@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 24;
+pub(super) const WORLD_VERSION: u32 = 25;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
@@ -267,6 +267,7 @@ pub(super) fn load(
 /// Owned facts for one simulation instant. All filesystem access, region
 /// partitioning, palettization and consistency checks run on the writer.
 pub struct Checkpoint {
+    towns: terrain::towns::Snapshot,
     survival: Option<survival::SurvivalArchive>,
     mode: GameMode,
     clock: WorldClock,
@@ -288,6 +289,7 @@ pub struct Checkpoint {
 impl VoxelWorld {
     fn snapshot_for(&self, path: &Path) -> Result<Checkpoint> {
         Ok(Checkpoint {
+            towns: self.towns.snapshot(),
             survival: self.captured_survival(),
             mode: self.mode,
             clock: self.clock,
@@ -526,6 +528,7 @@ impl Checkpoint {
 
         let saved = Save {
             version: WORLD_VERSION,
+            towns: Some(self.towns.archive(self.seed)),
             survival: self.survival,
             mode: Some(self.mode),
             clock: Some(self.clock),
@@ -731,7 +734,7 @@ mod tests {
         w.save(&path).unwrap();
         let mut bytes = fs::read(&path).unwrap();
         // v18 was the same positional manifest without the survival field.
-        assert_eq!(bytes[8], 0x9e);
+        assert_eq!(bytes[8], 0x9f);
         bytes[8] = 0x9d;
         bytes[9] = 18;
         let mut cursor = std::io::Cursor::new(&bytes[8..]);
@@ -765,6 +768,7 @@ mod tests {
         world.save(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         saved.version = 17;
+        saved.towns = None;
         saved.mode = Some(GameMode::Survival);
         let mut bytes = b"DNG3D001".to_vec();
         bytes.extend(rmp_serde::to_vec(&saved).unwrap());
@@ -822,6 +826,7 @@ mod tests {
         w.save(&path).unwrap();
         let mut old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         old.version = 16;
+        old.towns = None;
         old.survival = None;
         let mut bytes = b"DNG3D001".to_vec();
         bytes.extend(rmp_serde::to_vec(&old).unwrap());
@@ -868,6 +873,16 @@ mod tests {
         w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![unknown.clone()];
         w.items[0].item_id = unknown.item_id.clone();
         w.save(&path).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        let mut legacy: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        legacy.version = 24;
+        legacy.towns = None;
+        bytes.truncate(8);
+        bytes.extend(rmp_serde::to_vec(&legacy).unwrap());
+        fs::write(&path, &bytes).unwrap();
+        let migrated = VoxelWorld::load(&path).unwrap();
+        migrated.save(&path).unwrap();
+        assert_eq!(fs::read(path.with_extension("v24.bak")).unwrap(), bytes);
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.items[0].item_id, unknown.item_id);
         assert_eq!(

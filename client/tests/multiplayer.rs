@@ -1327,7 +1327,7 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
 }
 #[tokio::test]
 async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
-    race_village_stock(
+    race_structure_stock(
         [945, 36, -1461],
         ["945.5 36 -1458.5", "946.5 36 -1459.5"],
         CROWBAR,
@@ -1337,13 +1337,13 @@ async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
 
 #[tokio::test]
 async fn village_clinic_and_grocer_share_finite_stock_over_quic() {
-    race_village_stock(
+    race_structure_stock(
         [926, 36, -1435],
         ["926.5 36 -1437.5", "927.5 36 -1437.5"],
         BANDAGE,
     )
     .await;
-    race_village_stock(
+    race_structure_stock(
         [926, 36, -1457],
         ["926.5 36 -1458.5", "927.5 36 -1458.5"],
         RATION,
@@ -1353,13 +1353,13 @@ async fn village_clinic_and_grocer_share_finite_stock_over_quic() {
 
 #[tokio::test]
 async fn village_medical_cabinet_and_food_shelf_are_shared_over_quic() {
-    race_village_stock(
+    race_structure_stock(
         [923, 36, -1435],
         ["925.5 36 -1435.5", "925.5 36 -1436.5"],
         BANDAGE,
     )
     .await;
-    race_village_stock(
+    race_structure_stock(
         [923, 36, -1457],
         ["925.5 36 -1457.5", "925.5 36 -1458.5"],
         RATION,
@@ -1367,7 +1367,23 @@ async fn village_medical_cabinet_and_food_shelf_are_shared_over_quic() {
     .await;
 }
 
-async fn race_village_stock(position: [i32; 3], destinations: [&str; 2], expected: &str) {
+#[tokio::test]
+async fn town_warehouse_tool_and_crate_are_shared_over_quic() {
+    race_structure_stock(
+        [-256, 29, -77],
+        ["-253.5 29 -76.5", "-254.5 29 -75.5"],
+        CROWBAR,
+    )
+    .await;
+    race_structure_stock(
+        [-256, 29, -74],
+        ["-253.5 29 -73.5", "-254.5 29 -74.5"],
+        RATION,
+    )
+    .await;
+}
+
+async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expected: &str) {
     tokio::time::timeout(Duration::from_secs(20), async {
         let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = endpoint.local_addr().unwrap();
@@ -1407,7 +1423,12 @@ async fn race_village_stock(position: [i32; 3], destinations: [&str; 2], expecte
                     assert_eq!(view.revision, 0);
                     assert_eq!(view.items[0].item_id, expected);
                     if expected == CROWBAR {
-                        assert_eq!(view.items[0].instance.unwrap().durability, 15);
+                        let wear = view.items[0].instance.unwrap().durability;
+                        if position == [945, 36, -1461] {
+                            assert_eq!(wear, 15)
+                        } else {
+                            assert!((12..=48).contains(&wear))
+                        }
                     } else {
                         assert_eq!(view.items.len(), 1);
                     }
@@ -1459,7 +1480,7 @@ async fn race_village_stock(position: [i32; 3], destinations: [&str; 2], expecte
         server.await.unwrap().unwrap();
     })
     .await
-    .expect("village loot race timed out");
+    .expect("structure loot race timed out");
 }
 
 #[tokio::test]

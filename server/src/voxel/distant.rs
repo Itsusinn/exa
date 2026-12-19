@@ -272,6 +272,7 @@ pub(crate) struct Input {
     minimum: u8,
     revision: u64,
     seed: u64,
+    towns: Arc<terrain::towns::Towns>,
     blocks: Option<Vec<u8>>,
 }
 pub(crate) struct Output {
@@ -292,7 +293,7 @@ pub(crate) fn build_batch(inputs: Vec<Input>, cancelled: &AtomicBool) -> Vec<Out
             let known = input.blocks.is_some();
             let blocks = match input.blocks {
                 Some(blocks) => Ok(blocks),
-                None => terrain::build_column(input.seed, input.column),
+                None => terrain::preview(input.seed, input.column, &input.towns),
             };
             Some(blocks.map(|blocks| Output {
                 column: input.column,
@@ -482,6 +483,7 @@ impl VoxelWorld {
                     minimum,
                     revision: self.distant.source_revision(column),
                     seed: self.world_seed,
+                    towns: self.towns.clone(),
                     blocks,
                 }
             })
@@ -544,6 +546,14 @@ mod tests {
         let dir = tempfile::tempdir_in(root).unwrap();
         let path = dir.path().join("world3d.bin");
         (dir, path)
+    }
+
+    #[test]
+    fn town_preview_renders_warehouse_without_committing_any_inventory() {
+        preview_chest(
+            [-256, 29, -77],
+            FurnitureKind::Toolbox.block(FurnitureFacing::NegZ),
+        );
     }
 
     #[test]
@@ -641,6 +651,7 @@ mod tests {
             minimum: 1,
             revision: 0,
             seed: 17,
+            towns: world.towns.clone(),
             blocks: Some(vec![AIR; 32768]),
         };
         world.terrain.set(position, STONE);
@@ -681,6 +692,7 @@ mod tests {
                     minimum: 1,
                     revision: 0,
                     seed: 17,
+                    towns: world.towns.clone(),
                     blocks: None,
                 })
                 .collect(),
@@ -771,6 +783,7 @@ mod tests {
             minimum: 1,
             revision: 0,
             seed: 17,
+            towns: world.towns.clone(),
             blocks: Some(vec![AIR; 32768]),
         };
         world.players.get_mut(&1).unwrap().body.position = [20000.0, 110.0, 20000.0];

@@ -743,6 +743,7 @@ mod tests {
         let mut saved = Save {
             version: 2,
             survival: None,
+            towns: None,
             mode: None,
             clock: None,
             size: WORLD_SIZE,

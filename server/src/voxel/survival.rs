@@ -690,7 +690,10 @@ mod tests {
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        save.towns = None;
+        bytes.truncate(8);
+        bytes.extend(rmp_serde::to_vec(&save).unwrap());
         let a = save.survival.unwrap();
         let current = rmp_serde::to_vec(&a).unwrap();
         assert!(bytes.ends_with(&current));
@@ -825,7 +828,10 @@ mod tests {
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
-        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        save.towns = None;
+        bytes.truncate(8);
+        bytes.extend(rmp_serde::to_vec(&save).unwrap());
         let archive = save.survival.unwrap();
         let current = rmp_serde::to_vec(&archive).unwrap();
         assert!(bytes.ends_with(&current));
@@ -1177,7 +1183,10 @@ mod tests {
                         .insert([2; 16], (1, DeathCause::Combat));
                 }
                 4 => records.as_mut().unwrap().get_mut(&[1; 16]).unwrap().1 = DeathCause::BloodLoss,
-                _ => save.version = 23,
+                _ => {
+                    save.version = 23;
+                    save.towns = None;
+                }
             }
             let mut bytes = original[..8].to_vec();
             bytes.extend(rmp_serde::to_vec(&save).unwrap());

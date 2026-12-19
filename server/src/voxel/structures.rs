@@ -1,6 +1,7 @@
 //! Embedded, validated structure definitions and reusable cuboid templates.
 //! Plans depend only on seed/coordinates. Writes are clipped to the new column.
 use super::ecology::{hash, surface, Biome};
+use crate::voxel::town_layout::{BuildingUse, TownLayout};
 use anyhow::{ensure, Context, Result};
 use exa_protocol::*;
 use serde::Deserialize;
@@ -18,6 +19,7 @@ pub(super) struct Catalog {
     version: u32,
     placement: Placement,
     structures: Vec<Definition>,
+    warehouse: Vec<loot::Anchor>,
     #[serde(skip)]
     templates: BTreeMap<String, Template>,
     #[serde(skip)]
@@ -183,9 +185,76 @@ impl Catalog {
             }
             c.validate_anchors(d)?;
         }
+        for usage in [
+            BuildingUse::Home,
+            BuildingUse::Grocer,
+            BuildingUse::Clinic,
+            BuildingUse::Warehouse,
+        ] {
+            let name = usage.template();
+            let template = c.templates.get(name).context("missing town template")?;
+            let half = if matches!(usage, BuildingUse::Home | BuildingUse::Clinic) {
+                5
+            } else {
+                6
+            };
+            ensure!(
+                template.fills.iter().all(|f| f.from[0] >= -half
+                    && f.to[0] <= half
+                    && f.from[2] >= -5
+                    && f.to[2] <= 6
+                    && f.to[1] <= 10),
+                "town template exceeds lot: {name}"
+            );
+            let anchors = c.town_anchors(usage).context("missing town room")?;
+            ensure!(
+                !anchors.is_empty() && anchors.len() <= 8,
+                "invalid town storage"
+            );
+            let mut ids = std::collections::BTreeSet::new();
+            let mut positions = std::collections::BTreeSet::new();
+            for anchor in anchors {
+                c.loot.check(anchor)?;
+                let [x, y, z] = anchor.at;
+                ensure!(
+                    ids.insert(&anchor.id)
+                        && positions.insert(anchor.at)
+                        && y == 1
+                        && template.block([x, y, z]) == Some(AIR)
+                        && template
+                            .block([x, 0, z])
+                            .is_some_and(|b| !matches!(b, AIR | WATER) && furniture(b).is_none()),
+                    "invalid town anchor in {name}"
+                );
+            }
+        }
         Ok(c)
     }
 
+    fn town_anchors(&self, usage: BuildingUse) -> Option<&[loot::Anchor]> {
+        if usage == BuildingUse::Warehouse {
+            return Some(&self.warehouse);
+        }
+        self.structures
+            .iter()
+            .find(|s| s.id == "village")?
+            .pieces
+            .iter()
+            .find(|p| p.pool.len() == 1 && p.pool[0].template == usage.template())
+            .map(|p| p.containers.as_slice())
+    }
+}
+
+impl Template {
+    fn block(&self, point: [i32; 3]) -> Option<u8> {
+        self.fills
+            .iter()
+            .rev()
+            .find(|f| (0..3).all(|i| (f.from[i]..=f.to[i]).contains(&point[i])))
+            .map(|f| f.block_id)
+    }
+}
+impl Catalog {
     // Check all alternatives in the common (unrotated) site frame. A different
     // piece must never paint over an anchor or its final supporting floor.
     fn validate_anchors(&self, d: &Definition) -> Result<()> {
@@ -215,19 +284,7 @@ impl Catalog {
                         4 - other.rotation,
                     );
                     for choice in &other.pool {
-                        let block = |h| {
-                            self.templates[&choice.template]
-                                .fills
-                                .iter()
-                                .rev()
-                                .find(|f| {
-                                    [u, h, v]
-                                        .iter()
-                                        .enumerate()
-                                        .all(|(i, p)| (f.from[i]..=f.to[i]).contains(p))
-                                })
-                                .map(|f| f.block_id)
-                        };
+                        let block = |h| self.templates[&choice.template].block([u, h, v]);
                         if other.id == piece.id {
                             ensure!(
                                 block(y) == Some(AIR)
@@ -291,6 +348,21 @@ impl Catalog {
             ],
             h,
         )
+    }
+
+    pub(super) fn intersects(&self, seed: u64, [lo, hi]: [[i32; 2]; 2]) -> bool {
+        // An existing terrace can reach 32 blocks beyond its placement cell.
+        let span = self.placement.spacing * 16;
+        let min = lo.map(|p| (p - 32).div_euclid(span));
+        let max = hi.map(|p| (p + 32).div_euclid(span));
+        (min[0]..=max[0]).any(|x| {
+            (min[1]..=max[1]).any(|z| {
+                self.site(seed, [x, z]).is_some_and(|s| {
+                    let r = s.definition.max_distance_from_center;
+                    (0..2).all(|i| s.center[i] + r >= lo[i] && s.center[i] - r <= hi[i])
+                })
+            })
+        })
     }
 
     fn site(&self, seed: u64, region: [i32; 2]) -> Option<Site<'_>> {
@@ -441,45 +513,153 @@ fn paint(
             continue;
         };
         let offset = rotate(piece.offset, turn);
-        for f in &c.templates[&choice.template].fills {
-            let block = rotate_block(f.block_id, piece.rotation + turn);
-            let a = rotate([f.from[0], f.from[2]], piece.rotation + turn);
-            let b = rotate([f.to[0], f.to[2]], piece.rotation + turn);
-            let lo = [
-                cx + offset[0] + a[0].min(b[0]),
-                cz + offset[1] + a[1].min(b[1]),
-            ];
-            let hi = [
-                cx + offset[0] + a[0].max(b[0]),
-                cz + offset[1] + a[1].max(b[1]),
-            ];
-            for z in lo[1].max(origin[1])..=hi[1].min(origin[1] + 15) {
-                for x in lo[0].max(origin[0])..=hi[0].min(origin[0] + 15) {
-                    for y in site.ground + f.from[1]..=site.ground + f.to[1] {
-                        blocks[index(x, y, z)] = block;
-                    }
+        paint_room(
+            c,
+            Room {
+                origin: [cx + offset[0], site.ground, cz + offset[1]],
+                turn: piece.rotation + turn,
+                template: &choice.template,
+                anchors: &piece.containers,
+                structure: &d.id,
+                piece: &piece.id,
+                entropy: hash(seed, cx, site.ground, cz),
+            },
+            origin,
+            blocks,
+            containers.as_deref_mut(),
+        );
+    }
+}
+
+struct Room<'a> {
+    origin: [i32; 3],
+    turn: u8,
+    template: &'a str,
+    anchors: &'a [loot::Anchor],
+    structure: &'a str,
+    piece: &'a str,
+    entropy: u64,
+}
+
+fn paint_room(
+    c: &Catalog,
+    room: Room<'_>,
+    origin: [i32; 2],
+    blocks: &mut [u8],
+    mut containers: Option<&mut Vec<ContainerSnapshot>>,
+) {
+    let [cx, ground, cz] = room.origin;
+    let turn = room.turn;
+    let index = |x: i32, y: i32, z: i32| {
+        (x - origin[0]) as usize + 16 * ((z - origin[1]) as usize + 16 * y as usize)
+    };
+    for f in &c.templates[room.template].fills {
+        let block = rotate_block(f.block_id, turn);
+        let a = rotate([f.from[0], f.from[2]], turn);
+        let b = rotate([f.to[0], f.to[2]], turn);
+        let lo = [cx + a[0].min(b[0]), cz + a[1].min(b[1])];
+        let hi = [cx + a[0].max(b[0]), cz + a[1].max(b[1])];
+        for z in lo[1].max(origin[1])..=hi[1].min(origin[1] + 15) {
+            for x in lo[0].max(origin[0])..=hi[0].min(origin[0] + 15) {
+                for y in ground + f.from[1]..=ground + f.to[1] {
+                    blocks[index(x, y, z)] = block;
                 }
             }
         }
-        for anchor in &piece.containers {
-            let [x, y, z] = anchor.at;
-            let [dx, dz] = rotate([x, z], piece.rotation + turn);
-            let x = cx + offset[0] + dx;
-            let z = cz + offset[1] + dz;
-            if !(0..16).contains(&(x - origin[0])) || !(0..16).contains(&(z - origin[1])) {
-                continue;
-            }
-            let y = site.ground + y;
-            blocks[index(x, y, z)] = rotate_block(anchor.block, piece.rotation + turn);
-            if let Some(out) = &mut containers {
-                let key = loot::keyed(
-                    hash(seed, cx, site.ground, cz),
-                    [&d.id, &piece.id, &anchor.id],
-                );
-                out.push(c.loot.roll(anchor, [x, y, z], key));
-            }
+    }
+    for anchor in room.anchors {
+        let [x, y, z] = anchor.at;
+        let [dx, dz] = rotate([x, z], turn);
+        let x = cx + dx;
+        let z = cz + dz;
+        if !(0..16).contains(&(x - origin[0])) || !(0..16).contains(&(z - origin[1])) {
+            continue;
+        }
+        let y = ground + y;
+        blocks[index(x, y, z)] = rotate_block(anchor.block, turn);
+        if let Some(out) = &mut containers {
+            let key = loot::keyed(room.entropy, [room.structure, room.piece, &anchor.id]);
+            out.push(c.loot.roll(anchor, [x, y, z], key));
         }
     }
+}
+
+// Normalize line endings so Windows and Unix checkouts have the same identity.
+pub(super) fn revision() -> u64 {
+    static ID: OnceLock<u64> = OnceLock::new();
+    *ID.get_or_init(|| {
+        loot::keyed(
+            0,
+            [
+                &DEFINITIONS.replace('\r', ""),
+                &TEMPLATES.replace('\r', ""),
+                &LOOT.replace('\r', ""),
+            ],
+        )
+    })
+}
+
+pub(super) fn paint_town(
+    seed: u64,
+    column: [i32; 2],
+    layout: &TownLayout,
+    blocks: &mut [u8],
+    mut containers: Option<&mut Vec<ContainerSnapshot>>,
+) -> Result<()> {
+    let catalog = catalog()?;
+    let origin = column.map(|v| v * 16);
+    let [ox, oz] = origin;
+    // Limit foundations to six blocks under the graded surface. Deep caves
+    // and all cells between the individual footprints remain untouched.
+    let grade = |blocks: &mut [u8], x: i32, y: i32, z: i32, top: u8| {
+        let i = (x - ox + 16 * (z - oz)) as usize;
+        for h in (y - 6).max(1)..WORLD_HEIGHT {
+            blocks[i + 256 * h as usize] = if h > y {
+                AIR
+            } else if h == y {
+                top
+            } else {
+                STONE
+            };
+        }
+    };
+    // The planner orders roads by X then Z. Skip other strips and lots.
+    let start = layout.roads.partition_point(|p| p[0] < ox);
+    for &[x, y, z] in layout.roads[start..].iter().take_while(|p| p[0] < ox + 16) {
+        if (oz..oz + 16).contains(&z) {
+            grade(blocks, x, y, z, GRAVEL);
+        }
+    }
+    for lot in &layout.lots {
+        if (0..2).any(|i| lot.max[i] < origin[i] || lot.min[i] >= origin[i] + 16) {
+            continue;
+        }
+        let [cx, y, cz] = lot.origin;
+        for x in lot.min[0].max(ox)..=lot.max[0].min(ox + 15) {
+            for z in lot.min[1].max(oz)..=lot.max[1].min(oz + 15) {
+                grade(blocks, x, y, z, GRAVEL);
+            }
+        }
+        let template = lot.usage.template();
+        paint_room(
+            catalog,
+            Room {
+                origin: lot.origin,
+                turn: lot.rotation,
+                template,
+                anchors: catalog
+                    .town_anchors(lot.usage)
+                    .context("missing town anchors")?,
+                structure: "town",
+                piece: template,
+                entropy: hash(seed, cx, y, cz),
+            },
+            origin,
+            blocks,
+            containers.as_deref_mut(),
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

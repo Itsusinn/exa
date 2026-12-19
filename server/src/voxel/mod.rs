@@ -27,6 +27,7 @@ mod streaming;
 mod survival;
 mod terrain;
 mod thermal;
+mod town_layout;
 use anyhow::{Context, Result};
 use exa_protocol::*;
 #[cfg(test)]
@@ -151,6 +152,7 @@ pub struct VoxelWorld {
     survival: survival::SurvivalArchive,
     survival_dirty: bool,
     clock: WorldClock,
+    towns: std::sync::Arc<terrain::towns::Towns>,
     pub terrain: Grid,
     players: HashMap<u32, Player>,
     npcs: hecs::World,
@@ -287,6 +289,19 @@ impl VoxelWorld {
         Self::with_map(seed, legacy_fixture::generate(seed)).unwrap()
     }
     fn with_map(seed: u64, terrain: Grid) -> Result<Self> {
+        Self::with_towns(seed, terrain, None)
+    }
+    fn with_towns(
+        seed: u64,
+        terrain: Grid,
+        archive: Option<terrain::towns::Archive>,
+    ) -> Result<Self> {
+        let columns = terrain.columns();
+        let towns = match archive {
+            Some(saved) => terrain::towns::Towns::restore(seed, columns, saved)?,
+            // Empty for a new world. In v1–24 every restored column predates towns.
+            None => terrain::towns::Towns::new(seed, columns)?,
+        };
         let spawn_sites = terrain::spawn_sites(&terrain);
         let containers = containers::empty_containers(&terrain);
         // Legacy saves without entity archives retain their original actors.
@@ -316,6 +331,7 @@ impl VoxelWorld {
         Ok(Self {
             registry: crate::items::registry()?,
             world_seed: seed,
+            towns,
             mode: GameMode::Sandbox,
             survival: Default::default(),
             survival_dirty: false,
@@ -887,7 +903,12 @@ impl VoxelWorld {
             bytes.starts_with(b"DNG3D001"),
             "not a 3D save; legacy 2D saves are preserved and require explicit migration. Use a new EXA_SAVE_PATH"
         );
-        let saved: Save = rmp_serde::from_slice(&bytes[8..]).context("decode 3D world")?;
+        let mut cursor = std::io::Cursor::new(&bytes[8..]);
+        let saved: Save = rmp_serde::from_read(&mut cursor).context("decode 3D world")?;
+        anyhow::ensure!(
+            cursor.position() as usize == bytes.len() - 8,
+            "trailing world manifest data"
+        );
         anyhow::ensure!(
             matches!(saved.version, 1..=regions::WORLD_VERSION)
                 && saved.size
@@ -916,6 +937,10 @@ impl VoxelWorld {
         anyhow::ensure!(
             saved.survival.is_some() == (saved.version >= 19 && mode == GameMode::Survival),
             "missing or unexpected survival state"
+        );
+        anyhow::ensure!(
+            saved.towns.is_some() == (saved.version >= 25),
+            "missing or unexpected town archive"
         );
         if saved.version >= 4 {
             anyhow::ensure!(
@@ -971,7 +996,7 @@ impl VoxelWorld {
                     "missing or unexpected generated columns"
                 );
             }
-            let mut world = Self::with_map(saved.seed, decoded.terrain)?;
+            let mut world = Self::with_towns(saved.seed, decoded.terrain, saved.towns)?;
             world.restore_containers(decoded.containers)?;
             world.load_player_checkpoint(path, generation.clone(), decoded.items)?;
             anyhow::ensure!(
@@ -1068,6 +1093,7 @@ impl VoxelWorld {
         self.write_industry_checkpoint(path, &player_archive)?;
         let saved = Save {
             version: 14,
+            towns: None,
             survival: None,
             mode: None,
             clock: None,
@@ -1114,6 +1140,8 @@ struct Save {
     clock: Option<WorldClock>,
     #[serde(default)]
     survival: Option<survival::SurvivalArchive>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    towns: Option<terrain::towns::Archive>,
 }
 
 #[cfg(test)]

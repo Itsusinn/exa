@@ -7,6 +7,8 @@ use exa_simulation::grid::Grid;
 mod ecology;
 #[path = "structures.rs"]
 mod structures;
+#[path = "towns.rs"]
+pub(super) mod towns;
 
 /// Highest dry, walkable surface with sky above and room for a player.
 pub(super) fn standing_position(map: &Grid, x: i32, z: i32) -> Option<[f32; 3]> {
@@ -93,9 +95,14 @@ impl VoxelWorld {
         if !valid_column(c) || self.terrain.has_column(c) {
             return Ok(());
         }
-        let mut blocks = ecology::column(self.world_seed, c);
         let mut containers = Vec::new();
-        structures::apply_column(self.world_seed, c, &mut blocks, Some(&mut containers))?;
+        let start = self.towns.start(c);
+        let blocks = generate_column(
+            self.world_seed,
+            c,
+            start.as_ref().map(|(_, layout)| layout.as_ref()),
+            Some(&mut containers),
+        )?;
         let mut staged = Grid::unknown();
         for (y, section) in blocks.as_chunks::<4096>().0.iter().enumerate() {
             let origin = [c[0] * 16, y as i32 * 16, c[1] * 16];
@@ -118,6 +125,9 @@ impl VoxelWorld {
                 );
             }
         }
+        if let Some(start) = start {
+            self.towns.commit(start);
+        }
         self.terrain.blocks.extend(staged.blocks);
         self.containers
             .extend(containers.into_iter().map(|c| (c.position, c)));
@@ -139,11 +149,35 @@ pub(super) fn ensure_column(map: &mut Grid, seed: u64, c: [i32; 2]) -> anyhow::R
     Ok(())
 }
 
+#[cfg(test)]
+pub(super) fn build_column(seed: u64, c: [i32; 2]) -> anyhow::Result<Vec<u8>> {
+    let towns = towns::Towns::new(seed, Default::default())?;
+    preview(seed, c, &towns)
+}
+
 /// A pure preview uses exactly the same terrain and structures as exploration.
 /// The caller decides whether to commit these blocks to the world.
-pub(super) fn build_column(seed: u64, c: [i32; 2]) -> anyhow::Result<Vec<u8>> {
+pub(super) fn preview(seed: u64, c: [i32; 2], towns: &towns::Towns) -> anyhow::Result<Vec<u8>> {
+    let start = towns.start(c);
+    generate_column(
+        seed,
+        c,
+        start.as_ref().map(|(_, layout)| layout.as_ref()),
+        None,
+    )
+}
+
+fn generate_column(
+    seed: u64,
+    c: [i32; 2],
+    layout: Option<&super::town_layout::TownLayout>,
+    mut containers: Option<&mut Vec<ContainerSnapshot>>,
+) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(valid_column(c), "invalid terrain column");
     let mut blocks = ecology::column(seed, c);
-    structures::apply_column(seed, c, &mut blocks, None)?;
+    structures::apply_column(seed, c, &mut blocks, containers.as_deref_mut())?;
+    if let Some(layout) = layout {
+        structures::paint_town(seed, c, layout, &mut blocks, containers)?;
+    }
     Ok(blocks)
 }
