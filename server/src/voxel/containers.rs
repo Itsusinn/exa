@@ -612,6 +612,7 @@ mod tests {
         let w = VoxelWorld::fixture(7);
         let mut saved = Save {
             version: 2,
+            survival: None,
             mode: None,
             clock: None,
             size: WORLD_SIZE,

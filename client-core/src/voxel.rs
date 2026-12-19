@@ -3,6 +3,7 @@ use exa_simulation::{grid::Grid, step_player_in_grid};
 use std::collections::{BTreeSet, VecDeque};
 
 pub struct Client3d {
+    pub survival: Option<Box<SurvivalSnapshot>>,
     pub item_registry: Option<ItemRegistry>,
     pub calendar: Option<(GameMode, WorldClock)>,
     pub terrain: Grid,
@@ -35,6 +36,7 @@ pub struct Client3d {
 impl Default for Client3d {
     fn default() -> Self {
         Self {
+            survival: None,
             item_registry: None,
             calendar: None,
             terrain: Grid::unknown(),
@@ -243,6 +245,13 @@ impl Client3d {
                 if s.seq < self.last_ack {
                     return;
                 }
+                if self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life) {
+                    self.pending.clear();
+                    if self.ready {
+                        self.spawn_rotation = [0.0, -0.1];
+                    }
+                }
+                self.survival = s.survival;
                 self.last_ack = s.seq;
                 while self.pending.front().is_some_and(|(seq, _)| *seq <= s.seq) {
                     self.pending.pop_front();
@@ -255,7 +264,7 @@ impl Client3d {
                 self.hp = s.hp;
                 self.inventory = s.inventory;
                 self.log = s.log;
-                self.container = s.container;
+                self.container = s.container.map(|c| *c);
                 self.container_error = s.container_error;
                 self.ready = self.player_id != 0
                     && (self.ready || self.terrain.nearby_known(s.body.position));
@@ -264,6 +273,12 @@ impl Client3d {
             _ => {}
         }
     }
+    pub fn dead(&self) -> bool {
+        self.survival
+            .as_ref()
+            .is_some_and(|v| v.life.died_at.is_some())
+    }
+
     pub fn item_label<'a>(&'a self, id: &'a str) -> &'a str {
         self.item_registry
             .as_ref()
@@ -295,7 +310,7 @@ impl Client3d {
         input: PlayerInput,
         send: impl FnOnce(ClientMessage) -> Result<(), String>,
     ) -> Result<(), String> {
-        if !self.ready {
+        if !self.ready || self.dead() {
             return Err("Waiting for world data".into());
         }
         if self.pending.len() >= MAX_PENDING_INPUTS {
@@ -613,6 +628,7 @@ mod tests {
             assert_eq!(m.next_seq, 17);
         }
         let ack = Snapshot3d {
+            survival: None,
             seq: 1,
             body: first_body,
             flying: false,
@@ -645,6 +661,58 @@ mod tests {
     }
 
     #[test]
+    fn life_transition_discards_pending_actions_without_reusing_input_sequence() {
+        let mut m = model();
+        let alive = CharacterLife::default();
+        let dead = CharacterLife {
+            died_at: Some(WorldClock::default()),
+            ..alive
+        };
+        let next = CharacterLife {
+            generation: 2,
+            ..alive
+        };
+        let snapshot = |life: CharacterLife| {
+            ServerMessage::World3d(Snapshot3d {
+                survival: Some(Box::new(SurvivalSnapshot {
+                    life,
+                    remains: vec![],
+                })),
+                seq: 0,
+                body: Body {
+                    position: [25., 15., 25.],
+                    ..Default::default()
+                },
+                flying: false,
+                actors: vec![],
+                items: vec![],
+                hp: if life.died_at.is_some() { 0 } else { 100 },
+                inventory: PlayerInventory::default(),
+                log: vec![],
+                container: None,
+                container_error: String::new(),
+            })
+        };
+        m.apply(snapshot(alive));
+        let input = PlayerInput {
+            forward: 1.,
+            pickup: true,
+            ..Default::default()
+        };
+        m.input(input, |_| Ok(())).unwrap();
+        m.apply(snapshot(dead));
+        assert!(m.pending.is_empty());
+        assert_eq!(m.body.position, [25., 15., 25.]);
+        assert!(m.input(input, |_| panic!("dead input sent")).is_err());
+        m.apply(snapshot(next));
+        m.input(input, |msg| {
+            assert!(matches!(msg, ClientMessage::Input3d { seq: 2, .. }));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn authority_switches_flight_before_replay_and_unknown_teleport_waits_for_chunks() {
         let mut m = model();
         let input = PlayerInput {
@@ -654,6 +722,7 @@ mod tests {
         };
         m.input(input, |_| Ok(())).unwrap();
         let mut s = Snapshot3d {
+            survival: None,
             seq: 0,
             body: Body {
                 position: [24.0, 15.0, 24.0],
@@ -720,6 +789,7 @@ mod tests {
         m.input(input, |_| Ok(())).unwrap();
         let predicted = m.body;
         m.apply(ServerMessage::World3d(Snapshot3d {
+            survival: None,
             flying: false,
             seq: 1,
             body: authoritative,

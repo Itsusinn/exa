@@ -20,7 +20,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 18;
+pub(super) const WORLD_VERSION: u32 = 19;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
@@ -266,6 +266,7 @@ pub(super) fn load(
 /// Owned facts for one simulation instant. All filesystem access, region
 /// partitioning, palettization and consistency checks run on the writer.
 pub struct Checkpoint {
+    survival: Option<survival::SurvivalArchive>,
     mode: GameMode,
     clock: WorldClock,
     path: PathBuf,
@@ -286,6 +287,7 @@ pub struct Checkpoint {
 impl VoxelWorld {
     fn snapshot_for(&self, path: &Path) -> Result<Checkpoint> {
         Ok(Checkpoint {
+            survival: self.captured_survival(),
             mode: self.mode,
             clock: self.clock,
             path: path.into(),
@@ -365,6 +367,9 @@ impl Checkpoint {
         }
         for item in &self.items {
             instances.check(&item.item_id, 1, item.instance)?;
+        }
+        if let Some(survival) = &self.survival {
+            survival.validate(self.players.players.iter(), self.clock, &mut instances)?;
         }
         let path = &self.path;
         let mut writer = self
@@ -514,6 +519,7 @@ impl Checkpoint {
 
         let saved = Save {
             version: WORLD_VERSION,
+            survival: self.survival,
             mode: Some(self.mode),
             clock: Some(self.clock),
             size: [0, WORLD_HEIGHT, 0],
@@ -704,6 +710,40 @@ mod tests {
     }
 
     #[test]
+    fn v18_survival_preserves_tool_and_clock_and_migrates_to_first_life() {
+        let dir = directory();
+        let path = dir.path().join("world.bin");
+        let mut w = VoxelWorld::fixture(3);
+        w.mode = GameMode::Survival;
+        let (tx, _rx) = mpsc::channel(128);
+        w.register_profile(1, [1; 16], "One".into(), tx.clone())
+            .unwrap();
+        w.tick();
+        let old = w.players[&1].inventory.clone();
+        w.save(&path).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        // v18 was the same positional manifest without the survival field.
+        assert_eq!(bytes[8], 0x9e);
+        bytes[8] = 0x9d;
+        bytes[9] = 18;
+        let mut cursor = std::io::Cursor::new(&bytes[8..]);
+        let _: Save = rmp_serde::from_read(&mut cursor).unwrap();
+        bytes.truncate(8 + cursor.position() as usize);
+        fs::write(&path, &bytes).unwrap();
+        let mut loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(loaded.clock, w.clock);
+        assert_eq!(fs::read(path.with_extension("v18.bak")).unwrap(), bytes);
+        loaded
+            .register_profile(2, [1; 16], "Two".into(), tx)
+            .unwrap();
+        assert_eq!(loaded.players[&2].inventory, old);
+        assert_eq!(loaded.players[&2].life, CharacterLife::default());
+        loaded.save(&path).unwrap();
+        generation(&path);
+        VoxelWorld::load(&path).unwrap();
+    }
+
+    #[test]
     fn v17_migration_preserves_existing_survival_characters_and_ordinary_items() {
         let dir = directory();
         let path = dir.path().join("world.bin");
@@ -774,6 +814,7 @@ mod tests {
         w.save(&path).unwrap();
         let mut old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         old.version = 16;
+        old.survival = None;
         let mut bytes = b"DNG3D001".to_vec();
         bytes.extend(rmp_serde::to_vec(&old).unwrap());
         fs::write(&path, &bytes).unwrap();

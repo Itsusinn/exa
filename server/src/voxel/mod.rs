@@ -16,6 +16,7 @@ mod legacy_fixture;
 #[cfg(test)]
 mod spawn_tests;
 mod streaming;
+mod survival;
 mod terrain;
 use anyhow::{Context, Result};
 use exa_protocol::*;
@@ -30,6 +31,7 @@ use std::{
 use tokio::sync::mpsc;
 
 struct Player {
+    life: CharacterLife,
     distant: distant::View,
     sent_columns: BTreeSet<[i32; 2]>,
     industry_columns: BTreeSet<[i32; 2]>,
@@ -71,6 +73,8 @@ pub struct VoxelWorld {
     pub world_seed: u64,
     pub(crate) registry: &'static ItemRegistry,
     mode: GameMode,
+    survival: survival::SurvivalArchive,
+    survival_dirty: bool,
     clock: WorldClock,
     pub terrain: Grid,
     players: HashMap<u32, Player>,
@@ -222,6 +226,8 @@ impl VoxelWorld {
             registry: crate::items::registry()?,
             world_seed: seed,
             mode: GameMode::Sandbox,
+            survival: Default::default(),
+            survival_dirty: false,
             clock: WorldClock::default(),
             terrain,
             players: HashMap::new(),
@@ -261,13 +267,22 @@ impl VoxelWorld {
         id
     }
     pub fn register_player(&mut self, id: u32, tx: mpsc::Sender<ServerMessage>) -> Result<()> {
-        anyhow::ensure!(self.players.len() < 16, "world is full");
         let position = self
             .spawn_position(id)
             .context("no unoccupied spawn position")?;
+        self.register_at(id, tx, position)
+    }
+    fn register_at(
+        &mut self,
+        id: u32,
+        tx: mpsc::Sender<ServerMessage>,
+        position: [f32; 3],
+    ) -> Result<()> {
+        anyhow::ensure!(self.players.len() < 16, "world is full");
         self.players.insert(
             id,
             Player {
+                life: CharacterLife::default(),
                 distant: distant::View::default(),
                 sent_columns: BTreeSet::new(),
                 industry_columns: BTreeSet::new(),
@@ -310,6 +325,9 @@ impl VoxelWorld {
             if let Some(uuid) = p.uuid {
                 match p.saved_data(uuid) {
                     Ok(data) => {
+                        if self.mode == GameMode::Survival {
+                            self.survival.lives.insert(uuid, p.life);
+                        }
                         self.saved_players.insert(uuid, data);
                     }
                     Err(e) => tracing::error!(error=%e, "cannot capture disconnected player"),
@@ -324,14 +342,13 @@ impl VoxelWorld {
                 terrain::standing_position(&self.terrain, p[0].floor() as i32, p[2].floor() as i32)
             })
             .find(|&position| {
-                self.players
+                self.players.iter().all(|(&id, p)| {
+                    id == exclude || p.hp == 0 || distance(p.body.position, position) > 1.0
+                }) && self
+                    .npcs
+                    .query::<&Npc>()
                     .iter()
-                    .all(|(&id, p)| id == exclude || distance(p.body.position, position) > 1.0)
-                    && self
-                        .npcs
-                        .query::<&Npc>()
-                        .iter()
-                        .all(|n| distance(n.body.position, position) > 1.0)
+                    .all(|n| distance(n.body.position, position) > 1.0)
             })
     }
     pub fn input(&mut self, id: u32, seq: u32, input: PlayerInput) -> Result<()> {
@@ -349,7 +366,9 @@ impl VoxelWorld {
             "client sends inputs faster than simulation"
         );
         p.received = seq;
-        p.inbox.push_back((seq, input));
+        if p.life.died_at.is_none() {
+            p.inbox.push_back((seq, input));
+        }
         Ok(())
     }
     pub fn chat(&mut self, id: u32, text: String) -> Result<()> {
@@ -388,6 +407,7 @@ impl VoxelWorld {
         let mut occupants: Vec<_> = self
             .players
             .iter()
+            .filter(|(_, p)| p.hp > 0)
             .map(|(&id, p)| (id, p.body.position))
             .collect();
         occupants.extend(
@@ -405,6 +425,9 @@ impl VoxelWorld {
                 .map(|a| a.1)
                 .collect();
             let p = self.players.get_mut(&id).unwrap();
+            if p.life.died_at.is_some() || p.hp == 0 {
+                continue;
+            }
             let input = if let Some((seq, input)) = p.inbox.pop_front() {
                 p.last_seq = seq;
                 input
@@ -484,12 +507,16 @@ impl VoxelWorld {
         let dead: Vec<_> = self
             .players
             .iter()
-            .filter(|(_, p)| p.hp == 0 || p.body.position[1] < -2.0)
+            .filter(|(_, p)| p.life.died_at.is_none() && (p.hp == 0 || p.body.position[1] < -2.0))
             .map(|(&id, _)| id)
             .collect();
         for id in dead {
             self.cancel_pipe_start(id, "死亡或复活已取消铺管起点。");
             self.players.get_mut(&id).unwrap().open_container = None;
+            if self.mode == GameMode::Survival {
+                self.end_life(id);
+                continue;
+            }
             if let Some(position) = self.spawn_position(id) {
                 let p = self.players.get_mut(&id).unwrap();
                 p.body = Body {
@@ -512,6 +539,7 @@ impl VoxelWorld {
         let mut actors: Vec<_> = self
             .players
             .iter()
+            .filter(|(_, p)| p.life.died_at.is_none())
             .map(|(&id, p)| Actor3d {
                 id,
                 kind: 0,
@@ -531,6 +559,7 @@ impl VoxelWorld {
                 continue;
             }
             if let Err(error) = p.tx.try_send(ServerMessage::World3d(Snapshot3d {
+                survival: self.survival_view(p),
                 seq: p.last_seq,
                 body: p.body,
                 flying: p.flying,
@@ -541,7 +570,8 @@ impl VoxelWorld {
                 log: self.player_log(p),
                 container: p
                     .open_container
-                    .and_then(|pos| self.containers.get(&pos).cloned()),
+                    .and_then(|pos| self.containers.get(&pos).cloned())
+                    .map(Box::new),
                 container_error: p.container_error.clone(),
             })) {
                 tracing::warn!(player_id=id,tick=self.tick,capacity=p.tx.capacity(),error=%error,"live snapshot queue unavailable; disconnecting peer");
@@ -557,7 +587,7 @@ impl VoxelWorld {
             return;
         };
         let pos = p.body.position;
-        if input.pickup {
+        if input.pickup && !self.collect_remains(id) {
             if let Some(i) = self.items.iter().position(|item| {
                 distance(item.position, pos) < 2.0
                     && clear_line_grid(
@@ -671,9 +701,13 @@ impl VoxelWorld {
         );
         let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
             (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
-            (16..=18, Some(mode), Some(clock)) => (mode, clock),
+            (16..=19, Some(mode), Some(clock)) => (mode, clock),
             _ => anyhow::bail!("missing or unexpected world mode/calendar"),
         };
+        anyhow::ensure!(
+            saved.survival.is_some() == (saved.version >= 19 && mode == GameMode::Survival),
+            "missing or unexpected survival state"
+        );
         if saved.version >= 4 {
             anyhow::ensure!(
                 saved.blocks.is_empty() && saved.containers.is_empty() && saved.items.is_none(),
@@ -753,6 +787,7 @@ impl VoxelWorld {
                 );
                 world.load_industry_checkpoint(path, &generation, saved.version)?;
             }
+            world.restore_survival(saved.version, saved.survival)?;
             world.restore_item_ids(saved.version)?;
             if saved.version < regions::WORLD_VERSION {
                 containers::backup_version(path, &bytes, saved.version)?;
@@ -824,6 +859,7 @@ impl VoxelWorld {
         self.write_industry_checkpoint(path, &player_archive)?;
         let saved = Save {
             version: 14,
+            survival: None,
             mode: None,
             clock: None,
             size: [0, WORLD_HEIGHT, 0],
@@ -867,6 +903,8 @@ struct Save {
     mode: Option<GameMode>,
     #[serde(default)]
     clock: Option<WorldClock>,
+    #[serde(default)]
+    survival: Option<survival::SurvivalArchive>,
 }
 
 #[cfg(test)]

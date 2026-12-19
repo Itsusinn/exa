@@ -13,7 +13,7 @@ Windows 桌面第一人称多人方块游戏。探索六类生态、洞穴、村
 | 沙盒 | `save/world3d.bin` | `/help`、`/spawn`、`/tp`、`/fly`、`/industry` |
 | 生存 | `save/survival/world3d.bin` | `/help`、`/spawn` |
 
-首次进入创建世界，之后读取存档中的模式。两种模式死亡后均复活并保留背包。新世界从第 1 天 08:00 开始，30 个模拟步推进一秒。打开菜单或背包时世界继续运行，最后一人离线后时间、NPC 和工业暂停，重连时继续。尚无昼夜光照、饥饿、永久死亡、合成或游泳。
+首次进入创建世界，之后读取存档中的模式。沙盒死亡后自动复活并保留背包。生存模式下角色永久死亡，世界继续保留。新世界从第 1 天 08:00 开始，30 个模拟步推进一秒。打开菜单或背包时世界继续运行，最后一人离线后时间、NPC 和工业暂停，重连时继续。尚无昼夜光照、饥饿、合成或游泳。
 
 ## 从源码运行
 
@@ -44,7 +44,13 @@ just client
 | R / P / B / J | 切换设备朝向 / 两点铺管 / 罐塔规格 / 蒸馏设计器 |
 | `/`、Enter、Esc | 输入指令、发送消息、取消选择或返回菜单 |
 
-首次创建的生存角色在快捷栏第 1 格获得一把撬棍。选中后按 F，命中敌人消耗 1 点耐久。初始耐久 60，耗尽后撬棍损坏并移除，仍可徒手攻击。挥空、破坏方块和攻击冷却期间不消耗耐久。旧角色、复活和重连不会补发。撬棍沿用徒手伤害，暂时没有修理和制作途径。
+### 生存角色与遗物
+
+生存角色死亡后，界面会显示死亡时间和坐标。可选择「返回主菜单」或「创建下一代角色」。退出后重连仍需确认，不会复活旧角色。新一代从出生区出发，保留原世界的地形、箱子、设备、敌人状态和日历。同一玩家 UUID 的世代从 1 开始，昵称变化不影响世代。沙盒沿用原复活规则。
+
+背包和快捷栏中的物品会在死亡地点留下**公共遗物包**。任何玩家都能靠近到 2 米内，视线无遮挡时按 G 收取。遗物包优先于散落物，能装多少取多少，余下的留在原地。物品实例和耐久保持不变。空背包不会生成包，取空后包消失。水中遗物包在水面显示，交互仍按实际位置计算。
+
+每代新建的生存角色在快捷栏第 1 格获得一把撬棍。选中后按 F，命中敌人消耗 1 点耐久。初始耐久 60，耗尽后撬棍损坏并移除，仍可徒手攻击。挥空、破坏方块和攻击冷却期间不消耗耐久。旧存档升级和同一角色重连不会补发。撬棍沿用徒手伤害，暂时没有修理和制作途径。
 
 按 Tab 查看随身重量与体积，悬停槽位可查看整组数值和工具耐久。统计包括背包和快捷栏，箱内物品不计入。数值用于展示，不影响移动或拾取。
 
@@ -73,7 +79,7 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 - **备份世界**　每 30 秒及断线时请求保存，正常退出会等待写盘。停服后一起复制 `world3d.bin` 和同目录的 `world3d.chunks/`、`world3d.players/`、`world3d.entities/`、`world3d.industry/`。恢复时使用同一套文件，区块目录须包含区域文件。
 - **升级旧档**　旧版 `DNG3D001` 世界先完整校验并备份清单与已有归档目录（`.vN.bak*`），下次成功保存时升级。版本 1–15 按沙盒迁移，版本 16 起由存档决定模式。回退须恢复整套旧备份。缺失或损坏的归档会阻止加载。二维 `save/world.bin` 不自动迁移或覆盖。当前[世界版本](server/src/voxel/regions.rs)见 `WORLD_VERSION`。
-- **物品兼容**　协议 24 的服务端在登录时下发[物品定义](server/assets/items/README.md)。世界 v18 保留 v17 的稳定 ID，并记录独立工具的 UUID 和剩余耐久。v1–16 的已知旧名按表转换，未知名称保留原文，可转移但不能放置。升级前请确认磁盘能容纳完整备份。
+- **物品兼容**　协议 25 的服务端在登录时下发[物品定义](server/assets/items/README.md)。世界 v19 的生存清单同时保存角色世代、死亡时间和遗物包。升级 v16–18 的生存存档时老角色归为第一代，保留原背包与已记录的工具 UUID 和耐久。v1–16 的已知旧名按表转换，未知名称保留原文，可转移但不能放置。升级前请确认磁盘能容纳完整备份。
 - **保留角色**　换电脑时复制 `%APPDATA%\exa\client.uuid`，也可用 `EXA_IDENTITY_PATH` 指定。改昵称不换角色，同一 UUID 不能同时登录。仅有旧 `Dungeon3D\client.uuid` 时继续使用。UUID 不提供账号认证。
 - **设置与设计**　`settings.cfg` 和 `column-design.json` 位于 `%APPDATA%\Godot\app_userdata\exa\`。新文件不存在时沿用旧 `Dungeon 3D` 目录中的对应文件。
 
@@ -101,6 +107,7 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 | --- | --- |
 | 格式、严格 Clippy、Rust 测试、构建 | `just check`、`just test`、`just build` |
 | 真实 QUIC、扩展加载、双桥接实例 | `just test-multiplayer`、`just godot-smoke`、`just godot-multiplayer` |
+| 生存死亡、重开、创建下一代、取回遗物 | `just godot-survival`、`just godot-survival-graphics` |
 | 箱子、编辑、指令 | `just godot-containers`、`just godot-editing`、`just godot-commands` |
 | 工业回路、换热、单元运行 | `just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`，追加 `-graphics` 做图形检查 |
 | 画面、2 公里远景、短程流送 | `just godot-visuals`、`just godot-distant`、`just godot-streaming-perf` |

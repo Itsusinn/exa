@@ -11,6 +11,7 @@ pub(super) struct SnapshotCache {
     generation: u64,
     actors: Rows<Actor3d>,
     items: Rows<GroundItem3d>,
+    remains: Rows<exa_protocol::RemainsView>,
     inventory: Rows<InventoryEntry>,
     slots: Rows<Option<InventoryEntry>>,
     load: exa_protocol::CarryLoad,
@@ -143,6 +144,20 @@ impl GameBridge {
         let journal = rows(&mut cache.journal, m.log.iter().map(|e| &e.text), |text| {
             text.to_variant()
         });
+        let survival = m.survival.as_deref();
+        let life = survival.map(|s| s.life);
+        let (death_day, death_hour, death_minute) = life
+            .and_then(|l| l.died_at)
+            .map(|c| c.calendar())
+            .unwrap_or_default();
+        let remains = rows(
+            &mut cache.remains,
+            survival.into_iter().flat_map(|s| s.remains.iter()),
+            |bag| {
+                vdict! {"id"=>bag.id as i64, "position"=>vector(bag.position), "stacks"=>i64::from(bag.stacks), "reachable"=>bag.reachable}
+                .into_read_only().to_variant()
+            },
+        );
         let container = cache.container(m);
         let (mode, (day, hour, minute)) = m.calendar.map_or(("", (0, 0, 0)), |(mode, clock)| {
             let name = match mode {
@@ -154,6 +169,9 @@ impl GameBridge {
         // Only the fresh outer dictionary belongs to the caller. Every shared
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
+            "life_generation" => life.map_or(0, |l| i64::from(l.generation)), "dead" => m.dead(),
+            "death_day" => death_day as i64, "death_hour" => death_hour, "death_minute" => death_minute,
+            "remains" => &remains,
             "game_mode" => mode, "world_day" => day as i64, "world_hour" => hour, "world_minute" => minute,
             "ready" => m.ready, "demo" => self.session.demo,
             "local_running" => self.session.local_running(), "local_error" => self.session.local_error,

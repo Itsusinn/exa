@@ -83,6 +83,11 @@ impl GameBridge {
     }
 
     #[func]
+    fn new_character(&mut self) -> bool {
+        self.session.new_character()
+    }
+
+    #[func]
     fn send_chat(&mut self, text: GString) {
         self.session.chat(text.to_string());
     }
@@ -95,7 +100,13 @@ impl GameBridge {
     #[func]
     fn advance(&mut self, delta: f64, controls: VarDictionary) -> VarDictionary {
         let was_ready = self.session.model.ready;
+        let was_dead = self.session.model.dead();
         self.session.tick();
+        if was_dead || self.session.model.dead() {
+            self.clear_actions();
+            self.movement.sync(&self.session);
+            return self.snapshot();
+        }
         if !was_ready && self.session.model.ready {
             // Give the host one frame to adopt the restored camera before it
             // submits the first input of the new connection.

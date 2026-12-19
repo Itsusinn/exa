@@ -13,6 +13,13 @@ signal container_transfer_requested(request: Dictionary)
 signal inventory_move_requested(revision: int, source: int, target: int, quantity: int)
 signal inventory_quick_move_requested(revision: int, slot: int)
 signal container_close_requested
+signal successor_requested
+var death_screen: ColorRect
+var death_title: Label
+var death_details: Label
+var death_status: Label
+var successor: Button
+var successor_error := ""
 
 const MenuScript = preload("res://src/menu.gd")
 const Palette = preload("res://src/interface_theme.gd")
@@ -154,6 +161,7 @@ func _ready() -> void:
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		bar.add_child(slot)
 		hotbar_slots.append(slot)
+	_build_death_screen(root)
 	menu = MenuScript.new()
 	root.add_child(menu)
 	address = menu.address
@@ -168,6 +176,36 @@ func _ready() -> void:
 	menu.quit_requested.connect(func(): quit_requested.emit())
 	menu.fov_changed.connect(func(value: float): fov_changed.emit(value))
 	menu.lighting_changed.connect(func(enabled: bool): lighting_changed.emit(enabled))
+
+func _build_death_screen(root: Control) -> void:
+	death_screen = ColorRect.new()
+	death_screen.color = Color(0.035,0.045,0.04,0.69)
+	death_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	death_screen.hide()
+	root.add_child(death_screen)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	death_screen.add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size.x = 470
+	center.add_child(card)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation",16)
+	card.add_child(content)
+	death_details = label(content,"",15)
+	death_details.modulate = Color("e5b18d")
+	death_title = label(content,"",29)
+	death_title.add_theme_font_override("font",Palette.display_font())
+	label(content,"随身物品留在死亡地点，任何人都能按 G 拾取。\n下一代将带着一把撬棍，从出生区重新出发。",16).modulate = Palette.MUTED
+	death_status = label(content,"",15)
+	death_status.modulate = Color("e5b18d")
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation",12)
+	content.add_child(actions)
+	successor = button(actions,"创建下一代角色",func(): successor_requested.emit())
+	successor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	successor.add_theme_stylebox_override("normal",Palette.box(Color("49634e"),16))
+	button(actions,"返回主菜单",func(): home_requested.emit())
 
 func label(parent: Node, text: String, size: int) -> Label:
 	var result := Label.new()
@@ -192,6 +230,16 @@ func button(parent: Node, text: String, callback: Callable) -> Button:
 	return result
 
 func update_state(state: Dictionary, captured: bool) -> void:
+	death_screen.visible = state.ready and state.get("dead",false) and not menu.visible
+	if death_screen.visible:
+		var pos: Vector3 = state.body_position
+		death_details.text = "第 %d 天  %02d:%02d     ·     X %.1f   Y %.1f   Z %.1f" % [state.death_day,state.death_hour,state.death_minute,pos.x,pos.y,pos.z]
+		death_title.text = "第 %d 代角色已死亡" % state.life_generation
+		death_status.text = state.container_error if successor_error.is_empty() else successor_error
+		death_status.visible = not death_status.text.is_empty()
+		for control in [panel,hotbar,top,distant_loading,reticle,interaction_hint]: control.hide()
+		return
+	successor_error = ""
 	panel.visible = (inventory_open or container_open) and state.ready and not menu.visible
 	if panel.visible: panel.update_view(state,container_open)
 	else: panel.clear_selection()
@@ -213,7 +261,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	if state.get("flying", false): health.text += "  ·  飞行"
 	world_clock.visible = state.ready and not state.demo and state.get("world_day", 0) > 0
 	if world_clock.visible:
-		var mode := "生存" if state.game_mode == "survival" else "沙盒"
+		var mode := "生存 · 第 %d 代" % state.life_generation if state.game_mode == "survival" else "沙盒"
 		world_clock.text = "%s    ·    第 %d 天    %02d:%02d" % [mode, state.world_day, state.world_hour, state.world_minute]
 	health_bar.value = state.hp
 	var p: Vector3 = state.body_position
@@ -241,6 +289,11 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	elif not block_target.is_empty():
 		hint = "%s  ·  左键破坏 / 右键放置" % block_target.name
 		if not container_target.is_empty(): hint += "  ·  E 打开"
+	for bag in state.get("remains",[]):
+		if bag.reachable:
+			hint = "G  拾取公共遗物包  ·  %d 格物品" % bag.stacks
+			if not state.container_error.is_empty(): hint += "  ·  " + state.container_error
+			break
 	interaction_hint.text = hint
 	interaction_hint.position.x = (get_viewport().get_visible_rect().size.x - interaction_hint.size.x) * 0.5
 	interaction_hint.visible = captured and reticle.visible and not hint.is_empty()

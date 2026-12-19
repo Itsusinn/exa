@@ -209,10 +209,9 @@ impl VoxelWorld {
                         && (other[1] - position[1]).abs() < HEIGHT
                 };
                 anyhow::ensure!(
-                    !self
-                        .players
-                        .iter()
-                        .any(|(&other_id, p)| other_id != id && collides(p.body.position))
+                    !self.players.iter().any(|(&other_id, p)| other_id != id
+                        && p.hp > 0
+                        && collides(p.body.position))
                         && !self
                             .npcs
                             .query::<&Npc>()

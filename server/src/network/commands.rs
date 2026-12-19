@@ -151,7 +151,18 @@ fn apply_player(
     id: u32,
     message: ClientMessage,
 ) -> Result<()> {
+    if world.awaiting_successor(id)
+        && !matches!(
+            message,
+            ClientMessage::NewCharacter { .. }
+                | ClientMessage::Input3d { .. }
+                | ClientMessage::Logout
+        )
+    {
+        return Ok(());
+    }
     match message {
+        ClientMessage::NewCharacter { generation } => world.new_character(id, generation),
         ClientMessage::Input3d { seq, input } => world.input(id, seq, input)?,
         ClientMessage::Chat3d { text } => world.chat(id, text)?,
         ClientMessage::Container(command) => world.container_command(id, command),

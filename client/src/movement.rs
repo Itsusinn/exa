@@ -7,7 +7,7 @@ use exa_simulation::DT;
 #[derive(Default)]
 pub struct Movement {
     accumulator: f32,
-    generation: Option<u64>,
+    generation: Option<(u64, Option<exa_protocol::CharacterLife>)>,
     previous: [f32; 3],
     current: [f32; 3],
 }
@@ -15,9 +15,13 @@ pub struct Movement {
 impl Movement {
     pub fn sync(&mut self, session: &Session) {
         let position = session.model.body.position;
-        if !session.model.ready || self.generation != Some(session.generation) {
+        let generation = (
+            session.generation,
+            session.model.survival.as_ref().map(|s| s.life),
+        );
+        if !session.model.ready || self.generation != Some(generation) {
             self.accumulator = 0.0;
-            self.generation = session.model.ready.then_some(session.generation);
+            self.generation = session.model.ready.then_some(generation);
             self.previous = position;
             self.current = position;
         } else if self.current != position {
@@ -35,7 +39,7 @@ impl Movement {
         mut input: impl FnMut() -> PlayerInput,
     ) {
         self.sync(session);
-        if !session.model.ready {
+        if !session.model.ready || session.model.dead() {
             return;
         }
         self.accumulator = (self.accumulator + elapsed.clamp(0.0, 0.1)).min(0.1);
@@ -195,6 +199,7 @@ mod tests {
         let displayed = movement.position();
         let predicted = session.model.body;
         session.model.apply(ServerMessage::World3d(Snapshot3d {
+            survival: None,
             flying: false,
             container: None,
             container_error: String::new(),

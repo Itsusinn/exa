@@ -117,7 +117,38 @@ pub struct GroundItem3d {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RemainsView {
+    pub id: u64,
+    /// Display position only. A submerged bag is marked at the water surface.
+    pub position: [f32; 3],
+    pub stacks: u8,
+    pub reachable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterLife {
+    pub generation: u32,
+    pub died_at: Option<crate::WorldClock>,
+}
+
+impl Default for CharacterLife {
+    fn default() -> Self {
+        Self {
+            generation: 1,
+            died_at: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurvivalSnapshot {
+    pub life: CharacterLife,
+    pub remains: Vec<RemainsView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot3d {
+    pub survival: Option<Box<SurvivalSnapshot>>,
     pub seq: u32,
     pub body: Body,
     pub flying: bool,
@@ -126,7 +157,7 @@ pub struct Snapshot3d {
     pub hp: i32,
     pub inventory: crate::PlayerInventory,
     pub log: Vec<crate::LogEntry>,
-    pub container: Option<ContainerSnapshot>,
+    pub container: Option<Box<ContainerSnapshot>>,
     pub container_error: String,
 }
 
@@ -155,6 +186,7 @@ mod tests {
             input
         );
         let snapshot = crate::ServerMessage::World3d(Snapshot3d {
+            survival: None,
             seq: 11,
             flying: true,
             body: Body {

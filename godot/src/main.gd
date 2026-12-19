@@ -23,6 +23,8 @@ const TERRAIN_BUDGET_USEC := 2000
 const TERRAIN_UPDATES_PER_FRAME := 2
 var entities: Dictionary = {}
 var item_nodes: Dictionary = {}
+var remains_nodes: Dictionary = {}
+var last_remains: Array = []
 # Immutable bridge arrays keep their identity until the corresponding data changes.
 var last_actors: Array = []
 var last_items: Array = []
@@ -69,6 +71,8 @@ func _ready() -> void:
 	distillation.name = "Distillation"
 	add_child(distillation)
 	distillation.close_requested.connect(_close_distillation)
+	hud.successor_requested.connect(func():
+		hud.successor_error = "" if bridge.new_character() else "请求未发送，请重试。")
 	hud.connect_requested.connect(_connect_game)
 	hud.demo_requested.connect(_demo)
 	hud.disconnect_requested.connect(_disconnect_game)
@@ -268,7 +272,7 @@ func _focus_gained() -> void:
 func _sync_mouse_capture() -> void:
 	var owner := get_viewport().gui_get_focus_owner()
 	var ui_focused := owner != null and owner.is_visible_in_tree()
-	var should_capture: bool = focused and state.get("ready",false) and pending_action.is_empty() and not entering_game and not hud.menu.visible and not hud.inventory_open and not hud.container_wanted and not hud.container_open and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused
+	var should_capture: bool = focused and state.get("ready",false) and not state.get("dead",false) and pending_action.is_empty() and not entering_game and not hud.menu.visible and not hud.inventory_open and not hud.container_wanted and not hud.container_open and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused
 	if should_capture and not captured:
 		captured = true
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -326,6 +330,7 @@ func _close_distillation() -> void:
 	_sync_mouse_capture()
 
 func _input(event: InputEvent) -> void:
+	if state.get("dead",false): return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			if distillation.opened:
@@ -445,7 +450,23 @@ func _process(delta: float) -> void:
 		controls.pickup = pickup
 	attack = false
 	pickup = false
+	var was_dead: bool = state.get("dead", false)
 	state = bridge.advance(delta,controls)
+	if state.dead and state.ready and (not was_dead or not was_ready):
+		_release_mouse()
+		_close_container()
+		_close_equipment()
+		_close_distillation()
+		bridge.cancel_pipe_route()
+		hud.inventory_open = false
+		hud.menu.hide()
+	if was_dead and not state.dead and state.ready:
+		_release_mouse()
+		var owner := get_viewport().gui_get_focus_owner()
+		if owner: owner.release_focus()
+		yaw = state.spawn_rotation.x
+		pitch = state.spawn_rotation.y
+		hotbar_cursor = state.selected_slot
 	var first_ready: bool = state.ready and not was_ready
 	if hud.container_wanted and not state.container.is_empty():
 		hud.container_open = true
@@ -538,6 +559,9 @@ func _clear_world() -> void:
 	for node in item_nodes.values(): node.queue_free()
 	entities.clear()
 	item_nodes.clear()
+	for node in remains_nodes.values(): node.queue_free()
+	remains_nodes.clear()
+	last_remains = []
 	last_actors = []
 	last_items = []
 	revision = Vector2i(state.generation,-1)
@@ -592,6 +616,20 @@ func _remove_terrain(origin: Vector3i, keep_until_replaced: bool = false) -> voi
 	terrain_nodes.erase(origin)
 
 func _update_entities() -> void:
+	if not is_same(last_remains,state.remains):
+		last_remains = state.remains
+		var live := {}
+		for bag in last_remains:
+			live[bag.id] = true
+			if not remains_nodes.has(bag.id):
+				var node := _make_remains()
+				add_child(node)
+				remains_nodes[bag.id] = node
+			remains_nodes[bag.id].position = bag.position
+		for id in remains_nodes.keys():
+			if not live.has(id):
+				remains_nodes[id].queue_free()
+				remains_nodes.erase(id)
 	if not is_same(last_actors,state.actors):
 		last_actors = state.actors
 		_sync_actors()
@@ -615,6 +653,38 @@ func _sync_actors() -> void:
 		if not live.has(id):
 			entities[id].queue_free()
 			entities.erase(id)
+
+func _make_remains() -> Node3D:
+	var bag := Node3D.new()
+	var parts := [
+		[Vector3(0,0.16,0),Vector3(0.52,0.30,0.34),Color("98623e")],
+		[Vector3(0,0.30,0),Vector3(0.54,0.09,0.36),Color("c48d59")],
+		[Vector3(0,0.37,0),Vector3(0.16,0.05,0.06),Color("443c31")]
+	]
+	for side in [-1,1]:
+		parts.append([Vector3(side*0.16,0.18,0),Vector3(0.055,0.35,0.38),Color("423c30")])
+		parts.append([Vector3(side*0.16,0.23,0),Vector3(0.075,0.05,0.4),Color("d2bc83")])
+	for part in parts:
+		var piece := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = part[1]
+		var surface := StandardMaterial3D.new()
+		surface.albedo_color = part[2]
+		box.material = surface
+		piece.mesh = box
+		piece.position = part[0]
+		bag.add_child(piece)
+	var caption := Label3D.new()
+	caption.text = "公共遗物包"
+	caption.position.y = 0.62
+	caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	caption.font_size = 28
+	caption.outline_size = 5
+	caption.pixel_size = 0.003
+	caption.modulate = Color("e6e4db")
+	caption.visibility_range_end = 7
+	bag.add_child(caption)
+	return bag
 
 func _sync_items() -> void:
 	var live := {}

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 25;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -25,6 +25,9 @@ pub enum ClientMessage {
     EditBlock(crate::BlockEdit),
     Equipment(crate::EquipmentCommand),
     Distillation(crate::DistillationCommand),
+    NewCharacter {
+        generation: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,6 +94,7 @@ mod tests {
 
     #[test]
     fn client_session_messages() {
+        roundtrip(ClientMessage::NewCharacter { generation: 2 });
         roundtrip(ClientMessage::Login {
             version: PROTOCOL_VERSION,
             player_name: "alice".to_string(),

@@ -669,6 +669,19 @@ impl Session {
             }
         }
     }
+    pub fn new_character(&mut self) -> bool {
+        let Some(view) = &self.model.survival else {
+            return false;
+        };
+        self.model.ready
+            && view.life.died_at.is_some()
+            && self.transport.as_ref().is_some_and(|t| {
+                t.send(ClientMessage::NewCharacter {
+                    generation: view.life.generation,
+                })
+                .is_ok()
+            })
+    }
     pub fn chat(&mut self, text: String) {
         if let Some(t) = &self.transport {
             if let Err(e) = t.send(ClientMessage::Chat3d { text }) {
@@ -1014,6 +1027,7 @@ impl Session {
             self.model.apply(ServerMessage::ItemCatalog(items.clone()));
         }
         self.model.apply(ServerMessage::World3d(Snapshot3d {
+            survival: None,
             flying: false,
             seq: 0,
             body: Body {

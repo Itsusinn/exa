@@ -20,6 +20,10 @@ impl VoxelWorld {
     pub(super) fn restore_item_ids(&mut self, version: u32) -> Result<()> {
         let registry = self.registry;
         let mut instances = crate::items::InstanceCheck::default();
+        if self.mode == GameMode::Survival {
+            self.survival
+                .validate(self.saved_players.values(), self.clock, &mut instances)?;
+        }
         let mut restore = |key: &mut String, quantity: u32| -> Result<Option<ItemInstance>> {
             if version < 17 {
                 anyhow::ensure!(
@@ -174,35 +178,35 @@ impl VoxelWorld {
             })
             .transpose()?;
         let starter = if restored.is_none() && self.mode == GameMode::Survival {
-            let durability = self
-                .registry
-                .get(CROWBAR)
-                .and_then(|d| d.durability_max)
-                .context("missing starter tool durability")?;
-            Some(InventoryEntry {
-                item_id: CROWBAR.into(),
-                quantity: 1,
-                instance: Some(ItemInstance {
-                    uuid: *uuid::Uuid::new_v4().as_bytes(),
-                    durability,
-                }),
-            })
+            Some(self.starter()?)
         } else {
             None
         };
-        self.register_player(id, tx)?;
+        let life = self.survival.lives.get(&uuid).copied().unwrap_or_default();
+        if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
+            self.register_at(id, tx, body.position)?;
+        } else {
+            self.register_player(id, tx)?;
+        }
         let safe = restored.as_ref().is_some_and(|((body, _), health, _)| {
             *health > 0.0 && self.position_available(body.position, id)
         });
         let p = self.players.get_mut(&id).unwrap();
         p.uuid = Some(uuid);
+        p.life = life;
         p.name = name;
         if let Some(((body, inventory), health, rotation)) = restored {
             p.inventory = inventory;
             p.yaw = rotation[0];
             p.pitch = rotation[1];
-            p.hp = if health > 0.0 { health as i32 } else { 100 };
-            if safe {
+            p.hp = if life.died_at.is_some() {
+                0
+            } else if health > 0.0 {
+                health as i32
+            } else {
+                100
+            };
+            if safe || life.died_at.is_some() {
                 p.body = body;
             }
         } else {
@@ -214,10 +218,9 @@ impl VoxelWorld {
     fn position_available(&self, position: [f32; 3], exclude: u32) -> bool {
         valid_position(position)
             && !exa_simulation::overlaps_grid(position, &self.terrain)
-            && self
-                .players
-                .iter()
-                .all(|(&id, p)| id == exclude || distance(p.body.position, position) > 1.0)
+            && self.players.iter().all(|(&id, p)| {
+                id == exclude || p.hp == 0 || distance(p.body.position, position) > 1.0
+            })
             && self
                 .npcs
                 .query::<&Npc>()

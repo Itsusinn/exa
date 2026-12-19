@@ -48,7 +48,10 @@ impl VoxelWorld {
             );
             let collides = |feet| overlaps(feet, &|cell| cell == position);
             anyhow::ensure!(
-                !self.players.values().any(|p| collides(p.body.position))
+                !self
+                    .players
+                    .values()
+                    .any(|p| p.hp > 0 && collides(p.body.position))
                     && !self
                         .npcs
                         .query::<&Npc>()

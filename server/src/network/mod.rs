@@ -116,6 +116,7 @@ async fn serve_loop(
                 saves.reap();
                 wm.with(|world| {
                     world.tick();
+                    if world.take_survival_dirty() { saves.request(); }
                     distant.tick(world);
                     saves.start(world);
                 }).await;

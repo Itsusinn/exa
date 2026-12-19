@@ -106,6 +106,14 @@ godot-distant:
 godot-multiplayer:
     cargo +nightly -Zscript scripts/godot.rs multiplayer
 
+# 使用隔离生存世界验证死亡、重开、下一代与公共遗物
+godot-survival:
+    cargo +nightly -Zscript scripts/godot.rs survival
+
+# 在 Forward+ 窗口验证同一流程并保存死亡和遗物截图
+godot-survival-graphics:
+    cargo +nightly -Zscript scripts/godot.rs survival-graphics
+
 # 使用隔离世界验证箱子 UI、存取和保存重开
 godot-containers:
     cargo +nightly -Zscript scripts/godot.rs containers
