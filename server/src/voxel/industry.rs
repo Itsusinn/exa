@@ -210,11 +210,7 @@ impl VoxelWorld {
                         .players
                         .values()
                         .any(|p| p.hp > 0 && collides(p.body.position))
-                        && !self
-                            .npcs
-                            .query::<&Npc>()
-                            .iter()
-                            .any(|n| collides(n.body.position)),
+                        && !self.npcs.equipment_blocked(&equipment, collides),
                     "不能在角色身体内建造设备。"
                 );
                 item.quantity -= 1;
@@ -916,6 +912,33 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    #[test]
+    fn npc_blocks_tank_across_column_boundary() {
+        let (mut w, _rx) = world();
+        let (yaw, pitch) = aim(&w, [-0.5, 81., 15.5]);
+        let original = w.players[&1].inventory.clone();
+        w.spawn_test_npc(1, [-0.5, 81., 15.5]);
+        let err = w
+            .apply_equipment_command(
+                1,
+                EquipmentCommand::Place {
+                    target: [-1, 80, 15],
+                    yaw,
+                    pitch,
+                    kind: EquipmentKind::Tank,
+                    axis: 0,
+                    tank_size: None,
+                    column_design: None,
+                    inventory_revision: original.revision,
+                    slot: 0,
+                },
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("角色身体"), "{err}");
+        assert_eq!(w.players[&1].inventory, original);
+        assert!(w.terrain.equipment.is_empty());
     }
 
     #[test]

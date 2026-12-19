@@ -24,7 +24,7 @@ fn natural_spawn_is_safe_seeded_and_supports_sixteen_players() {
             "seed {seed} must retain an initial chest"
         );
         assert_eq!(world.npcs.len(), 3);
-        for npc in world.npcs.query::<&Npc>().iter() {
+        for npc in world.npcs.all().iter() {
             assert_eq!(
                 terrain::standing_position(
                     &world.terrain,

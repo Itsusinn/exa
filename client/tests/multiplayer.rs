@@ -213,7 +213,15 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (mut send, mut recv) = c1.open_bi().await.unwrap();
         let id = login(&mut send, &mut recv, "Commander").await;
-        let initial_spawn = snapshot(&mut recv, 0).await.body.position;
+        let initial = snapshot(&mut recv, 0).await;
+        let initial_spawn = initial.body.position;
+        let zombies = |actors: &[Actor3d]| {
+            assert!(actors.windows(2).all(|pair| pair[0].id < pair[1].id));
+            actors.iter().filter(|a| a.kind == 1).map(|a| a.id).collect::<Vec<_>>()
+        };
+        let initial_ids = zombies(&initial.actors);
+        assert_eq!(initial_ids.len(), 3);
+        let observer_ids = initial_ids.clone();
         diagnostics.lock().unwrap().commander = format!("id={id} initial_spawn={initial_spawn:?}");
         stage!("commander logged in; connecting observer");
         let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
@@ -236,6 +244,8 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
                 if matches!(&message, ServerMessage::DistantTile { .. }) { distant_messages += 1; }
                 if let ServerMessage::World3d(s) = message {
                     snapshots += 1;
+                    // The observer remains in the spawn region through both teleports.
+                    assert_eq!(zombies(&s.actors), observer_ids);
                     let before = (saw_destination,saw_spawn,saw_chat);
                     assert!(!s.log.iter().any(|e| e.text.contains("未知指令")
                         || e.text.contains("飞行已开启")
@@ -326,6 +336,8 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
             }
         }
         assert_eq!(model.body.position, [-200.5, 110.0, 300.5]);
+        assert!(zombies(&model.actors).is_empty());
+        assert_eq!(model.actors.len(), 2, "both players stay visible");
         assert!(model.flying);
         // Make the alternative-spawn rule deterministic: the other player now
         // occupies the exact original spawn. /spawn must choose another safe
@@ -393,6 +405,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
             assert!(model.terrain.blocks.len() <= MAX_LOADED_SECTIONS);
             if returned_position.is_none() && model.log.iter().any(|entry| entry.text.contains("已返回出生点")) {
                 let position = model.body.position;
+                assert_eq!(zombies(&model.actors), initial_ids);
                 assert!(exa_simulation::distance(position,initial_spawn)<=32.0,"spawn returns to the initial spawn region");
                 assert!(exa_simulation::distance(position,occupied_position)>0.5,"occupied original spawn must not be reused");
                 let acknowledgement = format!("已返回出生点 {:.2} {:.2} {:.2}。",position[0],position[1],position[2]);

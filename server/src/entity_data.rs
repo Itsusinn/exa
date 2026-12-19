@@ -138,16 +138,19 @@ impl EntityArchive {
             entity.validate(tick)?;
         }
         entities.sort_by_key(|e| e.network_id);
-        let mut chunks = Vec::new();
-        for [x, z] in columns {
-            chunks.push(EntityChunk {
-                position: [x, z],
-                entities: entities
-                    .iter()
-                    .filter(|e| e.chunk() == [x, z])
-                    .cloned()
-                    .collect(),
-            });
+        // Build even empty columns, then move each validated record exactly once.
+        let mut chunks: Vec<_> = columns
+            .into_iter()
+            .map(|position| EntityChunk {
+                position,
+                entities: Vec::new(),
+            })
+            .collect();
+        for entity in entities {
+            let index = chunks
+                .binary_search_by_key(&entity.chunk(), |c| c.position)
+                .map_err(|_| anyhow::anyhow!("entity outside generated columns"))?;
+            chunks[index].entities.push(entity);
         }
         chunks.sort_by_key(|c| (c.position[1], c.position[0]));
         let archive = Self {
@@ -158,15 +161,6 @@ impl EntityArchive {
             last_update: tick,
             chunks,
         };
-        anyhow::ensure!(
-            archive
-                .chunks
-                .iter()
-                .map(|c| c.entities.len())
-                .sum::<usize>()
-                == entities.len(),
-            "entity outside generated columns"
-        );
         archive.validate()?;
         Ok(archive)
     }
@@ -255,6 +249,40 @@ mod tests {
             100,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn signed_columns_retain_zx_order_empty_columns_and_id_order() {
+        let original = sample();
+        let mut first = original.chunks[13].entities[0].clone();
+        first.pos = [-0.1, 7., 16.];
+        let mut next = first.clone();
+        next.uuid = [9; 16];
+        next.network_id += 1;
+        let capture = |columns| {
+            EntityArchive::capture_columns(
+                vec![next.clone(), first.clone()],
+                42,
+                original.generation.clone(),
+                100,
+                columns,
+            )
+        };
+        let archive = capture([[2, 0], [-1, 1], [-2, 1]].into()).unwrap();
+        assert_eq!(
+            archive
+                .chunks
+                .iter()
+                .map(|c| c.position)
+                .collect::<Vec<_>>(),
+            [[2, 0], [-2, 1], [-1, 1]]
+        );
+        assert!(archive.chunks[..2].iter().all(|c| c.entities.is_empty()));
+        assert!(capture([[0, 1]].into())
+            .unwrap_err()
+            .to_string()
+            .contains("outside generated columns"));
+        assert_eq!(archive.chunks[2].entities, [first, next]);
     }
 
     #[test]

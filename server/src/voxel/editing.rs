@@ -57,9 +57,8 @@ impl VoxelWorld {
                     .any(|p| p.hp > 0 && collides(p.body.position))
                     && !self
                         .npcs
-                        .query::<&Npc>()
-                        .iter()
-                        .any(|n| collides(n.body.position)),
+                        .nearby(position.map(|v| v as f32 + 0.5), 1.)
+                        .any(|(_, n)| collides(n.body.position)),
                 "不能在玩家或角色身体内放置方块。"
             );
             anyhow::ensure!(
@@ -217,6 +216,22 @@ mod tests {
             inventory_revision: p.inventory.revision,
         }
     }
+    #[test]
+    fn npc_across_boundary_blocks_placement_without_debit() {
+        let (mut w, _rx) = world();
+        w.apply_block_edit(1, command(&w, false)).unwrap();
+        w.tick += 6;
+        let original = w.players[&1].inventory.clone();
+        w.spawn_test_npc(1, [10.5, 1., 8.1]);
+        assert!(w
+            .apply_block_edit(1, command(&w, true))
+            .unwrap_err()
+            .to_string()
+            .contains("角色身体"));
+        assert_eq!(w.players[&1].inventory, original);
+        assert_eq!(w.terrain.get([10, 2, 7]), AIR);
+    }
+
     #[test]
     fn rest_interrupts_on_edit_but_only_mining_success_costs_fatigue() {
         let (mut w, _rx) = world();

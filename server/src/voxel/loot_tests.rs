@@ -257,10 +257,9 @@ fn generated_tool_survives_hit_death_and_successor_with_same_identity() {
         .position(|i| i.as_ref() == Some(&tool))
         .unwrap();
     bag.selected = index.try_into().unwrap();
-    let npc = w.npcs.query_mut::<&mut Npc>().into_iter().next().unwrap();
-    let position = [945.5, 36., -1459.5];
-    npc.actor.position = position;
-    npc.body.position = position;
+    let npc = w.npcs.handles()[0];
+    w.npcs
+        .update(npc, |n| n.body.position = [945.5, 36., -1459.5]);
     w.tick = 100;
     w.action(
         1,

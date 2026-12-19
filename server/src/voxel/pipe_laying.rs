@@ -200,11 +200,7 @@ impl VoxelWorld {
                             .players
                             .values()
                             .any(|p| p.hp > 0 && collides(p.body.position))
-                            && !self
-                                .npcs
-                                .query::<&Npc>()
-                                .iter()
-                                .any(|n| collides(n.body.position)),
+                            && !self.npcs.equipment_blocked(&equipment, collides),
                         "不能在角色身体内铺管。"
                     );
                     next_id = next_id
@@ -434,6 +430,22 @@ mod tests {
             .map(|i| i.quantity)
             .sum()
     }
+    #[test]
+    fn npc_blocks_entire_route_across_zero() {
+        let (mut w, _rx) = world();
+        let start = begin(&mut w);
+        let cmd = lay(&mut w, start, 2);
+        let before = w.players[&1].inventory.clone();
+        w.spawn_test_npc(1, [-0.5, 81., 0.5]);
+        w.pipe_command(1, cmd);
+        let reply = w.players[&1].pipe_reply.as_ref().unwrap();
+        assert_eq!(reply.stage, PipeRouteStage::Rejected);
+        assert!(reply.message.contains("角色身体"));
+        assert_eq!(w.players[&1].inventory, before);
+        assert_eq!(w.next_equipment_id, 3);
+        assert_eq!(w.terrain.equipment.len(), 2);
+    }
+
     #[test]
     fn routed_build_is_atomic_and_retries_never_charge_twice() {
         let (mut w, _) = world();

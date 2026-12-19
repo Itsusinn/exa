@@ -12,6 +12,7 @@ mod injury;
 mod inputs;
 mod inventory;
 mod needs;
+mod npcs;
 mod ownership;
 mod persistence;
 mod pipe_laying;
@@ -160,7 +161,7 @@ pub struct VoxelWorld {
     towns: std::sync::Arc<terrain::towns::Towns>,
     pub terrain: Grid,
     players: HashMap<u32, Player>,
-    npcs: hecs::World,
+    npcs: npcs::Npcs,
     items: Vec<GroundItem3d>,
     log: Vec<LogEntry>,
     next_id: u32,
@@ -318,7 +319,7 @@ impl VoxelWorld {
         let containers = containers::empty_containers(&terrain);
         // Legacy saves without entity archives retain their original actors.
         // New worlds replace these positions with safe natural surfaces above.
-        let mut npcs = hecs::World::new();
+        let mut npcs = npcs::Npcs::default();
         for (i, p) in [[31.5, 7.0, 21.5], [41.5, 7.0, 27.5], [19.5, 7.0, 42.5]]
             .into_iter()
             .enumerate()
@@ -487,9 +488,8 @@ impl VoxelWorld {
                     id == exclude || p.hp == 0 || distance(p.body.position, position) > 1.0
                 }) && self
                     .npcs
-                    .query::<&Npc>()
-                    .iter()
-                    .all(|n| distance(n.body.position, position) > 1.0)
+                    .nearby(position, 1.)
+                    .all(|(_, n)| distance(n.body.position, position) > 1.0)
             })
     }
     pub fn input(&mut self, id: u32, seq: u32, input: PlayerInput) -> Result<()> {
@@ -587,20 +587,9 @@ impl VoxelWorld {
             .filter(|(_, p)| p.hp > 0)
             .map(|(&id, p)| (id, p.body.position))
             .collect();
-        occupants.extend(
-            self.npcs
-                .query::<&Npc>()
-                .iter()
-                .map(|n| (n.actor.id, n.body.position)),
-        );
         let mut ids: Vec<_> = self.players.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
-            let obstacles: Vec<_> = occupants
-                .iter()
-                .filter(|a| a.0 != id)
-                .map(|a| a.1)
-                .collect();
             let p = self.players.get_mut(&id).unwrap();
             if p.life_phase() == LifePhase::AwaitingSuccessor || p.hp == 0 {
                 continue;
@@ -631,6 +620,7 @@ impl VoxelWorld {
                 pitch: p.pitch,
                 ..PlayerInput::default()
             };
+            let obstacles = self.npcs.obstacles(id, p.body, &occupants);
             let before = p.body.position;
             let grounded = p.body.grounded;
             let mobility = if self.mode == GameMode::Survival {
@@ -677,62 +667,14 @@ impl VoxelWorld {
         for (id, input) in actions {
             self.action(id, input);
         }
-        for npc in self.npcs.query_mut::<&mut Npc>() {
-            let target = self
-                .players
-                .iter()
-                .filter(|(_, p)| p.hp > 0)
-                .min_by(|a, b| {
-                    distance(a.1.body.position, npc.body.position)
-                        .total_cmp(&distance(b.1.body.position, npc.body.position))
-                });
-            let mut input = PlayerInput::default();
-            if let Some((&id, p)) = target {
-                let d = distance(p.body.position, npc.body.position);
-                let a = [
-                    npc.body.position[0],
-                    npc.body.position[1] + 1.0,
-                    npc.body.position[2],
-                ];
-                let b = [
-                    p.body.position[0],
-                    p.body.position[1] + 1.0,
-                    p.body.position[2],
-                ];
-                let pursuit = Pursuit::at(d, || clear_line_grid(a, b, &self.terrain));
-                if pursuit != Pursuit::Idle {
-                    input.yaw = (p.body.position[0] - npc.body.position[0])
-                        .atan2(npc.body.position[2] - p.body.position[2]);
-                    if matches!(pursuit, Pursuit::Approach | Pursuit::CloseIn) {
-                        input.forward = 0.32;
-                    }
-                    if matches!(pursuit, Pursuit::CloseIn | Pursuit::InReach)
-                        && self.tick >= npc.attack_tick + 30
-                    {
-                        npc.attack_tick = self.tick;
-                        let p = self.players.get_mut(&id).unwrap();
-                        p.hurt(injury::Damage::Enemy(self.mode));
-                    }
-                }
-            }
-            let obstacles: Vec<_> = occupants
-                .iter()
-                .filter(|a| a.0 != npc.actor.id)
-                .map(|a| a.1)
-                .collect();
-            exa_simulation::step_in_grid(&mut npc.body, input, &self.terrain, &obstacles);
-            if let Some(a) = occupants.iter_mut().find(|a| a.0 == npc.actor.id) {
-                a.1 = npc.body.position;
-            }
-            npc.actor.position = npc.body.position;
-            npc.actor.yaw = input.yaw;
-        }
-        let dead: Vec<_> = self
+        self.step_npcs(&occupants);
+        let mut dead: Vec<_> = self
             .players
             .iter()
             .filter(|(_, p)| p.life_phase() == LifePhase::Fatal)
             .map(|(&id, _)| id)
             .collect();
+        dead.sort_unstable();
         for id in dead {
             self.players.get_mut(&id).unwrap().teleport = None;
             self.cancel_pipe_start(id, "死亡或复活已取消铺管起点。");
@@ -778,7 +720,6 @@ impl VoxelWorld {
                 max_hp: 100,
             })
             .collect();
-        actors.extend(self.npcs.query::<&Npc>().iter().map(|n| n.actor.clone()));
         actors.sort_by_key(|a| a.id);
         let mut slow = Vec::new();
         let sync = self.clock.elapsed_ticks().is_multiple_of(TICKS_PER_SECOND);
@@ -795,7 +736,7 @@ impl VoxelWorld {
                 seq: p.inputs.snapshot_seq(),
                 body: p.body,
                 flying: p.flying,
-                actors: actors.clone(),
+                actors: self.npcs.actors(p.body.position, &actors),
                 items: self.items.clone(),
                 hp: p.hp,
                 inventory: p.inventory.clone(),
@@ -848,9 +789,8 @@ impl VoxelWorld {
         ];
         let target = self
             .npcs
-            .query::<&Npc>()
-            .iter()
-            .filter_map(|n| {
+            .nearby(pos, 2.8)
+            .filter_map(|(handle, n)| {
                 let center = [
                     n.body.position[0],
                     n.body.position[1] + 1.0,
@@ -862,10 +802,10 @@ impl VoxelWorld {
                     .sum::<f32>()
                     / d.max(0.001);
                 (d < 2.8 && dot > 0.65 && clear_line_grid(eye, center, &self.terrain))
-                    .then_some((n.actor.id, d))
+                    .then_some((n.actor.id, d, handle))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|a| a.0);
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+            .map(|a| a.2);
         if let Some(target) = target {
             let bag = &mut self.players.get_mut(&id).unwrap().inventory;
             let held = &mut bag.slots[usize::from(bag.selected)];
@@ -889,25 +829,14 @@ impl VoxelWorld {
             if self.mode == GameMode::Survival {
                 self.players.get_mut(&id).unwrap().recovery.hit();
             }
-            let mut killed = None;
-            for (handle, n) in self.npcs.query_mut::<(hecs::Entity, &mut Npc)>() {
-                if n.actor.id == target {
-                    n.actor.hp -= 10;
-                    if n.actor.hp <= 0 {
-                        killed = Some(handle);
-                    }
-                }
-            }
-            if let Some(handle) = killed {
-                let _ = self.npcs.despawn(handle);
+            self.npcs.update(target, |n| n.actor.hp -= 10);
+            let killed = self.npcs.npc(target).actor.hp <= 0;
+            if killed {
+                self.npcs.despawn(target);
             }
             self.note(format!(
                 "Player {id} hit a zombie for 10{}",
-                if killed.is_some() {
-                    " (defeated)."
-                } else {
-                    "."
-                }
+                if killed { " (defeated)." } else { "." }
             ));
         }
     }
@@ -1249,7 +1178,7 @@ mod tests {
         w.tick = 100;
         w.terrain.set([28, 8, 31], STONE);
         w.action(1, attack);
-        assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 30);
+        assert_eq!(w.npcs.npc(npc).actor.hp, 30);
         w.terrain.set([28, 8, 31], AIR);
         w.tick += 12;
         w.action(
@@ -1259,13 +1188,13 @@ mod tests {
                 ..attack
             },
         );
-        assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 30);
+        assert_eq!(w.npcs.npc(npc).actor.hp, 30);
         assert_eq!(w.players[&1].inventory.revision, 0);
         w.tick += 12;
         w.action(1, attack);
-        assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 20);
+        assert_eq!(w.npcs.npc(npc).actor.hp, 20);
         w.action(1, attack);
-        assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 20);
+        assert_eq!(w.npcs.npc(npc).actor.hp, 20);
         let bag = &w.players[&1].inventory;
         assert_eq!(bag.revision, 1);
         assert_eq!(
@@ -1278,7 +1207,7 @@ mod tests {
         assert!(w.players[&1].inventory.slots[0].is_none());
         w.tick += 12;
         w.action(1, attack);
-        assert!(!w.npcs.contains(npc));
+        assert!(!w.npcs.handles().contains(&npc));
     }
     #[test]
     fn pickup_is_authoritative_and_reconnect_uses_a_free_spawn() {

@@ -273,9 +273,8 @@ impl VoxelWorld {
                 .any(|(&other_id, p)| other_id != id && p.hp > 0 && collides(p.body.position))
                 && !self
                     .npcs
-                    .query::<&Npc>()
-                    .iter()
-                    .any(|n| collides(n.body.position)),
+                    .nearby(position, 2. * RADIUS)
+                    .any(|(_, n)| collides(n.body.position)),
             "传送落点被角色占用。"
         );
         let p = self.players.get_mut(&id).unwrap();
@@ -373,6 +372,20 @@ mod tests {
         w.tick();
         assert_eq!(w.players[&1].inputs.last_seq, 1);
         assert!(w.players[&1].body.position[0] > -200.5);
+    }
+
+    #[test]
+    fn sleeping_npc_blocks_teleport_and_spawn() {
+        let (mut w, _rx) = world();
+        let spawn = w.spawn_position(1).unwrap();
+        w.spawn_test_npc(1, spawn);
+        assert_ne!(w.spawn_position(1), Some(spawn));
+        w.spawn_test_npc(2, [32.1, 90., 32.]);
+        assert!(w
+            .execute_command(1, "/tp 31.9 90 32")
+            .unwrap_err()
+            .to_string()
+            .contains("角色占用"));
     }
 
     #[test]

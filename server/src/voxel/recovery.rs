@@ -246,10 +246,10 @@ mod tests {
         w.players.get_mut(&1).unwrap().recovery.add(MAX);
         w.tick += 23;
         w.action(1, attack);
-        assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 20);
+        assert_eq!(w.npcs.npc(npc).actor.hp, 20);
         w.tick += 1;
         w.action(1, attack);
-        assert_eq!(w.npcs.get::<&Npc>(npc).unwrap().actor.hp, 10);
+        assert_eq!(w.npcs.npc(npc).actor.hp, 10);
     }
 
     #[test]

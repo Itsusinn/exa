@@ -596,7 +596,7 @@ fn expedition_bridge_survival() {
             let dz = z as f32 + 0.5 - pos[2];
             let enemy = w
                 .npcs
-                .query::<&crate::voxel::Npc>()
+                .all()
                 .iter()
                 .map(|n| n.body.position)
                 .find(|&q| distance(q, pos) < 2.45);

@@ -90,7 +90,7 @@ impl VoxelWorld {
 
     pub(super) fn captured_entities(&self) -> Result<Vec<crate::entity_data::EntityData>> {
         self.npcs
-            .query::<&Npc>()
+            .all()
             .iter()
             .map(|npc| {
                 crate::entity_data::EntityData::capture(
@@ -143,7 +143,7 @@ impl VoxelWorld {
                 == self.terrain.columns(),
             "entity/terrain column mismatch"
         );
-        let mut npcs = hecs::World::new();
+        let mut npcs = npcs::Npcs::default();
         for entity in archive.chunks.into_iter().flat_map(|c| c.entities) {
             let (actor, body) = entity.restore(self.tick)?;
             npcs.spawn((Npc {
@@ -272,9 +272,8 @@ impl VoxelWorld {
             })
             && self
                 .npcs
-                .query::<&Npc>()
-                .iter()
-                .all(|n| distance(n.body.position, position) > 1.0)
+                .nearby(position, 1.)
+                .all(|(_, n)| distance(n.body.position, position) > 1.0)
     }
 
     pub fn set_save_path(&mut self, path: std::path::PathBuf) {
@@ -548,16 +547,19 @@ mod tests {
         let path = dir.path().join("world3d.bin");
         let mut w = VoxelWorld::fixture(12345);
         w.tick = 100;
-        for npc in w.npcs.query_mut::<&mut Npc>() {
-            npc.actor.hp = 17;
-            npc.actor.yaw = 1.25;
-            npc.body.velocity = [0.5, -2.0, 0.25];
-            npc.body.grounded = false;
-            npc.attack_tick = 91;
+        for handle in w.npcs.handles() {
+            w.npcs.update(handle, |npc| {
+                npc.actor.hp = 17;
+                npc.actor.yaw = 1.25;
+                npc.body.velocity = [0.5, -2.0, 0.25];
+                npc.body.grounded = false;
+                npc.attack_tick = 91;
+            });
         }
         // A moved entity must be stored in its new chunk, not its spawn chunk.
-        let moved = w.npcs.query_mut::<&mut Npc>().into_iter().next().unwrap();
-        moved.body.position = [49.5, 12.0, 17.5];
+        let moved = w.npcs.handles()[0];
+        w.npcs
+            .update(moved, |n| n.body.position = [49.5, 12.0, 17.5]);
         w.save(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -568,7 +570,7 @@ mod tests {
             restored.entity_checkpoint(&generation).unwrap(),
             w.entity_checkpoint(&generation).unwrap()
         );
-        for npc in restored.npcs.query::<&Npc>().iter() {
+        for npc in restored.npcs.all().iter() {
             assert_eq!(npc.actor.position, npc.body.position);
         }
         // Exercise combat after reload: cooldown must not restart or disappear.
