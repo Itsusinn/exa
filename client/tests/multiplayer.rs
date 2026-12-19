@@ -287,7 +287,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         stage!("flight acknowledged; sending ascent");
         write_message(
             &mut send,
-            &ClientMessage::Input3d {
+            &ClientMessage::Input3d {generation:0,
                 seq: 1,
                 input: PlayerInput {
                     jump: true,
@@ -364,7 +364,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         // Ordinary malformed commands must not disconnect the sending player.
         write_message(
             &mut send,
-            &ClientMessage::Input3d {
+            &ClientMessage::Input3d {generation:0,
                 seq: 2,
                 input: PlayerInput {
                     descend: true,
@@ -505,6 +505,7 @@ async fn exploration_streams_generated_columns_unloads_and_reconnects_at_negativ
                 write_message(
                     &mut send,
                     &ClientMessage::Input3d {
+                        generation: 0,
                         seq,
                         input: PlayerInput {
                             strafe: if east { -1.0 } else { 1.0 },
@@ -630,15 +631,18 @@ async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
     let expected = manager.lock().await.terrain.get(target);
     write_message(
         &mut s1,
-        &ClientMessage::EditBlock(BlockEdit {
-            target,
-            expected,
-            yaw: initial_yaw,
-            pitch: initial_pitch,
-            place: false,
-            slot: 0,
-            inventory_revision: initial.inventory.revision,
-        }),
+        &ClientMessage::EditBlock(
+            0,
+            BlockEdit {
+                target,
+                expected,
+                yaw: initial_yaw,
+                pitch: initial_pitch,
+                place: false,
+                slot: 0,
+                inventory_revision: initial.inventory.revision,
+            },
+        ),
     )
     .await
     .unwrap();
@@ -698,15 +702,18 @@ async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
     let placed = std::array::from_fn(|i| hit.position[i] + hit.normal[i]);
     write_message(
         &mut s1,
-        &ClientMessage::EditBlock(BlockEdit {
-            target: anchor,
-            expected: expected_anchor,
-            yaw,
-            pitch,
-            place: true,
-            slot: 0,
-            inventory_revision: current.inventory.revision,
-        }),
+        &ClientMessage::EditBlock(
+            0,
+            BlockEdit {
+                target: anchor,
+                expected: expected_anchor,
+                yaw,
+                pitch,
+                place: true,
+                slot: 0,
+                inventory_revision: current.inventory.revision,
+            },
+        ),
     )
     .await
     .unwrap();
@@ -735,7 +742,7 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
     snapshot(&mut r1, 0).await;
     write_message(
         &mut s1,
-        &ClientMessage::Inventory(InventoryCommand::Select { slot: 7 }),
+        &ClientMessage::Inventory(0, InventoryCommand::Select { slot: 7 }),
     )
     .await
     .unwrap();
@@ -793,6 +800,184 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
 }
 
 #[tokio::test]
+async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/needs-quic")
+            .join(format!("{}.bin", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let manager = Arc::new(Mutex::new(
+            VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
+        ));
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+        let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+        let alice = login_uuid(&mut s1, &mut r1, "Alice", [1; 16]).await;
+        let bob = login_uuid(&mut s2, &mut r2, "Bob", [2; 16]).await;
+        let claim = |player_id| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id,
+                generation: 1,
+                request_id: 1,
+                revision: 0,
+                action: NeedsAction::Claim,
+            })
+        };
+        write_message(
+            &mut s1,
+            &ClientMessage::Inventory(2, InventoryCommand::Select { slot: 7 }),
+        )
+        .await
+        .unwrap();
+        write_message(&mut s2, &claim(alice)).await.unwrap();
+        let a = claim(alice);
+        let b = claim(bob);
+        let (one, two) = tokio::join!(write_message(&mut s1, &a), write_message(&mut s2, &b));
+        one.unwrap();
+        two.unwrap();
+        write_message(&mut s1, &a).await.unwrap();
+        for recv in [&mut r1, &mut r2] {
+            loop {
+                let state = snapshot(recv, 0).await;
+                let n = &state.survival.unwrap().needs;
+                if n.request_id == 1 && n.water < 10000 {
+                    assert!(n.claim_in > 0);
+                    assert_eq!(state.inventory.selected, 0);
+                    assert_eq!(state.inventory.slots[2].as_ref().unwrap().quantity, 3);
+                    break;
+                }
+            }
+        }
+        let drink = |request_id, revision| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id: alice,
+                generation: 1,
+                request_id,
+                revision,
+                action: NeedsAction::Use {
+                    slot: 2,
+                    item_id: DRINK.into(),
+                },
+            })
+        };
+        for r in [drink(2, 1), drink(2, 2), drink(3, 1)] {
+            write_message(&mut s1, &r).await.unwrap();
+        }
+        loop {
+            let state = snapshot(&mut r1, 0).await;
+            if state.survival.unwrap().needs.request_id == 3 {
+                assert_eq!(state.seq, 0);
+                assert_eq!(state.inventory.revision, 2);
+                assert_eq!(state.inventory.slots[2].as_ref().unwrap().quantity, 2);
+                break;
+            }
+        }
+        assert_eq!(snapshot(&mut r2, 0).await.inventory.revision, 1);
+        let rest = |player_id, request_id, action| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id,
+                generation: 1,
+                request_id,
+                revision: 2,
+                action,
+            })
+        };
+        let cancel = |action_id| NeedsAction::CancelRest { action_id };
+        for message in [
+            rest(alice, 4, NeedsAction::StartRest),
+            rest(alice, 5, cancel(4)),
+            rest(alice, 6, NeedsAction::StartRest),
+            rest(alice, 5, cancel(6)),
+            rest(alice, 7, cancel(4)),
+        ] {
+            write_message(&mut s1, &message).await.unwrap();
+        }
+        let resting = loop {
+            let state = snapshot(&mut r1, 0).await;
+            let n = state.survival.unwrap().needs;
+            if n.request_id == 7 {
+                assert_eq!(state.seq, 0);
+                assert_eq!(n.rest.unwrap().action_id, 6);
+                break n;
+            }
+        };
+        let jump = |seq| ClientMessage::Input3d {
+            generation: 1,
+            seq,
+            input: PlayerInput {
+                jump: true,
+                ..Default::default()
+            },
+        };
+        write_message(&mut s2, &jump(1)).await.unwrap();
+        let active = snapshot(&mut r2, 1).await.survival.unwrap().needs;
+        assert!(active.rest.is_none() && active.fatigue >= 2);
+        write_message(
+            &mut s1,
+            &ClientMessage::Chat3d {
+                text: "Still here".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let before = loop {
+            let n = snapshot(&mut r1, 0).await.survival.unwrap().needs;
+            assert_eq!(n.rest.unwrap().action_id, 6);
+            if n.water < resting.water {
+                break n;
+            }
+        };
+        c1.close(0u32.into(), b"reconnect");
+        while manager.lock().await.player_count() != 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Bob keeps the world active while Alice's body is frozen.
+        write_message(&mut s2, &jump(2)).await.unwrap();
+        loop {
+            let n = snapshot(&mut r2, 2).await.survival.unwrap().needs;
+            if n.water + 6 < active.water {
+                break;
+            }
+        }
+        let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
+        let (mut s3, mut r3) = c3.open_bi().await.unwrap();
+        let next = login_uuid(&mut s3, &mut r3, "Alice", [1; 16]).await;
+        let resumed = snapshot(&mut r3, 0).await.survival.unwrap().needs;
+        assert!(resumed.rest.is_none());
+        assert_eq!(resumed.fatigue, 0);
+        assert!(before.water.abs_diff(resumed.water) <= 2);
+        write_message(&mut s3, &drink(9, 0)).await.unwrap();
+        write_message(&mut s3, &rest(alice, 10, NeedsAction::StartRest))
+            .await
+            .unwrap();
+        write_message(&mut s3, &claim(next)).await.unwrap();
+        loop {
+            let state = snapshot(&mut r3, 0).await;
+            let n = state.survival.unwrap().needs;
+            if n.request_id != 0 {
+                assert_eq!(n.request_id, 1);
+                assert!(n.rest.is_none());
+                assert!(n.claim_in > 0);
+                assert_eq!(state.inventory.slots[2].as_ref().unwrap().quantity, 2);
+                assert_eq!(state.inventory.revision, 0);
+                break;
+            }
+        }
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("survival QUIC timeout");
+}
+
+#[tokio::test]
 async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
     tokio::time::timeout(Duration::from_secs(25), async {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -820,7 +1005,7 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
             assert_eq!(starter.instance.unwrap().durability, 60);
             write_message(
                 &mut send,
-                &ClientMessage::Container(ContainerCommand::Open { position }),
+                &ClientMessage::Container(1, ContainerCommand::Open { position }),
             )
             .await
             .unwrap();
@@ -842,15 +1027,18 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
             }
             write_message(
                 &mut send,
-                &ClientMessage::Container(ContainerCommand::Transfer {
-                    position,
-                    revision,
-                    inventory_revision: initial.inventory.revision,
-                    slot: 0,
-                    target: None,
-                    quantity: 1,
-                    deposit: revision == 0,
-                }),
+                &ClientMessage::Container(
+                    1,
+                    ContainerCommand::Transfer {
+                        position,
+                        revision,
+                        inventory_revision: initial.inventory.revision,
+                        slot: 0,
+                        target: None,
+                        quantity: 1,
+                        deposit: revision == 0,
+                    },
+                ),
             )
             .await
             .unwrap();
@@ -863,11 +1051,13 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
                 );
                 if state.inventory.revision == initial.inventory.revision + 1 {
                     if revision == 0 {
-                        assert!(state.inventory.is_empty());
+                        assert_eq!(state.inventory.len(), 3);
+                        let medical = state.inventory.slots[8].as_ref().unwrap();
+                        assert_eq!((medical.item_id.as_str(), medical.quantity), (BANDAGE, 2));
                         donated = Some(starter);
                     } else {
                         assert_eq!(state.inventory.slots[0], Some(starter));
-                        assert_eq!(state.inventory.slots[1], donated);
+                        assert_eq!(state.inventory.slots[3], donated);
                     }
                     break;
                 }
@@ -904,6 +1094,7 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
             write_message(
                 &mut s1,
                 &ClientMessage::Input3d {
+                    generation: 0,
                     seq,
                     input: PlayerInput {
                         pickup: true,
@@ -919,12 +1110,15 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         assert_eq!(alice.inventory.len(), 1);
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::Move {
-                revision: 1,
-                from: 0,
-                to: 9,
-                quantity: 1,
-            }),
+            &ClientMessage::Inventory(
+                0,
+                InventoryCommand::Move {
+                    revision: 1,
+                    from: 0,
+                    to: 9,
+                    quantity: 1,
+                },
+            ),
         )
         .await
         .unwrap();
@@ -938,12 +1132,15 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         }
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::Move {
-                revision: 1,
-                from: 9,
-                to: 2,
-                quantity: 1,
-            }),
+            &ClientMessage::Inventory(
+                0,
+                InventoryCommand::Move {
+                    revision: 1,
+                    from: 9,
+                    to: 2,
+                    quantity: 1,
+                },
+            ),
         )
         .await
         .unwrap();
@@ -957,16 +1154,19 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         }
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::QuickMove {
-                revision: 2,
-                slot: 9,
-            }),
+            &ClientMessage::Inventory(
+                0,
+                InventoryCommand::QuickMove {
+                    revision: 2,
+                    slot: 9,
+                },
+            ),
         )
         .await
         .unwrap();
         write_message(
             &mut s1,
-            &ClientMessage::Inventory(InventoryCommand::Select { slot: 8 }),
+            &ClientMessage::Inventory(0, InventoryCommand::Select { slot: 8 }),
         )
         .await
         .unwrap();
@@ -1023,7 +1223,7 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         for send in [&mut s1, &mut s2] {
             write_message(
                 send,
-                &ClientMessage::Container(ContainerCommand::Open { position }),
+                &ClientMessage::Container(0, ContainerCommand::Open { position }),
             )
             .await
             .unwrap();
@@ -1043,19 +1243,22 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
             }
         }
         let command = |revision, deposit| {
-            ClientMessage::Container(ContainerCommand::Transfer {
-                position,
-                revision,
-                inventory_revision: if deposit && revision == 0 {
-                    3
-                } else {
-                    u64::from(deposit)
+            ClientMessage::Container(
+                0,
+                ContainerCommand::Transfer {
+                    position,
+                    revision,
+                    inventory_revision: if deposit && revision == 0 {
+                        3
+                    } else {
+                        u64::from(deposit)
+                    },
+                    slot: 0,
+                    target: None,
+                    quantity: 1,
+                    deposit,
                 },
-                slot: 0,
-                target: None,
-                quantity: 1,
-                deposit,
-            })
+            )
         };
         write_message(&mut s1, &command(0, true)).await.unwrap();
         loop {
@@ -1181,6 +1384,7 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
         write_message(
             &mut s1,
             &ClientMessage::Input3d {
+                generation: 0,
                 seq: 1,
                 input: PlayerInput {
                     forward: 1.0,
@@ -1342,4 +1546,532 @@ async fn wrong_certificate_is_rejected_and_missing_file_surfaces_asynchronously(
     drop(transport);
     let _ = stop.send(());
     server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
+    async fn observe(recv: &mut quinn::RecvStream, shelter: Shelter) -> ThermalView {
+        loop {
+            let state = snapshot(recv, 0).await;
+            assert!(
+                state.container_error.is_empty(),
+                "{}",
+                state.container_error
+            );
+            let view = state.survival.unwrap().needs.thermal;
+            if view.shelter == shelter {
+                return view;
+            }
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/thermal-quic")
+            .join(format!("{}.bin", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
+        // Reopen the fixture to index a flat snowy platform for two diagonal spawns.
+        for x in 23..=33 {
+            for z in 27..=37 {
+                world.terrain.set([x, 110, z], SNOW);
+            }
+        }
+        world.save(&path).unwrap();
+        let manager = Arc::new(Mutex::new(
+            VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
+        ));
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
+        let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+        let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+        let a = login(&mut s1, &mut r1, "Alice").await;
+        login(&mut s2, &mut r2, "Bob").await;
+        let first = snapshot(&mut r1, 0).await;
+        let other = snapshot(&mut r2, 0).await;
+        let [x, y, z] = first.body.position.map(|v| v.floor() as i32);
+        let [u, h, v] = other.body.position.map(|v| v.floor() as i32);
+        assert_eq!((y, h, (x - u).abs(), (z - v).abs()), (111, 111, 1, 1));
+        let (one, two) = tokio::join!(
+            observe(&mut r1, Shelter::Open),
+            observe(&mut r2, Shelter::Open)
+        );
+        assert_eq!(one, two);
+        assert!(one.high && one.snow && one.change == -3);
+        // Two perpendicular sight lines intersect at the same head-height plank.
+        let target = [x, y + 1, v];
+        {
+            let mut w = manager.lock().await;
+            for cell in [
+                [x, y + 3, z],
+                [u, y + 3, v],
+                [x - 2, y + 1, z],
+                [x + 2, y + 1, z],
+                [u, y + 1, v - 2],
+                [u, y + 1, v + 2],
+                target,
+            ] {
+                w.terrain.set(cell, PLANK);
+            }
+        }
+        let (one, two) = tokio::join!(
+            observe(&mut r1, Shelter::Enclosed),
+            observe(&mut r2, Shelter::Enclosed)
+        );
+        assert_eq!((one.change, two.change), (2, 2));
+        write_message(
+            &mut s1,
+            &ClientMessage::EditBlock(
+                a,
+                BlockEdit {
+                    target,
+                    expected: PLANK,
+                    yaw: if v < z { 0. } else { std::f32::consts::PI },
+                    pitch: 0.,
+                    place: false,
+                    slot: 0,
+                    inventory_revision: first.inventory.revision,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        let (one, two) = tokio::join!(
+            observe(&mut r1, Shelter::Covered),
+            observe(&mut r2, Shelter::Covered)
+        );
+        assert_eq!((one.change, two.change), (-1, -1));
+        assert_eq!(manager.lock().await.terrain.get(target), AIR);
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("shared shelter QUIC timeout");
+}
+
+#[tokio::test]
+async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
+    tokio::time::timeout(Duration::from_secs(40), async {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/injury-quic")
+            .join(format!("{}.bin", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let manager = Arc::new(Mutex::new(
+            VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
+        ));
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+        let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+        let alice = login_uuid(&mut s1, &mut r1, "Alice", [1; 16]).await;
+        login_uuid(&mut s2, &mut r2, "Bob", [2; 16]).await;
+        // Continuously drain Bob's stream including cold-start terrain. A stalled
+        // peer should be disconnected by the bounded server, not used as an observer.
+        let observer = tokio::spawn(async move {
+            let mut positions = Vec::new();
+            loop {
+                let s = snapshot(&mut r2, 0).await;
+                let n = s.survival.unwrap().needs;
+                assert_eq!(n.wounds, [Wound::default(); 6]);
+                assert!(n.dressing.is_none());
+                if let Some(a) = s.actors.iter().find(|a| a.id == alice) {
+                    if a.hp == 96 {
+                        positions.push(a.position);
+                    }
+                } else if !positions.is_empty() {
+                    return positions;
+                }
+            }
+        });
+        let mut model = exa_client_core::voxel::Client3d::default();
+        model.apply(ServerMessage::Welcome3d {
+            player_id: alice,
+            seed: 0,
+            rotation: [0.; 2],
+        });
+        // Reach a real NPC on the default seed. No privileged wound injection.
+        let mut seq = 0;
+        loop {
+            let msg = read_message(&mut r1).await.unwrap();
+            let current = matches!(&msg,ServerMessage::World3d(s) if s.seq==seq);
+            model.apply(msg);
+            if !current || !model.ready {
+                continue;
+            }
+            if model.hp < 100 {
+                break;
+            }
+            assert!(seq < 350, "enemy unreachable at {:?}", model.body.position);
+            let pos = model.body.position;
+            let target = model
+                .actors
+                .iter()
+                .filter(|a| a.kind == 1)
+                .min_by(|a, b| {
+                    exa_simulation::distance(pos, a.position)
+                        .total_cmp(&exa_simulation::distance(pos, b.position))
+                })
+                .unwrap()
+                .position;
+            let yaw = (target[0] - pos[0]).atan2(pos[2] - target[2]);
+            let mut packet = None;
+            model
+                .input(
+                    PlayerInput {
+                        forward: 1.,
+                        yaw,
+                        jump: true,
+                        ..Default::default()
+                    },
+                    |msg| {
+                        packet = Some(msg);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            seq += 1;
+            write_message(&mut s1, &packet.unwrap()).await.unwrap();
+        }
+        assert_eq!(model.hp, 96);
+        assert_eq!(model.survival.as_ref().unwrap().needs.wounds[4].damage, 16);
+        write_message(
+            &mut s1,
+            &ClientMessage::Chat3d {
+                text: "/spawn".into(),
+            },
+        )
+        .await
+        .unwrap();
+        loop {
+            model.apply(read_message(&mut r1).await.unwrap());
+            if model.body.grounded
+                && model.survival.as_ref().unwrap().needs.near_spawn
+                && model.terrain.nearby_known(model.body.position)
+            {
+                break;
+            }
+        }
+        let motion = PlayerInput {
+            strafe: 1.,
+            ..Default::default()
+        };
+        let stalled = manager.lock().await;
+        for _ in 0..2 {
+            let mut packet = None;
+            model
+                .input(motion, |msg| {
+                    packet = Some(msg);
+                    Ok(())
+                })
+                .unwrap();
+            write_message(&mut s1, &packet.unwrap()).await.unwrap();
+        }
+        let predicted = model.body;
+        assert!((predicted.velocity[0] - exa_simulation::SPEED * 0.96).abs() < 1e-5);
+        drop(stalled);
+        let first = snapshot(&mut r1, seq + 1).await;
+        assert_eq!(first.seq, seq + 1);
+        model.apply(ServerMessage::World3d(first));
+        assert_eq!(model.pending.len(), 1);
+        assert_eq!(model.body, predicted);
+        let second = snapshot(&mut r1, seq + 2).await;
+        assert_eq!(second.body, predicted);
+        model.apply(ServerMessage::World3d(second));
+        assert!(model.pending.is_empty());
+        let dress = |player_id, request_id| {
+            ClientMessage::Needs(NeedsRequest {
+                player_id,
+                generation: 1,
+                request_id,
+                revision: 0,
+                action: NeedsAction::Bandage {
+                    part: BodyPart::LeftLeg,
+                    slot: 8,
+                    item_id: BANDAGE.into(),
+                },
+            })
+        };
+        write_message(&mut s1, &dress(alice, 1)).await.unwrap();
+        loop {
+            let n = snapshot(&mut r1, seq + 2).await.survival.unwrap().needs;
+            if n.request_id == 1 {
+                assert!(n.dressing.is_some(), "{}", n.feedback);
+                break;
+            }
+        }
+        c1.close(0u32.into(), b"disconnect during treatment");
+        while manager.lock().await.player_count() != 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(observer.await.unwrap().contains(&predicted.position));
+        let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
+        let (mut s3, mut r3) = c3.open_bi().await.unwrap();
+        let next = login_uuid(&mut s3, &mut r3, "Alice", [1; 16]).await;
+        let resumed = snapshot(&mut r3, 0).await;
+        let n = resumed.survival.unwrap().needs;
+        assert!(n.dressing.is_none() && n.wounds[4].bleeding == 1);
+        assert_eq!(resumed.inventory.slots[8].as_ref().unwrap().quantity, 2);
+        for packet in [dress(alice, 99), dress(next, 1), dress(next, 1)] {
+            write_message(&mut s3, &packet).await.unwrap();
+        }
+        loop {
+            let s = snapshot(&mut r3, 0).await;
+            let n = s.survival.unwrap().needs;
+            if n.request_id == 0 {
+                continue;
+            }
+            assert_eq!(n.request_id, 1);
+            if n.dressing.is_some() {
+                continue;
+            }
+            assert!(n.wounds[4].bandaged, "{}", n.feedback);
+            assert_eq!(s.inventory.slots[8].as_ref().unwrap().quantity, 1);
+            assert_eq!(s.inventory.revision, 1);
+            break;
+        }
+        write_message(&mut s3, &dress(next, 1)).await.unwrap();
+        write_message(&mut s3, &dress(next, 2)).await.unwrap();
+        loop {
+            let s = snapshot(&mut r3, 0).await;
+            let n = s.survival.unwrap().needs;
+            if n.request_id == 2 {
+                assert!(n.dressing.is_none());
+                assert_eq!(s.inventory.revision, 1);
+                assert_eq!(s.inventory.slots[8].as_ref().unwrap().quantity, 1);
+                break;
+            }
+        }
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("injury QUIC timeout");
+}
+
+// Prepare only a fresh test checkpoint. Both clients subsequently use the
+// normal TLS login, movement, death, transfer and succession paths.
+fn rescue_fixture(path: &std::path::Path) {
+    use exa_server::player_data::{self, ItemStack};
+    let mut world = VoxelWorld::open_or_create(path, GameMode::Survival).unwrap();
+    for x in 23..=33 {
+        for z in 27..=37 {
+            world.terrain.set([x, 110, z], SNOW);
+        }
+    }
+    world.save(path).unwrap();
+    let mut world = VoxelWorld::open_or_create(path, GameMode::Survival).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1024);
+    world
+        .register_profile(1, [1; 16], "Alice".into(), tx.clone())
+        .unwrap();
+    // Nearly severe hypothermia. Preserve the actual subsecond accumulator.
+    for _ in 0..3780 {
+        world.tick();
+        while rx.try_recv().is_ok() {}
+    }
+    world
+        .register_profile(2, [2; 16], "Bob".into(), tx)
+        .unwrap();
+    world.save(path).unwrap();
+    let mut files = std::fs::read_dir(path.with_extension("players")).unwrap();
+    let file = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none());
+    let mut players = player_data::read(&file).unwrap();
+    for p in &mut players.players {
+        if p.uuid == [1; 16] {
+            p.health = 2.;
+            continue;
+        }
+        // A single ration fits. All other items including both tools must survive.
+        for slot in 1..INVENTORY_SLOTS as u8 {
+            if let Some(stack) = p.inventory.iter_mut().find(|s| s.slot == slot) {
+                stack.count = if slot == 1 { 63 } else { 64 };
+            } else {
+                p.inventory.push(ItemStack {
+                    slot,
+                    id: RATION.into(),
+                    count: 64,
+                });
+            }
+        }
+    }
+    let prepared = file.with_extension("fixture");
+    player_data::write_new(&prepared, &players).unwrap();
+    std::fs::rename(prepared, file).unwrap();
+}
+
+#[tokio::test]
+async fn survival_partial_remains_succession_and_restart_over_quic() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/rescue-quic")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("world3d.bin");
+    rescue_fixture(&path);
+    if let Ok(key) = std::env::var("EXA_RESCUE_FIXTURE") {
+        assert!(!key.is_empty() && key.bytes().all(|c| c.is_ascii_digit()));
+        let dest = dir.parent().unwrap().join(key);
+        std::fs::create_dir(&dest).unwrap();
+        std::fs::copy(&path, dest.join("world3d.bin")).unwrap();
+        for ext in ["players", "chunks", "industry", "entities"] {
+            let copy = dest.join(format!("world3d.{ext}"));
+            std::fs::create_dir(&copy).unwrap();
+            for entry in std::fs::read_dir(path.with_extension(ext)).unwrap() {
+                let file = entry.unwrap();
+                std::fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+            }
+        }
+        for id in [1, 2] {
+            std::fs::write(
+                dest.join(format!("{id}.uuid")),
+                uuid::Uuid::from_bytes([id; 16]).to_string(),
+            )
+            .unwrap();
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(45), async {
+        let mut final_slots = None;
+        for reopened in [false, true] {
+            let world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
+            let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+            let address = endpoint.local_addr().unwrap();
+            let (stop, stopped) = oneshot::channel();
+            let server = tokio::spawn(serve_endpoint(
+                endpoint,
+                Arc::new(Mutex::new(world)),
+                async {
+                    let _ = stopped.await;
+                },
+            ));
+            let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
+            let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+            let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+            login_uuid(&mut s2, &mut r2, "Bob", [2; 16]).await;
+            let alice = login_uuid(&mut s1, &mut r1, "Alice", [1; 16]).await;
+            let (first, second) = tokio::join!(snapshot(&mut r1, 0), snapshot(&mut r2, 0));
+            if reopened {
+                let owner = first.survival.unwrap();
+                assert_eq!(owner.life.generation, 2);
+                assert!(owner.death_cause.is_none() && owner.remains.is_empty());
+                assert_eq!(owner.needs.wounds, [Wound::default(); 6]);
+                assert_eq!(first.hp, 100);
+                assert_eq!(
+                    Some((first.inventory.slots, second.inventory.slots)),
+                    final_slots
+                );
+            } else {
+                assert_eq!(first.hp, 2);
+                let tool = first.inventory.slots[0].clone().unwrap();
+                let input = |generation, seq, pickup| ClientMessage::Input3d {
+                    generation,
+                    seq,
+                    input: PlayerInput {
+                        pickup,
+                        ..Default::default()
+                    },
+                };
+                let (dead, other) = tokio::join!(
+                    async {
+                        loop {
+                            let a = snapshot(&mut r1, 0).await;
+                            if a.hp == 0 {
+                                break a;
+                            }
+                        }
+                    },
+                    async {
+                        loop {
+                            let b = snapshot(&mut r2, 0).await;
+                            let report = b.survival.unwrap();
+                            assert!(report.death_cause.is_none());
+                            if !report.remains.is_empty() {
+                                break report;
+                            }
+                        }
+                    }
+                );
+                assert_eq!(
+                    dead.survival.unwrap().death_cause,
+                    Some(DeathCause::Hypothermia)
+                );
+                assert!(dead.inventory.is_empty());
+                assert_eq!(other.remains.len(), 1);
+                assert!(other.remains[0].reachable);
+                write_message(&mut s2, &input(1, 1, true)).await.unwrap();
+                let bob = snapshot(&mut r2, 1).await;
+                assert_eq!(bob.inventory.slots[1].as_ref().unwrap().quantity, 64);
+                assert_eq!(bob.inventory.slots[0], second.inventory.slots[0]);
+                assert_eq!(bob.survival.unwrap().remains[0].stacks, 4);
+                for msg in [
+                    ClientMessage::NewCharacter { generation: 1 },
+                    ClientMessage::NewCharacter { generation: 1 },
+                    ClientMessage::Needs(NeedsRequest {
+                        player_id: alice,
+                        generation: 1,
+                        request_id: 91,
+                        revision: 0,
+                        action: NeedsAction::Claim,
+                    }),
+                    ClientMessage::Inventory(
+                        1,
+                        InventoryCommand::Move {
+                            revision: 0,
+                            from: 0,
+                            to: 10,
+                            quantity: 1,
+                        },
+                    ),
+                    input(1, 1, true),
+                    input(2, 2, false),
+                ] {
+                    write_message(&mut s1, &msg).await.unwrap();
+                }
+                let next = snapshot(&mut r1, 2).await;
+                let owner = next.survival.unwrap();
+                assert_eq!(owner.life.generation, 2);
+                assert!(owner.death_cause.is_none() && owner.remains[0].reachable);
+                assert_eq!(owner.needs.request_id, 0);
+                assert_eq!(next.inventory.revision, 0);
+                assert_ne!(next.inventory.slots[0].as_ref().unwrap(), &tool);
+                write_message(&mut s1, &input(2, 3, true)).await.unwrap();
+                let collected = snapshot(&mut r1, 3).await;
+                assert!(collected.survival.unwrap().remains.is_empty());
+                assert_eq!(collected.inventory.slots[3], Some(tool));
+                for (slot, total) in [(1, 3), (2, 4), (8, 4)] {
+                    assert_eq!(
+                        collected.inventory.slots[slot].as_ref().unwrap().quantity,
+                        total
+                    );
+                }
+                loop {
+                    if snapshot(&mut r2, 1)
+                        .await
+                        .survival
+                        .unwrap()
+                        .remains
+                        .is_empty()
+                    {
+                        break;
+                    }
+                }
+                final_slots = Some((collected.inventory.slots, bob.inventory.slots));
+            }
+            stop.send(()).unwrap();
+            server.await.unwrap().unwrap();
+        }
+    })
+    .await
+    .expect("survival death and restart timed out");
 }

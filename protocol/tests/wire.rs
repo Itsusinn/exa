@@ -25,15 +25,18 @@ fn streaming_messages_preserve_signed_coordinates() {
 fn block_edits_roundtrip() {
     use exa_protocol::*;
     for place in [false, true] {
-        let message = ClientMessage::EditBlock(BlockEdit {
-            target: [15, 7, 16],
-            expected: STONE,
-            yaw: 0.0,
-            pitch: -0.5,
-            place,
-            slot: 8,
-            inventory_revision: 42,
-        });
+        let message = ClientMessage::EditBlock(
+            0,
+            BlockEdit {
+                target: [15, 7, 16],
+                expected: STONE,
+                yaw: 0.0,
+                pitch: -0.5,
+                place,
+                slot: 8,
+                inventory_revision: 42,
+            },
+        );
         assert_eq!(
             rmp_serde::from_slice::<ClientMessage>(&rmp_serde::to_vec(&message).unwrap()).unwrap(),
             message
@@ -57,7 +60,7 @@ fn inventory_slot_commands_roundtrip() {
             slot: 35,
         },
     ] {
-        let message = ClientMessage::Inventory(command);
+        let message = ClientMessage::Inventory(0, command);
         assert_eq!(
             rmp_serde::from_slice::<ClientMessage>(&rmp_serde::to_vec(&message).unwrap()).unwrap(),
             message
@@ -103,7 +106,7 @@ fn container_commands_and_snapshot_roundtrip() {
             deposit: true,
         },
     ] {
-        let message = ClientMessage::Container(command);
+        let message = ClientMessage::Container(0, command);
         let bytes = rmp_serde::to_vec(&message).unwrap();
         assert_eq!(
             rmp_serde::from_slice::<ClientMessage>(&bytes).unwrap(),

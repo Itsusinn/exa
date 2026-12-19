@@ -121,7 +121,7 @@ fn survival_clock_syncs_over_loopback_and_saved_mode_wins_on_reopen() {
     let load = session.model.inventory.load(registry);
     assert_eq!(
         (load.mass_g, load.volume_ml, load.unmeasured),
-        (1250, 500, 0)
+        (3050, 2660, 0)
     );
     session.inventory(exa_protocol::InventoryCommand::QuickMove {
         revision: session.model.inventory.revision,
@@ -144,7 +144,20 @@ fn survival_clock_syncs_over_loopback_and_saved_mode_wins_on_reopen() {
     let (mode, restored) = session.model.calendar.unwrap();
     assert_eq!(mode, GameMode::Survival);
     assert!(restored >= later);
-    assert_eq!(session.model.inventory.len(), 1);
+    assert_eq!(session.model.inventory.len(), 4);
+    let bandages = session.model.inventory.slots[8].as_ref().unwrap();
+    assert_eq!(
+        (bandages.item_id.as_str(), bandages.quantity),
+        (exa_protocol::BANDAGE, 2)
+    );
+    assert_eq!(
+        session.model.inventory.slots[1].as_ref().unwrap().quantity,
+        2
+    );
+    assert_eq!(
+        session.model.inventory.slots[2].as_ref().unwrap().quantity,
+        2
+    );
     assert_eq!(session.model.inventory.slots[9].as_ref(), Some(&starter));
     session.disconnect();
     wait(&mut session, |s| {

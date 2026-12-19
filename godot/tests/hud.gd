@@ -69,6 +69,24 @@ func check_scale() -> void:
 	check(hud.world_clock.text.ends_with("23:59") and hud.world_mode.text.contains("第 9 代"), "calendar and mode")
 	check(hud.held_name.text.contains("耐久 1/60") and hud.held_name.get_theme_color("font_color") == Palette.DANGER, "persistent worn tool")
 	check(hud.health_warning.text.contains("生命垂危") and hud.health_fill.bg_color == Palette.DANGER, "critical health")
+	state.food = 0
+	state.water = 0
+	state.damage_in = 60
+	state.merge({"temperature":3299,"temperature_change":-4,"cold":"严重失温","cold_blocks_heal":true,"cold_damage_in":5,"shelter":"露天","snow_ground":true,"high_ground":true,"night":true,"active_motion":true}, true)
+	state.fatigue = 10000
+	state.melee_ticks = 24
+	state.rest_id = 7
+	state.rest_remaining = 158
+	state.healing_blocked = true
+	await layout()
+	check(hud.thermal.text.contains("32.99°C ↓ 严重失温") and hud.health_warning.text.contains("5 秒") and hud.fatigue.text.contains("暂停回血"), "cold trend and blocked healing")
+	check(bounds.encloses(hud.vitals.get_global_rect()) and not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "severe cold clears hotbar")
+	state.merge({"temperature":3550,"temperature_change":5,"cold":"寒冷","cold_blocks_heal":false,"cold_damage_in":0,"shelter":"庇护"}, true)
+	await layout()
+	check(hud.thermal.text.contains("↑ 寒冷") and hud.thermal.text.contains("庇护") and not hud.health_warning.text.contains("寒冷"), "shelter and slower recovery")
+	check(hud.fatigue.text.contains("158 秒") and hud.fatigue.text.contains("暂停回血"), "rest, melee penalty and healing gate")
+	check(not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "rest clears hotbar")
+	check(bounds.encloses(hud.vitals.get_global_rect()) and hud.health_warning.text.contains("60 秒后扣血"), "empty meters show rescue deadline")
 	for slot in hud.hotbar_slots:
 		check(slot.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud.hotbar.get_global_rect().encloses(slot.get_global_rect()), "passive slot")
 	hud.inventory_open = true
@@ -78,6 +96,25 @@ func check_scale() -> void:
 	check(notice.text.contains("30/100") and notice.mouse_filter == Control.MOUSE_FILTER_IGNORE, "HP without focus")
 	check(bounds.encloses(notice.get_global_rect()) and not notice.get_global_rect().intersects(hud.panel.get_global_rect()), "warning clears backpack")
 	check_workspace("bag")
+	state.wounds = []
+	for i in 6: state.wounds.append({"damage":100,"bleeding":3,"bandaged":false})
+	await layout()
+	hud.toggle_body()
+	await layout()
+	var shell: Rect2 = hud.inventory_layer.get_global_rect()
+	check(hud.body_page.is_visible_in_tree() and not hud.panel.visible and not hud.chat.has_focus(), "body replaces backpack without chat")
+	check(bounds.encloses(shell) and bounds.encloses(notice.get_global_rect()) and not shell.intersects(notice.get_global_rect()), "body and critical bleeding warning fit")
+	check(notice.text.contains("流血") and hud.body_page.action.disabled, "urgent bleeding and empty bandage slot")
+	for target in hud.body_page.targets:
+		check(shell.encloses(target.get_global_rect()) and target.text.contains("流血 3 级"),"body location fits")
+	check(hud.body_page.summary.text.contains("近战间隔 0.80") and hud.body_page.summary.text.contains("寒冷减慢回血"),"full recovery and injury details on body page")
+	state.hp = 1
+	state.cold_damage_in = 1
+	await layout()
+	check(notice.text.contains("失温") and notice.text.contains("流血") and not notice.text.contains("脱水") and hud.health_warning.text.count("\n") == 1,"fatal deadline and bleeding take priority")
+	state.cold_damage_in = 0
+	state.hp = 30
+	state.wounds = []
 	hud.log_open = true
 	await layout()
 	check(notice.visible and not notice.get_global_rect().intersects(hud.communications.get_global_rect()), "warning clears journal")
@@ -91,7 +128,23 @@ func check_scale() -> void:
 	await layout()
 	check(notice.visible and not notice.get_global_rect().intersects(hud.panel.get_global_rect()), "warning clears chest")
 	check_workspace("chest")
+	state.rest_id = 0
+	state.healing_blocked = false
+	state.fatigue = 0
+	state.melee_ticks = 12
+	state.food = 10000
+	state.water = 9900
+	state.damage_in = 0
 	hud.container_open = false
+	state.dead = true
+	state.death_cause = "死因未知"
+	state.body_position = Vector3(-65535.5,127,65535.5)
+	await layout()
+	check(hud.death_title.text.contains("死因未知") and hud.death_health.text.contains("体温") and bounds.encloses(hud.successor.get_parent().get_parent().get_parent().get_global_rect()),"legacy death and buttons fit")
+	state.dead = false
+	state.death_cause = ""
+	state.body_position = Vector3.ZERO
+	await layout()
 
 func run() -> void:
 	var folder := ProjectSettings.globalize_path("res://../target/hud-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
@@ -113,7 +166,7 @@ func run() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await process_frame
-	check(drawn == 37 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
+	check(drawn == 41 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
 	for pair in [[12,Palette.DANGER],[13,Palette.ACCENT],[30,Palette.ACCENT],[31,Palette.GOOD]]:
 		check(Slot.condition_color({"durability":pair[0], "durability_max":60}) == pair[1], "tool condition at %d" % pair[0])
 	canvas.queue_free()
@@ -137,8 +190,10 @@ func run() -> void:
 	scene._close_container()
 	hud.menu.loading_settings = true
 	state = scene.bridge.snapshot().duplicate()
+	hud.update_state(state,true)
+	check(not hud.thermal.visible, "demo hides temperature")
 	state.merge({"demo":false, "game_mode":"survival", "world_day":21, "world_hour":23, "world_minute":59,
-		"life_generation":9, "hp":30, "flying":true, "selected_slot":0}, true)
+		"life_generation":9, "food":10000, "water":9900, "hp":30, "flying":true, "selected_slot":0}, true)
 	state.inventory_slots = state.inventory_slots.duplicate()
 	state.inventory_slots[0] = {"item_id":"exa:crowbar", "name":"renamed", "quantity":1, "instance_id":"abcdef",
 		"durability":1, "durability_max":60, "stack_limit":1, "mass_g":1250, "volume_ml":500}
@@ -204,6 +259,14 @@ func run() -> void:
 	await layout()
 	check(not hud.health_warning.visible and hud.health_bar.get_global_rect().is_equal_approx(bar), "steady health scale on recovery")
 	hud.equipment_open = true
+	state.food = 0
+	state.water = 900
+	state.damage_in = 17
+	await layout()
+	check(hud.survival_notice.text.contains("17 秒后扣血") and hud.survival_notice.text.contains("水分 9.00%"), "rescue countdown while in a panel")
+	state.food = 9000
+	state.water = 9200
+	state.damage_in = 0
 	state.hp = 80
 	await layout()
 	check(hud.survival_notice.visible and hud.survival_notice.text.contains("受伤"), "recent hit above critical threshold")
@@ -216,6 +279,7 @@ func run() -> void:
 	check(not hud.survival_notice.text.contains("受伤"), "new session clears damage")
 	state.game_mode = "sandbox"
 	await layout()
+	check(not hud.thermal.visible and not hud.fatigue.visible, "sandbox hides fatigue and rest")
 	check(not hud.survival_notice.visible, "no survival alert in sandbox")
 	scene.queue_free()
 	await process_frame

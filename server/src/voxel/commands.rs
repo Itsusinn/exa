@@ -118,12 +118,12 @@ impl VoxelWorld {
     }
 
     fn execute_command(&mut self, id: u32, text: &str) -> Result<String> {
-        let p = self.players.get(&id).context("玩家尚未连接。")?;
+        let p = self.players.get_mut(&id).context("玩家尚未连接。")?;
         let command = parse(text, p.body.position)?;
         if self.mode == GameMode::Survival {
             match command {
-                Command::Help => return Ok("生存模式指令：/spawn、/help".into()),
-                Command::Spawn => {}
+                Command::Help => return Ok("生存模式指令 /spawn、/help。出生区 K 领食水与绷带，Tab 身体页包扎，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或采果。Z 原地短休或结束，移动和受击会打断。".into()),
+                Command::Spawn => { p.rest = None; p.interrupt_dressing("传送打断包扎。"); },
                 _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),
             }
         } else if command == Command::Help {
@@ -226,6 +226,7 @@ impl VoxelWorld {
                 };
                 p.open_container = None;
                 p.container_error.clear();
+                p.exposure = Default::default();
                 // Keep queued input sequence numbers: seq only acknowledges executed input.
                 let destination = if command == Command::Spawn {
                     "已返回出生点"

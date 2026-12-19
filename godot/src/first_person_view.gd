@@ -129,7 +129,7 @@ func _equip(id: String) -> void:
 		_item.scale = Vector3.ONE * 3.65
 	else:
 		_glove.mesh = Glove.model(Glove.Pose.SUPPORT, _detailed)
-		var supply := id in ["exa:supplies","exa:field_supplies"]
+		var supply := id in ["exa:supplies","exa:field_supplies","exa:ration","exa:berries","exa:drinking_water"]
 		var length := 1.32 if supply else (1.12 if Icons.BLOCKS.has(id) else 1.25)
 		_item.scale = Vector3.ONE * length
 		_item.rotation_degrees = Vector3(0,-12 if supply else -21,0)

@@ -4,6 +4,79 @@ use godot::prelude::*;
 #[godot_api(secondary)]
 impl GameBridge {
     #[func]
+    fn use_stack(&mut self, slot: i64, item_id: GString) -> bool {
+        let Ok(slot) = slot.try_into() else {
+            return false;
+        };
+        self.session.needs(exa_protocol::NeedsAction::Use {
+            slot,
+            item_id: item_id.to_string(),
+        })
+    }
+
+    #[func]
+    fn bandage(&mut self, part: i64, slot: i64, current_action: i64) -> bool {
+        use exa_protocol::{BodyPart, NeedsAction, BANDAGE};
+        let Ok(action_id) = u64::try_from(current_action) else {
+            return false;
+        };
+        self.session.needs(if action_id == 0 {
+            let Some(&part) = BodyPart::ALL.get(part as usize) else {
+                return false;
+            };
+            let Ok(slot) = slot.try_into() else {
+                return false;
+            };
+            NeedsAction::Bandage {
+                part,
+                slot,
+                item_id: BANDAGE.into(),
+            }
+        } else {
+            NeedsAction::CancelBandage { action_id }
+        })
+    }
+
+    #[func]
+    fn rest(&mut self, current_action: i64) -> bool {
+        use exa_protocol::NeedsAction;
+        let Ok(action_id) = u64::try_from(current_action) else {
+            return false;
+        };
+        self.session.needs(if action_id == 0 {
+            NeedsAction::StartRest
+        } else {
+            NeedsAction::CancelRest { action_id }
+        })
+    }
+
+    #[func]
+    fn claim_provisions(&mut self) -> bool {
+        self.session.needs(exa_protocol::NeedsAction::Claim)
+    }
+
+    #[func]
+    fn gather_hint(&self, yaw: f32, pitch: f32) -> GString {
+        match self.session.gather_target(yaw, pitch) {
+            Some(exa_protocol::NeedsAction::Gather {
+                expected: exa_protocol::WATER,
+                ..
+            }) => "饮水",
+            Some(_) => "采野果",
+            None => "",
+        }
+        .into()
+    }
+
+    #[func]
+    fn gather(&mut self, yaw: f32, pitch: f32) -> bool {
+        let Some(action) = self.session.gather_target(yaw, pitch) else {
+            return false;
+        };
+        self.session.needs(action)
+    }
+
+    #[func]
     fn container_target(&self, yaw: f32, pitch: f32) -> VarDictionary {
         let m = &self.session.model;
         if self.session.demo() || !m.ready {

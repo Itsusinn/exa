@@ -122,14 +122,17 @@ impl Peer {
         self.teleport(stance).await;
         let model = self.model.lock().await;
         let (yaw, pitch) = aim(model.body.position, target);
-        let command = ClientMessage::Equipment(EquipmentCommand::SetUnitEnabled {
-            request_id,
-            id,
-            revision: model.terrain.equipment[&id].revision,
-            yaw,
-            pitch,
-            enabled,
-        });
+        let command = ClientMessage::Equipment(
+            0,
+            EquipmentCommand::SetUnitEnabled {
+                request_id,
+                id,
+                revision: model.terrain.equipment[&id].revision,
+                yaw,
+                pitch,
+                enabled,
+            },
+        );
         drop(model);
         self.send(command.clone()).await;
         self.wait(|m| {
@@ -313,6 +316,7 @@ async fn industrial_units_conserve_sync_and_emit_graphics_fixture() {
         .await;
         // Inputs and the other player's snapshots still progress during real property work.
         b.send(ClientMessage::Input3d {
+            generation: 0,
             seq: 1,
             input: PlayerInput::default(),
         })

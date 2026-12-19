@@ -362,7 +362,7 @@ async fn distant_geometry_preserves_facts_without_expanding_collision_or_saved_e
         observer.wait("near world first", |s| s.model.terrain.blocks.len()==MAX_LOADED_SECTIONS).await;
         let before = manager.lock().await.terrain.columns();
         // Inputs must remain usable while the much larger far cache is filling.
-        observer.send(ClientMessage::Input3d { seq:1,input:PlayerInput::default() }).await;
+        observer.send(ClientMessage::Input3d {generation:0, seq:1,input:PlayerInput::default() }).await;
         observer.wait_for("input acknowledgement during distant streaming",Duration::from_secs(3),|s| s.acknowledged>=1).await;
         observer.wait("unknown preview arrives without waiting for the entire 2km horizon", |s| {
             s.model.distant.tiles.keys().any(|key| {
@@ -400,7 +400,7 @@ async fn distant_geometry_preserves_facts_without_expanding_collision_or_saved_e
         // both the landmark and its support without changing gameplay limits.
         let pitch = -1.5;
         assert_eq!(exa_simulation::targeting::target_block(&manager.lock().await.terrain,home,0.0,pitch).unwrap().position,target);
-        editor.send(ClientMessage::EditBlock(BlockEdit {
+        editor.send(ClientMessage::EditBlock(0, BlockEdit {
             target,expected:PLANK,yaw:0.0,pitch,
             place:false,slot:0,inventory_revision,
         })).await;
@@ -412,7 +412,7 @@ async fn distant_geometry_preserves_facts_without_expanding_collision_or_saved_e
         let anchor = [target[0],107,target[2]];
         let hit = exa_simulation::targeting::target_block(&manager.lock().await.terrain,home,0.0,pitch).unwrap();
         assert_eq!((hit.position,hit.normal),(anchor,[0,1,0]));
-        editor.send(ClientMessage::EditBlock(BlockEdit {
+        editor.send(ClientMessage::EditBlock(0, BlockEdit {
             target:anchor,expected:STONE,yaw:0.0,pitch,
             place:true,slot:0,inventory_revision,
         })).await;

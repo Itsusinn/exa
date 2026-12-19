@@ -257,6 +257,21 @@ pub fn ray_box(
 }
 
 pub fn target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<WorldHit> {
+    ray_target(map, feet, yaw, pitch, false)
+}
+
+/// Interaction stops at the first surface, including water, unlike building.
+pub fn gather_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<([i32; 3], u8)> {
+    use exa_protocol::{BIRCH_LEAVES, GRASS, LEAVES, PINE_LEAVES};
+    let hit = ray_target(map, feet, yaw, pitch, true)?;
+    let block = map.get(hit.position);
+    (hit.equipment.is_none()
+        && hit.distance <= 3.0
+        && matches!(block, WATER | GRASS | LEAVES | BIRCH_LEAVES | PINE_LEAVES))
+    .then_some((hit.position, block))
+}
+
+fn ray_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32, water: bool) -> Option<WorldHit> {
     if !feet.iter().all(|v| v.is_finite())
         || !yaw.is_finite()
         || !pitch.is_finite()
@@ -324,7 +339,8 @@ pub fn target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<WorldH
         }
         match map.get(cell) {
             255 => return None,
-            AIR | WATER => {}
+            AIR => {}
+            WATER if !water => {}
             _ => {
                 return Some(WorldHit {
                     position: cell,

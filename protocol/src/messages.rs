@@ -1,10 +1,47 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 25;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NeedsRequest {
+    pub player_id: u32,
+    pub generation: u32,
+    pub request_id: u64,
+    pub revision: u64,
+    pub action: NeedsAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum NeedsAction {
+    StartRest,
+    Bandage {
+        part: crate::BodyPart,
+        slot: u8,
+        item_id: String,
+    },
+    CancelBandage {
+        action_id: u64,
+    },
+    CancelRest {
+        action_id: u64,
+    },
+    Use {
+        slot: u8,
+        item_id: String,
+    },
+    Claim,
+    Gather {
+        target: [i32; 3],
+        expected: u8,
+        yaw: f32,
+        pitch: f32,
+    },
+}
+
+pub const PROTOCOL_VERSION: u32 = 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
     Input3d {
+        generation: u32,
         seq: u32,
         input: crate::PlayerInput,
     },
@@ -20,10 +57,11 @@ pub enum ClientMessage {
     Ping {
         seq: u32,
     },
-    Container(crate::ContainerCommand),
-    Inventory(crate::InventoryCommand),
-    EditBlock(crate::BlockEdit),
-    Equipment(crate::EquipmentCommand),
+    Needs(NeedsRequest),
+    Container(u32, crate::ContainerCommand),
+    Inventory(u32, crate::InventoryCommand),
+    EditBlock(u32, crate::BlockEdit),
+    Equipment(u32, crate::EquipmentCommand),
     Distillation(crate::DistillationCommand),
     NewCharacter {
         generation: u32,
@@ -94,6 +132,24 @@ mod tests {
 
     #[test]
     fn client_session_messages() {
+        roundtrip(NeedsAction::StartRest);
+        roundtrip(NeedsAction::Bandage {
+            part: crate::BodyPart::LeftArm,
+            slot: 8,
+            item_id: crate::BANDAGE.into(),
+        });
+        roundtrip(NeedsAction::CancelBandage { action_id: 3 });
+        roundtrip(NeedsAction::CancelRest { action_id: 123 });
+        roundtrip(ClientMessage::Needs(NeedsRequest {
+            player_id: 5,
+            generation: 2,
+            request_id: 4,
+            revision: 3,
+            action: NeedsAction::Use {
+                slot: 1,
+                item_id: crate::RATION.into(),
+            },
+        }));
         roundtrip(ClientMessage::NewCharacter { generation: 2 });
         roundtrip(ClientMessage::Login {
             version: PROTOCOL_VERSION,
@@ -105,6 +161,34 @@ mod tests {
         });
         roundtrip(ClientMessage::Logout);
         roundtrip(ClientMessage::Ping { seq: 99 });
+    }
+
+    #[test]
+    fn private_thermal_readings_roundtrip() {
+        roundtrip(crate::NeedsView {
+            wounds: [crate::Wound {
+                damage: 32,
+                bleeding: 2,
+                bandaged: false,
+            }; 6],
+            dressing: Some(crate::DressingView {
+                action_id: 3,
+                part: crate::BodyPart::RightLeg,
+                remaining: 12,
+            }),
+            thermal: crate::ThermalView {
+                temperature: 3298,
+                change: -3,
+                cold: crate::Cold::Severe,
+                shelter: crate::Shelter::Open,
+                high: true,
+                snow: true,
+                night: true,
+                active: true,
+                damage_in: 5,
+            },
+            ..Default::default()
+        });
     }
 
     #[test]

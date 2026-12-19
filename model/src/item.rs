@@ -7,6 +7,18 @@ mod instance;
 pub use instance::{ItemInstance, CROWBAR, ITEM_STACK_LIMIT};
 
 pub const FIELD_SUPPLIES: &str = "exa:field_supplies";
+pub const RATION: &str = "exa:ration";
+pub const DRINK: &str = "exa:drinking_water";
+pub const BANDAGE: &str = "exa:bandage";
+pub const BERRIES: &str = "exa:berries";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UseEffect {
+    Food(u16),
+    Water(u16),
+}
+
 pub const LEGACY_PREFIX: &str = "legacy:";
 pub const MAX_ITEM_KEY: usize = 128 + LEGACY_PREFIX.len();
 
@@ -31,6 +43,7 @@ pub struct ItemDefinition {
     pub mass_g: Option<u32>,
     pub volume_ml: Option<u32>,
     pub durability_max: Option<u32>,
+    pub effect: Option<UseEffect>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -76,6 +89,12 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
                 || row.name.len() > 128
                 || row.name.chars().any(char::is_control)
                 || !(1..=ITEM_STACK_LIMIT).contains(&row.stack_limit)
+                || row.effect.is_some_and(|effect| {
+                    let (UseEffect::Food(n) | UseEffect::Water(n)) = effect;
+                    row.kind != ItemKind::Supply
+                        || row.legacy_name.is_some()
+                        || !(1..=10000).contains(&n)
+                })
                 || row.mass_g == Some(0)
                 || row.volume_ml == Some(0)
                 || row.durability_max.is_some_and(|max| {
@@ -140,6 +159,24 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
             .is_some_and(|d| d.durability_max.is_some())
         {
             return Err("missing durable crowbar".into());
+        }
+        if !definitions
+            .get(BANDAGE)
+            .is_some_and(|d| d.kind == ItemKind::Supply && d.stack_limit >= 2 && d.effect.is_none())
+        {
+            return Err("missing or invalid bandage".into());
+        }
+        for id in [RATION, DRINK, BERRIES] {
+            if !definitions.get(id).is_some_and(|d| {
+                d.stack_limit >= 2
+                    && matches!(
+                        (id, d.effect),
+                        (DRINK, Some(UseEffect::Water(_)))
+                            | (RATION | BERRIES, Some(UseEffect::Food(_)))
+                    )
+            }) {
+                return Err(format!("missing or invalid consumable {id}"));
+            }
         }
         Ok(Self {
             definitions,

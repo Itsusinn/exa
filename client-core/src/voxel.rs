@@ -1,7 +1,7 @@
 mod inputs;
 
 use exa_protocol::*;
-use exa_simulation::{grid::Grid, step_player_in_grid};
+use exa_simulation::{grid::Grid, step_player_with_mobility, Mobility};
 use std::collections::{BTreeSet, VecDeque};
 
 /// Derived from the last authoritative welcome and snapshot. Readiness is
@@ -326,11 +326,18 @@ impl Client3d {
             .map_or(id, |r| r.display_name(id))
     }
 
+    fn mobility(&self) -> Mobility {
+        self.survival
+            .as_deref()
+            .map(|s| Mobility::from_wounds(&s.needs.wounds))
+            .unwrap_or_default()
+    }
+
     fn replay_inputs(&mut self) {
         /* The replay loop takes the authoritative body as its initial state.
          * Origin Rust: self.body = self.authoritative_body;
          */
-
+        let mobility = self.mobility();
         let obstacles: Vec<_> = self
             .actors
             .iter()
@@ -355,7 +362,14 @@ impl Client3d {
             self.authoritative_body,
             |body| self.terrain.nearby_known(body.position),
             |mut body, input| {
-                step_player_in_grid(&mut body, input, self.flying, &self.terrain, &obstacles);
+                step_player_with_mobility(
+                    &mut body,
+                    input,
+                    self.flying,
+                    &self.terrain,
+                    &obstacles,
+                    mobility,
+                );
                 body
             },
         );
@@ -381,13 +395,20 @@ impl Client3d {
          * self.pending.push_back((seq, input));
          */
         let playing = self.phase() == WorldPhase::Playing;
+        let generation = self.survival.as_ref().map_or(0, |s| s.life.generation);
         inputs::submit(
             &mut self.pending,
             &mut self.next_seq,
             playing,
             input.valid(),
             input,
-            |seq, input| send(ClientMessage::Input3d { seq, input }),
+            |seq, input| {
+                send(ClientMessage::Input3d {
+                    generation,
+                    seq,
+                    input,
+                })
+            },
         )
         .map_err(|reason| match reason {
             inputs::Reject::Waiting => String::from("Waiting for world data"),
@@ -395,6 +416,7 @@ impl Client3d {
             inputs::Reject::Unavailable => String::from("Input queue unavailable"),
             inputs::Reject::Transport(error) => error,
         })?;
+        let mobility = self.mobility();
         let obstacles: Vec<_> = self
             .actors
             .iter()
@@ -402,12 +424,13 @@ impl Client3d {
             .map(|a| a.position)
             .collect();
         if self.terrain.nearby_known(self.body.position) {
-            step_player_in_grid(
+            step_player_with_mobility(
                 &mut self.body,
                 input,
                 self.flying,
                 &self.terrain,
                 &obstacles,
+                mobility,
             );
         }
         Ok(())
@@ -701,7 +724,7 @@ mod tests {
         m.next_seq = u32::MAX - 1;
         m.last_ack = m.next_seq - 1;
         assert_eq!(m.input(input, |msg| {
-            assert!(matches!(msg, ClientMessage::Input3d {seq, input: p} if seq == u32::MAX - 1 && p == input));
+            assert!(matches!(msg, ClientMessage::Input3d {generation: 0, seq, input: p} if seq == u32::MAX - 1 && p == input));
             Err("transport closed".into())
         }).unwrap_err(), "transport closed");
         assert_eq!(m.body, original);
@@ -741,7 +764,7 @@ mod tests {
         };
         for (i, p) in [a, b, c].into_iter().enumerate() {
             m.input(p, |msg| {
-                assert!(matches!(msg, ClientMessage::Input3d {seq, input} if input == p && seq == i as u32 + 1));
+                assert!(matches!(msg, ClientMessage::Input3d {generation: 0, seq, input} if input == p && seq == i as u32 + 1));
                 Ok(())
             }).unwrap();
         }
@@ -766,7 +789,7 @@ mod tests {
             s.hp -= 1;
             let mut expected = s.body;
             for input in [b, c] {
-                step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
+                exa_simulation::step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
             }
             assert_ne!(expected, s.body);
             m.apply(ServerMessage::World3d(s.clone()));
@@ -784,6 +807,8 @@ mod tests {
             hp: 0,
             survival: Some(Box::new(SurvivalSnapshot {
                 life: CharacterLife::default(),
+                death_cause: None,
+                needs: NeedsView::default(),
                 remains: vec![],
             })),
             ..s.clone()
@@ -894,6 +919,8 @@ mod tests {
         let snapshot = |life: CharacterLife| {
             ServerMessage::World3d(Snapshot3d {
                 survival: Some(Box::new(SurvivalSnapshot {
+                    death_cause: None,
+                    needs: NeedsView::default(),
                     life,
                     remains: vec![],
                 })),
@@ -920,6 +947,18 @@ mod tests {
             ..Default::default()
         };
         m.input(input, |_| Ok(())).unwrap();
+        let mut changed = snapshot(alive);
+        if let ServerMessage::World3d(s) = &mut changed {
+            let n = &mut s.survival.as_mut().unwrap().needs;
+            n.food = 5000;
+            n.wounds[BodyPart::LeftLeg as usize].damage = 100;
+        }
+        m.apply(changed);
+        assert_eq!(m.pending.len(), 1);
+        assert!((m.body.velocity[2] + exa_simulation::SPEED * 0.70).abs() < 1e-6);
+        m.apply(snapshot(alive));
+        assert_eq!(m.pending.len(), 1);
+        assert_eq!(m.body.velocity[2], -exa_simulation::SPEED);
         m.apply(snapshot(dead));
         assert_eq!(m.phase(), WorldPhase::AwaitSuccessor);
         assert!(m.pending.is_empty());
@@ -928,7 +967,14 @@ mod tests {
         m.apply(snapshot(next));
         assert_eq!(m.phase(), WorldPhase::Playing);
         m.input(input, |msg| {
-            assert!(matches!(msg, ClientMessage::Input3d { seq: 2, .. }));
+            assert!(matches!(
+                msg,
+                ClientMessage::Input3d {
+                    generation: 2,
+                    seq: 2,
+                    ..
+                }
+            ));
             Ok(())
         })
         .unwrap();
@@ -960,7 +1006,7 @@ mod tests {
             container_error: String::new(),
         };
         let mut expected = s.body;
-        step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
+        exa_simulation::step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
         m.apply(ServerMessage::World3d(s.clone()));
         assert!(m.flying);
         assert_eq!(m.body, expected);

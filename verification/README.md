@@ -1,5 +1,7 @@
 # exa 的 Rust 形式化验证
 
+**R2 合并后的版本**　当前协议为 30，世界清单为 v24。下文 V8–V11 所述的协议 25 和世界 v19 是各阶段验证时的版本。R2 扩展了消息与生存记录，继续使用已验证的帧、归档公共头、区块调色板和远景载荷逻辑。
+
 在仓库根目录依次执行 `just verus` 和 `just vest`。前者通过[模块入口](lib.rs)直接引入生产文件，后者用 cargo-verus 验证[生产编解码包](../codec/Cargo.toml)、[地形、远景接收与网格槽位](terrain.rs)及[区块调色板位布局](sections.rs)。两个入口都对项目代码使用 `--no-cheating`。[KVerus](https://github.com/asterinas/KVerus) 可辅助编写和审查证明，运行检查无需安装 KVerus。
 
 ## Windows 本机
@@ -62,6 +64,8 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 - [地面拾取](../server/src/voxel/ownership.rs)只在接收一件时删除对应记录，其余记录顺序不变。[遗物](../server/src/voxel/ownership/remains.rs)逐组插入，按实收数量扣减，只删除取空的组，剩余组的顺序、身份和耐久保持不变。两种拾取均在接收量为正时才加一次版本，满包或版本耗尽时原物保留。
 - [生存角色](../server/src/voxel/ownership/life.rs)首次结算写入死亡时间，清空背包并重置选中槽和版本，按原槽序交出全部非空组。空包不产生遗物，重复结算无效。进入创建操作后，只有已记录死亡、请求世代匹配且世代小于 `u32::MAX` 时才能继任。成功后世代加一，清除死亡标记，只在第一个槽位放一件使用所给实例的撬棍。重复、过期或溢出的请求不会改变角色和背包。
 
+**R2 调用边界**　世界层在上述构造成功后另行填充口粮、饮用水和绷带，重置本代身体状态并保留个人领取和采果冷却。服务端仍调用已验证的死亡结算、继任和插入函数。生理结算、包扎、死因和跨归档提交不在 V3 的证明内，原生回归见 `cargo test -p exa-server --lib --jobs 2 -- voxel::needs:: voxel::recovery:: voxel::thermal:: voxel::injury:: voxel::survival::`。
+
 **证明边界**　游戏模式、致死判定、可用出生点、距离与视线、物品表查询、UUID 新鲜性、遗物编号分配及世界索引更新、错误文本、网络和存档均在核心之外。世界层回归包含隔离存档重开、重复实例拒载、竞争转移、遮挡、其他玩家拾取和出生点暂不可用。运行 `cargo test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival::`，跨模块测试沿用 V2 命令。运行 `cargo test --locked -p exa-client --test multiplayer --jobs 2 -- survival_tools_keep shared_chest_transfers --test-threads=1` 检查真实 QUIC 下的工具身份、共享箱子、过期请求和保存重开。
 
 ### V4 区块存档与内存压缩
@@ -96,6 +100,8 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 - 服务端两计数器初始为 0。合法输入仅在序号恰为 `received + 1` 且有空间时接收，允许接收到 `u32::MAX`。非法、溢出、乱序和队满均保留整个状态。等待继任时只推进接收号。每次执行至多取一条队首，运动回调返回后用该序号更新 `last_seq`，空队列执行空闲步并保持确认号。死亡清队保留两个计数器，继任后的执行号允许跨过丢弃的序号。快照取 `last_seq`。
 
 **原生边界**　[客户端](../client-core/src/voxel.rs)负责构造消息和处理回调错误、在拒绝快照时直接返回、比较生命、应用权威字段以及调用预测。[服务端](../server/src/voxel/mod.rs)负责每个模拟步调度、组装快照和[死亡结算](../server/src/voxel/survival.rs)。回调结果与队列操作的关系已验证。网络投递、回调内部行为、浮点合法性与碰撞、已知区块查询、生命判定、动作效果及世界字段赋值由原生测试覆盖。证明没有建立跨进程消息必达性。
+
+R2 的服务端在队列外核对输入世代。旧世代输入与等待继任时的输入共用只推进接收号的路径。伤腿对移动的影响由权威执行、预测和重放共用的运动函数处理。世代判定和运动参数通过 `just test-multiplayer` 等原生测试验证。
 
 | Windows 回归 | 结果 |
 | --- | --- |

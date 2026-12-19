@@ -223,6 +223,7 @@ async fn design_requests_cancel_complete_and_do_not_block_authoritative_inputs()
         // These requests use the regular authority and transport while design runs.
         alice
             .send(ClientMessage::Input3d {
+                generation: 0,
                 seq: 1,
                 input: PlayerInput::default(),
             })

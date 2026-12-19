@@ -101,9 +101,120 @@ pub struct RemainsView {
     pub reachable: bool,
 }
 
+/// Discriminants also index the fixed, owner-only wound array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum BodyPart {
+    Head,
+    Torso,
+    LeftArm,
+    RightArm,
+    LeftLeg,
+    RightLeg,
+}
+
+impl BodyPart {
+    pub const ALL: [Self; 6] = [
+        Self::Head,
+        Self::Torso,
+        Self::LeftArm,
+        Self::RightArm,
+        Self::LeftLeg,
+        Self::RightLeg,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wound {
+    pub damage: u8,
+    pub bleeding: u8,
+    pub bandaged: bool,
+}
+
+pub const DRESSING_TICKS: u8 = 90;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DressingView {
+    pub action_id: u64,
+    pub part: BodyPart,
+    pub remaining: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NeedsView {
+    pub wounds: [Wound; 6],
+    pub dressing: Option<DressingView>,
+    pub thermal: ThermalView,
+    pub fatigue: u16,
+    pub melee_ticks: u8,
+    pub rest: Option<RestView>,
+    pub food: u16,
+    pub water: u16,
+    pub damage_in: u16,
+    pub near_spawn: bool,
+    pub claim_in: u16,
+    pub forage_in: u16,
+    pub request_id: u64,
+    pub feedback: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shelter {
+    #[default]
+    Surveying,
+    Open,
+    Covered,
+    Enclosed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cold {
+    #[default]
+    Normal,
+    Chilly,
+    Hypothermia,
+    Severe,
+}
+
+/// Owner only. Degrees and the last one-second change are in hundredths of °C.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThermalView {
+    pub temperature: u16,
+    pub change: i8,
+    pub cold: Cold,
+    pub shelter: Shelter,
+    pub snow: bool,
+    pub high: bool,
+    pub night: bool,
+    pub active: bool,
+    pub damage_in: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RestView {
+    pub action_id: u64,
+    pub remaining_seconds: u16,
+    pub healing_blocked: bool,
+    pub heal_in: u16,
+}
+
+/// Only the owner sees the first fatal event. Older worlds recorded no cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeathCause {
+    Unknown,
+    Combat,
+    BloodLoss,
+    Dehydration,
+    Starvation,
+    Hypothermia,
+    OutOfWorld,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SurvivalSnapshot {
+    pub death_cause: Option<DeathCause>,
     pub life: CharacterLife,
+    pub needs: NeedsView,
     pub remains: Vec<RemainsView>,
 }
 
@@ -126,8 +237,38 @@ pub struct Snapshot3d {
 mod tests {
     use super::*;
     #[test]
+    fn owner_death_roundtrip() {
+        use DeathCause::*;
+        for cause in [
+            Unknown,
+            Combat,
+            BloodLoss,
+            Dehydration,
+            Starvation,
+            Hypothermia,
+            OutOfWorld,
+        ] {
+            let snapshot = SurvivalSnapshot {
+                life: CharacterLife {
+                    generation: 7,
+                    died_at: Some(Default::default()),
+                },
+                death_cause: Some(cause),
+                needs: Default::default(),
+                remains: vec![],
+            };
+            let bytes = rmp_serde::to_vec(&snapshot).unwrap();
+            assert_eq!(
+                rmp_serde::from_slice::<SurvivalSnapshot>(&bytes).unwrap(),
+                snapshot
+            );
+        }
+    }
+
+    #[test]
     fn three_dimensional_messages_roundtrip() {
         let input = crate::ClientMessage::Input3d {
+            generation: 0,
             seq: 12,
             input: PlayerInput {
                 forward: 0.75,

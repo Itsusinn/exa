@@ -545,7 +545,7 @@ mod tests {
                 },
             },
         ] {
-            let message = crate::ClientMessage::Equipment(command);
+            let message = crate::ClientMessage::Equipment(0, command);
             assert_eq!(
                 rmp_serde::from_slice::<crate::ClientMessage>(
                     &rmp_serde::to_vec(&message).unwrap()

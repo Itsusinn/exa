@@ -5,6 +5,8 @@ impl VoxelWorld {
     pub fn edit_block(&mut self, id: u32, command: BlockEdit) {
         let result = self.apply_block_edit(id, command);
         if let Some(p) = self.players.get_mut(&id) {
+            p.rest = None;
+            p.interrupt_dressing("方块操作打断包扎。");
             p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }
@@ -123,6 +125,9 @@ impl VoxelWorld {
         }
         let p = self.players.get_mut(&id).unwrap();
         p.inventory = bag;
+        if !c.place && self.mode == GameMode::Survival {
+            p.recovery.mine();
+        }
         p.edit_after = self.tick + 6;
         self.dirty_chunks.insert(Grid::origin(position));
         Ok(())
@@ -201,6 +206,27 @@ mod tests {
             inventory_revision: p.inventory.revision,
         }
     }
+    #[test]
+    fn rest_interrupts_on_edit_but_only_mining_success_costs_fatigue() {
+        let (mut w, _rx) = world();
+        w.mode = GameMode::Survival;
+        w.players.get_mut(&1).unwrap().start_rest(1).unwrap();
+        let mine = command(&w, false);
+        w.edit_block(1, mine.clone());
+        assert!(w.players[&1].rest.is_none());
+        assert_eq!(w.players[&1].recovery.fatigue(), 3);
+        w.players.get_mut(&1).unwrap().start_rest(2).unwrap();
+        w.edit_block(1, mine);
+        assert!(w.players[&1].rest.is_none());
+        assert_eq!(w.players[&1].recovery.fatigue(), 3);
+        w.tick += 6;
+        w.players.get_mut(&1).unwrap().start_rest(3).unwrap();
+        w.edit_block(1, command(&w, true));
+        assert!(w.players[&1].rest.is_none());
+        assert_eq!(w.players[&1].recovery.fatigue(), 3);
+        assert_eq!(w.terrain.get([10, 2, 7]), STONE);
+    }
+
     #[test]
     fn negative_coordinate_edits_use_euclidean_chunk_ownership() {
         let (mut w, mut rx) = world();

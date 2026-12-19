@@ -59,7 +59,7 @@ pub fn step_player_with_actors(
     solid: impl Fn([i32; 3]) -> bool,
     actors: &[[f32; 3]],
 ) {
-    step_with_geometry(body, input, flying, solid, actors, &[]);
+    step_with_geometry(body, input, flying, solid, actors, &[], Mobility::default());
 }
 
 /// Flight overrides floor contact. Ground contact for the next tick is
@@ -71,6 +71,28 @@ enum Locomotion {
     Flying,
 }
 
+/// Both legs together can reduce walking speed by at most 60% and jump impulse by 12%.
+#[derive(Default, Copy, Clone)]
+pub struct Mobility(u16);
+
+impl Mobility {
+    pub fn from_wounds(wounds: &[exa_protocol::Wound; 6]) -> Self {
+        use exa_protocol::BodyPart::*;
+        Self(
+            (u16::from(wounds[LeftLeg as usize].damage)
+                + u16::from(wounds[RightLeg as usize].damage))
+            .min(200),
+        )
+    }
+
+    pub fn walk_percent(self) -> u16 {
+        100 - self.0 * 3 / 10
+    }
+    pub fn jump_percent(self) -> u16 {
+        100 - self.0 * 6 / 100
+    }
+}
+
 fn step_with_geometry(
     body: &mut Body,
     input: PlayerInput,
@@ -78,6 +100,7 @@ fn step_with_geometry(
     solid: impl Fn([i32; 3]) -> bool,
     actors: &[[f32; 3]],
     equipment: &[equipment::CollisionBox],
+    mobility: Mobility,
 ) {
     if !input.valid() {
         return;
@@ -97,17 +120,23 @@ fn step_with_geometry(
             .sqrt()
             .max(1.0);
     let speed = SPEED
-        * if mode == Locomotion::Flying && input.sprint {
-            3.0
+        * if mode == Locomotion::Flying {
+            if input.sprint {
+                3.0
+            } else {
+                1.0
+            }
         } else {
-            1.0
+            f32::from(mobility.walk_percent()) / 100.0
         };
     let (sin, cos) = input.yaw.sin_cos();
     body.velocity[0] = (sin * input.forward + cos * input.strafe) / length * speed;
     body.velocity[2] = (-cos * input.forward + sin * input.strafe) / length * speed;
     body.velocity[1] = match mode {
         Locomotion::Flying => vertical / length * speed,
-        Locomotion::Grounded if input.jump => 8.2 - 23.0 * DT,
+        Locomotion::Grounded if input.jump => {
+            8.2 * (f32::from(mobility.jump_percent()) / 100.0) - 23.0 * DT
+        }
         Locomotion::Grounded | Locomotion::Airborne => (body.velocity[1] - 23.0 * DT).max(-20.0),
     };
     physics::move_character(body, &solid, actors, equipment);
@@ -120,6 +149,17 @@ pub fn step_player_in_grid(
     flying: bool,
     map: &grid::Grid,
     actors: &[[f32; 3]],
+) {
+    step_player_with_mobility(body, input, flying, map, actors, Mobility::default());
+}
+
+pub fn step_player_with_mobility(
+    body: &mut Body,
+    input: PlayerInput,
+    flying: bool,
+    map: &grid::Grid,
+    actors: &[[f32; 3]],
+    mobility: Mobility,
 ) {
     // Query a bounded neighborhood rather than materialising every factory's shapes.
     let nearby = equipment::CollisionBox {
@@ -140,7 +180,15 @@ pub fn step_player_in_grid(
         .filter(|device| nearby.overlaps(&equipment::bounds(device)))
         .flat_map(equipment::collision_boxes)
         .collect();
-    step_with_geometry(body, input, flying, |p| map.solid(p), actors, &shapes);
+    step_with_geometry(
+        body,
+        input,
+        flying,
+        |p| map.solid(p),
+        actors,
+        &shapes,
+        mobility,
+    );
 }
 
 pub fn step_in_grid(body: &mut Body, input: PlayerInput, map: &grid::Grid, actors: &[[f32; 3]]) {
@@ -234,6 +282,42 @@ pub fn targeted_container(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mobility_bounds_apply_after_diagonal_normalization_and_leave_flight_unchanged() {
+        let mut wounds = [exa_protocol::Wound::default(); 6];
+        wounds[4].damage = 100;
+        wounds[5].damage = 100;
+        let hurt = Mobility::from_wounds(&wounds);
+        assert_eq!((hurt.walk_percent(), hurt.jump_percent()), (40, 88));
+        let step = |mobility, flying| {
+            let mut b = Body {
+                position: [0., 10., 0.],
+                grounded: true,
+                ..Default::default()
+            };
+            step_with_geometry(
+                &mut b,
+                PlayerInput {
+                    forward: 1.,
+                    strafe: 1.,
+                    jump: true,
+                    ..Default::default()
+                },
+                flying,
+                |_| false,
+                &[],
+                &[],
+                mobility,
+            );
+            b
+        };
+        assert_eq!(step(hurt, true), step(Mobility::default(), true));
+        let healthy = step(Mobility::default(), false);
+        let injured = step(hurt, false);
+        assert!((injured.velocity[0] / healthy.velocity[0] - 0.4).abs() < 1e-6);
+        assert!(injured.velocity[1] > 0. && injured.velocity[1] < healthy.velocity[1]);
+    }
+
     use super::*;
     #[test]
     fn flight_ascends_descends_hovers_accelerates_and_resumes_gravity() {

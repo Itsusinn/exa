@@ -11,6 +11,7 @@ pub(super) struct SnapshotCache {
     generation: u64,
     actors: Rows<Actor3d>,
     items: Rows<GroundItem3d>,
+    wounds: Rows<exa_protocol::Wound>,
     remains: Rows<exa_protocol::RemainsView>,
     inventory: Rows<InventoryEntry>,
     slots: Rows<Option<InventoryEntry>>,
@@ -52,7 +53,13 @@ fn stack(model: &exa_client::session::Model, item: &InventoryEntry) -> VarDictio
         .item_registry
         .as_ref()
         .and_then(|r| r.get(&item.item_id));
+    let (verb, amount) = match def.and_then(|d| d.effect) {
+        Some(exa_protocol::UseEffect::Food(n)) => ("食用", n),
+        Some(exa_protocol::UseEffect::Water(n)) => ("饮用", n),
+        None => ("", 0),
+    };
     let mut row = vdict! {
+        "use_verb"=>verb,"restore"=>i64::from(amount),
         "item_id" => item.item_id.as_str(), "name" => model.item_label(&item.item_id),
         "stack_limit" => i64::from(limit), "quantity" => i64::from(item.quantity),
         "mass_g" => i64::from(def.and_then(|d| d.mass_g).unwrap_or_default()) * i64::from(item.quantity),
@@ -145,7 +152,44 @@ impl GameBridge {
             text.to_variant()
         });
         let survival = m.survival.as_deref();
+        let needs = survival.map(|s| &s.needs);
+        let wounds = rows(
+            &mut cache.wounds,
+            needs.into_iter().flat_map(|n| n.wounds.iter()),
+            |w| {
+                vdict! { "damage"=>w.damage, "bleeding"=>w.bleeding, "bandaged"=>w.bandaged }
+                    .into_read_only()
+                    .to_variant()
+            },
+        );
+        let dressing = needs.and_then(|n| n.dressing);
+        let rest = needs.and_then(|n| n.rest);
+        use exa_protocol::{Cold, Shelter};
+        let t = needs.map(|n| n.thermal).unwrap_or_default();
+        let cold = match t.cold {
+            Cold::Normal => "",
+            Cold::Chilly => "寒冷",
+            Cold::Hypothermia => "失温",
+            Cold::Severe => "严重失温",
+        };
+        let shelter = match t.shelter {
+            Shelter::Surveying => "感知中",
+            Shelter::Open => "露天",
+            Shelter::Covered => "遮顶",
+            Shelter::Enclosed => "庇护",
+        };
         let life = survival.map(|s| s.life);
+        use exa_protocol::DeathCause;
+        let cause = match survival.and_then(|s| s.death_cause) {
+            None => "",
+            Some(DeathCause::Unknown) => "死因未知",
+            Some(DeathCause::Combat) => "战斗",
+            Some(DeathCause::BloodLoss) => "失血",
+            Some(DeathCause::Dehydration) => "脱水",
+            Some(DeathCause::Starvation) => "饥饿",
+            Some(DeathCause::Hypothermia) => "失温",
+            Some(DeathCause::OutOfWorld) => "坠出世界",
+        };
         let (death_day, death_hour, death_minute) = life
             .and_then(|l| l.died_at)
             .map(|c| c.calendar())
@@ -169,8 +213,28 @@ impl GameBridge {
         // Only the fresh outer dictionary belongs to the caller. Every shared
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
+            "wounds"=>&wounds, "dressing_id"=>dressing.map_or(0, |d| d.action_id as i64),
+            "dressing_part"=>dressing.map_or(-1, |d| d.part as i32),
+            "dressing_remaining"=>dressing.map_or(0,|d| d.remaining), "dressing_ticks"=>exa_protocol::DRESSING_TICKS,
+            "food"=>needs.map_or(0,|v|v.food),"water"=>needs.map_or(0,|v|v.water),
+            "temperature"=>t.temperature, "temperature_change"=>i32::from(t.change),
+            "cold"=>cold, "shelter"=>shelter, "snow_ground"=>t.snow, "high_ground"=>t.high,
+            "night"=>t.night, "active_motion"=>t.active, "cold_damage_in"=>t.damage_in,
+            "cold_blocks_heal"=>matches!(t.cold, Cold::Hypothermia | Cold::Severe),
+            "fatigue"=>needs.map_or(0,|v|v.fatigue),
+            "melee_ticks"=>needs.map_or(0,|v|v.melee_ticks),
+            "rest_id"=>rest.map_or(0,|r|r.action_id as i64),
+            "rest_remaining"=>rest.map_or(0,|r|r.remaining_seconds),
+            "healing_blocked"=>rest.is_some_and(|r|r.healing_blocked),
+            "heal_in"=>rest.map_or(0,|r|r.heal_in),
+            "damage_in"=>needs.map_or(0,|v|v.damage_in),
+            "near_spawn"=>needs.is_some_and(|v|v.near_spawn),
+            "claim_in"=>needs.map_or(0,|v|v.claim_in),
+            "forage_in"=>needs.map_or(0,|v|v.forage_in),
+            "needs_request"=>needs.map_or(0,|v|v.request_id as i64),
+            "needs_feedback"=>needs.map_or("",|v|v.feedback.as_str()),
             "life_generation" => life.map_or(0, |l| i64::from(l.generation)), "dead" => m.dead(),
-            "death_day" => death_day as i64, "death_hour" => death_hour, "death_minute" => death_minute,
+            "death_cause" => cause, "death_day" => death_day as i64, "death_hour" => death_hour, "death_minute" => death_minute,
             "remains" => &remains,
             "game_mode" => mode, "world_day" => day as i64, "world_hour" => hour, "world_minute" => minute,
             "elapsed_seconds" => m.calendar.map_or(-1, |(_, clock)| clock.elapsed_seconds() as i64),

@@ -33,6 +33,7 @@ pub struct Session {
     pub tank_size: TankSize,
     pub column_design: Option<ColumnDesign>,
     assembly: Assembly,
+    needs_request: u64,
     unit_request: u64,
     assembly_request: u64,
     design: Design,
@@ -66,6 +67,7 @@ impl Default for Session {
             tank_size: TankSize::default(),
             column_design: None,
             assembly: Assembly::Idle,
+            needs_request: 0,
             unit_request: 0,
             assembly_request: 0,
             design: Design::Closed,
@@ -139,6 +141,7 @@ impl Session {
         self.model = Client3d::default();
         self.reset_world();
         self.assembly_request = 0;
+        self.needs_request = 0;
         self.unit_request = 0;
         self.distillation_request = 0;
         self.pipe_request = 0;
@@ -335,13 +338,16 @@ impl Session {
         let Some(transport) = self.connection.transport() else {
             return;
         };
-        match transport.send(ClientMessage::Equipment(EquipmentCommand::CheckAssembly {
-            request_id,
-            id,
-            revision,
-            yaw,
-            pitch,
-        })) {
+        match transport.send(ClientMessage::Equipment(
+            self.life_generation(),
+            EquipmentCommand::CheckAssembly {
+                request_id,
+                id,
+                revision,
+                yaw,
+                pitch,
+            },
+        )) {
             Ok(()) => {
                 self.assembly_request = request_id;
                 self.assembly = Assembly::Checking { master: id };
@@ -378,7 +384,7 @@ impl Session {
             EquipmentCommand::CancelPipe { .. } => Route::Cancelling(id),
             _ => return false,
         };
-        match transport.send(ClientMessage::Equipment(command)) {
+        match transport.send(ClientMessage::Equipment(self.life_generation(), command)) {
             Ok(()) => {
                 self.route = next;
                 true
@@ -571,6 +577,55 @@ impl Session {
             }
         }
     }
+    fn life_generation(&self) -> u32 {
+        self.model
+            .survival
+            .as_ref()
+            .map_or(0, |s| s.life.generation)
+    }
+
+    pub fn needs(&mut self, action: NeedsAction) -> bool {
+        if !self.model.ready
+            || self.model.dead()
+            || self.life_generation() == 0
+            || self.needs_request >= i64::MAX as u64
+        {
+            return false;
+        }
+        let Some(transport) = self.connection.transport() else {
+            return false;
+        };
+        let request_id = self.needs_request + 1;
+        let message = ClientMessage::Needs(NeedsRequest {
+            player_id: self.model.player_id,
+            generation: self.life_generation(),
+            request_id,
+            revision: self.model.inventory.revision,
+            action,
+        });
+        match transport.send(message) {
+            Ok(()) => {
+                self.needs_request = request_id;
+                true
+            }
+            Err(e) => {
+                self.model.container_error = e;
+                false
+            }
+        }
+    }
+
+    pub fn gather_target(&self, yaw: f32, pitch: f32) -> Option<NeedsAction> {
+        let (target, expected) =
+            equipment::gather_target(&self.model.terrain, self.model.body.position, yaw, pitch)?;
+        Some(NeedsAction::Gather {
+            target,
+            expected,
+            yaw,
+            pitch,
+        })
+    }
+
     pub fn new_character(&mut self) -> bool {
         let Some(view) = &self.model.survival else {
             return false;
@@ -593,14 +648,14 @@ impl Session {
     }
     pub fn container(&mut self, command: ContainerCommand) {
         if let Some(t) = self.connection.transport() {
-            if let Err(e) = t.send(ClientMessage::Container(command)) {
+            if let Err(e) = t.send(ClientMessage::Container(self.life_generation(), command)) {
                 self.model.container_error = e;
             }
         }
     }
     pub fn inventory(&mut self, command: InventoryCommand) {
         if let Some(t) = self.connection.transport() {
-            if let Err(e) = t.send(ClientMessage::Inventory(command)) {
+            if let Err(e) = t.send(ClientMessage::Inventory(self.life_generation(), command)) {
                 self.model.container_error = e;
             }
         }
@@ -678,7 +733,9 @@ impl Session {
             };
             if let Some(command) = command {
                 if let Some(t) = self.connection.transport() {
-                    if let Err(e) = t.send(ClientMessage::Equipment(command)) {
+                    if let Err(e) =
+                        t.send(ClientMessage::Equipment(self.life_generation(), command))
+                    {
                         self.model.container_error = e;
                     }
                 }
@@ -691,6 +748,17 @@ impl Session {
             yaw,
             pitch,
         ) else {
+            // No edit packet will reach the server for an empty ray.
+            if let Some(rest) = self.model.survival.as_ref().and_then(|s| s.needs.rest) {
+                self.needs(NeedsAction::CancelRest {
+                    action_id: rest.action_id,
+                });
+            }
+            if let Some(d) = self.model.survival.as_ref().and_then(|s| s.needs.dressing) {
+                self.needs(NeedsAction::CancelBandage {
+                    action_id: d.action_id,
+                });
+            }
             self.model.container_error = "未瞄准可操作的方块。".into();
             return;
         };
@@ -704,7 +772,7 @@ impl Session {
             inventory_revision: self.model.inventory.revision,
         };
         if let Some(t) = self.connection.transport() {
-            if let Err(e) = t.send(ClientMessage::EditBlock(command)) {
+            if let Err(e) = t.send(ClientMessage::EditBlock(self.life_generation(), command)) {
                 self.model.container_error = e;
             }
         }
@@ -725,7 +793,7 @@ impl Session {
         let Some(transport) = self.connection.transport() else {
             return false;
         };
-        match transport.send(ClientMessage::Equipment(command)) {
+        match transport.send(ClientMessage::Equipment(self.life_generation(), command)) {
             Ok(()) => true,
             Err(error) => {
                 self.model.container_error = error;
@@ -756,14 +824,17 @@ impl Session {
         let Some(transport) = self.connection.transport() else {
             return false;
         };
-        match transport.send(ClientMessage::Equipment(EquipmentCommand::SetUnitEnabled {
-            request_id,
-            id,
-            revision,
-            yaw,
-            pitch,
-            enabled,
-        })) {
+        match transport.send(ClientMessage::Equipment(
+            self.life_generation(),
+            EquipmentCommand::SetUnitEnabled {
+                request_id,
+                id,
+                revision,
+                yaw,
+                pitch,
+                enabled,
+            },
+        )) {
             Ok(()) => {
                 self.unit_request = request_id;
                 true
@@ -1190,6 +1261,53 @@ mod tests {
         fn poll(&mut self) -> Option<NetworkEvent> {
             None
         }
+    }
+    #[test]
+    fn need_requests_wait_for_send_and_are_never_replayed() {
+        let mut session = Session {
+            connection: Connection::Remote(Box::new(Queue { fail: true })),
+            ..Default::default()
+        };
+        session.model.ready = true;
+        assert!(!session.needs(NeedsAction::Claim));
+        session.model.survival = Some(Box::new(SurvivalSnapshot {
+            death_cause: None,
+            life: CharacterLife::default(),
+            needs: NeedsView::default(),
+            remains: vec![],
+        }));
+        assert!(!session.needs(NeedsAction::Claim));
+        assert_eq!(session.needs_request, 0);
+        session.connection = Connection::Remote(Box::new(Queue { fail: false }));
+        session.tick();
+        assert_eq!(session.needs_request, 0);
+        assert!(session.needs(NeedsAction::Claim));
+        assert_eq!(session.needs_request, 1);
+        assert!(session.needs(NeedsAction::StartRest));
+        session.model.survival.as_mut().unwrap().needs.rest = Some(RestView {
+            action_id: 2,
+            remaining_seconds: 180,
+            healing_blocked: false,
+            heal_in: 5,
+        });
+        session.edit_block(0., 1.4, false);
+        assert_eq!(session.needs_request, 3);
+        assert_eq!(
+            session
+                .model
+                .survival
+                .as_ref()
+                .unwrap()
+                .needs
+                .rest
+                .unwrap()
+                .action_id,
+            2,
+            "a cancellation waits for the authoritative snapshot"
+        );
+        session.disconnect();
+        assert_eq!(session.needs_request, 0);
+        assert!(!session.needs(NeedsAction::Claim));
     }
     #[test]
     fn unit_control_waits_for_send_and_resets_its_request_sequence_on_disconnect() {

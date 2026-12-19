@@ -14,17 +14,93 @@ pub(super) struct SurvivalArchive {
     pub(super) lives: BTreeMap<[u8; 16], CharacterLife>,
     last_id: u64,
     columns: BTreeMap<[i32; 2], Vec<Bag>>,
+    #[serde(default)]
+    pub(super) bodies: BTreeMap<[u8; 16], needs::Needs>,
+    #[serde(default)]
+    pub(super) patches: BTreeMap<[i32; 2], WorldClock>,
+    // The v20 positional archive ends at patches. Only migration may fill this map.
+    #[serde(default)]
+    pub(super) recovery: Option<BTreeMap<[u8; 16], recovery::Recovery>>,
+    // The v21 positional archive ends at recovery.
+    #[serde(default)]
+    pub(super) thermal: Option<BTreeMap<[u8; 16], thermal::Thermal>>,
+    // v22 ends at thermal. A v23 profile must have a matching injury record.
+    #[serde(default)]
+    pub(super) injuries: Option<BTreeMap<[u8; 16], injury::Injuries>>,
+    // v23 ends at injuries. v24 requires a map even when nobody has died.
+    #[serde(default, deserialize_with = "read_deaths")]
+    pub(super) deaths: Option<Deaths>,
+}
+
+type Deaths = BTreeMap<[u8; 16], (u32, DeathCause)>;
+
+fn read_deaths<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Deaths>, D::Error> {
+    struct DeathVisitor;
+    impl<'de> serde::de::Visitor<'de> for DeathVisitor {
+        type Value = Deaths;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("one record per dead profile")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> std::result::Result<Deaths, M::Error> {
+            let mut deaths = Deaths::new();
+            while let Some((id, record)) = map.next_entry()? {
+                if deaths.insert(id, record).is_some() {
+                    return Err(serde::de::Error::custom("duplicate death record"));
+                }
+            }
+            Ok(deaths)
+        }
+    }
+    d.deserialize_map(DeathVisitor).map(Some)
 }
 
 impl SurvivalArchive {
+    pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {
+        self.lives.insert(uuid, p.life);
+        let deaths = self.deaths.get_or_insert_default();
+        if let Some(cause) = p.death_cause {
+            deaths.insert(uuid, (p.life.generation, cause));
+        } else {
+            deaths.remove(&uuid);
+        }
+        self.injuries
+            .get_or_insert_default()
+            .insert(uuid, p.injuries);
+        self.thermal.get_or_insert_default().insert(uuid, p.thermal);
+        self.bodies.insert(uuid, p.needs);
+        self.recovery
+            .get_or_insert_default()
+            .insert(uuid, p.recovery);
+    }
+
     pub(super) fn validate<'a>(
         &self,
         players: impl ExactSizeIterator<Item = &'a PlayerData>,
         clock: WorldClock,
         instances: &mut InstanceCheck,
     ) -> Result<()> {
+        let deaths = self.deaths.as_ref().context("missing death archive")?;
         anyhow::ensure!(
-            players.len() == self.lives.len(),
+            deaths.len() == self.lives.values().filter(|l| l.died_at.is_some()).count(),
+            "death count mismatch"
+        );
+        let injuries = self.injuries.as_ref().context("missing injury archive")?;
+        let thermal = self.thermal.as_ref().context("missing thermal archive")?;
+        let recovery = self.recovery.as_ref().context("missing recovery archive")?;
+        anyhow::ensure!(
+            players.len() == self.lives.len()
+                && self.bodies.len() == players.len()
+                && injuries.len() == players.len()
+                && thermal.len() == players.len()
+                && recovery.len() == players.len()
+                && self.patches.iter().all(|(&[x, z], &t)| t <= clock
+                    && (-4096..4096).contains(&x)
+                    && (-4096..4096).contains(&z)),
             "survival profile count mismatch"
         );
         for player in players {
@@ -33,7 +109,15 @@ impl SurvivalArchive {
                 .get(&player.uuid)
                 .context("missing character life")?;
             anyhow::ensure!(
-                life.generation > 0
+                self.bodies
+                    .get(&player.uuid)
+                    .is_some_and(|n| n.valid(*life, clock))
+                    && injuries.get(&player.uuid).is_some_and(|i| i.valid(*life))
+                    && thermal.get(&player.uuid).is_some_and(|t| t.valid(*life))
+                    && recovery.get(&player.uuid).is_some_and(|r| r.valid(*life))
+                    && deaths.get(&player.uuid).map(|d| d.0)
+                        == life.died_at.map(|_| life.generation)
+                    && life.generation > 0
                     && life.died_at.is_none_or(|at| at <= clock)
                     && (player.health == 0.0) == life.died_at.is_some()
                     && (life.died_at.is_none()
@@ -41,6 +125,17 @@ impl SurvivalArchive {
                             && valid_position(player.pos.map(|x| x as f32)))),
                 "invalid character life or dead inventory"
             );
+            if let Some((_, cause)) = deaths.get(&player.uuid) {
+                let body = self.bodies[&player.uuid];
+                let wounds = injuries[&player.uuid];
+                let consistent = match cause {
+                    DeathCause::Unknown | DeathCause::OutOfWorld => true,
+                    DeathCause::Combat | DeathCause::BloodLoss => wounds.bleeding(),
+                    DeathCause::Hypothermia => thermal[&player.uuid].cold() == Cold::Severe,
+                    DeathCause::Starvation | DeathCause::Dehydration => body.matches_death(*cause),
+                };
+                anyhow::ensure!(consistent, "death cause conflicts with final body state");
+            }
         }
         let mut ids = BTreeSet::new();
         let registry = crate::items::registry()?;
@@ -85,9 +180,14 @@ impl VoxelWorld {
             return None;
         }
         let mut archive = self.survival.clone();
+        // Require all maps even before the first login.
+        archive.deaths.get_or_insert_default();
+        archive.injuries.get_or_insert_default();
+        archive.thermal.get_or_insert_default();
+        archive.recovery.get_or_insert_default();
         for p in self.players.values() {
             if let Some(uuid) = p.uuid {
-                archive.lives.insert(uuid, p.life);
+                archive.record(uuid, p);
             }
         }
         Some(archive)
@@ -119,6 +219,95 @@ impl VoxelWorld {
                     .keys()
                     .all(|&c| self.terrain.has_column(c)),
                 "remains outside explored world"
+            );
+        }
+        if version < 20 {
+            anyhow::ensure!(
+                self.survival.bodies.is_empty() && self.survival.patches.is_empty(),
+                "unexpected needs records"
+            );
+            for item in self
+                .survival
+                .columns
+                .values_mut()
+                .flatten()
+                .flat_map(|bag| &mut bag.stacks)
+            {
+                if self
+                    .registry
+                    .get(&item.item_id)
+                    .is_some_and(|d| d.effect.is_some())
+                {
+                    item.item_id = format!("{LEGACY_PREFIX}{}", item.item_id);
+                }
+            }
+            for (&uuid, life) in &self.survival.lives {
+                self.survival
+                    .bodies
+                    .insert(uuid, needs::Needs::new(life.generation));
+            }
+        }
+        if version < 24 {
+            anyhow::ensure!(self.survival.deaths.is_none(), "unexpected death records");
+            self.survival.deaths = Some(
+                self.survival
+                    .lives
+                    .iter()
+                    .filter_map(|(&uuid, life)| {
+                        life.died_at
+                            .map(|_| (uuid, (life.generation, DeathCause::Unknown)))
+                    })
+                    .collect(),
+            );
+        }
+        if version < 23 {
+            anyhow::ensure!(
+                self.survival.injuries.is_none(),
+                "unexpected injury records"
+            );
+            self.survival.injuries = Some(
+                self.survival
+                    .lives
+                    .iter()
+                    .map(|(&uuid, life)| (uuid, injury::Injuries::new(life.generation)))
+                    .collect(),
+            );
+            for item in self
+                .survival
+                .columns
+                .values_mut()
+                .flatten()
+                .flat_map(|bag| &mut bag.stacks)
+            {
+                if item.item_id == BANDAGE {
+                    item.item_id = format!("{LEGACY_PREFIX}{BANDAGE}");
+                }
+            }
+        }
+        if version < 22 {
+            anyhow::ensure!(
+                self.survival.thermal.is_none(),
+                "unexpected thermal records"
+            );
+            self.survival.thermal = Some(
+                self.survival
+                    .lives
+                    .iter()
+                    .map(|(&uuid, life)| (uuid, thermal::Thermal::new(life.generation)))
+                    .collect(),
+            );
+        }
+        if version < 21 {
+            anyhow::ensure!(
+                self.survival.recovery.is_none(),
+                "unexpected recovery records"
+            );
+            self.survival.recovery = Some(
+                self.survival
+                    .lives
+                    .iter()
+                    .map(|(&uuid, life)| (uuid, recovery::Recovery::new(life.generation)))
+                    .collect(),
             );
         }
         Ok(())
@@ -180,6 +369,9 @@ impl VoxelWorld {
             return;
         }
         p.hp = 0;
+        debug_assert!(p.death_cause.is_some());
+        p.dressing = None;
+        p.rest = None;
         p.flying = false;
         /* Drop queued actions without resetting session counters.
          * Origin Rust: p.inbox.clear();
@@ -273,6 +465,7 @@ impl VoxelWorld {
             grounded: true,
             ..Default::default()
         };
+        p.provision();
         p.hp = 100;
         p.yaw = 0.0;
         p.pitch = -0.1;
@@ -331,6 +524,8 @@ impl VoxelWorld {
         }
         Some(Box::new(SurvivalSnapshot {
             life: p.life,
+            death_cause: p.death_cause,
+            needs: self.needs_view(p),
             remains,
         }))
     }
@@ -413,6 +608,269 @@ mod tests {
     }
 
     #[test]
+    fn exact_v20_preserves_needs_cooldowns_and_bags_and_backs_up_before_upgrade() {
+        check_upgrade(20);
+    }
+
+    #[test]
+    fn exact_v21_preserves_recovery_and_all_older_facts_before_adding_temperature() {
+        check_upgrade(21);
+    }
+
+    #[test]
+    fn exact_v22_preserves_temperature_and_initializes_no_wounds() {
+        check_upgrade(22);
+    }
+
+    #[test]
+    fn exact_v23_preserves_wounds_loss_and_marks_legacy_death_unknown() {
+        check_upgrade(23);
+    }
+
+    fn check_upgrade(version: u8) {
+        let (mut w, _rx) = fixture();
+        let request = |request_id, revision, action| NeedsRequest {
+            player_id: 1,
+            generation: 1,
+            request_id,
+            revision,
+            action,
+        };
+        w.needs_request(1, request(1, 0, NeedsAction::Claim));
+        for p in w.players.values_mut() {
+            for cell in &mut p.inventory.slots {
+                if cell.as_ref().is_some_and(|s| s.item_id == BANDAGE) {
+                    *cell = None;
+                }
+            }
+        }
+        let target = [28, 8, 30];
+        w.players.get_mut(&1).unwrap().body.position = [28.5, 7., 32.5];
+        w.terrain.set(target, LEAVES);
+        w.needs_request(
+            1,
+            request(
+                2,
+                1,
+                NeedsAction::Gather {
+                    target,
+                    expected: LEAVES,
+                    yaw: 0.,
+                    pitch: 0.,
+                },
+            ),
+        );
+        assert_eq!(w.survival.patches.len(), 1);
+        let p = w.players.get_mut(&1).unwrap();
+        p.hp = 43;
+        p.start_rest(2).unwrap();
+        for _ in 0..73 {
+            p.recover();
+        }
+        p.cancel_rest(2).unwrap();
+        // Include a running dehydration deadline and fractional costs in the legacy body.
+        for _ in 0..90_500 {
+            assert_eq!(p.needs.tick(true), 0);
+        }
+        if version == 23 {
+            p.hurt(injury::Damage::Enemy(GameMode::Survival));
+        }
+        w.players
+            .get_mut(&2)
+            .unwrap()
+            .hurt(injury::Damage::OutOfWorld);
+        w.end_life(2);
+        for _ in 0..13 {
+            w.tick();
+        }
+        let old_inventory = w.players[&1].inventory.slots.clone();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/recovery");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let path = dir.path().join("world.bin");
+        w.save(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        let a = save.survival.unwrap();
+        let current = rmp_serde::to_vec(&a).unwrap();
+        assert!(bytes.ends_with(&current));
+        bytes.truncate(bytes.len() - current.len());
+        let legacy = if version == 23 {
+            rmp_serde::to_vec(&(
+                &a.lives,
+                a.last_id,
+                &a.columns,
+                &a.bodies,
+                &a.patches,
+                &a.recovery,
+                &a.thermal,
+                &a.injuries,
+            ))
+            .unwrap()
+        } else if version == 22 {
+            rmp_serde::to_vec(&(
+                &a.lives,
+                a.last_id,
+                &a.columns,
+                &a.bodies,
+                &a.patches,
+                &a.recovery,
+                &a.thermal,
+            ))
+            .unwrap()
+        } else if version == 21 {
+            rmp_serde::to_vec(&(
+                &a.lives,
+                a.last_id,
+                &a.columns,
+                &a.bodies,
+                &a.patches,
+                &a.recovery,
+            ))
+            .unwrap()
+        } else {
+            rmp_serde::to_vec(&(&a.lives, a.last_id, &a.columns, &a.bodies, &a.patches)).unwrap()
+        };
+        bytes.extend(legacy);
+        bytes[9] = version + 1;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(
+            VoxelWorld::load(&path).is_err(),
+            "incomplete current archive"
+        );
+        bytes[9] = version;
+        std::fs::write(&path, &bytes).unwrap();
+        let mut loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(
+            std::fs::read(path.with_extension(format!("v{version}.bak"))).unwrap(),
+            bytes
+        );
+        for ext in ["players", "chunks", "industry", "entities"] {
+            let backup = path.with_extension(format!("v{version}.bak.{ext}"));
+            for file in std::fs::read_dir(path.with_extension(ext)).unwrap() {
+                let file = file.unwrap();
+                assert_eq!(
+                    std::fs::read(backup.join(file.file_name())).unwrap(),
+                    std::fs::read(file.path()).unwrap()
+                );
+            }
+        }
+        let (tx, _rx) = mpsc::channel(1024);
+        loaded
+            .register_profile(3, [1; 16], "Alice".into(), tx.clone())
+            .unwrap();
+        loaded
+            .register_profile(4, [2; 16], "Bob".into(), tx)
+            .unwrap();
+        let p = &loaded.players[&3];
+        assert_eq!(p.hp, if version == 23 { 39 } else { 43 });
+        assert_eq!(loaded.needs_view(p).damage_in, 43);
+        assert_eq!(p.inventory.slots, old_inventory);
+        assert_eq!(p.injuries, w.players[&1].injuries);
+        assert_eq!(loaded.players[&4].death_cause, Some(DeathCause::Unknown));
+        if version >= 22 {
+            assert_eq!(p.thermal, w.players[&1].thermal);
+        } else {
+            assert_eq!(p.thermal, thermal::Thermal::new(1));
+        }
+        assert_eq!(loaded.players[&4].thermal, thermal::Thermal::new(1));
+        if version >= 21 {
+            assert_eq!(p.recovery, w.players[&1].recovery);
+        } else {
+            assert_eq!(p.recovery, recovery::Recovery::new(1));
+        }
+        assert!(loaded.needs_view(p).claim_in > 0 && loaded.needs_view(p).forage_in > 0);
+        assert!(loaded.awaiting_successor(4));
+        loaded.save(&path).unwrap();
+        let upgraded = VoxelWorld::load(&path).unwrap().survival;
+        assert_eq!(upgraded.deaths.unwrap()[&[2; 16]], (1, DeathCause::Unknown));
+        if version == 23 {
+            assert_eq!(upgraded.injuries, a.injuries);
+        }
+        if version >= 21 {
+            assert_eq!(upgraded.recovery, a.recovery);
+        }
+        assert_eq!(upgraded.bodies, a.bodies);
+        assert_eq!(upgraded.patches, a.patches);
+        assert_eq!(upgraded.lives, a.lives);
+        assert_eq!(upgraded.last_id, a.last_id);
+        assert_eq!(
+            rmp_serde::to_vec(&upgraded.columns).unwrap(),
+            rmp_serde::to_vec(&a.columns).unwrap()
+        );
+    }
+
+    #[test]
+    fn exact_v19_archive_preserves_old_lives_and_bags_without_provisioning() {
+        let (mut w, _rx) = fixture();
+        for p in w.players.values_mut() {
+            p.inventory.slots[1..].fill(None);
+        }
+        let p = w.players.get_mut(&1).unwrap();
+        p.hp = 37;
+        p.life.generation = 3;
+        p.needs = needs::Needs::new(3);
+        p.recovery = recovery::Recovery::new(3);
+        p.thermal = thermal::Thermal::new(3);
+        p.injuries = injury::Injuries::new(3);
+        let inventory = p.inventory.clone();
+        w.players
+            .get_mut(&2)
+            .unwrap()
+            .hurt(injury::Damage::OutOfWorld);
+        w.end_life(2);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/needs");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let path = dir.path().join("world.bin");
+        w.save(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        let archive = save.survival.unwrap();
+        let current = rmp_serde::to_vec(&archive).unwrap();
+        assert!(bytes.ends_with(&current));
+        bytes.truncate(bytes.len() - current.len());
+        bytes[9] = 19;
+        bytes.extend(
+            rmp_serde::to_vec(&(&archive.lives, archive.last_id, &archive.columns)).unwrap(),
+        );
+        std::fs::write(&path, &bytes).unwrap();
+        let mut loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(
+            std::fs::read(path.with_extension("v19.bak")).unwrap(),
+            bytes
+        );
+        for ext in ["players", "chunks", "industry", "entities"] {
+            let backup = path.with_extension(format!("v19.bak.{ext}"));
+            for file in std::fs::read_dir(path.with_extension(ext)).unwrap() {
+                let file = file.unwrap();
+                assert_eq!(
+                    std::fs::read(backup.join(file.file_name())).unwrap(),
+                    std::fs::read(file.path()).unwrap()
+                );
+            }
+        }
+        let (tx, _rx) = mpsc::channel(128);
+        loaded
+            .register_profile(3, [1; 16], "new name".into(), tx.clone())
+            .unwrap();
+        loaded
+            .register_profile(4, [2; 16], "other".into(), tx)
+            .unwrap();
+        let p = &loaded.players[&3];
+        assert_eq!(p.inventory, inventory);
+        assert_eq!(p.hp, 37);
+        assert_eq!(p.needs, needs::Needs::new(3));
+        assert!(loaded.awaiting_successor(4));
+        assert_eq!(loaded.survival.last_id, 1);
+        loaded.save(&path).unwrap();
+        assert_eq!(
+            VoxelWorld::load(&path).unwrap().survival.lives,
+            archive.lives
+        );
+    }
+
+    #[test]
     fn empty_death_repeat_and_generation_exhaustion_never_issue_extra_starters() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
@@ -420,18 +878,26 @@ mod tests {
         p.inventory.revision = 91;
         p.inventory.selected = 8;
         p.life.generation = u32::MAX - 1;
+        w.players
+            .get_mut(&1)
+            .unwrap()
+            .hurt(injury::Damage::OutOfWorld);
         w.end_life(1);
         assert_eq!(w.players[&1].inventory, PlayerInventory::default());
         assert!(w.survival.columns.is_empty());
         assert_eq!(w.survival.last_id, 0);
         assert!(w.take_survival_dirty());
+        w.players
+            .get_mut(&1)
+            .unwrap()
+            .hurt(injury::Damage::OutOfWorld);
         w.end_life(1);
         w.new_character(1, u32::MAX);
         assert!(!w.take_survival_dirty());
         assert!(w.awaiting_successor(1));
         w.new_character(1, u32::MAX - 1);
         let bag = w.players[&1].inventory.clone();
-        assert_eq!(bag.len(), 1);
+        assert_eq!(bag.len(), 4);
         let starter = bag.slots[0].clone().unwrap();
         assert_eq!(starter.item_id, CROWBAR);
         assert_eq!(starter.quantity, 1);
@@ -439,9 +905,17 @@ mod tests {
         assert_eq!(w.players[&1].life.generation, u32::MAX);
         w.new_character(1, u32::MAX - 1);
         assert_eq!(w.players[&1].inventory, bag);
+        w.players
+            .get_mut(&1)
+            .unwrap()
+            .hurt(injury::Damage::OutOfWorld);
         w.end_life(1);
         let death = w.players[&1].life;
         assert!(w.take_survival_dirty());
+        w.players
+            .get_mut(&1)
+            .unwrap()
+            .hurt(injury::Damage::OutOfWorld);
         w.end_life(1);
         w.new_character(1, u32::MAX);
         assert_eq!(w.players[&1].life, death);
@@ -450,7 +924,12 @@ mod tests {
         assert_eq!(w.survival.last_id, 1);
         assert_eq!(
             w.survival.columns.values().next().unwrap()[0].stacks,
-            [starter]
+            [
+                starter,
+                bag.slots[1].clone().unwrap(),
+                bag.slots[2].clone().unwrap(),
+                bag.slots[8].clone().unwrap()
+            ]
         );
     }
 
@@ -512,8 +991,9 @@ mod tests {
                 instance: None,
             })
         };
+        p.inventory.slots[1..].fill(None);
         p.inventory.slots[35] = stack(6);
-        p.hp = 0;
+        p.hurt(injury::Damage::OutOfWorld);
         p.open_container = Some([26, 7, 30]);
         w.input(
             1,
@@ -589,9 +1069,12 @@ mod tests {
         w.input(1, 2, action).unwrap();
         w.tick();
         assert_eq!(w.players[&1].inputs.inbox, [(2, action)]);
-        w.players.get_mut(&1).unwrap().hp = 0;
+        let p = w.players.get_mut(&1).unwrap();
+        p.hp = 4;
+        p.hurt(injury::Damage::Enemy(GameMode::Survival));
         w.tick();
         assert!(w.awaiting_successor(1));
+        assert_eq!(w.players[&1].death_cause, Some(DeathCause::Combat));
         assert!(w.players[&1].inputs.inbox.is_empty());
         assert!(w.input(1, 2, action).is_err());
         w.input(1, 3, action).unwrap();
@@ -602,11 +1085,16 @@ mod tests {
         assert!(p.inputs.inbox.is_empty());
         w.new_character(1, 1);
         assert!(!w.awaiting_successor(1));
+        // A delayed pickup consumes its stream number without reaching the successor.
+        w.input_for_life(1, 1, 4, action).unwrap();
+        assert_eq!(w.players[&1].inputs.received, 4);
+        assert_eq!(w.players[&1].inputs.last_seq, 1);
+        assert!(w.players[&1].inputs.inbox.is_empty());
         let next = PlayerInput {
             yaw: -1.,
             ..Default::default()
         };
-        w.input(1, 4, next).unwrap();
+        w.input_for_life(1, 2, 5, next).unwrap();
         w.tick();
         assert_eq!(w.players[&1].yaw, next.yaw);
         assert!(w.players[&1].inputs.inbox.is_empty());
@@ -616,7 +1104,30 @@ mod tests {
                 acks.push(s.seq);
             }
         }
-        assert_eq!(acks, [1, 1, 1, 4]);
+        assert_eq!(acks, [1, 1, 1, 5]);
+    }
+
+    #[test]
+    fn fall_precedes_metabolic_damage_and_drops_at_legal_position_once() {
+        let (mut w, _rx) = fixture();
+        let p = w.players.get_mut(&1).unwrap();
+        p.body.position[1] = -3.;
+        p.hp = 2;
+        for _ in 0..91_799 {
+            assert_eq!(p.needs.tick(true), 0);
+        }
+        let before = p.needs;
+        w.tick();
+        w.tick();
+        let p = &w.players[&1];
+        assert_eq!(p.death_cause, Some(DeathCause::OutOfWorld));
+        assert_eq!(p.needs, before);
+        assert!(valid_position(p.body.position));
+        assert_eq!(w.survival.last_id, 1);
+        assert_eq!(
+            w.survival.nearby(p.body.position).next().unwrap().position,
+            p.body.position
+        );
     }
 
     #[test]
@@ -629,7 +1140,10 @@ mod tests {
         let old = w.players[&1].inventory.clone();
         w.new_character(1, 1);
         assert_eq!(w.players[&1].inventory, old);
-        w.players.get_mut(&1).unwrap().hp = 0;
+        w.players
+            .get_mut(&1)
+            .unwrap()
+            .hurt(injury::Damage::OutOfWorld);
         w.tick();
         let death = w.players[&1].life;
         let pos = w.players[&1].body.position;
@@ -649,11 +1163,36 @@ mod tests {
         w.unregister_player(1);
         w.save(&path).unwrap();
         let original = std::fs::read(&path).unwrap();
+        for variant in 0..6 {
+            let mut save: Save = rmp_serde::from_slice(&original[8..]).unwrap();
+            let records = &mut save.survival.as_mut().unwrap().deaths;
+            match variant {
+                0 => *records = None,
+                1 => records.as_mut().unwrap().clear(),
+                2 => records.as_mut().unwrap().get_mut(&[1; 16]).unwrap().0 += 1,
+                3 => {
+                    records
+                        .as_mut()
+                        .unwrap()
+                        .insert([2; 16], (1, DeathCause::Combat));
+                }
+                4 => records.as_mut().unwrap().get_mut(&[1; 16]).unwrap().1 = DeathCause::BloodLoss,
+                _ => save.version = 23,
+            }
+            let mut bytes = original[..8].to_vec();
+            bytes.extend(rmp_serde::to_vec(&save).unwrap());
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(VoxelWorld::load(&path).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert!(!path.with_extension("v23.bak").exists());
+        }
+        std::fs::write(&path, &original).unwrap();
         let mut w = VoxelWorld::load(&path).unwrap();
         let (tx, _rx) = mpsc::channel(512);
         w.register_profile(3, [1; 16], "Alice2".into(), tx.clone())
             .unwrap();
         assert_eq!(w.players[&3].life, death);
+        assert_eq!(w.players[&3].death_cause, Some(DeathCause::OutOfWorld));
         assert_eq!(w.players[&3].hp, 0);
         assert_eq!(w.players[&3].body.position, pos);
         assert_eq!(w.survival.nearby(pos).count(), 1);
@@ -665,7 +1204,7 @@ mod tests {
         assert!(w.awaiting_successor(3));
         w.new_character(3, 1);
         let new = w.players[&3].inventory.clone();
-        assert_eq!(new.len(), 1);
+        assert_eq!(new.len(), 4);
         assert_ne!(new, old);
         w.new_character(3, 1);
         assert_eq!(w.players[&3].inventory, new);
@@ -677,6 +1216,7 @@ mod tests {
             .register_profile(4, [1; 16], "Alice3".into(), tx)
             .unwrap();
         assert_eq!(reopened.players[&4].inventory, new);
+        assert_eq!(reopened.players[&4].death_cause, None);
         assert_eq!(reopened.players[&4].life.generation, 2);
         // A reused tool UUID in the manifest must invalidate the whole checkpoint.
         let mut bytes = std::fs::read(&path).unwrap();

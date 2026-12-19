@@ -2,6 +2,9 @@ extends VBoxContainer
 signal transfer_requested(request: Dictionary)
 signal move_requested(revision: int, source: int, target: int, quantity: int)
 signal quick_move_requested(revision: int, slot: int)
+signal use_requested(slot: int, item_id: String)
+var consume := Button.new()
+var use_index := -1
 signal stack_selected(slot: Control)
 const Slot = preload("res://src/item_slot.gd")
 const Display = preload("res://src/item_display.gd")
@@ -138,6 +141,12 @@ func _build_details(body: Container) -> void:
 	move_hint = _hint("左键 / 拖动", "")
 	_hint("右键", "取半组或放入 1 个")
 	quick_hint = _hint("Shift + 点击", "")
+	details.add_child(consume)
+	consume.hide()
+	consume.pressed.connect(func():
+		if consume.visible and use_index >= 0:
+			use_requested.emit(use_index, preview_item.item_id)
+	)
 
 func _hint(action: String, description: String) -> Label:
 	var row := HBoxContainer.new()
@@ -212,6 +221,11 @@ func _refresh_details() -> void:
 	origin.text = "%s   %s  %02d" % [mode, section, number]
 	preview_item = slot.item
 	preview.queue_redraw()
+	var verb: String = preview_item.get("use_verb", "")
+	use_index = slot.index if not chest and mode != "查看" else -1
+	consume.visible = snapshot.get("game_mode","") == "survival" and use_index >= 0 and not verb.is_empty()
+	if consume.visible:
+		consume.text = "%s一份   ·   %s +%.0f%%" % [verb, "饱食" if verb == "食用" else "水分", preview_item.restore / 100.0]
 	var empty := preview_item.is_empty()
 	item_name.text = "空位" if empty else Display.item_name(preview_item)
 	item_name.tooltip_text = item_name.text
@@ -272,6 +286,7 @@ func _feedback() -> void:
 	if filter_index != 0: message = "高亮「%s」    其他槽位仍可操作" % filters[filter_index].text
 	if not selected.is_empty():
 		message = "已选 %d 个    左键 / Enter 放入    右键 / 空格放 1 个    Esc 取消选择" % selected.quantity
+	if not snapshot.get("use_feedback","").is_empty(): message = snapshot.use_feedback
 	var error: String = snapshot.container_error
 	feedback.text = message if error.is_empty() else error
 	if not error.is_empty() and not selected.is_empty():
@@ -284,6 +299,7 @@ func update_view(state: Dictionary, with_chest: bool) -> void:
 	var unchanged: bool = (
 		not snapshot.is_empty()
 		and is_same(snapshot.inventory_slots,state.inventory_slots)
+		and snapshot.get("use_feedback","") == state.get("use_feedback","")
 		and snapshot.inventory_revision == state.inventory_revision
 		and snapshot.selected_slot == state.selected_slot
 		and snapshot.container_error == state.container_error
@@ -317,7 +333,7 @@ func _item(area: String, index: int) -> Dictionary:
 func _payload(area: String, index: int) -> Dictionary:
 	var item := _item(area,index)
 	if item.is_empty(): return {}
-	return {"kind":"inventory_stack","area":area,"slot":index,"quantity":mini(int(item.quantity),int(item.get("stack_limit",snapshot.stack_limit))),"inventory_revision":snapshot.inventory_revision,"revision":view.get("revision",-1),"position":view.get("position",Vector3i.ZERO)}
+	return {"kind":"inventory_stack","generation":snapshot.get("generation",0),"life":snapshot.get("life_generation",0),"area":area,"slot":index,"quantity":mini(int(item.quantity),int(item.get("stack_limit",snapshot.stack_limit))),"inventory_revision":snapshot.inventory_revision,"revision":view.get("revision",-1),"position":view.get("position",Vector3i.ZERO)}
 
 func _activate(area: String, index: int, mouse_button: int, quick: bool) -> void:
 	var source := _payload(area,index)
@@ -339,6 +355,7 @@ func _activate(area: String, index: int, mouse_button: int, quick: bool) -> void
 
 func _drop(area: String, index: int, source: Dictionary) -> void:
 	clear_selection()
+	if source.get("generation",0) != snapshot.get("generation",0) or source.get("life",0) != snapshot.get("life_generation",0): return
 	if source.area == area and source.slot == index: return
 	if source.area == "player" and area == "player":
 		move_requested.emit(source.inventory_revision,source.slot,index,source.quantity)

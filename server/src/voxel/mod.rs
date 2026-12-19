@@ -6,11 +6,14 @@ mod editing;
 mod industrial_commit;
 pub(crate) mod industrial_runtime;
 mod industry;
+mod injury;
 mod inputs;
 mod inventory;
+mod needs;
 mod ownership;
 mod persistence;
 mod pipe_laying;
+mod recovery;
 mod regions;
 pub use persistence::lock_world;
 pub use regions::Checkpoint;
@@ -21,6 +24,7 @@ mod spawn_tests;
 mod streaming;
 mod survival;
 mod terrain;
+mod thermal;
 use anyhow::{Context, Result};
 use exa_protocol::*;
 #[cfg(test)]
@@ -34,7 +38,16 @@ use std::{
 use tokio::sync::mpsc;
 
 struct Player {
+    death_cause: Option<DeathCause>,
     life: CharacterLife,
+    needs: needs::Needs,
+    recovery: recovery::Recovery,
+    thermal: thermal::Thermal,
+    exposure: thermal::Exposure,
+    injuries: injury::Injuries,
+    dressing: Option<injury::Dressing>,
+    rest: Option<recovery::Rest>,
+    needs_reply: (u64, String),
     distant: distant::View,
     sent_columns: BTreeSet<[i32; 2]>,
     industry_columns: BTreeSet<[i32; 2]>,
@@ -80,7 +93,7 @@ impl Player {
     fn life_phase(&self) -> LifePhase {
         if self.life.died_at.is_some() {
             LifePhase::AwaitingSuccessor
-        } else if self.hp == 0 || self.body.position[1] < -2.0 {
+        } else if self.hp == 0 {
             LifePhase::Fatal
         } else {
             LifePhase::Alive
@@ -351,6 +364,15 @@ impl VoxelWorld {
             id,
             Player {
                 life: CharacterLife::default(),
+                death_cause: None,
+                needs: needs::Needs::new(1),
+                recovery: recovery::Recovery::new(1),
+                thermal: thermal::Thermal::new(1),
+                exposure: Default::default(),
+                injuries: injury::Injuries::new(1),
+                dressing: None,
+                rest: None,
+                needs_reply: Default::default(),
                 distant: distant::View::default(),
                 sent_columns: BTreeSet::new(),
                 industry_columns: BTreeSet::new(),
@@ -396,7 +418,7 @@ impl VoxelWorld {
                 match p.saved_data(uuid) {
                     Ok(data) => {
                         if self.mode == GameMode::Survival {
-                            self.survival.lives.insert(uuid, p.life);
+                            self.survival.record(uuid, &p);
                         }
                         self.saved_players.insert(uuid, data);
                     }
@@ -422,6 +444,28 @@ impl VoxelWorld {
             })
     }
     pub fn input(&mut self, id: u32, seq: u32, input: PlayerInput) -> Result<()> {
+        self.receive_input(id, seq, input, true)
+    }
+
+    pub(crate) fn input_for_life(
+        &mut self,
+        id: u32,
+        generation: u32,
+        seq: u32,
+        input: PlayerInput,
+    ) -> Result<()> {
+        // Old packets still occupy their ordered stream sequence. Only executed
+        // inputs advance last_seq, so a discarded pickup cannot affect a successor.
+        self.receive_input(id, seq, input, self.matches_life(id, generation))
+    }
+
+    fn receive_input(
+        &mut self,
+        id: u32,
+        seq: u32,
+        input: PlayerInput,
+        current: bool,
+    ) -> Result<()> {
         let p = self.players.get_mut(&id).context("unknown player")?;
         /* Leave float checks and diagnostic strings at the world boundary.
          * Origin Rust: anyhow::ensure!(input.valid(), "invalid movement input");
@@ -442,9 +486,9 @@ impl VoxelWorld {
          * }
          * Ok(())
          */
-        let waiting = p.life_phase() == LifePhase::AwaitingSuccessor;
+        let discard = !current || p.life_phase() == LifePhase::AwaitingSuccessor;
         p.inputs
-            .receive(seq, input, input.valid(), waiting)
+            .receive(seq, input, input.valid(), discard)
             .map_err(|reason| {
                 anyhow::anyhow!(match reason {
                     inputs::Reject::Invalid => "invalid movement input",
@@ -537,21 +581,46 @@ impl VoxelWorld {
                 pitch: p.pitch,
                 ..PlayerInput::default()
             };
+            let before = p.body.position;
+            let grounded = p.body.grounded;
+            let mobility = if self.mode == GameMode::Survival {
+                exa_simulation::Mobility::from_wounds(&p.injuries.wounds)
+            } else {
+                Default::default()
+            };
             let input = p.inputs.execute(idle, |input| {
                 p.yaw = input.yaw;
                 p.pitch = input.pitch;
-                exa_simulation::step_player_in_grid(
+                exa_simulation::step_player_with_mobility(
                     &mut p.body,
                     input,
                     p.flying,
                     &self.terrain,
                     &obstacles,
+                    mobility,
                 );
             });
+            if p.body.position[1] < -2.0 {
+                p.hurt(injury::Damage::OutOfWorld);
+                continue;
+            }
             if let Some(a) = occupants.iter_mut().find(|a| a.0 == id) {
                 a.1 = p.body.position;
             }
-            if input.attack || input.pickup {
+            if self.mode == GameMode::Survival {
+                let moved = distance(before, p.body.position) > 0.001;
+                if p.needs.tick(moved) > 0 {
+                    p.hurt(p.needs.damage_source());
+                }
+                if p.hp == 0 {
+                    continue;
+                }
+                let jumped = grounded && input.jump && p.body.position[1] > before[1];
+                p.exert(input, moved, jumped);
+                p.regulate(&self.terrain, self.clock, moved);
+                p.bleed();
+            }
+            if p.hp > 0 && (input.attack || input.pickup) {
                 actions.push((id, input));
             }
         }
@@ -592,7 +661,7 @@ impl VoxelWorld {
                     {
                         npc.attack_tick = self.tick;
                         let p = self.players.get_mut(&id).unwrap();
-                        p.hp = (p.hp - 4).max(0);
+                        p.hurt(injury::Damage::Enemy(self.mode));
                     }
                 }
             }
@@ -629,10 +698,15 @@ impl VoxelWorld {
                     ..Default::default()
                 };
                 p.hp = 100;
+                p.death_cause = None;
                 p.flying = false;
             }
         }
         for p in self.players.values_mut() {
+            if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
+                self.survival_dirty |= p.advance_dressing();
+                p.recover();
+            }
             if p.open_container.is_some_and(|position| {
                 !exa_simulation::container_reachable(&self.terrain, p.body.position, position)
             }) {
@@ -706,7 +780,12 @@ impl VoxelWorld {
                 self.pickup_item(id, i);
             }
         }
-        if !input.attack || self.tick < self.players[&id].attack_tick + 12 {
+        let cooldown = if self.mode == GameMode::Survival {
+            self.players[&id].melee_ticks()
+        } else {
+            12
+        };
+        if !input.attack || self.tick < self.players[&id].attack_tick + u64::from(cooldown) {
             return;
         }
         self.players.get_mut(&id).unwrap().attack_tick = self.tick;
@@ -755,6 +834,9 @@ impl VoxelWorld {
                     *held = None;
                     self.note(format!("玩家 {id} 的撬棍已损坏。"));
                 }
+            }
+            if self.mode == GameMode::Survival {
+                self.players.get_mut(&id).unwrap().recovery.hit();
             }
             let mut killed = None;
             for (handle, n) in self.npcs.query_mut::<(hecs::Entity, &mut Npc)>() {
@@ -808,7 +890,7 @@ impl VoxelWorld {
         );
         let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
             (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
-            (16..=19, Some(mode), Some(clock)) => (mode, clock),
+            (16..=regions::WORLD_VERSION, Some(mode), Some(clock)) => (mode, clock),
             _ => anyhow::bail!("missing or unexpected world mode/calendar"),
         };
         anyhow::ensure!(

@@ -15,7 +15,7 @@ const EQUIPMENT_NAMES := {
 	"exa:pump":"测试泵", "exa:valve":"阀门", "exa:vessel":"密闭罐",
 	"exa:heat_exchanger":"双流换热器", "exa:pipe_rack":"管架",
 }
-const SUPPLY_NAMES := {"exa:field_supplies":"野外补给", "exa:supplies":"补给品"}
+const SUPPLY_NAMES := {"exa:bandage":"绷带", "exa:berries":"野果", "exa:drinking_water":"饮用水", "exa:ration":"口粮", "exa:field_supplies":"野外补给", "exa:supplies":"补给品"}
 const TOOL_NAMES := {"exa:crowbar":"撬棍"}
 const GROUPS := {"方块":BLOCK_NAMES, "设备":EQUIPMENT_NAMES, "工具":TOOL_NAMES, "补给":SUPPLY_NAMES}
 

@@ -32,6 +32,13 @@ impl VoxelWorld {
                 );
                 *key = registry.migrate_name(key);
             }
+            if (17..23).contains(&version) && key == BANDAGE {
+                *key = format!("{LEGACY_PREFIX}{BANDAGE}");
+            }
+            if (17..20).contains(&version) && registry.get(key).is_some_and(|d| d.effect.is_some())
+            {
+                *key = format!("{LEGACY_PREFIX}{key}");
+            }
             if version == 17
                 && registry
                     .get(key)
@@ -183,6 +190,32 @@ impl VoxelWorld {
             None
         };
         let life = self.survival.lives.get(&uuid).copied().unwrap_or_default();
+        let body = self
+            .survival
+            .bodies
+            .get(&uuid)
+            .map(|&needs| {
+                let recovery = self
+                    .survival
+                    .recovery
+                    .as_ref()
+                    .and_then(|records| records.get(&uuid))
+                    .context("missing recovery record")?;
+                let thermal = self
+                    .survival
+                    .thermal
+                    .as_ref()
+                    .and_then(|records| records.get(&uuid))
+                    .context("missing thermal record")?;
+                let injuries = self
+                    .survival
+                    .injuries
+                    .as_ref()
+                    .and_then(|records| records.get(&uuid))
+                    .context("missing injury record")?;
+                Ok::<_, anyhow::Error>((needs, *recovery, *thermal, *injuries))
+            })
+            .transpose()?;
         if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
             self.register_at(id, tx, body.position)?;
         } else {
@@ -194,6 +227,18 @@ impl VoxelWorld {
         let p = self.players.get_mut(&id).unwrap();
         p.uuid = Some(uuid);
         p.life = life;
+        p.death_cause = self
+            .survival
+            .deaths
+            .as_ref()
+            .and_then(|d| d.get(&uuid))
+            .map(|d| d.1);
+        if let Some((needs, recovery, thermal, injuries)) = body {
+            p.injuries = injuries;
+            p.needs = needs;
+            p.recovery = recovery;
+            p.thermal = thermal;
+        }
         p.name = name;
         if let Some(((body, inventory), health, rotation)) = restored {
             p.inventory = inventory;
@@ -211,6 +256,9 @@ impl VoxelWorld {
             }
         } else {
             p.inventory.slots[0] = starter;
+            if self.mode == GameMode::Survival {
+                p.provision();
+            }
         }
         Ok([p.yaw, p.pitch])
     }

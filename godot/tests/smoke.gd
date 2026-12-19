@@ -37,6 +37,7 @@ func run() -> void:
 	var bridge: GameBridge = scene.bridge
 	var first := bridge.snapshot()
 	check(first.ready and first.demo,"offline world and native extension loaded")
+	check(not bridge.rest(0) and first.rest_id == 0, "offline demo excludes rest")
 	var repeated := bridge.snapshot()
 	for field in ["actors","items","inventory","inventory_slots","journal","container"]:
 		check(is_same(first[field],repeated[field]) and first[field].is_read_only(),"immutable cached snapshot: "+field)
@@ -194,13 +195,17 @@ func run() -> void:
 	check(scene.hud.world_clock.text.contains("第 1 天") and scene.hud.world_clock.text.ends_with("08:00"), "first morning calendar")
 	check(not scene.hud.menu.visible, "successful connection dismisses loading menu")
 	check(not scene.captured, "successful connection leaves pointer free")
+	key.keycode = KEY_Z
+	scene._input(key)
+	scene._process(0.0)
+	check(scene.state.rest_id == 0 and not scene.captured, "free pointer blocks rest shortcut")
 	var tool: Dictionary = scene.state.inventory_slots[0]
 	check(tool.get("item_id") == "exa:crowbar" and tool.get("instance_id","").length() == 32, "starter tool has an instance")
 	check(scene.hud.held_name.text.contains("耐久 60/60"), "held tool shows durability")
 	key.keycode = KEY_TAB
 	scene._input(key)
 	scene._process(0.0)
-	check(scene.hud.panel.visible and scene.hud.panel.carry.text.contains("1.25 kg") and scene.hud.panel.carry.text.contains("0.5 L"), "inventory shows carried mass and volume")
+	check(scene.hud.panel.visible and scene.hud.panel.carry.text.contains("3.05 kg") and scene.hud.panel.carry.text.contains("2.66 L"), "inventory shows carried mass and volume")
 	check(scene.hud.panel.player_slots[0].tooltip_text.contains("耐久 60 / 60"), "tool tooltip shows durability")
 	check(scene.hud.panel.durability.text == "60 / 60" and scene.hud.panel.condition.value == 60, "current tool details include durability")
 	if DisplayServer.get_name() != "headless":
