@@ -25,6 +25,7 @@ uniform float material_variation : hint_range(0.0,0.3) = 0.08;
 // Two coherent samples for organic surfaces only. Masonry courses and wood
 // grain retain their authored direction. Set to zero for same-camera review.
 uniform bool organic_detiling = true;
+uniform bool vegetation_enabled = false;
 // Development comparison: zero disables the phase-three-A microdetail layer.
 uniform float surface_detail_strength : hint_range(0.0,1.0) = 1.0;
 // Development comparison: zero restores the complete phase-three-A surface.
@@ -248,6 +249,15 @@ void fragment() {
             albedo = tint*(0.6+leaf*1.8);
             detail_normal = organic_sample(grass_normal,coords,organic_patch);
             roughness = organic_sample(grass_rough,coords,organic_patch).r;
+            if (vegetation_enabled) {
+                // Irregular pockets of shade continue around voxel corners.
+                // Keep the solid core and the original distant material intact.
+                float near_weight = 1.0-smoothstep(32.0,46.0,length(VERTEX));
+                float clump = smoothstep(0.28,0.72,value_noise(world_position*4.3));
+                vec3 canopy = mix(vec3(0.48,0.59,0.58),vec3(1.21,1.12,0.89),clump);
+                albedo *= mix(vec3(1.0),canopy,near_weight);
+                relief += 0.24*near_weight;
+            }
         }
     }
     if (pattern != 0 && pattern != 5 && pattern != 6) {

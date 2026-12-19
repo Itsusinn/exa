@@ -179,6 +179,7 @@ impl GameBridge {
             "connected" => self.session.transport.is_some(), "status" => self.session.status.as_str(),
             "generation" => self.session.generation as i64, "revision" => m.revision as i64,
             "equipment_revision" => m.equipment_revision as i64,
+            "equipment_geometry_revision" => m.equipment_geometry_revision as i64,
             "equipment_count" => m.terrain.equipment.len() as i64,
             "equipment_axis" => i64::from(self.session.equipment_axis),
             "loaded_sections" => m.terrain.blocks.len() as i64,

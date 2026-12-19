@@ -7,6 +7,8 @@ const MaterialShader = preload("res://materials/voxel.gdshader")
 const WaterShader = preload("res://materials/water.gdshader")
 const WorldLighting = preload("res://src/world_lighting.gd")
 const DistantView = preload("res://src/distant_view.gd")
+const VegetationView = preload("res://src/vegetation_view.gd")
+var vegetation := VegetationView.new()
 var bridge: GameBridge
 var camera: Camera3D
 var hud: CanvasLayer
@@ -163,6 +165,9 @@ func _setup_world() -> void:
 	camera.position = Vector3(28.5,8.58,32.5)
 	camera.current = true
 	add_child(camera)
+	vegetation.camera = camera
+	add_child(vegetation)
+	set_vegetation_enabled(preload("res://src/app_config.gd").environment("VEGETATION") != "0")
 	sun = DirectionalLight3D.new()
 	sun.name = "Sun"
 	add_child(sun)
@@ -188,6 +193,15 @@ func set_water_enabled(enabled: bool) -> void:
 			var value = material.get_shader_parameter(parameter.name)
 			if value != null:
 				water_material.set_shader_parameter(parameter.name,value)
+
+func set_vegetation_enabled(enabled: bool) -> void:
+	vegetation.set_enabled(enabled)
+	for surface in [material, water_material]:
+		if surface.shader != MaterialShader: continue
+		for parameter in MaterialShader.get_shader_uniform_list():
+			if parameter.name == &"vegetation_enabled":
+				surface.set_shader_parameter(parameter.name,enabled)
+				break
 
 func _mesh(data: Dictionary) -> ArrayMesh:
 	var result := ArrayMesh.new()
@@ -261,6 +275,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hud): _leave_game(true)
 
 func _disconnect_game() -> void:
+	vegetation.clear()
 	_close_distillation()
 	_close_equipment()
 	_close_container()
@@ -523,6 +538,7 @@ func _process(delta: float) -> void:
 			hud.menu.show_page("home")
 			hud.menu.feedback.text = state.status
 	elif was_ready and not state.ready:
+		vegetation.clear()
 		_release_mouse()
 		hud.menu.in_game = false
 		hud.menu.show_page("home")
@@ -545,6 +561,7 @@ func _process(delta: float) -> void:
 		camera.rotation = Vector3(pitch,-yaw,0)
 		_update_entities()
 		industry.update_view(self)
+		vegetation.sync_equipment(state.equipment_geometry_revision,industry.records,terrain_nodes)
 		hud.equipment_placement = industry.placement
 		hud.pipe_route = industry.route_state
 		ready_frames += 1
@@ -564,6 +581,7 @@ func _process(delta: float) -> void:
 			_capture()
 
 func _clear_world() -> void:
+	vegetation.clear()
 	distillation.reset()
 	industry.clear()
 	hotbar_cursor = 0
@@ -597,6 +615,7 @@ func _rebuild_terrain() -> void:
 			terrain_uploaded.erase(origin)
 			_remove_terrain(origin,true)
 		else:
+			vegetation.remove_section(origin)
 			terrain_pending[origin] = true
 	# Coalesce repeated changes and use the latest voxel state when work executes.
 	# Removed chunks never wait behind uploads, and old sessions clear the queue.
@@ -609,7 +628,8 @@ func _rebuild_terrain() -> void:
 		if terrain_updates_last_frame > 0 and Time.get_ticks_usec()-started_at >= TERRAIN_BUDGET_USEC: break
 		terrain_pending.erase(origin)
 		terrain_updates_last_frame += 1
-		var mesh := _mesh(bridge.chunk_geometry(origin))
+		var geometry := bridge.chunk_geometry(origin)
+		var mesh := _mesh(geometry)
 		terrain_uploaded[origin] = true
 		distant.section_uploaded(origin)
 		var node: MeshInstance3D = terrain_nodes.get(origin)
@@ -623,13 +643,26 @@ func _rebuild_terrain() -> void:
 			terrain_root.add_child(node)
 			terrain_nodes[origin] = node
 		node.mesh = mesh
+		vegetation.replace_section(origin,node,geometry.get("vegetation",{}))
 	distant.sync()
 	terrain_total_updates_last_frame = terrain_updates_last_frame
 	if terrain_updates_last_frame==0 or (terrain_updates_last_frame<TERRAIN_UPDATES_PER_FRAME and Time.get_ticks_usec()-started_at<TERRAIN_BUDGET_USEC):
 		if distant.upload_one(): terrain_total_updates_last_frame += 1
+	# Equipment-only changes need fresh anchors, never a new terrain or water
+	# mesh. A normal dirty upload supersedes this work via remove_section.
+	var work_count := terrain_total_updates_last_frame
+	for origin in vegetation.refresh_pending.keys():
+		if work_count >= TERRAIN_UPDATES_PER_FRAME: break
+		if work_count > 0 and Time.get_ticks_usec()-started_at >= TERRAIN_BUDGET_USEC: break
+		vegetation.refresh_pending.erase(origin)
+		if terrain_pending.has(origin) or not terrain_nodes.has(origin) or not bridge.has_chunk(origin): continue
+		var geometry := bridge.chunk_geometry(origin)
+		vegetation.replace_section(origin,terrain_nodes[origin],geometry.get("vegetation",{}))
+		work_count += 1
 	terrain_upload_usec_last_frame = Time.get_ticks_usec()-started_at
 
 func _remove_terrain(origin: Vector3i, keep_until_replaced: bool = false) -> void:
+	vegetation.remove_section(origin)
 	var node: MeshInstance3D = terrain_nodes.get(origin)
 	if is_instance_valid(node):
 		if not keep_until_replaced or not distant.retain_unloaded(origin,node):

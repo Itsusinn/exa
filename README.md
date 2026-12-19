@@ -118,14 +118,19 @@ Forward+ 默认使用静态云层和暖色日光，太阳与阴影方向一致�
 | 工业回路、换热、单元运行 | `just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`，追加 `-graphics` 做图形检查 |
 | 画面、2 公里远景、短程流送 | `just godot-visuals`、`just godot-distant`、`just godot-streaming-perf` |
 
-在 Windows 图形桌面依次执行以下命令。最后一项复用远景测试的生态点文件，`just test` 或 `just godot-distant` 会生成该文件。
+在 Windows 图形桌面依次执行以下命令。先运行 `just test` 或 `just godot-ecology` 生成生态点文件。
 
 ```powershell
 just godot-smoke
 godot --path godot --script res://tests/water.gd
 just godot-lighting
 godot --path godot --script res://tests/river.gd
+godot --path godot --script res://tests/vegetation.gd
+godot --path godot --script res://tests/vegetation_shader.gd
+godot --path godot --script res://tests/vegetation_world.gd
 ```
+
+近景植被默认开启。设置 `$env:EXA_VEGETATION='0'` 后启动可关闭树冠细节和地表装饰，恢复默认用 `Remove-Item Env:EXA_VEGETATION`。装饰不参与碰撞、采集或存档。三个植被专项依次检查开关与缓存、风动与距离渐隐、真实单人世界的六类生态与河岸。最后一项追加 `-- --tank-only` 可单测跨段储罐建拆、采掘和重连。控制台的 `V3_OUTPUT` 指向 `target/vegetation-*/`，其中 `*-V2.png` 关闭植被，`*-V3.png` 开启。计时见 `V3_TIMES`。
 
 默认截图位于 `target/{water,lighting,river}-review/`。水面专项检查浅滩、侧壁与天空反射，光照专项对照静态云层、阴影和设备高光。河道专项固定同一批区块与 HUD，比较 `*-v1.png` 和 `*-v2.png`，并将计时写入 `metrics.json`。V1 对照恢复旧材质与日光，仍沿用拆分后的网格。单独设置 `EXA_WATER=0` 只关闭新水面。
 

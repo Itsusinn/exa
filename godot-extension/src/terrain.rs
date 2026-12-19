@@ -1,3 +1,4 @@
+mod vegetation;
 use super::{vector, GameBridge};
 use exa_client::{mesh::Mesh, presentation};
 use godot::prelude::*;
@@ -135,11 +136,12 @@ impl GameBridge {
         {
             return VarDictionary::new();
         }
-        let (solid, water) = terrain_surfaces(&self.session.model, origin);
+        let (solid, water, anchors) = terrain_surfaces(&self.session.model, origin);
         let mut data = geometry(solid);
         if !water.vertices.is_empty() {
             data.set("water", &geometry(water));
         }
+        anchors.attach(&mut data);
         data
     }
 
@@ -162,7 +164,11 @@ impl GameBridge {
     }
 }
 
-fn terrain_surfaces(model: &exa_client::session::Model, origin: [i32; 3]) -> (Mesh, Mesh) {
+fn terrain_surfaces(
+    model: &exa_client::session::Model,
+    origin: [i32; 3],
+) -> (Mesh, Mesh, vegetation::Anchors) {
+    let mut anchors = vegetation::Anchors::default();
     let mut solid = presentation::terrain_chunk(model, origin);
     let mut water = Mesh::default();
     // Mesh::face writes opposite corners first. Move the face centre half a
@@ -171,13 +177,22 @@ fn terrain_surfaces(model: &exa_client::session::Model, origin: [i32; 3]) -> (Me
     let mut retained = 0;
     for start in (0..solid.vertices.len()).step_by(6) {
         let v = solid.vertices[start];
-        let is_water = v.pattern == 0 && {
+        // Skip non-candidates before looking up voxels (presentation::terrain_finish).
+        let mut is_water = false;
+        if matches!(v.pattern, 0 | 4 | 13)
+            || (v.normal[1] == 1.0 && matches!(v.pattern, 2 | 3 | 7..=9))
+        {
             let opposite = solid.vertices[start + 1];
             let cell = std::array::from_fn(|i| {
                 ((v.position[i] + opposite.position[i] - v.normal[i]) * 0.5).floor() as i32
             });
-            model.terrain.get(cell) == exa_protocol::WATER
-        };
+            let block = model.terrain.get(cell);
+            if v.pattern == 0 {
+                is_water = block == exa_protocol::WATER;
+            } else {
+                anchors.consider(model, cell, v.normal.map(|n| n as i32), block);
+            }
+        }
         if is_water {
             water
                 .vertices
@@ -190,7 +205,7 @@ fn terrain_surfaces(model: &exa_client::session::Model, origin: [i32; 3]) -> (Me
         }
     }
     solid.vertices.truncate(retained);
-    (solid, water)
+    (solid, water, anchors)
 }
 
 fn game_model_for_actor(kind: i32) -> exa_client::session::Model {
@@ -258,14 +273,14 @@ mod tests {
         let origin = [-16, 0, -16];
         assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
         model.terrain.set([-2, 4, -2], WATER);
-        let (solid, water) = terrain_surfaces(&model, origin);
+        let (solid, water, _) = terrain_surfaces(&model, origin);
         assert!(solid.vertices.is_empty());
         assert_eq!(water.vertices.len(), 36);
 
         model.terrain.set([-2, 3, -2], STONE);
         model.terrain.set([-6, 4, -6], CHEST);
         model.terrain.set([-9, 4, -9], ICE);
-        let (solid, water) = terrain_surfaces(&model, origin);
+        let (solid, water, _) = terrain_surfaces(&model, origin);
         assert_eq!(water.vertices.len(), 30);
         assert_eq!(solid.vertices.len(), 108);
         assert!(solid.vertices.iter().any(|v| v.pattern == 6));

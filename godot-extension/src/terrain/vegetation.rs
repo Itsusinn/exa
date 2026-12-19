@@ -1,0 +1,266 @@
+use exa_client::session::Model;
+use exa_protocol::{
+    AIR, BASALT, BIRCH_LEAVES, CLAY, DIRT, GRASS, GRAVEL, LEAVES, MOSS_STONE, PINE_LEAVES, SAND,
+    SANDSTONE, STONE,
+};
+use godot::prelude::*;
+use std::collections::BinaryHeap;
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Broadleaf,
+    Birch,
+    Pine,
+    Grass,
+    Flower,
+    Shrub,
+    Pebble,
+    Litter,
+}
+use Kind::*;
+
+const TYPES: [(&str, usize); 8] = [
+    ("broadleaf", 128),
+    ("birch", 128),
+    ("pine", 128),
+    ("grass", 112),
+    ("flower", 24),
+    ("shrub", 12),
+    ("pebble", 24),
+    ("litter", 48),
+];
+
+// Doubled world coordinates preserve exact face centres and distinguish all axes.
+type Point = [i32; 3];
+#[derive(Default)]
+pub(super) struct Anchors([BinaryHeap<(u32, Point)>; TYPES.len()]);
+
+fn hash([x, y, z]: Point) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x9e37_79b1)
+        ^ (y as u32).wrapping_mul(0x85eb_ca77)
+        ^ (z as u32).wrapping_mul(0xc2b2_ae3d).rotate_left(13);
+    h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
+    h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
+    h ^ (h >> 16)
+}
+
+fn leaf(block: u8) -> Option<Kind> {
+    match block {
+        LEAVES => Some(Broadleaf),
+        BIRCH_LEAVES => Some(Birch),
+        PINE_LEAVES => Some(Pine),
+        _ => None,
+    }
+}
+
+fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32) -> Option<Kind> {
+    match block {
+        GRASS | DIRT => {
+            // Stop at the first obstruction. Never infer canopy through a roof or missing section.
+            if roll < 54 {
+                for dy in 2..=9 {
+                    let above = model.terrain.get([x, y + dy, z]);
+                    if above != AIR {
+                        if leaf(above).is_some() {
+                            return Some(Litter);
+                        }
+                        break;
+                    }
+                }
+            }
+            if block == DIRT {
+                return (roll < 6).then_some(Pebble);
+            }
+            // Overlap two offset patch scales to break up straight edges across sections.
+            let patch = hash([x.div_euclid(6), 1, z.div_euclid(6)]) % 44
+                + hash([(x + 1).div_euclid(3), 2, (z - 1).div_euclid(3)]) % 29;
+            match roll {
+                0..=2 if patch > 24 => Some(Shrub),
+                3..=11 if patch > 42 => Some(Flower),
+                _ if roll < 6 + patch => Some(Grass),
+                _ => None,
+            }
+        }
+        GRAVEL if roll < 14 => Some(Pebble),
+        MOSS_STONE if roll < 9 => Some(Pebble),
+        STONE | BASALT | SANDSTONE if roll < 4 => Some(Pebble),
+        SAND | CLAY if roll < 2 => Some(Pebble),
+        _ => None,
+    }
+}
+
+impl Anchors {
+    pub(super) fn consider(&mut self, model: &Model, cell: Point, normal: Point, block: u8) {
+        let centre = std::array::from_fn(|i| cell[i] * 2 + 1 + normal[i]);
+        let sample = hash(centre);
+        let roll = sample % 100;
+        let adjacent = std::array::from_fn(|i| cell[i] + normal[i]);
+        let kind = if let Some(kind) = leaf(block) {
+            if roll >= 58 {
+                return;
+            }
+            kind
+        } else {
+            if normal != [0, 1, 0] || roll >= 78 {
+                return;
+            }
+            let Some(kind) = ground(model, cell, block, roll) else {
+                return;
+            };
+            kind
+        };
+        let grid = &model.terrain;
+        if grid.get(adjacent) != AIR
+            || (!grid.equipment.is_empty() && grid.equipment.at_cell(adjacent).next().is_some())
+        {
+            return;
+        }
+        self.insert(kind, centre, sample);
+    }
+
+    fn insert(&mut self, kind: Kind, centre: Point, sample: u32) {
+        // Keep the lowest priorities. One edit can displace at most one other
+        // candidate per insertion, without favouring the first scanned rows.
+        let bucket = &mut self.0[kind as usize];
+        let entry = (sample, centre);
+        if bucket.len() < TYPES[kind as usize].1 {
+            bucket.push(entry);
+        } else if let Some(mut worst) = bucket.peek_mut() {
+            if entry < *worst {
+                *worst = entry;
+            }
+        }
+    }
+
+    pub(super) fn attach(self, data: &mut VarDictionary) {
+        if self.0.iter().all(BinaryHeap::is_empty) {
+            return;
+        }
+        let mut groups = VarDictionary::new();
+        for ((name, _), bucket) in TYPES.into_iter().zip(self.0) {
+            if bucket.is_empty() {
+                continue;
+            }
+            let mut packed = PackedVector3Array::new();
+            packed.resize(bucket.len());
+            for (out, (sample, centre)) in packed.as_mut_slice().iter_mut().zip(bucket) {
+                let mut p = centre.map(|v| v as f32 * 0.5);
+                // Keep shrubs centred for maximum clearance after rotation and scaling.
+                if matches!(name, "grass" | "flower" | "pebble" | "litter") {
+                    let offset = |byte: u8| (f32::from(byte) - 127.5) / 1600.0;
+                    p[0] += offset((sample >> 8) as u8);
+                    p[2] += offset((sample >> 16) as u8);
+                }
+                *out = super::vector(p);
+            }
+            groups.set(name, &packed);
+        }
+        data.set("vegetation", &groups);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::terrain_surfaces;
+    use super::*;
+    use exa_protocol::WATER;
+
+    const ORIGIN: Point = [-16, 0, -16];
+    fn floor(y: i32, block: u8) -> Model {
+        let mut model = Model::default();
+        assert!(model.terrain.apply_chunk(ORIGIN, &[AIR; 4096]));
+        for x in -16..0 {
+            for z in -16..0 {
+                model.terrain.set([x, y, z], block);
+            }
+        }
+        model
+    }
+    fn points(model: &Model, kind: Kind) -> Vec<(u32, Point)> {
+        let mut anchors = terrain_surfaces(model, ORIGIN).2;
+        std::mem::take(&mut anchors.0[kind as usize]).into_sorted_vec()
+    }
+
+    #[test]
+    fn negative_ground_is_stable_and_local_edits_remove_only_their_anchor() {
+        let mut model = floor(4, GRASS);
+        let mut expected = points(&model, Grass);
+        assert!(!expected.is_empty());
+        assert_eq!(expected, points(&model, Grass));
+        let (_, [x, y, z]) = expected.remove(0);
+        assert!(x < 0 && z < 0);
+        assert_eq!(y, 10);
+        let cell = [x.div_euclid(2), 4, z.div_euclid(2)];
+        model.terrain.set(cell, AIR);
+        let actual = points(&model, Grass);
+        assert!(actual.starts_with(&expected));
+        assert!(!actual.iter().any(|e| e.1 == [x, y, z]));
+        model.terrain.set(cell, GRASS);
+        for obstruction in [STONE, WATER] {
+            model.terrain.set([cell[0], 5, cell[2]], obstruction);
+            assert!(!points(&model, Grass).iter().any(|e| e.1 == [x, y, z]));
+        }
+    }
+
+    #[test]
+    fn unknown_ceiling_and_water_are_not_air() {
+        let mut model = floor(15, GRASS);
+        let above = [-16, 16, -16];
+        assert!(points(&model, Grass).is_empty());
+        assert!(model.terrain.apply_chunk(above, &[AIR; 4096]));
+        assert!(!points(&model, Grass).is_empty());
+        for x in -16..0 {
+            for z in -16..0 {
+                model.terrain.set([x, 16, z], WATER);
+            }
+        }
+        assert!(points(&model, Grass).is_empty());
+    }
+
+    #[test]
+    fn canopy_species_use_exposed_faces_and_cast_litter_only_through_air() {
+        let mut model = floor(4, DIRT);
+        assert!(points(&model, Litter).is_empty());
+        for (block, kind) in [
+            (LEAVES, Broadleaf),
+            (BIRCH_LEAVES, Birch),
+            (PINE_LEAVES, Pine),
+        ] {
+            for x in -16..0 {
+                for z in -16..0 {
+                    model.terrain.set([x, 9, z], block);
+                }
+            }
+            let leaves = points(&model, kind);
+            assert!(!leaves.is_empty());
+            assert!(leaves.iter().all(|(_, p)| matches!(p[1], 18 | 20)));
+            assert!(!points(&model, Litter).is_empty());
+        }
+        for x in -16..0 {
+            for z in -16..0 {
+                model.terrain.set([x, 7, z], STONE);
+            }
+        }
+        assert!(points(&model, Litter).is_empty());
+    }
+
+    #[test]
+    fn per_kind_caps_keep_the_same_subset_in_reverse_order() {
+        for kind in [Broadleaf, Birch, Pine, Grass, Flower, Shrub, Pebble, Litter] {
+            let mut a = Anchors::default();
+            let mut b = Anchors::default();
+            for i in 0..512 {
+                let p = [i, 0, 1];
+                let q = [511 - i, 0, 1];
+                a.insert(kind, p, hash(p));
+                b.insert(kind, q, hash(q));
+            }
+            let index = kind as usize;
+            assert_eq!(a.0[index].len(), TYPES[index].1);
+            assert_eq!(
+                a.0[index].clone().into_sorted_vec(),
+                b.0[index].clone().into_sorted_vec()
+            );
+        }
+    }
+}
