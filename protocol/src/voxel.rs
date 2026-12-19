@@ -110,6 +110,7 @@ pub struct RemainsView {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NeedsView {
+    pub thermal: ThermalView,
     pub fatigue: u16,
     pub melee_ticks: u8,
     pub rest: Option<RestView>,
@@ -121,6 +122,38 @@ pub struct NeedsView {
     pub forage_in: u16,
     pub request_id: u64,
     pub feedback: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shelter {
+    #[default]
+    Surveying,
+    Open,
+    Covered,
+    Enclosed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cold {
+    #[default]
+    Normal,
+    Chilly,
+    Hypothermia,
+    Severe,
+}
+
+/// Owner only. Degrees and the last one-second change are in hundredths of °C.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThermalView {
+    pub temperature: u16,
+    pub change: i8,
+    pub cold: Cold,
+    pub shelter: Shelter,
+    pub snow: bool,
+    pub high: bool,
+    pub night: bool,
+    pub active: bool,
+    pub damage_in: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

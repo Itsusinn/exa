@@ -72,12 +72,18 @@ func check_scale() -> void:
 	state.food = 0
 	state.water = 0
 	state.damage_in = 60
+	state.merge({"temperature":3299,"temperature_change":-4,"cold":"严重失温","cold_blocks_heal":true,"cold_damage_in":5,"shelter":"露天","snow_ground":true,"high_ground":true,"night":true,"active_motion":true}, true)
 	state.fatigue = 10000
 	state.melee_ticks = 24
 	state.rest_id = 7
 	state.rest_remaining = 158
 	state.healing_blocked = true
 	await layout()
+	check(hud.thermal.text.contains("32.99°C ↓ 严重失温") and hud.thermal.text.contains("5 秒") and hud.fatigue.text.contains("35°C"), "cold trend and blocked healing")
+	check(bounds.encloses(hud.vitals.get_global_rect()) and not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "severe cold clears hotbar")
+	state.merge({"temperature":3550,"temperature_change":5,"cold":"寒冷","cold_blocks_heal":false,"cold_damage_in":0,"shelter":"庇护"}, true)
+	await layout()
+	check(hud.thermal.text.contains("↑ 寒冷") and hud.thermal.text.contains("庇护") and hud.thermal.text.contains("减半"), "shelter and slower recovery")
 	check(hud.fatigue.text.contains("近战间隔 0.8") and hud.fatigue.text.contains("158 秒") and hud.fatigue.text.contains("60%"), "rest, melee penalty and healing gate")
 	check(not hud.vitals.get_global_rect().intersects(hud.hotbar.get_global_rect()), "rest clears hotbar")
 	check(bounds.encloses(hud.vitals.get_global_rect()) and hud.health_warning.text.contains("60 秒后扣血"), "empty meters show rescue deadline")
@@ -156,6 +162,8 @@ func run() -> void:
 	scene._close_container()
 	hud.menu.loading_settings = true
 	state = scene.bridge.snapshot().duplicate()
+	hud.update_state(state,true)
+	check(not hud.thermal.visible, "demo hides temperature")
 	state.merge({"demo":false, "game_mode":"survival", "world_day":21, "world_hour":23, "world_minute":59,
 		"life_generation":9, "food":10000, "water":9900, "hp":30, "flying":true, "selected_slot":0}, true)
 	state.inventory_slots = state.inventory_slots.duplicate()
@@ -243,7 +251,7 @@ func run() -> void:
 	check(not hud.survival_notice.text.contains("受伤"), "new session clears damage")
 	state.game_mode = "sandbox"
 	await layout()
-	check(not hud.fatigue.visible, "sandbox hides fatigue and rest")
+	check(not hud.thermal.visible and not hud.fatigue.visible, "sandbox hides fatigue and rest")
 	check(not hud.survival_notice.visible, "no survival alert in sandbox")
 	scene.queue_free()
 	await process_frame

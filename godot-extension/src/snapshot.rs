@@ -153,6 +153,20 @@ impl GameBridge {
         let survival = m.survival.as_deref();
         let needs = survival.map(|s| &s.needs);
         let rest = needs.and_then(|n| n.rest);
+        use exa_protocol::{Cold, Shelter};
+        let t = needs.map(|n| n.thermal).unwrap_or_default();
+        let cold = match t.cold {
+            Cold::Normal => "",
+            Cold::Chilly => "寒冷",
+            Cold::Hypothermia => "失温",
+            Cold::Severe => "严重失温",
+        };
+        let shelter = match t.shelter {
+            Shelter::Surveying => "感知中",
+            Shelter::Open => "露天",
+            Shelter::Covered => "遮顶",
+            Shelter::Enclosed => "庇护",
+        };
         let life = survival.map(|s| s.life);
         let (death_day, death_hour, death_minute) = life
             .and_then(|l| l.died_at)
@@ -178,6 +192,10 @@ impl GameBridge {
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
             "food"=>needs.map_or(0,|v|v.food),"water"=>needs.map_or(0,|v|v.water),
+            "temperature"=>t.temperature, "temperature_change"=>i32::from(t.change),
+            "cold"=>cold, "shelter"=>shelter, "snow_ground"=>t.snow, "high_ground"=>t.high,
+            "night"=>t.night, "active_motion"=>t.active, "cold_damage_in"=>t.damage_in,
+            "cold_blocks_heal"=>matches!(t.cold, Cold::Hypothermia | Cold::Severe),
             "fatigue"=>needs.map_or(0,|v|v.fatigue),
             "melee_ticks"=>needs.map_or(0,|v|v.melee_ticks),
             "rest_id"=>rest.map_or(0,|r|r.action_id as i64),

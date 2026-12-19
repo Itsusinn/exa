@@ -49,7 +49,7 @@ func run() -> void:
 	var initial_spawn: Vector3 = scene.state.body_position
 	key(KEY_Z)
 	scene._process(0.0)
-	check(scene.state.game_mode == "sandbox" and not scene.hud.fatigue.visible and not scene.bridge.rest(0) and scene.state.rest_id == 0, "sandbox has no rest shortcut, action or meter")
+	check(scene.state.game_mode == "sandbox" and not scene.hud.thermal.visible and not scene.hud.fatigue.visible and not scene.bridge.rest(0) and scene.state.rest_id == 0, "sandbox has no rest shortcut, action or meter")
 	key(KEY_SLASH)
 	check(scene.hud.inventory_open and scene.hud.chat.has_focus() and scene.hud.chat.text == "/", "slash opens focused command entry")
 	check(not scene.captured, "command entry releases mouse")

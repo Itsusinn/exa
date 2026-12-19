@@ -28,7 +28,7 @@ pub enum NeedsAction {
     },
 }
 
-pub const PROTOCOL_VERSION: u32 = 27;
+pub const PROTOCOL_VERSION: u32 = 28;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -146,6 +146,24 @@ mod tests {
         });
         roundtrip(ClientMessage::Logout);
         roundtrip(ClientMessage::Ping { seq: 99 });
+    }
+
+    #[test]
+    fn private_thermal_readings_roundtrip() {
+        roundtrip(crate::NeedsView {
+            thermal: crate::ThermalView {
+                temperature: 3298,
+                change: -3,
+                cold: crate::Cold::Severe,
+                shelter: crate::Shelter::Open,
+                high: true,
+                snow: true,
+                night: true,
+                active: true,
+                damage_in: 5,
+            },
+            ..Default::default()
+        });
     }
 
     #[test]

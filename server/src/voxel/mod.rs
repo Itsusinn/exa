@@ -21,6 +21,7 @@ mod spawn_tests;
 mod streaming;
 mod survival;
 mod terrain;
+mod thermal;
 use anyhow::{Context, Result};
 use exa_protocol::*;
 #[cfg(test)]
@@ -37,6 +38,8 @@ struct Player {
     life: CharacterLife,
     needs: needs::Needs,
     recovery: recovery::Recovery,
+    thermal: thermal::Thermal,
+    exposure: thermal::Exposure,
     rest: Option<recovery::Rest>,
     needs_reply: (u64, String),
     distant: distant::View,
@@ -354,6 +357,8 @@ impl VoxelWorld {
                 life: CharacterLife::default(),
                 needs: needs::Needs::new(1),
                 recovery: recovery::Recovery::new(1),
+                thermal: thermal::Thermal::new(1),
+                exposure: Default::default(),
                 rest: None,
                 needs_reply: Default::default(),
                 distant: distant::View::default(),
@@ -530,6 +535,7 @@ impl VoxelWorld {
                 p.damage(damage);
                 let jumped = grounded && input.jump && p.body.position[1] > before[1];
                 p.exert(input, moved, jumped);
+                p.regulate(&self.terrain, self.clock, moved);
             }
             if p.hp > 0 && (input.attack || input.pickup) {
                 actions.push((id, input));
@@ -687,7 +693,7 @@ impl VoxelWorld {
             }
         }
         let cooldown = if self.mode == GameMode::Survival {
-            self.players[&id].recovery.melee_ticks()
+            self.players[&id].melee_ticks()
         } else {
             12
         };

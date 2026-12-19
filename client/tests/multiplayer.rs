@@ -1476,3 +1476,109 @@ async fn wrong_certificate_is_rejected_and_missing_file_surfaces_asynchronously(
     let _ = stop.send(());
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
+    async fn observe(recv: &mut quinn::RecvStream, shelter: Shelter) -> ThermalView {
+        loop {
+            let state = snapshot(recv, 0).await;
+            assert!(
+                state.container_error.is_empty(),
+                "{}",
+                state.container_error
+            );
+            let view = state.survival.unwrap().needs.thermal;
+            if view.shelter == shelter {
+                return view;
+            }
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/thermal-quic")
+            .join(format!("{}.bin", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
+        // Reopen the fixture to index a flat snowy platform for two diagonal spawns.
+        for x in 23..=33 {
+            for z in 27..=37 {
+                world.terrain.set([x, 110, z], SNOW);
+            }
+        }
+        world.save(&path).unwrap();
+        let manager = Arc::new(Mutex::new(
+            VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
+        ));
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+            let _ = stopped.await;
+        }));
+        let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
+        let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+        let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+        let a = login(&mut s1, &mut r1, "Alice").await;
+        login(&mut s2, &mut r2, "Bob").await;
+        let first = snapshot(&mut r1, 0).await;
+        let other = snapshot(&mut r2, 0).await;
+        let [x, y, z] = first.body.position.map(|v| v.floor() as i32);
+        let [u, h, v] = other.body.position.map(|v| v.floor() as i32);
+        assert_eq!((y, h, (x - u).abs(), (z - v).abs()), (111, 111, 1, 1));
+        let (one, two) = tokio::join!(
+            observe(&mut r1, Shelter::Open),
+            observe(&mut r2, Shelter::Open)
+        );
+        assert_eq!(one, two);
+        assert!(one.high && one.snow && one.change == -3);
+        // Two perpendicular sight lines intersect at the same head-height plank.
+        let target = [x, y + 1, v];
+        {
+            let mut w = manager.lock().await;
+            for cell in [
+                [x, y + 3, z],
+                [u, y + 3, v],
+                [x - 2, y + 1, z],
+                [x + 2, y + 1, z],
+                [u, y + 1, v - 2],
+                [u, y + 1, v + 2],
+                target,
+            ] {
+                w.terrain.set(cell, PLANK);
+            }
+        }
+        let (one, two) = tokio::join!(
+            observe(&mut r1, Shelter::Enclosed),
+            observe(&mut r2, Shelter::Enclosed)
+        );
+        assert_eq!((one.change, two.change), (2, 2));
+        write_message(
+            &mut s1,
+            &ClientMessage::EditBlock(
+                a,
+                BlockEdit {
+                    target,
+                    expected: PLANK,
+                    yaw: if v < z { 0. } else { std::f32::consts::PI },
+                    pitch: 0.,
+                    place: false,
+                    slot: 0,
+                    inventory_revision: first.inventory.revision,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        let (one, two) = tokio::join!(
+            observe(&mut r1, Shelter::Covered),
+            observe(&mut r2, Shelter::Covered)
+        );
+        assert_eq!((one.change, two.change), (-1, -1));
+        assert_eq!(manager.lock().await.terrain.get(target), AIR);
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("shared shelter QUIC timeout");
+}

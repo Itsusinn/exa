@@ -119,6 +119,8 @@ impl Player {
         };
         self.needs_reply = Default::default();
         self.recovery = recovery::Recovery::new(self.life.generation);
+        self.thermal = thermal::Thermal::new(self.life.generation);
+        self.exposure = Default::default();
         self.rest = None;
     }
 }
@@ -140,7 +142,8 @@ impl VoxelWorld {
         let n = p.needs;
         NeedsView {
             fatigue: p.recovery.fatigue(),
-            melee_ticks: p.recovery.melee_ticks(),
+            melee_ticks: p.melee_ticks(),
+            thermal: p.thermal_view(),
             rest: p.rest_view(),
             food: n.food,
             water: n.water,

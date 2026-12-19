@@ -173,8 +173,36 @@ func short_rest() -> void:
 	Input.action_release("jump")
 	check(await settle(func(): return scene.state.rest_id == 0 and scene.state.fatigue >= 2,120), "executed jump interrupts rest and costs fatigue")
 
+func edit_roof(button: MouseButton) -> void:
+	scene.yaw = 0.0
+	scene.pitch = 1.3
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = true
+	scene._unhandled_input(event)
+
+func cold_shelter() -> void:
+	check(await settle(func(): return scene.state.shelter == "露天" and scene.state.temperature_change == -2), "snow chills exposed survivor")
+	check(scene.state.cold_blocks_heal and scene.hud.thermal.text.contains("失温"), "hypothermia warning")
+	print("THERMAL_EXPOSED=",scene.state.temperature_change," V7=",scene.v7_enabled)
+	await capture("exposed.png")
+	press(KEY_4)
+	check(await settle(func(): return scene.state.selected_slot == 3,120), "select plank")
+	edit_roof(MOUSE_BUTTON_RIGHT)
+	if not check(await settle(func(): return scene.state.shelter == "庇护" and scene.state.temperature_change == 2,120), "placed roof warms survivor"): return
+	press(KEY_Z)
+	check(await settle(func(): return scene.state.rest_id > 0 and scene.state.temperature_change == 5,120), "rest warms faster")
+	print("THERMAL_REST=",scene.state.temperature_change," V7=",scene.v7_enabled)
+	check(await settle(func(): return scene.state.temperature >= 3500 and not scene.state.healing_blocked), "warming unblocks healing")
+	await capture("shelter.png")
+	edit_roof(MOUSE_BUTTON_LEFT)
+	check(await settle(func(): return scene.state.rest_id == 0 and scene.state.shelter == "露天" and scene.state.temperature_change == -2,120), "mining interrupts and removes cover")
+
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/godot-survival-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+	var key := OS.get_environment("EXA_THERMAL_FIXTURE")
+	if not key.is_empty() and key.is_valid_int():
+		folder = ProjectSettings.globalize_path("res://../target/godot-cold-" + key)
 	print("SURVIVAL_EVIDENCE=",folder)
 	OS.set_environment("EXA_SAVE_PATH",folder.path_join("world3d.bin"))
 	OS.set_environment("EXA_IDENTITY_PATH",folder.path_join("client.uuid"))
@@ -198,8 +226,15 @@ func run() -> void:
 	scene._focus_gained()
 	scene._process(0.0)
 	check(scene.captured and not scene._owns_pointer,"scripted controls are virtual")
+	if not key.is_empty():
+		await cold_shelter()
+		await finish()
+		return
 	var starter: Dictionary = scene.state.inventory_slots[0]
 	check(scene.state.life_generation == 1 and starter.item_id == "exa:crowbar","first generation with starter tool")
+	check(await settle(func(): return scene.state.shelter != "感知中", 120), "authority samples surroundings")
+	check(scene.state.temperature == 3680 and scene.hud.thermal.visible and scene.hud.thermal.text.contains("36.80°C"), "safe spawn and live thermal HUD")
+	print("THERMAL_SPAWN=",scene.state.temperature," ",scene.state.shelter," V7=",OS.get_environment("EXA_V7"))
 	await provisions()
 	await short_rest()
 	for i in range(300):
@@ -245,6 +280,7 @@ func run() -> void:
 	if not check(await settle(func(): return not scene.state.dead and scene.state.life_generation == 2),"double confirmation creates one successor"):
 		await finish()
 		return
+	check(scene.state.temperature == 3680 and scene.state.cold.is_empty(), "successor starts warm")
 	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 3 and scene.state.claim_in > 0 and scene.state.needs_request == 0 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
 	check(scene.hud.hurt_until == 0 and not feedback.critical, "successor has no previous injury")
 	if scene.v6_enabled:

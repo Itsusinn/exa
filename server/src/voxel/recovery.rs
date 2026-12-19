@@ -83,8 +83,11 @@ impl Player {
         self.rest.map(|r| RestView {
             action_id: r.action_id,
             remaining_seconds: r.remaining.div_ceil(SECOND),
-            healing_blocked: !self.needs.nourished(),
-            heal_in: (HEAL_TICKS - self.recovery.heal_ticks).div_ceil(SECOND),
+            healing_blocked: !self.needs.nourished() || self.thermal.numb(),
+            heal_in: self
+                .thermal
+                .heal_wait(HEAL_TICKS - self.recovery.heal_ticks)
+                .div_ceil(SECOND),
         })
     }
 
@@ -118,7 +121,7 @@ impl Player {
     pub(super) fn recover(&mut self) {
         let Some(rest) = &mut self.rest else { return };
         self.recovery.units = self.recovery.units.saturating_sub(2 * SCALE);
-        if self.hp < 100 && self.needs.nourished() {
+        if self.hp < 100 && self.needs.nourished() && self.thermal.can_heal() {
             self.recovery.heal_ticks += 1;
             if self.recovery.heal_ticks == HEAL_TICKS {
                 self.recovery.heal_ticks = 0;

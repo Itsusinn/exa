@@ -72,9 +72,21 @@ just client
 
 左下角显示疲劳值。持续走动约 30 分钟会达到 60%，跳跃、挖到方块和近战命中会加快积累。疲劳达到 60% 和 90% 时，近战间隔从 0.4 秒依次增加到 0.6 秒和 0.8 秒。达到上限仍能移动、跳跃和战斗。
 
-落地站稳后按 **Z**，短休最多 3 分钟。30 秒减轻 18 个百分点，60 秒减轻 36 个百分点，从满疲劳到清零约需 167 秒。饱食和水分都高于 60% 时，每累计休息 5 秒恢复 1 HP。饥饿或口渴会暂停回血，仍能消除疲劳。短休期间食水照常消耗，敌人仍会靠近和攻击，先找安全位置。
+落地站稳后按 **Z**，短休最多 3 分钟。30 秒减轻 18 个百分点，60 秒减轻 36 个百分点，从满疲劳到清零约需 167 秒。体温正常、饱食和水分都高于 60% 时，每累计休息 5 秒恢复 1 HP。饥饿或口渴会暂停回血，仍能消除疲劳。短休期间食水照常消耗，敌人仍会靠近和攻击，先找安全位置。
 
 移动、跳跃、攻击、采掘、放置、受伤、传回出生点或再按 **Z** 都会结束短休。聊天、打开背包或菜单不会暂停计时，也不会跳过夜晚。离线或死亡后身体停止结算。重连保留疲劳和已累计的回血时间，需要重新按 Z 开始短休。下一代从零疲劳开始，领取和采果冷却照旧。
+
+### 体温与庇护
+
+仅生存角色需要保暖。每代从 **36.80°C** 开始，左下角箭头显示最近一秒的变化。脚边有雪冰，或脚下高度达到 65 格时，露天会持续降温，夜间（19:00 至次日 06:00）更快。持续移动能减缓降温。没有雪冰的普通低地，白天会回暖，夜间露天静止最低降到 35.50°C。画面中的雨雪、远景和 `EXA_V7` 开关都不影响体温。
+
+| 体温 | 影响 |
+| --- | --- |
+| 35°C 至不足 36°C | 寒冷，短休回血速度减半 |
+| 33°C 至不足 35°C | 失温，暂停回血，近战间隔额外增加 0.2 秒 |
+| 低于 33°C | 严重失温，保留失温影响，每持续 5 秒再扣 2 HP，受伤打断短休，可能死亡 |
+
+**先找遮顶，再补三面墙。** 树冠或单独屋顶能减轻寒区暴露，但静止时仍可能失温。用普通方块在脚下往上第 2 至 9 格搭顶，在前后左右任意三个方向的 5 格内建墙，墙要挡住头部高度。也可进入符合条件的洞穴。等左下角显示「庇护」，站着每秒回暖 0.02°C，按 **Z** 短休每秒回暖 0.05°C，最高恢复到 36.80°C。严重失温时即使短休被打断，留在庇护处仍能回暖。不需要制造物品或热源。回到 35°C 可继续累计回血，仍须满足食水条件。传回出生点保留体温，离线不补算。
 
 ### 生存角色与遗物
 
@@ -113,7 +125,7 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 - **备份世界**　每 30 秒及断线时请求保存，正常退出会等待写盘。停服后一起复制 `world3d.bin` 和同目录的 `world3d.chunks/`、`world3d.players/`、`world3d.entities/`、`world3d.industry/`。恢复时使用同一套文件，区块目录须包含区域文件。
 - **升级旧档**　旧版 `DNG3D001` 世界先完整校验并备份清单与已有归档目录（`.vN.bak*`），下次成功保存时升级。版本 1–15 按沙盒迁移，版本 16 起由存档决定模式。回退须恢复整套旧备份。缺失或损坏的归档会阻止加载。二维 `save/world.bin` 不自动迁移或覆盖。当前[世界版本](server/src/voxel/regions.rs)见 `WORLD_VERSION`。
-- **版本兼容**　协议 27 在登录时下发[物品定义](server/assets/items/README.md)，旧客户端与新服务端不兼容，请同时更新。世界 v21 在 v20 生存清单末尾按玩家 UUID 追加世代、疲劳及回血余量。旧角色从零疲劳和零回血进度开始，保留 v20 的饱食水分、消耗和扣血余量、领取与采果记录、HP、物品实例、世代、死亡时间和遗物。短休动作不入档。
+- **版本兼容**　协议 28 在登录时下发[物品定义](server/assets/items/README.md)，旧客户端与新服务端不兼容，请同时更新。世界 v22 在 v21 生存清单末尾按 UUID 追加世代、体温、秒内累计步数、活动步数和低温扣血进度。旧档升级时只初始化缺少的事实，原角色从 36.80°C 开始，保留 v21 疲劳及回血余量。环境取样与趋势不入档。v20 及更早角色从零疲劳和零回血进度开始，保留 v20 的饱食水分、消耗和扣血余量、领取与采果记录、HP、物品实例、世代、死亡时间和遗物。短休动作不入档。
 - **早期存档**　v19 升级保留 HP、世代、死亡与遗物，旧角色从满饱食、满水分开始。升级 v16–18 的生存存档时老角色归为第一代，保留原背包与已记录的工具 UUID 和耐久。v1–16 的已知旧名按表转换，未知名称保留原文，可转移但不能放置。升级前请确认磁盘能容纳完整备份。
 - **保留角色**　换电脑时复制 `%APPDATA%\exa\client.uuid`，也可用 `EXA_IDENTITY_PATH` 指定。改昵称不换角色，同一 UUID 不能同时登录。仅有旧 `Dungeon3D\client.uuid` 时继续使用。UUID 不提供账号认证。
 - **设置与设计**　`settings.cfg` 和 `column-design.json` 位于 `%APPDATA%\Godot\app_userdata\exa\`。新文件不存在时沿用旧 `Dungeon 3D` 目录中的对应文件。
@@ -282,12 +294,25 @@ Remove-Item Env:EXA_V7, Env:EXA_SETTINGS_PATH
 | --- | --- |
 | 格式、严格 Clippy、Rust 测试、构建 | `just check`、`just test`、`just build` |
 | 真实 QUIC、扩展加载、双桥接实例 | `just test-multiplayer`、`just godot-smoke`、`just godot-multiplayer` |
-| 生存领取、饮食、采果、短休与打断、死亡、重开、创建下一代、取回遗物 | `just godot-survival`、`just godot-survival-graphics` |
+| 生存领取、饮食、采果、体温、短休与打断、死亡、重开、创建下一代、取回遗物 | `just godot-survival`、`just godot-survival-graphics` |
 | 箱子、编辑、指令 | `just godot-containers`、`just godot-editing`、`just godot-commands` |
 | 工业回路、换热、单元运行 | `just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`，追加 `-graphics` 做图形检查 |
 | 画面、2 公里远景、短程流送 | `just godot-visuals`、`just godot-distant`、`just godot-streaming-perf` |
 
-生存图形测试使用虚拟输入，截图目录见 `SURVIVAL_EVIDENCE`。`just test-multiplayer` 覆盖真实 QUIC 下单人休息、另一人活动、过期取消和断线重连。用 `cargo test -p exa-server --lib --jobs 2 -- voxel::recovery:: voxel::needs:: voxel::survival:: voxel::editing::` 检查疲劳阈值、同一步受伤与回血、存档迁移和坏档保护。
+生存图形测试使用虚拟输入，截图目录见 `SURVIVAL_EVIDENCE`。`just test-multiplayer` 覆盖真实 QUIC 下单人休息、另一人活动、过期取消、断线重连和双人共用庇护拆墙。用 `cargo test -p exa-server --lib --jobs 2 -- voxel::thermal:: voxel::recovery:: voxel::needs:: voxel::survival:: voxel::editing::` 检查体温阈值、负坐标和未知地形、疲劳、同一步受伤与回血、存档迁移和坏档保护。
+
+用以下 PowerShell 命令在独立测试世界通过虚拟输入补屋顶、短休回暖再拆顶。每次生成新的目录，避免复用已编辑的世界。
+
+```powershell
+just build
+foreach ($mode in 1,0) {
+    $env:EXA_V7 = "$mode"
+    $env:EXA_THERMAL_FIXTURE = Get-Date -Format yyyyMMddHHmmssfff
+    cargo test -p exa-server --lib --jobs 2 -- cold_shelter_graphics_fixture
+    godot --audio-driver Dummy --max-fps 60 --resolution 800x500 --path godot --script res://tests/survival.gd
+}
+Remove-Item Env:EXA_THERMAL_FIXTURE, Env:EXA_V7
+```
 
 在 Windows 图形桌面依次执行以下命令。先运行 `just test` 或 `just godot-ecology` 生成生态点文件。
 

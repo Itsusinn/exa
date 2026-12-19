@@ -198,7 +198,13 @@ impl VoxelWorld {
                     .as_ref()
                     .and_then(|records| records.get(&uuid))
                     .context("missing recovery record")?;
-                Ok::<_, anyhow::Error>((needs, *recovery))
+                let thermal = self
+                    .survival
+                    .thermal
+                    .as_ref()
+                    .and_then(|records| records.get(&uuid))
+                    .context("missing thermal record")?;
+                Ok::<_, anyhow::Error>((needs, *recovery, *thermal))
             })
             .transpose()?;
         if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
@@ -212,9 +218,10 @@ impl VoxelWorld {
         let p = self.players.get_mut(&id).unwrap();
         p.uuid = Some(uuid);
         p.life = life;
-        if let Some((needs, recovery)) = body {
+        if let Some((needs, recovery, thermal)) = body {
             p.needs = needs;
             p.recovery = recovery;
+            p.thermal = thermal;
         }
         p.name = name;
         if let Some(((body, inventory), health, rotation)) = restored {

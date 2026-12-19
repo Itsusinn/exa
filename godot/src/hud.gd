@@ -74,6 +74,7 @@ var vitals: PanelContainer
 var health_fill: StyleBoxFlat
 var nutrition: Label
 var fatigue: Label
+var thermal: Label
 var needs_request := 0
 var feedback_until := 0
 var health_warning: Label
@@ -162,6 +163,8 @@ func _ready() -> void:
 	nutrition.hide()
 	fatigue = label(meters, "", Palette.BODY)
 	fatigue.hide()
+	thermal = label(meters, "", Palette.BODY)
+	thermal.hide()
 	# The design workspace has its own CanvasLayer at 6. This readout must
 	# stay above it without receiving any GUI input or changing focus.
 	var warnings := CanvasLayer.new()
@@ -445,6 +448,24 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 	var status := "生命垂危" if critical else ("受伤" if hurt else "")
 	nutrition.visible = state.get("game_mode","") == "survival" and state.has("food")
 	fatigue.visible = nutrition.visible
+	thermal.visible = nutrition.visible and state.has("temperature")
+	if thermal.visible:
+		var trend := "↑" if state.temperature_change > 0 else ("↓" if state.temperature_change < 0 else "·")
+		var place: String = state.shelter
+		if state.snow_ground: place += " 雪冰"
+		if state.high_ground: place += " 高地"
+		if state.night: place += " 夜"
+		if state.active_motion: place += " 活动"
+		thermal.text = "%.2f°C %s %s  %s" % [state.temperature / 100.0, trend, state.cold, place]
+		if state.cold_damage_in > 0:
+			thermal.text += "\n%d 秒后扣 2 HP  需顶和三面墙" % state.cold_damage_in
+		elif state.cold_blocks_heal:
+			thermal.text += "\n失温停回血  到庇护处短休"
+		elif not state.cold.is_empty():
+			thermal.text += "\n寒冷，回血减半"
+		var color := DANGER if state.cold_blocks_heal else Palette.PAPER
+		if thermal.get_theme_color("font_color") != color:
+			thermal.add_theme_color_override("font_color", color)
 	var urgent := false
 	if nutrition.visible:
 		nutrition.text = "饱食 %.2f%%    水分 %.2f%%" % [state.food / 100.0, state.water / 100.0]
@@ -453,7 +474,9 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 			fatigue.text += "   近战间隔 %.1f 秒" % (state.melee_ticks / 30.0)
 		if state.rest_id > 0:
 			fatigue.text += "\n短休剩余 %d 秒   Z 结束" % state.rest_remaining
-			if state.healing_blocked:
+			if state.get("cold_blocks_heal", false):
+				fatigue.text += "\n失温，回暖至 35°C 才回血"
+			elif state.healing_blocked:
 				fatigue.text += "\n饥渴，食水均超 60% 才回血"
 			elif state.hp < 100:
 				fatigue.text += "\n%d 秒后恢复 1 HP" % state.heal_in
@@ -492,9 +515,12 @@ func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 		survival_notice.text = "%s   HP %d/100" % [status if not status.is_empty() else "生存", state.hp]
 		if nutrition.visible:
 			survival_notice.text += "    " + nutrition.text + "\n疲劳 %.1f%%" % (state.fatigue / 100.0)
+			if thermal.visible:
+				survival_notice.text += "  %.2f°C %s" % [state.temperature / 100.0, state.cold]
 			if state.rest_id > 0:
 				survival_notice.text += "   短休 %d 秒" % state.rest_remaining
-				if state.healing_blocked: survival_notice.text += " · 饥渴暂停回血"
+				if state.get("cold_blocks_heal", false): survival_notice.text += " · 失温暂停回血"
+				elif state.healing_blocked: survival_notice.text += " · 饥渴暂停回血"
 				elif state.hp < 100: survival_notice.text += " · %d 秒后恢复 1 HP" % state.heal_in
 		if survival_notice.get_theme_color("font_color") != tone:
 			survival_notice.add_theme_color_override("font_color", tone)

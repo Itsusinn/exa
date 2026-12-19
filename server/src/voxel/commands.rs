@@ -226,6 +226,7 @@ impl VoxelWorld {
                 };
                 p.open_container = None;
                 p.container_error.clear();
+                p.exposure = Default::default();
                 // Keep queued input sequence numbers: seq only acknowledges executed input.
                 let destination = if command == Command::Spawn {
                     "已返回出生点"
