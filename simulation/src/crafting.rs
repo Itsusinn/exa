@@ -10,6 +10,9 @@ use exa_protocol::{
 };
 use std::collections::BTreeSet;
 
+mod recipe;
+pub use recipe::RecipeRequest;
+
 // Even listing one unit per row cannot usefully exceed a whole inventory.
 const MAX_ROWS: usize = INVENTORY_SLOTS * ITEM_STACK_LIMIT as usize;
 
@@ -43,6 +46,9 @@ pub enum ToolAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CraftError {
+    UnknownRecipe,
+    InvalidTarget,
+    MissingTool,
     RevisionMismatch,
     RevisionExhausted,
     InvalidInventory,
@@ -60,15 +66,7 @@ pub enum CraftError {
     NoSpace,
 }
 
-/// Return one candidate revision or no changes. The target is consumed before
-/// loose materials. Each tool can change once and cannot also be the target.
-/// All deductions precede insertion, so outputs can reuse newly freed slots.
-pub fn apply(
-    registry: &ItemRegistry,
-    inventory: &PlayerInventory,
-    expected_revision: u64,
-    craft: Craft<'_>,
-) -> Result<PlayerInventory, CraftError> {
+fn check_snapshot(inventory: &PlayerInventory, expected_revision: u64) -> Result<(), CraftError> {
     if inventory.revision != expected_revision {
         return Err(CraftError::RevisionMismatch);
     }
@@ -78,6 +76,19 @@ pub fn apply(
     if inventory.slots.len() != INVENTORY_SLOTS || usize::from(inventory.selected) >= HOTBAR_SLOTS {
         return Err(CraftError::InvalidInventory);
     }
+    Ok(())
+}
+
+/// Return one candidate revision or no changes. The target is consumed before
+/// loose materials. Each tool can change once and cannot also be the target.
+/// All deductions precede insertion, so outputs can reuse newly freed slots.
+pub fn apply(
+    registry: &ItemRegistry,
+    inventory: &PlayerInventory,
+    expected_revision: u64,
+    craft: Craft<'_>,
+) -> Result<PlayerInventory, CraftError> {
+    check_snapshot(inventory, expected_revision)?;
     if craft.materials.len() > MAX_ROWS
         || craft.outputs.len() > MAX_ROWS
         || craft.tools.len() > INVENTORY_SLOTS
