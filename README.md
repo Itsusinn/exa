@@ -128,7 +128,13 @@ godot --path godot --script res://tests/river.gd
 godot --path godot --script res://tests/vegetation.gd
 godot --path godot --script res://tests/vegetation_shader.gd
 godot --path godot --script res://tests/vegetation_world.gd
+godot --path godot --script res://tests/surface_v4.gd
+godot --path godot --script res://tests/vegetation_world.gd -- --v4
 ```
+
+**V4 近景地表与树冠** 默认开启。草土分层、岸边湿痕、苔石过渡、外棱和接触阴影只影响显示。湿痕来自同高度四邻的水，冰不提供湿痕。设置 `$env:EXA_V4='0'` 后启动可回到 V3 外观，`Remove-Item Env:EXA_V4` 恢复默认。运行中用 `scene.set_v4_enabled(false)` 和 `scene.set_v4_enabled(true)` 切换。两档共用带邻接标记的网格，植被总开关独立。
+
+`surface_v4.gd` 在固定光照下检查各项像素差异与回退，截图目录见 `SURFACE_V4_OUTPUT`。真实世界对照使用最后一条命令，保持植被开启。日志中的 `V4_OUTPUT` 指向同机位的 `*-V3.png`、`*-V4.png` 和林下折返序列。`V4_TIMES` 依次记录视口 GPU、渲染 CPU 和帧间隔的 p50 / p95（毫秒）。测试停下地形上传后采样，不覆盖持续流送。相关回归运行 `just godot-surface-details`、`just godot-weathering`、`just godot-ecology`，再设 `$env:EXA_HORIZON_QUICK='1'` 运行 `just godot-distant`，结束后 `Remove-Item Env:EXA_HORIZON_QUICK`。
 
 近景植被默认开启。设置 `$env:EXA_VEGETATION='0'` 后启动可关闭树冠细节和地表装饰，恢复默认用 `Remove-Item Env:EXA_VEGETATION`。装饰不参与碰撞、采集或存档。三个植被专项依次检查开关与缓存、风动与距离渐隐、真实单人世界的六类生态与河岸。最后一项追加 `-- --tank-only` 可单测跨段储罐建拆、采掘和重连。控制台的 `V3_OUTPUT` 指向 `target/vegetation-*/`，其中 `*-V2.png` 关闭植被，`*-V3.png` 开启。计时见 `V3_TIMES`。
 

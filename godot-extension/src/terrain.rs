@@ -136,8 +136,8 @@ impl GameBridge {
         {
             return VarDictionary::new();
         }
-        let (solid, water, anchors) = terrain_surfaces(&self.session.model, origin);
-        let mut data = geometry(solid);
+        let (solid, water, anchors, tags) = terrain_surfaces(&self.session.model, origin);
+        let mut data = tagged_geometry(solid, &tags);
         if !water.vertices.is_empty() {
             data.set("water", &geometry(water));
         }
@@ -164,40 +164,66 @@ impl GameBridge {
     }
 }
 
+// COLOR.a in voxel.gdshader. Reserve 255 for surfaces without near terrain data.
+fn terrain_tag(model: &exa_client::session::Model, [x, y, z]: [i32; 3], block: u8) -> u8 {
+    use exa_protocol::{AIR, GRASS, MOSS_STONE, WATER};
+    if matches!(block, AIR | WATER) || block >= 31 || !exa_protocol::valid_block(block) {
+        return u8::MAX;
+    }
+    // Only authoritative sections count. Grid::get returns 255 for unknown cells.
+    let mut tag = block;
+    for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        tag |= match model.terrain.get([x + dx, y, z + dz]) {
+            WATER => 1 << 5,
+            MOSS_STONE => 1 << 7,
+            _ => 0,
+        };
+    }
+    if model.terrain.get([x, y + 1, z]) == GRASS {
+        tag |= 1 << 6;
+    }
+    tag
+}
+
 fn terrain_surfaces(
     model: &exa_client::session::Model,
     origin: [i32; 3],
-) -> (Mesh, Mesh, vegetation::Anchors) {
+) -> (Mesh, Mesh, vegetation::Anchors, Vec<u8>) {
     let mut anchors = vegetation::Anchors::default();
     let mut solid = presentation::terrain_chunk(model, origin);
     let mut water = Mesh::default();
     // Mesh::face writes opposite corners first. Move the face centre half a
     // cell inward to recover the owning voxel, including on negative axes.
     // Pattern 0 also encodes fallback terrain. Pattern 6 is a chest latch.
+    let mut tags = Vec::with_capacity(solid.vertices.len() / 6);
+    // terrain_chunk emits all visible faces of each voxel consecutively.
+    let mut previous = None;
     let mut retained = 0;
     for start in (0..solid.vertices.len()).step_by(6) {
         let v = solid.vertices[start];
-        // Skip non-candidates before looking up voxels (presentation::terrain_finish).
-        let mut is_water = false;
-        if matches!(v.pattern, 0 | 4 | 13)
-            || (v.normal[1] == 1.0 && matches!(v.pattern, 2 | 3 | 7..=9))
-        {
-            let opposite = solid.vertices[start + 1];
-            let cell = std::array::from_fn(|i| {
-                ((v.position[i] + opposite.position[i] - v.normal[i]) * 0.5).floor() as i32
-            });
-            let block = model.terrain.get(cell);
-            if v.pattern == 0 {
-                is_water = block == exa_protocol::WATER;
-            } else {
-                anchors.consider(model, cell, v.normal.map(|n| n as i32), block);
+        let opposite = solid.vertices[start + 1];
+        let cell = std::array::from_fn(|i| {
+            ((v.position[i] + opposite.position[i] - v.normal[i]) * 0.5).floor() as i32
+        });
+        let (block, tag) = match previous {
+            Some((p, block, tag)) if p == cell => (block, tag),
+            _ => {
+                let block = model.terrain.get(cell);
+                let tag = terrain_tag(model, cell, block);
+                previous = Some((cell, block, tag));
+                (block, tag)
             }
+        };
+        if matches!(v.pattern, 4 | 13) || (v.normal[1] == 1.0 && matches!(v.pattern, 2 | 3 | 7..=9))
+        {
+            anchors.consider(model, cell, v.normal.map(|n| n as i32), block);
         }
-        if is_water {
+        if v.pattern == 0 && block == exa_protocol::WATER {
             water
                 .vertices
                 .extend_from_slice(&solid.vertices[start..start + 6]);
         } else {
+            tags.push(tag);
             if start != retained {
                 solid.vertices.copy_within(start..start + 6, retained);
             }
@@ -205,7 +231,7 @@ fn terrain_surfaces(
         }
     }
     solid.vertices.truncate(retained);
-    (solid, water, anchors)
+    (solid, water, anchors, tags)
 }
 
 fn game_model_for_actor(kind: i32) -> exa_client::session::Model {
@@ -226,6 +252,15 @@ fn tile_key(key: exa_protocol::DistantTileKey) -> Vector3i {
 }
 
 pub(super) fn geometry(mesh: Mesh) -> VarDictionary {
+    tagged_geometry(mesh, &[])
+}
+
+fn triangle_alpha(tags: &[u8], triangle: usize) -> f32 {
+    f32::from(tags.get(triangle / 2).copied().unwrap_or(u8::MAX)) / 255.0
+}
+
+fn tagged_geometry(mesh: Mesh, tags: &[u8]) -> VarDictionary {
+    debug_assert!(tags.is_empty() || tags.len() * 6 == mesh.vertices.len());
     let mut vertices = PackedVector3Array::new();
     let mut normals = PackedVector3Array::new();
     let mut colors = PackedColorArray::new();
@@ -246,12 +281,13 @@ pub(super) fn geometry(mesh: Mesh) -> VarDictionary {
     let pattern_data = patterns.as_mut_slice();
     // Convert the CPU mesh's counter-clockwise faces to Godot's clockwise winding.
     for (triangle, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
+        let alpha = triangle_alpha(tags, triangle);
         for (corner, i) in [0, 2, 1].into_iter().enumerate() {
             let v = tri[i];
             let index = triangle * 3 + corner;
             vertex_data[index] = vector(v.position);
             normal_data[index] = vector(v.normal);
-            color_data[index] = Color::from_rgb(v.color[0], v.color[1], v.color[2]);
+            color_data[index] = Color::from_rgba(v.color[0], v.color[1], v.color[2], alpha);
             uv_data[index] = Vector2::new(v.uv[0], v.uv[1]);
             pattern_data[index] = Vector2::new(
                 v.pattern as f32,
@@ -265,7 +301,68 @@ pub(super) fn geometry(mesh: Mesh) -> VarDictionary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exa_protocol::{AIR, CHEST, ICE, STONE, WATER};
+    use exa_protocol::{ServerMessage, AIR, CHEST, DIRT, GRASS, ICE, MOSS_STONE, STONE, WATER};
+
+    #[test]
+    fn both_triangles_share_a_byte_and_untagged_geometry_stays_opaque() {
+        let tags = [DIRT | 224, GRASS, ICE];
+        for triangle in 0..6 {
+            assert_eq!(triangle_alpha(&[], triangle), 1.0);
+            let decoded = (triangle_alpha(&tags, triangle) * 255.0).round() as u8;
+            assert_eq!(decoded, tags[triangle / 2]);
+        }
+    }
+
+    #[test]
+    fn signed_section_tags_follow_load_edit_and_unload() {
+        let mut model = exa_client::session::Model::default();
+        let origin = [-16, 0, -16];
+        assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
+        model.terrain.set([-1, 15, -1], DIRT);
+        let check = |model: &exa_client::session::Model, expected, faces| {
+            let (solid, _, _, tags) = terrain_surfaces(model, origin);
+            assert_eq!(solid.vertices.len(), faces * 6);
+            assert_eq!(tags, vec![expected; faces]);
+        };
+        check(&model, DIRT, 6);
+        // Each neighbour lives in a different section. Edits replace whole sections.
+        for (section, index, id, expected, faces) in [
+            ([0, 0, -16], 4080, WATER, DIRT | 32, 6),
+            ([-16, 16, -16], 255, GRASS, DIRT | 96, 5),
+            ([-16, 0, 0], 3855, MOSS_STONE, DIRT | 224, 4),
+            ([0, 0, -16], 4080, ICE, DIRT | 192, 3),
+            ([-16, 16, -16], 255, AIR, DIRT | 128, 4),
+        ] {
+            model.dirty_chunks.clear();
+            let mut blocks = vec![AIR; 4096];
+            blocks[index] = id;
+            model.apply(ServerMessage::Chunk3d {
+                origin: section,
+                blocks,
+            });
+            assert!(model.dirty_chunks.contains(&origin));
+            check(&model, expected, faces);
+        }
+        model.dirty_chunks.clear();
+        model.apply(ServerMessage::UnloadColumn { column: [-1, 0] });
+        assert!(model.dirty_chunks.contains(&origin));
+        check(&model, DIRT, 5);
+    }
+
+    #[test]
+    fn tags_distinguish_shared_patterns_and_ignore_diagonals() {
+        let mut model = exa_client::session::Model::default();
+        let origin = [0; 3];
+        assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
+        model.terrain.set([2, 2, 2], GRASS);
+        model.terrain.set([3, 2, 3], WATER);
+        model.terrain.set([2, 3, 3], MOSS_STONE);
+        let (_, _, _, tags) = terrain_surfaces(&model, origin);
+        assert_eq!(tags, [[GRASS; 6], [MOSS_STONE; 6]].concat());
+        for id in [AIR, WATER, 31, 255] {
+            assert_eq!(terrain_tag(&model, [2, 2, 2], id), 255);
+        }
+    }
 
     #[test]
     fn split_water_preserves_signed_faces_bed_and_chest_latch() {
@@ -273,14 +370,16 @@ mod tests {
         let origin = [-16, 0, -16];
         assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
         model.terrain.set([-2, 4, -2], WATER);
-        let (solid, water, _) = terrain_surfaces(&model, origin);
+        let (solid, water, _, tags) = terrain_surfaces(&model, origin);
+        assert!(tags.is_empty());
         assert!(solid.vertices.is_empty());
         assert_eq!(water.vertices.len(), 36);
 
         model.terrain.set([-2, 3, -2], STONE);
         model.terrain.set([-6, 4, -6], CHEST);
         model.terrain.set([-9, 4, -9], ICE);
-        let (solid, water, _) = terrain_surfaces(&model, origin);
+        let (solid, water, _, tags) = terrain_surfaces(&model, origin);
+        assert_eq!(tags, [[STONE; 6], [ICE; 6], [CHEST; 6]].concat());
         assert_eq!(water.vertices.len(), 30);
         assert_eq!(solid.vertices.len(), 108);
         assert!(solid.vertices.iter().any(|v| v.pattern == 6));

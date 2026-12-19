@@ -36,6 +36,8 @@ func _run() -> void:
 	view.set_process(false)
 	var configured := preload("res://src/app_config.gd").environment("VEGETATION") != "0"
 	_check(view.enabled == configured,"Environment switch")
+	_check(view.v4_enabled == (preload("res://src/app_config.gd").environment("V4") != "0"),"V4 environment")
+	scene.set_v4_enabled(false)
 	scene.camera.position = Vector3.ZERO
 	var water: Shader = scene.water_material.shader
 	var origin := Vector3i(-16,0,0)
@@ -51,6 +53,10 @@ func _run() -> void:
 	_check(view.instances == 2 and parent.get_child_count() == 1,"One batch per section and kind")
 	var batch: MultiMeshInstance3D = parent.get_child(0)
 	var multi := batch.multimesh
+	var grass: ShaderMaterial = multi.mesh.surface_get_material(0)
+	_check(grass.get_shader_parameter("v4_enabled") == false,"V3 before mesh creation")
+	scene.set_v4_enabled(true)
+	_check(grass.get_shader_parameter("v4_enabled") == true and batch.multimesh == multi,"Live V4 switch")
 	var first := multi.get_instance_transform(0)
 	_check((batch.position+first.origin).is_equal_approx(point),"World anchor with negative origin")
 	_check(multi.use_custom_data and multi.custom_aabb.has_point(first.origin),"Custom data and wind bounds")
@@ -64,10 +70,13 @@ func _run() -> void:
 	_check(parent.get_child_count() == 0 and view.instances == 0,"Immediate toggle cleanup")
 	_check(scene.water_material.shader == water,"Water shader preserved")
 	_check(scene.material.get_shader_parameter("vegetation_enabled") == false,"Voxel switch off")
+	scene.set_v4_enabled(false)
 	scene.set_vegetation_enabled(true)
 	_drain()
 	_check(scene.material.get_shader_parameter("vegetation_enabled") == true,"Voxel switch on")
 	var restored: MultiMesh = parent.get_child(0).multimesh
+	_check(grass.get_shader_parameter("v4_enabled") == false,"Cached material follows switch while hidden")
+	scene.set_v4_enabled(true)
 	_check(restored.mesh == multi.mesh and restored.get_instance_transform(0) == first,"Stable placement and cached mesh")
 	scene.camera.position = Vector3(1000,0,0)
 	_drain()
@@ -85,6 +94,19 @@ func _run() -> void:
 	view.replace_section(edge,_section(edge),{"grass":PackedVector3Array([Vector3(46,0,0),Vector3(48,0,0)])})
 	_drain()
 	_check(view.instances == 1,"Cull individual anchors at the outer edge")
+	var boundary := {}
+	for kind in View.KINDS:
+		boundary[kind] = PackedVector3Array([Vector3(33,0,0),Vector3(47,0,0)])
+	view.replace_section(edge,scene.terrain_nodes[edge],boundary)
+	_drain()
+	var pine: ShaderMaterial = view.meshes.pine.surface_get_material(0)
+	_check(pine.get_shader_parameter("crown") == true and grass.get_shader_parameter("crown") == false,"Crown fade group")
+	scene.camera.position = Vector3.LEFT
+	view._process(0.0)
+	_check(not view.pending.is_empty() and view.batches.size() == View.KINDS.size(),"Visible boundary batches survive upload queue")
+	scene.camera.position = Vector3.ZERO
+	_drain()
+	_check(view.instances == 2*View.KINDS.size(),"Reversal cancels obsolete replacements")
 	scene._remove_terrain(edge)
 
 	var nearby := {Vector3i(-32,0,-16):true,Vector3i(-16,0,-16):true,

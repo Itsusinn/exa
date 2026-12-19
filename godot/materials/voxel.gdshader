@@ -26,6 +26,7 @@ uniform float material_variation : hint_range(0.0,0.3) = 0.08;
 // grain retain their authored direction. Set to zero for same-camera review.
 uniform bool organic_detiling = true;
 uniform bool vegetation_enabled = false;
+uniform bool v4_enabled = true;
 // Development comparison: zero disables the phase-three-A microdetail layer.
 uniform float surface_detail_strength : hint_range(0.0,1.0) = 1.0;
 // Development comparison: zero restores the complete phase-three-A surface.
@@ -82,7 +83,7 @@ float material_noise(vec3 p) {
     return (value_noise(p)*0.7 + value_noise(p*2.03+vec3(17.0))*0.3)*2.0-1.0;
 }
 
-vec3 bevel_normal(vec3 position, vec3 normal, vec2 face_uv) {
+vec3 bevel_normal(vec3 position, vec3 normal, vec2 face_uv, float close_surface) {
     vec3 dx = dFdx(position);
     vec3 dy = dFdy(position);
     vec2 ux = dFdx(face_uv);
@@ -91,7 +92,7 @@ vec3 bevel_normal(vec3 position, vec3 normal, vec2 face_uv) {
     vec3 b = cross(dy,normal)*ux.y + cross(normal,dx)*uy.y;
     t *= inversesqrt(max(dot(t,t),1e-20));
     b *= inversesqrt(max(dot(b,b),1e-20));
-    float width = max(bevel_width,0.00001);
+    float width = max(bevel_width*(1.0+0.32*close_surface),0.00001);
     vec4 distance_to_edge = vec4(face_uv.y,1.0-face_uv.x,1.0-face_uv.y,face_uv.x);
     vec4 weight = (1.0-smoothstep(vec4(0.0),vec4(width),distance_to_edge))*exposed_edges;
     // Fade subpixel bevels instead of introducing distant glints.
@@ -145,6 +146,17 @@ void fragment() {
     // coordinates. Keep derivatives outside the material-dependent branch.
     float weather_face_footprint = length(fwidth(UV));
     float weather_world_footprint = length(fwidth(world_position)) * 1.35;
+    // COLOR.a is a face-constant byte, never opacity. Unmarked geometry
+    // (including distant meshes and the legacy water path) carries 255.
+    int tag = int(round(COLOR.a*255.0));
+    int block_id = tag & 31;
+    bool soil_face = block_id == 1 || block_id == 2;
+    bool rock_face = block_id == 3 || block_id == 10 || block_id == 15 || block_id == 16;
+    bool foliage = block_id == 5 || block_id == 18 || block_id == 20;
+    bool natural = v4_enabled && tag != 255 && (soil_face || rock_face || foliage
+                   || block_id == 9 || block_id == 11 || block_id == 12);
+    float close_surface = natural ? (1.0-smoothstep(10.0,28.0,length(VERTEX)))
+                        * (1.0-smoothstep(0.025,0.075,weather_face_footprint)) : 0.0;
     vec2 coords = plane * 0.4;
     vec3 albedo = srgb_to_linear(COLOR.rgb);
     vec3 detail_normal = vec3(0.5,0.5,1.0);
@@ -154,8 +166,12 @@ void fragment() {
     float ior = 1.5;
     float roughness_floor = 0.32;
     float organic_patch = 0.0;
+    float landscape = 0.0;
+    if (natural && organic_detiling) {
+        landscape = material_noise(world_position*0.085+vec3(4.3,9.2,1.7));
+    }
     if (organic_detiling && (pattern == 3 || pattern == 4 || pattern == 13)) {
-        organic_patch = value_noise(world_position*0.18)*8.0;
+        organic_patch = value_noise(world_position*0.18)*8.0 + landscape*1.65;
     }
     if (pattern == 1 || pattern == 5 || pattern == 6) {
         // Chests and dropped supplies use local face coordinates.
@@ -191,8 +207,19 @@ void fragment() {
         detail_normal = organic_sample(grass_normal,coords,organic_patch);
         roughness = organic_sample(grass_rough,coords,organic_patch).r;
         if (COLOR.r > COLOR.g) {
+            vec3 turf = albedo;
             float soil = dot(albedo,vec3(0.2126,0.7152,0.0722));
             albedo = soil * vec3(0.75,0.53,0.35);
+            if (natural && soil_face && axis.y < 0.5 && (block_id == 1 || (tag & 64) != 0)) {
+                // Sample the rim along the horizontal contour, independent of
+                // face orientation, UV winding and section origin.
+                vec3 rim = vec3(world_position.x,floor(world_position.y),world_position.z);
+                float roots = material_noise(rim*3.2);
+                float depth = (block_id == 1 ? 0.29 : 0.095)*(1.0+0.7*roots);
+                float blur = 0.045+weather_face_footprint;
+                float cover = smoothstep(-blur,blur,fract(world_position.y)+depth-1.0);
+                albedo = mix(albedo,turf*vec3(0.91,1.09,0.78),cover);
+            }
         }
         if (pattern == 4) { albedo *= vec3(0.65,0.8,0.6); }
     } else if (pattern >= 7) {
@@ -260,6 +287,32 @@ void fragment() {
             }
         }
     }
+    if (natural) {
+        albedo *= 1.0 + landscape*material_variation*2.1;
+        if (foliage) {
+            // Lift the darkest leaf clusters without emitting light.
+            albedo *= 1.0+0.20*close_surface*(1.0-smoothstep(0.03,0.19,albedo.g));
+        } else if ((tag & 32) != 0 || (rock_face && (block_id == 15 || (tag & 128) != 0))) {
+            float growth = material_noise(world_position*1.85+vec3(2.7,5.1,9.3));
+            growth *= 1.0-smoothstep(0.12,0.38,weather_world_footprint);
+            if (rock_face && (block_id == 15 || (tag & 128) != 0)) {
+                float cover = smoothstep(-0.32,0.42,growth+world_normal.y*0.14);
+                float stone = dot(albedo,vec3(0.2126,0.7152,0.0722));
+                if (block_id == 15) albedo = mix(vec3(stone),albedo,0.32+0.68*cover);
+                albedo = mix(albedo,stone*vec3(0.61,1.13,0.32),cover*0.78);
+                roughness = mix(roughness,0.93,cover*0.65);
+                relief *= 1.0-0.25*cover;
+            }
+            // Only same-level water neighbours supply moisture. Top faces
+            // retain broken damp patches where the side band reaches the rim.
+            if ((tag & 32) != 0) {
+                float height = axis.y > 0.5 ? step(0.0,world_normal.y) : fract(world_position.y);
+                float wet = 1.0-smoothstep(0.56,1.22,height-growth*0.42);
+                albedo *= mix(vec3(1.0),vec3(0.67,0.72,0.76),wet);
+                roughness = mix(roughness,0.39,wet*0.86);
+            }
+        }
+    }
     if (pattern != 0 && pattern != 5 && pattern != 6) {
         float variation = material_noise(world_position*0.65);
         albedo *= 1.0 + material_variation*variation;
@@ -316,12 +369,17 @@ void fragment() {
     ALBEDO = albedo;
     AO = 1.0 - occluders * 0.18 * contact_ao_strength;
     AO_LIGHT_AFFECT = 0.2;
+    // Concentrate contrast at partial contacts, preserving the darkest AO.
+    AO -= close_surface*contact_ao_strength*0.022*occluders*(3.0-occluders);
+    AO_LIGHT_AFFECT += 0.12*close_surface;
     vec3 mapped_normal = surface_normal(detail_normal,coords,VERTEX,NORMAL,relief);
     if (detail_weight > 0.0 && normal_strength > 0.0) {
         mapped_normal = layer_surface_normal(mapped_normal,micro_normal,NORMAL);
     }
     // Preserve the normal-map relief while rounding only exposed voxel edges.
-    mapped_normal = normalize(mapped_normal + bevel_normal(VERTEX,NORMAL,UV) - NORMAL);
+    vec3 rounded = bevel_normal(VERTEX,NORMAL,UV,close_surface);
+    roughness -= 0.11*close_surface*length(rounded-NORMAL);
+    mapped_normal = normalize(mapped_normal + rounded - NORMAL);
     // Increase the specular lobe width for unresolved normal detail.
     float variance = dot(dFdx(mapped_normal),dFdx(mapped_normal)) + dot(dFdy(mapped_normal),dFdy(mapped_normal));
     NORMAL = mapped_normal;

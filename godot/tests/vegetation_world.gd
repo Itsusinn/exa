@@ -1,6 +1,10 @@
 extends "res://tests/industry.gd"
 ## Forward+ comparison on real seed-12345 terrain. Run just test first.
 var folder: String
+var review_v4 := "--v4" in OS.get_cmdline_user_args()
+var tags := {}
+var probe_meshes := {}
+var distant_checked := false
 
 func settle(until: Callable) -> bool:
 	var deadline := Time.get_ticks_msec()+30000
@@ -14,7 +18,8 @@ func settle(until: Callable) -> bool:
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/vegetation-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(folder)
-	print("V3_OUTPUT=",folder)
+	print("V4_OUTPUT=" if review_v4 else "V3_OUTPUT=",folder)
+	OS.set_environment("EXA_V4","0")
 	OS.set_environment("EXA_SAVE_PATH",folder.path_join("world.bin"))
 	OS.set_environment("EXA_IDENTITY_PATH",folder.path_join("client.uuid"))
 	var sites = JSON.parse_string(FileAccess.get_file_as_string("res://../target/ecology-sites.json"))
@@ -26,13 +31,14 @@ func run() -> void:
 	root.add_child(scene)
 	current_scene = scene
 	scene.set_process(false)
+	check(not scene.vegetation.v4_enabled and not scene.material.get_shader_parameter("v4_enabled"),"V3 startup")
 	scene.hud.menu.loading_settings = true
 	scene.hud.menu.set_antialiasing("msaa4")
 	scene.hud.fov_slider.value = 72.0
 	root.size = Vector2i(1280,800)
 	scene.hud.gi_toggle.button_pressed = true
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
-	print("V3_DEVICE ",RenderingServer.get_video_adapter_name()," ",root.size)
+	print("V4_DEVICE " if review_v4 else "V3_DEVICE ",RenderingServer.get_video_adapter_name()," ",root.size)
 	scene._singleplayer()
 	if not await settle(func(): return scene.state.ready):
 		check(false,"startup")
@@ -49,7 +55,7 @@ func run() -> void:
 	sites.append({"biome":"Bank","x":-63.5,"y":29,"z":151.5})
 	if "--tank-only" in OS.get_cmdline_user_args(): sites.clear()
 	for site in sites:
-		if site.biome in ["FrozenLake","Cave"]: continue
+		if site.biome == "Cave" or (site.biome == "FrozenLake" and not review_v4): continue
 		var destination := Vector3(site.x,site.y,site.z)
 		scene.bridge.send_chat("/tp %s %s %s" % [site.x,site.y,site.z])
 		check(await settle(func(): return scene.state.body_position.distance_to(destination)<0.1 and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty()),site.biome)
@@ -68,13 +74,26 @@ func run() -> void:
 			scene.camera.position = eye
 			scene.camera.look_at(Vector3(-61,25,144))
 		scene.camera.position = eye
+		if review_v4:
+			audit_meshes(site.biome)
+			if site.biome == "Grassland":
+				eye = destination-Vector3.UP*15.4
+				scene.camera.position = eye
+			if site.biome == "Forest":
+				eye = Vector3(-191.5,38.6,11.5)
+				scene.camera.position = eye
+				scene.camera.rotation = Vector3(-0.24,0,0)
 		for enabled in [false,true]:
-			scene.set_vegetation_enabled(enabled)
 			var label: String = site.biome+("-V3" if enabled else "-V2")
+			if review_v4:
+				scene.set_v4_enabled(enabled)
+				label = site.biome+("-V4" if enabled else "-V3")
+			else:
+				scene.set_vegetation_enabled(enabled)
 			await sample(label,eye,false,site.biome in ["Desert","Forest"])
 			var stats: Dictionary = scene.vegetation.stats()
 			print(label," ",stats)
-			check(stats.pending == 0 and stats.instances <= stats.max_instances and (enabled or stats.instances == 0),"settled "+label)
+			check(stats.pending == 0 and stats.instances <= stats.max_instances and (review_v4 or enabled or stats.instances == 0),"settled "+label)
 			await capture(label)
 			if site.biome in ["Desert","Forest"]:
 				if enabled:
@@ -82,13 +101,26 @@ func run() -> void:
 					await capture(label+"-wind")
 				await sample(label,eye,true,true)
 				scene.camera.position = eye
+				if review_v4 and site.biome == "Forest":
+					for step in [0,1,2,3,2,1,0]:
+						scene.camera.position = eye + Vector3.RIGHT*0.08*step
+						await process_frame
+						await capture(label+"-motion-%d" % Engine.get_frames_drawn())
+	if review_v4 and not sites.is_empty():
+		print("V4_TAGS ",tags)
+		for id in [1,2,9,14,15,20]:
+			check(tags.keys().any(func(tag): return (tag & 31) == id),"real block %d" % id)
+		for bit in [32,64,128]:
+			check(tags.keys().any(func(tag): return (tag & bit) != 0),"real neighbour bit %d" % bit)
+		check(distant_checked,"real distant mesh")
+		await probe_tags()
 	await exercise_tank()
 	scene._leave_game(false)
 	check(await settle(func(): return scene.pending_action.is_empty()),"save")
 	check(scene.vegetation.sections.is_empty() and scene.vegetation.stats().instances == 0,"session cleared")
 	scene._singleplayer()
 	check(await settle(func(): return scene.state.ready and scene.state.loaded_sections == 392 and scene.terrain_pending.is_empty() and scene.vegetation.stats().instances > 0),"reconnect with fresh batches")
-	print("V3_RESULT=", "FAIL" if failed else "PASS")
+	print("V4_RESULT=" if review_v4 else "V3_RESULT=", "FAIL" if failed else "PASS")
 	await finish()
 
 func capture(label: String) -> void:
@@ -114,7 +146,92 @@ func sample(label: String, eye: Vector3, moving: bool, measure: bool) -> void:
 		for series in times:
 			series.sort()
 			summary.append([series[47],series[91]])
-		print("V3_TIMES ",label," moving=",moving," ",summary)
+		print("V4_TIMES " if review_v4 else "V3_TIMES ",label," moving=",moving," ",summary)
+
+func untagged(mesh: ArrayMesh) -> bool:
+	for surface in mesh.get_surface_count():
+		for color: Color in mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]:
+			if color.a != 1.0: return false
+	return true
+
+# Draw the original ArrayMesh with a diagnostic material. Project each
+# triangle over the same pixel so occlusion and camera angle do not matter.
+func probe_tags() -> void:
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	viewport.transparent_bg = true
+	viewport.size = Vector2i(8,8)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	viewport.add_child(Camera3D.new())
+	var node := MeshInstance3D.new()
+	node.ignore_occlusion_culling = true
+	node.custom_aabb = AABB(Vector3(-1,-1,-3),Vector3(2,2,2))
+	viewport.add_child(node)
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform int expected;
+void vertex() {
+	vec2 p = VERTEX_ID % 3 == 0 ? vec2(-1,-1) : (VERTEX_ID % 3 == 1 ? vec2(3,-1) : vec2(-1,3));
+	POSITION = vec4(p,0.5,1.0);
+}
+void fragment() {
+	if (int(round(COLOR.a*255.0)) != expected) discard;
+	ALBEDO = vec3(1.0);
+}
+"""
+	node.material_override = material
+	probe_meshes[255] = scene.item_mesh
+	probe_meshes[0] = scene.item_mesh
+	for tag in probe_meshes:
+		node.mesh = probe_meshes[tag]
+		material.set_shader_parameter("expected",tag)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var hit := viewport.get_texture().get_image().get_pixel(4,4).a > 0.5
+		check(hit == (tag != 0),"GPU tag "+str(tag))
+	viewport.free()
+	probe_meshes.clear()
+
+func audit_meshes(biome: String) -> void:
+	const PATTERNS := {1:3,2:3,3:2,9:7,14:11,15:8,20:13}
+	var valid := untagged(scene.item_mesh)
+	for mesh in scene.actor_meshes: valid = valid and untagged(mesh)
+	for node in scene.distant.nodes.values():
+		if node.mesh.get_surface_count() == 0: continue
+		valid = valid and untagged(node.mesh)
+		distant_checked = true
+		break
+	var water := 0
+	for origin in scene.terrain_nodes:
+		var mesh: ArrayMesh = scene.terrain_nodes[origin].mesh
+		var source: Dictionary = scene.bridge.chunk_geometry(origin)
+		for surface in mesh.get_surface_count():
+			var liquid: bool = mesh.surface_get_material(surface) == scene.water_material
+			var raw: PackedColorArray = source.water.colors if liquid else source.colors
+			var arrays := mesh.surface_get_arrays(surface)
+			var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+			var patterns: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+			if colors.size() != raw.size() or colors.size()%6 != 0:
+				check(false,"invalid section "+str(origin))
+				return
+			for i in range(0,colors.size(),6):
+				var tag := roundi(raw[i].a*255.0)
+				for j in 6:
+					if colors[i+j].a8 != tag: valid = false
+				if liquid:
+					water += 1
+					if tag != 255: valid = false
+				else:
+					var id := tag & 31
+					if id in [0,6] or id > 23: valid = false
+					if PATTERNS.has(id) and patterns[i].x != PATTERNS[id]: valid = false
+					if not tags.has(tag): probe_meshes[tag] = mesh
+					tags[tag] = tags.get(tag,0)+1
+	check(valid and (biome != "Bank" or water > 0),"COLOR.a "+biome+" water faces="+str(water))
 
 func ground_points() -> Array[Vector3]:
 	var result: Array[Vector3] = []

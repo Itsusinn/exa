@@ -37,6 +37,7 @@ static func make_mesh(kind: String) -> ArrayMesh:
 	var material := ShaderMaterial.new()
 	material.shader = FOLIAGE
 	material.set_shader_parameter("bend", bend)
+	material.set_shader_parameter("crown", kind in ["broadleaf", "birch", "pine"])
 	surface.set_material(material)
 	return surface.commit()
 

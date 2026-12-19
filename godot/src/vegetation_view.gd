@@ -14,6 +14,7 @@ const RADIUS := 47.0
 const HALF_DIAGONAL := 14.0
 var camera: Camera3D
 var enabled := true
+var v4_enabled := true
 var sections := {}
 var meshes := {}
 var batches := {}
@@ -83,6 +84,14 @@ func _drop(key: Vector4i) -> void:
 	node.free()
 	batches.erase(key)
 
+func set_v4_enabled(value: bool) -> void:
+	v4_enabled = value
+	if not value:
+		for key in pending: _drop(key)
+	for mesh: ArrayMesh in meshes.values():
+		var material: ShaderMaterial = mesh.surface_get_material(0)
+		material.set_shader_parameter("v4_enabled",value)
+
 func set_enabled(value: bool) -> void:
 	if enabled == value: return
 	enabled = value
@@ -129,14 +138,18 @@ func _process(_delta: float) -> void:
 	_dirty.clear()
 	if pending.is_empty(): return
 	var started := Time.get_ticks_usec()
+	var attempts := 0
 	for key: Vector4i in pending.keys():
-		if uploads_last_frame >= UPLOADS_PER_FRAME: break
-		if uploads_last_frame > 0 and Time.get_ticks_usec()-started >= BUDGET_USEC: break
+		if attempts >= UPLOADS_PER_FRAME: break
+		if attempts > 0 and Time.get_ticks_usec()-started >= BUDGET_USEC: break
+		attempts += 1
 		var points: PackedVector3Array = pending[key]
 		pending.erase(key)
+		# Retire the previous selection only when its replacement is ready.
+		_drop(key)
 		if batches.size() >= MAX_BATCHES or instances+points.size() > MAX_INSTANCES:
 			capped = true
-			if batches.size() >= MAX_BATCHES or instances == MAX_INSTANCES:
+			if not v4_enabled and (batches.size() >= MAX_BATCHES or instances == MAX_INSTANCES):
 				pending.clear()
 				break
 			continue
@@ -161,14 +174,22 @@ func _select(origin: Vector3i) -> void:
 					if point.distance_squared_to(_eye) <= RADIUS*RADIUS:
 						points.append(point)
 						if points.size() == MAX_PER_BATCH: break
-		if batches.has(key) and batches[key].points == points: continue
-		_drop(key)
+		if batches.has(key) and batches[key].points == points:
+			pending.erase(key)
+			continue
+		# A radius change can alter one outer anchor while the rest of
+		# the batch is still visible. Edits always invalidate immediately.
+		if points.is_empty() or not v4_enabled: _drop(key)
 		if points.is_empty(): pending.erase(key)
 		else: pending[key] = points
 
 func _upload(key: Vector4i, points: PackedVector3Array) -> void:
 	var kind: String = KINDS[key.w]
-	if not meshes.has(kind): meshes[kind] = Assets.make_mesh(kind)
+	if not meshes.has(kind):
+		var mesh := Assets.make_mesh(kind)
+		var material: ShaderMaterial = mesh.surface_get_material(0)
+		material.set_shader_parameter("v4_enabled",v4_enabled)
+		meshes[kind] = mesh
 	var origin := Vector3i(key.x,key.y,key.z)
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D

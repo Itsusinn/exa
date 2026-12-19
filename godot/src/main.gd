@@ -167,6 +167,7 @@ func _setup_world() -> void:
 	add_child(camera)
 	vegetation.camera = camera
 	add_child(vegetation)
+	set_v4_enabled(preload("res://src/app_config.gd").environment("V4") != "0")
 	set_vegetation_enabled(preload("res://src/app_config.gd").environment("VEGETATION") != "0")
 	sun = DirectionalLight3D.new()
 	sun.name = "Sun"
@@ -193,6 +194,10 @@ func set_water_enabled(enabled: bool) -> void:
 			var value = material.get_shader_parameter(parameter.name)
 			if value != null:
 				water_material.set_shader_parameter(parameter.name,value)
+
+func set_v4_enabled(enabled: bool) -> void:
+	material.set_shader_parameter("v4_enabled",enabled)
+	vegetation.set_v4_enabled(enabled)
 
 func set_vegetation_enabled(enabled: bool) -> void:
 	vegetation.set_enabled(enabled)
