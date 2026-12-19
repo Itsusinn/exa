@@ -14,6 +14,8 @@ func run() -> void:
 	check_configuration_compatibility()
 	var scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
+	check(scene._scripted_input, "script runs never own the desktop pointer")
+	scene._auto_activate_controls = false
 	current_scene = scene
 	scene.set_process(false)
 	scene._focus_gained() # Headless windows have no OS focus; simulate the focused game.
@@ -62,7 +64,23 @@ func run() -> void:
 	check(scene.terrain_nodes.has(Vector3i(16,0,32)),"nearest terrain is built first")
 	check(scene.entities.size() == 1 and scene.item_nodes.size() == 1,"actors and ground items displayed")
 	check(scene.state.generation != last.generation and not is_same(last.actors,scene.state.actors) and not is_same(last.items,scene.state.items),"new session invalidates cached arrays even for identical scene content")
-	check(scene.captured,"entering gameplay automatically captures mouse")
+	check(not scene.captured and scene.hud.mouse_hint.visible,"entering gameplay leaves the pointer free")
+	var initial_yaw: float = scene.yaw
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(12,0)
+	scene._unhandled_input(motion)
+	check(scene.yaw == initial_yaw, "free pointer cannot rotate the camera")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_RIGHT
+	click.pressed = true
+	scene._unhandled_input(click)
+	check(not scene.captured, "right click does not start mouse look")
+	click.button_index = MOUSE_BUTTON_LEFT
+	scene._unhandled_input(click)
+	check(scene.captured and not scene.attack and not scene._owns_pointer, "first click activates virtual controls only")
+	scene._unhandled_input(motion)
+	check(scene.yaw != initial_yaw, "look enabled after explicit click")
+	scene.yaw = initial_yaw
 	if scene.v7_enabled:
 		check(scene.weather_frame.seconds == 28800.0, "demo stays at 08:00")
 		var menu = scene.hud.menu
@@ -78,7 +96,7 @@ func run() -> void:
 	else:
 		check(scene.weather_views.is_empty() and scene.hud.menu.world_volume == null, "V6 has no weather or world bus controls")
 	if DisplayServer.get_name() != "headless":
-		check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,"native window captures mouse without a click")
+		check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,"script leaves native pointer visible")
 	Input.action_press("forward")
 	scene._process(0.05)
 	check(scene.state.body_position.z < start.z,"Godot input reaches Rust prediction")
@@ -87,7 +105,8 @@ func run() -> void:
 	scene._process(0.0)
 	check(not scene.captured,"unfocused gameplay does not recapture mouse")
 	scene._focus_gained()
-	check(scene.captured,"returning to gameplay focus recaptures mouse")
+	check(not scene.captured,"returning to gameplay focus leaves pointer free")
+	scene._unhandled_input(click)
 	var key := InputEventKey.new()
 	key.pressed = true
 	key.keycode = KEY_TAB
@@ -102,7 +121,9 @@ func run() -> void:
 	scene.hud.chat.grab_focus()
 	check(scene.hud.chat.has_focus() and not scene.hud.chat.editable, "offline journal cannot send chat")
 	scene._input(key)
-	check(not scene.hud.inventory_open and scene.captured,"Tab closes focused inventory and recaptures mouse")
+	check(not scene.hud.inventory_open and not scene.captured,"Tab closes inventory without capture")
+	scene._unhandled_input(click)
+	check(scene.captured,"click resumes after inventory")
 	scene.hud.fov_slider.value = 85
 	check(scene.camera.fov == 85,"FOV control updates camera")
 	key.keycode = KEY_ESCAPE
@@ -117,18 +138,15 @@ func run() -> void:
 	scene._focus_lost()
 	scene._focus_gained()
 	check(not scene.captured,"pause menu retains free cursor after window focus returns")
-	var click := InputEventMouseButton.new()
-	click.button_index = MOUSE_BUTTON_LEFT
-	click.pressed = true
 	scene._unhandled_input(click)
 	check(not scene.captured and not scene.attack, "menu click cannot capture or attack")
 	scene.hud.menu.open_settings()
 	scene._input(key)
 	check(scene.hud.menu.page == "pause", "settings Escape returns to game menu")
 	scene._input(key)
-	check(not scene.hud.menu.visible and scene.captured, "second Escape resumes gameplay and captures mouse")
+	check(not scene.hud.menu.visible and not scene.captured, "second Escape resumes without capturing")
 	if DisplayServer.get_name() != "headless":
-		check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,"native window recaptures mouse after resume")
+		check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,"native pointer remains free after resume")
 	scene._disconnect_game()
 	scene._process(0.0)
 	check(not scene.state.ready and scene.entities.is_empty(),"disconnect clears scene and session")
@@ -159,7 +177,7 @@ func run() -> void:
 	check(scene.state.game_mode == "survival" and scene.hud.world_clock.is_visible_in_tree(), "survival clock reaches HUD")
 	check(scene.hud.world_clock.text.contains("第 1 天") and scene.hud.world_clock.text.ends_with("08:00"), "first morning calendar")
 	check(not scene.hud.menu.visible, "successful connection dismisses loading menu")
-	check(scene.captured, "successful connection automatically captures mouse")
+	check(not scene.captured, "successful connection leaves pointer free")
 	var tool: Dictionary = scene.state.inventory_slots[0]
 	check(tool.get("item_id") == "exa:crowbar" and tool.get("instance_id","").length() == 32, "starter tool has an instance")
 	check(scene.hud.held_name.text.contains("耐久 60/60"), "held tool shows durability")

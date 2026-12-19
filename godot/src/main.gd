@@ -65,6 +65,10 @@ var pitch := -0.10
 var attack := false
 var pickup := false
 var captured := false
+# Scripted runs exercise world controls without taking the desktop pointer.
+var _scripted_input := OS.get_cmdline_args().has("--script") or OS.get_cmdline_args().has("-s")
+var _auto_activate_controls := false
+var _owns_pointer := false
 var focused := true
 var capture_path := ""
 var capture_frames := 64
@@ -135,6 +139,8 @@ func _ready() -> void:
 	if options.has("fov"): hud.fov_slider.value = clampf(float(options.fov),55,100)
 	if options.has("yaw"): yaw = deg_to_rad(float(options.yaw))
 	if options.has("capture"): capture_path = options.capture
+	_scripted_input = _scripted_input or not capture_path.is_empty()
+	_auto_activate_controls = _scripted_input
 	if options.has("capture-frames"): capture_frames = clampi(int(options["capture-frames"]),1,4096)
 	if options.get("lighting", "gi") == "direct": hud.gi_toggle.button_pressed = false
 	if options.has("demo"): _demo()
@@ -421,7 +427,9 @@ func _release_mouse() -> void:
 	captured = false
 	attack = false
 	pickup = false
-	if DisplayServer.get_name() != "headless": Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _owns_pointer:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_owns_pointer = false
 	for action in ["forward","back","left","right","jump","descend","sprint"]: Input.action_release(action)
 	if is_instance_valid(bridge): bridge.clear_actions()
 
@@ -439,13 +447,15 @@ func _focus_gained() -> void:
 	hud.feedback.set_focused(true)
 	_sync_mouse_capture()
 
-func _sync_mouse_capture() -> void:
+func _sync_mouse_capture(clicked := false) -> void:
 	var owner := get_viewport().gui_get_focus_owner()
 	var ui_focused := owner != null and owner.is_visible_in_tree()
 	var should_capture: bool = focused and state.get("ready",false) and not state.get("dead",false) and pending_action.is_empty() and not entering_game and not hud.menu.visible and not hud.inventory_open and not hud.container_wanted and not hud.container_open and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused
-	if should_capture and not captured:
+	if should_capture and not captured and (clicked or _auto_activate_controls):
 		captured = true
-		if DisplayServer.get_name() != "headless": Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if clicked and not _scripted_input and DisplayServer.get_name() != "headless":
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			_owns_pointer = true
 	elif not should_capture and captured:
 		_release_mouse()
 
@@ -614,6 +624,10 @@ func _intent(action: String) -> void:
 	action_effects.observe(action,state,target,bridge.visual_cell,Time.get_ticks_msec())
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not captured and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_sync_mouse_capture(true)
+		if captured: get_viewport().set_input_as_handled()
+		return
 	if not captured or not focused or hud.menu.visible: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if captured and event.physical_keycode == KEY_F: attack = true

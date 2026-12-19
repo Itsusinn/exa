@@ -79,6 +79,7 @@ var health: Label
 var coordinates: Label
 var journal: RichTextLabel
 var reticle: Label
+var mouse_hint: Label
 var fov_slider: HSlider
 var gi_toggle: CheckButton
 var inventory_open := false
@@ -159,6 +160,13 @@ func _ready() -> void:
 	reticle.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	reticle.grow_vertical = Control.GROW_DIRECTION_BOTH
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_hint = label(root, "左键点击画面控制视角", Palette.EMPHASIS)
+	mouse_hint.add_theme_constant_override("outline_size", 4)
+	mouse_hint.add_theme_color_override("font_outline_color", Color(GRAPHITE, 0.9))
+	mouse_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	mouse_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	mouse_hint.grow_vertical = Control.GROW_DIRECTION_BOTH
+	mouse_hint.hide()
 	interaction_hint = InteractionHint.new()
 	root.add_child(interaction_hint)
 	container_panel.transfer_requested.connect(func(request: Dictionary): container_transfer_requested.emit(request))
@@ -465,6 +473,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		previous_player = state.player_id
 	death_screen.visible = state.ready and state.get("dead",false) and not menu.visible
 	if death_screen.visible:
+		mouse_hint.hide()
 		var pos: Vector3 = state.body_position
 		death_details.text = "第 %d 天  %02d:%02d     ·     X %.1f   Y %.1f   Z %.1f" % [state.death_day,state.death_hour,state.death_minute,pos.x,pos.y,pos.z]
 		death_title.text = "第 %d 代角色已死亡" % state.life_generation
@@ -478,6 +487,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	var playing: bool = state.ready and not menu.visible and not equipment_open
 	var viewport_size := get_viewport().get_visible_rect().size
 	hotbar.visible = playing and not inventory_open and not container_open and not container_wanted
+	mouse_hint.visible = hotbar.visible and not captured
 	if state.ready: _update_hotbar(state, viewport_size)
 	_update_vitals(state, viewport_size)
 	var can_read := playing and inventory_open and not container_open and not container_wanted
