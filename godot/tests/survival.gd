@@ -110,6 +110,7 @@ func run() -> void:
 	if scene.v6_enabled:
 		check(not scene.first_person.visible and scene.action_effects.pending.is_empty() and scene.action_effects.motions.is_empty(),"death clears hand and action effects")
 	check(not scene.hud.hotbar.visible and not scene.hud.panel.visible and not scene.hud.communications.visible and not scene.hud.chat.has_focus(),"death hides inventory, hotbar and chat")
+	check(not scene.hud.survival_notice.visible and not scene.hud.vitals.visible,"death hides survival readouts")
 	await capture("death.png")
 	await leave()
 	scene._singleplayer(true)

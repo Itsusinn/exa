@@ -35,6 +35,8 @@ just client
 
 在「设置 → 界面缩放」选择自动、100%、110% 或 125%。自动档在小窗口里将界面最多放大到 125%，大窗口沿用原始比例。缩放随本机设置保存，不改变视野或鼠标转向灵敏度。视野、灵敏度和世界音量也可直接输入数值，按 Enter 确认。
 
+快捷栏用黄铜色标记当前数字键。切换时短暂显示物品名，工具耐久剩余 20% 或更少时持续显示红色读数。准星中心圆点用于瞄准，出现交互提示时展开，无法建造时显示红叉。左下角显示生命值，受到伤害时短暂提醒，生命值不高于 30 时持续警告。生存模式下打开背包、箱子、行动记录或设备面板时，屏幕上方仍显示生命值和警告。
+
 | 按键 | 动作 |
 | --- | --- |
 | 鼠标、WASD / 方向键、Space | 转向、移动、跳跃 |
@@ -265,6 +267,8 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 默认截图位于 `target/{water,lighting,river}-review/`。水面专项检查浅滩、侧壁与天空反射，光照专项对照静态云层、阴影和设备高光。河道专项固定同一批区块与 HUD，比较 `*-v1.png` 和 `*-v2.png`，并将计时写入 `metrics.json`。V1 对照恢复旧材质与日光，仍沿用拆分后的网格。单独设置 `EXA_WATER=0` 只关闭新水面。
 
 **界面回归**　`godot --headless --audio-driver Dummy --path godot --script res://tests/menu.gd` 检查菜单布局、数字输入、键盘焦点、展示场景隔离和反复进出。替换为 `res://tests/interface_scale.gd` 检查缩放、旧配置和转向。`just godot-containers` 生成出生点数据并检查拖放、详情和聊天焦点。无窗口运行不会占用桌面鼠标。
+
+在源码目录用同一无窗口命令运行 `res://tests/hud.gd`，检查准星、生命提示、耐久阈值、面板避让和物品目录的图标绘制路径。`res://tests/item_visual_v6.gd` 另外检查手持与掉落物的三维模型。
 
 图形检查需要实际 GPU 会话。需要截图时可在专用桌面运行 `& $env:GODOT_BIN --path godot --script res://tests/containers.gd`。游戏会捕获鼠标，需保持窗口在前台。测试切换 1280×720 和 800×500，将 HUD、背包、箱子及日志的游戏画面保存到 `CONTAINER_CAPTURE_DIR`。宽屏截图为 1152×720，不含窗口两侧的黑边。
 

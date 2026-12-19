@@ -1,6 +1,6 @@
 extends RefCounted
 ## One mesh surface per miniature, shared between inventory changes and drops.
-const Icons = preload("res://src/item_slot.gd")
+const Icons = preload("res://src/item_icons.gd")
 const EQUIPMENT := [
 	"exa:column", "exa:reflux_column", "exa:condenser", "exa:reboiler", "exa:tee",
 	"exa:tank", "exa:pipe", "exa:pump", "exa:valve", "exa:vessel",

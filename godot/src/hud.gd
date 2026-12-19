@@ -46,6 +46,13 @@ var menu: Control
 var top: PanelContainer
 var vitals: PanelContainer
 var health_fill: StyleBoxFlat
+var health_warning: Label
+var world_mode: Label
+var survival_notice: Label
+var previous_hp := -1
+var previous_generation := -1
+var hurt_until := 0
+var worn_tool := false
 var held_until := 0
 var communications: VBoxContainer
 var log_panel: PanelContainer
@@ -86,7 +93,14 @@ func _ready() -> void:
 	top.offset_left = -16
 	top.offset_top = 16
 	top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	world_clock = label(top, "", 15)
+	var clock_row := HBoxContainer.new()
+	clock_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clock_row.add_theme_constant_override("separation", Palette.INSET)
+	top.add_child(clock_row)
+	world_mode = label(clock_row, "", Palette.CAPTION)
+	world_mode.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	world_mode.add_theme_color_override("font_color", Palette.MUTED)
+	world_clock = label(clock_row, "", Palette.BODY)
 	world_clock.add_theme_font_override("font", Palette.technical_font())
 	world_clock.add_theme_color_override("font_color", Palette.ACCENT)
 	vitals = _backplate(root, Control.PRESET_BOTTOM_LEFT)
@@ -96,15 +110,33 @@ func _ready() -> void:
 	var meters := VBoxContainer.new()
 	meters.add_theme_constant_override("separation", 4)
 	vitals.add_child(meters)
-	health = label(meters, "", 16)
+	meters.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	health_warning = label(meters, "", Palette.BODY)
+	health_warning.add_theme_font_override("font", Palette.display_font())
+	health_warning.add_theme_color_override("font_color", DANGER)
+	health = label(meters, "", Palette.EMPHASIS)
 	health.add_theme_font_override("font", Palette.technical_font())
 	health_bar = ProgressBar.new()
-	health_bar.custom_minimum_size = Vector2(160, 8)
+	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	health_bar.custom_minimum_size = Vector2(184, 7)
 	health_bar.show_percentage = false
 	health_fill = Palette.box(NORMAL, 0)
-	health_bar.add_theme_stylebox_override("background", Palette.box(Color("39434A"), 0))
+	health_bar.add_theme_stylebox_override("background", Palette.box(Palette.BORDER, 0))
 	health_bar.add_theme_stylebox_override("fill", health_fill)
 	meters.add_child(health_bar)
+	# The design workspace has its own CanvasLayer at 6. This readout must
+	# stay above it without receiving any GUI input or changing focus.
+	var warnings := CanvasLayer.new()
+	warnings.layer = 7
+	add_child(warnings)
+	survival_notice = label(warnings, "", Palette.BODY)
+	survival_notice.theme = theme
+	survival_notice.add_theme_font_override("font", Palette.display_font())
+	survival_notice.add_theme_stylebox_override("normal", Palette.box(Color(GRAPHITE, 0.96), 5))
+	survival_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	survival_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	survival_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	survival_notice.hide()
 	inventory_layer = Control.new()
 	root.add_child(inventory_layer)
 	inventory_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -113,7 +145,11 @@ func _ready() -> void:
 	inventory_layer.add_child(panel)
 	container_panel = panel
 	_build_communications(root)
-	reticle = label(root, "·", 24)
+	reticle = label(root, "·", Palette.BODY)
+	# Keep the symbol available to HUD readers. Font baselines vary, so draw
+	# the sight itself around the exact centre of the aiming ray.
+	reticle.visible_characters = 0
+	reticle.draw.connect(_draw_reticle)
 	reticle.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	reticle.offset_left = -20
 	reticle.offset_top = -20
@@ -124,7 +160,7 @@ func _ready() -> void:
 	reticle.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	reticle.grow_vertical = Control.GROW_DIRECTION_BOTH
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	interaction_hint = label(root, "", 15)
+	interaction_hint = label(root, "", Palette.BODY)
 	interaction_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	interaction_hint.offset_top = 32
 	interaction_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -143,19 +179,28 @@ func _ready() -> void:
 	hotbar.add_theme_constant_override("separation", 8)
 	hotbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hotbar)
-	held_name = label(hotbar,"空手",15)
+	held_name = label(hotbar, "", Palette.EMPHASIS)
+	held_name.add_theme_font_override("font", Palette.display_font())
+	held_name.clip_text = true
+	held_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	held_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	held_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for caption: Label in [held_name, interaction_hint, reticle]:
+	for caption: Label in [held_name, interaction_hint]:
 		caption.add_theme_color_override("font_outline_color", Color(GRAPHITE, 0.9))
 		caption.add_theme_constant_override("outline_size", 4)
+	var rail := PanelContainer.new()
+	rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rail.add_theme_stylebox_override("panel", Palette.box(Color(GRAPHITE, 0.80), 4))
+	hotbar.add_child(rail)
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 4)
+	bar.add_theme_constant_override("separation", 2)
 	bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hotbar.add_child(bar)
+	rail.add_child(bar)
 	for i in range(9):
 		var slot := ItemSlot.new()
+		slot.on_hud = true
+		slot.index = i
 		slot.number = str(i+1)
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		bar.add_child(slot)
@@ -209,6 +254,7 @@ func _build_death_screen(root: Control) -> void:
 
 func label(parent: Node, text: String, size: int) -> Label:
 	var result := Label.new()
+	result.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	result.text = text
 	result.add_theme_font_size_override("font_size", size)
 	parent.add_child(result)
@@ -271,11 +317,12 @@ func _layout_inventory(viewport_size: Vector2) -> void:
 	# The inventory centers itself in the full viewport. Reserve the chat row
 	# only for the backpack, leaving the chest's own fitting logic intact.
 	var reserved := communications.size.y + 8.0 if communications.visible else 0.0
-	var height := maxf(1.0, viewport_size.y - reserved - 32.0)
+	var warning_space := survival_notice.size.y if survival_notice.visible else 0.0
+	var height := maxf(1.0, viewport_size.y - reserved - warning_space - 32.0)
 	var panel_height := maxf(1.0, panel.size.y * panel.scale.y)
 	inventory_layer.pivot_offset = viewport_size * 0.5
 	inventory_layer.scale = Vector2.ONE * minf(1.0, height / panel_height)
-	inventory_layer.position.y = -reserved * 0.5
+	inventory_layer.position.y = (warning_space - reserved) * 0.5
 
 func button(parent: Node, text: String, callback: Callable) -> Button:
 	var result := Button.new()
@@ -285,6 +332,84 @@ func button(parent: Node, text: String, callback: Callable) -> Button:
 	result.pressed.connect(callback)
 	return result
 
+func _draw_reticle() -> void:
+	var center := reticle.size * 0.5
+	var ink := Color(GRAPHITE, 0.92)
+	var tint := reticle.get_theme_color("font_color")
+	if reticle.text != "×":
+		reticle.draw_circle(center, 3, ink, true, -1, true)
+		reticle.draw_circle(center, 1.6, tint, true, -1, true)
+	if reticle.text == "·": return
+	var diagonal := reticle.text == "×"
+	for i in 4:
+		var axis := Vector2.RIGHT.rotated(i * PI / 2 + (PI / 4 if diagonal else 0.0))
+		var start := center + axis * (0 if diagonal else 5)
+		var end := center + axis * 10
+		reticle.draw_line(start - axis, end + axis, ink, 4, true)
+		reticle.draw_line(start, end, tint, 2, true)
+
+func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
+	var now := Time.get_ticks_msec()
+	if not state.ready or previous_generation != state.generation:
+		previous_hp = -1
+		hurt_until = 0
+	elif state.hp < previous_hp:
+		hurt_until = now + 1800
+	previous_generation = state.generation
+	previous_hp = state.hp if state.ready else -1
+	var critical: bool = state.hp <= 30
+	var hurt := now < hurt_until
+	var status := "生命垂危" if critical else ("受伤" if hurt else "")
+	var tone := DANGER if critical or hurt else Palette.PAPER
+	vitals.visible = hotbar.visible
+	health_bar.value = state.hp
+	health_fill.bg_color = DANGER if critical else NORMAL
+	var reading := "HP %d/100" % state.hp
+	if state.get("flying", false): reading += "  飞行"
+	# Keep the bar length and reading position stable as warnings come and go.
+	health.text = reading
+	health_warning.text = status
+	health_warning.visible = not status.is_empty()
+	if health.get_theme_color("font_color") != tone:
+		health.add_theme_color_override("font_color", tone)
+	vitals.reset_size()
+	# Allow for platform font substitution at maximum UI scale.
+	var bottom := viewport_size.y - Palette.INSET
+	if vitals.position.x + vitals.size.x + Palette.GAP > hotbar.position.x:
+		bottom = hotbar.position.y - Palette.GAP
+	vitals.position.y = bottom - vitals.size.y
+
+	survival_notice.visible = state.ready and state.game_mode == "survival" and not menu.visible and not hotbar.visible
+	if survival_notice.visible:
+		survival_notice.text = "%s   HP %d/100" % [status if not status.is_empty() else "生存", state.hp]
+		if survival_notice.get_theme_color("font_color") != tone:
+			survival_notice.add_theme_color_override("font_color", tone)
+		survival_notice.reset_size()
+		survival_notice.position = Vector2((viewport_size.x - survival_notice.size.x) * 0.5, 4)
+
+func _update_hotbar(state: Dictionary, viewport_size: Vector2) -> void:
+	# The bridge reuses read-only arrays until their contents or the session changes.
+	if not is_same(last_inventory_slots, state.inventory_slots) or last_selected_slot != state.selected_slot:
+		var switched: bool = last_selected_slot != state.selected_slot
+		last_inventory_slots = state.inventory_slots
+		last_selected_slot = state.selected_slot
+		for i in hotbar_slots.size():
+			hotbar_slots[i].update_slot(last_inventory_slots[i], i == last_selected_slot, false, {})
+		var held: Dictionary = last_inventory_slots[last_selected_slot]
+		var caption: String = held.get("name", "空手")
+		worn_tool = ItemSlot.is_worn(held)
+		if held.has("durability"):
+			caption += "  ·  耐久 %d/%d" % [held.durability, held.durability_max]
+		if switched or caption != held_name.text:
+			held_until = Time.get_ticks_msec() + 1800
+			held_name.text = caption
+			held_name.add_theme_color_override("font_color", DANGER if worn_tool else Palette.PAPER)
+	var remaining := held_until - Time.get_ticks_msec()
+	held_name.visible = worn_tool or remaining > 0
+	held_name.modulate.a = 1.0 if worn_tool else clampf(remaining / 300.0, 0.0, 1.0)
+	hotbar.reset_size()
+	hotbar.position = Vector2((viewport_size.x - hotbar.size.x) * 0.5, viewport_size.y - hotbar.size.y - Palette.INSET)
+
 func update_state(state: Dictionary, captured: bool) -> void:
 	death_screen.visible = state.ready and state.get("dead",false) and not menu.visible
 	if death_screen.visible:
@@ -293,13 +418,19 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		death_title.text = "第 %d 代角色已死亡" % state.life_generation
 		death_status.text = state.container_error if successor_error.is_empty() else successor_error
 		death_status.visible = not death_status.text.is_empty()
-		for control in [panel,hotbar,top,vitals,communications,reticle,interaction_hint]: control.hide()
+		for control in [panel,hotbar,top,vitals,communications,reticle,interaction_hint,survival_notice]: control.hide()
+		previous_hp = -1
+		hurt_until = 0
+		last_selected_slot = -1
 		log_open = false
 		chat.clear()
 		return
 	successor_error = ""
 	var playing: bool = state.ready and not menu.visible and not equipment_open
 	var viewport_size := get_viewport().get_visible_rect().size
+	hotbar.visible = playing and not inventory_open and not container_open and not container_wanted
+	_update_hotbar(state, viewport_size)
+	_update_vitals(state, viewport_size)
 	communications.visible = playing and inventory_open and not container_open and not container_wanted
 	if not communications.visible:
 		log_open = false
@@ -318,41 +449,15 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		panel.update_view(state,container_open)
 		_layout_inventory(viewport_size)
 	else: panel.clear_selection()
-	hotbar.visible = playing and not inventory_open and not container_open and not container_wanted
-	# The bridge reuses read-only arrays until their contents or the session changes.
-	if not is_same(last_inventory_slots,state.inventory_slots) or last_selected_slot != state.selected_slot:
-		var switched: bool = last_selected_slot != state.selected_slot
-		last_inventory_slots = state.inventory_slots
-		last_selected_slot = state.selected_slot
-		for i in range(9): hotbar_slots[i].update_slot(last_inventory_slots[i],i == last_selected_slot,false,{})
-		var held: Dictionary = last_inventory_slots[last_selected_slot]
-		var caption: String = "空手" if held.is_empty() else held.name
-		if held.has("durability"):
-			caption += "  ·  耐久 %d/%d" % [held.durability, held.durability_max]
-		if switched or caption != held_name.text:
-			held_until = Time.get_ticks_msec() + 1800
-			held_name.text = caption
-	var remaining := held_until - Time.get_ticks_msec()
-	held_name.visible = remaining > 0
-	held_name.modulate.a = clampf(remaining / 300.0, 0.0, 1.0)
-	hotbar.reset_size()
-	hotbar.position = Vector2((viewport_size.x - hotbar.size.x) * 0.5, viewport_size.y - hotbar.size.y - 16)
-	vitals.visible = hotbar.visible
 	distant_loading.visible = log_open and not state.demo
 	distant_loading.text = "远景覆盖  %d%%" % floori(distant_coverage_ratio * 100.0)
-	health.text = "HP   %03d / 100" % state.hp if state.ready else ""
-	if state.get("flying", false): health.text += "  ·  飞行"
-	vitals.reset_size()
-	vitals.position.y = viewport_size.y - vitals.size.y - (88 if viewport_size.x < 928 else 16)
-	health_fill.bg_color = DANGER if state.hp <= 30 else NORMAL
 	world_clock.visible = state.ready and not state.demo and state.get("world_day", 0) > 0
 	top.visible = hotbar.visible and world_clock.visible
 	if world_clock.visible:
-		var mode := "生存 · 第 %d 代" % state.life_generation if state.game_mode == "survival" else "沙盒"
-		world_clock.text = "%s    ·    第 %d 天    %02d:%02d" % [mode, state.world_day, state.world_hour, state.world_minute]
+		world_mode.text = "生存 · 第 %d 代" % state.life_generation if state.game_mode == "survival" else "沙盒"
+		world_clock.text = "第 %d 天  %02d:%02d" % [state.world_day, state.world_hour, state.world_minute]
 		top.reset_size()
 		top.position.x = viewport_size.x - top.size.x - 16
-	health_bar.value = state.hp
 	var p: Vector3 = state.body_position
 	coordinates.text = "X %.1f   Y %.1f   Z %.1f" % [p.x, p.y, p.z]
 	if not is_same(last_journal,state.journal):
@@ -368,7 +473,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		if pipe_route.get("length",0) > 0: hint += " · %d 弯头 · %d 件管道" % [pipe_route.get("elbows",0),pipe_route.get("materials",0)]
 	elif not state.container_error.is_empty(): hint = state.container_error
 	elif not equipment_placement.is_empty():
-		hint = "%s · %s · 右键建造" % [equipment_placement.name,"可放置" if equipment_placement.valid else equipment_placement.reason]
+		hint = "%s · %s" % [equipment_placement.name, "右键建造" if equipment_placement.valid else equipment_placement.reason]
 		if equipment_placement.tank: hint += " · Ø%d × %d m / %.0f L · B 规格" % [equipment_placement.diameter,equipment_placement.height,equipment_placement.design_capacity_m3*1000]
 		var axis_count: int = equipment_placement.axis_count
 		if axis_count == 3: hint += " · %s 轴 / R 旋转" % ["X","Y","Z"][equipment_placement.axis]

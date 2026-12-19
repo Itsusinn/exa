@@ -224,8 +224,8 @@ func _refresh_details() -> void:
 	var current := int(preview_item.get("durability", 0))
 	durability.text = "%d / %d" % [current, maximum] if maximum > 0 else "—"
 	condition.modulate.a = 1.0 if maximum > 0 else 0.0
-	var tint := Palette.DANGER if current <= maximum * 0.2 else Palette.GOOD
-	durability.add_theme_color_override("font_color", tint if maximum > 0 else Palette.MUTED)
+	var tint := Slot.condition_color(preview_item) if maximum > 0 else Palette.MUTED
+	durability.add_theme_color_override("font_color", tint)
 	if maximum > 0:
 		condition.max_value = maximum
 		condition.value = current

@@ -152,15 +152,23 @@ func run() -> void:
 	scene._input(bag_key)
 	check(not scene.hud.chat.has_focus() and not scene.hud.log_open,"Escape releases chat focus and closes log")
 	scene._resume_game()
-	bag_key.keycode = KEY_9
-	scene._input(bag_key)
-	check(await settle(func(): return scene.state.selected_slot == 8),"number key selects ninth hotbar slot")
+	for index in [1,2,3,4,5,6,7,0,8]:
+		bag_key.keycode = KEY_1 + index
+		scene._input(bag_key)
+		check(await settle(func(): return scene.state.selected_slot == index), "number key selects slot %d" % (index+1))
+		check(scene.hud.hotbar_slots[index].selected and scene.hud.hotbar_slots[index].number == str(index+1), "selection matches key")
 	var old_fov: float = scene.camera.fov
 	var wheel := InputEventMouseButton.new()
 	wheel.pressed = true
 	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	scene._unhandled_input(wheel)
 	check(await settle(func(): return scene.state.selected_slot == 0),"wheel cycles hotbar from ninth to first")
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	scene._unhandled_input(wheel)
+	check(await settle(func(): return scene.state.selected_slot == 8),"wheel cycles hotbar from first to ninth")
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	scene._unhandled_input(wheel)
+	check(await settle(func(): return scene.state.selected_slot == 0),"wheel returns to supplies")
 	check(scene.camera.fov == old_fov,"hotbar wheel does not alter FOV")
 	check(await open_chest(),"crosshair E opens authoritative chest")
 	check(not scene.captured and scene.hud.container_panel.visible,"chest panel releases mouse")

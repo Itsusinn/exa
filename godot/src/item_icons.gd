@@ -1,0 +1,287 @@
+extends RefCounted
+
+const Palette = preload("res://src/interface_theme.gd")
+const BLOCKS := {
+	"exa:grass": Color("996e4b"), "exa:dirt": Color("996e4b"),
+	"exa:stone": Color("93999d"), "exa:moss_stone": Color("858b83"),
+	"exa:wood": Color("936338"), "exa:pine_wood": Color("674532"),
+	"exa:birch_wood": Color("e0dac4"), "exa:leaves": Color("629259"),
+	"exa:pine_leaves": Color("387560"), "exa:birch_leaves": Color("9bad52"),
+	"exa:plank": Color("c49058"), "exa:chest": Color("be7a38"),
+	"exa:sand": Color("e3c58c"), "exa:sandstone": Color("ce965b"),
+	"exa:gravel": Color("928b83"), "exa:clay": Color("bc7861"),
+	"exa:snow": Color("e2eff6"), "exa:ice": Color("84c8e2"),
+	"exa:basalt": Color("515763"), "exa:coal_ore": Color("92989d"),
+	"exa:iron_ore": Color("858c91"), "exa:copper_ore": Color("798488"),
+}
+const ORES := {
+	"exa:coal_ore": Color("262830"),
+	"exa:iron_ore": Color("f3ae75"),
+	"exa:copper_ore": Color("58ebbc"),
+}
+
+const STEEL := Color("a8babe")
+const DARK := Color("51666b")
+const BRASS := Color("daaa62")
+const COOL := Color("73c3de")
+const HOT := Color("ed9144")
+const ENAMEL := Color("468e81")
+
+# One 36-unit drawing, lit from the upper left. CanvasItem retains the commands
+# until the slot changes. Return false when the server supplies an unknown ID.
+static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bool:
+	if item_data.is_empty() or not rect.has_area():
+		return false
+	var key := str(item_data.get("item_id", ""))
+	var zoom := minf(rect.size.x, rect.size.y) / 36.0
+	canvas.draw_set_transform(rect.get_center(), 0, Vector2.ONE * zoom)
+	var known := true
+	if BLOCKS.has(key):
+		_block(canvas, key, BLOCKS[key])
+	elif key in ["exa:supplies", "exa:field_supplies"]:
+		_supplies(canvas, key == "exa:field_supplies")
+	elif key == "exa:crowbar":
+		_crowbar(canvas)
+	else:
+		known = _equipment(canvas, key)
+		if not known:
+			canvas.draw_arc(Vector2.ZERO, 14, 0, TAU, 32, Palette.MUTED, 2, true)
+			canvas.draw_string(Palette.technical_font(), Vector2(-7, 7), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Palette.PAPER)
+	canvas.draw_set_transform(Vector2.ZERO)
+	return known
+
+static func _block(c: Control, key: String, base: Color) -> void:
+	var top := base.lightened(0.26)
+	var log_block := key.ends_with("wood")
+	if log_block:
+		top = Color("e3ba7f")
+	elif key in ["exa:grass", "exa:moss_stone"]:
+		top = Color("8ab95a") if key == "exa:grass" else Color("809555")
+	c.draw_polygon(PackedVector2Array([
+		Vector2(-16,-8), Vector2(0,-16), Vector2(16,-8), Vector2(0,0)
+	]), PackedColorArray([top.lightened(0.18), top, top.darkened(0.12), top]))
+	if log_block:
+		for r in [5, 10]:
+			c.draw_polyline(PackedVector2Array([
+				Vector2(-r,-8), Vector2(0,-8-r*0.5), Vector2(r,-8),
+				Vector2(0,-8+r*0.5), Vector2(-r,-8)
+			]), Color("a07246"), 1.2, true)
+	elif ORES.has(key):
+		for point in [Vector2(-6,-8), Vector2(1,-12), Vector2(4,-6)]:
+			c.draw_line(point - Vector2(2,1), point + Vector2(2,1), ORES[key], 3, true)
+	elif key in ["exa:plank", "exa:chest"]:
+		for i in [-4, 4]:
+			c.draw_line(Vector2(-8+i,-12-i*0.5), Vector2(8+i,-4-i*0.5), base.darkened(0.2), 1.5, true)
+	elif key.ends_with("leaves") or key in ["exa:grass", "exa:moss_stone", "exa:gravel"]:
+		for i in 7:
+			var point := Vector2((i*7)%17 - 8, (i*3)%7 - 11)
+			c.draw_rect(Rect2(point, Vector2(3,2)), top.lightened(0.22) if i%2 else top.darkened(0.18))
+	for side in [-1, 1]:
+		var face := base if side < 0 else base.darkened(0.28)
+		var rise := Vector2(16 * side, -8)
+		c.draw_polygon(PackedVector2Array([
+			Vector2.ZERO, rise, rise + Vector2(0,17), Vector2(0,17)
+		]), PackedColorArray([face.lightened(0.08), face, face.darkened(0.22), face.darkened(0.12)]))
+		if key in ["exa:plank", "exa:chest", "exa:sandstone", "exa:clay"]:
+			for y in [5, 11]:
+				var seam := Vector2(0, y)
+				c.draw_line(seam, seam + rise, face.darkened(0.44), 1.5, true)
+			if key == "exa:sandstone":
+				for i in 3:
+					var start := rise * (0.3 if i%2 else 0.7) + Vector2(0, i*5.5)
+					c.draw_line(start, start + Vector2(0,5), face.darkened(0.4), 1.5)
+			if key == "exa:chest":
+				c.draw_line(rise * 0.82, rise * 0.82 + Vector2(0,17), Palette.BORDER, 3)
+				c.draw_line(Vector2(0,5), Vector2(0,5) + rise, Palette.INK, 2)
+				if side < 0:
+					c.draw_rect(Rect2(-11,-3,6,9), Palette.INK)
+					c.draw_rect(Rect2(-10,-2,4,7), BRASS)
+					c.draw_rect(Rect2(-10,-2,4,2), Palette.PAPER)
+		elif key == "exa:ice":
+			for x in [4, 9]:
+				c.draw_line(Vector2(x*side, 10-x), Vector2((x+4)*side, 3-x), Palette.PAPER, 1.5, true)
+		elif log_block and key != "exa:birch_wood":
+			for x in [3, 8, 13]:
+				var start: Vector2 = rise * (x / 16.0) + Vector2(0, x % 4)
+				c.draw_line(start, start + Vector2(0, 12), face.darkened(0.33), 2)
+		else:
+			for i in range(6):
+				var p := rise * ((i % 3) * 0.31 + 0.18) + Vector2(0, 4 + (i * 7) % 11)
+				var mark := face.lightened(0.18) if i % 2 else face.darkened(0.24)
+				if ORES.has(key) and i % 2 == 0:
+					var vein := Vector2(2 * side, -1)
+					c.draw_line(p - vein, p + vein, face.darkened(0.5), 5, true)
+					c.draw_line(p - vein, p + vein, ORES[key], 3.5, true)
+				elif key == "exa:birch_wood":
+					c.draw_rect(Rect2(p - Vector2(2,0), Vector2(4,1.5)), Palette.BORDER)
+				elif key.ends_with("leaves"):
+					var twig := Vector2(side * 1.4, -1.6 if key == "exa:pine_leaves" else 0.6)
+					c.draw_line(p - twig, p + twig, mark, 2.5, true)
+				else:
+					c.draw_circle(p, 1.9 if key == "exa:gravel" else 1, mark)
+			if key in ["exa:grass", "exa:moss_stone"]:
+				c.draw_line(Vector2(0,2), rise + Vector2(0,2), top.darkened(0.12), 4, true)
+	c.draw_line(Vector2.ZERO, Vector2(0,17), Color(1,1,1,0.19), 1)
+
+static func _supplies(c: Control, field: bool) -> void:
+	var fabric := Color("648b75") if field else Color("bb834b")
+	c.draw_rect(Rect2(-8,-14,12,7), DARK, false, 3)
+	c.draw_line(Vector2(-9,-15), Vector2(5,-15), STEEL, 1.6)
+	c.draw_colored_polygon(PackedVector2Array([
+		Vector2(-16,-7), Vector2(-11,-11), Vector2(16,-11), Vector2(11,-7)
+	]), fabric.lightened(0.34))
+	c.draw_colored_polygon(PackedVector2Array([
+		Vector2(11,-7), Vector2(16,-11), Vector2(16,9), Vector2(11,13)
+	]), fabric.darkened(0.44))
+	c.draw_rect(Rect2(-16,-7,27,20), fabric.darkened(0.18))
+	c.draw_rect(Rect2(-16,-7,27,9), fabric)
+	c.draw_line(Vector2(-16,2), Vector2(11,2), fabric.darkened(0.54), 2)
+	for x in [-13, 5]:
+		c.draw_line(Vector2(x+1.5,-7), Vector2(x+6.5,-11), DARK, 3, true)
+		c.draw_rect(Rect2(x,-7,3,20), Palette.INK)
+		c.draw_rect(Rect2(x-1,0,5,4), BRASS)
+		c.draw_rect(Rect2(x-1,0,5,1), Palette.PAPER)
+	c.draw_rect(Rect2(-8,1,11,3), Palette.PAPER)
+	if field:
+		c.draw_rect(Rect2(-4,-3,3,11), Palette.PAPER)
+
+static func _crowbar(c: Control) -> void:
+	var hook := PackedVector2Array([
+		Vector2(-14,14), Vector2(-10,12), Vector2(6,-11), Vector2(9,-14),
+		Vector2(13,-13), Vector2(15,-9), Vector2(12,-5)
+	])
+	c.draw_polyline(hook, Palette.INK, 6, true)
+	c.draw_polyline(hook, STEEL, 4, true)
+	c.draw_polyline(hook, Palette.PAPER, 1.3, true)
+	c.draw_line(Vector2(-9,10), Vector2(7,-12), Color("b14432"), 5, true)
+	c.draw_line(Vector2(-10,9), Vector2(6,-13), Palette.DANGER, 1.6, true)
+	c.draw_line(Vector2(-8,9), Vector2(-2,1), DARK, 6, true)
+	for i in 4:
+		var p := Vector2(-7,8) + Vector2(1.45,-2) * i
+		c.draw_line(p - Vector2(2,1.4), p + Vector2(2,1.4), Palette.INK, 1.3, true)
+	c.draw_line(Vector2(-16,15), Vector2(-13,13), Palette.INK, 1.4, true)
+
+static func _ellipse(c: Control, center: Vector2, radii: Vector2, color: Color) -> void:
+	var points := PackedVector2Array()
+	for i in 24:
+		points.append(center + Vector2.from_angle(TAU * i / 24.0) * radii)
+	c.draw_colored_polygon(points, color)
+
+# Horizontal pipe or shell, with a dark bore and a pair of raised flanges.
+static func _pipe(c: Control, y: float, radius: float, flange: Color) -> void:
+	var top := y - radius
+	var bottom := y + radius
+	var ridge := y - radius * 0.4
+	c.draw_rect(Rect2(-15,top,30,2*radius), STEEL)
+	c.draw_polygon(PackedVector2Array([
+		Vector2(-15,ridge), Vector2(15,ridge), Vector2(15,bottom), Vector2(-15,bottom)
+	]), PackedColorArray([Palette.PAPER, STEEL, DARK.darkened(0.4), DARK]))
+	for x in [-12, 11]:
+		for dx in [0, 2]:
+			_ellipse(c, Vector2(x + dx, y), Vector2(2.4,radius+2), flange.darkened(0.32) if dx else flange)
+		c.draw_rect(Rect2(x-1,top-2,4,2), flange.lightened(0.42))
+	_ellipse(c, Vector2(15,y), Vector2(2.4,radius), STEEL)
+	_ellipse(c, Vector2(15,y), Vector2(1.6,radius-1), Palette.INK)
+
+static func _drum(c: Control, radius: float, height: float) -> void:
+	var cap := Vector2(radius, radius * 0.34)
+	_ellipse(c, Vector2(0,height), cap, DARK)
+	c.draw_polygon(PackedVector2Array([
+		Vector2(-radius,-height), Vector2(radius,-height), Vector2(radius,height), Vector2(-radius,height)
+	]), PackedColorArray([STEEL, DARK, DARK.darkened(0.4), STEEL.darkened(0.1)]))
+	c.draw_rect(Rect2(-radius*0.75,-height,radius*0.3,2*height), Color(Palette.PAPER, 0.56))
+	_ellipse(c, Vector2(0,-height), cap, Palette.PAPER)
+
+static func _equipment(c: Control, key: String) -> bool:
+	match key:
+		"exa:column", "exa:reflux_column":
+			c.draw_rect(Rect2(-10,12,20,4), DARK)
+			c.draw_rect(Rect2(-14,-1,12,4), BRASS)
+			for y in [-11, 9]:
+				c.draw_rect(Rect2(3,y,9,3), STEEL)
+			if key == "exa:reflux_column":
+				var loop := PackedVector2Array([Vector2(4,-12), Vector2(15,-12), Vector2(15,-2), Vector2(4,-2)])
+				c.draw_polyline(loop, ENAMEL, 4)
+				c.draw_polyline(loop, Palette.GOOD, 1.5)
+			_drum(c, 6, 13)
+			for y in [-7,0,7]:
+				c.draw_rect(Rect2(-7,y,14,2), BRASS)
+				c.draw_rect(Rect2(-6,y,4,1), Palette.PAPER)
+		"exa:tank":
+			c.draw_rect(Rect2(8,5,8,4), STEEL)
+			_drum(c, 12, 11)
+			_ellipse(c, Vector2(0,-11), Vector2(10,3), DARK)
+			c.draw_rect(Rect2(-4,-7,6,17), Palette.INK)
+			c.draw_rect(Rect2(-3,0,4,9), Palette.GOOD)
+			for y in [-5,0,5]:
+				c.draw_rect(Rect2(2,y,3,1), Palette.PAPER)
+		"exa:vessel":
+			_ellipse(c, Vector2(0,8), Vector2(11,7), DARK)
+			_drum(c, 11, 8)
+			_ellipse(c, Vector2(0,-9), Vector2(11,6), STEEL)
+			_ellipse(c, Vector2(-2,-12), Vector2(6,2), Palette.PAPER)
+			c.draw_rect(Rect2(-12,3,24,3), BRASS)
+			c.draw_circle(Vector2(1,-4), 6, DARK)
+			c.draw_circle(Vector2(1,-4), 4.5, Palette.PAPER)
+			c.draw_line(Vector2(1,-3), Vector2(3,-7), Palette.INK, 2, true)
+		"exa:heat_exchanger":
+			c.draw_rect(Rect2(-12,-10,24,21), DARK)
+			for x in range(-11,12,4):
+				c.draw_rect(Rect2(x,-11,2,23), STEEL)
+				c.draw_rect(Rect2(x,-11,2,3), Palette.PAPER)
+			for side in [-1,1]:
+				var tint := COOL if side > 0 else HOT
+				c.draw_rect(Rect2(-16,5*side-2,32,4), Palette.INK)
+				c.draw_line(Vector2(-16,5*side), Vector2(16,5*side), tint, 3)
+				c.draw_colored_polygon(PackedVector2Array([
+					Vector2(13*side,5*side), Vector2(5*side,0), Vector2(5*side,10*side)
+				]), tint)
+		"exa:condenser", "exa:reboiler":
+			for x in [-9, 9]:
+				c.draw_rect(Rect2(x-2,6,4,7), DARK)
+				c.draw_rect(Rect2(x-3,12,6,2), STEEL)
+			if key == "exa:reboiler":
+				c.draw_rect(Rect2(1,-15,4,11), STEEL)
+				c.draw_circle(Vector2(3,-7), 6, BRASS)
+			else:
+				for x in [-6,6]:
+					c.draw_rect(Rect2(x-2,-12,4,12), COOL)
+					c.draw_rect(Rect2(x-3,-12,6,2), Palette.PAPER)
+			_pipe(c, 2, 6, HOT if key == "exa:reboiler" else COOL)
+		"exa:pipe_rack":
+			for x in [-11,11]:
+				c.draw_rect(Rect2(x-2,-4,4,18), DARK)
+				c.draw_rect(Rect2(x-2,-4,1.5,18), STEEL)
+				c.draw_rect(Rect2(x-5,12,10,3), STEEL)
+			c.draw_rect(Rect2(-16,-3,32,5), BRASS)
+			c.draw_rect(Rect2(-16,-3,32,1.5), Palette.PAPER)
+			c.draw_circle(Vector2(0,-8), 7, STEEL)
+			c.draw_circle(Vector2(0,-8), 4.5, Palette.INK)
+		"exa:tee":
+			_pipe(c, 5, 5, DARK)
+			c.draw_rect(Rect2(-5,-11,10,17), ENAMEL)
+			c.draw_rect(Rect2(-4,-11,2,16), Palette.GOOD)
+			_ellipse(c, Vector2(0,-10), Vector2(8,3), DARK)
+			_ellipse(c, Vector2(0,-12), Vector2(8,3), STEEL)
+			_ellipse(c, Vector2(0,-12), Vector2(5,2), Palette.INK)
+		"exa:pipe":
+			_pipe(c, 0, 5, DARK)
+		"exa:valve":
+			_pipe(c, 5, 4, DARK)
+			c.draw_circle(Vector2(0,5), 7, BRASS)
+			c.draw_circle(Vector2(-2,3), 3, BRASS.lightened(0.45))
+			c.draw_rect(Rect2(-2,-10,4,11), STEEL)
+			_ellipse(c, Vector2(0,-10), Vector2(10,5), Color("c04c38"))
+			_ellipse(c, Vector2(0,-11), Vector2(7,2), Palette.INK)
+			c.draw_circle(Vector2(0,-11), 2.5, Palette.PAPER)
+		"exa:pump":
+			c.draw_rect(Rect2(-12,9,24,5), DARK)
+			c.draw_rect(Rect2(-12,9,24,2), STEEL)
+			_pipe(c, 0, 4, DARK)
+			c.draw_circle(Vector2.ZERO, 11, ENAMEL)
+			c.draw_arc(Vector2.ZERO, 10, PI, TAU, 16, Palette.GOOD, 2, true)
+			c.draw_circle(Vector2.ZERO, 8, DARK.darkened(0.4))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(-3,-5), Vector2(5,0), Vector2(-3,5)]), BRASS)
+		_:
+			return false
+	return true
