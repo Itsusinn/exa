@@ -108,7 +108,8 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 - 空密闭罐或再沸器可用 `/industry charge 1 1500 1500 330` 装入正丁烷和正戊烷（mol、mol、K）。`/industry heat 1 100000` 输入热量（J），负值冷却。注排、热量和泵功分别记账。
 - 双流换热器只交换热量。再沸器、冷凝器各需独立的供水罐、泵阀和回水罐。按 E 逐台启用同组单元，泵阀另控。冷凝可能不完全，三通仅支持单入口双出口液体分流。停用单元或物性超出范围时整组暂停并保留库存。
-- 按 J 计算、保存或导入二元稳态设计，持塔按 B 确认规格。设计支持 2–12 块理想板。建塔只校验结构参数，两种塔均可检查接管，含塔管组仍暂停，尚不支持连续蒸馏。
+- 按 J 打开正丁烷 / 正戊烷稳态设计器。设定 2–12 块理想板、进料和分离参数后点击「计算设计」。点击塔板、温度或组成曲线查看该级读数，再用 ↑ ↓ 切换。塔板从上往下编号，再沸器另列。「逐级数据与复核」可查看流量、组成和残差。
+- 结果列出馏出液正丁烷纯度、塔底液正戊烷纯度和冷热负荷。修改工艺参数后，标题栏标明图表仍显示上次结果，重新计算可更新。塔径只影响建造。保存和「用于建造」采用当前参数，导入可恢复已保存的参数，均无需求解成功。持塔按 B 确认规格。两种塔均可检查接管，含塔管组仍暂停，尚不支持连续蒸馏。
 
 ## 昼夜、天气与世界音频
 
@@ -280,6 +281,8 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 在源码目录用同一无窗口命令运行 `res://tests/hud.gd`，检查准星、生命提示、耐久阈值、面板避让、物品中文名、分类、缺失数据和图标绘制路径。`res://tests/item_visual_v6.gd` 另外检查手持与掉落物的三维模型。
 
 运行 `godot --headless --audio-driver Dummy --path godot --script res://tests/industry_preview.gd` 检查接口方向、材质隔离、提示优先级与缩放布局。用 `just godot-industry` 和 `just godot-industry-route` 检查单人建拆、两点铺管、取消和重开。透明排序、轮廓辨识度与手部遮挡留给图形验收。
+
+运行 `godot --headless --audio-driver Dummy --path godot --script res://tests/distillation.gd` 检查稳态求解、图表联动、导入、缩放、取消及范围外诊断。用 `just godot-column` 和 `just godot-column-loop` 分别准备隔离测试数据并检查两种塔的建造与接管。
 
 图形检查需要实际 GPU 会话。需要截图时可在专用桌面运行 `& $env:GODOT_BIN --path godot --script res://tests/containers.gd`。游戏会捕获鼠标，需保持窗口在前台。测试切换 1280×720 和 800×500，将 HUD、背包、箱子及日志的游戏画面保存到 `CONTAINER_CAPTURE_DIR`。宽屏截图为 1152×720，不含窗口两侧的黑边。
 

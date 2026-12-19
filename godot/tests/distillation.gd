@@ -9,6 +9,91 @@ func check_panel_layout(context: String) -> void:
 	check(viewport.encloses(scene.distillation.close_button.get_global_rect()),context+": close button stays inside viewport")
 	check(scene.distillation.panel.get_global_rect().encloses(scene.distillation.close_button.get_global_rect()),context+": close button stays inside panel")
 
+func check_empty(context: String) -> void:
+	var view = scene.distillation
+	check(view.profile.rows.is_empty() and view.profile.selected == -1 and view.stages.get_root() == null,context+": no plot or stage data")
+	check(not view.metrics.visible and view.summary.text.is_empty() and view.audits.text.is_empty() and view.details_button.disabled,context+": no stale values or audit")
+
+func click_chart(point: Vector2) -> void:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = scene.distillation.profile.global_position + point
+	for down in [true,false]:
+		click.pressed = down
+		root.push_input(click,true)
+
+func check_report(result: Dictionary) -> void:
+	var view = scene.distillation
+	var chart = view.profile
+	check(view.values[0].text == "%.3f %%" % (100*result.distillate_butane_fraction) and view.values[1].text == "%.3f %%" % (100*(1-result.bottoms_butane_fraction)),"both product purities use returned binary fractions")
+	check(view.values[2].text == "%.4f kW" % (result.condenser_duty_w/1000) and view.values[3].text == "%.4f kW" % (result.reboiler_duty_w/1000),"heat duties retain four decimal places in kW")
+	check(chart.selected == result.spec.feed_tray-1 and chart.rows == result.stages,"initial highlight is submitted feed and all points come from server")
+	check(chart.point(0,0).x < chart.point(result.spec.trays,0).x and chart.point(0,1).x > chart.point(result.spec.trays,1).x and chart.point(0,2).x > chart.point(0,1).x,"default temperature and composition curves follow distinct returned trends")
+	view.fields.trays.value = 2
+	check(chart.trays == result.spec.trays and chart.feed == result.spec.feed_tray and view.result_note.text.contains("参数已修改"),"changed tray count cannot mix draft geometry with completed profiles")
+	view.fields.trays.value = result.spec.trays
+	view.fields.feed_tray.value = result.spec.feed_tray
+	view.fields.diameter.value = 6
+	check(view.result_note.text.contains("匹配"),"geometry-only diameter leaves result current")
+	var saved: Dictionary = view.column_draft()
+	view._save_design()
+	view.fields.trays.value = 12
+	view.fields.feed_tray.value = 11
+	view.fields.feed_temperature_k.value = 344.15
+	view.fields.pressure_pa.value = 700
+	view.fields.diameter.value = 3
+	view._load_design()
+	check(view.column_draft() == saved and view.result_note.text.contains("匹配") and chart.rows == result.stages,"import restores draft and geometry without replacing the report")
+	view.fields.diameter.value = 2
+	await check_panel_layout("chart interaction")
+	click_chart(Vector2(chart.TOWER,chart.stage_y(0)))
+	check(chart.selected == 0 and view.stages.get_selected().get_index() == 0,"clicking first tray selects first table row")
+	for series in 3:
+		var i: int = result.spec.trays - series
+		click_chart(chart.point(i,series))
+		check(chart.selected == i and view.stages.get_selected().get_index() == i and view.reading.text.contains("%.2f K" % result.stages[i].temperature_k),"plot %d selects matching stage and temperature" % series)
+	var arrow := InputEventKey.new()
+	arrow.pressed = true
+	arrow.keycode = KEY_DOWN
+	root.push_input(arrow)
+	arrow.pressed = false
+	root.push_input(arrow)
+	check(chart.selected == result.spec.trays-1,"focused plot uses arrows")
+	view.stages.get_root().get_child(result.spec.trays).select(0)
+	check(chart.selected == result.spec.trays and view.reading.text.contains("再沸器"),"table selects separate reboiler on profile")
+	var menu = scene.hud.menu
+	var initial_size := root.size
+	var initial_scale: int = menu.ui_scale.selected
+	for dimensions in [Vector2i(800,500),Vector2i(1280,720),Vector2i(1280,800)]:
+		root.size = dimensions
+		for index in 4:
+			menu.ui_scale.select(index)
+			menu._apply_ui_scale()
+			view.update_view(scene)
+			view.scroll.scroll_vertical = 0
+			for frame in 5: await process_frame
+			var tag := "%s / %d" % [dimensions,index]
+			var area: Rect2 = view.scroll.get_global_rect()
+			var bounds: Rect2 = view.panel.get_global_rect()
+			check(root.get_visible_rect().encloses(bounds) and bounds.encloses(view.close_button.get_global_rect()) and bounds.encloses(view.result_note.get_global_rect()),tag+" header and footer")
+			check(view.workspace.size.x <= area.size.x and view.inputs.size.x <= area.size.x and view.report.size.x <= area.size.x,tag+" fits horizontally")
+			check(not view.inputs.get_global_rect().intersects(chart.get_global_rect()) and not chart.get_global_rect().intersects(view.metrics.get_global_rect()),tag+" columns do not overlap")
+			check(view.workspace.vertical == (index == 3 or (index == 0 and dimensions.y == 500)),tag+" compact groups follow logical width")
+			check(view.fields.values().all(func(field): return area.encloses(field.get_global_rect())),tag+" all editable inputs visible")
+			view._show_report()
+			for frame in 2: await process_frame
+			check(area.encloses(chart.get_global_rect()) and area.encloses(view.values[3].get_global_rect()),tag+" diagram and heat duties visible together")
+			check(area.encloses(view.reading.get_global_rect()),tag+" selection stays visible below profile")
+			view.details_button.pressed.emit()
+			for frame in 2: await process_frame
+			check(area.encloses(view.audits.get_global_rect()) and area.encloses(view.stages.get_global_rect()),tag+" all table columns and audit reachable")
+	root.size = initial_size
+	menu.ui_scale.select(initial_scale)
+	menu._apply_ui_scale()
+	view.update_view(scene)
+	view.scroll.scroll_vertical = 0
+	for frame in 5: await process_frame
+
 func settle(until: Callable) -> bool:
 	for i in range(3000):
 		scene._process(0.0)
@@ -36,11 +121,13 @@ func finish() -> void:
 	quit(1 if failed else 0)
 
 func run() -> void:
-	path = ProjectSettings.globalize_path("res://../target/godot-distillation-%d/world3d.bin" % Time.get_ticks_usec())
+	path = ProjectSettings.globalize_path("res://../target/godot-distillation-%d-%d/world3d.bin" % [OS.get_process_id(),Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	OS.set_environment("EXA_SAVE_PATH",path)
 	OS.set_environment("EXA_CERT_PATH",path.get_base_dir().path_join("server.cert.der"))
 	OS.set_environment("EXA_IDENTITY_PATH",path.get_base_dir().path_join("design-client.uuid"))
+	OS.set_environment("EXA_SETTINGS_PATH",path.get_base_dir().path_join("settings.cfg"))
+	OS.set_environment("EXA_COLUMN_DESIGN_PATH",path.get_base_dir().path_join("design.json"))
 	scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
@@ -78,6 +165,14 @@ func run() -> void:
 		await finish()
 		return
 	await check_panel_layout("inputs")
+	check_empty("new workspace")
+	var draft: Dictionary = scene.distillation.draft()
+	scene.distillation.fields.trays.value = 12
+	scene.distillation.fields.feed_tray.value = 12
+	await process_frame
+	check(scene.distillation.profile.trays == 12 and scene.distillation.profile.feed == 12,"draft diagram follows last feed at maximum tray count")
+	scene.distillation.fields.trays.value = draft.trays
+	scene.distillation.fields.feed_tray.value = draft.feed_tray
 	await screenshot("distillation-inputs.png")
 	scene.distillation.calculate.pressed.emit()
 	check(scene.bridge.distillation_state().pending,"accepted queue submission enters pending")
@@ -88,6 +183,7 @@ func run() -> void:
 	scene._process(0.0)
 	check(not scene.bridge.distillation_state().has("result"),"cancelled request cannot publish a late result")
 	check(scene.distillation.status.text.contains("取消"),"cancelled status is visible")
+	check_empty("cancellation")
 	await screenshot("distillation-cancelled.png")
 	key(KEY_ESCAPE)
 	check(not scene.distillation.opened and not scene.hud.menu.visible,"Escape closes design before pause menu")
@@ -112,6 +208,7 @@ func run() -> void:
 	check(scene.distillation.result_note.text.contains("参数已修改"),"editing marks the result as belonging to old parameters")
 	check(scene.bridge.distillation_state().result.spec.reflux_ratio == 2,"editing cannot rewrite accepted result inputs")
 	scene.distillation.fields.reflux_ratio.value = 2
+	await check_report(result)
 	if failed:
 		await finish()
 		return
@@ -131,6 +228,7 @@ func run() -> void:
 	scene.distillation.fields.pressure_pa.value = 100
 	scene.distillation.fields.butane_fraction.value = 0.99
 	scene.distillation.calculate.pressed.emit()
+	check_empty("replacement request")
 	if not await expect(func(): return not scene.bridge.distillation_state().pending,"unsupported design terminates with diagnostic"): return
 	check(scene.bridge.distillation_state().get("status","") == "failed","no converged out-of-domain result is published")
 	check(not scene.bridge.distillation_state().has("result") and not scene.distillation.status.text.is_empty(),"failure shows a diagnostic without partial stages")
@@ -139,6 +237,7 @@ func run() -> void:
 		await finish()
 		return
 	check(scene.distillation.status.text.contains("诊断：") and scene.distillation.status.text.contains("气液平衡"),"scientific failure explains the cause in Chinese and preserves the diagnostic")
+	check_empty("out-of-domain failure")
 	await check_panel_layout("failure")
 	await screenshot("distillation-failure.png")
 	scene.distillation.fields.pressure_pa.value = 400
