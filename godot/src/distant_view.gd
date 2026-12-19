@@ -174,7 +174,7 @@ func _refresh_state() -> void:
 	if compact_poll: _poll_tiles(previous,plan_changed)
 	else: _legacy_revisions()
 	if snapshot.get("epoch",0)>0 and not horizon_applied:
-		WorldLighting.apply_distance_horizon(world.environment)
+		WorldLighting.apply_distance_horizon(world.environment,world.v9_enabled)
 		world.camera.far = 2048.0
 		horizon_applied = true
 

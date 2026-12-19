@@ -200,6 +200,10 @@ func check_gi_cancel() -> void:
 		if scene.state.get("ready",false) and not scene._gi_pending: break
 	check(scene.state.get("ready",false) and not scene._gi_pending and scene.terrain_nodes.size()>0, "demo ready")
 	check(not scene.environment.sdfgi_enabled and scene._gi_fill.is_empty(), "disabled GI never starts fill")
+	if scene.v9_enabled:
+		check_atmosphere()
+	else:
+		check(not scene.atmosphere and not scene.environment.volumetric_fog_enabled, "legacy lighting")
 	var sky: Sky = scene.environment.sky
 	menu.gi_toggle.button_pressed = true
 	await process_frame
@@ -213,3 +217,22 @@ func check_gi_cancel() -> void:
 	await process_frame
 	scene._disconnect_game()
 	check(not RenderingServer.frame_post_draw.is_connected(scene._step_gi_fill), "disconnect cancels transition")
+	check(not scene.environment.volumetric_fog_enabled and not scene.water_material.get_shader_parameter("sky_reflection"), "disconnect clears atmosphere")
+
+func check_atmosphere() -> void:
+	var env: Environment = scene.environment
+	var sky := env.sky
+	var lights: Array = scene.atmosphere.get_children()
+	var water: ShaderMaterial = scene.water_material
+	check(not scene.atmosphere.visible and lights.size()==2, "no bounce on direct fallback")
+	for level in [0,1,2,3,0]:
+		choose(menu.quality,level)
+		scene.present_weather_at(82800,0.25)
+		check(env.volumetric_fog_enabled == (level>=2), "volume budget")
+		check(scene.atmosphere.visible == (level!=0), "bounce follows GI")
+		check(env.tonemap_exposure==1.0 and env.sky==sky and lights==scene.atmosphere.get_children(), "stable sky, exposure and lights")
+		check(water.get_shader_parameter("sky_reflection") and water.get_shader_parameter("sky_weather").x==0.0,"moonlit reflection")
+		for light in lights:
+			check(not light.shadow_enabled and light.light_bake_mode==Light3D.BAKE_DISABLED and light.light_specular==0.0, "diffuse only")
+	choose(menu.quality,2)
+	menu.gi_toggle.button_pressed = false

@@ -8,6 +8,12 @@ const STEP := 2.0
 var _environment: Environment
 var _water: ShaderMaterial
 var _daylight := 1.0
+var dusk_weight := 0.0
+var storm_weight := 0.0
+var daylight: float:
+	get: return _daylight
+var active: bool:
+	get: return _active and _environment.sky == _sky
 var _water_light := -1.0
 var _sun: DirectionalLight3D
 var _baseline: Sky
@@ -99,6 +105,8 @@ func _update_sky(seconds: float, cloud: float, precipitation: float, wind: float
 	_set_water_daylight(day)
 	var dusk := 1.0 - smoothstep(0.0, 0.30, absf(solar.y))
 	var storm := maxf(cloud * cloud, precipitation)
+	dusk_weight = dusk
+	storm_weight = storm
 	var warm := Color("ff995c").lerp(_color, smoothstep(0.0, 0.49, solar.y))
 	_sun.light_color = Color("aecaff") if moon else warm
 	var direct := 0.16 if moon else _energy * (1.0 + 0.10 * smoothstep(0.62, 0.84, solar.y))

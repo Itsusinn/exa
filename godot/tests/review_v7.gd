@@ -7,6 +7,8 @@ func run() -> void:
 	var water_cycle := "--water-cycle" in OS.get_cmdline_user_args()
 	if water_cycle:
 		folder = ProjectSettings.globalize_path("res://../target/v7-water/")
+		var output := preload("res://src/app_config.gd").environment("VISUAL_PATH")
+		if not output.is_empty(): folder = output.path_join("water-cycle/")
 	var path := folder + str(Time.get_unix_time_from_system()) + "/"
 	DirAccess.make_dir_recursive_absolute(path)
 	for key in ["SAVE", "CERT", "IDENTITY", "SETTINGS"]:

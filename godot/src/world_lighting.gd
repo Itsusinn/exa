@@ -124,7 +124,7 @@ static func apply_atmosphere(environment: Environment, enhanced: bool = true) ->
 
 ## The hierarchy covers the 2048m camera range. Keep local views clear and blend
 ## only toward the outer horizon. Loading gaps remain explicit pending coverage.
-static func apply_distance_horizon(environment: Environment) -> void:
+static func apply_distance_horizon(environment: Environment, layered := false) -> void:
 	apply_atmosphere(environment,true)
 	environment.fog_depth_begin = 320.0
 	environment.fog_depth_end = 1950.0
@@ -133,3 +133,10 @@ static func apply_distance_horizon(environment: Environment) -> void:
 	# Match the view-dependent sky radiance instead of leaving a bright silhouette
 	# against the darker lower hemisphere when distant geometry reaches full fog.
 	environment.fog_aerial_perspective = 1.0
+	if layered:
+		# Retain silhouette contrast even at the limit. Start a gentle cool
+		# aerial tint earlier, leaving the entire interactive radius clear.
+		environment.fog_depth_begin = 52.0
+		environment.fog_depth_curve = 0.58
+		environment.fog_density = 0.68
+		environment.fog_aerial_perspective = 0.74

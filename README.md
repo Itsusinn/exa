@@ -121,11 +121,24 @@ Forward+ 默认随世界日历改变日月、阴影、云层和环境反射。�
 
 设置中的世界音量和静音只控制风、水流、树冠、雨、鸟鸣及本人脚步，失焦时停止播放。启动前设置 `EXA_V7=0` 并重启可恢复 V6 静态日光、静态云和无世界音频，移除变量后重启恢复默认。
 
+V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠加低强度漫反射并保留暗部纹理。曝光固定。阴影高、极高两档分别计算近处 38、58 米内的体积光，中低档关闭体积光，低档仍使用直射回退。远景按距离逐渐染上天色，加载未完成时仍会看到边界。启动前设置 `EXA_V9=0` 可对照 V8 光照，`EXA_V7=0` 同时关闭 V9。
+
 近处水面按不透明河床的视线深度改变透光率，波纹只改变法线。侧壁保持不透明，远处渐变回粗网格水色。没有水下视效、动态流体或游泳。
 
-透明水面使用天空反射和太阳高光，没有精确的岸边倒影。工业金属保留 [Godot 屏幕空间反射](https://docs.godotengine.org/en/stable/tutorials/3d/environment_and_post_processing.html#screen-space-reflections-ssr)，只能反映屏幕内可见的不透明几何，屏外物体和透明水面不会出现在 SSR 中。
+透明水面保留太阳高光，V9 近水按波纹方向、昼夜和云雨近似天空反射，降低 GI 恢复时的明暗跳变。没有精确的云层和岸边倒影。工业金属保留 [Godot 屏幕空间反射](https://docs.godotengine.org/en/stable/tutorials/3d/environment_and_post_processing.html#screen-space-reflections-ssr)，只能反映屏幕内可见的不透明几何，屏外物体和透明水面不会出现在 SSR 中。
 
 ## 验证
+
+**V9 光影短测**　在 Windows 桌面完成 `just build` 和 `godot --headless --path godot --import`，使用干净的 EXA/CDDA 环境。下列命令逐条运行，逐次检查退出码和日志，出现设备丢失或驱动错误立即停止。把 `EXA_V9` 改为 `0` 后重复前两项，比较同机位 PNG、GPU 耗时和河面逐帧 `river.csv`。每次在 `target/v9/` 创建独立世界、身份、证书和设置。最后一项沿用 V8 的输出目录、采样帧数与断言，仅显式选择诊断限帧。
+
+```powershell
+$env:EXA_V7 = '1'
+$env:EXA_V9 = '1'
+$view = @('--path','godot','--audio-driver','Dummy','--disable-vsync','--max-fps','60','--accurate-breadcrumbs','--resolution','1280x800')
+godot @view --script res://tests/review_v9.gd
+godot @view --script res://tests/review_v9.gd -- --river
+godot @view --script res://tests/quality_gi.gd -- --diagnostic-60
+```
 
 **V8 性能基准**　2026-12-19 在 RX 7900 XTX 上以 120 FPS 上限运行场景测试曾发生 Vulkan 设备丢失。后续地形和 GI 短测未复现，原因仍待查。使用 Windows 桌面的独立 PowerShell，确保 .NET SDK 8 优先，关闭占用扩展 DLL 的实例，保持游戏窗口前台。使用干净的 EXA/CDDA 环境，逐次检查日志和 JSON，出现设备丢失时停止后续运行。
 

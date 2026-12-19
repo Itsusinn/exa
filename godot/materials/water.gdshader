@@ -3,6 +3,9 @@ render_mode blend_mix, diffuse_burley, specular_schlick_ggx;
 #include "res://materials/weather.gdshaderinc"
 uniform float rain_rate = 0.0;
 uniform float water_daylight : hint_range(0.0, 1.0) = 1.0;
+uniform bool sky_reflection = false;
+uniform float probe_fill = 0.0;
+uniform vec4 sky_weather; // daylight, storm, twilight and local sky access
 
 // Each ring dies within its jittered cell. Overlap two offset lattices
 // so quiet gaps do not line up along block or section boundaries.
@@ -91,4 +94,21 @@ void fragment() {
     // under a dark sky. Fade the correction out with the near wave normals.
     float night = (1.0 - water_daylight) * (1.0 - far_fade);
     SPECULAR = mix(0.357, 0.5, far_fade) * (1.0 - 0.70 * night);
+    if (sky_reflection) {
+        // Keep the direct shadowed GGX glints. Replace most probe-dependent
+        // indirect light by a low-frequency sky fit on the exposed top.
+        float day = sky_weather.x;
+        float storm = sky_weather.y;
+        float facing = clamp(reflect(mat3(INV_VIEW_MATRIX) * (-VIEW), n).y, 0.0, 1.0);
+        vec3 horizon = mix(vec3(0.062, 0.089, 0.156), vec3(0.596, 0.665, 0.712), day);
+        horizon = mix(horizon, vec3(0.97, 0.38, 0.16), sky_weather.z * 0.38 * (1.0 - storm));
+        vec3 zenith = mix(vec3(0.009, 0.019, 0.052), vec3(0.101, 0.246, 0.477), day);
+        vec3 sky = mix(zenith, horizon, exp(-3.7 * facing));
+        sky = mix(sky, vec3(0.073, 0.088, 0.115) + day * vec3(0.29, 0.32, 0.35), storm);
+        float mask = top * (1.0 - far_fade);
+        AO = 1.0 - 0.94 * mask;
+        ALBEDO *= 1.0 - 0.50 * probe_fill * mask;
+        SPECULAR = mix(0.357, 0.5, far_fade);
+        EMISSION = mask * sky_weather.w * (sky * (0.022 + 0.70 * grazing) + body * mix(0.19, 0.37, day));
+    }
 }

@@ -14,6 +14,9 @@ const FirstPersonView = preload("res://src/first_person_view.gd")
 const ActionEffects = preload("res://src/action_effects.gd")
 var v6_enabled := preload("res://src/app_config.gd").environment("V6") != "0"
 var v7_enabled := preload("res://src/app_config.gd").environment("V7") != "0"
+var v9_enabled := v7_enabled and preload("res://src/app_config.gd").environment("V9") != "0"
+const Atmosphere = preload("res://src/atmosphere.gd")
+var atmosphere: Atmosphere
 var weather_driver := preload("res://src/weather_driver.gd").new()
 var weather_views: Array[Node] = []
 var weather_frame: Dictionary = {}
@@ -128,6 +131,11 @@ func _ready() -> void:
 			add_child(view)
 			view.setup(self)
 			weather_views.append(view)
+		if v9_enabled:
+			atmosphere = Atmosphere.new()
+			add_child(atmosphere)
+			atmosphere.setup(self,weather_views[0])
+			weather_views.append(atmosphere)
 	hud.menu.quality_changed.connect(_apply_graphics_quality)
 	_apply_graphics_quality(hud.menu.shadows.selected, hud.menu.particles.selected)
 	get_tree().auto_accept_quit = false
@@ -156,6 +164,7 @@ func _ready() -> void:
 func _apply_graphics_quality(shadow: int, particles: int) -> void:
 	const Quality = preload("res://src/quality.gd")
 	Quality.apply_shadow(sun, shadow)
+	if atmosphere: atmosphere.set_quality(shadow)
 	for view in weather_views:
 		if view.has_method("set_particle_density"):
 			view.set_particle_density(Quality.DENSITIES[particles])
@@ -228,6 +237,9 @@ func _step_gi_fill() -> void:
 		return
 	# Accumulation advances by rendered frames even at low frame rates.
 	var weight := sun.light_energy * pow(1.0 - _gi_frame / 36.0, 2)
+	if atmosphere:
+		weight *= atmosphere.fill_scale()
+		atmosphere.set_fill(weight)
 	_gi_fill[0].position = camera.position + Vector3.UP * 20.0
 	_gi_fill[1].position = camera.position - Vector3.UP * 8.0
 	_gi_fill[0].light_energy = 0.79 * weight
@@ -235,6 +247,7 @@ func _step_gi_fill() -> void:
 	_gi_frame += 1
 
 func _stop_gi_fill() -> void:
+	if atmosphere: atmosphere.set_fill(0.0)
 	if RenderingServer.frame_post_draw.is_connected(_step_gi_fill):
 		RenderingServer.frame_post_draw.disconnect(_step_gi_fill)
 	for light in _gi_fill: light.hide()

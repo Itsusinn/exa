@@ -224,7 +224,12 @@ func run() -> void:
 	for key in ["SAVE","IDENTITY","CERT","SETTINGS"]:
 		OS.set_environment("EXA_"+key+"_PATH",folder.path_join({"SAVE":"world3d.bin","IDENTITY":"client.uuid","CERT":"cert.der","SETTINGS":"settings.cfg"}[key]))
 	root.size = Vector2i(1280,800)
-	if "--max-fps" not in OS.get_cmdline_args(): Engine.max_fps = 120
+	# Godot consumes --max-fps before get_cmdline_args(). Use a user
+	# argument to opt into the slower diagnostic before creating the scene.
+	var required_cap := 60 if "--diagnostic-60" in OS.get_cmdline_user_args() else 120
+	if required_cap == 60 or "--max-fps" not in OS.get_cmdline_args():
+		Engine.max_fps = required_cap
+	print("BENCHMARK_CAP=",Engine.max_fps)
 	if "--disable-vsync" not in OS.get_cmdline_args(): DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	scene = MeasuredWorld.new()
 	root.add_child(scene)
@@ -236,7 +241,11 @@ func run() -> void:
 	check(scene.hud.menu.quality.selected==2 and scene.sun.directional_shadow_max_distance==100 and scene.hud.menu.particles.selected==2,"expected high preset")
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
 	report.merge({"label":label,"seed":12345,"renderer":RenderingServer.get_current_rendering_method(),"adapter":RenderingServer.get_video_adapter_name(),"engine":Engine.get_version_info().string,"viewport":str(root.size),"sdfgi":scene.environment.sdfgi_enabled,"msaa":root.msaa_3d,"cap":Engine.max_fps,"vsync":DisplayServer.window_get_vsync_mode(),"dll_sha256":FileAccess.get_sha256("res://bin/debug/exa_godot.dll"),"build":"just build / dev","v7":scene.v7_enabled})
-	check(report.renderer=="forward_plus" and report.sdfgi and report.v7 and root.msaa_3d==Viewport.MSAA_4X and report.cap==120 and report.vsync==DisplayServer.VSYNC_DISABLED and root.size==Vector2i(1280,800),"unexpected rendering configuration")
+	check(report.renderer=="forward_plus" and report.sdfgi and report.v7 and root.msaa_3d==Viewport.MSAA_4X and report.cap==required_cap and report.vsync==DisplayServer.VSYNC_DISABLED and root.size==Vector2i(1280,800),"unexpected rendering configuration")
+	if not report.errors.is_empty():
+		print(report)
+		quit(1)
+		return
 	scene._singleplayer()
 	if await settle("startup"):
 		var generation: int = scene.state.generation
