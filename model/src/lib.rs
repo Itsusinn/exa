@@ -5,6 +5,7 @@ pub mod equipment;
 pub mod furniture;
 pub mod geometry;
 pub mod item;
+pub mod progression;
 pub mod recipe;
 pub mod time;
 pub use distillation::*;
