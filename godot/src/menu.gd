@@ -9,9 +9,6 @@ signal lighting_changed(enabled: bool)
 signal quality_changed(shadow: int, particles: int)
 
 const Palette = preload("res://src/interface_theme.gd")
-const Tile = preload("res://src/menu_tile.gd")
-const Backdrop = preload("res://materials/exa_background.png")
-const GlassShader = preload("res://src/menu_glass.gdshader")
 const ACCENT := Palette.ACCENT
 var page := "home"
 var return_page := "home"
@@ -37,144 +34,108 @@ var antialiasing: OptionButton
 var aa_hint: Label
 var pages: Dictionary = {}
 var heading: Label
-var subtitle: Label
 var feedback: Label
-var hero: VBoxContainer
-var card: PanelContainer
+var scroll: ScrollContainer
+var shade: TextureRect
+var backdrop: SubViewport
 var settings := ConfigFile.new()
 var _saved_text := ""
 var loading_settings := true
-var transition: Tween
-var home_tiles: Control
-var glass: ColorRect
-var section_label: Label
-var pause_title: VBoxContainer
+var _previous_focus: Control
+var _cancel: Button
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	theme = Palette.create()
-	glass = ColorRect.new()
-	glass.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	glass.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var glass_material := ShaderMaterial.new()
-	glass_material.shader = GlassShader
-	glass.material = glass_material
-	add_child(glass)
-	var header_bar := ColorRect.new()
-	header_bar.color = Color(0.025,0.035,0.025,0.60)
-	header_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	header_bar.offset_bottom = 82
-	header_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(header_bar)
-	var badge := ColorRect.new()
-	badge.color = Palette.ACCENT
-	badge.position = Vector2(36,27)
-	badge.size = Vector2(2,28)
-	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(badge)
-	var header := Label.new()
-	header.text = "exa"
-	header.position = Vector2(52, 29)
-	header.add_theme_font_override("font", Palette.technical_font())
-	header.add_theme_font_size_override("font_size", 20)
-	header.add_theme_color_override("font_color", Palette.PAPER)
-	add_child(header)
-	section_label = Label.new()
-	section_label.text = "首页  /  HOME"
-	section_label.position = Vector2(205, 31)
-	section_label.add_theme_font_size_override("font_size", 15)
-	section_label.modulate = Palette.MUTED
-	add_child(section_label)
-	var system_label := Label.new()
-	system_label.text = "探索 · 生存 · 同行"
-	system_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	system_label.offset_left = -440
-	system_label.offset_right = -40
-	system_label.offset_top = 32
-	system_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	system_label.add_theme_font_size_override("font_size", 14)
-	add_child(system_label)
-	hero = VBoxContainer.new()
-	hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hero.anchor_left = 0.055
-	hero.anchor_right = 0.46
-	hero.anchor_top = 0.38
-	hero.anchor_bottom = 0.70
-	hero.add_theme_constant_override("separation", 5)
-	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(hero)
-	_text(hero, "荒野之间", 15).modulate = ACCENT
-	_text(hero, "exa", 46).add_theme_font_override("font", Palette.display_font())
-	_text(hero, "探索 · 建造 · 生存", 16).add_theme_font_override("font", Palette.technical_font())
-	_text(hero, "在林地与石墙之间，开始新的旅程。", 15).modulate = Palette.MUTED
-	pause_title = VBoxContainer.new()
-	pause_title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	pause_title.anchor_left = 0.075
-	pause_title.anchor_right = 0.46
-	pause_title.anchor_top = 0.38
-	pause_title.anchor_bottom = 0.75
-	add_child(pause_title)
-	_text(pause_title, "稍作停留", 40).add_theme_font_override("font", Palette.technical_font())
-	_text(pause_title, "游戏菜单", 26).add_theme_font_override("font", Palette.display_font())
-	_text(pause_title, "世界仍在运行，请注意周围。", 16).modulate = ACCENT
-	home_tiles = Control.new()
-	home_tiles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	home_tiles.anchor_left = 0.53
-	home_tiles.anchor_right = 0.925
-	home_tiles.anchor_top = 0.245
-	home_tiles.anchor_bottom = 0.835
-	home_tiles.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(home_tiles)
-	pages.home = home_tiles
-	_tile("单人游戏", "独自启程，探索与生存", Rect2(0,0,1,0.39), func(): show_page("singleplayer"), true)
-	_tile("多人游戏", "与伙伴一起探索边境", Rect2(0,0.435,1,0.285), func(): show_page("multiplayer"), false, Palette.BLUE)
-	_tile("设置", "画面与操作", Rect2(0,0.765,0.475,0.235), open_settings)
-	_tile("退出游戏", "结束本次行动", Rect2(0.525,0.765,0.475,0.235), func(): quit_requested.emit(), false, Palette.INK)
-	card = PanelContainer.new()
-	card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	card.anchor_left = 0.53
-	card.anchor_right = 0.925
-	card.anchor_top = 0.18
-	card.anchor_bottom = 0.89
-	add_child(card)
-	var scroll := ScrollContainer.new()
+	shade = TextureRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade)
+	scroll = ScrollContainer.new()
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	card.add_child(scroll)
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.anchor_left = 0.08
+	scroll.anchor_right = 0.08
+	scroll.anchor_top = 0.08
+	scroll.anchor_bottom = 0.92
+	add_child(scroll)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 12)
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.add_theme_constant_override("separation", Palette.INSET)
 	scroll.add_child(content)
-	heading = _text(content, "开始旅程", Palette.HEADLINE)
+	heading = _text(content, "", Palette.HEADLINE)
 	heading.add_theme_font_override("font", Palette.display_font())
-	subtitle = _text(content, "选择你的探索方式", 15)
-	subtitle.modulate = Palette.MUTED
-	content.add_child(HSeparator.new())
-	for key in ["singleplayer", "multiplayer", "settings", "pause", "busy"]:
+	feedback = _text(content, "", Palette.BODY)
+	feedback.hide()
+	for key in ["home", "singleplayer", "multiplayer", "settings", "pause", "busy"]:
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", 12)
 		content.add_child(column)
 		pages[key] = column
+	var home: VBoxContainer = pages.home
+	var logo := TextureRect.new()
+	logo.texture = preload("res://materials/exa.svg")
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	logo.custom_minimum_size = Vector2(244, 84)
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	home.add_child(logo)
+	home.add_spacer(false).custom_minimum_size.y = Palette.INSET
+	_button(home, "单人游戏", func(): show_page("singleplayer"), Palette.PRIMARY)
+	_button(home, "多人游戏", func(): show_page("multiplayer"))
+	_button(home, "设置", open_settings)
+	_button(home, "退出游戏", func(): quit_requested.emit(), Palette.QUIET)
+	var pause: VBoxContainer = pages.pause
+	_text(pause, "世界仍在运行", Palette.BODY, ACCENT)
+	_button(pause, "继续游戏", func(): resume_requested.emit(), Palette.PRIMARY)
+	_button(pause, "设置", open_settings)
+	_button(pause, "返回主菜单", func(): home_requested.emit())
+	_button(pause, "退出游戏", func(): quit_requested.emit(), Palette.QUIET)
+	_cancel = _button(pages.busy, "取消", func(): home_requested.emit())
+	_build_singleplayer()
+	_build_multiplayer()
+	_build_settings()
+	_load_settings()
+	visibility_changed.connect(_sync_backdrop)
+	show_page("home")
+
+func _build_singleplayer() -> void:
 	var solo: VBoxContainer = pages.singleplayer
-	_button(solo, "沙盒世界  →", func(): singleplayer_requested.emit(false))
-	_text(solo, "自由建造，可用飞行、传送与工业测试指令。", 15).modulate = Palette.MUTED
-	_button(solo, "生存世界  →", func(): singleplayer_requested.emit(true)).name = "Survival"
-	_text(solo, "角色永久死亡，随身物品留在原地，任何人都能拾取。", 15).add_theme_color_override("font_color", Palette.DANGER)
 	var custom_path := preload("res://src/app_config.gd").environment("SAVE_PATH")
-	_text(solo, "两种模式分别存档，进入时自动继续。" if custom_path.is_empty() else "已指定存档路径。模式仅在新建时生效，已有世界沿用原模式。", 14).modulate = ACCENT
-	_button(solo, "返回", func(): show_page("home")).theme_type_variation = Palette.QUIET
+	_text(solo, "两种模式分别存档，进入时自动继续。" if custom_path.is_empty() else "已指定存档路径。已有世界沿用原模式。", Palette.BODY, Palette.MUTED)
+	_button(solo, "沙盒世界", func(): singleplayer_requested.emit(false), Palette.PRIMARY)
+	_text(solo, "死亡后保留背包并复活。可飞行、传送和测试工业设备。", Palette.BODY)
+	_button(solo, "生存世界", func(): singleplayer_requested.emit(true)).name = "Survival"
+	_text(solo, "角色永久死亡。随身物品留在原地，任何人都能拾取。", Palette.BODY, Palette.DANGER)
+	_button(solo, "返回", func(): show_page("home"), Palette.QUIET)
+
+func _build_multiplayer() -> void:
 	var multi: VBoxContainer = pages.multiplayer
-	address = _field(multi, "服务器地址", "127.0.0.1:9876")
+	address = _field(multi, "服务器地址与端口", "127.0.0.1:9876")
 	player_name = _field(multi, "玩家名称", "Explorer")
 	certificate = _field(multi, "服务器证书 (.der)", ProjectSettings.globalize_path("res://../save/server.cert.der"))
-	var connect_button := _button(multi, "连接服务器  →", func(): connect_requested.emit(address.text.strip_edges(), player_name.text.strip_edges(), certificate.text.strip_edges()))
-	connect_button.theme_type_variation = Palette.PRIMARY
-	_button(multi, "返回", func(): show_page("home")).theme_type_variation = Palette.QUIET
+	_button(multi, "连接服务器", func():
+		connect_requested.emit(address.text.strip_edges(), player_name.text.strip_edges(), certificate.text.strip_edges()), Palette.PRIMARY)
+	_button(multi, "返回", func(): show_page("home"), Palette.QUIET)
+
+func _build_settings() -> void:
 	var config: VBoxContainer = pages.settings
+	_text(config, "显示", Palette.EMPHASIS, ACCENT)
 	ui_scale = _option(config, "界面缩放", ["自动", "100%", "110%", "125%"])
 	ui_scale.item_selected.connect(func(_index: int):
 		_apply_ui_scale()
+		_save_settings())
+	fullscreen = CheckButton.new()
+	fullscreen.text = "全屏显示"
+	config.add_child(fullscreen)
+	fullscreen.toggled.connect(func(enabled: bool):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
 		_save_settings())
 	quality = _option(config, "画质", ["低", "中", "高（默认）", "极高", "自定义"])
 	quality.item_selected.connect(func(index: int): set_quality(Quality.NAMES[index]))
@@ -187,7 +148,7 @@ func _ready() -> void:
 	for label in ["抗锯齿：关闭", "抗锯齿：FXAA（轻量）", "抗锯齿：MSAA 2×", "抗锯齿：MSAA 4×（推荐）", "抗锯齿：TAA（时间累积）"]:
 		antialiasing.add_item(label)
 	config.add_child(antialiasing)
-	aa_hint = _text(config,"",14)
+	aa_hint = _text(config, "", Palette.CAPTION, Palette.MUTED)
 	antialiasing.item_selected.connect(func(index: int):
 		set_antialiasing(AA_MODES[index])
 		_customize())
@@ -198,67 +159,30 @@ func _ready() -> void:
 	gi_toggle.toggled.connect(func(enabled: bool):
 		lighting_changed.emit(enabled)
 		_customize())
-	_text(config, "视野范围", 16)
-	fov_slider = HSlider.new()
-	fov_slider.min_value = 55
-	fov_slider.max_value = 100
-	fov_slider.value = 72
-	fov_slider.custom_minimum_size.y = 30
-	config.add_child(fov_slider)
-	var fov_value := _text(config, "72°", 14)
+	_text(config, "操作", Palette.EMPHASIS, ACCENT)
+	fov_slider = _slider(config, "视野范围", 55, 100, 1, "°")
 	fov_slider.value_changed.connect(func(value: float):
-		fov_value.text = "%d°" % value
 		fov_changed.emit(value)
 		_save_settings())
-	_text(config, "鼠标灵敏度", 16)
-	sensitivity = HSlider.new()
-	sensitivity.min_value = 0.5
-	sensitivity.max_value = 2.0
-	sensitivity.step = 0.05
-	sensitivity.value = 1.0
-	sensitivity.custom_minimum_size.y = 30
-	config.add_child(sensitivity)
+	sensitivity = _slider(config, "鼠标灵敏度", 0.5, 2.0, 0.05, "×")
 	sensitivity.value_changed.connect(func(_value: float): _save_settings())
 	if preload("res://src/app_config.gd").environment("V7") != "0":
-		var volume_label := _text(config, "世界音量", 16)
-		world_volume = HSlider.new()
-		world_volume.custom_minimum_size.y = 30
-		world_volume.max_value = 100
-		world_volume.step = 1
-		config.add_child(world_volume)
-		world_volume.value_changed.connect(func(value: float):
-			volume_label.text = "世界音量  %d%%" % value
-			_save_settings())
+		_text(config, "声音", Palette.EMPHASIS, ACCENT)
+		world_volume = _slider(config, "世界音量", 0, 100, 1, "%")
+		world_volume.value_changed.connect(func(_value: float): _save_settings())
 		world_muted = CheckButton.new()
 		world_muted.text = "世界静音"
 		config.add_child(world_muted)
 		world_muted.toggled.connect(func(_enabled: bool): _save_settings())
-	fullscreen = CheckButton.new()
-	fullscreen.text = "全屏显示"
-	config.add_child(fullscreen)
-	fullscreen.toggled.connect(func(enabled: bool):
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
-		_save_settings())
-	_button(config, "返回", func(): show_page(return_page)).theme_type_variation = Palette.QUIET
-	var pause: VBoxContainer = pages.pause
-	_button(pause, "继续游戏  →", func(): resume_requested.emit()).theme_type_variation = Palette.PRIMARY
-	_button(pause, "设置", open_settings)
-	_button(pause, "返回主界面", func(): home_requested.emit())
-	_button(pause, "退出游戏", func(): quit_requested.emit())
-	_text(pages.busy, "请稍候…", 20)
-	_button(pages.busy, "返回主界面", func(): home_requested.emit())
-	feedback = _text(self, "", 14)
-	feedback.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	feedback.offset_left = 52
-	feedback.offset_right = -52
-	feedback.offset_top = -44
-	feedback.offset_bottom = -16
-	feedback.modulate = ACCENT
+	_button(config, "返回", func(): show_page(return_page), Palette.QUIET)
+
+func _load_settings() -> void:
 	settings.load(_settings_path())
 	_saved_text = settings.encode_to_text()
 	ui_scale.select(maxi(0, UI_SCALES.find(settings.get_value("interface", "scale_percent", 0))))
 	get_window().size_changed.connect(_apply_ui_scale)
 	_apply_ui_scale()
+	resized.connect(_fit_shade)
 	if world_volume:
 		world_volume.value = clampf(float(settings.get_value("audio", "world_volume", 70)), 0, 100)
 		world_muted.button_pressed = bool(settings.get_value("audio", "world_muted", false))
@@ -273,8 +197,6 @@ func _ready() -> void:
 	if preset == "custom": _custom = active
 	set_quality(preset)
 	loading_settings = false
-	show_page("home")
-	resized.connect(queue_redraw)
 
 func _apply_ui_scale() -> void:
 	var window := get_window()
@@ -288,54 +210,104 @@ func _apply_ui_scale() -> void:
 	if not is_equal_approx(window.content_scale_factor, factor):
 		window.content_scale_factor = factor
 
-func _draw() -> void:
-	if not in_game:
-		draw_texture_rect(Backdrop,Rect2(Vector2.ZERO,size),false)
-		draw_rect(Rect2(Vector2.ZERO,size),Color(0.02,0.03,0.02,0.53 if page == "home" else 0.68))
-	# The header is drawn by a separate overlay so the glass stays below it.
+func _sync_backdrop() -> void:
+	if is_visible_in_tree() and not in_game:
+		# Direct launch options may enter a session in the same frame.
+		if not backdrop: _create_backdrop.call_deferred()
+	elif backdrop:
+		backdrop.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		backdrop.get_parent().hide()
+		backdrop.get_parent().queue_free()
+		backdrop = null
 
-func _tile(caption: String, description: String, area: Rect2, callback: Callable, large := false, tint := Palette.PAPER) -> void:
-	var tile := Tile.new()
-	tile.caption = caption
-	tile.description = description
-	tile.large = large
-	tile.tint = tint
-	tile.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	tile.anchor_left = area.position.x
-	tile.anchor_top = area.position.y
-	tile.anchor_right = area.end.x
-	tile.anchor_bottom = area.end.y
-	home_tiles.add_child(tile)
-	tile.pressed.connect(callback)
+func _create_backdrop() -> void:
+	if backdrop or not is_visible_in_tree() or in_game: return
+	var picture := TextureRect.new()
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	add_child(picture)
+	move_child(picture, 0)
+	backdrop = preload("res://src/menu_landscape.gd").new()
+	picture.add_child(backdrop)
+	picture.texture = backdrop.get_texture()
+
+func show_busy(title: String, can_cancel := true) -> void:
+	_cancel.visible = can_cancel
+	show_page("busy")
+	heading.text = title
 
 func show_page(next: String) -> void:
+	var restore: Control
+	if next == "settings" or next in ["multiplayer", "singleplayer"]:
+		_previous_focus = get_viewport().gui_get_focus_owner()
+	elif next in ["home", "pause"] and page in ["settings", "multiplayer", "singleplayer"]:
+		restore = _previous_focus
 	page = next
-	visible = true
 	for key in pages: pages[key].visible = key == page
-	card.visible = page != "home"
-	glass.visible = in_game
-	pause_title.visible = in_game
-	section_label.text = {"home":"首页  /  HOME", "singleplayer":"单人  /  SOLO", "multiplayer":"联机  /  NETWORK", "settings":"设置  /  SETTINGS", "pause":"行动  /  OPERATIONS", "busy":"连接  /  CONNECTING"}[page]
-	heading.text = {"home":"开始旅程", "singleplayer":"单人游戏", "multiplayer":"多人游戏", "settings":"设置", "pause":"游戏菜单", "busy":"正在处理"}[page]
-	subtitle.text = {"home":"选择你的探索方式", "singleplayer":"选择要进入的世界", "multiplayer":"与伙伴一起探索边境", "settings":"调整你的视野与操作", "pause":"世界仍在运行，请注意周围", "busy":"正在准备或关闭世界"}[page]
-	feedback.text = ""
-	hero.visible = not in_game
-	if transition: transition.kill()
-	var target: Control = home_tiles if page == "home" else card
-	target.modulate.a = 0.4
-	transition = create_tween()
-	target.pivot_offset = target.size * 0.5
-	target.scale = Vector2(0.975,0.975)
-	transition.set_parallel(true)
-	transition.tween_property(target, "modulate:a", 1.0, 0.22)
-	transition.tween_property(target, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	var first: Array[Node] = pages[page].find_children("*", "Button", true, false)
-	if not first.is_empty(): first[0].grab_focus()
-	queue_redraw()
+	heading.visible = page != "home"
+	heading.text = {"home":"", "singleplayer":"单人游戏", "multiplayer":"多人游戏",
+		"settings":"设置", "pause":"游戏菜单", "busy":"请稍候…"}[page]
+	set_feedback("")
+	var compact := page in ["home", "pause"]
+	scroll.offset_right = 264 if compact else 428
+	scroll.scroll_vertical = 0
+	# Anchor the contrast gradient to the text column, including at 125% zoom.
+	var fade := GradientTexture2D.new()
+	fade.width = 512
+	fade.height = 2
+	fade.gradient = Gradient.new()
+	fade.gradient.offsets = PackedFloat32Array([0.0, 0.53, 1.0])
+	fade.gradient.colors = PackedColorArray([Color(Palette.INK, 0.96), Color(Palette.INK, 0.83),
+		Color(Palette.INK, 0.24 if in_game else 0.0)])
+	shade.texture = fade
+	_fit_shade()
+	show()
+	_sync_backdrop()
+	if is_instance_valid(restore) and pages[page].is_ancestor_of(restore):
+		restore.grab_focus()
+	elif page == "multiplayer":
+		address.grab_focus()
+	elif page == "busy" and not _cancel.visible:
+		return
+	else:
+		pages[page].find_children("*", "Button", true, false)[0].grab_focus()
+
+func _fit_shade() -> void:
+	if size.x > 0:
+		shade.texture.fill_to = Vector2((0.08 + scroll.offset_right / size.x) / 0.53, 0.0)
+
+func set_feedback(message: String) -> void:
+	if page == "busy" and message.trim_suffix("…") == heading.text.trim_suffix("…"): message = ""
+	if message == feedback.text: return
+	feedback.visible = not message.is_empty()
+	feedback.text = message
+	feedback.add_theme_color_override("font_color", ACCENT if page == "busy" else Palette.DANGER)
 
 func open_settings() -> void:
 	return_page = "pause" if in_game else "home"
 	show_page("settings")
+
+func _slider(parent: Control, caption: String, minimum: float, maximum: float, step: float, suffix: String) -> HSlider:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := _text(row, caption, Palette.BODY)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var slider := HSlider.new()
+	slider.min_value = minimum
+	slider.max_value = maximum
+	slider.step = step
+	slider.custom_minimum_size = Vector2(160, 36)
+	slider.scrollable = false
+	row.add_child(slider)
+	var number := SpinBox.new()
+	number.suffix = suffix
+	number.custom_minimum_size.x = 104
+	number.get_line_edit().add_theme_font_override("font", Palette.technical_font())
+	row.add_child(number)
+	slider.share(number)
+	return slider
 
 func _option(parent: Control, caption: String, choices: Array) -> OptionButton:
 	var option := OptionButton.new()
@@ -406,27 +378,34 @@ func _save_settings() -> void:
 	if settings.save(_settings_path()) == OK:
 		_saved_text = next
 	else:
-		feedback.text = "设置保存失败，请检查用户目录权限。"
+		set_feedback("设置保存失败，请检查用户目录权限。")
 
-func _text(parent: Node, text: String, font_size: int) -> Label:
+func _text(parent: Node, text: String, font_size: int, color := Palette.PAPER) -> Label:
 	var result := Label.new()
 	result.text = text
+	result.add_theme_color_override("font_color", color)
 	result.add_theme_font_size_override("font_size", font_size)
 	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	parent.add_child(result)
 	return result
 
-func _button(parent: Node, text: String, callback: Callable) -> Button:
+func _button(parent: Node, text: String, callback: Callable, role := &"") -> Button:
 	var result := Button.new()
 	result.text = text
 	result.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	result.custom_minimum_size.y = 54
+	result.custom_minimum_size.y = 48
+	result.theme_type_variation = role
+	if parent in [pages.home, pages.pause]:
+		result.add_theme_font_size_override("font_size", Palette.EMPHASIS)
+	if role == Palette.PRIMARY:
+		result.add_theme_color_override("font_hover_pressed_color", Palette.INK)
+		result.add_theme_stylebox_override("hover_pressed", theme.get_stylebox("pressed", role))
 	parent.add_child(result)
 	result.pressed.connect(callback)
 	return result
 
 func _field(parent: Node, caption: String, text: String) -> LineEdit:
-	_text(parent, caption, 14)
+	_text(parent, caption, Palette.CAPTION)
 	var result := LineEdit.new()
 	result.text = text
 	result.custom_minimum_size.y = 38

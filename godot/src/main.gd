@@ -365,7 +365,7 @@ func _connect_game(address: String, player_name: String, certificate: String) ->
 	hud.inventory_open = false
 	entering_game = true
 	hud.menu.in_game = false
-	hud.menu.show_page("busy")
+	hud.menu.show_busy("正在连接服务器…")
 
 func _singleplayer(survival := false) -> void:
 	_release_mouse()
@@ -376,7 +376,7 @@ func _singleplayer(survival := false) -> void:
 	hud.inventory_open = false
 	entering_game = true
 	hud.menu.in_game = false
-	hud.menu.show_page("busy")
+	hud.menu.show_busy("正在进入世界…")
 
 func _resume_game() -> void:
 	if not state.get("ready", false): return
@@ -396,7 +396,7 @@ func _leave_game(quit_game: bool) -> void:
 	entering_game = false
 	pending_action = "quit" if quit_game else "home"
 	_disconnect_game()
-	hud.menu.show_page("busy")
+	hud.menu.show_busy("正在退出…", false)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hud): _leave_game(true)
@@ -417,7 +417,7 @@ func _release_mouse() -> void:
 	captured = false
 	attack = false
 	pickup = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if DisplayServer.get_name() != "headless": Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	for action in ["forward","back","left","right","jump","descend","sprint"]: Input.action_release(action)
 	if is_instance_valid(bridge): bridge.clear_actions()
 
@@ -439,7 +439,7 @@ func _sync_mouse_capture() -> void:
 	var should_capture: bool = focused and state.get("ready",false) and not state.get("dead",false) and pending_action.is_empty() and not entering_game and not hud.menu.visible and not hud.inventory_open and not hud.container_wanted and not hud.container_open and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused
 	if should_capture and not captured:
 		captured = true
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if DisplayServer.get_name() != "headless": Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif not should_capture and captured:
 		_release_mouse()
 
@@ -665,17 +665,17 @@ func _process(delta: float) -> void:
 	hud.block_target = bridge.block_target(yaw,pitch) if captured else {}
 	hud.equipment_target = bridge.equipment_target(yaw,pitch) if captured else {}
 	if not pending_action.is_empty():
-		hud.menu.feedback.text = state.status
+		hud.menu.set_feedback(state.status)
 		if not state.local_running and not state.shutdown_pending:
 			var action := pending_action
 			pending_action = ""
 			hud.menu.in_game = false
 			hud.menu.show_page("home")
 			if state.local_error:
-				hud.menu.feedback.text = state.status + "\n未自动退出，请检查存档错误。"
+				hud.menu.set_feedback(state.status + "\n未自动退出，请检查存档错误。")
 			elif action == "quit": get_tree().quit(exit_code)
 	elif entering_game:
-		hud.menu.feedback.text = state.status
+		hud.menu.set_feedback(state.status)
 		if state.ready:
 			entering_game = false
 			hud.menu.in_game = true
@@ -683,14 +683,14 @@ func _process(delta: float) -> void:
 		elif not state.connected and not state.local_running:
 			entering_game = false
 			hud.menu.show_page("home")
-			hud.menu.feedback.text = state.status
+			hud.menu.set_feedback(state.status)
 	elif was_ready and not state.ready:
 		_reset_static_gi()
 		vegetation.clear()
 		_release_mouse()
 		hud.menu.in_game = false
 		hud.menu.show_page("home")
-		hud.menu.feedback.text = state.status
+		hud.menu.set_feedback(state.status)
 	was_ready = state.ready
 	_sync_mouse_capture()
 	var next_revision := Vector2i(state.generation,state.revision)

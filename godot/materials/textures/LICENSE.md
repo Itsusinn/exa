@@ -26,6 +26,3 @@ definitions covered by the repository license, not third-party images.
 Their fixed FastNoiseLite seeds are 9023, 9031, 9157 and 9161 respectively.
 They generate seamless 512px textures with mipmaps for the runtime finish
 layer; no external asset download or Blender runtime is required.
-
-`../exa_background.png` is a screenshot rendered by this project's own
-Godot scene using these materials, captured without HUD via `tests/visuals.gd`.

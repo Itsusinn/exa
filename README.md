@@ -31,7 +31,9 @@ just client
 
 ## 操作
 
-在「设置 → 界面缩放」选择自动、100%、110% 或 125%。自动档在小窗口里将界面最多放大到 125%，大窗口沿用原始比例。缩放随本机设置保存，不改变视野或鼠标转向灵敏度。
+主菜单的河谷场景独立展示，不会启动单人服或加载存档。用方向键或 Tab 选择菜单项，Enter 确认，Esc 返回。游戏中按 Esc 打开菜单时，世界仍在运行。
+
+在「设置 → 界面缩放」选择自动、100%、110% 或 125%。自动档在小窗口里将界面最多放大到 125%，大窗口沿用原始比例。缩放随本机设置保存，不改变视野或鼠标转向灵敏度。视野、灵敏度和世界音量也可直接输入数值，按 Enter 确认。
 
 | 按键 | 动作 |
 | --- | --- |
@@ -262,7 +264,7 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 
 默认截图位于 `target/{water,lighting,river}-review/`。水面专项检查浅滩、侧壁与天空反射，光照专项对照静态云层、阴影和设备高光。河道专项固定同一批区块与 HUD，比较 `*-v1.png` 和 `*-v2.png`，并将计时写入 `metrics.json`。V1 对照恢复旧材质与日光，仍沿用拆分后的网格。单独设置 `EXA_WATER=0` 只关闭新水面。
 
-**界面回归**　`godot --headless --path godot --script res://tests/interface_scale.gd` 检查缩放、旧配置、转向和菜单布局。`just godot-containers` 生成出生点数据并检查拖放、详情和聊天焦点。无窗口运行不会占用桌面鼠标。
+**界面回归**　`godot --headless --audio-driver Dummy --path godot --script res://tests/menu.gd` 检查菜单布局、数字输入、键盘焦点、展示场景隔离和反复进出。替换为 `res://tests/interface_scale.gd` 检查缩放、旧配置和转向。`just godot-containers` 生成出生点数据并检查拖放、详情和聊天焦点。无窗口运行不会占用桌面鼠标。
 
 图形检查需要实际 GPU 会话。需要截图时可在专用桌面运行 `& $env:GODOT_BIN --path godot --script res://tests/containers.gd`。游戏会捕获鼠标，需保持窗口在前台。测试切换 1280×720 和 800×500，将 HUD、背包、箱子及日志的游戏画面保存到 `CONTAINER_CAPTURE_DIR`。宽屏截图为 1152×720，不含窗口两侧的黑边。
 

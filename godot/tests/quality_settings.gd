@@ -92,11 +92,13 @@ func run() -> void:
 		root.size = size
 		await process_frame
 		await process_frame
-		var scroll: ScrollContainer = menu.card.get_child(0)
+		var scroll: ScrollContainer = menu.scroll
 		var back: Control = menu.pages.settings.get_child(-1)
 		scroll.ensure_control_visible(back)
 		await process_frame
-		check(scroll.scroll_vertical > 0 and scroll.get_global_rect().intersects(back.get_global_rect()), "scroll to return")
+		var overflow: bool = scroll.get_child(0).size.y > scroll.size.y
+		if size.y == 500: check(overflow, "small window exercises scrolling")
+		check((not overflow or scroll.scroll_vertical > 0) and scroll.get_global_rect().encloses(back.get_global_rect().grow(-1)), "return fully visible after scrolling")
 		scroll.ensure_control_visible(menu.quality)
 		await process_frame
 		check(scroll.get_global_rect().encloses(menu.quality.get_global_rect().grow(-1)), "preset visible")

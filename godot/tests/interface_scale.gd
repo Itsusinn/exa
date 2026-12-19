@@ -69,8 +69,8 @@ func run() -> void:
 		for i in 6: await process_frame
 		var factor := clampf(800.0 / size.y, 1.0, 1.25)
 		check(is_equal_approx(root.content_scale_factor,factor),"auto scale at "+str(size))
-		check(root.get_visible_rect().encloses(menu.card.get_global_rect()), "panel inside window")
-		check(menu.card.get_global_rect().encloses(menu.ui_scale.get_global_rect()), "zoom available without scrolling")
+		check(root.get_visible_rect().encloses(menu.scroll.get_global_rect()), "panel inside window")
+		check(menu.scroll.get_global_rect().encloses(menu.ui_scale.get_global_rect()), "zoom available without scrolling")
 		await capture("settings-%dx%d" % [size.x,size.y])
 	check(FileAccess.get_sha256(path) == original, "resize and fallback leave old settings untouched")
 	await select_scale(1)
@@ -84,7 +84,7 @@ func run() -> void:
 	check(scene.camera.fov == 80, "zoom retains FOV")
 	menu.show_page("multiplayer")
 	await create_timer(0.35).timeout
-	check(menu.card.get_global_rect().encloses(menu.certificate.get_global_rect()), "server form fits at maximum zoom")
+	check(menu.scroll.get_global_rect().encloses(menu.certificate.get_global_rect()), "server form fits at maximum zoom")
 	await capture("multiplayer-125")
 	var primary: Button = scene.hud.successor
 	var quiet: Button = scene.industry.panel_close
