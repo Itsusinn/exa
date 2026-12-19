@@ -46,12 +46,22 @@ check: fmt-check clippy scripts-check
 
 # Windows 现有终端可能仍保留旧 PATH。CI 从同一处读取版本号。
 verus_version := "0.2026.11.22.1ce6a59"
-verus_windows := env("LOCALAPPDATA", "") / "Programs" / "Verus" / verus_version / "verus-x86-win" / "verus.exe"
-verus_command := if os() != "windows" { "verus" } else if path_exists(verus_windows) == "true" { "& " + quote(verus_windows) } else { "verus" }
+verus_windows := env("LOCALAPPDATA", "") / "Programs" / "Verus" / verus_version / "verus-x86-win"
+verus_env := if os() != "windows" {
+    ""
+} else if path_exists(verus_windows / "verus.exe") == "true" {
+    '$env:Path = ' + quote(verus_windows + ";") + ' + $env:Path; '
+} else {
+    ""
+}
 
 # 验证 Rust 生产代码的形式化规格，独立于常规 stable 构建
 verus:
-    {{verus_command}} --crate-type lib --edition 2021 --no-cheating verification/lib.rs
+    {{verus_env}}verus --crate-type lib --edition 2021 --no-cheating verification/lib.rs
+
+# 单独验证生产编解码器和依赖，仅向根包传递严格选项
+vest:
+    {{verus_env}}cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-{{verus_version}} --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
 
 # 检查所有 Cargo script 入口；不会启动 Godot 窗口或服务
 scripts-check:

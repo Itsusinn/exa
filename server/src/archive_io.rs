@@ -1,18 +1,18 @@
 //! Shared immutable mmap envelope. The file handle outlives all archived borrows.
+use exa_codec::archive::{self, Error, HEADER};
+
 use anyhow::{Context, Result};
 use std::{
     fs::{File, OpenOptions},
     path::Path,
 };
 
-const HEADER: usize = 16; // Keep the rkyv payload aligned.
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
-
 pub(crate) fn write_new(path: &Path, magic: &[u8; 8], bytes: &[u8]) -> Result<()> {
-    anyhow::ensure!(
-        bytes.len() as u64 + HEADER as u64 <= MAX_BYTES,
-        "archive too large"
-    );
+    /* Validate before creating a file and compute the checked size only once.
+     * Origin Rust:
+     * anyhow::ensure!(bytes.len() as u64 + HEADER as u64 <= MAX_BYTES, "archive too large");
+     */
+    let (header, length) = archive::encode(magic, bytes.len()).context("archive too large")?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(windows)]
@@ -21,11 +21,18 @@ pub(crate) fn write_new(path: &Path, magic: &[u8; 8], bytes: &[u8]) -> Result<()
         options.share_mode(0);
     }
     let file = options.open(path)?;
-    file.set_len((HEADER + bytes.len()) as u64)?;
+    /* Reuse the size checked by the encoder.
+     * Origin Rust: file.set_len((HEADER + bytes.len()) as u64)?;
+     */
+    file.set_len(length)?;
     // Newly created exclusive file; no writer/map is retained by the caller.
     let mut map = unsafe { memmap2::MmapOptions::new().map_mut(&file)? };
-    map[..8].copy_from_slice(magic);
-    map[8..HEADER].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+    /* Copy only the Vest prefix before writing the payload directly to the map.
+     * Origin Rust:
+     * map[..8].copy_from_slice(magic);
+     * map[8..HEADER].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+     */
+    map[..HEADER].copy_from_slice(&header);
     map[HEADER..].copy_from_slice(bytes);
     map.flush()?;
     drop(map);
@@ -51,10 +58,11 @@ impl MappedArchive {
         }
         let file = options.open(path).context("open archive")?;
         let length = file.metadata()?.len();
-        anyhow::ensure!(
-            (HEADER as u64..=MAX_BYTES).contains(&length),
-            "invalid archive length"
-        );
+        /* Reject invalid sizes before mapping, using the decoder's bounds.
+         * Origin Rust:
+         * anyhow::ensure!((HEADER as u64..=MAX_BYTES).contains(&length), "invalid archive length");
+         */
+        anyhow::ensure!(archive::valid_length(length), "invalid archive length");
         #[cfg(windows)]
         // The retained file handle prevents mutation/truncation while mapped.
         let map = unsafe { memmap2::MmapOptions::new().map(&file)? };
@@ -67,12 +75,23 @@ impl MappedArchive {
             (&file).read_exact(&mut map)?;
             map.make_read_only()?
         };
-        anyhow::ensure!(&map[..8] == magic, "invalid archive magic");
-        let payload = u64::from_le_bytes(map[8..HEADER].try_into()?);
-        anyhow::ensure!(payload == length - HEADER as u64, "truncated archive");
+        /* Keep the public errors in the I/O adapter, in decoder order.
+         * Origin Rust:
+         * anyhow::ensure!(&map[..8] == magic, "invalid archive magic");
+         * let payload = u64::from_le_bytes(map[8..HEADER].try_into()?);
+         * anyhow::ensure!(payload == length - HEADER as u64, "truncated archive");
+         */
+        archive::decode(&map, magic).map_err(|error| match error {
+            Error::Length => anyhow::anyhow!("invalid archive length"),
+            Error::Magic => anyhow::anyhow!("invalid archive magic"),
+            Error::Payload => anyhow::anyhow!("truncated archive"),
+        })?;
         Ok(Self { map, _file: file })
     }
     pub(crate) fn payload(&self) -> &[u8] {
         &self.map[HEADER..]
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+exa-codec = { path = "../codec" }
 exa-model = { path = "../model" }
 exa-process = { path = "../process" }
 exa-simulation = { path = "../simulation" }

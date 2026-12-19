@@ -1,0 +1,15 @@
+[package]
+name = "exa-codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[package.metadata.verus]
+verify = true
+
+[dependencies]
+vest_lib = "=0.2.4"
+vstd = "=0.0.0-2026-11-22-0344"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

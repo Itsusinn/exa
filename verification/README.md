@@ -1,14 +1,14 @@
 # exa 的 Rust 形式化验证
 
-在仓库根目录执行 `just verus`。[入口](lib.rs) 通过 Rust 模块路径直接引入生产文件，Verus 用 `--no-cheating` 检查规格和实现。[KVerus](https://github.com/asterinas/KVerus) 可辅助编写和审查证明，运行检查只需要 Verus 和 just。
+在仓库根目录依次执行 `just verus` 和 `just vest`。前者通过[模块入口](lib.rs)直接引入生产文件，后者用 cargo-verus 验证[生产编解码包](../codec/Cargo.toml)。两个入口都对项目代码使用 `--no-cheating`。[KVerus](https://github.com/asterinas/KVerus) 可辅助编写和审查证明，运行检查无需安装 KVerus。
 
 ## Windows 本机
 
 1. 运行 `rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal`。保持项目的 stable 工具链不变。
-2. 下载 [Verus 0.2026.11.22.1ce6a59](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.11.22.1ce6a59) 的 `x86-win.zip`。用 `Get-FileHash` 核对 [CI](../.github/workflows/verus.yml) 中的 SHA-256，完整解压，将包含 `verus.exe`、`cargo-verus.exe` 和 `z3.exe` 的目录加入 PATH。Windows 上 `just verus` 优先使用 `%LOCALAPPDATA%\Programs\Verus\<版本>\verus-x86-win` 下的程序，找不到时使用 PATH。CI 从 [justfile](../justfile) 读取同一版本号。
-3. 运行 `verus --version` 核对工具链，再执行 `just verus`。CI 在主分支推送、拉取请求和手动触发时运行同一命令。
+2. 下载 [Verus 0.2026.11.22.1ce6a59](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.11.22.1ce6a59) 的 `x86-win.zip`。用 `Get-FileHash` 核对 [CI](../.github/workflows/verus.yml) 中的 SHA-256，完整解压，将包含 `verus.exe`、`cargo-verus.exe` 和 `z3.exe` 的目录加入 PATH。Windows 上 `just verus` 和 `just vest` 都优先使用 `%LOCALAPPDATA%\Programs\Verus\<版本>\verus-x86-win` 下的程序，找不到时使用 PATH。CI 从 [justfile](../justfile) 读取同一版本号。
+3. 运行 `verus --version` 核对工具链，再依次执行 `just verus`、`just vest`。CI 在主分支推送、拉取请求和手动触发时分别执行这两条命令。
 
-普通 Cargo 构建不加载证明或依赖 vstd。Verus 设置 `verus_keep_ghost` 后，生产函数上的 `verus_spec` 生效。验证时可排除序列化派生和无关模块，须保留同一份执行逻辑。新增覆盖时一并更新 [入口](lib.rs)、本页的前置条件和原生回归测试。
+普通 stable 构建会编译 `exa-codec` 的 Vest 和 vstd 依赖，擦除证明，无需安装 Verus 可执行文件。Verus 设置 `verus_keep_ghost` 后，生产函数上的 `verus_spec` 生效。验证时可排除序列化派生和无关模块，须保留同一份执行逻辑。新增覆盖时一并更新相应入口、本页的前置条件和原生回归测试。
 
 ## Vest 与工具链兼容性
 
@@ -16,14 +16,13 @@
 
 [Verus 自带的 vstd](https://github.com/verus-lang/verus/blob/release/0.2026.11.22.1ce6a59/source/vstd/Cargo.toml) 与 [Vest 的依赖](https://github.com/secure-foundations/vest/blob/ed481bb379a65135a14a2637b2c04d43d66bfa4b/Cargo.toml#L19-L21) 同为 `0.0.0-2026-11-22-0344`。升级时同步核对这两个版本、Rust 工具链和发行包校验值。
 
-本机在独立 Cargo 项目中固定 `vest_lib = "=0.2.4"`、`vstd = "=0.0.0-2026-11-22-0344"`，设置 `[package.metadata.verus]` 下的 `verify = true`，使用以下命令验证。
+`exa-codec` 固定 `vest_lib = "=0.2.4"`、`vstd = "=0.0.0-2026-11-22-0344"`，在 `[package.metadata.verus]` 下设置 `verify = true`。`just vest` 使用单独的构建目录，首次执行会验证依赖，后续 Cargo 可复用未改动的结果。
 
 ```powershell
-cargo +1.100.0 verus verify --locked --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
-cargo +1.100.0 test --locked --jobs 2
+cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.2026.11.22.1ce6a59 --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
 ```
 
-`--no-cheating` 只传给根包，依赖仍由 Verus 验证。把它传给 vstd 会与 `--is-vstd` 冲突。实测 vstd 2354 项、vest_lib 3279 项、示例 1 项通过。示例调用 `U64Le.theorem_serialize_parse_roundtrip` 证明任意 64 位长度值的往返，原生测试对照 `to_le_bytes` 并检查 7 字节截断输入。这些是工具链兼容测试，未计入游戏生产代码的验证数量。游戏 workspace 未新增 Vest 依赖。
+`roots` 只向根包传递 `--no-cheating`，避免与 vstd 的 `--is-vstd` 冲突。Windows 首次验证依赖时 vstd 2354 项、vest_lib 3279 项通过，单独计数。上游仍有可信契约，包括 vstd 对标准库的规格、Vest 的序列到数组公理（`combinators/bytes/spec.rs`）和整数小端转换包装（`combinators/uints/exec.rs`）。依赖验证通过不消除这些信任前提。
 
 ## 已验证范围
 
@@ -165,3 +164,21 @@ Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`，从 156 增
 | `cargo test --locked --jobs 2 -p exa-client --test distant --test distillation --test multiplayer -- --test-threads=1` | 4 + 3 + 11 项通过，含真实 QUIC 的远景编辑与重连、蒸馏取消与断线、多人同步和错误证书拒绝 |
 
 **负对照**　在 `target/` 的生产源码副本中使用同一入口和 `--no-cheating`，每次只改一处并复原，16 次均为 198 项通过、1 项失败。分别交换 Y/Z 索引、重复子键、把保护或距离改成两者同时满足、包含右边界，反转启动和完成条件、接受相等存档序号，接受相等视图、反转瓦片视图比较、接受相等来源版本，反转网格版本比较、重置时提前释放在途槽位、交付时误用连接代次作为视图号，反转蒸馏取消请求号、发布玩家和发布请求号比较。
+
+### V8 存档公共文件头
+
+`just vest` 在 [exa-codec](../codec/src/archive.rs) 验证 7 项，含常量和辅助证明，零错误。`just verus` 保持 199 项。[服务端](../server/src/archive_io.rs)的 `write_new`、`MappedArchive::open` 直接调用已验证的 `encode`、`valid_length` 和 `decode`。编解码共用 Vest 的 `Pair(Fixed::<8>, U64Le)`，与基于 vstd 小端字节规格的独立布局对照。
+
+- 任意 8 字节魔数和 64 位声明长度组成 16 字节文件头，前 8 字节原样保留，后 8 字节按小端序写入。组合器恰好消费 16 字节，读回原值。
+- 编码仅接受 0 到 67,108,848 字节的载荷，先判上限再加 16，返回准确的整文件长度。读取先检查整文件在 16 字节至 64 MiB 之间，再检查魔数，最后要求声明长度等于整文件长度减 16。任意实际载荷缺字节或多字节均拒绝，不对不可信声明做加法。
+- 文件层在创建或映射前先判大小。编码仅额外生成 16 字节，解码借用映射，载荷仍从偏移 16 开始。文件操作及其顺序、错误文本、映射生命周期、rkyv 载荷、恢复和备份由原生测试覆盖，未做形式化证明。协议、存档版本和迁移策略不变。
+
+**Windows 回归**
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo test --locked -p exa-codec --jobs 2` | [2 项](../codec/tests/archive.rs)通过，独立参考字节、合法边界、短头、逐字节损坏、错误顺序、极值和超限 |
+| `cargo test --locked -p exa-server --lib --jobs 2 -- archive_io:: chunk_data:: industry_data:: player_data:: entity_data:: voxel::regions::` | 23 项通过，含 [3 项文件层测试](../server/src/archive_io/tests.rs)，覆盖空载荷、最大文件、对齐、映射期间禁止写入及删除、关闭后释放、不覆盖与失败保护 |
+| `cargo test --locked -p exa-server --lib --jobs 2 -- voxel::industry::` | 27 项通过，含旧版工业归档迁移、备份及损坏拒载 |
+
+**负对照**　在 `target/` 的独立源码副本中使用同一组验证参数，每次只改一处。写入或读取改用大端、反转魔数判断、放行多字节或少字节、读或写排除上限、拒绝空载荷、先加后判上限，共 9 次各 6 项通过、1 项失败。最后一项报告整数溢出风险，复原后 7 项通过。

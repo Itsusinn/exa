@@ -44,11 +44,15 @@ jobs:
           "$env:RUNNER_TEMP/just" >> $env:GITHUB_PATH
       - name: Verify production sources without assumptions
         run: just verus
+      - name: Verify production codec with Vest
+        run: just vest
+      - name: Exercise archive header compatibility on stable
+        run: cargo +stable test --locked -p exa-codec --jobs 2
       - name: Exercise world clock, protocol, inventory and section storage on stable
         run: cargo +stable test --locked -p exa-model -p exa-protocol -p exa-simulation --jobs 2
       - name: Exercise ownership, chunk archives and regional checkpoints on stable
         run: |
-          cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival:: chunk_data:: voxel::regions::
+          cargo +stable test --locked -p exa-server --jobs 2 -- voxel::containers:: voxel::inventory:: voxel::survival:: archive_io:: chunk_data:: industry_data:: player_data:: entity_data:: voxel::regions::
       - name: Exercise prediction, execution acknowledgements and replay on stable
         run: |
           cargo +stable test --locked -p exa-client-core --jobs 2
