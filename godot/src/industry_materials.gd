@@ -1,7 +1,6 @@
 extends RefCounted
 ## Session-owned copies of the imported finishes. World triplanar projection
 ## keeps the physical detail scale independent of vessel diameter/height/UVs.
-## These are small isotropic imperfections, not simulated brushed anisotropy.
 const MetalNormal = preload("res://materials/industry/metal_normal.tres")
 const MetalRoughness = preload("res://materials/industry/metal_roughness.tres")
 const PaintNormal = preload("res://materials/industry/paint_normal.tres")
@@ -9,6 +8,17 @@ const PaintRoughness = preload("res://materials/industry/paint_roughness.tres")
 const DETAIL_SCALE := Vector3(4.0,4.0,4.0) # One tile per 0.25 world metres.
 const METALS := ["Brushed_stainless","Safety_brass"]
 const PAINTS := ["Cool_process","Warm_process","Marine_enamel","Cast_graphite"]
+# NoiseTexture2D builds these shared, seamless mip chains asynchronously.
+# In a 25 cm tile the 64×512 steel grain stretches along U by 8×, brass by
+# 4×. This shapes highlight breakup without changing the glTF BRDF or tint.
+const SteelGrain = preload("res://materials/industry/steel_grain.tres")
+const BrassGrain = preload("res://materials/industry/brass_grain.tres")
+const CastGrain = preload("res://materials/industry/cast_grain.tres")
+const SteelWear = preload("res://materials/industry/steel_wear.tres")
+const BrassWear = preload("res://materials/industry/brass_wear.tres")
+const CastWear = preload("res://materials/industry/cast_wear.tres")
+const EnamelWear = preload("res://materials/industry/enamel_wear.tres")
+var v5_enabled := preload("res://src/app_config.gd").environment("V5") != "0"
 var surface_detail_enabled := true
 var cached_materials: Dictionary = {}
 
@@ -23,6 +33,7 @@ func resolve(source: Material) -> Material:
 	for slot in range(BaseMaterial3D.TEXTURE_MAX):
 		if base.get_texture(slot) != null: return source
 	var finish := source.duplicate() as StandardMaterial3D
+	finish.resource_name = source.resource_name
 	cached_materials[source] = finish
 	_apply(base,finish)
 	return finish
@@ -49,17 +60,31 @@ func _apply(source: StandardMaterial3D, finish: StandardMaterial3D) -> void:
 		finish.uv1_scale = source.uv1_scale
 		finish.texture_filter = source.texture_filter
 		return
-	var metal := source.resource_name.replace(" ","_") in METALS
+	var name := source.resource_name.replace(" ","_")
+	var metal := name in METALS
 	finish.normal_enabled = true
-	finish.normal_texture = MetalNormal if metal else PaintNormal
-	finish.normal_scale = 0.16 if metal else 0.10
-	finish.roughness_texture = MetalRoughness if metal else PaintRoughness
+	if not v5_enabled:
+		if metal:
+			_texture_pair(source,finish,MetalNormal,MetalRoughness,0.16,0.92)
+		else:
+			_texture_pair(source,finish,PaintNormal,PaintRoughness,0.10,0.95)
+	else:
+		match name:
+			"Brushed_stainless": _texture_pair(source,finish,SteelGrain,SteelWear,0.21,0.80)
+			"Safety_brass": _texture_pair(source,finish,BrassGrain,BrassWear,0.17,0.76)
+			"Cast_graphite": _texture_pair(source,finish,CastGrain,CastWear,0.28,0.85)
+			_: _texture_pair(source,finish,PaintNormal,EnamelWear,0.12,0.84)
 	finish.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	# The grayscale ramps average near 0.92/0.95. Keep the nominal roughness
-	# near the authored value while allowing bounded local variation around it.
-	finish.roughness = minf(source.roughness/(0.92 if metal else 0.95),1.0)
 	finish.uv1_triplanar = true
 	finish.uv1_world_triplanar = true
 	finish.uv1_triplanar_sharpness = 4.0
 	finish.uv1_scale = DETAIL_SCALE
 	finish.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+func _texture_pair(source: StandardMaterial3D, finish: StandardMaterial3D, grain: Texture2D, wear: Texture2D, strength: float, midpoint: float) -> void:
+	finish.normal_texture = grain
+	finish.normal_scale = strength
+	finish.roughness_texture = wear
+	# Anchor the middle of each ramp at the authored roughness. Low tails
+	# polish small patches, high tails scatter highlights like residue.
+	finish.roughness = minf(source.roughness/midpoint,1.0)

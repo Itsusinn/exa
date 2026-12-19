@@ -3,6 +3,13 @@ extends Node3D
 const Palette = preload("res://src/interface_theme.gd")
 const PumpDirection = preload("res://src/pump_direction.gd")
 const IndustryModels = preload("res://src/industry_models.gd")
+const Instruments = preload("res://src/industry_instruments.gd")
+const Dashboard = preload("res://src/industry_dashboard.gd")
+var v5 := preload("res://src/app_config.gd").environment("V5") != "0"
+var dashboard: Dashboard
+var detail_switch: Button
+var displayed_revision := -1
+var displayed_pending := -1
 const Kind = IndustryModels.Kind
 const ASSEMBLY_ACTIONS = {
 	Kind.HEAT_EXCHANGER:"检查换热单元结构",
@@ -112,6 +119,16 @@ func _ready() -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation",12)
 	scroll.add_child(content)
+	if v5:
+		panel.offset_left = -315
+		panel.offset_right = 315
+		panel.offset_top = -235
+		panel.offset_bottom = 235
+		column.add_theme_constant_override("separation",8)
+		scroll.custom_minimum_size = Vector2(530,200)
+		scroll.follow_focus = true
+		dashboard = Dashboard.new()
+		content.add_child(dashboard)
 	details = Label.new()
 	details.custom_minimum_size = Vector2(500,0)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -180,6 +197,21 @@ func _ready() -> void:
 	close.text = "关闭  ·  Esc"
 	close.pressed.connect(func(): close_requested.emit())
 	column.add_child(close)
+	if v5:
+		# Keep controls and diagnostics above the optional raw inventory.
+		detail_switch = Button.new()
+		detail_switch.toggle_mode = true
+		detail_switch.text = "展开设备明细"
+		detail_switch.toggled.connect(func(expanded: bool):
+			details.visible = expanded
+			detail_switch.text = "收起设备明细" if expanded else "展开设备明细")
+		content.add_child(detail_switch)
+		content.move_child(details,-1)
+		details.hide()
+		content.move_child(thermal_controls,1)
+		assembly_facts.add_theme_stylebox_override("normal",Palette.box(Palette.SURFACE,10))
+		thermal_facts.add_theme_color_override("font_color",Palette.MUTED)
+		feedback.add_theme_color_override("font_color",Palette.ACCENT)
 	panel.hide()
 	build_panel = PanelContainer.new()
 	build_panel.theme = Palette.create()
@@ -302,6 +334,7 @@ func update_view(host: Node3D) -> void:
 				node.mesh = shape_mesh(host,device.kind,device.axis,device.get("pipe_ends",[]),device.get("diameter",2),device.get("height",3),device.get("column_design",{}))
 				node.set_meta("shape",shape_key)
 			if node.position != Vector3(device.origin): node.position = Vector3(device.origin)
+			if v5: Instruments.sync_device(node,device)
 			if device.kind == Kind.PUMP:
 				if not arrows.has(device.id): arrows[device.id] = _new_arrow(node)
 				_set_arrow(arrows[device.id],device.axis,device.pump_reversed)
@@ -338,7 +371,10 @@ func update_view(host: Node3D) -> void:
 				pending_unit_settings.clear()
 				feedback.text = "未确认更改，请查看状态后重试"
 			if not host.state.container_error.is_empty(): feedback.text = host.state.container_error
-			_describe(records[selected_id])
+			if not v5 or displayed_revision != current or displayed_pending != pending_revision:
+				_describe(records[selected_id])
+			elif records[selected_id].assembly_check:
+				_describe_assembly()
 	if build_opened and (not host.state.get("ready",false) or host.state.get("hp",0) <= 0 or (host.bridge.tank_build_spec().is_empty() and not host.bridge.column_selected())): close_requested.emit()
 	_update_route(host)
 	placement = host.bridge.equipment_preview(host.yaw,host.pitch) if host.captured and not opened and not route_state.get("active",false) else {}
@@ -419,12 +455,15 @@ func show_device(device: Dictionary) -> void:
 	pending_unit_settings.clear()
 	feedback.text = ""
 	assembly_display_key = ""
+	if v5: detail_switch.button_pressed = false
 	scroll_area.scroll_vertical = 0
 	_load_thermal_draft(device)
 	_describe(device)
 	panel.show()
 
 func _describe(device: Dictionary) -> void:
+	displayed_revision = last_revision
+	displayed_pending = pending_revision
 	var tank: bool = device.tank
 	var stores_liquid: bool = tank or device.kind == Kind.REBOILER
 	var planning: bool = device.planning
@@ -451,7 +490,9 @@ func _describe(device: Dictionary) -> void:
 		lines.append("接头  %s ↔ %s" % [faces[device.pipe_ends[0]],faces[device.pipe_ends[1]]])
 	elif device.kind == Kind.TEE: lines.append("三通朝向 %d / %d · R 切换建造朝向" % [device.axis+1,device.axis_count])
 	elif not tank: lines.append("方向  %s 轴 · %d 个端口" % [["X","Y","Z"][device.axis],device.ports.size()])
-	if device.kind == Kind.PIPE_RACK and records.values().any(func(other): return other.kind == Kind.PIPE and other.origin == device.origin):
+	var supporting: bool = device.kind == Kind.PIPE_RACK and records.values().any(func(other): return other.kind == Kind.PIPE and other.origin == device.origin)
+	if v5: dashboard.display(device,supporting)
+	if supporting:
 		lines.append("正在承托管道 · 先拆管后拆架")
 	elif device.empty: lines.append("库存为空 · 可拆除回收")
 	else:
@@ -465,7 +506,8 @@ func _describe(device: Dictionary) -> void:
 		lines.append("状态  %s" % statuses.get(reading.status,reading.status))
 		if not str(reading.status).begins_with("暂停："):
 			if stores_liquid:
-				lines.append("液量  %.1f / %.1f L" % [reading.volume_m3*1000,reading.capacity_m3*1000])
+				var volume: float = 0.0 if reading.volume_m3 == 0 else reading.volume_m3
+				lines.append("液量  %.1f / %.1f L" % [volume*1000,reading.capacity_m3*1000])
 			# A heat exchanger has two independent passages, not one aggregate stream.
 			# Its temperatures and signed flows are presented per side below.
 			if not planning and device.kind not in [Kind.HEAT_EXCHANGER,Kind.CONDENSER,Kind.TEE]:
@@ -482,7 +524,8 @@ func _describe(device: Dictionary) -> void:
 	elif device.kind == Kind.CONDENSER: lines.append("工艺侧 / 冷却水侧 · 不持液；出口可能部分冷凝")
 	elif device.kind == Kind.REBOILER: lines.append("液体口只出液，顶部口只出气；热水与烃不串料")
 	elif device.kind == Kind.TEE: lines.append("单入口、双出口液体分流 · 不支持多入口、气体或串联三通")
-	_describe_thermal(device,reading.get("thermal",{}))
+	var paused := str(reading.get("status","")).begins_with("暂停：")
+	_describe_thermal(device,{} if v5 and paused else reading.get("thermal",{}))
 	details.text = "\n".join(lines)
 	pump_controls.visible = device.kind == Kind.PUMP
 	unit_controls.visible = process_unit
@@ -520,9 +563,14 @@ func _describe_assembly() -> void:
 	var report: Dictionary = host_view.bridge.assembly_report()
 	assembly_button.disabled = report.get("pending",false) and Time.get_ticks_msec()-assembly_started < 2000
 	if report.get("pending",false):
+		if v5:
+			assembly_display_key = ""
+			assembly_facts.add_theme_color_override("font_color",Palette.ACCENT)
 		assembly_facts.text = "等待结构检查…" if assembly_button.disabled else "尚未收到检查结果，可重新检查。"
 		return
 	if report.get("master_id",0) != selected_id:
+		assembly_display_key = ""
+		if v5: assembly_facts.add_theme_color_override("font_color",Palette.PAPER)
 		if records[selected_id].kind == Kind.REFLUX_COLUMN:
 			assembly_facts.text = "进料罐、回流罐和两产品罐须独立。\n塔顶经冷凝器进入回流罐，经泵和三通分成回流与馏出；塔底经再沸器分成返汽与产品。\n仅检查九条工艺线路，不检查公用工程；完整蒸馏塔仍未运行。"
 			return
@@ -532,10 +580,13 @@ func _describe_assembly() -> void:
 		assembly_facts.text = "模板：两侧各有独立进出罐；每条进料线有一泵一阀。\n仅检查连接与部件，设备运行不受此检查限制。"
 		return
 	var display_key := "%s:%s" % [report.request_id,report.status]
+	if v5 and display_key == assembly_display_key: return
 	if display_key != assembly_display_key:
 		assembly_display_key = display_key
 		scroll_area.set_deferred("scroll_vertical",int(assembly_button.position.y))
 	var statuses := {"complete":"结构完整","incomplete":"结构不完整","stale":"结构已变化，请重新检查","rejected":"检查未执行"}
+	if v5:
+		assembly_facts.add_theme_color_override("font_color",Palette.GOOD if report.status == "complete" else Palette.ACCENT)
 	var lines := PackedStringArray([statuses.get(report.status,report.status),report.message])
 	var labels: Array = {
 		Kind.HEAT_EXCHANGER:["A 进料","A 出料","B 进料","B 出料"],
@@ -544,7 +595,10 @@ func _describe_assembly() -> void:
 	}.get(records[selected_id].kind,[])
 	for line in report.get("lines",[]):
 		var label: String = labels[line.port] if line.port >= 0 and line.port < labels.size() else "线路 %d" % line.port
-		lines.append(line.message if records[selected_id].kind == Kind.REFLUX_COLUMN else "%s：%s" % [label,line.message])
+		var message: String = line.message if records[selected_id].kind == Kind.REFLUX_COLUMN else "%s：%s" % [label,line.message]
+		if v5 and report.status in ["complete","incomplete"]:
+			message = ("通过   " if line.valid else "待处理   ") + message
+		lines.append(message)
 		var parts := PackedStringArray()
 		for part in [["tank_id","罐"],["pump_id","泵"],["valve_id","阀"]]:
 			if line.get(part[0],0) > 0: parts.append("%s #%d" % [part[1],line[part[0]]])
@@ -568,6 +622,7 @@ func _thermal_number(title: String, minimum: float, maximum: float, step: float,
 	return input
 
 func _load_thermal_draft(device: Dictionary) -> void:
+	displayed_revision = -1
 	var settings: Dictionary = device.get("thermal",{})
 	draft_revision = device.revision
 	if settings.is_empty(): return
@@ -594,12 +649,17 @@ func _describe_thermal(device: Dictionary, reading: Dictionary) -> void:
 	var target_name: String = THERMAL_TARGETS.get(device.kind,"出口温度")
 	thermal_mode.set_item_text(2,target_name+"控制")
 	thermal_target_label.text = target_name+"目标 (K)"
-	if reading.is_empty():
+	if reading.is_empty() and not v5:
 		thermal_facts.text = "等待热过程读数"
 		return
 	var qualities := {"available":"有效","no_flow":"无流动","unavailable":"不可用"}
-	var lines := PackedStringArray(["仪表  %s · 接受步 %d" % [qualities.get(reading.quality,reading.quality),reading.sampled_at_tick]])
-	if reading.quality != "unavailable":
+	var lines := PackedStringArray()
+	if reading.is_empty():
+		var paused := str(device.get("reading",{}).get("status","")).begins_with("暂停：")
+		lines.append("运行暂停 · 无当前热过程读数" if paused else "等待热过程读数")
+	else:
+		lines.append("仪表  %s · 接受步 %d" % [qualities.get(reading.quality,reading.quality),reading.sampled_at_tick])
+	if reading.get("quality","unavailable") != "unavailable":
 		if reading.vapor_fraction != null:
 			lines.append("%s  %.2f%%" % ["工艺出口气相摩尔分率" if device.kind == Kind.CONDENSER else "气相摩尔分率",reading.vapor_fraction*100.0])
 			if device.kind in [Kind.VESSEL,Kind.REBOILER]:
@@ -614,7 +674,7 @@ func _describe_thermal(device: Dictionary, reading: Dictionary) -> void:
 				else: lines.append("%s  %s → %s · %+.3f L/s" % [sides[i],_temperature(reading.inlet_temperature_k[i]),_temperature(reading.outlet_temperature_k[i]),reading.flow_m3_s[i]*1000.0])
 	if exchanges:
 		var states := {"off":"关闭","manual":"手动","regulating":"调节中","limited":"受限，未达到目标"}
-		lines.append("热控制  %s" % states.get(reading.control_state,reading.control_state))
+		if not reading.is_empty(): lines.append("热控制  %s" % states.get(reading.control_state,reading.control_state))
 		var applied: Dictionary = device.get("thermal",{})
 		if not applied.is_empty(): lines.append("已应用：模式 %s · 比例 %.0f%% · 目标 %.1f K" % [["关闭","手动",target_name][applied.mode],applied.duty_fraction*100.0,applied.target_temperature_k])
 		if draft_revision != device.revision: lines.append("设置版本已变化；读取当前设置后再编辑。")

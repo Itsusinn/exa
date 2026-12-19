@@ -2,6 +2,7 @@ extends SceneTree
 ## Authored geometry must fit Rust collision, including every tank/column size,
 ## every feed level, and all pipe/tee/pump orientations. No world save is opened.
 const Models = preload("res://src/industry_models.gd")
+const NAMES := ["储罐","管道","测试泵","阀门","密闭罐","双流换热器","管架","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通"]
 var failed := false
 var checked := 0
 var library = Models.new()
@@ -15,12 +16,12 @@ func check(ok: bool, message: String) -> void:
 		failed = true
 		push_error(message)
 
-func specification(diameter: int, trays: int, feed: int) -> Dictionary:
+static func specification(diameter: int, trays: int, feed: int) -> Dictionary:
 	return {"diameter":diameter,"thermo_revision":"butane-pentane-pr78-cp298-r1","spec":{
 		"trays":trays,"feed_tray":feed,"feed_mol_s":1.0,"butane_fraction":0.5,
 		"feed_temperature_k":330.0,"pressure_pa":300000.0,"reflux_ratio":2.0,"distillate_fraction":0.5}}
 
-func input(kind: int, axis := 0, diameter := 2, height := 3, ends: Array = [], design: Dictionary = {}) -> Dictionary:
+static func input(kind: int, axis := 0, diameter := 2, height := 3, ends: Array = [], design: Dictionary = {}) -> Dictionary:
 	return {"kind":kind,"axis":axis,"diameter":diameter,"height":height,"pipe_ends":ends,"column_design":design}
 
 func verify(request: Dictionary) -> ArrayMesh:
@@ -54,16 +55,23 @@ func verify(request: Dictionary) -> ArrayMesh:
 	checked += 1
 	return mesh
 
+static func check_registry(source: GameBridge, registered: bool, verify_mapping: Callable) -> void:
+	# Before joining a world the bridge has no server item registry.
+	var ids := ["tank","pipe","pump","valve","vessel","heat_exchanger","pipe_rack","column","reflux_column","condenser","reboiler","tee"]
+	for id in NAMES.size():
+		var layout := source.equipment_model_layout(input(id,0,2,3,[],specification(2,6,3)))
+		var expected: String = NAMES[id] if registered else "exa:"+ids[id]
+		verify_mapping.call(layout.get("kind") == id and layout.get("name") == expected,"stable bridge mapping: "+expected)
+
 func run() -> void:
 	bridge = GameBridge.new()
 	root.add_child(bridge)
-	var names := ["储罐","管道","测试泵","阀门","密闭罐","双流换热器","管架","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通"]
-	for id in names.size():
+	check_registry(bridge,false,check)
+	for id in NAMES.size():
 		var layout := bridge.equipment_model_layout(input(id,0,2,3,[],specification(2,6,3)))
-		check(layout.get("kind") == id and layout.get("name") == names[id],"stable bridge mapping: "+names[id])
-		check(layout.get("axis_count") == [1,3,3,3,1,1,3,1,1,1,1,12][id],"rotation count: "+names[id])
-		check(layout.get("tank") == (id in [0,4]) and layout.get("planning") == (id in [7,8]),"construction capabilities: "+names[id])
-		check(layout.get("assembly_check") == (id in [5,7,8]) and layout.get("thermal_control") == (id in [5,9,10]) and layout.get("process_unit") == (id in [9,10,11]),"process capabilities: "+names[id])
+		check(layout.get("axis_count") == [1,3,3,3,1,1,3,1,1,1,1,12][id],"rotation count: "+NAMES[id])
+		check(layout.get("tank") == (id in [0,4]) and layout.get("planning") == (id in [7,8]),"construction capabilities: "+NAMES[id])
+		check(layout.get("assembly_check") == (id in [5,7,8]) and layout.get("thermal_control") == (id in [5,9,10]) and layout.get("process_unit") == (id in [9,10,11]),"process capabilities: "+NAMES[id])
 	verify_finishes()
 	if "--gallery" in OS.get_cmdline_user_args():
 		await gallery()
@@ -157,10 +165,19 @@ func gallery() -> void:
 	world.add_child(floor)
 	var items := [input(0),input(4),input(7,0,2,8,[],specification(2,6,3)),input(8,0,3,10,[],specification(3,8,4)),input(9),input(10),input(5),input(2),input(3),input(6),input(1,0,2,3,[1,5]),input(11,2)]
 	var locations := [Vector3(0,0,0),Vector3(3,0,0),Vector3(6,0,0),Vector3(9,0,0),Vector3(0,0,4),Vector3(4,0,4),Vector3(8,0,4),Vector3(0,0,8),Vector3(2,0,8),Vector3(4,0,8),Vector3(6,0,8),Vector3(8,0,8)]
+	var profile := "--profile" in OS.get_cmdline_user_args()
+	var models: Array[MeshInstance3D] = []
 	for i in range(items.size()):
 		var model := MeshInstance3D.new()
-		model.mesh = library.build(bridge.equipment_model_layout(items[i]))
+		var device := bridge.equipment_model_layout(items[i])
+		model.mesh = library.build(device)
+		models.append(model)
+		if profile:
+			device.merge({"id":i+1,"opening":0.25,"enabled":true,"reading":{"status":"flowing",
+				"volume_m3":1.0,"capacity_m3":4.0,"pressure_pa":150000.0,"flow_m3_s":0.002}},true)
+			preload("res://src/industry_instruments.gd").sync_device(model,device)
 		model.position = locations[i]
+		if profile: model.position.z = 7.0-model.position.z
 		model.gi_mode = GeometryInstance3D.GI_MODE_STATIC
 		world.add_child(model)
 	var camera := Camera3D.new()
@@ -172,8 +189,96 @@ func gallery() -> void:
 	camera.current = true
 	root.size = Vector2i(1600,1000)
 	root.msaa_3d = Viewport.MSAA_4X
+	if profile:
+		await profile_gallery(camera,models)
+		world.queue_free()
+		return
 	for frame in range(90): await process_frame
 	await RenderingServer.frame_post_draw
 	var path := ProjectSettings.globalize_path("res://../target/blender-models-gallery.png")
 	check(root.get_texture().get_image().save_png(path) == OK,"gallery screenshot saved")
 	world.queue_free()
+
+func profile_gallery(camera: Camera3D, models: Array[MeshInstance3D]) -> void:
+	var path := ProjectSettings.globalize_path("res://../target/v5e/")
+	DirAccess.make_dir_recursive_absolute(path)
+	var version := "V5" if library.v5_enabled else "V4"
+	camera.position = Vector3(9,8,-4)
+	camera.look_at(Vector3(5,3,3))
+	camera.size = 16
+	var rid := root.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(rid,true)
+	for i in 120: await RenderingServer.frame_post_draw
+	var samples := [[],[],[]]
+	var previous := Time.get_ticks_usec()
+	for i in 180:
+		await RenderingServer.frame_post_draw
+		var now := Time.get_ticks_usec()
+		samples[0].append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
+		samples[1].append(RenderingServer.viewport_get_measured_render_time_cpu(rid))
+		samples[2].append((now-previous)/1000.0)
+		previous = now
+	for series in samples:
+		series.sort()
+		print(version," ms p50/p95 ",series[89]," / ",series[170])
+	RenderingServer.viewport_set_measure_render_time(rid,false)
+	check(root.get_texture().get_image().save_png(path+version+"-gallery.png") == OK,"gallery")
+	if not library.v5_enabled: return
+	var sheet := Image.create_empty(1440,900,false,Image.FORMAT_RGBA8)
+	var index := 0
+	for model in models:
+		var panel := model.get_node_or_null("Instruments") as Node3D
+		if not panel: continue
+		camera.position = panel.global_position+panel.basis.z*0.8
+		camera.look_at(panel.global_position)
+		camera.size = 0.94
+		for i in 8: await RenderingServer.frame_post_draw
+		var crop := root.get_texture().get_image().get_region(Rect2(300,187,1000,625))
+		crop.convert(Image.FORMAT_RGBA8)
+		crop.resize(480,300,Image.INTERPOLATE_LANCZOS)
+		sheet.blit_rect(crop,Rect2(0,0,480,300),Vector2i(index%3,floori(index/3.0))*Vector2i(480,300))
+		index += 1
+	check(index == 9 and sheet.save_png(path+"instruments.png") == OK,"instrument closeups")
+	# Orthographic projection keeps the tag at the same pixel scale at both distances.
+	var tag := models[0].get_node("Instruments") as Node3D
+	for model in models: model.visible = model == models[0]
+	var counts := []
+	for distance in [12,16,12]:
+		camera.position = tag.global_position+tag.basis.z*distance
+		camera.look_at(tag.global_position)
+		for i in 12: await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		var gold := 0
+		for y in range(180,820,3):
+			for x in range(610,990,3):
+				var pixel := frame.get_pixel(x,y)
+				if pixel.r > 0.65 and pixel.r > pixel.b+0.15: gold += 1
+		counts.append(gold)
+	print("Instrument pixels at 12/16/12 m: ",counts)
+	check(counts[0] > 100 and counts[1] < 10 and counts[2] > 100,"range culling and return")
+	models[0].hide()
+	var inline_sheet := Image.create_empty(1440,600,false,Image.FORMAT_RGBA8)
+	for row in 2:
+		var model := models[7+row]
+		model.show()
+		for axis in 3:
+			var device := bridge.equipment_model_layout(input(2+row,axis))
+			device.merge({"id":8+row,"opening":0.25,"enabled":true,
+				"reading":{"status":"flowing","flow_m3_s":0.002}},true)
+			model.mesh = library.build(device)
+			preload("res://src/industry_instruments.gd").sync_device(model,device)
+			var panel := model.get_node("Instruments") as Node3D
+			for part in panel.get_children():
+				if not part is MeshInstance3D: continue
+				for corner in 8:
+					var point: Vector3 = panel.transform*part.transform*part.get_aabb().get_endpoint(corner)
+					check(device.collision_boxes.any(func(box): return AABB(box.min,box.max-box.min).grow(0.0001).has_point(point)),"instrument inside collision")
+			camera.position = panel.global_position+panel.basis.z*0.8
+			camera.look_at(panel.global_position)
+			for i in 8: await RenderingServer.frame_post_draw
+			var crop := root.get_texture().get_image().get_region(Rect2(300,187,1000,625))
+			crop.convert(Image.FORMAT_RGBA8)
+			crop.resize(480,300,Image.INTERPOLATE_LANCZOS)
+			inline_sheet.blit_rect(crop,Rect2(0,0,480,300),Vector2i(axis*480,row*300))
+		model.hide()
+	check(inline_sheet.save_png(path+"inline.png") == OK,"inline closeups")

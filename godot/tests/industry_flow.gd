@@ -32,6 +32,17 @@ func device(kind: int) -> Dictionary:
 	return {}
 func pump_flow() -> float:
 	return device(2).get("reading",{}).get("flow_m3_s",NAN)
+func verify_live_control(kind: int, setting: String) -> void:
+	var current := device(kind)
+	var panel: Node = scene.industry.nodes[current.id].get_node_or_null("Instruments")
+	if not scene.industry.v5:
+		check(panel == null and scene.industry.dashboard == null,"V4 runtime fallback")
+		return
+	var board = scene.industry.dashboard
+	var rate := "%+.3f L/s" % (current.reading.flow_m3_s*1000.0)
+	check(panel.get_node("Tag").text.contains("#%d" % current.id) and board.heading.text.contains("#%d" % current.id),"matching equipment ID")
+	check(panel.get_node("Control").text.contains(setting),"instrument matches confirmed setting")
+	check(panel.get_node("Flow").text == rate and board.metrics.text.contains(rate),"both displays match authoritative flow")
 func copy_directory(source: String, destination: String) -> bool:
 	if DirAccess.make_dir_recursive_absolute(destination) != OK: return false
 	for name in DirAccess.get_files_at(source):
@@ -121,6 +132,7 @@ func run() -> void:
 	check(await settle(func(): return device(2).enabled and scene.industry.pending_revision < 0),"pump starts with authoritative settings echo")
 	check(await settle(func(): return absf(pump_flow()) > 0.000001),"pump drives water against the fixture level difference")
 	check(scene.industry.details.text.contains("测试动力"),"pump panel declares test power")
+	verify_live_control(2,"已启用")
 	await screenshot("pump-running.png")
 	open_device(3)
 	check(scene.industry.valve_controls.visible,"valve panel exposes opening controls")
@@ -131,6 +143,7 @@ func run() -> void:
 	scene.industry.valve_buttons[1].pressed.emit()
 	check(await settle(func(): return device(3).opening == 0.25 and scene.industry.pending_revision < 0),"valve accepts partial opening")
 	check(await settle(func(): return absf(pump_flow()) > 0.000001),"partial opening resumes flow")
+	verify_live_control(3,"25.0%")
 	await screenshot("valve-control.png")
 	check(scene.industry.nodes[pump_id] == pump_node and pump_node.mesh == pump_mesh,"runtime readings reuse equipment node and mesh")
 	open_device(2)

@@ -132,6 +132,27 @@ godot --path godot --script res://tests/surface_v4.gd
 godot --path godot --script res://tests/vegetation_world.gd -- --v4
 ```
 
+**V5 工业设备** 默认开启。设置 `$env:EXA_V5='0'` 后重新启动可回退工业模型、材质、仪表和检查面板，`Remove-Item Env:EXA_V5` 后重启恢复默认。地表开关独立。近看设备编号，罐体液量表示液体体积占可用容量的比例，绝压条按读数自动调整显示范围。两者均不提供实测液面高度或额定压力。仪表显示距离 14 米，带 1 米滞回。
+
+按 E 查看设备。滚动或用 Tab 聚焦控件，在下方展开设备明细。泵阀设置与实际流量分列，等待服务端确认后再操作。热控版本变化时保留草稿，可用“读取当前设置”重新载入。缺测和暂停时不沿用旧读数，规划塔只展示设计与接管信息。
+
+在仓库根目录运行以下对照。每个脚本独立启动，图集、仪表近景和两种窗口的面板截图写入 `target/v5e/`。图集使用固定测试读数，日志依次输出视口 GPU、渲染 CPU、帧间隔 p50 / p95。纹理加载计时每档重复五次。
+
+```powershell
+foreach ($version in 4,5) {
+    if ($version -eq 4) { $env:EXA_V5='0' } else { Remove-Item Env:EXA_V5 }
+    foreach ($test in 'models_v5','materials_v5','instruments') {
+        godot --headless --path godot --script "res://tests/industry_$test.gd"
+    }
+    1..5 | ForEach-Object { godot --headless --path godot --script res://tests/industry_texture_cost.gd }
+    godot --path godot --script res://tests/industry_dashboard_v5.gd
+    godot --path godot --script res://tests/industry_models.gd -- --gallery --profile
+}
+foreach ($test in 'industry-models','industry','industry-flow','industry-thermal','industry-units','industry-route','industry-design','distillation','column','column-loop') {
+    just "godot-$test-graphics"
+}
+```
+
 **V4 近景地表与树冠** 默认开启。草土分层、岸边湿痕、苔石过渡、外棱和接触阴影只影响显示。湿痕来自同高度四邻的水，冰不提供湿痕。设置 `$env:EXA_V4='0'` 后启动可回到 V3 外观，`Remove-Item Env:EXA_V4` 恢复默认。运行中用 `scene.set_v4_enabled(false)` 和 `scene.set_v4_enabled(true)` 切换。两档共用带邻接标记的网格，植被总开关独立。
 
 `surface_v4.gd` 在固定光照下检查各项像素差异与回退，截图目录见 `SURFACE_V4_OUTPUT`。真实世界对照使用最后一条命令，保持植被开启。日志中的 `V4_OUTPUT` 指向同机位的 `*-V3.png`、`*-V4.png` 和林下折返序列。`V4_TIMES` 依次记录视口 GPU、渲染 CPU 和帧间隔的 p50 / p95（毫秒）。测试停下地形上传后采样，不覆盖持续流送。相关回归运行 `just godot-surface-details`、`just godot-weathering`、`just godot-ecology`，再设 `$env:EXA_HORIZON_QUICK='1'` 运行 `just godot-distant`，结束后 `Remove-Item Env:EXA_HORIZON_QUICK`。

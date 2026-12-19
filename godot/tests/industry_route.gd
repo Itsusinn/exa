@@ -96,6 +96,9 @@ func run() -> void:
 	if failed:
 		await finish()
 		return
+	# PipePlanKey includes terrain revision. A teleport streams a new set of
+	# sections, so wait for the destination before asserting identical inputs.
+	check(await settle(func(): return scene.state.loaded_sections == 392 and scene.terrain_pending.is_empty() and route().get("valid",false)),"destination geometry stable before route cache check")
 	var revision: int = route().revision
 	var instances: Array = scene.industry.route_nodes.map(func(node): return node.get_instance_id())
 	for i in range(12): scene._process(0.0)

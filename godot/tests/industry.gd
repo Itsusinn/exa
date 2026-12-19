@@ -64,6 +64,7 @@ func run() -> void:
 		await finish()
 		return
 	scene._focus_gained()
+	preload("res://tests/industry_models.gd").check_registry(scene.bridge,true,check)
 	check(await settle(func(): return scene.state.loaded_sections == 392 and scene.terrain_pending.is_empty()),"terrain and mesh queue settled")
 	scene.bridge.send_chat("/industry kit")
 	check(await settle(func(): return slot("储罐") >= 0 and slot("管道") >= 0),"test kit received through authoritative chat command")
@@ -151,15 +152,18 @@ func run() -> void:
 	check(await settle(func(): return scene.state.ready and scene.state.equipment_count == 2),"equipment reloads with stable identities")
 	scene._focus_gained()
 	check(scene.industry.nodes.has(tank_id) and scene.industry.nodes.has(pipe_id),"tank and pipe identity survive restart")
+	# Restoring the saved camera can overwrite aim while sections still arrive.
+	check(await settle(func(): return scene.state.loaded_sections == 392 and scene.terrain_pending.is_empty()),"reopened terrain settled")
 	aim(origin+Vector3(1,1.4,1))
 	if DisplayServer.get_name() != "headless":
-		await settle(func(): return scene.terrain_pending.is_empty())
 		# Hide the ghost for a clear persisted-equipment screenshot.
 		scene.industry.preview.hide()
 		var original_fov: float = scene.camera.fov
 		scene.camera.fov = 100.0
 		await screenshot(path,"industry.png")
 		scene.camera.fov = original_fov
+	aim(origin+Vector3(1,1.4,1))
+	check(scene.bridge.equipment_target(scene.yaw,scene.pitch).get("id",-1) == tank_id,"dismantle targets the restored tank")
 	click(MOUSE_BUTTON_LEFT)
 	check(await settle(func(): return scene.state.equipment_count == 1),"left click dismantles empty tank")
 	check(not scene.industry.nodes.has(tank_id),"dismantled tank render instance removed")

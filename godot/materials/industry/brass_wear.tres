@@ -1,0 +1,18 @@
+[gd_resource type="NoiseTexture2D" load_steps=3 format=3]
+
+[sub_resource type="FastNoiseLite" id="Noise_finish"]
+seed = 25144
+frequency = 0.041
+fractal_octaves = 3
+
+[sub_resource type="Gradient" id="Gradient_wear"]
+offsets = PackedFloat32Array(0, 0.27, 0.42, 0.61, 0.73)
+colors = PackedColorArray(0.45, 0.45, 0.45, 1, 0.64, 0.64, 0.64, 1, 0.75, 0.75, 0.75, 1, 0.81, 0.81, 0.81, 1, 1, 1, 1, 1)
+
+[resource]
+width = 256
+height = 256
+generate_mipmaps = true
+seamless = true
+color_ramp = SubResource("Gradient_wear")
+noise = SubResource("Noise_finish")
