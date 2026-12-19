@@ -7,6 +7,7 @@ signal quit_requested
 signal fov_changed(value: float)
 signal lighting_changed(enabled: bool)
 signal quality_changed(shadow: int, particles: int)
+signal page_opened(navigation: bool)
 
 const Palette = preload("res://src/interface_theme.gd")
 const ACCENT := Palette.ACCENT
@@ -21,6 +22,8 @@ var gi_toggle: CheckButton
 var sensitivity: HSlider
 var world_volume: HSlider
 var world_muted: CheckButton
+var ui_motion: CheckButton
+var ui_sound: CheckButton
 var fullscreen: CheckButton
 const UI_SCALES := [0, 100, 110, 125]
 var ui_scale: OptionButton
@@ -166,6 +169,15 @@ func _build_settings() -> void:
 		_save_settings())
 	sensitivity = _slider(config, "鼠标灵敏度", 0.5, 2.0, 0.05, "×")
 	sensitivity.value_changed.connect(func(_value: float): _save_settings())
+	_text(config, "界面反馈", Palette.EMPHASIS, ACCENT)
+	ui_motion = CheckButton.new()
+	ui_motion.text = "界面动效与受伤边缘提示"
+	config.add_child(ui_motion)
+	ui_motion.toggled.connect(func(_enabled: bool): _save_settings())
+	ui_sound = CheckButton.new()
+	ui_sound.text = "界面音效"
+	config.add_child(ui_sound)
+	ui_sound.toggled.connect(func(_enabled: bool): _save_settings())
 	if preload("res://src/app_config.gd").environment("V7") != "0":
 		_text(config, "声音", Palette.EMPHASIS, ACCENT)
 		world_volume = _slider(config, "世界音量", 0, 100, 1, "%")
@@ -180,6 +192,8 @@ func _load_settings() -> void:
 	settings.load(_settings_path())
 	_saved_text = settings.encode_to_text()
 	ui_scale.select(maxi(0, UI_SCALES.find(settings.get_value("interface", "scale_percent", 0))))
+	ui_motion.set_pressed_no_signal(bool(settings.get_value("interface", "motion", true)))
+	ui_sound.set_pressed_no_signal(bool(settings.get_value("audio", "ui_sound", true)))
 	get_window().size_changed.connect(_apply_ui_scale)
 	_apply_ui_scale()
 	resized.connect(_fit_shade)
@@ -238,6 +252,8 @@ func show_busy(title: String, can_cancel := true) -> void:
 	heading.text = title
 
 func show_page(next: String) -> void:
+	var changed := page != next or not visible
+	var navigation := page != "busy" and next != "busy"
 	var restore: Control
 	if next == "settings" or next in ["multiplayer", "singleplayer"]:
 		_previous_focus = get_viewport().gui_get_focus_owner()
@@ -264,6 +280,7 @@ func show_page(next: String) -> void:
 	_fit_shade()
 	show()
 	_sync_backdrop()
+	if changed: page_opened.emit(navigation)
 	if is_instance_valid(restore) and pages[page].is_ancestor_of(restore):
 		restore.grab_focus()
 	elif page == "multiplayer":
@@ -361,6 +378,8 @@ func world_gain() -> float:
 func _save_settings() -> void:
 	if loading_settings: return
 	settings.set_value("interface", "scale_percent", UI_SCALES[ui_scale.selected])
+	settings.set_value("interface", "motion", ui_motion.button_pressed)
+	settings.set_value("audio", "ui_sound", ui_sound.button_pressed)
 	if world_volume:
 		settings.set_value("audio", "world_volume", world_volume.value)
 		settings.set_value("audio", "world_muted", world_muted.button_pressed)

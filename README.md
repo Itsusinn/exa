@@ -35,6 +35,8 @@ just client
 
 在「设置 → 界面缩放」选择自动、100%、110% 或 125%。自动档在小窗口里将界面最多放大到 125%，大窗口沿用原始比例。缩放随本机设置保存，不改变视野或鼠标转向灵敏度。视野、灵敏度和世界音量也可直接输入数值，按 Enter 确认。
 
+「设置 → 界面反馈」可分别关闭动效和界面音效。菜单、物品槽和交互提示短暂淡入，受伤时屏幕两侧短暂泛红，低血量时保持淡红。关闭动效后仍显示生命读数和文字警告。界面音效独立于世界静音，失焦时停止。
+
 快捷栏用黄铜色标记当前数字键。切换时短暂显示物品名，工具耐久剩余 20% 或更少时持续显示红色读数。准星中心圆点用于瞄准，出现交互提示时展开，无法建造时显示红叉。左下角显示生命值，受到伤害时短暂提醒，生命值不高于 30 时持续警告。生存模式下打开背包、箱子、行动记录或设备面板时，屏幕上方仍显示生命值和警告。
 
 | 按键 | 动作 |
@@ -276,7 +278,9 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 
 默认截图位于 `target/{water,lighting,river}-review/`。水面专项检查浅滩、侧壁与天空反射，光照专项对照静态云层、阴影和设备高光。河道专项固定同一批区块与 HUD，比较 `*-v1.png` 和 `*-v2.png`，并将计时写入 `metrics.json`。V1 对照恢复旧材质与日光，仍沿用拆分后的网格。单独设置 `EXA_WATER=0` 只关闭新水面。
 
-**界面回归**　`godot --headless --audio-driver Dummy --path godot --script res://tests/menu.gd` 检查菜单布局、数字输入、键盘焦点、展示场景隔离和反复进出。替换为 `res://tests/interface_scale.gd` 检查缩放、旧配置和转向。`just godot-containers` 生成出生点数据并检查拖放、分堆、键盘转移、箱子重开和聊天焦点。无窗口运行不会占用桌面鼠标。
+**界面回归**　在源码目录使用已安装的扩展，运行 `godot --headless --audio-driver Dummy --path godot --script res://tests/interface_feedback.gd`。脚本在 `target/` 隔离配置和单人世界，串联菜单、HUD、箱子、设备、蒸馏与重连，检查反馈开关和 Dummy 混音。确认日志无错误、退出码为零且有 `INTERFACE_FEEDBACK=PASS`。无窗口运行不会占用桌面鼠标。
+
+替换为 `res://tests/menu.gd` 检查菜单布局、数字输入、键盘焦点、展示场景隔离和反复进出，`res://tests/interface_scale.gd` 检查缩放、旧配置和转向。`just godot-containers` 生成出生点数据并检查拖放、分堆、键盘转移、箱子重开和聊天焦点。
 
 在源码目录用同一无窗口命令运行 `res://tests/hud.gd`，检查准星、生命提示、耐久阈值、面板避让、物品中文名、分类、缺失数据和图标绘制路径。`res://tests/item_visual_v6.gd` 另外检查手持与掉落物的三维模型。
 

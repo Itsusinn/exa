@@ -135,6 +135,9 @@ func run() -> void:
 	check(saved.get_value("audio","world_volume") == 41 and saved.get_value("audio","world_muted"), "audio retained")
 	check_pending_gi()
 	await check_gi_cancel()
+	scene.queue_free()
+	# Let Dummy drain stopped menu playback before tearing down the audio server.
+	await create_timer(0.25).timeout
 	print("QUALITY_SETTINGS ", "FAIL" if failed else "PASS", " ", folder)
 	quit(1 if failed else 0)
 

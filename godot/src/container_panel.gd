@@ -2,6 +2,7 @@ extends VBoxContainer
 signal transfer_requested(request: Dictionary)
 signal move_requested(revision: int, source: int, target: int, quantity: int)
 signal quick_move_requested(revision: int, slot: int)
+signal stack_selected(slot: Control)
 const Slot = preload("res://src/item_slot.gd")
 const Display = preload("res://src/item_display.gd")
 const Palette = preload("res://src/interface_theme.gd")
@@ -326,6 +327,7 @@ func _activate(area: String, index: int, mouse_button: int, quick: bool) -> void
 		if source.is_empty(): return
 		selected = source
 		if mouse_button == MOUSE_BUTTON_RIGHT: selected.quantity = ceili(float(source.quantity)/2.0)
+		stack_selected.emit(player_slots[index] if area == "player" else chest_slots[index])
 	else:
 		var moving := selected.duplicate(true)
 		if mouse_button == MOUSE_BUTTON_RIGHT: moving.quantity = 1

@@ -118,6 +118,9 @@ func run() -> void:
 	check(not scene.hud.hotbar.visible and not scene.hud.panel.visible and not scene.hud.communications.visible and not scene.hud.chat.has_focus(),"death hides inventory, hotbar and chat")
 	check(not scene.hud.inventory_layer.visible and scene.hud.chat.text.is_empty(), "death clears draft and shared workspace")
 	check(not scene.hud.survival_notice.visible and not scene.hud.vitals.visible,"death hides survival readouts")
+	var feedback = scene.hud.feedback
+	check(not feedback.voice.playing and feedback.fades.is_empty() and feedback.modulate.a == 0.0,
+		"death clears transient sounds, slot highlights and low health edges")
 	await capture("death.png")
 	await leave()
 	scene._singleplayer(true)
@@ -131,6 +134,7 @@ func run() -> void:
 		await finish()
 		return
 	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 1 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
+	check(scene.hud.hurt_until == 0 and not feedback.critical, "successor has no previous injury")
 	if scene.v6_enabled:
 		check(scene.first_person.visible and scene.first_person._action.is_empty() and scene.action_effects.pending.is_empty(),"successor starts with a fresh hand pose")
 	if not check(await return_to_bag(where),"successor reaches the public bag alive"):

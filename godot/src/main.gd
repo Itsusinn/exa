@@ -98,6 +98,8 @@ func _ready() -> void:
 	distillation.name = "Distillation"
 	add_child(distillation)
 	distillation.close_requested.connect(_close_distillation)
+	for panel in [industry.panel, industry.build_panel, distillation.panel]:
+		hud.feedback.watch_panel(panel)
 	hud.successor_requested.connect(func():
 		hud.successor_error = "" if bridge.new_character() else "请求未发送，请重试。")
 	hud.connect_requested.connect(_connect_game)
@@ -143,6 +145,7 @@ func _ready() -> void:
 	get_window().focus_exited.connect(_focus_lost)
 	get_window().focus_entered.connect(_focus_gained)
 	focused = get_window().has_focus()
+	hud.feedback.set_focused(focused)
 
 func _apply_graphics_quality(shadow: int, particles: int) -> void:
 	const Quality = preload("res://src/quality.gd")
@@ -402,6 +405,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hud): _leave_game(true)
 
 func _disconnect_game() -> void:
+	hud.reset_feedback()
 	_stop_gi_fill()
 	_reset_weather()
 	vegetation.clear()
@@ -423,6 +427,7 @@ func _release_mouse() -> void:
 
 func _focus_lost() -> void:
 	focused = false
+	hud.feedback.set_focused(false)
 	_close_distillation()
 	if is_instance_valid(bridge): bridge.cancel_pipe_route()
 	_close_equipment()
@@ -431,6 +436,7 @@ func _focus_lost() -> void:
 
 func _focus_gained() -> void:
 	focused = true
+	hud.feedback.set_focused(true)
 	_sync_mouse_capture()
 
 func _sync_mouse_capture() -> void:

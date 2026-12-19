@@ -26,6 +26,7 @@ const Palette = preload("res://src/interface_theme.gd")
 const ContainerPanel = preload("res://src/container_panel.gd")
 const ItemSlot = preload("res://src/item_slot.gd")
 const InteractionHint = preload("res://src/interaction_hint.gd")
+var feedback := preload("res://src/interface_feedback.gd").new()
 var hotbar: VBoxContainer
 var hotbar_slots: Array = []
 var last_inventory_slots: Array = []
@@ -52,6 +53,8 @@ var world_mode: Label
 var survival_notice: Label
 var previous_hp := -1
 var previous_generation := -1
+var previous_life := -1
+var previous_player := -1
 var hurt_until := 0
 var worn_tool := false
 var held_until := 0
@@ -90,6 +93,7 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = theme
 	add_child(root)
+	root.add_child(feedback)
 	top = _backplate(root, Control.PRESET_TOP_RIGHT)
 	top.offset_right = -16
 	top.offset_left = -16
@@ -209,6 +213,18 @@ func _ready() -> void:
 	menu.quit_requested.connect(func(): quit_requested.emit())
 	menu.fov_changed.connect(func(value: float): fov_changed.emit(value))
 	menu.lighting_changed.connect(func(enabled: bool): lighting_changed.emit(enabled))
+	feedback.set_motion(menu.ui_motion.button_pressed)
+	feedback.set_sound(menu.ui_sound.button_pressed)
+	menu.ui_motion.toggled.connect(feedback.set_motion)
+	menu.ui_sound.toggled.connect(feedback.set_sound)
+	menu.page_opened.connect(func(navigation: bool):
+		if navigation: feedback.open_panel(menu.scroll)
+		else: feedback.reveal(menu.scroll))
+	for control in menu.pages.settings.get_children():
+		if control is CheckButton or control is OptionButton:
+			feedback.watch_button(control)
+	feedback.watch_panel(inventory_layer)
+	panel.stack_selected.connect(feedback.select_item)
 
 func _build_death_screen(root: Control) -> void:
 	death_screen = ColorRect.new()
@@ -314,6 +330,7 @@ func _submit_chat(text: String) -> void:
 
 func _toggle_journal() -> void:
 	log_open = not log_open
+	feedback.reveal(inventory_layer)
 	if not log_open: chat.release_focus()
 
 func close_communications() -> void:
@@ -356,14 +373,14 @@ func _draw_reticle() -> void:
 
 func _update_vitals(state: Dictionary, viewport_size: Vector2) -> void:
 	var now := Time.get_ticks_msec()
-	if not state.ready or previous_generation != state.generation:
-		previous_hp = -1
-		hurt_until = 0
-	elif state.hp < previous_hp:
-		hurt_until = now + 1800
-	previous_generation = state.generation
+	var damaged: bool = state.ready and previous_hp >= 0 and state.hp < previous_hp
+	if damaged: hurt_until = now + 1800
 	previous_hp = state.hp if state.ready else -1
 	var critical: bool = state.hp <= 30
+	if state.ready and not menu.visible:
+		feedback.vitals(damaged, critical)
+	elif feedback.critical or feedback.damage:
+		feedback.clear_damage()
 	var hurt := now < hurt_until
 	var status := "生命垂危" if critical else ("受伤" if hurt else "")
 	var tone := DANGER if critical or hurt else Palette.PAPER
@@ -397,6 +414,11 @@ func _update_hotbar(state: Dictionary, viewport_size: Vector2) -> void:
 	# The bridge reuses read-only arrays until their contents or the session changes.
 	if not is_same(last_inventory_slots, state.inventory_slots) or last_selected_slot != state.selected_slot:
 		var switched: bool = last_selected_slot != state.selected_slot
+		if last_selected_slot >= 0 and state.ready:
+			if hotbar.visible and switched:
+				feedback.select_item(hotbar_slots[state.selected_slot])
+			elif not is_same(last_inventory_slots, state.inventory_slots):
+				_changed_stack(state.inventory_slots)
 		last_inventory_slots = state.inventory_slots
 		last_selected_slot = state.selected_slot
 		for i in hotbar_slots.size():
@@ -412,11 +434,35 @@ func _update_hotbar(state: Dictionary, viewport_size: Vector2) -> void:
 			held_name.add_theme_color_override("font_color", DANGER if worn_tool else Palette.PAPER)
 	var remaining := held_until - Time.get_ticks_msec()
 	held_name.visible = worn_tool or remaining > 0
-	held_name.modulate.a = 1.0 if worn_tool else clampf(remaining / 300.0, 0.0, 1.0)
+	held_name.modulate.a = 1.0 if worn_tool or not feedback.motion else clampf(remaining / 300.0, 0.0, 1.0)
 	hotbar.reset_size()
 	hotbar.position = Vector2((viewport_size.x - hotbar.size.x) * 0.5, viewport_size.y - hotbar.size.y - Palette.INSET)
 
+func _changed_stack(slots: Array) -> void:
+	# One cue per snapshot, even if a transfer changes both source and destination.
+	if not hotbar.visible and not panel.is_visible_in_tree(): return
+	for i in mini(slots.size(), last_inventory_slots.size()):
+		if slots[i] == last_inventory_slots[i]: continue
+		if hotbar.visible:
+			if i < hotbar_slots.size(): feedback.select_item(hotbar_slots[i])
+		else:
+			feedback.select_item(panel.player_slots[i])
+		return
+
+func reset_feedback() -> void:
+	feedback.reset()
+	previous_hp = -1
+	hurt_until = 0
+	held_until = 0
+	last_selected_slot = -1
+
 func update_state(state: Dictionary, captured: bool) -> void:
+	if (previous_generation != state.generation or previous_life != state.life_generation
+			or previous_player != state.player_id or (previous_hp >= 0 and (not state.ready or state.get("dead", false)))):
+		reset_feedback()
+		previous_generation = state.generation
+		previous_life = state.life_generation
+		previous_player = state.player_id
 	death_screen.visible = state.ready and state.get("dead",false) and not menu.visible
 	if death_screen.visible:
 		var pos: Vector3 = state.body_position
@@ -425,9 +471,6 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		death_status.text = state.container_error if successor_error.is_empty() else successor_error
 		death_status.visible = not death_status.text.is_empty()
 		for control in [inventory_layer,panel,hotbar,top,vitals,communications,reticle,interaction_hint,survival_notice]: control.hide()
-		previous_hp = -1
-		hurt_until = 0
-		last_selected_slot = -1
 		log_open = false
 		chat.clear()
 		return
@@ -435,7 +478,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	var playing: bool = state.ready and not menu.visible and not equipment_open
 	var viewport_size := get_viewport().get_visible_rect().size
 	hotbar.visible = playing and not inventory_open and not container_open and not container_wanted
-	_update_hotbar(state, viewport_size)
+	if state.ready: _update_hotbar(state, viewport_size)
 	_update_vitals(state, viewport_size)
 	var can_read := playing and inventory_open and not container_open and not container_wanted
 	if not can_read:
@@ -474,8 +517,10 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	if log_open: send_chat.disabled = chat.text.strip_edges().is_empty()
 	if opening_log and chat.editable: chat.grab_focus()
 	reticle.visible = captured and hotbar.visible
+	var was_hinting := interaction_hint.visible
 	if reticle.visible: interaction_hint.present(self, state, viewport_size)
 	else: interaction_hint.hide()
+	if interaction_hint.visible and not was_hinting: feedback.reveal(interaction_hint)
 	var invalid := interaction_hint.visible and interaction_hint.invalid
 	var actionable := interaction_hint.visible and interaction_hint.actions.visible
 	reticle.text = "×" if invalid else ("+" if interaction_hint.visible else "·")
