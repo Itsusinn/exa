@@ -743,6 +743,47 @@ mod tests {
     }
 
     #[test]
+    fn prediction_and_replay_stop_at_shelf_front_inside_the_cell() {
+        let mut m = model();
+        let start = Body {
+            position: [24.5, 1., 24.5],
+            grounded: true,
+            ..Default::default()
+        };
+        m.body = start;
+        let shelf = exa_protocol::FurnitureKind::Shelf.block(exa_protocol::FurnitureFacing::PosZ);
+        m.terrain.set([24, 1, 23], shelf);
+        let input = PlayerInput {
+            forward: 1.,
+            ..Default::default()
+        };
+        for _ in 0..10 {
+            m.input(input, |_| Ok(())).unwrap();
+        }
+        let predicted = m.body;
+        assert!(
+            (23.78..23.81).contains(&predicted.position[2]),
+            "{predicted:?}"
+        );
+        m.apply(ServerMessage::World3d(Snapshot3d {
+            survival: None,
+            seq: 0,
+            body: start,
+            flying: false,
+            actors: vec![],
+            items: vec![],
+            hp: 100,
+            inventory: PlayerInventory::default(),
+            log: vec![],
+            container: None,
+            container_error: String::new(),
+        }));
+        assert_eq!(m.pending.len(), 10);
+        assert_eq!(m.body, predicted);
+        assert!(!exa_simulation::overlaps_grid(m.body.position, &m.terrain));
+    }
+
+    #[test]
     fn snapshot_replays_exact_suffix_and_preserves_existing_future_ack_behavior() {
         let mut m = model();
         let a = PlayerInput {

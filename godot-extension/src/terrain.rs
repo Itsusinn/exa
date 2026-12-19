@@ -258,7 +258,10 @@ const BESIDE_WATER: u8 = 1 << 5;
 
 fn terrain_tag(neighbors: [u8; 6], block: u8) -> u8 {
     use exa_protocol::{AIR, GRASS, MOSS_STONE, WATER};
-    if matches!(block, AIR | WATER) || block >= 31 || !exa_protocol::valid_block(block) {
+    if matches!(block, AIR | WATER)
+        || exa_protocol::furniture(block).is_some()
+        || !exa_protocol::valid_block(block)
+    {
         return u8::MAX;
     }
     let mut tag = block;
@@ -301,7 +304,16 @@ fn terrain_surfaces(
         |cell, block, neighbors, mask| {
             let tag = terrain_tag(neighbors, block);
             tags.resize(tags.len() + mask.count_ones() as usize, tag);
-            anchors.consider_faces(model, cell, block, neighbors, mask, tag & BESIDE_WATER != 0);
+            if tag != u8::MAX {
+                anchors.consider_faces(
+                    model,
+                    cell,
+                    block,
+                    neighbors,
+                    mask,
+                    tag & BESIDE_WATER != 0,
+                );
+            }
         },
     );
     (solid, water, anchors, tags)
@@ -420,17 +432,9 @@ fn write_terrain(
     debug_assert_eq!(faces.len(), tags.len());
     for (i, face) in faces.iter().enumerate() {
         let template = face.template();
-        let origin = Vector3::new(
-            face.cell[0] as f32,
-            face.cell[1] as f32,
-            face.cell[2] as f32,
-        );
-        // The CPU template uses 0,2,1 / 0,3,2. Emit Godot winding directly,
-        // translating each unique corner once.
-        let a = origin + vector(template[0].position);
-        let b = origin + vector(template[2].position);
-        let c = origin + vector(template[1].position);
-        let d = origin + vector(template[4].position);
+        // Translate and scale unique corners before converting to Godot winding.
+        let corner = |i: usize| vector(face.position(template[i].position));
+        let (a, b, c, d) = (corner(0), corner(2), corner(1), corner(4));
         vertices[i] = [a, b, c, a, c, d];
         normals[i] = [vector(template[0].normal); 6];
         let ([r, g, b], pattern) = face.finish();
@@ -634,6 +638,11 @@ mod tests {
             ([-2, 14, -1], DIRT),
             ([-2, 14, -2], MOSS_STONE),
             ([-8, 0, -8], ICE),
+            (
+                [-7, 1, -8],
+                exa_protocol::FurnitureKind::MedicalCabinet
+                    .block(exa_protocol::FurnitureFacing::NegX),
+            ),
         ] {
             model.terrain.set(cell, block);
         }

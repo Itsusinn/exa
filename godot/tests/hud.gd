@@ -166,7 +166,7 @@ func run() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await process_frame
-	check(drawn == 41 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
+	check(drawn == 48 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
 	for pair in [[12,Palette.DANGER],[13,Palette.ACCENT],[30,Palette.ACCENT],[31,Palette.GOOD]]:
 		check(Slot.condition_color({"durability":pair[0], "durability_max":60}) == pair[1], "tool condition at %d" % pair[0])
 	canvas.queue_free()

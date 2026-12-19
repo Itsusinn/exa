@@ -68,6 +68,30 @@ func check_pantry(pantry: Dictionary) -> void:
 	check(await settle(func(): return scene.hud.container_open and scene.state.container.get("items",[null]).is_empty()),"reopened pantry stays empty")
 	check(scene.state.inventory_slots[1].get("instance_id")==tool_id and scene.state.inventory_slots[1].get("durability")==15,"withdrawn tool persists in backpack")
 
+func check_store(store: Dictionary) -> void:
+	var stand := Vector3(store.stand[0]+0.5,store.stand[1],store.stand[2]+0.5)
+	var target := Vector3(store.toolbox[0]+0.5,store.toolbox[1]+0.25,store.toolbox[2]+0.5)
+	await create_timer(0.6).timeout
+	scene.bridge.send_chat("/tp %s %s %s" % [stand.x,stand.y,stand.z])
+	if not await settle(func(): return scene.state.body_position.distance_to(stand)<0.1 and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty()):
+		check(false,"reach castle storeroom")
+		return
+	aim(target)
+	for i in 20: await frame()
+	check(scene.bridge.block_target(scene.yaw,scene.pitch).get("item_id")=="exa:furniture/toolbox","aim at keep toolbox")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(folder.path_join("store.png"))==OK,"save castle storeroom")
+	scene.hud.show()
+	scene._open_container()
+	if await settle(func(): return scene.hud.container_open and scene.state.container.get("name")=="工具箱"):
+		check(scene.state.container.items.size()==1 and scene.state.container.items[0].item_id=="exa:crowbar","worn tool in castle")
+	else:
+		check(false,"open toolbox")
+	scene._close_container()
+	await settle(func(): return scene.state.container.is_empty())
+	scene.hud.hide()
+
 func run() -> void:
 	folder = ProjectSettings.globalize_path("res://../target/structures-graphics-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -76,6 +100,8 @@ func run() -> void:
 		push_error("Run structure_sites_emit_fixture before this regression")
 		quit(1)
 		return
+	OS.set_environment("EXA_CERT_PATH",folder.path_join("server.cert.der"))
+	OS.set_environment("EXA_SETTINGS_PATH",folder.path_join("settings.cfg"))
 	OS.set_environment("EXA_SAVE_PATH",folder.path_join("world3d.bin"))
 	OS.set_environment("EXA_IDENTITY_PATH",folder.path_join("client.uuid"))
 	scene = load("res://scenes/main.tscn").instantiate()
@@ -114,13 +140,20 @@ func run() -> void:
 		if DisplayServer.get_name() != "headless":
 			await RenderingServer.frame_post_draw
 			check(root.get_texture().get_image().save_png(folder.path_join(str(site.name)+".png"))==OK,"save structure screenshot")
+	for site in sites:
+		if site.name=="castle-positive": await check_store(site.store)
 	check(max_sections==392,"cache remains bounded at 49 columns")
 	var last: Dictionary = sites.back()
 	var stand := Vector3(last.edit_stand[0]+0.5,last.edit_stand[1],last.edit_stand[2]+0.5)
 	var target := Vector3(last.edit_target[0]+0.5,last.edit_target[1]+0.5,last.edit_target[2]+0.5)
 	await create_timer(0.6).timeout
 	scene.bridge.send_chat("/tp %s %s %s" % [stand.x,stand.y,stand.z])
-	check(await settle(func(): return scene.state.body_position.distance_to(stand)<0.1 and scene.state.ready),"enter generated village at ground level")
+	# The move from the keep replaces the entire near subscription. A body
+	# snapshot can arrive while the destination wall is still unknown.
+	var wall_chunk := Vector3i(floori(target.x/16),floori(target.y/16),floori(target.z/16))*16
+	var wall_ready := func():
+		return scene.state.ready and scene.state.body_position.distance_to(stand)<0.1 and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty() and scene.bridge.has_chunk(wall_chunk)
+	check(await settle(wall_ready),"enter generated village at ground level")
 	aim(target)
 	var selected: Dictionary = scene.bridge.block_target(scene.yaw,scene.pitch)
 	check(selected.get("position") == Vector3i(last.edit_target[0],last.edit_target[1],last.edit_target[2]),"village wall is targetable")
@@ -132,7 +165,7 @@ func run() -> void:
 	check(await settle(func(): return scene.pending_action.is_empty()),"structures save on exit")
 	check(scene.terrain_nodes.is_empty() and scene.terrain_pending.is_empty(),"session releases meshes and pending work")
 	scene._singleplayer()
-	check(await settle(func(): return scene.state.ready and scene.terrain_pending.is_empty()),"structure world reopens")
+	check(await settle(func(): return scene.state.ready and scene.state.loaded_sections==392 and scene.terrain_pending.is_empty()),"structure world reopens")
 	check(scene.state.body_position.distance_to(stand)<0.1,"explorer position restores")
 	aim(target)
 	check(scene.bridge.block_target(scene.yaw,scene.pitch).get("position")!=selected.get("position"),"mined village wall remains absent after restart")

@@ -71,7 +71,7 @@ func present(hud: CanvasLayer, state: Dictionary, viewport: Vector2) -> void:
 			else: facts.append("含物料，无法拆除")
 		elif not hud.container_target.is_empty():
 			if title.is_empty(): title = hud.block_target.get("name", "箱子")
-			keys.insert(0 if build.is_empty() or invalid else 1, "E 打开箱子")
+			keys.insert(0 if build.is_empty() or invalid else 1, "E 打开" + str(hud.block_target.get("name", "箱子")))
 		elif title.is_empty():
 			title = hud.block_target.get("name", "")
 		if build.is_empty() and not state.demo:

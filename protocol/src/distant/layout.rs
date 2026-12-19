@@ -261,7 +261,7 @@ verus! {
     pub open spec fn payload(key: DistantTileKey, blocks: Seq<u8>) -> bool {
         &&& legal(key)
         &&& blocks.len() == if key.stride == 1 { 32768nat } else if key.stride == 2 { 16384 } else { 8192 }
-        &&& forall|i:int| 0 <= i < blocks.len() ==> #[trigger] blocks[i] < 24
+        &&& forall|i:int| 0 <= i < blocks.len() ==> #[trigger] blocks[i] < 52
     }
 }
 

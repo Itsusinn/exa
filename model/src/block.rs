@@ -27,7 +27,7 @@ pub const IRON_ORE: u8 = 22;
 pub const COPPER_ORE: u8 = 23;
 /// Append-only IDs: wire values and archive palette names stay stable.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const BLOCK_IDS: [&str; 24] = [
+pub const BLOCK_IDS: [&str; 52] = [
     "game:air",
     "game:grass",
     "game:dirt",
@@ -52,8 +52,36 @@ pub const BLOCK_IDS: [&str; 24] = [
     "game:coal_ore",
     "game:iron_ore",
     "game:copper_ore",
+    "game:furniture/bed",
+    "game:furniture/bed_nx",
+    "game:furniture/bed_nz",
+    "game:furniture/bed_px",
+    "game:furniture/table",
+    "game:furniture/table_nx",
+    "game:furniture/table_nz",
+    "game:furniture/table_px",
+    "game:furniture/chair",
+    "game:furniture/chair_nx",
+    "game:furniture/chair_nz",
+    "game:furniture/chair_px",
+    "game:furniture/cabinet",
+    "game:furniture/cabinet_nx",
+    "game:furniture/cabinet_nz",
+    "game:furniture/cabinet_px",
+    "game:furniture/shelf",
+    "game:furniture/shelf_nx",
+    "game:furniture/shelf_nz",
+    "game:furniture/shelf_px",
+    "game:furniture/medical_cabinet",
+    "game:furniture/medical_cabinet_nx",
+    "game:furniture/medical_cabinet_nz",
+    "game:furniture/medical_cabinet_px",
+    "game:furniture/toolbox",
+    "game:furniture/toolbox_nx",
+    "game:furniture/toolbox_nz",
+    "game:furniture/toolbox_px",
 ];
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (block < 24)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (block < 52)))]
 pub fn valid_block(block: u8) -> bool {
     (block as usize) < BLOCK_IDS.len()
 }

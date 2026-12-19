@@ -20,5 +20,12 @@
   {"id":"exa:pine_leaves","name":"松针叶","legacy_name":"松针叶","kind":{"block":"game:pine_leaves"},"stack_limit":64,"mass_g":120,"volume_ml":1000},
   {"id":"exa:coal_ore","name":"煤矿石","legacy_name":"煤矿石","kind":{"block":"game:coal_ore"},"stack_limit":64,"mass_g":1350,"volume_ml":1000},
   {"id":"exa:iron_ore","name":"铁矿石","legacy_name":"铁矿石","kind":{"block":"game:iron_ore"},"stack_limit":64,"mass_g":3300,"volume_ml":1000},
-  {"id":"exa:copper_ore","name":"铜矿石","legacy_name":"铜矿石","kind":{"block":"game:copper_ore"},"stack_limit":64,"mass_g":3500,"volume_ml":1000}
+  {"id":"exa:copper_ore","name":"铜矿石","legacy_name":"铜矿石","kind":{"block":"game:copper_ore"},"stack_limit":64,"mass_g":3500,"volume_ml":1000},
+  {"id":"exa:furniture/bed","name":"床","kind":{"block":"game:furniture/bed"},"stack_limit":16,"mass_g":12000,"volume_ml":36000},
+  {"id":"exa:furniture/table","name":"桌子","kind":{"block":"game:furniture/table"},"stack_limit":16,"mass_g":8500,"volume_ml":24000},
+  {"id":"exa:furniture/chair","name":"椅子","kind":{"block":"game:furniture/chair"},"stack_limit":16,"mass_g":3200,"volume_ml":12000},
+  {"id":"exa:furniture/cabinet","name":"橱柜","kind":{"block":"game:furniture/cabinet"},"stack_limit":16,"mass_g":14000,"volume_ml":44000},
+  {"id":"exa:furniture/shelf","name":"货架","kind":{"block":"game:furniture/shelf"},"stack_limit":16,"mass_g":9500,"volume_ml":25000},
+  {"id":"exa:furniture/medical_cabinet","name":"医疗柜","kind":{"block":"game:furniture/medical_cabinet"},"stack_limit":16,"mass_g":8600,"volume_ml":18000},
+  {"id":"exa:furniture/toolbox","name":"工具箱","kind":{"block":"game:furniture/toolbox"},"stack_limit":16,"mass_g":2200,"volume_ml":6500}
 ]

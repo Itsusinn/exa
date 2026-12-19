@@ -1,5 +1,5 @@
 //! Stable item identities. A label may change without changing placement or storage.
-use crate::{block::*, EquipmentKind};
+use crate::{block::*, furniture::inventory_block, EquipmentKind};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -47,6 +47,14 @@ pub struct ItemDefinition {
 }
 
 fn valid_id(id: &str) -> bool {
+    // v17–24 already allowed arbitrary unknown exa:foo keys. A slash was
+    // illegal there, so no previously inert item can become a placeable one.
+    if let Some(name) = id.strip_prefix("exa:furniture/") {
+        return crate::furniture::FurnitureKind::ALL.iter().any(|kind| {
+            let base = kind.block(crate::furniture::FurnitureFacing::PosZ);
+            BLOCK_IDS[base as usize].strip_prefix("game:furniture/") == Some(name)
+        });
+    }
     id.len() <= 64
         && id.strip_prefix("exa:").is_some_and(|key| {
             !key.is_empty()
@@ -120,7 +128,8 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
                         .iter()
                         .position(|&k| k == key)
                         .ok_or_else(|| format!("unknown block {key}"))?;
-                    if index == AIR as usize
+                    if index != inventory_block(index as u8) as usize
+                        || index == AIR as usize
                         || index == WATER as usize
                         || key.strip_prefix("game:") != id.strip_prefix("exa:")
                         || blocks[index].replace(id.clone()).is_some()
@@ -136,7 +145,11 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
             definitions.insert(id.clone(), row);
         }
         for (index, key) in BLOCK_IDS.iter().enumerate() {
-            if index != AIR as usize && index != WATER as usize && blocks[index].is_none() {
+            if index == inventory_block(index as u8) as usize
+                && index != AIR as usize
+                && index != WATER as usize
+                && blocks[index].is_none()
+            {
                 return Err(format!("missing block item {key}"));
             }
         }
@@ -206,7 +219,7 @@ impl ItemRegistry {
     }
 
     pub fn block_item_id(&self, block: u8) -> Option<&str> {
-        self.blocks.get(block as usize)?.as_deref()
+        self.blocks.get(inventory_block(block) as usize)?.as_deref()
     }
 
     pub fn item_block(&self, id: &str) -> Option<u8> {

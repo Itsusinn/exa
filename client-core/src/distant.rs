@@ -232,7 +232,7 @@ mod tests {
             assert!(!cache.insert(epoch, key, u64::MAX, vec![AIR; 32768]));
         }
         let mut bad = vec![AIR; 32768];
-        bad[32767] = 24;
+        bad[32767] = 52;
         assert!(!cache.insert(8, key, 1, bad));
         assert_eq!(cache.clock, clock);
         assert!(Arc::ptr_eq(&bytes, &cache.tiles[&key].blocks));
@@ -274,7 +274,7 @@ mod tests {
         let original = client.distant.tiles[&key].blocks.clone();
         for mut blocks in [vec![AIR; 32767], vec![AIR; 32769], vec![AIR; 32768]] {
             if blocks.len() == 32768 {
-                blocks[16384] = 24;
+                blocks[16384] = 52;
             }
             client.apply(tile(8, blocks));
             let cached = &client.distant.tiles[&key];
@@ -285,10 +285,10 @@ mod tests {
             assert!(client.distant.dirty.is_empty());
             assert!(client.dirty_chunks.is_empty());
         }
-        client.apply(tile(8, vec![23; 32768]));
+        client.apply(tile(8, vec![51; 32768]));
         let cached = &client.distant.tiles[&key];
         assert_eq!((cached.revision, cached.mesh_revision), (8, stamp + 1));
-        assert_eq!(&*cached.blocks, &[23; 32768]);
+        assert_eq!(&*cached.blocks, &[51; 32768]);
         assert!(client.distant.dirty.contains(&key));
         assert!(client.dirty_chunks.contains(&neighbor));
     }

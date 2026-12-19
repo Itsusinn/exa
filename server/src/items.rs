@@ -211,7 +211,7 @@ mod tests {
         for block in GRASS..BLOCK_IDS.len() as u8 {
             if block != WATER {
                 let id = table.block_item_id(block).unwrap();
-                assert_eq!(table.item_block(id), Some(block));
+                assert_eq!(table.item_block(id), Some(inventory_block(block)));
             }
         }
         assert_eq!(table.block_item_id(AIR), None);

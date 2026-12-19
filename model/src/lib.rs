@@ -2,6 +2,7 @@
 pub mod block;
 mod distillation;
 pub mod equipment;
+pub mod furniture;
 pub mod geometry;
 pub mod item;
 pub mod time;

@@ -13,6 +13,7 @@ const Palette = preload("res://src/interface_theme.gd")
 var player_slots: Array = []
 var chest_slots: Array = []
 var chest_section: VBoxContainer
+var storage_title: Label
 var spaces: Dictionary = {}
 var details: VBoxContainer
 var feedback: Label
@@ -90,7 +91,9 @@ func _grid(parent: Node, title: String, columns: int) -> GridContainer:
 	parent.add_child(section)
 	var row := HBoxContainer.new()
 	section.add_child(row)
-	_label(row, title, Palette.BODY).add_theme_font_override("font", Palette.display_font())
+	var heading := _label(row, title, Palette.BODY)
+	heading.add_theme_font_override("font", Palette.display_font())
+	if parent == chest_section: storage_title = heading
 	var space := _label(row, "", Palette.BODY)
 	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	space.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -216,7 +219,7 @@ func _refresh_details() -> void:
 		slot = focused
 		mode = "查看"
 	var chest := slot.area == "chest"
-	var section := "箱子" if chest else ("快捷栏" if slot.index < 9 else "背包")
+	var section := storage_title.text if chest else ("快捷栏" if slot.index < 9 else "背包")
 	var number: int = slot.index - 8 if section == "背包" else slot.index + 1
 	origin.text = "%s   %s  %02d" % [mode, section, number]
 	preview_item = slot.item
@@ -231,7 +234,7 @@ func _refresh_details() -> void:
 	item_name.tooltip_text = item_name.text
 	move_hint.text = "取出到指定格" if chest else "移动、合并或交换"
 	if chest_section.visible:
-		quick_hint.text = "取出到随身物品" if chest else "存入箱子"
+		quick_hint.text = "取出到随身物品" if chest else "存入" + storage_title.text
 	else:
 		quick_hint.text = "移入背包" if slot.index < 9 else "移到快捷栏"
 	for row in [amount, mass, volume]:
@@ -244,7 +247,7 @@ func _refresh_details() -> void:
 		quick_hint.text = "快速转移"
 		return
 	origin.text += "    ·    " + Display.category(preview_item)
-	amount_title.text = "箱内数量 / 单次可取" if chest else "数量 / 上限"
+	amount_title.text = "库存数量 / 单次可取" if chest else "数量 / 上限"
 	var limit: int = preview_item.get("stack_limit", snapshot.stack_limit)
 	amount.text = "%d / %d" % [preview_item.quantity, mini(preview_item.quantity, limit) if chest else limit]
 	mass.text = Display.reading(preview_item, "mass_g", "kg")
@@ -311,6 +314,7 @@ func update_view(state: Dictionary, with_chest: bool) -> void:
 	if unchanged: return
 	view = state.container if with_chest else {}
 	chest_section.visible = with_chest
+	storage_title.text = view.get("name", "箱子")
 	carry.text = "%s    ·    %s" % [Display.measure(state.carry_mass_g, "kg"), Display.measure(state.carry_volume_ml, "L")]
 	if state.carry_unmeasured > 0:
 		carry.text += "   ·   %d 件数据不全" % state.carry_unmeasured

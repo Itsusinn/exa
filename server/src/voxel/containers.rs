@@ -8,7 +8,7 @@ pub(super) fn empty_containers(map: &Grid) -> BTreeMap<[i32; 3], ContainerSnapsh
             for z in origin[2]..origin[2] + 16 {
                 for x in origin[0]..origin[0] + 16 {
                     let position = [x, y, z];
-                    if map.get(position) == CHEST {
+                    if container_block(map.get(position)) {
                         result.insert(
                             position,
                             ContainerSnapshot {
@@ -132,7 +132,7 @@ impl VoxelWorld {
         for c in containers {
             anyhow::ensure!(c.revision <= i64::MAX as u64, "invalid container revision");
             anyhow::ensure!(
-                self.terrain.get(c.position) == CHEST,
+                container_block(self.terrain.get(c.position)),
                 "container has no chest voxel"
             );
             anyhow::ensure!(

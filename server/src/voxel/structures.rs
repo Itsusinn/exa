@@ -118,8 +118,8 @@ impl Catalog {
                     as u8;
                 // Only explicit anchors may emit stateful blocks.
                 ensure!(
-                    f.block_id != CHEST,
-                    "chest templates require container generation"
+                    !container_block(f.block_id),
+                    "storage blocks require container generation"
                 );
             }
         }
@@ -187,10 +187,10 @@ impl Catalog {
     }
 
     // Check all alternatives in the common (unrotated) site frame. A different
-    // piece must never change the floor or paint over an anchor, even with air.
+    // piece must never paint over an anchor or its final supporting floor.
     fn validate_anchors(&self, d: &Definition) -> Result<()> {
         let mut occupied = std::collections::BTreeSet::new();
-        for piece in &d.pieces {
+        for (index, piece) in d.pieces.iter().enumerate() {
             ensure!(piece.containers.len() <= 8, "too many anchors");
             let mut ids = std::collections::BTreeSet::new();
             for anchor in &piece.containers {
@@ -209,7 +209,7 @@ impl Catalog {
                         && occupied.insert([sx, y, sz]),
                     "overlapping or out of bounds anchor"
                 );
-                for other in &d.pieces {
+                for (other_index, other) in d.pieces.iter().enumerate() {
                     let [u, v] = rotate(
                         [sx - other.offset[0], sz - other.offset[1]],
                         4 - other.rotation,
@@ -231,13 +231,18 @@ impl Catalog {
                         if other.id == piece.id {
                             ensure!(
                                 block(y) == Some(AIR)
-                                    && block(y - 1).is_some_and(|b| !matches!(b, AIR | WATER)),
+                                    && block(y - 1).is_some_and(
+                                        |b| !matches!(b, AIR | WATER) && furniture(b).is_none()
+                                    ),
                                 "anchor needs empty space over a floor in {}",
                                 choice.template
                             );
                         } else {
                             ensure!(
-                                block(y).is_none() && block(y - 1).is_none(),
+                                // An earlier courtyard floor is overwritten by the room's
+                                // own validated floor. Later fills may never change either cell.
+                                block(y).is_none()
+                                    && (other_index < index || block(y - 1).is_none()),
                                 "anchor intersects {}",
                                 other.id
                             );
@@ -437,6 +442,7 @@ fn paint(
         };
         let offset = rotate(piece.offset, turn);
         for f in &c.templates[&choice.template].fills {
+            let block = rotate_block(f.block_id, piece.rotation + turn);
             let a = rotate([f.from[0], f.from[2]], piece.rotation + turn);
             let b = rotate([f.to[0], f.to[2]], piece.rotation + turn);
             let lo = [
@@ -450,7 +456,7 @@ fn paint(
             for z in lo[1].max(origin[1])..=hi[1].min(origin[1] + 15) {
                 for x in lo[0].max(origin[0])..=hi[0].min(origin[0] + 15) {
                     for y in site.ground + f.from[1]..=site.ground + f.to[1] {
-                        blocks[index(x, y, z)] = f.block_id;
+                        blocks[index(x, y, z)] = block;
                     }
                 }
             }
@@ -464,7 +470,7 @@ fn paint(
                 continue;
             }
             let y = site.ground + y;
-            blocks[index(x, y, z)] = CHEST;
+            blocks[index(x, y, z)] = rotate_block(anchor.block, piece.rotation + turn);
             if let Some(out) = &mut containers {
                 let key = loot::keyed(
                     hash(seed, cx, site.ground, cz),
@@ -526,6 +532,7 @@ mod tests {
     fn definitions_reject_unknown_blocks_invalid_bounds_and_references() {
         Catalog::parse(DEFINITIONS, TEMPLATES).unwrap();
         for definitions in [
+            DEFINITIONS.replace("game:furniture/cabinet_nx", "game:furniture/chair"),
             DEFINITIONS.replace("north_west", "north_east"),
             DEFINITIONS.replace("[-2,1,2]", "[2,1,0]"),
             DEFINITIONS.replace("[-2,1,2]", "[2147483647,1,2]"),
@@ -555,6 +562,7 @@ mod tests {
         for templates in [
             TEMPLATES.replace("game:stone", "game:unknown"),
             TEMPLATES.replace("game:stone", "game:chest"),
+            TEMPLATES.replace("game:furniture/table", "game:furniture/shelf"),
             TEMPLATES.replace("[20,0,1]", "[200,0,1]"),
         ] {
             assert!(Catalog::parse(DEFINITIONS, &templates).is_err());
@@ -680,7 +688,7 @@ mod tests {
             for col in columns(&site) {
                 w.ensure_column(col).unwrap();
             }
-            assert_eq!(w.containers.len(), before + 5);
+            assert_eq!(w.containers.len(), before + 9);
             let grid = &w.terrain;
             let walk = |x, z| {
                 let [a, y, b] = local(&site, x, 1, z);
@@ -743,6 +751,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn room_furniture_and_stock_rotate_with_their_buildings() {
+        use FurnitureFacing::*;
+        use FurnitureKind::*;
+        let mut seen = std::collections::BTreeSet::new();
+        let catalog = catalog().unwrap();
+        for z in -12..=12 {
+            for x in -12..=12 {
+                let Some(site) = catalog.site(12345, [x, z]) else {
+                    continue;
+                };
+                let turn = (site.entropy >> 48) as u8 % 4;
+                if !seen.insert((&site.definition.id, turn)) {
+                    continue;
+                }
+                let mut world = VoxelWorld::new(12345).unwrap();
+                for col in columns(&site) {
+                    world.ensure_column(col).unwrap();
+                }
+                let grid = &world.terrain;
+                let cell = |x, z| local(&site, x, 1, z);
+                let check = |x, z, kind: FurnitureKind, front: FurnitureFacing| {
+                    let pos = cell(x, z);
+                    let facing = front.rotated(turn);
+                    assert_eq!(furniture(grid.get(pos)), Some((kind, facing)));
+                    assert_eq!(world.containers.contains_key(&pos), kind.is_storage());
+                    if kind.is_storage() {
+                        let normal = facing.front_normal();
+                        let feet = [
+                            pos[0] as f32 + 0.5 + 2. * normal[0] as f32,
+                            pos[1] as f32,
+                            pos[2] as f32 + 0.5 + 2. * normal[2] as f32,
+                        ];
+                        assert!(
+                            !exa_simulation::overlaps_grid(feet, grid),
+                            "{kind:?} {feet:?}"
+                        );
+                        let yaw = (-(normal[0] as f32)).atan2(normal[2] as f32);
+                        let h = if kind == Shelf {
+                            0.68
+                        } else if kind == Toolbox {
+                            0.25
+                        } else {
+                            0.5
+                        };
+                        let pitch = (h - exa_simulation::EYE_HEIGHT).atan2(2.);
+                        assert_eq!(
+                            exa_simulation::targeted_container(grid, feet, yaw, pitch),
+                            Some(pos),
+                            "{kind:?} {turn}"
+                        );
+                        assert_eq!(world.containers[&pos].items.len(), 1);
+                    }
+                };
+                if site.definition.id == "village" {
+                    check(-9, -13, Cabinet, NegX);
+                    check(-14, -11, Table, PosZ);
+                    check(-14, -10, Chair, NegZ);
+                    check(8, -9, Bed, PosX);
+                    check(9, 10, Bed, PosX);
+                    check(-9, 13, Shelf, NegZ);
+                    check(-13, 13, Shelf, NegZ);
+                    check(13, 13, MedicalCabinet, NegZ);
+                    for (x, id) in [(-9, RATION), (-13, DRINK), (13, BANDAGE)] {
+                        assert_eq!(world.containers[&cell(x, 13)].items[0].item_id, id);
+                    }
+                } else {
+                    check(2, -9, Toolbox, PosZ);
+                    check(4, -9, Shelf, PosZ);
+                    let tool = &world.containers[&cell(2, -9)].items[0];
+                    assert_eq!(tool.item_id, CROWBAR);
+                    assert!(tool.instance.is_some());
+                }
+            }
+        }
+        assert_eq!(seen.len(), 8);
     }
 
     #[test]
@@ -828,7 +914,12 @@ mod tests {
                 assert!(exa_simulation::container_reachable(&grid, feet, position));
                 serde_json::json!({"position":position,"stand":stand})
             });
-            fixtures.push(serde_json::json!({"id":site.definition.id,"pantry":pantry,
+            let store = (site.definition.id == "castle").then(|| {
+                serde_json::json!({
+                    "stand":local(&site,2,1,-7), "toolbox":local(&site,2,1,-9)
+                })
+            });
+            fixtures.push(serde_json::json!({"id":site.definition.id,"pantry":pantry,"store":store,
                 "name":format!("{}-{}",site.definition.id,if site.center[0]<0 {"negative"} else {"positive"}),
                 "center":site.center,"ground":site.ground,"edit_stand":stand,"edit_target":target,
                 "x":site.center[0]+camera[0],"y":site.ground+29,"z":site.center[1]+camera[1],

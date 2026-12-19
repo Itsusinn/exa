@@ -150,7 +150,7 @@ fn mapped_payload_matches_reference_and_rejects_semantic_corruption() {
     let mut grid = Grid::unknown();
     let ids: Vec<_> = (0..IDS.len() as u8)
         .rev()
-        .filter(|&id| id != CHEST)
+        .filter(|&id| !exa_protocol::container_block(id))
         .take(17)
         .collect();
     for y in (0..exa_protocol::WORLD_HEIGHT).step_by(16) {

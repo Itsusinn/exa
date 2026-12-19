@@ -59,7 +59,15 @@ pub fn step_player_with_actors(
     solid: impl Fn([i32; 3]) -> bool,
     actors: &[[f32; 3]],
 ) {
-    step_with_geometry(body, input, flying, solid, actors, &[], Mobility::default());
+    step_with_geometry(
+        body,
+        input,
+        flying,
+        |p| u8::from(solid(p)),
+        actors,
+        &[],
+        Mobility::default(),
+    );
 }
 
 /// Flight overrides floor contact. Ground contact for the next tick is
@@ -97,7 +105,7 @@ fn step_with_geometry(
     body: &mut Body,
     input: PlayerInput,
     flying: bool,
-    solid: impl Fn([i32; 3]) -> bool,
+    block_at: impl Fn([i32; 3]) -> u8,
     actors: &[[f32; 3]],
     equipment: &[equipment::CollisionBox],
     mobility: Mobility,
@@ -139,7 +147,7 @@ fn step_with_geometry(
         }
         Locomotion::Grounded | Locomotion::Airborne => (body.velocity[1] - 23.0 * DT).max(-20.0),
     };
-    physics::move_character(body, &solid, actors, equipment);
+    physics::move_character(body, &block_at, actors, equipment);
 }
 
 /// Authoritative movement and prediction share these exact equipment collision shapes.
@@ -184,7 +192,7 @@ pub fn step_player_with_mobility(
         body,
         input,
         flying,
-        |p| map.solid(p),
+        |p| map.get(p),
         actors,
         &shapes,
         mobility,
@@ -195,11 +203,8 @@ pub fn step_in_grid(body: &mut Body, input: PlayerInput, map: &grid::Grid, actor
     step_player_in_grid(body, input, false, map, actors);
 }
 
-pub fn overlaps_grid(position: [f32; 3], map: &grid::Grid) -> bool {
-    if overlaps(position, &|p| map.solid(p)) {
-        return true;
-    }
-    let body = equipment::CollisionBox {
+fn player_bounds(position: [f32; 3]) -> equipment::CollisionBox {
+    equipment::CollisionBox {
         min: [
             position[0] - RADIUS,
             position[1] + 0.001,
@@ -210,7 +215,34 @@ pub fn overlaps_grid(position: [f32; 3], map: &grid::Grid) -> bool {
             position[1] + HEIGHT - 0.001,
             position[2] + RADIUS,
         ],
-    };
+    }
+}
+
+pub fn overlaps_block(position: [f32; 3], cell: [i32; 3], block: u8) -> bool {
+    if let Some((kind, facing)) = exa_protocol::furniture(block) {
+        let body = player_bounds(position);
+        kind.boxes(facing).iter().any(|part| {
+            let (min, max) = part.bounds_at(cell);
+            body.overlaps(&equipment::CollisionBox { min, max })
+        })
+    } else {
+        !matches!(block, exa_protocol::AIR | exa_protocol::WATER)
+            && overlaps(position, &|p| p == cell)
+    }
+}
+
+pub fn overlaps_grid(position: [f32; 3], map: &grid::Grid) -> bool {
+    if overlaps(position, &|p| {
+        let block = map.get(p);
+        if exa_protocol::furniture(block).is_some() {
+            overlaps_block(position, p, block)
+        } else {
+            !matches!(block, exa_protocol::AIR | exa_protocol::WATER)
+        }
+    }) {
+        return true;
+    }
+    let body = player_bounds(position);
     map.equipment.candidates(body.min, body.max).any(|device| {
         body.overlaps(&equipment::bounds(device))
             && equipment::collision_boxes(device)
@@ -229,14 +261,14 @@ fn clear_line_grid_except(
     map: &grid::Grid,
     ignored: Option<[i32; 3]>,
 ) -> bool {
-    if !clear_line(a, b, |p| Some(p) != ignored && map.solid(p)) {
-        return false;
-    }
     let length = distance(a, b);
     if length < 1e-6 {
         return true;
     }
     let direction = std::array::from_fn(|i| (b[i] - a[i]) / length);
+    if equipment::terrain_hit(map, a, direction, length - 1e-4, false, ignored).is_some() {
+        return false;
+    }
     !map.equipment.candidates(a, b).any(|device| {
         equipment::ray_box(a, direction, equipment::bounds(device))
             .is_some_and(|(t, _)| t < length - 1e-4)
@@ -263,9 +295,22 @@ pub fn clear_line(a: [f32; 3], b: [f32; 3], solid: impl Fn([i32; 3]) -> bool) ->
 pub fn container_reachable(map: &grid::Grid, feet: [f32; 3], target: [i32; 3]) -> bool {
     let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
     let center = target.map(|v| v as f32 + 0.5);
-    map.get(target) == exa_protocol::CHEST
-        && distance(eye, center) <= exa_protocol::CONTAINER_REACH
-        && clear_line_grid_except(eye, center, map, Some(target))
+    let block = map.get(target);
+    if !exa_protocol::container_block(block)
+        || distance(eye, center) > exa_protocol::CONTAINER_REACH
+    {
+        return false;
+    }
+    if let Some((kind, facing)) = exa_protocol::furniture(block) {
+        // An open shelf can have air at the cell centre. Require a visible
+        // solid part even for a direct network request without a client ray.
+        return kind.boxes(facing).iter().any(|part| {
+            let (min, max) = part.bounds_at(target);
+            let point = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
+            clear_line_grid_except(eye, point, map, Some(target))
+        });
+    }
+    clear_line_grid_except(eye, center, map, Some(target))
 }
 
 /// Traverse voxels along the crosshair ray, stopping at the first solid block.
@@ -282,6 +327,34 @@ pub fn targeted_container(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn furniture_gaps_faces_and_reach_share_the_same_parts() {
+        use exa_protocol::{FurnitureFacing::PosZ, FurnitureKind::*, CHEST};
+        let mut map = grid::Grid::empty();
+        let cell = [10, 2, 9];
+        let behind = [10, 2, 8];
+        let feet = [10.5, 1., 10.5];
+        map.set(behind, CHEST);
+        map.set(cell, Table.block(PosZ));
+        assert_eq!(targeted_container(&map, feet, 0., 0.), Some(behind));
+        let eye = [10.5, 2.58, 10.5];
+        assert!(clear_line_grid(eye, [10.5, 2.58, 9.], &map));
+        // The top is only two sixteenths deep vertically. The ray through a leg
+        // is also blocked, including when the ray starts in the same cell.
+        assert!(!clear_line_grid([10.5, 2.75, 10.5], [10.5, 2.75, 9.], &map));
+        assert!(!clear_line_grid([10.1, 2.58, 9.5], [10.1, 2.58, 9.], &map));
+        map.set(cell, Cabinet.block(PosZ));
+        assert!(!container_reachable(&map, feet, behind));
+        assert_eq!(targeted_container(&map, feet, 0., 0.), Some(cell));
+        let hit = equipment::target(&map, feet, 0., 0.).unwrap();
+        assert_eq!(hit.normal, [0, 0, 1]);
+        assert!((hit.distance - 0.875).abs() < 0.0001);
+        map.set(cell, Shelf.block(PosZ));
+        assert_eq!(targeted_container(&map, feet, 0., 0.), Some(behind));
+        assert!(!overlaps_block([10.5, 2., 9.9], cell, Shelf.block(PosZ)));
+        assert!(overlaps_block([10.5, 2., 9.7], cell, Shelf.block(PosZ)));
+    }
+
     #[test]
     fn mobility_bounds_apply_after_diagonal_normalization_and_leave_flight_unchanged() {
         let mut wounds = [exa_protocol::Wound::default(); 6];
@@ -304,7 +377,7 @@ mod tests {
                     ..Default::default()
                 },
                 flying,
-                |_| false,
+                |_| 0,
                 &[],
                 &[],
                 mobility,

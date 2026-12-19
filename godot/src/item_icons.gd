@@ -14,6 +14,17 @@ const BLOCKS := {
 	"exa:basalt": Color("515763"), "exa:coal_ore": Color("92989d"),
 	"exa:iron_ore": Color("858c91"), "exa:copper_ore": Color("798488"),
 }
+# Small front elevations for the inventory and held miniatures, in icon units.
+const TIMBER := Color("c18a56")
+const FURNITURE := {
+	"exa:furniture/bed": [[-15,-8,3,20,TIMBER],[12,3,3,9,TIMBER],[-12,2,24,5,TIMBER],[-12,-4,24,6,Color("49899d")],[-11,-8,8,4,Color.IVORY]],
+	"exa:furniture/table": [[-14,-9,28,5,TIMBER],[-12,-4,4,17,TIMBER],[8,-4,4,17,TIMBER]],
+	"exa:furniture/chair": [[-10,-15,20,12,TIMBER],[-11,0,22,4,TIMBER],[-10,-3,3,3,TIMBER],[7,-3,3,3,TIMBER],[-10,4,3,10,TIMBER],[7,4,3,10,TIMBER]],
+	"exa:furniture/cabinet": [[-14,-13,28,26,Color("684530")],[-12,-11,11,22,TIMBER],[1,-11,11,22,TIMBER],[-5,-2,2,5,Color.IVORY],[3,-2,2,5,Color.IVORY]],
+	"exa:furniture/shelf": [[-14,-14,3,28,Color("92a5af")],[11,-14,3,28,Color("92a5af")],[-11,-14,22,3,TIMBER],[-11,-6,22,3,TIMBER],[-11,3,22,3,TIMBER],[-11,11,22,3,TIMBER]],
+	"exa:furniture/medical_cabinet": [[-11,-14,22,28,Color.IVORY],[-7,-2,14,4,Color("278575")],[-2,-7,4,14,Color("278575")]],
+	"exa:furniture/toolbox": [[-7,-11,14,3,Color("92a5af")],[-7,-8,3,4,Color("92a5af")],[4,-8,3,4,Color("92a5af")],[-15,-4,30,15,Color("b94824")],[-15,-4,30,4,Color("92a5af")],[-3,0,6,4,Color.IVORY]],
+}
 const ORES := {
 	"exa:coal_ore": Color("262830"),
 	"exa:iron_ore": Color("f3ae75"),
@@ -38,6 +49,9 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bo
 	var known := true
 	if BLOCKS.has(key):
 		_block(canvas, key, BLOCKS[key])
+	elif FURNITURE.has(key):
+		for r in FURNITURE[key]:
+			canvas.draw_rect(Rect2(r[0],r[1],r[2],r[3]),r[4])
 	elif key in ["exa:supplies", "exa:field_supplies"]:
 		_supplies(canvas, key == "exa:field_supplies")
 	elif key == "exa:drinking_water":

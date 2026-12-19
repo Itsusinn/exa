@@ -640,7 +640,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	panel.carry.visible = panel.visible
 	log_button.visible = can_read
 	inventory_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL if log_open else Control.SIZE_FILL
-	inventory_title.text = "行动记录" if log_open else ("箱子" if container_open else "随身物品")
+	inventory_title.text = "行动记录" if log_open else (state.container.get("name","箱子") if container_open else "随身物品")
 	log_button.text = "返回背包" if log_open else ("行动记录" if state.demo else "行动记录与聊天")
 	if body_page.visible:
 		inventory_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL

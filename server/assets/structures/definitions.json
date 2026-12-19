@@ -10,7 +10,8 @@
         { "id": "paths", "offset": [0,0], "rotation": 0, "pool": [{ "template": "village_paths", "weight": 1 }] },
         { "id": "well", "offset": [0,0], "rotation": 0, "pool": [{ "template": "well", "weight": 1 }] },
         { "id": "north_west", "containers": [
-            { "id": "pantry", "at": [-2,1,2], "table": "pantry", "rolls": 4 }
+            { "id": "pantry", "at": [-2,1,2], "table": "pantry", "rolls": 4 },
+            { "id": "larder", "at": [2,1,-2], "block": "game:furniture/cabinet_nx", "table": "provisions", "rolls": 1 }
           ],
           "offset": [-11,-11], "rotation": 0, "pool": [{ "template": "cottage", "weight": 1 }] },
         { "id": "north_east", "containers": [
@@ -19,11 +20,14 @@
           "offset": [11,-11], "rotation": 0, "pool": [{ "template": "hall", "weight": 1 }] },
         { "id": "south_west", "containers": [
             { "id": "dry_goods", "at": [-2,1,1], "table": "groceries", "rolls": 1 },
-            { "id": "bottles", "at": [2,1,1], "table": "water", "rolls": 1 }
+            { "id": "bottles", "at": [2,1,1], "table": "water", "rolls": 1 },
+            { "id": "food_shelf", "at": [-2,1,-2], "block": "game:furniture/shelf", "table": "groceries", "rolls": 1 },
+            { "id": "water_shelf", "at": [2,1,-2], "block": "game:furniture/shelf", "table": "water", "rolls": 1 }
           ],
           "offset": [-11,11], "rotation": 2, "pool": [{ "template": "grocer", "weight": 1 }] },
         { "id": "south_east", "containers": [
-            { "id": "dressings", "at": [-2,1,1], "table": "first_aid", "rolls": 1 }
+            { "id": "dressings", "at": [-2,1,1], "table": "first_aid", "rolls": 1 },
+            { "id": "medicine", "at": [-2,1,-2], "block": "game:furniture/medical_cabinet", "table": "first_aid", "rolls": 1 }
           ],
           "offset": [11,11], "rotation": 2, "pool": [{ "template": "clinic", "weight": 1 }] }
       ]
@@ -42,7 +46,11 @@
         { "id": "ne", "offset": [17,-17], "rotation": 1, "pool": [{ "template": "tower", "weight": 1 }] },
         { "id": "sw", "offset": [17,17], "rotation": 2, "pool": [{ "template": "tower", "weight": 1 }] },
         { "id": "se", "offset": [-17,17], "rotation": 3, "pool": [{ "template": "tower", "weight": 1 }] },
-        { "id": "keep", "offset": [0,-5], "rotation": 0, "pool": [{ "template": "keep", "weight": 1 }] }
+        { "id": "keep", "containers": [
+            { "id": "stores", "at": [4,1,-4], "block": "game:furniture/shelf", "table": "provisions", "rolls": 1 },
+            { "id": "repairs", "at": [2,1,-4], "block": "game:furniture/toolbox", "table": "tools", "rolls": 1 }
+          ],
+          "offset": [0,-5], "rotation": 0, "pool": [{ "template": "keep", "weight": 1 }] }
       ]
     }
   ]

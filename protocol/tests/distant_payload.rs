@@ -1,6 +1,6 @@
 use exa_protocol::{valid_distant_tile, DistantTileKey};
 
-// Protocol 25 reference independent of production geometry, ID table and Vest.
+// Protocol 31 reference independent of production geometry, ID table and Vest.
 fn legacy(key: DistantTileKey, blocks: &[u8]) -> bool {
     let len = match key.stride {
         1 => 32768,
@@ -13,7 +13,7 @@ fn legacy(key: DistantTileKey, blocks: &[u8]) -> bool {
         .iter()
         .all(|&v| v.rem_euclid(span) == 0 && (-32768..=32768 - span).contains(&v))
         && blocks.len() == len
-        && blocks.iter().all(|&id| id < 24)
+        && blocks.iter().all(|&id| id < 52)
 }
 
 fn compare(key: DistantTileKey, blocks: &[u8]) {
@@ -27,7 +27,7 @@ fn compare(key: DistantTileKey, blocks: &[u8]) {
 
 #[test]
 fn all_levels_and_both_axes_match_legacy_bounds() {
-    let blocks = (0..24).cycle().take(32768).collect::<Vec<u8>>();
+    let blocks = (0..52).cycle().take(32768).collect::<Vec<u8>>();
     for stride in 0..=u8::MAX {
         let span = 16 * i32::from(stride);
         let size = match stride {
@@ -80,7 +80,7 @@ fn truncation_suffix_and_bad_ids_match_legacy_at_every_level() {
             compare(key, &blocks[..len]);
         }
         for i in [0, n / 2, n - 1] {
-            for id in [0, 23, 24, 25, 127, 255] {
+            for id in [0, 23, 24, 51, 52, 53, 127, 255] {
                 blocks[i] = id;
                 compare(key, &blocks[..n]);
             }

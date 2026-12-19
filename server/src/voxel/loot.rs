@@ -45,6 +45,8 @@ impl Entry {
 pub(super) struct Anchor {
     pub id: String,
     pub at: [i32; 3],
+    #[serde(default = "chest", deserialize_with = "storage_block")]
+    pub block: u8,
     table: String,
     rolls: u32,
 }
@@ -61,6 +63,20 @@ pub(super) fn valid_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+fn chest() -> u8 {
+    CHEST
+}
+
+fn storage_block<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<u8, D::Error> {
+    let name = String::deserialize(input)?;
+    BLOCK_IDS
+        .iter()
+        .position(|&key| key == name)
+        .map(|i| i as u8)
+        .filter(|&id| container_block(id))
+        .ok_or_else(|| serde::de::Error::custom(format!("not a storage block: {name}")))
 }
 
 impl Loot {
@@ -287,6 +303,7 @@ mod tests {
         let anchor = Anchor {
             id: "shelf".into(),
             at: [0, 1, 0],
+            block: CHEST,
             table: "root".into(),
             rolls: 24,
         };

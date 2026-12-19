@@ -125,7 +125,7 @@ impl Exposure {
         });
         let roof = (2..=9)
             .map(|h| read([x, y + h, z]))
-            .find(|b| !matches!(*b, AIR | WATER | 255));
+            .find(|b| furniture(*b).is_none() && !matches!(*b, AIR | WATER | 255));
         let shelter = match roof {
             None => Shelter::Open,
             Some(LEAVES | PINE_LEAVES | BIRCH_LEAVES) => Shelter::Covered,
@@ -134,10 +134,12 @@ impl Exposure {
                     .into_iter()
                     .filter(|&[dx, dz]| {
                         (1..=5).any(|d| {
-                            !matches!(
-                                read([x + dx * d, y + 1, z + dz * d]),
-                                AIR | WATER | 255 | LEAVES | PINE_LEAVES | BIRCH_LEAVES
-                            )
+                            let block = read([x + dx * d, y + 1, z + dz * d]);
+                            furniture(block).is_none()
+                                && !matches!(
+                                    block,
+                                    AIR | WATER | 255 | LEAVES | PINE_LEAVES | BIRCH_LEAVES
+                                )
                         })
                     })
                     .count();

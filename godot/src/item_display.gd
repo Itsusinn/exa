@@ -1,6 +1,8 @@
 extends RefCounted
 ## Presentation only. Never use a translated label as an item key or edit the snapshot.
 const BLOCK_NAMES := {
+	"exa:furniture/bed":"床", "exa:furniture/chair":"椅子", "exa:furniture/table":"桌子", "exa:furniture/cabinet":"橱柜",
+	"exa:furniture/medical_cabinet":"医疗柜", "exa:furniture/shelf":"货架", "exa:furniture/toolbox":"工具箱",
 	"exa:grass":"草方块", "exa:dirt":"泥土", "exa:stone":"石块", "exa:wood":"原木",
 	"exa:leaves":"树叶", "exa:plank":"木板", "exa:chest":"箱子", "exa:sand":"沙子",
 	"exa:sandstone":"砂岩", "exa:gravel":"砾石", "exa:clay":"黏土", "exa:snow":"雪块",

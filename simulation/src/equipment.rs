@@ -315,6 +315,22 @@ fn ray_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32, water: bool) -> 
             }
         }
     }
+    match terrain_hit(map, eye, direction, distance.min(BLOCK_REACH), water, None) {
+        Some(hit) if map.get(hit.position) == 255 => None,
+        hit => hit.or(closest),
+    }
+}
+
+/// DDA visits cells in entry order. Intersect individual parts inside a
+/// furniture cell, continuing through gaps to the next cell or equipment.
+pub(super) fn terrain_hit(
+    map: &Grid,
+    eye: [f32; 3],
+    direction: [f32; 3],
+    reach: f32,
+    water: bool,
+    ignored: Option<[i32; 3]>,
+) -> Option<WorldHit> {
     let mut cell = eye.map(|v| v.floor() as i32);
     let step = direction.map(|v| if v >= 0.0 { 1 } else { -1 });
     let delta = direction.map(|v| {
@@ -333,34 +349,38 @@ fn ray_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32, water: bool) -> 
     });
     let mut normal = [0; 3];
     let mut t = 0.0;
-    for _ in 0..32 {
-        if t > distance {
-            return closest;
-        }
-        match map.get(cell) {
-            255 => return None,
-            AIR => {}
-            WATER if !water => {}
-            _ => {
+    while t <= reach {
+        let block = map.get(cell);
+        if Some(cell) != ignored && block != AIR && (water || block != WATER) {
+            let hit = if let Some((kind, facing)) = exa_protocol::furniture(block) {
+                kind.boxes(facing)
+                    .iter()
+                    .filter_map(|part| {
+                        let (min, max) = part.bounds_at(cell);
+                        ray_box(eye, direction, CollisionBox { min, max })
+                    })
+                    .filter(|(d, _)| *d <= reach)
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+            } else {
+                Some((t, normal))
+            };
+            if let Some((distance, normal)) = hit {
                 return Some(WorldHit {
                     position: cell,
                     normal,
                     equipment: None,
-                    distance: t,
-                })
+                    distance,
+                });
             }
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
         t = next[axis];
-        if t > BLOCK_REACH {
-            return closest;
-        }
         cell[axis] += step[axis];
         normal = [0; 3];
         normal[axis] = -step[axis];
         next[axis] += delta[axis];
     }
-    closest
+    None
 }
 
 #[cfg(test)]

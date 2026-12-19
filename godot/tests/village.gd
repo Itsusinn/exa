@@ -68,6 +68,64 @@ func entrance(reopened := false) -> void:
 	await capture("return.png" if reopened else "entrance.png")
 	await walk(0,3)
 
+func edit_furniture(button: MouseButton) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = true
+	scene._unhandled_input(event)
+
+func replace_shelf() -> void:
+	var before: int = scene.state.inventory_revision
+	edit_furniture(MOUSE_BUTTON_LEFT)
+	if not check(await settle(func(): return scene.state.inventory_revision>before and scene.hud.container_target.is_empty()),"recover empty shelf"): return
+	var slot: int = scene.state.inventory_slots.find_custom(func(s): return s.get("item_id")=="exa:furniture/shelf")
+	if not check(slot>=0 and slot<9 and scene.state.inventory_slots[slot].quantity==1,"shelf item in hotbar"): return
+	scene._select_hotbar(slot)
+	if not check(await settle(func(): return scene.state.selected_slot==slot),"select shelf"): return
+	await create_timer(0.3).timeout
+	look(cell(-9,13))
+	before = scene.state.inventory_revision
+	edit_furniture(MOUSE_BUTTON_RIGHT)
+	if not check(await settle(func(): return scene.state.inventory_revision>before and scene.state.inventory_slots[slot].is_empty()),"replace and consume one shelf"): return
+	look(cell(-9,13)+Vector3.UP*0.68)
+	if not check(await settle(func(): return scene.hud.block_target.get("name")=="货架" and scene.terrain_pending.is_empty()),"replaced shelf mesh ready"): return
+	press(KEY_E)
+	check(await settle(func(): return scene.hud.container_open and scene.state.container.get("items",[null]).is_empty()),"replacement starts empty")
+	press(KEY_ESCAPE)
+	check(await settle(func(): return scene.captured and scene.state.container.is_empty()),"close replacement")
+
+func search_furniture(x: int, title: String, item: String, empty: bool) -> void:
+	if failed: return
+	var aisle := -11 if x < 0 else 11
+	await walk(aisle,11)
+	await walk(x,11)
+	look(cell(x,13)+Vector3.UP*(0.68 if x<0 else 0.5))
+	if not check(scene.hud.block_target.get("name")==title and not scene.hud.container_target.is_empty(),"aim at "+title): return
+	var label := "shelf" if x<0 else "medicine"
+	if not empty:
+		await capture(label+"-hint.png")
+		if x<0:
+			var previous: int = scene.state.inventory_revision
+			edit_furniture(MOUSE_BUTTON_LEFT)
+			if not check(await settle(func(): return "取空" in scene.state.container_error and previous==scene.state.inventory_revision),"reject mining stocked shelf"): return
+	press(KEY_E)
+	if not check(await settle(func(): return scene.hud.container_open and scene.state.container.get("name")==title,120),"open "+title): return
+	check(scene.hud.container_panel.storage_title.text==title,"storage panel title "+title)
+	var stacks: Array = scene.state.container.items
+	if empty:
+		check(stacks.is_empty(),"still empty "+title)
+	else:
+		if not check(stacks.size()==1 and stacks[0].item_id==item,"contents of "+title): return
+		await capture(label+"-panel.png")
+		var revision: int = scene.state.inventory_revision
+		scene.hud.container_panel.chest_slots[0].activated.emit("chest",0,MOUSE_BUTTON_LEFT,true)
+		check(await settle(func(): return scene.state.inventory_revision>revision and scene.state.container.get("items",[null]).is_empty()),"empty "+title)
+	press(KEY_ESCAPE)
+	check(await settle(func(): return scene.captured and scene.state.container.is_empty()),"close "+title)
+	if x<0 and not empty: await replace_shelf()
+	await walk(aisle,11)
+	await walk(aisle,10)
+
 func shop(empty: bool) -> void:
 	await walk(-3,3)
 	await walk(-3,0)
@@ -125,6 +183,7 @@ func clinic(empty: bool) -> void:
 func explore() -> void:
 	await entrance()
 	await clinic(false)
+	await search_furniture(13,"医疗柜","exa:bandage",false)
 	if failed: return
 	await walk(11,0)
 	await walk(11,-7)
@@ -134,6 +193,7 @@ func explore() -> void:
 	await walk(3,0)
 	await walk(3,3)
 	await shop(false)
+	await search_furniture(-9,"货架","exa:ration",false)
 	if failed: return
 	await walk(-11,0)
 	await walk(-11,-7)
@@ -164,10 +224,12 @@ func explore() -> void:
 	check(scene.state.wounds[4].bandaged,"treatment persists")
 	await entrance(true)
 	await clinic(true)
+	await search_furniture(13,"医疗柜","exa:bandage",true)
 	await walk(11,0)
 	await walk(3,0)
 	await walk(3,3)
 	await shop(true)
+	await search_furniture(-9,"货架","exa:ration",true)
 
 func enter_world() -> bool:
 	scene._focus_gained()

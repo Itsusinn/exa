@@ -1,5 +1,5 @@
 use super::*;
-use exa_simulation::{inventory::insert, overlaps, targeting::target_block};
+use exa_simulation::{inventory::insert, targeting::target_block};
 
 impl VoxelWorld {
     pub fn edit_block(&mut self, id: u32, command: BlockEdit) {
@@ -48,7 +48,8 @@ impl VoxelWorld {
                     && !self.equipment_occupies(position),
                 "放置位置被占用或超出世界边界。"
             );
-            let collides = |feet| overlaps(feet, &|cell| cell == position);
+            let block = placed_block(block, c.yaw);
+            let collides = |feet| exa_simulation::overlaps_block(feet, position, block);
             anyhow::ensure!(
                 !self
                     .players
@@ -79,12 +80,12 @@ impl VoxelWorld {
                 .registry
                 .block_item_id(c.expected)
                 .context("该方块不可破坏。")?;
-            if c.expected == CHEST {
+            if container_block(c.expected) {
                 let chest = self
                     .containers
                     .get(&hit.position)
                     .context("箱子状态不可用。")?;
-                anyhow::ensure!(chest.items.is_empty(), "请先取空箱子再破坏。");
+                anyhow::ensure!(chest.items.is_empty(), "请先取空容器再破坏。");
             }
             anyhow::ensure!(
                 insert(
@@ -100,7 +101,7 @@ impl VoxelWorld {
             );
             (hit.position, AIR)
         };
-        let new_revision = if block == CHEST {
+        let new_revision = if container_block(block) {
             anyhow::ensure!(!self.containers.contains_key(&position), "箱子位置冲突。");
             let retired = self.retired_chests.get(&position).copied().unwrap_or(0);
             anyhow::ensure!(retired < i64::MAX as u64, "箱子版本已耗尽。");
@@ -112,7 +113,7 @@ impl VoxelWorld {
         self.terrain.set(position, block);
         self.distant
             .invalidate([position[0].div_euclid(16), position[2].div_euclid(16)]);
-        if c.expected == CHEST && !c.place {
+        if container_block(c.expected) && !c.place {
             let previous = self.containers.remove(&position).expect("checked chest");
             self.retired_chests.insert(position, previous.revision);
             for player in self.players.values_mut() {
@@ -122,7 +123,7 @@ impl VoxelWorld {
                 }
             }
         }
-        if block == CHEST {
+        if container_block(block) {
             self.retired_chests.remove(&position);
             self.containers.insert(
                 position,
@@ -273,6 +274,68 @@ mod tests {
         assert!(w.players[&1].inventory.is_empty());
     }
     #[test]
+    fn place_and_collect_all_furniture_at_cardinal_yaws() {
+        let (mut w, _rx) = world();
+        let cell = [24, 1, 24];
+        let center = [24.5, 1., 24.5];
+        for kind in FurnitureKind::ALL {
+            for (turn, facing) in FurnitureFacing::ALL.into_iter().enumerate() {
+                let yaw = turn as f32 * std::f32::consts::FRAC_PI_2;
+                let normal = facing.front_normal();
+                let p = w.players.get_mut(&1).unwrap();
+                p.body.position = std::array::from_fn(|i| center[i] + normal[i] as f32 * 2.);
+                let block = kind.block(facing);
+                let item = InventoryEntry {
+                    instance: None,
+                    quantity: 1,
+                    item_id: w.registry.block_item_id(block).unwrap().into(),
+                };
+                p.inventory.slots[0] = Some(item.clone());
+                let place = BlockEdit {
+                    target: [24, 0, 24],
+                    expected: STONE,
+                    yaw,
+                    pitch: (-exa_simulation::EYE_HEIGHT).atan2(2.),
+                    place: true,
+                    slot: 0,
+                    inventory_revision: p.inventory.revision,
+                };
+                w.tick += 6;
+                w.apply_block_edit(1, place.clone()).unwrap();
+                assert_eq!(w.terrain.get(cell), block);
+                assert!(w.players[&1].inventory.is_empty());
+                assert_eq!(w.containers.contains_key(&cell), kind.is_storage());
+                w.tick += 6;
+                assert!(w.apply_block_edit(1, place.clone()).is_err());
+                let part = kind.boxes(facing)[0];
+                let h = (part.min[1] + part.max[1]) * 0.5;
+                let depth = if normal[0] == 0 { 2 } else { 0 };
+                let d =
+                    2. + normal[depth] as f32 * (0.5 - (part.min[depth] + part.max[depth]) * 0.5);
+                // Shelves have open centres. Aim at the middle plank.
+                let pitch = if kind == FurnitureKind::Shelf {
+                    (0.68 - exa_simulation::EYE_HEIGHT).atan2(2.)
+                } else {
+                    (h - exa_simulation::EYE_HEIGHT).atan2(d)
+                };
+                let mine = BlockEdit {
+                    target: cell,
+                    expected: block,
+                    pitch,
+                    place: false,
+                    inventory_revision: w.players[&1].inventory.revision,
+                    ..place
+                };
+                w.apply_block_edit(1, mine)
+                    .unwrap_or_else(|e| panic!("{kind:?} {facing:?}: {e}"));
+                assert_eq!(w.terrain.get(cell), AIR);
+                assert!(!w.containers.contains_key(&cell));
+                assert_eq!(w.players[&1].inventory.slots[0], Some(item));
+            }
+        }
+    }
+
+    #[test]
     fn every_new_block_can_be_collected_placed_and_saved_above_old_ceiling() {
         let (mut w, _rx) = world();
         w.players.get_mut(&1).unwrap().body.position = [10.5, 65.0, 10.5];
@@ -402,9 +465,16 @@ mod tests {
     }
     #[test]
     fn chests_must_be_empty_and_replacement_has_fresh_container() {
+        verify_storage_replacement(CHEST);
+    }
+    #[test]
+    fn cabinet_must_be_empty_and_replacement_rejects_retired_actions() {
+        verify_storage_replacement(FurnitureKind::Cabinet.block(FurnitureFacing::PosZ));
+    }
+    fn verify_storage_replacement(block: u8) {
         let (mut w, _rx) = world();
         let pos = [10, 2, 7];
-        w.terrain.set(pos, CHEST);
+        w.terrain.set(pos, block);
         w.containers.insert(
             pos,
             ContainerSnapshot {
@@ -428,7 +498,7 @@ mod tests {
         assert!(w.players[&2].open_container.is_none());
         w.tick += 6;
         w.apply_block_edit(1, command(&w, true)).unwrap();
-        assert_eq!(w.terrain.get(pos), CHEST);
+        assert_eq!(w.terrain.get(pos), block);
         assert_eq!(w.containers[&pos].revision, 5);
         // A delayed deposit may arrive after the observer reopens the new chest.
         let observer = w.players.get_mut(&2).unwrap();
@@ -456,12 +526,13 @@ mod tests {
         assert!(w.players[&2].container_error.contains("变化"));
         assert_eq!(w.players[&2].inventory, before);
         assert!(w.containers[&pos].items.is_empty());
-        let dir = tempfile::tempdir().unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
+        let dir = tempfile::tempdir_in(root).unwrap();
         let path = dir.path().join("world3d.bin");
         w.save(&path).unwrap();
-        assert!(VoxelWorld::load(&path).unwrap().containers[&pos]
-            .items
-            .is_empty());
+        let loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(loaded.terrain.get(pos), block);
+        assert_eq!(loaded.containers[&pos], w.containers[&pos]);
     }
     #[test]
     fn floor_and_unknown_space_are_protected_and_slow_peers_do_not_block() {

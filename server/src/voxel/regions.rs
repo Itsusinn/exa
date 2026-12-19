@@ -853,6 +853,38 @@ mod tests {
     }
 
     #[test]
+    fn previously_unknown_furniture_names_remain_inert_in_world_24() {
+        let dir = directory();
+        let path = dir.path().join("world3d.bin");
+        let mut w = VoxelWorld::fixture(87);
+        let (tx, _rx) = mpsc::channel(512);
+        w.register_profile(1, [8; 16], "Test".into(), tx).unwrap();
+        let unknown = InventoryEntry {
+            instance: None,
+            item_id: "exa:bed".into(),
+            quantity: ITEM_STACK_LIMIT,
+        };
+        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(unknown.clone());
+        w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![unknown.clone()];
+        w.items[0].item_id = unknown.item_id.clone();
+        w.save(&path).unwrap();
+        let restored = VoxelWorld::load(&path).unwrap();
+        assert_eq!(restored.items[0].item_id, unknown.item_id);
+        assert_eq!(
+            restored.saved_players[&[8; 16]].inventory[0].count,
+            ITEM_STACK_LIMIT
+        );
+        assert_eq!(restored.registry.item_block(&unknown.item_id), None);
+        assert_eq!(restored.containers[&[26, 7, 30]].items, [unknown]);
+        assert!(!ItemRegistry::valid_saved_id("exa:furniture/bed_nx"));
+        assert!(!ItemRegistry::valid_saved_id("exa:furniture/unknown"));
+        assert_eq!(
+            restored.registry.item_block("exa:furniture/bed"),
+            Some(FurnitureKind::Bed.block(FurnitureFacing::PosZ))
+        );
+    }
+
+    #[test]
     fn calendar_pauses_with_npcs_and_preserves_fractional_seconds() {
         let dir = directory();
         let path = dir.path().join("world.bin");

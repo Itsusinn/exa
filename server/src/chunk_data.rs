@@ -19,7 +19,7 @@ use std::{
 pub const DATA_VERSION: u32 = 3;
 const MAGIC: &[u8; 8] = b"DNGCHK01";
 const BLOCKS: usize = exa_simulation::palette::CELLS;
-const IDS: [&str; 24] = exa_protocol::BLOCK_IDS;
+const IDS: [&str; exa_protocol::BLOCK_IDS.len()] = exa_protocol::BLOCK_IDS;
 
 mod codec;
 #[cfg(test)]
@@ -307,7 +307,7 @@ impl ChunkArchive {
                         && chest.position[0].div_euclid(16) == chunk.x_pos
                         && chest.position[2].div_euclid(16) == chunk.z_pos
                         && positions.insert(chest.position)
-                        && terrain.get(chest.position) == CHEST,
+                        && exa_protocol::container_block(terrain.get(chest.position)),
                     "invalid chest block entity"
                 );
                 anyhow::ensure!(
@@ -365,7 +365,7 @@ impl ChunkArchive {
                 .blocks
                 .values()
                 .flat_map(|blocks| blocks.iter())
-                .filter(|b| **b == CHEST)
+                .filter(|b| exa_protocol::container_block(**b))
                 .count()
                 == containers.len(),
             "chest voxel/entity count mismatch"

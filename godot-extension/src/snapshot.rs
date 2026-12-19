@@ -91,7 +91,8 @@ impl SnapshotCache {
             let items = c.items.iter()
                 .map(|i| stack(m, i).into_read_only().to_variant())
                 .collect::<VarArray>().into_read_only();
-            vdict! { "position" => Vector3i::new(c.position[0],c.position[1],c.position[2]),
+            let name = m.item_registry.as_ref().and_then(|r| r.block_item_id(m.terrain.get(c.position))).map(|id| m.item_label(id)).unwrap_or("容器");
+            vdict! { "name" => name, "position" => Vector3i::new(c.position[0],c.position[1],c.position[2]),
                 "revision" => c.revision as i64, "items" => &items, "capacity" => exa_protocol::CONTAINER_SLOTS as i64 }
         }).into_read_only();
         self.container = Some((current.clone(), view.clone()));

@@ -1351,6 +1351,22 @@ async fn village_clinic_and_grocer_share_finite_stock_over_quic() {
     .await;
 }
 
+#[tokio::test]
+async fn village_medical_cabinet_and_food_shelf_are_shared_over_quic() {
+    race_village_stock(
+        [923, 36, -1435],
+        ["925.5 36 -1435.5", "925.5 36 -1436.5"],
+        BANDAGE,
+    )
+    .await;
+    race_village_stock(
+        [923, 36, -1457],
+        ["925.5 36 -1457.5", "925.5 36 -1458.5"],
+        RATION,
+    )
+    .await;
+}
+
 async fn race_village_stock(position: [i32; 3], destinations: [&str; 2], expected: &str) {
     tokio::time::timeout(Duration::from_secs(20), async {
         let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();

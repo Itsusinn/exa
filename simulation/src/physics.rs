@@ -14,9 +14,17 @@ use std::collections::BTreeSet;
 
 const SKIN: f32 = 0.001;
 
+fn insert_box(colliders: &mut ColliderSet, min: [f32; 3], max: [f32; 3]) {
+    let low = Vector::from(min);
+    let high = Vector::from(max);
+    let half = (high - low) * 0.5;
+    colliders
+        .insert(ColliderBuilder::cuboid(half.x, half.y, half.z).translation((low + high) * 0.5));
+}
+
 pub(super) fn move_character(
     body: &mut Body,
-    solid: &impl Fn([i32; 3]) -> bool,
+    block_at: &impl Fn([i32; 3]) -> u8,
     actors: &[[f32; 3]],
     equipment: &[crate::equipment::CollisionBox],
 ) {
@@ -35,8 +43,15 @@ pub(super) fn move_character(
     for y in min[1]..=max[1] {
         for z in min[2]..=max[2] {
             for x in min[0]..=max[0] {
-                if solid([x, y, z]) {
-                    voxels.insert([x, y, z]);
+                let cell = [x, y, z];
+                let block = block_at(cell);
+                if let Some((kind, facing)) = exa_protocol::furniture(block) {
+                    for part in kind.boxes(facing) {
+                        let (min, max) = part.bounds_at(cell);
+                        insert_box(&mut colliders, min, max);
+                    }
+                } else if !matches!(block, exa_protocol::AIR | exa_protocol::WATER) {
+                    voxels.insert(cell);
                 }
             }
         }
@@ -72,13 +87,7 @@ pub(super) fn move_character(
         );
     }
     for shape in equipment {
-        let low = Vector::from(shape.min);
-        let high = Vector::from(shape.max);
-        let extents = (high - low) * 0.5;
-        colliders.insert(
-            ColliderBuilder::cuboid(extents.x, extents.y, extents.z)
-                .translation((low + high) * 0.5),
-        );
+        insert_box(&mut colliders, shape.min, shape.max);
     }
     let mut nearby: Vec<_> = actors
         .iter()

@@ -504,7 +504,7 @@ const UV_STEPS: [[i32; 2]; 6] = [
 ];
 
 fn occupied(block: u8) -> bool {
-    !matches!(block, AIR | WATER | 255)
+    !matches!(block, AIR | WATER | 255) && furniture(block).is_none()
 }
 
 // Reuse the exact vertex order and UVs from Mesh, including duplicated corners.
@@ -519,7 +519,7 @@ static UNIT_FACES: std::sync::LazyLock<[[Vertex; 6]; 6]> = std::sync::LazyLock::
 });
 
 /// Optionally split water as faces are emitted. Report each visible solid
-/// voxel once, with authoritative neighbors and face bits in NORMALS order.
+/// voxel (or furniture part) once, with authoritative neighbors and face bits in NORMALS order.
 pub fn terrain_sections(
     model: &Client3d,
     origin: [i32; 3],
@@ -549,6 +549,7 @@ pub struct TerrainFace {
     pub cell: [i32; 3],
     pub block: u8,
     side: u8,
+    part: Option<&'static FurnitureBox>,
     pub face_occlusion: u8,
     pub bevel_mask: u8,
 }
@@ -559,15 +560,29 @@ impl TerrainFace {
     }
 
     pub fn finish(&self) -> ([f32; 3], u32) {
-        terrain_finish(self.block, self.side as usize)
+        self.part.map_or_else(
+            || terrain_finish(self.block, self.side as usize),
+            |part| furniture_finish(part.material),
+        )
+    }
+
+    pub fn position(&self, unit: [f32; 3]) -> [f32; 3] {
+        std::array::from_fn(|i| {
+            let local = self.part.map_or(unit[i], |part| {
+                if unit[i] == 0.0 {
+                    part.min[i]
+                } else {
+                    part.max[i]
+                }
+            });
+            self.cell[i] as f32 + local
+        })
     }
 
     pub fn append_to(&self, mesh: &mut Mesh) {
         let (color, pattern) = self.finish();
         for (mut vertex, k) in self.template().iter().copied().zip([0, 2, 1, 0, 3, 2]) {
-            vertex.position[0] += self.cell[0] as f32;
-            vertex.position[1] += self.cell[1] as f32;
-            vertex.position[2] += self.cell[2] as f32;
+            vertex.position = self.position(vertex.position);
             vertex.color = color;
             vertex.pattern = pattern;
             vertex.occlusion = 1.0 - f32::from((self.face_occlusion >> (2 * k)) & 3) * 0.18;
@@ -691,7 +706,43 @@ pub fn visit_terrain_faces(
                     halo[i - 18],
                     halo[i + 18],
                 ];
-                let exposed = |b| b == AIR || b >= FAR_SOLID || (b == WATER && block != WATER);
+                let cell = [
+                    origin[0] + lx as i32,
+                    origin[1] + ly as i32,
+                    origin[2] + lz as i32,
+                ];
+                let exposed = |b| {
+                    b == AIR
+                        || b >= FAR_SOLID
+                        || (b == WATER && block != WATER)
+                        || furniture(b).is_some()
+                };
+                if let Some((kind, facing)) = furniture(block) {
+                    for part in kind.boxes(facing) {
+                        let mut mask = 0;
+                        for (side, neighbor) in neighbors.into_iter().enumerate() {
+                            let on_boundary = if side % 2 == 0 {
+                                part.min[side / 2] == 0.0
+                            } else {
+                                part.max[side / 2] == 1.0
+                            };
+                            if on_boundary && !exposed(neighbor) {
+                                continue;
+                            }
+                            mask |= 1 << side;
+                            emit(TerrainFace {
+                                cell,
+                                block,
+                                side: side as u8,
+                                part: Some(part),
+                                face_occlusion: 0,
+                                bevel_mask: 0,
+                            });
+                        }
+                        visible(cell, block, neighbors, mask);
+                    }
+                    continue;
+                }
                 if !exposed(neighbors[0])
                     && !exposed(neighbors[1])
                     && !exposed(neighbors[2])
@@ -701,11 +752,6 @@ pub fn visit_terrain_faces(
                 {
                     continue;
                 }
-                let cell = [
-                    origin[0] + lx as i32,
-                    origin[1] + ly as i32,
-                    origin[2] + lz as i32,
-                ];
                 let mut mask = 0;
                 for (face, neighbor) in neighbors.into_iter().enumerate() {
                     if !exposed(neighbor) || (cell[1] == 0 && face == 2) {
@@ -734,6 +780,7 @@ pub fn visit_terrain_faces(
                         cell,
                         block,
                         side: face as u8,
+                        part: None,
                         face_occlusion: packed,
                         bevel_mask: bevel,
                     });
@@ -748,6 +795,19 @@ pub fn visit_terrain_faces(
                 }
             }
         }
+    }
+}
+
+fn furniture_finish(material: FurnitureMaterial) -> ([f32; 3], u32) {
+    use FurnitureMaterial::*;
+    match material {
+        Wood => ([0.65, 0.48, 0.31], 1),
+        Bedding => ([0.19, 0.43, 0.52], 0),
+        Pillow => ([0.96, 0.91, 0.78], 0),
+        Steel => ([0.36, 0.43, 0.48], 0),
+        Enamel => ([0.85, 0.94, 0.91], 0),
+        MedicalMark => ([0.03, 0.50, 0.38], 0),
+        PaintedMetal => ([0.80, 0.27, 0.10], 0),
     }
 }
 
@@ -776,7 +836,9 @@ pub(crate) fn terrain_finish(block: u8, face: usize) -> ([f32; 3], u32) {
         COAL_ORE => ([0.17, 0.18, 0.19], 14),
         IRON_ORE => ([0.65, 0.43, 0.30], 14),
         COPPER_ORE => ([0.41, 0.64, 0.48], 14),
-        _ => ([0.5, 0.5, 0.5], 0),
+        _ => furniture(block).map_or(([0.5, 0.5, 0.5], 0), |(kind, facing)| {
+            furniture_finish(kind.boxes(facing)[0].material)
+        }),
     }
 }
 
@@ -858,6 +920,46 @@ mod tests {
     use super::*;
     use crate::mesh::NORMALS;
     use exa_simulation::grid::Grid;
+
+    #[test]
+    fn furniture_mesh_matches_each_part_and_keeps_the_wall_behind_gaps() {
+        let mut model = Client3d::default();
+        let origin = [-16, 0, 0];
+        assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
+        let cell = [-1, 2, 4];
+        for kind in FurnitureKind::ALL {
+            for facing in FurnitureFacing::ALL {
+                model.terrain.set(cell, kind.block(facing));
+                let mesh = terrain_sections(&model, origin, None, |_, _, _, _| {});
+                let parts = kind.boxes(facing);
+                assert_eq!(mesh.vertices.len(), 36 * parts.len());
+                for (vertices, part) in mesh.vertices.as_chunks::<36>().0.iter().zip(parts) {
+                    let (lo, hi) = part.bounds_at(cell);
+                    for axis in 0..3 {
+                        assert!(vertices.iter().any(|v| v.position[axis] == lo[axis]));
+                        assert!(vertices.iter().any(|v| v.position[axis] == hi[axis]));
+                        assert!(vertices
+                            .iter()
+                            .all(|v| [lo[axis], hi[axis]].contains(&v.position[axis])));
+                    }
+                    assert!(vertices
+                        .iter()
+                        .all(|v| (v.color, v.pattern) == furniture_finish(part.material)));
+                }
+            }
+        }
+        model
+            .terrain
+            .set(cell, FurnitureKind::Shelf.block(FurnitureFacing::PosZ));
+        model.terrain.set([-1, 2, 3], STONE);
+        let mut mask = 0;
+        terrain_sections(&model, origin, None, |_, block, _, faces| {
+            if block == STONE {
+                mask = faces
+            }
+        });
+        assert_eq!(mask, 63);
+    }
 
     #[test]
     fn sized_tanks_match_shared_collision_and_keep_separate_meshes() {

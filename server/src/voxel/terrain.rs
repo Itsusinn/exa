@@ -26,7 +26,8 @@ pub(super) fn standing_position(map: &Grid, x: i32, z: i32) -> Option<[f32; 3]> 
                 | PINE_WOOD
                 | PINE_LEAVES
                 | CHEST
-        ) || y + 3 >= WORLD_HEIGHT
+        ) || furniture(block).is_some()
+            || y + 3 >= WORLD_HEIGHT
         {
             return None;
         }
@@ -107,7 +108,7 @@ impl VoxelWorld {
         for chest in &containers {
             ensure!(
                 !self.containers.contains_key(&chest.position)
-                    && staged.get(chest.position) == CHEST,
+                    && container_block(staged.get(chest.position)),
                 "conflicting structure container"
             );
             for tool in chest.items.iter().filter_map(|i| i.instance) {

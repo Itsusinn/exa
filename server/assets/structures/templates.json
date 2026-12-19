@@ -43,10 +43,7 @@
     {"from":[-4,6,-5],"to":[4,6,5],"block":"game:plank"},
     {"from":[-2,7,-5],"to":[2,7,5],"block":"game:plank"},
     {"from":[0,8,-5],"to":[0,8,5],"block":"game:wood"},
-    {"from":[2,1,-2],"to":[2,1,0],"block":"game:plank"},
     {"from":[2,2,0],"to":[3,2,0],"block":"game:pine_wood"},
-    {"from":[3,1,-3],"to":[3,1,0],"block":"game:plank"},
-    {"from":[-3,1,-1],"to":[-3,1,2],"block":"game:plank"},
     {"from":[-3,1,-3],"to":[-2,2,-2],"block":"game:stone"},
     {"from":[-3,1,-2],"to":[-3,1,-2],"block":"game:basalt"},
     {"from":[-2,0,5],"to":[2,0,6],"block":"game:stone"},
@@ -79,7 +76,10 @@
     {"from":[-3,4,5],"to":[3,4,6],"block":"game:pine_wood"},
     {"from":[-1,5,6],"to":[1,5,6],"block":"game:plank"},
     {"from":[-2,3,-2],"to":[-2,9,-2],"block":"game:stone"},
-    {"from":[-2,10,-2],"to":[-2,10,-2],"block":"game:basalt"}
+    {"from":[-2,10,-2],"to":[-2,10,-2],"block":"game:basalt"},
+    {"from":[2,1,0],"to":[3,1,0],"block":"game:plank"},
+    {"from":[-3,1,0],"to":[-3,1,0],"block":"game:furniture/table"},
+    {"from":[-3,1,1],"to":[-3,1,1],"block":"game:furniture/chair_nz"}
   ]},
   "hall": { "fills": [
     {"from":[-5,0,-4],"to":[5,4,4],"block":"game:stone"},
@@ -92,12 +92,6 @@
     {"from":[-6,5,-5],"to":[6,5,5],"block":"game:wood"},
     {"from":[-6,6,-3],"to":[6,6,3],"block":"game:plank"},
     {"from":[-6,7,-1],"to":[6,7,1],"block":"game:plank"},
-    {"from":[-3,1,-1],"to":[-3,1,1],"block":"game:plank"},
-    {"from":[3,1,-1],"to":[3,1,1],"block":"game:plank"},
-    {"from":[-3,1,-2],"to":[-3,2,-2],"block":"game:birch_wood"},
-    {"from":[3,1,-2],"to":[3,2,-2],"block":"game:birch_wood"},
-    {"from":[-4,1,2],"to":[-3,1,2],"block":"game:pine_wood"},
-    {"from":[3,1,2],"to":[4,1,2],"block":"game:pine_wood"},
     {"from":[-2,0,-2],"to":[2,0,3],"block":"game:pine_wood"},
     {"from":[-2,0,5],"to":[2,0,6],"block":"game:stone"},
     {"from":[-2,1,6],"to":[-2,1,6],"block":"game:stone"},
@@ -138,7 +132,12 @@
     {"from":[-2,6,3],"to":[2,6,5],"block":"game:plank"},
     {"from":[-1,7,2],"to":[1,7,5],"block":"game:pine_wood"},
     {"from":[0,6,5],"to":[0,6,5],"block":"game:sandstone"},
-    {"from":[0,8,1],"to":[0,8,5],"block":"game:wood"}
+    {"from":[0,8,1],"to":[0,8,5],"block":"game:wood"},
+    {"from":[-3,1,2],"to":[-3,1,2],"block":"game:furniture/bed_px"},
+    {"from":[-3,1,-2],"to":[-3,1,-2],"block":"game:furniture/bed_px"},
+    {"from":[3,1,-2],"to":[3,1,-2],"block":"game:furniture/bed_nx"},
+    {"from":[3,1,1],"to":[3,1,1],"block":"game:furniture/table"},
+    {"from":[3,1,2],"to":[3,1,2],"block":"game:furniture/chair_nz"}
   ]},
   "grocer": { "fills": [
     {"from":[-5,0,-4],"to":[5,4,4],"block":"game:plank"},
@@ -168,10 +167,8 @@
     {"from":[4,1,-3],"to":[4,3,2],"block":"game:wood"},
     {"from":[-4,2,-2],"to":[-4,2,1],"block":"game:air"},
     {"from":[4,2,-2],"to":[4,2,1],"block":"game:air"},
-    {"from":[-3,1,-2],"to":[-2,1,0],"block":"game:plank"},
-    {"from":[2,1,-2],"to":[3,1,0],"block":"game:plank"},
-    {"from":[-3,1,1],"to":[-3,1,1],"block":"game:wood"},
-    {"from":[3,1,1],"to":[3,1,1],"block":"game:wood"}
+    {"from":[3,1,2],"to":[3,1,2],"block":"game:furniture/table"},
+    {"from":[4,1,2],"to":[4,1,2],"block":"game:furniture/chair_nx"}
   ]},
   "clinic": { "fills": [
     {"from":[-4,0,-4],"to":[4,4,4],"block":"game:sandstone"},
@@ -194,12 +191,10 @@
     {"from":[-2,5,5],"to":[2,7,5],"block":"game:sandstone"},
     {"from":[0,5,5],"to":[0,7,5],"block":"game:basalt"},
     {"from":[-1,6,5],"to":[1,6,5],"block":"game:basalt"},
-    {"from":[2,1,-2],"to":[2,1,1],"block":"game:birch_wood"},
-    {"from":[2,2,-2],"to":[3,2,-2],"block":"game:sandstone"},
-    {"from":[3,1,-2],"to":[3,1,-2],"block":"game:stone"},
-    {"from":[-3,1,-3],"to":[-3,2,-1],"block":"game:birch_wood"},
-    {"from":[-3,1,0],"to":[-3,1,2],"block":"game:sandstone"},
-    {"from":[-2,1,0],"to":[-2,1,0],"block":"game:stone"}
+    {"from":[2,1,1],"to":[2,1,1],"block":"game:furniture/bed_nx"},
+    {"from":[2,1,-1],"to":[2,1,-1],"block":"game:furniture/table"},
+    {"from":[2,1,-2],"to":[2,1,-2],"block":"game:furniture/chair"},
+    {"from":[-3,1,1],"to":[-3,1,1],"block":"game:furniture/table"}
   ]},
   "courtyard": { "fills": [
     {"from":[-20,0,-20],"to":[20,0,20],"block":"game:stone"},
@@ -411,6 +406,11 @@
     {"from":[-3,7,6],"to":[3,7,6],"block":"game:plank"},
     {"from":[-3,5,6],"to":[3,5,6],"block":"game:pine_wood"},
     {"from":[-3,1,6],"to":[-3,4,6],"block":"game:pine_wood"},
-    {"from":[3,1,6],"to":[3,4,6],"block":"game:pine_wood"}
+    {"from":[3,1,6],"to":[3,4,6],"block":"game:pine_wood"},
+    {"from":[3,1,1],"to":[3,1,1],"block":"game:furniture/table"},
+    {"from":[3,1,2],"to":[3,1,2],"block":"game:furniture/chair_nz"},
+    {"from":[-3,7,-3],"to":[-3,7,-3],"block":"game:furniture/bed"},
+    {"from":[-1,7,-3],"to":[-1,7,-3],"block":"game:furniture/bed"},
+    {"from":[1,7,-3],"to":[1,7,-3],"block":"game:furniture/bed"}
   ]}
 }

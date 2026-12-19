@@ -549,11 +549,19 @@ mod tests {
     #[test]
     fn village_preview_renders_chest_without_committing_any_inventory() {
         for pos in [[945, 36, -1461], [926, 36, -1457], [926, 36, -1435]] {
-            preview_chest(pos);
+            preview_chest(pos, CHEST);
         }
+        preview_chest(
+            [923, 36, -1435],
+            FurnitureKind::MedicalCabinet.block(FurnitureFacing::PosX),
+        );
+        preview_chest(
+            [923, 36, -1457],
+            FurnitureKind::Shelf.block(FurnitureFacing::PosX),
+        );
     }
 
-    fn preview_chest([x, y, z]: [i32; 3]) {
+    fn preview_chest([x, y, z]: [i32; 3], expected: u8) {
         let mut w = VoxelWorld::new(12345).unwrap();
         let c = [x.div_euclid(16), z.div_euclid(16)];
         let _rx = observer(&mut w, 1, [c[0] + 4, c[1]], 64);
@@ -564,7 +572,7 @@ mod tests {
         assert_eq!(
             outputs[0].summary.get(1).unwrap()
                 [(x.rem_euclid(16) + 16 * (z.rem_euclid(16) + 16 * y)) as usize],
-            CHEST
+            expected
         );
         w.apply_distant(outputs);
         assert_eq!(w.containers, before);
