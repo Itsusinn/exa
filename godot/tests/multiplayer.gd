@@ -22,6 +22,28 @@ func step_pair(input: Dictionary = {}) -> void:
 	b.advance(1.0/30.0,{})
 	await create_timer(1.0/30.0).timeout
 
+func compare_weather() -> void:
+	const Driver = preload("res://src/weather_driver.gd")
+	for i in 100:
+		await step_pair()
+		var sa := a.snapshot()
+		var sb := b.snapshot()
+		if sa.elapsed_seconds < 0 or sa.elapsed_seconds != sb.elapsed_seconds: continue
+		if sa.loaded_sections != 392 or sb.loaded_sections != 392: continue
+		var da := Driver.new()
+		var db := Driver.new()
+		var eye: Vector3 = sa.body_position + Vector3.UP * 1.58
+		var ta := da.world_seconds(sa, 0.0)
+		var tb := db.world_seconds(sb, 0.0)
+		# Sample both clients' terrain at Alice's position, including the floor.
+		sb.body_position = sa.body_position
+		for time in [ta, 41760.0]:
+			var fa := da.frame(a, sa, eye, time, 0.0)
+			var fb := db.frame(b, sb, eye, time, 0.0)
+			check(ta == tb and fa == fb and fa.heights[544] >= 0, "same world weather at %s" % time)
+		return
+	check(false, "shared clock and terrain after login")
+
 func run() -> void:
 	a = GameBridge.new()
 	b = GameBridge.new()
@@ -80,6 +102,7 @@ func run() -> void:
 			hit = true
 			break
 	check(hit,"melee input reaches server and returns combat log")
+	await compare_weather()
 	var old_id: int = b.snapshot().player_id
 	b.disconnect_game()
 	for i in range(12):
@@ -92,6 +115,7 @@ func run() -> void:
 	b.connect_game(address,"GodotBobAgain",certificate)
 	check(await poll_ready(b),"Godot client reconnects")
 	check(b.snapshot().player_id != old_id,"reconnection creates fresh session identity")
+	await compare_weather()
 	a.disconnect_game()
 	b.disconnect_game()
 	for i in range(200):

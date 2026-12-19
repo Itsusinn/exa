@@ -13,7 +13,7 @@ Windows 桌面第一人称多人方块游戏。探索六类生态、洞穴、村
 | 沙盒 | `save/world3d.bin` | `/help`、`/spawn`、`/tp`、`/fly`、`/industry` |
 | 生存 | `save/survival/world3d.bin` | `/help`、`/spawn` |
 
-首次进入创建世界，之后读取存档中的模式。沙盒死亡后自动复活并保留背包。生存模式下角色永久死亡，世界继续保留。新世界从第 1 天 08:00 开始，30 个模拟步推进一秒。打开菜单或背包时世界继续运行，最后一人离线后时间、NPC 和工业暂停，重连时继续。尚无昼夜光照、饥饿、合成或游泳。
+首次进入创建世界，之后读取存档中的模式。沙盒死亡后自动复活并保留背包。生存模式下角色永久死亡，世界继续保留。新世界从第 1 天 08:00 开始，30 个模拟步推进一秒。打开菜单或背包时世界继续运行，最后一人离线后时间、NPC 和工业暂停，重连时继续。尚无饥饿、合成或游泳。
 
 ## 从源码运行
 
@@ -99,13 +99,37 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 - 双流换热器只交换热量。再沸器、冷凝器各需独立的供水罐、泵阀和回水罐。按 E 逐台启用同组单元，泵阀另控。冷凝可能不完全，三通仅支持单入口双出口液体分流。停用单元或物性超出范围时整组暂停并保留库存。
 - 按 J 计算、保存或导入二元稳态设计，持塔按 B 确认规格。设计支持 2–12 块理想板。建塔只校验结构参数，两种塔均可检查接管，含塔管组仍暂停，尚不支持连续蒸馏。
 
-## 水面与日光
+## 昼夜、天气与世界音频
 
-Forward+ 默认使用静态云层和暖色日光，太阳与阴影方向一致。云层同时用于天空背景和环境反射，不随游戏日历移动。近处水面按不透明河床的视线深度改变透光率，波纹只改变法线。侧壁保持不透明，远处渐变回粗网格水色。没有水下视效、动态流体或游泳。
+Forward+ 默认随世界日历改变日月、阴影、云层和环境反射。每六个游戏小时有一轮晴雨变化。附近已知地表的雪和冰覆盖达到 18% 时改为降雪。近处屋顶和树冠遮挡降水，雨停后湿润逐渐消退。天气只影响表现，不积雪、不改变移动和物料。演示和首次时钟同步前固定在 08:00。
+
+设置中的世界音量和静音只控制风、水流、树冠、雨、鸟鸣及本人脚步，失焦时停止播放。启动前设置 `EXA_V7=0` 并重启可恢复 V6 静态日光、静态云和无世界音频，移除变量后重启恢复默认。
+
+近处水面按不透明河床的视线深度改变透光率，波纹只改变法线。侧壁保持不透明，远处渐变回粗网格水色。没有水下视效、动态流体或游泳。
 
 透明水面使用天空反射和太阳高光，没有精确的岸边倒影。工业金属保留 [Godot 屏幕空间反射](https://docs.godotengine.org/en/stable/tutorials/3d/environment_and_post_processing.html#screen-space-reflections-ssr)，只能反映屏幕内可见的不透明几何，屏外物体和透明水面不会出现在 SSR 中。
 
 ## 验证
+
+**V7 实景对照**　在仓库根目录执行 `just build` 后，使用安装 .NET SDK 8 的 Godot 4.7.2。以下 PowerShell 命令使用独立设置。图形测试需要 Windows 桌面，Dummy 只检查混音信号。
+
+```powershell
+$env:PATH="C:\Apps\dotnet;$env:PATH"
+New-Item -Force -ItemType Directory target/v7e
+$env:EXA_SETTINGS_PATH="$PWD\target\v7e\settings.cfg"
+godot --headless --path godot --import
+godot --headless --path godot --script res://tests/weather_driver.gd
+godot --headless --audio-driver Dummy --path godot --script res://tests/world_audio.gd -- --wav
+godot --path godot --script res://tests/sky_cycle.gd
+godot --path godot --script res://tests/weather_surface.gd
+foreach ($mode in 1,0) {
+    $env:EXA_V7="$mode"
+    godot --path godot --audio-driver Dummy --disable-vsync --script res://tests/review_v7.gd
+}
+Remove-Item Env:EXA_V7, Env:EXA_SETTINGS_PATH
+```
+
+`target/v7e/` 保留两档截图、测试混音 `mix.wav` 和实景河岸总线录音 `river.wav`。实景脚本先等正常时钟同步，再暂停主场景处理，以指定秒数驱动画面。08:00 晴、11:36 降水、13:06 消退。切换时间不修改服务器。联机对照运行 `just godot-multiplayer`。
 
 运行 `just` 查看全部命令。大型 Cargo 操作串行执行并使用 `--jobs 2`，不检查 WASM。测试请使用 `target/` 下的独立存档、证书、身份文件和独立端口。
 

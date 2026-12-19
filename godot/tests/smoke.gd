@@ -63,6 +63,20 @@ func run() -> void:
 	check(scene.entities.size() == 1 and scene.item_nodes.size() == 1,"actors and ground items displayed")
 	check(scene.state.generation != last.generation and not is_same(last.actors,scene.state.actors) and not is_same(last.items,scene.state.items),"new session invalidates cached arrays even for identical scene content")
 	check(scene.captured,"entering gameplay automatically captures mouse")
+	if scene.v7_enabled:
+		check(scene.weather_frame.seconds == 28800.0, "demo stays at 08:00")
+		var menu = scene.hud.menu
+		menu.world_volume.value = 35
+		menu.world_muted.button_pressed = false
+		scene._process(0.03)
+		var bus := AudioServer.get_bus_index(scene.weather_views[2].bus_name)
+		check(bus > 0 and is_equal_approx(db_to_linear(AudioServer.get_bus_volume_db(bus)), 0.35), "menu controls world bus")
+		menu.world_muted.button_pressed = true
+		scene._process(0.03)
+		check(AudioServer.is_bus_mute(bus), "menu mutes world bus")
+		menu.world_muted.button_pressed = false
+	else:
+		check(scene.weather_views.is_empty() and scene.hud.menu.world_volume == null, "V6 has no weather or world bus controls")
 	if DisplayServer.get_name() != "headless":
 		check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,"native window captures mouse without a click")
 	Input.action_press("forward")

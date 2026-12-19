@@ -1,5 +1,24 @@
 shader_type spatial;
 render_mode blend_mix, diffuse_burley, specular_schlick_ggx;
+#include "res://materials/weather.gdshaderinc"
+uniform float rain_rate = 0.0;
+uniform float water_daylight : hint_range(0.0, 1.0) = 1.0;
+
+// Each ring dies within its jittered cell. Overlap two offset lattices
+// so quiet gaps do not line up along block or section boundaries.
+vec2 rain_ring(vec2 p, float span) {
+    vec2 cell = floor(p);
+    vec3 seed = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
+    seed += dot(seed, seed.yzx + 33.33);
+    vec3 r = fract((seed.xxy + seed.yxx) * seed.zyx);
+    float age = fract(weather_time * 1.25 + r.z);
+    vec2 v = fract(p) - 0.5 + (r.xy - 0.5) * 0.32;
+    float radius = length(v);
+    float wave = (radius - age * 0.28) * 55.0;
+    float weight = smoothstep(0.0, 0.09, age) * (1.0 - smoothstep(0.35, 1.0, age));
+    weight *= (1.0 - smoothstep(0.27, 0.335, radius)) * (1.0 - smoothstep(0.015, 0.065, span));
+    return v / max(radius, 0.012) * sin(wave) * exp(-0.14 * wave * wave) * weight;
+}
 
 // Forward+ reversed Z. Opaque terrain already emits the submerged faces.
 // This pass sees the actual bed, banks and any intervening opaque geometry.
@@ -37,6 +56,14 @@ void fragment() {
                 + slope(p, vec2(12.6, -28.7), -t * 0.95, 0.016, footprint)
                 + slope(p, vec2(-34.0, -7.3), t * 1.1, 0.010, footprint);
     vec2 tilt = (swell + ripple) * top;
+    if (rain_rate > 0.0 && top > 0.99) {
+        float strength = rain_rate * open_surface(world_position, CAMERA_POSITION_WORLD);
+        if (strength > 0.0) {
+            vec2 grid = world_position.xz * 1.3;
+            tilt += strength * 0.115 * (rain_ring(grid, length(footprint))
+                    + rain_ring(grid + vec2(0.48, 0.53), length(footprint)));
+        }
+    }
     vec3 n = normalize(face_normal + vec3(tilt.x, 0.0, tilt.y));
     vec3 view_normal = normalize(mat3(VIEW_MATRIX) * n);
     float variance = dot(dFdx(view_normal), dFdx(view_normal))
@@ -60,5 +87,8 @@ void fragment() {
     ROUGHNESS = mix(sqrt(0.036 + min(variance * 3.0, 0.12)), 0.86, far_fade);
     // IOR 1.333. Native GGX handles shadowed sun glints and sky radiance
     // with Schlick Fresnel. Transparent surfaces do not receive opaque SSR.
-    SPECULAR = mix(0.357, 0.5, far_fade);
+    // Forward+ indirect specular on transparent water can stay bright even
+    // under a dark sky. Fade the correction out with the near wave normals.
+    float night = (1.0 - water_daylight) * (1.0 - far_fade);
+    SPECULAR = mix(0.357, 0.5, far_fade) * (1.0 - 0.70 * night);
 }

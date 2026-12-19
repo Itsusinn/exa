@@ -23,6 +23,13 @@ func click(button: MouseButton) -> void:
 	event.button_index = button
 	event.pressed = true
 	scene._unhandled_input(event)
+
+# Probe just below the edited top face, using the client's actual revision.
+func check_shelter(eye: Vector3, exposed: bool) -> void:
+	if not scene.v7_enabled: return
+	var frame: Dictionary = scene.weather_driver.frame(scene.bridge, scene.state, eye, 41760, 0.13)
+	check(frame.exposure == float(exposed), "weather exposure after edit %s" % exposed)
+
 func run() -> void:
 	var path := ProjectSettings.globalize_path("res://../target/godot-edit-%d/world3d.bin" % Time.get_ticks_usec())
 	OS.set_environment("EXA_SAVE_PATH",path)
@@ -45,11 +52,13 @@ func run() -> void:
 	aim(target)
 	var original_target: Dictionary = scene.bridge.block_target(scene.yaw,scene.pitch)
 	check(not original_target.is_empty(),"crosshair finds neighboring terrain")
+	check_shelter(target, false)
 	var far_node = scene.terrain_nodes.get(Vector3i(48,0,48))
 	var far_mesh = far_node.mesh if is_instance_valid(far_node) else null
 	var before: int = scene.state.inventory_revision
 	click(MOUSE_BUTTON_LEFT)
 	check(await settle(func(): return scene.state.inventory_revision > before),"left click mines a block through authority")
+	check_shelter(target, true)
 	check(not scene.state.inventory_slots[0].is_empty(),"mined block enters hotbar")
 	check(original_target.item_id.begins_with("exa:") and original_target.item_id == scene.state.inventory_slots[0].item_id and original_target.name == scene.state.inventory_slots[0].name, "target and collected block share definition ID and display label")
 	check(scene.state.inventory_slots[0].get("quantity",0) == 1,"exactly one block collected")
@@ -60,6 +69,7 @@ func run() -> void:
 	before = scene.state.inventory_revision
 	click(MOUSE_BUTTON_RIGHT)
 	check(await settle(func(): return scene.state.inventory_revision > before),"right click places selected hotbar block")
+	check_shelter(target, false)
 	check(scene.state.inventory_slots[0].is_empty(),"placement consumes one item")
 	aim(target)
 	check(scene.bridge.block_target(scene.yaw,scene.pitch).get("position") == original_target.get("position"),"placed terrain returns to the target cell")

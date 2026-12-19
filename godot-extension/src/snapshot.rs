@@ -173,6 +173,7 @@ impl GameBridge {
             "death_day" => death_day as i64, "death_hour" => death_hour, "death_minute" => death_minute,
             "remains" => &remains,
             "game_mode" => mode, "world_day" => day as i64, "world_hour" => hour, "world_minute" => minute,
+            "elapsed_seconds" => m.calendar.map_or(-1, |(_, clock)| clock.elapsed_seconds() as i64),
             "ready" => m.ready, "demo" => self.session.demo,
             "local_running" => self.session.local_running(), "local_error" => self.session.local_error,
             "shutdown_pending" => self.session.shutdown_pending(),

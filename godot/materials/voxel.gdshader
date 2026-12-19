@@ -1,5 +1,7 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://materials/weather.gdshaderinc"
+uniform float surface_wetness = 0.0;
 
 uniform sampler2D wood_color : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D wood_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -384,6 +386,21 @@ void fragment() {
     float variance = dot(dFdx(mapped_normal),dFdx(mapped_normal)) + dot(dFdy(mapped_normal),dFdy(mapped_normal));
     NORMAL = mapped_normal;
     ROUGHNESS = clamp(sqrt(roughness*roughness + min(variance,0.18)),roughness_floor,0.98);
+    // Only near terrain has a block tag. Do not change the V4 shoreline
+    // mask or apply this layer to shared actor, item or fallback materials.
+    if (surface_wetness > 0.0 && tag != 255 && world_normal.y > 0.99 && !foliage) {
+        float damp = surface_wetness * open_surface(world_position, CAMERA_POSITION_WORLD);
+        if (damp > 0.0) {
+            float basin = value_noise(world_position * 1.16)
+                        + 0.18 * value_noise(world_position * 5.3);
+            float film = damp * smoothstep(0.98, 1.12, basin + damp * 0.30)
+                       * (1.0 - smoothstep(0.035, 0.11, weather_world_footprint));
+            ALBEDO *= 1.0 - damp * (0.12 + 0.15 * basin);
+            ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.47), damp);
+            ROUGHNESS = mix(ROUGHNESS, 0.145, film);
+            NORMAL = normalize(mix(mapped_normal, mat3(VIEW_MATRIX) * world_normal, film * 0.94));
+        }
+    }
     METALLIC = metal;
     // Godot's dielectric F0 = 0.16 * SPECULAR^2 (not Blender's legacy 0.08*S).
     SPECULAR = (ior-1.0)/(ior+1.0)/0.4;

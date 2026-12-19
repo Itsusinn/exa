@@ -13,6 +13,10 @@ const ItemVisual = preload("res://src/item_visual.gd")
 const FirstPersonView = preload("res://src/first_person_view.gd")
 const ActionEffects = preload("res://src/action_effects.gd")
 var v6_enabled := preload("res://src/app_config.gd").environment("V6") != "0"
+var v7_enabled := preload("res://src/app_config.gd").environment("V7") != "0"
+var weather_driver := preload("res://src/weather_driver.gd").new()
+var weather_views: Array[Node] = []
+var weather_frame: Dictionary = {}
 var first_person: Node3D
 var action_effects: Node3D
 var vegetation := VegetationView.new()
@@ -100,6 +104,12 @@ func _ready() -> void:
 	hud.quit_requested.connect(func(): _leave_game(true))
 	camera.fov = hud.fov_slider.value
 	environment.sdfgi_enabled = hud.gi_toggle.button_pressed
+	if v7_enabled:
+		for component in [preload("res://src/sky_cycle.gd"), preload("res://src/weather_surface.gd"), preload("res://src/world_audio.gd")]:
+			var view: Node = component.new()
+			add_child(view)
+			view.setup(self)
+			weather_views.append(view)
 	get_tree().auto_accept_quit = false
 	options = _parse_options(OS.get_cmdline_user_args())
 	capture_requires_world = options.has("demo") or options.has("connect") or options.has("singleplayer")
@@ -292,6 +302,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hud): _leave_game(true)
 
 func _disconnect_game() -> void:
+	_reset_weather()
 	vegetation.clear()
 	_close_distillation()
 	_close_equipment()
@@ -604,6 +615,11 @@ func _process(delta: float) -> void:
 	if v6_enabled:
 		_present_feedback(previous,delta)
 	hud.equipment_open = industry.opened or industry.build_opened or distillation.opened
+	if v7_enabled:
+		if state.ready and (state.demo or state.connected):
+			present_weather_at(weather_driver.world_seconds(state, delta), delta)
+		else:
+			_reset_weather()
 	hud.distant_coverage_ratio = distant.coverage_ratio
 	hud.update_state(state,captured)
 	if not capture_path.is_empty() and not capture_pending:
@@ -627,7 +643,24 @@ func _present_feedback(previous: Dictionary, delta: float) -> void:
 	action_effects.step(delta)
 	action_effects.confirm(state,bridge.visual_cell,Time.get_ticks_msec())
 
+## Graphics tests can pause main processing and replay a fixed world instant.
+func present_weather_at(seconds: float, delta: float) -> Dictionary:
+	if not v7_enabled or not state.get("ready", false):
+		return {}
+	weather_frame = weather_driver.frame(bridge, state, camera.position, seconds, delta)
+	for view in weather_views:
+		view.present(weather_frame, delta)
+	return weather_frame
+
+func _reset_weather() -> void:
+	if weather_frame.is_empty(): return
+	weather_frame = {}
+	weather_driver.reset_view()
+	for view in weather_views:
+		view.reset_view()
+
 func _clear_world() -> void:
+	_reset_weather()
 	_reset_feedback()
 	vegetation.clear()
 	distillation.reset()

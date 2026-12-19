@@ -21,6 +21,8 @@ var certificate: LineEdit
 var fov_slider: HSlider
 var gi_toggle: CheckButton
 var sensitivity: HSlider
+var world_volume: HSlider
+var world_muted: CheckButton
 var fullscreen: CheckButton
 const AA_MODES := ["off", "fxaa", "msaa2", "msaa4", "taa"]
 var antialiasing: OptionButton
@@ -180,6 +182,20 @@ func _ready() -> void:
 	sensitivity.custom_minimum_size.y = 30
 	config.add_child(sensitivity)
 	sensitivity.value_changed.connect(func(_value: float): _save_settings())
+	if preload("res://src/app_config.gd").environment("V7") != "0":
+		var volume_label := _text(config, "世界音量", 16)
+		world_volume = HSlider.new()
+		world_volume.custom_minimum_size.y = 30
+		world_volume.max_value = 100
+		world_volume.step = 1
+		config.add_child(world_volume)
+		world_volume.value_changed.connect(func(value: float):
+			volume_label.text = "世界音量  %d%%" % value
+			_save_settings())
+		world_muted = CheckButton.new()
+		world_muted.text = "世界静音"
+		config.add_child(world_muted)
+		world_muted.toggled.connect(func(_enabled: bool): _save_settings())
 	antialiasing = OptionButton.new()
 	for label in ["抗锯齿：关闭", "抗锯齿：FXAA（轻量）", "抗锯齿：MSAA 2×", "抗锯齿：MSAA 4×（推荐）", "抗锯齿：TAA（时间累积）"]:
 		antialiasing.add_item(label)
@@ -216,7 +232,10 @@ func _ready() -> void:
 	feedback.offset_top = -44
 	feedback.offset_bottom = -16
 	feedback.modulate = ACCENT
-	settings.load(preload("res://src/app_config.gd").user_file("settings.cfg"))
+	settings.load(_settings_path())
+	if world_volume:
+		world_volume.value = clampf(float(settings.get_value("audio", "world_volume", 70)), 0, 100)
+		world_muted.button_pressed = bool(settings.get_value("audio", "world_muted", false))
 	fov_slider.value = clampf(float(settings.get_value("video", "fov", 72)), 55, 100)
 	sensitivity.value = clampf(float(settings.get_value("input", "sensitivity", 1.0)), 0.5, 2.0)
 	gi_toggle.button_pressed = bool(settings.get_value("video", "gi", true))
@@ -291,14 +310,20 @@ func set_antialiasing(mode: String) -> void:
 		"taa": viewport.use_taa = true
 	aa_hint.text = ["保留原始像素边缘。", "开销较低，画面会稍柔和。", "平滑轮廓，保留纹理清晰度。", "更细致地平滑轮廓，GPU 开销较高。", "改善细节闪烁；移动时可能模糊或拖影。"][index]
 
+func world_gain() -> float:
+	return world_volume.value / 100.0 if world_volume and not world_muted.button_pressed else 0.0
+
 func _save_settings() -> void:
 	if loading_settings: return
+	if world_volume:
+		settings.set_value("audio", "world_volume", world_volume.value)
+		settings.set_value("audio", "world_muted", world_muted.button_pressed)
 	settings.set_value("video", "fov", fov_slider.value)
 	settings.set_value("video", "gi", gi_toggle.button_pressed)
 	settings.set_value("video", "antialiasing", AA_MODES[antialiasing.selected])
 	settings.set_value("video", "fullscreen", fullscreen.button_pressed)
 	settings.set_value("input", "sensitivity", sensitivity.value)
-	if settings.save(preload("res://src/app_config.gd").user_file("settings.cfg")) != OK: feedback.text = "设置保存失败，请检查用户目录权限。"
+	if settings.save(_settings_path()) != OK: feedback.text = "设置保存失败，请检查用户目录权限。"
 
 func _text(parent: Node, text: String, font_size: int) -> Label:
 	var result := Label.new()
@@ -324,3 +349,8 @@ func _field(parent: Node, caption: String, text: String) -> LineEdit:
 	result.custom_minimum_size.y = 38
 	parent.add_child(result)
 	return result
+
+func _settings_path() -> String:
+	const Config = preload("res://src/app_config.gd")
+	var path := Config.environment("SETTINGS_PATH")
+	return Config.user_file("settings.cfg") if path.is_empty() else path

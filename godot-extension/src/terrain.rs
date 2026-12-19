@@ -1,4 +1,5 @@
 mod vegetation;
+mod weather;
 use super::{vector, GameBridge};
 use exa_client::{mesh::Mesh, presentation};
 use godot::prelude::*;
