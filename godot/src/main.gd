@@ -601,7 +601,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if captured and event.physical_keycode == KEY_F: attack = true
 		elif captured and event.physical_keycode == KEY_G: pickup = true
 	if event is InputEventMouseMotion and captured:
-		var sensitivity: float = 0.0025 * hud.menu.sensitivity.value
+		# Canvas scaling divides relative motion. Preserve the pre-UI-zoom turn rate.
+		var sensitivity: float = 0.0025 * hud.menu.sensitivity.value * get_window().content_scale_factor
 		yaw = fposmod(yaw + event.relative.x * sensitivity,TAU)
 		pitch = clampf(pitch - event.relative.y * sensitivity,-1.45,1.45)
 	if event is InputEventMouseButton and event.pressed:

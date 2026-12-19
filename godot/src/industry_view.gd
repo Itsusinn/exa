@@ -156,6 +156,7 @@ func _ready() -> void:
 	var thermal_buttons := HBoxContainer.new()
 	thermal_controls.add_child(thermal_buttons)
 	thermal_apply = Button.new()
+	thermal_apply.theme_type_variation = Palette.PRIMARY
 	thermal_apply.text = "应用热控制"
 	thermal_apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	thermal_apply.pressed.connect(_apply_thermal)
@@ -195,7 +196,8 @@ func _ready() -> void:
 	column.add_child(feedback)
 	var close := Button.new()
 	panel_close = close
-	close.text = "关闭  ·  Esc"
+	close.text = "返回游戏  ·  Esc"
+	close.theme_type_variation = Palette.QUIET
 	close.pressed.connect(func(): close_requested.emit())
 	column.add_child(close)
 	if v5:
@@ -217,6 +219,7 @@ func _ready() -> void:
 	build_panel = PanelContainer.new()
 	build_panel.theme = Palette.create()
 	build_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	build_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	build_panel.offset_left = -240
 	build_panel.offset_right = 240
 	build_panel.offset_top = -150
@@ -226,10 +229,13 @@ func _ready() -> void:
 	build_column.add_theme_constant_override("separation",16)
 	build_panel.add_child(build_column)
 	build_title = Label.new()
+	build_title.theme_type_variation = Palette.HEADING
 	build_column.add_child(build_title)
 	build_diameter = _build_number(build_column,"直径 (m)",2,6)
 	build_height = _build_number(build_column,"高度 (m)",3,12)
 	build_capacity = Label.new()
+	build_capacity.theme_type_variation = Palette.VALUE
+	build_capacity.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	build_column.add_child(build_capacity)
 	build_diameter.value_changed.connect(func(_value): _update_build_capacity())
 	build_height.value_changed.connect(func(_value): _update_build_capacity())
@@ -237,6 +243,7 @@ func _ready() -> void:
 	build_note.text = "每台消耗 1 件测试设备\n建成后尺寸固定；喷嘴位于底部两侧。"
 	build_column.add_child(build_note)
 	build_apply = Button.new()
+	build_apply.theme_type_variation = Palette.PRIMARY
 	build_apply.text = "应用并预览"
 	build_apply.pressed.connect(func():
 		if host_view.bridge.column_selected():
@@ -254,6 +261,7 @@ func _ready() -> void:
 		else: build_capacity.text = "导入失败，现有建造设计保留。")
 	build_column.add_child(build_import)
 	var build_cancel := Button.new()
+	build_cancel.theme_type_variation = Palette.QUIET
 	build_cancel.text = "取消 · Esc"
 	build_cancel.pressed.connect(func(): close_requested.emit())
 	build_column.add_child(build_cancel)
@@ -537,9 +545,11 @@ func _describe(device: Dictionary) -> void:
 	pump_controls.visible = device.kind == Kind.PUMP
 	unit_controls.visible = process_unit
 	unit_switch.text = "停止单元" if device.get("unit_enabled",false) else "启用单元"
+	unit_switch.theme_type_variation = Palette.STOP if device.get("unit_enabled",false) else Palette.PRIMARY
 	unit_switch.disabled = pending_revision >= 0
 	valve_controls.visible = device.kind == Kind.VALVE
-	pump_switch.text = "关闭泵" if device.enabled else "启动泵"
+	pump_switch.text = "停止泵" if device.enabled else "启动泵"
+	pump_switch.theme_type_variation = Palette.STOP if device.enabled else Palette.PRIMARY
 	pump_direction.text = "反转方向"
 	pump_switch.disabled = pending_revision >= 0
 	pump_direction.disabled = pending_revision >= 0

@@ -25,6 +25,8 @@ var sensitivity: HSlider
 var world_volume: HSlider
 var world_muted: CheckButton
 var fullscreen: CheckButton
+const UI_SCALES := [0, 100, 110, 125]
+var ui_scale: OptionButton
 const Quality = preload("res://src/quality.gd")
 const AA_MODES := Quality.AA
 var quality: OptionButton
@@ -144,7 +146,7 @@ func _ready() -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 12)
 	scroll.add_child(content)
-	heading = _text(content, "开始旅程", 32)
+	heading = _text(content, "开始旅程", Palette.HEADLINE)
 	heading.add_theme_font_override("font", Palette.display_font())
 	subtitle = _text(content, "选择你的探索方式", 15)
 	subtitle.modulate = Palette.MUTED
@@ -158,21 +160,26 @@ func _ready() -> void:
 	_button(solo, "沙盒世界  →", func(): singleplayer_requested.emit(false))
 	_text(solo, "自由建造，可用飞行、传送与工业测试指令。", 15).modulate = Palette.MUTED
 	_button(solo, "生存世界  →", func(): singleplayer_requested.emit(true)).name = "Survival"
-	_text(solo, "限制调试指令。当前死亡后仍会保留背包并复活。", 15).modulate = Palette.MUTED
+	_text(solo, "角色永久死亡，随身物品留在原地，任何人都能拾取。", 15).add_theme_color_override("font_color", Palette.DANGER)
 	var custom_path := preload("res://src/app_config.gd").environment("SAVE_PATH")
 	_text(solo, "两种模式分别存档，进入时自动继续。" if custom_path.is_empty() else "已指定存档路径。模式仅在新建时生效，已有世界沿用原模式。", 14).modulate = ACCENT
-	_button(solo, "返回", func(): show_page("home"))
+	_button(solo, "返回", func(): show_page("home")).theme_type_variation = Palette.QUIET
 	var multi: VBoxContainer = pages.multiplayer
 	address = _field(multi, "服务器地址", "127.0.0.1:9876")
 	player_name = _field(multi, "玩家名称", "Explorer")
 	certificate = _field(multi, "服务器证书 (.der)", ProjectSettings.globalize_path("res://../save/server.cert.der"))
-	_button(multi, "连接服务器  →", func(): connect_requested.emit(address.text.strip_edges(), player_name.text.strip_edges(), certificate.text.strip_edges()))
-	_button(multi, "返回", func(): show_page("home"))
+	var connect_button := _button(multi, "连接服务器  →", func(): connect_requested.emit(address.text.strip_edges(), player_name.text.strip_edges(), certificate.text.strip_edges()))
+	connect_button.theme_type_variation = Palette.PRIMARY
+	_button(multi, "返回", func(): show_page("home")).theme_type_variation = Palette.QUIET
 	var config: VBoxContainer = pages.settings
-	quality = _quality_option(config, "画质", ["低", "中", "高（默认）", "极高", "自定义"])
+	ui_scale = _option(config, "界面缩放", ["自动", "100%", "110%", "125%"])
+	ui_scale.item_selected.connect(func(_index: int):
+		_apply_ui_scale()
+		_save_settings())
+	quality = _option(config, "画质", ["低", "中", "高（默认）", "极高", "自定义"])
 	quality.item_selected.connect(func(index: int): set_quality(Quality.NAMES[index]))
-	shadows = _quality_option(config, "阴影", ["低 · 48 米", "中 · 72 米", "高 · 100 米", "极高 · 144 米"])
-	particles = _quality_option(config, "雨雪粒子", ["稀疏 · 25%", "适中 · 50%", "完整 · 100%"])
+	shadows = _option(config, "阴影", ["低 · 48 米", "中 · 72 米", "高 · 100 米", "极高 · 144 米"])
+	particles = _option(config, "雨雪粒子", ["稀疏 · 25%", "适中 · 50%", "完整 · 100%"])
 	shadows.item_selected.connect(func(_index: int): _customize())
 	particles.item_selected.connect(func(_index: int): _customize())
 	particles.visible = preload("res://src/app_config.gd").environment("V7") != "0"
@@ -232,9 +239,9 @@ func _ready() -> void:
 	fullscreen.toggled.connect(func(enabled: bool):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
 		_save_settings())
-	_button(config, "返回", func(): show_page(return_page))
+	_button(config, "返回", func(): show_page(return_page)).theme_type_variation = Palette.QUIET
 	var pause: VBoxContainer = pages.pause
-	_button(pause, "继续游戏  →", func(): resume_requested.emit())
+	_button(pause, "继续游戏  →", func(): resume_requested.emit()).theme_type_variation = Palette.PRIMARY
 	_button(pause, "设置", open_settings)
 	_button(pause, "返回主界面", func(): home_requested.emit())
 	_button(pause, "退出游戏", func(): quit_requested.emit())
@@ -249,6 +256,9 @@ func _ready() -> void:
 	feedback.modulate = ACCENT
 	settings.load(_settings_path())
 	_saved_text = settings.encode_to_text()
+	ui_scale.select(maxi(0, UI_SCALES.find(settings.get_value("interface", "scale_percent", 0))))
+	get_window().size_changed.connect(_apply_ui_scale)
+	_apply_ui_scale()
 	if world_volume:
 		world_volume.value = clampf(float(settings.get_value("audio", "world_volume", 70)), 0, 100)
 		world_muted.button_pressed = bool(settings.get_value("audio", "world_muted", false))
@@ -265,6 +275,18 @@ func _ready() -> void:
 	loading_settings = false
 	show_page("home")
 	resized.connect(queue_redraw)
+
+func _apply_ui_scale() -> void:
+	var window := get_window()
+	var percent: int = UI_SCALES[ui_scale.selected]
+	var factor := percent / 100.0
+	if percent == 0:
+		# At native size keep the authored canvas. On smaller windows recover
+		# text size up to 125%, keeping at least 1024 x 640 for panel layouts.
+		var ratio := Vector2(window.size) / Vector2(window.content_scale_size)
+		factor = 1.0 / clampf(minf(ratio.x, ratio.y), 0.8, 1.0)
+	if not is_equal_approx(window.content_scale_factor, factor):
+		window.content_scale_factor = factor
 
 func _draw() -> void:
 	if not in_game:
@@ -315,7 +337,7 @@ func open_settings() -> void:
 	return_page = "pause" if in_game else "home"
 	show_page("settings")
 
-func _quality_option(parent: Control, caption: String, choices: Array) -> OptionButton:
+func _option(parent: Control, caption: String, choices: Array) -> OptionButton:
 	var option := OptionButton.new()
 	for choice in choices: option.add_item(caption + "：" + choice)
 	parent.add_child(option)
@@ -366,6 +388,7 @@ func world_gain() -> float:
 
 func _save_settings() -> void:
 	if loading_settings: return
+	settings.set_value("interface", "scale_percent", UI_SCALES[ui_scale.selected])
 	if world_volume:
 		settings.set_value("audio", "world_volume", world_volume.value)
 		settings.set_value("audio", "world_muted", world_muted.button_pressed)

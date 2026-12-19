@@ -32,7 +32,7 @@ func _ready() -> void:
 	add_child(panel)
 	var title := Label.new()
 	title.text = "二元蒸馏设计器"
-	title.add_theme_font_size_override("font_size",24)
+	title.theme_type_variation = Palette.HEADING
 	panel.add_child(title)
 	title.position = Vector2(28,24)
 	scroll = ScrollContainer.new()
@@ -83,6 +83,7 @@ func _ready() -> void:
 	buttons.add_theme_constant_override("separation",12)
 	content.add_child(buttons)
 	calculate = Button.new()
+	calculate.theme_type_variation = Palette.PRIMARY
 	calculate.text = "计算设计"
 	calculate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	calculate.pressed.connect(_calculate)
@@ -114,10 +115,11 @@ func _ready() -> void:
 	content.add_child(stages)
 	audits = Label.new()
 	audits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	audits.add_theme_font_size_override("font_size",14)
+	audits.theme_type_variation = Palette.NOTE
 	content.add_child(audits)
 	close_button = Button.new()
-	close_button.text = "关闭 · Esc"
+	close_button.text = "返回游戏 · Esc"
+	close_button.theme_type_variation = Palette.QUIET
 	close_button.pressed.connect(func(): close_requested.emit())
 	panel.add_child(close_button)
 	close_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)

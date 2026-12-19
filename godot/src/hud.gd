@@ -193,7 +193,7 @@ func _build_death_screen(root: Control) -> void:
 	card.add_child(content)
 	death_details = label(content,"",15)
 	death_details.modulate = DANGER
-	death_title = label(content,"",29)
+	death_title = label(content,"",Palette.HEADLINE)
 	death_title.add_theme_font_override("font",Palette.display_font())
 	label(content,"随身物品留在死亡地点，任何人都能按 G 拾取。\n下一代将带着一把撬棍，从出生区重新出发。",16).modulate = Palette.MUTED
 	death_status = label(content,"",15)
@@ -203,7 +203,8 @@ func _build_death_screen(root: Control) -> void:
 	content.add_child(actions)
 	successor = button(actions,"创建下一代角色",func(): successor_requested.emit())
 	successor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	successor.add_theme_stylebox_override("normal",Palette.box(Color("242B30"),16))
+	successor.custom_minimum_size.y = 48
+	successor.theme_type_variation = Palette.PRIMARY
 	button(actions,"返回主菜单",func(): home_requested.emit())
 
 func label(parent: Node, text: String, size: int) -> Label:

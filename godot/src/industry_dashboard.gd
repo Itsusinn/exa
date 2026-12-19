@@ -26,8 +26,10 @@ func _label(parent: Container, colour: Color, pixels: int) -> Label:
 
 func _init() -> void:
 	add_theme_constant_override("separation",8)
-	heading = _label(self,Palette.PAPER,23)
-	heading.add_theme_font_override("font",Palette.display_font())
+	heading = Label.new()
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heading.theme_type_variation = Palette.HEADING
+	add_child(heading)
 	status = _label(self,Palette.ACCENT,16)
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel",Palette.box(Palette.SURFACE,12))
@@ -45,7 +47,7 @@ func _init() -> void:
 	data.alignment = BoxContainer.ALIGNMENT_CENTER
 	data.add_theme_constant_override("separation",7)
 	row.add_child(data)
-	primary = _label(data,Palette.ACCENT,19)
+	primary = _label(data,Palette.ACCENT,Palette.EMPHASIS)
 	primary.add_theme_font_override("font",Palette.display_font())
 	level = ProgressBar.new()
 	level.custom_minimum_size.y = 9

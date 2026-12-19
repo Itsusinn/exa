@@ -5,7 +5,6 @@ var chest_position: Vector3
 var folder: String
 
 func inspect_layout(page: String) -> void:
-	if DisplayServer.get_name() == "headless": return
 	var hud = scene.hud
 	for resolution in [Vector2i(1280,720),Vector2i(800,500)]:
 		root.size = resolution
@@ -17,20 +16,22 @@ func inspect_layout(page: String) -> void:
 			var hover := InputEventMouseMotion.new()
 			hover.position = slot.get_global_rect().get_center()
 			root.push_input(hover,true)
-			await process_frame
-			check(hud.panel.item_name.text == "Field supplies","resized slot receives hover")
-		await RenderingServer.frame_post_draw
+			# Check this injected motion before a real desktop cursor can supersede it.
+			check(root.gui_get_hovered_control() == slot and hud.panel.item_name.text == "Field supplies","resized slot receives hover")
 		var bounds := root.get_visible_rect()
 		for control in [hud.panel,hud.communications,hud.hotbar,hud.top,hud.vitals]:
 			if control.is_visible_in_tree():
 				check(bounds.encloses(control.get_global_rect()),page + " fits " + str(resolution))
 		if page == "bag":
 			check(not hud.panel.get_global_rect().intersects(hud.communications.get_global_rect()),"chat clears bag")
+		if DisplayServer.get_name() == "headless": continue
+		await RenderingServer.frame_post_draw
 		var image := root.get_texture().get_image()
-		# Keep-aspect rendering excludes the window's pillarboxes from the texture.
-		if image.get_size() != resolution and root.has_focus() and root.size == resolution:
-			image = DisplayServer.screen_get_image_rect(Rect2i(root.position,root.size))
-		check(image.get_size() == resolution and image.save_png(folder.path_join("%s-%d.png" % [page,resolution.x])) == OK,"capture " + page + str(resolution))
+		# The 16:10 texture excludes the window's pillarboxes. Read only the
+		# game surface, even if another desktop window overlaps this one.
+		var expected: Vector2i = Vector2i(1152,720) if resolution.x == 1280 else resolution
+		check(root.size == resolution and image.get_size() == expected, "window and canvas " + str(resolution))
+		check(image.save_png(folder.path_join("%s-%d.png" % [page,resolution.x])) == OK,"capture " + page + str(resolution))
 
 func drag_stack(source: Control, target: Control) -> void:
 	var start := source.get_global_rect().get_center()

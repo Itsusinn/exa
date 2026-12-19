@@ -40,8 +40,9 @@ func _ready() -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 16)
 	column.add_child(top)
-	heading = _label(top, "物品栏", 22)
-	heading.add_theme_font_override("font", Palette.display_font())
+	heading = Label.new()
+	heading.theme_type_variation = Palette.HEADING
+	top.add_child(heading)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	carry = _label(top, "", 15)
 	carry.add_theme_font_override("font", numeric_font)
