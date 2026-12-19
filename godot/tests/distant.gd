@@ -22,8 +22,10 @@ var covered_keys: Dictionary = {}
 var view_started_msec := 0
 var first_horizon_coverage_ms := -1
 var quick_review := false
+var peak_video_bytes := 0
 
 func run() -> void:
+	Engine.max_fps = 120
 	quick_review = OS.get_environment("EXA_HORIZON_QUICK")=="1"
 	if DisplayServer.get_name()=="headless" or RenderingServer.get_current_rendering_method()!="forward_plus":
 		push_error("Distant review requires a real Forward+ viewport")
@@ -57,6 +59,7 @@ func run() -> void:
 	scene.set_process(false)
 	scene.set_process_input(false)
 	scene.set_process_unhandled_input(false)
+	check(scene.distant.compact_poll and scene.bridge.has_method("distant_fallback_priority"),"incremental extension loaded")
 	scene.hud.menu.loading_settings = true
 	scene.hud.menu.set_antialiasing("msaa4")
 	scene.hud.gi_toggle.button_pressed = true
@@ -168,6 +171,7 @@ func _frame(elapsed: float = 0.0) -> void:
 	max_pending = maxi(max_pending,int(stream.get("pending",0)))
 	max_raw_bytes = maxi(max_raw_bytes,int(stream.get("raw_bytes",0)))
 	max_vertices = maxi(max_vertices,int(stats.vertices))
+	peak_video_bytes = maxi(peak_video_bytes,RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED))
 	max_fallback = maxi(max_fallback,int(stats.fallback_nodes))
 	check(int(scene.state.get("loaded_sections",0))<=392,"near collision Grid remains bounded")
 	check(stream.get("tiles",[]).size()<=1536 and int(stream.get("raw_bytes",0))<=MAX_RAW_BYTES,"independent distant raw cache remains bounded")
@@ -419,6 +423,9 @@ func _stats() -> Dictionary:
 	result["loaded_sections"] = scene.state.get("loaded_sections",0)
 	result["near_pending"] = scene.terrain_pending.size()
 	result["near_uploaded"] = scene.terrain_uploaded.size()
+	result["compact_poll"] = scene.distant.compact_poll
+	result["last_stamp"] = scene.distant.last_stamp
+	result["video_bytes"] = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
 	result["total_uploads_last_frame"] = scene.terrain_total_updates_last_frame
 	result["total_upload_usec_last_frame"] = scene.terrain_upload_usec_last_frame
 	var point: Vector3 = scene.state.get("body_position",Vector3.ZERO)
@@ -453,6 +460,8 @@ func _finish() -> void:
 	report["upload_soft_budget_overruns"] = {"over_2000us":upload_soft_overruns,"total_frames":upload_cpu.size()}
 	report["peaks"] = {"pending":max_pending,"raw_bytes":max_raw_bytes,"vertices":max_vertices,"fallback_sections":max_fallback}
 	report["motion"] = motion_samples
+	report.peaks.video_bytes = peak_video_bytes
+	report.max_fps = Engine.max_fps
 	report["progress"] = progress_samples
 	var file := FileAccess.open(output.path_join("metrics.json"),FileAccess.WRITE)
 	check(file!=null,"distant metrics can be written")

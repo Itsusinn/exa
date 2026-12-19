@@ -12,6 +12,8 @@ const BUDGET_USEC := 750
 # stays beyond the shader fade at 46 m and inside the 48 m residency limit.
 const RADIUS := 47.0
 const HALF_DIAGONAL := 14.0
+const INNER_SQUARED := (RADIUS-HALF_DIAGONAL) ** 2
+const OUTER_SQUARED := (RADIUS+HALF_DIAGONAL) ** 2
 var camera: Camera3D
 var enabled := true
 var v4_enabled := true
@@ -19,6 +21,7 @@ var sections := {}
 var meshes := {}
 var batches := {}
 var pending := {}
+var _upload_keys: Array[Vector4i] = []
 var instances := 0
 var uploads_last_frame := 0
 var upload_usec_last_frame := 0
@@ -100,6 +103,7 @@ func set_enabled(value: bool) -> void:
 		for origin in sections: _dirty[origin] = true
 
 func _reset_display() -> void:
+	_upload_keys.clear()
 	for key in batches.keys(): _drop(key)
 	pending.clear()
 	_dirty.clear()
@@ -126,11 +130,11 @@ func _process(_delta: float) -> void:
 		_eye = eye
 		for origin: Vector3i in sections:
 			var center := Vector3(origin) + Vector3(8,8,8)
-			var before := center.distance_to(previous)
-			var after := center.distance_to(eye)
+			var before := center.distance_squared_to(previous)
+			var after := center.distance_squared_to(eye)
 			# Interior batches cannot change while entirely inside both spheres.
-			if not capped and maxf(before,after) < RADIUS-HALF_DIAGONAL: continue
-			if minf(before,after) > RADIUS+HALF_DIAGONAL: continue
+			if not capped and maxf(before,after) < INNER_SQUARED: continue
+			if minf(before,after) > OUTER_SQUARED: continue
 			_dirty[origin] = true
 		capped = false
 	for origin in _dirty:
@@ -139,8 +143,12 @@ func _process(_delta: float) -> void:
 	if pending.is_empty(): return
 	var started := Time.get_ticks_usec()
 	var attempts := 0
-	for key: Vector4i in pending.keys():
-		if attempts >= UPLOADS_PER_FRAME: break
+	# Snapshot only the FIFO prefix before erasing entries during upload.
+	_upload_keys.clear()
+	for key: Vector4i in pending:
+		_upload_keys.append(key)
+		if _upload_keys.size() == UPLOADS_PER_FRAME: break
+	for key: Vector4i in _upload_keys:
 		if attempts > 0 and Time.get_ticks_usec()-started >= BUDGET_USEC: break
 		attempts += 1
 		var points: PackedVector3Array = pending[key]
@@ -159,15 +167,15 @@ func _process(_delta: float) -> void:
 
 func _select(origin: Vector3i) -> void:
 	var anchors: Dictionary = sections[origin].anchors
-	var distance := (Vector3(origin)+Vector3(8,8,8)).distance_to(_eye)
+	var distance_sq := (Vector3(origin)+Vector3(8,8,8)).distance_squared_to(_eye)
 	for index in KINDS.size():
 		var kind: String = KINDS[index]
 		if not anchors.has(kind): continue
 		var key := Vector4i(origin.x,origin.y,origin.z,index)
 		var points := PackedVector3Array()
-		if distance <= RADIUS+HALF_DIAGONAL:
+		if distance_sq <= OUTER_SQUARED:
 			var source: PackedVector3Array = anchors[kind]
-			if distance < RADIUS-HALF_DIAGONAL and source.size() <= MAX_PER_BATCH:
+			if distance_sq < INNER_SQUARED and source.size() <= MAX_PER_BATCH:
 				points = source
 			else:
 				for point in source:
@@ -196,6 +204,8 @@ func _upload(key: Vector4i, points: PackedVector3Array) -> void:
 	multi.use_custom_data = true
 	multi.mesh = meshes[kind]
 	multi.instance_count = points.size()
+	var mesh_bounds := multi.mesh.get_aabb()
+	var local_origin := Vector3(origin)
 	var bounds := AABB()
 	for i in points.size():
 		var point := points[i]
@@ -204,15 +214,15 @@ func _upload(key: Vector4i, points: PackedVector3Array) -> void:
 		var angle := (seed_bits & 255) * (TAU/256.0)
 		var scale_factor := 0.8 + ((seed_bits >> 8) & 255) * (0.4/255.0)
 		var basis := Basis(Vector3.UP,angle).scaled(Vector3.ONE*scale_factor)
-		var transform := Transform3D(basis,point-Vector3(origin))
+		var transform := Transform3D(basis,point-local_origin)
 		multi.set_instance_transform(i,transform)
 		multi.set_instance_custom_data(i,Color(((seed_bits >> 16) & 255)/255.0,((seed_bits >> 24) & 255)/255.0,0,1))
-		var box := transform * multi.mesh.get_aabb()
+		var box := transform * mesh_bounds
 		bounds = box if i == 0 else bounds.merge(box)
 	multi.custom_aabb = bounds.grow(0.5) # Include wind displacement.
 	var node := MultiMeshInstance3D.new()
 	node.name = "Vegetation_" + kind
-	node.position = Vector3(origin)
+	node.position = local_origin
 	node.multimesh = multi
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	sections[origin].parent.add_child(node)

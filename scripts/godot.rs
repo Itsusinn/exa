@@ -356,6 +356,41 @@ fn multiplayer(repo: &Path, target: &Path, godot: &Godot) -> Result {
     result
 }
 
+const RUNTIME_FILES: &[&str] = &[
+    "project.godot",
+    "exa.gdextension",
+    "exa.gdextension.uid",
+    "export_presets.cfg",
+    "bin",
+    "assets",
+    "audio",
+    "materials",
+    "scenes",
+    "src",
+];
+
+// Godot can exit successfully after a script preload failed.
+fn check_export_log(log: &[u8]) -> Result {
+    if let Some(line) = String::from_utf8_lossy(log)
+        .lines()
+        .find(|line| line.contains("ERROR:"))
+    {
+        return Err(format!("Godot export failed: {line}").into());
+    }
+    Ok(())
+}
+
+fn export_step(command: &mut std::process::Command) -> Result {
+    let output = command.output()?;
+    std::io::stdout().write_all(&output.stdout)?;
+    std::io::stderr().write_all(&output.stderr)?;
+    if !output.status.success() {
+        return Err(format!("Godot export failed: {}", output.status).into());
+    }
+    check_export_log(&output.stdout)?;
+    check_export_log(&output.stderr)
+}
+
 fn export(repo: &Path, target: &Path, godot: &Godot, release: bool) -> Result {
     let templates = std::path::PathBuf::from(
         env::var_os("APPDATA").ok_or("APPDATA is required for Windows export templates")?,
@@ -382,21 +417,10 @@ fn export(repo: &Path, target: &Path, godot: &Godot, release: bool) -> Result {
     let output = target.join(action);
     fs::create_dir_all(&output)?;
     let stage = support::unique_directory(target, "godot-export-stage")?;
-    for item in [
-        "project.godot",
-        "exa.gdextension",
-        "exa.gdextension.uid",
-        "export_presets.cfg",
-        "bin",
-        "assets",
-        "materials",
-        "scenes",
-        "src",
-    ] {
+    for item in RUNTIME_FILES {
         let source = repo.join("godot").join(item);
-        if source.exists() {
-            support::copy_tree(&source, &stage.join(item))?;
-        }
+        support::copy_tree(&source, &stage.join(item))
+            .map_err(|e| format!("Cannot stage {}: {e}", source.display()))?;
     }
     let project = stage.join("project.godot");
     fs::write(
@@ -416,15 +440,50 @@ fn export(repo: &Path, target: &Path, godot: &Godot, release: bool) -> Result {
         stage.join(".godot/extension_list.cfg"),
         "res://exa.gdextension\n",
     )?;
-    run(godot
-        .command(&stage)?
-        .args(["--headless", "--editor", "--import", "--quit"]))?;
-    run(godot
-        .command(&stage)?
-        .arg("--headless")
-        .arg(format!("--{action}"))
-        .arg("Windows Desktop")
-        .arg(output.join("exa.exe")))?;
+    let headless = ["--headless", "--audio-driver", "Dummy"];
+    export_step(
+        godot
+            .command(&stage)?
+            .args(headless)
+            .args(["--editor", "--import", "--quit"]),
+    )?;
+    export_step(
+        godot
+            .command(&stage)?
+            .args(headless)
+            .arg(format!("--{action}"))
+            .arg("Windows Desktop")
+            .arg(output.join("exa.exe")),
+    )?;
     println!("Exported runtime-only project: {}", output.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn runtime_stages_world_audio_preloads() {
+        let repo = support::repo_root(env!("CARGO_MANIFEST_PATH")).unwrap();
+        let project = repo.join("godot");
+        let script = fs::read_to_string(project.join("src/world_audio.gd")).unwrap();
+        for path in script.split('"').filter_map(|s| s.strip_prefix("res://")) {
+            assert!(
+                RUNTIME_FILES.contains(&path.split('/').next().unwrap()),
+                "{path}"
+            );
+            assert!(project.join(path).is_file(), "{path}");
+        }
+    }
+
+    #[test]
+    fn export_rejects_errors_even_after_savepack() {
+        assert!(
+            check_export_log(b"SCRIPT ERROR: Parse Error: Preload file missing\n[ DONE ] savepack")
+                .is_err()
+        );
+        assert!(check_export_log(b"ERROR: Failed to load script").is_err());
+        assert!(check_export_log(b"[ DONE ] savepack").is_ok());
+    }
 }

@@ -17,6 +17,10 @@ var v7_enabled := preload("res://src/app_config.gd").environment("V7") != "0"
 var weather_driver := preload("res://src/weather_driver.gd").new()
 var weather_views: Array[Node] = []
 var weather_frame: Dictionary = {}
+var _gi_pending := true
+var _gi_position := Vector3.INF
+var _gi_fill: Array[OmniLight3D] = []
+var _gi_frame := 0
 var first_person: Node3D
 var action_effects: Node3D
 var vegetation := VegetationView.new()
@@ -33,6 +37,14 @@ var distant: Node3D
 var terrain_updates_last_frame := 0
 var terrain_total_updates_last_frame := 0
 var terrain_upload_usec_last_frame := 0
+var terrain_dirty_usec_last_frame := 0
+var terrain_select_usec_last_frame := 0
+var terrain_geometry_usec_last_frame := 0
+var terrain_mesh_usec_last_frame := 0
+var terrain_nodes_usec_last_frame := 0
+var terrain_distant_sync_usec_last_frame := 0
+var terrain_distant_upload_usec_last_frame := 0
+var terrain_equipment_usec_last_frame := 0
 const TERRAIN_BUDGET_USEC := 2000
 const TERRAIN_UPDATES_PER_FRAME := 2
 var entities: Dictionary = {}
@@ -97,7 +109,7 @@ func _ready() -> void:
 	hud.inventory_quick_move_requested.connect(func(r: int, s: int): bridge.quick_move_inventory(r,s))
 	hud.container_close_requested.connect(_close_inventory)
 	hud.fov_changed.connect(func(value: float): camera.fov = value)
-	hud.lighting_changed.connect(func(enabled: bool): environment.sdfgi_enabled = enabled)
+	hud.lighting_changed.connect(_set_gi)
 	hud.singleplayer_requested.connect(_singleplayer)
 	hud.resume_requested.connect(_resume_game)
 	hud.home_requested.connect(func(): _leave_game(false))
@@ -110,6 +122,8 @@ func _ready() -> void:
 			add_child(view)
 			view.setup(self)
 			weather_views.append(view)
+	hud.menu.quality_changed.connect(_apply_graphics_quality)
+	_apply_graphics_quality(hud.menu.shadows.selected, hud.menu.particles.selected)
 	get_tree().auto_accept_quit = false
 	options = _parse_options(OS.get_cmdline_user_args())
 	capture_requires_world = options.has("demo") or options.has("connect") or options.has("singleplayer")
@@ -129,6 +143,92 @@ func _ready() -> void:
 	get_window().focus_exited.connect(_focus_lost)
 	get_window().focus_entered.connect(_focus_gained)
 	focused = get_window().has_focus()
+
+func _apply_graphics_quality(shadow: int, particles: int) -> void:
+	const Quality = preload("res://src/quality.gd")
+	Quality.apply_shadow(sun, shadow)
+	for view in weather_views:
+		if view.has_method("set_particle_density"):
+			view.set_particle_density(Quality.DENSITIES[particles])
+
+# Suspend before rendering the first frame at an incomplete destination.
+# Otherwise the camera jump voxelizes the empty cascades, and we pay again
+# to rebuild them after streaming. The menu always holds the user's choice.
+func _sync_static_gi() -> void:
+	var feet: Vector3 = state.body_position
+	if feet.distance_squared_to(_gi_position) >= 16.0 * 16.0:
+		_stop_gi_fill()
+		_gi_pending = true
+	_gi_position = feet
+	if not _gi_pending: return
+	if not _gi_destination_ready(feet):
+		if environment.sdfgi_enabled: environment.sdfgi_enabled = false
+		return
+	_gi_pending = false
+	# A vertical jump within resident columns needs no extra toggle.
+	if not environment.sdfgi_enabled and hud.gi_toggle.button_pressed:
+		_resume_static_gi()
+
+func _gi_destination_ready(feet: Vector3) -> bool:
+	if not terrain_pending.is_empty() or terrain_nodes.is_empty(): return false
+	if not state.demo:
+		if state.loaded_sections != 392 or terrain_uploaded.size() != 392: return false
+		# A new position can arrive ahead of the unload messages. Verify
+		# the 49 complete columns actually surround this destination.
+		var center := Vector2i(floori(feet.x/16.0),floori(feet.z/16.0))
+		for z in range(center.y-3,center.y+4):
+			for x in range(center.x-3,center.x+4):
+				if distant.near_counts.get(Vector2i(x,z),0) != 8: return false
+	return true
+
+func _resume_static_gi() -> void:
+	_set_gi(true)
+
+func _reset_static_gi() -> void:
+	_stop_gi_fill()
+	_gi_pending = true
+	_gi_position = Vector3.INF
+	if not state.get("ready",false):
+		environment.sdfgi_enabled = hud.gi_toggle.button_pressed
+
+func _set_gi(enabled: bool) -> void:
+	environment.sdfgi_enabled = enabled and not (_gi_pending and state.get("ready",false))
+	_stop_gi_fill()
+	if not enabled or not state.get("ready",false) or _gi_pending: return
+	# Empty probes initially replace sky diffuse with black. Approximate
+	# diffuse sky and weaker ground bounce locally while they accumulate.
+	# No specular, shadow maps or feedback into SDFGI itself.
+	if _gi_fill.is_empty():
+		for tint in [Color("c1d9ff"), Color("ede1ce")]:
+			var light := OmniLight3D.new()
+			light.light_bake_mode = Light3D.BAKE_DISABLED
+			light.light_specular = 0.0
+			light.light_color = tint
+			light.omni_range = 64.0
+			light.omni_attenuation = 0.0
+			add_child(light)
+			_gi_fill.append(light)
+	_gi_frame = 0
+	for light in _gi_fill: light.show()
+	_step_gi_fill()
+	RenderingServer.frame_post_draw.connect(_step_gi_fill)
+
+func _step_gi_fill() -> void:
+	if _gi_frame >= 36:
+		_stop_gi_fill()
+		return
+	# Accumulation advances by rendered frames even at low frame rates.
+	var weight := sun.light_energy * pow(1.0 - _gi_frame / 36.0, 2)
+	_gi_fill[0].position = camera.position + Vector3.UP * 20.0
+	_gi_fill[1].position = camera.position - Vector3.UP * 8.0
+	_gi_fill[0].light_energy = 0.79 * weight
+	_gi_fill[1].light_energy = 0.11 * weight
+	_gi_frame += 1
+
+func _stop_gi_fill() -> void:
+	if RenderingServer.frame_post_draw.is_connected(_step_gi_fill):
+		RenderingServer.frame_post_draw.disconnect(_step_gi_fill)
+	for light in _gi_fill: light.hide()
 
 func _parse_options(args: PackedStringArray) -> Dictionary:
 	var result := {}
@@ -302,6 +402,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hud): _leave_game(true)
 
 func _disconnect_game() -> void:
+	_stop_gi_fill()
 	_reset_weather()
 	vegetation.clear()
 	_close_distillation()
@@ -583,6 +684,7 @@ func _process(delta: float) -> void:
 			hud.menu.show_page("home")
 			hud.menu.feedback.text = state.status
 	elif was_ready and not state.ready:
+		_reset_static_gi()
 		vegetation.clear()
 		_release_mouse()
 		hud.menu.in_game = false
@@ -604,6 +706,7 @@ func _process(delta: float) -> void:
 	if state.ready:
 		camera.position = state.position + Vector3(0,1.58,0)
 		camera.rotation = Vector3(pitch,-yaw,0)
+		_sync_static_gi()
 		_update_entities()
 		industry.update_view(self)
 		vegetation.sync_equipment(state.equipment_geometry_revision,industry.records,terrain_nodes)
@@ -660,6 +763,7 @@ func _reset_weather() -> void:
 		view.reset_view()
 
 func _clear_world() -> void:
+	_reset_static_gi()
 	_reset_weather()
 	_reset_feedback()
 	vegetation.clear()
@@ -700,22 +804,46 @@ func _rebuild_terrain() -> void:
 			terrain_pending[origin] = true
 	# Coalesce repeated changes and use the latest voxel state when work executes.
 	# Removed chunks never wait behind uploads, and old sessions clear the queue.
-	var origins := terrain_pending.keys()
+	var mark := Time.get_ticks_usec()
+	terrain_dirty_usec_last_frame = mark-started_at
+	# Select the closest two in one pass. Equal distances keep queue order.
 	var feet: Vector3 = state.body_position
-	origins.sort_custom(func(a: Vector3i, b: Vector3i):
-		return (Vector3(a)+Vector3(8,8,8)).distance_squared_to(feet) < (Vector3(b)+Vector3(8,8,8)).distance_squared_to(feet))
-	for origin in origins:
-		if terrain_updates_last_frame >= TERRAIN_UPDATES_PER_FRAME: break
+	var first := Vector3i.ZERO
+	var second := Vector3i.ZERO
+	var nearest := INF
+	var runner_up := INF
+	for candidate: Vector3i in terrain_pending:
+		var distance := (Vector3(candidate)+Vector3(8,8,8)).distance_squared_to(feet)
+		if distance < nearest:
+			second = first
+			runner_up = nearest
+			first = candidate
+			nearest = distance
+		elif distance < runner_up:
+			second = candidate
+			runner_up = distance
+	terrain_select_usec_last_frame = Time.get_ticks_usec()-mark
+	terrain_geometry_usec_last_frame = 0
+	terrain_mesh_usec_last_frame = 0
+	terrain_nodes_usec_last_frame = 0
+	for index in mini(terrain_pending.size(),TERRAIN_UPDATES_PER_FRAME):
 		if terrain_updates_last_frame > 0 and Time.get_ticks_usec()-started_at >= TERRAIN_BUDGET_USEC: break
+		var origin := first if index == 0 else second
 		terrain_pending.erase(origin)
 		terrain_updates_last_frame += 1
+		mark = Time.get_ticks_usec()
 		var geometry := bridge.chunk_geometry(origin)
+		var generated_at := Time.get_ticks_usec()
+		terrain_geometry_usec_last_frame += generated_at-mark
 		var mesh := _mesh(geometry)
+		mark = Time.get_ticks_usec()
+		terrain_mesh_usec_last_frame += mark-generated_at
 		terrain_uploaded[origin] = true
 		distant.section_uploaded(origin)
 		var node: MeshInstance3D = terrain_nodes.get(origin)
 		if mesh.get_surface_count() == 0:
 			_remove_terrain(origin)
+			terrain_nodes_usec_last_frame += Time.get_ticks_usec()-mark
 			continue
 		if not is_instance_valid(node):
 			node = MeshInstance3D.new()
@@ -725,10 +853,16 @@ func _rebuild_terrain() -> void:
 			terrain_nodes[origin] = node
 		node.mesh = mesh
 		vegetation.replace_section(origin,node,geometry.get("vegetation",{}))
+		terrain_nodes_usec_last_frame += Time.get_ticks_usec()-mark
+	mark = Time.get_ticks_usec()
 	distant.sync()
+	var synced_at := Time.get_ticks_usec()
+	terrain_distant_sync_usec_last_frame = synced_at-mark
 	terrain_total_updates_last_frame = terrain_updates_last_frame
 	if terrain_updates_last_frame==0 or (terrain_updates_last_frame<TERRAIN_UPDATES_PER_FRAME and Time.get_ticks_usec()-started_at<TERRAIN_BUDGET_USEC):
 		if distant.upload_one(): terrain_total_updates_last_frame += 1
+	mark = Time.get_ticks_usec()
+	terrain_distant_upload_usec_last_frame = mark-synced_at
 	# Equipment-only changes need fresh anchors, never a new terrain or water
 	# mesh. A normal dirty upload supersedes this work via remove_section.
 	var work_count := terrain_total_updates_last_frame
@@ -740,7 +874,9 @@ func _rebuild_terrain() -> void:
 		var geometry := bridge.chunk_geometry(origin)
 		vegetation.replace_section(origin,terrain_nodes[origin],geometry.get("vegetation",{}))
 		work_count += 1
-	terrain_upload_usec_last_frame = Time.get_ticks_usec()-started_at
+	var finished_at := Time.get_ticks_usec()
+	terrain_equipment_usec_last_frame = finished_at-mark
+	terrain_upload_usec_last_frame = finished_at-started_at
 
 func _remove_terrain(origin: Vector3i, keep_until_replaced: bool = false) -> void:
 	vegetation.remove_section(origin)
@@ -857,5 +993,6 @@ func _capture() -> void:
 	_leave_game(true)
 
 func _exit_tree() -> void:
+	_stop_gi_fill()
 	_release_mouse()
 	if is_instance_valid(bridge): bridge.disconnect_game()

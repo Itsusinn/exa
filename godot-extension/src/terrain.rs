@@ -61,7 +61,6 @@ impl GameBridge {
     #[func]
     fn distant_state(&self) -> VarDictionary {
         let cache = &self.session.model.distant;
-        let mesher = &self.session.distant_mesher;
         let tiles: Array<VarDictionary> = cache
             .tiles
             .iter()
@@ -71,27 +70,55 @@ impl GameBridge {
                 "desired" => cache.desired.contains(c), "leaf" => cache.leaves.contains(c) }
             })
             .collect();
-        let roots: Array<Vector3i> = cache.roots.iter().copied().map(tile_key).collect();
-        let wanted: Array<Vector3i> = cache.desired.iter().copied().map(tile_key).collect();
-        let leaves: Array<Vector3i> = cache.leaves.iter().copied().map(tile_key).collect();
-        let split: Array<Vector3i> = cache
-            .desired
-            .difference(&cache.leaves)
-            .copied()
-            .map(tile_key)
-            .collect();
-        vdict! { "generation" => self.session.generation as i64, "epoch" => cache.epoch as i64,
-        "center" => Vector2i::new(cache.center[0], cache.center[1]), "tiles" => &tiles,
-        "roots" => &roots, "wanted" => &wanted, "leaves" => &leaves, "split" => &split,
-        "wanted_count" => cache.desired.len() as i64, "cached_count" => cache.tiles.len() as i64,
-        "pending" => cache.dirty.len() as i64, "in_flight" => i64::from(mesher.in_flight()),
-        "ready" => i64::from(mesher.ready()), "raw_bytes" => cache.raw_bytes() as i64,
-        "max_fine_vertices" => exa_client::distant::MAX_FINE_VERTICES as i64,
-        "max_coarse_vertices" => exa_client::distant::MAX_COARSE_VERTICES as i64,
-        "max_cached_tiles" => exa_protocol::MAX_CACHED_TILES as i64,
-        "max_raw_bytes" => exa_protocol::MAX_DISTANT_CACHE_BYTES as i64,
-        "discarded" => mesher.discarded as i64,
-        "error" => mesher.error.as_deref().unwrap_or("") }
+        let mut state = self.distant_summary();
+        self.add_distant_plan(&mut state);
+        state.set("tiles", &tiles);
+        state
+    }
+
+    /// Cheap probe while predicted motion is ahead of the authoritative view.
+    #[func]
+    fn distant_epoch(&self) -> i64 {
+        self.session.model.distant.epoch as i64
+    }
+
+    #[func]
+    fn distant_fallback_priority(&mut self, generation: i64, columns: Array<Vector3i>) {
+        if generation == self.session.generation as i64 {
+            self.session
+                .distant_mesher
+                .set_fallback_columns(columns.iter_shared().map(|key| [key.x, key.z]));
+        }
+    }
+
+    /// Mesh revisions increase on every insert, including edits and re-entry
+    /// after eviction. The caller verifies cached_count after merging rows and
+    /// requests a full roster (since = -1) on any deletion.
+    #[func]
+    fn distant_poll(&self, generation: i64, epoch: i64, since: i64) -> VarDictionary {
+        let cache = &self.session.model.distant;
+        let mut state = self.distant_summary();
+        let reset = generation != self.session.generation as i64;
+        if reset || epoch != cache.epoch as i64 {
+            self.add_distant_plan(&mut state);
+        }
+        let mut rows = Vec::new();
+        for (key, data) in &cache.tiles {
+            if reset || data.mesh_revision as i64 > since {
+                rows.extend([
+                    i64::from(key.origin[0]),
+                    i64::from(key.stride),
+                    i64::from(key.origin[1]),
+                    data.revision as i64,
+                    data.mesh_revision as i64,
+                ]);
+            }
+        }
+        state.set(
+            "rows",
+            &PackedInt64Array::from(rows.as_slice()).to_variant(),
+        );
+        state
     }
 
     /// Inspect the next result without consuming it, for a full GPU cache's
@@ -132,6 +159,11 @@ impl GameBridge {
         else {
             return VarDictionary::new();
         };
+        // The single ready slot is now free. Overlap the next CPU job with
+        // conversion/upload instead of waiting for the following session tick.
+        session
+            .distant_mesher
+            .pump(&mut session.model, session.generation);
         let key = result.key;
         let vertices_count = result.mesh.vertices.len();
         let mesh_geometry = geometry(result.mesh);
@@ -181,21 +213,20 @@ impl GameBridge {
 }
 
 // COLOR.a in voxel.gdshader. Reserve 255 for surfaces without near terrain data.
-fn terrain_tag(model: &exa_client::session::Model, [x, y, z]: [i32; 3], block: u8) -> u8 {
+fn terrain_tag(neighbors: [u8; 6], block: u8) -> u8 {
     use exa_protocol::{AIR, GRASS, MOSS_STONE, WATER};
     if matches!(block, AIR | WATER) || block >= 31 || !exa_protocol::valid_block(block) {
         return u8::MAX;
     }
-    // Only authoritative sections count. Grid::get returns 255 for unknown cells.
     let mut tag = block;
-    for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-        tag |= match model.terrain.get([x + dx, y, z + dz]) {
+    for i in [0, 1, 4, 5] {
+        tag |= match neighbors[i] {
             WATER => 1 << 5,
             MOSS_STONE => 1 << 7,
             _ => 0,
         };
     }
-    if model.terrain.get([x, y + 1, z]) == GRASS {
+    if neighbors[3] == GRASS {
         tag |= 1 << 6;
     }
     tag
@@ -204,49 +235,32 @@ fn terrain_tag(model: &exa_client::session::Model, [x, y, z]: [i32; 3], block: u
 fn terrain_surfaces(
     model: &exa_client::session::Model,
     origin: [i32; 3],
-) -> (Mesh, Mesh, vegetation::Anchors, Vec<u8>) {
+) -> (
+    Vec<presentation::TerrainFace>,
+    Mesh,
+    vegetation::Anchors,
+    Vec<u8>,
+) {
     let mut anchors = vegetation::Anchors::default();
-    let mut solid = presentation::terrain_chunk(model, origin);
     let mut water = Mesh::default();
-    // Mesh::face writes opposite corners first. Move the face centre half a
-    // cell inward to recover the owning voxel, including on negative axes.
-    // Pattern 0 also encodes fallback terrain. Pattern 6 is a chest latch.
-    let mut tags = Vec::with_capacity(solid.vertices.len() / 6);
-    // terrain_chunk emits all visible faces of each voxel consecutively.
-    let mut previous = None;
-    let mut retained = 0;
-    for start in (0..solid.vertices.len()).step_by(6) {
-        let v = solid.vertices[start];
-        let opposite = solid.vertices[start + 1];
-        let cell = std::array::from_fn(|i| {
-            ((v.position[i] + opposite.position[i] - v.normal[i]) * 0.5).floor() as i32
-        });
-        let (block, tag) = match previous {
-            Some((p, block, tag)) if p == cell => (block, tag),
-            _ => {
-                let block = model.terrain.get(cell);
-                let tag = terrain_tag(model, cell, block);
-                previous = Some((cell, block, tag));
-                (block, tag)
+    let mut tags = Vec::new();
+    let mut solid = Vec::new();
+    presentation::visit_terrain_faces(
+        model,
+        origin,
+        |face| {
+            if face.block == exa_protocol::WATER {
+                face.append_to(&mut water);
+            } else {
+                solid.push(face);
             }
-        };
-        if matches!(v.pattern, 4 | 13) || (v.normal[1] == 1.0 && matches!(v.pattern, 2 | 3 | 7..=9))
-        {
-            anchors.consider(model, cell, v.normal.map(|n| n as i32), block);
-        }
-        if v.pattern == 0 && block == exa_protocol::WATER {
-            water
-                .vertices
-                .extend_from_slice(&solid.vertices[start..start + 6]);
-        } else {
-            tags.push(tag);
-            if start != retained {
-                solid.vertices.copy_within(start..start + 6, retained);
-            }
-            retained += 6;
-        }
-    }
-    solid.vertices.truncate(retained);
+        },
+        |cell, block, neighbors, mask| {
+            let tag = terrain_tag(neighbors, block);
+            tags.resize(tags.len() + mask.count_ones() as usize, tag);
+            anchors.consider_faces(model, cell, block, neighbors, mask);
+        },
+    );
     (solid, water, anchors, tags)
 }
 
@@ -263,19 +277,118 @@ fn game_model_for_actor(kind: i32) -> exa_client::session::Model {
     m
 }
 
+impl GameBridge {
+    fn add_distant_plan(&self, state: &mut VarDictionary) {
+        let cache = &self.session.model.distant;
+        let roots: Array<Vector3i> = cache.roots.iter().copied().map(tile_key).collect();
+        let wanted: Array<Vector3i> = cache.desired.iter().copied().map(tile_key).collect();
+        let leaves: Array<Vector3i> = cache.leaves.iter().copied().map(tile_key).collect();
+        let split: Array<Vector3i> = cache
+            .desired
+            .difference(&cache.leaves)
+            .copied()
+            .map(tile_key)
+            .collect();
+        state.set("roots", &roots);
+        state.set("wanted", &wanted);
+        state.set("leaves", &leaves);
+        state.set("split", &split);
+    }
+
+    fn distant_summary(&self) -> VarDictionary {
+        let cache = &self.session.model.distant;
+        let mesher = &self.session.distant_mesher;
+        vdict! { "generation" => self.session.generation as i64, "epoch" => cache.epoch as i64,
+        "center" => Vector2i::new(cache.center[0], cache.center[1]),
+        "wanted_count" => cache.desired.len() as i64, "cached_count" => cache.tiles.len() as i64,
+        "pending" => cache.dirty.len() as i64, "in_flight" => i64::from(mesher.in_flight()),
+        "ready" => i64::from(mesher.ready()), "raw_bytes" => cache.raw_bytes() as i64,
+        "max_fine_vertices" => exa_client::distant::MAX_FINE_VERTICES as i64,
+        "max_coarse_vertices" => exa_client::distant::MAX_COARSE_VERTICES as i64,
+        "max_cached_tiles" => exa_protocol::MAX_CACHED_TILES as i64,
+        "max_raw_bytes" => exa_protocol::MAX_DISTANT_CACHE_BYTES as i64,
+        "discarded" => mesher.discarded as i64,
+        "error" => mesher.error.as_deref().unwrap_or("") }
+    }
+}
+
 fn tile_key(key: exa_protocol::DistantTileKey) -> Vector3i {
     Vector3i::new(key.origin[0], i32::from(key.stride), key.origin[1])
 }
 
 pub(super) fn geometry(mesh: Mesh) -> VarDictionary {
-    tagged_geometry(mesh, &[])
+    mesh_geometry(mesh, &[])
 }
 
 fn triangle_alpha(tags: &[u8], triangle: usize) -> f32 {
     f32::from(tags.get(triangle / 2).copied().unwrap_or(u8::MAX)) / 255.0
 }
 
-fn tagged_geometry(mesh: Mesh, tags: &[u8]) -> VarDictionary {
+fn tagged_geometry(faces: Vec<presentation::TerrainFace>, tags: &[u8]) -> VarDictionary {
+    let len = faces.len() * 6;
+    let mut vertices = PackedVector3Array::new();
+    let mut normals = PackedVector3Array::new();
+    let mut colors = PackedColorArray::new();
+    let mut uv = PackedVector2Array::new();
+    let mut patterns = PackedVector2Array::new();
+    vertices.resize(len);
+    normals.resize(len);
+    colors.resize(len);
+    uv.resize(len);
+    patterns.resize(len);
+    write_terrain(
+        &faces,
+        tags,
+        vertices.as_mut_slice().as_chunks_mut::<6>().0,
+        normals.as_mut_slice().as_chunks_mut::<6>().0,
+        colors.as_mut_slice().as_chunks_mut::<6>().0,
+        uv.as_mut_slice().as_chunks_mut::<6>().0,
+        patterns.as_mut_slice().as_chunks_mut::<6>().0,
+    );
+    vdict! { "vertices" => &vertices, "normals" => &normals, "colors" => &colors, "uv" => &uv, "uv2" => &patterns }
+}
+
+fn write_terrain(
+    faces: &[presentation::TerrainFace],
+    tags: &[u8],
+    vertices: &mut [[Vector3; 6]],
+    normals: &mut [[Vector3; 6]],
+    colors: &mut [[Color; 6]],
+    uv: &mut [[Vector2; 6]],
+    patterns: &mut [[Vector2; 6]],
+) {
+    debug_assert_eq!(faces.len(), tags.len());
+    for (i, face) in faces.iter().enumerate() {
+        let template = face.template();
+        let origin = Vector3::new(
+            face.cell[0] as f32,
+            face.cell[1] as f32,
+            face.cell[2] as f32,
+        );
+        // The CPU template uses 0,2,1 / 0,3,2. Emit Godot winding directly,
+        // translating each unique corner once.
+        let a = origin + vector(template[0].position);
+        let b = origin + vector(template[2].position);
+        let c = origin + vector(template[1].position);
+        let d = origin + vector(template[4].position);
+        vertices[i] = [a, b, c, a, c, d];
+        normals[i] = [vector(template[0].normal); 6];
+        let ([r, g, b], pattern) = face.finish();
+        colors[i] = [Color::from_rgba(r, g, b, f32::from(tags[i]) / 255.0); 6];
+        let packed = f32::from(face.face_occlusion) + 256.0 * f32::from(face.bevel_mask);
+        patterns[i] = [Vector2::new(pattern as f32, packed); 6];
+        uv[i] = [
+            Vector2::ZERO,
+            Vector2::RIGHT,
+            Vector2::ONE,
+            Vector2::ZERO,
+            Vector2::ONE,
+            Vector2::DOWN,
+        ];
+    }
+}
+
+fn mesh_geometry(mesh: Mesh, tags: &[u8]) -> VarDictionary {
     debug_assert!(tags.is_empty() || tags.len() * 6 == mesh.vertices.len());
     let mut vertices = PackedVector3Array::new();
     let mut normals = PackedVector3Array::new();
@@ -337,7 +450,7 @@ mod tests {
         model.terrain.set([-1, 15, -1], DIRT);
         let check = |model: &exa_client::session::Model, expected, faces| {
             let (solid, _, _, tags) = terrain_surfaces(model, origin);
-            assert_eq!(solid.vertices.len(), faces * 6);
+            assert_eq!(solid.len(), faces);
             assert_eq!(tags, vec![expected; faces]);
         };
         check(&model, DIRT, 6);
@@ -376,7 +489,80 @@ mod tests {
         let (_, _, _, tags) = terrain_surfaces(&model, origin);
         assert_eq!(tags, [[GRASS; 6], [MOSS_STONE; 6]].concat());
         for id in [AIR, WATER, 31, 255] {
-            assert_eq!(terrain_tag(&model, [2, 2, 2], id), 255);
+            assert_eq!(terrain_tag([AIR; 6], id), 255);
+        }
+    }
+
+    #[test]
+    fn compact_faces_match_expanded_upload_attributes() {
+        let mut model = exa_client::session::Model::default();
+        let origin = [-16, 0, -16];
+        assert!(model.terrain.apply_chunk(origin, &[AIR; 4096]));
+        for (cell, block) in [
+            ([-1, 15, -1], CHEST),
+            ([-2, 15, -1], WATER),
+            ([-1, 14, -1], GRASS),
+            ([-2, 14, -1], DIRT),
+            ([-2, 14, -2], MOSS_STONE),
+            ([-8, 0, -8], ICE),
+        ] {
+            model.terrain.set(cell, block);
+        }
+        let (faces, water, _, tags) = terrain_surfaces(&model, origin);
+        let mut old_water = Mesh::default();
+        let mut old_tags = Vec::new();
+        let old = presentation::terrain_sections(
+            &model,
+            origin,
+            Some(&mut old_water),
+            |_, block, neighbors, mask| {
+                let tag = terrain_tag(neighbors, block);
+                old_tags.resize(old_tags.len() + mask.count_ones() as usize, tag);
+            },
+        );
+        assert_eq!(tags, old_tags);
+        assert_eq!(water.vertices.len(), old_water.vertices.len());
+        for (a, b) in water.vertices.iter().zip(&old_water.vertices) {
+            assert_eq!(a.position, b.position);
+            assert_eq!(a.normal, b.normal);
+            assert_eq!(a.color, b.color);
+            assert_eq!(a.uv, b.uv);
+            assert_eq!(a.pattern, b.pattern);
+            assert_eq!(a.occlusion, b.occlusion);
+            assert_eq!(a.face_occlusion, b.face_occlusion);
+            assert_eq!(a.bevel_mask, b.bevel_mask);
+        }
+        assert_eq!(faces.len() * 6, old.vertices.len());
+        let mut vertices = vec![[Vector3::ZERO; 6]; faces.len()];
+        let mut normals = vertices.clone();
+        let mut colors = vec![[Color::from_rgba(0., 0., 0., 0.); 6]; faces.len()];
+        let mut uv = vec![[Vector2::ZERO; 6]; faces.len()];
+        let mut patterns = uv.clone();
+        write_terrain(
+            &faces,
+            &tags,
+            &mut vertices,
+            &mut normals,
+            &mut colors,
+            &mut uv,
+            &mut patterns,
+        );
+        let (triangles, remainder) = old.vertices.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for (triangle, tri) in triangles.iter().enumerate() {
+            let i = triangle / 2;
+            for (corner, source) in [0, 2, 1].into_iter().enumerate() {
+                let k = triangle % 2 * 3 + corner;
+                let v = tri[source];
+                let [r, g, b] = v.color;
+                let alpha = triangle_alpha(&old_tags, triangle);
+                assert_eq!(vertices[i][k], vector(v.position));
+                assert_eq!(normals[i][k], vector(v.normal));
+                assert_eq!(colors[i][k], Color::from_rgba(r, g, b, alpha));
+                assert_eq!(uv[i][k], Vector2::new(v.uv[0], v.uv[1]));
+                let packed = f32::from(v.face_occlusion) + 256.0 * f32::from(v.bevel_mask);
+                assert_eq!(patterns[i][k], Vector2::new(v.pattern as f32, packed));
+            }
         }
     }
 
@@ -388,7 +574,7 @@ mod tests {
         model.terrain.set([-2, 4, -2], WATER);
         let (solid, water, _, tags) = terrain_surfaces(&model, origin);
         assert!(tags.is_empty());
-        assert!(solid.vertices.is_empty());
+        assert!(solid.is_empty());
         assert_eq!(water.vertices.len(), 36);
 
         model.terrain.set([-2, 3, -2], STONE);
@@ -397,6 +583,11 @@ mod tests {
         let (solid, water, _, tags) = terrain_surfaces(&model, origin);
         assert_eq!(tags, [[STONE; 6], [ICE; 6], [CHEST; 6]].concat());
         assert_eq!(water.vertices.len(), 30);
+        let mut expanded = Mesh::default();
+        for face in solid {
+            face.append_to(&mut expanded);
+        }
+        let solid = expanded;
         assert_eq!(solid.vertices.len(), 108);
         assert!(solid.vertices.iter().any(|v| v.pattern == 6));
         assert!(solid.vertices.iter().any(|v| v.pattern == 11));

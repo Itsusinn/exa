@@ -23,9 +23,11 @@ static var _enabled := preload("res://src/app_config.gd").environment("V5") != "
 static var _boxes := {}
 
 
-static func sync_device(node: MeshInstance3D, device: Dictionary) -> void:
+## True when a dynamic face was refreshed. The panel owns its last scalar
+## inputs so replacing the shape also invalidates readings, even for reused IDs.
+static func sync_device(node: MeshInstance3D, device: Dictionary) -> bool:
 	if not _enabled:
-		return
+		return false
 	var panel := node.get_node_or_null("Instruments") as Node3D
 	var kind: int = device.kind
 	var shape := [
@@ -35,7 +37,7 @@ static func sync_device(node: MeshInstance3D, device: Dictionary) -> void:
 		panel.free()
 		panel = null
 	if not TAGS.has(kind):
-		return
+		return false
 	var tank := kind in [KIND.TANK, KIND.VESSEL]
 	var inline_device := kind in [KIND.PUMP, KIND.VALVE]
 	if panel == null:
@@ -46,16 +48,28 @@ static func sync_device(node: MeshInstance3D, device: Dictionary) -> void:
 		_mount(panel, device)
 		_build(panel, device, tank, inline_device)
 	if not (tank or inline_device):
-		return
+		return false
 	var reading: Dictionary = device.get("reading", {})
 	var status := str(reading.get("status", ""))
 	var missing := "已暂停" if status.begins_with("暂停") else "无读数"
 	if status not in ["flowing", "idle", "closed", "disconnected"]:
 		reading = {}
+	# Telemetry may change independently of the control revision. Never retain
+	# a mutable reading dictionary or key this cache on the revision alone.
+	var inputs: Array
+	if tank:
+		inputs = [missing, reading.get("volume_m3"), reading.get("capacity_m3"), reading.get("pressure_pa")]
+	else:
+		var setting: Variant = device.get("enabled" if kind == KIND.PUMP else "opening")
+		inputs = [missing, typeof(setting), setting, reading.get("flow_m3_s")]
+	if panel.has_meta("inputs") and panel.get_meta("inputs") == inputs:
+		return false
+	panel.set_meta("inputs", inputs)
 	if tank:
 		_tank(panel, reading, missing)
 	else:
 		_inline(panel, device, reading, missing)
+	return true
 
 
 static func _mount(panel: Node3D, device: Dictionary) -> void:

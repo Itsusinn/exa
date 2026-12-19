@@ -6,6 +6,9 @@ const TELEPORT_METRES := 2.0
 var _id := -1
 var _kind := -1
 var _hp := 0
+var _yaw := INF
+var _last_swing := INF
+var _last_hurt := INF
 var _breath := 0.0
 var _phase := 0.0
 var _travel := 0.0
@@ -24,8 +27,11 @@ func sync_actor(actor: Dictionary) -> void:
 	var offset := next - position
 	var rebuild: bool = _kind != actor.kind
 	var reset: bool = rebuild or _id != actor.id or offset.length_squared() >= TELEPORT_METRES ** 2
-	position = next
-	rotation.y = -float(actor.yaw)
+	if position != next:
+		position = next
+	if _yaw != actor.yaw:
+		_yaw = actor.yaw
+		rotation.y = -_yaw
 	_id = actor.id
 	_kind = actor.kind
 	if rebuild:
@@ -35,7 +41,8 @@ func sync_actor(actor: Dictionary) -> void:
 	elif not _far:
 		# A changed actor array may contain unchanged peers. Never use array
 		# update frequency as speed, or turn vertical motion into footsteps.
-		_travel = minf(0.65, _travel + Vector2(offset.x, offset.z).length())
+		if offset.x != 0.0 or offset.z != 0.0:
+			_travel = minf(0.65, _travel + Vector2(offset.x, offset.z).length())
 		if actor.hp < _hp:
 			_hurt = 1.0
 			_pose()
@@ -68,6 +75,7 @@ func _equip(parts: Dictionary) -> void:
 	_distant.mesh = parts.Distant
 
 func _reset_motion() -> void:
+	_last_swing = INF
 	_phase = 0.0
 	_travel = 0.0
 	_stride = 0.0
@@ -108,18 +116,26 @@ func _advance(delta: float) -> void:
 	_breath = fmod(_breath + delta * 2.3, TAU)
 	_pose()
 
-func _pose() -> void:
+## Returns whether the local head and limb pose changed. Breathing is continuous.
+func _pose() -> bool:
 	var enemy := _kind == 1
 	var swing := sin(_phase) * _stride
 	var inhale := sin(_breath)
 	var lean := -0.105 if enemy else 0.0
 	_torso.position.y = 0.62 + 0.005 * inhale + 0.014 * absf(swing)
 	_torso.rotation = Vector3(lean + 0.009 * inhale + 0.16 * _hurt, swing * 0.055, -0.08 * _hurt)
+	if swing == _last_swing and _hurt == _last_hurt:
+		return false
+	var move_legs := swing != _last_swing
+	_last_swing = swing
+	_last_hurt = _hurt
 	_head.rotation = Vector3(-lean * 0.6 + 0.08 * _hurt, -swing * 0.04, 0.065 if enemy else 0.0)
 	for i in 2:
 		var opposite := swing if i == 0 else -swing
 		var rest := (0.41 if i == 0 else 0.27) if enemy else 0.0
 		_arms[i].rotation.x = rest - opposite * 0.34 - _hurt * 0.13
-		_legs[i].rotation.x = opposite * 0.42
-		# Lift just enough for the leading boot edge to clear the ground.
-		_legs[i].position.y = 0.62 + 0.058 * absf(opposite)
+		if move_legs:
+			# Combine the boot lift and rotation in one local transform.
+			var pivot := Vector3(-0.135 if i == 0 else 0.135, 0.62 + 0.058 * absf(opposite), 0)
+			_legs[i].transform = Transform3D(Basis(Vector3.RIGHT, opposite * 0.42), pivot)
+	return true

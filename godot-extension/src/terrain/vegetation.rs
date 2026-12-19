@@ -90,7 +90,35 @@ fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32) -> Option<Kind>
 }
 
 impl Anchors {
-    pub(super) fn consider(&mut self, model: &Model, cell: Point, normal: Point, block: u8) {
+    pub(super) fn consider_faces(
+        &mut self,
+        model: &Model,
+        cell: Point,
+        block: u8,
+        neighbors: [u8; 6],
+        mask: u8,
+    ) {
+        let candidates = if leaf(block).is_some() {
+            mask
+        } else {
+            mask & (1 << 3)
+        };
+        if candidates == 0 {
+            return;
+        }
+        for (face, neighbor) in neighbors.into_iter().enumerate() {
+            if candidates & (1 << face) != 0 && neighbor == AIR {
+                self.consider(
+                    model,
+                    cell,
+                    exa_client::mesh::NORMALS[face].map(|n| n as i32),
+                    block,
+                );
+            }
+        }
+    }
+
+    fn consider(&mut self, model: &Model, cell: Point, normal: Point, block: u8) {
         let centre = std::array::from_fn(|i| cell[i] * 2 + 1 + normal[i]);
         let sample = hash(centre);
         let roll = sample % 100;
@@ -110,9 +138,7 @@ impl Anchors {
             kind
         };
         let grid = &model.terrain;
-        if grid.get(adjacent) != AIR
-            || (!grid.equipment.is_empty() && grid.equipment.at_cell(adjacent).next().is_some())
-        {
+        if !grid.equipment.is_empty() && grid.equipment.at_cell(adjacent).next().is_some() {
             return;
         }
         self.insert(kind, centre, sample);

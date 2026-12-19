@@ -22,11 +22,14 @@ func configure(meshes: Dictionary, near_columns: Dictionary, branches: Dictionar
 		if int(near[column])==8: _mark(Vector3i(column.x*16,1,column.y*16))
 
 func _mark(key: Vector3i) -> void:
-	while true:
+	while not present.has(key):
 		present[key] = true
 		if key.y>=32: break
-		var size := key.y*32
-		key = Vector3i(floori(float(key.x)/size)*size,key.y*2,floori(float(key.z)/size)*size)
+		key = parent_key(key)
+
+static func parent_key(key: Vector3i) -> Vector3i:
+	var size := key.y*32
+	return Vector3i(floori(float(key.x)/size)*size,key.y*2,floori(float(key.z)/size)*size)
 
 static func children(key: Vector3i) -> Array[Vector3i]:
 	if key.y<=1: return []
@@ -64,13 +67,14 @@ func visit(key: Vector3i) -> void:
 		if available.has(key): active[key] = true
 		return
 	var descendants := children(key)
-	var children_ready := true
-	for child in descendants:
-		if not covered(child): children_ready = false
-	var forced := guard_intersection(key)
-	if not forced and available.has(key) and (not split.has(key) or not children_ready):
-		active[key] = true
-		return
+	if available.has(key) and not guard_intersection(key):
+		if not split.has(key):
+			active[key] = true
+			return
+		for child in descendants:
+			if not covered(child):
+				active[key] = true
+				return
 	# When the parent is missing, show independently completed children. This is
 	# explicitly partial cold coverage, not a fabricated empty/ready parent.
 	for child in descendants: visit(child)

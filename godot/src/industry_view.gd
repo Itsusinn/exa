@@ -64,6 +64,7 @@ var pending_unit_settings: Dictionary = {}
 var route_state: Dictionary = {}
 var route_nodes: Array[MeshInstance3D] = []
 var route_revision := -1
+var _route_visible := false
 var route_start: MeshInstance3D
 var route_target: MeshInstance3D
 var build_opened := false
@@ -377,7 +378,9 @@ func update_view(host: Node3D) -> void:
 				_describe_assembly()
 	if build_opened and (not host.state.get("ready",false) or host.state.get("hp",0) <= 0 or (host.bridge.tank_build_spec().is_empty() and not host.bridge.column_selected())): close_requested.emit()
 	_update_route(host)
-	placement = host.bridge.equipment_preview(host.yaw,host.pitch) if host.captured and not opened and not route_state.get("active",false) else {}
+	var next_placement: Dictionary = host.bridge.equipment_preview(host.yaw,host.pitch) if host.captured and not opened and not route_state.get("active",false) else {}
+	if placement == next_placement and preview.visible == (not next_placement.is_empty()): return
+	placement = next_placement
 	preview.visible = not placement.is_empty()
 	preview_arrow.visible = preview.visible and placement.get("kind",-1) == Kind.PUMP
 	if preview.visible:
@@ -404,6 +407,11 @@ func _route_marker(colour: Color) -> MeshInstance3D:
 func _update_route(host: Node3D) -> void:
 	route_state = host.bridge.pipe_route_state(host.yaw,host.pitch)
 	var active: bool = route_state.get("active",false) and host.captured and not opened
+	route_revision = route_state.get("revision",-1)
+	# Input handling can clear route_state before this frame. Track what was
+	# actually drawn so cancellation still hides the last markers exactly once.
+	if not active and not _route_visible: return
+	_route_visible = active
 	for pair in [[route_start,"start"],[route_target,"target"]]:
 		var anchor: Dictionary = route_state.get(pair[1],{})
 		pair[0].visible = active and not anchor.is_empty()
@@ -422,11 +430,10 @@ func _update_route(host: Node3D) -> void:
 		if route_nodes[i].get_meta("route_shape",Vector2i(-1,-1)) != shape:
 			route_nodes[i].mesh = shape_mesh(host,Kind.PIPE,0,[cell.first,cell.second])
 			route_nodes[i].set_meta("route_shape",shape)
-		route_nodes[i].position = Vector3(cell.origin)
-		route_nodes[i].show()
+		if route_nodes[i].position != Vector3(cell.origin): route_nodes[i].position = Vector3(cell.origin)
+		if not route_nodes[i].visible: route_nodes[i].show()
 	for i in range(cells.size(),route_nodes.size()): route_nodes[i].hide()
 	if active: preview_material.albedo_color = Color(0.4,0.85,0.55,0.32) if route_state.get("valid",false) else Color(0.95,0.3,0.25,0.32)
-	route_revision = route_state.get("revision",-1)
 
 func _new_arrow(parent: Node3D) -> MeshInstance3D:
 	var marker := MeshInstance3D.new()
@@ -734,3 +741,4 @@ func clear() -> void:
 	route_start.hide()
 	route_target.hide()
 	route_revision = -1
+	_route_visible = false

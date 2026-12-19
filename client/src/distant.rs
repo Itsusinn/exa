@@ -53,6 +53,7 @@ pub struct Mesher {
     active: Option<Key>,
     ready: Option<ReadyMesh>,
     preferred: Option<Key>,
+    fallback: Vec<DistantTileKey>,
     pub discarded: u64,
     pub error: Option<String>,
 }
@@ -62,8 +63,20 @@ impl Mesher {
         self.cancellation.fetch_add(1, Ordering::Relaxed);
         self.ready = None;
         self.preferred = None;
+        self.fallback.clear();
         // Keep the active token until its bounded job has acknowledged cancellation;
         // never spawn a second worker during a teleport or reconnect.
+    }
+
+    /// Oldest visible handoffs first. Hints never add work, change residency,
+    /// preempt the ready slot or override a full-cache coarsening request.
+    pub fn set_fallback_columns(&mut self, origins: impl Iterator<Item = [i32; 2]>) {
+        self.fallback.clear();
+        self.fallback.extend(
+            origins
+                .take(96)
+                .map(|origin| DistantTileKey { origin, stride: 1 }),
+        );
     }
 
     fn start(&mut self) -> bool {
@@ -137,7 +150,15 @@ impl Mesher {
             return;
         }
         let center = model.distant.center;
-        let candidate = self.preferred.map(|key| key.tile).or_else(|| {
+        let handoff = || {
+            self.fallback.iter().copied().find(|tile| {
+                model.distant.desired.contains(tile)
+                    && model.distant.dirty.contains(tile)
+                    && model.distant.tiles.contains_key(tile)
+            })
+        };
+        let priority = self.preferred.map(|key| key.tile).or_else(handoff);
+        let candidate = priority.or_else(|| {
             model
                 .distant
                 .dirty
@@ -147,8 +168,10 @@ impl Mesher {
                     let key = **c;
                     let dx = i64::from(key.origin[0] + key.span() / 2 - (center[0] * 16 + 8));
                     let dz = i64::from(key.origin[1] + key.span() / 2 - (center[1] * 16 + 8));
-                    // Full-resolution guard first, then spiral outward through available
-                    // exact summaries. Historical handoff children are lower priority.
+                    // The plan also has fine leaves outside the square guard.
+                    // A corner at (4,4) must precede a closer fringe at (5,0).
+                    let guard = key.stride == 1
+                        && dx.abs().max(dz.abs()) <= i64::from(FAR_FINE_RADIUS * 16);
                     (
                         !model.distant.desired.contains(&key),
                         key.stride != 1,
@@ -156,6 +179,7 @@ impl Mesher {
                             && model
                                 .terrain
                                 .has_column([key.origin[0] / 16, key.origin[1] / 16]),
+                        !guard,
                         dx * dx + dz * dz,
                         key,
                     )
@@ -626,6 +650,62 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn fallback_priority_only_reorders_received_work_and_resets() {
+        let mut model = Client3d::default();
+        model.distant.view(1, [0, 0]);
+        model.ready = true;
+        let center = DistantTileKey {
+            origin: [0, 0],
+            stride: 1,
+        };
+        let retiring = DistantTileKey {
+            origin: [-64, 0],
+            stride: 1,
+        };
+        for tile in [center, retiring] {
+            assert!(model.distant.insert(
+                1,
+                tile,
+                1,
+                vec![AIR; distant_tile_block_count(tile).unwrap()],
+            ));
+        }
+        let mut mesher = Mesher::default();
+        mesher.set_fallback_columns([[64, 0], retiring.origin, center.origin].into_iter());
+        assert_eq!(wait_for_mesh(&mut mesher, &mut model).key.tile, retiring);
+        assert_eq!(wait_for_mesh(&mut mesher, &mut model).key.tile, center);
+        assert!(model.distant.dirty.is_empty());
+        mesher.reset();
+        assert!(mesher.fallback.is_empty());
+    }
+
+    #[test]
+    fn guard_corner_precedes_closer_fine_fringe() {
+        let mut model = Client3d::default();
+        model.distant.view(1, [0, 0]);
+        model.ready = true;
+        let corner = DistantTileKey {
+            origin: [-64, 64],
+            stride: 1,
+        };
+        let fringe = DistantTileKey {
+            origin: [80, 0],
+            stride: 1,
+        };
+        for tile in [fringe, corner] {
+            assert!(model.distant.insert(
+                1,
+                tile,
+                1,
+                vec![AIR; distant_tile_block_count(tile).unwrap()],
+            ));
+        }
+        let mut mesher = Mesher::default();
+        assert_eq!(wait_for_mesh(&mut mesher, &mut model).key.tile, corner);
+        assert_eq!(wait_for_mesh(&mut mesher, &mut model).key.tile, fringe);
     }
 
     #[test]

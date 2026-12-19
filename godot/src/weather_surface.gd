@@ -14,6 +14,10 @@ var _valid := false
 var _batches: Array[MultiMeshInstance3D] = []
 var _surfaces: Array[ShaderMaterial] = []
 var _water_active := false
+var _density := 1.0
+
+func set_particle_density(value: float) -> void:
+	_density = clampf(value, 0.0, 1.0)
 
 func setup(host: Node3D) -> void:
 	_host = host
@@ -93,8 +97,9 @@ func present(frame: Dictionary, _delta: float) -> void:
 	for kind in _batches.size():
 		var batch := _batches[kind]
 		var strength := snow if kind == 1 else rain
-		var count := ceili(LIMITS[kind] * strength)
-		batch.multimesh.visible_instance_count = count
+		var count := ceili(LIMITS[kind] * strength * _density)
+		if batch.multimesh.visible_instance_count != count:
+			batch.multimesh.visible_instance_count = count
 		batch.visible = count > 0
 		if batch.visible:
 			batch.global_position = eye

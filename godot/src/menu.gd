@@ -6,6 +6,7 @@ signal home_requested
 signal quit_requested
 signal fov_changed(value: float)
 signal lighting_changed(enabled: bool)
+signal quality_changed(shadow: int, particles: int)
 
 const Palette = preload("res://src/interface_theme.gd")
 const Tile = preload("res://src/menu_tile.gd")
@@ -24,7 +25,12 @@ var sensitivity: HSlider
 var world_volume: HSlider
 var world_muted: CheckButton
 var fullscreen: CheckButton
-const AA_MODES := ["off", "fxaa", "msaa2", "msaa4", "taa"]
+const Quality = preload("res://src/quality.gd")
+const AA_MODES := Quality.AA
+var quality: OptionButton
+var shadows: OptionButton
+var particles: OptionButton
+var _custom: Dictionary
 var antialiasing: OptionButton
 var aa_hint: Label
 var pages: Dictionary = {}
@@ -34,6 +40,7 @@ var feedback: Label
 var hero: VBoxContainer
 var card: PanelContainer
 var settings := ConfigFile.new()
+var _saved_text := ""
 var loading_settings := true
 var transition: Tween
 var home_tiles: Control
@@ -130,6 +137,7 @@ func _ready() -> void:
 	card.anchor_bottom = 0.89
 	add_child(card)
 	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	card.add_child(scroll)
 	var content := VBoxContainer.new()
@@ -161,6 +169,28 @@ func _ready() -> void:
 	_button(multi, "连接服务器  →", func(): connect_requested.emit(address.text.strip_edges(), player_name.text.strip_edges(), certificate.text.strip_edges()))
 	_button(multi, "返回", func(): show_page("home"))
 	var config: VBoxContainer = pages.settings
+	quality = _quality_option(config, "画质", ["低", "中", "高（默认）", "极高", "自定义"])
+	quality.item_selected.connect(func(index: int): set_quality(Quality.NAMES[index]))
+	shadows = _quality_option(config, "阴影", ["低 · 48 米", "中 · 72 米", "高 · 100 米", "极高 · 144 米"])
+	particles = _quality_option(config, "雨雪粒子", ["稀疏 · 25%", "适中 · 50%", "完整 · 100%"])
+	shadows.item_selected.connect(func(_index: int): _customize())
+	particles.item_selected.connect(func(_index: int): _customize())
+	particles.visible = preload("res://src/app_config.gd").environment("V7") != "0"
+	antialiasing = OptionButton.new()
+	for label in ["抗锯齿：关闭", "抗锯齿：FXAA（轻量）", "抗锯齿：MSAA 2×", "抗锯齿：MSAA 4×（推荐）", "抗锯齿：TAA（时间累积）"]:
+		antialiasing.add_item(label)
+	config.add_child(antialiasing)
+	aa_hint = _text(config,"",14)
+	antialiasing.item_selected.connect(func(index: int):
+		set_antialiasing(AA_MODES[index])
+		_customize())
+	gi_toggle = CheckButton.new()
+	gi_toggle.text = "全局光照"
+	gi_toggle.button_pressed = true
+	config.add_child(gi_toggle)
+	gi_toggle.toggled.connect(func(enabled: bool):
+		lighting_changed.emit(enabled)
+		_customize())
 	_text(config, "视野范围", 16)
 	fov_slider = HSlider.new()
 	fov_slider.min_value = 55
@@ -196,21 +226,6 @@ func _ready() -> void:
 		world_muted.text = "世界静音"
 		config.add_child(world_muted)
 		world_muted.toggled.connect(func(_enabled: bool): _save_settings())
-	antialiasing = OptionButton.new()
-	for label in ["抗锯齿：关闭", "抗锯齿：FXAA（轻量）", "抗锯齿：MSAA 2×", "抗锯齿：MSAA 4×（推荐）", "抗锯齿：TAA（时间累积）"]:
-		antialiasing.add_item(label)
-	config.add_child(antialiasing)
-	aa_hint = _text(config,"",14)
-	antialiasing.item_selected.connect(func(index: int):
-		set_antialiasing(AA_MODES[index])
-		_save_settings())
-	gi_toggle = CheckButton.new()
-	gi_toggle.text = "全局光照"
-	gi_toggle.button_pressed = true
-	config.add_child(gi_toggle)
-	gi_toggle.toggled.connect(func(enabled: bool):
-		lighting_changed.emit(enabled)
-		_save_settings())
 	fullscreen = CheckButton.new()
 	fullscreen.text = "全屏显示"
 	config.add_child(fullscreen)
@@ -233,14 +248,20 @@ func _ready() -> void:
 	feedback.offset_bottom = -16
 	feedback.modulate = ACCENT
 	settings.load(_settings_path())
+	_saved_text = settings.encode_to_text()
 	if world_volume:
 		world_volume.value = clampf(float(settings.get_value("audio", "world_volume", 70)), 0, 100)
 		world_muted.button_pressed = bool(settings.get_value("audio", "world_muted", false))
 	fov_slider.value = clampf(float(settings.get_value("video", "fov", 72)), 55, 100)
 	sensitivity.value = clampf(float(settings.get_value("input", "sensitivity", 1.0)), 0.5, 2.0)
-	gi_toggle.button_pressed = bool(settings.get_value("video", "gi", true))
 	fullscreen.button_pressed = bool(settings.get_value("video", "fullscreen", false))
-	set_antialiasing(str(settings.get_value("video", "antialiasing", "msaa4")))
+	# Explicit legacy fields win over a stale preset name.
+	var active := Quality.read(settings, "video")
+	var preset := str(settings.get_value("video", "quality", "high"))
+	if Quality.PRESETS.get(preset) != active: preset = "custom"
+	if settings.has_section("custom_quality"): _custom = Quality.read(settings, "custom_quality")
+	if preset == "custom": _custom = active
+	set_quality(preset)
 	loading_settings = false
 	show_page("home")
 	resized.connect(queue_redraw)
@@ -294,20 +315,50 @@ func open_settings() -> void:
 	return_page = "pause" if in_game else "home"
 	show_page("settings")
 
+func _quality_option(parent: Control, caption: String, choices: Array) -> OptionButton:
+	var option := OptionButton.new()
+	for choice in choices: option.add_item(caption + "：" + choice)
+	parent.add_child(option)
+	return option
+
+func set_quality(preset: String) -> void:
+	if preset not in Quality.NAMES: return
+	if preset == "custom" and _custom.is_empty():
+		_customize()
+		return
+	var values: Dictionary = _custom if preset == "custom" else Quality.PRESETS[preset]
+	quality.select(Quality.NAMES.find(preset))
+	shadows.select(values.shadow)
+	particles.select(values.particles)
+	set_antialiasing(values.antialiasing)
+	if gi_toggle.button_pressed != values.gi:
+		gi_toggle.set_pressed_no_signal(values.gi)
+		lighting_changed.emit(values.gi)
+	quality_changed.emit(shadows.selected, particles.selected)
+	_save_settings()
+
+func _customize() -> void:
+	quality.select(Quality.NAMES.find("custom"))
+	_custom = {"antialiasing":AA_MODES[antialiasing.selected], "gi":gi_toggle.button_pressed,
+		"shadow":shadows.selected, "particles":particles.selected}
+	quality_changed.emit(shadows.selected, particles.selected)
+	_save_settings()
+
 func set_antialiasing(mode: String) -> void:
 	var index := AA_MODES.find(mode)
 	if index < 0: index = 3
+	mode = AA_MODES[index]
 	antialiasing.select(index)
 	var viewport := get_viewport()
 	# Keep techniques exclusive, including when leaving a temporal mode.
-	viewport.use_taa = false
-	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	viewport.msaa_3d = Viewport.MSAA_DISABLED
-	match AA_MODES[index]:
-		"fxaa": viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
-		"msaa2": viewport.msaa_3d = Viewport.MSAA_2X
-		"msaa4": viewport.msaa_3d = Viewport.MSAA_4X
-		"taa": viewport.use_taa = true
+	var msaa := Viewport.MSAA_DISABLED
+	if mode == "msaa2": msaa = Viewport.MSAA_2X
+	if mode == "msaa4": msaa = Viewport.MSAA_4X
+	var screen := Viewport.SCREEN_SPACE_AA_FXAA if mode == "fxaa" else Viewport.SCREEN_SPACE_AA_DISABLED
+	if viewport.use_taa and mode != "taa": viewport.use_taa = false
+	if viewport.msaa_3d != msaa: viewport.msaa_3d = msaa
+	if viewport.screen_space_aa != screen: viewport.screen_space_aa = screen
+	if not viewport.use_taa and mode == "taa": viewport.use_taa = true
 	aa_hint.text = ["保留原始像素边缘。", "开销较低，画面会稍柔和。", "平滑轮廓，保留纹理清晰度。", "更细致地平滑轮廓，GPU 开销较高。", "改善细节闪烁；移动时可能模糊或拖影。"][index]
 
 func world_gain() -> float:
@@ -319,11 +370,20 @@ func _save_settings() -> void:
 		settings.set_value("audio", "world_volume", world_volume.value)
 		settings.set_value("audio", "world_muted", world_muted.button_pressed)
 	settings.set_value("video", "fov", fov_slider.value)
+	settings.set_value("video", "quality", Quality.NAMES[quality.selected])
+	settings.set_value("video", "shadow", shadows.selected)
+	settings.set_value("video", "particles", particles.selected)
+	for key in _custom: settings.set_value("custom_quality", key, _custom[key])
 	settings.set_value("video", "gi", gi_toggle.button_pressed)
 	settings.set_value("video", "antialiasing", AA_MODES[antialiasing.selected])
 	settings.set_value("video", "fullscreen", fullscreen.button_pressed)
 	settings.set_value("input", "sensitivity", sensitivity.value)
-	if settings.save(_settings_path()) != OK: feedback.text = "设置保存失败，请检查用户目录权限。"
+	var next := settings.encode_to_text()
+	if next == _saved_text: return
+	if settings.save(_settings_path()) == OK:
+		_saved_text = next
+	else:
+		feedback.text = "设置保存失败，请检查用户目录权限。"
 
 func _text(parent: Node, text: String, font_size: int) -> Label:
 	var result := Label.new()

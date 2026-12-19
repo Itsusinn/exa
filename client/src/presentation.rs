@@ -1,4 +1,4 @@
-use crate::mesh::{Mesh, Vertex, NORMALS};
+use crate::mesh::{Mesh, Vertex};
 use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
 pub use exa_simulation::equipment::ports as equipment_ports;
@@ -429,158 +429,269 @@ fn cylinder_section(
 }
 
 pub fn terrain_chunk(model: &Client3d, origin: [i32; 3]) -> Mesh {
+    terrain_sections(model, origin, None, |_, _, _, _| {})
+}
+
+// Halo indices run X, Z, Y. Fine distant solids affect AO and bevels only.
+// Neither sentinel is a block ID. Both must expose faces like unknown space.
+const FAR_SOLID: u8 = 254;
+const STEPS: [i32; 6] = [-1, 1, -324, 324, -18, 18];
+// Outward offsets for bottom/right in Mesh::block_face UV order.
+const UV_STEPS: [[i32; 2]; 6] = [
+    [-324, -18],
+    [-324, 18],
+    [-1, 18],
+    [-1, -18],
+    [-324, 1],
+    [-324, -1],
+];
+
+fn occupied(block: u8) -> bool {
+    !matches!(block, AIR | WATER | 255)
+}
+
+// Reuse the exact vertex order and UVs from Mesh, including duplicated corners.
+// Unit terrain faces need only translation, never per-vertex scaling.
+static UNIT_FACES: std::sync::LazyLock<[[Vertex; 6]; 6]> = std::sync::LazyLock::new(|| {
     let mut mesh = Mesh::default();
-    let Some(blocks) = model.terrain.blocks.get(&origin) else {
-        return mesh;
-    };
-    if blocks.iter().all(|&b| b == AIR) {
-        return mesh;
+    std::array::from_fn(|face| {
+        mesh.vertices.clear();
+        mesh.block_face([0.; 3], [1.; 3], face, [0.; 3], 0);
+        std::array::from_fn(|i| mesh.vertices[i])
+    })
+});
+
+/// Optionally split water as faces are emitted. Report each visible solid
+/// voxel once, with authoritative neighbors and face bits in NORMALS order.
+pub fn terrain_sections(
+    model: &Client3d,
+    origin: [i32; 3],
+    mut water: Option<&mut Mesh>,
+    visible: impl FnMut([i32; 3], u8, [u8; 6], u8),
+) -> Mesh {
+    let mut solid = Mesh::default();
+    visit_terrain_faces(
+        model,
+        origin,
+        |face| {
+            let mesh = if face.block == WATER {
+                water.as_deref_mut().unwrap_or(&mut solid)
+            } else {
+                &mut solid
+            };
+            face.append_to(mesh);
+        },
+        visible,
+    );
+    solid
+}
+
+/// A unit face before expansion into the host's vertex layout and winding.
+#[derive(Clone, Copy)]
+pub struct TerrainFace {
+    pub cell: [i32; 3],
+    pub block: u8,
+    side: u8,
+    pub face_occlusion: u8,
+    pub bevel_mask: u8,
+}
+
+impl TerrainFace {
+    pub fn template(&self) -> &'static [Vertex; 6] {
+        &UNIT_FACES[self.side as usize]
     }
-    // Cache the six section references once. The hot loop uses contiguous byte
-    // indices instead of BTreeMap lookups and signed coordinate division per face.
-    let neighbors = NORMALS.map(|n| {
-        let adjacent = std::array::from_fn(|i| origin[i] + n[i] as i32 * CHUNK_EDGE);
-        model.terrain.blocks.get(&adjacent)
-    });
-    // One-cell halo includes edge/corner sections for view-independent contact AO.
-    // Unknown cells and water do not invent opaque occluders at streaming borders.
-    let sections: [_; 27] = std::array::from_fn(|i| {
-        let offset = [i % 3, i / 9, i / 3 % 3];
-        model.terrain.blocks.get(&std::array::from_fn(|axis| {
-            origin[axis] + (offset[axis] as i32 - 1) * CHUNK_EDGE
-        }))
-    });
-    let mut halo = [false; 18 * 18 * 18];
-    for y in 0..18 {
-        for z in 0..18 {
-            for x in 0..18 {
-                let p = [x as i32 - 1, y as i32 - 1, z as i32 - 1];
-                let section = p.map(|v| (v.div_euclid(16) + 1) as usize);
-                let local = p.map(|v| v.rem_euclid(16) as usize);
-                let b = sections[section[0] + 3 * (section[2] + 3 * section[1])].map_or_else(
-                    || {
-                        model.distant.fine_block([
-                            origin[0] + p[0],
-                            origin[1] + p[1],
-                            origin[2] + p[2],
-                        ])
-                    },
-                    |blocks| blocks[local[0] + 16 * (local[2] + 16 * local[1])],
-                );
-                halo[x + 18 * (z + 18 * y)] = !matches!(b, AIR | WATER | 255);
+
+    pub fn finish(&self) -> ([f32; 3], u32) {
+        terrain_finish(self.block, self.side as usize)
+    }
+
+    pub fn append_to(&self, mesh: &mut Mesh) {
+        let (color, pattern) = self.finish();
+        for (mut vertex, k) in self.template().iter().copied().zip([0, 2, 1, 0, 3, 2]) {
+            vertex.position[0] += self.cell[0] as f32;
+            vertex.position[1] += self.cell[1] as f32;
+            vertex.position[2] += self.cell[2] as f32;
+            vertex.color = color;
+            vertex.pattern = pattern;
+            vertex.occlusion = 1.0 - f32::from((self.face_occlusion >> (2 * k)) & 3) * 0.18;
+            vertex.face_occlusion = self.face_occlusion;
+            vertex.bevel_mask = self.bevel_mask;
+            mesh.vertices.push(vertex);
+        }
+    }
+}
+
+// A sealed section needs no AO halo. Only the six touching planes matter:
+// at y=0 the missing lower plane never exposes a face.
+fn sealed(model: &Client3d, [x, y, z]: [i32; 3]) -> bool {
+    for (pos, offset, row, col) in [
+        ([x - 16, y, z], 15, 256, 16),
+        ([x + 16, y, z], 0, 256, 16),
+        ([x, y - 16, z], 3840, 16, 1),
+        ([x, y + 16, z], 0, 16, 1),
+        ([x, y, z - 16], 240, 256, 1),
+        ([x, y, z + 16], 0, 256, 1),
+    ] {
+        if pos[1] < 0 {
+            continue;
+        }
+        let Some(section) = model.terrain.blocks.get(&pos) else {
+            return false;
+        };
+        for r in 0..16 {
+            for c in 0..16 {
+                if !occupied(section[offset + r * row + c * col]) {
+                    return false;
+                }
             }
         }
     }
-    for ly in 0..16usize {
-        for lz in 0..16usize {
-            for lx in 0..16usize {
-                let index = lx + 16 * (lz + 16 * ly);
-                let block = blocks[index];
-                if block == AIR || block == 255 {
+    true
+}
+
+pub fn visit_terrain_faces(
+    model: &Client3d,
+    origin: [i32; 3],
+    mut emit: impl FnMut(TerrainFace),
+    mut visible: impl FnMut([i32; 3], u8, [u8; 6], u8),
+) {
+    let Some(center) = model.terrain.blocks.get(&origin) else {
+        return;
+    };
+    let mut bytes = Vec::with_capacity(4096);
+    center.append_to(&mut bytes);
+    if bytes.iter().all(|&b| b == AIR) {
+        return;
+    }
+    let opaque = bytes.iter().copied().all(occupied);
+    if opaque && sealed(model, origin) {
+        return;
+    }
+    let mut halo = [255; 18 * 18 * 18];
+    // Copy contiguous center rows and just the touching slice of each neighbor.
+    // Resolve each optional fine tile once instead of querying it per cell.
+    let spans = [(-16, 0usize..1, 15usize), (0, 1..17, 0), (16, 17..18, 0)];
+    for (dy, ys, sy) in spans.clone() {
+        let y = origin[1] + dy;
+        if !(0..WORLD_HEIGHT).contains(&y) {
+            continue;
+        }
+        for (dz, zs, sz) in spans.clone() {
+            for (dx, xs, sx) in spans.clone() {
+                let pos = [origin[0] + dx, y, origin[2] + dz];
+                let near = model.terrain.blocks.get(&pos);
+                let key = DistantTileKey {
+                    origin: [pos[0], pos[2]],
+                    stride: 1,
+                };
+                let far = if near.is_none() && model.distant.desired.contains(&key) {
+                    model.distant.tiles.get(&key)
+                } else {
+                    None
+                };
+                if near.is_none() && far.is_none() {
                     continue;
                 }
-                let [x, y, z] = [
+                for (iy, hy) in ys.clone().enumerate() {
+                    for (iz, hz) in zs.clone().enumerate() {
+                        let dst = xs.start + 18 * (hz + 18 * hy);
+                        let src = sx + 16 * (sz + iz + 16 * (sy + iy));
+                        if pos == origin {
+                            halo[dst..dst + 16].copy_from_slice(&bytes[src..src + 16]);
+                        } else if let Some(section) = near {
+                            for i in 0..xs.len() {
+                                halo[dst + i] = section[src + i];
+                            }
+                        } else if let Some(tile) = far {
+                            for i in 0..xs.len() {
+                                if occupied(tile.blocks[256 * y as usize + src + i]) {
+                                    halo[dst + i] = FAR_SOLID;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Even a uniformly solid section can expose a boundary against missing,
+    // water or empty neighbors. Only its strict interior is unconditionally hidden.
+    for ly in 0..16 {
+        for lz in 0..16 {
+            let row = 1 + 18 * (lz + 1 + 18 * (ly + 1));
+            let boundary_only = opaque && ly != 0 && ly != 15 && lz != 0 && lz != 15;
+            for lx in (0..16).step_by(if boundary_only { 15 } else { 1 }) {
+                let i = row + lx;
+                let block = halo[i];
+                if matches!(block, AIR | 255) {
+                    continue;
+                }
+                let neighbors = [
+                    halo[i - 1],
+                    halo[i + 1],
+                    halo[i - 324],
+                    halo[i + 324],
+                    halo[i - 18],
+                    halo[i + 18],
+                ];
+                let exposed = |b| b == AIR || b >= FAR_SOLID || (b == WATER && block != WATER);
+                if !exposed(neighbors[0])
+                    && !exposed(neighbors[1])
+                    && !exposed(neighbors[2])
+                    && !exposed(neighbors[3])
+                    && !exposed(neighbors[4])
+                    && !exposed(neighbors[5])
+                {
+                    continue;
+                }
+                let cell = [
                     origin[0] + lx as i32,
                     origin[1] + ly as i32,
                     origin[2] + lz as i32,
                 ];
-                let cells = [
-                    (lx == 0, index.wrapping_sub(1), index + 15),
-                    (lx == 15, index + 1, index.wrapping_sub(15)),
-                    (ly == 0, index.wrapping_sub(256), index + 15 * 256),
-                    (ly == 15, index + 256, index.wrapping_sub(15 * 256)),
-                    (lz == 0, index.wrapping_sub(16), index + 15 * 16),
-                    (lz == 15, index + 16, index.wrapping_sub(15 * 16)),
-                ];
-                for (face, (edge, local, adjacent)) in cells.into_iter().enumerate() {
-                    let neighbor = if edge {
-                        neighbors[face].map_or(255, |b| b[adjacent])
-                    } else {
-                        blocks[local]
-                    };
-                    if neighbor != AIR && !(neighbor == WATER && block != WATER) && neighbor != 255
-                    {
+                let mut mask = 0;
+                for (face, neighbor) in neighbors.into_iter().enumerate() {
+                    if !exposed(neighbor) || (cell[1] == 0 && face == 2) {
                         continue;
                     }
-                    if y == 0 && face == 2 {
-                        continue;
-                    }
-                    let (color, pattern) = terrain_finish(block, face);
-                    mesh.block_face(
-                        [x as f32, y as f32, z as f32],
-                        [1.0; 3],
-                        face,
-                        color,
-                        pattern,
-                    );
-                    let start = mesh.vertices.len() - 6;
-                    for vertex in &mut mesh.vertices[start..] {
-                        let n = NORMALS[face].map(|v| v as i32);
-                        let axes = match face / 2 {
-                            0 => [1, 2],
-                            1 => [0, 2],
-                            _ => [0, 1],
-                        };
-                        let base = [
-                            lx as i32 + 1 + n[0],
-                            ly as i32 + 1 + n[1],
-                            lz as i32 + 1 + n[2],
-                        ];
-                        let mut a = base;
-                        let mut b = base;
-                        let cell = [x, y, z];
-                        a[axes[0]] += if vertex.position[axes[0]] > cell[axes[0]] as f32 {
-                            1
-                        } else {
-                            -1
-                        };
-                        b[axes[1]] += if vertex.position[axes[1]] > cell[axes[1]] as f32 {
-                            1
-                        } else {
-                            -1
-                        };
-                        let diagonal = std::array::from_fn(|i| a[i] + b[i] - base[i]);
-                        let occupied = |p: [i32; 3]| {
-                            halo[p[0] as usize + 18 * (p[2] as usize + 18 * p[1] as usize)]
-                        };
-                        vertex.occlusion =
-                            corner_occlusion(occupied(a), occupied(b), occupied(diagonal));
-                    }
-                    let corners = [0, 2, 1, 4].map(|i| mesh.vertices[start + i].occlusion);
-                    let packed = corners.into_iter().enumerate().fold(0u8, |bits, (i, ao)| {
-                        bits | (((1.0 - ao) / 0.18).round() as u8).min(3) << (2 * i)
-                    });
-                    let mut bevel_mask = 0;
-                    if block != WATER {
-                        for (edge, (a, b)) in
-                            [(0, 2), (2, 1), (1, 4), (4, 0)].into_iter().enumerate()
-                        {
-                            let p = mesh.vertices[start + a].position;
-                            let q = mesh.vertices[start + b].position;
-                            let cell = [x, y, z];
-                            let local = [lx, ly, lz];
-                            let adjacent: [usize; 3] = std::array::from_fn(|axis| {
-                                let step = if NORMALS[face][axis] == 0.0 {
-                                    (p[axis] + q[axis] - 2.0 * cell[axis] as f32 - 1.0) as i32
-                                } else {
-                                    0
-                                };
-                                (local[axis] as i32 + 1 + step) as usize
-                            });
-                            if !halo[adjacent[0] + 18 * (adjacent[2] + 18 * adjacent[1])] {
-                                bevel_mask |= 1 << edge;
-                            }
+                    mask |= 1 << face;
+                    let [bottom, right] = UV_STEPS[face];
+                    let edges = [bottom, right, -bottom, -right];
+                    let base = i as i32 + STEPS[face];
+                    let mut packed = 0;
+                    let mut bevel = 0;
+                    for k in 0..4 {
+                        let a = edges[k];
+                        let b = edges[(k + 3) % 4];
+                        let count = corner_count(
+                            occupied(halo[(base + a) as usize]),
+                            occupied(halo[(base + b) as usize]),
+                            occupied(halo[(base + a + b) as usize]),
+                        );
+                        packed |= count << (2 * k);
+                        if block != WATER && !occupied(halo[(i as i32 + a) as usize]) {
+                            bevel |= 1 << k;
                         }
                     }
-                    for vertex in &mut mesh.vertices[start..] {
-                        vertex.face_occlusion = packed;
-                        vertex.bevel_mask = bevel_mask;
-                    }
+                    emit(TerrainFace {
+                        cell,
+                        block,
+                        side: face as u8,
+                        face_occlusion: packed,
+                        bevel_mask: bevel,
+                    });
+                }
+                if block != WATER && mask != 0 {
+                    visible(
+                        cell,
+                        block,
+                        neighbors.map(|b| if b == FAR_SOLID { 255 } else { b }),
+                        mask,
+                    );
                 }
             }
         }
     }
-    mesh
 }
 
 pub(crate) fn terrain_finish(block: u8, face: usize) -> ([f32; 3], u32) {
@@ -612,13 +723,12 @@ pub(crate) fn terrain_finish(block: u8, face: usize) -> ([f32; 3], u32) {
     }
 }
 
-fn corner_occlusion(a: bool, b: bool, diagonal: bool) -> f32 {
-    let count = if a && b {
+fn corner_count(a: bool, b: bool, diagonal: bool) -> u8 {
+    if a && b {
         3
     } else {
         u8::from(a) + u8::from(b) + u8::from(diagonal)
-    };
-    1.0 - f32::from(count) * 0.18
+    }
 }
 
 pub fn actors(model: &Client3d) -> Mesh {
@@ -689,6 +799,7 @@ pub fn actors(model: &Client3d) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mesh::NORMALS;
     use exa_simulation::grid::Grid;
 
     #[test]
@@ -1136,12 +1247,13 @@ mod tests {
                                 {
                                     continue;
                                 }
+                                let (color, pattern) = terrain_finish(block, face);
                                 reference.block_face(
                                     [x as f32, y as f32, z as f32],
                                     [1.0; 3],
                                     face,
-                                    [0.0; 3],
-                                    0,
+                                    color,
+                                    pattern,
                                 );
                             }
                         }
@@ -1150,7 +1262,7 @@ mod tests {
                 let topology = |mesh: Mesh| {
                     mesh.vertices
                         .into_iter()
-                        .map(|v| (v.position, v.normal, v.uv))
+                        .map(|v| (v.position, v.normal, v.uv, v.pattern, v.color))
                         .collect::<Vec<_>>()
                 };
                 assert_eq!(
@@ -1161,6 +1273,162 @@ mod tests {
             }
         }
         assert!(terrain_chunk(&m, [-16, 0, 0]).vertices.is_empty());
+    }
+
+    #[test]
+    fn sealed_checks_each_touching_plane_at_signed_coordinates() {
+        let mut m = Client3d::default();
+        let origin = [-16, 16, -16];
+        assert!(m.terrain.apply_chunk(origin, &[STONE; 4096]));
+        let adjacent = [
+            ([-32, 16, -16], [-17, 21, -6]),
+            ([0, 16, -16], [0, 21, -6]),
+            ([-16, 0, -16], [-11, 15, -6]),
+            ([-16, 32, -16], [-11, 32, -6]),
+            ([-16, 16, -32], [-11, 26, -17]),
+            ([-16, 16, 0], [-11, 26, 0]),
+        ];
+        for (section, _) in adjacent {
+            assert!(m.terrain.apply_chunk(section, &[DIRT; 4096]));
+        }
+        assert!(sealed(&m, origin));
+        for (section, cell) in adjacent {
+            for block in [AIR, WATER] {
+                m.terrain.set(cell, block);
+                assert!(!sealed(&m, origin));
+                assert_eq!(terrain_chunk(&m, origin).vertices.len(), 6);
+            }
+            m.terrain.blocks.remove(&section);
+            assert!(!sealed(&m, origin));
+            assert_eq!(terrain_chunk(&m, origin).vertices.len(), 256 * 6);
+            assert!(m.terrain.apply_chunk(section, &[DIRT; 4096]));
+            assert!(sealed(&m, origin));
+        }
+    }
+
+    #[test]
+    fn sealed_interior_opens_on_water_air_and_unknown_boundaries() {
+        let mut m = Client3d::default();
+        let origin = [-16, 0, -16];
+        assert!(m.terrain.apply_chunk(origin, &[AIR; 4096]));
+        assert!(terrain_chunk(&m, origin).vertices.is_empty());
+        for x in [-32, -16, 0] {
+            for z in [-32, -16, 0] {
+                for y in [0, 16] {
+                    assert!(m.terrain.apply_chunk([x, y, z], &[STONE; 4096]));
+                }
+            }
+        }
+        assert!(terrain_chunk(&m, origin).vertices.is_empty());
+        m.terrain.set([0, 8, -8], WATER);
+        m.terrain.set([-8, 16, -8], AIR);
+        assert_eq!(terrain_chunk(&m, origin).vertices.len(), 12);
+        m.terrain.unload_column([0, -1]);
+        assert_eq!(terrain_chunk(&m, origin).vertices.len(), (256 + 1) * 6);
+        m.terrain.set([-8, 8, -8], AIR);
+        assert_eq!(terrain_chunk(&m, origin).vertices.len(), (256 + 1 + 6) * 6);
+    }
+
+    #[test]
+    fn halo_matches_vertex_based_ao_and_bevels_with_fine_fallback() {
+        let mut m = Client3d::default();
+        let origin = [-16, 16, -16];
+        assert!(m.terrain.apply_chunk(origin, &[AIR; 4096]));
+        let key = DistantTileKey {
+            origin: [0, -16],
+            stride: 1,
+        };
+        assert!(m.distant.view(1, [-1, -1]));
+        assert!(m.distant.insert(
+            1,
+            key,
+            1,
+            vec![STONE; distant_tile_block_count(key).unwrap()]
+        ));
+        for (p, b) in [
+            ([-1, 31, -1], GRASS),
+            ([-2, 30, -1], STONE),
+            ([-1, 30, -2], WATER),
+            ([-2, 31, -3], DIRT),
+            ([-3, 30, -2], CHEST),
+            ([-2, 29, -2], LEAVES),
+        ] {
+            m.terrain.set(p, b);
+        }
+        for loaded in [false, true, false] {
+            if loaded {
+                assert!(m.terrain.apply_chunk([0, 16, -16], &[AIR; 4096]));
+            } else {
+                m.terrain.unload_column([0, -1]);
+            }
+            let mut edge_seen = false;
+            let mesh = terrain_sections(&m, origin, None, |p, _, neighbors, mask| {
+                if p == [-1, 31, -1] {
+                    assert_eq!(neighbors[1], if loaded { AIR } else { 255 });
+                    assert_ne!(mask & 2, 0);
+                    edge_seen = true;
+                }
+            });
+            assert!(edge_seen);
+            let opaque = |p| {
+                let b = m.terrain.get(p);
+                !matches!(
+                    if b == 255 { m.distant.fine_block(p) } else { b },
+                    AIR | WATER | 255
+                )
+            };
+            // Reference the original position-based algorithm independently of
+            // halo strides, UV orientation and packed count shortcuts.
+            let (faces, remainder) = mesh.vertices.as_chunks::<6>();
+            assert!(remainder.is_empty());
+            for face in faces {
+                let normal = face[0].normal.map(|n| n as i32);
+                let cell: [i32; 3] = std::array::from_fn(|i| {
+                    ((face[0].position[i] + face[1].position[i] - face[0].normal[i]) * 0.5).floor()
+                        as i32
+                });
+                let mut packed = 0;
+                let mut bevel = 0;
+                for (k, (a, b)) in [(0, 2), (2, 1), (1, 4), (4, 0)].into_iter().enumerate() {
+                    let mut sides = [false; 2];
+                    let mut diagonal = cell;
+                    let mut edge = cell;
+                    let mut side = 0;
+                    for axis in 0..3 {
+                        diagonal[axis] += normal[axis];
+                        if normal[axis] != 0 {
+                            continue;
+                        }
+                        let delta = if face[a].position[axis] > cell[axis] as f32 {
+                            1
+                        } else {
+                            -1
+                        };
+                        diagonal[axis] += delta;
+                        let mut p = std::array::from_fn(|i| cell[i] + normal[i]);
+                        p[axis] += delta;
+                        sides[side] = opaque(p);
+                        side += 1;
+                        if face[a].position[axis] == face[b].position[axis] {
+                            edge[axis] += delta;
+                        }
+                    }
+                    let count = if sides == [true, true] {
+                        3
+                    } else {
+                        u8::from(sides[0]) + u8::from(sides[1]) + u8::from(opaque(diagonal))
+                    };
+                    assert_eq!(face[a].occlusion, 1.0 - f32::from(count) * 0.18);
+                    packed |= count << (2 * k);
+                    if m.terrain.get(cell) != WATER && !opaque(edge) {
+                        bevel |= 1 << k;
+                    }
+                }
+                assert!(face
+                    .iter()
+                    .all(|v| v.face_occlusion == packed && v.bevel_mask == bevel));
+            }
+        }
     }
 
     #[test]
