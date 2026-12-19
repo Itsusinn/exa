@@ -86,6 +86,17 @@ func run() -> void:
 	check(view.active.has(coarse) and is_equal_approx(view.coverage_ratio,before_area),"coarsening preserves the exact covered area")
 	check(view.upload_one() and view.active.has(fine),"deferred fine tile uploads after coarsening frees capacity")
 	check(host.bridge.taken==[coarse,fine],"single ready slot makes forward progress in coarse then fine order")
+	# Fill freed slots with inactive fine meshes beneath the selected coarse leaf.
+	for i in range(View.MAX_NODES-view.nodes.size()):
+		_add(view,Vector3i(1024+(i%16)*16,1,1024+(i/16)*16))
+	view._update_visibility()
+	var before: Dictionary = view.active.duplicate()
+	var area: int = view.covered_columns
+	check(view._make_room() and view.nodes.size()==View.MAX_NODES-1 and not view.visibility_dirty,"inactive eviction keeps the cut")
+	for bucket: Dictionary in view.tiles_by_root.values():
+		for key in bucket: check(view.nodes.has(key),"retired node removed from root bucket")
+	view._update_visibility()
+	check(view.active==before and area==view.covered_columns,"inactive eviction matches full coverage selection")
 	view.horizon_applied = false
 	host.queue_free()
 	await process_frame

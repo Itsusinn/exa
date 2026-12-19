@@ -1,3 +1,4 @@
+pub(crate) mod near;
 mod vegetation;
 mod weather;
 use super::{vector, GameBridge};
@@ -42,10 +43,50 @@ impl GameBridge {
 
     #[func]
     fn take_dirty_chunks(&mut self) -> Array<Vector3i> {
+        self.near.reset(self.session.generation);
+        self.near.invalidate(&self.session.model);
         std::mem::take(&mut self.session.model.dirty_chunks)
             .into_iter()
+            .filter(|&p| self.near.dirty(&self.session.model, p))
             .map(|p| Vector3i::new(p[0], p[1], p[2]))
             .collect()
+    }
+
+    #[func]
+    fn schedule_near(&mut self, feet: Vector3, refresh: VarArray) -> VarDictionary {
+        self.near.schedule(
+            &self.session.model,
+            [feet.x, feet.y, feet.z],
+            refresh
+                .iter_shared()
+                .filter_map(|v| v.try_to::<Vector3i>().ok())
+                .map(|v| [v.x, v.y, v.z]),
+        );
+        let near = &self.near;
+        vdict! {"outstanding"=>near.outstanding() as i64,"ready"=>near.ready() as i64,"pending"=>near.pending() as i64,
+        "work_us"=>near.work_us() as i64,"submitted"=>near.submitted as i64,"discarded"=>near.discarded as i64,
+        "air"=>near.air() as i64, "reused"=>near.reused as i64,
+        "error"=>near.error.as_deref().unwrap_or("")}
+    }
+
+    #[func]
+    fn take_near_mesh(&mut self) -> VarDictionary {
+        let Some(result) = self.near.take(&self.session.model, self.session.generation) else {
+            return VarDictionary::new();
+        };
+        let [x, y, z] = result.origin;
+        let wait = result.finished.elapsed().as_micros() as i64;
+        let mut data = if result.solid.vertices.is_empty() && result.water.vertices.is_empty() {
+            VarDictionary::new()
+        } else {
+            result.solid.upload()
+        };
+        if !result.water.vertices.is_empty() {
+            data.set("water", &geometry(result.water));
+        }
+        result.anchors.attach(&mut data);
+        vdict! {"origin"=>Vector3i::new(x,y,z),"data"=>&data,"anchors_only"=>result.anchors_only,
+        "queue_us"=>result.queue_us,"work_us"=>result.work_us,"wait_us"=>wait}
     }
 
     #[func]
@@ -166,7 +207,7 @@ impl GameBridge {
             .pump(&mut session.model, session.generation);
         let key = result.key;
         let vertices_count = result.mesh.vertices.len();
-        let mesh_geometry = geometry(result.mesh);
+        let mesh_geometry = distant_geometry(result.mesh);
         vdict! { "generation" => key.generation as i64, "epoch" => key.epoch as i64,
         "key" => tile_key(key.tile), "stride" => i64::from(key.tile.stride),
         "revision" => key.revision as i64, "mesh_revision" => key.mesh_revision as i64,
@@ -185,7 +226,7 @@ impl GameBridge {
             return VarDictionary::new();
         }
         let (solid, water, anchors, tags) = terrain_surfaces(&self.session.model, origin);
-        let mut data = tagged_geometry(solid, &tags);
+        let mut data = Solid::new(&solid, &tags).upload();
         if !water.vertices.is_empty() {
             data.set("water", &geometry(water));
         }
@@ -326,28 +367,45 @@ fn triangle_alpha(tags: &[u8], triangle: usize) -> f32 {
     f32::from(tags.get(triangle / 2).copied().unwrap_or(u8::MAX)) / 255.0
 }
 
-fn tagged_geometry(faces: Vec<presentation::TerrainFace>, tags: &[u8]) -> VarDictionary {
-    let len = faces.len() * 6;
-    let mut vertices = PackedVector3Array::new();
-    let mut normals = PackedVector3Array::new();
-    let mut colors = PackedColorArray::new();
-    let mut uv = PackedVector2Array::new();
-    let mut patterns = PackedVector2Array::new();
-    vertices.resize(len);
-    normals.resize(len);
-    colors.resize(len);
-    uv.resize(len);
-    patterns.resize(len);
-    write_terrain(
-        &faces,
-        tags,
-        vertices.as_mut_slice().as_chunks_mut::<6>().0,
-        normals.as_mut_slice().as_chunks_mut::<6>().0,
-        colors.as_mut_slice().as_chunks_mut::<6>().0,
-        uv.as_mut_slice().as_chunks_mut::<6>().0,
-        patterns.as_mut_slice().as_chunks_mut::<6>().0,
-    );
-    vdict! { "vertices" => &vertices, "normals" => &normals, "colors" => &colors, "uv" => &uv, "uv2" => &patterns }
+// Vector and color values are plain Rust math data. Only upload() invokes
+// the engine or allocates PackedArrays, exclusively on the calling main thread.
+#[derive(Default)]
+struct Solid {
+    vertices: Vec<[Vector3; 6]>,
+    normals: Vec<[Vector3; 6]>,
+    colors: Vec<[Color; 6]>,
+    uv: Vec<[Vector2; 6]>,
+    patterns: Vec<[Vector2; 6]>,
+}
+impl Solid {
+    fn new(faces: &[presentation::TerrainFace], tags: &[u8]) -> Self {
+        let count = faces.len();
+        let mut out = Self {
+            vertices: vec![[Vector3::ZERO; 6]; count],
+            normals: vec![[Vector3::ZERO; 6]; count],
+            colors: vec![[Color::from_rgba(0., 0., 0., 0.); 6]; count],
+            uv: vec![[Vector2::ZERO; 6]; count],
+            patterns: vec![[Vector2::ZERO; 6]; count],
+        };
+        write_terrain(
+            faces,
+            tags,
+            &mut out.vertices,
+            &mut out.normals,
+            &mut out.colors,
+            &mut out.uv,
+            &mut out.patterns,
+        );
+        out
+    }
+
+    fn upload(self) -> VarDictionary {
+        vdict! {"vertices"=>&PackedVector3Array::from(self.vertices.as_flattened()),
+        "normals"=>&PackedVector3Array::from(self.normals.as_flattened()),
+        "colors"=>&PackedColorArray::from(self.colors.as_flattened()),
+        "uv"=>&PackedVector2Array::from(self.uv.as_flattened()),
+        "uv2"=>&PackedVector2Array::from(self.patterns.as_flattened())}
+    }
 }
 
 fn write_terrain(
@@ -388,6 +446,50 @@ fn write_terrain(
             Vector2::DOWN,
         ];
     }
+}
+
+// Distant meshes contain only untagged Mesh::block_face quads. Keep the
+// original expanded count for the transition budget and share corners only
+// within a face, so normals, UV seams and material boundaries cannot change.
+const DISTANT_CORNERS: [usize; 4] = [0, 2, 1, 4];
+
+fn distant_indices(i: i32) -> [i32; 6] {
+    let a = 4 * i;
+    [a, a + 1, a + 2, a, a + 2, a + 3]
+}
+
+fn distant_geometry(mesh: Mesh) -> VarDictionary {
+    let mut vertices = PackedVector3Array::new();
+    let mut normals = PackedVector3Array::new();
+    let mut colors = PackedColorArray::new();
+    let mut uv = PackedVector2Array::new();
+    let mut patterns = PackedVector2Array::new();
+    let mut indices = PackedInt32Array::new();
+    let (quads, remainder) = mesh.vertices.as_chunks::<6>();
+    debug_assert!(remainder.is_empty());
+    let len = quads.len() * 4;
+    vertices.resize(len);
+    normals.resize(len);
+    colors.resize(len);
+    uv.resize(len);
+    patterns.resize(len);
+    indices.resize(mesh.vertices.len());
+    let positions = vertices.as_mut_slice().as_chunks_mut::<4>().0;
+    let directions = normals.as_mut_slice().as_chunks_mut::<4>().0;
+    let tints = colors.as_mut_slice().as_chunks_mut::<4>().0;
+    let coords = uv.as_mut_slice().as_chunks_mut::<4>().0;
+    let finishes = patterns.as_mut_slice().as_chunks_mut::<4>().0;
+    let triangles = indices.as_mut_slice().as_chunks_mut::<6>().0;
+    for (i, q) in quads.iter().enumerate() {
+        positions[i] = DISTANT_CORNERS.map(|corner| vector(q[corner].position));
+        directions[i] = [vector(q[0].normal); 4];
+        let [r, g, b] = q[0].color;
+        tints[i] = [Color::from_rgba(r, g, b, 1.); 4];
+        coords[i] = [Vector2::ZERO, Vector2::RIGHT, Vector2::ONE, Vector2::DOWN];
+        finishes[i] = [Vector2::new(q[0].pattern as f32, 0.); 4];
+        triangles[i] = distant_indices(i as i32);
+    }
+    vdict! { "vertices"=>&vertices,"normals"=>&normals,"colors"=>&colors,"uv"=>&uv,"uv2"=>&patterns,"indices"=>&indices }
 }
 
 fn mesh_geometry(mesh: Mesh, tags: &[u8]) -> VarDictionary {
@@ -433,6 +535,31 @@ fn mesh_geometry(mesh: Mesh, tags: &[u8]) -> VarDictionary {
 mod tests {
     use super::*;
     use exa_protocol::{ServerMessage, AIR, CHEST, DIRT, GRASS, ICE, MOSS_STONE, STONE, WATER};
+
+    #[test]
+    fn indexed_distant_faces_preserve_winding_uv_and_flat_attributes() {
+        let mut mesh = Mesh::default();
+        mesh.cuboid([-16., 4., -512.], [4., 7., 16.], [0.2, 0.3, 0.5], 8);
+        for (i, q) in mesh.vertices.as_chunks::<6>().0.iter().enumerate() {
+            let corners = DISTANT_CORNERS.map(|corner| q[corner]);
+            assert_eq!(
+                corners.map(|v| v.uv),
+                [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
+            );
+            for (index, original) in distant_indices(i as i32)
+                .into_iter()
+                .zip([0, 2, 1, 3, 5, 4])
+            {
+                let v = corners[index as usize - 4 * i];
+                assert_eq!(v.position, q[original].position);
+                assert_eq!(v.uv, q[original].uv);
+                assert_eq!(q[0].normal, q[original].normal);
+                assert_eq!(q[0].color, q[original].color);
+                assert_eq!(q[0].pattern, q[original].pattern);
+                assert_eq!((q[original].face_occlusion, q[original].bevel_mask), (0, 0));
+            }
+        }
+    }
 
     #[test]
     fn both_triangles_share_a_byte_and_untagged_geometry_stays_opaque() {

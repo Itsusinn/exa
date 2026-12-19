@@ -22,6 +22,7 @@ struct GameBridge {
     godot_base: Base<Node>,
     session: Session,
     snapshots: RefCell<snapshot::SnapshotCache>,
+    near: terrain::near::Near,
     movement: Movement,
     attack: bool,
     pickup: bool,
@@ -102,6 +103,7 @@ impl GameBridge {
         let was_ready = self.session.model.ready;
         let was_dead = self.session.model.dead();
         self.session.tick();
+        self.near.reset(self.session.generation);
         if was_dead || self.session.model.dead() {
             self.clear_actions();
             self.movement.sync(&self.session);
@@ -153,6 +155,7 @@ impl GameBridge {
     }
 
     fn reset_motion(&mut self) {
+        self.near.reset(self.session.generation);
         *self.snapshots.get_mut() = snapshot::SnapshotCache::default();
         self.movement = Movement::default();
         self.movement.sync(&self.session);

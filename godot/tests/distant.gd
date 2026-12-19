@@ -25,7 +25,13 @@ var quick_review := false
 var peak_video_bytes := 0
 
 func run() -> void:
-	Engine.max_fps = 120
+	var required_cap := 60 if "--diagnostic-60" in OS.get_cmdline_user_args() else 120
+	Engine.max_fps = required_cap
+	print("HORIZON_CAP=",Engine.max_fps)
+	if Engine.max_fps != required_cap or (required_cap == 60 and AudioServer.get_driver_name() != "Dummy"):
+		push_error("Unexpected horizon diagnostic configuration")
+		quit(1)
+		return
 	quick_review = OS.get_environment("EXA_HORIZON_QUICK")=="1"
 	if DisplayServer.get_name()=="headless" or RenderingServer.get_current_rendering_method()!="forward_plus":
 		push_error("Distant review requires a real Forward+ viewport")
@@ -53,6 +59,8 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(save_dir)
 	OS.set_environment("EXA_SAVE_PATH",save_dir.path_join("world3d.bin"))
 	OS.set_environment("EXA_IDENTITY_PATH",save_dir.path_join("client.uuid"))
+	OS.set_environment("EXA_CERT_PATH",save_dir.path_join("cert.der"))
+	OS.set_environment("EXA_SETTINGS_PATH",save_dir.path_join("settings.cfg"))
 	scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
@@ -311,7 +319,10 @@ func _record_horizon_geometry() -> void:
 			var arrays: Array = mesh.surface_get_arrays(surface)
 			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			nonempty = nonempty or not points.is_empty()
-			for local_position: Vector3 in points:
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			check(indices.size()==scene.distant.versions[key].vertices and points.size()*3==indices.size()*2,"indexed distant geometry matches expanded budget")
+			for index in indices:
+				var local_position := points[index]
 				inspected_vertices += 1
 				var world_position: Vector3 = node.global_transform*local_position
 				var offset: Vector3 = world_position-camera_position

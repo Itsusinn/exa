@@ -38,6 +38,8 @@ var terrain_nodes: Dictionary = {}
 var terrain_pending: Dictionary = {}
 var terrain_uploaded: Dictionary = {}
 var distant: Node3D
+var near_stats := {}
+var near_timings: Array[Vector3i] = []
 var terrain_updates_last_frame := 0
 var terrain_total_updates_last_frame := 0
 var terrain_upload_usec_last_frame := 0
@@ -366,6 +368,7 @@ func _append_surface(result: ArrayMesh, data: Dictionary, surface: ShaderMateria
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = data.vertices
+	if data.has("indices"): arrays[Mesh.ARRAY_INDEX] = data.indices
 	arrays[Mesh.ARRAY_NORMAL] = data.normals
 	arrays[Mesh.ARRAY_COLOR] = data.colors
 	arrays[Mesh.ARRAY_TEX_UV] = data.uv
@@ -843,6 +846,8 @@ func _clear_world() -> void:
 	hotbar_cursor = 0
 	terrain_nodes.clear()
 	terrain_pending.clear()
+	near_stats.clear()
+	near_timings.clear()
 	terrain_uploaded.clear()
 	terrain_updates_last_frame = 0
 	terrain_total_updates_last_frame = 0
@@ -873,45 +878,43 @@ func _rebuild_terrain() -> void:
 		else:
 			vegetation.remove_section(origin)
 			terrain_pending[origin] = true
-	# Coalesce repeated changes and use the latest voxel state when work executes.
-	# Removed chunks never wait behind uploads, and old sessions clear the queue.
 	var mark := Time.get_ticks_usec()
 	terrain_dirty_usec_last_frame = mark-started_at
-	# Select the closest two in one pass. Equal distances keep queue order.
-	var feet: Vector3 = state.body_position
-	var first := Vector3i.ZERO
-	var second := Vector3i.ZERO
-	var nearest := INF
-	var runner_up := INF
-	for candidate: Vector3i in terrain_pending:
-		var distance := (Vector3(candidate)+Vector3(8,8,8)).distance_squared_to(feet)
-		if distance < nearest:
-			second = first
-			runner_up = nearest
-			first = candidate
-			nearest = distance
-		elif distance < runner_up:
-			second = candidate
-			runner_up = distance
-	terrain_select_usec_last_frame = Time.get_ticks_usec()-mark
 	terrain_geometry_usec_last_frame = 0
 	terrain_mesh_usec_last_frame = 0
 	terrain_nodes_usec_last_frame = 0
-	for index in mini(terrain_pending.size(),TERRAIN_UPDATES_PER_FRAME):
-		if terrain_updates_last_frame > 0 and Time.get_ticks_usec()-started_at >= TERRAIN_BUDGET_USEC: break
-		var origin := first if index == 0 else second
-		terrain_pending.erase(origin)
-		terrain_updates_last_frame += 1
+	terrain_equipment_usec_last_frame = 0
+	near_timings.clear()
+	# During sustained movement a two-section backlog must not starve the
+	# retiring near columns. Share the second slot with a ready replacement.
+	var reserve: bool = not distant.fallback.is_empty() and bridge.distant_ready_key().y != 0
+	for index in (1 if reserve else TERRAIN_UPDATES_PER_FRAME):
+		if index > 0 and Time.get_ticks_usec()-started_at >= TERRAIN_BUDGET_USEC: break
 		mark = Time.get_ticks_usec()
-		var geometry := bridge.chunk_geometry(origin)
+		var result := bridge.take_near_mesh()
 		var generated_at := Time.get_ticks_usec()
 		terrain_geometry_usec_last_frame += generated_at-mark
-		var mesh := _mesh(geometry)
-		mark = Time.get_ticks_usec()
-		terrain_mesh_usec_last_frame += mark-generated_at
+		if result.is_empty(): break
+		var origin: Vector3i = result.origin
+		near_timings.append(Vector3i(result.queue_us,result.work_us,result.wait_us))
+		var geometry: Dictionary = result.data
+		terrain_updates_last_frame += 1
+		if result.anchors_only:
+			if vegetation.refresh_pending.erase(origin) and terrain_nodes.has(origin) and not terrain_pending.has(origin):
+				vegetation.replace_section(origin,terrain_nodes[origin],geometry.get("vegetation",{}))
+			terrain_equipment_usec_last_frame += Time.get_ticks_usec()-generated_at
+			continue
+		terrain_pending.erase(origin)
 		terrain_uploaded[origin] = true
 		distant.section_uploaded(origin)
 		var node: MeshInstance3D = terrain_nodes.get(origin)
+		if geometry.is_empty():
+			_remove_terrain(origin)
+			terrain_nodes_usec_last_frame += Time.get_ticks_usec()-generated_at
+			continue
+		var mesh := _mesh(geometry)
+		mark = Time.get_ticks_usec()
+		terrain_mesh_usec_last_frame += mark-generated_at
 		if mesh.get_surface_count() == 0:
 			_remove_terrain(origin)
 			terrain_nodes_usec_last_frame += Time.get_ticks_usec()-mark
@@ -925,6 +928,12 @@ func _rebuild_terrain() -> void:
 		node.mesh = mesh
 		vegetation.replace_section(origin,node,geometry.get("vegetation",{}))
 		terrain_nodes_usec_last_frame += Time.get_ticks_usec()-mark
+	# Pending keys survive dispatch and are retired only on upload or unload.
+	mark = Time.get_ticks_usec()
+	var previous_error: String = near_stats.get("error","")
+	near_stats = bridge.schedule_near(state.body_position,vegetation.refresh_pending.keys())
+	if near_stats.error != previous_error and not near_stats.error.is_empty(): push_error(near_stats.error)
+	terrain_select_usec_last_frame = Time.get_ticks_usec()-mark
 	mark = Time.get_ticks_usec()
 	distant.sync()
 	var synced_at := Time.get_ticks_usec()
@@ -934,20 +943,7 @@ func _rebuild_terrain() -> void:
 		if distant.upload_one(): terrain_total_updates_last_frame += 1
 	mark = Time.get_ticks_usec()
 	terrain_distant_upload_usec_last_frame = mark-synced_at
-	# Equipment-only changes need fresh anchors, never a new terrain or water
-	# mesh. A normal dirty upload supersedes this work via remove_section.
-	var work_count := terrain_total_updates_last_frame
-	for origin in vegetation.refresh_pending.keys():
-		if work_count >= TERRAIN_UPDATES_PER_FRAME: break
-		if work_count > 0 and Time.get_ticks_usec()-started_at >= TERRAIN_BUDGET_USEC: break
-		vegetation.refresh_pending.erase(origin)
-		if terrain_pending.has(origin) or not terrain_nodes.has(origin) or not bridge.has_chunk(origin): continue
-		var geometry := bridge.chunk_geometry(origin)
-		vegetation.replace_section(origin,terrain_nodes[origin],geometry.get("vegetation",{}))
-		work_count += 1
-	var finished_at := Time.get_ticks_usec()
-	terrain_equipment_usec_last_frame = finished_at-mark
-	terrain_upload_usec_last_frame = finished_at-started_at
+	terrain_upload_usec_last_frame = mark-started_at
 
 func _remove_terrain(origin: Vector3i, keep_until_replaced: bool = false) -> void:
 	vegetation.remove_section(origin)

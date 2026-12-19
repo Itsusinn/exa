@@ -1,6 +1,6 @@
 extends "res://tests/streaming_performance.gd"
-## godot --path godot --disable-vsync --max-fps 120 --script res://tests/stability_v8.gd
-## Append -- --smoke for a short route, or -- --smoke --uncapped for diagnostics.
+## For the 60 FPS diagnostic pass --max-fps 60 before --script and
+## -- --diagnostic-60 afterwards. Append --smoke for the short route.
 ## PASS describes only the recorded exposure. Guard recovery is not full 2 km coverage.
 
 const MAX_RAW_BYTES := 48 * 1024 * 1024
@@ -201,10 +201,27 @@ func session(prefix: String, site: Vector3) -> void:
 		if report.errors.is_empty(): await explore(prefix,site)
 	stage = prefix+"disconnect"
 	mark("before_leave")
+	# IDs do not keep CPU-side resources alive. Include empty meshes and
+	# temporary coverage, and exclude intentionally cached vegetation assets.
+	var resources := {}
+	for meshes in [scene.terrain_nodes,scene.distant.nodes]:
+		for node: MeshInstance3D in meshes.values():
+			resources[node.mesh.get_instance_id()] = true
+	for entry in scene.distant.fallback.values():
+		resources[entry.node.mesh.get_instance_id()] = true
+	for batch in scene.vegetation.batches.values():
+		resources[batch.node.multimesh.get_instance_id()] = true
 	await leave(stage)
 	await frame()
 	var far := scene.distant
+	phase.resources_at_leave = resources.size()
+	phase.resources_retained = 0
+	for id in resources:
+		if is_instance_id_valid(id): phase.resources_retained += 1
+	check(phase.resources_at_leave>0 and phase.resources_retained==0,"world mesh or MultiMesh references survived disconnect")
 	check(not scene.state.local_running and not scene.state.local_error and not scene.state.shutdown_pending,"local server shutdown failed")
+	check(scene.near_stats.is_empty() and scene.near_timings.is_empty(),"near worker state retained")
+	check(scene.terrain_root.get_child_count()==0 and far.fallback_root.get_child_count()==0 and far.get_child_count()==1,"retired GPU nodes remain in tree")
 	check(far.snapshot.is_empty() and far.raw_tiles.is_empty() and far.active.is_empty() and far.uploaded_sections.is_empty() and far.vertices==0,"far cache retained")
 	check(scene.vegetation.sections.is_empty() and scene.vegetation.pending.is_empty() and scene.entities.is_empty() and scene.item_nodes.is_empty(),"scene retained")
 	check(FileAccess.file_exists(folder.path_join("world3d.bin")),"missing save")
@@ -233,7 +250,11 @@ func run() -> void:
 	root.size = Vector2i(1280,800)
 	# The engine consumes --max-fps before get_cmdline_args() on Windows.
 	var uncapped := "--uncapped" in OS.get_cmdline_user_args()
-	Engine.max_fps = 0 if uncapped else 120
+	var diagnostic := "--diagnostic-60" in OS.get_cmdline_user_args()
+	var required_cap := 60 if diagnostic else (0 if uncapped else 120)
+	Engine.max_fps = required_cap
+	print("STABILITY_CAP=",Engine.max_fps)
+	check(not diagnostic or (not uncapped and AudioServer.get_driver_name()=="Dummy"),"invalid diagnostic flags or audio")
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	scene = MeasuredWorld.new()
 	root.add_child(scene)
@@ -249,7 +270,7 @@ func run() -> void:
 		"vsync":DisplayServer.window_get_vsync_mode(),"sdfgi":scene.environment.sdfgi_enabled,
 		"msaa":root.msaa_3d,"v7":scene.v7_enabled,"dll_sha256":FileAccess.get_sha256("res://bin/debug/exa_godot.dll")}
 	check(report.config.renderer=="forward_plus" and report.config.driver=="vulkan" and report.config.sdfgi and scene.v7_enabled and root.msaa_3d==Viewport.MSAA_4X and root.size==Vector2i(1280,800),"unexpected renderer")
-	check(report.config.cap==(0 if uncapped else 120) and report.config.vsync==DisplayServer.VSYNC_DISABLED,"unexpected frame limit")
+	check(report.config.cap==required_cap and report.config.vsync==DisplayServer.VSYNC_DISABLED,"unexpected frame limit")
 	check(scene.hud.menu.quality.selected==2 and scene.sun.directional_shadow_max_distance==100 and scene.hud.menu.particles.selected==2,"expected high preset")
 	if report.errors.is_empty(): await session("first_",Vector3(64.5,110,32.5))
 	if report.errors.is_empty(): await session("reconnect_",Vector3(-200.5,110,300.5))

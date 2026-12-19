@@ -23,6 +23,7 @@ pub struct Key {
 impl Key {
     fn current(self, model: &Client3d, generation: u64) -> bool {
         self.generation == generation
+            && model.distant.desired.contains(&self.tile)
             && model.distant.tiles.get(&self.tile).is_some_and(|c| {
                 (c.revision, c.mesh_revision) == (self.revision, self.mesh_revision)
             })
@@ -163,7 +164,7 @@ impl Mesher {
                 .distant
                 .dirty
                 .iter()
-                .filter(|key| model.distant.tiles.contains_key(*key))
+                // DistantCache prunes the dirty set on eviction and plan changes.
                 .min_by_key(|c| {
                     let key = **c;
                     let dx = i64::from(key.origin[0] + key.span() / 2 - (center[0] * 16 + 8));
@@ -173,7 +174,6 @@ impl Mesher {
                     let guard = key.stride == 1
                         && dx.abs().max(dz.abs()) <= i64::from(FAR_FINE_RADIUS * 16);
                     (
-                        !model.distant.desired.contains(&key),
                         key.stride != 1,
                         key.stride == 1
                             && model
@@ -192,7 +192,10 @@ impl Mesher {
         if !self.start() {
             return;
         }
-        let data = &model.distant.tiles[&tile];
+        let Some(data) = model.distant.tiles.get(&tile) else {
+            model.distant.dirty.remove(&tile);
+            return;
+        };
         let key = Key {
             generation,
             epoch: model.distant.epoch,

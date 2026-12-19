@@ -373,7 +373,11 @@ func _make_room() -> bool:
 			candidate = key
 			oldest = int(versions[key].used)
 	if candidate.y==0: return false
-	_remove_tile(candidate)
+	# An inactive, unwanted node contributes no coverage. Forget its bucket
+	# entry without rebuilding the other 80 roots at every full-cache upload.
+	var region := _root(candidate)
+	if tiles_by_root.has(region): tiles_by_root[region].erase(candidate)
+	_remove_tile(candidate, false)
 	return true
 
 func upload_one() -> bool:
@@ -469,7 +473,7 @@ func _prioritize_coarsening() -> bool:
 			stride *= 2
 	return false
 
-func _remove_tile(key: Vector3i) -> void:
+func _remove_tile(key: Vector3i, rebuild := true) -> void:
 	vertices -= int(versions.get(key,{}).get("vertices",0))
 	var node: MeshInstance3D = nodes[key]
 	remove_child(node)
@@ -478,7 +482,7 @@ func _remove_tile(key: Vector3i) -> void:
 	active.erase(key)
 	versions.erase(key)
 	if compact_poll and not raw_tiles.has(key): known_mesh_revisions.erase(key)
-	visibility_dirty = true
+	if rebuild: visibility_dirty = true
 
 func _remove_fallback(origin: Vector3i) -> void:
 	var entry: Dictionary = fallback[origin]
@@ -506,5 +510,5 @@ func stats() -> Dictionary:
 	for z in range(center.y-4,center.y+5):
 		for x in range(center.x-4,center.x+5):
 			if x< -2048 or x>=2048 or z< -2048 or z>=2048: continue
-			if int(near_counts.get(Vector2i(x,z),0))!=8 and not nodes.has(Vector3i(x*16,1,z*16)): guard_ready = false
+			if int(near_counts.get(Vector2i(x,z),0))!=8 and not active.has(Vector3i(x*16,1,z*16)): guard_ready = false
 	return {"nodes":nodes.size(),"max_nodes":MAX_NODES,"visible_nodes":active.size(),"active_keys":active.keys(),"vertices":vertices,"triangles":vertices/3,"peak_vertices":peak_vertices,"max_vertices":MAX_VERTICES,"degraded_tiles":degraded,"fallback_nodes":fallback.size(),"fallback_vertices":fallback_vertices,"peak_fallback_sections":peak_fallback_sections,"fallback_expired":fallback_expired,"uploads_last_frame":uploads_last_frame,"upload_usec_last_frame":upload_usec_last_frame,"stale_results":stale_results,"outdated":outdated,"wanted_nodes":wanted.size(),"wanted_received":desired_received,"wanted_uploaded":desired_uploaded,"roots_total":root_keys.size(),"roots_covered":roots_covered,"coverage_ratio":coverage_ratio,"finest_guard_ready":guard_ready,"stream":snapshot}

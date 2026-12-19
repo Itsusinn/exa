@@ -7,6 +7,63 @@ pub use exa_simulation::equipment::{
 };
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 
+/// Identity of a *committed* all-air section. A halo edit cannot expose a
+/// face in air. Replacement, including unload/reload at the same coordinates,
+/// must still pass through the normal upload and coverage handoff.
+pub struct AirSection(std::sync::Weak<exa_simulation::grid::Section>);
+
+impl AirSection {
+    pub fn from_snapshot(model: &Client3d, origin: [i32; 3]) -> Option<Self> {
+        let section = model.terrain.blocks.get(&origin)?;
+        let mut bytes = Vec::with_capacity(4096);
+        section.append_to(&mut bytes);
+        (bytes == [AIR; 4096]).then(|| Self(std::sync::Arc::downgrade(section)))
+    }
+
+    pub fn unchanged(&self, model: &Client3d, origin: [i32; 3]) -> bool {
+        model
+            .terrain
+            .blocks
+            .get(&origin)
+            .is_some_and(|section| std::sync::Arc::as_ptr(section) == self.0.as_ptr())
+    }
+}
+
+/// Immutable 3x3x3 neighborhood used by culling, AO and canopy queries.
+/// Keep fine previews independent of collision data and copy only devices
+/// whose footprint intersects the nine columns.
+pub fn terrain_snapshot(model: &Client3d, [x, y, z]: [i32; 3]) -> Box<Client3d> {
+    let mut snapshot = Box::<Client3d>::default();
+    let mut columns = Vec::with_capacity(9);
+    for dx in [-16, 0, 16] {
+        for dz in [-16, 0, 16] {
+            let key = DistantTileKey {
+                origin: [x + dx, z + dz],
+                stride: 1,
+            };
+            columns.push(key.origin.map(|c| c.div_euclid(16)));
+            if model.distant.desired.contains(&key) {
+                if let Some(tile) = model.distant.tiles.get(&key) {
+                    snapshot.distant.desired.insert(key);
+                    snapshot.distant.tiles.insert(key, tile.clone());
+                }
+            }
+            for dy in [-16, 0, 16] {
+                let p = [x + dx, y + dy, z + dz];
+                if let Some(section) = model.terrain.blocks.get(&p) {
+                    snapshot.terrain.blocks.insert(p, section.clone());
+                }
+            }
+        }
+    }
+    if !model.terrain.equipment.is_empty() {
+        for device in model.terrain.equipment.in_columns(columns) {
+            snapshot.terrain.equipment.insert(device.id, device.clone());
+        }
+    }
+    snapshot
+}
+
 /// Reusable local-space equipment mesh; instances carry their authoritative origin.
 pub fn equipment_shape(kind: EquipmentKind, axis: u8) -> Mesh {
     equipment_shape_sized(kind, axis, None)

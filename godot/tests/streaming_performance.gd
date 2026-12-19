@@ -55,11 +55,11 @@ func stats(values: Array) -> Dictionary:
 
 func begin() -> void:
 	scene.gi_resets = 0
-	samples = {"cpu":[],"terrain":[],"frame":[],"viewport_cpu":[],"viewport_gpu":[],"upload":[],"mesh":[],"vegetation_upload":[]}
+	samples = {"near_queue":[],"near_work":[],"near_ready_wait":[],"cpu":[],"terrain":[],"frame":[],"viewport_cpu":[],"viewport_gpu":[],"upload":[],"mesh":[],"vegetation_upload":[]}
 	for key in SEGMENTS:
 		samples["terrain_"+key] = []
 		samples["nonempty_"+key] = []
-	phase = {"peak_pending":0,"near_updates":0,"far_updates":0,"meshes":0,"peak_batches":0,"peak_instances":0,"peak_fallback":0,"peak_video_bytes":0,"drain_ms":-1,"start":Time.get_ticks_msec()}
+	phase = {"peak_outstanding":0,"peak_near_ready":0,"peak_near_running_or_queued":0,"peak_far_pending":0,"peak_pending":0,"near_updates":0,"far_updates":0,"meshes":0,"peak_batches":0,"peak_instances":0,"peak_fallback":0,"peak_video_bytes":0,"drain_ms":-1,"start":Time.get_ticks_msec()}
 
 func frame() -> void:
 	var start := Time.get_ticks_usec()
@@ -78,6 +78,19 @@ func frame() -> void:
 	report.max_updates = maxi(report.max_updates,updates)
 	report.max_pending = maxi(report.max_pending,pending)
 	check(updates<=2 and pending<=392,"terrain scheduling limit")
+	if scene.state.ready:
+		var near := scene.near_stats
+		check(near.ready>=0 and near.ready<=near.outstanding,"near ready slots")
+		check(near.error.is_empty() and near.pending==pending and near.air<=392 and near.outstanding<=2,"near worker state or bounds")
+		check(scene.terrain_total_updates_last_frame<=2 and scene.near_timings.size()==updates,"shared upload budget")
+		phase.peak_near_ready = maxi(phase.peak_near_ready,near.ready)
+		phase.peak_near_running_or_queued = maxi(phase.peak_near_running_or_queued,near.outstanding-near.ready)
+		phase.peak_outstanding = maxi(phase.peak_outstanding,near.outstanding)
+		phase.peak_far_pending = maxi(phase.peak_far_pending,scene.distant.snapshot.get("pending",0))
+		for timing in scene.near_timings:
+			samples.near_queue.append(timing.x/1000.0)
+			samples.near_work.append(timing.y/1000.0)
+			samples.near_ready_wait.append(timing.z/1000.0)
 	phase.peak_pending = maxi(phase.peak_pending,pending)
 	phase.near_updates += updates
 	phase.far_updates += scene.distant.uploads_last_frame
@@ -116,6 +129,8 @@ func finish(name: String) -> void:
 	for key in samples: phase[key] = stats(samples[key])
 	phase.upload_over_2ms_fraction = float(phase.upload.over_2ms)/phase.upload.count if phase.upload.count else null
 	phase.distant = scene.distant.stats()
+	phase.near_worker = scene.near_stats.duplicate()
+	phase.far_pending = phase.distant.stream.get("pending",0)
 	phase.distant.erase("stream")
 	phase.distant.erase("active_keys")
 	phase.vegetation = scene.vegetation.stats()
@@ -124,6 +139,7 @@ func finish(name: String) -> void:
 	phase.gi_pending = scene._gi_pending
 	phase.compact_poll = scene.distant.compact_poll
 	phase.last_stamp = scene.distant.last_stamp
+	check(scene.bridge.has_method("take_near_mesh"),"missing async near DLL")
 	check(phase.compact_poll and scene.bridge.has_method("distant_fallback_priority"),"missing incremental DLL")
 	if phase.far_updates>0: check(phase.last_stamp>=0,"missing incremental tile rows")
 	if name=="flight": check(not phase.gi_resets,"ordinary flight reset GI")

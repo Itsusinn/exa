@@ -40,6 +40,9 @@ impl DistantCache {
         // The host may evict a non-wanted GPU mesh while retaining its raw tile.
         // Re-entering the plan must rebuild it even when the server's source
         // revision is unchanged (and a duplicate payload is correctly ignored).
+        // Retain the raw cache and existing visual coverage, but don't build
+        // work the host must reject. Re-entry below always queues it again.
+        self.dirty.retain(|key| self.desired.contains(key));
         for key in self.desired.difference(&previous) {
             if self.tiles.contains_key(key) {
                 self.dirty.insert(*key);
@@ -206,7 +209,7 @@ mod tests {
         cache.view(1, [0, 0]);
         assert!(cache.insert(1, key, 7, vec![STONE; 32768]));
         let stamp = cache.tiles[&key].mesh_revision;
-        cache.dirty.remove(&key); // Previously uploaded; host can later evict it.
+        assert!(cache.dirty.contains(&key)); // Queued when the player leaves.
         cache.view(2, [10, 0]);
         assert!(!cache.desired.contains(&key));
         assert!(cache.tiles.contains_key(&key));
@@ -217,5 +220,11 @@ mod tests {
         assert_eq!(cache.tiles[&key].mesh_revision, stamp);
         assert!(!cache.insert(3, key, 7, vec![STONE; 32768]));
         assert!(cache.dirty.contains(&key));
+        cache.dirty.remove(&key); // Uploaded; the host can evict it on the next view.
+        cache.view(4, [10, 0]);
+        assert!(!cache.dirty.contains(&key));
+        cache.view(5, [0, 0]);
+        assert!(cache.dirty.contains(&key));
+        assert_eq!(cache.tiles[&key].mesh_revision, stamp);
     }
 }

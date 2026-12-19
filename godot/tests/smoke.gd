@@ -59,6 +59,11 @@ func run() -> void:
 	check(bridge.snapshot().body_position == before,"invalid bridge input cannot move player")
 	scene._demo()
 	scene._process(0.0)
+	check(scene.terrain_updates_last_frame == 0 and scene.near_stats.outstanding == 2,"first frame queues bounded CPU work")
+	for i in 120:
+		await process_frame
+		scene._process(0.0)
+		if scene.terrain_updates_last_frame: break
 	check(scene.terrain_root.get_child_count() > 0,"Godot terrain scene built")
 	check(scene.terrain_updates_last_frame <= 2 and not scene.terrain_pending.is_empty(),"initial terrain work is split across frames")
 	check(scene.terrain_nodes.has(Vector3i(16,0,32)),"nearest terrain is built first")
@@ -163,9 +168,11 @@ func run() -> void:
 	scene._demo()
 	scene._process(0.0)
 	check(scene.camera.position.distance_to(Vector3(28.5,8.58,32.5)) < 0.001,"new session resets camera interpolation")
-	# At least one chunk advances per call; the time budget can defer the second.
-	var pending_count: int = scene.terrain_pending.size()
-	for i in range(pending_count + 1): scene._process(0.0)
+	# A frame can have no completed CPU jobs. Poll until the bounded queue drains.
+	var deadline := Time.get_ticks_msec()+10000
+	while not scene.terrain_pending.is_empty() and Time.get_ticks_msec()<deadline:
+		await process_frame
+		scene._process(0.0)
 	check(scene.terrain_pending.is_empty(),"terrain queue drains without a new map revision")
 	scene._clear_world()
 	scene._update_entities()

@@ -181,18 +181,19 @@ godot @view --script res://tests/review_v9.gd -- --river
 godot @view --script res://tests/quality_gi.gd -- --diagnostic-60
 ```
 
-**V8 性能基准**　2026-12-19 在 RX 7900 XTX 上以 120 FPS 上限运行场景测试曾发生 Vulkan 设备丢失。后续地形和 GI 短测未复现，原因仍待查。使用 Windows 桌面的独立 PowerShell，确保 .NET SDK 8 优先，关闭占用扩展 DLL 的实例，保持游戏窗口前台。使用干净的 EXA/CDDA 环境，逐次检查日志和 JSON，出现设备丢失时停止后续运行。
+**V13 流送与 V8 基准**　2026-12-19 在 RX 7900 XTX 上以 120 FPS 上限运行场景测试曾发生 Vulkan 设备丢失。后续地形和 GI 短测未复现，原因仍待查。使用 Windows 桌面的独立 PowerShell，确保 .NET SDK 8 优先，关闭占用扩展 DLL 的实例，保持游戏窗口前台。使用干净的 EXA/CDDA 环境，逐次检查日志和 JSON，出现设备丢失或驱动错误时立即停止后续图形测试并保留现场。下列命令逐条串行执行，先看短测日志再跑完整远景与双会话。Godot 会过滤引擎参数，基准还需要 `--` 后的 `--diagnostic-60`，确认日志中的 `BENCHMARK_CAP`、`HORIZON_CAP` 或 `STABILITY_CAP` 为 60。旧配方可能使用 120 帧，在这台机器上请直接用下方命令。
 
 ```powershell
 just build
 godot --headless --path godot --import
 $env:EXA_V7 = '1'
+$view = @('--path','godot','--rendering-method','forward_plus','--audio-driver','Dummy','--disable-vsync','--max-fps','60','--resolution','1280x800','--accurate-breadcrumbs')
 $env:EXA_PERF_LABEL = 'stream1'
-godot --path godot --audio-driver Dummy --disable-vsync --max-fps 120 --resolution 1280x800 --script res://tests/streaming_performance.gd
+godot @view --script res://tests/streaming_performance.gd -- --diagnostic-60
 $env:EXA_PERF_LABEL = 'stream2'
-godot --path godot --audio-driver Dummy --disable-vsync --max-fps 120 --resolution 1280x800 --script res://tests/streaming_performance.gd
+godot @view --script res://tests/streaming_performance.gd -- --diagnostic-60
 $env:EXA_PERF_LABEL = 'scene'
-godot --path godot --audio-driver Dummy --disable-vsync --max-fps 120 --resolution 1280x800 --script res://tests/scene_performance.gd
+godot @view --script res://tests/scene_performance.gd -- --diagnostic-60
 ```
 
 单独排查传送时的地形释放和 SDFGI，可在上面的构建、导入完成后运行一次短测。测试在远眺点守卫就绪后再观察 480 帧，断开后检查网格引用清理。每次的独立世界和逐帧 `frames.csv` 位于 `target/terrain-gi/`。
@@ -204,33 +205,32 @@ godot --path godot --audio-driver Dummy --disable-vsync --max-fps 60 --accurate-
 
 游戏在首载、重连和单帧位移至少 16 米时检查目的地。近区未齐时暂用直接光照，49 列 392 段就绪且上传排空后按当前设置启用 SDFGI，保留 36 个绘制帧的渐退补光。持续移动可能推迟首次启用。菜单和存盘仍显示玩家的选择。近区已齐的垂直传送、普通步行和跨列不会主动重启 GI。
 
-每次只选一档。`normal` 使用游戏路径（兼容旧测试名 `delayed`），`legacy` 在传送时保持 GI，加载完成后再停用一帧，`off` 全程关闭，`continuous` 全程开启。`paced` 和 `flora` 在新路径上分别对退出的地形 Mesh、植被 MultiMesh 多持有一份引用，每帧最多放掉四份。节点仍正常移除。默认限帧 60，可显式指定 `--max-fps 120`。试验开关仅在这个测试脚本内生效。基准的 `gi_resets` 现统计地形就绪后实际恢复 GI 的次数。
+每次只选一档。`normal` 使用游戏路径（兼容旧测试名 `delayed`），`legacy` 在传送时保持 GI，加载完成后再停用一帧，`off` 全程关闭，`continuous` 全程开启。`paced` 和 `flora` 在新路径上分别对退出的地形 Mesh、植被 MultiMesh 多持有一份引用，每帧最多放掉四份。节点仍正常移除。本机使用 60 帧上限。试验开关仅在这个测试脚本内生效。基准的 `gi_resets` 现统计地形就绪后实际恢复 GI 的次数。
 
 每次在 `target/v8-final/<标签>-<时间>-<PID>/` 写入 `metrics.json`、截图和独立世界，隔离设置、身份和证书路径。内置服使用回环随机端口、默认种子 12345 和真实同步时钟。使用 dev 扩展、Forward+、SDFGI 和 MSAA 4×。流送和场景测试固定高档，另有独立的四档对照。三项测试均保持地形流送，检查断开、重连和退出。流送测试依次传送四次，向右加速飞行 7 秒。场景测试在 (64.5,110,32.5) 远眺，依次展示 24 台工业模型、32 个移动角色，再到 (-191.5,37,11.5) 观察植被。每景预热 120 帧，取样 360 帧。合成负载只测显示，不运行工业过程或多人 AI。快速守卫就绪仍可能看见远景截断。
 
-将上面的场景脚本换成 `quality_performance.gd` 可在同一林地依次测试低、中、高、极高，再反向测试一轮。首尾各加一次高档观察。追加 `-- --hold-high` 在同一路径全程保持高档，便于核对切档前后的林下明暗。每档保持相同的视角、植被实例数和预热、采样帧数。晴天的结果不代表满负载雨雪成本。用同样的限帧、窗口参数执行 `quality_gi.gd`，对照林地初到、保持、GI 开关和低档折返高档的亮度。`reset_*.png` 捕捉 GI 重建过渡，读回会扰动耗时，单独测试。设置持久化另用 `quality_settings.gd` 在 `EXA_V7=1` 和 `0` 各跑一次。
+将上面的场景脚本换成 `quality_performance.gd` 可在同一林地依次测试低、中、高、极高，再反向测试一轮。首尾各加一次高档观察。在 `--diagnostic-60` 后追加 `--hold-high` 在同一路径全程保持高档，便于核对切档前后的林下明暗。每档保持相同的视角、植被实例数和预热、采样帧数。晴天的结果不代表满负载雨雪成本。用同样的限帧、窗口参数执行 `quality_gi.gd`，对照林地初到、保持、GI 开关和低档折返高档的亮度。`reset_*.png` 捕捉 GI 重建过渡，读回会扰动耗时，单独测试。设置持久化另用 `quality_settings.gd` 在 `EXA_V7=1` 和 `0` 各跑一次。
 
 `phases` 分阶段统计毫秒分位数和长帧。`frame` 含限帧等待，`cpu` 是主场景单次处理耗时，子节点和合成角色驱动另计在帧间隔内。`terrain` 包括主线程近远区处理，`upload` 仅取生成非空 ArrayMesh 的帧，`upload_over_2ms_fraction` 用这些帧作分母，`mesh` 只计其中的网格构造。新增 `terrain_*` 和 `nonempty_*` 分别统计所有帧和非空网格帧中的脏段收集、选段、几何生成、近区网格、节点、远景同步、远景上传、设备刷新和处理总耗时。`drain_ms` 从阶段开始到最后一次近区更新后 392 段齐备且队列为空，-1 表示无更新或尚未排空。视口 CPU/GPU 计时可能延后，显存为 Godot 报告的字节数。首帧、缓存、截图后的调度、随机身份、异步生成和覆盖进度都会影响测量，固定镜头之间不能直接相减归因。
+
+V13 中，已派发的近区段仍算待处理，只有主线程交接或卸载才出队。每帧近远合计至多两次，2 ms 为软预算。近区 `geometry` 现在计主线程领取和转换，`select` 含选段与快照。按提交结果分别报告 `near_queue`（派发后排队）、`near_work`（后台计算）、`near_ready_wait`（完成后等待主线程），不能加到帧时间。会话累计 `near_worker.work_us` 包含已计算但作废的结果，`reused` 记录未变空气段跳过的重复通知。对照时同时核对位移、上传量、峰值积压、排空、守卫和回退过期。远景 `vertices` 沿用展开计数，实际每面使用四个顶点与六个索引。
 
 **V8 长时探索**　在上述构建与导入后依次执行。每次确认退出码为零、日志无脚本或设备错误且有 `STABILITY_RESULT=PASS` 再继续。设备丢失时保留日志和最后一条阶段记录，停止图形复跑。
 
 ```powershell
-godot --path godot --audio-driver Dummy --disable-vsync --max-fps 120 --resolution 1280x800 --script res://tests/stability_v8.gd -- --smoke
-godot --path godot --audio-driver Dummy --disable-vsync --max-fps 120 --resolution 1280x800 --script res://tests/stability_v8.gd
-godot --path godot --audio-driver Dummy --disable-vsync --max-fps 0 --accurate-breadcrumbs --resolution 1280x800 --script res://tests/stability_v8.gd -- --smoke --uncapped
+godot @view --script res://tests/stability_v8.gd -- --diagnostic-60 --smoke
+godot @view --script res://tests/stability_v8.gd -- --diagnostic-60
 ```
 
-默认两次会话各飞行 10 × 30 秒，短档各 2 × 5 秒。测试逐帧注入加速横移，检查实际位移、跨区、河岸折返、近区排空、精细守卫恢复、断开清理和新会话代次。不会验证真实键鼠焦点行为或要求 2 公里远景全部就绪。`target/v8-stability/<时间>-<PID>/` 中 `events.jsonl` 每阶段及每 5 秒刷新，最多 1024 条，`metrics.json` 记录各阶段分位数和峰值。静态内存和视频内存来自 Godot，不等于进程总内存和整卡显存。不限帧短档带面包屑，仅作诊断。
+默认两次会话各飞行 10 × 30 秒，短档各 2 × 5 秒。测试逐帧注入加速横移，检查实际位移、跨区、河岸折返、近区排空、精细守卫恢复、断开清理和新会话代次。不会验证真实键鼠焦点行为或要求 2 公里远景全部就绪。`target/v8-stability/<时间>-<PID>/` 中 `events.jsonl` 每阶段及每 5 秒刷新，最多 1024 条，`metrics.json` 记录各阶段分位数和峰值。静态内存和视频内存来自 Godot，不等于进程总内存和整卡显存。
 
-**V8 完整远景**　在同一 PowerShell 中运行以下命令。保留原有森林冷加载 1800 秒与全程 2400 秒上限，默认不允许用部分加载代替全覆盖。临时快速回归可另设 `EXA_HORIZON_QUICK=1`，只等近区和精细守卫。脚本上限 120 FPS，实际帧率还受同步和加载影响。
+**V8 完整远景**　在同一 PowerShell 中运行以下命令。保留原有森林冷加载 1800 秒与全程 2400 秒上限，默认不允许用部分加载代替全覆盖。临时快速回归可另设 `EXA_HORIZON_QUICK=1`，只等近区和精细守卫。此处上限 60 FPS，实际帧率还受同步和加载影响。
 
 ```powershell
 Remove-Item Env:EXA_HORIZON_QUICK -ErrorAction SilentlyContinue
-$env:EXA_VISUAL_PATH="$PWD\target\v8-final\horizon"
-New-Item -ItemType Directory -Force $env:EXA_VISUAL_PATH
-$env:EXA_SETTINGS_PATH="$env:EXA_VISUAL_PATH\settings.cfg"
-$env:EXA_CERT_PATH="$env:EXA_VISUAL_PATH\cert.der"
-just godot-distant
+$env:EXA_VISUAL_PATH="$PWD\target\v13\horizon-$(Get-Date -Format yyyyMMdd-HHmmss)"
+cargo test -p exa-server --jobs 2 ecology_sites_cover_materials_and_emit_graphics_fixture
+godot @view --script res://tests/distant.gd -- --diagnostic-60
 ```
 
 该测试在 target 下另建世界与身份。查看 `progress.json`、`metrics.json` 和无雾对照图。实际呈现使用增量桥接，测试额外拉取全量状态审计上限，不能把诊断帧率当作正常游玩性能。原始缓存和顶点数分别检查，Godot 视频内存读数不代表整卡占用。
