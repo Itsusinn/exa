@@ -18,27 +18,45 @@ var _unit := BoxMesh.new().get_mesh_arrays()
 var _surface := SurfaceTool.new()
 var _paint := StandardMaterial3D.new()
 
-static func parts(enemy: bool) -> Dictionary:
-	if not _sets.has(enemy):
+static func parts(enemy: bool, articulated := true) -> Dictionary:
+	var key := int(enemy) + 2 * int(articulated)
+	if not _sets.has(key):
 		var builder = new()
-		_sets[enemy] = builder._build(enemy)
-	return _sets[enemy]
+		_sets[key] = builder._build(enemy, articulated)
+	return _sets[key]
 
-func _build(enemy: bool) -> Dictionary:
+func _build(enemy: bool, articulated: bool) -> Dictionary:
 	_paint.vertex_color_use_as_albedo = true
 	_paint.vertex_color_is_srgb = true
 	_paint.roughness = 0.85
 	_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_torso(enemy)
+	if articulated:
+		_outerwear(enemy)
 	var result := {"Torso": _finish()}
-	_head(enemy)
+	if articulated:
+		_portrait(enemy)
+	else:
+		_head(enemy)
 	result.Head = _finish()
-	_arm(enemy, -1)
-	result.LeftArm = _finish()
-	_arm(enemy, 1)
-	result.RightArm = _finish()
-	_leg(enemy)
-	result.Leg = _finish()
+	if articulated:
+		for side: int in [-1, 1]:
+			var label := "Left" if side < 0 else "Right"
+			_shoulder(enemy, side)
+			result[label+"Arm"] = _finish()
+			_forearm(enemy, side)
+			result[label+"Forearm"] = _finish()
+		_thigh(enemy)
+		result.Leg = _finish()
+		_boot(enemy)
+		result.Boot = _finish()
+	else:
+		_arm(enemy, -1)
+		result.LeftArm = _finish()
+		_arm(enemy, 1)
+		result.RightArm = _finish()
+		_leg(enemy)
+		result.Leg = _finish()
 	_distant(enemy)
 	result.Distant = _finish()
 	return result
@@ -146,6 +164,104 @@ func _leg(enemy: bool) -> void:
 	_box(0, -55, -2, 20, 10, 32, LEATHER)
 	_box(0, -60, -2, 21, 4, 33, SOLE)
 	_box(0, -53, -16, 19, 6, 6, EDGE)
+
+const HOOD := Color("803932")
+const LINING := Color("47282c")
+const FLAX := Color("c7a477")
+const STEEL := Color("354555")
+
+func _outerwear(enemy: bool) -> void:
+	if enemy:
+		_box(0, 62, 2, 53, 15, 42, LINING)
+		_box(0, 66, 2, 55, 11, 44, HOOD)
+		_box(-10, 55, -20, 26, 12, 6, HOOD)
+		_box(-15, 46, -20, 12, 8, 5, LINING)
+		_box(0, 43, 20, 47, 36, 5, HOOD)
+		for i in 4:
+			_box(-18+12*i, 25, 20, 10, 13+6*(i%3), 5, LINING)
+		_box(14, 60, -22, 7, 8, 4, EDGE)
+		_box(14, 60, -25, 4, 5, 2, FLAX)
+	else:
+		_box(0, 65, -1, 44, 10, 38, Color("a34c2d"))
+		_box(0, 67, -2, 45, 6, 39, AMBER)
+		_box(-6, 58, -18, 10, 10, 6, AMBER)
+		_box(0, 39, 25, 38, 46, 13, EDGE)
+		_box(0, 56, 26, 49, 13, 16, CANVAS)
+		for side: int in [-1,1]:
+			_box(side*15, 42, 27, 5, 44, 16, LEATHER)
+			_box(side*15, 35, 36, 6, 6, 3, BRASS)
+
+func _portrait(enemy: bool) -> void:
+	if enemy:
+		# Recessed face, staggered hood hem and broken lower jaw.
+		_box(0, 24, 3, 47, 39, 42, LINING)
+		_box(0, 37, 1, 49, 14, 51, HOOD)
+		_box(-3, 45, 6, 37, 5, 34, HOOD)
+		_box(0, 18, -15, 36, 28, 15, Color("43533e"))
+		_box(-3, 8, -21, 29, 11, 8, MOSS)
+		_box(0, 13, -24, 23, 5, 3, SOLE)
+		_box(-6, 14, -26, 5, 4, 2, FLAX)
+		_box(8, 11, -26, 4, 4, 2, FLAX)
+		for side: int in [-1,1]:
+			_box(side*21, 18, -7, 8, 29+side*6, 36, HOOD)
+			_box(side*10, 23, -23, 14, 9, 4, SOLE)
+			_box(side*9, 23+side, -25, 8, 4, 2, Color("ffc857"))
+			_box(side*6, 27, -25, 10, 4, 4, LINING)
+		return
+	_box(0, 21, 0, 39, 39, 37, SKIN)
+	_box(0, 22, 13, 42, 33, 15, LEATHER)
+	_box(0, 17, -20, 6, 7, 5, Color("b37650"))
+	_box(0, 9, -19, 11, 2, 2, LEATHER)
+	for side: int in [-1,1]:
+		_box(side*9, 21, -19, 9, 6, 2, Color("fff3da"))
+		_box(side*8, 21, -20, 5, 6, 2, SOLE)
+		_box(side*10, 26, -19, 12, 3, 3, LEATHER)
+		_box(side*19, 22, -9, 4, 16, 13, LEATHER)
+		_box(side*22, 20, -3, 6, 16, 17, STEEL)
+		_box(side*25, 20, -3, 3, 10, 12, BRASS)
+	# Ridged hard hat and unlit caged lamp.
+	_box(0, 38, 0, 45, 13, 44, AMBER)
+	_box(0, 45, 0, 31, 3, 35, BRASS)
+	_box(0, 45, 0, 9, 4, 41, AMBER)
+	_box(0, 32, -3, 49, 4, 51, Color("cd722d"))
+	_box(0, 37, 0, 46, 5, 45, STEEL)
+	_box(0, 38, -24, 15, 12, 5, SOLE)
+	_box(0, 38, -27, 11, 9, 3, BRASS)
+	_box(0, 38, -29, 8, 6, 2, Color("fff1c6"))
+
+func _shoulder(enemy: bool, side: int) -> void:
+	_box(0, -15, 0, 15, 34, 21, RAG if enemy else CANVAS)
+	if enemy:
+		_box(0, -4, 0, 19, 15 if side < 0 else 22, 27, HOOD)
+		_box(side*6, -18, 0, 6, 14, 23, LINING)
+	else:
+		_box(0, -4, 0, 18, 14, 26, SEAM)
+		_box(0, -14, 0, 16, 5, 23, AMBER)
+		_box(side*8, -4, 0, 3, 7, 12, BRASS)
+	_box(0, -30, 3, 15, 10, 16, TORN if enemy else SEAM)
+
+func _forearm(enemy: bool, side: int) -> void:
+	_box(0, -10, 0, 14, 25, 18, MOSS if enemy else CANVAS)
+	_box(0, -20, 0, 16, 8, 21, TORN if enemy else EDGE)
+	_box(0, -18, 0, 17, 3, 22, FLAX if enemy else AMBER)
+	_box(0, -29, 0, 14, 15, 19, MOSS if enemy else LEATHER)
+	_box(-side*7, -28, -7, 6, 11, 8, Color("526939") if enemy else EDGE)
+	for i in 3:
+		_box(0, -25-5*i, -10, 13, 4, 4, Color("899860") if enemy else EDGE)
+
+func _thigh(enemy: bool) -> void:
+	_box(0, -14, 0, 19, 33, 24, TROUSERS)
+	_box(0, -20, 0, 20, 6, 25, TORN if enemy else LEATHER)
+	_box(0, -30, -9, 17, 13, 9, TORN if enemy else SEAM)
+	_box(0, -31, -14, 12, 8, 3, MOSS if enemy else STEEL)
+
+func _boot(enemy: bool) -> void:
+	_box(0, -7, 0, 17, 19, 21, TROUSERS)
+	_box(0, -17, 0, 19, 19, 23, LEATHER)
+	_box(0, -11, 0, 20, 5, 25, TORN if enemy else EDGE)
+	_box(0, -23, -4, 20, 10, 30, LEATHER)
+	_box(0, -29, -4, 21, 4, 31, SOLE)
+	_box(0, -23, -18, 19, 7, 5, EDGE if enemy else STEEL)
 
 func _distant(enemy: bool) -> void:
 	var cloth := RAG if enemy else CANVAS

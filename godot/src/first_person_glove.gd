@@ -13,27 +13,41 @@ const BRASS := Color("c49350")
 const AMBER := Color("e5a441")
 
 static var _poses := {}
-static var _paint: StandardMaterial3D
+static var _paints := {}
 var _surface := SurfaceTool.new()
 
-static func model(pose: int) -> ArrayMesh:
-	if not _poses.has(pose):
-		if not _paint:
-			_paint = StandardMaterial3D.new()
-			_paint.vertex_color_use_as_albedo = true
-			_paint.roughness = 0.82
-		_poses[pose] = new()._build(pose)
-	return _poses[pose]
+static func model(pose: int, detailed := true) -> ArrayMesh:
+	var key := pose + 4 * int(detailed)
+	if not _poses.has(key):
+		if not _paints.has(detailed):
+			var paint := StandardMaterial3D.new()
+			paint.vertex_color_use_as_albedo = true
+			paint.vertex_color_is_srgb = detailed
+			paint.roughness = 0.82
+			_paints[detailed] = paint
+		_poses[key] = new()._build(pose, detailed)
+	return _poses[key]
 
-func _build(pose: int) -> ArrayMesh:
+func _build(pose: int, detailed: bool) -> ArrayMesh:
 	_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_surface.set_material(_paint)
+	_surface.set_material(_paints[detailed])
 	if pose == Pose.SLEEVE:
 		_sleeve()
+		if detailed:
+			_piece(Vector3(0.28,-0.24,0.44), Vector3(0.86,0.78,0.50), LEATHER, Vector3(48,36,-9))
+			_piece(Vector3(0.43,-0.23,1.42), Vector3(0.68,0.12,0.48), FOLD, Vector3(48,36,-9))
+			_piece(Vector3(0.40,-0.17,1.45), Vector3(0.42,0.10,0.32), BRASS, Vector3(48,36,-9))
 	elif pose == Pose.SUPPORT:
 		_support()
+		if detailed:
+			_piece(Vector3(-0.51,0.26,0.59), Vector3(0.20,0.16,0.06), BRASS, Vector3(-16,0,17))
 	else:
 		_fist(pose == Pose.GRIP)
+		if detailed:
+			_piece(Vector3(0.32,0.015,0.49), Vector3(0.45,0.64,0.11), SEAM, Vector3(-8,15,-6))
+			for i in 3:
+				_piece(Vector3(0.32,0.22-i*0.19,0.56), Vector3(0.40,0.14,0.09), HIDE, Vector3(-8,15,-6))
+			_piece(Vector3(-0.06,0.24,0.46), Vector3(0.29,0.19,0.06), BRASS, Vector3(9,0,-24))
 	_surface.index()
 	return _surface.commit()
 

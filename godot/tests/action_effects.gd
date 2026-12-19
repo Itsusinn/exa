@@ -50,6 +50,7 @@ func run() -> void:
 	s.inventory_revision += 1
 	fx.confirm(s,read_cell,170)
 	check(fx.motions.size() == 5,"dust follows consumption and exact air to block change")
+	check(fx.motions.all(func(motion): return motion.velocity.y < 0.8),"placement dust stays low")
 	for scenario in ["reject","timeout","rapid","reconnect","life","dead","unknown","revision","send","disconnect"]:
 		fx.reset_effects()
 		s = snapshot()
@@ -93,6 +94,7 @@ func run() -> void:
 		s.journal = ["Player %d picked up 石块." % (7 if success else 8)]
 		fx.confirm(s,read_cell,520)
 		check(fx.motions.size() == (5 if success else 0),"pickup needs matching local log, removal and gain")
+	check(fx.motions.all(func(motion): return motion.velocity.y > 2.0),"confirmed pickup rises")
 	for i in 100: fx.hurt(Transform3D.IDENTITY)
 	check(fx.motions.size() == Effects.LIMIT and fx.get_child_count() == Effects.LIMIT,"bounded particle pool")
 	fx.step(1.0)

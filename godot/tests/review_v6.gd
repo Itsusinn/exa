@@ -40,13 +40,16 @@ func run() -> void:
 	OS.set_environment("EXA_IDENTITY_PATH",path+"client.uuid")
 	OS.set_environment("EXA_CERT_PATH",path+"cert.der")
 	scene = load("res://scenes/main.tscn").instantiate()
+	scene._scripted_input = true
+	scene.set_process_input(false)
+	scene.set_process_unhandled_input(false)
 	root.add_child(scene)
 	current_scene = scene
 	scene.hud.menu.loading_settings = true
 	scene.set_process(false)
 	scene.environment.sdfgi_enabled = true
 	print("MSAA ",root.msaa_3d)
-	version = "V6" if scene.v6_enabled else "V5"
+	version = "V11" if scene.v11_enabled else ("V6" if scene.v6_enabled else "V5")
 	scene._singleplayer()
 	scene._focus_gained()
 	if not await settle(func(): return scene.state.ready and scene.state.loaded_sections == 392 and scene.terrain_pending.is_empty() and not scene.state.items.is_empty()):
@@ -70,6 +73,7 @@ func run() -> void:
 	check(await settle(func(): return scene.state.inventory.is_empty()),"authoritative placement")
 	if fx:
 		check(await settle(func(): return fx.motions.size() == 14),"confirmed placement")
+		await shot("place")
 		fx.reset_effects()
 	aim(scene.state.items[0].position+Vector3.UP*0.28)
 	scene.pitch = clampf(scene.pitch,-1.45,1.45)

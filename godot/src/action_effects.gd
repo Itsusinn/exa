@@ -12,6 +12,10 @@ var motions: Array[Dictionary] = []
 var materials := {}
 var cube := BoxMesh.new()
 var rng := RandomNumberGenerator.new()
+var _detailed: bool
+
+func _init(detailed := true) -> void:
+	_detailed = detailed
 
 func reset_effects() -> void:
 	pending.clear()
@@ -84,7 +88,7 @@ func confirm(state: Dictionary, read_cell: Callable, now: int) -> void:
 			if state.items.any(func(row): return row.id == drop.id): continue
 			removed.append(drop)
 		if removed.size() == 1:
-			_burst(removed[0].position + Vector3.UP * 0.25, Color("e5b562"), 5, 0.032)
+			_burst(removed[0].position + Vector3.UP * 0.25, Color("e5b562"), 5, 0.032, "pickup")
 		pending = {}
 		return
 	var placing: bool = p.action == "place"
@@ -105,7 +109,7 @@ func confirm(state: Dictionary, read_cell: Callable, now: int) -> void:
 	if matches.size() != 1: return
 	var center := Vector3(matches[0]) + Vector3.ONE * 0.5
 	if placing:
-		_burst(center + Vector3.UP * 0.52, _tint(p.id).lightened(0.2), 5, 0.041)
+		_burst(center + Vector3.UP * 0.52, _tint(p.id).lightened(0.2), 5, 0.041, "place")
 	else:
 		_burst(center, _tint(p.id), 9, 0.079)
 
@@ -121,7 +125,7 @@ func _tint(id: String) -> Color:
 func hurt(eye: Transform3D) -> void:
 	_burst(eye * Vector3(0.19,-0.12,-0.46),Color("a44735"),5,0.018)
 
-func _burst(origin: Vector3, tint: Color, count: int, size: float) -> void:
+func _burst(origin: Vector3, tint: Color, count: int, size: float, action := "") -> void:
 	if not materials.has(tint):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = tint
@@ -145,6 +149,14 @@ func _burst(origin: Vector3, tint: Color, count: int, size: float) -> void:
 		node.transparency = 0.0
 		node.show()
 		var velocity := Vector3(rng.randf_range(-1.25,1.25),rng.randf_range(0.65,2.0),rng.randf_range(-1.25,1.25))
+		if _detailed and not action.is_empty():
+			var radial := Vector3.RIGHT.rotated(Vector3.UP, TAU * i / count)
+			if action == "pickup":
+				node.position += radial * 0.15
+				velocity = Vector3.UP * (2.2 + i * 0.13) - radial * 0.48
+			elif action == "place":
+				node.position += radial * 0.32
+				velocity = Vector3.UP * 0.67 + radial * 1.46
 		motions.append({"velocity":velocity, "age":0.0, "life":rng.randf_range(0.25,0.46)})
 
 func step(delta: float) -> void:

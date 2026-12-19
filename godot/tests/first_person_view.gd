@@ -66,6 +66,28 @@ func _run() -> void:
 	state.position.x = 64
 	view.present(state,true,0.01)
 	check(view._action == "" and view._stride == 0 and view._landing == 0,"teleport")
+	state.selected_slot = 1
+	state.inventory_slots[1] = {"item_id":"exa:crowbar","quantity":1}
+	view.present(state,true,0.5)
+	var original := state.duplicate(true)
+	var eyes := camera.transform
+	view.play_action("melee")
+	view.present(state,true,0.09)
+	check(view._wrist.position.z > 0 and view._wrist.rotation.x > 0,"draw back before swing")
+	var windup := view._wrist.transform
+	view.play_action("mine")
+	view.present(state,true,0)
+	check(view._wrist.transform.is_equal_approx(windup),"interruption blends from current pose")
+	view.present(state,true,0.16)
+	check(view._wrist.position.z < -1 and view._wrist.rotation.x < 0,"downstroke")
+	check(camera.transform == eyes and state == original,"no camera or gameplay writes")
+	for reason in ["generation","life_generation","player_id"]:
+		view.play_action("melee")
+		view.present(state,true,0.10)
+		state[reason] = 1
+		view.present(state,true,0)
+		check(view._action == "" and view._wrist.transform == Transform3D.IDENTITY and view._sleeve.transform.is_equal_approx(Transform3D.IDENTITY),reason+" clears pose")
+	_check_projection(view,state,camera)
 	for reason in ["inactive","dead","disconnect"]:
 		view.play_action("pickup")
 		state.dead = reason == "dead"
@@ -79,3 +101,28 @@ func _run() -> void:
 		check(view.visible and view._action == "","fresh session")
 	camera.free()
 	quit(1 if failed else 0)
+
+func _check_projection(view: View, state: Dictionary, camera: Camera3D) -> void:
+	var margin := INF
+	var nearest := INF
+	var deepest := 0.0
+	for id in ["exa:crowbar","exa:tank","exa:stone","exa:field_supplies"]:
+		state.inventory_slots[1] = {"item_id":id,"quantity":1}
+		view.present(state,true,0.5)
+		for action in View.DURATIONS:
+			view.play_action(action)
+			for frame in 25:
+				state.position.x += 0.05
+				view.present(state,true,1.0/60.0)
+				for aspect: float in [0.75,1.0,1.6,2.4]:
+					for fov: float in [55.0,100.0]:
+						view._frame(fov,aspect)
+						for part: MeshInstance3D in [view._glove,view._held_mesh,view._sleeve]:
+							var bounds: AABB = part.global_transform * part.mesh.get_aabb()
+							nearest = minf(nearest,-bounds.end.z)
+							deepest = maxf(deepest,-bounds.position.z)
+							var radius := -bounds.position.z * aspect * tan(deg_to_rad(fov * 0.5))
+							margin = minf(margin,bounds.position.x / radius)
+	print("V11_FRAMING margin_half_width=",margin," nearest=",nearest," deepest=",deepest)
+	check(nearest > camera.near and deepest < 0.18,"walking action depth")
+	check(margin > 0.05,"crosshair exclusion at narrow and wide FOV")

@@ -135,6 +135,20 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 验证
 
+**V11 角色与第一人称动作**　默认启用。近看玩家戴黄铜色工帽，敌人穿暗红兜帽。移动时肘膝弯曲，转向时头部先于躯干，掉血时上身后仰。挥击、采掘、放置和拾取手势只表示操作意图，命中看战斗记录。放置扬尘和拾取亮屑沿用 V6 的状态核对。启动前设 `EXA_V11=0` 可对照 V6 造型与动作，`EXA_V6=0` 同时移除两代手部和动作特效。开关独立于设置里的界面动效。
+
+运行 `just build`、`godot --headless --path godot --import` 和下方 V6 无窗口专项，另测 `res://tests/render_update_cache.gd`。在干净的 PowerShell 中逐条执行以下短测，逐次检查退出码和日志，遇设备丢失或驱动错误立即停止。脚本用虚拟输入，在 `target/v11/` 下单独创建世界、身份、证书路径和设置。
+
+```powershell
+$view = @('--path','godot','--rendering-method','forward_plus','--audio-driver','Dummy','--disable-vsync','--max-fps','60','--resolution','1280x800')
+$env:EXA_V11='0'
+godot @view --script res://tests/review_v11.gd
+Remove-Item Env:EXA_V11
+godot @view --script res://tests/review_v11.gd
+```
+
+`V11_PATH` 指向本轮截图目录，`V11_COST` 和 `V11_TIME` 分别报告几何计数和耗时。采掘、回填、拾取、拒绝和储罐预览走真实单人服。双角色、步态、受击、持物连续帧、贴墙与远距用同机位合成快照，详见 [V11 验证记录](PLAN.md#验证记录)。
+
 **V10 建筑与地表**　在 Windows 按上文安装 Godot，执行 `just check`、`just test`、`just build` 和 `godot --headless --path godot --import`。结构回归使用 `res://tests/structures.gd`。植被缓存、着色器和占地回归分别用下方的图形参数运行 `vegetation.gd`、`vegetation_shader.gd` 和 `vegetation_world.gd -- --tank-only`，缓存测试的 MultiMesh 变换读回需要图形驱动。下面的实景短测独立创建世界和设置，使用默认种子、V9 高档与固定早晨光照。逐条运行并检查日志，如出现设备丢失或驱动错误立即停止。
 
 ```powershell
@@ -264,11 +278,12 @@ godot --headless --path godot --editor --import --quit
 foreach ($test in 'actor_visual','item_visual_v6','first_person_view','action_effects','wiring_v6') {
     godot --headless --path godot --script "res://tests/$test.gd"
 }
-foreach ($mode in '0','1') {
-    $env:EXA_V6=$mode
-    godot --path godot --resolution 1280x800 --disable-vsync --script res://tests/review_v6.gd
-}
-Remove-Item Env:EXA_V6
+$env:EXA_V11='0'
+$env:EXA_V6='0'
+godot --path godot --resolution 1280x800 --disable-vsync --audio-driver Dummy --max-fps 60 --script res://tests/review_v6.gd
+$env:EXA_V6='1'
+godot --path godot --resolution 1280x800 --disable-vsync --audio-driver Dummy --max-fps 60 --script res://tests/review_v6.gd
+Remove-Item Env:EXA_V6, Env:EXA_V11
 just godot-survival-graphics
 just godot-industry-graphics
 just godot-industry-route-graphics

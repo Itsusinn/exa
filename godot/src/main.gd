@@ -13,6 +13,7 @@ const ItemVisual = preload("res://src/item_visual.gd")
 const FirstPersonView = preload("res://src/first_person_view.gd")
 const ActionEffects = preload("res://src/action_effects.gd")
 var v6_enabled := preload("res://src/app_config.gd").environment("V6") != "0"
+var v11_enabled := v6_enabled and preload("res://src/app_config.gd").environment("V11") != "0"
 var v7_enabled := preload("res://src/app_config.gd").environment("V7") != "0"
 var v9_enabled := v7_enabled and preload("res://src/app_config.gd").environment("V9") != "0"
 const Atmosphere = preload("res://src/atmosphere.gd")
@@ -305,9 +306,9 @@ func _setup_world() -> void:
 	camera.current = true
 	add_child(camera)
 	if v6_enabled:
-		first_person = FirstPersonView.new()
+		first_person = FirstPersonView.new(v11_enabled)
 		camera.add_child(first_person)
-		action_effects = ActionEffects.new()
+		action_effects = ActionEffects.new(v11_enabled)
 		add_child(action_effects)
 	vegetation.camera = camera
 	add_child(vegetation)
@@ -961,7 +962,7 @@ func _sync_actors() -> void:
 	for actor in last_actors:
 		live[actor.id] = true
 		if not entities.has(actor.id):
-			var node: Node3D = ActorVisual.new() if v6_enabled else MeshInstance3D.new()
+			var node: Node3D = ActorVisual.new(v11_enabled) if v6_enabled else MeshInstance3D.new()
 			if not v6_enabled:
 				node.mesh = actor_meshes[clampi(actor.kind,0,1)]
 				node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
