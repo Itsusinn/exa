@@ -543,6 +543,8 @@ mod tests {
         w.tick += 6;
         w.apply_block_edit(1, command(&w, true)).unwrap();
         assert_eq!(w.terrain.get(pos), block);
+        w.ensure_column([0, 0]).unwrap();
+        assert!(w.npcs.is_empty());
         assert_eq!(w.containers[&pos].revision, 5);
         // A delayed deposit may arrive after the observer reopens the new chest.
         let observer = w.players.get_mut(&2).unwrap();

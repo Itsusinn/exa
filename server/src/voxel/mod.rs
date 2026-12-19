@@ -18,6 +18,7 @@ mod npcs;
 mod ownership;
 mod persistence;
 mod pipe_laying;
+mod population;
 mod recovery;
 mod regions;
 pub use persistence::lock_world;
@@ -156,6 +157,28 @@ struct Npc {
     attack_tick: u64,
 }
 
+impl Npc {
+    fn zombie(id: u32, uuid: [u8; 16], position: [f32; 3]) -> Self {
+        Self {
+            uuid,
+            actor: Actor3d {
+                id,
+                kind: 1,
+                position,
+                yaw: 0.,
+                hp: 30,
+                max_hp: 30,
+            },
+            body: Body {
+                position,
+                grounded: true,
+                ..Default::default()
+            },
+            attack_tick: 0,
+        }
+    }
+}
+
 pub struct VoxelWorld {
     pub world_seed: u64,
     pub(crate) registry: &'static ItemRegistry,
@@ -282,23 +305,11 @@ impl VoxelWorld {
             }
         }
         for (i, p) in positions.into_iter().enumerate() {
-            world.npcs.spawn((Npc {
-                uuid: *uuid::Uuid::new_v4().as_bytes(),
-                actor: Actor3d {
-                    id: (1 << 31) + i as u32,
-                    kind: 1,
-                    position: p,
-                    yaw: 0.0,
-                    hp: 30,
-                    max_hp: 30,
-                },
-                body: Body {
-                    position: p,
-                    grounded: true,
-                    ..Default::default()
-                },
-                attack_tick: 0,
-            },));
+            world.npcs.spawn((Npc::zombie(
+                (1 << 31) + i as u32,
+                *uuid::Uuid::new_v4().as_bytes(),
+                p,
+            ),));
         }
         Ok(world)
     }

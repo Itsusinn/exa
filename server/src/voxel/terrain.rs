@@ -78,8 +78,11 @@ pub(super) fn generate(world: &mut VoxelWorld) -> anyhow::Result<()> {
                 world.ensure_column([x, z])?;
             }
         }
-        world.spawn_sites = spawn_sites(&world.terrain);
-        if world.spawn_sites.len() >= 64 {
+        // No provisional origin during expansion. All bootstrap columns
+        // belong exclusively to the existing natural spawn procedure.
+        let sites = spawn_sites(&world.terrain);
+        if sites.len() >= 64 {
+            world.spawn_sites = sites;
             return Ok(());
         }
     }
@@ -159,12 +162,23 @@ impl VoxelWorld {
                 );
             }
         }
+        let zombie = self.spawn_sites.first().and_then(|&spawn| {
+            super::population::zombie_candidate(self.world_seed, c, &staged, &containers, spawn)
+                .filter(|candidate| self.can_populate(candidate))
+        });
         if let Some(start) = start {
             self.towns.commit(start);
         }
         self.terrain.blocks.extend(staged.blocks);
         self.containers
             .extend(containers.into_iter().map(|c| (c.position, c)));
+        if let Some(candidate) = zombie {
+            self.npcs.spawn((super::Npc::zombie(
+                candidate.network_id,
+                candidate.uuid,
+                candidate.position,
+            ),));
+        }
         self.distant.invalidate(c);
         Ok(())
     }

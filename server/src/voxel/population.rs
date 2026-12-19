@@ -9,6 +9,36 @@ const DENSITY_PERCENT: u64 = 50;
 const SPAWN_RADIUS: f32 = 18.0;
 const MAX_ANCHORS: usize = 8;
 
+impl super::VoxelWorld {
+    // Only called with the final staged column. Feet are centred, so the
+    // shared body fits horizontally in one voxel and spans two build cells.
+    pub(super) fn can_populate(&self, candidate: &ZombieCandidate) -> bool {
+        use exa_simulation::{HEIGHT, RADIUS};
+        let ZombieCandidate {
+            network_id,
+            uuid,
+            position: p,
+        } = *candidate;
+        let overlaps = |q: [f32; 3]| {
+            (p[0] - q[0]).abs() < 2. * RADIUS
+                && (p[2] - q[2]).abs() < 2. * RADIUS
+                && (p[1] - q[1]).abs() < HEIGHT
+        };
+        let [x, y, z] = p.map(|v| v.floor() as i32);
+        self.npcs.accepts(network_id, uuid)
+            && !self.saved_players.contains_key(&uuid)
+            && !self.restored_instances.contains(&uuid)
+            && !self.players.iter().any(|(&id, player)| {
+                id == network_id || player.uuid == Some(uuid) || overlaps(player.body.position)
+            })
+            && !self
+                .npcs
+                .nearby(p, 2. * RADIUS)
+                .any(|(_, n)| overlaps(n.body.position))
+            && (y..=y + 1).all(|h| self.terrain.equipment.at_cell([x, h, z]).next().is_none())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ZombieCandidate {
     pub(super) position: [f32; 3],
@@ -162,6 +192,9 @@ fn room_to_move(grid: &Grid, column: [i32; 2], [x, y, z]: [i32; 3]) -> bool {
                 })
         })
 }
+
+#[cfg(test)]
+mod authority;
 
 #[cfg(test)]
 mod tests {

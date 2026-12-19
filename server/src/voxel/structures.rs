@@ -893,6 +893,7 @@ mod tests {
         let catalog = catalog().unwrap();
         for seed in [12345, 17, 200, 91827] {
             let mut w = VoxelWorld::new(seed).unwrap();
+            let initial = w.terrain.columns();
             let mut counts = [0; 2];
             let mut total = [0; 4];
             // Same 1536 m square as expedition_density, with 384 m regions.
@@ -938,6 +939,7 @@ mod tests {
                     }
                 }
             }
+            w.audit_population("village/castle", &initial);
             println!("seed={seed} village/castle={counts:?} ration/water/bandage/tool={total:?}");
         }
     }
@@ -1213,6 +1215,12 @@ mod tests {
     }
     #[test]
     fn structures_are_order_independent_and_preserve_saved_edits() {
+        let guards = |world: &VoxelWorld| {
+            let mut records = world.captured_entities().unwrap();
+            records.retain(|n| n.network_id >= 0x8100_0000);
+            records.sort_by_key(|n| n.network_id);
+            records
+        };
         for site in sites(catalog().unwrap()) {
             let columns = columns(&site);
             let mut a = VoxelWorld::new(12345).unwrap();
@@ -1230,6 +1238,7 @@ mod tests {
                 }
             }
             assert_eq!(a.containers, b.containers);
+            assert_eq!(guards(&a), guards(&b));
             let edited = local(&site, 0, 0, 0);
             a.terrain.set(edited, BASALT);
             let root =
@@ -1244,21 +1253,31 @@ mod tests {
             }
             assert_eq!(a.terrain, loaded.terrain);
             assert_eq!(a.containers, loaded.containers);
+            assert_eq!(guards(&a), guards(&loaded));
             assert_eq!(loaded.terrain.get(edited), BASALT);
 
             // A checkpoint halfway through exploration must not prevent the
             // remaining pieces from matching the original deterministic plan.
-            for &col in &columns[columns.len() / 2..] {
-                a.terrain.unload_column(col);
-                a.containers
-                    .retain(|p, _| [p[0].div_euclid(16), p[2].div_euclid(16)] != col);
+            // Explore only the first half. Unloading terrain and chests
+            // from a full world would orphan live actors in the second half.
+            let mut first = VoxelWorld::new(12345).unwrap();
+            for &col in &columns[..columns.len() / 2] {
+                first.ensure_column(col).unwrap();
             }
-            a.save(&path).unwrap();
+            if first
+                .terrain
+                .has_column([edited[0].div_euclid(16), edited[2].div_euclid(16)])
+            {
+                first.terrain.set(edited, BASALT);
+            }
+            let path = dir.path().join("partial.bin");
+            first.save(&path).unwrap();
             let mut partial = VoxelWorld::load(&path).unwrap();
             for &col in &columns {
                 partial.ensure_column(col).unwrap();
             }
             assert_eq!(partial.containers, b.containers);
+            assert_eq!(guards(&partial), guards(&b));
             for &col in &columns[..columns.len() / 2] {
                 for y in (0..WORLD_HEIGHT).step_by(16) {
                     let o = [col[0] * 16, y, col[1] * 16];

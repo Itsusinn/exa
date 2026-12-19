@@ -564,6 +564,14 @@ mod tests {
     }
 
     #[test]
+    fn keep_preview_does_not_commit_a_guard() {
+        preview_chest(
+            [-385, 34, 198],
+            FurnitureKind::Toolbox.block(FurnitureFacing::PosX),
+        );
+    }
+
+    #[test]
     fn town_preview_renders_warehouse_without_committing_any_inventory() {
         preview_chest(
             [-256, 29, -77],
@@ -601,13 +609,18 @@ mod tests {
         );
         w.apply_distant(outputs);
         assert_eq!(w.containers, before);
+        assert_eq!(w.npcs.len(), 3);
         assert!(!w.terrain.has_column(c) && !path.exists());
         w.save(&path).unwrap();
         let mut w = VoxelWorld::load(&path).unwrap();
         assert_eq!(w.containers, before);
+        assert_eq!(w.npcs.len(), 3);
         assert!(!w.terrain.has_column(c));
         w.ensure_column(c).unwrap();
         assert!(!w.containers[&[x, y, z]].items.is_empty());
+        if c == [-25, 12] {
+            assert_eq!(w.npcs.len(), 4);
+        }
     }
 
     #[test]

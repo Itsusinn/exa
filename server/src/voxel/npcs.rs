@@ -23,6 +23,10 @@ fn cell([x, _, z]: [f32; 3]) -> [i32; 2] {
 pub(super) struct Npcs {
     world: hecs::World,
     cells: HashMap<[i32; 2], Vec<Entity>>,
+    // Stable identities never change with movement or sleep. Restored v2
+    // records are unique, but may occupy either generated namespace.
+    ids: BTreeSet<u32>,
+    uuids: BTreeSet<[u8; 16]>,
     last_emitter: u32,
     #[cfg(test)]
     routes: steering::Stats,
@@ -33,7 +37,15 @@ pub(super) struct Npcs {
 }
 
 impl Npcs {
+    pub(super) fn accepts(&self, id: u32, uuid: [u8; 16]) -> bool {
+        (self.world.len() as usize) < crate::entity_data::MAX_ENTITIES
+            && !self.ids.contains(&id)
+            && !self.uuids.contains(&uuid)
+    }
+
     pub(super) fn spawn(&mut self, (npc,): (Npc,)) -> Entity {
+        self.ids.insert(npc.actor.id);
+        self.uuids.insert(npc.uuid);
         let key = cell(npc.body.position);
         let handle = self.world.spawn((
             npc,
@@ -47,6 +59,8 @@ impl Npcs {
 
     pub(super) fn clear(&mut self) {
         self.world.clear();
+        self.ids.clear();
+        self.uuids.clear();
         self.cells.clear();
         self.last_emitter = 0;
     }
@@ -64,7 +78,12 @@ impl Npcs {
     }
 
     pub(super) fn despawn(&mut self, handle: Entity) {
-        let key = cell(self.npc(handle).body.position);
+        let (key, id, uuid) = {
+            let n = self.npc(handle);
+            (cell(n.body.position), n.actor.id, n.uuid)
+        };
+        self.ids.remove(&id);
+        self.uuids.remove(&uuid);
         self.unlink(key, handle);
         self.world.despawn(handle).expect("indexed NPC");
     }
@@ -93,6 +112,10 @@ impl Npcs {
         self.world.query::<&Npc>()
     }
 
+    #[cfg(test)]
+    pub(super) fn visits(&self) -> usize {
+        self.visits.load(std::sync::atomic::Ordering::Relaxed)
+    }
     #[cfg(test)]
     pub(super) fn len(&self) -> u32 {
         self.world.len()

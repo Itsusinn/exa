@@ -324,6 +324,7 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     );
     loaded.ensure_column(other).unwrap();
     loaded.ensure_column(c).unwrap();
+    assert_eq!(loaded.npcs.len(), w.npcs.len());
     assert!(!loaded.containers.contains_key(&TOOL));
     loaded.save(&path).unwrap();
     assert_eq!(fs::read(path.with_extension("v24.bak")).unwrap(), bytes);
@@ -448,6 +449,7 @@ fn expedition_density() {
     use std::collections::HashSet;
     for seed in [12345, 17, 200, 91827] {
         let mut world = VoxelWorld::new(seed).unwrap();
+        let initial = world.terrain.columns();
         let mut towns = 0;
         let mut buildings = 0;
         let mut containers = 0;
@@ -533,6 +535,7 @@ fn expedition_density() {
             }
         }
         assert!(towns > 0);
+        world.audit_population("town", &initial);
         println!("seed={seed} towns={towns}/64 area={area} lots={buildings} containers={containers} ration/water/bandage/tool={totals:?}");
     }
 }

@@ -2471,3 +2471,164 @@ async fn road_bridge_and_steps_sync_over_quic() {
     .await
     .expect("bridge walk timed out");
 }
+
+#[tokio::test]
+async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart() {
+    const ID: u32 = 0x817e780c;
+    const EAST: &str = "/tp -379.5 34 201.5";
+    fn guard(s: &Snapshot3d) -> Option<Actor3d> {
+        let mut found = s.actors.iter().filter(|a| a.id == ID);
+        let actor = found.next().cloned();
+        assert!(found.next().is_none());
+        actor
+    }
+    async fn travel(
+        send: &mut quinn::SendStream,
+        recv: &mut quinn::RecvStream,
+        text: &str,
+        x: f32,
+    ) -> Snapshot3d {
+        write_message(send, &ClientMessage::Chat3d { text: text.into() })
+            .await
+            .unwrap();
+        loop {
+            let s = snapshot(recv, 0).await;
+            if (s.body.position[0] - x).abs() < 0.1 {
+                return s;
+            }
+        }
+    }
+    async fn fight(
+        recv: &mut quinn::RecvStream,
+        mut attack: Option<&mut quinn::SendStream>,
+    ) -> Vec<Actor3d> {
+        let mut hits = vec![];
+        let mut seq = 0;
+        let mut hp = 30;
+        loop {
+            let s = snapshot(recv, seq).await;
+            let Some(a) = guard(&s) else {
+                assert_eq!(hp, 10);
+                assert!(s.body.position[0] < -370. && s.hp > 0);
+                return hits;
+            };
+            if a.hp != hp {
+                assert_eq!(a.hp, hp - 10);
+                hp = a.hp;
+                hits.push(a.clone());
+            }
+            if let Some(tx) = attack.as_deref_mut() {
+                if exa_simulation::distance(a.position, s.body.position) < 2.45 {
+                    seq += 1;
+                    write_message(
+                        tx,
+                        &ClientMessage::Input3d {
+                            generation: 0,
+                            seq,
+                            input: PlayerInput {
+                                yaw: -std::f32::consts::FRAC_PI_2,
+                                pitch: -0.35,
+                                attack: true,
+                                ..Default::default()
+                            },
+                        },
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/r4-e2")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("world.bin");
+    tokio::time::timeout(Duration::from_secs(45), async {
+        for restarted in [false, true] {
+            let world = VoxelWorld::open_or_create(&path, GameMode::Sandbox).unwrap();
+            let manager = Arc::new(Mutex::new(world));
+            let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+            let address = endpoint.local_addr().unwrap();
+            let (stop, stopped) = oneshot::channel();
+            let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
+                let _ = stopped.await;
+            }));
+            let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let (mut s1, mut r1) = c1.open_bi().await.unwrap();
+            let (mut s2, mut r2) = c2.open_bi().await.unwrap();
+            login_uuid(&mut s1, &mut r1, "Hunter", [1; 16]).await;
+            login_uuid(&mut s2, &mut r2, "Scout", [2; 16]).await;
+            if !restarted {
+                // Wait behind the solid west wall while the other player
+                // approaches from outside sight. Both receive the same ID.
+                let scout = travel(&mut s2, &mut r2, "/tp -387.5 34 201.5", -387.5).await;
+                let hunter = travel(&mut s1, &mut r1, "/tp -370.5 34 201.5", -370.5).await;
+                for s in [&scout, &hunter] {
+                    let actor = guard(s).unwrap();
+                    assert_eq!((actor.kind, actor.hp, actor.max_hp), (1, 30, 30));
+                    assert!(exa_simulation::distance(actor.position, [-384.5, 34., 201.5]) < 0.01);
+                }
+                for _ in 0..16 {
+                    assert!(
+                        exa_simulation::distance(
+                            guard(&snapshot(&mut r1, 0).await).unwrap().position,
+                            [-384.5, 34., 201.5]
+                        ) < 0.01
+                    );
+                }
+                travel(&mut s1, &mut r1, EAST, -379.5).await;
+                let (a, b) = tokio::join!(fight(&mut r1, Some(&mut s1)), fight(&mut r2, None));
+                assert_eq!(a, b);
+                assert!(a.iter().all(|n| n.position[0] > -384.));
+                println!("shared hits={a:?}");
+                write_message(
+                    &mut s1,
+                    &ClientMessage::Chat3d {
+                        text: "/spawn".into(),
+                    },
+                )
+                .await
+                .unwrap();
+                while snapshot(&mut r1, 0).await.body.position[0] < 0. {}
+                for _ in 0..16 {
+                    assert!(guard(&snapshot(&mut r1, 0).await).is_none());
+                }
+                let returned = travel(&mut s1, &mut r1, EAST, -379.5).await;
+                assert!(guard(&returned).is_none());
+                c1.close(0u32.into(), b"reconnect");
+                while manager.lock().await.player_count() != 1 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
+                let (mut s3, mut r3) = c3.open_bi().await.unwrap();
+                login_uuid(&mut s3, &mut r3, "Hunter", [1; 16]).await;
+                let s = snapshot(&mut r3, 0).await;
+                assert!((s.body.position[0] + 379.5).abs() < 0.1 && guard(&s).is_none());
+                c3.close(0u32.into(), b"done");
+            } else {
+                for _ in 0..16 {
+                    for (rx, x) in [(&mut r1, -379.5), (&mut r2, -387.5)] {
+                        let s = snapshot(rx, 0).await;
+                        assert!((s.body.position[0] - x).abs() < 0.1 && guard(&s).is_none());
+                    }
+                }
+                assert_eq!(
+                    manager.lock().await.terrain.get([-385, 34, 198]),
+                    FurnitureKind::Toolbox.block(FurnitureFacing::PosX)
+                );
+                c1.close(0u32.into(), b"done");
+            }
+            c2.close(0u32.into(), b"done");
+            while manager.lock().await.player_count() != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop.send(()).unwrap();
+            server.await.unwrap().unwrap();
+            assert!(path.exists());
+        }
+    })
+    .await
+    .expect("guard lifecycle timed out");
+}

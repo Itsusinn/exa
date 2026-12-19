@@ -22,6 +22,7 @@ use std::{
 const TOOLBOX: [i32; 3] = [-256, 29, -77];
 const FEET: [[f32; 3]; 2] = [[-253.5, 29., -76.5], [-254.5, 29., -75.5]];
 const ROLES: [u8; 2] = [1, 2];
+const WAREHOUSE_GUARD: u32 = 0x817f07fb;
 
 fn hex(instance: ItemInstance) -> String {
     uuid::Uuid::from_bytes(instance.uuid).simple().to_string()
@@ -54,7 +55,132 @@ fn rows(bag: &PlayerInventory) -> Value {
     Value::Array(result)
 }
 
-fn checkpoint(dir: &Path) -> Result<VoxelWorld> {
+// This R3 race deliberately starts both survivors at 2 HP. An earlier
+// visitor must now fight the actual warehouse guard before that checkpoint.
+// Leave stock, all other NPCs and both entrants' starter kits intact.
+fn clear_warehouse(world: &mut VoxelWorld) -> Result<()> {
+    let visitor = 3;
+    let (tx, mut rx) = mpsc::channel(128);
+    world.register_at(visitor, tx, FEET[0])?;
+    let before = world.npcs.len();
+    let stock = world.containers.clone();
+    let mut hits = vec![];
+    for seq in 1..=90 {
+        let Some(actor) = world
+            .npcs
+            .nearby(FEET[0], 4.)
+            .find(|(_, n)| n.actor.id == WAREHOUSE_GUARD)
+            .map(|(_, n)| n.actor.clone())
+        else {
+            break;
+        };
+        if hits.last() != Some(&actor.hp) {
+            hits.push(actor.hp);
+        }
+        let [x, _, z] = world.players[&visitor].body.position;
+        world.input_for_life(
+            visitor,
+            1,
+            seq,
+            PlayerInput {
+                attack: true,
+                yaw: (actor.position[0] - x).atan2(z - actor.position[2]),
+                pitch: -0.35,
+                ..Default::default()
+            },
+        )?;
+        world.tick();
+        while rx.try_recv().is_ok() {}
+    }
+    assert_eq!(hits, [30, 20, 10]);
+    assert!(world.players[&visitor].hp > 0);
+    world.unregister_player(visitor);
+    assert_eq!(world.npcs.len() + 1, before);
+    assert!(!world
+        .npcs
+        .all()
+        .iter()
+        .any(|n| n.actor.id == WAREHOUSE_GUARD));
+    assert_eq!(world.containers, stock);
+    Ok(())
+}
+
+#[test]
+fn warehouse_fight_precedes_dehydration_fixture() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/r4-e2");
+    fs::create_dir_all(&root)?;
+    let dir = tempfile::tempdir_in(root)?;
+    let (mut world, mut receivers) = checkpoint(dir.path())?;
+    assert_eq!(world.saved_players.len(), 2);
+    let stock = world.containers.clone();
+    let kits = ROLES.map(|id| world.players[&u32::from(id)].inventory.clone());
+    let start = world.tick;
+    let grace = u64::from(world.needs_view(&world.players[&1]).damage_in) * TICKS_PER_SECOND;
+    assert_eq!(grace, 60 * TICKS_PER_SECOND);
+    for elapsed in 1..=grace {
+        world.tick();
+        assert_eq!(world.tick, start + elapsed);
+        assert_eq!(
+            world.player_count(),
+            ROLES.len(),
+            "online at tick {elapsed}"
+        );
+        assert!(!world
+            .npcs
+            .all()
+            .iter()
+            .any(|n| n.actor.id == WAREHOUSE_GUARD));
+        for ((role, rx), kit) in ROLES.into_iter().zip(&mut receivers).zip(&kits) {
+            let id = u32::from(role);
+            let p = &world.players[&id];
+            assert_eq!(p.uuid, Some([role; 16]));
+            let mut snapshots = 0;
+            while let Ok(message) = rx.try_recv() {
+                if let ServerMessage::World3d(snapshot) = message {
+                    snapshots += 1;
+                    assert_eq!(snapshot.hp, p.hp);
+                    assert_eq!(snapshot.inventory, p.inventory);
+                    assert_eq!(snapshot.survival, world.survival_view(p));
+                }
+            }
+            assert_eq!(snapshots, 1, "id={id} tick={elapsed}");
+            let needs = world.needs_view(p);
+            assert_eq!(needs.water, 0);
+            assert!(needs.food > 0);
+            assert_eq!(p.life.generation, 1);
+            if elapsed < grace {
+                assert_eq!(p.life_phase(), LifePhase::Alive);
+                assert_eq!(p.death_cause, None);
+                assert_eq!(p.hp, 2, "id={id} tick={elapsed}");
+                assert_eq!(&p.inventory, kit);
+                assert_eq!(
+                    u64::from(needs.damage_in),
+                    (grace - elapsed).div_ceil(TICKS_PER_SECOND)
+                );
+            } else {
+                assert!(world.awaiting_successor(id));
+                assert_eq!(p.life.died_at, Some(world.clock));
+                assert_eq!(p.death_cause, Some(DeathCause::Dehydration));
+                assert_eq!(p.hp, 0);
+                assert!(p.inventory.slots.iter().all(Option::is_none));
+                let drops = world.survival_view(p).unwrap().remains;
+                assert_eq!(drops.len(), ROLES.len());
+                let own = drops
+                    .iter()
+                    .find(|bag| bag.position == p.body.position)
+                    .unwrap();
+                assert_eq!(usize::from(own.stacks), kit.slots.iter().flatten().count());
+            }
+            if elapsed >= grace - 1 {
+                println!("elapsed={elapsed} tick={} online={} id={id} hp={} phase={:?} cause={:?} damage_in={}s",world.tick,world.player_count(),p.hp,p.life_phase(),p.death_cause,needs.damage_in);
+            }
+        }
+    }
+    assert_eq!(world.containers, stock);
+    Ok(())
+}
+
+fn checkpoint(dir: &Path) -> Result<(VoxelWorld, [mpsc::Receiver<ServerMessage>; 2])> {
     let path = dir.join("world3d.bin");
     let mut world = VoxelWorld::new(12345)?;
     world.mode = GameMode::Survival;
@@ -64,8 +190,9 @@ fn checkpoint(dir: &Path) -> Result<VoxelWorld> {
             world.ensure_column([x, z])?;
         }
     }
-    let (tx, _rx) = mpsc::channel(128);
-    for (role, feet) in ROLES.into_iter().zip(FEET) {
+    clear_warehouse(&mut world)?;
+    let peers = ROLES.map(|_| mpsc::channel(128));
+    for ((role, feet), (tx, _)) in ROLES.into_iter().zip(FEET).zip(&peers) {
         let uuid = [role; 16];
         fs::write(
             dir.join(format!("{role}.uuid")),
@@ -93,7 +220,7 @@ fn checkpoint(dir: &Path) -> Result<VoxelWorld> {
     let loot = entry.instance.unwrap();
     assert!((12..=48).contains(&loot.durability));
     let mut starters = Vec::new();
-    for (role, feet) in ROLES.into_iter().zip(FEET) {
+    for ((role, feet), (tx, _)) in ROLES.into_iter().zip(FEET).zip(&peers) {
         let id = u32::from(role);
         world.register_profile(id, [role; 16], format!("Expedition{role}"), tx.clone())?;
         let p = &world.players[&id];
@@ -130,7 +257,7 @@ fn checkpoint(dir: &Path) -> Result<VoxelWorld> {
             "feet": FEET, "box": TOOLBOX
         }))?,
     )?;
-    Ok(world)
+    Ok((world, peers.map(|(_, rx)| rx)))
 }
 
 // Reopen only after the server has drained its queues and released the lock.
@@ -330,7 +457,7 @@ fn expedition_graphics() -> Result<()> {
         server.display(),
         godot.display()
     );
-    let initial = checkpoint(&dir)?;
+    let (initial, _receivers) = checkpoint(&dir)?;
     round(root, &dir, &godot, &server, "live")?;
     audit(&dir, &["live", "reconnect"], &initial)?;
     round(root, &dir, &godot, &server, "reopen")?;

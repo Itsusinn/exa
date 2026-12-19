@@ -7,6 +7,7 @@ use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
 
 pub const DATA_VERSION: u32 = 2;
+pub(crate) const MAX_ENTITIES: usize = 10_000;
 const MAGIC: &[u8; 8] = b"DNGENT01";
 
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -183,7 +184,7 @@ impl EntityArchive {
             "missing entity chunks"
         );
         anyhow::ensure!(
-            self.chunks.iter().map(|c| c.entities.len()).sum::<usize>() <= 10_000,
+            self.chunks.iter().map(|c| c.entities.len()).sum::<usize>() <= MAX_ENTITIES,
             "too many living entities"
         );
         let mut chunks = HashSet::new();
