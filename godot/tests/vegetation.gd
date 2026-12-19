@@ -1,5 +1,5 @@
 extends SceneTree
-## Deterministic display regression, independent of terrain generation and GPU.
+## Synthetic sections. MultiMesh transform readback needs a graphics driver.
 const View = preload("res://src/vegetation_view.gd")
 var scene: Node3D
 var view: View
@@ -27,6 +27,23 @@ func _drain() -> void:
 		_check(view.instances <= View.MAX_INSTANCES and view.batches.size() <= View.MAX_BATCHES,"Resident caps")
 		if view.pending.is_empty(): return
 	_check(false,"Vegetation uploads did not settle")
+
+func _check_ground_meshes() -> void:
+	var triangles := {"pebble":12,"litter":10,"straw":16,"rush":20,"frost_rock":15}
+	for kind in triangles:
+		var mesh: ArrayMesh = view.meshes[kind]
+		var material: ShaderMaterial = mesh.surface_get_material(0)
+		var wind: float = material.get_shader_parameter("bend")
+		var positions: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		_check(positions.size()==triangles[kind]*3,"Ground triangle count "+kind)
+		# Worst-case yaw, instance scale, anchor jitter and wind. Equipment
+		# exclusions consider only the air cell directly above this face.
+		var rooted := false
+		for p in positions:
+			rooted = rooted or p.y <= 0.0
+			_check(Vector2(p.x,p.z).length()*1.2 + 0.08 + wind < 0.5 and p.y*1.2 < 1.0,
+				"Single-cell clearance "+kind)
+		_check(rooted,"Touches the supporting face "+kind)
 
 func _run() -> void:
 	scene = load("res://scenes/main.tscn").instantiate()
@@ -146,6 +163,7 @@ func _run() -> void:
 	_drain()
 	_check(view.capped and view.instances == View.MAX_INSTANCES,"Dense fixture hits total cap")
 	_check(view.meshes.size() == View.KINDS.size(),"Shared mesh per kind")
+	_check_ground_meshes()
 	print("Vegetation ",view.stats())
 	scene.state = {"generation":1}
 	scene._clear_world()

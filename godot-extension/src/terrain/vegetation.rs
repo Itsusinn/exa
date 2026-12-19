@@ -1,7 +1,7 @@
 use exa_client::session::Model;
 use exa_protocol::{
     AIR, BASALT, BIRCH_LEAVES, CLAY, DIRT, GRASS, GRAVEL, LEAVES, MOSS_STONE, PINE_LEAVES, SAND,
-    SANDSTONE, STONE,
+    SANDSTONE, SNOW, STONE,
 };
 use godot::prelude::*;
 use std::collections::BinaryHeap;
@@ -16,10 +16,13 @@ enum Kind {
     Shrub,
     Pebble,
     Litter,
+    Straw,
+    Rush,
+    FrostRock,
 }
 use Kind::*;
 
-const TYPES: [(&str, usize); 8] = [
+const TYPES: [(&str, usize); 11] = [
     ("broadleaf", 128),
     ("birch", 128),
     ("pine", 128),
@@ -28,6 +31,9 @@ const TYPES: [(&str, usize); 8] = [
     ("shrub", 12),
     ("pebble", 24),
     ("litter", 48),
+    ("straw", 22),
+    ("rush", 36),
+    ("frost_rock", 16),
 ];
 
 // Doubled world coordinates preserve exact face centres and distinguish all axes.
@@ -53,7 +59,13 @@ fn leaf(block: u8) -> Option<Kind> {
     }
 }
 
-fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32) -> Option<Kind> {
+fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32, wet: bool) -> Option<Kind> {
+    // Offset overlapping patch scales across section boundaries. Only compute
+    // the noise on the surfaces that need it.
+    let patch = || {
+        hash([x.div_euclid(6), 1, z.div_euclid(6)]) % 44
+            + hash([(x + 1).div_euclid(3), 2, (z - 1).div_euclid(3)]) % 29
+    };
     match block {
         GRASS | DIRT => {
             // Stop at the first obstruction. Never infer canopy through a roof or missing section.
@@ -71,9 +83,7 @@ fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32) -> Option<Kind>
             if block == DIRT {
                 return (roll < 6).then_some(Pebble);
             }
-            // Overlap two offset patch scales to break up straight edges across sections.
-            let patch = hash([x.div_euclid(6), 1, z.div_euclid(6)]) % 44
-                + hash([(x + 1).div_euclid(3), 2, (z - 1).div_euclid(3)]) % 29;
+            let patch = patch();
             match roll {
                 0..=2 if patch > 24 => Some(Shrub),
                 3..=11 if patch > 42 => Some(Flower),
@@ -81,10 +91,16 @@ fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32) -> Option<Kind>
                 _ => None,
             }
         }
+        // Reuse V4's four horizontal neighbours. Water above the surface
+        // already excludes it; ice and unknown cells do not form banks.
+        SAND | CLAY | GRAVEL if wet && roll < 42 => Some(Rush),
+        CLAY if roll < 10 + patch() / 3 => Some(Rush),
+        SAND if !wet && roll >= 2 && roll < 4 + patch() / 5 => Some(Straw),
+        SNOW if roll < 4 + patch() / 9 => Some(FrostRock),
         GRAVEL if roll < 14 => Some(Pebble),
         MOSS_STONE if roll < 9 => Some(Pebble),
         STONE | BASALT | SANDSTONE if roll < 4 => Some(Pebble),
-        SAND | CLAY if roll < 2 => Some(Pebble),
+        SAND if roll < 2 => Some(Pebble),
         _ => None,
     }
 }
@@ -97,6 +113,7 @@ impl Anchors {
         block: u8,
         neighbors: [u8; 6],
         mask: u8,
+        wet: bool,
     ) {
         let candidates = if leaf(block).is_some() {
             mask
@@ -113,12 +130,13 @@ impl Anchors {
                     cell,
                     exa_client::mesh::NORMALS[face].map(|n| n as i32),
                     block,
+                    wet,
                 );
             }
         }
     }
 
-    fn consider(&mut self, model: &Model, cell: Point, normal: Point, block: u8) {
+    fn consider(&mut self, model: &Model, cell: Point, normal: Point, block: u8, wet: bool) {
         let centre = std::array::from_fn(|i| cell[i] * 2 + 1 + normal[i]);
         let sample = hash(centre);
         let roll = sample % 100;
@@ -132,7 +150,7 @@ impl Anchors {
             if normal != [0, 1, 0] || roll >= 78 {
                 return;
             }
-            let Some(kind) = ground(model, cell, block, roll) else {
+            let Some(kind) = ground(model, cell, block, roll, wet) else {
                 return;
             };
             kind
@@ -172,7 +190,10 @@ impl Anchors {
             for (out, (sample, centre)) in packed.as_mut_slice().iter_mut().zip(bucket) {
                 let mut p = centre.map(|v| v as f32 * 0.5);
                 // Keep shrubs centred for maximum clearance after rotation and scaling.
-                if matches!(name, "grass" | "flower" | "pebble" | "litter") {
+                if matches!(
+                    name,
+                    "grass" | "flower" | "pebble" | "litter" | "straw" | "rush" | "frost_rock"
+                ) {
                     let offset = |byte: u8| (f32::from(byte) - 127.5) / 1600.0;
                     p[0] += offset((sample >> 8) as u8);
                     p[2] += offset((sample >> 16) as u8);
@@ -271,8 +292,50 @@ mod tests {
     }
 
     #[test]
+    fn ground_variants_require_known_air_and_follow_bank_edits_across_columns() {
+        for (block, kind) in [(SAND, Straw), (CLAY, Rush), (SNOW, FrostRock)] {
+            let mut model = floor(4, block);
+            let anchors = points(&model, kind);
+            assert!(!anchors.is_empty());
+            for cover in [WATER, STONE, AIR] {
+                for x in -16..0 {
+                    for z in -16..0 {
+                        model.terrain.set([x, 5, z], cover);
+                    }
+                }
+                let updated = points(&model, kind);
+                if cover == AIR {
+                    assert_eq!(updated, anchors);
+                } else {
+                    assert!(updated.is_empty());
+                }
+            }
+        }
+        let mut model = floor(4, SAND);
+        let dry = points(&model, Straw);
+        assert!(points(&model, Rush).is_empty());
+        assert!(model.terrain.apply_chunk([0, 0, -16], &[AIR; 4096]));
+        for neighbor in [WATER, exa_protocol::ICE, AIR] {
+            for z in -16..0 {
+                model.terrain.set([0, 4, z], neighbor);
+            }
+            let reeds = points(&model, Rush);
+            if neighbor == WATER {
+                assert!(!reeds.is_empty());
+                assert!(reeds.iter().all(|(_, p)| p[0] == -1));
+                assert!(points(&model, Straw).iter().all(|(_, p)| p[0] != -1));
+            } else {
+                assert!(reeds.is_empty());
+                assert_eq!(points(&model, Straw), dry);
+            }
+        }
+    }
+
+    #[test]
     fn per_kind_caps_keep_the_same_subset_in_reverse_order() {
-        for kind in [Broadleaf, Birch, Pine, Grass, Flower, Shrub, Pebble, Litter] {
+        for kind in [
+            Broadleaf, Birch, Pine, Grass, Flower, Shrub, Pebble, Litter, Straw, Rush, FrostRock,
+        ] {
             let mut a = Anchors::default();
             let mut b = Anchors::default();
             for i in 0..512 {

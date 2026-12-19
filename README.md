@@ -127,7 +127,23 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 透明水面保留太阳高光，V9 近水按波纹方向、昼夜和云雨近似天空反射，降低 GI 恢复时的明暗跳变。没有精确的云层和岸边倒影。工业金属保留 [Godot 屏幕空间反射](https://docs.godotengine.org/en/stable/tutorials/3d/environment_and_post_processing.html#screen-space-reflections-ssr)，只能反映屏幕内可见的不透明几何，屏外物体和透明水面不会出现在 SSR 中。
 
+## 村庄、城堡与地表细节
+
+新探索的村庄有带石脚和挑檐的门廊，木屋可看见烟囱，会堂有横向屋脊和小山墙。城门上方加了有顶木廊，沿城墙可见扶壁、垛口和木铺面。构件都是可采掘的普通方块，门窗留空。旧存档已探索的部分保留原样，跨探索边界的建筑可能混有两代外观。要看完整的新样式，请去未探索区域或另开世界。
+
+近看可见沙上的干草、黏土与水岸的灯心草、雪地露出的岩块，以及林下散落的枯叶和碎石。它们根据客户端已知的方块和邻水情况分布，也会出现在材料相同的人造地面。小物仅供显示，沿用 `EXA_VEGETATION=0` 总开关，关闭后建筑不变。
+
 ## 验证
+
+**V10 建筑与地表**　在 Windows 按上文安装 Godot，执行 `just check`、`just test`、`just build` 和 `godot --headless --path godot --import`。结构回归使用 `res://tests/structures.gd`。植被缓存、着色器和占地回归分别用下方的图形参数运行 `vegetation.gd`、`vegetation_shader.gd` 和 `vegetation_world.gd -- --tank-only`，缓存测试的 MultiMesh 变换读回需要图形驱动。下面的实景短测独立创建世界和设置，使用默认种子、V9 高档与固定早晨光照。逐条运行并检查日志，如出现设备丢失或驱动错误立即停止。
+
+```powershell
+$view = @('--path','godot','--audio-driver','Dummy','--disable-vsync','--max-fps','60','--accurate-breadcrumbs','--resolution','1280x800')
+godot @view --script res://tests/review_v10.gd -- --sites
+godot @view --script res://tests/review_v10.gd
+```
+
+`V10_PATH` 指向 `target/v10/` 下本次村庄与城堡或四种地表的截图目录。`V10_COST` 分列当前近区主体网格和驻留植被的三角形数、植被批次和实例数。对照旧版时在旧源码中使用同一份测试脚本，分别构建对应的扩展，不能复用已探索世界。
 
 **V9 光影短测**　在 Windows 桌面完成 `just build` 和 `godot --headless --path godot --import`，使用干净的 EXA/CDDA 环境。下列命令逐条运行，逐次检查退出码和日志，出现设备丢失或驱动错误立即停止。把 `EXA_V9` 改为 `0` 后重复前两项，比较同机位 PNG、GPU 耗时和河面逐帧 `river.csv`。每次在 `target/v9/` 创建独立世界、身份、证书和设置。最后一项沿用 V8 的输出目录、采样帧数与断言，仅显式选择诊断限帧。
 

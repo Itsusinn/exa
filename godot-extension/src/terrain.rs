@@ -213,6 +213,8 @@ impl GameBridge {
 }
 
 // COLOR.a in voxel.gdshader. Reserve 255 for surfaces without near terrain data.
+const BESIDE_WATER: u8 = 1 << 5;
+
 fn terrain_tag(neighbors: [u8; 6], block: u8) -> u8 {
     use exa_protocol::{AIR, GRASS, MOSS_STONE, WATER};
     if matches!(block, AIR | WATER) || block >= 31 || !exa_protocol::valid_block(block) {
@@ -221,7 +223,7 @@ fn terrain_tag(neighbors: [u8; 6], block: u8) -> u8 {
     let mut tag = block;
     for i in [0, 1, 4, 5] {
         tag |= match neighbors[i] {
-            WATER => 1 << 5,
+            WATER => BESIDE_WATER,
             MOSS_STONE => 1 << 7,
             _ => 0,
         };
@@ -258,7 +260,7 @@ fn terrain_surfaces(
         |cell, block, neighbors, mask| {
             let tag = terrain_tag(neighbors, block);
             tags.resize(tags.len() + mask.count_ones() as usize, tag);
-            anchors.consider_faces(model, cell, block, neighbors, mask);
+            anchors.consider_faces(model, cell, block, neighbors, mask, tag & BESIDE_WATER != 0);
         },
     );
     (solid, water, anchors, tags)

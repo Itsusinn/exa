@@ -2,7 +2,8 @@ extends Node
 ## Only resident near meshes own batches. A section keeps its source anchors
 ## across display toggles, never across voxel invalidation or fallback handoff.
 const Assets = preload("res://src/vegetation_assets.gd")
-const KINDS := ["broadleaf","birch","pine","grass","flower","shrub","pebble","litter"]
+const KINDS := ["broadleaf","birch","pine","grass","flower","shrub","pebble","litter",
+	"straw","rush","frost_rock"]
 const MAX_PER_BATCH := 256
 const MAX_BATCHES := 512
 const MAX_INSTANCES := 16384

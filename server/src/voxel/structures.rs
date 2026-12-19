@@ -431,6 +431,106 @@ mod tests {
         }
     }
     #[test]
+    fn windows_porticoes_and_wall_walks_follow_authoritative_voxels() {
+        for site in sites(catalog().unwrap()) {
+            let mut grid = Grid::unknown();
+            for col in columns(&site) {
+                ensure_column(&mut grid, 12345, col).unwrap();
+            }
+            let cell = |x, y, z| local(&site, x, y, z);
+            let passage = |x, y, z| {
+                let [a, b, c] = cell(x, y, z);
+                assert!(grid.solid([a, b - 1, c]));
+                let feet = [a as f32 + 0.5, b as f32, c as f32 + 0.5];
+                assert!(
+                    !exa_simulation::overlaps(feet, &|p| grid.solid(p)),
+                    "{feet:?}"
+                );
+            };
+            let sight = |x, y, from, to| {
+                let eye = |z| cell(x, y, z).map(|v| v as f32 + 0.5);
+                exa_simulation::clear_line_grid(eye(from), eye(to), &grid)
+            };
+            if site.definition.id == "castle" {
+                for x in -2..=2 {
+                    for z in -1..=20 {
+                        passage(x, 1, z);
+                    }
+                    assert!(sight(x, 9, -2, 2));
+                }
+                assert!(!sight(3, 9, -2, 2));
+                for x in -13..=13 {
+                    passage(x, 7, 17);
+                    passage(x, 7, -17);
+                }
+                assert_eq!(grid.get(cell(0, 6, 19)), SANDSTONE);
+            } else {
+                for sign in [-1, 1] {
+                    for center in [-11, 11] {
+                        for dx in -1..=1 {
+                            for z in 3..=10 {
+                                passage(center + dx, 1, sign * z);
+                            }
+                            assert!(sight(center + dx, 2, sign * 13, sign * 17));
+                        }
+                        assert!(!sight(center + 3, 2, sign * 13, sign * 17));
+                        assert_eq!(grid.get(cell(center + 2, 2, sign * 5)), PINE_WOOD);
+                    }
+                }
+            }
+        }
+    }
+
+    // A neighbour may still contain the old roof, or have been excavated.
+    // Flood only within each new column: every piece of masonry and timber
+    // must have a face-connected path to its own terrace.
+    #[test]
+    fn new_columns_do_not_need_support_from_unexplored_or_legacy_neighbours() {
+        for site in sites(catalog().unwrap()) {
+            for col in columns(&site) {
+                let blocks = super::super::build_column(12345, col).unwrap();
+                let mut pending = Vec::new();
+                let mut unsupported = std::collections::HashSet::new();
+                for x in 0..16 {
+                    for z in 0..16 {
+                        let wx = col[0] * 16 + x;
+                        let wz = col[1] * 16 + z;
+                        if (wx - site.center[0]).abs().max((wz - site.center[1]).abs()) > 20 {
+                            continue;
+                        }
+                        for y in 0..=24 {
+                            let i = x + 16 * (z + 16 * (site.ground + y));
+                            if !matches!(blocks[i as usize], AIR | WATER) {
+                                if y == 0 {
+                                    pending.push([x, y, z]);
+                                } else {
+                                    unsupported.insert([x, y, z]);
+                                }
+                            }
+                        }
+                    }
+                }
+                while let Some(p) = pending.pop() {
+                    for axis in 0..3 {
+                        for offset in [-1, 1] {
+                            let mut next = p;
+                            next[axis] += offset;
+                            if unsupported.remove(&next) {
+                                pending.push(next);
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    unsupported.is_empty(),
+                    "{col:?} {:?}",
+                    unsupported.iter().next()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn structure_sites_emit_fixture_and_have_accessible_interiors() {
         let c = catalog().unwrap();
         let mut fixtures = Vec::new();

@@ -56,7 +56,8 @@ func leave(name: String) -> void:
 func shade(name: String) -> float:
 	await sample(name)
 	check(scene.environment.sky == cycle and scene.environment.tonemap_exposure == 1.0, "sky or exposure changed")
-	check(phase.vegetation.instances == 6575 and phase.near_nodes == 143, "forest geometry changed")
+	# V10 at the forest camera: 185 straw + 28 rush - 2 pebbles.
+	check(phase.vegetation.instances == 6786 and phase.near_nodes == 143, "forest geometry changed")
 	check(phase.shadow_distance == (48 if name == "low" else 100), "shadow lifecycle")
 	check(phase.sdfgi == (name not in ["low","gi_off"]), "GI lifecycle")
 	var image := Image.load_from_file(folder.path_join(name+".png"))

@@ -28,4 +28,6 @@
 
 世界仍以普通方块保存结构，不另存结构实例。生成只写当前未探索区块；不要借此覆盖既有建筑。更新 JSON 会改变尚未生成的部分，旧探索边界可能出现接缝；需要调整布局时应在独立新世界检查完整效果。
 
+V10 沿用原选址、结构半径、模板池、旋转、地坪和门窗位置。村屋和会堂的正门在本地 Z=4，门廊在 Z=5–6，中央 X=−1 至 1 留空三格高。城门保留五格宽入口，墙道在 Y=7，中央行人通道上方不横跨垛口。改动后需检查各方向的通路与视线。结构测试还在默认种子的正负坐标样点逐列检查，要求地坪以上的实心构件通过面相邻方块连接到本列地坪，避免仅依靠相邻旧列中可能不存在的支撑。此检查不保证两代外观完全相同，也不限制玩家拆除方块。
+
 设计参考：[Minecraft 结构定义](https://minecraft.wiki/w/Structure_definition)、[原版村庄定义](https://raw.githubusercontent.com/misode/mcmeta/data/data/minecraft/worldgen/structure/village_plains.json)、[原版村庄结构集](https://raw.githubusercontent.com/misode/mcmeta/data/data/minecraft/worldgen/structure_set/villages.json)。这里的模板为本项目编写，不包含 Minecraft 模型或贴图。
