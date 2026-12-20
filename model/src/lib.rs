@@ -1,6 +1,7 @@
-//! World time, industrial facts, design constraints, vehicle assemblies and geometry
-//! shared without game messages.
+//! World time, industrial facts, design constraints, vehicle assemblies, geometry
+//! and survivor communities shared without game messages.
 pub mod block;
+pub mod community;
 mod distillation;
 pub mod equipment;
 pub mod furniture;
