@@ -1,0 +1,283 @@
+# R10-A1 测试行为对照表
+
+基线为 `Itsusinn/exa-r6-industry` 的 `272f2f876c93a743db2b90626e43be11a85e5a2f`，协议 35、世界 v28、工业 v8。**本次只做静态盘点，未执行测试、构建、导出或图形验收。** 「现有」描述源码检查的条件，历史结果单列。目标列是 R10 后继测试计划，按职责描述，不指定新框架或新命令。现有测试全部保留。以后只有另获授权，且逐项验证行为等价或确认职责确已消失，才可退役。迁移时保留输入、失败反例、可观察结果和运行环境，不能用无头通过抵扣图形或人工验收。
+
+## 使用方法
+
+- [从源码运行](../../README.md#从源码运行)及[验证](../../README.md#验证)给出完整步骤。Windows，Godot 4.7.2，正式 [godot 工程](../../godot/project.godot) 与本树匹配的 [GDExtension](../../godot/exa.gdextension)。先关闭占用 DLL 的实例，`just build` 后导入。大型 Cargo 操作串行、`--jobs 2`，不用 WASM。使用 `target/` 下独立世界、证书、身份、设置与独立端口，按手册隔离用户目录，绝不复用真实存档。
+- 下表的 **H** 表示无头检查，**G** 表示实际图形会话，按相应步骤使用 Forward+。小写配方名按 `just godot-` 加该名称执行，例如 `H smoke` 对应 `just godot-smoke`。工业表运行列标为 H／G 的配方分别用原名与追加 `-graphics` 的名称，只有小写配方名遵循此规则。远景三项共用 `just godot-distant`，顺序见下文。核对 [justfile](../../justfile) 与[启动器分派](../../scripts/godot.rs)，不能按任意脚本名推断有对应配方。
+- 中文主题和 V 版号指向上述 README「验证」内的同名主题或对照说明。[界面](../../README.md#界面回归)、[生存双窗口](../../README.md#生存双窗口复测)、[制作](../../godot/tests/CRAFTING.md)、[供水](../../godot/tests/UTILITIES.md)有专门步骤。独立 H 入口按 `godot --headless --audio-driver Dummy --path godot --script res://tests/distant_incremental.gd` 这一形式替换文件名。G 入口依手册传参和准备夹具，不能只去掉 `--headless`。图形自动化只用虚拟输入，不锁定、移动或隐藏桌面鼠标。
+- 核对退出码、无脚本错误和资源泄漏、对应终态或实际断言与产物。读回图像要核尺寸、机位、覆盖状态和像素条件。仅写 PNG 的场景须另做目视比较。计时、字节和截图数量均不代表测试项数。Dummy 只验软件混音。遇设备丢失或驱动错误保留日志和阶段记录，停止图形复跑。
+- 每个脚本只在入口表登记一次。继承或预加载会共享方法，派生脚本可覆盖 `run`，不会自动覆盖基类全部断言。89 个同名 `.gd.uid` 是资源身份，跟随对应脚本保留，无独立测试。两个 Markdown 文件是操作手册。图集、站点 JSON、起点档和截图不属于这里的 180 个跟踪文件。
+
+## Rust 与宿主边界
+
+| 现有入口 | 保留行为 | R10 计划与证据边界 |
+| --- | --- | --- |
+| [工作区](../../Cargo.toml) 的 `just check`、`just test` | 格式、严格 Clippy、脚本检查与九个成员原生回归。保留 model 与 process 的设备、物性、物料及能量审计，simulation 的固定步长、碰撞、未知阻挡、射线和库存事务 | 继续用 Rust 权威结果核对画面与交互，重放不能另算一套玩法 |
+| [协议](../../protocol)与[编解码](../../codec)，[预测](../../client-core)及[会话](../../client/src) | 消息版本与往返、帧和载荷拒绝、输入入队、确认、纠正与重放、断线取消和过期代次 | 保留原生反例，另核宿主插值、传送清空、失焦清输入 |
+| [服务端](../../server/src)及[配方集成](../../server/tests) | 世界生成、区域流送、AI、战斗、生存、配方、工业调度、空服暂停、存盘与恢复。保留旧版迁移、完整备份、缺失或损坏拒载且不覆盖、UUID 与交换账目 | 继续停服后按清单用生产读档核事实。按[存档与备份](../../README.md#存档与备份)验证副本，截图不能代替 |
+| [客户端集成](../../client/tests) 与 `just test-multiplayer` | 保留 singleplayer、multiplayer、distant、industry、industry_units、distillation、column、column_loop。真实回环 QUIC 覆盖错误证书、旧协议、背压、同步与纠正、争用、私有回执、重连和重启 | 继续用[多人入口](../../client/tests/multiplayer.rs)及其子模块对照宿主。网络改动单跑，已含于工作区的通过项不重复计 |
+| [形式化入口与范围](../../verification/README.md) 的 `just verus`、`just vest` | 保留生产规格及 `--no-cheating`，涉及时间、归属、输入确认、调色板、铺管、提交、调度、存档头、网络帧和远景载荷 | 证明、原生执行与端到端证据分列。不能推出完整恢复、浮点守恒、供水业务、网络投递、线程调度或 GPU 上传正确 |
+| [GameBridge](../../godot-extension/src/lib.rs)、[快照](../../godot-extension/src/snapshot.rs)、[设备](../../godot-extension/src/equipment.rs) | `just test` 覆盖 exa-godot，设备 1 项检查 UI ID 顺序。会话、输入、背包、制作、工业、蒸馏、供水和提示通过实际 DLL 与下表脚本联测 | 保留真实加载、主线程资源创建与退出、旧会话隔离，不能把所有桥接 API 算作独立 Rust 测试 |
+| [terrain](../../godot-extension/src/terrain.rs) 6 项和 [near](../../godot-extension/src/terrain/near.rs) 4 项 | 远景索引展开、绕序、UV、标签及不透明默认、正负邻接编辑、水与固体拆分、河床与箱扣。近区合并请求、距离与有界性、空结果复用、邻域卸载／设备／换世界撤销、失败跨代重启 | 保留逐面属性和工作结果比对，新增计划以真实上传及回读验索引、背面、接缝和空段 |
+| [vegetation](../../godot-extension/src/terrain/vegetation.rs) 5 项与 [weather](../../godot-extension/src/terrain/weather.rs) 2 项 | 锚点、树冠、岸边、未知遮挡、限额与遍历顺序、九区块地表参考及带符号编辑。合计 18 个桥接 crate 原生测试属性 | 保留与全量参考的对照，另验着色、风动、降水与遮蔽 |
+
+## Godot 入口表
+
+目标层按断言拆分。同一旧脚本可同时保留在多层，尤其是兼有数据显示、真实输入和服务端写入的场景。
+
+| R10 目标层（计划） | 从下表提取的测试 | 仍须另验 |
+| --- | --- | --- |
+| Rust 原生与离线回放 | 用固定的快照、相机、地形变更和会话事件对照候选键、上传、可见集合、资源回收与几何属性。记录逐步差异和首次不一致帧 | 回放无法证明真实网络时序、窗口交互或像素正确 |
+| 渲染与 GPU 回读 | 同机位、分辨率、时间、质量与覆盖状态下，核对网格、材质、光照、动画、天气、性能和销毁。无头夹具的断言与 GPU 图像分别留证 | 保留运动目视、实际硬件计时与多设备复测 |
+| Godot 正式宿主与桥接 | 保留窗口、输入、相机、菜单、HUD、库存、工业、制作、音频和扩展生命周期，真实控件注入后核提示与权威反馈 | 操作系统焦点、实体输入与硬件听感须人工验 |
+| 独立服端到端与交付 | 重跑双进程争用、身份与 TLS、停服按清单回读、双档导出及发布检查 | 不能用画面回放或离线夹具替代 |
+
+### 正式场景、输入与生存
+
+| 旧脚本 | 运行 | 现有检查或证据 | 目标层与后继测试计划、限制 |
+| --- | --- | --- | --- |
+| [smoke.gd](../../godot/tests/smoke.gd) | H smoke | 导入、扩展加载、离线场景、EXA 优先兼容、首击、近区顺序、离开清理 | 宿主重演冷启与重进，记录焦点和资源，仍需窗口实测 |
+| [startup.gd](../../godot/tests/startup.gd) | G 冷启动 | 立即、菜单、取消三路，首绘前推迟入场，近区齐、GI 开、存盘 | 宿主逐帧查取消与首绘顺序，换全新用户目录 |
+| [multiplayer.gd](../../godot/tests/multiplayer.gd) | H multiplayer | 独立服加同进程两桥，TLS、天气一致、拾取、移动跳跃互见、聊天、近战日志、离线移除、重连新 ID、卸载前收尾 | 保留桥接集成，另测两进程窗口、独立焦点 |
+| [commands.gd](../../godot/tests/commands.gd) | H commands | 聊天输指令、传送、飞行升降与加速、输入隔离 | 宿主重放按键并比权威状态，截图分支另跑 |
+| [editing.gd](../../godot/tests/editing.gd) | H editing | 破坏入栏、消耗放置、再采、面板拦截与重开 | 宿主核对方块、库存与近区脏段，补遮挡截图 |
+| [containers.gd](../../godot/tests/containers.gd) | H containers，G 界面 | 出生点夹具、悬停、拖放分堆、键盘、聊天焦点、箱子重开 | 保留真实控件命中，按尺寸核对截图与库存 |
+| [menu.gd](../../godot/tests/menu.gd) | H 界面 | 独立背景、地址数字输入、焦点、退出重进 | 宿主重放菜单和异常连接，补系统失焦 |
+| [interface_scale.gd](../../godot/tests/interface_scale.gd) | H／G 界面 | 旧设置、缩放、检查页翻页、转向、画布 | 宿主比布局和旋转量，补跨 DPI 实窗 |
+| [hud.gd](../../godot/tests/hud.gd) | H 界面 | 准星、伤情和恢复、耐久阈值、中文分类、图标绘制路径及避让 | 保留控件断言，补实际字体和遮挡回读 |
+| [interface_feedback.gd](../../godot/tests/interface_feedback.gd) | H 界面 | 菜单到 HUD、箱子、工业、蒸馏、重连，回执匹配和反馈开关、Dummy 总线 | 宿主查提示去重和声音触发，另听硬件 |
+| [review_v12.gd](../../godot/tests/review_v12.gd) | G V12 | 虚拟输入、三尺寸、准星与建造预览、报告布局、截图尺寸 | 宿主回读并目视，1280×720 的游戏画布为 1152×720 |
+| [survival.gd](../../godot/tests/survival.gd) | H survival，G survival-graphics | 领取、饮食采果、短休打断、受伤包扎、死亡、继任、遗物只取一次 | 保留权威交互和 UI，另按冷区夹具开关 V7 补拆屋顶、回暖 |
+| [survival_peer.gd](../../godot/tests/survival_peer.gd) | G 生存双窗口 | 手工编排两进程，死因私有、他人取一份、继任取余物并同步 | 沿用救援夹具核两端，不充当自动重启审计 |
+| [village.gd](../../godot/tests/village.gd) | G 村庄 | 伤腿空手起点、诊所与商店、医疗柜与货架、非空保护、短休重开 | 保留步行和容器核对，起点按文档另生成 |
+| [town.gd](../../godot/tests/town.gd) | G 小镇、道路 | 店铺与仓库、重开、俯视，另一路台阶和过桥 | 宿主记录行走和近区，清敌道路夹具不能说明敌群行为 |
+| [expedition_peer.gd](../../godot/tests/expedition_peer.gd) | G 双窗口争抢 | 仓库唯一工具、脱水继任、遗物救援、重连重开 | 双端对账，见下文独立服 |
+| [zombie_encounter.gd](../../godot/tests/zombie_encounter.gd) | G 冷启动与城堡 | 生存检查点或沙盒传送，脚步、失焦静音、挥空引敌、脱离、迎战、工具箱与重开 | 保留感知与音画联动，另听空间方向 |
+| [zombie_peer.gd](../../godot/tests/zombie_peer.gd) | G 双窗口城堡 | 边界、双方同遇守卫、攻击、搜刮、断线重连 | 双端核位置、互见和持久事实，不能覆盖所有多人交互 |
+
+### 制作与供水
+
+| 旧脚本 | 运行 | 现有检查或证据 | 目标层与后继测试计划、限制 |
+| --- | --- | --- | --- |
+| [crafting_bridge.gd](../../godot/tests/crafting_bridge.gd) | H 制作 | 目录和职业、无效选择、确认、取消、重连撤销、完成 | 桥接对照权威目录、票据与库存，未过 GUI |
+| [crafting_ui.gd](../../godot/tests/crafting_ui.gd) | H 制作，G 需隐藏父窗 | 目录详情、滚动布局、失效选择、工作态互斥、显示样本 | 宿主核按钮可达性和实际制作，样本仅验显示 |
+| [crafting_survival.gd](../../godot/tests/crafting_survival.gd) | H／G 制作 | 徒手木石、练习解锁、工具 UUID、箱内材料排除、非空保护、按格拆解和重开 | 保留新档正式页流程，核截图及物品身份 |
+| [crafting_salvage.gd](../../godot/tests/crafting_salvage.gd) | G 制作 | 清敌城堡，两身份先后搜刮、拆床制绷带、取消与修理 | 保留停服回读，撬棍 35→59，原件 60，非双端并发 |
+| [crafting_peer.gd](../../godot/tests/crafting_peer.gd) | G 制作 | 争箱内石块、断线制作、并行制修、继任 | 独立服核唯一胜者、重叠时段和磁盘 |
+| [utility_bridge.gd](../../godot/tests/utility_bridge.gd) | H 供水 | 畸形请求、原水变化撤票、可选真实 60 秒过期、重连失效、排空保存 | 桥接重放本人票据生命周期，过期须显式开启 |
+| [utility_preview.gd](../../godot/tests/utility_preview.gd) | H／G 供水 | 候选格和邻接提示、清除与布局，取水净水有显示样本 | 宿主比接线预览与准星，未提交放置 |
+| [utility_ui.gd](../../godot/tests/utility_ui.gd) | H／G 供水 | 第 12 格煤、开关、批领、弃料排空确认、八次私人回执和重开 | 保留新旧面板和多尺寸，取水机样本不证明生产 |
+| [utility_journey.gd](../../godot/tests/utility_journey.gd) | 辅助，供水 | RefCounted，供建站及其派生流程复用聚焦、选槽、瞄准、右键、行走到位检查 | 由调用者验收，无独立脚本终态 |
+| [utility_construction.gd](../../godot/tests/utility_construction.gd) | G 供水 | 无敌水岸预置原料、工具箱，从零经验 15 次制拆、15 次放置、重开 | 宿主核预览、修订 1–30、锤身份耐久和经验，缺野外采齐 |
+| [utility_operation.gd](../../godot/tests/utility_operation.gd) | G 供水 | 接建站停服副本，木煤、空载、阀泵、断缆复接、批领 11、U/H/K、重开 | 核 9 条设备及 3 条生存回执，按本次时间线做水和能量审计 |
+| [utility_peer.gd](../../godot/tests/utility_peer.gd) | G 供水 | 冷登录、同修订装料和领取、私人反馈、生产与重开 | 独立服双端核账，预置设备不能替代建站 |
+| [utility_sandbox.gd](../../godot/tests/utility_sandbox.gd) | H／G 供水 | 复制 industry 流量夹具，校验世界与边档，补给、注排、泵阀、无电线测试动力、重开 | 保留沙盒回归，换新运行 UUID，区分帧和快照 |
+
+### 工业模型、面板与回路
+
+下列十对配方中，建拆、模型、稳态蒸馏直接运行。另七对各先命中一条 Rust 测试并产出夹具。流量、换热、铺管、参数罐分别来自 [industry](../../client/tests/industry.rs)，另三项来自 [industry_units](../../client/tests/industry_units.rs)、[column](../../client/tests/column.rs) 和 [column_loop](../../client/tests/column_loop.rs)。检查实际命中一项，再核 GDScript 结果。模型图形配方先跑无头检查，再用 `--gallery` 另开图集，`--profile` 另按 V5 手册追加。
+
+| 旧脚本 | 运行 | 现有检查或证据 | 目标层与后继测试计划、限制 |
+| --- | --- | --- | --- |
+| [industry.gd](../../godot/tests/industry.gd) | H／G industry | 预览、旋转、建拆、碰撞、检查、重开和注册表 | 宿主对照权威占位和节点增删，图形看手部遮挡 |
+| [industry_models.gd](../../godot/tests/industry_models.gd) | H／G industry-models | 导入模型规格、端口、碰撞、PBR、图集，另加 `--profile` 仪表近景 | 几何对照加图集回读，固定样本不代表运行负载 |
+| [industry_models_v5.gd](../../godot/tests/industry_models_v5.gd) | H 供水 | 继承模型检查，比较两档三角增量、材质面数，沿用父终态 | 保留几何预算及 16 类覆盖 |
+| [industry_materials_v5.gd](../../godot/tests/industry_materials_v5.gd) | H V5 | 三平面映射、粗糙度与材质状态 | 资源参数对照，补实景反射 |
+| [industry_texture_cost.gd](../../godot/tests/industry_texture_cost.gd) | H V5 | 独立进程加载噪声纹理，10 秒超时报错，输出同步、就绪时间和图像字节 | 保留每档五次测量，无性能及显存阈值 |
+| [industry_instruments.gd](../../godot/tests/industry_instruments.gd) | H 供水 | 小储量、显示刻度、同 ID 变形、清理和旧档无仪表 | 保留读数与销毁断言，核非零检查数 |
+| [industry_dashboard_v5.gd](../../godot/tests/industry_dashboard_v5.gd) | H／G 供水、V5 | 固定样本检查设备字段、流道、状态、面板尺寸和截图 | 宿主比读数与布局，真实操作另验 |
+| [industry_preview.gd](../../godot/tests/industry_preview.gd) | H 界面 | 接口方向、材质隔离、错误优先级和缩放 | 预览数据加透明排序实拍 |
+| [industry_wiring.gd](../../godot/tests/industry_wiring.gd) | H／G 供水 | 真实布局加合成设备，六面连线、泵不桥接、拆线、预览和共享网格 | 查 12 次几何修订及截图，供电另核 |
+| [industry_flow.gd](../../godot/tests/industry_flow.gd) | H／G industry-flow | 流量、泵向和阀门控制、库存和温度重开 | 保留 QUIC 夹具和实时仪表比对 |
+| [industry_thermal.gd](../../godot/tests/industry_thermal.gd) | H／G industry-thermal | 密闭罐组分相态、冷热流道、热控和重开 | 保留双流数据和面板核对 |
+| [industry_units.gd](../../godot/tests/industry_units.gd) | H／G industry-units | 再沸持液、冷凝、有限水换热、三通、启停和重开 | 核流向、物料与许可，未验证整塔动态分离 |
+| [industry_route.gd](../../godot/tests/industry_route.gd) | H／G industry-route | 两点预览、弯头、取消、整批铺设、跨高和同格管架重开 | 核权威扣料和幽灵清除 |
+| [industry_design.gd](../../godot/tests/industry_design.gd) | H／G industry-design | 变径罐容量、大罐重开、泵向、换热总成诊断失效 | 比规格与报告，派生报告不落盘 |
+| [distillation.gd](../../godot/tests/distillation.gd) | H／G distillation | 稳态计算、图表联动、导入、缩放、取消及越界 | 保留会话求解与面板，未取世界物料 |
+| [column.gd](../../godot/tests/column.gd) | H／G column | 设计保存、坏导入保草稿、建塔、三罐接管 | 比参数、端口和重开，结构合法不保证收敛 |
+| [column_loop.gd](../../godot/tests/column_loop.gd) | H／G column-loop | 回流塔、冷凝再沸、三通姿态、九路检查与报告失效 | 保留实体与外接检查，未验证实际分离 |
+
+### 近区、远景与性能
+
+生态、风化与远景配方先生成 `target/ecology-sites.json`，河面、植被实景直接运行也要有该文件。结构配方生成 `target/structure-sites.json`。箱子配方用 `natural_spawn_is_safe_seeded_and_supports_sixteen_players` 生成 `target/spawn-site.json`。负坐标流送配方从多人测试的 `STREAMING_TEST_SAVE` 取路径。站点文件、启动存档与后续引擎断言分别核对。
+
+| 旧脚本 | 运行 | 现有检查或证据 | 目标层与后继测试计划、限制 |
+| --- | --- | --- | --- |
+| [natural_spawn.gd](../../godot/tests/natural_spawn.gd) | G natural-spawn | 自然出生、走动确认、返回和保存 | 核权威落点、重开和网格 |
+| [streaming.gd](../../godot/tests/streaming.gd) | G streaming | 真实 QUIC 先产负坐标存档，入场走过区界，旧边移除、新边可见 | 比已知区与显示寿命，核 392 上限和停服 |
+| [ecology.gd](../../godot/tests/ecology.gd) | G ecology | 六生态站点、128 高、材质、卸载、保存重开 | 保留生成点和实景对照，另查接缝 |
+| [structures.gd](../../godot/tests/structures.gd) | G structures | 结构站点、正负坐标、储藏及工具箱、重开 | 保留跨区事实和截图，另查遮挡 |
+| [distant_coverage.gd](../../godot/tests/distant_coverage.gd) | H distant | 覆盖选择纯夹具 | 重放父子、守卫、负坐标与互斥集合 |
+| [distant_handoff.gd](../../godot/tests/distant_handoff.gd) | H distant | 假桥和空网格，满槽、优先、旧版本 | 比较每一步选中集合与回收，详见下表 |
+| [distant_incremental.gd](../../godot/tests/distant_incremental.gd) | H 单跑 | 派生假桥，紧凑轮询、局部更新、近区空段和回退池 | 另跑四组状态，不能只跑父脚本 |
+| [distant.gd](../../godot/tests/distant.gd) | G distant | 真实生态和增量扩展、森林全覆盖、荒漠、边界、传送、重连 | 保留全量审计、视锥证据和同机位图像，区分快速版 |
+| [streaming_performance.gd](../../godot/tests/streaming_performance.gd) | G streaming-perf | 传送、加速飞行、近远队列、排空、守卫、清理重连 | 采每阶段分位、峰值和位移，不要求全景 |
+| [scene_performance.gd](../../godot/tests/scene_performance.gd) | G V13 | 远眺、24 设备、32 角色、林地，近区守卫与非零 GPU 样本 | 固定预热和测量，合成显示无工业求解和 AI |
+| [quality_settings.gd](../../godot/tests/quality_settings.gd) | H V8 | 预设持久化、天气预算、目的地替换、GI 等待和取消、断开解绑 | 宿主比设置和回调，V7 开关各跑，不判像素 |
+| [quality_performance.gd](../../godot/tests/quality_performance.gd) | G V8 | 林地四档往返或保持高档，阴影、AA、粒子、GI、植被数 | 同景比耗时，另测降水和长期负载 |
+| [quality_gi.gd](../../godot/tests/quality_gi.gd) | G V8 | 林地初到、切档、GI 关开、传送重连、补光停止、亮度收敛 | 宿主加 GPU 逐帧亮度，回读耗时另计 |
+| [terrain_gi_probe.gd](../../godot/tests/terrain_gi_probe.gd) | G V8 探针 | 切换 GI 与 Mesh／MultiMesh 延迟释放策略，恢复次数、引用排空 | 保留每档 frames.csv，释放时点需另看驱动 |
+| [stability_v8.gd](../../godot/tests/stability_v8.gd) | G V8 长时 | 两会话真实位移、折返、守卫恢复、节点与资源 ID 清理 | 先短测再长测，保留事件时间线，不能排除泄漏 |
+
+### 材质、植被、光照与世界音频
+
+| 旧脚本 | 运行 | 现有检查或证据 | 目标层与后继测试计划、限制 |
+| --- | --- | --- | --- |
+| [visuals.gd](../../godot/tests/visuals.gd) | G visuals | 离线去重复、法线差异、抗锯齿截图和计时 | 保留像素差断言，人工比纹理与边缘 |
+| [lighting.gd](../../godot/tests/lighting.gd) | G lighting | 固定曝光、日光阴影、云、真实金属、边缘运动 | 同机位回读与计时，目视反射和闪烁 |
+| [surface_details.gd](../../godot/tests/surface_details.gd) | G surface-details | 近远石木与工业微细节、纹理就绪、原材质不变 | 保留源资源不变与差分图 |
+| [weathering.gd](../../godot/tests/weathering.gd) | G weathering | 样块风化、共面保护、生态点空气透视、运动 | 比开关、雾与权威区段，非完整远景 |
+| [water.gd](../../godot/tests/water.gd) | G 验证 | 固定浅滩、侧壁、天空反射和混合段 | 对照水面像素，非流体模拟 |
+| [river.gd](../../godot/tests/river.gd) | G 验证 | 复用远景场景与生态夹具，混合段两材质、392 段、河面 V1/V2 | 同帧景和 HUD 对照，不要求森林全覆盖 |
+| [surface_v4.gd](../../godot/tests/surface_v4.gd) | G V4 | 固定光照、邻接标签外观变化与恢复旧像素 | 回读湿痕、分层、接触和回退 |
+| [vegetation.gd](../../godot/tests/vegetation.gd) | G 验证 | 构造段、开关、队列、树冠、边界刷新、回退仅留地形 | 保留实例状态检查，非视觉判定 |
+| [vegetation_shader.gd](../../godot/tests/vegetation_shader.gd) | G 验证 | 正交透明视口，风动像素和草、松不同距离及相位的覆盖 | 回读 alpha 面积，按退出码判定 |
+| [vegetation_world.gd](../../godot/tests/vegetation_world.gd) | G V3／V4 | 生态点与河岸、邻接标记、跨段罐建拆采掘重连，另有 tank-only、v4 | 实景截图与计时，停止上传采样不代表持续流送 |
+| [review_v10.gd](../../godot/tests/review_v10.gd) | G V10 | 站点和地表两路、到位与植被排空、截图 | 目视建筑、地表与穿插，保存图片不足以判质量 |
+| [weather_driver.gd](../../godot/tests/weather_driver.gd) | H V7 | 午夜平滑、重连、雨雪和残湿、负坐标屋顶、未知与缓存失效 | 重放同步时刻与地表变化，另验画面 |
+| [sky_cycle.gd](../../godot/tests/sky_cycle.gd) | G V7 | 固定时刻、日月方向、水面端点与天空亮度 | 视口回读，另验连续运动 |
+| [weather_surface.gd](../../godot/tests/weather_surface.gd) | G V7 | 合成场景的雨、水面、遮蔽、余波与像素差 | 保留小场景回读，另查正式世界 |
+| [review_v7.gd](../../godot/tests/review_v7.gd) | G V7 | 同步后暂停主处理驱动指定时刻，雨雪、消退、河面亮度和河岸混音 | 比 V7 开关、原图与 WAV，未改变权威时钟 |
+| [review_v9.gd](../../godot/tests/review_v9.gd) | G V9 | 林地、洞口及夜间亮度、河面过渡峰值与 GPU 样本 | 比两档及 river 分支，另看连续画面 |
+| [world_audio.gd](../../godot/tests/world_audio.gd) | H V7 | 环境声、昼夜、本人步声、瞬移重连、混音峰值与可选 WAV | 保留 Dummy 信号，人工核音色与音量 |
+| [zombie_audio.gd](../../godot/tests/zombie_audio.gd) | H V7 | 模拟轨迹、脚步间隔、左右声道、衰减、复活和密集混音 | 保留软件采样与语音池边界，另验实听 |
+
+### 角色、持物与反馈
+
+| 旧脚本 | 运行 | 现有检查或证据 | 目标层与后继测试计划、限制 |
+| --- | --- | --- | --- |
+| [actor_visual.gd](../../godot/tests/actor_visual.gd) | H V6 | 骨架重建、步态、受击与远近切换 | 核姿态和关节复用，另看穿插 |
+| [item_visual_v6.gd](../../godot/tests/item_visual_v6.gd) | H V6 | 58 种物品造型、持握掉落、朝向与准星避让 | 核模型和姿态，再看第一人称截图 |
+| [first_person_view.gd](../../godot/tests/first_person_view.gd) | H V6 | 手部动作阶段、移动、落地、宽窄视角投影 | 重放动作和 FOV，补真实窗口 |
+| [action_effects.gd](../../godot/tests/action_effects.gd) | H V6 | 背包与格变化确认、重叠和超时、拾取日志与掉落移除 | 重放拒绝及乱序，手势不作命中证据 |
+| [wiring_v6.gd](../../godot/tests/wiring_v6.gd) | H V6 | 角色物品复用、开关回退、传送换人及开背包清瞬态 | 保留正式场景连接与会话清理 |
+| [render_update_cache.gd](../../godot/tests/render_update_cache.gd) | H V11 | 跳过不变姿态、同修订仪表变化、植被上传前缀和折返 | 核缓存命中及失效，不推导 GPU 收益 |
+| [review_v6.gd](../../godot/tests/review_v6.gd) | G V6 | 采掘、放置、拾取与拒绝，再冻结场景看合成姿态 | 关闭 V11 比 V6 两档，保留图集和计时 |
+| [review_v11.gd](../../godot/tests/review_v11.gd) | G V11 | 近远角色、第一人称、真实储罐预览与 HUD | 同景比 V11 开关，目视动作、遮挡和耗时 |
+
+## 远景交接与实景证据
+
+### 从权威事实到可见集合
+
+`just godot-distant` 依次跑 [client/tests/distant.rs](../../client/tests/distant.rs)、生态点生成测试、正式工程导入、无头覆盖与交接、图形 distant。**不含 distant_incremental**，须用前述 H 命令另跑。另保留 `just test` 下各模块的原生测试及[状态机索引](../../STATE_MACHINES.md)。后继测试计划用相同事件序列分别比对每步的键集合、代次、修订、面积和所有权，不能只比最后的节点数。
+
+| 层与可达入口 | 现有条件和观察结果 | 计划保留的判据与缺口 |
+| --- | --- | --- |
+| [协议布局](../../protocol/src/distant/layout.rs)、[载荷兼容](../../protocol/tests/distant_payload.rs)、[编解码](../../codec/tests/distant.rs)、[服务端来源](../../server/src/voxel/distant.rs)及[调度](../../server/src/network/distant.rs) | 已探索列优先，未知逐块预览不写探索、库存或守卫，允许子先到和空结果。编辑只使有关祖先失效，近区及实时消息优先，批次取消释放占用 | 继续查布局、拒绝畸形载荷、真实 QUIC 收发、重开与存档范围。远景不增加碰撞、交互和探索 |
+| [接收缓存](../../client-core/src/distant.rs)和[网格任务](../../client/src/distant.rs) | 目标、原始驻留、待重建、在途、就绪、已领取分开。旧视图中仍有效的驻留可复用，过期代次、编辑、驱逐和错任务不能发布。空块是完成，窥看不消费，优先换粗后细块可再生成 | 重放 [MeshSlot](../../client/src/distant/slot.rs) 空闲、构建、就绪、取消等待、失败与复位，核相邻分辨率封边、悬空体、带符号对齐及超预算粗化。原生网格未上屏 |
+| distant_coverage → [选择器](../../godot/src/distant_coverage.gd) | 区分可用、选中和完整覆盖。四子含空结果未齐时留父，齐时同次替换。无父缺一子只显三子，不报整根。粗块不能穿入 1 m 守卫，负坐标祖先向下对齐，八段近区接手 | 维持固定种子 256 组到达／缺失组合、父子不重叠、会话清空，覆盖按实际可用集合计算 |
+| distant_handoff → [显示缓存](../../godot/src/distant_view.gd) 满槽 | 1536 个槽全活动，唯一就绪细块先延后，不吞结果、不删覆盖。提高可用粗叶优先级，原子撤下 256 个细后代并加入 1 个粗块，面积不变，再取延后细块 | 断言优先请求、领取顺序、节点差额和前进性。复填非活动细块，淘汰一个后根桶无悬挂，活动集合与面积等于全量重算 |
+| distant_handoff 的旧版集合 | epoch 不变而原始修订变新也须重选。已知过期且不活动的父不能替代更新子，已活动旧父可暂托底。从未有原始元数据的历史网格仍可用。原始淘汰不能抹掉较新水位或复活旧父 | 比较已知最大网格修订、驻留版和活动集合，允许网格版领先周期元数据，清会话后水位归零。FakeBridge、空 ArrayMesh 和人为设定场景状态只验逻辑 |
+| distant_incremental 的 compact、LOD | 负坐标、超过 32 位的戳、回退按最老列去重。预测位置偏差不持续重拉，无变化复用行，同键改动不污染旧快照，等量换出保留水位，折返更新目标，换代接受新低戳 | 比较局部与全量选择，父先上传，第四子到才切为四子，根数为 1、面积 1024 列，不能重算两次 |
+| 同脚本的 sections | 两个不相交根，空远块可选，覆盖 1025/2048。七段加重复编辑及新节点不能抢显，第八个空段到位才接管。总数相同的静默卸载也须检出，未过期细块恢复 | 再次卸载时若非活动细块已旧，不能复活，近区残段仍可见但完整面积仅 1/2。复位清已上传段、根桶与面积 |
+| 同脚本的 pool | 96 个三顶点段，拒绝第 97 个且调用者仍持有，满池同键可替换。守卫内禁用粗块不能驱逐，离开后选中祖先只释放四列，余 64 段、192 顶点 | 人工回拨创建时间 3001 ms 检查未替代项全过期，余量归零。未压满真实 30 万顶点或测驱动释放时刻 |
+
+### 图形、回读与计时
+
+1. **就绪分层。** `loaded_sections` 为 392 只说明近区 49 列已加载。守卫要求世界 ready、近区待处理为空、epoch 有效，中心 ±4 列的 9×9 区域都有 1 m 覆盖。近区列须八段同时存在且已交接，含空段。测试用实际可见远景节点与完整近列自底向上四合一，排除父子重叠、越根和侵入守卫的粗块。不能用 `ready`、请求数、原始缓存或截图代替覆盖率。
+2. **完整森林。** 默认未设 `EXA_HORIZON_QUICK`，森林冷加载限 1800 秒，全程 2400 秒。验证 81 个独立 512 m 根按 9×9 排列、X/Z 覆盖玩家 ±2048 m。首度根齐与全部目标收敛分别记时。后者还要求目标集合非空，全部目标（含零顶点的空结果）已收到并完成上传交接，过期、待处理、在途、就绪未取均为零。完整验收另查回退为空。快速档设为 `1`，与荒漠、负向跨界、连续 A/B/A 折返及重连只要求各自的近区和守卫恢复，另报面积与根数。检查 epoch 推进、换代、退出后近区／远景／回退／任务清空。
+3. **实景证据。** 同机位远景开关、带大气和无雾对照，保持 ACES、曝光、天空与 MSAA 4×，每组至少 16 个样本变化。完整森林另抬高相机 110 m，无雾检查实际变换后的索引几何，视锥内须有水平距离超过 1536 m 且三维距离不超过 2048 m 的顶点。视锥查询未测遮挡，根齐和整图有差异也不能证明最远顶点实际贡献像素。后继 GPU 测试计划在同机位回读颜色并关联深度或可见对象，逐帧看接缝、孔洞、重复绘制、粗化跳变、透明排序和运动闪烁。保留原图、`progress.json`、`metrics.json` 与日志。
+4. **预算与持续性。** 实景采样核原始缓存 ≤1536 块且 ≤48 MiB、目标 ≤1024、待处理 ≤1536、在途和就绪各 ≤1，显示 ≤1536 节点、展开顶点 ≤1536×24576，回退 ≤96 段且 ≤300000 顶点。每帧近远合计至多两次上传，2 ms 为软预算，另报超时帧。区分近区排队、后台计算、完成待取、主线程转换、帧间隔、视口 CPU/GPU、Godot 内存与整卡显存。分位数不能相加，诊断全量拉取与截图读回会扰动结果。
+5. **可比复跑。** [README 验证](../../README.md#验证)的 V13、V8 步骤使用 `--diagnostic-60` 与 Dummy，相应配方默认路径有 120 FPS 上限，记录分辨率、驱动、冷暖缓存、档位、实际位移、排空、首次守卫和全覆盖时间。固定场景预热 120 帧取 360 帧。长测两会话各 10×30 秒，`--smoke` 各 2×5 秒。探针按 `EXA_PROBE_MODE` 分开跑 normal、legacy、off、continuous、paced、flora，保留补光过渡和卸载结果。还需多显卡、不同分辨率、双端、满回退、持续全景与工业负载。历史 AMD Vulkan 设备丢失原因仍未确认。
+
+## 默认忽略项与跨进程验收
+
+以下 15 项均有 `#[ignore]`。服务端 11 项用 `cargo test -p exa-server --lib --jobs 2`，客户端 4 项用 `cargo test -p exa-client --test multiplayer --jobs 2`，接表中全名及 `-- --ignored --exact --nocapture`。按[验证步骤](../../README.md#验证)、[制作手册](../../godot/tests/CRAFTING.md)或[供水手册](../../godot/tests/UTILITIES.md)设置前置数据和环境。每次确认实际命中 1 项、0 忽略。四项标「启动」的 Rust 测试会拉起正式图形进程。其余为原生检查、准备或回读。
+
+| 包与用途 | 全名及源码 | 输入、证据和限制 |
+| --- | --- | --- |
+| 服，计时 | [`network::distant::tests::cold_preview_256_columns`](../../server/src/network/distant.rs) | 256 列冷预览墙钟吞吐，不计传输绘制 |
+| 服，流送 | [`network::expedition::expedition_streaming`](../../server/src/network/expedition.rs) | 两名沙盒角色跨镇，30 Hz、后台预览存盘、有界接收，无真实网络绘制 |
+| 服，准备 | [`voxel::population::authority::keep_graphics_start`](../../server/src/voxel/population/authority.rs) | 新城堡起点，按同一 EXA_KEEP_FIXTURE 接遭遇脚本，准备本身未打仗 |
+| 服，启动 | [`voxel::expedition_tests::expedition_graphics`](../../server/src/voxel/expedition_tests.rs) | 仓库争用，核 EXPEDITION_EVIDENCE 与两轮角色记录 |
+| 服，启动 | [`voxel::zombie_tests::zombie_graphics`](../../server/src/voxel/zombie_tests.rs) | 城堡遭遇，共用上项 round，核 ZOMBIE_EVIDENCE 与回读 |
+| 服，准备 | [`voxel::salvage_tests::salvage_start`](../../server/src/voxel/salvage_tests.rs) | 新 EXA_SALVAGE_RUN，城堡搜刮仅用一次 |
+| 服，回读 | [`voxel::salvage_tests::salvage_audit`](../../server/src/voxel/salvage_tests.rs) | 同号正式脚本结束后核两身份物品与耐久 |
+| 服，启动 | [`voxel::crafting_peer_tests::crafting_graphics`](../../server/src/voxel/crafting_peer_tests.rs) | 两个 EXA_CRAFT_WID，核 CRAFTING_EVIDENCE、动作重叠和审计终态 |
+| 服，迁移 | [`voxel::survival::utility_tests::replay_r5_graphics_v27_checkpoint`](../../server/src/voxel/survival/utility_tests.rs) | R5 双人 v27 停服世界和四类边档完整副本，核 v28、备份、重开和回退。缺原样本标未验 |
+| 服，准备 | [`voxel::utility_graphics::utility_start`](../../server/src/voxel/utility_graphics.rs) | 新 EXA_UTILITY_RUN，产 F0，先建站后运行，阶段间核哈希并另复制 |
+| 服，回读 | [`voxel::utility_graphics::audit::stopped_station`](../../server/src/voxel/utility_graphics/audit.rs) | 指向完整 F1b 停服结果，核时间线、七项账、文件不变及内存反例 |
+| 客，准备 | [`utility::utility_bridge_fixture`](../../client/tests/multiplayer/utility.rs) | 每次给 bridge、preview 或 ui 之一新 UUID，设 EXA_UTILITY_FIXTURE。手册整组十次十份，失败也不复用 |
+| 客，准备 | [`utility::peer::prepare_peer`](../../client/tests/multiplayer/utility/peer.rs) | 核独立双人起点和零生产，保持未用。图形入口自行创建另一新档 |
+| 客，启动 | [`utility::peer::graphics::utility_graphics`](../../client/tests/multiplayer/utility/peer/graphics.rs) | 两个 EXA_UTILITY_WID，核 UTILITY_EVIDENCE 和两轮 DISK |
+| 客，回读 | [`utility::peer::verify_peer`](../../client/tests/multiplayer/utility/peer.rs) | 图形入口输出的 UUID 设 EXA_UTILITY_PEER，停服后独立核账，文件哈希与时间不变 |
+
+### 真实 UI 与双端核账
+
+- **分清路径。** 无头 multiplayer 是独立服加一个 Godot 进程中的两个 GameBridge。救援另按 [README 双窗口步骤](../../README.md#生存双窗口复测)由 `survival_partial_remains` 生成带号档，独立服与两端分终端，角色 2 先启动再到 1，核两端 PASS 和三张图，正常停服。真正自动拉起两个独立客户端的四条路径如下。后继验收须继续经过正式 UI、真实 TLS/QUIC 和磁盘，不能只回放场景数据。
+- **隔离与退出。** 两套启动器使用匹配的本树 debug 独立服、已安装扩展和 `GODOT_BIN` 主程序。检查其实际寻找的 `target/debug/exa-server.exe`，全局 Cargo 输出目录可能不同。每组新目录，每轮分配回环端口和新证书，客户端只信本轮证书，两角色 UUID、设置和用户目录分离。重连和 reopen 按角色复用 UUID，不能把会话玩家 ID 当持久身份。每轮核一服两端日志、退出码、无队列溢出或异常断流，等两端退出，关闭服的标准输入，等停服存盘，回读后同档重开再核。两轮共六次正常进程退出。
+- **远行和城堡。** [round](../../server/src/voxel/expedition_tests.rs) 使用 960×600。远行预置仓库、低生命和脱水宽限，两端开箱后屏障冻结轮询，同修订触发槽位激活信号。两端都见箱空，仅一人库存修订增加，另一人收到内容已变。核胜者死亡继任、另一人饮水救援和遗物归属。直接发控件信号未覆盖鼠标命中。城堡为独立沙盒，双方核互见、守卫、拾取和重连，按两端 JSON 比对坐标、角色、箱空且修订 1、工具只归一号。
+- **制作。** [共享启动器](../../tests/support/peer_launch.rs)用于制作和供水，分别传两个不同的隐藏父窗口句柄，1280×800、Forward+、Dummy。制作在可见槽中心经视口注入 Shift 点击，`EXA_CRAFT_FIRST` 只影响先后。两份 settled 恰一人 won，只有胜方制成石刀。中途断线不扣料，以多次世界秒和剩余步约束证明制撬棍与小修区间相交。核脱水继任、另一人保留修理、一包遗物和七件不同工具身份。起点预置材料且移除 NPC。
+- **供水。** 双端通过 boot 屏障同期冷登录。正式设备面板选燃料槽或调批量至 3，两端同设备、同修订、停机状态确认后，滚动到可见且启用的按钮中心，通过视口注入虚拟点击，两端都入队前不推进场景。每次只发一个请求，无补发。核待处理到完成的会话代次、玩家、生命世代、模式、设备 ID、本人请求号、可见反馈与回执。装料和领取各恰一胜，失败方显示“设备已变化，请重试。”并恢复控件可用状态。两场胜者可不同。Alice 共 6 次含四次开关，Bob 2 次，重开清零、无旧回执，设备关闭、修订保持。
+- **核账分支。** 双端预置 3.25 L，仅装料胜方扣一件原木，断电不产，通电耗 1800000 mJ、余 238200000 mJ，原水余 0.25 L，制 6 份，领取胜方得 3 份、机内余 3。核 UI、双方库存、两轮 DISK、`UTILITY_PEER_AUDIT=PASS` 与独立 `UTILITY_PEER_VERIFIED` 的 UUID 和胜方一致，换新档复跑。单人另核 `F1C_AUDIT=PASS`、12 文件不变及 3 个反例拒绝。取水量等于两罐余量加每份成品 0.5 L 的消耗，生产减领取等于机内余量，燃料扣弃置和泵、取水、净水耗能后等于余额，查有效时间、泵功取整、物质的量与能量残差。U 消耗一份、H 不入包、K 补一份，最终随身 11 份。
+
+## 宿主、导出和发布继续验收
+
+| 入口及环境 | 保留行为与证据 | 缺口与后继计划 |
+| --- | --- | --- |
+| [正式场景](../../godot/src/main.gd)，`just demo`、`just client`、`just dev` 或 `just server` 加客户端 | 保留离线、单人、独立服与 CLI 直入截图分支。真人另验走跳碰撞、FOV、默认光标自由、主动首击只捕获、Esc／背包／聊天／失焦清按键、恢复不自动捕获、最小化、缩放、DPI、返回与退出 | 对照[待验收](../../PLAN.md#待验收)继续核双端移动纠正、近战和敌击、拾取背包、共享箱、方块、聊天、死亡复活和重连。实听天气、脚步、UI 与世界音量隔离，不动系统或 Master。隐藏父窗与虚拟输入无法覆盖真人操作 |
+| [脚本](../../scripts/godot.rs)及[共享辅助](../../scripts/support/mod.rs)，`just scripts-check`、`just scripts-test` | 保留四个 Cargo script 的格式与 Clippy。脚本测试四项分别查编辑器配置剥离、Unicode 复制与同长 DLL 差异、世界音频暂存、打包日志报错拒绝 | 不把脚本单测当作导出运行。可选 `just editor`、`just godot-mcp` 只作编辑器辅助，另核正式项目根目录与工具隔离 |
+| [导出说明](../../README.md#导出与编辑器)及[预设](../../godot/export_presets.cfg)，`just export-debug` 后 `just export-release` | Windows x86_64 标准模板、运行文件白名单、移除编辑器配置、无头 Dummy 导入打包，日志含 ERROR 即失败。另验各档 EXE、PCK 和 exa_godot.dll 哈希及模板匹配，主场景、扩展、脚本、模型、音频映射与非空采样，排除测试、插件、托管程序集、MCP、凭据和存档 | 配方不启动成品。关闭编辑器及 MCP 后按档在独立目录用原版入口做新建、同身份重开、当前证书独立服登录、停服供水站整档副本写回。逐场验 DLL、退出码、HUD、CAPTURE_DISTANT、日志、清单与事实，不能向发布模板注入测试脚本 |
+| [形式化 CI](../../.github/workflows/verus.yml) | main 推送、PR、手动触发。Verus、Vest 及选定 stable 测试，含 codec、model、protocol、simulation、client-core、服务端库存存档与命令、帧与两项多人互操作、工业、调度、远景及蒸馏 | 保留过滤范围并核实际命中数，不能推断完整工作区或图形已过 |
+| [发布 CI](../../.github/workflows/release.yml) | 仅手动。检查标签、下载校验、`just check`、`just test`、脚本单测、冒烟、工业模型、双桥、Release 独立服和导出。核 DLL 哈希、原版无头 demo 与独立服登录、初始化、错误日志、超时、存盘退出 | 保留 ZIP 白名单、客户端三件套、独立服、README、许可与构建信息、SHA256SUMS、标签提交一致及不覆盖已有发布。默认发布，可选草稿。无 Debug 实跑、双窗口或 GPU 证据。本次未触发 |
+
+## 历史记录与限制
+
+只引用 [PLAN 的验证记录](../../PLAN.md#验证记录)，未重取当时的二进制、截图或本地 target 产物。以下均非本步结果。
+
+- **R6-G1 至 G2c，2026-12-20。** G1 工作区 840 通过、15 默认忽略。按全名分批补 4、6、1、4 后记录为 855，含准备与回读。多人 33 通过、4 忽略已在工作区内。脚本单测 4 项另列。Verus 167、Vest 根包 119，扣 41 重复为 245，不能加到原生计数。
+- **正式源码。** G2a 导入和冒烟各有一次可选 MCP 缺失提示，五项配方、九项无头及早期图形专项不代表所有脚本复跑。G2b 的十次桥接准备只算一个忽略项。G2c 单人记录 1790 L、产 41 份、领 11 份，产量受时序影响。预置双端跨两次构建各两个新档，每档两场争用各一胜。均用虚拟输入与 Dummy，未覆盖真人、野外采齐、长负载。
+- **R6-G3。** 两档各四场，PCK 各 201 项、44 份编译脚本、22 份音频映射。化工导入场景的压缩摘要差异未验解压语义。八场近区各 392 段，远景仅部分，截图只见站点局部。站点回读保留 15 件设备、下一 ID 17、锤耐久 13、随身 11 份、机内 30 份与七项账。未在导出包重新建站争用。
+- **更早的 V13，2026-12-19。** 森林首度全覆盖 268.613 秒，目标收敛 268.619 秒，81/81 根、581/581 目标，其中 239 个按预算粗化。最远视锥水平距离约 2045.639 m。不能据此认定 R6 已复测全景、全路线无缝或稳定帧率。
+
+## 静态对账
+
+以基线的 Git 跟踪文件为准。180 文件 = 89 脚本 + 89 UID + 2 手册。按[启动器](../../scripts/godot.rs)显式分派计，37 个测试配方去掉 11 个同脚本图形变体，再加远景的两个前置脚本，共 28 个不同脚本。另有 4 个 Rust 双端脚本、56 个其余独立脚本和 1 个辅助类。分类只按主入口，不把继承或预加载重复计入。以下 PowerShell 在仓库根目录复核，差集和重复应无输出。
+
+```powershell
+$all = @(git ls-files -- godot/tests)
+$all | Group-Object { [IO.Path]::GetExtension($_) } | Select-Object Name, Count
+$gd = @($all | Where-Object { $_ -like '*.gd' })
+$doc = Get-Content -Raw -Encoding UTF8 docs/r10/test-matrix.md
+$rows = @([regex]::Matches($doc, '\(\.\./\.\./(godot/tests/\w+\.gd)\)') | ForEach-Object { $_.Groups[1].Value })
+Compare-Object $gd $rows -CaseSensitive
+$rows | Group-Object | Where-Object Count -ne 1
+Compare-Object ($gd | ForEach-Object { "$_.uid" }) ($all | Where-Object { $_ -like '*.uid' }) -CaseSensitive
+$recipes = @(git grep -E '^godot-.*:' -- justfile | ForEach-Object { $_ -replace '^justfile:godot-|:$','' } | Where-Object { $_ -ne 'mcp' })
+$direct = @($recipes | ForEach-Object {
+    ($_ -replace '-graphics$','' -replace 'streaming-perf$','streaming-performance').Replace('-','_')
+} | Sort-Object -Unique) + @('distant_coverage','distant_handoff')
+$peers = @('expedition_peer','zombie_peer','crafting_peer','utility_peer')
+$known = $direct + $peers + 'utility_journey'
+$known | Where-Object { "godot/tests/$_.gd" -notin $rows }
+$other = @($gd | Where-Object { [IO.Path]::GetFileNameWithoutExtension($_) -notin $known })
+$recipes.Count, $direct.Count, $peers.Count, $other.Count
+git grep -n -F '#[ignore' -- client server
+git grep -n -F '#[test]' -- godot-extension/src
+$links = [regex]::Matches($doc, '\[[^\]]+\]\(([^)]+)\)')
+$links.Count
+foreach ($link in $links) {
+    $parts = $link.Groups[1].Value -split '#'
+    $file = Join-Path 'docs/r10' $parts[0]
+    if (!(Test-Path -LiteralPath $file)) { throw "缺少 $file" }
+    if ($parts.Count -gt 1) {
+        $heading = '^#+ ' + [regex]::Escape($parts[1]) + '$'
+        if (!(Select-String -LiteralPath $file -Encoding UTF8 -Pattern $heading -Quiet)) { throw $link.Value }
+    }
+}
+$width = 0
+$tables = 0
+foreach ($line in ($doc -split '\r?\n')) {
+    if (!$line.StartsWith('|')) { $width = 0; continue }
+    $pipes = [regex]::Matches($line, '\|').Count
+    if (!$width) { $width = $pipes; $tables++ }
+    if ($width -ne $pipes -or !$line.EndsWith('|')) { throw $line }
+}
+$tables
+git diff --check -- docs/r10/test-matrix.md
+git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev/null docs/r10/test-matrix.md
+```
+
+本表 165 处相对链接（含 11 处标题锚点）均可达，11 张表列数一致。标题检查限本文引用的简单标题，不模拟完整 Markdown 渲染。最后一项覆盖未跟踪新文件，按空白诊断判断，无差异检查报错时仍可能因存在新增内容返回 1。静态对账只核路径、数量与入口，未检查运行时资源解析或断言能否在本机通过。
