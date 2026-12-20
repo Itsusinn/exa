@@ -136,24 +136,25 @@ impl Patrol {
     /// The outer loader must separately verify identity uniqueness, dynamic
     /// occupancy and provenance. Edits can legitimately block the remote end.
     pub fn restore(seed: u64, f: Facts, grid: &Grid) -> Option<Self> {
+        (Self::valid_structure(seed, f) && standing(grid, f.position)).then_some(Self(f))
+    }
+
+    /// Local checkpoint facts only. Terrain support and other reservations
+    /// are still mandatory when rebuilding a live patrol.
+    pub(crate) fn valid_structure(seed: u64, f: Facts) -> bool {
         let [x, y, z] = f.start;
         let [i, j, k] = f.end;
-        if !f.identity.available(seed, |_, _| false)
-            || !indoor_cell(f.start, f.identity.home)
-            || !indoor_cell(f.end, f.identity.home)
-            || y != j
-            || (x - i).abs() + (z - k).abs() != 1
-            || !f.on_segment()
-            || !(-std::f32::consts::PI..=std::f32::consts::PI).contains(&f.yaw)
-            || u64::from(f.wait_ticks) >= 2 * SECOND
-            || horizontal(f.position, f.target()) <= EPS
-            || (f.wait_ticks > 0
-                && horizontal(f.position, feet(if f.outbound { f.start } else { f.end })) > EPS)
-            || !standing(grid, f.position)
-        {
-            return None;
-        }
-        Some(Self(f))
+        f.identity.available(seed, |_, _| false)
+            && indoor_cell(f.start, f.identity.home)
+            && indoor_cell(f.end, f.identity.home)
+            && y == j
+            && (x - i).abs() + (z - k).abs() == 1
+            && f.on_segment()
+            && (-std::f32::consts::PI..=std::f32::consts::PI).contains(&f.yaw)
+            && u64::from(f.wait_ticks) < 2 * SECOND
+            && horizontal(f.position, f.target()) > EPS
+            && (f.wait_ticks == 0
+                || horizontal(f.position, feet(if f.outbound { f.start } else { f.end })) <= EPS)
     }
 
     /// Recheck at the interaction commit, after authenticating the caller

@@ -204,16 +204,30 @@ impl Roster {
         if self.occupied(area) || (external.occupied)(area) {
             return Err(Error::Conflict);
         }
+        let ledger =
+            record.checked_ledger(self.now, |owner| self.living(owner).map(|s| s.owner))?;
+        self.insert(patrol, ledger, record.revision);
+        Ok(())
+    }
+}
+
+impl ResidentRecord {
+    /// The archive can resolve only the recorded generation. World restore
+    /// must additionally reject a claimant who is no longer alive.
+    pub(crate) fn checked_ledger(
+        &self,
+        now: u64,
+        resolve: impl FnOnce(Character) -> Result<Character, Error>,
+    ) -> Result<Relief, Error> {
+        let record = self;
+        let identity = record.patrol.identity;
         let stock =
             Stock::from_fields(record.faction_id, record.stock).map_err(|_| Error::InvalidStock)?;
         if stock.faction() != identity.faction {
             return Err(Error::InvalidStock);
         }
         let owner = match record.phase {
-            Phase::Active(request) => request
-                .claim
-                .map(|c| self.living(c.owner).map(|s| s.owner))
-                .transpose()?,
+            Phase::Active(request) => request.claim.map(|c| resolve(c.owner)).transpose()?,
             Phase::Waiting { .. } => None,
         };
         let ledger = Relief::restore(
@@ -224,7 +238,7 @@ impl Roster {
                 serial: record.serial,
                 phase: record.phase,
             },
-            self.now,
+            now,
             owner,
         )?;
         // The roster always starts with a funded first notice. A revision
@@ -253,7 +267,6 @@ impl Roster {
                 return Err(Error::Relief(relief::Error::InvalidState));
             }
         }
-        self.insert(patrol, ledger, record.revision);
-        Ok(())
+        Ok(ledger)
     }
 }
