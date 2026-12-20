@@ -81,3 +81,77 @@ let ready = scene.take_distant(&mut far);
 同日在另一个新世界用上方 `build --locked`、`capture`、`verify` 连续复跑，三个命令均成功。采集计时 238.241 s 时森林收到 392 段、81 根及 581 个目标瓦片。X=15 和 16 两次采掘后，精细瓦片源修订分别为 304、305。重连后近区 392 段、收到 95 个目标瓦片。离线复核共 133 步，未启动 GPU。日志见 `target/r10-a2-coordinator-1c2b961/`，本轮标识为 `sha256-19636eb16fa4d7ab7f951c7b00306bb39df2d25b172420f08813a1efa782e44b`。
 
 两轮在第 130 步分别收到 493、468 个目标瓦片。为避免接收时序影响绘制对照，后续两端固定使用第一轮的同一份数据（标识以 `sha256-25715166` 开头）。在其他机器复跑时，采集一次后让两端核对完整标识并共享该目录。
+
+## R10-A3 工业画廊 v1
+
+[导出器](../godot/tests/r10_gallery.gd) 只读 A2 元数据。它按 [scene_performance.gd](../godot/tests/scene_performance.gd) 的四排六列布置，使用 [测试输入](../godot/tests/industry_models.gd)、R6 `GameBridge.equipment_model_layout` 与 [生产装配](../godot/src/industry_models.gd) 各建一次储罐、密闭罐、双流换热器、冷凝器、再沸器和泵。这是生产几何展示夹具。没有开服、放置权威设备、运行工业流程或写回录像。两个宿主使用同一次本地导出的两件文件，保留在忽略目录，不分发几何或素材。
+
+### 复跑与验收
+
+在根目录的新 PowerShell 进程中复用 [R6 基线](../docs/r10/r6-baseline.md) 的已导入源码工程与 debug DLL。Godot 只运行无头导入和脚本，不接收桌面输入。在专用 PowerShell 中设置隔离环境，结束后关闭该进程。先确认 `DOTNET_ROOT` 指向含 SDK 的目录。每次导出须指定尚不存在的绝对目录。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = "$PWD\target"
+$env:EXA_CAPTURE = "$PWD\target\r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416"
+$r = "$PWD\target\r10-a3-$([guid]::NewGuid())"
+$d = "$r\user"
+New-Item -ItemType Directory $d | Out-Null
+$godot = 'C:\Apps\Godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe'
+$common = @('--headless','--audio-driver','Dummy','--path',"$PWD\godot")
+$env:PATH = "$env:DOTNET_ROOT;$env:PATH"
+$env:APPDATA=$env:LOCALAPPDATA=$env:USERPROFILE=$env:HOME=$env:TEMP=$env:TMP=$env:DOTNET_CLI_HOME=$d
+$env:EXA_SAVE_PATH="$d\world3d.bin"
+$env:EXA_CERT_PATH="$d\cert.der"
+$env:EXA_IDENTITY_PATH="$d\client.uuid"
+$env:EXA_SETTINGS_PATH="$d\settings.cfg"
+& $godot @common --editor --import --quit *> "$r\import.txt"
+if ($LASTEXITCODE -or (Select-String 'ERROR:' "$r\import.txt")) { throw 'import failed' }
+foreach ($name in 'run1','run2','v5off') {
+    $env:EXA_V5 = if ($name -eq 'v5off') { '0' } else { '1' }
+    & $godot @common --log-file "$r\$name.log" --script res://tests/r10_gallery.gd -- $env:EXA_CAPTURE "$r\$name"
+    if ($LASTEXITCODE) { throw 'export failed' }
+}
+Get-FileHash "$r\run1\gallery.json","$r\run2\gallery.json"
+```
+
+在另一个干净进程中将 `$r` 设为上一步输出根目录的绝对路径，再按上方设置 `RUSTC_WRAPPER`、`CARGO_TARGET_DIR`、`EXA_CAPTURE`。普通测试不需要本地数据，以下命令显式包含实物验收。
+
+```powershell
+foreach ($name in 'run1','run2','v5off') {
+    $env:EXA_GALLERY = "$r\$name"
+    cargo +stable run --locked -p exa-render-capture --jobs 2 --example gallery -- $env:EXA_CAPTURE $env:EXA_GALLERY
+    if ($LASTEXITCODE) { throw 'gallery rejected' }
+    cargo +stable test --locked -p exa-render-capture --jobs 2 -- --test-threads=1 --include-ignored
+    if ($LASTEXITCODE) { throw 'test failed' }
+}
+```
+
+### 宿主契约
+
+```rust
+let data = exa_render_capture::Dataset::load(capture_dir)?;
+let gallery = data.load_gallery(gallery_dir)?;
+for instance in &gallery.instances {
+    let mesh = &gallery.meshes[instance.mesh];
+    // 只在 frame.tick == gallery.key.tick 的展示阶段使用，平移 instance.translation。
+    // mesh.surfaces 可共用 GPU 缓冲，surface.triangles() 统一产生局部下标三元组。
+}
+```
+
+- `gallery.json` 为 UTF-8，`gallery.json.sha256` 是其原字节 SHA-256 的 64 位小写十六进制文本，无换行。用于检测本地文件损坏，来源须可信。装载器核对 A2 的重算标识、`gallery` 近区检查点、脚位 [64.5, 110, 32.5]、回放第 128 步及完整相机键。实采权威步为 7706，相机 [64.5, 111.58, 32.5]，yaw 0，pitch −0.3，竖直视场角 72°。性能脚本的 −0.04 仅用于其自己的展示。
+- 右手系，米，Y 向上，零朝向看 −Z。实例按行引用网格下标 0–5，对应展示编号 0、4、5、9、10、2。变换仅有世界平移，法线不变。每个表面含局部位置、单位法线、原 UV1、从零开始的局部索引。空 UV 表示缺失，空索引表示按顶点顺序每三个绘制一面。Godot 用 ArrayMesh 三角形和原绕序，空索引留空。wgpu 在保持相同投影方向时用 TriangleList、Cw，按索引是否存在选择 draw_indexed 或 draw。若宿主额外镜像坐标系需相应翻转正面。
+- 导出时启用 JSON 完整浮点精度，装载为 f32。保留材质原名（空格和下划线有区别）、从 Godot sRGB 转换一次的线性 RGBA、metallic 与装配完成后的 roughness 标量。Godot 若赋回 albedo_color 先转回 sRGB，wgpu 着色直接使用线性值。记录 V5 开关，表面细节沿用生产默认开启。公共子集未带三平面纹理、法线扰动、粗糙度贴图或清漆，不能据此声称完整 PBR 一致。
+- v1 文件上限 12 MiB，每网格 1–16 个表面，每面最多 16,384 个顶点、65,536 个引用。校验长度、有限值、设备尺寸（1 mm 容差）、UV 绝对值 ≤16、材质范围、索引、非退化及叉积与平均法线方向。正常 [导出清单](../scripts/godot.rs) 未包含 tests，Windows 预设也排除 `tests/*`。本轮未打包。
+
+### 2026-12-21 本机无头记录
+
+工作树 HEAD `121ce07`，上文第一轮 A2。证据在 `target/r10-a3-efcbd127-aed3-40e6-8ca2-169211736bca/`。复用 DLL SHA-256 `37f9d353243cce2c7bb77bc1a9bf536e063b73b22c55538e188cef89bb4fd5af`。首次导入系统 PATH 优先找到缺 SDK 的 dotnet，按仓库脚本调整后 `import2.txt` 仅有基线的 MCP 插件缺失警告。`first/` 是修正 tick 整数编码前的试跑，不用于验收。
+
+| 目录 | JSON 字节 | 表面 / 带 UV | 局部顶点 / 三角形 | 视锥内完整三角形 / 实例化总数 |
+| --- | ---: | ---: | ---: | ---: |
+| run1、run2 | 6,821,680 | 38 / 38 | 43,796 / 32,320 | 128,638 / 129,280 |
+| v5off | 6,086,623 | 34 / 34 | 38,678 / 28,000 | 111,518 / 112,000 |
+
+两次默认 JSON 摘要均为 `c0ae457ef402542770f0e7c645d968763eef589e7562dbbd2ffbe72180091dc4`，关闭 V5 后为 `4185d723fa7c814e28f55ed013d1d39af939c44e8c713b2d31489c3a2b9da8a4`。默认有 10 个材质原名，拉丝钢线性红约 0.47、金属度 1、粗糙度约 0.425。详见各 `*-verify.log`、`tests.log`、`test-run2.log`、`test-v5off.log`、`clippy.log`。以 1280×800、近远裁面 0.05 / 2048 m 检查三个顶点均在视锥内的三角形，24 个实例各自非空。未做背面剔除、遮挡、GPU 绘制或像素验收。

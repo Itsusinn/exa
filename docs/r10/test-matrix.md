@@ -237,7 +237,8 @@
 以基线的 Git 跟踪文件为准。180 文件 = 89 脚本 + 89 UID + 2 手册。按[启动器](../../scripts/godot.rs)显式分派计，37 个测试配方去掉 11 个同脚本图形变体，再加远景的两个前置脚本，共 28 个不同脚本。另有 4 个 Rust 双端脚本、56 个其余独立脚本和 1 个辅助类。分类只按主入口，不把继承或预加载重复计入。以下 PowerShell 在仓库根目录复核，差集和重复应无输出。
 
 ```powershell
-$all = @(git ls-files -- godot/tests)
+$r6 = '272f2f876c93a743db2b90626e43be11a85e5a2f'
+$all = @(git ls-tree -r --name-only $r6 -- godot/tests)
 $all | Group-Object { [IO.Path]::GetExtension($_) } | Select-Object Name, Count
 $gd = @($all | Where-Object { $_ -like '*.gd' })
 $doc = Get-Content -Raw -Encoding UTF8 docs/r10/test-matrix.md
@@ -245,7 +246,7 @@ $rows = @([regex]::Matches($doc, '\(\.\./\.\./(godot/tests/\w+\.gd)\)') | ForEac
 Compare-Object $gd $rows -CaseSensitive
 $rows | Group-Object | Where-Object Count -ne 1
 Compare-Object ($gd | ForEach-Object { "$_.uid" }) ($all | Where-Object { $_ -like '*.uid' }) -CaseSensitive
-$recipes = @(git grep -E '^godot-.*:' -- justfile | ForEach-Object { $_ -replace '^justfile:godot-|:$','' } | Where-Object { $_ -ne 'mcp' })
+$recipes = @(git show "${r6}:justfile" | Where-Object { $_ -match '^godot-.*:' } | ForEach-Object { $_ -replace '^godot-|:$','' } | Where-Object { $_ -ne 'mcp' })
 $direct = @($recipes | ForEach-Object {
     ($_ -replace '-graphics$','' -replace 'streaming-perf$','streaming-performance').Replace('-','_')
 } | Sort-Object -Unique) + @('distant_coverage','distant_handoff')
@@ -254,8 +255,8 @@ $known = $direct + $peers + 'utility_journey'
 $known | Where-Object { "godot/tests/$_.gd" -notin $rows }
 $other = @($gd | Where-Object { [IO.Path]::GetFileNameWithoutExtension($_) -notin $known })
 $recipes.Count, $direct.Count, $peers.Count, $other.Count
-git grep -n -F '#[ignore' -- client server
-git grep -n -F '#[test]' -- godot-extension/src
+git grep -n -F '#[ignore' $r6 -- client server
+git grep -n -F '#[test]' $r6 -- godot-extension/src
 $links = [regex]::Matches($doc, '\[[^\]]+\]\(([^)]+)\)')
 $links.Count
 foreach ($link in $links) {

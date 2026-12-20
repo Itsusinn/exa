@@ -13,7 +13,7 @@ use std::{
 };
 
 const MAX_METADATA: usize = 2 << 20;
-fn bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
+pub(super) fn bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take((max + 1) as u64)

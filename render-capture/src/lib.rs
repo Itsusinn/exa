@@ -149,6 +149,7 @@ impl Receiver {
     }
 }
 mod dataset;
+pub mod gallery;
 pub use dataset::{Dataset, Scene};
 #[cfg(test)]
 mod tests;
