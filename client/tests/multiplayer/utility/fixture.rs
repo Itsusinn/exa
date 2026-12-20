@@ -21,7 +21,7 @@ pub(super) fn stack(id: &str, quantity: u32) -> Option<InventoryEntry> {
     })
 }
 
-fn bag(wood: u32) -> PlayerInventory {
+pub(super) fn bag(wood: u32) -> PlayerInventory {
     let mut bag = PlayerInventory::default();
     bag.slots[0] = stack("exa:wood", wood);
     bag.slots[11] = stack("exa:coal_ore", 2);
@@ -136,7 +136,7 @@ impl Fixture {
         fixture
     }
 
-    fn archive(&self, name: &str) -> PathBuf {
+    pub(super) fn archive(&self, name: &str) -> PathBuf {
         let mut files = fs::read_dir(self.root.join(format!("world.{name}"))).unwrap();
         let path = files.next().unwrap().unwrap().path();
         assert!(files.next().is_none());

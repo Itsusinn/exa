@@ -11,6 +11,8 @@ use UtilityInventory::{DrinkingWater, Fuel};
 mod fixture;
 #[path = "utility/pair.rs"]
 mod pair;
+#[path = "utility/peer.rs"]
+mod peer;
 
 const GENERATOR: u64 = 1;
 const PURIFIER: u64 = 3;
