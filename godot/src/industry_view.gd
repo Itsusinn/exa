@@ -622,7 +622,7 @@ func _describe(device: Dictionary) -> void:
 		lines.append("状态  " + Dashboard.status_text(device.kind,state))
 	if not reading.is_empty():
 		if stores_liquid and Instruments.liquid_ratio(reading) >= 0:
-			lines.append("液量  %.1f / %.1f L" % [absf(reading.volume_m3)*1000,reading.capacity_m3*1000])
+			lines.append("液量  " + Dashboard.liquid_text(device.kind,reading))
 		if stores_liquid or device.kind in [Kind.PIPE,Kind.VALVE,Kind.PUMP]:
 			var flow := Instruments.flow_text(reading.get("flow_m3_s"),"未测")
 			lines.append(("净流入  " if stores_liquid else "实测流量  ") + flow)

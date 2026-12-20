@@ -180,6 +180,35 @@ func utility_layout(view: View, resolution: Vector2i) -> void:
 		check(rect.end.y <= area.end.y+1 and view.details.get_visible_line_count() == view.details.get_line_count(),"full detail reachable")
 		await utility_shot(view.v5,"long",resolution)
 
+func exercise_tank(view: View) -> void:
+	var tank := fixture(Kind.TANK)
+	tank.reading.capacity_m3 = 5.0
+	for row in [
+		[0.0,"0.0","0.0%"],[1e-12,"<0.001","<0.001%"],[0.000001,"0.001","<0.001%"],
+		[0.00025,"0.25","0.005%"],[0.00325,"3.25","0.065%"],
+		[1.2,"1200.0","24.0%"],[4.3211234,"4321.123","86.4%"],
+	]:
+		tank.reading.volume_m3 = row[0]
+		view._describe(tank)
+		var amount := "%s / 5000.0 L" % row[1]
+		check(view.details.text.split("\n").has("液量  "+amount),"tank detail "+amount)
+		if view.v5:
+			check(view.dashboard.metrics.text.get_slice("\n",0) == amount,"tank face "+amount)
+			check(view.dashboard.primary.text == "液量  "+row[2],"tank percent "+row[2])
+	for reading in [
+		{},{"status":"idle","capacity_m3":5.0},{"status":"idle","volume_m3":0.00025},
+		{"status":"idle","volume_m3":0.00025,"capacity_m3":0.0},
+		{"status":"idle","volume_m3":NAN,"capacity_m3":5.0},
+		{"status":"暂停：错误","volume_m3":0.00025,"capacity_m3":5.0},
+		{"status":"stale","volume_m3":0.00025,"capacity_m3":5.0},
+	]:
+		tank.reading = reading
+		view._describe(tank)
+		check(not view.details.text.contains("液量"),"no tank detail for "+str(reading))
+		if view.v5:
+			check(view.dashboard.primary.text == "液量  未测" and not view.dashboard.level.visible
+				and view.dashboard.metrics.text.begins_with("设计容量  2000.0 L"),"no tank reading "+str(reading))
+
 func run() -> void:
 	if DisplayServer.get_name() != "headless":
 		if path.is_empty(): path = ProjectSettings.globalize_path("res://../target/v5e/")
@@ -188,6 +217,7 @@ func run() -> void:
 	root.add_child(view)
 	await process_frame
 	check(Kind.size() == 16,"all equipment kinds covered")
+	exercise_tank(view)
 	for kind in 16:
 		var device := fixture(kind)
 		view.records[device.id] = device

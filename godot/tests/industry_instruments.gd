@@ -3,6 +3,7 @@ extends SceneTree
 const Instruments = preload("res://src/industry_instruments.gd")
 const KIND = preload("res://src/industry_models.gd").Kind
 var failed := false
+var checks := 0
 
 
 func _initialize() -> void:
@@ -10,9 +11,39 @@ func _initialize() -> void:
 
 
 func _check(ok: bool, message: String) -> void:
+	checks += 1
 	if not ok:
 		failed = true
 		push_error(message)
+
+
+func _check_small_tank(node: MeshInstance3D, device: Dictionary) -> void:
+	var panel: Node3D = node.get_node("Instruments")
+	var reading: Dictionary = device.reading
+	reading.capacity_m3 = 7.1251
+	for row in [
+		[0.00025, "0.25 L / 7.125 m³", "0.004%"],
+		[0.00325, "3.25 L / 7.125 m³", "0.046%"],
+		[1e-12, "<0.001 L / 7.125 m³", "<0.001%"],
+		[0.0, "0.000 / 7.125 m³", "0.0%"],
+		[1.0, "1.000 / 7.125 m³", "14.0%"],
+	]:
+		reading.volume_m3 = row[0]
+		Instruments.sync_device(node, device)
+		_check(panel.get_node("Volume").text == row[1], "world volume " + row[1])
+		_check(panel.get_node("Quantity").text == "液量  " + row[2], "world percent " + row[2])
+		for part in ["Volume", "Quantity"]:
+			var label: Label3D = panel.get_node(part)
+			var width := label.font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x
+			_check(width * label.pixel_size * label.scale.x <= 0.311, "label fits " + label.text)
+	for invalid in [{}, {"status": "idle", "volume_m3": 0.00025},
+			{"status": "error", "volume_m3": 0.00025, "capacity_m3": 7.1251}]:
+		device.reading = invalid
+		Instruments.sync_device(node, device)
+		_check(panel.get_node("Volume").text.is_empty() and panel.get_node("Quantity").text == "液量  无读数",
+			"no stale world volume")
+	device.reading = reading
+	reading.capacity_m3 = 4.0
 
 
 func _run() -> void:
@@ -23,6 +54,7 @@ func _run() -> void:
 	Instruments.sync_device(node, d)
 	if preload("res://src/app_config.gd").environment("V5") == "0":
 		_check(node.get_child_count() == 0, "V4 must have no instruments")
+		print("INSTRUMENT_CHECKS=", checks)
 		node.free()
 		quit(int(failed))
 		return
@@ -34,6 +66,7 @@ func _run() -> void:
 	_check(is_equal_approx(panel.get_node("Liquid").scale.x, 0.075), "quarter fill")
 	_check(panel.get_node("Pressure").text.contains("150.00 kPa"), "absolute pressure")
 	_check(panel.get_node("Range").text.contains("200 kPa"), "display scale")
+	_check_small_tank(node, d)
 	var count := panel.get_child_count()
 	sample.volume_m3 = 4.0
 	sample.pressure_pa = 300000.0
@@ -68,6 +101,11 @@ func _run() -> void:
 				Vector2(edge.x - centre, edge.z - centre).length() < centre - 0.075,
 				"shell envelope"
 			)
+	sample.status = "idle"
+	sample.volume_m3 = 0.00025
+	Instruments.sync_device(node, d)
+	_check(panel.get_node("Volume").text == "0.000 / 4.000 m³"
+		and panel.get_node("Quantity").text == "液量  0.0%", "sealed vessel format unchanged")
 	d.kind = KIND.PUMP
 	d.enabled = true
 	d.reading = {"status": "idle", "flow_m3_s": 0.0}
@@ -110,4 +148,5 @@ func _run() -> void:
 	node.queue_free()
 	await process_frame
 	_check(not is_instance_valid(panel), "disconnect cleanup")
+	print("INSTRUMENT_CHECKS=", checks)
 	quit(int(failed))

@@ -15,6 +15,7 @@ var folder: String
 var shots: String
 var failed := false
 var checks := 0
+var review_point: Vector2
 var dimensions := Vector2i(1280, 800)
 
 func _initialize() -> void:
@@ -97,6 +98,7 @@ func click(path: String) -> bool:
 		var visible: Rect2 = inspector.scroll_area.get_global_rect()
 		var point := button.get_global_rect().get_center()
 		if visible.has_point(point) and root.get_visible_rect().has_point(point):
+			if path == REVIEW: review_point = point
 			mouse(point)
 			print("CLICK ", path, " ", point)
 			return true
@@ -158,6 +160,13 @@ func drinks() -> int:
 		if entry.get("item_id") == "exa:drinking_water": total += entry.quantity
 	return total
 
+func log_confirmation(stage: String) -> void:
+	print("REVIEW ", stage, " scroll=", inspector.scroll_area.scroll_vertical,
+		" area=", inspector.scroll_area.get_global_rect(), " review=", ui.get_node(REVIEW).get_global_rect(),
+		" click=", review_point, " confirmation=", ui._confirm.get_global_rect(),
+		" summary=", ui.get_node("Confirmation/Summary").get_global_rect(),
+		" cancel=", ui.get_node(CANCEL).get_global_rect(), " confirm=", ui.get_node(CONFIRM).get_global_rect())
+
 func review(stem: String) -> bool:
 	if not await click(REVIEW): return false
 	await layout()
@@ -166,6 +175,13 @@ func review(stem: String) -> bool:
 			and ui.get_node(CANCEL).has_focus() and not ui.get_node(CONFIRM).has_focus(),
 			"original ticket, cancel focused " + stem): return false
 	var area: Rect2 = inspector.scroll_area.get_global_rect()
+	if stem == "drain-expanded":
+		log_confirmation("expanded")
+		check(area.encloses(ui._confirm.get_global_rect()), "full expanded confirmation in scroll area")
+		for path in ["Confirmation/Summary", CANCEL, CONFIRM]:
+			check(area.encloses(ui.get_node(path).get_global_rect()), "fully visible " + path)
+		check(ui.get_node(REVIEW).get_global_rect().end.x < ui.get_node(CONFIRM).get_global_rect().position.x,
+			"review separated horizontally from confirm")
 	check(area.encloses(ui._confirm.get_global_rect()) and ui.get_node(REVIEW).get_global_rect().end.x
 		< ui.get_node(CONFIRM).get_global_rect().position.x, "summary and both buttons visible, clear of original click")
 	var text: String = ui.get_node("Confirmation/Summary").text
@@ -176,7 +192,96 @@ func review(stem: String) -> bool:
 			and text.contains("13.877 mol，内能约 20900 J") and not device(4).contents.is_empty()
 			and status.state != "pending" and drinks() == 3, "quarter liter loss shown before confirmation")
 	if not stem.is_empty(): await capture(stem)
+	if stem == "drain-review": return await check_drain_readings(status.ticket)
 	return true
+
+func check_world_gauge() -> void:
+	var panel: Node3D = inspector.nodes[4].get_node("Instruments")
+	var volume: Label3D = panel.get_node("Volume")
+	var quantity: Label3D = panel.get_node("Quantity")
+	check(volume.text == "0.25 L / 7.125 m³" and quantity.text == "液量  0.004%",
+		"world gauge " + volume.text + " " + quantity.text)
+	for label: Label3D in [volume, quantity]:
+		var width := label.get_aabb().size.x * label.scale.x
+		check(label.is_visible_in_tree() and width > 0 and width <= panel.get_node("Face").scale.x,
+			"world label fits face %s width %.5f m" % [label.name, width])
+	if DisplayServer.get_name() == "headless": return
+	# Photograph the same live device head-on without moving the player's camera.
+	var view := SubViewport.new()
+	view.size = dimensions
+	view.world_3d = scene.get_world_3d()
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(view)
+	var camera := Camera3D.new()
+	view.add_child(camera)
+	camera.fov = 45
+	camera.position = panel.global_position + panel.global_basis.z * 0.82
+	camera.look_at(panel.global_position)
+	await layout()
+	await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	check(image.get_size() == dimensions and image.save_png(shots.path_join("world-tank.png")) == OK,
+		"live tank from inspection camera")
+	view.queue_free()
+
+func check_drain_readings(ticket: int) -> bool:
+	var amount := "0.25 / 7125.1 L"
+	var area: Rect2 = inspector.scroll_area.get_global_rect()
+	if inspector.v5:
+		await check_world_gauge()
+		var board = inspector.dashboard
+		check(board.primary.text == "液量  0.004%" and board.metrics.text.get_slice("\n", 0) == amount
+			and area.encloses(board.primary.get_global_rect()) and area.encloses(board.metrics.get_global_rect()),
+			"quarter liter gauge in view " + board.primary.text + " " + board.metrics.text.get_slice("\n", 0))
+		key(KEY_PAGEDOWN)
+		await layout()
+		var toggle: Button = inspector.detail_switch
+		if not check(area.encloses(toggle.get_global_rect()), "tank detail toggle in view"): return false
+		mouse(toggle.get_global_rect().get_center())
+		await layout()
+	key(KEY_PAGEDOWN)
+	await layout()
+	var details: Label = inspector.details
+	check(details.is_visible_in_tree() and details.text.split("\n").has("液量  " + amount)
+		and area.encloses(details.get_global_rect()), "quarter liter tank detail in view " + amount)
+	await capture("drain-details")
+	# Restore the original review layout before exercising cancellation and Esc.
+	if inspector.v5:
+		var toggle: Button = inspector.detail_switch
+		if not area.has_point(toggle.get_global_rect().get_center()):
+			key(KEY_PAGEUP)
+			await layout()
+		if not check(area.has_point(toggle.get_global_rect().get_center()), "collapse control reachable"): return false
+		mouse(toggle.get_global_rect().get_center())
+		await layout()
+		check(not details.visible, "tank detail collapsed")
+	key(KEY_PAGEUP)
+	await layout()
+	return check(scene.bridge.utility_status().ticket == ticket and ui._confirm.is_visible_in_tree()
+		and not device(4).contents.is_empty() and drinks() == 3, "reading details preserves original drain ticket")
+
+func check_expanded_review() -> bool:
+	var before: Dictionary = scene.bridge.utility_status()
+	key(KEY_PAGEDOWN)
+	await layout()
+	var toggle: Button = inspector.detail_switch
+	if not check(inspector.scroll_area.get_global_rect().encloses(toggle.get_global_rect()),
+			"expand before cancellation"): return false
+	mouse(toggle.get_global_rect().get_center())
+	await layout()
+	key(KEY_PAGEDOWN)
+	await layout()
+	if not await click(CANCEL) or not revoked("cancel with details open"): return false
+	if not await review("drain-expanded"): return false
+	var current: Dictionary = scene.bridge.utility_status()
+	if not check(inspector.details.is_visible_in_tree() and toggle.button_pressed
+			and current.ticket != before.ticket and current.request_id == before.request_id,
+			"new ticket without submission while details stay open"): return false
+	mouse(review_point)
+	await layout()
+	log_confirmation("after repeated click")
+	return check(scene.bridge.utility_status().request_id == before.request_id and not device(4).contents.is_empty()
+		and scene.bridge.utility_status().ticket == current.ticket, "original click does not drain")
 
 func revoked(label: String) -> bool:
 	return check(scene.bridge.utility_status().ticket == 0 and not ui._confirm.is_visible_in_tree()
@@ -263,9 +368,16 @@ func produce() -> bool:
 	if not await review("discard-final") or not await submit(CONFIRM): return false
 	if not check(await until(func(): return fuel() == 0) and scene.state.inventory_slots[11].quantity == 1,
 			"discard confirmed, no refund"): return false
+	if not check(await until(func():
+		var tank := device(4)
+		var reading := preload("res://src/industry_dashboard.gd").live_reading(tank)
+		return is_equal_approx(tank.internal_energy_j, 20900.0) and reading.get("capacity_m3", 0.0) > 0 \
+			and is_equal_approx(reading.get("volume_m3", -1.0), 0.00025)),
+		"quarter liter measurement and energy synchronized"): return false
 	if not inspect(4) or not await review("drain-review"): return false
 	if not await click(CANCEL) or not revoked("cancel drain"): return false
 	if not await review(""): return false
+	if inspector.v5 and not await check_expanded_review(): return false
 	key(KEY_ESCAPE)
 	if not revoked("Esc revokes drain"): return false
 	if not inspect(4) or not await review("") or not await submit(CONFIRM): return false

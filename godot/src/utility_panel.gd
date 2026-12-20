@@ -314,7 +314,12 @@ func _prepare(action: String, argument: int) -> void:
 	# at its coordinates can only cancel, never confirm on the right.
 	cancel.grab_focus()
 	var scroll := get_parent().get_parent() as ScrollContainer
-	scroll.ensure_control_visible.call_deferred(_confirm)
+	if action == "drain" and host.industry.v5 and host.industry.details.visible:
+		# Expanded details leave enough scroll range to hide the entire decision
+		# while focus moves off Review. The tank action is the first row.
+		scroll.set_deferred("scroll_vertical", 0)
+	else:
+		scroll.ensure_control_visible.call_deferred(_confirm)
 
 func _cancel() -> void:
 	host.bridge.utility_cancel()

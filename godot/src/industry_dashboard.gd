@@ -94,6 +94,12 @@ static func live_reading(device: Dictionary) -> Dictionary:
 		return {}
 	return sample
 
+# Both callers validate the live sample with Instruments.liquid_ratio first.
+static func liquid_text(kind: int, reading: Dictionary) -> String:
+	var litres := absf(reading.volume_m3)*1000.0
+	var amount := Instruments.tank_amount(litres) if kind == Kind.TANK else "%.1f" % litres
+	return "%s / %.1f L" % [amount,reading.capacity_m3*1000.0]
+
 static func heat_reading(reading: Dictionary) -> Dictionary:
 	var heat: Dictionary = reading.get("thermal",{})
 	return heat if heat.get("quality") in ["available","no_flow"] else {}
@@ -181,8 +187,8 @@ func display(device: Dictionary, supported_pipe: bool) -> void:
 		fraction = Instruments.liquid_ratio(reading)
 		primary.text = "液量  未测"
 		if fraction >= 0:
-			primary.text = "液量  %.1f%%" % (fraction*100.0)
-			values.append("%.1f / %.1f L" % [absf(reading.volume_m3)*1000.0,reading.capacity_m3*1000.0])
+			primary.text = "液量  " + Instruments.liquid_percent(kind,fraction)
+			values.append(liquid_text(kind,reading))
 		else:
 			values.append("设计容量  %.1f L" % (device.design_capacity_m3*1000.0))
 		if not reading.is_empty(): values.append("净流入  " + flow)

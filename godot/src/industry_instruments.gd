@@ -76,7 +76,7 @@ static func sync_device(node: MeshInstance3D, device: Dictionary) -> bool:
 		return false
 	panel.set_meta("inputs", inputs)
 	if tank:
-		_tank(panel, reading, missing)
+		_tank(panel, kind, reading, missing)
 	else:
 		_inline(panel, device, reading, missing)
 	return true
@@ -217,15 +217,30 @@ static func liquid_ratio(reading: Dictionary) -> float:
 	return absf(volume) / capacity
 
 
-static func _tank(panel: Node3D, reading: Dictionary, missing: String) -> void:
+static func tank_amount(value: float) -> String:
+	return "<0.001" if value > 0 and value < 0.001 else String.num(value, 3)
+
+
+static func liquid_percent(kind: int, fraction: float) -> String:
+	var percent := fraction * 100.0
+	if kind == KIND.TANK and percent > 0 and percent < 0.1:
+		return tank_amount(percent) + "%"
+	return "%.1f%%" % percent
+
+
+static func _tank(panel: Node3D, kind: int, reading: Dictionary, missing: String) -> void:
 	# This fraction is not a measured surface elevation in the decorative shell.
 	var fraction := liquid_ratio(reading)
 	var amount := ""
 	if fraction >= 0:
-		amount = "%.3f / %.3f m³" % [absf(reading.volume_m3), reading.capacity_m3]
+		var volume := absf(reading.volume_m3)
+		if kind == KIND.TANK and volume > 0 and volume < 0.01:
+			amount = "%s L / %.3f m³" % [tank_amount(volume * 1000.0), reading.capacity_m3]
+		else:
+			amount = "%.3f / %.3f m³" % [volume, reading.capacity_m3]
 	_write(
 		panel.get_node("Quantity"),
-		"液量  " + ("%.1f%%" % (fraction * 100) if fraction >= 0 else missing)
+		"液量  " + (liquid_percent(kind, fraction) if fraction >= 0 else missing)
 	)
 	_write(panel.get_node("Volume"), amount)
 	_fill(panel.get_node("Liquid"), fraction)
