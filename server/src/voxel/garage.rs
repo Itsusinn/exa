@@ -10,18 +10,22 @@ use fleet::VehicleId;
 mod access;
 mod commit;
 pub(super) mod neighbors;
+mod seat;
 #[cfg(test)]
 mod tests;
 
 #[derive(Default)]
 pub(super) struct Session {
     selected: Option<VehicleId>,
+    // Placement also selects a car for maintenance. Boarding requires Inspect.
+    inspected: bool,
     reply: Option<VehicleResult>,
 }
 
 impl Session {
     pub(super) fn revoke(&mut self) {
         self.selected = None;
+        self.inspected = false;
     }
 }
 
@@ -87,10 +91,23 @@ impl VoxelWorld {
         let success = result.is_ok();
         let (id, revision, message) = match result {
             Ok(done) => {
-                if let (Some(_), Some(dialogue)) = (done.selected, &mut p.dialogue) {
-                    dialogue.revoke();
+                if let Some(selected) = done.selected {
+                    if let Some(dialogue) = &mut p.dialogue {
+                        dialogue.revoke();
+                    }
+                    session.inspected = match request.action {
+                        VehicleAction::Inspect { id } => id == selected.get(),
+                        VehicleAction::Operate { target, .. } => {
+                            session.inspected
+                                && session.selected == Some(selected)
+                                && target.id == selected.get()
+                        }
+                        _ => false,
+                    };
+                    session.selected = Some(selected);
+                } else {
+                    session.revoke();
                 }
-                session.selected = done.selected;
                 (
                     done.selected.map(VehicleId::get).or(requested),
                     done.revision,
@@ -133,9 +150,8 @@ impl VoxelWorld {
                     message: "已关闭车辆面板。",
                 })
             }
-            VehicleAction::Board { .. } | VehicleAction::Leave { .. } => {
-                return Err("暂未开放上下车。")
-            }
+            VehicleAction::Board { target } => return self.board_vehicle(request, target),
+            VehicleAction::Leave { id: vehicle } => return self.leave_vehicle(id, vehicle),
             VehicleAction::Operate { target, .. }
                 if p.garage.selected.map(VehicleId::get) != Some(target.id) =>
             {
@@ -169,7 +185,7 @@ impl VoxelWorld {
         let selected = self.players.get(&id)?.garage.selected?;
         let view = self.current_cargo(id, selected);
         if view.is_none() {
-            self.players.get_mut(&id)?.garage.selected = None;
+            self.players.get_mut(&id)?.garage.revoke();
         }
         view
     }
