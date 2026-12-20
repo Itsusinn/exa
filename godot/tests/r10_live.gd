@@ -1,6 +1,7 @@
 extends SceneTree
 ## Live R6 only. Observe the ordinary SceneTree between _process and draw.
 const PROFILE := "r10-live-r6-v1"
+var tour
 var scene: Node3D
 var out := ""
 var capture := false
@@ -43,6 +44,7 @@ func _fail(reason: String) -> bool:
 	return false
 
 func _finish(ok: bool) -> void:
+	if tour: tour.close()
 	if frames:
 		RenderingServer.frame_pre_draw.disconnect(_pre)
 		RenderingServer.frame_post_draw.disconnect(_post)
@@ -64,7 +66,7 @@ func _event(label: String) -> void:
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var desktop := OS.get_environment("EXA_R10_DESKTOP")
-	if args.size()!=3 or args[2] not in ["live-capture","live-no-readback"] or not desktop.begins_with("exa-r10-"):
+	if args.size()!=3 or args[2] not in ["live-capture","live-no-readback","live-long-capture","live-long-no-readback"] or not desktop.begins_with("exa-r10-"):
 		_fail("isolated launcher required")
 		return
 	var dir := args[0].replace("\\","/").simplify_path()
@@ -86,7 +88,10 @@ func _run() -> void:
 	out = dir+"/out"
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(route))
 	steps = data.steps
-	if data.profile!=PROFILE or steps.size()!=3:
+	if args[2].begins_with("live-long-"):
+		tour = load("res://tests/r10_live_tour.gd").new(self,data)
+		report.profile = "r10-live-r6-long-v1"
+	if data.profile!=report.profile or steps.size()!=3:
 		_fail("wrong route")
 		return
 	eye = Vector3(steps[0].eye[0],steps[0].eye[1],steps[0].eye[2])
@@ -96,7 +101,7 @@ func _run() -> void:
 		cells.append(p)
 		origins.append((p/16)*16)
 	report.merge({"desktop":desktop,"pid":OS.get_process_id(),"fingerprint":data.fingerprint,"route_sha256":args[1],"mode":args[2]})
-	capture = args[2]=="live-capture"
+	capture = args[2].ends_with("-capture")
 	scene = load("res://scenes/main.tscn").instantiate()
 	if not _isolated():
 		_fail("pointer before ready")
@@ -115,7 +120,7 @@ func _run() -> void:
 	frames = FileAccess.open(out+"/frames.jsonl",FileAccess.WRITE)
 	RenderingServer.frame_pre_draw.connect(_pre)
 	RenderingServer.frame_post_draw.connect(_post)
-	create_timer(210).timeout.connect(func(): _fail("watchdog"))
+	create_timer(2400 if tour else 210).timeout.connect(func(): _fail("watchdog"))
 	if not await _enter(false): return
 	var first: int = scene.state.generation
 	if not await _view("before",0): return
@@ -171,6 +176,8 @@ func _enter(reopen: bool) -> bool:
 	scene.bridge.send_chat("/fly on")
 	if not await _wait("flight",func(): return scene.state.flying): return false
 	await create_timer(0.6).timeout
+	if tour and not reopen:
+		if not await tour.run(): return false
 	var feet := eye-Vector3.UP*1.58
 	scene.bridge.send_chat("/tp %s %s %s"%[feet.x,feet.y,feet.z])
 	if not await _wait("destination",func(): return scene.state.body_position.distance_to(feet)<0.01): return false
@@ -257,6 +264,7 @@ func _pre() -> void:
 		"loaded":s.loaded_sections,"uploaded":scene.terrain_uploaded.size(),"pending":scene.terrain_pending.size(),
 		"updates":scene.terrain_updates_last_frame,"gi_phase":scene._gi_phase,"gi":scene.environment.sdfgi_enabled,
 		"fill":scene._gi_frame,"virtual":_virtual(),"meshes":[str(_mesh(0)),str(_mesh(1))],"far":[_far(0),_far(1)]}
+	if tour: tour.observe(row)
 	if action.is_empty(): return
 	var i: int = action.index
 	row.cells = [scene.bridge.visual_cell(cells[0]),scene.bridge.visual_cell(cells[1])]
@@ -291,8 +299,10 @@ func _post() -> void:
 	row.post_us = Time.get_ticks_usec()
 	row.draw = Engine.get_frames_drawn()
 	if action.get("post_frame")==count: action.post_us = row.post_us
+	if tour: tour.post(row)
 	frames.store_line(JSON.stringify(row))
 	if count%60==0: frames.flush()
+	if tour: tour.written(row)
 
 func _view(label: String,n: int) -> bool:
 	phase = label

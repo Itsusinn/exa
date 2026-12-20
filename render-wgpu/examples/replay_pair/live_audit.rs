@@ -2,6 +2,8 @@
 use super::*;
 use records::{fields, number};
 
+#[path = "live_tour.rs"]
+mod live_tour;
 fn image(path: &Path) -> Result<String> {
     let bytes = fs::read(path)?;
     let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes)).read_info()?;
@@ -48,6 +50,52 @@ fn events(r: &Value) -> Result<()> {
         "saved",
         "clean",
     ];
+    let mut names = names.to_vec();
+    if r["profile"] == LONG {
+        let mut extra = vec![
+            "forest_tp",
+            "forest_arrived",
+            "forest_near",
+            "forest_guard",
+            "forest_coverage",
+            "forest_full",
+            "forest",
+            "takeoff",
+            "cross",
+            "cross",
+            "cross",
+            "cross",
+            "release",
+            "landing_near",
+            "landing_guard",
+            "landing_coverage",
+            "landing_full",
+            "landing",
+        ];
+        extra.extend([
+            "mountain_tp",
+            "mountain_arrived",
+            "mountain_near",
+            "mountain_guard",
+            "mountain",
+            "cave_tp",
+            "cave_arrived",
+            "cave_near",
+            "cave_guard",
+            "cave",
+            "castle_tp",
+            "castle_arrived",
+            "castle_near",
+            "castle_guard",
+            "castle",
+            "gallery_tp",
+            "gallery_arrived",
+            "gallery_near",
+            "gallery_guard",
+            "gallery",
+        ]);
+        names.splice(3..3, extra);
+    }
     let events = r["events"].as_array().context("timeline")?;
     ensure!(events.len() == names.len(), "timeline length");
     let mut time = number(&r["startup"], "after_us")?;
@@ -158,10 +206,18 @@ fn edit(rows: &[Value], e: &Value, i: usize, step: &Value) -> Result<Value> {
     Ok(times)
 }
 
-pub(super) fn verify(out: &Path, r: &Value, sample: bool, route: &Value) -> Result<Value> {
+pub(super) fn verify(out: &Path, r: &Value, no_readback: bool, route: &Value) -> Result<Value> {
     events(r)?;
+    ensure!(r["profile"] == route["profile"], "profile mismatch");
+    let long = r["profile"] == LONG;
+    let logs = if long { 3 } else { 2 };
+    let images = match (no_readback, long) {
+        (true, _) => 0,
+        (false, true) => 10,
+        (false, false) => 4,
+    };
     ensure!(
-        fs::read_dir(out)?.count() == if sample { 2 } else { 6 },
+        fs::read_dir(out)?.count() == logs + images,
         "unexpected output set"
     );
     let rows = fs::read_to_string(out.join("frames.jsonl"))?
@@ -221,7 +277,7 @@ pub(super) fn verify(out: &Path, r: &Value, sample: bool, route: &Value) -> Resu
             }
             ensure!(filling, "no GI recovery");
         }
-        if !sample {
+        if !no_readback {
             let faces = match i {
                 0 => json!([[2, 0, 0], [2, 0, 0]]),
                 1 => json!([[0, 2, 0], [2, 0, 2]]),
@@ -248,9 +304,13 @@ pub(super) fn verify(out: &Path, r: &Value, sample: bool, route: &Value) -> Resu
         );
         timings.push(edit(&rows, e, i, &route["steps"][i + 1])?);
     }
-    Ok(
-        json!({"profile":PROFILE,"frames":rows.len(),"from_input_return":timings,"rgb_sha256":hashes}),
-    )
+    let mut result =
+        json!({"profile":r["profile"],"frames":rows.len(),"from_input_return":timings});
+    if r["profile"] == LONG {
+        result["tour"] = live_tour::verify(out, r, &rows, route, no_readback, &mut hashes)?;
+    }
+    result["rgb_sha256"] = json!(hashes);
+    Ok(result)
 }
 
 #[cfg(test)]

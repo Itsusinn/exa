@@ -18,6 +18,13 @@ use windows_sys::Win32::{
 };
 
 pub const LIMIT: u64 = 240;
+pub fn limit(profile: &Value) -> u64 {
+    if profile == "r10-live-r6-long-v1" {
+        2520
+    } else {
+        LIMIT
+    }
+}
 
 // Only retain loopback UDP bindings of the job's own visible Godot PID.
 // The single-player server binds 127.0.0.1:0; the client binds 0.0.0.0:0.
@@ -463,7 +470,7 @@ pub fn run(
             }
             last_udp = Instant::now();
         }
-        if start.elapsed() >= Duration::from_secs(LIMIT) {
+        if start.elapsed() >= Duration::from_secs(limit(&report["profile"])) {
             report["timeout"] = json!(true);
             // Closing the private job on return also covers a failed termination.
             unsafe {

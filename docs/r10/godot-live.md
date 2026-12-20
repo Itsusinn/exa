@@ -2,6 +2,8 @@
 
 在正式主场景中先后采下两块木板。两次编辑都使边界两侧的近区网格替换，右侧木板在第一次编辑后露出侧面，第二次编辑后只剩下两块石头。重开和停服读档都核对到原身份的两块木板。**无回读轮第一次从输入返回到首个合格后绘用了 2105.204 ms，第二次 24.634 ms。** 这是一次短程中的两个事件，不能据此估算长期分位、物理显示延迟或引擎之间的成本差。
 
+另见 [D2b3b1 长程入口与首轮实测](godot-live-long.md)。本页命令和计时均为原短程。
+
 ## 在 Windows 复跑
 
 使用独占 Cargo 和 GPU 时段，在项目根目录用 PowerShell 7 执行。准备可信的 Godot 4.7.2 Mono Windows x64，GODOT_BIN 指向 Godot_v4.7.2-stable_mono_win64.exe，旁边有对应的控制台程序。沿用[已导入的正式工程与 debug 扩展](godot-replay.md)，工作树内 godot/bin/debug/exa_godot.dll 与 target/debug/exa_godot.dll 必须一致。下列命令从外部指定 [B2 v1 完整指纹](../../render-scene/README.md)，重建同路线时替换包路径和事先独立记录的完整指纹。不得直接运行测试脚本或在输入桌面开窗。
@@ -95,4 +97,4 @@ cargo +stable build --release --locked --jobs 2 -p exa-render-wgpu --features wi
 
 本机复核目录 `target/r10-d2b3a-8546cc5f-925d`。public、fixed 均通过。按 [D2b2 原件与复核](godot-quality-benchmark.md#原件与复核) 保留原路径形式复算 D2b2 八轮及 D2a 八组，输出到 d2b2 和 d2a，recheck.log 记录八个文件哈希均与原件一致。七项启动负例覆盖错误指纹、复用、穿越、附加命令、采样与模式混用。测试另覆盖硬链接、错序、缺失实物、帧数、远景、接缝、过期网格与会话。strict Clippy 初次报告两处固定长度分块写法，改用 as_chunks 后通过。实录后只做了等价分块、参数和检查整理以及补充拒绝测试，两份实录已由最终复算代码重验。无导出构建，沿用 tests/* 排除。
 
-D2b3b 可继续沿用 live 的新世界、桌面、进程采样、_enter、帧通知和 _close，另设有界的森林与持续飞行流程、完整地平线判据及多进程统计。当前数据不涵盖这些项目，也未做 D2c 成本分解或 E 优化。
+森林、持续飞行与完整地平线判据见[长程入口](godot-live-long.md)。当前数据不涵盖这些项目，也未做 D2c 成本分解或 E 优化。
