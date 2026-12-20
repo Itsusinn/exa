@@ -166,6 +166,8 @@ fn legacy_adapter(w: &Value, log: &str, batches: usize) -> Result<()> {
     adapter_log(w, log, batches, "DiscreteGpu")
 }
 
+pub const BENCH_VERSION: &str = "r10-d1b-v1";
+
 fn launch_record(record: &Value, result: &Value, command: &str, godot: bool) -> Result<()> {
     fields(
         record,
@@ -186,6 +188,25 @@ fn launch_record(record: &Value, result: &Value, command: &str, godot: bool) -> 
         "invalid host PID"
     );
     let args = record["command"].as_array().context("launch arguments")?;
+    let args = if let Some(version) = result.get("benchmark") {
+        ensure!(
+            version == BENCH_VERSION
+                && record.get("benchmark") == Some(version)
+                && args.last().is_some_and(|v| v == "--bench-v1"),
+            "missing or incompatible benchmark launch"
+        );
+        fields(
+            record,
+            &json!({"host":if godot {"godot"} else {"wgpu"},"window_pid":result["pid"]}),
+        )?;
+        &args[..args.len() - 1]
+    } else {
+        ensure!(
+            record.get("benchmark").is_none(),
+            "unexpected benchmark launch"
+        );
+        args.as_slice()
+    };
     ensure!(
         args.len() >= 5
             && args[args.len() - 3] == result["fingerprint"]
@@ -427,6 +448,56 @@ mod tests {
             bad[k] = v;
             assert!(verify(&bad).is_err());
         }
+    }
+
+    #[test]
+    fn persisted_benchmark_requires_its_own_launch() {
+        let r = json!({"benchmark":BENCH_VERSION,"pid":3,"mode":"no-readback","fingerprint":"sha","graphics":{"adapter":"gpu"}});
+        let a = json!({"benchmark":BENCH_VERSION,"pid":2,"window_pid":3,"exit":0,"window_exit":0,
+            "passed":true,"timeout":false,"host":"godot","desktop":"exa-r10-a","mode":"no-readback",
+            "adapter":"gpu","command":["godot","pkg","sha","out","no-readback","--bench-v1"]});
+        let verify = |v: &Value| launch_record(v, &r, "exa-r10-a cmd", true);
+        verify(&a).unwrap();
+        for (k, v) in [
+            ("benchmark", json!("old")),
+            ("host", json!("wgpu")),
+            ("window_pid", json!(4)),
+            (
+                "command",
+                json!(["godot", "pkg", "sha", "out", "no-readback"]),
+            ),
+            (
+                "command",
+                json!(["godot", "pkg", "wrong", "out", "no-readback", "--bench-v1"]),
+            ),
+        ] {
+            let mut bad = a.clone();
+            bad[k] = v;
+            assert!(verify(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn truncated_and_trailing_batch_logs_fail() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target")
+            .join(format!(
+                "bench-log-test-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("rows"), "{\"batch\":1}\n{\"batch\":0}\n").unwrap();
+        let mut log = Log::open(&dir, "rows").unwrap();
+        assert!(fields(&log.next().unwrap(), &json!({"batch":0})).is_err());
+        assert!(log.finish().is_err());
+        let mut log = Log::open(&dir, "rows").unwrap();
+        log.next().unwrap();
+        log.next().unwrap();
+        assert!(log.next().is_err());
     }
 
     #[test]

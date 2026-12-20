@@ -8,6 +8,8 @@ Windows 使用 [C2b 双宿主复跑命令](../docs/r10/wgpu-window.md#构建与�
 
 使用 [D1b 公共画质实窗基准](../docs/r10/replay-benchmark.md) 的 release 命令可在同一进程连续重放四遍，单列加载、每批交接、绘制事件和关闭。启动器用 `--bench`，可另加 `--sample`。基准记录只用于采样，完整正确性审计仍用无 `--bench` 的命令。
 
+[D1c1 离线审计](../docs/r10/bench-report.md) 使用 `--features compare --example bench_report`。只读同包的普通实窗对照与一组或多组双宿主基准，重核工作量，输出逐批、逐场景和逐遍主机计时。无需启动宿主或采样器。
+
 另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
 
 ## 构建和核验

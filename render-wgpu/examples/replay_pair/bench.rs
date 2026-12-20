@@ -1,4 +1,4 @@
-//! Launch-time acceptance only. C coverage audits and resource alignment are separate.
+//! Shared D1b checks. C coverage audits and resource alignment are separate.
 use crate::comparison::{
     inventory,
     records::{self, fields, number, Log, Timeline},
@@ -9,7 +9,7 @@ use exa_render_scene::{Frame, Key, Manifest, Package};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
 
-pub const VERSION: &str = "r10-d1b-v1";
+pub use records::BENCH_VERSION as VERSION;
 const PASSES: usize = 4;
 
 fn anchor(t: &mut Timeline, r: &Value, key: &str) -> Result<()> {
@@ -135,6 +135,17 @@ fn work(m: &Manifest, f: &Frame, i: usize, pass: usize, row: &Value, godot: bool
 }
 
 pub fn verify(p: &Package, out: &Path, r: &Value, launch: &Value, godot: bool) -> Result<()> {
+    verify_with(p, out, r, launch, godot, |_, _, _| Ok(()))
+}
+
+pub fn verify_with(
+    p: &Package,
+    out: &Path,
+    r: &Value,
+    launch: &Value,
+    godot: bool,
+    mut observe: impl FnMut(&Frame, usize, &Value) -> Result<()>,
+) -> Result<()> {
     let m = p.manifest();
     let batches: usize = m.frames.iter().map(|f| f.batches.len()).sum();
     header(r, launch, godot, PASSES * batches)?;
@@ -182,6 +193,7 @@ pub fn verify(p: &Package, out: &Path, r: &Value, launch: &Value, godot: bool) -
                     s.batch(&row)?;
                 }
                 t.check(&row, !godot, false)?;
+                observe(f, i, &row).with_context(|| format!("pass {pass} {}.{i}", f.tick))?;
                 empty += number(&row, "empty")?;
                 gallery += number(&row, "gallery_instances")?;
                 triangles += number(&row, "upload_triangles")?;

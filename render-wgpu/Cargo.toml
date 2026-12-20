@@ -13,6 +13,10 @@ name = "compare"
 required-features = ["compare"]
 
 [[example]]
+name = "bench_report"
+required-features = ["compare"]
+
+[[example]]
 name = "replay_pair"
 required-features = ["pair"]
 
