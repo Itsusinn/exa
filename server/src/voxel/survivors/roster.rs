@@ -16,6 +16,7 @@ use exa_simulation::equipment::CollisionBox;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod ledger;
+mod notice;
 mod snapshot;
 #[cfg(test)]
 mod tests;
