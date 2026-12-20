@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod item;
 pub mod progression;
 pub mod recipe;
+pub mod relief;
 pub mod time;
 pub mod utility;
 pub mod vehicle;
