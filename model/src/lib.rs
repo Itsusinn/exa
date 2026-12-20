@@ -8,6 +8,7 @@ pub mod item;
 pub mod progression;
 pub mod recipe;
 pub mod time;
+pub mod utility;
 pub use distillation::*;
 pub use equipment::*;
 
