@@ -8,6 +8,7 @@ pub mod distillation;
 pub use crafting::*;
 pub use distant::*;
 pub mod equipment;
+pub mod frontier;
 pub use distillation::*;
 pub mod inventory;
 pub use equipment::*;
