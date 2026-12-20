@@ -5,6 +5,9 @@ use exa_model::{
     valid_voxel, EquipmentKind,
 };
 
+mod transfer;
+pub use transfer::{TransferCandidate, TransferChange, TransferError, TransferRequest};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaterConnection {
     pub tank_id: u64,
