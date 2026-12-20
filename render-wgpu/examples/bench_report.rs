@@ -36,6 +36,7 @@ struct Audit<'a> {
 impl Audit<'_> {
     fn process(&mut self, root: &Path, run: usize, h: Host, base: &Host) -> Result<Value> {
         let r = &h.result;
+        records::check_layout(r, records::layout(&base.result)?)?;
         ensure!(r["graphics"] == base.result["graphics"], "graphics changed");
         if self.quality {
             self.seen.quality_run(&h, base)?;
@@ -93,9 +94,14 @@ impl Audit<'_> {
 
 fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let (layout, args) = exa_render_wgpu::TerrainLayout::options(&args);
     let quality = args.first().is_some_and(|flag| flag == "--godot-quality");
+    ensure!(
+        !quality || layout == Default::default(),
+        "packed requires paired replay"
+    );
     let [input, sha, plain, dest, runs @ ..] = &args[usize::from(quality)..] else {
-        bail!("usage: bench_report [--godot-quality] PACKAGE SCENE_SHA256 BASELINE NEW_OUTPUT BENCH [BENCH ...]");
+        bail!("usage: bench_report [--godot-quality|--packed-terrain] PACKAGE SCENE_SHA256 BASELINE NEW_OUTPUT BENCH [BENCH ...]");
     };
     ensure!(
         !runs.is_empty()
@@ -138,7 +144,8 @@ fn main() -> Result<()> {
         }
     }
     let p = Package::open_expected(input, sha)?;
-    let base = evidence::hosts(&p, input, plain, false, quality).context("baseline identity")?;
+    let base =
+        evidence::hosts(&p, input, plain, false, quality, layout).context("baseline identity")?;
     let out = comparison::output(dest, &paths)?;
     let c = out.join("baseline");
     fs::create_dir(&c)?;
@@ -154,6 +161,7 @@ fn main() -> Result<()> {
         },
         None,
         &c,
+        layout,
     )?;
     let draws = evidence::read(&c.join("draws.json"))?;
     let mut audit = Audit {
@@ -169,7 +177,9 @@ fn main() -> Result<()> {
     for (n, path) in runs.iter().enumerate() {
         let root = Path::new(path);
         let mut hosts = Vec::new();
-        for h in evidence::hosts(&p, input, root, true, quality).with_context(|| path.clone())? {
+        for h in
+            evidence::hosts(&p, input, root, true, quality, layout).with_context(|| path.clone())?
+        {
             let reference = base
                 .iter()
                 .find(|b| b.godot == h.godot)
@@ -196,6 +206,9 @@ fn main() -> Result<()> {
         "package":input,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "baseline":plain,"baseline_hosts":base.iter().map(|h|json!({"identity":h.identity,"graphics":h.result["graphics"]})).collect::<Vec<_>>(),
         "unit":"us","quantile":"nearest_rank","resource_alignment":"per_host_v2","runs":results,"by_host_pass":by_pass});
+    if let Some(marker) = base.iter().find_map(|h| h.result.get("terrain_layout")) {
+        report["terrain_layout"] = marker.clone();
+    }
     if quality {
         report["version"] = json!("r10-d2b2-v1");
         report["profile"] = json!(records::PROFILE);

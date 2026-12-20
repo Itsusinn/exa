@@ -10,7 +10,7 @@ mod window;
 
 use anyhow::{bail, ensure, Context, Result};
 use exa_render_scene::Package;
-use exa_render_wgpu::Samples;
+use exa_render_wgpu::{Samples, TerrainLayout};
 use gpu::{Gpu, Mesh, Renderer};
 use offscreen::Offscreen;
 use scene::Scene;
@@ -28,7 +28,11 @@ fn main() -> Result<()> {
     let startup = bench::anchor(start);
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let [dir, expected, out, mode, options @ ..] = &args[..] else {
-        bail!("usage: exa-render-wgpu PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback|probe|window|window-check");
+        bail!("usage: exa-render-wgpu PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback|probe|window|window-check [--packed-terrain]");
+    };
+    let (layout, options) = match options {
+        [flag, rest @ ..] if flag == TerrainLayout::FLAG => (TerrainLayout::Packed, rest),
+        _ => (TerrainLayout::Split, options),
     };
     let bench = matches!(options,[flag] if flag == "--bench-v1" && mode == "window");
     ensure!(
@@ -59,7 +63,7 @@ fn main() -> Result<()> {
     .as_micros();
     let load_end = bench::anchor(start);
     let output = new_output(Path::new(out))?;
-    let gpu = pollster::block_on(Gpu::open())?;
+    let gpu = pollster::block_on(Gpu::open(layout))?;
     let mut result = if windowed {
         #[cfg(all(windows, feature = "window"))]
         {
@@ -99,6 +103,7 @@ fn main() -> Result<()> {
         result["load_end"] = json!(load_end);
         result["cleaned"] = json!(bench::anchor(start));
     }
+    result["terrain_layout"] = json!(layout);
     result["load_us"] = json!(load_us);
     result["mode"] = json!(mode.to_str());
     result["passed"] = json!(true);
@@ -352,6 +357,8 @@ fn replay(
 
                 if bench {
                     measurements.push(bench::Row {
+                        terrain_layout: gpu.layout,
+                        upload_bytes: meter.bytes,
                         pass,
                         tick: f.tick,
                         batch: i,
@@ -391,6 +398,7 @@ fn replay(
                 }
                 let mut row = serde_json::to_value(audit)?;
                 let header = json!({
+                    "terrain_layout":gpu.layout, "upload_api_calls":meter.calls, "upload_bytes":meter.bytes,
                     "tick":f.tick,"batch":i,"session":f.session,"last":last,"name":f.name,"center":f.center,
                     "eye":f.eye,"yaw":f.yaw,"pitch":f.pitch,"cut":f.cut,"sim_tick":f.sim_tick,"logical_ms":f.logical_ms,
                     "epoch":f.replay_epoch,"network_epoch":f.network_epoch,"gate":f.gate,"edit":f.edit,"plan":b.coverage,

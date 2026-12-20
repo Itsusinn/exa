@@ -154,6 +154,11 @@ impl Audit {
             self.released += 1;
         }
         let (mut meshes, mut objects, mut far, mut far_indices) = (0, 0, 0, 0);
+        let layout = w
+            .map(super::records::layout)
+            .transpose()?
+            .flatten()
+            .unwrap_or_default();
         let (mut buffers, mut bytes) = (0, 0);
         for &id in &self.live {
             let r = &m.resources[id];
@@ -165,12 +170,9 @@ impl Audit {
                 far += 1;
                 far_indices += m.triangles(id).context("far geometry")? * 3;
             }
-            for &sid in &r.surfaces {
-                let gallery = matches!(r.key, Key::Gallery { .. });
-                buffers += if gallery { 5 } else { 6 };
-                bytes += m.surfaces[sid].byte_len().context("byte length")?
-                    + if gallery { n * 28 } else { 0 };
-            }
+            let (count, size) = super::records::geometry(m, id, layout)?;
+            buffers += count;
+            bytes += size;
         }
         ensure!(far_indices == b.coverage.vertices);
         let mut cut = Cut::default();
@@ -228,6 +230,7 @@ impl Audit {
             );
         }
         if let Some(w) = w {
+            super::records::upload(m, &b.upload, w)?;
             fields(
                 w,
                 &json!({"submitted":submitted,"buffers":buffers,"buffer_bytes":bytes,

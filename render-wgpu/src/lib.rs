@@ -10,6 +10,25 @@ use glam::{Mat4, Vec3};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainLayout {
+    #[default]
+    Split,
+    Packed,
+}
+
+impl TerrainLayout {
+    pub const FLAG: &'static str = "--packed-terrain";
+
+    pub fn options(args: &[String]) -> (Self, &[String]) {
+        match args {
+            [flag, rest @ ..] if flag == Self::FLAG => (Self::Packed, rest),
+            _ => (Self::Split, args),
+        }
+    }
+}
+
 pub fn camera(
     eye: [f32; 3],
     yaw: f32,

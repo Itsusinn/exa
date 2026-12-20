@@ -28,19 +28,21 @@ pub fn anchor(start: Instant) -> Anchor {
 pub struct UploadMeter {
     pub origin: Option<Instant>,
     pub calls: usize,
+    pub bytes: u64,
     pub us: u64,
 }
 
 impl UploadMeter {
-    pub fn write(&mut self, call: impl FnOnce()) {
+    pub fn write(&mut self, size: u64, call: impl FnOnce()) {
         if let Some(origin) = self.origin {
             let before = origin.elapsed().as_micros();
             call();
             self.us += (origin.elapsed().as_micros() - before) as u64;
-            self.calls += 1;
         } else {
             call();
         }
+        self.calls += 1;
+        self.bytes += size;
     }
 }
 
@@ -65,6 +67,8 @@ pub struct Pass {
 
 #[derive(Serialize)]
 pub struct Row {
+    pub terrain_layout: exa_render_wgpu::TerrainLayout,
+    pub upload_bytes: u64,
     pub pass: usize,
     pub tick: u32,
     pub session: u32,

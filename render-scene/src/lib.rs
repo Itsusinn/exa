@@ -177,8 +177,11 @@ impl Surface {
             .checked_mul(stride)?
             .checked_add(self.indices.checked_mul(4)?)
     }
+    fn bytes<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
+        data.get(self.offset..self.offset.checked_add(self.byte_len()?)?)
+    }
     fn planes<'a>(&self, data: &'a [u8]) -> Option<Planes<'a>> {
-        let mut rest = data.get(self.offset..self.offset.checked_add(self.byte_len()?)?)?;
+        let mut rest = self.bytes(data)?;
         let n = self.vertices;
         let terrain = if matches!(self.material, Material::Industrial { .. }) {
             0
@@ -271,6 +274,10 @@ impl Package {
     }
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+    /// Exact verified surface, including its local indices. No adjacent surface or padding.
+    pub fn surface_bytes(&self, id: usize) -> Option<&[u8]> {
+        self.manifest.surfaces.get(id)?.bytes(&self.data)
     }
     pub fn planes(&self, id: usize) -> Option<Planes<'_>> {
         self.manifest.surfaces.get(id)?.planes(&self.data)

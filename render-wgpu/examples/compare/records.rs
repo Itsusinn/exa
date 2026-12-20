@@ -11,6 +11,64 @@ use std::{
     path::Path,
 };
 
+use exa_render_wgpu::TerrainLayout;
+
+// Historical wgpu evidence always used separate buffers. Preserve the distinction
+// between missing and explicit split markers when joining files in one run.
+pub fn layout(record: &Value) -> Result<Option<TerrainLayout>> {
+    record
+        .get("terrain_layout")
+        .map(|v| match v.as_str() {
+            Some("split") => Ok(TerrainLayout::Split),
+            Some("packed") => Ok(TerrainLayout::Packed),
+            _ => anyhow::bail!("unknown terrain layout"),
+        })
+        .transpose()
+}
+
+pub fn check_layout(record: &Value, expected: Option<TerrainLayout>) -> Result<()> {
+    ensure!(layout(record)? == expected, "terrain layout mismatch");
+    Ok(())
+}
+
+pub fn geometry(
+    m: &exa_render_scene::Manifest,
+    id: usize,
+    layout: TerrainLayout,
+) -> Result<(usize, usize)> {
+    let resource = &m.resources[id];
+    let (buffers, instance_bytes) = match &resource.key {
+        exa_render_scene::Key::Gallery { translations, .. } => (5, translations.len() * 28),
+        _ if layout == TerrainLayout::Packed => (1, 0),
+        _ => (6, 0),
+    };
+    let mut bytes = 0;
+    for &sid in &resource.surfaces {
+        bytes += m.surfaces[sid].byte_len().context("surface length")? + instance_bytes;
+    }
+    Ok((resource.surfaces.len() * buffers, bytes))
+}
+
+pub fn upload(m: &exa_render_scene::Manifest, ids: &[usize], row: &Value) -> Result<usize> {
+    let layout = layout(row)?;
+    let (mut calls, mut bytes) = (0, 0);
+    for &id in ids {
+        let (n, b) = geometry(m, id, layout.unwrap_or_default())?;
+        calls += n;
+        bytes += b;
+    }
+    if layout.is_some() {
+        fields(row, &json!({"upload_api_calls":calls,"upload_bytes":bytes}))?;
+    } else {
+        ensure!(
+            row.get("upload_bytes").is_none()
+                && (row.get("pass").is_some() || row.get("upload_api_calls").is_none()),
+            "unexpected legacy upload fields"
+        );
+    }
+    Ok(calls)
+}
+
 // Value alone silently accepts duplicate keys. Reject them even inside plan and edit.
 struct Record(Value);
 impl<'de> Deserialize<'de> for Record {
@@ -264,6 +322,22 @@ fn launch_record(record: &Value, result: &Value, command: &str, godot: bool) -> 
         );
         args.as_slice()
     };
+    let marker = layout(result)?;
+    ensure!(!godot || marker.is_none(), "unexpected Godot layout");
+    check_layout(record, marker)?;
+    let args = if marker == Some(TerrainLayout::Packed) {
+        ensure!(
+            args.last().is_some_and(|v| v == TerrainLayout::FLAG),
+            "missing packed flag"
+        );
+        &args[..args.len() - 1]
+    } else {
+        args
+    };
+    ensure!(
+        !args.iter().any(|v| v == TerrainLayout::FLAG),
+        "unexpected packed flag"
+    );
     let args = if quality {
         profile(result, true)?;
         let parts = record["command"]
@@ -378,6 +452,29 @@ pub fn process(dir: &Path, result: &Value, godot: bool) -> Result<()> {
             graphics["device_type"].as_str().context("device type")?,
         )?;
         let launch = fs::read_to_string(parent.join("launch.log"))?;
+        let marker = layout(result)?;
+        if marker.is_some() {
+            let suffix = if result.get("benchmark").is_some() {
+                " \"--bench-v1\""
+            } else {
+                ""
+            };
+            let flag = if marker == Some(TerrainLayout::Packed) {
+                " \"--packed-terrain\""
+            } else {
+                ""
+            };
+            ensure!(
+                launch
+                    .trim_end()
+                    .ends_with(&format!(" {}{flag}{suffix}", result["mode"])),
+                "wrong terrain launch flags"
+            );
+            let run = parent.join("../run.json");
+            if run.try_exists()? {
+                check_layout(&parse(&fs::read_to_string(run)?)?, marker)?;
+            }
+        }
         ensure!(
             if result["mode"] == "capture" {
                 launch.starts_with("exa-r10-")
@@ -597,6 +694,58 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_identity_and_geometry_must_agree() {
+        use TerrainLayout::{Packed, Split};
+        let m:exa_render_scene::Manifest=serde_json::from_value(json!({
+            "version":1,"capture":"","gallery_sha256":"","viewport":[1,1],"clip":[0,1],"hz":30,
+            "front":"cw","geometry_bytes":288,"geometry_sha256":"","frames":[],"close":[],
+            "surfaces":[
+                {"offset":0,"vertices":3,"indices":3,"material":{"kind":"water"}},
+                {"offset":180,"vertices":3,"indices":3,"material":{"kind":"industrial","name":"x","albedo_linear":[1,1,1,1],"metallic":0,"roughness":0}}
+            ],
+            "resources":[
+                {"session":1,"network_epoch":1,"key":{"kind":"near","origin":[0,0,0],"serial":"1"},"surfaces":[0]},
+                {"session":1,"network_epoch":1,"key":{"kind":"gallery","device":1,"translations":[[0,0,0],[1,0,0],[2,0,0],[3,0,0]]},"surfaces":[1]},
+                {"session":1,"network_epoch":1,"key":{"kind":"near","origin":[1,0,0],"serial":"2"},"surfaces":[]}
+            ]
+        })).unwrap();
+        let ids = [0, 1, 2];
+        for (kind, calls) in [(Split, 11), (Packed, 6)] {
+            let row = json!({"terrain_layout":kind,"upload_api_calls":calls,"upload_bytes":400});
+            check_layout(&row, Some(kind)).unwrap();
+            assert_eq!(upload(&m, &ids, &row).unwrap(), calls);
+            for (field, value) in [
+                ("upload_bytes", json!(399)),
+                ("upload_api_calls", json!(7)),
+                ("terrain_layout", json!("other")),
+                ("terrain_layout", Value::Null),
+            ] {
+                let mut bad = row.clone();
+                bad[field] = value;
+                assert!(upload(&m, &ids, &bad).is_err());
+            }
+        }
+        assert!(check_layout(&json!({}), Some(Packed)).is_err());
+        assert!(check_layout(&json!({"terrain_layout":"split"}), Some(Packed)).is_err());
+        assert_eq!(upload(&m, &ids, &json!({})).unwrap(), 11);
+    }
+
+    #[test]
+    fn packed_launch_requires_matching_flag_and_marker() {
+        let r = json!({"mode":"window","terrain_layout":"packed","fingerprint":"sha","window":{"desktop":"exa-r10-a"},"graphics":{"adapter":"gpu"}});
+        let mut a = json!({"pid":2,"window_pid":2,"exit":0,"window_exit":0,"passed":true,"timeout":false,
+            "desktop":"exa-r10-a","mode":"window","adapter":"gpu","terrain_layout":"packed",
+            "command":["wgpu","pkg","sha","out","window","--packed-terrain"]});
+        let verify = |v: &Value| launch_record(v, &r, "exa-r10-a cmd", false);
+        verify(&a).unwrap();
+        a["terrain_layout"] = json!("split");
+        assert!(verify(&a).is_err());
+        a["terrain_layout"] = json!("packed");
+        a["command"].as_array_mut().unwrap().pop();
+        assert!(verify(&a).is_err());
+    }
 
     #[test]
     fn quality_rows_reject_downgrades_and_cross_use() {

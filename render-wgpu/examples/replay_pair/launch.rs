@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use exa_render_scene::Package;
+use exa_render_wgpu::TerrainLayout;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -129,6 +130,7 @@ struct Run<'a> {
     sample: bool,
     bench: bool,
     quality: bool,
+    layout: TerrainLayout,
 }
 
 impl Run<'_> {
@@ -172,6 +174,9 @@ impl Run<'_> {
         if self.quality {
             args.push("--godot-quality");
         }
+        if !h.godot && self.layout == TerrainLayout::Packed {
+            args.push(TerrainLayout::FLAG);
+        }
         if self.bench {
             args.push("--bench-v1");
         }
@@ -180,6 +185,9 @@ impl Run<'_> {
         let mut report = json!({"mode":h.mode,"desktop":desktop,"command":args,"run":path(&dir)?,
             "adapter":self.adapter,"timeout_seconds":native::LIMIT,"timeout":false,"exit":null,"stdout":"stdout.log","result":"out/result.json","passed":false});
         report["host"] = json!(if h.godot { "godot" } else { "wgpu" });
+        if !h.godot {
+            report["terrain_layout"] = json!(self.layout);
+        }
         if self.quality {
             report["profile"] = json!(records::PROFILE);
         }
@@ -210,6 +218,7 @@ impl Run<'_> {
                 ensure!(r["window"]["desktop"] == desktop, "wrong desktop");
             }
             records::profile(&r, self.quality)?;
+            records::check_layout(&r, (!h.godot).then_some(self.layout))?;
             if self.quality {
                 records::fields(&r, &json!({"pid":report["window_pid"],"desktop":desktop}))?;
             }
@@ -229,6 +238,11 @@ impl Run<'_> {
                 },
                 None,
                 &audit,
+                if h.godot {
+                    TerrainLayout::Split
+                } else {
+                    self.layout
+                },
             )
         });
         save(&dir.join("launch.json"), &mut report, &status)?;
@@ -290,8 +304,9 @@ pub fn run() -> Result<()> {
         return live::run(&args[1..]);
     }
     let [input, sha, dest, rest @ ..] = args.as_slice() else {
-        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--godot-quality] [--bench] [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check|capture WGPU_EXE]");
+        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--packed-terrain] [--godot-quality] [--bench] [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check|capture WGPU_EXE]");
     };
+    let (layout, rest) = TerrainLayout::options(rest);
     let (sample, bench, quality, rest) = options(rest)?;
     ensure!(
         matches!(rest.len(), 3 | 6),
@@ -304,6 +319,11 @@ pub fn run() -> Result<()> {
         .map(|[kind, mode, file]| host(kind, mode, file))
         .collect::<Result<Vec<_>>>()?;
     modes(&hosts, sample, bench, quality)?;
+    let wgpu = hosts.iter().any(|h| !h.godot);
+    ensure!(
+        wgpu || layout == TerrainLayout::Split,
+        "--packed-terrain requires wgpu"
+    );
     let adapter = env::var("EXA_R10_ADAPTER").context("set full EXA_R10_ADAPTER")?;
     ensure!(!adapter.trim().is_empty(), "missing hardware adapter");
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -328,9 +348,13 @@ pub fn run() -> Result<()> {
         sample,
         bench,
         quality,
+        layout,
     };
     let mut report = json!({"passed":false,"adapter":adapter,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "order":hosts.iter().map(|h|h.mode).collect::<Vec<_>>(),"paired":hosts.len()==2});
+    if wgpu {
+        report["terrain_layout"] = json!(layout);
+    }
     if quality {
         report["profile"] = json!(records::PROFILE);
     }
@@ -354,7 +378,7 @@ pub fn run() -> Result<()> {
         if let (false, Some(g), Some((w, mode))) = (bench, gd, wg) {
             let dest = root.join("audit");
             fs::create_dir(&dest)?;
-            comparison::verify(&p, Some(&g), Some(&w), mode, None, &dest)?;
+            comparison::verify(&p, Some(&g), Some(&w), mode, None, &dest, layout)?;
         }
         if sample {
             report["sampling_available"] = json!(available);

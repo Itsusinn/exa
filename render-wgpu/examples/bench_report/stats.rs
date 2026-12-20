@@ -143,6 +143,9 @@ pub fn sample(
     ] {
         work.insert(key, t(key)?);
     }
+    if row.get("terrain_layout").is_some() {
+        work.insert("upload_bytes", t("upload_bytes")?);
+    }
     if reference["godot_viewport"].get("shadow_calls").is_some() {
         for key in ["shadow_calls", "shadow_primitives"] {
             work.insert(key, t(key)?);

@@ -51,6 +51,36 @@ fn damaged_manifest_and_geometry_are_rejected() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn raw_surface_covers_exactly_the_planes() {
+    let mut manifest = empty();
+    manifest.surfaces.push(Surface {
+        offset: 4,
+        vertices: 3,
+        indices: 3,
+        material: Material::Water,
+    });
+    let mut p = Package {
+        manifest,
+        data: (0..188).collect(),
+        fingerprint: String::new(),
+    };
+    let raw = p.surface_bytes(0).unwrap();
+    assert_eq!(raw, &p.data[4..184]);
+    let s = p.planes(0).unwrap();
+    assert_eq!(
+        raw,
+        [s.positions, s.normals, s.uv, s.colors, s.uv2, s.indices].concat()
+    );
+    assert!(p.surface_bytes(1).is_none());
+    p.data.truncate(183);
+    assert!(p.surface_bytes(0).is_none());
+    p.manifest.surfaces[0].offset = usize::MAX;
+    assert!(p.surface_bytes(0).is_none());
+    p.manifest.surfaces[0].vertices = usize::MAX;
+    assert!(p.surface_bytes(0).is_none());
+}
+
 pub(super) fn empty() -> Manifest {
     Manifest {
         version: VERSION,

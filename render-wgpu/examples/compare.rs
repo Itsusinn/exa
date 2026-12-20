@@ -8,7 +8,7 @@ use std::path::Path;
 fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [dir, sha, gd, wg, mode, dest, extra @ ..] = args.as_slice() else {
-        bail!("usage: compare PACKAGE SCENE_SHA256 GODOT_OUT WGPU_OUT|--godot-quality capture|no-readback|probe|window|window-check NEW_OUTPUT [--b4-log STDOUT_LOG]");
+        bail!("usage: compare PACKAGE SCENE_SHA256 GODOT_OUT WGPU_OUT|--godot-quality capture|no-readback|probe|window|window-check NEW_OUTPUT [--packed-terrain] [--b4-log STDOUT_LOG]");
     };
     if wg == "--godot-quality" {
         let profile = comparison::records::quality_mode(mode)?;
@@ -29,8 +29,17 @@ fn main() -> Result<()> {
         )?;
         ensure!(run.get("benchmark").is_none(), "benchmark not accepted");
         let out = comparison::output(Path::new(dest), &[Path::new(dir), &root])?;
-        return comparison::verify(&p, Some(Path::new(gd)), None, profile, None, &out);
+        return comparison::verify(
+            &p,
+            Some(Path::new(gd)),
+            None,
+            profile,
+            None,
+            &out,
+            Default::default(),
+        );
     }
+    let (layout, extra) = exa_render_wgpu::TerrainLayout::options(extra);
     let b4_log = match extra {
         [] => None,
         [flag, file]
@@ -59,5 +68,6 @@ fn main() -> Result<()> {
         mode,
         b4_log,
         &out,
+        layout,
     )
 }

@@ -64,6 +64,7 @@ pub fn verify(
     mode: &str,
     b4_log: Option<&Path>,
     out: &Path,
+    expected: exa_render_wgpu::TerrainLayout,
 ) -> Result<()> {
     let mut report = json!({"passed":false,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "godot":gd,"wgpu":wg,"mode":mode,"viewport":p.manifest().viewport,"thresholds":images::thresholds(),"frames":[],"b4_log":b4_log,
@@ -82,7 +83,13 @@ pub fn verify(
     } else {
         mode
     };
-    let result = run(p, gd, wg, mode, b4_log, out, &mut report);
+    let result = run(p, gd, wg, mode, b4_log, out, &mut report).and_then(|()| {
+        ensure!(
+            records::layout(&report)?.unwrap_or_default() == expected,
+            "wrong terrain layout"
+        );
+        Ok(())
+    });
     if let Err(e) = &result {
         report["error"] = json!(format!("{e:#}"));
     } else {
@@ -140,12 +147,16 @@ fn run(
         ensure!(number(r, "load_us")? > 0, "invalid load time");
         if host == "Godot" {
             fields(r, &json!({"error":""}))?;
+            records::check_layout(r, None)?;
             records::godot(r, m, quality)?;
             if quality {
                 report["graphics"] = r["graphics"].clone();
                 report["material_uploads"] = r["material_uploads"].clone();
             }
         } else {
+            if let Some(layout) = records::layout(r)? {
+                report["terrain_layout"] = json!(layout);
+            }
             records::profile(r, false)?;
             records::graphics(&r["graphics"], m, b4_log, window)?;
         }
@@ -205,6 +216,7 @@ fn run(
                 .with_context(key)?;
             for (row, summary, present) in [(&l, &g, false), (&r, &w, window)] {
                 if let (Some(row), Some(summary)) = (row, summary) {
+                    records::check_layout(row, records::layout(summary)?)?;
                     ensure!(row.get("pass").is_none(), "unexpected benchmark row");
                     ensure!(
                         number(row, "start_us")? >= number(summary, "load_us")?,

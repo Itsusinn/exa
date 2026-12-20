@@ -178,6 +178,9 @@ fn command(
     if a.get("profile").is_some() {
         expected.push("--godot-quality".into());
     }
+    if records::layout(a)? == Some(exa_render_wgpu::TerrainLayout::Packed) {
+        expected.push(exa_render_wgpu::TerrainLayout::FLAG.into());
+    }
     if benchmark {
         expected.push("--bench-v1".into());
     }
@@ -196,6 +199,7 @@ fn sampling(s: &Value, a: &Value, run: &Value, godot: bool) -> Result<Value> {
         run.get("benchmark").is_some(),
         run.get("profile").is_some(),
     )?;
+    records::check_layout(s, records::layout(a)?)?;
     identity::sampling(s, a, run, godot)
 }
 
@@ -213,8 +217,14 @@ pub fn hosts(
     root: &Path,
     benchmark: bool,
     quality: bool,
+    expected: exa_render_wgpu::TerrainLayout,
 ) -> Result<Vec<Host>> {
     let run = strict(&root.join("run.json"))?;
+    let layout = records::layout(&run)?;
+    ensure!(
+        layout.unwrap_or_default() == expected && (!quality || layout.is_none()),
+        "unexpected terrain layout"
+    );
     check_run(
         &run,
         p.fingerprint(),
@@ -240,6 +250,9 @@ pub fn hosts(
         let dir = root.join(mode);
         let a = strict(&dir.join("launch.json"))?;
         let r = strict(&dir.join("out/result.json"))?;
+        let marker = if godot { None } else { layout };
+        records::check_layout(&a, marker)?;
+        records::check_layout(&r, marker)?;
         version(&a, benchmark, quality)?;
         version(&r, benchmark, quality)?;
         // C2b predates launch.host. Its command and result still identify the host.
@@ -289,6 +302,9 @@ pub fn hosts(
         };
         let mut identity = json!({"host":host,"mode":mode,"desktop":a["desktop"],"pid":a["window_pid"],
             "launcher_pid":a["pid"],"sampling":sample,"executable":a["command"][0]});
+        if let Some(layout) = marker {
+            identity["terrain_layout"] = json!(layout);
+        }
         if quality {
             identity["profile"] = json!(records::PROFILE);
             identity["material_uploads"] = r["material_uploads"].clone();
@@ -394,6 +410,12 @@ mod tests {
             "trace":{"final_times":{"created_filetime_100ns":15,"exited_filetime_100ns":40},
             "samples":[{"index":0,"times":{"created_filetime_100ns":15}}]},"summary":{"count":1,"available":true}});
         sampling(&s, &a, &run, false).unwrap();
+        let mut packed = a.clone();
+        packed["terrain_layout"] = json!("packed");
+        assert!(sampling(&s, &packed, &run, false).is_err());
+        let mut split = s.clone();
+        split["terrain_layout"] = json!("split");
+        assert!(sampling(&split, &packed, &run, false).is_err());
         for path in [
             "/version",
             "/early_process/pid",

@@ -64,6 +64,8 @@ cargo +stable fmt -p exa-render-scene -- --check
 
 ## B3 与 B4 读取同一目录
 
+`Package::surface_bytes(sid)` 在同一验证完成后按表面索引借出只读原字节，范围与 `planes(sid)` 的全部分区一致，含表面局部索引。无此表面、长度或偏移溢出、越界均返回 None。见 [E1a 地形上传](../docs/r10/terrain-buffers.md)，包格式和生成过程不变。
+
 1. 使用本节末尾指定的同一指纹。固定文件名 `scene.json`（≤16 MiB）、`scene.sha256`（原始 JSON 的 64 个小写十六进制 SHA-256 字符，无换行）和 `geometry.bin`（≤1536 MiB）。JSON 内的 geometry_bytes 与 geometry_sha256 绑定完整缓冲。cpu.json 不参与。无清单指定路径。校验用于识别误用和损坏，不能认证来源。建议启动前运行 verify，在宿主内再次比对给定指纹和实际文件。两次单独采集或不同数学库的浮点结果不能假定一致。
 2. B3 的 Godot 测试脚本可用 FileAccess.get_sha256、JSON.parse 和 FileAccess.open，逐面 seek 到 **字节** offset。下面是已验证文件中单个表面的读取顺序，实际宿主还要检查每次读取长度和数组长度。B4 在默认特性下用 [Package::open 和 planes](examples/read.rs)，其只读切片可直接作为独立的 Float32x3、Float32x3、Float32x2、可选 Float32x4 与 Float32x2、Uint32 缓冲。Rust 装载会一次性读取并检查整个缓冲，计时应单列。
 

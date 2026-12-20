@@ -14,6 +14,8 @@ Windows 使用 [C2b 双宿主复跑命令](../docs/r10/wgpu-window.md#构建与�
 
 另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
 
+[E1a 地形缓冲试验](../docs/r10/terrain-buffers.md) 保留默认分面布局。显式 `--packed-terrain` 才将单个固体或水表面合并上传。离屏程序在模式后加开关，replay_pair 在新目录后、其他开关前加，compare 在新目录后加，bench_report 在包路径前加。同一报告只接收一种布局。
+
 ## 构建和核验
 
 在根目录用 Windows PowerShell 7、Rust stable 和本树 target。各条命令串行执行，非零退出即停止。默认只构建 [CPU 库](src/lib.rs)。二进制要求显式开启 gpu，两个 test 命令均不需要显卡或场景包。
@@ -90,7 +92,8 @@ foreach ($name in 'wrong-sha','capture','no-readback') {
 | --- | --- |
 | upload / visible / fallback / release / live | 实际上传回执、选择、计划回退子集、移除和驻留。live 和 edit_sections 为插入顺序 |
 | meshes / objects / visible_objects / gallery_instances | 非空 ID 数、驻留实例、选择实例、工业实例 |
-| buffers / buffer_bytes | 当批驻留网格的缓冲数量和逻辑字节，排除相机、附件、暂存和驱动开销 |
+| buffers / buffer_bytes | 普通回放当批驻留网格的物理缓冲数量和逻辑字节，排除相机、探针标签、附件、暂存和驱动开销 |
+| terrain_layout / upload_api_calls / upload_bytes | E1a 起记录 split 或 packed、当批几何和实例写入次数与字节数 |
 | near_sections / guard / columns / roots / far_resources / edit_sections | 主机逻辑覆盖与编辑段，plan 单列 B2 计划 |
 | upload_triangles / visible_triangles / gallery_triangles | 单份交接、含实例选择及其中工业的三角形 |
 | submitted / draw_calls / primitives / draw_frame | 实际编码的非空 ID、调用、含实例三角形、从 1 起的提交序号。与 B3 引擎裁剪后的视口计数分开解释 |

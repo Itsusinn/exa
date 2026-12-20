@@ -1,6 +1,7 @@
 use crate::bench::UploadMeter;
 use anyhow::{ensure, Context, Result};
 use exa_render_scene::{Frame, Key, Material, Package, Resource};
+use exa_render_wgpu::TerrainLayout;
 use serde_json::{json, Value};
 use std::{
     sync::{mpsc, Arc},
@@ -13,6 +14,8 @@ pub const COLOR: w::TextureFormat = w::TextureFormat::Rgba8UnormSrgb;
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
 pub struct Gpu {
+    pub layout: TerrainLayout,
+    max_buffer_size: u64,
     #[cfg(all(windows, feature = "window"))]
     pub instance: w::Instance,
     #[cfg(all(windows, feature = "window"))]
@@ -24,7 +27,7 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    pub async fn open() -> Result<Self> {
+    pub async fn open(layout: TerrainLayout) -> Result<Self> {
         let instance = w::Instance::new(w::InstanceDescriptor {
             backends: w::Backends::VULKAN,
             ..w::InstanceDescriptor::new_without_display_handle()
@@ -68,6 +71,8 @@ impl Gpu {
             "color":format!("{COLOR:?}"),"depth":format!("{DEPTH:?}"),"reverse_z":true,
             "samples":1,"scale":1,"vsync":null,"max_fps":null,"presentation":false});
         Ok(Self {
+            layout,
+            max_buffer_size: device.limits().max_buffer_size,
             #[cfg(all(windows, feature = "window"))]
             adapter: adapter.clone(),
             #[cfg(all(windows, feature = "window"))]
@@ -96,26 +101,74 @@ impl Gpu {
 
     fn buffer(&self, data: &[u8], usage: B, meter: &mut UploadMeter) -> Result<w::Buffer> {
         let size = data.len() as u64;
+        ensure!(
+            size > 0
+                && size.is_multiple_of(w::COPY_BUFFER_ALIGNMENT)
+                && size <= self.max_buffer_size,
+            "invalid buffer size"
+        );
         let buffer = self.device.create_buffer(&w::BufferDescriptor {
             label: None,
             size,
             usage: usage | B::COPY_DST,
             mapped_at_creation: false,
         });
-        ensure!(size > 0 && buffer.size() == size && buffer.usage().contains(usage));
-        meter.write(|| self.queue.write_buffer(&buffer, 0, data));
+        ensure!(buffer.size() == size && buffer.usage() == (usage | B::COPY_DST));
+        meter.write(size, || self.queue.write_buffer(&buffer, 0, data));
         Ok(buffer)
     }
 }
 
-struct Surface {
-    vertices: Vec<w::Buffer>,
-    indices: w::Buffer,
+enum Surface {
+    Split {
+        vertices: Vec<w::Buffer>,
+        indices: w::Buffer,
+    },
+    Packed {
+        buffer: w::Buffer,
+        offsets: [u64; 7],
+    },
+}
+
+// All five vertex planes and the local Uint32 indices share one owned buffer.
+// Store byte boundaries, never borrowed BufferSlices or aliases to other meshes.
+fn boundaries(lengths: [usize; 6], size: usize) -> Result<[u64; 7]> {
+    let mut offsets = [0u64; 7];
+    for (i, len) in lengths.into_iter().enumerate() {
+        ensure!(len > 0 && len.is_multiple_of(4), "invalid terrain plane");
+        offsets[i + 1] = offsets[i]
+            .checked_add(len as u64)
+            .context("plane overflow")?;
+    }
+    ensure!(offsets[6] == size as u64, "surface length mismatch");
+    Ok(offsets)
 }
 
 impl Surface {
     fn count(&self) -> u32 {
-        (self.indices.size() / 4) as u32
+        let bytes = match self {
+            Self::Split { indices, .. } => indices.size(),
+            Self::Packed { offsets, .. } => offsets[6] - offsets[5],
+        };
+        (bytes / 4) as u32
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn checked_terrain_offsets() {
+    let lengths = [36, 36, 24, 48, 24, 12];
+    assert_eq!(
+        boundaries(lengths, 180).unwrap(),
+        [0, 36, 72, 96, 144, 168, 180]
+    );
+    for n in [179, 181] {
+        assert!(boundaries(lengths, n).is_err());
+    }
+    for len in [0, 35, usize::MAX - 3] {
+        let mut invalid = lengths;
+        invalid[1] = len;
+        assert!(boundaries(invalid, 180).is_err());
     }
 }
 
@@ -142,6 +195,20 @@ impl<'a> Mesh<'a> {
         for &sid in &resource.surfaces {
             let p = package.planes(sid).context("missing geometry")?;
             let s = &manifest.surfaces[sid];
+            if gpu.layout == TerrainLayout::Packed
+                && matches!(s.material, Material::Solid | Material::Water)
+            {
+                let data = package.surface_bytes(sid).context("missing terrain")?;
+                let offsets = boundaries(
+                    [p.positions, p.normals, p.uv, p.colors, p.uv2, p.indices].map(<[u8]>::len),
+                    data.len(),
+                )?;
+                ensure!(p.positions.len() == s.vertices * 12 && p.indices.len() == s.indices * 4);
+                let buffer = gpu.buffer(data, B::VERTEX | B::INDEX, meter)?;
+                surfaces.push(Surface::Packed { buffer, offsets });
+                instances = 1;
+                continue;
+            }
             let mut vertices = vec![
                 gpu.buffer(p.positions, B::VERTEX, meter)?,
                 gpu.buffer(p.normals, B::VERTEX, meter)?,
@@ -168,7 +235,7 @@ impl<'a> Mesh<'a> {
                 indices.size() == (s.indices * 4) as u64
                     && vertices[0].size() == (s.vertices * 12) as u64
             );
-            surfaces.push(Surface { vertices, indices });
+            surfaces.push(Surface::Split { vertices, indices });
         }
         gpu.check()?;
         let tag = renderer
@@ -177,7 +244,11 @@ impl<'a> Mesh<'a> {
             .filter(|_| instances > 0)
             .map(|layout| {
                 let first = u32::try_from(id * 4 + 1)?;
-                let buffer = gpu.buffer(&first.to_le_bytes(), B::UNIFORM, meter)?;
+                let buffer = gpu.buffer(
+                    &first.to_le_bytes(),
+                    B::UNIFORM,
+                    &mut UploadMeter::default(),
+                )?;
                 Ok::<_, anyhow::Error>(gpu.device.create_bind_group(&w::BindGroupDescriptor {
                     label: Some("probe resource"),
                     layout,
@@ -207,8 +278,16 @@ impl<'a> Mesh<'a> {
         let mut count = 0;
         let mut bytes = 0;
         for s in &self.surfaces {
-            count += s.vertices.len() + 1;
-            bytes += s.indices.size() + s.vertices.iter().map(w::Buffer::size).sum::<u64>();
+            match s {
+                Surface::Split { vertices, indices } => {
+                    count += vertices.len() + 1;
+                    bytes += indices.size() + vertices.iter().map(w::Buffer::size).sum::<u64>();
+                }
+                Surface::Packed { buffer, .. } => {
+                    count += 1;
+                    bytes += buffer.size();
+                }
+            }
         }
         (count, bytes)
     }
@@ -438,10 +517,24 @@ impl Renderer {
             draws.ids.push(mesh.id);
             draws.objects += mesh.instances;
             for s in &mesh.surfaces {
-                for (i, buffer) in s.vertices.iter().enumerate() {
-                    pass.set_vertex_buffer(i as u32, buffer.slice(..));
-                }
-                pass.set_index_buffer(s.indices.slice(..), w::IndexFormat::Uint32);
+                let indices = match s {
+                    Surface::Split { vertices, indices } => {
+                        for (i, buffer) in vertices.iter().enumerate() {
+                            pass.set_vertex_buffer(i as u32, buffer.slice(..));
+                        }
+                        indices.slice(..)
+                    }
+                    Surface::Packed { buffer, offsets } => {
+                        for i in 0..5 {
+                            pass.set_vertex_buffer(
+                                i as u32,
+                                buffer.slice(offsets[i]..offsets[i + 1]),
+                            );
+                        }
+                        buffer.slice(offsets[5]..offsets[6])
+                    }
+                };
+                pass.set_index_buffer(indices, w::IndexFormat::Uint32);
                 pass.draw_indexed(0..s.count(), 0, 0..mesh.instances as u32);
                 draws.calls += 1;
                 draws.primitives += s.count() as usize / 3 * mesh.instances;

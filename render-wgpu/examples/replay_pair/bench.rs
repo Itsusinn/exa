@@ -78,19 +78,14 @@ fn work(
     quality: bool,
 ) -> Result<()> {
     let b = &f.batches[i];
-    let calls: usize = b
-        .upload
-        .iter()
-        .map(|&id| {
-            let resource = &m.resources[id];
-            let buffers = if matches!(resource.key, Key::Gallery { .. }) {
-                5
-            } else {
-                6
-            };
-            resource.surfaces.len() * if godot { 1 } else { buffers }
-        })
-        .sum();
+    let calls = if godot {
+        b.upload
+            .iter()
+            .map(|&id| m.resources[id].surfaces.len())
+            .sum()
+    } else {
+        records::upload(m, &b.upload, row)?
+    };
     upload_api(row, calls)?;
     let mut objects = 0;
     let mut gallery = 0;
@@ -179,6 +174,9 @@ pub fn verify_with(
     let m = p.manifest();
     let batches: usize = m.frames.iter().map(|f| f.batches.len()).sum();
     header(r, launch, godot, PASSES * batches, quality)?;
+    let layout = records::layout(r)?;
+    ensure!(!godot || layout.is_none(), "unexpected Godot layout");
+    records::check_layout(launch, layout)?;
     fields(
         r,
         &json!({"fingerprint":p.fingerprint(),"geometry_sha256":m.geometry_sha256}),
@@ -217,6 +215,7 @@ pub fn verify_with(
         for f in &m.frames {
             for i in 0..f.batches.len() {
                 let row = log.next()?;
+                records::check_layout(&row, layout)?;
                 work(m, f, i, pass, &row, godot, quality)
                     .with_context(|| format!("pass {pass} {}.{i}", f.tick))?;
                 shadows |= quality && number(&row, "shadow_calls")? > 0;
