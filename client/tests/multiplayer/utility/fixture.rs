@@ -184,3 +184,30 @@ impl Fixture {
         ledger
     }
 }
+
+impl Fixture {
+    pub fn export_bridge(self) {
+        // The four placed devices, stocks and identities are exactly D2's.
+        // Equip a spare cable so the real placement candidate is observable.
+        let path = self.archive("players");
+        let mut players = player_data::read(&path).unwrap();
+        let alice = players
+            .players
+            .iter_mut()
+            .find(|p| p.uuid != self.bob)
+            .unwrap();
+        alice.inventory.push(player_data::ItemStack {
+            slot: 8,
+            id: EquipmentKind::Cable.item_id().into(),
+            count: 1,
+        });
+        alice.selected_item_slot = 8;
+        let prepared = path.with_extension("fixture");
+        player_data::write_new(&prepared, &players).unwrap();
+        fs::rename(prepared, path).unwrap();
+        let name = self.root.file_name().unwrap().to_str().unwrap();
+        fs::write(self.root.join("utility-bridge.txt"), name).unwrap();
+        println!("UTILITY_FIXTURE={name}");
+        println!("UTILITY_ROOT={}", self.root.display());
+    }
+}

@@ -6,6 +6,7 @@ mod industry;
 mod inventory;
 mod snapshot;
 mod terrain;
+mod utility;
 
 use exa_client::{movement::Movement, session::Session};
 use exa_protocol::PlayerInput;
@@ -24,6 +25,7 @@ struct GameBridge {
     session: Session,
     snapshots: RefCell<snapshot::SnapshotCache>,
     crafting: crafting::Crafting,
+    utility: utility::Utility,
     near: terrain::near::Near,
     movement: Movement,
     attack: bool,
@@ -109,6 +111,7 @@ impl GameBridge {
         // On a new world or life, let the host adopt its camera before
         // accepting controls. Never carry an unconsumed click across the boundary.
         if before != after || !self.session.model.ready || self.session.model.dead() {
+            self.utility = Default::default();
             self.clear_actions();
             self.movement.sync(&self.session);
             return self.snapshot();
@@ -137,6 +140,7 @@ impl GameBridge {
             pickup: false,
         };
         if !input.valid() || !delta.is_finite() || delta < 0.0 {
+            self.utility_close();
             self.session.status = "Invalid frame input".into();
             return self.snapshot();
         }
@@ -149,10 +153,12 @@ impl GameBridge {
             input.pickup = std::mem::take(pickup);
             input
         });
+        self.utility.refresh(&self.session, input.yaw, input.pitch);
         self.snapshot()
     }
 
     fn reset_motion(&mut self) {
+        self.utility = Default::default();
         self.near.reset(self.session.generation);
         *self.snapshots.get_mut() = snapshot::SnapshotCache::default();
         self.movement = Movement::default();

@@ -303,3 +303,9 @@ async fn owner_watermarks_replays_and_same_uuid_reconnect() {
     .await
     .expect("replay QUIC timeout");
 }
+
+#[test]
+#[ignore = "creates a fresh isolated world and identity for godot/tests/utility_bridge.gd only"]
+fn utility_bridge_fixture() {
+    Fixture::new().export_bridge();
+}
