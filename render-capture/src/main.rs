@@ -323,14 +323,7 @@ async fn capture(full: bool) -> Result<()> {
     fs::create_dir(&root)?;
     println!("{}", root.display());
     let start = Instant::now();
-    let mut world = VoxelWorld::new(R6_SEED)?;
-    ensure!(world.mode() == GameMode::Sandbox && world.clock().elapsed_ticks() == 0);
-    for x in [15, 16] {
-        for (y, b) in [(107, STONE), (108, PLANK)] {
-            ensure!(world.terrain.get([x, y, 8]) == AIR);
-            world.terrain.set([x, y, 8], b);
-        }
-    }
+    let world = target_world()?;
     let world_created_ms = start.elapsed().as_millis() as u64;
     let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
     let address = endpoint.local_addr()?;

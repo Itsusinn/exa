@@ -13,6 +13,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "live.rs"]
+mod live;
+
 fn path(p: &Path) -> Result<&str> {
     let s = p.to_str().context("non-Unicode path")?;
     // Godot compares the destination to its own DOS-style res:// path.
@@ -280,6 +283,9 @@ fn modes(hosts: &[Host], sample: bool, bench: bool, quality: bool) -> Result<()>
 
 pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--live") {
+        return live::run(&args[1..]);
+    }
     let [input, sha, dest, rest @ ..] = args.as_slice() else {
         bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--godot-quality] [--bench] [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check|capture WGPU_EXE]");
     };

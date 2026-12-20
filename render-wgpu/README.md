@@ -6,6 +6,8 @@ Windows 使用 [C2b 双宿主复跑命令](../docs/r10/wgpu-window.md#构建与�
 
 无回读实窗可以在输出目录参数后加 `--sample`，详见 [D1a2 进程资源采样与对时](../docs/r10/process-sampling.md)。启动器先预热查询，再从本轮 Job 尽早绑定实际宿主，独立复核可见窗口。v2 明列首窗前样本和 GPU 可观测区间，旧命令不采样。
 
+[D2b3a 正式游戏双靶实测](../docs/r10/godot-live.md) 使用独立的 `replay_pair --live` 语法。只从 B2 提取姿态和编辑目标，在全新单人世界经回环权威服采掘、保存、重开并核账。该入口没有离线配对或固定日照模式。
+
 使用 [D1b 公共画质实窗基准](../docs/r10/replay-benchmark.md) 的 release 命令可在同一进程连续重放四遍，单列加载、每批交接、绘制事件和关闭。启动器用 `--bench`，可另加 `--sample`。基准记录只用于采样，完整正确性审计仍用无 `--bench` 的命令。
 
 [D1c2 离线审计](../docs/r10/bench-report.md) 使用 `--features compare --example bench_report`。只读同包的普通实窗对照与一组或多组双宿主基准，重核工作量，输出逐批、逐场景和逐遍主机计时。带采样的基准自动核对 resources v2，分阶段列出 CPU、内存、逐引擎占用、显存和覆盖缺口。无需启动宿主或采样器。

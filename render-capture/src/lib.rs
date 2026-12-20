@@ -7,6 +7,20 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_BYTES: usize = 128 << 20;
 pub const MAX_SAMPLES: usize = 512;
+
+/// Shared A2/live starting facts. No pre-generated replay geometry.
+pub fn target_world() -> Result<exa_server::voxel::VoxelWorld> {
+    use exa_protocol::{AIR, PLANK, STONE};
+    let mut world = exa_server::voxel::VoxelWorld::new(R6_SEED)?;
+    ensure!(world.mode() == GameMode::Sandbox && world.clock().elapsed_ticks() == 0);
+    for x in [15, 16] {
+        for (y, b) in [(107, STONE), (108, PLANK)] {
+            ensure!(world.terrain.get([x, y, 8]) == AIR);
+            world.terrain.set([x, y, 8], b);
+        }
+    }
+    Ok(world)
+}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Index {

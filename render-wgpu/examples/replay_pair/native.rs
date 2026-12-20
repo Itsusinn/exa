@@ -19,6 +19,44 @@ use windows_sys::Win32::{
 
 pub const LIMIT: u64 = 240;
 
+// Only retain loopback UDP bindings of the job's own visible Godot PID.
+// The single-player server binds 127.0.0.1:0; the client binds 0.0.0.0:0.
+fn loopback(pid: u32) -> Result<Vec<u16>> {
+    #[link(name = "iphlpapi")]
+    unsafe extern "system" {
+        fn GetExtendedUdpTable(
+            table: *mut u32,
+            size: *mut u32,
+            sort: i32,
+            family: u32,
+            class: i32,
+            reserved: u32,
+        ) -> u32;
+    }
+    // MIB_UDPTABLE_OWNER_PID: DWORD count, then (IPv4, port, PID) DWORDs.
+    let mut data = vec![0u32; 1024];
+    loop {
+        let mut size = (data.len() * 4) as u32;
+        // SAFETY: writable DWORD-aligned buffer of size bytes. AF_INET, UDP_TABLE_OWNER_PID.
+        let rc = unsafe { GetExtendedUdpTable(data.as_mut_ptr(), &mut size, 0, 2, 1, 0) };
+        if rc == ERROR_INSUFFICIENT_BUFFER && size <= 16 << 20 && size as usize > data.len() * 4 {
+            data.resize((size as usize).div_ceil(4), 0);
+            continue;
+        }
+        ensure!(rc == 0, "UDP owner table error {rc}");
+        let rows = data
+            .get(1..1 + data[0] as usize * 3)
+            .context("UDP table length")?;
+        return Ok(rows
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|r| r[2] == pid && r[0].to_ne_bytes() == [127, 0, 0, 1])
+            .map(|r| u16::from_be(r[1] as u16))
+            .collect());
+    }
+}
+
 fn check(ok: i32) -> io::Result<()> {
     if ok == 0 {
         Err(io::Error::last_os_error())
@@ -359,6 +397,11 @@ pub fn run(
             },
     };
     let mut poll = start;
+    let live = report["mode"]
+        .as_str()
+        .is_some_and(|m| m.starts_with("live-"));
+    let mut ports = Vec::new();
+    let mut last_udp = start;
     loop {
         // Only the Godot engine search uses a shorter poll. Window observation
         // remains independent and mandatory, including on sampler failure.
@@ -408,6 +451,17 @@ pub fn run(
                     m.discover(*id, handle);
                 }
             }
+        }
+        if live && last_udp.elapsed() >= Duration::from_millis(100) {
+            if let Some((pid, _)) = state.gui.as_ref() {
+                for port in loopback(*pid)? {
+                    if !ports.contains(&port) {
+                        ports.push(port);
+                        report["loopback_udp_ports"] = json!(ports);
+                    }
+                }
+            }
+            last_udp = Instant::now();
         }
         if start.elapsed() >= Duration::from_secs(LIMIT) {
             report["timeout"] = json!(true);
