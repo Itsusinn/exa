@@ -204,6 +204,7 @@ impl VoxelWorld {
                             && !self.npcs.equipment_blocked(&equipment, collides),
                         "不能在角色身体内铺管。"
                     );
+                    self.check_frontier_device(&equipment, &boxes)?;
                     next_id = next_id
                         .checked_add(1)
                         .filter(|id| *id <= i64::MAX as u64)

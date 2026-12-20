@@ -219,6 +219,7 @@ impl VoxelWorld {
                         && !self.npcs.equipment_blocked(&equipment, collides),
                     "不能在角色身体内建造设备。"
                 );
+                self.check_frontier_device(&equipment, &boxes)?;
                 item.quantity -= 1;
                 if item.quantity == 0 {
                     bag.slots[slot as usize] = None;

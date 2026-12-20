@@ -1,5 +1,4 @@
-//! World-owned frontier facts. Only calendar and profile transitions run
-//! here. No exploration, gameplay commands or checkpoint I/O.
+//! World-owned frontier facts, profile transitions and local building checks.
 use super::{
     survival::SurvivalArchive,
     survivors::roster::{Roster, Snapshot},
@@ -7,6 +6,7 @@ use super::{
 };
 use crate::frontier_data::{Data, Restored};
 
+mod building;
 #[cfg(test)]
 mod occupancy;
 #[cfg(test)]

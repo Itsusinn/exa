@@ -109,6 +109,7 @@ impl VoxelWorld {
         } else {
             0
         };
+        self.check_frontier_edit(position, block)?;
         // Commit terrain, container and inventory together after all checks pass.
         self.terrain.set(position, block);
         self.distant

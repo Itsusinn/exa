@@ -244,9 +244,14 @@ impl Patrol {
 // Test all cells under the box, including both sides of the floor seam.
 // Only B3a indoor floors and empty headroom qualify, never water or stairs.
 fn standing(grid: &Grid, position: Position) -> bool {
+    standing_cells(position).all(|cell| walkable(grid, cell))
+}
+
+pub(in crate::voxel) fn standing_cells(position: Position) -> impl Iterator<Item = Cell> {
     let area = actor_bounds(position);
-    let cells = |i: usize| area.min[i].floor() as i32..=area.max[i].floor() as i32;
-    cells(0).all(|x| cells(2).all(|z| walkable(grid, [x, position[1].floor() as i32, z])))
+    let cells = move |i: usize| area.min[i].floor() as i32..=area.max[i].floor() as i32;
+    let y = position[1].floor() as i32;
+    cells(0).flat_map(move |x| cells(2).map(move |z| [x, y, z]))
 }
 
 impl Local<'_> {
