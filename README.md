@@ -23,6 +23,10 @@ Windows 与 Linux 桌面第一人称多人方块游戏。探索六类生态、�
 
 在 Linux 上安装 Rust stable、just、C/C++ 构建工具、pkg-config 和 ALSA 开发包。运行客户端需要 X11 或 XWayland、Vulkan 驱动、fontconfig（含 `fc-match`）和简体中文字体（如 Noto Sans CJK SC）。在仓库根目录运行 `just build` 生成 `exa` 和 `exa-server`，或安装 nightly 后运行 `just dev` 自动开服联机。Linux 剪贴板目前仅在游戏内共享。
 
+Windows x64 MSVC 构建通过 [Cargo 配置](.cargo/config.toml) 使用 Rust 工具链自带的 `rust-lld`。仍需安装 Visual Studio C++ 构建工具和 Windows SDK。排查链接问题时，可在当前 PowerShell 会话设置 `$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = 'link.exe'` 切回 MSVC，验证后用 `Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` 恢复项目默认值。
+
+开发和测试默认只为工作区成员启用增量编译。如果本机 Cargo 配置用 `build.incremental = false` 强制关闭，可运行 `cargo exa-dev build --workspace --jobs 2` 或 `cargo exa-dev test -p exa-server --lib --jobs 2`。这个别名只在本次调用中强制开启增量编译。当前全部本地依赖均为工作区成员，来自 crates.io 的依赖仍使用常规缓存。若以后引入工作区外的路径依赖，别名也会为它们开启增量编译。发布构建沿用普通 `cargo build --release --jobs 2`。
+
 ```powershell
 just client
 ```

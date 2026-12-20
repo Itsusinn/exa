@@ -1,0 +1,11 @@
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+
+[profile.dev]
+incremental = true
+
+[profile.dev.package."*"]
+incremental = false
+
+[alias]
+exa-dev = ["--config", "build.incremental=true"]
