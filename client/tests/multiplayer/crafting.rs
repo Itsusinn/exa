@@ -1,6 +1,65 @@
 use super::*;
 use exa_client::session::Session;
 
+#[path = "crafting/lifecycle.rs"]
+mod lifecycle;
+#[path = "crafting/pair.rs"]
+mod pair;
+#[path = "crafting/stock.rs"]
+mod stock;
+
+fn case_root(name: &str) -> std::path::PathBuf {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/r5-d3-validation/quic")
+        .join(name)
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+async fn connect_session(
+    root: &std::path::Path,
+    address: std::net::SocketAddr,
+    cert: &[u8],
+) -> Session {
+    let path = root.join("server.cert.der");
+    std::fs::write(&path, cert).unwrap();
+    let mut alice = Session::default();
+    alice.address = address.to_string();
+    alice.name = "Alice".into();
+    alice.identity_path = root.join("alice.uuid");
+    alice.certificate = path.to_str().unwrap().into();
+    alice.connect();
+    let mut poll = tokio::time::interval(Duration::from_millis(5));
+    while !alice.model.ready {
+        poll.tick().await;
+        alice.tick();
+        assert!(alice.connected(), "{}", alice.status);
+    }
+    alice
+}
+
+// Observe the actual wire prefix independently of Session's duplicate suppression.
+async fn verify_catalog(recv: &mut quinn::RecvStream, alice: &Session) {
+    assert!(matches!(
+        read_message(recv).await.unwrap(),
+        ServerMessage::ClockSync {
+            mode: GameMode::Survival,
+            ..
+        }
+    ));
+    let ServerMessage::ItemCatalog(items) = read_message(recv).await.unwrap() else {
+        panic!("missing item catalog")
+    };
+    let ServerMessage::RecipeCatalog(rows) = read_message(recv).await.unwrap() else {
+        panic!("missing recipe catalog")
+    };
+    let table = RecipePracticeTable::new(&items, rows.definitions, rows.practice).unwrap();
+    assert_eq!(table.iter().len(), 25);
+    assert_eq!(table.practice_entries().len(), 25);
+    assert_eq!(alice.recipe_table().unwrap(), &table);
+}
+
 async fn through_input(recv: &mut quinn::RecvStream, seq: u32) -> Snapshot3d {
     loop {
         match read_message(recv).await.unwrap() {
@@ -34,10 +93,7 @@ async fn barrier(
 #[tokio::test]
 async fn survival_recipe_login_and_private_profession_over_verified_quic() {
     tokio::time::timeout(Duration::from_secs(30), async {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/r5-d2b-validation/quic")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&root).unwrap();
+        let root = case_root("login");
         let world = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&root.join("world.bin"), GameMode::Survival).unwrap(),
         ));
@@ -48,47 +104,18 @@ async fn survival_recipe_login_and_private_profession_over_verified_quic() {
             let _ = stopped.await;
         }));
 
-        let path = root.join("server.cert.der");
-        std::fs::write(&path, &cert).unwrap();
-        let mut alice = Session::default();
-        alice.address = address.to_string();
-        alice.name = "Alice".into();
-        alice.identity_path = root.join("alice.uuid");
-        alice.certificate = path.to_str().unwrap().into();
-        alice.connect();
-        while !alice.model.ready {
-            alice.tick();
-            assert!(alice.connected(), "{}", alice.status);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let mut alice = connect_session(&root, address, &cert).await;
         let alice_id = alice.model.player_id;
         let initial = alice.craft_view().unwrap().clone();
         assert_eq!(initial.progression, Progression::new(1).unwrap());
         assert_eq!(initial.request_id, 0);
         let inventory = alice.model.inventory.clone();
 
-        // Observe the actual wire prefix independently of Session's duplicate suppression.
         let (_endpoint, bob) = connect_endpoint(address, cert).await.unwrap();
         let (mut send, mut recv) = bob.open_bi().await.unwrap();
         let bob_id = login(&mut send, &mut recv, "Bob").await;
         assert_ne!(bob_id, alice_id);
-        assert!(matches!(
-            read_message(&mut recv).await.unwrap(),
-            ServerMessage::ClockSync {
-                mode: GameMode::Survival,
-                ..
-            }
-        ));
-        let ServerMessage::ItemCatalog(items) = read_message(&mut recv).await.unwrap() else {
-            panic!("missing item catalog")
-        };
-        let ServerMessage::RecipeCatalog(rows) = read_message(&mut recv).await.unwrap() else {
-            panic!("missing recipe catalog")
-        };
-        let table = RecipePracticeTable::new(&items, rows.definitions, rows.practice).unwrap();
-        assert_eq!(table.iter().len(), 25);
-        assert_eq!(table.practice_entries().len(), 25);
-        assert_eq!(alice.recipe_table().unwrap(), &table);
+        verify_catalog(&mut recv, &alice).await;
         let first = through_input(&mut recv, 0).await;
         assert_eq!(first.survival.unwrap().craft.as_ref(), Some(&initial));
 
