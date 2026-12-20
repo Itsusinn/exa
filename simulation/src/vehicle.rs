@@ -14,6 +14,7 @@ pub mod drive;
 mod ground;
 pub mod pedestrian;
 mod query;
+pub mod service;
 #[cfg(test)]
 mod tests;
 
