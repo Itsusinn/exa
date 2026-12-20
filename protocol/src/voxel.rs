@@ -212,6 +212,8 @@ pub enum DeathCause {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SurvivalSnapshot {
+    /// Only for the receiving profile, never part of a public actor.
+    pub craft: Option<crate::CraftView>,
     pub death_cause: Option<DeathCause>,
     pub life: CharacterLife,
     pub needs: NeedsView,
@@ -249,6 +251,12 @@ mod tests {
             OutOfWorld,
         ] {
             let snapshot = SurvivalSnapshot {
+                craft: Some(crate::CraftView {
+                    progression: crate::Progression::new(7).unwrap(),
+                    active: None,
+                    request_id: 0,
+                    result: None,
+                }),
                 life: CharacterLife {
                     generation: 7,
                     died_at: Some(Default::default()),

@@ -567,6 +567,13 @@ impl VoxelWorld {
             }
         }
         Some(Box::new(SurvivalSnapshot {
+            craft: p.craft_view().map(|mut view| {
+                // Death retains progression, but ends the actionable UI and its feedback.
+                if p.life.died_at.is_some() {
+                    view.result = None;
+                }
+                view
+            }),
             life: p.life,
             death_cause: p.death_cause,
             needs: self.needs_view(p),

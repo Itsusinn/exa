@@ -2,7 +2,7 @@
 //! waits for its last command's outcome before submitting the next one.
 use super::{checkpoint::Checkpoints, distillation::DesignService, VoxelWorld};
 use anyhow::{Context, Result};
-use exa_protocol::{ClientMessage, ServerMessage};
+use exa_protocol::{ClientMessage, GameMode, ServerMessage};
 use quinn::Connection;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, Mutex};
@@ -27,8 +27,7 @@ impl World<'_> {
 
 pub(super) struct Login {
     pub id: u32,
-    pub seed: u64,
-    pub rotation: [f32; 2],
+    pub initial: Vec<ServerMessage>,
     pub live: mpsc::Receiver<ServerMessage>,
     pub distant: mpsc::Receiver<ServerMessage>,
 }
@@ -109,28 +108,37 @@ impl Command {
                 let id = world.allocate_player_id();
                 let (tx, live) = mpsc::channel(64);
                 let (far_tx, distant) = mpsc::channel(crate::voxel::distant::FAR_QUEUE_CAPACITY);
-                let result = tx
-                    .try_send(world.clock_sync())
-                    .context("queue initial world clock")
-                    .and_then(|()| {
-                        tx.try_send(ServerMessage::ItemCatalog(world.registry.clone()))
-                            .context("queue item catalog")
-                    })
-                    .and_then(|()| world.register_profile(id, uuid, name, tx.clone()))
-                    .and_then(|rotation| {
-                        if let Err(error) = world.attach_distant_sender(id, far_tx) {
-                            world.unregister_player(id);
-                            return Err(error);
-                        }
-                        designer.register(id, tx, connection);
-                        Ok(Login {
-                            id,
+                let result = (|| {
+                    // Validate the embedded rows before registering any player. Keep
+                    // login traffic out of the bounded live and distant queues.
+                    let recipes = (world.mode() == GameMode::Survival)
+                        .then(crate::recipes::practice_table)
+                        .transpose()?;
+                    let rotation = world.register_profile(id, uuid, name, tx.clone())?;
+                    if let Err(error) = world.attach_distant_sender(id, far_tx) {
+                        world.unregister_player(id);
+                        return Err(error);
+                    }
+                    let mut initial = vec![
+                        ServerMessage::Welcome3d {
+                            player_id: id,
                             seed: world.world_seed,
                             rotation,
-                            live,
-                            distant,
-                        })
-                    });
+                        },
+                        world.clock_sync(),
+                        ServerMessage::ItemCatalog(world.registry.clone()),
+                    ];
+                    if let Some(table) = recipes {
+                        initial.push(ServerMessage::RecipeCatalog(table.into()));
+                    }
+                    designer.register(id, tx, connection);
+                    Ok(Login {
+                        id,
+                        initial,
+                        live,
+                        distant,
+                    })
+                })();
                 if let Err(Ok(_)) = reply.send(result) {
                     designer.unregister(id);
                     world.unregister_player(id);
@@ -174,6 +182,7 @@ fn apply_player(
     }
     match message {
         ClientMessage::Needs(request) => world.needs_request(id, request),
+        ClientMessage::Craft(request) => world.craft_request(id, request),
         ClientMessage::NewCharacter { generation } => world.new_character(id, generation),
         ClientMessage::Input3d {
             generation,

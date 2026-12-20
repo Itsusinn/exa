@@ -36,7 +36,7 @@ pub enum NeedsAction {
     },
 }
 
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 33;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -58,6 +58,7 @@ pub enum ClientMessage {
         seq: u32,
     },
     Needs(NeedsRequest),
+    Craft(crate::CraftRequest),
     Container(u32, crate::ContainerCommand),
     Inventory(u32, crate::InventoryCommand),
     EditBlock(u32, crate::BlockEdit),
@@ -71,6 +72,7 @@ pub enum ClientMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ServerMessage {
     ItemCatalog(crate::ItemRegistry),
+    RecipeCatalog(crate::RecipeCatalog),
     ClockSync {
         mode: crate::GameMode,
         clock: crate::WorldClock,

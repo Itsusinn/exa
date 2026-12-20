@@ -9,6 +9,9 @@ use exa_server::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{oneshot, Mutex};
 
+#[path = "multiplayer/crafting.rs"]
+mod crafting;
+
 #[tokio::test]
 async fn client_frames_match_legacy_quic_peer() -> anyhow::Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -1535,9 +1538,11 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
                     chunks += 1;
                 }
                 ServerMessage::World3d(s) if map.nearby_known(s.body.position) => break s,
+                ServerMessage::RecipeCatalog(_) => panic!("sandbox received survival recipes"),
                 _ => {}
             }
         };
+        assert!(initial.survival.is_none());
         assert!((72..=MAX_LOADED_SECTIONS).contains(&chunks));
         assert!(map.nearby_known(initial.body.position));
         let mut support = initial.body.position.map(|v| v.floor() as i32);

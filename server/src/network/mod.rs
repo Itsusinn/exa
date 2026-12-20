@@ -240,8 +240,7 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
             anyhow::ensure!(player_name.len() <= 128, "player name too long");
             let Login {
                 id: pid,
-                seed: world_seed,
-                rotation,
+                initial,
                 live,
                 distant,
             } = match commands
@@ -264,16 +263,14 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
                     return Err(e);
                 }
             };
-            if let Err(e) = write_frame(
-                &mut send,
-                &rmp_serde::to_vec(&ServerMessage::Welcome3d {
-                    player_id: pid,
-                    seed: world_seed,
-                    rotation,
-                })?,
-            )
-            .await
-            {
+            let login_result: Result<()> = async {
+                for message in initial {
+                    write_frame(&mut send, &rmp_serde::to_vec(&message)?).await?;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(e) = login_result {
                 commands.player(pid, ClientMessage::Logout).await?;
                 return Err(e);
             }

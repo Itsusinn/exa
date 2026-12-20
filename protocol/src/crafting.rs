@@ -1,7 +1,28 @@
-//! Standalone survival crafting request and private player view.
+//! Survival login catalog, crafting requests and private player view.
 
-use exa_model::progression::{Profession, Progression};
+pub use exa_model::{
+    progression::{Profession, Progression, Skill},
+    recipe::{
+        RecipeDefinition, RecipeOperation, RecipeOutput, RecipePracticeEntry, RecipePracticeTable,
+    },
+};
 use serde::{Deserialize, Serialize};
+
+/// Source rows only. The receiver must validate both sets against this login's ItemCatalog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipeCatalog {
+    pub definitions: Vec<RecipeDefinition>,
+    pub practice: Vec<RecipePracticeEntry>,
+}
+
+impl From<&RecipePracticeTable> for RecipeCatalog {
+    fn from(table: &RecipePracticeTable) -> Self {
+        Self {
+            definitions: table.recipes().iter().cloned().collect(),
+            practice: table.practice_entries().collect(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CraftRequest {
@@ -149,6 +170,18 @@ mod tests {
             assert_eq!(
                 rmp_serde::from_slice::<CraftAction>(&bytes).unwrap(),
                 action
+            );
+            let message = crate::ClientMessage::Craft(CraftRequest {
+                player_id: 7,
+                generation: 1,
+                request_id: 12,
+                revision: 3,
+                action,
+            });
+            let bytes = rmp_serde::to_vec(&message).unwrap();
+            assert_eq!(
+                rmp_serde::from_slice::<crate::ClientMessage>(&bytes).unwrap(),
+                message
             );
         }
     }

@@ -37,13 +37,10 @@ impl Action {
 impl VoxelWorld {
     /// Query only for the player ID associated with the receiving connection.
     pub fn craft_view(&self, id: u32) -> Option<CraftView> {
-        let player = self.players.get(&id)?;
-        (self.mode == GameMode::Survival && player.has_craft_profile()).then(|| CraftView {
-            progression: player.progression.clone(),
-            active: player.craft_action.as_ref().map(Action::view),
-            request_id: player.craft_request_id,
-            result: player.craft_reply.clone(),
-        })
+        if self.mode != GameMode::Survival {
+            return None;
+        }
+        self.players.get(&id)?.craft_view()
     }
 
     /// The server supplies id from the connection, independently of request.player_id.
@@ -104,6 +101,15 @@ impl VoxelWorld {
 }
 
 impl Player {
+    pub(super) fn craft_view(&self) -> Option<CraftView> {
+        self.has_craft_profile().then(|| CraftView {
+            progression: self.progression.clone(),
+            active: self.craft_action.as_ref().map(Action::view),
+            request_id: self.craft_request_id,
+            result: self.craft_reply.clone(),
+        })
+    }
+
     fn has_craft_profile(&self) -> bool {
         self.uuid.is_some() && !self.tx.is_closed()
     }
@@ -242,3 +248,96 @@ fn practice_message(error: PracticeError) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
+    fn roundtrip(message: &ServerMessage) -> usize {
+        let bytes = rmp_serde::to_vec(message).unwrap();
+        assert!(bytes.len() <= exa_codec::frame::MAX_BODY);
+        assert_eq!(
+            &rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap(),
+            message
+        );
+        bytes.len()
+    }
+
+    let mut world = VoxelWorld::fixture(83);
+    world.mode = GameMode::Survival;
+    world.npcs.clear();
+    world.items.clear();
+    let table = crate::recipes::practice_table().unwrap();
+    let catalog_bytes = roundtrip(&ServerMessage::RecipeCatalog(table.into()));
+    let (tx, mut rx) = mpsc::channel(128);
+    world
+        .register_profile(1, [1; 16], "Alice".into(), tx)
+        .unwrap();
+    world.players.get_mut(&1).unwrap().inventory.slots[9] = Some(InventoryEntry {
+        item_id: "exa:wood".into(),
+        quantity: 1,
+        instance: None,
+    });
+    let mut next = |world: &mut VoxelWorld| {
+        world.tick();
+        loop {
+            let message = rx.try_recv().unwrap();
+            if let ServerMessage::World3d(snapshot) = &message {
+                let bytes = roundtrip(&message);
+                assert_eq!(snapshot.inventory, world.players[&1].inventory);
+                return (
+                    snapshot.survival.as_ref().unwrap().craft.clone().unwrap(),
+                    bytes,
+                );
+            }
+        }
+    };
+    let (idle, idle_bytes) = next(&mut world);
+    assert_eq!(idle, world.craft_view(1).unwrap());
+    assert!(idle.active.is_none());
+    let revision = world.players[&1].inventory.revision;
+    world.craft_request(
+        1,
+        CraftRequest {
+            player_id: 1,
+            generation: 1,
+            request_id: 1,
+            revision,
+            action: CraftAction::Start {
+                recipe_id: "exa:plank_from_oak_log".into(),
+                target_slot: None,
+            },
+        },
+    );
+    let (busy, active_bytes) = next(&mut world);
+    assert_eq!(busy, world.craft_view(1).unwrap());
+    assert_eq!(world.players[&1].inventory.revision, revision);
+    let remaining = busy.active.unwrap().remaining_ticks;
+    assert_eq!(remaining, 59);
+    world.craft_request(
+        1,
+        CraftRequest {
+            player_id: 1,
+            generation: 1,
+            request_id: 2,
+            revision,
+            action: CraftAction::Cancel { action_id: 2 },
+        },
+    );
+    for _ in 1..remaining {
+        assert!(next(&mut world).0.active.is_some());
+    }
+    let (done, _) = next(&mut world);
+    assert_eq!(done.request_id, 2);
+    let result = done.result.unwrap();
+    assert_eq!(
+        (result.request_id, result.status),
+        (1, CraftStatus::Success)
+    );
+    assert_eq!(done.progression.experience(Skill::Carpentry), 2);
+    assert_eq!(world.players[&1].inventory.revision, revision + 1);
+    world.players.get_mut(&1).unwrap().death_cause = Some(DeathCause::Combat);
+    world.end_life(1);
+    let (dead, dead_bytes) = next(&mut world);
+    assert_eq!(dead.progression, done.progression);
+    assert!(dead.active.is_none() && dead.result.is_none());
+    println!("RecipeCatalog={catalog_bytes} World3d idle={idle_bytes} active={active_bytes} dead={dead_bytes} bytes");
+}

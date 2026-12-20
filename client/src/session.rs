@@ -1,5 +1,7 @@
 mod connection;
+mod crafting;
 mod requests;
+pub use crafting::{CraftContext, CraftFailure, CraftPlan};
 
 use crate::local_server::{LocalEvent, LocalServer};
 use crate::network_client::{NetworkEvent, QuicSession, Transport};
@@ -34,6 +36,7 @@ pub struct Session {
     pub column_design: Option<ColumnDesign>,
     assembly: Assembly,
     needs_request: u64,
+    craft: crafting::Requests,
     unit_request: u64,
     assembly_request: u64,
     design: Design,
@@ -68,6 +71,7 @@ impl Default for Session {
             column_design: None,
             assembly: Assembly::Idle,
             needs_request: 0,
+            craft: Default::default(),
             unit_request: 0,
             assembly_request: 0,
             design: Design::Closed,
@@ -142,6 +146,7 @@ impl Session {
         self.reset_world();
         self.assembly_request = 0;
         self.needs_request = 0;
+        self.craft.last = 0;
         self.unit_request = 0;
         self.distillation_request = 0;
         self.pipe_request = 0;
@@ -156,6 +161,7 @@ impl Session {
     // Also used when a new Welcome arrives on the same transport. Keep request
     // counters monotone until that transport is retired.
     fn reset_world(&mut self) {
+        self.craft.reset_login();
         self.generation += 1;
         self.distant_mesher.reset();
         self.equipment_axis = 0;
@@ -177,7 +183,12 @@ impl Session {
                     if matches!(message, ServerMessage::Welcome3d { .. }) {
                         self.reset_world();
                     }
+                    let snapshot = matches!(message, ServerMessage::World3d(_));
+                    let generation = self.life_generation();
                     self.model.apply(message);
+                    if snapshot {
+                        self.observe_crafting(generation);
+                    }
                     // Drain before another message can overwrite a terminal reply.
                     self.apply_replies();
                     if self.model.ready {
@@ -759,7 +770,10 @@ impl Session {
                     action_id: d.action_id,
                 });
             }
-            self.model.container_error = "未瞄准可操作的方块。".into();
+            self.model.container_error = match self.interrupt_craft_for_edit() {
+                Ok(()) => "未瞄准可操作的方块。".into(),
+                Err(error) => error.to_string(),
+            };
             return;
         };
         let command = BlockEdit {
@@ -1002,7 +1016,8 @@ impl Session {
             });
         }
         if let Ok(items) = exa_server::items::registry() {
-            self.model.apply(ServerMessage::ItemCatalog(items.clone()));
+            // Offline demo has no network login or clock and never receives recipes.
+            self.model.item_registry = Some(items.clone());
         }
         self.model.apply(ServerMessage::World3d(Snapshot3d {
             survival: None,
@@ -1271,6 +1286,7 @@ mod tests {
         session.model.ready = true;
         assert!(!session.needs(NeedsAction::Claim));
         session.model.survival = Some(Box::new(SurvivalSnapshot {
+            craft: None,
             death_cause: None,
             life: CharacterLife::default(),
             needs: NeedsView::default(),

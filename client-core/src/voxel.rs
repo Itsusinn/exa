@@ -1,3 +1,4 @@
+mod crafting;
 mod inputs;
 
 use exa_protocol::*;
@@ -17,6 +18,7 @@ pub enum WorldPhase {
 pub struct Client3d {
     pub survival: Option<Box<SurvivalSnapshot>>,
     pub item_registry: Option<ItemRegistry>,
+    recipes: crafting::Catalog,
     pub calendar: Option<(GameMode, WorldClock)>,
     pub terrain: Grid,
     pub distant: crate::distant::DistantCache,
@@ -54,6 +56,7 @@ impl Default for Client3d {
         Self {
             survival: None,
             item_registry: None,
+            recipes: crafting::Catalog::default(),
             calendar: None,
             terrain: Grid::unknown(),
             distant: crate::distant::DistantCache::default(),
@@ -183,10 +186,16 @@ impl Client3d {
                 }
             }
             ServerMessage::ItemCatalog(items) => {
-                if self.player_id != 0 && self.item_registry.is_none() {
+                if self.player_id != 0 && self.calendar.is_some() && self.item_registry.is_none() {
+                    if matches!(self.calendar, Some((GameMode::Survival, _)))
+                        && self.survival.is_none()
+                    {
+                        self.recipes = crafting::Catalog::AwaitRecipes;
+                    }
                     self.item_registry = Some(items);
                 }
             }
+            ServerMessage::RecipeCatalog(rows) => self.accept_recipes(rows),
             ServerMessage::ClockSync { mode, clock } => {
                 if self.player_id != 0
                     && self
@@ -262,7 +271,10 @@ impl Client3d {
                     self.distillation_reply = Some(reply);
                 }
             }
-            ServerMessage::World3d(s) => {
+            ServerMessage::World3d(mut s) => {
+                if s.seq < self.last_ack || !self.validate_survival(&mut s) {
+                    return;
+                }
                 /* Keep stale snapshots out of both the verified FIFO and the world update.
                  * Origin Rust: if s.seq < self.last_ack {
                  *     return;
@@ -847,6 +859,7 @@ mod tests {
             flying: false,
             hp: 0,
             survival: Some(Box::new(SurvivalSnapshot {
+                craft: None,
                 life: CharacterLife::default(),
                 death_cause: None,
                 needs: NeedsView::default(),
@@ -960,6 +973,7 @@ mod tests {
         let snapshot = |life: CharacterLife| {
             ServerMessage::World3d(Snapshot3d {
                 survival: Some(Box::new(SurvivalSnapshot {
+                    craft: None,
                     death_cause: None,
                     needs: NeedsView::default(),
                     life,
