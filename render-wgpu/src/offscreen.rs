@@ -1,0 +1,102 @@
+use crate::gpu::{Gpu, COLOR, DEPTH};
+use anyhow::{ensure, Result};
+use std::{fs::File, path::Path, sync::mpsc};
+use wgpu::{self as w, TextureUsages as T};
+
+pub struct Offscreen {
+    texture: w::Texture,
+    pub color: w::TextureView,
+    pub depth: w::TextureView,
+    size: w::Extent3d,
+}
+
+impl Offscreen {
+    pub fn new(gpu: &Gpu, [width, height]: [u32; 2], capture: bool) -> Result<Self> {
+        let size = w::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let create = |format, usage| {
+            gpu.device.create_texture(&w::TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let texture = create(
+            COLOR,
+            if capture {
+                T::RENDER_ATTACHMENT | T::COPY_SRC
+            } else {
+                T::RENDER_ATTACHMENT
+            },
+        );
+        let color = texture.create_view(&Default::default());
+        let depth = create(DEPTH, T::RENDER_ATTACHMENT).create_view(&Default::default());
+        gpu.check()?;
+        Ok(Self {
+            texture,
+            color,
+            depth,
+            size,
+        })
+    }
+
+    pub fn copy(&self, gpu: &Gpu, encoder: &mut w::CommandEncoder) -> Result<w::Buffer> {
+        let stride = self.size.width * 4;
+        ensure!(stride.is_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT));
+        let buffer = gpu.device.create_buffer(&w::BufferDescriptor {
+            label: Some("capture"),
+            size: u64::from(stride) * u64::from(self.size.height),
+            usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            w::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: w::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            self.size,
+        );
+        Ok(buffer)
+    }
+}
+
+pub fn read(gpu: &Gpu, buffer: w::Buffer) -> Result<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    buffer.slice(..).map_async(w::MapMode::Read, move |result| {
+        let _ = tx.send(result);
+    });
+    gpu.drain()?;
+    rx.try_recv()??;
+    let pixels = buffer.slice(..).get_mapped_range()?.to_vec();
+    buffer.unmap();
+    ensure!(
+        pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]),
+        "uniform capture"
+    );
+    Ok(pixels)
+}
+
+pub fn save(path: &Path, [w, h]: [u32; 2], pixels: &[u8]) -> Result<()> {
+    let mut encoder = png::Encoder::new(File::create_new(path)?, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(pixels)?;
+    writer.finish()?;
+    Ok(())
+}

@@ -13,6 +13,7 @@ members = [
     "render-replay",
     "render-capture",
     "render-scene",
+    "render-wgpu",
 ]
 
 [workspace.package]
