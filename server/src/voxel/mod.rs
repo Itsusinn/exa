@@ -38,6 +38,7 @@ mod salvage_tests;
 mod spawn_tests;
 mod streaming;
 mod survival;
+pub mod survivors;
 mod terrain;
 mod thermal;
 #[cfg(test)]
