@@ -1758,6 +1758,12 @@ async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
                 world.terrain.set([x, 110, z], SNOW);
             }
         }
+        // A physics step between logins can raise Alice slightly, so a cardinal
+        // neighbor can be more than one metre away in 3D. Ice keeps the same
+        // cold surface height but excludes those four cells from spawn sites.
+        for [x, z] in [[28, 31], [27, 32], [29, 32], [28, 33]] {
+            world.terrain.set([x, 110, z], ICE);
+        }
         world.save(&path).unwrap();
         let manager = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
