@@ -15,6 +15,8 @@ const RED := Color("bb3929")
 const COOL := Color("64bfdc")
 const HOT := Color("f19944")
 const MARINE := Color("337d79")
+const OAK := Color("b47c4c")
+const WORN_EDGE := Color("e5b783")
 const X_AXIS := Basis(Vector3.DOWN, Vector3.RIGHT, Vector3.BACK)
 const Z_AXIS := Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN)
 static var _cache := {}
@@ -51,6 +53,18 @@ func _build(id: String) -> ArrayMesh:
 		_cloth()
 	elif id == "exa:craft/scrap":
 		_scrap()
+	elif id == "exa:vehicle/frame":
+		_frame()
+		_tilt(0.62)
+	elif id == "exa:vehicle/axle":
+		_axle()
+	elif id == "exa:vehicle/seat":
+		_seat()
+	elif id == "exa:vehicle/engine":
+		_engine()
+	elif id == "exa:vehicle/cargo_box":
+		_cargo_box()
+		_tilt(0.22)
 	elif id == "exa:craft/stone_knife":
 		_knife()
 	elif id == "exa:craft/stone_hammer":
@@ -106,7 +120,7 @@ func _build(id: String) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.resource_name = id
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var metal := id in EQUIPMENT or id in ["exa:crowbar", "exa:craft/scrap"]
+	var metal := id in EQUIPMENT or id in ["exa:crowbar", "exa:craft/scrap", "exa:vehicle/axle", "exa:vehicle/engine"]
 	if not _paints.has(metal):
 		var paint := StandardMaterial3D.new()
 		paint.vertex_color_use_as_albedo = true
@@ -134,6 +148,76 @@ func _box(pos: Vector3, size: Vector3, color: Color, axes := Basis.IDENTITY) -> 
 
 func _tube(pos: Vector3, diameter: float, length: float, color: Color, axes := Basis.IDENTITY) -> void:
 	_part(_drum, pos, Vector3(diameter, length, diameter), color, axes)
+
+# Expose the crossbars and open rim above the supporting glove. Bake the
+# angle before centering so the lowest edge still rests on the hand.
+func _tilt(angle: float) -> void:
+	var rotation := Basis(Vector3.RIGHT, angle)
+	for i in _vertices.size():
+		_vertices[i] = rotation * _vertices[i]
+		_normals[i] = rotation * _normals[i]
+
+func _frame() -> void:
+	for z in [-9, 9]:
+		_box(Vector3(0,0,z), Vector3(34,4,3), DARK)
+		_box(Vector3(0,2,z), Vector3(34,1,4), STEEL)
+		for x in [-12, 12]:
+			_box(Vector3(x,0,z), Vector3(5,5.5,4.5), STEEL.darkened(0.2))
+			_tube(Vector3(x,0,z), 2, 5, BRASS, Z_AXIS)
+	for x in [-12, 0, 12]:
+		_box(Vector3(x,0,0), Vector3(4,3,16), OAK)
+		_box(Vector3(x-1.5,1.5,0), Vector3(1,0.3,13), WORN_EDGE)
+
+func _axle() -> void:
+	_tube(Vector3.ZERO, 3, 29, STEEL, X_AXIS)
+	_tube(Vector3.ZERO, 8, 6, DARK, X_AXIS)
+	_tube(Vector3.ZERO, 8.5, 2, BRASS, X_AXIS)
+	for side in [-1, 1]:
+		_tube(Vector3(side*12,0,0), 16, 5, DARK, X_AXIS)
+		_tube(Vector3(side*12,0,0), 12, 5.6, STEEL, X_AXIS)
+		_tube(Vector3(side*12,0,0), 7, 6, OAK, X_AXIS)
+		_tube(Vector3(side*12,0,0), 4, 8, BRASS, X_AXIS)
+
+func _seat() -> void:
+	for x in [-7, 7]:
+		_box(Vector3(x,-3,0), Vector3(3,2,19), STEEL)
+		_box(Vector3(x,-1,0), Vector3(2,3,14), DARK)
+		_box(Vector3(x,10,-10), Vector3(2,23,2), STEEL, Basis(Vector3.RIGHT,-0.18))
+	_box(Vector3(0,1,0), Vector3(20,4,19), OAK.darkened(0.2))
+	for x in [-6, 0, 6]:
+		_box(Vector3(x,3,1), Vector3(5.6,1.5,18), OAK)
+		_box(Vector3(x,10,-7), Vector3(5.6,16,4), OAK, Basis(Vector3.RIGHT,-0.18))
+	_box(Vector3(0,21,-11), Vector3(17,5,6), WORN_EDGE)
+	_tube(Vector3(0,2,-7), 5, 21, STEEL, X_AXIS)
+	_tube(Vector3(0,2,-7), 2.5, 22, DARK, X_AXIS)
+
+func _engine() -> void:
+	_box(Vector3(0,-6,0), Vector3(26,12,15), Color("966041"))
+	_box(Vector3(0,0,0), Vector3(28,3,17), BRASS)
+	_box(Vector3(-3,4,0), Vector3(21,6,14), DARK)
+	for x in [-10,-3,4]:
+		_box(Vector3(x,8,0), Vector3(5,7,12), STEEL)
+		_box(Vector3(x,12,0), Vector3(6,1.5,13), STEEL.lightened(0.25))
+	_tube(Vector3(11,7,-3), 4, 14, STEEL)
+	_tube(Vector3(11,14,-3), 5, 2, DARK)
+	for y in [-8,-4]:
+		_tube(Vector3(-7,y,8), 1.8, 10, STEEL, X_AXIS)
+	_tube(Vector3(7,-6,9), 15, 4, STEEL, Z_AXIS)
+	_tube(Vector3(7,-6,11), 11, 1, DARK, Z_AXIS)
+	_tube(Vector3(7,-6,12), 5, 3, BRASS, Z_AXIS)
+
+func _cargo_box() -> void:
+	_box(Vector3(0,-8,0), Vector3(32,2,20), OAK.darkened(0.35))
+	for side in [-1, 1]:
+		for y in [-5, 0, 5]:
+			var wood := OAK if y != 0 else OAK.darkened(0.14)
+			_box(Vector3(0,y,side*9), Vector3(32,4.6,2), wood)
+			_box(Vector3(side*15,y,0), Vector3(2,4.6,16), wood)
+		_box(Vector3(0,7.5,side*9), Vector3(32,1,2.2), WORN_EDGE)
+		_box(Vector3(0,0,side*10.5), Vector3(24,2.5,1.5), WORN_EDGE, Basis(Vector3.BACK,0.52))
+		for x in [-14,14]:
+			_box(Vector3(x,0,side*9), Vector3(3,17,4), STEEL)
+			_tube(Vector3(x,5,side*11), 1.6, 1, DARK, Z_AXIS)
 
 func _cloth() -> void:
 	# Alternating rounded folds with a woven stripe and a stitched selvedge.

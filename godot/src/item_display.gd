@@ -21,6 +21,8 @@ const EQUIPMENT_NAMES := {
 	"exa:utility/intake":"取水机", "exa:utility/purifier":"净水器",
 }
 const SUPPLY_NAMES := {
+	"exa:vehicle/frame":"车架", "exa:vehicle/axle":"轮轴", "exa:vehicle/seat":"驾驶座",
+	"exa:vehicle/engine":"动力机", "exa:vehicle/cargo_box":"货箱",
 	"exa:bandage":"绷带", "exa:berries":"野果", "exa:drinking_water":"饮用水", "exa:ration":"口粮",
 	"exa:field_supplies":"野外补给", "exa:supplies":"补给品", "exa:craft/cloth":"布料", "exa:craft/scrap":"废金属",
 }

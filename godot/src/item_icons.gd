@@ -56,6 +56,16 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bo
 		_cloth(canvas)
 	elif key == "exa:craft/scrap":
 		_scrap(canvas)
+	elif key == "exa:vehicle/frame":
+		_frame(canvas)
+	elif key == "exa:vehicle/axle":
+		_axle(canvas)
+	elif key == "exa:vehicle/seat":
+		_seat(canvas)
+	elif key == "exa:vehicle/engine":
+		_engine(canvas)
+	elif key == "exa:vehicle/cargo_box":
+		_cargo_box(canvas)
 	elif key in ["exa:craft/stone_knife", "exa:craft/stone_hammer"]:
 		_stone_tool(canvas, key == "exa:craft/stone_hammer")
 	elif FURNITURE.has(key):
@@ -97,6 +107,67 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bo
 			canvas.draw_string(Palette.technical_font(), Vector2(-7, 7), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Palette.PAPER)
 	canvas.draw_set_transform(Vector2.ZERO)
 	return known
+
+# Keep the spaces between the sills open even at the 28 px recipe size.
+static func _frame(c: Control) -> void:
+	for x in [-11, 0, 11]:
+		c.draw_line(Vector2(x+2,-10), Vector2(x-2,10), TIMBER, 4, true)
+	for side in [-1, 1]:
+		var y: int = side * 10
+		c.draw_rect(Rect2(-15-side*2,y-1,30,5), DARK)
+		c.draw_rect(Rect2(-15-side*2,y-2,30,3), STEEL)
+		for x in [-11, 11]:
+			c.draw_circle(Vector2(x-side*2,y), 1.6, Palette.PAPER)
+
+static func _axle(c: Control) -> void:
+	c.draw_rect(Rect2(-12,-3,24,7), DARK)
+	c.draw_rect(Rect2(-12,-3,24,3), STEEL)
+	c.draw_circle(Vector2.ZERO, 5, BRASS)
+	c.draw_circle(Vector2.ZERO, 2.5, DARK)
+	for x in [-12, 12]:
+		_ellipse(c, Vector2(x-1,0), Vector2(4,12), STEEL)
+		_ellipse(c, Vector2(x+1,0), Vector2(4,12), DARK.darkened(0.35))
+		_ellipse(c, Vector2(x+1,0), Vector2(2.8,8), STEEL)
+		_ellipse(c, Vector2(x+2,0), Vector2(2,4), BRASS)
+
+static func _seat(c: Control) -> void:
+	c.draw_rect(Rect2(-10,11,23,4), STEEL)
+	c.draw_rect(Rect2(-6,6,14,6), DARK)
+	c.draw_line(Vector2(-7,7), Vector2(-12,-15), STEEL, 5, true)
+	c.draw_line(Vector2(-4,4), Vector2(-8,-10), TIMBER, 7, true)
+	c.draw_rect(Rect2(-10,2,24,7), TIMBER.darkened(0.28))
+	c.draw_rect(Rect2(-7,2,21,4), TIMBER.lightened(0.22))
+	c.draw_rect(Rect2(-15,-16,11,5), BRASS)
+	c.draw_circle(Vector2(-7,6), 3, STEEL)
+	c.draw_circle(Vector2(-7,6), 1.5, DARK)
+
+static func _engine(c: Control) -> void:
+	c.draw_rect(Rect2(9,-15,5,19), STEEL)
+	c.draw_rect(Rect2(8,-15,7,3), DARK)
+	c.draw_rect(Rect2(-14,-9,21,16), DARK)
+	for x in [-14,-7,0]:
+		c.draw_rect(Rect2(x,-12,5,9), STEEL)
+		c.draw_rect(Rect2(x,-12,5,2), Palette.PAPER)
+	c.draw_rect(Rect2(-12,-2,25,14), Color("966041"))
+	c.draw_rect(Rect2(-14,-3,28,3), BRASS)
+	for y in [3,7]:
+		c.draw_rect(Rect2(-10,y,9,2), STEEL)
+	c.draw_circle(Vector2(8,7), 9, STEEL, true,-1,true)
+	c.draw_circle(Vector2(8,7), 6.5, DARK, true,-1,true)
+	c.draw_circle(Vector2(8,7), 3, BRASS)
+
+static func _cargo_box(c: Control) -> void:
+	c.draw_colored_polygon(PackedVector2Array([Vector2(-16,-5),Vector2(-11,-14),
+		Vector2(12,-14),Vector2(16,-5)]), TIMBER.lightened(0.3))
+	c.draw_colored_polygon(PackedVector2Array([Vector2(-12,-5),Vector2(-9,-11),
+		Vector2(10,-11),Vector2(12,-5)]), Color("543b2b"))
+	c.draw_rect(Rect2(-16,-5,32,18), TIMBER.darkened(0.42))
+	for y in [-5,1,7]:
+		c.draw_rect(Rect2(-16,y,32,5), TIMBER)
+	for x in [-15,11]:
+		c.draw_rect(Rect2(x,-6,4,19), STEEL)
+		c.draw_rect(Rect2(x+1,-3,2,2), DARK)
+	c.draw_line(Vector2(-10,10), Vector2(10,-3), Color("ebbd85"), 3, true)
 
 static func _road(c: Control, depth: float) -> void:
 	var gravel: Color = BLOCKS["exa:gravel"]

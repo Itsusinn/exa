@@ -4,6 +4,10 @@ const Icons = preload("res://src/item_icons.gd")
 const Slot = preload("res://src/item_slot.gd")
 const Display = preload("res://src/item_display.gd")
 const Palette = preload("res://src/interface_theme.gd")
+const PARTS := {
+	"exa:vehicle/frame":"车架", "exa:vehicle/axle":"轮轴", "exa:vehicle/seat":"驾驶座",
+	"exa:vehicle/engine":"动力机", "exa:vehicle/cargo_box":"货箱",
+}
 var failed := false
 var drawn := 0
 var slot_draws := 0
@@ -26,6 +30,55 @@ func draw_catalogue(canvas: Control, ids: Array) -> void:
 		drawn += 1
 	check(not Icons.draw_icon(canvas, {"item_id":"future:unknown","name":"储罐"}, Rect2(336,336,40,40)), "name cannot choose icon")
 	check(not Icons.draw_icon(canvas, {}, Rect2(288,336,40,40)), "empty slot")
+	check(not Icons.draw_icon(canvas, {"item_id":"exa:vehicle/unknown","name":"轮轴"}, Rect2(0,384,28,28)),
+		"unknown part cannot borrow an icon")
+
+func check_parts(parts: Array) -> void:
+	# Synthetic snapshot. Include a second stack in storage to exercise both slot paths.
+	var original := state
+	state = state.duplicate()
+	state.inventory_slots = state.inventory_slots.duplicate()
+	state.container = {"items":[]}
+	for i in parts.size():
+		var entry: Dictionary = parts[i]
+		var stack := {"item_id":entry.id, "name":"renamed", "quantity":2, "stack_limit":entry.stack_limit,
+			"mass_g":entry.mass_g*2, "volume_ml":entry.volume_ml*2}
+		state.inventory_slots[i+1] = stack
+		state.inventory_slots[i+9] = stack.duplicate()
+		state.container.items.append(stack.duplicate())
+	hud.inventory_open = false
+	for i in parts.size():
+		state = state.duplicate()
+		state.selected_slot = i+1
+		await layout()
+		var slot: Slot = hud.hotbar_slots[i+1]
+		var label: String = PARTS[parts[i].id]
+		check(hud.hotbar.visible and slot.selected and slot.item == state.inventory_slots[i+1]
+			and slot.tooltip_text.begins_with(label + " × 2") and hud.held_name.text == label, "hotbar " + label)
+	hud.container_open = true
+	await layout()
+	check(hud.panel.filters[4].text == "补给" and hud.panel.filters[5].text == "可堆叠"
+		and not hud.panel.consume.visible and not hud.panel.condition.visible, "selected part has no use or wear")
+	for i in parts.size():
+		var label: String = PARTS[parts[i].id]
+		var bag: Slot = hud.panel.player_slots[i+9]
+		var chest: Slot = hud.panel.chest_slots[i]
+		for filter_id in [1,2,3,4,5]:
+			hud.panel.filters[filter_id].pressed.emit()
+			var matches: bool = filter_id in [4,5]
+			check(bag.matches == matches and chest.matches == matches, "supply and stack filters " + label)
+		for slot in [bag,chest]:
+			slot.mouse_entered.emit()
+			check(slot.payload.quantity == 2 and hud.panel.item_name.text == label
+				and hud.panel.preview_item.item_id == parts[i].id and hud.panel.origin.text.ends_with("补给")
+				and hud.panel.amount.text == ("2 / 64" if slot == bag else "2 / 2")
+				and not hud.panel.condition.visible and not hud.panel.consume.visible, "stack details " + label)
+			slot.mouse_exited.emit()
+	hud.panel.filters[0].pressed.emit()
+	hud.container_open = false
+	hud.inventory_open = true
+	state = original
+	await layout()
 
 func check_equipment(items: Array) -> void:
 	var original := state
@@ -170,19 +223,24 @@ func check_scale() -> void:
 	await layout()
 
 func run() -> void:
-	var folder := ProjectSettings.globalize_path("res://../target/r6-e1-validation/hud-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+	var folder := ProjectSettings.globalize_path("res://../target/r7-e1a-validation/hud-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(folder)
 	for key in ["SETTINGS","IDENTITY","CERT","SAVE","COLUMN_DESIGN"]:
 		OS.set_environment("EXA_"+key+"_PATH",folder.path_join(key+".cfg"))
 	var ids := []
 	var equipment := []
-	var counts := {"blocks":31, "equipment":16, "supplies":7, "crafting":4}
+	var parts := []
+	var counts := {"blocks":31, "equipment":16, "supplies":7, "crafting":9}
 	for file in counts:
 		var definitions: Array = JSON.parse_string(FileAccess.get_file_as_string("res://../server/assets/items/%s.json" % file))
 		check(definitions.size() == counts[file], "catalogue size " + file)
 		for entry in definitions:
 			check(not ids.has(entry.id), "duplicate ID " + entry.id)
 			ids.append(entry.id)
+			if entry.id in PARTS:
+				check(file == "crafting" and entry.name == PARTS[entry.id] and entry.kind == "supply"
+					and entry.stack_limit == 64 and not entry.has("durability_max"), "ordinary stack " + entry.id)
+				parts.append(entry)
 			if entry.id == "exa:pump" or entry.id.begins_with("exa:utility/"): equipment.append(entry)
 			var expected: String = {"exa:field_supplies":"野外补给", "exa:supplies":"补给品"}.get(entry.id,entry.name)
 			check(Display.item_name({"item_id":entry.id,"name":"renamed"}) == expected,"localized " + entry.id)
@@ -201,7 +259,8 @@ func run() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await process_frame
-	check(drawn == 58 and equipment.size() == 5 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
+	check(drawn == 63 and parts.size() == 5 and equipment.size() == 5 and canvas.get_child_count() == 0,
+		"complete catalogue without per-icon scenes")
 	for pair in [[12,Palette.DANGER],[13,Palette.ACCENT],[30,Palette.ACCENT],[31,Palette.GOOD]]:
 		check(Slot.condition_color({"durability":pair[0], "durability_max":60}) == pair[1], "tool condition at %d" % pair[0])
 	canvas.queue_free()
@@ -249,6 +308,7 @@ func run() -> void:
 	check(hud.held_name.text.contains("撬棍") and hud.panel.item_name.text == "撬棍", "same translated tool name")
 	check(not hud.panel.filters.back().visible and not hud.panel.carry.text.contains("不全"), "complete catalogue hides missing-data notice")
 	await check_equipment(equipment)
+	await check_parts(parts)
 	var slot_rect: Rect2 = hud.panel.player_slots[9].get_global_rect()
 	state = state.duplicate()
 	state.inventory_slots = state.inventory_slots.duplicate()

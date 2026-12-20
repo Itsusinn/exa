@@ -6,6 +6,14 @@ const Logs := {
 	"exa:birch_wood":"exa:plank_from_birch_log",
 }
 const CraftingPanel = preload("res://src/crafting_panel.gd")
+# Expected first-login labels, mechanical level, base ticks, hammer wear and material counts.
+const PART_ROWS := {
+	"exa:vehicle_frame":["车架", 0, 180, 3, {"铁矿石":2, "木板":4}],
+	"exa:vehicle_axle":["轮轴", 0, 120, 2, {"铁矿石":2, "木板":1}],
+	"exa:vehicle_seat":["驾驶座", 0, 120, 2, {"铁矿石":1, "木板":3}],
+	"exa:vehicle_engine":["动力机", 1, 240, 4, {"铁矿石":2, "铜矿石":1, "废金属":2}],
+	"exa:vehicle_cargo_box":["货箱", 0, 150, 2, {"铁矿石":1, "木板":4}],
+}
 const UTILITY_LABELS := {
 	"exa:utility_tank":"储罐", "exa:utility_pipe":"管道  ·  铁矿石", "exa:utility_pump":"泵",
 	"exa:utility_valve":"阀门", "exa:utility_generator":"燃料发电机",
@@ -142,10 +150,33 @@ func resize(dimensions: Vector2i, zoom: int) -> void:
 	check(zoom != 3 or is_equal_approx(root.content_scale_factor, 1.25), "requested UI scale")
 	print("LAYOUT ",root.size, " viewport=",root.get_visible_rect(), " scale=",root.content_scale_factor)
 
-func inspect_utilities() -> bool:
+func check_part_details(id: String) -> bool:
+	var spec: Array = PART_ROWS[id]
+	var row: Dictionary = page.selected
+	var labels: Array = page.details.find_children("*", "Label", true, false).map(func(label): return label.text)
+	var skill := "机械 0 级   /   需要 %d 级    ·    %.1f 秒    ·    成功 +2 经验" % [spec[1], spec[2]/30.0]
+	if not check(row.outputs.size() == 1 and row.outputs[0].item_id == id.replace("vehicle_", "vehicle/")
+		and not row.outputs[0].new_instance and row.outputs[0].quantity == 1 and spec[0] + " ×1" in labels
+		and row.duration_ticks == spec[2] and skill in labels and row.materials.size() == spec[4].size()
+		and "石锤    磨损 %d 点耐久    未携带" % spec[3] in labels, "output, skill, duration and wear " + id): return false
+	for material in spec[4]:
+		if not check("%s    0 / %d" % [material, spec[4][material]] in labels, id + " needs " + material): return false
+	# Inventory preview (tools, then materials) precedes the skill gate.
+	var reason := "缺少耐久足够的工具"
+	if not check(page.reason.text == row.reason and row.reason.contains(reason) and page.action.disabled
+		and not row.available and row.choice_id == 0 and page.start_ticket == 0, id + " " + row.reason): return false
+	var revision: int = scene.state.inventory_revision
+	mouse(page.action.get_global_rect().get_center())
+	await layout()
+	await inspect_layout(id.trim_prefix("exa:"))
+	return check(page.start_ticket == 0 and page.view.pending_id == 0 and page.view.action_id == 0
+		and scene.state.inventory_revision == revision and page.reason.text == row.reason, "disabled start " + id)
+
+func inspect_utilities_and_parts() -> bool:
 	# The previous click focused a plank row. Page through the live list using
 	# virtual keys, then hit each visible row without auto-scrolling the button.
 	var remaining := UTILITY_LABELS.duplicate()
+	for id in PART_ROWS: remaining[id] = PART_ROWS[id][0]
 	var initial: int = page.list_scroll.scroll_vertical
 	for _step in page.recipes.get_child_count():
 		var viewport: Rect2 = page.list_scroll.get_global_rect()
@@ -156,6 +187,13 @@ func inspect_utilities() -> bool:
 			await layout()
 			if not check(page.selected.recipe_id == id and button.text == remaining[id],
 				"scroll and select %s %s" % [id, button.text]): return false
+			if id in PART_ROWS:
+				if not await check_part_details(id): return false
+				if root.gui_get_focus_owner() != button:
+					mouse(button.get_global_rect().get_center())
+					await layout()
+				remaining.erase(id)
+				continue
 			var output: Dictionary = page.selected.outputs[0]
 			var quantity := 8 if id == "exa:utility_pipe" else (12 if id == "exa:utility_cable" else 1)
 			var text := "%s ×%d" % [remaining[id].get_slice("  ·  ", 0), quantity]
@@ -169,12 +207,16 @@ func inspect_utilities() -> bool:
 		await layout()
 		if page.list_scroll.scroll_vertical <= previous: break
 	return check(remaining.is_empty() and page.list_scroll.scroll_vertical > initial,
-		"all eight crafts reachable by paging, remaining %s" % [remaining.keys()])
+		"all eight utility and five vehicle crafts reachable by paging, remaining %s" % [remaining.keys()])
+
+func check_craft_count() -> bool:
+	return check(page.catalog.recipe_count == 38 and page.catalog.rows.size() == 38
+		and page.recipes.get_child_count() == 28 and page.tabs.craft.text == "制作   28",
+		"all 38 definitions present and 28 crafts")
 
 func inspect_catalog() -> bool:
 	if not await open_page(): return false
-	if not check(page.catalog.recipe_count == 33 and page.recipes.get_child_count() == 23
-		and page.tabs.craft.text == "制作   23", "all definitions present and 23 crafts"): return false
+	if not check_craft_count(): return false
 	var names := {}
 	for id in Logs.values(): names[recipe_button(id).text] = true
 	await click(recipe_button(Logs["exa:wood"]))
@@ -184,7 +226,7 @@ func inspect_catalog() -> bool:
 	check(page.details.find_children("*", "Label", true, false).any(func(item): return item.text.ends_with(reward)),
 		"uncapped real recipe shows catalog reward")
 	await inspect_layout("materials")
-	if not await inspect_utilities(): return false
+	if not await inspect_utilities_and_parts(): return false
 	var old: Button = page.recipes.get_child(0)
 	page.list_scroll.scroll_vertical = 10000
 	await layout()
@@ -291,6 +333,7 @@ func prepare_log() -> bool:
 	if not page.is_visible_in_tree() and not await open_page(): return false
 	if page.category != "craft": await click(page.tabs.craft)
 	await layout()
+	if not check_craft_count(): return false
 	await click(recipe_button(Logs[log_id]))
 	await layout()
 	if not check(page.selected.available and page.selected.recipe_id == Logs[log_id], "available " + log_id): return false
@@ -512,6 +555,157 @@ func display_cases() -> bool:
 	return check(seen == cases.size() and before == scene.bridge.craft_state() and slots == scene.state.inventory_slots \
 		and page.start_ticket == 0, "display fixtures leave real player unchanged") and not failed
 
+# Separate run on a verified copy of utility_start. Only terrain and raw supplies
+# are preloaded. Every output, tool change and skill award comes from the server.
+func part_checkpoint(token: String) -> bool:
+	if not check(token.is_valid_int() and token.to_int() > 0 and str(token.to_int()) == token,
+			"positive checkpoint number"): return false
+	var base := ProjectSettings.globalize_path("res://../target/r7-e1a-validation").simplify_path()
+	folder = base.path_join("run-" + token)
+	var save := folder.path_join("survival")
+	var paths := [base, folder, save]
+	for suffix in ["chunks","players","entities","industry"]:
+		paths.append(save.path_join("world3d." + suffix))
+	for path: String in paths:
+		var parent := DirAccess.open(path.get_base_dir())
+		if not check(parent != null and not parent.is_link(path.get_file()) and parent.dir_exists(path.get_file()),
+				"local checkpoint " + path): return false
+		var dir := DirAccess.open(path)
+		for file in dir.get_files():
+			if not check(not dir.is_link(file), "regular checkpoint file " + file): return false
+	return check(FileAccess.file_exists(save.path_join("world3d.bin"))
+		and FileAccess.file_exists(save.path_join("1.uuid"))
+		and FileAccess.get_file_as_string(folder.path_join("verified.txt")).strip_edges() == token
+		and DirAccess.make_dir_absolute(folder.path_join("started")) == OK, "verified unused checkpoint")
+
+func part_job(recipe: String, ticks: int, axle_number := 0) -> bool:
+	var dismantle := recipe == "exa:dismantle_toolbox"
+	var category := "dismantle" if dismantle else "craft"
+	if page.category != category:
+		await click(page.tabs[category])
+		await layout()
+	await click(recipe_button(recipe))
+	await layout()
+	if not check(page.selected.recipe_id == recipe and page.selected.available
+		and page.selected.duration_ticks == ticks, "eligible %s %d ticks" % [recipe,ticks]): return false
+	if dismantle:
+		if not check(detail_buttons().size() == 1 and page.selected.targets[0].slot == 13, "one toolbox"): return false
+		await click(detail_buttons()[0])
+	var before: Array = scene.state.inventory_slots.duplicate(true)
+	var revision: int = scene.state.inventory_revision
+	var skills: Array = page.view.skills.duplicate(true)
+	var previous: int = page.view.request_id
+	if axle_number == 2:
+		if not check(page.status.visible and page.status.text.contains("轮轴") and page.status.text.contains("完成"),
+			"first completion still visible before preparing second axle"): return false
+	await click(page.action)
+	if not check(page.start_ticket > 0 and page.reason.text.contains("完成时结算")
+		and page.reason.text.contains("%.1f 秒" % (ticks/30.0)), "confirmation " + recipe): return false
+	if axle_number > 0:
+		if not check(page.reason.text.contains("轮轴") and page.action.text == "开始制作"
+			and count_item("exa:vehicle/axle") == axle_number-1, "prepare axle %d" % axle_number): return false
+		if axle_number == 1:
+			scene.bridge.craft_clear_selection()
+			await click(page.action)
+			if not check(page.status.visible and page.status.text.contains("失效") and page.start_ticket == 0 and page.view.pending_id == 0
+				and scene.state.inventory_slots == before and page.view.skills == skills, "revoked axle start"): return false
+			await layout()
+			await capture("axle-rejected")
+			await click(page.action)
+			if not check(page.start_ticket > 0 and page.action.text == "开始制作", "retry axle"): return false
+		if not check(page.status.text.is_empty() and not page.status.visible
+			and page._feedback.is_empty() and page._until == 0, "clean confirmation for axle %d" % axle_number): return false
+		await inspect_layout("axle-%d" % axle_number)
+		if not check(page.status.text.is_empty() and not page.status.visible, "no stale feedback before axle %d start" % axle_number): return false
+	await click(page.action)
+	var request: int = page.view.pending_id
+	if not check(request > previous and await wait_for(func():
+		return page.view.action_id == request and page.view.result_kind == "started" \
+			and page.view.recipe_id == recipe and page.view.total_ticks == ticks and page.progress.visible \
+			and page.progress.value > 0 and page.view.remaining_ticks > 0, 5.0)
+		and scene.state.inventory_revision == revision and scene.state.inventory_slots == before
+		and page.view.skills == skills, "running without payment " + recipe): return false
+	if axle_number > 0:
+		if not check(page.status.text.contains("轮轴") and page.status.text.contains("剩余")
+			and not page.status.text.contains("失效"), "axle progress replaces previous feedback"): return false
+		await capture("axle-running-%d" % axle_number)
+	if not check(await wait_for(func():
+		return page.view.result_id == request and page.view.result_kind == "completed" \
+			and page.view.result_status == "success" and page.view.pending_id == 0 and page.view.action_id == 0 \
+			and scene.state.inventory_revision == revision+1), "single settlement " + recipe): return false
+	if axle_number > 0:
+		var stacks: Array = scene.state.inventory_slots.filter(func(item): return item.get("item_id") == "exa:vehicle/axle")
+		if not check(stacks.size() == 1 and stacks[0].quantity == axle_number and stacks[0].stack_limit == 64
+			and not stacks[0].has("instance_id") and count_item("exa:iron_ore") == 10-2*axle_number
+			and count_item("exa:plank") == 7-axle_number and scene.state.inventory_slots[1].durability == 37-2*axle_number
+			and page.view.skills[2].xp == 4+2*axle_number and page.status.text.contains("轮轴")
+			and page.status.visible and page.status.text.contains("完成"), "axle stack %d and payment" % axle_number): return false
+		print("AXLE_STACK ", stacks[0].quantity, " iron=", count_item("exa:iron_ore"), " boards=", count_item("exa:plank"),
+			" hammer=", scene.state.inventory_slots[1].durability, " mechanics=", page.view.skills[2].xp)
+		await capture("axle-complete-%d" % axle_number)
+	print("PART_JOB ", recipe, " request=", request, " ticks=", ticks, " revision=", revision+1)
+	return true
+
+func part_workshop() -> bool:
+	if not await login("survival", "1.uuid") or not await open_page() or not check_craft_count(): return false
+	if not check(page.view.profession.is_empty() and page.view.skills.all(func(skill): return skill.xp == 0)
+		and count_item("exa:iron_ore") == 12 and count_item("exa:wood") == 4
+		and count_item("exa:craft/stone_hammer") == 0, "raw checkpoint, no profession or hammer"): return false
+	# A separate fresh copy reaches the engine with enough scrap but only 4 XP.
+	if OS.get_environment("EXA_PARTS_GATE") == "1":
+		if not await part_job("exa:plank_from_oak_log", 60) or not await part_job("exa:craft_stone_hammer", 120) \
+			or not await part_job("exa:dismantle_toolbox", 90): return false
+		await click(page.tabs.craft)
+		await layout()
+		await click(recipe_button("exa:vehicle_engine"))
+		await layout()
+		await inspect_layout("engine-gate")
+		return check(page.selected.recipe_id == "exa:vehicle_engine" and page.view.skills[2].xp == 4
+			and page.selected.materials.all(func(item): return item.enough)
+			and page.selected.tools[0].instances[0].enough and page.selected.choice_id == 0
+			and page.action.disabled and page.start_ticket == 0 and page.view.pending_id == 0
+			and page.reason.text.contains("技能等级不足，需要 1 级，当前 0 级"), "engine skill gate with supplies")
+	for i in 3:
+		if not await part_job("exa:plank_from_oak_log", 60): return false
+	if not await part_job("exa:craft_stone_hammer", 120) or not await part_job("exa:vehicle_frame", 180): return false
+	for i in [1,2]:
+		if not await part_job("exa:vehicle_axle", 120, i): return false
+	if not await part_job("exa:vehicle_seat", 120): return false
+	await click(recipe_button("exa:vehicle_cargo_box"))
+	await layout()
+	if not check(page.action.disabled and page.reason.text.contains("随身材料不足")
+		and count_item("exa:plank") == 2 and page.view.skills[2].xp == 10, "missing boards despite level 1"): return false
+	if not await part_job("exa:dismantle_toolbox", 81) or not await part_job("exa:vehicle_engine", 216) \
+		or not await part_job("exa:vehicle_cargo_box", 135): return false
+	if not check(scene.state.inventory_slots[1].durability == 23 and page.view.skills[2].xp == 16
+		and page.view.skills[0].xp == 6 and count_item("exa:plank") == 0 and count_item("exa:wood") == 1
+		and count_item("exa:craft/scrap") == 0 and count_item("exa:furniture/toolbox") == 0
+		and count_item("exa:iron_ore") == 2 and count_item("exa:copper_ore") == 3
+		and count_item("exa:stone") == 2 and count_item("exa:coal_ore") == 1,
+		"materials, hammer and final experience"): return false
+	key(KEY_TAB)
+	await layout()
+	var player := preload("res://tests/utility_journey.gd").new(self)
+	for recipe in PART_ROWS:
+		var id: String = recipe.replace("vehicle_", "vehicle/")
+		var index: int = scene.state.inventory_slots.find_custom(func(item): return item.get("item_id") == id)
+		if not check(index in range(9) and count_item(id) == (2 if id.ends_with("/axle") else 1),
+				"crafted hotbar stack " + id) or not await player.select(index): return false
+		if not check(is_instance_valid(scene.first_person) and await wait_for(func():
+			return scene.first_person.visible and scene.first_person._held == id and scene.first_person._switch == 0.0)
+			and hud.hotbar_slots[index].selected and hud.held_name.text == PART_ROWS[recipe][0]
+			and hud.equipment_placement.is_empty() and scene.state.inventory_slots[index].use_verb.is_empty()
+			and scene.state.inventory_slots[index].restore == 0,
+			"held supply " + id): return false
+		await capture("held-" + id.get_file())
+	key(KEY_TAB)
+	await layout()
+	await capture("parts-bag")
+	var slots: Array = scene.state.inventory_slots.duplicate(true)
+	if not await leave() or not await login("survival", "1.uuid") or not await open_page(): return false
+	return check_craft_count() and check(slots == scene.state.inventory_slots and page.view.skills[2].xp == 16,
+		"reconnected with all parts and both axles in one stack")
+
 func run() -> void:
 	if DisplayServer.get_name() != "headless":
 		for i in 5: await process_frame
@@ -522,13 +716,18 @@ func run() -> void:
 			finish()
 			return
 	var id := "%d-%d-%d" % [int(Time.get_unix_time_from_system()), OS.get_process_id(), Time.get_ticks_usec()]
-	folder = ProjectSettings.globalize_path("res://../target/r6-e1-validation/ui").path_join(id)
-	print("CRAFTING_UI_RUN=", folder, " USER=", OS.get_user_data_dir())
-	if not check(not DirAccess.dir_exists_absolute(folder) and DirAccess.make_dir_recursive_absolute(folder) == OK, "fresh directory"):
+	folder = ProjectSettings.globalize_path("res://../target/r7-e1a-validation/ui").path_join(id)
+	var token := OS.get_environment("EXA_PARTS_RUN")
+	if not token.is_empty():
+		if not part_checkpoint(token):
+			finish()
+			return
+	elif not check(not DirAccess.dir_exists_absolute(folder) and DirAccess.make_dir_recursive_absolute(folder) == OK, "fresh directory"):
 		finish()
 		return
+	print("CRAFTING_UI_RUN=", folder, " USER=", OS.get_user_data_dir())
 	OS.set_environment("EXA_SETTINGS_PATH", folder.path_join("settings.cfg"))
-	OS.set_environment("EXA_IDENTITY_PATH", folder.path_join("survival/client.uuid"))
+	OS.set_environment("EXA_IDENTITY_PATH", folder.path_join("survival/client.uuid" if token.is_empty() else "survival/1.uuid"))
 	scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
@@ -539,8 +738,20 @@ func run() -> void:
 	hud = scene.hud
 	page = hud.craft_page
 	hud.menu.loading_settings = true
-	check(scene._scripted_input, "virtual input only")
+	if not check(scene._scripted_input and not scene._owns_pointer, "virtual input only"):
+		scene.queue_free()
+		await process_frame
+		finish()
+		return
 	await resize(Vector2i(1280,800), 0)
+	if not token.is_empty():
+		if not await part_workshop(): failed = true
+		if scene.state.local_running or scene.state.connected or scene.state.shutdown_pending:
+			await leave()
+		scene.queue_free()
+		await process_frame
+		finish()
+		return
 	scene._demo()
 	await layout()
 	await excluded("demo")

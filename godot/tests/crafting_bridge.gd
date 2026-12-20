@@ -92,12 +92,53 @@ func matches_crowbar(row: Dictionary) -> bool:
 		and target.durability_max >= target.durability and target.durability_max == item.get("durability_max") \
 		and target.quantity == 1 and item.quantity == 1
 
-func check_initial_catalog() -> bool:
+func check_catalog_pairs() -> bool:
 	var catalog := bridge.craft_catalog()
 	var rows: Array = catalog.get("rows", [])
-	if not check(catalog.get("ok", false) and catalog.recipe_count == 33 and rows.size() == 33
-		and rows.filter(func(row): return row.operation_type == "craft").size() == 23,
-		"authoritative survival catalog contains exactly 33 recipe rows including 23 crafts"): return false
+	if not check(catalog.get("ok", false) and catalog.recipe_count == 38 and rows.size() == 38
+		and rows.filter(func(row): return row.operation_type == "craft").size() == 28,
+		"authoritative survival catalog contains exactly 38 recipe rows including 28 crafts"): return false
+	var base := "res://../server/assets/recipes/"
+	var definitions: Array = JSON.parse_string(FileAccess.get_file_as_string(base + "crafting.json"))
+	var practices: Array = JSON.parse_string(FileAccess.get_file_as_string(base + "practice.json"))
+	var recipes := {}
+	var rules := {}
+	for entry in definitions: recipes[entry.id] = entry
+	for entry in practices: rules[entry.recipe_id] = entry.rule
+	if not check(definitions.size() == 38 and practices.size() == 38 and recipes.size() == 38
+		and rules.size() == 38, "unique source recipe and practice IDs"): return false
+	var skills := {"carpentry":"木工", "mechanics":"机械", "first_aid":"急救"}
+	var parts := 0
+	for row in rows:
+		var id: String = row.recipe_id
+		if not check(recipes.has(id) and rules.has(id), "unique login pair " + id): return false
+		var definition: Dictionary = recipes[id]
+		var rule: Dictionary = rules[id]
+		if not definition.operation.has(row.operation_type) or row.skill != skills[rule.skill] \
+				or row.required_level != rule.minimum_level or row.experience != rule.success_experience:
+			return check(false, "wrong operation or practice " + id)
+		if id.begins_with("exa:vehicle_"):
+			parts += 1
+			var output: Dictionary = definition.operation.craft.outputs[0].ordinary
+			if not check(row.outputs.size() == 1 and row.outputs[0].item_id == output.item_id
+				and row.outputs[0].quantity == 1 and not row.outputs[0].new_instance and not row.requires_target
+				and row.duration_ticks == rule.base_duration_ticks and row.current_level == 0
+				and row.tools.size() == 1 and row.tools[0].item_id == definition.tools[0].item_id
+				and row.tools[0].required_wear == definition.tools[0].wear
+				and row.materials.size() == definition.materials.size() and row.choice_id == 0
+				and not row.available and not row.reason.is_empty(), "unavailable ordinary part " + id): return false
+			for i in row.materials.size():
+				var expected: Dictionary = definition.materials[i]
+				if not check(row.materials[i].item_id == expected.item_id and row.materials[i].required == expected.quantity
+					and row.materials[i].have == count_item(expected.item_id), "carried material " + expected.item_id): return false
+		recipes.erase(id)
+		rules.erase(id)
+	return check(parts == 5 and recipes.is_empty() and rules.is_empty(), "38 matching pairs including five parts")
+
+func check_initial_catalog() -> bool:
+	if not check_catalog_pairs(): return false
+	var catalog := bridge.craft_catalog()
+	var rows: Array = catalog.rows
 	var found := {}
 	for row in rows:
 		if not row.recipe_id.begins_with("exa:utility_"): continue
@@ -212,7 +253,7 @@ func cancel_craft() -> bool:
 	var pending := bridge.craft_state()
 	var rows: Array = bridge.craft_catalog().get("rows", [])
 	if not check(pending.pending_id == started.request_id and pending.cancel_ticket > 0
-		and rows.size() == 33 and rows.any(func(row): return not row.targets.is_empty())
+		and rows.size() == 38 and rows.any(func(row): return not row.targets.is_empty())
 		and no_choices(rows) and not bridge.craft_prepare(choice).ok,
 		"pending start has cancellation and no usable row or nested ticket"): return false
 	var canceled := bridge.craft_cancel(pending.cancel_ticket)
@@ -228,6 +269,7 @@ func cancel_craft() -> bool:
 
 func reopen(expected: Dictionary, identity: String) -> bool:
 	if not await shutdown("survival") or not await login("survival"): return false
+	if not check_catalog_pairs(): return false
 	# PlayerData restores carried items but starts a new connection revision.
 	var restored := expected.duplicate()
 	restored.revision = 0
@@ -297,7 +339,7 @@ func survival() -> bool:
 
 func run() -> void:
 	var run_id := "%d-%d-%d" % [int(Time.get_unix_time_from_system()), OS.get_process_id(), Time.get_ticks_usec()]
-	folder = ProjectSettings.globalize_path("res://../target/r6-e1-validation/bridge").path_join(run_id)
+	folder = ProjectSettings.globalize_path("res://../target/r7-e1a-validation/bridge").path_join(run_id)
 	print("CRAFTING_RUN=", folder, " USER=", OS.get_user_data_dir())
 	if DirAccess.dir_exists_absolute(folder) or DirAccess.make_dir_recursive_absolute(folder) != OK:
 		check(false, "cannot create fresh isolated test folder")

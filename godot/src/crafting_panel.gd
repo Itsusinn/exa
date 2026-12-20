@@ -245,6 +245,9 @@ func _prepare(choice: int) -> void:
 		_rejected(reply.reason)
 		return
 	start_ticket = reply.start_ticket
+	_feedback = ""
+	_until = 0
+	_live_status()
 	_show_confirmation()
 
 func _show_confirmation() -> void:
