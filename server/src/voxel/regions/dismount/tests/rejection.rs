@@ -216,10 +216,9 @@ fn vertical_fallback(blocker: Airborne, has_alternative: bool) {
     if !has_alternative {
         w.spawn_sites.truncate(1);
     }
-    // The ordinary spawn path still accepts the first point. Only the
-    // checkpoint fallback must additionally reject full-body intersection.
-    assert_eq!(w.spawn_position(1), Some(first));
-    assert!(w.actors_clear(first, 1));
+    // Ordinary spawns and checkpoint fallback both reject this overlap.
+    assert_eq!(w.spawn_position(1), has_alternative.then_some(next));
+    assert!(!w.actors_clear(first, 1));
     let players = w.captured_players().unwrap();
     let entities = w.captured_entities().unwrap();
     let frontier = w.frontier_snapshot().unwrap();

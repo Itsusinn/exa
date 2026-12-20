@@ -332,13 +332,27 @@ impl VoxelWorld {
     }
 
     pub(super) fn actors_clear(&self, position: [f32; 3], exclude: u32) -> bool {
-        self.players
-            .iter()
-            .all(|(&id, p)| id == exclude || p.hp == 0 || distance(p.body.position, position) > 1.0)
-            && self
-                .npcs
-                .nearby(position, 1.)
-                .all(|(_, n)| distance(n.body.position, position) > 1.0)
+        const SPACING: f32 = 1.;
+        let area = survivors::actor_bounds(position);
+        let clear = |feet| {
+            distance(feet, position) > SPACING && !area.overlaps(&survivors::actor_bounds(feet))
+        };
+        // nearby indexes X/Z only, including sleeping NPCs at any height.
+        let range = SPACING.max(2. * exa_simulation::RADIUS);
+        self.players.iter().all(|(&id, p)| {
+            if id == exclude || p.life_phase() != LifePhase::Alive {
+                return true;
+            }
+            if let Some(car) = self.frontier.fleet.driven_by(id) {
+                // frontier_occupied includes the seat box. Apply spacing at
+                // the seat, never at the driver's last pedestrian position.
+                return distance(car.state.pose.driver_feet(), position) > SPACING;
+            }
+            clear(p.body.position)
+        }) && self
+            .npcs
+            .nearby(position, range)
+            .all(|(_, n)| n.actor.hp <= 0 || clear(n.body.position))
             && !self.frontier_occupied(position)
     }
 
@@ -427,6 +441,9 @@ pub fn lock_world(path: &Path) -> Result<std::fs::File> {
     lock.try_lock().context("this world is already open")?;
     Ok(lock)
 }
+
+#[cfg(test)]
+mod spawn_clearance;
 
 #[cfg(test)]
 mod tests {

@@ -151,7 +151,9 @@ fn v29_disconnect_blocked_doors_skip_water_car_and_sleeping_body_at_spawn() {
     assert!(distance(above, w.players[&1].body.position) > 32.);
     assert!(survivors::actor_bounds(above).overlaps(&survivors::actor_bounds(first)));
     w.spawn_sites = vec![[41.5, 7., 36.5], PARK, first, safe];
-    assert_eq!(w.spawn_position(1), Some(first));
+    assert!(distance(above, first) > 1.);
+    assert!(!w.actors_clear(first, 1));
+    assert_eq!(w.spawn_position(1), Some(safe));
     let saved = offline(&w, Some(safe));
     w.unregister_player(1);
     assert_eq!(w.saved_players[&A], saved);
