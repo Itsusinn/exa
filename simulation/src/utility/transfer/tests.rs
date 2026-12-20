@@ -49,6 +49,9 @@ static ITEMS: LazyLock<ItemRegistry> = LazyLock::new(|| {
     for kind in EquipmentKind::ALL {
         rows.push(row(kind.item_id(), ItemKind::Equipment(kind)));
     }
+    for part in exa_model::vehicle::VehiclePart::ALL {
+        rows.push(row(part.item_id(), ItemKind::Supply));
+    }
     for id in [RATION, BERRIES, DRINK] {
         rows.push(ItemDefinition {
             effect: Some(if id == DRINK {

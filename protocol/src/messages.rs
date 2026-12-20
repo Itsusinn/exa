@@ -36,7 +36,8 @@ pub enum NeedsAction {
     },
 }
 
-pub const PROTOCOL_VERSION: u32 = 35;
+// v35 peers cannot validate the vehicle part IDs in the login catalog.
+pub const PROTOCOL_VERSION: u32 = 36;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -134,7 +135,7 @@ mod tests {
 
     #[test]
     fn client_session_messages() {
-        assert_eq!(PROTOCOL_VERSION, 35);
+        assert_eq!(PROTOCOL_VERSION, 36);
         roundtrip(NeedsAction::StartRest);
         roundtrip(NeedsAction::Bandage {
             part: crate::BodyPart::LeftArm,

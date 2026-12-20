@@ -32,5 +32,11 @@
   {"recipe_id":"exa:utility_generator","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":240,"success_experience":2}},
   {"recipe_id":"exa:utility_cable","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":90,"success_experience":2}},
   {"recipe_id":"exa:utility_intake","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":150,"success_experience":2}},
-  {"recipe_id":"exa:utility_purifier","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":180,"success_experience":2}}
+  {"recipe_id":"exa:utility_purifier","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":180,"success_experience":2}},
+
+  {"recipe_id":"exa:vehicle_frame","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":180,"success_experience":2}},
+  {"recipe_id":"exa:vehicle_axle","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":120,"success_experience":2}},
+  {"recipe_id":"exa:vehicle_seat","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":120,"success_experience":2}},
+  {"recipe_id":"exa:vehicle_engine","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":240,"success_experience":2}},
+  {"recipe_id":"exa:vehicle_cargo_box","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":150,"success_experience":2}}
 ]

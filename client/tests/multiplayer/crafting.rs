@@ -54,9 +54,12 @@ async fn verify_catalog(recv: &mut quinn::RecvStream, alice: &Session) {
     let ServerMessage::RecipeCatalog(rows) = read_message(recv).await.unwrap() else {
         panic!("missing recipe catalog")
     };
+    assert_eq!(items.iter().len(), 63);
+    assert_eq!(&items, exa_server::items::registry().unwrap());
     let table = RecipePracticeTable::new(&items, rows.definitions, rows.practice).unwrap();
-    assert_eq!(table.iter().len(), 33);
-    assert_eq!(table.practice_entries().len(), 33);
+    assert_eq!(table.iter().len(), 38);
+    assert_eq!(table.practice_entries().len(), 38);
+    assert_eq!(&table, exa_server::recipes::practice_table().unwrap());
     assert_eq!(alice.recipe_table().unwrap(), &table);
 }
 

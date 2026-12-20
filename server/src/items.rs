@@ -164,6 +164,7 @@ impl InstanceCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exa_model::vehicle::VehiclePart;
     use exa_protocol::*;
 
     #[test]
@@ -286,7 +287,7 @@ mod tests {
         assert_eq!(table.display_name(PUMP_ITEM), "泵");
         assert_eq!(table.migrate_name("测试泵"), PUMP_ITEM);
         assert_eq!(table.migrate_name("泵"), "legacy:泵");
-        assert_eq!(table.iter().len(), 58);
+        assert_eq!(table.iter().len(), 63);
         for (kind, id, name) in [
             (
                 EquipmentKind::Generator,
@@ -315,8 +316,9 @@ mod tests {
         assert!(!ItemRegistry::valid_saved_id("exa:utility/cable/"));
         let catalog = ServerMessage::ItemCatalog(table.clone());
         let bytes = rmp_serde::to_vec(&catalog).unwrap();
-        println!("utility catalog bytes = {}", bytes.len());
+        println!("ItemCatalog message bytes={}", bytes.len());
         assert!(bytes.len() < 1_048_576);
+        assert!(exa_codec::frame::encode(&bytes).is_some());
         assert_eq!(
             rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap(),
             catalog
@@ -327,6 +329,54 @@ mod tests {
             .cloned()
             .collect();
         assert!(rmp_serde::from_slice::<ItemRegistry>(&rmp_serde::to_vec(&old).unwrap()).is_err());
+    }
+
+    #[test]
+    fn vehicle_parts_are_ordinary_stacks_with_no_legacy_or_instance_binding() {
+        let table = registry().unwrap();
+        let mut check = InstanceCheck::default();
+        for (part, name) in
+            VehiclePart::ALL
+                .into_iter()
+                .zip(["车架", "轮轴", "驾驶座", "动力机", "货箱"])
+        {
+            let id = part.item_id();
+            let row = table.get(id).unwrap();
+            assert_eq!(row.name, name);
+            assert_eq!(row.kind, ItemKind::Supply);
+            assert_eq!(row.stack_limit, 64);
+            assert!(row.mass_g.is_some() && row.volume_ml.is_some());
+            assert!(row.effect.is_none() && row.durability_max.is_none());
+            assert!(row.legacy_name.is_none());
+            assert!(ItemRegistry::valid_saved_id(id));
+            assert_eq!(table.item_block(id), None);
+            assert_eq!(EquipmentKind::from_item(id), None);
+            for old in [name, id] {
+                let migrated = table.migrate_name(old);
+                assert_eq!(migrated, format!("legacy:{old}"));
+                assert!(table.get(&migrated).is_none());
+                assert_eq!(VehiclePart::from_item(&migrated), None);
+            }
+            assert_eq!(split_key(&archive_key(id, None)).unwrap(), (id, None));
+            check.check(id, 64, None).unwrap();
+            let instance = ItemInstance {
+                uuid: [3; 16],
+                durability: 1,
+            };
+            assert!(check.check(id, 1, Some(instance)).is_err());
+        }
+        assert_eq!(check.registered_count(), 0);
+        for bad in [
+            "exa:vehicle/",
+            "exa:vehicle/axle/",
+            "exa:vehicle/front_axle",
+            "exa:vehicle/Frame",
+        ] {
+            assert!(!ItemRegistry::valid_saved_id(bad));
+            assert!(table.get(bad).is_none());
+        }
+        assert!(ItemRegistry::valid_saved_id("exa:vehicle_frame"));
+        assert!(table.get("exa:vehicle_frame").is_none());
     }
 
     #[test]
@@ -423,6 +473,34 @@ mod tests {
         let mut dup = source.clone();
         dup.push(source[0].clone());
         reject(dup);
+        for part in VehiclePart::ALL {
+            let i = source
+                .iter()
+                .position(|row| row.id == part.item_id())
+                .unwrap();
+            let mut missing = source.clone();
+            missing.remove(i);
+            reject(missing);
+            let corruptions: [fn(&mut ItemDefinition); 8] = [
+                |d| d.legacy_name = Some("old part".into()),
+                |d| d.effect = Some(UseEffect::Food(1)),
+                |d| d.effect = Some(UseEffect::Water(1)),
+                |d| d.kind = ItemKind::Equipment(EquipmentKind::Pipe),
+                |d| d.kind = ItemKind::Block("game:stone".into()),
+                |d| d.kind = ItemKind::Tool,
+                |d| d.stack_limit = 1,
+                |d| {
+                    d.kind = ItemKind::Tool;
+                    d.stack_limit = 1;
+                    d.durability_max = Some(10);
+                },
+            ];
+            for corrupt in corruptions {
+                let mut bad = source.clone();
+                corrupt(&mut bad[i]);
+                reject(bad);
+            }
+        }
         let mut bad = source.clone();
         bad.iter_mut()
             .find(|row| row.id == FIELD_SUPPLIES)

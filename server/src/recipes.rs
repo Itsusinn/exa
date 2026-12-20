@@ -67,7 +67,37 @@ pub fn registry() -> Result<&'static RecipeRegistry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exa_model::{item::ItemKind, recipe::RecipeOperation};
+    use exa_model::{
+        item::ItemKind,
+        recipe::{RecipeOperation, RecipeOutput},
+        vehicle::VehiclePart,
+    };
+
+    #[test]
+    fn vehicle_recipes_bind_exactly_one_ordinary_part_and_never_allocate_an_instance() {
+        let items = crate::items::registry().unwrap();
+        let table = practice_table().unwrap();
+        for (part, ticks) in VehiclePart::ALL.into_iter().zip([180, 120, 120, 240, 150]) {
+            let item_id = part.item_id();
+            let id = item_id.replace('/', "_");
+            let (definition, practice) = table.get(&id).unwrap();
+            assert_eq!(practice.base_duration_ticks(), ticks);
+            let mut invalid = definition.clone();
+            let RecipeOperation::Craft { outputs } = &mut invalid.operation else {
+                panic!("{id} must be crafted");
+            };
+            assert!(
+                matches!(outputs.as_slice(), [RecipeOutput::Ordinary(amount)]
+                if amount.item_id == item_id && amount.quantity == 1)
+            );
+            outputs[0] = RecipeOutput::NewTool {
+                item_id: item_id.into(),
+            };
+            assert!(RecipeRegistry::new(items, vec![invalid])
+                .unwrap_err()
+                .contains(item_id));
+        }
+    }
 
     #[test]
     fn embedded_catalog_and_crafting_definitions_load() {
@@ -94,7 +124,16 @@ mod tests {
         assert!(items.get("legacy:exa:craft/cloth").is_none());
 
         let recipes = registry().unwrap();
-        assert_eq!(recipes.iter().len(), 33);
+        assert_eq!(recipes.iter().len(), 38);
+        let mut operations = [0; 3];
+        for recipe in recipes.iter() {
+            match recipe.operation {
+                RecipeOperation::Craft { .. } => operations[0] += 1,
+                RecipeOperation::Dismantle { .. } => operations[1] += 1,
+                RecipeOperation::Repair { .. } => operations[2] += 1,
+            }
+        }
+        assert_eq!(operations, [28, 8, 2]);
         for id in [
             "exa:plank_from_oak_log",
             "exa:plank_from_birch_log",

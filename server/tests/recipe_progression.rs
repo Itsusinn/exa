@@ -12,6 +12,8 @@ use exa_simulation::crafting::{CraftError, PracticeError, RecipeRequest};
 mod industry;
 #[path = "support/recipe_balance.rs"]
 mod recipe_balance_support;
+#[path = "recipe_progression/vehicle.rs"]
+mod vehicle;
 use recipe_balance_support::{counts, insert_tool, net_increases, settle};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -164,7 +166,16 @@ fn practice_table_json_and_messagepack_roundtrip_and_reject_invalid_joins() {
         serde_json::from_str(include_str!("../assets/recipes/crafting.json")).unwrap();
     let rules: Vec<RecipePracticeEntry> =
         serde_json::from_str(include_str!("../assets/recipes/practice.json")).unwrap();
-    assert_eq!((definitions.len(), rules.len()), (33, 33));
+    assert_eq!((definitions.len(), rules.len()), (38, 38));
+    for (definition, rule) in definitions.iter().zip(&rules) {
+        assert_eq!(definition.id, rule.recipe_id);
+    }
+    for (definition, part) in definitions[33..]
+        .iter()
+        .zip(exa_model::vehicle::VehiclePart::ALL)
+    {
+        assert_eq!(definition.id, part.item_id().replace('/', "_"));
+    }
     let packed = rmp_serde::to_vec(&(&definitions, &rules)).unwrap();
     assert!(packed.len() < 1_048_576);
     let table =

@@ -1,5 +1,5 @@
 //! Stable item identities. A label may change without changing placement or storage.
-use crate::{block::*, furniture::inventory_block, EquipmentKind};
+use crate::{block::*, furniture::inventory_block, vehicle::VehiclePart, EquipmentKind};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -59,6 +59,9 @@ fn valid_id(id: &str) -> bool {
             | "exa:craft/stone_hammer"
     ) {
         return true;
+    }
+    if id.starts_with("exa:vehicle/") {
+        return VehiclePart::from_item(id).is_some();
     }
     if id.starts_with("exa:utility/") {
         return EquipmentKind::from_item(id).is_some_and(EquipmentKind::is_utility);
@@ -170,6 +173,18 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
                 && blocks[index].is_none()
             {
                 return Err(format!("missing block item {key}"));
+            }
+        }
+        for part in VehiclePart::ALL {
+            let id = part.item_id();
+            if !definitions.get(id).is_some_and(|d| {
+                d.kind == ItemKind::Supply
+                    && d.stack_limit == ITEM_STACK_LIMIT
+                    && d.legacy_name.is_none()
+                    && d.effect.is_none()
+                    && d.durability_max.is_none()
+            }) {
+                return Err(format!("missing or invalid vehicle part {id}"));
             }
         }
         for kind in EquipmentKind::ALL {

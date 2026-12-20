@@ -2,5 +2,11 @@
   {"id":"exa:craft/cloth","name":"布料","kind":"supply","stack_limit":64,"mass_g":50,"volume_ml":100},
   {"id":"exa:craft/scrap","name":"废金属","kind":"supply","stack_limit":64,"mass_g":250,"volume_ml":150},
   {"id":"exa:craft/stone_knife","name":"石刀","kind":"tool","stack_limit":1,"mass_g":650,"volume_ml":350,"durability_max":24},
-  {"id":"exa:craft/stone_hammer","name":"石锤","kind":"tool","stack_limit":1,"mass_g":1100,"volume_ml":600,"durability_max":40}
+  {"id":"exa:craft/stone_hammer","name":"石锤","kind":"tool","stack_limit":1,"mass_g":1100,"volume_ml":600,"durability_max":40},
+
+  {"id":"exa:vehicle/frame","name":"车架","kind":"supply","stack_limit":64,"mass_g":6000,"volume_ml":6500},
+  {"id":"exa:vehicle/axle","name":"轮轴","kind":"supply","stack_limit":64,"mass_g":3500,"volume_ml":3000},
+  {"id":"exa:vehicle/seat","name":"驾驶座","kind":"supply","stack_limit":64,"mass_g":2200,"volume_ml":2500},
+  {"id":"exa:vehicle/engine","name":"动力机","kind":"supply","stack_limit":64,"mass_g":6500,"volume_ml":5000},
+  {"id":"exa:vehicle/cargo_box","name":"货箱","kind":"supply","stack_limit":64,"mass_g":3000,"volume_ml":4500}
 ]

@@ -16,16 +16,21 @@ fn utility_recipes_fit_the_login_frame_and_preserve_the_r5_prefix() {
     let message = ServerMessage::RecipeCatalog(table.into());
     let bytes = rmp_serde::to_vec(&message).unwrap();
     println!("RecipeCatalog message bytes={}", bytes.len());
+    assert!(bytes.len() < 1_048_576);
     assert!(exa_codec::frame::encode(&bytes).is_some());
     let decoded = rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap();
     assert_eq!(message, decoded);
     let ServerMessage::RecipeCatalog(rows) = decoded else {
         unreachable!()
     };
-    assert_eq!((rows.definitions.len(), rows.practice.len()), (33, 33));
+    assert_eq!((rows.definitions.len(), rows.practice.len()), (38, 38));
     for (index, (definition, practice)) in rows.definitions.iter().zip(&rows.practice).enumerate() {
         assert_eq!(definition.id, practice.recipe_id);
-        assert_eq!(definition.id.starts_with("exa:utility_"), index >= 25);
+        assert_eq!(
+            definition.id.starts_with("exa:utility_"),
+            (25..33).contains(&index)
+        );
+        assert_eq!(definition.id.starts_with("exa:vehicle_"), index >= 33);
     }
     assert_eq!(
         RecipePracticeTable::new(registry().unwrap(), rows.definitions, rows.practice).unwrap(),

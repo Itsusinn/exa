@@ -236,7 +236,7 @@ fn catalog_is_joined_once_to_the_received_items_only_in_survival_login_order() {
         m.apply(message);
     }
     let table = m.recipe_table().unwrap().clone();
-    assert_eq!(table.iter().len(), 33);
+    assert_eq!(table.iter().len(), 38);
     let mut alternate = RecipeCatalog::from(&table);
     let id = alternate.definitions.pop().unwrap().id;
     alternate.practice.retain(|row| row.recipe_id != id);
