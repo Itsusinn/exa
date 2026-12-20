@@ -7,6 +7,7 @@ use super::*;
 use std::{fs, io::Write, path::PathBuf};
 use uuid::Uuid;
 
+mod audit;
 mod layout;
 
 const Y: i32 = 48;
