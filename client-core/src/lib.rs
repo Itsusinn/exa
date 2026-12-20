@@ -5,4 +5,5 @@
 //! dependency so the desktop and future browser hosts can share it.
 
 pub mod distant;
+pub mod frontier;
 pub mod voxel;
