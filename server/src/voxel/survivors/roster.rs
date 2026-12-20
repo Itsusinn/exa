@@ -19,9 +19,11 @@ mod ledger;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+mod tracking;
 
 pub use ledger::{Action, Panel, Prepared};
 pub use snapshot::{ResidentRecord, ScoreRecord, Snapshot};
+pub use tracking::{TrackingPage, TRACKING_PAGE_SIZE};
 
 type Uuid = [u8; 16];
 // Same bound as PlayerArchive, independent of the shared NPC budget.
