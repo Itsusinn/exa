@@ -196,8 +196,12 @@ impl VoxelWorld {
                 Ok::<_, anyhow::Error>((record.restore()?, record.health, record.rotation))
             })
             .transpose()?;
-        let starter = if restored.is_none() && self.mode == GameMode::Survival {
-            Some(self.starter()?)
+        let starter_position = if restored.is_none() && self.mode == GameMode::Survival {
+            anyhow::ensure!(self.players.len() < 16, "world is full");
+            Some(
+                self.spawn_position(id)
+                    .context("no unoccupied spawn position")?,
+            )
         } else {
             None
         };
@@ -238,8 +242,15 @@ impl VoxelWorld {
             self.mode != GameMode::Survival || restored.is_some() == body.is_some(),
             "survival profile mismatch"
         );
+        let starter = if starter_position.is_some() {
+            Some(self.starter()?)
+        } else {
+            None
+        };
         if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
             self.register_at(id, tx, body.position)?;
+        } else if let Some(position) = starter_position {
+            self.register_at(id, tx, position)?;
         } else {
             self.register_player(id, tx)?;
         }

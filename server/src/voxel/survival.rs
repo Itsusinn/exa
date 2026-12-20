@@ -378,20 +378,22 @@ impl VoxelWorld {
      *     })
      * }
      */
-    pub(super) fn starter(&self) -> Result<InventoryEntry> {
+    pub(super) fn starter(&mut self) -> Result<InventoryEntry> {
         self.starter_instance().map(ownership::starter)
     }
 
-    fn starter_instance(&self) -> Result<ItemInstance> {
+    fn starter_instance(&mut self) -> Result<ItemInstance> {
         let durability = self
             .registry
             .get(CROWBAR)
             .and_then(|d| d.durability_max)
             .context("missing starter tool durability")?;
-        Ok(ItemInstance {
-            uuid: *uuid::Uuid::new_v4().as_bytes(),
-            durability,
-        })
+        let uuid = self
+            .restored_instances
+            .allocate_tool_uuids(1)?
+            .pop()
+            .context("missing allocated starter UUID")?;
+        Ok(ItemInstance { uuid, durability })
     }
 
     pub(super) fn end_life(&mut self, id: u32) {

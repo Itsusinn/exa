@@ -96,6 +96,53 @@ impl InstanceCheck {
             _ => anyhow::bail!("missing, invalid or duplicate item instance for {id}"),
         }
     }
+
+    /// Allocate only after all fallible request checks, then commit the batch immediately.
+    pub(crate) fn allocate_tool_uuids(&mut self, count: usize) -> Result<Vec<[u8; 16]>> {
+        self.allocate_tool_uuids_using(count, || *Uuid::new_v4().as_bytes())
+    }
+
+    fn allocate_tool_uuids_using(
+        &mut self,
+        count: usize,
+        mut candidate: impl FnMut() -> [u8; 16],
+    ) -> Result<Vec<[u8; 16]>> {
+        anyhow::ensure!(
+            count <= exa_protocol::INVENTORY_SLOTS,
+            "new tool batch exceeds inventory capacity"
+        );
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+
+        let attempts = count * 4;
+        let mut batch = Vec::with_capacity(count);
+        let mut pending = std::collections::HashSet::with_capacity(count);
+        for _ in 0..attempts {
+            if batch.len() == count {
+                break;
+            }
+            let uuid = candidate();
+            if uuid != [0; 16] && !self.0.contains(&uuid) && pending.insert(uuid) {
+                batch.push(uuid);
+            }
+        }
+        anyhow::ensure!(
+            batch.len() == count,
+            "could not allocate unique tool UUID batch"
+        );
+        self.0.extend(batch.iter().copied());
+        Ok(batch)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn allocate_tool_uuids_with(
+        &mut self,
+        count: usize,
+        candidate: impl FnMut() -> [u8; 16],
+    ) -> Result<Vec<[u8; 16]>> {
+        self.allocate_tool_uuids_using(count, candidate)
+    }
 }
 
 #[cfg(test)]
@@ -138,6 +185,55 @@ mod tests {
                 })
             )
             .is_err());
+    }
+
+    #[test]
+    fn tool_uuid_batches_are_bounded_atomic_and_unique() {
+        let old = [0x44; 16];
+        let mut check = InstanceCheck::default();
+        check
+            .check(
+                CROWBAR,
+                1,
+                Some(ItemInstance {
+                    uuid: old,
+                    durability: 1,
+                }),
+            )
+            .unwrap();
+
+        let mut candidates = [old, [0; 16], [0x55; 16], [0x55; 16], [0x66; 16]].into_iter();
+        let batch = check
+            .allocate_tool_uuids_with(2, || candidates.next().unwrap())
+            .unwrap();
+        assert_eq!(batch, vec![[0x55; 16], [0x66; 16]]);
+        assert!(check.contains(&old));
+        assert!(batch.iter().all(|id| check.contains(id)));
+        let mut next = [[0x55; 16], [0x88; 16]].into_iter();
+        assert_eq!(
+            check
+                .allocate_tool_uuids_with(1, || next.next().unwrap())
+                .unwrap(),
+            vec![[0x88; 16]]
+        );
+
+        let before = check.0.clone();
+        let mut attempts = 0;
+        let mut repeated = || {
+            attempts += 1;
+            [0x77; 16]
+        };
+        assert!(check.allocate_tool_uuids_with(2, &mut repeated).is_err());
+        assert_eq!(attempts, 8);
+        assert_eq!(check.0, before);
+        assert!(check
+            .allocate_tool_uuids_with(0, || panic!("empty batch drew candidate"))
+            .unwrap()
+            .is_empty());
+        assert!(check
+            .allocate_tool_uuids(exa_protocol::INVENTORY_SLOTS + 1)
+            .is_err());
+        assert_eq!(check.0, before);
     }
 
     #[test]

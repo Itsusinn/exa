@@ -35,6 +35,8 @@ mod streaming;
 mod survival;
 mod terrain;
 mod thermal;
+#[cfg(test)]
+mod tool_instances;
 mod town_layout;
 #[cfg(test)]
 mod zombie_tests;
