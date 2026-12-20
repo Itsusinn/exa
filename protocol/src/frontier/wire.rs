@@ -28,19 +28,24 @@ impl<'de> Deserialize<'de> for PublicScene {
 
 // Check MessagePack array declarations before reserving. Count actual rows
 // independently so absent or understated hints cannot bypass the bound.
-struct Rows<T, const LIMIT: usize>(Vec<T>);
+pub(super) struct Rows<T, const LIMIT: usize, const PRIVATE: bool = false>(pub(super) Vec<T>);
 
-impl<'de, T: Deserialize<'de>, const LIMIT: usize> Deserialize<'de> for Rows<T, LIMIT> {
+impl<'de, T: Deserialize<'de>, const LIMIT: usize, const PRIVATE: bool> Deserialize<'de>
+    for Rows<T, LIMIT, PRIVATE>
+{
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_seq(Self(Vec::new()))
     }
 }
 
-impl<'de, T: Deserialize<'de>, const LIMIT: usize> Visitor<'de> for Rows<T, LIMIT> {
+impl<'de, T: Deserialize<'de>, const LIMIT: usize, const PRIVATE: bool> Visitor<'de>
+    for Rows<T, LIMIT, PRIVATE>
+{
     type Value = Self;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "at most {LIMIT} public rows")
+        let kind = if PRIVATE { "private" } else { "public" };
+        write!(f, "at most {LIMIT} {kind} rows")
     }
 
     fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<Self, A::Error> {
