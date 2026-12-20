@@ -45,6 +45,8 @@ mod tool_instances;
 mod town_layout;
 mod utility;
 #[cfg(test)]
+mod utility_graphics;
+#[cfg(test)]
 mod zombie_tests;
 use anyhow::{Context, Result};
 use exa_model::progression::Progression;
