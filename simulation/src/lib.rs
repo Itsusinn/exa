@@ -9,6 +9,7 @@ pub mod palette;
 mod physics;
 pub mod pipe_route;
 pub mod targeting;
+pub mod utility;
 
 pub const DT: f32 = 1.0 / exa_protocol::TICKS_PER_SECOND as f32;
 pub const RADIUS: f32 = 0.29;
