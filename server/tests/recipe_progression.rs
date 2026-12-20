@@ -7,7 +7,7 @@ use exa_model::{
 };
 use exa_protocol::{InventoryEntry, PlayerInventory};
 use exa_server::{items::registry, recipes};
-use exa_simulation::crafting::{CraftError, RecipeRequest};
+use exa_simulation::crafting::{CraftError, PracticeError, RecipeRequest};
 #[path = "support/recipe_balance.rs"]
 mod recipe_balance_support;
 use recipe_balance_support::{counts, insert_tool, net_increases, settle};
@@ -72,13 +72,7 @@ fn slot(inventory: &PlayerInventory, id: &str) -> u8 {
 
 #[derive(Debug, PartialEq, Eq)]
 enum ActionError {
-    Locked,
-    Craft(CraftError),
-}
-impl From<CraftError> for ActionError {
-    fn from(error: CraftError) -> Self {
-        Self::Craft(error)
-    }
+    Practice(PracticeError),
 }
 
 fn action(
@@ -89,14 +83,38 @@ fn action(
     target_slot: Option<u8>,
     next_uuid: &mut u8,
 ) -> Result<(PlayerInventory, u16), ActionError> {
-    let (_, rule) = table.get(id).expect("formal recipe ID");
-    if !rule.is_unlocked(progression) {
-        return Err(ActionError::Locked);
-    }
-    let duration = rule.duration_ticks(progression);
-    let candidate = settle(table.recipes(), inventory, id, target_slot, next_uuid)?;
-    assert!(progression.practice(rule.skill(), rule.success_experience()));
-    Ok((candidate, duration))
+    let request = RecipeRequest {
+        recipe_id: id,
+        expected_revision: inventory.revision,
+        target_slot,
+    };
+    let items = registry().unwrap();
+    let generation = progression.generation();
+    let preview = request
+        .preflight_practice(generation, items, table, inventory, progression)
+        .map_err(ActionError::Practice)?;
+    let mut comparison_next_uuid = *next_uuid;
+    let uuids = (0..preview.new_tool_uuid_count)
+        .map(|_| {
+            *next_uuid += 1;
+            [*next_uuid; 16]
+        })
+        .collect::<Vec<_>>();
+    let candidate = request
+        .settle_practice(generation, items, table, inventory, progression, &uuids)
+        .map_err(ActionError::Practice)?;
+    let low_level_candidate = settle(
+        table.recipes(),
+        inventory,
+        id,
+        target_slot,
+        &mut comparison_next_uuid,
+    )
+    .expect("formal API preflight guarantees low-level settlement");
+    assert_eq!(candidate.inventory, low_level_candidate);
+    assert_eq!(comparison_next_uuid, *next_uuid);
+    *progression = candidate.progression;
+    Ok((candidate.inventory, preview.duration_ticks))
 }
 
 fn delta(before: &BTreeMap<String, u32>, after: &BTreeMap<String, u32>) -> BTreeMap<String, i64> {
@@ -365,7 +383,11 @@ fn zero_skill_path_recovers_supplies_and_makes_a_crowbar() {
             None,
             &mut next_uuid
         ),
-        Err(ActionError::Locked)
+        Err(ActionError::Practice(PracticeError::SkillLocked {
+            skill: Skill::FirstAid,
+            required_level: 1,
+            current_level: 0,
+        }))
     );
     assert_eq!(inventory, old_inventory);
     assert!(net_increases(&old_inventory, &inventory).is_empty());
@@ -645,7 +667,9 @@ fn repairs_keep_a_separate_existing_crowbar_uuid_and_add_exact_wear() {
             failed.target_slot,
             &mut next_uuid
         ),
-        Err(ActionError::Craft(CraftError::MissingMaterial))
+        Err(ActionError::Practice(PracticeError::Craft(
+            CraftError::MissingMaterial
+        )))
     );
     assert_eq!(no_scrap_progress.experience(Skill::Mechanics), xp);
     assert_eq!(no_scrap_progress, progression);

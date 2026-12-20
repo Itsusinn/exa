@@ -12,7 +12,7 @@ const OTHER_TOOL: &str = "exa:other_tool";
 
 // Exercise the production registry and its indexes with a deliberately small
 // bandage stack and a second durable tool. No server or JSON loader dependency.
-static REGISTRY: LazyLock<ItemRegistry> = LazyLock::new(|| {
+pub(super) static REGISTRY: LazyLock<ItemRegistry> = LazyLock::new(|| {
     let row = |id: &str, kind| ItemDefinition {
         id: id.into(),
         name: id.into(),
@@ -63,7 +63,7 @@ static REGISTRY: LazyLock<ItemRegistry> = LazyLock::new(|| {
     ItemRegistry::try_from(rows).unwrap()
 });
 
-fn stack(id: &str, quantity: u32) -> InventoryEntry {
+pub(super) fn stack(id: &str, quantity: u32) -> InventoryEntry {
     InventoryEntry {
         item_id: id.into(),
         quantity,

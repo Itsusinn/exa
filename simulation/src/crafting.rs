@@ -10,7 +10,9 @@ use exa_protocol::{
 };
 use std::collections::BTreeSet;
 
+mod practice;
 mod recipe;
+pub use practice::{PracticeCandidate, PracticeError, PracticePreview};
 pub use recipe::RecipeRequest;
 
 // Even listing one unit per row cannot usefully exceed a whole inventory.
