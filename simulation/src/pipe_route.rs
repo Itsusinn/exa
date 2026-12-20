@@ -2,7 +2,7 @@
 //! The client searches known terrain. The server accepts only a complete checked
 //! proposal; actor overlap, inventory and the player session are server concerns.
 mod path;
-use crate::{equipment, grid::Grid, EYE_HEIGHT};
+use crate::{equipment, grid::Grid, targeting::frontier::Obstacles, EYE_HEIGHT};
 use exa_protocol::{EquipmentKind, PipeAnchor, AIR, BLOCK_REACH, MAX_PIPE_ROUTE};
 use path::{admits, Room};
 use std::{
@@ -39,7 +39,21 @@ pub fn resolve_anchor(
     yaw: f32,
     pitch: f32,
 ) -> Result<PipeAnchor, String> {
-    let hit = equipment::target(grid, feet, yaw, pitch).ok_or("no loaded pipe anchor in sight")?;
+    resolve_anchor_with_obstacles(grid, feet, yaw, pitch, Obstacles::default())
+}
+
+/// Supply blockers for both the crosshair and the segment to the selected
+/// port. A visible part of the device need not be close to its best port.
+pub fn resolve_anchor_with_obstacles(
+    grid: &Grid,
+    feet: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    obstacles: Obstacles<'_>,
+) -> Result<PipeAnchor, String> {
+    let hit = obstacles
+        .target(grid, feet, yaw, pitch)
+        .ok_or("no loaded pipe anchor in sight")?;
     let id = hit
         .equipment
         .ok_or("aim at an equipment port or an open pipe end")?;
@@ -69,14 +83,19 @@ pub fn resolve_anchor(
                 return None;
             }
             let score: f32 = (0..3).map(|i| (point[i] - port.position[i]).powi(2)).sum();
-            Some((score, anchor))
+            Some((score, anchor, port.position))
         })
         .collect();
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.port.cmp(&b.1.port)));
-    candidates
+    // Check after ranking: a new blocker must not silently switch ports.
+    let (_, anchor, position) = candidates
         .first()
-        .map(|(_, anchor)| *anchor)
-        .ok_or_else(|| "no visible free port within reach".into())
+        .copied()
+        .ok_or("no visible free port within reach")?;
+    if !obstacles.is_empty() && obstacles.blocks_line(eye, position) {
+        return Err("selected pipe port is obstructed".into());
+    }
+    Ok(anchor)
 }
 
 pub fn anchor_cell(grid: &Grid, anchor: PipeAnchor) -> Result<Cell, String> {

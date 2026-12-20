@@ -1,5 +1,6 @@
 //! Shared voxel targeting for authoritative edits and crosshair feedback.
 use crate::grid::Grid;
+pub mod frontier;
 pub mod resident;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -9,11 +10,7 @@ pub struct BlockHit {
 }
 
 pub fn target_block(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<BlockHit> {
-    let hit = crate::equipment::target(map, feet, yaw, pitch)?;
-    hit.equipment.is_none().then_some(BlockHit {
-        position: hit.position,
-        normal: hit.normal,
-    })
+    frontier::Obstacles::default().target_block(map, feet, yaw, pitch)
 }
 
 #[cfg(test)]

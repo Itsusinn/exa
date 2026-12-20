@@ -362,24 +362,37 @@ pub fn clear_line(a: [f32; 3], b: [f32; 3], solid: impl Fn([i32; 3]) -> bool) ->
 
 /// Shared interaction rule; the target voxel itself is allowed to terminate sight.
 pub fn container_reachable(map: &grid::Grid, feet: [f32; 3], target: [i32; 3]) -> bool {
+    targeting::frontier::Obstacles::default().container_reachable(map, feet, target)
+}
+
+fn container_visible(
+    map: &grid::Grid,
+    feet: [f32; 3],
+    target: [i32; 3],
+    obstacles: targeting::frontier::Obstacles<'_>,
+) -> bool {
     let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
     let center = target.map(|v| v as f32 + 0.5);
     let block = map.get(target);
-    if !exa_protocol::container_block(block)
+    if !exa_protocol::valid_position(eye)
+        || !exa_protocol::container_block(block)
         || distance(eye, center) > exa_protocol::CONTAINER_REACH
     {
         return false;
     }
+    let visible = |point| {
+        !obstacles.blocks_line(eye, point) && clear_line_grid_except(eye, point, map, Some(target))
+    };
     if let Some((kind, facing)) = exa_protocol::furniture(block) {
         // An open shelf can have air at the cell centre. Require a visible
         // solid part even for a direct network request without a client ray.
         return kind.boxes(facing).iter().any(|part| {
             let (min, max) = part.bounds_at(target);
             let point = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
-            clear_line_grid_except(eye, point, map, Some(target))
+            visible(point)
         });
     }
-    clear_line_grid_except(eye, center, map, Some(target))
+    visible(center)
 }
 
 /// Traverse voxels along the crosshair ray, stopping at the first solid block.
@@ -389,9 +402,7 @@ pub fn targeted_container(
     yaw: f32,
     pitch: f32,
 ) -> Option<[i32; 3]> {
-    let hit = equipment::target(map, feet, yaw, pitch)?;
-    (hit.equipment.is_none() && container_reachable(map, feet, hit.position))
-        .then_some(hit.position)
+    targeting::frontier::Obstacles::default().targeted_container(map, feet, yaw, pitch)
 }
 
 #[cfg(test)]

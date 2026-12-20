@@ -1,5 +1,5 @@
 //! Shared device geometry, occupancy and ray selection for authority and prediction.
-use crate::{grid::Grid, EYE_HEIGHT};
+use crate::{grid::Grid, targeting::frontier::Obstacles, EYE_HEIGHT};
 use exa_protocol::{ColumnDesign, Equipment, EquipmentKind, TankSize, AIR, BLOCK_REACH, WATER};
 
 pub use exa_model::geometry::*;
@@ -270,13 +270,16 @@ pub fn ray_box(
 }
 
 pub fn target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<WorldHit> {
-    ray_target(map, feet, yaw, pitch, false)
+    Obstacles::default().target(map, feet, yaw, pitch)
 }
 
 /// Interaction stops at the first surface, including water, unlike building.
 pub fn gather_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option<([i32; 3], u8)> {
+    Obstacles::default().gather_target(map, feet, yaw, pitch)
+}
+
+pub(super) fn gather_hit(map: &Grid, hit: WorldHit) -> Option<([i32; 3], u8)> {
     use exa_protocol::{BIRCH_LEAVES, GRASS, LEAVES, PINE_LEAVES};
-    let hit = ray_target(map, feet, yaw, pitch, true)?;
     let block = map.get(hit.position);
     (hit.equipment.is_none()
         && hit.distance <= 3.0
@@ -284,7 +287,14 @@ pub fn gather_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option
     .then_some((hit.position, block))
 }
 
-fn ray_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32, water: bool) -> Option<WorldHit> {
+pub(super) fn ray_target(
+    map: &Grid,
+    feet: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    water: bool,
+    obstacles: Obstacles<'_>,
+) -> Option<WorldHit> {
     if !feet.iter().all(|v| v.is_finite())
         || !yaw.is_finite()
         || !pitch.is_finite()
@@ -330,7 +340,9 @@ fn ray_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32, water: bool) -> 
     }
     match terrain_hit(map, eye, direction, distance.min(BLOCK_REACH), water, None) {
         Some(hit) if map.get(hit.position) == 255 => None,
-        hit => hit.or(closest),
+        hit => hit
+            .or(closest)
+            .filter(|hit| !obstacles.blocks_target(map, eye, direction, hit)),
     }
 }
 
