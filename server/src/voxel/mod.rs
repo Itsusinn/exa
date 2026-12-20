@@ -820,7 +820,7 @@ impl VoxelWorld {
                 continue;
             }
             if let Err(error) = p.tx.try_send(ServerMessage::World3d(Snapshot3d {
-                survival: self.survival_view(p),
+                survival: self.survival_view_for(id, p),
                 /* Project the executed sequence from the verified FIFO.
                  * Origin Rust: seq: p.last_seq,
                  */
@@ -846,57 +846,8 @@ impl VoxelWorld {
             self.unregister_player(id);
         }
     }
-    fn action(&mut self, id: u32, input: PlayerInput) {
-        let Some(p) = self.players.get(&id) else {
-            return;
-        };
-        let pos = p.body.position;
-        if input.pickup && !self.collect_remains(id) {
-            if let Some(i) = self.items.iter().position(|item| {
-                distance(item.position, pos) < 2.0
-                    && clear_line_grid(
-                        [pos[0], pos[1] + 0.5, pos[2]],
-                        [item.position[0], item.position[1] + 0.2, item.position[2]],
-                        &self.terrain,
-                    )
-            }) {
-                self.pickup_item(id, i);
-            }
-        }
-        let cooldown = if self.mode == GameMode::Survival {
-            self.players[&id].melee_ticks()
-        } else {
-            12
-        };
-        if !input.attack || self.tick < self.players[&id].attack_tick + u64::from(cooldown) {
-            return;
-        }
+    fn commit_swing(&mut self, id: u32, target: Option<hecs::Entity>) {
         self.players.get_mut(&id).unwrap().attack_tick = self.tick;
-        let eye = [pos[0], pos[1] + exa_simulation::EYE_HEIGHT, pos[2]];
-        let direction = [
-            input.yaw.sin() * input.pitch.cos(),
-            input.pitch.sin(),
-            -input.yaw.cos() * input.pitch.cos(),
-        ];
-        let target = self
-            .npcs
-            .nearby(pos, 2.8)
-            .filter_map(|(handle, n)| {
-                let center = [
-                    n.body.position[0],
-                    n.body.position[1] + 1.0,
-                    n.body.position[2],
-                ];
-                let d = distance(eye, center);
-                let dot = (0..3)
-                    .map(|i| (center[i] - eye[i]) * direction[i])
-                    .sum::<f32>()
-                    / d.max(0.001);
-                (d < 2.8 && dot > 0.65 && clear_line_grid(eye, center, &self.terrain))
-                    .then_some((n.actor.id, d, handle))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-            .map(|a| a.2);
         if let Some(target) = target {
             let bag = &mut self.players.get_mut(&id).unwrap().inventory;
             let held = &mut bag.slots[usize::from(bag.selected)];

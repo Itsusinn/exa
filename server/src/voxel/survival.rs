@@ -2,6 +2,8 @@
 use super::*;
 use crate::{items::InstanceCheck, player_data::PlayerData};
 
+mod actions;
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Bag {
     id: u64,
@@ -603,39 +605,20 @@ impl VoxelWorld {
         self.note(format!("玩家 {id} 的第 {next} 代角色已进入世界。"));
     }
 
-    fn can_collect(&self, pos: [f32; 3], bag: &Bag) -> bool {
-        let b = bag.position;
-        distance(pos, b) < 2.0
-            && clear_line_grid(
-                [pos[0], pos[1] + 0.5, pos[2]],
-                [b[0], b[1] + 0.2, b[2]],
-                &self.terrain,
-            )
+    #[cfg(test)]
+    pub(super) fn survival_view(&self, p: &Player) -> Option<Box<SurvivalSnapshot>> {
+        let id = self
+            .players
+            .iter()
+            .find_map(|(&id, other)| std::ptr::eq(p, other).then_some(id))?;
+        self.survival_view_for(id, p)
     }
 
-    pub(super) fn survival_view(&self, p: &Player) -> Option<Box<SurvivalSnapshot>> {
+    pub(super) fn survival_view_for(&self, id: u32, p: &Player) -> Option<Box<SurvivalSnapshot>> {
         if self.mode != GameMode::Survival {
             return None;
         }
-        let pos = p.body.position;
-        let mut remains = Vec::new();
-        for bag in self.survival.nearby(pos) {
-            let reachable = p.hp > 0 && self.can_collect(pos, bag);
-            let view = RemainsView {
-                id: bag.id,
-                position: bag.position,
-                stacks: bag.stacks.len() as u8,
-                reachable,
-            };
-            if remains.len() < 32 {
-                remains.push(view);
-            } else if reachable && !remains.iter().any(|b| b.reachable) {
-                remains[31] = view;
-            }
-            if remains.len() == 32 && remains.iter().any(|b| b.reachable) {
-                break;
-            }
-        }
+        let mut remains = self.remains_view(id, p);
         // The water material is opaque. Float only the marker. Reach and
         // line of sight are always measured against the original location.
         for marker in &mut remains {
@@ -661,20 +644,7 @@ impl VoxelWorld {
         }))
     }
 
-    pub(super) fn collect_remains(&mut self, id: u32) -> bool {
-        let p = &self.players[&id];
-        if self.mode != GameMode::Survival || p.hp == 0 {
-            return false;
-        }
-        let pos = p.body.position;
-        let Some((column, bag_id)) = self
-            .survival
-            .nearby(pos)
-            .find(|b| self.can_collect(pos, b))
-            .map(|b| (column_at(b.position), b.id))
-        else {
-            return false;
-        };
+    fn transfer_remains(&mut self, id: u32, column: [i32; 2], bag_id: u64) -> bool {
         let p = self.players.get_mut(&id).unwrap();
         /* Resolve definition limits in original order and verify all inserts and remaining stacks together.
          * Origin Rust: let Ok(next) = inventory::next_revision(p.inventory.revision) else {
