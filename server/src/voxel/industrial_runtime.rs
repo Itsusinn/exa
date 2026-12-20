@@ -177,6 +177,163 @@ impl Runtime {
 mod tests {
     use super::*;
     use crate::assembly::tests::device;
+    use process::{water_moles, PUMP_PRESSURE_PA, WATER_DENSITY_KG_M3, WATER_MOLAR_MASS_KG};
+
+    fn water_loop() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
+        let mut w = VoxelWorld::fixture(17);
+        assert_eq!(w.mode, GameMode::Sandbox);
+        for (id, kind, x) in [
+            (1, EquipmentKind::Tank, 27),
+            (2, EquipmentKind::Pump, 29),
+            (3, EquipmentKind::Valve, 30),
+            (4, EquipmentKind::Pipe, 31),
+            (5, EquipmentKind::Tank, 32),
+        ] {
+            let mut d = device(id, kind, [x, 7, 40]);
+            d.enabled = kind == EquipmentKind::Pump;
+            w.terrain.equipment.insert(id, d);
+        }
+        w.next_equipment_id = 6;
+        // Identical tanks at the same elevation, both above the outlet.
+        for (id, liters) in [(1, 3000.0), (5, 4000.0)] {
+            let tank = w.terrain.equipment.get_mut(&id).unwrap();
+            let (n, energy) = process::fill_water(tank, liters, 293.15).unwrap();
+            w.industry_ledger.injected_moles += n;
+            w.industry_ledger.injected_energy_j += energy;
+        }
+        let (tx, rx) = mpsc::channel(64);
+        w.register_player(1, tx).unwrap();
+        (w, rx)
+    }
+
+    fn set_valve(w: &mut VoxelWorld, opening: f64) {
+        w.players.get_mut(&1).unwrap().body.position = [30.5, 7.0, 43.5];
+        w.tick += 6;
+        w.equipment_command(
+            1,
+            EquipmentCommand::Configure {
+                id: 3,
+                revision: w.terrain.equipment[&3].revision,
+                yaw: 0.0,
+                pitch: (0.5 - exa_simulation::EYE_HEIGHT).atan2(3.0),
+                enabled: false,
+                opening,
+                pump_reversed: false,
+            },
+        );
+        assert_eq!(w.terrain.equipment[&3].opening, opening);
+    }
+
+    fn solve_loop(mut work: Vec<Input>) -> Output {
+        assert_eq!(work.len(), 1);
+        let input = work.pop().unwrap();
+        assert_eq!(input.group.ids(), [1, 2, 3, 4, 5]);
+        input.solve()
+    }
+
+    fn powered_step(work: Vec<Input>) -> Output {
+        let out = solve_loop(work);
+        let before = &out.input.devices;
+        let step = out.result.as_ref().unwrap();
+        assert!(water_moles(&before[0]) < water_moles(&before[4]));
+        assert!(water_moles(&step.devices[0]) < water_moles(&before[0]));
+        assert!(water_moles(&step.devices[4]) > water_moles(&before[4]));
+        assert!(step.pump_work_j > 0.0);
+        out
+    }
+
+    fn commit_pumped_step(rt: &mut Runtime, w: &mut VoxelWorld, out: Output) -> Vec<Input> {
+        let mut expected = w.industry_ledger.clone();
+        let previous_j = expected.pump_work_j;
+        expected.pump_work_j += out.result.as_ref().unwrap().pump_work_j;
+        let before = w.terrain.equipment.clone();
+        let work = rt.advance_online(w, vec![out]);
+        assert_eq!(w.industry_ledger, expected);
+        let after = &w.terrain.equipment;
+        let dn = water_moles(&before[&1]) - water_moles(&after[&1]);
+        let dv = dn * WATER_MOLAR_MASS_KG / WATER_DENSITY_KG_M3;
+        let pump_j = dv * PUMP_PRESSURE_PA;
+        let moles = |ds: &BTreeMap<u64, Equipment>| ds.values().map(water_moles).sum::<f64>();
+        // Independent of the commit audit: each water column's centre is at half level.
+        let energy = |ds: &BTreeMap<u64, Equipment>| {
+            ds.values()
+                .map(|d| {
+                    let mass = water_moles(d) * WATER_MOLAR_MASS_KG;
+                    let level = mass / WATER_DENSITY_KG_M3 / process::TANK_AREA_M2;
+                    d.internal_energy_j + mass * 9.80665 * (f64::from(d.origin[1]) + level / 2.0)
+                })
+                .sum::<f64>()
+        };
+        let delta_j = energy(after) - energy(&before);
+        let booked_j = w.industry_ledger.pump_work_j - previous_j;
+        assert!(dn > 0.0);
+        // Allow rounding when differencing ~4e5 mol and ~6e8 J totals.
+        assert!((moles(after) - moles(&before)).abs() < 1e-9);
+        assert!((water_moles(&after[&5]) - water_moles(&before[&5]) - dn).abs() < 1e-9);
+        assert!((after[&2].reading.as_ref().unwrap().flow_m3_s * 0.2 - dv).abs() < 1e-14);
+        assert!((pump_j - booked_j).abs() < 1e-9, "{pump_j} vs {booked_j} J");
+        assert!((delta_j - pump_j).abs() < 1e-6, "{delta_j} vs {pump_j} J");
+        work
+    }
+
+    #[test]
+    fn valve_closure_rejects_pending_pump_work_and_reopening_resumes_transfer() {
+        let (mut w, _rx) = water_loop();
+        let mut rt = Runtime::default();
+        let first = powered_step(rt.advance_online(&mut w, vec![]));
+        let pending = powered_step(commit_pumped_step(&mut rt, &mut w, first));
+        set_valve(&mut w, 0.0);
+        let before = w.terrain.equipment.clone();
+        let ledger = w.industry_ledger.clone();
+        let revision = w.industry_revision;
+        let work = rt.advance_online(&mut w, vec![pending]);
+        assert_eq!(w.terrain.equipment, before);
+        assert_eq!(w.industry_ledger, ledger);
+        assert_eq!(w.industry_revision, revision);
+
+        let closed = solve_loop(work);
+        assert_eq!(closed.result.as_ref().unwrap().pump_work_j, 0.0);
+        let next = rt.advance_online(&mut w, vec![closed]);
+        assert_eq!(
+            w.terrain.equipment[&3].reading.as_ref().unwrap().status,
+            OperatingState::Closed.status()
+        );
+        assert!(rt.advance_online(&mut w, vec![solve_loop(next)]).is_empty());
+        for (id, d) in &w.terrain.equipment {
+            assert_eq!(d.contents, before[id].contents);
+            assert_eq!(d.internal_energy_j, before[id].internal_energy_j);
+            assert_eq!(d.reading.as_ref().unwrap().flow_m3_s, 0.0);
+        }
+        assert_eq!(w.industry_ledger, ledger);
+        set_valve(&mut w, 1.0);
+        let resumed = powered_step(rt.advance_online(&mut w, vec![]));
+        commit_pumped_step(&mut rt, &mut w, resumed);
+    }
+
+    #[test]
+    fn logout_discards_powered_transfer_and_reconnect_commits_only_one_step() {
+        let (mut w, _rx) = water_loop();
+        let mut rt = Runtime::default();
+        let pending = powered_step(rt.advance_online(&mut w, vec![]));
+        let one_step = pending.result.as_ref().unwrap().devices.clone();
+        let before = w.terrain.equipment.clone();
+        let ledger = w.industry_ledger.clone();
+        let revision = w.industry_revision;
+        w.unregister_player(1);
+        assert!(rt.advance_online(&mut w, vec![pending]).is_empty());
+        assert_eq!(w.terrain.equipment, before);
+        assert_eq!(w.industry_ledger, ledger);
+        assert!(rt.advance_online(&mut w, vec![]).is_empty());
+        let (tx, _rx2) = mpsc::channel(64);
+        w.register_player(2, tx).unwrap();
+        let resumed = powered_step(rt.advance_online(&mut w, vec![]));
+        assert_eq!(w.terrain.equipment, before);
+        assert_eq!(w.industry_ledger, ledger);
+        assert_eq!(w.industry_revision, revision);
+        commit_pumped_step(&mut rt, &mut w, resumed);
+        assert!(w.terrain.equipment.values().eq(&one_step));
+        assert_eq!(w.industry_revision, revision + 1);
+    }
 
     #[test]
     fn last_logout_discards_pending_work_until_next_login() {
