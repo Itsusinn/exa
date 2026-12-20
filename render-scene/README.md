@@ -58,6 +58,10 @@ cargo +stable fmt -p exa-render-scene -- --check
 - CPU 先排空本步可得网格，再按 B1 同时准入的票据稳定排序，近段优先，远景从 32 米向 1 米，同档沿用票据顺序。每批最多 32 个资源。调用 complete 后只取一次可见集合。sync 的释放并入首批，完全无上传也保留一步。跨步不留待传 CPU 结果，已驻留资源保留原身份。画廊在 128 的末批额外交接六个网格，129 首批回收。末批检查 B1 实际报告后才给 Playback 回放令牌，非门控飞行逐步记录真实缺口。不能用根齐、接收数或上级回退推断 full。
 - `cpu.json` 为独立微秒报告。load_us 含两份输入加载校验，decode_us 含应用消息和状态检查，near_us 与 distant_us 含 CPU 网格和 stage，后者还含轮询等待。plan_pack_us 含选层、交接计划和几何编码。total_us 另含同步。through_write_us 从开始到写完缓冲和清单，含哈希和编码，不含读回核验。这些都是本机经过时间。没有模拟生产每帧两项或 2 ms 预算。
 
+### D2c3 CPU 分解
+
+原 `compile` 命令在同一份 `cpu.json` 追加[分段计时与复算数据](../docs/r10/mesh-cpu.md)。原字段仍为微秒，新增时间后缀 `_ns` 为纳秒。按 tick、批内序号和 job.id 关联同目录清单。jobs 按实际收集顺序记录，含没有新资源 ID 的重复或过期结果。远景 delivery 包含与后台线程并行的轮询及休眠，不能从中扣除 sleep 推算 worker CPU。sidecar 与报告写出时间单列在标准输出，均不参与工作负载指纹。
+
 ## B3 与 B4 读取同一目录
 
 1. 使用本节末尾指定的同一指纹。固定文件名 `scene.json`（≤16 MiB）、`scene.sha256`（原始 JSON 的 64 个小写十六进制 SHA-256 字符，无换行）和 `geometry.bin`（≤1536 MiB）。JSON 内的 geometry_bytes 与 geometry_sha256 绑定完整缓冲。cpu.json 不参与。无清单指定路径。校验用于识别误用和损坏，不能认证来源。建议启动前运行 verify，在宿主内再次比对给定指纹和实际文件。两次单独采集或不同数学库的浮点结果不能假定一致。

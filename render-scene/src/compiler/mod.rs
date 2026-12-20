@@ -1,5 +1,6 @@
 //! Only this binary feature links the production client, capture and replay crates.
 mod geometry;
+mod timing;
 use anyhow::{bail, ensure, Context, Result};
 use exa_client::{distant::Mesher, mesh::Mesh, presentation};
 use exa_render_capture::{Dataset, Scene};
@@ -17,6 +18,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use timing::{BatchCost, FrameCost, JobCost, Outcome, Polls};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -57,7 +59,7 @@ fn report(d: &Display) -> Coverage {
 struct Planner {
     display: Display,
     far: Mesher,
-    pending: BTreeMap<Ticket, (Mesh, u16)>,
+    pending: BTreeMap<Ticket, (Mesh, u16, usize)>,
     resident: BTreeMap<Ticket, usize>,
     geometry: Geometry,
     gallery: Vec<usize>,
@@ -130,26 +132,42 @@ impl Planner {
             .map(|t| self.resident.remove(t).context("unknown release"))
             .collect()
     }
-    fn stage(&mut self, t: Ticket, mesh: Mesh, effective: u16) -> Result<()> {
+    fn stage(&mut self, t: Ticket, mesh: Mesh, effective: u16, index: usize) -> Result<Outcome> {
         match self.display.stage(t, mesh.vertices.len()) {
-            Ok(()) => ensure!(self.pending.insert(t, (mesh, effective)).is_none()),
-            Err(StageError::Duplicate | StageError::Stale) => return Ok(()),
+            Ok(()) => ensure!(self.pending.insert(t, (mesh, effective, index)).is_none()),
+            Err(StageError::Duplicate) => return Ok(Outcome::Duplicate),
+            Err(StageError::Stale) => return Ok(Outcome::Stale),
             Err(StageError::OverBudget) => bail!("over budget {t:?}"),
         }
-        Ok(())
+        Ok(Outcome::Staged)
     }
-    fn collect(&mut self, scene: &mut Scene<'_>) -> Result<(u128, u128)> {
+    fn collect(&mut self, scene: &mut Scene<'_>, cost: &mut FrameCost) -> Result<()> {
         let start = Instant::now();
         for (origin, t) in self.display.pending_near().collect::<Vec<_>>() {
-            self.stage(t, presentation::terrain_chunk(scene.model(), origin), 1)?;
+            let call = Instant::now();
+            let mesh = presentation::terrain_chunk(scene.model(), origin);
+            let mut job = JobCost::near(call.elapsed(), mesh.vertices.len());
+            let stage = Instant::now();
+            job.outcome = self.stage(t, mesh, 1, cost.jobs.len())?;
+            job.stage_ns = stage.elapsed().as_nanos();
+            cost.jobs.push(job);
             ensure!(start.elapsed() < TIMEOUT, "near timeout");
         }
-        let near = start.elapsed().as_micros();
+        cost.near_us = start.elapsed().as_micros();
+        let discarded = self.far.discarded;
+        let mut polls = Polls::default();
         let start = Instant::now();
+        let mut window = start;
         while !scene.model().distant.dirty.is_empty() || self.far.in_flight() || self.far.ready() {
-            if let Some(r) = scene.take_distant(&mut self.far) {
+            let call = Instant::now();
+            let result = scene.take_distant(&mut self.far);
+            polls.take_ns += call.elapsed().as_nanos();
+            polls.calls += 1;
+            if let Some(r) = result {
+                let mut job = JobCost::far(window.elapsed(), &r, std::mem::take(&mut polls));
+                let stage = Instant::now();
                 let k = r.key;
-                self.stage(
+                job.outcome = self.stage(
                     Ticket::Far {
                         network: Network {
                             session: k.generation,
@@ -163,9 +181,15 @@ impl Planner {
                     },
                     r.mesh,
                     r.effective_stride,
+                    cost.jobs.len(),
                 )?;
+                job.stage_ns = stage.elapsed().as_nanos();
+                cost.jobs.push(job);
+                window = Instant::now();
             } else {
+                let sleep = Instant::now();
                 std::thread::sleep(Duration::from_micros(200));
+                polls.record_sleep(sleep.elapsed());
             }
             if let Some(e) = self.far.error() {
                 bail!("{e}")
@@ -173,15 +197,21 @@ impl Planner {
             ensure!(start.elapsed() < TIMEOUT, "distant timeout");
         }
         ensure!(self.far.error().is_none() && self.display.pending_near().next().is_none());
-        Ok((near, start.elapsed().as_micros()))
+        cost.distant_us = start.elapsed().as_micros();
+        cost.tail = polls;
+        cost.discarded = self.far.discarded - discarded;
+        Ok(())
     }
     fn complete(
         &mut self,
         f: &Frame,
         resources: &mut Vec<Resource>,
         release: &mut Vec<usize>,
+        jobs: &mut [JobCost],
+        batch: &mut BatchCost,
     ) -> Result<Vec<usize>> {
         // Sort only tickets admitted together by B1. No victim or slot may be promised twice.
+        let admit = Instant::now();
         let mut allowed = self.display.uploads(usize::MAX);
         allowed.tickets.sort_by_key(|t| match t {
             Ticket::Near { .. } => Reverse(64),
@@ -193,14 +223,17 @@ impl Planner {
             "stalled, priority {:?}",
             allowed.prioritize
         );
+        batch.admit_ns = admit.elapsed().as_nanos();
+        let publish = Instant::now();
         let changes = self
             .display
             .complete(allowed.tickets.iter().copied(), f.logical_ms.into());
         ensure!(changes.installed == allowed.tickets, "partial handoff");
         release.extend(self.release(changes)?);
+        batch.publish_ns = publish.elapsed().as_nanos();
         let mut upload = Vec::new();
         for t in allowed.tickets {
-            let (mesh, effective_stride) =
+            let (mesh, effective_stride, index) =
                 self.pending.remove(&t).context("missing CPU geometry")?;
             let (network, key) = match t {
                 Ticket::Near {
@@ -233,11 +266,16 @@ impl Planner {
             let id = resources.len();
             ensure!(self.resident.insert(t, id).is_none());
             upload.push(id);
+            let job = &mut jobs[index];
+            job.id = Some(id);
+            let pack = Instant::now();
+            let surfaces = self.geometry.terrain(mesh, &mut job.encoding)?;
+            job.encoding.terrain_ns = pack.elapsed().as_nanos();
             resources.push(Resource {
                 session: f.session,
                 network_epoch: f.network_epoch,
                 key,
-                surfaces: self.geometry.terrain(mesh)?,
+                surfaces,
             });
         }
         Ok(upload)
@@ -282,6 +320,7 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
             && out.file_name().is_some(),
         "choose a new directory below this workspace's target"
     );
+    let load = Instant::now();
     let data = Dataset::load(capture)?;
     let capture_id = data.replay().recording().snapshot.id.clone();
     ensure!(
@@ -291,6 +330,8 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
                 .all(|s| s.require == Some(exa_render_replay::Coverage::Full)),
         "expected a full R6 tour"
     );
+    let capture_ns = load.elapsed().as_nanos();
+    let load = Instant::now();
     // load_gallery verifies the exact sidecar against the raw JSON and the A2 identity.
     let digest_path = gallery_dir.join("gallery.json.sha256");
     let mut digest = [0u8; 64];
@@ -302,6 +343,7 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
         checked == digest && gallery.v5_enabled,
         "changed gallery digest or V5 disabled"
     );
+    let gallery_load_ns = load.elapsed().as_nanos();
     fs::create_dir(out)?;
     let mut timing = Vec::new();
     let load_us = start.elapsed().as_micros();
@@ -359,29 +401,49 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
             },
             batches: Vec::new(),
         };
+        let mut cost = FrameCost {
+            tick,
+            message_end: sample.end,
+            ..FrameCost::default()
+        };
         let begin = Instant::now();
         scene.advance(tick)?;
-        let decode_us = begin.elapsed().as_micros();
+        cost.decode_us = begin.elapsed().as_micros();
+        let sync = Instant::now();
         let mut release = p.sync(&mut scene, &f)?;
-        let (near_us, distant_us) = p
-            .collect(&mut scene)
+        cost.sync_ns = sync.elapsed().as_nanos();
+        p.collect(&mut scene, &mut cost)
             .with_context(|| format!("meshing tick {tick}"))?;
         let plan = Instant::now();
         loop {
-            let upload = p.complete(&f, &mut resources, &mut release)?;
+            let mut batch = BatchCost::default();
+            let upload =
+                p.complete(&f, &mut resources, &mut release, &mut cost.jobs, &mut batch)?;
+            let snapshot = Instant::now();
             f.batches
                 .push(p.batch(upload, std::mem::take(&mut release))?);
+            batch.snapshot_ns = snapshot.elapsed().as_nanos();
+            cost.batches.push(batch);
             ensure!(plan.elapsed() < TIMEOUT, "plan timeout at {tick}");
             if p.pending.is_empty() {
                 break;
             }
         }
         if tick == gallery.key.tick {
+            let assembly = Instant::now();
             p.gallery = p
                 .geometry
                 .gallery(&gallery, &mut resources, f.session, f.network_epoch)?;
+            let gallery_ns = assembly.elapsed().as_nanos();
+            let snapshot = Instant::now();
             f.batches.push(p.batch(p.gallery.clone(), Vec::new())?);
+            cost.batches.push(BatchCost {
+                gallery_ns,
+                snapshot_ns: snapshot.elapsed().as_nanos(),
+                ..BatchCost::default()
+            });
         }
+        let gate = Instant::now();
         let r = p.display.report(Work::default());
         ensure!(
             r.staged == 0
@@ -397,11 +459,10 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
                 "gate failed {tick} {r:?}"
             );
         }
-        let plan_us = plan.elapsed().as_micros();
-        timing.push(serde_json::json!({
-            "tick":tick,"decode_us":decode_us,"near_us":near_us,"distant_us":distant_us,
-            "plan_pack_us":plan_us,"total_us":begin.elapsed().as_micros()
-        }));
+        cost.gate_report_ns = gate.elapsed().as_nanos();
+        cost.plan_pack_us = plan.elapsed().as_micros();
+        cost.total_us = begin.elapsed().as_micros();
+        timing.push(cost);
         println!(
             "tick={tick} {} batches={} coverage={:?} near={} roots={} received={} bytes={}",
             f.name,
@@ -414,10 +475,15 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
         );
         frames.push(f);
     }
+    let closing = Instant::now();
     let changes = p.display.close();
     let close = p.release(changes)?;
     ensure!(p.resident.is_empty() && p.gallery.is_empty() && p.display.visible().next().is_none());
+    let close_ns = closing.elapsed().as_nanos();
     let geometry = p.geometry.bytes;
+    let hash = Instant::now();
+    let geometry_sha256 = sha256(&geometry);
+    let geometry_hash_ns = hash.elapsed().as_nanos();
     let mut m = Manifest {
         version: VERSION,
         capture: capture_id,
@@ -427,27 +493,52 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
         hz: 30,
         front: "cw".into(),
         geometry_bytes: geometry.len(),
-        geometry_sha256: sha256(&geometry),
+        geometry_sha256,
         surfaces: p.geometry.surfaces,
         resources,
         frames: Vec::new(),
         close,
     };
+    let counts = Instant::now();
     for b in frames.iter_mut().flat_map(|f| &mut f.batches) {
         b.upload_triangles = m.count(&b.upload, false)?;
         b.visible_triangles = m.count(&b.visible, true)?;
     }
     m.frames = frames;
+    let counts_ns = counts.elapsed().as_nanos();
+    let encode = Instant::now();
     let json = serde_json::to_vec(&m)?;
     ensure!(json.len() <= MAX_JSON);
+    let scene_encode_ns = encode.elapsed().as_nanos();
+    let write = Instant::now();
     fs::write(out.join("geometry.bin"), geometry)?;
+    let geometry_write_ns = write.elapsed().as_nanos();
+    let write = Instant::now();
     fs::write(out.join("scene.json"), &json)?;
+    let scene_write_ns = write.elapsed().as_nanos();
+    let through_write_us = start.elapsed().as_micros();
+    let hash = Instant::now();
+    let scene_sha256 = sha256(&json);
+    let scene_hash_ns = hash.elapsed().as_nanos();
+    let diagnostic = Instant::now();
     fs::write(
         out.join("cpu.json"),
-        serde_json::to_vec_pretty(
-            &serde_json::json!({"load_us":load_us,"frames":timing,"through_write_us":start.elapsed().as_micros()}),
-        )?,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "capture": m.capture, "gallery_sha256":m.gallery_sha256,
+            "scene_sha256":scene_sha256,"geometry_sha256":m.geometry_sha256,
+            "load_us":load_us,"capture_ns":capture_ns,"gallery_load_ns":gallery_load_ns,
+            "frames":timing,"through_write_us":through_write_us,
+            "close_ns":close_ns,"geometry_hash_ns":geometry_hash_ns,"counts_ns":counts_ns,
+            "scene_encode_ns":scene_encode_ns,"geometry_write_ns":geometry_write_ns,
+            "scene_write_ns":scene_write_ns,"scene_hash_ns":scene_hash_ns
+        }))?,
     )?;
-    fs::write(out.join("scene.sha256"), sha256(&json))?;
+    let cpu_write_ns = diagnostic.elapsed().as_nanos();
+    let sidecar = Instant::now();
+    fs::write(out.join("scene.sha256"), scene_sha256)?;
+    println!(
+        "cpu_write_ns={cpu_write_ns} sidecar_write_ns={}",
+        sidecar.elapsed().as_nanos()
+    );
     Ok(())
 }

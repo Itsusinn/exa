@@ -2,7 +2,15 @@ use anyhow::{ensure, Result};
 use exa_client::mesh::{Mesh, Vertex};
 use exa_render_capture::gallery::Gallery;
 use exa_render_scene::*;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
+
+#[derive(Default, serde::Serialize)]
+pub struct Encoding {
+    pub terrain_ns: u128,
+    surface_hash_ns: u128,
+    encoded_bytes: usize,
+    new_bytes: usize,
+}
 
 // Fixed R6 terrain_finish palette. A2's distant mesher only exposes tint and pattern.
 const WATER: [f32; 3] = [0.29, 0.49, 0.58];
@@ -29,7 +37,7 @@ fn linear(c: f32) -> f32 {
     }
 }
 impl Geometry {
-    pub fn terrain(&mut self, mesh: Mesh) -> Result<Vec<usize>> {
+    pub fn terrain(&mut self, mesh: Mesh, cost: &mut Encoding) -> Result<Vec<usize>> {
         let (quads, tail) = mesh.vertices.as_chunks::<6>();
         ensure!(tail.is_empty(), "partial terrain face");
         let mut ids = Vec::new();
@@ -66,7 +74,10 @@ impl Geometry {
                     data.extend_from_slice(&(base + i).to_le_bytes());
                 }
             }
+            cost.encoded_bytes += data.len();
+            let start = Instant::now();
             let key = (water, sha256(&data));
+            cost.surface_hash_ns += start.elapsed().as_nanos();
             if let Some(&id) = self.cache.get(&key) {
                 ids.push(id);
                 continue;
@@ -85,6 +96,7 @@ impl Geometry {
                 },
             });
             ensure!(self.bytes.len() + data.len() <= MAX_BYTES, "buffer limit");
+            cost.new_bytes += data.len();
             self.bytes.extend(data);
         }
         Ok(ids)
@@ -141,15 +153,20 @@ mod tests {
     #[test]
     fn terrain_corners_water_and_dedup() -> Result<()> {
         let mut g = Geometry::default();
-        for _ in 0..2 {
+        for pass in 0..2 {
             let mut mesh = Mesh::default();
             mesh.block_face([0.; 3], [1.; 3], 3, WATER, 0);
             mesh.block_face([0.; 3], [1.; 3], 0, [0.5; 3], 2);
-            assert_eq!(g.terrain(mesh)?, [0, 1]);
+            let mut cost = Encoding::default();
+            assert_eq!(g.terrain(mesh, &mut cost)?, [0, 1]);
+            assert_eq!(cost.encoded_bytes, 8 * 62);
+            assert_eq!(cost.new_bytes, if pass == 0 { 8 * 62 } else { 0 });
         }
         assert_eq!(g.surfaces.len(), 2);
         assert!(matches!(g.surfaces[1].material, Material::Water));
-        assert!(g.terrain(Mesh::default())?.is_empty());
+        let mut cost = Encoding::default();
+        assert!(g.terrain(Mesh::default(), &mut cost)?.is_empty());
+        assert_eq!(cost.encoded_bytes, 0);
         Ok(())
     }
 }
