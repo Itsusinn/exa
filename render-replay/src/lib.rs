@@ -1,6 +1,7 @@
 //! Validated R6 camera tracks and ordered world facts. See the crate README for v1.
 //! No clock, world mutation, renderer, I/O or readback is owned here.
 
+pub mod coverage;
 mod playback;
 pub use playback::*;
 

@@ -39,6 +39,72 @@ cargo +stable run -p exa-render-replay --jobs 2 --example trace
 
 消费者用当前版本、上传完成通知、可见集合和队列状态判定。上级回退覆盖不能冒充子层就绪。禁回读运行时不依赖截图、像素、顶点或 GPU 缓冲读回。调度器只核对令牌与等级，无法代替宿主验证其证据。
 
+## B1 显示交接
+
+两个实验宿主各持有一份 [Display](src/coverage/mod.rs)、[A2 Scene 和 Mesher](../render-capture/README.md) 及按 `Ticket` 索引的资源表。宿主在每次 `Frame` 调用一次 `scene.advance(frame.tick)` 后，按事件顺序同步。检查点等待期间只处理任务、交接和计时。下列片段使用 A2 的类型，时间取本次运行的单调毫秒，地形坐标为段的米制原点。
+
+```rust
+use exa_render_replay::coverage::{Display, Network, Snapshot, Ticket, Version, Work};
+
+let dirty = scene.take_dirty_chunks();
+let m = scene.model();
+let d = &m.distant;
+let changes = display.sync(Snapshot {
+    network: Network { session: frame.stream.session, epoch: d.epoch },
+    center: d.center,
+    world_ready: m.ready,
+    raw: d.tiles.iter().map(|(&k, t)| (k, Version {
+        revision: t.revision, mesh_revision: t.mesh_revision,
+    })).collect(),
+    sections: m.terrain.blocks.keys().copied().collect(),
+    dirty,
+}, now_ms).unwrap();
+assert_eq!(display.wanted(), &d.desired);
+assert_eq!(display.leaves(), &d.leaves);
+assert_eq!(display.roots(), &d.roots.iter().copied().collect());
+// 先处理 changes，再派发新任务。
+far.set_fallback_columns(display.fallback_priority().into_iter());
+let near_jobs: Vec<_> = display.pending_near().collect();
+```
+
+计划由权威 `d.center` 调生产 `distant_plan`，相机移动不改变选择。A2 首次森林的网络 epoch 为 2，回放本地 epoch 为 1。仅把原始 `gate` 传回 `Playback::confirm`。近区用 `near_jobs` 中的原点调 `exa_client::presentation::terrain_chunk`，保留任务派发时的票据，按票据去重在途工作。对当前每份网格调用 `display.stage(ticket, mesh.vertices.len())`，空结果传 0。远景票据直接取自生产结果。
+
+```rust
+if let Some(result) = scene.take_distant(&mut far) {
+    let k = result.key;
+    let ticket = Ticket::Far {
+        network: Network { session: k.generation, epoch: k.epoch },
+        tile: k.tile,
+        version: Version { revision: k.revision, mesh_revision: k.mesh_revision },
+    };
+    match display.stage(ticket, result.mesh.vertices.len()) {
+        Ok(()) => { cpu_meshes.insert(ticket, result.mesh); }
+        Err(exa_render_replay::coverage::StageError::OverBudget) => panic!("mesh budget"),
+        Err(_) => {} // 丢弃重复或过期的这份结果，不删除同键的有效资源
+    }
+}
+let batch = display.uploads(2);
+// 宿主根据 batch.tickets 准备资源。completed 只含实际完成的票据。
+let delta = display.complete(completed, now_ms);
+let draw: Vec<_> = display.visible().map(|r| r.ticket).collect();
+let report = display.report(Work {
+    near_pending: pending_near_jobs,
+    far_pending: scene.model().distant.dirty.len(),
+    in_flight: usize::from(far.in_flight()),
+    ready: usize::from(far.ready()),
+});
+```
+
+- `stage` 只登记元数据。CPU 几何由宿主保留到成功交接或取消。按需一次提交一项或一批，`complete` 对一批仅选一次。零顶点资源也需要完成通知。连续查询 `uploads` 不预留槽位，异步宿主按票据去重，检查 `delta.installed` 后再转移实际资源。每帧两项与 2 ms 软预算由宿主调度，批量离线交接另记。每帧可用 `complete([], now_ms)` 推进回退时限。
+- 每次处理 `sync`、`complete`、`close` 的返回值。按 `retagged` 将仍匹配双修订的待传 CPU 网格换键重排，旧上传回调失效。丢弃 `cancelled` 的待传数据。`unloaded` 中的近段可能仍在回退池，`reclaimable()` 仅列非活动且已退出目标的候选。先切换到 `visible()` 的近段、回退、远块，再按 `released` 回收原资源，实际销毁需等宿主确认 GPU 不再引用。重连时另调 `far.reset()`、取消旧宿主任务，结束时 `display.close()`。新会话号必须严格递增。
+- 当前细结果因满槽延期时，`batch.prioritize` 提示能接手的已收粗叶。A2 只公开 `take_distant`，可保留延后的 CPU 结果并继续有界领取，准备好粗叶后再次查 `uploads`。此提示不会改变生产网格器的派发顺序。粗块未完成时保持全部活动覆盖，不能提前回收。若缺少可进展的输入，超时报告部分结果。生产网格器的单就绪槽与宿主待传表分开统计。
+- `report.level` 为 `Some` 且达到当前要求后，宿主才能用该级别确认检查点。计入全部外部待处理任务，检查 `far.error()`，出错或超时停止该轮。完整面积可早于全量交接，`uploaded` 含仍驻留的旧版，`outdated` 统计已收到却缺少对应双修订的目标。活跃旧版可托底，退出可见集合后水位阻止复活。回退段不计完整面积。
+
+**验证范围。** [原生测试](tests/coverage.rs) 使用生产计划和可控的完成通知。运行 `cargo +stable test --locked -p exa-render-replay --jobs 2`。显示驻留最多 1536 块，展开顶点上限为细块 24576、粗块 4096、总计 1536 × 24576。回退最多 96 段、300000 顶点，超过 3000 ms 才过期。原始体积另按协议 1536 块、48 MiB 校验，库不持有体积字节。与 [Godot 对照](../docs/r10/test-matrix.md) 保留以下差异。
+
+- 用完整快照和确定顺序的全树重选，不实现紧凑轮询、根桶增量性能或引擎节点。只接受与当前原始数据一致的新交接。已驻留结果可领先后到的较旧元数据。近段脏通知生成新票据，隐藏列等编辑完成才接手。越出新根集合的回退立即释放。
+- 满槽用多次合法移动填充，池满后同原点经近段重新交接再卸载。这里不直接注入 Godot 私有节点或未知来源版本。测试不验证 A2 实采工作负载、生产单槽调度耗时、GPU 绘制、资源物理释放或图像一致性。正式入口和原 Godot 回归仍须独立运行。
+
 ## 样例出处与实采缺口
 
 [根 README](../README.md#小镇村庄城堡与地表细节) 的城堡脚点为 (−370.5, 34, 201.5)，小镇东出口为 (−239.5, 29, −83.5)。样例按 R6 眼高加 1.58 米。城堡升空后第 61 步切到小镇，第 65 步换列，第 75、76 步在 X = −241 和 −240 两侧依次写入、还原方块，第 120 步重连。路径、时刻、两格初始空气与编辑均为合成数据，不能据此认定实际地形允许这些操作。
