@@ -29,6 +29,11 @@ var arrows: Dictionary = {}
 var arrow_mesh: ArrayMesh
 var preview_arrow: MeshInstance3D
 var meshes: Dictionary = {}
+var wire_meshes: Dictionary = {}
+var wire_origins: Dictionary = {}
+var wire_clearance: Dictionary = {}
+var wire_revision := -1
+var preview_wire_revision := -1
 var records: Dictionary = {}
 var last_revision := -1
 var preview: MeshInstance3D
@@ -383,33 +388,7 @@ func update_view(host: Node3D) -> void:
 	var current: int = host.state.get("equipment_revision",0)
 	if current != last_revision:
 		last_revision = current
-		records.clear()
-		for device in host.bridge.equipment_state():
-			records[device.id] = device
-			var node: MeshInstance3D = nodes.get(device.id)
-			if not is_instance_valid(node):
-				node = MeshInstance3D.new()
-				node.name = "Equipment_%d" % device.id
-				node.gi_mode = GeometryInstance3D.GI_MODE_STATIC
-				add_child(node)
-				nodes[device.id] = node
-			var shape_key := "%d:%d:%s:%d:%d:%s" % [device.kind,device.axis,str(device.get("pipe_ends",[])),device.get("diameter",2),device.get("height",3),column_shape_key(device.get("column_design",{}))]
-			if node.get_meta("shape","") != shape_key:
-				node.mesh = shape_mesh(host,device.kind,device.axis,device.get("pipe_ends",[]),device.get("diameter",2),device.get("height",3),device.get("column_design",{}))
-				node.set_meta("shape",shape_key)
-			if node.position != Vector3(device.origin): node.position = Vector3(device.origin)
-			if v5: Instruments.sync_device(node,device)
-			if device.kind == Kind.PUMP:
-				if not arrows.has(device.id): arrows[device.id] = _new_arrow(node)
-				_set_arrow(arrows[device.id],device.axis,device.pump_reversed)
-			elif arrows.has(device.id):
-				arrows[device.id].queue_free()
-				arrows.erase(device.id)
-		for id in nodes.keys():
-			if not records.has(id):
-				nodes[id].queue_free()
-				nodes.erase(id)
-				arrows.erase(id)
+		_sync_equipment(host,host.bridge.equipment_state(),host.state.get("equipment_geometry_revision",current))
 	if opened:
 		if not records.has(selected_id) or host.bridge.equipment_target(host.yaw,host.pitch).get("id",0) != selected_id:
 			close_requested.emit()
@@ -423,9 +402,85 @@ func update_view(host: Node3D) -> void:
 	if build_opened and (not host.state.get("ready",false) or host.state.get("hp",0) <= 0 or (host.bridge.tank_build_spec().is_empty() and not host.bridge.column_selected())): close_requested.emit()
 	_update_route(host)
 	var next_placement: Dictionary = host.bridge.equipment_preview(host.yaw,host.pitch) if host.captured and not opened and not build_opened and not route_state.get("active",false) else {}
-	if placement == next_placement and preview.visible == (not next_placement.is_empty()): return
+	_sync_preview(host,next_placement)
+
+func _sync_equipment(host: Node3D, devices: Array, geometry_revision: int) -> void:
+	records.clear()
+	for device in devices:
+		records[device.id] = device
+		var node: MeshInstance3D = nodes.get(device.id)
+		if not is_instance_valid(node):
+			node = MeshInstance3D.new()
+			node.name = "Equipment_%d" % device.id
+			node.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+			add_child(node)
+			nodes[device.id] = node
+		var shape_key := "%d:%d:%s:%d:%d:%s" % [device.kind,device.axis,str(device.get("pipe_ends",[])),device.get("diameter",2),device.get("height",3),column_shape_key(device.get("column_design",{}))]
+		if node.get_meta("shape","") != shape_key:
+			node.mesh = shape_mesh(host,device.kind,device.axis,device.get("pipe_ends",[]),device.get("diameter",2),device.get("height",3),device.get("column_design",{}))
+			node.set_meta("shape",shape_key)
+		if node.position != Vector3(device.origin): node.position = Vector3(device.origin)
+		if v5: Instruments.sync_device(node,device)
+		if device.kind == Kind.PUMP:
+			if not arrows.has(device.id): arrows[device.id] = _new_arrow(node)
+			_set_arrow(arrows[device.id],device.axis,device.pump_reversed)
+		elif arrows.has(device.id):
+			arrows[device.id].queue_free()
+			arrows.erase(device.id)
+	for id in nodes.keys():
+		if not records.has(id):
+			nodes[id].hide()
+			nodes[id].queue_free()
+			nodes.erase(id)
+			arrows.erase(id)
+	if wire_revision == geometry_revision: return
+	wire_revision = geometry_revision
+	wire_origins.clear()
+	wire_clearance.clear()
+	for device in devices:
+		wire_origins[device.origin] = device.kind
+		if v5 and device.kind == Kind.PUMP:
+			# Use the existing instrument's actual outward normal. This only
+			# shapes spans already authorized by the bridge, never adds one.
+			var panel := nodes[device.id].get_node_or_null("Instruments") as Node3D
+			if panel:
+				var outward := panel.basis.z
+				var face := IndustryModels.WIRE_DIRECTIONS.find(-outward)
+				if face >= 0:
+					var cell := Vector3i(device.origin)+Vector3i(outward)
+					wire_clearance[cell] = wire_clearance.get(cell,0) | (1 << face)
+	var masks: Dictionary = host.bridge.equipment_wire_faces(wire_origins,{})
+	for device in devices:
+		_sync_wire(nodes[device.id],masks.get(device.origin,0),wire_clearance.get(device.origin,0))
+
+func _sync_wire(parent: MeshInstance3D, faces: int, clearance := 0) -> void:
+	var wire := parent.get_node_or_null("CableSleeves") as MeshInstance3D
+	if not faces:
+		if wire: wire.free()
+		return
+	var shape := Vector2i(faces,faces & clearance)
+	if wire and wire.get_meta("shape") == shape: return
+	if not wire:
+		wire = Guides.instance()
+		wire.name = "CableSleeves"
+		wire.transparency = parent.transparency
+		parent.add_child(wire)
+	# Only +X and +Z can face instrument panels. At most 3² × 2⁴ - 1 shapes.
+	if not wire_meshes.has(shape):
+		wire_meshes[shape] = model_library.wire_mesh(faces,shape.y)
+	wire.mesh = wire_meshes[shape]
+	wire.set_meta("shape",shape)
+
+func _sync_preview(host: Node3D, next_placement: Dictionary) -> void:
+	if placement == next_placement and preview.visible == (not next_placement.is_empty()) and preview_wire_revision == wire_revision: return
+	preview_wire_revision = wire_revision
 	placement = next_placement
 	preview.visible = not placement.is_empty()
+	var faces := 0
+	if preview.visible and placement.valid:
+		var masks: Dictionary = host.bridge.equipment_wire_faces(wire_origins,placement)
+		faces = masks.get(placement.origin,0)
+	_sync_wire(preview,faces,wire_clearance.get(placement.get("origin"),0))
 	preview_arrow.visible = preview.visible and placement.get("kind",-1) == Kind.PUMP
 	if preview.visible:
 		preview.mesh = shape_mesh(host,placement.kind,placement.axis,[],placement.get("diameter",2),placement.get("height",3),placement.get("column_design",{}))
@@ -797,8 +852,16 @@ func close() -> void:
 
 func clear() -> void:
 	close()
-	for node in nodes.values(): node.queue_free()
+	for node in nodes.values():
+		node.hide()
+		node.queue_free()
 	nodes.clear()
+	_sync_wire(preview,0)
+	wire_meshes.clear()
+	wire_origins.clear()
+	wire_clearance.clear()
+	wire_revision = -1
+	preview_wire_revision = -1
 	meshes.clear()
 	guides.clear()
 	preview.mesh = null

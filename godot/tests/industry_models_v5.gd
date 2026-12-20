@@ -39,8 +39,11 @@ func verify(request: Dictionary) -> ArrayMesh:
 	max_added[kind] = maxi(max_added.get(kind,0),added)
 	totals += Vector2i(before,after)
 	surface_counts += Vector2i(baseline.get_surface_count(),detailed.get_surface_count())
-	if checked == 908:
+	if checked == LEGACY_LAYOUTS:
+		check(max_added.size() == 12,"compared all twelve original equipment kinds")
+		print("LEGACY_MODEL_TRIANGLES v4=",totals.x," v5=",totals.y," surfaces=",surface_counts)
+	if checked == LEGACY_LAYOUTS+UTILITIES.size():
 		print("V4/V5 surfaces ",surface_counts)
-		check(max_added.size() == 12,"compared all twelve equipment kinds")
+		check(max_added.size() == 16,"compared all sixteen equipment kinds")
 		print("V5_MODEL_TRIANGLES v4=",totals.x," v5=",totals.y," max_added_by_kind=",max_added)
 	return detailed

@@ -8,6 +8,7 @@ const SurfaceMaterials = preload("res://src/industry_materials.gd")
 enum Kind {
 	TANK = 0, PIPE = 1, PUMP = 2, VALVE = 3, VESSEL = 4, HEAT_EXCHANGER = 5,
 	PIPE_RACK = 6, COLUMN = 7, REFLUX_COLUMN = 8, CONDENSER = 9, REBOILER = 10, TEE = 11,
+	GENERATOR = 12, CABLE = 13, WATER_INTAKE = 14, WATER_PURIFIER = 15,
 }
 var components: Dictionary = {}
 var surfaces: Dictionary = {}
@@ -18,6 +19,8 @@ var cylinders: Dictionary = {}
 var block := BoxMesh.new()
 var steel: Material
 var graphite: Material
+var porcelain: Material
+var copper: StandardMaterial3D
 
 func _init() -> void:
 	var library := Library.instantiate()
@@ -25,6 +28,10 @@ func _init() -> void:
 	library.free()
 	steel = components.pipe_shaft.mesh.surface_get_material(0)
 	graphite = components.plinth.mesh.surface_get_material(0)
+	var gauge: Mesh = components.gauge.mesh
+	for i in gauge.get_surface_count():
+		var finish := gauge.surface_get_material(i)
+		if finish.resource_name.replace(" ","_") == "Gauge_porcelain": porcelain = finish
 	for colour in [Color(0.68,0.245,0.055),Color(0.045,0.29,0.57),Color(0.7,0.49,0.13),Color(0.055,0.23,0.24)]:
 		var material := StandardMaterial3D.new()
 		material.resource_name = ["Warm_process","Cool_process","Safety_brass","Marine_enamel"][accents.size()]
@@ -37,6 +44,8 @@ func _init() -> void:
 		material.clearcoat = 0.28
 		material.clearcoat_roughness = 0.24
 		accents.append(material)
+	copper = accents[2].duplicate()
+	copper.albedo_color = Color("e18c54")
 
 func set_surface_detail(enabled: bool) -> void:
 	materials.set_surface_detail(enabled)
@@ -115,6 +124,14 @@ func build(layout: Dictionary) -> ArrayMesh:
 		_part("gauge",Vector3(1.5,1.25,0.87))
 	elif joint:
 		_part("pipe_joint",Vector3.ONE*0.5)
+	elif kind == Kind.GENERATOR:
+		_generator()
+	elif kind == Kind.CABLE:
+		_junction()
+	elif kind == Kind.WATER_INTAKE:
+		_intake()
+	elif kind == Kind.WATER_PURIFIER:
+		_purifier()
 	if v5_enabled:
 		_service_details(kind)
 	for port in layout.ports:
@@ -141,11 +158,132 @@ func build(layout: Dictionary) -> ArrayMesh:
 			if column: colour = [2,3,0,1,0][port.id]
 			if kind in [Kind.CONDENSER,Kind.REBOILER]: colour = (1 if kind == Kind.CONDENSER else 0) if port.circuit == 1 else 3
 			_part("pipe_shaft",position+direction*0.05,Vector3(0.065,1.12,1.12),basis,accents[colour])
+	return _commit()
+
+func _commit() -> ArrayMesh:
 	var result := ArrayMesh.new()
 	for tool: SurfaceTool in surfaces.values():
 		tool.commit(result)
 	surfaces.clear()
 	return result
+
+# Separate decorative mesh. Rust assigns a single owner to each visible span.
+# Sleeves end inside the neighboring bodies, never at or across their centers.
+const WIRE_DIRECTIONS := [Vector3.LEFT, Vector3.RIGHT, Vector3.DOWN, Vector3.UP, Vector3.FORWARD, Vector3.BACK]
+
+func wire_mesh(faces: int, clearance := 0) -> ArrayMesh:
+	surfaces.clear()
+	for i in 6:
+		if not (faces & (1 << i)): continue
+		var axis: Vector3 = WIRE_DIRECTIONS[i]
+		if clearance & (1 << i):
+			_instrument_lead(axis)
+			continue
+		var middle := Vector3.ONE * 0.5 + axis * 0.5
+		_disc(middle,axis,0.043,0.76,12,graphite)
+		for side in [-1,1]:
+			_disc(middle+axis*(0.217*side),axis,0.059,0.09,12,graphite)
+			_disc(middle+axis*(0.184*side),axis,0.061,0.018,12,copper)
+	return _commit()
+
+func _instrument_lead(axis: Vector3) -> void:
+	# Leave the junction on center, then drop below the 22 cm pump display.
+	var center := Vector3.ONE*0.5
+	var start := center+axis*0.29
+	var elbow := center+axis*0.51+Vector3.DOWN*0.19
+	var slope := (elbow-start).normalized()
+	_disc(center+axis*0.257,axis,0.059,0.106,12,graphite)
+	_disc(center+axis*0.27,axis,0.061,0.018,12,copper)
+	_disc((start+elbow)*0.5,slope,0.043,elbow.distance_to(start)+0.036,12,graphite)
+	_disc(elbow+axis*0.163,axis,0.043,0.374,12,graphite)
+	_disc(elbow+axis*0.18,axis,0.052,0.066,12,graphite)
+	_disc(elbow+axis*0.16,axis,0.054,0.016,12,copper)
+
+func _junction() -> void:
+	var center := Vector3.ONE * 0.5
+	_box(center,Vector3.ONE*0.35,graphite)
+	for axis: Vector3 in WIRE_DIRECTIONS:
+		_disc(center+axis*0.182,axis,0.15,0.034,8,steel)
+		_disc(center+axis*0.207,axis,0.122,0.038,16,copper)
+		_disc(center+axis*0.226,axis,0.082,0.024,16,graphite)
+		if v5_enabled:
+			_disc(center+axis*0.238,axis,0.045,0.003,12,copper)
+			_disc(center+axis*0.202,axis,0.127,0.009,8,graphite)
+
+func _generator() -> void:
+	_box(Vector3(0.5,0.077,0.5),Vector3(0.87,0.144,0.79),graphite)
+	_box(Vector3(0.5,0.388,0.5),Vector3(0.738,0.5,0.688),accents[0])
+	_box(Vector3(0.5,0.652,0.5),Vector3(0.692,0.05,0.64),accents[0])
+	for x in [0.102,0.898]:
+		for z in [0.15,0.85]:
+			_disc(Vector3(x,0.404,z),Vector3.UP,0.033,0.576,12,steel)
+			if v5_enabled: _disc(Vector3(x,0.163,z),Vector3.UP,0.041,0.065,8,graphite)
+		_disc(Vector3(x,0.683,0.5),Vector3.BACK,0.033,0.758,12,steel)
+		_disc(Vector3(x,0.683,0.5),Vector3.BACK,0.036,0.31,12,graphite)
+	_disc(Vector3(0.3,0.692,0.34),Vector3.UP,0.097,0.045,12,graphite)
+	_disc(Vector3(0.76,0.788,0.28),Vector3.UP,0.059,0.232,16,steel)
+	_disc(Vector3(0.76,0.93,0.28),Vector3.UP,0.094,0.082,16,graphite)
+	for sign_z in [-1,1]:
+		var outward := Vector3.BACK * float(sign_z)
+		var panel := Vector3(0.5,0.4,0.5)+outward*0.353
+		_box(panel,Vector3(0.65,0.36,0.026),graphite)
+		for i in 5:
+			_box(panel+Vector3(-0.119,0.056*(i-2),0)+outward*0.022,Vector3(0.339,0.026,0.036),steel,Basis(Vector3.RIGHT,0.3*sign_z))
+		var socket := panel+Vector3(0.19,0.043,0)+outward*0.018
+		_disc(socket,outward,0.083,0.031,8,copper)
+		_disc(socket+outward*0.016,outward,0.059,0.012,12,graphite)
+		_box(panel+Vector3(0.19,-0.096,0)+outward*0.021,Vector3(0.128,0.044,0.023),accents[0])
+		if v5_enabled:
+			for dx in [-0.024,0.024]:
+				_disc(socket+Vector3.RIGHT*dx+outward*0.023,outward,0.009,0.006,8,copper)
+			for x in [0.194,0.806]:
+				for y in [0.242,0.558]:
+					_disc(Vector3(x,y,0.5)+outward*0.368,outward,0.011,0.008,6,steel)
+
+func _intake() -> void:
+	var center := Vector3(0.5,0,0.49)
+	_box(Vector3(0.5,0.053,0.5),Vector3(0.786,0.098,0.78),graphite)
+	_disc(center+Vector3.UP*0.144,Vector3.UP,0.343,0.104,24,accents[1])
+	_disc(center+Vector3.UP*0.305,Vector3.UP,0.228,0.226,20,graphite)
+	for i in 16:
+		var frame := Basis(Vector3.UP,TAU*i/16.0)
+		_box(center+frame.z*0.282+Vector3.UP*0.309,Vector3(0.042,0.228,0.049),steel,frame)
+	_disc(center+Vector3.UP*0.422,Vector3.UP,0.316,0.052,24,steel)
+	_disc(center+Vector3.UP*0.565,Vector3.UP,0.322,0.246,32,accents[1])
+	_disc(center+Vector3.UP*0.711,Vector3.UP,0.264,0.06,24,accents[1])
+	for x in [0.351,0.649]:
+		_box(Vector3(x,0.785,0.49),Vector3(0.041,0.114,0.047),steel)
+	_box(Vector3(0.5,0.831,0.49),Vector3(0.339,0.054,0.047),graphite)
+	_disc(Vector3(0.801,0.562,0.49),Vector3.RIGHT,0.116,0.093,16,steel)
+	_disc(Vector3(0.844,0.562,0.49),Vector3.RIGHT,0.081,0.012,16,graphite)
+	if v5_enabled:
+		_disc(center+Vector3.UP*0.303,Vector3.UP,0.314,0.028,24,accents[1])
+		_bolts(center+Vector3.UP*0.69,Vector3.UP,0.292,8,0.015)
+
+func _purifier() -> void:
+	_box(Vector3(0.5,0.461,0.308),Vector3(0.788,0.894,0.36),accents[3])
+	_box(Vector3(0.5,0.486,0.512),Vector3(0.082,0.702,0.096),graphite)
+	_disc(Vector3(0.5,0.5,0.596),Vector3.BACK,0.061,0.132,12,graphite)
+	_box(Vector3(0.5,0.776,0.568),Vector3(0.742,0.152,0.274),porcelain)
+	for x in [0.308,0.692]:
+		var axis := Vector3(x,0,0.672)
+		_disc(axis+Vector3.UP*0.425,Vector3.UP,0.152,0.54,24,porcelain)
+		_disc(axis+Vector3.UP*0.148,Vector3.UP,0.118,0.053,20,steel)
+		_disc(axis+Vector3.UP*0.205,Vector3.UP,0.162,0.046,24,accents[1])
+		_disc(axis+Vector3.UP*0.691,Vector3.UP,0.18,0.102,24,accents[1])
+		_box(axis+Vector3(0,0.443,0.152),Vector3(0.078,0.212,0.012),accents[1 if x < 0.5 else 3])
+		if v5_enabled:
+			for i in 12:
+				var frame := Basis(Vector3.UP,TAU*i/12)
+				_box(axis+frame.z*0.18+Vector3.UP*0.69,Vector3(0.016,0.082,0.014),accents[1],frame)
+	var dial := Vector3(0.5,0.746,0.787)
+	_disc(dial,Vector3.BACK,0.109,0.168,24,graphite)
+	_disc(dial+Vector3.BACK*0.084,Vector3.BACK,0.085,0.008,24,porcelain)
+	_box(dial+Vector3(0.021,0.021,0.09),Vector3(0.012,0.091,0.004),accents[0],Basis(Vector3.BACK,-PI/4))
+	if v5_enabled:
+		for i in 9:
+			var frame := Basis(Vector3.BACK,(i-4)*PI/6)
+			_box(dial+Vector3.BACK*0.089+frame.y*0.071,Vector3(0.006,0.014,0.003),graphite,frame)
 
 func _vessel(layout: Dictionary) -> void:
 	var kind: int = layout.kind

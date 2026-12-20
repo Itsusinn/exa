@@ -2,7 +2,9 @@ extends SceneTree
 ## Authored geometry must fit Rust collision, including every tank/column size,
 ## every feed level, and all pipe/tee/pump orientations. No world save is opened.
 const Models = preload("res://src/industry_models.gd")
-const NAMES := ["储罐","管道","泵","阀门","密闭罐","双流换热器","管架","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通"]
+const NAMES := ["储罐","管道","泵","阀门","密闭罐","双流换热器","管架","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通","燃料发电机","电缆","取水机","净水器"]
+const LEGACY_LAYOUTS := 908
+const UTILITIES := [Models.Kind.GENERATOR,Models.Kind.CABLE,Models.Kind.WATER_INTAKE,Models.Kind.WATER_PURIFIER]
 var failed := false
 var checked := 0
 var library = Models.new()
@@ -30,11 +32,17 @@ func verify(request: Dictionary) -> ArrayMesh:
 	var mesh: ArrayMesh = library.build(layout)
 	check(mesh.get_surface_count() > 0,"model has surfaces: "+str(request))
 	var bounds: Array[AABB] = []
-	for box in layout.get("collision_boxes",[]): bounds.append(AABB(box.min,box.max-box.min).grow(0.001))
+	var tolerance := 0.00001 if request.kind in UTILITIES else 0.001
+	for box in layout.get("collision_boxes",[]): bounds.append(AABB(box.min,box.max-box.min).grow(tolerance))
 	var outside := 0
 	var first := Vector3.ZERO
+	var finishes := []
 	for surface in range(mesh.get_surface_count()):
 		check(mesh.surface_get_material(surface) != null,"authored material retained")
+		if request.kind in UTILITIES:
+			var finish := mesh.surface_get_material(surface) as StandardMaterial3D
+			check(finish != null and finish.albedo_color.a == 1.0,"opaque industrial finish")
+			finishes.append(finish.resource_name.replace(" ","_"))
 		var arrays := mesh.surface_get_arrays(surface)
 		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 		for index in range(arrays[Mesh.ARRAY_VERTEX].size()):
@@ -49,6 +57,14 @@ func verify(request: Dictionary) -> ArrayMesh:
 				if outside == 0: first = vertex
 				outside += 1
 	check(outside == 0,"%d vertices outside shared collision at %s: %s" % [outside,first,request])
+	if request.kind in UTILITIES:
+		check(layout.kind == request.kind and layout.axis == 0 and layout.ports.is_empty(),"single orientation without pipe nozzles")
+		check(layout.diameter == 1 and layout.height == 1 and not bounds.is_empty(),"one occupied cell with positive collision")
+		var signature := [
+			["Warm_process","Cast_graphite","Brushed_stainless"],["Safety_brass","Cast_graphite"],
+			["Cool_process","Brushed_stainless"],["Gauge_porcelain","Cool_process","Marine_enamel"]]
+		for name in signature[request.kind-12]:
+			check(name in finishes,"recognition finish %s on kind %d" % [name,request.kind])
 	# Every flange begins at its Rust port and points into the occupied footprint.
 	for port in layout.get("ports",[]):
 		check(mesh.get_aabb().grow(0.001).has_point(port.position),"port endpoint retained")
@@ -57,7 +73,7 @@ func verify(request: Dictionary) -> ArrayMesh:
 
 static func check_registry(source: GameBridge, registered: bool, verify_mapping: Callable) -> void:
 	# Before joining a world the bridge has no server item registry.
-	var ids := ["tank","pipe","pump","valve","vessel","heat_exchanger","pipe_rack","column","reflux_column","condenser","reboiler","tee"]
+	var ids := ["tank","pipe","pump","valve","vessel","heat_exchanger","pipe_rack","column","reflux_column","condenser","reboiler","tee","utility/generator","utility/cable","utility/intake","utility/purifier"]
 	for id in NAMES.size():
 		var layout := source.equipment_model_layout(input(id,0,2,3,[],specification(2,6,3)))
 		var expected: String = NAMES[id] if registered else "exa:"+ids[id]
@@ -67,9 +83,14 @@ func run() -> void:
 	bridge = GameBridge.new()
 	root.add_child(bridge)
 	check_registry(bridge,false,check)
+	var old_ids := [Models.Kind.TANK,Models.Kind.PIPE,Models.Kind.PUMP,Models.Kind.VALVE,Models.Kind.VESSEL,
+		Models.Kind.HEAT_EXCHANGER,Models.Kind.PIPE_RACK,Models.Kind.COLUMN,Models.Kind.REFLUX_COLUMN,
+		Models.Kind.CONDENSER,Models.Kind.REBOILER,Models.Kind.TEE]
+	check(old_ids == range(12),"stable original IDs")
+	check(Models.Kind.size() == 16 and UTILITIES == [12,13,14,15],"stable utility IDs")
 	for id in NAMES.size():
 		var layout := bridge.equipment_model_layout(input(id,0,2,3,[],specification(2,6,3)))
-		check(layout.get("axis_count") == [1,3,3,3,1,1,3,1,1,1,1,12][id],"rotation count: "+NAMES[id])
+		check(layout.get("axis_count") == [1,3,3,3,1,1,3,1,1,1,1,12,1,1,1,1][id],"rotation count: "+NAMES[id])
 		check(layout.get("tank") == (id in [0,4]) and layout.get("planning") == (id in [7,8]),"construction capabilities: "+NAMES[id])
 		check(layout.get("assembly_check") == (id in [5,7,8]) and layout.get("thermal_control") == (id in [5,9,10]) and layout.get("process_unit") == (id in [9,10,11]),"process capabilities: "+NAMES[id])
 	verify_finishes()
@@ -97,6 +118,12 @@ func run() -> void:
 		for axis in range(3): verify(input(kind,axis))
 	for axis in [0,2]: verify(input(6,axis))
 	for kind in [5,9,10]: verify(input(kind))
+	check(checked == LEGACY_LAYOUTS,"all original layouts")
+	for kind in UTILITIES:
+		verify(input(kind))
+		check(bridge.equipment_model_layout(input(kind,1)).is_empty(),"reject utility rotation")
+	check(bridge.equipment_model_layout(input(16)).is_empty(),"reject unknown kind")
+	check(checked == LEGACY_LAYOUTS+UTILITIES.size(),"all original and utility layouts")
 	print("BLENDER_MODELS_CHECKED=",checked)
 	bridge.queue_free()
 	await process_frame

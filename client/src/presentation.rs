@@ -7,6 +7,8 @@ pub use exa_simulation::equipment::{
 };
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 
+pub mod wiring;
+
 /// Identity of a *committed* all-air section. A halo edit cannot expose a
 /// face in air. Replacement, including unload/reload at the same coordinates,
 /// must still pass through the normal upload and coverage handoff.

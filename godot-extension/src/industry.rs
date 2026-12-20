@@ -104,6 +104,46 @@ impl GameBridge {
             })
     }
 
+    /// Pure rendering query. Dictionary keys are exact near-snapshot cell
+    /// origins. A nonempty preview queries just six neighbors of the ghost.
+    #[func]
+    fn equipment_wire_faces(
+        &self,
+        origins: VarDictionary,
+        preview: VarDictionary,
+    ) -> VarDictionary {
+        let mut masks = VarDictionary::new();
+        if origins.len() > exa_protocol::MAX_EQUIPMENT {
+            return masks;
+        }
+        let at = |[x, y, z]: [i32; 3]| {
+            equipment_kind(origins.get(Vector3i::new(x, y, z))?.try_to::<i32>().ok()?)
+        };
+        let ghost = !preview.is_empty();
+        let mut append = |position: Variant, id: Variant| {
+            let Ok(p) = position.try_to::<Vector3i>() else {
+                return;
+            };
+            let Some(kind) = id.try_to::<i32>().ok().and_then(equipment_kind) else {
+                return;
+            };
+            let mask = presentation::wiring::faces([p.x, p.y, p.z], kind, ghost, at);
+            if mask != 0 {
+                masks.set(p, i32::from(mask));
+            }
+        };
+        if ghost {
+            if let (Some(position), Some(kind)) = (preview.get("origin"), preview.get("kind")) {
+                append(position, kind);
+            }
+        } else {
+            for (position, kind) in origins.iter_shared() {
+                append(position, kind);
+            }
+        }
+        masks
+    }
+
     #[func]
     fn equipment_state(&self) -> VarArray {
         self.session

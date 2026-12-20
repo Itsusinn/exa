@@ -21,11 +21,15 @@ func geometry() -> void:
 	var view = scene.industry
 	var ghost: MeshInstance3D = view.preview
 	check(ghost.gi_mode == GeometryInstance3D.GI_MODE_DISABLED and ghost.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "preview cannot bake or cast shadows")
-	for kind in [Kind.TANK, Kind.HEAT_EXCHANGER, Kind.TEE, Kind.PIPE, Kind.PUMP, Kind.PIPE_RACK]:
+	for kind in [Kind.TANK, Kind.HEAT_EXCHANGER, Kind.TEE, Kind.PIPE, Kind.PUMP, Kind.PIPE_RACK,
+			Kind.GENERATOR, Kind.CABLE, Kind.WATER_INTAKE, Kind.WATER_PURIFIER]:
 		var axes := 12 if kind == Kind.TEE else (3 if kind in [Kind.PIPE, Kind.PUMP] else 1)
 		for axis in axes:
 			var mesh: Mesh = view.shape_mesh(scene, kind, axis, [], 6, 12)
 			var guides = view.guides[mesh]
+			if kind >= Kind.GENERATOR:
+				check(guides.size == Vector3.ONE and guides.ports.is_empty(),"single-cell utility footprint")
+				check(mesh == view.shape_mesh(scene, kind, axis, [], 6, 12) and mesh.get_surface_count() > 0,"cached utility ghost")
 			if kind == Kind.TANK: check(guides.size == Vector3(6,12,6), "tank footprint")
 			if kind == Kind.HEAT_EXCHANGER: check(guides.size == Vector3(2,1,3), "rectangular footprint")
 			var materials := []
