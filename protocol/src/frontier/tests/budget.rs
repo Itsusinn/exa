@@ -7,6 +7,7 @@ use exa_codec::frame::MAX_BODY;
 
 const PLAYERS: usize = 16;
 const NPCS: usize = 10_000;
+mod combined;
 
 fn sample() -> (PublicScene, Snapshot3d) {
     let mut residents = Vec::new();
