@@ -2,7 +2,7 @@
 mod audit;
 mod images;
 pub mod records;
-mod window;
+pub mod window;
 
 use anyhow::{ensure, Context, Result};
 use exa_render_scene::Package;
@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn inventory(dir: &Path, expected: &BTreeSet<String>) -> Result<()> {
+pub fn inventory(dir: &Path, expected: &BTreeSet<String>) -> Result<()> {
     let mut remaining = expected.clone();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -112,6 +112,10 @@ fn run(
         ("wgpu", wg, w.as_ref(), mode),
     ] {
         let Some(r) = r else { continue };
+        ensure!(
+            r.get("benchmark").is_none(),
+            "benchmark records require a separate audit"
+        );
         fields(
             r,
             &json!({"fingerprint":p.fingerprint(),"geometry_sha256":m.geometry_sha256,
@@ -179,6 +183,7 @@ fn run(
                 .with_context(key)?;
             for (row, summary, present) in [(&l, &g, false), (&r, &w, window)] {
                 if let (Some(row), Some(summary)) = (row, summary) {
+                    ensure!(row.get("pass").is_none(), "unexpected benchmark row");
                     ensure!(
                         number(row, "start_us")? >= number(summary, "load_us")?,
                         "batch before load"
@@ -246,22 +251,14 @@ fn run(
     ensure!(capture != a.samples.is_empty(), "invalid sample count");
     let mut failures = 0;
     for s in a.samples {
-        let mut stats = if let Some(dir) = wg {
-            images::compare(
-                gd.context("missing Godot")?,
-                dir,
-                out,
-                &s.name,
-                m.viewport,
-                s.full,
-                probe,
-            )
-            .with_context(|| s.name.clone())?
+        let mut stats = if let (Some(dir), Some(godot)) = (wg, gd) {
+            images::compare(godot, dir, out, &s.name, m.viewport, s.full, probe)
+                .with_context(|| s.name.clone())?
         } else {
             images::decode(
-                &fs::read(gd.context("missing Godot")?.join(&s.name))?,
+                &fs::read(gd.or(wg).context("missing capture")?.join(&s.name))?,
                 m.viewport,
-                false,
+                wg.is_some(),
             )?;
             json!({"passed":true,"decoded":true})
         };

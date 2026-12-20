@@ -37,7 +37,7 @@ impl<'a> Scene<'a> {
         f: &Frame,
         b: &Batch,
         pending: Vec<Mesh<'a>>,
-    ) -> Result<Vec<usize>> {
+    ) -> Result<()> {
         for mesh in pending {
             ensure!(
                 mesh.resource.session == f.session
@@ -62,10 +62,10 @@ impl<'a> Scene<'a> {
         // Only this thread can observe the cut. Nothing is drawn until the audit succeeds.
         renderer.publish_camera(gpu, package, f);
         self.visible.clone_from(&b.visible);
-        self.retire(&b.release)
+        Ok(())
     }
 
-    fn retire(&mut self, ids: &[usize]) -> Result<Vec<usize>> {
+    pub fn retire(&mut self, ids: &[usize]) -> Result<Vec<usize>> {
         ids.iter()
             .map(|id| {
                 self.live
@@ -108,6 +108,23 @@ impl<'a> Scene<'a> {
         }
         audit.far_resources = far.len();
         ensure!(far_indices == b.coverage.vertices);
+        let (audit, selected) = self.selection(b, audit, Some(f.center))?;
+        audit
+            .coverage
+            .check(&b.coverage, if last { f.gate } else { None }, far.len())?;
+        Ok((audit, selected))
+    }
+
+    pub fn observe(&self, b: &Batch) -> Result<(Audit, Vec<&Mesh<'a>>)> {
+        self.selection(b, Audit::default(), None)
+    }
+
+    fn selection(
+        &self,
+        b: &Batch,
+        mut audit: Audit,
+        center: Option<[i32; 2]>,
+    ) -> Result<(Audit, Vec<&Mesh<'a>>)> {
         let mut selected = Vec::new();
         let mut cut = Cut::default();
         for id in &self.visible {
@@ -120,7 +137,7 @@ impl<'a> Scene<'a> {
             if matches!(mesh.resource.key, Key::Gallery { .. }) {
                 audit.gallery_instances += mesh.instances;
                 audit.gallery_triangles += triangles * mesh.instances;
-            } else if !b.fallback.contains(id) {
+            } else if center.is_some() && !b.fallback.contains(id) {
                 cut.add(mesh.id, &mesh.resource.key, triangles)?;
             }
         }
@@ -128,10 +145,9 @@ impl<'a> Scene<'a> {
         if audit.gallery_instances > 0 {
             ensure!(audit.gallery_instances == 24 && audit.gallery_triangles == 129280);
         }
-        audit.coverage = cut.measure(f.center)?;
-        audit
-            .coverage
-            .check(&b.coverage, if last { f.gate } else { None }, far.len())?;
+        if let Some(center) = center {
+            audit.coverage = cut.measure(center)?;
+        }
         Ok((audit, selected))
     }
 }

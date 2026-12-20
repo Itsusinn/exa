@@ -247,7 +247,7 @@ pub fn run(
     let desk = Desktop::create(desktop)?;
     let mut expected = None;
     if let Some(m) = monitor.as_deref_mut() {
-        if report["mode"] == "no-readback" {
+        if report["host"] == "godot" {
             match godot_image(app) {
                 Ok(path) => expected = Some(path),
                 Err(e) => m.fail(e.context("expected Godot engine")),
@@ -344,7 +344,7 @@ pub fn run(
     report["pid"] = json!(pid);
     let start = Instant::now();
     if let Some(m) = monitor.as_deref_mut() {
-        if report["mode"] == "window" {
+        if report["host"] == "wgpu" {
             m.bind(&process, app);
         }
     }
@@ -427,9 +427,17 @@ pub fn run(
     report["exit"] = json!(status);
     std::fs::write(dir.join("exit.txt"), format!("{status}\n"))?;
     ensure!(status == 0, "launcher exit {status}");
+    if report["host"] == "wgpu" && report["mode"] == "capture" {
+        ensure!(state.gui.is_none(), "unexpected visible offscreen window");
+        return Ok(());
+    }
     let (gui_pid, gui) = state
         .gui
         .context("no visible job window on isolated desktop")?;
+    ensure!(
+        (gui_pid == pid) == (report["host"] == "wgpu"),
+        "unexpected window owner"
+    );
     let code = exit(&gui)?;
     report["window_pid"] = json!(gui_pid);
     report["window_exit"] = json!(code);

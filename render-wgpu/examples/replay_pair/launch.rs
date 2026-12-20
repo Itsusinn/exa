@@ -1,4 +1,5 @@
 use crate::{
+    bench,
     comparison::{self, records},
     native, sampling,
 };
@@ -110,7 +111,7 @@ fn host<'a>(kind: &str, mode: &'a str, file: &str) -> Result<Host<'a>> {
         {
             true
         }
-        ("wgpu", "window" | "window-check") if name == "exa-render-wgpu.exe" => false,
+        ("wgpu", "window" | "window-check" | "capture") if name == "exa-render-wgpu.exe" => false,
         _ => bail!("unsupported R10 host, executable or mode"),
     };
     Ok(Host { godot, mode, exe })
@@ -123,6 +124,7 @@ struct Run<'a> {
     root: &'a Path,
     adapter: &'a str,
     sample: bool,
+    bench: bool,
 }
 
 impl Run<'_> {
@@ -163,10 +165,17 @@ impl Run<'_> {
             ]);
         }
         args.extend([path(self.input)?, self.p.fingerprint(), path(&out)?, h.mode]);
+        if self.bench {
+            args.push("--bench-v1");
+        }
         let cmd = command(&args)?;
         fs::write(dir.join("launch.log"), format!("{desktop} {cmd}\n"))?;
         let mut report = json!({"mode":h.mode,"desktop":desktop,"command":args,"run":path(&dir)?,
             "adapter":self.adapter,"timeout_seconds":native::LIMIT,"timeout":false,"exit":null,"stdout":"stdout.log","result":"out/result.json","passed":false});
+        report["host"] = json!(if h.godot { "godot" } else { "wgpu" });
+        if self.bench {
+            report["benchmark"] = json!(bench::VERSION);
+        }
         let mut monitor = self.sample.then(|| sampling::Monitor::new(self.adapter));
         let launched = native::run(
             exe,
@@ -187,8 +196,11 @@ impl Run<'_> {
         let status = launched.and_then(|()| {
             let r = records::result(&out)?;
             records::fields(&r["graphics"], &json!({"adapter":self.adapter}))?;
-            if !h.godot {
+            if !h.godot && h.mode != "capture" {
                 ensure!(r["window"]["desktop"] == desktop, "wrong desktop");
+            }
+            if self.bench {
+                return bench::verify(self.p, &out, &r, &report, h.godot);
             }
             let audit = dir.join("audit");
             fs::create_dir(&audit)?;
@@ -216,13 +228,42 @@ fn save(file: &Path, report: &mut Value, status: &Result<()>) -> Result<()> {
     Ok(())
 }
 
+fn options(mut args: &[String]) -> Result<(bool, bool, &[String])> {
+    let (mut sample, mut bench) = (false, false);
+    while let Some(arg) = args.first().filter(|s| s.starts_with("--")) {
+        match arg.as_str() {
+            "--bench" if !bench => bench = true,
+            "--sample" if !sample => sample = true,
+            _ => bail!("unknown or repeated option {arg}"),
+        }
+        args = &args[1..];
+    }
+    Ok((sample, bench, args))
+}
+
+fn modes(hosts: &[Host], sample: bool, bench: bool) -> Result<()> {
+    ensure!(
+        !(sample || bench)
+            || hosts
+                .iter()
+                .all(|h| matches!(h.mode, "no-readback" | "window")),
+        "--bench and --sample require no-readback or window"
+    );
+    if let [a, b] = hosts {
+        ensure!(
+            a.godot != b.godot && a.mode != "capture" && b.mode != "capture",
+            "pairs require Godot no-readback and one wgpu window mode"
+        );
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [input, sha, dest, rest @ ..] = args.as_slice() else {
-        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check WGPU_EXE]");
+        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--bench] [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check|capture WGPU_EXE]");
     };
-    let sample = rest.first().is_some_and(|s| s == "--sample");
-    let rest = &rest[usize::from(sample)..];
+    let (sample, bench, rest) = options(rest)?;
     ensure!(
         matches!(rest.len(), 3 | 6),
         "supply one or two host triples"
@@ -233,19 +274,7 @@ pub fn run() -> Result<()> {
         .iter()
         .map(|[kind, mode, file]| host(kind, mode, file))
         .collect::<Result<Vec<_>>>()?;
-    ensure!(
-        !sample
-            || hosts
-                .iter()
-                .all(|h| matches!(h.mode, "no-readback" | "window")),
-        "--sample requires no-readback or window"
-    );
-    if let [a, b] = &hosts[..] {
-        ensure!(
-            a.godot != b.godot && a.mode != "capture" && b.mode != "capture",
-            "pairs require Godot no-readback and one wgpu window mode"
-        );
-    }
+    modes(&hosts, sample, bench)?;
     let adapter = env::var("EXA_R10_ADAPTER").context("set full EXA_R10_ADAPTER")?;
     ensure!(!adapter.trim().is_empty(), "missing hardware adapter");
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -268,9 +297,13 @@ pub fn run() -> Result<()> {
         root: &root,
         adapter: &adapter,
         sample,
+        bench,
     };
     let mut report = json!({"passed":false,"adapter":adapter,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "order":hosts.iter().map(|h|h.mode).collect::<Vec<_>>(),"paired":hosts.len()==2});
+    if bench {
+        report["benchmark"] = json!(bench::VERSION);
+    }
     let mut available = true;
     let status = (|| {
         let (mut gd, mut wg) = (None, None);
@@ -285,7 +318,7 @@ pub fn run() -> Result<()> {
                 wg = Some((out, h.mode));
             }
         }
-        if let (Some(g), Some((w, mode))) = (gd, wg) {
+        if let (false, Some(g), Some((w, mode))) = (bench, gd, wg) {
             let dest = root.join("audit");
             fs::create_dir(&dest)?;
             comparison::verify(&p, Some(&g), Some(&w), mode, None, &dest)?;
@@ -306,6 +339,34 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_uncapped_window_paths_for_bench() {
+        for flags in [["--sample", "--bench"], ["--bench", "--sample"]] {
+            assert_eq!(
+                options(&flags.map(String::from)).unwrap(),
+                (true, true, &[][..])
+            );
+        }
+        assert!(options(&["--bench".into(), "--bench".into()]).is_err());
+        for mode in [
+            "capture",
+            "probe",
+            "window-check",
+            "offscreen",
+            "no-readback",
+            "window",
+        ] {
+            let h = Host {
+                godot: mode == "no-readback",
+                mode,
+                exe: PathBuf::new(),
+            };
+            assert_eq!(
+                modes(&[h], false, true).is_ok(),
+                matches!(mode, "no-readback" | "window")
+            );
+        }
+    }
     #[test]
     fn fixed_arguments_and_private_environment() {
         assert_eq!(command(&["a b", "a&b"]).unwrap(), r#""a b" "a&b""#);

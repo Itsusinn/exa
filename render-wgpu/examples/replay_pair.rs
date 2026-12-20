@@ -1,5 +1,8 @@
 //! Serial R10 desktop replays. Never falls back to the input desktop.
 #[cfg(windows)]
+#[path = "replay_pair/bench.rs"]
+mod bench;
+#[cfg(windows)]
 #[path = "compare/mod.rs"]
 mod comparison;
 #[cfg(windows)]

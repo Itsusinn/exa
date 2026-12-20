@@ -396,7 +396,7 @@ fn verify_binding(
             && report["window_pid"] == early.pid
             && report["exit"] == 0
             && report["window_exit"] == 0
-            && (report["mode"] == "window") == (report["pid"] == report["window_pid"]),
+            && (report["host"] == "wgpu") == (report["pid"] == report["window_pid"]),
         "process binding or exit"
     );
     Ok(())
@@ -494,6 +494,9 @@ impl Monitor {
             "early_process":self.early,"image":self.image,"window_process":self.window,"bound":self.bound,
             "launch":self.launch,"discovery":self.discovery,"job_empty":self.job_empty,
             "interval_ms":INTERVAL_MS,"paths":counters::PATHS});
+        if let Some(version) = report.get("benchmark") {
+            result["benchmark"] = version.clone();
+        }
         let status = (|| -> Result<()> {
             drop(self.sender);
             if let Some(error) = self.error {
@@ -560,8 +563,7 @@ mod tests {
     }
     #[test]
     fn same_window_process_required() {
-        let mut report =
-            json!({"pid":1,"window_pid":2,"mode":"no-readback","exit":0,"window_exit":0});
+        let mut report = json!({"pid":1,"window_pid":2,"host":"godot","exit":0,"window_exit":0});
         let engine = Identity {
             pid: 2,
             created_filetime_100ns: 15,
@@ -578,7 +580,7 @@ mod tests {
         assert!(verify_binding(reused, reused, times, &report).is_err());
         report["window_pid"] = json!(1);
         assert!(verify_binding(wrapper, wrapper, times, &report).is_err());
-        report["mode"] = json!("window");
+        report["host"] = json!("wgpu");
         assert!(verify_binding(wrapper, wrapper, times, &report).is_ok());
         report["window_exit"] = json!(1);
         assert!(verify_binding(wrapper, wrapper, times, &report).is_err());

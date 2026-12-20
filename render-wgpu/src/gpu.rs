@@ -1,3 +1,4 @@
+use crate::bench::UploadMeter;
 use anyhow::{ensure, Context, Result};
 use exa_render_scene::{Frame, Key, Material, Package, Resource};
 use serde_json::{json, Value};
@@ -93,7 +94,7 @@ impl Gpu {
         self.check()
     }
 
-    fn buffer(&self, data: &[u8], usage: B) -> Result<w::Buffer> {
+    fn buffer(&self, data: &[u8], usage: B, meter: &mut UploadMeter) -> Result<w::Buffer> {
         let size = data.len() as u64;
         let buffer = self.device.create_buffer(&w::BufferDescriptor {
             label: None,
@@ -102,7 +103,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
         ensure!(size > 0 && buffer.size() == size && buffer.usage().contains(usage));
-        self.queue.write_buffer(&buffer, 0, data);
+        meter.write(|| self.queue.write_buffer(&buffer, 0, data));
         Ok(buffer)
     }
 }
@@ -127,7 +128,13 @@ pub struct Mesh<'a> {
 }
 
 impl<'a> Mesh<'a> {
-    pub fn upload(gpu: &Gpu, renderer: &Renderer, package: &'a Package, id: usize) -> Result<Self> {
+    pub fn upload(
+        gpu: &Gpu,
+        renderer: &Renderer,
+        package: &'a Package,
+        id: usize,
+        meter: &mut UploadMeter,
+    ) -> Result<Self> {
         let manifest = package.manifest();
         let resource = &manifest.resources[id];
         let mut surfaces = Vec::new();
@@ -136,9 +143,9 @@ impl<'a> Mesh<'a> {
             let p = package.planes(sid).context("missing geometry")?;
             let s = &manifest.surfaces[sid];
             let mut vertices = vec![
-                gpu.buffer(p.positions, B::VERTEX)?,
-                gpu.buffer(p.normals, B::VERTEX)?,
-                gpu.buffer(p.uv, B::VERTEX)?,
+                gpu.buffer(p.positions, B::VERTEX, meter)?,
+                gpu.buffer(p.normals, B::VERTEX, meter)?,
+                gpu.buffer(p.uv, B::VERTEX, meter)?,
             ];
             if let (Key::Gallery { translations, .. }, Material::Industrial { albedo_linear, .. }) =
                 (&resource.key, &s.material)
@@ -147,16 +154,16 @@ impl<'a> Mesh<'a> {
                     let [r, g, b, a] = *albedo_linear;
                     [x, y, z, r, g, b, a]
                 });
-                let buffer = gpu.buffer(bytemuck::cast_slice(&data), B::VERTEX)?;
+                let buffer = gpu.buffer(bytemuck::cast_slice(&data), B::VERTEX, meter)?;
                 instances = buffer.size() as usize / 28;
                 ensure!(instances == translations.len());
                 vertices.push(buffer);
             } else {
-                vertices.push(gpu.buffer(p.colors, B::VERTEX)?);
-                vertices.push(gpu.buffer(p.uv2, B::VERTEX)?);
+                vertices.push(gpu.buffer(p.colors, B::VERTEX, meter)?);
+                vertices.push(gpu.buffer(p.uv2, B::VERTEX, meter)?);
                 instances = 1;
             }
-            let indices = gpu.buffer(p.indices, B::INDEX)?;
+            let indices = gpu.buffer(p.indices, B::INDEX, meter)?;
             ensure!(
                 indices.size() == (s.indices * 4) as u64
                     && vertices[0].size() == (s.vertices * 12) as u64
@@ -170,7 +177,7 @@ impl<'a> Mesh<'a> {
             .filter(|_| instances > 0)
             .map(|layout| {
                 let first = u32::try_from(id * 4 + 1)?;
-                let buffer = gpu.buffer(&first.to_le_bytes(), B::UNIFORM)?;
+                let buffer = gpu.buffer(&first.to_le_bytes(), B::UNIFORM, meter)?;
                 Ok::<_, anyhow::Error>(gpu.device.create_bind_group(&w::BindGroupDescriptor {
                     label: Some("probe resource"),
                     layout,

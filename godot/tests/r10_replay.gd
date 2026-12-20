@@ -22,6 +22,12 @@ var live: Dictionary[int, Receipt] = {}
 var manifest: Dictionary
 var output: String
 var capture := false
+var bench := false
+var iteration := 0
+var upload_api_calls := 0
+var upload_api_us := 0
+var passes := []
+var startup := _anchor()
 var images := {}
 var rows := []
 var partial := false
@@ -32,6 +38,14 @@ var report := {
 	"passed": false, "uploads": 0, "empty": 0, "upload_triangles": 0, "released": 0,
 	"gallery_instances": 0, "steps": 0,
 }
+
+
+func _anchor() -> Dictionary:
+	var before := Time.get_ticks_usec()
+	var unix_seconds := Time.get_unix_time_from_system()
+	var after := Time.get_ticks_usec()
+	# Integer microseconds fit exactly below 2^53. Do not JSON-encode epoch seconds.
+	return {"before_us": before, "unix_us": roundi(unix_seconds * 1000000.0), "after_us": after}
 
 
 func _initialize() -> void:
@@ -52,7 +66,8 @@ func _process(_delta: float) -> bool:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 4 or args[3] not in ["capture", "no-readback"]:
+	bench = args.size() == 5 and args[4] == "--bench-v1" and args[3] == "no-readback"
+	if (args.size() != 4 and not bench) or args[3] not in ["capture", "no-readback"]:
 		_finish("expected PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback")
 		return
 	var dest := args[2].replace("\\", "/").simplify_path()
@@ -65,8 +80,14 @@ func _run() -> void:
 	capture = args[3] == "capture"
 	report.mode = args[3]
 	report.fingerprint = args[1]
-	# Bound idle redraws during loading. Restore uncapped rendering before the replay.
-	Engine.max_fps = 60
+	# Only the ordinary audit caps idle redraws while loading.
+	Engine.max_fps = 0 if bench else 60
+	if bench:
+		report.benchmark = "r10-d1b-v1"
+		report.pid = OS.get_process_id()
+		report.passes = passes
+		report.startup = startup
+		report.load_begin = _anchor()
 	var start := Time.get_ticks_usec()
 	if loader.start(Data.read_package.bind(args[0], args[1])) != OK:
 		_finish("loader start")
@@ -75,6 +96,8 @@ func _run() -> void:
 		await process_frame
 	var loaded: Variant = loader.wait_to_finish()
 	report.load_us = Time.get_ticks_usec() - start
+	if bench:
+		report.load_end = _anchor()
 	if not loaded is Dictionary or loaded.has("error"):
 		_finish(loaded.error if loaded is Dictionary else "loader failed")
 		return
@@ -84,16 +107,48 @@ func _run() -> void:
 		_finish("requires a Windows Forward+ Vulkan window at 1280x800")
 		return
 	await RenderingServer.frame_post_draw
+	if bench:
+		report.initialized = _anchor()
+	for n in (4 if bench else 1):
+		iteration = n + 1
+		var first := rows.size()
+		if bench:
+			for key in ["uploads", "empty", "upload_triangles", "released", "gallery_instances", "steps"]:
+				report[key] = 0
+			passes.append({"pass": iteration, "begin": _anchor()})
+		var error: String = await _pass()
+		if not error.is_empty():
+			_finish(error)
+			return
+		if bench:
+			var p: Dictionary = passes.back()
+			p.batches = rows.size() - first
+			for key in ["uploads", "empty", "upload_triangles", "released", "gallery_instances",
+					"steps", "close", "remaining_ids", "remaining_objects"]:
+				p[key] = report[key]
+				report.erase(key)
+			p.closed = _anchor()
+		# A separate empty redraw after each close, never between batches.
+		await RenderingServer.frame_post_draw
+		if bench:
+			passes.back().blank_draw_frame = Engine.get_frames_drawn()
+			passes.back().reset = _anchor()
+	if bench:
+		report.finished = _anchor()
+	_finish("")
+
+
+func _pass() -> String:
 	for frame: Dictionary in manifest.frames:
 		if frame.tick != report.steps or frame.fov_y_deg != 72 or frame.batches.is_empty():
-			_finish("frame header")
-			return
+			return "frame header"
 		for i in frame.batches.size():
 			await process_frame
 			if not await _batch(frame, i):
-				_finish("batch %d.%d failed" % [frame.tick, i])
-				return
+				return "batch %d.%d failed" % [frame.tick, i]
 		report.steps += 1
+	if bench:
+		passes.back().end = _anchor()
 	for item: Receipt in live.values():
 		for node in item.nodes:
 			node.hide()
@@ -104,11 +159,10 @@ func _run() -> void:
 	report.remaining_objects = world.get_child_count() - 1
 	if closed != PackedInt32Array(manifest.close) or not live.is_empty() \
 			or world.get_child_count() != 1 or report.uploads != manifest.resources.size() \
-			or report.gallery_instances != 24 or not partial or flight_center.is_empty():
-		_finish("close or route totals")
-		return
-	await RenderingServer.frame_post_draw
-	_finish("")
+			or report.uploads != report.released + closed.size() or report.gallery_instances != 24 \
+			or (not bench and (not partial or flight_center.is_empty())):
+		return "close or route totals"
+	return ""
 
 
 func _setup() -> bool:
@@ -174,7 +228,11 @@ func _build(id: int, frame: Dictionary) -> Receipt:
 			paint.set_shader_parameter("albedo_linear", Vector3(c[0], c[1], c[2]))
 		var flags := 0 if gallery else (
 			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		var before := Time.get_ticks_usec() if bench else 0
 		item.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s.arrays, [], {}, flags)
+		if bench:
+			upload_api_us += Time.get_ticks_usec() - before
+			upload_api_calls += 1
 		if item.mesh.get_surface_count() != i + 1:
 			return null
 		item.mesh.surface_set_material(i, paint)
@@ -223,6 +281,9 @@ func _release(ids: Array) -> PackedInt32Array:
 
 
 func _publish(frame: Dictionary, batch: Dictionary, row: Dictionary) -> bool:
+	upload_api_calls = 0
+	upload_api_us = 0
+	var empty_before: int = report.empty
 	var receipts := PackedInt32Array()
 	var triangles := 0
 	for id in PackedInt32Array(batch.upload):
@@ -247,10 +308,20 @@ func _publish(frame: Dictionary, batch: Dictionary, row: Dictionary) -> bool:
 
 	# No yield between switching the camera, visibility and retiring old instances.
 	var selected := {}
+	var visible_triangles := 0
+	var visible_objects := 0
+	var gallery := 0
 	for id in PackedInt32Array(batch.visible):
 		if not live.has(id) or selected.has(id) or live[id].session != frame.session:
 			return false
 		selected[id] = true
+		if bench:
+			var receipt := live[id]
+			var copies := receipt.nodes.size()
+			visible_triangles += receipt.triangles * copies
+			visible_objects += copies
+			if receipt.key.kind == "gallery":
+				gallery += copies
 	camera.position = Vector3(frame.eye[0], frame.eye[1], frame.eye[2])
 	camera.rotation = Vector3(frame.pitch, -frame.yaw, 0)
 	if frame.cut:
@@ -261,13 +332,26 @@ func _publish(frame: Dictionary, batch: Dictionary, row: Dictionary) -> bool:
 			item.selected = selected.has(id)
 			for node in item.nodes:
 				node.visible = item.selected
+	if bench:
+		row.switched_us = Time.get_ticks_usec()
 	var released := _release(batch.release)
 	if released != PackedInt32Array(batch.release):
 		return false
 	report.released += released.size()
 	row.release = Array(released)
 	row.published_us = Time.get_ticks_usec()
-	return _audit(frame, batch, row, selected)
+	if not bench:
+		return _audit(frame, batch, row, selected)
+	row.visible = selected.keys()
+	row.empty = report.empty - empty_before
+	row.upload_api_calls = upload_api_calls
+	row.upload_api_us = upload_api_us
+	row.visible_triangles = visible_triangles
+	row.visible_objects = visible_objects
+	row.gallery_instances = gallery
+	report.gallery_instances += gallery
+	row.checked_us = Time.get_ticks_usec()
+	return visible_triangles == batch.visible_triangles and root.get_camera_3d() == camera
 
 
 func _audit(frame: Dictionary, batch: Dictionary, row: Dictionary, selected: Dictionary) -> bool:
@@ -360,8 +444,12 @@ func _batch(frame: Dictionary, i: int) -> bool:
 		"pitch": frame.pitch, "center": frame.center, "epoch": frame.replay_epoch,
 		"network_epoch": frame.network_epoch, "sim_tick": frame.sim_tick,
 		"logical_ms": frame.logical_ms, "gate": frame.gate, "edit": frame.edit,
-		"plan": batch.coverage, "fallback": batch.fallback,
 	}
+	if bench:
+		row["pass"] = iteration
+	else:
+		row.plan = batch.coverage
+		row.fallback = batch.fallback
 	if not _publish(frame, batch, row):
 		return false
 	await RenderingServer.frame_pre_draw
@@ -373,12 +461,17 @@ func _batch(frame: Dictionary, i: int) -> bool:
 			Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
 	row.primitives = root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,
 			Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)
-	if not rows.is_empty() and row.draw_frame != rows.back().draw_frame + 1:
+	if not rows.is_empty() and (not bench or rows.back()["pass"] == iteration) \
+			and row.draw_frame != rows.back().draw_frame + 1:
 		return false
 	if row.last and frame.gate != null and (row.draw_calls <= 0 or row.primitives <= 0):
 		return false
 	if root.size != SIZE or not root.visible or not DisplayServer.window_can_draw():
 		return false
+	if bench:
+		row.end_us = Time.get_ticks_usec()
+		rows.append(row)
+		return true
 	var sample: bool = row.last and (frame.name != "flight" or frame.center != flight_center)
 	if row.last and frame.name == "flight":
 		flight_center = frame.center
@@ -410,6 +503,9 @@ func _finish(error: String) -> void:
 	world.free()
 	live.clear()
 	manifest.clear()
+	if bench:
+		report.cleaned = _anchor()
+		report.captures = images.size()
 	report.batches = rows.size()
 	report.elapsed_ms = Time.get_ticks_msec() - started
 	for path in images:

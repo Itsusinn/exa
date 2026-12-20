@@ -6,6 +6,8 @@ Windows 使用 [C2b 双宿主复跑命令](../docs/r10/wgpu-window.md#构建与�
 
 无回读实窗可以在输出目录参数后加 `--sample`，详见 [D1a2 进程资源采样与对时](../docs/r10/process-sampling.md)。启动器先预热查询，再从本轮 Job 尽早绑定实际宿主，独立复核可见窗口。v2 明列首窗前样本和 GPU 可观测区间，旧命令不采样。
 
+使用 [D1b 公共画质实窗基准](../docs/r10/replay-benchmark.md) 的 release 命令可在同一进程连续重放四遍，单列加载、每批交接、绘制事件和关闭。启动器用 `--bench`，可另加 `--sample`。基准记录只用于采样，完整正确性审计仍用无 `--bench` 的命令。
+
 另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
 
 ## 构建和核验

@@ -2,6 +2,8 @@
 
 [实验二进制](../../render-wgpu/src/main.rs) 的非默认 `window` 启用 `gpu`。Windows 额外使用锁内 windows-sys 0.61.2，直接处理 HWND、物理尺寸和消息，句柄类型来自 wgpu::rwh。这样可以明确禁用激活、核验线程所属桌面并保持原依赖版本。锁文件只增加实验包的一项引用。默认 workspace、compare、exa-server、exa-godot 不启用本窗口路径。正式两端原有其他 windows-sys 引用仍在。非 Windows 或只编译 gpu 时，实窗命令报未验证并退出。正式 Godot、游戏输入、服务端、协议和存档均不参与。
 
+四遍无回读模式见 [D1b 基准命令及计时约定](replay-benchmark.md)。下文为单遍完整审计。
+
 ## 构建与隔离启动
 
 在本树根目录用新的 PowerShell 7 进程，清除外部 EXA/CDDA 覆盖，独占 Cargo 和 GPU。按 [B2](../../render-scene/README.md) 准备可信只读包，固定组几何为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。重建同路线时，同时更换两端输入和独立约定的完整指纹。宿主用 Package::open_expected 验证，不从包内提取期望值。下列命令串行，任一失败停止。沿用 [C1a](gpu-probes.md) 的包级构建参数方便复跑 CPU 光栅核验。
@@ -50,10 +52,10 @@ $r = (New-Item -ItemType Directory "target/r10-c2b-$([guid]::NewGuid())").FullNa
 & $compare $b $fp "$r/forward/no-readback/out" "$r/check/window-check/out" window-check "$r/check-again"
 ```
 
-- 前三项参数为包、外部清单 SHA-256、全新输出目录。随后传一组或两组“宿主 模式 程序路径”。[启动器](../../render-wgpu/examples/replay_pair/launch.rs)先调 Package::open_expected，再依参数顺序串行启动。成对时只接受 Godot no-readback 和 wgpu window 或 window-check，单独采图使用 Godot capture。每个宿主都按 B2 实际批次独立审计，失败即停。pair 特性引入 compare 及 Windows 上可选的 windows-sys，启动器本身不链接 wgpu。非 Windows 明确失败。
-- [Win32 启动](../../render-wgpu/examples/replay_pair/native.rs)每轮创建随机 ASCII 名桌面，与 OpenInputDesktop 名称核对，指定 STARTUPINFOEXW.lpDesktop 和 EXA_R10_DESKTOP。CreateProcessW 直接传程序全路径和逐项引用的实参，CREATE_NO_WINDOW 仅隐藏控制台。只继承 NUL 输入和本轮日志句柄，创建进程时加入独立的关闭即清理的 Job。每 25 ms 检查一次，仅在新桌面观察该 Job 的可见窗口，核对其进程及启动程序退出码，包括 Godot 控制台的子进程。最长等待 240 秒，超时只终止该 Job。无隔离、无窗口证据、无日志、异常退出均失败。不切换桌面、不控制系统键鼠。Godot 取本树工程、固定回放脚本、Forward+、Vulkan、Dummy、关闭 VSync 和限帧。设备全名对照实际日志与报告，Godot 自选 GPU 不匹配就拒绝。
+- 前三项参数为包、外部清单 SHA-256、全新输出目录。随后传一组或两组“宿主 模式 程序路径”。[启动器](../../render-wgpu/examples/replay_pair/launch.rs)先调 Package::open_expected，再依参数顺序串行启动。成对时只接受 Godot no-readback 和 wgpu window 或 window-check，单独采图可用 Godot capture 或 wgpu 离屏 capture。后者也在独立桌面运行，只核 Job 退出并拒绝观测到的可见窗，成对像素核验另用 compare。每个宿主都按 B2 实际批次独立审计，失败即停。pair 特性引入 compare 及 Windows 上可选的 windows-sys，启动器本身不链接 wgpu。非 Windows 明确失败。
+- [Win32 启动](../../render-wgpu/examples/replay_pair/native.rs)每轮创建随机 ASCII 名桌面，与 OpenInputDesktop 名称核对，指定 STARTUPINFOEXW.lpDesktop 和 EXA_R10_DESKTOP。CreateProcessW 直接传程序全路径和逐项引用的实参，CREATE_NO_WINDOW 仅隐藏控制台。只继承 NUL 输入和本轮日志句柄，创建进程时加入独立的关闭即清理的 Job。每 25 ms 检查一次，仅在新桌面观察该 Job 的可见窗口，核对其进程及启动程序退出码，包括 Godot 控制台的子进程。最长等待 240 秒，超时只终止该 Job。无隔离、无日志、异常退出以及实窗模式缺少窗口证据均失败。不切换桌面、不控制系统键鼠。Godot 取本树工程、固定回放脚本、Forward+、Vulkan、Dummy、关闭 VSync 和限帧。设备全名对照实际日志与报告，Godot 自选 GPU 不匹配就拒绝。
 - 环境白名单保留系统路径及 SDK 查找所需变量。APPDATA、LOCALAPPDATA、HOME、USERPROFILE、TEMP、TMP、DOTNET_CLI_HOME 和 EXA 存档、证书、身份、设置全部指向各轮 user 下。不会继承其他 EXA 或 CDDA 覆盖。此隔离仅用于可信测试程序，不能隔离机器级驱动缓存。日志不转储环境。
-- 检查进程退出 0 与 run.json 的 passed。每个模式目录含 launch.log、launch.json、stdout.log、exit.txt、Godot 的 engine.log、原始 out 和单端 audit。launch.json 记录实参、设备、运行目录、桌面、启动与窗口 PID、超时和退出状态。成对运行还需根下 audit/comparison.json 的 passed 与 paired 同为真。draws.json 分列两端逐批统计。单端核验不表示已完成跨端对照。比较器须保留 out 同级的日志和退出码，详见[对照约定](replay-comparison.md)。
+- 检查进程退出 0 与 run.json 的 passed。每个模式目录含 launch.log、launch.json、stdout.log、exit.txt、Godot 的 engine.log、原始 out 和单端 audit。launch.json 记录实参、设备、运行目录、桌面、启动 PID、实窗的窗口 PID、超时和退出状态。成对运行还需根下 audit/comparison.json 的 passed 与 paired 同为真。draws.json 分列两端逐批统计。单端核验不表示已完成跨端对照。比较器须保留 out 同级的日志和退出码，详见[对照约定](replay-comparison.md)。
 - **D 复用**时用第一条双宿主命令，下一轮交换两组三元组的顺序，保留 window 和 no-readback，逐轮更换输出目录。将冷暖缓存、构建档位和驱动另外记录。启动器的包检查、进程等待、两轮间 CPU 审计及日志写盘均不能计作帧耗时。window-check、capture 和 probe 仅供诊断。本轮未运行 D 性能采样。
 
 ### 仅复核 C2a 历史实录

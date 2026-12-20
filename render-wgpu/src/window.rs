@@ -24,12 +24,28 @@ pub fn run(
     gpu: &Gpu,
     package: &Package,
     check: bool,
+    bench: bool,
     output: &Path,
 ) -> Result<Value> {
     let viewport = package.manifest().viewport;
     let window = Window::new(viewport)?;
     let mut target = Swapchain::new(start, gpu, &window, viewport, check)?;
-    let mut result = crate::replay(start, gpu, package, false, false, output, &mut target)?;
+    ensure!(
+        !bench || (!check && target.config.present_mode == PresentMode::Immediate),
+        "benchmark requires Immediate and no readback"
+    );
+    let mut result = crate::replay(
+        start,
+        gpu,
+        package,
+        crate::Options {
+            capture: false,
+            probe: false,
+            bench,
+        },
+        output,
+        &mut target,
+    )?;
     let expected = result["batches"].as_u64().context("batch count")? + if check { 3 } else { 0 };
     target.counts.complete(expected)?;
     let graphics = &mut result["graphics"];
@@ -202,11 +218,25 @@ pub struct Acquired<'a> {
     window: &'a Window,
     start: Instant,
     counts: &'a mut Counts,
-    evidence: Value,
+    evidence: Presentation,
+}
+
+#[derive(serde::Serialize)]
+pub struct Presentation {
+    begin_us: u128,
+    acquire_us: u128,
+    acquired_us: u128,
+    size: [u32; 2],
+    generation: usize,
+    suboptimal: bool,
+    retries: Vec<&'static str>,
+    present_us: u128,
+    returned_us: u128,
+    ordinal: u64,
 }
 
 impl Acquired<'_> {
-    pub fn present(mut self, gpu: &Gpu, _submission: w::SubmissionIndex) -> Result<Value> {
+    pub fn present(mut self, gpu: &Gpu, _submission: w::SubmissionIndex) -> Result<Presentation> {
         self.counts.submitted += 1;
         let size = [self.texture.texture.width(), self.texture.texture.height()];
         ensure!(self.window.size()? == size, "client changed during frame");
@@ -215,9 +245,9 @@ impl Acquired<'_> {
         let returned = self.start.elapsed().as_micros();
         gpu.check()?;
         self.counts.presented += 1;
-        self.evidence["present_us"] = json!(call);
-        self.evidence["returned_us"] = json!(returned);
-        self.evidence["ordinal"] = json!(self.counts.presented);
+        self.evidence.present_us = call;
+        self.evidence.returned_us = returned;
+        self.evidence.ordinal = self.counts.presented;
         Ok(self.evidence)
     }
 }
@@ -271,8 +301,18 @@ impl Destination for Swapchain<'_> {
                                 && texture.texture.format() == self.config.format
                         );
                         let color = texture.texture.create_view(&Default::default());
-                        let evidence = json!({"begin_us":begin,"acquire_us":call,"acquired_us":acquired,"size":size,
-                            "generation":self.configurations.len(),"suboptimal":self.reconfigure,"retries":retries});
+                        let evidence = Presentation {
+                            begin_us: begin,
+                            acquire_us: call,
+                            acquired_us: acquired,
+                            size,
+                            generation: self.configurations.len(),
+                            suboptimal: self.reconfigure,
+                            retries,
+                            present_us: 0,
+                            returned_us: 0,
+                            ordinal: 0,
+                        };
                         return Ok(Attachments {
                             color,
                             depth: &self.depth,

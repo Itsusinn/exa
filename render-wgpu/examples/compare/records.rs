@@ -265,7 +265,11 @@ pub fn process(dir: &Path, result: &Value, godot: bool) -> Result<()> {
         )?;
         let launch = fs::read_to_string(parent.join("launch.log"))?;
         ensure!(
-            launch.split_whitespace().next() == result["window"]["desktop"].as_str(),
+            if result["mode"] == "capture" {
+                launch.starts_with("exa-r10-")
+            } else {
+                launch.split_whitespace().next() == result["window"]["desktop"].as_str()
+            },
             "desktop differs from launch"
         );
     }
@@ -352,7 +356,7 @@ pub fn graphics(
 
 #[derive(Default)]
 pub struct Timeline {
-    frame: u64,
+    pub frame: u64,
     pub start: u64,
     pub end: u64,
     pub done: u64,
