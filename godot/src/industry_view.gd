@@ -6,6 +6,8 @@ const PumpDirection = preload("res://src/pump_direction.gd")
 const IndustryModels = preload("res://src/industry_models.gd")
 const Instruments = preload("res://src/industry_instruments.gd")
 const Dashboard = preload("res://src/industry_dashboard.gd")
+const UtilityPanel = preload("res://src/utility_panel.gd")
+var utility := UtilityPanel.new()
 var v5 := preload("res://src/app_config.gd").environment("V5") != "0"
 var dashboard: Dashboard
 var detail_switch: Button
@@ -244,6 +246,9 @@ func _ready() -> void:
 		assembly_facts.theme_type_variation = Palette.NOTE
 		thermal_facts.theme_type_variation = Palette.NOTE
 		details.theme_type_variation = Palette.NOTE
+	content.add_child(utility)
+	content.move_child(utility,0)
+	utility.feedback.connect(_feedback)
 	panel.hide()
 	var build_center := CenterContainer.new()
 	build_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -385,6 +390,7 @@ func shape_mesh(host: Node3D, kind: int, axis: int, pipe_ends: Array = [], diame
 
 func update_view(host: Node3D) -> void:
 	host_view = host
+	utility.poll(host)
 	var current: int = host.state.get("equipment_revision",0)
 	if current != last_revision:
 		last_revision = current
@@ -394,7 +400,9 @@ func update_view(host: Node3D) -> void:
 			close_requested.emit()
 		else:
 			_resolve_change(records[selected_id],Time.get_ticks_msec())
-			if not host.state.container_error.is_empty(): _feedback(host.state.container_error,true)
+			utility.refresh()
+			if not utility.operating and not host.state.container_error.is_empty():
+				_feedback(host.state.container_error,true)
 			if not v5 or displayed_revision != current or displayed_pending != pending_revision:
 				_describe(records[selected_id])
 			elif records[selected_id].assembly_check:
@@ -560,6 +568,8 @@ func show_device(device: Dictionary) -> void:
 	_fit_panel()
 	_describe(device)
 	panel.show()
+	if is_instance_valid(host_view):
+		utility.inspect(host_view,device,v5)
 
 func supports_pipe(device: Dictionary) -> bool:
 	return device.get("kind",-1) == Kind.PIPE_RACK and records.values().any(func(other): return other.kind == Kind.PIPE and other.origin == device.origin)
@@ -847,6 +857,7 @@ func _resolve_change(device: Dictionary, now: int) -> void:
 				draft_revision = device.revision
 
 func close() -> void:
+	utility.close()
 	_mode = PanelMode.CLOSED
 	if is_instance_valid(build_panel): build_panel.hide()
 	if is_instance_valid(host_view): host_view.bridge.clear_assembly()
@@ -856,6 +867,7 @@ func close() -> void:
 
 func clear() -> void:
 	close()
+	utility.reset_session()
 	for node in nodes.values():
 		node.hide()
 		node.queue_free()
