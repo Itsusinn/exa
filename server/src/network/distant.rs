@@ -11,6 +11,9 @@ use std::{
 };
 use tokio::task::{Id, JoinSet};
 
+#[cfg(test)]
+mod r10;
+
 const WORKERS: usize = 2;
 // Soft cap on authority time for preview selection and result application per
 // tick. An individual batch is indivisible. Worker CPU time is separate.
@@ -18,6 +21,8 @@ const AUTHORITY_BUDGET: Duration = Duration::from_millis(4);
 
 #[derive(Default)]
 pub(super) struct Service {
+    #[cfg(test)]
+    trace: Option<r10::Trace>,
     jobs: JoinSet<Vec<distant::Output>>,
     columns: HashMap<Id, Vec<[i32; 2]>>,
     cancelled: Arc<AtomicBool>,
@@ -35,7 +40,13 @@ impl Service {
     pub(super) fn tick(&mut self, world: &mut VoxelWorld) {
         // Only this entry point is allowed to send, retaining per-player
         // live-queue reservations, view ordering and byte/message limits.
+        #[cfg(test)]
+        let start = self.trace.as_ref().map(|_| Instant::now());
         world.stream_distant();
+        #[cfg(test)]
+        if let (Some(trace), Some(start)) = (&mut self.trace, start) {
+            trace.stream_ns = start.elapsed().as_nanos() as u64;
+        }
         self.remaining = AUTHORITY_BUDGET;
         self.patches = distant::CACHE_PATCHES;
         self.refill(world);
@@ -46,12 +57,18 @@ impl Service {
             let start = Instant::now();
             let reserved = self.columns.values().flatten().copied().collect();
             let inputs = world.distant_batch(reserved, &mut self.patches);
+            #[cfg(test)]
+            if let Some(trace) = &mut self.trace {
+                trace.selected(start, inputs.len(), self.patches);
+            }
             if inputs.is_empty() {
                 self.remaining = self.remaining.saturating_sub(start.elapsed());
                 break;
             }
             let columns = inputs.iter().map(|input| input.column).collect();
             let cancelled = self.cancelled.clone();
+            #[cfg(test)]
+            let inputs = r10::stamp(inputs, self.trace.is_some());
             let task = self
                 .jobs
                 .spawn_blocking(move || distant::build_batch(inputs, &cancelled));
@@ -92,6 +109,10 @@ impl Service {
         }
         let start = Instant::now();
         world.apply_distant(outputs);
+        #[cfg(test)]
+        if let Some(trace) = &mut self.trace {
+            trace.apply_ns = start.elapsed().as_nanos() as u64;
+        }
         self.remaining = self.remaining.saturating_sub(start.elapsed());
         self.refill(world);
     }

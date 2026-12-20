@@ -125,6 +125,12 @@ impl VoxelWorld {
         c: [i32; 2],
         patch: &super::road_network::RoadPatch,
     ) -> anyhow::Result<()> {
+        #[cfg(test)]
+        let commit_start = self
+            .distant
+            .costs
+            .as_ref()
+            .map(|_| std::time::Instant::now());
         let mut containers = Vec::new();
         let start = self.towns.start(c);
         let mut blocks = generate_column(
@@ -180,6 +186,11 @@ impl VoxelWorld {
             ),));
         }
         self.distant.invalidate(c);
+        #[cfg(test)]
+        if let (Some(costs), Some(start)) = (&mut self.distant.costs, commit_start) {
+            costs.commit_ns += start.elapsed().as_nanos() as u64;
+            costs.commits += 1;
+        }
         Ok(())
     }
 }
