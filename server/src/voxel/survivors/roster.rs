@@ -98,6 +98,22 @@ pub struct Roster {
 }
 
 impl Roster {
+    /// Even a retired viewer with no visible residents needs a settled roster
+    /// from this world. Neither notices nor tracking run for that viewer.
+    pub(in crate::voxel) fn check_frame_origin(
+        &self,
+        world_seed: u64,
+        clock: WorldClock,
+    ) -> Result<(), Error> {
+        if self.seed != world_seed {
+            return Err(Error::WrongSeed);
+        }
+        if self.now != clock.elapsed_ticks() {
+            return Err(Error::InvalidClock);
+        }
+        Ok(())
+    }
+
     pub fn len(&self) -> usize {
         self.ids.len()
     }
