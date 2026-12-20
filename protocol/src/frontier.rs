@@ -10,6 +10,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+pub mod frame;
 pub mod notices;
 pub mod private;
 #[cfg(test)]

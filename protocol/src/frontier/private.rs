@@ -236,6 +236,25 @@ impl PrivateSnapshot {
             .is_some_and(|c| c.owner == me.owner))
     }
 
+    // Packet consistency only. validate_for must independently bind this
+    // player ID to the connection before the selection can be used.
+    pub(super) fn check_driver_selection(
+        &self,
+        scene: &PublicScene,
+    ) -> Result<Option<&Selection>, Error> {
+        let Some(selection) = &self.selection else {
+            return Ok(None);
+        };
+        if scene
+            .vehicles()
+            .iter()
+            .any(|v| v.driver.is_some_and(|d| d.player_id == self.player_id))
+        {
+            return Err(Error::Driving);
+        }
+        Ok(Some(selection))
+    }
+
     /// Use independent recipient and calendar values, never this packet's
     /// own fields. PublicScene::validate_for and access checks are external.
     pub fn validate_for(
@@ -261,16 +280,9 @@ impl PrivateSnapshot {
                 return Err(Error::ResidentMismatch);
             }
         }
-        let Some(selection) = &self.selection else {
+        let Some(selection) = self.check_driver_selection(scene)? else {
             return Ok(());
         };
-        if scene
-            .vehicles()
-            .iter()
-            .any(|v| v.driver.is_some_and(|d| d.player_id == player_id))
-        {
-            return Err(Error::Driving);
-        }
         match selection {
             Selection::Resident(panel) => {
                 if scene
