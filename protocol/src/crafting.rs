@@ -1,7 +1,9 @@
 //! Survival login catalog, crafting requests and private player view.
 
 pub use exa_model::{
-    progression::{Profession, Progression, Skill},
+    progression::{
+        Profession, Progression, Skill, EXPERIENCE_THRESHOLDS, MAX_EXPERIENCE, MAX_LEVEL,
+    },
     recipe::{
         RecipeDefinition, RecipeOperation, RecipeOutput, RecipePracticeEntry, RecipePracticeTable,
     },

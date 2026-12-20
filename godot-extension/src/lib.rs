@@ -1,4 +1,5 @@
 //! Main-thread-only bridge. Simulation and transport remain ordinary Rust.
+mod crafting;
 mod distillation;
 mod equipment;
 mod industry;
@@ -22,6 +23,7 @@ struct GameBridge {
     godot_base: Base<Node>,
     session: Session,
     snapshots: RefCell<snapshot::SnapshotCache>,
+    crafting: crafting::Crafting,
     near: terrain::near::Near,
     movement: Movement,
     attack: bool,
