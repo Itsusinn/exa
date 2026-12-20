@@ -15,6 +15,8 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 
+mod inbox;
+
 pub enum NetworkEvent {
     Message(ServerMessage),
     Disconnected(String),
@@ -37,7 +39,7 @@ impl Drop for Finished {
 
 pub struct QuicSession {
     outgoing: mpsc::Sender<ClientMessage>,
-    incoming: mpsc::Receiver<NetworkEvent>,
+    incoming: inbox::Receiver,
     shutdown: Option<oneshot::Sender<()>>,
     finished: Arc<AtomicBool>,
 }
@@ -73,7 +75,7 @@ impl QuicSession {
         certificate: impl FnOnce() -> Result<Vec<u8>> + Send + 'static,
     ) -> Result<Self> {
         let (outgoing, outgoing_rx) = mpsc::channel(64);
-        let (incoming_tx, incoming) = mpsc::channel(256);
+        let (incoming_tx, incoming) = inbox::channel();
         let (shutdown, shutdown_rx) = oneshot::channel();
         let finished = Arc::new(AtomicBool::new(false));
         let worker_finished = finished.clone();
@@ -84,16 +86,14 @@ impl QuicSession {
                 let player_uuid = match crate::identity::load_or_create(&identity) {
                     Ok(id) => id,
                     Err(e) => {
-                        let _ = incoming_tx.try_send(NetworkEvent::Disconnected(format!(
-                            "client identity: {e:#}"
-                        )));
+                        incoming_tx.disconnect(format!("client identity: {e:#}"));
                         return;
                     }
                 };
                 let certificate = match certificate() {
                     Ok(bytes) => bytes,
                     Err(e) => {
-                        let _ = incoming_tx.try_send(NetworkEvent::Disconnected(format!("{e:#}")));
+                        incoming_tx.disconnect(format!("{e:#}"));
                         return;
                     }
                 };
@@ -103,7 +103,7 @@ impl QuicSession {
                 {
                     Ok(r) => r,
                     Err(e) => {
-                        let _ = incoming_tx.try_send(NetworkEvent::Disconnected(e.to_string()));
+                        incoming_tx.disconnect(e.to_string());
                         return;
                     }
                 };
@@ -114,7 +114,7 @@ impl QuicSession {
                         player_uuid,
                         certificate,
                         outgoing_rx,
-                        incoming_tx.clone(),
+                        &incoming_tx,
                         shutdown_rx,
                     )
                     .await;
@@ -122,7 +122,7 @@ impl QuicSession {
                         Ok(()) => "Connection closed".into(),
                         Err(e) => format!("{e:#}"),
                     };
-                    let _ = incoming_tx.send(NetworkEvent::Disconnected(reason)).await;
+                    incoming_tx.disconnect(reason);
                 });
             })?;
         Ok(Self {
@@ -141,7 +141,7 @@ impl Transport for QuicSession {
     }
     fn poll(&mut self) -> Option<NetworkEvent> {
         match self.incoming.try_recv() {
-            Ok(event) => {
+            Ok((event, _permit)) => {
                 if matches!(event, NetworkEvent::Disconnected(_)) {
                     self.shutdown.take();
                 }
@@ -168,10 +168,9 @@ impl Transport for QuicSession {
 }
 impl Drop for QuicSession {
     fn drop(&mut self) {
+        // Also wakes a reader waiting for inbox capacity. Never join the
+        // network runtime on the UI thread.
         self.close();
-        // Wake a worker waiting to deliver a final message. The worker owns its
-        // runtime and finishes asynchronously; never join it on the UI thread.
-        self.incoming.close();
     }
 }
 
@@ -210,7 +209,7 @@ async fn run_session(
     player_uuid: [u8; 16],
     certificate: Vec<u8>,
     mut outgoing: mpsc::Receiver<ClientMessage>,
-    incoming: mpsc::Sender<NetworkEvent>,
+    incoming: &inbox::Sender,
     mut shutdown: oneshot::Receiver<()>,
 ) -> Result<()> {
     let (endpoint, connection) = tokio::select! {
@@ -234,10 +233,7 @@ async fn run_session(
                 if let ServerMessage::Error { text, .. } = &message {
                     anyhow::bail!("{text}");
                 }
-                incoming
-                    .send(NetworkEvent::Message(message))
-                    .await
-                    .context("UI receiver closed")?;
+                incoming.send(message).await?;
             }
             #[allow(unreachable_code)]
             Ok::<(), anyhow::Error>(())
@@ -302,7 +298,7 @@ mod tests {
     fn worker_exit_reports_exactly_one_terminal_event() {
         for graceful in [true, false] {
             let (outgoing, _rx) = mpsc::channel(1);
-            let (events, incoming) = mpsc::channel(1);
+            let (events, incoming) = inbox::channel();
             let (shutdown, _stop) = oneshot::channel();
             let mut session = QuicSession {
                 outgoing,
@@ -312,11 +308,10 @@ mod tests {
             };
             assert!(session.poll().is_none());
             if graceful {
-                events
-                    .try_send(NetworkEvent::Disconnected("bye".into()))
-                    .unwrap();
+                events.disconnect("bye".into());
+            } else {
+                drop(events);
             }
-            drop(events);
             let Some(NetworkEvent::Disconnected(reason)) = session.poll() else {
                 panic!("missing disconnect");
             };
