@@ -1,4 +1,5 @@
-//! World time, industrial facts, design constraints and geometry shared without game messages.
+//! World time, industrial facts, design constraints, vehicle assemblies and geometry
+//! shared without game messages.
 pub mod block;
 mod distillation;
 pub mod equipment;
@@ -9,6 +10,7 @@ pub mod progression;
 pub mod recipe;
 pub mod time;
 pub mod utility;
+pub mod vehicle;
 pub use distillation::*;
 pub use equipment::*;
 
