@@ -26,6 +26,7 @@ mod npcs;
 mod ownership;
 mod pedestrians;
 mod persistence;
+mod personal;
 mod pipe_laying;
 mod population;
 mod recovery;
@@ -99,6 +100,7 @@ struct Player {
     utility_reply: Option<UtilityResult>,
     dialogue: Option<survivors::exchange::Session>,
     garage: garage::Session,
+    tracking: Option<exa_protocol::frontier::private::PageRequest>,
     uuid: Option<[u8; 16]>,
     name: String,
     body: Body,
@@ -528,6 +530,7 @@ impl VoxelWorld {
                 utility_reply: None,
                 dialogue: None,
                 garage: Default::default(),
+                tracking: None,
                 uuid: None,
                 name: String::new(),
                 body: Body {

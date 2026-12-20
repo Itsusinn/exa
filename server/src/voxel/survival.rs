@@ -487,6 +487,7 @@ impl VoxelWorld {
         p.interrupt_crafting("死亡打断制作。");
         p.utility_reply = None;
         p.dialogue = None;
+        p.tracking = None;
         p.garage = Default::default();
         p.flying = false;
         /* Drop queued actions without resetting session counters.
@@ -603,6 +604,7 @@ impl VoxelWorld {
         p.craft_reply = None;
         p.utility_reply = None;
         p.dialogue = None;
+        p.tracking = None;
         p.garage = Default::default();
         p.hp = 100;
         p.yaw = 0.0;

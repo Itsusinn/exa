@@ -15,7 +15,7 @@ use exa_simulation::{
 mod tests;
 
 impl VoxelWorld {
-    fn community_recipient(&self, id: u32) -> Option<Recipient> {
+    pub(super) fn community_recipient(&self, id: u32) -> Option<Recipient> {
         let p = self.players.get(&id)?;
         if self.mode != GameMode::Survival
             || p.tx.is_closed()
