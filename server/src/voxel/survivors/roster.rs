@@ -73,6 +73,7 @@ struct Resident {
     ledger: Relief,
     revision: u64,
     last_step: Option<u64>,
+    greeting: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +133,7 @@ impl Roster {
             ledger,
             revision,
             last_step: None,
+            greeting: false,
         },));
         self.ids.insert(id, handle);
         self.uuids.insert(identity.uuid);
@@ -225,6 +227,12 @@ impl Roster {
         false
     }
 
+    /// Presentation only. Pass the current simulation tick, never the relief clock.
+    pub fn greeting(&self, id: u32, tick: u64) -> bool {
+        self.read(id)
+            .is_some_and(|entry| entry.last_step == Some(tick) && entry.greeting)
+    }
+
     /// Visit active IDs once in order, rebuilding complete Local between
     /// calls. The simulation tick here is unrelated to the relief clock.
     pub fn step(&mut self, id: u32, tick: u64, local: &Local<'_>) -> Result<Behavior, Error> {
@@ -248,6 +256,7 @@ impl Roster {
         let entry = self.write(id);
         entry.patrol = patrol;
         entry.last_step = Some(tick);
+        entry.greeting = matches!(behavior, Behavior::Greeting(_));
         Ok(behavior)
     }
 }

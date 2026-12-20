@@ -28,6 +28,7 @@ mod pipe_laying;
 mod population;
 mod recovery;
 mod regions;
+mod resident_tick;
 pub use persistence::lock_world;
 pub use regions::Checkpoint;
 #[cfg(test)]
@@ -774,6 +775,7 @@ impl VoxelWorld {
                 p.flying = false;
             }
         }
+        self.step_residents();
         for p in self.players.values_mut() {
             if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
                 self.survival_dirty |= p.tick_crafting(self.registry, &mut self.restored_instances);
