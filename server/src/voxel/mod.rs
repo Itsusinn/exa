@@ -10,6 +10,7 @@ mod editing;
 #[cfg(test)]
 mod expedition_tests;
 pub mod fleet;
+mod frontier;
 mod industrial_commit;
 pub(crate) mod industrial_runtime;
 mod industry;
@@ -204,6 +205,7 @@ pub struct VoxelWorld {
     pub(crate) registry: &'static ItemRegistry,
     mode: GameMode,
     survival: survival::SurvivalArchive,
+    frontier: crate::frontier_data::Restored,
     survival_dirty: bool,
     clock: WorldClock,
     towns: std::sync::Arc<terrain::towns::Towns>,
@@ -249,6 +251,7 @@ impl VoxelWorld {
             Self::validate_generation()?;
             let mut world = Self::new(12345)?;
             world.mode = new_mode;
+            world.ensure_new_roster()?;
             world
         };
         world.set_save_path(path.into());
@@ -386,6 +389,11 @@ impl VoxelWorld {
             towns,
             mode: GameMode::Sandbox,
             survival: Default::default(),
+            frontier: crate::frontier_data::Restored {
+                fleet: Default::default(),
+                roster: None,
+                energy: Default::default(),
+            },
             survival_dirty: false,
             clock: WorldClock::default(),
             terrain,
@@ -448,7 +456,21 @@ impl VoxelWorld {
         tx: mpsc::Sender<ServerMessage>,
         position: [f32; 3],
     ) -> Result<()> {
+        self.check_registration(id)?;
+        self.insert_player(id, tx, position);
+        Ok(())
+    }
+
+    fn check_registration(&mut self, id: u32) -> Result<()> {
+        anyhow::ensure!(
+            (1..(1 << 31)).contains(&id) && !self.players.contains_key(&id),
+            "invalid or duplicate player ID"
+        );
         anyhow::ensure!(self.players.len() < 16, "world is full");
+        self.ensure_new_roster()
+    }
+
+    fn insert_player(&mut self, id: u32, tx: mpsc::Sender<ServerMessage>, position: [f32; 3]) {
         self.players.insert(
             id,
             Player {
@@ -507,7 +529,6 @@ impl VoxelWorld {
                 container_error: String::new(),
             },
         );
-        Ok(())
     }
     pub fn unregister_player(&mut self, id: u32) {
         if let Some(p) = self.players.remove(&id) {
@@ -518,6 +539,8 @@ impl VoxelWorld {
                 match p.saved_data(uuid) {
                     Ok(data) => {
                         if self.mode == GameMode::Survival {
+                            // Only the live body moves offline. Its standing
+                            // and indexed deadlines stay in the world roster.
                             self.survival.record(uuid, &p);
                         }
                         self.saved_players.insert(uuid, data);
@@ -624,8 +647,10 @@ impl VoxelWorld {
             self.cool_saved_sections();
             return;
         }
-        self.tick += 1;
-        self.clock.advance_tick();
+        if let Err(error) = self.advance_calendar() {
+            tracing::error!(%error, "world calendar transition rejected");
+            return;
+        }
         self.resume_teleports();
         self.stream_chunks();
         self.broadcast_terrain();
@@ -1028,6 +1053,9 @@ impl VoxelWorld {
             }
             world.restore_survival(saved.version, saved.survival)?;
             world.restore_item_ids(saved.version)?;
+            // Only legacy worlds lack a frontier archive. Never use this as
+            // recovery for a missing or invalid newer checkpoint.
+            world.restore_legacy_frontier(saved.version)?;
             if saved.version < regions::WORLD_VERSION {
                 containers::backup_version(path, &bytes, saved.version)?;
             }

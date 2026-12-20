@@ -104,6 +104,17 @@ impl Roster {
         (profile.standing.owner == owner).then_some(profile.standing)
     }
 
+    /// Check one authoritative life without exposing the derived profile
+    /// or walking the other players. A retired generation can reconnect.
+    pub(crate) fn check_life(&self, uuid: Uuid, life: CharacterLife) -> Result<Character, Error> {
+        let owner = Character::new(uuid, life.generation).ok_or(Error::InvalidLife)?;
+        let profile = self.profiles.get(&uuid).ok_or(Error::InvalidLife)?;
+        if profile.standing.owner != owner || profile.dead != life.died_at.is_some() {
+            return Err(Error::InvalidLife);
+        }
+        Ok(owner)
+    }
+
     pub(super) fn living(&self, owner: Character) -> Result<Standing, Error> {
         self.profiles
             .get(&owner.uuid())

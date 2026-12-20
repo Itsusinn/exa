@@ -200,16 +200,8 @@ impl VoxelWorld {
                 Ok::<_, anyhow::Error>((record.restore()?, record.health, record.rotation))
             })
             .transpose()?;
-        let starter_position = if restored.is_none() && self.mode == GameMode::Survival {
-            anyhow::ensure!(self.players.len() < 16, "world is full");
-            Some(
-                self.spawn_position(id)
-                    .context("no unoccupied spawn position")?,
-            )
-        } else {
-            None
-        };
-        let life = self.survival.lives.get(&uuid).copied().unwrap_or_default();
+        let saved_life = self.survival.lives.get(&uuid).copied();
+        let life = saved_life.unwrap_or_default();
         let body = self
             .survival
             .bodies
@@ -243,25 +235,48 @@ impl VoxelWorld {
             })
             .transpose()?;
         anyhow::ensure!(
-            self.mode != GameMode::Survival || restored.is_some() == body.is_some(),
+            self.mode != GameMode::Survival
+                || (restored.is_some() == body.is_some()
+                    && restored.is_some() == saved_life.is_some()),
             "survival profile mismatch"
         );
-        let starter = if starter_position.is_some() {
-            Some(self.starter()?)
+        self.check_registration(id)?;
+        let position = if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
+            body.position
         } else {
-            None
+            self.spawn_position(id)
+                .context("no unoccupied spawn position")?
         };
-        if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
-            self.register_at(id, tx, body.position)?;
-        } else if let Some(position) = starter_position {
-            self.register_at(id, tx, position)?;
-        } else {
-            self.register_player(id, tx)?;
-        }
         let safe = restored.as_ref().is_some_and(|((body, _), health, _)| {
             *health > 0.0 && self.position_available(body.position, id)
         });
-        let p = self.players.get_mut(&id).unwrap();
+        // Last fallible step. Reconnect only reads the existing binding.
+        let starter = match (self.mode, saved_life) {
+            (GameMode::Survival, Some(life)) => {
+                self.check_returning_profile(uuid, life)?;
+                None
+            }
+            (GameMode::Survival, None) => {
+                anyhow::ensure!(
+                    !self.restored_instances.contains(&uuid)
+                        && self.frontier.fleet.tool_owner(&uuid).is_none()
+                        && !self
+                            .frontier
+                            .roster
+                            .as_ref()
+                            .context("missing survival roster")?
+                            .taken(id, uuid),
+                    "survival identity conflict"
+                );
+                Some(self.starter(uuid)?)
+            }
+            (GameMode::Sandbox, _) => None,
+        };
+        self.insert_player(id, tx, position);
+        let p = self
+            .players
+            .get_mut(&id)
+            .expect("just inserted this connection");
         p.uuid = Some(uuid);
         p.life = life;
         p.death_cause = self

@@ -11,6 +11,7 @@ struct Bag {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct SurvivalArchive {
+    #[serde(deserialize_with = "read_unique_profiles")]
     pub(super) lives: BTreeMap<[u8; 16], CharacterLife>,
     last_id: u64,
     columns: BTreeMap<[i32; 2], Vec<Bag>>,
@@ -45,6 +46,14 @@ type Deaths = Profiles<(u32, DeathCause)>;
 fn read_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> std::result::Result<Option<Profiles<T>>, D::Error> {
+    read_unique_profiles(d).map(Some)
+}
+
+// Roster migration needs a duplicate-checked life table. The ordinary map
+// decoder would silently keep the last generation for a repeated UUID.
+fn read_unique_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<Profiles<T>, D::Error> {
     struct ProfileVisitor<T>(std::marker::PhantomData<T>);
     impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ProfileVisitor<T> {
         type Value = Profiles<T>;
@@ -65,7 +74,6 @@ fn read_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
         }
     }
     d.deserialize_map(ProfileVisitor(std::marker::PhantomData))
-        .map(Some)
 }
 
 impl SurvivalArchive {
@@ -378,26 +386,75 @@ impl VoxelWorld {
      *     })
      * }
      */
-    pub(super) fn starter(&mut self) -> Result<InventoryEntry> {
-        self.starter_instance().map(ownership::starter)
+    pub(super) fn starter(&mut self, uuid: [u8; 16]) -> Result<InventoryEntry> {
+        self.starter_instance(Some(uuid), CharacterLife::default())
+            .map(ownership::starter)
     }
 
-    fn starter_instance(&mut self) -> Result<ItemInstance> {
+    fn starter_instance(
+        &mut self,
+        profile: Option<[u8; 16]>,
+        life: CharacterLife,
+    ) -> Result<ItemInstance> {
         let durability = self
             .registry
             .get(CROWBAR)
             .and_then(|d| d.durability_max)
             .context("missing starter tool durability")?;
-        let uuid = self
-            .restored_instances
-            .allocate_tool_uuids(1)?
-            .pop()
-            .context("missing allocated starter UUID")?;
+        let uuid = if let Some(profile) = profile {
+            let roster = self
+                .frontier
+                .roster
+                .as_mut()
+                .context("missing survival roster")?;
+            // The allocator registers its batch only on success. start_life
+            // rejects residents, duplicate/living profiles and wrong successors
+            // before changing any score. No session is published on failure.
+            self.restored_instances
+                .allocate_tool_uuids_then(1, |batch| {
+                    let &[tool] = batch else {
+                        return Err("missing allocated starter UUID");
+                    };
+                    // Resident IDs are in the high half. Zero probes only
+                    // the UUID index and never denotes a session or actor.
+                    if tool == profile
+                        || roster.taken(0, tool)
+                        || self.frontier.fleet.tool_owner(&tool).is_some()
+                    {
+                        return Err("starter UUID conflict");
+                    }
+                    roster.start_life(profile, life).map_err(|error| {
+                        tracing::error!(?error, "survival life registration rejected");
+                        "survival life registration rejected"
+                    })?;
+                    Ok(tool)
+                })
+                .map_err(anyhow::Error::msg)?
+        } else {
+            // Anonymous sessions have no persistent identity or reputation.
+            self.restored_instances
+                .allocate_tool_uuids(1)?
+                .pop()
+                .context("missing allocated starter UUID")?
+        };
         Ok(ItemInstance { uuid, durability })
     }
 
     pub(super) fn end_life(&mut self, id: u32) {
-        let p = self.players.get_mut(&id).unwrap();
+        let Some(p) = self.players.get_mut(&id) else {
+            return;
+        };
+        if p.life.died_at.is_some() {
+            return;
+        }
+        // The verified transition below accepts every not-yet-retired life.
+        // No other world mutation can intervene between the two commits.
+        if let Some(uuid) = p.uuid {
+            if let Err(error) = frontier::retire(&mut self.frontier, self.clock, uuid, p.life) {
+                tracing::error!(id, %error, "survival retirement rejected");
+                return;
+            }
+        }
         /* Commit life and inventory before publishing any world effects.
          * Origin Rust: if p.life_phase() == LifePhase::AwaitingSuccessor {
          *     return;
@@ -476,9 +533,13 @@ impl VoxelWorld {
          *     return;
          * };
          */
-        if self.mode != GameMode::Survival || ownership::successor(p.life, generation).is_none() {
+        if self.mode != GameMode::Survival {
             return;
         }
+        let Some(next) = ownership::successor(p.life, generation) else {
+            return;
+        };
+        let profile = p.uuid;
         let Some(position) = self.spawn_position(id) else {
             self.players.get_mut(&id).unwrap().container_error =
                 "出生点暂时被占用，请稍后重试。".into();
@@ -487,21 +548,33 @@ impl VoxelWorld {
         /* The verified commit constructs the crowbar from the instance.
          * Origin Rust: let Ok(starter) = self.starter() else {
          */
-        let Ok(instance) = self.starter_instance() else {
-            return;
+        let instance = match self.starter_instance(
+            profile,
+            CharacterLife {
+                generation: next,
+                died_at: None,
+            },
+        ) {
+            Ok(instance) => instance,
+            Err(error) => {
+                tracing::error!(id, %error, "cannot start successor");
+                return;
+            }
         };
-        let p = self.players.get_mut(&id).unwrap();
+        let p = self
+            .players
+            .get_mut(&id)
+            .expect("starter allocation cannot remove the player");
         /* Grant the starter in the verified generation commit.
          * Origin Rust: p.life = CharacterLife {
          *     generation: next,
          *     died_at: None,
          * };
          */
-        let Some(next) =
-            ownership::new_character(&mut p.life, &mut p.inventory, generation, instance)
-        else {
-            return;
-        };
+        // ownership::new_character uses exactly the checked successor gate
+        // above. Neither spawn lookup nor starter allocation changes p.life.
+        let next = ownership::new_character(&mut p.life, &mut p.inventory, generation, instance)
+            .expect("same validated life and generation");
         p.body = Body {
             position,
             grounded: true,
@@ -655,6 +728,15 @@ mod utility_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Two legacy scenarios set a non-initial generation directly. Seed
+    // their complete matching profiles before exercising live transitions.
+    fn seed_fixture_roster(w: &mut VoxelWorld) {
+        let archive = w.captured_survival().unwrap();
+        w.frontier.roster = Some(
+            survivors::roster::Roster::from_v28(w.world_seed, w.clock, &archive.lives).unwrap(),
+        );
+    }
+
     pub(super) fn fixture() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut w = VoxelWorld::fixture(1);
         w.npcs.clear();
@@ -878,6 +960,7 @@ mod tests {
         p.thermal = thermal::Thermal::new(3);
         p.injuries = injury::Injuries::new(3);
         let inventory = p.inventory.clone();
+        seed_fixture_roster(&mut w);
         w.players
             .get_mut(&2)
             .unwrap()
@@ -948,6 +1031,7 @@ mod tests {
         p.inventory.selected = 8;
         p.life.generation = u32::MAX - 1;
         p.progression = Progression::new(u32::MAX - 1).unwrap();
+        seed_fixture_roster(&mut w);
         w.players
             .get_mut(&1)
             .unwrap()

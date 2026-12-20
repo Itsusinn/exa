@@ -80,7 +80,7 @@ impl Energy {
         Ok(self)
     }
 
-    pub(super) fn check(self, fleet: &FleetSnapshot) -> Result<()> {
+    pub(crate) fn check(self, fleet: &FleetSnapshot) -> Result<()> {
         let stored = fleet
             .vehicles
             .iter()
