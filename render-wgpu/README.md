@@ -2,6 +2,8 @@
 
 实验程序只读 [B2 v1](../render-scene/README.md)，使用和 [Godot B3](../docs/r10/godot-replay.md) 相同的轨迹、批次和公共画质。它没有窗口、输入、音频、网络、存档或生产客户端入口。**离屏提交和 GPU 完成均不能证明窗口呈现。** 本轮不比较跨引擎性能，正式 Godot 的 Forward+、SDFGI 和独立服务端不变。
 
+另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
+
 ## 构建和核验
 
 在根目录用 Windows PowerShell 7、Rust stable 和本树 target。各条命令串行执行，非零退出即停止。默认只构建 [CPU 库](src/lib.rs)。二进制要求显式开启 gpu，两个 test 命令均不需要显卡或场景包。
@@ -28,10 +30,11 @@ cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features gpu
 
 只用可信包。四个参数依次是包目录、外部约定的完整小写清单 SHA-256、工作树 target 下不存在的新目录、模式。父目录须存在。程序先用 Package::open_expected 检查实际 JSON、摘要文件、几何哈希、几何布局、时钟、门控和轨迹，再创建设备。干净树先按 B2 说明重建同路线包，为两个宿主共同指定新的目录和指纹。禁止用被测包自行提供的值替代独立期望。固定包的 geometry.bin SHA-256 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。
 
-在独占图形时段、无额外设备覆盖的独立 PowerShell 进程中，完成上面的构建后运行下列命令。仅枚举真实 Vulkan 独显 AMD RX 7900 XTX，找不到即报错。任意设备丢失、验证报错、缺少完成通知、回读失败或退出异常均作废。
+在独占图形时段的独立 PowerShell 进程中，完成上面的构建后运行下列命令。只接受 Vulkan 独显或集显。EXA_R10_ADAPTER 按完整名称精确匹配，未设置时取首个合格设备。对照运行必须显式固定型号。任意设备丢失、验证报错、缺少完成通知、回读失败或退出异常均作废。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
+$env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
 $package = 'target/r10-b2-7fd24d1c/run1'
 $expected = 'ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
 $root = (New-Item -ItemType Directory "target/r10-b4-$([guid]::NewGuid())").FullName
@@ -85,7 +88,7 @@ foreach ($name in 'wrong-sha','capture','no-readback') {
 | pre_draw_us → encoded_us → submit_us → post_draw_us → end_us | 开始编码、绘制编码结束、开始提交、提交返回、可选回读结束 |
 | gpu_done_us / png | GPU 完成回调的主机观测时刻，可晚于 end_us。仅采样批有图片名 |
 
-[Offscreen](src/offscreen.rs) 管理附件和回读，[Renderer::draw](src/gpu.rs) 接受外部颜色与深度视图。C1 可在同一选择、绘制命令和 shader 上增加标识输出及深度复制。C2 可按窗口 sRGB 格式创建 Renderer，传入交换链视图、匹配尺寸的深度并在提交后呈现。D 延用无回读路径。上述深度与标识验证、接缝和过期检查、窗口呈现及性能对照尚未完成。
+[Offscreen](src/offscreen.rs) 管理附件和回读，[Renderer::draw](src/gpu.rs) 接受外部颜色与深度视图。C1a 在同一选择、绘制命令和 shader 上增加可选标识输出及深度复制。C2 可按窗口 sRGB 格式创建 Renderer，传入交换链视图、匹配尺寸的深度并在提交后呈现。D 延用无回读路径。B4 本身未检查像素深度、标识、接缝和过期。窗口呈现及性能对照尚未完成。
 
 ## 2026-12-21 本机证据
 

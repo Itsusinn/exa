@@ -7,6 +7,7 @@ use std::{
 };
 use wgpu::{self as w, BufferUsages as B};
 
+pub const TAG: w::TextureFormat = w::TextureFormat::R32Uint;
 pub const COLOR: w::TextureFormat = w::TextureFormat::Rgba8UnormSrgb;
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
@@ -24,16 +25,23 @@ impl Gpu {
             ..w::InstanceDescriptor::new_without_display_handle()
         });
         let adapters = instance.enumerate_adapters(w::Backends::VULKAN).await;
+        let expected = std::env::var_os("EXA_R10_ADAPTER")
+            .map(|s| s.into_string().ok().context("invalid EXA_R10_ADAPTER"))
+            .transpose()?;
         let adapter = adapters
             .iter()
             .find(|a| {
                 let i = a.get_info();
                 i.backend == w::Backend::Vulkan
-                    && i.device_type == w::DeviceType::DiscreteGpu
-                    && i.vendor == 0x1002
-                    && i.name.contains("RX 7900 XTX")
+                    && matches!(
+                        i.device_type,
+                        w::DeviceType::DiscreteGpu | w::DeviceType::IntegratedGpu
+                    )
+                    && expected.as_ref().is_none_or(|name| i.name == *name)
             })
-            .context("required Vulkan RX 7900 XTX unavailable, no fallback")?;
+            .with_context(|| {
+                format!("GPU unverified: Vulkan hardware {expected:?} unavailable, no fallback")
+            })?;
         let i = adapter.get_info();
         eprintln!("{i:?}");
         let (device, queue) = adapter
@@ -49,7 +57,7 @@ impl Gpu {
         device.on_uncaptured_error(Arc::new(move |error: w::Error| {
             let _ = tx.send(format!("wgpu error: {error}"));
         }));
-        let info = json!({"adapter":i.name, "backend":format!("{:?}",i.backend),
+        let info = json!({"adapter":i.name,"expected":expected,"device_type":format!("{:?}",i.device_type), "backend":format!("{:?}",i.backend),
             "driver":i.driver,"driver_info":i.driver_info,"pci":i.device_pci_bus_id,
             "adapter_limits":format!("{:?}",adapter.limits()),"device_limits":format!("{:?}",device.limits()),
             "color":format!("{COLOR:?}"),"depth":format!("{DEPTH:?}"),"reverse_z":true,
@@ -106,11 +114,12 @@ pub struct Mesh<'a> {
     pub id: usize,
     pub resource: &'a Resource,
     surfaces: Vec<Surface>,
+    tag: Option<w::BindGroup>,
     pub instances: usize,
 }
 
 impl<'a> Mesh<'a> {
-    pub fn upload(gpu: &Gpu, package: &'a Package, id: usize) -> Result<Self> {
+    pub fn upload(gpu: &Gpu, renderer: &Renderer, package: &'a Package, id: usize) -> Result<Self> {
         let manifest = package.manifest();
         let resource = &manifest.resources[id];
         let mut surfaces = Vec::new();
@@ -147,7 +156,25 @@ impl<'a> Mesh<'a> {
             surfaces.push(Surface { vertices, indices });
         }
         gpu.check()?;
+        let tag = renderer
+            .tags
+            .as_ref()
+            .filter(|_| instances > 0)
+            .map(|layout| {
+                let first = u32::try_from(id * 4 + 1)?;
+                let buffer = gpu.buffer(&first.to_le_bytes(), B::UNIFORM)?;
+                Ok::<_, anyhow::Error>(gpu.device.create_bind_group(&w::BindGroupDescriptor {
+                    label: Some("probe resource"),
+                    layout,
+                    entries: &[w::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    }],
+                }))
+            })
+            .transpose()?;
         let mesh = Self {
+            tag,
             id,
             resource,
             surfaces,
@@ -173,6 +200,7 @@ impl<'a> Mesh<'a> {
 }
 
 pub struct Renderer {
+    tags: Option<w::BindGroupLayout>,
     terrain: w::RenderPipeline,
     gallery: w::RenderPipeline,
     uniform: w::Buffer,
@@ -184,6 +212,7 @@ fn pipeline(
     layout: &w::PipelineLayout,
     shader: &w::ShaderModule,
     gallery: bool,
+    probe: bool,
     format: w::TextureFormat,
 ) -> w::RenderPipeline {
     let plane = |array_stride, attributes| {
@@ -212,6 +241,10 @@ fn pipeline(
         ]);
     }
     let entry_point = Some(if gallery { "gallery" } else { "terrain" });
+    let mut targets = vec![Some(format.into())];
+    if probe {
+        targets.push(Some(TAG.into()));
+    }
     device.create_render_pipeline(&w::RenderPipelineDescriptor {
         label: entry_point,
         layout: Some(layout),
@@ -223,9 +256,9 @@ fn pipeline(
         },
         fragment: Some(w::FragmentState {
             module: shader,
-            entry_point: Some("shade"),
+            entry_point: Some(if probe { "probe" } else { "shade" }),
             compilation_options: Default::default(),
-            targets: &[Some(format.into())],
+            targets: &targets,
         }),
         primitive: w::PrimitiveState {
             topology: w::PrimitiveTopology::TriangleList,
@@ -255,7 +288,7 @@ pub struct Draws {
 }
 
 impl Renderer {
-    pub fn new(gpu: &Gpu, format: w::TextureFormat) -> Result<Self> {
+    pub fn new(gpu: &Gpu, format: w::TextureFormat, probe: bool) -> Result<Self> {
         let device = &gpu.device;
         let shader = device.create_shader_module(w::include_wgsl!("replay.wgsl"));
         let camera_layout = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
@@ -271,8 +304,25 @@ impl Renderer {
                 count: None,
             }],
         });
+        let tags = probe.then(|| {
+            device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
+                label: Some("probe"),
+                entries: &[w::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: w::ShaderStages::FRAGMENT,
+                    ty: w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            })
+        });
+        let mut groups = vec![Some(&camera_layout)];
+        groups.extend(tags.as_ref().map(Some));
         let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            bind_group_layouts: &[Some(&camera_layout)],
+            bind_group_layouts: &groups,
             ..Default::default()
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
@@ -289,10 +339,11 @@ impl Renderer {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let terrain = pipeline(device, &layout, &shader, false, format);
-        let gallery = pipeline(device, &layout, &shader, true, format);
+        let terrain = pipeline(device, &layout, &shader, false, probe, format);
+        let gallery = pipeline(device, &layout, &shader, true, probe, format);
         gpu.check()?;
         Ok(Self {
+            tags,
             terrain,
             gallery,
             uniform,
@@ -316,6 +367,7 @@ impl Renderer {
         encoder: &mut w::CommandEncoder,
         color: &w::TextureView,
         depth: &w::TextureView,
+        tag: Option<&w::TextureView>,
         selected: &[&Mesh<'_>],
     ) -> Draws {
         let linear = |c: f64| ((c / 255. + 0.055) / 1.055).powf(2.4);
@@ -325,16 +377,23 @@ impl Renderer {
             b: linear(208.),
             a: 1.,
         };
-        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-            color_attachments: &[Some(w::RenderPassColorAttachment {
-                view: color,
+        let attachment = |view, clear| {
+            Some(w::RenderPassColorAttachment {
+                view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: w::Operations {
-                    load: w::LoadOp::Clear(background),
+                    load: w::LoadOp::Clear(clear),
                     store: w::StoreOp::Store,
                 },
-            })],
+            })
+        };
+        let colors = [
+            attachment(color, background),
+            tag.and_then(|v| attachment(v, w::Color::TRANSPARENT)),
+        ];
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            color_attachments: &colors[..1 + usize::from(tag.is_some())],
             depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(w::Operations {
@@ -356,6 +415,9 @@ impl Renderer {
             } else {
                 &self.terrain
             });
+            if let Some(group) = &mesh.tag {
+                pass.set_bind_group(1, group, &[]);
+            }
             draws.ids.push(mesh.id);
             draws.objects += mesh.instances;
             for s in &mesh.surfaces {

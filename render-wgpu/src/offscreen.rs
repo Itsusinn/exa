@@ -5,13 +5,16 @@ use wgpu::{self as w, TextureUsages as T};
 
 pub struct Offscreen {
     texture: w::Texture,
+    depth_texture: w::Texture,
+    tag_texture: Option<w::Texture>,
+    pub tag: Option<w::TextureView>,
     pub color: w::TextureView,
     pub depth: w::TextureView,
     size: w::Extent3d,
 }
 
 impl Offscreen {
-    pub fn new(gpu: &Gpu, [width, height]: [u32; 2], capture: bool) -> Result<Self> {
+    pub fn new(gpu: &Gpu, [width, height]: [u32; 2], capture: bool, probe: bool) -> Result<Self> {
         let size = w::Extent3d {
             width,
             height,
@@ -32,17 +35,30 @@ impl Offscreen {
         };
         let texture = create(
             COLOR,
-            if capture {
+            if capture || probe {
                 T::RENDER_ATTACHMENT | T::COPY_SRC
             } else {
                 T::RENDER_ATTACHMENT
             },
         );
         let color = texture.create_view(&Default::default());
-        let depth = create(DEPTH, T::RENDER_ATTACHMENT).create_view(&Default::default());
+        let usage = if probe {
+            T::RENDER_ATTACHMENT | T::COPY_SRC
+        } else {
+            T::RENDER_ATTACHMENT
+        };
+        let depth_texture = create(DEPTH, usage);
+        let depth = depth_texture.create_view(&Default::default());
+        let tag_texture = probe.then(|| create(crate::gpu::TAG, usage));
+        let tag = tag_texture
+            .as_ref()
+            .map(|t| t.create_view(&Default::default()));
         gpu.check()?;
         Ok(Self {
             texture,
+            depth_texture,
+            tag_texture,
+            tag,
             color,
             depth,
             size,
@@ -52,24 +68,32 @@ impl Offscreen {
     pub fn copy(&self, gpu: &Gpu, encoder: &mut w::CommandEncoder) -> Result<w::Buffer> {
         let stride = self.size.width * 4;
         ensure!(stride.is_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT));
+        let bytes = u64::from(stride) * u64::from(self.size.height);
         let buffer = gpu.device.create_buffer(&w::BufferDescriptor {
             label: Some("capture"),
-            size: u64::from(stride) * u64::from(self.size.height),
+            size: if self.tag.is_some() { bytes * 3 } else { bytes },
             usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        encoder.copy_texture_to_buffer(
-            self.texture.as_image_copy(),
-            w::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: w::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(stride),
-                    rows_per_image: None,
+        let mut copy = |t: &w::Texture, offset| {
+            encoder.copy_texture_to_buffer(
+                t.as_image_copy(),
+                w::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: w::TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: Some(stride),
+                        rows_per_image: None,
+                    },
                 },
-            },
-            self.size,
-        );
+                self.size,
+            )
+        };
+        copy(&self.texture, 0);
+        if let Some(tags) = &self.tag_texture {
+            copy(&self.depth_texture, bytes);
+            copy(tags, bytes * 2);
+        }
         Ok(buffer)
     }
 }
@@ -83,10 +107,6 @@ pub fn read(gpu: &Gpu, buffer: w::Buffer) -> Result<Vec<u8>> {
     rx.try_recv()??;
     let pixels = buffer.slice(..).get_mapped_range()?.to_vec();
     buffer.unmap();
-    ensure!(
-        pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]),
-        "uniform capture"
-    );
     Ok(pixels)
 }
 

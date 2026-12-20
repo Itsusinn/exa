@@ -1,5 +1,8 @@
 mod gpu;
+mod handoff;
 mod offscreen;
+mod probes;
+mod reference;
 mod scene;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -21,10 +24,11 @@ fn main() -> Result<()> {
     let start = Instant::now();
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let [dir, expected, out, mode] = &args[..] else {
-        bail!("usage: exa-render-wgpu PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback");
+        bail!("usage: exa-render-wgpu PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback|probe");
     };
+    let probe = mode == "probe";
     let capture = match mode.to_str() {
-        Some("capture") => true,
+        Some("capture" | "probe") => true,
         Some("no-readback") => false,
         _ => bail!("unknown mode"),
     };
@@ -32,7 +36,7 @@ fn main() -> Result<()> {
     let load_us = start.elapsed().as_micros();
     let output = new_output(Path::new(out))?;
     let gpu = pollster::block_on(Gpu::open())?;
-    let mut result = replay(start, &gpu, &package, capture, &output)?;
+    let mut result = replay(start, &gpu, &package, capture, probe, &output)?;
     gpu.check()?;
     result["load_us"] = json!(load_us);
     result["mode"] = json!(mode.to_str());
@@ -67,12 +71,16 @@ fn replay(
     gpu: &Gpu,
     package: &Package,
     capture: bool,
+    probe: bool,
     output: &Path,
 ) -> Result<Value> {
     let m = package.manifest();
     let now = move || start.elapsed().as_micros() as u64;
-    let target = Offscreen::new(gpu, m.viewport, capture)?;
-    let renderer = Renderer::new(gpu, gpu::COLOR)?;
+    let target = Offscreen::new(gpu, m.viewport, capture, probe)?;
+    let renderer = Renderer::new(gpu, gpu::COLOR, probe)?;
+    let mut checks = probe
+        .then(|| probes::Checks::new(package, output))
+        .transpose()?;
     let mut scene = Scene::default();
     let mut samples = Samples::default();
     let mut images = Vec::new();
@@ -92,7 +100,7 @@ fn replay(
                 .upload
                 .iter()
                 .map(|&id| {
-                    Mesh::upload(gpu, package, id)
+                    Mesh::upload(gpu, &renderer, package, id)
                         .with_context(|| format!("upload {}.{i} id {id}", f.tick))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -118,7 +126,13 @@ fn replay(
 
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             let pre_draw_us = now();
-            let draws = renderer.draw(&mut encoder, &target.color, &target.depth, &selected);
+            let draws = renderer.draw(
+                &mut encoder,
+                &target.color,
+                &target.depth,
+                target.tag.as_ref(),
+                &selected,
+            );
             ensure!(
                 draws.primitives == audit.visible_triangles
                     && draws.objects == audit.visible_objects
@@ -130,7 +144,9 @@ fn replay(
                 .eq(selected.iter().filter(|m| m.instances > 0).map(|m| m.id)));
             ensure!(!last || f.gate.is_none() || draws.primitives > 0);
             let encoded_us = now();
-            let buffer = sample.then(|| target.copy(gpu, &mut encoder)).transpose()?;
+            let buffer = (sample || probe)
+                .then(|| target.copy(gpu, &mut encoder))
+                .transpose()?;
             let commands = encoder.finish();
             gpu.check()?;
             let submit_us = now();
@@ -146,8 +162,46 @@ fn replay(
             gpu.check()?;
             let png = if let Some(buffer) = buffer {
                 let name = format!("{:03}-{i:02}-{}.png", f.tick, f.name);
-                images.push((name.clone(), offscreen::read(gpu, buffer)?));
-                Some(name)
+                let pixels = offscreen::read(gpu, buffer)?;
+                if let Some(c) = &mut checks {
+                    c.inspect(f, i, f, &pixels, sample, None)
+                        .with_context(|| format!("probe {}.{i}", f.tick))?;
+                    if last && matches!(f.name.as_str(), "targets" | "mine" | "reconnected") {
+                        let fixed = m
+                            .frames
+                            .iter()
+                            .find(|v| v.name == "targets")
+                            .context("edit pose")?;
+                        renderer.publish_camera(gpu, package, fixed);
+                        let mut enc = gpu.device.create_command_encoder(&Default::default());
+                        let extra = renderer.draw(
+                            &mut enc,
+                            &target.color,
+                            &target.depth,
+                            target.tag.as_ref(),
+                            &selected,
+                        );
+                        ensure!(extra.ids == draws.ids && extra.primitives == draws.primitives);
+                        let copy = target.copy(gpu, &mut enc)?;
+                        gpu.queue
+                            .submit([enc.finish()])
+                            .context("edit submission")?;
+                        let fixed_pixels = offscreen::read(gpu, copy)?;
+                        c.fixed(f, i, fixed, &fixed_pixels)?;
+                    }
+                }
+                if sample {
+                    let [w, h] = m.viewport;
+                    let color = &pixels[..(w * h * 4) as usize];
+                    ensure!(
+                        color.as_chunks::<4>().0.iter().any(|p| p != &color[..4]),
+                        "uniform capture"
+                    );
+                    images.push((name.clone(), color.to_vec()));
+                    Some(name)
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -203,11 +257,15 @@ fn replay(
     graphics["fov"] = json!(m.frames[0].fov_y_deg);
     graphics["near"] = json!(m.clip[0]);
     graphics["far"] = json!(m.clip[1]);
-    Ok(json!({
+    let mut summary = json!({
         "fingerprint":package.fingerprint(),"geometry_sha256":m.geometry_sha256,"graphics":graphics,
         "steps":m.frames.len(),"batches":rows.len(),"gpu_completed":callbacks,"captures":images.len(),
         "uploads":uploads,"empty":empty,"upload_triangles":triangles,"gallery_instances":gallery_instances,
         "released":released,"close":close,"remaining_ids":0,"remaining_objects":0,
         "drain_start_us":drain_start_us,"drained_us":drained_us,"elapsed_ms":drained_us/1000,
-    }))
+    });
+    if let Some(checks) = checks {
+        summary["probes"] = checks.finish()?;
+    }
+    Ok(summary)
 }
