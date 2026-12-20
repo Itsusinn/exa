@@ -398,6 +398,68 @@ fn real_roster_and_fleet_roundtrip_then_settle_at_exact_offline_deadline() {
 }
 
 #[test]
+fn first_cooldown_rejects_a_one_tick_late_close_on_archive_write_and_read() {
+    use exa_model::relief::{COOLDOWN_TICKS, OFFER_TICKS};
+
+    let dir = temp();
+    let mut roster = Roster::from_v28(SEED, clock(8), &lives()).unwrap();
+    let id = create(
+        &mut roster,
+        &mut Grid::unknown(),
+        [-2, -2],
+        FurnitureKind::MedicalCabinet,
+    );
+    let owner = Character::new(PLAYER, 5).unwrap();
+    let last = 8 + OFFER_TICKS - 1;
+    let time = clock(last);
+    let panel = roster.panel(time, id, owner).unwrap();
+    let claim = roster
+        .prepare(time, owner, panel, Action::Accept(1))
+        .unwrap();
+    roster.commit(time, owner, claim).unwrap();
+
+    let due = last + DELIVERY_TICKS;
+    let now = clock(due + 1);
+    roster.advance(now).unwrap();
+    let data = Data {
+        roster: roster.snapshot(now, &lives()).unwrap(),
+        ..empty()
+    };
+    let c = checkpoint(&data);
+    let mut bad = roundtrip(dir.path(), &data, c);
+    let row = &mut bad.roster.residents[0];
+    assert_eq!(
+        (row.created_at, row.tick, row.serial, row.revision),
+        (8, due + 1, 1, 3)
+    );
+    let Phase::Waiting { ready_at } = &mut row.phase else {
+        panic!("expected a settled claim")
+    };
+    assert_eq!(*ready_at, due + COOLDOWN_TICKS);
+    *ready_at += 1;
+
+    let output = dir.path().join("late-write.rkyv");
+    let write_error = write_new(&output, c, &bad).err().map(|e| e.to_string());
+    // Bypass only the writer's validation. Keep the generation and checksum valid.
+    let input = dir.path().join("late-read.rkyv");
+    archive_io::write_new(&input, MAGIC, &wire::encode(c, &bad).unwrap()).unwrap();
+    let before = fs::read(&input).unwrap();
+    assert!(before.starts_with(b"DNGFRT01"));
+    let read_error = read(&input, c).err().map(|e| e.to_string());
+    let expected = Some("resident ledger: Relief(InvalidState)");
+    assert_eq!(
+        (
+            write_error.as_deref(),
+            output.try_exists().unwrap(),
+            read_error.as_deref(),
+            fs::read(&input).unwrap() == before,
+        ),
+        (expected, false, expected, true),
+        "write error, output exists, read error, input unchanged"
+    );
+}
+
+#[test]
 fn overdue_claim_waits_for_world_restore_and_unclaimed_supply_waits_for_access() {
     let dir = temp();
     let (mut d, grid) = populated();

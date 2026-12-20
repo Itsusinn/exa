@@ -267,6 +267,7 @@ impl ResidentRecord {
                 return Err(Error::Relief(relief::Error::InvalidState));
             }
         }
+        ledger.check_resident_cooldown()?;
         Ok(ledger)
     }
 }

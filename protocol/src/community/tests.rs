@@ -317,6 +317,159 @@ fn only_the_current_claimant_can_preview_the_last_tick_before_delivery_expires()
     }
 }
 
+fn reject_late_close(row: Panel) {
+    let Phase::Waiting { ready_at } = row.phase else {
+        panic!()
+    };
+    let fields = relief::Fields {
+        stock: Stock::from_fields(row.faction, row.stock.into()).unwrap(),
+        created_at: row.created_at,
+        tick: row.tick,
+        serial: row.serial,
+        phase: relief::Phase::Waiting { ready_at },
+    };
+    let ledger = Relief::restore(fields, row.tick, None).unwrap();
+    let bytes = rmp_serde::to_vec(&row).unwrap();
+    // Exercise all three paths even when reproducing a bad acceptance.
+    assert_eq!(
+        (
+            row.preview_at(row.tick).err(),
+            rmp_serde::from_slice::<Panel>(&bytes).is_err(),
+            Panel::from_ledger(row.key, ledger, actor(9, 1)).err(),
+        ),
+        (Some(Error::Ledger), true, Some(Error::Ledger))
+    );
+}
+
+#[test]
+fn first_cooldown_rejects_late_initial_stock_panels() {
+    let tick = OFFER_TICKS + DELIVERY_TICKS;
+    for (id, faction) in [(AID, ValleyAid), (CREW, RoadCrew)] {
+        let first = Panel::from_ledger(key(id), fresh(faction), actor(9, 1)).unwrap();
+        for revision in [1, 2, 3] {
+            reject_late_close(Panel {
+                key: PanelKey {
+                    revision,
+                    ..key(id)
+                },
+                tick,
+                phase: Phase::Waiting {
+                    ready_at: tick + COOLDOWN_TICKS,
+                },
+                ..first
+            });
+        }
+    }
+}
+
+#[test]
+fn first_cooldown_keeps_the_last_timeout_even_at_the_wire_limit() {
+    let actor = actor(9, 1);
+    for (id, faction) in [(AID, ValleyAid), (CREW, RoadCrew)] {
+        for created in [37, MAX - OFFER_TICKS - DELIVERY_TICKS - COOLDOWN_TICKS] {
+            let last = created + OFFER_TICKS - 1;
+            let due = last + DELIVERY_TICKS;
+            let ready_at = due + COOLDOWN_TICKS;
+            let accepted = Relief::new(Stock::new(faction), created)
+                .unwrap()
+                .advance(last, None)
+                .unwrap()
+                .after
+                .accept(last, 1, actor.owner)
+                .unwrap();
+            assert_eq!(accepted.deadline(), Some(due));
+            let update = accepted.advance(due + 1, Some(actor)).unwrap();
+            let key = PanelKey {
+                revision: 3,
+                ..key(id)
+            };
+            let panel = Panel::from_ledger(key, update.after, update.default.unwrap()).unwrap();
+            let row = roundtrip(&panel, 160);
+            assert_eq!(row.phase, Phase::Waiting { ready_at });
+            assert_eq!(row.preview_at(due + 1).unwrap().0, update.after);
+            assert_eq!(
+                row.preview_at(ready_at - 1).unwrap().0.fields().tick,
+                ready_at - 1
+            );
+            assert_eq!(row.preview_at(ready_at), Err(Error::Time));
+            reject_late_close(Panel {
+                phase: Phase::Waiting {
+                    ready_at: ready_at + 1,
+                },
+                ..row
+            });
+        }
+    }
+}
+
+#[test]
+fn first_cooldown_allows_past_ready_time_and_later_claim_timeouts() {
+    let created = 37;
+    let actor = actor(9, 1);
+    for (id, faction) in [(AID, ValleyAid), (CREW, RoadCrew)] {
+        let claimed = Relief::new(Stock::new(faction), created)
+            .unwrap()
+            .accept(created, 1, actor.owner)
+            .unwrap();
+        let (deal, latest) = claimed.preview_delivery(created, 1, actor).unwrap();
+        let ready_at = created + COOLDOWN_TICKS;
+        let waiting = deal.after.advance(ready_at + 1, None).unwrap().after;
+        let panel = Panel::from_ledger(
+            PanelKey {
+                revision: 3,
+                ..key(id)
+            },
+            waiting,
+            latest,
+        )
+        .unwrap();
+        let row = roundtrip(&panel, 160);
+        assert_eq!(row.phase, Phase::Waiting { ready_at });
+        assert_eq!(row.preview_at(row.tick).unwrap().0, waiting);
+        for bad in [0, ready_at - 1, u64::MAX] {
+            let invalid = Panel {
+                phase: Phase::Waiting { ready_at: bad },
+                ..row
+            };
+            let error = if bad > MAX {
+                Error::Time
+            } else {
+                Error::Ledger
+            };
+            assert_eq!(invalid.preview_at(row.tick), Err(error));
+            rejected(&invalid);
+        }
+
+        let next = created + SUPPLY_TICKS;
+        let second = waiting
+            .advance(next, None)
+            .unwrap()
+            .after
+            .accept(next, 2, latest.owner)
+            .unwrap();
+        let due = next + DELIVERY_TICKS;
+        let expired = second.advance(due, Some(latest)).unwrap();
+        let panel = Panel::from_ledger(
+            PanelKey {
+                revision: 6,
+                ..key(id)
+            },
+            expired.after,
+            expired.default.unwrap(),
+        )
+        .unwrap();
+        let row = roundtrip(&panel, 160);
+        assert_eq!(row.serial, 2);
+        assert_eq!(
+            row.phase,
+            Phase::Waiting {
+                ready_at: due + COOLDOWN_TICKS
+            }
+        );
+        assert_eq!(row.preview_at(due).unwrap().0, expired.after);
+    }
+}
+
 #[test]
 fn remote_tracking_is_private_and_expires_with_the_claim() {
     let visitor = actor(0x41, u32::MAX);

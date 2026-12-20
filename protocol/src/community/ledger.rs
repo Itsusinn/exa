@@ -202,6 +202,9 @@ impl Panel {
                 return Err(Error::Ledger);
             }
         }
+        ledger
+            .check_resident_cooldown()
+            .map_err(|_| Error::Ledger)?;
         if ledger.deadline().is_some_and(|end| now >= end || end > MAX)
             || ledger.next_supply() > MAX
         {

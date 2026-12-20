@@ -738,6 +738,147 @@ fn moving_the_first_opening_cannot_extend_the_claim_window_by_one_tick() {
     }
 }
 
+// Verify generic restoration first so the rejection is specific to residents.
+fn reject_late_close(saved: &Snapshot, index: usize, now: WorldClock, grid: &Grid) {
+    let r = saved.residents[index];
+    let fields = relief::Fields {
+        stock: Stock::from_fields(r.faction_id, r.stock).unwrap(),
+        created_at: r.created_at,
+        tick: r.tick,
+        serial: r.serial,
+        phase: r.phase,
+    };
+    Relief::restore(fields, saved.as_of, None).unwrap();
+    assert_eq!(
+        Roster::restore(SEED, now, &lives(), saved, grid, FREE).err(),
+        Some(Error::Relief(relief::Error::InvalidState))
+    );
+}
+
+#[test]
+fn first_cooldown_rejects_late_initial_stock_records() {
+    let (mut roster, grid, _) = setup();
+    let tick = OFFER_TICKS + DELIVERY_TICKS;
+    let now = clock(tick);
+    roster.advance(now).unwrap();
+    let saved = roster.snapshot(now, &lives()).unwrap();
+    for index in [0, 2] {
+        for revision in [1, 2, 3] {
+            let mut bad = saved.clone();
+            let r = &mut bad.residents[index];
+            assert_eq!((r.created_at, r.serial), (0, 1));
+            assert_eq!(r.stock, Stock::new(r.patrol.identity.faction).fields());
+            r.tick = tick;
+            r.revision = revision;
+            r.phase = Phase::Waiting {
+                ready_at: tick + relief::COOLDOWN_TICKS,
+            };
+            if revision == 1 {
+                assert_eq!(
+                    Roster::restore(SEED, now, &lives(), &bad, &grid, FREE).err(),
+                    Some(Error::InvalidRevision)
+                );
+            } else {
+                reject_late_close(&bad, index, now, &grid);
+            }
+        }
+    }
+}
+
+#[test]
+fn first_cooldown_bounds_the_actual_timeout_not_the_snapshot_clock() {
+    let created = 37;
+    let (mut roster, grid, ids) = setup_at(clock(created));
+    let last = created + OFFER_TICKS - 1;
+    let due = last + DELIVERY_TICKS;
+    let ready_at = due + relief::COOLDOWN_TICKS;
+    for id in [ids[0], ids[2]] {
+        act(&mut roster, clock(last), id, who(A), Action::Accept(1));
+    }
+    // Cross the deadline in one step. The stored tick is already outside
+    // the close window, but A3 settled exactly at the deadline.
+    let now = clock(due + 1);
+    roster.advance(now).unwrap();
+    let saved = roster.snapshot(now, &lives()).unwrap();
+    let restore = |time, snapshot: &Snapshot| {
+        Roster::restore(SEED, time, &lives(), snapshot, &grid, FREE).unwrap()
+    };
+    assert_eq!(restore(now, &saved).snapshot(now, &lives()).unwrap(), saved);
+    for index in [0, 2] {
+        let r = saved.residents[index];
+        assert_eq!((r.tick, r.serial, r.revision), (due + 1, 1, 3));
+        assert_eq!(r.phase, Phase::Waiting { ready_at });
+        let mut bad = saved.clone();
+        bad.residents[index].phase = Phase::Waiting {
+            ready_at: ready_at + 1,
+        };
+        reject_late_close(&bad, index, now, &grid);
+    }
+
+    let later = clock(ready_at + 1);
+    roster.advance(later).unwrap();
+    let lazy = roster.snapshot(later, &lives()).unwrap();
+    assert_eq!(lazy.residents, saved.residents);
+    let mut reopened = restore(later, &lazy);
+    assert_eq!(reopened.snapshot(later, &lives()).unwrap(), lazy);
+    for id in [ids[0], ids[2]] {
+        act(&mut reopened, later, id, who(A), Action::Accept(2));
+    }
+    let second_due = ready_at + 1 + DELIVERY_TICKS;
+    let end = clock(second_due);
+    reopened.advance(end).unwrap();
+    let second = reopened.snapshot(end, &lives()).unwrap();
+    for index in [0, 2] {
+        let r = second.residents[index];
+        assert_eq!(r.serial, 2);
+        assert_eq!(
+            r.phase,
+            Phase::Waiting {
+                ready_at: second_due + relief::COOLDOWN_TICKS
+            }
+        );
+    }
+    assert_eq!(
+        restore(end, &second).snapshot(end, &lives()).unwrap(),
+        second
+    );
+}
+
+#[test]
+fn first_cooldown_allows_immediate_delivery_and_elapsed_ready_time() {
+    let created = 37;
+    let start = clock(created);
+    let (mut roster, grid, ids) = setup_at(start);
+    let now = clock(created + relief::COOLDOWN_TICKS + 1);
+    for id in [ids[0], ids[2]] {
+        act(&mut roster, start, id, who(A), Action::Accept(1));
+        act(&mut roster, start, id, who(A), Action::Deliver(1));
+    }
+    for id in [ids[0], ids[2]] {
+        let ledger = roster.panel(now, id, who(A)).unwrap().ledger;
+        assert_eq!(
+            ledger.fields().phase,
+            Phase::Waiting {
+                ready_at: created + relief::COOLDOWN_TICKS
+            }
+        );
+    }
+    let saved = roster.snapshot(now, &lives()).unwrap();
+    let load = |s: &Snapshot| Roster::restore(SEED, now, &lives(), s, &grid, FREE);
+    assert_eq!(
+        load(&saved).unwrap().snapshot(now, &lives()).unwrap(),
+        saved
+    );
+    for ready_at in [0, created + relief::COOLDOWN_TICKS - 1, u64::MAX] {
+        let mut bad = saved.clone();
+        bad.residents[0].phase = Phase::Waiting { ready_at };
+        assert_eq!(
+            load(&bad).err(),
+            Some(Error::Relief(relief::Error::InvalidState))
+        );
+    }
+}
+
 #[test]
 fn untouched_and_tick_only_ledgers_reopen_lazily_past_the_first_deadline() {
     let created = clock(37);

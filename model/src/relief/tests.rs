@@ -339,6 +339,26 @@ fn shortages_wait_for_funding_and_caravans_never_reset_high_stocks() {
 }
 
 #[test]
+fn custom_stock_can_delay_the_first_cooldown_beyond_the_resident_window() {
+    let created = 37;
+    let initial = Relief::new(valley(7, 8), created).unwrap();
+    let opened = created + 6 * SUPPLY_TICKS;
+    let first = restored(initial.advance(opened, None).unwrap().after);
+    assert_eq!(first.fields().serial, 1);
+    assert_eq!(first.request().unwrap().opened_at, opened);
+    let closed = opened + OFFER_TICKS;
+    assert!(closed - created >= OFFER_TICKS + DELIVERY_TICKS);
+    let waiting = restored(first.advance(closed, None).unwrap().after);
+    assert_eq!(waiting.fields().serial, 1);
+    assert_eq!(
+        waiting.fields().phase,
+        Phase::Waiting {
+            ready_at: closed + COOLDOWN_TICKS
+        }
+    );
+}
+
+#[test]
 fn restore_rejects_invalid_identity_clock_serial_stock_and_claim() {
     let player = actor(4, u32::MAX);
     assert_eq!(Character::new([0; 16], 7), None);

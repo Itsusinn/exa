@@ -151,6 +151,23 @@ impl Relief {
         self.0
     }
 
+    /// Resident saves and panels assume a funded offer at creation. The last
+    /// possible acceptance is one tick before offer expiry. Bound the close,
+    /// even if the ledger was left waiting long past its cooldown. Generic
+    /// ledgers with custom stock may first issue much later.
+    pub fn check_resident_cooldown(self) -> Result<(), Error> {
+        if let (1, Phase::Waiting { ready_at }) = (self.0.serial, self.0.phase) {
+            let elapsed = ready_at
+                .checked_sub(COOLDOWN_TICKS)
+                .and_then(|closed_at| closed_at.checked_sub(self.0.created_at))
+                .ok_or(Error::InvalidState)?;
+            if elapsed >= OFFER_TICKS + DELIVERY_TICKS {
+                return Err(Error::InvalidState);
+            }
+        }
+        Ok(())
+    }
+
     pub fn request(self) -> Option<Request> {
         match self.0.phase {
             Phase::Active(request) => Some(request),
