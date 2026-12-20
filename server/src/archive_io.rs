@@ -13,6 +13,28 @@ pub(crate) fn write_new(path: &Path, magic: &[u8; 8], bytes: &[u8]) -> Result<()
      * anyhow::ensure!(bytes.len() as u64 + HEADER as u64 <= MAX_BYTES, "archive too large");
      */
     let (header, length) = archive::encode(magic, bytes.len()).context("archive too large")?;
+    create_and_write(path, |file| {
+        /* Reuse the size checked by the encoder.
+         * Origin Rust: file.set_len((HEADER + bytes.len()) as u64)?;
+         */
+        file.set_len(length)?;
+        // Newly created exclusive file; no writer/map is retained by the caller.
+        let mut map = unsafe { memmap2::MmapOptions::new().map_mut(&file)? };
+        /* Copy only the Vest prefix before writing the payload directly to the map.
+         * Origin Rust:
+         * map[..8].copy_from_slice(magic);
+         * map[8..HEADER].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+         */
+        map[..HEADER].copy_from_slice(&header);
+        map[HEADER..].copy_from_slice(bytes);
+        map.flush()?;
+        drop(map);
+        file.sync_all()?;
+        Ok(())
+    })
+}
+
+fn create_and_write(path: &Path, write: impl FnOnce(File) -> Result<()>) -> Result<()> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(windows)]
@@ -21,23 +43,13 @@ pub(crate) fn write_new(path: &Path, magic: &[u8; 8], bytes: &[u8]) -> Result<()
         options.share_mode(0);
     }
     let file = options.open(path)?;
-    /* Reuse the size checked by the encoder.
-     * Origin Rust: file.set_len((HEADER + bytes.len()) as u64)?;
-     */
-    file.set_len(length)?;
-    // Newly created exclusive file; no writer/map is retained by the caller.
-    let mut map = unsafe { memmap2::MmapOptions::new().map_mut(&file)? };
-    /* Copy only the Vest prefix before writing the payload directly to the map.
-     * Origin Rust:
-     * map[..8].copy_from_slice(magic);
-     * map[8..HEADER].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
-     */
-    map[..HEADER].copy_from_slice(&header);
-    map[HEADER..].copy_from_slice(bytes);
-    map.flush()?;
-    drop(map);
-    file.sync_all()?;
-    Ok(())
+    // The writer drops its map and file before cleanup. Under the world lock
+    // this path is ours until a successful return hands it to the caller.
+    write(file).inspect_err(|write_error| {
+        if let Err(error) = std::fs::remove_file(path) {
+            tracing::warn!(?path, %write_error, %error, "could not remove incomplete archive");
+        }
+    })
 }
 
 pub(crate) struct MappedArchive {

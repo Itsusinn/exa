@@ -25,6 +25,12 @@ fn legacy_layout_alignment_and_exclusive_creation() {
         expected.extend_from_slice(&(payload.len() as u64).to_le_bytes());
         expected.extend_from_slice(payload);
         assert!(write_new(&path, MAGIC, b"replacement").is_err());
+        let error =
+            create_and_write(&path, |_| panic!("existing archive reached writer")).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
         assert_eq!(fs::read(&path).unwrap(), expected);
         let archive = MappedArchive::open(&path, MAGIC).unwrap();
         assert_eq!(archive.payload().as_ptr().align_offset(16), 0);
@@ -37,6 +43,54 @@ fn legacy_layout_alignment_and_exclusive_creation() {
         drop(archive);
         fs::remove_file(&path).unwrap();
     }
+}
+
+#[test]
+fn failed_writes_remove_only_the_new_file_and_allow_immediate_retry() {
+    use std::io::Write;
+
+    let dir = directory();
+    let sentinel = dir.path().join("previous.rkyv");
+    fs::write(&sentinel, b"keep").unwrap();
+    for (name, prefix, message) in [
+        ("empty.rkyv", b"".as_slice(), "failed after creation"),
+        ("partial.rkyv", b"DNG", "failed after partial write"),
+    ] {
+        let path = dir.path().join(name);
+        let error = create_and_write(&path, |mut file| {
+            file.write_all(prefix)?;
+            assert_eq!(file.metadata()?.len(), prefix.len() as u64);
+            anyhow::bail!(message);
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), message);
+        assert!(!path.try_exists().unwrap());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+
+        write_new(&path, MAGIC, b"retry").unwrap();
+        let archive = MappedArchive::open(&path, MAGIC).unwrap();
+        assert_eq!(archive.payload(), b"retry");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn cleanup_failure_preserves_the_write_error() {
+    let dir = directory();
+    let path = dir.path().join("busy.rkyv");
+    // A duplicate of the exclusive handle denies deletion until we release it.
+    let mut held = None;
+    let error = create_and_write(&path, |file| {
+        held = Some(file.try_clone()?);
+        Err(std::io::Error::other("injected write error").into())
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().to_string(),
+        "injected write error"
+    );
+    drop(held);
+    fs::remove_file(&path).unwrap();
 }
 
 #[test]
