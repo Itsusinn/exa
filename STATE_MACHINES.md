@@ -25,13 +25,26 @@
 | 丧尸行走 | [Steering](server/src/voxel/npcs/steering.rs) 根据当步意图直行或排队。按等待起始步、协议 ID 分配[地面 A*](server/src/voxel/navigation.rs)，每步至多 4 次、合计 480 次展开。成功后按原端点复核下一段，失败冷却。伤害和共享物理位移各自仍按协议 ID 升序执行 | 连续 6 次前进无进展时短暂停步。偏离、封路、目标移动或身体变化后重新判断。待机、贴身停步、调度间隔超过 6 步、实体移除及读档清空路线。等待不延长记忆。[实际世界步回放](server/src/voxel/npcs/tests/walking.rs) |
 | 保存、重开与迁移 | [Checkpoints](server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。旧档先验证和备份 |
 
+## 生存制作、拆解与修理
+
+| 流程 | 状态归属与转换 | 失效或恢复 |
+| --- | --- | --- |
+| 协议 33 登录 | [服务端](server/src/network/commands.rs)先校验生存配方，再注册角色。依次发 Welcome3d、时钟、ItemCatalog，仅生存追加 RecipeCatalog（配方与练习）。[客户端](client-core/src/voxel/crafting.rs)在首次生存快照前按本次物品表建索引，AwaitRecipes → Ready 或 Invalid | 版本不符拒绝登录。缺表或坏表时制作不可用，重复或迟到的表不替换已有状态。换代保留表，重连重新接收。World3d 只向本人同步本代成长、动作及最近事件 |
+| 职业与练习 | [Progression](model/src/progression.rs)初始未选职业，三项经验均为零。可先练习。每代只能选一次，制作中不能选。木匠、医护员、机械师分别为木工、急救、机械加 10 经验，不发装备 | 成功结算才奖励配方经验，每项封顶 60。0、10、30、60 对应 0–3 级。达到门槛才可开始，按开始时等级取基础耗时的 100%、90%、80%、70%，向上取整到模拟步，至少一步 |
+| 预检与发送 | [会话](client/src/session/crafting.rs)绑定本次登录、玩家、世代、背包版本及已处理的最大请求号。开始前重做[预检](simulation/src/crafting/practice.rs)，比对目标与预览。开始动作参数只有配方 ID 和可选目标格。成功入队才更新本地制作请求号并等待，库存和经验由快照更新 | 等待期间制作通道只允许取消刚入队的开始请求。快照中的已处理最大号达到待确认号即解除等待，与运动 seq、食水请求无关。同一连接再收 Welcome 会作废旧确认与等待，保留发号进度。断线或成功换代重置，不重发 |
+| 去重与反馈 | [服务端](server/src/voxel/crafting.rs)校验连接对应玩家、在线档案、存活世代及[请求范围](protocol/src/crafting.rs)。请求号 1 至 i64::MAX，背包版本 0 至 i64::MAX。忽略身份或范围不符、重复或倒序的请求。通过后先更新 `CraftView.request_id`，再核对版本和动作，拒绝也占号。请求号用尽须重连 | 开始成功仅表示进入倒计时，开始号即动作号。主动取消须版本和动作号都匹配，反馈用取消请求号。完成或被动中断的 `result.request_id` 用开始号。例如 2 号取消被拒，1 号仍可完成，已处理最大号保持 2 |
+| 倒计时与中断 | 落地且无制作、短休、包扎才可开始，三者互斥。移动输入（含受阻）、实际位移超过 1 毫米、跳跃、离地、攻击、方块操作、传送、受伤（含失血）均可打断。每步核对连接、世代、背包版本和目标格内容，变化即中断。单纯切换快捷格可继续 | [世界步](server/src/voxel/mod.rs)先处理运动、身体消耗、战斗及死亡，再让存活角色的倒计时减一步（30 Hz）。最后一步受伤也先中断。死亡转交遗物，清除动作和可见反馈，保留本代成长到成功继任。断线不续做 |
+| 结算 | 开始不扣料。最后一步按实时背包和成长重新[试算](simulation/src/crafting.rs)，[分配工具 UUID](server/src/items.rs)时排除零值、批内重复及世界已登记值，涵盖在线和离线玩家、地面、箱子、遗物 | 成功才一起登记新实例、替换背包、版本加一并更新经验。空间不足、编号耗尽或复验失败不提交本次变化。选职或结算成功请求后台保存，落盘前仍可能回滚 |
+| 世界 v27 | [生存清单](server/src/voxel/survival.rs)在死因表后按玩家 UUID 保存世代、可选职业与三项经验。沙盒无此表。配方、倒计时、请求和反馈不入档。继任成功重置成长 | v26 及更早的生存档保留物资与世代，初始化未选职业、零经验。完整校验并备份后下次成功保存升级，区块、玩家、实体、工业归档版本不变。记录缺失、世代不符或经验越界拒载。[迁移回归](server/src/voxel/survival/progression_tests.rs) |
+
 ## 界面和操作
 
 | 流程 | 状态归属与转换 | 失效或恢复 |
 | --- | --- | --- |
 | 菜单与焦点 | [menu.gd](godot/src/menu.gd) 的 `show_page` 统一切页和焦点，settings 记住返回页。busy 的取消能力取决于当前流程 | 连接可取消，退出保存不可取消。画质预设、自定义、界面缩放和动效偏好独立于当前页面 |
 | 世界输入 | [Pointer](godot/src/main.gd) 从 FREE 经主动点击进入 CAPTURED，脚本使用 VIRTUAL | 失焦、死亡或打开面板时清空按键和动作。首次点击只接管视角，只有持有系统指针时才释放 |
-| 背包、聊天和箱子 | [Overlay](godot/src/hud.gd) 互斥显示 NONE、INVENTORY、BODY、JOURNAL、REQUESTING_CHEST、CHEST | 只接受请求位置的箱子。等待超过 3 秒可关闭，已开箱子以服务端快照为准。关闭后迟到的快照不能自行重开 |
+| 背包、聊天和箱子 | [Overlay](godot/src/hud.gd) 互斥显示 NONE、INVENTORY、BODY、JOURNAL、REQUESTING_CHEST、CHEST、CRAFT | 只接受请求位置的箱子。等待超过 3 秒可关闭，已开箱子以服务端快照为准。关闭后迟到的快照不能自行重开 |
+| 随身制作 | 生存背包按 C 或点「制作」进入 `Overlay.CRAFT`。[制作页](godot/src/crafting_panel.gd)选配方，修理和拆解另选目标格，准备 → 确认开始。选职也需确认。[桥接](godot-extension/src/crafting.rs)校验选择、开始或取消凭据。F6 或 Shift + F6 切换控件，确认时焦点先落在返回按钮 | 重选、退出页面或[窗口失焦](godot/src/main.gd)撤销未提交的确认。C 返回背包，Tab 或 Esc 收起，已开始的动作继续，HUD 显示进度。主动取消请在制作页点「取消行动」。死亡或切换会话清理界面 |
 | 食用、饮用、领取与采果 | [会话](client/src/session.rs)成功入队才推进独立请求号。[权威处理](server/src/voxel/needs.rs)核对连接 ID、存活世代、请求号、库存版本和物品或射线目标，先在副本试算，再整体提交。快照携带本人最近一次处理结果 | 相同或更早的请求号不重复处理。失败也占用请求号，断线不重发。换代清理回复，背包、箱子、编辑与设备命令也检查世代。运动确认序号不参与物品操作 |
 | 选取、分堆、拖放 | [container_panel.gd](godot/src/container_panel.gd) 用空选择或带来源、数量及版本的载荷表示操作。快捷转移独立发命令 | 版本变化或取消清除选择。[服务端](server/src/voxel/containers.rs) 重验位置、版本、可达性和容量 |
 | 采掘、放置、拾取反馈 | [Observation](godot/src/action_effects.gd) 从 IDLE 进入 WAITING，重叠操作进入 AMBIGUOUS，850 ms 后允许再次归因 | 只对原目标和相符的权威变化播放反馈。换人、掉线、拒绝、失去地形或版本跳变都放弃归因。[手部动作](godot/src/first_person_view.gd) 只表示意图 |
@@ -73,7 +86,8 @@
 ## 验证入口
 
 - Rust 运行 `just check`、`just test`。实际 QUIC 路径可单独运行 `just test-multiplayer`。发送队列边界见 `temporary_backpressure_pauses_bulk_streaming_but_keeps_live_snapshots`。
+- 制作的[配方与练习回归](server/assets/recipes/README.md#修改后验收)区分生产表和测试配方。核对[最后一步受伤与死亡](server/src/voxel/crafting/tests/lifecycle.rs)、[争用与继任](client/tests/multiplayer/crafting/stock.rs)及[断线重开](client/tests/multiplayer/crafting/lifecycle.rs)。界面入口见[制作页测试](godot/tests/crafting_ui.gd)。这些行为由测试覆盖，未纳入[既有形式化证明](verification/README.md)。
 - 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [README](README.md#界面回归)。
 - 工业运行 `just godot-industry-route`、`just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`、`just godot-distillation`。跨场景复查要覆盖取消后重开、旧回复晚到和断线清理。
 
-此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-E 使用协议 30 与世界版本 24。
+此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-E 使用协议 30 与世界版本 24，R5 使用协议 33 与世界版本 27。
