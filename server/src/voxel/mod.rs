@@ -3,6 +3,8 @@ mod assembly;
 mod commands;
 mod containers;
 mod crafting;
+#[cfg(test)]
+mod crafting_peer_tests;
 pub(crate) mod distant;
 mod editing;
 #[cfg(test)]
