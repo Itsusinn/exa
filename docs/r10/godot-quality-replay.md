@@ -31,7 +31,7 @@ foreach($name in 'compare','bench_report'){
 
 - 要求 run.json 和 launch.json 均 passed、paired 为 false（run）、profile 为 `r6-daylight-v1`。核对 out/result.json、逐批 profile、实际 graphics、引擎和控制台日志。单端 audit/comparison.json 的 mode 带 `quality-` 前缀，thresholds 为空值。离线 compare 以 `--godot-quality` 代替 wgpu 目录，只复核完整审核，保留原目录结构、run、launch 和日志。核验可信本地记录的一致性，无法防止整套伪造。
 - capture 按 B2 选帧，逐图核对文件集合、尺寸、sRGB、非纯色和解码，人工看图。公共档像素阈值不适用。no-readback 同样逐批重算覆盖、交接、姿态、可见性和清理。只有 capture 取图。无回读路径仅使用 ArrayMesh 元数据、引擎计数和 CPU 回执，不请求图像、网格缓冲或强制 GPU 同步。
-- `--bench` 仅限 no-readback，可省略 `--sample`。启动实参在模式后为 `--godot-quality --bench-v1`，复用[四遍时序](replay-benchmark.md)。run、launch、result 和可选 [resources v2](process-sampling.md) 均标 `benchmark=r10-d2b-v1`。启动器的 [verify_with](../../render-wgpu/examples/replay_pair/bench.rs) 在退出后查四遍的回执、选择、三角形、姿态、时序、材质数、阴影、空绘、锚点及清理。轻量行不做全驻留遍历。D2b2 可在单宿主身份验证后以 godot、quality 均为 true 复用它并接入资源对时。现有 [bench_report](bench-report.md) 仍只接受公共配对。
+- `--bench` 仅限 no-readback，可省略 `--sample`。启动实参在模式后为 `--godot-quality --bench-v1`，复用[四遍时序](replay-benchmark.md)。run、launch、result 和可选 [resources v2](process-sampling.md) 均标 `benchmark=r10-d2b-v1`。启动器的 [verify_with](../../render-wgpu/examples/replay_pair/bench.rs) 在退出后查四遍的回执、选择、三角形、姿态、时序、材质数、阴影、空绘、锚点及清理。轻量行不做全驻留遍历。后续 [D2b2 单端实测](godot-quality-benchmark.md) 以 [bench_report --godot-quality](bench-report.md) 复核同档基线、计时和资源归属。
 
 ## 画质边界
 

@@ -1,8 +1,16 @@
-# R10-D1c2 双宿主离线审计与资源对时
+# R10-D1c2 公共双宿主与 D2b2 固定日照单宿主离线审计
 
 [bench_report](../../render-wgpu/examples/bench_report.rs) 从同一 B2 包、一次普通无回读实窗对照和至少一次 [D1b](replay-benchmark.md) 双端基准重算。只在 CPU 上处理已有记录。无需 GPU、Windows API、编辑器或宿主进程。复跑需要保留原 Windows 工作树及证据路径，启动参数会与规范化路径逐项比较。
 
-## 在根目录复跑
+## Godot 固定日照单端
+
+在包路径前加唯一开关 `--godot-quality`。命令为 `bench_report --godot-quality PACKAGE SCENE_SHA256 BASELINE NEW_OUTPUT BENCH [BENCH ...]`。完整启动、分母和实测见[单端报告](godot-quality-benchmark.md)。不带开关继续使用下文公共配对格式，两个入口互斥。
+
+- 每个根目录只能有一次 Godot no-readback，run 的 paired 必须为 false。要求 run、launch、result 和存在的 resources 显式使用 `r6-daylight-v1`，计时另有 `r10-d2b-v1`。启动命令含 `--godot-quality`，仅计时追加 `--bench-v1`。完整 baseline 不接受计时、回读或公共档，重做 [comparison::verify](../../render-wgpu/examples/compare/mod.rs) 的 quality-no-readback 审核。轻量记录复用 verify_with 的 Godot 画质分支，核验实际材质、视口、投影、GI 开关和空绘。每批对照基线视口和阴影两组调用及图元数。
+- 按采集顺序传入计时根，逐个独立进程、桌面及实录，要求可执行文件和图形配置与基线一致。相邻计时进程 cleaned 不晚于下一次 startup，带采样的各轮 LUID 一致且 Job 排空后再启动下一采样器。PID 可能复用，按窗口 PID 与启动 UTC 的组合去重。未采样进程无完整寿命证据。时钟和跨界归属完全沿用下文规则。
+- 仅在成功退出且 report.json 标记 passed、`version=r10-d2b2-v1`、`profile=r6-daylight-v1`、`benchmark=r10-d2b-v1`、`paired=false` 时消费。每个 hosts 只有 Godot，identity 含材质计数，work 增加 shadow_calls、shadow_primitives。后文双端顺序和 wgpu 专属字段只适用于公共档。
+
+## 公共档在根目录复跑
 
 PowerShell 7，独占 Cargo，使用已完成且不会再写入的实录。换包时一并换成新的独立约定 SHA-256 及其全部配套实录。若设置了 EXA_R10_ADAPTER，普通 C 审计也会检查它。
 

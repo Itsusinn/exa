@@ -1,4 +1,4 @@
-//! Offline D1b analysis. No window, adapter enumeration or sampler.
+//! Offline paired D1b or single Godot daylight analysis.
 #[path = "replay_pair/bench.rs"]
 pub mod bench;
 #[path = "compare/mod.rs"]
@@ -13,6 +13,7 @@ mod resources;
 mod stats;
 
 use anyhow::{bail, ensure, Context, Result};
+use comparison::records;
 use evidence::{Host, Seen};
 use exa_render_scene::Package;
 use serde_json::{json, Value};
@@ -24,6 +25,7 @@ use std::{
 };
 
 struct Audit<'a> {
+    quality: bool,
     package: &'a Package,
     reference: &'a [Value],
     events: Vec<events::Event>,
@@ -35,6 +37,9 @@ impl Audit<'_> {
     fn process(&mut self, root: &Path, run: usize, h: Host, base: &Host) -> Result<Value> {
         let r = &h.result;
         ensure!(r["graphics"] == base.result["graphics"], "graphics changed");
+        if self.quality {
+            self.seen.quality_run(&h, base)?;
+        }
         let out = root.join(if h.godot {
             "no-readback/out"
         } else {
@@ -53,7 +58,7 @@ impl Audit<'_> {
             r,
             &h.launch,
             h.godot,
-            false,
+            self.quality,
             |f, i, row| {
                 let index = samples.len() % count;
                 let prior = if index == 0 { None } else { samples.last() };
@@ -88,15 +93,22 @@ impl Audit<'_> {
 
 fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let [input, sha, plain, dest, runs @ ..] = args.as_slice() else {
-        bail!("usage: bench_report PACKAGE SCENE_SHA256 BASELINE NEW_OUTPUT BENCH [BENCH ...]");
+    let quality = args.first().is_some_and(|flag| flag == "--godot-quality");
+    let [input, sha, plain, dest, runs @ ..] = &args[usize::from(quality)..] else {
+        bail!("usage: bench_report [--godot-quality] PACKAGE SCENE_SHA256 BASELINE NEW_OUTPUT BENCH [BENCH ...]");
     };
-    ensure!(!runs.is_empty(), "need a paired benchmark");
+    ensure!(
+        !runs.is_empty()
+            && !args[usize::from(quality)..]
+                .iter()
+                .any(|s| s.starts_with("--")),
+        "expected benchmark paths"
+    );
     let input = Path::new(input);
     let plain = Path::new(plain);
     let dest = Path::new(dest);
     let mut paths = vec![input, plain];
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::from([plain.canonicalize()?]);
     for root in runs {
         let path = Path::new(root);
         ensure!(
@@ -126,20 +138,26 @@ fn main() -> Result<()> {
         }
     }
     let p = Package::open_expected(input, sha)?;
-    let base = evidence::hosts(&p, input, plain, false).context("baseline identity")?;
+    let base = evidence::hosts(&p, input, plain, false, quality).context("baseline identity")?;
     let out = comparison::output(dest, &paths)?;
     let c = out.join("baseline");
     fs::create_dir(&c)?;
+    let window = plain.join("window/out");
     comparison::verify(
         &p,
         Some(&plain.join("no-readback/out")),
-        Some(&plain.join("window/out")),
-        "window",
+        (!quality).then_some(window.as_path()),
+        if quality {
+            records::quality_mode("no-readback")?
+        } else {
+            "window"
+        },
         None,
         &c,
     )?;
     let draws = evidence::read(&c.join("draws.json"))?;
     let mut audit = Audit {
+        quality,
         package: &p,
         reference: draws.as_array().context("baseline draws")?,
         events: events::derive(p.manifest())?,
@@ -151,7 +169,7 @@ fn main() -> Result<()> {
     for (n, path) in runs.iter().enumerate() {
         let root = Path::new(path);
         let mut hosts = Vec::new();
-        for h in evidence::hosts(&p, input, root, true).with_context(|| path.clone())? {
+        for h in evidence::hosts(&p, input, root, true, quality).with_context(|| path.clone())? {
             let reference = base
                 .iter()
                 .find(|b| b.godot == h.godot)
@@ -174,16 +192,22 @@ fn main() -> Result<()> {
         results.push(json!({"run":n,"path":root,"hosts":hosts}));
     }
     audit.details.flush()?;
-    let report = json!({"version":"r10-d1c2-v1","passed":true,"benchmark":bench::VERSION,
+    let mut report = json!({"version":"r10-d1c2-v1","passed":true,"benchmark":records::version(quality),
         "package":input,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "baseline":plain,"baseline_hosts":base.iter().map(|h|json!({"identity":h.identity,"graphics":h.result["graphics"]})).collect::<Vec<_>>(),
         "unit":"us","quantile":"nearest_rank","resource_alignment":"per_host_v2","runs":results,"by_host_pass":by_pass});
+    if quality {
+        report["version"] = json!("r10-d2b2-v1");
+        report["profile"] = json!(records::PROFILE);
+        report["paired"] = json!(false);
+    }
     let mut file = BufWriter::new(File::create_new(out.join("report.json"))?);
     serde_json::to_writer_pretty(&mut file, &report)?;
     file.flush()?;
     println!(
-        "{} paired benchmarks verified in {}",
+        "{} {} benchmarks verified in {}",
         runs.len(),
+        if quality { "Godot daylight" } else { "paired" },
         out.display()
     );
     Ok(())

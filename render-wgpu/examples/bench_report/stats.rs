@@ -48,6 +48,13 @@ fn draws(row: &Value, reference: &Value, godot: bool) -> Result<()> {
         ("wgpu_submission", "triangles")
     };
     let d = &reference[host];
+    if d.get("shadow_calls").is_some() {
+        fields(
+            row,
+            &json!({"shadow_calls":d["shadow_calls"],"shadow_primitives":d["shadow_primitives"]}),
+        )
+        .context("shadows differ from audited baseline")?;
+    }
     fields(row, &json!({"draw_calls":d["calls"],"primitives":d[key]}))
         .context("draw differs from audited baseline")
 }
@@ -135,6 +142,11 @@ pub fn sample(
         "primitives",
     ] {
         work.insert(key, t(key)?);
+    }
+    if reference["godot_viewport"].get("shadow_calls").is_some() {
+        for key in ["shadow_calls", "shadow_primitives"] {
+            work.insert(key, t(key)?);
+        }
     }
     let mut s = Sample {
         key: json!({"index":index,"session":f.session,"tick":f.tick,"batch":i,"draw_frame":row["draw_frame"]}),
@@ -286,6 +298,18 @@ mod tests {
         assert_eq!(intervals(Some(&s), &point(5))["primary"], 4);
         assert!(intervals(None, &point(50000)).is_empty());
         assert_eq!(summary(&[s])["intervals"]["primary"], json!({"n":0}));
+    }
+    #[test]
+    fn daylight_checks_both_shadow_counters() {
+        let reference = json!({"godot_viewport":{"calls":2,"primitives":11,"shadow_calls":3,"shadow_primitives":9}});
+        let mut row =
+            json!({"draw_calls":2,"primitives":11,"shadow_calls":3,"shadow_primitives":9});
+        draws(&row, &reference, true).unwrap();
+        for k in ["shadow_calls", "shadow_primitives"] {
+            let original = row[k].take();
+            assert!(draws(&row, &reference, true).is_err());
+            row[k] = original;
+        }
     }
     #[test]
     fn viewport_must_match_same_batch() {

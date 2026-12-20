@@ -1,7 +1,4 @@
-use crate::{
-    bench,
-    comparison::records::{fields, number, parse},
-};
+use crate::comparison::records::{self, fields, number, parse};
 use anyhow::{ensure, Context, Result};
 use exa_render_scene::{sha256, Package};
 use serde_json::{json, Value};
@@ -34,8 +31,39 @@ pub struct Seen {
     desktops: HashSet<String>,
     processes: HashSet<(u64, u64)>,
     logs: HashSet<String>,
+    last_cleaned: Option<u64>,
+    last_sampler: Option<(String, u64)>,
 }
 impl Seen {
+    // Single-host inputs are supplied in acquisition order. Do not add this
+    // ordering requirement to historical paired reports.
+    pub fn quality_run(&mut self, h: &Host, base: &Host) -> Result<()> {
+        ensure!(
+            h.identity["executable"] == base.identity["executable"]
+                && h.launch["desktop"] != base.launch["desktop"],
+            "quality host identity"
+        );
+        let start = number(&h.result["startup"], "unix_us")?;
+        let end = number(&h.result["cleaned"], "unix_us")?;
+        ensure!(
+            self.last_cleaned.is_none_or(|last| last <= start) && start < end,
+            "overlapping or unordered quality runs"
+        );
+        self.last_cleaned = Some(end);
+        if let Some(s) = &h.resources {
+            let luid = s["trace"]["luid"].as_str().context("sample adapter")?;
+            let setup = number(&s["trace"]["setup_begin"], "filetime_100ns")?;
+            if let Some((prior, empty)) = &self.last_sampler {
+                ensure!(
+                    prior == luid && *empty <= setup,
+                    "adapter change or overlapping samples"
+                );
+            }
+            self.last_sampler = Some((luid.to_owned(), number(&s["job_empty"], "filetime_100ns")?));
+        }
+        Ok(())
+    }
+
     pub fn record(&mut self, desktop: &str, r: &Value, log: &str) -> Result<String> {
         let hash = sha256(log.as_bytes());
         ensure!(
@@ -50,15 +78,25 @@ impl Seen {
     }
 }
 
-fn pair(run: &Value, fingerprint: &str, geometry: &str, benchmark: bool) -> Result<()> {
+fn check_run(
+    run: &Value,
+    fingerprint: &str,
+    geometry: &str,
+    benchmark: bool,
+    quality: bool,
+) -> Result<()> {
     fields(
         run,
-        &json!({"paired":true,"passed":true,"fingerprint":fingerprint,"geometry_sha256":geometry}),
+        &json!({"paired":!quality,"passed":true,"fingerprint":fingerprint,"geometry_sha256":geometry}),
     )?;
     ensure!(
-        run["order"] == json!(["window", "no-readback"])
-            || run["order"] == json!(["no-readback", "window"]),
-        "expected one of each host"
+        if quality {
+            run["order"] == json!(["no-readback"])
+        } else {
+            run["order"] == json!(["window", "no-readback"])
+                || run["order"] == json!(["no-readback", "window"])
+        },
+        "unexpected host order"
     );
     ensure!(
         run["adapter"]
@@ -66,14 +104,14 @@ fn pair(run: &Value, fingerprint: &str, geometry: &str, benchmark: bool) -> Resu
             .is_some_and(|s| !s.trim().is_empty()),
         "missing adapter"
     );
-    version(run, benchmark)
+    version(run, benchmark, quality)
 }
 
-fn version(row: &Value, benchmark: bool) -> Result<()> {
-    ensure!(row.get("profile").is_none(), "expected common quality");
+fn version(row: &Value, benchmark: bool, quality: bool) -> Result<()> {
+    records::profile(row, quality)?;
     if benchmark {
         ensure!(
-            row["benchmark"] == bench::VERSION,
+            row["benchmark"] == records::version(quality),
             "unexpected benchmark version"
         );
     } else {
@@ -145,6 +183,9 @@ fn command(
         dos(&dir.join("out"))?,
         if godot { "no-readback" } else { "window" }.into(),
     ]);
+    if a.get("profile").is_some() {
+        expected.push("--godot-quality".into());
+    }
     if benchmark {
         expected.push("--bench-v1".into());
     }
@@ -158,7 +199,11 @@ fn command(
 }
 
 fn sampling(s: &Value, a: &Value, run: &Value, godot: bool) -> Result<Value> {
-    version(s, run.get("benchmark").is_some())?;
+    version(
+        s,
+        run.get("benchmark").is_some(),
+        run.get("profile").is_some(),
+    )?;
     fields(
         s,
         &json!({"version":2,"available":true,"mode":a["mode"],"desktop":a["desktop"],
@@ -227,14 +272,26 @@ pub struct Host {
     pub resources: Option<Value>,
 }
 
-pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<Vec<Host>> {
+pub fn hosts(
+    p: &Package,
+    input: &Path,
+    root: &Path,
+    benchmark: bool,
+    quality: bool,
+) -> Result<Vec<Host>> {
     let run = strict(&root.join("run.json"))?;
-    pair(
+    check_run(
         &run,
         p.fingerprint(),
         &p.manifest().geometry_sha256,
         benchmark,
+        quality,
     )?;
+    if quality {
+        for other in ["window", "window-check", "capture", "probe"] {
+            ensure!(!root.join(other).try_exists()?, "mixed host directory");
+        }
+    }
     let sampled = run.get("sampling_available").is_some();
     ensure!(
         !sampled || run["sampling_available"] == true,
@@ -248,10 +305,10 @@ pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<
         let dir = root.join(mode);
         let a = strict(&dir.join("launch.json"))?;
         let r = strict(&dir.join("out/result.json"))?;
-        version(&a, benchmark)?;
-        version(&r, benchmark)?;
+        version(&a, benchmark, quality)?;
+        version(&r, benchmark, quality)?;
         // C2b predates launch.host. Its command and result still identify the host.
-        if benchmark || a.get("host").is_some() {
+        if benchmark || quality || a.get("host").is_some() {
             ensure!(a["host"] == host, "launch host");
         }
         fields(
@@ -295,8 +352,12 @@ pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<
         } else {
             Value::Null
         };
-        let identity = json!({"host":host,"mode":mode,"desktop":a["desktop"],"pid":a["window_pid"],
+        let mut identity = json!({"host":host,"mode":mode,"desktop":a["desktop"],"pid":a["window_pid"],
             "launcher_pid":a["pid"],"sampling":sample,"executable":a["command"][0]});
+        if quality {
+            identity["profile"] = json!(records::PROFILE);
+            identity["material_uploads"] = r["material_uploads"].clone();
+        }
         hosts.push(Host {
             resources,
             godot,
@@ -304,6 +365,9 @@ pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<
             result: r,
             identity,
         });
+    }
+    if quality {
+        return Ok(hosts);
     }
     ensure!(
         hosts[0].launch["desktop"] != hosts[1].launch["desktop"],
@@ -335,6 +399,55 @@ pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bench;
+
+    #[test]
+    fn quality_is_single_no_readback_and_versioned() {
+        let r = json!({"paired":false,"passed":true,"fingerprint":"sha","geometry_sha256":"geo",
+            "adapter":"gpu","profile":records::PROFILE,"benchmark":records::version(true),"order":["no-readback"]});
+        check_run(&r, "sha", "geo", true, true).unwrap();
+        assert!(check_run(&r, "sha", "geo", true, false).is_err());
+        assert!(check_run(&r, "sha", "geo", false, true).is_err());
+        for (key, v) in [
+            ("profile", Value::Null),
+            ("benchmark", json!(bench::VERSION)),
+            ("paired", json!(true)),
+            ("order", json!(["capture"])),
+            ("order", json!(["window", "no-readback"])),
+        ] {
+            let mut bad = r.clone();
+            bad[key] = v;
+            assert!(check_run(&bad, "sha", "geo", true, true).is_err());
+        }
+        let mut plain = r;
+        plain.as_object_mut().unwrap().remove("benchmark");
+        check_run(&plain, "sha", "geo", false, true).unwrap();
+        assert!(check_run(&plain, "sha", "geo", true, true).is_err());
+    }
+
+    #[test]
+    fn quality_runs_are_serial_and_use_one_adapter() {
+        let make = |desktop: &str, t: u64, luid: &str| Host {
+            godot: true,
+            launch: json!({"desktop":desktop}),
+            identity: json!({"executable":"godot"}),
+            result: json!({"startup":{"unix_us":t},"cleaned":{"unix_us":t+1}}),
+            resources: Some(
+                json!({"job_empty":{"filetime_100ns":t+2},"trace":{"luid":luid,"setup_begin":{"filetime_100ns":t}}}),
+            ),
+        };
+        let base = make("base", 1, "a");
+        for other in [
+            make("base", 20, "a"),
+            make("new", 9, "a"),
+            make("new", 11, "a"),
+            make("new", 20, "b"),
+        ] {
+            let mut seen = Seen::default();
+            seen.quality_run(&make("first", 10, "a"), &base).unwrap();
+            assert!(seen.quality_run(&other, &base).is_err());
+        }
+    }
     #[test]
     fn samples_belong_to_actual_window_process() {
         let run = json!({"fingerprint":"sha","geometry_sha256":"geo","benchmark":bench::VERSION});
@@ -361,8 +474,8 @@ mod tests {
     #[test]
     fn distinct_paired_evidence() {
         let r = json!({"paired":true,"passed":true,"fingerprint":"sha","geometry_sha256":"geo","adapter":"gpu","benchmark":bench::VERSION,"order":["window","no-readback"]});
-        pair(&r, "sha", "geo", true).unwrap();
-        assert!(pair(&r, "wrong", "geo", true).is_err());
+        check_run(&r, "sha", "geo", true, false).unwrap();
+        assert!(check_run(&r, "wrong", "geo", true, false).is_err());
         for (key, v) in [
             ("order", json!(["window"])),
             ("paired", json!(false)),
@@ -370,7 +483,7 @@ mod tests {
         ] {
             let mut bad = r.clone();
             bad[key] = v;
-            assert!(pair(&bad, "sha", "geo", true).is_err());
+            assert!(check_run(&bad, "sha", "geo", true, false).is_err());
         }
         let mut seen = Seen::default();
         let process = |pid| json!({"pid":pid,"startup":{"unix_us":20}});
