@@ -39,6 +39,7 @@ mod town_layout;
 #[cfg(test)]
 mod zombie_tests;
 use anyhow::{Context, Result};
+use exa_model::progression::Progression;
 use exa_protocol::*;
 #[cfg(test)]
 use exa_simulation::overlaps;
@@ -56,6 +57,7 @@ struct Player {
     sight_token: std::sync::Arc<()>,
     death_cause: Option<DeathCause>,
     life: CharacterLife,
+    progression: Progression,
     needs: needs::Needs,
     recovery: recovery::Recovery,
     thermal: thermal::Thermal,
@@ -434,6 +436,7 @@ impl VoxelWorld {
                 noise: Default::default(),
                 sight_token: Default::default(),
                 life: CharacterLife::default(),
+                progression: Progression::new(1).expect("positive initial generation"),
                 death_cause: None,
                 needs: needs::Needs::new(1),
                 recovery: recovery::Recovery::new(1),

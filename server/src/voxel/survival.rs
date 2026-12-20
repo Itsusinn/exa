@@ -28,40 +28,52 @@ pub(super) struct SurvivalArchive {
     #[serde(default)]
     pub(super) injuries: Option<BTreeMap<[u8; 16], injury::Injuries>>,
     // v23 ends at injuries. v24 requires a map even when nobody has died.
-    #[serde(default, deserialize_with = "read_deaths")]
+    #[serde(default, deserialize_with = "read_profiles")]
     pub(super) deaths: Option<Deaths>,
+    // v24–26 end at deaths. A present field must be a map, never nil.
+    #[serde(
+        default,
+        deserialize_with = "read_profiles",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) progression: Option<Profiles<Progression>>,
 }
 
-type Deaths = BTreeMap<[u8; 16], (u32, DeathCause)>;
+type Profiles<T> = BTreeMap<[u8; 16], T>;
+type Deaths = Profiles<(u32, DeathCause)>;
 
-fn read_deaths<'de, D: serde::Deserializer<'de>>(
+fn read_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
-) -> std::result::Result<Option<Deaths>, D::Error> {
-    struct DeathVisitor;
-    impl<'de> serde::de::Visitor<'de> for DeathVisitor {
-        type Value = Deaths;
+) -> std::result::Result<Option<Profiles<T>>, D::Error> {
+    struct ProfileVisitor<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ProfileVisitor<T> {
+        type Value = Profiles<T>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("one record per dead profile")
+            f.write_str("one record per profile UUID")
         }
         fn visit_map<M: serde::de::MapAccess<'de>>(
             self,
             mut map: M,
-        ) -> std::result::Result<Deaths, M::Error> {
-            let mut deaths = Deaths::new();
+        ) -> std::result::Result<Self::Value, M::Error> {
+            let mut records = Profiles::new();
             while let Some((id, record)) = map.next_entry()? {
-                if deaths.insert(id, record).is_some() {
-                    return Err(serde::de::Error::custom("duplicate death record"));
+                if records.insert(id, record).is_some() {
+                    return Err(serde::de::Error::custom("duplicate profile UUID"));
                 }
             }
-            Ok(deaths)
+            Ok(records)
         }
     }
-    d.deserialize_map(DeathVisitor).map(Some)
+    d.deserialize_map(ProfileVisitor(std::marker::PhantomData))
+        .map(Some)
 }
 
 impl SurvivalArchive {
     pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {
         self.lives.insert(uuid, p.life);
+        self.progression
+            .get_or_insert_default()
+            .insert(uuid, p.progression.clone());
         let deaths = self.deaths.get_or_insert_default();
         if let Some(cause) = p.death_cause {
             deaths.insert(uuid, (p.life.generation, cause));
@@ -83,7 +95,12 @@ impl SurvivalArchive {
         players: impl ExactSizeIterator<Item = &'a PlayerData>,
         clock: WorldClock,
         instances: &mut InstanceCheck,
+        version: u32,
     ) -> Result<()> {
+        let progression = self
+            .progression
+            .as_ref()
+            .context("missing progression archive")?;
         let deaths = self.deaths.as_ref().context("missing death archive")?;
         anyhow::ensure!(
             deaths.len() == self.lives.values().filter(|l| l.died_at.is_some()).count(),
@@ -94,6 +111,7 @@ impl SurvivalArchive {
         let recovery = self.recovery.as_ref().context("missing recovery archive")?;
         anyhow::ensure!(
             players.len() == self.lives.len()
+                && progression.len() == players.len()
                 && self.bodies.len() == players.len()
                 && injuries.len() == players.len()
                 && thermal.len() == players.len()
@@ -108,6 +126,12 @@ impl SurvivalArchive {
                 .lives
                 .get(&player.uuid)
                 .context("missing character life")?;
+            anyhow::ensure!(
+                progression
+                    .get(&player.uuid)
+                    .is_some_and(|p| p.generation() == life.generation),
+                "missing or mismatched character progression"
+            );
             anyhow::ensure!(
                 self.bodies
                     .get(&player.uuid)
@@ -152,9 +176,9 @@ impl SurvivalArchive {
                     "invalid remains bag"
                 );
                 for item in &bag.stacks {
+                    persistence::validate_saved_id(&item.item_id, version)?;
                     anyhow::ensure!(
-                        ItemRegistry::valid_saved_id(&item.item_id)
-                            && (1..=registry.stack_limit(&item.item_id)).contains(&item.quantity),
+                        (1..=registry.stack_limit(&item.item_id)).contains(&item.quantity),
                         "invalid remains item"
                     );
                     instances.check(&item.item_id, item.quantity, item.instance)?;
@@ -181,6 +205,7 @@ impl VoxelWorld {
         }
         let mut archive = self.survival.clone();
         // Require all maps even before the first login.
+        archive.progression.get_or_insert_default();
         archive.deaths.get_or_insert_default();
         archive.injuries.get_or_insert_default();
         archive.thermal.get_or_insert_default();
@@ -220,6 +245,19 @@ impl VoxelWorld {
                     .all(|&c| self.terrain.has_column(c)),
                 "remains outside explored world"
             );
+        }
+        if version < 27 {
+            anyhow::ensure!(
+                self.survival.progression.is_none(),
+                "unexpected progression records"
+            );
+            let mut records = Profiles::new();
+            for (&uuid, life) in &self.survival.lives {
+                let initial =
+                    Progression::new(life.generation).context("invalid character generation")?;
+                records.insert(uuid, initial);
+            }
+            self.survival.progression = Some(records);
         }
         if version < 20 {
             anyhow::ensure!(
@@ -594,9 +632,12 @@ impl VoxelWorld {
 }
 
 #[cfg(test)]
+mod progression_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
+    pub(super) fn fixture() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut w = VoxelWorld::fixture(1);
         w.npcs.clear();
         w.mode = GameMode::Survival;
@@ -812,6 +853,7 @@ mod tests {
         let p = w.players.get_mut(&1).unwrap();
         p.hp = 37;
         p.life.generation = 3;
+        p.progression = Progression::new(3).unwrap();
         p.needs = needs::Needs::new(3);
         p.recovery = recovery::Recovery::new(3);
         p.thermal = thermal::Thermal::new(3);
@@ -867,6 +909,7 @@ mod tests {
         assert_eq!(p.inventory, inventory);
         assert_eq!(p.hp, 37);
         assert_eq!(p.needs, needs::Needs::new(3));
+        assert_eq!(p.progression, Progression::new(3).unwrap());
         assert!(loaded.awaiting_successor(4));
         assert_eq!(loaded.survival.last_id, 1);
         loaded.save(&path).unwrap();
@@ -884,6 +927,7 @@ mod tests {
         p.inventory.revision = 91;
         p.inventory.selected = 8;
         p.life.generation = u32::MAX - 1;
+        p.progression = Progression::new(u32::MAX - 1).unwrap();
         w.players
             .get_mut(&1)
             .unwrap()
@@ -909,8 +953,16 @@ mod tests {
         assert_eq!(starter.quantity, 1);
         assert!(starter.instance.is_some());
         assert_eq!(w.players[&1].life.generation, u32::MAX);
+        assert_eq!(w.players[&1].progression.generation(), u32::MAX);
         w.new_character(1, u32::MAX - 1);
         assert_eq!(w.players[&1].inventory, bag);
+        assert!(w
+            .players
+            .get_mut(&1)
+            .unwrap()
+            .progression
+            .practice(exa_model::progression::Skill::Mechanics, 7));
+        let final_progression = w.players[&1].progression.clone();
         w.players
             .get_mut(&1)
             .unwrap()
@@ -925,6 +977,7 @@ mod tests {
         w.end_life(1);
         w.new_character(1, u32::MAX);
         assert_eq!(w.players[&1].life, death);
+        assert_eq!(w.players[&1].progression, final_progression);
         assert!(w.players[&1].inventory.is_empty());
         assert!(!w.take_survival_dirty());
         assert_eq!(w.survival.last_id, 1);
@@ -1186,6 +1239,7 @@ mod tests {
                 _ => {
                     save.version = 23;
                     save.towns = None;
+                    save.survival.as_mut().unwrap().progression = None;
                 }
             }
             let mut bytes = original[..8].to_vec();

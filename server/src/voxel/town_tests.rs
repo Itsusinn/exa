@@ -285,14 +285,17 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     w.next_equipment_id = 2;
     w.industry_ledger.pump_work_j = 123.;
     w.save(&path).unwrap();
-    // Reproduce the exact 14-field v24 positional layout.
+    // v24 ends at survival in the manifest and at deaths inside survival.
     let mut bytes = fs::read(&path).unwrap();
     assert_eq!(bytes[8], 0x9f);
-    bytes[8] = 0x9e;
-    bytes[9] = 24;
-    let mut cursor = std::io::Cursor::new(&bytes[8..]);
-    let save: Save = rmp_serde::from_read(&mut cursor).unwrap();
-    bytes.truncate(8 + cursor.position() as usize);
+    let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+    save.version = 24;
+    save.towns = None;
+    save.survival.as_mut().unwrap().progression = None;
+    assert_eq!(rmp_serde::to_vec(&save.survival).unwrap()[0], 0x99);
+    bytes.truncate(8);
+    bytes.extend(rmp_serde::to_vec(&save).unwrap());
+    assert_eq!(bytes[8], 0x9e);
     fs::write(&path, &bytes).unwrap();
     let mut originals = Vec::new();
     for ext in ["chunks", "industry", "players", "entities"] {
@@ -313,7 +316,7 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     assert_eq!(loaded.industry_ledger, w.industry_ledger);
     assert_eq!(
         rmp_serde::to_vec(&loaded.captured_survival()).unwrap(),
-        rmp_serde::to_vec(&save.survival).unwrap()
+        rmp_serde::to_vec(&w.captured_survival()).unwrap()
     );
     let other = [-16, -5];
     assert!(loaded.towns.start(other).is_none());
@@ -361,7 +364,7 @@ fn corrupted_or_wrong_version_town_facts_never_overwrite_a_checkpoint() {
             6 => a.frozen.push([0, 0]),
             7 => save.towns = None,
             8 => save.version = 24,
-            9 => save.version = 27,
+            9 => save.version = crate::voxel::regions::WORLD_VERSION + 1,
             _ => {}
         }
         let mut bytes = original[..8].to_vec();

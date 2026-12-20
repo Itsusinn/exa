@@ -129,6 +129,8 @@ fn stack(id: &str, quantity: u32) -> InventoryEntry {
 impl Player {
     pub(super) fn provision(&mut self) {
         self.death_cause = None;
+        self.progression =
+            Progression::new(self.life.generation).expect("positive new character generation");
         // The verified constructor has already committed slot zero.
         self.inventory.slots[1] = Some(stack(RATION, 2));
         self.inventory.slots[2] = Some(stack(DRINK, 2));

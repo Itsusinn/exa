@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 26;
+pub(super) const WORLD_VERSION: u32 = 27;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
@@ -372,7 +372,12 @@ impl Checkpoint {
             instances.check(&item.item_id, 1, item.instance)?;
         }
         if let Some(survival) = &self.survival {
-            survival.validate(self.players.players.iter(), self.clock, &mut instances)?;
+            survival.validate(
+                self.players.players.iter(),
+                self.clock,
+                &mut instances,
+                WORLD_VERSION,
+            )?;
         }
         let path = &self.path;
         let mut writer = self

@@ -1,6 +1,17 @@
 use super::*;
 use crate::player_data::{self, PlayerArchive, PlayerData, DATA_VERSION};
 
+// Check the decoded ID, after migrating old display names and stripping instance keys.
+// The craft namespace was illegal even for unknown IDs in v17–26.
+pub(super) fn validate_saved_id(id: &str, version: u32) -> Result<()> {
+    anyhow::ensure!(
+        version >= 27 || !id.starts_with("exa:craft/"),
+        "unexpected crafting item in legacy world"
+    );
+    anyhow::ensure!(ItemRegistry::valid_saved_id(id), "invalid saved item ID");
+    Ok(())
+}
+
 impl Player {
     pub(super) fn saved_data(&self, uuid: [u8; 16]) -> Result<PlayerData> {
         PlayerData::capture(
@@ -21,8 +32,12 @@ impl VoxelWorld {
         let registry = self.registry;
         let mut instances = crate::items::InstanceCheck::default();
         if self.mode == GameMode::Survival {
-            self.survival
-                .validate(self.saved_players.values(), self.clock, &mut instances)?;
+            self.survival.validate(
+                self.saved_players.values(),
+                self.clock,
+                &mut instances,
+                version,
+            )?;
         }
         let mut restore = |key: &mut String, quantity: u32| -> Result<Option<ItemInstance>> {
             if version < 17 {
@@ -39,12 +54,8 @@ impl VoxelWorld {
             {
                 *key = format!("{LEGACY_PREFIX}{key}");
             }
-            if version == 17
-                && registry
-                    .get(key)
-                    .is_some_and(|d| d.durability_max.is_some())
-            {
-                // A previously unknown ID must not mint a tool on upgrade.
+            if version == 17 && key == CROWBAR {
+                // Only this v18 tool was a legal unknown v17 ID.
                 *key = format!("{LEGACY_PREFIX}{key}");
             }
             let (id, instance) = crate::items::split_key(key)?;
@@ -52,7 +63,7 @@ impl VoxelWorld {
                 version >= 18 || instance.is_none(),
                 "unexpected legacy instance"
             );
-            anyhow::ensure!(ItemRegistry::valid_saved_id(id), "invalid saved item ID");
+            validate_saved_id(id, version)?;
             instances.check(id, quantity, instance)?;
             if instance.is_some() {
                 *key = id.to_owned();
@@ -214,9 +225,19 @@ impl VoxelWorld {
                     .as_ref()
                     .and_then(|records| records.get(&uuid))
                     .context("missing injury record")?;
-                Ok::<_, anyhow::Error>((needs, *recovery, *thermal, *injuries))
+                let progression = self
+                    .survival
+                    .progression
+                    .as_ref()
+                    .and_then(|records| records.get(&uuid))
+                    .context("missing progression record")?;
+                Ok::<_, anyhow::Error>((needs, *recovery, *thermal, *injuries, progression.clone()))
             })
             .transpose()?;
+        anyhow::ensure!(
+            self.mode != GameMode::Survival || restored.is_some() == body.is_some(),
+            "survival profile mismatch"
+        );
         if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
             self.register_at(id, tx, body.position)?;
         } else {
@@ -234,7 +255,8 @@ impl VoxelWorld {
             .as_ref()
             .and_then(|d| d.get(&uuid))
             .map(|d| d.1);
-        if let Some((needs, recovery, thermal, injuries)) = body {
+        if let Some((needs, recovery, thermal, injuries, progression)) = body {
+            p.progression = progression;
             p.injuries = injuries;
             p.needs = needs;
             p.recovery = recovery;
