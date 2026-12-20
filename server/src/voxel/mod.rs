@@ -776,14 +776,20 @@ impl VoxelWorld {
             }
         }
         self.step_residents();
-        for p in self.players.values_mut() {
+        for (&id, p) in &mut self.players {
             if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
                 self.survival_dirty |= p.tick_crafting(self.registry, &mut self.restored_instances);
                 self.survival_dirty |= p.advance_dressing();
                 p.recover();
             }
             if p.open_container.is_some_and(|position| {
-                !exa_simulation::container_reachable(&self.terrain, p.body.position, position)
+                !self.frontier.container_reachable(
+                    self.mode,
+                    id,
+                    &self.terrain,
+                    p.body.position,
+                    position,
+                )
             }) {
                 p.open_container = None;
                 p.container_error = "距离箱子过远或被遮挡，已关闭。".into();

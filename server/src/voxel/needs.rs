@@ -1,6 +1,6 @@
 //! Profile cooldowns survive succession. Only a living, connected player accrues costs.
 use super::*;
-use exa_simulation::{equipment::gather_target, inventory::insert};
+use exa_simulation::inventory::insert;
 
 const FULL: u16 = 10_000;
 const MINUTE: u64 = TICKS_PER_SECOND * 60;
@@ -282,7 +282,11 @@ impl VoxelWorld {
                 pitch,
             } => {
                 anyhow::ensure!(
-                    gather_target(&self.terrain, p.body.position, yaw, pitch)
+                    self.frontier
+                        .with_interaction(self.mode, id, p.body.position, |view| {
+                            view.gather_target(&self.terrain, p.body.position, yaw, pitch)
+                        })
+                        .flatten()
                         == Some((target, expected)),
                     "目标已变化、被遮挡或过远。"
                 );

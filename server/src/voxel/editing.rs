@@ -20,8 +20,40 @@ impl VoxelWorld {
             c.inventory_revision == p.inventory.revision,
             "物品栏已变化，请重试。"
         );
-        let hit = target_block(&self.terrain, p.body.position, c.yaw, c.pitch)
+        let feet = p.body.position;
+        let visible = self
+            .frontier
+            .with_interaction(self.mode, id, feet, |view| {
+                view.target_block(&self.terrain, feet, c.yaw, c.pitch)
+            })
             .context("目标太远或被遮挡。")?;
+        let Some(hit) = visible else {
+            // A support or occupied cell may itself be hidden by the body
+            // it protects. Preserve that more specific construction veto.
+            // A static hit here is diagnostic only and can never authorize.
+            if let Some(hit) = target_block(&self.terrain, feet, c.yaw, c.pitch)
+                .filter(|h| h.position == c.target && self.terrain.get(h.position) == c.expected)
+            {
+                if !c.place {
+                    self.check_frontier_edit(hit.position, AIR)?;
+                } else if c.slot == p.inventory.selected
+                    && c.slot < HOTBAR_SLOTS as u8
+                    && hit.normal != [0; 3]
+                {
+                    if let Some(block) = p.inventory.slots[c.slot as usize]
+                        .as_ref()
+                        .filter(|item| item.quantity > 0)
+                        .and_then(|item| self.registry.item_block(&item.item_id))
+                    {
+                        let cell = std::array::from_fn(|i| hit.position[i] + hit.normal[i]);
+                        if self.terrain.get(cell) == AIR {
+                            self.check_frontier_edit(cell, placed_block(block, c.yaw))?;
+                        }
+                    }
+                }
+            }
+            anyhow::bail!("目标太远或被遮挡。");
+        };
         anyhow::ensure!(
             hit.position == c.target && self.terrain.get(hit.position) == c.expected,
             "目标方块已变化，请重新瞄准。"
@@ -186,6 +218,9 @@ impl VoxelWorld {
 mod tests {
     use super::*;
     fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
+        world_in(GameMode::Sandbox)
+    }
+    fn world_in(mode: GameMode) -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut map = Grid::empty();
         for z in 0..64 {
             for x in 0..64 {
@@ -193,6 +228,7 @@ mod tests {
             }
         }
         let mut w = VoxelWorld::with_map(1, map).unwrap();
+        w.mode = mode;
         w.npcs.clear();
         w.items.clear();
         let (tx, mut rx) = mpsc::channel(128);
@@ -237,20 +273,26 @@ mod tests {
 
     #[test]
     fn rest_interrupts_on_edit_but_only_mining_success_costs_fatigue() {
-        let (mut w, _rx) = world();
-        w.mode = GameMode::Survival;
+        let (mut w, _rx) = world_in(GameMode::Survival);
+        // Survival registration initializes the roster and fills slots 0–2.
+        // Select the first free slot so we can place the mined block back.
+        w.players.get_mut(&1).unwrap().inventory.selected = 3;
         w.players.get_mut(&1).unwrap().start_rest(1).unwrap();
         let mine = command(&w, false);
         w.edit_block(1, mine.clone());
+        assert!(w.players[&1].container_error.is_empty());
+        assert_eq!(w.terrain.get([10, 2, 7]), AIR);
         assert!(w.players[&1].rest.is_none());
         assert_eq!(w.players[&1].recovery.fatigue(), 3);
         w.players.get_mut(&1).unwrap().start_rest(2).unwrap();
         w.edit_block(1, mine);
+        assert_eq!(w.players[&1].container_error, "操作过快，请稍后重试。");
         assert!(w.players[&1].rest.is_none());
         assert_eq!(w.players[&1].recovery.fatigue(), 3);
         w.tick += 6;
         w.players.get_mut(&1).unwrap().start_rest(3).unwrap();
         w.edit_block(1, command(&w, true));
+        assert!(w.players[&1].container_error.is_empty());
         assert!(w.players[&1].rest.is_none());
         assert_eq!(w.players[&1].recovery.fatigue(), 3);
         assert_eq!(w.terrain.get([10, 2, 7]), STONE);

@@ -179,7 +179,13 @@ impl VoxelWorld {
         };
         anyhow::ensure!(
             p.hp > 0
-                && exa_simulation::container_reachable(&self.terrain, p.body.position, position),
+                && self.frontier.container_reachable(
+                    self.mode,
+                    id,
+                    &self.terrain,
+                    p.body.position,
+                    position
+                ),
             "箱子太远或被遮挡。"
         );
         let c = self.containers.get_mut(&position).context("箱子不存在。")?;
