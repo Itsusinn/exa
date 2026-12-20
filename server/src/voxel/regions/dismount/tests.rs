@@ -5,6 +5,7 @@ use crate::{frontier_data::Transfer, player_data::PlayerData};
 use exa_simulation::vehicle::{drive, VehiclePose};
 use fleet::{Change, VehicleId};
 
+mod disconnect;
 mod obstacles;
 mod rejection;
 mod reopen;

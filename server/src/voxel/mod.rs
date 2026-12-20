@@ -539,12 +539,19 @@ impl VoxelWorld {
         );
     }
     pub fn unregister_player(&mut self, id: u32) {
+        let driver = match self.park_disconnecting_driver(id) {
+            Ok(data) => data,
+            Err(error) => {
+                tracing::error!(player_id = id, %error, "driver disconnect rejected");
+                return;
+            }
+        };
         if let Some(p) = self.players.remove(&id) {
             if self.players.is_empty() {
                 self.industry_interrupted = true;
             }
             if let Some(uuid) = p.uuid {
-                match p.saved_data(uuid) {
+                match driver.map_or_else(|| p.saved_data(uuid), Ok) {
                     Ok(data) => {
                         if self.mode == GameMode::Survival {
                             // Only the live body moves offline. Its standing

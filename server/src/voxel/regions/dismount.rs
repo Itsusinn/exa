@@ -1,10 +1,11 @@
-//! Dismount only the checkpoint copy. Live seats, movement and revisions
-//! stay authoritative until a separate world transaction changes them.
+//! Checkpoint projection and disconnect share the occupied-pose checks.
+//! Only disconnect commits a live seat change.
 use super::*;
 use exa_model::vehicle::VehicleSlot;
 use exa_simulation::vehicle::Blocked;
 use fleet::Vehicle;
 
+mod disconnect;
 #[cfg(test)]
 mod tests;
 
@@ -92,10 +93,23 @@ impl VoxelWorld {
     /// For a verified live binding. Only previously staged drivers are extra
     /// actors here. Normal Leave must never use the checkpoint spawn fallback.
     fn checkpoint_exit(&self, id: u32, car: &Vehicle, staged: &[[f32; 3]]) -> Result<[f32; 3]> {
-        let pose = car.state.pose;
         let mut local = self
-            .vehicle_neighbors(pose.position(), id, Some(car.id))
+            .vehicle_neighbors(car.state.pose.position(), id, Some(car.id))
             .map_err(anyhow::Error::msg)?;
+        self.dismount_site(id, car, staged, &mut local)?
+            .context("no safe exit or spawn position")
+    }
+
+    /// None means a valid seat with neither an exit nor a safe spawn.
+    /// The search appends temporary reservations to the local actor list.
+    fn dismount_site(
+        &self,
+        id: u32,
+        car: &Vehicle,
+        staged: &[[f32; 3]],
+        local: &mut garage::neighbors::Neighbors,
+    ) -> Result<Option<[f32; 3]>> {
+        let pose = car.state.pose;
         local.actors.extend_from_slice(staged);
         let available = |feet| {
             valid_position(feet)
@@ -108,13 +122,14 @@ impl VoxelWorld {
             // A legal transfer can still be too close for either login order.
             // Reserving that candidate excludes it on the next call (four faces).
             match local.view(&self.terrain).exit(pose) {
-                Ok(feet) if available(feet) => return Ok(feet),
+                Ok(feet) if available(feet) => return Ok(Some(feet)),
                 Ok(feet) => local.actors.push(feet),
                 Err(Blocked::NoExit) => break,
                 Err(reason) => anyhow::bail!("invalid occupied pose: {reason:?}"),
             }
         }
-        self.spawn_sites
+        let spawn = self
+            .spawn_sites
             .iter()
             .filter_map(|p| {
                 terrain::standing_position(&self.terrain, p[0].floor() as i32, p[2].floor() as i32)
@@ -136,7 +151,7 @@ impl VoxelWorld {
                             .map(|(_, n)| n.body.position),
                     )
                     .all(|other| !area.overlaps(&survivors::actor_bounds(other)))
-            })
-            .context("no safe exit or spawn position")
+            });
+        Ok(spawn)
     }
 }
