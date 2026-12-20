@@ -2572,6 +2572,8 @@ async fn road_bridge_and_steps_sync_over_quic() {
 
 #[tokio::test]
 async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart() {
+    use std::cell::Cell;
+
     const ID: u32 = 0x817e780c;
     const EAST: &str = "/tp -379.5 34 201.5";
     fn guard(s: &Snapshot3d) -> Option<Actor3d> {
@@ -2579,6 +2581,11 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
         let actor = found.next().cloned();
         assert!(found.next().is_none());
         actor
+    }
+    fn assert_initial_guard(s: &Snapshot3d) {
+        let actor = guard(s).unwrap();
+        assert_eq!((actor.kind, actor.hp, actor.max_hp), (1, 30, 30));
+        assert!(exa_simulation::distance(actor.position, [-384.5, 34., 201.5]) < 0.01);
     }
     async fn travel(
         send: &mut quinn::SendStream,
@@ -2604,7 +2611,8 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
         let mut seq = 0;
         let mut hp = 30;
         loop {
-            let s = snapshot(recv, seq).await;
+            // Check every hit, even while waiting for the previous input's acknowledgement.
+            let s = snapshot(recv, 0).await;
             let Some(a) = guard(&s) else {
                 assert_eq!(hp, 10);
                 assert!(s.body.position[0] < -370. && s.hp > 0);
@@ -2616,7 +2624,7 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
                 hits.push(a.clone());
             }
             if let Some(tx) = attack.as_deref_mut() {
-                if exa_simulation::distance(a.position, s.body.position) < 2.45 {
+                if s.seq >= seq && exa_simulation::distance(a.position, s.body.position) < 2.45 {
                     seq += 1;
                     write_message(
                         tx,
@@ -2657,61 +2665,88 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
             let (mut s1, mut r1) = c1.open_bi().await.unwrap();
             let (mut s2, mut r2) = c2.open_bi().await.unwrap();
             login_uuid(&mut s1, &mut r1, "Hunter", [1; 16]).await;
-            login_uuid(&mut s2, &mut r2, "Scout", [2; 16]).await;
             if !restarted {
-                // Wait behind the solid west wall while the other player
-                // approaches from outside sight. Both receive the same ID.
-                let scout = travel(&mut s2, &mut r2, "/tp -387.5 34 201.5", -387.5).await;
-                let hunter = travel(&mut s1, &mut r1, "/tp -370.5 34 201.5", -370.5).await;
-                for s in [&scout, &hunter] {
-                    let actor = guard(s).unwrap();
-                    assert_eq!((actor.kind, actor.hp, actor.max_hp), (1, 30, 30));
-                    assert!(exa_simulation::distance(actor.position, [-384.5, 34., 201.5]) < 0.01);
-                }
-                for _ in 0..16 {
-                    assert!(
-                        exa_simulation::distance(
-                            guard(&snapshot(&mut r1, 0).await).unwrap().position,
-                            [-384.5, 34., 201.5]
-                        ) < 0.01
-                    );
-                }
-                travel(&mut s1, &mut r1, EAST, -379.5).await;
-                let (a, b) = tokio::join!(fight(&mut r1, Some(&mut s1)), fight(&mut r2, None));
+                // Each peer owns its stream for the entire scenario. Check milestones
+                // between complete snapshots so neither reader abandons a partial frame.
+                let scout_ready = Cell::new(false);
+                let hunter_done = Cell::new(false);
+                let scout = async {
+                    login_uuid(&mut s2, &mut r2, "Scout", [2; 16]).await;
+                    let west = travel(&mut s2, &mut r2, "/tp -387.5 34 201.5", -387.5).await;
+                    assert_initial_guard(&west);
+                    scout_ready.set(true);
+                    let hits = fight(&mut r2, None).await;
+                    // Stay behind the wall throughout Hunter's trip and reconnect.
+                    while !hunter_done.get() {
+                        assert!(guard(&snapshot(&mut r2, 0).await).is_none());
+                    }
+                    hits
+                };
+                let hunter = async {
+                    while !scout_ready.get() {
+                        snapshot(&mut r1, 0).await;
+                    }
+                    let outside = travel(&mut s1, &mut r1, "/tp -370.5 34 201.5", -370.5).await;
+                    assert_initial_guard(&outside);
+                    for _ in 0..16 {
+                        assert!(
+                            exa_simulation::distance(
+                                guard(&snapshot(&mut r1, 0).await).unwrap().position,
+                                [-384.5, 34., 201.5]
+                            ) < 0.01
+                        );
+                    }
+                    travel(&mut s1, &mut r1, EAST, -379.5).await;
+                    let hits = fight(&mut r1, Some(&mut s1)).await;
+                    write_message(
+                        &mut s1,
+                        &ClientMessage::Chat3d {
+                            text: "/spawn".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                    while snapshot(&mut r1, 0).await.body.position[0] < 0. {}
+                    for _ in 0..16 {
+                        assert!(guard(&snapshot(&mut r1, 0).await).is_none());
+                    }
+                    let returned = travel(&mut s1, &mut r1, EAST, -379.5).await;
+                    assert!(guard(&returned).is_none());
+                    c1.close(0u32.into(), b"reconnect");
+                    while manager.lock().await.player_count() != 1 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
+                    let (mut s3, mut r3) = c3.open_bi().await.unwrap();
+                    login_uuid(&mut s3, &mut r3, "Hunter", [1; 16]).await;
+                    let s = snapshot(&mut r3, 0).await;
+                    assert!((s.body.position[0] + 379.5).abs() < 0.1 && guard(&s).is_none());
+                    c3.close(0u32.into(), b"done");
+                    hunter_done.set(true);
+                    hits
+                };
+                let (a, b) = tokio::join!(hunter, scout);
                 assert_eq!(a, b);
                 assert!(a.iter().all(|n| n.position[0] > -384.));
                 println!("shared hits={a:?}");
-                write_message(
-                    &mut s1,
-                    &ClientMessage::Chat3d {
-                        text: "/spawn".into(),
-                    },
-                )
-                .await
-                .unwrap();
-                while snapshot(&mut r1, 0).await.body.position[0] < 0. {}
-                for _ in 0..16 {
-                    assert!(guard(&snapshot(&mut r1, 0).await).is_none());
-                }
-                let returned = travel(&mut s1, &mut r1, EAST, -379.5).await;
-                assert!(guard(&returned).is_none());
-                c1.close(0u32.into(), b"reconnect");
-                while manager.lock().await.player_count() != 1 {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                let (_e3, c3) = connect_endpoint(address, cert).await.unwrap();
-                let (mut s3, mut r3) = c3.open_bi().await.unwrap();
-                login_uuid(&mut s3, &mut r3, "Hunter", [1; 16]).await;
-                let s = snapshot(&mut r3, 0).await;
-                assert!((s.body.position[0] + 379.5).abs() < 0.1 && guard(&s).is_none());
-                c3.close(0u32.into(), b"done");
             } else {
-                for _ in 0..16 {
-                    for (rx, x) in [(&mut r1, -379.5), (&mut r2, -387.5)] {
+                async fn check_reopened(rx: &mut quinn::RecvStream, x: f32, done: &Cell<u8>) {
+                    // Keep checking the faster stream until both have seen 16 snapshots.
+                    let mut seen = 0;
+                    while done.get() < 2 {
                         let s = snapshot(rx, 0).await;
                         assert!((s.body.position[0] - x).abs() < 0.1 && guard(&s).is_none());
+                        seen += 1;
+                        if seen == 16 {
+                            done.set(done.get() + 1);
+                        }
                     }
                 }
+                let done = Cell::new(0);
+                tokio::join!(check_reopened(&mut r1, -379.5, &done), async {
+                    login_uuid(&mut s2, &mut r2, "Scout", [2; 16]).await;
+                    check_reopened(&mut r2, -387.5, &done).await;
+                });
                 assert_eq!(
                     manager.lock().await.terrain.get([-385, 34, 198]),
                     FurnitureKind::Toolbox.block(FurnitureFacing::PosX)
