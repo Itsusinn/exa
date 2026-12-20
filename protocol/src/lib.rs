@@ -1,6 +1,7 @@
 pub use exa_model::furniture::*;
 pub use exa_model::item::*;
 pub use exa_model::time::{GameMode, WorldClock, TICKS_PER_SECOND};
+pub mod community;
 pub mod crafting;
 pub mod distant;
 pub mod distillation;
