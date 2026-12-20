@@ -60,6 +60,9 @@ fn valid_id(id: &str) -> bool {
     ) {
         return true;
     }
+    if id.starts_with("exa:utility/") {
+        return EquipmentKind::from_item(id).is_some_and(EquipmentKind::is_utility);
+    }
     if let Some(name) = id.strip_prefix("exa:furniture/") {
         return crate::furniture::FurnitureKind::ALL.iter().any(|kind| {
             let base = kind.block(crate::furniture::FurnitureFacing::PosZ);
@@ -148,7 +151,12 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
                         return Err(format!("invalid block binding {id}"));
                     }
                 }
-                ItemKind::Equipment(kind) if kind.item_id() != id => {
+                ItemKind::Equipment(kind)
+                    if kind.item_id() != id
+                        || (kind.is_utility()
+                            && (row.legacy_name.is_some()
+                                || row.stack_limit != ITEM_STACK_LIMIT)) =>
+                {
                     return Err(format!("invalid equipment binding {id}"))
                 }
                 _ => {}

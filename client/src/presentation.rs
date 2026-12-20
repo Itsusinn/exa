@@ -83,6 +83,7 @@ pub fn tank_capacity_for_size(size: TankSize) -> f64 {
         internal_energy_j: 0.0,
         enabled: false,
         unit_enabled: false,
+        utility: None,
         opening: 1.0,
         pump_reversed: false,
         thermal: None,
@@ -129,6 +130,7 @@ pub fn equipment_shape_configured(
         internal_energy_j: 0.0,
         enabled: false,
         unit_enabled: false,
+        utility: kind.initial_utility(),
         opening: 1.0,
         pump_reversed: false,
         thermal: None,
@@ -137,6 +139,58 @@ pub fn equipment_shape_configured(
     let nozzle_z = exa_simulation::equipment::tank_nozzle_z_m(&template);
     let neck = exa_simulation::equipment::tank_nozzle_length_m(&template);
     match kind {
+        EquipmentKind::Generator => {
+            let amber = [0.82, 0.49, 0.13];
+            mesh.cuboid([0.06, 0.01, 0.1], [0.88, 0.13, 0.8], dark, 0);
+            mesh.cuboid([0.08, 0.14, 0.14], [0.84, 0.58, 0.72], amber, 0);
+            cylinder(&mut mesh, [0.76, 0.72, 0.28], 1, 0.2, 0.07, steel);
+            cylinder(&mut mesh, [0.76, 0.92, 0.28], 1, 0.06, 0.1, dark);
+            for z in [0.11, 0.85] {
+                for i in 0..5 {
+                    mesh.cuboid(
+                        [0.16, 0.24 + 0.08 * i as f32, z],
+                        [0.36, 0.04, 0.04],
+                        dark,
+                        0,
+                    );
+                }
+                mesh.cuboid([0.61, 0.32, z], [0.19, 0.2, 0.04], steel, 0);
+            }
+        }
+        EquipmentKind::Cable => {
+            mesh.cuboid([0.3; 3], [0.4; 3], [0.12, 0.15, 0.19], 0);
+            for axis in 0..3 {
+                for side in [0.26, 0.69] {
+                    let mut origin = [0.5; 3];
+                    origin[axis] = side;
+                    cylinder(&mut mesh, origin, axis, 0.05, 0.15, [0.88, 0.57, 0.2]);
+                }
+            }
+        }
+        EquipmentKind::WaterIntake => {
+            mesh.cuboid([0.1, 0.01, 0.1], [0.8, 0.19, 0.8], dark, 0);
+            for (x, length, radius, color) in [
+                (0.15, 0.14, 0.2, steel),
+                (0.29, 0.24, 0.33, [0.16, 0.45, 0.69]),
+                (0.53, 0.26, 0.26, dark),
+                (0.79, 0.06, 0.27, steel),
+            ] {
+                cylinder(&mut mesh, [x, 0.53, 0.49], 0, length, radius, color);
+            }
+            mesh.cuboid([0.55, 0.2, 0.33], [0.22, 0.18, 0.32], steel, 0);
+        }
+        EquipmentKind::WaterPurifier => {
+            mesh.cuboid(
+                [0.08, 0.01, 0.12],
+                [0.84, 0.91, 0.38],
+                [0.18, 0.53, 0.52],
+                0,
+            );
+            for x in [0.3, 0.7] {
+                cylinder(&mut mesh, [x, 0.12, 0.68], 1, 0.6, 0.16, [0.82, 0.88, 0.84]);
+                cylinder(&mut mesh, [x, 0.72, 0.68], 1, 0.14, 0.2, dark);
+            }
+        }
         EquipmentKind::Column | EquipmentKind::RefluxColumn => {
             let centre = diameter / 2.0;
             // Keep the bottom cap off the supporting voxel's top face, including
@@ -979,6 +1033,7 @@ mod tests {
                         internal_energy_j: 0.0,
                         enabled: false,
                         unit_enabled: false,
+                        utility: None,
                         opening: 1.0,
                         pump_reversed: false,
                         thermal: None,
@@ -1032,12 +1087,12 @@ mod tests {
             EquipmentKind::Vessel,
             EquipmentKind::HeatExchanger,
             EquipmentKind::PipeRack,
+            EquipmentKind::Generator,
+            EquipmentKind::Cable,
+            EquipmentKind::WaterIntake,
+            EquipmentKind::WaterPurifier,
         ] {
-            let axes = if matches!(kind, EquipmentKind::Vessel | EquipmentKind::HeatExchanger) {
-                1
-            } else {
-                3
-            };
+            let axes = kind.axis_count();
             for axis in 0..axes {
                 if kind == EquipmentKind::PipeRack && axis == 1 {
                     continue;
@@ -1054,6 +1109,7 @@ mod tests {
                     internal_energy_j: 0.0,
                     enabled: false,
                     unit_enabled: false,
+                    utility: kind.initial_utility(),
                     opening: 1.0,
                     pump_reversed: false,
                     thermal: (kind == EquipmentKind::HeatExchanger).then(ThermalSettings::default),
@@ -1102,6 +1158,7 @@ mod tests {
                             internal_energy_j: 0.0,
                             enabled: false,
                             unit_enabled: false,
+                            utility: None,
                             opening: 1.0,
                             pump_reversed: false,
                             thermal: None,
@@ -1155,6 +1212,7 @@ mod tests {
                     internal_energy_j: 0.0,
                     enabled: false,
                     unit_enabled: false,
+                    utility: kind.initial_utility(),
                     opening: 1.0,
                     pump_reversed: false,
                     thermal: None,
@@ -1202,6 +1260,7 @@ mod tests {
                     internal_energy_j: 0.0,
                     enabled: false,
                     unit_enabled: false,
+                    utility: None,
                     opening: 1.0,
                     pump_reversed: false,
                     thermal: None,

@@ -24,6 +24,37 @@ macro_rules! equipment_ids {
 equipment_ids! {
     Tank = 0, Pipe = 1, Pump = 2, Valve = 3, Vessel = 4, HeatExchanger = 5,
     PipeRack = 6, Column = 7, RefluxColumn = 8, Condenser = 9, Reboiler = 10, Tee = 11,
+    Generator = 12, Cable = 13, WaterIntake = 14, WaterPurifier = 15,
+}
+
+#[test]
+fn utility_ui_ids_preserve_the_original_order() {
+    use EquipmentKind::*;
+    for (id, kind) in [
+        Tank,
+        Pipe,
+        Pump,
+        Valve,
+        Vessel,
+        HeatExchanger,
+        PipeRack,
+        Column,
+        RefluxColumn,
+        Condenser,
+        Reboiler,
+        Tee,
+        Generator,
+        Cable,
+        WaterIntake,
+        WaterPurifier,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(equipment_kind(id as i32), Some(kind));
+        assert_eq!(equipment_kind_id(kind), id as i32);
+    }
+    assert_eq!(equipment_kind(16), None);
 }
 
 pub(super) fn is_tank(kind: EquipmentKind) -> bool {
@@ -63,7 +94,14 @@ pub(super) fn equipment_dictionary(
             vdict! { "material" => item.material.as_str(), "moles" => item.moles }.to_variant()
         })
         .collect();
-    vdict! { "id" => device.id as i64, "revision" => device.revision as i64,
+    let utility = match device.utility {
+        Some(exa_protocol::UtilityInventory::Fuel(mj)) => vdict! { "fuel_mj" => mj as i64 },
+        Some(exa_protocol::UtilityInventory::DrinkingWater(n)) => {
+            vdict! { "drinking_water" => i64::from(n) }
+        }
+        None => VarDictionary::new(),
+    };
+    vdict! { "utility" => &utility, "id" => device.id as i64, "revision" => device.revision as i64,
     "name" => model.item_label(device.kind.item_id()), "kind" => equipment_kind_id(device.kind), "planning" => device.kind.is_planning(), "process_unit" => device.kind.is_process_unit(),
     "tank" => is_tank(device.kind), "axis_count" => i32::from(device.kind.axis_count()),
     "thermal_control" => device.kind.has_thermal_control(),

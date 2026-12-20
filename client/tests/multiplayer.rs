@@ -1529,6 +1529,9 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
             panic!("missing item definitions before first snapshot");
         };
         assert_eq!(catalog.display_name(PIPE_ITEM), "管道");
+        assert_eq!(&catalog, exa_server::items::registry().unwrap());
+        assert_eq!(catalog.display_name(PUMP_ITEM), "泵");
+        assert_eq!(catalog.display_name(WATER_PURIFIER_ITEM), "净水器");
         let mut map = exa_simulation::grid::Grid::unknown();
         let mut chunks = 0;
         let initial = loop {
@@ -1662,6 +1665,88 @@ async fn quic_transport_delivers_3d_snapshots_and_closes_remote_session() {
     let _ = stop.send(());
     server.await.unwrap().unwrap();
 }
+#[tokio::test]
+async fn utility_inventories_reach_both_clients_over_verified_quic() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        // Seed a read-only subscription fixture before recipes or utility controls exist.
+        let mut world = VoxelWorld::new(12345).unwrap();
+        let kinds = [
+            EquipmentKind::Generator,
+            EquipmentKind::Cable,
+            EquipmentKind::WaterIntake,
+            EquipmentKind::WaterPurifier,
+        ];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let id = i as u64 + 1;
+            let origin = [27 + i as i32, 120, 32];
+            assert_eq!(world.terrain.get(origin), AIR);
+            world.terrain.equipment.insert(
+                id,
+                Equipment {
+                    id,
+                    kind,
+                    origin,
+                    revision: 0,
+                    axis: 0,
+                    pipe_ends: None,
+                    tank_size: None,
+                    column_design: None,
+                    contents: vec![],
+                    internal_energy_j: 0.0,
+                    enabled: false,
+                    unit_enabled: false,
+                    opening: 1.0,
+                    pump_reversed: false,
+                    thermal: None,
+                    reading: None,
+                    utility: match kind {
+                        EquipmentKind::Generator => Some(UtilityInventory::Fuel(3_000_000_000)),
+                        EquipmentKind::WaterPurifier => Some(UtilityInventory::DrinkingWater(17)),
+                        _ => None,
+                    },
+                },
+            );
+        }
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = endpoint.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_endpoint(
+            endpoint,
+            Arc::new(Mutex::new(world)),
+            async {
+                let _ = stopped.await;
+            },
+        ));
+        let mut peers = vec![];
+        for name in ["builder", "observer"] {
+            let (client, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let (mut tx, mut rx) = connection.open_bi().await.unwrap();
+            login(&mut tx, &mut rx, name).await;
+            let mut model = exa_client_core::voxel::Client3d::default();
+            while model.terrain.equipment.len() < kinds.len() {
+                model.apply(read_message(&mut rx).await.unwrap());
+            }
+            let devices = &model.terrain.equipment;
+            assert_eq!(devices.values().map(|d| d.kind).collect::<Vec<_>>(), kinds);
+            assert_eq!(
+                devices[&1].utility,
+                Some(UtilityInventory::Fuel(3_000_000_000))
+            );
+            assert_eq!(
+                devices[&4].utility,
+                Some(UtilityInventory::DrinkingWater(17))
+            );
+            assert!(devices[&2].is_empty() && devices[&3].is_empty());
+            assert!(!devices[&1].is_empty() && !devices[&4].is_empty());
+            peers.push((client, connection, tx, rx));
+        }
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("utility subscription timed out");
+}
+
 #[tokio::test]
 async fn old_protocol_cannot_join_the_3d_world() {
     let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();

@@ -6,9 +6,13 @@
   {"id":"exa:tee","name":"回流三通","legacy_name":"回流三通","kind":{"equipment":"Tee"},"stack_limit":64,"mass_g":900,"volume_ml":900},
   {"id":"exa:tank","name":"储罐","legacy_name":"储罐","kind":{"equipment":"Tank"},"stack_limit":64,"mass_g":6500,"volume_ml":6500},
   {"id":"exa:pipe","name":"管道","legacy_name":"管道","kind":{"equipment":"Pipe"},"stack_limit":64,"mass_g":800,"volume_ml":800},
-  {"id":"exa:pump","name":"测试泵","legacy_name":"测试泵","kind":{"equipment":"Pump"},"stack_limit":64,"mass_g":3000,"volume_ml":3000},
+  {"id":"exa:pump","name":"泵","legacy_name":"测试泵","kind":{"equipment":"Pump"},"stack_limit":64,"mass_g":3000,"volume_ml":3000},
   {"id":"exa:valve","name":"阀门","legacy_name":"阀门","kind":{"equipment":"Valve"},"stack_limit":64,"mass_g":1200,"volume_ml":1200},
   {"id":"exa:vessel","name":"密闭罐","legacy_name":"密闭罐","kind":{"equipment":"Vessel"},"stack_limit":64,"mass_g":8000,"volume_ml":8000},
   {"id":"exa:heat_exchanger","name":"双流换热器","legacy_name":"双流换热器","kind":{"equipment":"HeatExchanger"},"stack_limit":64,"mass_g":6000,"volume_ml":6000},
-  {"id":"exa:pipe_rack","name":"管架","legacy_name":"管架","kind":{"equipment":"PipeRack"},"stack_limit":64,"mass_g":1300,"volume_ml":1300}
+  {"id":"exa:pipe_rack","name":"管架","legacy_name":"管架","kind":{"equipment":"PipeRack"},"stack_limit":64,"mass_g":1300,"volume_ml":1300},
+  {"id":"exa:utility/generator","name":"燃料发电机","kind":{"equipment":"Generator"},"stack_limit":64,"mass_g":6500,"volume_ml":6500},
+  {"id":"exa:utility/cable","name":"电缆","kind":{"equipment":"Cable"},"stack_limit":64,"mass_g":250,"volume_ml":200},
+  {"id":"exa:utility/intake","name":"取水机","kind":{"equipment":"WaterIntake"},"stack_limit":64,"mass_g":3200,"volume_ml":3000},
+  {"id":"exa:utility/purifier","name":"净水器","kind":{"equipment":"WaterPurifier"},"stack_limit":64,"mass_g":3500,"volume_ml":4000}
 ]

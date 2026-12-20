@@ -1,6 +1,30 @@
-//! Protocol 21's flat, ordered device record. Domain layout may evolve independently.
+//! Protocol 34's flat, ordered device record. Domain layout may evolve independently.
 pub use exa_model::equipment::*;
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UtilitySnapshot {
+    Fuel(u64),
+    DrinkingWater(u32),
+}
+
+impl From<UtilityInventory> for UtilitySnapshot {
+    fn from(value: UtilityInventory) -> Self {
+        match value {
+            UtilityInventory::Fuel(mj) => Self::Fuel(mj),
+            UtilityInventory::DrinkingWater(n) => Self::DrinkingWater(n),
+        }
+    }
+}
+
+impl From<UtilitySnapshot> for UtilityInventory {
+    fn from(value: UtilitySnapshot) -> Self {
+        match value {
+            UtilitySnapshot::Fuel(mj) => Self::Fuel(mj),
+            UtilitySnapshot::DrinkingWater(n) => Self::DrinkingWater(n),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EquipmentSnapshot {
@@ -27,6 +51,7 @@ pub struct EquipmentSnapshot {
     pub thermal: Option<ThermalSettings>,
     /// Derived presentation only; never persisted as an authoritative inventory.
     pub reading: Option<EquipmentReading>,
+    pub utility: Option<UtilitySnapshot>,
 }
 
 impl From<Equipment> for EquipmentSnapshot {
@@ -48,6 +73,7 @@ impl From<Equipment> for EquipmentSnapshot {
             pump_reversed: value.pump_reversed,
             thermal: value.thermal,
             reading: value.reading,
+            utility: value.utility.map(Into::into),
         }
     }
 }
@@ -72,6 +98,7 @@ impl EquipmentSnapshot {
             pump_reversed: value.pump_reversed,
             thermal: value.thermal,
             reading: value.reading,
+            utility: value.utility.map(Into::into),
         }
     }
 
@@ -87,6 +114,9 @@ impl EquipmentSnapshot {
     }
     pub fn is_empty(&self) -> bool {
         self.contents.is_empty()
+            && self
+                .utility
+                .is_none_or(|s| UtilityInventory::from(s).is_empty())
     }
 }
 
@@ -430,6 +460,7 @@ mod tests {
             internal_energy_j: 1000.0,
             enabled: false,
             unit_enabled: false,
+            utility: None,
             opening: 1.0,
             pump_reversed: false,
             thermal: None,
@@ -437,7 +468,97 @@ mod tests {
         }
     }
     #[test]
-    fn v21_field_order_and_checked_domain_conversion() {
+    fn utility_inventory_roundtrips_and_rejects_invalid_snapshots() {
+        use exa_model::utility::{GENERATOR_CAPACITY_MILLIJOULES, PURIFIER_CAPACITY};
+        use UtilitySnapshot::{DrinkingWater, Fuel};
+        for (kind, stock, bad) in [
+            (
+                EquipmentKind::Generator,
+                Some(Fuel(GENERATOR_CAPACITY_MILLIJOULES)),
+                Some(Fuel(GENERATOR_CAPACITY_MILLIJOULES + 1)),
+            ),
+            (
+                EquipmentKind::WaterPurifier,
+                Some(DrinkingWater(PURIFIER_CAPACITY)),
+                Some(DrinkingWater(PURIFIER_CAPACITY + 1)),
+            ),
+            (EquipmentKind::WaterIntake, None, Some(DrinkingWater(0))),
+            (EquipmentKind::Cable, None, Some(Fuel(0))),
+        ] {
+            let mut d = tank();
+            d.kind = kind;
+            d.contents.clear();
+            d.internal_energy_j = 0.0;
+            d.utility = kind.initial_utility().map(Into::into);
+            assert!(d.valid() && d.is_empty());
+            d.enabled = kind != EquipmentKind::Cable;
+            d.utility = stock;
+            let bytes = rmp_serde::to_vec(&d).unwrap();
+            let decoded: EquipmentSnapshot = rmp_serde::from_slice(&bytes).unwrap();
+            let device = Equipment::try_from(decoded).unwrap();
+            assert_eq!(d.is_empty(), stock.is_none());
+            assert_eq!(device.is_empty(), d.is_empty());
+            assert_eq!(EquipmentSnapshot::from(device), d);
+            let reject = |s: EquipmentSnapshot| {
+                assert!(!s.valid());
+                assert!(Equipment::try_from(s).is_err());
+            };
+            for utility in [bad, None, Some(Fuel(0)), Some(DrinkingWater(0))] {
+                if utility != kind.initial_utility().map(Into::into) {
+                    reject(EquipmentSnapshot {
+                        utility,
+                        ..d.clone()
+                    });
+                }
+            }
+            if kind == EquipmentKind::Cable {
+                reject(EquipmentSnapshot {
+                    enabled: true,
+                    ..d.clone()
+                });
+            }
+            reject(EquipmentSnapshot {
+                axis: 1,
+                ..d.clone()
+            });
+            reject(EquipmentSnapshot {
+                unit_enabled: true,
+                ..d.clone()
+            });
+            reject(EquipmentSnapshot {
+                opening: 0.5,
+                ..d.clone()
+            });
+            reject(EquipmentSnapshot {
+                pump_reversed: true,
+                ..d.clone()
+            });
+            reject(EquipmentSnapshot {
+                thermal: Some(Default::default()),
+                ..d.clone()
+            });
+            reject(EquipmentSnapshot {
+                pipe_ends: Some([0, 1]),
+                ..d.clone()
+            });
+            reject(EquipmentSnapshot {
+                internal_energy_j: 1.0,
+                ..d.clone()
+            });
+            reject(EquipmentSnapshot {
+                contents: tank().contents,
+                ..d
+            });
+        }
+        assert!(!EquipmentSnapshot {
+            utility: Some(Fuel(0)),
+            ..tank()
+        }
+        .valid());
+    }
+
+    #[test]
+    fn v34_field_order_and_checked_domain_conversion() {
         let mut d = tank();
         d.kind = EquipmentKind::Vessel;
         d.tank_size = Some(TankSize {
@@ -447,7 +568,7 @@ mod tests {
         d.contents[0].material = "unknown:preserve".into();
         d.internal_energy_j = -456.25;
         d.revision = 314;
-        // A tuple pins v21 positionally, unlike a same-type encode/decode test.
+        // The first sixteen fields have been stable since v21.
         let legacy = (
             d.id,
             d.revision,
@@ -466,7 +587,11 @@ mod tests {
             &d.thermal,
             &d.reading,
         );
-        let bytes = rmp_serde::to_vec(&legacy).unwrap();
+        let mut bytes = rmp_serde::to_vec(&legacy).unwrap();
+        assert_eq!(&bytes[..3], &[0xdc, 0, 16]);
+        assert!(rmp_serde::from_slice::<EquipmentSnapshot>(&bytes).is_err());
+        bytes[2] = 17;
+        bytes.push(0xc0); // v34 appends a required inventory field, nil for legacy kinds.
         let snapshot: EquipmentSnapshot = rmp_serde::from_slice(&bytes).unwrap();
         let device = Equipment::try_from(snapshot).unwrap();
         assert_eq!(

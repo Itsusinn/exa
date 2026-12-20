@@ -169,6 +169,7 @@ impl VoxelWorld {
                     internal_energy_j: 0.0,
                     enabled: false,
                     unit_enabled: false,
+                    utility: kind.initial_utility(),
                     opening: 1.0,
                     pump_reversed: false,
                     pipe_ends: None,
@@ -613,6 +614,7 @@ impl VoxelWorld {
                     || device.pipe_ends != old.pipe_ends
                     || device.tank_size != old.tank_size
                     || device.column_design != old.column_design
+                    || device.utility != old.utility
                     || device.enabled != old.enabled
                     || device.unit_enabled != old.unit_enabled
                     || device.opening != old.opening
@@ -1894,6 +1896,167 @@ mod tests {
             .unwrap()
             .status
             .contains("暂停"));
+    }
+
+    #[test]
+    fn utility_build_recover_and_worker_inventory_are_atomic() {
+        use exa_protocol::UtilityInventory::{DrinkingWater, Fuel};
+        for kind in [
+            EquipmentKind::Generator,
+            EquipmentKind::Cable,
+            EquipmentKind::WaterIntake,
+            EquipmentKind::WaterPurifier,
+        ] {
+            let (mut w, _rx) = world();
+            let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+            assert!(bag
+                .slots
+                .iter()
+                .flatten()
+                .all(|e| !e.item_id.starts_with("exa:utility/")));
+            bag.slots[0] = Some(InventoryEntry {
+                item_id: kind.item_id().into(),
+                quantity: 1,
+                instance: None,
+            });
+            let before = bag.clone();
+            let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
+            let place = |axis| EquipmentCommand::Place {
+                target: [-1, 80, 15],
+                yaw,
+                pitch,
+                kind,
+                axis,
+                tank_size: None,
+                column_design: None,
+                inventory_revision: before.revision,
+                slot: 0,
+            };
+            assert!(w.apply_equipment_command(1, place(1)).is_err());
+            assert_eq!(w.players[&1].inventory, before);
+            assert!(w.terrain.equipment.is_empty());
+            w.apply_equipment_command(1, place(0)).unwrap();
+            assert!(w.players[&1].inventory.slots[0].is_none());
+            let d = &w.terrain.equipment[&1];
+            assert_eq!(d.kind, kind);
+            assert_eq!(d.origin, [-1, 81, 15]);
+            assert_eq!(d.utility, kind.initial_utility());
+            assert!(d.is_empty() && !d.enabled && !d.unit_enabled);
+            let dir = directory();
+            let path = dir.path().join("world.bin");
+            let err = w
+                .write_industry_checkpoint(&path, &uuid::Uuid::new_v4().to_string())
+                .unwrap_err();
+            assert!(err
+                .to_string()
+                .contains("industrial v7 cannot store utility"));
+            assert!(!path.with_extension("industry").exists());
+            w.tick += 6;
+            assert!(w.apply_equipment_command(1, place(0)).is_err());
+            let (yaw, pitch) = aim(&w, [-0.5, 81.5, 15.5]);
+            let remove = || EquipmentCommand::Remove {
+                id: 1,
+                revision: 1,
+                yaw,
+                pitch,
+                inventory_revision: before.revision + 1,
+            };
+            let stock = match kind {
+                EquipmentKind::Generator => Some(Fuel(1)),
+                EquipmentKind::WaterPurifier => Some(DrinkingWater(1)),
+                _ => None,
+            };
+            w.terrain.equipment.get_mut(&1).unwrap().utility = stock;
+            let (revision, input) = w.industry_input().unwrap();
+            let mut step = crate::process::solve(&input, 0.2).unwrap();
+            assert_eq!(step.devices[0].utility, stock);
+            assert!(step.devices[0].valid());
+            if stock.is_some() {
+                step.devices[0].utility = kind.initial_utility();
+                assert!(w.apply_industry_result(revision, Ok(step)));
+                let d = &w.terrain.equipment[&1];
+                assert_eq!(d.utility, stock);
+                assert!(d.reading.as_ref().unwrap().status.contains("暂停"));
+                assert!(w
+                    .apply_equipment_command(1, remove())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("仍有物料"));
+                assert_eq!(w.terrain.equipment[&1].utility, stock);
+                assert!(w.players[&1].inventory.slots[0].is_none());
+                w.terrain.equipment.get_mut(&1).unwrap().utility = kind.initial_utility();
+            }
+            w.apply_equipment_command(1, remove()).unwrap();
+            assert!(w.terrain.equipment.is_empty());
+            assert_eq!(w.players[&1].inventory.slots, before.slots);
+            assert_eq!(w.players[&1].inventory.revision, before.revision + 2);
+        }
+    }
+
+    #[test]
+    fn utility_cable_can_be_built_against_a_machine_across_chunk_boundary() {
+        let (mut w, _rx) = world();
+        for (kind, point, target) in [
+            (EquipmentKind::Generator, [-0.5, 81.0, 15.5], [-1, 80, 15]),
+            (EquipmentKind::Cable, [-0.5, 81.5, 15.5], [-1, 81, 15]),
+        ] {
+            let (yaw, pitch) = aim(&w, point);
+            let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+            bag.slots[0] = Some(InventoryEntry {
+                item_id: kind.item_id().into(),
+                quantity: 1,
+                instance: None,
+            });
+            let inventory_revision = bag.revision;
+            w.apply_equipment_command(
+                1,
+                EquipmentCommand::Place {
+                    target,
+                    yaw,
+                    pitch,
+                    kind,
+                    axis: 0,
+                    tank_size: None,
+                    column_design: None,
+                    inventory_revision,
+                    slot: 0,
+                },
+            )
+            .unwrap();
+            w.tick += 6;
+        }
+        assert_eq!(w.terrain.equipment[&2].origin, [-1, 81, 16]);
+        let (_, devices) = w.industry_input().unwrap();
+        assert_eq!(crate::process::topology(&devices).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn utility_names_are_not_accepted_in_v7_archives() {
+        let (mut w, _rx) = world();
+        place_tank(&mut w);
+        let mut archive = crate::industry_data::IndustryArchive::capture(
+            &w.terrain,
+            w.world_seed,
+            w.tick,
+            uuid::Uuid::new_v4().to_string(),
+            w.industry_revision,
+            w.next_equipment_id,
+            w.industry_ledger.clone(),
+        )
+        .unwrap();
+        for name in [
+            "game:generator",
+            "game:cable",
+            "game:water_intake",
+            "game:water_purifier",
+        ] {
+            archive.equipment[0].kind = name.into();
+            assert!(archive
+                .restore(&w.terrain)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown saved equipment kind"));
+        }
     }
 
     #[test]

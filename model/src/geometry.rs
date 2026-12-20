@@ -34,7 +34,9 @@ pub fn tank_centroid_height_m(device: &Equipment) -> f64 {
 pub const REBOILER_VOLUME_M3: f64 = 2.0;
 
 pub fn process_capacity_m3(device: &Equipment) -> f64 {
-    if device.kind == EquipmentKind::Reboiler {
+    if device.kind.is_utility() {
+        0.0
+    } else if device.kind == EquipmentKind::Reboiler {
         REBOILER_VOLUME_M3
     } else {
         tank_capacity_m3(device)
@@ -170,7 +172,7 @@ pub fn ports(device: &Equipment) -> Vec<EquipmentPort> {
             })
             .collect();
     }
-    if device.kind == EquipmentKind::PipeRack {
+    if device.kind == EquipmentKind::PipeRack || device.kind.is_utility() {
         return vec![];
     }
     if matches!(device.kind, EquipmentKind::Pipe | EquipmentKind::Tee) {

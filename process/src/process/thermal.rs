@@ -863,6 +863,7 @@ mod tests {
             internal_energy_j: 0.0,
             enabled: true,
             unit_enabled: false,
+            utility: kind.initial_utility(),
             opening: 1.0,
             pump_reversed: false,
             pipe_ends: None,

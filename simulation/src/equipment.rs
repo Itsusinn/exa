@@ -96,6 +96,19 @@ pub fn collision_boxes(device: &Equipment) -> Vec<CollisionBox> {
         max: std::array::from_fn(|i| origin[i] + max[i]),
     };
     match device.kind {
+        EquipmentKind::Generator => vec![
+            translated([0.06, 0.0, 0.1], [0.94, 0.72, 0.9]),
+            translated([0.66, 0.72, 0.18], [0.86, 0.98, 0.38]),
+        ],
+        EquipmentKind::Cable => vec![translated([0.26; 3], [0.74; 3])],
+        EquipmentKind::WaterIntake => vec![
+            translated([0.1, 0.0, 0.1], [0.9, 0.2, 0.9]),
+            translated([0.15, 0.2, 0.16], [0.85, 0.86, 0.82]),
+        ],
+        EquipmentKind::WaterPurifier => vec![
+            translated([0.08, 0.0, 0.12], [0.92, 0.92, 0.5]),
+            translated([0.1, 0.12, 0.5], [0.9, 0.86, 0.88]),
+        ],
         EquipmentKind::Pipe | EquipmentKind::Tee => (if device.kind == EquipmentKind::Tee {
             tee_faces(device.axis).to_vec()
         } else {
@@ -399,6 +412,7 @@ mod tests {
             internal_energy_j: 0.0,
             enabled: false,
             unit_enabled: false,
+            utility: kind.initial_utility(),
             opening: 1.0,
             pump_reversed: false,
             pipe_ends: None,
@@ -464,6 +478,45 @@ mod tests {
         assert!(!store.conflicts(&left));
         assert!(!store.port_connected(2, ports(&right)[0]));
         assert!(store.conflicts(&device(EquipmentKind::Pipe, left.origin, 1)));
+    }
+
+    #[test]
+    fn utility_cells_are_solid_exclusive_and_have_no_fluid_connections() {
+        for kind in [
+            EquipmentKind::Generator,
+            EquipmentKind::Cable,
+            EquipmentKind::WaterIntake,
+            EquipmentKind::WaterPurifier,
+        ] {
+            let mut grid = Grid::unknown();
+            grid.apply_chunk([-16, 0, -16], &vec![AIR; 4096]);
+            let origin = [-3, 1, -3];
+            let d = device(kind, origin, 0);
+            assert!(d.valid() && d.is_empty() && kind.is_utility());
+            assert_eq!(kind.axis_count(), 1);
+            assert_eq!(occupied_cells(&d), [origin]);
+            assert!(ports(&d).is_empty());
+            let envelope = bounds(&d);
+            for b in collision_boxes(&d) {
+                assert!((0..3).all(|i| b.min[i] >= envelope.min[i]
+                    && b.min[i] < b.max[i]
+                    && b.max[i] <= envelope.max[i]));
+            }
+            grid.equipment.insert(d.id, d);
+            assert!(overlaps_grid([-2.5, 1.0, -2.5], &grid));
+            assert!(grid
+                .equipment
+                .conflicts(&device(EquipmentKind::PipeRack, origin, 0)));
+            assert!(grid
+                .equipment
+                .conflicts(&device(EquipmentKind::Pipe, origin, 0)));
+            assert!(!grid
+                .equipment
+                .conflicts(&device(EquipmentKind::Tank, [-2, 1, -3], 0)));
+            let hit = target(&grid, [-2.5, 1.5 - crate::EYE_HEIGHT, -0.5], 0.0, 0.0).unwrap();
+            assert_eq!(hit.equipment, Some(1));
+            assert_eq!(placement_origin(hit, EquipmentKind::Cable), [-3, 1, -2]);
+        }
     }
 
     #[test]

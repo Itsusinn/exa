@@ -17,6 +17,7 @@ fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
         internal_energy_j: 0.0,
         enabled: true,
         unit_enabled: false,
+        utility: None,
         opening: 1.0,
         pump_reversed: false,
         thermal: matches!(kind, EquipmentKind::Condenser | EquipmentKind::Reboiler).then_some(

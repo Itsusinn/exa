@@ -355,6 +355,7 @@ fn a_device_inserted_during_a_detour_blocks_the_planned_segment() {
             internal_energy_j: 0.,
             enabled: false,
             unit_enabled: false,
+            utility: None,
             opening: 1.,
             pump_reversed: false,
             thermal: None,

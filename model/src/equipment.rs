@@ -44,6 +44,10 @@ pub const COLUMN_ITEM: &str = "exa:column";
 pub const REFLUX_COLUMN_ITEM: &str = "exa:reflux_column";
 pub const CONDENSER_ITEM: &str = "exa:condenser";
 pub const REBOILER_ITEM: &str = "exa:reboiler";
+pub const GENERATOR_ITEM: &str = "exa:utility/generator";
+pub const CABLE_ITEM: &str = "exa:utility/cable";
+pub const WATER_INTAKE_ITEM: &str = "exa:utility/intake";
+pub const WATER_PURIFIER_ITEM: &str = "exa:utility/purifier";
 pub const TEE_ITEM: &str = "exa:tee";
 pub const TANK_ITEM: &str = "exa:tank";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -107,6 +111,10 @@ pub enum EquipmentKind {
     Condenser,
     Reboiler,
     Tee,
+    Generator,
+    Cable,
+    WaterIntake,
+    WaterPurifier,
 }
 impl EquipmentKind {
     pub fn configured_size(
@@ -120,6 +128,21 @@ impl EquipmentKind {
             _ => self.size(),
         }
     }
+    pub fn is_utility(self) -> bool {
+        matches!(
+            self,
+            Self::Generator | Self::Cable | Self::WaterIntake | Self::WaterPurifier
+        )
+    }
+
+    pub fn initial_utility(self) -> Option<UtilityInventory> {
+        match self {
+            Self::Generator => Some(UtilityInventory::Fuel(0)),
+            Self::WaterPurifier => Some(UtilityInventory::DrinkingWater(0)),
+            _ => None,
+        }
+    }
+
     pub fn is_column(self) -> bool {
         matches!(self, Self::Column | Self::RefluxColumn)
     }
@@ -154,9 +177,13 @@ impl EquipmentKind {
             Self::Vessel => VESSEL_ITEM,
             Self::HeatExchanger => HEAT_EXCHANGER_ITEM,
             Self::PipeRack => PIPE_RACK_ITEM,
+            Self::Generator => GENERATOR_ITEM,
+            Self::Cable => CABLE_ITEM,
+            Self::WaterIntake => WATER_INTAKE_ITEM,
+            Self::WaterPurifier => WATER_PURIFIER_ITEM,
         }
     }
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 16] = [
         Self::Column,
         Self::RefluxColumn,
         Self::Condenser,
@@ -169,6 +196,10 @@ impl EquipmentKind {
         Self::Vessel,
         Self::HeatExchanger,
         Self::PipeRack,
+        Self::Generator,
+        Self::Cable,
+        Self::WaterIntake,
+        Self::WaterPurifier,
     ];
     pub fn from_item(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.item_id() == id)
@@ -179,7 +210,15 @@ impl EquipmentKind {
             Self::Condenser | Self::Reboiler => [3, 2, 3],
             Self::Tank | Self::Vessel => [2, 3, 2],
             Self::HeatExchanger => [2, 1, 3],
-            Self::Pipe | Self::Pump | Self::Valve | Self::PipeRack | Self::Tee => [1; 3],
+            Self::Pipe
+            | Self::Pump
+            | Self::Valve
+            | Self::PipeRack
+            | Self::Tee
+            | Self::Generator
+            | Self::Cable
+            | Self::WaterIntake
+            | Self::WaterPurifier => [1; 3],
         }
     }
 }
@@ -305,6 +344,35 @@ impl Default for ThermalReading {
     }
 }
 
+/// Fuel is measured in millijoules, drinking water in whole servings.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UtilityInventory {
+    Fuel(u64),
+    DrinkingWater(u32),
+}
+
+impl UtilityInventory {
+    pub fn is_empty(self) -> bool {
+        matches!(self, Self::Fuel(0) | Self::DrinkingWater(0))
+    }
+
+    #[cfg(not(verus_keep_ghost))]
+    fn valid_for(inventory: Option<Self>, kind: EquipmentKind) -> bool {
+        use crate::utility::{GeneratorFuel, PurifierStock};
+        match (kind, inventory) {
+            (EquipmentKind::Generator, Some(Self::Fuel(mj))) => {
+                GeneratorFuel::from_millijoules(mj).is_some()
+            }
+            (EquipmentKind::WaterPurifier, Some(Self::DrinkingWater(n))) => {
+                PurifierStock::from_servings(n).is_some()
+            }
+            (EquipmentKind::Generator | EquipmentKind::WaterPurifier, _) => false,
+            (_, other) => other.is_none(),
+        }
+    }
+}
+
 /// In-memory equipment; its layout is neither a message nor a save format.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq)]
@@ -321,6 +389,7 @@ pub struct Equipment {
     /// None retains the original 2 x 3 x 2 geometry. Only tanks and vessels use this.
     pub tank_size: Option<TankSize>,
     pub column_design: Option<ColumnDesign>,
+    pub utility: Option<UtilityInventory>,
     pub contents: Vec<MaterialAmount>,
     pub internal_energy_j: f64,
     pub enabled: bool,
@@ -421,6 +490,21 @@ impl Equipment {
             && self.id <= i64::MAX as u64
             && self.revision <= i64::MAX as u64
             && self.axis < self.kind.axis_count()
+            && UtilityInventory::valid_for(self.utility, self.kind)
+            && (!self.kind.is_utility()
+                || (self.contents.is_empty()
+                    && self.internal_energy_j == 0.0
+                    && self.opening == 1.0
+                    && !self.pump_reversed
+                    && (self.kind != EquipmentKind::Cable || !self.enabled)
+                    && self.reading.as_ref().is_none_or(|r| {
+                        r.thermal.is_none()
+                            && r.temperature_k.is_none()
+                            && r.pressure_pa.is_none()
+                            && r.volume_m3 == 0.0
+                            && r.capacity_m3 == 0.0
+                            && r.flow_m3_s == 0.0
+                    })))
             && self.tank_size.is_none_or(|size| {
                 matches!(self.kind, EquipmentKind::Tank | EquipmentKind::Vessel) && size.valid()
             })
@@ -484,7 +568,7 @@ impl Equipment {
             })
     }
     pub fn is_empty(&self) -> bool {
-        self.contents.is_empty()
+        self.contents.is_empty() && self.utility.is_none_or(UtilityInventory::is_empty)
     }
 }
 
@@ -508,6 +592,10 @@ pub enum EquipmentShape {
     Valve(u8),
     PipeRack(u8),
     Tee(u8),
+    Generator,
+    Cable,
+    WaterIntake,
+    WaterPurifier,
     HeatExchanger,
     Condenser,
     Reboiler,
@@ -536,6 +624,10 @@ impl Equipment {
             K::Valve => S::Valve(self.axis),
             K::PipeRack => S::PipeRack(self.axis),
             K::Tee => S::Tee(self.axis),
+            K::Generator => S::Generator,
+            K::Cable => S::Cable,
+            K::WaterIntake => S::WaterIntake,
+            K::WaterPurifier => S::WaterPurifier,
             K::HeatExchanger => S::HeatExchanger,
             K::Condenser => S::Condenser,
             K::Reboiler => S::Reboiler,

@@ -16,6 +16,7 @@ fn tank() -> Equipment {
         internal_energy_j: 0.0,
         enabled: false,
         unit_enabled: false,
+        utility: None,
         opening: 0.7,
         pump_reversed: false,
         thermal: None,

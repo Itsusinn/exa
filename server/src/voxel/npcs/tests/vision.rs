@@ -32,6 +32,7 @@ fn furniture_device_floor_and_unknown_section_occlude_real_ticks() {
                         internal_energy_j: 0.,
                         enabled: false,
                         unit_enabled: false,
+                        utility: None,
                         opening: 1.,
                         pump_reversed: false,
                         thermal: None,

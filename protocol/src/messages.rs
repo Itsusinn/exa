@@ -36,7 +36,7 @@ pub enum NeedsAction {
     },
 }
 
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -134,6 +134,7 @@ mod tests {
 
     #[test]
     fn client_session_messages() {
+        assert_eq!(PROTOCOL_VERSION, 34);
         roundtrip(NeedsAction::StartRest);
         roundtrip(NeedsAction::Bandage {
             part: crate::BodyPart::LeftArm,

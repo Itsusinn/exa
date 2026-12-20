@@ -284,6 +284,7 @@ mod tests {
             internal_energy_j: 0.0,
             enabled: false,
             unit_enabled: false,
+            utility: None,
             opening: 1.0,
             pump_reversed: false,
             pipe_ends: None,

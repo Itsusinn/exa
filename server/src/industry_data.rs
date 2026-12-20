@@ -104,8 +104,12 @@ impl ThermalData {
     }
 }
 impl EquipmentData {
-    fn capture(value: &Equipment) -> Self {
-        Self {
+    fn capture(value: &Equipment) -> Result<Self> {
+        anyhow::ensure!(
+            value.utility.is_none(),
+            "industrial v7 cannot store utility inventory"
+        );
+        Ok(Self {
             id: value.id,
             revision: value.revision,
             kind: match value.kind {
@@ -121,6 +125,12 @@ impl EquipmentData {
                 EquipmentKind::Condenser => "game:condenser",
                 EquipmentKind::Reboiler => "game:reboiler",
                 EquipmentKind::Tee => "game:tee",
+                EquipmentKind::Generator
+                | EquipmentKind::Cable
+                | EquipmentKind::WaterIntake
+                | EquipmentKind::WaterPurifier => {
+                    anyhow::bail!("industrial v7 cannot store utility equipment")
+                }
             }
             .into(),
             origin: value.origin,
@@ -145,7 +155,7 @@ impl EquipmentData {
                 .column_design
                 .as_ref()
                 .map(|d| rmp_serde::to_vec(d).expect("serializable column design")),
-        }
+        })
     }
     fn restore(&self) -> Result<Equipment> {
         let kind = match self.kind.as_str() {
@@ -180,6 +190,7 @@ impl EquipmentData {
             internal_energy_j: self.internal_energy_j,
             enabled: self.enabled,
             unit_enabled: self.unit_enabled,
+            utility: None,
             opening: self.opening,
             pump_reversed: self.pump_reversed,
             thermal: self
@@ -247,7 +258,7 @@ impl IndustryArchive {
                 .equipment
                 .values()
                 .map(EquipmentData::capture)
-                .collect(),
+                .collect::<Result<_>>()?,
             ledger,
         };
         archive.restore(grid)?;

@@ -8,6 +8,10 @@ pub(super) fn validate_saved_id(id: &str, version: u32) -> Result<()> {
         version >= 27 || !id.starts_with("exa:craft/"),
         "unexpected crafting item in legacy world"
     );
+    anyhow::ensure!(
+        version >= 28 || !id.starts_with("exa:utility/"),
+        "unexpected utility item in legacy world"
+    );
     anyhow::ensure!(ItemRegistry::valid_saved_id(id), "invalid saved item ID");
     Ok(())
 }
@@ -572,6 +576,75 @@ mod tests {
     fn register(w: &mut VoxelWorld, id: u32, uuid: [u8; 16], name: &str) {
         let (tx, _rx) = mpsc::channel(64);
         w.register_profile(id, uuid, name.into(), tx).unwrap();
+    }
+
+    #[test]
+    fn utility_ids_are_rejected_for_every_v27_owner() {
+        for (owner, id) in [
+            "exa:utility/generator",
+            "exa:utility/cable",
+            "exa:utility/intake",
+            "exa:utility/purifier",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut w = VoxelWorld::fixture(1);
+            w.mode = GameMode::Survival;
+            register(&mut w, 1, [1; 16], "builder");
+            let item = InventoryEntry {
+                item_id: id.into(),
+                quantity: 1,
+                instance: None,
+            };
+            match owner {
+                0 => w.players.get_mut(&1).unwrap().inventory.slots[3] = Some(item),
+                1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
+                2 => w.items[0].item_id = id.into(),
+                _ => {
+                    let p = w.players.get_mut(&1).unwrap();
+                    p.inventory.slots[3] = Some(item);
+                    p.hurt(injury::Damage::OutOfWorld);
+                    w.end_life(1);
+                }
+            }
+            w.unregister_player(1);
+            let err = w.restore_item_ids(27).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("unexpected utility item"),
+                "{id}: {err:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn utility_ids_never_promote_in_pre_v28_worlds() {
+        for kind in EquipmentKind::ALL.into_iter().filter(|k| k.is_utility()) {
+            let id = kind.item_id();
+            for version in 1..=27 {
+                assert!(validate_saved_id(id, version).is_err());
+                assert!(validate_saved_id(&format!("legacy:{id}"), version).is_ok());
+            }
+            let mut w = VoxelWorld::fixture(1);
+            w.items[0].item_id = id.into();
+            assert!(w.restore_item_ids(27).is_err());
+            w.items[0].item_id = crate::items::archive_key(
+                id,
+                Some(ItemInstance {
+                    uuid: [1; 16],
+                    durability: 1,
+                }),
+            );
+            assert!(w
+                .restore_item_ids(27)
+                .unwrap_err()
+                .to_string()
+                .contains("unexpected utility item"));
+            w.items[0].item_id = id.into();
+            w.restore_item_ids(16).unwrap();
+            assert_eq!(w.items[0].item_id, format!("legacy:{id}"));
+            assert!(w.registry.get(&w.items[0].item_id).is_none());
+        }
     }
 
     #[test]

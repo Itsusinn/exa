@@ -281,6 +281,55 @@ mod tests {
     }
 
     #[test]
+    fn utility_catalog_is_complete_bounded_and_never_promotes_legacy_names() {
+        let table = registry().unwrap();
+        assert_eq!(table.display_name(PUMP_ITEM), "泵");
+        assert_eq!(table.migrate_name("测试泵"), PUMP_ITEM);
+        assert_eq!(table.migrate_name("泵"), "legacy:泵");
+        assert_eq!(table.iter().len(), 58);
+        for (kind, id, name) in [
+            (
+                EquipmentKind::Generator,
+                "exa:utility/generator",
+                "燃料发电机",
+            ),
+            (EquipmentKind::Cable, "exa:utility/cable", "电缆"),
+            (EquipmentKind::WaterIntake, "exa:utility/intake", "取水机"),
+            (
+                EquipmentKind::WaterPurifier,
+                "exa:utility/purifier",
+                "净水器",
+            ),
+        ] {
+            assert_eq!(EquipmentKind::from_item(id), Some(kind));
+            let row = table.get(id).unwrap();
+            assert_eq!(row.name, name);
+            assert_eq!(row.stack_limit, 64);
+            assert!(row.mass_g.is_some() && row.volume_ml.is_some() && row.legacy_name.is_none());
+            for old in [id, name] {
+                assert_eq!(table.migrate_name(old), format!("legacy:{old}"));
+                assert!(table.get(&table.migrate_name(old)).is_none());
+            }
+        }
+        assert!(!ItemRegistry::valid_saved_id("exa:utility/battery"));
+        assert!(!ItemRegistry::valid_saved_id("exa:utility/cable/"));
+        let catalog = ServerMessage::ItemCatalog(table.clone());
+        let bytes = rmp_serde::to_vec(&catalog).unwrap();
+        println!("utility catalog bytes = {}", bytes.len());
+        assert!(bytes.len() < 1_048_576);
+        assert_eq!(
+            rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap(),
+            catalog
+        );
+        let old: Vec<_> = table
+            .iter()
+            .filter(|row| !row.id.starts_with("exa:utility/"))
+            .cloned()
+            .collect();
+        assert!(rmp_serde::from_slice::<ItemRegistry>(&rmp_serde::to_vec(&old).unwrap()).is_err());
+    }
+
+    #[test]
     fn every_legacy_key_has_a_stable_binding() {
         let table = registry().unwrap();
         // Freeze the world v16 names independently of future label edits.

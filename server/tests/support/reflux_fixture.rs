@@ -17,6 +17,7 @@ fn device(id: u64, kind: EquipmentKind, origin: [i32; 3]) -> Equipment {
         internal_energy_j: 0.0,
         enabled: true,
         unit_enabled: false,
+        utility: None,
         opening: 1.0,
         pump_reversed: false,
         thermal: kind.has_thermal_control().then(Default::default),
