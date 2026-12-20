@@ -9,7 +9,9 @@ use exa_model::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 mod thermal;
+mod water_exchange;
 pub use thermal::{charge, heat, solve, topology, Group};
+pub use water_exchange::{fill_water_up_to, withdraw_water_exact, WaterExchange};
 
 pub const WATER_MATERIAL: &str = "icheme:water";
 pub const WATER_DENSITY_KG_M3: f64 = 1000.0;
