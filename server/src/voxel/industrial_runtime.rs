@@ -4,6 +4,8 @@ use super::*;
 use crate::process::{self, FlowStep, Group};
 use std::sync::Arc;
 
+pub(super) const STEP_SECONDS: f64 = 0.2;
+
 struct Slot {
     group: Arc<Group>,
     idle: Option<Vec<Equipment>>,
@@ -26,7 +28,7 @@ pub(crate) struct Output {
 
 impl Input {
     pub(crate) fn solve(self) -> Output {
-        let result = std::panic::catch_unwind(|| self.group.solve(&self.devices, 0.2))
+        let result = std::panic::catch_unwind(|| self.group.solve(&self.devices, STEP_SECONDS))
             .unwrap_or_else(|_| {
                 Err("industrial worker panicked; previous inventory preserved".into())
             });
@@ -62,21 +64,24 @@ fn current<T>(
 impl Runtime {
     fn refresh(&mut self, world: &mut VoxelWorld) -> bool {
         let records = &world.terrain.equipment;
+        let hydraulic = records.values().filter(|d| !d.kind.is_utility());
         if self
             .slots
             .values()
             .map(|s| s.group.ids().len())
             .sum::<usize>()
-            == records.len()
+            == hydraulic.clone().count()
             && self.slots.values().all(|s| s.group.matches_map(records))
         {
             return true;
         }
-        let groups = match process::topology(&records.values().cloned().collect::<Vec<_>>()) {
+        let devices: Vec<_> = hydraulic.cloned().collect();
+        let groups = match process::topology(&devices) {
             Ok(groups) => groups,
             Err(error) => {
                 self.slots.clear();
-                world.apply_industry_result(world.industry_revision, Err(error));
+                let ids: Vec<_> = devices.iter().map(|d| d.id).collect();
+                world.pause_group(&ids, &error);
                 return false;
             }
         };
@@ -117,10 +122,22 @@ impl Runtime {
         self.advance(world, completed)
     }
 
-    fn advance(&mut self, world: &mut VoxelWorld, completed: Vec<Output>) -> Vec<Input> {
+    fn advance(&mut self, world: &mut VoxelWorld, mut completed: Vec<Output>) -> Vec<Input> {
+        if std::mem::take(&mut world.industry_interrupted) {
+            // Drop all tokens. Even a late result cannot match a new session.
+            self.slots.clear();
+        }
         if !self.refresh(world) {
             return vec![];
         }
+        // A malformed grid must fail closed for loads, but cannot block passive flow.
+        let mut power = if world.mode == GameMode::Survival {
+            industry::power::budget(world).ok()
+        } else {
+            None
+        };
+        // Group keys come from authority-created tokens, never worker device output.
+        completed.sort_unstable_by_key(|out| out.input.group.ids()[0]);
         for Output { input, result } in completed {
             let Some(slot) = self.slots.get_mut(&input.group.ids()[0]) else {
                 continue;
@@ -135,15 +152,19 @@ impl Runtime {
                 continue;
             };
             let before = world.industry_revision;
-            let succeeded = result.is_ok();
-            if world.commit_group(input.group.ids(), result)
-                && succeeded
-                && before == world.industry_revision
-            {
-                // Deterministic steady state. Wake on any input or topology change.
-                slot.idle = Some(input.devices);
+            let ids = slot.group.ids();
+            match result.and_then(|step| world.commit_flow(ids, step, power.as_mut())) {
+                Ok(true) if before == world.industry_revision => {
+                    // Only a successful, unchanged process step may sleep.
+                    slot.idle = Some(input.devices);
+                }
+                Err(error) => {
+                    world.pause_group(ids, &error);
+                }
+                _ => {}
             }
         }
+        // This dispatch's remaining power belongs to utility loads before snapshotting.
         self.slots
             .values_mut()
             .filter_map(|slot| {
@@ -179,9 +200,18 @@ mod tests {
     use crate::assembly::tests::device;
     use process::{water_moles, PUMP_PRESSURE_PA, WATER_DENSITY_KG_M3, WATER_MOLAR_MASS_KG};
 
+    mod power;
+
     fn water_loop() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut w = VoxelWorld::fixture(17);
         assert_eq!(w.mode, GameMode::Sandbox);
+        install_loop(&mut w, 0, 40);
+        let (tx, rx) = mpsc::channel(64);
+        w.register_player(1, tx).unwrap();
+        (w, rx)
+    }
+
+    fn install_loop(w: &mut VoxelWorld, offset: u64, z: i32) {
         for (id, kind, x) in [
             (1, EquipmentKind::Tank, 27),
             (2, EquipmentKind::Pump, 29),
@@ -189,21 +219,18 @@ mod tests {
             (4, EquipmentKind::Pipe, 31),
             (5, EquipmentKind::Tank, 32),
         ] {
-            let mut d = device(id, kind, [x, 7, 40]);
+            let mut d = device(id + offset, kind, [x, 7, z]);
             d.enabled = kind == EquipmentKind::Pump;
-            w.terrain.equipment.insert(id, d);
+            assert!(w.terrain.equipment.insert(d.id, d).is_none());
         }
-        w.next_equipment_id = 6;
+        w.next_equipment_id = w.next_equipment_id.max(offset + 6);
         // Identical tanks at the same elevation, both above the outlet.
         for (id, liters) in [(1, 3000.0), (5, 4000.0)] {
-            let tank = w.terrain.equipment.get_mut(&id).unwrap();
+            let tank = w.terrain.equipment.get_mut(&(offset + id)).unwrap();
             let (n, energy) = process::fill_water(tank, liters, 293.15).unwrap();
             w.industry_ledger.injected_moles += n;
             w.industry_ledger.injected_energy_j += energy;
         }
-        let (tx, rx) = mpsc::channel(64);
-        w.register_player(1, tx).unwrap();
-        (w, rx)
     }
 
     fn set_valve(w: &mut VoxelWorld, opening: f64) {
@@ -246,6 +273,10 @@ mod tests {
         let mut expected = w.industry_ledger.clone();
         let previous_j = expected.pump_work_j;
         expected.pump_work_j += out.result.as_ref().unwrap().pump_work_j;
+        if w.mode == GameMode::Survival {
+            expected.utility.pump_mj +=
+                (out.result.as_ref().unwrap().pump_work_j * 1000.0).ceil() as u64;
+        }
         let before = w.terrain.equipment.clone();
         let work = rt.advance_online(w, vec![out]);
         assert_eq!(w.industry_ledger, expected);

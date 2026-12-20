@@ -222,6 +222,8 @@ pub struct VoxelWorld {
     checkpoints: regions::Checkpoints,
     spawn_sites: Vec<[f32; 3]>,
     industry_revision: u64,
+    // Invalidate speculative jobs even when reconnect precedes the next dispatch.
+    industry_interrupted: bool,
     next_equipment_id: u64,
     industry_ledger: crate::industry_data::ExchangeLedger,
     assembly_structure: Vec<crate::assembly::Structure>,
@@ -402,6 +404,7 @@ impl VoxelWorld {
             checkpoints: regions::Checkpoints::default(),
             spawn_sites,
             industry_revision: 0,
+            industry_interrupted: false,
             industry_ledger: crate::industry_data::ExchangeLedger::default(),
             next_equipment_id: 1,
             assembly_structure: vec![],
@@ -501,6 +504,9 @@ impl VoxelWorld {
     }
     pub fn unregister_player(&mut self, id: u32) {
         if let Some(p) = self.players.remove(&id) {
+            if self.players.is_empty() {
+                self.industry_interrupted = true;
+            }
             if let Some(uuid) = p.uuid {
                 match p.saved_data(uuid) {
                     Ok(data) => {
