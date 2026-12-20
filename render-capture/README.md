@@ -1,0 +1,83 @@
+# R10-A2 共享场景采集
+
+两个宿主应复制或只读打开**同一目录**，并核对 `snapshot.id`。重新采集会产生不同的临时身份、端口、接收顺序和时钟。R6 基线、协议、种子和视距见 [replay v1](../render-replay/README.md)。采集器仅依赖 Rust 工作区及现有锁文件中的库，正式入口和独立服务端均不依赖本包。
+
+## 复跑
+
+在仓库根目录运行。首次构建与采集分开，以下均使用 dev 档。完整采集可能需要数分钟。可先把 `capture` 换成 `pilot`，此时森林和航拍只等待近区，不能用于完整远景验收。
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location) target
+cargo +stable build --locked -p exa-render-capture --jobs 2
+$out = & target/debug/exa-render-capture.exe capture
+if ($LASTEXITCODE -ne 0) { throw 'capture failed' }
+$dir = $out[0]
+$out
+target/debug/exa-render-capture.exe verify $dir
+cargo +stable run --locked -p exa-render-replay --jobs 2 --example trace -- "$dir/capture.json"
+cargo +stable test --locked -p exa-render-capture --jobs 2 -- --test-threads=1
+cargo +stable clippy --locked -p exa-render-capture --jobs 2 --all-targets -- -D warnings
+cargo +stable fmt -p exa-render-capture -- --check
+```
+
+`capture` 在本树 `target/r10-a2-<UUID>/` 新建目录。每轮用 `VoxelWorld::new(12345)`，不打开存档。生产服务端绑定 IPv4 回环动态端口，使用本轮内存证书和 `connect_endpoint` 的 TLS 校验，生成专用 UUID 登录。重连在同一内存世界等上一连接退出后复用本轮身份。无停服读档。保留的文件不含证书、私钥或登录请求。只消费成功退出、三件齐全且摘要符合约定的采集。
+
+- `messages.rmp` 是按接收顺序用 rmp-serde 重编码的连续 R6 `ServerMessage` 对象，含登录响应、时钟、目录、权威快照、设备订阅、区段、卸载、远景中心和瓦片。无自制帧头，不含传输层分包。上限 128 MiB，单条读取上限 1 MiB。
+- `index.json` v1 每步记录采样名、姿态、门槛、编辑、累计字节终点（不含该偏移）、实采时间、服务端时钟、已探索列、会话、网络 epoch、中心、脚位、最近同步时钟、近区和设备修订及缓存计数。空差量可复用上一状态。最多 512 步，单个 JSON 最大 2 MiB。区段坐标与数据在 `Chunk3d`，R6 近区只有客户端累计修订。原始瓦片的原点、步幅和源修订见 `DistantTile`，网格修订由生产缓存派生。
+- `capture.json` 直接传给 `Replay::from_json`。标识为 `sha256-` 加 `index.json` 原字节紧接 `messages.rmp` 的 SHA-256。加载时从这两件重新构造轨迹，核对标识、姿态、事件和门槛。校验用于识别混用或损坏，使用本机可信来源。逐步解码失败、事实不符、缺段、门槛不足或超时即停止。
+
+## 离线消费
+
+```rust
+let data = exa_render_capture::Dataset::load(dir)?;
+let mut scene = data.cursor();
+let mut playback = data.replay().playback();
+let mut far = exa_client::distant::Mesher::default();
+// 在每个 Step::Frame(frame) 里执行一次
+scene.advance(frame.tick)?;
+let sample = &data.index().samples[frame.tick as usize];
+let model = scene.model();
+let near = exa_client::presentation::terrain_chunk(model, origin);
+let ready = scene.take_distant(&mut far);
+```
+
+每个宿主各建一套游标和网格器。按步从零开始，`advance` 用生产 `Client3d::apply` 恢复截至该步的全部输入，核对相机所对应的权威状态、编辑两端的近区和 1 m 远景前后值及库存修订。事件用于调度，无需再写方块。重连时清理旧上传队列、可见集合和网格，并调用 `far.reset()`。会话号与回放一致。实采从出生地传送到森林，因此首段网络 epoch 从 2 起，回放本地 epoch 从 1 起。用各自的令牌，不能混用。
+
+`take_dirty_chunks()` 可取走近区脏集合，含卸载和邻居。持续轮询 `take_distant` 并检查 `far.error()`，返回的键含代次、网络 epoch、瓦片和两种修订，`effective_stride` 是预算降级后的实际步幅。遇 `Waiting` 继续处理资源，只有宿主按 [v1 覆盖规则](../render-replay/README.md) 实测上传和交接后才可 `confirm`。离线 `verify` 按索引检查 CPU 输入，每个检查点重算全部近段，增量排空远景 CPU 网格并核对已收目标的两种修订。它不代替 GPU 门槛，也不使用模拟回执。示例 `trace` 只验证调度。
+
+## 采集与回放时间
+
+- 冷启动计时从创建内存世界前开始。目录创建、编译、进程与 Tokio 启动在计时外。传送日志在写出命令后采样。检查点 `elapsed_ms` 包括之前的生成、传输、等待、序列化、应用及近区与权威逐段核对，不是单独的网络延迟。最终落盘、读回和网格另计。没有逐包时间。
+- `authority_tick` 在采样时锁住世界读取 `clock().elapsed_ticks()`。本轮全新世界的两种时钟从零同步递增，空服暂停。该值可领先客户端最近的 `ClockSync`，也不等于某条消息的发送步。输入确认号 `seq` 只用于等待输入执行。
+- 回放从首个森林检查点的权威时钟起算，按固定 30 Hz 每个样本一步。等待、传送和网络间隔已压缩。实采 120 次左移加速输入依次等确认，每次留一个飞行样本。相机按脚位与预设朝向编排，竖直 FOV 72°，森林眼高 1.58 m，航拍仅调整观察姿态。未采集真实鼠标或宿主相机。
+- `verify` 的 `load_ms` 含文件加载、摘要及轨迹校验，`decode` 为该步解码、应用和状态检查，`near_time` 为近区 CPU 网格，`far_time` 包括远景任务、轮询休眠和修订检查。`new_lods` 统计本次新交付的（输入步幅，实际步幅）。均无 GPU 上传、绘制、读回、遮挡、帧率或图像结论。
+
+## 本机记录
+
+2026-12-21 Windows dev，采集时 HEAD `1c2b961`。数据在 `target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416/`，标识 `sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8`。日志在 `target/r10-a2-run-e8af7861-c9a9-4c6d-a5d5-fc64fde8729c/`，含 `run.log`、`sha256.txt`、`trace.log`、`verify.log`、`repeat.log` 与 `comparison.txt`。这轮在开发中分两步采集原始文件并生成轨迹，当前 CLI 合并执行。三个文件共 50,741,560 字节。两次离线复核除耗时外报告相同，未逐顶点比较。数据和日志均在 Git 忽略目录。
+
+创建世界 728 ms，回环端口 51298。森林命令写完 2.510 s，近区齐 4.521 s，完整接收 242.746 s，期间已探索列均为 91。正常与航拍使用同一份数据，根区覆盖 X [−2560, 2048)、Z [−2048, 2560)，满足两轴各 2048 m。森林近区 976,074 个顶点，目标瓦片中有 241 个实际步幅变粗。期间也有本机开发和试跑负载，时间只用于复核本轮。
+
+以下检查点均有 392 段。远景列出实际缓存内的计划根数与目标数，分母分别为 81、581。只有第 1、2 步要求完整远景。
+
+| 步 | 场景与脚位 XYZ | 权威步 | 根 / 目标 | 核对 |
+| --- | --- | ---: | ---: | --- |
+| 0 | 森林 −191.5, 53, 0.5 | 111 | 0 / 103 | 12,972 树叶格 |
+| 1、2 | 同脚位，眼 Y 54.58、163 | 7258、7259 | 81 / 581 | 同网络 epoch 2 |
+| 124 | −241.89978, 53, 0.5 | 7384 | 81 / 581 | 跨 −192、−208、−224、−240，途中最低 336 段 |
+| 125 | 雪山 192.5, 91, 0.5 | 7466 | 72 / 355 | 地表 73，近区 3,496 雪格 |
+| 126 | 洞穴 328.5, 14, 327.5 | 7548 | 72 / 323 | 地板 13、顶部 19 |
+| 127 | 城堡 −370.5, 34, 201.5 | 7629 | 72 / 340 | 朝西，地板 33，近区 628 木板 |
+| 128 | 画廊 64.5, 110, 32.5 | 7706 | 72 / 457 | 保留开放机位，A3 可另装配设备，无工业运行实采 |
+| 129 | 靶场 16, 108, 11.5 | 7762 | 72 / 483 | 两块木板，镜头朝 −Z |
+| 130、131 | 原位依次采掘 | 7783、7829 | 72 / 493、508 | 近区修订 3047 → 3048 → 3049，1 m 瓦片源修订分别到 304、305 |
+| 132 | 重连 16, 84.36339, 11.5 | 7879 | 0 / 95 | 会话 2、epoch 1，飞行解除，下降中两靶均空 |
+
+地标依据本机 `target/ecology-sites.json` 和[城堡庭院](../README.md#小镇村庄城堡与地表细节)。唯一开服前布置为已生成出生区 X=15、16，Z=8，Y=107 各一块石支撑，Y=108 各一块木板，仅覆盖已知空气。瞄准用共享射线核对，服务端按正式 `EditBlock` 验证，两个区段各自从木板 7 变为空气 0。远景只在靶块所在精细瓦片核实变化，未等待全部祖先更新。
+
+### 最终命令复核
+
+同日在另一个新世界用上方 `build --locked`、`capture`、`verify` 连续复跑，三个命令均成功。采集计时 238.241 s 时森林收到 392 段、81 根及 581 个目标瓦片。X=15 和 16 两次采掘后，精细瓦片源修订分别为 304、305。重连后近区 392 段、收到 95 个目标瓦片。离线复核共 133 步，未启动 GPU。日志见 `target/r10-a2-coordinator-1c2b961/`，本轮标识为 `sha256-19636eb16fa4d7ab7f951c7b00306bb39df2d25b172420f08813a1efa782e44b`。
+
+两轮在第 130 步分别收到 493、468 个目标瓦片。为避免接收时序影响绘制对照，后续两端固定使用第一轮的同一份数据（标识以 `sha256-25715166` 开头）。在其他机器复跑时，采集一次后让两端核对完整标识并共享该目录。
