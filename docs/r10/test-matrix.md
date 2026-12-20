@@ -1,4 +1,8 @@
-# R10-A1 测试行为对照表
+# R10 测试行为对照表
+
+首次运行见[分层验收](acceptance.md)。下方 A1 保留原计划和 R6 历史口径。文末「R10 当前落实情况」按原目标层列出已实现的入口、证据和缺口，F1 的原生复核另计。
+
+## A1 静态盘点
 
 基线为 `Itsusinn/exa-r6-industry` 的 `272f2f876c93a743db2b90626e43be11a85e5a2f`，协议 35、世界 v28、工业 v8。**本次只做静态盘点，未执行测试、构建、导出或图形验收。** 「现有」描述源码检查的条件，历史结果单列。目标列是 R10 后继测试计划，按职责描述，不指定新框架或新命令。现有测试全部保留。以后只有另获授权，且逐项验证行为等价或确认职责确已消失，才可退役。迁移时保留输入、失败反例、可观察结果和运行环境，不能用无头通过抵扣图形或人工验收。
 
@@ -241,7 +245,8 @@ $r6 = '272f2f876c93a743db2b90626e43be11a85e5a2f'
 $all = @(git ls-tree -r --name-only $r6 -- godot/tests)
 $all | Group-Object { [IO.Path]::GetExtension($_) } | Select-Object Name, Count
 $gd = @($all | Where-Object { $_ -like '*.gd' })
-$doc = Get-Content -Raw -Encoding UTF8 docs/r10/test-matrix.md
+$text = Get-Content -Raw -Encoding UTF8 docs/r10/test-matrix.md
+$doc = ($text -split '(?m)^## A1 静态盘点\r?$')[1] -split '(?m)^## R10 当前落实情况\r?$' | Select-Object -First 1
 $rows = @([regex]::Matches($doc, '\(\.\./\.\./(godot/tests/\w+\.gd)\)') | ForEach-Object { $_.Groups[1].Value })
 Compare-Object $gd $rows -CaseSensitive
 $rows | Group-Object | Where-Object Count -ne 1
@@ -282,3 +287,61 @@ git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev
 ```
 
 本表 165 处相对链接（含 11 处标题锚点）均可达，11 张表列数一致。标题检查限本文引用的简单标题，不模拟完整 Markdown 渲染。最后一项覆盖未跟踪新文件，按空白诊断判断，无差异检查报错时仍可能因存在新增内容返回 1。静态对账只核路径、数量与入口，未检查运行时资源解析或断言能否在本机通过。
+
+## R10 当前落实情况
+
+2026-12-21，对照上述 A1 目标层。以下链接指向各阶段实现和当时的本机记录。重跑命令、环境及输入关系统一见[分层验收](acceptance.md)。R6 协议 35、世界 v28、工业 v8、Godot 正式入口和原验收责任均保留。
+
+| A1 目标与对应旧行为 | R10 新增入口和可定位证据 | 覆盖缺口和保留项 |
+| --- | --- | --- |
+| Rust 原生，真实消息、确认、重连 | [replay](../../render-replay/README.md) 的 Playback、[采集器](../../render-capture/README.md) 的 capture/verify。内嵌轨迹 121 步，完整回环实录 133 步，按 index.json 的累计边界重放 messages.rmp，核对 capture.json、门槛、相机、跨列编辑与会话 | 内嵌 trace 模拟回执。A2 用单个内存世界，保留上文真实 QUIC 多人、背压、错误证书、旧协议、预测纠正与保存重开测试 |
+| Rust 原生，近远交接、空段、旧代次与回收 | [B1 用例](../../render-replay/tests/coverage.rs)、[B2 编译与核验](../../render-scene/README.md)。scene.json、geometry.bin、cpu.json 对应逐批上传、选择、释放、几何及工作记录。固定包 288 批，比较实际列覆盖、守卫、根齐和全就绪 | B2 交接计划不能证明实机帧预算。保留 distant_coverage、distant_handoff、distant_incremental、远景满槽及折返等原脚本。[A1b 原版实测](r6-baseline.md)森林已收敛，其他站点仍有缺口 |
+| GPU，工业、地形、接缝、编辑、遮挡 | [A3 画廊](../../render-capture/README.md#复跑与验收)导出六种静态网格，B2 展开 24 实例。[Godot B3](godot-replay.md)、[wgpu B4](../../render-wgpu/README.md) 同包同机位，[C1a](gpu-probes.md) 记录颜色、深度、ID 与 CPU 参考，[C1b](replay-comparison.md) 留 comparison.json、draws.json 和差图 | 公共档水不透明，剔除和绘制工作量分列。探针只在 wgpu，边缘不确定样本单列。保留工业模型、仪表、真实操作、透明排序、天气、风动、角色和运动闪烁检查 |
+| Windows 实窗、尺寸与呈现 | [C2b](wgpu-window.md) 的 replay_pair 核独立桌面、Job、窗口 PID、设备、run.json 与成对审计。wgpu window-check 另有缩放、复原、三帧回读及 CPU 投影 | 无桌面输入，未验 Godot 同步缩放、物理扫描、真人键鼠、DPI、最小化和焦点。保留正式 UI 及宿主检查 |
+| 性能、预算和资源 | [四遍计时](replay-benchmark.md)、[进程采样](process-sampling.md)、[复算](bench-report.md)、[D2a](common-quality-benchmark.md)。[E1a](terrain-buffers.md)与 [E1b](terrain-buffer-benchmark.md) 分开审计 split/packed 的写入、驻留、重连释放及清理。按每布局 plain 和八组原件定位 verified、recheck | 主机时段、资源采样、GPU 完成各有边界。无采样与有采样分列，保留非合格轮和补跑顺序。缺测不填零，同机原型差异不能推算正式客户端收益 |
+| Godot 正式画质、光照与材质 | [D2b1](godot-quality-replay.md) 和 [D2b2](godot-quality-benchmark.md) 的 r6-daylight-v1 只验 Godot，核对资源、阴影、SDFGI、空绘和单端报告 | 固定太阳，未等 GI 收敛，缺方块标签、倒角、额外植被、实体、UI 和天气循环。保留 V7 开关、天空水面、动态补光及世界音频原用例 |
+| 正式游戏、权威编辑与读档 | [短程](godot-live.md)、[长程](godot-live-long.md) 和[四轮无回读报告](godot-live-report.md)。正式主场景和单人权威服，用虚拟左键采掘 X=15/16，核对 frames.jsonl、实际上传、重开身份、背包及停服两段。森林覆盖与飞行恢复分列 | 实时世界画廊坐标没有 A3 设备。飞行和重开仍可见截断。首次长程 capture 在洞穴丢失 Vulkan 设备，整轮失败，后续成功无法判定根因。保留独立服双端及真人验收 |
+| 服务端、回环和客户端分项 | [D2c1](server-cpu.md) 森林生成及调度、[D2c2](loopback.md) 编解码与 TLS 回环、[D2c3](mesh-cpu.md) 网格及交接。分别查 R10_CPU、固定流与 diagnose 实录、cpu.json 和独立 jobs 对照 | 不同进程、时钟和任务范围，不能相加解释某帧。单独保留 Verus、Vest、原生和真实端到端检查 |
+| 正式 UI、双端与交付 | 沿用上文全部脚本、Rust 双端驱动、[制作](../../godot/tests/CRAFTING.md)、[供水](../../godot/tests/UTILITIES.md)、[发布与导出](../../README.md#导出与编辑器) | 菜单、聊天、背包、HUD、交互焦点、实体和持物、音频及听感、双客户端同步与争用、停服核账、Debug/Release 导出、PCK 与 MCP 排除均未由回放替代 |
+
+### 驱动与辅助资源
+
+相对 R6，`godot/tests/` 原 180 文件无修改，新增 18 文件。现有 97 个 .gd、1 个 .gdshader、98 个配对 UID 和 2 份手册。新增三个 SceneTree 驱动，通过下列流程调用，未新增 just 配方。辅助文件不单计为用例。
+
+| 新驱动 | 入口与同目录辅助 |
+| --- | --- |
+| [r10_gallery.gd](../../godot/tests/r10_gallery.gd) | 无头导出，复用 industry_models.gd，输出 gallery.json 及摘要 |
+| [r10_replay.gd](../../godot/tests/r10_replay.gd) | replay_pair 普通、画质与基准模式。r10_replay_data.gd 解码、r10_replay_cut.gd 核对选择、r10_replay_quality.gd 提供固定日照、r10_replay.gdshader 为公共着色器 |
+| [r10_live.gd](../../godot/tests/r10_live.gd) | replay_pair --live 使用正式主场景。r10_live_tour.gd 驱动长程，r10_live_cut.gd 记录覆盖集合 |
+
+静查 `git diff --name-status 272f2f87 HEAD -- godot/tests` 仅有新增，`git ls-files godot/tests` 中每份脚本或着色器有同名 .uid，值不重复。正式工程在 tests 外无 `res://tests/` 直接引用，[导出预设](../../godot/export_presets.cfg)仍排除 `tests/*`。这不验证实际资源导入、加载和导出包内容。
+
+### 新增忽略项
+
+原 15 项继续按 A1 各自前置运行。R10 另有以下 9 个测试函数。默认工作区不执行需要 pair 的 example，四包全特性不包含 client/server 自己的测试。准备可信实录时用绝对路径，只选所需名称，检查确实执行一项。
+
+| 入口 | 忽略函数 | 附加条件 |
+| --- | --- | --- |
+| [capture](../../render-capture/src/gallery/tests.rs)、[scene](../../render-scene/src/tests.rs) | accepts_r6_export、actual_handoffs_and_corrupt_references | EXA_CAPTURE + EXA_GALLERY、EXA_SCENE，另用外部指纹 verify |
+| [replay_pair](../../render-wgpu/examples/replay_pair) | recorded_rejections、long_recorded、long_identity_rejections、interrupted_cuts | 依[长程报告的原件索引](godot-live-report.md#验证和本机索引)选短程同路线双记录、成功长程、带采样长程及失败目录。最后一项只诊断截断记录 |
+| [server](../../server/src/network/distant/r10.rs) 与 [stats](../../server/src/network/distant/r10/stats.rs) | forest、stats::report | 长时生成与已有 R10_CPU 目录复算分开，跨 A2 比对只接受原组 |
+| [client](../../client/src/distant/r10.rs) | replay_build | 同组 A2 消息与编译器导出的 jobs.txt，单线程重建 |
+
+### F1 本树原生复核
+
+2026-12-21，起点 `b0b17798ab8ea30426c65021eba814324fff14ac`，已核含 A1 的 R6 基线。Windows x86_64 MSVC，stable 1.100.1、nightly 1.102.0、just 1.47.1。本机日志根 `target/r10-f1-24030d2b06a4/`，见 steps.txt、versions.txt、inputs.txt、totals.txt 与各同名日志。离线依赖、工作树 target、空 RUSTC_WRAPPER、构建 jobs 2，原生测试单线程。按[原生回归](acceptance.md#原生回归)执行加锁等价命令，脚本沿用原配方。
+
+| 本轮实跑 | 通过 | 默认忽略 | 失败 | 核验 |
+| --- | ---: | ---: | ---: | --- |
+| 工作区默认，46 组含文档测试 | 884 | 20 | 0 | workspace.log，含原 15 个忽略项和新增 client、server、capture、scene 共 5 个 |
+| 其中真实 QUIC 多人 | 33 | 4 | 0 | 同一日志的 multiplayer.rs，含旧协议和错误证书拒绝 |
+| 四个 exa-render-* 包全特性全目标，16 组 | 149 | 6 | 0 | render-tests.log，含两个实物和四个 pair 忽略项，与默认组有重叠 |
+| nightly 脚本单测 | 4 | 0 | 0 | scripts-test.log，验证构建与导出助手 |
+
+工作区及 verification 格式、两组严格 Clippy、四份 nightly 脚本格式与严格 Clippy 均通过。`exa-server.log`、`exa-godot.log`、`exa-client.log` 无实验包或 wgpu，独立服无 Godot。默认 scene 无 compiler 依赖，默认工作区、pair、compare 均未启用 wgpu。`tree-window.log` 中 wgpu 31.0.1 的唯一直接使用者为 exa-render-wgpu。
+
+- `a2.log`、`trace.log`、`gallery.log`、`b2.log` 只读复核[固定组](acceptance.md#获取同一组输入)。完整 133 步，森林收到 81 根、581 个目标，重连时 392 段、0 根、95 个目标。画廊 24 实例，B2 外部指纹及几何核验通过，288 批共 5,489 个上传 ID，含 2,535 个空结果，释放 5,002 个、关闭 487 个。
+- `hashes.txt` 核对 `target/r10-live-report-9b038081e38240a386e452b594cc293b` 三份文件与文档一致，`target/r10-e1b-69ee5a92-c71b/{split,packed}/` 内 verified 与 recheck 的报告、逐批和两份 baseline 文件分别同哈希。这里只核对已有输出，未重做报告。
+- `selected.txt` 记录按全名另跑 6 个忽略函数、7 次执行，7 通过、0 失败。除画廊及场景外，按 `target/r10-live-` 后的 ID 定位短程 5058259e 与 10590ade、成功长程 8421e7cf 与 d31d0b26（long_recorded 各一次），采样身份负例用后者。a4553724 仅诊断末行截断，**原图形轮仍失败**。完整路径与参数见 inputs.txt 和 steps.txt。
+
+本轮未重采、重编场景、运行 Godot、GPU、实窗、UI、导出、长程或重型基准，未运行 Verus、Vest、CI 或其余忽略项。正式玩法、画质、输入、音频和双端验收继续沿用上文入口。

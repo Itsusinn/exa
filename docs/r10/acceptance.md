@@ -1,0 +1,165 @@
+# R10 分层验收
+
+先跑原生回归。只查代码可停在第一层，有可信包可直接离线复核，从干净检出做图形对照需依次完成 A2 → A3 → B2 → 正确性 → 计时。各层单独报告通过、失败和未验。[测试矩阵](test-matrix.md)保留 R6 全部入口。正式游戏仍是 Godot Forward+ 与 SDFGI，wgpu 仅用于实验。
+
+## 环境与隔离
+
+在仓库根目录用 Windows x64、PowerShell 7.4+、MSVC、[Rust stable](../../rust-toolchain.toml)（含 rustfmt、Clippy）和 just。Cargo script 另需 nightly、rustfmt、Clippy。首次可用 `cargo +stable fetch --locked` 准备工作区依赖，脚本依赖另备，缓存齐后才设 `CARGO_NET_OFFLINE=true`。每阶段用无外部 EXA/CDDA 覆盖的新终端，记录提交、版本、命令、退出码及输出目录。复用上一阶段的**绝对输入路径**，输出只用本树 target 下的新目录，保留原件和失败日志，不提交。大型构建、测试和图形任务串行。
+
+```powershell
+$ErrorActionPreference='Stop'
+$PSNativeCommandUseErrorActionPreference=$true
+$env:CARGO_TARGET_DIR="$PWD\target"
+$env:RUSTC_WRAPPER=''
+$env:CARGO_BUILD_JOBS='2'
+$env:RUST_TEST_THREADS='1'
+$work=(New-Item -ItemType Directory "target/r10-check-$([guid]::NewGuid())").FullName
+$env:TMP=$env:TEMP=(New-Item -ItemType Directory "$work/tmp").FullName
+$env:EXA_BIND='127.0.0.1:0'
+$env:EXA_SAVE_PATH="$work/world3d.bin"
+$env:EXA_CERT_PATH="$work/server.cert.der"
+$env:EXA_IDENTITY_PATH="$work/client.uuid"
+$env:EXA_SETTINGS_PATH="$work/settings.cfg"
+```
+
+正测有非零退出、日志报错、超时、文件缺失、指纹或断言不符即失败。负测须命中预期拒绝原因。缺硬件、夹具或有效样本记未验，过滤至零项也不能算通过。下文引用旧命令时替换本机路径、适配器、驱动版本、包、摘要和全部关联实录，保留原检查。预期非零的反例在独立进程捕获退出码，例如 [C1a](gpu-probes.md#复跑) 的 bad-adapter 循环按原段执行，关闭该进程的 `$PSNativeCommandUseErrorActionPreference` 以便检查拒绝日志。
+
+## 原生回归
+
+无需 Godot 可执行文件、场景包或显卡。允许本机动态端口上的 TLS 回环。以下等价于 [just check 和 just test](../../justfile) 加锁、单线程执行测试，再补脚本单测与实验特性。全特性会编译 GPU 和窗口代码，普通测试不创建设备。可将各命令输出用 `*> "$work/名称.log"` 分开保存。
+
+```powershell
+cargo +stable fmt --all -- --check
+rustfmt --edition 2021 --check verification/lib.rs
+cargo +stable clippy --locked --workspace --all-targets --jobs 2 -- -D warnings
+just scripts-check
+just scripts-test
+cargo +stable test --locked --workspace --jobs 2 -- --test-threads=1
+$render=@('-p','exa-render-replay','-p','exa-render-capture','-p','exa-render-scene','-p','exa-render-wgpu')
+cargo +stable clippy --locked --jobs 2 @render --all-targets --all-features -- -D warnings
+cargo +stable test --locked --jobs 2 @render --all-targets --all-features -- --test-threads=1
+foreach($pkg in 'exa-server','exa-godot','exa-client','exa-render-scene','exa-render-wgpu'){
+    cargo +stable tree --locked -p $pkg -e normal,build --prefix none
+}
+cargo +stable tree --locked --workspace --prefix none
+cargo +stable tree --locked --workspace --features exa-render-wgpu/window -i wgpu
+```
+
+检查每组 `test result`。工作区须含 [multiplayer.rs](../../client/tests/multiplayer.rs) 真实 QUIC，包括错误证书及旧协议拒绝。可用 `cargo +stable test --locked --jobs 2 -p exa-client --test multiplayer -- --test-threads=1` 单跑。重复项不累加。服务端、正式 Godot 和客户端不能依赖实验包或 wgpu，服务端也不能依赖 Godot。默认 scene 不带 compiler 依赖，默认 workspace 无 wgpu，显式 window 后 wgpu 只由 exa-render-wgpu 引入。保留[形式化检查](../../verification/README.md) `just verus`、`just vest`，分别记账。
+
+[发布工作流](../../.github/workflows/release.yml)含默认检查、测试、脚本、Godot 冒烟和发布导出。[验证工作流](../../.github/workflows/verus.yml)含 Verus、Vest 和选定原生测试。以上无 GPU 命令可在具备依赖和本机回环的 Windows CI 运行，现有工作流没有覆盖整套 R10 特性、采集、GPU 和实窗。
+
+## 获取同一组输入
+
+**复核本机原件。** Git 不带这些目录。有固定 B2 时只需 `$b`、`$fp` 和下方 verify。另有源件时可补 A2、A3 验证。缺件请走新建流程，不拿新采集拼旧包。
+
+```powershell
+$a2="$PWD/target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416"
+$a3="$PWD/target/r10-a3-efcbd127-aed3-40e6-8ca2-169211736bca/run1"
+$b="$PWD/target/r10-b2-7fd24d1c/run1"
+$fp='ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
+```
+
+**新建 A2。** [完整采集](../../render-capture/README.md#复跑)用种子 12345 的内存世界、临时 UUID、动态 IPv4 回环端口、本轮证书和真实 TLS/QUIC。保留 `messages.rmp`、`index.json`、`capture.json` 和打印的 snapshot.id。`pilot` 不满足完整门槛。检查 133 步、森林 392 段、81 根、581 目标、两次跨列编辑及重连。飞行等非门控步骤据实报告缺口。
+
+```powershell
+cargo +stable build --locked --jobs 2 -p exa-render-capture
+$record=& target/debug/exa-render-capture.exe capture
+$a2=$record[0]
+$record
+cargo +stable run --locked --jobs 2 -p exa-render-capture -- verify $a2
+cargo +stable run --locked --jobs 2 -p exa-render-replay --example trace -- "$a2/capture.json"
+```
+
+**新建 A3。** 准备 Godot 4.7.2 Mono Windows x64，`GODOT_BIN` 指向 `Godot_v4.7.2-stable_mono_win64.exe` 绝对路径，旁边须有同版 `_console.exe`。`DOTNET_ROOT` 指向含 SDK 8 的目录，放在 PATH 前。先关闭占用本树 DLL 的实例，按[构建配方](../../justfile)运行 `just build`，核对 `Get-FileHash target/debug/exa_godot.dll,godot/bin/debug/exa_godot.dll` 一致。已有固定包要跑 Godot 也需构建并无头导入。
+
+另开终端，重新指定 `$a2`、GODOT_BIN、DOTNET_ROOT。按 [A3 隔离导入与导出](../../render-capture/README.md#复跑与验收)第一段执行，用 `$env:EXA_CAPTURE=$a2` 和 `$godot=$env:GODOT_BIN.Replace('.exe','_console.exe')` 替换示例值，先导入再运行 `r10_gallery.gd`。核对导入日志、两份 V5 开启的 gallery.json 同哈希、各自摘要和 V5 关闭对照。回到原生终端，逐份把 `$a3` 设为输出目录的绝对路径，验证六种网格、材质及采集绑定。编译 B2 前切回 V5 开启的 run1。
+
+```powershell
+$env:EXA_CAPTURE=(Resolve-Path $a2).Path
+$env:EXA_GALLERY=(Resolve-Path $a3).Path
+cargo +stable run --locked --jobs 2 -p exa-render-capture --example gallery -- $a2 $a3
+cargo +stable test --locked --jobs 2 -p exa-render-capture --lib gallery::tests::accepts_r6_export -- --exact --ignored --test-threads=1
+```
+
+**新建 B2。** [场景编译](../../render-scene/README.md#在干净工作树建立新基线)使用同一次 A2 和 A3。对相同输入编译两份，比较清单及几何，独立保存第一份的完整小写 SHA-256，再用它验第二份。`cpu.json` 单列耗时。新采集的到达次序、时钟、批号和指纹都可能变化，固定包的 288 批只适用于该组。
+
+```powershell
+cargo +stable build --locked --jobs 2 -p exa-render-scene --features compiler
+foreach($i in 1,2){
+    & target/debug/exa-render-scene.exe compile $a2 $a3 "$work/b2-$i"
+}
+$b="$work/b2-2"
+$fp=(Get-FileHash "$work/b2-1/scene.json").Hash.ToLowerInvariant()
+$fp > "$work/expected.txt"
+Get-FileHash "$work/b2-*/scene.json","$work/b2-*/geometry.bin"
+```
+
+**两条路径汇合。** 后续始终用同一个 `$b` 和外部约定的 `$fp`。其他手册中 `$package/$sha` 或 `$p/$h` 也对应这两项。不得从待查目录自选期望值。核对几何、引用、覆盖、交接、会话与清理。离线读包只证明计划和数据通过检查。
+
+```powershell
+cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify $b $fp
+$env:EXA_SCENE=(Resolve-Path $b).Path
+cargo +stable test --locked --jobs 2 -p exa-render-scene --lib tests::actual_handoffs_and_corrupt_references -- --exact --ignored --test-threads=1
+```
+
+## 图形正确性
+
+需要真实 Vulkan 独显或集显、匹配驱动、Windows 图形会话和可创建的独立非输入桌面。`EXA_R10_ADAPTER` 填实际适配器全名，两端一致。记录设备、驱动、操作系统、程序与 DLL 哈希、画质及缓存条件。图形运行前后按 [E1b 现场检查](terrain-buffer-benchmark.md#口径与复跑)核对控制器、残留进程和系统事件，替换脚本中的历史驱动值。**设备丢失、复位或隔离异常立即停下全部图形尝试，保留目录、日志、事件及最后完整行。** 不自动重试。所有 R10 实窗只用 [replay_pair](wgpu-window.md#构建与隔离启动) 的独立桌面和 Job，虚拟输入、独立用户目录与身份、证书、存档、设置，Godot 用 Dummy。禁止直接开窗、切换桌面或操作用户键鼠。
+
+1. **离屏。** 按 [C1a](gpu-probes.md#复跑)单独构建 `gpu`，逐次隔离执行 `exa-render-wgpu.exe PACKAGE SHA NEW_OUTPUT probe`、`capture`、`no-readback`。错误适配器必须拒绝。正测检查 exit.txt、stdout.log、out/result.json 的 passed、设备、完成批数、零残留和 batches.jsonl。probe 必须实际回读颜色、反向深度、可见 ID，对照 [CPU 投影与遮挡判据](gpu-probes.md#证据和判定)及 probes.jsonl，检查编辑、父子替换、接缝和画廊实例。capture 取样颜色，无回读轮不产图。无设备或仅完成编译时 GPU 未验。
+2. **实窗和颜色。** 以下沿用 [E1a 构建](terrain-buffers.md#可复跑命令)的 release 工具，同一终端设置 `GODOT_BIN`、`EXA_R10_ADAPTER` 和 `$b/$fp`。只运行普通档可停在此处。需要同时做离屏、窗口和两布局全套时直接用该文前两段及共用 Godot capture，逐布局执行，勿覆盖本节目录。
+
+```powershell
+cargo +stable build --release --locked --jobs 2 -p exa-render-wgpu --features window
+cargo +stable build --release --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair
+cargo +stable build --release --locked --jobs 2 -p exa-render-wgpu --features compare --example compare --example bench_report
+$app='target/release/exa-render-wgpu.exe'
+$pair='target/release/examples/replay_pair.exe'
+$cmp='target/release/examples/compare.exe'
+$rep='target/release/examples/bench_report.exe'
+$con=$env:GODOT_BIN.Replace('.exe','_console.exe')
+$d=(New-Item -ItemType Directory "$work/windows").FullName
+& $pair $b $fp "$d/plain" godot no-readback $con wgpu window $app
+& $pair $b $fp "$d/check" wgpu window-check $app godot no-readback $con
+& $pair $b $fp "$d/g" godot capture $con
+& $pair $b $fp "$d/w" wgpu capture $app
+& $cmp $b $fp "$d/g/capture/out" "$d/w/capture/out" capture "$d/images"
+```
+
+核对 run.json、各模式 launch.json、窗口 PID、退出码、日志、out 和 audit。成对时 audit/comparison.json 必须 passed 且 paired。两端检查同包、同相机、逐批可见集合与清理，保留各自绘制计数。`window-check` 另验 wgpu 实窗 1280×800 → 960×640 → 1280×800，核对尺寸事件、交换链、投影、回读和复原图一致。**Godot 此处固定 1280×800**，其 DPI、窗口缩放、失焦和最小化仍属正式宿主验收。wgpu capture 是离屏颜色。`images/comparison.json` 和差图按[每帧四项阈值](replay-comparison.md#固定颜色判据)一起判定。对照 probe 时用 Godot capture 与 probe 的 out，对照离屏 no-readback 时用 Godot 同模式，参数顺序见[离线比较](replay-comparison.md#在仓库根目录复跑)。保留 out 的上级日志和退出码。
+
+## 无回读计时与复算
+
+先通过同包、同布局普通 plain 审计，再分开跑无采样及带采样的独立进程。沿用上节变量，示例只演示流程。完整轮次、先后顺序和复核见[公共档](common-quality-benchmark.md#新测一套)与[两布局配对](terrain-buffer-benchmark.md#口径与复跑)。
+
+```powershell
+& $pair $b $fp "$d/n" --bench godot no-readback $con wgpu window $app
+& $pair $b $fp "$d/s" --bench --sample wgpu window $app godot no-readback $con
+foreach($out in 'verified','recheck'){
+    & $rep $b $fp "$d/plain" "$d/$out" "$d/n" "$d/s"
+}
+foreach($f in 'report.json','batches.jsonl','baseline/comparison.json','baseline/draws.json'){
+    if((Get-FileHash "$d/verified/$f").Hash -ne (Get-FileHash "$d/recheck/$f").Hash){throw $f}
+}
+```
+
+- `terrain_layout=split` 为默认。`packed` 的 `--packed-terrain` 在离屏模式后、pair 的新目录后且在 --bench 前、compare 的输出目录后、bench_report 的包路径前。每种布局独立新建 plain、计时和报告，核对实际写入次数、字节、驻留和释放。旧无标记只按旧分面计数同组复核，错标、混组或将开关传给 Godot 均不接受。
+- 按计划顺序传入同组原始目录，要求 [report.json](bench-report.md#输出与统计) 为 `r10-d1c2-v1`、passed，核对每遍工作与普通轮、四遍边界及重连。本机 E1b 必须按[采样审核失败与补跑](terrain-buffer-benchmark.md#采样审核失败与补跑)用 04-SG-r2、05-SG-r1 替换两对，保留原输入的绝对路径和次序，复算写入新目录。
+- 首遍和后三遍分开，Godot 后绘与 wgpu 呈现调用返回均为主机时点，不能换算为 GPU 帧时或屏幕显示。采样需 PDH 等可用，检查 [resources.json v2](process-sampling.md#判读顺序)、进程身份、对时与覆盖空窗，未采到不能填零。采图、探针和缩放诊断不计入基准。公共档没有正式 GI、天气、UI 等成本，缺画面内容不能算收益。
+
+## Godot 单端与正式世界
+
+| 顺序与入口 | 通过条件、证据和边界 |
+| --- | --- |
+| [固定日照](godot-quality-replay.md#画质边界) → [单端基准](godot-quality-benchmark.md#复跑与证据) | 按前文同包、同设备，先 `replay_pair B SHA NEW --godot-quality godot capture CONSOLE`，再用 no-readback 建单端基线，加 --bench 和可选 --sample 计时。按[单端复算](bench-report.md#godot-固定日照单端)用 `bench_report --godot-quality`。核对 `r6-daylight-v1`、paired=false、材质、阴影、MSAA4、SDFGI、图像及清理。无对应 wgpu 画质组，缺标签、倒角、额外植被、实体和动态天气，未等 GI 收敛。 |
+| [正式短程](godot-live.md#在-windows-复跑) → [长程](godot-live-long.md#复跑) | 先构建 debug live_world 和 replay_pair，每次新 32 位十六进制 ID。`replay_pair --live B SHA ID [--long] capture` 与 `no-readback --sample` 分跑，长程无回读还可不采样。只取路线，在全新正式单人沙盒实际传送、飞行、采掘、重开。检查 `target/r10-live-ID` 的 launch.json、route.json、out/result.json、audit.json、before/after 核账、两靶清空、木板 0→2、身份与时钟，长程另查森林覆盖和飞行恢复。部分覆盖单列。 |
+| [长程报告](godot-live-report.md#复核方式) | 按实际顺序给 `replay_pair --live-report B SHA NEW_ID S0=ID N1=ID N2=ID S1=ID` 传四个独立成功长程无回读目录的 ID，S 采样、N 不采样。用新 ID 复算，核对 `target/r10-live-report-NEW_ID` 下 report.json 与采样 JSONL 摘要。成本包括同进程权威服与记录器。离线复核沿用当时停服核账，不能补做实玩。 |
+
+## CPU 分项
+
+按需单跑，分别记录 dev 和 release。保留输入标识、原始行与统计，不能把独立实验的耗时相加减解释为端到端成本。
+
+- [服务端生成与调度](server-cpu.md#复跑)只精确选 `network::distant::r10::forest`，检查 R10_CPU_PASS。把打印目录设为 EXA_R10_RUN 后用 stats::report 复算。[compare_a2](../../server/src/network/distant/r10.rs) 固定核对原组 snapshot.id。新采集**不设 EXA_R10_A2**，报告 a2=null，缺少该项跨记录对照。
+- [编解码与回环](loopback.md#复跑)用 `exa-render-capture.exe loopback A2 SNAPSHOT_ID` 复放固定流，另跑 `diagnose` 后 verify 新实录。核对完整标识、帧和应用结果，保留实际到达与等待。
+- [网格和交接](mesh-cpu.md#复跑与复算)用同组 A2、A3 和 B2 的两项外部摘要，重复 compile/verify，核对 cpu.json 和 index.json 边界。按原段导出 jobs.txt，设置 EXA_MESSAGES、EXA_JOBS 后精确运行 `distant::r10::replay_build`，逐项核对键、步幅和顶点。未交付结果、轮询和写盘单列。
