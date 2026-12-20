@@ -861,6 +861,7 @@ mod tests {
             flying: false,
             hp: 0,
             survival: Some(Box::new(SurvivalSnapshot {
+                utility: None,
                 craft: None,
                 life: CharacterLife::default(),
                 death_cause: None,
@@ -975,6 +976,7 @@ mod tests {
         let snapshot = |life: CharacterLife| {
             ServerMessage::World3d(Snapshot3d {
                 survival: Some(Box::new(SurvivalSnapshot {
+                    utility: None,
                     craft: None,
                     death_cause: None,
                     needs: NeedsView::default(),

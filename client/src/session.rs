@@ -1,7 +1,9 @@
 mod connection;
 mod crafting;
 mod requests;
+mod utility;
 pub use crafting::{CraftContext, CraftFailure, CraftPlan};
+pub use utility::UtilityTarget;
 
 use crate::local_server::{LocalEvent, LocalServer};
 use crate::network_client::{NetworkEvent, QuicSession, Transport};
@@ -38,6 +40,8 @@ pub struct Session {
     needs_request: u64,
     craft: crafting::Requests,
     unit_request: u64,
+    utility_request: u64,
+    utility_login: std::sync::Arc<()>,
     assembly_request: u64,
     design: Design,
     pub distillation_message: String,
@@ -73,6 +77,8 @@ impl Default for Session {
             needs_request: 0,
             craft: Default::default(),
             unit_request: 0,
+            utility_request: 0,
+            utility_login: Default::default(),
             assembly_request: 0,
             design: Design::Closed,
             distillation_message: String::new(),
@@ -148,6 +154,7 @@ impl Session {
         self.needs_request = 0;
         self.craft.last = 0;
         self.unit_request = 0;
+        self.utility_request = 0;
         self.distillation_request = 0;
         self.pipe_request = 0;
         self.status = if self.local_running() {
@@ -162,6 +169,7 @@ impl Session {
     // counters monotone until that transport is retired.
     fn reset_world(&mut self) {
         self.craft.reset_login();
+        self.utility_login = Default::default();
         self.generation += 1;
         self.distant_mesher.reset();
         self.equipment_axis = 0;
@@ -801,7 +809,7 @@ impl Session {
     }
 
     pub fn configure_equipment(&mut self, command: EquipmentCommand) -> bool {
-        if !self.model.ready || self.demo() {
+        if !self.model.ready || self.demo() || matches!(command, EquipmentCommand::Utility(_)) {
             return false;
         }
         let Some(transport) = self.connection.transport() else {
@@ -1287,6 +1295,7 @@ mod tests {
         session.model.ready = true;
         assert!(!session.needs(NeedsAction::Claim));
         session.model.survival = Some(Box::new(SurvivalSnapshot {
+            utility: None,
             craft: None,
             death_cause: None,
             life: CharacterLife::default(),

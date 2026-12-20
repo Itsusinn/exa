@@ -1,4 +1,4 @@
-//! Protocol 34's flat, ordered device record. Domain layout may evolve independently.
+//! Flat, ordered device record introduced in protocol 34. Domain layout may evolve independently.
 pub use exa_model::equipment::*;
 use serde::{Deserialize, Serialize};
 
@@ -199,6 +199,7 @@ pub enum EquipmentCommand {
         opening: f64,
         pump_reversed: bool,
     },
+    Utility(crate::UtilityRequest),
 }
 
 /// Result of checking a device's physical construction.

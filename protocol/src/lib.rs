@@ -16,5 +16,7 @@ pub mod types;
 
 pub use messages::*;
 pub use types::*;
+pub mod utility;
+pub use utility::*;
 pub mod voxel;
 pub use voxel::*;

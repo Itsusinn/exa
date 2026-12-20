@@ -95,6 +95,7 @@ fn state(generation: u32) -> Snapshot3d {
     }
     Snapshot3d {
         survival: Some(Box::new(SurvivalSnapshot {
+            utility: None,
             craft: Some(CraftView {
                 progression: Progression::new(generation).unwrap(),
                 active: None,

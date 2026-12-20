@@ -43,6 +43,7 @@ mod thermal;
 #[cfg(test)]
 mod tool_instances;
 mod town_layout;
+mod utility;
 #[cfg(test)]
 mod zombie_tests;
 use anyhow::{Context, Result};
@@ -85,6 +86,7 @@ struct Player {
     assembly_report: Option<AssemblyReport>,
     assembly_after: u64,
     unit_request: Option<(EquipmentCommand, Option<String>)>,
+    utility_reply: Option<UtilityResult>,
     uuid: Option<[u8; 16]>,
     name: String,
     body: Body,
@@ -471,6 +473,7 @@ impl VoxelWorld {
                 assembly_report: None,
                 assembly_after: 0,
                 unit_request: None,
+                utility_reply: None,
                 uuid: None,
                 name: String::new(),
                 body: Body {

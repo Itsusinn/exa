@@ -44,6 +44,10 @@ impl VoxelWorld {
     }
 
     pub fn equipment_command(&mut self, player: u32, command: EquipmentCommand) {
+        if let EquipmentCommand::Utility(request) = command {
+            self.utility_command(player, request);
+            return;
+        }
         if self.mode == GameMode::Survival
             && matches!(
                 command,
@@ -266,7 +270,8 @@ impl VoxelWorld {
             EquipmentCommand::BeginPipe { .. }
             | EquipmentCommand::LayPipe { .. }
             | EquipmentCommand::CancelPipe { .. }
-            | EquipmentCommand::CheckAssembly { .. } => unreachable!(),
+            | EquipmentCommand::CheckAssembly { .. }
+            | EquipmentCommand::Utility(_) => unreachable!(),
         };
         bag.revision = inventory::next_revision(bag.revision)?;
         // One authority transaction: a failure above changes neither inventory nor world facts.
