@@ -31,6 +31,8 @@ mod loot_tests;
 mod road_network;
 mod road_route;
 #[cfg(test)]
+mod salvage_tests;
+#[cfg(test)]
 mod spawn_tests;
 mod streaming;
 mod survival;
