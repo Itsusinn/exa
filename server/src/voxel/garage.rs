@@ -9,6 +9,7 @@ use fleet::VehicleId;
 
 mod access;
 mod commit;
+pub(super) mod neighbors;
 #[cfg(test)]
 mod tests;
 
