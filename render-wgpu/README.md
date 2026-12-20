@@ -1,6 +1,6 @@
 # R10-B4 · wgpu 同场景离屏回放
 
-实验程序只读 [B2 v1](../render-scene/README.md)，使用和 [Godot B3](../docs/r10/godot-replay.md) 相同的轨迹、批次和公共画质。它没有窗口、输入、音频、网络、存档或生产客户端入口。**离屏提交和 GPU 完成均不能证明窗口呈现。** 本轮不比较跨引擎性能，正式 Godot 的 Forward+、SDFGI 和独立服务端不变。
+实验程序只读 [B2 v1](../render-scene/README.md)，使用和 [Godot B3](../docs/r10/godot-replay.md) 相同的轨迹、批次和公共画质。B4 离屏路径没有窗口、输入、音频、网络、存档或生产客户端入口。**离屏提交和 GPU 完成均不能证明窗口呈现。** 独立的 [C2a Windows 实窗回放](../docs/r10/wgpu-window.md) 需显式开启 `window` 特性并在隔离桌面启动。本轮不比较跨引擎性能，正式 Godot 的 Forward+、SDFGI 和独立服务端不变。
 
 另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
 
@@ -88,7 +88,7 @@ foreach ($name in 'wrong-sha','capture','no-readback') {
 | pre_draw_us → encoded_us → submit_us → post_draw_us → end_us | 开始编码、绘制编码结束、开始提交、提交返回、可选回读结束 |
 | gpu_done_us / png | GPU 完成回调的主机观测时刻，可晚于 end_us。仅采样批有图片名 |
 
-[Offscreen](src/offscreen.rs) 管理附件和回读，[Renderer::draw](src/gpu.rs) 接受外部颜色与深度视图。C1a 在同一选择、绘制命令和 shader 上增加可选标识输出及深度复制。C2 可按窗口 sRGB 格式创建 Renderer，传入交换链视图、匹配尺寸的深度并在提交后呈现。D 延用无回读路径。B4 本身未检查像素深度、标识、接缝和过期。窗口呈现及性能对照尚未完成。
+[Offscreen](src/offscreen.rs) 管理附件和回读，[Renderer::draw](src/gpu.rs) 接受外部颜色与深度视图。C1a 在同一选择、绘制命令和 shader 上增加可选标识输出及深度复制。C2a 按窗口 sRGB 格式创建 Renderer，传入交换链视图和匹配尺寸的深度并在提交后呈现。B4 本身未检查像素深度、标识、接缝和过期。性能对照留给 D。
 
 ## 2026-12-21 本机证据
 

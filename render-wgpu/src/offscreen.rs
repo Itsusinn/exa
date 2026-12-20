@@ -10,7 +10,6 @@ pub struct Offscreen {
     pub tag: Option<w::TextureView>,
     pub color: w::TextureView,
     pub depth: w::TextureView,
-    size: w::Extent3d,
 }
 
 impl Offscreen {
@@ -61,41 +60,57 @@ impl Offscreen {
             tag,
             color,
             depth,
-            size,
         })
     }
 
     pub fn copy(&self, gpu: &Gpu, encoder: &mut w::CommandEncoder) -> Result<w::Buffer> {
-        let stride = self.size.width * 4;
-        ensure!(stride.is_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT));
-        let bytes = u64::from(stride) * u64::from(self.size.height);
-        let buffer = gpu.device.create_buffer(&w::BufferDescriptor {
-            label: Some("capture"),
-            size: if self.tag.is_some() { bytes * 3 } else { bytes },
-            usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut copy = |t: &w::Texture, offset| {
-            encoder.copy_texture_to_buffer(
-                t.as_image_copy(),
-                w::TexelCopyBufferInfo {
-                    buffer: &buffer,
-                    layout: w::TexelCopyBufferLayout {
-                        offset,
-                        bytes_per_row: Some(stride),
-                        rows_per_image: None,
-                    },
-                },
-                self.size,
-            )
-        };
-        copy(&self.texture, 0);
-        if let Some(tags) = &self.tag_texture {
-            copy(&self.depth_texture, bytes);
-            copy(tags, bytes * 2);
-        }
-        Ok(buffer)
+        copy_planes(
+            gpu,
+            encoder,
+            &self.texture,
+            self.tag_texture
+                .as_ref()
+                .map(|tag| (&self.depth_texture, tag)),
+        )
     }
+}
+
+pub fn copy_planes(
+    gpu: &Gpu,
+    encoder: &mut w::CommandEncoder,
+    color: &w::Texture,
+    probe: Option<(&w::Texture, &w::Texture)>,
+) -> Result<w::Buffer> {
+    let size = color.size();
+    let stride = size.width * 4;
+    ensure!(stride.is_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT));
+    let bytes = u64::from(stride) * u64::from(size.height);
+    let buffer = gpu.device.create_buffer(&w::BufferDescriptor {
+        label: Some("capture"),
+        size: if probe.is_some() { bytes * 3 } else { bytes },
+        usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut copy = |t: &w::Texture, offset| {
+        encoder.copy_texture_to_buffer(
+            t.as_image_copy(),
+            w::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: w::TexelCopyBufferLayout {
+                    offset,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        )
+    };
+    copy(color, 0);
+    if let Some((depth, tags)) = probe {
+        copy(depth, bytes);
+        copy(tags, bytes * 2);
+    }
+    Ok(buffer)
 }
 
 pub fn read(gpu: &Gpu, buffer: w::Buffer) -> Result<Vec<u8>> {

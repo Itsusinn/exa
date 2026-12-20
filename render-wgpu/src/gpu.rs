@@ -12,6 +12,10 @@ pub const COLOR: w::TextureFormat = w::TextureFormat::Rgba8UnormSrgb;
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
 pub struct Gpu {
+    #[cfg(all(windows, feature = "window"))]
+    pub instance: w::Instance,
+    #[cfg(all(windows, feature = "window"))]
+    pub adapter: w::Adapter,
     pub device: w::Device,
     pub queue: w::Queue,
     pub info: Value,
@@ -63,6 +67,10 @@ impl Gpu {
             "color":format!("{COLOR:?}"),"depth":format!("{DEPTH:?}"),"reverse_z":true,
             "samples":1,"scale":1,"vsync":null,"max_fps":null,"presentation":false});
         Ok(Self {
+            #[cfg(all(windows, feature = "window"))]
+            adapter: adapter.clone(),
+            #[cfg(all(windows, feature = "window"))]
+            instance,
             device,
             queue,
             info,
@@ -352,9 +360,11 @@ impl Renderer {
     }
 
     pub fn publish_camera(&self, gpu: &Gpu, package: &Package, f: &Frame) {
-        let m = package.manifest();
-        let matrix =
-            exa_render_wgpu::camera(f.eye, f.yaw, f.pitch, f.fov_y_deg, m.clip, m.viewport);
+        self.set_camera(gpu, f, package.manifest().clip, package.manifest().viewport);
+    }
+
+    pub fn set_camera(&self, gpu: &Gpu, f: &Frame, clip: [f32; 2], size: [u32; 2]) {
+        let matrix = exa_render_wgpu::camera(f.eye, f.yaw, f.pitch, f.fov_y_deg, clip, size);
         gpu.queue.write_buffer(
             &self.uniform,
             0,

@@ -17,11 +17,14 @@ pub struct View {
 
 impl View {
     pub fn new(m: &Manifest, f: &Frame) -> Self {
+        Self::at_size(m, f, m.viewport)
+    }
+    pub fn at_size(m: &Manifest, f: &Frame, size: [u32; 2]) -> Self {
         let (sy, cy) = f64::from(f.yaw).sin_cos();
         let (sp, cp) = f64::from(f.pitch).sin_cos();
         let right = DVec3::new(cy, 0., sy);
         let forward = DVec3::new(sy * cp, sp, -cy * cp);
-        let [width, height] = m.viewport.map(|n| n as usize);
+        let [width, height] = size.map(|n| n as usize);
         Self {
             eye: DVec3::from(f.eye.map(f64::from)),
             right,

@@ -4,6 +4,8 @@ mod offscreen;
 mod probes;
 mod reference;
 mod scene;
+#[cfg(all(windows, feature = "window"))]
+mod window;
 
 use anyhow::{bail, ensure, Context, Result};
 use exa_render_scene::Package;
@@ -24,19 +26,37 @@ fn main() -> Result<()> {
     let start = Instant::now();
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let [dir, expected, out, mode] = &args[..] else {
-        bail!("usage: exa-render-wgpu PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback|probe");
+        bail!("usage: exa-render-wgpu PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback|probe|window|window-check");
     };
+    let windowed = mode == "window" || mode == "window-check";
+    if windowed {
+        #[cfg(not(all(windows, feature = "window")))]
+        bail!("window unverified: requires Windows and --features window");
+        #[cfg(all(windows, feature = "window"))]
+        window::verify_desktop().context("window unverified")?;
+    }
     let probe = mode == "probe";
     let capture = match mode.to_str() {
         Some("capture" | "probe") => true,
-        Some("no-readback") => false,
+        Some("no-readback" | "window" | "window-check") => false,
         _ => bail!("unknown mode"),
     };
     let package = Package::open_expected(dir, expected.to_str().context("invalid fingerprint")?)?;
     let load_us = start.elapsed().as_micros();
     let output = new_output(Path::new(out))?;
     let gpu = pollster::block_on(Gpu::open())?;
-    let mut result = replay(start, &gpu, &package, capture, probe, &output)?;
+    let mut result = if windowed {
+        #[cfg(all(windows, feature = "window"))]
+        {
+            window::run(start, &gpu, &package, mode == "window-check", &output)
+                .context("window unverified")?
+        }
+        #[cfg(not(all(windows, feature = "window")))]
+        unreachable!()
+    } else {
+        let mut target = Offscreen::new(&gpu, package.manifest().viewport, capture, probe)?;
+        replay(start, &gpu, &package, capture, probe, &output, &mut target)?
+    };
     gpu.check()?;
     result["load_us"] = json!(load_us);
     result["mode"] = json!(mode.to_str());
@@ -66,6 +86,44 @@ fn new_output(path: &Path) -> Result<PathBuf> {
     Ok(output)
 }
 
+trait Destination {
+    fn format(&self) -> wgpu::TextureFormat;
+    fn acquire(&mut self, gpu: &Gpu) -> Result<Attachments<'_>>;
+    fn diagnostics(
+        &mut self,
+        _: &Gpu,
+        _: &Package,
+        _: &Renderer,
+        _: &Scene<'_>,
+        _: &Path,
+    ) -> Result<Option<Value>> {
+        Ok(None)
+    }
+}
+
+struct Attachments<'a> {
+    color: wgpu::TextureView,
+    depth: &'a wgpu::TextureView,
+    offscreen: Option<&'a Offscreen>,
+    #[cfg(all(windows, feature = "window"))]
+    surface: Option<window::Acquired<'a>>,
+}
+
+impl Destination for Offscreen {
+    fn format(&self) -> wgpu::TextureFormat {
+        gpu::COLOR
+    }
+    fn acquire(&mut self, _: &Gpu) -> Result<Attachments<'_>> {
+        Ok(Attachments {
+            color: self.color.clone(),
+            depth: &self.depth,
+            offscreen: Some(self),
+            #[cfg(all(windows, feature = "window"))]
+            surface: None,
+        })
+    }
+}
+
 fn replay(
     start: Instant,
     gpu: &Gpu,
@@ -73,11 +131,11 @@ fn replay(
     capture: bool,
     probe: bool,
     output: &Path,
+    target: &mut impl Destination,
 ) -> Result<Value> {
     let m = package.manifest();
     let now = move || start.elapsed().as_micros() as u64;
-    let target = Offscreen::new(gpu, m.viewport, capture, probe)?;
-    let renderer = Renderer::new(gpu, gpu::COLOR, probe)?;
+    let renderer = Renderer::new(gpu, target.format(), probe)?;
     let mut checks = probe
         .then(|| probes::Checks::new(package, output))
         .transpose()?;
@@ -94,6 +152,8 @@ fn replay(
 
     for f in &m.frames {
         for (i, b) in f.batches.iter().enumerate() {
+            // Finish all retries before changing resources or camera.
+            let frame = target.acquire(gpu)?;
             let start_us = now();
             let last = i + 1 == f.batches.len();
             let pending = b
@@ -128,9 +188,9 @@ fn replay(
             let pre_draw_us = now();
             let draws = renderer.draw(
                 &mut encoder,
-                &target.color,
-                &target.depth,
-                target.tag.as_ref(),
+                &frame.color,
+                frame.depth,
+                frame.offscreen.and_then(|t| t.tag.as_ref()),
                 &selected,
             );
             ensure!(
@@ -145,12 +205,18 @@ fn replay(
             ensure!(!last || f.gate.is_none() || draws.primitives > 0);
             let encoded_us = now();
             let buffer = (sample || probe)
-                .then(|| target.copy(gpu, &mut encoder))
+                .then(|| {
+                    frame
+                        .offscreen
+                        .context("unexpected readback")?
+                        .copy(gpu, &mut encoder)
+                })
                 .transpose()?;
             let commands = encoder.finish();
             gpu.check()?;
             let submit_us = now();
-            gpu.queue
+            let _submission = gpu
+                .queue
                 .submit([commands])
                 .context("Vulkan submission failed")?;
             let post_draw_us = now();
@@ -159,8 +225,14 @@ fn replay(
             gpu.queue.on_submitted_work_done(move || {
                 let _ = tx.send((index, now()));
             });
+            #[cfg(all(windows, feature = "window"))]
+            let presentation = frame
+                .surface
+                .map(|s| s.present(gpu, _submission))
+                .transpose()?;
             gpu.check()?;
             let png = if let Some(buffer) = buffer {
+                let target = frame.offscreen.context("offscreen capture")?;
                 let name = format!("{:03}-{i:02}-{}.png", f.tick, f.name);
                 let pixels = offscreen::read(gpu, buffer)?;
                 if let Some(c) = &mut checks {
@@ -223,9 +295,14 @@ fn replay(
             if let Some(name) = png {
                 row["png"] = json!(name);
             }
+            #[cfg(all(windows, feature = "window"))]
+            if let Some(presentation) = presentation {
+                row["presentation"] = presentation;
+            }
             rows.push(row);
         }
     }
+    let diagnostics = target.diagnostics(gpu, package, &renderer, &scene, output)?;
     let close = scene.close(&m.close)?;
     ensure!(uploads == released + close.len() && uploads == m.resources.len());
     let drain_start_us = now();
@@ -266,6 +343,9 @@ fn replay(
     });
     if let Some(checks) = checks {
         summary["probes"] = checks.finish()?;
+    }
+    if let Some(report) = diagnostics {
+        summary["diagnostics"] = report;
     }
     Ok(summary)
 }
