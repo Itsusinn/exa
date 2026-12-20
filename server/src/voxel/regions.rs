@@ -1,5 +1,6 @@
 //! An immutable v15 region index and v3 chunk archives. The manifest rename is
 //! the only commit point. The writer cache is never locked by the tick loop.
+mod dismount;
 mod sequence;
 use super::*;
 use crate::{
@@ -350,19 +351,9 @@ impl VoxelWorld {
     }
 
     fn snapshot_for(&self, path: &Path) -> Result<Checkpoint> {
-        // Until dismount staging is available, never save a seated player as a walker.
-        anyhow::ensure!(
-            self.frontier.fleet.all().all(|v| v.driver.is_none()),
-            "cannot checkpoint an occupied vehicle"
-        );
+        let (players, walking) = self.checkpoint_players()?;
         let survival = self.captured_survival();
         let frontier = self.captured_frontier(survival.as_ref())?;
-        let walking = self
-            .players
-            .values()
-            .filter(|p| p.life_phase() == LifePhase::Alive)
-            .map(|p| p.body.position)
-            .collect();
         Ok(Checkpoint {
             towns: self.towns.snapshot(),
             survival,
@@ -383,7 +374,7 @@ impl VoxelWorld {
             terrain: self.terrain.clone(),
             containers: self.containers.clone(),
             items: self.items.clone(),
-            players: self.captured_players()?,
+            players,
             entities: self.captured_entities()?,
             industry_revision: self.industry_revision,
             next_equipment_id: self.next_equipment_id,
