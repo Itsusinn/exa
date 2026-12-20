@@ -5,19 +5,18 @@ use exa_protocol::{
     column_at, valid_position, valid_voxel, Body, PlayerInput, CHUNK_EDGE, TICKS_PER_SECOND,
     WORLD_HEIGHT,
 };
+pub use exa_simulation::targeting::resident::{LOCAL_LIMIT, REACH};
 use exa_simulation::{
-    clear_line_grid, container_reachable, distance,
-    equipment::{ray_box, CollisionBox},
+    container_reachable, distance,
+    equipment::CollisionBox,
     grid::Grid,
-    overlaps_grid, step_in_grid, DT, EYE_HEIGHT, SPEED,
+    step_in_grid,
+    targeting::resident::{Sight, CONTACT_EPS as EPS},
+    DT, SPEED,
 };
 
-pub const REACH: f32 = 3.0;
-pub const LOCAL_LIMIT: usize = 128;
+// Never snap to an endpoint or integrate a missed tick.
 const STRIDE: f32 = 1.2 * DT;
-// Rapier leaves a small contact gap. Near the world edge one f32 ULP
-// is almost 2 mm. Never snap to an endpoint or integrate a missed tick.
-const EPS: f32 = 0.004;
 const SECOND: u64 = TICKS_PER_SECOND;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,24 +160,22 @@ impl Patrol {
     /// and resolving the live target. Greeting is neither required nor proof.
     pub fn can_interact(&self, player: u32, target: Identity, local: &Local<'_>) -> bool {
         target == self.0.identity
-            && local.ready(self.0.position)
             && local
-                .players
-                .iter()
-                .any(|&(id, p)| id == player && local.visible(self.0.position, id, p))
+                .ready(self.0.position)
+                .is_some_and(|sight| sight.visible(player))
     }
 
     /// Exactly one 30 Hz step per active world tick; no catch-up on wake.
     pub fn step(&mut self, tick: u64, local: &Local<'_>) -> Behavior {
         let f = &mut self.0;
         let from = f.position;
-        if !local.ready(from) {
+        let Some(sight) = local.ready(from) else {
             return Behavior::Blocked;
-        }
+        };
         if let Some(&(id, p)) = local
             .players
             .iter()
-            .filter(|&&(id, p)| local.visible(from, id, p))
+            .filter(|&&(id, _)| sight.visible(id))
             .min_by(|(i, a), (j, b)| {
                 distance(from, *a)
                     .total_cmp(&distance(from, *b))
@@ -260,20 +257,9 @@ impl Local<'_> {
             .chain(self.others.iter().copied())
     }
 
-    fn ready(&self, from: Position) -> bool {
-        self.players.len() <= LOCAL_LIMIT
-            && self.others.len() <= LOCAL_LIMIT
-            && self.vehicles.len() <= LOCAL_LIMIT
-            && self.players.iter().enumerate().all(|(i, &(id, _))| {
-                (1..0x8000_0000).contains(&id)
-                    && !self.players[..i].iter().any(|&(other, _)| other == id)
-            })
-            && self.actors().all(valid_position)
-            && self.vehicles.iter().all(|v| {
-                (0..3).all(|i| v.min[i].is_finite() && v.max[i].is_finite() && v.min[i] < v.max[i])
-            })
-            && standing(self.grid, from)
-            && self.clear_path(from, from)
+    fn ready(&self, from: Position) -> Option<Sight<'_>> {
+        let sight = Sight::new(self.grid, from, self.players, self.others, self.vehicles)?;
+        (standing(self.grid, from) && self.clear_path(from, from)).then_some(sight)
     }
 
     fn clear_path(&self, from: Position, to: Position) -> bool {
@@ -286,25 +272,37 @@ impl Local<'_> {
         !self.actors().any(|p| area.overlaps(&actor_bounds(p)))
             && !self.vehicles.iter().any(|v| area.overlaps(v))
     }
+}
 
-    fn visible(&self, from: Position, id: u32, to: Position) -> bool {
-        let eye = |[x, y, z]: Position| [x, y + EYE_HEIGHT, z];
-        let (a, b) = (eye(from), eye(to));
-        if distance(from, to) > REACH + EPS
-            || overlaps_grid(to, self.grid)
-            || !clear_line_grid(a, b, self.grid)
-        {
-            return false;
-        }
-        let direction = std::array::from_fn(|i| b[i] - a[i]);
-        let blocked = |area| ray_box(a, direction, area).is_some_and(|(t, _)| t <= 1.);
-        !self.vehicles.iter().copied().any(blocked)
-            && !self.others.iter().any(|&p| blocked(actor_bounds(p)))
-            && !self
-                .players
-                .iter()
-                .any(|&(other, p)| other != id && blocked(actor_bounds(p)))
-    }
+#[test]
+fn greeting_and_proximity_do_not_require_crosshair_contact() {
+    use exa_model::community::Faction;
+    let mut grid = Grid::empty();
+    grid.set([8, 0, 8], exa_protocol::PLANK);
+    let identity = Identity::for_home(1, [0, 0], Faction::ValleyAid).unwrap();
+    let facts = Facts {
+        identity,
+        start: [8, 1, 8],
+        end: [9, 1, 8],
+        position: [8.5, 1., 8.5],
+        yaw: 0.,
+        outbound: true,
+        wait_ticks: 0,
+    };
+    let mut patrol = Patrol::restore(1, facts, &grid).unwrap();
+    let local = Local {
+        grid: &grid,
+        players: &[(7, [8.5, 1., 10.5])],
+        others: &[],
+        vehicles: &[],
+    };
+    let sight = Sight::new(&grid, facts.position, local.players, &[], &[]).unwrap();
+    assert!(sight.target_distance(7, 0., 0.).is_some());
+    assert_eq!(sight.target_distance(7, std::f32::consts::PI, 0.), None);
+    assert!(sight.visible(7));
+    assert!(patrol.can_interact(7, identity, &local));
+    assert_eq!(patrol.step(1, &local), Behavior::Greeting(7));
+    assert_eq!(patrol.facts().position, facts.position);
 }
 
 #[cfg(test)]

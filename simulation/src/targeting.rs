@@ -1,5 +1,6 @@
 //! Shared voxel targeting for authoritative edits and crosshair feedback.
 use crate::grid::Grid;
+pub mod resident;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlockHit {

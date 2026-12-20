@@ -9,9 +9,8 @@ use exa_protocol::{
     ContainerSnapshot, FurnitureKind, GameMode, AIR, BASALT, CHUNK_EDGE, PINE_WOOD, PLANK,
     WORLD_HEIGHT, WORLD_LIMIT,
 };
-use exa_simulation::{
-    container_reachable, equipment::CollisionBox, grid::Grid, overlaps_grid, HEIGHT, RADIUS,
-};
+pub use exa_simulation::targeting::resident::actor_bounds;
+use exa_simulation::{container_reachable, equipment::CollisionBox, grid::Grid, overlaps_grid};
 
 const MAX_ANCHORS: usize = 8;
 const SPAWN_RADIUS: f32 = 18.;
@@ -129,13 +128,6 @@ impl Candidate {
             }
         }
         area
-    }
-}
-
-pub fn actor_bounds([x, y, z]: Position) -> CollisionBox {
-    CollisionBox {
-        min: [x - RADIUS, y, z - RADIUS],
-        max: [x + RADIUS, y + HEIGHT, z + RADIUS],
     }
 }
 
