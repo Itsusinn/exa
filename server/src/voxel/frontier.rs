@@ -10,6 +10,7 @@ mod building;
 mod occlusion;
 #[cfg(test)]
 mod occupancy;
+mod scene;
 #[cfg(test)]
 mod tests;
 
