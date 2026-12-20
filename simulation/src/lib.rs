@@ -1,5 +1,6 @@
 //! Deterministic, host-independent character movement shared by authority and prediction.
 use exa_protocol::{Body, PlayerInput};
+pub mod barter;
 pub mod crafting;
 pub mod equipment;
 mod equipment_store;
