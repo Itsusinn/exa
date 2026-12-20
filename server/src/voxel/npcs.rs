@@ -175,7 +175,7 @@ impl Npcs {
     ) -> Vec<[f32; 3]> {
         // Rapier filters by desired.length() + 0.52 + two radii. Ordinary
         // fall, jump and sprint fit 2 m. Include restored upward velocities too.
-        let range = 2. + body.velocity[1].max(0.) * exa_simulation::DT;
+        let range = 2. + exa_simulation::vehicle::pedestrian::rise_bound(&body);
         players
             .iter()
             .filter(|a| a.0 != id)
@@ -368,7 +368,15 @@ impl VoxelWorld {
             let body = self.npcs.npc(handle).body;
             let obstacles = self.npcs.obstacles(network_id, body, occupants);
             self.npcs.update(handle, |npc| {
-                exa_simulation::step_in_grid(&mut npc.body, input, &self.terrain, &obstacles);
+                pedestrians::step(
+                    &mut npc.body,
+                    input,
+                    false,
+                    &self.terrain,
+                    &obstacles,
+                    Default::default(),
+                    &self.frontier,
+                );
                 npc.actor.yaw = input.yaw;
             });
         }

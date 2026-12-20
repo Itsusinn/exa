@@ -195,34 +195,65 @@ pub fn step_player_with_vehicles(
     mobility: Mobility,
     vehicles: &vehicle::pedestrian::VehicleObstacles,
 ) {
-    // Query a bounded neighborhood rather than materialising every factory's shapes.
-    let nearby = equipment::CollisionBox {
-        min: [
-            body.position[0] - 3.0,
-            body.position[1] - 3.0,
-            body.position[2] - 3.0,
-        ],
-        max: [
-            body.position[0] + 3.0,
-            body.position[1] + HEIGHT + 3.0,
-            body.position[2] + 3.0,
-        ],
-    };
+    step_player_with_frontier(
+        body,
+        input,
+        flying,
+        map,
+        actors,
+        mobility,
+        vehicle::pedestrian::FrontierObstacles {
+            vehicles,
+            residents: &[],
+        },
+    );
+}
+
+/// One authoritative or replayed fixed step. Collect frontier obstacles with
+/// vehicle::pedestrian::sweep_bounds. Ordinary actors exclude the subject,
+/// residents and seated drivers. Only frontier bodies get the archive veto.
+pub fn step_player_with_frontier(
+    body: &mut Body,
+    input: PlayerInput,
+    flying: bool,
+    map: &grid::Grid,
+    actors: &[[f32; 3]],
+    mobility: Mobility,
+    frontier: vehicle::pedestrian::FrontierObstacles<'_>,
+) {
+    use vehicle::pedestrian::{equipment_bounds, sweep_bounds, MAX_RISE_SPEED};
+    // Do not pass an unbounded upward sweep into the voxel broad phase.
+    if !body.velocity[1].is_finite() || body.velocity[1] > MAX_RISE_SPEED {
+        return;
+    }
+    let nearby = equipment_bounds(body);
     let mut shapes: Vec<_> = map
         .equipment
         .candidates(nearby.min, nearby.max)
         .filter(|device| nearby.overlaps(&equipment::bounds(device)))
         .flat_map(equipment::collision_boxes)
         .collect();
+    let sweep = sweep_bounds(body);
     shapes.extend(
-        vehicles
+        frontier
+            .vehicles
             .boxes()
             .iter()
-            .filter(|shape| nearby.overlaps(shape))
+            .filter(|shape| sweep.overlaps(shape))
             .copied(),
     );
+    let combined;
+    let actors = if frontier.residents.is_empty() {
+        actors
+    } else if actors.is_empty() {
+        frontier.residents
+    } else {
+        combined = [actors, frontier.residents].concat();
+        &combined
+    };
+    let mut next = *body;
     step_with_geometry(
-        body,
+        &mut next,
         input,
         flying,
         |p| map.get(p),
@@ -230,6 +261,11 @@ pub fn step_player_with_vehicles(
         &shapes,
         mobility,
     );
+    // Contact skin can round away at large coordinates. Never publish a
+    // positive overlap that would make a checkpoint fail its full-box audit.
+    if !frontier.intersects(next.position) {
+        *body = next;
+    }
 }
 
 pub fn step_in_grid(body: &mut Body, input: PlayerInput, map: &grid::Grid, actors: &[[f32; 3]]) {

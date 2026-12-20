@@ -22,6 +22,7 @@ mod navigation;
 mod needs;
 mod npcs;
 mod ownership;
+mod pedestrians;
 mod persistence;
 mod pipe_laying;
 mod population;
@@ -655,7 +656,7 @@ impl VoxelWorld {
         let mut occupants: Vec<_> = self
             .players
             .iter()
-            .filter(|(_, p)| p.hp > 0)
+            .filter(|&(&id, p)| p.hp > 0 && self.frontier.fleet.driven_by(id).is_none())
             .map(|(&id, p)| (id, p.body.position))
             .collect();
         let mut ids: Vec<_> = self.players.keys().copied().collect();
@@ -702,13 +703,14 @@ impl VoxelWorld {
             let input = p.inputs.execute(idle, |input| {
                 p.yaw = input.yaw;
                 p.pitch = input.pitch;
-                exa_simulation::step_player_with_mobility(
+                pedestrians::step(
                     &mut p.body,
                     input,
                     p.flying,
                     &self.terrain,
                     &obstacles,
                     mobility,
+                    &self.frontier,
                 );
             });
             if p.body.position[1] < -2.0 {

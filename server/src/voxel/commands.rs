@@ -274,7 +274,8 @@ impl VoxelWorld {
                 && !self
                     .npcs
                     .nearby(position, 2. * RADIUS)
-                    .any(|(_, n)| collides(n.body.position)),
+                    .any(|(_, n)| collides(n.body.position))
+                && !self.frontier_occupied(position),
             "传送落点被角色占用。"
         );
         let p = self.players.get_mut(&id).unwrap();

@@ -528,3 +528,238 @@ fn invalid_positions_fail_closed_and_a_driver_must_fit_below_the_ceiling() {
     );
     assert_eq!(body, start);
 }
+
+fn rising() -> Body {
+    Body {
+        position: [0., 4.1, 0.],
+        velocity: [0., 100., 0.],
+        ..Body::default()
+    }
+}
+
+fn overhead() -> VehiclePose {
+    VehiclePose::new([0., 9., 0.], 0.).unwrap()
+}
+
+#[test]
+fn restored_rise_sweeps_the_last_fraction_then_falls() {
+    let map = road();
+    let pose = overhead();
+    // Geometry-only snapshot: isolate the second broad phase. A real fleet
+    // must reject this unsupported pose, even with no other actors.
+    assert_eq!(
+        Neighborhood {
+            map: &map,
+            actors: &[],
+            vehicles: &[]
+        }
+        .check(pose, false),
+        Err(Blocked::Unsupported)
+    );
+    let vehicles = one(pose, false);
+    let bottom = pose.bounds().min[1];
+    let mut body = rising();
+    assert!(body.position[1] + HEIGHT + 3. < bottom);
+    let step = |b: &mut Body, shapes: &VehicleObstacles| {
+        step_player_with_vehicles(
+            b,
+            PlayerInput::default(),
+            false,
+            &map,
+            &[],
+            Mobility::default(),
+            shapes,
+        );
+    };
+    let mut open = body;
+    step(&mut open, &VehicleObstacles::default());
+    near(open.position[1], body.position[1] + (100. - 23. * DT) * DT);
+    assert!(open.velocity[1] > 99. && vehicles.overlaps_actor(open.position));
+    step(&mut body, &vehicles);
+    eprintln!("restored rise: open={open:?}, overhead={body:?}");
+    assert!(body.position[1] > rising().position[1] + 3.);
+    near(body.position[1] + HEIGHT, bottom);
+    assert!(!vehicles.overlaps_actor(body.position));
+    near(body.velocity[1], 0.);
+    let contact = body.position[1];
+    step(&mut body, &vehicles);
+    eprintln!("after overhead contact: {body:?}");
+    assert!(body.position[1] < contact && body.velocity[1] < 0.);
+}
+
+#[test]
+fn supported_vehicle_keeps_the_real_ceiling_in_the_sweep() {
+    let mut map = road();
+    let pose = overhead();
+    for x in -1..=0 {
+        for z in -2..=1 {
+            map.set([x, 8, z], STONE);
+        }
+    }
+    let mut body = rising();
+    Neighborhood {
+        map: &map,
+        actors: &[body.position],
+        vehicles: &[],
+    }
+    .check(pose, false)
+    .unwrap();
+    let mut control = body;
+    step_player_with_mobility(
+        &mut control,
+        PlayerInput::default(),
+        false,
+        &map,
+        &[],
+        Mobility::default(),
+    );
+    step_player_with_vehicles(
+        &mut body,
+        PlayerInput::default(),
+        false,
+        &map,
+        &[],
+        Mobility::default(),
+        &one(pose, false),
+    );
+    eprintln!("supported rise: terrain={control:?}, with vehicle={body:?}");
+    for result in [control, body] {
+        near(result.position[1] + HEIGHT, 8.);
+        near(result.velocity[1], 0.);
+        assert!(!overlaps_grid(result.position, &map));
+    }
+}
+
+#[test]
+fn rise_query_is_bounded_and_only_extends_the_upper_face() {
+    let mut body = rising();
+    let default_area = equipment_bounds(&body);
+    let sweep = sweep_bounds(&body);
+    assert!(!default_area.overlaps(&overhead().bounds()));
+    assert!(sweep.overlaps(&overhead().bounds()));
+    assert_eq!(sweep.min, default_area.min);
+    for i in [0, 2] {
+        assert_eq!(sweep.max[i], default_area.max[i]);
+    }
+    near(sweep.max[1], body.position[1] + HEIGHT + 100. * DT);
+    for speed in [
+        -100.,
+        0.,
+        8.2,
+        12.6,
+        101.,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NAN,
+    ] {
+        body.velocity[1] = speed;
+        assert_eq!(sweep_bounds(&body), default_area);
+    }
+}
+
+#[test]
+fn protected_faces_use_full_height_without_vetoing_world_exit() {
+    let vehicles = one(car(0., 0.), false);
+    let residents = [[2., 4., 0.]];
+    let frontier = FrontierObstacles {
+        vehicles: &vehicles,
+        residents: &residents,
+    };
+    for (x, top) in [(0., 4. + BODY_HEIGHT), (2., 4. + HEIGHT)] {
+        assert!(!frontier.intersects([x, top, 0.]));
+        assert!(frontier.intersects([x, top - 0.0001, 0.]));
+        assert!(!frontier.intersects([x, 4. - HEIGHT, 0.]));
+        assert!(frontier.intersects([x, 4. - HEIGHT + 0.0001, 0.]));
+    }
+    assert!(!frontier.intersects([0., -2.1, 0.]));
+    assert!(vehicles.overlaps_actor([0., -2.1, 0.]));
+}
+
+#[test]
+fn ordinary_actor_contact_matches_unprotected_geometry() {
+    let map = road();
+    let empty = VehicleObstacles::default();
+    let actors = [[0., 4., 0.]];
+    let mut body = walker(0., 1.5);
+    let mut baseline = body;
+    for _ in 0..18 {
+        crate::step_with_geometry(
+            &mut baseline,
+            forward(),
+            false,
+            |p| map.get(p),
+            &actors,
+            &[],
+            Mobility::default(),
+        );
+        crate::step_player_with_frontier(
+            &mut body,
+            forward(),
+            false,
+            &map,
+            &actors,
+            Mobility::default(),
+            FrontierObstacles {
+                vehicles: &empty,
+                residents: &[],
+            },
+        );
+        assert_eq!(body, baseline);
+    }
+    near(body.position[2], 2. * RADIUS);
+}
+
+#[test]
+fn frontier_replay_matches_each_body_for_rise_and_resident_contact() {
+    let map = road();
+    let seat = (car(-2., 0.), true);
+    let high = (overhead(), false);
+    let authority_shapes = VehicleObstacles::new([seat, high]).unwrap();
+    let replay_shapes = VehicleObstacles::new([high, seat, seat]).unwrap();
+    let p = [0., 4., 0.];
+    let q = [2., 4., 0.];
+    for fast in [true, false] {
+        let mut authority = if fast { rising() } else { walker(0., 2.) };
+        let mut replay = authority;
+        // The overhead snapshot is geometry only. Leave the rising lane empty.
+        let residents = [p, q];
+        let reversed = [q, p];
+        let count = if fast { 0 } else { residents.len() };
+        for tick in 0..24 {
+            let input = if fast {
+                PlayerInput::default()
+            } else {
+                forward()
+            };
+            for (body, vehicles, residents) in [
+                (&mut authority, &authority_shapes, &residents[..count]),
+                (&mut replay, &replay_shapes, &reversed[..count]),
+            ] {
+                let frontier = FrontierObstacles {
+                    vehicles,
+                    residents,
+                };
+                crate::step_player_with_frontier(
+                    body,
+                    input,
+                    false,
+                    &map,
+                    &[[2., 4., 2.]],
+                    Mobility::default(),
+                    frontier,
+                );
+                assert!(!frontier.intersects(body.position));
+            }
+            assert_eq!(authority, replay, "fast={fast}, tick={tick}");
+            if fast && tick == 0 {
+                near(authority.position[1] + HEIGHT, 9.);
+                near(authority.velocity[1], 0.);
+            }
+        }
+        if fast {
+            assert!(authority.position[1] < 7.);
+        } else {
+            near(authority.position[2], 2. * RADIUS);
+        }
+    }
+}

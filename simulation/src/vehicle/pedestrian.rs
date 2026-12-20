@@ -4,10 +4,64 @@
 //! Exclude the moving character and all represented drivers from the actor list.
 
 use super::{actor_bounds, equipment, in_world, Blocked, CollisionBox, VehiclePose};
-use exa_protocol::valid_position;
+use exa_protocol::{valid_position, Body};
 
 #[cfg(test)]
 mod tests;
+
+// Both the player and entity archives allow vertical speeds up to 100 m/s.
+pub(crate) const MAX_RISE_SPEED: f32 = 100.;
+
+/// Pre-gravity vertical reach for actor and frontier broad phases. The other
+/// movement modes already fit their usual fixed margins.
+pub fn rise_bound(body: &Body) -> f32 {
+    let speed = body.velocity[1];
+    if (0.0..=MAX_RISE_SPEED).contains(&speed) {
+        speed * crate::DT
+    } else {
+        0.
+    }
+}
+
+pub(crate) fn equipment_bounds(body: &Body) -> CollisionBox {
+    let [x, y, z] = body.position;
+    CollisionBox {
+        min: [x - 3., y - 3., z - 3.],
+        max: [x + 3., y + crate::HEIGHT + 3., z + 3.],
+    }
+}
+
+/// Query the complete local vehicle and resident indices before each step or
+/// replay. The usual 3 m margin covers flight, jumps, road lifts and falls.
+/// Restored upward motion can travel farther. Bound it before gravity, without
+/// changing the original equipment query or enlarging the horizontal search.
+pub fn sweep_bounds(body: &Body) -> CollisionBox {
+    let mut area = equipment_bounds(body);
+    let rise = rise_bound(body);
+    area.max[1] = body.position[1] + crate::HEIGHT + rise.max(3.);
+    area
+}
+
+/// Protected occupants have the same full-height reservation on authority
+/// and replay. Residents still participate in the ordinary actor sweep.
+#[derive(Clone, Copy)]
+pub struct FrontierObstacles<'a> {
+    pub vehicles: &'a VehicleObstacles,
+    pub residents: &'a [[f32; 3]],
+}
+
+impl FrontierObstacles<'_> {
+    /// Only positive volume counts. Unlike placement, motion must still be
+    /// able to publish an out-of-world position for the existing death rule.
+    pub(crate) fn intersects(&self, feet: [f32; 3]) -> bool {
+        let body = actor_bounds(feet);
+        self.vehicles.boxes().iter().any(|b| b.overlaps(&body))
+            || self
+                .residents
+                .iter()
+                .any(|&p| actor_bounds(p).overlaps(&body))
+    }
+}
 
 /// A read-only snapshot. Only vehicle poses can introduce shapes into the
 /// character controller. An empty snapshot needs no allocation.
