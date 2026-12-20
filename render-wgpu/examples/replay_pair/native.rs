@@ -124,6 +124,7 @@ impl Drop for Attributes {
 struct Observer {
     job: HANDLE,
     gui: Option<(u32, OwnedHandle)>,
+    access: u32,
 }
 unsafe extern "system" fn observe(hwnd: HWND, arg: LPARAM) -> i32 {
     // SAFETY: EnumDesktopWindows calls synchronously with our exclusive pointer.
@@ -135,7 +136,7 @@ unsafe extern "system" fn observe(hwnd: HWND, arg: LPARAM) -> i32 {
             && IsWindowVisible(hwnd) != 0
             && GetWindowThreadProcessId(hwnd, &mut pid) != 0
         {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            let h = OpenProcess(state.access, 0, pid);
             if !h.is_null() {
                 let process = OwnedHandle::from_raw_handle(h);
                 let mut member = 0;
@@ -164,6 +165,7 @@ pub fn run(
     env: &[u16],
     dir: &Path,
     report: &mut Value,
+    mut monitor: Option<&mut crate::sampling::Monitor>,
 ) -> Result<()> {
     let desk = Desktop::create(desktop)?;
     let mut name = wide(desktop);
@@ -228,6 +230,9 @@ pub fn run(
         si.StartupInfo.hStdOutput = streams[1];
         si.StartupInfo.hStdError = streams[1];
         let mut pi = PROCESS_INFORMATION::default();
+        if let Some(m) = monitor.as_deref_mut() {
+            m.launch();
+        }
         check(CreateProcessW(
             exe.as_ptr(),
             args.as_mut_ptr(),
@@ -255,6 +260,12 @@ pub fn run(
     let mut state = Observer {
         job: job.as_raw_handle(),
         gui: None,
+        access: PROCESS_QUERY_LIMITED_INFORMATION
+            | if monitor.is_some() {
+                PROCESS_SYNCHRONIZE
+            } else {
+                0
+            },
     };
     loop {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
@@ -269,6 +280,9 @@ pub fn run(
             ))
             .context("job accounting")?;
             if info.ActiveProcesses == 0 {
+                if let Some(m) = monitor.as_deref_mut() {
+                    m.job_empty();
+                }
                 break;
             }
             if state.gui.is_none() {
@@ -278,6 +292,9 @@ pub fn run(
                 let found = EnumDesktopWindows(desk.0, Some(observe), (&raw mut state) as isize);
                 if found == 0 && GetLastError() != 0 {
                     return Err(io::Error::last_os_error()).context("enumerate isolated desktop");
+                }
+                if let (Some(m), Some((id, handle))) = (monitor.as_deref_mut(), &state.gui) {
+                    m.discover(*id, handle, report["adapter"].as_str().context("adapter")?);
                 }
             }
         }

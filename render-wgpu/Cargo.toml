@@ -21,7 +21,12 @@ default = []
 compare = ["dep:png"]
 gpu = ["dep:bytemuck", "dep:png", "dep:pollster", "dep:wgpu"]
 window = ["gpu", "dep:windows-sys"]
-pair = ["compare", "dep:windows-sys", "windows-sys/Win32_Security_Cryptography", "windows-sys/Win32_System_JobObjects"]
+pair = [
+    "compare", "dep:windows-sys", "windows-sys/Win32_Security_Cryptography",
+    "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Performance",
+    "windows-sys/Win32_System_ProcessStatus", "windows-sys/Win32_System_SystemInformation",
+    "windows-sys/Wdk_Graphics_Direct3D",
+]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", optional = true, features = [

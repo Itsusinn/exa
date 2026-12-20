@@ -8,6 +8,9 @@ mod launch;
 #[cfg(windows)]
 #[path = "replay_pair/native.rs"]
 mod native;
+#[cfg(windows)]
+#[path = "replay_pair/sampling.rs"]
+mod sampling;
 
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {

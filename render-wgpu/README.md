@@ -4,6 +4,8 @@
 
 Windows 使用 [C2b 双宿主复跑命令](../docs/r10/wgpu-window.md#构建与隔离启动)。`--features pair --example replay_pair` 在独立非交互桌面串行启动指定宿主，并自动核验。仅重新审计实录可用 [CPU compare](../docs/r10/replay-comparison.md) 的 `window` 和 `window-check`。这两个 example 各自单独构建时均不启用 wgpu。
 
+无回读实窗可以在输出目录参数后加 `--sample`，详见 [D1a 进程资源采样与对时](../docs/r10/process-sampling.md)。只在本轮 Job 发现可见窗口后采集，旧命令不采样。
+
 另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
 
 ## 构建和核验

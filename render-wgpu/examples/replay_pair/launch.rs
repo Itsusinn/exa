@@ -1,6 +1,6 @@
 use crate::{
     comparison::{self, records},
-    native,
+    native, sampling,
 };
 use anyhow::{bail, ensure, Context, Result};
 use exa_render_scene::Package;
@@ -122,10 +122,11 @@ struct Run<'a> {
     project: &'a Path,
     root: &'a Path,
     adapter: &'a str,
+    sample: bool,
 }
 
 impl Run<'_> {
-    fn start(&self, h: &Host) -> Result<PathBuf> {
+    fn start(&self, h: &Host) -> Result<(PathBuf, bool)> {
         let dir = self.root.join(h.mode);
         let user = dir.join("user");
         let out = dir.join("out");
@@ -166,7 +167,24 @@ impl Run<'_> {
         fs::write(dir.join("launch.log"), format!("{desktop} {cmd}\n"))?;
         let mut report = json!({"mode":h.mode,"desktop":desktop,"command":args,"run":path(&dir)?,
             "adapter":self.adapter,"timeout_seconds":native::LIMIT,"timeout":false,"exit":null,"stdout":"stdout.log","result":"out/result.json","passed":false});
-        let status = native::run(exe, &cmd, &desktop, &env, &dir, &mut report).and_then(|()| {
+        let mut monitor = self.sample.then(sampling::Monitor::new);
+        let launched = native::run(
+            exe,
+            &cmd,
+            &desktop,
+            &env,
+            &dir,
+            &mut report,
+            monitor.as_mut(),
+        );
+        let mut available = false;
+        if let Some(monitor) = monitor {
+            let evidence = monitor.finish(&report, self.p);
+            available = evidence["available"] == true;
+            serde_json::to_writer(File::create_new(dir.join("resources.json"))?, &evidence)?;
+            report["sampling"] = json!({"file":"resources.json","available":available});
+        }
+        let status = launched.and_then(|()| {
             let r = records::result(&out)?;
             records::fields(&r["graphics"], &json!({"adapter":self.adapter}))?;
             if !h.godot {
@@ -185,7 +203,7 @@ impl Run<'_> {
         });
         save(&dir.join("launch.json"), &mut report, &status)?;
         status?;
-        Ok(out)
+        Ok((out, available))
     }
 }
 
@@ -201,8 +219,10 @@ fn save(file: &Path, report: &mut Value, status: &Result<()>) -> Result<()> {
 pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [input, sha, dest, rest @ ..] = args.as_slice() else {
-        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check WGPU_EXE]");
+        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check WGPU_EXE]");
     };
+    let sample = rest.first().is_some_and(|s| s == "--sample");
+    let rest = &rest[usize::from(sample)..];
     ensure!(
         matches!(rest.len(), 3 | 6),
         "supply one or two host triples"
@@ -213,6 +233,13 @@ pub fn run() -> Result<()> {
         .iter()
         .map(|[kind, mode, file]| host(kind, mode, file))
         .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        !sample
+            || hosts
+                .iter()
+                .all(|h| matches!(h.mode, "no-readback" | "window")),
+        "--sample requires no-readback or window"
+    );
     if let [a, b] = &hosts[..] {
         ensure!(
             a.godot != b.godot && a.mode != "capture" && b.mode != "capture",
@@ -240,15 +267,18 @@ pub fn run() -> Result<()> {
         project: &project,
         root: &root,
         adapter: &adapter,
+        sample,
     };
     let mut report = json!({"passed":false,"adapter":adapter,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "order":hosts.iter().map(|h|h.mode).collect::<Vec<_>>(),"paired":hosts.len()==2});
+    let mut available = true;
     let status = (|| {
         let (mut gd, mut wg) = (None, None);
         for h in &hosts {
-            let out = run
+            let (out, sampled) = run
                 .start(h)
                 .with_context(|| format!("{} unverified", h.mode))?;
+            available &= sampled;
             if h.godot {
                 gd = Some(out);
             } else {
@@ -259,6 +289,13 @@ pub fn run() -> Result<()> {
             let dest = root.join("audit");
             fs::create_dir(&dest)?;
             comparison::verify(&p, Some(&g), Some(&w), mode, None, &dest)?;
+        }
+        if sample {
+            report["sampling_available"] = json!(available);
+            ensure!(
+                available,
+                "resource sampling unverified, see resources.json"
+            );
         }
         Ok(())
     })();
