@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) mod driver;
+
 const HELP: &str = "指令：/spawn；/tp x y z；/fly [on|off]；/industry kit；/industry fill ID 升 [温度K]；/industry charge ID 丁烷mol 戊烷mol 温度K；/industry heat ID 焦耳；/industry drain ID；/help";
 
 #[derive(Debug, PartialEq)]
@@ -127,6 +129,7 @@ impl VoxelWorld {
         if self.mode == GameMode::Survival {
             match command {
                 Command::Help => return Ok("生存模式指令 /spawn、/help。出生区 K 领食水与绷带，Tab 身体页包扎，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或采果。Z 原地短休或结束，移动和受击会打断。".into()),
+                Command::Spawn if p.hp > 0 && self.frontier.fleet.driven_by(id).is_some() => anyhow::bail!(driver::DISMOUNT),
                 Command::Spawn => { p.rest = None; p.interrupt_dressing("传送打断包扎。"); },
                 _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),
             }
@@ -219,6 +222,11 @@ impl VoxelWorld {
                 continue;
             };
             if p.hp == 0 {
+                continue;
+            }
+            // Consume a pre-boarding intention once, before any terrain request.
+            if self.mode == GameMode::Survival && self.frontier.fleet.driven_by(id).is_some() {
+                self.command_result(id, Err(anyhow::anyhow!(driver::DISMOUNT)));
                 continue;
             }
             let result = self.travel(id, position, false, &mut budget);

@@ -201,6 +201,9 @@ impl VoxelWorld {
         }
         let request_id = r.request_id;
         let result = match r.action {
+            _ if self.driver_blocks_needs(id, &r.action) => {
+                Err(anyhow::anyhow!(commands::driver::DISMOUNT))
+            }
             NeedsAction::Bandage {
                 part,
                 slot,

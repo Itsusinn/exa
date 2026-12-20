@@ -83,6 +83,9 @@ impl VoxelWorld {
                         (CraftStatus::Rejected, "该次制作已结束。")
                     }
                 }
+                CraftAction::Start { .. } if self.frontier.fleet.driven_by(id).is_some() => {
+                    (CraftStatus::Rejected, commands::driver::DISMOUNT)
+                }
                 CraftAction::Start {
                     recipe_id,
                     target_slot,
