@@ -254,3 +254,138 @@ fn default_town_from_street_to_both_factions() {
     assert_eq!(found.len(), 2, "lots={lots:?} sites={sites:?}");
     assert!(shared_with_guard);
 }
+
+#[test]
+fn default_town_patrol() {
+    use patrol::{Behavior, Local, Patrol};
+    let layout = town();
+    let mut columns = BTreeSet::new();
+    for lot in layout
+        .lots
+        .iter()
+        .filter(|l| matches!(l.usage, BuildingUse::Clinic | BuildingUse::Warehouse))
+    {
+        for x in lot.min[0]..=lot.max[0] {
+            for z in lot.min[1]..=lot.max[1] {
+                columns.insert(column_at(feet([x, 0, z])));
+            }
+        }
+        columns.insert(column_at(feet(lot.street)));
+    }
+    let (world, sites) = explore(columns.into_iter());
+    assert_eq!(sites.len(), 3);
+    let mut factions = BTreeSet::new();
+    let mut phases = BTreeSet::new();
+    for site in sites.values() {
+        let [x, _, z] = site.anchor();
+        let lot = layout
+            .lots
+            .iter()
+            .find(|l| (l.min[0]..=l.max[0]).contains(&x) && (l.min[1]..=l.max[1]).contains(&z))
+            .unwrap();
+        let guards: Vec<_> = world
+            .npcs
+            .nearby(site.position(), 16.)
+            .map(|(_, n)| n.body.position)
+            .collect();
+        let mut actors = guards.clone();
+        actors.extend(
+            sites
+                .values()
+                .filter(|other| *other != site)
+                .map(Candidate::position),
+        );
+        let grid = &world.terrain;
+        let local = Local {
+            grid,
+            players: &[],
+            others: &actors,
+            vehicles: &[],
+        };
+        let mut staged = Grid::unknown();
+        let [sx, sz] = site.identity().home.map(|v| v * CHUNK_EDGE);
+        for sy in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
+            let origin = [sx, sy, sz];
+            staged.blocks.insert(origin, grid.blocks[&origin].clone());
+        }
+        let mut resident = Patrol::new(site, &staged).unwrap();
+        phases.insert(resident.facts().wait_ticks);
+        let mut removed = staged.clone();
+        removed.set(site.anchor(), AIR);
+        let mut after_removal = Patrol::restore(SEED, resident.facts(), &removed).unwrap();
+        for tick in 0..60 {
+            after_removal.step(
+                tick,
+                &Local {
+                    grid: &removed,
+                    ..local
+                },
+            );
+        }
+        assert!(!after_removal.facts().outbound);
+        for &cell in &site.room[1..=3] {
+            staged.set(cell, BASALT);
+        }
+        assert!(Patrol::new(site, &staged).is_none());
+        let end = feet(resident.facts().end);
+        let mut at_end = actors.clone();
+        at_end.push(end);
+        approach(&world, lot, site, &at_end);
+        let mut walked = 0;
+        let mut returned = 0;
+        let mut paused = 0;
+        let mut greeted = false;
+        for tick in 0..240 {
+            let tick = tick + if greeted { 30 } else { 0 };
+            let before = resident.facts();
+            let behavior = resident.step(tick, &local);
+            let f = resident.facts();
+            let p = f.position;
+            assert_eq!(Patrol::restore(SEED, f, grid), Some(resident));
+            assert_eq!(column_at(p), site.identity().home);
+            assert!(!overlaps_grid(p, grid));
+            assert!(!actors
+                .iter()
+                .any(|&q| actor_bounds(p).overlaps(&actor_bounds(q))));
+            assert!(distance(p, before.position) < 0.045);
+            match behavior {
+                Behavior::Walking => walked += 1,
+                Behavior::Returning => returned += 1,
+                Behavior::Resting if distance(p, end) < 0.01 => paused += 1,
+                Behavior::Resting if returned > 0 => {
+                    assert!(distance(p, site.position()) < 0.01);
+                    break;
+                }
+                Behavior::Resting => (),
+                other => panic!("{other:?} at {tick} {before:?}"),
+            }
+            if walked == 10 && !greeted {
+                let mut obstacles = actors.clone();
+                obstacles.push(p);
+                let player = approach(&world, lot, site, &obstacles);
+                let meeting = Local {
+                    players: &[(7, player)],
+                    ..local
+                };
+                for t in 1..=30 {
+                    assert!(resident.can_interact(7, site.identity(), &meeting));
+                    assert_eq!(resident.step(tick + t, &meeting), Behavior::Greeting(7));
+                    assert_eq!(resident.facts().position, p);
+                    assert_eq!(resident.facts().yaw, yaw(p, player));
+                }
+                assert!(!resident.can_interact(7, site.identity(), &local));
+                println!("seed={SEED} {:?} start={:?} end={end:?} anchor={:?} guards={guards:?} meeting={p:?} player={player:?} yaw={}", site.identity().faction,site.position(),site.anchor(),resident.facts().yaw);
+                greeted = true;
+            }
+        }
+        println!(
+            "outbound={walked} rest={paused} return={returned} final={:?}",
+            resident.facts().position
+        );
+        assert!(greeted && walked >= 24 && returned >= 24 && paused >= 30);
+        assert!(distance(resident.facts().position, site.position()) < 0.01);
+        factions.insert(site.identity().faction as u8);
+    }
+    assert_eq!(factions.len(), 2);
+    assert!(phases.len() > 1);
+}

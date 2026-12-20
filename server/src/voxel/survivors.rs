@@ -1,5 +1,7 @@
 //! Read-only planning for the authority's first exploration of a settlement.
 //! No inventory rolls, neighboring terrain requests or world writes.
+pub mod patrol;
+
 use exa_model::community::Faction;
 use exa_protocol::{
     column_at, container_block, furniture, valid_column, valid_position, valid_voxel,
