@@ -10,6 +10,7 @@ use exa_model::vehicle::VehicleSlot;
 use exa_protocol::{valid_position, BLOCK_REACH, WORLD_HEIGHT, WORLD_LIMIT};
 use std::f32::consts::TAU;
 
+pub mod drive;
 mod ground;
 mod query;
 #[cfg(test)]
