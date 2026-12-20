@@ -21,6 +21,7 @@ use exa_simulation::{
 };
 use std::collections::BTreeMap;
 
+pub mod driving;
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +54,7 @@ pub enum Error {
 /// vehicle order. Only seated players need an additional index.
 #[derive(Debug)]
 pub struct PreparedScene {
+    receiver: u32,
     rows: PublicScene,
     states: Vec<DriveState>,
     drivers: BTreeMap<u32, usize>,
@@ -151,6 +153,7 @@ impl PreparedScene {
         let player_count = walkers.len();
         walkers.extend(zombies.iter().map(|a| a.position));
         Ok(Self {
+            receiver,
             rows,
             states,
             drivers,
