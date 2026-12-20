@@ -15,8 +15,10 @@ const BLOCK_NAMES := {
 const EQUIPMENT_NAMES := {
 	"exa:column":"蒸馏塔", "exa:reflux_column":"回流蒸馏塔", "exa:condenser":"冷凝器",
 	"exa:reboiler":"再沸器", "exa:tee":"回流三通", "exa:tank":"储罐", "exa:pipe":"管道",
-	"exa:pump":"测试泵", "exa:valve":"阀门", "exa:vessel":"密闭罐",
+	"exa:pump":"泵", "exa:valve":"阀门", "exa:vessel":"密闭罐",
 	"exa:heat_exchanger":"双流换热器", "exa:pipe_rack":"管架",
+	"exa:utility/generator":"燃料发电机", "exa:utility/cable":"电缆",
+	"exa:utility/intake":"取水机", "exa:utility/purifier":"净水器",
 }
 const SUPPLY_NAMES := {
 	"exa:bandage":"绷带", "exa:berries":"野果", "exa:drinking_water":"饮用水", "exa:ration":"口粮",

@@ -2,7 +2,7 @@ extends SceneTree
 ## Authored geometry must fit Rust collision, including every tank/column size,
 ## every feed level, and all pipe/tee/pump orientations. No world save is opened.
 const Models = preload("res://src/industry_models.gd")
-const NAMES := ["储罐","管道","测试泵","阀门","密闭罐","双流换热器","管架","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通"]
+const NAMES := ["储罐","管道","泵","阀门","密闭罐","双流换热器","管架","蒸馏塔","回流蒸馏塔","冷凝器","再沸器","回流三通"]
 var failed := false
 var checked := 0
 var library = Models.new()

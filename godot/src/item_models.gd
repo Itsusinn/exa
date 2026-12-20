@@ -6,6 +6,7 @@ const EQUIPMENT := [
 	"exa:column", "exa:reflux_column", "exa:condenser", "exa:reboiler", "exa:tee",
 	"exa:tank", "exa:pipe", "exa:pump", "exa:valve", "exa:vessel",
 	"exa:heat_exchanger", "exa:pipe_rack",
+	"exa:utility/generator", "exa:utility/cable", "exa:utility/intake", "exa:utility/purifier",
 ]
 const STEEL := Color("aabcc2")
 const DARK := Color("394951")
@@ -278,8 +279,83 @@ func _texel(id: String, x: int, y: int, vertical: float) -> Color:
 	var contrast := 0.36 if id.ends_with("leaves") or id == "exa:gravel" else 0.16
 	return base.lerp(Color.WHITE if noise > 11 else Color.BLACK, contrast * absf(noise - 11) / 11.0)
 
+func _generator() -> void:
+	var orange := Color("ec762a")
+	_box(Vector3(0,-9,0), Vector3(34,3,19), DARK)
+	_box(Vector3(0,0,0), Vector3(28,16,15), orange)
+	# Raised fuel tank, filler neck, and protective rails at each end.
+	_box(Vector3(-3,9,0), Vector3(22,4,13), HOT)
+	_tube(Vector3(-9,12,0), 6, 2, DARK)
+	for x in [-15,15]:
+		for z in [-7,7]:
+			_box(Vector3(x,0,z), Vector3(2,18,2), DARK)
+		_box(Vector3(x,10,0), Vector3(2,2,16), STEEL)
+	_box(Vector3(-5,0,7.7), Vector3(14,12,1), Color("202830"))
+	for y in [-4,-1,2,5]:
+		_box(Vector3(-5,y,8.5), Vector3(12,1,1), STEEL)
+	_box(Vector3(8,0,7.7), Vector3(9,12,1), DARK)
+	_tube(Vector3(8,2,8.5), 6, 1.5, BRASS, Z_AXIS)
+	_tube(Vector3(8,2,9.4), 3.4, 0.6, Color("202830"), Z_AXIS)
+	_box(Vector3(8,-3,8.5), Vector3(4,2,1), RED)
+
+func _cable() -> void:
+	var jacket := Color("303944")
+	var coil := TorusMesh.new()
+	coil.rings = 16
+	coil.ring_segments = 6
+	coil.outer_radius = 12
+	coil.inner_radius = 7
+	for z in [-4,0,4]:
+		_part(coil, Vector3(0,0,z), Vector3.ONE, jacket, Z_AXIS)
+	for side in [-1,1]:
+		_box(Vector3(9.5*side,0,0), Vector3(6,3,13), HOT)
+		# Tangential tails leave opposite faces of the coil.
+		_tube(Vector3(6*side,9.5*side,4*side), 4.8, 12, jacket, X_AXIS)
+		_tube(Vector3(15*side,9.5*side,4*side), 2.9, 6, Color("ef9258"), X_AXIS)
+
+func _intake() -> void:
+	var blue := Color("227dc5")
+	_tube(Vector3(0,5,0), 19, 10, blue)
+	_tube(Vector3(0,11,0), 15, 3, COOL)
+	_tube(Vector3(9,6,0), 7, 12, STEEL, X_AXIS)
+	_tube(Vector3(15,6,0), 10, 2, DARK, X_AXIS)
+	_tube(Vector3(15.9,6,0), 6, 1, Color("172538"), X_AXIS)
+	# Slotted strainer and circumferential reinforcing bands.
+	_tube(Vector3(0,-7,0), 14, 14, Color("172538"))
+	for i in 12:
+		var turn := Basis(Vector3.UP, TAU*i/12.0)
+		_box(turn * Vector3(0,-7,7.6), Vector3(1.5,14,1.6), STEEL, turn)
+	for y in [0,-7,-14]:
+		_tube(Vector3(0,y,0), 18, 2, blue if y != -7 else COOL)
+	for x in [-5,5]:
+		_box(Vector3(x,14,0), Vector3(2,5,3), DARK)
+	_box(Vector3(0,17,0), Vector3(12,2,3), DARK)
+
+func _purifier() -> void:
+	var blue := Color("246eb7")
+	var enamel := Color("e9f2f2")
+	_box(Vector3(0,10,0), Vector3(26,6,10), enamel)
+	_tube(Vector3(0,10,0), 4, 34, BRASS, X_AXIS)
+	for x in [-7,7]:
+		_tube(Vector3(x,-3,0), 11, 20, enamel)
+		_tube(Vector3(x,6,0), 13, 4, blue)
+		_tube(Vector3(x,-12,0), 11.5, 2, COOL)
+		_tube(Vector3(x,-14,0), 8, 2, STEEL)
+		_box(Vector3(x,-3,5.4), Vector3(4,9,0.8), COOL if x < 0 else MARINE)
+	_tube(Vector3(0,11,5), 7, 3, DARK, Z_AXIS)
+	_tube(Vector3(0,11,6.6), 5, 0.6, Color.IVORY, Z_AXIS)
+	_box(Vector3(0.5,11.5,7), Vector3(0.75,2.8,0.5), RED, Basis(Vector3.BACK,-0.65))
+
 func _device(id: String) -> void:
 	match id:
+		"exa:utility/generator":
+			_generator()
+		"exa:utility/cable":
+			_cable()
+		"exa:utility/intake":
+			_intake()
+		"exa:utility/purifier":
+			_purifier()
 		"exa:pipe_rack":
 			for x in [-10, 10]:
 				_box(Vector3(x, 0, 0), Vector3(3, 17, 4), STEEL)

@@ -6,6 +6,11 @@ const Logs := {
 	"exa:birch_wood":"exa:plank_from_birch_log",
 }
 const CraftingPanel = preload("res://src/crafting_panel.gd")
+const UTILITY_LABELS := {
+	"exa:utility_tank":"储罐", "exa:utility_pipe":"管道  ·  铁矿石", "exa:utility_pump":"泵",
+	"exa:utility_valve":"阀门", "exa:utility_generator":"燃料发电机",
+	"exa:utility_cable":"电缆  ·  铜矿石", "exa:utility_intake":"取水机", "exa:utility_purifier":"净水器",
+}
 
 var scene: Node3D
 var hud
@@ -137,10 +142,39 @@ func resize(dimensions: Vector2i, zoom: int) -> void:
 	check(zoom != 3 or is_equal_approx(root.content_scale_factor, 1.25), "requested UI scale")
 	print("LAYOUT ",root.size, " viewport=",root.get_visible_rect(), " scale=",root.content_scale_factor)
 
+func inspect_utilities() -> bool:
+	# The previous click focused a plank row. Page through the live list using
+	# virtual keys, then hit each visible row without auto-scrolling the button.
+	var remaining := UTILITY_LABELS.duplicate()
+	var initial: int = page.list_scroll.scroll_vertical
+	for _step in page.recipes.get_child_count():
+		var viewport: Rect2 = page.list_scroll.get_global_rect()
+		for button: Button in page.recipes.get_children():
+			var id: String = button.get_meta("recipe_id")
+			if not remaining.has(id) or not viewport.has_point(button.get_global_rect().get_center()): continue
+			mouse(button.get_global_rect().get_center())
+			await layout()
+			if not check(page.selected.recipe_id == id and button.text == remaining[id],
+				"scroll and select %s %s" % [id, button.text]): return false
+			var output: Dictionary = page.selected.outputs[0]
+			var quantity := 8 if id == "exa:utility_pipe" else (12 if id == "exa:utility_cable" else 1)
+			var text := "%s ×%d" % [remaining[id].get_slice("  ·  ", 0), quantity]
+			var labels: Array = page.details.find_children("*", "Label", true, false)
+			if not check(output.quantity == quantity and page.action.disabled and page.start_ticket == 0
+				and labels.any(func(label): return label.text == text), "equipment detail " + text): return false
+			remaining.erase(id)
+		if remaining.is_empty(): break
+		var previous: int = page.list_scroll.scroll_vertical
+		key(KEY_PAGEDOWN)
+		await layout()
+		if page.list_scroll.scroll_vertical <= previous: break
+	return check(remaining.is_empty() and page.list_scroll.scroll_vertical > initial,
+		"all eight crafts reachable by paging, remaining %s" % [remaining.keys()])
+
 func inspect_catalog() -> bool:
 	if not await open_page(): return false
-	if not check(page.catalog.recipe_count == 25 and page.recipes.get_child_count() == 15,
-			"all definitions present and 15 crafts"): return false
+	if not check(page.catalog.recipe_count == 33 and page.recipes.get_child_count() == 23
+		and page.tabs.craft.text == "制作   23", "all definitions present and 23 crafts"): return false
 	var names := {}
 	for id in Logs.values(): names[recipe_button(id).text] = true
 	await click(recipe_button(Logs["exa:wood"]))
@@ -150,6 +184,7 @@ func inspect_catalog() -> bool:
 	check(page.details.find_children("*", "Label", true, false).any(func(item): return item.text.ends_with(reward)),
 		"uncapped real recipe shows catalog reward")
 	await inspect_layout("materials")
+	if not await inspect_utilities(): return false
 	var old: Button = page.recipes.get_child(0)
 	page.list_scroll.scroll_vertical = 10000
 	await layout()
@@ -487,7 +522,7 @@ func run() -> void:
 			finish()
 			return
 	var id := "%d-%d-%d" % [int(Time.get_unix_time_from_system()), OS.get_process_id(), Time.get_ticks_usec()]
-	folder = ProjectSettings.globalize_path("res://../target/r5-e2b-validation/runs").path_join(id)
+	folder = ProjectSettings.globalize_path("res://../target/r6-e1-validation/ui").path_join(id)
 	print("CRAFTING_UI_RUN=", folder, " USER=", OS.get_user_data_dir())
 	if not check(not DirAccess.dir_exists_absolute(folder) and DirAccess.make_dir_recursive_absolute(folder) == OK, "fresh directory"):
 		finish()

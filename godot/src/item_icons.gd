@@ -294,8 +294,81 @@ static func _drum(c: Control, radius: float, height: float) -> void:
 	c.draw_rect(Rect2(-radius*0.75,-height,radius*0.3,2*height), Color(Palette.PAPER, 0.56))
 	_ellipse(c, Vector2(0,-height), cap, Palette.PAPER)
 
+static func _generator(c: Control) -> void:
+	c.draw_rect(Rect2(-11,-14,7,4), STEEL)
+	c.draw_rect(Rect2(-12,-11,21,6), HOT)
+	c.draw_rect(Rect2(-12,-11,21,2), HOT.lightened(0.45))
+	c.draw_rect(Rect2(-16,-8,32,21), DARK)
+	c.draw_rect(Rect2(-13,-7,26,17), Color("ec762a"))
+	c.draw_rect(Rect2(-13,-7,26,2), HOT.lightened(0.36))
+	c.draw_rect(Rect2(-11,-3,13,11), Palette.INK)
+	for y in [-2,1,4]:
+		c.draw_rect(Rect2(-10,y,11,1.5), STEEL)
+	c.draw_rect(Rect2(4,-3,7,11), DARK.darkened(0.35))
+	c.draw_circle(Vector2(7.5,0.5), 2.6, BRASS)
+	c.draw_circle(Vector2(7.5,0.5), 1.4, Palette.INK)
+	c.draw_rect(Rect2(6,5,3,1.5), Color("ff6243"))
+	for x in [-16,13]:
+		c.draw_rect(Rect2(x,-10,3,22), STEEL)
+		c.draw_rect(Rect2(x,-8,3,20), DARK)
+	c.draw_rect(Rect2(-17,10,34,2), STEEL)
+
+static func _cable(c: Control) -> void:
+	var jacket := Color("394957")
+	for side in [-1,1]:
+		var y: int = -10 * side
+		c.draw_line(Vector2(0,y), Vector2(12*side,y), jacket, 5)
+		c.draw_line(Vector2(3*side,y-1), Vector2(12*side,y-1), STEEL, 1.4)
+		c.draw_line(Vector2(11*side,y), Vector2(17*side,y), Color("ef9258"), 3)
+		c.draw_line(Vector2(11*side,y-1), Vector2(17*side,y-1), Color("ffce92"), 1)
+	for x in [2,-2]:
+		var center := Vector2(x,0)
+		c.draw_arc(center, 10, 0, TAU, 36, jacket, 5, true)
+		c.draw_arc(center, 12, 0, TAU, 36, STEEL.darkened(0.25), 1.2, true)
+		c.draw_arc(center, 10, PI, 1.6*PI, 16, STEEL, 1.4, true)
+	for x in [-10,10]:
+		c.draw_rect(Rect2(x-5,-2,10,4), HOT)
+		c.draw_rect(Rect2(x-5,-2,10,1), Palette.PAPER)
+
+static func _intake(c: Control) -> void:
+	var blue := Color("277fc6")
+	c.draw_rect(Rect2(-6,-16,12,7), STEEL, false, 2)
+	c.draw_rect(Rect2(4,-7,11,6), STEEL)
+	c.draw_rect(Rect2(13,-9,3,10), DARK)
+	_ellipse(c, Vector2(15,-4), Vector2(1.6,3), Palette.INK)
+	c.draw_rect(Rect2(-10,-10,19,11), blue)
+	_ellipse(c, Vector2(-0.5,-10), Vector2(9.5,2.5), COOL)
+	c.draw_rect(Rect2(-7,-10,3,10), COOL)
+	c.draw_rect(Rect2(-9,0,17,15), Palette.INK)
+	for x in [-8,-4,0,4]:
+		c.draw_rect(Rect2(x,0,2,14), STEEL)
+	for y in [0,7,13]:
+		c.draw_rect(Rect2(-10,y,19,2.5), COOL if y == 7 else blue)
+
+static func _purifier(c: Control) -> void:
+	c.draw_rect(Rect2(-17,-12,34,5), BRASS)
+	c.draw_rect(Rect2(-13,-13,26,7), Palette.PAPER)
+	for x in [-7,7]:
+		_ellipse(c, Vector2(x,13), Vector2(5,2.5), STEEL)
+		c.draw_rect(Rect2(x-5,-6,10,19), STEEL)
+		c.draw_rect(Rect2(x-5,-6,8,19), Palette.PAPER)
+		c.draw_rect(Rect2(x-6,-7,12,4), Color("246eb7"))
+		c.draw_rect(Rect2(x-5,10,10,2), COOL)
+		c.draw_rect(Rect2(x-2,-1,4,8), COOL if x < 0 else ENAMEL)
+	c.draw_circle(Vector2(0,-11), 5, DARK)
+	c.draw_circle(Vector2(0,-11), 3.5, Palette.PAPER)
+	c.draw_line(Vector2(-1,-10), Vector2(2,-13), Color("bb3929"), 1.7, true)
+
 static func _equipment(c: Control, key: String) -> bool:
 	match key:
+		"exa:utility/generator":
+			_generator(c)
+		"exa:utility/cable":
+			_cable(c)
+		"exa:utility/intake":
+			_intake(c)
+		"exa:utility/purifier":
+			_purifier(c)
 		"exa:column", "exa:reflux_column":
 			c.draw_rect(Rect2(-10,12,20,4), DARK)
 			c.draw_rect(Rect2(-14,-1,12,4), BRASS)

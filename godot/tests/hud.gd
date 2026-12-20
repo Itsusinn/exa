@@ -24,8 +24,31 @@ func draw_catalogue(canvas: Control, ids: Array) -> void:
 		var rect := Rect2((drawn % 8) * 48, floori(drawn / 8.0) * 48, 40, 40)
 		check(Icons.draw_icon(canvas, {"item_id":id, "name":"重命名"}, rect), "missing icon " + id)
 		drawn += 1
-	check(not Icons.draw_icon(canvas, {"item_id":"future:unknown","name":"储罐"}, Rect2(0,260,36,36)), "name cannot choose icon")
-	check(not Icons.draw_icon(canvas, {}, Rect2(0,300,36,36)), "empty slot")
+	check(not Icons.draw_icon(canvas, {"item_id":"future:unknown","name":"储罐"}, Rect2(336,336,40,40)), "name cannot choose icon")
+	check(not Icons.draw_icon(canvas, {}, Rect2(288,336,40,40)), "empty slot")
+
+func check_equipment(items: Array) -> void:
+	var original := state
+	state = state.duplicate()
+	state.inventory_slots = state.inventory_slots.duplicate()
+	for i in items.size():
+		var entry: Dictionary = items[i]
+		state.inventory_slots[i+1] = {"item_id":entry.id, "name":"renamed", "quantity":1,
+			"mass_g":entry.mass_g, "volume_ml":entry.volume_ml, "stack_limit":entry.stack_limit}
+	await layout()
+	hud.panel.filters[2].pressed.emit()
+	check(hud.panel.filters[2].text == "设备" and not hud.panel.player_slots[0].matches, "equipment excludes tool")
+	for i in items.size():
+		state = state.duplicate()
+		state.selected_slot = i+1
+		await layout()
+		var expected: String = items[i].name
+		check(hud.held_name.text == expected and hud.panel.item_name.text == expected
+			and hud.panel.origin.text.ends_with("设备") and hud.panel.player_slots[i+1].matches,
+			"equipment filter, hotbar and bag " + expected)
+	hud.panel.filters[0].pressed.emit()
+	state = original
+	await layout()
 
 func layout() -> void:
 	for i in 4:
@@ -147,18 +170,20 @@ func check_scale() -> void:
 	await layout()
 
 func run() -> void:
-	var folder := ProjectSettings.globalize_path("res://../target/hud-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+	var folder := ProjectSettings.globalize_path("res://../target/r6-e1-validation/hud-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(folder)
 	for key in ["SETTINGS","IDENTITY","CERT","SAVE","COLUMN_DESIGN"]:
 		OS.set_environment("EXA_"+key+"_PATH",folder.path_join(key+".cfg"))
 	var ids := []
-	var counts := {"blocks":31, "equipment":12, "supplies":7, "crafting":4}
+	var equipment := []
+	var counts := {"blocks":31, "equipment":16, "supplies":7, "crafting":4}
 	for file in counts:
 		var definitions: Array = JSON.parse_string(FileAccess.get_file_as_string("res://../server/assets/items/%s.json" % file))
 		check(definitions.size() == counts[file], "catalogue size " + file)
 		for entry in definitions:
 			check(not ids.has(entry.id), "duplicate ID " + entry.id)
 			ids.append(entry.id)
+			if entry.id == "exa:pump" or entry.id.begins_with("exa:utility/"): equipment.append(entry)
 			var expected: String = {"exa:field_supplies":"野外补给", "exa:supplies":"补给品"}.get(entry.id,entry.name)
 			check(Display.item_name({"item_id":entry.id,"name":"renamed"}) == expected,"localized " + entry.id)
 			var group: String = {"blocks":"方块","equipment":"设备"}.get(file,"")
@@ -176,7 +201,7 @@ func run() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await process_frame
-	check(drawn == 54 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
+	check(drawn == 58 and equipment.size() == 5 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
 	for pair in [[12,Palette.DANGER],[13,Palette.ACCENT],[30,Palette.ACCENT],[31,Palette.GOOD]]:
 		check(Slot.condition_color({"durability":pair[0], "durability_max":60}) == pair[1], "tool condition at %d" % pair[0])
 	canvas.queue_free()
@@ -223,6 +248,7 @@ func run() -> void:
 	await layout()
 	check(hud.held_name.text.contains("撬棍") and hud.panel.item_name.text == "撬棍", "same translated tool name")
 	check(not hud.panel.filters.back().visible and not hud.panel.carry.text.contains("不全"), "complete catalogue hides missing-data notice")
+	await check_equipment(equipment)
 	var slot_rect: Rect2 = hud.panel.player_slots[9].get_global_rect()
 	state = state.duplicate()
 	state.inventory_slots = state.inventory_slots.duplicate()

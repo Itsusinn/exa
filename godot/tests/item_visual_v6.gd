@@ -6,6 +6,7 @@ const View = preload("res://src/first_person_view.gd")
 const Glove = preload("res://src/first_person_glove.gd")
 const TOOLS := ["exa:craft/stone_knife", "exa:craft/stone_hammer"]
 const GOODS := ["exa:craft/cloth", "exa:craft/scrap", "exa:road/step", "exa:road/landing"]
+const UTILITIES := ["exa:utility/generator", "exa:utility/cable", "exa:utility/intake", "exa:utility/purifier"]
 var failed := false
 
 func check(ok: bool, message: String) -> void:
@@ -25,8 +26,9 @@ func run() -> void:
 	var seen := {}
 	var ids := {}
 	var materials := {}
+	var designs := {}
 	var folder := ProjectSettings.globalize_path("res://").path_join("../server/assets/items")
-	var counts := {"blocks.json":31, "equipment.json":12, "supplies.json":7, "crafting.json":4}
+	var counts := {"blocks.json":31, "equipment.json":16, "supplies.json":7, "crafting.json":4}
 	for file in counts:
 		var definitions: Array = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join(file)))
 		check(definitions.size() == counts[file], "definition count " + file)
@@ -41,6 +43,15 @@ func run() -> void:
 			check(not seen.has(mesh), id + " distinct mesh")
 			seen[mesh] = true
 			check(mesh.get_surface_count() == 1 and mesh.surface_get_array_index_len(0) in range(3, 2401), id + " bounded geometry")
+			var arrays := mesh.surface_get_arrays(0)
+			var design := [arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_COLOR], arrays[Mesh.ARRAY_INDEX]]
+			check(not designs.has(design), id + " distinct geometry or paint")
+			designs[design] = id
+			if file == "equipment.json":
+				check(id in Models.EQUIPMENT and mesh.surface_get_material(0) == Models.for_item("exa:pump").surface_get_material(0),
+					id + " shared equipment finish")
+			if id in UTILITIES:
+				print("UTILITY_MODEL ", id, " vertices=", mesh.surface_get_array_len(0), " indices=", mesh.surface_get_array_index_len(0))
 			materials[mesh.surface_get_material(0)] = true
 			var bounds := mesh.get_aabb()
 			check(is_equal_approx(bounds.get_longest_axis_size(), 1.0), id + " normalized")
@@ -71,7 +82,8 @@ func run() -> void:
 			check(model.mesh == null and not visual.is_processing(), "empty hand")
 			visual.set_item(id, true)
 			check(model.mesh == mesh and visual.get_child_count() == 1, id + " reuse")
-	check(ids.size() == 54 and seen.size() == 54 and materials.size() == 2, "catalogue coverage and shared materials")
+	check(ids.size() == 58 and seen.size() == 58 and designs.size() == 58 and materials.size() == 2,
+		"catalogue coverage and shared materials")
 	for id in TOOLS + GOODS:
 		check(ids.has(id), "missing " + id)
 		var paint := Models.for_item(id).surface_get_material(0) as StandardMaterial3D
@@ -97,14 +109,14 @@ func check_poses() -> void:
 	for detailed in [true,false]:
 		var view := View.new(detailed)
 		camera.add_child(view)
-		for id in TOOLS + GOODS:
+		for id in TOOLS + GOODS + UTILITIES:
 			var item_margin := INF
 			state.inventory_slots[0] = {"item_id":id,"quantity":1}
 			view.present(state,true,0.5)
 			var part := view._held_mesh
 			var pose := Glove.Pose.GRIP if id in TOOLS else Glove.Pose.SUPPORT
 			check(view._glove.mesh == Glove.model(pose,detailed) and part.mesh == Models.for_item(id), id + " pose")
-			if id in GOODS:
+			if id in GOODS or id in UTILITIES:
 				var bottom := (view._item.transform * part.mesh.get_aabb()).position.y
 				check(bottom > 0 and bottom <= 0.04, id + " resting on palm")
 			else:

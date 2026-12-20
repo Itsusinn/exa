@@ -5,6 +5,16 @@ const LOGS := {
 	"exa:plank_from_birch_log": "exa:birch_wood",
 	"exa:plank_from_pine_log": "exa:pine_wood",
 }
+const UTILITIES := {
+	"exa:utility_tank": ["exa:tank", "储罐", 1],
+	"exa:utility_pipe": ["exa:pipe", "管道", 8],
+	"exa:utility_pump": ["exa:pump", "泵", 1],
+	"exa:utility_valve": ["exa:valve", "阀门", 1],
+	"exa:utility_generator": ["exa:utility/generator", "燃料发电机", 1],
+	"exa:utility_cable": ["exa:utility/cable", "电缆", 12],
+	"exa:utility_intake": ["exa:utility/intake", "取水机", 1],
+	"exa:utility_purifier": ["exa:utility/purifier", "净水器", 1],
+}
 
 var failed := false
 var scene: Node3D
@@ -85,8 +95,22 @@ func matches_crowbar(row: Dictionary) -> bool:
 func check_initial_catalog() -> bool:
 	var catalog := bridge.craft_catalog()
 	var rows: Array = catalog.get("rows", [])
-	if not check(catalog.get("ok", false) and catalog.recipe_count == 25 and rows.size() == 25,
-		"authoritative survival catalog contains exactly 25 recipe rows"): return false
+	if not check(catalog.get("ok", false) and catalog.recipe_count == 33 and rows.size() == 33
+		and rows.filter(func(row): return row.operation_type == "craft").size() == 23,
+		"authoritative survival catalog contains exactly 33 recipe rows including 23 crafts"): return false
+	var found := {}
+	for row in rows:
+		if not row.recipe_id.begins_with("exa:utility_"): continue
+		if not check(UTILITIES.has(row.recipe_id) and not found.has(row.recipe_id)
+			and row.operation_type == "craft" and not row.requires_target and row.outputs.size() == 1,
+			"unique equipment craft " + row.recipe_id): return false
+		var output: Dictionary = row.outputs[0]
+		var expected: Array = UTILITIES[row.recipe_id]
+		found[row.recipe_id] = true
+		check([output.item_id, output.name, output.quantity] == expected and not output.new_instance
+			and row.outputs_text == "%s ×%d" % [expected[1], expected[2]] and row.skill == "机械",
+			"%s produces %s" % [row.recipe_id, row.outputs_text])
+	check(found.size() == UTILITIES.size(), "all eight equipment recipes")
 	var targets := rows.filter(func(row): return row.requires_target)
 	var dismantles := targets.filter(func(row): return row.operation_type == "dismantle")
 	check(targets.size() == 10 and dismantles.size() == 8 and no_choices(dismantles)
@@ -188,7 +212,7 @@ func cancel_craft() -> bool:
 	var pending := bridge.craft_state()
 	var rows: Array = bridge.craft_catalog().get("rows", [])
 	if not check(pending.pending_id == started.request_id and pending.cancel_ticket > 0
-		and rows.size() == 25 and rows.any(func(row): return not row.targets.is_empty())
+		and rows.size() == 33 and rows.any(func(row): return not row.targets.is_empty())
 		and no_choices(rows) and not bridge.craft_prepare(choice).ok,
 		"pending start has cancellation and no usable row or nested ticket"): return false
 	var canceled := bridge.craft_cancel(pending.cancel_ticket)
@@ -273,7 +297,7 @@ func survival() -> bool:
 
 func run() -> void:
 	var run_id := "%d-%d-%d" % [int(Time.get_unix_time_from_system()), OS.get_process_id(), Time.get_ticks_usec()]
-	folder = ProjectSettings.globalize_path("res://../target/r5-e1-validation/runs").path_join(run_id)
+	folder = ProjectSettings.globalize_path("res://../target/r6-e1-validation/bridge").path_join(run_id)
 	print("CRAFTING_RUN=", folder, " USER=", OS.get_user_data_dir())
 	if DirAccess.dir_exists_absolute(folder) or DirAccess.make_dir_recursive_absolute(folder) != OK:
 		check(false, "cannot create fresh isolated test folder")
