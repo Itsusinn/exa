@@ -19,6 +19,8 @@ var _wheels: Array[MeshInstance3D] = []
 var _durability := PackedInt32Array([-1, -1, -1, -1, -1])
 var _vehicle_id := 0
 var _yaw := 0.0
+var _restarted := true
+var _travel := 0.0
 
 func _init() -> void:
 	if _shared != null:
@@ -49,6 +51,8 @@ func reset() -> void:
 	hide()
 	_vehicle_id = 0
 	_yaw = 0.0
+	_restarted = true
+	_travel = 0.0
 	transform = Transform3D.IDENTITY
 	for i in _slots.size():
 		_install(i, -1)
@@ -66,20 +70,21 @@ func sync_vehicle(id: int, anchor: Vector3, yaw: float, durability: PackedInt32A
 		if hp < -1 or hp > 100:
 			return false
 	var delta := anchor - position
-	var restart := snap or id != _vehicle_id or delta.length_squared() > 4.0
+	_restarted = snap or id != _vehicle_id or delta.length_squared() > 4.0
 	var heading := lerp_angle(_yaw, yaw, 0.5)
-	var travel := delta.dot(Vector3(sin(heading), 0, -cos(heading)))
+	_travel = 0.0 if _restarted else delta.dot(Vector3(sin(heading), 0, -cos(heading)))
+	if is_zero_approx(_travel): _travel = 0.0
 	for i in _slots.size():
-		var replaced := restart or _durability[i] < 0 or durability[i] < 0
+		var replaced := _restarted or _durability[i] < 0 or durability[i] < 0
 		_install(i, durability[i])
 		if i >= 2: continue
 		for j in range(i*2, i*2+2):
 			var wheel := _wheels[j]
 			if replaced:
 				wheel.rotation.x = 0.0
-			elif not is_zero_approx(travel):
+			elif _travel != 0.0:
 				# For -Z motion the bottom of the tyre moves towards +Z.
-				wheel.rotation.x = wrapf(wheel.rotation.x - travel / RADIUS, -PI, PI)
+				wheel.rotation.x = wrapf(wheel.rotation.x - _travel / RADIUS, -PI, PI)
 	_vehicle_id = id
 	_yaw = yaw
 	position = anchor
@@ -87,8 +92,8 @@ func sync_vehicle(id: int, anchor: Vector3, yaw: float, durability: PackedInt32A
 	show()
 	return true
 
-func _install(slot: int, hp: int) -> void:
-	if hp == _durability[slot]: return
+func _install(slot: int, hp: int, force := false) -> void:
+	if not force and hp == _durability[slot]: return
 	_durability[slot] = hp
 	var finish := Finish.SOUND if hp == 100 else Finish.WORN
 	if hp == 0: finish = Finish.BROKEN

@@ -1,7 +1,10 @@
 extends RefCounted
 ## One library per live fleet. Each rigid piece is one indexed surface.
 ## Workshop dimensions below are centimetres relative to its own mount.
-enum Piece { FRAME, STANDS, BEAM, WHEEL, SEAT, ENGINE, CARGO }
+enum Piece { FRAME, STANDS, BEAM, WHEEL, SEAT, ENGINE, CARGO, RIDING_SEAT, CRANK, PEDAL }
+const SPINDLE := Vector3(0,0.12,-0.31)
+const THROW := Vector3(0.17,0.06,0)
+const GRIP := Vector3(0.26,0.83,-0.42)
 enum Finish { SOUND, WORN, BROKEN }
 const STEEL := Color("aabcc2")
 const IRON := Color("394951")
@@ -46,6 +49,11 @@ func piece(kind: Piece, finish := Finish.SOUND) -> ArrayMesh:
 		Piece.BEAM: _beam()
 		Piece.WHEEL: _wheel()
 		Piece.SEAT: _seat()
+		Piece.RIDING_SEAT: _seat(true)
+		Piece.CRANK: _crank()
+		Piece.PEDAL:
+			_box(Vector3.ZERO, Vector3(12,4,10), RUBBER)
+			_box(Vector3(0,0,-5.2), Vector3(9,2,0.5), BRASS)
 		Piece.ENGINE: _engine()
 		Piece.CARGO: _cargo()
 	var arrays := []
@@ -150,7 +158,12 @@ func _wheel() -> void:
 		if _finish == Finish.BROKEN:
 			_box(Vector3(side*9.5,9,9), Vector3(1,18,4), RUST, Basis(Vector3.RIGHT,0.78))
 
-func _seat() -> void:
+func _crank() -> void:
+	for side in [-1, 1]:
+		_box(Vector3(side*5,side*3,0), Vector3(2,8,2), STEEL)
+		_tube(Vector3(side*9,side*6,0), 2, 8, BRASS, X_AXIS)
+
+func _seat(riding := false) -> void:
 	var broken := _finish == Finish.BROKEN
 	_box(Vector3(0,3,7), Vector3(40,6,32), IRON)
 	_tube(Vector3(0,17,7), 13, 22, STEEL)
@@ -165,7 +178,19 @@ func _seat() -> void:
 		_box(Vector3(0,46+i*12,23), Vector3(44,11,5), HIDE)
 	_box(Vector3(0,79,24), Vector3(47,6,11), EDGE if not broken else RUST)
 	# Crankset and raised grips, leaving the centre open for legs and torso.
-	_tube(Vector3(0,4,-31), 11, 8, IRON)
+	_tube(Vector3(0,4,-31), 7 if riding else 11, 8, IRON)
+	if riding:
+		# Raise the telescoping bar and inset the crank arms for boot clearance.
+		_tube(Vector3(0,36,-31), 5, 72, STEEL)
+		_box(Vector3(0,72,-36.5), Vector3(5,5,16), IRON)
+		_tube(Vector3(0,77,-42), 4, 12, STEEL)
+		_tube(Vector3(0,12,-31), 5, 10, IRON, X_AXIS)
+		_tube(Vector3(0,83,-42), 4, 64, BRASS, X_AXIS)
+		for side in [-1, 1]:
+			_tube(Vector3(side*27,83,-42), 5.5, 16, RUBBER, X_AXIS)
+			_tube(Vector3(side*35,83,-42), 6, 1, BRASS, X_AXIS)
+			_tube(Vector3(side*18,83,-42), 6, 2, STEEL, X_AXIS)
+		return
 	_tube(Vector3(0,34,-31), 5, 68, STEEL)
 	_tube(Vector3(0,12,-31), 6, 23, IRON, X_AXIS)
 	_tube(Vector3(0,68,-31), 4, 64, BRASS, X_AXIS)

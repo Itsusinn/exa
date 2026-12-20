@@ -216,7 +216,7 @@ func prop(at: Vector3, size: Vector3, color: Color) -> void:
 	node.position = at
 	root.add_child(node)
 
-func gallery(car: Visual) -> void:
+func setup_gallery() -> void:
 	folder = OS.get_environment("APPDATA")
 	environment = Environment.new()
 	environment.background_mode = Environment.BG_COLOR
@@ -240,6 +240,9 @@ func gallery(car: Visual) -> void:
 	camera = Camera3D.new()
 	camera.fov = 30
 	root.add_child(camera)
+
+func gallery(car: Visual) -> void:
+	setup_gallery()
 	for count in 6:
 		var slots := PackedInt32Array()
 		for i in 5: slots.append(100 if i < count else -1)
