@@ -39,9 +39,16 @@ var container_panel: ContainerPanel
 # must never reopen a chest from an unrelated snapshot.
 var body_button: Button
 var body_page := preload("res://src/body_panel.gd").new()
+var craft_page := preload("res://src/crafting_panel.gd").new()
+var craft_button: Button
+var craft_notice: Label
+var bag_notice: Label
 var last_feedback := ""
-enum Overlay { NONE, INVENTORY, BODY, JOURNAL, REQUESTING_CHEST, CHEST }
-var overlay := Overlay.NONE
+enum Overlay { NONE, INVENTORY, BODY, JOURNAL, REQUESTING_CHEST, CHEST, CRAFT }
+var overlay := Overlay.NONE:
+	set(value):
+		if overlay == Overlay.CRAFT and value != Overlay.CRAFT: craft_page.close()
+		overlay = value
 var _requested_chest := Vector3i.ZERO
 var _requested_at := 0
 var container_open: bool:
@@ -55,10 +62,10 @@ var container_wanted: bool:
 		if value: overlay = Overlay.REQUESTING_CHEST
 		elif overlay == Overlay.REQUESTING_CHEST: overlay = Overlay.NONE
 var inventory_open: bool:
-	get: return overlay in [Overlay.INVENTORY, Overlay.BODY, Overlay.JOURNAL]
+	get: return overlay in [Overlay.INVENTORY, Overlay.BODY, Overlay.JOURNAL, Overlay.CRAFT]
 	set(value):
 		if value and overlay != Overlay.JOURNAL: overlay = Overlay.INVENTORY
-		elif not value and overlay in [Overlay.INVENTORY, Overlay.BODY, Overlay.JOURNAL]: overlay = Overlay.NONE
+		elif not value and overlay in [Overlay.INVENTORY, Overlay.BODY, Overlay.JOURNAL, Overlay.CRAFT]: overlay = Overlay.NONE
 var log_open: bool:
 	get: return overlay == Overlay.JOURNAL
 	set(value):
@@ -323,6 +330,11 @@ func _backplate(root: Control, preset: Control.LayoutPreset) -> PanelContainer:
 	return plate
 
 func _build_inventory(root: Control) -> void:
+	craft_notice = label(root, "", Palette.BODY)
+	craft_notice.add_theme_stylebox_override("normal", Palette.caption_plate())
+	craft_notice.position = Vector2(16, 16)
+	craft_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	craft_notice.hide()
 	inventory_layer = PanelContainer.new()
 	inventory_layer.custom_minimum_size.x = 832
 	root.add_child(inventory_layer)
@@ -338,12 +350,17 @@ func _build_inventory(root: Control) -> void:
 	container_panel = panel
 	panel.carry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(panel.carry)
+	craft_button = button(header, "制作  C", toggle_craft)
 	body_button = button(header, "身体  B", toggle_body)
 	log_button = button(header, "行动记录与聊天", _toggle_journal)
 	inventory_close = button(header, "关闭  Esc", container_close_requested.emit)
 	inventory_close.theme_type_variation = Palette.QUIET
 	inventory_close.custom_minimum_size.x = 96
+	bag_notice = label(content, "", Palette.BODY)
+	bag_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bag_notice.hide()
 	content.add_child(panel)
+	content.add_child(craft_page)
 	content.add_child(body_page)
 	body_page.hide()
 
@@ -399,6 +416,15 @@ func chest_should_close(snapshot: Dictionary, now: int) -> bool:
 			return snapshot.get("position") != _requested_chest
 	return false
 
+func toggle_craft() -> void:
+	if not craft_button.is_visible_in_tree() or not craft_page.accepts_input.is_valid() or not craft_page.accepts_input.call(): return
+	if overlay == Overlay.CRAFT:
+		overlay = Overlay.INVENTORY
+	elif overlay == Overlay.INVENTORY:
+		panel.clear_selection()
+		overlay = Overlay.CRAFT
+	feedback.reveal(inventory_layer)
+
 func toggle_body() -> void:
 	if overlay == Overlay.BODY:
 		overlay = Overlay.INVENTORY
@@ -420,6 +446,9 @@ func close_communications() -> void:
 func _layout_inventory(viewport_size: Vector2) -> void:
 	var warning_space := survival_notice.size.y if survival_notice.visible else 0.0
 	var available := viewport_size - Vector2(32, warning_space + 32)
+	inventory_layer.custom_minimum_size.x = clampf(available.x, 700, 872) if craft_page.visible else 832
+	if craft_page.visible:
+		craft_page.columns.custom_minimum_size.y = clampf(available.y - 216, 196, 368)
 	inventory_layer.reset_size()
 	var extent := inventory_layer.size
 	var factor := minf(1.0, minf(available.x / extent.x, available.y / extent.y))
@@ -581,6 +610,10 @@ func _changed_stack(slots: Array) -> void:
 
 func reset_feedback() -> void:
 	feedback.reset()
+	if overlay == Overlay.CRAFT: overlay = Overlay.NONE
+	craft_page.reset()
+	craft_notice.hide()
+	bag_notice.hide()
 	needs_request = 0
 	last_feedback = ""
 	body_page.selected = 0
@@ -589,6 +622,29 @@ func reset_feedback() -> void:
 	hurt_until = 0
 	held_until = 0
 	last_selected_slot = -1
+
+func _update_craft(state: Dictionary, playing: bool, viewport_size: Vector2) -> void:
+	var crafting: Dictionary = {}
+	if state.ready and state.get("connected", false) and state.game_mode == "survival" and not state.demo and is_instance_valid(craft_page.bridge):
+		crafting = craft_page.bridge.craft_state()
+	var allowed: bool = crafting.get("available", false) and crafting.life_generation == state.life_generation
+	if overlay == Overlay.CRAFT and (not allowed or not playing): overlay = Overlay.NONE
+	if allowed: craft_page.update_view(crafting, overlay == Overlay.CRAFT)
+	elif not craft_page.view.is_empty(): craft_page.reset()
+	craft_button.visible = allowed and playing and overlay in [Overlay.INVENTORY, Overlay.CRAFT]
+	craft_button.text = "返回背包  C" if overlay == Overlay.CRAFT else "制作  C"
+	craft_button.theme_type_variation = Palette.QUIET if overlay == Overlay.CRAFT else Palette.PRIMARY
+	var notify := allowed and playing and not craft_page.visible and craft_page.status.visible
+	craft_notice.visible = notify and hotbar.visible
+	bag_notice.visible = notify and (inventory_open or container_open)
+	if craft_notice.visible or bag_notice.visible:
+		var notice := craft_notice if craft_notice.visible else bag_notice
+		var suffix := "    Tab → C 取消" if craft_notice.visible and crafting.cancel_ticket > 0 else ""
+		notice.text = craft_page.status.text + suffix
+		var tint := craft_page.status.get_theme_color("font_color")
+		if notice.get_theme_color("font_color") != tint: notice.add_theme_color_override("font_color", tint)
+		if craft_notice.visible:
+			craft_notice.size = Vector2(minf(464, viewport_size.x - 288), 0)
 
 func update_state(state: Dictionary, captured: bool) -> void:
 	if (previous_generation != state.generation or previous_life != state.life_generation
@@ -599,6 +655,8 @@ func update_state(state: Dictionary, captured: bool) -> void:
 		previous_player = state.player_id
 	death_screen.visible = state.ready and state.get("dead",false) and not menu.visible
 	if death_screen.visible:
+		craft_notice.hide()
+		bag_notice.hide()
 		mouse_hint.hide()
 		var pos: Vector3 = state.body_position
 		death_details.text = "第 %d 天  %02d:%02d     ·     X %.1f   Y %.1f   Z %.1f" % [state.death_day,state.death_hour,state.death_minute,pos.x,pos.y,pos.z]
@@ -626,6 +684,7 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	reticle.visible = captured and hotbar.visible
 	if state.ready: _update_hotbar(state, viewport_size)
 	_update_vitals(state, viewport_size)
+	_update_craft(state, playing, viewport_size)
 	var can_read := playing and inventory_open
 	if not can_read:
 		log_open = false
@@ -633,19 +692,22 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	var opening_log := log_open and not communications.visible
 	communications.visible = log_open
 	panel.visible = playing and overlay in [Overlay.INVENTORY, Overlay.CHEST]
-	body_button.visible = can_read and not log_open and state.get("wounds",[]).size() == 6 and state.game_mode == "survival" and not state.demo
+	body_button.visible = can_read and not log_open and not craft_page.visible and state.get("wounds",[]).size() == 6 and state.game_mode == "survival" and not state.demo
 	body_page.visible = body_button.visible and overlay == Overlay.BODY
 	body_button.text = "返回背包  B" if body_page.visible else "身体  B"
-	inventory_layer.visible = panel.visible or log_open or body_page.visible
+	inventory_layer.visible = panel.visible or log_open or body_page.visible or craft_page.visible
 	panel.carry.visible = panel.visible
 	log_button.visible = can_read
-	inventory_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL if log_open else Control.SIZE_FILL
-	inventory_title.text = "行动记录" if log_open else (state.container.get("name","箱子") if container_open else "随身物品")
+	inventory_title.size_flags_horizontal = Control.SIZE_FILL if panel.visible else Control.SIZE_EXPAND_FILL
 	log_button.text = "返回背包" if log_open else ("行动记录" if state.demo else "行动记录与聊天")
 	if body_page.visible:
-		inventory_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		inventory_title.text = "身体状况"
 		body_page.update_view(state)
+	elif craft_page.visible:
+		var job: String = craft_page.view.profession
+		inventory_title.text = "随身制作" if job.is_empty() else "随身制作   ·   " + job
+	else:
+		inventory_title.text = "行动记录" if log_open else (state.container.get("name","箱子") if container_open else "随身物品")
 	if panel.visible: panel.update_view(state,container_open)
 	else: panel.clear_selection()
 	if inventory_layer.visible:

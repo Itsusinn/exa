@@ -120,6 +120,11 @@ func _ready() -> void:
 	_setup_world()
 	hud = HudScript.new()
 	add_child(hud)
+	hud.craft_page.bridge = bridge
+	hud.craft_page.accepts_input = func() -> bool:
+		return focused and flow == Flow.WORLD and state.get("ready", false) and state.get("connected", false) \
+			and not state.get("dead", false) and not hud.menu.visible and not hud.equipment_open \
+			and hud.overlay in [HudScript.Overlay.INVENTORY, HudScript.Overlay.CRAFT] and not captured
 	industry = IndustryView.new()
 	industry.name = "Industry"
 	add_child(industry)
@@ -496,6 +501,7 @@ func _release_mouse() -> void:
 
 func _focus_lost() -> void:
 	focused = false
+	if hud.overlay == HudScript.Overlay.CRAFT: _close_inventory()
 	hud.feedback.set_focused(false)
 	_close_distillation()
 	if is_instance_valid(bridge): bridge.cancel_pipe_route()
@@ -615,6 +621,12 @@ func _input(event: InputEvent) -> void:
 					hud.menu.in_game = true
 					hud.menu.show_page("pause")
 			get_viewport().set_input_as_handled()
+		elif focused and hud.craft_button.is_visible_in_tree() and event.keycode == KEY_C:
+			hud.toggle_craft()
+			get_viewport().set_input_as_handled()
+		elif focused and hud.craft_page.is_visible_in_tree() and event.keycode == KEY_F6:
+			_cycle_panel(hud.inventory_layer, event.shift_pressed)
+			get_viewport().set_input_as_handled()
 		elif focused and hud.body_button.is_visible_in_tree() and event.keycode == KEY_B:
 			hud.toggle_body()
 			get_viewport().set_input_as_handled()
@@ -627,6 +639,8 @@ func _input(event: InputEvent) -> void:
 			elif distillation.opened:
 				var scroll: ScrollContainer = distillation.scroll
 				scroll.scroll_vertical += direction * int(scroll.size.y - 40)
+			elif hud.craft_page.is_visible_in_tree():
+				hud.craft_page.scroll_page(direction)
 			elif hud.menu.visible and hud.menu.page == "settings":
 				hud.menu.page_settings(direction)
 			elif hud.communications.is_visible_in_tree():
