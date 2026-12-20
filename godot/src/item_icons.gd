@@ -37,6 +37,7 @@ const BRASS := Color("daaa62")
 const COOL := Color("73c3de")
 const HOT := Color("ed9144")
 const ENAMEL := Color("468e81")
+const ROAD_DEPTH := {"exa:road/step":0.5, "exa:road/landing":1.0}
 
 # One 36-unit drawing, lit from the upper left. CanvasItem retains the commands
 # until the slot changes. Return false when the server supplies an unknown ID.
@@ -49,6 +50,14 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bo
 	var known := true
 	if BLOCKS.has(key):
 		_block(canvas, key, BLOCKS[key])
+	elif ROAD_DEPTH.has(key):
+		_road(canvas, ROAD_DEPTH[key])
+	elif key == "exa:craft/cloth":
+		_cloth(canvas)
+	elif key == "exa:craft/scrap":
+		_scrap(canvas)
+	elif key in ["exa:craft/stone_knife", "exa:craft/stone_hammer"]:
+		_stone_tool(canvas, key == "exa:craft/stone_hammer")
 	elif FURNITURE.has(key):
 		for r in FURNITURE[key]:
 			canvas.draw_rect(Rect2(r[0],r[1],r[2],r[3]),r[4])
@@ -88,6 +97,60 @@ static func draw_icon(canvas: Control, item_data: Dictionary, rect: Rect2) -> bo
 			canvas.draw_string(Palette.technical_font(), Vector2(-7, 7), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Palette.PAPER)
 	canvas.draw_set_transform(Vector2.ZERO)
 	return known
+
+static func _road(c: Control, depth: float) -> void:
+	var gravel: Color = BLOCKS["exa:gravel"]
+	var width := Vector2(16,8)
+	var side := Vector2(16,-8) * depth
+	var down := Vector2(0,9)
+	var a := -(width + side + down) * 0.5
+	var b := a + width
+	c.draw_colored_polygon([a,b,b+down,a+down], gravel)
+	c.draw_colored_polygon([b,b+side,b+side+down,b+down], gravel.darkened(0.34))
+	c.draw_colored_polygon([a,a+side,b+side,b], gravel.lightened(0.32))
+	for i in 5:
+		var p := a + width * (0.2 + i * 0.15) + side * (0.32 if i % 2 else 0.7)
+		c.draw_rect(Rect2(p-Vector2(1,1),Vector2(3,2)), gravel if i % 2 else gravel.lightened(0.65))
+
+static func _cloth(c: Control) -> void:
+	for i in 3:
+		var y := 7 - i * 5
+		c.draw_line(Vector2(-13,y),Vector2(13,y),Color("405565"),6)
+		c.draw_line(Vector2(-13,y-1),Vector2(13,y-1),Color("84a7ba"),4)
+		c.draw_circle(Vector2(-13 if i % 2 else 13,y-1),2.5,Color("abcada"))
+	c.draw_colored_polygon([Vector2(-13,-6),Vector2(-6,-13),Vector2(15,-13),Vector2(13,-6)],Color("bdd6dd"))
+	c.draw_line(Vector2(-8,-6),Vector2(-2,-13),Color("588098"),3)
+	c.draw_line(Vector2(-8,-6),Vector2(-8,-1),Color("476878"),3)
+	for x in range(-5,13,4):
+		c.draw_line(Vector2(x,-4),Vector2(x+2,-4),Palette.PAPER,1.5)
+
+static func _scrap(c: Control) -> void:
+	var rust := Color("bd6745")
+	c.draw_colored_polygon([Vector2(-15,5),Vector2(6,-13),Vector2(16,-7),Vector2(1,12)],rust)
+	c.draw_polyline([Vector2(-14,4),Vector2(-5,-10),Vector2(1,1),Vector2(14,-6)],DARK,8,true)
+	c.draw_polyline([Vector2(-15,2),Vector2(-5,-12),Vector2(1,-1),Vector2(14,-8)],STEEL,6,true)
+	c.draw_polyline([Vector2(-16,1),Vector2(-5,-14),Vector2(1,-3),Vector2(13,-10)],Color("edf5f2"),1.7,true)
+	c.draw_circle(Vector2(9,-5),2.1,DARK)
+
+static func _stone_tool(c: Control, hammer: bool) -> void:
+	var end := Vector2(-12,13)
+	var neck := Vector2(5,-8) if hammer else Vector2(-2,2)
+	c.draw_line(end,neck,Color("835138"),6,true)
+	c.draw_line(end-Vector2.ONE,neck-Vector2.ONE,Color("daa56a"),3,true)
+	if hammer:
+		c.draw_colored_polygon([Vector2(-7,-8),Vector2(0,-16),Vector2(5,-16),Vector2(16,-7),
+			Vector2(16,-2),Vector2(10,4),Vector2(5,3)],Color("78818a"))
+		c.draw_colored_polygon([Vector2(-7,-8),Vector2(0,-16),Vector2(5,-16),Vector2(0,-7)],STEEL)
+		c.draw_colored_polygon([Vector2(6,3),Vector2(16,-7),Vector2(16,-2),Vector2(10,4)],Color("45505a"))
+		for x in [-1,3]:
+			c.draw_line(Vector2(x,-3),Vector2(x+7,-12),Color("f0c987"),2.5,true)
+	else:
+		var tip := Vector2(15,-16)
+		c.draw_colored_polygon([Vector2(-5,0),Vector2(1,-10),tip,Vector2(9,-3),Vector2(1,5)],STEEL)
+		c.draw_colored_polygon([Vector2(-3,2),Vector2(4,-7),tip,Vector2(9,-3),Vector2(1,5)],Color("576675"))
+		c.draw_polyline([Vector2(1,5),Vector2(9,-3),tip],Color("e1eded"),2,true)
+		for x in [-6,-3]:
+			c.draw_line(Vector2(x-2,-x-5),Vector2(x+4,-x),Color("f0c987"),2,true)
 
 static func _block(c: Control, key: String, base: Color) -> void:
 	var top := base.lightened(0.26)

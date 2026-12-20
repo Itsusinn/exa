@@ -122,11 +122,17 @@ func _equip(id: String) -> void:
 		_glove.mesh = Glove.model(Glove.Pose.RELAXED, _detailed)
 		return
 	_item.set_item(id,true)
-	if id == "exa:crowbar":
+	if id in ["exa:crowbar","exa:craft/stone_knife","exa:craft/stone_hammer"]:
 		_glove.mesh = Glove.model(Glove.Pose.GRIP, _detailed)
 		_item.position = Vector3(-0.055,0.03,0.015) if _detailed else Vector3.ZERO
-		_item.rotation_degrees = Vector3(-11,42,2) if _detailed else Vector3(-17,34,5)
-		_item.scale = Vector3.ONE * 3.65
+		if id == "exa:crowbar":
+			_item.rotation_degrees = Vector3(-11,42,2) if _detailed else Vector3(-17,34,5)
+			_item.scale = Vector3.ONE * 3.65
+		else:
+			var hammer := id == "exa:craft/stone_hammer"
+			_item.rotation_degrees = Vector3(-10,-36 if hammer else -12,12 if _detailed else 3)
+			var hammer_length := 2.65 if _detailed else 2.35
+			_item.scale = Vector3.ONE * (hammer_length if hammer else 2.24)
 	else:
 		_glove.mesh = Glove.model(Glove.Pose.SUPPORT, _detailed)
 		var supply := id in ["exa:supplies","exa:field_supplies","exa:ration","exa:berries","exa:drinking_water"]

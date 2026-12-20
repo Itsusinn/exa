@@ -1,6 +1,7 @@
 extends RefCounted
 ## One mesh surface per miniature, shared between inventory changes and drops.
 const Icons = preload("res://src/item_icons.gd")
+const Display = preload("res://src/item_display.gd")
 const EQUIPMENT := [
 	"exa:column", "exa:reflux_column", "exa:condenser", "exa:reboiler", "exa:tee",
 	"exa:tank", "exa:pipe", "exa:pump", "exa:valve", "exa:vessel",
@@ -27,7 +28,8 @@ var _drum := CylinderMesh.new()
 static func for_item(id: String) -> ArrayMesh:
 	if id.is_empty():
 		return null
-	if not (Icons.BLOCKS.has(id) or Icons.FURNITURE.has(id) or id in EQUIPMENT or id in ["exa:bandage", "exa:crowbar", "exa:ration", "exa:berries", "exa:drinking_water", "exa:supplies", "exa:field_supplies"]):
+	if not (Icons.BLOCKS.has(id) or Icons.FURNITURE.has(id) or Icons.ROAD_DEPTH.has(id)
+			or id in EQUIPMENT or Display.TOOL_NAMES.has(id) or Display.SUPPLY_NAMES.has(id)):
 		id = "unknown"
 	if not _cache.has(id):
 		_cache[id] = new()._build(id)
@@ -42,6 +44,16 @@ func _build(id: String) -> ArrayMesh:
 	_drum.bottom_radius = 0.5
 	if Icons.BLOCKS.has(id):
 		_block(id)
+	elif Icons.ROAD_DEPTH.has(id):
+		_block("exa:gravel", Vector3(1,0.5,Icons.ROAD_DEPTH[id]))
+	elif id == "exa:craft/cloth":
+		_cloth()
+	elif id == "exa:craft/scrap":
+		_scrap()
+	elif id == "exa:craft/stone_knife":
+		_knife()
+	elif id == "exa:craft/stone_hammer":
+		_hammer()
 	elif Icons.FURNITURE.has(id):
 		var layer := 0.0
 		for r in Icons.FURNITURE[id]:
@@ -81,7 +93,7 @@ func _build(id: String) -> ArrayMesh:
 	var bounds := AABB(_vertices[0], Vector3.ZERO)
 	for point in _vertices:
 		bounds = bounds.expand(point)
-	var origin := Vector3.ZERO if id == "exa:crowbar" else bounds.get_center()
+	var origin := Vector3.ZERO if Display.TOOL_NAMES.has(id) else bounds.get_center()
 	for i in _vertices.size():
 		_vertices[i] = (_vertices[i] - origin) / bounds.get_longest_axis_size()
 	var arrays := []
@@ -93,7 +105,7 @@ func _build(id: String) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.resource_name = id
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var metal := id in EQUIPMENT or id == "exa:crowbar"
+	var metal := id in EQUIPMENT or id in ["exa:crowbar", "exa:craft/scrap"]
 	if not _paints.has(metal):
 		var paint := StandardMaterial3D.new()
 		paint.vertex_color_use_as_albedo = true
@@ -121,6 +133,77 @@ func _box(pos: Vector3, size: Vector3, color: Color, axes := Basis.IDENTITY) -> 
 
 func _tube(pos: Vector3, diameter: float, length: float, color: Color, axes := Basis.IDENTITY) -> void:
 	_part(_drum, pos, Vector3(diameter, length, diameter), color, axes)
+
+func _cloth() -> void:
+	# Alternating rounded folds with a woven stripe and a stitched selvedge.
+	for i in 3:
+		var y := i * 4
+		var tint := Color("97b7c8").darkened(0.12 * (2-i))
+		_box(Vector3(0,y,0),Vector3(26,3.8,17),tint)
+		_tube(Vector3(13 if i % 2 else -13,y,0),4,17,tint,Z_AXIS)
+		_box(Vector3(0,y-1.4,8.5),Vector3(26,0.75,0.25),Color("415c71"))
+	_box(Vector3(-7,8,0),Vector3(3,4,17.3),Color("476b83"))
+	for x in range(-4,13,3):
+		_box(Vector3(x,8.5,8.5),Vector3(1.7,0.6,0.4),Color("e4dbc0"))
+
+func _scrap() -> void:
+	var rust := Color("bc623b")
+	_box(Vector3.ZERO,Vector3(26,2,14),rust,Basis(Vector3.UP,0.19))
+	_box(Vector3(-9,6,0),Vector3(14,2,11),STEEL,Basis(Vector3.BACK,0.83))
+	_box(Vector3(-1,6,0),Vector3(13,2,11),Color("697f89"),Basis(Vector3.BACK,-1.04))
+	var tilt := Basis(Vector3.BACK,0.48)
+	_box(Vector3(8,4,0),Vector3(16,2,11),STEEL,tilt)
+	_box(Vector3(8,4,5.5),Vector3(16,1,0.3),Color("e0e6dd"),tilt)
+	_tube(Vector3(12,6.9,1),4,0.6,rust,tilt)
+	_tube(Vector3(12,7.3,1),2.5,1.2,DARK,tilt)
+
+# The points follow the outward normal. Godot draws clockwise faces.
+func _facet(a: Vector3, b: Vector3, c: Vector3, tint: Color) -> void:
+	var normal := (b-a).cross(c-a).normalized()
+	var start := _vertices.size()
+	for point: Vector3 in [a,c,b]:
+		_vertices.append(point)
+		_normals.append(normal)
+		_colors.append(tint)
+		_indices.append(start)
+		start += 1
+
+func _knife() -> void:
+	_tube(Vector3(0,2,0),4.6,26,Color("995831"))
+	_tube(Vector3(0,-10,0),4.9,2,Color("71442a"))
+	# The chipped edge closes around two raised faces of the flint.
+	var edge := [Vector3(-2,13,0),Vector3(3,14,0),Vector3(5,19,0),Vector3(4,24,0),
+		Vector3(4.4,25,0),Vector3(1,34,0),Vector3(-3,27,0),Vector3(-4,19,0)]
+	for side: int in [-1,1]:
+		var ridge := Vector3(-1,21,2.2*side)
+		for i in edge.size():
+			var a: Vector3 = edge[i]
+			var b: Vector3 = edge[(i+1)%edge.size()]
+			var tint := Color("9ba7b1") if i in [1,2,4] else Color("495361")
+			_facet(ridge,a if side > 0 else b,b if side > 0 else a,tint)
+	for i in 3:
+		_tube(Vector3(0,13+i*1.2,0),6+i*0.5,1.3,Color("c89759") if i%2 else Color("98663c"),Basis(Vector3.BACK,0.12))
+
+func _hammer() -> void:
+	_tube(Vector3(0,12,0),4.4,46,Color("97582e"))
+	_tube(Vector3(0,-10,0),5,2.4,Color("73442a"))
+	var center := Vector3(0,30,0)
+	var rim := [Vector3(0,5,-3),Vector3(0,5,3),Vector3(0,2,5.7),Vector3(0,-3,5),
+		Vector3(0,-5.7,2),Vector3(0,-5,-3),Vector3(0,-2,-5.6),Vector3(0,3,-5)]
+	# Uneven, chipped striking faces and a broad waist under the lashings.
+	for side: int in [-1,1]:
+		var end := center + Vector3.RIGHT * (12 * side)
+		for i in rim.size():
+			var a: Vector3 = rim[i]
+			var b: Vector3 = rim[(i+side)%rim.size()]
+			var outer_a := end + a * (0.68 if i == 2 else 0.82)
+			var outer_b := end + b * (0.68 if (i+side)%rim.size() == 2 else 0.82)
+			_facet(center+a,center+b,outer_a,Color("515969"))
+			_facet(outer_a,center+b,outer_b,Color("606977") if i%2 else Color("434954"))
+			_facet(end,outer_a,outer_b,Color("77818c"))
+		_tube(Vector3(side*2.8,30,0),12.3,1.8,Color("bd8a51"),Basis(Vector3.BACK,side*0.18)*X_AXIS)
+	for y in [21,23,25]:
+		_tube(Vector3(0,y,0),5.3,1.7,Color("bd8e54"))
 
 func _crowbar() -> void:
 	_tube(Vector3(0, 25, 0), 5, 82, RED)
@@ -153,7 +236,7 @@ func _pack(field: bool) -> void:
 
 # Eight by eight flat-colour texels per face. Keep grain and grass vertical
 # on all four sides, and cut across the rings on both ends of a log.
-func _block(id: String) -> void:
+func _block(id: String, size := Vector3.ONE) -> void:
 	for normal: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
 		var up := Vector3.UP if normal.y == 0 else Vector3.BACK
 		var right := up.cross(normal)
@@ -163,7 +246,7 @@ func _block(id: String) -> void:
 				var start := _vertices.size()
 				var corner := normal * 0.5 + (right * (x - 4) + up * (y - 4)) / 8
 				for offset: Vector3 in [Vector3.ZERO, up, up + right, right]:
-					_vertices.append(corner + offset / 8)
+					_vertices.append((corner + offset / 8) * size)
 					_normals.append(normal)
 					_colors.append(tint)
 				for index in [0, 1, 2, 0, 2, 3]:

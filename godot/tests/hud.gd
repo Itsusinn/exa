@@ -152,12 +152,22 @@ func run() -> void:
 	for key in ["SETTINGS","IDENTITY","CERT","SAVE","COLUMN_DESIGN"]:
 		OS.set_environment("EXA_"+key+"_PATH",folder.path_join(key+".cfg"))
 	var ids := []
-	for file in ["blocks", "equipment", "supplies"]:
+	var counts := {"blocks":31, "equipment":12, "supplies":7, "crafting":4}
+	for file in counts:
 		var definitions: Array = JSON.parse_string(FileAccess.get_file_as_string("res://../server/assets/items/%s.json" % file))
+		check(definitions.size() == counts[file], "catalogue size " + file)
 		for entry in definitions:
+			check(not ids.has(entry.id), "duplicate ID " + entry.id)
 			ids.append(entry.id)
 			var expected: String = {"exa:field_supplies":"野外补给", "exa:supplies":"补给品"}.get(entry.id,entry.name)
 			check(Display.item_name({"item_id":entry.id,"name":"renamed"}) == expected,"localized " + entry.id)
+			var group: String = {"blocks":"方块","equipment":"设备"}.get(file,"")
+			if group.is_empty(): group = "工具" if entry.kind == "tool" else "补给"
+			check(Display.category({"item_id":entry.id,"name":"石刀"}) == group,"category " + entry.id)
+	for group in Display.GROUPS:
+		for id in Display.GROUPS[group]:
+			check(ids.has(id) and Display.category({"item_id":id}) == group, "unexpected display entry " + id)
+	check(Display.category({"item_id":"future:unknown","name":"布料"}) == "其他","unknown category by ID")
 	check(Display.item_name({"item_id":"future:unknown","name":"Field supplies"}) == "Field supplies","no translation by name")
 	check(Display.item_name({"item_id":"future:unknown"}) == "future:unknown","unknown ID fallback")
 	check(Display.measure(1, "kg") == "0.001 kg" and Display.measure(2000, "L") == "2 L","exact measurements")
@@ -166,7 +176,7 @@ func run() -> void:
 	root.add_child(canvas)
 	await process_frame
 	await process_frame
-	check(drawn == 48 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
+	check(drawn == 54 and canvas.get_child_count() == 0, "complete catalogue without per-icon scenes")
 	for pair in [[12,Palette.DANGER],[13,Palette.ACCENT],[30,Palette.ACCENT],[31,Palette.GOOD]]:
 		check(Slot.condition_color({"durability":pair[0], "durability_max":60}) == pair[1], "tool condition at %d" % pair[0])
 	canvas.queue_free()
