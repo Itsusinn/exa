@@ -13,6 +13,7 @@ use std::f32::consts::TAU;
 pub mod cargo;
 pub mod drive;
 mod ground;
+pub mod interaction;
 pub mod pedestrian;
 mod query;
 pub mod service;
