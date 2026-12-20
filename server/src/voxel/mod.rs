@@ -218,6 +218,7 @@ impl VoxelWorld {
     /// Validate the embedded generation assets before accepting a session.
     pub fn validate_generation() -> Result<()> {
         crate::items::registry()?;
+        crate::recipes::practice_table()?;
         terrain::validate_structures()
     }
     /// Both hosts hold the world lock before selecting the new-world defaults.

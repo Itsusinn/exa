@@ -4,6 +4,7 @@
 //! outside this catalog.
 
 use crate::item::{ItemDefinition, ItemKind, ItemRegistry, ITEM_STACK_LIMIT};
+use crate::progression::PracticeRule;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -114,6 +115,85 @@ impl RecipeRegistry {
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &RecipeDefinition> {
         self.definitions.values()
+    }
+}
+
+/// A data-driven practice rule joined to one stable recipe ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipePracticeEntry {
+    pub recipe_id: String,
+    pub rule: PracticeRule,
+}
+
+/// Validated recipe definitions and their one-to-one practice rules.
+/// Rebuild from source entries and the caller's item registry after decoding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipePracticeTable {
+    recipes: RecipeRegistry,
+    practice: BTreeMap<String, PracticeRule>,
+}
+
+impl RecipePracticeTable {
+    pub fn new(
+        items: &ItemRegistry,
+        definitions: Vec<RecipeDefinition>,
+        entries: Vec<RecipePracticeEntry>,
+    ) -> Result<Self, String> {
+        if definitions.is_empty() {
+            return Err("recipe definitions are empty".into());
+        }
+        if entries.is_empty() {
+            return Err("practice rules are empty".into());
+        }
+        let recipes = RecipeRegistry::new(items, definitions)?;
+        let mut practice = BTreeMap::new();
+        for entry in entries {
+            if !recipes.definitions.contains_key(&entry.recipe_id) {
+                return Err(format!(
+                    "practice rule references unknown recipe {}",
+                    entry.recipe_id
+                ));
+            }
+            if practice
+                .insert(entry.recipe_id.clone(), entry.rule)
+                .is_some()
+            {
+                return Err(format!(
+                    "duplicate practice rule for recipe {}",
+                    entry.recipe_id
+                ));
+            }
+        }
+        for id in recipes.definitions.keys() {
+            if !practice.contains_key(id) {
+                return Err(format!("missing practice rule for recipe {id}"));
+            }
+        }
+        Ok(Self { recipes, practice })
+    }
+
+    pub fn recipes(&self) -> &RecipeRegistry {
+        &self.recipes
+    }
+
+    pub fn get(&self, recipe_id: &str) -> Option<(&RecipeDefinition, PracticeRule)> {
+        Some((self.recipes.get(recipe_id)?, *self.practice.get(recipe_id)?))
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&RecipeDefinition, PracticeRule)> {
+        self.recipes
+            .iter()
+            .map(|definition| (definition, self.practice[&definition.id]))
+    }
+
+    pub fn practice_entries(&self) -> impl ExactSizeIterator<Item = RecipePracticeEntry> + '_ {
+        self.practice
+            .iter()
+            .map(|(recipe_id, rule)| RecipePracticeEntry {
+                recipe_id: recipe_id.clone(),
+                rule: *rule,
+            })
     }
 }
 

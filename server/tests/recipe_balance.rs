@@ -1,11 +1,14 @@
 //! Cross-step survival crafting paths and material-balance regressions.
 use exa_model::{
-    item::{ItemInstance, BANDAGE, CROWBAR},
+    item::{BANDAGE, CROWBAR},
     recipe::{ItemAmount, RecipeDefinition, RecipeOperation, RecipeOutput, RecipeRegistry},
 };
 use exa_protocol::{InventoryEntry, PlayerInventory};
 use exa_server::items::registry;
-use exa_simulation::crafting::{CraftError, RecipeRequest};
+use exa_simulation::crafting::CraftError;
+#[path = "support/recipe_balance.rs"]
+mod recipe_balance_support;
+use recipe_balance_support::{insert_tool, net_increases, settle};
 use std::collections::BTreeMap;
 
 const WOOD: &str = "exa:wood";
@@ -113,57 +116,6 @@ fn count(bag: &PlayerInventory, item_id: &str) -> u32 {
         .filter(|entry| entry.item_id == item_id)
         .map(|entry| entry.quantity)
         .sum()
-}
-
-fn inventory_counts(bag: &PlayerInventory) -> BTreeMap<String, u32> {
-    let mut counts = BTreeMap::new();
-    for entry in bag.iter() {
-        *counts.entry(entry.item_id.clone()).or_default() += entry.quantity;
-    }
-    counts
-}
-
-fn net_increases(before: &PlayerInventory, after: &PlayerInventory) -> BTreeMap<String, u32> {
-    let before = inventory_counts(before);
-    let after = inventory_counts(after);
-    after
-        .into_iter()
-        .filter_map(|(id, quantity)| {
-            let increase = quantity.saturating_sub(before.get(&id).copied().unwrap_or(0));
-            (increase > 0).then_some((id, increase))
-        })
-        .collect()
-}
-
-fn settle(
-    table: &RecipeRegistry,
-    bag: &PlayerInventory,
-    recipe_id: &str,
-    target_slot: Option<u8>,
-    tool_ids: &mut u8,
-) -> Result<PlayerInventory, CraftError> {
-    let request = RecipeRequest {
-        recipe_id,
-        expected_revision: bag.revision,
-        target_slot,
-    };
-    request.preview(registry().unwrap(), table, bag)?;
-    let definition = table.get(recipe_id).expect("recipe was previewed");
-    let outputs = match &definition.operation {
-        RecipeOperation::Craft { outputs } | RecipeOperation::Dismantle { outputs, .. } => {
-            outputs.as_slice()
-        }
-        RecipeOperation::Repair { .. } => &[],
-    };
-    let new_tool_ids = outputs
-        .iter()
-        .filter(|output| matches!(output, RecipeOutput::NewTool { .. }))
-        .map(|_| {
-            *tool_ids += 1;
-            [*tool_ids; 16]
-        })
-        .collect::<Vec<_>>();
-    request.apply(registry().unwrap(), table, bag, &new_tool_ids)
 }
 
 #[test]
@@ -293,13 +245,7 @@ fn repeated_craft_dismantle_cycles_do_not_gain_materials() {
     let table = recipes();
     let mut bag = PlayerInventory::default();
     bag.slots[0] = Some(stack(PLANK, 6));
-    bag.slots[1] = Some(InventoryEntry {
-        instance: Some(ItemInstance {
-            uuid: [31; 16],
-            durability: 5,
-        }),
-        ..stack(CROWBAR, 1)
-    });
+    insert_tool(&mut bag, 1, CROWBAR, [31; 16], 5);
     let mut tool_ids = 40;
     for round in 0..3 {
         let round_start = bag.clone();
