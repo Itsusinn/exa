@@ -37,6 +37,10 @@ pub(super) struct Npcs {
 }
 
 impl Npcs {
+    pub(super) fn has_uuid(&self, uuid: &[u8; 16]) -> bool {
+        self.uuids.contains(uuid)
+    }
+
     pub(super) fn accepts(&self, id: u32, uuid: [u8; 16]) -> bool {
         (self.world.len() as usize) < crate::entity_data::MAX_ENTITIES
             && !self.ids.contains(&id)

@@ -11,6 +11,7 @@ mod editing;
 mod expedition_tests;
 pub mod fleet;
 mod frontier;
+mod garage;
 mod industrial_commit;
 pub(crate) mod industrial_runtime;
 mod industry;
@@ -92,6 +93,7 @@ struct Player {
     assembly_after: u64,
     unit_request: Option<(EquipmentCommand, Option<String>)>,
     utility_reply: Option<UtilityResult>,
+    garage: garage::Session,
     uuid: Option<[u8; 16]>,
     name: String,
     body: Body,
@@ -500,6 +502,7 @@ impl VoxelWorld {
                 assembly_after: 0,
                 unit_request: None,
                 utility_reply: None,
+                garage: Default::default(),
                 uuid: None,
                 name: String::new(),
                 body: Body {

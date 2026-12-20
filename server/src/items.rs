@@ -72,6 +72,20 @@ pub(crate) fn split_key(key: &str) -> Result<(&str, Option<ItemInstance>)> {
 pub(crate) struct InstanceCheck(std::collections::HashSet<[u8; 16]>);
 
 impl InstanceCheck {
+    /// Reserve checked, previously unregistered tools only if the transfer commits.
+    pub(crate) fn register_pending_then<T>(
+        &mut self,
+        pending: Self,
+        commit: impl FnOnce() -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        if pending.0.iter().any(|id| self.0.contains(id)) {
+            return Err("工具身份冲突，无法操作。");
+        }
+        let value = commit()?;
+        self.0.extend(pending.0);
+        Ok(value)
+    }
+
     /// Merge only a fully restored fleet. A conflict even in the last cargo
     /// slot must leave the existing ownership index unchanged.
     pub(crate) fn register_fleet(&mut self, fleet: &crate::voxel::fleet::Fleet) -> Result<()> {
