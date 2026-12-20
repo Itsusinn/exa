@@ -1,10 +1,10 @@
 # 物品定义
 
-[blocks.json](blocks.json)、[equipment.json](equipment.json)、[supplies.json](supplies.json) 和 [crafting.json](crafting.json) 由[服务端加载器](../../src/items.rs)编译进独立服与单人服。修改后重新构建，启动时校验完整定义表。协议 33 登录时发送一次 ItemCatalog，客户端校验后用于显示，不读取本地同名文件。生存登录另发[配方与练习表](../recipes/README.md)。离线展示使用内置物品表。
+[服务端加载器](../../src/items.rs)将 [blocks.json](blocks.json) 31 项、[equipment.json](equipment.json) 16 项、[supplies.json](supplies.json) 7 项和 [crafting.json](crafting.json) 4 项编译进独立服与单人服，共 58 项。修改后重新构建，首次取表时校验完整定义。协议 35 登录时发送一次 ItemCatalog，客户端校验后用于显示，不读取本地同名文件。生存登录另发[配方与练习表](../recipes/README.md)。离线展示使用内置物品表。
 
 | 字段 | 约定 |
 | --- | --- |
-| `id` | 永久唯一的 `exa:` 标识，普通后缀限小写英文字母、数字和下划线，另允许下述家具、道路和制作物品的指定斜杠 ID，整个 ID 最长 64 字节。发布后不要改名或复用。 |
+| `id` | 永久唯一的 `exa:` 标识，普通后缀限小写英文字母、数字和下划线，另允许下述家具、道路、制作物品与供电供水设备的指定斜杠 ID，整个 ID 最长 64 字节。发布后不要改名或复用。 |
 | `name` | 玩家看到的名称，最多 128 字节。允许重名。 |
 | `legacy_name` | 世界 v1–16 的原始物品名称，按原文精确匹配。修改显示文字时保留此字段，新物品可省略。 |
 | `kind` | 方块使用 `{"block":"game:stone"}`，设备使用 `{"equipment":"Tank"}`。普通补给使用 `"supply"`，工具使用 `"tool"`。 |
@@ -21,9 +21,26 @@
 
 `exa:furniture/` 下的 `bed`、`table`、`chair`、`cabinet`、`shelf`、`medical_cabinet`、`toolbox` 七个 ID 和道路物品 `exa:road/step`、`exa:road/landing` 使用斜杠，此前合法的未知 ID 如 `exa:bed` 仍不可放置。半板没有朝向，其余物品绑定正 Z 方块，四个朝向拆回同一物品，放置时按玩家水平朝向重新定向。旧名迁移和工具实例编码不变。
 
+## 供电与供水设备
+
+[物品注册表](../../../model/src/item.rs)只允许下列四个 `exa:utility/` ID，必须绑定对应设备、堆叠上限为 64 且不设 `legacy_name`。随身物品用 `exa:` 键，建成后由[工业归档](../../src/industry_data.rs)按 `game:` 稳定名保存。
+
+| 物品 ID | 名称 | EquipmentKind | 归档稳定名 | 克 | 毫升 |
+| --- | --- | --- | --- | --- | --- |
+| `exa:utility/generator` | 燃料发电机 | `Generator` | `game:generator` | 6500 | 6500 |
+| `exa:utility/cable` | 电缆 | `Cable` | `game:cable` | 250 | 200 |
+| `exa:utility/intake` | 取水机 | `WaterIntake` | `game:water_intake` | 3200 | 3000 |
+| `exa:utility/purifier` | 净水器 | `WaterPurifier` | `game:water_purifier` | 3500 | 4000 |
+
+世界 v28 起可保存这四种物品。[读档](../../src/voxel/persistence.rs)拒绝 v17–27 玩家、地面、箱子或遗物中直接出现的新键。v1–16 的同名字面量按旧名保留，`legacy:` 键不升级为设备。泵仍用 `exa:pump`、`Pump` 和 `game:pump`，显示为「泵」，旧名「测试泵」仍精确迁移到同一物品。
+
+生存用[八种设备配方](../recipes/README.md#供电与供水配方)制作上述四种设备及原有储罐、管道、泵、阀门。[沙盒补给](../../src/voxel/industry.rs)的 `/industry kit` 只发原有十二类设备，生存禁用工业测试指令。维护显示时同步核对[名称回退](../../../godot/src/item_display.gd)、[图标](../../../godot/src/item_icons.gd)、[手持与掉落模型](../../../godot/src/item_models.gd)以及[建造模型](../../../godot/src/industry_models.gd)。
+
+按[燃料与成品定义](../../../model/src/utility.rs)，原木、白桦原木、松木每件折合 240 kJ 可用功，木板 60 kJ，煤矿石 960 kJ。发电机最多存 3840 kJ，无独立电池。净水器最多存 64 份，每份耗原水 0.5 升，批量领取后沿用 `exa:drinking_water`，每格 64 份，每次使用一份恢复 5000 水分。携带体积 550 毫升与耗水量分开计算。
+
 ## 工具与随身物品
 
-协议 33 中，普通物品沿用定义 ID 和数量。带耐久的工具另有服务端生成的 UUID 和当前耐久，数量固定为 1。移动和修理按槽位和背包版本操作，客户端不能指定 UUID 或耐久。每代新生存角色领取一根撬棍，与选职无关。手持撬棍近战命中扣 1 耐久并更新背包版本，耗尽时移除。
+普通物品沿用定义 ID 和数量。带耐久的工具另有服务端生成的 UUID 和当前耐久，数量固定为 1。移动和修理按槽位和背包版本操作，客户端不能指定 UUID 或耐久。每代新生存角色领取一根撬棍，与选职无关。手持撬棍近战命中扣 1 耐久并更新背包版本，耗尽时移除。
 
 生存制作可产出满耐久的撬棍（60）、石刀（24）和石锤（40）。石刀用于制作绷带，石锤用于制作和拆解家具、制作和修理撬棍。石刀和石锤按配方磨损，仍可徒手采掘。`exa:craft/` 只允许 `cloth`、`scrap`、`stone_knife`、`stone_hammer`。布料和废金属是普通材料，不带实例。
 
@@ -39,16 +56,20 @@
 
 背包按克和毫升对全部 36 格求和。缺少测量数据的旧物品仍可转移，界面另列数据不全的件数。重量和体积只供显示，不限制移动、拾取或制作。实际受格数、堆叠上限和独立实例占格约束。
 
-验证定义与迁移可依次运行以下命令。制作规则另见[配方验收](../recipes/README.md#修改后验收)。图形测试需先按[源码运行说明](../../../README.md#从源码运行)配置 Godot。
+验证定义与迁移可依次运行以下命令。制作规则另见[配方验收](../recipes/README.md#修改后验收)。Godot 测试需先按[源码运行说明](../../../README.md#从源码运行)配置环境。另见[随身模型检查](../../../godot/tests/item_visual_v6.gd)与[设备模型检查](../../../godot/tests/industry_models.gd)。
 
 ```powershell
 cargo test -p exa-server --lib --jobs 2 items::tests
 cargo test -p exa-server --lib --jobs 2 voxel::regions::tests
 cargo test -p exa-server --lib --jobs 2 worn_tools
 cargo test -p exa-server --lib --jobs 2 voxel::survival::progression_tests
+cargo test -p exa-server --lib --jobs 2 voxel::persistence::tests::utility_ids
+cargo test -p exa-server --lib --jobs 2 voxel::survival::utility_tests
+cargo test -p exa-server --lib --jobs 2 voxel::industry::tests::utility_
 just test-multiplayer
 just godot-smoke
 just godot-containers
 just godot-editing
 just godot-industry
+just godot-industry-models
 ```

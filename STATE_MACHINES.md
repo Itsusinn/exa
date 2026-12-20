@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | 开始、取消、返回或退出 | [主场景 Flow](godot/src/main.gd) 的 `_update_flow` 处理 HOME → ENTERING → WORLD，图形启动时先完成窗口及菜单背景首绘，再发起 ENTERING 中保留的单人或联机请求。无窗口模式直接连接，离线演示直达 WORLD。RETURNING 和 QUITTING 都等待清理 | 取消、断开和退出场景清除待发请求。重复退出不能替换首次选择。存档失败返回主页并显示错误，允许用户再次退出 |
 | 联机与本地服 | [Connection](client/src/session/connection.rs) 从 Offline 进入 Demo、Remote 或 Starting。只有 Starting 接受 Ready 并转 Local。停服进入 Saving，Finished 释放本地服 | 已关闭的传输单独等待回收。保存期间迟到的 Ready 不得再发起连接 |
-| 网络断开 | [QuicSession](client/src/network_client.rs) 持有收发队列和一次性停止信号。[Session::tick](client/src/session.rs) 每次最多取 256 个事件 | 区分队列暂空与工作线程消失。断线清空世界。新 Welcome 更新代次、清除请求和网格，沿用同一连接的请求序号 |
+| 桌面接收 | [单一 FIFO](client/src/network_client/inbox.rs)按完整帧入队。普通消息 256 槽，仅 `Chunk3d.blocks` 长度和容量均为 4096 时用独立的 392 槽，另留 1 槽给断开事件。[Session::tick](client/src/session.rs) 每次合计最多取 256 个事件 | 出队释放对应额度。某类满时唯一读者等在当前消息，后帧不能越过。持续拥堵仍可能触发服务端慢端保护 |
+| 网络断开 | [QuicSession](client/src/network_client.rs) 关闭接收端唤醒等待，停止信号可取消读写。发送端只发布一次终止事件，工作线程意外消失且未发终止时由轮询补报一次 | 队列暂空继续等。断线清空世界，不自动重发。新 Welcome 更新代次、清除请求和网格，沿用同一连接的请求序号 |
 | 出生与角色切换 | [WorldPhase](client-core/src/voxel.rs) 从 AwaitWelcome 到 Loading，首次邻域就绪后进入 Playing 或 AwaitSuccessor。[桥接 advance](godot-extension/src/lib.rs) 在切换时清除一次性动作 | 已就绪的角色遇到未知空间仍被阻挡。死亡界面仍在线。切换时给宿主一帧恢复相机 |
 | 运动、飞行、纠正 | [Locomotion](simulation/src/lib.rs) 从权威飞行和接地事实选择地面、空中或飞行规则。[预测队列](client-core/src/voxel.rs) 入队后才预测，快照确认后重放。[Movement](client/src/movement.rs) 插值 | `seq` 只确认已执行输入。飞行优先于接地，仍做碰撞。纠正与新生命不能从旧位置插值 |
 | 生存食水 | [Needs](server/src/voxel/needs.rs) 从正常消耗进入零值抢救期，再进入持续扣血。两项都大于零才清除倒计时。扣至零 HP 走原有死亡结算 | 离线或死亡时停止消耗。继任在已验证的角色切换后重置身体并发食水，保留 UUID 的领取和采果时间。区域再生使用世界时钟 |
@@ -29,13 +30,13 @@
 
 | 流程 | 状态归属与转换 | 失效或恢复 |
 | --- | --- | --- |
-| 协议 33 登录 | [服务端](server/src/network/commands.rs)先校验生存配方，再注册角色。依次发 Welcome3d、时钟、ItemCatalog，仅生存追加 RecipeCatalog（配方与练习）。[客户端](client-core/src/voxel/crafting.rs)在首次生存快照前按本次物品表建索引，AwaitRecipes → Ready 或 Invalid | 版本不符拒绝登录。缺表或坏表时制作不可用，重复或迟到的表不替换已有状态。换代保留表，重连重新接收。World3d 只向本人同步本代成长、动作及最近事件 |
+| 协议 35 登录 | [服务端](server/src/network/commands.rs)先校验生存配方，再注册角色。依次发 Welcome3d、时钟、ItemCatalog，仅生存追加 RecipeCatalog（配方与练习）。[客户端](client-core/src/voxel/crafting.rs)在首次生存快照前按本次物品表建索引，AwaitRecipes → Ready 或 Invalid | 版本不符拒绝登录。缺表或坏表时制作不可用，重复或迟到的表不替换已有状态。换代保留表，重连重新接收。World3d 只向本人同步本代成长、动作及最近事件 |
 | 职业与练习 | [Progression](model/src/progression.rs)初始未选职业，三项经验均为零。可先练习。每代只能选一次，制作中不能选。木匠、医护员、机械师分别为木工、急救、机械加 10 经验，不发装备 | 成功结算才奖励配方经验，每项封顶 60。0、10、30、60 对应 0–3 级。达到门槛才可开始，按开始时等级取基础耗时的 100%、90%、80%、70%，向上取整到模拟步，至少一步 |
 | 预检与发送 | [会话](client/src/session/crafting.rs)绑定本次登录、玩家、世代、背包版本及已处理的最大请求号。开始前重做[预检](simulation/src/crafting/practice.rs)，比对目标与预览。开始动作参数只有配方 ID 和可选目标格。成功入队才更新本地制作请求号并等待，库存和经验由快照更新 | 等待期间制作通道只允许取消刚入队的开始请求。快照中的已处理最大号达到待确认号即解除等待，与运动 seq、食水请求无关。同一连接再收 Welcome 会作废旧确认与等待，保留发号进度。断线或成功换代重置，不重发 |
 | 去重与反馈 | [服务端](server/src/voxel/crafting.rs)校验连接对应玩家、在线档案、存活世代及[请求范围](protocol/src/crafting.rs)。请求号 1 至 i64::MAX，背包版本 0 至 i64::MAX。忽略身份或范围不符、重复或倒序的请求。通过后先更新 `CraftView.request_id`，再核对版本和动作，拒绝也占号。请求号用尽须重连 | 开始成功仅表示进入倒计时，开始号即动作号。主动取消须版本和动作号都匹配，反馈用取消请求号。完成或被动中断的 `result.request_id` 用开始号。例如 2 号取消被拒，1 号仍可完成，已处理最大号保持 2 |
 | 倒计时与中断 | 落地且无制作、短休、包扎才可开始，三者互斥。移动输入（含受阻）、实际位移超过 1 毫米、跳跃、离地、攻击、方块操作、传送、受伤（含失血）均可打断。每步核对连接、世代、背包版本和目标格内容，变化即中断。单纯切换快捷格可继续 | [世界步](server/src/voxel/mod.rs)先处理运动、身体消耗、战斗及死亡，再让存活角色的倒计时减一步（30 Hz）。最后一步受伤也先中断。死亡转交遗物，清除动作和可见反馈，保留本代成长到成功继任。断线不续做 |
 | 结算 | 开始不扣料。最后一步按实时背包和成长重新[试算](simulation/src/crafting.rs)，[分配工具 UUID](server/src/items.rs)时排除零值、批内重复及世界已登记值，涵盖在线和离线玩家、地面、箱子、遗物 | 成功才一起登记新实例、替换背包、版本加一并更新经验。空间不足、编号耗尽或复验失败不提交本次变化。选职或结算成功请求后台保存，落盘前仍可能回滚 |
-| 世界 v27 | [生存清单](server/src/voxel/survival.rs)在死因表后按玩家 UUID 保存世代、可选职业与三项经验。沙盒无此表。配方、倒计时、请求和反馈不入档。继任成功重置成长 | v26 及更早的生存档保留物资与世代，初始化未选职业、零经验。完整校验并备份后下次成功保存升级，区块、玩家、实体、工业归档版本不变。记录缺失、世代不符或经验越界拒载。[迁移回归](server/src/voxel/survival/progression_tests.rs) |
+| 世界 v27 起的成长记录 | [生存清单](server/src/voxel/survival.rs)在死因表后按玩家 UUID 保存世代、可选职业与三项经验。沙盒无此表。配方、倒计时、请求和反馈不入档。继任成功重置成长 | v26 及更早的生存档保留物资与世代，初始化未选职业、零经验。v27 当时沿用区块、玩家、实体和工业归档版本。已有成长表缺记录、世代不符或经验越界拒载。[迁移回归](server/src/voxel/survival/progression_tests.rs) |
 
 ## 界面和操作
 
@@ -58,13 +59,41 @@
 
 | 流程 | 转换入口 | 回应规则 |
 | --- | --- | --- |
-| 设备检查与建造 | [PanelMode 和 PendingChange](godot/src/industry_view.gd) 区分关闭、检查和建造。控制、热参数和单元许可各自携带预期值 | 发送成功才禁用控件。比对新版本与预期值，冲突显示提示，超过 2 秒可人工重试。关闭丢弃等待态 |
+| 设备检查与建造 | [PanelMode 和 PendingChange](godot/src/industry_view.gd) 区分关闭、检查和建造。泵阀控制、热参数和单元许可各自携带预期值 | 发送成功才禁用控件。比对新版本与预期值，冲突显示提示，超过 2 秒可人工重试。关闭丢弃这类等待态。[生存供电与供水](#生存供电与供水)另等私人回执 |
 | 铺管 | [Route::receive](client/src/session/requests.rs) 处理 Off → Selecting → Starting → Routing → Laying。成功回到 Selecting，拒绝时按回复决定是否保留起点。取消进入 Cancelling | [服务端](server/src/voxel/pipe_laying.rs) 从最后回复取起点，重复请求重发结果。检查可能使单击当场失效。不能自动重试已提交的整批铺管 |
 | 结构检查 | [Assembly](client/src/session/requests.rs) 从 Idle → Checking → Report。[服务端](server/src/voxel/assembly.rs) 可再发 Stale | 同时核对主设备和请求号。诊断可失效，不改变设备运行许可 |
 | 蒸馏计算 | [Design](client/src/session/requests.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |
 | 蒸馏草稿与建造 | [设计面板](godot/src/distillation_view.gd) 以已提交规格区分草稿、当前结果和过期图表 | 工艺参数变化显示上次结果。塔径仅改变建造几何。保存草稿和建造都不表示求解成功 |
 | 输送、稳态与暂停 | [Runtime](server/src/voxel/industrial_runtime.rs) 按连通组提交，稳态记录输入后休眠。拓扑或设备变化唤醒。空服丢弃在途解 | 提交前同时核对组身份与原始设备。失败保留事实。[OperatingState、ControlState、ReadingQuality](model/src/equipment.rs) 分别描述运行、调节和读数质量 |
 | 设备读数 | [Instruments.sample_state](godot/src/industry_instruments.gd) 统一把既有状态字符串投影成 LIVE、PAUSED 或 MISSING | 零流量是有效读数。暂停或未知状态不得沿用旧液位。双流道独立判断 |
+
+### 生存供电与供水
+
+生存用[配方](server/assets/recipes/README.md#供电与供水配方)取得设备。泵沿用原控制，电缆无开关。[设备面板](godot/src/industry_dashboard.gd)分列开关、库存与运行读数。开关开启只代表允许运行，缺读数时不能推断已供电。[近区接线提示](client/src/session/utility/hints.rs)只反映已知几何，不能决定放置、分配电力或替代服务端诊断。
+
+| 阶段 | 操作与提交 | 失效或恢复 |
+| --- | --- | --- |
+| 选定目标 | [会话](client/src/session/utility.rs)要求生存已就绪、本人存活且瞄准可达设备。绑定登录、玩家、世代、设备 ID、几何、控制修订及已用请求号 | 开箱、短休、包扎、制作或制作请求待回时不能提交。连续生产不改控制修订，仍须复查实时库存 |
+| 预检与确认 | [桥接](godot-extension/src/utility.rs)用 `utility_prepare` 保留 Rust [原计划](client/src/session/utility/panel.rs)。开关、装料、取水用 `utility_submit`。弃料和排罐二次确认时用 `utility_confirm` 交回原票，不能从显示值重建请求 | 票据一次性，满 60 秒过期。重选、关窗、失去目标、背包版本或绑定变化使旧确认失效。提交前重算并比对原动作和燃料来源，不能自动改量 |
+| 单笔等待 | 成功入队才推进编号并进入 Pending。[面板](godot/src/utility_panel.gd)关闭仍等待。[本人快照](server/src/voxel/survival.rs)只带最近一次结果，号与设备都匹配才进入 Finished，包含业务拒绝 | 旧号或同号异设备不能解锁。更大号覆盖时为 Superseded，结果未知。无超时重发。死亡、换代、新 Welcome 或断线清等待，同一连接继续递增 |
+| 权威复核 | [协议](protocol/src/utility.rs)内外世代须一致，请求号为 1 至 i64::MAX。[服务端](server/src/voxel/utility.rs)忽略身份、生命或请求号范围不符及重复倒序请求。有效新号即使业务失败也占号，独立于运动、食水和制作 | 重验互斥动作、编辑冷却、射线、设备类型与修订。成功才更新设备和工业修订、清读数、设 6 步冷却并标记待保存。回执不保证已落盘 |
+| 库存与损失 | 发电机、取水机、净水器可启停。[同一库存试算](simulation/src/utility/transfer.rs)允许运行中按槽装一件燃料或整批领 1–64 份。背包、设备、账目验证后一起提交，缺货或放不下整批拒绝 | 发电机须先关闭，按精确剩余毫焦全部丢弃，不返物。常压罐按原水摩尔数和内能逐位复核，排空只记外排，不产饮用水。有物料、余燃料或成品的设备不能拆 |
+| 食水 | 领取只增加随身 `exa:drinking_water`，使用快捷栏 U 才消耗。[H 水边直饮和 K 出生区应急补给](server/src/voxel/needs.rs)沿用原路径 | 不要求工业设施。涉及背包的操作仍受同一背包版本约束 |
+
+### 在线工业调度与存档
+
+[工业时钟](server/src/network/mod.rs)每 200 毫秒尝试一次，上一批未完则跳过。[运行时](server/src/voxel/industrial_runtime.rs)在生存每轮重建一份共享供电预算。沙盒沿用测试动力与[工业指令](server/src/voxel/commands.rs)，记录泵功，不扣生存燃料，也不调度取净水。
+
+| 阶段 | 结算顺序 | 失效或恢复 |
+| --- | --- | --- |
+| 分网 | [电缆](process/src/power.rs)按六面相邻连通，网号取本组最小电缆 ID。发电机和负载只接邻线，不跨网导电。同网多接点可用，网内按发电机 ID 升序扣款，每台开启机组每步最多 800 J，受余量限制 | 无邻线为断开，同时贴多个独立网为歧义。歧义电源不供电，歧义负载不能取电。无独立电池，未用额度不结转 |
+| 先结算管组 | 已完成组按最小设备 ID 升序，复核组身份、成员和输入事实。[泵功](process/src/process/pump_power.rs)按实际非零流量逐泵核算，按未取整的焦耳数核对总功，逐泵向上取整到毫焦计费 | 任一所需电网断开、歧义、缺电或过载，整组暂停，不部分输送或扣费。无泵功的被动流动不需电。其他组继续用剩余额度 |
+| 再结算水机 | 开启的取水机和净水器混排，按设备 ID 升序共用余电。[接罐](simulation/src/utility.rs)要求水平四邻只接一台常压罐底层。取水依次查正下方、同层四邻、无设备的空气邻格下方，不消耗水方块 | 同层邻区未知、缺罐或多罐不能确定连接。取水需可达水源，净水只取罐内原水。重查当前地形与设备，遮挡或改线后不能沿用旧判断 |
+| 逐机提交 | [取水](server/src/voxel/industrial_runtime/water.rs)每步最多 10 升，按实际入罐量每升 20 J。净水每步精确取 0.5 升、耗 300 J、产 1 份，最多存 64 份。罐流量合计本轮管路和水机净变化 | 满罐、缺水、成品满、供电不足或账目异常只拒绝对应事务。[原子发布](server/src/voxel/industry/power.rs)成功才扣预算，同时更新库存、燃料和交换账目。后续调度重新判断 |
+| 下一轮 | 水机结算后才截取下轮管组输入。稳态且输入未变可休眠，过期解丢弃，变化后重算 | [最后一人离开](server/src/voxel/mod.rs)后暂停，不提交在途解。恢复时废弃旧组身份，不补离线生产 |
+| 世界 v28 | [工业 v8](server/src/industry_data.rs)（`DNGIND08`）保存设备身份、控制、物料、内能、燃料、成品、下一 ID 与[账目](server/src/industry_data/ledger.rs)。读数、接线、预算和回执不入档 | 全部发电机余额等于装入减丢弃及泵、取水、净水耗电。全部成品等于产出减领取，净水耗电须与产量相符。缺档、混版、溢出或不平衡拒载 |
+
+[读档](server/src/voxel/industry.rs)按世界 v8–13 分别读取工业 v1–6，v14–27 读取[原 v7 布局](server/src/industry_data/v7.rs)。保留旧控制、成长、物料和交换记录，新增供电与成品账从零开始。历史 `pump_work_j` 包含测试动力，不能反推生存耗电。旧档完整校验并备份后随下次成功保存升级。[迁移回归](server/src/voxel/survival/utility_tests.rs)覆盖旧档保护与重开。
 
 ## 地形与异步结果
 
@@ -89,5 +118,6 @@
 - 制作的[配方与练习回归](server/assets/recipes/README.md#修改后验收)区分生产表和测试配方。核对[最后一步受伤与死亡](server/src/voxel/crafting/tests/lifecycle.rs)、[争用与继任](client/tests/multiplayer/crafting/stock.rs)及[断线重开](client/tests/multiplayer/crafting/lifecycle.rs)。界面入口见[制作页测试](godot/tests/crafting_ui.gd)。这些行为由测试覆盖，未纳入[既有形式化证明](verification/README.md)。
 - 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [README](README.md#界面回归)。
 - 工业运行 `just godot-industry-route`、`just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`、`just godot-distillation`。跨场景复查要覆盖取消后重开、旧回复晚到和断线清理。
+- [接收队列](client/src/network_client/inbox.rs)用 `cargo test -p exa-client --lib --jobs 2 network_client::inbox::tests`，[双端争用与重连](client/tests/multiplayer/utility.rs)用 `cargo test -p exa-client --test multiplayer --jobs 2 utility::`。另见[停服账目核对](server/src/voxel/utility_graphics/audit.rs)，其中 `stopped_station` 依赖完整图形运行记录，默认忽略。
 
 此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。R2-E 使用协议 30 与世界版本 24，R5 使用协议 33 与世界版本 27。
