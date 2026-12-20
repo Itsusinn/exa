@@ -6,7 +6,7 @@ use std::{
     io,
     mem::{size_of, size_of_val},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::Path,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
@@ -158,6 +158,83 @@ fn exit(process: &OwnedHandle) -> Result<u32> {
     Ok(code)
 }
 
+// A private job normally contains just the wrapper and the engine. Reject a
+// truncated snapshot instead of selecting the first of unknown candidates.
+fn engine(job: HANDLE, wrapper: u32, expected: &Path) -> Result<Option<OwnedHandle>> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Members {
+        assigned: u32,
+        count: u32,
+        ids: [usize; 32],
+    }
+    let mut members = Members::default();
+    // SAFETY: layout of JOBOBJECT_BASIC_PROCESS_ID_LIST with space for 32 PIDs.
+    unsafe {
+        check(QueryInformationJobObject(
+            job,
+            JobObjectBasicProcessIdList,
+            (&raw mut members).cast(),
+            size_of_val(&members) as u32,
+            null_mut(),
+        ))
+        .context("job process list")?;
+    }
+    ensure!(members.assigned == members.count, "incomplete job list");
+    let mut found = None;
+    for &id in members
+        .ids
+        .get(..members.count as usize)
+        .context("oversized job list")?
+    {
+        let id = u32::try_from(id)?;
+        if id == wrapper {
+            continue;
+        }
+        // SAFETY: own successful opens, recheck membership before reading the
+        // image to guard against PID reuse between enumeration and OpenProcess.
+        unsafe {
+            let raw = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                id,
+            );
+            ensure!(
+                !raw.is_null(),
+                "open job member: {}",
+                io::Error::last_os_error()
+            );
+            let handle = OwnedHandle::from_raw_handle(raw);
+            let mut member = 0;
+            check(IsProcessInJob(raw, job, &mut member))?;
+            ensure!(member != 0, "job membership changed");
+            let mut name = vec![0u16; 32768];
+            let mut len = name.len() as u32;
+            check(QueryFullProcessImageNameW(
+                raw,
+                0,
+                name.as_mut_ptr(),
+                &mut len,
+            ))?;
+            let actual =
+                PathBuf::from(String::from_utf16(&name[..len as usize])?).canonicalize()?;
+            if actual == expected {
+                ensure!(found.is_none(), "ambiguous Godot engine processes");
+                found = Some(handle);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn godot_image(app: &str) -> Result<PathBuf> {
+    // launch::host already verified the case-insensitive _console.exe suffix.
+    let stem = app
+        .get(..app.len().saturating_sub("_console.exe".len()))
+        .context("Godot console path")?;
+    Ok(PathBuf::from(format!("{stem}.exe")).canonicalize()?)
+}
+
 pub fn run(
     app: &str,
     cmd: &str,
@@ -168,6 +245,15 @@ pub fn run(
     mut monitor: Option<&mut crate::sampling::Monitor>,
 ) -> Result<()> {
     let desk = Desktop::create(desktop)?;
+    let mut expected = None;
+    if let Some(m) = monitor.as_deref_mut() {
+        if report["mode"] == "no-readback" {
+            match godot_image(app) {
+                Ok(path) => expected = Some(path),
+                Err(e) => m.fail(e.context("expected Godot engine")),
+            }
+        }
+    }
     let mut name = wide(desktop);
     let exe = wide(app);
     let mut args = wide(cmd);
@@ -257,6 +343,11 @@ pub fn run(
     drop(log);
     report["pid"] = json!(pid);
     let start = Instant::now();
+    if let Some(m) = monitor.as_deref_mut() {
+        if report["mode"] == "window" {
+            m.bind(&process, app);
+        }
+    }
     let mut state = Observer {
         job: job.as_raw_handle(),
         gui: None,
@@ -267,7 +358,27 @@ pub fn run(
                 0
             },
     };
+    let mut poll = start;
     loop {
+        // Only the Godot engine search uses a shorter poll. Window observation
+        // remains independent and mandatory, including on sampler failure.
+        if let (Some(m), Some(image)) = (monitor.as_deref_mut(), &expected) {
+            if m.pending() {
+                if start.elapsed() >= Duration::from_secs(5) {
+                    m.fail(anyhow::anyhow!("Godot engine search timeout"));
+                } else {
+                    match engine(state.job, pid, image) {
+                        Ok(Some(h)) => m.bind(&h, &image.to_string_lossy()),
+                        Ok(None) => (),
+                        Err(e) => m.fail(e),
+                    }
+                }
+                if m.pending() && Instant::now() < poll {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+            }
+        }
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: our private job and desktop live throughout this poll.
         unsafe {
@@ -294,7 +405,7 @@ pub fn run(
                     return Err(io::Error::last_os_error()).context("enumerate isolated desktop");
                 }
                 if let (Some(m), Some((id, handle))) = (monitor.as_deref_mut(), &state.gui) {
-                    m.discover(*id, handle, report["adapter"].as_str().context("adapter")?);
+                    m.discover(*id, handle);
                 }
             }
         }
@@ -306,7 +417,11 @@ pub fn run(
             }
             anyhow::bail!("isolated job timeout");
         }
-        std::thread::sleep(Duration::from_millis(25));
+        let interval = Duration::from_millis(25);
+        poll = Instant::now() + interval;
+        if !monitor.as_ref().is_some_and(|m| m.pending()) {
+            std::thread::sleep(interval);
+        }
     }
     let status = exit(&process)?;
     report["exit"] = json!(status);

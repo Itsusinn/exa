@@ -129,7 +129,24 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    pub fn state(&self, previous: Option<&Self>, begin: u64, end: u64) -> &'static str {
+    pub fn classify(&mut self, previous: Option<&Self>, begin: u64, end: u64) -> &'static str {
+        for (name, r) in &mut self.engines {
+            r.percent = previous
+                .and_then(|p| p.engines.get(name))
+                .and_then(|prev| r.rate(*prev));
+        }
+        let state = self.state(previous, begin, end);
+        if state != "rate" {
+            for r in self.engines.values_mut() {
+                r.percent = None;
+            }
+        }
+        state
+    }
+    pub fn has_memory(&self) -> bool {
+        !self.dedicated_bytes.is_empty()
+    }
+    fn state(&self, previous: Option<&Self>, begin: u64, end: u64) -> &'static str {
         // PDH TimeStamp is local. The timer denominator is UTC, with coarser
         // precision than the outer anchors. Allow one polling period of skew.
         let slack = u64::from(super::INTERVAL_MS) * 10_000;
@@ -164,6 +181,13 @@ impl Gpu {
         {
             return "invalid";
         }
+        if previous.is_some_and(|p| {
+            p.has_memory()
+                && self.has_memory()
+                && !self.dedicated_bytes.keys().eq(p.dedicated_bytes.keys())
+        }) {
+            return "discontinuity";
+        }
         if self.engines.is_empty() {
             return if self.dedicated_bytes.is_empty() {
                 "no_instance"
@@ -173,7 +197,6 @@ impl Gpu {
         }
         if let Some(p) = previous.filter(|p| !p.engines.is_empty()) {
             if !self.engines.keys().eq(p.engines.keys())
-                || !self.dedicated_bytes.keys().eq(p.dedicated_bytes.keys())
                 || self.engines.values().any(|r| r.percent.is_none())
             {
                 return "discontinuity";
@@ -195,7 +218,6 @@ pub struct Query {
     counters: [PDH_HCOUNTER; 3],
     pub luid: String,
     pub unnamed_status: Vec<i32>,
-    prefix: String,
 }
 impl Drop for Query {
     fn drop(&mut self) {
@@ -206,7 +228,7 @@ impl Drop for Query {
     }
 }
 impl Query {
-    pub fn new(pid: u32, expected: &str) -> Result<Self> {
+    pub fn new(expected: &str) -> Result<Self> {
         let (luid, unnamed_status) = adapter(expected)?;
         let mut handle = null_mut();
         // SAFETY: real-time local query, NUL terminated paths, writable out handles.
@@ -216,7 +238,6 @@ impl Query {
             let mut q = Self {
                 handle,
                 counters: [null_mut(); 3],
-                prefix: format!("pid_{pid}_luid_{luid}_phys_"),
                 luid,
                 unnamed_status,
             };
@@ -236,26 +257,28 @@ impl Query {
                     "{path} unexpected type {kind:#x}"
                 );
             }
+            // Force the first collection before spawn. No PID is bound yet.
+            q.collect()?;
             Ok(q)
         }
     }
-    pub fn read(&self, last: Option<&Gpu>) -> Result<Gpu> {
-        let mut g = Gpu::default();
+    fn collect(&self) -> Result<i64> {
+        let mut stamp = 0;
         // SAFETY: sampler exclusively owns this open query.
-        let s =
-            unsafe { PdhCollectQueryDataWithTime(self.handle, &mut g.collected_filetime_100ns) };
-        ensure!(s == 0, "PDH collect {s:#x}");
-        g.dedicated_bytes = self.array(0)?;
-        g.shared_bytes = self.array(1)?;
-        g.engines = self.array(2)?;
-        for (name, r) in &mut g.engines {
-            if let Some(prev) = last.and_then(|l| l.engines.get(name)) {
-                r.percent = r.rate(*prev);
-            }
-        }
-        Ok(g)
+        let s = unsafe { PdhCollectQueryDataWithTime(self.handle, &mut stamp) };
+        ensure!(s == 0 && stamp > 0, "PDH collect {s:#x}");
+        Ok(stamp)
     }
-    fn array(&self, i: usize) -> Result<Values> {
+    pub fn read(&self, pid: u32) -> Result<Gpu> {
+        let prefix = format!("pid_{pid}_luid_{}_phys_", self.luid);
+        Ok(Gpu {
+            collected_filetime_100ns: self.collect()?,
+            dedicated_bytes: self.array(0, &prefix)?,
+            shared_bytes: self.array(1, &prefix)?,
+            engines: self.array(2, &prefix)?,
+        })
+    }
+    fn array(&self, i: usize, prefix: &str) -> Result<Values> {
         let counter = self.counters[i];
         let mut bytes = 0;
         let mut count = 0;
@@ -284,10 +307,10 @@ impl Query {
             ensure!(offset < len && offset.is_multiple_of(2), "PDH name bounds");
             // SAFETY: aligned and bounded by the remaining initialized allocation.
             let tail = unsafe { std::slice::from_raw_parts(item.szName, (len - offset) / 2) };
-            if tail.len() < self.prefix.len()
+            if tail.len() < prefix.len()
                 || !tail
                     .iter()
-                    .zip(self.prefix.bytes())
+                    .zip(prefix.bytes())
                     .all(|(&x, b)| x <= 127 && (x as u8).eq_ignore_ascii_case(&b))
             {
                 continue;
@@ -297,7 +320,7 @@ impl Query {
                 .position(|v| *v == 0)
                 .context("unterminated PDH name")?;
             let name = String::from_utf16(&tail[..end])?;
-            if selected(&name, &self.prefix, i == 2)? {
+            if selected(&name, prefix, i == 2)? {
                 let r = item.RawValue;
                 let value = Raw {
                     status: r.CStatus,
@@ -314,6 +337,28 @@ impl Query {
             }
         }
         Ok(values)
+    }
+}
+#[cfg(test)]
+impl Gpu {
+    pub(super) fn fixture(timestamp: i64, busy: Option<i64>) -> Self {
+        let mut gpu = Self {
+            collected_filetime_100ns: timestamp,
+            ..Self::default()
+        };
+        if let Some(first) = busy {
+            let r = Raw {
+                filetime_100ns: timestamp as u64,
+                first,
+                second: timestamp,
+                ..Default::default()
+            };
+            let name = "pid_12_luid_0x00000000_0xabc01234_phys_0";
+            gpu.dedicated_bytes.insert(name.into(), r);
+            gpu.shared_bytes.insert(name.into(), r);
+            gpu.engines.insert(format!("{name}_eng_0_engtype_3D"), r);
+        }
+        gpu
     }
 }
 #[cfg(test)]
@@ -344,19 +389,35 @@ mod tests {
     }
 
     fn snapshot(timestamp: i64, busy: i64) -> Gpu {
-        let r = Raw {
-            filetime_100ns: timestamp as u64,
-            first: busy,
-            second: timestamp,
-            ..Default::default()
-        };
-        Gpu {
-            collected_filetime_100ns: timestamp,
-            dedicated_bytes: [(format!("{PREFIX}0"), r)].into(),
-            shared_bytes: [(format!("{PREFIX}0"), r)].into(),
-            engines: [(format!("{PREFIX}0_eng_0_engtype_3D"), r)].into(),
-        }
+        Gpu::fixture(timestamp, Some(busy))
     }
+    #[test]
+    fn only_adjacent_live_observations_give_rates() {
+        let mut first = snapshot(10, 1);
+        let mut next = snapshot(20, 3);
+        let mut missing = Gpu {
+            collected_filetime_100ns: 30,
+            ..Gpu::default()
+        };
+        let mut resumed = snapshot(40, 9);
+        let mut reset = snapshot(50, 1);
+        let rate = |g: &Gpu| g.engines.values().next().unwrap().percent;
+        // Query preflight does not supply a previous process snapshot.
+        assert_eq!(first.classify(None, 10, 11), "warmup");
+        assert_eq!(rate(&first), None);
+        assert_eq!(next.classify(Some(&first), 20, 21), "rate");
+        assert_eq!(rate(&next), Some(20.));
+        assert_eq!(missing.classify(Some(&next), 30, 31), "no_instance");
+        assert_eq!(resumed.classify(Some(&missing), 40, 41), "warmup");
+        assert_eq!(rate(&resumed), None);
+        assert_eq!(reset.classify(Some(&resumed), 50, 51), "discontinuity");
+        assert_eq!(rate(&reset), None);
+        // Even an otherwise calculable delta is unusable on a bad clock.
+        next.collected_filetime_100ns = 9;
+        assert_eq!(next.classify(Some(&first), 20, 21), "invalid");
+        assert_eq!(rate(&next), None);
+    }
+
     #[test]
     fn stale_invalid_reset_and_uncapped_rates() {
         let initial = snapshot(10, 1);

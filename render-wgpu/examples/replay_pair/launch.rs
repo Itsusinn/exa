@@ -167,7 +167,7 @@ impl Run<'_> {
         fs::write(dir.join("launch.log"), format!("{desktop} {cmd}\n"))?;
         let mut report = json!({"mode":h.mode,"desktop":desktop,"command":args,"run":path(&dir)?,
             "adapter":self.adapter,"timeout_seconds":native::LIMIT,"timeout":false,"exit":null,"stdout":"stdout.log","result":"out/result.json","passed":false});
-        let mut monitor = self.sample.then(sampling::Monitor::new);
+        let mut monitor = self.sample.then(|| sampling::Monitor::new(self.adapter));
         let launched = native::run(
             exe,
             &cmd,
