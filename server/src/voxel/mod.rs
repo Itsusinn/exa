@@ -5,6 +5,7 @@ mod containers;
 mod crafting;
 #[cfg(test)]
 mod crafting_peer_tests;
+mod dialogue;
 pub(crate) mod distant;
 mod editing;
 #[cfg(test)]
@@ -95,6 +96,7 @@ struct Player {
     assembly_after: u64,
     unit_request: Option<(EquipmentCommand, Option<String>)>,
     utility_reply: Option<UtilityResult>,
+    dialogue: Option<survivors::exchange::Session>,
     garage: garage::Session,
     uuid: Option<[u8; 16]>,
     name: String,
@@ -504,6 +506,7 @@ impl VoxelWorld {
                 assembly_after: 0,
                 unit_request: None,
                 utility_reply: None,
+                dialogue: None,
                 garage: Default::default(),
                 uuid: None,
                 name: String::new(),

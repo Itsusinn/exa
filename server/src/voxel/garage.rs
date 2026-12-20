@@ -19,6 +19,12 @@ pub(super) struct Session {
     reply: Option<VehicleResult>,
 }
 
+impl Session {
+    pub(super) fn revoke(&mut self) {
+        self.selected = None;
+    }
+}
+
 type Outcome<T> = std::result::Result<T, &'static str>;
 
 struct Success {
@@ -69,11 +75,8 @@ impl VoxelWorld {
             return;
         }
         let result = self.apply_vehicle(&request);
-        let session = &mut self
-            .players
-            .get_mut(&id)
-            .expect("authenticated connection")
-            .garage;
+        let p = self.players.get_mut(&id).expect("authenticated connection");
+        let session = &mut p.garage;
         let requested = match request.action {
             VehicleAction::Inspect { id } | VehicleAction::Leave { id } => Some(id),
             VehicleAction::Operate { target, .. } | VehicleAction::Board { target } => {
@@ -84,6 +87,9 @@ impl VoxelWorld {
         let success = result.is_ok();
         let (id, revision, message) = match result {
             Ok(done) => {
+                if let (Some(_), Some(dialogue)) = (done.selected, &mut p.dialogue) {
+                    dialogue.revoke();
+                }
                 session.selected = done.selected;
                 (
                     done.selected.map(VehicleId::get).or(requested),
