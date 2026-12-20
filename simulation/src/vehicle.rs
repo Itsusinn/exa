@@ -10,6 +10,7 @@ use exa_model::vehicle::VehicleSlot;
 use exa_protocol::{valid_position, BLOCK_REACH, WORLD_HEIGHT, WORLD_LIMIT};
 use std::f32::consts::TAU;
 
+pub mod cargo;
 pub mod drive;
 mod ground;
 pub mod pedestrian;
