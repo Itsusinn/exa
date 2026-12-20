@@ -1,5 +1,6 @@
 //! Read-only planning for the authority's first exploration of a settlement.
 //! No inventory rolls, neighboring terrain requests or world writes.
+pub mod exchange;
 pub mod patrol;
 pub mod roster;
 
