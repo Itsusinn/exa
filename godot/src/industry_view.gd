@@ -354,7 +354,7 @@ func show_build(host: Node3D) -> bool:
 	var connection := "喷嘴位于底部两侧。"
 	if column:
 		connection = "五口检查冷凝、回流与再沸接管，塔体暂不运行。" if reflux else "三口仅检查外部接管，塔体暂不运行。"
-	build_note.text = "每台消耗 1 件测试设备，建成后规格固定。\n" + connection + "\nF6 切换控件    Shift + F6 返回上一项"
+	build_note.text = "每台消耗 1 件对应设备，建成后规格固定。\n" + connection + "\nF6 切换控件    Shift + F6 返回上一项"
 	if not column:
 		build_diameter.value = spec.diameter
 		build_height.value = spec.height
@@ -588,7 +588,11 @@ func _describe(device: Dictionary) -> void:
 		if device.thermal_control: lines.append("换热使用实际冷热水流；温差或流量不足时能力受限。")
 	if tank: lines.append("直径 %d m · 高度 %d m · 有效容量 %.1f L" % [device.diameter,device.height,device.design_capacity_m3*1000])
 	elif device.kind == Kind.REBOILER: lines.append("有效工艺容积 %.1f L · 真实持液与气液平衡" % (device.design_capacity_m3*1000))
-	if device.kind == Kind.PIPE and device.get("pipe_ends",[]).size() == 2:
+	if device.kind in Dashboard.UTILITY_KINDS:
+		lines.append(Dashboard.utility_summary(device))
+		var setting := Dashboard.utility_setting(device)
+		if not setting.is_empty(): lines.append(setting)
+	elif device.kind == Kind.PIPE and device.get("pipe_ends",[]).size() == 2:
 		var faces := ["−X","+X","−Y","+Y","−Z","+Z"]
 		lines.append("接头  %s ↔ %s" % [faces[device.pipe_ends[0]],faces[device.pipe_ends[1]]])
 	elif device.kind == Kind.TEE: lines.append("三通朝向 %d / %d · R 切换建造朝向" % [device.axis+1,device.axis_count])
@@ -615,7 +619,7 @@ func _describe(device: Dictionary) -> void:
 			if reading.get("pressure_pa") != null: lines.append("绝对压力  %.2f kPa" % (reading.pressure_pa/1000))
 			if reading.get("temperature_k") != null: lines.append("温度  %.2f K / %.1f °C" % [reading.temperature_k,reading.temperature_k-273.15])
 	if device.kind == Kind.PUMP:
-		lines.append("测试动力 · 关闭时隔离流路")
+		lines.append("生存需供电 · 沙盒使用测试动力 · 关闭时隔离流路")
 		lines.append("设定  %s · 泵向 %s%s" % ["开启" if device.enabled else "停机","−" if device.pump_reversed else "+",["X","Y","Z"][device.axis]])
 	elif device.kind == Kind.VALVE: lines.append("阀门开度  %.1f%%" % (device.opening*100))
 	if device.kind == Kind.TANK: lines.append("开口水罐 · 单液态水模型")

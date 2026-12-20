@@ -5,6 +5,7 @@ const Kind = preload("res://src/industry_models.gd").Kind
 const Instruments = preload("res://src/industry_instruments.gd")
 const ORANGE := Color("eea065")
 const COOL := Color("80bdeb")
+const UTILITY_KINDS := [Kind.GENERATOR,Kind.CABLE,Kind.WATER_INTAKE,Kind.WATER_PURIFIER]
 var header := VBoxContainer.new()
 var heading: Label
 var setting: Label
@@ -86,6 +87,8 @@ func _face(normal: Vector3i) -> String:
 # Keep the instrument face, expanded inventory and the fallback panel on
 # one validity policy. A sample with no heat transfer may still have one live side.
 static func live_reading(device: Dictionary) -> Dictionary:
+	# Utility samples only report status. Zeroes in the hydraulic fields are placeholders.
+	if device.kind in UTILITY_KINDS: return {}
 	var sample: Dictionary = device.get("reading",{})
 	if device.planning or device.kind == Kind.PIPE_RACK or Instruments.sample_state(sample.get("status","")) != Instruments.Sample.LIVE:
 		return {}
@@ -96,10 +99,36 @@ static func heat_reading(reading: Dictionary) -> Dictionary:
 	return heat if heat.get("quality") in ["available","no_flow"] else {}
 
 static func status_text(kind: int, state: String) -> String:
+	if kind in UTILITY_KINDS:
+		if state: return state
+		return "电力线路" if kind == Kind.CABLE else "暂无运行读数"
 	# Signed passage rates can cancel out in the aggregate device status.
 	if state in ["idle","flowing"] and kind in [Kind.HEAT_EXCHANGER,Kind.CONDENSER]:
 		return "双流道独立计量"
 	return Instruments.STATUS_LABELS.get(state,state if state else "等待运行读数")
+
+static func utility_setting(device: Dictionary) -> String:
+	if device.kind == Kind.CABLE: return ""
+	return "开关  " + ("开启" if device.enabled else "关闭")
+
+static func utility_summary(device: Dictionary) -> String:
+	var stock: Dictionary = device.get("utility",{})
+	match device.kind:
+		Kind.GENERATOR:
+			var mj: int = stock.get("fuel_mj",-1)
+			if mj < 0: return "燃料余量  未知"
+			if mj == 0: return "燃料余量  0 J"
+			if mj < 1000: return "燃料余量  %d mJ" % mj
+			if mj < 1_000_000: return "燃料余量  %s J" % String.num(mj/1000.0,3).trim_suffix(".0")
+			return "燃料余量  %s kJ" % String.num(mj/1_000_000.0,3).trim_suffix(".0")
+		Kind.WATER_PURIFIER:
+			var count: int = stock.get("drinking_water",-1)
+			return "饮用水  可取 %d 份" % count if count >= 0 else "饮用水  份数未知"
+		Kind.WATER_INTAKE:
+			return "原水采集"
+		Kind.CABLE:
+			return "传输电力"
+	return ""
 
 func display(device: Dictionary, supported_pipe: bool) -> void:
 	snapshot = device
@@ -145,7 +174,10 @@ func display(device: Dictionary, supported_pipe: bool) -> void:
 	ports.visible = not roles.is_empty()
 	ports.text = "端口定义 · 不表示已接通\n" + "     /     ".join(roles)
 	var flow := Instruments.flow_text(reading.get("flow_m3_s"),"未测")
-	if storage:
+	if kind in UTILITY_KINDS:
+		primary.text = utility_summary(device)
+		setting.text = utility_setting(device)
+	elif storage:
 		fraction = Instruments.liquid_ratio(reading)
 		primary.text = "液量  未测"
 		if fraction >= 0:
@@ -224,7 +256,9 @@ func _draw_device() -> void:
 	g.draw_set_transform(Vector2(0,(g.size.y-126)/2))
 	var steel := Palette.MUTED
 	var centre := Vector2(64,63)
-	if snapshot.tank or kind == Kind.REBOILER or snapshot.planning:
+	if kind in UTILITY_KINDS:
+		_draw_utility(kind)
+	elif snapshot.tank or kind == Kind.REBOILER or snapshot.planning:
 		var tower: bool = snapshot.planning
 		var half := 20 if tower else 36
 		var shell := Rect2(64-half,9,2*half,108)
@@ -280,3 +314,47 @@ func _draw_device() -> void:
 				var y := 45.0 - 7.5 * tick
 				g.draw_line(Vector2(92,y),Vector2(99,y),steel,1)
 			g.draw_line(Vector2(84,stem),Vector2(91,stem),Palette.ACCENT,3)
+
+# Static symbols only. Colour identifies the medium, never an inferred operating state.
+func _draw_utility(kind: int) -> void:
+	var g := schematic
+	var steel := Palette.MUTED
+	match kind:
+		Kind.GENERATOR:
+			g.draw_rect(Rect2(15,32,98,65),Palette.INK)
+			g.draw_rect(Rect2(15,32,98,65),steel,false,3,true)
+			g.draw_rect(Rect2(27,19,25,13),steel)
+			g.draw_line(Vector2(9,103),Vector2(119,103),steel,5)
+			for y in [47,58,69,80]:
+				g.draw_line(Vector2(27,y),Vector2(48,y),steel,4)
+			g.draw_colored_polygon(PackedVector2Array([
+				Vector2(83,40),Vector2(61,68),Vector2(77,68),
+				Vector2(70,90),Vector2(99,57),Vector2(82,57)
+			]),Palette.ACCENT)
+		Kind.CABLE:
+			var hub := Vector2(58,58)
+			for radius in [19,30,41]:
+				g.draw_arc(hub,radius,0,TAU,64,steel,8,true)
+			g.draw_line(Vector2(58,99),Vector2(104,99),steel,8)
+			g.draw_line(Vector2(104,99),Vector2(119,99),ORANGE,5)
+			for y in [12,72]:
+				g.draw_rect(Rect2(51,y,14,32),Palette.ACCENT)
+		Kind.WATER_INTAKE:
+			for y in [88,102]:
+				var wave := PackedVector2Array()
+				for x in range(10,119,3):
+					wave.append(Vector2(x,y+4*sin((x-10)*PI/18)))
+				g.draw_polyline(wave,COOL,4,true)
+			g.draw_line(Vector2(64,77),Vector2(64,25),steel,8)
+			g.draw_polyline(PackedVector2Array([
+				Vector2(40,46),Vector2(64,22),Vector2(88,46)
+			]),COOL,7,true)
+		Kind.WATER_PURIFIER:
+			g.draw_rect(Rect2(30,17,68,47),Palette.INK)
+			g.draw_rect(Rect2(30,17,68,47),steel,false,3)
+			for y in [29,40,51]:
+				g.draw_line(Vector2(40,y),Vector2(88,y),steel,4)
+			g.draw_colored_polygon(PackedVector2Array([
+				Vector2(64,72),Vector2(51,94),Vector2(77,94)
+			]),COOL)
+			g.draw_circle(Vector2(64,98),13.5,COOL)
