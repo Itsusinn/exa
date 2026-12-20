@@ -21,10 +21,22 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 27;
+pub(super) const WORLD_VERSION: u32 = 28;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
 const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 type Region = [i32; 2];
+
+/// Pair a downgraded manifest with the actual rkyv layout used in worlds 14–27.
+/// Return the original bytes for tests that also exercise the current version.
+#[cfg(test)]
+pub(super) fn v7_fixture(path: &Path, save: &Save) -> (PathBuf, Vec<u8>) {
+    let ip = archive_path(path, "industry", save.industry_archive.as_ref().unwrap());
+    let bytes = fs::read(&ip).unwrap();
+    let current = industry_data::read(&ip).unwrap();
+    fs::remove_file(&ip).unwrap();
+    industry_data::write_v7_fixture(&ip, current).unwrap();
+    (ip, bytes)
+}
 
 fn region(column: [i32; 2]) -> Region {
     column.map(|c| c.div_euclid(16))
@@ -683,6 +695,7 @@ mod tests {
         world.save(&path).unwrap();
         let bytes = fs::read(&path).unwrap();
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        v7_fixture(&path, &saved);
         // Exact positional MessagePack layout before the two new fields.
         let mut legacy = b"DNG3D001".to_vec();
         legacy.extend(
@@ -743,7 +756,8 @@ mod tests {
         bytes[8] = 0x9d;
         bytes[9] = 18;
         let mut cursor = std::io::Cursor::new(&bytes[8..]);
-        let _: Save = rmp_serde::from_read(&mut cursor).unwrap();
+        let save: Save = rmp_serde::from_read(&mut cursor).unwrap();
+        v7_fixture(&path, &save);
         bytes.truncate(8 + cursor.position() as usize);
         fs::write(&path, &bytes).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
@@ -772,6 +786,7 @@ mod tests {
         let original = world.players[&1].inventory.slots.clone();
         world.save(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
+        v7_fixture(&path, &saved);
         saved.version = 17;
         saved.towns = None;
         saved.mode = Some(GameMode::Survival);
@@ -830,6 +845,7 @@ mod tests {
         w.items[0].item_id = "Field supplies".into();
         w.save(&path).unwrap();
         let mut old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
+        v7_fixture(&path, &old);
         old.version = 16;
         old.towns = None;
         old.survival = None;
@@ -880,6 +896,7 @@ mod tests {
         w.save(&path).unwrap();
         let mut bytes = fs::read(&path).unwrap();
         let mut legacy: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        v7_fixture(&path, &legacy);
         legacy.version = 24;
         legacy.towns = None;
         bytes.truncate(8);

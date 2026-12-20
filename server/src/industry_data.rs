@@ -7,43 +7,21 @@ use exa_simulation::{equipment::occupied_cells, grid::Grid};
 use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
-pub const DATA_VERSION: u32 = 7;
-const MAGIC: &[u8; 8] = b"DNGIND07";
+pub const DATA_VERSION: u32 = 8;
+const MAGIC: &[u8; 8] = b"DNGIND08";
 
-/// External transfers are explicit; energy includes the fluid's gravitational energy.
-#[derive(Archive, Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
-pub struct ExchangeLedger {
-    pub injected_moles: f64,
-    pub drained_moles: f64,
-    pub injected_energy_j: f64,
-    pub drained_energy_j: f64,
-    pub pump_work_j: f64,
-    pub hydro_injected_moles: [f64; 2],
-    pub hydro_drained_moles: [f64; 2],
-    pub hydro_injected_energy_j: f64,
-    pub hydro_drained_energy_j: f64,
-    pub heat_added_j: f64,
-    pub heat_removed_j: f64,
-}
-impl ExchangeLedger {
-    pub fn valid(&self) -> bool {
-        [
-            self.injected_moles,
-            self.drained_moles,
-            self.injected_energy_j,
-            self.drained_energy_j,
-            self.pump_work_j,
-            self.heat_added_j,
-            self.heat_removed_j,
-        ]
-        .iter()
-        .chain(&self.hydro_injected_moles)
-        .chain(&self.hydro_drained_moles)
-        .all(|v| v.is_finite() && *v >= 0.0 && *v <= 1e24)
-            && [self.hydro_injected_energy_j, self.hydro_drained_energy_j]
-                .iter()
-                .all(|v| v.is_finite() && v.abs() <= 1e24)
-    }
+mod ledger;
+mod v7;
+pub use ledger::{ExchangeLedger, UtilityLedger};
+pub use v7::read_v7;
+#[cfg(test)]
+pub(crate) use v7::write_v7_fixture;
+use v7::LegacyLedger;
+
+#[derive(Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UtilityData {
+    Fuel(u64),
+    DrinkingWater(u32),
 }
 
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -70,6 +48,7 @@ pub struct EquipmentData {
     /// Bounded MessagePack design facts; numerical results are never archived.
     pub column_design: Option<Vec<u8>>,
     pub unit_enabled: bool,
+    pub utility: Option<UtilityData>,
 }
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ThermalData {
@@ -103,12 +82,27 @@ impl ThermalData {
         })
     }
 }
+fn legacy_kind(name: &str) -> Result<EquipmentKind> {
+    Ok(match name {
+        "game:tank" => EquipmentKind::Tank,
+        "game:pipe" => EquipmentKind::Pipe,
+        "game:pump" => EquipmentKind::Pump,
+        "game:valve" => EquipmentKind::Valve,
+        "game:vessel" => EquipmentKind::Vessel,
+        "game:heat_exchanger" => EquipmentKind::HeatExchanger,
+        "game:pipe_rack" => EquipmentKind::PipeRack,
+        "game:column" => EquipmentKind::Column,
+        "game:reflux_column" => EquipmentKind::RefluxColumn,
+        "game:condenser" => EquipmentKind::Condenser,
+        "game:reboiler" => EquipmentKind::Reboiler,
+        "game:tee" => EquipmentKind::Tee,
+        _ => anyhow::bail!("unknown saved equipment kind"),
+    })
+}
+
 impl EquipmentData {
     fn capture(value: &Equipment) -> Result<Self> {
-        anyhow::ensure!(
-            value.utility.is_none(),
-            "industrial v7 cannot store utility inventory"
-        );
+        anyhow::ensure!(value.valid(), "invalid equipment facts");
         Ok(Self {
             id: value.id,
             revision: value.revision,
@@ -125,12 +119,10 @@ impl EquipmentData {
                 EquipmentKind::Condenser => "game:condenser",
                 EquipmentKind::Reboiler => "game:reboiler",
                 EquipmentKind::Tee => "game:tee",
-                EquipmentKind::Generator
-                | EquipmentKind::Cable
-                | EquipmentKind::WaterIntake
-                | EquipmentKind::WaterPurifier => {
-                    anyhow::bail!("industrial v7 cannot store utility equipment")
-                }
+                EquipmentKind::Generator => "game:generator",
+                EquipmentKind::Cable => "game:cable",
+                EquipmentKind::WaterIntake => "game:water_intake",
+                EquipmentKind::WaterPurifier => "game:water_purifier",
             }
             .into(),
             origin: value.origin,
@@ -146,6 +138,10 @@ impl EquipmentData {
             internal_energy_j: value.internal_energy_j,
             enabled: value.enabled,
             unit_enabled: value.unit_enabled,
+            utility: value.utility.map(|stock| match stock {
+                exa_model::UtilityInventory::Fuel(mj) => UtilityData::Fuel(mj),
+                exa_model::UtilityInventory::DrinkingWater(n) => UtilityData::DrinkingWater(n),
+            }),
             opening: value.opening,
             pump_reversed: value.pump_reversed,
             thermal: value.thermal.as_ref().map(ThermalData::capture),
@@ -159,19 +155,11 @@ impl EquipmentData {
     }
     fn restore(&self) -> Result<Equipment> {
         let kind = match self.kind.as_str() {
-            "game:tank" => EquipmentKind::Tank,
-            "game:pipe" => EquipmentKind::Pipe,
-            "game:pump" => EquipmentKind::Pump,
-            "game:valve" => EquipmentKind::Valve,
-            "game:vessel" => EquipmentKind::Vessel,
-            "game:heat_exchanger" => EquipmentKind::HeatExchanger,
-            "game:pipe_rack" => EquipmentKind::PipeRack,
-            "game:column" => EquipmentKind::Column,
-            "game:reflux_column" => EquipmentKind::RefluxColumn,
-            "game:condenser" => EquipmentKind::Condenser,
-            "game:reboiler" => EquipmentKind::Reboiler,
-            "game:tee" => EquipmentKind::Tee,
-            _ => anyhow::bail!("unknown saved equipment kind"),
+            "game:generator" => EquipmentKind::Generator,
+            "game:cable" => EquipmentKind::Cable,
+            "game:water_intake" => EquipmentKind::WaterIntake,
+            "game:water_purifier" => EquipmentKind::WaterPurifier,
+            name => legacy_kind(name)?,
         };
         let value = Equipment {
             id: self.id,
@@ -190,7 +178,10 @@ impl EquipmentData {
             internal_energy_j: self.internal_energy_j,
             enabled: self.enabled,
             unit_enabled: self.unit_enabled,
-            utility: None,
+            utility: self.utility.map(|stock| match stock {
+                UtilityData::Fuel(mj) => exa_model::UtilityInventory::Fuel(mj),
+                UtilityData::DrinkingWater(n) => exa_model::UtilityInventory::DrinkingWater(n),
+            }),
             opening: self.opening,
             pump_reversed: self.pump_reversed,
             thermal: self
@@ -271,7 +262,6 @@ impl IndustryArchive {
         );
         anyhow::ensure!(self.thermo_revision == crate::thermo::MODEL_REVISION,
             "unsupported thermodynamic model revision; stored inventories and energy were not changed");
-        anyhow::ensure!(self.ledger.valid(), "invalid industry exchange ledger");
         anyhow::ensure!(
             uuid::Uuid::parse_str(&self.generation)?.to_string() == self.generation,
             "invalid industry generation"
@@ -308,6 +298,11 @@ impl IndustryArchive {
                 "duplicate equipment identity"
             );
         }
+        // Capture and load both come through here with the whole, unique device set.
+        anyhow::ensure!(
+            self.ledger.valid_for(records.values()),
+            "invalid industry exchange ledger"
+        );
         Ok(records)
     }
 }
@@ -350,7 +345,7 @@ struct V6Archive {
     revision: u64,
     next_id: u64,
     equipment: Vec<V6Equipment>,
-    ledger: ExchangeLedger,
+    ledger: LegacyLedger,
 }
 
 pub fn read_v6(path: &Path) -> Result<IndustryArchive> {
@@ -365,6 +360,7 @@ pub fn read_v6(path: &Path) -> Result<IndustryArchive> {
         .equipment
         .into_iter()
         .map(|e| {
+            legacy_kind(&e.kind)?;
             let phase_unit = matches!(e.kind.as_str(), "game:condenser" | "game:reboiler");
             if phase_unit {
                 anyhow::ensure!(
@@ -392,6 +388,7 @@ pub fn read_v6(path: &Path) -> Result<IndustryArchive> {
                 tank_size: e.tank_size,
                 column_design: e.column_design,
                 unit_enabled: false,
+                utility: None,
             };
             current.restore()?;
             Ok(current)
@@ -406,7 +403,7 @@ pub fn read_v6(path: &Path) -> Result<IndustryArchive> {
         revision: old.revision,
         next_id: old.next_id,
         equipment,
-        ledger: old.ledger,
+        ledger: old.ledger.into(),
     })
 }
 
@@ -420,7 +417,7 @@ pub(crate) fn write_v6_fixture(path: &Path, archive: &IndustryArchive) -> Result
         last_update: archive.last_update,
         revision: archive.revision,
         next_id: archive.next_id,
-        ledger: archive.ledger.clone(),
+        ledger: LegacyLedger::from(&archive.ledger),
         equipment: archive
             .equipment
             .iter()
@@ -477,7 +474,7 @@ struct V5Archive {
     revision: u64,
     next_id: u64,
     equipment: Vec<V5Equipment>,
-    ledger: ExchangeLedger,
+    ledger: LegacyLedger,
 }
 pub fn read_v5(path: &Path) -> Result<IndustryArchive> {
     let mapped = MappedArchive::open(path, b"DNGIND05")?;
@@ -508,12 +505,13 @@ pub fn read_v5(path: &Path) -> Result<IndustryArchive> {
         last_update: old.last_update,
         revision: old.revision,
         next_id: old.next_id,
-        ledger: old.ledger,
+        ledger: old.ledger.into(),
         equipment: old
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
                 unit_enabled: false,
+                utility: None,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -542,7 +540,7 @@ pub(crate) fn write_v5_fixture(path: &Path, a: &IndustryArchive) -> Result<()> {
         last_update: a.last_update,
         revision: a.revision,
         next_id: a.next_id,
-        ledger: a.ledger.clone(),
+        ledger: LegacyLedger::from(&a.ledger),
         equipment: a
             .equipment
             .iter()
@@ -592,7 +590,7 @@ struct V4Archive {
     revision: u64,
     next_id: u64,
     equipment: Vec<V4Equipment>,
-    ledger: ExchangeLedger,
+    ledger: LegacyLedger,
 }
 pub fn read_v4(path: &Path) -> Result<IndustryArchive> {
     let mapped = MappedArchive::open(path, b"DNGIND04")?;
@@ -623,12 +621,13 @@ pub fn read_v4(path: &Path) -> Result<IndustryArchive> {
         last_update: old.last_update,
         revision: old.revision,
         next_id: old.next_id,
-        ledger: old.ledger,
+        ledger: old.ledger.into(),
         equipment: old
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
                 unit_enabled: false,
+                utility: None,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -657,7 +656,7 @@ pub(crate) fn write_v4_fixture(path: &Path, a: &IndustryArchive) -> Result<()> {
         last_update: a.last_update,
         revision: a.revision,
         next_id: a.next_id,
-        ledger: a.ledger.clone(),
+        ledger: LegacyLedger::from(&a.ledger),
         equipment: a
             .equipment
             .iter()
@@ -705,7 +704,7 @@ struct V3Archive {
     revision: u64,
     next_id: u64,
     equipment: Vec<V3Equipment>,
-    ledger: ExchangeLedger,
+    ledger: LegacyLedger,
 }
 pub fn read_v3(path: &Path) -> Result<IndustryArchive> {
     let mapped = MappedArchive::open(path, b"DNGIND03")?;
@@ -735,12 +734,13 @@ pub fn read_v3(path: &Path) -> Result<IndustryArchive> {
         last_update: old.last_update,
         revision: old.revision,
         next_id: old.next_id,
-        ledger: old.ledger,
+        ledger: old.ledger.into(),
         equipment: old
             .equipment
             .into_iter()
             .map(|e| EquipmentData {
                 unit_enabled: false,
+                utility: None,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -769,7 +769,7 @@ pub(crate) fn write_v3_fixture(path: &Path, a: &IndustryArchive) -> Result<()> {
         last_update: a.last_update,
         revision: a.revision,
         next_id: a.next_id,
-        ledger: a.ledger.clone(),
+        ledger: LegacyLedger::from(&a.ledger),
         equipment: a
             .equipment
             .iter()
@@ -849,6 +849,7 @@ pub fn read_v2(path: &Path) -> Result<IndustryArchive> {
             .into_iter()
             .map(|e| EquipmentData {
                 unit_enabled: false,
+                utility: None,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,
@@ -957,6 +958,7 @@ pub fn read_legacy(path: &Path) -> Result<IndustryArchive> {
             .into_iter()
             .map(|e| EquipmentData {
                 unit_enabled: false,
+                utility: None,
                 id: e.id,
                 revision: e.revision,
                 kind: e.kind,

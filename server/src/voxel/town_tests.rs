@@ -289,6 +289,7 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     let mut bytes = fs::read(&path).unwrap();
     assert_eq!(bytes[8], 0x9f);
     let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+    crate::voxel::regions::v7_fixture(&path, &save);
     save.version = 24;
     save.towns = None;
     save.survival.as_mut().unwrap().progression = None;
@@ -367,6 +368,7 @@ fn corrupted_or_wrong_version_town_facts_never_overwrite_a_checkpoint() {
             9 => save.version = crate::voxel::regions::WORLD_VERSION + 1,
             _ => {}
         }
+        let current = (variant == 8).then(|| crate::voxel::regions::v7_fixture(&path, &save));
         let mut bytes = original[..8].to_vec();
         bytes.extend(rmp_serde::to_vec(&save).unwrap());
         if variant == 10 {
@@ -376,6 +378,9 @@ fn corrupted_or_wrong_version_town_facts_never_overwrite_a_checkpoint() {
         assert!(VoxelWorld::open_or_create(&path, GameMode::Sandbox).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(!path.with_extension("v24.bak").exists());
+        if let Some((ip, bytes)) = current {
+            fs::write(ip, bytes).unwrap();
+        }
     }
 }
 

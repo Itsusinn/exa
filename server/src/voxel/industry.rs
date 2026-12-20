@@ -801,6 +801,7 @@ impl VoxelWorld {
         }
     }
 
+    // The monolithic v14 test world always references industrial v7.
     #[cfg(test)]
     pub(super) fn write_industry_checkpoint(&self, path: &Path, generation: &str) -> Result<()> {
         let archive = crate::industry_data::IndustryArchive::capture(
@@ -814,7 +815,7 @@ impl VoxelWorld {
         )?;
         let folder = path.with_extension("industry");
         std::fs::create_dir_all(&folder)?;
-        crate::industry_data::write_new(&folder.join(format!("{generation}.rkyv")), &archive)
+        crate::industry_data::write_v7_fixture(&folder.join(format!("{generation}.rkyv")), archive)
     }
 
     pub(super) fn load_industry_checkpoint(
@@ -826,20 +827,17 @@ impl VoxelWorld {
         let archive_path = path
             .with_extension("industry")
             .join(format!("{generation}.rkyv"));
-        let archive = if version == 8 {
-            crate::industry_data::read_legacy(&archive_path)?
-        } else if version == 9 {
-            crate::industry_data::read_v2(&archive_path)?
-        } else if version == 10 {
-            crate::industry_data::read_v3(&archive_path)?
-        } else if version == 11 {
-            crate::industry_data::read_v4(&archive_path)?
-        } else if version == 12 {
-            crate::industry_data::read_v5(&archive_path)?
-        } else if version == 13 {
-            crate::industry_data::read_v6(&archive_path)?
-        } else {
-            crate::industry_data::read(&archive_path)?
+        use crate::industry_data;
+        let archive = match version {
+            8 => industry_data::read_legacy(&archive_path)?,
+            9 => industry_data::read_v2(&archive_path)?,
+            10 => industry_data::read_v3(&archive_path)?,
+            11 => industry_data::read_v4(&archive_path)?,
+            12 => industry_data::read_v5(&archive_path)?,
+            13 => industry_data::read_v6(&archive_path)?,
+            14..=27 => industry_data::read_v7(&archive_path)?,
+            28 => industry_data::read(&archive_path)?,
+            _ => anyhow::bail!("unsupported world version for industry archive"),
         };
         anyhow::ensure!(
             archive.generation == generation
@@ -1037,7 +1035,7 @@ mod tests {
         let ip = path
             .with_extension("industry")
             .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
-        let archive = crate::industry_data::read(&ip).unwrap();
+        let archive = crate::industry_data::read_v7(&ip).unwrap();
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v6_fixture(&ip, &archive).unwrap();
         saved.version = 13;
@@ -1084,7 +1082,7 @@ mod tests {
             crate::industry_data::read(&current_ip)
                 .unwrap()
                 .data_version,
-            7
+            8
         );
     }
 
@@ -1104,7 +1102,7 @@ mod tests {
         let ip = path
             .with_extension("industry")
             .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
-        let archive = crate::industry_data::read(&ip).unwrap();
+        let archive = crate::industry_data::read_v7(&ip).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
         bytes.extend(rmp_serde::to_vec(&saved).unwrap());
         std::fs::write(&path, &bytes).unwrap();
@@ -1279,7 +1277,7 @@ mod tests {
             "{}.rkyv",
             manifest.industry_archive.as_ref().unwrap()
         ));
-        let archive = crate::industry_data::read(&ip).unwrap();
+        let archive = crate::industry_data::read_v7(&ip).unwrap();
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_legacy_fixture(&ip, &archive).unwrap();
         let mut old = b"DNG3D001".to_vec();
@@ -1326,7 +1324,7 @@ mod tests {
             "{}.rkyv",
             manifest.industry_archive.as_ref().unwrap()
         ));
-        let archive = crate::industry_data::read(&ip).unwrap();
+        let archive = crate::industry_data::read_v7(&ip).unwrap();
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v2_fixture(&ip, &archive).unwrap();
         let old_archive = std::fs::read(&ip).unwrap();
@@ -1396,7 +1394,7 @@ mod tests {
             .with_extension("industry")
             .join(format!("{}.rkyv", manifest.industry_archive.unwrap()));
         let mut archive = crate::industry_data::read(&archive_path).unwrap();
-        assert_eq!(archive.data_version, 7);
+        assert_eq!(archive.data_version, 8);
         archive
             .equipment
             .iter_mut()
@@ -1480,7 +1478,7 @@ mod tests {
         let ip = path
             .with_extension("industry")
             .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
-        let archive = crate::industry_data::read(&ip).unwrap();
+        let archive = crate::industry_data::read_v7(&ip).unwrap();
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v3_fixture(&ip, &archive).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
@@ -1555,7 +1553,7 @@ mod tests {
         let ip = path
             .with_extension("industry")
             .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
-        let archive = crate::industry_data::read(&ip).unwrap();
+        let archive = crate::industry_data::read_v7(&ip).unwrap();
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v5_fixture(&ip, &archive).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
@@ -1626,7 +1624,7 @@ mod tests {
         let ip = path
             .with_extension("industry")
             .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
-        let archive = crate::industry_data::read(&ip).unwrap();
+        let archive = crate::industry_data::read_v7(&ip).unwrap();
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v4_fixture(&ip, &archive).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
@@ -1944,13 +1942,9 @@ mod tests {
             assert!(d.is_empty() && !d.enabled && !d.unit_enabled);
             let dir = directory();
             let path = dir.path().join("world.bin");
-            let err = w
-                .write_industry_checkpoint(&path, &uuid::Uuid::new_v4().to_string())
-                .unwrap_err();
-            assert!(err
-                .to_string()
-                .contains("industrial v7 cannot store utility"));
-            assert!(!path.with_extension("industry").exists());
+            w.save(&path).unwrap();
+            let restored = VoxelWorld::load(&path).unwrap();
+            assert_eq!(restored.terrain.equipment[&1], *d);
             w.tick += 6;
             assert!(w.apply_equipment_command(1, place(0)).is_err());
             let (yaw, pitch) = aim(&w, [-0.5, 81.5, 15.5]);
@@ -2051,8 +2045,10 @@ mod tests {
             "game:water_purifier",
         ] {
             archive.equipment[0].kind = name.into();
-            assert!(archive
-                .restore(&w.terrain)
+            let dir = directory();
+            let path = dir.path().join("v7.rkyv");
+            crate::industry_data::write_v7_fixture(&path, archive.clone()).unwrap();
+            assert!(crate::industry_data::read_v7(&path)
                 .unwrap_err()
                 .to_string()
                 .contains("unknown saved equipment kind"));

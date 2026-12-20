@@ -646,6 +646,8 @@ impl VoxelWorld {
 
 #[cfg(test)]
 mod progression_tests;
+#[cfg(test)]
+mod utility_tests;
 
 #[cfg(test)]
 mod tests {
@@ -745,6 +747,7 @@ mod tests {
         w.save(&path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
         let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        regions::v7_fixture(&path, &save);
         save.towns = None;
         bytes.truncate(8);
         bytes.extend(rmp_serde::to_vec(&save).unwrap());
@@ -884,6 +887,7 @@ mod tests {
         w.save(&path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
         let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+        regions::v7_fixture(&path, &save);
         save.towns = None;
         bytes.truncate(8);
         bytes.extend(rmp_serde::to_vec(&save).unwrap());
@@ -1237,6 +1241,7 @@ mod tests {
         let original = std::fs::read(&path).unwrap();
         for variant in 0..6 {
             let mut save: Save = rmp_serde::from_slice(&original[8..]).unwrap();
+            let current = (variant == 5).then(|| regions::v7_fixture(&path, &save));
             let records = &mut save.survival.as_mut().unwrap().deaths;
             match variant {
                 0 => *records = None,
@@ -1261,6 +1266,9 @@ mod tests {
             assert!(VoxelWorld::load(&path).is_err());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
             assert!(!path.with_extension("v23.bak").exists());
+            if let Some((ip, bytes)) = current {
+                std::fs::write(ip, bytes).unwrap();
+            }
         }
         std::fs::write(&path, &original).unwrap();
         let mut w = VoxelWorld::load(&path).unwrap();

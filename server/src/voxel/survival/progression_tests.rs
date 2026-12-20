@@ -22,6 +22,7 @@ fn encode(save: &Save) -> Vec<u8> {
 
 fn write_v26(path: &Path) -> Vec<u8> {
     let mut save = manifest(path);
+    regions::v7_fixture(path, &save);
     save.version = 26;
     let a = save.survival.as_mut().unwrap();
     a.progression = None;
@@ -109,7 +110,7 @@ fn exact_v26_preserves_lives_worn_tools_remains_and_all_backups() {
     assert_eq!(loaded.players[&4].progression, Progression::new(1).unwrap());
     assert_eq!(loaded.survival.last_id, 2);
     loaded.checkpoint().unwrap();
-    assert_eq!(manifest(&path).version, 27);
+    assert_eq!(manifest(&path).version, regions::WORLD_VERSION);
     assert_eq!(fs::read(path.with_extension("v26.bak")).unwrap(), bytes);
     for (copy, data) in copies {
         assert_eq!(fs::read(copy).unwrap(), data);
@@ -262,9 +263,11 @@ fn bad_progression_never_loads_or_replaces_committed_facts() {
     assert_eq!(fs::read(&path).unwrap(), original);
 
     let mut save = manifest(&path);
+    let (ip, current) = regions::v7_fixture(&path, &save);
     save.version = 26;
     assert!(rejected(&path, &encode(&save)).contains("unexpected progression"));
-    save.version = 27;
+    fs::write(ip, current).unwrap();
+    save.version = regions::WORLD_VERSION;
     let a = save.survival.as_ref().unwrap();
     let records = a.progression.as_ref().unwrap();
     let map = rmp_serde::to_vec(records).unwrap();
@@ -348,6 +351,10 @@ fn craft_items_roundtrip_in_v27_but_fail_in_every_v26_owner() {
             }
         }
         w.save(&path).unwrap();
+        let mut save = manifest(&path);
+        regions::v7_fixture(&path, &save);
+        save.version = 27;
+        fs::write(&path, encode(&save)).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
         login(&mut loaded, 3, 1);
         assert_eq!(loaded.players[&3].inventory, w.players[&1].inventory);
@@ -357,6 +364,8 @@ fn craft_items_roundtrip_in_v27_but_fail_in_every_v26_owner() {
             rmp_serde::to_vec(&loaded.survival.columns).unwrap(),
             rmp_serde::to_vec(&w.survival.columns).unwrap()
         );
+        loaded.save(&path).unwrap();
+        assert_eq!(manifest(&path).version, regions::WORLD_VERSION);
         let bytes = write_v26(&path);
         assert!(
             rejected(&path, &bytes).contains("unexpected crafting item"),

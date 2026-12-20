@@ -252,6 +252,7 @@ fn v25_frozen_roads_preserve_started_town_and_back_up_every_archive() {
     w.save(&path).unwrap();
     let mut bytes = fs::read(&path).unwrap();
     let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+    crate::voxel::regions::v7_fixture(&path, &save);
     save.version = 25;
     assert!(save.survival.is_none());
     let plans = save.towns.as_mut().unwrap();
@@ -312,7 +313,10 @@ fn v25_frozen_roads_preserve_started_town_and_back_up_every_archive() {
             0 => *plan = None,
             1 => plan.as_mut().unwrap().rules += 1,
             2 => plan.as_mut().unwrap().digest ^= 1,
-            _ => save.version = 25,
+            _ => {
+                crate::voxel::regions::v7_fixture(&path, &save);
+                save.version = 25;
+            }
         }
         let mut bad = good[..8].to_vec();
         bad.extend(rmp_serde::to_vec(&save).unwrap());
@@ -332,6 +336,7 @@ fn v26_spawn(world: &VoxelWorld, path: &std::path::Path, rules: RoadRules) -> Vo
     let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
     assert_eq!(save.version, crate::voxel::regions::WORLD_VERSION);
     assert!(save.survival.is_none());
+    crate::voxel::regions::v7_fixture(path, &save);
     save.version = 26;
     save.towns.as_mut().unwrap().roads.as_mut().unwrap().rules = rules as u32;
     bytes.truncate(8);
