@@ -7,6 +7,7 @@ use super::{
 use crate::frontier_data::{Data, Restored};
 
 mod building;
+mod driver_access;
 mod occlusion;
 #[cfg(test)]
 mod occupancy;

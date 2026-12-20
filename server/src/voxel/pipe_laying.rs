@@ -11,7 +11,12 @@ const NO_ANCHOR: &str = "no loaded pipe anchor in sight";
 
 impl VoxelWorld {
     pub(super) fn pipe_command(&mut self, player: u32, command: EquipmentCommand) {
-        self.expire_pipe_starts();
+        // A denied construction attempt must not cancel anyone's anchor.
+        if matches!(command, EquipmentCommand::CancelPipe { .. })
+            || !self.is_seated_survivor(player)
+        {
+            self.expire_pipe_starts();
+        }
         let request_id = match &command {
             EquipmentCommand::BeginPipe { request_id, .. }
             | EquipmentCommand::LayPipe { request_id, .. }
@@ -105,6 +110,7 @@ impl VoxelWorld {
         if matches!(command, EquipmentCommand::CancelPipe { .. }) {
             return Ok((PipeRouteStage::Cancelled, None));
         }
+        self.require_external_access(player)?;
         anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法铺管。");
         anyhow::ensure!(
             usize::from(p.inventory.selected) < HOTBAR_SLOTS

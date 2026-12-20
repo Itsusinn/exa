@@ -166,6 +166,9 @@ impl VoxelWorld {
     }
 
     fn apply_container_command(&mut self, id: u32, command: ContainerCommand) -> Result<()> {
+        if command != ContainerCommand::Close {
+            self.require_external_access(id)?;
+        }
         let p = self.players.get_mut(&id).context("unknown player")?;
         if command == ContainerCommand::Close {
             p.open_container = None;

@@ -79,6 +79,7 @@ impl VoxelWorld {
             return;
         }
         if self.mode == GameMode::Survival
+            && !self.is_seated_survivor(player)
             && matches!(
                 command,
                 EquipmentCommand::Place { .. }
@@ -152,6 +153,7 @@ impl VoxelWorld {
                 pump_reversed,
             );
         }
+        self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法操作设备。");
         anyhow::ensure!(self.tick >= p.edit_after, "操作过快，请稍后重试。");
@@ -341,6 +343,7 @@ impl VoxelWorld {
         opening: f64,
         pump_reversed: bool,
     ) -> Result<()> {
+        self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(
             p.hp > 0 && p.open_container.is_none() && self.tick >= p.edit_after,
@@ -406,6 +409,7 @@ impl VoxelWorld {
             anyhow::ensure!(request_id > *old_request, "单元控制请求已过期。");
         }
         let result = (|| {
+            self.require_external_access(player)?;
             let p = self.players.get(&player).context("玩家尚未连接。")?;
             anyhow::ensure!(
                 p.hp > 0 && p.open_container.is_none() && self.tick >= p.edit_after,
@@ -450,6 +454,7 @@ impl VoxelWorld {
         pitch: f32,
         settings: exa_protocol::ThermalSettings,
     ) -> Result<()> {
+        self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(
             p.hp > 0 && p.open_container.is_none() && self.tick >= p.edit_after,

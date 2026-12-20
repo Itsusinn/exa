@@ -5,15 +5,16 @@ impl VoxelWorld {
     pub fn edit_block(&mut self, id: u32, command: BlockEdit) {
         let result = self.apply_block_edit(id, command);
         if let Some(p) = self.players.get_mut(&id) {
-            p.rest = None;
-            p.interrupt_dressing("方块操作打断包扎。");
-            p.interrupt_crafting("方块操作打断制作。");
             p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }
 
     fn apply_block_edit(&mut self, id: u32, c: BlockEdit) -> Result<()> {
-        let p = self.players.get(&id).context("unknown player")?;
+        self.require_external_access(id)?;
+        let p = self.players.get_mut(&id).context("unknown player")?;
+        p.rest = None;
+        p.interrupt_dressing("方块操作打断包扎。");
+        p.interrupt_crafting("方块操作打断制作。");
         anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法编辑方块。");
         anyhow::ensure!(self.tick >= p.edit_after, "操作过快，请稍后重试。");
         anyhow::ensure!(

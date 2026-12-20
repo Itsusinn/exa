@@ -51,6 +51,7 @@ impl VoxelWorld {
     }
 
     fn apply_utility(&mut self, player: u32, request: UtilityRequest) -> Result<String> {
+        self.require_external_access(player)?;
         let p = &self.players[&player];
         anyhow::ensure!(
             p.open_container.is_none()
