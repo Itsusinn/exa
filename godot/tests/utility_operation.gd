@@ -17,46 +17,10 @@ var spare_slots: Array
 
 func setup() -> bool:
 	var token := OS.get_environment("EXA_UTILITY_RUN")
-	if not check(token.is_valid_int() and token.to_int() > 0 and str(token.to_int()) == token,
-			"canonical positive run number"):
+	if not survival_checkpoint(token, "r6-f1b-validation", true):
 		return false
-	var target := ProjectSettings.globalize_path("res://../target").simplify_path()
-	var base := target.path_join("r6-f1b-validation")
-	folder = base.path_join("run-" + token)
 	var save := folder.path_join("survival")
-	var dirs := [target, base, folder, save]
-	for suffix in ["chunks", "players", "entities", "industry"]:
-		dirs.append(save.path_join("world3d." + suffix))
-	for path: String in dirs:
-		var parent := DirAccess.open(path.get_base_dir())
-		if not check(parent != null and not parent.is_link(path.get_file()) and parent.dir_exists(path.get_file()),
-				"local directory " + path):
-			return false
-	var run_dir := DirAccess.open(folder)
-	if not check(not run_dir.is_link("verified.txt") and not run_dir.is_link("copied.log")
-			and FileAccess.get_file_as_string(folder.path_join("verified.txt")).strip_edges() == token
-			and not run_dir.dir_exists("started"), "verified unused copy"):
-		return false
-	var manifest := FileAccess.get_file_as_string(folder.path_join("copied.log")).replace("\\", "/")
-	var rows := manifest.replace("\r", "").split("\n", false)
-	var files := 0
-	for path: String in dirs.slice(3):
-		var dir := DirAccess.open(path)
-		for file in dir.get_files():
-			var full := path.path_join(file)
-			if dir.is_link(file):
-				return check(false, "linked checkpoint file")
-			var input := FileAccess.open(full, FileAccess.READ)
-			if not check(input != null and rows.has("%s %d %s" % [
-					FileAccess.get_sha256(full).to_upper(), input.get_length(), full]), "verified " + file):
-				return false
-			input.close()
-			files += 1
 	var account := save.path_join("1.uuid")
-	if not check(files == 12 and rows.size() == files and FileAccess.file_exists(account)
-			and FileAccess.file_exists(save.path_join("world3d.bin"))
-			and DirAccess.make_dir_absolute(folder.path_join("started")) == OK, "fresh F1a checkpoint"):
-		return false
 	uuid = FileAccess.get_file_as_string(account).strip_edges()
 	OS.set_environment("EXA_IDENTITY_PATH", account)
 	OS.set_environment("EXA_SAVE_PATH", save.path_join("world3d.bin"))

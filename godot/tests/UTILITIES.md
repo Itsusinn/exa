@@ -1,6 +1,6 @@
 # 生存供电与供水验收
 
-下面先回归原工业设备，再分别检查接线、服务端回执、操作面板和沙盒测试动力。用 Windows 桌面上的 PowerShell 7.6，在仓库根目录按顺序执行。按[源码运行说明](../../README.md#从源码运行)准备 Rust stable、Cargo script 所需的 nightly、just 和 Godot 4.7.2。`GODOT_BIN` 设为主程序绝对路径，不用 `_console.exe`。Mono 版需能找到 .NET。客户端和服务端都用本树版本，当前协议 35、世界 v28、工业 v8。
+下面先回归原工业设备，再分别检查接线、服务端回执、操作面板和沙盒测试动力。用 Windows 桌面上的 PowerShell 7.6，在仓库根目录按顺序执行。按[源码运行说明](../../README.md#从源码运行)准备 Rust stable、Cargo script 所需的 nightly、just 和 Godot 4.7.2。`GODOT_BIN` 设为主程序绝对路径，不用 `_console.exe`。Mono 版需能找到 .NET。客户端和服务端都用本树版本，当前协议 36、世界 v29、工业 v8。
 
 ## 隔离与启动
 
@@ -200,14 +200,20 @@ foreach ($mode in $false,$true) {
 ```powershell
 $flow = "$PWD\target\industry-flow-quic"
 $old = if (Test-Path $flow) { Get-ChildItem $flow -Directory -Name }
-$industry = Invoke-UtilityCheck cargo 'test -p exa-client --test industry --jobs 2' '^test result: ok\. 5 passed; 0 failed; 0 ignored'
+$industry = Invoke-UtilityCheck cargo '+stable test -p exa-client --test industry --jobs 2 -- --nocapture --test-threads=1' '^test result: ok\. 5 passed; 0 failed; 0 ignored'
 $pointer = (Get-Content 'target/industry-flow-fixture-path.txt' -Raw).Trim()
 $manifest = [IO.Path]::GetFullPath(($pointer -replace '^\\\\\?\\',''))
+$emitted = @(Select-String "$industry/stdout.log" -Pattern 'INDUSTRY_FLOW_FIXTURE=(.+)$')
+if ($emitted.Count -ne 1 -or
+        [IO.Path]::GetFullPath(($emitted[0].Matches[0].Groups[1].Value -replace '^\\\\\?\\','')) -cne $manifest) {
+    throw '指针与本次 industry 输出不一致'
+}
 $source = Split-Path (Split-Path $manifest) -Leaf
 if ($source -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or $source -in $old -or
         $manifest -ne "$flow\$source\world3d.bin" -or !(Test-Path $manifest -PathType Leaf)) {
     throw "核对本次沙盒夹具 $manifest"
 }
+Format-Hex -LiteralPath $manifest -Count 64
 $cmd = '--script res://tests/utility_sandbox.gd'
 $marker = '^GODOT_UTILITY_SANDBOX_RESULT=PASS$'
 $extra = @{ EXA_SANDBOX_SOURCE = $source }
@@ -217,7 +223,9 @@ Invoke-UtilityCheck $g $cmd $marker -graphics -extra $extra
 Get-FileHash $bins
 ```
 
-[沙盒脚本](utility_sandbox.gd)校验世界版本、模式、世代与四类边档，逐文件复制并校验哈希，只在新 `play/` 中运行。查看 `SOURCE`、`SAVE`、`USER`、`CHAT`、`KIT`、`STAGE`、`UUID` 和 `play/shots/`。`SANDBOX_CHECKS` 与 `SAMPLES` 均应为正，帧采样数不能当成独立网络快照数。核对以下行为。
+核对本次 `world3d.bin` 的前八字节为 `DNG3D001`，偏移 8 起为 `dc 00 10 1d`（16 项、v29）。固定种子 12345 的夹具在偏移 22 有 `d9 24`，随后 24–59 是 36 字节世代 UUID。五个目录 `world3d.chunks`、`.players`、`.entities`、`.industry`、`.frontier` 各有本代 `<UUID>.rkyv`。其中 chunks 还含原点周围四个区域文件，区域可以沿用旧代，由 Rust 按索引复核。
+
+[沙盒脚本](utility_sandbox.gd)通过[共享夹具检查](crafting_ui.gd)校验紧凑头、同代引用、工业代号之后的 `sandbox` 模式和第五档。只接受无身份、无锁的本次 10 件源档，逐文件核对 SHA256，只在新 `play/` 中运行。每轮核对 10 条 `SANDBOX_COPY`，其中恰有一条为本代 frontier。查看 `SOURCE`、`SAVE`、`USER`、`CHAT`、`KIT`、`STAGE`、`UUID` 和 `play/shots/`。`SANDBOX_CHECKS` 与 `SAMPLES` 均应为正，帧采样数不能当成独立网络快照数。核对以下行为。
 
 1. 六台设备没有电线，初始两罐合计 7000 L。`/industry kit` 补给生效，`/industry drain 1` 排空左罐，`/industry fill 1 3000 293.15` 回填。以排注后的合计量核对后续守恒。
 2. 阀开 50% 时启泵，左罐液位低于右罐，仍左减右增。保持开泵关阀应零流量，开至 25% 恢复输送，停泵后再次稳定。
@@ -227,12 +235,12 @@ Get-FileHash $bins
 
 ## 单人建站、运行与停服核账
 
-沿用本页开头的环境和 `Invoke-UtilityCheck`。以下函数仅在当前 PowerShell 窗口生效，不用默认存档。先核实没有遗留的 `EXA_UTILITY_*` 环境变量。用不同的正十进制编号串起三份档。起点由 Rust 写入，建站和运行各自只复制上一步正常停服后的整个 `survival/`。检查源、目标路径和全部文件的 SHA256、长度与件数。原样保留空锁文件，禁止链接和复用目录。
+沿用本页开头的环境和 `Invoke-UtilityCheck`。以下函数仅在当前 PowerShell 窗口生效，不用默认存档。先核实没有遗留的 `EXA_UTILITY_*` 或 `EXA_PARTS_*` 环境变量。用不同的正十进制编号串起三份档。起点由 Rust 写入，建站和运行各自只复制上一步正常停服后的整个 `survival/`。检查源、目标路径和全部文件的 SHA256、长度与件数。原样保留空锁文件，禁止链接和复用目录。
 
 ```powershell
-if (Get-ChildItem Env:EXA_UTILITY_*) { throw '请使用无遗留变量的会话' }
+if ((Get-ChildItem Env:EXA_UTILITY_*) -or (Get-ChildItem Env:EXA_PARTS_*)) { throw '请使用无遗留变量的会话' }
 $one = '^test result: ok\. 1 passed; 0 failed; 0 ignored'
-$server = 'test -p exa-server --lib --jobs 2 voxel::utility_graphics::'
+$server = '+stable test -p exa-server --lib --jobs 2 voxel::utility_graphics::'
 $client = 'test -p exa-client --test multiplayer --jobs 2 utility::peer::'
 $tail = ' -- --ignored --exact --nocapture'
 
@@ -262,7 +270,13 @@ function New-StationCopy($from, $to, $count) {
     $src = (Get-Item "$from/survival").FullName
     $initial = @(Get-StationFiles $src)
     if ($initial.Count -ne $count) { throw "源文件数 $src" }
-    $base = "$PWD/target/r6-$to-validation"
+    $stage = switch ($to) {
+        'f1a' { 'r6-f1a' }
+        'f1b' { 'r6-f1b' }
+        'e1a' { 'r7-e1a' }
+        default { throw "未知阶段 $to" }
+    }
+    $base = "$PWD/target/$stage-validation"
     if (!(Test-Path $base)) { New-Item $base -ItemType Directory | Out-Null }
     Assert-LocalPath $base
     $n = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
@@ -272,7 +286,8 @@ function New-StationCopy($from, $to, $count) {
     $mapped = $copy | ForEach-Object { $_.Replace("$dest\survival", $src) }
     if ($copy.Count -ne $count -or (Compare-Object $initial $mapped -CaseSensitive) -or
             (Compare-Object $initial (Get-StationFiles $src) -CaseSensitive)) { throw "复制失败 $dest" }
-    $copy | Set-Content "$dest/copied.log"
+    if (@($copy | Where-Object { $_.Contains('world3d.frontier') }).Count -ne 1) { throw '第五档件数不符' }
+    $copy | Set-Content "$dest/copied.log" -Encoding utf8NoBOM
     $n | Set-Content "$dest/verified.txt"
     Write-Host "$count files verified $dest"
     $dest
@@ -289,19 +304,21 @@ function Start-StationCheck($dest, $test) {
 2. [建站](utility_construction.gd)从背包打开制作页，制作三批木板和一把石锤，拆工具箱，制作两罐、管、阀、两批电缆、泵、发电机、取水机和净水器。查 15 条 `PASS: completed`、15 条 `authorized preview` 和 `LEDGER` 修订 1–30，最后 15 次为放置。看工具箱、预览、管线、接线与重开截图。重开同一把石锤耐久 13/40，余管 7、电缆 17、原木和煤各 1，经验数组为 6、0、24。
 3. [运行](utility_operation.gd)先用原木和煤，检查空载不耗、取水、闭阀与开阀、泵送、净水。对照断缆、停产、复接和恢复后的仪表、管线与余额。核对 9 条设备回执（`RECEIPT`）和 3 条生存回执（`NEEDS`），批领 11 份后依次验证 U 饮用、H 直饮、K 应急补给与同一身份重开。产量受时序影响，按本次时间线核账。
 
+建站和制作页各取独立的 F0 副本。F0 的 8 件包括 `1.uuid`、`world3d.bin`、五个同代档和一个 `r-0-0-*.rkyv` 区域。建站停服后，四区域加上两个空锁 `1.uuid.lock` 和 `world3d.bin.lock`，共 13 件。运行前核对 `copied.log` 恰有 13 行，其中一行对应建站停服时的 `world3d.frontier/<UUID>.rkyv`。运行再次保存后世代可以改变，保留复制时的原始日志。
+
 以下各段逐段执行。两个脚本都按编号重设五类路径，独占创建 `started/`，其父目录保留 `copied.log` 和 `verified.txt`。两个图形段的终态分别为 `GODOT_UTILITY_CONSTRUCTION_RESULT=PASS` 和 `GODOT_UTILITY_OPERATION_RESULT=PASS`。两段均须看到两次 `transport drained and authority stopped` 和最终 `STOPPED`，核对世界哈希再进入下一段。截图与 `started/` 同级。失败时保留现场，从最近成功的上游另建副本。
 
 ```powershell
 $n = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
-$start = Invoke-UtilityCheck cargo ($server + 'utility_start' + $tail) $one -extra @{ EXA_UTILITY_RUN = $n }
+$start = Invoke-UtilityCheck cargo ($server + 'utility_start' + $tail + ' --test-threads=1') $one -extra @{ EXA_UTILITY_RUN = $n }
 $f0 = "$PWD/target/r6-f0-validation/run-$n"
-$f1a = New-StationCopy $f0 f1a 7
+$f1a = New-StationCopy $f0 f1a 8
 $built = Start-StationCheck $f1a construction
 Get-FileHash "$f1a/survival/world3d.bin"
 ```
 
 ```powershell
-$f1b = New-StationCopy $f1a f1b 12
+$f1b = New-StationCopy $f1a f1b 13
 $operated = Start-StationCheck $f1b operation
 Get-StationFiles "$f1b/survival" | Tee-Object "$run/stopped.log"
 Get-Content "$f1b/started/timeline.jsonl" -Tail 1 | ConvertFrom-Json | Select-Object label,produced,stock,fuel_mj
@@ -318,7 +335,20 @@ if (Compare-Object $before (Get-StationFiles $f1b -times) -CaseSensitive) { thro
 Get-Content "$audit/stdout.log"
 ```
 
-核对 `F1C_AUDIT=PASS`、12 文件不变和 3 个内存反例被拒。按时间线核对角色、锤子身份、各槽、设备连接和七项账。装入的燃料能量扣除弃置量与泵、取水机、净水器耗能后，应等于燃料余额，生产减领取等于机内份数。取水量等于两罐余量加每份 0.5 L 的净水用量。检查 `valid_for`、泵功取整余差、物质的量及能量残差。U 消耗一份，H 不入包，K 补回一份，所以背包最终仍有 11 份。
+核对 `F1C_AUDIT=PASS`、13 文件不变和 3 个内存反例被拒。按时间线核对角色、锤子身份、各槽、设备连接和七项账。装入的燃料能量扣除弃置量与泵、取水机、净水器耗能后，应等于燃料余额，生产减领取等于机内份数。取水量等于两罐余量加每份 0.5 L 的净水用量。检查 `valid_for`、泵功取整余差、物质的量及能量残差。U 消耗一份，H 不入包，K 补回一份，所以背包最终仍有 11 份。
+
+### 制作页单独备料
+
+每轮用上面的 `utility_start` 另建新鲜 F0，沿用 `$f0` 变量。只复制这次生成的 8 件，禁止借用建站后的档。无头时去掉 `-graphics`，两档图形分别指定 `-size 800x500` 和 `-size 1280x800`。
+
+```powershell
+$parts = New-StationCopy $f0 e1a 8
+$ui = Invoke-UtilityCheck $g '--script res://tests/crafting_ui.gd' '^GODOT_CRAFTING_UI_RESULT=PASS$' `
+    -graphics -size 800x500 -extra @{ EXA_PARTS_RUN = (Get-Content "$parts/verified.txt") }
+Select-String "$ui/stdout.log" -Pattern '^PART_JOB |^AXLE_STACK '
+```
+
+核对 11 个请求和 11 次背包修订。第 6、7 笔各 120 步，轮轴同栈从 1 到 2，铁矿石从 8 到 6，木板从 6 到 5，锤耐久从 35 到 33，机械经验从 6 到 8。最终检查同身份重开后背包一致，机械经验 16。不要设置 `EXA_PARTS_GATE`，该分支仅验证经验不足。
 
 ## 独立服双端争用
 

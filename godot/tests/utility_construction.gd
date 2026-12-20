@@ -72,31 +72,10 @@ var uuid := ""
 
 func setup() -> bool:
 	var token := OS.get_environment("EXA_UTILITY_RUN")
-	if not check(token.is_valid_int() and token.to_int() > 0 and str(token.to_int()) == token,
-			"canonical positive run number"):
+	if not survival_checkpoint(token, "r6-f1a-validation", false):
 		return false
-	var base := ProjectSettings.globalize_path("res://../target/r6-f1a-validation").simplify_path()
-	folder = base.path_join("run-" + token)
 	var save := folder.path_join("survival")
-	var dirs := [base, folder, save]
-	for suffix in ["chunks", "players", "entities", "industry"]:
-		dirs.append(save.path_join("world3d." + suffix))
-	for path: String in dirs:
-		var parent := DirAccess.open(path.get_base_dir())
-		if not check(parent != null and not parent.is_link(path.get_file()) and parent.dir_exists(path.get_file()),
-				"local checkpoint directory " + path):
-			return false
-	for path: String in dirs.slice(2):
-		var dir := DirAccess.open(path)
-		for file in dir.get_files():
-			if not check(not dir.is_link(file), "local file " + file):
-				return false
 	var account := save.path_join("1.uuid")
-	if not check(FileAccess.file_exists(account) and FileAccess.file_exists(save.path_join("world3d.bin"))
-			and FileAccess.file_exists(folder.path_join("verified.txt"))
-			and FileAccess.get_file_as_string(folder.path_join("verified.txt")).strip_edges() == token
-			and DirAccess.make_dir_absolute(folder.path_join("started")) == OK, "verified unused copy"):
-		return false
 	uuid = FileAccess.get_file_as_string(account).strip_edges()
 	OS.set_environment("EXA_IDENTITY_PATH", account)
 	OS.set_environment("EXA_SAVE_PATH", save.path_join("world3d.bin"))

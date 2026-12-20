@@ -2,7 +2,7 @@ extends "res://tests/utility_ui.gd"
 ## Run after exa-client's industry test. EXA_SANDBOX_SOURCE names its UUID
 ## under target/industry-flow-quic. EXA_SANDBOX_RUN names a fresh UUID
 ## under target/r6-f3-validation containing the isolated user directory.
-const UUID_PATTERN := "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+const Fixture = preload("res://tests/crafting_ui.gd")
 const STAND := Vector3(-0.5, 81, 19)
 const KINDS := [Kind.TANK, Kind.PIPE, Kind.PUMP, Kind.VALVE, Kind.PIPE, Kind.TANK]
 const X := [-4, -2, -1, 0, 1, 2]
@@ -20,16 +20,18 @@ var samples := 0
 
 func copy_file(source: String, destination: String) -> bool:
 	var hash := FileAccess.get_sha256(source)
-	return not hash.is_empty() and DirAccess.copy_absolute(source, destination) == OK \
-		and FileAccess.get_sha256(destination) == hash
+	if hash.is_empty() or FileAccess.file_exists(destination) or DirAccess.dir_exists_absolute(destination) \
+			or DirAccess.copy_absolute(source, destination) != OK \
+			or FileAccess.get_sha256(destination) != hash or FileAccess.get_sha256(source) != hash:
+		return false
+	print("SANDBOX_COPY ", hash, " ", destination)
+	return true
 
 
 func prepare() -> bool:
 	var token := OS.get_environment("EXA_SANDBOX_SOURCE")
 	var run_id := OS.get_environment("EXA_SANDBOX_RUN")
-	var uuid := RegEx.create_from_string(UUID_PATTERN)
-	if token.length() != 36 or run_id.length() != 36 \
-			or uuid.search(token) == null or uuid.search(run_id) == null:
+	if not Fixture.fixture_uuid(token) or not Fixture.fixture_uuid(run_id):
 		return false
 	var target_dir := ProjectSettings.globalize_path("res://../target").simplify_path()
 	var source := target_dir.path_join("industry-flow-quic").path_join(token)
@@ -48,45 +50,24 @@ func prepare() -> bool:
 	var raw := FileAccess.get_file_as_string(pointer).strip_edges().trim_prefix("\\\\?\\")
 	if raw.replace("\\", "/").simplify_path() != manifest:
 		return false
-	# The current v28 fixture has a MessagePack sandbox field immediately
-	# after the industrial generation UUID. Confirm again with the live server.
-	var bytes := FileAccess.get_file_as_bytes(manifest)
-	if bytes.size() < 64 or bytes.slice(0, 8) != "DNG3D001".to_ascii_buffer() \
-			or bytes[9] != 28 or bytes.slice(20, 22).hex_encode() != "d924":
-		return false
-	var generation := bytes.slice(22, 58).get_string_from_ascii()
-	var signature := generation.to_ascii_buffer()
-	signature.append(0xa7)
-	signature.append_array("sandbox".to_ascii_buffer())
-	if uuid.search(generation) == null or not bytes.hex_encode().contains(signature.hex_encode()):
+	var files := Fixture.fixture_files(source, true, true)
+	if files.size() != 10:
 		return false
 	folder = run_dir.path_join("play")
 	shots = folder.path_join("shots")
-	if DirAccess.make_dir_absolute(folder) != OK or DirAccess.make_dir_absolute(shots) != OK:
+	var parent_dir := DirAccess.open(run_dir)
+	if parent_dir == null or parent_dir.is_link("play") or parent_dir.file_exists("play") or parent_dir.dir_exists("play") \
+			or DirAccess.make_dir_absolute(folder) != OK:
 		return false
 	var save := folder.path_join("world3d.bin")
-	if not copy_file(manifest, save):
+	for name in DirAccess.get_directories_at(source):
+		if DirAccess.make_dir_absolute(folder.path_join(name)) != OK:
+			return false
+	for relative in files:
+		if not copy_file(source.path_join(relative), folder.path_join(relative)):
+			return false
+	if Fixture.fixture_files(folder, true, true) != files or DirAccess.make_dir_absolute(shots) != OK:
 		return false
-	var archives := DirAccess.get_directories_at(source)
-	if archives.size() != 4 or DirAccess.get_files_at(source).size() != 1:
-		return false
-	for name in ["world3d.chunks", "world3d.entities", "world3d.players", "world3d.industry"]:
-		var dest := folder.path_join(name)
-		if name not in archives or DirAccess.open(source).is_link(name) \
-				or DirAccess.make_dir_absolute(dest) != OK:
-			return false
-		var dir := DirAccess.open(source.path_join(name))
-		if dir == null or not dir.get_directories().is_empty() or not dir.file_exists(generation + ".rkyv"):
-			return false
-		# This fixture spans four regions around the origin plus the index.
-		var prefixes := ["", "r--1--1-", "r--1-0-", "r-0--1-", "r-0-0-"] if name == "world3d.chunks" else [""]
-		if dir.get_files().size() != prefixes.size():
-			return false
-		for prefix in prefixes:
-			var file: String = prefix + generation + ".rkyv"
-			if not dir.file_exists(file) or dir.is_link(file) \
-					or not copy_file(dir.get_current_dir().path_join(file), dest.path_join(file)):
-				return false
 	print("SOURCE=", manifest, " SAVE=", save, " USER=", OS.get_user_data_dir())
 	OS.set_environment("EXA_SAVE_PATH", save)
 	for name in ["IDENTITY", "SETTINGS", "CERT", "COLUMN_DESIGN"]:
@@ -385,7 +366,7 @@ func restart() -> bool:
 	print("UUID=", uuid, " INVENTORY=", bag)
 	monitoring = false
 	if not await leave() or not check(before.size() == 6 and inspector.records.is_empty() and inspector.nodes.is_empty()
-			and RegEx.create_from_string(UUID_PATTERN).search(uuid) != null, "cleared all devices"):
+			and Fixture.fixture_uuid(uuid), "cleared all devices"):
 		return false
 	if not await enter(false):
 		return false

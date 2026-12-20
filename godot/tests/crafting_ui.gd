@@ -555,28 +555,160 @@ func display_cases() -> bool:
 	return check(seen == cases.size() and before == scene.bridge.craft_state() and slots == scene.state.inventory_slots \
 		and page.start_ticket == 0, "display fixtures leave real player unchanged") and not failed
 
-# Separate run on a verified copy of utility_start. Only terrain and raw supplies
-# are preloaded. Every output, tool change and skill award comes from the server.
-func part_checkpoint(token: String) -> bool:
+# Fixed test fixtures only. Rust validates the full archive and region references.
+static func fixture_uuid(value: String) -> bool:
+	return value.length() == 36 and value != "00000000-0000-0000-0000-000000000000" \
+		and RegEx.create_from_string("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$").search(value) != null
+
+static func fixture_generation(path: String, sandbox: bool) -> String:
+	var data := FileAccess.get_file_as_bytes(path)
+	# v29 array16, size [0,128,0], seed 12345, two empty arrays, str8(36).
+	if data.size() < 140 or data.slice(0, 8) != "DNG3D001".to_ascii_buffer() \
+			or data.slice(8, 24).hex_encode() != "dc00101d9300cc8000cd30399090d924":
+		return ""
+	var key := data.slice(24, 60).get_string_from_ascii()
+	var reference := data.slice(22, 60)
+	if not fixture_uuid(key) or data[60] != 0xc0 \
+			or data.slice(61, 99) != reference or data.slice(99, 137) != reference:
+		return ""
+	# These fixtures fit in four regions around zero. Each column encodes
+	# as a pair of fixints. Locate the industry and mode fields in order.
+	var pos := 138
+	var columns := data[137] - 0x90
+	if data[137] == 0xdc:
+		columns = data[138] * 256 + data[139]
+		pos = 140
+	elif columns < 0 or columns > 15:
+		return ""
+	if columns == 0 or pos + 3 * columns + 47 > data.size() - 43:
+		return ""
+	for _i in columns:
+		if data[pos] != 0x92:
+			return ""
+		for coord in [data[pos + 1], data[pos + 2]]:
+			if coord > 15 and coord < 0xf0:
+				return ""
+		pos += 3
+	if data.slice(pos, pos + 38) != reference:
+		return ""
+	pos += 38
+	var mode := "sandbox" if sandbox else "survival"
+	if data[pos] != 0xa0 + mode.length() \
+			or data.slice(pos + 1, pos + 1 + mode.length()) != mode.to_ascii_buffer():
+		return ""
+	# FrontierReference = [generation, [vehicles, residents, scores]].
+	# The survival fixture has exactly one registered life.
+	var tail := data.size() - 43
+	var counts := "93000000" if sandbox else "93000001"
+	if data[tail] != 0x92 or data.slice(tail + 1, tail + 39) != reference \
+			or data.slice(tail + 39).hex_encode() != counts:
+		return ""
+	return key
+
+static func fixture_files(save: String, sandbox: bool, expanded: bool) -> PackedStringArray:
+	var invalid := PackedStringArray()
+	var dir := DirAccess.open(save)
+	if dir == null:
+		return invalid
+	dir.include_hidden = true
+	var files := PackedStringArray(["world3d.bin"])
+	if not sandbox:
+		files.append("1.uuid")
+		if expanded:
+			files.append_array(PackedStringArray(["1.uuid.lock", "world3d.bin.lock"]))
+	var actual := dir.get_files()
+	var directories := dir.get_directories()
+	if actual.size() != files.size() or directories.size() != 5:
+		return invalid
+	for name in files:
+		if name not in actual or dir.is_link(name):
+			return invalid
+		if name.ends_with(".lock"):
+			var lock := FileAccess.open(save.path_join(name), FileAccess.READ)
+			if lock == null or lock.get_length() != 0:
+				return invalid
+			lock.close()
+	if not sandbox and not fixture_uuid(FileAccess.get_file_as_string(save.path_join("1.uuid"))):
+		return invalid
+	var key := fixture_generation(save.path_join("world3d.bin"), sandbox)
+	if key.is_empty():
+		return invalid
+	var archive := key + ".rkyv"
+	for name: String in ["world3d.chunks", "world3d.players", "world3d.entities", "world3d.industry", "world3d.frontier"]:
+		if name not in directories or dir.is_link(name):
+			return invalid
+		var child := DirAccess.open(save.path_join(name))
+		if child == null:
+			return invalid
+		child.include_hidden = true
+		var entries := child.get_files()
+		if not child.get_directories().is_empty() or archive not in entries:
+			return invalid
+		var regions := []
+		if name == "world3d.chunks":
+			regions = ["r--1--1-", "r--1-0-", "r-0--1-", "r-0-0-"] if expanded else ["r-0-0-"]
+		for entry: String in entries:
+			if child.is_link(entry) or not entry.ends_with(".rkyv"):
+				return invalid
+			if entry != archive:
+				# An unchanged region may predate the index. Match each coordinate once.
+				if entry.length() <= archive.length():
+					return invalid
+				var prefix := entry.left(entry.length() - archive.length())
+				var id := entry.trim_prefix(prefix).trim_suffix(".rkyv")
+				if prefix not in regions or not fixture_uuid(id):
+					return invalid
+				regions.erase(prefix)
+			var relative: String = name.path_join(entry)
+			var input := FileAccess.open(save.path_join(relative), FileAccess.READ)
+			if input == null or input.get_length() == 0:
+				return invalid
+			if name == "world3d.frontier" and input.get_buffer(8) != "DNGFRT01".to_ascii_buffer():
+				return invalid
+			input.close()
+			files.append(relative)
+		if not regions.is_empty():
+			return invalid
+	return files
+
+# Construction and operation inherit this same single-use copy check.
+func survival_checkpoint(token: String, location: String, expanded: bool) -> bool:
 	if not check(token.is_valid_int() and token.to_int() > 0 and str(token.to_int()) == token,
-			"positive checkpoint number"): return false
-	var base := ProjectSettings.globalize_path("res://../target/r7-e1a-validation").simplify_path()
+			"canonical positive run number"): return false
+	var target := ProjectSettings.globalize_path("res://../target").simplify_path()
+	var base := target.path_join(location)
 	folder = base.path_join("run-" + token)
 	var save := folder.path_join("survival")
-	var paths := [base, folder, save]
-	for suffix in ["chunks","players","entities","industry"]:
-		paths.append(save.path_join("world3d." + suffix))
-	for path: String in paths:
+	for path: String in [target, base, folder, save]:
 		var parent := DirAccess.open(path.get_base_dir())
 		if not check(parent != null and not parent.is_link(path.get_file()) and parent.dir_exists(path.get_file()),
 				"local checkpoint " + path): return false
-		var dir := DirAccess.open(path)
-		for file in dir.get_files():
-			if not check(not dir.is_link(file), "regular checkpoint file " + file): return false
-	return check(FileAccess.file_exists(save.path_join("world3d.bin"))
-		and FileAccess.file_exists(save.path_join("1.uuid"))
-		and FileAccess.get_file_as_string(folder.path_join("verified.txt")).strip_edges() == token
-		and DirAccess.make_dir_absolute(folder.path_join("started")) == OK, "verified unused checkpoint")
+	var run_dir := DirAccess.open(folder)
+	if not check(run_dir != null, "open run directory"): return false
+	run_dir.include_hidden = true
+	if not check(run_dir.get_directories() == PackedStringArray(["survival"])
+			and run_dir.get_files() == PackedStringArray(["copied.log", "verified.txt"])
+			and not run_dir.is_link("verified.txt") and not run_dir.is_link("copied.log")
+			and FileAccess.get_file_as_string(folder.path_join("verified.txt")).strip_edges() == token,
+			"verified unused copy"): return false
+	var manifest := FileAccess.get_file_as_string(folder.path_join("copied.log")).replace("\\", "/")
+	var rows := manifest.replace("\r\n", "\n").trim_suffix("\n").split("\n")
+	var files := fixture_files(save, false, expanded)
+	if not check(files.size() == (13 if expanded else 8) and rows.size() == files.size(),
+			"complete survival checkpoint"): return false
+	for file: String in files:
+		var full := save.path_join(file)
+		var input := FileAccess.open(full, FileAccess.READ)
+		var hash := FileAccess.get_sha256(full).to_upper()
+		if not check(input != null and hash.length() == 64 and rows.has("%s %d %s" % [
+				hash, input.get_length(), full]), "verified " + file): return false
+		input.close()
+	return check(DirAccess.make_dir_absolute(folder.path_join("started")) == OK, "exclusive start")
+
+# Separate run on a verified copy of utility_start. Only terrain and raw supplies
+# are preloaded. Every output, tool change and skill award comes from the server.
+func part_checkpoint(token: String) -> bool:
+	return survival_checkpoint(token, "r7-e1a-validation", false)
 
 func part_job(recipe: String, ticks: int, axle_number := 0) -> bool:
 	var dismantle := recipe == "exa:dismantle_toolbox"
