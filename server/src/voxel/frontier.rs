@@ -32,18 +32,20 @@ impl VoxelWorld {
     /// reach registration with the mode selected but no profiles yet.
     pub(super) fn ensure_new_roster(&mut self) -> Result<()> {
         if self.mode == GameMode::Survival && self.frontier.roster.is_none() {
-            anyhow::ensure!(
-                self.saved_players.is_empty()
-                    && self.survival.lives.is_empty()
-                    && self.players.values().all(|p| p.uuid.is_none()),
-                "missing roster for existing survival profiles"
-            );
-            self.frontier.roster = Some(
-                Roster::from_v28(self.world_seed, self.clock, &self.survival.lives)
-                    .map_err(|e| anyhow::anyhow!("initialize survival roster: {e:?}"))?,
-            );
+            self.frontier.roster = Some(self.new_roster()?);
         }
         Ok(())
+    }
+
+    fn new_roster(&self) -> Result<Roster> {
+        anyhow::ensure!(
+            self.saved_players.is_empty()
+                && self.survival.lives.is_empty()
+                && self.players.values().all(|p| p.uuid.is_none()),
+            "missing roster for existing survival profiles"
+        );
+        Roster::from_v28(self.world_seed, self.clock, &self.survival.lives)
+            .map_err(|e| anyhow::anyhow!("initialize survival roster: {e:?}"))
     }
 
     /// After restore_item_ids validates all players, lives and inventories.
@@ -112,7 +114,15 @@ impl VoxelWorld {
             "invalid frontier clocks"
         );
         let roster = match (self.mode, &self.frontier.roster, survival) {
-            (GameMode::Survival, Some(roster), Some(archive)) => {
+            (GameMode::Survival, current, Some(archive)) => {
+                // A bare survival map may be saved before registration or its first tick.
+                let fresh;
+                let roster = if let Some(roster) = current {
+                    roster
+                } else {
+                    fresh = self.new_roster()?;
+                    &fresh
+                };
                 let facts = roster
                     .snapshot(self.clock, &archive.lives)
                     .map_err(|e| anyhow::anyhow!("capture survival roster: {e:?}"))?;

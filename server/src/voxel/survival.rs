@@ -834,6 +834,7 @@ mod tests {
         let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
         regions::v7_fixture(&path, &save);
         save.towns = None;
+        save.frontier = None;
         bytes.truncate(8);
         bytes.extend(rmp_serde::to_vec(&save).unwrap());
         let a = save.survival.unwrap();
@@ -877,6 +878,7 @@ mod tests {
             rmp_serde::to_vec(&(&a.lives, a.last_id, &a.columns, &a.bodies, &a.patches)).unwrap()
         };
         bytes.extend(legacy);
+        assert_eq!(bytes[8], 0x9e);
         bytes[9] = version + 1;
         std::fs::write(&path, &bytes).unwrap();
         assert!(
@@ -975,12 +977,14 @@ mod tests {
         let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
         regions::v7_fixture(&path, &save);
         save.towns = None;
+        save.frontier = None;
         bytes.truncate(8);
         bytes.extend(rmp_serde::to_vec(&save).unwrap());
         let archive = save.survival.unwrap();
         let current = rmp_serde::to_vec(&archive).unwrap();
         assert!(bytes.ends_with(&current));
         bytes.truncate(bytes.len() - current.len());
+        assert_eq!(bytes[8], 0x9e);
         bytes[9] = 19;
         bytes.extend(
             rmp_serde::to_vec(&(&archive.lives, archive.last_id, &archive.columns)).unwrap(),
@@ -1344,6 +1348,7 @@ mod tests {
                 _ => {
                     save.version = 23;
                     save.towns = None;
+                    save.frontier = None;
                     save.survival.as_mut().unwrap().progression = None;
                 }
             }

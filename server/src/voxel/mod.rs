@@ -965,6 +965,10 @@ impl VoxelWorld {
                 && saved.towns.as_ref().is_some_and(|t| t.roads.is_some()) == (saved.version >= 26),
             "missing or unexpected town archive"
         );
+        anyhow::ensure!(
+            saved.frontier.is_some() == (saved.version >= 29),
+            "missing or unexpected frontier reference"
+        );
         if saved.version >= 4 {
             anyhow::ensure!(
                 saved.blocks.is_empty() && saved.containers.is_empty() && saved.items.is_none(),
@@ -975,12 +979,25 @@ impl VoxelWorld {
                 saved.player_archive.as_ref() == Some(&generation),
                 "chunk/player checkpoint mismatch"
             );
+            let id = uuid::Uuid::parse_str(&generation)?;
             anyhow::ensure!(
-                uuid::Uuid::parse_str(&generation)?.to_string() == generation,
+                id.to_string() == generation && (saved.version < 29 || !id.is_nil()),
                 "invalid chunk checkpoint reference"
             );
             let (decoded, tick, checkpoints) = if saved.version >= 15 {
-                regions::load(path, &generation, saved.seed, &bytes)?
+                if let Some(reference) = &saved.frontier {
+                    anyhow::ensure!(
+                        reference.generation == generation,
+                        "frontier checkpoint mismatch"
+                    );
+                }
+                regions::load(
+                    path,
+                    &generation,
+                    saved.seed,
+                    &bytes,
+                    saved.frontier.is_some(),
+                )?
             } else {
                 let archive = crate::chunk_data::read(
                     &path
@@ -1046,10 +1063,10 @@ impl VoxelWorld {
             }
             world.restore_survival(saved.version, saved.survival)?;
             world.restore_item_ids(saved.version)?;
-            // Only legacy worlds lack a frontier archive. Never use this as
-            // recovery for a missing or invalid newer checkpoint.
-            world.restore_legacy_frontier(saved.version)?;
-            if saved.version < regions::WORLD_VERSION {
+            if let Some(reference) = saved.frontier {
+                world.load_frontier_checkpoint(path, reference)?;
+            } else {
+                world.restore_legacy_frontier(saved.version)?;
                 containers::backup_version(path, &bytes, saved.version)?;
             }
             return Ok(world);
@@ -1089,6 +1106,7 @@ impl VoxelWorld {
             );
         }
         world.restore_item_ids(saved.version)?;
+        world.restore_legacy_frontier(saved.version)?;
         containers::backup_version(path, &bytes, saved.version)?;
         Ok(world)
     }
@@ -1119,6 +1137,7 @@ impl VoxelWorld {
         self.write_industry_checkpoint(path, &player_archive)?;
         let saved = Save {
             version: 14,
+            frontier: None,
             towns: None,
             survival: None,
             mode: None,
@@ -1135,7 +1154,7 @@ impl VoxelWorld {
             items: None,
         };
         let mut data = b"DNG3D001".to_vec();
-        data.extend(rmp_serde::to_vec(&saved)?);
+        data.extend(saved.pre_calendar_fixture());
         std::fs::write(path, data)?;
         Ok(())
     }
@@ -1168,6 +1187,66 @@ struct Save {
     survival: Option<survival::SurvivalArchive>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     towns: Option<terrain::towns::Archive>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "frontier_reference"
+    )]
+    frontier: Option<FrontierReference>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrontierReference {
+    generation: String,
+    counts: crate::frontier_data::Counts,
+}
+
+#[cfg(test)]
+impl Save {
+    // Exact outer layouts for fixtures derived from the flat and v14 worlds.
+    // v3–5 and v15 already have independent tuple fixtures.
+    fn pre_calendar_fixture(&self) -> Vec<u8> {
+        let s = self;
+        match s.version {
+            1 => rmp_serde::to_vec(&(s.version, s.size, s.seed, &s.blocks)),
+            2 => rmp_serde::to_vec(&(s.version, s.size, s.seed, &s.blocks, &s.containers)),
+            6 | 7 => rmp_serde::to_vec(&(
+                s.version,
+                s.size,
+                s.seed,
+                &s.blocks,
+                &s.containers,
+                &s.player_archive,
+                &s.items,
+                &s.chunk_archive,
+                &s.entity_archive,
+                &s.generated_columns,
+            )),
+            8..=14 => rmp_serde::to_vec(&(
+                s.version,
+                s.size,
+                s.seed,
+                &s.blocks,
+                &s.containers,
+                &s.player_archive,
+                &s.items,
+                &s.chunk_archive,
+                &s.entity_archive,
+                &s.generated_columns,
+                &s.industry_archive,
+            )),
+            _ => panic!("unsupported pre-calendar fixture"),
+        }
+        .unwrap()
+    }
+}
+
+// A legacy record ends before this slot. Explicit nil is not a reference.
+fn frontier_reference<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<FrontierReference>, D::Error> {
+    FrontierReference::deserialize(d).map(Some)
 }
 
 #[cfg(test)]

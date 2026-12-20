@@ -108,7 +108,11 @@ fn reopen(dir: &Path) -> Result<(VoxelWorld, Receiver)> {
     let path = dir.join("survival/world3d.bin");
     let uuid = Uuid::parse_str(&fs::read_to_string(dir.join("survival/1.uuid"))?)?;
     let manifest: Save = rmp_serde::from_slice(&fs::read(&path)?[8..])?;
-    assert_eq!(manifest.version, 28);
+    assert_eq!(manifest.version, 29);
+    assert_eq!(
+        manifest.frontier.unwrap().generation,
+        *manifest.industry_archive.as_ref().unwrap()
+    );
     let generation = manifest.industry_archive.unwrap();
     let archive = crate::industry_data::read(
         &path

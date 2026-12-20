@@ -10,6 +10,8 @@ use survivors::{
     FirstExploration, Identity,
 };
 
+mod checkpoint;
+
 const A: [u8; 16] = [7; 16];
 const B: [u8; 16] = [8; 16];
 
@@ -290,6 +292,7 @@ fn v28_reopen_seeds_complete_lives_without_backfill_or_disk_changes() {
     assert!(!path.exists());
     w.save(&path).unwrap();
     drop(w);
+    regions::legacy_manifest(&path, 28);
     let bytes = std::fs::read(&path).unwrap();
     let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
     assert_eq!(save.version, 28);

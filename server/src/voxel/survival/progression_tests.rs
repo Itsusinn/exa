@@ -24,6 +24,7 @@ fn write_v26(path: &Path) -> Vec<u8> {
     let mut save = manifest(path);
     regions::v7_fixture(path, &save);
     save.version = 26;
+    save.frontier = None;
     let a = save.survival.as_mut().unwrap();
     a.progression = None;
     let old = rmp_serde::to_vec(&(
@@ -265,13 +266,15 @@ fn bad_progression_never_loads_or_replaces_committed_facts() {
     let mut save = manifest(&path);
     let (ip, current) = regions::v7_fixture(&path, &save);
     save.version = 26;
+    save.frontier = None;
     assert!(rejected(&path, &encode(&save)).contains("unexpected progression"));
     fs::write(ip, current).unwrap();
-    save.version = regions::WORLD_VERSION;
+    save = rmp_serde::from_slice(&original[8..]).unwrap();
     let a = save.survival.as_ref().unwrap();
     let records = a.progression.as_ref().unwrap();
     let map = rmp_serde::to_vec(records).unwrap();
-    let towns = rmp_serde::to_vec(&save.towns).unwrap();
+    let mut towns = rmp_serde::to_vec(&save.towns).unwrap();
+    towns.extend(rmp_serde::to_vec(&save.frontier).unwrap());
     let prefix = original
         .strip_suffix(&towns[..])
         .unwrap()
@@ -354,6 +357,7 @@ fn craft_items_roundtrip_in_v27_but_fail_in_every_v26_owner() {
         let mut save = manifest(&path);
         regions::v7_fixture(&path, &save);
         save.version = 27;
+        save.frontier = None;
         fs::write(&path, encode(&save)).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
         login(&mut loaded, 3, 1);

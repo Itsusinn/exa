@@ -858,7 +858,7 @@ impl VoxelWorld {
             12 => industry_data::read_v5(&archive_path)?,
             13 => industry_data::read_v6(&archive_path)?,
             14..=27 => industry_data::read_v7(&archive_path)?,
-            28 => industry_data::read(&archive_path)?,
+            28 | 29 => industry_data::read(&archive_path)?,
             _ => anyhow::bail!("unsupported world version for industry archive"),
         };
         anyhow::ensure!(
@@ -1062,7 +1062,7 @@ mod tests {
         crate::industry_data::write_v6_fixture(&ip, &archive).unwrap();
         saved.version = 13;
         let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         let mut restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
@@ -1126,7 +1126,7 @@ mod tests {
             .join(format!("{}.rkyv", saved.industry_archive.as_ref().unwrap()));
         let archive = crate::industry_data::read_v7(&ip).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         for case in 0..3 {
             let mut invalid = archive.clone();
@@ -1303,7 +1303,7 @@ mod tests {
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_legacy_fixture(&ip, &archive).unwrap();
         let mut old = b"DNG3D001".to_vec();
-        old.extend(rmp_serde::to_vec(&manifest).unwrap());
+        old.extend(manifest.pre_calendar_fixture());
         std::fs::write(&path, &old).unwrap();
         let mut restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment[&1], original);
@@ -1351,7 +1351,7 @@ mod tests {
         crate::industry_data::write_v2_fixture(&ip, &archive).unwrap();
         let old_archive = std::fs::read(&ip).unwrap();
         let mut old = b"DNG3D001".to_vec();
-        old.extend(rmp_serde::to_vec(&manifest).unwrap());
+        old.extend(manifest.pre_calendar_fixture());
         std::fs::write(&path, &old).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
@@ -1504,7 +1504,7 @@ mod tests {
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v3_fixture(&ip, &archive).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
@@ -1579,7 +1579,7 @@ mod tests {
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v5_fixture(&ip, &archive).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
@@ -1650,7 +1650,7 @@ mod tests {
         std::fs::remove_file(&ip).unwrap();
         crate::industry_data::write_v4_fixture(&ip, &archive).unwrap();
         let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
@@ -2300,7 +2300,7 @@ mod tests {
         saved.version = 7;
         saved.industry_archive = None;
         let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         let migrated = VoxelWorld::load(&path).unwrap();
         assert!(migrated.terrain.equipment.is_empty());

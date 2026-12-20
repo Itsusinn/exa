@@ -138,15 +138,23 @@ fn inspect(id: &str, paid: bool) -> Result<Option<[&'static str; 2]>> {
         fs::read_to_string(root.join(MARKER))? == id,
         "wrong peer marker"
     );
-    for extension in ["players", "industry", "chunks", "entities"] {
+    for extension in ["players", "industry", "chunks", "entities", "frontier"] {
         let dir = root.join(format!("world.{extension}"));
         ensure!(dir.canonicalize()? == dir);
+        let mut count = 0;
         for file in fs::read_dir(dir)? {
+            count += 1;
+            let entry = file?;
             ensure!(
-                file?.file_type()?.is_file(),
+                entry.file_type()?.is_file()
+                    && entry.path().extension().is_some_and(|e| e == "rkyv"),
                 "expected regular checkpoint files"
             );
         }
+        ensure!(
+            extension == "chunks" || count == 1,
+            "unexpected {extension} archive count"
+        );
     }
     let alice = uuid(&fs::read_to_string(root.join("alice.uuid"))?)?;
     let bob = uuid(&fs::read_to_string(root.join("bob.uuid"))?)?;
@@ -168,11 +176,11 @@ fn inspect(id: &str, paid: bool) -> Result<Option<[&'static str; 2]>> {
         None
     };
     // Reject legacy manifests *before* load can create a migration backup.
-    // R6 writes a compact MessagePack array of 15 fields starting with v28.
+    // R7 writes a compact MessagePack array of 16 fields starting with v29.
     let manifest = fs::read(&path)?;
     ensure!(
-        manifest.starts_with(b"DNG3D001\x9f\x1c"),
-        "expected R6 world v28"
+        manifest.starts_with(b"DNG3D001\xdc\x00\x10\x1d"),
+        "expected R7 world v29"
     );
     let world = VoxelWorld::load(&path)?;
     ensure!(world.mode() == GameMode::Survival);
@@ -180,6 +188,19 @@ fn inspect(id: &str, paid: bool) -> Result<Option<[&'static str; 2]>> {
     // single-file rule excludes stale or ambiguous player/industry archives.
     let players = player_data::read(&fixture.archive("players"))?;
     let archive = industry_data::read(&fixture.archive("industry"))?;
+    for ext in ["players", "entities", "industry", "frontier", "chunks"] {
+        ensure!(path
+            .with_extension(ext)
+            .join(format!("{}.rkyv", archive.generation))
+            .is_file());
+    }
+    let regions = world
+        .terrain
+        .columns()
+        .into_iter()
+        .map(|c| c.map(|v| v.div_euclid(16)))
+        .collect::<std::collections::BTreeSet<_>>();
+    ensure!(fs::read_dir(path.with_extension("chunks"))?.count() == regions.len() + 1);
     check_industry(&world, &archive, paid)?;
     ensure!(players.players.len() == 2);
     let player = |id: Uuid, name: &str, x| -> Result<PlayerInventory> {
@@ -316,6 +337,25 @@ async fn two_owner_races_survive_two_shutdowns() -> Result<()> {
     })
     .await
     .expect("two-client checkpoint timeout")
+}
+
+#[test]
+fn reject_extra_frontier_archive_during_peer_inspection() -> Result<()> {
+    let (fixture, id) = prepare()?;
+    let path = fixture.root.join("world.bin");
+    let manifest = fs::read(&path)?;
+    let file = fixture.archive("frontier");
+    let extra = file.with_file_name(format!("{}.rkyv", Uuid::new_v4()));
+    fs::copy(&file, &extra)?;
+    assert!(inspect(&id, false)
+        .unwrap_err()
+        .to_string()
+        .contains("unexpected frontier archive count"));
+    assert_eq!(fs::read(&path)?, manifest);
+    assert_eq!(fs::read(&file)?, fs::read(&extra)?);
+    fs::remove_file(extra)?;
+    assert!(inspect(&id, false)?.is_none());
+    Ok(())
 }
 
 #[test]

@@ -287,10 +287,11 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     w.save(&path).unwrap();
     // v24 ends at survival in the manifest and at deaths inside survival.
     let mut bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[8], 0x9f);
+    assert_eq!(&bytes[8..12], &[0xdc, 0, 16, 29]);
     let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
     crate::voxel::regions::v7_fixture(&path, &save);
     save.version = 24;
+    save.frontier = None;
     save.towns = None;
     save.survival.as_mut().unwrap().progression = None;
     assert_eq!(rmp_serde::to_vec(&save.survival).unwrap()[0], 0x99);
@@ -363,14 +364,31 @@ fn corrupted_or_wrong_version_town_facts_never_overwrite_a_checkpoint() {
             4 => a.starts[0].1.roads[0][1] = i32::MAX,
             5 => a.starts[0].1.lots[0].rotation = 4,
             6 => a.frozen.push([0, 0]),
-            7 => save.towns = None,
-            8 => save.version = 24,
+            7 => {} // Write an explicit nil below to keep frontier in slot 16.
+            8 => {
+                save.version = 24;
+                save.frontier = None;
+            }
             9 => save.version = crate::voxel::regions::WORLD_VERSION + 1,
             _ => {}
         }
         let current = (variant == 8).then(|| crate::voxel::regions::v7_fixture(&path, &save));
         let mut bytes = original[..8].to_vec();
-        bytes.extend(rmp_serde::to_vec(&save).unwrap());
+        if variant == 7 {
+            let tail = rmp_serde::to_vec(&save.frontier).unwrap();
+            let towns = rmp_serde::to_vec(&save.towns).unwrap();
+            bytes.extend(
+                original[8..]
+                    .strip_suffix(tail.as_slice())
+                    .unwrap()
+                    .strip_suffix(towns.as_slice())
+                    .unwrap(),
+            );
+            bytes.push(0xc0);
+            bytes.extend(tail);
+        } else {
+            bytes.extend(rmp_serde::to_vec(&save).unwrap());
+        }
         if variant == 10 {
             bytes.push(0)
         }

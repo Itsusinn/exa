@@ -40,14 +40,14 @@ pub(super) fn backup_version(path: &Path, bytes: &[u8], version: u32) -> Result<
             Ok(mut file) => {
                 // Keep an independent copy of every immutable archive directory,
                 // not only a manifest that still depends on the live directories.
-                for extension in ["chunks", "players", "entities", "industry"] {
+                for extension in regions::LEGACY_ARCHIVES {
                     let source = path.with_extension(extension);
-                    if !source.exists() {
+                    if !source.try_exists()? {
                         continue;
                     }
                     let destination =
                         std::path::PathBuf::from(format!("{}.{extension}", backup.display()));
-                    std::fs::create_dir_all(&destination)?;
+                    std::fs::create_dir(&destination)?;
                     for entry in std::fs::read_dir(source)? {
                         let entry = entry?;
                         anyhow::ensure!(
@@ -81,9 +81,9 @@ pub(super) fn backup_version(path: &Path, bytes: &[u8], version: u32) -> Result<
 }
 
 fn archive_backup_complete(path: &Path, backup: &Path) -> Result<bool> {
-    for extension in ["chunks", "players", "entities", "industry"] {
+    for extension in regions::LEGACY_ARCHIVES {
         let source = path.with_extension(extension);
-        if !source.exists() {
+        if !source.try_exists()? {
             continue;
         }
         let destination = std::path::PathBuf::from(format!("{}.{extension}", backup.display()));
@@ -742,6 +742,7 @@ mod tests {
         let w = VoxelWorld::fixture(7);
         let mut saved = Save {
             version: 2,
+            frontier: None,
             survival: None,
             towns: None,
             mode: None,
@@ -758,7 +759,7 @@ mod tests {
             industry_archive: None,
         };
         let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         assert!(VoxelWorld::load(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -767,7 +768,7 @@ mod tests {
         saved.items = None;
         saved.blocks[Grid::index(CHEST_POS).unwrap()] = AIR;
         bytes.truncate(8);
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        bytes.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &bytes).unwrap();
         std::fs::create_dir(path.with_extension("v1.bak")).unwrap();
         assert!(VoxelWorld::load(&path).is_err());

@@ -68,7 +68,12 @@ fn run_dir(key: &str) -> Result<PathBuf> {
     let copy = fs::read_to_string(dir.join("copied.log"))?;
     let account = dir.join("survival").join("1.uuid");
     ensure!(
-        copy.lines().count() == 12
+        copy.lines().count() == 13
+            && copy
+                .lines()
+                .filter(|line| line.contains("world3d.frontier"))
+                .count()
+                == 1
             && copy
                 .lines()
                 .any(|line| line.ends_with(&format!(" 36 {}", account.display())))
@@ -97,7 +102,7 @@ fn stopped(save: &Path) -> Result<Vec<File>> {
 }
 
 // Compare every byte and timestamp, including the two empty locks held throughout.
-// The F1b layout spans four regions, one index and three other archives.
+// The F1b layout spans four regions, one index and four other archives.
 fn snapshot(save: &Path) -> Result<BTreeMap<PathBuf, (SystemTime, Vec<u8>)>> {
     let mut files = BTreeMap::new();
     let mut dirs = BTreeSet::from([
@@ -105,6 +110,7 @@ fn snapshot(save: &Path) -> Result<BTreeMap<PathBuf, (SystemTime, Vec<u8>)>> {
         "world3d.players",
         "world3d.entities",
         "world3d.industry",
+        "world3d.frontier",
     ]);
     for entry in fs::read_dir(save)? {
         let path = entry?.path();
@@ -136,7 +142,7 @@ fn snapshot(save: &Path) -> Result<BTreeMap<PathBuf, (SystemTime, Vec<u8>)>> {
             files.insert(path, (m.modified()?, bytes));
         }
     }
-    ensure!(dirs.is_empty() && files.len() == 12);
+    ensure!(dirs.is_empty() && files.len() == 13);
     Ok(files)
 }
 
@@ -146,19 +152,35 @@ fn load(save: &Path) -> Result<(VoxelWorld, Uuid)> {
     let uuid = Uuid::parse_str(&identity)?;
     ensure!(!uuid.is_nil() && uuid.to_string() == identity);
     let bytes = fs::read(&path)?;
-    ensure!(bytes.starts_with(b"DNG3D001"));
-    let manifest: Save = rmp_serde::from_slice(&bytes[8..])?;
-    // Guard even against a future loader which might migrate v28.
     ensure!(
-        manifest.version == 28
-            && regions::WORLD_VERSION == 28
+        bytes.starts_with(b"DNG3D001\xdc\x00\x10\x1d"),
+        "expected stopped world v29"
+    );
+    let manifest: Save = rmp_serde::from_slice(&bytes[8..])?;
+    // Guard even against a future loader which might migrate v29.
+    ensure!(
+        manifest.version == 29
+            && regions::WORLD_VERSION == 29
             && manifest.mode == Some(GameMode::Survival)
             && manifest.seed == 12345
     );
     let key = manifest
         .industry_archive
         .context("missing industry generation")?;
-    ensure!(Uuid::parse_str(&key)?.to_string() == key);
+    let id = Uuid::parse_str(&key)?;
+    ensure!(!id.is_nil() && id.to_string() == key);
+    ensure!(
+        manifest.chunk_archive.as_ref() == Some(&key)
+            && manifest.player_archive.as_ref() == Some(&key)
+            && manifest.entity_archive.as_ref() == Some(&key)
+            && manifest
+                .frontier
+                .as_ref()
+                .is_some_and(|f| f.generation == key)
+    );
+    for ext in ["players", "entities", "industry", "frontier", "chunks"] {
+        local(&path.with_extension(ext).join(format!("{key}.rkyv")), false)?;
+    }
     let archive =
         industry_data::read(&path.with_extension("industry").join(format!("{key}.rkyv")))?;
     ensure!(archive.data_version == 8 && archive.generation == key && archive.next_id == 17);
@@ -176,7 +198,7 @@ fn load(save: &Path) -> Result<(VoxelWorld, Uuid)> {
     let records = archive.restore(&w.terrain)?;
     ensure!(records.len() == 15 && records.iter().eq(w.terrain.equipment.iter()));
     println!(
-        "world v28, industry v8 generation={key} tick={} revision={} next_id={}",
+        "world v29, industry v8 generation={key} tick={} revision={} next_id={}",
         w.tick, archive.revision, archive.next_id
     );
     Ok((w, uuid))
@@ -856,6 +878,21 @@ fn balance(w: &VoxelWorld, l: &ExchangeLedger, last: &Observation, closed: u64) 
 }
 
 #[test]
+fn stopped_reader_rejects_legacy_before_world_load_or_backup() -> Result<()> {
+    let temp = tempfile::tempdir_in(root()?)?;
+    let run = temp.path().join("checkpoint");
+    create(&run)?;
+    let save = run.join("survival");
+    let path = save.join("world3d.bin");
+    regions::legacy_manifest(&path, 28);
+    let bytes = fs::read(&path)?;
+    let err = load(&save).err().context("accepted a legacy station")?;
+    ensure!(err.to_string().contains("expected stopped world v29"));
+    ensure!(fs::read(&path)? == bytes && !path.with_extension("v28.bak").try_exists()?);
+    Ok(())
+}
+
+#[test]
 fn strict_run_selection_and_per_dispatch_rounding() {
     for key in [
         "",
@@ -919,7 +956,7 @@ fn stopped_station() -> Result<()> {
             && text == fs::read_to_string(run.join("started/timeline.jsonl"))?
     );
     println!(
-        "F1C_AUDIT=PASS {} (12 files unchanged, 3 in-memory counterexamples rejected)",
+        "F1C_AUDIT=PASS {} (13 files unchanged, 3 in-memory counterexamples rejected)",
         run.display()
     );
     Ok(())

@@ -6,6 +6,7 @@ use crate::{
     archive_io::{self, MappedArchive},
     chunk_data::{self, ChunkArchive, RestoredChunks},
     entity_data::{self, EntityArchive, EntityData},
+    frontier_data as fd,
     industry_data::{self, ExchangeLedger, IndustryArchive},
     player_data::{self, PlayerArchive},
 };
@@ -21,9 +22,10 @@ use std::{
     },
 };
 
-pub(super) const WORLD_VERSION: u32 = 28;
+pub(super) const WORLD_VERSION: u32 = 29;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
-const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
+pub(super) const LEGACY_ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
+const FRONTIER: &str = "frontier";
 type Region = [i32; 2];
 
 /// Pair a downgraded manifest with the actual rkyv layout used in worlds 14–27.
@@ -36,6 +38,22 @@ pub(super) fn v7_fixture(path: &Path, save: &Save) -> (PathBuf, Vec<u8>) {
     fs::remove_file(&ip).unwrap();
     industry_data::write_v7_fixture(&ip, current).unwrap();
     (ip, bytes)
+}
+
+/// Worlds 27 and 28 have the same fifteen manifest slots. Their industrial
+/// payloads differ, so v27 callers must also install the v7 fixture.
+#[cfg(test)]
+pub(super) fn legacy_manifest(path: &Path, version: u32) {
+    assert!(matches!(version, 27 | 28));
+    let current = fs::read(path).unwrap();
+    let mut save: Save = rmp_serde::from_slice(&current[8..]).unwrap();
+    assert!(save.towns.is_some());
+    save.version = version;
+    save.frontier = None;
+    let mut bytes = b"DNG3D001".to_vec();
+    bytes.extend(rmp_serde::to_vec(&save).unwrap());
+    assert_eq!(&bytes[8..10], &[0x9f, version as u8]);
+    fs::write(path, bytes).unwrap();
 }
 
 fn region(column: [i32; 2]) -> Region {
@@ -150,6 +168,7 @@ impl CachedRegion {
 struct Committed {
     path: PathBuf,
     manifest: Vec<u8>,
+    owns_frontier: bool,
     generation: String,
     seed: u64,
     regions: BTreeMap<Region, CachedRegion>,
@@ -205,6 +224,7 @@ pub(super) fn load(
     generation: &str,
     seed: u64,
     manifest: &[u8],
+    owns_frontier: bool,
 ) -> Result<(RestoredChunks, u64, Checkpoints)> {
     let index = read_index(path, generation)?;
     anyhow::ensure!(index.seed == seed, "region index seed mismatch");
@@ -264,6 +284,7 @@ pub(super) fn load(
     let committed = Committed {
         path: path.into(),
         manifest: manifest.to_vec(),
+        owns_frontier,
         generation: generation.into(),
         seed,
         regions,
@@ -281,6 +302,9 @@ pub(super) fn load(
 pub struct Checkpoint {
     towns: terrain::towns::Snapshot,
     survival: Option<survival::SurvivalArchive>,
+    frontier: fd::Data,
+    walking: Vec<[f32; 3]>,
+    guest_items: Vec<InventoryEntry>,
     mode: GameMode,
     clock: WorldClock,
     path: PathBuf,
@@ -299,10 +323,58 @@ pub struct Checkpoint {
 }
 
 impl VoxelWorld {
+    pub(super) fn load_frontier_checkpoint(
+        &mut self,
+        path: &Path,
+        reference: FrontierReference,
+    ) -> Result<()> {
+        let expected = fd::Checkpoint {
+            generation: &reference.generation,
+            seed: self.world_seed,
+            world_tick: self.tick,
+            clock: self.clock,
+            mode: self.mode,
+            counts: reference.counts,
+        };
+        let data = fd::read(&archive_path(path, FRONTIER, expected.generation), expected)
+            .context("read frontier checkpoint")?;
+        let entities = self.captured_entities()?;
+        self.frontier = fd::WorldFacts {
+            terrain: &self.terrain,
+            lives: &self.survival.lives,
+            entities: &entities,
+            instances: &mut self.restored_instances,
+        }
+        .restore(expected, data, self.saved_players.values())?;
+        Ok(())
+    }
+
     fn snapshot_for(&self, path: &Path) -> Result<Checkpoint> {
+        // Until dismount staging is available, never save a seated player as a walker.
+        anyhow::ensure!(
+            self.frontier.fleet.all().all(|v| v.driver.is_none()),
+            "cannot checkpoint an occupied vehicle"
+        );
+        let survival = self.captured_survival();
+        let frontier = self.captured_frontier(survival.as_ref())?;
+        let walking = self
+            .players
+            .values()
+            .filter(|p| p.life_phase() == LifePhase::Alive)
+            .map(|p| p.body.position)
+            .collect();
         Ok(Checkpoint {
             towns: self.towns.snapshot(),
-            survival: self.captured_survival(),
+            survival,
+            frontier,
+            walking,
+            // Guests have no PlayerData, but their tools are still in use this frame.
+            guest_items: self
+                .players
+                .values()
+                .filter(|p| p.uuid.is_none())
+                .flat_map(|p| p.inventory.slots.iter().flatten().cloned())
+                .collect(),
             mode: self.mode,
             clock: self.clock,
             path: path.into(),
@@ -354,8 +426,11 @@ impl Drop for Pending {
 
 impl Committed {
     fn retire_obsolete(&self, current: &Self) {
-        for extension in ARCHIVES {
+        for extension in LEGACY_ARCHIVES {
             retire(&archive_path(&self.path, extension, &self.generation));
+        }
+        if self.owns_frontier {
+            retire(&archive_path(&self.path, FRONTIER, &self.generation));
         }
         for (key, old) in &self.regions {
             if current
@@ -370,14 +445,20 @@ impl Committed {
 }
 
 impl Checkpoint {
-    pub fn write(self) -> Result<()> {
+    fn external_instances(&self) -> Result<crate::items::InstanceCheck> {
         // Validate all owners together, including offline players and unchanged regions.
+        self.players.validate()?;
         let mut instances = crate::items::InstanceCheck::default();
         for item in self.players.players.iter().flat_map(|p| &p.inventory) {
             let (id, instance) = crate::items::split_key(&item.id)?;
             instances.check(id, item.count, instance)?;
         }
-        for item in self.containers.values().flat_map(|c| &c.items) {
+        for item in self
+            .containers
+            .values()
+            .flat_map(|c| &c.items)
+            .chain(&self.guest_items)
+        {
             instances.check(&item.item_id, item.quantity, item.instance)?;
         }
         for item in &self.items {
@@ -391,6 +472,11 @@ impl Checkpoint {
                 WORLD_VERSION,
             )?;
         }
+        Ok(instances)
+    }
+
+    pub fn write(self) -> Result<()> {
+        let mut instances = self.external_instances()?;
         let path = &self.path;
         let mut writer = self
             .checkpoints
@@ -414,6 +500,27 @@ impl Checkpoint {
             );
         }
         let generation = uuid::Uuid::new_v4().to_string();
+        let empty = BTreeMap::new();
+        let expected = fd::Checkpoint {
+            generation: &generation,
+            seed: self.seed,
+            world_tick: self.tick,
+            clock: self.clock,
+            mode: self.mode,
+            counts: self.frontier.counts()?,
+        };
+        fd::WorldFacts {
+            terrain: &self.terrain,
+            lives: self.survival.as_ref().map_or(&empty, |s| &s.lives),
+            entities: &self.entities,
+            instances: &mut instances,
+        }
+        .audit(
+            expected,
+            &self.frontier,
+            &self.players.players,
+            &self.walking,
+        )?;
         let columns = self.terrain.columns();
         let entities = EntityArchive::capture_columns(
             self.entities,
@@ -465,7 +572,7 @@ impl Checkpoint {
                 .push(item);
         }
 
-        for extension in ARCHIVES {
+        for extension in LEGACY_ARCHIVES {
             fs::create_dir_all(path.with_extension(extension))?;
         }
         let temp = path.with_extension("tmp");
@@ -473,7 +580,8 @@ impl Checkpoint {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&temp)?;
+            .open(&temp)
+            .context("create checkpoint temporary manifest")?;
         pending.0.push(temp.clone());
         let mut regions = BTreeMap::new();
         let mut cooling = Vec::new();
@@ -543,8 +651,17 @@ impl Checkpoint {
         industry_data::write_new(&devices, &industry)?;
         pending.0.push(devices);
 
+        fs::create_dir_all(path.with_extension(FRONTIER)).context("create frontier directory")?;
+        let frontier = archive_path(path, FRONTIER, &generation);
+        fd::write_new(&frontier, expected, &self.frontier)?;
+        pending.0.push(frontier);
+
         let saved = Save {
             version: WORLD_VERSION,
+            frontier: Some(FrontierReference {
+                generation: generation.clone(),
+                counts: expected.counts,
+            }),
             towns: Some(self.towns.archive(self.seed)),
             survival: self.survival,
             mode: Some(self.mode),
@@ -571,6 +688,7 @@ impl Checkpoint {
             path: path.clone(),
             generation,
             manifest,
+            owns_frontier: true,
             seed: self.seed,
             regions,
             sequence: self.sequence,
@@ -589,6 +707,9 @@ impl Checkpoint {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod v29;
 
 #[cfg(test)]
 mod tests {
@@ -737,6 +858,31 @@ mod tests {
         assert_eq!(VoxelWorld::load(&path).unwrap().terrain, world.terrain);
     }
 
+    // v16–18 end at clock, before survival, towns and frontier existed.
+    fn pre_survival(s: &Save, version: u32) -> Vec<u8> {
+        let mut bytes = b"DNG3D001".to_vec();
+        bytes.extend(
+            rmp_serde::to_vec(&(
+                version,
+                s.size,
+                s.seed,
+                &s.blocks,
+                &s.containers,
+                &s.player_archive,
+                &s.items,
+                &s.chunk_archive,
+                &s.entity_archive,
+                &s.generated_columns,
+                &s.industry_archive,
+                s.mode,
+                s.clock,
+            ))
+            .unwrap(),
+        );
+        assert_eq!(bytes[8], 0x9d);
+        bytes
+    }
+
     #[test]
     fn v18_survival_preserves_tool_and_clock_and_migrates_to_first_life() {
         let dir = directory();
@@ -750,15 +896,9 @@ mod tests {
         w.tick();
         let old = w.players[&1].inventory.clone();
         w.save(&path).unwrap();
-        let mut bytes = fs::read(&path).unwrap();
-        // v18 was the same positional manifest without the survival field.
-        assert_eq!(bytes[8], 0x9f);
-        bytes[8] = 0x9d;
-        bytes[9] = 18;
-        let mut cursor = std::io::Cursor::new(&bytes[8..]);
-        let save: Save = rmp_serde::from_read(&mut cursor).unwrap();
+        let save: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         v7_fixture(&path, &save);
-        bytes.truncate(8 + cursor.position() as usize);
+        let bytes = pre_survival(&save, 18);
         fs::write(&path, &bytes).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(loaded.clock, w.clock);
@@ -787,11 +927,8 @@ mod tests {
         world.save(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         v7_fixture(&path, &saved);
-        saved.version = 17;
-        saved.towns = None;
         saved.mode = Some(GameMode::Survival);
-        let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&saved).unwrap());
+        let bytes = pre_survival(&saved, 17);
         fs::write(&path, &bytes).unwrap();
         let mut migrated = VoxelWorld::load(&path).unwrap();
         assert_eq!(fs::read(path.with_extension("v17.bak")).unwrap(), bytes);
@@ -844,13 +981,9 @@ mod tests {
             .collect();
         w.items[0].item_id = "Field supplies".into();
         w.save(&path).unwrap();
-        let mut old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
+        let old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         v7_fixture(&path, &old);
-        old.version = 16;
-        old.towns = None;
-        old.survival = None;
-        let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(rmp_serde::to_vec(&old).unwrap());
+        let bytes = pre_survival(&old, 16);
         fs::write(&path, &bytes).unwrap();
         let upgraded = VoxelWorld::load(&path).unwrap();
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -898,6 +1031,7 @@ mod tests {
         let mut legacy: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
         v7_fixture(&path, &legacy);
         legacy.version = 24;
+        legacy.frontier = None;
         legacy.towns = None;
         bytes.truncate(8);
         bytes.extend(rmp_serde::to_vec(&legacy).unwrap());
@@ -982,7 +1116,7 @@ mod tests {
         migrated.save(&path).unwrap();
         migrated.save(&path).unwrap();
         assert_ne!(generation(&path), old_id);
-        for extension in ARCHIVES {
+        for extension in LEGACY_ARCHIVES {
             let backup = dir
                 .path()
                 .join(format!("world.v14.bak.{extension}/{old_id}.rkyv"));
@@ -1017,7 +1151,7 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(west, region_path(&path, &second, [-1, 0]));
         assert_eq!(east, region_path(&path, &second, [0, 0]));
-        for extension in ARCHIVES {
+        for extension in LEGACY_ARCHIVES.into_iter().chain([FRONTIER]) {
             assert!(!archive_path(&path, extension, &first).exists());
         }
 

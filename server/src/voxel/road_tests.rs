@@ -254,6 +254,7 @@ fn v25_frozen_roads_preserve_started_town_and_back_up_every_archive() {
     let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
     crate::voxel::regions::v7_fixture(&path, &save);
     save.version = 25;
+    save.frontier = None;
     assert!(save.survival.is_none());
     let plans = save.towns.as_mut().unwrap();
     plans.roads = None;
@@ -316,6 +317,7 @@ fn v25_frozen_roads_preserve_started_town_and_back_up_every_archive() {
             _ => {
                 crate::voxel::regions::v7_fixture(&path, &save);
                 save.version = 25;
+                save.frontier = None;
             }
         }
         let mut bad = good[..8].to_vec();
@@ -338,6 +340,7 @@ fn v26_spawn(world: &VoxelWorld, path: &std::path::Path, rules: RoadRules) -> Vo
     assert!(save.survival.is_none());
     crate::voxel::regions::v7_fixture(path, &save);
     save.version = 26;
+    save.frontier = None;
     save.towns.as_mut().unwrap().roads.as_mut().unwrap().rules = rules as u32;
     bytes.truncate(8);
     bytes.extend(rmp_serde::to_vec(&save).unwrap());

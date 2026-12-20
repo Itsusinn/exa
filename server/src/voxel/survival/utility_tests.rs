@@ -22,8 +22,15 @@ fn directory() -> tempfile::TempDir {
 fn manifest(path: &Path) -> Save {
     let bytes = fs::read(path).unwrap();
     assert_eq!(&bytes[..8], b"DNG3D001");
-    assert_eq!(bytes[8], 0x9f);
-    rmp_serde::from_slice(&bytes[8..]).unwrap()
+    let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
+    if save.version == 29 {
+        assert_eq!(&bytes[8..12], &[0xdc, 0, 16, 29]);
+        assert!(save.frontier.is_some());
+    } else {
+        assert_eq!(bytes[8], 0x9f);
+        assert!(save.frontier.is_none());
+    }
+    save
 }
 
 fn industry_path(path: &Path) -> PathBuf {
@@ -31,10 +38,9 @@ fn industry_path(path: &Path) -> PathBuf {
         .join(format!("{}.rkyv", manifest(path).industry_archive.unwrap()))
 }
 
-fn version(path: &Path, version: u8) {
-    let mut bytes = fs::read(path).unwrap();
-    bytes[9] = version;
-    fs::write(path, bytes).unwrap();
+fn version(path: &Path, version: u32) {
+    regions::legacy_manifest(path, version);
+    assert_eq!(manifest(path).version, version);
 }
 
 fn rejected(path: &Path) -> String {
@@ -129,7 +135,7 @@ fn check_upgrade(path: &Path) -> VoxelWorld {
     assert_eq!(fs::read(path.with_extension("v27.bak")).unwrap(), bytes);
     loaded.checkpoint().unwrap();
     let new = manifest(path);
-    assert_eq!(new.version, 28);
+    assert_eq!(new.version, 29);
     assert_eq!(
         rmp_serde::to_vec(&new.towns).unwrap(),
         rmp_serde::to_vec(&old.towns).unwrap()

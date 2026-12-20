@@ -53,6 +53,7 @@ fn v28_equipment_stocks_switches_and_balanced_transactions_roundtrip() {
     let path = dir.path().join("world.bin");
     let w = powered_world();
     w.save(&path).unwrap();
+    version(&path, 28);
     let ip = industry_path(&path);
     let archive = industry_data::read(&ip).unwrap();
     assert_eq!(archive.data_version, 8);
@@ -93,6 +94,7 @@ fn v28_equipment_stocks_switches_and_balanced_transactions_roundtrip() {
     assert_eq!(fs::read(&ip).unwrap(), original);
     loaded.terrain.equipment.get_mut(&17).unwrap().utility = Some(DrinkingWater(0));
     loaded.save(&path).unwrap();
+    assert_eq!(manifest(&path).version, 29);
     let reopened = VoxelWorld::load(&path).unwrap();
     assert_eq!(reopened.terrain.equipment, loaded.terrain.equipment);
     assert_eq!(reopened.industry_ledger, loaded.industry_ledger);
@@ -100,9 +102,22 @@ fn v28_equipment_stocks_switches_and_balanced_transactions_roundtrip() {
 
 #[test]
 fn v28_bad_stock_wrong_version_missing_devices_and_unbalanced_or_overflowing_totals_fail() {
+    bad_industry(28);
+}
+
+#[test]
+fn v29_rejects_the_same_invalid_industry_transactions() {
+    bad_industry(29);
+}
+
+fn bad_industry(world_version: u32) {
     let dir = directory();
     let path = dir.path().join("world.bin");
     powered_world().save(&path).unwrap();
+    if world_version == 28 {
+        version(&path, 28);
+    }
+    assert_eq!(manifest(&path).version, world_version);
     let ip = industry_path(&path);
     let valid = industry_data::read(&ip).unwrap();
     for case in 0..20 {
@@ -156,6 +171,7 @@ fn v28_bad_stock_wrong_version_missing_devices_and_unbalanced_or_overflowing_tot
             _ => "invalid industry exchange ledger",
         };
         assert!(error.contains(expected), "case {case}: {error}");
+        assert!(!path.with_extension("v28.bak").exists());
     }
 }
 
@@ -244,6 +260,7 @@ fn utility_items_roundtrip_every_owner_in_v28_and_are_rejected_in_v27() {
         }
         w.unregister_player(1);
         w.save(&path).unwrap();
+        version(&path, 28);
         let loaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(loaded.saved_players[&[1; 16]], w.saved_players[&[1; 16]]);
         assert_eq!(loaded.containers, w.containers);

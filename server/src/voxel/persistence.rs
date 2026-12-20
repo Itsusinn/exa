@@ -12,6 +12,10 @@ pub(super) fn validate_saved_id(id: &str, version: u32) -> Result<()> {
         version >= 28 || !id.starts_with("exa:utility/"),
         "unexpected utility item in legacy world"
     );
+    anyhow::ensure!(
+        version >= 29 || !id.starts_with("exa:vehicle/"),
+        "unexpected vehicle item in legacy world"
+    );
     anyhow::ensure!(ItemRegistry::valid_saved_id(id), "invalid saved item ID");
     Ok(())
 }
@@ -501,7 +505,7 @@ mod tests {
         std::fs::remove_file(&cp).unwrap();
         crate::chunk_data::write_new(&cp, &chunks).unwrap();
         let mut original = b"DNG3D001".to_vec();
-        original.extend(rmp_serde::to_vec(&saved).unwrap());
+        original.extend(saved.pre_calendar_fixture());
         std::fs::write(&path, &original).unwrap();
         let migrated = VoxelWorld::load(&path).unwrap();
         assert_eq!(migrated.terrain.get([-40, 20, 115]), PLANK);
@@ -639,6 +643,35 @@ mod tests {
                 format!("{err:#}").contains("unexpected utility item"),
                 "{id}: {err:#}"
             );
+        }
+    }
+
+    #[test]
+    fn vehicle_ids_are_reserved_until_v29_and_legacy_display_names_stay_inert() {
+        for part in exa_model::vehicle::VehiclePart::ALL {
+            let id = part.item_id();
+            for version in 1..=28 {
+                assert!(validate_saved_id(id, version).is_err());
+                assert!(validate_saved_id(&format!("legacy:{id}"), version).is_ok());
+            }
+            validate_saved_id(id, 29).unwrap();
+            let mut w = VoxelWorld::fixture(1);
+            w.items[0].item_id = crate::items::archive_key(
+                id,
+                Some(ItemInstance {
+                    uuid: [3; 16],
+                    durability: 1,
+                }),
+            );
+            assert!(w
+                .restore_item_ids(28)
+                .unwrap_err()
+                .to_string()
+                .contains("unexpected vehicle item"));
+            w.items[0].item_id = id.into();
+            w.restore_item_ids(16).unwrap();
+            assert_eq!(w.items[0].item_id, format!("legacy:{id}"));
+            assert!(w.registry.get(&w.items[0].item_id).is_none());
         }
     }
 
