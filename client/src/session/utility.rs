@@ -2,6 +2,11 @@
 use super::*;
 use std::sync::Arc;
 
+mod hints;
+mod panel;
+pub use hints::UtilityHints;
+pub use panel::{UtilityIntent, UtilityPlan, UtilityStatus};
+
 /// Keep with the displayed action. Stock changes alone do not stale a target.
 #[derive(Clone, Debug)]
 pub struct UtilityTarget {
@@ -10,6 +15,8 @@ pub struct UtilityTarget {
     generation: u32,
     id: u64,
     revision: u64,
+    geometry: EquipmentGeometry,
+    watermark: u64,
 }
 
 impl UtilityTarget {
@@ -59,19 +66,20 @@ impl Session {
             generation: life.life.generation,
             id: device.id,
             revision: device.revision,
+            geometry: device.geometry(),
+            watermark: self.utility_request,
         })
     }
 
-    /// Returns the queued request number, not an acknowledgement. Send one at
-    /// a time if every acknowledgement is needed. Capture action expectations
-    /// when displaying the confirmation, never refresh them at submission.
-    pub fn send_utility(
-        &mut self,
+    fn checked_utility_device(
+        &self,
         target: &UtilityTarget,
-        action: UtilityAction,
         yaw: f32,
         pitch: f32,
-    ) -> Result<u64, String> {
+    ) -> Result<&Equipment, String> {
+        if matches!(self.utility_status, UtilityStatus::Pending { .. }) {
+            return Err("请等待上次设备操作的回复。".into());
+        }
         let life = self.utility_life().ok_or("当前无法操作生存设备。")?;
         if !Arc::ptr_eq(&target.login, &self.utility_login)
             || target.player_id != self.model.player_id
@@ -86,15 +94,26 @@ impl Session {
         {
             return Err("请先关闭容器或结束当前动作。".into());
         }
-        let device = self
-            .equipment_target(yaw, pitch)
-            .filter(|d| {
-                d.id == target.id
-                    && d.revision == target.revision
-                    && d.valid()
-                    && action.supports(d.kind)
-            })
-            .ok_or("请重新瞄准并选择设备。")?;
+        self.equipment_target(yaw, pitch)
+            .filter(|d| d.id == target.id && d.revision == target.revision && d.valid())
+            .ok_or_else(|| "请重新瞄准并选择设备。".into())
+    }
+
+    /// Low-level transport API. Panels must use preflight_utility and submit_utility.
+    /// Returns the queued request number, not an acknowledgement. Send one at
+    /// a time if every acknowledgement is needed. Capture action expectations
+    /// when displaying the confirmation, never refresh them at submission.
+    pub fn send_utility(
+        &mut self,
+        target: &UtilityTarget,
+        action: UtilityAction,
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<u64, String> {
+        let device = self.checked_utility_device(target, yaw, pitch)?;
+        if !action.supports(device.kind) {
+            return Err("此设备不支持该操作。".into());
+        }
         let inventory = &self.model.inventory;
         let available = match action {
             UtilityAction::SetEnabled { enabled } => enabled != device.enabled,

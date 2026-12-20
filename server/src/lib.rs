@@ -11,4 +11,4 @@ pub mod recipes;
 pub mod voxel;
 
 // Keep existing host and client code on the original public module paths.
-pub use exa_process::{distillation, process, thermo};
+pub use exa_process::{distillation, power, process, thermo};

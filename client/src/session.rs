@@ -3,7 +3,7 @@ mod crafting;
 mod requests;
 mod utility;
 pub use crafting::{CraftContext, CraftFailure, CraftPlan};
-pub use utility::UtilityTarget;
+pub use utility::{UtilityHints, UtilityIntent, UtilityPlan, UtilityStatus, UtilityTarget};
 
 use crate::local_server::{LocalEvent, LocalServer};
 use crate::network_client::{NetworkEvent, QuicSession, Transport};
@@ -41,6 +41,7 @@ pub struct Session {
     craft: crafting::Requests,
     unit_request: u64,
     utility_request: u64,
+    utility_status: UtilityStatus,
     utility_login: std::sync::Arc<()>,
     assembly_request: u64,
     design: Design,
@@ -78,6 +79,7 @@ impl Default for Session {
             craft: Default::default(),
             unit_request: 0,
             utility_request: 0,
+            utility_status: UtilityStatus::Idle,
             utility_login: Default::default(),
             assembly_request: 0,
             design: Design::Closed,
@@ -170,6 +172,7 @@ impl Session {
     fn reset_world(&mut self) {
         self.craft.reset_login();
         self.utility_login = Default::default();
+        self.utility_status = UtilityStatus::Idle;
         self.generation += 1;
         self.distant_mesher.reset();
         self.equipment_axis = 0;
@@ -196,6 +199,7 @@ impl Session {
                     self.model.apply(message);
                     if snapshot {
                         self.observe_crafting(generation);
+                        self.observe_utility(generation);
                     }
                     // Drain before another message can overwrite a terminal reply.
                     self.apply_replies();
