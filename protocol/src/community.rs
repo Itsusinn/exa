@@ -1,5 +1,5 @@
 //! Single rows for nearby residents and recipient-only interaction.
-//! Only Resident is public world data. Validate outgoing rows too. Neither a
+//! Resident and Notice are public world data. Validate outgoing rows too. Neither a
 //! decoded message nor a successful local preview grants access or commits facts.
 //! All u64 values exposed to the UI must fit a Godot int (never use a float).
 
@@ -53,7 +53,9 @@ macro_rules! checked_row {
 }
 
 mod ledger;
+mod notice;
 pub use ledger::{Holder, Panel, Phase, Supplies, Tracking};
+pub use notice::{Notice, NoticeState};
 #[cfg(test)]
 mod tests;
 
