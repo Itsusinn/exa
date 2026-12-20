@@ -300,7 +300,7 @@ cargo test -p exa-server --lib --jobs 2 voxel::survival::utility_tests::
 cargo test -p exa-client --test multiplayer --jobs 2 utility:: -- --test-threads=1
 ```
 
-源码工程的图形测试用虚拟输入。[单人建站](godot/tests/utility_construction.gd)从预置原料和无敌人的水岸开始，完成 15 次制作与拆解、15 次放置并重开。[运行测试](godot/tests/utility_operation.gd)接续停服副本，检查装料、断缆复接、整批领 11 份、U/H/K 和重开，再[核对停服存档](server/src/voxel/utility_graphics/audit.rs)。[独立服双窗口](client/tests/multiplayer/utility/peer/graphics.rs)另用预置设备争抢装料和成品。[沙盒回归](godot/tests/utility_sandbox.gd)检查旧测试动力、补给、注排、泵阀和重开。这些专项未覆盖从野外采齐原料到建站的全过程、实体键鼠或 R6 导出包。
+按[生存供电与供水验收手册](godot/tests/UTILITIES.md)准备隔离档，用虚拟输入运行源码工程的图形测试。[单人建站](godot/tests/utility_construction.gd)从预置原料和无敌人的水岸开始，完成 15 次制作与拆解、15 次放置并重开。[运行测试](godot/tests/utility_operation.gd)接续停服副本，检查装料、断缆复接、整批领 11 份、U/H/K 和重开，再[核对停服存档](server/src/voxel/utility_graphics/audit.rs)。[独立服双窗口](client/tests/multiplayer/utility/peer/graphics.rs)另用预置设备争抢装料和成品。[沙盒回归](godot/tests/utility_sandbox.gd)检查旧测试动力、补给、注排、泵阀和重开。这些专项未覆盖从野外采齐原料到建站的全过程、实体键鼠或 R6 导出包。
 
 **R5 随身制作**　按[随身制作验收](godot/tests/CRAFTING.md)运行 Rust、真实 QUIC 和 Godot 源码测试。无头检查桥接、制作页和生存新档。Forward+ 用虚拟输入从出生点采木石、做工具和家具，再分别用预置检查点验证城堡拆解与修理、双端争抢与继任。配方、练习和测试数据的区别见[配方说明](server/assets/recipes/README.md)。
 

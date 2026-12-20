@@ -224,3 +224,188 @@ Get-FileHash $bins
 3. 正常停服后同身份重开，核对新会话、原 UUID、背包、选中格和六台设备事实。复开泵恢复输送，最终停泵并正常退出。
 
 这些检查只覆盖源码工程的指定入口。重复生成的夹具和配方内部复跑的 Rust 测试按名称去重。无头结果不能验证画面，隐藏窗口也未覆盖真人键鼠、焦点切换、硬件听感或导出包。沙盒逆液位运行只验证测试动力，不验证生存电网扣费。
+
+## 单人建站、运行与停服核账
+
+沿用本页开头的环境和 `Invoke-UtilityCheck`。以下函数仅在当前 PowerShell 窗口生效，不用默认存档。先核实没有遗留的 `EXA_UTILITY_*` 环境变量。用不同的正十进制编号串起三份档。起点由 Rust 写入，建站和运行各自只复制上一步正常停服后的整个 `survival/`。检查源、目标路径和全部文件的 SHA256、长度与件数。原样保留空锁文件，禁止链接和复用目录。
+
+```powershell
+if (Get-ChildItem Env:EXA_UTILITY_*) { throw '请使用无遗留变量的会话' }
+$one = '^test result: ok\. 1 passed; 0 failed; 0 ignored'
+$server = 'test -p exa-server --lib --jobs 2 voxel::utility_graphics::'
+$client = 'test -p exa-client --test multiplayer --jobs 2 utility::peer::'
+$tail = ' -- --ignored --exact --nocapture'
+
+function Assert-LocalPath($path) {
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "链接 $path"
+    }
+}
+
+function Get-StationFiles($path, [switch]$times) {
+    Assert-LocalPath $path
+    Get-ChildItem -LiteralPath $path -Force -Recurse | Sort-Object FullName | ForEach-Object {
+        Assert-LocalPath $_.FullName
+        if ($times) { $_.Refresh() }
+        $stamp = if ($times) { " $($_.LastWriteTimeUtc.Ticks)" }
+        if (!$_.PSIsContainer) {
+            "$((Get-FileHash -LiteralPath $_.FullName).Hash) $($_.Length) $($_.FullName)$stamp"
+        } elseif ($times) { "DIR $($_.FullName)$stamp" }
+    }
+}
+
+function New-StationCopy($from, $to, $count) {
+    Assert-LocalPath "$PWD/target"
+    Assert-LocalPath (Split-Path $from)
+    Assert-LocalPath $from
+    $src = (Get-Item "$from/survival").FullName
+    $initial = @(Get-StationFiles $src)
+    if ($initial.Count -ne $count) { throw "源文件数 $src" }
+    $base = "$PWD/target/r6-$to-validation"
+    if (!(Test-Path $base)) { New-Item $base -ItemType Directory | Out-Null }
+    Assert-LocalPath $base
+    $n = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+    $dest = (New-Item "$base/run-$n" -ItemType Directory).FullName
+    Copy-Item -LiteralPath $src -Destination $dest -Recurse -Force
+    $copy = @(Get-StationFiles "$dest/survival")
+    $mapped = $copy | ForEach-Object { $_.Replace("$dest\survival", $src) }
+    if ($copy.Count -ne $count -or (Compare-Object $initial $mapped -CaseSensitive) -or
+            (Compare-Object $initial (Get-StationFiles $src) -CaseSensitive)) { throw "复制失败 $dest" }
+    $copy | Set-Content "$dest/copied.log"
+    $n | Set-Content "$dest/verified.txt"
+    Write-Host "$count files verified $dest"
+    $dest
+}
+
+function Start-StationCheck($dest, $test) {
+    $extra = @{ EXA_UTILITY_RUN = (Get-Content "$dest/verified.txt") }
+    $marker = "^GODOT_UTILITY_$($test.ToUpperInvariant())_RESULT=PASS$"
+    Invoke-UtilityCheck $g "--script res://tests/utility_$test.gd" $marker -graphics -extra $extra
+}
+```
+
+1. [起点](../../server/src/voxel/utility_graphics.rs)应有唯一 `UTILITY_START=PASS`、空站、未选职业、零经验。槽 9–14（从 0 计）预置原木 4、石头 4、铁矿石 12、铜矿石 4、回收的工具箱 1、煤矿石 1。核对打印的存档与身份路径。
+2. [建站](utility_construction.gd)从背包打开制作页，制作三批木板和一把石锤，拆工具箱，制作两罐、管、阀、两批电缆、泵、发电机、取水机和净水器。查 15 条 `PASS: completed`、15 条 `authorized preview` 和 `LEDGER` 修订 1–30，最后 15 次为放置。看工具箱、预览、管线、接线与重开截图。重开同一把石锤耐久 13/40，余管 7、电缆 17、原木和煤各 1，经验数组为 6、0、24。
+3. [运行](utility_operation.gd)先用原木和煤，检查空载不耗、取水、闭阀与开阀、泵送、净水。对照断缆、停产、复接和恢复后的仪表、管线与余额。核对 9 条设备回执（`RECEIPT`）和 3 条生存回执（`NEEDS`），批领 11 份后依次验证 U 饮用、H 直饮、K 应急补给与同一身份重开。产量受时序影响，按本次时间线核账。
+
+以下各段逐段执行。两个脚本都按编号重设五类路径，独占创建 `started/`，其父目录保留 `copied.log` 和 `verified.txt`。两个图形段的终态分别为 `GODOT_UTILITY_CONSTRUCTION_RESULT=PASS` 和 `GODOT_UTILITY_OPERATION_RESULT=PASS`。两段均须看到两次 `transport drained and authority stopped` 和最终 `STOPPED`，核对世界哈希再进入下一段。截图与 `started/` 同级。失败时保留现场，从最近成功的上游另建副本。
+
+```powershell
+$n = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$start = Invoke-UtilityCheck cargo ($server + 'utility_start' + $tail) $one -extra @{ EXA_UTILITY_RUN = $n }
+$f0 = "$PWD/target/r6-f0-validation/run-$n"
+$f1a = New-StationCopy $f0 f1a 7
+$built = Start-StationCheck $f1a construction
+Get-FileHash "$f1a/survival/world3d.bin"
+```
+
+```powershell
+$f1b = New-StationCopy $f1a f1b 12
+$operated = Start-StationCheck $f1b operation
+Get-StationFiles "$f1b/survival" | Tee-Object "$run/stopped.log"
+Get-Content "$f1b/started/timeline.jsonl" -Tail 1 | ConvertFrom-Json | Select-Object label,produced,stock,fuel_mj
+```
+
+[只读审计](../../server/src/voxel/utility_graphics/audit.rs)使用运行档编号。保持服务端关闭，不删除锁、不另启原档。比较包括时间线在内的全目录清单和写入时间。另需试开时，仅使用已校验的全新副本。
+
+```powershell
+$before = Get-StationFiles $f1b -times
+$audit = Invoke-UtilityCheck cargo ($server + 'audit::stopped_station' + $tail) $one -extra @{
+    EXA_UTILITY_RUN = (Get-Content "$f1b/verified.txt")
+}
+if (Compare-Object $before (Get-StationFiles $f1b -times) -CaseSensitive) { throw '审计前后有变化' }
+Get-Content "$audit/stdout.log"
+```
+
+核对 `F1C_AUDIT=PASS`、12 文件不变和 3 个内存反例被拒。按时间线核对角色、锤子身份、各槽、设备连接和七项账。装入的燃料能量扣除弃置量与泵、取水机、净水器耗能后，应等于燃料余额，生产减领取等于机内份数。取水量等于两罐余量加每份 0.5 L 的净水用量。检查 `valid_for`、泵功取整余差、物质的量及能量残差。U 消耗一份，H 不入包，K 补回一份，所以背包最终仍有 11 份。
+
+## 独立服双端争用
+
+沿用上节的变量和函数。[准备与核账](../../client/tests/multiplayer/utility/peer.rs)和[双端图形入口](../../client/tests/multiplayer/utility/peer/graphics.rs)各自创建或读取 `target/r6-d2-validation/quic/<UUID>/`。先独立运行准备入口，核对 `UTILITY_PEER_ROOT`、`utility-peer.txt`、不同身份、两人各有煤 2、原木分别 2 和 3、罐内 3.25 L、开关关闭、零燃料与零生产。保持这份档未使用。
+
+```powershell
+$prep = Invoke-UtilityCheck cargo ($client + 'prepare_peer' + $tail) $one
+Get-Content "$prep/stdout.log"
+```
+
+图形入口每次自建新档，不传起点。依照[启动器](../../tests/support/peer_launch.rs)使用两个不同的隐藏父窗口，保持消息处理。[客户端](utility_peer.gd)通过 boot 屏障后同期冷登录，禁止错峰、额外轮询和补发。观察前台保持在游戏之外。仅在两个客户端和独立服都正常退出、重开通过后，用图形入口打印的 UUID 单独复核。
+
+```powershell
+function Invoke-StationPair {
+    $dir = (New-Item "$run/$([guid]::NewGuid())" -ItemType Directory).FullName
+    $vars = @{ EXA_BIND = '127.0.0.1:0'; EXA_V5 = '1'; EXA_V7 = '1' }
+    foreach ($key in 'HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP',
+            'DOTNET_CLI_HOME','XDG_CACHE_HOME','XDG_CONFIG_HOME','XDG_DATA_HOME') {
+        $vars[$key] = $dir
+    }
+    foreach ($key in 'SAVE','CERT','IDENTITY','SETTINGS','COLUMN_DESIGN') {
+        $vars["EXA_" + $key + "_PATH"] = "$dir/$key.bin"
+    }
+    $forms = @()
+    try {
+        foreach ($i in 1,2) {
+            $f = [Windows.Forms.Form]::new()
+            $forms += $f
+            $f.ShowInTaskbar = $false
+            $f.ClientSize = [Drawing.Size]::new(1280,800)
+            $vars["EXA_UTILITY_WID_$i"] = $f.Handle.ToInt64().ToString()
+        }
+        $cmd = $client + 'graphics::utility_graphics' + $tail
+        Write-Host "$dir cargo $cmd"
+        "cargo $cmd" | Set-Content "$dir/command.txt"
+        $vars | ConvertTo-Json | Set-Content "$dir/environment.json"
+        Get-Date -Format o | Set-Content "$dir/times.txt"
+        $p = Start-Process cargo -ArgumentList $cmd -Environment $vars -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput "$dir/stdout.log" -RedirectStandardError "$dir/stderr.log"
+        while (!$p.WaitForExit(10)) { [Windows.Forms.Application]::DoEvents() }
+        $p.WaitForExit()
+        Get-Date -Format o | Add-Content "$dir/times.txt"
+        $p.ExitCode | Set-Content "$dir/exit.txt"
+        Get-Content "$dir/stdout.log","$dir/stderr.log" | Out-Host
+        $ids = @(Select-String "$dir/stdout.log" -Pattern '^UTILITY_PEER=([0-9a-f-]{36})$')
+        if ($p.ExitCode -or $ids.Count -ne 1 -or
+                @(Select-String "$dir/stdout.log" -Pattern $one).Count -ne 1 -or
+                @(Select-String "$dir/stdout.log" -Pattern '^UTILITY_PEER_AUDIT=PASS$').Count -ne 1) {
+            throw "双端失败 $dir"
+        }
+        $ids[0].Matches[0].Groups[1].Value
+    } finally {
+        foreach ($f in $forms) { $f.Dispose() }
+    }
+}
+
+function Confirm-StationPair($id) {
+    $path = "$PWD/target/r6-d2-validation/quic/$id"
+    $before = Get-StationFiles $path -times
+    $checked = Invoke-UtilityCheck cargo ($client + 'verify_peer' + $tail) $one -extra @{ EXA_UTILITY_PEER = $id }
+    if (Compare-Object $before (Get-StationFiles $path -times) -CaseSensitive) { throw "检查差异 $path" }
+    $result = @(Select-String "$checked/stdout.log" -Pattern "^UTILITY_PEER_VERIFIED=$id ")
+    if ($result.Count -ne 1) { throw "核对停服结果 $path" }
+    $result.Line
+}
+$first = Invoke-StationPair
+Confirm-StationPair $first
+```
+
+逐轮核对，确认第一组通过后再用第二个新档重复。两份证据分开保留。
+
+```powershell
+$second = Invoke-StationPair
+if ($second -eq $first) { throw '重复 UUID' }
+Confirm-StationPair $second
+Get-FileHash $bins
+```
+
+- 按 `UTILITY_EVIDENCE` 定位每组目录。核对 `live` 和 `reopen` 两轮的新证书和回环端口、各三个进程的 `EXIT` 均为 0。看各自的 `*-server.console`，每轮两个 QUIC 连接、两人登录和正常断开，收到关停信号后保存。查找队列满、异常发送、意外断流、设备丢失和泄漏。每个客户端的 `.log` 须有 `renderer=forward_plus`、唯一 `UTILITY_PEER_RESULT=PASS`。查看 `LOGIN` 时间和 `screens-<阶段>-<角色>/` 中的原图。
+- 在 `live` 对照两人的 `RECEIPT`、`load-result.png` 和 `collect-result.png`。每次争用须针对同一设备同一修订，一人成功，另一人收到“设备已变化，请重试。”核对本人、请求号、界面反馈，冲突后仍能操作。Alice 共 6 次请求（含四次开关），Bob 共 2 次。重开请求归零，检查原 UUID、背包、关闭状态和无旧回执。
+- 装入一件原木后缺电时不生产，供电后罐内原水从 3.25 L 降至 0.25 L，产出 6 份，耗 1800000 mJ，余 238200000 mJ。只扣装料胜方一份木料，领取胜方得 3 份，机内余 3 份。图形入口须见 `UTILITY_PEER_AUDIT=PASS`。将独立核账 `UTILITY_PEER_VERIFIED` 的 UUID 与 `UTILITY_PEER` 比较，胜方须和 `DISK live`、`DISK reopen` 一致。此处预置设备和原水，实际双罐取水由上节验证。
+
+## R5 双人旧档回放
+
+R6 七个默认忽略入口包括上面的桥接夹具、单人起点和停服核账、双端准备、图形争用和停服核账，以及[旧档回放](../../server/src/voxel/survival/utility_tests.rs)。旧档须来自 R5 双人制作图形测试停服后的 v27 世界。先核验隔离副本 `target/r6-c1-validation/r5-copy/` 内的 `world3d.bin` 及同名 `.chunks`、`.players`、`.entities`、`.industry` 四个完整目录与来源清单逐文件一致。保留已有副本，不使用新版本档或真实玩家档代替。入口再复制到临时目录，验证升级、备份、重开和回退。没有该样本时应记录未验。
+
+```powershell
+$legacy = 'test -p exa-server --lib --jobs 2 voxel::survival::utility_tests::replay_r5_graphics_v27_checkpoint'
+Invoke-UtilityCheck cargo ($legacy + $tail) $one
+```
