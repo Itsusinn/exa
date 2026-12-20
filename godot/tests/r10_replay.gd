@@ -23,6 +23,8 @@ var manifest: Dictionary
 var output: String
 var capture := false
 var bench := false
+var quality: WorldEnvironment
+const PROFILE := "r6-daylight-v1"
 var iteration := 0
 var upload_api_calls := 0
 var upload_api_us := 0
@@ -66,6 +68,17 @@ func _process(_delta: float) -> bool:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.size() >= 5 and args[4] == "--godot-quality":
+		if not OS.get_environment("EXA_R10_DESKTOP").begins_with("exa-r10-"):
+			_finish("requires replay_pair")
+			return
+		quality = load("res://tests/r10_replay_quality.gd").new()
+		root.add_child(quality)
+		args.remove_at(4)
+		report.profile = PROFILE
+		report.pid = OS.get_process_id()
+		report.desktop = OS.get_environment("EXA_R10_DESKTOP")
+		report.material_uploads = []
 	bench = args.size() == 5 and args[4] == "--bench-v1" and args[3] == "no-readback"
 	if (args.size() != 4 and not bench) or args[3] not in ["capture", "no-readback"]:
 		_finish("expected PACKAGE SCENE_SHA256 NEW_OUTPUT capture|no-readback")
@@ -81,15 +94,15 @@ func _run() -> void:
 	report.mode = args[3]
 	report.fingerprint = args[1]
 	# Only the ordinary audit caps idle redraws while loading.
-	Engine.max_fps = 0 if bench else 60
+	Engine.max_fps = 0 if bench or quality else 60
 	if bench:
-		report.benchmark = "r10-d1b-v1"
+		report.benchmark = "r10-d2b-v1" if quality else "r10-d1b-v1"
 		report.pid = OS.get_process_id()
 		report.passes = passes
 		report.startup = startup
 		report.load_begin = _anchor()
 	var start := Time.get_ticks_usec()
-	if loader.start(Data.read_package.bind(args[0], args[1])) != OK:
+	if loader.start(Data.read_package.bind(args[0], args[1], quality != null)) != OK:
 		_finish("loader start")
 		return
 	while loader.is_alive():
@@ -111,6 +124,11 @@ func _run() -> void:
 		report.initialized = _anchor()
 	for n in (4 if bench else 1):
 		iteration = n + 1
+		if quality:
+			quality.environment.sdfgi_enabled = true
+			if quality.settings(camera) != report.graphics.daylight:
+				_finish("daylight changed")
+				return
 		var first := rows.size()
 		if bench:
 			for key in ["uploads", "empty", "upload_triangles", "released", "gallery_instances", "steps"]:
@@ -128,9 +146,17 @@ func _run() -> void:
 				p[key] = report[key]
 				report.erase(key)
 			p.closed = _anchor()
+		if quality:
+			report.material_uploads.append(quality.uploads.duplicate())
+			for key in quality.uploads:
+				quality.uploads[key] = 0
+			camera.transform = Transform3D.IDENTITY
+			quality.environment.sdfgi_enabled = false
 		# A separate empty redraw after each close, never between batches.
 		await RenderingServer.frame_post_draw
 		if bench:
+			if quality:
+				passes.back().blank_sdfgi = quality.environment.sdfgi_enabled
 			passes.back().blank_draw_frame = Engine.get_frames_drawn()
 			passes.back().reset = _anchor()
 	if bench:
@@ -170,21 +196,27 @@ func _setup() -> bool:
 		return false
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
-	root.msaa_3d = Viewport.MSAA_DISABLED
+	root.msaa_3d = Viewport.MSAA_4X if quality else Viewport.MSAA_DISABLED
 	root.use_taa = false
 	root.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	root.use_debanding = false
+	if not quality:
+		root.use_debanding = false
 	root.scaling_3d_scale = 1.0
 	root.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	camera.set_perspective(72.0, manifest.clip[0], manifest.clip[1])
 	camera.current = true
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("#97b9d0")
-	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	camera.environment = env
-	terrain.shader = Paint
+	if quality:
+		if not quality.setup():
+			return false
+		quality.environment.sdfgi_enabled = true
+	else:
+		var env := Environment.new()
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color("#97b9d0")
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		camera.environment = env
+		terrain.shader = Paint
 	report.graphics = {
 		"version": Engine.get_version_info().string, "display": DisplayServer.get_name(),
 		"adapter": RenderingServer.get_video_adapter_name(),
@@ -196,6 +228,12 @@ func _setup() -> bool:
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 		"fov": camera.fov, "near": camera.near, "far": camera.far,
 	}
+	if quality:
+		report.graphics.daylight = quality.settings(camera)
+		if report.graphics.daylight.is_empty():
+			return false
+		# Same GI-off empty redraw before each pass, including the first.
+		quality.environment.sdfgi_enabled = false
 	return report.graphics.method == "forward_plus" and report.graphics.driver == "vulkan" \
 			and root.size == SIZE and root.get_visible_rect().size == Vector2(SIZE) \
 			and root.visible and root.get_camera_3d() == camera
@@ -219,14 +257,19 @@ func _build(id: int, frame: Dictionary) -> Receipt:
 		var s: Dictionary = manifest.surfaces[sid]
 		if (s.material.kind == "industrial") != gallery:
 			return null
-		var paint := terrain
-		if gallery:
-			paint = ShaderMaterial.new()
-			paint.shader = Paint
+		var paint: Material = terrain
+		if quality:
+			paint = quality.material(s.material)
+			if not paint:
+				return null
+		elif gallery:
+			var unlit := ShaderMaterial.new()
+			unlit.shader = Paint
 			var c: Array = s.material.albedo_linear
-			paint.set_shader_parameter("industrial", true)
-			paint.set_shader_parameter("albedo_linear", Vector3(c[0], c[1], c[2]))
-		var flags := 0 if gallery else (
+			unlit.set_shader_parameter("industrial", true)
+			unlit.set_shader_parameter("albedo_linear", Vector3(c[0], c[1], c[2]))
+			paint = unlit
+		var flags := 0 if gallery or quality else (
 			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 		var before := Time.get_ticks_usec() if bench else 0
 		item.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s.arrays, [], {}, flags)
@@ -242,7 +285,8 @@ func _build(id: int, frame: Dictionary) -> Receipt:
 		var required := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL \
 				| Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_INDEX
 		if not gallery:
-			required |= Mesh.ARRAY_FORMAT_CUSTOM0 | Mesh.ARRAY_FORMAT_TEX_UV2 | flags
+			required |= Mesh.ARRAY_FORMAT_TEX_UV2 | flags
+			required |= Mesh.ARRAY_FORMAT_COLOR if quality else Mesh.ARRAY_FORMAT_CUSTOM0
 		if (format & required) != required:
 			return null
 		if indices != s.indices or item.mesh.surface_get_array_len(i) != s.vertices \
@@ -262,6 +306,9 @@ func _build(id: int, frame: Dictionary) -> Receipt:
 		node.mesh = item.mesh
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.position = position
+		if quality and not quality.instance(node, item.key, true):
+			node.free()
+			return null
 		world.add_child(node)
 		item.nodes.append(node)
 	return item
@@ -388,6 +435,8 @@ func _audit(frame: Dictionary, batch: Dictionary, row: Dictionary, selected: Dic
 		objects += item.nodes.size()
 		for i in item.nodes.size():
 			var node := item.nodes[i]
+			if quality and not quality.instance(node, item.key, false):
+				return false
 			if node.mesh != item.mesh or not node.is_inside_tree() \
 					or node.is_visible_in_tree() != item.selected:
 				return false
@@ -457,6 +506,16 @@ func _batch(frame: Dictionary, i: int) -> bool:
 	await RenderingServer.frame_post_draw
 	row.post_draw_us = Time.get_ticks_usec()
 	row.draw_frame = Engine.get_frames_drawn()
+	if quality:
+		row.profile = PROFILE
+		row.sdfgi = quality.environment.sdfgi_enabled
+		row.msaa = root.msaa_3d
+		row.shadow_calls = root.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,
+				Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+		row.shadow_primitives = root.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW,
+				Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)
+		if not row.sdfgi or row.msaa != Viewport.MSAA_4X or not quality.sun.shadow_enabled:
+			return false
 	row.draw_calls = root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,
 			Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
 	row.primitives = root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,
@@ -500,6 +559,8 @@ func _uniform(image: Image) -> bool:
 
 
 func _finish(error: String) -> void:
+	if quality:
+		quality.free()
 	world.free()
 	live.clear()
 	manifest.clear()
@@ -530,5 +591,5 @@ func _finish(error: String) -> void:
 		else:
 			summary.close()
 	print("R10_GODOT_REPLAY ", "PASS" if error.is_empty() else "FAIL " + error,
-			" batches=", rows.size())
+			" batches=", rows.size(), " " + PROFILE if report.has("profile") else "")
 	quit(0 if error.is_empty() else 1)

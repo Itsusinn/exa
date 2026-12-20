@@ -70,6 +70,7 @@ fn pair(run: &Value, fingerprint: &str, geometry: &str, benchmark: bool) -> Resu
 }
 
 fn version(row: &Value, benchmark: bool) -> Result<()> {
+    ensure!(row.get("profile").is_none(), "expected common quality");
     if benchmark {
         ensure!(
             row["benchmark"] == bench::VERSION,

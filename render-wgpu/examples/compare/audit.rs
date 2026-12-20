@@ -22,6 +22,7 @@ pub struct Audit {
     sampler: Samples,
     pub samples: Vec<Sample>,
     pub draws: Vec<Value>,
+    quality: bool,
     godot: Timeline,
     wgpu: Timeline,
     probe: Option<Log>,
@@ -39,8 +40,11 @@ fn copies(m: &Manifest, id: usize) -> usize {
 }
 
 impl Audit {
-    pub fn new(probe: Option<&Path>) -> Result<Self> {
-        let mut audit = Self::default();
+    pub fn new(probe: Option<&Path>, quality: bool) -> Result<Self> {
+        let mut audit = Self {
+            quality,
+            ..Self::default()
+        };
         if let Some(dir) = probe {
             audit.probe = Some(Log::open(dir, "probes.jsonl")?);
             audit.extra_files.insert("probes.jsonl".into());
@@ -236,20 +240,16 @@ impl Audit {
         }
         let mut draw = json!({});
         if let Some(g) = g {
-            let gd_calls = number(g, "draw_calls")?;
-            let gd_prims = number(g, "primitives")?;
-            ensure!(
-                (gd_calls == 0) == (gd_prims == 0)
-                    && gd_calls <= gd_prims
-                    && gd_prims <= visible as u64
-                    && (!last || f.gate.is_none() || gd_calls > 0),
-                "invalid viewport draw"
-            );
+            super::records::viewport(g, visible as u64, last && f.gate.is_some(), self.quality)?;
             self.godot
                 .check(g, false, sample)
                 .context("Godot timeline")?;
-            draw["godot_viewport"] =
-                json!({"frame":g["draw_frame"],"calls":gd_calls,"primitives":gd_prims});
+            draw["godot_viewport"] = json!({"frame":g["draw_frame"],"calls":g["draw_calls"],"primitives":g["primitives"]});
+            if self.quality {
+                for key in ["shadow_calls", "shadow_primitives"] {
+                    draw["godot_viewport"][key] = g[key].clone();
+                }
+            }
         }
         if let Some(w) = w {
             draw["wgpu_submission"] =

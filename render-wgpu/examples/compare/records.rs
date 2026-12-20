@@ -168,6 +168,61 @@ fn legacy_adapter(w: &Value, log: &str, batches: usize) -> Result<()> {
 
 pub const BENCH_VERSION: &str = "r10-d1b-v1";
 
+pub const PROFILE: &str = "r6-daylight-v1";
+
+pub fn version(quality: bool) -> &'static str {
+    if quality {
+        "r10-d2b-v1"
+    } else {
+        BENCH_VERSION
+    }
+}
+
+pub fn quality_mode(mode: &str) -> Result<&'static str> {
+    match mode {
+        "capture" => Ok("quality-capture"),
+        "no-readback" => Ok("quality-no-readback"),
+        _ => anyhow::bail!("single Godot capture or no-readback required"),
+    }
+}
+
+pub fn profile(row: &Value, quality: bool) -> Result<()> {
+    ensure!(
+        if quality {
+            row["profile"] == PROFILE
+        } else {
+            row.get("profile").is_none()
+        },
+        "wrong replay profile"
+    );
+    Ok(())
+}
+
+pub fn viewport(row: &Value, visible: u64, gate: bool, quality: bool) -> Result<()> {
+    profile(row, quality)?;
+    let calls = number(row, "draw_calls")?;
+    let primitives = number(row, "primitives")?;
+    ensure!(
+        (calls == 0) == (primitives == 0)
+            && calls <= primitives
+            && primitives <= visible
+            && (!gate || calls > 0),
+        "invalid viewport draw"
+    );
+    if quality {
+        fields(row, &json!({"msaa":2,"sdfgi":true}))?;
+        let shadows = number(row, "shadow_calls")?;
+        let triangles = number(row, "shadow_primitives")?;
+        ensure!(
+            (shadows == 0) == (triangles == 0)
+                && shadows <= triangles
+                && triangles <= visible.saturating_mul(4),
+            "shadow counters"
+        );
+    }
+    Ok(())
+}
+
 fn launch_record(record: &Value, result: &Value, command: &str, godot: bool) -> Result<()> {
     fields(
         record,
@@ -188,9 +243,11 @@ fn launch_record(record: &Value, result: &Value, command: &str, godot: bool) -> 
         "invalid host PID"
     );
     let args = record["command"].as_array().context("launch arguments")?;
+    let quality = result.get("profile").is_some();
+    profile(record, quality)?;
     let args = if let Some(version) = result.get("benchmark") {
         ensure!(
-            version == BENCH_VERSION
+            version == self::version(quality)
                 && record.get("benchmark") == Some(version)
                 && args.last().is_some_and(|v| v == "--bench-v1"),
             "missing or incompatible benchmark launch"
@@ -207,6 +264,35 @@ fn launch_record(record: &Value, result: &Value, command: &str, godot: bool) -> 
         );
         args.as_slice()
     };
+    let args = if quality {
+        profile(result, true)?;
+        let parts = record["command"]
+            .as_array()
+            .context("command")?
+            .iter()
+            .map(|v| v.as_str().context("argument"))
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            command.trim_end() == format!("{desktop} \"{}\"", parts.join("\" \"")),
+            "quality launch log mismatch"
+        );
+        ensure!(
+            godot
+                && pid != gui
+                && result["pid"] == gui
+                && result["desktop"] == desktop
+                && record["host"] == "godot"
+                && args.last().is_some_and(|v| v == "--godot-quality"),
+            "quality launch identity"
+        );
+        &args[..args.len() - 1]
+    } else {
+        args
+    };
+    ensure!(
+        !args.iter().any(|v| v == "--godot-quality"),
+        "unexpected quality flag"
+    );
     ensure!(
         args.len() >= 5
             && args[args.len() - 3] == result["fingerprint"]
@@ -235,6 +321,11 @@ pub fn process(dir: &Path, result: &Value, godot: bool) -> Result<()> {
     }
     if godot {
         let engine = fs::read_to_string(parent.join("engine.log"))?;
+        let suffix = if result.get("profile").is_some() {
+            format!(" {PROFILE}")
+        } else {
+            String::new()
+        };
         for (s, console) in [(&engine, false), (&log, true)] {
             let lower = s.to_ascii_lowercase();
             ensure!(
@@ -272,7 +363,9 @@ pub fn process(dir: &Path, result: &Value, godot: bool) -> Result<()> {
                         graphics["adapter"].as_str().unwrap_or_default()
                     )))
                     && lines.next()
-                        == Some(format!("R10_GODOT_REPLAY PASS batches={batches}").as_str())
+                        == Some(
+                            format!("R10_GODOT_REPLAY PASS batches={batches}{suffix}").as_str()
+                        )
                     && lines.next().is_none(),
                 "Godot launch/adapter/completion log"
             );
@@ -304,7 +397,39 @@ fn view(settings: &Value, m: &exa_render_scene::Manifest) -> Result<()> {
     float(settings, "far", m.clip[1])
 }
 
-pub fn godot(g: &Value, m: &exa_render_scene::Manifest) -> Result<()> {
+pub fn godot(result: &Value, m: &exa_render_scene::Manifest, quality: bool) -> Result<()> {
+    profile(result, quality)?;
+    let g = &result["graphics"];
+    if quality {
+        daylight(&g["daylight"])?;
+        let (mut solid, mut water, mut industrial) = (0, 0, 0);
+        for sid in m.resources.iter().flat_map(|r| &r.surfaces) {
+            use exa_render_scene::Material;
+            match m.surfaces[*sid].material {
+                Material::Solid => solid += 1,
+                Material::Water => water += 1,
+                Material::Industrial { .. } => industrial += 1,
+            }
+        }
+        let passes = if result.get("benchmark").is_some() {
+            4
+        } else {
+            1
+        };
+        ensure!(
+            result["material_uploads"]
+                == json!(vec![
+                    json!({"solid":solid,"water":water,"industrial":industrial});
+                    passes
+                ]),
+            "surface uploads"
+        );
+    } else {
+        ensure!(
+            g.get("daylight").is_none() && result.get("material_uploads").is_none(),
+            "unexpected quality fields"
+        );
+    }
     view(g, m)?;
     for key in ["adapter", "version", "api"] {
         ensure!(
@@ -315,8 +440,51 @@ pub fn godot(g: &Value, m: &exa_render_scene::Manifest) -> Result<()> {
     fields(
         g,
         &json!({"method":"forward_plus","driver":"vulkan","display":"Windows",
-        "msaa":0,"aa":0,"taa":false,"vsync":0,"max_fps":0}),
+        "msaa":if quality {2} else {0},"aa":0,"taa":false,"vsync":0,"max_fps":0}),
     )
+}
+
+fn daylight(d: &Value) -> Result<()> {
+    fields(
+        d,
+        &json!({
+            "solid":"res://materials/voxel.gdshader","water":"res://materials/water.gdshader",
+            "textures":13,"v4":true,"vegetation":true,"sky":"res://src/daylight_sky.gdshader",
+            "sky_background":true,"ambient_sky":true,"reflected_sky":true,
+            "aces":true,"exposure":1,"white":1,"sun":"fff0da","shadows":true,
+            "atlas":4096,"filter":2,"distance":100,"blend":true,"four_splits":true,
+            "sdfgi":true,"cascades":4,"occlusion":true,"read_sky":true,"gi_energy":1,
+            "ssao":true,"ssr":true,"steps":48,"depth_fog":true,"begin":52,"end":1950,
+            "vertical":true,"perspective":true,"debanding":false
+        }),
+    )?;
+    for (k, expected) in [
+        ("elevation", -38.),
+        ("azimuth", -35.),
+        ("energy", 1.02),
+        ("angle", 1.35),
+        ("split1", 0.1),
+        ("split2", 0.25),
+        ("split3", 0.5),
+        ("bias", 0.03),
+        ("normal_bias", 0.5),
+        ("cell", 0.35),
+        ("bounce", 0.4),
+        ("radius", 0.45),
+        ("intensity", 0.38),
+        ("tolerance", 0.2),
+        ("curve", 0.58),
+        ("density", 0.68),
+        ("aerial", 0.74),
+    ] {
+        ensure!(
+            d[k].as_f64()
+                .is_some_and(|v| (v - expected).abs() < 0.00001),
+            "daylight {k}: {}",
+            d[k]
+        );
+    }
+    Ok(())
 }
 
 pub fn graphics(
@@ -429,6 +597,26 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quality_rows_reject_downgrades_and_cross_use() {
+        let row = json!({"profile":PROFILE,"draw_calls":1,"primitives":8,"msaa":2,
+            "sdfgi":true,"shadow_calls":2,"shadow_primitives":15});
+        viewport(&row, 8, true, true).unwrap();
+        assert!(viewport(&row, 8, true, false).is_err());
+        for (key, value) in [
+            ("profile", json!("common")),
+            ("msaa", json!(0)),
+            ("sdfgi", json!(false)),
+            ("shadow_primitives", json!(33)),
+            ("shadow_calls", json!(0)),
+        ] {
+            let mut bad = row.clone();
+            bad[key] = value;
+            assert!(viewport(&bad, 8, true, true).is_err());
+        }
+        assert!(quality_mode("window").is_err());
+    }
 
     #[test]
     fn wrapper_and_window_must_both_succeed() {

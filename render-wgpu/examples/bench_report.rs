@@ -47,13 +47,21 @@ impl Audit<'_> {
         )?;
         let mut samples = Vec::new();
         let count = self.reference.len();
-        bench::verify_with(self.package, &out, r, &h.launch, h.godot, |f, i, row| {
-            let index = samples.len() % count;
-            let prior = if index == 0 { None } else { samples.last() };
-            let s = stats::sample(row, f, i, &self.reference[index], prior, index)?;
-            samples.push(s);
-            Ok(())
-        })?;
+        bench::verify_with(
+            self.package,
+            &out,
+            r,
+            &h.launch,
+            h.godot,
+            false,
+            |f, i, row| {
+                let index = samples.len() % count;
+                let prior = if index == 0 { None } else { samples.last() };
+                let s = stats::sample(row, f, i, &self.reference[index], prior, index)?;
+                samples.push(s);
+                Ok(())
+            },
+        )?;
         let mut summaries = Vec::new();
         let passes = r["passes"].as_array().context("passes")?;
         for (n, rows) in samples.chunks(count).enumerate() {

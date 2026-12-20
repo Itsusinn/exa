@@ -2,6 +2,8 @@
 
 [回放入口](../../godot/tests/r10_replay.gd) 在已导入的源码工程中用独立 SceneTree 播放 [B2 v1](../../render-scene/README.md)。它只读离线数据，不实例化正式主场景、连接服务器或写世界。原工程 Forward+、SDFGI、正式入口和导出排除 `tests/*` 保持原样。这里测公共画质子集的批次交接。完整画质、GI 差异、端到端性能及长期帧时间留给 D，原版结果见 [R6 基线](r6-baseline.md)。
 
+单 Godot 的 [D2b1 固定日照正式画质回放](godot-quality-replay.md) 另用显式选项，不能并入下文的公共档像素或计时对照。
+
 ## 复跑
 
 使用 Windows、Godot 4.7.2 Mono 控制台、工作树内已导入的 A3 工程与匹配的 `godot/bin/debug/exa_godot.dll`。在根目录用全新的 PowerShell 7 进程，清除外部 EXA/CDDA 覆盖，独占图形时段。仅使用可信本地包。固定输入的 scene.json 和 geometry.bin 分别为

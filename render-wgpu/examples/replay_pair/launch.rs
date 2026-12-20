@@ -125,6 +125,7 @@ struct Run<'a> {
     adapter: &'a str,
     sample: bool,
     bench: bool,
+    quality: bool,
 }
 
 impl Run<'_> {
@@ -165,6 +166,9 @@ impl Run<'_> {
             ]);
         }
         args.extend([path(self.input)?, self.p.fingerprint(), path(&out)?, h.mode]);
+        if self.quality {
+            args.push("--godot-quality");
+        }
         if self.bench {
             args.push("--bench-v1");
         }
@@ -173,8 +177,11 @@ impl Run<'_> {
         let mut report = json!({"mode":h.mode,"desktop":desktop,"command":args,"run":path(&dir)?,
             "adapter":self.adapter,"timeout_seconds":native::LIMIT,"timeout":false,"exit":null,"stdout":"stdout.log","result":"out/result.json","passed":false});
         report["host"] = json!(if h.godot { "godot" } else { "wgpu" });
+        if self.quality {
+            report["profile"] = json!(records::PROFILE);
+        }
         if self.bench {
-            report["benchmark"] = json!(bench::VERSION);
+            report["benchmark"] = json!(records::version(self.quality));
         }
         let mut monitor = self.sample.then(|| sampling::Monitor::new(self.adapter));
         let launched = native::run(
@@ -199,8 +206,12 @@ impl Run<'_> {
             if !h.godot && h.mode != "capture" {
                 ensure!(r["window"]["desktop"] == desktop, "wrong desktop");
             }
+            records::profile(&r, self.quality)?;
+            if self.quality {
+                records::fields(&r, &json!({"pid":report["window_pid"],"desktop":desktop}))?;
+            }
             if self.bench {
-                return bench::verify(self.p, &out, &r, &report, h.godot);
+                return bench::verify(self.p, &out, &r, &report, h.godot, self.quality);
             }
             let audit = dir.join("audit");
             fs::create_dir(&audit)?;
@@ -208,7 +219,11 @@ impl Run<'_> {
                 self.p,
                 h.godot.then_some(out.as_path()),
                 (!h.godot).then_some(out.as_path()),
-                h.mode,
+                if self.quality {
+                    records::quality_mode(h.mode)?
+                } else {
+                    h.mode
+                },
                 None,
                 &audit,
             )
@@ -228,20 +243,25 @@ fn save(file: &Path, report: &mut Value, status: &Result<()>) -> Result<()> {
     Ok(())
 }
 
-fn options(mut args: &[String]) -> Result<(bool, bool, &[String])> {
-    let (mut sample, mut bench) = (false, false);
+fn options(mut args: &[String]) -> Result<(bool, bool, bool, &[String])> {
+    let (mut sample, mut bench, mut quality) = (false, false, false);
     while let Some(arg) = args.first().filter(|s| s.starts_with("--")) {
         match arg.as_str() {
+            "--godot-quality" if !quality => quality = true,
             "--bench" if !bench => bench = true,
             "--sample" if !sample => sample = true,
             _ => bail!("unknown or repeated option {arg}"),
         }
         args = &args[1..];
     }
-    Ok((sample, bench, args))
+    Ok((sample, bench, quality, args))
 }
 
-fn modes(hosts: &[Host], sample: bool, bench: bool) -> Result<()> {
+fn modes(hosts: &[Host], sample: bool, bench: bool, quality: bool) -> Result<()> {
+    ensure!(
+        !quality || matches!(hosts,[h] if h.godot),
+        "--godot-quality requires single Godot"
+    );
     ensure!(
         !(sample || bench)
             || hosts
@@ -261,9 +281,9 @@ fn modes(hosts: &[Host], sample: bool, bench: bool) -> Result<()> {
 pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [input, sha, dest, rest @ ..] = args.as_slice() else {
-        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--bench] [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check|capture WGPU_EXE]");
+        bail!("usage: replay_pair PACKAGE SHA256 NEW_DIR [--godot-quality] [--bench] [--sample] [godot no-readback|capture GODOT_CONSOLE] [wgpu window|window-check|capture WGPU_EXE]");
     };
-    let (sample, bench, rest) = options(rest)?;
+    let (sample, bench, quality, rest) = options(rest)?;
     ensure!(
         matches!(rest.len(), 3 | 6),
         "supply one or two host triples"
@@ -274,7 +294,7 @@ pub fn run() -> Result<()> {
         .iter()
         .map(|[kind, mode, file]| host(kind, mode, file))
         .collect::<Result<Vec<_>>>()?;
-    modes(&hosts, sample, bench)?;
+    modes(&hosts, sample, bench, quality)?;
     let adapter = env::var("EXA_R10_ADAPTER").context("set full EXA_R10_ADAPTER")?;
     ensure!(!adapter.trim().is_empty(), "missing hardware adapter");
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -298,11 +318,15 @@ pub fn run() -> Result<()> {
         adapter: &adapter,
         sample,
         bench,
+        quality,
     };
     let mut report = json!({"passed":false,"adapter":adapter,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "order":hosts.iter().map(|h|h.mode).collect::<Vec<_>>(),"paired":hosts.len()==2});
+    if quality {
+        report["profile"] = json!(records::PROFILE);
+    }
     if bench {
-        report["benchmark"] = json!(bench::VERSION);
+        report["benchmark"] = json!(records::version(quality));
     }
     let mut available = true;
     let status = (|| {
@@ -344,7 +368,7 @@ mod tests {
         for flags in [["--sample", "--bench"], ["--bench", "--sample"]] {
             assert_eq!(
                 options(&flags.map(String::from)).unwrap(),
-                (true, true, &[][..])
+                (true, true, false, &[][..])
             );
         }
         assert!(options(&["--bench".into(), "--bench".into()]).is_err());
@@ -362,9 +386,38 @@ mod tests {
                 exe: PathBuf::new(),
             };
             assert_eq!(
-                modes(&[h], false, true).is_ok(),
+                modes(&[h], false, true, false).is_ok(),
                 matches!(mode, "no-readback" | "window")
             );
+        }
+    }
+    #[test]
+    fn isolated_quality_only() {
+        let gd = || Host {
+            godot: true,
+            mode: "no-readback",
+            exe: PathBuf::new(),
+        };
+        let wg = || Host {
+            godot: false,
+            mode: "window",
+            exe: PathBuf::new(),
+        };
+        assert!(modes(&[gd()], true, true, true).is_ok());
+        assert!(modes(&[gd(), wg()], false, false, true).is_err());
+        assert!(modes(&[wg()], false, false, true).is_err());
+        assert!(modes(
+            &[Host {
+                mode: "capture",
+                ..gd()
+            }],
+            false,
+            true,
+            true
+        )
+        .is_err());
+        for second in ["--godot-quality", "--common", "--unknown"] {
+            assert!(options(&["--godot-quality".into(), second.into()]).is_err());
         }
     }
     #[test]

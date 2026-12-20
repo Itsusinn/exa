@@ -19,7 +19,7 @@ static func _sha(data: PackedByteArray) -> String:
 	return hash_context.finish().hex_encode()
 
 
-static func read_package(path: String, expected: String) -> Dictionary:
+static func read_package(path: String, expected: String, quality: bool) -> Dictionary:
 	var json := _read(path.path_join("scene.json"), 16 << 20)
 	if expected.length() != 64 or _sha(json) != expected \
 			or _read(path.path_join("scene.sha256"), 64) != expected.to_ascii_buffer():
@@ -55,6 +55,8 @@ static func read_package(path: String, expected: String) -> Dictionary:
 			offset += 16*n
 			arrays[Mesh.ARRAY_TEX_UV2] = data.slice(offset, offset + 8*n).to_vector2_array()
 			offset += 8*n
+		if terrain and quality and not _restore_attributes(arrays, n):
+			return {"error": "invalid R6 terrain quad"}
 		var indices := data.slice(offset, end).to_int32_array()
 		if indices.size() != k:
 			return {"error": "index count"}
@@ -71,3 +73,31 @@ static func read_package(path: String, expected: String) -> Dictionary:
 	if offset != data.size():
 		return {"error": "trailing geometry"}
 	return m
+
+
+# B2 encodes CW corners 0,1,2,3 and individual attenuation, while voxel.gdshader
+# expects the four two-bit counts repeated on every vertex (TerrainFace::append_to).
+# Neither bevel bits nor block tags are present. Leave bevels zero and tag 255.
+static func _restore_attributes(arrays: Array, n: int) -> bool:
+	if n % 4 != 0:
+		return false
+	var linear: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var colors := PackedColorArray()
+	colors.resize(n)
+	for base in range(0, n, 4):
+		var packed := 0
+		for k in 4:
+			var i: int = base + k
+			var j := i * 4
+			colors[i] = Color(linear[j], linear[j+1], linear[j+2], linear[j+3]).linear_to_srgb()
+			var count := roundi((1.0 - uv2[i].y) / 0.18)
+			if count < 0 or count > 3 or not is_equal_approx(uv2[i].y, 1.0 - count * 0.18):
+				return false
+			packed |= count << (2 * k)
+		for k in 4:
+			uv2[base+k].y = packed
+	arrays[Mesh.ARRAY_CUSTOM0] = null
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	return true

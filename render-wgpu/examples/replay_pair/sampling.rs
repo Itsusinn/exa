@@ -494,6 +494,9 @@ impl Monitor {
             "early_process":self.early,"image":self.image,"window_process":self.window,"bound":self.bound,
             "launch":self.launch,"discovery":self.discovery,"job_empty":self.job_empty,
             "interval_ms":INTERVAL_MS,"paths":counters::PATHS});
+        if let Some(profile) = report.get("profile") {
+            result["profile"] = profile.clone();
+        }
         if let Some(version) = report.get("benchmark") {
             result["benchmark"] = version.clone();
         }

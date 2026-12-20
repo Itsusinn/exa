@@ -68,6 +68,20 @@ pub fn verify(
     let mut report = json!({"passed":false,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "godot":gd,"wgpu":wg,"mode":mode,"viewport":p.manifest().viewport,"thresholds":images::thresholds(),"frames":[],"b4_log":b4_log,
         "paired":gd.is_some() && wg.is_some()});
+    let mode = if let Some(base) = mode.strip_prefix("quality-") {
+        ensure!(
+            records::quality_mode(base)? == mode
+                && gd.is_some()
+                && wg.is_none()
+                && b4_log.is_none(),
+            "quality requires Godot alone"
+        );
+        report["profile"] = json!(records::PROFILE);
+        report["thresholds"] = Value::Null;
+        base
+    } else {
+        mode
+    };
     let result = run(p, gd, wg, mode, b4_log, out, &mut report);
     if let Err(e) = &result {
         report["error"] = json!(format!("{e:#}"));
@@ -94,6 +108,7 @@ fn run(
     report: &mut Value,
 ) -> Result<()> {
     let m = p.manifest();
+    let quality = report.get("profile").is_some();
     let probe = mode == "probe";
     let capture = matches!(mode, "capture" | "probe");
     let window = matches!(mode, "window" | "window-check");
@@ -125,13 +140,20 @@ fn run(
         ensure!(number(r, "load_us")? > 0, "invalid load time");
         if host == "Godot" {
             fields(r, &json!({"error":""}))?;
-            records::godot(&r["graphics"], m)?;
+            records::godot(r, m, quality)?;
+            if quality {
+                report["graphics"] = r["graphics"].clone();
+                report["material_uploads"] = r["material_uploads"].clone();
+            }
         } else {
+            records::profile(r, false)?;
             records::graphics(&r["graphics"], m, b4_log, window)?;
         }
         let adapter = &r["graphics"]["adapter"];
-        if window {
-            window::no_readback(r)?;
+        if window || quality {
+            if !capture {
+                window::no_readback(r)?;
+            }
             if let Some(expected) = std::env::var_os("EXA_R10_ADAPTER") {
                 ensure!(
                     adapter.as_str() == expected.to_str(),
@@ -162,7 +184,7 @@ fn run(
     } else {
         None
     };
-    let mut a = audit::Audit::new(wg.filter(|_| probe))?;
+    let mut a = audit::Audit::new(wg.filter(|_| probe), quality)?;
     let open = |d| Log::open(d, "batches.jsonl");
     let mut left = gd.map(open).transpose()?;
     let mut right = wg.map(open).transpose()?;
@@ -192,10 +214,13 @@ fn run(
                         row.get("presentation").is_some() == present,
                         "unexpected or missing presentation"
                     );
-                    if window {
+                    if window || (quality && !capture) {
                         window::no_readback(row)?;
                     }
                 }
+            }
+            if let Some(w) = &r {
+                records::profile(w, false)?;
             }
             a.batch(p, f, i, l.as_ref(), r.as_ref(), capture)
                 .with_context(key)?;
@@ -219,6 +244,12 @@ fn run(
     };
     if gd.is_some() {
         report["godot_viewport"] = json!({"calls":sum("godot_viewport","calls"),"primitives":sum("godot_viewport","primitives")});
+    }
+    if quality {
+        let calls = sum("godot_viewport", "shadow_calls");
+        ensure!(calls > 0, "no shadow draws");
+        report["shadows"] =
+            json!({"calls":calls,"primitives":sum("godot_viewport","shadow_primitives")});
     }
     if wg.is_some() {
         report["wgpu_submission"] = json!({"calls":sum("wgpu_submission","calls"),"triangles":sum("wgpu_submission","triangles")});

@@ -26,7 +26,15 @@ fn anchor(t: &mut Timeline, r: &Value, key: &str) -> Result<()> {
     Ok(())
 }
 
-fn header(r: &Value, launch: &Value, godot: bool, batches: usize) -> Result<()> {
+fn header(r: &Value, launch: &Value, godot: bool, batches: usize, quality: bool) -> Result<()> {
+    ensure!(!quality || godot);
+    records::profile(r, quality)?;
+    records::profile(launch, quality)?;
+    let version = if quality {
+        records::version(true)
+    } else {
+        VERSION
+    };
     let mode = if godot { "no-readback" } else { "window" };
     let pid = number(launch, "window_pid")?;
     let wrapper = number(launch, "pid")?;
@@ -36,11 +44,11 @@ fn header(r: &Value, launch: &Value, godot: bool, batches: usize) -> Result<()> 
     );
     fields(
         launch,
-        &json!({"benchmark":VERSION,"mode":mode,"exit":0,"window_exit":0,"timeout":false}),
+        &json!({"benchmark":version,"mode":mode,"exit":0,"window_exit":0,"timeout":false}),
     )?;
     fields(
         r,
-        &json!({"benchmark":VERSION,"mode":mode,"batches":batches,"pid":pid,"captures":0,"passed":true}),
+        &json!({"benchmark":version,"mode":mode,"batches":batches,"pid":pid,"captures":0,"passed":true}),
     )?;
     ensure!(r.get("probes").is_none() && r.get("diagnostics").is_none());
     no_readback(r)
@@ -60,7 +68,15 @@ fn upload_api(row: &Value, calls: usize) -> Result<()> {
     Ok(())
 }
 
-fn work(m: &Manifest, f: &Frame, i: usize, pass: usize, row: &Value, godot: bool) -> Result<()> {
+fn work(
+    m: &Manifest,
+    f: &Frame,
+    i: usize,
+    pass: usize,
+    row: &Value,
+    godot: bool,
+    quality: bool,
+) -> Result<()> {
     let b = &f.batches[i];
     let calls: usize = b
         .upload
@@ -99,6 +115,14 @@ fn work(m: &Manifest, f: &Frame, i: usize, pass: usize, row: &Value, godot: bool
         "upload_triangles":b.upload_triangles,"visible_triangles":b.visible_triangles,
         "visible_objects":objects,"gallery_instances":gallery}),
     )?;
+    if quality {
+        fields(
+            row,
+            &json!({"last":i+1==f.batches.len(),"name":f.name,"cut":f.cut,
+            "center":f.center,"epoch":f.replay_epoch,"network_epoch":f.network_epoch,
+            "sim_tick":f.sim_tick,"logical_ms":f.logical_ms,"gate":f.gate,"edit":f.edit}),
+        )?;
+    }
     records::pose(row, f)?;
     no_readback(row)?;
     ensure!(row.get("presentation").is_none() == godot);
@@ -108,17 +132,15 @@ fn work(m: &Manifest, f: &Frame, i: usize, pass: usize, row: &Value, godot: bool
         "switch order"
     );
     if godot {
-        let calls = number(row, "draw_calls")?;
-        let primitives = number(row, "primitives")?;
-        ensure!(
-            (calls == 0) == (primitives == 0)
-                && calls <= primitives
-                && primitives <= b.visible_triangles as u64
-                && (i + 1 != f.batches.len() || f.gate.is_none() || calls > 0),
-            "viewport draw"
-        );
+        records::viewport(
+            row,
+            b.visible_triangles as u64,
+            i + 1 == f.batches.len() && f.gate.is_some(),
+            quality,
+        )?;
         ensure!(row.get("gpu_done_us").is_none() && row.get("submitted").is_none());
     } else {
+        records::profile(row, false)?;
         let ids = b
             .visible
             .iter()
@@ -134,8 +156,15 @@ fn work(m: &Manifest, f: &Frame, i: usize, pass: usize, row: &Value, godot: bool
     Ok(())
 }
 
-pub fn verify(p: &Package, out: &Path, r: &Value, launch: &Value, godot: bool) -> Result<()> {
-    verify_with(p, out, r, launch, godot, |_, _, _| Ok(()))
+pub fn verify(
+    p: &Package,
+    out: &Path,
+    r: &Value,
+    launch: &Value,
+    godot: bool,
+    quality: bool,
+) -> Result<()> {
+    verify_with(p, out, r, launch, godot, quality, |_, _, _| Ok(()))
 }
 
 pub fn verify_with(
@@ -144,11 +173,12 @@ pub fn verify_with(
     r: &Value,
     launch: &Value,
     godot: bool,
+    quality: bool,
     mut observe: impl FnMut(&Frame, usize, &Value) -> Result<()>,
 ) -> Result<()> {
     let m = p.manifest();
     let batches: usize = m.frames.iter().map(|f| f.batches.len()).sum();
-    header(r, launch, godot, PASSES * batches)?;
+    header(r, launch, godot, PASSES * batches, quality)?;
     fields(
         r,
         &json!({"fingerprint":p.fingerprint(),"geometry_sha256":m.geometry_sha256}),
@@ -159,7 +189,7 @@ pub fn verify_with(
     )?;
     records::process(out, r, godot)?;
     let mut surface = if godot {
-        records::godot(&r["graphics"], m)?;
+        records::godot(r, m, quality)?;
         ensure!(r["error"] == "" && r.get("window").is_none());
         None
     } else {
@@ -183,11 +213,13 @@ pub fn verify_with(
         let pass = n + 1;
         anchor(&mut t, record, "begin")?;
         let (mut empty, mut gallery, mut triangles, mut released) = (0, 0, 0, 0);
+        let mut shadows = false;
         for f in &m.frames {
             for i in 0..f.batches.len() {
                 let row = log.next()?;
-                work(m, f, i, pass, &row, godot)
+                work(m, f, i, pass, &row, godot, quality)
                     .with_context(|| format!("pass {pass} {}.{i}", f.tick))?;
+                shadows |= quality && number(&row, "shadow_calls")? > 0;
                 if let Some(s) = &mut surface {
                     ensure!(number(&row["presentation"], "begin_us")? >= t.end);
                     s.batch(&row)?;
@@ -210,6 +242,12 @@ pub fn verify_with(
             anchor(&mut t, record, key)?;
         }
         if godot {
+            if quality {
+                ensure!(
+                    shadows && record["blank_sdfgi"] == false,
+                    "missing shadow draws or GI reset"
+                );
+            }
             let blank = number(record, "blank_draw_frame")?;
             ensure!(
                 t.frame.checked_add(1) == Some(blank),
@@ -261,7 +299,7 @@ mod tests {
     fn reject_legacy_wrong_pid_captures_and_short_run() {
         let launch = json!({"benchmark":VERSION,"mode":"window","pid":7,"window_pid":7,"exit":0,"window_exit":0,"timeout":false});
         let r = json!({"benchmark":VERSION,"mode":"window","pid":7,"batches":12,"captures":0,"passed":true});
-        header(&r, &launch, false, 12).unwrap();
+        header(&r, &launch, false, 12, false).unwrap();
         for (k, v) in [
             ("benchmark", Value::Null),
             ("pid", json!(6)),
@@ -272,9 +310,21 @@ mod tests {
         ] {
             let mut bad = r.clone();
             bad[k] = v;
-            assert!(header(&bad, &launch, false, 12).is_err());
+            assert!(header(&bad, &launch, false, 12, false).is_err());
         }
-        assert!(header(&r, &launch, true, 12).is_err());
+        assert!(header(&r, &launch, true, 12, false).is_err());
+    }
+    #[test]
+    fn benchmark_profiles_are_not_interchangeable() {
+        let launch = json!({"profile":records::PROFILE,"benchmark":records::version(true),
+            "mode":"no-readback","pid":7,"window_pid":8,"exit":0,"window_exit":0,"timeout":false});
+        let mut r = json!({"profile":records::PROFILE,"benchmark":records::version(true),
+            "mode":"no-readback","pid":8,"batches":12,"captures":0,"passed":true});
+        header(&r, &launch, true, 12, true).unwrap();
+        assert!(header(&r, &launch, true, 12, false).is_err());
+        assert!(header(&r, &launch, false, 12, true).is_err());
+        r["benchmark"] = json!(VERSION);
+        assert!(header(&r, &launch, true, 12, true).is_err());
     }
     #[test]
     fn bracket_must_follow_previous_stage_and_fit_json() {
