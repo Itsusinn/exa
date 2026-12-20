@@ -98,6 +98,7 @@ impl Player {
         if self.hp <= 0 {
             return;
         }
+        self.interrupt_crafting("受伤打断制作。");
         self.rest = None;
         if !matches!(source, Damage::BloodLoss) {
             self.interrupt_dressing("受伤打断包扎。");
@@ -154,6 +155,7 @@ impl Player {
     ) -> Result<String> {
         anyhow::ensure!(self.rest.is_none(), "请先结束短休。");
         anyhow::ensure!(self.dressing.is_none(), "正在包扎。");
+        anyhow::ensure!(self.craft_action.is_none(), "制作期间不能包扎。");
         anyhow::ensure!(self.body.grounded, "请落地后再包扎。");
         anyhow::ensure!(item_id == BANDAGE, "请选择绷带。");
         let action = Dressing {

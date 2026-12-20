@@ -2,6 +2,7 @@ mod acoustics;
 mod assembly;
 mod commands;
 mod containers;
+mod crafting;
 pub(crate) mod distant;
 mod editing;
 #[cfg(test)]
@@ -68,6 +69,9 @@ struct Player {
     dressing: Option<injury::Dressing>,
     rest: Option<recovery::Rest>,
     needs_reply: (u64, String),
+    craft_request_id: u64,
+    craft_reply: Option<CraftResult>,
+    craft_action: Option<crafting::Action>,
     distant: distant::View,
     sent_columns: BTreeSet<[i32; 2]>,
     industry_columns: BTreeSet<[i32; 2]>,
@@ -448,6 +452,9 @@ impl VoxelWorld {
                 dressing: None,
                 rest: None,
                 needs_reply: Default::default(),
+                craft_request_id: 0,
+                craft_reply: None,
+                craft_action: None,
                 distant: distant::View::default(),
                 sent_columns: BTreeSet::new(),
                 industry_columns: BTreeSet::new(),
@@ -729,6 +736,7 @@ impl VoxelWorld {
         }
         for p in self.players.values_mut() {
             if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
+                self.survival_dirty |= p.tick_crafting(self.registry, &mut self.restored_instances);
                 self.survival_dirty |= p.advance_dressing();
                 p.recover();
             }

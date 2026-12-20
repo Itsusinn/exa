@@ -7,6 +7,7 @@ impl VoxelWorld {
         if let Some(p) = self.players.get_mut(&id) {
             p.rest = None;
             p.interrupt_dressing("方块操作打断包扎。");
+            p.interrupt_crafting("方块操作打断制作。");
             p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }

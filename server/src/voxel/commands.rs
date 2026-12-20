@@ -284,6 +284,7 @@ impl VoxelWorld {
             position,
             ..Default::default()
         };
+        p.interrupt_crafting("传送打断制作。");
         p.open_container = None;
         p.container_error.clear();
         p.exposure = Default::default();

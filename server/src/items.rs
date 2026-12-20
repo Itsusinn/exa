@@ -99,20 +99,30 @@ impl InstanceCheck {
 
     /// Allocate only after all fallible request checks, then commit the batch immediately.
     pub(crate) fn allocate_tool_uuids(&mut self, count: usize) -> Result<Vec<[u8; 16]>> {
-        self.allocate_tool_uuids_using(count, || *Uuid::new_v4().as_bytes())
+        self.allocate_tool_uuids_then(count, |batch| Ok(batch.to_vec()))
+            .map_err(anyhow::Error::msg)
     }
 
-    fn allocate_tool_uuids_using(
+    /// Register the batch only after the domain transition succeeds.
+    pub(crate) fn allocate_tool_uuids_then<T>(
+        &mut self,
+        count: usize,
+        commit: impl FnOnce(&[[u8; 16]]) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        self.allocate_tool_uuids_using(count, || *Uuid::new_v4().as_bytes(), commit)
+    }
+
+    fn allocate_tool_uuids_using<T>(
         &mut self,
         count: usize,
         mut candidate: impl FnMut() -> [u8; 16],
-    ) -> Result<Vec<[u8; 16]>> {
-        anyhow::ensure!(
-            count <= exa_protocol::INVENTORY_SLOTS,
-            "new tool batch exceeds inventory capacity"
-        );
+        commit: impl FnOnce(&[[u8; 16]]) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        if count > exa_protocol::INVENTORY_SLOTS {
+            return Err("新工具数量超过背包容量。");
+        }
         if count == 0 {
-            return Ok(Vec::new());
+            return commit(&[]);
         }
 
         let attempts = count * 4;
@@ -127,12 +137,12 @@ impl InstanceCheck {
                 batch.push(uuid);
             }
         }
-        anyhow::ensure!(
-            batch.len() == count,
-            "could not allocate unique tool UUID batch"
-        );
+        if batch.len() != count {
+            return Err("无法分配唯一的工具编号。");
+        }
+        let value = commit(&batch)?;
         self.0.extend(batch.iter().copied());
-        Ok(batch)
+        Ok(value)
     }
 
     #[cfg(test)]
@@ -141,7 +151,13 @@ impl InstanceCheck {
         count: usize,
         candidate: impl FnMut() -> [u8; 16],
     ) -> Result<Vec<[u8; 16]>> {
-        self.allocate_tool_uuids_using(count, candidate)
+        self.allocate_tool_uuids_using(count, candidate, |batch| Ok(batch.to_vec()))
+            .map_err(anyhow::Error::msg)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registered_count(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -407,5 +423,25 @@ mod tests {
         assert!(ItemRegistry::try_from(rows.clone()).is_ok());
         rows.last_mut().unwrap().durability_max = Some(0);
         reject(rows);
+    }
+
+    #[test]
+    fn failed_domain_commit_does_not_register_candidate_tool_uuids() {
+        let mut check = InstanceCheck::default();
+        let candidate = [91; 16];
+        let result = check.allocate_tool_uuids_using(
+            1,
+            || candidate,
+            |_| Err::<(), _>("candidate settlement rejected"),
+        );
+        assert!(result.is_err());
+        assert!(!check.contains(&candidate));
+        assert_eq!(
+            check.allocate_tool_uuids_then(0, |batch| {
+                assert!(batch.is_empty());
+                Ok(42)
+            }),
+            Ok(42)
+        );
     }
 }

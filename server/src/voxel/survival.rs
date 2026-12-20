@@ -412,6 +412,7 @@ impl VoxelWorld {
         debug_assert!(p.death_cause.is_some());
         p.dressing = None;
         p.rest = None;
+        p.interrupt_crafting("死亡打断制作。");
         p.flying = false;
         /* Drop queued actions without resetting session counters.
          * Origin Rust: p.inbox.clear();
@@ -506,6 +507,9 @@ impl VoxelWorld {
             ..Default::default()
         };
         p.provision();
+        p.craft_action = None;
+        p.craft_request_id = 0;
+        p.craft_reply = None;
         p.hp = 100;
         p.yaw = 0.0;
         p.pitch = -0.1;

@@ -61,6 +61,7 @@ pub(super) struct Rest {
 
 impl Player {
     pub(super) fn start_rest(&mut self, action_id: u64) -> Result<String> {
+        anyhow::ensure!(self.craft_action.is_none(), "制作期间不能短休。");
         anyhow::ensure!(self.dressing.is_none(), "请先结束包扎。");
         anyhow::ensure!(self.rest.is_none(), "正在短休。");
         anyhow::ensure!(self.body.grounded, "请落地后再短休。");
@@ -107,6 +108,7 @@ impl Player {
             || input.attack
         {
             self.rest = None;
+            self.interrupt_crafting("移动、离地或攻击打断制作。");
             self.interrupt_dressing(if input.attack {
                 "攻击打断包扎。"
             } else {

@@ -1,0 +1,312 @@
+use super::*;
+use exa_model::progression::{Profession, Skill};
+
+mod interruptions;
+mod lifecycle;
+mod recipes;
+
+const PLANKS: &str = "exa:plank_from_oak_log";
+const KNIFE: &str = "exa:craft_stone_knife";
+const REPAIR: &str = "exa:repair_crowbar_small";
+const HAMMER: &str = "exa:craft/stone_hammer";
+const SCRAP: &str = "exa:craft/scrap";
+const WOOD_ID: &str = "exa:wood";
+const PLANK_ID: &str = "exa:plank";
+const STONE_ID: &str = "exa:stone";
+type Receiver = mpsc::Receiver<ServerMessage>;
+
+fn world() -> (VoxelWorld, Receiver) {
+    let mut w = VoxelWorld::fixture(83);
+    w.mode = GameMode::Survival;
+    w.npcs.clear();
+    w.items.clear();
+    let (tx, rx) = mpsc::channel(1024);
+    w.register_profile(1, [1; 16], "Alice".into(), tx).unwrap();
+    // Discard all starter supplies. Each scenario chooses the entire carried inventory.
+    w.players.get_mut(&1).unwrap().inventory = PlayerInventory::default();
+    (w, rx)
+}
+
+fn stock(w: &mut VoxelWorld, entries: impl IntoIterator<Item = InventoryEntry>) {
+    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    for (i, entry) in entries.into_iter().enumerate() {
+        w.restored_instances
+            .check(&entry.item_id, entry.quantity, entry.instance)
+            .unwrap();
+        bag.slots[i] = Some(entry);
+    }
+}
+
+fn stack(id: &str, quantity: u32) -> InventoryEntry {
+    InventoryEntry {
+        item_id: id.into(),
+        quantity,
+        instance: None,
+    }
+}
+
+fn tool(id: &str, uuid: u8, durability: u32) -> InventoryEntry {
+    InventoryEntry {
+        instance: Some(ItemInstance {
+            uuid: [uuid; 16],
+            durability,
+        }),
+        ..stack(id, 1)
+    }
+}
+
+fn advance(w: &mut VoxelWorld, rx: &mut Receiver, ticks: u16) {
+    for _ in 0..ticks {
+        w.tick();
+        while rx.try_recv().is_ok() {}
+    }
+}
+
+fn request(w: &VoxelWorld, id: u32, request_id: u64, action: CraftAction) -> CraftRequest {
+    let p = &w.players[&id];
+    CraftRequest {
+        player_id: id,
+        generation: p.life.generation,
+        request_id,
+        revision: p.inventory.revision,
+        action,
+    }
+}
+
+fn start(recipe: &str, target_slot: Option<u8>) -> CraftAction {
+    CraftAction::Start {
+        recipe_id: recipe.into(),
+        target_slot,
+    }
+}
+
+fn submit(w: &mut VoxelWorld, action: CraftAction) -> CraftResult {
+    let id = w.craft_view(1).unwrap().request_id + 1;
+    w.craft_request(1, request(w, 1, id, action));
+    let event = w.craft_view(1).unwrap().result.unwrap();
+    assert_eq!(event.request_id, id);
+    event
+}
+
+fn begin(w: &mut VoxelWorld, recipe: &str, slot: Option<u8>) -> CraftActionView {
+    let event = submit(w, start(recipe, slot));
+    assert_eq!(event.status, CraftStatus::Success, "{event:?}");
+    let action = w.craft_view(1).unwrap().active.unwrap();
+    assert_eq!(action.action_id, event.request_id);
+    assert_eq!(action.recipe_id, recipe);
+    assert_eq!(action.target_slot, slot);
+    assert_eq!(action.remaining_ticks, action.total_ticks);
+    action
+}
+
+fn last_tick(
+    w: &mut VoxelWorld,
+    rx: &mut Receiver,
+    recipe: &str,
+    slot: Option<u8>,
+) -> CraftActionView {
+    let before = facts(w);
+    let action = begin(w, recipe, slot);
+    assert_eq!(facts(w), before);
+    advance(w, rx, action.total_ticks / 2);
+    assert_eq!(facts(w), before);
+    assert_eq!(
+        w.craft_view(1).unwrap().active.unwrap().remaining_ticks,
+        action.total_ticks.div_ceil(2)
+    );
+    advance(w, rx, action.total_ticks.div_ceil(2) - 1);
+    assert_eq!(facts(w), before);
+    assert_eq!(w.craft_view(1).unwrap().active.unwrap().remaining_ticks, 1);
+    action
+}
+
+fn facts(w: &VoxelWorld) -> (PlayerInventory, Progression, usize, bool) {
+    let p = &w.players[&1];
+    (
+        p.inventory.clone(),
+        p.progression.clone(),
+        w.restored_instances.registered_count(),
+        w.survival_dirty,
+    )
+}
+
+fn assert_ended(w: &VoxelWorld, id: u64, status: CraftStatus) {
+    let view = w.craft_view(1).unwrap();
+    assert!(view.active.is_none());
+    let event = view.result.unwrap();
+    assert_eq!(event.request_id, id);
+    assert_eq!(event.status, status, "{event:?}");
+}
+
+#[test]
+fn only_survival_profiles_have_requests_and_views() {
+    for mode in [GameMode::Sandbox, GameMode::Survival] {
+        let mut w = VoxelWorld::fixture(83);
+        w.mode = mode;
+        let (tx, _rx) = mpsc::channel(128);
+        w.register_player(1, tx.clone()).unwrap();
+        w.register_profile(2, [2; 16], "Bob".into(), tx).unwrap();
+        for id in [1, 2, 3] {
+            let req = CraftRequest {
+                player_id: id,
+                generation: 1,
+                request_id: 1,
+                revision: 0,
+                action: CraftAction::SelectProfession {
+                    profession: Profession::Medic,
+                },
+            };
+            let allowed = mode == GameMode::Survival && id == 2;
+            let initial = w.craft_view(id);
+            assert_eq!(initial.is_some(), allowed);
+            if let Some(view) = initial {
+                assert_eq!(view.request_id, 0);
+                assert!(view.active.is_none() && view.result.is_none());
+            }
+            w.craft_request(id, req);
+            assert_eq!(w.craft_view(id).is_some(), allowed);
+            if let Some(p) = w.players.get(&id) {
+                assert_eq!(
+                    p.progression.profession(),
+                    allowed.then_some(Profession::Medic)
+                );
+                assert_eq!(p.craft_reply.is_some(), allowed);
+            }
+        }
+        assert_eq!(w.survival_dirty, mode == GameMode::Survival);
+    }
+}
+
+#[test]
+fn stale_or_wrong_owner_requests_do_not_replace_the_active_action() {
+    let (mut w, mut rx) = world();
+    stock(&mut w, [stack(WOOD_ID, 1)]);
+    let before = facts(&w);
+    let first = begin(&mut w, PLANKS, None);
+    let cancel = CraftAction::Cancel {
+        action_id: first.action_id,
+    };
+    let mut wrong = request(&w, 1, 2, cancel.clone());
+    wrong.player_id = 2;
+    w.craft_request(1, wrong);
+    assert_eq!(w.craft_view(1).unwrap().request_id, 1);
+    assert_eq!(
+        submit(&mut w, cancel.clone()).status,
+        CraftStatus::Interrupted
+    );
+    assert_ended(&w, 2, CraftStatus::Interrupted);
+    let second = begin(&mut w, PLANKS, None);
+    for action in [
+        cancel,
+        start(PLANKS, None),
+        CraftAction::SelectProfession {
+            profession: Profession::Carpenter,
+        },
+    ] {
+        assert_eq!(submit(&mut w, action).status, CraftStatus::Rejected);
+        assert_eq!(w.craft_view(1).unwrap().active.as_ref(), Some(&second));
+        assert_eq!(facts(&w), before);
+    }
+    advance(&mut w, &mut rx, second.total_ticks);
+    assert_ended(&w, second.action_id, CraftStatus::Success);
+    assert_eq!(w.craft_view(1).unwrap().request_id, 6);
+    let settled = facts(&w);
+    assert_eq!(
+        submit(
+            &mut w,
+            CraftAction::Cancel {
+                action_id: second.action_id
+            }
+        )
+        .status,
+        CraftStatus::Rejected
+    );
+    assert_eq!(facts(&w), settled);
+}
+
+#[test]
+fn completion_and_interruption_keep_the_rejected_request_watermark() {
+    for interrupt in [false, true] {
+        let (mut w, mut rx) = world();
+        stock(&mut w, [stack(WOOD_ID, 2)]);
+        last_tick(&mut w, &mut rx, PLANKS, None);
+        let action = if interrupt {
+            start(PLANKS, None)
+        } else {
+            CraftAction::Cancel { action_id: 5 }
+        };
+        assert_eq!(submit(&mut w, action).status, CraftStatus::Rejected);
+        if interrupt {
+            w.input(
+                1,
+                1,
+                PlayerInput {
+                    attack: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        advance(&mut w, &mut rx, 1);
+        assert_ended(
+            &w,
+            1,
+            if interrupt {
+                CraftStatus::Interrupted
+            } else {
+                CraftStatus::Success
+            },
+        );
+        let after = w.craft_view(1).unwrap();
+        assert_eq!(after.request_id, 2);
+        w.craft_request(1, request(&w, 1, 2, start(PLANKS, None)));
+        assert_eq!(w.craft_view(1).unwrap(), after);
+    }
+}
+
+#[test]
+fn stale_generation_and_out_of_order_ids_cannot_cancel_current_work() {
+    let (mut w, _rx) = world();
+    stock(&mut w, [stack(WOOD_ID, 1)]);
+    w.craft_request(1, request(&w, 1, 9, start(PLANKS, None)));
+    let before = w.craft_view(1).unwrap();
+    assert_eq!(before.active.as_ref().unwrap().action_id, 9);
+    let max = i64::MAX as u64;
+    let cancel = request(&w, 1, max, CraftAction::Cancel { action_id: 9 });
+    for (generation, request_id) in [(0, 10), (2, 10), (1, 0), (1, 8), (1, 9), (1, max + 1)] {
+        w.craft_request(
+            1,
+            CraftRequest {
+                generation,
+                request_id,
+                ..cancel.clone()
+            },
+        );
+        assert_eq!(w.craft_view(1).unwrap(), before);
+    }
+    w.craft_request(
+        1,
+        CraftRequest {
+            revision: 1,
+            request_id: 10,
+            ..cancel.clone()
+        },
+    );
+    assert_eq!(w.craft_view(1).unwrap().active, before.active);
+    w.craft_request(1, cancel);
+    assert_ended(&w, max, CraftStatus::Interrupted);
+}
+
+#[test]
+fn stale_inventory_revision_rejects_without_mutating_the_carried_snapshot() {
+    let (mut w, _rx) = world();
+    stock(&mut w, [stack(WOOD_ID, 1)]);
+    let before = facts(&w);
+    let mut r = request(&w, 1, 1, start(PLANKS, None));
+    r.revision = 1;
+    w.craft_request(1, r);
+    assert_ended(&w, 1, CraftStatus::Rejected);
+    w.craft_request(1, request(&w, 1, 1, start(PLANKS, None)));
+    assert_ended(&w, 1, CraftStatus::Rejected);
+    assert_eq!(facts(&w), before);
+}

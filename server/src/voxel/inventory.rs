@@ -55,6 +55,7 @@ impl VoxelWorld {
             _ => unreachable!(),
         };
         result.map_err(anyhow::Error::msg)?;
+        p.interrupt_crafting("背包物品改变，制作中断。");
         p.inventory = updated;
         Ok(())
     }
