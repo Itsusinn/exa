@@ -120,7 +120,6 @@ impl Npcs {
     pub(super) fn visits(&self) -> usize {
         self.visits.load(std::sync::atomic::Ordering::Relaxed)
     }
-    #[cfg(test)]
     pub(super) fn len(&self) -> u32 {
         self.world.len()
     }

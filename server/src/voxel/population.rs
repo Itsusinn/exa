@@ -1,4 +1,6 @@
-//! One optional game:zombie slot per newly explored settlement column.
+//! First exploration reserves the R4 zombie before optional survival residents.
+mod residents;
+
 use exa_protocol::{
     container_block, valid_column, valid_position, valid_voxel, ContainerSnapshot, AIR, BASALT,
     CHUNK_EDGE, PINE_WOOD, PLANK, STONE, WOOD, WORLD_LIMIT,
@@ -12,7 +14,11 @@ const MAX_ANCHORS: usize = 8;
 impl super::VoxelWorld {
     // Only called with the final staged column. Feet are centred, so the
     // shared body fits horizontally in one voxel and spans two build cells.
-    pub(super) fn can_populate(&self, candidate: &ZombieCandidate) -> bool {
+    pub(super) fn can_populate(
+        &self,
+        candidate: &ZombieCandidate,
+        generated: &[ContainerSnapshot],
+    ) -> bool {
         use exa_simulation::{HEIGHT, RADIUS};
         let ZombieCandidate {
             network_id,
@@ -26,8 +32,15 @@ impl super::VoxelWorld {
         };
         let [x, y, z] = p.map(|v| v.floor() as i32);
         self.npcs.accepts(network_id, uuid)
+            && self.frontier.roster.as_ref().is_none_or(|roster| {
+                self.npcs.len() as usize + roster.len() < crate::entity_data::MAX_ENTITIES
+                    && !roster.taken(network_id, uuid)
+            })
+            && !self.frontier_occupied(p)
+            && self.frontier.fleet.tool_owner(&uuid).is_none()
             && !self.saved_players.contains_key(&uuid)
             && !self.restored_instances.contains(&uuid)
+            && !pending_tool(generated, uuid)
             && !self.players.iter().any(|(&id, player)| {
                 id == network_id || player.uuid == Some(uuid) || overlaps(player.body.position)
             })
@@ -37,6 +50,13 @@ impl super::VoxelWorld {
                 .any(|(_, n)| overlaps(n.body.position))
             && (y..=y + 1).all(|h| self.terrain.equipment.at_cell([x, h, z]).next().is_none())
     }
+}
+
+fn pending_tool(generated: &[ContainerSnapshot], uuid: [u8; 16]) -> bool {
+    generated
+        .iter()
+        .flat_map(|chest| &chest.items)
+        .any(|item| item.instance.is_some_and(|tool| tool.uuid == uuid))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

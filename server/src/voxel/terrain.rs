@@ -164,8 +164,11 @@ impl VoxelWorld {
         }
         let zombie = self.spawn_sites.first().and_then(|&spawn| {
             super::population::zombie_candidate(self.world_seed, c, &staged, &containers, spawn)
-                .filter(|candidate| self.can_populate(candidate))
+                .filter(|candidate| self.can_populate(candidate, &containers))
         });
+        // Last fallible step. Residents need the still-unexplored grid and
+        // this exact road-painted column, including its reserved R4 slot.
+        self.publish_residents(c, &staged, &containers, zombie)?;
         if let Some(start) = start {
             self.towns.commit(start);
         }
