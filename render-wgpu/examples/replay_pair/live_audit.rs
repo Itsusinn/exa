@@ -207,6 +207,15 @@ fn edit(rows: &[Value], e: &Value, i: usize, step: &Value) -> Result<Value> {
 }
 
 pub(super) fn verify(out: &Path, r: &Value, no_readback: bool, route: &Value) -> Result<Value> {
+    Ok(verified_rows(out, r, no_readback, route)?.0)
+}
+
+pub(super) fn verified_rows(
+    out: &Path,
+    r: &Value,
+    no_readback: bool,
+    route: &Value,
+) -> Result<(Value, Vec<Value>)> {
     events(r)?;
     ensure!(r["profile"] == route["profile"], "profile mismatch");
     let long = r["profile"] == LONG;
@@ -310,7 +319,7 @@ pub(super) fn verify(out: &Path, r: &Value, no_readback: bool, route: &Value) ->
         result["tour"] = live_tour::verify(out, r, &rows, route, no_readback, &mut hashes)?;
     }
     result["rgb_sha256"] = json!(hashes);
-    Ok(result)
+    Ok((result, rows))
 }
 
 #[cfg(test)]

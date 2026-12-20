@@ -10,6 +10,7 @@ struct Engine {
     elapsed: u64,
     peak: f64,
 }
+
 #[derive(Default)]
 struct Group {
     points: Vec<usize>,
@@ -95,7 +96,25 @@ impl Group {
     }
 }
 
-pub fn aggregate(t: &Trace, obs: &[Observation], stages: &[Stage]) -> Value {
+pub fn aggregate(
+    t: &Trace,
+    obs: &[Observation],
+    stages: &[Stage],
+    ranges: &[Option<[u64; 2]>],
+) -> Value {
+    // Optional overlapping views use the same guarded windows as the main partition.
+    let mut views: Vec<_> = ranges.iter().map(|_| Group::default()).collect();
+    let mut assign = |i, [lo, hi]: [u64; 2], interval: bool| {
+        for (range, g) in ranges.iter().zip(&mut views) {
+            if range.is_some_and(|[a, b]| a <= lo && hi <= b) {
+                if interval {
+                    g.intervals.push(i);
+                } else {
+                    g.points.push(i);
+                }
+            }
+        }
+    };
     let f = &t.final_times;
     let life = f.exited_filetime_100ns - f.created_filetime_100ns;
     let s = &t.samples;
@@ -119,6 +138,7 @@ pub fn aggregate(t: &Trace, obs: &[Observation], stages: &[Stage]) -> Value {
             o.window_100ns[0].min(sample.begin.ft.saturating_sub(sample.begin.guard())),
             o.window_100ns[1].max(sample.end.ft + sample.end.guard()),
         ];
+        assign(i, window, false);
         let point = locate(window);
         all.points.push(i);
         point
@@ -129,6 +149,7 @@ pub fn aggregate(t: &Trace, obs: &[Observation], stages: &[Stage]) -> Value {
         let mut interval = Value::Null;
         if let Some(prev) = previous {
             let outer = [prev[0].min(window[0]), prev[1].max(window[1])];
+            assign(i, outer, true);
             let stage = locate(outer);
             all.intervals.push(i);
             stage
@@ -156,9 +177,20 @@ pub fn aggregate(t: &Trace, obs: &[Observation], stages: &[Stage]) -> Value {
         .collect::<Vec<_>>();
     let last = &s[s.len() - 1].memory;
     let total = all.stats(s, obs, Some(life));
-    json!({"status":"aligned_partial","final_times":f,"process_cpu":cpu(f.user_100ns,f.kernel_100ns,life),
+    let mut report = json!({"status":"aligned_partial","final_times":f,"process_cpu":cpu(f.user_100ns,f.kernel_100ns,life),
         "system_peaks_bytes":[last.peak_working_set_bytes,last.peak_pagefile_bytes],
         "observations":total,"stages":parts,"details":details,
         "unassigned":{"points":uncertain.points,"intervals":uncertain.intervals,
-            "observations":uncertain.stats(s,obs,None)}})
+            "observations":uncertain.stats(s,obs,None)}});
+    if !ranges.is_empty() {
+        let parts = views.iter().zip(ranges).map(|(g, range)| {
+            let span = range.map(|[a, b]| b - a);
+            json!({
+                "safe_100ns": range, "indices": g.points, "endpoints": g.intervals,
+                "observations": g.stats(s, obs, span)
+            })
+        });
+        report["ranges"] = Value::Array(parts.collect());
+    }
+    report
 }

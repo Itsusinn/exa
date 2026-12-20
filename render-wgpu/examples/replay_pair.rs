@@ -12,6 +12,9 @@ mod launch;
 #[path = "replay_pair/native.rs"]
 mod native;
 #[cfg(windows)]
+#[path = "bench_report/resources.rs"]
+pub mod resources;
+#[cfg(windows)]
 #[path = "replay_pair/sampling.rs"]
 mod sampling;
 

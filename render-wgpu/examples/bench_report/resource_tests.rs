@@ -58,6 +58,25 @@ fn variable_timer_weights_and_host_lifetime() {
 }
 
 #[test]
+fn subsets_keep_the_whole_interval_or_none() -> Result<()> {
+    let (raw, host) = fixture();
+    let report = report_with(&raw, |start, end| {
+        let (clock, stages) = alignment::stages(&host, true, start, end)?;
+        let range = stages[5].safe_100ns;
+        Ok((clock, stages, vec![range, None]))
+    })?;
+    let ranges = &report["ranges"];
+    assert_eq!(
+        ranges[0]["observations"],
+        report["stages"][5]["observations"]
+    );
+    assert_eq!(ranges[0]["endpoints"], json!([4, 5]));
+    assert_eq!(ranges[1]["observations"]["cpu"], Value::Null);
+    assert_eq!(ranges[1]["observations"]["status"], "empty");
+    Ok(())
+}
+
+#[test]
 fn complete_intervals_only() {
     let (raw, host) = fixture();
     assert_eq!(report(None, &host, true).unwrap(), Value::Null);

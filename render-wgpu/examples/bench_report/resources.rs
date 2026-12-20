@@ -1,6 +1,6 @@
 //! Validate the v2 raw trace before using any of its summary fields.
 #[path = "alignment.rs"]
-mod alignment;
+pub mod alignment;
 #[path = "counters.rs"]
 mod counters;
 #[path = "coverage.rs"]
@@ -213,6 +213,18 @@ pub fn report(raw: Option<&Value>, result: &Value, godot: bool) -> Result<Value>
     let Some(raw) = raw else {
         return Ok(Value::Null);
     };
+    report_with(raw, |created, exit| {
+        let (host, stages) = alignment::stages(result, godot, created, exit)?;
+        Ok((host, stages, Vec::new()))
+    })
+}
+
+pub type Timeline = (Value, Vec<alignment::Stage>, Vec<Option<[u64; 2]>>);
+
+pub fn report_with(
+    raw: &Value,
+    timeline: impl FnOnce(u64, u64) -> Result<Timeline>,
+) -> Result<Value> {
     ensure!(
         raw.get("error").is_none()
             && raw["interval_ms"] == INTERVAL_MS
@@ -228,13 +240,8 @@ pub fn report(raw: Option<&Value>, result: &Value, godot: bool) -> Result<Value>
     );
     let t = &r.trace;
     let f = &t.final_times;
-    let (host, stages) = alignment::stages(
-        result,
-        godot,
-        f.created_filetime_100ns,
-        f.exited_filetime_100ns,
-    )?;
-    let mut report = coverage::aggregate(t, &obs, &stages);
+    let (host, stages, ranges) = timeline(f.created_filetime_100ns, f.exited_filetime_100ns)?;
+    let mut report = coverage::aggregate(t, &obs, &stages, &ranges);
     report["clocks"] = json!({"host":host,"sampler":sampler});
     report["summary"] = summary;
     report["sampler"] = json!({"interval_ms":raw["interval_ms"],"luid":t.luid,"unnamed_adapter_status":t.unnamed_adapter_status,

@@ -95,7 +95,7 @@ impl Stage {
             .is_some_and(|[lo, hi]| start >= lo && end <= hi)
     }
 }
-fn host(a: &Value) -> Result<Anchor> {
+pub fn host(a: &Value) -> Result<Anchor> {
     let us = number(a, "unix_us")?;
     ensure!(us < 1 << 53, "host time precision");
     Ok(Anchor {
@@ -137,6 +137,18 @@ pub fn stages(r: &Value, godot: bool, created: u64, exit: u64) -> Result<(Value,
         add("write", None, r, "write_end")?;
     }
     add("cleanup", None, r, "cleaned")?;
+    partition(marks, godot, created, exit)
+}
+
+pub type Mark = (&'static str, Option<usize>, &'static str, Anchor);
+
+pub fn partition(
+    marks: Vec<Mark>,
+    godot: bool,
+    created: u64,
+    exit: u64,
+) -> Result<(Value, Vec<Stage>)> {
+    ensure!(!marks.is_empty(), "no clock marks");
     let anchors = marks.iter().map(|m| m.3).collect::<Vec<_>>();
     let budget = PRECISE + if godot { 10_000 } else { 0 };
     let report = clock(&anchors, budget)?;

@@ -10,6 +10,8 @@ const LONG: &str = "r10-live-r6-long-v1";
 const PROFILE: &str = "r10-live-r6-v1";
 #[path = "live_audit.rs"]
 mod live_audit;
+#[path = "live_report.rs"]
+pub(super) mod report;
 
 struct Options<'a> {
     input: &'a str,

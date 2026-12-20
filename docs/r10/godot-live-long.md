@@ -42,6 +42,8 @@ cargo +stable test --locked --jobs 2 -p exa-render-wgpu --features pair --exampl
 
 ## D2b3b2 接入
 
+[长程多进程复测与 CPU 复算](godot-live-report.md)记录历史 S0、后续 N1、N2、S1 的分阶段结果、采样空窗与重算命令。
+
 按上面的无回读命令串行启动独立进程，每次使用全新 ID。分别保留有、无采样组和失败目录，固定适配器、DLL、包、画质及脚本版本，记录运行顺序。先逐轮核验，再按 phase 和事件边界分段。主间隔使用同一段内相邻 pre_us 之差，另算 pre 到 post 及 post 到次帧 pre。分别报告进程数、有效帧间隔数、驻留时长、最近秩 p50/p95/p99、最大值与尖峰帧号。每次传送、跨界、重连和双靶两击逐事件列出。冷加载、未满、驻留和清理分开。进程采样用[对时约定](process-sampling.md#d1b-对时约定)及 startup、events、finished 锚点，在各段仅计完整落入的相邻有效采样区间，记录覆盖时间与缺口。不要把进程采样分派给单帧或单一子系统。
 
 ## 首轮与故障记录

@@ -283,6 +283,9 @@ fn modes(hosts: &[Host], sample: bool, bench: bool, quality: bool) -> Result<()>
 
 pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--live-report") {
+        return live::report::run(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "--live") {
         return live::run(&args[1..]);
     }
