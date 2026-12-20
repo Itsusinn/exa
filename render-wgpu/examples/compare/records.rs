@@ -132,52 +132,177 @@ pub fn result(dir: &Path) -> Result<Value> {
 
 // The original B4 JSON predates adapter selection. Require the actual launch log
 // for that schema, including the callback totals independently of the JSON.
-fn legacy_adapter(w: &Value, log: &str, batches: usize) -> Result<()> {
-    ensure!(
-        w.get("expected").is_none() && w.get("device_type").is_none(),
-        "expected original B4 schema"
-    );
+fn adapter_log(w: &Value, log: &str, batches: usize, kind: &str) -> Result<()> {
     let mut lines = log.lines();
     let adapter = lines.next().context("missing AdapterInfo")?;
     let prefix = format!("AdapterInfo {{ name: {}, vendor: ", w["adapter"]);
-    let rest = adapter.strip_prefix(&prefix).context("B4 adapter name")?;
-    let (vendor, rest) = rest.split_once(", device: ").context("B4 vendor")?;
-    let (device, rest) = rest.split_once(", device_type: ").context("B4 device")?;
+    let rest = adapter.strip_prefix(&prefix).context("wgpu adapter name")?;
+    let (vendor, rest) = rest.split_once(", device: ").context("wgpu vendor")?;
+    let (device, rest) = rest.split_once(", device_type: ").context("wgpu device")?;
     vendor.parse::<u32>()?;
     device.parse::<u32>()?;
     let details = format!(
-        "DiscreteGpu, device_pci_bus_id: {}, driver: {}, driver_info: {}, backend: Vulkan, ",
+        "{kind}, device_pci_bus_id: {}, driver: {}, driver_info: {}, backend: Vulkan, ",
         w["pci"], w["driver"], w["driver_info"]
     );
     ensure!(
         rest.starts_with(&details) && rest.ends_with(" }"),
-        "B4 hardware or driver mismatch"
+        "wgpu hardware or driver mismatch"
     );
     ensure!(
         lines.next()
             == Some(format!("completed {batches} batches, {batches} GPU callbacks").as_str())
             && lines.next().is_none(),
-        "B4 completion log"
+        "wgpu completion log"
     );
     Ok(())
 }
 
+fn legacy_adapter(w: &Value, log: &str, batches: usize) -> Result<()> {
+    ensure!(
+        w.get("expected").is_none() && w.get("device_type").is_none(),
+        "expected original B4 schema"
+    );
+    adapter_log(w, log, batches, "DiscreteGpu")
+}
+
+fn launch_record(record: &Value, result: &Value, command: &str, godot: bool) -> Result<()> {
+    fields(
+        record,
+        &json!({"exit":0,"window_exit":0,"passed":true,"timeout":false,
+        "mode":result["mode"],"adapter":result["graphics"]["adapter"]}),
+    )?;
+    let desktop = record["desktop"].as_str().context("launch desktop")?;
+    ensure!(
+        desktop.starts_with("exa-r10-")
+            && command.split_whitespace().next() == Some(desktop)
+            && (godot || result["window"]["desktop"] == desktop),
+        "launch desktop mismatch"
+    );
+    let pid = number(record, "pid")?;
+    let gui = number(record, "window_pid")?;
+    ensure!(
+        pid > 0 && gui > 0 && (godot || pid == gui),
+        "invalid host PID"
+    );
+    let args = record["command"].as_array().context("launch arguments")?;
+    ensure!(
+        args.len() >= 5
+            && args[args.len() - 3] == result["fingerprint"]
+            && args.last() == Some(&result["mode"]),
+        "unexpected replay command"
+    );
+    Ok(())
+}
+
+pub fn process(dir: &Path, result: &Value, godot: bool) -> Result<()> {
+    let parent = dir.parent().context("missing launch directory")?;
+    let exit = fs::read_to_string(parent.join("exit.txt"))?;
+    ensure!(exit.trim() == "0", "abnormal host exit {exit}");
+    let batches = number(result, "batches")? as usize;
+    let graphics = &result["graphics"];
+    let log = fs::read_to_string(parent.join("stdout.log"))?;
+    // Original B3/C2a and the in-flight single-host audit predate launch.json.
+    let manifest = parent.join("launch.json");
+    if manifest.try_exists()? {
+        launch_record(
+            &parse(&fs::read_to_string(manifest)?)?,
+            result,
+            &fs::read_to_string(parent.join("launch.log"))?,
+            godot,
+        )?;
+    }
+    if godot {
+        let engine = fs::read_to_string(parent.join("engine.log"))?;
+        for (s, console) in [(&engine, false), (&log, true)] {
+            let lower = s.to_ascii_lowercase();
+            ensure!(
+                ![
+                    "error",
+                    "warning",
+                    "leak",
+                    "crash",
+                    "failed",
+                    "device lost",
+                    "panic",
+                    "exception",
+                    "unverified"
+                ]
+                .iter()
+                .any(|k| lower.contains(k)),
+                "abnormal Godot log"
+            );
+            let mut lines = s.lines().filter(|l| !l.is_empty());
+            if console {
+                ensure!(
+                    lines
+                        .next()
+                        .is_some_and(|l| l.starts_with("Initialize godot-rust ")),
+                    "missing extension"
+                );
+            }
+            ensure!(
+                lines.next().is_some_and(|l| l.starts_with("Godot Engine "))
+                    && lines.next().is_some_and(|l| l.starts_with(&format!(
+                        "Vulkan {} - Forward+ - Using Device #",
+                        graphics["api"].as_str().unwrap_or_default()
+                    )) && l.ends_with(&format!(
+                        " - {}",
+                        graphics["adapter"].as_str().unwrap_or_default()
+                    )))
+                    && lines.next()
+                        == Some(format!("R10_GODOT_REPLAY PASS batches={batches}").as_str())
+                    && lines.next().is_none(),
+                "Godot launch/adapter/completion log"
+            );
+        }
+    } else {
+        adapter_log(
+            graphics,
+            &log,
+            batches,
+            graphics["device_type"].as_str().context("device type")?,
+        )?;
+        let launch = fs::read_to_string(parent.join("launch.log"))?;
+        ensure!(
+            launch.split_whitespace().next() == result["window"]["desktop"].as_str(),
+            "desktop differs from launch"
+        );
+    }
+    Ok(())
+}
+
+fn view(settings: &Value, m: &exa_render_scene::Manifest) -> Result<()> {
+    fields(settings, &json!({"viewport":m.viewport,"scale":1}))?;
+    float(settings, "fov", m.frames[0].fov_y_deg)?;
+    float(settings, "near", m.clip[0])?;
+    float(settings, "far", m.clip[1])
+}
+
+pub fn godot(g: &Value, m: &exa_render_scene::Manifest) -> Result<()> {
+    view(g, m)?;
+    for key in ["adapter", "version", "api"] {
+        ensure!(
+            g[key].as_str().is_some_and(|s| !s.trim().is_empty()),
+            "missing Godot {key}"
+        );
+    }
+    fields(
+        g,
+        &json!({"method":"forward_plus","driver":"vulkan","display":"Windows",
+        "msaa":0,"aa":0,"taa":false,"vsync":0,"max_fps":0}),
+    )
+}
+
 pub fn graphics(
-    g: &Value,
     w: &Value,
     m: &exa_render_scene::Manifest,
     b4_log: Option<&Path>,
+    window: bool,
 ) -> Result<()> {
-    for settings in [g, w] {
-        fields(settings, &json!({"viewport":m.viewport,"scale":1}))?;
-        float(settings, "fov", m.frames[0].fov_y_deg)?;
-        float(settings, "near", m.clip[0])?;
-        float(settings, "far", m.clip[1])?;
-    }
+    view(w, m)?;
     for (obj, key) in [
-        (g, "adapter"),
-        (g, "version"),
-        (g, "api"),
+        (w, "adapter"),
         (w, "driver"),
         (w, "driver_info"),
         (w, "adapter_limits"),
@@ -189,15 +314,22 @@ pub fn graphics(
         );
     }
     fields(
-        g,
-        &json!({"method":"forward_plus","driver":"vulkan","display":"Windows",
-        "msaa":0,"aa":0,"taa":false,"vsync":0,"max_fps":0}),
-    )?;
-    fields(
         w,
-        &json!({"adapter":g["adapter"],"backend":"Vulkan","color":"Rgba8UnormSrgb",
-        "depth":"Depth32Float","samples":1,"reverse_z":true,"presentation":false,"max_fps":null,"vsync":null}),
+        &json!({"backend":"Vulkan","depth":"Depth32Float","samples":1,"reverse_z":true,"presentation":window}),
     )?;
+    if window {
+        fields(
+            w,
+            &json!({"max_fps":0,"vsync":false,"expected":w["adapter"]}),
+        )?;
+        ensure!(b4_log.is_none());
+    } else {
+        fields(
+            w,
+            &json!({"color":"Rgba8UnormSrgb","max_fps":null,"vsync":null}),
+        )?;
+        ensure!(w.get("surface").is_none());
+    }
     ensure!(w["pci"].is_string(), "missing PCI field");
     if let Some(path) = b4_log {
         return legacy_adapter(
@@ -272,6 +404,26 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapper_and_window_must_both_succeed() {
+        let r = json!({"mode":"no-readback","fingerprint":"sha","graphics":{"adapter":"gpu"}});
+        let a = json!({"pid":2,"window_pid":3,"exit":0,"window_exit":0,"passed":true,"timeout":false,
+            "desktop":"exa-r10-a","mode":"no-readback","adapter":"gpu","command":["godot","pkg","sha","out","no-readback"]});
+        let verify = |v: &Value| launch_record(v, &r, "exa-r10-a cmd", true);
+        verify(&a).unwrap();
+        for (k, v) in [
+            ("exit", json!(1)),
+            ("window_exit", json!(1)),
+            ("timeout", json!(true)),
+            ("desktop", json!("Default")),
+            ("adapter", json!("other")),
+        ] {
+            let mut bad = a.clone();
+            bad[k] = v;
+            assert!(verify(&bad).is_err());
+        }
+    }
 
     #[test]
     fn b4_requires_matching_launch_and_completion() {

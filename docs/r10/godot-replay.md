@@ -11,40 +11,20 @@ ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5
 8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3
 ```
 
-若干净树没有本机包，先按 B2 说明重建同路线基线，两个宿主约定完整清单指纹，再同时替换下例的目录和外部期望值。不要用被测目录自行提供的指纹作为期望。B2 的 verify 是启动前置步骤，检查完整几何、绕序、修订、编辑、门控及会话轨迹。缺少既有 verify 程序时可清空 RUSTC_WRAPPER，设 CARGO_TARGET_DIR 为工作树 target，改用 `cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify $package $expected`。
+若干净树没有本机包，先按 B2 说明重建同路线基线，两个宿主约定完整清单指纹，再同时替换下例的目录和外部期望值。不要用被测目录自行提供的指纹作为期望。启动器内置 B2 核验，检查完整几何、绕序、修订、编辑、门控及会话轨迹。需要单独核验时可清空 RUSTC_WRAPPER，设 CARGO_TARGET_DIR 为工作树 target，改用 `cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify $b $fp`。
 
-**实窗须隔离启动。** 以下为在独立非交互 Windows 桌面上执行的命令，不在用户输入桌面直接开窗。本轮从 PowerShell 通过 Win32 `CreateDesktopW` 新建随机名桌面，在 `CreateProcessW` 的 `STARTUPINFO.lpDesktop` 指定该名，以 CREATE_NO_WINDOW 启动控制台命令，保留实际 Windows Vulkan 渲染窗口，不调用 SwitchDesktop。单进程外层等待上限 240 秒，超时作废。脚本另设 NO_FOCUS、禁用自动关窗和 180 秒帧循环超时，加载线程在完成后才收回，线程或驱动卡死依靠外层超时。全程零键鼠操作，音频 Dummy。
+**实窗须隔离启动。** 使用 [C2b 的构建和双宿主命令](wgpu-window.md#构建与隔离启动)。不在用户桌面直接运行 Godot。只需复跑 B3 时沿用该节的变量，在同一终端运行以下命令，使用新的父目录。启动器自动设置子进程的用户目录、EXA 路径、Dummy、日志和设备核对，并验证每批报告。脚本另设 NO_FOCUS、禁用自动关窗和 180 秒帧循环超时。外层 240 秒超时覆盖加载线程或驱动卡死。
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$exe = 'C:\Apps\Godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe'
-$package = (Resolve-Path 'target/r10-b2-7fd24d1c/run1').Path
-$expected = 'ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
-$r = "$PWD\target\r10-b3-$([guid]::NewGuid())"
-New-Item -ItemType Directory $r | Out-Null
-target/debug/exa-render-scene.exe verify $package $expected *> "$r/verify.log"
-if ($LASTEXITCODE) { throw 'verify' }
+$r = (New-Item -ItemType Directory "target/r10-b3-$([guid]::NewGuid())").FullName
 foreach ($mode in 'capture','no-readback') {
-    $run = "$r\$mode"
-    $d = "$run\user"
-    New-Item -ItemType Directory $d | Out-Null
-    $env:APPDATA=$env:LOCALAPPDATA=$env:USERPROFILE=$env:HOME=$env:TEMP=$env:TMP=$env:DOTNET_CLI_HOME=$d
-    $env:EXA_SAVE_PATH="$d\world3d.bin"
-    $env:EXA_IDENTITY_PATH="$d\client.uuid"
-    $env:EXA_CERT_PATH="$d\cert.der"
-    $env:EXA_SETTINGS_PATH="$d\settings.cfg"
-    & $exe --path godot --windowed --resolution 1280x800 --rendering-method forward_plus `
-        --rendering-driver vulkan --disable-vsync --max-fps 0 --audio-driver Dummy `
-        --log-file "$run/engine.log" --script res://tests/r10_replay.gd `
-        -- $package $expected "$run/out" $mode *> "$run/stdout.log"
-    $code = $LASTEXITCODE
-    $code > "$run/exit.txt"
-    if ($code -or (Select-String -Path "$run/*.log" -Pattern 'ERROR|WARNING|leak|crash') -or
-        !(Get-Content -Raw "$run/out/result.json" | ConvertFrom-Json).passed) { throw $mode }
+    & $pair $b $fp "$r/$mode" godot $mode $console
 }
 ```
 
-四个用户参数依次为包绝对目录、64 位小写十六进制 SHA-256、工作树 target 下尚不存在的绝对输出目录、模式。父目录须已存在。负测在另一隔离用户目录使用同一入口，图形参数换成 `--headless`，先传 64 个零，再在新目录传正确值，两者均须非零退出。已有输出目录直接拒绝。任何退出异常、脚本或 shader 错误、泄漏提示、日志或结果缺失都不能通过。
+新单宿主输出在 `$r/<模式>/<模式>/out`，后续对照时调整路径。原始 B3 实录仍在下文历史目录。
+
+启动器传给回放脚本的四个用户参数依次为包绝对目录、64 位小写十六进制 SHA-256、工作树 target 下尚不存在的绝对输出目录、模式。父目录须已存在。B3 历史负测在独立用户目录用 `--headless` 分别传全零与正确指纹，均须非零退出。C2b 固定实窗参数，全零指纹在创建桌面前即被拒绝。已有输出目录直接拒绝。任何退出异常、脚本或 shader 错误、泄漏提示、日志或结果缺失都不能通过。
 
 ## 画质与交接
 
@@ -74,7 +54,7 @@ foreach ($mode in 'capture','no-readback') {
 ```powershell
 $digests = foreach ($mode in 'capture','no-readback') {
     $lines = [Text.StringBuilder]::new()
-    foreach ($t in (Get-Content "$r/$mode/out/batches.jsonl" | ConvertFrom-Json -AsHashtable)) {
+    foreach ($t in (Get-Content "$r/$mode/$mode/out/batches.jsonl" | ConvertFrom-Json -AsHashtable)) {
         foreach ($key in @($t.Keys)) {
             if ($key -match '_us$|^png$|^draw_frame$') { $t.Remove($key) }
         }

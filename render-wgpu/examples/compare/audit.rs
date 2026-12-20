@@ -130,8 +130,8 @@ impl Audit {
         p: &Package,
         f: &Frame,
         i: usize,
-        g: &Value,
-        w: &Value,
+        g: Option<&Value>,
+        w: Option<&Value>,
         capture: bool,
     ) -> Result<()> {
         let m = p.manifest();
@@ -213,6 +213,7 @@ impl Audit {
                 .observe(&f.name, f.center, last, coverage.roots);
         let png = sample.then(|| format!("{:03}-{i:02}-{}.png", f.tick, f.name));
         for (side, row) in [("Godot", g), ("wgpu", w)] {
+            let Some(row) = row else { continue };
             fields(row, &common)
                 .and_then(|_| fields(row, &measured))
                 .and_then(|_| pose(row, f))
@@ -222,27 +223,38 @@ impl Audit {
                 "{side} unexpected or missing PNG, expected {png:?}"
             );
         }
-        fields(
-            w,
-            &json!({"submitted":submitted,"buffers":buffers,"buffer_bytes":bytes,
+        if let Some(w) = w {
+            fields(
+                w,
+                &json!({"submitted":submitted,"buffers":buffers,"buffer_bytes":bytes,
             "draw_calls":calls,"primitives":visible}),
-        )
-        .context("wgpu draw")?;
-        let gd_calls = number(g, "draw_calls")?;
-        let gd_prims = number(g, "primitives")?;
-        ensure!(
-            (gd_calls == 0) == (gd_prims == 0)
-                && gd_calls <= gd_prims
-                && gd_prims <= visible as u64
-                && (!last || f.gate.is_none() || gd_calls > 0),
-            "invalid viewport draw"
-        );
-        self.godot
-            .check(g, false, sample)
-            .context("Godot timeline")?;
-        self.wgpu
-            .check(w, true, sample || self.probe.is_some())
-            .context("wgpu timeline")?;
+            )
+            .context("wgpu draw")?;
+            self.wgpu
+                .check(w, true, sample || self.probe.is_some())
+                .context("wgpu timeline")?;
+        }
+        let mut draw = json!({});
+        if let Some(g) = g {
+            let gd_calls = number(g, "draw_calls")?;
+            let gd_prims = number(g, "primitives")?;
+            ensure!(
+                (gd_calls == 0) == (gd_prims == 0)
+                    && gd_calls <= gd_prims
+                    && gd_prims <= visible as u64
+                    && (!last || f.gate.is_none() || gd_calls > 0),
+                "invalid viewport draw"
+            );
+            self.godot
+                .check(g, false, sample)
+                .context("Godot timeline")?;
+            draw["godot_viewport"] =
+                json!({"frame":g["draw_frame"],"calls":gd_calls,"primitives":gd_prims});
+        }
+        if let Some(w) = w {
+            draw["wgpu_submission"] =
+                json!({"frame":w["draw_frame"],"calls":calls,"triangles":visible});
+        }
         self.probe_row(p, f, i, sample, false)?;
         if last && matches!(f.name.as_str(), "targets" | "mine" | "reconnected") {
             self.probe_row(p, f, i, false, true)?;
@@ -257,12 +269,12 @@ impl Audit {
                 key: key.clone(),
             });
         }
-        self.draws.push(json!({"key":key,"godot_viewport":{"frame":g["draw_frame"],"calls":gd_calls,"primitives":gd_prims},
-            "wgpu_submission":{"frame":w["draw_frame"],"calls":calls,"triangles":visible}}));
+        draw["key"] = key;
+        self.draws.push(draw);
         Ok(())
     }
 
-    pub fn finish(&mut self, p: &Package, g: &Value, w: &Value) -> Result<Value> {
+    pub fn finish(&mut self, p: &Package, g: Option<&Value>, w: Option<&Value>) -> Result<Value> {
         let m = p.manifest();
         for id in &m.close {
             ensure!(self.live.remove(id), "invalid close {id}");
@@ -275,7 +287,20 @@ impl Audit {
         let totals = json!({"steps":m.frames.len(),"batches":self.draws.len(),"uploads":self.uploads,
             "upload_triangles":self.triangles,"empty":self.empty,"released":self.released,
             "gallery_instances":self.gallery,"close":m.close,"remaining_ids":0,"remaining_objects":0});
-        fields(g, &totals).context("Godot totals")?;
+        if let Some(g) = g {
+            fields(g, &totals).context("Godot totals")?;
+            // B3 elapsed is relative to script startup, row timestamps to engine startup.
+            let replay = self.godot.end - self.godot.start;
+            ensure!(
+                number(g, "elapsed_ms")?
+                    >= number(g, "load_us")?
+                        .checked_add(replay)
+                        .context("elapsed overflow")?
+                        / 1000,
+                "Godot elapsed time"
+            );
+        }
+        let Some(w) = w else { return Ok(totals) };
         fields(w, &totals).context("wgpu totals")?;
         fields(
             w,
@@ -289,13 +314,6 @@ impl Audit {
                 && self.wgpu.done <= drained
                 && number(w, "elapsed_ms")? == drained / 1000,
             "drain timestamps"
-        );
-        // B3 elapsed is relative to script startup, row timestamps to engine startup.
-        let elapsed = number(g, "elapsed_ms")?;
-        let replay = self.godot.end - self.godot.start;
-        ensure!(
-            elapsed >= (number(g, "load_us")? + replay) / 1000,
-            "Godot elapsed time"
         );
         if let Some(log) = self.probe.take() {
             log.finish()?;

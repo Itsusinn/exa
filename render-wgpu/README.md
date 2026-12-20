@@ -2,6 +2,8 @@
 
 实验程序只读 [B2 v1](../render-scene/README.md)，使用和 [Godot B3](../docs/r10/godot-replay.md) 相同的轨迹、批次和公共画质。B4 离屏路径没有窗口、输入、音频、网络、存档或生产客户端入口。**离屏提交和 GPU 完成均不能证明窗口呈现。** 独立的 [C2a Windows 实窗回放](../docs/r10/wgpu-window.md) 需显式开启 `window` 特性并在隔离桌面启动。本轮不比较跨引擎性能，正式 Godot 的 Forward+、SDFGI 和独立服务端不变。
 
+Windows 使用 [C2b 双宿主复跑命令](../docs/r10/wgpu-window.md#构建与隔离启动)。`--features pair --example replay_pair` 在独立非交互桌面串行启动指定宿主，并自动核验。仅重新审计实录可用 [CPU compare](../docs/r10/replay-comparison.md) 的 `window` 和 `window-check`。这两个 example 各自单独构建时均不启用 wgpu。
+
 另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
 
 ## 构建和核验

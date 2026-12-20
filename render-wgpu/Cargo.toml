@@ -12,11 +12,16 @@ required-features = ["gpu"]
 name = "compare"
 required-features = ["compare"]
 
+[[example]]
+name = "replay_pair"
+required-features = ["pair"]
+
 [features]
 default = []
 compare = ["dep:png"]
 gpu = ["dep:bytemuck", "dep:png", "dep:pollster", "dep:wgpu"]
 window = ["gpu", "dep:windows-sys"]
+pair = ["compare", "dep:windows-sys", "windows-sys/Win32_Security_Cryptography", "windows-sys/Win32_System_JobObjects"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", optional = true, features = [

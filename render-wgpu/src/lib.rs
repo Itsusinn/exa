@@ -1,4 +1,9 @@
 //! CPU-side checks for the common B2 selection. No window or game runtime.
+// The binary owns the raster's unit tests (they also exercise its probe matcher).
+// CPU comparison examples link the same raster without the GPU binary.
+#[cfg(all(feature = "compare", not(test)))]
+pub mod reference;
+
 use anyhow::{ensure, Result};
 use exa_render_scene::{Coverage, Key, Level};
 use glam::{Mat4, Vec3};

@@ -1,4 +1,4 @@
-# R10-C2a · Windows 实窗回放
+# R10-C2 · Windows 实窗回放与双宿主核验
 
 [实验二进制](../../render-wgpu/src/main.rs) 的非默认 `window` 启用 `gpu`。Windows 额外使用锁内 windows-sys 0.61.2，直接处理 HWND、物理尺寸和消息，句柄类型来自 wgpu::rwh。这样可以明确禁用激活、核验线程所属桌面并保持原依赖版本。锁文件只增加实验包的一项引用。默认 workspace、compare、exa-server、exa-godot 不启用本窗口路径。正式两端原有其他 windows-sys 引用仍在。非 Windows 或只编译 gpu 时，实窗命令报未验证并退出。正式 Godot、游戏输入、服务端、协议和存档均不参与。
 
@@ -20,80 +20,53 @@ cargo +stable tree --locked --workspace --prefix none
 foreach ($pkg in 'exa-server','exa-godot','exa-render-wgpu') {
     cargo +stable tree --locked -p $pkg --prefix none
 }
-foreach ($feat in 'compare','gpu','window') {
+foreach ($feat in 'compare','pair','gpu','window') {
     cargo +stable tree --locked -p exa-render-wgpu --features $feat --prefix none
 }
 cargo +stable tree --locked -p exa-render-wgpu --features window -e features -i windows-sys@0.61.2
-cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features window --config 'profile.dev.package.exa-render-wgpu.opt-level=3'
-cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features compare --example compare
+$c = 'profile.dev.package.exa-render-wgpu.opt-level=3'
+cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features window --config $c
+cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair --config $c
+cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features compare --example compare --config $c
 ```
 
-**严禁直接在用户输入桌面开窗。** 每轮按 [B3](godot-replay.md) 用 CreateDesktopW 创建随机 ASCII 名桌面，保留句柄，在 CreateProcessW 的 STARTUPINFO.lpDesktop 和子进程环境 EXA_R10_DESKTOP 同时传该名称。用 CREATE_NO_WINDOW 隐去控制台，保留可见的 Win32 Vulkan 窗口。不要调用 SwitchDesktop、注入键鼠或改变系统设置。外层最多等待 240 秒，超时终止本轮子进程并判失败，回收进程、线程和桌面句柄。保存命令、日志和退出码。进程在打开包前和创建 HWND 前检查 GetThreadDesktop 与预期桌面相同且不同于 Default 和 OpenInputDesktop，无法确认即拒绝。只读输入桌面名称。仅接受 EXA_R10_ADAPTER 完整名称匹配的 Vulkan 硬件。
+### C2b 双宿主命令
 
-下面给出本轮一次性启动命令，供复现 API 和实参。仅在专用 PowerShell 进程内执行，环境路径会随轮次变化。可复用的双端启动与窗口证据检查留给 C2b。先运行上面的构建，再执行此段。
+**严禁直接在用户输入桌面开窗。** 仅运行 [replay_pair](../../render-wgpu/examples/replay_pair.rs)。准备本树已导入的 [B3 工程和匹配扩展](godot-replay.md)，将 GODOT_BIN 设为可信 Godot 4.7.2 Mono 主程序的绝对路径。按本机需要在 PATH 前放 SDK 目录。新开 PowerShell 7 时同样设置上面的错误处理和构建环境。给启动器传可信本地文件，输出目录的父目录须已存在。以下路径对应上面的 dev 构建，运行其他档位时改用对应的可执行文件路径。
 
 ```powershell
-$r=(New-Item -ItemType Directory "$PWD\target\r10-c2a-$([guid]::NewGuid())").FullName
-$b=(Resolve-Path 'target/r10-b2-7fd24d1c/run1').Path
-$fp='ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
-$env:EXA_R10_ADAPTER='AMD Radeon RX 7900 XTX'
-$exe="$PWD\target\debug\exa-render-wgpu.exe"
-Add-Type -TypeDefinition @'
-using System;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class DeskRun {
- [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct Startup {
-    public int cb; public string reserved, desktop, title;
-    public int x,y,w,h,cx,cy,fill,flags; public short show,pad;
-    public IntPtr reserved2, stdin, stdout, stderr;
- }
- [StructLayout(LayoutKind.Sequential)] struct Proc {public IntPtr process,thread; public int pid,tid;}
- [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateDesktopW(string name,IntPtr device,IntPtr mode,uint flags,uint access,IntPtr security);
- [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr d);
- [DllImport("kernel32.dll", CharSet=CharSet.Unicode,SetLastError=true)] static extern bool CreateProcessW(string app,StringBuilder cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string cwd,ref Startup s,out Proc p);
- [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr p,uint ms);
- [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr p,out int code);
- [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
- [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h,uint code);
- public static int Run(string desktop,string app,string cmd,string cwd, string file) {
-   using var log=new System.IO.FileStream(file,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.Read | System.IO.FileShare.Inheritable);
-   var h=log.SafeFileHandle.DangerousGetHandle();
-   var d=CreateDesktopW(desktop,IntPtr.Zero,IntPtr.Zero,0,0x1ff,IntPtr.Zero);
-   if(d==IntPtr.Zero)throw new Win32Exception();
-   try{
-     var s=new Startup{cb=Marshal.SizeOf<Startup>(),desktop=desktop,flags=256,stdout=h,stderr=h};
-     Proc p;
-     if(!CreateProcessW(app,new StringBuilder(cmd),IntPtr.Zero,IntPtr.Zero,true,0x08000000,IntPtr.Zero,cwd,ref s,out p))throw new Win32Exception();
-     CloseHandle(p.thread);
-     try{
-        if(WaitForSingleObject(p.process,240000)!=0){TerminateProcess(p.process,124);throw new TimeoutException();}
-        if(!GetExitCodeProcess(p.process,out int code))throw new Win32Exception();
-        return code;
-     } finally {CloseHandle(p.process);}
-   } finally {CloseDesktop(d);}
- }
-}
-'@
-foreach ($mode in 'window','window-check') {
-    $run="$r\$mode"
-    $d=(New-Item -ItemType Directory "$run\user").FullName
-    $env:APPDATA=$env:LOCALAPPDATA=$env:USERPROFILE=$env:HOME=$env:TEMP=$env:TMP=$d
-    $env:EXA_SAVE_PATH="$d\world3d.bin"
-    $env:EXA_IDENTITY_PATH="$d\client.uuid"
-    $env:EXA_CERT_PATH="$d\cert.der"
-    $env:EXA_SETTINGS_PATH="$d\settings.cfg"
-    $env:EXA_R10_DESKTOP="exa-r10-$([guid]::NewGuid())"
-    $cmd='"'+$exe+'" "'+$b+'" '+$fp+' "'+$run+'\out" '+$mode
-    "$env:EXA_R10_DESKTOP $cmd" | Set-Content "$run\launch.log"
-    $code=[DeskRun]::Run($env:EXA_R10_DESKTOP,$exe,$cmd,$PWD.Path,"$run\stdout.log")
-    $code | Set-Content "$run\exit.txt"
-    if ($code -or !(Get-Content -Raw "$run\out\result.json"|ConvertFrom-Json).passed) { throw $mode }
-}
+$b = 'target/r10-b2-7fd24d1c/run1'
+$fp = 'ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
+$env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
+$console = $env:GODOT_BIN.Replace('.exe','_console.exe')
+$app = 'target/debug/exa-render-wgpu.exe'
+$pair = 'target/debug/examples/replay_pair.exe'
+$compare = 'target/debug/examples/compare.exe'
+$r = (New-Item -ItemType Directory "target/r10-c2b-$([guid]::NewGuid())").FullName
+& $pair $b $fp "$r/forward" godot no-readback $console wgpu window $app
+& $pair $b $fp "$r/reverse" wgpu window-check $app godot no-readback $console
+& $pair $b $fp "$r/images" godot capture $console
+& $pair $b $fp "$r/check" wgpu window-check $app
+& $compare $b $fp "$r/forward/no-readback/out" "$r/check/window-check/out" window-check "$r/check-again"
 ```
 
-命令依次为可执行文件、包绝对路径、外部 SHA-256、target 下不存在的输出目录和模式。父目录必须存在。负测在全新隔离目录替换为 64 个零或在设备名后追加 ` INVALID`，均要求退出非零且无成功报告。另用同一二进制按 C1a 单独执行 no-readback、probe 和 capture，按 [C1b](replay-comparison.md) 调用 compare 与 B3 原始 no-readback、capture、capture 对照。C1b 只接受离屏报告，禁止把窗口报告改名冒充离屏。
+- 前三项参数为包、外部清单 SHA-256、全新输出目录。随后传一组或两组“宿主 模式 程序路径”。[启动器](../../render-wgpu/examples/replay_pair/launch.rs)先调 Package::open_expected，再依参数顺序串行启动。成对时只接受 Godot no-readback 和 wgpu window 或 window-check，单独采图使用 Godot capture。每个宿主都按 B2 实际批次独立审计，失败即停。pair 特性引入 compare 及 Windows 上可选的 windows-sys，启动器本身不链接 wgpu。非 Windows 明确失败。
+- [Win32 启动](../../render-wgpu/examples/replay_pair/native.rs)每轮创建随机 ASCII 名桌面，与 OpenInputDesktop 名称核对，指定 STARTUPINFOEXW.lpDesktop 和 EXA_R10_DESKTOP。CreateProcessW 直接传程序全路径和逐项引用的实参，CREATE_NO_WINDOW 仅隐藏控制台。只继承 NUL 输入和本轮日志句柄，创建进程时加入独立的关闭即清理的 Job。每 25 ms 检查一次，仅在新桌面观察该 Job 的可见窗口，核对其进程及启动程序退出码，包括 Godot 控制台的子进程。最长等待 240 秒，超时只终止该 Job。无隔离、无窗口证据、无日志、异常退出均失败。不切换桌面、不控制系统键鼠。Godot 取本树工程、固定回放脚本、Forward+、Vulkan、Dummy、关闭 VSync 和限帧。设备全名对照实际日志与报告，Godot 自选 GPU 不匹配就拒绝。
+- 环境白名单保留系统路径及 SDK 查找所需变量。APPDATA、LOCALAPPDATA、HOME、USERPROFILE、TEMP、TMP、DOTNET_CLI_HOME 和 EXA 存档、证书、身份、设置全部指向各轮 user 下。不会继承其他 EXA 或 CDDA 覆盖。此隔离仅用于可信测试程序，不能隔离机器级驱动缓存。日志不转储环境。
+- 检查进程退出 0 与 run.json 的 passed。每个模式目录含 launch.log、launch.json、stdout.log、exit.txt、Godot 的 engine.log、原始 out 和单端 audit。launch.json 记录实参、设备、运行目录、桌面、启动与窗口 PID、超时和退出状态。成对运行还需根下 audit/comparison.json 的 passed 与 paired 同为真。draws.json 分列两端逐批统计。单端核验不表示已完成跨端对照。比较器须保留 out 同级的日志和退出码，详见[对照约定](replay-comparison.md)。
+- **D 复用**时用第一条双宿主命令，下一轮交换两组三元组的顺序，保留 window 和 no-readback，逐轮更换输出目录。将冷暖缓存、构建档位和驱动另外记录。启动器的包检查、进程等待、两轮间 CPU 审计及日志写盘均不能计作帧耗时。window-check、capture 和 probe 仅供诊断。本轮未运行 D 性能采样。
+
+### 仅复核 C2a 历史实录
+
+沿用上面的变量，以下只读旧包与实录，产物另存。原 C2a 的错误桌面、错误摘要、设备不符等负例仍见下表。离屏三模式和旧 B4 另按 [C1b](replay-comparison.md) 复跑。
+
+```powershell
+$g = 'target/r10-b3-4dbec3c6-64223f/no-readback/out'
+$w = 'target/r10-c2a-d95ea2ba-6f21'
+foreach ($mode in 'window','window-check') {
+    & $compare $b $fp $g "$w/$mode/out" $mode "$r/old-$mode"
+}
+```
 
 ## 证据约定
 
@@ -117,4 +90,18 @@ foreach ($mode in 'window','window-check') {
 | `bad-desktop`、`bad-sha`、`bad-adapter` | 在隔离桌面分别传入不匹配的预期桌面名、全零外部摘要、错误设备全名，均退出 1，无通过报告 |
 | `fmt.log`、`tests.log`、`all.log`、`clippy.log`、`gpu-check.log`、`*-tree.log`、`window-deps.log` | 格式、默认 6 项、全部特性与目标 22 项、严格 Clippy、单独 gpu 构建检查通过，依赖隔离符合预期。纯 Rust 覆盖未完成帧、重试边界、呈现模式选择和无效像素 |
 
-本轮逐行对照只用于核对这组本地证据。后续跨端检查需要独立重建每批事实与严格核验窗口字段，不应仅相信汇总或上述一次性检查记录。
+## C2b 本机复核 · 2026-12-21
+
+起点 `f2cb229e25d276118c75b60cb3c8bc1991f3805c`，同一 B2 包和 AMD Radeon RX 7900 XTX，Windows Vulkan，Godot 4.7.2 Mono。本树 Godot 扩展与 target/debug 对应 DLL 的 SHA-256 一致。以下路径相对本树 `target/r10-c2b-f2cb229e-a7df/`，全部源证据只读。
+
+| 路径 | 结果 |
+| --- | --- |
+| `final/run.json`、`final/{no-readback,window}/launch.json`、`final/audit/` | 正序无回读通过。Godot 控制台 37612、窗口 25708、wgpu 26224 均退出 0。两端各 133 步 288 批，5,489 上传含 2,535 空，释放 5,002 加退出释放 487，零残留。wgpu Immediate、零重试、无跳批、288 次正常呈现调用返回及 GPU 回调。视口与投递统计分别仍为上表两组值，不能推断等量 GPU 工作 |
+| `reverse/run.json`、`reverse/audit/`、`single/capture/audit/` | 先 wgpu window-check 后 Godot no-readback 通过。单宿主 Godot capture 解码通过 22 图，单端未作跨端色差判定 |
+| `check/window-check/out/`、`verified-window{,-check}/comparison.json` | 单宿主 wgpu 13712 检查轮通过。两轮与 final 的 Godot 数据分别经独立 compare 命令核验。诊断轮共 291 次正常返回，3 次配置与尺寸事件，复算三帧确定前景、背景和未判定计数符合 C2a。`png-hashes.log` 按 check、reverse、原 C2a 分组，三组同名图哈希一致 |
+| `old-window{,-check}/`、`capture/`、`no-readback/`、`probe/`、`b4-{capture,no-readback}/` | 原 B3 对 C2a、C1a 和 B4 共七组通过。旧 B4 带原 stdout.log，未重跑 GPU 探针 |
+| `pair one/no-readback/launch.json`、`pair two/audit/` | 初试在首窗创建前将无错误码的空枚举判为失败，已关闭该轮 Job。修正后在带空格的新路径通过，仍要求在隔离桌面看到本轮窗口 |
+| `rejected-bad-exit/`、`rejected-missing-image/`、`invalid-sha.log` | 本轮新实录副本分别使用错误退出码 1 和缺失的缩小图，均返回非零并记录 passed=false。全零外部指纹在启动前被拒，未创建运行目录 |
+| `fmt.log`、`default.log`、`all.log`、`clippy.log`、`*-tree.log`、`pair-deps.log` | 格式、默认 6 项、全特性全目标 6 + 9 + 11 + 12 项、严格 Clippy 通过。两个 example 复用同一套 11 项测试。默认 workspace、独立服、Godot、compare 和 pair 均不引入 wgpu |
+
+仅验以上硬件和驱动组合。未实测其他平台、强制超时或驱动故障。窗口证据仅限应用调用、主机回调及隔离桌面可见窗口，未验证物理扫描、显示丢帧、真实输入或性能。

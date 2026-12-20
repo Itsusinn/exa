@@ -20,7 +20,7 @@ pub fn thresholds() -> Value {
 
 type Pixel = [u8; 3];
 
-fn decode(bytes: &[u8], size: [u32; 2], wgpu: bool) -> Result<Vec<Pixel>> {
+pub fn decode(bytes: &[u8], size: [u32; 2], wgpu: bool) -> Result<Vec<Pixel>> {
     let mut input = Cursor::new(bytes);
     let mut reader = png::Decoder::new(&mut input).read_info()?;
     let info = reader.info();
