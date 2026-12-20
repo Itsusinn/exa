@@ -12,6 +12,7 @@ use std::f32::consts::TAU;
 
 pub mod drive;
 mod ground;
+pub mod pedestrian;
 mod query;
 #[cfg(test)]
 mod tests;

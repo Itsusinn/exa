@@ -172,6 +172,28 @@ pub fn step_player_with_mobility(
     actors: &[[f32; 3]],
     mobility: Mobility,
 ) {
+    step_player_with_vehicles(
+        body,
+        input,
+        flying,
+        map,
+        actors,
+        mobility,
+        &Default::default(),
+    );
+}
+
+/// One fixed step for a pedestrian or NPC. Supply nearby actors without
+/// the subject or seated drivers, and vehicles covering the entire sweep.
+pub fn step_player_with_vehicles(
+    body: &mut Body,
+    input: PlayerInput,
+    flying: bool,
+    map: &grid::Grid,
+    actors: &[[f32; 3]],
+    mobility: Mobility,
+    vehicles: &vehicle::pedestrian::VehicleObstacles,
+) {
     // Query a bounded neighborhood rather than materialising every factory's shapes.
     let nearby = equipment::CollisionBox {
         min: [
@@ -185,12 +207,19 @@ pub fn step_player_with_mobility(
             body.position[2] + 3.0,
         ],
     };
-    let shapes: Vec<_> = map
+    let mut shapes: Vec<_> = map
         .equipment
         .candidates(nearby.min, nearby.max)
         .filter(|device| nearby.overlaps(&equipment::bounds(device)))
         .flat_map(equipment::collision_boxes)
         .collect();
+    shapes.extend(
+        vehicles
+            .boxes()
+            .iter()
+            .filter(|shape| nearby.overlaps(shape))
+            .copied(),
+    );
     step_with_geometry(
         body,
         input,
