@@ -9,6 +9,7 @@ pub(crate) mod distant;
 mod editing;
 #[cfg(test)]
 mod expedition_tests;
+pub mod fleet;
 mod industrial_commit;
 pub(crate) mod industrial_runtime;
 mod industry;
