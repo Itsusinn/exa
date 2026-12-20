@@ -1,5 +1,6 @@
 //! Publication and migration with real immutable files. Corruption cases
 //! always start from a readable checkpoint and assert the failing layer.
+mod station;
 use super::*;
 
 fn directory() -> tempfile::TempDir {
