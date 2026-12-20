@@ -375,6 +375,46 @@ fn discard_is_stopped_only_and_never_refreshes_a_confirmed_balance() {
 }
 
 #[test]
+fn drain_summary_shows_liters_first_and_keeps_small_residues_visible() {
+    for (liters, shown, mol, joules) in [
+        (0.25, "0.25", "13.877", "20900"),
+        (3.25, "3.25", "180.402", "271700"),
+        (1200.0, "1200", "66610.122", "1.00e8"),
+        (1e-10, "1.00e-10", "5.55e-9", "8.36e-6"),
+    ] {
+        let (mut s, _peer) = setup(Tank);
+        exa_server::process::fill_water(machine(&mut s), liters, 293.15).unwrap();
+        let plan = prepare(&s, DrainWater).unwrap();
+        assert_eq!(
+            plan.summary(),
+            format!(
+                "排空常压罐 #1 将损失全部原水（约 {shown} L），不会获得饮用水。\n\
+                 物质的量约 {mol} mol，内能约 {joules} J。"
+            )
+        );
+    }
+}
+
+#[test]
+fn drain_rejects_one_ulp_changes_even_when_the_summary_is_identical() {
+    let (mut s, mut peer) = setup(Tank);
+    exa_server::process::fill_water(machine(&mut s), 0.25, 293.15).unwrap();
+    let original = machine(&mut s).clone();
+    let old = prepare(&s, DrainWater).unwrap();
+    machine(&mut s).contents[0].moles = original.contents[0].moles.next_up();
+    assert_eq!(old.summary(), prepare(&s, DrainWater).unwrap().summary());
+    assert!(s.submit_utility(old, 0., pitch()).is_err());
+
+    *machine(&mut s) = original;
+    let old = prepare(&s, DrainWater).unwrap();
+    let tank = machine(&mut s);
+    tank.internal_energy_j = tank.internal_energy_j.next_down();
+    assert_eq!(old.summary(), prepare(&s, DrainWater).unwrap().summary());
+    assert!(s.submit_utility(old, 0., pitch()).is_err());
+    assert!(peer.outgoing.try_recv().is_err());
+}
+
+#[test]
 fn drain_rejects_bad_material_and_single_bit_changes_without_mutating_the_tank() {
     let (mut s, mut peer) = setup(Tank);
     assert!(prepare(&s, DrainWater).is_err());

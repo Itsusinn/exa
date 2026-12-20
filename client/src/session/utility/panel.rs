@@ -253,14 +253,20 @@ impl Session {
                 if moles <= 0.0 || total_j <= 0.0 {
                     return Err("没有可排出的原水。".into());
                 }
+                // Invert process::fill_water's liters-to-moles conversion for display only.
+                let liters = moles * exa_server::process::WATER_MOLAR_MASS_KG;
                 (
                     UtilityAction::DrainWater {
                         expected_moles: water.moles,
                         expected_internal_energy_j: device.internal_energy_j,
                     },
                     format!(
-                        "确认排空常压罐 #{} 全部原水（{moles} mol，内能 {} J）？不会获得饮用水。",
-                        device.id, device.internal_energy_j
+                        "排空常压罐 #{} 将损失全部原水（约 {} L），不会获得饮用水。\n\
+                         物质的量约 {} mol，内能约 {} J。",
+                        device.id,
+                        drain_amount(liters),
+                        drain_amount(moles),
+                        drain_amount(device.internal_energy_j)
                     ),
                 )
             }
@@ -332,6 +338,16 @@ impl Session {
         };
         Ok(request_id)
     }
+}
+
+fn drain_amount(value: f64) -> String {
+    if value != 0.0 && !(0.001..1_000_000.0).contains(&value) {
+        return format!("{value:.2e}");
+    }
+    format!("{value:.3}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
 }
 
 fn same_action(a: UtilityAction, b: UtilityAction) -> bool {

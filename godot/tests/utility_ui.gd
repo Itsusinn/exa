@@ -171,6 +171,10 @@ func review(stem: String) -> bool:
 	var text: String = ui.get_node("Confirmation/Summary").text
 	check(text.contains("%d mJ" % fuel()) and text.contains("不返还") if inspector.selected_id == 1
 		else text.contains("mol") and text.contains("内能") and text.contains("不会获得"), "loss shown " + text)
+	if stem == "drain-review":
+		check(text.begins_with("排空常压罐 #4 将损失全部原水（约 0.25 L），不会获得饮用水。")
+			and text.contains("13.877 mol，内能约 20900 J") and not device(4).contents.is_empty()
+			and status.state != "pending" and drinks() == 3, "quarter liter loss shown before confirmation")
 	if not stem.is_empty(): await capture(stem)
 	return true
 
