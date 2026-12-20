@@ -256,6 +256,8 @@ V9 时 `just vest` 验证项目代码共 17 项，含 V8 的 7 项和[网络帧]
 
 在隔离副本中复核计数时，先让 `sections.rs` 只引入 V4 的 `codec.rs` 和 `palette.rs`，Vest 入口从 52 项增至 93 项。恢复完整文件后通过 119 项。两次均对项目使用 `--no-cheating`。
 
+**R6-G1 复跑**　Windows x64 沿用上述工具链与严格选项。`just verus` 167 项、`just vest` 根包 119 项，均为 0 错误。共用的 `codec.rs` 与 `palette.rs` 未变，沿用 V11 口径扣除 41 项，合计 245 项。另计依赖 vstd 2354 项、vest_lib 3279 项。对照 R5 源码和本次 Verus 的 AIR 日志，多出的 1 项检查 [`UtilityInventory`](../model/src/equipment.rs) 派生的 `clone` 返回值等于原值。供电分配、燃料与成品结算、取净水和工业 v8 恢复由原生测试覆盖，未作形式化证明。
+
 **从字到整段**
 
 - 每个字的格式是 `Bits<U64Le, (Seq<u8>, u64), Seq<u8>>`。位宽 b 由 n 确定，槽数 c 取 `min(64 / b, 4096 − w × (64 / b))`，除法向下取整。槽 j 从低位偏移 `j × b` 取值，字间不借位。拆分时保留全部高位，先证明任意字拆后重组不变，再用 refinement 要求高位零、恰好 c 个槽、每槽小于 n。直接丢掉高位会丧失对非法字的互逆性。
