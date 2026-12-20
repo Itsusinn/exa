@@ -285,6 +285,37 @@ impl Fleet {
         map: &Grid,
         actors: &[[f32; 3]],
     ) -> Result<Receipt, FleetError> {
+        let commit = self.prepare_replace(id, expected, change, map, actors)?;
+        Ok(commit())
+    }
+
+    /// Keep the exclusive borrow and the commit local. A rejected roster
+    /// transition drops the prepared Leave without touching either index.
+    pub(super) fn leave_on_death(
+        &mut self,
+        id: VehicleId,
+        expected: u64,
+        driver: u32,
+        map: &Grid,
+        actors: &[[f32; 3]],
+        retire: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let commit = self
+            .prepare_replace(id, expected, Change::Leave(driver), map, actors)
+            .map_err(|e| anyhow::anyhow!("cannot park deceased driver's vehicle: {e:?}"))?;
+        retire()?;
+        commit();
+        Ok(())
+    }
+
+    fn prepare_replace(
+        &mut self,
+        id: VehicleId,
+        expected: u64,
+        change: Change,
+        map: &Grid,
+        actors: &[[f32; 3]],
+    ) -> Result<impl FnOnce() -> Receipt + '_, FleetError> {
         use FleetError::*;
         let old = self.current(id, expected)?;
         let revision = expected + 1;
@@ -305,7 +336,7 @@ impl Fleet {
                 driver = Some(player);
             }
             Change::Leave(player) => {
-                if driver != Some(player) {
+                if driver != Some(player) || self.drivers.get(&player) != Some(&id) {
                     return Err(WrongDriver);
                 }
                 state = DriveState::parked(state.pose);
@@ -374,26 +405,35 @@ impl Fleet {
         }
         self.check_space(map, actors, Some(id), state.pose, driver.is_some())?;
 
+        let Self {
+            records,
+            spatial,
+            drivers,
+            tools,
+            ..
+        } = self;
+        let row = records.get_mut(&id).ok_or(NotFound)?;
         // Nothing below this point can veto the action.
-        let row = self.records.get_mut(&id).expect("checked vehicle");
-        self.spatial.update(id, row.state.pose, state.pose);
-        if row.driver != driver {
-            if let Some(player) = row.driver {
-                self.drivers.remove(&player);
+        Ok(move || {
+            spatial.update(id, row.state.pose, state.pose);
+            if row.driver != driver {
+                if let Some(player) = row.driver {
+                    drivers.remove(&player);
+                }
+                if let Some(player) = driver {
+                    drivers.insert(player, id);
+                }
             }
-            if let Some(player) = driver {
-                self.drivers.insert(player, id);
+            let withdrawn = cargo.and_then(|edit| edit.commit(row, tools));
+            row.revision = revision;
+            row.state = state;
+            row.assembly = assembly;
+            row.driver = driver;
+            Receipt {
+                revision,
+                state,
+                withdrawn,
             }
-        }
-        let withdrawn = cargo.and_then(|edit| edit.commit(row, &mut self.tools));
-        row.revision = revision;
-        row.state = state;
-        row.assembly = assembly;
-        row.driver = driver;
-        Ok(Receipt {
-            revision,
-            state,
-            withdrawn,
         })
     }
 

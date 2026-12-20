@@ -151,15 +151,12 @@ impl VoxelWorld {
 }
 
 pub(super) fn retire(
-    frontier: &mut Restored,
+    roster: Option<&mut Roster>,
     clock: WorldClock,
     uuid: [u8; 16],
     life: CharacterLife,
 ) -> Result<()> {
-    let roster = frontier
-        .roster
-        .as_mut()
-        .context("missing survival roster")?;
+    let roster = roster.context("missing survival roster")?;
     // Reject an unrelated generation even before retire processes time.
     let owner = roster
         .check_life(uuid, life)

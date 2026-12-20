@@ -3,6 +3,7 @@ use super::*;
 use crate::{items::InstanceCheck, player_data::PlayerData};
 
 mod actions;
+mod driver_death;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Bag {
@@ -443,20 +444,32 @@ impl VoxelWorld {
     }
 
     pub(super) fn end_life(&mut self, id: u32) {
-        let Some(p) = self.players.get_mut(&id) else {
+        let Some(p) = self.players.get(&id) else {
             return;
         };
         if p.life.died_at.is_some() {
             return;
         }
-        // The verified transition below accepts every not-yet-retired life.
-        // No other world mutation can intervene between the two commits.
-        if let Some(uuid) = p.uuid {
-            if let Err(error) = frontier::retire(&mut self.frontier, self.clock, uuid, p.life) {
-                tracing::error!(id, %error, "survival retirement rejected");
+        let parking = match driver_death::prepare(self, id, p) {
+            Ok(plan) => plan,
+            Err(error) => {
+                tracing::error!(id, %error, "driver death preflight rejected");
                 return;
             }
-        }
+        };
+        let Some(p) = self.players.get_mut(&id) else {
+            return;
+        };
+        // The verified transition below accepts every not-yet-retired life.
+        // No other world mutation can intervene between the two commits.
+        let drop_position =
+            match driver_death::retire(&mut self.frontier, &self.terrain, self.clock, p, parking) {
+                Ok(position) => position,
+                Err(error) => {
+                    tracing::error!(id, %error, "survival retirement rejected");
+                    return;
+                }
+            };
         /* Commit life and inventory before publishing any world effects.
          * Origin Rust: if p.life_phase() == LifePhase::AwaitingSuccessor {
          *     return;
@@ -496,7 +509,7 @@ impl VoxelWorld {
                     self.spawn_sites.first().copied().unwrap_or([0.5, 1.0, 0.5])
                 };
         }
-        let position = p.body.position;
+        let position = drop_position.unwrap_or(p.body.position);
         let generation = p.life.generation;
         /* Only publish a nonempty first settlement.
          * Origin Rust: let stacks: Vec<_> = std::mem::take(&mut p.inventory)
