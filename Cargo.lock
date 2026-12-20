@@ -319,6 +319,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-render-replay"
+version = "0.1.0"
+dependencies = [
+ "exa-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "exa-server"
 version = "0.1.0"
 dependencies = [
