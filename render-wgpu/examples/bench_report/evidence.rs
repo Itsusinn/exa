@@ -1,6 +1,6 @@
 use crate::{
     bench,
-    comparison::records::{fields, number, parse, result},
+    comparison::records::{fields, number, parse},
 };
 use anyhow::{ensure, Context, Result};
 use exa_render_scene::{sha256, Package};
@@ -9,6 +9,18 @@ use std::{collections::HashSet, fs, path::Path};
 
 pub fn read(path: &Path) -> Result<Value> {
     parse(&fs::read_to_string(path)?).with_context(|| path.display().to_string())
+}
+
+// The shared duplicate-key check normalizes integral floats for graphics.
+// Preserve integer vs float everywhere else, especially FILETIME and PDH.
+fn strict(path: &Path) -> Result<Value> {
+    let text = fs::read_to_string(path)?;
+    let normalized = parse(&text).with_context(|| path.display().to_string())?;
+    let mut raw: Value = serde_json::from_str(&text)?;
+    if path.ends_with("result.json") && raw.get("graphics").is_some() {
+        raw["graphics"] = normalized["graphics"].clone();
+    }
+    Ok(raw)
 }
 
 fn dos(path: &Path) -> Result<String> {
@@ -211,10 +223,11 @@ pub struct Host {
     pub launch: Value,
     pub result: Value,
     pub identity: Value,
+    pub resources: Option<Value>,
 }
 
 pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<Vec<Host>> {
-    let run = read(&root.join("run.json"))?;
+    let run = strict(&root.join("run.json"))?;
     pair(
         &run,
         p.fingerprint(),
@@ -232,8 +245,8 @@ pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<
         let godot = mode == "no-readback";
         let host = if godot { "godot" } else { "wgpu" };
         let dir = root.join(mode);
-        let a = read(&dir.join("launch.json"))?;
-        let r = result(&dir.join("out"))?;
+        let a = strict(&dir.join("launch.json"))?;
+        let r = strict(&dir.join("out/result.json"))?;
         version(&a, benchmark)?;
         version(&r, benchmark)?;
         // C2b predates launch.host. Its command and result still identify the host.
@@ -269,18 +282,22 @@ pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<
             path.try_exists()? == sampled && a.get("sampling").is_some() == sampled,
             "sampling mismatch"
         );
-        let sample = if sampled {
+        let resources = sampled.then(|| strict(&path)).transpose()?;
+        let sample = if let Some(s) = &resources {
             fields(
                 &a["sampling"],
                 &json!({"file":"resources.json","available":true}),
             )?;
-            sampling(&read(&path)?, &a, &run, godot)?
+            let mut id = sampling(s, &a, &run, godot)?;
+            id["aligned"] = json!(benchmark);
+            id
         } else {
             Value::Null
         };
         let identity = json!({"host":host,"mode":mode,"desktop":a["desktop"],"pid":a["window_pid"],
             "launcher_pid":a["pid"],"sampling":sample,"executable":a["command"][0]});
         hosts.push(Host {
+            resources,
             godot,
             launch: a,
             result: r,
@@ -296,8 +313,15 @@ pub fn hosts(p: &Package, input: &Path, root: &Path, benchmark: bool) -> Result<
         "mixed launch schemas"
     );
     if benchmark {
-        // The launcher runs serially. Only check the declared order here.
-        // Do not subtract host clocks or assign resource samples using UTC.
+        // The launcher runs serially, on the same named adapter.
+        if let (Some(a), Some(b)) = (&hosts[0].resources, &hosts[1].resources) {
+            ensure!(
+                a["trace"]["luid"] == b["trace"]["luid"]
+                    && number(&a["job_empty"], "filetime_100ns")?
+                        <= number(&b["trace"]["setup_begin"], "filetime_100ns")?,
+                "inconsistent adapter or overlapping sampler lifetimes"
+            );
+        }
         ensure!(
             number(&hosts[0].result["cleaned"], "unix_us")?
                 <= number(&hosts[1].result["startup"], "unix_us")?,

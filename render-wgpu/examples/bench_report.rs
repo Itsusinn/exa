@@ -7,6 +7,8 @@ mod comparison;
 mod events;
 #[path = "bench_report/evidence.rs"]
 mod evidence;
+#[path = "bench_report/resources.rs"]
+mod resources;
 #[path = "bench_report/stats.rs"]
 mod stats;
 
@@ -68,9 +70,10 @@ impl Audit<'_> {
                 writeln!(self.details)?;
             }
         }
+        let resources = resources::report(h.resources.as_ref(), r, h.godot)?;
         Ok(
             json!({"identity":h.identity,"batches_sha256":digest,"primary":if h.godot {"post_draw_us"}else{"presentation.returned_us"},
-            "lifecycle":stats::lifecycle(r)?,"passes":summaries}),
+            "lifecycle":stats::lifecycle(r)?,"passes":summaries,"resources":resources}),
         )
     }
 }
@@ -106,6 +109,7 @@ fn main() -> Result<()> {
             "launch.json",
             "result.json",
             "report.json",
+            "resources.json",
         ] {
             ensure!(
                 !ancestor.join(marker).try_exists()?,
@@ -162,10 +166,10 @@ fn main() -> Result<()> {
         results.push(json!({"run":n,"path":root,"hosts":hosts}));
     }
     audit.details.flush()?;
-    let report = json!({"version":"r10-d1c1-v1","passed":true,"benchmark":bench::VERSION,
+    let report = json!({"version":"r10-d1c2-v1","passed":true,"benchmark":bench::VERSION,
         "package":input,"fingerprint":p.fingerprint(),"geometry_sha256":p.manifest().geometry_sha256,
         "baseline":plain,"baseline_hosts":base.iter().map(|h|json!({"identity":h.identity,"graphics":h.result["graphics"]})).collect::<Vec<_>>(),
-        "unit":"us","quantile":"nearest_rank","resource_alignment":false,"runs":results,"by_host_pass":by_pass});
+        "unit":"us","quantile":"nearest_rank","resource_alignment":"per_host_v2","runs":results,"by_host_pass":by_pass});
     let mut file = BufWriter::new(File::create_new(out.join("report.json"))?);
     serde_json::to_writer_pretty(&mut file, &report)?;
     file.flush()?;
