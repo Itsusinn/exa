@@ -99,6 +99,26 @@ fn independent_cursors_reconstruct_the_same_near_grid() -> Result<()> {
 }
 
 #[test]
+fn deltas_preserve_empty_steps_and_reject_split_messages() -> Result<()> {
+    let (mut index, bytes) = fixture()?;
+    let mut second: Sample = serde_json::from_slice(&serde_json::to_vec(&index.samples[0])?)?;
+    second.key.tick = 1;
+    second.key.motion = Motion::Fly;
+    index.samples.push(second);
+    let load = |index: &Index| Dataset::from_parts(serde_json::to_vec(index)?, bytes.clone());
+    let data = load(&index)?;
+    assert_eq!(data.delta(0)?, bytes);
+    assert!(data.delta(1)?.is_empty());
+    assert!(data.delta(2).is_err());
+    let mut scene = data.cursor();
+    scene.advance(0)?;
+    scene.advance(1)?;
+    index.samples[0].end -= 1;
+    assert!(load(&index)?.cursor().advance(0).is_err());
+    Ok(())
+}
+
+#[test]
 fn rejects_wrong_contract_trailing_data_and_bad_deltas() -> Result<()> {
     let (mut index, mut data) = fixture()?;
     let build = |i: &Index, d: &[u8]| Dataset::from_parts(serde_json::to_vec(i)?, d.to_vec());

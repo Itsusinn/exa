@@ -150,6 +150,16 @@ impl Dataset {
     pub fn index(&self) -> &Index {
         &self.index
     }
+    /// Original MessagePack bytes for one step, including empty deltas.
+    pub fn delta(&self, i: usize) -> Result<&[u8]> {
+        let end = self.index.samples.get(i).context("past end")?.end;
+        let start = if i == 0 {
+            0
+        } else {
+            self.index.samples[i - 1].end
+        };
+        Ok(&self.messages[start..end])
+    }
     pub fn cursor(&self) -> Scene<'_> {
         Scene {
             dataset: self,
@@ -184,11 +194,6 @@ impl Scene<'_> {
         );
         self.next = None;
         let s = self.dataset.index.samples.get(i).context("past end")?;
-        let start = if i == 0 {
-            0
-        } else {
-            self.dataset.index.samples[i - 1].end
-        };
         let prior = self.model().inventory.revision;
         if let Some(Change::Edit { voxel, before, .. }) = s.edit {
             ensure!(
@@ -197,7 +202,7 @@ impl Scene<'_> {
                 "bad before at {tick} {voxel:?}"
             );
         }
-        let mut rest = &self.dataset.messages[start..s.end];
+        let mut rest = self.dataset.delta(i)?;
         while !rest.is_empty() {
             let mut stream = Cursor::new(&rest[..rest.len().min(1 << 20)]);
             let msg: ServerMessage =

@@ -19,9 +19,13 @@ use tokio::{
     time::{sleep, timeout},
 };
 use uuid::Uuid;
+mod diagnostic;
+mod loopback;
+use diagnostic::Live;
 mod verify;
 
 struct Capture {
+    live: Option<Live>,
     world: Arc<Mutex<VoxelWorld>>,
     start: Instant,
     data: Vec<u8>,
@@ -35,8 +39,21 @@ struct Link {
     recv: quinn::RecvStream,
 }
 impl Link {
-    async fn login(address: SocketAddr, cert: Vec<u8>, id: Uuid) -> Result<Self> {
-        let (endpoint, connection) = connect_endpoint(address, cert).await?;
+    async fn login(
+        address: SocketAddr,
+        cert: Vec<u8>,
+        id: Uuid,
+        live: &mut Option<Live>,
+    ) -> Result<Self> {
+        let (endpoint, connection) = if let Some(trace) = live {
+            let start = Instant::now();
+            let pair = diagnostic::connect(address, cert).await?;
+            trace.span("connect", start);
+            pair
+        } else {
+            connect_endpoint(address, cert).await?
+        };
+        let start = Instant::now();
         let (mut send, recv) = connection.open_bi().await?;
         write_message(
             &mut send,
@@ -47,6 +64,9 @@ impl Link {
             },
         )
         .await?;
+        if let Some(trace) = live {
+            trace.span("login_write", start);
+        }
         Ok(Self {
             _endpoint: endpoint,
             connection,
@@ -54,9 +74,14 @@ impl Link {
             recv,
         })
     }
-    async fn chat(&mut self, text: String) -> Result<()> {
-        sleep(Duration::from_millis(650)).await;
-        write_message(&mut self.send, &ClientMessage::Chat3d { text }).await
+    async fn close(&self, live: &mut Option<Live>, reason: &[u8]) -> Result<()> {
+        self.connection.close(0u32.into(), reason);
+        if let Some(trace) = live {
+            let t = Instant::now();
+            timeout(Duration::from_secs(10), self._endpoint.wait_idle()).await?;
+            trace.span("client_idle", t);
+        }
+        Ok(())
     }
 }
 fn eye([x, y, z]: [f32; 3], yaw: f32, pitch: f32) -> Pose {
@@ -72,23 +97,60 @@ fn forest(feet: [f32; 3], slope: f32) -> Pose {
 }
 
 impl Capture {
+    async fn command(
+        &mut self,
+        link: &mut Link,
+        delay_ms: u64,
+        message: ClientMessage,
+    ) -> Result<()> {
+        if delay_ms != 0 {
+            let t = Instant::now();
+            sleep(Duration::from_millis(delay_ms)).await;
+            if let Some(trace) = &mut self.live {
+                trace.span("pace", t);
+            }
+        }
+        let t = Instant::now();
+        write_message(&mut link.send, &message).await?;
+        if let Some(trace) = &mut self.live {
+            trace.span("command_write", t);
+        }
+        Ok(())
+    }
+
     async fn wait(
         &mut self,
         link: &mut Link,
-        label: &str,
+        label: &'static str,
         limit: u64,
         done: impl Fn(&Receiver) -> bool,
     ) -> Result<()> {
         let mut report = Instant::now();
+        let wait_start = report;
         timeout(Duration::from_secs(limit), async {
             while !done(&self.rx) {
+                let start = self.live.as_ref().map(|_| Instant::now());
                 let msg = read_message(&mut link.recv).await?;
                 if let ServerMessage::Error { text, .. } = &msg {
                     anyhow::bail!("{text}");
                 }
+                let kind = diagnostic::kind(&msg);
+                let before = self.data.len();
+                let record = start.map(|_| Instant::now());
                 rmp_serde::encode::write(&mut self.data, &msg)?;
                 ensure!(self.data.len() <= MAX_BYTES, "capture too large");
+                let apply = start.map(|_| Instant::now());
                 self.rx.apply(msg)?;
+                if let (Some(trace), Some(start), Some(record), Some(apply)) =
+                    (&mut self.live, start, record, apply)
+                {
+                    trace.message(
+                        label,
+                        kind,
+                        self.data.len() - before,
+                        [start, record, apply],
+                    );
+                }
                 if report.elapsed().as_secs() >= 15 {
                     eprintln!(
                         "{label} {:.2}s {:?} {:?}",
@@ -108,11 +170,22 @@ impl Capture {
                 State::read(&self.rx.model, self.rx.session),
                 self.rx.model.log
             )
-        })?
+        })??;
+        if let Some(trace) = &mut self.live {
+            trace.span(label, wait_start);
+        }
+        Ok(())
     }
 
     async fn teleport(&mut self, link: &mut Link, p: [f32; 3]) -> Result<()> {
-        link.chat(format!("/tp {} {} {}", p[0], p[1], p[2])).await?;
+        self.command(
+            link,
+            650,
+            ClientMessage::Chat3d {
+                text: format!("/tp {} {} {}", p[0], p[1], p[2]),
+            },
+        )
+        .await?;
         eprintln!("tp {p:?} {:.3}s", self.start.elapsed().as_secs_f32());
         self.wait(link, "teleport", 60, |r| {
             exa_simulation::distance(r.model.body.position, p) < 0.01 && near_ready(&r.model)
@@ -127,6 +200,7 @@ impl Capture {
         require: Option<Coverage>,
         edit: Option<Change>,
     ) -> Result<()> {
+        let check = Instant::now();
         let m = &self.rx.model;
         let state = State::read(m, self.rx.session)?;
         state.check(m, require)?;
@@ -164,11 +238,21 @@ impl Capture {
             explored: world.terrain.columns().into_iter().collect(),
             state,
         });
+        if let Some(trace) = &mut self.live {
+            trace.span("checkpoint", check);
+        }
         Ok(())
     }
     async fn tour(&mut self, l: &mut Link, full: bool) -> Result<()> {
         self.wait(l, "welcome", 60, |r| r.model.ready).await?;
-        l.chat("/fly on".into()).await?;
+        self.command(
+            l,
+            650,
+            ClientMessage::Chat3d {
+                text: "/fly on".into(),
+            },
+        )
+        .await?;
         self.wait(l, "fly", 20, |r| r.model.flying).await?;
         self.teleport(l, [-191.5, 53., 0.5]).await?;
         let feet = self.rx.model.body.position;
@@ -193,9 +277,10 @@ impl Capture {
         self.mark("takeoff", eye(feet, 0., -0.55), None, None)
             .await?;
         for seq in 1..=120 {
-            write_message(
-                &mut l.send,
-                &ClientMessage::Input3d {
+            self.command(
+                l,
+                0,
+                ClientMessage::Input3d {
                     generation: 0,
                     seq,
                     input: PlayerInput {
@@ -275,10 +360,10 @@ impl Capture {
                 "target {target:?}"
             );
             let self_revision = m.inventory.revision;
-            sleep(Duration::from_millis(350)).await;
-            write_message(
-                &mut l.send,
-                &ClientMessage::EditBlock(
+            self.command(
+                l,
+                350,
+                ClientMessage::EditBlock(
                     0,
                     BlockEdit {
                         target,
@@ -314,7 +399,7 @@ impl Capture {
     }
 }
 
-async fn capture(full: bool) -> Result<()> {
+async fn capture(full: bool, diagnose: bool) -> Result<()> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -323,9 +408,15 @@ async fn capture(full: bool) -> Result<()> {
     fs::create_dir(&root)?;
     println!("{}", root.display());
     let start = Instant::now();
+    let mut live = diagnose.then(|| Live::new(start));
     let world = target_world()?;
     let world_created_ms = start.elapsed().as_millis() as u64;
+    if let Some(trace) = &mut live {
+        trace.span("world", start);
+    }
+    let setup = Instant::now();
     let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+    let monitor = diagnose.then(|| endpoint.clone());
     let address = endpoint.local_addr()?;
     let world = Arc::new(Mutex::new(world));
     let (stop, stopped) = oneshot::channel();
@@ -333,7 +424,11 @@ async fn capture(full: bool) -> Result<()> {
         let _ = stopped.await;
     }));
     let id = Uuid::new_v4();
+    if let Some(trace) = &mut live {
+        trace.span("server_setup", setup);
+    }
     let mut c = Capture {
+        live,
         world,
         start,
         data: Vec::new(),
@@ -346,17 +441,21 @@ async fn capture(full: bool) -> Result<()> {
             samples: Vec::new(),
         },
     };
-    let result = async {
-        let mut l = Link::login(address, cert.clone(), id).await?;
+    let tour = async {
+        let mut l = Link::login(address, cert.clone(), id, &mut c.live).await?;
         c.tour(&mut l, full).await?;
-        l.connection.close(0u32.into(), b"reconnect");
+        l.close(&mut c.live, b"reconnect").await?;
+        let logout = Instant::now();
         timeout(Duration::from_secs(15), async {
             while c.world.lock().await.player_count() != 0 {
                 sleep(Duration::from_millis(20)).await;
             }
         })
         .await?;
-        let mut l = Link::login(address, cert, id).await?;
+        if let Some(trace) = &mut c.live {
+            trace.span("logout", logout);
+        }
+        let mut l = Link::login(address, cert, id, &mut c.live).await?;
         c.wait(&mut l, "reconnect", 60, |r| {
             r.session == 2 && near_ready(&r.model)
         })
@@ -371,17 +470,41 @@ async fn capture(full: bool) -> Result<()> {
             None,
         )
         .await?;
-        l.connection.close(0u32.into(), b"done");
+        l.close(&mut c.live, b"done").await?;
         Ok::<_, anyhow::Error>(())
-    }
-    .await;
+    };
+    let result = if diagnose {
+        timeout(Duration::from_secs(2400), tour)
+            .await
+            .context("tour timeout")
+            .and_then(|r| r)
+    } else {
+        tour.await
+    };
+    let shutdown = Instant::now();
     let _ = stop.send(());
-    server.await??;
+    if let (Some(monitor), Some(trace)) = (monitor, &mut c.live) {
+        timeout(Duration::from_secs(60), server).await???;
+        timeout(Duration::from_secs(10), monitor.wait_idle()).await?;
+        trace.span("shutdown", shutdown);
+    } else {
+        server.await??;
+    }
     result?;
+    let write = Instant::now();
     fs::write(root.join("messages.rmp"), &c.data)?;
     let metadata = serde_json::to_vec(&c.index)?;
     fs::write(root.join("index.json"), &metadata)?;
-    finish(&root, metadata, c.data)
+    if let Some(trace) = &mut c.live {
+        trace.span("write_messages_index", write);
+    }
+    let finish_start = Instant::now();
+    finish(&root, metadata, c.data)?;
+    if let Some(mut trace) = c.live {
+        trace.span("verify_write_capture", finish_start);
+        trace.save(&root)?;
+    }
+    Ok(())
 }
 
 fn finish(root: &std::path::Path, metadata: Vec<u8>, data: Vec<u8>) -> Result<()> {
@@ -401,11 +524,21 @@ fn finish(root: &std::path::Path, metadata: Vec<u8>, data: Vec<u8>) -> Result<()
 #[tokio::main]
 async fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
-        Some("capture") => capture(true).await,
-        Some("pilot") => capture(false).await,
+        Some("capture") => capture(true, false).await,
+        Some("pilot") => capture(false, false).await,
+        Some("diagnose") => capture(true, true).await,
+        Some("loopback") => {
+            loopback::run(
+                PathBuf::from(std::env::args().nth(2).context("missing path")?),
+                std::env::args().nth(3).context("missing snapshot.id")?,
+            )
+            .await
+        }
         Some("verify") => verify::verify(std::path::Path::new(
             &std::env::args().nth(2).context("missing path")?,
         )),
-        _ => anyhow::bail!("capture | pilot | verify <directory>"),
+        _ => anyhow::bail!(
+            "capture | pilot | diagnose | verify <directory> | loopback <directory> <snapshot.id>"
+        ),
     }
 }

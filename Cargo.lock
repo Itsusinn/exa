@@ -436,6 +436,7 @@ dependencies = [
  "anyhow",
  "exa-client",
  "exa-client-core",
+ "exa-codec",
  "exa-protocol",
  "exa-render-replay",
  "exa-server",

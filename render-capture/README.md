@@ -27,6 +27,19 @@ cargo +stable fmt -p exa-render-capture -- --check
 - `index.json` v1 每步记录采样名、姿态、门槛、编辑、累计字节终点（不含该偏移）、实采时间、服务端时钟、已探索列、会话、网络 epoch、中心、脚位、最近同步时钟、近区和设备修订及缓存计数。空差量可复用上一状态。最多 512 步，单个 JSON 最大 2 MiB。区段坐标与数据在 `Chunk3d`，R6 近区只有客户端累计修订。原始瓦片的原点、步幅和源修订见 `DistantTile`，网格修订由生产缓存派生。
 - `capture.json` 直接传给 `Replay::from_json`。标识为 `sha256-` 加 `index.json` 原字节紧接 `messages.rmp` 的 SHA-256。加载时从这两件重新构造轨迹，核对标识、姿态、事件和门槛。校验用于识别混用或损坏，使用本机可信来源。逐步解码失败、事实不符、缺段、门槛不足或超时即停止。
 
+## CPU 与 IPv4 回环分项
+
+沿用上面的环境与构建。完整实录另需从可信清单提供整个 `snapshot.id`。每条命令各启一个新进程。
+
+```powershell
+$a2 = 'target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416'
+$id = 'sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8'
+target/debug/exa-render-capture.exe loopback $a2 $id
+target/debug/exa-render-capture.exe diagnose
+```
+
+`loopback` 在新建的 `target/r10-d2c2-<UUID>/loopback.json` 给出内存、无节流 QUIC 和应用观测。它要求完整远景、两次编辑与重连，拒绝 pilot。无权威生成、网格或 GPU。`diagnose` 运行完整权威采集，在新建的 A2 目录附加 `live.json`。用原 `verify` 检查该目录。两种模式都将客户端和服务端限定在 IPv4 回环，使用内存证书和 TLS 校验。详细的[计时边界、复算和实测](../docs/r10/loopback.md)解释了两者的区别。
+
 ## 离线消费
 
 ```rust
