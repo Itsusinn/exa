@@ -2,6 +2,9 @@ extends VBoxContainer
 ## Passive, centred readout. The bridge remains the only source of validity.
 const Palette = preload("res://src/interface_theme.gd")
 const Kind = preload("res://src/industry_models.gd").Kind
+const MAX_WIDTH := 720
+# Keep the two-line wiring summary below the ghost on the smallest canvas.
+const POWER_WIDTH := 480
 const ROUTE_ERRORS := {
 	"pipe anchor is no longer loaded":"接口所在区块尚未加载",
 	"pipe anchor revision changed":"接口已变化，请重新选取",
@@ -22,6 +25,8 @@ var target: Label
 var actions: Label
 var detail: Label
 var error: Label
+var water: Label
+var power: Label
 var invalid := false
 var _widths := {}
 var _width := 0.0
@@ -37,6 +42,11 @@ func _init() -> void:
 	error = _line(Palette.BODY, Palette.DANGER)
 	error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	error.max_lines_visible = 2
+	water = _line(Palette.BODY, Palette.PAPER)
+	power = _line(Palette.BODY, Palette.MUTED)
+	power.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	power.max_lines_visible = 2
+	set_utility({})
 	hide()
 
 func _line(pixels: int, color: Color) -> Label:
@@ -49,6 +59,12 @@ func _line(pixels: int, color: Color) -> Label:
 	line.add_theme_color_override("font_color", color)
 	add_child(line)
 	return line
+
+func set_utility(hints: Dictionary) -> void:
+	# Keep the bridge's near-field caveat and summary first. Only the trailing
+	# examples may be elided. These observations never decide validity.
+	_show_line(water, hints.get("water", ""))
+	_show_line(power, hints.get("power", ""))
 
 func present(hud: CanvasLayer, state: Dictionary, viewport: Vector2) -> void:
 	invalid = false
@@ -124,9 +140,18 @@ func _draw() -> void:
 func _show_line(line: Label, value: String) -> void:
 	if line.text != value:
 		line.text = value
-		_widths[line] = ceilf(line.get_theme_font("font").get_string_size(
+		var measured := ceilf(line.get_theme_font("font").get_string_size(
 			value,HORIZONTAL_ALIGNMENT_LEFT,-1,line.get_theme_font_size("font_size")).x)
-		_width = minf(720, _widths.values().max() + 4)
+		_widths[line] = minf(measured, POWER_WIDTH) if line == power else measured
+		_width = minf(MAX_WIDTH, _widths.values().max() + 4)
+		# Clipped wrapping labels can report a one-pixel minimum to the VBox.
+		# Reserve the actual rows before positioning the plate around the sight.
+		if line.max_lines_visible == 2:
+			var height := line.get_line_height()
+			var limit := POWER_WIDTH if line == power else MAX_WIDTH
+			if measured > limit or value.contains("\n"):
+				height = 2 * height + line.get_theme_constant("line_spacing")
+			line.custom_minimum_size.y = height
 	line.visible = not value.is_empty()
 
 func _build(build: Dictionary, keys: PackedStringArray, facts: PackedStringArray, errors: PackedStringArray) -> String:

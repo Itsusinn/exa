@@ -491,6 +491,7 @@ func _disconnect_game() -> void:
 
 func _release_mouse() -> void:
 	_reset_feedback()
+	if is_instance_valid(hud): hud.clear_utility_preview()
 	attack = false
 	pickup = false
 	if _owns_pointer:
@@ -871,6 +872,7 @@ func _process(delta: float) -> void:
 	if v6_enabled:
 		_present_feedback(previous,delta)
 	hud.equipment_open = industry.opened or industry.build_opened or distillation.opened
+	hud.update_utility_preview(state, captured and focused, bridge.utility_preview_hints, yaw, pitch)
 	if v7_enabled:
 		if state.ready and (state.demo or state.connected):
 			present_weather_at(weather_driver.world_seconds(state, delta), delta)

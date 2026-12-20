@@ -27,6 +27,7 @@ const Palette = preload("res://src/interface_theme.gd")
 const ContainerPanel = preload("res://src/container_panel.gd")
 const ItemSlot = preload("res://src/item_slot.gd")
 const InteractionHint = preload("res://src/interaction_hint.gd")
+const Kind = preload("res://src/industry_models.gd").Kind
 var feedback := preload("res://src/interface_feedback.gd").new()
 var hotbar: VBoxContainer
 var hotbar_slots: Array = []
@@ -77,6 +78,7 @@ var supporting_pipe := false
 var block_target: Dictionary = {}
 var equipment_target: Dictionary = {}
 var equipment_placement: Dictionary = {}
+var _utility_preview_key: Array = []
 var equipment_open := false
 var pipe_route: Dictionary = {}
 var menu: Control
@@ -607,6 +609,28 @@ func _changed_stack(slots: Array) -> void:
 		else:
 			feedback.select_item(panel.player_slots[i])
 		return
+
+func clear_utility_preview() -> void:
+	if _utility_preview_key.is_empty(): return
+	_utility_preview_key.clear()
+	interaction_hint.set_utility({})
+
+func update_utility_preview(state: Dictionary, active: bool, read_hints: Callable, yaw: float, pitch: float) -> void:
+	var build := equipment_placement
+	if not active or not state.ready or not state.connected or state.demo or state.dead \
+			or state.game_mode != "survival" or state.life_generation <= 0 \
+			or menu.visible or overlay != Overlay.NONE or equipment_open or pipe_route.get("active", false) \
+			or not build.get("valid", false) or build.kind not in [
+				Kind.PUMP, Kind.GENERATOR, Kind.CABLE, Kind.WATER_INTAKE, Kind.WATER_PURIFIER]:
+		clear_utility_preview()
+		return
+	# Reuse the current ghost without writing to IndustryView's placement.
+	# Fuel changes affect the readout even when the geometry stays the same.
+	var key := [state.generation, state.player_id, state.life_generation, state.revision,
+		state.equipment_revision, build.kind, build.origin, build.axis]
+	if key == _utility_preview_key: return
+	_utility_preview_key = key
+	interaction_hint.set_utility(read_hints.call(yaw, pitch))
 
 func reset_feedback() -> void:
 	feedback.reset()
