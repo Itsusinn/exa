@@ -8,6 +8,8 @@ use exa_model::{
 use exa_protocol::{InventoryEntry, PlayerInventory};
 use exa_server::{items::registry, recipes};
 use exa_simulation::crafting::{CraftError, PracticeError, RecipeRequest};
+#[path = "recipe_progression/industry.rs"]
+mod industry;
 #[path = "support/recipe_balance.rs"]
 mod recipe_balance_support;
 use recipe_balance_support::{counts, insert_tool, net_increases, settle};
@@ -162,7 +164,7 @@ fn practice_table_json_and_messagepack_roundtrip_and_reject_invalid_joins() {
         serde_json::from_str(include_str!("../assets/recipes/crafting.json")).unwrap();
     let rules: Vec<RecipePracticeEntry> =
         serde_json::from_str(include_str!("../assets/recipes/practice.json")).unwrap();
-    assert_eq!((definitions.len(), rules.len()), (25, 25));
+    assert_eq!((definitions.len(), rules.len()), (33, 33));
     let packed = rmp_serde::to_vec(&(&definitions, &rules)).unwrap();
     assert!(packed.len() < 1_048_576);
     let table =

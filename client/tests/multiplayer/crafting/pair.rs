@@ -322,7 +322,7 @@ impl Pair {
         })
         .await;
         assert_ne!(self.alice.model.player_id, old_id);
-        assert_eq!(self.alice.recipe_table().unwrap().iter().len(), 25);
+        assert_eq!(self.alice.recipe_table().unwrap().iter().len(), 33);
     }
 
     pub async fn shutdown(mut self) {

@@ -55,8 +55,8 @@ async fn verify_catalog(recv: &mut quinn::RecvStream, alice: &Session) {
         panic!("missing recipe catalog")
     };
     let table = RecipePracticeTable::new(&items, rows.definitions, rows.practice).unwrap();
-    assert_eq!(table.iter().len(), 25);
-    assert_eq!(table.practice_entries().len(), 25);
+    assert_eq!(table.iter().len(), 33);
+    assert_eq!(table.practice_entries().len(), 33);
     assert_eq!(alice.recipe_table().unwrap(), &table);
 }
 

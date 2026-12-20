@@ -94,7 +94,7 @@ mod tests {
         assert!(items.get("legacy:exa:craft/cloth").is_none());
 
         let recipes = registry().unwrap();
-        assert_eq!(recipes.iter().len(), 25);
+        assert_eq!(recipes.iter().len(), 33);
         for id in [
             "exa:plank_from_oak_log",
             "exa:plank_from_birch_log",

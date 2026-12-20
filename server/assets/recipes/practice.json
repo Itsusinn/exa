@@ -23,5 +23,14 @@
   {"recipe_id":"exa:dismantle_cabinet","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":120,"success_experience":2}},
   {"recipe_id":"exa:dismantle_medical_cabinet","rule":{"skill":"first_aid","minimum_level":0,"base_duration_ticks":120,"success_experience":2}},
   {"recipe_id":"exa:dismantle_toolbox","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":90,"success_experience":2}},
-  {"recipe_id":"exa:dismantle_chest","rule":{"skill":"carpentry","minimum_level":0,"base_duration_ticks":75,"success_experience":2}}
+  {"recipe_id":"exa:dismantle_chest","rule":{"skill":"carpentry","minimum_level":0,"base_duration_ticks":75,"success_experience":2}},
+
+  {"recipe_id":"exa:utility_tank","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":180,"success_experience":2}},
+  {"recipe_id":"exa:utility_pipe","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":120,"success_experience":2}},
+  {"recipe_id":"exa:utility_pump","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":180,"success_experience":2}},
+  {"recipe_id":"exa:utility_valve","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":90,"success_experience":2}},
+  {"recipe_id":"exa:utility_generator","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":240,"success_experience":2}},
+  {"recipe_id":"exa:utility_cable","rule":{"skill":"mechanics","minimum_level":0,"base_duration_ticks":90,"success_experience":2}},
+  {"recipe_id":"exa:utility_intake","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":150,"success_experience":2}},
+  {"recipe_id":"exa:utility_purifier","rule":{"skill":"mechanics","minimum_level":1,"base_duration_ticks":180,"success_experience":2}}
 ]
