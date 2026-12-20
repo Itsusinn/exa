@@ -9,6 +9,7 @@ use exa_simulation::vehicle::{
 use fleet::{Change, VehicleId, MAX_REVISION};
 
 mod collisions;
+mod roads;
 mod settlement;
 
 type Receiver = mpsc::Receiver<ServerMessage>;
