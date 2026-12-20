@@ -2,12 +2,42 @@
 use super::*;
 pub(super) mod power;
 use exa_simulation::{
-    equipment::{collision_boxes, occupied_cells, placement_origin_configured, target},
+    equipment::{collision_boxes, occupied_cells, placement_origin_configured, WorldHit},
     inventory::insert,
     HEIGHT, RADIUS,
 };
 
 impl VoxelWorld {
+    // Only after the live crosshair missed. The static comparison can
+    // explain a lost hit but never returns a surface or selects a port.
+    pub(super) fn construction_miss(
+        &self,
+        feet: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+        fallback: &'static str,
+    ) -> anyhow::Error {
+        if exa_simulation::equipment::target(&self.terrain, feet, yaw, pitch).is_some() {
+            anyhow::anyhow!("视线被车辆、驾驶员或居民挡住。")
+        } else {
+            anyhow::Error::msg(fallback)
+        }
+    }
+
+    pub(super) fn equipment_target(
+        &self,
+        viewer: u32,
+        p: &Player,
+        yaw: f32,
+        pitch: f32,
+    ) -> Option<WorldHit> {
+        let feet = p.body.position;
+        self.frontier
+            .with_interaction(self.mode, viewer, feet, |view| {
+                view.target(&self.terrain, feet, yaw, pitch)
+            })?
+    }
+
     pub(super) fn industry_kit(&mut self, id: u32) -> Result<()> {
         let p = self.players.get_mut(&id).context("玩家尚未连接。")?;
         let mut bag = p.inventory.clone();
@@ -156,8 +186,15 @@ impl VoxelWorld {
                     item.item_id == kind.item_id() && item.quantity > 0,
                     "当前物品与设备不符。"
                 );
-                let hit = target(&self.terrain, p.body.position, yaw, pitch)
-                    .context("目标太远或被遮挡。")?;
+                let feet = p.body.position;
+                let hit = self
+                    .frontier
+                    .with_interaction(self.mode, player, feet, |view| {
+                        view.target(&self.terrain, feet, yaw, pitch).ok_or_else(|| {
+                            self.construction_miss(feet, yaw, pitch, "目标太远或被遮挡。")
+                        })
+                    })
+                    .context("目标太远或被遮挡。")??;
                 anyhow::ensure!(
                     hit.position == expected && hit.normal != [0; 3],
                     "目标已变化，请重新瞄准。"
@@ -234,7 +271,8 @@ impl VoxelWorld {
                 inventory_revision,
             } => {
                 anyhow::ensure!(inventory_revision == bag.revision, "物品栏已变化，请重试。");
-                let hit = target(&self.terrain, p.body.position, yaw, pitch)
+                let hit = self
+                    .equipment_target(player, p, yaw, pitch)
                     .context("设备太远或被遮挡。")?;
                 anyhow::ensure!(hit.equipment == Some(id), "设备目标已变化或被遮挡。");
                 let equipment = self.terrain.equipment.get(&id).context("设备已被拆除。")?;
@@ -309,7 +347,7 @@ impl VoxelWorld {
             "当前无法操作设备。"
         );
         anyhow::ensure!(
-            target(&self.terrain, p.body.position, yaw, pitch)
+            self.equipment_target(player, p, yaw, pitch)
                 .is_some_and(|hit| hit.equipment == Some(id)),
             "设备太远或被遮挡。"
         );
@@ -375,7 +413,7 @@ impl VoxelWorld {
             );
             anyhow::ensure!(yaw.is_finite() && pitch.is_finite(), "无效视线参数。");
             anyhow::ensure!(
-                target(&self.terrain, p.body.position, yaw, pitch)
+                self.equipment_target(player, p, yaw, pitch)
                     .is_some_and(|hit| hit.equipment == Some(id)),
                 "设备太远或被遮挡。"
             );
@@ -418,7 +456,7 @@ impl VoxelWorld {
             "当前无法操作设备。"
         );
         anyhow::ensure!(
-            target(&self.terrain, p.body.position, yaw, pitch)
+            self.equipment_target(player, p, yaw, pitch)
                 .is_some_and(|hit| hit.equipment == Some(id)),
             "设备太远或被遮挡。"
         );
@@ -449,7 +487,7 @@ impl VoxelWorld {
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法操作设备。");
         anyhow::ensure!(
-            target(&self.terrain, p.body.position, p.yaw, p.pitch)
+            self.equipment_target(player, p, p.yaw, p.pitch)
                 .is_some_and(|hit| hit.equipment == Some(id)),
             "请在近处瞄准密闭容器。"
         );
@@ -522,7 +560,7 @@ impl VoxelWorld {
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法操作设备。");
         anyhow::ensure!(
-            target(&self.terrain, p.body.position, p.yaw, p.pitch)
+            self.equipment_target(player, p, p.yaw, p.pitch)
                 .is_some_and(|hit| hit.equipment == Some(id)),
             "请在近处瞄准要注排的储罐。"
         );

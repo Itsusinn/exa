@@ -5,6 +5,7 @@ use fleet::{Change, VehicleId};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 mod access;
+mod industry;
 mod residents;
 
 const FEET: [f32; 3] = [-0.5, 15., 0.];

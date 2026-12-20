@@ -2,10 +2,7 @@
 use super::*;
 use crate::industry_data::{ExchangeLedger, UtilityLedger};
 use exa_model::utility::GeneratorFuel;
-use exa_simulation::{
-    equipment::target,
-    utility::{TransferChange, TransferRequest},
-};
+use exa_simulation::utility::{TransferChange, TransferRequest};
 
 #[cfg(test)]
 mod tests;
@@ -34,7 +31,7 @@ impl VoxelWorld {
             return;
         }
 
-        let result = self.apply_utility(request);
+        let result = self.apply_utility(player, request);
         let success = result.is_ok();
         let message = result.unwrap_or_else(|e| e.to_string());
         self.players.get_mut(&player).unwrap().utility_reply = Some(UtilityResult {
@@ -53,8 +50,8 @@ impl VoxelWorld {
         });
     }
 
-    fn apply_utility(&mut self, request: UtilityRequest) -> Result<String> {
-        let p = &self.players[&request.player_id];
+    fn apply_utility(&mut self, player: u32, request: UtilityRequest) -> Result<String> {
+        let p = &self.players[&player];
         anyhow::ensure!(
             p.open_container.is_none()
                 && p.rest.is_none()
@@ -75,7 +72,7 @@ impl VoxelWorld {
         anyhow::ensure!(old.id == id && old.valid(), "设备数据无效。");
         anyhow::ensure!(old.revision == request.revision, "设备已变化，请重试。");
         anyhow::ensure!(
-            target(&self.terrain, p.body.position, request.yaw, request.pitch)
+            self.equipment_target(player, p, request.yaw, request.pitch)
                 .is_some_and(|hit| hit.equipment == Some(id)),
             "设备太远或被遮挡。"
         );
@@ -179,7 +176,7 @@ impl VoxelWorld {
 
         // No fallible steps past this point. A concurrent simulation candidate
         // still refers to the previous revision and device facts.
-        let p = self.players.get_mut(&request.player_id).unwrap();
+        let p = self.players.get_mut(&player).unwrap();
         if let Some(bag) = bag {
             p.inventory = bag;
         }

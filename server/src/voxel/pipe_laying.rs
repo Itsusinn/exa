@@ -7,6 +7,8 @@ use exa_simulation::{
 };
 use transaction::Request;
 
+const NO_ANCHOR: &str = "no loaded pipe anchor in sight";
+
 impl VoxelWorld {
     pub(super) fn pipe_command(&mut self, player: u32, command: EquipmentCommand) {
         self.expire_pipe_starts();
@@ -113,10 +115,25 @@ impl VoxelWorld {
                     .is_some_and(|item| item.item_id == PIPE_ITEM && item.quantity > 0),
             "请先选择快捷栏中的管道。"
         );
+        let resolve = |yaw, pitch| -> Result<PipeAnchor> {
+            let feet = p.body.position;
+            self.frontier
+                .with_interaction(self.mode, player, feet, |view| {
+                    pipe_route::resolve_anchor_with_obstacles(&self.terrain, feet, yaw, pitch, view)
+                        .map_err(|reason| match reason.as_str() {
+                            NO_ANCHOR => self.construction_miss(feet, yaw, pitch, NO_ANCHOR),
+                            "selected pipe port is obstructed" => {
+                                anyhow::anyhow!("所选接口被车辆、驾驶员或居民挡住。")
+                            }
+                            // The client translates the remaining keys verbatim.
+                            _ => anyhow::Error::msg(reason),
+                        })
+                })
+                .context(NO_ANCHOR)?
+        };
         match command {
             EquipmentCommand::BeginPipe { yaw, pitch, .. } => {
-                let anchor = pipe_route::resolve_anchor(&self.terrain, p.body.position, yaw, pitch)
-                    .map_err(anyhow::Error::msg)?;
+                let anchor = resolve(yaw, pitch)?;
                 self.require_open_pipe_anchor(anchor)?;
                 Ok((PipeRouteStage::Started, Some(anchor)))
             }
@@ -137,8 +154,7 @@ impl VoxelWorld {
                     distance(p.body.position, start_port.position) <= PIPE_START_RANGE,
                     "离铺管起点过远。"
                 );
-                let aimed = pipe_route::resolve_anchor(&self.terrain, p.body.position, yaw, pitch)
-                    .map_err(anyhow::Error::msg)?;
+                let aimed = resolve(yaw, pitch)?;
                 anyhow::ensure!(aimed == end, "终点已变化、被遮挡或超距。");
                 anyhow::ensure!(self.tick >= p.edit_after, "操作过快，请稍后重试。");
                 anyhow::ensure!(
