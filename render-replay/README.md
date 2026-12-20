@@ -41,6 +41,8 @@ cargo +stable run -p exa-render-replay --jobs 2 --example trace
 
 ## B1 显示交接
 
+[R10-B2](../render-scene/README.md) 已将下述逐步调用集中到离线编译器。B3 和 B4 共读同一份场景包，按各自真实资源完成通知执行逐批交接。下文说明直接使用 B1 的接口，回放计划不能证明宿主已完成上传或显示。
+
 两个实验宿主各持有一份 [Display](src/coverage/mod.rs)、[A2 Scene 和 Mesher](../render-capture/README.md) 及按 `Ticket` 索引的资源表。宿主在每次 `Frame` 调用一次 `scene.advance(frame.tick)` 后，按事件顺序同步。检查点等待期间只处理任务、交接和计时。下列片段使用 A2 的类型，时间取本次运行的单调毫秒，地形坐标为段的米制原点。
 
 ```rust

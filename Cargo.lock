@@ -348,6 +348,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-render-scene"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "exa-client",
+ "exa-render-capture",
+ "exa-render-replay",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "exa-server"
 version = "0.1.0"
 dependencies = [

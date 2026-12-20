@@ -12,6 +12,7 @@ members = [
     "godot-extension",
     "render-replay",
     "render-capture",
+    "render-scene",
 ]
 
 [workspace.package]
