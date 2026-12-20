@@ -7,6 +7,7 @@ mod crafting;
 mod crafting_peer_tests;
 mod dialogue;
 pub(crate) mod distant;
+mod driving;
 mod editing;
 #[cfg(test)]
 mod expedition_tests;
@@ -140,6 +141,25 @@ impl Player {
         } else {
             LifePhase::Alive
         }
+    }
+
+    fn tick_vitals(
+        &mut self,
+        terrain: &Grid,
+        clock: WorldClock,
+        input: PlayerInput,
+        moved: bool,
+        jumped: bool,
+    ) {
+        if self.needs.tick(moved) > 0 {
+            self.hurt(self.needs.damage_source());
+        }
+        if self.hp == 0 {
+            return;
+        }
+        self.exert(input, moved, jumped);
+        self.regulate(terrain, clock, moved);
+        self.bleed();
     }
 
     // Both deduplication and the next lay use the very same acknowledged anchor.
@@ -703,6 +723,10 @@ impl VoxelWorld {
                 pitch: p.pitch,
                 ..PlayerInput::default()
             };
+            if self.frontier.fleet.driven_by(id).is_some() {
+                self.tick_driver(id, idle);
+                continue;
+            }
             let obstacles = self.npcs.obstacles(id, p.body, &occupants);
             let before = p.body.position;
             let grounded = p.body.grounded;
@@ -733,16 +757,8 @@ impl VoxelWorld {
             }
             if self.mode == GameMode::Survival {
                 let moved = distance(before, p.body.position) > 0.001;
-                if p.needs.tick(moved) > 0 {
-                    p.hurt(p.needs.damage_source());
-                }
-                if p.hp == 0 {
-                    continue;
-                }
                 let jumped = grounded && input.jump && p.body.position[1] > before[1];
-                p.exert(input, moved, jumped);
-                p.regulate(&self.terrain, self.clock, moved);
-                p.bleed();
+                p.tick_vitals(&self.terrain, self.clock, input, moved, jumped);
             }
             if p.hp > 0 {
                 p.footsteps(before, grounded, self.tick);
