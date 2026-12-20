@@ -351,3 +351,6 @@ pub(super) fn paint(
 #[cfg(test)]
 #[path = "road_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "vehicle_roads.rs"]
+mod vehicle_roads;
