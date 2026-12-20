@@ -1,4 +1,4 @@
-//! One authoritative interaction at a time. Only the result of the query
+//! One authoritative query at a time. Only the result of the query
 //! may escape, never a view carried over to the next command or tick.
 use super::{GameMode, Grid, Restored};
 use exa_protocol::{column_at, valid_column, valid_position, CHUNK_EDGE};
@@ -25,6 +25,18 @@ impl Restored {
             min: eye.map(|x| x - 5.),
             max: eye.map(|x| x + 5.),
         };
+        self.with_local_obstacles(mode, viewer, area, query)
+    }
+
+    /// Callers supply a finite, bounded box covering the complete query.
+    /// The participant is the viewer for interactions or the target for NPC sight.
+    pub(in crate::voxel) fn with_local_obstacles<T>(
+        &self,
+        mode: GameMode,
+        participant: u32,
+        area: CollisionBox,
+        query: impl FnOnce(Obstacles<'_>) -> T,
+    ) -> Option<T> {
         let mut residents = Vec::new();
         match (mode, &self.roster) {
             (GameMode::Sandbox, None) => {}
@@ -45,9 +57,9 @@ impl Restored {
             _ => return None,
         }
 
-        // An occupied seat is already represented by Fleet. For the viewer's
+        // An occupied seat is already represented by Fleet. For the participant's
         // own seat exclude only the driver, retaining the chassis.
-        let own = self.fleet.driven_by(viewer);
+        let own = self.fleet.driven_by(participant);
         let vehicles: Vec<_> = self
             .fleet
             .obstacles(area, own.map(|v| v.id))

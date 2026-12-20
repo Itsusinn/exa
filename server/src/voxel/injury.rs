@@ -314,6 +314,9 @@ mod tests {
         }
         assert_eq!(p.hp, 67);
         w.mode = GameMode::Sandbox;
+        // Keep the fixture consistent with sandbox sight checks when switching
+        // modes. A survival roster here would cause the contact to be rejected.
+        w.frontier.roster = None;
         let before = w.players[&1].injuries;
         enemy(&mut w);
         w.tick = 29;

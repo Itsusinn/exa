@@ -67,6 +67,9 @@ fn sleeping_resident_stops_walker_and_scheduled_zombie_and_survives_reopen() {
     enemy[axis] += 3.;
     w.players.get_mut(&1).unwrap().body.position = start;
     let h = w.spawn_test_npc(4, enemy);
+    // The resident blocks sight. A swing draws the zombie toward the sound
+    // without granting a visible target or bypassing the resident's body.
+    w.players.get_mut(&1).unwrap().swing(w.tick);
     let input = if axis == 0 {
         right()
     } else {

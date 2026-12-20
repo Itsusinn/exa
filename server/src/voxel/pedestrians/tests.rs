@@ -262,6 +262,9 @@ fn scheduled_pursuit_passes_the_empty_lane_but_stops_at_the_car() {
             park(&mut w, PARK, 0.);
         }
         let h = w.spawn_test_npc(3, [36.5, 7., PARK[2]]);
+        // The parked frame hides the walker. Give both lanes the same real
+        // swing sound so the blocked zombie still tests movement up to contact.
+        w.players.get_mut(&1).unwrap().swing(w.tick);
         for _ in 0..110 {
             tick(&mut w, &mut rx);
             let pos = w.npcs.npc(h).body.position;

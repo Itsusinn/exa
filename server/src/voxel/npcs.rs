@@ -4,9 +4,11 @@ use super::*;
 use hecs::Entity;
 
 mod hearing;
+mod sight;
 mod steering;
 pub(super) use hearing::Emitter;
 use hearing::Hearing;
+use sight::Sight;
 use steering::Steering;
 
 const CELL: f32 = 4.;
@@ -267,7 +269,7 @@ fn decide(
     memory: &mut Option<Sighting>,
     hearing: &mut Hearing,
     players: &HashMap<u32, Player>,
-    terrain: &Grid,
+    sight: &Sight<'_>,
     tick: u64,
 ) -> Intent {
     let visible = players
@@ -276,7 +278,7 @@ fn decide(
         .filter_map(|(&id, p)| {
             let point = p.body.position;
             let d = distance(origin, point);
-            let pursuit = Pursuit::at(d, || clear_line_grid(chest(origin), chest(point), terrain));
+            let pursuit = Pursuit::at(d, || sight.clear(origin, id, point));
             (pursuit != Pursuit::Idle).then_some((d, id, p, pursuit))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -318,6 +320,11 @@ impl VoxelWorld {
         self.npcs
             .listen(&mut self.players, &self.terrain, self.tick);
         let due = self.npcs.scheduled(&self.players, self.tick);
+        let sight = Sight {
+            terrain: &self.terrain,
+            frontier: &self.frontier,
+            mode: self.mode,
+        };
         let mut moves = Vec::with_capacity(due.len());
         let mut requests = Vec::new();
         // Resolve sight and damage in ID order, including same-tick deaths.
@@ -335,7 +342,7 @@ impl VoxelWorld {
                 memory,
                 hearing,
                 &self.players,
-                &self.terrain,
+                &sight,
                 self.tick,
             );
             let input = steering.prepare(npc, &intent, &self.terrain, self.tick);
