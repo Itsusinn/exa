@@ -173,6 +173,51 @@ fn water_paths(devices: &[Equipment], links: &thermal::Links) -> Vec<Path> {
     paths
 }
 
+fn water_reading(d: &Equipment, flow_m3_s: f64, status: String) -> EquipmentReading {
+    let mass = water_moles(d) * WATER_MOLAR_MASS_KG;
+    EquipmentReading {
+        temperature_k: (mass > 0.0)
+            .then(|| 273.15 + d.internal_energy_j / (mass * WATER_HEAT_CAPACITY_J_KG_K)),
+        pressure_pa: (d.kind == EquipmentKind::Tank)
+            .then(|| ATM + WATER_DENSITY_KG_M3 * G * (volume(d) / tank_area_m2(d) - 0.5).max(0.0)),
+        volume_m3: volume(d),
+        capacity_m3: if d.kind == EquipmentKind::Tank {
+            tank_capacity_m3(d)
+        } else {
+            0.0
+        },
+        flow_m3_s,
+        status,
+        thermal: None,
+    }
+}
+
+/// Refresh an open tank after external exchange. Its net inflow covers the
+/// entire step, including pipes. The status still describes the pipe circuit.
+pub fn water_tank_reading(
+    tank: &Equipment,
+    initial_moles: f64,
+    dt_s: f64,
+    pipe_status: &str,
+) -> Result<EquipmentReading, String> {
+    validate(tank)?;
+    if tank.kind != EquipmentKind::Tank
+        || !initial_moles.is_finite()
+        || initial_moles < 0.0
+        || !dt_s.is_finite()
+        || dt_s <= 0.0
+    {
+        return Err("invalid water tank observation".into());
+    }
+    let net =
+        (water_moles(tank) - initial_moles) * WATER_MOLAR_MASS_KG / WATER_DENSITY_KG_M3 / dt_s;
+    let reading = water_reading(tank, net, pipe_status.into());
+    if !reading.valid() {
+        return Err("invalid water tank reading".into());
+    }
+    Ok(reading)
+}
+
 /// One bounded step; no input is mutated even if the result fails validation.
 fn solve_water_paths(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<FlowStep, String> {
     if input.len() > MAX_EQUIPMENT
@@ -280,30 +325,14 @@ fn solve_water_paths(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<F
     }
     for (i, d) in devices.iter_mut().enumerate() {
         validate(d)?;
-        let mass = water_moles(d) * WATER_MOLAR_MASS_KG;
-        d.reading = Some(EquipmentReading {
-            temperature_k: (mass > 0.0)
-                .then(|| 273.15 + d.internal_energy_j / (mass * WATER_HEAT_CAPACITY_J_KG_K)),
-            pressure_pa: (d.kind == EquipmentKind::Tank).then(|| {
-                ATM + WATER_DENSITY_KG_M3 * G * (volume(d) / tank_area_m2(d) - 0.5).max(0.0)
-            }),
-            volume_m3: volume(d),
-            capacity_m3: if d.kind == EquipmentKind::Tank {
-                tank_capacity_m3(d)
-            } else {
-                0.0
-            },
-            flow_m3_s: rates[i],
-            status: if !connected[i] {
-                OperatingState::Disconnected
-            } else if blocked[i] {
-                OperatingState::Closed
-            } else {
-                OperatingState::from_flow(rates[i])
-            }
-            .status(),
-            thermal: None,
-        });
+        let status = if !connected[i] {
+            OperatingState::Disconnected
+        } else if blocked[i] {
+            OperatingState::Closed
+        } else {
+            OperatingState::from_flow(rates[i])
+        };
+        d.reading = Some(water_reading(d, rates[i], status.status()));
     }
     let final_energy: f64 = devices.iter().map(stored_energy_j).sum();
     let final_moles: f64 = devices.iter().map(water_moles).sum();
@@ -370,6 +399,31 @@ mod tests {
     }
     fn solve_water(ds: &[Equipment], dt: f64) -> Result<FlowStep, String> {
         solve_water_paths(ds, dt, &water_paths(ds, &thermal::links(ds)?))
+    }
+
+    #[test]
+    fn external_tank_reading_uses_current_facts_and_net_flow_over_the_whole_step() {
+        let mut tank = device(1, EquipmentKind::Tank, 0);
+        tank.tank_size = Some(exa_model::TankSize {
+            diameter: 4,
+            height: 8,
+        });
+        fill_water_up_to(&mut tank, 9000.0, 310.0).unwrap();
+        let start = water_moles(&tank);
+        fill_water_up_to(&mut tank, 10.0, 293.15).unwrap();
+        withdraw_water_exact(&mut tank, 0.5).unwrap();
+        let r = water_tank_reading(&tank, start, 0.2, "flowing").unwrap();
+        let solved = solve_water(std::slice::from_ref(&tank), 0.2).unwrap();
+        let mut expected = solved.devices[0].reading.clone().unwrap();
+        assert!((r.flow_m3_s - 0.0475).abs() < 1e-12);
+        assert_eq!(r.status, "flowing");
+        assert!(r.pressure_pa.unwrap() > ATM);
+        expected.flow_m3_s = r.flow_m3_s;
+        expected.status.clone_from(&r.status);
+        assert_eq!(r, expected);
+        assert!(water_tank_reading(&tank, start, 0.0, "").is_err());
+        assert!(water_tank_reading(&tank, f64::NAN, 0.2, "").is_err());
+        assert!(water_tank_reading(&tank, start, 0.2, &"x".repeat(97)).is_err());
     }
 
     #[test]

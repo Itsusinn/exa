@@ -4,6 +4,8 @@ use super::*;
 use crate::process::{self, FlowStep, Group};
 use std::sync::Arc;
 
+mod water;
+
 pub(super) const STEP_SECONDS: f64 = 0.2;
 
 struct Slot {
@@ -136,6 +138,7 @@ impl Runtime {
         } else {
             None
         };
+        let water = water::Step::begin(world);
         // Group keys come from authority-created tokens, never worker device output.
         completed.sort_unstable_by_key(|out| out.input.group.ids()[0]);
         for Output { input, result } in completed {
@@ -164,7 +167,11 @@ impl Runtime {
                 _ => {}
             }
         }
-        // This dispatch's remaining power belongs to utility loads before snapshotting.
+        // All admitted hydraulic results have spent their power. Water updates
+        // must precede the next snapshots or they would invalidate every solve.
+        if let Some(step) = water {
+            step.advance(world, power.as_mut());
+        }
         self.slots
             .values_mut()
             .filter_map(|slot| {
@@ -201,6 +208,7 @@ mod tests {
     use process::{water_moles, PUMP_PRESSURE_PA, WATER_DENSITY_KG_M3, WATER_MOLAR_MASS_KG};
 
     mod power;
+    mod water;
 
     fn water_loop() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut w = VoxelWorld::fixture(17);
