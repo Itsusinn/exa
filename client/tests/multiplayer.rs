@@ -11,6 +11,8 @@ use tokio::sync::{oneshot, Mutex};
 
 #[path = "multiplayer/crafting.rs"]
 mod crafting;
+#[path = "multiplayer/utility.rs"]
+mod utility;
 
 #[tokio::test]
 async fn client_frames_match_legacy_quic_peer() -> anyhow::Result<()> {
