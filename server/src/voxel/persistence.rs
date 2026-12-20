@@ -241,15 +241,14 @@ impl VoxelWorld {
             "survival profile mismatch"
         );
         self.check_registration(id)?;
-        let position = if let (Some(((body, _), _, _)), Some(_)) = (&restored, life.died_at) {
-            body.position
-        } else {
-            self.spawn_position(id)
-                .context("no unoccupied spawn position")?
-        };
-        let safe = restored.as_ref().is_some_and(|((body, _), health, _)| {
-            *health > 0.0 && self.position_available(body.position, id)
+        let saved_position = restored.as_ref().and_then(|((body, _), health, _)| {
+            (life.died_at.is_some()
+                || (*health > 0.0 && self.position_available(body.position, id)))
+            .then_some(body.position)
         });
+        let position = saved_position
+            .or_else(|| self.spawn_position(id))
+            .context("no unoccupied spawn position")?;
         // Last fallible step. Reconnect only reads the existing binding.
         let starter = match (self.mode, saved_life) {
             (GameMode::Survival, Some(life)) => {
@@ -270,7 +269,13 @@ impl VoxelWorld {
                 );
                 Some(self.starter(uuid)?)
             }
-            (GameMode::Sandbox, _) => None,
+            (GameMode::Sandbox, _) => {
+                anyhow::ensure!(
+                    self.frontier.fleet.tool_owner(&uuid).is_none(),
+                    "sandbox profile conflicts with vehicle tool"
+                );
+                None
+            }
         };
         self.insert_player(id, tx, position);
         let p = self
@@ -304,7 +309,7 @@ impl VoxelWorld {
             } else {
                 100
             };
-            if safe || life.died_at.is_some() {
+            if saved_position.is_some() {
                 p.body = body;
             }
         } else {
@@ -319,13 +324,18 @@ impl VoxelWorld {
     fn position_available(&self, position: [f32; 3], exclude: u32) -> bool {
         valid_position(position)
             && !exa_simulation::overlaps_grid(position, &self.terrain)
-            && self.players.iter().all(|(&id, p)| {
-                id == exclude || p.hp == 0 || distance(p.body.position, position) > 1.0
-            })
+            && self.actors_clear(position, exclude)
+    }
+
+    pub(super) fn actors_clear(&self, position: [f32; 3], exclude: u32) -> bool {
+        self.players
+            .iter()
+            .all(|(&id, p)| id == exclude || p.hp == 0 || distance(p.body.position, position) > 1.0)
             && self
                 .npcs
                 .nearby(position, 1.)
                 .all(|(_, n)| distance(n.body.position, position) > 1.0)
+            && !self.frontier_occupied(position)
     }
 
     pub fn set_save_path(&mut self, path: std::path::PathBuf) {

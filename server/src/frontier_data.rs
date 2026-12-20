@@ -20,7 +20,9 @@ mod energy;
 mod tests;
 mod validate;
 mod wire;
+mod world;
 pub use energy::{Energy, Transfer};
+pub use world::WorldFacts;
 
 pub const DATA_VERSION: u32 = 1;
 const MAGIC: &[u8; 8] = b"DNGFRT01";

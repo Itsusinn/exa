@@ -556,14 +556,7 @@ impl VoxelWorld {
             .filter_map(|p| {
                 terrain::standing_position(&self.terrain, p[0].floor() as i32, p[2].floor() as i32)
             })
-            .find(|&position| {
-                self.players.iter().all(|(&id, p)| {
-                    id == exclude || p.hp == 0 || distance(p.body.position, position) > 1.0
-                }) && self
-                    .npcs
-                    .nearby(position, 1.)
-                    .all(|(_, n)| distance(n.body.position, position) > 1.0)
-            })
+            .find(|&position| self.actors_clear(position, exclude))
     }
     pub fn input(&mut self, id: u32, seq: u32, input: PlayerInput) -> Result<()> {
         self.receive_input(id, seq, input, true)

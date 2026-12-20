@@ -72,6 +72,21 @@ pub(crate) fn split_key(key: &str) -> Result<(&str, Option<ItemInstance>)> {
 pub(crate) struct InstanceCheck(std::collections::HashSet<[u8; 16]>);
 
 impl InstanceCheck {
+    /// Merge only a fully restored fleet. A conflict even in the last cargo
+    /// slot must leave the existing ownership index unchanged.
+    pub(crate) fn register_fleet(&mut self, fleet: &crate::voxel::fleet::Fleet) -> Result<()> {
+        let mut pending = Self::default();
+        for item in fleet.all().flat_map(|v| v.cargo.iter().flatten()) {
+            pending.check(&item.item_id, item.quantity, item.instance)?;
+        }
+        anyhow::ensure!(
+            self.0.is_disjoint(&pending.0),
+            "vehicle tool already owned outside fleet"
+        );
+        self.0.extend(pending.0);
+        Ok(())
+    }
+
     pub(crate) fn contains(&self, id: &[u8; 16]) -> bool {
         self.0.contains(id)
     }

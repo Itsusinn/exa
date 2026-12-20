@@ -8,9 +8,26 @@ use super::{
 use crate::frontier_data::{Data, Restored};
 
 #[cfg(test)]
+mod occupancy;
+#[cfg(test)]
 mod tests;
 
 impl VoxelWorld {
+    /// Both fresh spawns and saved positions use the live local indices.
+    /// An occupied seat extends above the parked vehicle's body.
+    pub(super) fn frontier_occupied(&self, position: [f32; 3]) -> bool {
+        let area = survivors::actor_bounds(position);
+        self.frontier
+            .fleet
+            .obstacles(area, None)
+            .any(|other| area.overlaps(&other))
+            || self
+                .frontier
+                .roster
+                .as_ref()
+                .is_some_and(|roster| roster.occupied(area))
+    }
+
     /// Mode is selected after building the terrain. Bare worlds may also
     /// reach registration with the mode selected but no profiles yet.
     pub(super) fn ensure_new_roster(&mut self) -> Result<()> {
