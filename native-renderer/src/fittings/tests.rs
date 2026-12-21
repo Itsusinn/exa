@@ -173,6 +173,18 @@ fn discharge_and_preview() -> Result<()> {
             )?;
             assert!(ghost.labels.is_empty());
             assert_eq!(ghost.parts.len(), 77);
+            let simple = project(
+                &m,
+                Some(reverse),
+                Leads {
+                    faces: 1,
+                    clearance: 1,
+                },
+                false,
+                None,
+            )?;
+            assert_eq!(simple.parts, ghost.parts);
+            assert_eq!(&simple.parts[..72], out.parts.as_slice());
             check(&ghost);
         }
     }
@@ -190,6 +202,15 @@ fn cable_faces_and_panel_gap() -> Result<()> {
         };
         for v5 in [true, false] {
             let out = project(&m, None, leads, v5, None)?;
+            let cable = record(K::Cable);
+            let installed = project(
+                &m,
+                None,
+                leads,
+                v5,
+                Some((&cable, Instruments::read(&cable))),
+            )?;
+            assert_eq!(out.parts, installed.parts);
             check(&out);
             let mut parts = out.parts.as_slice();
             for (i, axis) in WIRE_DIRECTIONS.into_iter().enumerate() {

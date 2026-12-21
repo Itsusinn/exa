@@ -7,6 +7,9 @@ impl Builder<'_> {
             self.disc(center + axis * 0.182, axis, 0.15, 0.034, 8, self.steel);
             self.disc(center + axis * 0.207, axis, 0.122, 0.038, 16, Copper);
             self.disc(center + axis * 0.226, axis, 0.082, 0.024, 16, self.graphite);
+            if !self.v5 {
+                continue;
+            }
             self.disc(center + axis * 0.238, axis, 0.045, 0.003, 12, Copper);
             self.disc(center + axis * 0.202, axis, 0.127, 0.009, 8, self.graphite);
         }
@@ -18,7 +21,9 @@ impl Builder<'_> {
         for x in [0.102, 0.898] {
             for z in [0.15, 0.85] {
                 self.disc(v(x, 0.404, z), Y, 0.033, 0.576, 12, self.steel);
-                self.disc(v(x, 0.163, z), Y, 0.041, 0.065, 8, self.graphite);
+                if self.v5 {
+                    self.disc(v(x, 0.163, z), Y, 0.041, 0.065, 8, self.graphite);
+                }
             }
             self.disc(v(x, 0.683, 0.5), Z, 0.033, 0.758, 12, self.steel);
             self.disc(v(x, 0.683, 0.5), Z, 0.036, 0.31, 12, self.graphite);
@@ -54,6 +59,9 @@ impl Builder<'_> {
                 Warm,
                 I,
             );
+            if !self.v5 {
+                continue;
+            }
             for dx in [-0.024, 0.024] {
                 self.disc(
                     socket + X * dx + outward * 0.023,
@@ -106,6 +114,9 @@ impl Builder<'_> {
         );
         self.disc(v(0.801, 0.562, 0.49), X, 0.116, 0.093, 16, self.steel);
         self.disc(v(0.844, 0.562, 0.49), X, 0.081, 0.012, 16, self.graphite);
+        if !self.v5 {
+            return;
+        }
         self.disc(center + Y * 0.303, Y, 0.314, 0.028, 24, Cool);
         self.bolts(center + Y * 0.69, Y, 0.292, 8, 0.015);
     }
@@ -136,6 +147,9 @@ impl Builder<'_> {
                 if x < 0.5 { Cool } else { Marine },
                 I,
             );
+            if !self.v5 {
+                continue;
+            }
             for i in 0..12 {
                 let frame = Mat3::from_rotation_y(TAU * i as f32 / 12.0);
                 self.block(
@@ -155,6 +169,9 @@ impl Builder<'_> {
             Warm,
             Mat3::from_rotation_z(-PI / 4.0),
         );
+        if !self.v5 {
+            return;
+        }
         for i in 0..9 {
             let frame = Mat3::from_rotation_z((i as f32 - 4.0) * PI / 6.0);
             self.block(

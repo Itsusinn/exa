@@ -27,6 +27,7 @@ fn device(kind: K) -> Equipment {
 fn check(lib: &Library, d: &Equipment) -> Shape {
     let shape = Shape::from_device(d).unwrap();
     let model = build(lib, &shape).unwrap();
+    check_v5(lib, d, &shape, &model);
     let bounds = model.bounds;
     assert!(bounds.min.cmplt(bounds.max).all());
     assert_bounds(d, bounds);
@@ -161,6 +162,7 @@ fn all_vessel_sizes_and_feed_positions_have_distinct_models() {
     let mut verify = |d: &Equipment| {
         let key = Shape::from_device(d).unwrap();
         let model = build(&lib, &key).unwrap();
+        check_v5(&lib, d, &key, &model);
         assert_bounds(d, model.bounds);
         assert!(keys.insert(key));
     };
@@ -297,4 +299,91 @@ fn rejects_invalid_geometry() {
     let lib = Library::load().unwrap();
     assert!(Mesh::Cylinder(255).data(&lib).is_err());
     assert!(Mesh::Part("absent", 0).data(&lib).is_err());
+}
+
+// 按 R7 的部件清单核对差集，并逐个比较保留件的材质、位置与变换。
+fn check_v5(lib: &Library, d: &Equipment, s: &Shape, default: &Model) {
+    let full = build_with_v5(lib, s, true).unwrap();
+    assert_eq!(default.instances, full.instances);
+    let base = build_with_v5(lib, s, false).unwrap();
+    assert_bounds(d, base.bounds);
+    assert_eq!(base.pump_basis, full.pump_basis);
+    assert_eq!(base.junction, full.junction);
+    assert_eq!(base.instrument, full.instrument);
+    let mut kept = base.instances.iter().peekable();
+    let mut removed = Vec::new();
+    for item in &full.instances {
+        if kept.peek() == Some(&item) {
+            kept.next();
+        } else {
+            removed.push(item.mesh);
+        }
+    }
+    assert!(kept.next().is_none());
+    use Mesh::{Block, Cylinder as Disc};
+    let n = s.ports().len();
+    let mut expect = |mesh, count: usize| {
+        let before = removed.len();
+        removed.retain(|m| *m != mesh);
+        assert_eq!(before - removed.len(), count, "{:?} {mesh:?}", s.kind);
+    };
+    match s.kind {
+        K::Pipe | K::Tee => {
+            expect(Disc(16), 2 * n);
+        }
+        K::Pump | K::Valve => expect(Disc(6), n),
+        K::PipeRack => expect(Block, 2),
+        K::HeatExchanger => {
+            expect(Block, 4);
+            expect(Disc(6), 4);
+        }
+        K::Condenser | K::Reboiler => {
+            expect(Disc(24), 1);
+            expect(Disc(6), 8);
+        }
+        K::Tank | K::Vessel | K::Column | K::RefluxColumn => {
+            let h = s.size[1] as usize;
+            let courses = h.div_ceil(2);
+            let column = s.kind.is_column();
+            let covers = if column { (h - 2).div_ceil(3) } else { 1 };
+            expect(Block, courses + 12 + if column { 2 } else { 0 });
+            expect(Disc(16), covers);
+            expect(
+                Disc(6),
+                6 * covers + if s.kind == K::Vessel { 8 } else { 0 },
+            );
+            if !column {
+                for index in 0..lib.get("shell_band").unwrap().parts.len() {
+                    expect(Mesh::Part("shell_band", index), courses - 1);
+                }
+            }
+        }
+        K::Cable => {
+            assert_eq!(base.instances.len(), 19);
+            expect(Disc(12), 6);
+            expect(Disc(8), 6);
+        }
+        K::Generator => {
+            assert_eq!(base.instances.len(), 32);
+            expect(Disc(8), 8);
+            expect(Disc(6), 8);
+        }
+        K::WaterIntake => {
+            assert_eq!(base.instances.len(), 27);
+            expect(Disc(24), 1);
+            expect(Disc(6), 8);
+        }
+        K::WaterPurifier => {
+            assert_eq!(base.instances.len(), 17);
+            expect(Block, 33);
+        }
+    }
+    // 每口一道焊缝，侧盖和筒体检修盖也有二十边圆盘。
+    let covers = match s.kind {
+        K::Condenser | K::Reboiler | K::Tank | K::Vessel => 1,
+        K::Column | K::RefluxColumn => (s.size[1] as usize - 2).div_ceil(3),
+        _ => 0,
+    };
+    expect(Disc(20), n + covers);
+    assert!(removed.is_empty(), "{removed:?}");
 }

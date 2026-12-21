@@ -75,7 +75,7 @@ impl Builder<'_> {
                     _ => ("valve", s.pump_frame()),
                 };
                 self.part(name, C - f * C, one, f, None)?;
-                if kind == K::PipeRack {
+                if self.v5 && kind == K::PipeRack {
                     for side in [-0.4, 0.4] {
                         self.block(
                             C + f * v(side, -0.475, 0.0),
@@ -88,17 +88,19 @@ impl Builder<'_> {
             }
             K::HeatExchanger => {
                 self.part("heat_exchanger", Vec3::ZERO, one, I, None)?;
-                for x in [0.26, 1.74] {
-                    for z in [0.36, 2.64] {
-                        self.block(v(x, 0.172, z), v(0.118, 0.042, 0.29), self.steel, I);
-                        self.disc(
-                            v(x + if x < 1.0 { 0.041 } else { -0.041 }, 0.198, z),
-                            Y,
-                            0.016,
-                            0.012,
-                            6,
-                            self.graphite,
-                        );
+                if self.v5 {
+                    for x in [0.26, 1.74] {
+                        for z in [0.36, 2.64] {
+                            self.block(v(x, 0.172, z), v(0.118, 0.042, 0.29), self.steel, I);
+                            self.disc(
+                                v(x + if x < 1.0 { 0.041 } else { -0.041 }, 0.198, z),
+                                Y,
+                                0.016,
+                                0.012,
+                                6,
+                                self.graphite,
+                            );
+                        }
                     }
                 }
             }
@@ -110,10 +112,12 @@ impl Builder<'_> {
                 };
                 self.part(name, Vec3::ZERO, one, I, None)?;
                 self.part("gauge", v(1.5, 1.25, 0.87), one, I, None)?;
-                let face = v(1.5, 1.0, skin);
-                self.disc(face, Z, 0.235, 0.105, 24, self.graphite);
-                self.disc(face + Z * 0.055, Z, 0.165, 0.032, 20, self.steel);
-                self.bolts(face + Z * 0.055, Z, 0.2, 8, 0.023);
+                if self.v5 {
+                    let face = v(1.5, 1.0, skin);
+                    self.disc(face, Z, 0.235, 0.105, 24, self.graphite);
+                    self.disc(face + Z * 0.055, Z, 0.165, 0.032, 20, self.steel);
+                    self.bolts(face + Z * 0.055, Z, 0.2, 8, 0.023);
+                }
             }
             K::Pipe | K::Tee => self.part("pipe_joint", C, one, I, None)?,
             K::Cable => self.junction(),
@@ -139,14 +143,17 @@ impl Builder<'_> {
         };
         self.part("pipe_shaft", at, v(length, 1.0, 1.0), f, None)?;
         self.part("port_flange", at, Vec3::ONE, f, None)?;
-        self.disc(at + axis * 0.121, axis, 0.096, 0.012, 20, self.graphite);
-        if joint {
-            self.disc(at + axis * 0.354, axis, 0.102, 0.052, 16, self.steel);
-            self.disc(at + axis * 0.387, axis, 0.097, 0.014, 16, self.graphite);
-            return Ok(());
+        if self.v5 {
+            self.disc(at + axis * 0.121, axis, 0.096, 0.012, 20, self.graphite);
+            if joint {
+                self.disc(at + axis * 0.354, axis, 0.102, 0.052, 16, self.steel);
+                self.disc(at + axis * 0.387, axis, 0.097, 0.014, 16, self.graphite);
+            } else if matches!(s.kind, K::Pump | K::Valve) {
+                self.disc(at + axis * 0.164, axis, 0.116, 0.053, 6, self.steel);
+            }
         }
-        if matches!(s.kind, K::Pump | K::Valve) {
-            self.disc(at + axis * 0.164, axis, 0.116, 0.053, 6, self.steel);
+        if joint {
+            return Ok(());
         }
         let paint = match s.kind {
             K::Tank | K::Vessel => Marine,
@@ -239,6 +246,9 @@ impl Builder<'_> {
             I,
             None,
         )?;
+        if !self.v5 {
+            return Ok(());
+        }
         self.shell(s.kind, origin, r, shoulder)
     }
 

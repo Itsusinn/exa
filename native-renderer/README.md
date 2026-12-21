@@ -12,21 +12,21 @@
 
 ## 工业设备装配
 
-原生端已能在 CPU 上组装 16 类设备并投影场景。玩家仍需在 Godot 中查看设备外观和建造预览。静态模型按 R7 默认 V5 制作，含法兰、管口色环、检修盖和表盘等附件。游戏窗口尚未绘制设备、预览、动态读数、泵向箭头、跨格电缆或 V5 关闭时的简化外观。
+原生端已能在 CPU 上组装 16 类设备并投影场景。玩家仍需在 Godot 中查看设备外观和建造预览。静态模型和接线支持 R7 的两档 V5 设置。关闭后仍能看到法兰、管口色环、爬梯、塔板环和机械表盘，省去焊缝、检修盖、底脚附件、接线盒触点和净水器刻度等细节。游戏窗口尚未绘制设备、预览、动态读数、泵向箭头、跨格电缆或 V5 关闭时的简化外观。
 
-1. 对实物或预览的 `Equipment` 调用 [`machinery::Shape::from_device`](src/machinery.rs)。按形状缓存 `machinery::build(&library, &shape)` 的结果。端口和管颈来自共享查询，旧直管与等价显式接头共用模型。设备换位置、调流量或反转泵时可复用静态几何。
+1. 对实物或预览的 `Equipment` 调用 [`machinery::Shape::from_device`](src/machinery.rs)。按 `(Shape, v5)` 缓存 `machinery::build_with_v5(&library, &shape, v5)` 的结果。`build` 默认开启 V5。切换时需要重选模型并刷新附件，`Shape` 本身不变。端口和管颈来自共享查询，旧直管与等价显式接头共用模型。设备换位置、调流量或反转泵时可复用静态几何。
 2. 坐标单位为米，原点是设备占地最小角。按 `(Mesh, Finish)` 分批，用 `Mesh::data` 借用原始表面或共享单位附件。顶点乘 `basis` 后加 `offset`，最后加设备世界原点。法线乘 `normal_matrix` 后归一化，保留逆时针索引和 UV。`bounds` 仅包围局部静态网格，不能代替碰撞或直接用于跨格线缆剔除。
 3. `Finish::surface` 返回线性颜色和材质参数，新增漆色有清漆系数。原件缺少的 UV、未传递的双面与清漆信息仍沿用上节限制。箱体与圆柱附件独立生成，拓扑和 UV 未逐面比对 Godot。绘制时还需处理世界三平面纹理和金属、漆面细节。
 4. `Shape::ports()` 给出局部接口。`Model::instrument` 给出朝外面板位置、基底及底座深度。`pump_basis` 以格心为原点，默认出口沿局部 +X，反向同时翻转 X、Y。由共享 `presentation::wiring::faces` 决定线缆归属，按 `WIRE_DIRECTIONS` 从 `junction` 延伸，后续绘制须为仪表避让。
 
-本机 CPU 测试遍历 100 种罐体和 770 种塔体规格及进料位置。直管为 13 个表面实例、2,024 个三角形，默认常压罐为 44 个、5,180 个，直径 6 米的 12 板回流塔为 125 个、17,952 个。数字按单台展开计算，实际绘制批次与帧率待测。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer machinery:: -- --test-threads=1 --nocapture`。
+本机 CPU 测试遍历 100 种罐体和 770 种塔体规格及进料位置。默认开启 V5 时，直管为 13 个表面实例、2,024 个三角形，默认常压罐为 44 个、5,180 个，直径 6 米的 12 板回流塔为 125 个、17,952 个。数字按单台展开计算，实际绘制批次与帧率待测。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer machinery:: -- --test-threads=1 --nocapture`。
 
 ## 工业场景与建造预览
 
 每个控制器保留一个 [`facility::Facility`](src/facility.rs)。每次 tick 后调用 `update(&controller)`，包括离开世界时。只显示已发布且仍与已知近区相交的设备。失焦或打开面板时收起轮廓，保留实物。建造受阻时保留原因，隐藏临时接线。铺管起终点分别显示，材料足够时，待确认的路线仍沿用有效颜色。取消后立即撤掉路线和标记，回执由会话处理。
 
 - 绘制端调用 `changes(installed)`。首次安装或图形设备重建传 `None`。收到 `Replace` 时清空旧实例并读取 `devices()`，即使结果为空。收到 `Patch` 时按 ID 移除或读取当前实例，`Keep` 可跳过。换源和漏过多版设备更新会要求完整安装。仅在实物和预览都成功交接后保存 `revision()`。
-- 实例按 `shape` 查装配缓存，按 `origin` 平移。依据 `signals` 更新 `instruments()` 与 `device().utility`，按 `pump_reversed` 应用泵基底。线缆只绘制 `leads.faces` 指定的面，位序为 −X、+X、−Y、+Y、−Z、+Z，V5 开启时按 `leads.clearance` 绕开泵表盘。接触面不代表实际供电。
+- 实例按 `(shape, v5)` 查装配缓存，按 `origin` 平移。依据 `signals` 更新 `instruments()` 与 `device().utility`，按 `pump_reversed` 应用泵基底。线缆只绘制 `leads.faces` 指定的面，位序为 −X、+X、−Y、+Y、−Z、+Z，V5 开启时按 `leads.clearance` 绕开泵表盘。接触面不代表实际供电。
 - `replace_overlay` 单独控制 `overlay()` 的交接。建造轮廓与管段各带形状和位置，不能用预览占位 ID 覆盖实物。有效性和待确认只用于显示，点击仍走控制器。
 
 CPU 测试通过真实控制器验证漫游、失焦和断开，通过内存发布夹具验证设备更新和换源，预览直接使用共享投影类型。默认调试构建下，1,024 根管道首次投影约 2.20 毫秒，随后 1,000 次稳定同步共约 0.12 毫秒，未扫描设备。这组计时不含会话、准星查询、模型装配和绘制。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer facility:: -- --test-threads=1 --nocapture`。
@@ -35,9 +35,9 @@ CPU 测试通过真实控制器验证漫游、失焦和断开，通过内存发�
 
 两种罐显示液量和绝压，压力条会自动换量程，不表示安全上限。泵和阀分别显示开关或开度，流量正负沿用检查页的端口约定。暂停、无读数和实测无流量分别显示。两类塔、换热器、冷凝器和再沸器只显示铭牌。以上为 CPU 生成的显示内容，三维文字尚未绘制。
 
-- [`fittings::device(model, instance, v5)`](src/fittings.rs) 输出设备局部的 `Visual`。按 `Part.group` 分开更新泵向、线缆与仪表。每台泵四面各两层，每层九条，共 72 个方块。每个接触面直线用 5 个圆柱，绕表盘用 6 个，六面保守上限 36 个。关闭 V5 后不生成动态仪表和文字，泵向保留，线缆直连，静态模型仍沿用默认细节。
+- [`fittings::device(model, instance, v5)`](src/fittings.rs) 输出设备局部的 `Visual`。按 `Part.group` 分开更新泵向、线缆与仪表。每台泵四面各两层，每层九条，共 72 个方块。每个接触面直线用 5 个圆柱，绕表盘用 6 个，六面保守上限 36 个。关闭 V5 后不生成动态仪表和文字，泵向保留，线缆直连。实物和预览应传入与静态装配相同的 `v5`。
 - 每台最多 6 个仪表方块、5 条 `Label`。按设备 ID 和 `role` 替换，空串清除旧值。标签中心为 `offset`，`basis` 的 +Z 朝外，+Y 向上。按 `height` 排版，超过 0.31 米等比缩小。颜色为线性 RGBA。后续绘制需处理单面文字、遮挡与 R7 的 14 米可见距离和 1 米余量。
-- `preview(model, ghost)` 只生成泵向和临时接线，始终按邻泵避让掩码布线。关闭 V5 时预览仍可能有弯折。主体和路线管段按各自的 `Shape` 装配。`markers(trail)` 直接返回世界坐标的起点菱形和目标圆环，分别为 4 和 24 个方块。箭头和锚点用分段方块近似原曲面和交叉带，实窗辨识度及材质仍待验证。
+- `preview_with_v5(model, ghost, v5)` 只生成泵向和临时接线。`preview` 默认开启 V5。关闭后实物与预览都忽略 `leads.clearance`，保留 `leads.faces` 的所有连接面。主体和路线管段按各自的 `Shape` 装配。`markers(trail)` 直接返回世界坐标的起点菱形和目标圆环，分别为 4 和 24 个方块。箭头和锚点用分段方块近似原曲面和交叉带，尚未复现 R7 按 V5 切换法线与粗糙度贴图的着色效果，GPU 绘制和实窗辨识度仍待验证。
 
 ## 接入窗口
 

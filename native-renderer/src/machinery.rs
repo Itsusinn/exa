@@ -1,5 +1,5 @@
 //! R7 工业设备局部装配。右手系、Y 向上、单位米，原点为设备占地最小角。
-//! 调用方按 Shape 缓存 Model，按 (Mesh, Finish) 分批，再加设备世界平移。
+//! 调用方按 (Shape, V5) 缓存 Model，按 (Mesh, Finish) 分批，再加设备世界平移。
 //! Bounds 仅包围静态画面，不能用于碰撞或选取。
 use crate::{
     components::{Library, Vertex},
@@ -175,7 +175,7 @@ impl Finish {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Instance {
     pub mesh: Mesh,
     pub finish: Finish,
@@ -194,7 +194,7 @@ impl Instance {
         }
     }
 }
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Mount {
     pub position: Vec3,
     /// 面板 +Z 朝外，+Y 朝上。
@@ -214,6 +214,7 @@ pub struct Model {
 pub const WIRE_DIRECTIONS: [Vec3; 6] = [Vec3::NEG_X, X, Vec3::NEG_Y, Y, Vec3::NEG_Z, Z];
 
 struct Builder<'a> {
+    v5: bool,
     lib: &'a Library,
     items: Vec<Instance>,
     steel: Finish,
@@ -222,6 +223,11 @@ struct Builder<'a> {
 }
 
 pub fn build(library: &Library, shape: &Shape) -> Result<Model> {
+    build_with_v5(library, shape, true)
+}
+
+/// V5 仅选择静态附件。缓存模型时应同时区分形状和 V5 设置。
+pub fn build_with_v5(library: &Library, shape: &Shape, v5: bool) -> Result<Model> {
     let first = |name| -> Result<Finish> {
         Ok(Original(
             library
@@ -232,6 +238,7 @@ pub fn build(library: &Library, shape: &Shape) -> Result<Model> {
         ))
     };
     let mut b = Builder {
+        v5,
         lib: library,
         items: Vec::new(),
         steel: first("pipe_shaft")?,

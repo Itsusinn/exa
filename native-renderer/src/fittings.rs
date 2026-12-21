@@ -18,7 +18,7 @@ pub enum Group {
     Start,
     Target,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
     pub group: Group,
     pub mesh: Mesh,
@@ -128,7 +128,12 @@ fn project(
 }
 /// 预览没有仪表。相邻已安装的泵按默认 V5 避让。
 pub fn preview(model: &Model, ghost: &Ghost) -> Result<Visual> {
-    project(model, ghost.pump_reversed, ghost.leads, true, None)
+    preview_with_v5(model, ghost, true)
+}
+
+/// 预览没有读数，线缆与实物使用同一套面板避让设置。
+pub fn preview_with_v5(model: &Model, ghost: &Ghost, v5: bool) -> Result<Visual> {
+    project(model, ghost.pump_reversed, ghost.leads, v5, None)
 }
 fn fittings(model: &Model, reversed: Option<bool>, leads: Leads, v5: bool) -> Result<Visual> {
     let mut out = Visual::default();
