@@ -178,7 +178,7 @@ impl Graphics {
         window: &Arc<Window>,
         game: &mut Controller,
         overlay: &mut Status,
-        ground: &mut GroundScene,
+        (ground, equipment): (&mut GroundScene, &mut crate::equipment::Equipment),
         size: [u32; 2],
         shot: Option<Shot>,
     ) -> Result<Option<(Presented, Overlay)>> {
@@ -217,6 +217,14 @@ impl Graphics {
         let flow = game.frame().flow;
         let demo = game.frame().demo;
         self.update_ground(ground, true)?;
+        let uploads = equipment.upload(|library, facility, v5| {
+            if let Some(library) = library {
+                self.renderer
+                    .install_equipment(library)
+                    .context("安装工业部件失败")?;
+            }
+            self.renderer.update_equipment(facility, v5)
+        })?;
         let terrain = self.renderer.update(game)?;
         if let Some(e) = terrain.near_error.or(terrain.far_error) {
             bail!("地形更新失败 {e}");
@@ -227,16 +235,31 @@ impl Graphics {
             pending: terrain.work.near_pending,
         };
         // 世界相机优先，包括暂停和游戏内设置。进场即释放菜单的阴影、反射和多采样附件。
+        let mut industrial = None;
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
-            let (draws, items) = self.renderer.encode_with_items(
-                &mut encoder,
-                &color,
-                self.depth.as_ref().context("缺少深度附件")?,
-                camera,
-                size,
-                ground.seconds(),
-            )?;
+            let depth = self.depth.as_ref().context("缺少深度附件")?;
+            let (draws, items) = if let Some(work) = uploads {
+                let (draws, items, encoded) = self.renderer.encode_with_equipment(
+                    &mut encoder,
+                    &color,
+                    depth,
+                    camera,
+                    size,
+                    ground.seconds(),
+                )?;
+                industrial = Some((work, encoded));
+                (draws, items)
+            } else {
+                self.renderer.encode_with_items(
+                    &mut encoder,
+                    &color,
+                    depth,
+                    camera,
+                    size,
+                    ground.seconds(),
+                )?
+            };
             ground.record(items)?;
             (draws, None)
         } else {
@@ -284,6 +307,16 @@ impl Graphics {
             window.scale_factor(),
         )?;
         let copy = if let Some(shot) = shot {
+            if let Some((work, encoded)) = industrial {
+                let labels: usize = self
+                    .renderer
+                    .equipment_labels()
+                    .map(|(_, _, text)| text.len())
+                    .sum();
+                eprintln!("工业交接 {work:?}，已编码 {encoded:?}，待绘仪表文字 {labels} 条");
+            } else if camera.is_some() {
+                eprintln!("工业部件加载中，本帧未编码设备与预览");
+            }
             let (uploads, draws) = ground.stats().context("缺少地面物件统计")?;
             eprintln!(
                 "地面物品记录 {}，交接 {uploads:?}，实例写入 {} 字节，已编码 {draws:?}",

@@ -2,6 +2,7 @@
 #[cfg(feature = "window-check")]
 mod check;
 mod controls;
+mod equipment;
 mod gpu;
 mod ground;
 mod isolation;
@@ -68,6 +69,7 @@ fn main() -> Result<()> {
     let mut app = App {
         clock: Clock::new(start),
         ground: ground::GroundScene::new(&launch, start),
+        equipment: equipment::Equipment::new(launch.features.v5)?,
         #[cfg(windows)]
         materials,
         #[cfg(all(windows, feature = "window-check"))]
@@ -116,6 +118,7 @@ fn main() -> Result<()> {
 struct App {
     clock: Clock,
     ground: ground::GroundScene,
+    equipment: equipment::Equipment,
     #[cfg(windows)]
     materials: materials::Materials,
     #[cfg(all(windows, feature = "window-check"))]
@@ -148,6 +151,7 @@ impl App {
         let window = Arc::new(events.create_window(attrs)?);
         self.window = Some(window.clone());
         let gpu = Graphics::new(window.clone(), !native)?;
+        self.equipment.new_device();
         #[cfg(windows)]
         self.materials.new_device();
         #[cfg(feature = "window-check")]
@@ -277,6 +281,7 @@ impl App {
             return Ok(());
         };
         self.controls.tick_world(elapsed, &pointer);
+        self.equipment.tick(&self.controls.game)?;
         self.controls.ui.environment(&self.controls.game, elapsed);
         let f = self.controls.game.frame();
         self.ground.tick(&f, now);
@@ -355,7 +360,7 @@ impl App {
                 &window,
                 &mut self.controls.game,
                 &mut self.controls.ui,
-                &mut self.ground,
+                (&mut self.ground, &mut self.equipment),
                 size,
                 shot,
             )? {
