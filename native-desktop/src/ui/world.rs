@@ -14,6 +14,7 @@ use exa_native_ui::{
 use winit::event::WindowEvent;
 
 mod build;
+mod design;
 mod frontier;
 mod inspection;
 mod panels;
@@ -29,6 +30,7 @@ pub(super) struct World {
     frontier: frontier::Page,
     inspection: inspection::Page,
     pub(super) build: build::Page,
+    pub(super) design: design::Page,
     hints: build::Prompts,
     pub(super) ui: Ui,
     scope: Option<Scope>,
@@ -70,6 +72,7 @@ impl Status {
             self.world.frontier.reset();
             self.world.build.reset();
             self.world.inspection.reset();
+            self.world.design.reset();
             // 失焦保留普通背包和身体页，身份或座位变化时仍须关闭。
             let keep = !invalid && !self.focused && matches!(panel, Panel::Inventory | Panel::Body);
             if scope.is_some() && panel != Panel::None && !keep {
@@ -143,6 +146,7 @@ impl Controls {
             let effects = self.game.set_ui(ui);
             self.apply(effects, pointer);
         }
+        self.ui.poll_design(&mut self.game, false);
     }
 
     pub fn journal(&mut self, scope: Scope, how: Open, pointer: &impl Pointer) {

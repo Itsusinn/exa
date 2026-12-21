@@ -284,7 +284,11 @@ impl App {
             let gpu = self.gpu.as_mut().context("缺少图形设备")?;
             gpu.update_ground(&mut self.ground, false)?;
         }
-        match shutdown(f.flow, self.closing, f.local_error) {
+        let world = shutdown(f.flow, self.closing, f.local_error);
+        let Some(decision) = self.controls.ui.design_shutdown(world) else {
+            return Ok(());
+        };
+        match decision {
             Shutdown::Exit => {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.reset(&mut self.controls.game, &mut self.ground);

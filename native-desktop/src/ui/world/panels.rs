@@ -35,6 +35,7 @@ pub(crate) enum Request {
     Frontier(frontier::Request),
     Build(Scope, u64, Box<super::build::Action>),
     Inspection(Box<super::inspection::Action>),
+    Design(Box<super::design::Action>),
 }
 
 impl Request {
@@ -46,6 +47,7 @@ impl Request {
             Self::Craft(r) => r.dispatch(&mut world.panels.craft, game),
             Self::Frontier(r) => r.dispatch(&mut world.frontier.ui, game),
             Self::Inspection(action) => status.dispatch_inspection(game, *action),
+            Self::Design(action) => status.dispatch_design(game, *action),
             Self::Build(scope, layout, action) => {
                 status.dispatch_build(game, scope, layout, *action)
             }
@@ -57,7 +59,7 @@ fn owns(panel: Panel) -> bool {
     inventory::owns(panel)
         || matches!(
             panel,
-            Panel::Craft | Panel::Frontier | Panel::Build | Panel::Inspection
+            Panel::Craft | Panel::Frontier | Panel::Build | Panel::Inspection | Panel::Design
         )
 }
 
@@ -77,6 +79,9 @@ impl World {
         }
         if self.ui.panel == Panel::Inspection {
             self.inspection.reset();
+        }
+        if self.ui.panel == Panel::Design && ui.panel != Panel::Design {
+            self.design.reset();
         }
         self.ui = ui;
         self.scope = None;
@@ -109,8 +114,10 @@ impl Controls {
             && !ui.menu.visible()
             && !ui.world.hud.consumes(None)
             && !ui.world.panels.queued
-            && !(matches!(ui.world.ui.panel, Panel::Build | Panel::Inspection)
-                && ui.input.composing())
+            && !(matches!(
+                ui.world.ui.panel,
+                Panel::Build | Panel::Inspection | Panel::Design
+            ) && ui.input.composing())
             && owns(ui.world.ui.panel);
         self.send(event, synthetic || consumed && !panel_key, pointer) || consumed
     }
@@ -127,7 +134,13 @@ impl Status {
             self.world.inspection.intent(&intent);
             return None;
         }
-        if panel == Panel::None && intent.command == Command::Open(Panel::Build) {
+        if panel == Panel::Design {
+            self.world.design.intent(&intent);
+            return None;
+        }
+        if panel == Panel::None
+            && matches!(intent.command, Command::Open(Panel::Build | Panel::Design))
+        {
             return Some(intent);
         }
         if panel == Panel::Build {
@@ -175,7 +188,9 @@ impl Status {
         }
         let panel = self.world.ui.panel;
         let ui = inventory::sync(game, panel).or_else(|| {
-            (panel == Panel::Inspection && game.inspection_target().is_none()).then(Ui::default)
+            (panel == Panel::Inspection && game.inspection_target().is_none()
+                || panel == Panel::Design && game.design().is_none())
+            .then(Ui::default)
         })?;
         self.input.reset(&self.context);
         self.world.page(ui);
@@ -204,6 +219,8 @@ impl Status {
             .then(|| self.world.frontier.ui.begin(frame, &mut raw, sound));
         let mut build = (available && panel == Panel::Build)
             .then(|| self.world.build.begin(game, &mut raw, sound));
+        let mut design = (available && panel == Panel::Design)
+            .then(|| self.world.design.begin(game, &self.paths, &mut raw, sound));
         let mut inspection = (available && panel == Panel::Inspection).then(|| {
             self.world
                 .inspection
@@ -231,6 +248,8 @@ impl Status {
                     page.show(ui, body);
                 } else if let Some(page) = &mut inspection {
                     page.show(ui, body);
+                } else if let Some(page) = &mut design {
+                    page.show(ui, body);
                 }
             }
         });
@@ -240,13 +259,27 @@ impl Status {
         let frontier = frontier.map(|page| page.finish(&self.context));
         let build = build.map(|page| page.finish(&self.context));
         let inspection = inspection.map(|page| page.finish(&self.context));
+        let design = design.map(|page| page.finish(&self.context));
         let accept = !output.consumed && !hud.consumed;
         let mut request = hud.request.map(Request::Hud);
         output.ui = hud.ui;
         output.cue = hud.cue;
         output.consumed |= hud.consumed;
         let mut journal = None;
-        if let Some(result) = inspection {
+        if let Some(result) = design {
+            if accept && self.focused && result.scope == frame.scope {
+                if result
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| *e != exa_native_client::CommandError::Stale)
+                {
+                    self.warn("设计操作未受理，请核对参数和计算状态。".into());
+                }
+                request = self.world.design.collect(result, &mut output, sound);
+            } else {
+                self.world.design.discard_unpresented();
+            }
+        } else if let Some(result) = inspection {
             if accept && self.focused && result.scope == frame.scope {
                 request = self.world.inspection.collect(
                     result,

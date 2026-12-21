@@ -1,6 +1,6 @@
 # exa 原生窗口
 
-这里是 Windows 原生客户端的开发入口。可以用中文首页或命令行进入世界。首页、单人、多人和设置页共用独立河谷，浏览菜单不会加载存档或开服。关闭「界面动效与受伤提示」可让水面静止。游戏内打开菜单和设置时，身后的世界继续运行。设备检查、蒸馏设计器和三维角色、车辆模型仍待接入。日常游玩和对照验收继续使用[现有客户端](../README.md)。
+这里是 Windows 原生客户端的开发入口。可以用中文首页或命令行进入世界。首页、单人、多人和设置页共用独立河谷，浏览菜单不会加载存档或开服。关闭「界面动效与受伤提示」可让水面静止。游戏内打开菜单和设置时，身后的世界继续运行。三维角色和车辆模型仍待接入。日常游玩和对照验收继续使用[现有客户端](../README.md)。
 
 ## 进入游戏
 
@@ -31,6 +31,10 @@ cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin ex
 控制视角时选中储罐或密闭罐，按 **B** 调整直径（2–6 米）和高度（3–12 米）。可直接输入数字，也可用加减按钮。F6、Shift + F6 切换焦点，Esc 放弃修改，Tab 转到背包。点「应用并预览」保存本次建造规格。左击画面恢复视角，核对准星提示后右击建造，成功才会扣料。三维设备和管路预览仍待接入。
 
 持塔按 **B** 可导入启动时指定的设计文件。导入成功会立即替换建造结构，关页后仍保留。读取失败可重试，已有规格和设计器草稿不变。读取期间关页或切出窗口会放弃这次结果。一次只读取一个文件，上次读取尚未结束时请稍后再试。塔体参数合法不代表工艺已经验证。
+
+控制视角时按 **J** 设计正丁烷和正戊烷的稳态分离。F6 和 Shift + F6 切换焦点，数字框可直接编辑，PgUp / PgDn 翻页。点「计算设计」后可取消或重新计算。点曲线或逐级表查看各级温度、组成和流量，用上下键切换。改动工艺参数后图表会标明仍显示上次结果，塔径只影响建造。点「用于建造」固定当前结构，再持塔按 B 核对。无需先求解成功，含塔管组仍暂停运行。
+
+「保存设计」写入点击时确认的参数，默认使用用户目录下的 `column-design.json`，也可在启动前指定 `EXA_COLUMN_DESIGN_PATH`。「导入设计」只更新 J 页草稿。导入途中继续编辑会保留新输入。Esc 返回游戏，Tab 打开背包，关页或失焦会取消计算和放弃尚未应用的导入。已受理的保存会继续，退出时等待写入结束。磁盘长时间无响应会延迟退出。
 
 按 **R** 旋转设备或切换姿态。持管道按 **P** 开始两点铺管，右击选择起点，等待确认后瞄准终点，核对弯头和用量再右击提交。Esc 或 P 退出工具。已发出的铺设可能已由服务端处理，请核对实际设备和余料。准星上的「铺管反馈」只转述服务端消息。
 
@@ -88,6 +92,8 @@ V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面�
 - V 页回环另用全新 `EXA_HOST_TEST_DIR`，单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::frontier::tests::online::survival_tracking_twice -- --exact --ignored --test-threads=1 --nocapture`。虚拟输入经桌面路由和双遍布局点击两次「刷新首页」，分别在收起后和暂停菜单中等待权威回执。新世界使用空委托页，未覆盖车辆装拆、居民交易、多人竞争或实窗画面。
 
 - B 页沙盒回环独占本机 IPv4 时段，另设全新 `EXA_HOST_TEST_DIR`。单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::build::tests::online::sandbox_specs -- --exact --ignored --test-threads=1 --nocapture`。虚拟输入经聊天框领取设备、调整规格、放置储罐，核对权威尺寸与扣料，并检查铺管取消、导入和重试。此项不验证实际铺设、三维画面和系统输入法。
+
+- [J 页](src/ui/world/design.rs)的操作随呈现确认一次，丢帧时保留未完成的数字和已受理的文件任务。每次同步都可收取后台结果，当前页在输入处理完毕后才应用。主循环 `App::pump` 将原关停决定交给 `Status::design_shutdown`，等待保存期间继续 tick，世界保存失败仍由原分支处理。独占本机 IPv4 时段、指定全新 `EXA_HOST_TEST_DIR` 后单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::design::tests::online::sandbox_design -- --exact --ignored --test-threads=1 --nocapture`。回环只用虚拟键鼠和 CPU 布局，不验收实窗、设备或塔体放置。
 
 ## 供隔离启动器使用
 

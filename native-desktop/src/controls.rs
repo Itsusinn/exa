@@ -115,6 +115,8 @@ impl Controls {
                 self.open_frontier(intent.scope, pointer);
             } else if intent.command == Action::Open(Panel::Build) {
                 self.open_build(&intent, pointer);
+            } else if intent.command == Action::Open(Panel::Design) {
+                self.open_design(&intent, pointer);
             } else if intent.command == Action::StartCommand {
                 self.journal(intent.scope, Open::Slash, pointer);
             } else if intent.command == Action::Open(Panel::Journal) {

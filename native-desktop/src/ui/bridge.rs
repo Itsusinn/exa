@@ -104,6 +104,7 @@ impl Controls {
         self.sync_ui(pointer);
         self.ui.inspection_presented();
         self.ui.poll_build(&mut self.game);
+        self.ui.poll_design(&mut self.game, true);
         closing
     }
 }

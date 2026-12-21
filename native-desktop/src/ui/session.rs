@@ -105,6 +105,7 @@ impl Status {
                 Panel::Frontier => "车辆与居民 · V 或 Esc 收起",
                 Panel::Build => "建造规格 · F6 切换 · Esc 取消",
                 Panel::Inspection => "设备检查 · Tab 切换 · Esc 关闭",
+                Panel::Design => "蒸馏设计 · F6 切换 · Esc 关闭",
                 Panel::Chest => "容器 · Esc 取消选择或关闭",
                 Panel::RequestingChest => "正在打开容器 · Esc 取消",
                 Panel::Inventory => "背包 · Esc 取消选择或关闭",
@@ -148,6 +149,7 @@ impl Status {
             } else {
                 matches!(self.world.ui.focus, Focus::Chat | Focus::Text)
                     || self.world.ui.panel == Panel::Build && self.world.build.editing
+                    || self.world.ui.panel == Panel::Design && self.world.design.editing
             }
     }
 

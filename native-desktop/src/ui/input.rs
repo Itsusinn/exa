@@ -22,6 +22,11 @@ pub(crate) struct Input {
 }
 
 impl Input {
+    /// 布局已经取走上一批事件。其后新收到的输入必须先交给下一次布局。
+    pub(super) fn has_pending(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// 输入法可能先提交候选，再在同一批送来确认键。
     pub(super) fn composing(&self) -> bool {
         self.composition.active
