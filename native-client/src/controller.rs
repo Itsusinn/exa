@@ -1,7 +1,7 @@
 //! 窗口和虚拟驱动共用的游戏控制器。按事件顺序立即消费 Effects，每帧只 tick 一次。
 use crate::{
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
-    Command, CommandError, Destination, Flow, Frame, Host, Scope,
+    terrain, Command, CommandError, Destination, Flow, Frame, Host, Scope,
 };
 use exa_client::session::FrontierEvents;
 use exa_protocol::PlayerInput;
@@ -52,6 +52,19 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// 每帧 tick 后调用一次，回调只确认能用于随后绘制的资源。
+    pub fn update_terrain(
+        &mut self,
+        upload: impl FnMut(terrain::Ticket, &terrain::Geometry) -> bool,
+    ) -> Result<terrain::Frame<'_>, &'static str> {
+        self.host.update_terrain(upload)
+    }
+
+    /// 先作废旧设备所有资源和回调，再请求下一帧重新上传。
+    pub fn terrain_device_lost(&mut self) {
+        self.host.terrain_device_lost();
+    }
+
     pub fn frame(&self) -> Frame<'_> {
         let mut frame = self.host.frame();
         if self.deferred.is_some() {

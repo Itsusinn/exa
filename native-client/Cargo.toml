@@ -8,6 +8,7 @@ license.workspace = true
 exa-client = { path = "../client" }
 exa-client-core = { path = "../client-core" }
 exa-protocol = { path = "../protocol" }
+exa-render-replay = { path = "../render-replay" }
 
 [dev-dependencies]
 exa-simulation = { path = "../simulation" }

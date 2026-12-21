@@ -417,6 +417,7 @@ dependencies = [
  "exa-client",
  "exa-client-core",
  "exa-protocol",
+ "exa-render-replay",
  "exa-simulation",
 ]
 

@@ -1,3 +1,4 @@
+use crate::terrain;
 use exa_client::{
     movement::Movement,
     session::{FrontierEvents, Interaction, Model, PageTurn, Session, SubmitError, VehicleClick},
@@ -102,6 +103,7 @@ pub enum CommandError {
 #[derive(Default)]
 pub struct Host {
     session: Session,
+    terrain: terrain::Terrain,
     movement: Movement,
     flow: Flow,
     after_stop: AfterStop,
@@ -113,6 +115,19 @@ pub struct Host {
 }
 
 impl Host {
+    /// 每帧 tick 后交接一次，不推进模拟。断开后也需调用以取回释放清单。
+    pub fn update_terrain(
+        &mut self,
+        upload: impl FnMut(terrain::Ticket, &terrain::Geometry) -> bool,
+    ) -> Result<terrain::Frame<'_>, &'static str> {
+        self.terrain.update(&mut self.session, upload)
+    }
+
+    /// 调用前渲染器必须已作废旧设备的全部资源和延迟回调。
+    pub fn terrain_device_lost(&mut self) {
+        self.terrain.device_lost();
+    }
+
     pub fn frame(&self) -> Frame<'_> {
         let s = &self.session;
         Frame {
