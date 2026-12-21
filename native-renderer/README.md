@@ -2,6 +2,14 @@
 
 这个库把离线漫游或在线会话交给控制器的地形画到 wgpu 目标上。[原生桌面程序](../native-desktop/README.md)和离屏验收共用这条绘制路径。玩家仍可用原 Godot 客户端对照操作和画质。
 
+## 工业部件原件
+
+`components::Library::load()` 从程序内嵌的 [Blender 原件](../godot/assets/industry/chemical_equipment.glb) 解码 15 个部件。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。退出 Godot 对照阶段时应将此唯一源文件移到共享资源目录并更新 `include_bytes!`。本步骤只准备 CPU 数据，设备组装、预览和画面仍需后续接入。
+
+原件与 R7 使用相同的右手坐标，Y 向上，全部根节点变换均为单位矩阵。保留 glTF 逆时针三角形、法线、原始 UV 和材质槽。`dished_head`、`open_shell`、`shell_band` 缺少 UV，填零。七种材质保留原名、线性 RGBA、金属度（缺省为 1）与粗糙度。校验双面与清漆参数，但并未向下游传递，也未复现 Godot 三平面细节贴图和动态覆色。解码器只支持当前紧密排列的 GLB 2 布局，重新导出时需复核变换、属性、材质和测试基准。
+
+本机 Windows debug 默认与全特性各测一次，33 个图元共 19,766 个顶点、40,284 个索引，解码约 5.94 与 6.47 毫秒。按结构体大小和容器容量估算常驻 796,828 字节，另有内嵌原件 728,732 字节，未计分配器开销与解析峰值。可用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer components:: -- --test-threads=1 --nocapture` 复测。
+
 ## 接入窗口
 
 1. 在设备创建后调用一次 `gpu::Faults::watch` 安装丢失与未捕获错误回调，保留副本供宿主检查。用同一设备、队列和颜色格式创建 `gpu::Renderer`。优先使用 RGBA8 或 BGRA8 sRGB，深度用 `gpu::DEPTH`，均为单采样。窗口负责表面、尺寸和提交。
