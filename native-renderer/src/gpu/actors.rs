@@ -1,12 +1,12 @@
 //! Reuse one atlas per device and a single instance buffer per submitted view.
 use super::{Draws, EquipmentDraws, ItemDraws, Objects, Renderer, DEPTH};
 use crate::{
-    actors::{Actors, Counts, Rig},
+    actors::{fleet::Key, Actors, Counts, FleetDraws, Rig},
     Projection,
 };
 use anyhow::{ensure, Result};
 use exa_native_client::controller::Camera;
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 use wgpu::{self as w, util::DeviceExt, BufferUsages as B};
 
 type Vertex = [f32; 9];
@@ -74,7 +74,11 @@ struct Part {
 pub(super) struct Figures {
     vertices: w::Buffer,
     indices: w::Buffer,
-    rigs: Vec<Vec<Part>>,
+    rigs: Vec<Range<usize>>,
+    parts: Vec<Part>,
+    models: BTreeMap<Key, usize>,
+    fleet_start: usize,
+    fleet: FleetDraws,
     instances: Option<w::Buffer>,
     packed: Vec<Row>,
     counts: Counts,
@@ -84,29 +88,40 @@ impl Figures {
     pub fn new(device: &w::Device) -> Self {
         let mut points = Vec::<Vertex>::new();
         let mut indices = Vec::new();
+        let mut parts = Vec::new();
+        let mut append = |mesh: crate::miniatures::geometry::Mesh| {
+            let base = points.len() as i32;
+            let start = indices.len() as u32;
+            for v in mesh.vertices {
+                let [x, y, z] = v.position;
+                let [nx, ny, nz] = v.normal;
+                let [r, g, b] = v.linear_rgb();
+                points.push([x, y, z, nx, ny, nz, r, g, b]);
+            }
+            indices.extend(mesh.indices);
+            parts.push(Part {
+                base,
+                indices: start..indices.len() as u32,
+                rows: Vec::new(),
+            });
+        };
         let mut rigs = Vec::new();
+        let mut fleet_start = 0;
         for rig in Rig::ALL {
             assert_eq!(rig as usize, rigs.len());
-            let mut parts = Vec::new();
+            rigs.push(fleet_start..fleet_start + rig.count());
             for i in 0..rig.count() {
-                let mesh = rig.mesh(i);
-                let base = points.len() as i32;
-                let start = indices.len() as u32;
-                for v in mesh.vertices {
-                    let [x, y, z] = v.position;
-                    let [nx, ny, nz] = v.normal;
-                    let [r, g, b] = v.linear_rgb();
-                    points.push([x, y, z, nx, ny, nz, r, g, b]);
-                }
-                indices.extend(mesh.indices);
-                parts.push(Part {
-                    base,
-                    indices: start..indices.len() as u32,
-                    rows: Vec::new(),
-                });
+                append(rig.mesh(i));
             }
-            rigs.push(parts);
+            fleet_start += rig.count();
         }
+        let models = Key::catalog()
+            .enumerate()
+            .map(|(i, key)| {
+                append(key.mesh());
+                (key, fleet_start + i)
+            })
+            .collect();
         let buffer = |label, usage, contents| {
             device.create_buffer_init(&w::util::BufferInitDescriptor {
                 label: Some(label),
@@ -118,6 +133,10 @@ impl Figures {
             vertices: buffer("actor vertices", B::VERTEX, bytemuck::cast_slice(&points)),
             indices: buffer("actor indices", B::INDEX, bytemuck::cast_slice(&indices)),
             rigs,
+            parts,
+            models,
+            fleet_start,
+            fleet: FleetDraws::default(),
             instances: None,
             packed: Vec::new(),
             counts: Counts::default(),
@@ -130,11 +149,12 @@ impl Figures {
     }
 
     fn clear_rows(&mut self) {
-        for part in self.rigs.iter_mut().flatten() {
+        for part in &mut self.parts {
             part.rows.clear();
         }
         self.packed.clear();
         self.counts = Counts::default();
+        self.fleet = FleetDraws::default();
     }
 
     fn prepare(
@@ -146,15 +166,23 @@ impl Figures {
     ) -> Result<()> {
         self.clear_rows();
         self.counts = scene.visit(p, |rig, pose| {
-            for (part, matrix) in self.rigs[rig as usize].iter_mut().zip(pose) {
+            for (part, matrix) in self.parts[self.rigs[rig as usize].clone()]
+                .iter_mut()
+                .zip(pose)
+            {
                 part.rows
                     .push(std::array::from_fn(|i| matrix.row(i).to_array()));
             }
         });
-        if self.counts.total() == 0 {
+        self.fleet = scene.visit_fleet(p, |key, matrix| {
+            self.parts[self.models[&key]]
+                .rows
+                .push(std::array::from_fn(|i| matrix.row(i).to_array()));
+        });
+        if self.counts.total() == 0 && self.fleet.parts == 0 {
             return Ok(());
         }
-        for part in self.rigs.iter().flatten() {
+        for part in &self.parts {
             self.packed.extend_from_slice(&part.rows);
         }
         let data = bytemuck::cast_slice(&self.packed);
@@ -193,15 +221,20 @@ impl Figures {
         pass.set_vertex_buffer(1, buffer.slice(..));
         pass.set_index_buffer(self.indices.slice(..), w::IndexFormat::Uint16);
         let mut first = 0;
-        for part in self
-            .rigs
+        draws.fleet = self.fleet;
+        for (index, part) in self
+            .parts
             .iter()
-            .flatten()
-            .filter(|part| !part.rows.is_empty())
+            .enumerate()
+            .filter(|(_, part)| !part.rows.is_empty())
         {
             let end = first + part.rows.len() as u32;
             pass.draw_indexed(part.indices.clone(), part.base, first..end);
-            draws.actor_calls += 1;
+            if index < self.fleet_start {
+                draws.actor_calls += 1;
+            } else {
+                draws.fleet.calls += 1;
+            }
             first = end;
         }
         debug_assert_eq!(first as usize, self.packed.len());

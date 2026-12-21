@@ -84,12 +84,23 @@ impl Mesh {
 
     /// Ten-sided cylinder with smooth walls and hard caps. Stretch along local Y with equal transverse radii.
     pub fn tube(&mut self, pos: Vec3, diameter: f32, length: f32, color: Vec3, axes: Mat3) {
+        self.cylinder::<10>(pos, diameter, length, color, axes);
+    }
+
+    pub fn cylinder<const SIDES: usize>(
+        &mut self,
+        pos: Vec3,
+        diameter: f32,
+        length: f32,
+        color: Vec3,
+        axes: Mat3,
+    ) {
         let h = axes.y_axis * (0.5 * length);
         let rim = |i| {
-            let (s, c) = (TAU * (i % 10) as f32 / 10.).sin_cos();
+            let (s, c) = (TAU * (i % SIDES) as f32 / SIDES as f32).sin_cos();
             axes * v(s, 0., c)
         };
-        for i in 0..10 {
+        for i in 0..SIDES {
             let (a, b) = (rim(i), rim(i + 1));
             let p = pos + a * (diameter * 0.5);
             let q = pos + b * (diameter * 0.5);

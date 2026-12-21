@@ -28,7 +28,7 @@ const IRON: u32 = 0xacb6b5;
 const CURL: u32 = 0x392627;
 const CHESTNUT: u32 = 0x763d29;
 
-fn block(mesh: &mut Mesh, center: [f32; 3], size: [f32; 3], color: u32) {
+pub(super) fn block(mesh: &mut Mesh, center: [f32; 3], size: [f32; 3], color: u32) {
     let [_, r, g, b] = color.to_be_bytes();
     mesh.cube(
         Vec3::from(center) * 0.01,
@@ -251,7 +251,7 @@ pub(super) fn shoulder(mesh: &mut Mesh, enemy: bool, side: f32) {
     block(
         mesh,
         [0., -30., 3.],
-        [15., 10., 16.],
+        [16., 10., 16.],
         if enemy { TORN } else { SEAM },
     );
 }

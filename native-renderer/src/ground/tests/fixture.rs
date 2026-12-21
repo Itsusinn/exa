@@ -64,6 +64,8 @@ pub struct World {
     pub connection: u64,
     pub life: CharacterLife,
     pub bags: Vec<RemainsView>,
+    pub scene: PublicScene,
+    pub peers: Vec<Actor3d>,
 }
 
 impl World {
@@ -102,6 +104,8 @@ impl World {
             connection,
             life: CharacterLife::default(),
             bags: Vec::new(),
+            scene: PublicScene::default(),
+            peers: Vec::new(),
         }
     }
 
@@ -161,7 +165,7 @@ impl World {
         let player_id = self.model.player_id;
         let generation = self.life.generation;
         let alive = self.life.died_at.is_none();
-        let world = Snapshot3d {
+        let mut world = Snapshot3d {
             seq: 0,
             survival: Some(Box::new(SurvivalSnapshot {
                 life: self.life,
@@ -173,7 +177,11 @@ impl World {
             })),
             body: Body {
                 position: BODY,
-                grounded: true,
+                grounded: !self
+                    .scene
+                    .vehicles()
+                    .iter()
+                    .any(|r| r.driver.is_some_and(|d| d.player_id == player_id)),
                 ..Default::default()
             },
             flying: false,
@@ -196,10 +204,11 @@ impl World {
             container: None,
             container_error: String::new(),
         };
+        world.actors.extend_from_slice(&self.peers);
         let frontier = FrontierSnapshot {
             tick,
             clock: WorldClock::default(),
-            scene: PublicScene::default(),
+            scene: self.scene.clone(),
             notices: Notices::new(vec![]).unwrap(),
             private: alive.then(|| {
                 Box::new(PrivateSnapshot {

@@ -380,6 +380,11 @@ impl Graphics {
                 draws.actors,
                 draws.actor_calls
             );
+            eprintln!(
+                "Vehicle publication {}, encoded {:?}",
+                ground.actors.vehicle_count(),
+                draws.fleet
+            );
             let (uploads, draws) = ground.stats().context("Missing ground item statistics")?;
             eprintln!(
                 "Ground item records {}, handoff {uploads:?}, instance bytes {}, encoded {draws:?}",

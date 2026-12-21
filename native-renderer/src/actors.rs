@@ -1,8 +1,10 @@
-//! Published walkers only. Disconnect, remount and identity changes never reuse an old stride.
+//! Walkers and vehicles share a publication. Never reuse a stride or seat across sessions.
 use exa_native_client::{Flow, Frame};
 use glam::Vec3;
 use std::collections::HashMap;
 
+pub(crate) mod fleet;
+pub use fleet::FleetDraws;
 mod motion;
 use motion::Motion;
 
@@ -80,6 +82,7 @@ impl Counts {
 pub struct Actors {
     source: Option<Source>,
     people: HashMap<Identity, Motion>,
+    fleet: HashMap<u64, fleet::Cart>,
     mark: bool,
     v6: bool,
     articulated: bool,
@@ -90,6 +93,7 @@ impl Actors {
         Self {
             source: None,
             people: HashMap::new(),
+            fleet: HashMap::new(),
             mark: false,
             v6,
             articulated: v6 && v11,
@@ -99,6 +103,7 @@ impl Actors {
     pub fn clear(&mut self) {
         self.source = None;
         self.people.clear();
+        self.fleet.clear();
     }
 
     pub fn published(&self) -> bool {
@@ -145,6 +150,7 @@ impl Actors {
             life: w.survival.as_ref().map(|s| s.life),
         };
         self.begin(source);
+        self.vehicles(frame);
         let scene = online.and_then(|s| s.scene());
         for a in &w.actors {
             if a.id == w.player_id || scene.is_some_and(|s| s.driven_by(a.id).is_some()) {
@@ -195,6 +201,7 @@ impl Actors {
     fn begin(&mut self, source: Source) {
         if self.source != Some(source) {
             self.people.clear();
+            self.fleet.clear();
             self.source = Some(source);
         }
         self.mark = !self.mark;
@@ -214,6 +221,7 @@ impl Actors {
     }
 
     fn finish(&mut self) {
+        self.fleet.retain(|_, c| c.mark == self.mark);
         self.people.retain(|_, a| a.mark == self.mark);
     }
 }

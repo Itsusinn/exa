@@ -94,6 +94,16 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 - 本机离屏证据在 `target/m9a-actors-1797883865486/15-poses`。首轮前景呼吸相位不一致，保留失败。统一起始相位后，前景胸前 60×90 区域的颜色和深度完全一致。补齐居民肩部接缝后再验四种角色，32 只近处丧尸共 10 次绘制，角色清空后颜色和深度与空场相同。这组测试没有地形或网络。
 - 肩部修正前，同一构建实窗[漫游](../docs/r10/native-window.md) `51b41cef65a84327ba31f006e10d00c0`、菜单 `9ed1e63cd60243b88a535a33f26c6d71` 和[单人生存](../docs/r10/native-world.md) `4ef7e8c36f264f0d97bcf0440f50f559` 及三模式材质复核通过。漫游仓房和生存湖边都看到了丧尸。这三轮未见居民或其他玩家，未验证联网动作、接触阴影或长期帧率。
 
+## 车辆与驾驶员
+
+[车队](src/actors/fleet.rs)和步行角色共用同一份场景与相机。本车使用预测姿态，按相机插值位移修正车身。其他车使用发布的姿态。轴轮与曲柄按前后有符号行程转动，横移和上下颠簸不推进踏板。换人清除曲柄相位，超过两米的跳变重置整车动画。显示结果不参与操作请求或碰撞。
+
+- [车身与部件](src/actors/fleet/model.rs)区分未装、完好、磨损和损坏，缺轴时显示支架。入座后改用可动曲柄和水平踏板。[远端驾驶员](src/actors/fleet/rider.rs)按握把与踏板反解肘、膝位置，头部随视线转动，向正后方看时逐渐回正。本人驾驶时保留控制件，隐藏自身模型。
+- `Draws::fleet` 分列视锥内车辆、有人座位、可绘制的驾驶员、部件实例及调用数。驾驶员在远处仍保持坐姿。各车共用模型，随步行角色一起上传一次当帧变换。遮挡由深度测试决定。
+- CPU 测试运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib actors::fleet:: -- --test-threads=1`。遍历 32 种装配组合，检查一整圈 121 个姿态的握把、踏板接触及净空，另核对发布、下车、断开和视锥剔除。
+- 先按[显卡守卫](../docs/r10/terrain-buffer-benchmark.md)核对独占与设备。设 `EXA_R10_ADAPTER=AMD Radeon RX 7900 XTX`，将 `EXA_M9B_DIR` 指向本树 target 下新的空目录，单跑 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::fleet::tests::hardware::seated_and_parked -- --ignored --exact --test-threads=1 --nocapture`，核对后守卫与 fleet 目录的颜色和深度。
+- 本机 Vulkan 离屏记录在 `target/m9b-fleet-1797884606661/09-fleet`。完好车停车时 6 次绘制，远端入座 21 次，本人入座 8 次，移除后有效深度像素归零。侧视复查了肘部和靴口重叠面修正。同行的 `10-walkers` 步行角色深度回归也通过。这是合成场景，实际两端驾驶、网络延迟、地形遮挡与性能仍须另测。
+
 ## 地面物件与遗物
 
 [ground](src/ground.rs) 准备 CPU 显示数据。地面重叠的每件物品各有一个位置和 ID，旧名可共用外观。公共遗物包另列，拾取仍由服务端裁定。[小模型](src/miniatures.rs) 提供网格和变换。[实例绘制](src/gpu/items.rs) 已通过实机离屏专项，桌面接线、遗物标签和拾取亮屑另行验收。
