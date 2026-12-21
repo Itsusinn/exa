@@ -117,6 +117,7 @@ impl Driver {
 impl Check {
     pub fn is_world(&self) -> bool {
         self.world.is_some()
+            || self.horizon.is_some()
             || self.industry.is_some()
             || self.utility.is_some()
             || self.station.is_some()
@@ -132,6 +133,9 @@ impl Check {
 
     /// After failure keep ticking until shutdown. Record only stage and cleanup without raw errors or identities.
     pub fn world_failed(&mut self, c: &Controls, count: u64) {
+        if self.horizon.is_some() {
+            return self.horizon_failed(c, count);
+        }
         if self.industry.is_some() {
             return self.industry_failed(c, count);
         }
@@ -167,6 +171,9 @@ impl Check {
         ui: Overlay,
         count: u64,
     ) -> Result<bool> {
+        if self.horizon.is_some() {
+            return self.horizon_presented(window, c, frame, ui, count);
+        }
         if self.industry.is_some() {
             return self.industry_presented(window, c, frame, ui, count);
         }

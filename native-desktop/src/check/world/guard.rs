@@ -138,6 +138,7 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
 }
 
 pub(in crate::check) struct Guard {
+    horizon: bool,
     industry: bool,
     utility: bool,
     station: Option<Station>,
@@ -149,23 +150,27 @@ pub(in crate::check) struct Guard {
 
 impl Guard {
     pub fn open(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, None)
+        Self::open_mode(out, false, false, None, false)
     }
 
     pub fn open_industry(out: &Path) -> Result<Self> {
-        Self::open_mode(out, true, false, None)
+        Self::open_mode(out, true, false, None, false)
+    }
+
+    pub fn open_horizon(out: &Path) -> Result<Self> {
+        Self::open_mode(out, false, false, None, true)
     }
 
     pub fn open_utility(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, true, None)
+        Self::open_mode(out, false, true, None, false)
     }
 
     pub fn open_station(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, Some(Station::Construction))
+        Self::open_mode(out, false, false, Some(Station::Construction), false)
     }
 
     pub fn open_operation(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, Some(Station::Operation))
+        Self::open_mode(out, false, false, Some(Station::Operation), false)
     }
 
     fn open_mode(
@@ -173,6 +178,7 @@ impl Guard {
         industry: bool,
         utility: bool,
         station: Option<Station>,
+        horizon: bool,
     ) -> Result<Self> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let target = repo.join("target");
@@ -190,7 +196,10 @@ impl Guard {
         );
         for (key, _) in env::vars_os() {
             ensure!(
-                key.to_str().is_some_and(|k| if let Some(mode) = station {
+                key.to_str().is_some_and(|k| if horizon {
+                    k == "EXA_R10_NATIVE_HORIZON"
+                        || k != "EXA_R10_NATIVE_WORLD" && allowed(k, false, false)
+                } else if let Some(mode) = station {
                     mode.allowed(k)
                 } else {
                     allowed(k, industry, utility)
@@ -202,6 +211,7 @@ impl Guard {
         ensure!(root.is_absolute() && env::var_os("WINDIR").as_deref() == Some(root.as_os_str()));
         ensure!(local(&root)?.is_dir());
         let mut guard = Self {
+            horizon,
             industry,
             utility,
             station,
@@ -230,7 +240,9 @@ impl Guard {
 
     pub fn startup(&self) -> Result<Startup> {
         let start = menu::startup(&self.user)?;
-        ensure!(start.paths.world(!self.industry) == self.user.join("world3d.bin"));
+        ensure!(
+            start.paths.world(!self.industry && !self.horizon) == self.user.join("world3d.bin")
+        );
         Ok(start)
     }
 
@@ -281,7 +293,10 @@ impl Guard {
                 Err(error) => return Err(error.into()),
             }
         }
-        let (required, forbidden) = if let Some(mode) = self.station {
+        let (required, forbidden) = if self.horizon {
+            ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
+            ("EXA_R10_NATIVE_HORIZON", "EXA_R10_NATIVE_WORLD")
+        } else if let Some(mode) = self.station {
             ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
             (mode.flag(), "EXA_R10_NATIVE_WORLD")
         } else if self.utility {
@@ -345,6 +360,17 @@ impl Guard {
             .open(self.user.join("world3d.bin.lock"))?;
         lock.try_lock()
             .context("World still locked after shutdown")?;
+        let _identity_lock = if self.horizon {
+            let file = fs::File::options()
+                .write(true)
+                .open(self.user.join("client.uuid.lock"))?;
+            ensure!(lock.metadata()?.len() == 0 && file.metadata()?.len() == 0);
+            file.try_lock()
+                .context("Identity still locked after shutdown")?;
+            Some(file)
+        } else {
+            None
+        };
         let data = if self.utility || self.station.is_some() {
             let client = fs::File::options()
                 .write(true)

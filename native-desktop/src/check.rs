@@ -1,5 +1,6 @@
 //! Build only under window-check. Route virtual events through Controls without touching system input queues.
 pub(crate) mod drops;
+pub(crate) mod horizon;
 pub(crate) mod industry;
 pub(crate) mod menu;
 pub(crate) mod station;
@@ -51,6 +52,7 @@ pub struct Check {
     station: Option<station::Driver>,
     operation: Option<station::operation::Driver>,
     drops: Option<drops::Driver>,
+    horizon: Option<horizon::Driver>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -63,13 +65,18 @@ enum Profile {
     Station,
     Operation,
     Drops,
+    Horizon,
 }
 
 fn launch_profile(
-    modes: [Option<&std::ffi::OsStr>; 7],
+    modes: [Option<&std::ffi::OsStr>; 8],
     args: &[std::ffi::OsString],
 ) -> Result<Profile> {
-    let [menu, world, industry, utility, station, operation, drops] = modes;
+    let [menu, world, industry, utility, station, operation, drops, horizon] = modes;
+    if let Some(value) = horizon {
+        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
+        return Ok(Profile::Horizon);
+    }
     if let Some(value) = drops {
         ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
         return Ok(Profile::Drops);
@@ -92,12 +99,13 @@ fn station_is_exclusive() {
         (4, Profile::Station),
         (5, Profile::Operation),
         (6, Profile::Drops),
+        (7, Profile::Horizon),
     ] {
-        let mut only = [None; 7];
+        let mut only = [None; 8];
         only[slot] = one;
         assert_eq!(launch_profile(only, &[]).unwrap(), profile);
         assert!(launch_profile(only, &["--demo".into()]).is_err());
-        for i in 0..7 {
+        for i in 0..8 {
             let mut mixed = only;
             mixed[i] = if i == slot { Some("0".as_ref()) } else { one };
             assert!(launch_profile(mixed, &[]).is_err());
@@ -179,9 +187,13 @@ impl Check {
                 env::var_os("EXA_R10_NATIVE_STATION").as_deref(),
                 env::var_os("EXA_R10_NATIVE_OPERATION").as_deref(),
                 env::var_os("EXA_R10_NATIVE_DROPS").as_deref(),
+                env::var_os("EXA_R10_NATIVE_HORIZON").as_deref(),
             ],
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
+        let horizon = (mode == Profile::Horizon)
+            .then(|| horizon::Driver::open(Path::new(&path)))
+            .transpose()?;
         let world = (mode == Profile::World)
             .then(|| world::Driver::open(Path::new(&path)))
             .transpose()?;
@@ -209,7 +221,11 @@ impl Check {
             .transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
         let seconds = match mode {
-            Profile::Industry | Profile::Utility | Profile::Station | Profile::Operation => 210,
+            Profile::Horizon
+            | Profile::Industry
+            | Profile::Utility
+            | Profile::Station
+            | Profile::Operation => 210,
             _ => 90,
         };
         let mut check = Self {
@@ -225,12 +241,16 @@ impl Check {
             station,
             operation,
             drops,
+            horizon,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(h) = &self.horizon {
+            return Ok(h.startup.clone());
+        }
         if let Some(driver) = &self.drops {
             return Ok(driver.files.startup.clone());
         }
@@ -304,6 +324,9 @@ impl Check {
     fn log_at_present(&mut self, value: serde_json::Value) -> Result<u128> {
         let us = self.start.elapsed().as_micros();
         let row = json!({"us":us,"data":value}).to_string();
+        if let Some(h) = &mut self.horizon {
+            h.account(row.len())?;
+        }
         if let Some(world) = &mut self.world {
             world.account(row.len())?;
         }
@@ -330,6 +353,7 @@ impl Check {
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
             Some(menu) => menu.shot(size)?,
+            None if self.horizon.is_some() => self.horizon.as_ref()?.shot?,
             None if self.drops.is_some() => self.drops.as_ref()?.shot()?,
             None if self.operation.is_some() => self.operation.as_ref()?.shot()?,
             None if self.station.is_some() => self.station.as_ref()?.shot()?,
@@ -451,6 +475,9 @@ impl Check {
             menu.report(controls, &self.out, &mut report)?;
         }
         self.world_report(controls, &mut report)?;
+        if let Some(h) = &mut self.horizon {
+            h.report(controls, &mut report)?;
+        }
         if let Some(driver) = &mut self.industry {
             driver.report(controls, &mut report)?;
         }

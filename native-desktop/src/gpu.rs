@@ -257,7 +257,13 @@ impl Graphics {
         } else {
             Horizon::Standard
         });
+        #[cfg(feature = "window-check")]
+        let measuring = std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some();
+        #[cfg(feature = "window-check")]
+        let started = measuring.then(Instant::now);
         let terrain = self.renderer.update(game)?;
+        #[cfg(feature = "window-check")]
+        let elapsed = started.map(|t| t.elapsed());
         #[cfg(feature = "window-check")]
         if std::env::var_os("EXA_R10_NATIVE_DROPS").is_some() {
             ground.ring = crate::check::drops::ring::Ring::sample(&terrain)?;
@@ -307,6 +313,10 @@ impl Graphics {
             ground.record(Default::default())?;
             (Default::default(), Some(seconds))
         };
+        #[cfg(feature = "window-check")]
+        let horizon = elapsed
+            .map(|time| crate::check::horizon::Sample::read(&terrain, &draws, time))
+            .transpose()?;
         let solid = draws.solid;
         #[cfg(windows)]
         let surface_frame = crate::materials::SurfaceFrame::new(self.materials_ready(), &draws);
@@ -353,6 +363,10 @@ impl Graphics {
         #[cfg(feature = "window-check")]
         let ui = {
             let mut ui = ui;
+            if let Some(sample) = horizon {
+                ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
+                ui.horizon = sample;
+            }
             let utility = std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some();
             if station || utility || std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
                 ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;

@@ -83,6 +83,8 @@ pub struct Renderer {
 #[derive(Debug, Default)]
 pub struct Draws {
     pub solid: usize,
+    /// Nonempty, frustum-visible distant terrain draws in the opaque pass.
+    pub distant: usize,
     /// Count actual terrain draws encoded with photo materials. Zero when culled, uninstalled or disabled.
     pub photo: usize,
     pub water: usize,
@@ -296,6 +298,10 @@ impl Renderer {
                 pass.set_vertex_buffer(0, s.buffer.slice(..));
                 pass.draw(s.solid, 0..1);
                 draws.solid += 1;
+                draws.distant += usize::from(matches!(
+                    s.ticket,
+                    exa_native_client::terrain::Ticket::Far { .. }
+                ));
                 draws.photo += usize::from(photo);
             }
             if !s.water.is_empty() {

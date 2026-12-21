@@ -73,6 +73,7 @@ fn run(
             && f.world.last_ack() > 0
             && station.upload.faces.len() == f.world.terrain.equipment.len();
         let ui = Overlay {
+            horizon: Default::default(),
             glyph_quads: 0,
             menu_drawn: matches!(flow, Flow::Home | Flow::Entering)
                 && output.consumed

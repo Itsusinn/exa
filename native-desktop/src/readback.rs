@@ -79,6 +79,7 @@ impl Readback {
         self.buffer.unmap();
         #[cfg(feature = "window-check")]
         let digest = (std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some()
+            || std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some()
             || std::env::var_os("EXA_R10_NATIVE_DROPS").is_some()
             || crate::check::station::active())
         .then(|| rgba_sha256(&data));

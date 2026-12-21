@@ -32,6 +32,8 @@ pub(crate) struct Overlay {
     pub drawing: crate::check::industry::Drawing,
     #[cfg(feature = "window-check")]
     pub surface_ready: bool,
+    #[cfg(feature = "window-check")]
+    pub horizon: crate::check::horizon::Sample,
 }
 
 #[cfg(feature = "window-check")]
@@ -140,6 +142,8 @@ impl Status {
             drawing: Default::default(),
             #[cfg(feature = "window-check")]
             surface_ready: false,
+            #[cfg(feature = "window-check")]
+            horizon: Default::default(),
             #[cfg(feature = "window-check")]
             hud_request: matches!(&request, Some(Request::Hud(_))),
             #[cfg(feature = "window-check")]

@@ -39,6 +39,8 @@ impl Layout {
         let mut meter_id = None;
         let mut plus = 0;
         let scale = out.full.pixels_per_point;
+        let survey =
+            panel == Panel::Journal && std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some();
         for clipped in &out.full.shapes {
             let Shape::Text(t) = &clipped.shape else {
                 continue;
@@ -57,6 +59,9 @@ impl Layout {
                 }
             }
             let tag = match text {
+                "/fly on" if survey => "/fly on",
+                "/tp -191.5 53 0.5" if survey => "/tp -191.5 53 0.5",
+                "/tp 192.5 88 16.5" if survey => "/tp 192.5 88 16.5",
                 "+" => {
                     plus += 1;
                     match (panel, plus) {

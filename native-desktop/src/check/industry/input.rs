@@ -41,7 +41,7 @@ pub(super) fn permitted(key: Key, panel: Panel, capture: Capture) -> bool {
     }
 }
 
-fn stroke(c: &mut Controls, key: Key, text: Option<&str>) -> Result<()> {
+pub(in crate::check) fn stroke(c: &mut Controls, key: Key, text: Option<&str>) -> Result<()> {
     let logical = match key {
         Key::Enter => Logical::Named(NamedKey::Enter),
         Key::PageUp => Logical::Named(NamedKey::PageUp),

@@ -133,6 +133,9 @@ fn isolated_environment_has_no_inherited_paths_or_game_settings() {
     let world = String::from_utf16(&environment(Mode::World, dir, "desk").unwrap()).unwrap();
     assert_ne!(world, raw);
     assert_eq!(world.replace("EXA_R10_NATIVE_WORLD=1\0", ""), raw);
+    let horizon = String::from_utf16(&environment(Mode::Horizon, dir, "desk").unwrap()).unwrap();
+    assert_ne!(horizon, raw);
+    assert_eq!(horizon.replace("EXA_R10_NATIVE_HORIZON=1\0", ""), raw);
     let industry = String::from_utf16(&environment(Mode::Industry, dir, "desk").unwrap()).unwrap();
     assert_ne!(industry, raw);
     assert_eq!(industry.replace("EXA_R10_NATIVE_INDUSTRY=1\0", ""), raw);
