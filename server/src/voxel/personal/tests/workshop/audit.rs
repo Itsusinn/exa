@@ -10,6 +10,10 @@ struct Stopped {
 
 impl Stopped {
     fn read(key: &str, prefix: &str, keys: &[&str]) -> Result<Self> {
+        Self::read_with_fleet(key, prefix, keys, 1)
+    }
+
+    fn read_with_fleet(key: &str, prefix: &str, keys: &[&str], vehicles: usize) -> Result<Self> {
         let raw = std::env::var(key)?;
         let n = raw.parse::<i64>()?;
         ensure!(n > 0 && raw == n.to_string());
@@ -36,7 +40,7 @@ impl Stopped {
         );
         let world = VoxelWorld::load(&path)?;
         ensure!(world.saved_players.len() == keys.len() && world.players.is_empty());
-        ensure!(world.frontier.fleet.all().len() == 1 && fs::read(&path)? == bytes);
+        ensure!(world.frontier.fleet.all().len() == vehicles && fs::read(&path)? == bytes);
         Ok(Self {
             dir,
             world,
@@ -91,6 +95,48 @@ impl Stopped {
         ensure!(self.world.frontier.fleet.snapshot().next_id == id + 1);
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "Read only after a successful rescue_pair run"]
+fn stopped_rescue() -> Result<()> {
+    let mut save = Stopped::read_with_fleet(
+        "EXA_RESCUE_RUN",
+        "m9j-world",
+        &["alice.uuid.lock", "bob.uuid.lock"],
+        0,
+    )?;
+    let owner = identity(&save.dir, "alice.uuid")?;
+    let helper = identity(&save.dir, "bob.uuid")?;
+    ensure!(owner != helper);
+    let [first, mut other]: [PlayerInventory; 2] =
+        rmp_serde::from_slice(&fs::read(save.dir.join("inventory.mpk"))?)?;
+    let w = &mut save.world;
+    let _a = join(w, 1, owner);
+    let _b = join(w, 2, helper);
+    for (id, generation) in [(1, 2), (2, 1)] {
+        let p = &w.players[&id];
+        let s = w.survival_view(p).context("Missing survival view")?;
+        ensure!(s.life.generation == generation && p.hp == 100);
+        ensure!(s.life.died_at.is_none() && s.death_cause.is_none() && s.remains.is_empty());
+    }
+    let tool = w.players[&1].inventory.slots[0].clone();
+    ensure!(tool != first.slots[0] && tool != other.slots[0]);
+    ensure!(tool
+        .as_ref()
+        .is_some_and(|v| v.item_id == "exa:crowbar" && v.instance.is_some()));
+    let mut expected = first.slots;
+    expected[3] = expected[0].take();
+    expected[0] = tool;
+    for (slot, qty) in [(1, 3), (2, 4), (8, 4)] {
+        expected[slot].as_mut().unwrap().quantity = qty;
+    }
+    other.slots[1].as_mut().unwrap().quantity += 1;
+    ensure!(
+        w.players[&1].inventory.slots == expected && w.players[&2].inventory.slots == other.slots
+    );
+    eprintln!("Restored generations 2 and 1, all 72 slots, both original tools and one new tool");
+    Ok(())
 }
 
 #[test]

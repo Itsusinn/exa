@@ -21,6 +21,7 @@ pub(super) struct Run {
     keys: Keys,
     pub(super) last: Instant,
     scroll: Option<Instant>,
+    pub(super) allow_death: bool,
     pub(super) circuit: Option<super::sandbox::Monitor>,
 }
 
@@ -169,6 +170,7 @@ impl Run {
             keys: Keys::default(),
             last: Instant::now(),
             scroll: None,
+            allow_death: false,
             circuit: None,
         })
     }
@@ -189,7 +191,7 @@ impl Run {
     pub(super) fn present(&mut self) -> Result<Layout> {
         let c = &mut self.c;
         let f = c.game.frame();
-        ensure!(!f.local_error && !f.demo && !f.world.dead());
+        ensure!(!f.local_error && !f.demo && (self.allow_death || !f.world.dead()));
         let menu = matches!(f.flow, Flow::Home | Flow::Entering);
         let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
         out.full.textures_delta.clear();

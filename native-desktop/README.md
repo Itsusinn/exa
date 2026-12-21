@@ -323,6 +323,23 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 实测 `1797887911126`，玩家 1 取得木板，玩家 2 重新检查后上车，输入确认从 126 到 178，待确认项清零。两端停车位置均为 [16.5, 7, 15.112501]，下车后修订 51。服务端只读复核前后 40 项清单一致。覆盖本机 TLS QUIC 和 1280×800、1 倍缩放的 CPU 布局，未覆盖弱网及双实窗。
 
+### 双进程失温、遗物救援与继任
+
+沿用上节的独立服务端构建和隔离环境，用新编号逐条执行，每步应恰好通过一项。两个测试客户端由父测试启动，不单独调用 `rescue_participant`。
+
+```powershell
+$env:EXA_RESCUE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::rescue::prepare_rescue -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::rescue::rescue_pair -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_rescue -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[冷区夹具](../server/src/voxel/personal/tests/workshop/rescue.rs)在 `target/m9j-world-<编号>` 创建两个身份，用体温积分将第一名角色降到重度失温，设置生命值 4。第二人的背包只够再装一份口粮。另有非忽略测试将部分拾取后的世界保存并从磁盘重开，验证第一人仍在等待继任、第二人看不到死因，提交两次原代继任也只产生一名新角色。
+
+[独立客户端](src/ui/world/tests/station/workshop/rescue.rs)执行 V 刷新、死亡关闭面板和释放光标、G 部分拾取、满包再取和死者重连。重连后旧按钮请求应失效，重新点击创建下一代，在轮询新快照前再次点击应无请求。第二代主动捕获后取回余物，双方都应看到遗物消失。再次按 G 不得增加背包修订。[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)用两份初始背包逐格核对两代的三根撬棍、口粮、饮水和绷带。
+
+实测 `1797888896462` 用时 13.75 秒。第二人取一份口粮后仍有四格遗物，继任者最终有两根撬棍、三份口粮、四份饮水和四份绷带。三把锁释放，停服复核前后 35 项清单一致。另用 `1797888790887` 复验共用的[双进程启动器](src/ui/world/tests/station/workshop/pair.rs)，货格与驾驶座争用及停服审计通过。两条路线覆盖独立服务端、本机 TLS QUIC、虚拟输入和 CPU 布局。双实窗的字形遮挡与像素仍待核对。
+
 ### 居民委托、公告与重新连接
 
 沿用工坊的独立服务端构建、隔离环境和单次运行约束。先准备一份未接委托、初始背包和一辆脚踏车。每个命令只运行一项。

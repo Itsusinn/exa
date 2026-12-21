@@ -1,6 +1,8 @@
 //! Replay the survival workshop through production UI dispatch against an independent server.
 mod contest;
+mod pair;
 mod relief;
+mod rescue;
 mod service;
 mod trader;
 
