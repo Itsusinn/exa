@@ -14,18 +14,22 @@ impl Controls {
         dpi: f64,
         pointer: &impl Pointer,
     ) {
-        self.ui.sync(&self.game.frame());
-        let consumed = self.ui.event(event);
+        self.sync_ui(pointer);
+        let consumed = self.ui.event(event, self.game.capture());
         keys.translate(event, dpi, |event, skip| {
             self.send(event, skip || consumed, pointer)
         });
     }
 
     pub fn pause(&mut self, pointer: &impl Pointer) {
-        self.ui.sync(&self.game.frame());
+        self.sync_ui(pointer);
+        if self.ui.modal() {
+            return;
+        }
         if let Some(ui) = self.ui.menu.pause() {
             let effects = self.game.set_ui(ui);
             self.apply(effects, pointer);
+            self.sync_ui(pointer);
             self.ui.audio(&self.game.frame(), Some(Cue::Click));
         }
     }
@@ -97,7 +101,7 @@ impl Controls {
             let effects = self.game.menu_presented();
             self.apply(effects, pointer);
         }
-        self.ui.sync(&self.game.frame());
+        self.sync_ui(pointer);
         closing
     }
 }

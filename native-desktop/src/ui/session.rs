@@ -1,5 +1,5 @@
 //! 窗口持有一个上下文和一份设置原文，切换场景时保留两者及绘制器的字形图集。
-use super::{input::Input, platform::Platform};
+use super::{input::Input, platform::Platform, world::World};
 use crate::sound::Sound;
 use exa_native_client::{
     audio::Cue,
@@ -17,11 +17,12 @@ pub(crate) struct Status {
     pub file: SettingsFile,
     pub platform: Platform,
     pub input: Input,
+    pub(super) world: World,
     features: Features,
     pub sound: Sound,
     start: Instant,
-    focused: bool,
-    blocked: bool,
+    pub(super) focused: bool,
+    pub(super) blocked: bool,
     title: String,
     notice: String,
 }
@@ -36,6 +37,7 @@ impl Status {
             file,
             platform: Platform::new(mode),
             input: Input::default(),
+            world: World::default(),
             start: Instant::now(),
             focused: false,
             blocked: false,
@@ -53,7 +55,6 @@ impl Status {
         game: &Controller,
         elapsed: f32,
     ) -> Option<weather::Projection<'_>> {
-        self.sync(&game.frame());
         let options = weather::Options {
             features: &self.features,
             settings: &self.file.values,
@@ -95,8 +96,9 @@ impl Status {
             Flow::Exited => "退出",
             Flow::World if self.menu.visible() => "游戏菜单",
             Flow::World if f.world.dead() => "角色已死亡",
-            Flow::World if capture == Capture::Captured => "按 Esc 打开菜单",
-            Flow::World => "左击画面控制视角",
+            Flow::World if self.modal() => "行动记录 · 按 Esc 返回游戏",
+            Flow::World if capture == Capture::Captured => "Tab 行动记录 · Esc 游戏菜单",
+            Flow::World => "左击画面控制视角 · Tab 行动记录",
         };
         let next = format!("exa · {hint}  {}  {}", f.status, self.notice);
         if next != self.title {
@@ -127,17 +129,21 @@ impl Status {
     }
 
     pub fn editing(&self) -> bool {
-        self.focused && self.menu.ui().focus == Focus::Text
+        self.focused
+            && if self.menu.visible() {
+                self.menu.ui().focus == Focus::Text
+            } else {
+                self.world.ui.focus == Focus::Chat
+            }
     }
 
     pub fn consumes(&self) -> bool {
-        self.menu.visible() || self.blocked || !self.focused
+        self.menu.visible() || self.modal() || self.blocked || !self.focused
     }
 
-    pub fn event(&mut self, event: &WindowEvent) -> bool {
+    pub fn event(&mut self, event: &WindowEvent, capture: Capture) -> bool {
         if self.focused
-            && !self.blocked
-            && (self.menu.visible()
+            && (!self.blocked && (self.menu.visible() || self.modal())
                 || matches!(
                     event,
                     WindowEvent::ModifiersChanged(_)
@@ -153,21 +159,24 @@ impl Status {
         ) {
             self.notice.clear();
         }
-        self.consumes()
+        self.consumes() || self.hit(event, capture)
     }
 
-    pub fn run(&mut self, frame: &Frame<'_>, size: [u32; 2], dpi: f64) -> Output {
-        self.sync(frame);
+    pub(super) fn raw(&mut self, size: [u32; 2], dpi: f64) -> egui::RawInput {
         let scale = theme::pixels_per_point(self.file.values.scale, size, dpi as f32);
-        let raw = self.input.take(
+        self.input.take(
             size,
             scale,
             self.focused,
             self.start.elapsed().as_secs_f64(),
-        );
+        )
+    }
+
+    pub fn run(&mut self, frame: &Frame<'_>, size: [u32; 2], dpi: f64) -> Output {
+        self.sync(frame);
+        let raw = self.raw(size, dpi);
         let previous = self.menu.panel();
-        // HUD、聊天和领域面板共用此帧。布局可能重入，命令在呈现后统一处理。
-        let output = self.menu.run_with(&self.context, raw, frame, |_| {});
+        let output = self.menu.run(&self.context, raw, frame);
         if previous != self.menu.panel() {
             self.input.reset(&self.context);
         }

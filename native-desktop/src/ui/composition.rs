@@ -1,12 +1,13 @@
 //! 获取交换链纹理后才运行 egui。空帧也交给绘制器处理图集释放。
 use super::Status;
 use anyhow::Result;
-use exa_native_client::{Flow, Frame};
-use exa_native_ui::{painter::Painter, Output};
+use exa_native_client::{Controller, Flow};
+use exa_native_ui::{hud::Request, painter::Painter, Output};
 use wgpu as w;
 
 pub(crate) struct Overlay {
     pub output: Output,
+    pub request: Option<Request>,
     pub menu_drawn: bool,
     #[cfg(feature = "window-check")]
     pub page: exa_native_client::input::Panel,
@@ -21,7 +22,7 @@ pub(crate) struct Overlay {
 impl Status {
     pub fn draw(
         &mut self,
-        frame: Frame<'_>,
+        game: &Controller,
         painter: &mut Painter,
         encoder: &mut w::CommandEncoder,
         color: &w::TextureView,
@@ -35,8 +36,8 @@ impl Status {
             self.menu.focused_label(),
             self.file.values.scale,
         );
-        let mut output = self.run(&frame, size, dpi);
-        let menu_drawn = matches!(frame.flow, Flow::Home | Flow::Entering)
+        let (mut output, request) = self.layout(game, size, dpi);
+        let menu_drawn = matches!(game.frame().flow, Flow::Home | Flow::Entering)
             && output.consumed
             && !output.full.shapes.is_empty();
         #[cfg(feature = "window-check")]
@@ -44,6 +45,7 @@ impl Status {
         painter.paint(&self.context, &mut output.full, encoder, color)?;
         Ok(Overlay {
             output,
+            request,
             menu_drawn,
             #[cfg(feature = "window-check")]
             page,

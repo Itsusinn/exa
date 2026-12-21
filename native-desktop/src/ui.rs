@@ -6,6 +6,7 @@ mod platform;
 mod session;
 #[cfg(test)]
 mod tests;
+mod world;
 
 pub(crate) use composition::Overlay;
 pub(crate) use session::Status;

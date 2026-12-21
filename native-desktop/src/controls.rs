@@ -6,6 +6,7 @@ use exa_native_client::{
     inventory::Shortcut,
     Command, Controller, Flow,
 };
+use exa_native_ui::hud::Open;
 use winit::window::{CursorGrabMode, Window};
 
 #[cfg(test)]
@@ -59,6 +60,7 @@ impl Controls {
         self.ui.focus(focused);
         let effects = self.game.focus(focused);
         self.apply(effects, pointer);
+        self.sync_ui(pointer);
         if !focused {
             self.restore(pointer);
         }
@@ -120,6 +122,14 @@ impl Controls {
                 }
             } else if intent.command == Action::Open(Panel::Pause) {
                 self.pause(pointer);
+            } else if intent.command == Action::StartCommand {
+                self.journal(intent.scope, Open::Slash, pointer);
+            } else if matches!(
+                intent.command,
+                Action::Open(Panel::Inventory | Panel::Journal)
+            ) {
+                // 背包接入前由 Tab 临时直达记录，离线也能只读查看。
+                self.journal(intent.scope, Open::Journal, pointer);
             } else {
                 self.ui
                     .warn(format!("此操作的界面尚未接入 {:?}", intent.command));

@@ -233,7 +233,7 @@ impl Graphics {
             (0, Some(seconds))
         };
         let ui = overlay.draw(
-            game.frame(),
+            game,
             &mut self.painter,
             &mut encoder,
             &color,

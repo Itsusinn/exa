@@ -31,7 +31,7 @@ impl Status {
     }
 }
 
-struct Forbidden;
+pub(super) struct Forbidden;
 impl Pointer for Forbidden {
     fn grab(&self) -> Result<(), String> {
         panic!("虚拟路径请求系统捕获")
@@ -42,14 +42,14 @@ impl Pointer for Forbidden {
     }
 }
 
-struct Driver {
+pub(super) struct Driver {
     start: Startup,
-    controls: Controls,
+    pub(super) controls: Controls,
     keys: Keys,
 }
 
 impl Driver {
-    fn new(args: &[&str]) -> Self {
+    pub(super) fn new(args: &[&str]) -> Self {
         static ID: AtomicU64 = AtomicU64::new(0);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -90,25 +90,26 @@ impl Driver {
         driver
     }
 
-    fn layout(&mut self) -> Output {
+    pub(super) fn layout(&mut self) -> Output {
         let c = &mut self.controls;
-        let mut out = c.ui.run(&c.game.frame(), [1280, 800], 1.);
+        let (mut out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+        assert!(request.is_none());
         // CPU 检查没有绘制设备，显式丢弃纹理更新，不将布局计作呈现。
         out.full.textures_delta.clear();
         out
     }
 
-    fn finish(&mut self, out: Output) -> bool {
+    pub(super) fn finish(&mut self, out: Output) -> bool {
         self.controls.finish_ui(out, false, None, &Forbidden)
     }
 
-    fn idle(&mut self) {
+    pub(super) fn idle(&mut self) {
         let out = self.layout();
         assert_eq!(out.action, None);
         assert!(!self.finish(out));
     }
 
-    fn stroke(&mut self, key: Logical, text: Option<&str>, mods: ModifiersState) {
+    pub(super) fn stroke(&mut self, key: Logical, text: Option<&str>, mods: ModifiersState) {
         let ui = &mut self.controls.ui;
         let editing = ui.editing();
         ui.input.modifiers(mods);
@@ -119,17 +120,17 @@ impl Driver {
         ui.input.modifiers(ModifiersState::empty());
     }
 
-    fn key(&mut self, key: NamedKey) {
+    pub(super) fn key(&mut self, key: NamedKey) {
         self.stroke(Logical::Named(key), None, ModifiersState::empty());
         let out = self.layout();
         assert!(!self.finish(out));
     }
 
-    fn window(&mut self, event: WindowEvent) {
+    pub(super) fn window(&mut self, event: WindowEvent) {
         self.controls.route(&event, &mut self.keys, 1., &Forbidden);
     }
 
-    fn click(&mut self) {
+    pub(super) fn click(&mut self) {
         for state in [ElementState::Pressed, ElementState::Released] {
             self.window(WindowEvent::MouseInput {
                 device_id: DeviceId::dummy(),

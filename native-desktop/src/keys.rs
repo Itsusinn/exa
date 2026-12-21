@@ -143,8 +143,8 @@ impl Composition {
 
     pub fn key_text(&mut self, text: &str) -> bool {
         !self.active
-            && self.commit.take().as_deref() != Some(text)
             && !text.chars().any(char::is_control)
+            && self.commit.take().as_deref() != Some(text)
     }
 
     pub fn ime(&mut self, ime: &Ime) -> Option<ImeEvent> {
@@ -258,8 +258,11 @@ mod tests {
             }
         }
         assert_eq!(text, "中");
+        assert!(!keys.key_text("\r"));
         assert!(!keys.key_text("中"));
         assert!(keys.key_text("中"));
-        assert!(!keys.key_text("\r"));
+        let _ = keys.ime(&Ime::Commit("中".into()));
+        keys.end_batch();
+        assert!(keys.key_text("中"));
     }
 }

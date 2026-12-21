@@ -1,0 +1,277 @@
+//! 复用桌面输入和控制器。仅布局，不呈现、不启动连接。
+use super::*;
+use crate::ui::tests::{Driver, Forbidden};
+use exa_native_client::{
+    input::{Edge, Event, Key},
+    CommandError,
+};
+use winit::{
+    dpi::PhysicalPosition,
+    event::{DeviceId, Ime},
+    keyboard::{Key as Logical, ModifiersState, NamedKey},
+};
+
+fn label(out: &Output, expected: &str) -> Option<egui::Pos2> {
+    out.full.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.text().contains(expected) => {
+            Some(t.pos + t.galley.size() * 0.5)
+        }
+        _ => None,
+    })
+}
+
+fn point(d: &mut Driver, p: egui::Pos2, scale: f32) {
+    d.window(WindowEvent::CursorMoved {
+        device_id: DeviceId::dummy(),
+        position: PhysicalPosition::new(f64::from(p.x * scale), f64::from(p.y * scale)),
+    });
+}
+
+fn edge(c: &mut Controls, key: Key, edge: Edge) {
+    c.send(
+        Event::Key {
+            physical: key,
+            logical: key,
+            edge,
+            modifiers: Default::default(),
+        },
+        c.ui.consumes(),
+        &Forbidden,
+    );
+}
+
+#[test]
+fn scaled_hud_blocks_capture_only_under_a_free_pointer() {
+    let mut d = Driver::new(&["--demo"]);
+    let c = &mut d.controls;
+    let (mut out, request) = c.ui.layout(&c.game, [2560, 1600], 2.);
+    assert!(request.is_none());
+    assert_eq!(out.full.pixels_per_point, 2.);
+    let hp = label(&out, "HP ").unwrap();
+    assert!(label(&out, "离线漫游").is_some());
+    out.full.textures_delta.clear();
+    d.finish(out);
+    point(&mut d, hp, 2.);
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    point(&mut d, egui::pos2(300., 300.), 2.);
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    point(&mut d, hp, 2.);
+    let press = WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state: winit::event::ElementState::Pressed,
+        button: winit::event::MouseButton::Left,
+    };
+    assert!(d.controls.ui.hit(&press, Capture::Free));
+    assert!(!d.controls.ui.hit(&press, d.controls.game.capture()));
+}
+
+#[test]
+fn read_only_journal_releases_play_and_owns_the_last_batch() {
+    let mut d = Driver::new(&["--demo"]);
+    d.click();
+    edge(&mut d.controls, Key::W, Edge::Press);
+    edge(&mut d.controls, Key::Tab, Edge::Press);
+    edge(&mut d.controls, Key::Tab, Edge::Release);
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    assert!(d.controls.ui.modal() && !d.controls.ui.editing());
+    let out = d.layout();
+    assert!(label(&out, "离线漫游不可发送消息").is_some());
+    let back = label(&out, "返回背包").unwrap();
+    let scale = out.full.pixels_per_point;
+    d.finish(out);
+    for key in [NamedKey::Enter, NamedKey::PageUp, NamedKey::PageDown] {
+        d.key(key);
+        assert!(d.controls.ui.modal());
+    }
+    edge(&mut d.controls, Key::W, Edge::Release);
+    point(&mut d, back, scale);
+    d.click();
+    d.idle();
+    assert!(!d.controls.ui.modal());
+    assert_eq!(d.controls.ui.world.ui.panel, Panel::None);
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    d.idle();
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    let c = &mut d.controls;
+    // 初始落地会微调高度，W 只影响水平位移。
+    let horizontal = |c: &Controls| {
+        let [x, _, z] = c.game.frame().world.body.position;
+        [x, z]
+    };
+    let step = |c: &mut Controls| {
+        let effects = c.game.tick(0.08);
+        c.apply(effects, &Forbidden);
+        horizontal(c)
+    };
+    let at = horizontal(c);
+    assert_eq!(step(c), at);
+    edge(c, Key::W, Edge::Press);
+    let moved = step(c);
+    assert_ne!(moved, at);
+    edge(c, Key::W, Edge::Release);
+    assert_eq!(step(c), moved);
+    edge(c, Key::Tab, Edge::Press);
+    edge(c, Key::Tab, Edge::Release);
+    d.idle();
+    d.key(NamedKey::Escape);
+    assert!(!d.controls.ui.modal() && !d.controls.ui.menu.visible());
+    d.idle();
+    edge(&mut d.controls, Key::Escape, Edge::Press);
+    edge(&mut d.controls, Key::Escape, Edge::Release);
+    let pause = d.layout();
+    assert_eq!(d.controls.ui.menu.panel(), Panel::Pause);
+    assert!(label(&pause, "HP ").is_none());
+    d.finish(pause);
+    d.key(NamedKey::Enter);
+    let play = d.layout();
+    assert!(label(&play, "HP ").is_some());
+    d.finish(play);
+}
+
+#[test]
+fn blur_and_disconnect_clear_the_modal_without_a_layout() {
+    let mut d = Driver::new(&["--demo"]);
+    let c = &mut d.controls;
+    let old = c.game.frame().scope;
+    c.journal(old, Open::Journal, &Forbidden);
+    assert!(c.ui.modal());
+    c.focus(false, &Forbidden);
+    assert!(!c.ui.modal());
+    c.focus(true, &Forbidden);
+    d.idle();
+    let c = &mut d.controls;
+    c.journal(old, Open::Journal, &Forbidden);
+    assert!(!c.ui.modal());
+    c.journal(c.game.frame().scope, Open::Journal, &Forbidden);
+    assert!(c.ui.modal());
+    let effects = c.game.disconnect();
+    c.apply(effects, &Forbidden);
+    c.sync_ui(&Forbidden);
+    assert!(!c.ui.modal() && !c.ui.editing());
+    assert_eq!(c.ui.menu.panel(), Panel::Home);
+}
+
+// 只读连接标记使同一个离线模型可以布局输入框。控制器始终离线，不可发送。
+fn connected(game: &Controller, source: u64) -> Frame<'_> {
+    Frame {
+        demo: false,
+        connected: true,
+        frontier_source: Some(source),
+        ..game.frame()
+    }
+}
+
+fn chat(c: &mut Controls) -> (Output, Option<Request>) {
+    let frame = connected(&c.game, 10);
+    assert!(c.ui.sync_world(&frame).is_none());
+    let raw = c.ui.raw([1280, 800], 1.);
+    let (mut output, request) = c.ui.world_pass(&c.game, &frame, raw);
+    output.full.textures_delta.clear();
+    (output, request)
+}
+
+#[test]
+fn seat_wait_discards_unpainted_text_and_ime_before_reopening() {
+    let mut d = Driver::new(&["--demo"]);
+    let open = |c: &mut Controls| {
+        let f = connected(&c.game, 10);
+        assert!(c.ui.sync_world(&f).is_none());
+        let ui = c.ui.open(&f, f.scope, Open::Journal).unwrap();
+        let effects = c.game.set_ui(ui);
+        c.apply(effects, &Forbidden);
+        let (out, request) = chat(c);
+        assert!(request.is_none() && label(&out, "输入消息").is_some());
+    };
+    open(&mut d.controls);
+    d.stroke(
+        Logical::Character("x".into()),
+        Some("x"),
+        ModifiersState::empty(),
+    );
+    let c = &mut d.controls;
+    let ime = WindowEvent::Ime(Ime::Preedit("lin".into(), None));
+    assert!(c.ui.event(&ime, c.game.capture()));
+    assert!(c.ui.input.composition.active);
+    let pending = Frame {
+        seat_pending: true,
+        ..connected(&c.game, 10)
+    };
+    let close = c.ui.sync_world(&pending).unwrap();
+    assert!(c.ui.open(&pending, pending.scope, Open::Journal).is_none());
+    assert!(!c.ui.input.composition.active && !c.ui.editing());
+    let effects = c.game.set_ui(close);
+    c.apply(effects, &Forbidden);
+    open(c);
+}
+
+#[test]
+fn chat_ime_and_shortcuts_stay_local_and_old_request_expires() {
+    let mut d = Driver::new(&["--demo"]);
+    let c = &mut d.controls;
+    let f = connected(&c.game, 10);
+    assert!(c.ui.sync_world(&f).is_none());
+    let ui = c.ui.open(&f, f.scope, Open::Slash).unwrap();
+    let effects = c.game.set_ui(ui);
+    c.apply(effects, &Forbidden);
+    assert!(c.ui.editing() && c.ui.consumes());
+    // 打开至第一帧间输入的文字也要保留。
+    assert!(c.ui.sync_world(&connected(&c.game, 10)).is_none());
+    let slot = c.game.frame().world.inventory.selected;
+    let plain = ModifiersState::empty();
+    for (name, key) in [
+        ("w", Key::W),
+        ("a", Key::A),
+        ("s", Key::S),
+        ("d", Key::D),
+        ("3", Key::Digit(3)),
+        (" ", Key::Space),
+        ("g", Key::G),
+    ] {
+        d.stroke(Logical::Character(name.into()), Some(name), plain);
+        edge(&mut d.controls, key, Edge::Press);
+        edge(&mut d.controls, key, Edge::Release);
+    }
+    let c = &mut d.controls;
+    assert_eq!(c.game.frame().world.inventory.selected, slot);
+    let (out, request) = chat(c);
+    assert!(request.is_none() && label(&out, "/wasd3 g").is_some());
+    assert!(label(&out, "//").is_none());
+    let ime = |c: &mut Controls, event| {
+        assert!(c.ui.event(&WindowEvent::Ime(event), c.game.capture()));
+    };
+    ime(c, Ime::Preedit("lin".into(), Some((3, 3))));
+    let (out, request) = chat(c);
+    assert!(request.is_none() && label(&out, "/wasd3 glin").is_some());
+    ime(c, Ime::Commit("林".into()));
+    d.stroke(Logical::Character("林".into()), Some("林"), plain);
+    d.stroke(Logical::Named(NamedKey::Enter), None, plain);
+    let (out, request) = chat(&mut d.controls);
+    assert!(request.is_none() && label(&out, "/wasd3 g林").is_some());
+    assert!(label(&out, "//").is_none() && label(&out, "林林").is_none());
+    d.stroke(Logical::Named(NamedKey::PageUp), None, plain);
+    d.stroke(Logical::Named(NamedKey::Enter), None, plain);
+    let c = &mut d.controls;
+    c.ui.context.on_end_pass(
+        "聊天重排",
+        std::sync::Arc::new(|ui| {
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("测试");
+            }
+        }),
+    );
+    let (out, request) = chat(c);
+    assert_eq!(out.full.platform_output.num_completed_passes, 2);
+    let request = request.unwrap();
+    let close = c.ui.sync_world(&connected(&c.game, 11)).unwrap();
+    let effects = c.game.set_ui(close);
+    c.apply(effects, &Forbidden);
+    assert!(!c.ui.editing() && !c.ui.modal());
+    let effects = request.dispatch(&mut c.ui.world.hud, &mut c.game);
+    assert_eq!(effects.dispatch, Some(Err(CommandError::Stale)));
+    c.apply(effects, &Forbidden);
+    assert!(!c.game.frame().connected);
+}

@@ -132,6 +132,9 @@ impl App {
         if native {
             self.controls
                 .focus(window.has_focus(), &SystemPointer(&window));
+        } else if self.capture.is_some() {
+            // 自动截图只设置虚拟焦点，以便世界截图包括 HUD。
+            self.controls.focus(true, &SystemPointer(&window));
         }
         Ok(())
     }
@@ -180,6 +183,10 @@ impl App {
             let count = self.gpu.as_ref().context("缺少图形设备")?.count;
             self.closing |= check.menu_presented(window, &mut self.controls, &frame, ui, count)?;
             return Ok(());
+        }
+        if let Some(request) = ui.request {
+            self.controls
+                .dispatch_world(request, &SystemPointer(window));
         }
         self.closing |= self.controls.finish_ui(
             ui.output,
@@ -234,6 +241,7 @@ impl App {
         };
         let effects = self.controls.game.tick(elapsed);
         self.controls.apply(effects, &pointer);
+        self.controls.sync_ui(&pointer);
         self.controls.ui.environment(&self.controls.game, elapsed);
         let f = self.controls.game.frame();
         match shutdown(f.flow, self.closing, f.local_error) {
@@ -397,7 +405,6 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        self.controls.ui.input.composition.end_batch();
         self.drive(events);
     }
 

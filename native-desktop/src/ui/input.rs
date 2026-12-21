@@ -22,6 +22,13 @@ pub(crate) struct Input {
 }
 
 impl Input {
+    /// 与上一次布局使用同一倍率，物理坐标保留到取事件时才换算。
+    pub(super) fn pointer(&self) -> Option<Pos2> {
+        self.cursor
+            .filter(|_| self.scale > 0.)
+            .map(|p| (p.to_vec2() / self.scale).to_pos2())
+    }
+
     pub fn take_copy(&mut self) -> bool {
         std::mem::take(&mut self.copy_requested)
     }
@@ -186,6 +193,8 @@ impl Input {
     }
 
     pub fn take(&mut self, [w, h]: [u32; 2], scale: f32, focused: bool, time: f64) -> RawInput {
+        // 一帧前可经历多次 winit 等待。到真正取走输入时才结束提交回显去重。
+        self.composition.end_batch();
         let mut events = std::mem::take(&mut self.events);
         if self.scale != scale {
             self.scale = scale;
