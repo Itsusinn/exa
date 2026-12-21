@@ -1,0 +1,13 @@
+[package]
+name = "exa-native-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exa-client = { path = "../client" }
+exa-client-core = { path = "../client-core" }
+exa-protocol = { path = "../protocol" }
+
+[dev-dependencies]
+exa-simulation = { path = "../simulation" }

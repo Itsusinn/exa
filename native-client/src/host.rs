@@ -1,0 +1,389 @@
+use exa_client::{
+    movement::Movement,
+    session::{FrontierEvents, Interaction, Model, PageTurn, Session, SubmitError, VehicleClick},
+};
+use exa_client_core::voxel::WorldPhase;
+use exa_protocol::{CharacterLife, GameMode, PlayerInput};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[cfg(test)]
+mod tests;
+
+pub enum Destination {
+    Demo,
+    Singleplayer {
+        save: PathBuf,
+        name: String,
+        mode: GameMode,
+    },
+    Multiplayer {
+        address: String,
+        name: String,
+        certificate: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Flow {
+    #[default]
+    Home,
+    Entering,
+    World,
+    Stopping,
+    Exited,
+}
+
+#[derive(Default)]
+enum AfterStop {
+    #[default]
+    Home,
+    Enter(Destination),
+    Exit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Boundary {
+    generation: u64,
+    phase: WorldPhase,
+    life: Option<CharacterLife>,
+}
+
+/// 采样输入和绘制按钮时保存。失焦、换座、换角色或切换世界后旧值失效。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scope(u64);
+
+impl Default for Scope {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// 仅在下一次修改 Host 前有效。地面物品借用 world.ground_items()。
+pub struct Frame<'a> {
+    pub flow: Flow,
+    pub scope: Scope,
+    pub generation: u64,
+    pub world: &'a Model,
+    pub render_position: [f32; 3],
+    pub rotation: [f32; 2],
+    pub seat_pending: bool,
+    pub frontier_source: Option<u64>,
+    pub status: &'a str,
+    pub connected: bool,
+    pub demo: bool,
+    pub local_running: bool,
+    pub shutdown_pending: bool,
+    pub local_error: bool,
+}
+
+pub enum Command {
+    Chat(String),
+    EditBlock { yaw: f32, pitch: f32, place: bool },
+    NewCharacter,
+    Vehicle(u64, VehicleClick),
+    Resident(u64, Interaction),
+    Page(u64, PageTurn),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommandError {
+    Stale,
+    Unavailable,
+    InvalidRotation,
+    UnreadReply,
+    Frontier(SubmitError),
+}
+
+#[derive(Default)]
+pub struct Host {
+    session: Session,
+    movement: Movement,
+    flow: Flow,
+    after_stop: AfterStop,
+    scope: Scope,
+    rotation: [f32; 2],
+    attack: bool,
+    pickup: bool,
+    events: FrontierEvents,
+}
+
+impl Host {
+    pub fn frame(&self) -> Frame<'_> {
+        let s = &self.session;
+        Frame {
+            flow: self.flow,
+            scope: self.scope,
+            generation: s.generation,
+            world: &s.model,
+            render_position: self.movement.position(),
+            rotation: self.rotation,
+            seat_pending: self.seat_pending(),
+            frontier_source: s.frontier_source(),
+            status: &s.status,
+            connected: s.connected(),
+            demo: s.demo(),
+            local_running: s.local_running(),
+            shutdown_pending: s.shutdown_pending(),
+            local_error: s.local_error,
+        }
+    }
+
+    pub fn set_identity_path(&mut self, path: PathBuf) -> bool {
+        if self.flow != Flow::Home {
+            return false;
+        }
+        self.session.identity_path = path;
+        true
+    }
+
+    pub fn enter(&mut self, destination: Destination) {
+        self.stop(AfterStop::Enter(destination));
+    }
+
+    /// 同时用于取消登录和取消排队中的世界切换。
+    pub fn disconnect(&mut self) {
+        self.stop(AfterStop::Home);
+    }
+
+    /// 调用后继续 tick，直到 Exited 或保存失败返回 Home。
+    pub fn request_exit(&mut self) {
+        self.stop(AfterStop::Exit);
+    }
+
+    fn stop(&mut self, next: AfterStop) {
+        if self.flow == Flow::Exited || matches!(self.after_stop, AfterStop::Exit) {
+            return;
+        }
+        self.after_stop = next;
+        if self.flow == Flow::Stopping {
+            return;
+        }
+        if self.flow != Flow::Home {
+            self.session.disconnect();
+            self.reset_world();
+            self.flow = Flow::Stopping;
+        }
+        self.finish_stop();
+    }
+
+    fn finish_stop(&mut self) {
+        if self.session.local_running() || self.session.shutdown_pending() {
+            return;
+        }
+        let next = std::mem::take(&mut self.after_stop);
+        // 先显示保存错误。回到首页后允许玩家再次主动退出。
+        if self.flow == Flow::Stopping && self.session.local_error {
+            self.flow = Flow::Home;
+            return;
+        }
+        match next {
+            AfterStop::Home => self.flow = Flow::Home,
+            AfterStop::Exit => self.flow = Flow::Exited,
+            AfterStop::Enter(destination) => {
+                match destination {
+                    Destination::Demo => self.session.load_demo(),
+                    Destination::Singleplayer { save, name, mode } => {
+                        self.session.name = name;
+                        self.session.start_singleplayer_mode(save, mode);
+                    }
+                    Destination::Multiplayer {
+                        address,
+                        name,
+                        certificate,
+                    } => {
+                        self.session.address = address;
+                        self.session.name = name;
+                        self.session.certificate = certificate;
+                        self.session.connect();
+                    }
+                }
+                self.reset_world();
+                self.update_flow();
+            }
+        }
+    }
+
+    fn update_flow(&mut self) {
+        self.flow = if self.session.model.ready {
+            Flow::World
+        } else if self.session.shutdown_pending() {
+            Flow::Stopping
+        } else if self.session.connected() || self.session.local_running() {
+            Flow::Entering
+        } else {
+            Flow::Home
+        };
+    }
+
+    fn reset_world(&mut self) {
+        self.release_controls();
+        self.events = FrontierEvents::default();
+        self.rotation = self.session.model.spawn_rotation;
+        self.movement = Movement::default();
+        self.movement.sync(&self.session);
+    }
+
+    /// 失焦或 UI 接管时立即调用，即使下一帧之前已恢复焦点。
+    pub fn release_controls(&mut self) {
+        self.scope = Scope::default();
+        self.attack = false;
+        self.pickup = false;
+    }
+
+    fn boundary(&self) -> Boundary {
+        let model = &self.session.model;
+        Boundary {
+            generation: self.session.generation,
+            phase: model.phase(),
+            life: model.survival.as_ref().map(|s| s.life),
+        }
+    }
+
+    fn seat_pending(&self) -> bool {
+        self.session
+            .model
+            .online()
+            .and_then(|s| s.transfer())
+            .is_some_and(|t| !t.allows_input())
+    }
+
+    /// 每显示帧调用一次。None 保持视角并发送中性输入，F/G 只传按下边沿。
+    pub fn tick(&mut self, elapsed: f32, controls: Option<(Scope, PlayerInput)>) {
+        if matches!(self.flow, Flow::Home | Flow::Exited) {
+            return;
+        }
+        let before = self.boundary();
+        let paused = self.seat_pending();
+        self.session.tick();
+        if self.flow == Flow::Stopping {
+            self.finish_stop();
+            return;
+        }
+        self.update_flow();
+        self.advance(before, paused, elapsed, controls);
+    }
+
+    fn advance(
+        &mut self,
+        before: Boundary,
+        paused: bool,
+        elapsed: f32,
+        controls: Option<(Scope, PlayerInput)>,
+    ) {
+        let after = self.boundary();
+        if before != after {
+            self.reset_world();
+        }
+        self.collect_events();
+        let pending = self.seat_pending();
+        if before != after || paused || pending || after.phase != WorldPhase::Playing {
+            if paused != pending {
+                self.release_controls();
+            }
+            self.movement.sync(&self.session);
+            return;
+        }
+        let mut input = match controls {
+            Some((scope, input)) if scope == self.scope => input,
+            _ => {
+                self.attack = false;
+                self.pickup = false;
+                PlayerInput {
+                    yaw: self.rotation[0],
+                    pitch: self.rotation[1],
+                    ..Default::default()
+                }
+            }
+        };
+        if !elapsed.is_finite() || elapsed < 0.0 || !input.valid() {
+            self.release_controls();
+            self.session.status = "无效的帧输入".into();
+            self.movement.sync(&self.session);
+            return;
+        }
+        self.rotation = [input.yaw, input.pitch];
+        self.attack |= input.attack;
+        self.pickup |= input.pickup;
+        self.movement.advance(&mut self.session, elapsed, || {
+            input.attack = std::mem::take(&mut self.attack);
+            input.pickup = std::mem::take(&mut self.pickup);
+            input
+        });
+    }
+
+    fn collect_events(&mut self) {
+        let events = self.session.take_frontier_events();
+        if events.vehicle.is_some() {
+            self.events.vehicle = events.vehicle;
+        }
+        if events.resident.is_some() {
+            self.events.resident = events.resident;
+        }
+        if events.page.is_some() {
+            self.events.page = events.page;
+        }
+    }
+
+    pub fn take_frontier_events(&mut self) -> FrontierEvents {
+        std::mem::take(&mut self.events)
+    }
+
+    /// 只表示已交给 Session。聊天和方块编辑沿用其状态提示，权威结果由后续帧发布。
+    pub fn dispatch(&mut self, scope: Scope, command: Command) -> Result<(), CommandError> {
+        use CommandError::*;
+        if self.scope != scope {
+            return Err(Stale);
+        }
+        if self.flow != Flow::World || !self.session.connected() || self.seat_pending() {
+            return Err(Unavailable);
+        }
+        match command {
+            Command::NewCharacter => {
+                return self
+                    .session
+                    .new_character()
+                    .then_some(())
+                    .ok_or(Unavailable)
+            }
+            _ if self.session.model.dead() => return Err(Unavailable),
+            Command::Chat(text) => self.session.chat(text),
+            Command::EditBlock { yaw, pitch, place } => {
+                if !(PlayerInput {
+                    yaw,
+                    pitch,
+                    ..Default::default()
+                })
+                .valid()
+                {
+                    return Err(InvalidRotation);
+                }
+                self.session.edit_block(yaw, pitch, place);
+            }
+            Command::Vehicle(..) if self.events.vehicle.is_some() => return Err(UnreadReply),
+            Command::Resident(..) if self.events.resident.is_some() => return Err(UnreadReply),
+            Command::Page(..) if self.events.page.is_some() => return Err(UnreadReply),
+            Command::Vehicle(source, click) => {
+                self.session
+                    .request_vehicle(source, click)
+                    .map_err(Frontier)?;
+                if self.seat_pending() {
+                    self.release_controls();
+                    self.movement.sync(&self.session);
+                }
+            }
+            Command::Resident(source, click) => {
+                self.session
+                    .request_resident(source, click)
+                    .map_err(Frontier)?;
+            }
+            Command::Page(source, turn) => {
+                self.session.request_page(source, turn).map_err(Frontier)?;
+            }
+        }
+        Ok(())
+    }
+}

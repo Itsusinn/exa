@@ -411,6 +411,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-native-client"
+version = "0.1.0"
+dependencies = [
+ "exa-client",
+ "exa-client-core",
+ "exa-protocol",
+ "exa-simulation",
+]
+
+[[package]]
 name = "exa-process"
 version = "0.1.0"
 dependencies = [

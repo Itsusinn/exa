@@ -6,6 +6,7 @@ members = [
     "protocol",
     "server",
     "client",
+    "native-client",
     "client-core",
     "simulation",
     "process",
