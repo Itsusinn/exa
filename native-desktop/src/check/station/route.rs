@@ -38,6 +38,7 @@ pub(super) enum Stage {
     Capture,
     Inventory,
     Craft,
+    OpenCraft,
     JobTab,
     Recipe,
     Toolbox,
@@ -45,6 +46,7 @@ pub(super) enum Stage {
     Start,
     Progress,
     Close,
+    CloseCraft,
     Recapture,
     Walk,
     Select,
@@ -161,6 +163,30 @@ impl Page<'_> {
             && self.c.game.frame().world.last_ack() > 0
             && self.d.devices == self.c.game.frame().world.terrain.equipment.len()
             && (self.d.devices == 0 || self.d.solid > 0 && self.d.calls[0] > 0)
+    }
+}
+
+// 背包与制作页意图由下一次布局结算，入口面板不能作为点击新页的依据。
+fn page_change(stage: Stage, before: Panel, after: Panel) -> bool {
+    matches!(
+        (stage, before, after),
+        (Craft, Panel::None, Panel::Inventory)
+            | (OpenCraft, Panel::Inventory, Panel::Craft)
+            | (CloseCraft, Panel::Craft, Panel::None)
+    )
+}
+
+#[test]
+fn page_change_is_directional_and_must_finish() {
+    for (stage, from, to) in [
+        (Craft, Panel::None, Panel::Inventory),
+        (OpenCraft, Panel::Inventory, Panel::Craft),
+        (CloseCraft, Panel::Craft, Panel::None),
+    ] {
+        assert!(page_change(stage, from, to));
+        assert!(!page_change(stage, from, from));
+        assert!(!page_change(stage, to, to));
+        assert!(!page_change(stage, to, from));
     }
 }
 
@@ -304,9 +330,19 @@ impl Route {
                 Ok(input)
             }
             Inventory => self.next(Craft, Input::Tap(Key::Tab)),
-            Craft => {
-                self.job = 1;
-                self.next(JobTab, Input::Tap(Key::C))
+            Craft | OpenCraft | CloseCraft => {
+                ensure!(page_change(self.stage, panel, p.c.ui.check_panel()));
+                ensure!(!p.f.saved && p.hit.is_none() && g.capture() == Cursor::Free);
+                if self.stage == Craft {
+                    return self.next(OpenCraft, Input::Tap(Key::C));
+                }
+                if self.stage == OpenCraft {
+                    self.job = 1;
+                    self.stage = JobTab;
+                } else {
+                    self.stage = Recapture;
+                }
+                Ok(None)
             }
             JobTab => self.click(&p, "tab", Recipe),
             Recipe => self.click(&p, "recipe", if self.job == 5 { Toolbox } else { Prepare }),
@@ -330,7 +366,7 @@ impl Route {
                 self.click(&p, "start", Progress)
             }
             Progress => self.progress(&p),
-            Close => self.next(Recapture, Input::Tap(Key::Tab)),
+            Close => self.next(CloseCraft, Input::Tap(Key::Tab)),
             Walk => {
                 let (x, z, ..) = PLAN[self.site - 1];
                 let goal = match (self.site, self.leg) {
