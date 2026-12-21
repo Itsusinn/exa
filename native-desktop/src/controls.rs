@@ -1,8 +1,8 @@
-use crate::ui::{Overlay, Status};
+use crate::ui::Status;
 use exa_desktop::{Owner, Pointer};
 use exa_native_client::{
     controller::Effects,
-    input::{Command as Action, Cursor, Edge, Event, Key, Mode},
+    input::{Command as Action, Cursor, Edge, Event, Key, Mode, Panel},
     inventory::Shortcut,
     Command, Controller, Flow,
 };
@@ -43,11 +43,12 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn new(game: Controller, mode: Mode) -> Self {
+    pub fn new(game: Controller, mode: Mode, mut ui: Status) -> Self {
+        ui.sync(&game.frame());
         Self {
             game,
             mode,
-            ui: Status::default(),
+            ui,
             owner: Owner::new(mode),
             focused: false,
         }
@@ -55,6 +56,7 @@ impl Controls {
 
     pub fn focus(&mut self, focused: bool, pointer: &impl Pointer) {
         self.focused = focused;
+        self.ui.focus(focused);
         let effects = self.game.focus(focused);
         self.apply(effects, pointer);
         if !focused {
@@ -102,7 +104,7 @@ impl Controls {
             }
         }
         if effects.cancel_route {
-            self.ui.cancel_route();
+            self.ui.warn("已取消铺管".into());
         }
         if let Some(mut intent) = effects.intent {
             if matches!(
@@ -116,8 +118,11 @@ impl Controls {
                     }
                     _ => self.ui.warn("当前无法执行此生存操作".into()),
                 }
+            } else if intent.command == Action::Open(Panel::Pause) {
+                self.pause(pointer);
             } else {
-                self.ui.intent(intent);
+                self.ui
+                    .warn(format!("此操作的界面尚未接入 {:?}", intent.command));
             }
         }
         if let Some(Err(error)) = effects.dispatch {

@@ -1,8 +1,12 @@
-use crate::{readback::Readback, ui::Overlay};
+use crate::{
+    readback::Readback,
+    ui::{Overlay, Status},
+};
 use anyhow::{bail, ensure, Context, Result};
 use exa_desktop::Scene;
 use exa_native_client::{Controller, Flow};
 use exa_native_renderer::gpu::{Faults, Renderer, DEPTH};
+use exa_native_ui::painter::Painter;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use wgpu::{self as w, CurrentSurfaceTexture as Current, TextureUsages as Usage};
 use winit::window::Window;
@@ -17,6 +21,7 @@ pub struct Graphics {
     depth: Option<w::TextureView>,
     faults: Faults,
     renderer: Renderer,
+    painter: Painter,
     retries: u32,
     pub count: u64,
 }
@@ -72,7 +77,10 @@ impl Graphics {
             ensure!(caps.usages.contains(config.usage), "窗口不支持截图回读");
         }
         let renderer = Renderer::new(&device, &queue, faults.clone(), config.format)?;
+        let painter = Painter::new(&device, &queue);
+        faults.check()?;
         Ok(Self {
+            painter,
             instance,
             adapter,
             device,
@@ -131,10 +139,10 @@ impl Graphics {
         &mut self,
         window: &Arc<Window>,
         game: &mut Controller,
-        overlay: &mut impl Overlay,
+        overlay: &mut Status,
         size: [u32; 2],
         shot: Option<Shot>,
-    ) -> Result<Option<Presented>> {
+    ) -> Result<Option<(Presented, Overlay)>> {
         if self.depth.is_none() || [self.config.width, self.config.height] != size {
             self.configure(size)?;
         }
@@ -204,13 +212,14 @@ impl Graphics {
             overlay.background(&mut encoder, &color);
             0
         };
-        overlay.draw(
+        let ui = overlay.draw(
             game.frame(),
+            &mut self.painter,
             &mut encoder,
             &color,
             size,
             window.scale_factor(),
-        );
+        )?;
         let copy = if let Some(shot) = shot {
             eprintln!("地面物品记录 {}", game.frame().world.ground_items().len());
             Some((
@@ -236,12 +245,15 @@ impl Graphics {
             self.faults.check()?;
             eprintln!("已回读第 {} 帧至 {:?}", self.count, shot.path);
         }
-        Ok(Some(Presented {
-            flow,
-            saved,
-            size,
-            scene,
-            solid,
-        }))
+        Ok(Some((
+            Presented {
+                flow,
+                saved,
+                size,
+                scene,
+                solid,
+            },
+            ui,
+        )))
     }
 }

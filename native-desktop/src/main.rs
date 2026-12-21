@@ -13,12 +13,11 @@ use controls::{Controls, SystemPointer};
 use exa_desktop::{shutdown, Clock, Shutdown};
 use exa_native_client::{
     input::{Event, Mode},
-    settings::{Capture, SettingsFile},
+    settings::Capture,
     Controller, Flow,
 };
 use gpu::{Graphics, Presented, Shot};
 use std::{env, sync::Arc, time::Instant};
-use ui::Overlay;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -48,14 +47,15 @@ fn main() -> Result<()> {
         Mode::Native
     };
     let (game, settings) = Controller::open(&launch, mode)?;
+    let mut ui = ui::Status::new(&launch, settings, mode);
+    ui.install()?;
     let events = EventLoop::new()?;
     if virtual_input {
         events.listen_device_events(DeviceEvents::Never);
     }
     let mut app = App {
         clock: Clock::new(start),
-        settings,
-        controls: Controls::new(game, mode),
+        controls: Controls::new(game, mode, ui),
         keys: keys::Keys::default(),
         deadline: start + Capture::TIMEOUT,
         capture,
@@ -63,7 +63,6 @@ fn main() -> Result<()> {
         isolated,
         closing: false,
         suspended: false,
-        ime: false,
         gpu: None,
         window: None,
         error: None,
@@ -90,7 +89,6 @@ fn main() -> Result<()> {
 
 struct App {
     clock: Clock,
-    settings: SettingsFile,
     controls: Controls,
     keys: keys::Keys,
     deadline: Instant,
@@ -99,7 +97,6 @@ struct App {
     isolated: bool,
     closing: bool,
     suspended: bool,
-    ime: bool,
     gpu: Option<Graphics>,
     window: Option<Arc<Window>>,
     error: Option<anyhow::Error>,
@@ -169,11 +166,13 @@ impl App {
         })
     }
 
-    fn presented(&mut self, window: &Window, frame: Presented) -> Result<()> {
-        if matches!(frame.flow, Flow::Home | Flow::Entering) {
-            let effects = self.controls.game.menu_presented();
-            self.controls.apply(effects, &SystemPointer(window));
-        }
+    fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
+        self.closing |= self.controls.finish_ui(
+            ui.output,
+            ui.menu_drawn,
+            Some(window),
+            &SystemPointer(window),
+        );
         #[cfg(feature = "window-check")]
         if let Some(check) = &mut self.check {
             let count = self.gpu.as_ref().context("缺少图形设备")?.count;
@@ -221,6 +220,7 @@ impl App {
         };
         let effects = self.controls.game.tick(elapsed);
         self.controls.apply(effects, &pointer);
+        self.controls.ui.environment(&self.controls.game, elapsed);
         let f = self.controls.game.frame();
         match shutdown(f.flow, self.closing, f.local_error) {
             Shutdown::Exit => {
@@ -236,6 +236,7 @@ impl App {
                 if self.controls.mode == Mode::Virtual || self.error.is_some() {
                     return Err(anyhow!(error));
                 }
+                self.controls.ui.menu.error(error.clone());
                 self.controls.ui.warn(error);
             }
             Shutdown::Continue => {}
@@ -246,11 +247,10 @@ impl App {
         if self.error.is_some() {
             return Ok(());
         }
-        if self.controls.mode == Mode::Native && self.settings.values.fullscreen {
-            // 启动、取消和保存失败的提示目前在标题栏，返回首页时必须可见。
-            let playing = f.flow == Flow::World;
-            if playing != window.fullscreen().is_some() {
-                window.set_fullscreen(playing.then_some(Fullscreen::Borderless(None)));
+        if self.controls.mode == Mode::Native && drawable {
+            let fullscreen = self.controls.ui.file.values.fullscreen;
+            if fullscreen != window.fullscreen().is_some() {
+                window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
                 return Ok(());
             }
         }
@@ -272,14 +272,14 @@ impl App {
         let gpu = self.gpu.as_mut().context("缺少图形设备")?;
         gpu.poll()?;
         if drawable {
-            if let Some(frame) = gpu.draw(
+            if let Some((frame, ui)) = gpu.draw(
                 &window,
                 &mut self.controls.game,
                 &mut self.controls.ui,
                 size,
                 shot,
             )? {
-                self.presented(&window, frame)?;
+                self.presented(&window, frame, ui)?;
             }
         }
         Ok(())
@@ -315,23 +315,15 @@ impl App {
             WindowEvent::Focused(focused) => {
                 self.keys = keys::Keys::default();
                 self.controls.focus(focused, &pointer);
+                if !focused {
+                    self.controls.ui.platform.blur(window);
+                }
             }
             _ if self.controls.focused => {
-                let editing = self.controls.ui.editing();
-                let consumed = self.controls.ui.event(&event);
-                self.keys
-                    .translate(&event, window.scale_factor(), editing, |event, skip| {
-                        self.controls.send(event, skip || consumed, &pointer)
-                    });
+                self.controls
+                    .route(&event, &mut self.keys, window.scale_factor(), &pointer);
             }
             _ => {}
-        }
-        let ime = self.controls.mode == Mode::Native
-            && self.controls.focused
-            && self.controls.ui.editing();
-        if ime != self.ime {
-            self.ime = ime;
-            window.set_ime_allowed(ime);
         }
         Ok(())
     }
@@ -364,6 +356,7 @@ impl ApplicationHandler for App {
         self.keys = keys::Keys::default();
         if let Some(window) = &self.window {
             self.controls.focus(false, &SystemPointer(window));
+            self.controls.ui.platform.blur(window);
         }
     }
 
@@ -379,7 +372,7 @@ impl ApplicationHandler for App {
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if self.controls.mode == Mode::Native && self.controls.focused && !self.closing {
+        if self.controls.mode == Mode::Native && !self.controls.ui.consumes() && !self.closing {
             if let (Some(window), DeviceEvent::MouseMotion { delta: (dx, dy) }) =
                 (&self.window, event)
             {
@@ -390,7 +383,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        self.keys.end_batch();
+        self.controls.ui.input.composition.end_batch();
         self.drive(events);
     }
 

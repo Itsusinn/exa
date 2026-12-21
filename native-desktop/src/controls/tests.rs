@@ -38,8 +38,8 @@ fn controls(args: &[&str], mode: Mode) -> Controls {
         (k == "EXA_SAVE_PATH").then(|| root.join("world.bin").into_os_string())
     })
     .unwrap();
-    let (game, _) = Controller::open(&start, mode).unwrap();
-    Controls::new(game, mode)
+    let (game, settings) = Controller::open(&start, mode).unwrap();
+    Controls::new(game, mode, Status::new(&start, settings, mode))
 }
 
 fn key(key: Key) -> Event<'static> {

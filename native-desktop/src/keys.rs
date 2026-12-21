@@ -1,4 +1,5 @@
 use exa_native_client::input::{Button, Direction, Edge, Event, Key, Modifiers};
+use exa_native_ui::egui::ImeEvent;
 use winit::{
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{
@@ -126,30 +127,61 @@ fn lines(delta: MouseScrollDelta, dpi: f64) -> f64 {
 #[derive(Default)]
 pub struct Keys {
     mods: Modifiers,
-    composing: bool,
+}
+
+/// 预编辑和提交只交给当前文本控件，世界按键路径不再重新解释文字。
+#[derive(Default)]
+pub struct Composition {
+    pub active: bool,
     commit: Option<String>,
 }
 
-impl Keys {
+impl Composition {
     pub fn end_batch(&mut self) {
         self.commit = None;
     }
 
-    fn key_text(&mut self, text: &str) -> bool {
-        !self.composing
+    pub fn key_text(&mut self, text: &str) -> bool {
+        !self.active
             && self.commit.take().as_deref() != Some(text)
             && !text.chars().any(char::is_control)
-            && !self.mods.meta
-            && self.mods.ctrl == self.mods.alt
     }
 
-    /// 先让界面命中测试，再交控制器仲裁。文本只来自已有编辑焦点，
-    /// 避免打开聊天的按键同时插入字符。组合期间保留释放事件。
+    pub fn ime(&mut self, ime: &Ime) -> Option<ImeEvent> {
+        Some(match ime {
+            Ime::Preedit(text, range) => {
+                self.active = !text.is_empty();
+                let active_range_chars = range.and_then(|(start, end)| {
+                    let first = text.get(..start)?.chars().count();
+                    Some(first..first + text.get(start..end)?.chars().count())
+                });
+                ImeEvent::Preedit {
+                    text: text.clone(),
+                    active_range_chars,
+                }
+            }
+            Ime::Commit(text) => {
+                self.active = false;
+                self.commit = Some(text.clone());
+                ImeEvent::Commit(text.clone())
+            }
+            Ime::Disabled if self.active => {
+                self.active = false;
+                ImeEvent::Preedit {
+                    text: String::new(),
+                    active_range_chars: None,
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+impl Keys {
     pub fn translate(
         &mut self,
         event: &WindowEvent,
         dpi: f64,
-        editing: bool,
         mut send: impl FnMut(Event<'_>, bool) -> bool,
     ) {
         match event {
@@ -161,28 +193,15 @@ impl Keys {
             } => {
                 let edge = edge(k.state, k.repeat);
                 let physical = physical(k.physical_key);
-                let skip = *is_synthetic || self.composing;
-                let handled = send(
+                send(
                     Event::Key {
                         physical,
                         logical: logical(&k.logical_key, physical),
                         edge,
                         modifiers: self.mods,
                     },
-                    skip,
+                    *is_synthetic,
                 );
-                if editing && !skip && !handled && edge != Edge::Release {
-                    if let Some(text) = k.text.as_deref().filter(|s| self.key_text(s)) {
-                        send(Event::Text(text), false);
-                    }
-                }
-            }
-            WindowEvent::Ime(Ime::Preedit(text, _)) => self.composing = !text.is_empty(),
-            WindowEvent::Ime(Ime::Disabled) => self.composing = false,
-            WindowEvent::Ime(Ime::Commit(text)) if editing => {
-                self.composing = false;
-                self.commit = Some(text.clone());
-                send(Event::Text(text), false);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
@@ -228,16 +247,13 @@ mod tests {
 
     #[test]
     fn ime_commits_once_and_keeps_intentional_repeats() {
-        let mut keys = Keys::default();
+        let mut keys = Composition::default();
         let mut text = String::new();
         for ime in [Ime::Preedit("zhong".into(), None), Ime::Commit("中".into())] {
-            keys.translate(&WindowEvent::Ime(ime), 1., true, |event, _| {
-                if let Event::Text(t) = event {
-                    text.push_str(t);
-                }
-                false
-            });
-            if keys.composing {
+            if let Some(ImeEvent::Commit(t)) = keys.ime(&ime) {
+                text.push_str(&t);
+            }
+            if keys.active {
                 assert!(!keys.key_text("z"));
             }
         }

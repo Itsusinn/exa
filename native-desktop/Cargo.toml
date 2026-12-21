@@ -13,6 +13,7 @@ required-features = ["desktop"]
 default = []
 desktop = [
     "dep:anyhow", "dep:exa-native-renderer", "exa-native-renderer/gpu",
+    "dep:exa-native-ui", "exa-native-ui/gpu", "dep:clipboard-win",
     "dep:png", "dep:pollster", "dep:wgpu", "dep:winit", "dep:windows-sys",
 ]
 window-check = ["desktop", "dep:serde_json"]
@@ -21,6 +22,7 @@ window-check = ["desktop", "dep:serde_json"]
 exa-native-client = { path = "../native-client" }
 anyhow = { version = "1", optional = true }
 exa-native-renderer = { path = "../native-renderer", optional = true }
+exa-native-ui = { path = "../native-ui", optional = true }
 png = { version = "=0.18.1", optional = true }
 pollster = { version = "=0.4.0", optional = true }
 serde_json = { version = "1", optional = true }
@@ -28,4 +30,5 @@ wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulk
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = { version = "=5.4.3", default-features = false, optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_System_StationsAndDesktops", "Win32_System_Threading"], optional = true }

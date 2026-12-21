@@ -1,0 +1,99 @@
+//! 只有成功呈现的帧才能结算一次界面操作。这里不推进模拟或创建窗口。
+use crate::{controls::Controls, keys::Keys};
+use exa_desktop::Pointer;
+use exa_native_client::{input::Mode, Flow};
+use exa_native_ui::{Action, Output};
+use winit::{event::WindowEvent, window::Window};
+
+impl Controls {
+    /// 系统和虚拟事件共用此入口。即使菜单消费了按下，也向控制器投递释放。
+    pub fn route(
+        &mut self,
+        event: &WindowEvent,
+        keys: &mut Keys,
+        dpi: f64,
+        pointer: &impl Pointer,
+    ) {
+        self.ui.sync(&self.game.frame());
+        let consumed = self.ui.event(event);
+        keys.translate(event, dpi, |event, skip| {
+            self.send(event, skip || consumed, pointer)
+        });
+    }
+
+    pub fn pause(&mut self, pointer: &impl Pointer) {
+        self.ui.sync(&self.game.frame());
+        if let Some(ui) = self.ui.menu.pause() {
+            let effects = self.game.set_ui(ui);
+            self.apply(effects, pointer);
+        }
+    }
+
+    /// 返回是否已请求退出。先处理取消，再计入当帧，避免恰逢第二帧启动已取消的连接。
+    pub fn finish_ui(
+        &mut self,
+        output: Output,
+        menu_drawn: bool,
+        window: Option<&Window>,
+        pointer: &impl Pointer,
+    ) -> bool {
+        let Output {
+            full,
+            ui,
+            action,
+            cue,
+            ..
+        } = output;
+        let copy = self.ui.input.take_copy() && self.ui.editing();
+        if self.focused {
+            self.ui.platform.commands(&full.platform_output, copy);
+            if let Some(window) = window.filter(|_| self.mode == Mode::Native) {
+                self.ui.platform.update(
+                    window,
+                    &full.platform_output,
+                    full.pixels_per_point,
+                    self.ui.editing(),
+                );
+            }
+        }
+        if let Some(ui) = ui {
+            let effects = self.game.set_ui(ui);
+            self.apply(effects, pointer);
+        }
+        let mut closing = false;
+        match action {
+            Some(Action::Start(start)) => match self.game.start(&start, start.launch.mode) {
+                Ok(effects) => self.apply(effects, pointer),
+                Err(e) => {
+                    self.ui.menu.error(format!("无法进入世界。{e}"));
+                    let effects = self.game.set_ui(self.ui.menu.ui());
+                    self.apply(effects, pointer);
+                }
+            },
+            Some(Action::Disconnect) => {
+                let effects = self.game.disconnect();
+                self.apply(effects, pointer);
+            }
+            Some(Action::RequestExit) => {
+                closing = true;
+                let effects = self.game.request_exit();
+                self.apply(effects, pointer);
+                self.restore(pointer);
+            }
+            Some(Action::Settings(settings)) => {
+                self.game.apply_settings(&settings);
+                self.ui.file.values = settings;
+                let result = self.ui.file.save();
+                self.ui.menu.saved(result);
+            }
+            None => {}
+        }
+        self.ui.audio(cue);
+        if menu_drawn && matches!(self.game.frame().flow, Flow::Home | Flow::Entering) {
+            let effects = self.game.menu_presented();
+            self.apply(effects, pointer);
+        }
+        self.ui.sync(&self.game.frame());
+        closing
+    }
+}

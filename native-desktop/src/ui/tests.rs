@@ -1,0 +1,465 @@
+//! CPU 验证实际菜单与控制器。只在延迟启动期间取消，禁止打开网络和系统输入。
+use super::Status;
+use crate::{controls::Controls, keys::Keys};
+use exa_desktop::Pointer;
+use exa_native_client::{
+    input::{Capture, Edge, Event, Key, Mode, Panel},
+    settings::{Mode as Launch, Startup, UiScale},
+    Controller, Flow,
+};
+use exa_native_ui::{egui, theme, Action, Output};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use winit::{
+    dpi::PhysicalPosition,
+    event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
+    keyboard::{Key as Logical, ModifiersState, NamedKey},
+};
+
+struct Forbidden;
+impl Pointer for Forbidden {
+    fn grab(&self) -> Result<(), String> {
+        panic!("虚拟路径请求系统捕获")
+    }
+
+    fn restore(&self) -> Result<(), String> {
+        panic!("虚拟路径请求系统释放")
+    }
+}
+
+struct Driver {
+    start: Startup,
+    controls: Controls,
+    keys: Keys,
+}
+
+impl Driver {
+    fn new(args: &[&str]) -> Self {
+        static ID: AtomicU64 = AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target")
+            .join(format!(
+                "m5c-ui-{}-{stamp}-{}",
+                std::process::id(),
+                ID.fetch_add(1, Ordering::Relaxed)
+            ));
+        fs::create_dir(&root).unwrap();
+        let start = Startup::resolve(args, &root, Some(&root), |key| {
+            let path = match key {
+                "EXA_SAVE_PATH" => "isolated.bin",
+                "EXA_SETTINGS_PATH" => "preferences.cfg",
+                _ => return None,
+            };
+            Some(root.join(path).into_os_string())
+        })
+        .unwrap();
+        fs::write(&start.paths.settings, "").unwrap();
+        let (mut game, settings) = Controller::open(&start, Mode::Virtual).unwrap();
+        if start.launch.mode != Launch::Demo {
+            assert!(game.set_identity_path(root.join("identity")));
+        }
+        let status = Status::new(&start, settings, Mode::Virtual);
+        theme::fonts::install_windows(&status.context).unwrap();
+        let mut controls = Controls::new(game, Mode::Virtual, status);
+        controls.focus(true, &Forbidden);
+        let mut driver = Self {
+            start,
+            controls,
+            keys: Keys::default(),
+        };
+        driver.idle();
+        driver
+    }
+
+    fn layout(&mut self) -> Output {
+        let c = &mut self.controls;
+        let mut out = c.ui.run(&c.game.frame(), [1280, 800], 1.);
+        // CPU 检查没有绘制设备，显式丢弃纹理更新，不将布局计作呈现。
+        out.full.textures_delta.clear();
+        out
+    }
+
+    fn finish(&mut self, out: Output) -> bool {
+        self.controls.finish_ui(out, false, None, &Forbidden)
+    }
+
+    fn idle(&mut self) {
+        let out = self.layout();
+        assert_eq!(out.action, None);
+        assert!(!self.finish(out));
+    }
+
+    fn stroke(&mut self, key: Logical, text: Option<&str>, mods: ModifiersState) {
+        let ui = &mut self.controls.ui;
+        let editing = ui.editing();
+        ui.input.modifiers(mods);
+        for pressed in [true, false] {
+            ui.input
+                .key(&key, text, pressed, false, editing, &ui.platform);
+        }
+        ui.input.modifiers(ModifiersState::empty());
+    }
+
+    fn key(&mut self, key: NamedKey) {
+        self.stroke(Logical::Named(key), None, ModifiersState::empty());
+        let out = self.layout();
+        assert!(!self.finish(out));
+    }
+
+    fn window(&mut self, event: WindowEvent) {
+        self.controls.route(&event, &mut self.keys, 1., &Forbidden);
+    }
+
+    fn click(&mut self) {
+        for state in [ElementState::Pressed, ElementState::Released] {
+            self.window(WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button: MouseButton::Left,
+            });
+        }
+    }
+
+    fn open_pause(&mut self) {
+        for edge in [Edge::Press, Edge::Release] {
+            self.controls.send(
+                Event::Key {
+                    logical: Key::Escape,
+                    physical: Key::Escape,
+                    edge,
+                    modifiers: Default::default(),
+                },
+                false,
+                &Forbidden,
+            );
+        }
+        assert_eq!(self.controls.ui.menu.panel(), Panel::Pause);
+        self.idle();
+    }
+}
+
+#[test]
+fn settings_retry_keeps_live_value_and_respects_external_changes() {
+    let mut d = Driver::new(&[]);
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::Enter);
+    d.idle();
+    assert_eq!(d.controls.ui.menu.focused_label(), Some("界面缩放"));
+    d.controls.ui.context.on_end_pass(
+        "多遍布局",
+        std::sync::Arc::new(|ui| {
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("重排");
+            }
+        }),
+    );
+    fs::write(&d.start.paths.settings, "# external").unwrap();
+    d.stroke(
+        Logical::Named(NamedKey::ArrowRight),
+        None,
+        ModifiersState::empty(),
+    );
+    let out = d.layout();
+    assert_eq!(out.full.platform_output.num_completed_passes, 2);
+    assert!(matches!(out.action, Some(Action::Settings(_))));
+    d.finish(out);
+    assert_eq!(d.controls.ui.file.values.scale, UiScale::Percent100);
+    assert_eq!(fs::read(&d.start.paths.settings).unwrap(), b"# external");
+    fs::write(&d.start.paths.settings, "").unwrap();
+    d.idle();
+    for _ in 0..32 {
+        if d.controls.ui.menu.focused_label() == Some("重试保存") {
+            break;
+        }
+        d.key(NamedKey::Tab);
+    }
+    assert_eq!(d.controls.ui.menu.focused_label(), Some("重试保存"));
+    d.key(NamedKey::Enter);
+    assert_eq!(
+        d.start.open_settings().unwrap().values,
+        d.controls.ui.file.values
+    );
+}
+
+#[test]
+fn virtual_ime_and_clipboard_edit_the_real_multiplayer_fields_once() {
+    let mut d = Driver::new(&[]);
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::Enter);
+    d.idle();
+    assert!(d.controls.ui.editing());
+    d.key(NamedKey::Tab);
+    assert_eq!(d.controls.ui.menu.focused_label(), Some("玩家名称"));
+    let ctrl = ModifiersState::CONTROL;
+    let plain = ModifiersState::empty();
+    d.stroke(Logical::Character("a".into()), None, ctrl);
+    d.window(WindowEvent::Ime(Ime::Preedit("lin".into(), Some((3, 3)))));
+    d.stroke(Logical::Character("n".into()), Some("n"), plain);
+    d.window(WindowEvent::Ime(Ime::Commit("林".into())));
+    d.stroke(Logical::Character("林".into()), Some("林"), plain);
+    d.idle();
+    d.stroke(Logical::Character("a".into()), None, ctrl);
+    d.stroke(Logical::Character("c".into()), None, ctrl);
+    d.idle();
+    assert_eq!(d.controls.ui.platform.paste().as_deref(), Some("林"));
+    d.stroke(Logical::Character("v".into()), None, ctrl);
+    d.idle();
+    d.key(NamedKey::End);
+    d.window(WindowEvent::Ime(Ime::Preedit(
+        "未提交".into(),
+        Some((3, 6)),
+    )));
+    d.idle();
+    d.controls.focus(false, &Forbidden);
+    d.idle();
+    d.controls.focus(true, &Forbidden);
+    d.idle();
+    assert!(d.controls.ui.editing());
+    d.key(NamedKey::Tab);
+    d.key(NamedKey::Tab);
+    assert!(!d.controls.ui.editing());
+    d.stroke(Logical::Named(NamedKey::Enter), None, plain);
+    let out = d.layout();
+    let Some(Action::Start(start)) = &out.action else {
+        panic!("应提交多人启动参数")
+    };
+    assert_eq!(start.launch.mode, Launch::Multiplayer);
+    assert_eq!(start.launch.name, "林");
+    assert_eq!(start.launch.certificate, d.start.launch.certificate);
+    d.finish(out);
+    assert_eq!(d.controls.game.frame().flow, Flow::Entering);
+    d.key(NamedKey::Escape);
+    assert_eq!(d.controls.game.frame().flow, Flow::Home);
+}
+
+#[test]
+fn singleplayer_modes_use_isolated_paths_and_exit_is_final() {
+    let mut d = Driver::new(&[]);
+    for mode in [Launch::Sandbox, Launch::Survival] {
+        d.key(NamedKey::Enter);
+        d.idle();
+        if mode == Launch::Survival {
+            d.key(NamedKey::ArrowDown);
+        }
+        d.stroke(
+            Logical::Named(NamedKey::Enter),
+            None,
+            ModifiersState::empty(),
+        );
+        let out = d.layout();
+        let Some(Action::Start(start)) = &out.action else {
+            panic!("应按选择启动单人世界")
+        };
+        assert_eq!(start.launch.mode, mode);
+        assert_eq!(start.paths, d.start.paths);
+        assert!(start.paths.save_override.is_some());
+        d.finish(out);
+        assert_eq!(d.controls.game.frame().flow, Flow::Entering);
+        d.key(NamedKey::Escape);
+        d.idle();
+        assert_eq!(d.controls.game.frame().flow, Flow::Home);
+    }
+    d.key(NamedKey::ArrowUp);
+    assert_eq!(d.controls.ui.menu.focused_label(), Some("退出游戏"));
+    d.stroke(
+        Logical::Named(NamedKey::Enter),
+        None,
+        ModifiersState::empty(),
+    );
+    let out = d.layout();
+    assert!(d.finish(out));
+    assert_eq!(d.controls.game.frame().flow, Flow::Exited);
+}
+
+#[test]
+fn second_frame_cancel_precedes_deferred_launch() {
+    let mut d = Driver::new(&["--singleplayer", "--survival"]);
+    for _ in 0..4 {
+        d.idle();
+    }
+    let out = d.layout();
+    assert!(out.consumed && !out.full.shapes.is_empty());
+    d.controls.finish_ui(out, true, None, &Forbidden);
+    assert_eq!(d.controls.game.frame().flow, Flow::Entering);
+    d.stroke(
+        Logical::Named(NamedKey::Escape),
+        None,
+        ModifiersState::empty(),
+    );
+    let out = d.layout();
+    assert_eq!(out.action, Some(Action::Disconnect));
+    d.controls.finish_ui(out, true, None, &Forbidden);
+    let frame = d.controls.game.frame();
+    assert_eq!(frame.flow, Flow::Home);
+    assert!(!frame.local_running && !frame.connected && !frame.shutdown_pending);
+}
+
+#[test]
+fn empty_certificate_stays_on_the_form_with_a_visible_error() {
+    let mut d = Driver::new(&[]);
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::Enter);
+    d.idle();
+    d.key(NamedKey::Tab);
+    d.key(NamedKey::Tab);
+    d.stroke(
+        Logical::Character("a".into()),
+        None,
+        ModifiersState::CONTROL,
+    );
+    d.key(NamedKey::Backspace);
+    d.key(NamedKey::Tab);
+    d.key(NamedKey::Enter);
+    let out = d.layout();
+    assert!(out.full.shapes.iter().any(|shape| matches!(
+        &shape.shape,
+        egui::Shape::Text(text) if text.galley.text().contains("请指定服务器证书")
+    )));
+    assert_eq!(d.controls.game.frame().flow, Flow::Home);
+    assert_eq!(d.controls.ui.menu.panel(), Panel::Multiplayer);
+    assert!(d.controls.ui.editing());
+    d.finish(out);
+}
+
+#[test]
+fn pause_and_refocus_consume_the_whole_batch_and_never_call_the_pointer() {
+    let mut d = Driver::new(&["--demo"]);
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    d.open_pause();
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    d.key(NamedKey::Enter);
+    assert_eq!(d.controls.ui.menu.panel(), Panel::None);
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    d.idle();
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    d.controls.focus(false, &Forbidden);
+    d.controls.focus(true, &Forbidden);
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    d.idle();
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    d.open_pause();
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::Enter);
+    assert_eq!(d.controls.game.frame().flow, Flow::Home);
+}
+
+#[test]
+fn dpi_conversion_uses_the_frame_size_and_drops_stale_input_on_blur() {
+    let mut d = Driver::new(&[]);
+    d.window(WindowEvent::CursorMoved {
+        device_id: DeviceId::dummy(),
+        position: PhysicalPosition::new(420., 260.),
+    });
+    d.click();
+    d.window(WindowEvent::MouseWheel {
+        device_id: DeviceId::dummy(),
+        delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -80.)),
+        phase: TouchPhase::Moved,
+    });
+    let raw = d.controls.ui.input.take([2560, 1600], 2., true, 0.);
+    assert_eq!(raw.screen_rect.unwrap().size(), egui::vec2(1280., 800.));
+    assert!(raw.events.iter().any(|event| matches!(
+        event,
+        egui::Event::PointerButton { pos, pressed: true, .. } if *pos == egui::pos2(210., 130.)
+    )));
+    assert!(raw.events.iter().any(|event| matches!(
+        event,
+        egui::Event::MouseWheel { delta, .. } if *delta == egui::vec2(0., -40.)
+    )));
+    d.stroke(
+        Logical::Named(NamedKey::Enter),
+        None,
+        ModifiersState::empty(),
+    );
+    d.controls.focus(false, &Forbidden);
+    d.controls.focus(true, &Forbidden);
+    d.idle();
+    assert_eq!(d.controls.ui.menu.panel(), Panel::Home);
+}
+
+#[test]
+fn clipboard_requires_focus_editing_and_an_explicit_shortcut() {
+    let mut d = Driver::new(&[]);
+    // 模拟普通平台，系统后端在测试构建中一经调用就失败。
+    d.controls.ui.platform = super::platform::Platform::new(Mode::Native);
+    let try_clipboard = |driver: &mut Driver| {
+        for key in ["c", "x", "v"] {
+            driver.stroke(
+                Logical::Character(key.into()),
+                None,
+                ModifiersState::CONTROL,
+            );
+        }
+        assert!(!driver.controls.ui.input.take_copy());
+        driver.idle();
+    };
+    assert!(!d.controls.ui.editing());
+    try_clipboard(&mut d);
+    d.key(NamedKey::ArrowDown);
+    d.key(NamedKey::Enter);
+    d.idle();
+    assert!(d.controls.ui.editing());
+    let mut out = d.layout();
+    out.full
+        .platform_output
+        .commands
+        .push(egui::OutputCommand::CopyText("未请求".into()));
+    d.finish(out);
+    d.controls.focus(false, &Forbidden);
+    assert!(!d.controls.ui.editing());
+    try_clipboard(&mut d);
+}
+
+#[test]
+fn physical_pointer_hits_the_rendered_button_at_high_dpi() {
+    let mut d = Driver::new(&[]);
+    let draw = |c: &mut Controls| {
+        let mut out = c.ui.run(&c.game.frame(), [2560, 1600], 2.);
+        assert_eq!(out.full.pixels_per_point, 2.);
+        out.full.textures_delta.clear();
+        out
+    };
+    let out = draw(&mut d.controls);
+    let center = out
+        .full
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "多人游戏" => {
+                Some(text.pos + text.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .unwrap();
+    d.finish(out);
+    d.window(WindowEvent::CursorMoved {
+        device_id: DeviceId::dummy(),
+        position: PhysicalPosition::new(f64::from(center.x * 2.), f64::from(center.y * 2.)),
+    });
+    for state in [ElementState::Pressed, ElementState::Released] {
+        d.window(WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: MouseButton::Left,
+        });
+        let out = draw(&mut d.controls);
+        d.finish(out);
+    }
+    assert_eq!(d.controls.ui.menu.panel(), Panel::Multiplayer);
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+}
