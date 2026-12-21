@@ -19,7 +19,7 @@ fn lower(b: u8) -> bool {
     matches!(b, b'0'..=b'9' | b'a'..=b'f')
 }
 
-fn uuid(bytes: &[u8]) -> bool {
+pub(super) fn uuid(bytes: &[u8]) -> bool {
     bytes.len() == 36
         && bytes.iter().enumerate().all(|(i, &b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -101,7 +101,7 @@ pub(super) fn single(file: &File) -> Result<()> {
     Ok(())
 }
 
-fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let f = plain(path, false)?;
     single(&f)?;
     let n = f.metadata()?.len();
@@ -150,7 +150,7 @@ pub(super) fn lock(path: &Path) -> Result<File> {
 type Keys = BTreeSet<[i32; 2]>;
 
 // The shore starts with 4 by 4 columns. Derive the region set from the manifest as players cross boundaries.
-fn manifest(data: &[u8], initial: bool) -> Result<(&str, Keys)> {
+fn manifest(data: &[u8], initial: bool, sandbox: bool) -> Result<(&str, Keys)> {
     let key = generation(data)?;
     ensure!(data.len() >= 140 && data[137] == 0xdc);
     ensure!(data[12..22] == *b"\x93\x00\xcc\x80\x00\xcd\x30\x39\x90\x90");
@@ -165,7 +165,11 @@ fn manifest(data: &[u8], initial: bool) -> Result<(&str, Keys)> {
             && &data[61..99] == id
             && &data[99..137] == id
             && &data[end..end + 38] == id
-            && &data[end + 38..end + 47] == b"\xa8survival"
+            && data[end + 38..].starts_with(if sandbox {
+                b"\xa7sandbox"
+            } else {
+                b"\xa8survival"
+            })
             && tail[0] == 0x92
             && &tail[1..39] == id
             && tail[39] == 0x93
@@ -177,6 +181,13 @@ fn manifest(data: &[u8], initial: bool) -> Result<(&str, Keys)> {
         ensure!(tag == 0x92 && col.iter().all(|c| (-4..=7).contains(c)));
         ensure!(columns.insert(col));
         regions.insert(col.map(|c| c.div_euclid(16)));
+    }
+    if sandbox {
+        let expected: BTreeSet<_> = (-4..=5)
+            .flat_map(|x| (-2..=4).map(move |z| [x, z]))
+            .collect();
+        ensure!(columns == expected, "Unexpected sandbox column set");
+        return Ok((key, regions));
     }
     ensure!(!initial || n == 16);
     for x in 0..4 {
@@ -237,33 +248,49 @@ fn index<'a>(
 pub(super) type Files = std::collections::BTreeMap<String, Vec<u8>>;
 
 pub(super) fn inspect(root: &Path, initial: bool) -> Result<Files> {
-    inspect_save(root, initial, "1.uuid")
+    inspect_save(root, initial, Some("1.uuid"), false)
 }
 
 pub(super) fn inspect_window(root: &Path) -> Result<Files> {
-    inspect_save(root, false, "client.uuid")
+    inspect_save(root, false, Some("client.uuid"), false)
+}
+
+pub(super) fn circuit(root: &Path, fresh: bool) -> Result<Files> {
+    inspect_save(root, fresh, (!fresh).then_some("1.uuid"), true)
 }
 
 // Normalize the identity name in memory so only the copy uses the F1c layout.
-fn inspect_save(root: &Path, initial: bool, account: &str) -> Result<Files> {
+fn inspect_save(root: &Path, initial: bool, account: Option<&str>, sandbox: bool) -> Result<Files> {
     let _dir = pin(root)?;
     let mut files = Files::new();
     let mut top = names(root, 10)?;
-    let _cache = if account == "client.uuid" && top.remove(".cache") {
+    let _cache = if account == Some("client.uuid") && top.remove(".cache") {
         Some(pin(&root.join(".cache"))?)
     } else {
         None
     };
-    ensure!(top.remove("world3d.bin") && top.remove(account));
-    if !initial {
-        ensure!(top.remove("world3d.bin.lock") && top.remove(&format!("{account}.lock")));
+    ensure!(top.remove("world3d.bin"));
+    let mut player = None;
+    if let Some(account) = account {
+        ensure!(top.remove(account));
+        if !initial {
+            ensure!(top.remove("world3d.bin.lock") && top.remove(&format!("{account}.lock")));
+        }
+        let identity = read(&root.join(account), 37)?;
+        let id = if sandbox {
+            identity
+                .strip_suffix(b"\n")
+                .context("Missing identity newline")?
+        } else {
+            identity.as_slice()
+        };
+        ensure!(uuid(id));
+        let hex = std::str::from_utf8(id)?.replace('-', "");
+        player = Some(u128::from_str_radix(&hex, 16)?.to_be_bytes());
+        files.insert("1.uuid".into(), identity);
     }
-    let identity = read(&root.join(account), 36)?;
-    ensure!(uuid(&identity));
-    let hex = std::str::from_utf8(&identity)?.replace('-', "");
-    let player = u128::from_str_radix(&hex, 16)?.to_be_bytes();
     let data = read(&root.join("world3d.bin"), (1 << 20) - 1)?;
-    let (key, regions) = manifest(&data, initial)?;
+    let (key, regions) = manifest(&data, initial, sandbox)?;
     let main = format!("{key}.rkyv");
     let mut budget = (128 << 20) - data.len() as u64 - 36;
     for (ext, magic) in ARCHIVES {
@@ -284,17 +311,60 @@ fn inspect_save(root: &Path, initial: bool, account: &str) -> Result<Files> {
                     files.insert(format!("{name}/{file}"), region);
                 }
             }
-            "players" => ensure!(body.windows(16).filter(|w| *w == player).count() == 1),
+            "players" => {
+                if sandbox {
+                    for id in [91u8, 92] {
+                        ensure!(
+                            body.windows(16).filter(|w| *w == [id; 16]).count() == 1,
+                            "Missing original flow player"
+                        );
+                    }
+                }
+                if let Some(player) = player {
+                    ensure!(body.windows(16).filter(|w| *w == player).count() == 1);
+                }
+            }
             _ => ensure!(body.windows(36).any(|w| w == key.as_bytes())),
         }
         ensure!(entries.is_empty());
         files.insert(format!("{name}/{main}"), bytes);
     }
     ensure!(top.is_empty());
-    files.insert("1.uuid".into(), identity);
     files.insert("world3d.bin".into(), data);
-    ensure!(!initial || files.len() == 8);
+    if sandbox {
+        ensure!(files.len() == if initial { 10 } else { 11 });
+    } else {
+        ensure!(!initial || files.len() == 8);
+    }
     Ok(files)
+}
+
+#[test]
+fn sandbox_manifest_requires_the_flow_footprint_and_one_generation() -> Result<()> {
+    let id = b"\xd9\x2411111111-1111-4111-8111-111111111111";
+    let mut data = b"DNG3D001\xdc\x00\x10\x1d\x93\x00\xcc\x80\x00\xcd\x30\x39\x90\x90".to_vec();
+    data.extend(id);
+    data.push(0xc0);
+    data.extend(id.repeat(2));
+    data.extend([0xdc, 0, 70]);
+    for x in -4i8..=5 {
+        for z in -2i8..=4 {
+            data.extend([0x92, x as u8, z as u8]);
+        }
+    }
+    data.extend(id);
+    data.extend(b"\xa7sandbox");
+    data.extend([0, 0x92]);
+    data.extend(id);
+    data.extend([0x93, 0, 0, 0]);
+    ensure!(manifest(&data, true, true)?.1.len() == 4);
+    ensure!(manifest(&data, true, false).is_err());
+    for (i, value) in [(63, b'2'), (142, 255), (141, 6), (389, b'S')] {
+        let mut damaged = data.clone();
+        damaged[i] = value;
+        ensure!(manifest(&damaged, true, true).is_err());
+    }
+    Ok(())
 }
 
 #[test]

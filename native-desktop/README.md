@@ -242,6 +242,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 - `out/events.jsonl` 沿用微秒时间和呈现编号，每行内容最多 8192 字节，总计最多 64 MiB。虚拟事件最多 64 批，`batch` 与 `after_present` 关联输入和上次呈现。按钮分开记录按下与释放，`pixel` 取实际布局文字中心乘 `ppp`。帧行的 `layout` 记录入口面板、编辑和输入归属及可见文字坐标，`page` 只表示菜单，`after_*` 表示本帧派发完成后的状态。`authority` 记录会话、来源、玩家号、生命代、tick、ACK、零基选格、修订、权威与预测位置、回显次数和时刻。日志不保存 UUID 或证书。
 - 依次检查 `hud.png`、`inventory.png`、`body.png`、`craft.png`、`chat.png`、`reopen.png`。成功时 `result.json` 与末行数据一致，两次停服且控制器已退出。失败时保留已有记录，能安全写入时另记失败阶段。仍需独立核对原图、存档、网络边界和进程退出。近区就绪不代表 2 公里远景完整，合成输入也不验证真人键鼠或系统输入法。
 
+### 沙盒测试动力与传统管路回环
+
+[沙盒专项](src/ui/world/tests/station/sandbox.rs)使用独立的本机 TLS QUIC 和 1280×800、1 倍缩放的 egui CPU 布局。串行独占回环，在仓库根目录将 `CARGO_TARGET_DIR` 固定为本树 `target` 的绝对路径，清空 `RUSTC_WRAPPER`。先保存旧的测试路径指针（若存在）。第一条命令会生成新的双客户端测试档并更新指针。须确认恰好一项通过且输出的路径与指针一致。把该路径的父目录名赋给 `EXA_SANDBOX_SOURCE`，另给 `EXA_SANDBOX_RUN` 一个不同的全新小写带连字符 v4 UUID，再执行第二条。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry industrial_flow_controls_conserve_and_emit_graphics_fixture -- --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::sandbox::sandbox_flow_with_test_power -- --ignored --exact --test-threads=1 --nocapture
+```
+
+只读核验 `target/industry-flow-quic/<源号>` 内 v29 沙盒的 70 列、四区索引与归档、两名原玩家标识及共 10 个文件。在 `target/r6-f3-validation/<新号>/play` 新建副本，使用独立身份。核对补给的 12 种增量、排空与 293.15 K 注水、泵向和测试动力提示、逆压输送、阀全关及四分之一开度、停泵、重开并再次启停。按每次客户端更新核两罐总量，停流时另核两个世界秒内液量不变。两次停服检查双锁、源档哈希和新检查点。失败也保留目录，后续仅用新号。该测试不覆盖 GPU 像素或两名原生玩家并发争用。
+
 ### 工业沙盒、仪表和设计文件
 
 工业路线使用 `exa-native-industry-v1`。仅由配套启动器 `replay_pair --native-industry <新标识>` 启动。沿用单人生存的独立桌面、空目录、身份、回环与内存 TLS 证书，选择「沙盒世界」。每轮用新的 32 位小写十六进制标识。禁止直接启动验收版。

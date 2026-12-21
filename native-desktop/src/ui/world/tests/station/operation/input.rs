@@ -11,7 +11,7 @@ use winit::{
 };
 
 impl Run {
-    pub(super) fn travel(&mut self, points: &[(f32, f32)]) -> Result<()> {
+    pub(in super::super) fn travel(&mut self, points: &[(f32, f32)]) -> Result<()> {
         if self.c.game.inspection().is_some() {
             self.tap(Key::Escape)?;
         }
@@ -31,7 +31,7 @@ impl Run {
         })
     }
 
-    pub(super) fn aim_at(&mut self, p: [f32; 3]) -> Result<()> {
+    pub(in super::super) fn aim_at(&mut self, p: [f32; 3]) -> Result<()> {
         let eye = self.c.game.camera().context("Missing camera")?.eye;
         let [x, y, z]: [f32; 3] = std::array::from_fn(|i| p[i] - eye[i]);
         self.look(x.atan2(-z), y.atan2(x.hypot(z)))?;
@@ -144,7 +144,7 @@ impl Run {
         Ok(())
     }
 
-    pub(super) fn cooldown(&mut self) -> Result<()> {
+    pub(in super::super) fn cooldown(&mut self) -> Result<()> {
         let until = self
             .c
             .game

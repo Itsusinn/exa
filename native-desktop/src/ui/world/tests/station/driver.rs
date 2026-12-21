@@ -20,6 +20,7 @@ pub(super) struct Run {
     keys: Keys,
     pub(super) last: Instant,
     scroll: Option<Instant>,
+    pub(super) circuit: Option<super::sandbox::Monitor>,
 }
 
 #[derive(Default)]
@@ -112,18 +113,26 @@ impl Run {
     }
 
     pub(super) fn open_paths(root: &std::path::Path, save: &std::path::Path) -> Result<Self> {
-        let start =
-            Startup::resolve(
-                ["--singleplayer", "--survival"],
-                root,
-                Some(root),
-                |key| match key {
-                    "EXA_SAVE_PATH" => Some(save.join("world3d.bin").into_os_string()),
-                    "EXA_SETTINGS_PATH" => Some(root.join("preferences.cfg").into_os_string()),
-                    _ => None,
-                },
-            )?;
-        ensure!(start.paths.world(true) == save.join("world3d.bin"));
+        Self::open_local(root, save, true)
+    }
+
+    pub(super) fn open_local(
+        root: &std::path::Path,
+        save: &std::path::Path,
+        survival: bool,
+    ) -> Result<Self> {
+        let args = ["--singleplayer", "--survival"];
+        let start = Startup::resolve(
+            args[..if survival { 2 } else { 1 }].iter().copied(),
+            root,
+            Some(root),
+            |key| match key {
+                "EXA_SAVE_PATH" => Some(save.join("world3d.bin").into_os_string()),
+                "EXA_SETTINGS_PATH" => Some(root.join("preferences.cfg").into_os_string()),
+                _ => None,
+            },
+        )?;
+        ensure!(start.paths.world(survival) == save.join("world3d.bin"));
         let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
         ensure!(game.set_identity_path(save.join("1.uuid")));
         let mut ui = Status::new(&start, file, Mode::Virtual);
@@ -136,6 +145,7 @@ impl Run {
             keys: Keys::default(),
             last: Instant::now(),
             scroll: None,
+            circuit: None,
         })
     }
 
@@ -145,6 +155,9 @@ impl Run {
         let c = &mut self.c;
         c.tick_world((now - self.last).as_secs_f32(), &Forbidden);
         self.last = now;
+        if let Some(monitor) = &mut self.circuit {
+            monitor.observe(&c.game)?;
+        }
         let f = c.game.frame();
         ensure!(!f.local_error && !f.demo && !f.world.dead());
         let menu = matches!(f.flow, Flow::Home | Flow::Entering);
