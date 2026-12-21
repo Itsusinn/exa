@@ -11,6 +11,8 @@ use std::time::Instant;
 mod tests;
 
 pub struct GroundScene {
+    #[cfg(feature = "window-check")]
+    pub ring: crate::check::drops::ring::Ring,
     pub actors: exa_native_renderer::actors::Actors,
     projection: Ground,
     v6: bool,
@@ -27,6 +29,8 @@ impl GroundScene {
                 startup.features.v6,
                 startup.features.v11,
             ),
+            #[cfg(feature = "window-check")]
+            ring: Default::default(),
             projection: Ground::default(),
             v6: startup.features.v6,
             start,

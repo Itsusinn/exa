@@ -253,6 +253,10 @@ impl Graphics {
             self.renderer.update_equipment(facility, v5)
         })?;
         let terrain = self.renderer.update(game)?;
+        #[cfg(feature = "window-check")]
+        if std::env::var_os("EXA_R10_NATIVE_DROPS").is_some() {
+            ground.ring = crate::check::drops::ring::Ring::sample(&terrain)?;
+        }
         if let Some(e) = terrain.near_error.or(terrain.far_error) {
             bail!("Terrain update failed: {e}");
         }

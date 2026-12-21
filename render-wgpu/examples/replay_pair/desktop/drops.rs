@@ -11,7 +11,7 @@ mod review;
 #[path = "drops/server.rs"]
 mod server;
 
-const PROFILE: &str = "exa-native-drops-v1";
+const PROFILE: &str = "exa-native-drops-v2";
 const ROLES: [&str; 2] = ["alice", "bob"];
 
 fn paths(args: &[String], target: &Path) -> Result<(PathBuf, PathBuf)> {

@@ -1,5 +1,6 @@
 //! Two isolated windows. Only the owner can pick up, after both readbacks finish.
 mod files;
+pub(crate) mod ring;
 pub(crate) mod rows;
 mod work;
 
@@ -13,6 +14,7 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Login,
+    Guard,
     Photo,
     Barrier,
     Removal,
@@ -118,7 +120,11 @@ impl Driver {
         let [dx, dy] = motion(camera, target, c.ui.file.values.sensitivity())?;
         c.send(Event::Motion { dx, dy }, false, p);
         ensure!(aimed(c.game.camera().context("Camera lost")?, target));
-        self.step = Step::Photo;
+        self.step = if self.view == View::Rejoin {
+            Step::Guard
+        } else {
+            Step::Photo
+        };
         Ok(json!({"motion":[dx,dy],"target":target}))
     }
 
@@ -207,7 +213,17 @@ impl Driver {
                     return Ok(input);
                 }
             }
+            Step::Guard => {
+                ensure!(aimed(
+                    c.game.camera().context("Missing view")?,
+                    self.point()
+                ));
+                if g.ring.complete() {
+                    self.step = Step::Photo;
+                }
+            }
             Step::Photo => {
+                ensure!(self.view != View::Rejoin || g.ring.complete());
                 ensure!(frame.saved && frame.rgba_sha256.is_some());
                 ensure!(aimed(
                     c.game.camera().context("Missing view")?,
@@ -299,7 +315,7 @@ impl Driver {
                 && self.photos.len() == self.limit() + 3
         );
         ensure!(self.presses == if self.files.owner { self.limit() } else { 0 });
-        v["profile"] = json!("exa-native-drops-v1");
+        v["profile"] = json!("exa-native-drops-v2");
         v["owner"] = json!(self.files.owner);
         v["count"] = json!(self.files.total);
         v["picks"] = json!(self.presses);
@@ -339,7 +355,7 @@ impl Check {
             "player":w.player_id,"tick":w.online().and_then(|s|s.ground_state()).map(|s|s.tick),"inventory":w.inventory.revision,
             "position":w.body.position,"camera":c.game.camera().map(|v|(v.eye,v.view.yaw,v.view.pitch)),
             "capture":format!("{:?}",c.game.capture()),"near":frame.scene.current,"pending":frame.scene.pending,
-            "columns":frame.scene.columns,"solid":frame.solid,"materials":materials,"ground":stats,
+            "columns":frame.scene.columns,"solid":frame.solid,"materials":materials,"ground":stats,"ring":g.ring.event(),
             "png":driver.shot(),"rgba_sha256":frame.rgba_sha256});
         row["action"] = driver
             .advance(c, &SystemPointer(window), frame, g, materials)

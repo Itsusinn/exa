@@ -29,6 +29,17 @@ pub(super) fn inspect(pixels: &[u8], name: &str, owner: bool, total: u64) -> Res
     if matches!(name, "overview.png" | "rejoin.png") {
         // Check all four elevations, leaving the right side for the remote player.
         if total == 1026 {
+            if name == "rejoin.png" {
+                let cave = if owner {
+                    [880, 357, 14, 4]
+                } else {
+                    [937, 354, 16, 2]
+                };
+                let sky = count(pixels, cave, |r, g, b| {
+                    r > 170 && g > 200 && b > 225 && b > r
+                });
+                ensure!(sky == 0, "Sky behind the stone wall: {sky} pixels");
+            }
             let bands = if owner {
                 [335, 370, 401, 430]
             } else {

@@ -62,6 +62,18 @@ fn view(f: &Value, owner: bool, wide: bool, total: u64) -> Result<[f64; 2]> {
     Ok([yaw, pitch])
 }
 
+fn check_ring(r: &Value) -> Result<bool> {
+    let mask = u32::try_from(number(r, "mask")?)?;
+    let wall = number(r, "wall")?;
+    let current = number(r, "current")?;
+    let ready = r["ready"].as_bool().context("Missing guard status")?;
+    // The fixed world never moves or edits terrain. No selected guard tile can be stale.
+    ensure!(current == 49 + u64::from(mask.count_ones()));
+    ensure!((mask & (1 << 27) != 0) == (wall > 0) && wall.is_multiple_of(3));
+    ensure!(ready == (current == 81));
+    Ok(ready)
+}
+
 fn stream(rows: &[Value], total: u64, owner: bool) -> Result<Value> {
     let mut photos = if total == 1026 {
         vec!["before.png", "after.png", "inline.png"]
@@ -111,7 +123,7 @@ fn stream(rows: &[Value], total: u64, owner: bool) -> Result<Value> {
         }
         let in_world = !matches!(stage, "Login" | "Drain" | "Restart" | "Done")
             || stage == "Login" && !action.is_null();
-        if in_world {
+        let complete = if in_world {
             let source = (
                 number(f, "generation")?,
                 number(f, "source")?,
@@ -137,7 +149,10 @@ fn stream(rows: &[Value], total: u64, owner: bool) -> Result<Value> {
                 label != "Near" || action.get("motion").is_some() && wide,
                 total,
             )?;
-        }
+            check_ring(&f["ring"]).with_context(|| format!("Guard at presentation {k}"))?
+        } else {
+            false
+        };
         match stage {
             "Login" => {
                 ensure!(n == left || n == 0);
@@ -147,13 +162,20 @@ fn stream(rows: &[Value], total: u64, owner: bool) -> Result<Value> {
                             && action["motion"].is_array()
                             && action.as_object().unwrap().len() == 3
                     );
+                    expected = if label == "Rejoin" { "Guard" } else { "Photo" };
+                }
+            }
+            "Guard" => {
+                ensure!(label == "Rejoin" && action.is_null());
+                if complete {
                     expected = "Photo";
                 }
             }
             "Photo" => {
+                ensure!(label != "Rejoin" || complete);
                 let name = photos.get(idx).context("Extra image")?;
                 ensure!(f["png"] == *name && action.is_null() && f["rgba_sha256"].is_string());
-                shots[*name] = json!({"frame":k,"tick":f["tick"],"rgba":f["rgba_sha256"],"source":f["source"],"count":n});
+                shots[*name] = json!({"frame":k,"tick":f["tick"],"rgba":f["rgba_sha256"],"source":f["source"],"count":n,"ring":f["ring"]});
                 idx += 1;
                 expected = if !owner && idx < close {
                     "Removal"
@@ -321,6 +343,12 @@ fn challenge(frames: &[Value], total: u64, owner: bool) -> Result<()> {
         ("png", json!("overview.png"), "Photo"),
         ("inventory", json!(3), "Photo"),
         ("ground", json!({"count":0}), "Photo"),
+        (
+            "ring",
+            json!({"current":81,"mask":u32::MAX,"wall":0,"ready":true}),
+            "Guard",
+        ),
+        ("action", json!({"disconnect":true}), "Guard"),
         ("source", json!(1), "Drain"),
         ("action", json!({"reconnect":true}), "Removal"),
         ("stage", json!("Barrier"), "Restart"),
@@ -340,8 +368,36 @@ fn challenge(frames: &[Value], total: u64, owner: bool) -> Result<()> {
         .iter()
         .position(|f| f["stage"] == "Photo" && f["view"] == "Rejoin")
         .context("No rejoin")?;
+    let partial = json!({"current":80,"mask":u32::MAX ^ (1u32<<27),"wall":0,"ready":false});
+    ensure!(!check_ring(&partial)?);
+    for index in [i - 1, i] {
+        bad[index]["ring"] = partial.clone();
+        ensure!(
+            stream(&bad, total, owner).is_err(),
+            "Accepted incomplete guard"
+        );
+        bad[index] = frames[index].clone();
+    }
     bad[i]["source"] = frames.iter().find(|f| f["stage"] == "Photo").unwrap()["source"].clone();
     ensure!(stream(&bad, total, owner).is_err());
+    Ok(())
+}
+
+#[test]
+fn guard_requires_an_independent_count_and_visible_wall() -> Result<()> {
+    let r = json!({"current":81,"mask":u32::MAX,"wall":36,"ready":true});
+    assert!(check_ring(&r)?);
+    for (key, v) in [
+        ("mask", json!(0)),
+        ("wall", json!(0)),
+        ("wall", json!(35)),
+        ("current", json!(80)),
+        ("ready", json!(false)),
+    ] {
+        let mut bad = r.clone();
+        bad[key] = v;
+        assert!(check_ring(&bad).is_err());
+    }
     Ok(())
 }
 
