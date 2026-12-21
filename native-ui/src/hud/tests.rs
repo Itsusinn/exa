@@ -211,6 +211,29 @@ impl Driver {
 }
 
 #[test]
+fn first_text_replaces_the_hint_immediately_and_sends_once() {
+    for event in [
+        Event::Text("w7".into()),
+        Event::Paste("w7".into()),
+        Event::Ime(ImeEvent::Commit("w7".into())),
+    ] {
+        let mut d = Driver::new();
+        d.open(Open::Journal);
+        assert!(d.labels.contains("输入消息或 /help"));
+        assert!(d.send(vec![event]).request.is_none());
+        assert!(d.labels.lines().any(|line| line == "w7"));
+        assert!(!d.labels.contains("输入消息或 /help"));
+        assert_eq!(d.hud.journal.draft, "w7");
+        assert!(d.ctx.memory(|m| m.has_focus(d.hud.edit_id())));
+        d.redraw = true;
+        let request = d.send(key(Key::Enter)).request.unwrap();
+        assert!(matches!(request.action, Action::Chat(t) if t == "w7"));
+        d.idle();
+        assert!(d.labels.contains("输入消息或 /help"));
+    }
+}
+
+#[test]
 fn slash_ime_and_enter_emit_one_scoped_request_even_on_relayout() {
     let mut d = Driver::new();
     d.open(Open::Slash);

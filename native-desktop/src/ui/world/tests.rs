@@ -181,6 +181,132 @@ fn chat(c: &mut Controls) -> (Output, Option<Request>) {
 }
 
 #[test]
+fn blank_journal_shows_each_ime_batch_before_send() {
+    let mut d = Driver::new(&["--demo"]);
+    let c = &mut d.controls;
+    let f = connected(&c.game, 10);
+    assert!(c.ui.sync_world(&f).is_none());
+    let ui = c.ui.open(&f, f.scope, Open::Journal).unwrap();
+    let effects = c.game.set_ui(ui);
+    c.apply(effects, &Forbidden);
+    let scope = c.game.frame().scope;
+    let slot = c.game.frame().world.inventory.selected;
+    let [x, _, z] = c.game.frame().world.body.position;
+
+    let key = |c: &mut Controls, physical, edge, text: Option<&str>| {
+        let logical = match text {
+            Some(s) => Logical::Character(s.into()),
+            None => Logical::Named(NamedKey::Enter),
+        };
+        let consumed = c.ui.consumes();
+        assert!(consumed && c.ui.editing());
+        c.ui.input.key(
+            &logical,
+            text,
+            edge == Edge::Press,
+            false,
+            c.ui.editing(),
+            &c.ui.platform,
+        );
+        assert!(c.translated(
+            Event::Key {
+                physical,
+                logical: physical,
+                edge,
+                modifiers: Default::default(),
+            },
+            consumed,
+            false,
+            &Forbidden
+        ));
+    };
+    let stroke = |c: &mut Controls, k, text: Option<&str>| {
+        key(c, k, Edge::Press, text);
+        key(c, k, Edge::Release, text);
+    };
+    let ime = |c: &mut Controls, event| {
+        assert!(c.ui.event(&WindowEvent::Ime(event), c.game.capture()));
+    };
+
+    const HINT: &str = "输入消息或 /help";
+    let pass = |c: &mut Controls, want: &str, send: bool| {
+        let frame = connected(&c.game, 10);
+        assert_eq!(frame.scope, scope);
+        assert_eq!(frame.world.inventory.selected, slot);
+        let [px, _, pz] = frame.world.body.position;
+        assert_eq!([px, pz], [x, z]);
+        assert_eq!(c.game.capture(), Capture::Free);
+        assert!(c.ui.sync_world(&frame).is_none());
+        assert!(c.ui.editing() && c.ui.consumes());
+        let raw = c.ui.raw([1280, 800], 1.25);
+        if want == "河" {
+            assert!(matches!(raw.events.as_slice(),
+                [egui::Event::Ime(egui::ImeEvent::Preedit { text, active_range_chars })]
+                if text == "河" && *active_range_chars == Some(0..1)));
+        }
+        #[cfg(feature = "window-check")]
+        let before = (c.ui.check_panel(), c.ui.editing(), c.ui.consumes());
+        let (mut out, request) = c.ui.world_pass(&c.game, &frame, raw);
+        out.full.textures_delta.clear();
+        assert_eq!(out.full.pixels_per_point, 1.25);
+        match request {
+            Some(Request::Hud(_)) => assert!(send),
+            None => assert!(!send),
+            _ => panic!("聊天不得提交物品或制作请求"),
+        }
+
+        // 空框不能等到下一批确认时才显示预编辑。核对实际绘制内容和裁剪。
+        let painted: Vec<_> = out
+            .full
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                let egui::Shape::Text(t) = &s.shape else {
+                    return None;
+                };
+                let text = t.galley.text();
+                let center = t.pos + t.galley.size() * 0.5;
+                (s.clip_rect.contains(center) && (text == HINT || text.starts_with('河')))
+                    .then_some(text)
+            })
+            .collect();
+        assert_eq!(painted, [want]);
+        #[cfg(feature = "window-check")]
+        {
+            let (panel, editing, consumes) = before;
+            let layout = crate::check::world::Layout::inspect(
+                &out,
+                panel,
+                editing,
+                consumes,
+                frame.world.player_id,
+            );
+            assert!(layout.matches(Panel::Journal));
+            if want != HINT {
+                assert!(layout.has(want));
+            }
+        }
+    };
+
+    pass(c, HINT, false);
+    ime(c, Ime::Preedit("河".into(), Some((0, 3))));
+    pass(c, "河", false);
+    ime(c, Ime::Commit("河谷".into()));
+    stroke(c, Key::Other(0), Some("河谷"));
+    pass(c, "河谷", false);
+    key(c, Key::W, Edge::Press, Some("w"));
+    let effects = c.game.tick(0.08);
+    c.apply(effects, &Forbidden);
+    pass(c, "河谷w", false);
+    key(c, Key::W, Edge::Release, Some("w"));
+    stroke(c, Key::Digit(7), Some("7"));
+    pass(c, "河谷w7", false);
+    stroke(c, Key::Enter, None);
+    pass(c, "河谷w7", true);
+    pass(c, HINT, false);
+}
+
+#[test]
 fn seat_wait_discards_unpainted_text_and_ime_before_reopening() {
     let mut d = Driver::new(&["--demo"]);
     let open = |c: &mut Controls| {

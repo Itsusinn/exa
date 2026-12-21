@@ -24,6 +24,15 @@ pub(super) struct Journal {
 // 与独立服 World::chat 的字节上限一致。超长时保留原文供玩家修改。
 const MAX_BYTES: usize = 512;
 
+fn inserts_text(event: &Event) -> bool {
+    match event {
+        Event::Text(text)
+        | Event::Paste(text)
+        | Event::Ime(ImeEvent::Preedit { text, .. } | ImeEvent::Commit(text)) => !text.is_empty(),
+        _ => false,
+    }
+}
+
 impl Journal {
     pub fn valid(&self) -> bool {
         !self.composing && !self.draft.trim().is_empty() && self.draft.len() <= MAX_BYTES
@@ -148,13 +157,17 @@ impl Pass<'_, '_> {
         if editable {
             ui.ctx().memory_mut(|m| m.request_focus(edit_id));
             let mut field = scroller(ui, edit);
-            let response = field.place(
-                edit,
-                TextEdit::singleline(&mut journal.draft)
-                    .id(edit_id)
-                    .hint_text("输入消息或 /help")
-                    .desired_width(edit.width()),
-            );
+            // egui 0.37 的空框提示会让首个字延后一帧绘制。收到文字时直接
+            // 走正文布局，让短暂的预编辑也能在确认前显示，输入仍由 TextEdit 处理。
+            let show_hint =
+                journal.draft.is_empty() && !ui.input(|i| i.events.iter().any(inserts_text));
+            let mut editor = TextEdit::singleline(&mut journal.draft)
+                .id(edit_id)
+                .desired_width(edit.width());
+            if show_hint {
+                editor = editor.hint_text("输入消息或 /help");
+            }
+            let response = field.place(edit, editor);
             if response.changed() {
                 self.hud.notice.clear();
             }
