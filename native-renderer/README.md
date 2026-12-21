@@ -9,11 +9,23 @@
 3. 有相机且物理尺寸非零时，把编码器、颜色与深度视图、相机和尺寸传给 `encode`。每次提交只编码一个地形视角。后续绘制可加载两张附件，采用无限远反向深度，近面 5 厘米，深度越大越近。宿主提交后继续检查 `Faults::check`。生产路径只做非阻塞轮询。
 4. 更新或绘制出错时停止提交并报告。设备丢失时调用 `reset`，丢弃旧渲染器与旧命令，在新设备上重新初始化。不能把新设备与旧回调或旧缓冲混用。
 
-每张非空票据以一次写入交接实体面和水面，空票据不分配缓冲。按 `Frame::visible` 选择回退段和远近层级，隐藏父层保留到 `released`。改签只作用于未交接的 CPU 数据。植被位置可从 `terrain().anchors()` 读取。视锥只剔除完全在外的包围盒。日光固定，水面按票据中心由远到近混合且不写深度，同一票据内或相交水面的排序有局限。远景水沿用共享网格的图案 0 和水色约定。尚未绘制植被、角色、工业和界面，也未接入全局光照、天气或照片材质。
+每张非空票据以一次写入交接实体面和水面，空票据不分配缓冲。按 `Frame::visible` 选择回退段和远近层级，隐藏父层保留到 `released`。改签只作用于未交接的 CPU 数据。植被位置可从 `terrain().anchors()` 读取。视锥只剔除完全在外的包围盒。日光固定，水面按票据中心由远到近混合且不写深度，同一票据内或相交水面的排序有局限。远景水沿用共享网格的图案 0 和水色约定。桌面程序用 [原生 UI](../native-ui/README.md) 叠加界面。游戏世界尚未绘制植被、角色和工业设备，也未接入全局光照、天气或照片材质。
+
+## 地面物件与遗物
+
+[ground](src/ground.rs) 准备 CPU 显示数据。地面重叠的每件物品各有一个位置和 ID，旧名可共用外观。公共遗物包另列，拾取仍由服务端裁定。物件网格、动画、拾取亮屑和桌面绘制尚待接入。
+
+每个 Host 的当前区域保留一份 `ground::Ground::default()`，每次 tick 后调用 `update(&controller.frame())`，离开世界也要调用。连接、会话、玩家和生死代次限定 ID 的有效范围。`published()` 代表世界已发布，允许地面为空。暂存页不会进入缓存。在线帧地面戳不变时不访问地面行，遗物包独立比较。漫游没有地面戳，直接核对小集合。
+
+- `ordered()` 按发布顺序返回外观键和实例，`get(id)` 查当前物件。每个 `Instance` 占 16 字节，依次为世界坐标 `[f32; 3]` 和 `u32` ID。绘制端统一传入动画时间，按模型中心自转与浮动，无需改写实例。遗物包用 `remains()` 的显示位置和独立的 `u64` ID。
+- 设备保存上次成功交接的 `revision()`，用 `changes_since(uploaded)` 获取差异。首次、换设备或写入中途失败时传 `None`。仅在物件和遗物全部交接成功后更新版本。CPU 版本不能证明已呈现。
+- `Drops::Replace` 同帧撤掉两种旧表示，再读 `singles()` 或 `batches()`。最多 1024 件逐件显示，超过时按目录键分批，查不到的键共用 `unknown`。`Drops::Keep` 无需交接。`replace_remains` 单独控制遗物替换。
+- `Drops::Patch` 按返回顺序逐条处理。按 `kind` 找批，若 `write` 有值则写入 `index`，随后将实例数设为 `len`，为零就释放。批内末行可补位，不能用槽号作为身份。在线大集合移除时线性比对一次旧 ID 序列，最多交接 16 条补丁。累计移除更多或设备错过中间版本时支持完整替换。
+- 只在观察拾取时调用 `candidates(&frame)`，按身体位置查严格小于 2 米的物件，最坏扫描全部发布行。第 17 件或来源失效时放弃反馈。`disappeared(&candidate)` 返回 `None` 表示旧观察失效。触发亮屑仍需本人日志新增、背包修订加一、对应数量增加一且恰好一个候选符合全部条件。不能用候选限制拾取。
 
 ## 首页河谷
 
-`gpu` 特性提供独立的 `landscape::Landscape`。它只绘制首页背景，不启动会话或加载玩家世界。左侧为菜单留空，右岸是两座储罐和一座塔。关闭动效时，水波和风中的枝叶一起固定在零秒。桌面菜单接入和实窗验收另行进行。
+`gpu` 特性提供独立的 `landscape::Landscape`。它只绘制首页背景，不启动会话或加载玩家世界。左侧为菜单留空，右岸是两座储罐和一座塔。关闭动效时，水波和风中的枝叶一起固定在零秒。桌面程序已接入该场景，[菜单实窗验收](../docs/r10/native-menu.md)记录了河面动效、页面切换和缩放结果。
 
 宿主用已有的设备、队列和表面格式调用一次 `Landscape::new(device, queue, format)`。每次提交前调用一次 `encode(encoder, view, [width, height], seconds, motion)`，传入非零物理尺寸、有限秒数和动效开关。视图须与尺寸和格式一致，使用单采样 RGBA8 或 BGRA8 sRGB。随后加载颜色附件叠加界面，由宿主检查 `Faults`、提交和呈现。换设备或格式时重建，缩放只需传入新尺寸。
 
@@ -30,6 +42,24 @@ cargo +stable test --locked --jobs 2 -p exa-native-renderer
 cargo +stable test --locked --jobs 2 -p exa-native-renderer --all-features
 cargo +stable clippy --locked --jobs 2 -p exa-native-renderer --all-targets --all-features -- -D warnings
 ```
+
+### 地面投影 CPU 专项
+
+沿用上面的环境变量。每条命令单独启动普通 release 测试进程，使用内存中的真实分页和世界发布接口。十万件分 25 页。分散组含绷带、石块、木板和四万个不同旧名。按源序逐件核对 ID、坐标位模式、外观及固定摘要。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --lib ground::tests::load::coincident -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --lib ground::tests::load::scattered -- --ignored --exact --nocapture --test-threads=1
+```
+
+本机单次测量如下。稳定段在一次空增量后重复更新并查询交接差异，访问地面行数为零。移除段每次删一件，共 32 次，累计比对 3,199,504 个 ID、补位 32 次，余 99,968 件。计时排除夹具、协议发布和逐项核验，不代表 GPU 耗时或实际游戏帧率。
+
+| 十万件 | 批数 | 首次构建 | 稳定 10,000 次合计 | 首次移除 | 移除中位数 | 移除最大值 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 同类同位 | 1 | 3.297 ms | 63.5 µs | 280.1 µs | 267.4 µs | 292.8 µs |
+| 异构分散 | 4 | 7.856 ms | 63.3 µs | 264.2 µs | 266.95 µs | 279.1 µs |
+
+### 实机验收
 
 仅在实机独占时段运行下列测试。指定本机核实过的 Vulkan 硬件全名，拒绝软件回退。图形命令前后按[设备检查](../docs/r10/terrain-buffer-benchmark.md#口径与复跑)记录显卡、驱动、进程和系统事件。设备丢失、重置或隔离异常立即停止，保留原件。
 

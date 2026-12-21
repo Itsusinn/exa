@@ -12,12 +12,12 @@ gpu = ["dep:bytemuck", "dep:wgpu"]
 anyhow = "1"
 exa-client = { path = "../client" }
 exa-native-client = { path = "../native-client" }
+exa-protocol = { path = "../protocol" }
 glam = "=0.33.12"
 bytemuck = { version = "=1.25.2", optional = true }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
 
 [dev-dependencies]
-exa-protocol = { path = "../protocol" }
 png = "=0.18.1"
 pollster = "=0.4.0"
 
