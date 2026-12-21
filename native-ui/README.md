@@ -188,7 +188,17 @@ CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、�
 2. 逐条把后续控制器意图交给 `page.intent(&intent)`。鼠标和数字编辑事件交给 egui，不重复投递文本。失焦、换代、断线、切页或丢弃未呈现的一帧时执行 `page.reset()` 并清空旧输入。关闭当批输入仍由界面消费。
 3. 调用 `page.begin(&game, &mut raw, settings.ui_sound, startup.features.v5)` 后再调用 HUD 的 `begin`。在同一帧 `Menu::run_with` 的每遍世界回调中，仅将 `hud_pass.show(ui)` 返回的 `Some(area)` 交给 `pass.show(ui, area)`，为生命告警留出空间。
 4. 只调用一次 `pass.finish(&ctx)`。核对菜单和 HUD 的消费状态、`out.scope`、`out.consumed` 和 `out.error`。呈现成功后、下次布局前消费一次 `request.dispatch(&mut page, &mut game)` 并处理错误，再将非空的 `out.ui` 交给 `page.set_ui`，处理所有 Effects。编辑焦点切换会改变作用域。只播放一次 `out.cue`。
-5. 扩展供电供水时用 `Inspection<T>`。在借用 Frame 前短借 `game.utility_panel()`，将同一目标和冻结动作保存为 `Supplement<T>`。用 `begin_with` 传入补充行，结束后用 `request.dispatch_with` 统一消费过程操作或补充操作。确认、预检和回执归供电供水模块，检查页只负责共同的焦点、滚动和点击。
+
+### 在同一 E 页操作生存供电与供水
+
+发电机、取水机和净水器可启动或停机。选中随身燃料格后，在该格下方装入一件。背包变化后请重新选格。净水器可按单份、±1、±10 或 64 份调整，整批领取。开关只表示设定，近区接线面和邻罐提示只反映已知范围。实际供电和故障看页首服务端读数。
+
+停机弃置燃料、排空常压罐原水均无返还。先点带省略号的按钮，核对毫焦或原水物质的量和内能，再选择取消或确认。原地连击不能确认。超过 60 秒或设备、背包、瞄准发生变化时请重新检查。已入队的请求关页后仍等本人回执，结果不明时请核对库存，客户端不会自动重试。
+
+桌面沿用上面的按键、HUD、呈现和焦点顺序，持有 `Inspection<utility::Action>` 与 `utility::Utility`。将第 3、4 步的调用替换如下。
+
+1. 在借用 `Frame` 前调用一次 `let extra = utility.supplement(&mut game, &mut raw);`，短借 `utility_panel()` 保存目标与原动作。再用 `page.begin_with(&game, &mut raw, settings.ui_sound, startup.features.v5, extra)`。各遍只绘制，检查页统一处理键鼠与点击音。
+2. `finish` 后核对呈现结果和作用域。将唯一请求交给 `utility.dispatch(request, &mut page, &mut game)`，由 `dispatch_with` 分流过程控制、本地选择与 `apply_utility`，再同步非空的 `out.ui`。关页、失焦、换代和断线时同步控制器并同时调用 `page.reset()` 和 `utility.reset()`。丢帧只清检查页旧按下，保留原地连击保护。
 
 ### E 页定向验证
 
@@ -206,6 +216,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 ```
 
 离线夹具用生产 Input 映射按键，检查双遍布局、窄屏滚动、失效按下、双流道、暂停与文字版。IPv4 TLS QUIC 回环通过生产 Controller、虚拟按键和 egui 点击核对启泵、反向、手动换热 25%、未接通的四条线路、关闭和停服。未覆盖真实阀门与单元投运、完整接管、双端争用、供电供水操作、桌面接线、实窗画面、字形或听感。
+
+### 供水供电离线验证
+
+沿用上面的构建环境，串行运行以下两条测试。只读设备夹具通过生产按键映射、检查页和 egui 多遍布局验证窄窗、选格、整批份数、旧动作、精确损耗、取消、确认和回执文案。离线控制器没有可命中设备，测试按钮使用本地标识，未签发真实操作。桌面接线、实窗、服务端结算、超时撤销与双端争用另验。
+
+```powershell
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e3-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib utility:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e3-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib utility:: -- --test-threads=1
+```
 
 ## 叠加到场景
 

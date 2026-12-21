@@ -10,6 +10,7 @@ pub mod menu;
 #[cfg(feature = "gpu")]
 pub mod painter;
 pub mod theme;
+pub mod utility;
 
 pub use egui;
 pub use menu::{Action, Menu, Output};
