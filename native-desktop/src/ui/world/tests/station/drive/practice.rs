@@ -172,13 +172,6 @@ impl Ledger {
     }
 }
 
-fn stop(save: &Path) -> Result<Vec<u8>> {
-    let _world = lock(&save.join("world3d.bin.lock"))?;
-    let _account = lock(&save.join("1.uuid.lock"))?;
-    ensure!(read(&save.join("world3d.bin"), 1 << 20)?.starts_with(b"DNG3D001"));
-    generated_id(&read(&save.join("1.uuid"), 37)?)
-}
-
 fn play(r: &mut Run, save: &Path) -> Result<()> {
     r.enter(0)?;
     let mut ledger = Ledger::birth();
@@ -252,20 +245,5 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
 #[test]
 #[ignore = "Requires a fresh EXA_PRACTICE_RUN and exclusive single-player IPv4 TLS QUIC"]
 fn natural_crafting() -> Result<()> {
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("target");
-    let _target = pin(&target)?;
-    let dir = target.join(format!("m9o-world-{}", number("EXA_PRACTICE_RUN")?));
-    fs::create_dir(&dir)?;
-    let _dir = pin(&dir)?;
-    let save = dir.join("survival");
-    fs::create_dir(&save)?;
-    let _save = pin(&save)?;
-    let mut r = Run::open_paths(&dir, &save)?;
-    let route = play(&mut r, &save);
-    let exit = r.quit();
-    let stopped = stop(&save);
-    route.and(exit).and(stopped.map(|_| ()))
+    fresh_survival("m9o-world", "EXA_PRACTICE_RUN", play)
 }

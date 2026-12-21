@@ -365,6 +365,40 @@ fn stopped_practice() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Read only after a successful natural_provisions run"]
+fn stopped_provisions() -> Result<()> {
+    let dir = Stopped::directory("EXA_NEEDS_RUN", "m9p-world")?.join("survival");
+    let mut save = Stopped::open(dir, "world3d.bin", &["1.uuid.lock"], 0)?;
+    let raw = fs::read_to_string(save.dir.join("1.uuid"))?;
+    let id = Uuid::parse_str(raw.strip_suffix('\n').context("Missing line feed")?)?;
+    ensure!(raw == format!("{id}\n") && !id.is_nil());
+    let bag = save.bag(*id.as_bytes(), &[("exa:berries", 1)], 4)?;
+    ensure!(bag.slots.iter().flatten().count() == 5);
+    for (i, item) in [
+        (0, "exa:crowbar"),
+        (1, "exa:ration"),
+        (2, "exa:drinking_water"),
+        (3, "exa:berries"),
+        (8, "exa:bandage"),
+    ] {
+        ensure!(bag.slots[i].as_ref().is_some_and(|s| s.item_id == item));
+    }
+    let w = &mut save.world;
+    let _peer = join(w, 1, *id.as_bytes());
+    let p = &w.players[&1];
+    let n = w.needs_view(p);
+    ensure!(p.life.generation == 1 && p.inventory.slots == bag.slots);
+    ensure!(n.near_spawn && n.request_id == 0 && n.rest.is_none() && n.fatigue >= 2);
+    ensure!((1..=1800).contains(&n.claim_in) && (1..=300).contains(&n.forage_in));
+    ensure!(n.food > 9900 && n.water > 9900);
+    eprintln!(
+        "Survival audit passed: 5 stacks, claim {} s, forage {} s, fatigue {}",
+        n.claim_in, n.forage_in, n.fatigue
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "Read only after a successful survival_drive run"]
 fn stopped_drive() -> Result<()> {
     let save = Stopped::read("EXA_DRIVE_RUN", "m9e-world", &["identity.uuid.lock"])?;

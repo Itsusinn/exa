@@ -259,6 +259,7 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
         return "驾驶中    W / S 前进或倒车    A / D 转向    V 停稳后下车".into();
     }
     let remains;
+    let forage;
     let mut parts = Vec::new();
     match view.target {
         Some(Target::Equipment { .. }) => parts.push("E 查看设备"),
@@ -277,9 +278,14 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
             None => {}
         }
         match view.gather {
+            Some(Gather::Drink) if view.target.is_none() => parts.push("水面 · H 饮水"),
             Some(Gather::Drink) => parts.push("H 饮水"),
             Some(Gather::Berries) if n.forage_in == 0 => parts.push("H 采野果"),
-            _ => {}
+            Some(Gather::Berries) => {
+                forage = format!("采果还需 {} 秒", n.forage_in);
+                parts.push(&forage);
+            }
+            None => {}
         }
         if n.near_spawn && n.claim_in == 0 {
             parts.push("K 领食水与绷带");

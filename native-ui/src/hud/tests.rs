@@ -225,6 +225,40 @@ impl Driver {
 }
 
 #[test]
+fn gathering_distinguishes_surface_targets_and_personal_cooldown() {
+    let mut d = Driver::new();
+    let hint = |d: &Driver, gather, target| {
+        let f = frame(&d.game, &d.world, false, 1);
+        let mut v = View::new(&d.game, d.panel, &d.settings);
+        v.gather = gather;
+        v.target = target;
+        readings::interaction(&f, &v)
+    };
+    let water = Some(Gather::Drink);
+    let berries = Some(Gather::Berries);
+    assert!(
+        hint(&d, water, None).contains("水面 · H 饮水"),
+        "Missing surface target"
+    );
+    let chest = hint(&d, water, Some(Target::Container([1, 2, 3])));
+    assert!(
+        chest.contains("E 打开容器") && !chest.contains("水面"),
+        "Container lost priority"
+    );
+    assert!(
+        hint(&d, berries, None).contains("H 采野果"),
+        "Missing forage shortcut"
+    );
+    d.world.survival.as_mut().unwrap().needs.forage_in = 12;
+    let cooldown = hint(&d, berries, None);
+    assert!(
+        cooldown.contains("采果还需 12 秒") && !cooldown.contains("H 采野果"),
+        "Stale forage shortcut"
+    );
+    assert!(!hint(&d, None, None).contains("采果"), "Stale forage timer");
+}
+
+#[test]
 fn public_bag_hint_uses_only_the_first_reachable_marker() {
     let mut d = Driver::new();
     let marker = |id, stacks, reachable| exa_protocol::RemainsView {

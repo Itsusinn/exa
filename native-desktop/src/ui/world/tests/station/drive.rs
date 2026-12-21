@@ -3,6 +3,7 @@ mod garage;
 mod harvest;
 mod parts;
 mod practice;
+mod provisions;
 
 use super::{
     archive::{lock, pin, plain, read, uuid},
@@ -128,6 +129,32 @@ impl Run {
             (y - py - 1.58).atan2(dx.hypot(dz)).clamp(-1.45, 1.45),
         )
     }
+}
+
+fn stop(save: &Path) -> Result<Vec<u8>> {
+    let _world = lock(&save.join("world3d.bin.lock"))?;
+    let _account = lock(&save.join("1.uuid.lock"))?;
+    ensure!(read(&save.join("world3d.bin"), 1 << 20)?.starts_with(b"DNG3D001"));
+    generated_id(&read(&save.join("1.uuid"), 37)?)
+}
+
+fn fresh_survival(prefix: &str, key: &str, play: fn(&mut Run, &Path) -> Result<()>) -> Result<()> {
+    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target");
+    let _target = pin(&target)?;
+    let dir = target.join(format!("{prefix}-{}", number(key)?));
+    fs::create_dir(&dir)?;
+    let _dir = pin(&dir)?;
+    let save = dir.join("survival");
+    fs::create_dir(&save)?;
+    let _save = pin(&save)?;
+    let mut r = Run::open_paths(&dir, &save)?;
+    let route = play(&mut r, &save);
+    let exit = r.quit();
+    let stopped = stop(&save);
+    route.and(exit).and(stopped.map(|_| ()))
 }
 
 // A generated identity uses writeln!, unlike the 36-byte imported fixtures.

@@ -389,6 +389,19 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::crafti
 
 [制作测试](src/ui/world/tests/station/workshop/bench.rs)要求只有胜方制成石刀。机械师制撬棍时断开，重连后用原票据尝试开工和取消，超过原完成时刻仍无扣料。之后两人同时制撬棍和小修第 5 格的撬棍。机械师脱水死亡后留下一个遗物包，继任者选为医护员。木匠保留原技能和修理结果。[停服审计](../server/src/voxel/crafting_peer_tests.rs)用双方的世界秒与剩余步数核算必然重叠区间，检查箱子、技能、遗物、背包和七个不同工具身份。此项使用 CPU 界面布局和本机 TLS QUIC，未验收实窗画面。
 
+### 出生补给、野果与短休
+
+在默认出生地按 K 领取应急补给。按 3 选饮用水，口渴时按 U。按 Tab 打开背包，选中第 2 格口粮后点「食用一份」。回到世界并点击画面，瞄准河面时看「水面 · H 饮水」，按 H 直接喝水，背包数量不变。瞄准草地采果后，提示会显示还要等几秒。按 Z 短休，打开背包或暂停菜单时，世界仍在运行。回到世界重新点击捕获后，按 Z 结束，或跳跃打断短休。
+
+[单人回归](src/ui/world/tests/station/drive/provisions.rs)使用全新正十进制 i64 编号 `EXA_NEEDS_RUN`，在本树 `target/m9p-world-<编号>/survival` 生成新档。独占本机回环，串行运行第一条，仅在通过并退出后以同号运行[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::natural_provisions -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_provisions -- --ignored --exact --test-threads=1 --nocapture
+```
+
+编号 `1797891781011` 核对 8 次本人回执。背包拦截 U，背包和暂停菜单都拦截 Z，两种界面下短休倒计时均继续。关闭后按键取消一次，再次短休后跳跃中断。同身份重开和服务端读档均记录 5 组物品，补给剩 1796 秒、采果剩 297 秒、疲劳 4。按下食用按钮时字框横移 1 逻辑点，测试保持虚拟指针不动，核对按下时没有发请求和释放后只扣一份。CPU 布局与 TLS QUIC 回环未覆盖实窗像素。
+
 ### 新档采集、制作和收纳
 
 本轮用默认种子，不发放原料或工具。设置本树 `target`、空 `RUSTC_WRAPPER`，保持本机回环和 Cargo 独占。每轮使用全新正整数编号，只有前项通过且已退出时才能运行同号审计。
