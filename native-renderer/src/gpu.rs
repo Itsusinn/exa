@@ -5,10 +5,14 @@ use exa_native_client::{controller::Camera, terrain::Frame, Controller};
 use std::sync::{Arc, OnceLock};
 use wgpu::{self as w, BufferUsages as B};
 
+mod actors;
 mod equipment;
 mod items;
 mod material;
 mod pipeline;
+#[cfg(test)]
+pub(crate) mod probe;
+pub use actors::WorldView;
 pub use equipment::{EquipmentDraws, EquipmentUploads};
 pub use items::{ItemDraws, ItemUploads};
 pub use material::MaterialOptions;
@@ -41,7 +45,14 @@ impl Faults {
     }
 }
 
+struct Objects {
+    seconds: f64,
+    industrial: bool,
+    actors: bool,
+}
+
 pub struct Renderer {
+    figures: actors::Figures,
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
@@ -60,6 +71,8 @@ pub struct Draws {
     pub photo: usize,
     pub water: usize,
     pub culled: usize,
+    pub actors: crate::actors::Counts,
+    pub actor_calls: usize,
 }
 
 impl Renderer {
@@ -72,6 +85,7 @@ impl Renderer {
         faults.check()?;
         let pipelines = pipeline::Pipelines::new(device, format);
         let items = items::Items::new(device, format);
+        let figures = actors::Figures::new(device);
         faults.check()?;
         Ok(Self {
             device: device.clone(),
@@ -79,6 +93,7 @@ impl Renderer {
             faults,
             terrain: Terrain::default(),
             pipelines,
+            figures,
             material: material::State::default(),
             items,
             format,
@@ -92,6 +107,7 @@ impl Renderer {
 
     /// Call before device disposal, controller changes or resource rebuilds. Disconnect uses normal update.
     pub fn reset(&mut self, game: &mut Controller) {
+        self.clear_actors();
         self.items.clear();
         if let Some(state) = &mut self.equipment {
             state.clear();
@@ -133,7 +149,7 @@ impl Renderer {
         size: [u32; 2],
     ) -> Result<Draws> {
         Ok(self
-            .encode_scene(encoder, color, depth, camera, size, None)?
+            .encode_scene(encoder, color, depth, Projection::new(camera, size)?, None)?
             .0)
     }
 
@@ -148,8 +164,17 @@ impl Renderer {
         seconds: f64,
     ) -> Result<(Draws, ItemDraws)> {
         ensure!(seconds.is_finite() && seconds >= 0., "invalid item time");
-        let (terrain, items, _) =
-            self.encode_scene(encoder, color, depth, camera, size, Some((seconds, false)))?;
+        let (terrain, items, _) = self.encode_scene(
+            encoder,
+            color,
+            depth,
+            Projection::new(camera, size)?,
+            Some(Objects {
+                seconds,
+                industrial: false,
+                actors: false,
+            }),
+        )?;
         Ok((terrain, items))
     }
 
@@ -165,7 +190,17 @@ impl Renderer {
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         ensure!(seconds.is_finite() && seconds >= 0., "invalid item time");
         ensure!(self.equipment.is_some(), "industrial parts not installed");
-        self.encode_scene(encoder, color, depth, camera, size, Some((seconds, true)))
+        self.encode_scene(
+            encoder,
+            color,
+            depth,
+            Projection::new(camera, size)?,
+            Some(Objects {
+                seconds,
+                industrial: true,
+                actors: false,
+            }),
+        )
     }
 
     fn encode_scene(
@@ -173,12 +208,10 @@ impl Renderer {
         encoder: &mut w::CommandEncoder,
         color: &w::TextureView,
         depth: &w::TextureView,
-        camera: Camera,
-        size: [u32; 2],
-        objects: Option<(f64, bool)>,
+        p: Projection,
+        objects: Option<Objects>,
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
-        let p = Projection::new(camera, size)?;
         let pipes = &self.pipelines;
         pipes.set_camera(&self.queue, &p, self.material.options.bits());
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
@@ -225,7 +258,15 @@ impl Renderer {
         }
         let mut items = ItemDraws::default();
         let mut equipment = EquipmentDraws::default();
-        if let Some((seconds, industrial)) = objects {
+        if let Some(Objects {
+            seconds,
+            industrial,
+            actors,
+        }) = objects
+        {
+            if actors {
+                self.figures.draw(&mut pass, &pipes.actors, &mut draws);
+            }
             items = self.items.draw(&mut pass, &self.queue, &p, seconds);
             if let Some(state) = self.equipment.as_ref().filter(|_| industrial) {
                 equipment = state.draw(&mut pass, &self.queue, &p);

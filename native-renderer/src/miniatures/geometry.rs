@@ -23,7 +23,7 @@ pub(super) const Y: Mat3 = Mat3::IDENTITY;
 pub(super) const Z: Mat3 = Mat3::from_cols(Vec3::X, Vec3::Z, Vec3::NEG_Y);
 
 #[derive(Default)]
-pub(super) struct Mesh {
+pub(crate) struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u16>,
 }

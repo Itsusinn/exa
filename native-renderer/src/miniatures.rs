@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 mod catalog;
 mod devices;
-mod geometry;
+pub(crate) mod geometry;
 mod goods;
 mod scenery;
 mod tools;

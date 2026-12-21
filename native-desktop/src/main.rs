@@ -286,6 +286,11 @@ impl App {
         self.controls.ui.environment(&self.controls.game, elapsed);
         let f = self.controls.game.frame();
         self.ground.tick(&f, now);
+        if let Some(camera) = self.controls.game.camera() {
+            self.ground.actors.update(&f, camera.eye, elapsed);
+        } else {
+            self.ground.actors.clear();
+        }
         if self.error.is_none() {
             let gpu = self.gpu.as_mut().context("Missing graphics device")?;
             gpu.update_ground(&mut self.ground, false)?;

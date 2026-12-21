@@ -11,6 +11,7 @@ use std::time::Instant;
 mod tests;
 
 pub struct GroundScene {
+    pub actors: exa_native_renderer::actors::Actors,
     projection: Ground,
     v6: bool,
     start: Instant,
@@ -22,6 +23,10 @@ pub struct GroundScene {
 impl GroundScene {
     pub fn new(startup: &Startup, start: Instant) -> Self {
         Self {
+            actors: exa_native_renderer::actors::Actors::new(
+                startup.features.v6,
+                startup.features.v11,
+            ),
             projection: Ground::default(),
             v6: startup.features.v6,
             start,

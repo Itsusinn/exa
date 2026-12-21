@@ -1,4 +1,5 @@
 //! Real-time terrain and ground item projection. The window handles submission and presentation.
+pub mod actors;
 mod camera;
 pub mod components;
 pub mod facility;

@@ -155,6 +155,9 @@ impl Graphics {
     }
 
     pub fn update_ground(&mut self, ground: &mut GroundScene, acquired: bool) -> Result<()> {
+        if !ground.actors.published() {
+            self.renderer.clear_actors();
+        }
         ground.upload(acquired, |projection, v6, seconds| {
             self.renderer.update_items(projection, v6, seconds)
         })
@@ -263,27 +266,17 @@ impl Graphics {
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
             let depth = self.depth.as_ref().context("Missing depth attachment")?;
-            let (draws, items) = if let Some(work) = uploads {
-                let (draws, items, encoded) = self.renderer.encode_with_equipment(
-                    &mut encoder,
-                    &color,
-                    depth,
-                    camera,
-                    size,
-                    ground.seconds(),
-                )?;
-                industrial = Some((work, encoded));
-                (draws, items)
-            } else {
-                self.renderer.encode_with_items(
-                    &mut encoder,
-                    &color,
-                    depth,
-                    camera,
-                    size,
-                    ground.seconds(),
-                )?
+            let view = exa_native_renderer::gpu::WorldView {
+                camera,
+                size,
+                seconds: ground.seconds(),
+                equipment: uploads.is_some(),
+                actors: &ground.actors,
             };
+            let (draws, items, encoded) =
+                self.renderer
+                    .encode_world(&mut encoder, &color, depth, view)?;
+            industrial = uploads.map(|work| (work, encoded));
             ground.record(items)?;
             (draws, None)
         } else {
@@ -381,6 +374,12 @@ impl Graphics {
                     "Loading industrial components, skipped devices and previews for this frame"
                 );
             }
+            eprintln!(
+                "Actor publication {:?}, visible {:?}, joint draw calls {}",
+                ground.actors.counts(),
+                draws.actors,
+                draws.actor_calls
+            );
             let (uploads, draws) = ground.stats().context("Missing ground item statistics")?;
             eprintln!(
                 "Ground item records {}, handoff {uploads:?}, instance bytes {}, encoded {draws:?}",
