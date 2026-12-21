@@ -87,6 +87,8 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib inven
 
 C 返回背包，Tab 或 Esc 收起，/ 转到行动记录输入指令。失焦或离开制作页会撤销本地准备，已开工的行动继续计时。重新进入可点「取消行动」。查看服务器回执时，同一编号可能先开工、再完成，也可能在较新的请求之后收到早先行动的结果。
 
+制作、修理和拆解页会显示工具耐久和编号的末八位。把指针停在所需工具、候选目标或已选工具上可以核对完整的 32 位十六进制编号，暂时不可选的工具也能查看。
+
 ### 制作页接入顺序
 
 1. 每个控制器保留一个 `crafting::Crafting::default()`。背包输出 `Panel::Craft` 时用 `game.set_ui(Crafting::ui())` 进入，确保焦点为 `Focus::Control`。每次失焦、离页、断线或换代立即 `page.reset()`，同步控制器焦点和实际页面，丢弃旧输入。

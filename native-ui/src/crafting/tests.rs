@@ -16,6 +16,57 @@ use std::{
 
 mod online;
 
+#[test]
+fn two_equal_suffixes_keep_distinct_enabled_and_disabled_tooltips() {
+    let ids = [
+        0x00112233445566778899aabbccddeeffu128,
+        0xffeeddccbbaa998877665544ccddeeff,
+    ];
+    let ctx = Context::default();
+    let mut points = [Pos2::ZERO; 2];
+    for n in 0..130 {
+        let active = usize::from(n >= 65);
+        let mut raw = RawInput {
+            time: Some(n as f64 / 60.),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 360.))),
+            ..Default::default()
+        };
+        if n == 1 || n == 65 {
+            raw.events.push(Raw::PointerMoved(points[active]));
+        }
+        let out = ctx.run_ui(raw, |ui| {
+            ui.vertical(|ui| {
+                let mut drawing = Drawing::default();
+                for i in 0..2 {
+                    let key = (i == 1).then_some(Button::Row(4));
+                    let response = drawing.button(ui, "Tool #ccddeeff", key, false);
+                    points[i] = response.rect.center();
+                    details::identify_target(response, ids[i].to_be_bytes());
+                }
+                let mut page = Crafting::default();
+                assert!(page.controls.finish(drawing).is_none());
+                assert_eq!(page.controls.hits.len(), 1);
+                assert_eq!(page.controls.hits[0].0, Button::Row(4));
+            });
+        });
+        if n == 64 || n == 129 {
+            let mut found = [false; 2];
+            for shape in &out.shapes {
+                if let egui::Shape::Text(t) = &shape.shape {
+                    for i in 0..2 {
+                        if t.galley.text() == format!("{:032x}", ids[i]) {
+                            assert!(!t.galley.elided);
+                            found[i] = true;
+                        }
+                    }
+                }
+            }
+            assert_eq!(found, [active == 0, active == 1]);
+        }
+        out.drop_without_applying_deltas();
+    }
+}
+
 struct Driver {
     game: Controller,
     ctx: Context,

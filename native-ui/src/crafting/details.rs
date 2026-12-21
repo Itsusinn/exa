@@ -38,6 +38,18 @@ fn instance(f: &Frame<'_>, item: &Item) -> String {
     text
 }
 
+// Keep the full instance ID available even when a repair is disabled.
+pub(super) fn identify_target(response: egui::Response, uuid: [u8; 16]) {
+    let show = |ui: &mut Ui| {
+        ui.monospace(format!("{:032x}", u128::from_be_bytes(uuid)));
+    };
+    if response.enabled() {
+        response.on_hover_ui(show);
+    } else {
+        response.on_disabled_hover_ui(show);
+    }
+}
+
 fn product(f: &Frame<'_>, output: &RecipeOutput) -> String {
     match output {
         RecipeOutput::Ordinary(item) => {
@@ -268,7 +280,11 @@ impl Drawing {
                     .iter()
                     .find(|t| Some(t.item.slot) == selection.target_slot);
                 if let Some(t) = target {
-                    ui.colored_label(ACCENT, format!("已选　{}", instance(f, &t.item)));
+                    let response =
+                        ui.colored_label(ACCENT, format!("已选　{}", instance(f, &t.item)));
+                    if let Some(tool) = t.item.entry.instance {
+                        identify_target(response, tool.uuid);
+                    }
                 }
                 ui.colored_label(
                     ACCENT,
@@ -329,7 +345,11 @@ impl Drawing {
                     .entry
                     .instance
                     .is_some_and(|t| t.durability >= tool.wear);
-                ui.colored_label(if enough { GOOD } else { DANGER }, instance(f, item));
+                let response =
+                    ui.colored_label(if enough { GOOD } else { DANGER }, instance(f, item));
+                if let Some(tool) = item.entry.instance {
+                    identify_target(response, tool.uuid);
+                }
             }
         }
         if v.selection.is_none()
@@ -347,7 +367,10 @@ impl Drawing {
                     .ok()
                     .map(|&a| Button::Target(t.item.slot, a));
                 let selected = page.target.is_some_and(|(n, _)| n == t.item.slot);
-                self.button(ui, &instance(f, &t.item), key, selected);
+                let response = self.button(ui, &instance(f, &t.item), key, selected);
+                if let Some(tool) = t.item.entry.instance {
+                    identify_target(response, tool.uuid);
+                }
                 if let Err(reason) = &t.prepare {
                     ui.colored_label(DANGER, reason);
                 }

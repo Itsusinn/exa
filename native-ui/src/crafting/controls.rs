@@ -131,7 +131,13 @@ impl Drawing {
         }
     }
 
-    pub fn button(&mut self, ui: &mut Ui, text: &str, key: Option<Button>, selected: bool) {
+    pub fn button(
+        &mut self,
+        ui: &mut Ui,
+        text: &str,
+        key: Option<Button>,
+        selected: bool,
+    ) -> egui::Response {
         let primary = matches!(key, Some(Button::Confirm(_) | Button::Prepare(_)));
         let stop = matches!(key, Some(Button::Cancel(_)));
         let mut text = RichText::new(text);
@@ -168,6 +174,7 @@ impl Drawing {
                 self.click = Some(key);
             }
         }
+        response
     }
 
     fn header(&mut self, ui: &mut Ui, page: &Crafting, book: &Book<'_>) {
