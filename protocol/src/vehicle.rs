@@ -6,8 +6,10 @@ use crate::{
     valid_position, valid_voxel, InventoryEntry, ItemRegistry, PlayerInput, INVENTORY_SLOTS,
     ITEM_STACK_LIMIT,
 };
-use exa_model::vehicle::{
-    AssemblyFields, VehicleAssembly, VehicleSlot, CARGO_SLOTS, FUEL_CAPACITY_MILLIJOULES,
+use exa_model::vehicle::{AssemblyFields, VehicleAssembly};
+pub use exa_model::{
+    utility::fuel_millijoules,
+    vehicle::{VehiclePart, VehicleSlot, CARGO_SLOTS, FUEL_CAPACITY_MILLIJOULES, MAX_DURABILITY},
 };
 use serde::{Deserialize, Serialize};
 

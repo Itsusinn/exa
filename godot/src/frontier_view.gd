@@ -12,6 +12,10 @@ var failure := Label.new()
 var tracking := Label.new()
 var buttons := HFlowContainer.new()
 var pages := HFlowContainer.new()
+var actions := ScrollContainer.new()
+var _tab := ""
+var _page := -1
+var _many_rows := false
 var version := -1
 var _bridge: GameBridge
 var _life := 0
@@ -30,7 +34,7 @@ func setup(bridge: GameBridge) -> void:
 	panel.hide()
 	panel.theme = Palette.create()
 	panel.size_flags_horizontal = Control.SIZE_SHRINK_END
-	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	panel.size_flags_vertical = Control.SIZE_FILL
 	var column := VBoxContainer.new()
 	panel.add_child(column)
 	var header := HBoxContainer.new()
@@ -46,8 +50,13 @@ func setup(bridge: GameBridge) -> void:
 	back.pressed.connect(close)
 	header.add_child(back)
 	column.add_child(description)
-	column.add_child(buttons)
-	feedback.add_theme_color_override("font_color",Palette.GOOD)
+	actions.follow_focus = true
+	actions.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	actions.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(actions)
+	buttons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(buttons)
+	feedback.add_theme_color_override("font_color",Palette.ACCENT)
 	column.add_child(feedback)
 	failure.add_theme_color_override("font_color",Palette.DANGER)
 	failure.hide()
@@ -67,14 +76,21 @@ func setup(bridge: GameBridge) -> void:
 
 func _resize() -> void:
 	var extent := get_viewport().get_visible_rect().size
+	var tall := _many_rows or _tab in ["service","slot","cargo"]
+	var inset := int(maxf(12.0,(extent.y - (664.0 if tall else 490.0)) / 2.0))
+	for edge in ["margin_top","margin_bottom"]:
+		panel.get_parent().add_theme_constant_override(edge,inset)
 	panel.custom_minimum_size.x = minf(clampf(extent.x * 0.39, 360.0, 510.0),extent.x - 48.0)
-	tracking.get_parent().custom_minimum_size.y = clampf(extent.y * 0.12, 55.0, 120.0)
+	var fraction := 0.29 if _many_rows and _tab == "home" else 0.12
+	tracking.get_parent().custom_minimum_size.y = clampf(extent.y * fraction, 55.0, 232.0)
 
 func close() -> void:
 	if not panel.visible: return
 	panel.hide()
 	_bridge.frontier_close()
 	version = -1
+	_tab = ""
+	_page = -1
 	feedback.text = ""
 	failure.hide()
 	description.text = ""
@@ -100,12 +116,23 @@ func refresh(yaw: float, pitch: float) -> void:
 	tracking.text = view.tracking
 	feedback.text = view.feedback
 	feedback.visible = not feedback.text.is_empty()
+	if _tab != view.tab or _many_rows != (view.tracking_rows > 2):
+		_tab = view.tab
+		_many_rows = view.tracking_rows > 2
+		actions.scroll_vertical = 0
+		_resize()
+	if _page != view.page:
+		_page = view.page
+		tracking.get_parent().scroll_vertical = 0
 	if view.version == version: return
 	version = view.version
 	_clear_buttons()
 	for i in view.buttons.size():
 		var button := Button.new()
 		button.text = view.buttons[i]
+		button.tooltip_text = button.text
+		if button.text == "确认丢弃":
+			button.theme_type_variation = Palette.STOP
 		button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 		button.pressed.connect(_press.bind(version,i))
 		if i < view.action_count:

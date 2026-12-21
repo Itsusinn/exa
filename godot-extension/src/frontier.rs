@@ -8,12 +8,15 @@ use exa_client::{
 use exa_protocol::{
     community::{Action, Holder, Panel, Phase, Trade},
     frontier::private::Selection,
-    vehicle::VehicleAction,
+    vehicle::{VehicleAction, VehiclePart},
 };
 use godot::prelude::*;
+mod garage;
+use garage::Tab;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Command {
+    Open(Tab),
     Vehicle(VehicleClick),
     Resident(Interaction),
     Page(PageTurn),
@@ -21,6 +24,8 @@ enum Command {
 
 #[derive(Default)]
 pub(super) struct Frontier {
+    tab: Tab,
+    selected: Option<u64>,
     owner: Option<(u64, u32, u32)>,
     messages: [String; 3],
     commands: Vec<(String, Command)>,
@@ -30,6 +35,8 @@ pub(super) struct Frontier {
 impl Frontier {
     pub fn clear(&mut self) {
         self.owner = None;
+        self.tab = Tab::Home;
+        self.selected = None;
         self.messages = Default::default();
         self.invalidate();
     }
@@ -48,9 +55,29 @@ impl Frontier {
             self.clear();
             self.owner = owner;
         }
+        let selected = match session
+            .model
+            .online()
+            .and_then(|s| s.private())
+            .and_then(|v| v.selection.as_ref())
+        {
+            Some(Selection::Vehicle(c)) => Some(c.target.id),
+            _ => None,
+        };
+        if self.selected != selected {
+            self.selected = selected;
+            self.tab = Tab::Home;
+            self.invalidate();
+        }
         let events = session.take_frontier_events();
         if let Some((_, reply, _)) = events.vehicle {
-            self.messages[0] = receipt("车辆", reply.request_id, reply.success, &reply.message);
+            self.messages[0] = receipt("车辆请求", reply.request_id, reply.success, &reply.message);
+            if let Some(id) = reply.id {
+                self.messages[0] += &format!("  车 #{id}");
+                if let Some(revision) = reply.revision {
+                    self.messages[0] += &format!(" v{revision}");
+                }
+            }
         }
         if let Some((_, reply)) = events.resident {
             self.messages[1] = receipt("居民", reply.request_id, reply.success, &reply.message);
@@ -233,6 +260,7 @@ impl GameBridge {
 
     #[func]
     fn frontier_close(&mut self) {
+        self.frontier.tab = Tab::Home;
         self.frontier.invalidate();
     }
 
@@ -248,10 +276,20 @@ impl GameBridge {
             return false;
         }
         let result = match *cmd {
+            Command::Open(tab) => {
+                self.frontier.tab = tab;
+                Ok(())
+            }
             Command::Vehicle(c) => self.session.request_vehicle(source, c).map(|_| ()),
             Command::Resident(c) => self.session.request_resident(source, c).map(|_| ()),
             Command::Page(c) => self.session.request_page(source, c).map(|_| ()),
         };
+        if result.is_err() && matches!(cmd, Command::Vehicle(_)) {
+            self.frontier.messages[0].clear();
+        }
+        if matches!(cmd, Command::Vehicle(_)) && matches!(self.frontier.tab, Tab::Confirm(_)) {
+            self.frontier.tab = Tab::Service;
+        }
         self.frontier.invalidate();
         if self.seat_pending() {
             self.clear_actions();
@@ -277,18 +315,13 @@ impl GameBridge {
             return VarDictionary::new();
         };
         let mut commands = Vec::new();
-        let mut vehicle = |label: &str, action| {
-            if seat.pending().is_none() {
-                commands.push((
-                    label.to_owned(),
-                    Command::Vehicle(VehicleClick {
-                        player_id,
-                        generation,
-                        action,
-                        rotation: [yaw, pitch],
-                    }),
-                ));
-            }
+        let vehicle = |action| {
+            Command::Vehicle(VehicleClick {
+                player_id,
+                generation,
+                action,
+                rotation: [yaw, pitch],
+            })
         };
         let resident = |action| {
             Command::Resident(Interaction {
@@ -302,19 +335,24 @@ impl GameBridge {
         let mut description = "靠近并瞄准车辆或居民，按 V 查看。".to_owned();
         if let Some(driver) = seat.driving() {
             description = format!(
-                "驾驶中  ·  车辆 #{}\nW / S 前进与倒车    A / D 转向    停稳后下车",
-                driver.id
+                "驾驶中  ·  车辆 #{} v{}\nW / S 前进与倒车    A / D 转向    停稳后下车",
+                driver.id, driver.revision
             );
-            vehicle("下车", VehicleAction::Leave { id: driver.id });
+            commands.push((
+                "下车".into(),
+                vehicle(VehicleAction::Leave { id: driver.id }),
+            ));
         } else if let Some(Selection::Vehicle(cargo)) = &view.selection {
-            let target = cargo.target;
-            let count = cargo
-                .slots
-                .as_ref()
-                .map_or(0, |slots| slots.iter().flatten().count());
-            description = format!("车辆 #{}  ·  已装货物 {} 格", target.id, count);
-            vehicle("上车", VehicleAction::Board { target });
-            vehicle("结束检查", VehicleAction::Close);
+            if let Some((row, _)) = scene.vehicle(cargo.target.id) {
+                description = garage::panel(
+                    &self.session,
+                    row,
+                    cargo,
+                    &mut self.frontier.tab,
+                    vehicle,
+                    &mut commands,
+                );
+            }
         } else if let Some(Selection::Resident(panel)) = &view.selection {
             description = offers(&self.session, panel, |label, action| {
                 if dialogue.pending_resident().is_none() {
@@ -324,8 +362,11 @@ impl GameBridge {
         } else if let Some(target) = self.frontier_target(yaw, pitch) {
             match target {
                 FrontierTarget::Vehicle(target) => {
-                    description = format!("车辆 #{}", target.id);
-                    vehicle("检查车辆", VehicleAction::Inspect { id: target.id });
+                    description = format!("车辆 #{} v{}", target.id, target.revision);
+                    commands.push((
+                        "检查车辆".into(),
+                        vehicle(VehicleAction::Inspect { id: target.id }),
+                    ));
                 }
                 FrontierTarget::Resident(id) => {
                     if let Some(row) = scene.rows().resident(id) {
@@ -336,6 +377,40 @@ impl GameBridge {
                     }
                 }
             }
+        } else if model
+            .inventory
+            .slots
+            .iter()
+            .flatten()
+            .any(|e| e.item_id == VehiclePart::Frame.item_id())
+        {
+            description = "放置车架需要瞄准附近有足够空间的平地。".into();
+            if let Some(site) = scene
+                .preview(&model.terrain, self.movement.position(), yaw, pitch)
+                .and_then(|p| p.frame_placement())
+            {
+                let ground = site.ground;
+                let inventory_revision = model.inventory.revision;
+                description = format!("放置点 {ground:?}  ·  背包 v{inventory_revision}");
+                for (slot, item) in model.inventory.slots.iter().enumerate() {
+                    if item
+                        .as_ref()
+                        .is_some_and(|e| e.item_id == VehiclePart::Frame.item_id())
+                    {
+                        commands.push((
+                            format!("放置车架 · 背包 {}", slot + 1),
+                            vehicle(VehicleAction::PlaceFrame {
+                                ground,
+                                source: slot as u8,
+                                inventory_revision,
+                            }),
+                        ));
+                    }
+                }
+            }
+        }
+        if seat.pending().is_some() {
+            commands.retain(|(_, c)| !matches!(c, Command::Vehicle(_) | Command::Open(_)));
         }
         let action_count = commands.len() as i64;
         let mut messages = self.frontier.messages.clone();
@@ -391,6 +466,8 @@ impl GameBridge {
             .join("\n");
         vdict! {
             "version" => self.frontier.version, "buttons" => &buttons, "action_count" => action_count,
+            "tab" => self.frontier.tab.name(), "page" => view.tracking.request_id as i64,
+            "tracking_rows" => view.tracking.rows.len() as i64,
             "description" => description.as_str(), "tracking" => tracking.as_str(), "feedback" => feedback.as_str()
         }
     }

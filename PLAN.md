@@ -8,7 +8,7 @@ R5 在生存模式加入[随身制作与职业](README.md#随身制作与职业)
 
 R6 在随身制作中加入[生存供电与双罐净水](README.md#生存供电与双罐净水)。用木料或煤矿石发电，通过电缆驱动工业泵、取水机和净水器，可整批领取随身饮用水，无独立电池。保留 H 直饮、K 应急补给和沙盒测试动力及工业指令。R6 当时使用协议 35、世界 v28 和工业 v8。
 
-R7 使用协议 37、世界 v29。Godot 主场景经 [GameBridge](godot-extension/src/frontier.rs) 显示车辆、驾驶员与居民。V 打开检查、上下车、交易、求援委托和分页追踪。Rust 会话保留原始意图和回执，按已发布的 `World3d` 更新地面物品。载具装配、维护和货箱转移尚无正式 UI。
+R7 使用协议 37、世界 v29。Godot 主场景经 [GameBridge](godot-extension/src/frontier.rs) 显示车辆、驾驶员与居民。V 打开车辆检查、车架放置与收回、[部件装拆、维修、燃料和货箱操作](godot-extension/src/frontier/garage.rs)、上下车、交易、求援委托和分页追踪。Rust 会话保留原始意图和回执，按已发布的 `World3d` 更新地面物品。[双客户端专项](godot/tests/workshop.gd)使用隔离存档中的部件、受损车和 17 项委托验证操作、交易与翻页，未覆盖自然探索和从采集开始的完整造车流程。
 
 R10 直接基于 R6，交付共享场景回放、独立 Rust + wgpu 原型、Godot 实景与生产分项测量及[分层验收](docs/r10/acceptance.md)。[技术决策](docs/r10/decision.md)建议保留 Godot 作为唯一正式客户端，优先调查首击长帧和远景交接。实验未恢复旧自研渲染器，未在 Godot 内嵌渲染循环，独立服不依赖实验包或 wgpu。
 
