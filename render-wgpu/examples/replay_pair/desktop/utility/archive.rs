@@ -58,6 +58,19 @@ impl Phase {
 }
 
 pub(in super::super) fn manifest(data: &[u8], phase: Phase) -> Result<Manifest<'_>> {
+    // The initial save has spawn columns only. Entry expands it to a seven-by-seven area around the player.
+    let (xs, zs) = match phase {
+        Phase::Initial => (0_i8..=3, 0_i8..=3),
+        Phase::Saved => (-2_i8..=4, -1_i8..=5),
+    };
+    columns(data, xs, zs)
+}
+
+pub(in super::super) fn columns(
+    data: &[u8],
+    xs: std::ops::RangeInclusive<i8>,
+    zs: std::ops::RangeInclusive<i8>,
+) -> Result<Manifest<'_>> {
     ensure!(
         data.len() >= 140
             && data.starts_with(
@@ -68,11 +81,6 @@ pub(in super::super) fn manifest(data: &[u8], phase: Phase) -> Result<Manifest<'
     let generation = canonical(&data[24..60])?;
     let reference = &data[22..60];
     ensure!(data[60] == 0xc0 && &data[61..99] == reference && &data[99..137] == reference);
-    // The initial save has spawn columns only. Entry expands it to a seven-by-seven area around the player.
-    let (xs, zs) = match phase {
-        Phase::Initial => (0_i8..=3, 0_i8..=3),
-        Phase::Saved => (-2_i8..=4, -1_i8..=5),
-    };
     let count = xs.len() * zs.len();
     ensure!(
         data[137..140] == [0xdc, 0, count as u8],

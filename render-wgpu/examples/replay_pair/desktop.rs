@@ -14,6 +14,8 @@ use std::{
 
 #[path = "desktop/audit.rs"]
 mod audit;
+#[path = "desktop/drops.rs"]
+pub(super) mod drops;
 #[path = "desktop/industry.rs"]
 mod industry;
 #[cfg(test)]
@@ -117,6 +119,15 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
 }
 
 fn environment(mode: Mode, dir: &Path, desktop: &str) -> Result<Vec<u16>> {
+    child_environment(mode, dir, desktop, None)
+}
+
+fn child_environment(
+    mode: Mode,
+    dir: &Path,
+    desktop: &str,
+    identity: Option<&Path>,
+) -> Result<Vec<u16>> {
     let root = env::var("SYSTEMROOT")?;
     let user = dir.join("user");
     let mut vars = BTreeMap::from([
@@ -145,7 +156,11 @@ fn environment(mode: Mode, dir: &Path, desktop: &str) -> Result<Vec<u16>> {
     ] {
         vars.insert(key, path(&user.join(file))?.to_owned());
     }
-    if mode == Mode::Menu {
+    if let Some(identity) = identity {
+        ensure!(mode == Mode::Demo);
+        vars.insert("EXA_R10_NATIVE_DROPS", "1".to_owned());
+        vars.insert("EXA_IDENTITY_PATH", path(identity)?.to_owned());
+    } else if mode == Mode::Menu {
         vars.insert("EXA_R10_NATIVE_MENU", "1".to_owned());
     } else if mode == Mode::World {
         vars.insert("EXA_R10_NATIVE_WORLD", "1".to_owned());
