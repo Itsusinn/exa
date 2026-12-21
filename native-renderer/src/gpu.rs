@@ -5,7 +5,9 @@ use exa_native_client::{controller::Camera, terrain::Frame, Controller};
 use std::sync::{Arc, OnceLock};
 use wgpu::{self as w, BufferUsages as B};
 
+mod items;
 mod pipeline;
+pub use items::{ItemDraws, ItemUploads};
 
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
@@ -41,6 +43,7 @@ pub struct Renderer {
     faults: Faults,
     terrain: Terrain<w::Buffer>,
     pipelines: pipeline::Pipelines,
+    items: items::Items,
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +62,7 @@ impl Renderer {
     ) -> Result<Self> {
         faults.check()?;
         let pipelines = pipeline::Pipelines::new(device, format);
+        let items = items::Items::new(device, format);
         faults.check()?;
         Ok(Self {
             device: device.clone(),
@@ -66,6 +70,7 @@ impl Renderer {
             faults,
             terrain: Terrain::default(),
             pipelines,
+            items,
         })
     }
 
@@ -75,6 +80,7 @@ impl Renderer {
 
     /// 丢弃设备、换控制器或重建设备资源前调用。断线走正常 update 即可。
     pub fn reset(&mut self, game: &mut Controller) {
+        self.items.clear();
         self.terrain.reset(game);
     }
 
@@ -111,6 +117,34 @@ impl Renderer {
         camera: Camera,
         size: [u32; 2],
     ) -> Result<Draws> {
+        Ok(self
+            .encode_scene(encoder, color, depth, camera, size, None)?
+            .0)
+    }
+
+    /// 与 update_items 使用同一单调秒数。物件参与地形深度，先于透明水面绘制。
+    pub fn encode_with_items(
+        &self,
+        encoder: &mut w::CommandEncoder,
+        color: &w::TextureView,
+        depth: &w::TextureView,
+        camera: Camera,
+        size: [u32; 2],
+        seconds: f64,
+    ) -> Result<(Draws, ItemDraws)> {
+        ensure!(seconds.is_finite() && seconds >= 0., "物件时间异常");
+        self.encode_scene(encoder, color, depth, camera, size, Some(seconds))
+    }
+
+    fn encode_scene(
+        &self,
+        encoder: &mut w::CommandEncoder,
+        color: &w::TextureView,
+        depth: &w::TextureView,
+        camera: Camera,
+        size: [u32; 2],
+        time: Option<f64>,
+    ) -> Result<(Draws, ItemDraws)> {
         self.faults.check()?;
         let p = Projection::new(camera, size)?;
         let pipes = &self.pipelines;
@@ -156,6 +190,11 @@ impl Renderer {
                 water.push((center.distance_squared(p.eye), s.buffer, s.water));
             }
         }
+        let mut items = ItemDraws::default();
+        if let Some(seconds) = time {
+            items = self.items.draw(&mut pass, &self.queue, &p, seconds);
+            pass.set_bind_group(0, &pipes.camera, &[]);
+        }
         water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         pass.set_pipeline(&pipes.water);
         for (_, buffer, range) in water {
@@ -165,6 +204,6 @@ impl Renderer {
         }
         drop(pass);
         self.faults.check()?;
-        Ok(draws)
+        Ok((draws, items))
     }
 }

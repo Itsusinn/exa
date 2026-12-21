@@ -8,6 +8,8 @@ mod batches;
 mod pickup;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, feature = "gpu"))]
+pub(crate) use tests::fixture;
 
 use batches::Groups;
 pub use batches::{Batch, Patch};
@@ -206,6 +208,12 @@ impl Ground {
     /// 世界已完整发布，地面可以为空。与设备是否已有相同版本无关。
     pub fn published(&self) -> bool {
         self.source.is_some()
+    }
+
+    /// 同一来源内 ID 可延续动画，换人、换代、换连接均失效。
+    #[cfg(feature = "gpu")]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     pub fn revision(&self) -> Revision {

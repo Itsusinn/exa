@@ -7,7 +7,7 @@ use exa_protocol::{
 use fixture::{rows, World, BODY, FIRST};
 use std::collections::BTreeMap;
 
-mod fixture;
+pub(crate) mod fixture;
 mod load;
 
 fn verify(cache: &Ground, expected: &[GroundItem3d]) -> u64 {
