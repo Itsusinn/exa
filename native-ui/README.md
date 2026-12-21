@@ -107,6 +107,36 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib craft
 
 CPU 测试用虚拟输入和不可提交的长名称样本检查多遍布局、滚动与焦点。单独的 IPv4 TLS QUIC 回环从默认种子新生存档步行采松木，使用真实目录和控件核对选职、撤销、修订变化、失焦、取消、收页后制板与日志跳转。未覆盖实窗、中文字体观感、硬件输入与听感、成功修理和拆解、双端争抢或继任。
 
+## 车辆、居民与委托追踪
+
+接入桌面后，在生存模式下控制视角时按 V。瞄准平地后核对车架来源格和放置点。瞄准车辆后先检查，再上车、装拆部件、维修或加油。弃油会永久清空余量，确认页默认选中「取消」。九格货箱按原格号存取一件或整叠。驾驶时用 W / S 前进和倒车，A / D 转向，停稳后按 V 选择「下车」。
+
+瞄准居民后交谈，按报价交易、接受委托或交付物资。未瞄准也能看河谷和道路声望、委托坐标与剩余时间。「刷新首页」回到开头，「下一页」从本页末尾继续。车辆、居民、追踪各自显示等待、成功、拒绝或未发送。操作区和追踪区可分别滚动。Tab、Shift + Tab 或方向键移动焦点，Enter 或空格激活，追踪行仅供阅读。V、Esc 和「收起」都只关闭本地面板，需主动选择「结束检查」或「结束对话」才向服务端结束访问。
+
+### 桌面接入顺序
+
+1. 每个控制器持有一份 `let mut page = frontier::Frontier::default();`。每帧处理完 `game.tick` 的效果，立即调用一次 `page.observe(&mut game)`，包括面板隐藏或跳过绘制时。它独占 M7a 模型，取走车辆、居民和追踪事件，各路最近状态从 `page.feedback()` 读取。桌面不要另取回执。
+2. 收到 `Open(Panel::Frontier)` 后调用 `game.set_ui(frontier::Frontier::ui())`，再取新作用域。面板打开时将控制器产生的意图逐条传给 `page.intent(&intent)`，已处理的 `intent.inventory` 不再投递。指针交给 egui，世界侧标记已消费。收起当批输入仍归本页。失焦、换页、断线或换代时立即 `page.reset()`，同步新的 Ui 并清空旧输入。
+3. 仅在 V 页调用 `let mut pass = page.begin(&frame, &mut raw, settings.ui_sound);`，随后用 `Panel::Frontier` 调用 HUD 的 `begin`。在 `Menu::run_with` 的每遍世界回调中，将 `hud_pass.show(ui)` 返回的 `Some(area)` 交给 `pass.show(ui, area)`，为生命告警留出空间。
+4. 返回后只调用一次 `let out = pass.finish(&ctx);`。菜单或 HUD 占用时丢弃冲突操作。核对 `out.scope`、`out.error` 和 `out.consumed`。非空 `out.request` 可用 `request.action()` 查看原操作，当帧调用一次 `request.dispatch(&mut page, &mut game)` 并处理返回的 Effects。本地切页也走这条路径，返回的 `dispatch` 为 `None`。入队后等回执，换座期间继续 tick。同步非空 `out.ui`，只播放一次 `out.cue`。
+
+### V 页定向验证
+
+从仓库根串行运行。单人回环只运行指定用例，每次为身份、世界和设置分配新目录。
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m7b-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib frontier:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m7b-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib frontier:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m7b-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib frontier::tests::online::survival_click_refresh_twice -- --exact --ignored --test-threads=1 --nocapture
+```
+
+CPU 测试通过离线快照和生产投影检查按钮票据、旧报价、焦点、双遍布局、缩放滚动及 16+1 追踪分页。IPv4 TLS QUIC 单人回环验证打开 V 页、两次点击刷新、收起后接收回执和重开后拒绝旧请求。回环使用新世界空追踪页。未在本步验证真实车辆操作、居民结算、双端竞争、桌面接线、三维画面、字形或听感。
+
 ## 叠加到场景
 
 用场景已有的设备和队列创建一次 `Painter::new(&device, &queue)`。单个绘制器对应一个上下文和一个主视口。先取得可呈现的目标再运行菜单，避免丢掉增量。场景完成绘制和多重采样解析后，在同一编码器内调用 `painter.paint(&ctx, &mut output.full, &mut encoder, &view)?`，然后由宿主提交和呈现。下一帧复用网格缓冲前必须提交上一帧。

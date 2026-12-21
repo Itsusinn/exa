@@ -1,5 +1,6 @@
 //! exa 原生界面。宿主拥有 egui 上下文、平台输出、控制器和设置文件。
 pub mod crafting;
+pub mod frontier;
 pub mod hud;
 pub mod inventory;
 pub mod menu;
