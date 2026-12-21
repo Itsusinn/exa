@@ -1,5 +1,5 @@
-//! 调度、快照、失效和测试见 client/src/presentation/near/scheduler.rs。
-//! 这里仅在后台把有效实体面展开为 Godot 顶点布局，主线程负责上传。
+//! See client/src/presentation/near/scheduler.rs for scheduling, snapshots, invalidation and tests.
+//! Expand valid solid faces to Godot vertices in the background. The main thread owns uploads.
 use super::{write_terrain, Solid};
 use exa_client::presentation::near::SolidFaces;
 use godot::prelude::*;

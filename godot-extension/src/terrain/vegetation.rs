@@ -1,4 +1,4 @@
-//! 类别、容量、遮挡、坐标和测试见 client/src/presentation/near/vegetation.rs。
+//! See client/src/presentation/near/vegetation.rs for categories, capacities, occlusion, coordinates and tests.
 use super::vector;
 use exa_client::presentation::near::Anchors;
 use godot::prelude::*;

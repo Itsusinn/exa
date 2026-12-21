@@ -34,7 +34,7 @@ struct Slot<S> {
 
 pub struct Output<S = SolidFaces> {
     pub origin: Origin,
-    /// 为真时只替换植被，空的 solid 和 water 不代表地形消失。
+    /// If true, replace only vegetation. Empty solid and water buffers do not clear terrain.
     pub anchors_only: bool,
     pub solid: S,
     pub water: Mesh,
@@ -80,9 +80,9 @@ enum Worker<S> {
     Failed(String),
 }
 
-/// 每个宿主一个工作线程。排队、计算和待取结果共用两个有效槽位。
-/// 默认直接交付 [SolidFaces]。宿主也可通过 `From<SolidFaces>` 在后台
-/// 准备自有顶点布局，转换中只能处理纯数据，禁止访问图形资源。
+/// One worker thread per host. Queued, running and completed work share two active slots.
+/// Deliver [SolidFaces] by default. Hosts can use `From<SolidFaces>` to prepare their vertex layout
+/// in the background. Conversion must operate on data alone without accessing graphics resources.
 #[derive(Default)]
 pub struct Near<S = SolidFaces> {
     generation: u64,
@@ -111,8 +111,8 @@ impl<S: From<SolidFaces> + Default + Send + 'static> Near<S> {
         }
     }
 
-    /// 先用完整脏集撤销旧结果，再消费通知。返回值也包含已卸载的坐标，
-    /// 宿主据当前驻留状态清除旧网格。只有已交接的同一空气段可以跳过。
+    /// Invalidate results against the full dirty set before consuming notifications. Return unloaded coordinates
+    /// so the host can clear stale meshes. Skip only unchanged air sections already handed off.
     pub fn take_dirty(&mut self, model: &mut Model, generation: u64) -> BTreeSet<Origin> {
         self.reset(generation);
         self.invalidate(model);
@@ -199,8 +199,8 @@ impl<S: From<SolidFaces> + Default + Send + 'static> Near<S> {
         self.air.len()
     }
 
-    /// 先按到玩家的距离调度完整段，再按宿主提供的顺序刷新设备遮挡。
-    /// 宿主保留刷新请求，直到收到锚点或完整段，或该段卸载。
+    /// Schedule full sections by distance to the player, then refresh device occlusion in host order.
+    /// Keep refresh requests until receiving anchors or a full section, or until unload.
     pub fn schedule(
         &mut self,
         model: &Model,
@@ -277,7 +277,7 @@ impl<S: From<SolidFaces> + Default + Send + 'static> Near<S> {
         self.slots.clear();
     }
 
-    /// 非阻塞取出一个仍然有效的结果。每次成功取出都须由宿主接管。
+    /// Take one valid result without blocking. The host must accept each returned result.
     pub fn take(&mut self, model: &Model, generation: u64) -> Option<Output<S>> {
         self.reset(generation);
         self.invalidate(model);

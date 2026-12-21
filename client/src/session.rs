@@ -682,7 +682,7 @@ impl Session {
         self.try_inventory(command);
     }
 
-    /// 只确认消息已进入当前连接的发送队列，权威背包仍由快照更新。
+    /// This confirms enqueueing on the current connection only. Snapshots update authoritative inventory.
     pub fn try_inventory(&mut self, command: InventoryCommand) -> bool {
         let Some(t) = self.connection.transport() else {
             return false;
@@ -1317,7 +1317,7 @@ mod tests {
                 InventoryCommand::Select { slot: 2 }
             ))
         ));
-        // 旧错误仍可见，不能据此推断本次入队失败。
+        // Older errors remain visible and do not establish failure of this enqueue attempt.
         assert!(session.try_inventory(select(5)));
         assert!(matches!(
             peer.outgoing.try_recv(),

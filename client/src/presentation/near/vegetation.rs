@@ -179,8 +179,8 @@ impl Anchors {
         self.0.iter().all(BinaryHeap::is_empty)
     }
 
-    /// 按 R7 顺序返回非空类别及世界坐标。树冠和灌木保持面中心，
-    /// 其余地被沿 X/Z 做确定性微调。消费时直接写入宿主的实例缓冲。
+    /// Return nonempty categories and world positions in R7 order. Keep canopies and bushes at face centers.
+    /// Apply deterministic X/Z jitter to other ground cover and write directly to the host instance buffer.
     pub fn into_groups(
         self,
     ) -> impl Iterator<Item = (&'static str, impl ExactSizeIterator<Item = [f32; 3]>)> {

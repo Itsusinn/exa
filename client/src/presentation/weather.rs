@@ -1,4 +1,4 @@
-//! 天气和脚步只读取近区真实方块。未知列不从远景或生成器补齐。
+//! Weather and footsteps sample real near blocks only. Never fill unknown columns from distant data or generation.
 use crate::session::Model;
 use exa_protocol::{AIR, BIRCH_LEAVES, ICE, LEAVES, PINE_LEAVES, SNOW, WATER, WORLD_HEIGHT};
 
@@ -8,9 +8,9 @@ const AREA: usize = SIDE * SIDE;
 #[derive(Debug)]
 pub struct Surface {
     pub origin: [i32; 2],
-    /// 按 z 行、x 列排列。-1 未知，0 全空气，正值为最高非空气方块上沿。
+    /// Rows follow Z and columns follow X. Use -1 for unknown, 0 for air and positive values for the top of the highest non-air block.
     pub heights: [i32; AREA],
-    /// 下列比例均以整个取样区为分母，未知列不贡献覆盖。
+    /// Divide coverage by the full sample area. Unknown columns contribute no coverage.
     pub forest: f64,
     pub water: f64,
     pub cold: f64,
@@ -29,7 +29,7 @@ impl Surface {
     }
 }
 
-/// feet 的 y 为脚下方块层。地面材质独立查询，头顶未知仍可踩在已知地面上。
+/// The Y coordinate of feet identifies the block underfoot. Query material independently of unknown overhead blocks.
 pub fn sample(model: &Model, feet: [i32; 3]) -> Option<Surface> {
     let [x, _, z] = feet;
     if !model.ready || !exa_protocol::valid_voxel([x, 0, z]) {
@@ -71,7 +71,7 @@ pub fn sample(model: &Model, feet: [i32; 3]) -> Option<Surface> {
     })
 }
 
-// 每轴横跨三个区块。必须先找全整列八段，屋顶下缺段也按未知处理。
+// Span three chunks per axis. Require all eight sections in a column even below a roof.
 fn surfaces(model: &Model, x0: i32, z0: i32) -> [(i32, u8); SIDE * SIDE] {
     let mut result = [(-1, AIR); SIDE * SIDE];
     let mut stack = Vec::with_capacity((WORLD_HEIGHT / 16) as usize);
