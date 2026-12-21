@@ -80,13 +80,17 @@ impl Run {
     }
 
     pub(super) fn walk(&mut self, x: f32, z: f32) -> Result<()> {
+        self.walk_at(x, 48., z)
+    }
+
+    pub(super) fn walk_at(&mut self, x: f32, height: f32, z: f32) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(12);
         let mut moving = false;
         loop {
             ensure!(Instant::now() < end, "Could not walk to ({x}, {z})");
             let w = self.c.game.frame().world;
             let [px, y, pz] = w.body.position;
-            ensure!(w.body.grounded && (y - 48.).abs() < 0.01 && !w.flying);
+            ensure!(w.body.grounded && (y - height).abs() < 0.01 && !w.flying);
             let (dx, dz) = (x - px, z - pz);
             let advance = dx.hypot(dz) > 0.09;
             if !advance
@@ -96,7 +100,7 @@ impl Run {
                     .all(|(_, input)| input.forward == 0. && input.strafe == 0.)
             {
                 let [ax, ay, az] = w.authoritative_body().position;
-                if (ax - x).hypot(az - z) <= 0.09 && (ay - 48.).abs() < 0.01 {
+                if (ax - x).hypot(az - z) <= 0.09 && (ay - height).abs() < 0.01 {
                     break;
                 }
             }

@@ -357,6 +357,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::expedi
 
 实测 `1797889117604`，初次运行 65.32 秒，重开 3.50 秒。第一人取得旧工具后脱水死亡，第二人取回两件初始工具及旧工具。两次审计分别核对 4 和 6 份报告、23 个原有容器，审计前后 64 项和 77 项清单各自相同。两轮分别重建服务端进程和两个客户端进程，证书不同，退出后三把锁可独占，本机采样未发现残留进程或端点。检查覆盖 1280×800 的 CPU 布局和本机 TLS QUIC，未验证双实窗画面。
 
+### 双进程城堡守卫与工具箱
+
+按自然驾驶一节构建独立服务端并隔离环境。使用全新编号，从空目录创建沙盒和两个客户端身份。四步串行，每步须恰好通过一项，保留失败现场。第一次停服审计通过后才可按同号重开。
+
+```powershell
+$env:EXA_COURT_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::court::court_live -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::zombie_tests::audit_live -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::court::court_reopen -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::zombie_tests::audit_reopen -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[两端](src/ui/world/tests/station/workshop/court.rs)在本机 TLS QUIC 中以虚拟键鼠聊天、传送和近战。观察端核对横向相差 48 与 49 格时的可见性。攻击端引守卫从第 −25 列追到第 −24 列，双方核对静止无声、追逐时重踏和拖步声部的 PCM 峰值、共同看到的伤害及击杀后停声。两人打开同一工具箱，仅攻击端取走耐久 35 的撬棍。两端分别重连，随后连同服务端重启。[停服审计](../server/src/voxel/zombie_tests.rs)从 `target/m9l-world-<编号>` 读取存档和双方报告，与重新生成的出生记录、容器和物品核对。此项使用内存音频和 CPU 布局，未检查声卡输出或实窗。
+
 ### 居民委托、公告与重新连接
 
 沿用工坊的独立服务端构建、隔离环境和单次运行约束。先准备一份未接委托、初始背包和一辆脚踏车。每个命令只运行一项。

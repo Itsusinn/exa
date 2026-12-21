@@ -22,6 +22,7 @@ pub(super) struct Run {
     pub(super) last: Instant,
     scroll: Option<Instant>,
     pub(super) allow_death: bool,
+    pub(super) mix_audio: bool,
     pub(super) circuit: Option<super::sandbox::Monitor>,
 }
 
@@ -171,6 +172,7 @@ impl Run {
             last: Instant::now(),
             scroll: None,
             allow_death: false,
+            mix_audio: false,
             circuit: None,
         })
     }
@@ -179,7 +181,11 @@ impl Run {
         std::thread::sleep(Duration::from_millis(10));
         let now = Instant::now();
         let c = &mut self.c;
-        c.tick_world((now - self.last).as_secs_f32(), &Forbidden);
+        let delta = (now - self.last).as_secs_f32();
+        c.tick_world(delta, &Forbidden);
+        if self.mix_audio {
+            c.ui.environment(&c.game, delta);
+        }
         self.last = now;
         if let Some(monitor) = &mut self.circuit {
             monitor.observe(&c.game)?;
@@ -234,6 +240,7 @@ impl Run {
         let logical = match key {
             Key::Enter => Logical::Named(NamedKey::Enter),
             Key::Escape => Logical::Named(NamedKey::Escape),
+            Key::Other(8) => Logical::Named(NamedKey::Backspace),
             _ => Logical::Character(text.context("Missing key text")?.into()),
         };
         for edge in [Edge::Press, Edge::Release] {

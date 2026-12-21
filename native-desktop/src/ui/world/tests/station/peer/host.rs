@@ -190,6 +190,15 @@ pub(in super::super) struct Host {
 }
 impl Host {
     pub(in super::super) fn start(server: &Path, dir: &Path, save: &Path) -> Result<Self> {
+        Self::start_mode(server, dir, save, true)
+    }
+
+    pub(in super::super) fn start_mode(
+        server: &Path,
+        dir: &Path,
+        save: &Path,
+        survival: bool,
+    ) -> Result<Self> {
         let address = UdpSocket::bind("127.0.0.1:0")?.local_addr()?.to_string();
         let log = File::create_new(dir.join("server.log"))?;
         let mut cmd = Command::new(server);
@@ -210,7 +219,10 @@ impl Host {
         let child = cmd
             .current_dir(dir)
             .env("EXA_BIND", &address)
-            .env("EXA_GAME_MODE", "survival")
+            .env(
+                "EXA_GAME_MODE",
+                if survival { "survival" } else { "sandbox" },
+            )
             .env("EXA_SAVE_PATH", save)
             .env("EXA_CERT_PATH", &cert)
             .env("EXA_RUN_SECONDS", "180")

@@ -6,8 +6,8 @@ use pair::barrier;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-mod aisle;
-mod ledger;
+pub(super) mod aisle;
+pub(super) mod ledger;
 use ledger::{bag, report, Stock};
 
 const FIRST: &str = "ui::world::tests::station::workshop::warehouse::live_participant";

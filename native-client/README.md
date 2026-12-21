@@ -137,6 +137,8 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 
 世界音量控制风、水、树冠、雨、鸟鸣和脚步，界面提示音有独立开关。失焦停声，死亡页保留环境声。启动前设置 `EXA_V9=0` 关闭局部天光和体积雾，`EXA_V7=0` 同时关闭动态天气、昼夜、V9 和世界声音。
 
+诊断时可用 `Mixer::footstep(id)` 单独查看指定丧尸的脚步。`None` 表示未跟踪，`Quiet` 表示当前没有播放脚步。`Heavy` 和 `Scuff` 返回该声部接下来 256 帧双声道 PCM 的绝对峰值。采样在声部副本上执行，保留实际播放位置。设备端的响度和听感需另验。
+
 ### 每帧接入
 
 1. 每个控制器保留一个 `weather::Driver::default()`。在音频回调外用 `audio::Mixer::load` 读取仓库的 `godot/audio`。在 `Controller::tick` 后调用一次 `driver.present(&game, options, delta_seconds, Some(&mut mixer))`，切换和断开期间也调用。无混音器时传 `None`。用 `weather::Options` 传启动开关、当前设置、窗口焦点、菜单可见性和 GI 实际就绪状态。接口只读已发布世界和相机，不推进模拟。

@@ -12,7 +12,7 @@ mod spatial;
 mod world;
 
 use pcm::{Bank, Voice};
-pub use spatial::{Actor, Spatial};
+pub use spatial::{Actor, Footstep, Spatial};
 use std::{io, path::Path};
 use world::Environment;
 
@@ -168,6 +168,12 @@ impl Mixer {
     /// Report tracked zombies and active spatial footsteps, limited to 16 and 3 respectively.
     pub fn spatial_counts(&self) -> (usize, usize) {
         self.steps.counts()
+    }
+
+    /// Sample one actor in isolation without advancing its playback cursor.
+    /// None means that the actor is no longer tracked.
+    pub fn footstep(&self, id: u32) -> Option<Footstep> {
+        self.steps.footstep(id, &self.bank, self.ratio, self.gain)
     }
 
     /// Overwrite the entire stereo PCM buffer in [-1, 1] with up to ten voices.

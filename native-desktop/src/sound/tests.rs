@@ -37,6 +37,16 @@ fn options<'a>(start: &'a Startup, settings: &'a Settings) -> Options<'a> {
     }
 }
 
+#[cfg(feature = "window-check")]
+pub(crate) fn footstep(sound: &Sound, id: u32) -> Option<exa_native_client::audio::Footstep> {
+    let playback = sound
+        .playback
+        .as_ref()
+        .expect("Missing virtual audio output");
+    assert!(playback.memory.is_some());
+    playback.mixer.footstep(id)
+}
+
 pub(crate) fn audible(sound: &mut Sound) -> bool {
     let mut pcm = [1.; 1024];
     sound

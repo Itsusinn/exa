@@ -77,7 +77,7 @@ pub(super) fn report(root: &Path, index: usize, phase: &str) -> Result<Value> {
     Ok(serde_json::from_slice(&read(&root.join(name), 4096)?)?)
 }
 
-pub(super) fn bag(r: &Run) -> Value {
+pub(in super::super) fn bag(r: &Run) -> Value {
     let w = r.c.game.frame().world;
     assert_eq!(w.inventory.slots.len(), 36);
     Value::Array(

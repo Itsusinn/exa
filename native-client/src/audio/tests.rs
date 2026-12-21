@@ -326,6 +326,27 @@ fn spatial_pcm_rolloff_orientation_and_reused_snapshot() {
 }
 
 #[test]
+fn actor_probe_is_isolated_and_does_not_advance_pcm() {
+    let mut m = mixer(48000);
+    walk(&mut m, wet(), 2., 0..21);
+    assert_eq!(m.footstep(9001), Some(Footstep::Quiet));
+    for (ticks, kind) in [
+        (21..22, Footstep::Heavy as fn(f32) -> Footstep),
+        (22..38, Footstep::Scuff),
+    ] {
+        walk(&mut m, wet(), 2., ticks);
+        m.environment.reset();
+        assert_eq!(m.footstep(9002), None);
+        let before = m.footstep(9001);
+        assert_eq!(m.footstep(9001), before);
+        let [l, r] = peak(&mut m, 256);
+        assert_eq!(before, Some(kind(l.max(r))));
+    }
+    m.reset();
+    assert_eq!(m.footstep(9001), None);
+}
+
+#[test]
 fn heavy_then_scuff_and_idle_expiry() {
     let mut m = mixer(48000);
     walk(&mut m, wet(), 2.0, 0..21);

@@ -8,6 +8,14 @@ const TRACKS: usize = 16;
 const PAGE: usize = 512;
 const VOICES: usize = 3;
 
+/// The peak covers the next 256 stereo frames at the current listener position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Footstep {
+    Quiet,
+    Heavy(f32),
+    Scuff(f32),
+}
+
 /// Project Actor3d rows directly. Track only living actors of kind 1.
 #[derive(Clone, Copy, Default)]
 pub struct Actor {
@@ -189,6 +197,32 @@ impl Steps {
         for s in &mut self.strikes {
             s.voice.mix(bank, ratio, s.pan.map(|x| x * gain), out);
         }
+    }
+
+    pub(super) fn footstep(
+        &self,
+        id: u32,
+        bank: &pcm::Bank,
+        ratio: f64,
+        gain: f32,
+    ) -> Option<Footstep> {
+        self.tracks[..self.count].iter().find(|t| t.id == id)?;
+        let Some(strike) = self
+            .strikes
+            .iter()
+            .find(|s| s.owner == id && s.voice.playing)
+        else {
+            return Some(Footstep::Quiet);
+        };
+        let mut voice = strike.voice;
+        let mut out = [[0.; 2]; 256];
+        voice.mix(bank, ratio, strike.pan.map(|x| x * gain), &mut out);
+        let peak = out.iter().flatten().map(|v| v.abs()).fold(0., f32::max);
+        Some(if voice.clip == pcm::STONE {
+            Footstep::Heavy(peak)
+        } else {
+            Footstep::Scuff(peak)
+        })
     }
 
     pub fn counts(&self) -> (usize, usize) {

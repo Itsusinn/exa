@@ -51,14 +51,18 @@ pub(super) fn open(p: &Peer<'_>, r: &mut Run, empty: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn close(r: &mut Run) -> Result<()> {
+pub(in super::super) fn close(r: &mut Run) -> Result<()> {
     r.tap(Key::Escape)?;
     r.wait("Closed toolbox", |g| g.frame().world.container.is_none())?;
     ensure!(r.c.ui.world.ui.panel == Panel::None && r.c.game.capture() == Capture::Free);
     Ok(())
 }
 
-fn shift_click(p: &Peer<'_>, r: &mut Run) -> Result<()> {
+pub(in super::super) fn shift_click(
+    r: &mut Run,
+    chest: [i32; 3],
+    before: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let key = r
         .frame()?
         .inventory_key(1, false)
@@ -70,7 +74,7 @@ fn shift_click(p: &Peer<'_>, r: &mut Run) -> Result<()> {
     }
     r.button(MouseButton::Left, ElementState::Pressed);
     ensure!(r.frame()?.inventory_key(1, false) == Some(key));
-    barrier(p.user, p.other, "pressed")?;
+    before()?;
     // Neither participant polls the transport between pressing and dispatch.
     let c = &r.c;
     let w = c.game.frame().world;
@@ -78,7 +82,7 @@ fn shift_click(p: &Peer<'_>, r: &mut Run) -> Result<()> {
         w.inventory.revision == 0
             && w.container
                 .as_ref()
-                .is_some_and(|s| s.position == CHEST && s.revision == 0 && s.items.len() == 1)
+                .is_some_and(|s| s.position == chest && s.revision == 0 && s.items.len() == 1)
     );
     r.button(MouseButton::Left, ElementState::Released);
     let c = &mut r.c;
@@ -107,7 +111,7 @@ pub(super) fn compete(p: &Peer<'_>, r: &mut Run) -> Result<bool> {
     let mut expected = p.stock.kit(p.index);
     ensure!(bag(r) == expected);
     open(p, r, false)?;
-    shift_click(p, r)?;
+    shift_click(r, CHEST, || barrier(p.user, p.other, "pressed"))?;
     r.wait("Transfer or conflict", |g| {
         let w = g.frame().world;
         w.container
