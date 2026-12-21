@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 
 pub mod dialogue;
 pub mod driving;
+pub mod preview;
 #[cfg(test)]
 mod tests;
 
