@@ -6,4 +6,5 @@
 
 pub mod distant;
 pub mod frontier;
+pub mod ground;
 pub mod voxel;
