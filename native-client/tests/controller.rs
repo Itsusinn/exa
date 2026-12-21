@@ -1,6 +1,6 @@
 use exa_client::local_server::{LocalEvent, LocalServer};
 use exa_native_client::{
-    controller::{Effects, Ui},
+    controller::{Effects, Gesture, Ui},
     input::{Button, Capture, Command as Intent, Cursor, Edge, Event, Focus, Key, Mode, Panel},
     settings::{Mode as Launch, Startup},
     Command, CommandError, Controller, Flow, Frame,
@@ -298,17 +298,25 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     let identity = fs::read(dir.join("client.uuid")).unwrap();
     assert!(f.frontier_source.is_some() && f.world.online().unwrap().private().is_none());
     quiet(click(&mut game, Button::Left));
+    assert_eq!(game.take_gesture(), None);
+    quiet(game.event(Event::Button(Button::Left, Edge::Press), true));
+    quiet(game.event(Event::Button(Button::Left, Edge::Release), true));
+    assert_eq!(game.take_gesture(), None);
     quiet(tap(&mut game, Key::V));
     aim(&mut game, target);
 
     // Latch F/G in Host, lose and restore focus before the fixed step and reject stale input on the next frame.
     quiet(key(&mut game, Key::W, Edge::Press));
     quiet(tap(&mut game, Key::F));
+    quiet(game.tick(0.));
+    assert_eq!(game.take_gesture(), Some(Gesture::Melee));
+    assert_eq!(game.take_gesture(), None);
     quiet(tap(&mut game, Key::G));
     quiet(game.tick(0.));
     let stale = game.frame().scope;
     quiet(game.focus(false));
     quiet(game.focus(true));
+    assert_eq!(game.take_gesture(), None);
     assert_eq!(
         game.dispatch(stale, Command::NewCharacter).dispatch,
         Some(Err(CommandError::Stale))
@@ -322,6 +330,7 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     assert!(game.frame().world.inventory.is_empty());
 
     assert_eq!(click(&mut game, Button::Left).dispatch, Some(Ok(())));
+    assert_eq!(game.take_gesture(), Some(Gesture::Mine));
     wait(&mut game, |f| {
         f.world.terrain.get(target) == AIR && f.world.inventory.slots[0].is_some()
     });
@@ -333,6 +342,7 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     });
     aim(&mut game, [target[0], target[1] - 1, target[2]]);
     assert_eq!(click(&mut game, Button::Right).dispatch, Some(Ok(())));
+    assert_eq!(game.take_gesture(), Some(Gesture::Place));
     wait(&mut game, |f| {
         f.world.terrain.get(target) == block && f.world.inventory.is_empty()
     });
@@ -347,7 +357,9 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     quiet(tap(&mut game, Key::F));
     quiet(tap(&mut game, Key::G));
     quiet(game.tick(0.));
+    assert_eq!(game.take_gesture(), Some(Gesture::Pickup));
     quiet(game.tick(2.25 * DT));
+    assert_eq!(game.take_gesture(), None);
     let f = game.frame();
     let mut steps = f.world.pending.iter().rev();
     let (_, last) = steps.next().unwrap();

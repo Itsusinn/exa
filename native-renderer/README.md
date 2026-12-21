@@ -104,6 +104,16 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 - 先按[显卡守卫](../docs/r10/terrain-buffer-benchmark.md)核对独占与设备。设 `EXA_R10_ADAPTER=AMD Radeon RX 7900 XTX`，将 `EXA_M9B_DIR` 指向本树 target 下新的空目录，单跑 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::fleet::tests::hardware::seated_and_parked -- --ignored --exact --test-threads=1 --nocapture`，核对后守卫与 fleet 目录的颜色和深度。
 - 本机 Vulkan 离屏记录在 `target/m9b-fleet-1797884606661/09-fleet`。完好车停车时 6 次绘制，远端入座 21 次，本人入座 8 次，移除后有效深度像素归零。侧视复查了肘部和靴口重叠面修正。同行的 `10-walkers` 步行角色深度回归也通过。这是合成场景，实际两端驾驶、网络延迟、地形遮挡与性能仍须另测。
 
+## 第一人称手持与动作
+
+在 [Actors::update_view](src/actors.rs) 传入捕获状态和本帧的本地动作。V6 开启、世界可用、存活且已捕获时才显示手臂。空手、握柄、托物三种手型各有 V11 和简化两档，袖口围绕同一个腕点转动。手持物只取前九格的当前正数量物品。切换时只保留一份手持物 GPU 网格。移动距离驱动摆臂，腾空时跟随升降，落地后回弹。单帧位移超过两米会重置姿势。切换生命或会话、释放控制和等待座位会清除手臂。
+
+手和物品使用相机局部坐标，随视场及宽高比调整大小，共用世界的反向深度。着色器通过基向量叉积变换法线，支持非等比缩放。挖掘、放置、近战和拾取只播放腕部动作。生产输入到动作的对应关系见[控制器测试](../native-client/tests/controller.rs)。
+
+- 用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::hand::tests:: -- --test-threads=1 --nocapture` 核对两档、四动作、四种宽高比、55°/72°/100° 和 63 种物品及空手、未知物。测试采样中最近深度 0.0542 米，最远 0.1371 米，包围盒左缘到准星至少为半屏宽的 6.49%。
+- [离屏专项](src/actors/hand/tests/hardware.rs) 遵守[设备守卫](../docs/r10/terrain-buffer-benchmark.md)，为 `EXA_M9C_DIR` 指定新的隔离目录，在上述命令中用 `actors::hand::tests::hardware::poses_depth_and_turns` 替换前缀并加 `--ignored --exact`。RX 7900 XTX Vulkan 在 576×768 的简化袖口首次出现小缝，调整腕点和皮革衔接后 14 张回读通过。挥动时覆盖 56,368 像素，恢复后与握持静帧一致，释放后零绘制。证据在 `target/m9c-hand-1797885126784/10-hand`。
+- [工业实窗](../docs/r10/native-industry.md) 复验批次 `1bf2f8a0a4e54e81ab6c31c7ca4d05b8` 在受阻、可放置两帧显示储罐，近看仪表时托着蒸馏塔，五行读数可辨。面板内和重开未捕获时隐藏手臂。重开时原有提示条仍跨过液位刻度。较早批次 `606e34acee784cf58b095f37d54e0de1` 的退出检查发现外部构建，不计入验收。实窗未覆盖每一种物品和动作的动态穿插。
+
 ## 地面物件与遗物
 
 [ground](src/ground.rs) 准备 CPU 显示数据。地面重叠的每件物品各有一个位置和 ID，旧名可共用外观。公共遗物包另列，拾取仍由服务端裁定。[小模型](src/miniatures.rs) 提供网格和变换。[实例绘制](src/gpu/items.rs) 已通过实机离屏专项，桌面接线、遗物标签和拾取亮屑另行验收。

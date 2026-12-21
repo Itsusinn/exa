@@ -21,6 +21,7 @@ impl Controller {
             menu_draws: 0,
             deferred: None,
             demo_yaw: 0.,
+            gesture: None,
             fov: settings.values.fov() as f32,
         };
         let initial = game.start(start, start.launch.mode)?;

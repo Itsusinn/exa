@@ -4,6 +4,7 @@ use glam::Vec3;
 use std::collections::HashMap;
 
 pub(crate) mod fleet;
+pub(crate) mod hand;
 pub use fleet::FleetDraws;
 mod motion;
 use motion::Motion;
@@ -83,6 +84,7 @@ pub struct Actors {
     source: Option<Source>,
     people: HashMap<Identity, Motion>,
     fleet: HashMap<u64, fleet::Cart>,
+    hand: hand::Hand,
     mark: bool,
     v6: bool,
     articulated: bool,
@@ -94,6 +96,7 @@ impl Actors {
             source: None,
             people: HashMap::new(),
             fleet: HashMap::new(),
+            hand: hand::Hand::default(),
             mark: false,
             v6,
             articulated: v6 && v11,
@@ -102,6 +105,7 @@ impl Actors {
 
     pub fn clear(&mut self) {
         self.source = None;
+        self.hand = hand::Hand::default();
         self.people.clear();
         self.fleet.clear();
     }
@@ -120,6 +124,17 @@ impl Actors {
 
     /// Call after polling even if minimized. The camera selects detail but cannot move the feet.
     pub fn update(&mut self, frame: &Frame<'_>, eye: [f32; 3], dt: f32) {
+        self.update_view(frame, eye, dt, false, None);
+    }
+
+    pub fn update_view(
+        &mut self,
+        frame: &Frame<'_>,
+        eye: [f32; 3],
+        dt: f32,
+        captured: bool,
+        gesture: Option<exa_native_client::controller::Gesture>,
+    ) {
         let w = frame.world;
         let online = w.online();
         let valid = match (frame.demo, frame.connected, frame.frontier_source, online) {
@@ -150,6 +165,16 @@ impl Actors {
             life: w.survival.as_ref().map(|s| s.life),
         };
         self.begin(source);
+        if self.v6
+            && captured
+            && !w.dead()
+            && !frame.seat_pending
+            && frame.render_position.iter().all(|x| x.is_finite())
+        {
+            self.hand.step(frame, dt, self.articulated, gesture);
+        } else {
+            self.hand = hand::Hand::default();
+        }
         self.vehicles(frame);
         let scene = online.and_then(|s| s.scene());
         for a in &w.actors {
@@ -202,6 +227,7 @@ impl Actors {
         if self.source != Some(source) {
             self.people.clear();
             self.fleet.clear();
+            self.hand = hand::Hand::default();
             self.source = Some(source);
         }
         self.mark = !self.mark;

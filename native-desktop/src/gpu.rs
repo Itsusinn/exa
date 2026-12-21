@@ -381,6 +381,12 @@ impl Graphics {
                 draws.actor_calls
             );
             eprintln!(
+                "First-person model {:?}, gesture {:?}, draw calls {}",
+                ground.actors.held_item(),
+                ground.actors.gesture(),
+                draws.hand_calls
+            );
+            eprintln!(
                 "Vehicle publication {}, encoded {:?}",
                 ground.actors.vehicle_count(),
                 draws.fleet

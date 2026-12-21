@@ -47,7 +47,17 @@ pub struct Effects<'a> {
     pub dispatch: Option<Result<(), CommandError>>,
 }
 
+/// Visual intent only. Neither sending an action nor receiving success is implied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    Mine,
+    Place,
+    Melee,
+    Pickup,
+}
+
 pub struct Controller {
+    gesture: Option<Gesture>,
     host: Host,
     input: Input,
     context: Context,
@@ -215,6 +225,13 @@ impl Controller {
         self.input.capture()
     }
 
+    /// Consume at most one pose per frame. Pickup takes priority over a simultaneous attack.
+    pub fn take_gesture(&mut self) -> Option<Gesture> {
+        self.gesture
+            .take()
+            .filter(|_| self.capture() == Capture::Captured && !self.frame().demo)
+    }
+
     pub fn capture_result(&mut self, ticket: u64, success: bool) -> Effects<'static> {
         let out = self.input.capture_result(ticket, success);
         self.consume(out)
@@ -277,6 +294,11 @@ impl Controller {
     pub fn tick(&mut self, elapsed: f32) -> Effects<'static> {
         let scope = self.host.frame().scope;
         let controls = self.input.take_frame().map(|i| {
+            if i.pickup {
+                self.gesture = Some(Gesture::Pickup);
+            } else if i.attack {
+                self.gesture = Some(Gesture::Melee);
+            }
             let input = PlayerInput {
                 forward: i.forward,
                 strafe: i.strafe,
@@ -384,6 +406,7 @@ impl Controller {
     fn consume<'a>(&mut self, out: input::Output<'a>) -> Effects<'a> {
         use input::Command as Key;
         if out.release_controls {
+            self.gesture = None;
             self.host.release_inputs();
         } else if out.cancel_route {
             self.host.cancel_route();
@@ -405,11 +428,15 @@ impl Controller {
                     self.host.sync_route(&mut self.input, &mut self.context);
                     return effects;
                 }
-                Key::Mine | Key::Place => Command::EditBlock {
-                    yaw: view.yaw,
-                    pitch: view.pitch,
-                    place: command == Key::Place,
-                },
+                Key::Mine | Key::Place => {
+                    let place = command == Key::Place;
+                    self.gesture = Some(if place { Gesture::Place } else { Gesture::Mine });
+                    Command::EditBlock {
+                        yaw: view.yaw,
+                        pitch: view.pitch,
+                        place,
+                    }
+                }
                 Key::SelectSlot(slot) => Command::SelectSlot(slot),
                 _ => {
                     effects.intent = Some(Intent {

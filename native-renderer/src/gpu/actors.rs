@@ -1,7 +1,12 @@
 //! Reuse one atlas per device and a single instance buffer per submitted view.
 use super::{Draws, EquipmentDraws, ItemDraws, Objects, Renderer, DEPTH};
 use crate::{
-    actors::{fleet::Key, Actors, Counts, FleetDraws, Rig},
+    actors::{
+        fleet::Key,
+        hand::{Assembly, Glove},
+        Actors, Counts, FleetDraws, Rig,
+    },
+    miniatures::{Key as Item, Model, Vertex as Point},
     Projection,
 };
 use anyhow::{ensure, Result};
@@ -65,6 +70,39 @@ pub(super) fn pipeline(
     })
 }
 
+fn vertex(v: &Point) -> Vertex {
+    let [x, y, z] = v.position;
+    let [nx, ny, nz] = v.normal;
+    let [r, g, b] = v.linear_rgb();
+    [x, y, z, nx, ny, nz, r, g, b]
+}
+
+struct Held {
+    key: Item,
+    vertices: w::Buffer,
+    indices: w::Buffer,
+    count: u32,
+}
+
+impl Held {
+    fn new(device: &w::Device, model: &Model) -> Self {
+        let vertices: Vec<_> = model.vertices.iter().map(vertex).collect();
+        let upload = |usage, contents| {
+            device.create_buffer_init(&w::util::BufferInitDescriptor {
+                label: Some("held miniature"),
+                contents,
+                usage,
+            })
+        };
+        Self {
+            key: model.key,
+            vertices: upload(B::VERTEX, bytemuck::cast_slice(&vertices)),
+            indices: upload(B::INDEX, bytemuck::cast_slice(&model.indices)),
+            count: model.indices.len() as u32,
+        }
+    }
+}
+
 struct Part {
     base: i32,
     indices: Range<u32>,
@@ -79,6 +117,8 @@ pub(super) struct Figures {
     models: BTreeMap<Key, usize>,
     fleet_start: usize,
     fleet: FleetDraws,
+    glove_start: usize,
+    held: Option<Held>,
     instances: Option<w::Buffer>,
     packed: Vec<Row>,
     counts: Counts,
@@ -92,12 +132,7 @@ impl Figures {
         let mut append = |mesh: crate::miniatures::geometry::Mesh| {
             let base = points.len() as i32;
             let start = indices.len() as u32;
-            for v in mesh.vertices {
-                let [x, y, z] = v.position;
-                let [nx, ny, nz] = v.normal;
-                let [r, g, b] = v.linear_rgb();
-                points.push([x, y, z, nx, ny, nz, r, g, b]);
-            }
+            points.extend(mesh.vertices.iter().map(vertex));
             indices.extend(mesh.indices);
             parts.push(Part {
                 base,
@@ -115,13 +150,19 @@ impl Figures {
             }
             fleet_start += rig.count();
         }
-        let models = Key::catalog()
+        let models: BTreeMap<_, _> = Key::catalog()
             .enumerate()
             .map(|(i, key)| {
                 append(key.mesh());
                 (key, fleet_start + i)
             })
             .collect();
+        let glove_start = fleet_start + models.len();
+        for detailed in [false, true] {
+            for glove in Glove::ALL {
+                append(glove.mesh(detailed));
+            }
+        }
         let buffer = |label, usage, contents| {
             device.create_buffer_init(&w::util::BufferInitDescriptor {
                 label: Some(label),
@@ -136,6 +177,8 @@ impl Figures {
             parts,
             models,
             fleet_start,
+            glove_start,
+            held: None,
             fleet: FleetDraws::default(),
             instances: None,
             packed: Vec::new(),
@@ -145,6 +188,7 @@ impl Figures {
 
     pub fn clear(&mut self) {
         self.instances = None;
+        self.held = None;
         self.clear_rows();
     }
 
@@ -163,6 +207,7 @@ impl Figures {
         queue: &w::Queue,
         scene: &Actors,
         p: &Projection,
+        hand: Option<Assembly>,
     ) -> Result<()> {
         self.clear_rows();
         self.counts = scene.visit(p, |rig, pose| {
@@ -179,11 +224,29 @@ impl Figures {
                 .rows
                 .push(std::array::from_fn(|i| matrix.row(i).to_array()));
         });
-        if self.counts.total() == 0 && self.fleet.parts == 0 {
-            return Ok(());
-        }
+        let item = hand.and_then(|h| {
+            let base = self.glove_start + usize::from(h.detailed) * Glove::ALL.len();
+            for (piece, matrix) in [(h.glove, h.wrist), (Glove::Sleeve, h.sleeve)] {
+                self.parts[base + piece as usize]
+                    .rows
+                    .push(std::array::from_fn(|i| matrix.row(i).to_array()));
+            }
+            h.item
+        });
         for part in &self.parts {
             self.packed.extend_from_slice(&part.rows);
+        }
+        if let Some((model, matrix)) = item {
+            if self.held.as_ref().is_none_or(|held| held.key != model.key) {
+                self.held = Some(Held::new(device, model));
+            }
+            self.packed
+                .push(std::array::from_fn(|i| matrix.row(i).to_array()));
+        } else {
+            self.held = None;
+        }
+        if self.packed.is_empty() {
+            return Ok(());
         }
         let data = bytemuck::cast_slice(&self.packed);
         let size = data.len() as u64;
@@ -232,10 +295,19 @@ impl Figures {
             pass.draw_indexed(part.indices.clone(), part.base, first..end);
             if index < self.fleet_start {
                 draws.actor_calls += 1;
-            } else {
+            } else if index < self.glove_start {
                 draws.fleet.calls += 1;
+            } else {
+                draws.hand_calls += 1;
             }
             first = end;
+        }
+        if let Some(item) = &self.held {
+            pass.set_vertex_buffer(0, item.vertices.slice(..));
+            pass.set_index_buffer(item.indices.slice(..), w::IndexFormat::Uint16);
+            pass.draw_indexed(0..item.count, 0, first..first + 1);
+            draws.hand_calls += 1;
+            first += 1;
         }
         debug_assert_eq!(first as usize, self.packed.len());
         draws.actors = self.counts;
@@ -273,8 +345,13 @@ impl Renderer {
             "industrial parts not installed"
         );
         let p = Projection::new(view.camera, view.size)?;
-        self.figures
-            .prepare(&self.device, &self.queue, view.actors, &p)?;
+        self.figures.prepare(
+            &self.device,
+            &self.queue,
+            view.actors,
+            &p,
+            view.actors.assembly(view.camera, view.size),
+        )?;
         self.encode_scene(
             encoder,
             color,

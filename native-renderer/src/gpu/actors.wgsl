@@ -17,7 +17,10 @@ struct Surface {
 ) -> Surface {
     let vertex = vec4f(point, 1);
     let relative = vec3f(dot(a, vertex), dot(b, vertex), dot(c, vertex));
-    let n = normalize(vec3f(dot(a.xyz, normal), dot(b.xyz, normal), dot(c.xyz, normal)));
+    // The wrist has different lateral and depth scales. Use the cofactor matrix
+    // for all positive-determinant joint transforms and normalize away its scale.
+    let n = normalize(vec3f(dot(cross(b.xyz, c.xyz), normal),
+        dot(cross(c.xyz, a.xyz), normal), dot(cross(a.xyz, b.xyz), normal)));
     let sun = normalize(vec3f(0.72, 0.60, -0.35));
     let ambient = vec3f(0.54, 0.63, 0.76) * (0.77 + 0.23 * n.y);
     let direct = vec3f(1.0, 0.90, 0.75) * max(0.0, dot(n, sun));

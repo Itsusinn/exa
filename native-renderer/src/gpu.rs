@@ -73,6 +73,7 @@ pub struct Draws {
     pub culled: usize,
     pub actors: crate::actors::Counts,
     pub actor_calls: usize,
+    pub hand_calls: usize,
     pub fleet: crate::actors::FleetDraws,
 }
 

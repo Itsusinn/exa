@@ -284,10 +284,14 @@ impl App {
         self.controls.tick_world(elapsed, &pointer);
         self.equipment.tick(&self.controls.game)?;
         self.controls.ui.environment(&self.controls.game, elapsed);
+        let gesture = self.controls.game.take_gesture();
+        let captured = self.controls.game.capture() == exa_native_client::input::Capture::Captured;
         let f = self.controls.game.frame();
         self.ground.tick(&f, now);
         if let Some(camera) = self.controls.game.camera() {
-            self.ground.actors.update(&f, camera.eye, elapsed);
+            self.ground
+                .actors
+                .update_view(&f, camera.eye, elapsed, captured, gesture);
         } else {
             self.ground.actors.clear();
         }
