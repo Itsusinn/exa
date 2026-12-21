@@ -23,6 +23,37 @@ pub(crate) use panels::Request;
 #[cfg(test)]
 mod tests;
 
+#[test]
+fn scene_text_stays_out_of_hud_and_pause_layouts() {
+    use crate::ui::tests::Driver;
+    use exa_native_ui::world_text::Mesh;
+
+    let mut d = Driver::new(&["--demo"]);
+    let mut mesh = Mesh::default();
+    for pause in [false, true] {
+        let c = &mut d.controls;
+        if pause {
+            let _ = c.game.set_ui(c.ui.menu.pause().unwrap());
+        }
+        let mut passes = 0;
+        let (mut out, request) =
+            c.ui.layout_with_background(&mut c.game, [1280, 800], 1., |ctx| {
+                passes += 1;
+                crate::labels::tests::sample(ctx, &mut mesh);
+                if passes == 1 {
+                    ctx.request_discard("仪表与界面共用重排");
+                }
+            });
+        assert_eq!(passes, 2);
+        assert_eq!(out.full.platform_output.num_completed_passes, 2);
+        assert_eq!(tests::label(&out, "HP ").is_some(), !pause);
+        assert!(tests::label(&out, "101.33").is_none());
+        assert!(request.is_none() && out.action.is_none());
+        out.full.textures_delta.clear();
+        d.finish(out);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct World {
     hud: Hud,
@@ -113,14 +144,28 @@ impl Status {
         Some(ui)
     }
 
+    #[cfg(test)]
     pub(super) fn layout(
         &mut self,
         game: &mut Controller,
         size: [u32; 2],
         dpi: f64,
     ) -> (Output, Option<Request>) {
+        self.layout_with_background(game, size, dpi, |_| {})
+    }
+
+    pub(super) fn layout_with_background(
+        &mut self,
+        game: &mut Controller,
+        size: [u32; 2],
+        dpi: f64,
+        background: impl FnMut(&exa_native_ui::egui::Context),
+    ) -> (Output, Option<Request>) {
         if self.menu.visible() {
-            return (self.run(&game.frame(), size, dpi), None);
+            return (
+                self.run_with_background(&game.frame(), size, dpi, background),
+                None,
+            );
         }
         let mut raw = self.raw(size, dpi);
         let extra = if self.world.ui.panel == Panel::Inspection
@@ -131,7 +176,7 @@ impl Status {
         } else {
             None
         };
-        self.world_pass(game, &game.frame(), raw, extra)
+        self.world_pass_with_background(game, &game.frame(), raw, extra, background)
     }
 }
 

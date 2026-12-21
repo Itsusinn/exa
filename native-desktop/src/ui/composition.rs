@@ -6,6 +6,7 @@ use exa_native_ui::{painter::Painter, Output};
 use wgpu as w;
 
 pub(crate) struct Overlay {
+    pub glyph_quads: usize,
     pub output: Output,
     pub request: Option<Request>,
     pub menu_drawn: bool,
@@ -39,8 +40,8 @@ impl Status {
         painter: &mut Painter,
         encoder: &mut w::CommandEncoder,
         color: &w::TextureView,
-        size: [u32; 2],
-        dpi: f64,
+        (size, dpi): ([u32; 2], f64),
+        labels: crate::labels::Frame<'_>,
     ) -> Result<Overlay> {
         // 控件可在 run 内切页。保留布局入口状态，字形在 paint 消费前读取。
         #[cfg(feature = "window-check")]
@@ -51,7 +52,8 @@ impl Status {
         );
         #[cfg(feature = "window-check")]
         let (panel, editing, consumes) = (self.check_panel(), self.editing(), self.consumes());
-        let (mut output, request) = self.layout(game, size, dpi);
+        let background = crate::labels::begin(labels.mesh, labels.source.as_ref());
+        let (mut output, request) = self.layout_with_background(game, size, dpi, background);
         let menu_drawn = matches!(game.frame().flow, Flow::Home | Flow::Entering)
             && output.consumed
             && !output.full.shapes.is_empty();
@@ -65,8 +67,21 @@ impl Status {
             consumes,
             game.frame().world.player_id,
         );
-        painter.paint(&self.context, &mut output.full, encoder, color)?;
+        let glyph_quads = if let Some(depth) = labels.depth {
+            painter.paint_with_world(
+                &self.context,
+                &mut output.full,
+                encoder,
+                color,
+                depth,
+                labels.mesh,
+            )?
+        } else {
+            painter.paint(&self.context, &mut output.full, encoder, color)?;
+            0
+        };
         Ok(Overlay {
+            glyph_quads,
             #[cfg(feature = "window-check")]
             hud_request: matches!(&request, Some(Request::Hud(_))),
             #[cfg(feature = "window-check")]

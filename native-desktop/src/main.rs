@@ -7,6 +7,7 @@ mod gpu;
 mod ground;
 mod isolation;
 mod keys;
+mod labels;
 #[cfg(windows)]
 mod materials;
 mod readback;

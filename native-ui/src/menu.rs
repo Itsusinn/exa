@@ -169,8 +169,21 @@ impl Menu {
     pub fn run_with(
         &mut self,
         ctx: &Context,
+        raw: RawInput,
+        frame: &Frame<'_>,
+        world: impl FnMut(&mut Ui),
+    ) -> Output {
+        self.run_with_background(ctx, raw, frame, |_| {}, world)
+    }
+
+    /// 每遍先排版场景文字，暂停和游戏内设置仍可看到背后的仪表。
+    /// 背景不处理输入。只有菜单隐藏时才运行世界 HUD。
+    pub fn run_with_background(
+        &mut self,
+        ctx: &Context,
         mut raw: RawInput,
         frame: &Frame<'_>,
+        mut background: impl FnMut(&Context),
         mut world: impl FnMut(&mut Ui),
     ) -> Output {
         let previous = self.visible();
@@ -190,6 +203,7 @@ impl Menu {
         }
         let before = self.settings.clone();
         let full = ctx.run_ui(raw, |ui| {
+            background(ui.ctx());
             if visible {
                 let next = self.layout(ui, frame);
                 if click.is_none() && focused && ui.ctx().current_pass_index() == 0 {

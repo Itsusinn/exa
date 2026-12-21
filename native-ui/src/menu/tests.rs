@@ -433,6 +433,51 @@ fn small_window_focus_scroll_and_keyboard_activation() {
 }
 
 #[test]
+fn background_precedes_hud_on_every_pass_including_menus() {
+    fn check(d: &mut Driver, panel: Panel) {
+        let passes = std::cell::Cell::new(0);
+        let mut hud = Vec::new();
+        let out = d.menu.run_with_background(
+            &d.ctx,
+            RawInput::default(),
+            &d.controller.frame(),
+            |ctx| {
+                assert_eq!(ctx.current_pass_index(), passes.get());
+                passes.set(passes.get() + 1);
+                if passes.get() == 1 {
+                    ctx.request_discard("模拟窗口重排");
+                }
+            },
+            |ui| {
+                assert_eq!(passes.get(), ui.ctx().current_pass_index() + 1);
+                hud.push(ui.ctx().current_pass_index());
+            },
+        );
+        assert_eq!(d.menu.panel(), panel);
+        assert_eq!(passes.get(), 2);
+        assert_eq!(out.full.platform_output.num_completed_passes, 2);
+        out.full.drop_without_applying_deltas();
+        assert!(out.action.is_none());
+        if panel == Panel::None {
+            assert_eq!(hud, [0, 1]);
+        } else {
+            assert!(hud.is_empty());
+        }
+    }
+
+    let mut d = Driver::new();
+    check(&mut d, Panel::Home);
+    let _ = d.controller.start(&d.menu.startup, Mode::Demo).unwrap();
+    d.idle();
+    check(&mut d, Panel::None);
+    let _ = d.controller.set_ui(d.menu.pause().unwrap());
+    d.idle();
+    check(&mut d, Panel::Pause);
+    d.open("设置");
+    check(&mut d, Panel::Settings);
+}
+
+#[test]
 fn pause_does_not_capture_or_leak_clicks() {
     let mut d = Driver::new();
     let _ = d.controller.start(&d.menu.startup, Mode::Demo).unwrap();

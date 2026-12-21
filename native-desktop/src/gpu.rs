@@ -27,6 +27,7 @@ pub struct Graphics {
     last_photo: Option<bool>,
     landscape: Option<(Landscape, Instant)>,
     painter: Painter,
+    labels: exa_native_ui::world_text::Mesh,
     retries: u32,
     pub count: u64,
 }
@@ -88,6 +89,7 @@ impl Graphics {
         faults.check()?;
         Ok(Self {
             painter,
+            labels: Default::default(),
             instance,
             adapter,
             device,
@@ -298,13 +300,21 @@ impl Graphics {
                 terrain.coverage()
             );
         }
+        let source = camera
+            .filter(|_| industrial.is_some())
+            .map(|camera| crate::labels::Source::new(&self.renderer, camera, size))
+            .transpose()?;
         let ui = overlay.draw(
             game,
             &mut self.painter,
             &mut encoder,
             &color,
-            size,
-            window.scale_factor(),
+            (size, window.scale_factor()),
+            crate::labels::Frame {
+                depth: camera.and(self.depth.as_ref()),
+                source,
+                mesh: &mut self.labels,
+            },
         )?;
         let copy = if let Some(shot) = shot {
             if let Some((work, encoded)) = industrial {
@@ -313,7 +323,11 @@ impl Graphics {
                     .equipment_labels()
                     .map(|(_, _, text)| text.len())
                     .sum();
-                eprintln!("工业交接 {work:?}，已编码 {encoded:?}，待绘仪表文字 {labels} 条");
+                eprintln!(
+                    "工业交接 {work:?}，已编码 {encoded:?}，仪表候选 {labels} 行，排版 {} 行，已编码 {} 个字形四边形",
+                    self.labels.labels(),
+                    ui.glyph_quads
+                );
             } else if camera.is_some() {
                 eprintln!("工业部件加载中，本帧未编码设备与预览");
             }

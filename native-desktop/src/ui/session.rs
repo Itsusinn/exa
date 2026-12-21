@@ -188,11 +188,24 @@ impl Status {
         )
     }
 
+    #[cfg(test)]
     pub fn run(&mut self, frame: &Frame<'_>, size: [u32; 2], dpi: f64) -> Output {
+        self.run_with_background(frame, size, dpi, |_| {})
+    }
+
+    pub(super) fn run_with_background(
+        &mut self,
+        frame: &Frame<'_>,
+        size: [u32; 2],
+        dpi: f64,
+        background: impl FnMut(&egui::Context),
+    ) -> Output {
         self.sync(frame);
         let raw = self.raw(size, dpi);
         let previous = self.menu.panel();
-        let output = self.menu.run(&self.context, raw, frame);
+        let output = self
+            .menu
+            .run_with_background(&self.context, raw, frame, background, |_| {});
         if previous != self.menu.panel() {
             self.input.reset(&self.context);
         }

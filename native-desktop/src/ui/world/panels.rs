@@ -198,12 +198,24 @@ impl Status {
         Some(ui)
     }
 
+    #[cfg(test)]
     pub(super) fn world_pass(
+        &mut self,
+        game: &Controller,
+        frame: &Frame<'_>,
+        raw: egui::RawInput,
+        extra: Option<Supplement<utility::Action>>,
+    ) -> (Output, Option<Request>) {
+        self.world_pass_with_background(game, frame, raw, extra, |_| {})
+    }
+
+    pub(super) fn world_pass_with_background(
         &mut self,
         game: &Controller,
         frame: &Frame<'_>,
         mut raw: egui::RawInput,
         extra: Option<Supplement<utility::Action>>,
+        background: impl FnMut(&egui::Context),
     ) -> (Output, Option<Request>) {
         let panel = self.world.ui.panel;
         let sound = self.file.values.ui_sound;
@@ -236,23 +248,25 @@ impl Status {
             std::time::Duration::from_secs_f64(raw.time.unwrap_or_default()),
         );
         let mut hud = self.world.hud.begin(&self.context, frame, &mut raw, view);
-        let mut output = self.menu.run_with(&self.context, raw, frame, |ui| {
-            if let Some(body) = hud.show(ui) {
-                if let Some(page) = &mut items {
-                    page.show(ui, body);
-                } else if let Some(page) = &mut craft {
-                    page.show(ui, body);
-                } else if let Some(page) = &mut frontier {
-                    page.show(ui, body);
-                } else if let Some(page) = &mut build {
-                    page.show(ui, body);
-                } else if let Some(page) = &mut inspection {
-                    page.show(ui, body);
-                } else if let Some(page) = &mut design {
-                    page.show(ui, body);
-                }
-            }
-        });
+        let mut output =
+            self.menu
+                .run_with_background(&self.context, raw, frame, background, |ui| {
+                    if let Some(body) = hud.show(ui) {
+                        if let Some(page) = &mut items {
+                            page.show(ui, body);
+                        } else if let Some(page) = &mut craft {
+                            page.show(ui, body);
+                        } else if let Some(page) = &mut frontier {
+                            page.show(ui, body);
+                        } else if let Some(page) = &mut build {
+                            page.show(ui, body);
+                        } else if let Some(page) = &mut inspection {
+                            page.show(ui, body);
+                        } else if let Some(page) = &mut design {
+                            page.show(ui, body);
+                        }
+                    }
+                });
         let hud = hud.finish(&self.context);
         let items = items.map(inventory::Pass::finish);
         let craft = craft.map(|page| page.finish(&self.context));
