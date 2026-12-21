@@ -78,9 +78,9 @@ impl Readback {
         drop(mapped);
         self.buffer.unmap();
         #[cfg(feature = "window-check")]
-        let digest = std::env::var_os("EXA_R10_NATIVE_UTILITY")
-            .or_else(|| std::env::var_os("EXA_R10_NATIVE_STATION"))
-            .map(|_| rgba_sha256(&data));
+        let digest = (std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some()
+            || crate::check::station::active())
+        .then(|| rgba_sha256(&data));
         #[cfg(not(feature = "window-check"))]
         let digest = None;
         let mut png = png::Encoder::new(File::create_new(path)?, self.width, self.height);

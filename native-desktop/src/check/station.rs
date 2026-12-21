@@ -1,9 +1,9 @@
 //! Exercise production input under window-check without mutating game state.
 mod authority;
+pub(crate) mod checkpoint;
 pub(in crate::check) mod fixture;
 mod input;
 mod layout;
-#[cfg(test)]
 pub(crate) mod operation;
 mod route;
 #[cfg(test)]
@@ -25,6 +25,11 @@ use std::{fs::File, path::Path};
 use winit::dpi::PhysicalSize;
 
 const PROFILE: &str = "exa-native-station-v1";
+
+pub(crate) fn active() -> bool {
+    std::env::var_os("EXA_R10_NATIVE_STATION").is_some()
+        || std::env::var_os("EXA_R10_NATIVE_OPERATION").is_some()
+}
 
 pub(super) struct Driver {
     pub startup: Startup,

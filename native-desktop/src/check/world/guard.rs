@@ -81,8 +81,23 @@ fn allowed(key: &str, industry: bool, utility: bool) -> bool {
         )
 }
 
-fn station_allowed(key: &str) -> bool {
-    key == "EXA_R10_NATIVE_STATION" || key != "EXA_R10_NATIVE_UTILITY" && allowed(key, false, true)
+#[derive(Clone, Copy)]
+enum Station {
+    Construction,
+    Operation,
+}
+
+impl Station {
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Construction => "EXA_R10_NATIVE_STATION",
+            Self::Operation => "EXA_R10_NATIVE_OPERATION",
+        }
+    }
+
+    fn allowed(self, key: &str) -> bool {
+        key == self.flag() || key != "EXA_R10_NATIVE_UTILITY" && allowed(key, false, true)
+    }
 }
 
 fn run_dir<'a>(target: &Path, out: &'a Path) -> Result<&'a Path> {
@@ -125,7 +140,7 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
 pub(in crate::check) struct Guard {
     industry: bool,
     utility: bool,
-    station: bool,
+    station: Option<Station>,
     out: PathBuf,
     user: PathBuf,
     identity: Option<Vec<u8>>,
@@ -134,22 +149,31 @@ pub(in crate::check) struct Guard {
 
 impl Guard {
     pub fn open(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, false)
+        Self::open_mode(out, false, false, None)
     }
 
     pub fn open_industry(out: &Path) -> Result<Self> {
-        Self::open_mode(out, true, false, false)
+        Self::open_mode(out, true, false, None)
     }
 
     pub fn open_utility(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, true, false)
+        Self::open_mode(out, false, true, None)
     }
 
     pub fn open_station(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, true)
+        Self::open_mode(out, false, false, Some(Station::Construction))
     }
 
-    fn open_mode(out: &Path, industry: bool, utility: bool, station: bool) -> Result<Self> {
+    pub fn open_operation(out: &Path) -> Result<Self> {
+        Self::open_mode(out, false, false, Some(Station::Operation))
+    }
+
+    fn open_mode(
+        out: &Path,
+        industry: bool,
+        utility: bool,
+        station: Option<Station>,
+    ) -> Result<Self> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let target = repo.join("target");
         let run = run_dir(&target, out)?;
@@ -166,8 +190,8 @@ impl Guard {
         );
         for (key, _) in env::vars_os() {
             ensure!(
-                key.to_str().is_some_and(|k| if station {
-                    station_allowed(k)
+                key.to_str().is_some_and(|k| if let Some(mode) = station {
+                    mode.allowed(k)
                 } else {
                     allowed(k, industry, utility)
                 }),
@@ -187,11 +211,11 @@ impl Guard {
             manifest: None,
         };
         guard.verify(false)?;
-        if utility || station {
-            let initial = if station {
-                crate::check::station::fixture::verify(run)?
-            } else {
-                crate::check::utility::fixture::verify(run)?
+        if utility || station.is_some() {
+            let initial = match station {
+                Some(Station::Construction) => crate::check::station::fixture::verify(run)?,
+                Some(Station::Operation) => crate::check::station::fixture::operation(run)?,
+                None => crate::check::utility::fixture::verify(run)?,
             };
             guard.identity = Some(initial.identity);
             guard.manifest = Some(initial.manifest);
@@ -257,9 +281,9 @@ impl Guard {
                 Err(error) => return Err(error.into()),
             }
         }
-        let (required, forbidden) = if self.station {
+        let (required, forbidden) = if let Some(mode) = self.station {
             ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
-            ("EXA_R10_NATIVE_STATION", "EXA_R10_NATIVE_WORLD")
+            (mode.flag(), "EXA_R10_NATIVE_WORLD")
         } else if self.utility {
             ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
             ("EXA_R10_NATIVE_UTILITY", "EXA_R10_NATIVE_WORLD")
@@ -273,7 +297,9 @@ impl Guard {
                 && env::var_os(forbidden).is_none()
                 && env::var_os("EXA_R10_NATIVE_MENU").is_none()
         );
-        ensure!(self.station || env::var_os("EXA_R10_NATIVE_STATION").is_none());
+        for mode in [Station::Construction, Station::Operation] {
+            ensure!(required == mode.flag() || env::var_os(mode.flag()).is_none());
+        }
         ensure!(self.utility || env::var_os("EXA_R10_NATIVE_UTILITY").is_none());
         ensure!(env::var("EXA_R10_ADAPTER")? == "AMD Radeon RX 7900 XTX");
         let desktop = crate::isolation::verify()?;
@@ -295,7 +321,7 @@ impl Guard {
         ensure!(local(&path)?.is_file());
         let mut bytes = vec![];
         fs::File::open(path)?.take(65).read_to_end(&mut bytes)?;
-        if self.utility || self.station {
+        if self.utility || self.station.is_some() {
             ensure!(
                 bytes.len() == 36 && self.identity.as_ref() == Some(&bytes),
                 "Survival save identity changed"
@@ -319,7 +345,7 @@ impl Guard {
             .open(self.user.join("world3d.bin.lock"))?;
         lock.try_lock()
             .context("World still locked after shutdown")?;
-        let data = if self.utility || self.station {
+        let data = if self.utility || self.station.is_some() {
             let client = fs::File::options()
                 .write(true)
                 .open(self.user.join("client.uuid.lock"))?;
@@ -327,7 +353,7 @@ impl Guard {
             client
                 .try_lock()
                 .context("Identity still locked after shutdown")?;
-            let saved = if self.station {
+            let saved = if self.station.is_some() {
                 crate::check::station::fixture::saved
             } else {
                 crate::check::utility::fixture::saved
@@ -391,7 +417,11 @@ mod tests {
 
     #[test]
     fn station_environment_is_separate() {
-        assert!(station_allowed("EXA_R10_NATIVE_STATION"));
+        for mode in [Station::Construction, Station::Operation] {
+            for key in ["EXA_R10_NATIVE_STATION", "EXA_R10_NATIVE_OPERATION"] {
+                assert_eq!(mode.allowed(key), key == mode.flag());
+            }
+        }
         for key in [
             "EXA_R10_NATIVE_UTILITY",
             "EXA_R10_NATIVE_MENU",
@@ -399,10 +429,11 @@ mod tests {
             "EXA_R10_NATIVE_INDUSTRY",
             "EXA_UTILITY_RUN",
         ] {
-            assert!(!station_allowed(key));
+            assert!(!Station::Construction.allowed(key) && !Station::Operation.allowed(key));
         }
         for (industry, utility) in [(false, false), (true, false), (false, true)] {
             assert!(!allowed("EXA_R10_NATIVE_STATION", industry, utility));
+            assert!(!allowed("EXA_R10_NATIVE_OPERATION", industry, utility));
         }
     }
 

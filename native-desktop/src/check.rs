@@ -48,6 +48,7 @@ pub struct Check {
     industry: Option<industry::Driver>,
     utility: Option<utility::Driver>,
     station: Option<station::Driver>,
+    operation: Option<station::operation::Driver>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -58,16 +59,21 @@ enum Profile {
     Industry,
     Utility,
     Station,
+    Operation,
 }
 
 fn launch_profile(
-    modes: [Option<&std::ffi::OsStr>; 5],
+    modes: [Option<&std::ffi::OsStr>; 6],
     args: &[std::ffi::OsString],
 ) -> Result<Profile> {
-    let [menu, world, industry, utility, station] = modes;
-    if let Some(value) = station {
-        ensure!(value == "1" && modes[..4].iter().all(Option::is_none) && args.is_empty());
-        return Ok(Profile::Station);
+    let [menu, world, industry, utility, station, operation] = modes;
+    if let Some(value) = operation.or(station) {
+        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
+        return Ok(if operation.is_some() {
+            Profile::Operation
+        } else {
+            Profile::Station
+        });
     }
     choose_profile(menu, world, industry, utility, args)
 }
@@ -75,17 +81,17 @@ fn launch_profile(
 #[test]
 fn station_is_exclusive() {
     let one = Some("1".as_ref());
-    let only = [None, None, None, None, one];
-    assert_eq!(launch_profile(only, &[]).unwrap(), Profile::Station);
-    assert!(launch_profile(only, &["--demo".into()]).is_err());
-    for i in 0..4 {
-        let mut mixed = only;
-        mixed[i] = one;
-        assert!(launch_profile(mixed, &[]).is_err());
+    for (slot, profile) in [(4, Profile::Station), (5, Profile::Operation)] {
+        let mut only = [None; 6];
+        only[slot] = one;
+        assert_eq!(launch_profile(only, &[]).unwrap(), profile);
+        assert!(launch_profile(only, &["--demo".into()]).is_err());
+        for i in 0..6 {
+            let mut mixed = only;
+            mixed[i] = if i == slot { Some("0".as_ref()) } else { one };
+            assert!(launch_profile(mixed, &[]).is_err());
+        }
     }
-    let mut invalid = only;
-    invalid[4] = Some("0".as_ref());
-    assert!(launch_profile(invalid, &[]).is_err());
 }
 
 fn choose_profile(
@@ -160,6 +166,7 @@ impl Check {
                 env::var_os("EXA_R10_NATIVE_INDUSTRY").as_deref(),
                 env::var_os("EXA_R10_NATIVE_UTILITY").as_deref(),
                 env::var_os("EXA_R10_NATIVE_STATION").as_deref(),
+                env::var_os("EXA_R10_NATIVE_OPERATION").as_deref(),
             ],
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
@@ -175,13 +182,19 @@ impl Check {
         let station = (mode == Profile::Station)
             .then(|| station::Driver::open(Path::new(&path)))
             .transpose()?;
+        let guard = (mode == Profile::Operation)
+            .then(|| world::Guard::open_operation(Path::new(&path)))
+            .transpose()?;
         let out = fresh_output(Path::new(&path))?;
+        let operation = guard
+            .map(|g| station::operation::Driver::open(&out, g))
+            .transpose()?;
         let menu = (mode == Profile::Menu)
             .then(|| menu::Driver::open(&out))
             .transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
         let seconds = match mode {
-            Profile::Industry | Profile::Utility | Profile::Station => 210,
+            Profile::Industry | Profile::Utility | Profile::Station | Profile::Operation => 210,
             _ => 90,
         };
         let mut check = Self {
@@ -195,12 +208,16 @@ impl Check {
             industry,
             utility,
             station,
+            operation,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(driver) = &self.operation {
+            return Ok(driver.startup.clone());
+        }
         if let Some(driver) = &self.station {
             return Ok(driver.startup.clone());
         }
@@ -278,6 +295,9 @@ impl Check {
         if let Some(driver) = &mut self.station {
             driver.account(row.len())?;
         }
+        if let Some(driver) = &mut self.operation {
+            driver.account(row.len())?;
+        }
         writeln!(self.events, "{row}")?;
         Ok(us)
     }
@@ -285,6 +305,7 @@ impl Check {
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
             Some(menu) => menu.shot(size)?,
+            None if self.operation.is_some() => self.operation.as_ref()?.shot()?,
             None if self.station.is_some() => self.station.as_ref()?.shot()?,
             None if self.utility.is_some() => self.utility.as_ref()?.shot()?,
             None if self.industry.is_some() => self.industry.as_ref()?.shot()?,
@@ -411,6 +432,9 @@ impl Check {
             driver.report(controls, &mut report)?;
         }
         if let Some(driver) = &mut self.station {
+            driver.report(controls, &mut report)?;
+        }
+        if let Some(driver) = &mut self.operation {
             driver.report(controls, &mut report)?;
         }
         self.log(report.clone())?;

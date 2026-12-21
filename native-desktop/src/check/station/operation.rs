@@ -5,6 +5,8 @@ mod observe;
 pub(crate) mod online;
 pub(crate) mod record;
 mod steps;
+mod window;
+pub(in crate::check) use window::Driver;
 
 use super::{
     authority, input::Input, layout::Hit, Batch, Controls, Keys, Layout, NoPointer, Startup,

@@ -54,6 +54,38 @@ pub(super) enum Step {
     Photo(usize),
 }
 
+impl Step {
+    pub(super) fn stage(self) -> &'static str {
+        match self {
+            Focus => "Focus",
+            Single => "Single",
+            Survival => "Survival",
+            Enter => "Enter",
+            Capture => "Capture",
+            Close => "Close",
+            Pause => "Pause",
+            Home => "Home",
+            Stop => "Stop",
+            Exit => "Exit",
+            Walk(_) => "Walk",
+            Select(_) => "Select",
+            Aim(_) => "Aim",
+            Inspect(_) => "Inspect",
+            Adjust(_) => "Adjust",
+            Submit(..) => "Submit",
+            Control(..) => "Control",
+            Verify(_) => "Verify",
+            Remove(_) => "Remove",
+            Rewire => "Rewire",
+            Connect => "Connect",
+            DrinkTarget => "DrinkTarget",
+            Need(..) => "Need",
+            Mark(_) => "Mark",
+            Photo(_) => "Photo",
+        }
+    }
+}
+
 const NORTH: Step = Walk([30.5, 34.5]);
 const EAST: Step = Walk([35.5, 34.5]);
 const SOUTH: Step = Walk([35.5, 43.5]);

@@ -142,6 +142,10 @@ pub(crate) struct Book {
 }
 
 impl Book {
+    pub(super) fn completed(&self) -> bool {
+        self.index == ORDER.len()
+    }
+
     pub fn new(file: File, identity: String) -> Self {
         Self {
             file,

@@ -36,7 +36,6 @@ pub(crate) struct Overlay {
 
 #[cfg(feature = "window-check")]
 impl Overlay {
-    #[cfg(test)]
     pub fn check_items(&self) -> Option<&exa_native_client::inventory::Action> {
         match self.request.as_ref()? {
             Request::Items(r) => Some(r.action()),
@@ -111,7 +110,7 @@ impl Status {
         #[cfg(feature = "window-check")]
         let utility = crate::check::utility::Layout::inspect(&output, panel, editing, consumes);
         #[cfg(feature = "window-check")]
-        let station = if std::env::var_os("EXA_R10_NATIVE_STATION").is_some() {
+        let station = if crate::check::station::active() {
             crate::check::station::Layout::inspect(&output, panel, consumes)
         } else {
             Default::default()

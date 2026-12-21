@@ -52,6 +52,95 @@ pub(in crate::check) fn verify(run: &Path) -> Result<Initial> {
     })
 }
 
+fn origin(raw: &str, operation_id: i64) -> Result<(i64, &str)> {
+    let (number, sha) = raw
+        .strip_suffix('\n')
+        .and_then(|s| s.split_once('\n'))
+        .context("Invalid station origin")?;
+    let source: i64 = number.parse()?;
+    ensure!(source > 0 && number == source.to_string() && source != operation_id);
+    ensure!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()));
+    Ok((source, sha))
+}
+
+pub(in crate::check) fn operation(run: &Path) -> Result<Initial> {
+    use ring::digest::{digest, SHA256};
+    let n = number(
+        run.file_name()
+            .and_then(|s| s.to_str())
+            .context("Missing operation ID")?,
+    )?;
+    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target");
+    ensure!(
+        run.parent() == Some(target.as_path())
+            && std::env::current_dir()?.as_os_str() == run.as_os_str()
+    );
+    let _pins = [directory(&target)?, directory(run)?];
+    ensure!(
+        names(run, 3)? == BTreeSet::from(["user".into(), "stdout.log".into(), "origin.txt".into()])
+    );
+    single(&open_plain(&run.join("stdout.log"), false, true)?)?;
+    let bytes = read(&run.join("origin.txt"), 96)?;
+    let (id, expected) = origin(std::str::from_utf8(&bytes)?, n)?;
+    let source = target.join(format!("r10-native-{id:032x}"));
+    let _source = directory(&source)?;
+    let report = read(&source.join("native-station.json"), 1 << 20)?;
+    let user = run.join("user");
+    let _user = directory(&user)?;
+    ensure!(!names(&user, 9)?.contains(".cache"));
+    let mut files = inspect(&user, false, false)?;
+    ensure!(files.len() == 11 && files == inspect(&source.join("user"), false, false)?);
+    let mut hashes = std::collections::BTreeMap::new();
+    for (name, contents) in &files {
+        hashes.insert(
+            name.clone(),
+            (
+                contents.len(),
+                digest(&SHA256, contents).as_ref().try_into().unwrap(),
+            ),
+        );
+    }
+    for (path, key) in [
+        ("client.uuid.lock", "1.uuid.lock"),
+        ("world3d.bin.lock", "world3d.bin.lock"),
+    ] {
+        let lock = plain(&user.join(path), false)?;
+        single(&lock)?;
+        ensure!(lock.metadata()?.len() == 0);
+        lock.try_lock()?;
+        hashes.insert(key.into(), (0, [0; 32]));
+    }
+    super::checkpoint::bind(&report, expected, &source, &hashes)?;
+    Ok(Initial {
+        identity: files.remove("1.uuid").unwrap(),
+        manifest: files.remove("world3d.bin").unwrap(),
+    })
+}
+
+#[test]
+fn operation_requires_a_distinct_canonical_source_and_digest() {
+    let sha = "ab".repeat(32);
+    assert_eq!(
+        origin(&format!("1\n{sha}\n"), 2).unwrap(),
+        (1, sha.as_str())
+    );
+    for id in ["0", "-1", "01", "+1", "2", " 1", "1/..", "1\n2"] {
+        assert!(origin(&format!("{id}\n{sha}\n"), 2).is_err());
+    }
+    for tail in [
+        "",
+        "0\n",
+        &sha,
+        &format!("{sha}\n\n"),
+        &format!("{}g\n", &sha[..63]),
+    ] {
+        assert!(origin(&format!("1\n{tail}"), 2).is_err());
+    }
+}
+
 pub(in crate::check) fn saved(
     user: &Path,
     identity: &[u8],

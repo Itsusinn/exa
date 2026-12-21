@@ -234,7 +234,7 @@ impl Graphics {
         let demo = game.frame().demo;
         self.update_ground(ground, true)?;
         #[cfg(feature = "window-check")]
-        let station = std::env::var_os("EXA_R10_NATIVE_STATION").is_some();
+        let station = crate::check::station::active();
         #[cfg(feature = "window-check")]
         let mut station_upload = crate::check::station::Upload::default();
         let uploads = equipment.upload(|library, facility, v5| {

@@ -120,6 +120,7 @@ impl Check {
             || self.industry.is_some()
             || self.utility.is_some()
             || self.station.is_some()
+            || self.operation.is_some()
     }
 
     pub fn world_report(&mut self, c: &Controls, report: &mut Value) -> Result<()> {
@@ -139,6 +140,9 @@ impl Check {
         }
         if self.station.is_some() {
             return self.station_failed(c, count);
+        }
+        if self.operation.is_some() {
+            return self.operation_failed(c, count);
         }
         let Some(driver) = &self.world else { return };
         if driver.guard.verify(true).is_err() {
@@ -171,6 +175,9 @@ impl Check {
         }
         if self.station.is_some() {
             return self.station_presented(window, c, frame, ui, count);
+        }
+        if self.operation.is_some() {
+            return self.operation_presented(window, c, frame, ui, count);
         }
         let driver = self.world.as_mut().context("Missing world driver")?;
         let stage = driver.route.stage;

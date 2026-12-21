@@ -119,6 +119,9 @@ impl Layout {
         }
         l
     }
+    pub(super) fn visible(&self) -> Vec<Value> {
+        self.texts.iter().map(Hit::record).collect()
+    }
     pub fn has(&self, s: &str) -> bool {
         self.texts.iter().any(|h| h.text.contains(s))
     }
