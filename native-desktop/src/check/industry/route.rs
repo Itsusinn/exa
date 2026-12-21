@@ -438,22 +438,41 @@ impl Route {
             Search(i) => self.search_site(i, s()?, frame, d),
             Placed(i) => {
                 let a = s()?;
+                ensure!(frame.flow == Flow::World && !frame.saved && self.shot.is_none());
+                ensure!(frame.scene.current == 392 && frame.scene.columns == 49);
+                ensure!(page.surface_ready && frame.solid > 0 && a.ack > 0);
+                ensure!(l.panel == Panel::None && !l.consumes && !l.editing);
+                ensure!(page.capture == Capture::Captured && page.after == Panel::None);
+                ensure!(!page.after_consumes);
+                let mut stock = if i == 0 { [2, 2, 1] } else { [1, 2, 1] };
+                if a.inventory != self.inventory {
+                    ensure!(a.inventory == self.inventory + 1);
+                    stock[i] -= 1;
+                }
+                ensure!(a.counts == stock);
                 let Some(dev) = [a.tank, a.pump][i] else {
                     return Ok(None);
                 };
                 ensure!(Some(dev.origin) == self.origin);
+                ensure!(i == 0 || !dev.running);
                 if a.counts[i] != 1 || a.tick < self.since + 7 || d.devices != i + 1 {
                     return Ok(None);
                 }
                 ensure!(a.inventory == self.inventory + 1 && d.solid > 0);
-                if i == 0 {
+                let (next, point) = if i == 0 {
                     let at = d.meter.context("储罐没有仪表")?;
-                    self.next(Meter, Batch::Aim(aim_beside(at, a.eye)))
+                    (Meter, aim_beside(at, a.eye))
                 } else {
-                    ensure!(!dev.running);
-                    self.pump = Some(dev);
-                    self.next(Pump, Batch::Aim(pump_aim(dev.origin)))
+                    (Pump, pump_aim(dev.origin))
+                };
+                // 放置会刷新设备邻格的地形锚点。每帧照常核验，刷新结束才转向。
+                if frame.scene.pending > 0 {
+                    return Ok(None);
                 }
+                if i == 1 {
+                    self.pump = Some(dev);
+                }
+                self.next(next, Batch::Aim(point))
             }
             Meter => {
                 let a = s()?;

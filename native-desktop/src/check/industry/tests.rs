@@ -376,3 +376,159 @@ fn rays_are_bounded_and_only_the_current_preview_can_pass() {
     assert!(!site(0, s.eye, [-1, 64, 1]));
     assert!(!site(1, s.eye, [-1, 61, -2]));
 }
+
+#[test]
+fn placement_waits_for_anchor_refresh_without_repeating_input() -> Result<()> {
+    for i in 0..2 {
+        placement(i, None)?;
+        for fault in [
+            "列", "段", "地表", "实体", "确认", "原点", "库存", "来源", "捕获", "界面", "回读",
+        ] {
+            placement(i, Some(fault))?;
+        }
+    }
+    Ok(())
+}
+
+fn placement(i: usize, fault: Option<&str>) -> Result<()> {
+    use input::Batch;
+    let tank = Device {
+        id: 1,
+        revision: 1,
+        origin: [-3, 65, 1],
+        size: Some([3, 4]),
+        running: false,
+    };
+    let pump = Device {
+        id: 2,
+        origin: [-1, 65, -2],
+        size: None,
+        ..tank
+    };
+    let meter = [-1., 66., 1.];
+    let layout = Layout::default();
+    let dev = [tank, pump][i];
+    let mut frame = Presented {
+        size: [1280, 800],
+        flow: Flow::World,
+        saved: false,
+        solid: 1,
+        scene: Scene {
+            columns: 49,
+            current: 392,
+            pending: 0,
+        },
+        landscape_seconds: None,
+    };
+    let mut drawing = Drawing {
+        preview: 1,
+        devices: i,
+        ..Default::default()
+    };
+    let mut sample = Sample {
+        eye: [-0.5, 65.582, -0.5],
+        tick: 10,
+        ack: 1,
+        inventory: 1 + i as u64,
+        counts: if i == 0 { [2, 2, 1] } else { [1, 2, 1] },
+        selected: Some(authority::ITEMS[i]),
+        size: dev.size,
+        preview: Some((dev.origin, false)),
+        tank: (i == 1).then_some(tank),
+        ..Default::default()
+    };
+    let step = |r: &mut Route, f: &Presented, d: &Drawing, s: &Sample, surface_ready| {
+        r.advance(Page {
+            frame: f,
+            layout: &layout,
+            drawing: d,
+            surface_ready,
+            after: Panel::None,
+            after_consumes: false,
+            capture: Capture::Captured,
+            sample: Some(s.clone()),
+        })
+    };
+    let mut r = Route::default();
+    r.stage = Stage::Search(i);
+    r.saved = 3 + i;
+    r.live = Some(sample.clone());
+    if i == 0 {
+        assert!(step(&mut r, &frame, &drawing, &sample, true)?.is_none());
+        assert_eq!(r.shot, Some("valid.png"));
+        frame.saved = true;
+    }
+    assert!(matches!(
+        step(&mut r, &frame, &drawing, &sample, true)?,
+        Some(Batch::Place)
+    ));
+    frame.saved = false;
+    sample.tick += 7;
+    sample.inventory += 1;
+    sample.counts[i] -= 1;
+    sample.tank = Some(tank);
+    sample.pump = (i == 1).then_some(pump);
+    drawing.devices += 1;
+    drawing.solid = 1;
+    drawing.meter = Some(meter);
+    if let Some(fault) = fault {
+        frame.scene.pending = 1;
+        match fault {
+            "列" => frame.scene.columns -= 1,
+            "段" => frame.scene.current -= 1,
+            "实体" => frame.solid = 0,
+            "确认" => sample.ack = 0,
+            "原点" => {
+                let actual = if i == 0 {
+                    &mut sample.tank
+                } else {
+                    &mut sample.pump
+                };
+                actual.as_mut().unwrap().origin[0] += 1;
+            }
+            "库存" => sample.inventory += 1,
+            "来源" => sample.source += 1,
+            "回读" => frame.saved = true,
+            "捕获" | "界面" | "地表" => (),
+            _ => unreachable!(),
+        }
+        assert!(
+            r.advance(Page {
+                frame: &frame,
+                layout: &layout,
+                drawing: &drawing,
+                surface_ready: fault != "地表",
+                after: Panel::None,
+                after_consumes: fault == "界面",
+                capture: if fault == "捕获" {
+                    Capture::Free
+                } else {
+                    Capture::Captured
+                },
+                sample: Some(sample),
+            })
+            .is_err(),
+            "{fault}"
+        );
+        return Ok(());
+    }
+    for pending in [2, 1] {
+        frame.scene.pending = pending;
+        assert!(step(&mut r, &frame, &drawing, &sample, true)?.is_none());
+        assert_eq!(r.stage, Stage::Placed(i));
+        assert!(r.shot.is_none());
+        assert_eq!(r.live.as_ref().unwrap().tick, sample.tick);
+        sample.tick += 1;
+    }
+    frame.scene.pending = 0;
+    let (next, expected) = if i == 0 {
+        (Stage::Meter, route::aim_beside(meter, sample.eye))
+    } else {
+        (Stage::Pump, route::pump_aim(dev.origin))
+    };
+    assert!(
+        matches!(step(&mut r, &frame, &drawing, &sample, true)?, Some(Batch::Aim(p)) if p == expected)
+    );
+    assert_eq!(r.stage, next);
+    Ok(())
+}
