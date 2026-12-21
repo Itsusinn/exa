@@ -1,0 +1,170 @@
+//! 宿主持有设备、队列和目标视图。本模块只上传并编码，不等待 GPU 或呈现。
+use crate::{Packed, Projection, Terrain};
+use anyhow::{ensure, Result};
+use exa_native_client::{controller::Camera, terrain::Frame, Controller};
+use std::sync::{Arc, OnceLock};
+use wgpu::{self as w, BufferUsages as B};
+
+mod pipeline;
+
+pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
+
+/// 每台新设备安装一次，供同设备的其他绘制模块共用。首个错误保持到设备重建。
+#[derive(Clone)]
+pub struct Faults(Arc<OnceLock<String>>);
+
+impl Faults {
+    pub fn watch(device: &w::Device) -> Self {
+        let first = Arc::new(OnceLock::new());
+        let lost = first.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            let _ = lost.set(format!("device lost: {reason:?} {message}"));
+        });
+        let errors = first.clone();
+        device.on_uncaptured_error(Arc::new(move |e: w::Error| {
+            let _ = errors.set(format!("wgpu error: {e}"));
+        }));
+        Self(first)
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if let Some(msg) = self.0.get() {
+            anyhow::bail!("{msg}");
+        }
+        Ok(())
+    }
+}
+
+pub struct Renderer {
+    device: w::Device,
+    queue: w::Queue,
+    faults: Faults,
+    terrain: Terrain<w::Buffer>,
+    pipelines: pipeline::Pipelines,
+}
+
+#[derive(Debug, Default)]
+pub struct Draws {
+    pub solid: usize,
+    pub water: usize,
+    pub culled: usize,
+}
+
+impl Renderer {
+    pub fn new(
+        device: &w::Device,
+        queue: &w::Queue,
+        faults: Faults,
+        format: w::TextureFormat,
+    ) -> Result<Self> {
+        faults.check()?;
+        let pipelines = pipeline::Pipelines::new(device, format);
+        faults.check()?;
+        Ok(Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            faults,
+            terrain: Terrain::default(),
+            pipelines,
+        })
+    }
+
+    pub fn terrain(&self) -> &Terrain<w::Buffer> {
+        &self.terrain
+    }
+
+    /// 丢弃设备、换控制器或重建设备资源前调用。断线走正常 update 即可。
+    pub fn reset(&mut self, game: &mut Controller) {
+        self.terrain.reset(game);
+    }
+
+    pub fn update<'a>(&mut self, game: &'a mut Controller) -> Result<Frame<'a>> {
+        self.device.poll(w::PollType::Poll)?;
+        self.faults.check()?;
+        let limit = self.device.limits().max_buffer_size;
+        let frame = self.terrain.update(game, |vertices: &[Packed]| {
+            self.faults.check()?;
+            let bytes = bytemuck::cast_slice(vertices);
+            let size = bytes.len() as u64;
+            ensure!(size <= limit, "票据超过设备缓冲上限");
+            let buffer = self.device.create_buffer(&w::BufferDescriptor {
+                label: Some("地形整包"),
+                size,
+                usage: B::VERTEX | B::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.faults.check()?;
+            self.queue.write_buffer(&buffer, 0, bytes);
+            self.faults.check()?;
+            Ok(buffer)
+        })?;
+        self.faults.check()?;
+        Ok(frame)
+    }
+
+    /// 每次提交编码一个视角。先清空两张单采样附件，结束时均保存以供后续绘制。
+    pub fn encode(
+        &self,
+        encoder: &mut w::CommandEncoder,
+        color: &w::TextureView,
+        depth: &w::TextureView,
+        camera: Camera,
+        size: [u32; 2],
+    ) -> Result<Draws> {
+        self.faults.check()?;
+        let p = Projection::new(camera, size)?;
+        let pipes = &self.pipelines;
+        pipes.set_camera(&self.queue, &p);
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            color_attachments: &[Some(w::RenderPassColorAttachment {
+                view: color,
+                resolve_target: None,
+                depth_slice: None,
+                ops: w::Operations {
+                    load: w::LoadOp::Clear(w::Color::BLACK),
+                    store: w::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(w::Operations {
+                    load: w::LoadOp::Clear(0.),
+                    store: w::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, &pipes.camera, &[]);
+        pass.set_pipeline(&pipes.sky);
+        pass.draw(0..3, 0..1);
+        pass.set_pipeline(&pipes.solid);
+        let mut draws = Draws::default();
+        let mut water = Vec::new();
+        for s in self.terrain.surfaces() {
+            if !p.intersects(s.bounds) {
+                draws.culled += 1;
+                continue;
+            }
+            if !s.solid.is_empty() {
+                pass.set_vertex_buffer(0, s.buffer.slice(..));
+                pass.draw(s.solid, 0..1);
+                draws.solid += 1;
+            }
+            if !s.water.is_empty() {
+                let center = (s.bounds.min + s.bounds.max) * 0.5;
+                water.push((center.distance_squared(p.eye), s.buffer, s.water));
+            }
+        }
+        water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        pass.set_pipeline(&pipes.water);
+        for (_, buffer, range) in water {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(range, 0..1);
+            draws.water += 1;
+        }
+        drop(pass);
+        self.faults.check()?;
+        Ok(draws)
+    }
+}

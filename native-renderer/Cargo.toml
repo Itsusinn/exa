@@ -1,0 +1,26 @@
+[package]
+name = "exa-native-renderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+gpu = ["dep:bytemuck", "dep:wgpu"]
+
+[dependencies]
+anyhow = "1"
+exa-client = { path = "../client" }
+exa-native-client = { path = "../native-client" }
+glam = "=0.33.12"
+bytemuck = { version = "=1.25.2", optional = true }
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
+
+[dev-dependencies]
+exa-protocol = { path = "../protocol" }
+png = "=0.18.1"
+pollster = "=0.4.0"
+
+[[test]]
+name = "offscreen"
+required-features = ["gpu"]

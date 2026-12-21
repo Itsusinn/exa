@@ -422,6 +422,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-native-renderer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "exa-client",
+ "exa-native-client",
+ "exa-protocol",
+ "glam 0.33.12",
+ "png",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "exa-process"
 version = "0.1.0"
 dependencies = [
