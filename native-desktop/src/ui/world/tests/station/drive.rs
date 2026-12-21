@@ -84,7 +84,7 @@ impl Run {
     }
 
     // Submit one input per step and let the independent server advance on its own clock.
-    fn advance_input(&mut self, seconds: f32) -> Result<()> {
+    pub(super) fn advance_input(&mut self, seconds: f32) -> Result<()> {
         std::thread::sleep(Duration::from_millis(36));
         self.c.tick_world(seconds, &Forbidden);
         self.last = Instant::now();
@@ -92,7 +92,7 @@ impl Run {
         Ok(())
     }
 
-    fn drain(&mut self) -> Result<()> {
+    pub(super) fn drain(&mut self) -> Result<()> {
         for _ in 0..60 {
             self.advance_input(0.)?;
             let w = self.c.game.frame().world;
@@ -104,7 +104,7 @@ impl Run {
         anyhow::bail!("Pending inputs did not drain")
     }
 
-    fn forward(&mut self, yaw: f32, steps: usize) -> Result<()> {
+    pub(super) fn forward(&mut self, yaw: f32, steps: usize) -> Result<()> {
         self.look(yaw, 0.)?;
         self.edge(Key::W, Edge::Press);
         for _ in 0..steps {

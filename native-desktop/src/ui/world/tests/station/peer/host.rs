@@ -239,12 +239,28 @@ impl Host {
     }
 
     pub(in super::super) fn connect(&self, dir: &Path, name: &str, path: PathBuf) -> Result<Run> {
-        let cert = self.cert.to_str().context("Invalid certificate path")?;
+        Self::connect_at(&self.address, &self.cert, dir, name, path)
+    }
+
+    pub(in super::super) fn address(&self) -> &str {
+        &self.address
+    }
+
+    pub(in super::super) fn connect_at(
+        address: &str,
+        cert: &Path,
+        dir: &Path,
+        name: &str,
+        path: PathBuf,
+    ) -> Result<Run> {
+        let socket = address.parse::<std::net::SocketAddrV4>()?;
+        ensure!(socket.ip().is_loopback() && socket.port() != 0);
+        let cert = cert.to_str().context("Invalid certificate path")?;
         let start = Startup::resolve(
             [
                 "--connect",
                 "--server",
-                &self.address,
+                address,
                 "--name",
                 name,
                 "--cert",

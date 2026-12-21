@@ -308,6 +308,21 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 实测工坊编号 `1797887382353`，第 8 次请求被拒后车辆和背包均保持修订 7。停服仅存 2 号车，修订 13，装入与弃置各 60000000 mJ。自然驾驶编号 `1797886917495`，62 次采掘、两次移格、8 次制作和 6 次车辆回执，驾驶位置沿负 Z 方向移动 1.3925 米。两项均为 CPU 布局与独立服回环，未覆盖双客户端进程争用或 GPU 实窗。保持独立验证，运行结果不计入 [R7 历史轮次](../docs/r10/test-matrix.md)。
 
+### 双进程货格与驾驶座争用
+
+沿用自然驾驶的独立服务端构建和隔离环境，串行执行以下三步。每步须恰好通过一项，出错时保留整轮并停下检查。只用新编号启动，子测试由 `cargo_race` 启动。
+
+```powershell
+$env:EXA_CARGO_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::contest::prepare_contest -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::contest::cargo_race -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_cargo -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[夹具](../server/src/voxel/personal/tests/workshop/contest.rs)在 `target/m9g-world-<编号>` 准备两个独立身份和一辆可上车的脚踏车。[父测试](src/ui/world/tests/station/workshop/contest.rs)启动独立服务端和两个独立客户端测试进程。[双方](src/ui/world/tests/station/workshop/contest/route.rs)用真实控制器及虚拟输入，按住同一按钮后同步，在下一次轮询网络前释放。两份待发票据必须同为车辆 1 修订 6、第 9 格取一块木板。分别确认一胜一负、双方物品账和重查空箱。再争用修订 7 的同一驾驶座。验证驾驶员身份、移动确认、停稳下车和两端停车位置。三进程退出后复查三把锁，最后按身份独立读档核对唯一发放、空货箱、停车位置、燃料与车辆修订。
+
+实测 `1797887911126`，玩家 1 取得木板，玩家 2 重新检查后上车，输入确认从 126 到 178，待确认项清零。两端停车位置均为 [16.5, 7, 15.112501]，下车后修订 51。服务端只读复核前后 40 项清单一致。覆盖本机 TLS QUIC 和 1280×800、1 倍缩放的 CPU 布局，未覆盖弱网及双实窗。
+
 ### 工业沙盒、仪表和设计文件
 
 工业路线使用 `exa-native-industry-v1`。仅由配套启动器 `replay_pair --native-industry <新标识>` 启动。沿用单人生存的独立桌面、空目录、身份、回环与内存 TLS 证书，选择「沙盒世界」。每轮用新的 32 位小写十六进制标识。禁止直接启动验收版。

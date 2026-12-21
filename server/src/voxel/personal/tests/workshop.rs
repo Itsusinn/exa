@@ -9,6 +9,7 @@ use std::{fs, io::Write, path::PathBuf};
 use uuid::Uuid;
 
 mod audit;
+mod contest;
 
 const TRADER: [f32; 3] = [8.5, 7., 11.5];
 const BUILDER: [f32; 3] = [16.5, 7., 19.5];

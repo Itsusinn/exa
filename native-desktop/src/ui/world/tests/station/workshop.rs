@@ -1,4 +1,5 @@
 //! Replay the survival workshop through production UI dispatch against an independent server.
+mod contest;
 mod service;
 mod trader;
 

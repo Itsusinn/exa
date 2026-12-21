@@ -93,6 +93,61 @@ impl Stopped {
 }
 
 #[test]
+#[ignore = "Read only after a successful two-process cargo_race run"]
+fn stopped_cargo() -> Result<()> {
+    let save = Stopped::read(
+        "EXA_CARGO_RUN",
+        "m9g-world",
+        &["alice.uuid.lock", "bob.uuid.lock"],
+    )?;
+    let live = save.dir.join("live");
+    ensure!(fs::symlink_metadata(&live)?.is_dir());
+    let alice = identity(&save.dir, "alice.uuid")?;
+    let bob = identity(&save.dir, "bob.uuid")?;
+    ensure!(alice != bob);
+    let plank = [("exa:plank", 1)];
+    let mut claims = 0;
+    let mut drivers = 0;
+    let car = save.world.frontier.fleet.all().next().unwrap();
+    let pos = car.state.pose.position();
+    ensure!(car.id.get() == 1 && save.world.frontier.fleet.snapshot().next_id == 2);
+    ensure!(car.revision > 9 && car.driver.is_none() && car.state.speed_mm_s() == 0);
+    ensure!(car.cargo.iter().all(Option::is_none) && car.assembly.fuel_millijoules() == 0);
+    ensure!(
+        pos[0] == contest::CAR[0] && pos[1] == contest::CAR[1] && pos[2] < contest::CAR[2] - 0.2
+    );
+    ensure!(VehicleSlot::ALL.map(|s| car.assembly.durability(s)) == contest::MOUNTS);
+    for (name, id) in [("alice", alice), ("bob", bob)] {
+        let dir = live.join(name);
+        ensure!(fs::symlink_metadata(&dir)?.is_dir());
+        let path = dir.join("report.json");
+        let meta = fs::symlink_metadata(&path)?;
+        ensure!(meta.is_file() && meta.len() <= 1024);
+        let (player, won, boarded, driver, anchor, revision): (
+            u32,
+            bool,
+            bool,
+            u32,
+            [f32; 3],
+            u64,
+        ) = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!(won == live.join(format!("{name}-won-plank")).try_exists()?);
+        ensure!(revision == car.revision && anchor == pos && boarded == (player == driver));
+        save.bag(id, if won { &plank } else { &[] }, 2)?;
+        claims += usize::from(won);
+        drivers += usize::from(boarded);
+    }
+    ensure!(claims == 1 && drivers == 1);
+    let e = save.world.frontier.energy;
+    ensure!(e.loaded_mj() == 0 && e.discarded_mj() == 0 && e.driven_mj() == 0);
+    eprintln!(
+        "Cargo audit passed: one plank issued, one driver, empty box, parked at {pos:?} v{}",
+        car.revision
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "Read only after a successful native_workshop run"]
 fn stopped_workshop() -> Result<()> {
     let save = Stopped::read(
