@@ -141,6 +141,39 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 
 CPU 测试通过离线快照和生产投影检查按钮票据、旧报价、焦点、双遍布局、缩放滚动及 16+1 追踪分页。IPv4 TLS QUIC 单人回环验证打开 V 页、两次点击刷新、收起后接收回执和重开后拒绝旧请求。回环使用新世界空追踪页。未在本步验证真实车辆操作、居民结算、双端竞争、桌面接线、三维画面、字形或听感。
 
+## 建造规格与铺管提示
+
+选中储罐或密闭罐后按 B，用加减按钮或直接输入整数调整直径（2–6 米）和高度（3–12 米），同时查看有效容量。F6 移到下一项，Shift + F6 返回上一项，Esc 放弃本次尺寸修改，Tab 切到背包。点「应用并预览」后回到世界，右键实际建造才消耗一件设备。建成后规格固定。背包里的 B 仍进入身体页。
+
+持塔按 B 查看已选的建造设计。可以直接导入设计文件，也可以回到世界按 J 准备设计。导入成功立即替换建造结构，关闭 B 页会保留它。导入失败可重试，已有结构和 J 页草稿不变。塔高为理想板数加二。三口塔检查外部接管，五口回流塔还会检查冷凝、回流和再沸接管。结构合法不代表求解成功，含塔管组暂停运行。
+
+持管按 P，右键选起点，等确认后瞄准终点，核对弯头、用量和持有数再右键提交。P 或 Esc 取消草稿。准星提示只反映当前预览和服务端反馈，结果要看实际管段、接头和背包数量。
+
+### B 页桌面接入顺序
+
+1. 每个控制器持有 `build::Specs` 和 `build::Hints`，均用默认值初始化。收到世界中的 B 意图时立即调用 `Specs::open(&game, &intent)`，仅对返回的 `Some(ui)` 同步 `game.set_ui(ui)`，接收全部 Effects。已经处理的 `intent.inventory` 不再投递。B 页保留 `Focus::Control`，数字编辑由 egui 接收文本，切换输入法状态时不要更换控制器作用域。
+2. 打开后逐条传递 `page.intent(&intent)`，首次布局前同批的 Esc 或 Tab 也要在桌面记住。鼠标、文本和收页当批事件不传给世界。失焦、换页、断线、换代时调用 `page.reset()`，清空旧输入，作废待回传的文件任务。
+3. 每帧用单调时间调用 `hints.update(&game, view.panel, now)`，将非空的 `hud::Hint` 交给 `view.hint`。铺管优先，空值留给通用准星。未公开阶段的回执只显示三秒中性反馈。B 页先调用 `page.begin(&game, &mut raw, settings.ui_sound)`，再调用 HUD 的 `begin`。在 `Menu::run_with` 的每遍世界回调中，仅当 `hud_pass.show(ui)` 返回 `Some(area)` 时调用 `pass.show(ui, area)`。
+4. 结束后只调用一次 `pass.finish(&ctx)`。核对菜单、焦点、`out.scope`、`out.consumed` 和 `out.error`，一次操作只播放一次 `out.cue`。收页同步 `out.ui`。应用时在下一次布局前消费 `request.dispatch(&mut page, &mut game)`，成功才同步返回的 Ui。丢弃未呈现的请求，不能换用新作用域再次提交。
+5. 把 `out.import` 和启动时的 `Paths` 副本交给单个后台任务，调用 `import.read(&paths)` 读取 `paths.column_design`。启动失败用 `import.failed(error)` 回传。先处理本帧离页，再在帧间非阻塞地接收并消费一次 `reply.dispatch(&mut page, &mut game)`。仅对当前页面回交，不因读盘等待阻塞绘制或退出。用返回的 `Result` 判断导入结果。
+
+### B 页定向验证
+
+在仓库根串行运行，每次使用新目录。
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e1-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib build:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e1-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib build:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e1-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib build::tests::online::sandbox_tank_spec_and_placement -- --exact --ignored --test-threads=1 --nocapture
+```
+
+CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、双遍布局、过期操作、文件失败及铺管提示。单人 IPv4 TLS QUIC 回环使用真实控制器和沙盒补给，核对取消与应用不扣料、右键放置的权威位置、规格、轴向、容量和扣料，以及过期导入、坏文件和 J 草稿隔离。桌面接线、三维预览、实窗字形、声音及真实铺管不在本组测试内。
+
 ## 叠加到场景
 
 用场景已有的设备和队列创建一次 `Painter::new(&device, &queue)`。单个绘制器对应一个上下文和一个主视口。先取得可呈现的目标再运行菜单，避免丢掉增量。场景完成绘制和多重采样解析后，在同一编码器内调用 `painter.paint(&ctx, &mut output.full, &mut encoder, &view)?`，然后由宿主提交和呈现。下一帧复用网格缓冲前必须提交上一帧。
