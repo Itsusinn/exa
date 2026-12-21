@@ -300,9 +300,11 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 
 宿主复用一个 `world_text::Mesh`，每帧在 `Menu::run_with_background` 前调用 `clear`。同一次 `run_ui` 的每遍布局先运行背景回调，再绘制菜单或 HUD。暂停和游戏内设置保留世界背景，首页没有设备来源。原有 `run`、`run_with` 使用空背景，菜单可见时始终跳过 HUD。
 
-背景回调只为本帧已编码的设备调用 `rebuild`，传入同一 egui 上下文、列主序的 `clip_from_relative` 和当前只读标签。先用设备原点减眼位，再加局部偏移，避免大坐标吞掉小偏移。关闭 V5 或没有设备时标签为空。只提交最后一遍的网格，不缓存跨帧 UV。
+背景回调调用 `rebuild_with_remains`，传入同一 egui 上下文、列主序的 `clip_from_relative`、本帧已编码设备的标签和遗物包相对眼位的位置。先减眼位再加局部偏移，避免大坐标吞掉小偏移。关闭 V5 或没有设备时，遗物标牌仍可单独绘制。只提交最后一遍的网格，不缓存跨帧 UV。
 
-排版使用当前图集的 48 号正文字形，不向 HUD 追加形状。每个顶点依次包含齐次裁剪坐标、图集像素坐标和线性 RGBA，共 10 个 f32，索引为 u32。先应用同帧纹理增量，再按 `texture_id()` 查最终纹理，在着色器用最终尺寸归一化 UV。保留 w 和反向深度，由 GPU 裁剪跨近面的三角形。每遍只检查前 5120 行，每行超过 128 个 Unicode 标量或含控制字符时跳过。总容量为 65536 个字形四边形，下一行放不下时停止，避免显示截断数值。
+[公共遗物包标牌](src/world_text/remains.rs)沿用服务端的显示点，向上偏移 0.62 米，字高 0.084 米。标牌随相机转向，以文字中心到眼位的距离为准，超过 7 米隐藏。描边由八个方向的偏移字形和正面字形组成，合计 45 个四边形。与仪表共用图集、批次和只读深度。
+
+排版使用当前图集的 48 号正文字形，不向 HUD 追加形状。每个顶点依次包含齐次裁剪坐标、图集像素坐标和线性 RGBA，共 10 个 f32，索引为 u32。先应用同帧纹理增量，再按 `texture_id()` 查最终纹理，在着色器用最终尺寸归一化 UV。保留 w 和反向深度，由 GPU 裁剪跨近面的三角形。每遍最多检查 5120 行设备文字和 32 个遗物标牌，每行超过 128 个 Unicode 标量或含控制字符时跳过。总容量为 65536 个字形四边形，下一行放不下时停止，避免显示截断数值。
 
 ## 工业仪表文字（GPU 绘制）
 
@@ -310,4 +312,4 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 
 启用 `gpu` 后，每帧场景完成时调用一次 `Painter::paint_with_world(context, output, encoder, color, depth, mesh)`，无需再调用 `paint`。两张附件使用同尺寸、单层、单采样的默认视图，颜色为 Rgba8UnormSrgb 或 Bgra8UnormSrgb，深度为反向 Depth32Float。沿用场景颜色和深度，单面字形按覆盖率在线性空间混合，不写深度。每批至多上传一次顶点和一次索引。返回已编码的字形四边形数，空批或整批退化返回 0。该数字不能证明提交、呈现或可见。每帧先提交再编码下一帧。设备或绘制器失效时丢弃本帧，连同上下文一起重建并清空旧网格。
 
-离屏专项沿用上面的硬件和事件守卫，每项单独执行并独立检查前后状态。新专项使用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features painter::world::hardware::vulkan_world_text -- --exact --ignored --test-threads=1 --nocapture`，在 `target/m8g7b-<时间戳>/` 保存 PNG、逐像素小端 f32 深度和摘要。它覆盖斜面、遮挡、HUD、图集更新、缩放与空帧，不代替实窗验证。
+离屏专项沿用上面的硬件和事件守卫，每项单独执行并独立检查前后状态。新专项使用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features painter::world::hardware::vulkan_world_text -- --exact --ignored --test-threads=1 --nocapture`，在 `target/m8g7b-<时间戳>/` 保存 PNG、逐像素小端 f32 深度和摘要。它覆盖斜面、遮挡、HUD、图集更新、缩放与空帧。遗物标牌在两种颜色格式的 512×192 测试图中均覆盖 1446 个像素，遮挡后为零，深度字节不变。未核验实窗中真实死亡掉落的画面。

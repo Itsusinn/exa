@@ -1,6 +1,7 @@
-//! Borrow fonts for this pass only. World meter text creates no HUD shapes or hit regions.
+//! Reuse one atlas and depth pass for instrument readings and public remains captions.
 use egui::{Color32, Context, FontFamily, FontId, TextureId};
 
+mod remains;
 #[cfg(test)]
 mod tests;
 
@@ -65,7 +66,20 @@ impl Mesh {
         clip_from_relative: [[f32; 4]; 4],
         labels: impl IntoIterator<Item = Label<'a>>,
     ) {
+        self.rebuild_with_remains(ctx, clip_from_relative, labels, []);
+    }
+
+    /// Supply world-space bag markers relative to the current eye, before adding the caption offset.
+    pub fn rebuild_with_remains<'a>(
+        &mut self,
+        ctx: &Context,
+        clip_from_relative: [[f32; 4]; 4],
+        labels: impl IntoIterator<Item = Label<'a>>,
+        bags: impl IntoIterator<Item = [f32; 3]>,
+    ) {
         self.clear();
+        let instruments = labels.into_iter().take(MAX_LABELS).map(|row| (row, false));
+        let captions = remains::captions(clip_from_relative, bags).map(|row| (row, true));
         ctx.fonts_mut(|fonts| {
             if fonts
                 .definitions()
@@ -75,7 +89,7 @@ impl Mesh {
             {
                 return;
             }
-            for label in labels.into_iter().take(MAX_LABELS) {
+            for (label, outlined) in instruments.chain(captions) {
                 let Some(plane) = Plane::visible(&label, &clip_from_relative) else {
                     continue;
                 };
@@ -100,22 +114,29 @@ impl Mesh {
                     continue;
                 }
                 // Stop at a row boundary on capacity exhaustion to avoid displaying partial numbers.
-                if self.vertices.len() + mesh.vertices.len() > MAX_QUADS * 4
-                    || self.indices.len() + mesh.indices.len() > MAX_QUADS * 6
+                let layers = if outlined { remains::LAYERS.len() } else { 1 };
+                if self.vertices.len() + layers * mesh.vertices.len() > MAX_QUADS * 4
+                    || self.indices.len() + layers * mesh.indices.len() > MAX_QUADS * 6
                 {
                     break;
                 }
                 let scale =
                     (label.height / SIZE).min(label.max_width / galley.rect.width().max(1.));
                 let center = galley.rect.center() - row.pos;
-                let base = self.vertices.len() as u32;
-                self.vertices.extend(mesh.vertices.iter().map(|v| {
-                    let delta = (v.pos.to_vec2() - center) * scale;
-                    let [x, y, z, w] = plane.at(delta.x, -delta.y);
-                    let [r, g, b, a] = label.color;
-                    [x, y, z, w, v.uv.x, v.uv.y, r, g, b, a]
-                }));
-                self.indices.extend(mesh.indices.iter().map(|i| base + i));
+                for &[dx, dy] in &remains::LAYERS[remains::LAYERS.len() - layers..] {
+                    let base = self.vertices.len() as u32;
+                    self.vertices.extend(mesh.vertices.iter().map(|v| {
+                        let delta = (v.pos.to_vec2() - center) * scale;
+                        let [x, y, z, w] = plane.at(delta.x + dx, -delta.y + dy);
+                        let [r, g, b, a] = if dx == 0. && dy == 0. {
+                            label.color
+                        } else {
+                            [0.009, 0.008, 0.006, 1.]
+                        };
+                        [x, y, z, w, v.uv.x, v.uv.y, r, g, b, a]
+                    }));
+                    self.indices.extend(mesh.indices.iter().map(|i| base + i));
+                }
                 self.labels += 1;
             }
         });

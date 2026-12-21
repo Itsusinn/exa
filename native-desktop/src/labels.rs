@@ -1,7 +1,7 @@
-//! Borrow only devices encoded this frame. Reuse only text mesh capacity across frames.
+//! Borrow only devices and ground bags encoded this frame. Reuse only text mesh capacity across frames.
 use anyhow::Result;
 use exa_native_client::controller::Camera;
-use exa_native_renderer::{fittings, gpu::Renderer, Projection};
+use exa_native_renderer::{fittings, gpu::Renderer, ground::Ground, Projection};
 use exa_native_ui::{
     egui::Context,
     world_text::{Label, Mesh},
@@ -11,7 +11,8 @@ use exa_native_ui::{
 pub(crate) mod tests;
 
 pub(crate) struct Source<'a> {
-    renderer: &'a Renderer,
+    renderer: Option<&'a Renderer>,
+    ground: &'a Ground,
     projection: Projection,
 }
 
@@ -35,9 +36,15 @@ pub(crate) fn begin<'a>(
 }
 
 impl<'a> Source<'a> {
-    pub fn new(renderer: &'a Renderer, camera: Camera, size: [u32; 2]) -> Result<Self> {
+    pub fn new(
+        renderer: Option<&'a Renderer>,
+        ground: &'a Ground,
+        camera: Camera,
+        size: [u32; 2],
+    ) -> Result<Self> {
         Ok(Self {
             renderer,
+            ground,
             projection: Projection::new(camera, size)?,
         })
     }
@@ -45,9 +52,11 @@ impl<'a> Source<'a> {
     fn rebuild(&self, ctx: &Context, mesh: &mut Mesh) {
         let devices = self
             .renderer
-            .equipment_labels()
+            .into_iter()
+            .flat_map(Renderer::equipment_labels)
             .map(|(_, origin, rows)| (origin.to_array(), rows));
-        rebuild(ctx, mesh, &self.projection, devices);
+        let bags = self.ground.remains().iter().map(|bag| bag.position);
+        rebuild(ctx, mesh, &self.projection, devices, bags);
     }
 }
 
@@ -56,12 +65,21 @@ fn rebuild<'a>(
     mesh: &mut Mesh,
     projection: &Projection,
     devices: impl IntoIterator<Item = ([f32; 3], &'a [fittings::Label])>,
+    bags: impl IntoIterator<Item = [f32; 3]>,
 ) {
     let rows = devices.into_iter().flat_map(|(origin, rows)| {
         let relative = std::array::from_fn(|i| origin[i] - projection.eye[i]);
         rows.iter().map(move |row| convert(relative, row))
     });
-    mesh.rebuild(ctx, projection.clip_from_relative.to_cols_array_2d(), rows);
+    let relative = bags
+        .into_iter()
+        .map(|pos| std::array::from_fn(|i| pos[i] - projection.eye[i]));
+    mesh.rebuild_with_remains(
+        ctx,
+        projection.clip_from_relative.to_cols_array_2d(),
+        rows,
+        relative,
+    );
 }
 
 fn convert(relative: [f32; 3], row: &fittings::Label) -> Label<'_> {

@@ -319,8 +319,15 @@ impl Graphics {
             );
         }
         let source = camera
-            .filter(|_| industrial.is_some())
-            .map(|camera| crate::labels::Source::new(&self.renderer, camera, size))
+            .filter(|_| industrial.is_some() || !ground.projection().remains().is_empty())
+            .map(|camera| {
+                crate::labels::Source::new(
+                    industrial.as_ref().map(|_| &self.renderer),
+                    ground.projection(),
+                    camera,
+                    size,
+                )
+            })
             .transpose()?;
         let ui = overlay.draw(
             game,

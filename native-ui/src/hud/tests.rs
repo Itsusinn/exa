@@ -225,6 +225,28 @@ impl Driver {
 }
 
 #[test]
+fn public_bag_hint_uses_only_the_first_reachable_marker() {
+    let mut d = Driver::new();
+    let marker = |id, stacks, reachable| exa_protocol::RemainsView {
+        id,
+        position: [1., 2., 3.],
+        stacks,
+        reachable,
+    };
+    d.world.survival.as_mut().unwrap().remains =
+        vec![marker(1, 4, false), marker(2, 9, true), marker(3, 12, true)];
+    let text = |d: &Driver| {
+        let f = frame(&d.game, &d.world, false, 1);
+        readings::interaction(&f, &View::new(&d.game, d.panel, &d.settings))
+    };
+    assert_eq!(text(&d), "G 拾取遗物包 · 9 格");
+    d.world.survival.as_mut().unwrap().remains.remove(1);
+    assert_eq!(text(&d), "G 拾取遗物包 · 12 格");
+    d.world.survival.as_mut().unwrap().remains.pop();
+    assert!(text(&d).is_empty());
+}
+
+#[test]
 fn session_warning_expires_without_replaying_after_panels_or_blur() {
     let mut d = Driver::new();
     let warning = "设备中仍有物料，不能拆除";

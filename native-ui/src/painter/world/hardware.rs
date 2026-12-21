@@ -51,7 +51,11 @@ fn vulkan_world_text() -> Result<()> {
                     [0., 0., 0., -1.],
                     [0., 0., 1., 0.],
                 ];
-                if !text.is_empty() {
+                if name.starts_with("bag-") {
+                    mesh.rebuild_with_remains(ctx, clip, [], [[0., -0.62, -1.25]]);
+                    assert_eq!(mesh.labels(), 1);
+                    assert_eq!(mesh.indices().len(), 5 * 9 * 6);
+                } else if !text.is_empty() {
                     mesh.rebuild(ctx, clip, [label]);
                 }
                 if name == "hud" {
@@ -122,6 +126,19 @@ fn vulkan_world_text() -> Result<()> {
             heights[side] = heights[side].max(rows.count());
         }
         ensure!(heights[0] > heights[1] + 3);
+        let bag = capture("bag-visible", 0.1, 1., "")?;
+        let masked = capture("bag-hidden", 0.95, 1., "")?;
+        ensure!(masked == empty);
+        let mut face = 0;
+        let mut outline = 0;
+        for pixel in bag.as_chunks::<4>().0 {
+            face += usize::from(pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 190);
+            outline += usize::from(pixel[..3].iter().all(|&c| c < 48));
+        }
+        ensure!(
+            face > 60 && outline > 60,
+            "Insufficient bag caption coverage: {face} face, {outline} outline"
+        );
         let update = "温度98.7℃";
         let patch = capture("patch", 0.1, 1., update)?;
         let scaled = capture("scaled", 0.1, 1.5, update)?;

@@ -30,6 +30,19 @@ fn frame(ctx: &Context, mesh: &mut Mesh, labels: &[Label<'_>]) -> FullOutput {
 }
 
 #[test]
+fn markers_are_bounded_separately_from_instruments() {
+    let p = [0., -0.62, -1.];
+    let mut labels = remains::captions(CLIP, [p; 33]);
+    let first = labels.next().unwrap();
+    assert_eq!(first.text, "公共遗物包");
+    assert_eq!(first.basis, label("").basis);
+    assert_eq!(first.center, [0., 0., -1.]);
+    assert_eq!(labels.count(), 31);
+    let invalid = [[f32::NAN, 0., 0.], [0., 0., -7.], [0., -0.62, -7.0001]];
+    assert_eq!(remains::captions(CLIP, invalid).count(), 0);
+}
+
+#[test]
 fn front_distance_and_camera() {
     let mut l = label("液量");
     let visible = |l: &Label<'_>| Plane::visible(l, &CLIP).is_some();

@@ -258,6 +258,7 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
     {
         return "驾驶中    W / S 前进或倒车    A / D 转向    V 停稳后下车".into();
     }
+    let remains;
     let mut parts = Vec::new();
     match view.target {
         Some(Target::Equipment { .. }) => parts.push("E 查看设备"),
@@ -266,8 +267,9 @@ pub(super) fn interaction(frame: &Frame<'_>, view: &View<'_>) -> String {
     }
     if let Some(s) = &m.survival {
         let n = &s.needs;
-        if s.remains.iter().any(|bag| bag.reachable) {
-            parts.push("G 拾取遗物");
+        if let Some(bag) = s.remains.iter().find(|bag| bag.reachable) {
+            remains = format!("G 拾取遗物包 · {} 格", bag.stacks);
+            parts.push(remains.as_str());
         }
         match stack(frame, m.inventory.selected).and_then(|i| i.definition?.effect) {
             Some(UseEffect::Food(_)) => parts.push("U 进食"),

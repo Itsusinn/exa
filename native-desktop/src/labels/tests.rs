@@ -44,7 +44,7 @@ fn pressure() -> fittings::Label {
 
 pub(crate) fn sample(ctx: &Context, mesh: &mut Mesh) {
     let rows = [pressure()];
-    rebuild(ctx, mesh, &projection(0.), [([0., 0., -2.], &rows[..])]);
+    rebuild(ctx, mesh, &projection(0.), [([0., 0., -2.], &rows[..])], []);
 }
 
 #[test]
@@ -61,6 +61,61 @@ fn borrows_reading_and_keeps_columns() {
 }
 
 #[test]
+fn public_bags_face_the_camera_and_do_not_replace_device_readings() {
+    let ctx = Context::default();
+    let fonts = install(&ctx);
+    let mut mesh = Mesh::default();
+    let row = pressure();
+    for (yaw, pitch) in [(0., 0.), (1.4, -0.7), (-2., 0.45)] {
+        let p = Projection::new(
+            Camera {
+                eye: [-32., 8., -96.],
+                view: View { yaw, pitch },
+                fov_degrees: 75.,
+            },
+            [1280, 800],
+        )
+        .unwrap();
+        let dir = p.clip_from_relative.row(3).truncate().normalize();
+        let at = p.eye + dir * 2.;
+        let mut bag = at.to_array();
+        bag[1] -= 0.62;
+        ctx.run_ui(Default::default(), |ui| {
+            rebuild(ui.ctx(), &mut mesh, &p, [], [bag]);
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(mesh.labels(), usize::from(fonts));
+        if fonts {
+            assert_eq!(mesh.vertices().len(), 5 * 9 * 4);
+            assert!(mesh.vertices().iter().all(|v| (v[3] - 2.).abs() < 0.0001));
+            let area = |axis: usize| {
+                let values = mesh.vertices().iter().map(|v| v[axis] / v[3]);
+                values.clone().reduce(f32::max).unwrap() - values.reduce(f32::min).unwrap()
+            };
+            assert!(area(0) * 1280. > area(1) * 800. * 3.);
+        }
+    }
+    let mut render = |x, z| {
+        let p = projection(x);
+        ctx.run_ui(Default::default(), |ui| {
+            rebuild(
+                ui.ctx(),
+                &mut mesh,
+                &p,
+                [([x, 0., -2.], std::slice::from_ref(&row))],
+                [[x, -0.62, z]],
+            );
+        })
+        .drop_without_applying_deltas();
+        (mesh.labels(), mesh.vertices().to_vec())
+    };
+    assert_eq!(render(0., -7.).0, if fonts { 2 } else { 0 });
+    assert_eq!(render(0., -7.001).0, usize::from(fonts));
+    assert_eq!(render(0., 2.).0, usize::from(fonts));
+    assert_eq!(render(0., -2.), render(16_777_216., -2.));
+}
+
+#[test]
 fn distance_orientation_and_local_precision() {
     let ctx = Context::default();
     let fonts = install(&ctx);
@@ -70,7 +125,7 @@ fn distance_orientation_and_local_precision() {
     let mut draw = |x, z, row: &fittings::Label, visible| {
         let out = ctx.run_ui(Default::default(), |ui| {
             let devices = [([x, 0., z], std::slice::from_ref(row))];
-            rebuild(ui.ctx(), &mut mesh, &projection(x), devices);
+            rebuild(ui.ctx(), &mut mesh, &projection(x), devices, []);
         });
         out.drop_without_applying_deltas();
         assert_eq!(mesh.labels(), usize::from(fonts && visible));
@@ -114,7 +169,13 @@ fn final_pass_only_and_no_hud_shapes() {
             } else {
                 1
             };
-            rebuild(ui.ctx(), &mut mesh, &p, [([0., 0., -2.], &rows[..count])]);
+            rebuild(
+                ui.ctx(),
+                &mut mesh,
+                &p,
+                [([0., 0., -2.], &rows[..count])],
+                [],
+            );
             assert_eq!(mesh.labels(), if fonts { count } else { 0 });
         });
         assert_eq!(passes, 2);
@@ -122,7 +183,7 @@ fn final_pass_only_and_no_hud_shapes() {
         assert!(ctx.tessellate(out.shapes, out.pixels_per_point).is_empty());
         assert_eq!(mesh.indices().len() * 2, mesh.vertices().len() * 3);
         let out = ctx.run_ui(Default::default(), |ui| {
-            rebuild(ui.ctx(), &mut mesh, &p, []);
+            rebuild(ui.ctx(), &mut mesh, &p, [], []);
         });
         out.drop_without_applying_deltas();
         assert_eq!(mesh.labels(), 0);
