@@ -402,6 +402,18 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 编号 `1797891781011` 核对 8 次本人回执。背包拦截 U，背包和暂停菜单都拦截 Z，两种界面下短休倒计时均继续。关闭后按键取消一次，再次短休后跳跃中断。同身份重开和服务端读档均记录 5 组物品，补给剩 1796 秒、采果剩 297 秒、疲劳 4。按下食用按钮时字框横移 1 逻辑点，测试保持虚拟指针不动，核对按下时没有发请求和释放后只扣一份。CPU 布局与 TLS QUIC 回环未覆盖实窗像素。
 
+### 雪地庇护与恢复
+
+[雪地回归](src/ui/world/tests/station/drive/provisions/shelter.rs)使用原有[三面墙与雪地布置](../server/src/voxel/thermal.rs)，新探索区使用默认种子。设置全新的正十进制 i64 编号 `EXA_SHELTER_RUN` 和 `EXA_V7=1`，独占回环按顺序运行，每条必须恰好通过一项。关闭天气对照时改为 `EXA_V7=0`，换新编号从第一步开始。原件在 `target/m9q-source/run-<编号>/survival`，只启动独占新建的 `target/m9q-world/run-<编号>/survival` 副本。第三步仅在停服和双锁释放后执行。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::thermal::tests::prepare_native_shelter -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::shelter::cold_shelter -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_shelter -- --ignored --exact --test-threads=1 --nocapture
+```
+
+编号 `1797892046309` 和 `1797892069557` 分别开启和关闭天气表现。露天每秒降 0.02°C，右键放木板封顶后每秒升 0.02°C，按 Z 短休时每秒升 0.05°C。体温达到 35°C 后恢复回血计时，生命值从 81 升到 82。左键拆顶回收木板，短休中断，重新降温。两次停服读档均为 35.48°C、疲劳 3，原木板已回收。此项验证虚拟输入、CPU 布局和服务端读数，不覆盖天气实窗或扬声器输出。首次试跑目录时间戳变化，保留诊断记录，后续两次在原件清单稳定后开始并核对文件及目录不变。
+
 ### 新档采集、制作和收纳
 
 本轮用默认种子，不发放原料或工具。设置本树 `target`、空 `RUSTC_WRAPPER`，保持本机回环和 Cargo 独占。每轮使用全新正整数编号，只有前项通过且已退出时才能运行同号审计。

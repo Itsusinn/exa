@@ -511,10 +511,7 @@ mod tests {
         assert_eq!(p.exposure.shelter, Shelter::Surveying);
     }
 
-    // A fresh, isolated world for the scripted Godot build / rest / remove loop.
-    #[test]
-    fn cold_shelter_graphics_fixture() {
-        let (mut w, _rx) = fixture();
+    fn prepare_shelter(w: &mut VoxelWorld) {
         let p = w.players.get_mut(&1).unwrap();
         p.body.position = [28.5, 7., 32.5];
         p.hp = 81;
@@ -536,6 +533,13 @@ mod tests {
             }
         }
         w.terrain.set([28, 10, 31], PLANK);
+    }
+
+    // A fresh, isolated world for the scripted Godot build / rest / remove loop.
+    #[test]
+    fn cold_shelter_graphics_fixture() {
+        let (mut w, _rx) = fixture();
+        prepare_shelter(&mut w);
         if let Ok(key) = std::env::var("EXA_THERMAL_FIXTURE") {
             assert!(!key.is_empty() && key.bytes().all(|c| c.is_ascii_digit()));
             let dir =
@@ -552,6 +556,52 @@ mod tests {
         let p = &w.players[&1];
         let e = Exposure::sample(p.body.position, w.clock, |cell| w.terrain.get(cell));
         assert!(e.snow && e.shelter == Shelter::Open);
+    }
+
+    #[test]
+    #[ignore = "Requires a fresh EXA_SHELTER_RUN for the native client"]
+    fn prepare_native_shelter() -> Result<()> {
+        use std::{fs, io::Write};
+
+        let raw = std::env::var("EXA_SHELTER_RUN")?;
+        let id = raw.parse::<i64>()?;
+        anyhow::ensure!(id > 0 && raw == id.to_string());
+        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("target");
+        anyhow::ensure!(fs::symlink_metadata(&base)?.is_dir());
+        let source = base.join("m9q-source");
+        if !source.try_exists()? {
+            fs::create_dir(&source)?;
+        }
+        anyhow::ensure!(fs::symlink_metadata(&source)?.is_dir());
+        let run = source.join(format!("run-{id}"));
+        fs::create_dir(&run)?;
+        let dir = run.join("survival");
+        fs::create_dir(&dir)?;
+        let account = uuid::Uuid::new_v4();
+        write!(fs::File::create_new(dir.join("1.uuid"))?, "{account}")?;
+        // Keep the original shelter geometry, with the default seed for newly explored columns.
+        let mut w = VoxelWorld::with_map(12345, legacy_fixture::generate(1))?;
+        w.mode = GameMode::Survival;
+        w.npcs.clear();
+        let (tx, _rx) = mpsc::channel(2048);
+        w.register_profile(1, *account.as_bytes(), "Alice".into(), tx)?;
+        prepare_shelter(&mut w);
+        let path = dir.join("world3d.bin");
+        w.save(&path)?;
+        let mut saved = VoxelWorld::load(&path)?;
+        let (tx, _rx) = mpsc::channel(2048);
+        saved.register_profile(1, *account.as_bytes(), "Alice".into(), tx)?;
+        let p = &saved.players[&1];
+        let exposure =
+            Exposure::sample(p.body.position, saved.clock, |cell| saved.terrain.get(cell));
+        anyhow::ensure!(p.hp == 81 && p.thermal.temperature == 3490);
+        anyhow::ensure!(exposure.snow && exposure.shelter == Shelter::Open);
+        anyhow::ensure!(saved.terrain.get([28, 10, 32]) == AIR);
+        eprintln!("Snow shelter ready, HP 81, temperature 3490, open sky");
+        Ok(())
     }
 
     #[test]

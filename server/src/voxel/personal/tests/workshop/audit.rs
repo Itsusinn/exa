@@ -399,6 +399,32 @@ fn stopped_provisions() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Read only after a successful cold_shelter run"]
+fn stopped_shelter() -> Result<()> {
+    ensure!(fs::symlink_metadata(target()?.join("m9q-world"))?.is_dir());
+    let dir = Stopped::directory("EXA_SHELTER_RUN", "m9q-world/run")?.join("survival");
+    let mut save = Stopped::open(dir, "world3d.bin", &["1.uuid.lock"], 0)?;
+    let raw = fs::read_to_string(save.dir.join("1.uuid"))?;
+    let id = Uuid::parse_str(&raw)?;
+    ensure!(raw == id.to_string() && !id.is_nil());
+    let bag = save.bag(*id.as_bytes(), &[("exa:plank", 1)], 2)?;
+    let w = &mut save.world;
+    let _peer = join(w, 1, *id.as_bytes());
+    let p = &w.players[&1];
+    let n = w.needs_view(p);
+    ensure!(p.life.generation == 1 && p.inventory.slots == bag.slots && p.hp == 82);
+    ensure!(n.rest.is_none() && n.request_id == 0 && n.fatigue >= 3);
+    ensure!((3500..3600).contains(&n.thermal.temperature));
+    ensure!(w.terrain.get([28, 6, 32]) == SNOW);
+    ensure!(w.terrain.get([28, 10, 31]) == PLANK && w.terrain.get([28, 10, 32]) == AIR);
+    eprintln!(
+        "Shelter audit passed: HP 82, temperature {}, fatigue {}, roof removed",
+        n.thermal.temperature, n.fatigue
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "Read only after a successful survival_drive run"]
 fn stopped_drive() -> Result<()> {
     let save = Stopped::read("EXA_DRIVE_RUN", "m9e-world", &["identity.uuid.lock"])?;

@@ -1,4 +1,6 @@
 //! Play the first life on unmodified terrain. Validate owner receipts and the actual HUD.
+mod shelter;
+
 use super::*;
 use anyhow::Context;
 use exa_native_client::{

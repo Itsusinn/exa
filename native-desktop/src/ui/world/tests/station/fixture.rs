@@ -45,19 +45,28 @@ impl Fixture {
         let from = number("EXA_UTILITY_RUN")?;
         let to = number("EXA_STATION_RUN")?;
         ensure!(from != to);
+        Self::copy_run("r6-f0-validation", from, "m8j1-station", to)
+    }
+
+    pub(super) fn shelter() -> Result<Self> {
+        let id = number("EXA_SHELTER_RUN")?;
+        Self::copy_run("m9q-source", id, "m9q-world", id)
+    }
+
+    fn copy_run(input: &str, from: i64, output: &str, to: i64) -> Result<Self> {
         let target = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .join("target");
         let mut pins = vec![pin(&target)?];
         let mut source = target.clone();
-        for part in ["r6-f0-validation", &format!("run-{from}"), "survival"] {
+        for part in [input, &format!("run-{from}"), "survival"] {
             source.push(part);
             pins.push(pin(&source)?);
         }
         let files = inspect(&source, true)?;
         let original = hashes(&files);
-        let base = target.join("m8j1-station");
+        let base = target.join(output);
         if !base.try_exists()? {
             fs::create_dir(&base)?;
         }
