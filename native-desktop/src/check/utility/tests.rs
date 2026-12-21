@@ -76,6 +76,7 @@ fn production_menu_stops_before_survival_launch() -> Result<()> {
             }
             ensure!(!c.finish_ui(out, true, None, &NoPointer));
             if let Some(batch) = route.advance(Page {
+                us: 0,
                 frame: &frame,
                 layout: &layout,
                 drawing: &Drawing::default(),
@@ -210,6 +211,7 @@ fn reject_unarmed_readback_and_stale_activation() -> Result<()> {
         rgba_sha256: None,
     };
     let page = Page {
+        us: 0,
         frame: &frame,
         layout: &Layout::default(),
         drawing: &Drawing::default(),
@@ -233,3 +235,7 @@ fn reject_unarmed_readback_and_stale_activation() -> Result<()> {
         .is_err());
     Ok(())
 }
+mod adjustment;
+mod details;
+mod online;
+mod paging;

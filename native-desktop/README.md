@@ -140,7 +140,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 只在副本上运行。两次停服均同时持有世界锁和身份锁，复核身份、清单及 312 字节索引负载的根记录。进入世界后应保存 49 个唯一列（x 为 −2 至 4，z 为 −1 至 5），覆盖 `(-1,-1)`、`(-1,0)`、`(0,-1)`、`(0,0)` 四区。最终索引引用与区域文件由启动器独立复核。失败保留现场，不自动重跑。
 
-按 `events.jsonl` 的呈现序号和输入批复核八笔本人请求、回执、设备及库存。每行最多 16384 字节，合计不超过 64 MiB，最多 256 批输入。12 张图依次为 `hud`、`fuel`、`loaded`、`shortage`、`rejected`、`produced`、`claimed`、`discard`、`drain`、`details`、`reopen`、`reserve`。仅回读行有 `rgba_sha256`，解码对应 PNG，按从上到下、无行填充且含透明通道的 RGBA8 字节核对。摘要只验证像素与记录的对应关系，文字和遮挡仍须检查。CPU 测试不覆盖实窗、回环与保存重开。
+展开原水详情后，若物质的量或内能没有完整显示，驱动下翻一次。此后两行都须完整，沿用 900 毫秒和连续三帧同框的条件。达标当帧预约截图，下一帧须两行仍同框才接受回读，随即回页首。等待最多 256 帧，紧邻的回读帧另计。两行原本完整时直接预约。
+
+按 `events.jsonl` 的呈现序号和输入批复核八笔本人请求、回执、设备及库存。每行最多 16384 字节，合计不超过 64 MiB，最多 256 批输入。12 张图依次为 `hud`、`fuel`、`loaded`、`shortage`、`rejected`、`produced`、`claimed`、`discard`、`drain`、`details`、`reopen`、`reserve`。仅回读行有 `rgba_sha256`，解码对应 PNG，按从上到下、无行填充且含透明通道的 RGBA8 字节核对。摘要只验证像素与记录的对应关系，文字和遮挡仍须检查。非忽略 CPU 测试不覆盖实窗、回环与保存重开。
+
+若看不到「64 份」，按 PgDn 找到完整按钮，选中后按 PgUp 回到页首核对实际领取数量。驱动仅在缺电图回读后缺少完整字形框时下翻一次。下翻后每帧 MaxPage 都须看到完整按钮。以首帧日志的 `us` 起算，至少经过 900000 微秒且按钮四边连续三帧完全相同时，立即按当帧中心悬停。此前不发输入，含首帧最多 256 帧。选择后回翻一次（MaxTop）。全程核对净水器 #3、缺电账目和本人 #2 已完成。按钮已完整显示时不翻页。制出 6 份后，点击一次「+1」，看到领取 2 份时按一次 Enter 再激活已聚焦的「+1」。看到领取 3 份后再点击领取。只有八次真实请求的释放帧记录 `after_status`，本地调量和整批拒绝均不新增请求。
+
+[实窗路线的 CPU 回环](src/check/utility/tests/online.rs)须单独独占本机回环。按上文重新生成一次性 `utility_bridge_fixture`，设置 `EXA_UTILITY_FIXTURE` 和未创建的绝对目录 `EXA_HOST_TEST_DIR=本树/target/m8i3a4-host-<同一 UUID>`。本测试消耗该夹具，在 1280×800、每点 1.25 像素下使用生产菜单、虚拟键鼠和真实回执，模拟 GPU 就绪与截图完成，不能验证实窗像素。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check check::utility::tests::online::survival_utility_route -- --exact --ignored --test-threads=1 --nocapture
+```
 
 ### 离线漫游
 

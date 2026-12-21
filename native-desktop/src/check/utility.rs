@@ -218,11 +218,12 @@ impl Check {
             row["identity_same"] = json!(true);
             row["lock_released"] = json!(true);
         }
-        self.log(row)?;
+        let us = self.log_at_present(row)?;
         let driver = self.utility.as_mut().unwrap();
         let next = driver
             .route
             .advance(Page {
+                us,
                 frame,
                 layout: &ui.utility,
                 drawing: &ui.drawing,
@@ -239,20 +240,7 @@ impl Check {
         if let Some(batch) = next {
             driver.batches += 1;
             ensure!(driver.batches <= 256);
-            let mut event = if matches!(
-                batch,
-                Batch::Key(
-                    exa_native_client::input::Key::PageUp | exa_native_client::input::Key::PageDown
-                )
-            ) {
-                ensure!(
-                    matches!(driver.route.stage, Stage::Details | Stage::Confirm)
-                        && driver.route.ticket.is_some()
-                );
-                batch.send_details(c, &mut driver.keys, dpi)?
-            } else {
-                batch.send(c, &mut driver.keys, dpi)?
-            };
+            let mut event = driver.route.send(batch, c, &mut driver.keys, dpi)?;
             event["batch"] = json!(driver.batches);
             event["after_present"] = json!(count);
             event["panel"] = json!(format!("{:?}", c.ui.check_panel()));

@@ -102,27 +102,27 @@ pub(super) fn aimed(camera: Camera, point: [f32; 3]) -> bool {
     delta.sin().atan2(delta.cos()).abs() < 1e-5 && (camera.view.pitch - pitch).abs() < 1e-5
 }
 
-fn detail_key(
+fn utility_key(
     key: Key,
     panel: Panel,
     capture: Capture,
     focused: bool,
     consumed: bool,
-    details: bool,
+    utility: bool,
 ) -> bool {
-    details
+    utility
         && focused
         && consumed
         && panel == Panel::Inspection
         && capture == Capture::Free
-        && matches!(key, Key::PageUp | Key::PageDown)
+        && matches!(key, Key::PageUp | Key::PageDown | Key::Enter)
 }
 
 #[test]
-fn paging_requires_focused_free_utility_details() {
-    for k in [Key::PageUp, Key::PageDown] {
+fn utility_keys_require_focused_free_inspection() {
+    for k in [Key::PageUp, Key::PageDown, Key::Enter] {
         assert!(!permitted(k, Panel::Inspection, Capture::Free));
-        assert!(detail_key(
+        assert!(utility_key(
             k,
             Panel::Inspection,
             Capture::Free,
@@ -137,7 +137,7 @@ fn paging_requires_focused_free_utility_details() {
             (Panel::None, Capture::Free, true, true, true),
             (Panel::Inspection, Capture::Captured, true, true, true),
         ] {
-            assert!(!detail_key(k, p, c, f, u, d));
+            assert!(!utility_key(k, p, c, f, u, d));
         }
     }
 }
@@ -147,13 +147,16 @@ impl Batch {
         self.send_inner(c, keys, dpi, false)
     }
 
-    pub(in crate::check) fn send_details(
+    pub(in crate::check) fn send_utility_key(
         self,
         c: &mut Controls,
         keys: &mut Keys,
         dpi: f64,
     ) -> Result<Value> {
-        ensure!(matches!(self, Self::Key(Key::PageUp | Key::PageDown)));
+        ensure!(matches!(
+            self,
+            Self::Key(Key::PageUp | Key::PageDown | Key::Enter)
+        ));
         self.send_inner(c, keys, dpi, true)
     }
 
@@ -162,7 +165,7 @@ impl Batch {
         c: &mut Controls,
         keys: &mut Keys,
         dpi: f64,
-        details: bool,
+        utility: bool,
     ) -> Result<Value> {
         ensure!(c.mode == Mode::Virtual && (c.focused || matches!(self, Self::Focus)));
         let device_id = DeviceId::dummy();
@@ -214,14 +217,14 @@ impl Batch {
             }
             Self::Key(key) => {
                 ensure!(
-                    permitted(key, panel, capture)
-                        || detail_key(
+                    !utility && permitted(key, panel, capture)
+                        || utility_key(
                             key,
                             panel,
                             capture,
                             c.focused && !c.ui.editing(),
                             consumed,
-                            details
+                            utility
                         )
                 );
                 let digit;

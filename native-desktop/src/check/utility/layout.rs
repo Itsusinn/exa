@@ -105,8 +105,21 @@ impl Layout {
         l
     }
 
+    pub fn active(&self) -> bool {
+        self.panel == Panel::Inspection && self.consumes && !self.editing && self.has("设备检查")
+    }
+
     pub fn has(&self, key: &str) -> bool {
         self.boxes.contains_key(key)
+    }
+
+    pub fn bounds(&self, name: &str) -> Result<[f32; 4]> {
+        let [x, y, u, v] = *self
+            .boxes
+            .get(name)
+            .with_context(|| format!("控件不可见 {name}"))?;
+        ensure!(0. <= x && x < u && u <= 1280. && 0. <= y && y < v && v <= 800.);
+        Ok([x, y, u, v])
     }
 
     pub fn pixel(&self, name: &str) -> Result<[f32; 2]> {
@@ -114,11 +127,7 @@ impl Layout {
             ensure!(self.panel == Panel::None && !self.consumes && self.has("free"));
             return Ok([640., 400.]);
         }
-        let [x, y, u, v] = *self
-            .boxes
-            .get(name)
-            .with_context(|| format!("控件不可见 {name}"))?;
-        ensure!(0. <= x && x < u && u <= 1280. && 0. <= y && y < v && v <= 800.);
+        let [x, y, u, v] = self.bounds(name)?;
         Ok([(x + u) * 0.5, (y + v) * 0.5])
     }
 

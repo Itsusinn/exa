@@ -43,7 +43,9 @@ pub(super) enum Stage {
     Review,
     Cancelled,
     Shortage,
+    MaxPage,
     Max,
+    MaxTop,
     Rejected,
     Power,
     Produced,
@@ -75,6 +77,93 @@ pub(super) enum Click {
     Up(&'static str),
 }
 #[derive(Default)]
+enum MaxScroll {
+    #[default]
+    Direct,
+    Waiting(Settle<[f32; 4]>),
+    Located,
+}
+
+// egui 越界回弹期间，字形取整可能连续数帧相同。
+#[derive(Default)]
+pub(super) struct Settle<T> {
+    first: Option<u128>,
+    last: u128,
+    frames: u16,
+    same: u16,
+    bounds: Option<T>,
+}
+
+impl<T: PartialEq> Settle<T> {
+    fn ready(&mut self, us: u128, bounds: T) -> Result<bool> {
+        ensure!(us >= self.last && self.frames < 256);
+        self.last = us;
+        self.frames += 1;
+        self.same = if self.bounds.as_ref() == Some(&bounds) {
+            self.same + 1
+        } else {
+            1
+        };
+        self.bounds = Some(bounds);
+        let ready = us - *self.first.get_or_insert(us) >= 900_000 && self.same >= 3;
+        ensure!(ready || self.frames < 256, "检查页翻页在 256 帧内未稳定");
+        Ok(ready)
+    }
+}
+
+type Readings = [[f32; 4]; 2];
+
+#[derive(Default)]
+pub(super) enum DetailScroll {
+    #[default]
+    Direct,
+    Waiting(Settle<Readings>),
+    Reserved(u128, Readings),
+    Returned,
+}
+
+impl DetailScroll {
+    // 返回 true 时立即预约或接受本次回读。回读不占等待帧额度。
+    pub(super) fn observe(&mut self, us: u128, l: &Layout, saved: bool) -> Result<bool> {
+        let rows = [l.bounds("moles")?, l.bounds("energy")?];
+        match self {
+            Self::Waiting(wait) if !saved => {
+                if !wait.ready(us, rows)? {
+                    return Ok(false);
+                }
+                *self = Self::Reserved(us, rows);
+            }
+            Self::Reserved(at, expected) if saved && us >= *at && rows == *expected => {
+                *self = Self::Returned;
+            }
+            _ => anyhow::bail!("原水明细回读顺序或字形框不符"),
+        }
+        Ok(true)
+    }
+}
+
+pub(super) fn drain_facts<T: Eq>(
+    a: &Sample,
+    original: Option<T>,
+    current: Option<T>,
+) -> Result<()> {
+    ensure!(original.is_some() && original == current);
+    ensure!(a.target == Some(4) && a.inspection == Some(4));
+    ensure!(a.status.n == 7 && !a.status.pending && a.ledger.matches(7));
+    Ok(())
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Adjustment {
+    #[default]
+    Mouse,
+    Released,
+    Armed,
+    Sent,
+    Applied,
+}
+
+#[derive(Default)]
 pub(super) struct Route {
     pub stage: Stage,
     pub click: Option<Click>,
@@ -88,10 +177,13 @@ pub(super) struct Route {
     target: u64,
     close: bool,
     anchor: Option<Sample>,
-    scroll: u8,
+    scroll: DetailScroll,
+    max_scroll: MaxScroll,
+    adjustment: Adjustment,
 }
 
 pub(super) struct Page<'a> {
+    pub us: u128,
     pub frame: &'a Presented,
     pub layout: &'a Layout,
     pub drawing: &'a Drawing,
@@ -105,6 +197,48 @@ pub(super) struct Page<'a> {
 }
 
 impl Route {
+    pub fn send(
+        &mut self,
+        batch: Batch,
+        c: &mut super::Controls,
+        keys: &mut super::Keys,
+        dpi: f64,
+    ) -> Result<serde_json::Value> {
+        if self.adjustment == Adjustment::Armed || matches!(batch, Batch::Key(Key::Enter)) {
+            ensure!(matches!(batch, Batch::Key(Key::Enter)));
+            self.take_enter()?;
+            return batch.send_utility_key(c, keys, dpi);
+        }
+        let Batch::Key(key @ (Key::PageUp | Key::PageDown)) = batch else {
+            return batch.send(c, keys, dpi);
+        };
+        ensure!(self.click.is_none() && self.shot.is_none());
+        ensure!(match (self.stage, key) {
+            (Stage::MaxPage, Key::PageDown) =>
+                matches!(&self.max_scroll,MaxScroll::Waiting(s) if s.frames==0)
+                    && self.saved == 4
+                    && self.ticket.is_none(),
+            (Stage::MaxTop, Key::PageUp) =>
+                matches!(self.max_scroll, MaxScroll::Located)
+                    && self.saved == 4
+                    && self.ticket.is_none(),
+            (Stage::Details, Key::PageDown) =>
+                matches!(&self.scroll,DetailScroll::Waiting(wait) if wait.frames==0)
+                    && self.ticket.is_some(),
+            (Stage::Confirm, Key::PageUp) =>
+                matches!(self.scroll, DetailScroll::Returned) && self.ticket.is_some(),
+            _ => false,
+        });
+        batch.send_utility_key(c, keys, dpi)
+    }
+
+    pub(super) fn take_enter(&mut self) -> Result<()> {
+        ensure!(self.stage == Stage::Three && self.adjustment == Adjustment::Armed);
+        ensure!(self.click.is_none() && self.shot.is_none() && self.ticket.is_none());
+        self.adjustment = Adjustment::Sent;
+        Ok(())
+    }
+
     pub fn name(&self) -> String {
         format!("{:?}", self.stage)
     }
@@ -131,17 +265,23 @@ impl Route {
         panel: Panel,
     ) -> Result<&'static str> {
         use Stage::*;
+        if matches!(self.stage, Two | Three) {
+            ensure!(panel == Panel::Inspection && self.adjustment != Adjustment::Armed);
+        }
         let up = if let Some(Click::Up(n)) = self.click {
             Some(n)
         } else {
             None
         };
-        let expected =
-            if self.close || panel == Panel::Inspection && up.is_some_and(|n| n != "展开详情") {
-                "Inspection"
-            } else {
-                "None"
-            };
+        let expected = if self.close
+            || panel == Panel::Inspection
+                && (up.is_some_and(|n| n != "展开详情")
+                    || self.stage == Three && self.adjustment == Adjustment::Sent)
+        {
+            "Inspection"
+        } else {
+            "None"
+        };
         ensure!(expected == request);
         Ok(match (up, action) {
             (Some("生存世界"), Some(Action::Start(actual))) => {
@@ -260,6 +400,101 @@ impl Route {
         let l = p.layout;
         let f = p.frame;
         let sample = || p.sample.as_ref().context("缺少权威状态");
+        if matches!(self.stage, Details | Confirm) || self.stage == Drained && self.click.is_some()
+        {
+            drain_facts(sample()?, self.ticket, p.ticket)?;
+            ensure!(
+                self.stops == 0
+                    && self.target == 4
+                    && l.active()
+                    && p.after == Panel::Inspection
+                    && p.after_consumes
+                    && p.capture == Cursor::Free
+            );
+        }
+        if matches!(self.stage, MaxPage | Max | MaxTop)
+            || self.stage == Rejected && self.target == 3
+        {
+            let a = sample()?;
+            ensure!(self.saved == 4 && self.stops == 0);
+            if let Some(name) = self.shot {
+                ensure!(self.stage == Rejected && self.click.is_none() && name == SHOTS[4]);
+            }
+            ensure!(self.target == 3 && a.target == Some(3) && a.inspection == Some(3));
+            ensure!(a.shortage && a.ledger.matches(2) && a.status.n == 2 && !a.status.pending);
+            ensure!(
+                l.active()
+                    && p.after == Panel::Inspection
+                    && p.after_consumes
+                    && p.capture == Cursor::Free
+                    && p.ticket.is_none()
+            );
+        }
+        if matches!(self.stage, Two | Three) {
+            let a = sample()?;
+            ensure!(self.target == 3 && a.target == Some(3) && a.inspection == Some(3));
+            ensure!(
+                self.stops == 0
+                    && self.saved == 6
+                    && self.shot.is_none()
+                    && self.anchor.is_none()
+                    && !self.close
+            );
+            ensure!(
+                a.status.n == 3
+                    && !a.status.pending
+                    && a.ledger.matches(3)
+                    && a.ledger.reserve == 6
+                    && !a.shortage
+            );
+            ensure!(
+                l.active()
+                    && l.has("饮用水　可取 6 份")
+                    && p.after == Panel::Inspection
+                    && p.after_consumes
+                    && p.capture == Cursor::Free
+                    && p.ticket.is_none()
+                    && self.ticket.is_none()
+            );
+            l.pixel("+1")?;
+            match (self.stage, &self.adjustment, self.click) {
+                (
+                    Two,
+                    Adjustment::Mouse,
+                    Some(Click::Hover("+1", _) | Click::Down("+1", _) | Click::Up("+1")),
+                ) => ensure!(l.amount == Some(1)),
+                (Two, Adjustment::Released, None) => {
+                    ensure!(l.amount == Some(2));
+                    l.pixel("整批领取 2 份饮用水")?;
+                    self.adjustment = Adjustment::Armed;
+                    return self.next(Three, Batch::Key(Key::Enter));
+                }
+                (Three, Adjustment::Sent, None) => {
+                    ensure!(l.amount == Some(2));
+                    l.pixel("整批领取 2 份饮用水")?;
+                    self.adjustment = Adjustment::Applied;
+                    return Ok(None);
+                }
+                (Three, Adjustment::Applied, None) => {
+                    ensure!(l.amount == Some(3));
+                    return self.click(l, "整批领取 3 份饮用水", Claimed);
+                }
+                _ => anyhow::bail!("领取份数调整顺序错误"),
+            }
+        }
+        if self.stage == MaxPage {
+            // 仅从已核实的 1 份页进入。领取键滚出时保留原选择，无操作能改变份数。
+            ensure!(self.click.is_none() && !self.close && self.anchor.is_none());
+            ensure!(l.amount.is_none_or(|n| n == 1));
+            let MaxScroll::Waiting(wait) = &mut self.max_scroll else {
+                anyhow::bail!("净水器翻页顺序错误")
+            };
+            if !wait.ready(p.us, l.bounds("64 份")?)? {
+                return Ok(None);
+            }
+            self.max_scroll = MaxScroll::Located;
+            return self.click(l, "64 份", Max);
+        }
         if self.close {
             ensure!(
                 l.panel == Panel::Inspection && p.after == Panel::None && p.capture == Cursor::Free
@@ -288,6 +523,10 @@ impl Route {
                 }
                 Click::Up(name) => {
                     match name {
+                        "+1" => {
+                            ensure!(self.stage == Two);
+                            self.adjustment = Adjustment::Released;
+                        }
                         "生存世界" => ensure!(p.after == Panel::Busy),
                         "返回主菜单" => {
                             ensure!(matches!(p.after, Panel::Busy | Panel::Home));
@@ -419,6 +658,7 @@ impl Route {
             && n > 0
             && self.target == IDS[n - 1]
             && !matches!(self.stage, Details | Drain | DrainFirst)
+            && !(self.stage == Max && matches!(self.max_scroll, MaxScroll::Located))
         {
             ensure!(l.has(&format!("上次本人请求 #{n}")));
         }
@@ -487,11 +727,16 @@ impl Route {
             Discard => Some(7),
             Drain => Some(8),
             Details => {
-                ensure!(self.scroll != 0 || l.has("收起详情"));
-                if !l.has("energy") || !l.has("moles") {
-                    ensure!(self.scroll == 0 && !p.frame.saved);
-                    self.scroll = 1;
-                    return Ok(Some(Batch::Key(Key::PageDown)));
+                ensure!(self.saved == 9);
+                if matches!(self.scroll, DetailScroll::Direct) {
+                    ensure!(l.has("收起详情"));
+                    if !l.has("energy") || !l.has("moles") {
+                        ensure!(!p.frame.saved);
+                        self.scroll = DetailScroll::Waiting(Settle::default());
+                        return Ok(Some(Batch::Key(Key::PageDown)));
+                    }
+                } else if !self.scroll.observe(p.us, l, p.frame.saved)? {
+                    return Ok(None);
                 }
                 Some(9)
             }
@@ -524,8 +769,35 @@ impl Route {
             Review => self.click(l, "取消", Cancelled),
             Cancelled if self.target == 1 => self.inspect(3),
             Cancelled => self.click(l, "启动", Shortage),
-            Shortage => self.click(l, "64 份", Max),
-            Max => {
+            Shortage => {
+                ensure!(
+                    l.active()
+                        && p.after_consumes
+                        && a.target == Some(3)
+                        && self.target == 3
+                        && n == 2
+                        && l.amount == Some(1)
+                );
+                if l.has("64 份") {
+                    return self.click(l, "64 份", Max);
+                }
+                ensure!(
+                    matches!(self.max_scroll, MaxScroll::Direct)
+                        && p.frame.saved
+                        && self.saved == 4
+                );
+                self.max_scroll = MaxScroll::Waiting(Settle::default());
+                self.next(MaxPage, Batch::Key(Key::PageDown))
+            }
+            Max if matches!(self.max_scroll, MaxScroll::Located) => {
+                self.next(MaxTop, Batch::Key(Key::PageUp))
+            }
+            Max | MaxTop => {
+                ensure!(matches!(
+                    (self.stage, &self.max_scroll),
+                    (Max, MaxScroll::Direct) | (MaxTop, MaxScroll::Located)
+                ));
+                ensure!(l.has("shortage") && l.has("饮用水　可取 0 份"));
                 ensure!(l.amount == Some(64));
                 self.click(l, "整批领取 64 份饮用水", Rejected)
             }
@@ -533,14 +805,6 @@ impl Route {
             Rejected => self.click(l, "启动", Power),
             Power => self.inspect(3),
             Produced => self.click(l, "+1", Two),
-            Two => {
-                ensure!(l.amount == Some(2));
-                self.click(l, "+1", Three)
-            }
-            Three => {
-                ensure!(l.amount == Some(3));
-                self.click(l, "整批领取 3 份饮用水", Claimed)
-            }
             Claimed => self.click(l, "停机", PurifierOff),
             PurifierOff if self.target == 3 => self.inspect(1),
             PurifierOff => self.click(l, "停机", GeneratorOff),
@@ -555,8 +819,7 @@ impl Route {
             DrainCancel => self.click(l, "排空原水…", Drain),
             Drain => self.click(l, "展开详情", Details),
             Details => {
-                if self.scroll == 1 {
-                    self.scroll = 2;
+                if matches!(self.scroll, DetailScroll::Returned) {
                     return self.next(Confirm, Batch::Key(Key::PageUp));
                 }
                 self.click(l, "确认排空", Drained)
@@ -565,6 +828,24 @@ impl Route {
             Drained | Reserve => self.inspect(0),
             Reopen => self.inspect(3),
             _ => anyhow::bail!("检查页阶段错误"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Route {
+    pub(super) fn before_shortage(a: Sample) -> Self {
+        Self {
+            stage: Stage::Shortage,
+            target: 3,
+            saved: 3,
+            live: Some(a),
+            book: Book {
+                requests: 2,
+                receipts: 2,
+                ready_at: 0,
+            },
+            ..Default::default()
         }
     }
 }

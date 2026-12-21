@@ -212,7 +212,12 @@ impl Check {
     }
 
     pub fn log(&mut self, value: serde_json::Value) -> Result<()> {
-        let row = json!({"us":self.start.elapsed().as_micros(),"data":value}).to_string();
+        self.log_at_present(value).map(|_| ())
+    }
+
+    fn log_at_present(&mut self, value: serde_json::Value) -> Result<u128> {
+        let us = self.start.elapsed().as_micros();
+        let row = json!({"us":us,"data":value}).to_string();
         if let Some(world) = &mut self.world {
             world.account(row.len())?;
         }
@@ -223,7 +228,7 @@ impl Check {
             driver.account(row.len())?;
         }
         writeln!(self.events, "{row}")?;
-        Ok(())
+        Ok(us)
     }
 
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
