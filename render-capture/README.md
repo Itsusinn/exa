@@ -1,6 +1,23 @@
 # R10-A2 共享场景采集
 
-两个宿主应复制或只读打开**同一目录**，并核对 `snapshot.id`。重新采集会产生不同的临时身份、端口、接收顺序和时钟。R6 基线、协议、种子和视距见 [replay v1](../render-replay/README.md)。采集器仅依赖 Rust 工作区及现有锁文件中的库，正式入口和独立服务端均不依赖本包。
+两个宿主应复制或只读打开**同一目录**，并核对 `snapshot.id`。重新采集会产生不同的临时身份、端口、接收顺序和时钟。身份、协议、种子和视距见 [回放格式](../render-replay/README.md)。采集器仅依赖 Rust 工作区及现有锁文件中的库，正式入口和独立服务端均不依赖本包。
+
+## 采集与读取
+
+| 操作 | v1 索引和轨迹 | v2 索引和轨迹 |
+| --- | --- | --- |
+| `Dataset::load` | 保留 R6 提交和协议 35，原索引无 `producer` | 协议 36，按索引还原采集程序摘要，与轨迹一致 |
+| `Index::new`、`Dataset::from_parts`、`capture`、`pilot`、`diagnose` | 拒绝写入 | 限生产登录协议 36，核对当前程序摘要 |
+
+v2 的 `index.json` 增加必填对象 `producer`，含 `protocol` 和 `collector_sha256`。两项也写入 `capture.json` 顶层。内存服务端和采集器在同一进程，启动时用已有的 ring 对当前可执行文件做 SHA-256，读取失败即终止。记录的是可核对的二进制来源。工作目录的 Git HEAD 无法证明已有程序的来源，因此 v2 不填 Git 提交。保存可信的构建记录、程序摘要及 `snapshot.id` 供独立对照。摘要检测文件损坏与混搭，不能认证能同时重写三件文件的人。读旧包无需原程序或 Git。完成采集前会按索引逐步应用消息，再落盘轨迹并重读三件核对 ID，诊断的 `verify_write_capture` 包含重读时间。
+
+轨迹和索引必须同版。拒绝缺失、混入、显式 null、未知字段或未知版本的身份。`Dataset::load` 检查轨迹和原件摘要，`Scene::advance` 逐步解码并核对状态。每次登录必须依次收到 Welcome3d、沙盒时钟和一份物品目录。重连清除前一份目录。
+
+R6 在沙盒也会发送 `ItemCatalog`。v1 只接受 R6 提交按物品 ID 排序的 58 条定义，完整紧凑 MessagePack 对象长 3381 字节，SHA-256 为 `aab1cfab369809619891df4630ca2eb4851b4396f4320c6b76661f6f86bee8cb`。离线解码器先核全对象摘要，再解码并逐字节复核重编码。用 `scene.r6_items()` 读取本会话原定义。v1 的 `scene.model().item_registry` 保持空，避免向旧世界添加车件。v2 使用生产目录校验和模型，必须含五种车件。换版、删改、乱序、缺失或重复的历史目录均拒绝。固定定义见 [R6 测试夹具](src/tests/r6-items.json)。
+
+回环诊断对 v1 仍检查长度帧、原始字节及逐条重编码，使用隔离的离线读取路径。v2 继续通过生产 `read_message`。回放解码时间含离线消息封装和历史目录校验，v1 回环读时还含原帧比较，不宜直接与 R6 原计时合并。生产登录和 TLS 不变。
+
+协议升到 37 时，已有录制仍保留 35/36，新采集在审核并登记新布局前报错。若 `World3d` 包装变化，先按录制版本在本包离线解码旧包装，保留确认号、沙盒状态、身体、库存及客户端重建所需事实。为新包装分配独立格式，同时检查回环诊断的逐字节重编码，禁止猜测布局、重写旧消息或放宽生产握手。
 
 ## 复跑
 
@@ -14,6 +31,9 @@ $out = & target/debug/exa-render-capture.exe capture
 if ($LASTEXITCODE -ne 0) { throw 'capture failed' }
 $dir = $out[0]
 $out
+$producer = (Get-Content -Raw "$dir/index.json" | ConvertFrom-Json).producer
+$sha = (Get-FileHash target/debug/exa-render-capture.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($producer.protocol -ne 36 -or $producer.collector_sha256 -cne $sha) { throw 'wrong producer' }
 target/debug/exa-render-capture.exe verify $dir
 cargo +stable run --locked -p exa-render-replay --jobs 2 --example trace -- "$dir/capture.json"
 cargo +stable test --locked -p exa-render-capture --jobs 2 -- --test-threads=1
@@ -23,8 +43,8 @@ cargo +stable fmt -p exa-render-capture -- --check
 
 `capture` 在本树 `target/r10-a2-<UUID>/` 新建目录。每轮用 `VoxelWorld::new(12345)`，不打开存档。生产服务端绑定 IPv4 回环动态端口，使用本轮内存证书和 `connect_endpoint` 的 TLS 校验，生成专用 UUID 登录。重连在同一内存世界等上一连接退出后复用本轮身份。无停服读档。保留的文件不含证书、私钥或登录请求。只消费成功退出、三件齐全且摘要符合约定的采集。
 
-- `messages.rmp` 是按接收顺序用 rmp-serde 重编码的连续 R6 `ServerMessage` 对象，含登录响应、时钟、目录、权威快照、设备订阅、区段、卸载、远景中心和瓦片。无自制帧头，不含传输层分包。上限 128 MiB，单条读取上限 1 MiB。
-- `index.json` v1 每步记录采样名、姿态、门槛、编辑、累计字节终点（不含该偏移）、实采时间、服务端时钟、已探索列、会话、网络 epoch、中心、脚位、最近同步时钟、近区和设备修订及缓存计数。空差量可复用上一状态。最多 512 步，单个 JSON 最大 2 MiB。区段坐标与数据在 `Chunk3d`，R6 近区只有客户端累计修订。原始瓦片的原点、步幅和源修订见 `DistantTile`，网格修订由生产缓存派生。
+- `messages.rmp` 是按接收顺序用 rmp-serde 重编码的连续 `ServerMessage` 对象，含登录响应、时钟、目录、权威快照、设备订阅、区段、卸载、远景中心和瓦片。无自制帧头，不含传输层分包。上限 128 MiB，单条读取上限 1 MiB。
+- 两版 `index.json` 每步记录采样名、姿态、门槛、编辑、累计字节终点（不含该偏移）、实采时间、服务端时钟、已探索列、会话、网络 epoch、中心、脚位、最近同步时钟、近区和设备修订及缓存计数。空差量可复用上一状态。最多 512 步，单个 JSON 最大 2 MiB。区段坐标与数据在 `Chunk3d`，R6 近区只有客户端累计修订。原始瓦片的原点、步幅和源修订见 `DistantTile`，网格修订由生产缓存派生。
 - `capture.json` 直接传给 `Replay::from_json`。标识为 `sha256-` 加 `index.json` 原字节紧接 `messages.rmp` 的 SHA-256。加载时从这两件重新构造轨迹，核对标识、姿态、事件和门槛。校验用于识别混用或损坏，使用本机可信来源。逐步解码失败、事实不符、缺段、门槛不足或超时即停止。
 
 ## CPU 与 IPv4 回环分项

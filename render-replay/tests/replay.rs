@@ -9,17 +9,27 @@ fn recording() -> Recording {
 
 fn invalid(change: impl FnOnce(&mut Recording)) {
     let mut data = recording();
+    Replay::new(data.clone()).expect("the unchanged positive control must be playable");
     change(&mut data);
     assert!(Replay::new(data).is_err());
 }
 
 #[test]
 fn r6_view_matches_production_plan_at_negative_columns() {
-    assert_eq!((PROTOCOL_VERSION, TICKS_PER_SECOND), (35, 30));
+    assert_eq!((R6_PROTOCOL, TICKS_PER_SECOND), (35, 30));
+    assert_eq!(
+        (exa_protocol::WORLD_HEIGHT, exa_protocol::WORLD_LIMIT),
+        (128, 32768)
+    );
     assert_eq!((CHUNK_EDGE, SECTIONS_PER_COLUMN), (16, 8));
     assert_eq!((VIEW_RADIUS, FAR_FINE_RADIUS, FAR_DISTANCE), (3, 4, 2048));
     let replay = Replay::from_json(EXAMPLE).unwrap();
     let data = replay.recording();
+    assert_eq!((data.version, data.protocol, data.hz), (1, 35, 30));
+    assert_ne!(data.protocol, PROTOCOL_VERSION);
+    assert_eq!(data.commit.as_deref(), Some(R6_COMMIT));
+    assert!(data.collector_sha256.is_none());
+    assert_eq!(data.view, R6_VIEW);
     assert_eq!(data.snapshot.seed, R6_SEED);
     assert_eq!(data.snapshot.source, Source::Example);
     assert_eq!(data.snapshot.mode, GameMode::Sandbox);
@@ -63,16 +73,27 @@ fn exact_decimal_strings_survive_round_trip() {
 #[test]
 fn incompatible_or_ambiguous_data_is_rejected() {
     invalid(|d| d.version = 2);
-    invalid(|d| d.commit.clear());
+    invalid(|d| d.version = 3);
+    invalid(|d| d.commit = None);
+    invalid(|d| d.commit = Some(String::new()));
+    invalid(|d| d.commit = Some("a".repeat(40)));
+    invalid(|d| d.collector_sha256 = Some("a".repeat(64)));
     invalid(|d| d.protocol -= 1);
     invalid(|d| d.protocol += 1);
+    invalid(|d| d.protocol = 37);
     invalid(|d| d.hz = 60);
+    invalid(|d| d.view.near_radius = 4);
+    invalid(|d| d.view.far_m = 1024);
     invalid(|d| d.view.guard_radius = 3);
     invalid(|d| d.view.strides[5] = 64);
     invalid(|d| d.snapshot.id = "  ".into());
     invalid(|d| d.snapshot.center = [-2049, 0]);
     let raw = std::str::from_utf8(EXAMPLE).unwrap();
     for (from, to) in [
+        (
+            "\"version\": 1",
+            "\"version\": 1, \"collector_sha256\": null",
+        ),
         ("\"pitch\": 0,", "\"pitch\": 1e500,"),
         ("\"pitch\": 0,", "\"pitch\": 0, \"roll\": 0,"),
         ("\"pitch\": 0,", "\"pitch\": 0, \"pitch\": 1,"),
@@ -80,11 +101,52 @@ fn incompatible_or_ambiguous_data_is_rejected() {
         ("\"tick\": 0", "\"tick\": -1"),
         ("\"before\": 0", "\"before\": 255"),
     ] {
-        assert!(
-            Replay::from_json(raw.replacen(from, to, 1).as_bytes()).is_err(),
-            "{to}"
-        );
+        let mutated = raw.replacen(from, to, 1);
+        assert_ne!(mutated, raw);
+        assert!(Replay::from_json(mutated.as_bytes()).is_err(), "{to}");
     }
+}
+
+#[test]
+fn v2_is_a_distinct_capture_identity() {
+    let mut data = recording();
+    data.version = 2;
+    data.protocol = 36;
+    data.commit = None;
+    data.collector_sha256 = Some("ab".repeat(32));
+    data.snapshot.source = Source::Capture;
+    data.snapshot.id = format!("sha256-{}", "cd".repeat(32));
+    let bytes = serde_json::to_vec(&data).unwrap();
+    let replay = Replay::from_json(&bytes).unwrap();
+    assert_eq!(replay.recording().protocol, 36);
+    assert_eq!(replay.sample(0), Some(data.camera[0].pose));
+    let cases: &[fn(&mut Recording)] = &[
+        |d| d.version = 1,
+        |d| d.protocol = 35,
+        |d| d.protocol = 37,
+        |d| d.commit = Some(R6_COMMIT.into()),
+        |d| d.collector_sha256 = None,
+        |d| d.collector_sha256 = Some(R6_COMMIT.into()),
+        |d| d.collector_sha256 = Some("A".repeat(64)),
+        |d| d.collector_sha256 = Some("0".repeat(64)),
+        |d| d.collector_sha256 = Some("x".repeat(64)),
+        |d| d.snapshot.source = Source::Example,
+        |d| d.snapshot.id = "sha256-short".into(),
+        |d| d.snapshot.seed += 1,
+        |d| d.snapshot.mode = GameMode::Survival,
+        |d| d.hz = 31,
+        |d| d.view.strides[0] = 2,
+        |d| d.camera[0].pose.eye[0] = 32768.,
+    ];
+    for (i, change) in cases.iter().enumerate() {
+        let mut bad = data.clone();
+        change(&mut bad);
+        assert!(Replay::new(bad).is_err(), "case {i}");
+    }
+    let mut raw: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(raw.get("commit").is_none());
+    raw["commit"] = Value::Null;
+    assert!(Replay::from_json(&serde_json::to_vec(&raw).unwrap()).is_err());
 }
 
 #[test]

@@ -2,7 +2,6 @@
 use super::*;
 use exa_codec::frame;
 use serde::Serialize;
-use std::io::Cursor;
 use tokio::task::JoinSet;
 
 struct Packet {
@@ -57,17 +56,17 @@ struct Report {
     transfers: Vec<Transfer>,
 }
 
-fn packet(rest: &mut &[u8]) -> Result<(Packet, Row)> {
+fn packet(version: u32, rest: &mut &[u8]) -> Result<(Packet, Row)> {
     let start = Instant::now();
-    let mut stream = Cursor::new(&rest[..rest.len().min(frame::MAX_BODY)]);
-    let msg: ServerMessage = rmp_serde::from_read(&mut stream)?;
+    let mut tail = *rest;
+    let msg = RecordedMessage::take(version, &mut tail)?;
     let source_ns = start.elapsed().as_nanos();
-    let kind = diagnostic::kind(&msg);
+    let kind = msg.common().map_or("ItemCatalog", diagnostic::kind);
     let start = Instant::now();
-    let body = rmp_serde::to_vec(&msg)?;
+    let body = msg.encode()?;
     let (prefix, _) = frame::encode(&body).context("frame too large")?;
     let encode_ns = start.elapsed().as_nanos();
-    let (expected, tail) = rest.split_at(stream.position() as usize);
+    let expected = &rest[..rest.len() - tail.len()];
     ensure!(body == expected, "noncanonical A2 message");
     *rest = tail;
     Ok((
@@ -82,10 +81,38 @@ fn packet(rest: &mut &[u8]) -> Result<(Packet, Row)> {
     ))
 }
 
-fn decode(p: &Packet) -> Result<ServerMessage> {
+fn decode(version: u32, p: &Packet) -> Result<RecordedMessage> {
     let body = frame::decode(&p.prefix).map_err(|_| anyhow::anyhow!("invalid prefix"))?;
     let data = body.finish(p.body.clone()).context("invalid length")?;
-    Ok(rmp_serde::from_slice(&data)?)
+    RecordedMessage::body(version, &data)
+}
+
+// Only the diagnostic endpoint accepts the v1 layout. A production login
+// must still use read_message and reject an R6 registry.
+async fn receive_message(
+    version: u32,
+    stream: &mut quinn::RecvStream,
+    expected: &Packet,
+) -> Result<RecordedMessage> {
+    if version == 2 {
+        return Ok(read_message(stream).await?.into());
+    }
+    ensure!(version == 1, "unknown A2 layout");
+    let mut prefix = [0; frame::HEADER];
+    stream.read_exact(&mut prefix).await?;
+    ensure!(
+        prefix == expected.prefix,
+        "historical frame length mismatch"
+    );
+    let body = frame::decode(&prefix).map_err(|_| anyhow::anyhow!("invalid prefix"))?;
+    let mut data = body.buffer();
+    stream.read_exact(&mut data).await?;
+    let data = body.finish(data).context("invalid length")?;
+    ensure!(
+        data == expected.body,
+        "historical payload or order mismatch"
+    );
+    RecordedMessage::body(version, &data)
 }
 
 fn check_id(actual: &str, expected: &str) -> Result<()> {
@@ -111,13 +138,13 @@ fn prepare(data: &Dataset, report: &mut Report) -> Result<Vec<Packet>> {
         let scene_ns = t.elapsed().as_nanos();
         let mut rest = data.delta(tick as usize)?;
         while !rest.is_empty() {
-            let (p, mut row) = packet(&mut rest)?;
+            let (p, mut row) = packet(data.index().version, &mut rest)?;
             row.tick = tick;
             let t = Instant::now();
-            let msg = decode(&p)?;
+            let msg = decode(data.index().version, &p)?;
             row.decode_ns = t.elapsed().as_nanos();
             let t = Instant::now();
-            rx.apply(msg)?;
+            msg.apply(&mut rx)?;
             row.apply_ns = t.elapsed().as_nanos();
             ensure!(rx.session == s.state.session, "session boundary at {tick}");
             packets.push(p);
@@ -176,17 +203,18 @@ impl Batch<'_> {
             while i < self.rows.len() && self.rows[i].tick == step.tick {
                 let row = &mut self.rows[i];
                 let t = Instant::now();
-                let msg = read_message(stream).await?;
+                let msg =
+                    receive_message(self.data.index().version, stream, &self.packets[i]).await?;
                 row.read_ns = t.elapsed().as_nanos();
                 let t = Instant::now();
                 ensure!(
-                    rmp_serde::to_vec(&msg)? == self.packets[i].body,
+                    msg.encode()? == self.packets[i].body,
                     "payload or order mismatch at {}:{i}",
                     step.tick
                 );
                 row.compare_ns = t.elapsed().as_nanos();
                 let t = Instant::now();
-                rx.apply(msg)?;
+                msg.apply(rx)?;
                 row.received_apply_ns = t.elapsed().as_nanos();
                 ensure!(rx.session == step.session);
                 i += 1;
@@ -342,6 +370,93 @@ pub async fn run(dir: PathBuf, id: String) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn catalog35() -> Result<Vec<u8>> {
+        #[derive(Serialize)]
+        enum Old {
+            ItemCatalog(Vec<ItemDefinition>),
+        }
+        let rows = serde_json::from_str(include_str!("tests/r6-items.json"))?;
+        Ok(rmp_serde::to_vec(&Old::ItemCatalog(rows))?)
+    }
+
+    #[test]
+    fn catalog_packets_preserve_boundaries_and_reject_mixed_layouts() -> Result<()> {
+        let old = catalog35()?;
+        let current = rmp_serde::to_vec(&ServerMessage::ItemCatalog(
+            exa_server::items::registry()?.clone(),
+        ))?;
+        for (version, bytes, other) in [(1, &old, 2), (2, &current, 1)] {
+            let batch = [bytes.as_slice(), bytes.as_slice()].concat();
+            let mut rest = batch.as_slice();
+            let (mut p, row) = packet(version, &mut rest)?;
+            assert_eq!(row.kind, "ItemCatalog");
+            assert_eq!(rest, bytes.as_slice());
+            assert_eq!(p.body, *bytes);
+            assert_eq!(decode(version, &p)?.encode()?, *bytes);
+            let raw = [p.prefix.as_slice(), bytes.as_slice()].concat();
+            check_raw(&raw, std::slice::from_ref(&p))?;
+            assert!(packet(other, &mut rest).is_err());
+            assert_eq!(rest, bytes.as_slice());
+            assert!(decode(other, &p).is_err());
+            p.body.push(0);
+            p.prefix = frame::encode(&p.body).unwrap().0;
+            assert!(decode(version, &p).is_err());
+        }
+        assert!(RecordedMessage::body(1, &old[..old.len() - 1]).is_err());
+        assert!(RecordedMessage::body(3, &current).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn historical_quic_reads_exact_frame_without_relaxing_live_decode() -> Result<()> {
+        timeout(Duration::from_secs(15), async {
+            let (server, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+            let accept = async {
+                server
+                    .accept()
+                    .await
+                    .context("closed")?
+                    .await
+                    .map_err(anyhow::Error::from)
+            };
+            let ((client, connection), peer) =
+                tokio::try_join!(diagnostic::connect(server.local_addr()?, cert), accept)?;
+            let old = catalog35()?;
+            let (p, _) = packet(1, &mut old.as_slice())?;
+            let mut outgoing = peer.open_uni().await?;
+            for _ in 0..3 {
+                outgoing.write_all(&p.prefix).await?;
+                outgoing.write_all(&p.body).await?;
+            }
+            outgoing.finish()?;
+            let mut incoming = connection.accept_uni().await?;
+            let msg = receive_message(1, &mut incoming, &p).await?;
+            assert_eq!(msg.encode()?, old);
+            let mut wrong = Packet {
+                prefix: p.prefix,
+                body: p.body.clone(),
+            };
+            wrong.body[20] ^= 1;
+            let error = receive_message(1, &mut incoming, &wrong)
+                .await
+                .err()
+                .context("accepted wrong payload")?;
+            assert!(error.to_string().contains("historical payload"));
+            let error = read_message(&mut incoming).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("missing or invalid vehicle part"),
+                "{error:#}"
+            );
+            ensure!(incoming.read(&mut [0]).await?.is_none());
+            connection.close(0u32.into(), b"done");
+            peer.closed().await;
+            server.close(0u32.into(), b"done");
+            tokio::join!(client.wait_idle(), server.wait_idle());
+            Ok(())
+        })
+        .await?
+    }
+
     #[test]
     fn exact_id_and_order_required() -> Result<()> {
         check_id("sha256-a", "sha256-a")?;
@@ -359,10 +474,10 @@ mod tests {
             bytes.extend(body);
         }
         let mut rest = bytes.as_slice();
-        let mut packets = [packet(&mut rest)?.0, packet(&mut rest)?.0];
+        let mut packets = [packet(2, &mut rest)?.0, packet(2, &mut rest)?.0];
         ensure!(rest.is_empty());
         for (packet, msg) in packets.iter().zip(messages) {
-            ensure!(decode(packet)? == msg);
+            ensure!(decode(2, packet)?.common() == Some(&msg));
         }
         check_raw(&wire, &packets)?;
         ensure!(check_raw(&wire[1..], &packets).is_err());
@@ -373,10 +488,10 @@ mod tests {
         packets.reverse();
         ensure!(check_raw(&wire, &packets).is_err());
         packets[0].prefix = [0xff; frame::HEADER];
-        ensure!(decode(&packets[0]).is_err());
+        ensure!(decode(2, &packets[0]).is_err());
         packets[1].body.pop();
-        ensure!(decode(&packets[1]).is_err());
-        ensure!(packet(&mut &bytes[..bytes.len() - 1 - packets[0].body.len()]).is_err());
+        ensure!(decode(2, &packets[1]).is_err());
+        ensure!(packet(2, &mut &bytes[..bytes.len() - 1 - packets[0].body.len()]).is_err());
         Ok(())
     }
 

@@ -1,6 +1,6 @@
-# exa-render-replay v1
+# exa-render-replay v1 / v2
 
-本库交付同一个 R6 观察轨迹和同一批有序世界事实。Godot 与后续 wgpu 消费者可分别使用独立的 `Playback`，共享 Rust 采样、列坐标、方块 ID 和远景计划。库只依赖纯 Rust 的 `exa-protocol`、`serde` 和 `serde_json`，不接管正式客户端、服务端、生成器、存档、传输或 GPU。
+本库交付同一条观察轨迹和同一批有序世界事实。Godot 与后续 wgpu 消费者可分别使用独立的 `Playback`，共享 Rust 采样、列坐标、方块 ID 和远景计划。库只依赖纯 Rust 的 `exa-protocol`、`serde` 和 `serde_json`，不接管正式客户端、服务端、生成器、存档、传输或 GPU。
 
 ```powershell
 cargo +stable test -p exa-render-replay --jobs 2
@@ -13,7 +13,14 @@ cargo +stable run -p exa-render-replay --jobs 2 --example trace
 
 ## 数据与时序
 
-- UTF-8 JSON，字段见 [Recording](src/lib.rs) 和样例。v1 固定 `commit` 为 `272f2f876c93a743db2b90626e43be11a85e5a2f`，协议 35，30 Hz，世界 v28、工业 v8 由该提交确定。版本、提交、协议、频率、视距契约不匹配或未知字段均拒绝。加载时另查当前链接的协议、步频、世界边界、区块布局和视距常量。生产常量升级后若与 R6 不兼容，加载会返回错误，v1 契约保持原值。
+UTF-8 JSON 字段见 [Recording](src/lib.rs)。文件的 `protocol` 记录采集时的协议。登录仍用当前生产协议，离线读取不发起登录。
+
+| 格式 | 来源 | 协议 | 身份字段 |
+| --- | --- | --- | --- |
+| v1 | R6 样例或历史实录 | 35 | 固定 `commit` 为 `272f2f876c93a743db2b90626e43be11a85e5a2f`，世界 v28、工业 v8 由该提交确定。禁止 `collector_sha256`。 |
+| v2 | [A2 新采集](../render-capture/README.md)，仅 `capture`、沙盒、种子 12345 | 36 | 必须有 `collector_sha256`，禁止 `commit`。程序摘要为 64 位小写十六进制，快照 ID 为同格式摘要加 `sha256-` 前缀，均拒绝全零。 |
+
+两个版本均固定 30 Hz、近区半径 3、精细圈半径 4、远景 2048 米及步幅 1/2/4/8/16/32。加载另查运行时步频、世界边界、高度、区段边长、每列段数、近区段数与视距。身份字段缺失、混用、显式 null、未知字段或不支持的版本组合均拒绝。Rust 端 `commit` 和 `collector_sha256` 为互斥的 `Option<String>`。仅加载轨迹无法证明外部内容，实录需用 `Dataset::load` 绑定原索引、消息和轨迹，再对照可信清单。
 - `snapshot` 给出 `source`（`example` 合成示例或 `capture` 实采）、外部快照唯一 `id`、`mode`（`sandbox` 或 `survival`）、种子、模拟起点、日历起点和初始权威列。种子与两个起点是规范无符号十进制 **字符串**，支持完整 u64，禁止前导零、正号和 JSON 数字。Godot 不要先转为浮点数或有符号整数。R6 默认种子为 `"12345"`。新世界起点为两个 `"0"`，对应第 1 天 08:00。迁移存档的两种时钟可以不同。
 - 相对 `tick` 为 u32，范围从 0 到最后一个相机键，包含两端。绝对模拟步与日历步各自加上相对步数，预检溢出。不得用输入确认号 `World3d.seq` 或渲染帧号代替模拟步。停留与空服暂停不消费模拟步。
 - `camera` 按步严格递增，首键为 0 步 `cut`。世界右手系，单位米，Y 向上，`eye` 为相机世界坐标，X/Z 在 [−32768, 32768)，相机 Y 在 [0, 32768)，允许 [R6 远景测试](../godot/tests/distant.gd) 中高于地形的 163 米俯瞰机位。方块编辑 Y 仍在 [0, 128)。负坐标按向下取整换列。朝向按 [R6 相机](../godot/src/main.gd) 定义，弧度，yaw 零朝 −Z、正转向 +X，绝对值不超过 2π，pitch 向上为正，范围 ±1.45。Godot 旋转为 `(pitch, -yaw, 0)`。竖直视场角 `fov_y_deg` 为 55–100 度，样例默认 72 度。位置和角度读作 f32。

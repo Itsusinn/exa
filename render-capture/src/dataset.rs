@@ -3,14 +3,60 @@ use anyhow::Context;
 use exa_client::distant::{Mesher, ReadyMesh};
 use exa_render_replay::{
     Checkpoint, Event, Recording, Replay, Snapshot, Source, R6_COMMIT, R6_HZ, R6_PROTOCOL, R6_VIEW,
+    V2_PROTOCOL,
 };
 use ring::digest;
-use std::{
-    collections::BTreeSet,
-    fs::File,
-    io::{Cursor, Read},
-    path::Path,
-};
+use std::{collections::BTreeSet, fs::File, io::Read, path::Path, sync::OnceLock};
+
+pub(super) fn hex(hash: digest::Digest) -> String {
+    hash.as_ref().iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn executable_digest() -> Result<String> {
+    let mut file = File::open(std::env::current_exe()?)?;
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut buf = [0; 16384];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hex(hash.finish()));
+        }
+        hash.update(&buf[..n]);
+    }
+}
+
+impl Producer {
+    /// Capture and authority run in this same executable. Never infer its
+    /// identity from the checkout in which an old binary happens to run.
+    pub fn current() -> Result<Self> {
+        let protocol = exa_protocol::PROTOCOL_VERSION;
+        ensure!(
+            protocol == V2_PROTOCOL,
+            "unreviewed capture layout for protocol {protocol}"
+        );
+        static HASH: OnceLock<String> = OnceLock::new();
+        if HASH.get().is_none() {
+            let _ = HASH.set(executable_digest().context("hash collector executable")?);
+        }
+        Ok(Self {
+            protocol,
+            collector_sha256: HASH.get().context("missing collector digest")?.clone(),
+        })
+    }
+}
+
+impl Index {
+    pub fn new(address: String, world_created_ms: u64) -> Result<Self> {
+        Ok(Self {
+            version: 2,
+            producer: Some(Producer::current()?),
+            seed: R6_SEED,
+            address,
+            world_created_ms,
+            samples: Vec::new(),
+        })
+    }
+}
 
 const MAX_METADATA: usize = 2 << 20;
 pub(super) fn bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
@@ -44,7 +90,7 @@ impl Dataset {
     }
     pub(crate) fn decode(track: &[u8], metadata: Vec<u8>, messages: Vec<u8>) -> Result<Self> {
         let declared = Replay::from_json(track).map_err(anyhow::Error::msg)?;
-        let dataset = Self::from_parts(metadata, messages)?;
+        let dataset = Self::reconstruct(metadata, messages, None)?;
         ensure!(
             serde_json::to_vec(declared.recording())?
                 == serde_json::to_vec(dataset.replay.recording())?,
@@ -54,30 +100,42 @@ impl Dataset {
     }
     /// Collector side only. Use load() to check an existing recording and digest.
     pub fn from_parts(metadata: Vec<u8>, messages: Vec<u8>) -> Result<Self> {
+        Self::reconstruct(metadata, messages, Some(Producer::current()?))
+    }
+
+    // Offline reads bind to a checked capture.json instead of the local executable.
+    fn reconstruct(metadata: Vec<u8>, messages: Vec<u8>, writer: Option<Producer>) -> Result<Self> {
         ensure!(
             metadata.len() <= MAX_METADATA && !messages.is_empty() && messages.len() <= MAX_BYTES
         );
         let index: Index = serde_json::from_slice(&metadata)?;
         ensure!(
-            index.version == 1
-                && index.seed == R6_SEED
-                && (1..=MAX_SAMPLES).contains(&index.samples.len()),
+            index.seed == R6_SEED && (1..=MAX_SAMPLES).contains(&index.samples.len()),
             "unsupported capture"
         );
+        if let Some(expected) = writer {
+            ensure!(
+                index.producer.as_ref() == Some(&expected),
+                "wrong collector identity"
+            );
+        }
+        let (protocol, commit, collector_sha256) = match (index.version, &index.producer) {
+            (1, None) => (R6_PROTOCOL, Some(R6_COMMIT.into()), None),
+            (2, Some(p)) if p.protocol == V2_PROTOCOL => {
+                (p.protocol, None, Some(p.collector_sha256.clone()))
+            }
+            _ => anyhow::bail!("unsupported capture index or producer"),
+        };
         let mut digest = digest::Context::new(&digest::SHA256);
         digest.update(&metadata);
         digest.update(&messages);
-        let id: String = digest
-            .finish()
-            .as_ref()
-            .iter()
-            .map(|x| format!("{x:02x}"))
-            .collect();
+        let id = hex(digest.finish());
         let first = &index.samples[0];
         let mut recording = Recording {
-            version: 1,
-            commit: R6_COMMIT.into(),
-            protocol: R6_PROTOCOL,
+            version: index.version,
+            commit,
+            collector_sha256,
+            protocol,
             hz: R6_HZ,
             view: R6_VIEW,
             snapshot: Snapshot {
@@ -176,6 +234,12 @@ pub struct Scene<'a> {
     rx: Receiver,
 }
 impl Scene<'_> {
+    /// Exact v1 login table for the current session. Only v2 uses the
+    /// production registry on Client3d, which requires vehicle definitions.
+    pub fn r6_items(&self) -> Option<&[exa_protocol::ItemDefinition]> {
+        self.rx.r6_items.as_deref()
+    }
+
     pub fn model(&self) -> &Client3d {
         &self.rx.model
     }
@@ -204,12 +268,9 @@ impl Scene<'_> {
         }
         let mut rest = self.dataset.delta(i)?;
         while !rest.is_empty() {
-            let mut stream = Cursor::new(&rest[..rest.len().min(1 << 20)]);
-            let msg: ServerMessage =
-                rmp_serde::from_read(&mut stream).with_context(|| format!("decode at {tick}"))?;
-            rest = &rest[stream.position() as usize..];
-            self.rx
-                .apply(msg)
+            let msg = RecordedMessage::take(self.dataset.index.version, &mut rest)
+                .with_context(|| format!("decode at {tick}"))?;
+            msg.apply(&mut self.rx)
                 .with_context(|| format!("invalid message at {tick}"))?;
         }
         let m = self.model();

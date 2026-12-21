@@ -2,7 +2,7 @@ use anyhow::{ensure, Context, Result};
 use exa_client::network_client::{connect_endpoint, read_message, write_message};
 use exa_protocol::*;
 use exa_render_capture::*;
-use exa_render_replay::{Change, Coverage, Key, Motion, Pose, R6_SEED};
+use exa_render_replay::{Change, Coverage, Key, Motion, Pose};
 use exa_server::{
     network::{make_server_endpoint, serve_endpoint},
     voxel::VoxelWorld,
@@ -400,6 +400,9 @@ impl Capture {
 }
 
 async fn capture(full: bool, diagnose: bool) -> Result<()> {
+    // Fail before creating output or starting the authority. Exclude executable
+    // hashing from the measured world and transport intervals.
+    Producer::current()?;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -433,13 +436,7 @@ async fn capture(full: bool, diagnose: bool) -> Result<()> {
         start,
         data: Vec::new(),
         rx: Receiver::default(),
-        index: Index {
-            version: 1,
-            seed: R6_SEED,
-            address: address.to_string(),
-            world_created_ms,
-            samples: Vec::new(),
-        },
+        index: Index::new(address.to_string(), world_created_ms)?,
     };
     let tour = async {
         let mut l = Link::login(address, cert.clone(), id, &mut c.live).await?;
@@ -517,7 +514,14 @@ fn finish(root: &std::path::Path, metadata: Vec<u8>, data: Vec<u8>) -> Result<()
         root.join("capture.json"),
         serde_json::to_vec_pretty(dataset.replay().recording())?,
     )?;
-    println!("{}", dataset.replay().recording().snapshot.id);
+    let id = dataset.replay().recording().snapshot.id.clone();
+    drop(dataset);
+    let stored = Dataset::load(root)?;
+    ensure!(
+        stored.replay().recording().snapshot.id == id,
+        "written capture changed"
+    );
+    println!("{id}");
     Ok(())
 }
 

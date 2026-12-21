@@ -1,4 +1,4 @@
-//! Validated R6 camera tracks and ordered world facts. See the crate README for v1.
+//! Validated camera tracks and ordered world facts. See the crate README for v1/v2.
 //! No clock, world mutation, renderer, I/O or readback is owned here.
 
 pub mod coverage;
@@ -18,6 +18,8 @@ pub const R6_PROTOCOL: u32 = 35;
 pub const R6_HZ: u32 = 30;
 pub const R6_SEED: u64 = 12345;
 pub const R6_STRIDES: [u8; 6] = [1, 2, 4, 8, 16, 32];
+/// A recorded wire layout, independent of the current login version.
+pub const V2_PROTOCOL: u32 = 36;
 
 mod decimal {
     use serde::{de::Error, Deserialize, Deserializer, Serializer};
@@ -38,12 +40,28 @@ mod decimal {
     }
 }
 
+// An absent field belongs to the other format. Explicit null is never a string.
+fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
 /// Wire data is deliberately separate from a validated, playable Replay.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recording {
     pub version: u32,
-    pub commit: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_string"
+    )]
+    pub commit: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_string"
+    )]
+    pub collector_sha256: Option<String>,
     pub protocol: u32,
     pub hz: u32,
     pub snapshot: Snapshot,
@@ -92,24 +110,59 @@ pub const R6_VIEW: View = View {
     strides: R6_STRIDES,
 };
 
-// Check the linked production crate at load time, independently of the file header.
+fn valid_digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && s.bytes().any(|b| b != b'0')
+}
+
+fn check_identity(data: &Recording) -> Result<(), String> {
+    match data.version {
+        1 if data.commit.as_deref() == Some(R6_COMMIT)
+            && data.collector_sha256.is_none()
+            && data.protocol == R6_PROTOCOL => {}
+        2 if data.commit.is_none()
+            && data.collector_sha256.as_deref().is_some_and(valid_digest)
+            && data.protocol == V2_PROTOCOL
+            && data.snapshot.source == Source::Capture
+            && data.snapshot.mode == GameMode::Sandbox
+            && data.snapshot.seed == R6_SEED
+            && data
+                .snapshot
+                .id
+                .strip_prefix("sha256-")
+                .is_some_and(valid_digest) => {}
+        _ => {
+            return Err(format!(
+                "unsupported replay identity v{} (protocol {})",
+                data.version, data.protocol
+            ))
+        }
+    }
+    if data.hz != R6_HZ || data.view != R6_VIEW {
+        return Err("expected 30 Hz and R6 view".into());
+    }
+    Ok(())
+}
+
+// Playback needs compatible geometry and time. It never negotiates a login.
 fn check_runtime() -> Result<(), String> {
-    if PROTOCOL_VERSION != R6_PROTOCOL || TICKS_PER_SECOND != u64::from(R6_HZ) {
+    if TICKS_PER_SECOND != u64::from(R6_HZ) {
         return Err(format!(
-            "replay v1 requires R6 protocol {R6_PROTOCOL} at {R6_HZ} Hz, linked runtime uses {PROTOCOL_VERSION} at {TICKS_PER_SECOND} Hz"
+            "replay requires {R6_HZ} Hz, linked runtime uses {TICKS_PER_SECOND} Hz"
         ));
     }
     if CHUNK_EDGE != 16
         || SECTIONS_PER_COLUMN != 8
+        || exa_protocol::MAX_LOADED_SECTIONS != 392
         || exa_protocol::WORLD_HEIGHT != 128
         || exa_protocol::WORLD_LIMIT != 32768
         || VIEW_RADIUS != R6_VIEW.near_radius
         || FAR_FINE_RADIUS != R6_VIEW.guard_radius
         || FAR_DISTANCE != R6_VIEW.far_m
     {
-        return Err(
-            "linked world bounds, chunk layout or view incompatible with R6 replay v1".into(),
-        );
+        return Err("linked world bounds, chunk layout or view incompatible with replay".into());
     }
     Ok(())
 }
@@ -199,14 +252,7 @@ impl Replay {
     }
 
     pub fn new(data: Recording) -> Result<Self, String> {
-        if data.version != 1
-            || data.commit != R6_COMMIT
-            || data.protocol != R6_PROTOCOL
-            || data.hz != R6_HZ
-            || data.view != R6_VIEW
-        {
-            return Err("expected replay v1 with R6 commit, protocol 35, 30 Hz and R6 view".into());
-        }
+        check_identity(&data)?;
         check_runtime()?;
         let snapshot = &data.snapshot;
         if snapshot.id.trim().is_empty() || !valid_column(snapshot.center) {

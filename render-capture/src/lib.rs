@@ -1,4 +1,4 @@
-//! Read-only R6 capture data. Each sample ends on a MessagePack object boundary.
+//! Versioned capture data. Each sample ends on a MessagePack object boundary.
 use anyhow::{ensure, Result};
 use exa_client_core::voxel::Client3d;
 use exa_protocol::{column_at, GameMode, ServerMessage, MAX_LOADED_SECTIONS};
@@ -21,10 +21,31 @@ pub fn target_world() -> Result<exa_server::voxel::VoxelWorld> {
     }
     Ok(world)
 }
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Producer {
+    pub protocol: u32,
+    pub collector_sha256: String,
+}
+
+// Only v1 omits the field. A null value cannot stand in for an absent field.
+fn present_producer<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Producer>, D::Error> {
+    Producer::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Index {
     pub version: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_producer"
+    )]
+    pub producer: Option<Producer>,
     pub seed: u64,
     pub address: String,
     pub world_created_ms: u64,
@@ -115,6 +136,7 @@ pub struct Receiver {
     pub model: Client3d,
     pub session: u64,
     pub ack: u32,
+    r6_items: Option<Vec<exa_protocol::ItemDefinition>>,
 }
 impl Receiver {
     pub fn apply(&mut self, msg: ServerMessage) -> Result<()> {
@@ -163,6 +185,8 @@ impl Receiver {
     }
 }
 mod dataset;
+mod recorded;
+pub use recorded::RecordedMessage;
 pub mod gallery;
 pub use dataset::{Dataset, Scene};
 #[cfg(test)]
