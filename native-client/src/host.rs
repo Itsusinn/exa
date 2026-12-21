@@ -10,6 +10,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub mod crafting;
 pub mod inventory;
 #[cfg(test)]
 mod tests;
@@ -86,6 +87,7 @@ pub enum Command {
     Chat(String),
     SelectSlot(u8),
     Inventory(inventory::Action),
+    Craft(crafting::Action),
     EditBlock { yaw: f32, pitch: f32, place: bool },
     NewCharacter,
     Vehicle(u64, VehicleClick),
@@ -99,6 +101,7 @@ pub enum CommandError {
     Unavailable,
     InvalidRotation,
     UnreadReply,
+    Craft(exa_client::session::CraftFailure),
     Frontier(SubmitError),
 }
 
@@ -106,6 +109,7 @@ pub enum CommandError {
 pub struct Host {
     session: Session,
     inventory: inventory::State,
+    crafting: crafting::State,
     terrain: terrain::Terrain,
     movement: Movement,
     flow: Flow,
@@ -239,6 +243,7 @@ impl Host {
     }
 
     fn reset_world(&mut self) {
+        self.crafting = crafting::State::default();
         self.inventory = inventory::State::default();
         self.release_controls();
         self.events = FrontierEvents::default();
@@ -255,6 +260,7 @@ impl Host {
 
     /// 切入箱子界面时释放按键和捕获，保留刚请求的访问。
     pub(crate) fn release_inputs(&mut self) {
+        self.crafting.clear();
         self.inventory.clear();
         self.scope = Scope::default();
         self.attack = false;
@@ -292,6 +298,7 @@ impl Host {
         }
         self.update_flow();
         self.advance(before, paused, elapsed, controls);
+        self.crafting.refresh(&self.session);
     }
 
     fn advance(
@@ -379,6 +386,7 @@ impl Host {
             }
             _ if self.session.model.dead() => return Err(Unavailable),
             Command::Inventory(action) => return self.submit_inventory(action),
+            Command::Craft(action) => return self.submit_craft(action),
             Command::Chat(text) => self.session.chat(text),
             Command::SelectSlot(slot) => {
                 if usize::from(slot) >= exa_protocol::HOTBAR_SLOTS {
@@ -398,6 +406,7 @@ impl Host {
                     return Err(InvalidRotation);
                 }
                 self.session.edit_block(yaw, pitch, place);
+                self.crafting.refresh(&self.session);
             }
             Command::Vehicle(..) if self.events.vehicle.is_some() => return Err(UnreadReply),
             Command::Resident(..) if self.events.resident.is_some() => return Err(UnreadReply),

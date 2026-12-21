@@ -38,6 +38,16 @@
 
 从仓库根运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --all-features -- --test-threads=1`。测试使用独立的临时世界、身份、证书和 IPv4 回环随机端口，仅验证运行逻辑与网络。测试中的绘制回执和鼠标事件均由用例注入，未验证实窗和 GPU。
 
+## 随身制作与职业
+
+生存模式下，Tab 打开背包后按 C 切换到制作页。可选择木匠、医护员或机械师，每代一次，也可以先练习。制作只使用随身物品，拆解和修理要选定具体格子。先准备，再核对材料、工具磨损、技能与耗时，确认后开始。收起页面仍继续计时，重新打开可以取消。移动、离地、攻击或受伤会打断行动，只有完成时才结算物品和经验。原生控制器已支持这些操作，桌面面板与 HUD 绘制仍待接入和实窗验收。
+
+1. 打开页面时同步 `Panel::Craft`。用 `Controller::craft_state()` 读取本人的职业、技能和行动。选择职业时先提示本代不能更换，确认后提交对应的 `skills[i].select`。按钮均保存绘制时的 `scope` 和 `Action`，经 `dispatch(scope, Command::Craft(action))` 提交。若返回 `Stale`，刷新并让玩家重选。
+2. 需要配方时读取 `craft_catalog()`。物品名称用 `frame().world.item_label`。目录按预检输入缓存，倒计时变化不会重新预检。普通制作使用行内 `prepare`，修理或拆解使用 `targets` 中对应格的 `prepare`，不可用时显示整行或该格原因。准备仅生成本地 `selection`。用它的 `start` 确认，用 `clear` 撤销。离页或失焦会撤销未提交的选择。
+3. HUD 只需读取 `craft_state()`。`pending_id` 表示等待回执，`owner.active` 给出服务端进度，按每秒 30 步显示。`cancel` 可取消已排队或进行中的制作。按 `owner.result.request_id` 和 `event` 一起识别反馈，开工和完成会复用同一个编号。最新事件可能是较早行动的结果，勿用最高已处理编号代替。
+
+给 `EXA_HOST_TEST_DIR` 指定本树 `target` 下的全新目录，运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --lib host::crafting -- --test-threads=1 --nocapture`。隔离单人 IPv4 TLS QUIC 回归从新档采集松木和石块，选择木匠，核对取消、攻击打断、制板、制锤、做椅子、重开后按格拆解。修理使用真实登录目录和临时客户端槽位验证预检与旧票据拒绝，未验证服务端成功修理。双人争料、继任和实窗交互仍按[制作验收](../godot/tests/CRAFTING.md)另测。
+
 ## 昼夜、天气与声音
 
 运行核心已接通环境数据和软件混音。桌面程序还需接入天气绘制和音频设备。离线漫游固定在 08:00，联机跟随服务端时钟。每六个游戏小时有一轮晴雨，周围雪和冰的覆盖率达到 18% 时下雪。屋顶与树冠遮挡降水，雨停后地面逐渐变干。天气只影响表现。

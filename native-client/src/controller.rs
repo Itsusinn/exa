@@ -1,5 +1,6 @@
 //! 窗口和虚拟驱动共用的游戏控制器。按事件顺序立即消费 Effects，每帧只 tick 一次。
 use crate::{
+    crafting,
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
     inventory::{Chest, Inventory, Shortcut},
     terrain, Command, CommandError, Destination, Flow, Frame, Host, Scope,
@@ -55,6 +56,14 @@ pub struct Controller {
 }
 
 impl Controller {
+    pub fn craft_state(&self) -> crafting::View<'_> {
+        self.host.craft_state()
+    }
+
+    pub fn craft_catalog(&self) -> Result<&[crafting::Recipe], &str> {
+        self.host.craft_catalog()
+    }
+
     pub fn inventory(&self) -> Option<Inventory<'_>> {
         self.host.inventory(self.input.view())
     }
@@ -140,7 +149,9 @@ impl Controller {
     }
 
     pub fn dispatch(&mut self, scope: Scope, command: Command) -> Effects<'static> {
-        let result = if self.context.focused {
+        let result = if self.context.focused
+            && (!matches!(command, Command::Craft(_)) || self.context.panel == Panel::Craft)
+        {
             self.host.dispatch(scope, command)
         } else {
             Err(CommandError::Unavailable)

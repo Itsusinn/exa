@@ -8,4 +8,4 @@ pub mod terrain;
 pub mod weather;
 
 pub use controller::Controller;
-pub use host::{inventory, Command, CommandError, Destination, Flow, Frame, Host, Scope};
+pub use host::{crafting, inventory, Command, CommandError, Destination, Flow, Frame, Host, Scope};
