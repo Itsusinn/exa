@@ -1,4 +1,4 @@
-# exa 原生菜单
+# exa 原生菜单与游戏界面
 
 ## 进入世界
 
@@ -15,6 +15,35 @@
 3. 用 `theme::pixels_per_point` 根据界面偏好、物理尺寸与系统 DPI 倍率计算有效倍率。将其写入当前 viewport 的 `native_pixels_per_point`，客户区和绝对指针坐标都除以该倍率。跳过最小化的窗口。每次显示帧调用一次 `Menu::run`，或用 `run_with` 在同一帧内绘制游戏界面。多遍布局回调里不派发命令。
 4. 处理返回的 `ui` 时仅对 Some 调用 `Controller::set_ui`。关闭菜单的最后一批输入仍标记为 `consumed`，不能用它捕获鼠标。将 `cue` 交给现有 Mixer。接收 `full` 的平台输出和视口请求，按实际 `pixels_per_point` 细分形状，绘制前上传纹理，绘制后释放纹理。背景和菜单实际完成呈现后才回报 `Controller::menu_presented`，交由控制器判断两帧门槛。
 5. 每帧最多消费一次 `action`。Start 调用 `Controller::start(&startup, startup.launch.mode)`，失败用 `Menu::error` 返回首页。Disconnect 和 RequestExit 分别调用 `disconnect` 和 `request_exit`，继续 tick 至首页或 Exited。Settings 调用 `apply_settings`，同步桌面偏好并更新原 `SettingsFile.values`。串行保存后用 `Menu::saved` 反馈结果，失败可重试。文件读写与控制器均由宿主管理。
+
+## 游玩、聊天与继任
+
+以下是 HUD 控件的操作约定，桌面游戏接入和实窗验证在后续阶段进行。
+
+- 黄铜色边框标记当前快捷格。换格后短暂显示手持物品，耐久不高于 20% 时保留红色提醒。生命不高于 30 时持续警告。生存模式最多突出两条危险提示，濒死时优先显示最近的致命扣血倒计时和流血。打开其他游戏面板时仍可查看生命和警告。体温旁的箭头表示升温或降温，R7 只提供寒冷等级。
+- 从背包打开行动记录，或在控制视角时按 `/` 开始输入指令。滚轮或 PgUp / PgDn 翻阅记录。按 Enter 或点「发送」，以服务器回显为准。输入法选词后再按一次 Enter 发送。消息最多 512 个 UTF-8 字节。点「返回背包」保留草稿，Esc 或 Tab 关闭。切出窗口会清除草稿。离线漫游只能查看记录。
+- 生存角色死亡后可以查看死因、时间、坐标和末次身体状况。点「创建下一代角色」后等待服务器确认，三秒后仍未切代可手动重试。也可以直接返回主菜单。
+
+### 共享菜单的一帧
+
+1. 宿主持有一个 `hud::Hud::default()`。每次会话或焦点变化后、分派输入前同步 `menu.sync(&frame)` 和 `hud.sync(&ctx, &frame, focused)`。后者返回 `Some(ui)` 时立即调用 `game.set_ui(ui)`。失焦时即使不绘制也要调用 `game.focus(false)` 和 HUD 同步，丢弃未绘制的旧输入。控制器的每次返回都按顺序处理 `Effects`。
+2. 菜单优先。日志或死亡页打开时 `hud.consumes(None)` 为真，把按键、文本、IME 和鼠标交给 egui，并给 `game.event` 传 `consumed = true`，包括关闭当批及按键释放。游玩中自由指针按下时传 `hud.consumes(Some(pos))` 判断 HUD 命中，`pos` 是逻辑坐标。捕获中不使用历史指针坐标。其他游戏面板另作命中与仲裁。
+3. 控制器给出 `StartCommand` 后，取新帧调用 `hud.open(&frame, intent.scope, hud::Open::Slash)`，不再转发该次按键派生的 `/` 文本。背包按钮使用绘制时的作用域和 `hud::Open::Journal`。返回 `Some(ui)` 时立即同步 `game.set_ui(ui)`，再接收下一事件。输入框独占文本，避免重复消费 `Text` 和 `SubmitChat`。
+4. 一帧只调用一次 `begin` 和一次 `finish`。下例的 `panel` 是当前面板，`raw` 只含本次应交给 egui 的事件。需要补充建造或设备预览时，在 `begin` 前设置 `view.hint`，使用当时已验证的文字和有效性。缺少预览时 HUD 不判断能否建造。
+
+```rust
+let frame = game.frame();
+let view = hud::View::new(&game, panel, &settings);
+let mut pass = hud.begin(&ctx, &frame, &mut raw, view);
+let menu_out = menu.run_with(&ctx, raw, &frame, |ui| {
+    if let Some(area) = pass.show(ui) {
+        // 其他面板在 area 内布局，保留顶部生命警告。多遍布局中不派发操作。
+    }
+});
+let hud_out = pass.finish(&ctx);
+```
+
+5. 保留 `menu_out.full`。菜单消费当帧时按菜单结果处理，游戏中用 `hud_out.request` 的 `dispatch(&mut hud, &mut game)` 消费一次冻结请求，然后同步 `hud_out.ui` 的非空值。不得换用新作用域重发。聊天只交给会话，发送错误见日志页的连接状态。继任以权威生命代变化为准，失败原因来自本人快照。HUD 只返回界面操作的 `Cue::Click`，受伤和快捷栏的 `Hit`、`Item` 由桌面音频模块根据权威状态变化统一触发。
 
 ## 叠加到场景
 

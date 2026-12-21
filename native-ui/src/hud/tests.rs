@@ -1,0 +1,536 @@
+//! 真实的离线 Controller 负责作用域，联网字段由只读模型夹具提供。
+//! 无系统字体时仍运行输入和裁切检查，不把缺字框当作中文字形验收。
+use super::*;
+use crate::{theme, Menu};
+use egui::{vec2, Event, ImeEvent, Key, Modifiers, PointerButton};
+use exa_client::session::Model;
+use exa_native_client::{
+    input::{self, Button, Edge},
+    settings::{Startup, UiScale},
+};
+use exa_protocol::{
+    Cold, DeathCause, GameMode, InventoryEntry, ItemInstance, LogEntry, NeedsView, RestView,
+    Shelter, SurvivalSnapshot, WorldClock, CROWBAR, RATION,
+};
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Driver {
+    game: Controller,
+    menu: Menu,
+    hud: Hud,
+    ctx: Context,
+    world: Model,
+    settings: Settings,
+    demo: bool,
+    generation: u64,
+    focused: bool,
+    time: f64,
+    pixels: [u32; 2],
+    dpi: f32,
+    redraw: bool,
+    panel: Panel,
+    content: Option<Rect>,
+    labels: String,
+}
+
+fn frame<'a>(game: &'a Controller, world: &'a Model, demo: bool, generation: u64) -> Frame<'a> {
+    let base = game.frame();
+    if demo {
+        base
+    } else {
+        Frame {
+            world,
+            demo: false,
+            connected: true,
+            generation,
+            status: "服务端状态",
+            ..base
+        }
+    }
+}
+
+fn key(key: Key) -> Vec<Event> {
+    [true, false]
+        .map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            modifiers: Modifiers::NONE,
+            pressed,
+            repeat: false,
+        })
+        .to_vec()
+}
+
+impl Driver {
+    fn new() -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target")
+            .join(format!("m6a-ui-{}-{stamp}", std::process::id()));
+        let startup = Startup::resolve(["--demo"], &root, Some(&root), |key| {
+            (key == "EXA_SAVE_PATH").then(|| root.join("world.bin").into_os_string())
+        })
+        .unwrap();
+        let (mut game, file) = Controller::open(&startup, input::Mode::Virtual).unwrap();
+        let _ = game.focus(true);
+        let ctx = Context::default();
+        theme::style(&ctx);
+        let mut world = Model::default();
+        world.ready = true;
+        world.hp = 100;
+        world.player_id = 27;
+        world.item_registry = game.frame().world.item_registry.clone();
+        world.calendar = Some((GameMode::Survival, WorldClock::default()));
+        world.survival = Some(Box::new(SurvivalSnapshot {
+            craft: None,
+            utility: None,
+            death_cause: None,
+            life: Default::default(),
+            needs: NeedsView {
+                food: 9800,
+                water: 9600,
+                ..Default::default()
+            },
+            remains: vec![],
+        }));
+        let mut d = Self {
+            game,
+            menu: Menu::new(&startup, &file.values),
+            hud: Hud::default(),
+            ctx,
+            world,
+            settings: file.values,
+            demo: false,
+            generation: 72,
+            focused: true,
+            time: 10.,
+            pixels: [1280, 800],
+            dpi: 1.,
+            redraw: false,
+            panel: Panel::None,
+            content: None,
+            labels: String::new(),
+        };
+        d.settings.ui_sound = true;
+        d.idle();
+        d
+    }
+
+    fn send(&mut self, events: Vec<Event>) -> Output {
+        self.time += 0.04;
+        let ratio = theme::pixels_per_point(self.settings.scale, self.pixels, self.dpi);
+        let screen = Rect::from_min_size(
+            Pos2::ZERO,
+            vec2(self.pixels[0] as f32, self.pixels[1] as f32) / ratio,
+        );
+        let mut raw = RawInput {
+            focused: self.focused,
+            time: Some(self.time),
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        raw.viewports
+            .get_mut(&raw.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(ratio);
+        let f = frame(&self.game, &self.world, self.demo, self.generation);
+        let view = View::new(&self.game, self.panel, &self.settings);
+        let mut pass = self.hud.begin(&self.ctx, &f, &mut raw, view);
+        let menu = self.menu.run_with(&self.ctx, raw, &f, |ui| {
+            self.content = pass.show(ui);
+            if self.redraw && ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("验证布局重入");
+            }
+        });
+        let out = pass.finish(&self.ctx);
+        if self.redraw {
+            assert!(menu.full.platform_output.num_completed_passes >= 2);
+        }
+        if self.focused {
+            assert!(!menu.full.shapes.is_empty());
+        }
+        self.labels.clear();
+        for shape in &menu.full.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                self.labels.push_str(t.galley.text());
+                self.labels.push('\n');
+            }
+        }
+        menu.full.drop_without_applying_deltas();
+        if let Some(ui) = out.ui {
+            self.panel = ui.panel;
+            let _ = self.game.set_ui(ui);
+        }
+        for (i, a) in self.hud.regions.iter().enumerate() {
+            assert!(screen.contains_rect(*a), "{a:?} 超出 {screen:?}");
+            for b in &self.hud.regions[..i] {
+                assert!(!a.intersects(*b), "{a:?} 与 {b:?} 重叠");
+            }
+        }
+        out
+    }
+
+    fn idle(&mut self) {
+        assert!(self.send(vec![]).request.is_none());
+    }
+
+    fn open(&mut self, how: Open) {
+        let f = frame(&self.game, &self.world, self.demo, self.generation);
+        let ui = self.hud.open(&f, f.scope, how).unwrap();
+        assert_eq!(ui.focus, if self.demo { Focus::None } else { Focus::Chat });
+        self.panel = ui.panel;
+        let _ = self.game.set_ui(ui);
+        self.idle();
+    }
+
+    fn button(&mut self, index: usize, pressed: bool) -> Output {
+        let pos = self.hud.journal.buttons[index].center();
+        assert!(self.hud.consumes(Some(pos)));
+        self.send(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ])
+    }
+
+    fn click(&mut self, index: usize) -> Output {
+        assert!(self.button(index, true).request.is_none());
+        self.button(index, false)
+    }
+}
+
+#[test]
+fn slash_ime_and_enter_emit_one_scoped_request_even_on_relayout() {
+    let mut d = Driver::new();
+    d.open(Open::Slash);
+    assert_eq!(d.hud.journal.draft, "/");
+    let mut events = key(Key::W);
+    events.extend(key(Key::Num3));
+    events.push(Event::Text("wasd3".into()));
+    events.push(Event::Ime(ImeEvent::Preedit {
+        text: "pin".into(),
+        active_range_chars: None,
+    }));
+    assert!(d.send(events).request.is_none());
+    assert!(d.hud.journal.composing);
+    let mut commit = vec![Event::Ime(ImeEvent::Commit("林间".into()))];
+    commit.extend(key(Key::Enter));
+    assert!(d.send(commit).request.is_none());
+    assert_eq!(d.hud.journal.draft, "/wasd3林间");
+    assert!(d.ctx.memory(|m| m.has_focus(d.hud.edit_id())));
+    d.redraw = true;
+    let expected = d.game.frame().scope;
+    let out = d.send(key(Key::Enter));
+    assert_eq!(out.cue, Some(Cue::Click));
+    let request = out.request.unwrap();
+    assert_eq!(request.scope, expected);
+    assert!(matches!(&request.action, Action::Chat(t) if t == "/wasd3林间"));
+    assert!(d.hud.journal.draft.is_empty());
+    assert!(d.world.log.is_empty());
+    assert!(!d.hud.notice.contains("成功"));
+    assert_eq!(d.send(key(Key::Enter)).cue, None);
+    let _ = d.game.focus(false);
+    assert_eq!(
+        request.dispatch(&mut d.hud, &mut d.game).dispatch,
+        Some(Err(CommandError::Stale))
+    );
+}
+
+#[test]
+fn command_boundary_and_scope_change_during_pointer_press() {
+    let mut d = Driver::new();
+    d.open(Open::Slash);
+    let mut batch = vec![Event::Text("help".into())];
+    batch.extend(key(Key::Enter));
+    batch.push(Event::Text("下一条".into()));
+    let req = d.send(batch).request.unwrap();
+    assert!(matches!(req.action, Action::Chat(t) if t == "/help"));
+    d.idle();
+    assert_eq!(d.hud.journal.draft, "下一条");
+    assert!(d.button(3, true).request.is_none());
+    let _ = d.game.set_ui(controller::Ui::default());
+    let stale = d.button(3, false);
+    assert!(stale.consumed && stale.request.is_none());
+    assert!(d.hud.journal.draft.is_empty());
+}
+
+#[test]
+fn live_overlay_reserves_warnings_and_pause_owns_escape() {
+    let mut d = Driver::new();
+    d.world.hp = 2;
+    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    n.thermal.damage_in = 2;
+    n.wounds[0].bleeding = 1;
+    d.pixels = [960, 600];
+    d.dpi = 2.;
+    for panel in [Panel::Inventory, Panel::Body, Panel::Chest, Panel::Craft] {
+        d.panel = panel;
+        d.idle();
+        let body = d.content.unwrap();
+        assert!(!d.hud.regions[0].intersects(body));
+        assert!(d.labels.contains("HP 2/100"));
+        assert!(d.labels.contains("失温") && d.labels.contains("流血"));
+    }
+    d.panel = Panel::None;
+    let _ = d.game.set_ui(d.menu.pause().unwrap());
+    let out = d.send(key(Key::Escape));
+    assert!(out.ui.is_none() && out.request.is_none() && out.cue.is_none());
+    assert!(!d.menu.visible());
+    assert!(d.hud.regions.is_empty());
+}
+
+#[test]
+fn log_pages_preserve_draft_and_close_consumes_last_click() {
+    let mut d = Driver::new();
+    d.pixels = [960, 600];
+    d.dpi = 2.;
+    d.settings.scale = UiScale::Percent125;
+    d.world.log = (0..8)
+        .map(|turn| LogEntry {
+            text: "这是一条很长的行动记录".repeat(12),
+            color: 0xBEC9B2,
+            turn,
+        })
+        .collect();
+    d.open(Open::Journal);
+    d.idle();
+    let _ = d.send(vec![Event::Text("WASD 9".into())]);
+    let bottom = d.hud.journal.offset;
+    assert!(bottom > 0.);
+    let _ = d.send(key(Key::PageUp));
+    assert!(d.hud.journal.offset < bottom);
+    let up = d.hud.journal.offset;
+    d.idle();
+    assert_eq!(d.hud.journal.offset, up);
+    let _ = d.send(key(Key::PageDown));
+    assert!(d.hud.journal.offset > up);
+    assert_eq!(d.hud.journal.draft, "WASD 9");
+    let b = &d.hud.journal.buttons;
+    assert!(b[4].bottom() < b[2].top() && b[2].right() < b[3].left());
+    let out = d.click(0);
+    assert!(out.consumed);
+    assert_eq!(out.ui.unwrap().panel, Panel::Inventory);
+    assert!(!d.ctx.memory(|m| m.has_focus(d.hud.edit_id())));
+    d.open(Open::Journal);
+    assert_eq!(d.hud.journal.draft, "WASD 9");
+    d.settings.ui_sound = false;
+    let sent = d.click(3);
+    assert!(matches!(sent.request.unwrap().action, Action::Chat(t) if t == "WASD 9"));
+    assert_eq!(sent.cue, None);
+    let out = d.send(key(Key::Escape));
+    assert!(out.consumed);
+    assert_eq!(out.ui.unwrap().panel, Panel::None);
+    let click = input::Event::Button(Button::Left, Edge::Press);
+    assert_eq!(d.game.event(click, out.consumed), Effects::default());
+    assert_eq!(d.game.capture(), Capture::Free);
+}
+
+#[test]
+fn utf8_limit_blur_and_reconnect_discard_private_input() {
+    let mut d = Driver::new();
+    d.open(Open::Journal);
+    let _ = d.send(vec![Event::Text("   ".into())]);
+    assert!(d.send(key(Key::Enter)).request.is_none());
+    let _ = d.send(vec![Event::Text("字".repeat(171))]);
+    assert!(!d.hud.journal.valid());
+    assert!(d.click(3).request.is_none());
+    assert!(d.send(key(Key::Enter)).request.is_none());
+    let id = d.hud.edit_id();
+    d.focused = false;
+    let _ = d.game.focus(false);
+    assert_eq!(d.send(key(Key::Enter)).ui.unwrap().panel, Panel::None);
+    assert!(d.hud.journal.draft.is_empty());
+    assert!(!d.ctx.memory(|m| m.has_focus(id)));
+    d.focused = true;
+    let _ = d.game.focus(true);
+    d.idle();
+    d.open(Open::Journal);
+    let _ = d.send(vec![Event::Text("私密".into())]);
+    d.generation += 1;
+    assert!(d.send(key(Key::Enter)).request.is_none());
+    assert!(!d.hud.journal.open && d.hud.journal.draft.is_empty());
+    d.open(Open::Journal);
+    let _ = d.send(vec![Event::Text("新连接".into())]);
+    d.world.player_id += 1;
+    d.idle();
+    assert!(d.hud.journal.draft.is_empty());
+    let _ = d.game.disconnect();
+    let _ = d.hud.sync(&d.ctx, &d.game.frame(), true);
+    assert!(d.hud.owner.is_none() && d.hud.regions.is_empty());
+}
+
+#[test]
+fn successor_needs_a_fresh_click_and_an_authoritative_life_change() {
+    let mut d = Driver::new();
+    d.open(Open::Journal);
+    let _ = d.send(vec![Event::Text("旧消息".into())]);
+    let s = d.world.survival.as_mut().unwrap();
+    s.death_cause = Some(DeathCause::Dehydration);
+    s.life.died_at = Some(WorldClock::default());
+    d.world.hp = 0;
+    assert!(d.send(key(Key::Enter)).request.is_none());
+    assert!(d.hud.journal.draft.is_empty() && d.hud.regions.is_empty());
+    assert!(d.labels.contains("第 1 代结束 · 脱水"), "{}", d.labels);
+    assert!(d.labels.contains("第 1 天 08:00") && d.labels.contains("流血 0 处"));
+    d.redraw = true;
+    let out = d.click(0);
+    assert_eq!(out.cue, Some(Cue::Click));
+    let req = out.request.unwrap();
+    assert!(matches!(req.action, Action::Successor));
+    assert!(d.world.dead() && d.hud.notice.contains("等待"));
+    assert!(d.click(0).request.is_none());
+    d.time += 4.;
+    d.world.container_error = "出生点暂时被占用，请稍后重试。".into();
+    d.idle();
+    assert!(d.labels.contains(&d.world.container_error));
+    assert!(d.button(0, true).request.is_none());
+    d.world.survival.as_mut().unwrap().life.generation += 1;
+    assert!(d.button(0, false).request.is_none());
+    assert_eq!(
+        req.dispatch(&mut d.hud, &mut d.game).dispatch,
+        Some(Err(CommandError::Stale))
+    );
+    assert!(matches!(d.click(1).request.unwrap().action, Action::Home));
+    d.world.survival.as_mut().unwrap().life.died_at = None;
+    d.world.hp = 100;
+    d.idle();
+    assert!(!d.hud.consumes(None));
+    assert!(d.hud.notice.is_empty());
+}
+
+#[test]
+fn demo_journal_is_read_only_and_hud_does_not_capture() {
+    let mut d = Driver::new();
+    d.demo = true;
+    d.idle();
+    let f = d.game.frame();
+    assert!(d.hud.open(&f, f.scope, Open::Slash).is_none());
+    assert!(d.hud.open(&f, Scope::default(), Open::Journal).is_none());
+    let hit = d.hud.regions[0].center();
+    let click = input::Event::Button(Button::Left, Edge::Press);
+    let _ = d.game.event(click, d.hud.consumes(Some(hit)));
+    assert_eq!(d.game.capture(), Capture::Free);
+    assert_eq!(d.game.event(click, false), Effects::default());
+    assert_eq!(d.game.capture(), Capture::Captured);
+    d.open(Open::Journal);
+    assert_eq!(d.game.capture(), Capture::Free);
+    let _ = d.send(vec![Event::Text("123".into())]);
+    assert!(d.send(key(Key::Enter)).request.is_none());
+    assert!(d.hud.journal.draft.is_empty());
+    assert!(d.send(key(Key::Tab)).consumed);
+}
+
+#[test]
+fn danger_order_temperature_and_recovery_follow_owner() {
+    let mut n = NeedsView {
+        water: 0,
+        damage_in: 5,
+        ..Default::default()
+    };
+    n.thermal.temperature = 3299;
+    n.thermal.cold = Cold::Severe;
+    n.thermal.damage_in = 1;
+    n.thermal.change = -2;
+    n.thermal.shelter = Shelter::Enclosed;
+    n.wounds[0].bleeding = 2;
+    n.rest = Some(RestView {
+        action_id: 1,
+        remaining_seconds: 158,
+        healing_blocked: true,
+        heal_in: 0,
+    });
+    assert_eq!(
+        readings::alerts(1, Some(&n), false),
+        ["失温 · 1 秒后扣血", "流血 · Tab → 身体"]
+    );
+    n.damage_in = 1;
+    assert!(readings::alerts(1, Some(&n), false)[0].starts_with("脱水"));
+    assert_eq!(
+        readings::alerts(30, Some(&n), false),
+        ["流血 · Tab → 身体", "生命垂危"]
+    );
+    assert_eq!(readings::thermal(&n), "32.99°C ↓ 严重失温  庇护");
+    n.thermal.change = 1;
+    assert!(readings::thermal(&n).contains('↑'));
+    assert!(readings::rest(30, &n).contains("暂停回血"));
+}
+
+#[test]
+fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
+    let mut d = Driver::new();
+    let _ = theme::fonts::install_windows(&d.ctx);
+    d.world.inventory.slots[0] = Some(InventoryEntry {
+        item_id: CROWBAR.into(),
+        quantity: 1,
+        instance: Some(ItemInstance {
+            uuid: [4; 16],
+            durability: 1,
+        }),
+    });
+    d.world.inventory.slots[1] = Some(InventoryEntry {
+        item_id: "遗留物品".repeat(30),
+        quantity: 64,
+        instance: None,
+    });
+    d.world.inventory.slots[8] = Some(InventoryEntry {
+        item_id: RATION.into(),
+        quantity: 2,
+        instance: None,
+    });
+    let f = frame(&d.game, &d.world, false, d.generation);
+    assert!(readings::heading(&f).contains("生存 第 1 代    第 1 天 08:00"));
+    let cap = readings::stack(&f, 0)
+        .unwrap()
+        .definition
+        .unwrap()
+        .durability_max
+        .unwrap();
+    d.world.inventory.slots[0]
+        .as_mut()
+        .unwrap()
+        .instance
+        .as_mut()
+        .unwrap()
+        .durability = cap / 5;
+    let f = frame(&d.game, &d.world, false, d.generation);
+    assert!(readings::stack(&f, 0).unwrap().worn());
+    d.world.hp = 1;
+    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    n.feedback = "使用补给".repeat(64);
+    n.request_id = 123;
+    n.near_spawn = true;
+    n.wounds[0].bleeding = 3;
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    for (pixels, dpi) in [([1280, 800], 1.), ([960, 600], 2.), ([720, 480], 1.5)] {
+        d.pixels = pixels;
+        d.dpi = dpi;
+        d.settings.scale = UiScale::Percent125;
+        assert_eq!(d.send(vec![]).cue, None);
+        assert!(d.hud.feedback.hurt_until > d.time);
+        assert!(!d.hud.consumes(Some(Pos2::new(0., 0.))));
+    }
+    d.time += 4.;
+    d.idle();
+    assert!(d.labels.contains("耐久"));
+    assert!(!d.labels.contains("使用补给"));
+    let worn_regions = d.hud.regions.len();
+    assert!(d.hud.feedback.held_until < d.time && d.hud.feedback.hurt_until < d.time);
+    d.world.inventory.selected = 8;
+    d.idle();
+    d.time += 2.;
+    d.idle();
+    assert_eq!(d.hud.regions.len() + 1, worn_regions);
+}

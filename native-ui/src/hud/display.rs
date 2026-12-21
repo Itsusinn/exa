@@ -1,0 +1,276 @@
+use super::{readings, Capture, Pass};
+use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER, SURFACE};
+use egui::{pos2, text::LayoutJob, vec2, Color32, FontId, Rect, Stroke, StrokeKind, Ui};
+use exa_protocol::HOTBAR_SLOTS;
+
+/// 每条读数有独立边界。长物品名、命令或高 DPI 下的后备字形不能挤占下一格。
+pub(super) fn line(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
+    if text.is_empty() || !rect.is_positive() {
+        return;
+    }
+    let p = ui.painter_at(rect);
+    let font = FontId::proportional(size.min(rect.height() * 0.75));
+    let mut job = LayoutJob::simple_singleline(text.into(), font, tint);
+    job.wrap.max_width = (rect.width() - 4.).max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = p.layout_job(job);
+    p.galley(rect.center() - galley.size() * 0.5, galley, tint);
+}
+
+fn row(rect: Rect, index: usize, count: usize) -> Rect {
+    let h = rect.height() / count as f32;
+    Rect::from_min_size(rect.min + vec2(0., h * index as f32), vec2(rect.width(), h))
+}
+
+fn centered(rect: Rect, top: f32, width: f32, height: f32) -> Rect {
+    let size = vec2(width.min(rect.width()), height);
+    Rect::from_center_size(pos2(rect.center().x, top + height * 0.5), size)
+}
+
+fn sight(ui: &Ui, expanded: bool, invalid: bool) {
+    let c = ui.max_rect().center();
+    let painter = ui.painter();
+    let color = if invalid {
+        DANGER
+    } else if expanded {
+        ACCENT
+    } else {
+        PAPER
+    };
+    if !invalid {
+        painter.circle_filled(c, 3., INK);
+        painter.circle_filled(c, 1.6, color);
+    }
+    if expanded || invalid {
+        for (x, y) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
+            let dir = if invalid {
+                vec2(x - y, x + y).normalized()
+            } else {
+                vec2(x, y)
+            };
+            let from = if invalid { c } else { c + dir * 5. };
+            painter.line_segment([from - dir, c + dir * 11.], Stroke::new(4., INK));
+            painter.line_segment([from, c + dir * 10.], Stroke::new(2., color));
+        }
+    }
+}
+
+impl Pass<'_, '_> {
+    fn plate(&mut self, ui: &Ui, rect: Rect) {
+        self.hud.regions.push(rect);
+        ui.painter().rect_filled(rect, 5, INK.gamma_multiply(0.94));
+    }
+
+    fn hp(&self) -> (String, Vec<String>) {
+        let m = self.frame.world;
+        let flight = if m.flying { "  飞行" } else { "" };
+        let warnings = readings::alerts(
+            m.hp,
+            m.survival.as_ref().map(|s| &s.needs),
+            self.now < self.hud.feedback.hurt_until,
+        );
+        (format!("HP {}/100{flight}", m.hp), warnings)
+    }
+
+    pub(super) fn banner(&mut self, ui: &Ui) -> Rect {
+        let mut area = ui.max_rect();
+        let (mut hp, alerts) = self.hp();
+        if let Some(r) = self
+            .frame
+            .world
+            .survival
+            .as_ref()
+            .and_then(|s| s.needs.rest)
+        {
+            hp.push_str(&format!("    短休 {} 秒", r.remaining_seconds));
+        }
+        let split = area.width() < 560. && !alerts.is_empty();
+        let rect = centered(area, area.top() + 4., 760., if split { 48. } else { 30. });
+        self.plate(ui, rect);
+        let color = if alerts.is_empty() { PAPER } else { DANGER };
+        let warnings = alerts.join("    ");
+        if split {
+            line(ui, row(rect, 0, 2), &hp, color, 16.);
+            line(ui, row(rect, 1, 2), &warnings, color, 15.);
+        } else {
+            line(ui, rect, &format!("{hp}    {warnings}"), color, 16.);
+        }
+        area.min.y = rect.bottom() + 4.;
+        area
+    }
+
+    pub(super) fn play(&mut self, ui: &Ui) {
+        let screen = ui.max_rect();
+        let area = screen.shrink(8.);
+        let unit = (area.height() / 312.).clamp(0.1, 1.);
+        let m = self.frame.world;
+        let hurt = (self.hud.feedback.hurt_until - self.now).max(0.) as f32;
+        if self.view.settings.motion && (hurt > 0. || m.hp <= 30) {
+            let red = Color32::from_rgba_unmultiplied(186, 32, 24, 48 + (hurt * 64.) as u8);
+            for x in [screen.left(), screen.right() - 6.] {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(pos2(x, screen.top()), vec2(6., screen.height())),
+                    0,
+                    red,
+                );
+            }
+        }
+
+        let bar = centered(area, area.bottom() - 62. * unit, 610., 62. * unit);
+        let wide = bar.left() - area.left() >= 270. && area.height() >= 480.;
+        let heading = Rect::from_min_size(
+            pos2((area.right() - 448.).max(area.left()), area.top()),
+            vec2(area.width().min(448.), 28. * unit),
+        );
+        self.plate(ui, heading);
+        line(ui, heading, &readings::heading(self.frame), PAPER, 16.);
+        let vitals = if wide {
+            let h = if m.survival.is_some() { 158. } else { 76. };
+            Rect::from_min_size(area.left_bottom() - vec2(0., h), vec2(260., h))
+        } else {
+            centered(area, heading.bottom() + 4., 560., 78. * unit)
+        };
+        self.vitals(ui, vitals, wide);
+        self.hotbar(ui, bar);
+
+        let captured = self.view.capture == Capture::Captured;
+        let invalid = captured && self.view.hint.as_ref().is_some_and(|h| h.invalid);
+        let hint = if self.frame.seat_pending {
+            "等待服务器确认座位…".into()
+        } else if captured {
+            readings::interaction(self.frame, &self.view)
+        } else if m.online().and_then(|o| o.private()).is_some() {
+            "左键开始控制视角    Tab 背包    V 车辆与居民".into()
+        } else {
+            "左键开始控制视角    Tab 背包".into()
+        };
+        if captured {
+            sight(ui, !hint.is_empty(), invalid);
+        }
+        if !hint.is_empty() {
+            let rect = centered(area, screen.center().y + 18. * unit, 548., 26. * unit);
+            self.plate(ui, rect);
+            line(ui, rect, &hint, if invalid { DANGER } else { ACCENT }, 16.);
+        }
+        if let Some((text, color)) = self.hud.feedback.message(self.frame, self.now) {
+            let rect = centered(area, screen.center().y - 44. * unit, 484., 26. * unit);
+            self.plate(ui, rect);
+            line(ui, rect, &text, color, 16.);
+        }
+    }
+
+    fn vitals(&mut self, ui: &Ui, rect: Rect, wide: bool) {
+        self.plate(ui, rect);
+        let (hp, alerts) = self.hp();
+        let m = self.frame.world;
+        let critical = m.hp <= 30;
+        let color = if alerts.is_empty() { PAPER } else { DANGER };
+        let mut left = rect.shrink(4.);
+        let mut right = left;
+        if let Some(s) = &m.survival {
+            let n = &s.needs;
+            if wide {
+                left.max.y = rect.center().y;
+                right.min.y = left.bottom();
+            } else {
+                left.max.x = rect.center().x - 6.;
+                right.min.x = rect.center().x;
+            }
+            let food = format!(
+                "饱食 {:.1}%    水分 {:.1}%",
+                n.food as f32 / 100.,
+                n.water as f32 / 100.
+            );
+            line(ui, row(right, 0, 3), &food, PAPER, 15.);
+            line(ui, row(right, 1, 3), &readings::rest(m.hp, n), PAPER, 14.);
+            line(ui, row(right, 2, 3), &readings::thermal(n), PAPER, 15.);
+        }
+        let mut bar = row(left, 0, 3);
+        bar.min.y = bar.max.y - 3.;
+        ui.painter().rect_filled(bar, 1, BORDER);
+        bar.max.x = bar.left() + bar.width() * m.hp.clamp(0, 100) as f32 / 100.;
+        ui.painter()
+            .rect_filled(bar, 1, if critical { DANGER } else { GOOD });
+        let mut number = row(left, 0, 3);
+        number.max.y -= 3.;
+        line(ui, number, &hp, color, 16.);
+        for (i, text) in alerts.iter().enumerate() {
+            line(ui, row(left, i + 1, 3), text, DANGER, 15.);
+        }
+    }
+
+    fn hotbar(&mut self, ui: &Ui, bar: Rect) {
+        self.hud.regions.push(bar);
+        let width = bar.width() / HOTBAR_SLOTS as f32;
+        let selected = self.frame.world.inventory.selected;
+        for i in 0..HOTBAR_SLOTS {
+            let rect = Rect::from_min_size(
+                bar.min + vec2(width * i as f32, 0.),
+                vec2(width, bar.height()),
+            )
+            .shrink(1.);
+            let chosen = i == usize::from(selected);
+            let edge = if chosen { ACCENT } else { BORDER };
+            ui.painter().rect(
+                rect,
+                5,
+                if chosen { SURFACE } else { INK },
+                Stroke::new(if chosen { 2. } else { 1. }, edge),
+                StrokeKind::Inside,
+            );
+            let inner = rect.shrink(2.);
+            line(
+                ui,
+                row(inner, 0, 3),
+                &(i + 1).to_string(),
+                if chosen { ACCENT } else { MUTED },
+                14.,
+            );
+            let Some(stack) = readings::stack(self.frame, i as u8) else {
+                if chosen && self.now < self.hud.feedback.held_until {
+                    self.caption(ui, bar, "空手", false);
+                }
+                continue;
+            };
+            line(ui, row(inner, 1, 3), stack.name, PAPER, 14.);
+            let worn = stack.worn();
+            let (count, tint, detail) = match stack.entry.instance {
+                Some(tool) => {
+                    let d = tool.durability;
+                    let max = stack.definition.and_then(|def| def.durability_max);
+                    let color = if worn {
+                        DANGER
+                    } else if max.is_some_and(|max| d <= max / 2) {
+                        ACCENT
+                    } else {
+                        GOOD
+                    };
+                    let cap = max.map_or_else(String::new, |n| format!("/{n}"));
+                    (format!("{d}{cap}"), color, format!("耐久 {d}{cap}"))
+                }
+                None => {
+                    let count = format!("×{}", stack.entry.quantity);
+                    (count.clone(), MUTED, count)
+                }
+            };
+            line(ui, row(inner, 2, 3), &count, tint, 14.);
+            if chosen && (worn || self.now < self.hud.feedback.held_until) {
+                self.caption(ui, bar, &format!("{}  ·  {detail}", stack.name), worn);
+            }
+        }
+    }
+
+    fn caption(&mut self, ui: &Ui, bar: Rect, text: &str, worn: bool) {
+        let h = bar.height() * 0.46;
+        let rect = centered(bar, bar.top() - h - 4., 460., h);
+        self.plate(ui, rect);
+        let mut color = if worn { DANGER } else { PAPER };
+        if !worn && self.view.settings.motion {
+            color = color.gamma_multiply(
+                ((self.hud.feedback.held_until - self.now) / 0.3).clamp(0., 1.) as f32,
+            );
+        }
+        line(ui, rect, text, color, 16.);
+    }
+}
