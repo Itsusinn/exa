@@ -4,7 +4,7 @@ use exa_native_client::input::{Capture, Panel};
 use winit::event::{ElementState, MouseButton};
 
 impl Run {
-    fn approach(&mut self, x: f32, z: f32) -> Result<()> {
+    pub(super) fn approach(&mut self, x: f32, z: f32) -> Result<()> {
         for _ in 0..160 {
             let [px, py, pz] = self.c.game.frame().world.body.position;
             let (dx, dz) = (x - px, z - pz);
@@ -32,7 +32,7 @@ impl Run {
         )
     }
 
-    fn grid_click(&mut self, index: usize) -> Result<()> {
+    pub(super) fn grid_click(&mut self, index: usize) -> Result<()> {
         let n = if index < 9 { index + 1 } else { index - 8 };
         let point = self
             .frame()?
@@ -50,7 +50,7 @@ impl Run {
         Ok(())
     }
 
-    fn bare(&mut self) -> Result<()> {
+    pub(super) fn bare(&mut self) -> Result<()> {
         let mut after = self.c.game.frame().world.inventory.clone();
         if after.slots[7].is_some() {
             let dest = after
@@ -87,7 +87,7 @@ impl Run {
         Ok(())
     }
 
-    fn mine(&mut self, cell: [i32; 3], expected: Option<&str>) -> Result<()> {
+    pub(super) fn mine(&mut self, cell: [i32; 3], expected: Option<&str>) -> Result<()> {
         self.bare()?;
         let until = Instant::now() + Duration::from_millis(260);
         while Instant::now() < until {

@@ -2,6 +2,7 @@
 mod garage;
 mod harvest;
 mod parts;
+mod practice;
 
 use super::{
     archive::{lock, pin, plain, read, uuid},

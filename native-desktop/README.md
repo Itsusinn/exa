@@ -389,6 +389,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::crafti
 
 [制作测试](src/ui/world/tests/station/workshop/bench.rs)要求只有胜方制成石刀。机械师制撬棍时断开，重连后用原票据尝试开工和取消，超过原完成时刻仍无扣料。之后两人同时制撬棍和小修第 5 格的撬棍。机械师脱水死亡后留下一个遗物包，继任者选为医护员。木匠保留原技能和修理结果。[停服审计](../server/src/voxel/crafting_peer_tests.rs)用双方的世界秒与剩余步数核算必然重叠区间，检查箱子、技能、遗物、背包和七个不同工具身份。此项使用 CPU 界面布局和本机 TLS QUIC，未验收实窗画面。
 
+### 新档采集、制作和收纳
+
+本轮用默认种子，不发放原料或工具。设置本树 `target`、空 `RUSTC_WRAPPER`，保持本机回环和 Cargo 独占。每轮使用全新正整数编号，只有前项通过且已退出时才能运行同号审计。
+
+```powershell
+$env:EXA_PRACTICE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::practice::natural_crafting -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_practice -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[自然生存流程](src/ui/world/tests/station/drive/practice.rs)用虚拟输入从出生点走到松树下，采下七格木材，挖到岩层并开出放箱的凹槽。木工经验从 6 升至 10 时核对货架由锁定到解锁、之后加工木板耗时由 60 步降到 54 步。收起面板核对石锤制作倒计时，切换石锤和石刀核对 HUD 及手持模型键。存入箱子的 10 块木板不可用于制作，非空箱不能破坏。取出材料后收回空箱，制作货架并从两个同格箱子中拆掉一个。重开核对身份、全部格位、工具、经验和凹槽。
+
+[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)读取 `target/m9o-world-<编号>/survival`。核对开采位置、没有残留箱体、三件工具身份互异、物品数量和第一代经验。实测 `1797891154689` 通过，开采 15 格，石锤还剩 34 / 40 耐久，木工、急救和机械经验分别为 24、0、2。审计前后 19 个目录与文件条目不变。此项使用 CPU 布局及本机 TLS QUIC，未测手持工具的屏幕像素。
+
 ### 城堡拆解与修理
 
 使用本树 `target`、离线 stable、空 `RUSTC_WRAPPER` 和独占的本机回环。依次执行三项精确测试，确认前项恰好通过一项才继续。失败保留现场，重测使用全新编号。

@@ -114,9 +114,19 @@ impl Run {
         self.capture()
     }
 
-    pub(super) fn job(&mut self, (name, ticks, wear, changes): Job) -> Result<()> {
+    pub(super) fn job(&mut self, job: Job) -> Result<()> {
+        let target = (job.0 == "dismantle_toolbox").then_some((13, BOX, 1));
+        self.run_job(job, target, false)
+    }
+
+    pub(super) fn run_job(
+        &mut self,
+        (name, ticks, wear, changes): Job,
+        source: Option<(u8, &str, u32)>,
+        hud: bool,
+    ) -> Result<()> {
         let id = format!("exa:{name}");
-        let target = (name == "dismantle_toolbox").then_some(13);
+        let target = source.map(|s| s.0);
         let tab = if target.is_some() { "拆解" } else { "制作" };
         self.choose(&format!("{tab}  "), None)?;
         let g = &self.c.game;
@@ -142,22 +152,34 @@ impl Run {
         let skills = owner.progression.clone();
         let (item, n) = changes[0];
         let label = w.item_label(item);
-        let title = if target.is_some() {
+        let mut candidate = None;
+        let title = if let Some((slot, kind, count)) = source {
             ensure!(row.targets.len() == 1);
             let t = &row.targets[0];
-            ensure!(t.prepare.is_ok() && t.item.slot == 13 && t.item.entry.item_id == BOX);
-            format!("拆解 {} ×1", w.item_label(BOX))
-        } else if item == HAMMER {
+            ensure!(
+                t.prepare.is_ok()
+                    && t.item.slot == slot
+                    && t.item.entry.item_id == kind
+                    && t.item.entry.quantity == count
+            );
+            let location = if slot < 9 {
+                format!("快捷栏 {}", slot + 1)
+            } else {
+                format!("背包 {}", slot - 8)
+            };
+            let name = w.item_label(kind);
+            candidate = Some(format!("{location}　{name} ×{count}"));
+            format!("拆解 {name} ×1")
+        } else if matches!(item, HAMMER | "exa:craft/stone_knife") {
             format!("{label} ×1（新工具）")
         } else if let [m] = row.materials.as_slice() {
             format!("{label} ×{n}  ·  {}", w.item_label(&m.item_id))
         } else {
             format!("{label} ×{n}")
         };
-        let toolbox = format!("背包 5　{} ×1", w.item_label(BOX));
         self.choose(&format!("{title}  ·  可准备"), Some(300.))?;
-        if target.is_some() {
-            self.choose(&toolbox, Some(840.))?;
+        if let Some(label) = &candidate {
+            self.choose(label, Some(840.))?;
         }
         self.choose(&format!("准备{tab}"), Some(840.))?;
         let view = self.c.game.craft_state();
@@ -165,7 +187,14 @@ impl Run {
         ensure!(
             selected.recipe_id == id && selected.target_slot == target && view.pending_id.is_none()
         );
-        ensure!(self.frame()?.has("尚未开工"));
+        let frame = self.frame()?;
+        ensure!(frame.has("尚未开工"), "Missing preparation confirmation");
+        if let Some(label) = &candidate {
+            ensure!(
+                frame.has(&format!("已选　{label}　·　本次只拆 1 件")),
+                "Missing one-unit confirmation"
+            );
+        }
         self.choose(&format!("开始{tab}"), Some(840.))?;
         let request = self
             .c
@@ -197,7 +226,25 @@ impl Run {
         ensure!(active.recipe_id == id && active.target_slot == target);
         ensure!(active.total_ticks == ticks && active.remaining_ticks > 0);
         ensure!(self.c.game.frame().world.inventory == before && owner.progression == skills);
-        ensure!(self.frame()?.has(&format!("行动 #{request}　")));
+        ensure!(
+            self.frame()?.has(&format!("行动 #{request}　")),
+            "Missing action progress"
+        );
+        self.wait("Craft countdown", |g| {
+            g.craft_state()
+                .owner
+                .and_then(|o| o.active.as_ref())
+                .is_some_and(|a| {
+                    a.action_id == request && a.remaining_ticks > 0 && a.remaining_ticks + 6 < ticks
+                })
+        })?;
+        if hud {
+            self.tap(Key::Tab)?;
+            ensure!(
+                self.c.ui.world.ui.panel == Panel::None && self.frame()?.has("制作中 · 剩余"),
+                "Missing HUD craft progress"
+            );
+        }
         self.wait("Craft completion", |g| {
             let v = g.craft_state();
             v.event == Some(Event::Completed)

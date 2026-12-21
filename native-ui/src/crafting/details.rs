@@ -280,8 +280,11 @@ impl Drawing {
                     .iter()
                     .find(|t| Some(t.item.slot) == selection.target_slot);
                 if let Some(t) = target {
-                    let response =
-                        ui.colored_label(ACCENT, format!("已选　{}", instance(f, &t.item)));
+                    let mut text = format!("已选　{}", instance(f, &t.item));
+                    if page.tab == Tab::Dismantle {
+                        text.push_str("　·　本次只拆 1 件");
+                    }
+                    let response = ui.colored_label(ACCENT, text);
                     if let Some(tool) = t.item.entry.instance {
                         identify_target(response, tool.uuid);
                     }

@@ -14,13 +14,23 @@ impl Stopped {
     }
 
     fn read_with_fleet(key: &str, prefix: &str, keys: &[&str], vehicles: usize) -> Result<Self> {
+        Self::open(Self::directory(key, prefix)?, "world.bin", keys, vehicles)
+    }
+
+    fn directory(key: &str, prefix: &str) -> Result<PathBuf> {
         let raw = std::env::var(key)?;
         let n = raw.parse::<i64>()?;
         ensure!(n > 0 && raw == n.to_string());
         let dir = target()?.join(format!("{prefix}-{n}"));
         ensure!(fs::symlink_metadata(&dir)?.is_dir());
+        Ok(dir)
+    }
+
+    fn open(dir: PathBuf, world_file: &str, keys: &[&str], vehicles: usize) -> Result<Self> {
+        ensure!(fs::symlink_metadata(&dir)?.is_dir());
         let mut locks = vec![];
-        for name in std::iter::once("world.bin.lock").chain(keys.iter().copied()) {
+        let lock_name = format!("{world_file}.lock");
+        for name in std::iter::once(lock_name.as_str()).chain(keys.iter().copied()) {
             let path = dir.join(name);
             ensure!(fs::symlink_metadata(&path)?.is_file());
             let f = fs::File::open(path)?;
@@ -28,7 +38,7 @@ impl Stopped {
             f.try_lock().context("Checkpoint in use")?;
             locks.push(f);
         }
-        let path = dir.join("world.bin");
+        let path = dir.join(world_file);
         let bytes = fs::read(&path)?;
         ensure!(bytes.starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
         let m: Save = rmp_serde::from_slice(&bytes[8..])?;
@@ -285,6 +295,72 @@ fn stopped_workshop() -> Result<()> {
     let e = w.frontier.energy;
     ensure!(e.loaded_mj() == 60_000_000 && e.discarded_mj() == 60_000_000 && e.driven_mj() == 0);
     eprintln!("Workshop audit passed: 17 private claims, exact bags, only vehicle 2 v13, fuel loaded and discarded 60000000 mJ");
+    Ok(())
+}
+
+#[test]
+#[ignore = "Read only after successful natural_crafting"]
+fn stopped_practice() -> Result<()> {
+    use exa_model::progression::Skill;
+    let dir = Stopped::directory("EXA_PRACTICE_RUN", "m9o-world")?.join("survival");
+    let mut save = Stopped::open(dir, "world3d.bin", &["1.uuid.lock"], 0)?;
+    let raw = fs::read_to_string(save.dir.join("1.uuid"))?;
+    let id = Uuid::parse_str(raw.strip_suffix('\n').context("Missing line feed")?)?;
+    ensure!(raw == format!("{id}\n") && !id.is_nil());
+    let bag = save.bag(
+        *id.as_bytes(),
+        &[
+            ("exa:grass", 1),
+            ("exa:dirt", 3),
+            ("exa:stone", 1),
+            ("exa:plank", 8),
+            ("exa:craft/stone_knife", 1),
+            ("exa:craft/stone_hammer", 1),
+            ("exa:chest", 1),
+            ("exa:furniture/shelf", 1),
+        ],
+        2,
+    )?;
+    let mut ids = std::collections::BTreeSet::new();
+    for (key, wear) in [
+        ("exa:crowbar", 60),
+        ("exa:craft/stone_knife", 24),
+        ("exa:craft/stone_hammer", 34),
+    ] {
+        let t = bag
+            .slots
+            .iter()
+            .flatten()
+            .find(|s| s.item_id == key)
+            .and_then(|s| s.instance)
+            .context("Missing saved tool")?;
+        ensure!(t.uuid != [0; 16] && ids.insert(t.uuid) && t.durability == wear);
+    }
+    let w = &mut save.world;
+    let _peer = join(w, 1, *id.as_bytes());
+    let p = &w.players[&1];
+    ensure!(
+        p.progression.generation() == 1
+            && p.progression.profession().is_none()
+            && p.inventory.slots == bag.slots
+    );
+    ensure!(
+        [Skill::Carpentry, Skill::FirstAid, Skill::Mechanics].map(|s| p.progression.experience(s))
+            == [24, 0, 2]
+    );
+    ensure!(p
+        .body
+        .position
+        .into_iter()
+        .zip([40.54, 19., 26.54])
+        .all(|(a, b)| (a - b).abs() < 0.05));
+    let recess = [40, 20, 25];
+    ensure!(!w.containers.contains_key(&recess));
+    for cell in (19..=31).map(|y| [40, y, 26]).chain([recess, [41, 20, 26]]) {
+        ensure!(w.terrain.get(cell) == AIR, "Unexpected block at {cell:?}");
+    }
+    ensure!(w.terrain.solid([40, 20, 24]) && w.terrain.solid([40, 18, 26]));
+    eprintln!("Natural crafting audit passed, 15 mined cells, no chest at recess, 3 tools, hammer 34/40, XP 24/0/2");
     Ok(())
 }
 
