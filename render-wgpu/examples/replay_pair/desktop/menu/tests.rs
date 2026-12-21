@@ -1,7 +1,7 @@
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// 最短有效事件流。只模拟生产日志，不初始化窗口、GPU、输入或音频。
+// Minimal valid production log without initializing a window, GPU, input or audio.
 fn fixture() -> (Vec<Value>, Value) {
     let report = json!({"pid":42,"window_pid":42,"exit":0,"window_exit":0,
         "desktop":"desk","mode":"native-menu","profile":PROFILE,"timeout":false});
@@ -177,13 +177,13 @@ fn validates_transitions_even_when_summary_claims_success() {
         }
         let mut bad = log.clone();
         bad.remove(i);
-        assert!(check(&bad, &report).is_err(), "漏行 {i}");
+        assert!(check(&bad, &report).is_err(), "missing line {i}");
         if log[i]["data"].get("os_size").is_some() {
             continue;
         }
         let mut bad = log.clone();
         bad.insert(i, log[i].clone());
-        assert!(check(&bad, &report).is_err(), "重复行 {i}");
+        assert!(check(&bad, &report).is_err(), "duplicate line {i}");
     }
 }
 
@@ -279,7 +279,7 @@ fn title_alone_or_changes_outside_river_cannot_pass() {
 }
 
 #[test]
-#[ignore = "只读复核本树 EXA_R10_MENU_ID 的实窗原件，不启动客户端"]
+#[ignore = "read-only review of EXA_R10_MENU_ID from this tree without launching the client"]
 fn review_captured_pages() -> Result<()> {
     let id = std::env::var("EXA_R10_MENU_ID")?;
     super::super::tag(super::super::Mode::Menu, std::slice::from_ref(&id))?;

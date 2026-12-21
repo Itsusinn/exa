@@ -1,4 +1,4 @@
-//! 仅识别桥接夹具的固定种子、紧凑列坐标和同代边档。绝不把任意清单字符串当路径。
+//! Accept only the fixture seed, compact column coordinates and matching generations. Never derive paths from manifest strings.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -18,7 +18,7 @@ pub(super) fn uuid(id: &str) -> Result<String> {
                 .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
             && id.as_bytes()[12] == b'4'
             && matches!(id.as_bytes()[16], b'8' | b'9' | b'a' | b'b'),
-        "需要小写 v4 夹具标识"
+        "lowercase v4 fixture ID required"
     );
     Ok(format!(
         "{}-{}-{}-{}-{}",
@@ -33,7 +33,7 @@ pub(super) fn uuid(id: &str) -> Result<String> {
 pub(in super::super) fn canonical(bytes: &[u8]) -> Result<&str> {
     ensure!(bytes.len() == 36);
     let s = std::str::from_utf8(bytes)?;
-    ensure!(uuid(&s.replace('-', ""))? == s, "UUID 格式异常");
+    ensure!(uuid(&s.replace('-', ""))? == s, "invalid UUID");
     Ok(s)
 }
 
@@ -63,18 +63,21 @@ pub(in super::super) fn manifest(data: &[u8], phase: Phase) -> Result<Manifest<'
             && data.starts_with(
                 b"DNG3D001\xdc\x00\x10\x1d\x93\x00\xcc\x80\x00\xcd\x30\x39\x90\x90\xd9\x24"
             ),
-        "不是 v29 生存清单"
+        "expected v29 survival manifest"
     );
     let generation = canonical(&data[24..60])?;
     let reference = &data[22..60];
     ensure!(data[60] == 0xc0 && &data[61..99] == reference && &data[99..137] == reference);
-    // 初始档只有出生列，进入世界后才会保存玩家周围七乘七列。
+    // The initial save has spawn columns only. Entry expands it to a seven-by-seven area around the player.
     let (xs, zs) = match phase {
         Phase::Initial => (0_i8..=3, 0_i8..=3),
         Phase::Saved => (-2_i8..=4, -1_i8..=5),
     };
     let count = xs.len() * zs.len();
-    ensure!(data[137..140] == [0xdc, 0, count as u8], "存档阶段列数异常");
+    ensure!(
+        data[137..140] == [0xdc, 0, count as u8],
+        "unexpected column count at save stage"
+    );
     let start = 140;
     let end = start + 3 * count;
     ensure!(end + 47 <= data.len() - 43);
@@ -86,7 +89,10 @@ pub(in super::super) fn manifest(data: &[u8], phase: Phase) -> Result<Manifest<'
     for &[tag, x, z] in data[start..end].as_chunks::<3>().0 {
         ensure!(tag == 0x92 && columns.insert((x, z)));
         let [x, z] = [x as i8, z as i8];
-        ensure!(xs.contains(&x) && zs.contains(&z), "存档列超出阶段范围");
+        ensure!(
+            xs.contains(&x) && zs.contains(&z),
+            "column outside stage bounds"
+        );
         regions.insert(format!(
             "r-{}-{}-{generation}.rkyv",
             x.div_euclid(16),
@@ -110,7 +116,7 @@ pub(in super::super) fn player(data: &[u8], identity: &[u8]) -> Result<()> {
     let key = u128::from_str_radix(&hex, 16)?.to_be_bytes();
     ensure!(
         data.windows(16).filter(|w| *w == key).count() == 1,
-        "玩家身份不匹配"
+        "player identity mismatch"
     );
     Ok(())
 }
@@ -124,7 +130,7 @@ pub(super) fn devices(data: &[u8]) -> Result<()> {
     ] {
         ensure!(
             data.windows(kind.len()).any(|w| w == kind.as_bytes()),
-            "边档缺少供水供电设备"
+            "missing utility devices in sidecar"
         );
     }
     Ok(())

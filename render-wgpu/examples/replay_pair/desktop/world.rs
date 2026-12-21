@@ -1,4 +1,4 @@
-//! 单人生存实窗的独立复核。只读本轮固定文件名，不把记录里的路径当成输入。
+//! Audit the single-player window using fixed filenames independent of recorded paths.
 use super::{audit, local, records, sha256, ADAPTER};
 use anyhow::{ensure, Context, Result};
 use records::number;
@@ -37,16 +37,22 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     local(path)?;
     let file = File::open(path)?;
     let meta = file.metadata()?;
-    ensure!(meta.is_file() && meta.len() <= limit, "文件类型或大小异常");
+    ensure!(
+        meta.is_file() && meta.len() <= limit,
+        "unexpected file type or size"
+    );
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 == meta.len(), "文件读取期间大小变化");
+    ensure!(
+        bytes.len() as u64 == meta.len(),
+        "file size changed during read"
+    );
     Ok(bytes)
 }
 
 fn log(text: &str) -> impl Iterator<Item = Result<Value>> + '_ {
     text.split_terminator('\n').map(|line| {
-        ensure!(line.len() <= 8192, "单条事件过长");
+        ensure!(line.len() <= 8192, "event too long");
         records::parse(line)
     })
 }
@@ -60,11 +66,11 @@ pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
         "events.jsonl":sha256(&events), "result.json":sha256(&result),
         "stdout.log":sha256(&read(&dir.join("stdout.log"), 16 << 20)?)
     });
-    // 先保留所有原图哈希。审核中途失败时也能按原件定位。
+    // Hash originals first to preserve evidence if verification fails midway.
     for name in SHOTS {
         report["sha256"][name] = json!(sha256(&read(&out.join(name), 8 << 20)?));
     }
-    ensure!(events.ends_with(b"\n"), "事件末行不完整");
+    ensure!(events.ends_with(b"\n"), "incomplete final event");
     let result = records::parse(std::str::from_utf8(&result)?)?;
     let disk = files::saved(&dir.join("user"))?;
     ensure!(result["manifest_bytes"] == disk["manifest_bytes"]);
@@ -73,9 +79,9 @@ pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
     for name in SHOTS {
         let bytes = read(&out.join(name), 8 << 20)?;
         ensure!(report["sha256"][name] == sha256(&bytes));
-        let rgba = audit::pixels(&bytes, SIZE).with_context(|| format!("回读 {name}"))?;
+        let rgba = audit::pixels(&bytes, SIZE).with_context(|| format!("readback {name}"))?;
         review["pixels"][name] = images::check(&rgba, name, &review["shots"][name])
-            .with_context(|| format!("画面内容 {name}"))?;
+            .with_context(|| format!("image contents {name}"))?;
     }
     report["audit"] = review;
     Ok(())

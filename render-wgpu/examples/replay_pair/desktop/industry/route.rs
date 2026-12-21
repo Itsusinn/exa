@@ -1,4 +1,4 @@
-//! 按玩家操作顺序消费证据。每次点击跨越悬停、按下、释放及结算帧。
+//! Consume player actions in order. Each click spans hover, press, release and settlement.
 use super::{frame::State, ledger::Book, stream::Stream, *};
 
 #[path = "build.rs"]
@@ -32,7 +32,7 @@ impl Review<'_> {
         let f = self.log.present(stage, armed)?;
         self.state
             .check(&f, action, after, self.stops.len(), import_edit)
-            .with_context(|| format!("{stage}，呈现 {}", self.log.frames))?;
+            .with_context(|| format!("{stage}, presentation {}", self.log.frames))?;
         self.book.observe(&f, self.stops.len() as u64 + 1)?;
         if armed {
             let name = format!("{stage}.png");
@@ -104,7 +104,7 @@ impl Review<'_> {
         let panel = self.state.panel;
         let mut p = input::Pointer::default();
         let before = self.f["industry"].clone();
-        // 板数步进将焦点交给数字框，导入点击结算后释放。只按路线指定的输入核对。
+        // The tray stepper focuses its number field until import settles. Check only the prescribed sequence.
         let import = name == "导入设计";
         if import {
             ensure!(stage == "Imported" && panel == "Design" && action == "Design");
@@ -122,7 +122,7 @@ impl Review<'_> {
                 for key in ["design", "revision", "column", "file"] {
                     ensure!(
                         frame["industry"][key] == before[key],
-                        "点击结算前参数已变化"
+                        "parameters changed before click settled"
                     );
                 }
             }
@@ -147,7 +147,7 @@ impl Review<'_> {
         loop {
             let blocked = self.f["after_consumes"]
                 .as_bool()
-                .context("上一帧输入归属")?;
+                .context("previous frame input owner")?;
             self.show(stage)?;
             if input::available(&self.f, blocked)? {
                 break;

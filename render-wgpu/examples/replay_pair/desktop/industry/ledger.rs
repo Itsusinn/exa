@@ -1,15 +1,15 @@
-//! 以建造前后和控制前后的权威事实核账，不使用驱动的通过标志。
+//! Reconcile authoritative snapshots before and after placement and control independently.
 use super::*;
 
 pub(super) fn stock(a: &Value, issued: bool) -> Result<()> {
     let total = if issued { 2 } else { 0 };
     for (key, count) in [("tank", "tank_count"), ("pump", "pump_count")] {
-        let device = a.get(key).context("缺少设备状态")?;
+        let device = a.get(key).context("missing device state")?;
         ensure!(device.is_null() || device.is_object());
         let placed = u64::from(!device.is_null());
         ensure!(
             number(a, count)?.checked_add(placed) == Some(total),
-            "补给与建造扣料不符"
+            "kit or placement debit mismatch"
         );
         if placed == 1 {
             ensure!(number(device, "id")? > 0);
@@ -35,7 +35,10 @@ pub(super) fn controlled(before: &Value, after: &Value) -> Result<()> {
     ensure!(number(&after["pump"], "revision")? > revision);
     expected["running"] = json!(true);
     expected["revision"] = after["pump"]["revision"].clone();
-    ensure!(expected == after["pump"], "控制回执改变了泵的身份或规格");
+    ensure!(
+        expected == after["pump"],
+        "control receipt changed pump identity or dimensions"
+    );
     Ok(())
 }
 
@@ -44,7 +47,10 @@ pub(super) fn restored(before: &Value, after: &Value) -> Result<()> {
     stock(after, true)?;
     ensure!(before["pump"]["running"] == true && before["tank"].is_object());
     for key in ["tank", "pump"] {
-        ensure!(before[key] == after[key], "重开后设备或控制状态丢失");
+        ensure!(
+            before[key] == after[key],
+            "device or control state lost on reopen"
+        );
     }
     Ok(())
 }
@@ -69,11 +75,11 @@ pub(super) struct Book {
 impl Book {
     pub fn observe(&mut self, f: &Value, round: u64) -> Result<()> {
         let i = &f["industry"];
-        let stage = f["stage"].as_str().context("阶段")?;
+        let stage = f["stage"].as_str().context("stage")?;
         if stage == "Saved" && f["layout"]["boxes"].get("saved").is_some() {
             self.saved = true;
         }
-        let file = i.get("file").context("设计文件状态")?;
+        let file = i.get("file").context("design file state")?;
         if self.saved {
             ensure!(file == &document(6)["design"]);
         } else {
@@ -95,7 +101,10 @@ impl Book {
             ensure!(a["player"] == old["player"] && tick >= number(old, "tick")?);
             ensure!(ack >= number(old, "ack")? && inventory >= number(old, "inventory")?);
             let [u, _, v] = serde_json::from_value::<[f64; 3]>(old["position"].clone())?;
-            ensure!((x - u).hypot(z - v) < 1e-5, "纯界面操作出现移动");
+            ensure!(
+                (x - u).hypot(z - v) < 1e-5,
+                "movement during UI interaction"
+            );
             if inventory != number(old, "inventory")? {
                 ensure!(matches!(stage, "Kit" | "Placed(0)" | "Placed(1)"));
                 ensure!(inventory - number(old, "inventory")? == 1);

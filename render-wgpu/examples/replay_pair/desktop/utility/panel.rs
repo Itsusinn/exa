@@ -1,4 +1,4 @@
-//! 按审核路线指定阶段、设备和可见文字，不能以事件自报的截图名反推操作。
+//! Prescribe stage, device and text independently of the reported image name.
 use super::{authority::Sample, ledger::Book, *};
 
 pub(super) fn confirmation(frame: &Value, sample: &Sample) -> Result<String> {
@@ -28,7 +28,7 @@ pub(super) fn confirmation(frame: &Value, sample: &Sample) -> Result<String> {
             );
             "排空常压罐 #4 将损失全部原水（约 0.25 L），不会获得饮用水。\n物质的量约 13.877 mol，内能约 20900 J。".to_owned()
         }
-        _ => anyhow::bail!("意外损耗确认"),
+        _ => anyhow::bail!("unexpected loss confirmation"),
     };
     ensure!(u["confirmation"] == expected);
     Ok(expected)
@@ -38,7 +38,7 @@ pub(super) fn center(layout: &Value, name: &str) -> Result<[f64; 2]> {
     let [x, y, u, v] = serde_json::from_value::<[f64; 4]>(layout["boxes"][name].clone())?;
     ensure!(
         0. <= x && x < u && u <= 1280. && 0. <= y && y < v && v <= 800.,
-        "文字框越界"
+        "text outside bounds"
     );
     Ok([(x + u) * 0.5, (y + v) * 0.5])
 }
@@ -50,7 +50,9 @@ pub(super) fn layout(layout: &Value, panel: &str) -> Result<()> {
     if panel != "None" {
         ensure!(layout["consumes"] == true);
     }
-    let boxes = layout["boxes"].as_object().context("缺少可见文字框")?;
+    let boxes = layout["boxes"]
+        .as_object()
+        .context("missing visible text bounds")?;
     for name in boxes.keys() {
         center(layout, name)?;
     }
@@ -118,16 +120,22 @@ const ROUTE: [Shot; 12] = [
 ];
 
 pub(super) fn labels(name: &str) -> Result<&'static [&'static str]> {
-    Ok(ROUTE[SHOTS.iter().position(|n| *n == name).context("未知回读")?].labels)
+    Ok(ROUTE[SHOTS
+        .iter()
+        .position(|n| *n == name)
+        .context("unknown readback")?]
+    .labels)
 }
 
-// 份数来自当前完整可见的领取按钮。下翻时不能沿用上一帧的可见值。
+// Read the quantity only from a fully visible claim button. Scrolling can hide a previous value.
 pub(super) fn claim_amount(frame: &Value, expected: u64) -> Result<()> {
     let layout = &frame["layout"];
-    let amount = frame["utility"].get("amount").context("缺少领取份数")?;
+    let amount = frame["utility"]
+        .get("amount")
+        .context("missing claim quantity")?;
     let mut buttons = layout["boxes"]
         .as_object()
-        .context("缺少文字框")?
+        .context("missing text bounds")?
         .keys()
         .filter(|label| label.starts_with("整批领取"));
     if let Some(label) = buttons.next() {
@@ -163,7 +171,7 @@ pub(super) fn shortage(frame: &Value) -> Result<()> {
 }
 
 pub(super) fn checkpoint(index: usize, frame: &Value, sample: &Sample, book: &Book) -> Result<()> {
-    let s = ROUTE.get(index).context("多余画面")?;
+    let s = ROUTE.get(index).context("unexpected image")?;
     ensure!(frame["stage"] == s.stage && frame::ready(frame));
     let drawing = &frame["utility"]["drawing"];
     ensure!(drawing["devices"] == 4 && number(drawing, "solid_parts")? > 0);

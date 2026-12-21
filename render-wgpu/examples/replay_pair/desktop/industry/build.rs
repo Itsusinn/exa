@@ -6,7 +6,7 @@ fn vector(v: &Value) -> Result<[f32; 3]> {
     Ok(xyz)
 }
 
-// 这条路线没有移动。用同帧权威脚位复核实际相机记录，不能接受只在水平面吻合的眼位。
+// This route is stationary. Check all three eye coordinates against authoritative foot position.
 fn eye(f: &Value) -> Result<[f32; 3]> {
     let [x, y, z] = vector(&f["authority"]["position"])?;
     Ok([x, y + 1.58, z])
@@ -19,7 +19,7 @@ fn same_eye(f: &Value, row: &Value) -> Result<()> {
             .into_iter()
             .zip(actual)
             .all(|(a, b)| (a - b).abs() < 1e-4),
-        "眼位偏离权威位置"
+        "eye position differs from authoritative state"
     );
     Ok(())
 }
@@ -42,7 +42,7 @@ pub(in super::super) fn beside(f: &Value) -> Result<[f32; 3]> {
             .into_iter()
             .zip(anchor)
             .all(|(a, b)| (a - b).abs() < 1e-4),
-        "液量行偏离罐体"
+        "quantity row outside the tank"
     );
     let [a, b, c] = anchor;
     let distance = (x - a).hypot(z - c);
@@ -59,7 +59,7 @@ enum Search {
 }
 
 impl Search {
-    // 射线只指定视角。世界中的命中格由当前预览决定，可能在斜坡的侧面。
+    // The ray sets the view. The preview selects the actual cell, possibly on a slope face.
     fn rays(self) -> impl Iterator<Item = [i32; 3]> {
         let fan: &[[i32; 2]] = match self {
             Self::Blocked => &[[0, 0], [-1, 0], [0, -1], [-1, -1], [-2, -1], [-1, -2]],
@@ -118,14 +118,14 @@ impl Search {
                 i["selected"] == "exa:tank" && i["size"] == json!([3, 4]) && a["tank_count"] == 2
             );
         }
-        let p = i.get("preview").context("缺少预览字段")?;
+        let p = i.get("preview").context("missing preview field")?;
         if p.is_null() {
             return Ok(false);
         }
-        let blocked = p["blocked"].as_bool().context("预览状态")?;
+        let blocked = p["blocked"].as_bool().context("preview state")?;
         let origin = serde_json::from_value::<[i32; 3]>(p["origin"].clone())?;
         let d = &i["drawing"];
-        let calls = d["calls"][1].as_u64().context("预览绘制调用")?;
+        let calls = d["calls"][1].as_u64().context("preview draw calls")?;
         Ok(blocked == (self == Self::Blocked)
             && calls > 0
             && number(d, "preview_parts")? > 0
@@ -141,7 +141,7 @@ impl Search {
             return Ok(None);
         }
         let [x, y, z] = vector(&f["authority"]["position"])?.map(f32::floor);
-        let [dx, dy, dz] = rays.next().context("选址射线超出范围")?;
+        let [dx, dy, dz] = rays.next().context("placement ray out of range")?;
         Ok(Some([
             x + dx as f32 + 0.5,
             y + dy as f32,
@@ -152,13 +152,13 @@ impl Search {
     fn readback(self, before: &Value, f: &Value) -> Result<()> {
         ensure!(
             self.accepted(f)? && f["industry"]["preview"] == *before,
-            "回读期间预览改变"
+            "preview changed during readback"
         );
         Ok(())
     }
 }
 
-// 原地仅新增一台设备。占用格外扩一格后，每轴最多跨两个 16 格段。
+// One new device plus a one-cell margin intersects at most two 16-cell sections per axis.
 fn refresh_limit(origin: [i32; 3], pump: bool) -> u64 {
     let size = if pump { [1; 3] } else { [3, 4, 3] };
     origin
@@ -182,7 +182,7 @@ fn placement(
     let a = &f["authority"];
     let paid = number(a, "inventory")?
         .checked_sub(inventory)
-        .context("库存回退")?;
+        .context("inventory revision regressed")?;
     ensure!(paid <= 1 && a["column_count"] == 1);
     let (name, tanks, pumps) = if pump {
         ("pump", 1, 2 - paid)
@@ -190,7 +190,7 @@ fn placement(
         ("tank", 2 - paid, 2)
     };
     ensure!(a["tank_count"] == tanks && a["pump_count"] == pumps);
-    let device = a.get(name).context("设备记录缺失")?;
+    let device = a.get(name).context("missing device record")?;
     ensure!(device.is_null() || device.is_object());
     ensure!(a["tank"].is_object() || !pump);
     ensure!(pump || a["pump"].is_null());
@@ -277,7 +277,9 @@ impl Review<'_> {
 
     pub(super) fn select(&mut self, index: usize) -> Result<()> {
         self.show(&format!("Select({index})"))?;
-        let slot = self.book.last["slots"][index].as_u64().context("快捷栏")?;
+        let slot = self.book.last["slots"][index]
+            .as_u64()
+            .context("hotbar slot")?;
         ensure!(slot < 9);
         let tick = number(&self.book.last, "tick")?;
         self.key(&format!("Digit({})", slot + 1))?;
@@ -329,7 +331,7 @@ impl Review<'_> {
                 if pump {
                     return self.aim(point);
                 }
-                let slot = self.book.last["slots"][2].as_u64().context("塔体快捷栏")?;
+                let slot = self.book.last["slots"][2].as_u64().context("column slot")?;
                 ensure!(slot < 9);
                 return self.key(&format!("Digit({})", slot + 1));
             }
@@ -543,7 +545,7 @@ mod tests {
             assert_eq!(mode.rays().count(), limit);
         }
         let mut rays = Search::Tank.rays();
-        // 首个预览已经可用，继续瞄准即为额外输入，不能消耗候选点。
+        // An extra aim after a valid preview must fail before consuming another candidate.
         assert_eq!(Search::Tank.next(&f, &mut rays)?, None);
         let mut hidden = f.clone();
         hidden["industry"]["drawing"]["calls"][1] = json!(0);

@@ -1,4 +1,4 @@
-//! 用当前主题和布局检查屏幕内容。字形含义和中文可读性仍由逐张看图确认。
+//! Check the current theme and layout. Verify glyph meaning and Chinese legibility by visual review.
 use super::*;
 
 const INK: [u8; 3] = [20, 28, 29];
@@ -17,7 +17,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
     let [w, h] = SIZE.map(|n| n as usize);
     ensure!(bytes.len() == w * h * 4);
     let rgba = bytes.as_chunks::<4>().0;
-    let scale = shot["ppp"].as_f64().context("布局倍率")?;
+    let scale = shot["ppp"].as_f64().context("layout scale")?;
     ensure!((0.8..=1.5).contains(&scale));
     let px = |n: f64| (n * scale).round() as usize;
     let region = |x: usize, y: usize, dx: usize, dy: usize, predicate: fn(&[u8; 4]) -> bool| {
@@ -32,12 +32,12 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
         let [x, y] = serde_json::from_value::<[f64; 2]>(shot["labels"][tag].clone())?;
         ensure!((0.0..w as f64).contains(&x) && (0.0..h as f64).contains(&y));
         let count = region(x as usize, y as usize, px(32.), px(10.), bright);
-        ensure!(count > 24, "文字区域缺少笔画 {tag}");
+        ensure!(count > 24, "missing strokes for {tag}");
         Ok(count)
     };
     let hp = text("hp")?;
     if matches!(name, "hud.png" | "reopen.png") {
-        // 快捷栏九格只允许权威选格带黄铜框。中间需有自由视角提示及地形颜色层次。
+        // Only the selected slot may have a brass border. Check the free-look hint and terrain contrast.
         let slot = number(shot, "slot")? as usize;
         ensure!(slot < 9 && (name == "reopen.png") == (slot == 8));
         let x = w / 2 - px(305.);
@@ -45,13 +45,13 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
         for (i, edge) in edges.iter_mut().enumerate() {
             let mid = x + px((i as f64 + 0.5) * 610. / 9.);
             *edge = region(mid, h - px(68.), px(25.), px(4.), |p| matches(p, ACCENT));
-            ensure!((*edge >= 30) == (i == slot), "快捷栏选格不符");
+            ensure!((*edge >= 30) == (i == slot), "incorrect hotbar selection");
         }
         let mut palette = std::collections::BTreeSet::new();
         for row in rgba.chunks_exact(w).skip(200).take(175).step_by(3) {
             palette.extend(row.iter().step_by(3).copied());
         }
-        ensure!(palette.len() >= 32, "缺少地形细节");
+        ensure!(palette.len() >= 32, "missing terrain detail");
         return Ok(json!({"hp":hp,"needs":text("needs")?,"free":text("free")?,
             "edges":edges,"colors":palette.len()}));
     }
@@ -84,14 +84,17 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
     }
     let title = match name {
         "inventory.png" => {
-            ensure!(grid > 30, "缺少背包格阵列");
+            ensure!(grid > 30, "missing inventory grid");
             text("身体  B")?;
             text("随身制作  C")?;
             text("行动记录与聊天")?;
             text("随身物品")?
         }
         "body.png" => {
-            ensure!(pairs >= 3 && grid == 0, "缺少三行双列部位");
+            ensure!(
+                pairs >= 3 && grid == 0,
+                "missing three rows of paired body parts"
+            );
             text("needs")?;
             text("返回背包  B")?;
             text("身体状况")?
@@ -99,7 +102,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
         "craft.png" => {
             ensure!(
                 grid == 0 && gold > 3500 && surface > 180_000,
-                "缺少配方选择与详情栏"
+                "missing recipe selector and details"
             );
             text("返回背包")?;
             text("随身制作")?
@@ -108,7 +111,9 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
             let center = region(w / 2, 420, px(300.), px(120.), |p| matches(p, SURFACE));
             let editor = region(
                 w / 2,
-                shot["labels"]["发送"][1].as_f64().context("发送位置")? as usize,
+                shot["labels"]["发送"][1]
+                    .as_f64()
+                    .context("send position")? as usize,
                 px(200.),
                 px(10.),
                 |p| matches(p, INK),
@@ -117,7 +122,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
             ensure!(grid == 0 && gold < 3500);
             text("行动记录")?
         }
-        _ => anyhow::bail!("未知截图"),
+        _ => anyhow::bail!("unknown screenshot"),
     };
     Ok(
         json!({"hp":hp,"title":title,"grid_lines":grid,"paired_bands":pairs,

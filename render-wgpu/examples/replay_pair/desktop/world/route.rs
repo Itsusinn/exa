@@ -1,4 +1,4 @@
-//! 预期顺序由审核方给定。输入必须紧随对应呈现，只有异步等待和回读准备可重复。
+//! The auditor defines the order. Input immediately follows presentation. Repeat only asynchronous waits or readback preparation.
 use super::{authority::Ledger, *};
 
 #[path = "frame.rs"]
@@ -6,7 +6,7 @@ mod frame;
 #[path = "input.rs"]
 mod input;
 
-// 阶段、绘制前页面、派发后页面、下一批事件。忙碌帧另按连接状态检查。
+// Stage, page before drawing, page after dispatch and next batch. Check busy frames by connection state.
 type Step = (&'static str, &'static str, &'static str, &'static str);
 const START: &[Step] = &[
     ("Look(Single)", "Home", "Home", "+单人游戏"),
@@ -99,10 +99,10 @@ struct Trace {
 impl Trace {
     fn next(&mut self, rows: &mut impl Iterator<Item = Result<Value>>) -> Result<Value> {
         loop {
-            let mut row = rows.next().context("记录提前结束")??;
+            let mut row = rows.next().context("premature end of records")??;
             ensure!(row.as_object().is_some_and(|o| o.len() == 2));
             let us = number(&row, "us")?;
-            ensure!((self.us..90_000_000).contains(&us), "时序异常");
+            ensure!((self.us..90_000_000).contains(&us), "invalid timing");
             self.us = us;
             let data = row["data"].take();
             if data.as_object().is_some_and(|o| o.len() == 1)
@@ -177,7 +177,7 @@ pub(super) fn timeline(
         &json!({"window_pid":pid,"exit":0,"window_exit":0,
         "timeout":false,"host":"wgpu","mode":"native-world","profile":PROFILE,"adapter":ADAPTER}),
     )?;
-    let desktop = report["desktop"].as_str().context("桌面名")?;
+    let desktop = report["desktop"].as_str().context("desktop name")?;
     ensure!(desktop
         .strip_prefix("exa-r10-")
         .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))));
@@ -201,14 +201,15 @@ pub(super) fn timeline(
         .into_iter()
         .flatten()
     {
-        t.step(&mut rows, step)
-            .with_context(|| format!("{}，呈现 {}，输入 {}", step.0, t.frames, t.batches))?;
+        t.step(&mut rows, step).with_context(|| {
+            format!("{}, presentation {}, input {}", step.0, t.frames, t.batches)
+        })?;
     }
     let last = t.us;
     let done = t.next(&mut rows)?;
     ensure!(
         rows.next().is_none() && &done == result,
-        "结束记录与结果不一致"
+        "end record and result disagree"
     );
     let elapsed = number(result, "elapsed_ms")?;
     ensure!((last / 1000..=t.us / 1000).contains(&elapsed));

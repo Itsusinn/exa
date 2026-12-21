@@ -1,4 +1,4 @@
-//! 只读复核三轮同构建实录。原验收仍可独立审核不含材质日志的旧记录。
+//! Review three captures from one build. Legacy captures without material logs remain independently verifiable.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -46,24 +46,24 @@ struct Frame {
     solid: u64,
 }
 
-// 漫游事件只有回读布尔值。原审核依输入边界定位两帧，结果文件固定图片顺序。
-// 单人则由原审核逐帧核定阶段、文件名、呈现号和绘制数。
+// Roaming logs only a readback flag. Locate frames by input boundaries and use the result file for image order.
+// Single-player checks stage, file, presentation number and draw count on every frame.
 fn frames(mode: Mode, audit: &Value, stdout: &str) -> Result<()> {
     let expected = match mode {
         Mode::Demo => DEMO,
         Mode::Menu => &[],
         Mode::World => WORLD,
-        Mode::Industry => bail!("工业沙盒须独立复核"),
-        Mode::Utility => bail!("生存供水供电须独立复核"),
+        Mode::Industry => bail!("review the industrial sandbox independently"),
+        Mode::Utility => bail!("review survival utilities independently"),
         Mode::Station => bail!("station runs require a separate review"),
     };
     let mut seen = 0;
     let mut last = 0;
     for line in stdout.lines().filter(|s| s.contains("EXA_MATERIAL_FRAME")) {
-        let name = *expected.get(seen).context("多余材质记录")?;
+        let name = *expected.get(seen).context("extra material record")?;
         let body = line
             .strip_prefix("EXA_MATERIAL_FRAME ")
-            .context("材质记录前缀异常")?;
+            .context("invalid material record prefix")?;
         ensure!(body.len() <= 512 && body.starts_with('{'));
         let frame: Frame = serde_json::from_str(body)?;
         let shot = if mode == Mode::Demo {
@@ -79,12 +79,12 @@ fn frames(mode: Mode, audit: &Value, stdout: &str) -> Result<()> {
                 && frame.enabled
                 && frame.solid > 0
                 && shot["solid"] == frame.solid,
-            "{name} 的呈现、材质状态或绘制数与事件不符"
+            "presentation, material state or draw count differs for {name}"
         );
         last = frame.present;
         seen += 1;
     }
-    ensure!(seen == expected.len(), "材质回读记录不完整");
+    ensure!(seen == expected.len(), "incomplete material readbacks");
     Ok(())
 }
 
@@ -101,24 +101,26 @@ fn launch(mode: Mode, dir: &Path, exe: &Path, build: &Value, report: &Value) -> 
             "timeout":false,"timeout_seconds":native::LIMIT,"exit":0,"window_exit":0}),
     )?;
     ensure!(report.get("error").is_none());
-    let desktop = report["desktop"].as_str().context("缺少桌面")?;
-    let suffix = desktop.strip_prefix("exa-r10-").context("非隔离桌面")?;
+    let desktop = report["desktop"].as_str().context("missing desktop")?;
+    let suffix = desktop
+        .strip_prefix("exa-r10-")
+        .context("desktop is not isolated")?;
     tag(Mode::World, &[suffix.to_owned()])?;
     Ok(desktop.to_owned())
 }
 
 fn check_review(mode: Mode, raw: &[u8], report: &Value, stdout: &[u8]) -> Result<()> {
-    // 按启动器的写法逐字节比较，避免把浮点数再解析一次造成误差。
+    // Compare bytes in launcher format to avoid another floating-point round trip.
     ensure!(
         serde_json::to_vec_pretty(report)? == raw
             && report["sha256"]["stdout.log"] == sha256(stdout),
-        "实录、哈希或重算结果不符"
+        "capture, hash or audit result mismatch"
     );
     frames(mode, &report["audit"], std::str::from_utf8(stdout)?)
 }
 
 #[test]
-#[ignore = "需要本树三轮新实窗原件和对应的验收版 exa.exe"]
+#[ignore = "requires three new captures and their window-check exa.exe in this tree"]
 fn review_captured_materials() -> Result<()> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let target = repo.join("target");
@@ -137,7 +139,7 @@ fn review_captured_materials() -> Result<()> {
         let id = env::var(key)?;
         tag(Mode::World, std::slice::from_ref(&id))?;
         let dir = target.join(format!("r10-native-{id}"));
-        ensure!(runs.insert(id), "三轮必须使用不同标识");
+        ensure!(runs.insert(id), "three distinct run IDs required");
         let (name, _, _) = route(mode);
         let build = files::receipt(&dir)?;
         if builds.is_none() {
@@ -146,7 +148,7 @@ fn review_captured_materials() -> Result<()> {
         let identity = files::identity(build.clone())?;
         ensure!(
             builds.get_or_insert_with(|| identity.clone()) == &identity,
-            "三轮构建不一致"
+            "capture builds differ"
         );
         let _guards = files::guard(mode, &dir)?;
         let raw = world::read(&dir.join(format!("{name}.json")), 1 << 20)?;
@@ -156,11 +158,11 @@ fn review_captured_materials() -> Result<()> {
             Mode::Demo => audit::verify(&dir, &mut report),
             Mode::Menu => menu::verify(&dir, &mut report),
             Mode::World => world::verify(&dir, &mut report),
-            Mode::Industry => bail!("工业沙盒须独立复核"),
-            Mode::Utility => bail!("生存供水供电须独立复核"),
+            Mode::Industry => bail!("review the industrial sandbox independently"),
+            Mode::Utility => bail!("review survival utilities independently"),
             Mode::Station => bail!("station runs require a separate review"),
         }
-        .with_context(|| format!("重审 {name}"))?;
+        .with_context(|| format!("review {name}"))?;
         let stdout = world::read(&dir.join("stdout.log"), 16 << 20)?;
         check_review(mode, &raw, &report, &stdout)?;
         println!(

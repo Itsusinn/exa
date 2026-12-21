@@ -1,4 +1,4 @@
-//! 将每次输入后的面板、捕获和作用域带到下一帧，单独处理异步进出世界。
+//! Carry panel, capture and scope across frames. Handle asynchronous entry and exit separately.
 use super::*;
 
 pub(super) fn scope(v: &Value) -> Result<u64> {
@@ -6,7 +6,7 @@ pub(super) fn scope(v: &Value) -> Result<u64> {
         .as_str()
         .and_then(|s| s.strip_prefix("Scope("))
         .and_then(|s| s.strip_suffix(')'))
-        .context("缺少作用域")?
+        .context("missing scope")?
         .parse::<u64>()?;
     ensure!(n > 0 && v == &format!("Scope({n})"));
     Ok(n)
@@ -149,8 +149,8 @@ impl State {
         }
         self.scope = scope(&f["after_scope"])?;
         ensure!(self.scope >= before && (!world || panel == after || self.scope > before));
-        let running = f["local_running"].as_bool().context("本地服状态")?;
-        let connected = f["connected"].as_bool().context("连接状态")?;
+        let running = f["local_running"].as_bool().context("local server state")?;
+        let connected = f["connected"].as_bool().context("connection state")?;
         let generation = match flow {
             "Entering" => {
                 ensure!(running && (f["source"].is_null() || connected && f["source"] == round));
@@ -186,7 +186,7 @@ impl State {
                 ensure!(d["devices"] == 0 && d["glyphs"] == 0 && d["rows"] == json!([]));
             }
         } else if f["stage"] != "Enter" {
-            ensure!(ready(f), "近区、表面或 ACK 未就绪");
+            ensure!(ready(f), "near terrain, surface or ACK not ready");
         }
         self.flow = next;
         self.panel = after;

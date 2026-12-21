@@ -2,11 +2,11 @@ use super::{Result, Value, LARGE};
 use anyhow::ensure;
 use serde_json::json;
 
-// 从菜单左列找有文字的横向色块。不能靠背景、标志、焦点描边或底部提示通过。
+// Require filled text buttons on the left. Ignore scenery, logo, focus outlines and footer.
 pub(super) fn controls(rgba: &[u8], [w, h]: [u32; 2], name: &str) -> Result<Value> {
     let width = w as usize;
     let left = width * 8 / 100;
-    // 普通与安静按钮在悬停时共用一种底色，主按钮则变成浅色。
+    // Regular and quiet buttons share the hover fill. The primary button becomes lighter.
     let colors = [
         [226, 183, 114],
         [35, 46, 48],
@@ -24,7 +24,7 @@ pub(super) fn controls(rgba: &[u8], [w, h]: [u32; 2], name: &str) -> Result<Valu
                 .iter()
                 .filter(|p| (0..3).all(|c| p[c].abs_diff(rgb[c]) <= 1))
                 .count();
-            // 浅色悬停底应贯穿按钮中段，排除同色空心标志。
+            // Require pale hover fill across the button centre to exclude hollow logos.
             if fill >= 120 && (i != 4 || pixels[120..180].iter().all(|p| p[..3] == rgb)) {
                 *length += 1;
                 *ink += pixels[7..120]
@@ -52,7 +52,7 @@ pub(super) fn controls(rgba: &[u8], [w, h]: [u32; 2], name: &str) -> Result<Valu
     main.extend(light);
     let middle = h as usize / 2;
     let notes = |from: usize, to: usize, danger: bool| {
-        // 只取按钮之间的中央区，避免白色焦点框充当说明文字。
+        // Sample only between buttons so a white focus border cannot impersonate body text.
         let gap = (to - from) / 3;
         rgba.chunks_exact(width * 4)
             .take(to - gap)
@@ -78,7 +78,7 @@ pub(super) fn controls(rgba: &[u8], [w, h]: [u32; 2], name: &str) -> Result<Valu
                 && (dark.contains(&d) || hover.contains(&d))
         }
         ("single.png", &[a], &[b, c]) => {
-            // 沙盒、生存、返回之间分别应有长说明和橙红色的永久死亡提示。
+            // Expect long instructions and an orange permanent-death warning between the three actions.
             a + 50 < middle
                 && a < b
                 && b < c
@@ -110,8 +110,8 @@ pub(super) fn controls(rgba: &[u8], [w, h]: [u32; 2], name: &str) -> Result<Valu
         }
         _ => false,
     };
-    ensure!(valid, "控件色带或文字不足 {bands:?}");
-    // M5d 右罐采样点，避开界面列与水面。检查同一罐壁上方亮、下方暗。
+    ensure!(valid, "insufficient control bands or text {bands:?}");
+    // Sample the right tank away from the sidebar and water. Its upper wall should be brighter.
     let green = |y: u32| {
         let start = y * h / 800;
         let x = 1020 * w / 1280;
@@ -123,11 +123,11 @@ pub(super) fn controls(rgba: &[u8], [w, h]: [u32; 2], name: &str) -> Result<Valu
     };
     let sun = green(420);
     let shadow = green(472);
-    ensure!(sun > shadow + 30, "罐壁明暗异常 {sun}/{shadow}");
+    ensure!(sun > shadow + 30, "unexpected tank shading {sun}/{shadow}");
     Ok(json!({"primary":main,"rows":rows,"dark":dark,"hover":hover,"sun":sun,"shadow":shadow}))
 }
 
-// 两次相同首页布局只比较远离文字的区域。沿用 M5d 的 RGB 通道差和静止塔身对照。
+// Compare both home frames away from text. Use M5d channel differences and the stationary tower as a control.
 pub(super) fn motion(a: &[u8], b: &[u8]) -> Result<Value> {
     let changed = |[x, y, right, bottom]: [usize; 4]| {
         (y..bottom)
@@ -140,7 +140,7 @@ pub(super) fn motion(a: &[u8], b: &[u8]) -> Result<Value> {
     let tower = changed([800, 0, 975, 320]);
     ensure!(
         river > 100 && plants > 100 && tower == 0,
-        "河面 {river}、草木 {plants} 或塔身 {tower} 变化异常"
+        "unexpected motion in river {river}, plants {plants} or tower {tower}"
     );
     Ok(json!({"river":river,"plants":plants,"tower":tower}))
 }

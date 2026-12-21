@@ -75,9 +75,9 @@ fn rejects_unbounded_duplicate_or_ambiguous_events() {
         .unwrap());
 }
 
-// 只读本树已完成的实窗原件。在内存中逐项改一处，防止“失败”来自另一处损坏。
+// Read completed captures in this tree. Mutate one field at a time to isolate the reason for rejection.
 #[test]
-#[ignore = "需要本次 native-world 实窗证据"]
+#[ignore = "requires native-world window evidence"]
 fn review_captured_world() -> Result<()> {
     let id = std::env::var("EXA_R10_WORLD_ID")?;
     super::super::tag(super::super::Mode::World, std::slice::from_ref(&id))?;
@@ -149,8 +149,8 @@ fn review_captured_world() -> Result<()> {
             Some(row)
         });
         let rejected = route::timeline(rows, &result, &report).is_err();
-        ensure!(changed && rejected, "未拒绝 {stage} {key}");
-        println!("拒绝 {stage} {key}");
+        ensure!(changed && rejected, "mutation accepted for {stage} {key}");
+        println!("rejected {stage} {key}");
     }
     let mut wrong = result.clone();
     wrong["connected"] = json!(true);
@@ -163,7 +163,7 @@ fn review_captured_world() -> Result<()> {
         })
     });
     ensure!(route::timeline(rows, &wrong, &report).is_err());
-    println!("拒绝同步伪造的退出状态");
+    println!("rejected jointly forged exit states");
     for (key, value) in [
         ("profile", json!("exa-native-menu-v1")),
         ("mode", json!("native-window")),
@@ -172,7 +172,7 @@ fn review_captured_world() -> Result<()> {
         let mut bad = report.clone();
         bad[key] = value;
         ensure!(route::timeline(log(text), &result, &bad).is_err());
-        println!("拒绝 {key}");
+        println!("rejected {key}");
     }
     for source in SHOTS {
         let bytes = read(&out.join(source), 8 << 20)?;

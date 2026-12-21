@@ -9,7 +9,7 @@ impl Trace {
             } else {
                 f["layout"]["labels"]
                     .get(target)
-                    .context("缺少点击目标")?
+                    .context("missing click target")?
                     .clone()
             };
             json!({"virtual":"left-down","pixel":pixel,"target":target,
@@ -30,7 +30,7 @@ impl Trace {
                 "Tab" | "Digit(9)" | "Enter" | "Escape" => json!({
                     "virtual":"key","key":event,"edges":["down","up"],"ui_consumed":f["after_consumes"]
                 }),
-                _ => anyhow::bail!("未知测试输入"),
+                _ => anyhow::bail!("unknown test input"),
             }
         };
         let pause = event == "Escape" && f["after_panel"] == "None";
@@ -52,7 +52,10 @@ impl Trace {
         };
         expected["capture"] = json!(if captured { "Captured" } else { "Free" });
         expected["scope"] = batch["scope"].clone();
-        ensure!(&expected == batch, "输入与布局、控制权或批次不符");
+        ensure!(
+            &expected == batch,
+            "input differs from layout, scope or batch"
+        );
         Ok(())
     }
 }

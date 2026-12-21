@@ -1,4 +1,4 @@
-//! 合成笔画反例，不以真实字体或截图为测试依赖。
+//! Synthetic stroke tests require no installed font or screenshot.
 use super::*;
 
 fn draw(n: u8, offset: [usize; 2], omit: impl Fn(usize, usize) -> bool) -> Vec<u8> {

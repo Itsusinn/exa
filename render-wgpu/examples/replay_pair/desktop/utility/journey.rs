@@ -1,4 +1,4 @@
-//! 严格按玩家可见的操作推进，不能用空等待替代点击或确认。
+//! Follow visible actions. Idle frames cannot replace clicks or confirmations.
 use super::*;
 
 #[cfg(test)]
@@ -41,7 +41,9 @@ impl Review<'_> {
             self.device = 0;
         }
         loop {
-            let blocked = self.f["after_consumes"].as_bool().context("页面屏障")?;
+            let blocked = self.f["after_consumes"]
+                .as_bool()
+                .context("panel transition barrier")?;
             self.show("Capture")?;
             if input::available(&self.f, blocked)? {
                 break;
@@ -56,7 +58,7 @@ impl Review<'_> {
             1 => [29.5, 110.5, 30.5],
             3 => [31.5, 110.5, 30.5],
             4 => [33., 111.5, 31.],
-            _ => anyhow::bail!("意外检查目标"),
+            _ => anyhow::bail!("unexpected inspection target"),
         };
         self.log.batch(|row| {
             let mut e = input::motion(&mut self.view, point, row)?;
@@ -72,7 +74,7 @@ impl Review<'_> {
         self.show(stage)
     }
 
-    // 只读刚消费的呈现行时间。变框不重启计时，三连框可以跨过时间门槛。
+    // Use the consumed presentation timestamp. Geometry changes do not reset the timer and stable frames can straddle the threshold.
     fn wait_stable<const N: usize>(&mut self, stage: &str, labels: [&str; N]) -> Result<()> {
         let mut first = None;
         let mut previous = None;
@@ -82,7 +84,7 @@ impl Review<'_> {
             let now = self.log.us;
             let elapsed = now
                 .checked_sub(*first.get_or_insert(now))
-                .context("下翻呈现时间回退")?;
+                .context("page-down presentation time regressed")?;
             if stage == "MaxPage" {
                 panel::claim_amount(&self.f, 1)?;
             }
@@ -99,10 +101,10 @@ impl Review<'_> {
                 return Ok(());
             }
         }
-        anyhow::bail!("{stage} 下翻后 256 帧内文字框未稳定")
+        anyhow::bail!("{stage} bounds failed to settle within 256 frames of page-down")
     }
 
-    // 翻页只取决于缺电原图对应的完整文字框，不根据 DPI 或后续输入猜测。
+    // Page only if the shortage capture lacks the complete control. Ignore DPI and later inputs.
     fn reject_batch(&mut self) -> Result<()> {
         ensure!(self.f["readback"] == true && self.f["png"] == "shortage.png");
         ensure!(self.f["stage"] == "Shortage" && !self.has("rejected"));
@@ -125,7 +127,7 @@ impl Review<'_> {
         self.press("整批领取 64 份饮用水", "Rejected")
     }
 
-    // 首次释放把焦点交给 +1。只允许下一帧的同一检查页激活一次原焦点。
+    // The first release focuses +1. Activate it once on the same inspection page in the next frame.
     fn select_three(&mut self) -> Result<()> {
         ensure!(self.f["readback"] == true && self.f["png"] == "produced.png");
         self.book.settled(3)?;
@@ -147,7 +149,7 @@ impl Review<'_> {
             self.key("PageDown")?;
             self.wait_stable("Details", ["moles", "energy"])?;
         }
-        // 预约帧已经计入等待上限。唯一回读必须紧邻预约帧，不另等稳定。
+        // The reservation counts toward the wait limit. Read back immediately without waiting again.
         let boxes = &self.f["layout"]["boxes"];
         let armed = [boxes["moles"].clone(), boxes["energy"].clone()];
         self.shot(9)?;
@@ -229,7 +231,11 @@ impl Review<'_> {
                 break;
             }
         }
-        let facts = &self.last.as_ref().context("停服时无在线记录")?.facts;
+        let facts = &self
+            .last
+            .as_ref()
+            .context("no online record at shutdown")?
+            .facts;
         self.book.stop(&self.f, facts)?;
         self.stops
             .push(json!({"present":self.log.frames,"manifest_bytes":self.f["manifest_bytes"]}));

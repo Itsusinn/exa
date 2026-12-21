@@ -1,4 +1,4 @@
-//! CPU 反例仅构造内存数据，不生成可启动的世界或替代实录。
+//! Build negative cases in memory without creating a playable world or replacement capture.
 use super::*;
 use ledger::{Balance, Book};
 use stream::Stream;
@@ -254,9 +254,9 @@ fn refuses_mixed_archive_and_wrong_mode() -> Result<()> {
         for i in [11, 61, 99, 137, 139, 142, end, end + 39, data.len() - 5] {
             let mut wrong = data.clone();
             wrong[i] ^= 1;
-            assert!(archive::manifest(&wrong, phase).is_err(), "偏移 {i}");
+            assert!(archive::manifest(&wrong, phase).is_err(), "offset {i}");
         }
-        // 数量不变，替换成同一区域中另一个未出现的列也必须拒绝。
+        // Reject an unseen column in the same region even if the count matches.
         let mut shifted = data.clone();
         shifted[141] = (start_x + width) as u8;
         assert!(archive::manifest(&shifted, phase).is_err());

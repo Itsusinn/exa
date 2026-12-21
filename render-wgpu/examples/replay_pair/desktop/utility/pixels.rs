@@ -1,4 +1,4 @@
-//! 不读摘要。按仪表图解、可见字框、损耗色和成品数字核对截图。
+//! Check diagrams, visible text bounds, loss colour and output digits without using hashes.
 use super::*;
 
 fn rect(v: &Value) -> Result<[f64; 4]> {
@@ -32,7 +32,7 @@ fn text(bytes: &[u8], bounds: &Value) -> Result<usize> {
             ink += usize::from(light > 110);
         }
     }
-    ensure!(ink > 5 && max > min + 45, "文字框中没有明显笔画");
+    ensure!(ink > 5 && max > min + 45, "insufficient text contrast");
     Ok(ink)
 }
 
@@ -48,7 +48,7 @@ fn color(bytes: &[u8], bounds: &Value, rgb: [u8; 3]) -> Result<usize> {
 }
 
 fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
-    let scale = shot["ppp"].as_f64().context("画面倍率")?;
+    let scale = shot["ppp"].as_f64().context("image scale")?;
     ensure!((0.8..=1.5).contains(&scale));
     let slot = number(shot, "slot")?;
     ensure!(slot < 9);
@@ -66,7 +66,10 @@ fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
                 })
                 .count();
         }
-        ensure!((*count >= 30) == (i as u64 == slot), "快捷栏选格不符");
+        ensure!(
+            (*count >= 30) == (i as u64 == slot),
+            "incorrect hotbar selection"
+        );
     }
     let mut palette = std::collections::BTreeSet::new();
     for row in region(bytes, &json!([80, 160, 1200, 560]))?.step_by(7) {
@@ -76,7 +79,7 @@ fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
     Ok(json!({"edges":edges,"colors":palette.len()}))
 }
 
-// 「饮用水　可取 N 份」的数字左右各有空格。先定位字形，再独立识别笔画。
+// Spaces isolate the claimable water count. Locate the glyph before inspecting strokes.
 fn digit(bytes: &[u8], bounds: &Value) -> Result<u8> {
     let rows: Vec<_> = region(bytes, bounds)?.collect();
     let light = |x: usize, y: usize| rows[y][x][0].min(rows[y][x][1]);
@@ -84,20 +87,20 @@ fn digit(bytes: &[u8], bounds: &Value) -> Result<u8> {
     let h = rows.len();
     let middle = w * 4 / 5;
     let blank = |x: &usize| (0..h).all(|y| light(*x, y) <= 120);
-    let left = (0..middle).rev().find(blank).context("数字左侧")? + 1;
-    let right = (middle + 1..w).find(blank).context("数字右侧")?;
+    let left = (0..middle).rev().find(blank).context("left digit edge")? + 1;
+    let right = (middle + 1..w).find(blank).context("right digit edge")?;
     let width = right - left;
     ensure!(width >= 7 && (5 * w..=8 * w).contains(&(100 * width)));
     ensure!((158 * w..=163 * w).contains(&(100 * (left + right))));
     let marked = |y: &usize| (left..right).any(|x| light(x, *y) > 120);
-    let top = (0..h).find(marked).context("数字顶部")?;
-    let bottom = (0..h).rev().find(marked).context("数字底部")?;
+    let top = (0..h).find(marked).context("top digit edge")?;
+    let bottom = (0..h).rev().find(marked).context("bottom digit edge")?;
     let height = bottom - top + 1;
     ensure!((55 * h..=73 * h).contains(&(100 * height)));
     ensure!((90 * h..=110 * h).contains(&(100 * (top + bottom + 1))));
-    ensure!((top..=bottom).all(|y| marked(&y)), "数字笔画断裂");
+    ensure!((top..=bottom).all(|y| marked(&y)), "broken digit stroke");
 
-    // 按相对高度检查上下弧及两侧竖笔。灰边不能单独构成笔画。
+    // Check arcs and vertical strokes by relative height. Grey edges alone cannot form a stroke.
     let band = |a: usize, b: usize| top + height * a / 100..=top + height * b / 100;
     let strong = |y, a, b| (a..b).filter(|&x| light(x, y) >= 175).count();
     for cap in [band(0, 20), band(80, 99)] {
@@ -116,7 +119,7 @@ fn digit(bytes: &[u8], bounds: &Value) -> Result<u8> {
     let lower_left = side(65, 73, left, left + edge)?;
     ensure!(side(65, 73, right - edge, right)?);
 
-    // 只读中央窄带，避开 0 的左右竖笔。孤点、残缺横笔或相互矛盾的特征均拒绝。
+    // Use a narrow central band to avoid the sides of zero. Reject specks, partial bars and conflicting features.
     let core = left + edge..right - edge;
     let hollow = band(36, 56).all(|y| core.clone().all(|x| light(x, y) <= 120));
     let bar = band(36, 56)
@@ -127,7 +130,7 @@ fn digit(bytes: &[u8], bounds: &Value) -> Result<u8> {
         (true, true, true, true, false) => Ok(0),
         (false, true, false, false, true) => Ok(3),
         (true, false, true, false, true) => Ok(6),
-        _ => anyhow::bail!("成品份数笔画不符"),
+        _ => anyhow::bail!("incorrect output digit strokes"),
     }
 }
 
@@ -152,25 +155,26 @@ fn diagram(bytes: &[u8], boxes: &Value, scale: f64, label: &str, water: bool) ->
         for offset in [-18., -6., 6., 18.] {
             ensure!(
                 color(bytes, &patch(offset, 23., 3.), GOOD)? > 24,
-                "缺少滤芯"
+                "missing filter"
             );
         }
     } else {
         ensure!(
             color(bytes, &patch(0., 16., 28.), ACCENT)? > 40,
-            "缺少发电标志"
+            "missing power symbol"
         );
     }
     Ok(())
 }
 
 pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
-    let scale = shot["ppp"].as_f64().context("倍率")?;
+    let scale = shot["ppp"].as_f64().context("scale")?;
     ensure!((0.8..=1.5).contains(&scale));
     let b = &shot["boxes"];
     let mut result = json!({});
     for &key in panel::labels(name)? {
-        result["ink"][key] = json!(text(bytes, &b[key]).with_context(|| format!("不可见 {key}"))?);
+        result["ink"][key] =
+            json!(text(bytes, &b[key]).with_context(|| format!("invisible {key}"))?);
     }
     if name == "hud.png" {
         result["toolbar"] = toolbar(bytes, shot)?;
@@ -182,12 +186,12 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
         if let Some(bounds) = b.get(key) {
             ensure!(
                 color(bytes, bounds, DANGER)? > 12,
-                "损耗或拒绝信息缺少警告色"
+                "missing warning colour on loss or rejection"
             );
         }
     }
-    // 交互行的文本宽度也必须吻合，防止把更短或更长的按钮当作同一批操作。
-    for (key, bounds) in b.as_object().context("布局")? {
+    // Match label width to reject a different batch button.
+    for (key, bounds) in b.as_object().context("layout")? {
         if key.starts_with("整批领取 ")
             || matches!(
                 key.as_str(),
@@ -209,7 +213,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
             let w = (u - x).min(18. * scale) * 0.8;
             text(bytes, &json!([x, y, x + w, v]))?;
             text(bytes, &json!([u - w, y, u, v]))?;
-            // 按钮独占一行。空白处不能有越过字框的白色笔画。
+            // The button owns the row. Reject white strokes outside the label.
             let right = (u + 20. * scale).min(1280.);
             if right > u + 3. * scale {
                 ensure!(
@@ -218,7 +222,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
                         &json!([u + 3. * scale, y, right, v]),
                         [241, 240, 233]
                     )? < 4,
-                    "按钮文字长度不符"
+                    "unexpected button label length"
                 );
             }
         }
@@ -237,7 +241,10 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
             result["servings"] = json!(number);
             let [x, y, _, _] = rect(&b["设备检查"])?;
             let warnings = color(bytes, &json!([x, y, 1280. - x, 800. - y]), DANGER)?;
-            ensure!((warnings > 12) == (name == "rejected.png"), "拒绝提示错位");
+            ensure!(
+                (warnings > 12) == (name == "rejected.png"),
+                "misplaced rejection message"
+            );
         }
         "fuel.png" | "loaded.png" | "reopen.png" => {
             let label = if name == "loaded.png" {
@@ -254,7 +261,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
                     &json!([u + 2. * scale, y, u + 28. * scale, v]),
                     [241, 240, 233]
                 )? < 4,
-                "燃料余额长度不符"
+                "incorrect fuel balance width"
             );
             let warn = &b["弃置燃料…"];
             if !warn.is_null() {
@@ -266,7 +273,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
                         &json!([left, top - 45. * scale, x + 200. * scale, top]),
                         DANGER
                     )? > 12,
-                    "弃置提示位置不符"
+                    "misplaced discard prompt"
                 );
             }
         }
@@ -280,7 +287,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
                     &json!([x, v + 12. * scale, x + 230. * scale, bottom]),
                     [241, 240, 233]
                 )? < 8,
-                "排空确认已显示详情"
+                "drain confirmation already shows details"
             );
         }
         "details.png" => {
@@ -289,7 +296,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
             ensure!(top + 1. >= bottom);
         }
         "discard.png" => ensure!(color(bytes, &b["summary"], DANGER)? > 30),
-        _ => anyhow::bail!("未知检查页画面"),
+        _ => anyhow::bail!("unknown inspection image"),
     }
     Ok(result)
 }

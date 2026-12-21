@@ -57,9 +57,9 @@ fn menu_is_never_terrain_and_demo_needs_both_draws() {
     let audit = json!({"before":{"present":11,"solid":8},"after":{"present":29,"solid":7}});
     let text = log(&[marker(DEMO[0], 11, 8), marker(DEMO[1], 29, 7)]);
     frames(Mode::Demo, &audit, &text).unwrap();
-    frames(Mode::Menu, &audit, "照片材质已安装\n").unwrap();
+    frames(Mode::Menu, &audit, "photo materials installed\n").unwrap();
     assert!(frames(Mode::Menu, &audit, &text).is_err());
-    assert!(frames(Mode::Demo, &audit, "照片材质已安装\n").is_err());
+    assert!(frames(Mode::Demo, &audit, "photo materials installed\n").is_err());
     for bad in [
         text.replace("before.png", "after.png"),
         text.replace("after.png", "home.png"),
@@ -95,7 +95,7 @@ fn binds_the_run_to_its_command_build_and_recomputed_outcome() -> Result<()> {
     for (key, value) in [
         ("passed", json!(false)),
         ("exit", json!(1)),
-        ("error", json!("失败")),
+        ("error", json!("failed")),
         ("desktop", json!("Default")),
         ("run", json!("other")),
         ("build", json!({})),

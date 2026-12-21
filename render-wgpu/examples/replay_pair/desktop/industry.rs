@@ -1,4 +1,4 @@
-//! 工业沙盒实窗独立审核。只从本轮固定路径读取文件。
+//! Independently audit an industrial sandbox window using fixed paths for this run.
 use super::{audit, records, sha256, world::read, ADAPTER};
 use anyhow::{ensure, Context, Result};
 use records::number;
@@ -53,11 +53,14 @@ fn document(trays: u64) -> Value {
     }})
 }
 
-// 文件只在进程退出后读取。帧内的异步保存回执另按呈现顺序核验。
+// Read files only after exit. Validate asynchronous save receipts separately in presentation order.
 pub(super) fn saved_design(user: &Path, trays: u64) -> Result<Value> {
     let bytes = read(&user.join("column-design.json"), 65536)?;
     let doc = records::parse(std::str::from_utf8(&bytes)?)?;
-    ensure!(doc == document(trays), "落盘设计与保存时的参数不一致");
+    ensure!(
+        doc == document(trays),
+        "saved design differs from submitted parameters"
+    );
     Ok(json!({"bytes":bytes.len(),"sha256":sha256(&bytes),"trays":trays}))
 }
 
@@ -68,7 +71,7 @@ fn designs(saved: &Value, changed: &Value, imported: &Value, applied: &Value) ->
     ensure!(changed == &document(trays + 1)["design"]);
     ensure!(
         imported == saved && applied == imported,
-        "设计未恢复或未应用"
+        "design was not restored or applied"
     );
     Ok(trays)
 }
@@ -85,7 +88,7 @@ pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
     let mut hashes = std::collections::BTreeSet::new();
     for name in SHOTS {
         let hash = sha256(&read(&out.join(name), 8 << 20)?);
-        ensure!(hashes.insert(hash.clone()), "重复使用截图 {name}");
+        ensure!(hashes.insert(hash.clone()), "duplicate screenshot {name}");
         report["sha256"][name] = json!(hash);
     }
     let mut review = route::timeline(&events, &result, report)?;
@@ -95,7 +98,7 @@ pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
         ensure!(report["sha256"][name] == sha256(&png));
         let rgba = audit::pixels(&png, SIZE)?;
         review["pixels"][name] = pixels::check(&rgba, name, &review["shots"][name])
-            .with_context(|| format!("工业画面 {name}"))?;
+            .with_context(|| format!("industrial image {name}"))?;
     }
     report["audit"] = review;
     Ok(())

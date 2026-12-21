@@ -1,4 +1,4 @@
-//! 批次必须匹配审核路线指定的操作。点击使用前一帧实际移动到的位置。
+//! Match each batch to the prescribed action. Click at the previous frame's actual hover point.
 use super::*;
 
 #[derive(Default)]
@@ -18,9 +18,11 @@ impl Command {
             (Self::Before, Some("Slash"), false) => Self::Slash,
             (Self::Slash, None, true) if event["text"] == "industry kit" => Self::Typed,
             (Self::Typed, Some("Enter"), false) => Self::Sent,
-            (_, Some("Slash" | "Enter"), _) | (_, _, true) => anyhow::bail!("命令输入异常"),
+            (_, Some("Slash" | "Enter"), _) | (_, _, true) => {
+                anyhow::bail!("invalid command input")
+            }
             (Self::Before | Self::Sent, _, _) => return Ok(()),
-            _ => anyhow::bail!("命令中途出现其他输入"),
+            _ => anyhow::bail!("unexpected input within the command"),
         };
         Ok(())
     }
@@ -53,10 +55,10 @@ impl Pointer {
     }
 
     pub fn down(&mut self, layout: &Value, target: &'static str) -> Result<Value> {
-        let (name, point) = self.hover.take().context("未移动到目标")?;
+        let (name, point) = self.hover.take().context("pointer missed target")?;
         ensure!(name == target && self.held.is_none());
         let current = center(layout, target)?;
-        ensure!(close(point, current), "按下前目标发生位移");
+        ensure!(close(point, current), "target moved before press");
         self.held = Some(target);
         let used = target != "视角";
         Ok(json!({"virtual":"left-down","pixel":point,"target":target,
@@ -64,13 +66,13 @@ impl Pointer {
     }
 
     pub fn up(&mut self, target: &str) -> Result<Value> {
-        ensure!(self.held.take() == Some(target), "释放与按下不配对");
+        ensure!(self.held.take() == Some(target), "unpaired release");
         Ok(json!({"virtual":"left-up","target":target}))
     }
 }
 
 fn close(a: [f64; 2], b: [f64; 2]) -> bool {
-    // 布局和物理坐标来自 f32，容差只覆盖中心求和的舍入。
+    // Both coordinates are f32. Allow only rounding from centre addition.
     a.into_iter().zip(b).all(|(x, y)| (x - y).abs() < 0.0002)
 }
 
@@ -90,8 +92,8 @@ pub(super) fn motion(last: &mut Option<[f64; 2]>, point: [f32; 3], row: &Value) 
     ensure!(serde_json::from_value::<[f32; 3]>(row["point"].clone())? == point);
     let eye = serde_json::from_value::<[f32; 3]>(row["eye"].clone())?;
     ensure!(eye.into_iter().chain(point).all(f32::is_finite));
-    let az = row["yaw"].as_f64().context("相机方位")?;
-    let el = row["pitch"].as_f64().context("相机俯仰")?;
+    let az = row["yaw"].as_f64().context("camera yaw")?;
+    let el = row["pitch"].as_f64().context("camera pitch")?;
     let tau = std::f64::consts::TAU;
     ensure!((0.0..tau).contains(&az) && el.abs() <= 1.450001);
     if let Some([a, b]) = *last {
@@ -102,8 +104,8 @@ pub(super) fn motion(last: &mut Option<[f64; 2]>, point: [f32; 3], row: &Value) 
     ensure!(x.hypot(z).hypot(y) > 0.);
     let yaw = x.atan2(-z);
     let pitch = y.atan2(x.hypot(z));
-    let dx = row["dx"].as_f64().context("水平转向")?;
-    let dy = row["dy"].as_f64().context("垂直转向")?;
+    let dx = row["dx"].as_f64().context("horizontal motion")?;
+    let dy = row["dy"].as_f64().context("vertical motion")?;
     ensure!((az + dx * 0.0025 - yaw).abs() < 1e-5);
     ensure!((el - dy * 0.0025 - pitch).abs() < 1e-5);
     *last = Some([yaw.rem_euclid(tau), pitch.clamp(-1.45, 1.45)]);
@@ -113,7 +115,7 @@ pub(super) fn motion(last: &mut Option<[f64; 2]>, point: [f32; 3], row: &Value) 
     )
 }
 
-/// 关页时的阻挡可以延续到新的布局帧。首个可输入帧必须立即进入悬停。
+/// A closed panel may block the next layout. Hover on the first interactive frame.
 pub(super) fn available(f: &Value, blocked: bool) -> Result<bool> {
     let l = &f["layout"];
     ensure!(l["panel"] == "None" && l["consumes"] == blocked);

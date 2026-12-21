@@ -1,4 +1,4 @@
-//! 独立计算每笔操作的期望余额。请求与回执分开推进，等待帧不重复计数。
+//! Calculate the balance of each operation. Advance requests and receipts separately and count each once.
 use super::*;
 
 pub(super) const TARGETS: [u64; 8] = [1, 3, 1, 3, 3, 1, 1, 4];
@@ -21,7 +21,7 @@ fn status(n: usize, pending: bool) -> Value {
 }
 
 impl Book {
-    // 首次成功帧记录时刻和序号，后续重复显示不能推迟结算或新增回执。
+    // Keep the first success time and sequence. Repeated display cannot delay settlement or create receipts.
     pub fn sample(
         &mut self,
         frame: &Value,
@@ -47,9 +47,12 @@ impl Book {
             let elapsed = s
                 .tick
                 .checked_sub(number(receipt, "tick")?)
-                .context("回执时钟回退")?;
+                .context("receipt clock regressed")?;
             if elapsed >= 7 {
-                ensure!(n >= self.received, "回执后设备和背包仍未落账");
+                ensure!(
+                    n >= self.received,
+                    "device and inventory still unsettled after receipt"
+                );
             }
         }
         Ok(())
@@ -71,10 +74,10 @@ impl Book {
         if self.received < n {
             return Ok(true);
         }
-        let last = self.receipts.last().context("未记录首次回执")?;
+        let last = self.receipts.last().context("missing first receipt")?;
         Ok(tick
             .checked_sub(number(last, "tick")?)
-            .context("权威时刻回退")?
+            .context("authoritative clock regressed")?
             < 7)
     }
 
@@ -84,12 +87,12 @@ impl Book {
         Ok(json!(self.receipts))
     }
 
-    // 只有审核路线指定的提交帧才能产生 pending。取消、拒绝、展开详情均不能提交。
+    // Only designated commits can become pending. Cancellation, rejection and detail expansion cannot submit.
     pub fn dispatch(&mut self, device: u64, after: &Value) -> Result<()> {
         ensure!(self.sent == self.received && TARGETS.get(self.sent) == Some(&device));
         ensure!(
             after == &status(self.sent + 1, true),
-            "提交后没有对应的本人请求"
+            "missing matching local request after submission"
         );
         self.sent += 1;
         Ok(())
@@ -102,13 +105,16 @@ impl Book {
         }
         ensure!(
             current == &status(self.sent, self.received < self.sent),
-            "请求或回执错序"
+            "request or receipt out of order"
         );
         Ok(first)
     }
 
     pub fn settled(&self, n: usize) -> Result<()> {
-        ensure!(self.sent == n && self.received == n, "请求或回执数不符");
+        ensure!(
+            self.sent == n && self.received == n,
+            "request or receipt count mismatch"
+        );
         Ok(())
     }
 
@@ -116,7 +122,10 @@ impl Book {
         ensure!(state.step()? == n);
         ensure!(n <= self.sent && self.sent - n <= 1);
         let claimed = if n >= 4 { 3 } else { 0 };
-        let made = state.reserve.checked_add(claimed).context("份数溢出")?;
+        let made = state
+            .reserve
+            .checked_add(claimed)
+            .context("portion count overflow")?;
         ensure!(made >= self.produced && made <= 6);
         ensure!(n >= 3 || made == 0);
         ensure!(n < 4 || made == 6);
@@ -148,9 +157,12 @@ impl Book {
         Ok(())
     }
 
-    // 由调用方取库存及四台设备的持久字段，排除重开后重建的读数。
+    // The caller supplies inventory and persistent fields for four devices. Exclude regenerated readings.
     pub fn reopened(&self, facts: &Value, authority: &Value) -> Result<()> {
-        ensure!(self.saved.as_ref() == Some(facts), "库存或设备未恢复");
+        ensure!(
+            self.saved.as_ref() == Some(facts),
+            "inventory or equipment not restored"
+        );
         ensure!(number(authority, "source")? > 0 && number(authority, "generation")? > 0);
         ensure!(number(authority, "ack")? > 0);
         ensure!(authority.get("status") == Some(&Value::Null));
@@ -171,7 +183,7 @@ pub(super) struct Balance {
 }
 
 impl Balance {
-    // 先由事实推导已落账步骤，再对照请求序列。允许快照先于回执，反之亦然。
+    // Infer settlement from facts before checking request order. Snapshot and receipt can arrive in either order.
     pub fn step(&self) -> Result<usize> {
         match (self.coal, self.water, self.generator, self.purifier) {
             (2, 0, false, false) => Ok(0),
@@ -183,7 +195,7 @@ impl Balance {
             (1, 3, false, false) if self.fuel > 0 => Ok(6),
             (1, 3, false, false) if self.moles > 0. => Ok(7),
             (1, 3, false, false) => Ok(8),
-            _ => anyhow::bail!("背包和设备开关不对应任何操作阶段"),
+            _ => anyhow::bail!("inventory and device switches match no operation stage"),
         }
     }
 }

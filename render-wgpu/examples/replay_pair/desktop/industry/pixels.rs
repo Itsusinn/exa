@@ -1,4 +1,4 @@
-//! 物理像素独验。框取自已呈现的文字网格，不能仅凭编码计数认定读数可见。
+//! Check pixels in projected text mesh bounds. Encoded glyph counts alone cannot prove visibility.
 use super::*;
 
 pub(super) fn meter_rows(drawing: &Value, id: u64) -> Result<()> {
@@ -6,7 +6,7 @@ pub(super) fn meter_rows(drawing: &Value, id: u64) -> Result<()> {
     ensure!(
         number(drawing, "solid_parts")? > 0 && drawing["calls"][0].as_u64().is_some_and(|n| n > 0)
     );
-    // 空罐没有进料。内半径扣除 0.1 m，顶部保留 0.2 m，液位低于出口。
+    // No feed. Subtract 0.1 m from the radius and reserve 0.2 m at the top. Level stays below the outlet.
     let capacity = std::f64::consts::PI * 1.4 * 1.4 * 3.8;
     let pressure = 101325_f64 / 1000.;
     let expected = json!([
@@ -16,21 +16,32 @@ pub(super) fn meter_rows(drawing: &Value, id: u64) -> Result<()> {
         [id, "Pressure", format!("绝压  {pressure:.2} kPa")],
         [id, "Range", "显示 0–200 kPa"]
     ]);
-    ensure!(drawing["rows"] == expected, "空罐仪表身份或读数不符");
+    ensure!(
+        drawing["rows"] == expected,
+        "empty tank identity or reading mismatch"
+    );
     ensure!(drawing["labels"] == 5 && number(drawing, "glyphs")? >= 25);
     serde_json::from_value::<[f64; 3]>(drawing["meter"].clone())?;
     Ok(())
 }
 
-// 泵在身后也会提供候选行。按设备身份筛出罐表，再核对实际排版。
+// Pumps behind the camera can supply candidates. Filter by tank ID before checking layout.
 pub(super) fn background(drawing: &Value, meter: &Value, tank: u64, pump: u64) -> Result<()> {
     meter_rows(meter, tank)?;
     ensure!(pump > 0 && tank != pump && drawing["devices"] == 2);
-    let rows = drawing["rows"].as_array().context("背景仪表候选行")?;
+    let rows = drawing["rows"]
+        .as_array()
+        .context("background meter candidates")?;
     ensure!(rows.len() <= 8 && rows.iter().all(|r| r[0] == tank || r[0] == pump));
     let tank_rows: Vec<_> = rows.iter().filter(|r| r[0] == tank).collect();
-    ensure!(json!(tank_rows) == meter["rows"], "背景罐表五行与近看不符");
-    ensure!(drawing["meter"] == meter["meter"], "背景仪表移位");
+    ensure!(
+        json!(tank_rows) == meter["rows"],
+        "background meter rows differ from close-up"
+    );
+    ensure!(
+        drawing["meter"] == meter["meter"],
+        "background meter shifted"
+    );
     ensure!(drawing["labels"] == 5 && drawing["glyphs"] == meter["glyphs"]);
     ensure!(
         number(drawing, "solid_parts")? > 0 && drawing["calls"][0].as_u64().is_some_and(|n| n > 0)
@@ -66,7 +77,7 @@ pub(super) fn meter(bytes: &[u8], bounds: &Value) -> Result<Value> {
     let mut gold = 0;
     let mut dark = 0;
     let mut strokes = 0;
-    // 按罐表的铭牌、液量、体积、绝压、量程分带，跳过两条刻度轨道。
+    // Split the tag, quantity, volume, pressure and range bands around both scale tracks.
     let bands = [(0, 15), (17, 32), (34, 48), (70, 86), (89, 100)];
     let mut ink = [0usize; 5];
     let mut lines = [0usize; 5];
@@ -92,7 +103,10 @@ pub(super) fn meter(bytes: &[u8], bounds: &Value) -> Result<Value> {
             } else {
                 vertical[column] = 0;
             }
-            ensure!(vertical[column] * 4 < height, "竖亮线穿过罐表");
+            ensure!(
+                vertical[column] * 4 < height,
+                "bright vertical line through tank meter"
+            );
             if let Some(index) = band {
                 hits += usize::from(if index == 0 || index == 4 {
                     brass
@@ -110,14 +124,17 @@ pub(super) fn meter(bytes: &[u8], bounds: &Value) -> Result<Value> {
         }
     }
     let area = height * vertical.len();
-    ensure!(dark * 2 > area && red * 50 < area, "仪表底色被遮挡");
+    ensure!(
+        dark * 2 > area && red * 50 < area,
+        "obscured meter background"
+    );
     ensure!(
         ink.iter().all(|&n| n >= 10) && lines.iter().all(|&n| n >= 2),
-        "仪表缺行"
+        "missing meter row"
     );
     ensure!(
         light >= 24 && gold >= 10 && dark >= 100 && strokes >= 4,
-        "仪表缺少可见笔画或底色"
+        "missing visible meter strokes or background"
     );
     Ok(json!({"white":light,"gold":gold,"dark":dark,"stroke_lines":strokes,"rows":ink}))
 }
@@ -136,9 +153,12 @@ pub(super) fn preview(bytes: &[u8], blocked: bool) -> Result<Value> {
     let (body, other) = if blocked { (red, green) } else { (green, red) };
     ensure!(
         colors.into_iter().filter(|&seen| seen).count() >= 32,
-        "预览缺少明暗层次"
+        "flat preview lighting"
     );
-    ensure!(body > 1500 && body > other, "预览颜色与可建造状态不符");
+    ensure!(
+        body > 1500 && body > other,
+        "preview colour inconsistent with placement status"
+    );
     Ok(json!({"red":red,"green":green}))
 }
 
@@ -154,7 +174,7 @@ fn text(bytes: &[u8], bounds: &Value) -> Result<usize> {
             ink += usize::from(light > 110);
         }
     }
-    ensure!(ink > 5 && max > min + 45, "文字框中没有明显笔画");
+    ensure!(ink > 5 && max > min + 45, "insufficient text contrast");
     Ok(ink)
 }
 
@@ -169,7 +189,7 @@ fn color(bytes: &[u8], bounds: &Value, rgb: [u8; 3]) -> Result<usize> {
         .count())
 }
 
-// 规格卡宽 460，左右各留 12。用文字框定位按钮，分段检查文字上下的整条底色。
+// The 460-wide card has 12 units of padding per side. Sample button fills above and below each text segment.
 fn button(bytes: &[u8], label: &Value, left: f64, scale: f64, rgb: [u8; 3]) -> Result<f64> {
     let [x, y, u, v] = rect(label)?;
     ensure!(((x - left) / scale - 8.).abs() <= 1. && u < 640.);
@@ -186,7 +206,7 @@ fn button(bytes: &[u8], label: &Value, left: f64, scale: f64, rgb: [u8; 3]) -> R
             let area = (end.ceil() - start.floor()) * (bottom.ceil() - top.floor());
             ensure!(
                 color(bytes, &strip, rgb)? as f64 >= area * 0.85,
-                "按钮底色不连续"
+                "discontinuous button fill"
             );
         }
     }
@@ -205,10 +225,13 @@ pub(super) fn tower(bytes: &[u8], boxes: &Value, scale: f64) -> Result<()> {
         for j in 0..3 {
             let start = l + step * j as f64;
             let inner = json!([start, top + 3. * scale, start + step, end - 3. * scale]);
-            ensure!(color(bytes, &inner, ACCENT)? >= 8, "塔体参数行缺字");
+            ensure!(
+                color(bytes, &inner, ACCENT)? >= 8,
+                "incomplete column parameters"
+            );
         }
     }
-    // 一行跨过中线也可能让上下两半都有金色，必须另见行间空隙。
+    // A single line can cross the midpoint. Require a clear gap between the two gold lines.
     let gap = json!([l, mid - 3. * scale, r, mid + 3. * scale]);
     let mut blank = 0;
     for line in region(bytes, &gap)? {
@@ -224,7 +247,7 @@ pub(super) fn tower(bytes: &[u8], boxes: &Value, scale: f64) -> Result<()> {
             }
         }
     }
-    ensure!(blank >= 2, "两行塔体参数之间没有间隔");
+    ensure!(blank >= 2, "no gap between column parameter rows");
     let import = button(bytes, &boxes["导入塔体设计"], l, scale, [50; 3])?;
     let apply = button(bytes, &boxes["应用并预览"], l, scale, ACCENT)?;
     ensure!(import > b + 18. * scale && (68.0..=76.).contains(&((apply - import) / scale)));
@@ -245,7 +268,7 @@ fn panel(bytes: &[u8], name: &str, shot: &Value, scale: f64) -> Result<()> {
     ensure!(color(bytes, &boxes[title], [241, 240, 233])? > 50);
     match name {
         "inspect.png" | "control.png" => {
-            // 图解宽 136，罐体轮廓宽 78、高 110。泵中心有金色方向箭头。
+            // The 136-wide diagram contains a 78 by 110 tank outline or a central gold pump arrow.
             let pump = name == "control.png";
             let [_, top, _, _] = rect(&boxes[if pump { "pressure" } else { "liquid" }])?;
             let cx = x + 68. * scale;
@@ -279,7 +302,7 @@ fn panel(bytes: &[u8], name: &str, shot: &Value, scale: f64) -> Result<()> {
 }
 
 fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
-    let scale = shot["ppp"].as_f64().context("画面倍率")?;
+    let scale = shot["ppp"].as_f64().context("image scale")?;
     ensure!((0.8..=1.5).contains(&scale));
     let slot = number(shot, "slot")?;
     ensure!(slot < 9);
@@ -297,7 +320,10 @@ fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
                 })
                 .count();
         }
-        ensure!((*count >= 30) == (i as u64 == slot), "快捷栏选格不符");
+        ensure!(
+            (*count >= 30) == (i as u64 == slot),
+            "incorrect hotbar selection"
+        );
     }
     let mut palette = std::collections::BTreeSet::new();
     for row in region(bytes, &json!([80, 160, 1200, 560]))?.step_by(7) {
@@ -308,7 +334,7 @@ fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
 }
 
 pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
-    let scale = shot["ppp"].as_f64().context("画面倍率")?;
+    let scale = shot["ppp"].as_f64().context("image scale")?;
     ensure!((0.8..=1.5).contains(&scale));
     panel(bytes, name, shot, scale)?;
     let mut sight = [0usize; 2];
@@ -338,22 +364,28 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
         "applied.png" => &["建造规格", "tower", "导入塔体设计", "应用并预览"],
         "pause.png" => &["游戏菜单", "设置", "返回主菜单"],
         "settings.png" => &["设置"],
-        _ => anyhow::bail!("未知截图"),
+        _ => anyhow::bail!("unknown screenshot"),
     };
     let mut result = json!({"sight":sight});
     for &name in labels {
-        let count = text(bytes, &shot["boxes"][name]).with_context(|| format!("文字 {name}"))?;
+        let count = text(bytes, &shot["boxes"][name]).with_context(|| format!("text {name}"))?;
         result["ink"][name] = json!(count);
     }
     match name {
         "hud.png" | "reopen.png" => {
-            ensure!(sight.iter().sum::<usize>() < 5, "未捕获时出现准星");
+            ensure!(
+                sight.iter().sum::<usize>() < 5,
+                "crosshair visible without capture"
+            );
             result["toolbar"] = toolbar(bytes, shot)?;
         }
         "blocked.png" | "valid.png" => {
             let blocked = name == "blocked.png";
             toolbar(bytes, shot)?;
-            ensure!(sight[usize::from(!blocked)] >= 5, "预览准星颜色不符");
+            ensure!(
+                sight[usize::from(!blocked)] >= 5,
+                "incorrect preview crosshair colour"
+            );
             result["preview"] = preview(bytes, blocked)?;
         }
         "meter.png" | "pause.png" | "settings.png" => {
@@ -365,7 +397,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
                 let y = 800. - 68. * scale;
                 ensure!(color(bytes, &json!([320, y - 2., 960, y + 3.]), ACCENT)? < 30);
                 if name == "settings.png" {
-                    // 设置左栏有多行右对齐的金色选项值。
+                    // The settings sidebar contains multiple right-aligned gold values.
                     let mut runs = 0;
                     let mut previous = false;
                     for row in region(bytes, &json!([420, 160, 625, 590]))? {
@@ -381,7 +413,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
                         runs += usize::from(ink && !previous);
                         previous = ink;
                     }
-                    ensure!(runs >= 4, "缺少设置选项");
+                    ensure!(runs >= 4, "missing settings option");
                 }
                 let upper = region(bytes, &json!([96, 56, 375, 142]))?
                     .flatten()
@@ -389,7 +421,7 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
                     .count();
                 ensure!(
                     (upper >= 80) == (name == "settings.png"),
-                    "设置标题区域不符"
+                    "incorrect settings title region"
                 );
                 result["upper"] = json!(upper);
             }

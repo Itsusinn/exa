@@ -12,7 +12,10 @@ mod tests;
 
 fn size(frame: &Value) -> Result<[u32; 2]> {
     let dims: [u32; 2] = serde_json::from_value(frame["size"].clone())?;
-    ensure!(dims.iter().all(|v| (1..=8192).contains(v)), "窗口尺寸无效");
+    ensure!(
+        dims.iter().all(|v| (1..=8192).contains(v)),
+        "invalid window size"
+    );
     Ok(dims)
 }
 
@@ -22,7 +25,7 @@ fn horizontal(a: &Value, b: &Value) -> Result<f64> {
     Ok((x - u).hypot(z - v))
 }
 
-// 虚拟事件发生在对应帧呈现之后。由事件切分连续帧，逐帧核对捕获和位置。
+// Virtual inputs follow presentation. Split frames at inputs to check capture and position.
 fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
     let pid = number(report, "pid")?;
     ensure!(pid > 0 && pid <= u32::MAX as u64);
@@ -30,7 +33,7 @@ fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
         report,
         &json!({"window_pid":pid,"exit":0,"window_exit":0,"timeout":false}),
     )?;
-    let desktop = report["desktop"].as_str().context("桌面名")?;
+    let desktop = report["desktop"].as_str().context("desktop name")?;
     let mut previous = 0;
     let mut rows = Vec::new();
     let mut os = Vec::new();
@@ -38,7 +41,10 @@ fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
     let mut frames = Vec::new();
     for row in log {
         let us = number(row, "us")?;
-        ensure!((previous..90_000_000).contains(&us), "事件时间异常");
+        ensure!(
+            (previous..90_000_000).contains(&us),
+            "invalid event timestamp"
+        );
         previous = us;
         let f = &row["data"];
         if f.as_object().is_some_and(|m| m.len() == 1)
@@ -55,7 +61,10 @@ fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
             markers.push((i, f));
             continue;
         }
-        ensure!(number(f, "present")? == frames.len() as u64 + 1, "呈现断序");
+        ensure!(
+            number(f, "present")? == frames.len() as u64 + 1,
+            "presentation sequence gap"
+        );
         size(f)?;
         ensure!(f["dpi"].as_f64().is_some_and(|v| v > 0.));
         frames.push((i, f));
@@ -63,7 +72,7 @@ fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
     let [(0, start), (1, gpu), (turn, input), (blur, focus), (resize, request), (end, done)] =
         markers[..]
     else {
-        bail!("验收事件缺失、重复或乱序")
+        bail!("missing, duplicate or out-of-order validation event")
     };
     ensure!(
         turn > 2
@@ -72,7 +81,7 @@ fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
             && end > resize + 1
             && end + 1 == rows.len()
             && result == done,
-        "验收阶段缺帧或退出报告不匹配"
+        "missing stage frame or mismatched exit report"
     );
     fields(
         start,
@@ -104,41 +113,47 @@ fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
     let distance = horizontal(&before["body"], &moved["body"])?;
     ensure!(
         distance > 0.2 && horizontal(&before["eye"], &after["eye"])? > 0.2,
-        "角色或相机未移动"
+        "player or camera did not move"
     );
     for key in ["yaw", "pitch"] {
-        let initial = before[key].as_f64().context("初始视角")?;
+        let initial = before[key].as_f64().context("initial view")?;
         ensure!(
-            input[key].as_f64().context("转向")? != initial,
-            "未改变 {key}"
+            input[key].as_f64().context("turn")? != initial,
+            "no change in {key}"
         );
     }
     ensure!(
         number(request, "stationary_ms")? >= 180
             && number(rows[resize], "us")? - number(rows[blur], "us")? >= 180_000,
-        "失焦后静止观察时间不足"
+        "insufficient stationary time after focus loss"
     );
     ensure!(
         size(before)? == [1280, 800]
             && request["request_size"] == json!(RESIZED)
             && size(after)? == RESIZED,
-        "未实际改变窗口尺寸"
+        "window size did not change"
     );
     for (i, f) in frames {
         let shot = i == turn - 1 || i == end - 1;
-        ensure!(f["readback"] == shot, "读回帧不匹配");
+        ensure!(f["readback"] == shot, "readback frame mismatch");
         if shot {
             fields(f, &json!({"near":128,"columns":16,"pending":0}))?;
-            ensure!(number(f, "solid")? > 0, "未绘制近区");
+            ensure!(number(f, "solid")? > 0, "near terrain was not drawn");
         }
         let captured = (turn..resize).contains(&i);
         let expected = if captured { "Captured" } else { "Free" };
-        ensure!(f["capture"] == expected, "第 {i} 行捕获状态错误");
+        ensure!(
+            f["capture"] == expected,
+            "incorrect capture state on line {i}"
+        );
         if i > turn {
             ensure!(f["yaw"] == input["yaw"] && f["pitch"] == input["pitch"]);
         }
         if i > blur {
-            ensure!(horizontal(&moved["body"], &f["body"])? < 1e-5, "失焦后串键");
+            ensure!(
+                horizontal(&moved["body"], &f["body"])? < 1e-5,
+                "key state leaked after focus loss"
+            );
         }
     }
     Ok(
@@ -157,22 +172,25 @@ pub(super) fn pixels(bytes: &[u8], [w, h]: [u32; 2]) -> Result<Vec<u8>> {
             && info.bit_depth == png::BitDepth::Eight
             && info.animation_control.is_none()
             && info.srgb.is_some(),
-        "截图格式或尺寸不符"
+        "invalid screenshot format or dimensions"
     );
     let mut rgba = vec![0; w as usize * h as usize * 4];
     reader.next_frame(&mut rgba)?;
     reader.finish()?;
     drop(reader);
-    ensure!(stream.position() == bytes.len() as u64, "截图尾随数据");
+    ensure!(
+        stream.position() == bytes.len() as u64,
+        "trailing screenshot data"
+    );
     let colors = rgba.as_chunks::<4>().0;
     ensure!(
         colors.iter().all(|p| p[3] == 255) && colors.iter().any(|p| p[..3] != rgba[..3]),
-        "空白或透明截图"
+        "blank or transparent screenshot"
     );
     Ok(rgba)
 }
 
-// 对齐像素中心后比较 RGB，避免把 PNG 编码差异或尺寸差异本身当作运动。
+// Compare RGB at aligned pixel centres so resizing and PNG encoding do not count as motion.
 fn changes(a: &[u8], b: &[u8], [w, h]: [u32; 2], [u, v]: [u32; 2]) -> Result<usize> {
     let mut changed = 0;
     for y in 0..v {
@@ -186,7 +204,10 @@ fn changes(a: &[u8], b: &[u8], [w, h]: [u32; 2], [u, v]: [u32; 2]) -> Result<usi
             }
         }
     }
-    ensure!(changed > (u * v) as usize / 100, "画面变化不足 1%");
+    ensure!(
+        changed > (u * v) as usize / 100,
+        "less than 1% of pixels changed"
+    );
     Ok(changed)
 }
 

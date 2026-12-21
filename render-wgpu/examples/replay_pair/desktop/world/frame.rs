@@ -5,7 +5,7 @@ pub(super) fn scope(v: &Value) -> Result<u64> {
         .as_str()
         .and_then(|s| s.strip_prefix("Scope("))
         .and_then(|s| s.strip_suffix(')'))
-        .context("控制权编号")?
+        .context("input scope")?
         .parse::<u64>()?;
     ensure!(n > 0 && v == &format!("Scope({n})"));
     Ok(n)
@@ -17,7 +17,7 @@ fn layout(f: &Value, stage: &str, panel: &str, captured: bool) -> Result<()> {
     ensure!(l["editing"] == (panel == "Journal"));
     let consumed = panel != "None" || matches!(stage, "Inventory" | "Resume");
     ensure!(l["consumes"] == consumed);
-    let labels = l["labels"].as_object().context("布局缺失")?;
+    let labels = l["labels"].as_object().context("missing layout")?;
     for (label, point) in labels {
         ensure!(matches!(
             label.as_str(),
@@ -60,10 +60,10 @@ fn layout(f: &Value, stage: &str, panel: &str, captured: bool) -> Result<()> {
         "Craft" => &["hp", "随身制作", "返回背包"],
         "Journal" => &["hp", "行动记录", "发送"],
         "Busy" => &[],
-        _ => anyhow::bail!("页面与流程不符"),
+        _ => anyhow::bail!("page and flow disagree"),
     };
     for tag in required {
-        ensure!(labels.contains_key(*tag), "缺少可见文字 {tag}");
+        ensure!(labels.contains_key(*tag), "missing visible text {tag}");
     }
     let draft = match stage {
         "Composing" => "河",
@@ -75,7 +75,7 @@ fn layout(f: &Value, stage: &str, panel: &str, captured: bool) -> Result<()> {
     for tag in ["河", "河谷", "河谷w", "河谷w7"] {
         ensure!(
             labels.contains_key(tag) == (tag == draft),
-            "预编辑或草稿不符"
+            "preedit or draft mismatch"
         );
     }
     ensure!(labels.contains_key("free") == (panel == "None" && !captured));
@@ -155,11 +155,14 @@ impl Trace {
         self.scope = scope(&f["after_scope"])?;
         ensure!(self.scope >= before);
         if flow == "World" && panel != after {
-            ensure!(self.scope > before, "切换界面后旧控制权仍有效");
+            ensure!(
+                self.scope > before,
+                "previous input scope still active after page change"
+            );
         }
 
-        let connected = f["connected"].as_bool().context("连接状态")?;
-        let running = f["local_running"].as_bool().context("单人服状态")?;
+        let connected = f["connected"].as_bool().context("connection state")?;
+        let running = f["local_running"].as_bool().context("local server state")?;
         let base = 3 * (round - 1);
         let generation = match flow {
             "Entering" => {
@@ -177,7 +180,10 @@ impl Trace {
             }
         };
         ensure!(f["generation"] == generation);
-        ensure!(generation >= self.generation, "会话世代回退");
+        ensure!(
+            generation >= self.generation,
+            "session generation regressed"
+        );
         self.generation = generation;
         let changed = matches!(action, "StartSurvival" | "Disconnect");
         ensure!(f["after_generation"] == generation + u64::from(changed));

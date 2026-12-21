@@ -45,14 +45,14 @@ pub(super) enum Mode {
 
 fn tag(mode: Mode, args: &[String]) -> Result<&str> {
     let [id] = args else {
-        bail!("原生实窗模式只接受一个本次标识")
+        bail!("native window mode takes one run ID")
     };
     ensure!(
         id.len() == 32
             && id
                 .bytes()
                 .all(|c| c.is_ascii_hexdigit() && (mode == Mode::Demo || !c.is_ascii_uppercase())),
-        "需要全新的 32 位十六进制标识，菜单和单人世界要求小写"
+        "fresh 32-digit hex ID required, lowercase for menu and single-player"
     );
     if mode == Mode::Utility {
         utility::validate_id(id)?;
@@ -65,13 +65,13 @@ fn tag(mode: Mode, args: &[String]) -> Result<&str> {
 fn local(p: &Path) -> Result<()> {
     ensure!(
         p.symlink_metadata()?.file_attributes() & 0x400 == 0,
-        "拒绝重解析点 {}",
+        "reparse point rejected at {}",
         p.display()
     );
     Ok(())
 }
 
-// 只比较构建记录中的路径，不按记录打开文件。程序固定在本树 target/debug。
+// Compare recorded paths without opening them. The executable is fixed under target/debug.
 fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8]) -> Result<()> {
     let artifact = &build["artifact"];
     records::fields(
@@ -82,8 +82,10 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
         }),
     )?;
     records::fields(&artifact["target"], &json!({"kind":["bin"],"name":"exa"}))?;
-    let features = artifact["features"].as_array().context("缺少构建特性")?;
-    // check.rs 专属的事件名。即使构建后恰好换成普通版再取哈希，也不启动。
+    let features = artifact["features"]
+        .as_array()
+        .context("missing build features")?;
+    // Use check.rs event markers to detect a regular binary substituted before hashing.
     let marker = b"focus-left-motion-W";
     ensure!(
         features.iter().any(|s| s == "window-check")
@@ -92,7 +94,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
             && bytes.starts_with(b"MZ")
             && build["sha256"] == sha256(bytes)
             && bytes.windows(marker.len()).any(|s| s == marker),
-        "需要与本次 window-check 构建记录匹配的 exa.exe"
+        "requires exa.exe matching the current window-check build record"
     );
     let profile = match mode {
         Mode::Demo => return Ok(()),
@@ -106,7 +108,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
         bytes
             .windows(profile.len())
             .any(|s| s == profile.as_bytes()),
-        "缺少验收标记 {profile}"
+        "missing validation marker {profile}"
     );
     Ok(())
 }
@@ -161,7 +163,10 @@ fn environment(mode: Mode, dir: &Path, desktop: &str) -> Result<Vec<u16>> {
 
 pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let id = tag(mode, args)?;
-    ensure!(env::var("EXA_R10_ADAPTER")? == ADAPTER, "需要指定实测显卡");
+    ensure!(
+        env::var("EXA_R10_ADAPTER")? == ADAPTER,
+        "specified test adapter required"
+    );
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let target = repo.join("target");
     let dir = target.join(format!("r10-native-{id}"));
@@ -169,7 +174,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     if matches!(mode, Mode::Industry | Mode::Utility | Mode::Station) {
         let logs = dir.with_extension("logs");
         local(&logs)?;
-        ensure!(logs.is_dir(), "缺少本轮独立日志目录");
+        ensure!(logs.is_dir(), "missing isolated log directory for this run");
     }
     let exe = target.join("debug").join("exa.exe");
     for p in target.ancestors() {
@@ -179,15 +184,15 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         local(p)?;
     }
     let build = records::parse(std::str::from_utf8(&world::read(&receipt, 1 << 20)?)?)?;
-    // FILE_SHARE_READ。校验至 Job 清空前持续持有，拒绝中间被普通版覆盖或替换。
+    // Hold FILE_SHARE_READ through Job cleanup to prevent replacement with a regular executable.
     let mut image = File::options().read(true).share_mode(1).open(&exe)?;
-    ensure!(image.metadata()?.len() <= 512 << 20, "程序大小超限");
+    ensure!(image.metadata()?.len() <= 512 << 20, "executable too large");
     let mut bytes = Vec::new();
     image.read_to_end(&mut bytes)?;
     check_build(mode, &build, repo, &exe, &bytes)?;
     drop(bytes);
 
-    fs::create_dir(&dir).context("运行目录必须全新")?;
+    fs::create_dir(&dir).context("run directory must be new")?;
     local(&dir)?;
     fs::create_dir(dir.join("user"))?;
     local(&dir.join("user"))?;
@@ -209,7 +214,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         Mode::Station => ("native-station", station::PROFILE, &[exe]),
     };
     let cmd = command(args)?;
-    // native::run 对 wgpu 强制窗口 PID 等于启动 PID。独立模式不生成回放报告。
+    // native::run requires the wgpu window owner to match the launched PID. Standalone mode emits no replay report.
     let mut report = json!({
         "host":"wgpu", "mode":name, "profile":profile,
         "build":build, "command":args, "desktop":desktop, "adapter":ADAPTER,
@@ -223,9 +228,11 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
                 Mode::Menu => menu::verify(&dir, &mut report),
                 Mode::World => world::verify(&dir, &mut report),
                 Mode::Industry => industry::verify(&dir, &mut report),
-                Mode::Utility => {
-                    utility::verify(&dir, origin.as_ref().context("缺少独占夹具")?, &mut report)
-                }
+                Mode::Utility => utility::verify(
+                    &dir,
+                    origin.as_ref().context("missing exclusive fixture")?,
+                    &mut report,
+                ),
                 Mode::Station => station::verify(
                     &dir,
                     station_origin

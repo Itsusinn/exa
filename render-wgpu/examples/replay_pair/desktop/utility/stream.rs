@@ -1,4 +1,4 @@
-//! 逐行消费，不把 64 MiB 的事件扩展为常驻 JSON 树。
+//! Stream records to avoid retaining a parsed tree for 64 MiB of events.
 use super::*;
 
 pub(super) struct Stream<'a> {
@@ -25,15 +25,15 @@ impl<'a> Stream<'a> {
 
     fn next(&mut self) -> Result<Value> {
         loop {
-            let line = self.lines.next().context("事件提前结束")?;
-            ensure!(line.len() <= 16384, "事件行超限");
+            let line = self.lines.next().context("premature end of events")?;
+            ensure!(line.len() <= 16384, "event line too long");
             let mut row = records::parse(line)?;
             ensure!(row.as_object().is_some_and(|m| m.len() == 2));
             let us = number(&row, "us")?;
             ensure!((self.us..210_000_000).contains(&us));
             self.us = us;
-            let data = row.get_mut("data").context("缺少事件内容")?.take();
-            let fields = data.as_object().context("事件格式异常")?;
+            let data = row.get_mut("data").context("missing event data")?.take();
+            let fields = data.as_object().context("invalid event format")?;
             if fields.len() != 1 {
                 return Ok(data);
             }
@@ -57,8 +57,10 @@ impl<'a> Stream<'a> {
             "timeout":false,"host":"wgpu","mode":"native-utility","profile":PROFILE,
             "adapter":ADAPTER}),
         )?;
-        let desktop = report["desktop"].as_str().context("桌面名")?;
-        let id = desktop.strip_prefix("exa-r10-").context("非隔离桌面")?;
+        let desktop = report["desktop"].as_str().context("desktop name")?;
+        let id = desktop
+            .strip_prefix("exa-r10-")
+            .context("desktop is not isolated")?;
         ensure!(id.len() == 32 && id.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')));
         ensure!(self.next()? == json!({"pid":pid,"input":"virtual","desktop":desktop}));
         let gpu = self.next()?;
@@ -81,11 +83,13 @@ impl<'a> Stream<'a> {
         self.frames += 1;
         ensure!(frame["present"] == self.frames && frame["stage"] == stage);
         ensure!(frame["size"] == json!(SIZE) && frame["readback"] == armed);
-        let png = frame.get("png").context("缺少回读字段")?;
+        let png = frame.get("png").context("missing readback field")?;
         if armed {
-            let hash = frame["rgba_sha256"].as_str().context("缺少同帧像素摘要")?;
+            let hash = frame["rgba_sha256"]
+                .as_str()
+                .context("missing same-frame pixel digest")?;
             ensure!(hash.len() == 64 && hash.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')));
-            let name = *SHOTS.get(self.shots).context("多余回读")?;
+            let name = *SHOTS.get(self.shots).context("unexpected readback")?;
             ensure!(png == name && shot == Some(name));
             ensure!(frame["surface_ready"] == true);
             ensure!(frame["near"] == 392 && frame["columns"] == 49 && frame["pending"] == 0);
@@ -113,12 +117,15 @@ impl<'a> Stream<'a> {
             let [u, v] = serde_json::from_value::<[f64; 2]>(actual["pixel"].clone())?;
             ensure!((x - u).abs() < 0.0002 && (y - v).abs() < 0.0002);
             if preset {
-                // 输入使用 f32。按同一中心舍入后，悬停和按下不能相差一个像素坐标单位。
+                // Input uses f32. Hover and press must agree to the pixel after identical centre rounding.
                 ensure!([x as f32, y as f32] == [u as f32, v as f32]);
             }
             *point = actual["pixel"].clone();
         }
-        ensure!(actual == expected, "输入批次、位置或内容不符");
+        ensure!(
+            actual == expected,
+            "input batch, position or contents differ"
+        );
         Ok(())
     }
 

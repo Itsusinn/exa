@@ -1,4 +1,4 @@
-//! 按预定操作逐行消费。各阶段额外等待只允许由回执、近区和实际控件状态触发。
+//! Consume the prescribed actions in order. Extra waits require a receipt, terrain update or control state.
 use super::{authority::Sample, frame::State, ledger::Book, stream::Stream, *};
 
 #[path = "journey.rs"]
@@ -46,7 +46,7 @@ impl<'a> Review<'a> {
         let f = self.log.present(stage, shot)?;
         self.state
             .check(&f, action, after, self.stops.len(), request.is_some())
-            .with_context(|| format!("第 {} 帧 {stage}", self.log.frames))?;
+            .with_context(|| format!("frame {} {stage}", self.log.frames))?;
         if f["flow"] == "World" {
             let a = &f["authority"];
             let s = Sample::read(a)?;
@@ -72,7 +72,7 @@ impl<'a> Review<'a> {
                 self.book.settled(3)?;
                 ensure!(self.device == 3 && self.ticket.is_none());
                 ensure!(s.facts == self.sample()?.facts && s.balance.reserve == 6);
-                // 操作帧仍显示旧份数，必须在下一帧且仅增加一份。
+                // The action frame shows the old quantity. The next frame must add exactly one.
                 let old = if stage == "Two" { 1 } else { 2 };
                 let changed = self.f["stage"] == stage && self.f["action"] == "Inspection";
                 panel::quantity(&f, old + u64::from(changed))?;
@@ -82,7 +82,10 @@ impl<'a> Review<'a> {
             {
                 self.book.settled(2)?;
                 ensure!(self.device == 3 && f["layout"]["panel"] == "Inspection");
-                ensure!(s.facts == self.sample()?.facts, "调整份数时设备或背包改变");
+                ensure!(
+                    s.facts == self.sample()?.facts,
+                    "device or inventory changed while adjusting quantity"
+                );
                 panel::shortage(&f)?;
                 if f["layout"]["boxes"].get("rejected").is_some() {
                     ensure!(stage == "Rejected" && self.f["stage"] == "Rejected");
@@ -136,7 +139,7 @@ impl<'a> Review<'a> {
     }
 
     fn sample(&self) -> Result<&Sample> {
-        self.last.as_ref().context("缺少权威帧")
+        self.last.as_ref().context("missing authoritative frame")
     }
 
     fn has(&self, key: &str) -> bool {
@@ -145,7 +148,7 @@ impl<'a> Review<'a> {
 
     fn shot(&mut self, index: usize) -> Result<()> {
         let name = SHOTS[index];
-        let stage = self.f["stage"].as_str().context("阶段")?.to_owned();
+        let stage = self.f["stage"].as_str().context("stage")?.to_owned();
         panel::checkpoint(index, &self.f, self.sample()?, &self.book)?;
         let armed = self.log.frames;
         self.present(&stage, "None", None, None, Some(name))?;
@@ -185,7 +188,7 @@ impl<'a> Review<'a> {
         let next = match (key, panel) {
             ("Escape", "None") => "Pause",
             ("E", "None") | ("Escape" | "PageUp" | "PageDown", "Inspection") => "Inspection",
-            _ => anyhow::bail!("意外按键或面板"),
+            _ => anyhow::bail!("unexpected key or panel"),
         };
         self.event(
             json!({"virtual":"key","key":key,"edges":["down","up"],"ui_consumed":panel!="None"}),

@@ -1,4 +1,4 @@
-//! 按同一连接的权威快照核账。重开后修订号和 ACK 可以重新计数。
+//! Reconcile authoritative snapshots within a connection. Revisions and ACK may restart on reopen.
 use super::*;
 use serde::Deserialize;
 
@@ -30,7 +30,7 @@ pub(super) struct Ledger {
 }
 
 impl Ledger {
-    /// 返回是否满足本阶段的推进条件，等待期间的每个快照仍须核对。
+    /// Check every snapshot while waiting and report when the stage may advance.
     pub fn observe(&mut self, f: &Value, stage: &str, round: u64) -> Result<bool> {
         let a = &f["authority"];
         let s: Sample = serde_json::from_value(a.clone())?;
@@ -40,7 +40,7 @@ impl Ledger {
         ensure!(a.get("echo_turn").is_some() && s.echo_count == u8::from(s.echo_turn.is_some()));
         let visible = number(&f["layout"], "visible_echoes")?;
         if let Some(last) = self.last {
-            ensure!(s.tick >= last.tick, "权威时间回退");
+            ensure!(s.tick >= last.tick, "authoritative time regressed");
             if last.source == s.source {
                 ensure!(last.player == s.player && s.ack >= last.ack);
                 ensure!(last.slot == s.slot || stage == "Slot" && s.slot == 8);
@@ -57,15 +57,15 @@ impl Ledger {
         if round == 2 {
             ensure!(
                 s.slot == 8 && s.echo_turn.is_none(),
-                "重开未恢复选格或残留聊天"
+                "slot not restored or stale chat on reopen"
             );
         } else if let Some(turn) = s.echo_turn {
-            let sent = self.sent.context("发送前已有回显")?;
+            let sent = self.sent.context("echo before send")?;
             ensure!((sent..=s.tick).contains(&turn));
             ensure!(self.echo.is_some() || stage == "Echo");
-            ensure!(*self.echo.get_or_insert(turn) == turn, "回显发生变化");
+            ensure!(*self.echo.get_or_insert(turn) == turn, "echo changed");
         } else {
-            ensure!(self.echo.is_none(), "回显消失");
+            ensure!(self.echo.is_none(), "echo disappeared");
         }
         ensure!(visible <= 1 && (visible == 0 || s.echo_turn.is_some()));
         if !matches!(stage, "Echo" | "Closing") {
@@ -76,7 +76,10 @@ impl Ledger {
         }
         if let Some([x, _, z]) = self.origin {
             for [u, _, v] in [s.position, s.predicted] {
-                ensure!((x - u).hypot(z - v) < 1e-5, "面板操作引发水平移动");
+                ensure!(
+                    (x - u).hypot(z - v) < 1e-5,
+                    "horizontal movement during panel interaction"
+                );
             }
         }
         self.last = Some(s);

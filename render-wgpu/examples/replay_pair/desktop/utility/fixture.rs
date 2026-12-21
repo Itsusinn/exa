@@ -1,4 +1,4 @@
-//! 从本树唯一派生源路径。先完整检查，再独占，失败时保留标记和现场。
+//! Derive the source from this tree. Validate before claiming it and preserve the marker on failure.
 use super::*;
 use archive::Phase::{Initial, Saved};
 use std::{
@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
 };
 
-// FILE_FLAG_OPEN_REPARSE_POINT，目录另加 FILE_FLAG_BACKUP_SEMANTICS。
+// Use FILE_FLAG_OPEN_REPARSE_POINT and add FILE_FLAG_BACKUP_SEMANTICS for directories.
 const NO_FOLLOW: u32 = 0x0020_0000;
 const DIRECTORY: u32 = 0x0200_0000;
 
@@ -25,12 +25,12 @@ pub(in super::super) fn directory(path: &Path) -> Result<File> {
     let meta = file.metadata()?;
     ensure!(
         meta.is_dir() && meta.file_attributes() & 0x400 == 0,
-        "目录异常"
+        "invalid directory"
     );
     Ok(file)
 }
 
-// stable MetadataExt 暂未公开 Windows 链接数。对实际读写句柄核 FileStandardInfo。
+// Stable MetadataExt lacks the Windows link count. Query FileStandardInfo on the actual handle.
 pub(super) fn single(file: &File) -> Result<u64> {
     #[repr(C)]
     #[derive(Default)]
@@ -53,7 +53,7 @@ pub(super) fn single(file: &File) -> Result<u64> {
     let meta = file.metadata()?;
     ensure!(meta.is_file() && meta.file_attributes() & 0x400 == 0);
     let mut info = Standard::default();
-    // SAFETY: 文件句柄在调用期间有效，输出指向等长的 FILE_STANDARD_INFO。
+    // SAFETY: The handle remains valid and the output buffer matches FILE_STANDARD_INFO.
     let ok = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
@@ -64,7 +64,7 @@ pub(super) fn single(file: &File) -> Result<u64> {
     };
     ensure!(
         ok != 0 && info.links == 1 && info.deleting == 0,
-        "文件链接异常"
+        "unexpected file link"
     );
     Ok(meta.len())
 }
@@ -76,7 +76,7 @@ pub(in super::super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
         .custom_flags(NO_FOLLOW)
         .open(path)?;
     let len = single(&file)?;
-    ensure!(len <= limit, "文件过大");
+    ensure!(len <= limit, "file too large");
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
         .take(limit + 1)
@@ -106,10 +106,10 @@ pub(in super::super) fn exact(dir: &Path, mut expected: BTreeSet<String>) -> Res
                 .file_name()
                 .to_str()
                 .is_some_and(|n| expected.remove(n)),
-            "夹具目录有旧锁、旧标记或额外文件"
+            "fixture contains a stale lock, marker or extra file"
         );
     }
-    ensure!(expected.is_empty(), "夹具不完整");
+    ensure!(expected.is_empty(), "incomplete fixture");
     Ok(())
 }
 
@@ -129,7 +129,7 @@ fn snapshot(root: &Path, token: &str, started: bool) -> Result<Files> {
     exact(root, names)?;
     ensure!(
         read(&root.join("utility-bridge.txt"), 36)? == token.as_bytes(),
-        "桥接标记不符"
+        "bridge marker mismatch"
     );
     let identity = read(&root.join("alice.uuid"), 36)?;
     archive::canonical(&identity)?;
@@ -151,12 +151,12 @@ fn snapshot(root: &Path, token: &str, started: bool) -> Result<Files> {
             left -= bytes.len() as u64;
             let header = if name == index { magic } else { b"DNGCHK01" };
             let body = archive::payload(&bytes, header)?;
-            // 玩家档仅由文件名绑定世代，负载只有版本和玩家列表。
+            // The filename binds the player generation. The payload contains only version and players.
             if !matches!(kind, "players" | "chunks") {
                 ensure!(
                     body.windows(36)
                         .any(|w| w == manifest.generation.as_bytes()),
-                    "边档世代不符"
+                    "sidecar generation mismatch"
                 );
             }
             match kind {
@@ -164,7 +164,7 @@ fn snapshot(root: &Path, token: &str, started: bool) -> Result<Files> {
                     let refs = super::disk::regions(body, manifest.generation, Initial)?;
                     ensure!(
                         refs.keys().eq(manifest.regions.iter()),
-                        "初始区域索引引用了其他世代"
+                        "initial region index references another generation"
                     );
                 }
                 "chunks" => super::disk::chunk(body, manifest.generation)?,
@@ -194,7 +194,10 @@ pub(in super::super) fn copy(user: &Path, files: &Files) -> Result<()> {
     for (rel, bytes) in files {
         let dest = user.join(rel);
         create(&dest, bytes)?;
-        ensure!(read(&dest, bytes.len() as u64)? == *bytes, "副本回读不一致");
+        ensure!(
+            read(&dest, bytes.len() as u64)? == *bytes,
+            "copied bytes differ"
+        );
     }
     exact(user, names)?;
     for (kind, _) in archive::KINDS {
@@ -235,18 +238,18 @@ impl Origin {
         let _source = pin(&self.root)?;
         let _user = pin(&dir.join("user"))?;
         let files = snapshot(&self.root, &self.token, true)?;
-        ensure!(digests(&files) == self.digests, "原件发生变化");
+        ensure!(digests(&files) == self.digests, "original changed");
         let identity = read(&dir.join("user/client.uuid"), 36)?;
         ensure!(
             identity == files[Path::new("client.uuid")],
-            "重开身份已变化"
+            "identity changed on reopen"
         );
         let data = read(&dir.join("user/world3d.bin"), (1 << 20) - 1)?;
         let current = archive::manifest(&data, Saved)?;
         ensure!(
             current.generation
                 != archive::manifest(&files[Path::new("world3d.bin")], Initial)?.generation,
-            "停服后清单仍是初始代次"
+            "initial manifest generation remains after shutdown"
         );
         let mut hashes = json!({"world3d.bin":sha256(&data)});
         for (kind, magic) in archive::KINDS {
@@ -286,7 +289,7 @@ pub(super) fn source(id: &str, dir: &Path) -> Result<(PathBuf, String)> {
     let token = archive::uuid(id)?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .context("项目根目录")?
+        .context("project root")?
         .join("target");
     ensure!(dir.as_os_str() == target.join(format!("r10-native-{id}")).as_os_str());
     let root = target.join("r6-d2-validation/quic").join(&token);
@@ -305,7 +308,7 @@ pub(super) fn reopen(id: &str, dir: &Path) -> Result<Origin> {
     })
 }
 
-// 调用者已独占创建空运行目录和空 user，其他路径一律不接受。
+// The caller has exclusively created the empty run and user directories. Reject other paths.
 pub(in super::super) fn claim(id: &str, dir: &Path) -> Result<Origin> {
     let (root, token) = source(id, dir)?;
     let _source = pin(&root)?;
@@ -317,7 +320,7 @@ pub(in super::super) fn claim(id: &str, dir: &Path) -> Result<Origin> {
     create(&root.join("started"), &[])?;
     ensure!(
         snapshot(&root, &token, true)? == files,
-        "独占时夹具发生变化"
+        "fixture changed while claiming it"
     );
     copy(&user, &files)?;
     Ok(Origin {
@@ -354,7 +357,7 @@ fn rejects_existing_markers_extra_files_and_hard_links() -> Result<()> {
     copy(&user, &files)?;
     assert!(copy(&user, &files).is_err());
     for (name, bytes) in &files {
-        ensure!(read(&user.join(name), 10)? == *bytes, "副本被覆盖");
+        ensure!(read(&user.join(name), 10)? == *bytes, "copy overwritten");
     }
     create(&marker, &[])?;
     assert!(create(&marker, b"replacement").is_err());

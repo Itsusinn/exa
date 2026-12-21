@@ -1,4 +1,4 @@
-//! 单人生存供电供水实窗。夹具只消费一次，按本轮目录独立复核。
+//! Audit single-player power and water from a single-use fixture in this run's directory.
 use super::{audit, records, sha256, ADAPTER};
 use anyhow::{ensure, Context, Result};
 use records::number;

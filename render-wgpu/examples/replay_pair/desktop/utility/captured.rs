@@ -1,9 +1,9 @@
-//! 显式授权后才可读本轮实录。反例只改内存，每次从原始日志另取一份。
+//! Use authorized captures only. Each negative case starts with a new in-memory copy of the log.
 use super::*;
 use fixture::read;
 
 #[test]
-#[ignore = "需要本轮生存供水供电实窗原件"]
+#[ignore = "requires a captured utility run"]
 fn review_captured_utility() -> Result<()> {
     use super::super::path;
     let id = std::env::var("EXA_R10_UTILITY_ID")?;
@@ -23,8 +23,11 @@ fn review_captured_utility() -> Result<()> {
     let build = read(&dir.with_extension("build.json"), 1 << 20)?;
     ensure!(report["build"] == records::parse(std::str::from_utf8(&build)?)?);
     ensure!(report["build"]["artifact"]["executable"] == path(&exe)?);
-    // 重新消费逐帧日志，独立判每张原图和每一个错误目标，不按报告推导预期截图。
-    report.as_object_mut().context("缺少审核")?.remove("audit");
+    // Replay each frame and evaluate originals and substitutions independently of the report.
+    report
+        .as_object_mut()
+        .context("missing audit")?
+        .remove("audit");
     verify(&dir, &origin, &mut report)?;
     verify_report(&report, &raw)?;
     let out = dir.join("out");
@@ -40,7 +43,7 @@ fn review_captured_utility() -> Result<()> {
 fn verify_report(rebuilt: &Value, original: &[u8]) -> Result<()> {
     ensure!(
         serde_json::to_vec_pretty(rebuilt)? == original,
-        "实录、双锁或磁盘摘要与原始报告不符"
+        "capture, locks or disk hashes differ from original report"
     );
     Ok(())
 }
@@ -116,7 +119,7 @@ fn counterexamples(events: &[u8], result: &Value, report: &Value) -> Result<()> 
                 let x = f
                     .pointer(path)
                     .and_then(Value::as_f64)
-                    .context("详情框缺失")?;
+                    .context("missing detail bounds")?;
                 substitutions.push((path, json!(x + 0.125)));
             }
             substitutions.push(("/utility/ticket_same", json!(false)));
@@ -176,7 +179,7 @@ fn counterexamples(events: &[u8], result: &Value, report: &Value) -> Result<()> 
             let mut changed = row.clone();
             let field = changed["data"]
                 .pointer_mut(path)
-                .context("实录缺少待测字段")?;
+                .context("missing capture field")?;
             ensure!(field != &value);
             *field = value;
             let mut wrong = Vec::with_capacity(events.len() + 256);
@@ -186,7 +189,7 @@ fn counterexamples(events: &[u8], result: &Value, report: &Value) -> Result<()> 
             wrong.extend_from_slice(&events[offset + line.len()..]);
             ensure!(
                 route::timeline(&wrong, result, report).is_err(),
-                "未拒绝反例 {path}"
+                "mutation accepted at {path}"
             );
         }
         offset += line.len();

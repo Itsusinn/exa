@@ -1,4 +1,4 @@
-//! 只从运行目录读取固定名称，不让事件内容指定路径。逐图解码，不缓存整组像素。
+//! Use fixed run-relative names regardless of event contents. Decode one image at a time.
 use super::*;
 use fixture::read;
 use std::collections::BTreeSet;
@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 pub(super) fn bind(rgba: &[u8], shot: &Value) -> Result<String> {
     ensure!(rgba.len() == 1280 * 800 * 4);
     let digest = sha256(rgba);
-    ensure!(shot["rgba_sha256"] == digest, "实际回读和同帧像素摘要不符");
+    ensure!(
+        shot["rgba_sha256"] == digest,
+        "readback differs from same-frame digest"
+    );
     Ok(digest)
 }
 
@@ -27,7 +30,7 @@ pub(super) fn timeline(
     Ok(summary)
 }
 
-// 用同一个独立像素判据复核原图和错位图。错位反例必须通过解码才进入判定。
+// Use the same pixel test for originals and substitutions. Require successful decoding for negative cases.
 pub(super) fn images(
     dir: &Path,
     report: &mut Value,
@@ -43,16 +46,16 @@ pub(super) fn images(
         last = frame;
         let png = read(&dir.join("out").join(name), 8 << 20)?;
         let rgba = audit::pixels(&png, SIZE)?;
-        ensure!(hashes.insert(bind(&rgba, shot)?), "重复画面");
+        ensure!(hashes.insert(bind(&rgba, shot)?), "duplicate image");
         report["sha256"][name] = json!(sha256(&png));
         let result =
-            check(&rgba, name, shot).with_context(|| format!("生存供水供电画面 {name}"))?;
+            check(&rgba, name, shot).with_context(|| format!("utility screenshot {name}"))?;
         #[cfg(test)]
         for other in SHOTS {
             if other != name {
                 ensure!(
                     check(&rgba, other, &summary["shots"][other]).is_err(),
-                    "{name} 被误判为 {other}"
+                    "{name} incorrectly accepted as {other}"
                 );
             }
         }

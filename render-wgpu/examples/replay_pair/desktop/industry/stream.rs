@@ -1,4 +1,4 @@
-//! 逐行消费，不把 64 MiB 的事件扩展为常驻 JSON 树。
+//! Stream records to avoid retaining a parsed tree for 64 MiB of events.
 use super::*;
 
 pub(super) struct Stream<'a> {
@@ -35,15 +35,15 @@ impl<'a> Stream<'a> {
 
     fn next(&mut self) -> Result<Value> {
         loop {
-            let line = self.lines.next().context("事件提前结束")?;
-            ensure!(line.len() <= 8192, "事件行超限");
+            let line = self.lines.next().context("premature end of events")?;
+            ensure!(line.len() <= 8192, "event line too long");
             let mut row = records::parse(line)?;
             ensure!(row.as_object().is_some_and(|m| m.len() == 2));
             let us = number(&row, "us")?;
             ensure!((self.us..210_000_000).contains(&us));
             self.us = us;
-            let data = row.get_mut("data").context("缺少事件内容")?.take();
-            let fields = data.as_object().context("事件格式异常")?;
+            let data = row.get_mut("data").context("missing event data")?.take();
+            let fields = data.as_object().context("invalid event format")?;
             if fields.len() != 1 {
                 return Ok(data);
             }
@@ -67,8 +67,10 @@ impl<'a> Stream<'a> {
             "timeout":false,"host":"wgpu","mode":"native-industry","profile":PROFILE,
             "adapter":ADAPTER}),
         )?;
-        let desktop = report["desktop"].as_str().context("桌面名")?;
-        let id = desktop.strip_prefix("exa-r10-").context("非隔离桌面")?;
+        let desktop = report["desktop"].as_str().context("desktop name")?;
+        let id = desktop
+            .strip_prefix("exa-r10-")
+            .context("desktop is not isolated")?;
         ensure!(id.len() == 32 && id.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')));
         ensure!(self.next()? == json!({"pid":pid,"input":"virtual","desktop":desktop}));
         let gpu = self.next()?;
@@ -90,9 +92,9 @@ impl<'a> Stream<'a> {
         self.frames += 1;
         ensure!(frame["present"] == self.frames && frame["stage"] == stage);
         ensure!(frame["size"] == json!(SIZE) && frame["readback"] == armed);
-        let png = frame.get("png").context("缺少回读字段")?;
+        let png = frame.get("png").context("missing readback field")?;
         if armed {
-            let name = *SHOTS.get(self.shots).context("多余回读")?;
+            let name = *SHOTS.get(self.shots).context("unexpected readback")?;
             ensure!(png == name && name.strip_suffix(".png") == Some(stage));
             ensure!(frame["near"] == 392 && frame["columns"] == 49 && frame["pending"] == 0);
             ensure!(number(&frame, "solid")? > 0 && number(&frame["authority"], "ack")? > 0);
@@ -121,7 +123,10 @@ impl<'a> Stream<'a> {
         expected["batch"] = json!(self.batches);
         expected["after_present"] = json!(self.frames);
         input::pixel(expected, &actual)?;
-        ensure!(actual == *expected, "输入批次、位置或内容不符");
+        ensure!(
+            actual == *expected,
+            "input batch, position or contents differ"
+        );
         self.command.advance(&actual)?;
         Ok(())
     }

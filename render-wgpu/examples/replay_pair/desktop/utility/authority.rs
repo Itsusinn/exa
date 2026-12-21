@@ -1,8 +1,8 @@
-//! 由逐格物品和四台设备独立还原余额。读数允许重建，不并入重开比对。
+//! Reconstruct balances from inventory slots and four devices. Exclude derived readings on reopen.
 use super::{ledger::Balance, *};
 
 fn inventory(a: &Value) -> Result<(u64, u64)> {
-    let slots = a["slots"].as_array().context("缺少物品栏")?;
+    let slots = a["slots"].as_array().context("missing inventory")?;
     ensure!(a["slot"] == 8 && (3..=6).contains(&slots.len()));
     let mut last = None;
     let mut fixed = Vec::new();
@@ -54,7 +54,7 @@ fn device(d: &Value, index: usize) -> Result<Value> {
         .as_object_mut()
         .unwrap()
         .remove("reading")
-        .context("缺少读数")?;
+        .context("missing reading")?;
     if !reading.is_null() {
         ensure!(reading.as_object().is_some_and(|m| m.len() == 7));
         ensure!(reading["status"].as_str().is_some_and(|s| s.len() <= 1024));
@@ -65,7 +65,7 @@ fn device(d: &Value, index: usize) -> Result<Value> {
                 .is_some_and(|v| v.is_null() || v.as_f64().is_some_and(|x| x >= 0.)));
         }
         for key in ["volume_m3", "capacity_m3", "flow_m3_s"] {
-            let x = reading[key].as_f64().context("读数格式")?;
+            let x = reading[key].as_f64().context("reading format")?;
             ensure!(if index == 3 {
                 key == "flow_m3_s" || x >= 0.
             } else {
@@ -93,7 +93,7 @@ impl Sample {
         let [x, y, z] = serde_json::from_value::<[f64; 3]>(a["position"].clone())?;
         ensure!(x == 31.5 && z == 33.5 && (y - 110.).abs() < 0.01);
         let (coal, water) = inventory(a)?;
-        let devices = a["devices"].as_array().context("设备表")?;
+        let devices = a["devices"].as_array().context("device list")?;
         ensure!(devices.len() == 4);
         let persistent = devices
             .iter()
@@ -101,8 +101,10 @@ impl Sample {
             .map(|(i, d)| device(d, i))
             .collect::<Result<Vec<_>>>()?;
         let tank = &devices[3];
-        let energy = tank["internal_energy_j"].as_f64().context("原水内能")?;
-        let moles = match tank["contents"].as_array().context("原水")?.as_slice() {
+        let energy = tank["internal_energy_j"]
+            .as_f64()
+            .context("raw water internal energy")?;
+        let moles = match tank["contents"].as_array().context("raw water")?.as_slice() {
             [] if energy == 0. => 0.,
             [m] if m["material"] == "icheme:water"
                 && m.as_object().is_some_and(|v| v.len() == 2) =>
@@ -110,9 +112,9 @@ impl Sample {
                 m["moles"]
                     .as_f64()
                     .filter(|x| *x > 0.)
-                    .context("物质的量异常")?
+                    .context("invalid amount of substance")?
             }
-            _ => anyhow::bail!("原水组成与内能不符"),
+            _ => anyhow::bail!("water composition and internal energy disagree"),
         };
         let life = number(a, "life")?;
         let reading = &tank["reading"];
@@ -128,7 +130,7 @@ impl Sample {
                     reading[key]
                         .as_f64()
                         .is_some_and(|x| (x - expected).abs() < 1e-9),
-                    "常压罐读数不符"
+                    "atmospheric tank reading mismatch"
                 );
             }
             if moles == 0. {
@@ -154,8 +156,10 @@ impl Sample {
                 water,
                 energy,
                 moles,
-                generator: devices[0]["enabled"].as_bool().context("发电机开关")?,
-                purifier: devices[2]["enabled"].as_bool().context("净水器开关")?,
+                generator: devices[0]["enabled"]
+                    .as_bool()
+                    .context("generator switch")?,
+                purifier: devices[2]["enabled"].as_bool().context("purifier switch")?,
                 fuel: number(&devices[0], "stock")?,
                 reserve: number(&devices[2], "stock")?,
             },
@@ -168,7 +172,10 @@ impl Sample {
         ensure!(self.tick >= prev.tick && self.facts["life"] == prev.facts["life"]);
         if new_session {
             ensure!(self.generation > prev.generation && self.source != prev.source);
-            ensure!(self.facts == prev.facts, "重开后设备或库存改变");
+            ensure!(
+                self.facts == prev.facts,
+                "device or inventory changed on reopen"
+            );
             return Ok(());
         }
         ensure!(
@@ -179,7 +186,7 @@ impl Sample {
         ensure!(self.ack >= prev.ack);
         let changed = self.facts["slots"] != prev.facts["slots"];
         ensure!(prev.inventory.checked_add(u64::from(changed)) == Some(self.inventory));
-        // 自动生产只推进世界工业修订。仅玩家直接操作的设备增加自身修订。
+        // Automatic production advances the world revision. Only direct interaction advances individual device revisions.
         let now = self.balance.step()?;
         let before = prev.balance.step()?;
         ensure!(now == before || now == before + 1);
@@ -194,7 +201,10 @@ impl Sample {
             if target == Some(i as u64 + 1) {
                 ensure!(number(new, "revision")? > number(old, "revision")?);
             } else {
-                ensure!(new["revision"] == old["revision"], "非目标设备修订变化");
+                ensure!(
+                    new["revision"] == old["revision"],
+                    "unrelated device revision changed"
+                );
             }
         }
         Ok(())

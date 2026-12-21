@@ -1,4 +1,4 @@
-//! 用合成事件走实际逐帧审核，两个分支都必须经过完整的按下、释放和稳定帧。
+//! Pass synthetic events through the real verifier. Both branches must press, release and stabilize.
 use super::*;
 
 pub(super) fn shortage() -> Value {
@@ -112,7 +112,7 @@ fn review_at(rows: &[Value], times: &[u64]) -> Result<()> {
             row["present"] = json!(frames);
         }
         us = if row["stage"] == "MaxPage" {
-            100_000 + *times.next().context("测试缺少时间戳")?
+            100_000 + *times.next().context("missing test timestamp")?
         } else {
             us + 1
         };
@@ -228,7 +228,7 @@ fn claim_amount_tracks_each_visible_button() -> Result<()> {
 #[test]
 fn first_stable_box_at_elapsed_threshold_is_mandatory() -> Result<()> {
     let rows = sequence(true);
-    // 首帧在按键后 99_999 微秒，悬停批又晚一微秒，均不能算进呈现间隔。
+    // The first frame follows the key by 99_999 us. Exclude both this delay and the extra microsecond before hover.
     assert!(review_at(&rows, &[0, 300_000, 600_000, 899_999]).is_err());
     review_at(&rows, &[0, 300_000, 600_000, 900_000])?;
     review_at(&rows, &[0, 900_001, 900_002, 900_003])?;
@@ -240,7 +240,7 @@ fn first_stable_box_at_elapsed_threshold_is_mandatory() -> Result<()> {
     late.insert(6, rows[5].clone());
     assert!(review_at(&late, &[0, 1, 2, 900_000, 900_001]).is_err());
     review_at(&late, &[0, 1, 2, 899_999, 900_000])?;
-    // 仅宽度变化、中心不变，也必须重新累计三帧。
+    // A width change resets the three-frame count even when the centre stays fixed.
     let mut changed = rows.clone();
     changed[3]["layout"]["boxes"]["64 份"] = json!([99, 600, 161, 620]);
     assert!(review(&changed).is_err());

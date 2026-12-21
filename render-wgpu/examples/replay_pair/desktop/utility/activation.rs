@@ -1,4 +1,4 @@
-//! 仅在第一次鼠标点击后用 Enter 激活同一控件。两个本地动作都没有网络回执。
+//! Enter activates the same control after one click. Neither local action has a network receipt.
 use super::{paging::review, *};
 
 fn quantity(frame: &mut Value, n: u64) {
@@ -60,15 +60,15 @@ fn activate_once_immediately_after_mouse_selection() -> Result<()> {
     for i in 1..rows.len() {
         let mut wrong = rows.clone();
         wrong.remove(i);
-        assert!(review(&wrong).is_err(), "漏行 {i}");
+        assert!(review(&wrong).is_err(), "missing line {i}");
         let mut wrong = rows.clone();
         wrong.insert(i, rows[i].clone());
-        assert!(review(&wrong).is_err(), "重复行 {i}");
+        assert!(review(&wrong).is_err(), "duplicate line {i}");
     }
     for i in [1, 3, 5, 7, 9] {
         let mut wrong = rows.clone();
         wrong.swap(i, 8);
-        assert!(review(&wrong).is_err(), "错序 {i}");
+        assert!(review(&wrong).is_err(), "out of order at {i}");
     }
     Ok(())
 }

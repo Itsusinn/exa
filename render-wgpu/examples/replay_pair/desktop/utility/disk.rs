@@ -1,4 +1,4 @@
-//! 停服后重新枚举本轮白名单并独占两把文件锁，复核时重算全部存档摘要。
+//! Enumerate allowed files again after shutdown, hold both locks exclusively and recompute archive hashes.
 use super::*;
 use archive::Phase;
 use fixture::{directory, exact, pin, read, single, Origin};
@@ -15,17 +15,17 @@ pub(in super::super) fn lock(path: &Path) -> Result<File> {
         .custom_flags(0x0020_0000)
         .open(path)?;
     ensure!(single(&file)? == 0);
-    file.try_lock().context("退出后锁仍被占用")?;
+    file.try_lock().context("lock still held after exit")?;
     Ok(file)
 }
 
 pub(in super::super) fn cache(path: &Path, depth: usize, left: &mut usize) -> Result<()> {
     let _pin = directory(path)?;
     for entry in fs::read_dir(path)? {
-        *left = left.checked_sub(1).context("缓存目录项过多")?;
+        *left = left.checked_sub(1).context("too many cache entries")?;
         let entry = entry?;
         let name = entry.file_name();
-        let name = name.to_str().context("缓存名异常")?;
+        let name = name.to_str().context("invalid cache name")?;
         match (depth, name) {
             (0, "AMD") | (1, "DxcCache" | "VkCache") => cache(&entry.path(), depth + 1, left)?,
             (2, n)
@@ -39,20 +39,21 @@ pub(in super::super) fn cache(path: &Path, depth: usize, left: &mut usize) -> Re
                     .open(entry.path())?;
                 single(&file)?;
             }
-            _ => anyhow::bail!("意外驱动缓存"),
+            _ => anyhow::bail!("unexpected driver cache"),
         }
     }
     Ok(())
 }
 
-// v29 的单区或四区 DNGREG01 索引。rkyv 32 位相对指针，只读固定宽度的键和世代。
-// 区域可沿用旧代，必须逐一匹配对应的索引项，不能用任意同名后缀代替。
+// The v29 DNGREG01 index has one or four regions. Read fixed-width keys and generations via rkyv 32-bit relative pointers.
+// A reused region must match its index entry. A matching file suffix is insufficient.
 fn offset(body: &[u8], at: usize) -> Result<usize> {
     let ptr = i32::from_le_bytes(body[at..at + 4].try_into()?);
-    at.checked_add_signed(ptr as isize).context("索引指针越界")
+    at.checked_add_signed(ptr as isize)
+        .context("index pointer out of bounds")
 }
 
-// ChunkArchive 的世代是首个变长字段。核对根指针，避免把别处的同名字符串当成世代。
+// Generation is the first variable-length ChunkArchive field. Resolve its root pointer to avoid unrelated matches.
 pub(in super::super) fn chunk(body: &[u8], generation: &str) -> Result<()> {
     ensure!(body.len() >= 36 + 48);
     let root = body.len() - 48;
@@ -62,7 +63,7 @@ pub(in super::super) fn chunk(body: &[u8], generation: &str) -> Result<()> {
     ensure!(offset(body, root + 28)? == 4);
     ensure!(
         archive::canonical(&body[..36])? == generation,
-        "区域世代不匹配"
+        "region generation mismatch"
     );
     Ok(())
 }
@@ -77,8 +78,14 @@ pub(in super::super) fn regions<'a>(
         Phase::Initial => 128,
         Phase::Saved => 312,
     };
-    ensure!(body.len() == len, "区域索引与存档阶段不符");
-    let root = body.len().checked_sub(32).context("区域索引截断")?;
+    ensure!(
+        body.len() == len,
+        "region index inconsistent with save stage"
+    );
+    let root = body
+        .len()
+        .checked_sub(32)
+        .context("truncated region index")?;
     ensure!(body[root..root + 8] == 12345_u64.to_le_bytes());
     let vector = root + 24;
     ensure!(body[vector + 4..] == (keys.len() as u32).to_le_bytes());
@@ -87,25 +94,31 @@ pub(in super::super) fn regions<'a>(
     let tick = u64::from_le_bytes(body[root + 8..root + 16].try_into()?);
     ensure!(tick <= i64::MAX as u64);
     let uuid_at = |pos: usize, expected: usize| -> Result<&str> {
-        ensure!(body[pos..pos + 4] == [0xa4, 0, 0, 0], "世代字段长度不符");
+        ensure!(
+            body[pos..pos + 4] == [0xa4, 0, 0, 0],
+            "generation length mismatch"
+        );
         let pointer = offset(body, pos + 4)?
             .checked_sub(4)
-            .context("世代指针越界")?;
+            .context("generation pointer out of bounds")?;
         ensure!(pointer == expected && pointer + 36 <= start);
         archive::canonical(&body[pointer..pointer + 36])
     };
-    ensure!(uuid_at(root + 16, 0)? == generation, "索引主世代不一致");
+    ensure!(
+        uuid_at(root + 16, 0)? == generation,
+        "index generation mismatch"
+    );
     let mut files = BTreeMap::new();
     for (i, [x, z]) in keys.iter().enumerate() {
         let pos = start + i * 24;
         ensure!(
             body[pos..pos + 4] == x.to_le_bytes() && body[pos + 4..pos + 8] == z.to_le_bytes(),
-            "区域索引不完整"
+            "incomplete region index"
         );
         let id = uuid_at(pos + 8, 36 * (i + 1))?;
         ensure!(
             phase == Phase::Saved || id == generation,
-            "初始区域世代不符"
+            "initial region generation mismatch"
         );
         ensure!(u64::from_le_bytes(body[pos + 16..pos + 24].try_into()?) <= tick);
         files.insert(format!("r-{x}-{z}-{id}.rkyv"), id);
@@ -214,7 +227,7 @@ mod tests {
         for i in [0, 36, 72, 76, 84, 112, 120, 124] {
             let mut wrong = initial.clone();
             wrong[i] ^= 1;
-            assert!(regions(&wrong, id, Phase::Initial).is_err(), "偏移 {i}");
+            assert!(regions(&wrong, id, Phase::Initial).is_err(), "offset {i}");
         }
         let mut missing = payload.clone();
         missing[308] = 3;
@@ -232,7 +245,7 @@ mod tests {
         for i in [0, 36 + 14, 184, 192, 196, 207, 280, 300, 304, 308] {
             let mut wrong = payload.clone();
             wrong[i] ^= 1;
-            assert!(regions(&wrong, id, Phase::Saved).is_err(), "偏移 {i}");
+            assert!(regions(&wrong, id, Phase::Saved).is_err(), "offset {i}");
         }
         Ok(())
     }

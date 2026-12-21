@@ -62,7 +62,7 @@ fn inventory_for(dir: &Path, run: Run) -> Result<()> {
         match item.file_name().to_str() {
             Some("out" | "user") if ty.is_dir() => {}
             Some(n) if ty.is_file() && run.root_file(n) => {}
-            _ => anyhow::bail!("运行目录出现意外项"),
+            _ => anyhow::bail!("unexpected run directory entry"),
         }
     }
     ensure!(read(&dir.join("exit.txt"), 8)? == b"0\n");
@@ -80,7 +80,7 @@ fn inventory_for(dir: &Path, run: Run) -> Result<()> {
                     .is_some_and(|n| expected.remove(n))
         );
     }
-    ensure!(expected.is_empty(), "缺少运行证据");
+    ensure!(expected.is_empty(), "missing run evidence");
     Ok(())
 }
 
@@ -97,23 +97,23 @@ fn uuid(bytes: &[u8]) -> bool {
         })
 }
 
-// 只允许隔离 HOME 下的 AMD 驱动缓存和存档。先查每一级，再进入目录。
+// Allow only saves and AMD caches under isolated HOME. Check each level before descent.
 fn user_tree(dir: &Path, level: usize, left: &mut usize, run: Run) -> Result<()> {
     local(dir)?;
     for item in fs::read_dir(dir)? {
-        *left = left.checked_sub(1).context("隔离文件过多")?;
+        *left = left.checked_sub(1).context("too many isolated files")?;
         let item = item?;
         let path = item.path();
         local(&path)?;
         let name = item.file_name();
-        let name = name.to_str().context("文件名异常")?;
+        let name = name.to_str().context("invalid file name")?;
         if item.file_type()?.is_dir() {
             match (level, name) {
                 (0, ".cache") | (1, "AMD") | (2, "DxcCache" | "VkCache") => {
                     user_tree(&path, level + 1, left, run)?;
                 }
                 (0, n) if ARCHIVES.iter().any(|(a, _)| *a == n) => user_tree(&path, 4, left, run)?,
-                _ => anyhow::bail!("意外用户子目录"),
+                _ => anyhow::bail!("unexpected user subdirectory"),
             }
         } else {
             ensure!(item.file_type()?.is_file());
@@ -125,7 +125,7 @@ fn user_tree(dir: &Path, level: usize, left: &mut usize, run: Run) -> Result<()>
                         !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit() || c == b'.')
                     }) => {}
                 (4, n) if n.ends_with(".rkyv") && item.metadata()?.len() > 16 => {}
-                _ => anyhow::bail!("意外用户文件"),
+                _ => anyhow::bail!("unexpected user file"),
             }
         }
     }
@@ -136,21 +136,24 @@ fn lock(path: &Path) -> Result<File> {
     local(path)?;
     let file = File::options().read(true).share_mode(0).open(path)?;
     ensure!(file.metadata()?.len() == 0);
-    file.try_lock().context("退出后锁仍被占用")?;
+    file.try_lock().context("lock still held after exit")?;
     Ok(file)
 }
 
-// 清单为 MessagePack。仅提取固定长度、重复五次的归档批次，绝不按清单拼接路径。
+// Extract the five repeated fixed-length archive generations from MessagePack. Never build paths from the manifest.
 fn generation(manifest: &[u8]) -> Result<&[u8]> {
     ensure!(
         manifest.starts_with(b"DNG3D001\xdc\x00\x10\x1d"),
-        "世界头或版本异常"
+        "invalid world header or version"
     );
     let mut ids = manifest
         .windows(38)
         .filter(|w| w.starts_with(b"\xd9\x24") && uuid(&w[2..]));
-    let first = ids.next().context("缺少归档批次")?;
-    ensure!(ids.filter(|id| *id == first).count() == 4, "归档批次不一致");
+    let first = ids.next().context("missing archive generation")?;
+    ensure!(
+        ids.filter(|id| *id == first).count() == 4,
+        "inconsistent archive generations"
+    );
     Ok(&first[2..])
 }
 
@@ -193,7 +196,7 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
     let identity = read(&user.join("client.uuid"), 37)?;
     ensure!(
         identity.strip_suffix(b"\n").is_some_and(uuid),
-        "身份格式不符"
+        "invalid identity format"
     );
     let manifest = read(&user.join("world3d.bin"), (1 << 20) - 1)?;
     let id = generation(&manifest)?;
@@ -211,7 +214,7 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
                 local(&item.path())?;
                 let mut header = [0; 8];
                 File::open(item.path())?.read_exact(&mut header)?;
-                ensure!(!found && &header == magic, "归档头不符");
+                ensure!(!found && &header == magic, "archive header mismatch");
                 if run == Run::Industry && matches!(dir, "world3d.players" | "world3d.industry") {
                     let bytes = read(&item.path(), 16 << 20)?;
                     archive(&bytes, &identity, dir == "world3d.players")?;
@@ -219,7 +222,7 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
                 found = true;
             }
         }
-        ensure!(found, "缺少对应归档 {dir}");
+        ensure!(found, "missing archive {dir}");
     }
     Ok(
         json!({"version":29, "manifest_bytes":manifest.len(),"archive_headers":5,
@@ -227,7 +230,7 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
     )
 }
 
-// 只核对固定头、负载长度和字节标记。结构解码交由真实重开验证。
+// Check the fixed header, payload length and byte markers. Reopen the world for structural decoding.
 fn archive(bytes: &[u8], identity: &[u8], player: bool) -> Result<()> {
     ensure!(bytes.len() > 16);
     let length = u64::from_le_bytes(bytes[8..16].try_into()?);
@@ -244,13 +247,13 @@ fn archive(bytes: &[u8], identity: &[u8], player: bool) -> Result<()> {
             .collect::<Result<Vec<_>>>()?;
         ensure!(
             id.len() == 16 && payload.windows(16).filter(|w| *w == id).count() == 1,
-            "身份与玩家归档不符"
+            "identity differs from player archive"
         );
     } else {
         for kind in [b"game:tank", b"game:pump"] {
             ensure!(
                 payload.windows(kind.len()).any(|w| w == kind),
-                "工业归档缺少设备名称"
+                "missing device name in industry archive"
             );
         }
     }

@@ -1,4 +1,4 @@
-//! 用真实审核入口检查两行一起稳定，预约与回读各占一帧。
+//! Exercise both stable rows through the verifier. Reservation and readback occupy separate frames.
 use super::*;
 
 const TICKET: &str = "排空常压罐 #4 将损失全部原水（约 0.25 L），不会获得饮用水。\n物质的量约 13.877 mol，内能约 20900 J。";
@@ -66,7 +66,7 @@ fn review(rows: &[Value], times: &[u64]) -> Result<()> {
     let mut events = Vec::new();
     let mut frames = 0;
     let mut batches = 0;
-    // 依次消费前九个回读槽，不绕过第十张图的序号和时序检查。
+    // Consume the first nine readbacks to preserve the tenth image's index and timing.
     for name in &SHOTS[..9] {
         frames += 1;
         let f = json!({"present":frames,"stage":"prior","readback":true,"size":SIZE,
@@ -87,7 +87,7 @@ fn review(rows: &[Value], times: &[u64]) -> Result<()> {
             frames += 1;
             row["present"] = json!(frames);
             if row["stage"] == "Details" && row["readback"] == false {
-                us = 100_000 + *times.next().context("缺少测试时刻")?;
+                us = 100_000 + *times.next().context("missing test timestamp")?;
             }
         }
         serde_json::to_writer(&mut events, &json!({"us":us,"data":row}))?;

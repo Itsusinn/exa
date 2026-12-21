@@ -272,7 +272,7 @@ fn rejects_early_delayed_or_repeated_capture() -> Result<()> {
             if input::available(&f, blocked)? {
                 return stream.input(input::Pointer::default().hover(&f["layout"], "视角")?);
             }
-            blocked = f["after_consumes"].as_bool().context("输入归属")?;
+            blocked = f["after_consumes"].as_bool().context("input owner")?;
         }
     };
     check(rows(&[waiting.clone(), ready.clone(), hover.clone()]))?;
@@ -330,7 +330,7 @@ fn rejects_single_line_and_replaced_tower_buttons() -> Result<()> {
     Ok(())
 }
 
-// 可附加一轮因放置刷新而失败的只读负样本。它不能产生通过摘要。
+// An optional failed placement capture is a read-only negative sample. Never emit a passing summary.
 #[test]
 fn rejects_obscured_meter_and_stale_projection() -> Result<()> {
     pixels::projection(&json!([720, 170, 820, 320]))?;
@@ -348,7 +348,9 @@ fn rejects_obscured_meter_and_stale_projection() -> Result<()> {
         return Ok(());
     };
     use super::super::{tag, Mode};
-    let id = id.into_string().map_err(|_| anyhow::anyhow!("标识编码"))?;
+    let id = id
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("identifier encoding"))?;
     tag(Mode::Industry, std::slice::from_ref(&id))?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let dir = repo.join("target").join(format!("r10-native-{id}"));
@@ -366,7 +368,7 @@ fn rejects_obscured_meter_and_stale_projection() -> Result<()> {
         let row = records::parse(line)?;
         let f = &row["data"];
         if f["readback"] == true {
-            let name = f["png"].as_str().context("截图名")?;
+            let name = f["png"].as_str().context("screenshot name")?;
             ensure!(SHOTS.contains(&name) && shots.get(name).is_none());
             shots[name] = json!({"boxes":f["layout"]["boxes"],"drawing":f["industry"]["drawing"],
                 "slot":f["authority"]["slot"],"ppp":f["ppp"]});
@@ -391,18 +393,22 @@ fn rejects_obscured_meter_and_stale_projection() -> Result<()> {
             }
         }
     }
-    println!("拒绝旧时间线和遮挡罐表，另 11 图预检完成，110 组互换均拒绝");
+    println!(
+        "rejected the old timeline, obscured meter and 110 substitutions; 11 valid images passed"
+    );
     Ok(())
 }
 
-// 只在显式提供失败样本时诊断旧的导入焦点误判。绝不改写通过状态。
+// Diagnose the old import focus failure only with an explicit sample. Preserve its verdict.
 #[test]
 fn diagnose_import_focus() -> Result<()> {
     use super::super::{tag, Mode};
     let Some(id) = std::env::var_os("EXA_R10_IMPORT_FAILURE_ID") else {
         return Ok(());
     };
-    let id = id.into_string().map_err(|_| anyhow::anyhow!("标识编码"))?;
+    let id = id
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("identifier encoding"))?;
     tag(Mode::Industry, std::slice::from_ref(&id))?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let dir = repo.join("target").join(format!("r10-native-{id}"));
@@ -411,19 +417,22 @@ fn diagnose_import_focus() -> Result<()> {
     let raw = read(&path, 1 << 20)?;
     let mut report = records::parse(std::str::from_utf8(&raw)?)?;
     ensure!(report["passed"] == false);
-    let error = report["error"].as_str().context("缺少首错")?.to_owned();
+    let error = report["error"]
+        .as_str()
+        .context("missing first error")?
+        .to_owned();
     ensure!(error.starts_with("Imported") && error.contains("after_editing"));
     verify(&dir, &mut report)?;
     ensure!(report["passed"] == false && report["error"] == error);
-    println!("仅诊断导入焦点误判，保留失败原件");
+    println!("diagnose import focus only and preserve the failed capture");
     counterexamples(&dir, &report)?;
     ensure!(read(&path, 1 << 20)? == raw);
     Ok(())
 }
 
-// 仅获实录复核授权后使用。只读原件，每次只在内存改变一处。
+// Read authorized captures without changing the originals. Mutate one field in memory at a time.
 #[test]
-#[ignore = "需要本次 native-industry 实窗证据"]
+#[ignore = "requires native-industry window evidence"]
 fn review_captured_industry() -> Result<()> {
     use super::super::{path, tag, Mode};
     let id = std::env::var("EXA_R10_INDUSTRY_ID")?;
@@ -443,7 +452,7 @@ fn review_captured_industry() -> Result<()> {
     verify(&dir, &mut report)?;
     ensure!(
         serde_json::to_vec_pretty(&report)? == raw,
-        "原始摘要与独立复核不一致"
+        "original and recomputed summaries differ"
     );
     counterexamples(&dir, &report)
 }
@@ -467,7 +476,7 @@ fn counterexamples(dir: &Path, report: &Value) -> Result<()> {
                 let bit = row["data"]
                     .pointer(key)
                     .and_then(Value::as_bool)
-                    .context("编辑位")?;
+                    .context("editing flag")?;
                 changes.push((key, json!(!bit)));
             }
         } else if row["data"]["layout"]["boxes"].get("imported").is_some() {
@@ -478,7 +487,9 @@ fn counterexamples(dir: &Path, report: &Value) -> Result<()> {
         }
         for (key, value) in changes {
             let mut altered = row.clone();
-            *altered["data"].pointer_mut(key).context("导入反例")? = value;
+            *altered["data"]
+                .pointer_mut(key)
+                .context("negative import case")? = value;
             let mut wrong = Vec::new();
             for (n, entry) in events.split_inclusive(|&c| c == b'\n').enumerate() {
                 if n == index {
@@ -490,7 +501,7 @@ fn counterexamples(dir: &Path, report: &Value) -> Result<()> {
             }
             ensure!(
                 route::timeline(&wrong, &result, report).is_err(),
-                "导入 {imported} {key}"
+                "import {imported} {key}"
             );
         }
         imported += 1;
@@ -543,7 +554,7 @@ fn counterexamples(dir: &Path, report: &Value) -> Result<()> {
                     if key.is_empty() {
                         continue;
                     }
-                    let field = data.pointer_mut(key).context("反例字段缺失")?;
+                    let field = data.pointer_mut(key).context("missing mutation target")?;
                     ensure!(*field != replacement);
                     *field = replacement.clone();
                     serde_json::to_writer(&mut wrong, &row)?;
@@ -566,12 +577,15 @@ fn counterexamples(dir: &Path, report: &Value) -> Result<()> {
         for target in SHOTS {
             let ok = pixels::check(&rgba, target, &report["audit"]["shots"][target]).is_ok();
             println!("{name} -> {target} accepted={ok}");
-            ensure!(ok == (name == target), "截图替换 {name} -> {target}");
+            ensure!(
+                ok == (name == target),
+                "image substitution {name} -> {target}"
+            );
             rejected += usize::from(!ok);
         }
     }
     ensure!(rejected == 132);
-    println!("全部 12 张原图通过，拒绝 {rejected} 组错图");
+    println!("all 12 originals passed, rejected {rejected} substitutions");
     Ok(())
 }
 
