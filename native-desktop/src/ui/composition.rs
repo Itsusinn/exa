@@ -36,6 +36,14 @@ pub(crate) struct Overlay {
 
 #[cfg(feature = "window-check")]
 impl Overlay {
+    #[cfg(test)]
+    pub fn check_items(&self) -> Option<&exa_native_client::inventory::Action> {
+        match self.request.as_ref()? {
+            Request::Items(r) => Some(r.action()),
+            _ => None,
+        }
+    }
+
     pub fn check_craft(&self) -> Option<exa_native_client::crafting::Action> {
         match self.request.as_ref()? {
             Request::Craft(r) => Some(r.action()),

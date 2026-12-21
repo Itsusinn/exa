@@ -1,9 +1,9 @@
 //! M8j2 survival station operation. Use virtual input and run the original F1c audit separately after shutdown.
 use super::{Flow, Forbidden, Mode, Run};
+use crate::check::station::operation::record::{seconds, Balance, Book, NEEDS};
 use anyhow::{ensure, Context, Result};
 use copy::Copy as StationCopy;
 use exa_native_client::{input::Key, inventory::Gather, utility::UtilityStatus, Controller};
-use record::{Balance, Book};
 use std::time::{Duration, Instant};
 
 // Exclude only derived instruments. Keep every device field to avoid comparing rounded liters alone.
@@ -27,25 +27,10 @@ macro_rules! facts {
 
 mod copy;
 mod input;
-mod record;
 mod water;
 mod window;
 
 const NORTH: (f32, f32) = (30.5, 34.5);
-const NEEDS: [&str; 3] = [
-    "已使用 饮用水",
-    "已从水面饮水",
-    "已领取口粮和饮用水各一份、绷带两件",
-];
-
-fn seconds(g: &Controller) -> Result<u64> {
-    Ok(g.frame()
-        .world
-        .calendar
-        .context("Missing world clock")?
-        .1
-        .elapsed_seconds())
-}
 
 impl Run {
     fn stable(&mut self, book: &mut Book, label: &str) -> Result<()> {
@@ -218,8 +203,26 @@ fn operate_window_checkpoint() -> Result<()> {
     exercise(StationCopy::claim(copy::Source::Window)?)
 }
 
+#[test]
+#[ignore = "Requires a verified native station, fresh destination and exclusive single-player TLS loopback"]
+fn operation_presentation_route() -> Result<()> {
+    let mut copy = StationCopy::claim(copy::Source::Window)?;
+    let file = std::fs::File::create_new(copy.root.join("started/timeline.jsonl"))?;
+    let book = Book::new(file, copy.identity.clone());
+    let result = crate::check::station::operation::online::exercise(
+        &copy.root.clone(),
+        &copy.save.clone(),
+        book,
+        || copy.stopped(),
+    );
+    let original = copy.unchanged();
+    result?;
+    original
+}
+
 fn exercise(mut copy: StationCopy) -> Result<()> {
-    let mut book = Book::new(&copy)?;
+    let file = std::fs::File::create_new(copy.root.join("started/timeline.jsonl"))?;
+    let mut book = Book::new(file, copy.identity.clone());
     let mut run = match Run::open_paths(&copy.root, &copy.save) {
         Ok(r) => r,
         Err(first) => {

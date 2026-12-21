@@ -1,11 +1,26 @@
 //! Record only published facts. Freeze production totals on shutdown so claims cannot increase output.
 use super::super::plan::*;
-use super::{copy::Copy, *};
-use exa_native_client::utility::UtilityInventory;
+use anyhow::{ensure, Context, Result};
+use exa_native_client::{utility::UtilityInventory, Controller, Flow};
 use serde_json::{json, Value};
-use std::{fs::File, io::Write};
+use std::{fs::File, io::Write, time::Instant};
 
-const ORDER: [&str; 25] = [
+pub(crate) const NEEDS: [&str; 3] = [
+    "已使用 饮用水",
+    "已从水面饮水",
+    "已领取口粮和饮用水各一份、绷带两件",
+];
+
+pub(crate) fn seconds(g: &Controller) -> Result<u64> {
+    Ok(g.frame()
+        .world
+        .calendar
+        .context("Missing world clock")?
+        .1
+        .elapsed_seconds())
+}
+
+pub(super) const ORDER: [&str; 25] = [
     "initial",
     "load-slot-9",
     "load-slot-14",
@@ -34,7 +49,7 @@ const ORDER: [&str; 25] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Balance {
+pub(crate) struct Balance {
     pub left: f64,
     pub right: f64,
     pub stock: u32,
@@ -114,7 +129,7 @@ fn sequence(i: usize, label: &str, prev: [u64; 4], next: [u64; 4]) -> Result<()>
     Ok(())
 }
 
-pub(super) struct Book {
+pub(crate) struct Book {
     file: File,
     identity: String,
     start: Instant,
@@ -127,10 +142,10 @@ pub(super) struct Book {
 }
 
 impl Book {
-    pub fn new(copy: &Copy) -> Result<Self> {
-        Ok(Self {
-            file: File::create_new(copy.root.join("started/timeline.jsonl"))?,
-            identity: copy.identity.clone(),
+    pub fn new(file: File, identity: String) -> Self {
+        Self {
+            file,
+            identity,
             start: Instant::now(),
             index: 0,
             prev: [0; 4],
@@ -138,7 +153,7 @@ impl Book {
             produced: None,
             hammer: None,
             last: None,
-        })
+        }
     }
 
     fn slots(&mut self, g: &Controller) -> Result<Vec<Value>> {
@@ -253,11 +268,14 @@ impl Book {
         let owner = v.owner.context("Missing crafting data")?;
         let profession = owner.progression.profession();
         ensure!(profession.is_none() && owner.active.is_none() && v.pending_id.is_none());
-        ensure!(v.skills.iter().map(|s| (s.skill_name, s.xp)).eq([
-            ("木工", 6),
-            ("急救", 0),
-            ("机械", 24)
-        ]));
+        ensure!(
+            v.skills.iter().map(|s| (s.skill_name, s.xp)).eq([
+                ("木工", 6),
+                ("急救", 0),
+                ("机械", 24)
+            ]),
+            "Unexpected skill levels"
+        );
         let skills: Vec<_> = v.skills.iter().map(|s| {
             json!({"skill": s.skill_name, "xp": s.xp, "selected": profession == Some(s.profession)})
         }).collect();

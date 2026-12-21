@@ -3,6 +3,8 @@ mod authority;
 pub(in crate::check) mod fixture;
 mod input;
 mod layout;
+#[cfg(test)]
+pub(crate) mod operation;
 mod route;
 #[cfg(test)]
 mod tests;
