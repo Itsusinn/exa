@@ -14,6 +14,7 @@ mod expedition_tests;
 pub mod fleet;
 mod frontier;
 mod garage;
+mod ground;
 mod industrial_commit;
 pub(crate) mod industrial_runtime;
 mod industry;
@@ -32,6 +33,7 @@ mod population;
 mod recovery;
 mod regions;
 mod resident_tick;
+pub use ground::GroundFrame;
 pub use persistence::lock_world;
 pub use regions::Checkpoint;
 #[cfg(test)]
@@ -241,6 +243,8 @@ pub struct VoxelWorld {
     players: HashMap<u32, Player>,
     npcs: npcs::Npcs,
     items: Vec<GroundItem3d>,
+    // Only committed pickups in this simulation step, in action order.
+    ground_removed: Vec<u32>,
     log: Vec<LogEntry>,
     next_id: u32,
     tick: u64,
@@ -433,6 +437,7 @@ impl VoxelWorld {
                 position: [30.5, 7.0, 30.5],
                 item_id: FIELD_SUPPLIES.into(),
             }],
+            ground_removed: Vec::new(),
             log: vec![],
             next_id: 1,
             tick: 0,
@@ -682,6 +687,7 @@ impl VoxelWorld {
             tracing::error!(%error, "world calendar transition rejected");
             return;
         }
+        self.ground_removed.clear();
         self.resume_teleports();
         self.stream_chunks();
         self.broadcast_terrain();

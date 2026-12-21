@@ -93,6 +93,7 @@ impl VoxelWorld {
             }
             Ok(Some(item)) => item,
         };
+        self.ground_removed.push(item.id);
         p.container_error.clear();
         self.note(format!(
             "Player {id} picked up {}.",
