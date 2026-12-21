@@ -367,12 +367,28 @@ fn stopped_practice() -> Result<()> {
 #[test]
 #[ignore = "Read only after a successful natural_provisions run"]
 fn stopped_provisions() -> Result<()> {
-    let dir = Stopped::directory("EXA_NEEDS_RUN", "m9p-world")?.join("survival");
+    provisions(
+        Stopped::directory("EXA_NEEDS_RUN", "m9p-world")?.join("survival"),
+        false,
+    )
+}
+
+#[test]
+#[ignore = "Read only after a successful natural_first_aid run"]
+fn stopped_aid() -> Result<()> {
+    provisions(
+        Stopped::directory("EXA_AID_RUN", "m9r-world")?.join("survival"),
+        true,
+    )
+}
+
+fn provisions(dir: std::path::PathBuf, treated: bool) -> Result<()> {
     let mut save = Stopped::open(dir, "world3d.bin", &["1.uuid.lock"], 0)?;
     let raw = fs::read_to_string(save.dir.join("1.uuid"))?;
     let id = Uuid::parse_str(raw.strip_suffix('\n').context("Missing line feed")?)?;
     ensure!(raw == format!("{id}\n") && !id.is_nil());
-    let bag = save.bag(*id.as_bytes(), &[("exa:berries", 1)], 4)?;
+    let bandages = if treated { 3 } else { 4 };
+    let bag = save.bag(*id.as_bytes(), &[("exa:berries", 1)], bandages)?;
     ensure!(bag.slots.iter().flatten().count() == 5);
     for (i, item) in [
         (0, "exa:crowbar"),
@@ -388,7 +404,19 @@ fn stopped_provisions() -> Result<()> {
     let p = &w.players[&1];
     let n = w.needs_view(p);
     ensure!(p.life.generation == 1 && p.inventory.slots == bag.slots);
-    ensure!(n.near_spawn && n.request_id == 0 && n.rest.is_none() && n.fatigue >= 2);
+    ensure!(n.near_spawn && n.request_id == 0 && n.rest.is_none() && n.dressing.is_none());
+    if treated {
+        let leg = n.wounds[4];
+        ensure!(leg.damage == 12 && leg.bandaged && leg.bleeding == 0);
+        ensure!(n.wounds.iter().filter(|part| part.damage != 0).count() == 1);
+        ensure!(p.hp > 0 && p.hp <= 97);
+        eprintln!(
+            "Treated leg: damage 12, no bleeding, HP {}, three bandages",
+            p.hp
+        );
+    } else {
+        ensure!(n.fatigue >= 2);
+    }
     ensure!((1..=1800).contains(&n.claim_in) && (1..=300).contains(&n.forage_in));
     ensure!(n.food > 9900 && n.water > 9900);
     eprintln!(

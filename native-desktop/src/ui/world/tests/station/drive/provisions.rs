@@ -1,4 +1,5 @@
 //! Play the first life on unmodified terrain. Validate owner receipts and the actual HUD.
+mod aid;
 mod shelter;
 
 use super::*;
@@ -53,20 +54,23 @@ fn aim(r: &mut Run, action: Gather, label: &str) -> Result<()> {
     anyhow::bail!("No natural target for {action:?}")
 }
 
-fn eat(r: &mut Run) -> Result<()> {
+fn click(r: &mut Run, label: &str) -> Result<()> {
     // Keep the pointer fixed. The pressed style moves the label by one logical point.
-    const USE: &str = "食用一份  ·  饱食 +45.0%";
-    let p = r.frame()?.hit(USE).context("Missing ration action")?;
+    let id = body(r)?.needs.request_id;
+    let p = r.frame()?.hit(label).context("Missing inventory action")?;
     r.point(p);
     for _ in 0..12 {
-        ensure!(r.frame()?.hit(USE) == Some(p), "Unstable ration action");
+        ensure!(
+            r.frame()?.hit(label) == Some(p),
+            "Unstable inventory action"
+        );
     }
     r.button(MouseButton::Left, ElementState::Pressed);
     let held = r
         .frame()?
-        .hit(USE)
-        .context("Ration action lost during click")?;
-    ensure!(held.y == p.y && (held.x - p.x).abs() <= 1. && body(r)?.needs.request_id == 2);
+        .hit(label)
+        .context("Inventory action lost during click")?;
+    ensure!(held.y == p.y && (held.x - p.x).abs() <= 1. && body(r)?.needs.request_id == id);
     r.button(MouseButton::Left, ElementState::Released);
     r.frame()?;
     Ok(())
@@ -134,7 +138,7 @@ fn supplies(r: &mut Run) -> Result<()> {
     r.tap(Key::U)?;
     r.drain()?;
     ensure!(body(r)?.needs.request_id == 2 && r.c.game.frame().world.inventory.slots == expected);
-    eat(r)?;
+    click(r, "食用一份  ·  饱食 +45.0%")?;
     receipt(r, 3, 3, "已使用 口粮")?;
     expected[1].as_mut().unwrap().quantity -= 1;
     ensure!(r.c.game.frame().world.inventory.slots == expected && body(r)?.needs.food >= 9998);
@@ -236,9 +240,7 @@ fn rest(r: &mut Run) -> Result<()> {
     Ok(())
 }
 
-fn play(r: &mut Run, save: &Path) -> Result<()> {
-    supplies(r)?;
-    rest(r)?;
+fn reopen(r: &mut Run, save: &Path) -> Result<()> {
     let before = r.c.game.frame();
     let (old, source) = (before.generation, before.frontier_source);
     let inventory = before.world.inventory.slots.clone();
@@ -257,6 +259,13 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
     ensure!(f.generation > old && f.frontier_source != source);
     ensure!(f.world.inventory.slots == inventory && f.world.inventory.revision == 0);
     ensure!(generated_id(&read(&save.join("1.uuid"), 37)?)? == id);
+    Ok(())
+}
+
+fn play(r: &mut Run, save: &Path) -> Result<()> {
+    supplies(r)?;
+    rest(r)?;
+    reopen(r, save)?;
     let n = body(r)?.needs;
     ensure!(
         n.rest.is_none()

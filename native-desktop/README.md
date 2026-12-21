@@ -414,6 +414,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 编号 `1797892046309` 和 `1797892069557` 分别开启和关闭天气表现。露天每秒降 0.02°C，右键放木板封顶后每秒升 0.02°C，按 Z 短休时每秒升 0.05°C。体温达到 35°C 后恢复回血计时，生命值从 81 升到 82。左键拆顶回收木板，短休中断，重新降温。两次停服读档均为 35.48°C、疲劳 3，原木板已回收。此项验证虚拟输入、CPU 布局和服务端读数，不覆盖天气实窗或扬声器输出。首次试跑目录时间戳变化，保留诊断记录，后续两次在原件清单稳定后开始并核对文件及目录不变。
 
+### 敌人接触、包扎与短休
+
+[急救回归](src/ui/world/tests/station/drive/provisions/aid.rs)沿用新档采集和短休操作。使用本树 `target`、空 `RUSTC_WRAPPER`、独占本机回环和全新正十进制 i64 编号 `EXA_AID_RUN`。首项通过且双锁释放后才运行同号[停服读档](../server/src/voxel/personal/tests/workshop/audit.rs)。两项各须恰好通过一条，存档位于 `target/m9r-world-<编号>/survival`。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::aid::natural_first_aid -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_aid -- --ignored --exact --test-threads=1 --nocapture
+```
+
+编号 `1797892435289` 中，角色接近敌人受击后生命值降至 96，左腿损伤 16、流血 1 级。经聊天输入 `/spawn` 撤回，鼠标选腿开始包扎，键盘取消和再次包扎后跳跃均未耗材。关闭面板会重置选区，重新以方向键选左腿，治疗完成时第 9 格绷带从 4 份降至 3 份，流血停止。短休后生命值 97、损伤 12，重开及停服读档均一致。此项覆盖虚拟输入、CPU 字框和单人 TLS QUIC，未核验实窗像素。
+
 ### 新档采集、制作和收纳
 
 本轮用默认种子，不发放原料或工具。设置本树 `target`、空 `RUSTC_WRAPPER`，保持本机回环和 Cargo 独占。每轮使用全新正整数编号，只有前项通过且已退出时才能运行同号审计。

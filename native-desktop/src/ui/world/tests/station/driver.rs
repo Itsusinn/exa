@@ -74,6 +74,17 @@ impl Layout {
         view
     }
 
+    pub(super) fn above(&self, upper: &str, lower: &str) -> bool {
+        let find = |prefix: &str| {
+            self.0.iter().find_map(|(s, rect, clip, ok)| {
+                (*ok && s.starts_with(prefix) && clip.contains_rect(*rect)).then_some(*rect)
+            })
+        };
+        find(upper)
+            .zip(find(lower))
+            .is_some_and(|(a, b)| a.bottom() <= b.top())
+    }
+
     pub fn has(&self, text: &str) -> bool {
         self.0
             .iter()
