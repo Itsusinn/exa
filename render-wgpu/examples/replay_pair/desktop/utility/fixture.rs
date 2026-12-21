@@ -16,7 +16,7 @@ use std::{
 const NO_FOLLOW: u32 = 0x0020_0000;
 const DIRECTORY: u32 = 0x0200_0000;
 
-pub(super) fn directory(path: &Path) -> Result<File> {
+pub(in super::super) fn directory(path: &Path) -> Result<File> {
     let file = File::options()
         .access_mode(0x80)
         .share_mode(3)
@@ -69,7 +69,7 @@ pub(super) fn single(file: &File) -> Result<u64> {
     Ok(meta.len())
 }
 
-pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(in super::super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut file = File::options()
         .read(true)
         .share_mode(1)
@@ -85,7 +85,7 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn create(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(in super::super) fn create(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = File::options()
         .write(true)
         .create_new(true)
@@ -99,7 +99,7 @@ fn create(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn exact(dir: &Path, mut expected: BTreeSet<String>) -> Result<()> {
+pub(in super::super) fn exact(dir: &Path, mut expected: BTreeSet<String>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         ensure!(
             entry?
@@ -180,7 +180,7 @@ fn snapshot(root: &Path, token: &str, started: bool) -> Result<Files> {
     Ok(files)
 }
 
-fn copy(user: &Path, files: &Files) -> Result<()> {
+pub(in super::super) fn copy(user: &Path, files: &Files) -> Result<()> {
     exact(user, BTreeSet::new())?;
     let mut pins = Vec::new();
     let mut names = BTreeSet::from(["world3d.bin".to_owned(), "client.uuid".into()]);
@@ -219,7 +219,7 @@ fn digests(files: &Files) -> BTreeMap<PathBuf, String> {
     files.iter().map(|(p, b)| (p.clone(), sha256(b))).collect()
 }
 
-pub(super) fn pin(path: &Path) -> Result<Vec<File>> {
+pub(in super::super) fn pin(path: &Path) -> Result<Vec<File>> {
     path.ancestors()
         .collect::<Vec<_>>()
         .into_iter()

@@ -6,18 +6,18 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 #[path = "utility/archive.rs"]
-mod archive;
+pub(super) mod archive;
 #[path = "utility/authority.rs"]
 mod authority;
 #[cfg(test)]
 #[path = "utility/captured.rs"]
 mod captured;
 #[path = "utility/disk.rs"]
-mod disk;
+pub(super) mod disk;
 #[path = "utility/evidence.rs"]
 mod evidence;
 #[path = "utility/fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 #[path = "utility/frame.rs"]
 mod frame;
 #[path = "utility/input.rs"]

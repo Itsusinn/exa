@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-pub(super) const KINDS: [(&str, &[u8; 8]); 5] = [
+pub(in super::super) const KINDS: [(&str, &[u8; 8]); 5] = [
     ("chunks", b"DNGREG01"),
     ("players", b"DNGPLY01"),
     ("entities", b"DNGENT01"),
@@ -30,20 +30,20 @@ pub(super) fn uuid(id: &str) -> Result<String> {
     ))
 }
 
-pub(super) fn canonical(bytes: &[u8]) -> Result<&str> {
+pub(in super::super) fn canonical(bytes: &[u8]) -> Result<&str> {
     ensure!(bytes.len() == 36);
     let s = std::str::from_utf8(bytes)?;
     ensure!(uuid(&s.replace('-', ""))? == s, "UUID 格式异常");
     Ok(s)
 }
 
-pub(super) struct Manifest<'a> {
+pub(in super::super) struct Manifest<'a> {
     pub generation: &'a str,
     pub regions: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Phase {
+pub(in super::super) enum Phase {
     Initial,
     Saved,
 }
@@ -57,7 +57,7 @@ impl Phase {
     }
 }
 
-pub(super) fn manifest(data: &[u8], phase: Phase) -> Result<Manifest<'_>> {
+pub(in super::super) fn manifest(data: &[u8], phase: Phase) -> Result<Manifest<'_>> {
     ensure!(
         data.len() >= 140
             && data.starts_with(
@@ -99,13 +99,13 @@ pub(super) fn manifest(data: &[u8], phase: Phase) -> Result<Manifest<'_>> {
     })
 }
 
-pub(super) fn payload<'a>(data: &'a [u8], magic: &[u8; 8]) -> Result<&'a [u8]> {
+pub(in super::super) fn payload<'a>(data: &'a [u8], magic: &[u8; 8]) -> Result<&'a [u8]> {
     ensure!(data.len() > 16 && data.starts_with(magic));
     ensure!(u64::from_le_bytes(data[8..16].try_into()?) == (data.len() - 16) as u64);
     Ok(&data[16..])
 }
 
-pub(super) fn player(data: &[u8], identity: &[u8]) -> Result<()> {
+pub(in super::super) fn player(data: &[u8], identity: &[u8]) -> Result<()> {
     let hex = canonical(identity)?.replace('-', "");
     let key = u128::from_str_radix(&hex, 16)?.to_be_bytes();
     ensure!(

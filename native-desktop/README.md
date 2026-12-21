@@ -174,7 +174,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 [建站驱动](src/check/station.rs)使用 `exa-native-station-v1`。配套启动约定为 `replay_pair --native-station <id>`，仅把本轮 `utility_start` 的规范正十进制 i64 编号转换为 32 位补零小写十六进制。启动器核全 `target/r6-f0-validation/run-<十进制>/survival` 的 8 件原料档后独占创建同级空文件 `started`，复制到 `target/r10-native-<id>/user`，只把 `1.uuid` 改名为 `client.uuid`。失败也须换号。子端只读比较原件与副本，再创建 `out`。停服后核两把空锁和 v29 清单实际引用的四个区域，重开连接时背包修订归零。
 
-窗口为 1280×800、每点 1.25 像素，子端限 210 秒，启动器 Job 限 240 秒。`out/events.jsonl` 上限 128 MiB，每行含换行最多 32768 字节，最多 2048 批输入，`result.json` 上限 8192 字节。对照[路线](src/check/station/route.rs)审核 15 张 PNG 和各自 RGBA 摘要。`tank-line.png` 从表盘背面观察，可能看不到文字，其余总览需有实际文字绘制。候选行和绘制数不能证明文字无遮挡。CPU 测试只覆盖合成数据和启动前菜单，实窗、存档与画面仍须单独验收。
+窗口为 1280×800、每点 1.25 像素，子端限 210 秒，启动器 Job 限 240 秒。`out/events.jsonl` 上限 128 MiB，每行含换行最多 32768 字节，最多 2048 批输入，`result.json` 上限 8192 字节。对照[路线](src/check/station/route.rs)审核 15 张 PNG 和各自 RGBA 摘要。`tank-line.png` 从表盘背面观察，可能看不到文字，其余总览需有实际文字绘制。候选行和绘制数不能证明文字无遮挡。第三轮单人实窗及实录复验通过，15 张原图、210 组替图和视角限制见[建站实测](../docs/r10/native-station.md#实测记录)。
 
 ### 生存供水供电
 

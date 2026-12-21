@@ -8,7 +8,7 @@ use std::{
     os::windows::fs::OpenOptionsExt,
 };
 
-fn lock(path: &Path) -> Result<File> {
+pub(in super::super) fn lock(path: &Path) -> Result<File> {
     let file = File::options()
         .read(true)
         .share_mode(0)
@@ -19,7 +19,7 @@ fn lock(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn cache(path: &Path, depth: usize, left: &mut usize) -> Result<()> {
+pub(in super::super) fn cache(path: &Path, depth: usize, left: &mut usize) -> Result<()> {
     let _pin = directory(path)?;
     for entry in fs::read_dir(path)? {
         *left = left.checked_sub(1).context("缓存目录项过多")?;
@@ -53,7 +53,7 @@ fn offset(body: &[u8], at: usize) -> Result<usize> {
 }
 
 // ChunkArchive 的世代是首个变长字段。核对根指针，避免把别处的同名字符串当成世代。
-pub(super) fn chunk(body: &[u8], generation: &str) -> Result<()> {
+pub(in super::super) fn chunk(body: &[u8], generation: &str) -> Result<()> {
     ensure!(body.len() >= 36 + 48);
     let root = body.len() - 48;
     ensure!(body[root..root + 4] == 3_u32.to_le_bytes());
@@ -67,7 +67,7 @@ pub(super) fn chunk(body: &[u8], generation: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn regions<'a>(
+pub(in super::super) fn regions<'a>(
     body: &'a [u8],
     generation: &str,
     phase: Phase,

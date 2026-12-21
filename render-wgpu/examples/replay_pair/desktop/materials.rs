@@ -32,6 +32,7 @@ fn route(mode: Mode) -> (&'static str, &'static str, &'static [&'static str]) {
         Mode::World => ("native-world", world::PROFILE, WORLD),
         Mode::Industry => ("native-industry", industry::PROFILE, &industry::SHOTS),
         Mode::Utility => ("native-utility", utility::PROFILE, &utility::SHOTS),
+        Mode::Station => ("native-station", station::PROFILE, &station::SHOTS),
     }
 }
 
@@ -54,6 +55,7 @@ fn frames(mode: Mode, audit: &Value, stdout: &str) -> Result<()> {
         Mode::World => WORLD,
         Mode::Industry => bail!("工业沙盒须独立复核"),
         Mode::Utility => bail!("生存供水供电须独立复核"),
+        Mode::Station => bail!("station runs require a separate review"),
     };
     let mut seen = 0;
     let mut last = 0;
@@ -156,6 +158,7 @@ fn review_captured_materials() -> Result<()> {
             Mode::World => world::verify(&dir, &mut report),
             Mode::Industry => bail!("工业沙盒须独立复核"),
             Mode::Utility => bail!("生存供水供电须独立复核"),
+            Mode::Station => bail!("station runs require a separate review"),
         }
         .with_context(|| format!("重审 {name}"))?;
         let stdout = world::read(&dir.join("stdout.log"), 16 << 20)?;
