@@ -1,0 +1,239 @@
+//! 窗口和虚拟驱动共用的游戏控制器。按事件顺序立即消费 Effects，每帧只 tick 一次。
+use crate::{
+    input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
+    Command, CommandError, Destination, Flow, Frame, Host, Scope,
+};
+use exa_client::session::FrontierEvents;
+use exa_protocol::PlayerInput;
+
+mod startup;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ui {
+    pub panel: Panel,
+    pub focus: Focus,
+    pub item_selected: bool,
+    pub route_active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    pub eye: [f32; 3],
+    pub view: View,
+    pub fov_degrees: f32,
+}
+
+/// 尚需界面或领域模块处理。用事件当下的视角和作用域，不得延后重新取目标。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Intent<'a> {
+    pub scope: Scope,
+    pub view: View,
+    pub command: input::Command<'a>,
+}
+
+#[must_use = "立即处理光标、铺管取消、未处理的意图和提交结果"]
+#[derive(Debug, Default, PartialEq)]
+pub struct Effects<'a> {
+    pub cursor: Option<Cursor>,
+    pub cancel_route: bool,
+    pub intent: Option<Intent<'a>>,
+    /// Ok 仅表示 Host 已处理请求，编辑结果、错误和聊天回显由后续帧展示。
+    pub dispatch: Option<Result<(), CommandError>>,
+}
+
+pub struct Controller {
+    host: Host,
+    input: Input,
+    context: Context,
+    menu_draws: u8,
+    deferred: Option<Destination>,
+    demo_yaw: f32,
+    fov: f32,
+}
+
+impl Controller {
+    pub fn frame(&self) -> Frame<'_> {
+        let mut frame = self.host.frame();
+        if self.deferred.is_some() {
+            frame.flow = Flow::Entering;
+            frame.status = "正在准备进入世界…";
+        } else if frame.flow == Flow::World {
+            let view = self.input.view();
+            frame.rotation = [view.yaw, view.pitch];
+        }
+        frame
+    }
+
+    pub fn camera(&self) -> Option<Camera> {
+        let frame = self.frame();
+        let [x, y, z] = frame.render_position;
+        (frame.flow == Flow::World).then(|| Camera {
+            // 与共享模拟 EYE_HEIGHT 对齐，集成测试核对。
+            eye: [x, y + 1.58, z],
+            view: self.input.view(),
+            fov_degrees: self.fov,
+        })
+    }
+
+    pub fn capture(&self) -> Capture {
+        self.input.capture()
+    }
+
+    pub fn capture_result(&mut self, ticket: u64, success: bool) -> Effects<'static> {
+        let out = self.input.capture_result(ticket, success);
+        self.consume(out)
+    }
+
+    pub fn release(&mut self) -> Effects<'static> {
+        let out = self.input.release();
+        self.consume(out)
+    }
+
+    pub fn focus(&mut self, focused: bool) -> Effects<'static> {
+        if !focused && self.context.focused && self.capture() == Capture::Free {
+            self.host.release_controls();
+        }
+        self.context.focused = focused;
+        self.sync()
+    }
+
+    /// 在界面确认打开、关闭或焦点变化后调用。失败的打开请求不改变输入归属。
+    pub fn set_ui(&mut self, ui: Ui) -> Effects<'static> {
+        if (self.context.panel != ui.panel || self.context.focus != ui.focus)
+            && self.capture() == Capture::Free
+        {
+            self.host.release_controls();
+        }
+        self.context.panel = ui.panel;
+        self.context.focus = ui.focus;
+        self.context.item_selected = ui.item_selected;
+        self.context.route_active = ui.route_active;
+        self.sync()
+    }
+
+    pub fn event<'a>(&mut self, event: Event<'a>, consumed: bool) -> Effects<'a> {
+        let out = self.input.event(event, consumed);
+        self.consume(out)
+    }
+
+    pub fn dispatch(&mut self, scope: Scope, command: Command) -> Effects<'static> {
+        let result = if self.context.focused {
+            self.host.dispatch(scope, command)
+        } else {
+            Err(CommandError::Unavailable)
+        };
+        Effects {
+            dispatch: Some(result),
+            ..self.sync()
+        }
+    }
+
+    pub fn take_frontier_events(&mut self) -> FrontierEvents {
+        self.host.take_frontier_events()
+    }
+
+    pub fn tick(&mut self, elapsed: f32) -> Effects<'static> {
+        let scope = self.host.frame().scope;
+        let controls = self.input.take_frame().map(|i| {
+            let input = PlayerInput {
+                forward: i.forward,
+                strafe: i.strafe,
+                yaw: i.yaw,
+                pitch: i.pitch,
+                jump: i.jump,
+                descend: i.descend,
+                sprint: i.sprint,
+                attack: i.attack,
+                pickup: i.pickup,
+            };
+            (scope, input)
+        });
+        self.host.tick(elapsed, controls);
+        let mut effects = self.sync();
+        if self.host.frame().scope != scope && self.input.capture() != Capture::Free {
+            effects.cursor = self.release().cursor;
+        }
+        effects
+    }
+
+    fn sync(&mut self) -> Effects<'static> {
+        let f = self.frame();
+        let model = f.world;
+        let mut ctx = self.context;
+        ctx.world = (f.flow == Flow::World).then(|| World {
+            generation: f.generation,
+            life_generation: model.survival.as_ref().map_or(0, |s| s.life.generation),
+            dead: model.dead(),
+            seat_pending: f.seat_pending,
+            demo: f.demo,
+            spawn: if f.demo {
+                View {
+                    yaw: self.demo_yaw,
+                    ..View::default()
+                }
+            } else {
+                let [yaw, pitch] = model.spawn_rotation;
+                View { yaw, pitch }
+            },
+            selected_slot: model.inventory.selected,
+        });
+        let identity = |w: World| (w.generation, w.life_generation, w.dead);
+        if ctx.world.map(identity) != self.context.world.map(identity) {
+            ctx.panel = Panel::None;
+            ctx.focus = Focus::None;
+            ctx.item_selected = false;
+            ctx.route_active = false;
+        }
+        match f.flow {
+            Flow::Entering | Flow::Stopping | Flow::Exited => {
+                ctx.panel = Panel::Busy;
+                ctx.focus = Focus::None;
+            }
+            Flow::Home if matches!(ctx.panel, Panel::Busy | Panel::None) => {
+                ctx.panel = Panel::Home;
+            }
+            _ => {}
+        }
+        ctx.craft_available = model.craft_view().is_some();
+        ctx.body_available = model.survival.is_some();
+        ctx.frontier_available =
+            f.frontier_source.is_some() && model.online().and_then(|s| s.private()).is_some();
+        self.context = ctx;
+        let out = self.input.sync(ctx);
+        self.consume(out)
+    }
+
+    fn consume<'a>(&mut self, out: input::Output<'a>) -> Effects<'a> {
+        use input::Command as Key;
+        if out.release_controls {
+            self.host.release_controls();
+        }
+        let mut effects = Effects {
+            cursor: out.cursor,
+            cancel_route: out.cancel_route,
+            ..Effects::default()
+        };
+        if let Some(command) = out.command {
+            let scope = self.host.frame().scope;
+            let view = self.input.view();
+            let action = match command {
+                Key::Mine | Key::Place => Command::EditBlock {
+                    yaw: view.yaw,
+                    pitch: view.pitch,
+                    place: command == Key::Place,
+                },
+                Key::SelectSlot(slot) => Command::SelectSlot(slot),
+                _ => {
+                    effects.intent = Some(Intent {
+                        scope,
+                        view,
+                        command,
+                    });
+                    return effects;
+                }
+            };
+            effects.dispatch = Some(self.host.dispatch(scope, action));
+        }
+        effects
+    }
+}

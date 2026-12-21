@@ -82,6 +82,7 @@ pub struct Frame<'a> {
 
 pub enum Command {
     Chat(String),
+    SelectSlot(u8),
     EditBlock { yaw: f32, pitch: f32, place: bool },
     NewCharacter,
     Vehicle(u64, VehicleClick),
@@ -351,6 +352,13 @@ impl Host {
             }
             _ if self.session.model.dead() => return Err(Unavailable),
             Command::Chat(text) => self.session.chat(text),
+            Command::SelectSlot(slot) => {
+                if usize::from(slot) >= exa_protocol::HOTBAR_SLOTS {
+                    return Err(Unavailable);
+                }
+                self.session
+                    .inventory(exa_protocol::InventoryCommand::Select { slot });
+            }
             Command::EditBlock { yaw, pitch, place } => {
                 if !(PlayerInput {
                     yaw,
