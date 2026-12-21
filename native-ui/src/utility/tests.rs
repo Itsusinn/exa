@@ -1,4 +1,4 @@
-//! 数字仅标识本模块的测试按钮。离线控制器不能签发供水供电动作。
+//! Numbers identify test buttons only. Offline Controller cannot issue utility actions.
 use super::*;
 use exa_native_client::{
     inspection::{Instruments, Target},

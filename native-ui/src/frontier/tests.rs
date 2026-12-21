@@ -73,7 +73,7 @@ fn directory() -> PathBuf {
     ));
     fs::create_dir_all(root).unwrap();
     fs::create_dir(&dir).unwrap();
-    eprintln!("V 面板隔离目录 {dir:?}");
+    eprintln!("isolated V panel directory {dir:?}");
     dir
 }
 
@@ -342,7 +342,7 @@ fn confirmation_enters_on_cancel_even_after_keyboard_navigation() {
     let _ = d.key(Key::Tab, false, egui::Key::Tab);
     let cancel = d.find(|a| a == Action::Open(Tab::Service));
     assert_ne!(d.state.controls.focus, Some(cancel));
-    // 仅测切入确认页的焦点策略。保留投影中真实的返回维护票据，不提交夹具。
+    // Test confirmation focus only. Retain the actual maintenance return ticket without submitting the fixture.
     let mut frame = d.game.frame();
     d.scene.as_ref().unwrap().apply(&mut frame);
     let mut panel = d.state.model.panel(&frame).unwrap();

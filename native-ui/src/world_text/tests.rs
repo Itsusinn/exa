@@ -1,7 +1,7 @@
 use super::*;
 use egui::FullOutput;
 
-// 眼睛看向 -Z，反向无限远投影，近面 0.1 米。
+// Look toward -Z with reversed infinite projection and a 0.1 m near plane.
 const CLIP: [[f32; 4]; 4] = [
     [1., 0., 0., 0.],
     [0., 1., 0., 0.],
@@ -24,7 +24,7 @@ fn frame(ctx: &Context, mesh: &mut Mesh, labels: &[Label<'_>]) -> FullOutput {
     let mut output = ctx.run_ui(Default::default(), |ui| {
         mesh.rebuild(ui.ctx(), CLIP, labels.iter().copied());
     });
-    // CPU 验证不上传纹理，显式消费本遍增量。
+    // Consume pass deltas explicitly without texture uploads in CPU tests.
     output.textures_delta.clear();
     output
 }
@@ -94,19 +94,19 @@ mod installed {
         let ctx = Context::default();
         match fonts::install_windows(&ctx) {
             Ok(()) => {
-                eprintln!("使用 Windows 中文字体，检查真实字形网格。");
+                eprintln!("checking actual glyph meshes with a Windows Chinese font");
                 (ctx, true)
             }
             Err(error) => {
                 assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
                 let dir = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("Fonts");
-                // 直接从目录复核，防止启动入口漏装可用字体时误走缺字分支。
+                // Check the directory directly so missed startup installation cannot mimic missing fonts.
                 let direct = fonts::install(&ctx, &dir).unwrap_err();
                 assert_eq!(direct.kind(), ErrorKind::NotFound);
                 assert_eq!(error.to_string(), direct.to_string());
                 assert!(error.to_string().contains(&dir.display().to_string()));
                 assert!(error.to_string().contains("请安装"));
-                eprintln!("仅检查缺字行为，不验收字形。{error}");
+                eprintln!("testing missing glyph behaviour only, glyphs unverified: {error}");
                 (ctx, false)
             }
         }
@@ -269,7 +269,7 @@ mod installed {
         let mut mesh = previous_reading();
         let labels = vec![label("1"); MAX_LABELS + 1];
         if !available {
-            // 缺字时即使输入超限，也应在遍历标签和分配网格前停止。
+            // Missing fonts must stop processing before scanning labels or allocating meshes even for oversized input.
             let storage = (mesh.vertices.capacity(), mesh.indices.capacity());
             for count in [MAX_LABELS, MAX_LABELS + 1, 0] {
                 let mut scanned = 0;

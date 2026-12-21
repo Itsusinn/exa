@@ -10,7 +10,7 @@ const HEIGHT: u32 = 192;
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
 #[test]
-#[ignore = "仅限已核对驱动和系统事件的 RX 7900 XTX Vulkan 硬件时段"]
+#[ignore = "requires RX 7900 XTX Vulkan with driver and event checks"]
 fn vulkan_world_text() -> Result<()> {
     let mut probe = pollster::block_on(probe::Probe::open())?;
     let mut mesh = Mesh::default();
@@ -36,7 +36,7 @@ fn vulkan_world_text() -> Result<()> {
                 .native_pixels_per_point = Some(scale);
             mesh.clear();
             let mut frame = ctx.run_pass(input, |ctx| {
-                // 斜面左右分别比中央更近、更远，投影后仍在屏幕中线分界。
+                // The sloped surface is nearer on the left and farther on the right. Projection splits it at screen centre.
                 let label = Label {
                     center: [0., 0., -2.],
                     basis: [[0.8, 0., -0.6], [0., 1., 0.], [0.6, 0., 0.8]],
@@ -110,7 +110,7 @@ fn vulkan_world_text() -> Result<()> {
             .0
             .iter()
             .any(|p| p[0] == 255 && p[1].abs_diff(137) <= 1 && p[2] == 0));
-        // 相同字形在左侧投影更高。逐列比较两侧字形覆盖的总高度。
+        // Identical glyphs project taller on the left. Compare total covered column heights on each side.
         let repeated = capture("perspective", 0.1, 1., "88888888")?;
         let mut heights = [0; 2];
         for x in 0..WIDTH as usize {

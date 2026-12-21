@@ -10,7 +10,7 @@ use exa_protocol::{
     TICKS_PER_SECOND,
 };
 
-/// 不依赖背包面板是否允许操作。离线漫游和等座位时同样可以读取已发布物品。
+/// Show published items independently of inventory access, including roaming and seat waits.
 pub(super) fn stack<'a>(f: &Frame<'a>, slot: u8) -> Option<Stack<'a>> {
     let m = f.world;
     let entry = m.inventory.slots.get(usize::from(slot))?.as_ref()?;

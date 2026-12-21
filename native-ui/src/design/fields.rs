@@ -1,4 +1,4 @@
-//! 保留正在输入的十进制文本。只有完整、合法的结构才能进入控制器。
+//! Retain decimal text while editing. Send only complete valid structures to Controller.
 use exa_protocol::ColumnDesign;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +55,7 @@ impl Fields {
         let s = &mut d.spec;
         s.trays = t[0].parse().ok()?;
         s.feed_tray = t[1].parse().ok()?;
-        // 未编辑的 Pa 不经 kPa 往返。其余 f64 用最短可往返十进制显示。
+        // Avoid a kPa round trip for unchanged Pa values. Show shortest round-trip decimals for other f64 values.
         let kpa = number(&t[2])?;
         if kpa != s.pressure_pa / 1000. {
             s.pressure_pa = kpa * 1000.;
@@ -70,7 +70,7 @@ impl Fields {
     }
 
     pub fn step(&self, i: usize, up: bool, base: &ColumnDesign) -> Option<Self> {
-        // 以常用步长操作，不把导入的小数吸附到步长网格。
+        // Apply common increments without snapping imported fractions to a grid.
         let scale = [1., 1., 1., 1000., 100., 20., 20., 100., 1.][i];
         let value = number(&self.0[i])?;
         let next = (value * scale + if up { 1. } else { -1. }) / scale;

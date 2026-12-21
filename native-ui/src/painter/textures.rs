@@ -18,7 +18,7 @@ impl Texture {
     }
 }
 
-// 同一帧可以先重建图集，再对新尺寸连续打补丁。预检期间不写队列。
+// Allow atlas recreation and subsequent patches within one frame. Never queue writes during preflight.
 pub(super) fn validate(
     delta: &TexturesDelta,
     limit: usize,
@@ -26,7 +26,7 @@ pub(super) fn validate(
 ) -> Result<()> {
     for (&id, changes) in &delta.set {
         let mut size = current(id);
-        ensure!(!changes.is_empty(), "纹理 {id:?} 更新为空");
+        ensure!(!changes.is_empty(), "empty texture update for {id:?}");
         for change in changes {
             let ImageData::Color(image) = &change.image;
             let [width, height] = image.size;
@@ -36,17 +36,18 @@ pub(super) fn validate(
                     && width <= limit
                     && height <= limit
                     && width.checked_mul(height) == Some(image.pixels.len()),
-                "纹理 {id:?} 尺寸或数据长度无效"
+                "invalid dimensions or data length for texture {id:?}"
             );
             ensure!(
                 change.options.mipmap_mode.is_none(),
-                "纹理 {id:?} 不支持多级渐远过滤"
+                "mipmap filtering unsupported for texture {id:?}"
             );
             if let Some([x, y]) = change.pos {
-                let [w, h] = size.with_context(|| format!("缺少局部更新所需的纹理 {id:?}"))?;
+                let [w, h] =
+                    size.with_context(|| format!("missing texture for partial update {id:?}"))?;
                 ensure!(
                     x <= w && width <= w - x && y <= h && height <= h - y,
-                    "纹理 {id:?} 局部更新越界"
+                    "partial update outside texture {id:?}"
                 );
             } else {
                 size = Some(image.size);
@@ -95,7 +96,9 @@ pub(super) fn upload(
                     },
                 );
             }
-            let texture = textures.get_mut(&id).expect("已校验纹理更新顺序");
+            let texture = textures
+                .get_mut(&id)
+                .expect("validated texture update order");
             if texture.options != options {
                 texture.group = bind(device, layout, &texture.image, options);
                 texture.options = options;

@@ -126,7 +126,7 @@ pub(super) fn block(a: &mut Art, base: u32, pattern: Pattern) {
     }
 }
 
-// 台阶进深为平台的一半。两者沿用砾石纹理。
+// Steps have half the platform depth. Both use gravel texture.
 pub(super) fn road(a: &mut Art, depth: i32) {
     let c = 0x928b83;
     let x = -8 - depth;

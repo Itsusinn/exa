@@ -1,4 +1,4 @@
-//! 建站读数只属于当前显示帧。判定和近区接线缓存仍由客户端持有。
+//! Construction readings belong only to this frame. The client owns validation and near wiring caches.
 use super::{Capture, Controller, Panel};
 use crate::theme::{INK, PAPER};
 use egui::{vec2, FontId, Rect, Ui};
@@ -10,7 +10,7 @@ pub struct Utility {
 }
 
 impl Utility {
-    /// 在借用布局帧前读取。只复制要画的两条文字，不跨帧保存预览。
+    /// Read before borrowing the layout frame. Copy only two strings and never retain previews across frames.
     pub fn read(game: &mut Controller, panel: Panel, focused: bool) -> Option<Self> {
         if !focused || panel != Panel::None || game.capture() != Capture::Captured {
             return None;
@@ -33,14 +33,14 @@ impl Utility {
         })
     }
 
-    /// 主提示下方、手持物名称上方的空白区。补充文字没有点击区域。
+    /// Use free space between primary hint and held name. Extra text has no hit area.
     pub(super) fn paint(&self, ui: &Ui, space: Rect) {
         if space.width() <= 12. || space.height() <= 4. {
             return;
         }
         let painter = ui.painter_at(space);
         let width = space.width() - 12.;
-        // 先试完整原文。只有发电机示例可以省略，保留句末的台数。
+        // Try full text first. Only generator examples can be elided. Preserve the count at sentence end.
         let summary = self.power.split_once("。#").map(|(s, _)| format!("{s}。…"));
         for size in [16., 15., 14., 13., 12., 11., 10.] {
             let layout = |text: &str| {

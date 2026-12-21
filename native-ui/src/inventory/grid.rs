@@ -149,7 +149,7 @@ impl<'a> Pass<'a> {
                     .unwrap_or(selected),
             );
         }
-        // 横向滚动区会消费格子的滚动请求，纵向位置另交给外层面板。
+        // Horizontal scrolling consumes cell requests. Forward vertical position separately to the outer panel.
         if let Some(row) = self.reveal_row.take() {
             ui.scroll_to_rect(row, None);
         }

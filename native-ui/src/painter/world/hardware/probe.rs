@@ -27,7 +27,7 @@ impl Probe {
             .join("target")
             .join(format!("m8g7b-{}", stamp.as_nanos()));
         fs::create_dir(&out)?;
-        eprintln!("证据目录 {}", out.display());
+        eprintln!("evidence directory {}", out.display());
         let instance = w::Instance::new(w::InstanceDescriptor {
             backends: w::Backends::VULKAN,
             ..w::InstanceDescriptor::new_without_display_handle()
@@ -43,7 +43,7 @@ impl Probe {
                     && i.vendor == 0x1002
                     && i.name == NAME
             })
-            .context("未找到指定 Vulkan 独显，未验证 GPU")?;
+            .context("requested Vulkan discrete GPU unavailable, GPU unverified")?;
         eprintln!("{:?}", adapter.get_info());
         let (device, queue) = adapter.request_device(&Default::default()).await?;
         let (tx, errors) = mpsc::channel();
@@ -155,7 +155,7 @@ impl Probe {
         }
         let submission = self.painter.queue.submit([encoder.finish()]);
         self.check()?;
-        ensure!(submission.is_some(), "GPU 未接收提交");
+        ensure!(submission.is_some(), "GPU rejected submission");
         let (tx, rx) = mpsc::channel();
         buffer.slice(..).map_async(w::MapMode::Read, move |r| {
             let _ = tx.send(r);

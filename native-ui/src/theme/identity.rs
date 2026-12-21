@@ -1,14 +1,14 @@
 use super::{ACCENT, PAPER};
 use egui::{pos2, vec2, Color32, Mesh, Painter, Rect, Sense, Shape, Stroke, Ui};
 
-/// 沿用 godot/materials/exa.svg 的 244 × 84 坐标和原始笔宽。
+/// Reuse the 244 by 84 coordinate space and stroke widths of godot/materials/exa.svg.
 pub fn logo(ui: &mut Ui) -> Rect {
     let scale = (ui.available_width() / 244.).min(1.);
     let (rect, _) = ui.allocate_exact_size(vec2(244., 84.) * scale, Sense::hover());
     let point = |x, y| rect.min + vec2(x, y) * scale;
     let pen = Stroke::new(12. * scale, PAPER);
     let p = ui.painter();
-    // SVG 大弧从 (66,61) 逆时针到 (72,42)，由弦中点和半径还原圆心。
+    // Reconstruct the large counterclockwise SVG arc from (66,61) to (72,42) using chord midpoint and radius.
     let offset = (32_f32.powi(2) / 397. - 0.25).sqrt();
     let center = vec2(69. - 19. * offset, 51.5 - 6. * offset);
     let angle = |x, y| (vec2(x, y) - center).angle();
@@ -43,7 +43,7 @@ pub fn logo(ui: &mut Ui) -> Rect {
     rect
 }
 
-/// 半透明遮罩锚定实际列宽，右边留给世界或菜单景观。
+/// Size the translucent mask to the actual column. Leave room on the right for world or menu scenery.
 pub fn backdrop(painter: &Painter, screen: Rect, right: f32, in_game: bool) {
     let mut mesh = Mesh::default();
     for (x, alpha) in [

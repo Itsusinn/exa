@@ -1,4 +1,4 @@
-//! 仅在单独放行的 IPv4 TLS QUIC 回环时段运行。左击和拖放均通过 egui。
+//! Run exclusively on IPv4 TLS QUIC loopback. Route clicks and drags through egui.
 use super::*;
 use exa_native_client::input::{Button, Direction};
 use exa_protocol::{BANDAGE, CHEST, CROWBAR, DRINK};
@@ -45,7 +45,7 @@ impl Driver {
                 (z - 3..=z + 3).flat_map(move |j| (y - 1..=y + 1).map(move |k| [i, k, j]))
             })
             .find(|&p| m.terrain.get(p) == CHEST)
-            .expect("出生区箱子");
+            .expect("spawn area chest");
         let camera = self.game.camera().unwrap();
         let [dx, dy, dz]: [f32; 3] =
             std::array::from_fn(|i| target[i] as f32 + 0.5 - camera.eye[i]);
@@ -79,7 +79,7 @@ impl Driver {
 }
 
 #[test]
-#[ignore = "需独占 IPv4 回环，EXA_HOST_TEST_DIR 指向本树 target 下全新目录"]
+#[ignore = "requires exclusive IPv4 loopback and a new EXA_HOST_TEST_DIR under this tree's target"]
 fn survival_pointer_transfer_and_publication() {
     let mut d = Driver::new(true);
     d.wait(|f| f.world.ready && f.world.body.grounded);
@@ -137,7 +137,7 @@ fn survival_pointer_transfer_and_publication() {
                 .as_ref()
                 .is_some_and(|s| s.item_id == BANDAGE && s.quantity == 2)
     });
-    eprintln!("右键取半、左键放入、右键放一，绷带 2 → 1+1 → 2");
+    eprintln!("right-click split, left-click place, right-click one, bandages 2 to 1+1 to 2");
     d.idle();
     d.choose(Control::Page(Panel::Body), Primary);
     d.choose(Control::Part(BodyPart::LeftArm), Primary);
@@ -168,7 +168,7 @@ fn survival_pointer_transfer_and_publication() {
                 .is_some_and(|s| s.quantity == bottles - 1)
     });
     eprintln!(
-        "指定格饮水回执 #1 {}",
+        "selected slot drinking receipt #1 {}",
         d.game.inventory().unwrap().body().unwrap().needs.feedback
     );
     d.idle();
@@ -183,7 +183,7 @@ fn survival_pointer_transfer_and_publication() {
     d.modifiers.shift = true;
     d.choose(Control::Cell(Player(0)), Primary);
     d.modifiers.shift = false;
-    // 发出请求后按住旧格，等待发布使这次按下失效。
+    // Hold the previous slot after submission until publication invalidates the press.
     let source = d.center(Control::Cell(Player(0)));
     let _ = d.pointer(source, Primary, true);
     assert!(d.state.press.as_ref().is_some_and(|p| p.drag.is_some()));
@@ -201,7 +201,7 @@ fn survival_pointer_transfer_and_publication() {
     assert!(stale.request.is_none() && d.game.inventory().unwrap().held().is_none());
     let stored = d.game.inventory().unwrap().container().unwrap().revision;
     let after = d.game.frame().world.inventory.revision;
-    eprintln!("箱子 {position:?} 存入撬棍，背包 {before} → {after}，箱子 {chest} → {stored}");
+    eprintln!("stored crowbar in chest {position:?}, inventory {before} to {after}, chest {chest} to {stored}");
     d.idle();
     d.choose(Control::Cell(Stored(0)), Secondary);
     assert_eq!(d.game.inventory().unwrap().held().unwrap().quantity(), 1);
@@ -222,7 +222,7 @@ fn survival_pointer_transfer_and_publication() {
             })
     });
     eprintln!(
-        "拖到随身第 13 格，原 UUID 和耐久一致，背包 {}，箱子 {}",
+        "dragged into slot 13 with original UUID and durability, inventory {}, chest {}",
         d.game.frame().world.inventory.revision,
         d.game.inventory().unwrap().container().unwrap().revision
     );

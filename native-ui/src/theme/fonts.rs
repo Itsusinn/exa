@@ -11,7 +11,7 @@ const CANDIDATES: &[(&str, &str)] = &[
     ("simsun.ttc", "simhei.ttf"),
 ];
 
-/// 只在宿主初始化时读取系统字体。未安装时向启动器返回具体路径。
+/// Read system fonts only at host startup. Return the missing path to the launcher.
 pub fn install_windows(ctx: &Context) -> io::Result<()> {
     let root = env::var_os("SystemRoot").ok_or_else(|| {
         io::Error::new(
@@ -38,15 +38,17 @@ pub fn install(ctx: &Context, directory: &Path) -> io::Result<()> {
 
 fn read_face(directory: &Path, file: &str) -> Option<FontData> {
     let mut face = FontData::from_owned(fs::read(directory.join(file)).ok()?);
-    // 微软雅黑集合优先选择第二个字面 YaHei UI，旧版单字面文件退回第一个。
+    // Prefer YaHei UI at face index one. Use the first face for older single-face files.
     let preferred = u32::from(file.starts_with("msyh") && face.bytes().starts_with(b"ttcf"));
     for index in (0..=preferred).rev() {
         face.index = index;
         let mut probe = FontDefinitions::empty();
-        probe.font_data.insert("候选".into(), face.clone().into());
+        probe
+            .font_data
+            .insert("candidate".into(), face.clone().into());
         probe
             .families
-            .insert(FontFamily::Proportional, vec!["候选".into()]);
+            .insert(FontFamily::Proportional, vec!["candidate".into()]);
         if Fonts::new(Default::default(), probe).has_glyphs(
             &FontId::proportional(16.),
             "单人游戏设置世界静音Explorer0123456789",
@@ -59,14 +61,14 @@ fn read_face(directory: &Path, file: &str) -> Option<FontData> {
 
 fn definitions(body: FontData, bold: Option<FontData>) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
-    fonts.font_data.insert("正文".into(), body.into());
+    fonts.font_data.insert("body".into(), body.into());
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
-        fonts.families.insert(family, vec!["正文".into()]);
+        fonts.families.insert(family, vec!["body".into()]);
     }
-    let mut titles = vec!["正文".into()];
+    let mut titles = vec!["body".into()];
     if let Some(face) = bold {
-        fonts.font_data.insert("标题".into(), face.into());
-        titles.insert(0, "标题".into());
+        fonts.font_data.insert("title".into(), face.into());
+        titles.insert(0, "title".into());
     }
     fonts.families.insert(display(20.).family, titles);
     fonts
@@ -74,7 +76,7 @@ fn definitions(body: FontData, bold: Option<FontData>) -> FontDefinitions {
 
 #[cfg(all(test, windows))]
 #[test]
-#[ignore = "需要 Windows 已安装的微软雅黑 UI 常规和粗体"]
+#[ignore = "requires installed Microsoft YaHei UI regular and bold faces"]
 fn windows_yahei_glyphs_and_regular_fallback() {
     let directory = Path::new(&env::var_os("SystemRoot").unwrap()).join("Fonts");
     let regular = read_face(&directory, "msyh.ttc").unwrap();

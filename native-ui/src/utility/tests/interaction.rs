@@ -122,7 +122,7 @@ impl Driver {
     }
 
     fn key(&mut self, key: Key, raw: egui::Key, rows: Lines) -> Output<Action<u32>> {
-        // 离线漫游没有可命中的设备。只读夹具沿用检查页的生产按键映射。
+        // Roaming has no target equipment. Read-only fixtures reuse production inspection keys.
         let mut keys = input::Input::new(input::Mode::Virtual);
         let _ = keys.sync(input::Context {
             focused: true,
@@ -184,7 +184,7 @@ fn chosen(out: Output<Action<u32>>) -> Action<u32> {
     assert_eq!(out.cue, Some(Cue::Click));
     match out.request.unwrap().operation() {
         Operation::Extra(a) => *a,
-        _ => panic!("补充行不能触发设备控制"),
+        _ => panic!("supplemental rows cannot control equipment"),
     }
 }
 
@@ -258,7 +258,7 @@ fn lost_focus_rejects_fixture_request_before_the_callback() {
     let _ = d.game.focus(false);
     assert_eq!(
         request.dispatch_with(&mut d.page, &mut d.game, |_, _| {
-            panic!("失焦后不能派发旧操作")
+            panic!("stale action dispatched after focus loss")
         }),
         Err(CommandError::Stale)
     );
@@ -307,7 +307,7 @@ fn drain_requires_a_new_press_and_cancel_is_a_different_action() {
     let confirm = d.pos(Click::Apply(22));
     let cancel = d.pos(Click::Apply(21));
     assert_ne!(confirm, cancel);
-    // 模拟换行后确认键恰好落在首次点击位置。
+    // Simulate wrapping that places confirmation at the original click position.
     let mut guard = Utility {
         review_point: Some(confirm),
         ..Default::default()

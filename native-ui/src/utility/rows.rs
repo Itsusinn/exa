@@ -31,7 +31,7 @@ impl<T: Copy + Eq> Selection<T> {
             };
             button(rows, label, Some(Click::Select(f.slot, action)));
             if let Some(original) = selected {
-                // 装入键紧跟所选背包格，长列表也无需回到页首。
+                // Keep load beside the selected slot to avoid returning to the top of long lists.
                 retained = true;
                 button(
                     rows,
@@ -52,7 +52,7 @@ impl<T: Copy + Eq> Selection<T> {
     }
 
     pub(super) fn batch(&mut self, rows: &mut Rows<T>, collect: impl Fn(u32) -> Option<T>) {
-        // 单份动作只用于识别当前设备和背包版本。领取键保留实际批量的原动作。
+        // Use single-portion actions only to identify device and inventory revisions. Retain the actual batch action for claiming.
         let Some(key) = collect(1) else {
             *self = Self::None;
             return;
@@ -145,7 +145,7 @@ pub(super) fn feedback<T>(rows: &mut Rows<T>, status: Option<&UtilityStatus>, er
     }
 }
 
-// 开关、故障、实测流量、液位、燃料和成品沿用页首仪表。接线只表示近区接触。
+// Read switches, faults, flow, level, fuel and output from top meters. Wiring indicates local contact only.
 pub(super) fn hints<T>(
     rows: &mut Rows<T>,
     meters: &model::Meters<'_>,

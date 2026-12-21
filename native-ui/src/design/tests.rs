@@ -35,7 +35,7 @@ fn directory() -> PathBuf {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir(&path).unwrap();
-    eprintln!("设计器隔离目录 {path:?}");
+    eprintln!("isolated designer directory {path:?}");
     path
 }
 
@@ -169,7 +169,7 @@ fn only_publish_complete_reports_and_distinguish_kettle() {
     }
 }
 
-// 仅供 CPU 布局测试。没有控制器的设计页就无法生成可派发的 Action。
+// CPU layout only. A designer without Controller cannot produce a dispatchable Action.
 struct Layout {
     ctx: Context,
     page: Designer,
@@ -253,7 +253,7 @@ fn hit(page: &Designer, b: Button) -> Rect {
         .hits
         .iter()
         .find(|h| h.0 == b && h.1.is_positive())
-        .unwrap_or_else(|| panic!("不可见 {b:?}，滚动位置 {}", page.controls.offset))
+        .unwrap_or_else(|| panic!("invisible {b:?}, scroll offset {}", page.controls.offset))
         .1
 }
 
@@ -300,7 +300,7 @@ fn real_text_edit_cycle_scroll_and_invalid_save() {
     let fields = d.page.fields.as_ref().unwrap();
     assert_eq!(fields.0[0], "2");
     assert_eq!(fields.0[1], "2");
-    // 继续编辑已接受的两板设计。丢帧恢复另有独立用例。
+    // Continue editing the accepted two-tray design. Test dropped-frame recovery separately.
     d.draft = fields.read(&d.draft).unwrap();
     d.draw(replace("0"), &r);
     assert!(d.page.controls.hits.iter().all(|h| !matches!(

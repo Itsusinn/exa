@@ -1,5 +1,5 @@
-//! 车辆与居民。每个控制器保留一份状态，隐藏时也在 tick 后 observe。
-//! 一帧只 begin 一次，允许多遍 show。finish 后再提交原按钮，不从新列表重选。
+//! Keep one vehicle and resident state per controller. Observe after ticks even when hidden.
+//! Begin once, allow multiple show passes and submit the original button after finish without reselecting.
 use crate::theme;
 use egui::{Context, RawInput, Rect, Ui};
 use exa_native_client::{
@@ -38,7 +38,7 @@ pub struct Output {
     pub consumed: bool,
 }
 
-/// 也包括本地切页。操作不可复制，必须在本帧结束时消费或丢弃。
+/// Includes local navigation. Consume or discard each noncopyable action at frame end.
 #[must_use]
 pub struct Request {
     serial: u64,
@@ -92,7 +92,7 @@ impl Frontier {
         }
     }
 
-    /// 唯一事件消费者。模型先记下各路状态，随后释放未读槽供下一次请求使用。
+    /// The sole consumer records channel state before freeing unread slots for future requests.
     pub fn observe(&mut self, game: &mut Controller) {
         self.serial = self.serial.wrapping_add(1);
         self.model.observe(game);
@@ -105,7 +105,7 @@ impl Frontier {
         self.model.feedback()
     }
 
-    /// 失焦、换页或会话结束时调用。只收起本地面板，不结束检查或对话。
+    /// Dismiss locally on blur, navigation or session end without ending inspection or dialogue.
     pub fn reset(&mut self) {
         self.model.close();
         self.controls = Controls::default();
@@ -119,7 +119,7 @@ impl Frontier {
         if intent.inventory.is_some() {
             return false;
         }
-        // 上下车发出或结算时作用域会更换，仍接受当时的本地关闭键。
+        // Accept local dismissal through scope changes caused by sending or settling seat requests.
         if intent.command == Key::Close(Screen::Frontier) {
             self.closing = Some(intent.scope);
             return true;
@@ -143,7 +143,7 @@ impl Frontier {
         self.controls.top[0] = true;
     }
 
-    /// 先 set_ui，再传入当帧 Frame。此后到 finish 之间不更新模型。
+    /// Call set_ui before supplying the current Frame. Freeze model updates until finish.
     pub fn begin(&mut self, frame: &Frame<'_>, raw: &mut RawInput, ui_sound: bool) -> Pass<'_> {
         self.serial = self.serial.wrapping_add(1);
         let scope = frame.scope;

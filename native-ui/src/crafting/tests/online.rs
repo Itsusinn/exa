@@ -1,4 +1,4 @@
-//! 默认种子，由生产 Controller 启动隔离单人服。窗口、音频及指针均不接入系统。
+//! Start isolated single-player through Controller with the default seed. Keep window, audio and pointer virtual.
 use super::*;
 use exa_protocol::{Profession, TICKS_PER_SECOND};
 use std::{
@@ -21,7 +21,7 @@ fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
             Instant::now() < until
                 && !matches!(f.flow, Flow::Home | Flow::Exited)
                 && !f.world.dead(),
-            "等待失败 {:?} {} {:?} {} {:?}",
+            "wait failed {:?} {} {:?} {} {:?}",
             f.flow,
             f.status,
             f.world.body.position,
@@ -42,7 +42,7 @@ fn count(g: &Controller, id: &str) -> u32 {
         .sum()
 }
 
-// 沿 M2f 的已知出生点路线，步行到松树旁，只采一块。
+// Follow the M2f spawn route to the pine and harvest one block.
 fn harvest(g: &mut Controller) {
     let _ = g.event(
         input::Event::Button(input::Button::Left, Edge::Press),
@@ -90,7 +90,7 @@ fn harvest(g: &mut Controller) {
     );
     assert_eq!(result.dispatch, Some(Ok(())));
     wait(g, |g| count(g, PINE) == 1);
-    eprintln!("采集松木成功，位置 {:?}", g.frame().world.body.position);
+    eprintln!("gathered pine at {:?}", g.frame().world.body.position);
 }
 
 fn receipt(g: &mut Controller, id: u64, event: Event) {
@@ -101,7 +101,7 @@ fn receipt(g: &mut Controller, id: u64, event: Event) {
             && v.owner.unwrap().result.as_ref().unwrap().request_id == id
     });
     eprintln!(
-        "回执 #{id} {event:?}，背包修订 {}，技能 {:?}",
+        "receipt #{id} {event:?}, inventory revision {}, skills {:?}",
         g.frame().world.inventory.revision,
         g.craft_state().owner.unwrap().progression
     );
@@ -175,9 +175,11 @@ impl Driver {
 }
 
 #[test]
-#[ignore = "需要全新 EXA_HOST_TEST_DIR 和独占的本机 IPv4 TLS QUIC 时段"]
+#[ignore = "requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
 fn survival_click_profession_and_planks() {
-    let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").expect("设置全新隔离目录"));
+    let root = PathBuf::from(
+        std::env::var_os("EXA_HOST_TEST_DIR").expect("set a fresh isolated directory"),
+    );
     assert!(root.is_absolute());
     let mut d = Driver::new(&["--singleplayer", "--survival"]);
     for _ in 0..2 {
@@ -234,7 +236,7 @@ fn survival_click_profession_and_planks() {
     let undo = d.game.craft_state().selection.unwrap().clear;
     d.submit(Button::Clear(undo));
     assert!(d.game.craft_state().selection.is_none());
-    // 模拟两帧间收到库存变化。释放旧按钮不得对刷新后的页面生效。
+    // Simulate an inventory change between frames. Releasing a stale button cannot affect the refreshed page.
     let start = d.prepare_plank();
     let point = d.press(Button::Confirm(start));
     let revision = d.game.frame().world.inventory.revision;
@@ -302,7 +304,7 @@ fn survival_click_profession_and_planks() {
         .unwrap();
     assert_eq!(journal.panel, Panel::Journal);
     let _ = d.game.set_ui(journal);
-    eprintln!("收起后完成制板，松木 1 → 0，木板 0 → 4，木工经验 10 → 12，斜杠转交日志");
+    eprintln!("completed planks after dismissal, pine 1 to 0, planks 0 to 4, carpentry XP 10 to 12, slash handed to journal");
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

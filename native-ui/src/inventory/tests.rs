@@ -36,7 +36,7 @@ fn directory(online: bool) -> PathBuf {
         .join("target");
     let root = match std::env::var_os("EXA_HOST_TEST_DIR") {
         Some(path) => PathBuf::from(path),
-        None if online => panic!("指定独立的回环目录"),
+        None if online => panic!("specify a separate loopback directory"),
         None => target.join("m6c-ui"),
     };
     assert!(
@@ -56,7 +56,7 @@ fn directory(online: bool) -> PathBuf {
         INDEX.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir(&dir).unwrap();
-    eprintln!("测试目录 {dir:?}");
+    eprintln!("test directory {dir:?}");
     dir
 }
 

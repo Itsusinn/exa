@@ -45,7 +45,7 @@ impl<T> Default for Controls<T> {
 }
 
 impl<T: Clone + PartialEq> Controls<T> {
-    // 只记录已显示的导航位置。按下、释放和待激活操作不能随丢帧恢复。
+    // Record displayed navigation only. Dropped frames cannot restore presses, releases or pending activations.
     pub fn navigation(&self) -> Self {
         Self {
             focus: self.focus.clone(),
@@ -76,7 +76,7 @@ impl<T: Clone + PartialEq> Controls<T> {
     pub fn cycle(&mut self, backwards: bool) {
         let n = self.hits.len();
         if n == 0 {
-            // 切换数字焦点后旧作用域的按钮已作废。新 Tab 等本帧按钮排好再导航。
+            // Numeric focus invalidates the previous scope. Defer Tab until controls are laid out.
             if self.focus.is_some() {
                 self.pending_cycle = Some(backwards);
             }
@@ -167,7 +167,7 @@ impl<T: Clone + PartialEq> Controls<T> {
         self.jump = None;
         self.reveal = false;
         let exists = |key: &Button<T>| self.hits.iter().any(|h| &h.0 == key);
-        // 文本焦点切换会换 scope。只恢复导航高亮，不能据此重建已按下的动作。
+        // Text focus changes scope. Restore only navigation highlights without reconstructing pressed actions.
         self.focus = self.focus.take().and_then(|old| {
             if let Button::Process(label, _) = old {
                 self.hits

@@ -46,7 +46,7 @@ impl Controls {
     }
 
     pub(super) fn cycle(&mut self, backwards: bool) {
-        // 加减键是数字框的鼠标辅助，F6 直接从直径跳到高度。
+        // Plus and minus assist mouse editing. F6 goes straight from diameter to height.
         let stops: Vec<_> = self
             .hits
             .iter()

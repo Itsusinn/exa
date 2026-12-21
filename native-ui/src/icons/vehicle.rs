@@ -1,6 +1,6 @@
 use super::art::*;
 
-// 保留纵梁之间的空隙，缩至 28 像素也能分清车架和货箱。
+// Keep gaps between side rails so frames and cargo bins remain distinct at 28 pixels.
 pub(super) fn frame(a: &mut Art) {
     for x in [-11, 0, 11] {
         a.line([x + 2, -10], [x - 2, 10], 4., TIMBER);

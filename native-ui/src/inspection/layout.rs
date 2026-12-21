@@ -44,7 +44,7 @@ impl<T: Clone + PartialEq> Drawing<T> {
         if fixed {
             draw.header(&mut ui, c);
         }
-        // 正常尺寸保留设备身份。长名称随内容滚动，不能挤掉操作区。
+        // Keep device identity at normal size. Scroll long names with content to preserve controls.
         let title = format!(
             "{}  #{}   ·   修订 {}",
             view.name, view.device.id, view.device.revision
@@ -115,7 +115,7 @@ impl<T: Clone + PartialEq> Drawing<T> {
             }
             if !pass.v5 || page.details {
                 readings::details(ui, view);
-                // 为末行内能的字框留出像素取整余量。
+                // Allow pixel rounding for the final internal energy line.
                 if pass.v5 && view.device.kind == Kind::Tank && !view.device.contents.is_empty() {
                     ui.expand_to_include_y(ui.min_rect().bottom() + 1.);
                 }

@@ -1,5 +1,5 @@
-//! 随身物品、容器和身体共用一个输入归属。每帧 begin / show / finish，
-//! 仅在 Menu::run_with 返回后消费 Output，再同步桌面面板。
+//! Inventory, container and body share input ownership. Call begin, show and finish each frame.
+//! Consume Output only after Menu::run_with returns, then synchronize the desktop panel.
 use egui::{Event, PointerButton, RawInput};
 use exa_native_client::{
     audio::Cue,
@@ -102,7 +102,7 @@ impl Request {
         &self.action
     }
 
-    /// 消耗原按钮票据一次。提交成功只代表控制器已受理，后续读取权威快照。
+    /// Consume the original button ticket once. Acceptance by Controller still requires authoritative confirmation.
     pub fn dispatch(self, state: &mut State, game: &mut Controller) -> Effects<'static> {
         if state.epoch != self.epoch || Stamp::read(game) != Some(self.stamp) {
             return Effects {
@@ -157,7 +157,7 @@ fn page(panel: Panel) -> Ui {
     }
 }
 
-/// 每次 tick 和开关容器的请求后，在分派下一事件前同步宿主记录的面板。
+/// Sync the host panel after ticks and container requests before dispatching another event.
 pub fn sync(game: &Controller, panel: Panel) -> Option<Ui> {
     let next = reconcile(Stamp::read(game), panel);
     (next != panel).then(|| page(next))
@@ -172,8 +172,8 @@ fn reconcile(stamp: Option<Stamp>, panel: Panel) -> Panel {
 }
 
 impl State {
-    /// 只投递尚未处理的控制器意图。其余原样交回，例如设备检查和斜杠聊天。
-    /// 每批至多处理一个命令，不允许后续按键落到即将打开的新页面上。
+    /// Deliver only unhandled Controller intents. Return inspection and slash chat unchanged.
+    /// Process at most one command per batch so later keys cannot reach the opening page.
     pub fn intent<'i>(&mut self, panel: Panel, intent: Intent<'i>) -> Option<Intent<'i>> {
         let scope = intent.scope;
         let choice = match intent.command {
@@ -195,7 +195,7 @@ impl State {
         None
     }
 
-    /// 每次失焦立即调用，即使在同一帧内重新获得焦点。
+    /// Call immediately on every blur even if focus returns within the frame.
     pub fn reset(&mut self) {
         *self = Self {
             epoch: self.epoch.wrapping_add(1),
@@ -203,7 +203,7 @@ impl State {
         };
     }
 
-    /// panel 是宿主当前页。箱子发布、超时和关闭一律跟随控制器。
+    /// Pass the host page in panel. Follow Controller for container publication, timeout and closure.
     pub fn begin<'a>(
         &'a mut self,
         game: &'a Controller,
@@ -302,7 +302,7 @@ impl Pass<'_> {
                 return self.out;
             }
         }
-        // 行动记录打开时由 HUD 本身提示。
+        // The HUD supplies hints while the journal is open.
         if self.sound
             && self
                 .out

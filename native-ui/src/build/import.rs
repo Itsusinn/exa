@@ -1,4 +1,4 @@
-//! 桌面线程将 Import 连同 Paths 副本移交读盘任务，只在帧间接收 Reply。
+//! The desktop sends Import with cloned Paths to the disk task and accepts Reply between frames.
 use super::{CommandError, Controller, Scope, Selection, Specs};
 use exa_native_client::{design, settings::Paths};
 use exa_protocol::ColumnDesign;
@@ -33,12 +33,12 @@ impl Specs {
 }
 
 impl Import {
-    /// 仅在后台执行。复用 J 页的路径、大小上限、格式与结构校验。
+    /// Run in the background with the same paths, limits, format and structural checks as J.
     pub fn read(self, paths: &Paths) -> Reply {
         self.complete(design::read(paths))
     }
 
-    /// 任务未能启动时也可回传 I/O 错误，以便重试。
+    /// Return an I/O error on task startup failure to support retry.
     pub fn failed(self, error: io::Error) -> Reply {
         self.complete(Err(error))
     }
@@ -70,7 +70,7 @@ impl Reply {
         })
     }
 
-    /// 成功时直接更新建造结构，保持 B 页打开，不访问设计器草稿或求解任务。
+    /// Apply successful imports directly while keeping B open and leaving designer drafts and solvers alone.
     pub fn dispatch(self, page: &mut Specs, game: &mut Controller) -> Result<(), ImportError> {
         let (mut selected, design) = self.unpack(page)?;
         let action = game.industry().and_then(|b| {

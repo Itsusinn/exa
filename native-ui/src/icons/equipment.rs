@@ -64,7 +64,7 @@ pub(super) fn exchanger(a: &mut Art) {
     }
 }
 
-// 横管和换热壳体共用法兰和右侧管口。
+// Horizontal pipes and exchanger shells share flanges and the right nozzle.
 pub(super) fn pipe(a: &mut Art, y: i32, r: i32, flange: u32) {
     let h = y - r * 2 / 5;
     let b = y + r;

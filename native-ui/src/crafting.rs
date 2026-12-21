@@ -1,5 +1,5 @@
-//! 随身制作。进入时 set_ui(Crafting::ui())，离开、失焦时 reset。
-//! 意图来自 Controller::event。begin 一次，show 可重入，finish 后才提交一次。
+//! Call set_ui(Crafting::ui()) on entry and reset on exit or blur.
+//! Use Controller::event intents. Begin once, allow repeated show and submit once after finish.
 use crate::theme;
 use egui::{Context, RawInput, Rect, Ui};
 use exa_native_client::{
@@ -79,7 +79,7 @@ pub struct Crafting {
 pub struct Output {
     pub scope: Scope,
     pub ui: Option<controller::Ui>,
-    /// 交给 Hud::open 使用原作用域打开命令输入框，再同步返回的 Ui。
+    /// Open command input via Hud::open with the original scope and sync the returned Ui.
     pub slash: Option<Scope>,
     pub cue: Option<Cue>,
     pub request: Option<Request>,
@@ -99,7 +99,7 @@ impl Request {
         self.action
     }
 
-    /// 只在 run_with 结束后消费。具体拒绝原因也会在下次绘制时显示。
+    /// Consume after run_with. Display specific rejection reasons on the next draw.
     pub fn dispatch(self, page: &mut Crafting, game: &mut Controller) -> Effects<'static> {
         if page.epoch != self.epoch
             || page.scope != Some(self.scope)
@@ -153,7 +153,7 @@ impl Crafting {
         };
     }
 
-    /// 在制作页逐条送入。其他面板的事件或已由库存处理的意图不会重放。
+    /// Feed crafting events individually without replaying other panels or inventory-handled intents.
     pub fn intent(&mut self, intent: &Intent<'_>) -> bool {
         use input::Command as Key;
         if intent.inventory.is_some() || self.scope != Some(intent.scope) {
@@ -175,7 +175,7 @@ impl Crafting {
         true
     }
 
-    /// 只在制作页调用，先完成 set_ui，再取本页 scope。
+    /// On the crafting page call set_ui before reading its scope.
     pub fn begin<'a>(
         &'a mut self,
         game: &'a Controller,
@@ -265,7 +265,7 @@ impl Crafting {
 }
 
 impl Pass<'_> {
-    /// 使用 HUD 留出的矩形。所有遍次只收集控件和命中结果。
+    /// Use the HUD rectangle. Each pass collects controls and hits only.
     pub fn show(&mut self, ui: &mut Ui, body: Rect) {
         let rect = body.intersect(ui.clip_rect());
         if self.close || !rect.is_positive() {

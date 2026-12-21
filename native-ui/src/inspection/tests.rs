@@ -1,4 +1,4 @@
-//! 离线夹具只提供只读字段。带操作的设备由隔离单人服发布。
+//! Offline fixtures supply read-only fields. An isolated single-player server publishes interactive devices.
 use super::*;
 use crate::{hud, Menu};
 use egui::{vec2, Event, PointerButton, Pos2};
@@ -118,8 +118,8 @@ fn tap(game: &mut Controller, key: Key, shift: bool) -> controller::Effects<'sta
     effects
 }
 
-// 离线漫游没有设备，Controller 会立即收起没有真实目标的检查页。
-// 只读夹具由同一套 Input 映射按键。在线用例经 Controller::event 逐键验证。
+// Roaming has no equipment. Controller immediately closes inspection without a real target.
+// Read-only fixtures use the same Input mapping. Live tests pass each key through Controller::event.
 fn fixture_key(scope: Scope, key: Key, shift: bool) -> Intent<'static> {
     let mut keys = input::Input::new(input::Mode::Virtual);
     let _ = keys.sync(input::Context {
@@ -184,7 +184,7 @@ impl Driver {
         let dir = root.join(format!("inspection-ui-{stamp}-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::create_dir(&dir).unwrap();
-        eprintln!("检查页目录 {dir:?}");
+        eprintln!("inspection directory {dir:?}");
         let arg = if online { "--singleplayer" } else { "--demo" };
         let start = Startup::resolve([arg], &dir, Some(&dir), |k| {
             (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
@@ -640,7 +640,7 @@ fn editing_owns_text_and_tab_returns_to_buttons() {
     assert_ne!(page.number.as_deref(), Some("25"));
     page.discard_unpresented();
     assert_eq!(page.number.as_deref(), Some("25"));
-    // 模拟 set_ui 已切换作用域，下一次 Tab 先于新作用域的首次绘制到达。
+    // Simulate Tab arriving after set_ui changes scope but before its first draw.
     page.controls.rebind();
     assert!(page.intent(&tab));
     let out = render(&mut page, vec![]);

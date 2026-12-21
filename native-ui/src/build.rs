@@ -1,5 +1,5 @@
-//! B 页只编辑建造结构。先处理打开意图并 set_ui，再取面板的新作用域。
-//! 每帧 begin 一次，HUD 留出的区域可重复 show，finish 后才派发操作。
+//! B edits construction geometry only. Handle opening and set_ui before reading the new scope.
+//! Begin once per frame. Repeat show in the HUD area and dispatch only after finish.
 use crate::theme;
 use egui::{Context, RawInput, Rect, Ui};
 use exa_native_client::{
@@ -21,7 +21,7 @@ use controls::{Button, Controls, Drawing};
 pub use hint::Hints;
 pub use import::{Import, ImportError, Reply};
 
-/// 保留打开时看到的设备和已应用规格。输入、异步读盘都不能跨过这条边界。
+/// Freeze the device and applied specification on entry. Bind input and asynchronous reads to this boundary.
 #[derive(Clone, Debug, PartialEq)]
 struct Selection {
     scope: Scope,
@@ -83,7 +83,7 @@ pub struct Request {
 }
 
 impl Request {
-    /// 成功后才返回要同步的 Ui。客户端只保存规格，右键建造仍须另行操作。
+    /// Return Ui only on success. Saving specifications still requires a separate right-click to build.
     pub fn dispatch(
         self,
         page: &mut Specs,
@@ -112,7 +112,7 @@ pub struct Pass<'a> {
 }
 
 impl Specs {
-    /// 仅对世界中的 B 生效。调用者立即同步返回的 Ui，随后再分派下一事件。
+    /// Handle B only in the world and sync the returned Ui before dispatching another event.
     pub fn open(game: &Controller, intent: &Intent<'_>) -> Option<controller::Ui> {
         if intent.inventory.is_some()
             || intent.command != input::Command::Open(Panel::Build)
@@ -130,7 +130,7 @@ impl Specs {
         })
     }
 
-    /// 失焦、离页和断开时即使没有下一次绘制也要调用。
+    /// Call on blur, exit and disconnect even without a subsequent draw.
     pub fn reset(&mut self) {
         *self = Self {
             epoch: self.epoch.wrapping_add(1),
@@ -139,12 +139,12 @@ impl Specs {
         };
     }
 
-    /// 即使本帧没有请求，呈现后也要记录玩家实际看到的按钮和焦点。
+    /// After presentation record visible buttons and focus even without a request.
     pub fn presented(&mut self) {
         self.controls.presented();
     }
 
-    /// 在下一批输入前撤销未呈现布局。仅本帧新建且从未派发的导入可解除等待。
+    /// Revoke unpresented layout before the next batch. Clear waits only for new imports never dispatched.
     pub fn discard_unpresented(&mut self, unsubmitted_import: bool) {
         self.frame = self.frame.wrapping_add(1);
         self.controls.discard_unpresented();
@@ -264,7 +264,7 @@ impl Pass<'_> {
         out.cue = self.sound.then_some(Cue::Click);
         match button {
             Button::Leave(panel) => {
-                // 这里只提出离页目标。宿主在呈现并接受离页后调用 reset。
+                // Propose a destination only. The host resets after presenting and accepting navigation.
                 out.ui = Some(controller::Ui {
                     panel,
                     ..Default::default()

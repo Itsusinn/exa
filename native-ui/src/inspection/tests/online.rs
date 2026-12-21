@@ -1,4 +1,4 @@
-//! 单独复跑。Controller 持有真实 TLS 会话，测试只注入虚拟按键、相机运动和 egui 指针。
+//! Run separately with a live TLS Controller and only virtual keys, camera motion and egui pointer events.
 use super::*;
 use exa_native_client::{input::Capture, inventory::Shortcut, Command, Flow};
 use exa_protocol::GameMode;
@@ -28,7 +28,7 @@ fn wait(g: &mut Controller, ready: impl Fn(&Controller) -> bool) {
     }
 }
 
-// 服务端修改设备后六步内拒绝下一次编辑。等待发布跨过间隔，不重发请求。
+// Allow six server steps after equipment edits. Wait for publication without resending requests.
 fn after_edit(g: &mut Controller) {
     let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
     let end = tick(g) + 7;
@@ -91,7 +91,7 @@ fn place(g: &mut Controller, kind: Kind) {
                 aim(g, origin.map(|n| n as f32 + 0.5));
                 let intent = tap(g, Key::E, false).intent.unwrap();
                 let Some(Shortcut::Inspect { id, revision }) = intent.inventory else {
-                    panic!("未命中设备")
+                    panic!("no equipment hit")
                 };
                 let _ = g.open_inspection(&intent).unwrap();
                 let _ = g.set_ui(ui(Focus::Control));
@@ -105,7 +105,7 @@ fn place(g: &mut Controller, kind: Kind) {
             }
         }
     }
-    panic!("附近没有可用的建造位置");
+    panic!("no nearby buildable site");
 }
 
 impl Driver {
@@ -126,7 +126,7 @@ impl Driver {
             .hits
             .iter()
             .find(|h| matches!(&h.0, Button::Process(name, _) if *name == label))
-            .unwrap_or_else(|| panic!("未找到 {label}"))
+            .unwrap_or_else(|| panic!("missing {label}"))
             .0
             .clone();
         let out = self.click(&key);
@@ -139,7 +139,7 @@ impl Driver {
 }
 
 #[test]
-#[ignore = "单独使用 EXA_HOST_TEST_DIR 中的新沙盒与 IPv4 TLS QUIC 单人服"]
+#[ignore = "requires a fresh EXA_HOST_TEST_DIR sandbox and IPv4 TLS QUIC single-player server"]
 fn sandbox_inspection_click_and_readback() {
     let mut d = Driver::new(true);
     let g = &mut d.game;
@@ -181,7 +181,7 @@ fn sandbox_inspection_click_and_readback() {
     assert_eq!(p.feedback, &Feedback::Confirmed(goal));
     assert!(p.device.enabled && p.device.revision > t.revision && p.device.id == t.id);
     eprintln!(
-        "泵 #{} 权威回读为开启，修订 {} → {}",
+        "pump #{} confirmed running, revision {} to {}",
         t.id, t.revision, p.device.revision
     );
     let revision = p.device.revision;
@@ -203,7 +203,7 @@ fn sandbox_inspection_click_and_readback() {
     assert_eq!(p.device.pump_reversed, reversed);
     assert_eq!(p.device, &d.game.frame().world.terrain.equipment[&t.id]);
     eprintln!(
-        "泵 #{} 权威回读保持开启，反向 {reversed}，修订 {revision} → {}",
+        "pump #{} still running, reversed {reversed}, revision {revision} to {}",
         t.id, p.device.revision
     );
     d.idle();
@@ -265,7 +265,7 @@ fn sandbox_inspection_click_and_readback() {
         d.game.inspection().unwrap().feedback,
         &Feedback::Confirmed(goal)
     );
-    eprintln!("换热器权威回读为手动 25%");
+    eprintln!("exchanger confirmed at manual 25%");
     d.idle();
     d.process("检查换热单元结构");
     assert_eq!(d.game.inspection().unwrap().assembly, Assembly::Waiting);
@@ -277,7 +277,7 @@ fn sandbox_inspection_click_and_readback() {
     };
     assert_eq!(r.status, AssemblyStatus::Incomplete);
     assert_eq!(r.lines.len(), 4);
-    eprintln!("换热单元报告 {r:?}");
+    eprintln!("exchanger report {r:?}");
     d.idle();
     let out = d.key(Key::Escape, false, egui::Key::Escape);
     let _ = d.page.set_ui(&mut d.game, out.ui.unwrap());
@@ -288,5 +288,8 @@ fn sandbox_inspection_click_and_readback() {
     });
     let f = d.game.frame();
     assert!(!f.local_error && !f.local_running);
-    eprintln!("退出 {:?}，本地服务运行 {}", f.flow, f.local_running);
+    eprintln!(
+        "exit {:?}, local server running {}",
+        f.flow, f.local_running
+    );
 }

@@ -6,7 +6,7 @@ pub(super) const HOT: Color32 = Color32::from_rgb(238, 160, 101);
 pub(super) const COLD: Color32 = Color32::from_rgb(128, 189, 235);
 const MISSING: &str = "未测";
 
-/// 保留小量和负流向。换算后再检查有限性，缺读数时不附带单位。
+/// Preserve small values and reverse flows. Check finiteness after conversion and omit units for missing readings.
 fn value(number: Option<f64>, unit: &str, signed: bool) -> String {
     let Some(n) = number.filter(|n| n.is_finite()) else {
         return MISSING.into();

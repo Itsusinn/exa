@@ -1,5 +1,5 @@
-//! 真实的离线 Controller 负责作用域，联网字段由只读模型夹具提供。
-//! 无系统字体时仍运行输入和裁切检查，不把缺字框当作中文字形验收。
+//! Use an offline Controller for scope and a read-only model fixture for online fields.
+//! Run input and clipping checks without system fonts. Missing-glyph boxes cannot verify Chinese rendering.
 use super::*;
 use crate::{theme, Menu};
 use egui::{vec2, Event, ImeEvent, Key, Modifiers, PointerButton};
@@ -183,9 +183,9 @@ impl Driver {
             let _ = self.game.set_ui(ui);
         }
         for (i, a) in self.hud.regions.iter().enumerate() {
-            assert!(screen.contains_rect(*a), "{a:?} 超出 {screen:?}");
+            assert!(screen.contains_rect(*a), "{a:?} outside {screen:?}");
             for b in &self.hud.regions[..i] {
-                assert!(!a.intersects(*b), "{a:?} 与 {b:?} 重叠");
+                assert!(!a.intersects(*b), "{a:?} overlaps {b:?}");
             }
         }
         out
@@ -652,7 +652,7 @@ fn utility_rows_fit_between_feedback_sight_and_held_item_and_expire() {
     const POWER: &str = "近区推断（范围外接线未知，以服务端为准）· 相邻电缆 2 段，同网可见 4 台发电机，开启且有燃料 2 台。";
     let mut d = Driver::new();
     let fonts = theme::fonts::install_windows(&d.ctx);
-    eprintln!("建站 HUD 系统字体 {fonts:?}");
+    eprintln!("station HUD system fonts {fonts:?}");
     let _ = d
         .game
         .event(input::Event::Button(Button::Left, Edge::Press), false);

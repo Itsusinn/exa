@@ -1,4 +1,4 @@
-//! 隔离单人生存。经过真实菜单、虚拟输入和 V 页按钮，只由宿主启动本地服。
+//! Use the real menu, virtual input and V controls in isolated survival. Only the host starts the local server.
 use super::*;
 use exa_native_client::{input::Capture, Flow};
 use std::{
@@ -89,7 +89,7 @@ impl Driver {
         assert_eq!(self.state.feedback().vehicle, Status::Idle);
         assert_eq!(self.state.feedback().resident, Status::Idle);
         eprintln!(
-            "追踪回执 #{id}　tick={:?}　玩家={}　世代={}　总数={}",
+            "tracking receipt #{id} tick={:?} player={} generation={} total={}",
             online.tick(),
             view.player_id,
             view.generation,
@@ -99,9 +99,11 @@ impl Driver {
 }
 
 #[test]
-#[ignore = "须指定全新 EXA_HOST_TEST_DIR 并独占 IPv4 TLS QUIC 回环时段"]
+#[ignore = "requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
 fn survival_click_refresh_twice() {
-    let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").expect("设置全新隔离目录"));
+    let root = PathBuf::from(
+        std::env::var_os("EXA_HOST_TEST_DIR").expect("set a fresh isolated directory"),
+    );
     assert!(root.is_absolute());
     let mut d = Driver::new(&["--singleplayer", "--survival"]);
     for _ in 0..2 {

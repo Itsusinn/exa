@@ -30,17 +30,17 @@ impl Geometry {
         self.vertices.clear();
         self.indices.clear();
         self.draws.clear();
-        ensure!(width > 0 && height > 0, "界面目标尺寸为零");
-        ensure!(scale.is_finite() && scale > 0.0, "界面缩放无效");
+        ensure!(width > 0 && height > 0, "zero UI target dimension");
+        ensure!(scale.is_finite() && scale > 0.0, "invalid UI scale");
         let sx = 2.0 * scale / width as f32;
         let sy = 2.0 * scale / height as f32;
         for primitive in primitives {
             let Primitive::Mesh(mesh) = primitive.primitive else {
-                bail!("界面绘制器不支持 egui PaintCallback");
+                bail!("egui PaintCallback unsupported by UI painter");
             };
             ensure!(
                 mesh.indices.len().is_multiple_of(3) && mesh.is_valid(),
-                "界面三角形索引无效"
+                "invalid UI triangle index"
             );
             let Some(clip) = scissor(primitive.clip_rect, scale, [width, height])? else {
                 continue;
@@ -49,7 +49,7 @@ impl Geometry {
                 continue;
             }
             let texture = mesh.texture_id;
-            ensure!(available(texture), "缺少界面纹理 {texture:?}");
+            ensure!(available(texture), "missing UI texture {texture:?}");
             let base = i32::try_from(self.vertices.len())?;
             let start = u32::try_from(self.indices.len())?;
             let end = u32::try_from(self.indices.len() + mesh.indices.len())?;
@@ -58,14 +58,14 @@ impl Geometry {
                 count <= i32::MAX as usize
                     && count as u64 * size_of::<Vertex>() as u64 <= max_bytes
                     && u64::from(end) * 4 <= max_bytes,
-                "界面网格超过缓冲上限"
+                "UI mesh exceeds buffer limit"
             );
             for mut vertex in mesh.vertices {
                 vertex.pos.x = vertex.pos.x * sx - 1.0;
                 vertex.pos.y = 1.0 - vertex.pos.y * sy;
                 ensure!(
                     vertex.pos.is_finite() && vertex.uv.is_finite(),
-                    "界面顶点无效"
+                    "invalid UI vertex"
                 );
                 self.vertices.push(vertex);
             }
@@ -81,10 +81,10 @@ impl Geometry {
     }
 }
 
-// 相邻矩形共用同一种取整规则，避免分数 DPI 时边缘重叠或留下空隙。
+// Round adjacent rectangles consistently to avoid overlaps and gaps at fractional DPI.
 fn scissor(rect: Rect, scale: f32, [w, h]: [u32; 2]) -> Result<Option<[u32; 4]>> {
     let edge = |point: f32, limit: u32| -> Result<u32> {
-        ensure!(!point.is_nan(), "裁剪坐标无效");
+        ensure!(!point.is_nan(), "invalid scissor coordinates");
         Ok(((point * scale).round() as u32).min(limit))
     };
     let x = edge(rect.min.x, w)?;

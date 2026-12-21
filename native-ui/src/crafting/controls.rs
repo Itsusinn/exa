@@ -34,7 +34,7 @@ impl Controls {
     }
 
     pub fn activate(&mut self) {
-        // 翻页或滚轮可能使原焦点滚出视口。先让玩家看到控件，再允许确认。
+        // Paging and scrolling can hide focus. Show the control before allowing confirmation.
         let visible = self
             .hits
             .iter()
@@ -71,7 +71,7 @@ impl Controls {
     }
 
     pub fn input(&mut self, raw: &mut RawInput) {
-        // 本页没有文本框。Enter、方向键等已由 Controller 处理。
+        // This page has no text fields. Controller already handles Enter and arrows.
         raw.events.retain(|event| match event {
             Event::Key { .. } | Event::Text(_) | Event::Ime(_) => false,
             Event::PointerButton {

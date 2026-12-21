@@ -1,4 +1,4 @@
-//! 菜单、HUD 和领域面板共用的字体、色板与控件。
+//! Shared typography, palette and controls for menus, HUD and domain panels.
 use egui::{
     vec2, Align2, Color32, Context, CursorIcon, FontFamily, FontId, Response, Sense, Stroke,
     StrokeKind, TextStyle, Ui,
@@ -20,16 +20,16 @@ pub const BORDER: Color32 = Color32::from_rgb(70, 86, 84);
 pub const HOVER: Color32 = Color32::from_rgb(49, 65, 63);
 
 pub fn display(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("exa 标题".into()))
+    FontId::new(size, FontFamily::Name("exa title".into()))
 }
 
-/// 在构造 RawInput 之前计算，指针、客户区与最终绘制共用这一倍率。
+/// Compute before RawInput so pointer, client area and rendering use the same scale.
 pub fn pixels_per_point(scale: UiScale, [width, height]: [u32; 2], dpi: f32) -> f32 {
     let fit = (width as f32 / 1280.).min(height as f32 / 800.);
     dpi.max(0.5) * fit.clamp(0.8, 1.) * scale.factor(width, height)
 }
 
-/// 仅应用布局和配色，供无系统字体的 CPU 交互测试复用。实窗仍须先安装中文字体。
+/// Apply layout and colours only for CPU interaction tests without fonts. Install Chinese fonts before window use.
 pub fn style(ctx: &Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -63,7 +63,7 @@ pub enum Role {
     Quiet,
 }
 
-/// 一整行都是同一个命中目标。右侧读数可用于切换选项和开关。
+/// The whole row is one target. Clicking the value also cycles options and switches.
 pub fn button(ui: &mut Ui, label: &str, role: Role, value: Option<&str>) -> Response {
     let height = if value.is_some() { 38. } else { 46. };
     let (rect, response) =

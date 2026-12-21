@@ -7,7 +7,7 @@ struct Glyph {
 @vertex
 fn vertex(@location(0) clip: vec4f, @location(1) uv: vec2f,
           @location(2) color: vec4f) -> Glyph {
-    // 保留 w，光栅化器负责近面裁剪和透视插值。
+    // Keep w for hardware near-plane clipping and perspective interpolation.
     return Glyph(clip, uv, color);
 }
 
@@ -16,7 +16,7 @@ fn vertex(@location(0) clip: vec4f, @location(1) uv: vec2f,
 
 @fragment
 fn fragment(input: Glyph) -> @location(0) vec4f {
-    // 字形 alpha 表示覆盖率。颜色已经是线性值，不能再用图集 RGB 调制。
+    // Glyph alpha is coverage. Colours are already linear and must ignore atlas RGB.
     let uv = input.uv / vec2f(textureDimensions(atlas));
     let alpha = textureSample(atlas, filtering, uv).a * input.color.a;
     return vec4f(input.color.rgb * alpha, alpha);

@@ -140,7 +140,7 @@ impl Drawing {
     }
 
     fn tracking(&mut self, ui: &mut Ui, state: &Frontier, panel: &Panel) {
-        // 投影首行为总数与两派声望，其余每行对应一项。按稳定居民编号保持阅读焦点。
+        // The first row shows totals and reputation for both factions. Preserve reading position by stable resident ID.
         let mut summary = panel.summary.lines();
         ui.colored_label(theme::ACCENT, summary.next().unwrap_or_default());
         message(ui, "追踪", &state.feedback().page);

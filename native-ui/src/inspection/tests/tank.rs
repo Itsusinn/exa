@@ -5,7 +5,7 @@ fn tank_details_keep_both_rows_after_paging() {
     let ctx = Context::default();
     if let Err(error) = theme::fonts::install_windows(&ctx) {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
-        eprintln!("缺少中文字体，无法检查水罐文字框");
+        eprintln!("cannot verify tank text bounds without a Chinese font");
         return;
     }
     let mut tank = device(Kind::Tank);
@@ -72,7 +72,7 @@ fn tank_details_keep_both_rows_after_paging() {
             );
             let output = ctx.run_ui(raw, |ui| {
                 let mut area = ui.max_rect();
-                area.min.y += 38.; // HUD 单行生命值及上下各 4 点留区
+                area.min.y += 38.; // Reserve one HUD health row with four units of padding on each side.
                 pass.show_named_fixture(ui, area, &tank, "常压罐");
             });
             assert!(pass.finish(&ctx).request.is_none());
@@ -80,7 +80,7 @@ fn tank_details_keep_both_rows_after_paging() {
             output
         };
         let mut stable = |page: &mut Inspection, labels: &[&str]| {
-            // 走完滚动回弹，再连续核对四帧，不选取途中偶然露出的文字。
+            // Wait for scroll rebound and verify four consecutive frames to exclude transient text visibility.
             for _ in 0..54 {
                 draw(page).drop_without_applying_deltas();
             }
@@ -93,7 +93,7 @@ fn tank_details_keep_both_rows_after_paging() {
                     .collect();
                 if previous.is_none() {
                     eprintln!(
-                        "{ppp} 倍 {labels:?} 字框 {boxes:?} 滚动偏移 {}",
+                        "scale {ppp} labels {labels:?} bounds {boxes:?} scroll offset {}",
                         page.controls.offset
                     );
                 }
@@ -124,10 +124,10 @@ fn text_box(output: &egui::FullOutput, label: &str, ppp: f32) -> Rect {
             let gap = (shape.clip_rect.bottom() - rect.bottom()) * ppp;
             assert!(
                 rect.is_positive() && shape.clip_rect.contains_rect(rect),
-                "{ppp} {label} 底部余量 {gap} px"
+                "{ppp} {label} bottom clearance {gap} px"
             );
             return rect;
         }
     }
-    panic!("未绘制 {label}");
+    panic!("label not drawn: {label}");
 }

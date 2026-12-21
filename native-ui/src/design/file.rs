@@ -1,4 +1,4 @@
-//! 桌面持有线程与并发额度。前台只转移所有权和验收结果，不等待磁盘。
+//! Desktop owns workers and concurrency limits. Transfer ownership and receive results without blocking the foreground.
 use super::{
     design, io, CommandError, Controller, Design, Designer, Error, Operation, Paths, Scope, Stamp,
 };
@@ -10,7 +10,7 @@ pub(super) struct Pending {
     ticket: FileTicket,
     stamp: Stamp,
     save: bool,
-    // 包括未能生成控制器操作的局部编辑。改回相同文本也不能复用旧点击。
+    // Include local edits that produced no controller action. Reverting text cannot revive a click.
     pub edited: bool,
 }
 
@@ -77,12 +77,12 @@ impl Designer {
 }
 
 impl FileTask {
-    /// 在线程取得任务所有权前留存，启动失败或通道中断时使用。
+    /// Keep until worker ownership transfers in case startup or channel delivery fails.
     pub fn ticket(&self) -> FileTicket {
         self.ticket
     }
 
-    /// 仅后台执行。保存只写入派发时已验收的冻结设计。
+    /// Background only. Write the frozen design accepted at dispatch.
     pub fn run(self) -> FileReply {
         FileReply {
             ticket: self.ticket,
@@ -105,12 +105,12 @@ impl FileTicket {
 }
 
 impl FileReply {
-    /// 派发前可记录后台错误，包括已离开的页面。读取不消费回执或改变任务状态。
+    /// Record background errors even after leaving. Reading does not consume replies or change task state.
     pub fn error(&self) -> Option<&io::Error> {
         self.result.as_ref().err()
     }
 
-    /// 帧间回交。旧回执不能清除新任务，普通重绘也不会使有效任务过期。
+    /// Deliver between frames. Stale replies cannot clear newer tasks and redraws preserve valid tasks.
     pub fn dispatch(
         self,
         page: &mut Designer,

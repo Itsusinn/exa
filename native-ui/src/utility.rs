@@ -1,5 +1,5 @@
-//! E 设备检查页的供电供水补充行。先短借控制器，再构造检查页和 HUD。
-//! 页面持有目标、按下状态和单次派发权。这里只保存本地选择，确认计划留在控制器中。
+//! Supplement E inspection with utility rows. Borrow Controller briefly before building inspection and HUD.
+//! The page owns target, press state and single dispatch. Store only local selection here. Controller retains confirmation plans.
 use crate::inspection::{Inspection, Request, Row, Supplement};
 use egui::{Event, PointerButton, Pos2, RawInput};
 use exa_native_client::{
@@ -12,7 +12,7 @@ mod rows;
 #[cfg(test)]
 mod tests;
 
-/// 同名按钮也要比较控制器签发的原动作。构造仅限本模块。
+/// Compare Controller actions even for identical labels. Construct only within this module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Action<T = model::Action>(Click<T>);
 
@@ -82,12 +82,12 @@ pub struct Utility {
 }
 
 impl Utility {
-    /// 失焦、关页或换世界时与 Inspection::reset 一起调用，并同步控制器焦点。
+    /// Call alongside Inspection::reset on blur, close or world change and sync Controller focus.
     pub fn reset(&mut self) {
         *self = Self::default();
     }
 
-    /// 每帧在借用 game.frame() 前调用一次。返回值交给 Inspection::begin_with。
+    /// Call once before borrowing game.frame() and pass the result to Inspection::begin_with.
     pub fn supplement(
         &mut self,
         game: &mut Controller,
@@ -152,8 +152,8 @@ impl Utility {
         Supplement { target, rows }
     }
 
-    // 滚动和换行可能把确认键移到原按钮下。原地连击不算新的选择。
-    // 鼠标移开后仍由 egui 判断按下和释放，键盘始终沿用检查页焦点。
+    // Wrapping and scrolling can move confirmation under the pointer. Repeated clicks in place cannot select it.
+    // Let egui handle presses and releases after pointer movement. Keyboard uses inspection focus.
     fn guard_repeat(&mut self, raw: &mut RawInput) {
         raw.events.retain(|e| {
             let Some(origin) = self.review_point else {
@@ -175,7 +175,7 @@ impl Utility {
         });
     }
 
-    /// run_with 和 finish 结束后，先消费唯一请求，再应用检查页返回的 Ui。
+    /// Consume one request after run_with and finish before applying the returned inspection Ui.
     pub fn dispatch(
         &mut self,
         request: Request<Action>,

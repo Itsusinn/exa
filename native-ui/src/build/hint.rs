@@ -1,4 +1,4 @@
-//! HUD 只有一行，先放当前可做的操作或阻挡原因。没有工业提示时交还通用准星。
+//! Show the available action or blocker on the single HUD line. Fall back to the normal crosshair outside industrial interactions.
 use super::{industry, Build, Controller, Kind, Panel, Scope};
 use crate::hud;
 use exa_native_client::{
@@ -15,7 +15,7 @@ pub struct Hints {
 }
 
 impl Hints {
-    /// 每帧在 Hud::begin 前调用一次。now 为单调递增的界面时间。
+    /// Call once before Hud::begin with monotonic UI time.
     pub fn update(
         &mut self,
         game: &Controller,
@@ -53,7 +53,7 @@ impl Hints {
             };
             return Some((format!("等待服务端确认{what}…"), false));
         }
-        // Session 未公开原始回执阶段。短暂显示原消息，不能从中文提示判断已铺设。
+        // Session hides the raw receipt phase. Show the message briefly without inferring placement from localized text.
         if let Some(reply) = r.receipt.filter(|v| !v.message.is_empty()) {
             let key = (generation, reply.request.id, reply.active);
             if self.receipt != Some(key) {

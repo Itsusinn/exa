@@ -1,4 +1,4 @@
-//! 仅在独占时段运行。单人服分配 IPv4 回环端口及临时 TLS 证书。
+//! Run exclusively. Single-player allocates IPv4 loopback ports and temporary TLS certificates.
 use super::*;
 use exa_native_client::{
     input::{Button as Mouse, Capture, Event as Input, Key as Physical},
@@ -76,14 +76,17 @@ impl Driver {
         assert_eq!(game.frame().world.calendar.unwrap().0, GameMode::Sandbox);
         let _ = game.dispatch(game.frame().scope, Command::Chat("/fly".into()));
         wait(&mut game, |g| g.frame().world.flying);
-        // 让沙盒的 15 步指令冷却完整过去，再申请传送。
+        // Wait all 15 sandbox cooldown steps before requesting teleport.
         let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
         let next = tick(&game) + 16;
         wait(&mut game, |g| tick(g) >= next);
         let y = game.frame().world.body.position[1];
         let _ = game.dispatch(game.frame().scope, Command::Chat("/tp ~ ~36 ~".into()));
         wait(&mut game, |g| g.frame().world.body.position[1] > y + 34.);
-        eprintln!("沙盒飞行位置 {:?}", game.frame().world.body.position);
+        eprintln!(
+            "sandbox flight position {:?}",
+            game.frame().world.body.position
+        );
         let ctx = Context::default();
         theme::style(&ctx);
         Self {
@@ -200,7 +203,7 @@ impl Driver {
         let task = self.start_file(b);
         let worker = thread::spawn(move || task.run());
         self.idle();
-        // 只有测试驱动在两次完整帧之间同步后台结果。
+        // Only the test driver synchronizes background results between complete frames.
         worker.join().unwrap()
     }
 
@@ -244,7 +247,7 @@ impl Driver {
         let fields = self.page.fields.clone();
         let pending = self.page.pending.is_some();
         for source in [None, Some(Physical::Escape), Some(Physical::Tab)] {
-            // 宿主没有呈现释放帧，也不应用离页意图。重绘不得重放离页或点击音。
+            // The host skipped presentation and navigation on release. Redraw cannot replay navigation or click sound.
             let _ = self.leave(source);
             self.page.discard_unpresented();
             self.idle();
@@ -403,7 +406,7 @@ impl Driver {
 }
 
 #[test]
-#[ignore = "仅独占时段，指定全新 EXA_HOST_TEST_DIR，使用真实本机 IPv4 TLS QUIC"]
+#[ignore = "requires exclusive local TLS QUIC and a fresh EXA_HOST_TEST_DIR"]
 fn sandbox_j_calculate_file_and_build() {
     let mut d = Driver::start();
     let bag = d.game.frame().world.inventory.slots.clone();
@@ -413,7 +416,7 @@ fn sandbox_j_calculate_file_and_build() {
     d.stale_files();
     d.run(Button::Calculate, Operation::Calculate);
     assert!(d.game.design().unwrap().report.pending());
-    // 不推进客户端 tick，取消刚刚进入发送队列的任务。
+    // Cancel the newly queued task without advancing the client.
     d.run(Button::Cancel, Operation::Cancel);
     assert!(d.game.design().unwrap().report.result.is_none());
     wait(&mut d.game, |g| {
@@ -431,7 +434,7 @@ fn sandbox_j_calculate_file_and_build() {
         thread::sleep(Duration::from_millis(50));
     }
     let v = d.game.design().unwrap();
-    eprintln!("真实设计回执 {:?}", v.report);
+    eprintln!("live design receipt {:?}", v.report);
     assert_eq!(v.report.phase, Phase::Completed);
     let result = profile::published(&v.report).unwrap().clone();
     assert_eq!(result.spec, ColumnDesign::default().spec);
@@ -457,7 +460,7 @@ fn sandbox_j_calculate_file_and_build() {
     assert!(!path.exists());
     let worker = thread::spawn(move || save.run());
     d.idle();
-    // 丢失的是保存受理后的普通重绘，先前确认的文件任务仍须回交。
+    // Drop a redraw after accepting the save. The accepted file task must still deliver its result.
     d.page.discard_unpresented();
     d.idle();
     d.discard_leaves();
@@ -502,7 +505,7 @@ fn sandbox_j_calculate_file_and_build() {
         assert!(reply.error().is_none());
         let next = d.leave(source);
         assert!(d.page.pending.is_some());
-        // 模拟宿主确认本帧呈现，实际切页并释放设计器。
+        // Simulate host presentation, change pages and release the designer.
         let _ = d.game.set_ui(next);
         d.page.reset();
         assert!(d.game.design().is_none() && d.page.pending.is_none());

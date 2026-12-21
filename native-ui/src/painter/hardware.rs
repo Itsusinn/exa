@@ -30,7 +30,7 @@ fn input([w, h]: [u32; 2], scale: f32) -> RawInput {
 }
 
 #[test]
-#[ignore = "仅限已核对驱动和系统事件的 RX 7900 XTX Vulkan 硬件时段"]
+#[ignore = "requires RX 7900 XTX Vulkan with driver and event checks"]
 fn vulkan_overlay() -> Result<()> {
     let mut probe = pollster::block_on(Probe::open())?;
     let ctx = Context::default();
@@ -41,7 +41,7 @@ fn vulkan_overlay() -> Result<()> {
 
 fn swatches(probe: &mut Probe, ctx: &Context) -> Result<()> {
     let mut handle = ctx.load_texture(
-        "双色",
+        "two colours",
         ColorImage::filled([2, 1], Color32::GREEN),
         TextureOptions::NEAREST,
     );
@@ -78,7 +78,7 @@ fn swatches(probe: &mut Probe, ctx: &Context) -> Result<()> {
                 FontId::proportional(32.),
                 Color32::WHITE,
             );
-            // 只生成平台命令，测试不调用任何系统剪贴板接口。
+            // Emit platform commands only. Tests never access the system clipboard.
             ctx.copy_text(label.into());
         });
         let font_patches = frame
@@ -109,7 +109,7 @@ fn swatches(probe: &mut Probe, ctx: &Context) -> Result<()> {
             "{label} blend={blend:?} base={:?} patches={font_patches}",
             pixel(11, 8)
         );
-        // 线性混合的 RGB 为 (128/255, srgb_decode(0.5)*128/255, 127/255)。
+        // Linear RGB after blending is (128/255, srgb_decode(0.5)*128/255, 127/255).
         for y in 0..48 {
             for x in 0..78 {
                 let expected = if (12..56).contains(&x) && (8..32).contains(&y) {
@@ -122,7 +122,7 @@ fn swatches(probe: &mut Probe, ctx: &Context) -> Result<()> {
                         .iter()
                         .zip(expected)
                         .all(|(&a, b)| a.abs_diff(b) <= 1),
-                    "混合或裁剪错误 ({x}, {y}) {:?}",
+                    "blend or clipping error ({x}, {y}) {:?}",
                     pixel(x, y)
                 );
             }
@@ -195,7 +195,7 @@ fn menu(probe: &mut Probe, ctx: &Context) -> Result<()> {
         )?;
         ensure!(output.action.is_none() && output.full.pixels_per_point == dpi);
         ensure!(ctx.fonts_mut(|f| f.has_glyphs(&theme::display(18.), "单人游戏")));
-        let rect = rect.context("未找到单人游戏文字")?;
+        let rect = rect.context("single-player label missing")?;
         let mut ink = 0;
         let mut background = 0;
         for y in (rect.top() * scale) as usize..(rect.bottom() * scale) as usize {
@@ -206,7 +206,7 @@ fn menu(probe: &mut Probe, ctx: &Context) -> Result<()> {
                 background += usize::from(rgb[0] > 200 && rgb[1] > 150);
             }
         }
-        eprintln!("单人游戏 rect={rect:?} dpi={dpi} ink={ink} background={background}");
+        eprintln!("single-player rect={rect:?} dpi={dpi} ink={ink} background={background}");
         ensure!(ink > 50 && background > 100);
     }
     Ok(())

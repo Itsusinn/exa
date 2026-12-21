@@ -90,7 +90,7 @@ impl Menu {
             theme::logo(ui);
             ui.add_space(22.);
         } else {
-            // 给像素取整留出左边距。标题沿用原换行宽度，后续控件仍按原列排布。
+            // Allow for pixel rounding on the left. Preserve title wrap width and control column alignment.
             let inset = vec2(1., 0.);
             let bounds = ui.available_rect_before_wrap().translate(inset);
             let mut heading = ui.new_child(UiBuilder::new().max_rect(bounds));

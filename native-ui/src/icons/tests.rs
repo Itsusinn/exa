@@ -10,7 +10,7 @@ fn demo() -> Session {
     session
 }
 
-// 只采样三角形的覆盖和颜色，验证的是 CPU 几何，不能替代实窗像素回读。
+// Check CPU triangle coverage and colours. Window readback requires a separate test.
 fn samples(mesh: &Mesh, side: usize, offset: egui::Vec2) -> Vec<Color32> {
     let mut pixels = vec![Color32::TRANSPARENT; side * side];
     for tri in mesh.indices.as_chunks::<3>().0 {
@@ -66,7 +66,7 @@ fn registry_sheet_has_distinct_designs_and_open_vehicle_silhouettes() {
         for (i, shape) in shapes.iter().enumerate() {
             let id = ids[i];
             let Shape::Mesh(mesh) = &shape.shape else {
-                panic!("缺少图标 {id}");
+                panic!("missing icon {id}");
             };
             assert_eq!(shape.clip_rect, tile(i));
             assert!(mesh.is_valid() && mesh.indices.len() <= 2400);
@@ -80,7 +80,7 @@ fn registry_sheet_has_distinct_designs_and_open_vehicle_silhouettes() {
                 if id.starts_with("exa:vehicle/") || other.starts_with("exa:vehicle/") {
                     assert!(
                         colors.iter().zip(previous).any(|(a, b)| a.a() != b.a()),
-                        "{side} {id} 与 {other} 同轮廓"
+                        "{side} {id} has the same outline as {other}"
                     );
                 }
             }

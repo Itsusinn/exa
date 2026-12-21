@@ -1,4 +1,4 @@
-//! R7 的 36 单位画布，原点居中。只在首次使用时构造无纹理的 egui 三角网格。
+//! Use R7's centred 36-unit canvas. Build untextured egui triangle meshes on first use only.
 use egui::{pos2, vec2, Color32, Mesh};
 
 pub(super) const STEEL: u32 = 0xa8babe;
@@ -29,7 +29,7 @@ pub(super) fn shade(c: u32, percent: i32) -> u32 {
 pub(super) struct Art(pub Mesh);
 
 impl Art {
-    // 三角扇只接收凸多边形，按顶点颜色插值。
+    // Triangle fans accept convex polygons only and interpolate vertex colours.
     pub fn face<const N: usize>(&mut self, points: [[i32; 2]; N], colors: [u32; N]) {
         let start = self.0.vertices.len() as u32;
         for ([x, y], c) in points.into_iter().zip(colors) {

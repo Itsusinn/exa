@@ -1,4 +1,4 @@
-//! 单人服自行分配 IPv4 回环端口并验证证书。按键、相对视角和指针均为虚拟输入。
+//! The local server allocates IPv4 loopback ports and verifies certificates. Keys, relative motion and pointer are virtual.
 use super::*;
 use exa_native_client::{
     input::{Button as Mouse, Event},
@@ -47,7 +47,7 @@ fn open(d: &mut Driver) {
 }
 
 fn aim(g: &mut Controller) {
-    // 只接受生产预览认可的落点，避免绑定出生方向或在测试中另写占位规则。
+    // Accept positions from production previews without assuming spawn facing or duplicating occupancy rules.
     for pitch in [-0.48_f32, -0.65, -0.85, -1.] {
         for i in 0..36 {
             let view = g.camera().unwrap().view;
@@ -64,7 +64,7 @@ fn aim(g: &mut Controller) {
             }
         }
     }
-    panic!("出生附近未找到规格罐的合法落点");
+    panic!("no valid tank position near spawn");
 }
 
 fn check_tower(d: &mut Driver) {
@@ -141,12 +141,12 @@ fn check_tower(d: &mut Driver) {
     let _ = d.game.open_design(&j).unwrap();
     assert_eq!(d.game.design().unwrap().draft(), &draft);
     assert_eq!(d.game.frame().world.inventory.slots, bag);
-    eprintln!("旧导入已拒绝，B 保留直径 3 m，J 草稿仍为 5 m，背包未变");
+    eprintln!("stale import rejected, B kept 3 m diameter, J draft kept 5 m, inventory unchanged");
     let _ = d.game.set_ui(controller::Ui::default());
 }
 
 #[test]
-#[ignore = "隔离 EXA_HOST_TEST_DIR，真实 IPv4 TLS QUIC 单人沙盒"]
+#[ignore = "requires isolated EXA_HOST_TEST_DIR and live IPv4 TLS QUIC sandbox"]
 fn sandbox_tank_spec_and_placement() {
     assert!(std::env::var_os("EXA_HOST_TEST_DIR").is_some());
     let mut d = Driver::new("--singleplayer");
@@ -237,7 +237,7 @@ fn sandbox_tank_spec_and_placement() {
     assert_eq!(industry::process_capacity_m3(built), capacity);
     assert_eq!(built.origin, p.device.origin);
     eprintln!(
-        "权威罐 #{} {:?} {:?} 有效容量 {:.1} L，消耗 1 件",
+        "authoritative tank #{} {:?} {:?} usable capacity {:.1} L, consumed one item",
         built.id,
         built.origin,
         size,

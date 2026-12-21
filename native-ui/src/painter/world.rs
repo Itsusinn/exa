@@ -1,4 +1,4 @@
-//! 共享界面字图集，按世界反向深度绘制单面读数。
+//! Share the UI atlas and draw single-sided readings against reversed world depth.
 
 #[cfg(test)]
 mod hardware;
@@ -34,37 +34,38 @@ impl Batch<'_> {
             count <= MAX_QUADS
                 && self.vertices.len() == count * 4
                 && self.indices.len() == count * 6,
-            "世界文字网格大小无效"
+            "invalid world text mesh size"
         );
         ensure!(
             size_of_val(self.vertices) as u64 <= limit && size_of_val(self.indices) as u64 <= limit,
-            "世界文字缓冲超限"
+            "world text buffer limit exceeded"
         );
         if count == 0 {
             return Ok(0);
         }
-        let [width, height] = atlas.ok_or_else(|| anyhow::anyhow!("世界文字缺少当前字体图集"))?;
+        let [width, height] =
+            atlas.ok_or_else(|| anyhow::anyhow!("missing current font atlas for world text"))?;
         for v in self.vertices {
             ensure!(
                 v[..4].iter().all(|x| x.is_finite())
                     && (0.0..=width as f32).contains(&v[4])
                     && (0.0..=height as f32).contains(&v[5])
                     && v[6..].iter().all(|x| (0.0..=1.0).contains(x)),
-                "世界文字坐标或颜色无效"
+                "invalid world text position or colour"
             );
         }
         for (i, quad) in self.indices.as_chunks::<6>().0.iter().enumerate() {
             let base = i as u32 * 4;
             ensure!(
                 quad.iter().all(|i| (base..base + 4).contains(i)),
-                "世界文字索引无效"
+                "invalid world text index"
             );
         }
         Ok(count)
     }
 }
 
-// 纹理增量已通过公共预检。局部补丁不改变尺寸，同帧释放要等两遍绘制完成。
+// Texture updates passed common preflight. Patches preserve size and frees wait for both passes.
 fn atlas_size(
     id: egui::TextureId,
     delta: &TexturesDelta,
@@ -95,7 +96,7 @@ impl Mesh {
                 && depth.mip_level_count() == 1
                 && depth.sample_count() == 1
                 && depth.usage().contains(w::TextureUsages::RENDER_ATTACHMENT),
-            "世界文字需要与颜色目标匹配的单采样 Depth32Float"
+            "world text requires single-sample Depth32Float matching the colour target"
         );
         let id = self.texture_id();
         let atlas = atlas_size(
@@ -112,12 +113,12 @@ impl Mesh {
     }
 }
 
-// 图集的 v 轴向下。空白字形可能退化，不能用它决定整批的正面。
+// Atlas v increases downward. Degenerate whitespace glyphs cannot determine batch facing.
 fn winding(vertices: &[Vertex], indices: &[u32]) -> Option<bool> {
     indices.as_chunks::<3>().0.iter().find_map(|triangle| {
         let [a, b, c] = std::array::from_fn(|i| vertices[triangle[i] as usize]);
         let area = (b[4] - a[4]) * (c[5] - a[5]) - (b[5] - a[5]) * (c[4] - a[4]);
-        // 不除以 w，跨过近面的三角形也可判定投影是否退化。
+        // Test projected degeneracy without dividing by w even for triangles crossing the near plane.
         let projected = a[0] * (b[1] * c[3] - c[1] * b[3])
             + b[0] * (c[1] * a[3] - a[1] * c[3])
             + c[0] * (a[1] * b[3] - b[1] * a[3]);
@@ -170,7 +171,7 @@ impl World {
             bytemuck::cast_slice(batch.indices()),
         );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-            label: Some("仪表读数"),
+            label: Some("instrument readings"),
             color_attachments: &[Some(w::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
@@ -218,7 +219,7 @@ fn pipeline(
     });
     let shader = device.create_shader_module(w::include_wgsl!("world/text.wgsl"));
     device.create_render_pipeline(&w::RenderPipelineDescriptor {
-        label: Some("仪表读数"),
+        label: Some("instrument readings"),
         layout: Some(&layout),
         vertex: w::VertexState {
             module: &shader,

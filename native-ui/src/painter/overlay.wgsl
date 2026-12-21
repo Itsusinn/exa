@@ -20,10 +20,10 @@ fn linear(rgb: vec3f) -> vec3f {
 
 @fragment
 fn fragment(input: Interpolants) -> @location(0) vec4f {
-    // egui 在 sRGB 编码值上预乘。先还原颜色，再在线性空间预乘并混合。
+    // egui premultiplies sRGB values. Recover straight colour before premultiplying and blending in linear space.
     let c = input.color * textureSample(atlas, filtering, input.uv);
     if c.a == 0.0 {
-        // Color32 允许透明度为零的加色光。
+        // Color32 supports additive light at zero alpha.
         return vec4f(linear(c.rgb), 0.0);
     }
     return vec4f(linear(c.rgb / c.a) * c.a, c.a);

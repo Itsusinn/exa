@@ -1,5 +1,5 @@
-//! J 页。由宿主处理 open_design 的 Effects，再以新作用域 begin。
-//! 在 HUD 留出的区域重复 show，离开 run_with 后只 finish 和派发一次。
+//! J page. Handle open_design Effects in the host before calling begin with a new scope.
+//! Repeat show inside the HUD area. Finish and dispatch once after leaving run_with.
 use crate::theme;
 use egui::{Context, RawInput, Rect, Ui};
 use exa_native_client::{
@@ -93,7 +93,7 @@ impl Request {
         self.operation
     }
 
-    /// 呈现后调用。Some 交给后台执行，None 表示前台操作已完成。
+    /// Call after presentation. Send Some to the background. None indicates completed foreground work.
     pub fn dispatch(
         self,
         page: &mut Designer,
@@ -166,7 +166,7 @@ pub struct Pass<'a> {
 }
 
 impl Designer {
-    /// 失焦、离页和断开时立即调用，同时让控制器退出设计页。
+    /// Call immediately on blur, exit or disconnect and close the Controller design page.
     pub fn reset(&mut self) {
         *self = Self {
             frame: self.frame.wrapping_add(1),
@@ -175,8 +175,8 @@ impl Designer {
         };
     }
 
-    /// 仍在本页，但布局未呈现。作废该帧请求和命中区，保留未完成输入和已受理的文件任务。
-    /// 下次 begin 会核对控制器草稿，撤销未提交的合法编辑。
+    /// On skipped presentation discard frame requests and hits but keep partial input and accepted file tasks.
+    /// The next begin checks the Controller draft and revokes unsubmitted valid edits.
     pub fn discard_unpresented(&mut self) {
         self.frame = self.frame.wrapping_add(1);
         self.controls = Controls::default();
@@ -250,8 +250,8 @@ impl Designer {
             .and_then(|f| f.read(draft))
             .is_some_and(|value| &value != draft)
         {
-            // 合法改动应已在上一帧呈现后提交。若整帧被丢弃，撤销本地预览，
-            // 不重发请求，也不把针对预览的点击转给旧稿。未输完的文本继续保留。
+            // Commit valid changes after presentation. Drop local previews when the host skips a frame.
+            // Never resend a request or redirect preview clicks to an older draft. Keep incomplete text.
             self.fields = Some(Fields::from(draft));
             self.epoch = self.epoch.wrapping_add(1);
             self.controls = Controls::default();
@@ -313,7 +313,7 @@ impl Pass<'_> {
             out.cue = self.sound.then_some(Cue::Click);
         }
         if let Some(Button::Leave(panel)) = button {
-            // 本帧仍可能被丢弃。宿主确认切页后再 reset，保留此前的输入和文件任务。
+            // The frame can still be discarded. Reset after confirmed navigation, retaining input and file tasks until then.
             out.ui = Some(controller::Ui {
                 panel,
                 ..Default::default()

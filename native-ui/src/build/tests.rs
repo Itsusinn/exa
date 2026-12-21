@@ -1,4 +1,4 @@
-//! 纯 CPU 只给布局提供不可提交的样本。在线用真实 Build 和冻结 Action。
+//! CPU layout uses nonsubmittable samples. Live tests use real Build and frozen Action values.
 use super::*;
 use crate::{hud, Menu};
 use egui::{vec2, Event as Raw, PointerButton, Pos2};
@@ -45,7 +45,7 @@ fn directory() -> PathBuf {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir(&dir).unwrap();
-    eprintln!("规格页隔离目录 {dir:?}");
+    eprintln!("isolated specification directory {dir:?}");
     dir
 }
 
@@ -199,7 +199,7 @@ impl Driver {
                 ..Default::default()
             },
         }]);
-        // key 模拟宿主已接受该帧，丢帧测试另用 draw 分开布局与交付。
+        // key simulates frame acceptance. Use draw to separate layout from delivery in dropped-frame tests.
         if out.ui.is_some() {
             self.page.reset();
         } else {
@@ -220,8 +220,8 @@ impl Driver {
     fn press(&mut self, button: Button) -> Pos2 {
         let rect = self
             .hit(button)
-            .unwrap_or_else(|| panic!("找不到 {button:?}"));
-        assert!(rect.is_positive(), "不可见 {button:?}");
+            .unwrap_or_else(|| panic!("missing {button:?}"));
+        assert!(rect.is_positive(), "invisible {button:?}");
         let pos = rect.center();
         let out = self.draw(vec![Raw::PointerMoved(pos), pointer(pos, true)]);
         assert!(out.request.is_none() && out.import.is_none() && out.cue.is_none());
@@ -376,7 +376,7 @@ fn dropped_press_and_queued_enter_do_not_pair_or_replay() {
     assert!(leave.import.is_none() && leave.ui.unwrap().panel == Panel::None);
     d.page.discard_unpresented(false);
     d.idle();
-    // 新一批 Enter 仍作用于此前实际呈现的导入按钮。
+    // The next Enter batch still targets the previously presented import button.
     assert!(d.page.intent(&tap(&mut d.game, Key::Enter, false)));
     let first = d.draw(vec![]).import.unwrap();
     d.page.discard_unpresented(true);

@@ -5,7 +5,7 @@ use egui::{Event, PointerButton, RawInput, Rect};
 pub(super) enum Control {
     Close,
     Press(Ticket, Action),
-    /// 长页也允许用方向键逐项阅读，不给委托行绑定任何请求。
+    /// Allow arrow navigation on long pages without binding requests to quest rows.
     Row(u32),
 }
 
@@ -49,9 +49,9 @@ impl Controls {
     }
 
     pub fn activate(&mut self) {
-        // 指针还按在另一个控件上时，回车不能激活旧焦点。
+        // Enter cannot activate previous focus while the pointer holds a different control.
         self.conflict |= self.held.is_some();
-        // 新焦点必须已向玩家显示过。滚出视口的按钮先滚回，再接受确认。
+        // Show new focus before confirmation. Scroll hidden controls back into view first.
         if self.reveal
             || !self
                 .hits
@@ -68,7 +68,7 @@ impl Controls {
         let current = (panel.subject, panel.tab);
         if self.subject.replace(current) != Some(current) {
             self.top[0] = true;
-            // 弃油确认页只把初始焦点交给取消，不能继承旧位置上的激活键。
+            // Focus cancel on fuel discard confirmation and discard activation keys from the previous location.
             if matches!(panel.tab, Tab::Confirm(_)) {
                 self.focus = panel.actions.iter().find_map(|button| {
                     let action = button.action();

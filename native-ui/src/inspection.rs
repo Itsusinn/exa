@@ -1,4 +1,4 @@
-//! E 设备检查。每帧 begin 一次，各遍只绘制，finish 后消费唯一的冻结操作。
+//! Begin E inspection once per frame, draw each pass and consume one frozen action after finish.
 use crate::theme;
 use egui::{Context, RawInput, Rect, Ui};
 use exa_native_client::{
@@ -20,8 +20,8 @@ mod tests;
 
 use controls::{Button, Controls, Drawing};
 
-/// 供电供水页先短借 utility_panel，保存当时的目标、文字和冻结动作，再借检查页。
-/// T 必须能区分不同版本的同名操作。相同位置或相同文案不代表同一动作。
+/// Borrow utility_panel briefly and retain target, text and frozen actions before borrowing inspection.
+/// T must distinguish different revisions even when position or label matches.
 pub struct Supplement<T> {
     pub target: Target,
     pub rows: Vec<Row<T>>,
@@ -100,7 +100,7 @@ impl<T> Request<T> {
         &self.operation
     }
 
-    /// 先提交，再同步焦点。扩展只在其按钮被激活时取得控制器。
+    /// Submit before syncing focus. Extensions receive Controller only on button activation.
     pub fn dispatch_with(
         self,
         page: &mut Inspection<T>,
@@ -183,7 +183,7 @@ fn ui(focus: Focus) -> controller::Ui {
 }
 
 impl<T: Clone + PartialEq> Inspection<T> {
-    /// 在请求与焦点交接后记录实际显示的页面，包括无操作帧。
+    /// Record the displayed page after request and focus handoff even on idle frames.
     pub fn presented(&mut self) {
         self.presented = self.target.map(|_| Presented {
             navigation: self.controls.navigation(),
@@ -194,7 +194,7 @@ impl<T: Clone + PartialEq> Inspection<T> {
         });
     }
 
-    /// 下一次 intent 或 begin 之前调用。返回是否恢复了有效页面，失效时宿主应退出文本编辑。
+    /// Call before the next intent or begin. Return whether restoration succeeded. Exit text editing on failure.
     pub fn discard_unpresented(&mut self) -> bool {
         self.serial = self.serial.wrapping_add(1);
         self.editor_epoch = self.serial;
@@ -207,7 +207,7 @@ impl<T: Clone + PartialEq> Inspection<T> {
             return false;
         };
         let mut navigation = saved.navigation.navigation();
-        // 背包或损耗确认可能独立于设备修订更新。旧按钮只有仍完全相同时才能导航。
+        // Inventory and loss confirmations can change independently of device revision. Match old navigation buttons exactly.
         navigation
             .hits
             .retain(|(key, _)| self.controls.hits.iter().any(|(current, _)| current == key));
@@ -226,7 +226,7 @@ impl<T: Clone + PartialEq> Inspection<T> {
         self.editor_epoch = serial;
     }
 
-    /// 仅在 dispatch 后同步本页返回的非空 Ui。切换文本焦点会更换作用域。
+    /// Sync nonempty Ui only after dispatch. Switching text focus changes scope.
     pub fn set_ui(
         &mut self,
         game: &mut Controller,
@@ -379,7 +379,7 @@ impl<T: Clone + PartialEq> Pass<'_, T> {
         page.notice = None;
         let operation = match choice {
             Button::Close => {
-                // 桌面在确认呈现后才通过 set_ui 收页。
+                // The desktop closes via set_ui only after confirmed presentation.
                 out.ui = Some(controller::Ui::default());
                 None
             }

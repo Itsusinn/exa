@@ -1,4 +1,4 @@
-//! 设备示意只表示几何、设定和读数。没有采样时不画流向或液位。
+//! Diagrams show geometry, settings and readings. Omit flow and level without samples.
 use super::{
     readings::{channels, COLD, HOT},
     theme::{self, ACCENT, BORDER, GOOD, INK, MUTED, PAPER},

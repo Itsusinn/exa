@@ -1,17 +1,17 @@
-//! 三维仪表文字。只借用当前遍的字体，绝不向 HUD 提交形状或交互区域。
+//! Borrow fonts for this pass only. World meter text creates no HUD shapes or hit regions.
 use egui::{Color32, Context, FontFamily, FontId, TextureId};
 
 #[cfg(test)]
 mod tests;
 
-/// 每台设备最多五行。超出扫描上限的尾部不参与本遍。
+/// Scan at most five rows per device. Skip the tail beyond the pass limit.
 pub const MAX_LABELS: usize = exa_protocol::MAX_EQUIPMENT * 5;
-/// 每行最多 128 个 Unicode 标量，整批最多 65536 个字形四边形。
+/// Limit each line to 128 Unicode scalars and each batch to 65536 glyph quads.
 pub const MAX_CHARS: usize = 128;
 pub const MAX_QUADS: usize = 65536;
 const SIZE: f32 = 48.0;
 
-/// 由宿主先将设备原点减去眼位，再加局部偏移。正交单位基按右、上、外排列。
+/// Subtract eye position from device origin before adding local offsets. Order orthonormal axes right, up, outward.
 #[derive(Clone, Copy)]
 pub struct Label<'a> {
     pub center: [f32; 3],
@@ -22,8 +22,8 @@ pub struct Label<'a> {
     pub text: &'a str,
 }
 
-/// 可直接上传的十个 f32，依次为齐次 clip.xyzw、图集像素 uv、线性 RGBA。
-/// 在着色器按最终纹理尺寸归一化 UV，允许本遍后续 HUD 字形扩充图集。
+/// Upload ten f32 values in order: homogeneous clip.xyzw, atlas pixel uv and linear RGBA.
+/// Normalize UVs in the shader using final dimensions so later HUD glyphs can expand the atlas.
 pub type Vertex = [f32; 10];
 
 #[derive(Default)]
@@ -50,15 +50,15 @@ impl Mesh {
         self.labels
     }
 
-    /// 宿主在 run_with 前也要清空，菜单可能跳过整个世界回调。
+    /// Clear before run_with because menus can skip the entire world callback.
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
         self.labels = 0;
     }
 
-    /// 在世界回调每一遍调用，传入列主序 clip_from_relative。只保留最后一遍。
-    /// 缺少正文字体时留空，启动诊断由 theme::fonts 负责。
+    /// Supply column-major clip_from_relative on every world pass and retain only the last pass.
+    /// Leave empty without a body font. Report startup failures via theme::fonts.
     pub fn rebuild<'a>(
         &mut self,
         ctx: &Context,
@@ -99,7 +99,7 @@ impl Mesh {
                 if mesh.indices.is_empty() || mesh.texture_id != self.texture_id() {
                     continue;
                 }
-                // 容量不足时整行停止，不能把半个数值显示给玩家。
+                // Stop at a row boundary on capacity exhaustion to avoid displaying partial numbers.
                 if self.vertices.len() + mesh.vertices.len() > MAX_QUADS * 4
                     || self.indices.len() + mesh.indices.len() > MAX_QUADS * 6
                 {
@@ -155,8 +155,8 @@ impl Plane {
             right: transform(right, 0.),
             up: transform(up, 0.),
         };
-        // 给字形外伸和行距留余量。只剔除完全在同一裁剪面外的行，
-        // 跨过近面或屏幕边缘时保留原始 w，交由 GPU 逐三角形裁剪。
+        // Allow for glyph overhang and line spacing. Cull only rows entirely outside one clip plane.
+        // Keep original w across near and viewport edges for per-triangle hardware clipping.
         let x = label.max_width * 0.5 + label.height;
         let y = label.height;
         let mut outside = [true; 6];

@@ -55,7 +55,7 @@ impl Navigation {
         self.target = Some(self.selected);
     }
 
-    /// 以实际控件顺序和上一次绘制的矩形决定翻页位置，保留文本左右移动与 IME。
+    /// Page by control order and previously drawn rectangles while preserving horizontal text navigation and IME.
     pub fn keys(&mut self, ctx: &Context, raw: &mut RawInput) -> bool {
         let mut back = false;
         let count = self.rows.len();

@@ -10,7 +10,7 @@ use exa_protocol::DeathCause;
 pub(super) struct Journal {
     pub open: bool,
     pub draft: String,
-    // 回车之后同帧到达的文本属于下一条消息，不拼入刚确认的指令。
+    // Text arriving after Enter belongs to the next message even within this frame.
     next_text: Vec<Event>,
     pub composing: bool,
     pub offset: f32,
@@ -21,7 +21,7 @@ pub(super) struct Journal {
     pub buttons: Vec<Rect>,
 }
 
-// 与独立服 World::chat 的字节上限一致。超长时保留原文供玩家修改。
+// Match the server World::chat byte limit. Preserve excessive input for correction.
 const MAX_BYTES: usize = 512;
 
 fn inserts_text(event: &Event) -> bool {
@@ -46,7 +46,7 @@ impl Journal {
             raw.events.splice(0..0, self.next_text.drain(..));
         }
         let mut click = None;
-        // 同一批的回车可能属于候选确认。即使 Commit 先到也不能顺带发消息。
+        // Enter in this batch may confirm a candidate. Never send even if Commit arrives first.
         let ime = self.composing || raw.events.iter().any(|e| matches!(e, Event::Ime(_)));
         raw.events.retain(|event| {
             if matches!(click, Some(Click::Send)) {
@@ -157,8 +157,8 @@ impl Pass<'_, '_> {
         if editable {
             ui.ctx().memory_mut(|m| m.request_focus(edit_id));
             let mut field = scroller(ui, edit);
-            // egui 0.37 的空框提示会让首个字延后一帧绘制。收到文字时直接
-            // 走正文布局，让短暂的预编辑也能在确认前显示，输入仍由 TextEdit 处理。
+            // An empty hint in egui 0.37 can delay the first character by a frame. Switch directly
+            // to body layout for incoming text so brief preedit appears before commit. Keep TextEdit for input.
             let show_hint =
                 journal.draft.is_empty() && !ui.input(|i| i.events.iter().any(inserts_text));
             let mut editor = TextEdit::singleline(&mut journal.draft)
@@ -193,7 +193,7 @@ impl Pass<'_, '_> {
         let mut scroll = ScrollArea::vertical()
             .id_salt("记录")
             .auto_shrink([false, false])
-            // 翻页当帧先离开末尾，避免 egui 在布局结束时覆盖手动偏移。
+            // Leave the bottom on page turn to prevent egui from overriding manual offset after layout.
             .stick_to_bottom(journal.jump.is_none())
             .animated(false)
             .min_scrolled_height(1.);

@@ -1,4 +1,4 @@
-//! 使用生产控制器、真实 egui 布局和虚拟输入。绝不回报菜单已呈现，不会启动服务器。
+//! Production Controller with egui and virtual input. Never report menu presentation or start a server.
 use super::*;
 use crate::theme;
 use egui::{vec2, Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, Rect};
@@ -56,17 +56,17 @@ impl Driver {
         assert!(controller.set_identity_path(dir.join("identity")));
         let _ = controller.focus(true);
         let ctx = Context::default();
-        // 干净 CI 可不带系统中文字体。仅测试允许 egui 用缺字框走控件逻辑。
+        // Clean CI may lack Chinese fonts. Only tests may use fallback boxes to exercise controls.
         let installed = if use_system {
             theme::fonts::install_windows(&ctx)
         } else {
             theme::fonts::install(&ctx, &dir)
         };
         if let Err(error) = installed {
-            eprintln!("本次仅检查交互与布局，不验收字形。{error}");
+            eprintln!("interaction and layout only, glyphs unverified: {error}");
             theme::style(&ctx);
         } else {
-            assert!(use_system, "隔离目录中不应存在字体");
+            assert!(use_system, "unexpected font in isolated directory");
         }
         let mut driver = Self {
             menu: Menu::new(&start, &file.values),
@@ -149,7 +149,10 @@ impl Driver {
 
     fn click_at(&mut self, pos: Pos2) -> Option<Action> {
         let viewport = self.menu.navigation.viewport;
-        assert!(viewport.contains(pos), "控件中心 {pos:?} 超出 {viewport:?}");
+        assert!(
+            viewport.contains(pos),
+            "control centre {pos:?} outside {viewport:?}"
+        );
         let event = |pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -235,7 +238,7 @@ fn multiplayer_edit_and_cancel_deferred_controller_start() {
     let cert = d.menu.startup.paths.settings.with_extension("der");
     d.replace(Event::Text(cert.display().to_string()));
     let Some(Action::Start(start)) = d.click("连接服务器") else {
-        panic!("未提交连接")
+        panic!("connection not submitted")
     };
     assert_eq!(start.launch.mode, Mode::Multiplayer);
     assert_eq!(start.launch.server, "127.0.0.1:41328");
@@ -258,7 +261,7 @@ fn modes_errors_back_and_exit() {
     for (label, mode) in [("生存世界", Mode::Survival), ("沙盒世界", Mode::Sandbox)] {
         d.open("单人游戏");
         let Some(Action::Start(start)) = d.click(label) else {
-            panic!("未提交单人选择")
+            panic!("single-player selection not submitted")
         };
         assert_eq!(start.launch.mode, mode);
         assert_eq!(start.paths, d.menu.startup.paths);
@@ -282,7 +285,7 @@ fn settings_relayout_once_numeric_input_and_save() {
     let mut d = Driver::new();
     d.open("设置");
     d.ctx.on_end_pass(
-        "强制复测多遍布局",
+        "force another layout pass",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
                 ui.ctx().request_discard("再布局一次");
@@ -326,7 +329,7 @@ fn settings_relayout_once_numeric_input_and_save() {
     assert!(d.menu.settings.world_muted);
     assert_eq!(d.cue, Some(Cue::Click));
     let Some(Action::Settings(settings)) = d.click("界面音效") else {
-        panic!("未提交设置")
+        panic!("settings not submitted")
     };
     assert_eq!(d.cue, None);
     assert!(!settings.ui_sound);
@@ -545,7 +548,7 @@ fn menu_title_bounds() {
                 if t.galley.text() == title {
                     let rect = t.galley.rect.translate(t.pos.to_vec2());
                     let clip = s.clip_rect;
-                    // 设置页紧贴滚动区顶部，原有纵向取整独立于本次左缘修正。
+                    // Settings abut the top of the scroll area. Vertical rounding is independent of the left inset.
                     if page == Panel::Settings {
                         assert!(rect.left() >= clip.left() && rect.right() <= clip.right());
                     } else {
@@ -554,7 +557,7 @@ fn menu_title_bounds() {
                     return;
                 }
             }
-            panic!("{page:?} 缺少标题 {title}");
+            panic!("missing title {title} on {page:?}");
         });
         assert_eq!(action, None);
     }

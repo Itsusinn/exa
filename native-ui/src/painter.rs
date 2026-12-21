@@ -1,4 +1,4 @@
-//! egui 的单视口叠加绘制。宿主负责窗口、平台事件、场景绘制和提交。
+//! Single-viewport egui overlay. The host handles windows, platform events, scenes and submission.
 
 mod geometry;
 mod textures;
@@ -16,7 +16,7 @@ use wgpu as w;
 use geometry::Geometry;
 use textures::Textures;
 
-/// 与一个 egui 上下文、一对设备和队列配套使用。跨帧保留字形和网格缓冲。
+/// Use one egui context and device-queue pair. Retain glyph and mesh buffers across frames.
 pub struct Painter {
     device: w::Device,
     queue: w::Queue,
@@ -82,10 +82,10 @@ impl Painter {
         }
     }
 
-    /// 将最终一遍布局的图形叠加到场景的单采样 sRGB 默认视图。
-    /// 消费 shapes 和 textures_delta，平台和视口输出留给宿主。
-    /// 校验失败会丢弃本帧更新，宿主应报告错误并一起重建上下文和绘制器。
-    /// 队列写入随下一次提交执行，宿主须先提交本帧再编码下一帧。
+    /// Overlay the final layout pass on the default single-sample sRGB scene view.
+    /// Consume shapes and textures_delta while leaving platform and viewport output for the host.
+    /// On validation failure discard frame updates. Report the error and rebuild context and painter together.
+    /// Queue writes execute on the next submission. Submit this frame before encoding the next.
     pub fn paint(
         &mut self,
         context: &Context,
@@ -97,9 +97,9 @@ impl Painter {
             .map(|_| ())
     }
 
-    /// 先按场景的反向深度绘制本帧读数，再叠加 HUD。传入单采样 Depth32Float 默认视图。
-    /// 返回实际编码的字形四边形数，不代表已经提交、呈现或通过深度测试。
-    /// 上下文、输出、提交和故障恢复规则与 [Self::paint] 相同。
+    /// Draw readings against reversed depth before the HUD. Pass a default single-sample Depth32Float view.
+    /// Count encoded glyph quads independently of submission, presentation and depth test outcomes.
+    /// Follow [Self::paint] for context, output, submission and recovery.
     pub fn paint_with_world(
         &mut self,
         context: &Context,
@@ -121,7 +121,7 @@ impl Painter {
         world: Option<(&w::TextureView, &crate::world_text::Mesh)>,
     ) -> Result<usize> {
         let result = self.encode_frame(context, output, encoder, view, world);
-        // egui 会在调试模式检查未处理的增量。失败帧也要显式丢弃。
+        // egui checks unconsumed deltas in debug builds. Explicitly discard failed frames too.
         output.textures_delta.clear();
         output.shapes.clear();
         result
@@ -142,12 +142,12 @@ impl Painter {
                 && target.depth_or_array_layers() == 1
                 && target.dimension() == w::TextureDimension::D2
                 && target.usage().contains(w::TextureUsages::RENDER_ATTACHMENT),
-            "界面需要单层单采样的二维颜色目标"
+            "UI requires a single-layer single-sample 2D colour target"
         );
         let pipeline = match target.format() {
             w::TextureFormat::Rgba8UnormSrgb => &self.rgba,
             w::TextureFormat::Bgra8UnormSrgb => &self.bgra,
-            other => bail!("不支持的界面目标格式 {other:?}"),
+            other => bail!("unsupported UI target format {other:?}"),
         };
         let limits = self.device.limits();
         let delta = &mut output.textures_delta;
@@ -158,7 +158,7 @@ impl Painter {
             mesh.check(target, depth, &self.textures, delta, limits.max_buffer_size)?;
         }
         let scale = output.pixels_per_point;
-        ensure!(scale.is_finite() && scale > 0.0, "界面缩放无效");
+        ensure!(scale.is_finite() && scale > 0.0, "invalid UI scale");
         let primitives = if output.shapes.is_empty() {
             Vec::new()
         } else {
@@ -230,7 +230,7 @@ impl Painter {
                 pass.draw_indexed(draw.indices.clone(), draw.base, 0..1);
             }
         }
-        // 此时编码器已持有所需资源，即使最后一次绘制与释放发生在同一帧也安全。
+        // The encoder holds required resources so the final draw and release can share a frame.
         for id in &delta.free {
             self.textures.remove(id);
         }
@@ -254,7 +254,7 @@ fn write_buffer<'a>(
             mapped_at_creation: false,
         }));
     }
-    let buffer = slot.as_ref().expect("已分配界面缓冲");
+    let buffer = slot.as_ref().expect("allocated UI buffer");
     queue.write_buffer(buffer, 0, bytes);
     buffer
 }

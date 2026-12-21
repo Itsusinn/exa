@@ -1,4 +1,4 @@
-//! 单一界面帧。所有副作用在 egui 完成最后一遍布局后交还宿主。
+//! Return all side effects to the host after the final egui layout pass of a frame.
 use egui::{Context, FullOutput, RawInput, Ui};
 use exa_native_client::{
     audio::Cue,
@@ -18,12 +18,12 @@ use navigation::Navigation;
 
 #[derive(Debug, PartialEq)]
 pub enum Action {
-    /// 调用 Controller::start。启动参数在确认时冻结。
+    /// Call Controller::start with arguments frozen at confirmation.
     Start(Box<Startup>),
-    /// 包括忙碌页取消与暂停页返回首页。
+    /// Includes cancellation while busy and returning home from pause.
     Disconnect,
     RequestExit,
-    /// 将值交给 Controller::apply_settings 和原 SettingsFile，保留未知配置项。
+    /// Pass values to Controller::apply_settings and the original SettingsFile to preserve unknown fields.
     Settings(Settings),
 }
 
@@ -32,9 +32,9 @@ pub struct Output {
     pub full: FullOutput,
     pub action: Option<Action>,
     pub cue: Option<Cue>,
-    /// 此批事件归菜单，包含关闭菜单的最后一次点击。
+    /// The menu owns this batch including the closing click.
     pub consumed: bool,
-    /// Some 表示需要同步到 Controller::set_ui。None 时保留其他游戏面板。
+    /// Apply Some via Controller::set_ui. Preserve other game panels on None.
     pub ui: Option<controller::Ui>,
 }
 
@@ -102,7 +102,7 @@ impl Menu {
             .map(|row| row.label)
     }
 
-    /// 接收宿主的保存结果。失败后保留当前偏好供重试。
+    /// Receive the host save result. Keep preferences for retry on failure.
     pub fn saved(&mut self, result: std::io::Result<bool>) {
         self.save_error = result.err().map(|e| format!("设置未保存。{e}"));
     }
@@ -112,7 +112,7 @@ impl Menu {
         self.feedback = message.into();
     }
 
-    /// 事件分派前同步。只有生产控制器报告 World 才隐藏启动页。
+    /// Sync before dispatch. Hide startup only when production Controller reports World.
     pub fn sync(&mut self, frame: &Frame<'_>) {
         let previous = self.flow;
         self.flow = frame.flow;
@@ -134,7 +134,7 @@ impl Menu {
         }
     }
 
-    /// 仅响应 Controller 给出的 Open(Pause)，不要再投递触发它的 Esc。
+    /// Handle only Open(Pause) from Controller. Do not replay the triggering Escape.
     pub fn pause(&mut self) -> Option<controller::Ui> {
         if self.flow == Flow::World && !self.visible() {
             self.change(Panel::Pause);
@@ -165,7 +165,7 @@ impl Menu {
         self.run_with(ctx, raw, frame, |_| {})
     }
 
-    /// 在同一 egui 帧内绘制游戏界面。回调可被重入，仅在菜单隐藏时执行。
+    /// Draw the game UI in the same egui frame. The callback can repeat only while the menu is hidden.
     pub fn run_with(
         &mut self,
         ctx: &Context,
@@ -176,8 +176,8 @@ impl Menu {
         self.run_with_background(ctx, raw, frame, |_| {}, world)
     }
 
-    /// 每遍先排版场景文字，暂停和游戏内设置仍可看到背后的仪表。
-    /// 背景不处理输入。只有菜单隐藏时才运行世界 HUD。
+    /// Lay out world text first on every pass so meters remain visible behind pause and settings.
+    /// The background receives no input. Run world HUD only with menus hidden.
     pub fn run_with_background(
         &mut self,
         ctx: &Context,

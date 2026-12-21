@@ -1,4 +1,4 @@
-//! 离线夹具只发布快照。按钮、描述和版本均由生产投影生成。
+//! Offline fixtures publish snapshots only. Production projections supply buttons, descriptions and revisions.
 use super::*;
 use exa_client::session::Model;
 use exa_protocol::{
@@ -39,7 +39,7 @@ impl Scene {
         ] {
             world.receive_aux(SOURCE, message).unwrap();
         }
-        // 远处委托不在近景公告内。近处居民必须同时出现在公开场景与公告中。
+        // Distant quests lack near notices. Nearby residents must occur in both public scene and notices.
         let rows: Vec<_> = (100..116)
             .map(|i| Tracking {
                 generation: 1,
@@ -153,7 +153,7 @@ impl Scene {
         self.publish();
     }
 
-    /// 只给离线 Model 注入翻页回显。闭包不连接会话或网络。
+    /// Inject paging echoes only into the offline Model. The closure never connects to Session or the network.
     pub fn tail(&mut self, action: Action) {
         let Action::Next(turn) = action else { panic!() };
         let req = self.world.request_page(SOURCE, turn, |_| Ok(())).unwrap();

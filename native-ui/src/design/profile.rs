@@ -1,4 +1,4 @@
-//! 图、选中级、表格和复核只使用同一份结果。草稿示意没有测点。
+//! Use one result for plots, selected stage, table and audit. Draft diagrams have no measurements.
 use super::{controls::Section, theme, Button, ColumnDesign, Drawing, Phase, Report, Ui};
 use egui::{pos2, vec2, Align2, FontId, Pos2, Rect, RichText, Sense, Stroke};
 use exa_protocol::{DistillationResult as ResultData, DistillationSpec as Spec, DistillationStage};

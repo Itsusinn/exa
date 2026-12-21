@@ -1,4 +1,4 @@
-//! 布局用离线控制器和不可提交的长名称样本。在线验收只读真实登录目录。
+//! Use offline layout with long nonsubmittable names. Live validation reads only the login catalogue.
 use super::*;
 use crate::{hud, Menu};
 use egui::{vec2, Event as Raw, PointerButton, Pos2};
@@ -44,7 +44,7 @@ fn directory() -> PathBuf {
     ));
     fs::create_dir_all(&root).unwrap();
     fs::create_dir(&dir).unwrap();
-    eprintln!("制作页测试 {dir:?}");
+    eprintln!("crafting panel test {dir:?}");
     dir
 }
 
@@ -221,13 +221,13 @@ impl Driver {
             .hits
             .iter()
             .find(|h| h.0 == key)
-            .unwrap_or_else(|| panic!("没有控件 {key:?}"))
+            .unwrap_or_else(|| panic!("missing control {key:?}"))
             .1
     }
 
     fn press(&mut self, key: Button) -> Pos2 {
         let rect = self.rect(key);
-        assert!(rect.is_positive(), "不可见 {key:?} {rect:?}");
+        assert!(rect.is_positive(), "invisible {key:?} {rect:?}");
         let pos = rect.center();
         let out = self.draw(vec![Raw::PointerMoved(pos), pointer(pos, true)]);
         assert!(out.request.is_none() && out.cue.is_none());

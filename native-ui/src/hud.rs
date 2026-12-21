@@ -1,5 +1,5 @@
-//! 每显示帧 begin 一次，在 Menu::run_with 中 show，最后 finish 一次。
-//! 所有请求在布局结束后才可交给控制器。伤害与物品声音由桌面按权威变化触发。
+//! Begin once per display frame, show inside Menu::run_with and finish once.
+//! Dispatch after layout only. The desktop triggers damage and item sounds from authoritative changes.
 use egui::{Context, Id, Pos2, RawInput, Rect, TextEdit, Ui};
 use exa_native_client::{
     audio::Cue,
@@ -41,7 +41,7 @@ fn identity(frame: &Frame<'_>) -> Option<Identity> {
     })
 }
 
-/// 领域面板仅补充已经求得的预览，不在 HUD 推断建造是否合法。
+/// Domain panels supply computed previews. The HUD never infers placement validity.
 pub struct Hint<'a> {
     pub text: &'a str,
     pub invalid: bool,
@@ -81,7 +81,7 @@ pub struct Hud {
     journal: Journal,
     feedback: Feedback,
     regions: Vec<Rect>,
-    // 隔离同一 egui 上下文里跨生命或跨焦点的按下、释放和滚动位置。
+    // Isolate press, release and scroll state across lives or focus changes in one egui context.
     epoch: u64,
     modal_scope: Option<Scope>,
     focused: bool,
@@ -111,7 +111,7 @@ enum Action {
     Home,
 }
 
-/// 一次性操作，包括退场也要核对当时的身份和输入作用域。
+/// Check identity and input scope for every one-shot action including exit.
 #[must_use]
 pub struct Request {
     owner: Identity,
@@ -154,7 +154,7 @@ pub struct Output {
     pub request: Option<Request>,
     pub ui: Option<controller::Ui>,
     pub cue: Option<Cue>,
-    /// 模态面板包括最后一批事件。游玩时单独按 consumes 判断指针命中。
+    /// Modal panels consume the final batch too. During play use consumes for pointer hits.
     pub consumed: bool,
 }
 
@@ -180,7 +180,7 @@ impl Hud {
         TextEdit::store_state(ctx, id, Default::default());
     }
 
-    /// 在分派事件前、每次失焦和会话变化时调用。返回 Some 时立即 set_ui。
+    /// Call before dispatch and on blur or session changes. Apply Some immediately with set_ui.
     pub fn sync(
         &mut self,
         ctx: &Context,
@@ -209,7 +209,7 @@ impl Hud {
         None
     }
 
-    /// 用 StartCommand 的 scope，或背包按钮绘制时的 scope。开页按键不再投递文本。
+    /// Use StartCommand scope or the drawn inventory button scope. Suppress text from the opening key.
     pub fn open(&mut self, frame: &Frame<'_>, scope: Scope, how: Open) -> Option<controller::Ui> {
         if !self.focused
             || self.owner.is_none()
@@ -234,14 +234,14 @@ impl Hud {
         })
     }
 
-    /// 按事件调用，指针使用 egui 逻辑坐标。捕获中没有自由指针，传 None。
+    /// Feed events individually with egui logical coordinates. Pass None while the pointer is captured.
     pub fn consumes(&self, pointer: Option<Pos2>) -> bool {
         self.journal.open
             || self.owner.is_some_and(|o| o.dead)
             || pointer.is_some_and(|p| self.regions.iter().any(|r| r.contains(p)))
     }
 
-    /// 同步完输入归属后重新取 Frame。只传入属于当前界面的事件。
+    /// Refresh Frame after syncing input ownership. Supply only events for the current UI.
     pub fn begin<'a, 'w>(
         &'a mut self,
         ctx: &Context,
@@ -270,7 +270,7 @@ impl Hud {
 }
 
 impl Pass<'_, '_> {
-    /// 每遍都绘制。Some 为其他游戏面板留出的区域，已避开上方生命警告。
+    /// Draw on each pass. Some reserves space for game panels below health warnings.
     pub fn show(&mut self, ui: &mut Ui) -> Option<Rect> {
         let owner = self.hud.owner?;
         if !self.hud.focused {

@@ -4,7 +4,7 @@ use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, PAPER, SURFACE};
 use egui::{pos2, text::LayoutJob, vec2, Color32, FontId, Rect, Stroke, StrokeKind, Ui};
 use exa_protocol::HOTBAR_SLOTS;
 
-/// 每条读数有独立边界。长物品名、命令或高 DPI 下的后备字形不能挤占下一格。
+/// Bound each reading separately. Long names, commands and high-DPI fallback glyphs cannot invade the next cell.
 pub(super) fn line(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
     if text.is_empty() || !rect.is_positive() {
         return;
@@ -105,9 +105,9 @@ impl Pass<'_, '_> {
         let screen = ui.max_rect();
         let area = screen.shrink(8.);
         let mut unit = (area.height() / 312.).clamp(0.1, 1.);
-        // 矮窗给两项读数和手持物名称留出空间，普通 HUD 仍用原比例。
+        // Reserve space for two readings and the held name in short windows. Preserve normal HUD proportions.
         if self.view.utility.is_some() {
-            // 下半屏扣除主提示 44、快捷栏 62 和名称 62 × 0.46，另留间隔与三行文字。
+            // Allow 44 units for hints, 62 for the hotbar and 62 times 0.46 for names, plus gaps and three lines.
             unit = unit.min(((area.height() * 0.5 - 57.) / 135.).max(0.1));
         }
         let m = self.frame.world;
@@ -259,7 +259,7 @@ impl Pass<'_, '_> {
                 }
             }
         }
-        // 悬浮提示只绘图，不扩展 HUD 的指针消费区域，也不遮挡低耐久警告。
+        // Tooltips are paint-only. Preserve HUD hit areas and low-durability warnings.
         if let Some((text, worn)) = hovered {
             let h = bar.height() * 0.46;
             let above = if caption { 2. } else { 1. };

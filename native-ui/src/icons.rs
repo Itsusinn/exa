@@ -1,4 +1,4 @@
-//! HUD、物品格与拖放共用。只写画布，命中区域、焦点和物品选择由调用方管理。
+//! Shared drawing for HUD, slots and dragging. Callers handle hits, focus and item selection.
 use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER};
 use egui::{
     pos2, text::LayoutJob, vec2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind,
@@ -14,7 +14,7 @@ mod scenery;
 mod tests;
 mod vehicle;
 
-/// 不缓存服务端字符串、缩放档或每格的屏幕位置。
+/// Never cache server strings, scale settings or per-slot screen positions.
 fn draw(p: &Painter, rect: Rect, id: &str, dim: bool) {
     let clip = rect.intersect(p.clip_rect());
     if !clip.is_positive() || !rect.is_finite() {
@@ -57,7 +57,7 @@ impl Layout {
     }
 }
 
-// 数字按实际字体测量。字宽受 DPI 取整影响，缩小后仍需复核。
+// Measure digits with the actual font. Recheck widths after shrinking because DPI rounding can change them.
 fn reading(p: &Painter, rect: Rect, text: &str, color: Color32) {
     let width = rect.width() - 1.;
     if width < 1. || !rect.is_positive() || !p.clip_rect().intersects(rect) {
@@ -77,7 +77,7 @@ fn reading(p: &Painter, rect: Rect, text: &str, color: Color32) {
         .galley(rect.center() - galley.size() * 0.5, galley, color);
 }
 
-// 长名称不挤占读数或相邻槽。
+// Keep long names clear of readings and adjacent slots.
 fn label(p: &Painter, rect: Rect, text: &str, color: Color32, size: f32) {
     let width = rect.width() - 1.;
     if width <= 0. || !rect.is_positive() || !p.clip_rect().intersects(rect) {
@@ -162,7 +162,7 @@ impl Cell<'_> {
     }
 }
 
-/// 尽量在指针右下角显示，贴边时翻到另一侧，不盖住落点。
+/// Prefer lower right of the pointer and flip at edges without covering the destination.
 pub(super) fn badge(p: &Painter, area: Rect, pos: egui::Pos2, s: &Stack<'_>, quantity: u32) {
     let size = area.size().min(vec2(152., 48.));
     let mut origin = pos + vec2(12., 12.);

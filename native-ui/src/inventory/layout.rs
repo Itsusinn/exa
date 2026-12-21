@@ -7,7 +7,7 @@ use egui::{
 use exa_native_client::{input::Panel, inventory::Chest};
 
 impl Pass<'_> {
-    /// 在 HUD 返回的安全区内逐遍布局。不能在此回调中派发请求。
+    /// Lay out each pass inside the HUD safe area without dispatching requests from this callback.
     pub fn show(&mut self, root: &mut Ui, area: Rect) {
         let panel = self.panel();
         let area = root.clip_rect().intersect(area);
