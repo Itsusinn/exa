@@ -292,6 +292,8 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 验证
 
+**R10 渲染实验**　游玩仍用 Godot（Forward+ 与 SDFGI）。独立 Rust + wgpu 原型只用于回放对照。选型依据和已知风险见[技术决策](docs/r10/decision.md)，复跑见[分层验收](docs/r10/acceptance.md)。
+
 **R6 生存供电与供水**　在仓库根目录串行运行以下三项，逐条确认退出码和实际执行数。依次检查[设备配方与练级](server/tests/recipe_progression/industry.rs)、[旧档升级与坏档保护](server/src/voxel/survival/utility_tests.rs)、[真实 QUIC 操作与争用](client/tests/multiplayer/utility.rs)。
 
 ```powershell
