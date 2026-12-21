@@ -39,7 +39,7 @@ fn old_prefix_executes_then_equal_ack_switches_once_and_new_sequences_skip_disca
     }
     send(&mut s, BOARD);
     assert!(matches!(
-        inputs::submit(
+        inputs::submit::<()>(
             &mut q,
             &mut next,
             s.allows_input(),
@@ -111,7 +111,7 @@ fn old_prefix_executes_then_equal_ack_switches_once_and_new_sequences_skip_disca
     assert_eq!(s.driving().unwrap().revision, 8);
     assert_eq!(send(&mut s, LEAVE).request_id, 2);
     assert!(matches!(
-        inputs::submit(
+        inputs::submit::<()>(
             &mut q,
             &mut next,
             s.allows_input(),
@@ -283,7 +283,7 @@ fn maintenance_keeps_inputs_open_respects_capacity_and_preserves_existing_ack_po
         );
     }
     assert!(matches!(
-        inputs::submit(
+        inputs::submit::<()>(
             &mut q,
             &mut next,
             s.allows_input(),

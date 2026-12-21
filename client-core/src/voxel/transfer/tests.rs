@@ -520,6 +520,69 @@ fn only_matching_private_receipt_and_seat_can_switch_once() {
 }
 
 #[test]
+fn missing_echo_preserves_the_last_success_or_rejection_and_cannot_mask_a_conflict() {
+    for success in [true, false] {
+        let mut s = walking();
+        let inspect = send(&mut s, Inspect { id: CAR });
+        let last = reply(inspect.request_id, success, Some(CAR), success.then_some(7));
+        let observed = frame(2, 0, Some(car(7, None)), Some(last.clone()));
+        assert_eq!(
+            observed.apply(&mut s),
+            if success {
+                Effect::Completed
+            } else {
+                Effect::Rejected
+            }
+        );
+
+        // Model omission of just the result field. This passes frame
+        // validation but is not a new ACK and cannot reset the watermark.
+        assert_eq!(
+            frame(3, 0, Some(car(7, None)), Some(last.clone())).apply(&mut s),
+            Effect::Unchanged
+        );
+        assert_eq!(
+            frame(4, 0, Some(car(7, None)), None).apply(&mut s),
+            Effect::Unchanged
+        );
+        let changed = reply(1, !success, Some(CAR), (!success).then_some(7));
+        assert_eq!(
+            frame(5, 0, None, Some(changed.clone())).error(&mut s),
+            FrameError::ConflictingResult(1)
+        );
+        let board = send(&mut s, BOARD);
+        assert_eq!(board.request_id, 2);
+        assert_eq!(
+            frame(6, 0, Some(car(7, None)), None).apply(&mut s),
+            Effect::Waiting
+        );
+        assert_eq!(
+            frame(7, 0, None, Some(changed)).error(&mut s),
+            FrameError::ConflictingResult(1)
+        );
+        assert_eq!(
+            frame(8, 0, Some(car(7, None)), Some(last)).apply(&mut s),
+            Effect::Waiting
+        );
+        let seated = Some(car(8, Some(ME)));
+        assert_eq!(frame(9, 0, seated, None).error(&mut s), FrameError::Binding);
+        assert_eq!(s.pending(), Some(&board));
+        assert!(!s.allows_input());
+        assert_eq!(s.driving(), None);
+        assert_eq!(
+            frame(10, 0, seated, Some(done(2, 8))).apply(&mut s),
+            Effect::Boarded(CAR)
+        );
+        assert_eq!(frame(11, 0, seated, None).apply(&mut s), Effect::Unchanged);
+        assert_eq!(
+            frame(12, 0, seated, Some(done(2, 8))).apply(&mut s),
+            Effect::Unchanged
+        );
+        assert_eq!(send(&mut s, LEAVE).request_id, 3);
+    }
+}
+
+#[test]
 fn leave_uses_latest_authoritative_revision_and_allows_takeover_or_removal() {
     for after in [None, Some(car(14, Some(OTHER))), Some(car(13, None))] {
         let mut s = frame(1, 0, Some(car(8, Some(ME))), None).start();

@@ -164,6 +164,10 @@ impl PreparedScene {
         })
     }
 
+    pub fn receiver(&self) -> u32 {
+        self.receiver
+    }
+
     pub fn rows(&self) -> &PublicScene {
         &self.rows
     }

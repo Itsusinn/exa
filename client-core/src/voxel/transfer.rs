@@ -309,6 +309,10 @@ impl Transfer {
                 });
             }
             _ => {
+                // The server normally repeats the last result even after
+                // selection loss. A missing echo in an otherwise validated
+                // private view proves nothing: keep both the watermark and
+                // the outstanding request. It cannot authorize a seat change.
                 same_seat(self.driving, next.driving)?;
                 next.last = self.last;
                 next.pending = self.pending;

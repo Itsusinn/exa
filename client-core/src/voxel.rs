@@ -1,5 +1,6 @@
 mod crafting;
 mod inputs;
+pub mod transfer;
 
 use exa_protocol::*;
 use exa_simulation::{grid::Grid, step_player_with_mobility, Mobility};
