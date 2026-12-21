@@ -83,6 +83,24 @@ V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面�
 
 ## 生存供电供水检查
 
+### 单人从原料建站
+
+在岸边按 Tab 打开背包，按 C 进入制作页。先做三批木板和一把石锤，切到「拆解」选择背包第 5 格的工具箱。每笔都要先准备再开始，保持静止到结算。做齐双罐、管阀、水泵、电缆、发电机和两台水机后，按 Tab 收起，左键进入视角控制。选快捷栏，瞄准地面，核对「右键建造」和接线提示。取水机应显示岸边水源，净水器应显示使用罐内原水。电缆只说明近区连接，发电机尚未装料。
+
+[单人建站回归](src/ui/world/tests/station.rs)用生产布局和虚拟键鼠执行[制作和走位顺序](src/ui/world/tests/station/plan.rs)，不创建图形窗口。普通测试只检查合成账本、编号、归档索引和提示裁剪。以下两条忽略项仅在获准独占本机回环后从仓库根目录串行运行。
+
+1. 将 `EXA_UTILITY_RUN` 设为全新正十进制整数，无前导零。执行第一条，确认恰好一项通过。保留本树 `target/r6-f0-validation/run-<编号>/survival` 原件。
+2. 保持源编号，另设不同的全新 `EXA_STATION_RUN`，执行第二条。测试逐文件核对 SHA256，在 `target/m8j1-station/run-<新编号>` 独占创建副本和用户目录。失败时保留现场，下轮两个编号都换新。不要传入真实存档、身份或证书路径。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::utility_start -- --ignored --exact --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::survival_station_construction -- --ignored --exact --test-threads=1 --nocapture
+```
+
+核对 15 笔制作和拆解、15 次放置及库存修订 1–30。同身份重开后修订从零开始，石锤应为 13/40，三项经验为 6/0/24，剩余 7 根管、17 段电缆和各一份木料、煤矿石。此项不覆盖运行取水、双人争用和实窗呈现。
+
+### 在已有站点检查设备
+
 瞄准发电机按 E，在检查页选中随身燃料格，再点「装入」。启动净水器后还要检查供电状态。领取饮用水时先选份数，库存不足会拒绝整批。弃置燃料和排空原水会造成永久损耗，确认前可取消。小窗口用 PgUp、PgDn 翻页，在「展开详情」中核对原水和内能。
 
 [桌面检查页回环](src/ui/world/inspection/tests/utility.rs)使用虚拟键鼠和 egui 的 CPU 布局。只在独占本机 IPv4 回环时，从仓库根目录串行执行。先运行第一条并确认恰好一项通过。将本轮输出的 `UTILITY_FIXTURE` 小写 UUID 设为 `EXA_UTILITY_FIXTURE`，将 `EXA_HOST_TEST_DIR` 设为本树 `target/m8i2-host-<同一 UUID>` 的绝对路径，目录须尚未创建。再运行第二条。
@@ -96,7 +114,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 ## 事件与绘制
 
-- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵和生存供电供水回环均已用虚拟输入验证桌面布局与权威回读。生存场景另核对了八笔本人回执和保存重开。生存建站、双人争用及供电供水实窗仍待联验。
+- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵和生存供电供水回环均已用虚拟输入验证桌面布局与权威回读。生存场景另核对了八笔本人回执和保存重开。单人生存建站已通过虚拟输入和真实单人服回环，覆盖接线及水源提示的 CPU 布局、库存修订 1–30 和停服重开。建站实窗与双人争用仍待联验。
 - [建造规格](src/ui/world/build.rs)沿用世界面板的输入、HUD 留区和呈现后派发。数字框只切换平台文本输入，控制器始终保留本页作用域。导入使用启动时的 `Paths`，每次成功呈现后先处理离页，再尝试接收结果。离页帧未呈现时，保留尺寸和已受理的导入，下一批输入前清除旧按下和未派发的请求。实窗复核时可在 `App::presented` 前后对照面板、捕获状态及 `Controller::industry()` 的 `tank`、`column`、`preview.blocked`、`quantity` 和 `route`，另从权威快照核对已建设备的位置与规格。
 - `main.rs` 通过 winit 的 `ApplicationHandler` 运行。`Clock` 合并重绘与定时唤醒，每次给 `Controller::tick` 一份实际间隔。窗口最高调度频率 120 Hz，最小化和零尺寸时约每 33 毫秒继续轮询。30 Hz 模拟、预测和纠正保留在共享逻辑。
 - `ui/input.rs` 将绝对指针、滚动和客户区按同一倍率换算。文本仅在编辑焦点下接受，组合期间处理预编辑与提交，抑制同批重复字符。`keys.rs` 区分世界操作的物理键和布局键。菜单优先消费整批输入，控制器仍收到释放。失焦清除按键、拖动和组合输入。

@@ -1,0 +1,320 @@
+//! 复用窗口键鼠分派和生产布局。每次操作先核对上一帧实际可见的文字。
+use super::fixture::Fixture;
+use crate::{controls::Controls, keys::Keys, ui::tests::Forbidden, ui::Status};
+use anyhow::{ensure, Context, Result};
+use exa_native_client::{
+    input::{Capture, Edge, Event, Key, Mode},
+    settings::Startup,
+    Controller, Flow,
+};
+use exa_native_ui::egui;
+use std::time::{Duration, Instant};
+use winit::{
+    dpi::PhysicalPosition,
+    event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
+};
+
+pub(super) struct Run {
+    pub c: Controls,
+    pub start: Startup,
+    keys: Keys,
+    pub(super) last: Instant,
+    scroll: Option<Instant>,
+}
+
+#[derive(Default)]
+pub(super) struct Layout(Vec<(String, egui::Rect, egui::Rect, bool)>);
+
+// 滚轮平滑减速时，相邻两次排版可能落在同一像素，下一帧又移动。
+// 连续观察同一完整命中点，任何缺失、裁剪或漂移都重新计数。
+#[derive(Default)]
+struct StableHit {
+    point: Option<egui::Pos2>,
+    frames: usize,
+}
+
+impl StableHit {
+    const FRAMES: usize = 12;
+
+    fn observe(&mut self, p: Option<egui::Pos2>) -> Option<egui::Pos2> {
+        if self.point != p || p.is_none() {
+            self.frames = 0;
+            self.point = p;
+        }
+        self.frames += 1;
+        p.filter(|_| self.frames >= Self::FRAMES)
+    }
+}
+
+impl Layout {
+    fn read(out: &egui::FullOutput) -> Self {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+        let mut view = Self::default();
+        for item in &out.shapes {
+            if let egui::Shape::Text(t) = &item.shape {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                let clip = screen.intersect(item.clip_rect);
+                // galley.text() 仍可能保存省略或被裁掉的底稿。
+                let complete = !t.galley.elided
+                    && !t.galley.rows.is_empty()
+                    && t.galley.rows.iter().all(|row| {
+                        let line = row.rect().translate(t.pos.to_vec2());
+                        line.is_positive()
+                            && clip.contains_rect(line)
+                            && !row.visuals.mesh.indices.is_empty()
+                    });
+                view.0
+                    .push((t.galley.text().to_owned(), rect, clip, complete));
+            }
+        }
+        view
+    }
+
+    pub fn has(&self, text: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(s, r, clip, ok)| *ok && s.contains(text) && clip.contains_rect(*r))
+    }
+
+    pub fn hints(&self, water: Option<&str>, power: Option<&str>) -> Result<()> {
+        let mut top = 0.;
+        let mut rows = self.0.iter().filter(|(s, ..)| {
+            s.starts_with("近区") || s.contains("相邻电缆") || s.contains("水源 (")
+        });
+        for expected in water.into_iter().chain(power) {
+            let (s, r, clip, complete) = rows.next().context("缺建站提示")?;
+            ensure!(*complete);
+            ensure!(s == expected && r.is_positive() && clip.contains_rect(*r) && r.top() >= top);
+            top = r.bottom();
+        }
+        ensure!(rows.next().is_none(), "多余的建站提示");
+        Ok(())
+    }
+
+    fn hit(&self, label: &str) -> Option<egui::Pos2> {
+        self.0.iter().find_map(|(s, rect, clip, ok)| {
+            (*ok && s.starts_with(label) && clip.contains_rect(*rect) && rect.is_positive())
+                .then(|| rect.center())
+        })
+    }
+
+    fn bounds(&self, label: &str) -> Option<(egui::Pos2, egui::Rect, egui::Rect)> {
+        self.0
+            .iter()
+            .find(|(s, ..)| s.starts_with(label))
+            .map(|(_, r, clip, _)| (r.center(), *r, *clip))
+    }
+}
+
+impl Run {
+    pub fn open(f: &Fixture) -> Result<Self> {
+        let start = Startup::resolve(
+            ["--singleplayer", "--survival"],
+            &f.root,
+            Some(&f.root),
+            |key| match key {
+                "EXA_SAVE_PATH" => Some(f.save.join("world3d.bin").into_os_string()),
+                "EXA_SETTINGS_PATH" => Some(f.root.join("preferences.cfg").into_os_string()),
+                _ => None,
+            },
+        )?;
+        ensure!(start.paths.world(true) == f.save.join("world3d.bin"));
+        let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
+        ensure!(game.set_identity_path(f.save.join("1.uuid")));
+        let mut ui = Status::new(&start, file, Mode::Virtual);
+        ui.install_for_layout_test();
+        let mut c = Controls::new(game, Mode::Virtual, ui);
+        c.focus(true, &Forbidden);
+        Ok(Self {
+            c,
+            start,
+            keys: Keys::default(),
+            last: Instant::now(),
+            scroll: None,
+        })
+    }
+
+    pub fn frame(&mut self) -> Result<Layout> {
+        std::thread::sleep(Duration::from_millis(10));
+        let now = Instant::now();
+        let c = &mut self.c;
+        c.tick_world((now - self.last).as_secs_f32(), &Forbidden);
+        self.last = now;
+        let f = c.game.frame();
+        ensure!(!f.local_error && !f.demo && !f.world.dead());
+        let menu = matches!(f.flow, Flow::Home | Flow::Entering);
+        let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
+        out.full.textures_delta.clear();
+        ensure!(out.full.pixels_per_point == 1.);
+        let layout = Layout::read(&out.full);
+        let drawn = menu && out.consumed && !out.full.shapes.is_empty();
+        if let Some(request) = request {
+            c.dispatch_world(request, &Forbidden);
+        }
+        ensure!(!c.finish_ui(out, drawn, None, &Forbidden));
+        Ok(layout)
+    }
+
+    pub fn wait(&mut self, stage: &str, ready: impl Fn(&Controller) -> bool) -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(45);
+        while !ready(&self.c.game) {
+            ensure!(Instant::now() < until, "等待超时，{stage}");
+            self.frame()?;
+        }
+        Ok(())
+    }
+
+    pub fn edge(&mut self, key: Key, edge: Edge) {
+        let c = &mut self.c;
+        c.sync_ui(&Forbidden);
+        c.translated(
+            Event::Key {
+                physical: key,
+                logical: key,
+                edge,
+                modifiers: Default::default(),
+            },
+            c.ui.consumes(),
+            false,
+            &Forbidden,
+        );
+    }
+
+    pub fn tap(&mut self, key: Key) -> Result<()> {
+        self.edge(key, Edge::Press);
+        self.edge(key, Edge::Release);
+        self.frame()?;
+        Ok(())
+    }
+
+    fn window(&mut self, event: WindowEvent) {
+        self.c.route(&event, &mut self.keys, 1., &Forbidden);
+    }
+
+    fn point(&mut self, p: egui::Pos2) {
+        self.window(WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(p.x as f64, p.y as f64),
+        });
+    }
+
+    fn button(&mut self, button: MouseButton, state: ElementState) {
+        self.window(WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button,
+        });
+    }
+
+    pub fn capture(&mut self) -> Result<()> {
+        self.frame()?;
+        self.point(egui::pos2(640., 400.));
+        self.button(MouseButton::Left, ElementState::Pressed);
+        self.button(MouseButton::Left, ElementState::Released);
+        ensure!(self.c.game.capture() == Capture::Captured);
+        Ok(())
+    }
+
+    pub fn right(&mut self) {
+        self.button(MouseButton::Right, ElementState::Pressed);
+        self.button(MouseButton::Right, ElementState::Released);
+    }
+
+    pub fn choose(&mut self, label: &str, pane: Option<f32>) -> Result<()> {
+        for _ in 0..32 {
+            if let Some(p) = self.frame()?.hit(label) {
+                self.point(p);
+                let mut stable = StableHit::default();
+                let mut ready = false;
+                let mut before = None;
+                for _ in 0..StableHit::FRAMES {
+                    let layout = self.frame()?;
+                    let hit = layout.hit(label);
+                    before = layout.bounds(label);
+                    if hit != Some(p) {
+                        break;
+                    }
+                    ready = stable.observe(hit) == Some(p);
+                }
+                if !ready {
+                    continue;
+                }
+                self.button(MouseButton::Left, ElementState::Pressed);
+                let after = self.frame()?;
+                ensure!(
+                    after.hit(label) == Some(p),
+                    "按下后控件移动，{label}，中心、文字框、裁剪框，按前 {before:?}，按后 {:?}，距滚动 {:?}",
+                    after.bounds(label), self.scroll.map(|t| t.elapsed())
+                );
+                self.button(MouseButton::Left, ElementState::Released);
+                self.frame()?;
+                return Ok(());
+            }
+            let x = pane.with_context(|| format!("找不到页签 {label}"))?;
+            self.point(egui::pos2(x, 400.));
+            self.scroll = Some(Instant::now());
+            self.window(WindowEvent::MouseWheel {
+                device_id: DeviceId::dummy(),
+                delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -160.)),
+                phase: TouchPhase::Moved,
+            });
+            // 每次只滚动一小段，避免多次滚轮叠加越过目标。
+            for _ in 0..32 {
+                self.frame()?;
+            }
+        }
+        anyhow::bail!("滚动后仍找不到完整控件 {label}")
+    }
+}
+
+#[test]
+fn two_equal_pixels_before_drift_never_authorize_a_press() {
+    let mut stable = StableHit::default();
+    let p = Some(egui::pos2(300., 412.));
+    let q = Some(egui::pos2(300., 411.));
+    for hit in [p, p, q, q, None] {
+        assert!(stable.observe(hit).is_none());
+    }
+    for _ in 0..11 {
+        assert!(stable.observe(q).is_none());
+    }
+    assert_eq!(stable.observe(q), q);
+    assert!(stable.observe(p).is_none());
+}
+
+#[test]
+fn stale_missing_and_partially_clipped_text_fail() -> Result<()> {
+    let ctx = egui::Context::default();
+    let water = "近区常压罐 #1 · 水源 (26, 47, 39)";
+    let power = "近区推断（范围外接线未知，以服务端为准）· 相邻电缆 1 段，同网未见发电机。";
+    let mut full = ctx.run_ui(Default::default(), |ui| {
+        let painter = ui.painter();
+        for (text, y) in [(water, 10.), (power, 100.)] {
+            let g = painter.layout(
+                text.into(),
+                egui::FontId::proportional(16.),
+                egui::Color32::WHITE,
+                150.,
+            );
+            painter.galley(egui::pos2(10., y), g, egui::Color32::WHITE);
+        }
+    });
+    full.textures_delta.clear();
+    let layout = Layout::read(&full);
+    layout.hints(Some(water), Some(power))?;
+    ensure!(layout.hints(None, Some(power)).is_err());
+    ensure!(layout.hints(None, None).is_err());
+    ensure!(layout
+        .hints(Some(water), Some(&power.replace("1 段", "2 段")))
+        .is_err());
+    ensure!(layout.hit(power).is_some());
+    let row = full.shapes.iter_mut().find(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == power && t.galley.rows.len() > 1)).context("未生成多行文字")?;
+    row.clip_rect.max.y = 120.;
+    let clipped = Layout::read(&full);
+    ensure!(clipped.hints(Some(water), Some(power)).is_err() && clipped.hit(power).is_none());
+    full.shapes.clear();
+    let empty = Layout::read(&full);
+    empty.hints(None, None)?;
+    ensure!(empty.hints(None, Some(power)).is_err());
+    Ok(())
+}

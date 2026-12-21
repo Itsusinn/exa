@@ -1,4 +1,7 @@
-//! 复用桌面输入和控制器。仅布局，不呈现、不启动连接。
+//! 复用桌面输入和控制器。仅布局，不呈现。单人建站回环须显式运行。
+#[cfg(feature = "window-check")]
+mod station;
+
 use super::*;
 use crate::ui::tests::{Driver, Forbidden};
 use exa_native_client::{
