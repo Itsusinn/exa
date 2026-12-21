@@ -2,6 +2,7 @@
 
 mod geometry;
 mod textures;
+mod world;
 
 #[cfg(test)]
 mod hardware;
@@ -24,6 +25,7 @@ pub struct Painter {
     bgra: w::RenderPipeline,
     textures: Textures,
     geometry: Geometry,
+    world: world::World,
     vertices: Option<w::Buffer>,
     indices: Option<w::Buffer>,
 }
@@ -74,6 +76,7 @@ impl Painter {
             ),
             textures: Textures::default(),
             geometry: Geometry::default(),
+            world: world::World::default(),
             vertices: None,
             indices: None,
         }
@@ -90,11 +93,23 @@ impl Painter {
         encoder: &mut w::CommandEncoder,
         view: &w::TextureView,
     ) -> Result<()> {
-        let result = self.encode(context, output, encoder, view);
-        // egui 会在调试模式检查未处理的增量。失败帧也要显式丢弃。
-        output.textures_delta.clear();
-        output.shapes.clear();
-        result
+        self.encode(context, output, encoder, view, None)
+            .map(|_| ())
+    }
+
+    /// 先按场景的反向深度绘制本帧读数，再叠加 HUD。传入单采样 Depth32Float 默认视图。
+    /// 返回实际编码的字形四边形数，不代表已经提交、呈现或通过深度测试。
+    /// 上下文、输出、提交和故障恢复规则与 [Self::paint] 相同。
+    pub fn paint_with_world(
+        &mut self,
+        context: &Context,
+        output: &mut FullOutput,
+        encoder: &mut w::CommandEncoder,
+        color: &w::TextureView,
+        depth: &w::TextureView,
+        mesh: &crate::world_text::Mesh,
+    ) -> Result<usize> {
+        self.encode(context, output, encoder, color, Some((depth, mesh)))
     }
 
     fn encode(
@@ -103,7 +118,23 @@ impl Painter {
         output: &mut FullOutput,
         encoder: &mut w::CommandEncoder,
         view: &w::TextureView,
-    ) -> Result<()> {
+        world: Option<(&w::TextureView, &crate::world_text::Mesh)>,
+    ) -> Result<usize> {
+        let result = self.encode_frame(context, output, encoder, view, world);
+        // egui 会在调试模式检查未处理的增量。失败帧也要显式丢弃。
+        output.textures_delta.clear();
+        output.shapes.clear();
+        result
+    }
+
+    fn encode_frame(
+        &mut self,
+        context: &Context,
+        output: &mut FullOutput,
+        encoder: &mut w::CommandEncoder,
+        view: &w::TextureView,
+        world: Option<(&w::TextureView, &crate::world_text::Mesh)>,
+    ) -> Result<usize> {
         let target = view.texture();
         ensure!(
             target.sample_count() == 1
@@ -123,6 +154,9 @@ impl Painter {
         textures::validate(delta, limits.max_texture_dimension_2d as usize, |id| {
             self.textures.get(&id).map(textures::Texture::size)
         })?;
+        if let Some((depth, mesh)) = world {
+            mesh.check(target, depth, &self.textures, delta, limits.max_buffer_size)?;
+        }
         let scale = output.pixels_per_point;
         ensure!(scale.is_finite() && scale > 0.0, "界面缩放无效");
         let primitives = if output.shapes.is_empty() {
@@ -144,6 +178,20 @@ impl Painter {
             &mut self.textures,
             delta,
         );
+        let glyphs = world.map_or(0, |(depth, mesh)| {
+            self.world.draw(
+                world::Resources {
+                    device: &self.device,
+                    queue: &self.queue,
+                    layout: &self.layout,
+                    textures: &self.textures,
+                },
+                encoder,
+                view,
+                depth,
+                mesh,
+            )
+        });
         if !self.geometry.draws.is_empty() {
             let vertices = write_buffer(
                 &self.device,
@@ -186,7 +234,7 @@ impl Painter {
         for id in &delta.free {
             self.textures.remove(id);
         }
-        Ok(())
+        Ok(glyphs)
     }
 }
 
