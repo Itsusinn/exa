@@ -132,6 +132,32 @@ fn reconnect(r: &mut Run) -> Result<()> {
     Ok(())
 }
 
+impl Run {
+    pub(in super::super) fn confirm_successor(&mut self) -> Result<()> {
+        let ticket = successor_ticket(self)?;
+        self.c.dispatch_world(ticket, &Forbidden);
+        // Keep the last dead snapshot for a second click before polling the transport.
+        self.button(MouseButton::Left, ElementState::Pressed);
+        ensure!(
+            self.present()?.hit(CREATE).is_some(),
+            "Missing disabled control"
+        );
+        ensure!(
+            release_request(self)?.is_none(),
+            "Duplicate successor ticket"
+        );
+        eprintln!("Second click produced no successor request");
+        self.wait("Generation 2", |g| {
+            let m = g.frame().world;
+            m.survival.as_ref().is_some_and(|s| s.life.generation == 2)
+                && m.online()
+                    .is_some_and(|o| o.allows_input() && o.private().is_some())
+        })?;
+        self.allow_death = false;
+        Ok(())
+    }
+}
+
 fn owner(r: &mut Run, user: &Path, other: &Path) -> Result<()> {
     r.allow_death = true;
     let original = r.c.game.frame().world.inventory.clone();
@@ -164,23 +190,7 @@ fn owner(r: &mut Run, user: &Path, other: &Path) -> Result<()> {
     r.tap(Key::G)?;
     death(r)?;
     eprintln!("Death closed tracking, released capture and survived reconnect without automatic succession");
-    let ticket = successor_ticket(r)?;
-    r.c.dispatch_world(ticket, &Forbidden);
-    // Keep the last dead snapshot for a second click before polling the transport.
-    r.button(MouseButton::Left, ElementState::Pressed);
-    ensure!(
-        r.present()?.hit(CREATE).is_some(),
-        "Missing disabled control"
-    );
-    ensure!(release_request(r)?.is_none(), "Duplicate successor ticket");
-    eprintln!("Stale confirmation rejected, second click produced no request");
-    r.wait("Generation 2", |g| {
-        let m = g.frame().world;
-        m.survival.as_ref().is_some_and(|s| s.life.generation == 2)
-            && m.online()
-                .is_some_and(|o| o.allows_input() && o.private().is_some())
-    })?;
-    r.allow_death = false;
+    r.confirm_successor()?;
     let m = r.c.game.frame().world;
     let s = m.survival.as_ref().unwrap();
     ensure!(s.death_cause.is_none() && s.life.died_at.is_none() && s.needs.request_id == 0);

@@ -382,6 +382,50 @@ fn stopped_aid() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "Read only after a successful natural_succession run"]
+fn stopped_legacy() -> Result<()> {
+    let dir = Stopped::directory("EXA_LEGACY_RUN", "m9s-world")?.join("survival");
+    let mut save = Stopped::open(dir, "world3d.bin", &["1.uuid.lock"], 0)?;
+    let raw = fs::read_to_string(save.dir.join("1.uuid"))?;
+    let id = Uuid::parse_str(raw.strip_suffix('\n').context("Missing line feed")?)?;
+    ensure!(raw == format!("{id}\n") && !id.is_nil());
+    let bag = save.bag(
+        *id.as_bytes(),
+        &[
+            ("exa:crowbar", 2),
+            ("exa:ration", 4),
+            ("exa:drinking_water", 4),
+            ("exa:berries", 1),
+        ],
+        5,
+    )?;
+    let tools: Vec<_> = bag
+        .slots
+        .iter()
+        .flatten()
+        .filter(|v| v.item_id == "exa:crowbar")
+        .filter_map(|v| v.instance)
+        .collect();
+    let [fresh, old] = tools.as_slice() else {
+        anyhow::bail!("Expected two distinct crowbars")
+    };
+    ensure!(fresh.uuid != old.uuid && (1..=60).contains(&fresh.durability) && old.durability == 60);
+    ensure!(bag.slots[0].as_ref().and_then(|s| s.instance) == Some(*fresh));
+    let w = &mut save.world;
+    let _peer = join(w, 1, *id.as_bytes());
+    let p = &w.players[&1];
+    let s = w.survival_view(p).context("Missing successor")?;
+    ensure!(s.life.generation == 2 && p.hp > 0 && p.inventory.slots == bag.slots);
+    ensure!(s.life.died_at.is_none() && s.death_cause.is_none() && s.remains.is_empty());
+    ensure!(s.needs.claim_in > 0 && s.needs.request_id == 0);
+    eprintln!(
+        "Generation 2, HP {}, crowbar durability {} and {}, no nearby bag",
+        p.hp, fresh.durability, old.durability
+    );
+    Ok(())
+}
+
 fn provisions(dir: std::path::PathBuf, treated: bool) -> Result<()> {
     let mut save = Stopped::open(dir, "world3d.bin", &["1.uuid.lock"], 0)?;
     let raw = fs::read_to_string(save.dir.join("1.uuid"))?;

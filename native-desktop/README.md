@@ -425,6 +425,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 编号 `1797892435289` 中，角色接近敌人受击后生命值降至 96，左腿损伤 16、流血 1 级。经聊天输入 `/spawn` 撤回，鼠标选腿开始包扎，键盘取消和再次包扎后跳跃均未耗材。关闭面板会重置选区，重新以方向键选左腿，治疗完成时第 9 格绷带从 4 份降至 3 份，流血停止。短休后生命值 97、损伤 12，重开及停服读档均一致。此项覆盖虚拟输入、CPU 字框和单人 TLS QUIC，未核验实窗像素。
 
+### 第一代死亡与遗物取回
+
+[自然继任回归](src/ui/world/tests/station/drive/provisions/aid/legacy.rs)从新档开始完整重走前述急救路线。设置本树 `target`、空 `RUSTC_WRAPPER`、全新的正十进制 i64 编号 `EXA_LEGACY_RUN`，独占本机回环。第一项通过且双锁释放后才运行同号停服读档，各须恰好通过一条。存档位于 `target/m9s-world-<编号>/survival`。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::aid::legacy::natural_succession -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_legacy -- --ignored --exact --test-threads=1 --nocapture
+```
+
+编号 `1797892727462` 中，第一代在聊天草稿未发送时死亡。死亡界面收起背包、快捷栏和聊天，重开保留死因、时地、体征和一个 5 格遗物包。连续确认两次只发一笔继任请求，第二代须重新点击捕获，旧追踪按钮失效。回程 54 次攻击输入中有 6 次命中，新撬棍耐久 54，原撬棍耐久 60。按 G 取回遗物后再按一次，背包及修订不变。停服读档确认角色生命值 100、两把撬棍身份不同，附近无遗物包。首轮错误地要求新撬棍耐久不变，保留失败日志，后续按命中扣耗核验。该路线未核验 GPU 画面、音效或多人争用。
+
 ### 新档采集、制作和收纳
 
 本轮用默认种子，不发放原料或工具。设置本树 `target`、空 `RUSTC_WRAPPER`，保持本机回环和 Cargo 独占。每轮使用全新正整数编号，只有前项通过且已退出时才能运行同号审计。

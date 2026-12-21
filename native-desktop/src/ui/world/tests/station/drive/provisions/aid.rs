@@ -1,4 +1,6 @@
 //! Exercise first aid against actual enemy contact, without injecting health or wounds.
+mod legacy;
+
 use super::*;
 use exa_native_client::input::Direction;
 
