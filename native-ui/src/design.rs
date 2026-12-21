@@ -1,0 +1,366 @@
+//! J 页。由宿主处理 open_design 的 Effects，再以新作用域 begin。
+//! 在 HUD 留出的区域重复 show，离开 run_with 后只 finish 和派发一次。
+use crate::theme;
+use egui::{Context, RawInput, Rect, Ui};
+use exa_native_client::{
+    audio::Cue,
+    controller::{self, Intent},
+    design::{self, Design, Phase, Report},
+    industry,
+    input::{self, Panel},
+    settings::Paths,
+    CommandError, Controller, Scope,
+};
+use exa_protocol::ColumnDesign;
+use std::{io, path::PathBuf};
+
+mod controls;
+mod fields;
+mod file;
+mod layout;
+mod profile;
+#[cfg(test)]
+mod tests;
+
+use controls::{Button, Controls, Drawing};
+use fields::Fields;
+pub use file::{FileReply, FileTask, FileTicket};
+
+struct Available {
+    calculate: bool,
+    cancel: bool,
+    apply: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    scope: Scope,
+    revision: Scope,
+}
+
+#[derive(Default)]
+pub struct Designer {
+    stamp: Option<Stamp>,
+    frame: u64,
+    epoch: u64,
+    target: PathBuf,
+    fields: Option<Fields>,
+    pending: Option<file::Pending>,
+    controls: Controls,
+    build: Option<industry::Action>,
+    selected: usize,
+    notice: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Edit,
+    Calculate,
+    Cancel,
+    Save,
+    Import,
+    Apply,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    File(io::Error),
+    Command(CommandError),
+}
+
+#[must_use]
+pub struct Output {
+    pub scope: Scope,
+    pub ui: Option<controller::Ui>,
+    pub cue: Option<Cue>,
+    pub request: Option<Request>,
+    pub error: Option<CommandError>,
+    pub consumed: bool,
+}
+
+#[must_use]
+pub struct Request {
+    stamp: Stamp,
+    frame: u64,
+    draft: ColumnDesign,
+    path: PathBuf,
+    operation: Operation,
+    action: Option<design::Action>,
+}
+
+impl Request {
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    /// 呈现后调用。Some 交给后台执行，None 表示前台操作已完成。
+    pub fn dispatch(
+        self,
+        page: &mut Designer,
+        game: &mut Controller,
+        paths: &Paths,
+    ) -> Result<Option<FileTask>, Error> {
+        let stale = || Error::Command(CommandError::Stale);
+        let view = game.design().ok_or_else(stale)?;
+        if page.frame != self.frame
+            || page.stamp != Some(self.stamp)
+            || game.frame().scope != self.stamp.scope
+            || view.revision() != self.stamp.revision
+            || view.draft() != &self.draft
+            || page.target != self.path
+            || paths.column_design != self.path
+        {
+            return Err(stale());
+        }
+        if matches!(self.operation, Operation::Save | Operation::Import) {
+            return page.start_file(&view, paths, self.operation).map(Some);
+        }
+        page.apply(game, self.operation, self.action.ok_or_else(stale)?)?;
+        Ok(None)
+    }
+}
+
+impl Designer {
+    fn apply(
+        &mut self,
+        game: &mut Controller,
+        op: Operation,
+        action: design::Action,
+    ) -> Result<(), Error> {
+        game.apply_design(action).map_err(|error| {
+            self.notice = "操作未受理，请核对当前设计和任务状态。".into();
+            Error::Command(error)
+        })?;
+        let current = game.design().ok_or(Error::Command(CommandError::Stale))?;
+        self.stamp = Some(Stamp {
+            scope: game.frame().scope,
+            revision: current.revision(),
+        });
+        self.controls.disarm();
+        self.notice.clear();
+        match op {
+            Operation::Import => {
+                self.fields = Some(Fields::from(current.draft()));
+                self.epoch = self.epoch.wrapping_add(1);
+                self.controls = Controls::default();
+                self.notice = "已导入结构设计，计算结果仍独立。".into();
+            }
+            Operation::Apply => {
+                self.notice = "建造设计已冻结。持蒸馏塔或回流蒸馏塔按 B 查看，右键放置。".into();
+            }
+            Operation::Calculate => self.selected = 0,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[must_use]
+pub struct Pass<'a> {
+    page: &'a mut Designer,
+    scope: Scope,
+    view: Option<Design<'a>>,
+    apply: Option<design::Action>,
+    sound: bool,
+    drawn: Option<Drawing>,
+}
+
+impl Designer {
+    /// 失焦、离页和断开时立即调用，同时让控制器退出设计页。
+    pub fn reset(&mut self) {
+        *self = Self {
+            frame: self.frame.wrapping_add(1),
+            epoch: self.epoch.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
+    /// 仍在本页，但布局未呈现。作废该帧请求和命中区，保留未完成输入和已受理的文件任务。
+    /// 下次 begin 会核对控制器草稿，撤销未提交的合法编辑。
+    pub fn discard_unpresented(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+        self.controls = Controls::default();
+    }
+
+    pub fn intent(&mut self, intent: &Intent<'_>) -> bool {
+        if intent.inventory.is_some() || self.stamp.map(|s| s.scope) != Some(intent.scope) {
+            return false;
+        }
+        self.controls.intent(intent.command)
+    }
+
+    pub fn begin<'a>(
+        &'a mut self,
+        game: &'a Controller,
+        paths: &Paths,
+        raw: &mut RawInput,
+        sound: bool,
+    ) -> Pass<'a> {
+        let scope = game.frame().scope;
+        let view = game.design().filter(|v| {
+            let stamp = Stamp {
+                scope,
+                revision: v.revision(),
+            };
+            self.prepare(raw, paths, stamp, v.draft())
+        });
+        let mut apply = None;
+        if let Some(v) = &view {
+            let build = game.industry();
+            let target = build.as_ref().and_then(|b| b.use_column(v.draft().clone()));
+            if target != self.build {
+                self.controls.invalidate_apply();
+                self.build = target;
+            }
+            apply = build.as_ref().and_then(|b| v.use_column(b));
+        } else {
+            self.reset();
+            raw.events.clear();
+        }
+        Pass {
+            page: self,
+            scope,
+            view,
+            apply,
+            sound,
+            drawn: None,
+        }
+    }
+
+    fn prepare(
+        &mut self,
+        raw: &mut RawInput,
+        paths: &Paths,
+        stamp: Stamp,
+        draft: &ColumnDesign,
+    ) -> bool {
+        self.frame = self.frame.wrapping_add(1);
+        if !raw.focused || self.stamp.is_some_and(|s| s.scope != stamp.scope) {
+            return false;
+        }
+        if self.stamp != Some(stamp) || self.target != paths.column_design {
+            self.reset();
+            self.stamp = Some(stamp);
+            self.target.clone_from(&paths.column_design);
+            self.fields = Some(Fields::from(draft));
+            raw.events.clear();
+        } else if self
+            .fields
+            .as_ref()
+            .and_then(|f| f.read(draft))
+            .is_some_and(|value| &value != draft)
+        {
+            // 合法改动应已在上一帧呈现后提交。若整帧被丢弃，撤销本地预览，
+            // 不重发请求，也不把针对预览的点击转给旧稿。未输完的文本继续保留。
+            self.fields = Some(Fields::from(draft));
+            self.epoch = self.epoch.wrapping_add(1);
+            self.controls = Controls::default();
+            self.notice = "上次编辑未提交，已恢复最近确认的参数。".into();
+            raw.events.clear();
+        }
+        self.controls.input(raw);
+        true
+    }
+}
+
+impl Pass<'_> {
+    pub fn show(&mut self, ui: &mut Ui, area: Rect) {
+        if let Some(view) = &self.view {
+            self.drawn = self.page.draw(
+                ui,
+                area,
+                view.draft(),
+                &view.report,
+                Available {
+                    calculate: view.calculate().is_some(),
+                    cancel: view.cancel().is_some(),
+                    apply: self.apply.is_some(),
+                },
+                self.drawn.take(),
+            );
+        }
+    }
+
+    pub fn finish(self, ctx: &Context) -> Output {
+        let mut out = Output {
+            scope: self.scope,
+            ui: None,
+            cue: None,
+            request: None,
+            error: None,
+            consumed: true,
+        };
+        let page = self.page;
+        let Some(view) = self.view else {
+            out.ui = Some(controller::Ui::default());
+            out.error = Some(CommandError::Stale);
+            return out;
+        };
+        let Some(draw) = self.drawn else {
+            page.controls = Controls::default();
+            return out;
+        };
+        let draft = view.draft();
+        let edited = draw.changed;
+        let button = page.controls.finish(draw);
+        if edited || matches!(button, Some(Button::Step(..))) {
+            if let Some(pending) = &mut page.pending {
+                pending.edited = true;
+            }
+        }
+        if button.is_some() {
+            ctx.request_repaint();
+            out.cue = self.sound.then_some(Cue::Click);
+        }
+        if let Some(Button::Leave(panel)) = button {
+            page.reset();
+            out.ui = Some(controller::Ui {
+                panel,
+                ..Default::default()
+            });
+            return out;
+        }
+        let Some(fields) = &mut page.fields else {
+            return out;
+        };
+        match button {
+            Some(Button::Step(i, up)) => {
+                if let Some(next) = fields.step(i, up, draft) {
+                    *fields = next;
+                }
+            }
+            Some(Button::Stage(i, _)) => page.selected = i,
+            Some(Button::Jump(section)) => page.controls.jump(section),
+            _ => {}
+        }
+        let value = fields.read(draft);
+        let (operation, action) = match button {
+            Some(Button::Cancel) => (Operation::Cancel, view.cancel()),
+            Some(Button::Import) if value.is_some() => (Operation::Import, None),
+            _ if (edited || matches!(button, Some(Button::Step(..))))
+                && value.as_ref().is_some_and(|v| v != draft) =>
+            {
+                ctx.request_repaint();
+                (Operation::Edit, value.and_then(|d| view.edit(d)))
+            }
+            Some(Button::Calculate) if value.is_some() => (Operation::Calculate, view.calculate()),
+            Some(Button::Save) if value.is_some() => (Operation::Save, None),
+            Some(Button::Apply) if value.is_some() => (Operation::Apply, self.apply),
+            _ => return out,
+        };
+        if action.is_none() && !matches!(operation, Operation::Import | Operation::Save) {
+            out.error = Some(CommandError::Unavailable);
+            out.cue = None;
+            return out;
+        }
+        out.request = page.stamp.map(|stamp| Request {
+            stamp,
+            frame: page.frame,
+            draft: draft.clone(),
+            path: page.target.clone(),
+            operation,
+            action,
+        });
+        out
+    }
+}

@@ -228,6 +228,39 @@ $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e3-" + [guid]::NewG
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib utility:: -- --test-threads=1
 ```
 
+## J 二元蒸馏设计器
+
+在世界中按 J 编辑正丁烷 / 正戊烷的恒压稳态设计。按 F6 或 Shift + F6 前后切换，数字框可直接输入或用加减按钮和上下键微调。压力单位为 kPa。减少理想板数时进料板会随之下调。PgUp / PgDn 翻页，Tab 转到背包，Esc 返回游戏。
+
+「计算设计」提交当前工艺参数，可以取消和重算。点击温度、气液组成曲线或数据行选级，上下键切换。编号自塔顶向下，再沸器另列。修改工艺参数后，旧图、产品、热负荷和残差都保留原报告的读数。仅改塔径不影响求解。失败时查看中文说明和原诊断。
+
+输入完整后可保存、导入或「用于建造」。两种塔共用冻结的结构设计，持塔按 B 查看。塔径只改变建造几何，结构合法即可建造，无需计算收敛。求解不取用世界物料，改稿不改变已建设备，含塔管组仍暂停运行。
+
+### J 页桌面接入顺序
+
+1. 宿主持有 `design::Designer::default()`。收到未由库存处理的 J 意图时调用 `game.open_design(&intent)`，成功后处理 Effects 并同步 `Panel::Design` 和 `Focus::Control`。只在开页时设置控制焦点，数字框的文本服务跟随 egui。将后续意图交给 `page.intent(&intent)`，文本、指针和编辑键走 RawInput，已处理的库存意图不重发。
+2. 每帧先取 `let mut pass = page.begin(&game, &startup.paths, &mut raw, settings.ui_sound);`，再开始 HUD。每遍 `Menu::run_with` 世界回调只在 `hud_pass.show(ui)` 返回 `Some(area)` 时调用 `pass.show(ui, area)`。最后调用一次 `pass.finish(&ctx)`。核对菜单、HUD、呈现和作用域，消费 `out.consumed` 和 `out.error`，只播放一次 `out.cue`。离页、失焦、断线或换代时同步控制器并调用 `page.reset()`。
+3. 呈现后同步非空的 `out.ui`，或将唯一请求交给 `request.dispatch(&mut page, &mut game, &startup.paths)`。普通操作成功返回 `Ok(None)`。如果仍在本页但该帧未呈现，丢弃这一帧的请求并调用 `page.discard_unpresented()`。下帧恢复已接受的草稿，保留未完成的文本和此前已受理的文件任务。只有离页、失焦、断线或换代才重置整页。
+4. 收到 `Ok(Some(task))` 后先保存 `task.ticket()`，由宿主限制并发，仅在后台运行 `task.run()`。启动失败或通道中断调用 `ticket.failed(error)` 生成回执。保存只写点击时确认的内容，路径取启动时的 `Paths.column_design`。前台不等待磁盘或线程。
+5. 当前帧操作派发完、按键输入与预编辑处理完且指针松开后再交回结果。先用 `reply.error()` 读取需要记录的保存错误，再调用 `reply.dispatch(&mut page, &mut game, &startup.paths)`。旧回执返回 `Error::Command(CommandError::Stale)`，旧保存失败可记录日志。不要重放、改写新页或补播声音。有效导入只提交原操作，读取失败保留草稿。
+
+### J 页定向验证
+
+在仓库根串行执行，每次使用全新目录。最后一条只运行指定的沙盒 IPv4 TLS QUIC 回环。
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e4-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib design:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e4-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e4-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design::tests::online::sandbox_j_calculate_file_and_build -- --exact --ignored --test-threads=1 --nocapture
+```
+
+CPU 测试检查多遍布局、窄窗、输入精度、丢帧恢复、修订与图表边界。回环使用生产控制器、虚拟输入和 egui 点击，覆盖计算、取消、改参旧图、后台文件与建造交接。桌面线程调度、实窗画面、字形、听感、实际放塔和接管另验。
+
 ## 叠加到场景
 
 用场景已有的设备和队列创建一次 `Painter::new(&device, &queue)`。单个绘制器对应一个上下文和一个主视口。先取得可呈现的目标再运行菜单，避免丢掉增量。场景完成绘制和多重采样解析后，在同一编码器内调用 `painter.paint(&ctx, &mut output.full, &mut encoder, &view)?`，然后由宿主提交和呈现。下一帧复用网格缓冲前必须提交上一帧。

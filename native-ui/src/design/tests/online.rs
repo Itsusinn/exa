@@ -1,0 +1,446 @@
+//! 仅在独占时段运行。单人服分配 IPv4 回环端口及临时 TLS 证书。
+use super::*;
+use exa_native_client::{
+    input::{Button as Mouse, Capture, Event as Input, Key as Physical},
+    Command, Flow,
+};
+use exa_protocol::GameMode;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Driver {
+    game: Controller,
+    ctx: Context,
+    hud: hud::Hud,
+    menu: Menu,
+    settings: Settings,
+    paths: Paths,
+    page: Designer,
+}
+
+#[track_caller]
+fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let _ = g.tick(0.);
+        if done(g) {
+            return;
+        }
+        let f = g.frame();
+        assert!(
+            Instant::now() < end && !matches!(f.flow, Flow::Home | Flow::Exited),
+            "{:?} {} {:?} {:?} {:?}",
+            f.flow,
+            f.status,
+            f.world.body.position,
+            f.world.log.last(),
+            g.design()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn tap(g: &mut Controller, key: Physical) -> Intent<'static> {
+    let event = |edge| Input::Key {
+        physical: key,
+        logical: key,
+        edge,
+        modifiers: Default::default(),
+    };
+    let intent = g.event(event(Edge::Press), false).intent.unwrap();
+    let _ = g.event(event(Edge::Release), true);
+    intent
+}
+
+impl Driver {
+    fn start() -> Self {
+        assert!(std::env::var_os("EXA_HOST_TEST_DIR").is_some());
+        let dir = directory();
+        let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| match key {
+            "EXA_SAVE_PATH" => Some(dir.join("world.bin").into_os_string()),
+            "EXA_COLUMN_DESIGN_PATH" => Some(dir.join("塔体.json").into_os_string()),
+            _ => None,
+        })
+        .unwrap();
+        let (mut game, file) = Controller::open(&start, Mode::Virtual).unwrap();
+        assert!(game.set_identity_path(dir.join("id")));
+        let _ = game.focus(true);
+        let _ = game.menu_presented();
+        let _ = game.menu_presented();
+        wait(&mut game, |g| {
+            let f = g.frame();
+            f.flow == Flow::World && f.connected && f.local_running && f.world.body.grounded
+        });
+        assert_eq!(game.frame().world.calendar.unwrap().0, GameMode::Sandbox);
+        let _ = game.dispatch(game.frame().scope, Command::Chat("/fly".into()));
+        wait(&mut game, |g| g.frame().world.flying);
+        // 让沙盒的 15 步指令冷却完整过去，再申请传送。
+        let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
+        let next = tick(&game) + 16;
+        wait(&mut game, |g| tick(g) >= next);
+        let y = game.frame().world.body.position[1];
+        let _ = game.dispatch(game.frame().scope, Command::Chat("/tp ~ ~36 ~".into()));
+        wait(&mut game, |g| g.frame().world.body.position[1] > y + 34.);
+        eprintln!("沙盒飞行位置 {:?}", game.frame().world.body.position);
+        let ctx = Context::default();
+        theme::style(&ctx);
+        Self {
+            ctx,
+            game,
+            hud: hud::Hud::default(),
+            menu: Menu::new(&start, &file.values),
+            settings: file.values,
+            paths: start.paths,
+            page: Designer::default(),
+        }
+    }
+
+    fn open(&mut self) {
+        let g = &mut self.game;
+        let _ = g.event(Input::Button(Mouse::Left, Edge::Press), false);
+        let _ = g.event(Input::Button(Mouse::Left, Edge::Release), false);
+        assert_eq!(g.capture(), Capture::Captured);
+        let intent = tap(g, Physical::J);
+        assert_eq!(intent.command, input::Command::Open(Panel::Design));
+        let _ = g.open_design(&intent).unwrap();
+        let _ = g.set_ui(controller::Ui {
+            panel: Panel::Design,
+            focus: input::Focus::Control,
+            ..Default::default()
+        });
+        assert_eq!(g.capture(), Capture::Free);
+        self.idle();
+    }
+
+    fn draw(&mut self, events: Vec<Event>) -> Output {
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1240., 1050.))),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let f = self.game.frame();
+        self.menu.sync(&f);
+        let mut pass = self.page.begin(&self.game, &self.paths, &mut raw, true);
+        let view = hud::View::new(&self.game, Panel::Design, &self.settings);
+        let mut overlay = self.hud.begin(&self.ctx, &f, &mut raw, view);
+        let out = self.menu.run_with(&self.ctx, raw, &f, |ui| {
+            let area = overlay.show(ui).unwrap();
+            assert!(area.top() > 0.);
+            pass.show(ui, area);
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("复测设计器多遍布局");
+            }
+        });
+        let passes = out.full.platform_output.num_completed_passes;
+        out.full.drop_without_applying_deltas();
+        assert!(!out.consumed && out.cue.is_none());
+        assert_eq!(passes, 2);
+        let hud = overlay.finish(&self.ctx);
+        assert!(!hud.consumed && hud.cue.is_none());
+        let out = pass.finish(&self.ctx);
+        assert!(out.consumed && out.error.is_none());
+        assert_eq!(out.scope, f.scope);
+        out
+    }
+
+    fn idle(&mut self) {
+        let out = self.draw(vec![]);
+        assert!(out.cue.is_none() && out.request.is_none() && out.ui.is_none());
+    }
+
+    fn press(&mut self, b: Button) -> Pos2 {
+        let p = hit(&self.page, b).center();
+        let out = self.draw(vec![Event::PointerMoved(p), pointer(p, true)]);
+        assert!(out.cue.is_none() && out.request.is_none());
+        p
+    }
+
+    fn click(&mut self, b: Button) -> Request {
+        let p = self.press(b);
+        let out = self.draw(vec![pointer(p, false)]);
+        assert_eq!(out.cue, Some(Cue::Click), "{b:?}");
+        out.request.unwrap()
+    }
+
+    fn run(&mut self, b: Button, expected: Operation) {
+        let request = self.click(b);
+        assert_eq!(request.operation(), expected);
+        let task = request
+            .dispatch(&mut self.page, &mut self.game, &self.paths)
+            .unwrap();
+        assert!(task.is_none());
+        self.idle();
+    }
+
+    fn start_file(&mut self, b: Button) -> FileTask {
+        let request = self.click(b);
+        let task = request
+            .dispatch(&mut self.page, &mut self.game, &self.paths)
+            .unwrap()
+            .unwrap();
+        self.idle();
+        assert!(self
+            .page
+            .controls
+            .hits
+            .iter()
+            .all(|h| !matches!(h.0, Button::Save | Button::Import)));
+        task
+    }
+
+    fn deliver(&mut self, reply: FileReply) -> Result<(), Error> {
+        self.idle();
+        reply.dispatch(&mut self.page, &mut self.game, &self.paths)
+    }
+
+    fn background(&mut self, b: Button) -> FileReply {
+        let task = self.start_file(b);
+        let worker = thread::spawn(move || task.run());
+        self.idle();
+        // 只有测试驱动在两次完整帧之间同步后台结果。
+        worker.join().unwrap()
+    }
+
+    fn edit_and_restore(&mut self) {
+        let saved = self.game.design().unwrap().draft().clone();
+        let mut other = saved.clone();
+        other.spec.trays = 12;
+        for draft in [other, saved] {
+            let action = self.game.design().unwrap().edit(draft).unwrap();
+            self.game.apply_design(action).unwrap();
+        }
+    }
+
+    fn discarded_edit(&mut self) {
+        let before = self.game.design().unwrap().draft().clone();
+        let old = self.click(Button::Step(8, true));
+        assert_eq!(old.operation(), Operation::Edit);
+        self.idle();
+        assert_eq!(self.page.fields, Some(Fields::from(&before)));
+        assert_eq!(self.game.design().unwrap().draft(), &before);
+        for button in [
+            Button::Save,
+            Button::Calculate,
+            Button::Apply,
+            Button::Import,
+        ] {
+            hit(&self.page, button);
+        }
+        assert!(matches!(
+            old.dispatch(&mut self.page, &mut self.game, &self.paths),
+            Err(Error::Command(CommandError::Stale))
+        ));
+        assert!(!self.paths.column_design.exists());
+        assert!(self.game.design().unwrap().submitted.is_none());
+        self.idle();
+    }
+
+    fn stale_files(&mut self) {
+        let path = self.paths.column_design.clone();
+        let scope = self.game.frame().scope;
+        let discarded = self.click(Button::Save);
+        self.page.discard_unpresented();
+        assert!(matches!(
+            discarded.dispatch(&mut self.page, &mut self.game, &self.paths),
+            Err(Error::Command(CommandError::Stale))
+        ));
+        assert!(self.page.pending.is_none() && !path.exists());
+        self.idle();
+        for b in [Button::Save, Button::Import] {
+            let p = self.press(b);
+            self.edit_and_restore();
+            assert_eq!(scope, self.game.frame().scope);
+            let out = self.draw(vec![pointer(p, false)]);
+            assert!(out.request.is_none() && out.cue.is_none());
+            self.idle();
+            let old = self.click(b);
+            self.edit_and_restore();
+            assert!(matches!(
+                old.dispatch(&mut self.page, &mut self.game, &self.paths),
+                Err(Error::Command(CommandError::Stale))
+            ));
+            assert!(!path.exists());
+            self.idle();
+        }
+        let old = self.click(Button::Save);
+        let mut changed = self.paths.clone();
+        changed.column_design.set_file_name("目标变化.json");
+        assert!(matches!(
+            old.dispatch(&mut self.page, &mut self.game, &changed),
+            Err(Error::Command(CommandError::Stale))
+        ));
+        assert!(!path.exists() && !changed.column_design.exists());
+    }
+
+    fn late_imports(&mut self) {
+        let before = self.game.design().unwrap().draft().clone();
+        let old = self.background(Button::Import);
+        self.edit_and_restore();
+        assert!(matches!(
+            self.deliver(old),
+            Err(Error::Command(CommandError::Stale))
+        ));
+        self.idle();
+
+        for restore in [false, true] {
+            let old = self.background(Button::Import);
+            let field = Button::Field(0);
+            let p = self.press(field);
+            let out = self.draw(vec![pointer(p, false)]);
+            assert!(out.request.is_none());
+            let out = self.draw(replace("0"));
+            assert!(out.request.is_none());
+            assert_eq!(self.page.fields.as_ref().unwrap().0[0], "0");
+            if restore {
+                let out = self.draw(replace(&before.spec.trays.to_string()));
+                assert!(out.request.is_none());
+            }
+            assert!(matches!(
+                self.deliver(old),
+                Err(Error::Command(CommandError::Stale))
+            ));
+            assert_eq!(self.game.design().unwrap().draft(), &before);
+            if !restore {
+                assert_eq!(self.page.fields.as_ref().unwrap().0[0], "0");
+                let out = self.draw(replace(&before.spec.trays.to_string()));
+                assert!(out.request.is_none());
+            }
+            self.idle();
+        }
+
+        let failed = self
+            .start_file(Button::Save)
+            .ticket()
+            .failed(io::Error::other("旧页保存失败"));
+        self.reopen();
+        let old = self.background(Button::Import);
+        self.reopen();
+        let new = self.background(Button::Import);
+        assert_eq!(failed.error().unwrap().to_string(), "旧页保存失败");
+        assert!(old.error().is_none() && new.error().is_none());
+        for reply in [failed, old] {
+            assert!(matches!(
+                self.deliver(reply),
+                Err(Error::Command(CommandError::Stale))
+            ));
+            assert!(self.page.pending.is_some() && self.page.notice.is_empty());
+            assert_eq!(self.game.design().unwrap().draft(), &before);
+        }
+        self.deliver(new).unwrap();
+        self.idle();
+    }
+
+    fn reopen(&mut self) {
+        let _ = self.game.focus(false);
+        self.page.reset();
+        let _ = self.game.focus(true);
+        self.open();
+    }
+}
+
+#[test]
+#[ignore = "仅独占时段，指定全新 EXA_HOST_TEST_DIR，使用真实本机 IPv4 TLS QUIC"]
+fn sandbox_j_calculate_file_and_build() {
+    let mut d = Driver::start();
+    let bag = d.game.frame().world.inventory.slots.clone();
+    let equipment = d.game.frame().world.equipment_revision;
+    d.open();
+    d.discarded_edit();
+    d.stale_files();
+    d.run(Button::Calculate, Operation::Calculate);
+    assert!(d.game.design().unwrap().report.pending());
+    // 不推进客户端 tick，取消刚刚进入发送队列的任务。
+    d.run(Button::Cancel, Operation::Cancel);
+    assert!(d.game.design().unwrap().report.result.is_none());
+    wait(&mut d.game, |g| {
+        g.design().unwrap().report.phase != Phase::WaitingForCancel
+    });
+    for attempt in 0..20 {
+        d.idle();
+        d.run(Button::Calculate, Operation::Calculate);
+        wait(&mut d.game, |g| !g.design().unwrap().report.pending());
+        let v = d.game.design().unwrap();
+        if v.report.phase != Phase::Rejected {
+            break;
+        }
+        assert!(attempt < 19 && v.report.message.contains("忙"));
+        thread::sleep(Duration::from_millis(50));
+    }
+    let v = d.game.design().unwrap();
+    eprintln!("真实设计回执 {:?}", v.report);
+    assert_eq!(v.report.phase, Phase::Completed);
+    let result = profile::published(&v.report).unwrap().clone();
+    assert_eq!(result.spec, ColumnDesign::default().spec);
+    assert_eq!(result.stages.len(), 7);
+    assert!(result.distillate_butane_fraction > 0.5 && result.bottoms_butane_fraction < 0.5);
+    assert!(result.condenser_duty_w > 0. && result.reboiler_duty_w > 0.);
+    assert!(result.max_component_residual_mol_s < 1e-6 && result.max_energy_residual_w < 0.1);
+    d.idle();
+    d.run(Button::Step(8, true), Operation::Edit);
+    assert!(!d.game.design().unwrap().report.outdated);
+    d.run(Button::Step(6, true), Operation::Edit);
+    let v = d.game.design().unwrap();
+    assert!(v.report.outdated && v.report.result == Some(&result));
+    let saved = v.draft().clone();
+    let path = d.paths.column_design.clone();
+    let failed = d
+        .start_file(Button::Save)
+        .ticket()
+        .failed(io::Error::other("测试启动失败"));
+    assert!(matches!(d.deliver(failed), Err(Error::File(_))));
+    d.idle();
+    let save = d.start_file(Button::Save);
+    assert!(!path.exists());
+    let worker = thread::spawn(move || save.run());
+    d.idle();
+    // 丢失的是保存受理后的普通重绘，先前确认的文件任务仍须回交。
+    d.page.discard_unpresented();
+    let saved_reply = worker.join().unwrap();
+    assert!(saved_reply.error().is_none());
+    d.deliver(saved_reply).unwrap();
+    assert_eq!(design::read(&d.paths).unwrap(), saved);
+    d.idle();
+    let frozen = d.start_file(Button::Save);
+    d.run(Button::Step(8, true), Operation::Edit);
+    let reply = thread::spawn(move || frozen.run()).join().unwrap();
+    assert!(matches!(
+        d.deliver(reply),
+        Err(Error::Command(CommandError::Stale))
+    ));
+    assert_eq!(design::read(&d.paths).unwrap(), saved);
+    d.idle();
+    d.late_imports();
+    assert_eq!(d.game.design().unwrap().draft(), &saved);
+    fs::write(&path, b"{}").unwrap();
+    let import = d.background(Button::Import);
+    assert_eq!(import.error().unwrap().kind(), io::ErrorKind::InvalidData);
+    assert!(matches!(d.deliver(import), Err(Error::File(_))));
+    assert_eq!(d.game.design().unwrap().draft(), &saved);
+    d.idle();
+    d.run(Button::Apply, Operation::Apply);
+    d.run(Button::Step(8, true), Operation::Edit);
+    assert_eq!(d.game.industry().unwrap().column, Some(&saved));
+    assert_eq!(d.game.frame().world.inventory.slots, bag);
+    assert_eq!(d.game.frame().world.equipment_revision, equipment);
+    let old = d.click(Button::Save);
+    let _ = d.game.focus(false);
+    d.page.reset();
+    assert!(old.dispatch(&mut d.page, &mut d.game, &d.paths).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"{}");
+    let _ = d.game.focus(true);
+    d.open();
+    assert!(d.game.design().unwrap().report.result.is_none());
+    assert!(d.page.intent(&tap(&mut d.game, Physical::Escape)));
+    let out = d.draw(vec![key(Key::Escape, egui::Modifiers::default())]);
+    let _ = d.game.set_ui(out.ui.unwrap());
+    assert!(d.game.design().is_none());
+    let _ = d.game.request_exit();
+    wait(&mut d.game, |g| {
+        g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
+    });
+    assert!(!d.game.frame().local_error);
+    assert!(d.paths.world(false).is_file());
+}
