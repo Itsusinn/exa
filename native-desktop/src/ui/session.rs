@@ -48,6 +48,10 @@ impl Status {
         }
     }
 
+    pub fn layered_horizon(&self) -> bool {
+        self.features.v9
+    }
+
     pub fn install(&mut self) -> std::io::Result<()> {
         theme::fonts::install_windows(&self.context)
     }

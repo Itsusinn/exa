@@ -33,6 +33,22 @@ fn sky_color(ray: vec3f) -> vec3f {
     return vec4f(display(sky_color(normalize(v.ray))), 1);
 }
 
+// Match R7 radial depth fog in linear light. Never alter alpha, coverage or depth.
+fn horizon(rgb: vec3f, ray: vec3f) -> vec3f {
+    let mode = camera.material.y;
+    if mode < 0.5 { return rgb; }
+    let layered = mode > 1.5;
+    let begin = select(320.0, 52.0, layered);
+    let meters = length(ray);
+    if meters <= begin { return rgb; }
+    let t = smoothstep(begin, 1950.0, meters);
+    let opacity = select(t*t, 0.68 * pow(t, 0.58), layered);
+    let haze = vec3f(0.520996, 0.597202, 0.637597);
+    let sky_light = sky_color(ray / meters);
+    let light = select(sky_light, mix(haze, sky_light, 0.74), layered);
+    return mix(rgb, light, opacity);
+}
+
 struct Surface {
     @builtin(position) clip: vec4f,
     @location(0) normal: vec3f,
@@ -85,7 +101,7 @@ fn corner(bits: u32, shift: u32) -> f32 {
     let ambient = vec3f(0.54, 0.63, 0.76) * (0.77 + 0.23 * v.normal.y);
     let light = ambient + vec3f(1.0, 0.90, 0.75) * diffuse;
     let lit = base * light * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
-    return vec4f(display(lit), 1);
+    return vec4f(display(horizon(lit, v.ray)), 1);
 }
 
 @fragment fn water(v: Surface) -> @location(0) vec4f {
@@ -93,5 +109,5 @@ fn corner(bits: u32, shift: u32) -> f32 {
     let grazing = pow(1.0 - abs(dot(ray, v.normal)), 4.0);
     let reflected = sky_color(reflect(ray, v.normal));
     let tint = mix(pow(v.color, vec3f(2.2)), reflected, 0.12 + 0.68 * grazing);
-    return vec4f(display(tint), 0.53 + 0.34 * grazing);
+    return vec4f(display(horizon(tint, v.ray)), 0.53 + 0.34 * grazing);
 }

@@ -222,6 +222,8 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release 
 
 ### 实机验收
 
+`Renderer::set_horizon` 可选默认 `Layered`、`Standard` 或诊断用 `Clear`。仅在本次地形更新有在线视图时为实体地形和水面叠加距离大气，断开或重置后停用。参数、回读和限制见[地形大气对照](../docs/r10/native-horizon.md#地形大气对照)。
+
 [联机远景与离屏深度](../docs/r10/native-horizon.md)使用独立单人沙盒和 Release 渲染器，核对森林完整覆盖、同机位远景开关、飞行跨列、传送与落地重开。仅森林等待全覆盖，其他机位单列实际进度。
 
 仅在实机独占时段运行下列测试。指定本机核实过的 Vulkan 硬件全名，拒绝软件回退。图形命令前后按[设备检查](../docs/r10/terrain-buffer-benchmark.md#口径与复跑)记录显卡、驱动、进程和系统事件。设备丢失、重置或隔离异常立即停止，保留原件。

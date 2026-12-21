@@ -21,6 +21,16 @@ pub use material::MaterialOptions;
 
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
+/// Radial distance fog for streamed terrain. Offline views and empty scenes remain clear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Horizon {
+    Clear = 0,
+    Standard = 1,
+    #[default]
+    Layered = 2,
+}
+
 /// Install once per device for shared use. Retain the first error until device recreation.
 #[derive(Clone)]
 pub struct Faults(Arc<OnceLock<String>>);
@@ -59,6 +69,8 @@ pub struct Renderer {
     queue: w::Queue,
     faults: Faults,
     terrain: Terrain<w::Buffer>,
+    horizon: Horizon,
+    streamed: bool,
     #[cfg(test)]
     near_only: bool,
     pipelines: pipeline::Pipelines,
@@ -99,6 +111,8 @@ impl Renderer {
             queue: queue.clone(),
             faults,
             terrain: Terrain::default(),
+            horizon: Horizon::default(),
+            streamed: false,
             #[cfg(test)]
             near_only: false,
             pipelines,
@@ -108,6 +122,18 @@ impl Renderer {
             format,
             equipment: None,
         })
+    }
+
+    pub fn set_horizon(&mut self, horizon: Horizon) {
+        self.horizon = horizon;
+    }
+
+    fn active_horizon(&self) -> Horizon {
+        if self.streamed {
+            self.horizon
+        } else {
+            Horizon::Clear
+        }
     }
 
     pub fn terrain(&self) -> &Terrain<w::Buffer> {
@@ -121,6 +147,7 @@ impl Renderer {
         if let Some(state) = &mut self.equipment {
             state.clear();
         }
+        self.streamed = false;
         self.terrain.reset(game);
     }
 
@@ -145,6 +172,7 @@ impl Renderer {
             Ok(buffer)
         })?;
         self.faults.check()?;
+        self.streamed = frame.network.is_some();
         Ok(frame)
     }
 
@@ -222,7 +250,12 @@ impl Renderer {
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
         let pipes = &self.pipelines;
-        pipes.set_camera(&self.queue, &p, self.material.options.bits());
+        pipes.set_camera(
+            &self.queue,
+            &p,
+            self.material.options.bits(),
+            self.active_horizon(),
+        );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
                 view: color,

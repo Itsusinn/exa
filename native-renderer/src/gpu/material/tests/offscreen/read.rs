@@ -55,7 +55,7 @@ impl Gallery {
     ) -> Result<()> {
         let p = Projection::new(camera, SIZE)?;
         let pipes = &r.pipelines;
-        pipes.set_camera(&r.queue, &p, r.material.options.bits());
+        pipes.set_camera(&r.queue, &p, r.material.options.bits(), r.active_horizon());
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
                 view: color,

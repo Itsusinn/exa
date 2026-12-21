@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use exa_desktop::Scene;
 use exa_native_client::{Controller, Flow};
-use exa_native_renderer::gpu::{Faults, Renderer, DEPTH};
+use exa_native_renderer::gpu::{Faults, Horizon, Renderer, DEPTH};
 use exa_native_renderer::landscape::Landscape;
 use exa_native_ui::painter::Painter;
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -252,6 +252,11 @@ impl Graphics {
             }
             self.renderer.update_equipment(facility, v5)
         })?;
+        self.renderer.set_horizon(if overlay.layered_horizon() {
+            Horizon::Layered
+        } else {
+            Horizon::Standard
+        });
         let terrain = self.renderer.update(game)?;
         #[cfg(feature = "window-check")]
         if std::env::var_os("EXA_R10_NATIVE_DROPS").is_some() {

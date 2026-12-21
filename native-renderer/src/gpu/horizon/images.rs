@@ -1,6 +1,8 @@
 //! Compare the same camera, uniforms and resident set with only far draw calls disabled.
 use super::*;
-use crate::NEAR;
+use crate::{gpu::Horizon, NEAR};
+
+mod haze;
 use exa_native_client::input::View;
 use glam::Vec3;
 
@@ -93,7 +95,26 @@ impl Trial {
             yaw: d.x.atan2(-d.z),
             pitch: d.y.atan2(d.x.hypot(d.z)),
         };
-        ensure!(cam.fov_degrees == 72.);
+        ensure!(cam.fov_degrees == 72. && self.renderer.active_horizon() == Horizon::Layered);
+        self.renderer.set_horizon(Horizon::Clear);
+        let clear = self.pair(name, cam, aerial)?;
+        self.renderer.set_horizon(Horizon::Layered);
+        if name != "rejoin" {
+            for (label, mode) in [
+                ("layered", Horizon::Layered),
+                ("standard", Horizon::Standard),
+            ] {
+                self.renderer.set_horizon(mode);
+                let label = format!("{name}-{label}");
+                let fogged = self.pair(&label, cam, aerial)?;
+                haze::verify(&label, &clear, &fogged, mode, aerial)?;
+            }
+            self.renderer.set_horizon(Horizon::Layered);
+        }
+        Ok(())
+    }
+
+    fn pair(&mut self, name: &str, cam: Camera, aerial: bool) -> Result<Vec<u8>> {
         self.renderer.near_only = true;
         let near = self.photo(&format!("{name}-near"), cam);
         self.renderer.near_only = false;
@@ -111,7 +132,7 @@ impl Trial {
                 "Missing 2 km aerial evidence"
             );
         }
-        Ok(())
+        Ok(full)
     }
 }
 

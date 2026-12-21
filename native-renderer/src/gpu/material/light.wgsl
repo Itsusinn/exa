@@ -42,5 +42,5 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
     m.rough = clamp(sqrt(m.rough*m.rough+variance),select(0.32,0.18,v.pattern==11u),0.98);
     let ambient = vec3f(0.54,0.63,0.76)*(0.77+0.23*m.normal.y);
     let rgb = illuminate(m,normalize(-v.ray),normalize(sun),vec3f(1.0,0.90,0.75),ambient);
-    return vec4f(display(rgb),1);
+    return vec4f(display(horizon(rgb, v.ray)),1);
 }

@@ -253,6 +253,7 @@ impl Trial {
             let f = self.game.frame();
             if f.flow == goal && !f.local_running && !f.connected && !f.shutdown_pending {
                 ensure!(empty && self.renderer.terrain().residents() == 0 && !f.local_error);
+                ensure!(self.renderer.active_horizon() == super::Horizon::Clear);
                 ensure!(f.world.terrain.blocks.is_empty() && f.world.distant.tiles.is_empty());
                 break;
             }
