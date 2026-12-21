@@ -1,4 +1,5 @@
 use crate::mesh::{Mesh, Vertex};
+pub use exa_client_core::frontier::preview::Target as FrontierTarget;
 use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
 pub use exa_simulation::equipment::ports as equipment_ports;

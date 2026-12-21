@@ -2,6 +2,7 @@
 mod crafting;
 mod distillation;
 mod equipment;
+mod frontier;
 mod industry;
 mod inventory;
 mod snapshot;
@@ -23,6 +24,7 @@ struct GameBridge {
     // Avoid gdext 0.5.5 generating `base: base`, flagged by Clippy 1.99 in macros.
     godot_base: Base<Node>,
     session: Session,
+    frontier: frontier::Frontier,
     snapshots: RefCell<snapshot::SnapshotCache>,
     crafting: crafting::Crafting,
     utility: utility::Utility,
@@ -105,12 +107,19 @@ impl GameBridge {
     #[func]
     fn advance(&mut self, delta: f64, controls: VarDictionary) -> VarDictionary {
         let before = (self.session.generation, self.session.model.phase());
+        let paused = self.seat_pending();
         self.session.tick();
+        self.frontier.observe(&mut self.session);
         self.near.reset(self.session.generation);
         let after = (self.session.generation, self.session.model.phase());
         // On a new world or life, let the host adopt its camera before
         // accepting controls. Never carry an unconsumed click across the boundary.
-        if before != after || !self.session.model.ready || self.session.model.dead() {
+        if before != after
+            || paused
+            || self.seat_pending()
+            || !self.session.model.ready
+            || self.session.model.dead()
+        {
             self.utility = Default::default();
             self.clear_actions();
             self.movement.sync(&self.session);
@@ -158,6 +167,7 @@ impl GameBridge {
     }
 
     fn reset_motion(&mut self) {
+        self.frontier.clear();
         self.utility = Default::default();
         self.near.reset(self.session.generation);
         *self.snapshots.get_mut() = snapshot::SnapshotCache::default();

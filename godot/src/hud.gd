@@ -705,6 +705,13 @@ func update_state(state: Dictionary, captured: bool) -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	hotbar.visible = playing and overlay == Overlay.NONE
 	mouse_hint.visible = hotbar.visible and not captured
+	if mouse_hint.visible:
+		var frontier: Dictionary = state.get("frontier",{})
+		mouse_hint.text = "左键开始控制视角    ·    Tab 背包"
+		if frontier.get("seat_pending",false):
+			mouse_hint.text = "等待服务器确认座位…"
+		elif frontier.get("available",false):
+			mouse_hint.text += "    ·    V 车辆与居民"
 	reticle.visible = captured and hotbar.visible
 	if state.ready: _update_hotbar(state, viewport_size)
 	_update_vitals(state, viewport_size)

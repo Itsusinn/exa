@@ -33,6 +33,7 @@ var first_person: Node3D
 var action_effects: Node3D
 var vegetation := VegetationView.new()
 var bridge: GameBridge
+var frontier := preload("res://src/frontier_view.gd").new()
 var camera: Camera3D
 var hud: CanvasLayer
 var environment: Environment
@@ -116,6 +117,8 @@ func _ready() -> void:
 	bridge = GameBridge.new()
 	bridge.name = "GameBridge"
 	add_child(bridge)
+	add_child(frontier)
+	frontier.setup(bridge)
 	_setup_input()
 	_setup_world()
 	hud = HudScript.new()
@@ -477,6 +480,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hud): _leave_game(true)
 
 func _disconnect_game() -> void:
+	frontier.clear()
 	_entry_after_draw = Callable()
 	hud.reset_feedback()
 	_stop_gi_fill()
@@ -502,6 +506,7 @@ func _release_mouse() -> void:
 
 func _focus_lost() -> void:
 	focused = false
+	frontier.close()
 	if hud.overlay == HudScript.Overlay.CRAFT: _close_inventory()
 	hud.feedback.set_focused(false)
 	_close_distillation()
@@ -520,7 +525,8 @@ func _sync_mouse_capture(clicked := false) -> void:
 	var ui_focused := owner != null and owner.is_visible_in_tree()
 	var should_capture: bool = (focused and flow == Flow.WORLD and state.get("ready",false)
 		and not state.get("dead",false) and not hud.menu.visible and hud.overlay == HudScript.Overlay.NONE
-		and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused)
+		and not industry.opened and not industry.build_opened and not distillation.opened and not ui_focused
+		and not frontier.panel.visible and not state.get("frontier",{}).get("seat_pending",false))
 	if should_capture and not captured and (clicked or _auto_activate_controls):
 		_pointer = Pointer.VIRTUAL
 		if clicked and not _scripted_input and DisplayServer.get_name() != "headless":
@@ -589,6 +595,17 @@ func _cycle_panel(panel: Control, backwards: bool) -> void:
 func _input(event: InputEvent) -> void:
 	if state.get("dead",false): return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if frontier.panel.visible:
+			if event.keycode in [KEY_ESCAPE, KEY_V]:
+				frontier.close()
+				get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_V and captured and focused and state.frontier.get("available",false):
+			bridge.cancel_pipe_route()
+			_release_mouse()
+			frontier.show_panel(yaw,pitch)
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode == KEY_ESCAPE:
 			if distillation.opened:
 				_close_distillation()
@@ -839,7 +856,9 @@ func _process(delta: float) -> void:
 		_close_container()
 	if not state.ready: industry.close()
 	distillation.update_view(self)
-	if captured and state.life_generation > 0: state.gather_hint = bridge.gather_hint(yaw,pitch)
+	if captured and state.life_generation > 0:
+		state.gather_hint = bridge.gather_hint(yaw,pitch)
+		state.frontier_hint = bridge.frontier_hint(yaw,pitch)
 	hud.container_target = bridge.container_target(yaw,pitch) if captured else {}
 	hud.block_target = bridge.block_target(yaw,pitch) if captured else {}
 	hud.equipment_target = bridge.equipment_target(yaw,pitch) if captured else {}
@@ -860,6 +879,7 @@ func _process(delta: float) -> void:
 		camera.position = state.position + Vector3(0,1.58,0)
 		camera.rotation = Vector3(pitch,-yaw,0)
 		_sync_static_gi()
+		frontier.sync(state,yaw,pitch)
 		_update_entities()
 		industry.update_view(self)
 		hud.supporting_pipe = industry.supports_pipe(hud.equipment_target)
@@ -871,7 +891,7 @@ func _process(delta: float) -> void:
 		ready_frames += 1
 	if v6_enabled:
 		_present_feedback(previous,delta)
-	hud.equipment_open = industry.opened or industry.build_opened or distillation.opened
+	hud.equipment_open = industry.opened or industry.build_opened or distillation.opened or frontier.panel.visible
 	hud.update_utility_preview(state, captured and focused, bridge.utility_preview_hints, yaw, pitch)
 	if v7_enabled:
 		if state.ready and (state.demo or state.connected):
@@ -918,6 +938,7 @@ func _reset_weather() -> void:
 		view.reset_view()
 
 func _clear_world() -> void:
+	frontier.clear()
 	_reset_static_gi()
 	_reset_weather()
 	_reset_feedback()

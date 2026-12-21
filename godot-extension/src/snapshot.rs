@@ -151,9 +151,12 @@ impl GameBridge {
                 ..Default::default()
             };
         }
+        let scene = m.online().and_then(|s| s.scene());
         let actors = rows(
             &mut cache.actors,
-            m.actors.iter().filter(|a| a.id != m.player_id),
+            m.actors.iter().filter(|a| {
+                a.id != m.player_id && scene.is_none_or(|s| s.driven_by(a.id).is_none())
+            }),
             |a| {
                 vdict! { "id" => i64::from(a.id), "kind" => i64::from(a.kind),
                 "position" => vector(a.position), "yaw" => a.yaw,
@@ -250,6 +253,7 @@ impl GameBridge {
         // Only the fresh outer dictionary belongs to the caller. Every shared
         // collection inside is frozen, including the individual row dictionaries.
         vdict! {
+            "frontier"=>&self.frontier_scene(),
             "wounds"=>&wounds, "dressing_id"=>dressing.map_or(0, |d| d.action_id as i64),
             "dressing_part"=>dressing.map_or(-1, |d| d.part as i32),
             "dressing_remaining"=>dressing.map_or(0,|d| d.remaining), "dressing_ticks"=>exa_protocol::DRESSING_TICKS,

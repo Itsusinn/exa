@@ -323,6 +323,8 @@ func encounter() -> void:
 	print("ENCOUNTER=",scene.state.body_position)
 
 func death_and_return(starter: Dictionary) -> void:
+	var private_view: Dictionary = scene.bridge.frontier_panel(scene.yaw,scene.pitch)
+	check(not private_view.is_empty() and private_view.buttons.has("刷新首页"),"living character can track claims")
 	var slash := InputEventKey.new()
 	slash.keycode = KEY_SLASH
 	slash.pressed = true
@@ -333,6 +335,7 @@ func death_and_return(starter: Dictionary) -> void:
 		await finish()
 		return
 	var where: Vector3 = scene.state.body_position
+	check(scene.bridge.frontier_panel(scene.yaw,scene.pitch).is_empty() and not scene.frontier.panel.visible,"death revokes private frontier view")
 	check(scene.state.hp == 0 and scene.state.inventory.is_empty() and scene.state.pending == 0,"dead player has no inventory or predictions")
 	check(scene.hud.death_screen.visible and not scene.captured and scene.remains_nodes.size() == 1,"death screen releases mouse and leaves a public bag")
 	if scene.v6_enabled:
@@ -362,6 +365,8 @@ func death_and_return(starter: Dictionary) -> void:
 	check(scene.state.death_cause.is_empty() and scene.state.temperature == 3680 and scene.state.cold.is_empty(), "successor starts warm")
 	check(scene.captured and not scene.hud.death_screen.visible and scene.state.inventory.size() == 4 and scene.state.claim_in > 0 and scene.state.needs_request == 0 and scene.state.inventory[0].instance_id != starter.instance_id,"fresh starter and restored controls")
 	check(scene.hud.hurt_until == 0 and not feedback.critical, "successor has no previous injury")
+	var fresh: Dictionary = scene.bridge.frontier_panel(scene.yaw,scene.pitch)
+	check(not fresh.is_empty() and fresh.feedback.is_empty() and not scene.bridge.frontier_press(private_view.version,0),"successor rejects previous life buttons")
 	if scene.v6_enabled:
 		check(scene.first_person.visible and scene.first_person._action.is_empty() and scene.action_effects.pending.is_empty(),"successor starts with a fresh hand pose")
 	if not check(await return_to_bag(where),"successor reaches the public bag alive"):

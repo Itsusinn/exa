@@ -74,6 +74,12 @@ func present(hud: CanvasLayer, state: Dictionary, viewport: Vector2) -> void:
 	var title := ""
 	if hud.pipe_route.get("active", false):
 		title = _route(hud.pipe_route, keys, facts, errors)
+	elif state.get("frontier",{}).get("driving",false):
+		title = "驾驶中"
+		keys.append("W / S 前进或倒车    A / D 转向    V 停稳后下车")
+	elif not state.get("frontier_hint","").is_empty():
+		title = state.frontier_hint
+		keys.append("V 检查车辆" if title == "车辆" else "V 与居民交谈")
 	else:
 		var device: Dictionary = hud.equipment_target
 		var build: Dictionary = hud.equipment_placement
@@ -99,14 +105,14 @@ func present(hud: CanvasLayer, state: Dictionary, viewport: Vector2) -> void:
 				"exa:tank", "exa:vessel": keys.append("B 储罐规格")
 				"exa:pipe": keys.append("P 两点铺管")
 			if title.is_empty() and not keys.is_empty(): title = held.get("name", "")
-	if state.get("life_generation",0) > 0:
+	if state.get("life_generation",0) > 0 and not state.get("frontier",{}).get("driving",false):
 		var verb: String = state.inventory_slots[state.selected_slot].get("use_verb","")
 		if not verb.is_empty(): keys.append("U " + verb)
 		if state.get("near_spawn",false) and state.claim_in == 0: keys.append("K 领食水与绷带")
 		var action: String = state.get("gather_hint","")
 		if not action.is_empty():
 			# Building rays pass through water. Label the closer drinking surface.
-			if action == "饮水" and hud.container_target.is_empty() and hud.equipment_target.is_empty() and hud.equipment_placement.is_empty():
+			if action == "饮水" and state.get("frontier_hint","").is_empty() and hud.container_target.is_empty() and hud.equipment_target.is_empty() and hud.equipment_placement.is_empty():
 				title = "水面"
 			if action == "采野果" and state.forage_in > 0:
 				facts.append("采果还需 %d 秒" % state.forage_in)
