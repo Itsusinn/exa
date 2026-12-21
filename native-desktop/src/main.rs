@@ -6,6 +6,8 @@ mod gpu;
 mod ground;
 mod isolation;
 mod keys;
+#[cfg(windows)]
+mod materials;
 mod readback;
 mod sound;
 mod ui;
@@ -48,6 +50,8 @@ fn main() -> Result<()> {
     } else {
         Mode::Native
     };
+    #[cfg(windows)]
+    let materials = materials::Materials::new(&launch.features);
     let (game, settings) = Controller::open(&launch, mode)?;
     #[cfg(feature = "window-check")]
     let game = {
@@ -64,6 +68,10 @@ fn main() -> Result<()> {
     let mut app = App {
         clock: Clock::new(start),
         ground: ground::GroundScene::new(&launch, start),
+        #[cfg(windows)]
+        materials,
+        #[cfg(all(windows, feature = "window-check"))]
+        first_world: Default::default(),
         controls: Controls::new(game, mode, ui),
         keys: keys::Keys::default(),
         deadline: start + Capture::TIMEOUT,
@@ -108,6 +116,10 @@ fn main() -> Result<()> {
 struct App {
     clock: Clock,
     ground: ground::GroundScene,
+    #[cfg(windows)]
+    materials: materials::Materials,
+    #[cfg(all(windows, feature = "window-check"))]
+    first_world: materials::FirstWorld,
     controls: Controls,
     keys: keys::Keys,
     deadline: Instant,
@@ -136,6 +148,8 @@ impl App {
         let window = Arc::new(events.create_window(attrs)?);
         self.window = Some(window.clone());
         let gpu = Graphics::new(window.clone(), !native)?;
+        #[cfg(windows)]
+        self.materials.new_device();
         #[cfg(feature = "window-check")]
         if let Some(check) = &mut self.check {
             check.adapter(gpu.info())?;
@@ -195,6 +209,8 @@ impl App {
     fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
         #[cfg(feature = "window-check")]
         if let Some(check) = self.check.as_mut().filter(|check| check.is_world()) {
+            #[cfg(windows)]
+            self.first_world.presented(frame.flow);
             let count = self.gpu.as_ref().context("缺少图形设备")?.count;
             self.closing |= check.world_presented(window, &mut self.controls, &frame, ui, count)?;
             return Ok(());
@@ -318,6 +334,19 @@ impl App {
         let gpu = self.gpu.as_mut().context("缺少图形设备")?;
         gpu.poll()?;
         if drawable {
+            #[cfg(windows)]
+            if !self.closing {
+                gpu.prepare_materials(&mut self.materials, f.flow, self.controls.mode)?;
+                #[cfg(feature = "window-check")]
+                if self.first_world.skip(
+                    self.check.as_ref().is_some_and(check::Check::is_world),
+                    f.flow,
+                    gpu.materials_ready(),
+                    shot.is_some(),
+                )? {
+                    return Ok(());
+                }
+            }
             if let Some((frame, ui)) = gpu.draw(
                 &window,
                 &mut self.controls.game,

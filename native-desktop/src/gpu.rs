@@ -23,6 +23,8 @@ pub struct Graphics {
     depth: Option<w::TextureView>,
     faults: Faults,
     renderer: Renderer,
+    #[cfg(windows)]
+    last_photo: Option<bool>,
     landscape: Option<(Landscape, Instant)>,
     painter: Painter,
     retries: u32,
@@ -95,6 +97,8 @@ impl Graphics {
             depth: None,
             faults,
             renderer,
+            #[cfg(windows)]
+            last_photo: None,
             landscape: None,
             retries: 0,
             count: 0,
@@ -109,6 +113,27 @@ impl Graphics {
     pub fn poll(&self) -> Result<()> {
         self.device.poll(w::PollType::Poll)?;
         self.faults.check()
+    }
+
+    #[cfg(windows)]
+    pub fn prepare_materials(
+        &mut self,
+        materials: &mut crate::materials::Materials,
+        flow: Flow,
+        mode: exa_native_client::input::Mode,
+    ) -> Result<()> {
+        let ready = materials.prepare(flow, mode, |maps, options| {
+            self.renderer.set_material_options(options);
+            ensure!(self.renderer.install_materials(maps)?, "重复安装照片地表");
+            Ok(())
+        })?;
+        ensure!(ready == self.materials_ready(), "地表材质与当前设备不符");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn materials_ready(&self) -> bool {
+        self.renderer.materials_ready()
     }
 
     pub fn reset(&mut self, game: &mut Controller, ground: &mut GroundScene) {
@@ -201,20 +226,8 @@ impl Graphics {
             current: terrain.near_current(),
             pending: terrain.work.near_pending,
         };
-        let shot = shot.filter(|_| match flow {
-            Flow::World => scene.ready(demo),
-            Flow::Home => true,
-            _ => false,
-        });
-        if shot.is_some() {
-            eprintln!(
-                "近区 {scene:?} 工作量 {:?} 远景 {:?}",
-                terrain.work,
-                terrain.coverage()
-            );
-        }
         // 世界相机优先，包括暂停和游戏内设置。进场即释放菜单的阴影、反射和多采样附件。
-        let (solid, _landscape_seconds) = if let Some(camera) = camera {
+        let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
             let (draws, items) = self.renderer.encode_with_items(
                 &mut encoder,
@@ -225,7 +238,7 @@ impl Graphics {
                 ground.seconds(),
             )?;
             ground.record(items)?;
-            (draws.solid, None)
+            (draws, None)
         } else {
             if self.landscape.is_none() {
                 let scene = Landscape::new(&self.device, &self.queue, self.config.format)?;
@@ -240,8 +253,28 @@ impl Graphics {
             };
             scene.encode(&mut encoder, &color, size, seconds, motion)?;
             ground.record(Default::default())?;
-            (0, Some(seconds))
+            (Default::default(), Some(seconds))
         };
+        let solid = draws.solid;
+        #[cfg(windows)]
+        let surface_frame = crate::materials::SurfaceFrame::new(self.materials_ready(), &draws);
+        #[cfg(windows)]
+        let shot = match shot {
+            Some(_) if !surface_frame.allow_shot(flow, demo)? => None,
+            request => request,
+        };
+        let shot = shot.filter(|_| match flow {
+            Flow::World => scene.ready(demo),
+            Flow::Home => true,
+            _ => false,
+        });
+        if shot.is_some() {
+            eprintln!(
+                "近区 {scene:?} 工作量 {:?} 远景 {:?}",
+                terrain.work,
+                terrain.coverage()
+            );
+        }
         let ui = overlay.draw(
             game,
             &mut self.painter,
@@ -271,6 +304,13 @@ impl Graphics {
         self.queue.present(surface);
         self.faults.check()?;
         self.count += 1;
+        #[cfg(windows)]
+        if solid > 0
+            && self.last_photo.replace(draws.photo > 0) != Some(draws.photo > 0)
+            && copy.is_none()
+        {
+            surface_frame.log(self.count);
+        }
         if refresh {
             self.depth = None;
         }
@@ -278,6 +318,12 @@ impl Graphics {
         if let Some((shot, copy)) = copy {
             copy.save(&self.device, submission, shot.deadline, &shot.path)?;
             self.faults.check()?;
+            #[cfg(windows)]
+            if flow == Flow::World {
+                surface_frame.log(self.count);
+                #[cfg(feature = "window-check")]
+                surface_frame.readback(self.count, &shot.path)?;
+            }
             eprintln!("已回读第 {} 帧至 {:?}", self.count, shot.path);
         }
         Ok(Some((
