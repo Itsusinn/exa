@@ -237,14 +237,28 @@ fn index<'a>(
 pub(super) type Files = std::collections::BTreeMap<String, Vec<u8>>;
 
 pub(super) fn inspect(root: &Path, initial: bool) -> Result<Files> {
+    inspect_save(root, initial, "1.uuid")
+}
+
+pub(super) fn inspect_window(root: &Path) -> Result<Files> {
+    inspect_save(root, false, "client.uuid")
+}
+
+// Normalize the identity name in memory so only the copy uses the F1c layout.
+fn inspect_save(root: &Path, initial: bool, account: &str) -> Result<Files> {
     let _dir = pin(root)?;
     let mut files = Files::new();
-    let mut top = names(root, 9)?;
-    ensure!(top.remove("world3d.bin") && top.remove("1.uuid"));
+    let mut top = names(root, 10)?;
+    let _cache = if account == "client.uuid" && top.remove(".cache") {
+        Some(pin(&root.join(".cache"))?)
+    } else {
+        None
+    };
+    ensure!(top.remove("world3d.bin") && top.remove(account));
     if !initial {
-        ensure!(top.remove("world3d.bin.lock") && top.remove("1.uuid.lock"));
+        ensure!(top.remove("world3d.bin.lock") && top.remove(&format!("{account}.lock")));
     }
-    let identity = read(&root.join("1.uuid"), 36)?;
+    let identity = read(&root.join(account), 36)?;
     ensure!(uuid(&identity));
     let hex = std::str::from_utf8(&identity)?.replace('-', "");
     let player = u128::from_str_radix(&hex, 16)?.to_be_bytes();

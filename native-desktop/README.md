@@ -114,6 +114,14 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utilit
 
 确认第一条恰好一项通过、同身份重开后再次停服、双锁释放且源档复核通过。保持新编号，另获授权后再执行第二条[只读审计](../server/src/voxel/utility_graphics/audit.rs)，按本次 25 阶段时间线核对水量和能耗。复制记录 `copied.log`、编号 `verified.txt` 和 `started/timeline.jsonl` 都在新编号目录内。时间线含测试身份，留在隔离目录。普通测试仅使用合成数据检查时序、来源、收支和归档变化，不覆盖实际回环或实窗。
 
+也可从[原生建站实窗](../docs/r10/native-station.md)已停服且实录复核通过的档案继续。设 `EXA_STATION_RUN` 为该轮的十进制编号，`EXA_STATION_REPORT_SHA256` 为复核时留存的 `native-station.json` SHA256，`EXA_UTILITY_RUN` 仍使用不同的新编号。用下面这条命令替换上面的第一条，完成后用同一新编号运行第二条。程序按源编号定位本树 `target/r10-native-<32 位小写十六进制编号>/user`，先核对报告摘要、进程退出、两次停服、15 幅截图与 210 组替图的审核结果，再逐一核对档案散列和锁。只在副本内将身份文件和锁映射为 `1.uuid`、`1.uuid.lock`，不复制图形缓存。此步骤使用 CPU 布局与虚拟输入，投产画面仍待独立实窗验证。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::operation::operate_window_checkpoint -- --ignored --exact --test-threads=1 --nocapture
+```
+
+在建站实窗编号 `1797878517146` 上，首次副本 `1797879794894` 的测试通过，但采样器漏掉了启动期的进程，保留为诊断。修正采样路径后，新副本 `1797879880444` 的回环和服务端只读审计各通过一次。断缆停产时库存保持 8 份，复接恢复至 10 份，停机累计 37 份，领取 11 份，重开后余 26 份。取水 1740 L，净耗 18.5 L，两罐合计余 1721.5 L，燃料余 1148954851 mJ。原始建站证据 57 项摘要未变，服务端审计拒绝三项内存篡改，13 件存档未变。进程退出时双锁可独占，采到的本机端点均已释放。记录在 `target/m8j4-1797879880444`。
+
 ### 在已有站点检查设备
 
 瞄准发电机按 E，在检查页选中随身燃料格，再点「装入」。启动净水器后还要检查供电状态。领取饮用水时先选份数，库存不足会拒绝整批。弃置燃料和排空原水会造成永久损耗，确认前可取消。小窗口用 PgUp、PgDn 翻页，在「展开详情」中核对原水和内能。

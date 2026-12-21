@@ -184,7 +184,7 @@ impl Run {
             })
         })?;
         self.visible(&format!("上次本人请求 #{request_id} 已完成"), false)?;
-        eprintln!("Local device request #{request_id} completed for device #{id} {label}");
+        eprintln!("Local device request #{request_id} completed for device #{id}");
         self.cooldown()
     }
 

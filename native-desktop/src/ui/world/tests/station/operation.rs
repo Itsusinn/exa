@@ -29,6 +29,7 @@ mod copy;
 mod input;
 mod record;
 mod water;
+mod window;
 
 const NORTH: (f32, f32) = (30.5, 34.5);
 const NEEDS: [&str; 3] = [
@@ -208,7 +209,16 @@ impl Run {
 #[test]
 #[ignore = "Requires exclusive single-player TLS loopback, a stopped EXA_STATION_RUN and a fresh EXA_UTILITY_RUN"]
 fn survival_station_operation() -> Result<()> {
-    let mut copy = StationCopy::claim()?;
+    exercise(StationCopy::claim(copy::Source::Cpu)?)
+}
+
+#[test]
+#[ignore = "Requires a verified native station report, exclusive TLS loopback and a fresh EXA_UTILITY_RUN"]
+fn operate_window_checkpoint() -> Result<()> {
+    exercise(StationCopy::claim(copy::Source::Window)?)
+}
+
+fn exercise(mut copy: StationCopy) -> Result<()> {
     let mut book = Book::new(&copy)?;
     let mut run = match Run::open_paths(&copy.root, &copy.save) {
         Ok(r) => r,
@@ -226,7 +236,7 @@ fn survival_station_operation() -> Result<()> {
     .err();
     drop(book);
     for (stage, result) in [
-        ("退出", run.quit()),
+        ("Exit", run.quit()),
         ("Source verification", copy.unchanged()),
         ("Shutdown and both locks", copy.stopped()),
     ] {

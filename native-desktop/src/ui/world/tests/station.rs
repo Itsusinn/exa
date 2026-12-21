@@ -151,7 +151,7 @@ fn survival_station_construction() -> Result<()> {
     // Run all cleanup checks even on route failure. Keep the first error and all subsequent results.
     let mut first = result.err();
     for (stage, check) in [
-        ("退出", run.quit()),
+        ("Exit", run.quit()),
         ("Source verification", fixture.unchanged()),
         ("Both locks and stopped save", fixture.stopped()),
     ] {

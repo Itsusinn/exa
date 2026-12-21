@@ -202,7 +202,7 @@ impl Run {
         self.travel(&[VALVE, SOUTH, EAST, NORTH])?;
         self.inspect_device(15)?;
         self.submit(15, "停机", 8)?;
-        self.wait("停机", stopped)?;
+        self.wait("Generator shutdown", stopped)?;
         self.stable(book, "generator-off")?;
         let w = self.c.game.frame().world;
         ensure!(
