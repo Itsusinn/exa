@@ -12,6 +12,7 @@ pub mod menu;
 pub mod painter;
 pub mod theme;
 pub mod utility;
+pub mod world_text;
 
 pub use egui;
 pub use menu::{Action, Menu, Output};
