@@ -6,11 +6,18 @@ use godot::prelude::*;
 
 type Rows<T> = Option<(Vec<T>, VarArray)>;
 
+struct GroundView {
+    connection: u64,
+    changed_at: Option<u64>,
+    items: VarArray,
+}
+
 #[derive(Default)]
 pub(super) struct SnapshotCache {
     generation: u64,
     actors: Rows<Actor3d>,
-    items: Rows<GroundItem3d>,
+    offline_items: Rows<GroundItem3d>,
+    ground: Option<GroundView>,
     wounds: Rows<exa_protocol::Wound>,
     remains: Rows<exa_protocol::RemainsView>,
     inventory: Rows<InventoryEntry>,
@@ -80,6 +87,38 @@ fn stack(model: &exa_client::session::Model, item: &InventoryEntry) -> VarDictio
 }
 
 impl SnapshotCache {
+    fn ground_items(&mut self, m: &exa_client::session::Model) -> VarArray {
+        let encode = |i: &GroundItem3d| {
+            vdict! { "id" => i64::from(i.id), "position" => vector(i.position), "item_id" => i.item_id.as_str(), "name" => m.item_label(&i.item_id) }
+                .into_read_only().to_variant()
+        };
+        let Some(online) = m.online() else {
+            self.ground = None;
+            return rows(&mut self.offline_items, m.ground_items().iter(), encode);
+        };
+        // Page staging and empty deltas do not change the published rows.
+        // Keep the same array identity so Godot can skip scene updates too.
+        let connection = online.source().connection;
+        let changed_at = online.ground_changed_at();
+        if let Some(cached) = &self.ground {
+            if cached.connection == connection && cached.changed_at == changed_at {
+                return cached.items.clone();
+            }
+        }
+        let items = m
+            .ground_items()
+            .iter()
+            .map(encode)
+            .collect::<VarArray>()
+            .into_read_only();
+        self.ground = Some(GroundView {
+            connection,
+            changed_at,
+            items: items.clone(),
+        });
+        items
+    }
+
     fn container(&mut self, m: &exa_client::session::Model) -> VarDictionary {
         let current = &m.container;
         if let Some((previous, view)) = &self.container {
@@ -123,10 +162,7 @@ impl GameBridge {
                 .to_variant()
             },
         );
-        let items = rows(&mut cache.items, m.items.iter(), |i| {
-            vdict! { "id" => i64::from(i.id), "position" => vector(i.position), "item_id" => i.item_id.as_str(), "name" => m.item_label(&i.item_id) }
-                .into_read_only().to_variant()
-        });
+        let items = cache.ground_items(m);
         let inventory = rows(
             &mut cache.inventory,
             m.inventory.slots.iter().flatten(),
