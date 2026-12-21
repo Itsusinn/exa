@@ -104,7 +104,12 @@ impl Pass<'_, '_> {
     pub(super) fn play(&mut self, ui: &Ui) {
         let screen = ui.max_rect();
         let area = screen.shrink(8.);
-        let unit = (area.height() / 312.).clamp(0.1, 1.);
+        let mut unit = (area.height() / 312.).clamp(0.1, 1.);
+        // 矮窗给两项读数和手持物名称留出空间，普通 HUD 仍用原比例。
+        if self.view.utility.is_some() {
+            // 下半屏扣除主提示 44、快捷栏 62 和名称 62 × 0.46，另留间隔与三行文字。
+            unit = unit.min(((area.height() * 0.5 - 57.) / 135.).max(0.1));
+        }
         let m = self.frame.world;
         let hurt = (self.hud.feedback.hurt_until - self.now).max(0.) as f32;
         if self.view.settings.motion && (hurt > 0. || m.hp <= 30) {
@@ -153,6 +158,14 @@ impl Pass<'_, '_> {
             let rect = centered(area, screen.center().y + 18. * unit, 548., 26. * unit);
             self.plate(ui, rect);
             line(ui, rect, &hint, if invalid { DANGER } else { ACCENT }, 16.);
+            if captured && !invalid && !self.frame.seat_pending {
+                if let Some(utility) = &self.view.utility {
+                    let mut space = if wide { bar } else { area };
+                    space.min.y = rect.bottom() + 3.;
+                    space.max.y = bar.top() - bar.height() * 0.46 - 6.;
+                    utility.paint(ui, space);
+                }
+            }
         }
         if let Some((text, color)) = self.hud.feedback.message(self.frame, self.now) {
             let rect = centered(area, screen.center().y - 44. * unit, 484., 26. * unit);

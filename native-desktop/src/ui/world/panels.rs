@@ -206,7 +206,7 @@ impl Status {
         raw: egui::RawInput,
         extra: Option<Supplement<utility::Action>>,
     ) -> (Output, Option<Request>) {
-        self.world_pass_with_background(game, frame, raw, extra, |_| {})
+        self.world_pass_with_background(game, frame, raw, extra, None, |_| {})
     }
 
     pub(super) fn world_pass_with_background(
@@ -215,6 +215,7 @@ impl Status {
         frame: &Frame<'_>,
         mut raw: egui::RawInput,
         extra: Option<Supplement<utility::Action>>,
+        preview: Option<hud::Utility>,
         background: impl FnMut(&egui::Context),
     ) -> (Output, Option<Request>) {
         let panel = self.world.ui.panel;
@@ -240,6 +241,7 @@ impl Status {
         });
         let panel = items.as_ref().map_or(panel, inventory::Pass::panel);
         let mut view = View::new(game, panel, &self.file.values);
+        view.utility = preview;
         super::frontier::hint(frame, &mut view);
         super::build::hint(
             &mut self.world.hints,

@@ -15,9 +15,11 @@ mod display;
 mod readings;
 #[cfg(test)]
 mod tests;
+mod utility;
 
 use controls::Journal;
 use readings::Feedback;
+pub use utility::Utility;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Identity {
@@ -52,6 +54,7 @@ pub struct View<'a> {
     pub target: Option<Target>,
     pub gather: Option<Gather>,
     pub hint: Option<Hint<'a>>,
+    pub utility: Option<Utility>,
 }
 
 impl<'a> View<'a> {
@@ -67,6 +70,7 @@ impl<'a> View<'a> {
             target: items.as_ref().and_then(|i| i.target()),
             gather: items.as_ref().and_then(|i| i.gather_hint()),
             hint: None,
+            utility: None,
         }
     }
 }

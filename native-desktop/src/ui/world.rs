@@ -8,7 +8,7 @@ use exa_native_client::{
     Controller, Flow, Frame, Scope,
 };
 use exa_native_ui::{
-    hud::{Hud, Open},
+    hud::{Hud, Open, Utility},
     Output,
 };
 use winit::event::WindowEvent;
@@ -176,7 +176,12 @@ impl Status {
         } else {
             None
         };
-        self.world_pass_with_background(game, &game.frame(), raw, extra, background)
+        let preview = Utility::read(
+            game,
+            self.world.ui.panel,
+            self.focused && !self.world.hud.consumes(None),
+        );
+        self.world_pass_with_background(game, &game.frame(), raw, extra, preview, background)
     }
 }
 

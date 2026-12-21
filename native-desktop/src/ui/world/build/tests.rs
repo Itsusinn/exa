@@ -103,3 +103,13 @@ fn first_leave_wins_before_layout_and_blur_discards_it() {
         assert_eq!(d.controls.ui.world.ui.panel, Panel::None);
     }
 }
+
+#[test]
+fn captured_demo_has_no_survival_station_readings() {
+    let mut d = Driver::new(&["--demo"]);
+    d.click();
+    assert_eq!(d.controls.game.capture(), Capture::Captured);
+    let out = d.layout();
+    assert!(label(&out, "近区推断").is_none() && label(&out, "近区常压罐").is_none());
+    d.finish(out);
+}

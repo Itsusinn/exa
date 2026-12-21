@@ -123,6 +123,15 @@ impl Driver {
     }
 
     fn send(&mut self, events: Vec<Event>) -> Output {
+        self.layout(events, None, |_| {})
+    }
+
+    fn layout(
+        &mut self,
+        events: Vec<Event>,
+        preview: Option<(Hint<'_>, Option<Utility>)>,
+        check: impl FnOnce(&egui::FullOutput),
+    ) -> Output {
         self.time += 0.04;
         let ratio = theme::pixels_per_point(self.settings.scale, self.pixels, self.dpi);
         let screen = Rect::from_min_size(
@@ -141,7 +150,11 @@ impl Driver {
             .unwrap()
             .native_pixels_per_point = Some(ratio);
         let f = frame(&self.game, &self.world, self.demo, self.generation);
-        let view = View::new(&self.game, self.panel, &self.settings);
+        let mut view = View::new(&self.game, self.panel, &self.settings);
+        if let Some((hint, utility)) = preview {
+            view.hint = Some(hint);
+            view.utility = utility;
+        }
         let mut pass = self.hud.begin(&self.ctx, &f, &mut raw, view);
         let menu = self.menu.run_with(&self.ctx, raw, &f, |ui| {
             self.content = pass.show(ui);
@@ -163,6 +176,7 @@ impl Driver {
                 self.labels.push('\n');
             }
         }
+        check(&menu.full);
         menu.full.drop_without_applying_deltas();
         if let Some(ui) = out.ui {
             self.panel = ui.panel;
@@ -591,4 +605,131 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     d.time += 2.;
     d.idle();
     assert_eq!(d.hud.regions.len() + 1, worn_regions);
+}
+
+#[test]
+fn utility_requires_a_live_survival_player_and_matching_unblocked_slot() {
+    use exa_protocol::EquipmentKind::*;
+    for kind in [Pump, Generator, Cable, WaterIntake, WaterPurifier] {
+        assert!(utility::candidate(Some(kind), kind, None));
+        assert!(!utility::candidate(Some(kind), kind, Some("占用")));
+        assert!(!utility::candidate(Some(Tank), kind, None));
+        assert!(!utility::candidate(None, kind, None));
+    }
+    for kind in [Tank, Pipe, Valve] {
+        assert!(!utility::candidate(Some(kind), kind, None));
+    }
+    let mut d = Driver::new();
+    let mut f = frame(&d.game, &d.world, false, d.generation);
+    assert!(utility::eligible(&f));
+    f.connected = false;
+    assert!(!utility::eligible(&f));
+    f.connected = true;
+    f.demo = true;
+    assert!(!utility::eligible(&f));
+    f.demo = false;
+    f.seat_pending = true;
+    assert!(!utility::eligible(&f));
+    let live = |d: &Driver| utility::eligible(&frame(&d.game, &d.world, false, d.generation));
+    d.world.ready = false;
+    assert!(!live(&d));
+    d.world.ready = true;
+    d.world.calendar.as_mut().unwrap().0 = GameMode::Sandbox;
+    assert!(!live(&d));
+    d.world.calendar.as_mut().unwrap().0 = GameMode::Survival;
+    d.world.survival.as_mut().unwrap().life.generation = 0;
+    assert!(!live(&d));
+    d.world.survival.as_mut().unwrap().life.generation = 2;
+    d.world.survival.as_mut().unwrap().life.died_at = Some(Default::default());
+    assert!(!live(&d));
+    d.world.survival.as_mut().unwrap().life.died_at = None;
+    assert!(live(&d));
+}
+
+#[test]
+fn utility_rows_fit_between_feedback_sight_and_held_item_and_expire() {
+    const WATER: &str = "近区已邻接常压罐，未找到可用水源，请检查正下方、同层或岸边。";
+    const POWER: &str = "近区推断（范围外接线未知，以服务端为准）· 相邻电缆 2 段，同网可见 4 台发电机，开启且有燃料 2 台。";
+    let mut d = Driver::new();
+    let fonts = theme::fonts::install_windows(&d.ctx);
+    eprintln!("建站 HUD 系统字体 {fonts:?}");
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    assert_eq!(d.game.capture(), Capture::Captured);
+    d.world.survival.as_mut().unwrap().needs.feedback = "已领取补给".into();
+    d.redraw = true;
+    let hint = || Hint {
+        text: "取水机 · 右键建造",
+        invalid: false,
+    };
+    let examples = "#18446744073709551615 开启 18446744073709551615 mJ、".repeat(3);
+    let sample = || Utility {
+        water: Some(WATER.into()),
+        power: format!("{POWER}{examples} 等"),
+    };
+    for (pixels, dpi) in [
+        ([1280, 800], 1.),
+        ([1280, 800], 1.25),
+        ([800, 500], 1.),
+        ([800, 500], 1.25),
+        ([720, 480], 1.5),
+    ] {
+        d.pixels = pixels;
+        d.dpi = dpi;
+        d.settings.scale = UiScale::Auto;
+        let mut rows = Vec::new();
+        let _ = d.layout(vec![], Some((hint(), Some(sample()))), |out| {
+            for s in &out.shapes {
+                let egui::Shape::Text(t) = &s.shape else {
+                    continue;
+                };
+                let text = t.galley.text();
+                if text == WATER || text.starts_with("近区推断") {
+                    let r = Rect::from_min_size(t.pos, t.galley.size());
+                    assert!(s.clip_rect.contains_rect(r), "{pixels:?} {r:?}");
+                    assert!(!t.galley.elided);
+                    rows.push((text.to_owned(), r, t.galley.rows.len()));
+                }
+            }
+        });
+        assert!(d.labels.contains("已领取补给") && d.labels.contains(hint().text));
+        assert_eq!(rows.len(), 2, "{pixels:?} {dpi} {rows:?}");
+        assert_eq!(rows[0].0, WATER);
+        assert!(rows[1].0 == sample().power || rows[1].0 == format!("{POWER}…"));
+        assert!(rows[0].1.bottom() <= rows[1].1.top() + 0.01);
+        for (_, rect, _) in &rows {
+            assert!(d.hud.regions.iter().all(|r| !r.intersects(*rect)));
+        }
+        if pixels == [1280, 800] {
+            assert_eq!(rows[1].0, sample().power);
+            assert!(rows[1].2 > 1);
+        }
+    }
+    let cable = Utility {
+        water: None,
+        power: POWER.replace("2 段", "1 段"),
+    };
+    let _ = d.layout(vec![], Some((hint(), Some(cable))), |_| {});
+    assert!(d.labels.contains("相邻电缆 1 段") && !d.labels.contains(WATER));
+    d.idle();
+    assert!(!d.labels.contains("近区"));
+    let blocked = Hint {
+        text: "取水机 · 位置被占用",
+        invalid: true,
+    };
+    let _ = d.layout(vec![], Some((blocked, None)), |_| {});
+    assert!(d.labels.contains("位置被占用") && !d.labels.contains("近区"));
+    d.focused = false;
+    let _ = d.layout(vec![], Some((hint(), Some(sample()))), |_| {});
+    assert!(!d.labels.contains("近区"));
+    d.focused = true;
+    d.panel = Panel::Inventory;
+    let _ = d.layout(vec![], Some((hint(), Some(sample()))), |_| {});
+    assert!(!d.labels.contains("近区"));
+    d.panel = Panel::None;
+    d.generation += 1;
+    d.world.survival.as_mut().unwrap().life.generation += 1;
+    d.idle();
+    assert!(!d.labels.contains("近区"));
 }
