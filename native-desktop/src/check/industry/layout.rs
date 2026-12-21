@@ -235,7 +235,7 @@ impl Drawing {
         result.bounds = Self::projected(mesh)?;
         Ok(result)
     }
-    pub(super) fn projected(mesh: &Mesh) -> Result<Option<[f32; 4]>> {
+    pub(in crate::check) fn projected(mesh: &Mesh) -> Result<Option<[f32; 4]>> {
         let mut bounds = None;
         for v in mesh.vertices() {
             ensure!(v[3] > 0.);

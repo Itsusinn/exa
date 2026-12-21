@@ -7,8 +7,8 @@ mod craft;
 mod driver;
 mod fixture;
 mod operation;
-mod plan;
 
+use crate::check::station::plan;
 use crate::ui::tests::Forbidden;
 use anyhow::{ensure, Context, Result};
 use craft::Ledger;

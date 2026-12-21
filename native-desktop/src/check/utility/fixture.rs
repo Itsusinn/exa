@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const ARCHIVES: [(&str, &[u8; 8]); 5] = [
+pub(in crate::check) const ARCHIVES: [(&str, &[u8; 8]); 5] = [
     ("chunks", b"DNGREG01"),
     ("players", b"DNGPLY01"),
     ("entities", b"DNGENT01"),
@@ -19,7 +19,7 @@ fn lower(b: u8) -> bool {
     matches!(b, b'0'..=b'9' | b'a'..=b'f')
 }
 
-fn uuid(bytes: &[u8]) -> bool {
+pub(in crate::check) fn uuid(bytes: &[u8]) -> bool {
     bytes.len() == 36
         && bytes.iter().enumerate().all(|(i, &b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -47,11 +47,11 @@ fn source_id(name: &str) -> Result<String> {
 }
 
 // 核对打开后的句柄。检查目录期间保留句柄，避免文件名核验后目录被替换。
-fn plain(path: &Path, dir: bool) -> Result<File> {
+pub(in crate::check) fn plain(path: &Path, dir: bool) -> Result<File> {
     open_plain(path, dir, false)
 }
 
-fn open_plain(path: &Path, dir: bool, _writer_open: bool) -> Result<File> {
+pub(in crate::check) fn open_plain(path: &Path, dir: bool, _writer_open: bool) -> Result<File> {
     let mut options = File::options();
     options.read(true);
     #[cfg(windows)]
@@ -83,7 +83,7 @@ fn open_plain(path: &Path, dir: bool, _writer_open: bool) -> Result<File> {
 }
 
 #[cfg(windows)]
-fn single(file: &File) -> Result<()> {
+pub(in crate::check) fn single(file: &File) -> Result<()> {
     use std::os::windows::io::{AsRawHandle, RawHandle};
     #[repr(C)]
     #[derive(Default)]
@@ -118,13 +118,13 @@ fn single(file: &File) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn single(file: &File) -> Result<()> {
+pub(in crate::check) fn single(file: &File) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     ensure!(file.metadata()?.nlink() == 1);
     Ok(())
 }
 
-fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(in crate::check) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let f = plain(path, false)?;
     single(&f)?;
     let n = f.metadata()?.len();
@@ -135,7 +135,7 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn names(path: &Path, max: usize) -> Result<BTreeSet<String>> {
+pub(in crate::check) fn names(path: &Path, max: usize) -> Result<BTreeSet<String>> {
     let _pin = plain(path, true)?;
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(path)? {

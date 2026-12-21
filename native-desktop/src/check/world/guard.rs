@@ -75,6 +75,10 @@ fn allowed(key: &str, industry: bool, utility: bool) -> bool {
         )
 }
 
+fn station_allowed(key: &str) -> bool {
+    key == "EXA_R10_NATIVE_STATION" || key != "EXA_R10_NATIVE_UTILITY" && allowed(key, false, true)
+}
+
 fn run_dir<'a>(target: &Path, out: &'a Path) -> Result<&'a Path> {
     let run = out.parent().context("缺少运行目录")?;
     menu::run_id(run)?;
@@ -113,6 +117,7 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
 pub(in crate::check) struct Guard {
     industry: bool,
     utility: bool,
+    station: bool,
     out: PathBuf,
     user: PathBuf,
     identity: Option<Vec<u8>>,
@@ -121,18 +126,22 @@ pub(in crate::check) struct Guard {
 
 impl Guard {
     pub fn open(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false)
+        Self::open_mode(out, false, false, false)
     }
 
     pub fn open_industry(out: &Path) -> Result<Self> {
-        Self::open_mode(out, true, false)
+        Self::open_mode(out, true, false, false)
     }
 
     pub fn open_utility(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, true)
+        Self::open_mode(out, false, true, false)
     }
 
-    fn open_mode(out: &Path, industry: bool, utility: bool) -> Result<Self> {
+    pub fn open_station(out: &Path) -> Result<Self> {
+        Self::open_mode(out, false, false, true)
+    }
+
+    fn open_mode(out: &Path, industry: bool, utility: bool, station: bool) -> Result<Self> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let target = repo.join("target");
         let run = run_dir(&target, out)?;
@@ -149,7 +158,11 @@ impl Guard {
         );
         for (key, _) in env::vars_os() {
             ensure!(
-                key.to_str().is_some_and(|k| allowed(k, industry, utility)),
+                key.to_str().is_some_and(|k| if station {
+                    station_allowed(k)
+                } else {
+                    allowed(k, industry, utility)
+                }),
                 "意外的启动环境变量"
             );
         }
@@ -159,14 +172,19 @@ impl Guard {
         let mut guard = Self {
             industry,
             utility,
+            station,
             user: run.join("user"),
             out: out.to_owned(),
             identity: None,
             manifest: None,
         };
         guard.verify(false)?;
-        if utility {
-            let initial = crate::check::utility::fixture::verify(run)?;
+        if utility || station {
+            let initial = if station {
+                crate::check::station::fixture::verify(run)?
+            } else {
+                crate::check::utility::fixture::verify(run)?
+            };
             guard.identity = Some(initial.identity);
             guard.manifest = Some(initial.manifest);
             return Ok(guard);
@@ -231,7 +249,10 @@ impl Guard {
                 Err(error) => return Err(error.into()),
             }
         }
-        let (required, forbidden) = if self.utility {
+        let (required, forbidden) = if self.station {
+            ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
+            ("EXA_R10_NATIVE_STATION", "EXA_R10_NATIVE_WORLD")
+        } else if self.utility {
             ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
             ("EXA_R10_NATIVE_UTILITY", "EXA_R10_NATIVE_WORLD")
         } else if self.industry {
@@ -244,6 +265,7 @@ impl Guard {
                 && env::var_os(forbidden).is_none()
                 && env::var_os("EXA_R10_NATIVE_MENU").is_none()
         );
+        ensure!(self.station || env::var_os("EXA_R10_NATIVE_STATION").is_none());
         ensure!(self.utility || env::var_os("EXA_R10_NATIVE_UTILITY").is_none());
         ensure!(env::var("EXA_R10_ADAPTER")? == "AMD Radeon RX 7900 XTX");
         let desktop = crate::isolation::verify()?;
@@ -263,7 +285,7 @@ impl Guard {
         ensure!(local(&path)?.is_file());
         let mut bytes = vec![];
         fs::File::open(path)?.take(65).read_to_end(&mut bytes)?;
-        if self.utility {
+        if self.utility || self.station {
             ensure!(
                 bytes.len() == 36 && self.identity.as_ref() == Some(&bytes),
                 "生存档身份改变"
@@ -286,13 +308,18 @@ impl Guard {
             .write(true)
             .open(self.user.join("world3d.bin.lock"))?;
         lock.try_lock().context("停服后世界仍被占用")?;
-        let data = if self.utility {
+        let data = if self.utility || self.station {
             let client = fs::File::options()
                 .write(true)
                 .open(self.user.join("client.uuid.lock"))?;
             ensure!(lock.metadata()?.len() == 0 && client.metadata()?.len() == 0);
             client.try_lock().context("停服后身份仍被占用")?;
-            crate::check::utility::fixture::saved(
+            let saved = if self.station {
+                crate::check::station::fixture::saved
+            } else {
+                crate::check::utility::fixture::saved
+            };
+            saved(
                 &self.user,
                 self.identity.as_deref().context("缺少初始身份")?,
                 &lock,
@@ -345,6 +372,23 @@ mod tests {
             ensure!(check_user(&user, true, true).is_err());
         }
         Ok(())
+    }
+
+    #[test]
+    fn station_environment_is_separate() {
+        assert!(station_allowed("EXA_R10_NATIVE_STATION"));
+        for key in [
+            "EXA_R10_NATIVE_UTILITY",
+            "EXA_R10_NATIVE_MENU",
+            "EXA_R10_NATIVE_WORLD",
+            "EXA_R10_NATIVE_INDUSTRY",
+            "EXA_UTILITY_RUN",
+        ] {
+            assert!(!station_allowed(key));
+        }
+        for (industry, utility) in [(false, false), (true, false), (false, true)] {
+            assert!(!allowed("EXA_R10_NATIVE_STATION", industry, utility));
+        }
     }
 
     #[test]

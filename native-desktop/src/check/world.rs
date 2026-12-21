@@ -116,7 +116,10 @@ impl Driver {
 
 impl Check {
     pub fn is_world(&self) -> bool {
-        self.world.is_some() || self.industry.is_some() || self.utility.is_some()
+        self.world.is_some()
+            || self.industry.is_some()
+            || self.utility.is_some()
+            || self.station.is_some()
     }
 
     pub fn world_report(&mut self, c: &Controls, report: &mut Value) -> Result<()> {
@@ -133,6 +136,9 @@ impl Check {
         }
         if self.utility.is_some() {
             return self.utility_failed(c, count);
+        }
+        if self.station.is_some() {
+            return self.station_failed(c, count);
         }
         let Some(driver) = &self.world else { return };
         if driver.guard.verify(true).is_err() {
@@ -162,6 +168,9 @@ impl Check {
         }
         if self.utility.is_some() {
             return self.utility_presented(window, c, frame, ui, count);
+        }
+        if self.station.is_some() {
+            return self.station_presented(window, c, frame, ui, count);
         }
         let driver = self.world.as_mut().context("缺少世界驱动")?;
         let stage = driver.route.stage;

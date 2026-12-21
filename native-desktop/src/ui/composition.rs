@@ -27,6 +27,8 @@ pub(crate) struct Overlay {
     #[cfg(feature = "window-check")]
     pub utility: crate::check::utility::Layout,
     #[cfg(feature = "window-check")]
+    pub station: crate::check::station::Layout,
+    #[cfg(feature = "window-check")]
     pub drawing: crate::check::industry::Drawing,
     #[cfg(feature = "window-check")]
     pub surface_ready: bool,
@@ -34,6 +36,13 @@ pub(crate) struct Overlay {
 
 #[cfg(feature = "window-check")]
 impl Overlay {
+    pub fn check_craft(&self) -> Option<exa_native_client::crafting::Action> {
+        match self.request.as_ref()? {
+            Request::Craft(r) => Some(r.action()),
+            _ => None,
+        }
+    }
+
     pub fn check_request(&self) -> &'static str {
         match self.request.as_ref() {
             None => "None",
@@ -93,6 +102,12 @@ impl Status {
         let industry = crate::check::industry::Layout::inspect(&output, panel, editing, consumes);
         #[cfg(feature = "window-check")]
         let utility = crate::check::utility::Layout::inspect(&output, panel, editing, consumes);
+        #[cfg(feature = "window-check")]
+        let station = if std::env::var_os("EXA_R10_NATIVE_STATION").is_some() {
+            crate::check::station::Layout::inspect(&output, panel, consumes)
+        } else {
+            Default::default()
+        };
         let glyph_quads = if let Some(depth) = labels.depth {
             painter.paint_with_world(
                 &self.context,
@@ -112,6 +127,8 @@ impl Status {
             industry,
             #[cfg(feature = "window-check")]
             utility,
+            #[cfg(feature = "window-check")]
+            station,
             #[cfg(feature = "window-check")]
             drawing: Default::default(),
             #[cfg(feature = "window-check")]

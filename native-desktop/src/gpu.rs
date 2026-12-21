@@ -221,11 +221,19 @@ impl Graphics {
         let flow = game.frame().flow;
         let demo = game.frame().demo;
         self.update_ground(ground, true)?;
+        #[cfg(feature = "window-check")]
+        let station = std::env::var_os("EXA_R10_NATIVE_STATION").is_some();
+        #[cfg(feature = "window-check")]
+        let mut station_upload = crate::check::station::Upload::default();
         let uploads = equipment.upload(|library, facility, v5| {
             if let Some(library) = library {
                 self.renderer
                     .install_equipment(library)
                     .context("安装工业部件失败")?;
+            }
+            #[cfg(feature = "window-check")]
+            if station {
+                station_upload = crate::check::station::Upload::read(facility);
             }
             self.renderer.update_equipment(facility, v5)
         })?;
@@ -322,9 +330,12 @@ impl Graphics {
         let ui = {
             let mut ui = ui;
             let utility = std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some();
-            if utility || std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
+            if station || utility || std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
                 ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
-                let read = if utility {
+                let read = if station {
+                    ui.station.upload = station_upload;
+                    crate::check::station::drawing
+                } else if utility {
                     crate::check::industry::Drawing::read_utility
                 } else {
                     crate::check::industry::Drawing::read

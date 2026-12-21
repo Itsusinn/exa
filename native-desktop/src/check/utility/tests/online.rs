@@ -100,6 +100,7 @@ fn exercise(c: &mut Controls, start: &Startup) -> Result<()> {
                 f.world.player_id,
             ),
             industry: Default::default(),
+            station: Default::default(),
             hud_request: false,
             utility: Layout::inspect(&output, panel, editing, consumes),
             drawing: Drawing {

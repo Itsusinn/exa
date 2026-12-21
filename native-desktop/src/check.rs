@@ -1,6 +1,7 @@
 //! 仅 window-check 构建。虚拟事件从同一 Controls 入口进入，不写系统输入队列。
 pub(crate) mod industry;
 pub(crate) mod menu;
+pub(crate) mod station;
 pub(crate) mod utility;
 pub(crate) mod world;
 
@@ -46,6 +47,7 @@ pub struct Check {
     world: Option<world::Driver>,
     industry: Option<industry::Driver>,
     utility: Option<utility::Driver>,
+    station: Option<station::Driver>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -55,6 +57,35 @@ enum Profile {
     World,
     Industry,
     Utility,
+    Station,
+}
+
+fn launch_profile(
+    modes: [Option<&std::ffi::OsStr>; 5],
+    args: &[std::ffi::OsString],
+) -> Result<Profile> {
+    let [menu, world, industry, utility, station] = modes;
+    if let Some(value) = station {
+        ensure!(value == "1" && modes[..4].iter().all(Option::is_none) && args.is_empty());
+        return Ok(Profile::Station);
+    }
+    choose_profile(menu, world, industry, utility, args)
+}
+
+#[test]
+fn station_is_exclusive() {
+    let one = Some("1".as_ref());
+    let only = [None, None, None, None, one];
+    assert_eq!(launch_profile(only, &[]).unwrap(), Profile::Station);
+    assert!(launch_profile(only, &["--demo".into()]).is_err());
+    for i in 0..4 {
+        let mut mixed = only;
+        mixed[i] = one;
+        assert!(launch_profile(mixed, &[]).is_err());
+    }
+    let mut invalid = only;
+    invalid[4] = Some("0".as_ref());
+    assert!(launch_profile(invalid, &[]).is_err());
 }
 
 fn choose_profile(
@@ -121,11 +152,14 @@ impl Check {
     pub fn open(start: Instant) -> Result<Self> {
         let path = env::var_os("EXA_R10_WINDOW_CHECK").context("验收需要独立输出目录")?;
         let desktop = isolation::verify()?;
-        let mode = choose_profile(
-            env::var_os("EXA_R10_NATIVE_MENU").as_deref(),
-            env::var_os("EXA_R10_NATIVE_WORLD").as_deref(),
-            env::var_os("EXA_R10_NATIVE_INDUSTRY").as_deref(),
-            env::var_os("EXA_R10_NATIVE_UTILITY").as_deref(),
+        let mode = launch_profile(
+            [
+                env::var_os("EXA_R10_NATIVE_MENU").as_deref(),
+                env::var_os("EXA_R10_NATIVE_WORLD").as_deref(),
+                env::var_os("EXA_R10_NATIVE_INDUSTRY").as_deref(),
+                env::var_os("EXA_R10_NATIVE_UTILITY").as_deref(),
+                env::var_os("EXA_R10_NATIVE_STATION").as_deref(),
+            ],
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
         let world = (mode == Profile::World)
@@ -137,32 +171,38 @@ impl Check {
         let utility = (mode == Profile::Utility)
             .then(|| utility::Driver::open(Path::new(&path)))
             .transpose()?;
+        let station = (mode == Profile::Station)
+            .then(|| station::Driver::open(Path::new(&path)))
+            .transpose()?;
         let out = fresh_output(Path::new(&path))?;
         let menu = (mode == Profile::Menu)
             .then(|| menu::Driver::open(&out))
             .transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
+        let seconds = match mode {
+            Profile::Industry | Profile::Utility | Profile::Station => 210,
+            _ => 90,
+        };
         let mut check = Self {
             out,
             events,
             start,
-            deadline: start
-                + Duration::from_secs(if industry.is_some() || utility.is_some() {
-                    210
-                } else {
-                    90
-                }),
+            deadline: start + Duration::from_secs(seconds),
             stage: Stage::First,
             menu,
             world,
             industry,
             utility,
+            station,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(driver) = &self.station {
+            return Ok(driver.startup.clone());
+        }
         if let Some(driver) = &self.utility {
             return Ok(driver.startup.clone());
         }
@@ -227,6 +267,9 @@ impl Check {
         if let Some(driver) = &mut self.utility {
             driver.account(row.len())?;
         }
+        if let Some(driver) = &mut self.station {
+            driver.account(row.len())?;
+        }
         writeln!(self.events, "{row}")?;
         Ok(us)
     }
@@ -234,6 +277,7 @@ impl Check {
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
             Some(menu) => menu.shot(size)?,
+            None if self.station.is_some() => self.station.as_ref()?.shot()?,
             None if self.utility.is_some() => self.utility.as_ref()?.shot()?,
             None if self.industry.is_some() => self.industry.as_ref()?.shot()?,
             None if self.is_world() => self.world.as_ref()?.shot()?,
@@ -352,6 +396,9 @@ impl Check {
             driver.report(controls, &mut report)?;
         }
         if let Some(driver) = &mut self.utility {
+            driver.report(controls, &mut report)?;
+        }
+        if let Some(driver) = &mut self.station {
             driver.report(controls, &mut report)?;
         }
         self.log(report.clone())?;
