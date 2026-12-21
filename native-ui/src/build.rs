@@ -139,6 +139,20 @@ impl Specs {
         };
     }
 
+    /// 即使本帧没有请求，呈现后也要记录玩家实际看到的按钮和焦点。
+    pub fn presented(&mut self) {
+        self.controls.presented();
+    }
+
+    /// 在下一批输入前撤销未呈现布局。仅本帧新建且从未派发的导入可解除等待。
+    pub fn discard_unpresented(&mut self, unsubmitted_import: bool) {
+        self.frame = self.frame.wrapping_add(1);
+        self.controls.discard_unpresented();
+        if unsubmitted_import {
+            self.pending = None;
+        }
+    }
+
     pub fn intent(&mut self, intent: &Intent<'_>) -> bool {
         use input::Command as Key;
         if intent.inventory.is_some()
@@ -250,7 +264,7 @@ impl Pass<'_> {
         out.cue = self.sound.then_some(Cue::Click);
         match button {
             Button::Leave(panel) => {
-                page.reset();
+                // 这里只提出离页目标。宿主在呈现并接受离页后调用 reset。
                 out.ui = Some(controller::Ui {
                     panel,
                     ..Default::default()

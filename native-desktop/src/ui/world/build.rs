@@ -26,6 +26,7 @@ pub(in crate::ui) struct Page {
     leaving: Option<(Scope, Panel)>,
     pub editing: bool,
     layout: u64,
+    unpresented: bool,
     staged_import: bool,
     reader: reader::Reader,
 }
@@ -62,13 +63,23 @@ impl Page {
         self.leaving = None;
         self.opening = false;
         self.editing = false;
+        self.unpresented = false;
         self.staged_import = false;
         self.layout = self.layout.wrapping_add(1);
         // 关页不释放读盘名额。旧任务即使尚未返回，也不能借重开页面再派一个。
         self.reader.invalidate();
     }
 
+    fn discard_unpresented(&mut self) {
+        if std::mem::take(&mut self.unpresented) {
+            self.specs
+                .discard_unpresented(std::mem::take(&mut self.staged_import));
+        }
+    }
+
     pub fn intent(&mut self, intent: &Intent<'_>) {
+        // 新帧的键盘意图会先于 begin 到达，先清理旧帧，不能把新按键一起清掉。
+        self.discard_unpresented();
         if self.leaving.is_some() || intent.inventory.is_some() {
             return;
         }
@@ -88,11 +99,9 @@ impl Page {
         raw: &mut egui::RawInput,
         sound: bool,
     ) -> build::Pass<'a> {
-        // 上帧的导入没有随呈现交付。清掉 Specs 内的等待状态，绝不补发。
+        self.discard_unpresented();
         self.layout = self.layout.wrapping_add(1);
-        if std::mem::take(&mut self.staged_import) {
-            self.specs.reset();
-        }
+        self.unpresented = true;
         if self.leaving.is_some() {
             raw.events.clear();
         }
@@ -144,6 +153,7 @@ impl Status {
             || self.world.ui.panel != Panel::Build
             || self.world.hud.consumes(None)
             || game.frame().scope != scope
+            || !self.world.build.unpresented
             || self.world.build.layout != layout
         {
             return Effects::default();
@@ -179,7 +189,12 @@ impl Status {
             && !self.menu.visible()
             && !self.world.hud.consumes(None);
         let page = &mut self.world.build;
-        page.layout = page.layout.wrapping_add(1);
+        if page.staged_import {
+            // 宿主放弃了导入请求，不能把按钮留在等待状态。
+            page.discard_unpresented();
+        } else if std::mem::take(&mut page.unpresented) {
+            page.specs.presented();
+        }
         if let Err(error) = page.reader.poll(current, &mut page.specs, game) {
             self.warn(error);
         }

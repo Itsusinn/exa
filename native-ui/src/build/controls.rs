@@ -19,12 +19,32 @@ pub(super) struct Controls {
     pub(super) hits: Vec<(Button, Rect)>,
     pub(super) focus: Option<Button>,
     pub(super) leave: Option<Panel>,
+    shown_hits: Vec<(Button, Rect)>,
+    shown_focus: Option<Button>,
     reveal: bool,
     pressed: Option<Button>,
     queued: Option<Button>,
 }
 
 impl Controls {
+    pub(super) fn presented(&mut self) {
+        self.shown_hits.clone_from(&self.hits);
+        self.shown_focus = self.focus;
+    }
+
+    pub(super) fn discard_unpresented(&mut self) {
+        self.hits.clone_from(&self.shown_hits);
+        self.focus = self.shown_focus;
+        self.leave = None;
+        self.clear_edges();
+    }
+
+    fn clear_edges(&mut self) {
+        self.pressed = None;
+        self.queued = None;
+        self.reveal = false;
+    }
+
     pub(super) fn cycle(&mut self, backwards: bool) {
         // 加减键是数字框的鼠标辅助，F6 直接从直径跳到高度。
         let stops: Vec<_> = self
@@ -90,10 +110,13 @@ impl Controls {
 
     pub(super) fn finish(&mut self, draw: Option<Drawing>) -> Option<Button> {
         if let Some(panel) = self.leave.take() {
+            self.clear_edges();
             return Some(Button::Leave(panel));
         }
         let Some(draw) = draw else {
-            *self = Self::default();
+            self.hits.clear();
+            self.focus = None;
+            self.clear_edges();
             return None;
         };
         self.hits = draw.hits;

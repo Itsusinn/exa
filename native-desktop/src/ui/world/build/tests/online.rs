@@ -109,6 +109,93 @@ fn container_hint(d: &mut Driver) {
     expect(d, "B 规格");
 }
 
+fn point_at_button(d: &mut Driver, name: &str) {
+    let out = d.layout();
+    let center = label(&out, name).unwrap().to_vec2() * out.full.pixels_per_point;
+    assert!(!d.finish(out));
+    d.window(WindowEvent::CursorMoved {
+        device_id: DeviceId::dummy(),
+        position: PhysicalPosition::new(f64::from(center.x), f64::from(center.y)),
+    });
+    d.idle();
+}
+
+fn left(d: &mut Driver, state: ElementState) {
+    d.window(WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        button: MouseButton::Left,
+        state,
+    });
+}
+
+// 这次布局给出了离页请求，但没有呈现。下一次正常布局后再迟交原请求。
+fn discard_leave(d: &mut Driver, destination: Panel, retained: &str) {
+    let c = &mut d.controls;
+    let scope = c.game.frame().scope;
+    let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+    let old = request.expect("没有收到离页请求");
+    assert!(matches!(&old, Request::Build(s, _, action)
+        if *s == scope && matches!(action.as_ref(), Action::Leave(ui) if ui.panel == destination)));
+    drop(out);
+    // Driver::layout 同时断言没有补发上帧的激活或离页。
+    expect(d, retained);
+    d.controls.dispatch_world(old, &Forbidden);
+    assert_eq!(d.controls.ui.world.ui.panel, Panel::Build);
+    assert_eq!(d.controls.game.frame().scope, scope);
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+}
+
+fn discarded_press(d: &mut Driver) {
+    point_at_button(d, "应用并预览");
+    left(d, ElementState::Pressed);
+    drop(d.layout());
+    left(d, ElementState::Released);
+    let c = &mut d.controls;
+    let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+    assert!(request.is_none(), "未呈现的按下与下一帧释放配对");
+    assert!(!d.finish(out));
+}
+
+fn discarded_tank_inputs(d: &mut Driver) {
+    // 此前 F6 已将焦点移到应用。丢掉移到取消的那一帧，新 Enter 应命中原来的应用。
+    let out = d.layout();
+    let capacity = out
+        .full
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("有效容量") => {
+                Some(t.galley.text().to_owned())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(!d.finish(out));
+    press(d, Key::F6, false, false);
+    drop(d.layout());
+    press(d, Key::Enter, false, false);
+    let c = &mut d.controls;
+    let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+    assert!(matches!(request, Some(Request::Build(_, _, a)) if matches!(*a, Action::Apply(_))));
+    drop(out);
+    // 这次 Enter 和 Esc 同批到达，必须仅产生离页，不得延迟应用。
+    press(d, Key::Enter, false, false);
+    press(d, Key::Escape, false, false);
+    discard_leave(d, Panel::None, &capacity);
+    for (key, destination) in [(Key::Escape, Panel::None), (Key::Tab, Panel::Inventory)] {
+        press(d, key, false, false);
+        discard_leave(d, destination, &capacity);
+    }
+
+    point_at_button(d, "取消");
+    left(d, ElementState::Pressed);
+    d.idle();
+    left(d, ElementState::Released);
+    discard_leave(d, Panel::None, &capacity);
+
+    eprintln!("丢弃键盘和鼠标离页后仍保留 {capacity}，未呈现的按下没有提交");
+}
+
 fn tank(d: &mut Driver) {
     capture(d);
     select(d, "exa:tank");
@@ -127,6 +214,7 @@ fn tank(d: &mut Driver) {
     }
     d.tap(Key::B);
     expect(d, "建造规格");
+    discarded_press(d);
     let scope = d.controls.game.frame().scope;
     d.tap(Key::F6);
     edit(d, "7");
@@ -149,10 +237,13 @@ fn tank(d: &mut Driver) {
     assert_eq!(d.controls.game.frame().scope, scope);
     // 只布局不呈现，保留原请求至下一帧，验证过期确认不关页、不应用。
     let (out, old) = next_button(d);
+    assert!(matches!(&old, Request::Build(_, _, a) if matches!(a.as_ref(), Action::Apply(_))));
     drop(out);
     d.idle();
     d.controls.dispatch_world(old, &Forbidden);
     assert_eq!(d.controls.ui.world.ui.panel, Panel::Build);
+    assert_eq!(d.controls.game.industry().unwrap().tank, Some(original));
+    discarded_tank_inputs(d);
     assert_eq!(d.controls.game.industry().unwrap().tank, Some(original));
     d.choose("应用并预览");
     assert_eq!(d.controls.ui.world.ui.panel, Panel::None);
@@ -283,6 +374,54 @@ fn wait_label(d: &mut Driver, text: &str) {
     }
 }
 
+fn pending_import(d: &mut Driver) {
+    // 真正派发后只暂存接收端。无论文件何时读完，原页在下一批离页之前都收不到结果。
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        point_at_button(d, "导入塔体设计");
+        left(d, ElementState::Pressed);
+        d.idle();
+        left(d, ElementState::Released);
+        let c = &mut d.controls;
+        let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+        let request = request.expect("鼠标释放未生成导入请求");
+        assert!(
+            matches!(&request, Request::Build(_, _, a) if matches!(a.as_ref(), Action::Import(_)))
+        );
+        d.controls.dispatch_world(request, &Forbidden);
+        let reader = std::mem::take(&mut d.controls.ui.world.build.reader);
+        assert!(!d.finish(out));
+        let pending = d.layout();
+        let busy = label(&pending, "上一次读取尚未结束").is_some();
+        if !busy {
+            assert!(label(&pending, "正在读取设计").is_some());
+        }
+        assert!(!d.finish(pending));
+        d.controls.ui.world.build.reader = reader;
+        if !busy {
+            return;
+        }
+        // 前次读取在失焦或离页时失效，但仍可能占用唯一名额。只在明确提示后重试。
+        assert!(Instant::now() < deadline, "旧导入未释放读盘名额");
+        d.idle();
+    }
+}
+
+fn import_across_leave(d: &mut Driver) {
+    pending_import(d);
+    d.tap(Key::Escape);
+    assert_eq!(d.controls.ui.world.ui.panel, Panel::None);
+    capture(d);
+    d.tap(Key::B);
+    expect(d, "尚无建造设计");
+    pending_import(d);
+    assert!(d.controls.game.industry().unwrap().column.is_none());
+    press(d, Key::Escape, false, false);
+    discard_leave(d, Panel::None, "正在读取设计");
+    wait_label(d, "塔高 8");
+    eprintln!("已呈现离页使原导入失效，丢弃离页后同一路径的原导入正常回交");
+}
+
 fn tower(d: &mut Driver) {
     select(d, "exa:column");
     d.tap(Key::B);
@@ -313,8 +452,7 @@ fn tower(d: &mut Driver) {
     d.tap(Key::B);
     expect(d, "尚无建造设计");
     assert!(d.controls.game.industry().unwrap().column.is_none());
-    d.choose("导入塔体设计");
-    wait_label(d, "塔高 8");
+    import_across_leave(d);
     assert_eq!(
         d.controls.game.industry().unwrap().column.unwrap().diameter,
         3

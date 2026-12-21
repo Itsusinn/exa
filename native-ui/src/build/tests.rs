@@ -184,11 +184,12 @@ impl Driver {
         assert!(
             out.ui.is_none() && out.request.is_none() && out.import.is_none() && out.cue.is_none()
         );
+        self.page.presented();
     }
 
     fn key(&mut self, key: Key, shift: bool, raw: egui::Key) -> Output {
         assert!(self.page.intent(&tap(&mut self.game, key, shift)));
-        self.draw(vec![Raw::Key {
+        let out = self.draw(vec![Raw::Key {
             key: raw,
             physical_key: None,
             pressed: true,
@@ -197,7 +198,14 @@ impl Driver {
                 shift,
                 ..Default::default()
             },
-        }])
+        }]);
+        // key 模拟宿主已接受该帧，丢帧测试另用 draw 分开布局与交付。
+        if out.ui.is_some() {
+            self.page.reset();
+        } else {
+            self.page.presented();
+        }
+        out
     }
 
     fn hit(&self, button: Button) -> Option<Rect> {
@@ -292,7 +300,10 @@ fn focus_edit_scroll_and_leave() {
     assert!(d.hit(cancel).unwrap().is_positive());
     let out = d.click(cancel);
     assert_eq!(out.ui.unwrap().panel, Panel::None);
-    assert!(out.request.is_none() && d.page.selection.is_none());
+    assert!(out.request.is_none() && d.page.selection.is_some());
+    assert_eq!(d.page.tank().unwrap().diameter, 4);
+    d.page.reset();
+    assert!(d.page.selection.is_none());
     d.idle();
     let out = d.key(Key::Tab, false, egui::Key::Tab);
     assert_eq!(out.ui.unwrap().panel, Panel::Inventory);
@@ -325,6 +336,64 @@ fn revision_target_scope_and_blur_drop_old_press() {
     };
     assert!(!d.page.prepare(d.sample.clone(), &mut raw));
     assert!(raw.events.is_empty() && d.page.selection.is_none());
+}
+
+#[test]
+fn leave_only_proposes_a_destination_and_keeps_pending_import() {
+    let mut d = Driver::sample(Kind::Column);
+    let import = d.click(Button::Import).import.unwrap();
+    let pending = d.page.pending.unwrap();
+    for (key, panel) in [(Key::Escape, Panel::None), (Key::Tab, Panel::Inventory)] {
+        assert!(d.page.intent(&tap(&mut d.game, key, false)));
+        let out = d.draw(vec![]);
+        assert_eq!(out.ui.unwrap().panel, panel);
+        d.page.discard_unpresented(false);
+        assert_eq!(d.page.pending, Some(pending));
+        assert_eq!(d.page.selection, d.sample);
+        d.idle();
+    }
+    let reply = import.failed(std::io::Error::other("模拟读取失败"));
+    assert!(matches!(
+        reply.dispatch(&mut d.page, &mut d.game),
+        Err(ImportError::File(_))
+    ));
+    assert!(d.page.pending.is_none() && d.page.notice.contains("模拟读取失败"));
+}
+
+#[test]
+fn dropped_press_and_queued_enter_do_not_pair_or_replay() {
+    let mut d = Driver::sample(Kind::Column);
+    let pos = d.press(Button::Import);
+    d.page.discard_unpresented(false);
+    let release = d.draw(vec![pointer(pos, false)]);
+    assert!(release.import.is_none() && release.cue.is_none());
+    d.idle();
+    let _ = d.key(Key::F6, false, egui::Key::F6);
+    assert_eq!(d.page.controls.focus, Some(Button::Import));
+    assert!(d.page.intent(&tap(&mut d.game, Key::Enter, false)));
+    assert!(d.page.intent(&tap(&mut d.game, Key::Escape, false)));
+    let leave = d.draw(vec![]);
+    assert!(leave.import.is_none() && leave.ui.unwrap().panel == Panel::None);
+    d.page.discard_unpresented(false);
+    d.idle();
+    // 新一批 Enter 仍作用于此前实际呈现的导入按钮。
+    assert!(d.page.intent(&tap(&mut d.game, Key::Enter, false)));
+    let first = d.draw(vec![]).import.unwrap();
+    d.page.discard_unpresented(true);
+    d.idle();
+    let retry = d.click(Button::Import).import.unwrap();
+    let stale = first.failed(std::io::Error::other("过期"));
+    assert!(matches!(
+        stale.dispatch(&mut d.page, &mut d.game),
+        Err(ImportError::Build(CommandError::Stale))
+    ));
+    assert!(d.page.pending.is_some());
+    let result = retry.failed(std::io::Error::other("新请求"));
+    assert!(matches!(
+        result.dispatch(&mut d.page, &mut d.game),
+        Err(ImportError::File(_))
+    ));
+    assert!(d.page.pending.is_none() && d.page.notice.contains("新请求"));
 }
 
 #[test]

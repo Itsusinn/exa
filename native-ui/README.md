@@ -154,8 +154,9 @@ CPU 测试通过离线快照和生产投影检查按钮票据、旧报价、焦�
 1. 每个控制器持有 `build::Specs` 和 `build::Hints`，均用默认值初始化。收到世界中的 B 意图时立即调用 `Specs::open(&game, &intent)`，仅对返回的 `Some(ui)` 同步 `game.set_ui(ui)`，接收全部 Effects。已经处理的 `intent.inventory` 不再投递。B 页保留 `Focus::Control`，数字编辑由 egui 接收文本，切换输入法状态时不要更换控制器作用域。
 2. 打开后逐条传递 `page.intent(&intent)`，首次布局前同批的 Esc 或 Tab 也要在桌面记住。鼠标、文本和收页当批事件不传给世界。失焦、换页、断线、换代时调用 `page.reset()`，清空旧输入，作废待回传的文件任务。
 3. 每帧用单调时间调用 `hints.update(&game, view.panel, now)`，将非空的 `hud::Hint` 交给 `view.hint`。铺管优先，空值留给通用准星。未公开阶段的回执只显示三秒中性反馈。B 页先调用 `page.begin(&game, &mut raw, settings.ui_sound)`，再调用 HUD 的 `begin`。在 `Menu::run_with` 的每遍世界回调中，仅当 `hud_pass.show(ui)` 返回 `Some(area)` 时调用 `pass.show(ui, area)`。
-4. 结束后只调用一次 `pass.finish(&ctx)`。核对菜单、焦点、`out.scope`、`out.consumed` 和 `out.error`，一次操作只播放一次 `out.cue`。收页同步 `out.ui`。应用时在下一次布局前消费 `request.dispatch(&mut page, &mut game)`，成功才同步返回的 Ui。丢弃未呈现的请求，不能换用新作用域再次提交。
+4. 结束后只调用一次 `pass.finish(&ctx)`。核对菜单、焦点、`out.scope`、`out.consumed` 和 `out.error`。呈现成功后才播放一次 `out.cue`、派发请求。离页目标由 `out.ui` 给出，宿主接受离页时同步控制器并调用 `page.reset()`。应用规格调用 `request.dispatch(&mut page, &mut game)`，成功才同步返回的 Ui。仍在本页时，即使只有按下而没有请求，也要调用 `page.presented()` 记录焦点和按钮范围。
 5. 把 `out.import` 和启动时的 `Paths` 副本交给单个后台任务，调用 `import.read(&paths)` 读取 `paths.column_design`。启动失败用 `import.failed(error)` 回传。先处理本帧离页，再在帧间非阻塞地接收并消费一次 `reply.dispatch(&mut page, &mut game)`。仅对当前页面回交，不因读盘等待阻塞绘制或退出。用返回的 `Result` 判断导入结果。
+6. 丢帧且仍在本页时，放弃这帧的请求和声音，在下一次 `intent` 或 `begin` 之前调用一次 `page.discard_unpresented(unsubmitted_import)`。仅当本帧产生了未派发的 `out.import` 时传 `true`。保留尺寸草稿和此前已受理的读取，清除未呈现的按下和激活，恢复上次呈现的焦点与按钮范围。
 
 ### B 页定向验证
 
