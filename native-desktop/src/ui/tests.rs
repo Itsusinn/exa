@@ -20,6 +20,17 @@ use winit::{
     keyboard::{Key as Logical, ModifiersState, NamedKey},
 };
 
+impl Status {
+    /// 仅 CPU 测试允许缺字框。保留生产主题和控件，其他初始化错误仍须失败。
+    pub(crate) fn install_for_layout_test(&mut self) {
+        if let Err(error) = self.install() {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+            eprintln!("本次仅检查交互与布局，不验收字形。{error}");
+            theme::style(&self.context);
+        }
+    }
+}
+
 struct Forbidden;
 impl Pointer for Forbidden {
     fn grab(&self) -> Result<(), String> {
@@ -66,8 +77,8 @@ impl Driver {
         if start.launch.mode != Launch::Demo {
             assert!(game.set_identity_path(root.join("identity")));
         }
-        let status = Status::new(&start, settings, Mode::Virtual);
-        theme::fonts::install_windows(&status.context).unwrap();
+        let mut status = Status::new(&start, settings, Mode::Virtual);
+        status.install_for_layout_test();
         let mut controls = Controls::new(game, Mode::Virtual, status);
         controls.focus(true, &Forbidden);
         let mut driver = Self {

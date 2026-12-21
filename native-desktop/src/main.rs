@@ -48,6 +48,12 @@ fn main() -> Result<()> {
         Mode::Native
     };
     let (game, settings) = Controller::open(&launch, mode)?;
+    #[cfg(feature = "window-check")]
+    let game = {
+        let mut game = game;
+        check.configure(&mut game)?;
+        game
+    };
     let mut ui = ui::Status::new(&launch, settings, mode);
     ui.install()?;
     let events = EventLoop::new()?;
@@ -169,6 +175,12 @@ impl App {
     }
 
     fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
+        #[cfg(feature = "window-check")]
+        if let Some(check) = self.check.as_mut().filter(|check| check.is_menu()) {
+            let count = self.gpu.as_ref().context("缺少图形设备")?.count;
+            self.closing |= check.menu_presented(window, &mut self.controls, &frame, ui, count)?;
+            return Ok(());
+        }
         self.closing |= self.controls.finish_ui(
             ui.output,
             ui.menu_drawn,

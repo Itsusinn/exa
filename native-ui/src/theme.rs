@@ -29,7 +29,8 @@ pub fn pixels_per_point(scale: UiScale, [width, height]: [u32; 2], dpi: f32) -> 
     dpi.max(0.5) * fit.clamp(0.8, 1.) * scale.factor(width, height)
 }
 
-pub(crate) fn style(ctx: &Context) {
+/// 仅应用布局和配色，供无系统字体的 CPU 交互测试复用。实窗仍须先安装中文字体。
+pub fn style(ctx: &Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.global_style_mut(|s| {

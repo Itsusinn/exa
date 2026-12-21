@@ -6,6 +6,7 @@ use anyhow::{bail, ensure, Context, Result};
 use exa_desktop::Scene;
 use exa_native_client::{Controller, Flow};
 use exa_native_renderer::gpu::{Faults, Renderer, DEPTH};
+use exa_native_renderer::landscape::Landscape;
 use exa_native_ui::painter::Painter;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use wgpu::{self as w, CurrentSurfaceTexture as Current, TextureUsages as Usage};
@@ -21,6 +22,7 @@ pub struct Graphics {
     depth: Option<w::TextureView>,
     faults: Faults,
     renderer: Renderer,
+    landscape: Option<(Landscape, Instant)>,
     painter: Painter,
     retries: u32,
     pub count: u64,
@@ -33,6 +35,8 @@ pub struct Shot {
 
 #[derive(Debug)]
 pub struct Presented {
+    #[cfg(feature = "window-check")]
+    pub landscape_seconds: Option<f32>,
     pub flow: Flow,
     pub saved: bool,
     pub size: [u32; 2],
@@ -90,6 +94,7 @@ impl Graphics {
             depth: None,
             faults,
             renderer,
+            landscape: None,
             retries: 0,
             count: 0,
         })
@@ -198,8 +203,11 @@ impl Graphics {
                 terrain.coverage()
             );
         }
-        let solid = if let Some(camera) = camera {
-            self.renderer
+        // 世界相机优先，包括暂停和游戏内设置。进场即释放菜单的阴影、反射和多采样附件。
+        let (solid, _landscape_seconds) = if let Some(camera) = camera {
+            self.landscape = None;
+            let draws = self
+                .renderer
                 .encode(
                     &mut encoder,
                     &color,
@@ -207,10 +215,22 @@ impl Graphics {
                     camera,
                     size,
                 )?
-                .solid
+                .solid;
+            (draws, None)
         } else {
-            overlay.background(&mut encoder, &color);
-            0
+            if self.landscape.is_none() {
+                let scene = Landscape::new(&self.device, &self.queue, self.config.format)?;
+                self.landscape = Some((scene, Instant::now()));
+            }
+            let (scene, start) = self.landscape.as_mut().context("缺少河谷资源")?;
+            let motion = overlay.file.values.motion;
+            let seconds = if motion {
+                start.elapsed().as_secs_f32()
+            } else {
+                0.
+            };
+            scene.encode(&mut encoder, &color, size, seconds, motion)?;
+            (0, Some(seconds))
         };
         let ui = overlay.draw(
             game.frame(),
@@ -247,6 +267,8 @@ impl Graphics {
         }
         Ok(Some((
             Presented {
+                #[cfg(feature = "window-check")]
+                landscape_seconds: _landscape_seconds,
                 flow,
                 saved,
                 size,

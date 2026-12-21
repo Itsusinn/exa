@@ -8,30 +8,17 @@ use wgpu as w;
 pub(crate) struct Overlay {
     pub output: Output,
     pub menu_drawn: bool,
+    #[cfg(feature = "window-check")]
+    pub page: exa_native_client::input::Panel,
+    #[cfg(feature = "window-check")]
+    pub focus: Option<&'static str>,
+    #[cfg(feature = "window-check")]
+    pub scale: exa_native_client::settings::UiScale,
+    #[cfg(feature = "window-check")]
+    pub layout: crate::check::menu::Layout,
 }
 
 impl Status {
-    /// 独立的菜单背景入口，与世界场景共用表面、编码器和提交。
-    pub fn background(&self, encoder: &mut w::CommandEncoder, color: &w::TextureView) {
-        let _pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-            color_attachments: &[Some(w::RenderPassColorAttachment {
-                view: color,
-                depth_slice: None,
-                resolve_target: None,
-                ops: w::Operations {
-                    load: w::LoadOp::Clear(w::Color {
-                        r: 0.028,
-                        g: 0.056,
-                        b: 0.072,
-                        a: 1.,
-                    }),
-                    store: w::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-    }
-
     pub fn draw(
         &mut self,
         frame: Frame<'_>,
@@ -41,11 +28,31 @@ impl Status {
         size: [u32; 2],
         dpi: f64,
     ) -> Result<Overlay> {
+        // 控件可在 run 内切页。保留布局入口状态，字形在 paint 消费前读取。
+        #[cfg(feature = "window-check")]
+        let (page, focus, scale) = (
+            self.menu.panel(),
+            self.menu.focused_label(),
+            self.file.values.scale,
+        );
         let mut output = self.run(&frame, size, dpi);
         let menu_drawn = matches!(frame.flow, Flow::Home | Flow::Entering)
             && output.consumed
             && !output.full.shapes.is_empty();
+        #[cfg(feature = "window-check")]
+        let layout = crate::check::menu::Layout::inspect(&output);
         painter.paint(&self.context, &mut output.full, encoder, color)?;
-        Ok(Overlay { output, menu_drawn })
+        Ok(Overlay {
+            output,
+            menu_drawn,
+            #[cfg(feature = "window-check")]
+            page,
+            #[cfg(feature = "window-check")]
+            focus,
+            #[cfg(feature = "window-check")]
+            scale,
+            #[cfg(feature = "window-check")]
+            layout,
+        })
     }
 }

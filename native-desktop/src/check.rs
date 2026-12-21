@@ -1,4 +1,6 @@
 //! 仅 window-check 构建。虚拟事件从同一 Controls 入口进入，不写系统输入队列。
+pub(crate) mod menu;
+
 use crate::{
     controls::{Controls, SystemPointer},
     gpu::{Presented, Shot},
@@ -37,17 +39,27 @@ pub struct Check {
     start: Instant,
     pub deadline: Instant,
     stage: Stage,
+    menu: Option<menu::Driver>,
+}
+
+fn menu_mode(flag: Option<&std::ffi::OsStr>, args: &[std::ffi::OsString]) -> Result<bool> {
+    match (flag, args) {
+        (None, [arg]) if arg == "--demo" => Ok(false),
+        (Some(value), []) if value == "1" => Ok(true),
+        _ => anyhow::bail!("验收只接受独立的 --demo 或无参数菜单模式"),
+    }
 }
 
 impl Check {
     pub fn open(start: Instant) -> Result<Self> {
         let path = env::var_os("EXA_R10_WINDOW_CHECK").context("验收需要独立输出目录")?;
         let desktop = isolation::verify()?;
-        ensure!(
-            env::args_os().skip(1).eq([std::ffi::OsStr::new("--demo")]),
-            "验收仅接受 --demo"
-        );
+        let menu = menu_mode(
+            env::var_os("EXA_R10_NATIVE_MENU").as_deref(),
+            &env::args_os().skip(1).collect::<Vec<_>>(),
+        )?;
         let out = fresh_output(Path::new(&path))?;
+        let menu = menu.then(|| menu::Driver::open(&out)).transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
         let mut check = Self {
             out,
@@ -55,18 +67,34 @@ impl Check {
             start,
             deadline: start + Duration::from_secs(90),
             stage: Stage::First,
+            menu,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(menu) = &self.menu {
+            return Ok(menu.startup());
+        }
         Ok(Startup::resolve(
             ["--demo"],
             &self.out,
             Some(&self.out),
             |key| (key == "EXA_SAVE_PATH").then(|| self.out.join("world.bin").into_os_string()),
         )?)
+    }
+
+    pub fn is_menu(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn configure(&self, game: &mut exa_native_client::Controller) -> Result<()> {
+        if self.is_menu() {
+            let user = self.out.parent().context("缺少运行目录")?.join("user");
+            ensure!(game.set_identity_path(user.join("client.uuid")));
+        }
+        Ok(())
     }
 
     pub fn adapter(&mut self, info: wgpu::AdapterInfo) -> Result<()> {
@@ -95,10 +123,13 @@ impl Check {
     }
 
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
-        let name = match self.stage {
-            Stage::First => "before.png",
-            Stage::Resizing if size == RESIZED => "after.png",
-            _ => return None,
+        let name = match &self.menu {
+            Some(menu) => menu.shot(size)?,
+            None => match self.stage {
+                Stage::First => "before.png",
+                Stage::Resizing if size == RESIZED => "after.png",
+                _ => return None,
+            },
         };
         Some(Shot {
             path: self.out.join(name),
@@ -190,7 +221,7 @@ impl Check {
     pub fn finish(&mut self, controls: &Controls, count: u64) -> Result<()> {
         let f = controls.game.frame();
         ensure!(
-            matches!(self.stage, Stage::Exit)
+            (self.is_menu() || matches!(self.stage, Stage::Exit))
                 && f.flow == Flow::Exited
                 && !f.shutdown_pending
                 && !f.local_running
@@ -198,13 +229,27 @@ impl Check {
         );
         ensure!(Instant::now() < self.deadline);
         let desktop = isolation::verify()?;
-        let report = json!({"passed":true,"desktop":desktop,"controller":"Exited",
+        let mut report = json!({"passed":true,"desktop":desktop,"controller":"Exited",
             "presented":count,"readbacks":["before.png","after.png"],"system_input":false,
             "scanout_verified":false,"elapsed_ms":self.start.elapsed().as_millis()});
+        if let Some(menu) = &self.menu {
+            menu.report(controls, &self.out, &mut report)?;
+        }
         self.log(report.clone())?;
         serde_json::to_writer_pretty(File::create_new(self.out.join("result.json"))?, &report)?;
         Ok(())
     }
+}
+
+#[test]
+fn menu_and_demo_are_mutually_exclusive() {
+    let demo = ["--demo".into()];
+    assert!(!menu_mode(None, &demo).unwrap());
+    assert!(menu_mode(Some("1".as_ref()), &[]).unwrap());
+    assert!(menu_mode(None, &[]).is_err());
+    assert!(menu_mode(Some("1".as_ref()), &demo).is_err());
+    assert!(menu_mode(Some("0".as_ref()), &[]).is_err());
+    assert!(menu_mode(Some("1".as_ref()), &["--connect".into()]).is_err());
 }
 
 fn horizontal(a: [f32; 3], b: [f32; 3]) -> f32 {
