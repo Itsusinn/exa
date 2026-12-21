@@ -323,6 +323,23 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 实测 `1797887911126`，玩家 1 取得木板，玩家 2 重新检查后上车，输入确认从 126 到 178，待确认项清零。两端停车位置均为 [16.5, 7, 15.112501]，下车后修订 51。服务端只读复核前后 40 项清单一致。覆盖本机 TLS QUIC 和 1280×800、1 倍缩放的 CPU 布局，未覆盖弱网及双实窗。
 
+### 双进程地面拾取与分页边界
+
+[双客户端测试](src/ui/world/tests/station/workshop/drops.rs)用本机独立服务端、两个桌面测试进程和虚拟输入。[存档布置及复核](../server/src/voxel/personal/tests/workshop/drops.rs)限本树 `target/m9t-world-<编号>`，使用平地和两名独立生存角色。清空 `RUSTC_WRAPPER`，设置本树 `CARGO_TARGET_DIR` 和全新正十进制 i64 编号 `EXA_PICKUP_RUN`。先设 `EXA_PICKUP_COUNT=1026`，再用新编号和 `100000` 重走。独占本地回环和 Cargo，逐条串行，每条测试须恰好通过一项。只有前一阶段成功退出并释放世界和两份身份锁后才能读档和重启。失败保留现场并换新编号。
+
+```powershell
+cargo +stable build --offline --locked --jobs 2 -p exa-server --bin exa-server
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::drops::prepare_drops -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::drops::drops_live -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::drops::stopped_drops -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::drops::drops_reopen -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::drops::stopped_drops -- --ignored --exact --test-threads=1 --nocapture
+```
+
+- 编号 `1797893007238` 中，拾取者两次按 G，先取绷带再取石头。双方在第 52、55 拍看到 1025、1024 件。分组从 4 减到 3，随后全部切回独立实例。
+- 编号 `1797893031682` 中，十万件分四种高度，含两个共用回退模型的旧名称及最大 u32 编号。第 56 拍双方均只移除编号 1，绷带批次末件移至首位，其余顺序按权威列表核对。拾取者绷带从 2 份增到 3 份，旁观者不变。
+- 两轮均[逐行对照](src/ui/world/tests/station/workshop/drops/check.rs)物品名、编号、位置与渲染索引。两端断线清空后重连，库存修订归零、原候选失效。重启使用新证书，两次停服分别读档并核对物品和背包。本项止于 CPU 投影，未测实窗帧率、设备上传或弱网。
+
 ### 双进程失温、遗物救援与继任
 
 沿用上节的独立服务端构建和隔离环境，用新编号逐条执行，每步应恰好通过一项。两个测试客户端由父测试启动，不单独调用 `rescue_participant`。

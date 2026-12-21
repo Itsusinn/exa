@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 mod audit;
 mod contest;
+mod drops;
 mod relief;
 mod rescue;
 
