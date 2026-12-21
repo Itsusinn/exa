@@ -1,4 +1,4 @@
-//! Validated camera tracks and ordered world facts. See the crate README for v1/v2.
+//! Validated camera tracks and ordered world facts.
 //! No clock, world mutation, renderer, I/O or readback is owned here.
 
 pub mod coverage;
@@ -20,6 +20,7 @@ pub const R6_SEED: u64 = 12345;
 pub const R6_STRIDES: [u8; 6] = [1, 2, 4, 8, 16, 32];
 /// A recorded wire layout, independent of the current login version.
 pub const V2_PROTOCOL: u32 = 36;
+pub const V3_PROTOCOL: u32 = 37;
 
 mod decimal {
     use serde::{de::Error, Deserialize, Deserializer, Serializer};
@@ -122,17 +123,21 @@ fn check_identity(data: &Recording) -> Result<(), String> {
         1 if data.commit.as_deref() == Some(R6_COMMIT)
             && data.collector_sha256.is_none()
             && data.protocol == R6_PROTOCOL => {}
-        2 if data.commit.is_none()
-            && data.collector_sha256.as_deref().is_some_and(valid_digest)
-            && data.protocol == V2_PROTOCOL
-            && data.snapshot.source == Source::Capture
-            && data.snapshot.mode == GameMode::Sandbox
-            && data.snapshot.seed == R6_SEED
-            && data
-                .snapshot
-                .id
-                .strip_prefix("sha256-")
-                .is_some_and(valid_digest) => {}
+        2 | 3
+            if data.commit.is_none()
+                && data.collector_sha256.as_deref().is_some_and(valid_digest)
+                && matches!(
+                    (data.version, data.protocol),
+                    (2, V2_PROTOCOL) | (3, V3_PROTOCOL)
+                )
+                && data.snapshot.source == Source::Capture
+                && data.snapshot.mode == GameMode::Sandbox
+                && data.snapshot.seed == R6_SEED
+                && data
+                    .snapshot
+                    .id
+                    .strip_prefix("sha256-")
+                    .is_some_and(valid_digest) => {}
         _ => {
             return Err(format!(
                 "unsupported replay identity v{} (protocol {})",

@@ -5,7 +5,7 @@ fn legacy_ground_slice_and_new_session_have_disjoint_storage() {
     let mut c = Client3d::default();
     let mut legacy = Packet::new(1, 0).sandbox();
     legacy.world.items = ground_rows(3);
-    c.apply(ServerMessage::World3d(legacy.world));
+    c.apply_legacy_snapshot(legacy.world);
     assert!(c.online().is_none());
     assert_eq!(c.ground_items().len(), 3);
     assert_eq!(c.ground_items().as_ptr(), c.items.as_ptr());
@@ -364,5 +364,76 @@ fn wrong_board_echo_or_bad_seat_never_authorizes_a_switch() {
             Some(&request)
         );
         assert!(c.online().unwrap().prediction().is_none());
+    }
+}
+
+fn message(packet: Packet) -> ServerMessage {
+    ServerMessage::World3d(Box::new(exa_protocol::frontier::world::WorldFrame {
+        snapshot: packet.world,
+        frontier: packet.frontier,
+        ground: packet.update,
+    }))
+}
+
+#[test]
+fn online_dispatch_publishes_only_the_complete_world_from_this_connection() {
+    let mut c = Client3d::default();
+    c.begin_online(SOURCE, ME, VIEW).unwrap();
+    let sync = ServerMessage::ClockSync {
+        mode: Sandbox,
+        clock: WorldClock::default(),
+    };
+    for aux in [sync, ServerMessage::ItemCatalog(catalog()), chunk([0; 3])] {
+        assert_eq!(c.receive_online(SOURCE, aux), Ok(None));
+    }
+    let rows = ground_rows(INLINE_LIMIT + 1);
+    let page = ServerMessage::GroundPage(GroundPage::from_slice(ME, 47, &rows, 0).unwrap());
+    let mut packet = Packet::new(47, 3).sandbox();
+    packet.update = GroundUpdate::Paged { total: rows.len() };
+    let frame = message(packet);
+    assert_eq!(
+        c.receive_online(SOURCE - 1, page.clone()),
+        Err(Error::WrongSource)
+    );
+    assert_eq!(c.receive_online(SOURCE, page), Ok(None));
+    assert_eq!(
+        c.receive_online(SOURCE - 1, frame.clone()),
+        Err(Error::WrongSource)
+    );
+    c.apply(frame.clone());
+    c.apply_legacy_snapshot(Packet::new(48, 9).sandbox().world);
+    assert!(c.ground_items().is_empty());
+    assert_eq!(c.online().unwrap().tick(), None);
+    assert!(!c.ready);
+    assert_eq!(c.last_ack(), 0);
+
+    let effect = c.receive_online(SOURCE, frame).unwrap().unwrap();
+    assert!(effect.ground_changed);
+    assert_eq!(c.online().unwrap().tick(), Some(47));
+    assert_eq!(c.last_ack(), 3);
+    assert_eq!(c.ground_items(), rows);
+    c.apply_legacy_snapshot(Packet::new(48, 10).sandbox().world);
+    assert_eq!(c.last_ack(), 3);
+    assert_eq!(c.ground_items(), rows);
+}
+
+#[test]
+fn neither_an_untagged_world_nor_an_auxiliary_message_can_skip_ground_checks() {
+    let mut c = Client3d::default();
+    let msg = message(Packet::new(1, 0).sandbox());
+    c.apply(msg.clone());
+    assert!(!c.ready && c.online().is_none());
+    assert_eq!(c.receive_online(SOURCE, msg.clone()), Err(Error::NoWelcome));
+    let rows = ground_rows(INLINE_LIMIT + 1);
+    let page = ServerMessage::GroundPage(GroundPage::from_slice(ME, 2, &rows, 0).unwrap());
+    for invalid in [page, msg] {
+        let mut c = client(Sandbox);
+        let _ = Packet::new(1, 0).sandbox().adopt(&mut c);
+        assert_eq!(c.receive_aux(SOURCE, invalid), Err(Error::Login));
+        assert!(c.online().unwrap().failed());
+        let next = message(Packet::new(2, 0).sandbox());
+        assert_eq!(c.receive_online(SOURCE, next), Err(Error::Failed));
+        assert_eq!(c.online().unwrap().tick(), Some(1));
+        assert!(c.ground_items().is_empty());
     }
 }

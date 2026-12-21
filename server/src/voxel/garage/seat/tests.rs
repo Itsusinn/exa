@@ -62,6 +62,14 @@ fn world() -> (VoxelWorld, Peer) {
     (w, rx)
 }
 
+impl VoxelWorld {
+    pub(crate) fn seat_command_fixture() -> (Self, Peer, VehicleTarget) {
+        let (w, peer) = world();
+        let car = target(&w);
+        (w, peer, car)
+    }
+}
+
 fn target(w: &VoxelWorld) -> VehicleTarget {
     VehicleTarget {
         id: 1,

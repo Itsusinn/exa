@@ -120,8 +120,14 @@ fn mismatched_seat_life_or_invalid_start_never_acknowledges_or_walks() {
             }
         }
         let body = p.body;
-        w.tick();
-        let snapshot = frame(&mut rx);
+        let snapshot = if case < 3 {
+            let snapshot = w.rejected_step(1);
+            assert!(rx.is_empty());
+            snapshot
+        } else {
+            w.tick();
+            frame(&mut rx)
+        };
         assert_eq!(snapshot.seq, 0);
         assert_eq!(snapshot.body, body);
         assert_eq!(w.players[&1].inputs.inbox[0], (1, gas()));

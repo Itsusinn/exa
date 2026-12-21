@@ -89,8 +89,12 @@ fn clear_warehouse(world: &mut VoxelWorld) -> Result<()> {
                 ..Default::default()
             },
         )?;
-        world.tick();
-        while rx.try_recv().is_ok() {}
+        // Offline, unarmed visitor, deliberately absent from the two saved profiles.
+        // Settle the real combat loop and require publication to reject the guest.
+        assert!(world.rejected_step(visitor).survival.is_some());
+        while let Ok(message) = rx.try_recv() {
+            assert!(!matches!(message, ServerMessage::World3d(_)));
+        }
     }
     assert_eq!(hits, [30, 20, 10]);
     assert!(world.players[&visitor].hp > 0);
@@ -136,7 +140,8 @@ fn warehouse_fight_precedes_dehydration_fixture() -> Result<()> {
             assert_eq!(p.uuid, Some([role; 16]));
             let mut snapshots = 0;
             while let Ok(message) = rx.try_recv() {
-                if let ServerMessage::World3d(snapshot) = message {
+                if let ServerMessage::World3d(world_frame) = message {
+                    let snapshot = world_frame.snapshot;
                     snapshots += 1;
                     assert_eq!(snapshot.hp, p.hp);
                     assert_eq!(snapshot.inventory, p.inventory);

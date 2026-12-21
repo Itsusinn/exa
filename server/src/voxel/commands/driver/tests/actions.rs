@@ -8,7 +8,8 @@ fn driving_ticks_keep_acknowledgements_and_seat_through_spawn_and_claim_rejectio
         w.tick();
         let mut world = None;
         while let Ok(message) = peer.try_recv() {
-            if let ServerMessage::World3d(snapshot) = message {
+            if let ServerMessage::World3d(world_frame) = message {
+                let snapshot = world_frame.snapshot;
                 assert!(world.replace(snapshot).is_none());
             }
         }

@@ -36,8 +36,8 @@ pub enum NeedsAction {
     },
 }
 
-// v35 peers cannot validate the vehicle part IDs in the login catalog.
-pub const PROTOCOL_VERSION: u32 = 36;
+// v35/v36 World3d carries a bare snapshot. Require an exact login match.
+pub const PROTOCOL_VERSION: u32 = 37;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -68,6 +68,11 @@ pub enum ClientMessage {
     NewCharacter {
         generation: u32,
     },
+    // Independent streams. Dispatch with the authenticated connection ID.
+    // Recheck ranges, current life and replay order before applying intent.
+    Vehicle(crate::vehicle::VehicleRequest),
+    Community(crate::community::Request),
+    Tracking(crate::frontier::private::PageRequest),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,7 +109,8 @@ pub enum ServerMessage {
         origin: [i32; 3],
         blocks: Vec<u8>,
     },
-    World3d(crate::Snapshot3d),
+    /// Adopt all three parts together after session and world checks.
+    World3d(Box<crate::frontier::world::WorldFrame>),
     Error {
         code: u32,
         text: String,
@@ -116,10 +122,26 @@ pub enum ServerMessage {
         revision: u64,
         devices: Vec<crate::EquipmentSnapshot>,
     },
+    /// Stage in order until World3d confirms the same recipient, tick and total.
+    GroundPage(crate::frontier::ground::GroundPage),
+}
+
+// Test-only subset of the shared v35/v36 external tags. Keep the original
+// snapshot layout for size comparisons and sequential capture reads.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum V36Message {
+    World3d(crate::Snapshot3d),
+    ClockSync {
+        mode: crate::GameMode,
+        clock: crate::WorldClock,
+    },
 }
 
 #[cfg(test)]
 mod tests {
+    mod v37;
+
     use super::*;
     use serde::de::DeserializeOwned;
     use std::fmt::Debug;
@@ -135,7 +157,7 @@ mod tests {
 
     #[test]
     fn client_session_messages() {
-        assert_eq!(PROTOCOL_VERSION, 36);
+        assert_eq!(PROTOCOL_VERSION, 37);
         roundtrip(NeedsAction::StartRest);
         roundtrip(NeedsAction::Bandage {
             part: crate::BodyPart::LeftArm,

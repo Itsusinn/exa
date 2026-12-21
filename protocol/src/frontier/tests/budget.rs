@@ -2,7 +2,7 @@
 //! establish support, spawn feasibility, line of sight or a full wire budget.
 
 use super::*;
-use crate::{Body, CharacterLife, ServerMessage, Snapshot3d, SurvivalSnapshot};
+use crate::{messages::V36Message, Body, CharacterLife, Snapshot3d, SurvivalSnapshot};
 use exa_codec::frame::MAX_BODY;
 
 const PLAYERS: usize = 16;
@@ -114,7 +114,7 @@ fn compact_scene_and_temporary_world_pair_fit_body_sample() {
         .unwrap();
     assert_eq!(pair.len(), 1 + outer + public);
 
-    let message = ServerMessage::World3d(snapshot);
+    let message = V36Message::World3d(snapshot);
     let wrapped = rmp_serde::to_vec(&(&message, &scene)).unwrap().len();
     for (label, bytes) in [
         ("PublicScene", public),

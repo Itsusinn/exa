@@ -500,6 +500,7 @@ mod tests {
     fn sandbox_ignores_even_extreme_exposure() {
         let (mut w, _rx) = fixture();
         w.mode = GameMode::Sandbox;
+        w.frontier.roster = None; // A sandbox has no survival roster.
         w.terrain.set([28, 6, 32], SNOW);
         for _ in 0..60 {
             w.tick();

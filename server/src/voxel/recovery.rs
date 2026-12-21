@@ -290,6 +290,7 @@ mod tests {
         );
         p.start_rest(2).unwrap();
         w.tick = 59;
+        w.restart_inline_after_skip();
         w.tick();
         let frozen = w.players[&1].recovery;
         assert!(w.awaiting_successor(1) && w.players[&1].rest.is_none());

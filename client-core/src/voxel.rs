@@ -267,55 +267,52 @@ impl Client3d {
                     }
                 }
             }
-            ServerMessage::PipeRouteReply(reply) => {
-                if reply.valid() {
-                    self.pipe_reply = Some(reply);
-                }
+            ServerMessage::PipeRouteReply(reply) if reply.valid() => {
+                self.pipe_reply = Some(reply);
             }
-            ServerMessage::AssemblyReport(report) => {
-                if report.valid() {
-                    self.assembly_reply = Some(report);
-                }
+            ServerMessage::AssemblyReport(report) if report.valid() => {
+                self.assembly_reply = Some(report);
             }
-            ServerMessage::Distillation(reply) => {
-                if reply.valid() {
-                    self.distillation_reply = Some(reply);
-                }
-            }
-            ServerMessage::World3d(mut s) => {
-                if s.seq < self.last_ack || !self.validate_survival(&mut s) {
-                    return;
-                }
-                /* Keep stale snapshots out of both the verified FIFO and the world update.
-                 * Origin Rust: if s.seq < self.last_ack {
-                 *     return;
-                 * }
-                 * if self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life) {
-                 *     self.pending.clear();
-                 *     if self.ready {
-                 *         self.spawn_rotation = [0.0, -0.1];
-                 *     }
-                 * }
-                 * self.survival = s.survival;
-                 * self.last_ack = s.seq;
-                 * while self.pending.front().is_some_and(|(seq, _)| *seq <= s.seq) {
-                 *     self.pending.pop_front();
-                 * }
-                 */
-                let changed =
-                    self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life);
-                if !inputs::acknowledge(&mut self.pending, &mut self.last_ack, s.seq, changed) {
-                    return;
-                }
-                if changed && self.ready {
-                    self.spawn_rotation = [0.0, -0.1];
-                }
-                self.items = std::mem::take(&mut s.items);
-                self.publish_snapshot(s);
+            ServerMessage::Distillation(reply) if reply.valid() => {
+                self.distillation_reply = Some(reply);
             }
             _ => {}
         }
     }
+
+    /// Bare snapshots belong to offline demos and historical recordings only.
+    /// A live model must receive the full frame from its bound connection.
+    pub fn apply_legacy_snapshot(&mut self, mut s: Snapshot3d) {
+        if self.online.is_some() || s.seq < self.last_ack || !self.validate_survival(&mut s) {
+            return;
+        }
+        /* Keep stale snapshots out of both the verified FIFO and the world update.
+         * Origin Rust: if s.seq < self.last_ack {
+         *     return;
+         * }
+         * if self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life) {
+         *     self.pending.clear();
+         *     if self.ready {
+         *         self.spawn_rotation = [0.0, -0.1];
+         *     }
+         * }
+         * self.survival = s.survival;
+         * self.last_ack = s.seq;
+         * while self.pending.front().is_some_and(|(seq, _)| *seq <= s.seq) {
+         *     self.pending.pop_front();
+         * }
+         */
+        let changed = self.survival.as_ref().map(|v| v.life) != s.survival.as_ref().map(|v| v.life);
+        if !inputs::acknowledge(&mut self.pending, &mut self.last_ack, s.seq, changed) {
+            return;
+        }
+        if changed && self.ready {
+            self.spawn_rotation = [0.0, -0.1];
+        }
+        self.items = std::mem::take(&mut s.items);
+        self.publish_snapshot(s);
+    }
+
     fn publish_snapshot(&mut self, s: Snapshot3d) {
         self.survival = s.survival;
         self.body = s.body;
@@ -806,7 +803,7 @@ mod tests {
             (23.78..23.81).contains(&predicted.position[2]),
             "{predicted:?}"
         );
-        m.apply(ServerMessage::World3d(Snapshot3d {
+        m.apply_legacy_snapshot(Snapshot3d {
             survival: None,
             seq: 0,
             body: start,
@@ -818,7 +815,7 @@ mod tests {
             log: vec![],
             container: None,
             container_error: String::new(),
-        }));
+        });
         assert_eq!(m.pending.len(), 10);
         assert_eq!(m.body, predicted);
         assert!(!exa_simulation::overlaps_grid(m.body.position, &m.terrain));
@@ -874,7 +871,7 @@ mod tests {
                 exa_simulation::step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
             }
             assert_ne!(expected, s.body);
-            m.apply(ServerMessage::World3d(s.clone()));
+            m.apply_legacy_snapshot(s.clone());
             assert_eq!(m.hp, s.hp);
             assert_eq!(m.authoritative_body, s.body);
             assert_eq!(m.body, expected);
@@ -882,7 +879,7 @@ mod tests {
         }
         let predicted = m.body;
         m.spawn_rotation = [1., 0.5];
-        m.apply(ServerMessage::World3d(Snapshot3d {
+        m.apply_legacy_snapshot(Snapshot3d {
             seq: 0,
             body: Body::default(),
             flying: false,
@@ -896,7 +893,7 @@ mod tests {
                 remains: vec![],
             })),
             ..s.clone()
-        }));
+        });
         assert!(m.survival.is_none() && m.flying);
         assert_eq!(m.spawn_rotation, [1., 0.5]);
         assert_eq!(m.hp, s.hp);
@@ -907,13 +904,13 @@ mod tests {
 
         // This cannot originate from a correct peer. The client historically accepts it.
         s.seq = 10;
-        m.apply(ServerMessage::World3d(s.clone()));
+        m.apply_legacy_snapshot(s.clone());
         assert_eq!(m.body, s.body);
         assert!(m.pending.is_empty());
         m.input(a, |_| Ok(())).unwrap();
         assert_eq!((m.last_ack, m.next_seq), (10, 5));
         assert_eq!(m.pending, [(4, a)]);
-        m.apply(ServerMessage::World3d(s));
+        m.apply_legacy_snapshot(s);
         assert!(m.pending.is_empty());
     }
 
@@ -968,7 +965,7 @@ mod tests {
             container: None,
             container_error: String::new(),
         };
-        m.apply(ServerMessage::World3d(ack.clone()));
+        m.apply_legacy_snapshot(ack.clone());
         assert_eq!(m.body, predicted);
         assert_eq!(m.pending.len(), 15);
         assert!(m.input(input, |_| Err("transport full".into())).is_err());
@@ -980,8 +977,8 @@ mod tests {
         })
         .unwrap();
         // Repeated/stale snapshots cannot grant additional send capacity.
-        m.apply(ServerMessage::World3d(ack.clone()));
-        m.apply(ServerMessage::World3d(Snapshot3d { seq: 0, ..ack }));
+        m.apply_legacy_snapshot(ack.clone());
+        m.apply_legacy_snapshot(Snapshot3d { seq: 0, ..ack });
         assert!(m
             .input(input, |_| panic!("duplicate ack released capacity"))
             .is_err());
@@ -1000,32 +997,30 @@ mod tests {
             generation: 2,
             ..alive
         };
-        let snapshot = |life: CharacterLife| {
-            ServerMessage::World3d(Snapshot3d {
-                survival: Some(Box::new(SurvivalSnapshot {
-                    utility: None,
-                    craft: None,
-                    death_cause: None,
-                    needs: NeedsView::default(),
-                    life,
-                    remains: vec![],
-                })),
-                seq: 0,
-                body: Body {
-                    position: [25., 15., 25.],
-                    ..Default::default()
-                },
-                flying: false,
-                actors: vec![],
-                items: vec![],
-                hp: if life.died_at.is_some() { 0 } else { 100 },
-                inventory: PlayerInventory::default(),
-                log: vec![],
-                container: None,
-                container_error: String::new(),
-            })
+        let snapshot = |life: CharacterLife| Snapshot3d {
+            survival: Some(Box::new(SurvivalSnapshot {
+                utility: None,
+                craft: None,
+                death_cause: None,
+                needs: NeedsView::default(),
+                life,
+                remains: vec![],
+            })),
+            seq: 0,
+            body: Body {
+                position: [25., 15., 25.],
+                ..Default::default()
+            },
+            flying: false,
+            actors: vec![],
+            items: vec![],
+            hp: if life.died_at.is_some() { 0 } else { 100 },
+            inventory: PlayerInventory::default(),
+            log: vec![],
+            container: None,
+            container_error: String::new(),
         };
-        m.apply(snapshot(alive));
+        m.apply_legacy_snapshot(snapshot(alive));
         assert_eq!(m.phase(), WorldPhase::Playing);
         let input = PlayerInput {
             forward: 1.,
@@ -1034,23 +1029,21 @@ mod tests {
         };
         m.input(input, |_| Ok(())).unwrap();
         let mut changed = snapshot(alive);
-        if let ServerMessage::World3d(s) = &mut changed {
-            let n = &mut s.survival.as_mut().unwrap().needs;
-            n.food = 5000;
-            n.wounds[BodyPart::LeftLeg as usize].damage = 100;
-        }
-        m.apply(changed);
+        let n = &mut changed.survival.as_mut().unwrap().needs;
+        n.food = 5000;
+        n.wounds[BodyPart::LeftLeg as usize].damage = 100;
+        m.apply_legacy_snapshot(changed);
         assert_eq!(m.pending.len(), 1);
         assert!((m.body.velocity[2] + exa_simulation::SPEED * 0.70).abs() < 1e-6);
-        m.apply(snapshot(alive));
+        m.apply_legacy_snapshot(snapshot(alive));
         assert_eq!(m.pending.len(), 1);
         assert_eq!(m.body.velocity[2], -exa_simulation::SPEED);
-        m.apply(snapshot(dead));
+        m.apply_legacy_snapshot(snapshot(dead));
         assert_eq!(m.phase(), WorldPhase::AwaitSuccessor);
         assert!(m.pending.is_empty());
         assert_eq!(m.body.position, [25., 15., 25.]);
         assert!(m.input(input, |_| panic!("dead input sent")).is_err());
-        m.apply(snapshot(next));
+        m.apply_legacy_snapshot(snapshot(next));
         assert_eq!(m.phase(), WorldPhase::Playing);
         m.input(input, |msg| {
             assert!(matches!(
@@ -1093,12 +1086,12 @@ mod tests {
         };
         let mut expected = s.body;
         exa_simulation::step_player_in_grid(&mut expected, input, true, &m.terrain, &[]);
-        m.apply(ServerMessage::World3d(s.clone()));
+        m.apply_legacy_snapshot(s.clone());
         assert!(m.flying);
         assert_eq!(m.body, expected);
         assert_eq!(m.pending.len(), 1);
         s.body.position = [-500.0, 20.0, 500.0];
-        m.apply(ServerMessage::World3d(s.clone()));
+        m.apply_legacy_snapshot(s.clone());
         assert_eq!(
             m.body, s.body,
             "unknown destination must not resolve a body inside unknown solid cells"
@@ -1117,12 +1110,12 @@ mod tests {
             }
         }
         s.seq = 1;
-        m.apply(ServerMessage::World3d(s.clone()));
+        m.apply_legacy_snapshot(s.clone());
         assert!(m.body.position[1] > s.body.position[1]);
         assert_eq!(m.pending.len(), 1);
         s.seq = 2;
         s.flying = false;
-        m.apply(ServerMessage::World3d(s));
+        m.apply_legacy_snapshot(s);
         assert!(!m.flying);
         assert!(m.pending.is_empty());
     }
@@ -1142,7 +1135,7 @@ mod tests {
         let authoritative = m.body;
         m.input(input, |_| Ok(())).unwrap();
         let predicted = m.body;
-        m.apply(ServerMessage::World3d(Snapshot3d {
+        m.apply_legacy_snapshot(Snapshot3d {
             survival: None,
             flying: false,
             seq: 1,
@@ -1154,7 +1147,7 @@ mod tests {
             log: vec![],
             container: None,
             container_error: String::new(),
-        }));
+        });
         assert_eq!(m.body, predicted);
         assert_eq!(m.pending.len(), 1);
     }

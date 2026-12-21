@@ -39,9 +39,29 @@ pub(super) fn player(
 }
 
 pub(super) fn snapshot(rx: &mut mpsc::Receiver<ServerMessage>) -> Snapshot3d {
+    envelope(rx).snapshot
+}
+
+pub(super) fn survival_peer(w: &mut VoxelWorld) -> mpsc::Receiver<ServerMessage> {
+    let body = w.players[&1].body;
+    w.unregister_player(1);
+    w.mode = GameMode::Survival;
+    let (tx, rx) = mpsc::channel(4);
+    w.register_profile(1, [1; 16], "Listener".into(), tx)
+        .unwrap();
+    let p = w.players.get_mut(&1).unwrap();
+    p.body = body;
+    p.flying = true;
+    p.inventory.slots.fill(None);
+    rx
+}
+
+fn envelope(
+    rx: &mut mpsc::Receiver<ServerMessage>,
+) -> Box<exa_protocol::frontier::world::WorldFrame> {
     while let Ok(msg) = rx.try_recv() {
         if let ServerMessage::World3d(s) = msg {
-            assert!(s.actors.windows(2).all(|p| p[0].id < p[1].id));
+            assert!(s.snapshot.actors.windows(2).all(|p| p[0].id < p[1].id));
             return s;
         }
     }
@@ -161,6 +181,7 @@ fn distance_tiers_overlap_separation_death_and_wake_use_one_fixed_step() {
     assert!((w.npcs.npc(near).body.velocity[1] + 12. * 23. / 30.).abs() < 0.001);
     assert!((w.npcs.npc(outer).body.velocity[1] + 2. * 23. / 30.).abs() < 0.001);
     w.tick = 3000;
+    w.restart_inline_after_skip();
     w.players.get_mut(&2).unwrap().body.position = [59., 24., 32.];
     w.tick();
     let sa = snapshot(&mut a);
@@ -177,7 +198,8 @@ fn distance_tiers_overlap_separation_death_and_wake_use_one_fixed_step() {
     w.players.get_mut(&2).unwrap().life.died_at = Some(w.clock);
     w.players.get_mut(&2).unwrap().hp = 0;
     let frozen = heights(&w);
-    w.tick();
+    // A synthetic retired body in sandbox must stay off the wire.
+    assert_eq!(w.rejected_step(2).hp, 0);
     assert_eq!(heights(&w), frozen);
     assert_eq!(w.npcs.npc(far).body, sleeping);
     assert_eq!(w.terrain.columns(), columns);
@@ -241,8 +263,8 @@ fn maximum_archive_population_fits_live_frame_without_clipping() {
         );
     }
     w.tick();
-    let s = snapshot(&mut rx);
-    assert_eq!(s.actors.len(), 10_001);
+    let s = envelope(&mut rx);
+    assert_eq!(s.snapshot.actors.len(), 10_001);
     let size = rmp_serde::to_vec(&ServerMessage::World3d(s)).unwrap().len();
     eprintln!("10000 NPC snapshot bytes={size}");
     assert!(size < exa_codec::frame::MAX_BODY);
@@ -264,6 +286,7 @@ fn snapshot_edges_follow_movement_and_melee_removes_from_both_indexes() {
         n.actor.hp = 10;
     });
     w.tick = 30;
+    w.restart_inline_after_skip();
     w.input(
         1,
         1,
@@ -306,8 +329,8 @@ fn locality_profile() {
             w.tick();
             times.push(start.elapsed().as_micros());
             totals.record(&w.npcs.routes);
-            let s = snapshot(&mut rx);
-            assert_eq!(s.actors.len(), local as usize + 1);
+            let s = envelope(&mut rx);
+            assert_eq!(s.snapshot.actors.len(), local as usize + 1);
             bytes = bytes.max(rmp_serde::to_vec(&ServerMessage::World3d(s)).unwrap().len());
         }
         times.sort_unstable();

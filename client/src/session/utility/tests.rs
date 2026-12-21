@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::fixture;
 use exa_model::utility::GENERATOR_CAPACITY_MILLIJOULES;
 use tokio::sync::mpsc;
 use EquipmentKind::{Cable, Generator, Pump, Tank, WaterIntake, WaterPurifier};
@@ -31,27 +32,12 @@ impl Peer {
     }
 
     fn login(&self, s: &mut Session, kind: EquipmentKind) {
-        self.send(
-            s,
-            ServerMessage::Welcome3d {
-                player_id: 7,
-                seed: 1,
-                rotation: [0.; 2],
-            },
-        );
-        self.send(
-            s,
-            ServerMessage::ClockSync {
-                mode: GameMode::Survival,
-                clock: Default::default(),
-            },
-        );
-        self.send(
-            s,
-            ServerMessage::ItemCatalog(exa_server::items::registry().unwrap().clone()),
-        );
-        s.model.terrain = Grid::empty();
-        s.model.ready = true;
+        for message in fixture::login()
+            .into_iter()
+            .chain(fixture::chunks([1, 2], 19))
+        {
+            self.incoming.send(NetworkEvent::Message(message)).unwrap();
+        }
         self.send(
             s,
             ServerMessage::EquipmentState {
@@ -59,7 +45,14 @@ impl Peer {
                 devices: vec![device(1, kind, [30, 20, 30]).into()],
             },
         );
-        self.send(s, ServerMessage::World3d(snapshot(1)));
+        self.world(s, snapshot(1));
+        assert!(s.model.ready, "{}", s.status);
+    }
+
+    fn world(&self, s: &mut Session, state: Snapshot3d) {
+        let message = fixture::message(s, state);
+        self.send(s, message);
+        assert!(s.connected(), "{}", s.status);
     }
 
     fn request(&mut self) -> UtilityRequest {
@@ -83,7 +76,7 @@ impl Peer {
             success,
             message: if success { "成功" } else { "失败" }.into(),
         });
-        self.send(s, ServerMessage::World3d(state));
+        self.world(s, state);
     }
 }
 
@@ -504,10 +497,11 @@ fn death_successor_welcome_and_disconnect_retire_requests_and_plans() {
     let mut dead = snapshot(1);
     dead.hp = 0;
     dead.survival.as_mut().unwrap().life.died_at = Some(Default::default());
-    peer.send(&mut s, ServerMessage::World3d(dead));
+    dead.survival.as_mut().unwrap().death_cause = Some(DeathCause::Combat);
+    peer.world(&mut s, dead);
     assert_eq!(s.utility_status(), &UtilityStatus::Idle);
     assert!(s.utility_target(0., pitch()).is_none());
-    peer.send(&mut s, ServerMessage::World3d(snapshot(2)));
+    peer.world(&mut s, snapshot(2));
     assert_eq!(s.life_generation(), 2);
     assert!(s.submit_utility(stale, 0., pitch()).is_err());
     let next = prepare(&s, SetEnabled(true)).unwrap();

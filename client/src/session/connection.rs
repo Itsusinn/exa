@@ -1,29 +1,88 @@
 //! Own exactly the resources of the current connection. A closing authority
 //! keeps its save lock until Finished, but can no longer accept Ready.
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn next_source() -> Option<u64> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .ok()
+}
+
+// One owner per private, ordered QUIC inbox. Reserve its first identity at
+// attachment. Only an in-band Welcome can start or rotate this feed's epoch.
+// No shared backlog can later be drained under a replacement feed's label.
+pub(super) struct Feed {
+    transport: Box<dyn Transport>,
+    source: Option<u64>,
+    welcomed: bool,
+}
+
+impl Feed {
+    fn new(transport: impl Transport + 'static) -> Self {
+        Self {
+            transport: Box::new(transport),
+            source: next_source(),
+            welcomed: false,
+        }
+    }
+
+    fn receive(&mut self, event: NetworkEvent) -> Result<(u64, ServerMessage), String> {
+        let message = match event {
+            NetworkEvent::Disconnected(reason) => return Err(reason),
+            NetworkEvent::Message(ServerMessage::Error { text, .. }) => return Err(text),
+            NetworkEvent::Message(message) => message,
+        };
+        if matches!(message, ServerMessage::Welcome3d { .. }) {
+            if self.welcomed {
+                self.source = next_source();
+            }
+            self.welcomed = true;
+        } else if !self.welcomed {
+            return Err("收到 Welcome3d 之前的世界消息".into());
+        }
+        self.source
+            .map(|id| (id, message))
+            .ok_or_else(|| "连接编号已用尽".into())
+    }
+}
 
 #[derive(Default)]
 pub(super) enum Connection {
     #[default]
     Offline,
     Demo,
-    Remote(Box<dyn Transport>),
+    Remote(Feed),
     Starting(LocalServer),
-    Local(LocalServer, Box<dyn Transport>),
+    Local(LocalServer, Feed),
     Saving(LocalServer),
 }
 
 impl Connection {
-    pub(super) fn transport(&self) -> Option<&dyn Transport> {
+    pub(super) fn remote(transport: impl Transport + 'static) -> Self {
+        Self::Remote(Feed::new(transport))
+    }
+
+    pub(super) fn source(&self) -> Option<u64> {
         match self {
-            Self::Remote(t) | Self::Local(_, t) => Some(t.as_ref()),
+            Self::Remote(feed) | Self::Local(_, feed) if feed.welcomed => feed.source,
             _ => None,
         }
     }
 
-    pub(super) fn poll(&mut self) -> Option<NetworkEvent> {
+    pub(super) fn transport(&self) -> Option<&dyn Transport> {
         match self {
-            Self::Remote(t) | Self::Local(_, t) => t.poll(),
+            Self::Remote(t) | Self::Local(_, t) => Some(t.transport.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn poll(&mut self) -> Option<Result<(u64, ServerMessage), String>> {
+        match self {
+            Self::Remote(feed) | Self::Local(_, feed) => {
+                let event = feed.transport.poll()?;
+                Some(feed.receive(event))
+            }
             _ => None,
         }
     }
@@ -58,8 +117,8 @@ impl Session {
 
     pub(super) fn stop_connection(&mut self) {
         let (local, transport) = match std::mem::take(&mut self.connection) {
-            Connection::Remote(t) => (None, Some(t)),
-            Connection::Local(server, t) => (Some(server), Some(t)),
+            Connection::Remote(t) => (None, Some(t.transport)),
+            Connection::Local(server, t) => (Some(server), Some(t.transport)),
             Connection::Starting(server) | Connection::Saving(server) => (Some(server), None),
             Connection::Offline | Connection::Demo => return,
         };
@@ -86,7 +145,7 @@ impl Session {
                 ) {
                     Ok(transport) => {
                         if let Connection::Starting(server) = std::mem::take(&mut self.connection) {
-                            self.connection = Connection::Local(server, Box::new(transport));
+                            self.connection = Connection::Local(server, Feed::new(transport));
                         }
                     }
                     Err(e) => {

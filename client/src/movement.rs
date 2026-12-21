@@ -7,7 +7,7 @@ use exa_simulation::DT;
 #[derive(Default)]
 pub struct Movement {
     accumulator: f32,
-    generation: Option<(u64, Option<exa_protocol::CharacterLife>)>,
+    generation: Option<(u64, u64, Option<exa_protocol::CharacterLife>)>,
     previous: [f32; 3],
     current: [f32; 3],
 }
@@ -17,9 +17,10 @@ impl Movement {
         let position = session.model.body.position;
         let generation = (
             session.generation,
+            session.motion_revision,
             session.model.survival.as_ref().map(|s| s.life),
         );
-        if !session.model.ready || self.generation != Some(generation) {
+        if !session.model.ready || session.input_paused() || self.generation != Some(generation) {
             self.accumulator = 0.0;
             self.generation = session.model.ready.then_some(generation);
             self.previous = position;
@@ -39,7 +40,10 @@ impl Movement {
         mut input: impl FnMut() -> PlayerInput,
     ) {
         self.sync(session);
-        if session.model.phase() != exa_client_core::voxel::WorldPhase::Playing {
+        // Do not sample one-shot actions or accrue catch-up time during a transfer.
+        if session.input_paused()
+            || session.model.phase() != exa_client_core::voxel::WorldPhase::Playing
+        {
             return;
         }
         self.accumulator = (self.accumulator + elapsed.clamp(0.0, 0.1)).min(0.1);
@@ -62,7 +66,7 @@ impl Movement {
 mod tests {
     use super::*;
     use crate::network_client::{NetworkEvent, Transport};
-    use exa_protocol::{ClientMessage, ServerMessage, Snapshot3d};
+    use exa_protocol::{ClientMessage, Snapshot3d};
     use exa_simulation::{distance, overlaps, SPEED};
 
     struct Queue {
@@ -196,7 +200,7 @@ mod tests {
         movement.advance(&mut session, DT / 2.0, forward);
         let displayed = movement.position();
         let predicted = session.model.body;
-        session.model.apply(ServerMessage::World3d(Snapshot3d {
+        session.model.apply_legacy_snapshot(Snapshot3d {
             survival: None,
             flying: false,
             container: None,
@@ -208,7 +212,7 @@ mod tests {
             hp: 100,
             inventory: exa_protocol::PlayerInventory::default(),
             log: vec![],
-        }));
+        });
         movement.advance(&mut session, 0.0, forward);
         assert_eq!(session.model.pending.len(), 1);
         assert_eq!(session.model.body, predicted);

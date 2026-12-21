@@ -232,6 +232,7 @@ fn real_town_v29_reload_during_greeting_then_wait_and_settle_sleeping_claim() {
     while w.clock.elapsed_ticks() < DELIVERY_TICKS - 1 {
         w.advance_calendar().unwrap();
     }
+    w.restart_inline_after_skip();
     assert_eq!(roster(&w).standing(owner), Some(claim.actor));
     step(&mut w, &mut peer);
     assert_eq!(w.clock.elapsed_ticks(), DELIVERY_TICKS);

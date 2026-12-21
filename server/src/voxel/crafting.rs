@@ -283,7 +283,8 @@ fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
         world.tick();
         loop {
             let message = rx.try_recv().unwrap();
-            if let ServerMessage::World3d(snapshot) = &message {
+            if let ServerMessage::World3d(world_frame) = &message {
+                let snapshot = &world_frame.snapshot;
                 let bytes = roundtrip(&message);
                 assert_eq!(snapshot.inventory, world.players[&1].inventory);
                 return (

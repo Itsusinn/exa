@@ -1166,7 +1166,8 @@ mod tests {
         assert!(p.life.died_at.is_some());
         let mut seen = false;
         while let Ok(msg) = rx.try_recv() {
-            if let ServerMessage::World3d(s) = msg {
+            if let ServerMessage::World3d(world_frame) = msg {
+                let s = world_frame.snapshot;
                 assert!(s.actors.iter().all(|a| a.id != 1));
                 seen = true;
             }
@@ -1256,7 +1257,8 @@ mod tests {
         assert!(w.players[&1].inputs.inbox.is_empty());
         let mut acks = Vec::new();
         while let Ok(message) = rx.try_recv() {
-            if let ServerMessage::World3d(s) = message {
+            if let ServerMessage::World3d(world_frame) = message {
+                let s = world_frame.snapshot;
                 acks.push(s.seq);
             }
         }

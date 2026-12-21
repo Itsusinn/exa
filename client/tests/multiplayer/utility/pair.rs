@@ -5,6 +5,7 @@ use exa_client_core::voxel::Client3d;
 pub(super) struct Pair {
     pub alice: Session,
     pub bob: Client3d,
+    source: crate::online::Connection,
     seq: u32,
     send: quinn::SendStream,
     recv: quinn::RecvStream,
@@ -50,6 +51,7 @@ impl Pair {
         alice.certificate = certificate.to_str().unwrap().into();
         alice.connect();
         let (client, connection) = connect_endpoint(address, cert).await.unwrap();
+        let source = crate::online::Connection::new();
         let (mut send, recv) = connection.open_bi().await.unwrap();
         write_message(
             &mut send,
@@ -64,6 +66,7 @@ impl Pair {
         let mut p = Self {
             alice,
             bob: Client3d::default(),
+            source,
             seq: 0,
             send,
             recv,
@@ -119,13 +122,13 @@ impl Pair {
     async fn next(&mut self) {
         loop {
             let message = read_message(&mut self.recv).await.unwrap();
-            let snapshot = if let ServerMessage::World3d(s) = &message {
-                self.seq = s.seq;
+            let snapshot = if let ServerMessage::World3d(frame) = &message {
+                self.seq = frame.snapshot.seq;
                 true
             } else {
                 false
             };
-            self.bob.apply(message);
+            crate::online::receive(&mut self.bob, self.source, message);
             self.alice.tick();
             if snapshot {
                 return;

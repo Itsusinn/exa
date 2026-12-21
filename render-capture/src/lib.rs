@@ -66,10 +66,27 @@ pub struct Sample {
     pub state: State,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FrameStamp {
+    pub tick: u64,
+    pub ack: u32,
+}
+
+fn present_frame<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<FrameStamp>, D::Error> {
+    FrameStamp::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub session: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_frame"
+    )]
+    pub frame: Option<FrameStamp>,
     pub epoch: u64,
     pub center: [i32; 2],
     pub feet: [f32; 3],
@@ -103,6 +120,7 @@ impl State {
         );
         Ok(Self {
             session,
+            frame: None,
             epoch: d.epoch,
             center: d.center,
             feet: m.body.position,
@@ -137,32 +155,152 @@ pub struct Receiver {
     pub session: u64,
     pub ack: u32,
     r6_items: Option<Vec<exa_protocol::ItemDefinition>>,
+    version: Option<u32>,
+    frame: Option<FrameStamp>,
+    paging: bool,
+    // Both recorded sessions belong to one uninterrupted sandbox authority.
+    historical_clock: exa_protocol::WorldClock,
 }
 impl Receiver {
+    /// A camera sample cannot end between a page and its committing world.
+    pub fn complete(&self) -> bool {
+        !self.paging && self.has_catalog() && (self.version != Some(3) || self.frame.is_some())
+    }
+
+    pub fn state(&self) -> Result<State> {
+        ensure!(self.complete(), "unfinished login or ground baseline");
+        let mut state = State::read(&self.model, self.session)?;
+        state.frame = self.frame;
+        Ok(state)
+    }
+
+    fn has_catalog(&self) -> bool {
+        self.model.item_registry.is_some() || self.r6_items.is_some()
+    }
+
+    fn awaiting_catalog(&self) -> bool {
+        self.session > 0 && self.model.calendar.is_some() && !self.has_catalog()
+    }
+
+    fn bind(&mut self, version: u32) -> Result<()> {
+        ensure!(
+            *self.version.get_or_insert(version) == version,
+            "mixed recording layouts"
+        );
+        Ok(())
+    }
+
+    fn check_snapshot(&self, s: &exa_protocol::Snapshot3d) -> Result<()> {
+        ensure!(self.has_catalog(), "missing login catalog");
+        ensure!(
+            s.seq >= self.ack
+                && s.survival.is_none()
+                && exa_protocol::valid_position(s.body.position),
+            "invalid sandbox snapshot"
+        );
+        Ok(())
+    }
+
+    /// The caller retains the connection number assigned before reading this stream.
+    pub fn apply_from(&mut self, source: u64, msg: ServerMessage) -> Result<()> {
+        let expected = self.session + u64::from(matches!(msg, ServerMessage::Welcome3d { .. }));
+        ensure!(
+            source != 0 && source == expected,
+            "wrong capture connection"
+        );
+        self.apply(msg)
+    }
+
     pub fn apply(&mut self, msg: ServerMessage) -> Result<()> {
+        self.dispatch(3, msg)
+    }
+
+    fn dispatch(&mut self, version: u32, msg: ServerMessage) -> Result<()> {
         use ServerMessage::*;
-        match &msg {
+        self.bind(version)?;
+        let online = version == 3;
+        ensure!(
+            !self.paging || matches!(msg, GroundPage(_) | World3d(_)),
+            "interrupted ground baseline"
+        );
+        match msg {
             Welcome3d {
-                seed, player_id, ..
+                seed,
+                player_id,
+                rotation,
             } => {
-                ensure!(*seed == R6_SEED && *player_id != 0);
-                self.session += 1;
-                self.ack = 0;
-            }
-            World3d(s) => {
+                ensure!(seed == R6_SEED && player_id != 0);
                 ensure!(
-                    s.seq >= self.ack
-                        && s.survival.is_none()
-                        && exa_protocol::valid_position(s.body.position)
+                    self.session < 2 && (self.session == 0 || self.complete()),
+                    "unexpected welcome"
                 );
-                self.ack = s.seq;
+                let source = self.session + 1;
+                if online {
+                    self.model
+                        .begin_online(source, player_id, rotation)
+                        .map_err(|e| anyhow::anyhow!("begin online: {e:?}"))?;
+                } else {
+                    self.model.apply(Welcome3d {
+                        seed,
+                        player_id,
+                        rotation,
+                    });
+                }
+                self.session = source;
+                self.ack = 0;
+                self.frame = None;
+                self.r6_items = None;
+                return Ok(());
             }
+            GroundPage(page) => {
+                ensure!(online && self.has_catalog(), "unexpected ground page");
+                self.model
+                    .receive_ground_page(self.session, page)
+                    .map_err(|e| anyhow::anyhow!("ground page: {e:?}"))?;
+                self.paging = true;
+                return Ok(());
+            }
+            World3d(world) => {
+                ensure!(online, "unexpected world envelope");
+                self.check_snapshot(&world.snapshot)?;
+                let stamp = FrameStamp {
+                    tick: world.frontier.tick,
+                    ack: world.snapshot.seq,
+                };
+                let _ = self
+                    .model
+                    .receive_world(self.session, world.snapshot, world.frontier, world.ground)
+                    .map_err(|e| anyhow::anyhow!("world frame: {e:?}"))?;
+                self.ack = stamp.ack;
+                self.frame = Some(stamp);
+                self.paging = false;
+                return Ok(());
+            }
+            _ => {}
+        }
+        ensure!(self.session > 0, "missing welcome");
+        match &msg {
+            ClockSync { .. } if self.model.calendar.is_none() => {}
+            ItemCatalog(_) => ensure!(
+                version != 1 && self.awaiting_catalog(),
+                "unexpected catalog"
+            ),
+            _ => ensure!(self.has_catalog(), "missing login catalog"),
+        }
+        match &msg {
             ClockSync {
                 mode: GameMode::Sandbox,
-                ..
+                clock,
+            } => {
+                if !online {
+                    ensure!(
+                        *clock >= self.historical_clock,
+                        "historical clock regression"
+                    );
+                    self.historical_clock = *clock;
+                }
             }
-            | EquipmentState { .. }
-            | ItemCatalog(_) => {}
+            EquipmentState { .. } | ItemCatalog(_) => {}
             DistantView { center, epoch } => {
                 ensure!(*epoch > self.model.distant.epoch && exa_protocol::valid_column(*center))
             }
@@ -178,8 +316,13 @@ impl Receiver {
             ),
             _ => anyhow::bail!("unexpected message: {:?}", std::mem::discriminant(&msg)),
         }
-        ensure!(self.session > 0 && self.session <= 2);
-        self.model.apply(msg);
+        if online {
+            self.model
+                .receive_aux(self.session, msg)
+                .map_err(|e| anyhow::anyhow!("auxiliary message: {e:?}"))?;
+        } else {
+            self.model.apply(msg);
+        }
         ensure!(self.model.terrain.blocks.len() <= MAX_LOADED_SECTIONS);
         Ok(())
     }

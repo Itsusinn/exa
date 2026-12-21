@@ -9,6 +9,9 @@ use exa_server::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{oneshot, Mutex};
 
+#[path = "support/online.rs"]
+mod online;
+
 #[path = "multiplayer/crafting.rs"]
 mod crafting;
 #[path = "multiplayer/utility.rs"]
@@ -103,16 +106,13 @@ async fn stalled_authority_bounds_client_inputs_and_resumes_without_disconnect()
             let _ = stopped.await;
         }));
         let (_endpoint, connection) = connect_endpoint(address, cert).await.unwrap();
+        let source = online::Connection::new();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
-        let id = login(&mut send, &mut recv, "Flow control").await;
+        let welcome = login_welcome(&mut send, &mut recv, "Flow control").await;
         let mut model = exa_client_core::voxel::Client3d::default();
-        model.apply(ServerMessage::Welcome3d {
-            player_id: id,
-            seed: 12345,
-            rotation: [0.0; 2],
-        });
+        online::receive(&mut model, source, welcome);
         while !model.ready {
-            model.apply(read_message(&mut recv).await.unwrap());
+            online::receive(&mut model, source, read_message(&mut recv).await.unwrap());
         }
         let mut last_sent = 0;
         for _ in 0..2 {
@@ -143,7 +143,7 @@ async fn stalled_authority_bounds_client_inputs_and_resumes_without_disconnect()
             assert_eq!(model.pending.len(), MAX_PENDING_INPUTS);
             drop(stalled);
             while !model.pending.is_empty() {
-                model.apply(read_message(&mut recv).await.unwrap());
+                online::receive(&mut model, source, read_message(&mut recv).await.unwrap());
             }
             assert_eq!(manager.lock().await.player_count(), 1);
         }
@@ -216,9 +216,13 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
             let _ = stopped.await;
         }));
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let source = online::Connection::new();
         let (mut send, mut recv) = c1.open_bi().await.unwrap();
-        let id = login(&mut send, &mut recv, "Commander").await;
-        let initial = snapshot(&mut recv, 0).await;
+        let welcome = login_welcome(&mut send, &mut recv, "Commander").await;
+        let id = welcome_player(&welcome);
+        let mut model = exa_client_core::voxel::Client3d::default();
+        online::receive(&mut model, source, welcome);
+        let initial = online_snapshot(&mut model, source, &mut recv, 0).await;
         let initial_spawn = initial.body.position;
         let zombies = |actors: &[Actor3d]| {
             assert!(actors.windows(2).all(|pair| pair[0].id < pair[1].id));
@@ -247,7 +251,8 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
             let mut distant_messages = 0;
             while let Ok(message) = read_message(&mut recv2).await {
                 if matches!(&message, ServerMessage::DistantTile { .. }) { distant_messages += 1; }
-                if let ServerMessage::World3d(s) = message {
+                if let ServerMessage::World3d(frame) = message {
+                    let s = frame.snapshot;
                     snapshots += 1;
                     // The observer remains in the spawn region through both teleports.
                     assert_eq!(zombies(&s.actors), observer_ids);
@@ -293,7 +298,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         .await
         .unwrap();
         let start = loop {
-            let s = snapshot(&mut recv, 0).await;
+            let s = online_snapshot(&mut model, source, &mut recv, 0).await;
             diagnostics.lock().unwrap().commander = format!("flight_wait pos={:?} seq={} flying={} log={:?}",s.body.position,s.seq,s.flying,s.log);
             if s.flying {
                 break s.body.position;
@@ -313,7 +318,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         )
         .await
         .unwrap();
-        let airborne = snapshot(&mut recv, 1).await;
+        let airborne = online_snapshot(&mut model, source, &mut recv, 1).await;
         assert!(airborne.body.position[1] > start[1] + 0.3);
         stage!("ascent acknowledged; waiting command cooldown");
         tokio::time::sleep(Duration::from_millis(600)).await;
@@ -326,14 +331,8 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         .await
         .unwrap();
         stage!("teleport sent; waiting destination nearby-known");
-        let mut model = exa_client_core::voxel::Client3d::default();
-        model.apply(ServerMessage::Welcome3d {
-            player_id: id,
-            seed: 12345,
-            rotation: [0.0; 2],
-        });
         loop {
-            model.apply(read_message(&mut recv).await.unwrap());
+            online_snapshot(&mut model, source, &mut recv, 1).await;
             diagnostics.lock().unwrap().commander = model_summary(&model);
             assert!(model.terrain.blocks.len() <= MAX_LOADED_SECTIONS);
             if model.body.position[0] < -200.0 && model.terrain.nearby_known(model.body.position) {
@@ -363,7 +362,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         .await
         .unwrap();
         loop {
-            let s = snapshot(&mut recv, 1).await;
+            let s = online_snapshot(&mut model, source, &mut recv, 1).await;
             diagnostics.lock().unwrap().commander = format!("unknown_wait pos={:?} seq={} log={:?}",s.body.position,s.seq,s.log);
             if s.log.iter().any(|e| e.text.contains("未知指令")) {
                 break;
@@ -391,7 +390,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         )
         .await
         .unwrap();
-        assert!(snapshot(&mut recv, 2).await.body.position[1] < 110.0);
+        assert!(online_snapshot(&mut model, source, &mut recv, 2).await.body.position[1] < 110.0);
         stage!("descent acknowledged; waiting spawn cooldown");
         tokio::time::sleep(Duration::from_millis(600)).await;
         write_message(
@@ -405,7 +404,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         stage!("spawn sent; waiting private acknowledgement and safe return area");
         let mut returned_position = None;
         loop {
-            model.apply(read_message(&mut recv).await.unwrap());
+            online_snapshot(&mut model, source, &mut recv, 2).await;
             diagnostics.lock().unwrap().commander = model_summary(&model);
             assert!(model.terrain.blocks.len() <= MAX_LOADED_SECTIONS);
             if returned_position.is_none() && model.log.iter().any(|entry| entry.text.contains("已返回出生点")) {
@@ -486,28 +485,26 @@ async fn exploration_streams_generated_columns_unloads_and_reconnects_at_negativ
         });
         let uuid = [91; 16];
         let (_e, c) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let source = online::Connection::new();
         let (mut send, mut recv) = c.open_bi().await.unwrap();
-        let id = login_uuid(&mut send, &mut recv, "Explorer", uuid).await;
+        let welcome = login_welcome_uuid(&mut send, &mut recv, "Explorer", uuid).await;
+        let id = welcome_player(&welcome);
         let mut model = exa_client_core::voxel::Client3d::default();
-        model.apply(ServerMessage::Welcome3d {
-            player_id: id,
-            seed: 12345,
-            rotation: [0.0, 0.0],
-        });
+        online::receive(&mut model, source, welcome);
         let mut unloaded = 0;
         let mut seq = 0;
         let mut east = false;
         let final_body = loop {
             let message = read_message(&mut recv).await.unwrap();
-            let snapshot = if let ServerMessage::World3d(s) = &message {
-                Some(s.clone())
+            let snapshot = if let ServerMessage::World3d(frame) = &message {
+                Some(frame.snapshot.clone())
             } else {
                 None
             };
             if matches!(message, ServerMessage::UnloadColumn { .. }) {
                 unloaded += 1;
             }
-            model.apply(message);
+            online::receive(&mut model, source, message);
             assert!(model.terrain.columns().len() <= 49);
             if let Some(s) = snapshot {
                 if !model.ready || s.seq < seq {
@@ -552,15 +549,15 @@ async fn exploration_streams_generated_columns_unloads_and_reconnects_at_negativ
         manager.lock().await.save(&path).unwrap();
         *manager.lock().await = VoxelWorld::load(&path).unwrap();
         let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
+        let source2 = online::Connection::new();
         let (mut send2, mut recv2) = c2.open_bi().await.unwrap();
-        let id2 = login_uuid(&mut send2, &mut recv2, "Explorer renamed", uuid).await;
-        model.apply(ServerMessage::Welcome3d {
-            player_id: id2,
-            seed: 12345,
-            rotation: [0.0, 0.0],
-        });
+        let welcome2 = login_welcome_uuid(&mut send2, &mut recv2, "Explorer renamed", uuid).await;
+        let id2 = welcome_player(&welcome2);
+        assert_eq!(id2, id);
+        model = exa_client_core::voxel::Client3d::default();
+        online::receive(&mut model, source2, welcome2);
         while !model.ready {
-            model.apply(read_message(&mut recv2).await.unwrap());
+            online::receive(&mut model, source2, read_message(&mut recv2).await.unwrap());
         }
         assert!((model.body.position[0] - final_body.position[0]).abs() < 0.1);
         assert!(model.terrain.has_column([-3, 2]));
@@ -576,15 +573,39 @@ async fn exploration_streams_generated_columns_unloads_and_reconnects_at_negativ
 async fn snapshot(recv: &mut quinn::RecvStream, seq: u32) -> Snapshot3d {
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
-            if let ServerMessage::World3d(s) = read_message(recv).await.unwrap() {
-                if s.seq >= seq {
-                    return s;
+            if let ServerMessage::World3d(frame) = read_message(recv).await.unwrap() {
+                if frame.snapshot.seq >= seq {
+                    return frame.snapshot;
                 }
             }
         }
     })
     .await
     .expect("3D snapshot timed out")
+}
+async fn online_snapshot(
+    model: &mut exa_client_core::voxel::Client3d,
+    source: online::Connection,
+    recv: &mut quinn::RecvStream,
+    seq: u32,
+) -> Snapshot3d {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let message = read_message(recv).await.unwrap();
+            let snapshot = match &message {
+                ServerMessage::World3d(frame) => Some(frame.snapshot.clone()),
+                _ => None,
+            };
+            online::receive(model, source, message);
+            if let Some(snapshot) = snapshot {
+                if snapshot.seq >= seq {
+                    return snapshot;
+                }
+            }
+        }
+    })
+    .await
+    .expect("validated 3D frame timed out")
 }
 async fn login(send: &mut quinn::SendStream, recv: &mut quinn::RecvStream, name: &str) -> u32 {
     login_uuid(send, recv, name, *uuid::Uuid::new_v4().as_bytes()).await
@@ -595,6 +616,21 @@ async fn login_uuid(
     name: &str,
     player_uuid: [u8; 16],
 ) -> u32 {
+    welcome_player(&login_welcome_uuid(send, recv, name, player_uuid).await)
+}
+async fn login_welcome(
+    send: &mut quinn::SendStream,
+    recv: &mut quinn::RecvStream,
+    name: &str,
+) -> ServerMessage {
+    login_welcome_uuid(send, recv, name, *uuid::Uuid::new_v4().as_bytes()).await
+}
+async fn login_welcome_uuid(
+    send: &mut quinn::SendStream,
+    recv: &mut quinn::RecvStream,
+    name: &str,
+    player_uuid: [u8; 16],
+) -> ServerMessage {
     write_message(
         send,
         &ClientMessage::Login {
@@ -606,7 +642,13 @@ async fn login_uuid(
     .await
     .unwrap();
     match read_message(recv).await.unwrap() {
-        ServerMessage::Welcome3d { player_id, .. } => player_id,
+        welcome @ ServerMessage::Welcome3d { .. } => welcome,
+        other => panic!("expected 3D welcome, got {other:?}"),
+    }
+}
+fn welcome_player(message: &ServerMessage) -> u32 {
+    match message {
+        ServerMessage::Welcome3d { player_id, .. } => *player_id,
         other => panic!("expected 3D welcome, got {other:?}"),
     }
 }
@@ -668,7 +710,8 @@ async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let message = read_message(recv).await.unwrap();
-                if let ServerMessage::World3d(s) = &message {
+                if let ServerMessage::World3d(frame) = &message {
+                    let s = &frame.snapshot;
                     assert!(
                         s.container_error.is_empty(),
                         "edit rejected for {cell:?}: {}",
@@ -1329,8 +1372,8 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         restored.tick();
         let mut loaded_contents = None;
         while let Ok(message) = rx.try_recv() {
-            if let ServerMessage::World3d(s) = message {
-                loaded_contents = s.container;
+            if let ServerMessage::World3d(frame) = message {
+                loaded_contents = frame.snapshot.container;
             }
         }
         let loaded = loaded_contents.expect("saved chest is usable after restart");
@@ -1542,7 +1585,9 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
                     assert!(map.apply_chunk(origin, &blocks));
                     chunks += 1;
                 }
-                ServerMessage::World3d(s) if map.nearby_known(s.body.position) => break s,
+                ServerMessage::World3d(frame) if map.nearby_known(frame.snapshot.body.position) => {
+                    break frame.snapshot
+                }
                 ServerMessage::RecipeCatalog(_) => panic!("sandbox received survival recipes"),
                 _ => {}
             }
@@ -1722,11 +1767,13 @@ async fn utility_inventories_reach_both_clients_over_verified_quic() {
         let mut peers = vec![];
         for name in ["builder", "observer"] {
             let (client, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
+            let source = online::Connection::new();
             let (mut tx, mut rx) = connection.open_bi().await.unwrap();
-            login(&mut tx, &mut rx, name).await;
+            let welcome = login_welcome(&mut tx, &mut rx, name).await;
             let mut model = exa_client_core::voxel::Client3d::default();
-            while model.terrain.equipment.len() < kinds.len() {
-                model.apply(read_message(&mut rx).await.unwrap());
+            online::receive(&mut model, source, welcome);
+            while !model.ready || model.terrain.equipment.len() < kinds.len() {
+                online::receive(&mut model, source, read_message(&mut rx).await.unwrap());
             }
             let devices = &model.terrain.equipment;
             assert_eq!(devices.values().map(|d| d.kind).collect::<Vec<_>>(), kinds);
@@ -1751,31 +1798,64 @@ async fn utility_inventories_reach_both_clients_over_verified_quic() {
 
 #[tokio::test]
 async fn old_protocol_cannot_join_the_3d_world() {
+    assert_eq!(PROTOCOL_VERSION, 37);
     let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
     let address = endpoint.local_addr().unwrap();
     let manager = Arc::new(Mutex::new(VoxelWorld::new(1).unwrap()));
     let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
+    let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
         let _ = stopped.await;
     }));
+    for (identity, version) in [(1, 35), (2, 36), (3, 38)] {
+        let (_endpoint, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let (mut send, mut recv) = connection.open_bi().await.unwrap();
+        write_message(
+            &mut send,
+            &ClientMessage::Login {
+                version,
+                player_name: format!("unsupported-{version}"),
+                player_uuid: [identity; 16],
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), read_message(&mut recv))
+                .await
+                .unwrap()
+                .is_err(),
+            "protocol {version} must be rejected"
+        );
+        assert_eq!(manager.lock().await.player_count(), 0);
+    }
     let (_endpoint, connection) = connect_endpoint(address, cert).await.unwrap();
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     write_message(
         &mut send,
         &ClientMessage::Login {
-            version: PROTOCOL_VERSION - 1,
-            player_name: "old".into(),
-            player_uuid: [1; 16],
+            version: 37,
+            player_name: "v37 accepted".into(),
+            player_uuid: [37; 16],
         },
     )
     .await
     .unwrap();
-    assert!(
+    assert!(matches!(
         tokio::time::timeout(Duration::from_secs(3), read_message(&mut recv))
             .await
             .unwrap()
-            .is_err()
-    );
+            .unwrap(),
+        ServerMessage::Welcome3d { .. }
+    ));
+    assert_eq!(manager.lock().await.player_count(), 1);
+    connection.close(0u32.into(), b"v37 disconnect");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while manager.lock().await.player_count() != 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("v37 disconnect did not release the player");
     let _ = stop.send(());
     server.await.unwrap().unwrap();
 }
@@ -1947,9 +2027,11 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
         }));
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
+        let source = online::Connection::new();
         let (mut s1, mut r1) = c1.open_bi().await.unwrap();
         let (mut s2, mut r2) = c2.open_bi().await.unwrap();
-        let alice = login_uuid(&mut s1, &mut r1, "Alice", [1; 16]).await;
+        let welcome = login_welcome_uuid(&mut s1, &mut r1, "Alice", [1; 16]).await;
+        let alice = welcome_player(&welcome);
         login_uuid(&mut s2, &mut r2, "Bob", [2; 16]).await;
         // Continuously drain Bob's stream including cold-start terrain. A stalled
         // peer should be disconnected by the bounded server, not used as an observer.
@@ -1970,17 +2052,13 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
             }
         });
         let mut model = exa_client_core::voxel::Client3d::default();
-        model.apply(ServerMessage::Welcome3d {
-            player_id: alice,
-            seed: 0,
-            rotation: [0.; 2],
-        });
+        online::receive(&mut model, source, welcome);
         // Reach a real NPC on the default seed. No privileged wound injection.
         let mut seq = 0;
         loop {
             let msg = read_message(&mut r1).await.unwrap();
-            let current = matches!(&msg,ServerMessage::World3d(s) if s.seq==seq);
-            model.apply(msg);
+            let current = matches!(&msg,ServerMessage::World3d(frame) if frame.snapshot.seq==seq);
+            online::receive(&mut model, source, msg);
             if !current || !model.ready {
                 continue;
             }
@@ -2029,7 +2107,7 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
         .await
         .unwrap();
         loop {
-            model.apply(read_message(&mut r1).await.unwrap());
+            online::receive(&mut model, source, read_message(&mut r1).await.unwrap());
             if model.body.grounded
                 && model.survival.as_ref().unwrap().needs.near_spawn
                 && model.terrain.nearby_known(model.body.position)
@@ -2055,14 +2133,17 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
         let predicted = model.body;
         assert!((predicted.velocity[0] - exa_simulation::SPEED * 0.96).abs() < 1e-5);
         drop(stalled);
-        let first = snapshot(&mut r1, seq + 1).await;
-        assert_eq!(first.seq, seq + 1);
-        model.apply(ServerMessage::World3d(first));
+        // The frame is consumed in order below so auxiliary and staged ground
+        // messages cannot be skipped while waiting for the next ACK.
+        while model.last_ack() < seq + 1 {
+            online::receive(&mut model, source, read_message(&mut r1).await.unwrap());
+        }
         assert_eq!(model.pending.len(), 1);
         assert_eq!(model.body, predicted);
-        let second = snapshot(&mut r1, seq + 2).await;
-        assert_eq!(second.body, predicted);
-        model.apply(ServerMessage::World3d(second));
+        while model.last_ack() < seq + 2 {
+            online::receive(&mut model, source, read_message(&mut r1).await.unwrap());
+        }
+        assert_eq!(model.body, predicted);
         assert!(model.pending.is_empty());
         let dress = |player_id, request_id| {
             ClientMessage::Needs(NeedsRequest {
@@ -2511,12 +2592,12 @@ async fn road_bridge_and_steps_sync_over_quic() {
                         assert!(grid.apply_chunk(origin, &blocks))
                     }
                     ServerMessage::UnloadColumn { column } => grid.unload_column(column),
-                    ServerMessage::World3d(s)
-                        if (s.body.position[0] - x).abs() < 0.01
-                            && s.body.grounded
+                    ServerMessage::World3d(frame)
+                        if (frame.snapshot.body.position[0] - x).abs() < 0.01
+                            && frame.snapshot.body.grounded
                             && grid.nearby_known([41.5, 27., 25.5]) =>
                     {
-                        break s.body
+                        break frame.snapshot.body
                     }
                     _ => {}
                 }

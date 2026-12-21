@@ -87,8 +87,12 @@ fn cleared_keep() -> Result<VoxelWorld> {
                 ..Default::default()
             },
         )?;
-        w.tick();
-        while rx.try_recv().is_ok() {}
+        // Offline, unarmed visitor, deliberately absent from the two saved profiles.
+        // Settle the real combat loop and require publication to reject the guest.
+        assert!(w.rejected_step(3).survival.is_some());
+        while let Ok(message) = rx.try_recv() {
+            assert!(!matches!(message, ServerMessage::World3d(_)));
+        }
     }
     assert_eq!(hits, [30, 20, 10]);
     assert!(w.players[&3].hp > 0);

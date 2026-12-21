@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::fixture::{self, login};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use tokio::sync::mpsc;
 
@@ -43,7 +44,9 @@ impl Peer {
     }
 
     fn snapshot(&self, session: &mut Session, state: &Snapshot3d) {
-        self.send(session, [ServerMessage::World3d(state.clone())]);
+        let message = fixture::message(session, state.clone());
+        self.send(session, [message]);
+        assert!(session.connected(), "{}", session.status);
     }
 
     fn request(&mut self) -> CraftRequest {
@@ -54,20 +57,34 @@ impl Peer {
     }
 }
 
-fn login() -> [ServerMessage; 4] {
-    [
-        ServerMessage::Welcome3d {
-            player_id: 7,
-            seed: 1,
-            rotation: [0.; 2],
-        },
-        ServerMessage::ClockSync {
-            mode: GameMode::Survival,
-            clock: Default::default(),
-        },
-        ServerMessage::ItemCatalog(exa_server::items::registry().unwrap().clone()),
-        ServerMessage::RecipeCatalog(exa_server::recipes::practice_table().unwrap().into()),
-    ]
+// The historical fixtures below deliberately continue after invalid
+// owner updates. Keep that behavior confined to an unbound offline model.
+fn legacy_login(session: &mut Session, messages: impl IntoIterator<Item = ServerMessage>) {
+    assert!(session.model.online().is_none());
+    for message in messages {
+        if matches!(message, ServerMessage::Welcome3d { .. }) {
+            session.reset_world();
+        }
+        session.model.apply(message);
+    }
+}
+
+fn legacy_snapshot(session: &mut Session, snapshot: &Snapshot3d) {
+    assert!(session.model.online().is_none());
+    let previous = session.life_generation();
+    session.model.apply_legacy_snapshot(snapshot.clone());
+    session.observe_crafting(previous);
+}
+
+fn legacy_world() -> (Session, Peer) {
+    let mut session = Session::default();
+    let peer = Peer::attach(&mut session);
+    legacy_login(&mut session, login());
+    legacy_snapshot(&mut session, &state(1));
+    assert!(session.craft_context().is_err());
+    session.model.ready = true;
+    assert!(session.craft_context().is_ok());
+    (session, peer)
 }
 
 fn state(generation: u32) -> Snapshot3d {
@@ -160,7 +177,8 @@ fn world() -> (Session, Peer) {
     peer.send(&mut session, login());
     peer.snapshot(&mut session, &state(1));
     assert!(session.craft_context().is_err());
-    session.model.ready = true;
+    peer.send(&mut session, fixture::chunks([1, 1], 1));
+    peer.snapshot(&mut session, &state(1));
     assert!(session.craft_context().is_ok());
     (session, peer)
 }
@@ -199,20 +217,20 @@ fn catalog_is_joined_once_to_the_received_items_only_in_survival_login_order() {
             items.clone(),
             damaged.clone(),
         ],
-        vec![
-            welcome.clone(),
-            clock.clone(),
-            items.clone(),
-            ServerMessage::World3d(state(1)),
-            recipes.clone(),
-        ],
     ] {
         for message in messages {
             m.apply(message);
         }
-        m.apply(ServerMessage::World3d(state(1)));
+        m.apply_legacy_snapshot(state(1));
         assert!(m.recipe_table().is_err() && m.craft_view().is_none());
     }
+    for message in [welcome.clone(), clock.clone(), items.clone()] {
+        m.apply(message);
+    }
+    m.apply_legacy_snapshot(state(1));
+    m.apply(recipes.clone());
+    m.apply_legacy_snapshot(state(1));
+    assert!(m.recipe_table().is_err() && m.craft_view().is_none());
     let ServerMessage::ItemCatalog(full) = &items else {
         unreachable!()
     };
@@ -250,7 +268,7 @@ fn catalog_is_joined_once_to_the_received_items_only_in_survival_login_order() {
     assert_eq!(m.recipe_table(), Ok(&table));
     let mut session = Session::default();
     let mut peer = Peer::attach(&mut session);
-    peer.send(
+    legacy_login(
         &mut session,
         [
             welcome,
@@ -260,9 +278,9 @@ fn catalog_is_joined_once_to_the_received_items_only_in_survival_login_order() {
             },
             items,
             recipes,
-            ServerMessage::World3d(state(1)),
         ],
     );
+    legacy_snapshot(&mut session, &state(1));
     session.model.ready = true;
     assert!(session.craft_context().is_err() && session.recipe_table().is_err());
     assert!(session.model.survival.is_none() && peer.outgoing.try_recv().is_err());
@@ -381,14 +399,14 @@ fn preflight_pins_slot_instance_revision_and_life_without_mutating_the_bag() {
 
 #[test]
 fn unchanged_input_ack_allows_progress_rejection_and_earlier_completion() {
-    let (mut session, mut peer) = world();
+    let (mut session, mut peer) = legacy_world();
     let plan = session
         .preflight_craft(&session.craft_context().unwrap(), PLANKS, None)
         .unwrap();
     assert_eq!(session.start_craft(&plan), Ok(1));
     peer.request();
     let mut s = started();
-    peer.snapshot(&mut session, &s);
+    legacy_snapshot(&mut session, &s);
     assert_eq!(session.craft_pending(), None);
     let ctx = session.craft_context().unwrap();
     assert_eq!(session.cancel_craft(&ctx, 2), Err(CraftFailure::Stale));
@@ -398,7 +416,7 @@ fn unchanged_input_ack_allows_progress_rejection_and_earlier_completion() {
     event(&mut s, 2, CraftStatus::Rejected);
     for remaining in [32, 1] {
         view(&mut s).active.as_mut().unwrap().remaining_ticks = remaining;
-        peer.snapshot(&mut session, &s);
+        legacy_snapshot(&mut session, &s);
         assert_eq!(session.craft_pending(), None);
         assert_eq!(
             session
@@ -415,7 +433,7 @@ fn unchanged_input_ack_allows_progress_rejection_and_earlier_completion() {
     view(&mut s).progression.practice(Skill::Carpentry, 2);
     event(&mut s, 1, CraftStatus::Success);
     s.inventory.revision += 1;
-    peer.snapshot(&mut session, &s);
+    legacy_snapshot(&mut session, &s);
     let done = session.craft_view().unwrap();
     assert_eq!(
         (done.request_id, done.result.as_ref().unwrap().request_id),
@@ -424,7 +442,7 @@ fn unchanged_input_ack_allows_progress_rejection_and_earlier_completion() {
     assert!(done.active.is_none());
     let finished = done.clone();
     event(&mut s, 2, CraftStatus::Rejected);
-    peer.snapshot(&mut session, &s);
+    legacy_snapshot(&mut session, &s);
     assert_eq!(session.craft_view(), Some(&finished));
     assert_eq!(
         session.select_profession(&session.craft_context().unwrap(), Profession::Mechanic),
@@ -432,15 +450,37 @@ fn unchanged_input_ack_allows_progress_rejection_and_earlier_completion() {
     );
 }
 
+fn malformed(bad: usize) -> Snapshot3d {
+    let mut s = started();
+    s.seq = 1;
+    s.hp = 41;
+    let v = view(&mut s);
+    let a = v.active.as_mut().unwrap();
+    match bad {
+        0 => a.action_id = 2,
+        1 => a.remaining_ticks = 0,
+        2 => a.remaining_ticks = 61,
+        3 => a.recipe_id = "exa:missing".into(),
+        4 => a.target_slot = Some(36),
+        5 => v.progression = Progression::new(2).unwrap(),
+        6 => v.result.as_mut().unwrap().request_id = 2,
+        7 => v.request_id = 0,
+        8 => a.total_ticks = 99,
+        _ => s.survival = None,
+    }
+
+    s
+}
+
 #[test]
 fn malformed_owner_state_cannot_retire_input_or_replace_an_active_snapshot() {
-    let (mut session, mut peer) = world();
+    let (mut session, mut peer) = legacy_world();
     let mut invalid = started();
     invalid.inventory.slots[0] = None;
-    peer.snapshot(&mut session, &invalid);
+    legacy_snapshot(&mut session, &invalid);
     assert_eq!(session.craft_view().unwrap().request_id, 0);
     assert_eq!(session.model.inventory, state(1).inventory);
-    peer.snapshot(&mut session, &started());
+    legacy_snapshot(&mut session, &started());
     session.input(PlayerInput::default());
     assert!(matches!(
         peer.outgoing.try_recv(),
@@ -448,37 +488,21 @@ fn malformed_owner_state_cannot_retire_input_or_replace_an_active_snapshot() {
     ));
     let before = session.craft_view().unwrap().clone();
     for bad in 0..10 {
-        let mut s = started();
-        s.seq = 1;
-        s.hp = 41;
-        let v = view(&mut s);
-        let a = v.active.as_mut().unwrap();
-        match bad {
-            0 => a.action_id = 2,
-            1 => a.remaining_ticks = 0,
-            2 => a.remaining_ticks = 61,
-            3 => a.recipe_id = "exa:missing".into(),
-            4 => a.target_slot = Some(36),
-            5 => v.progression = Progression::new(2).unwrap(),
-            6 => v.result.as_mut().unwrap().request_id = 2,
-            7 => v.request_id = 0,
-            8 => a.total_ticks = 99,
-            _ => s.survival = None,
-        }
-        peer.snapshot(&mut session, &s);
+        let s = malformed(bad);
+        legacy_snapshot(&mut session, &s);
         assert_eq!(session.craft_view(), Some(&before));
         assert_eq!(session.model.pending.len(), 1);
         assert_eq!(session.model.hp, 100);
     }
     let mut ok = started();
     ok.seq = 1;
-    peer.snapshot(&mut session, &ok);
+    legacy_snapshot(&mut session, &ok);
     assert!(session.model.pending.is_empty());
 }
 
 #[test]
 fn death_successor_repeated_welcome_and_disconnect_expire_ui_handles() {
-    let (mut session, mut peer) = world();
+    let (mut session, mut peer) = legacy_world();
     let ctx = session.craft_context().unwrap();
     let plan = session.preflight_craft(&ctx, PLANKS, None).unwrap();
     assert_eq!(session.start_craft(&plan), Ok(1));
@@ -486,15 +510,15 @@ fn death_successor_repeated_welcome_and_disconnect_expire_ui_handles() {
     let mut dead = started();
     dead.hp = 0;
     dead.survival.as_mut().unwrap().life.died_at = Some(Default::default());
-    peer.snapshot(&mut session, &dead);
+    legacy_snapshot(&mut session, &dead);
     let v = session.craft_view().unwrap();
     assert!(v.active.is_none() && v.result.is_none());
     assert!(session.craft_context().is_err() && session.start_craft(&plan).is_err());
     assert_eq!(session.craft_pending(), None);
-    peer.snapshot(&mut session, &state(1));
+    legacy_snapshot(&mut session, &state(1));
     assert!(session.model.dead());
-    peer.snapshot(&mut session, &state(2));
-    peer.snapshot(&mut session, &started());
+    legacy_snapshot(&mut session, &state(2));
+    legacy_snapshot(&mut session, &started());
     assert_eq!(session.life_generation(), 2);
     assert!(session.craft_view().unwrap().result.is_none());
     assert_eq!(session.start_craft(&plan), Err(CraftFailure::Stale));
@@ -505,16 +529,16 @@ fn death_successor_repeated_welcome_and_disconnect_expire_ui_handles() {
     let next = session.craft_context().unwrap();
     assert_eq!(session.select_profession(&next, Profession::Medic), Ok(1));
     peer.request();
-    peer.send(&mut session, [login()[0].clone()]);
+    legacy_login(&mut session, [login()[0].clone()]);
     assert!(
         session.recipe_table().is_err()
             && session.craft_view().is_none()
             && session.craft_pending().is_none()
     );
-    peer.snapshot(&mut session, &started());
+    legacy_snapshot(&mut session, &started());
     assert!(session.model.survival.is_none());
-    peer.send(&mut session, login().into_iter().skip(1));
-    peer.snapshot(&mut session, &state(2));
+    legacy_login(&mut session, login().into_iter().skip(1));
+    legacy_snapshot(&mut session, &state(2));
     session.model.ready = true;
     assert_eq!(
         session.select_profession(&next, Profession::Medic),
@@ -534,9 +558,12 @@ fn death_successor_repeated_welcome_and_disconnect_expire_ui_handles() {
             && session.craft_pending().is_none()
     );
     let peer = Peer::attach(&mut session);
-    peer.send(&mut session, login());
+    peer.send(
+        &mut session,
+        login().into_iter().chain(fixture::chunks([1, 1], 1)),
+    );
     peer.snapshot(&mut session, &state(2));
-    session.model.ready = true;
+    assert!(session.model.ready);
     assert_eq!(
         session.select_profession(&fresh, Profession::Medic),
         Err(CraftFailure::Stale)
@@ -545,4 +572,139 @@ fn death_successor_repeated_welcome_and_disconnect_expire_ui_handles() {
         session.select_profession(&session.craft_context().unwrap(), Profession::Medic),
         Ok(1)
     );
+}
+
+fn disconnect_on(session: &mut Session, peer: &Peer, bad: ServerMessage, reason: &str) {
+    peer.send(session, [bad, login()[0].clone()]);
+    assert!(!session.connected() && !session.model.ready);
+    assert!(session.status.contains(reason), "{}", session.status);
+    assert!(session.craft_view().is_none() && session.craft_pending().is_none());
+    assert_eq!(session.model.last_ack(), 0);
+    assert_eq!(session.model.player_id, 0);
+    assert_eq!(peer.replies.borrow().len(), 1);
+}
+
+#[test]
+fn online_invalid_owner_and_missing_ingredients_disconnect_before_next_welcome() {
+    let (mut session, peer) = world();
+    let mut invalid = started();
+    invalid.inventory.slots[0] = None;
+    let bad = fixture::message(&session, invalid);
+    disconnect_on(&mut session, &peer, bad, "Survival");
+    for case in 0..10 {
+        let (mut session, mut peer) = world();
+        peer.snapshot(&mut session, &started());
+        session.input(PlayerInput::default());
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Input3d { seq: 1, .. })
+        ));
+        assert_eq!(session.model.pending.len(), 1);
+        let bad = fixture::message(&session, malformed(case));
+        disconnect_on(&mut session, &peer, bad, "Survival");
+    }
+}
+
+#[test]
+fn online_same_ack_can_finish_earlier_work_but_cannot_rewrite_an_idle_event() {
+    let (mut session, mut peer) = world();
+    let plan = session
+        .preflight_craft(&session.craft_context().unwrap(), PLANKS, None)
+        .unwrap();
+    assert_eq!(session.start_craft(&plan), Ok(1));
+    peer.request();
+    let mut s = started();
+    peer.snapshot(&mut session, &s);
+    assert_eq!(session.craft_pending(), None);
+    session.edit_block(0., 0., true);
+    assert_eq!(peer.request().request_id, 2);
+    event(&mut s, 2, CraftStatus::Rejected);
+    view(&mut s).active.as_mut().unwrap().remaining_ticks = 1;
+    peer.snapshot(&mut session, &s);
+    assert_eq!(session.craft_pending(), None);
+    view(&mut s).active = None;
+    event(&mut s, 1, CraftStatus::Success);
+    s.inventory.revision += 1;
+    peer.snapshot(&mut session, &s);
+    assert_eq!(session.model.last_ack(), 0);
+    assert_eq!(
+        session.craft_view(),
+        s.survival.as_ref().unwrap().craft.as_ref()
+    );
+    event(&mut s, 2, CraftStatus::Rejected);
+    let bad = fixture::message(&session, s);
+    disconnect_on(&mut session, &peer, bad, "Survival");
+}
+
+#[test]
+fn online_relogin_keeps_sent_watermark_but_invalidates_the_original_context() {
+    let (mut session, mut peer) = world();
+    let original = session.craft_context().unwrap();
+    assert_eq!(
+        session.select_profession(&original, Profession::Medic),
+        Ok(1)
+    );
+    peer.request();
+    peer.send(
+        &mut session,
+        login().into_iter().chain(fixture::chunks([1, 1], 1)),
+    );
+    assert!(session.craft_pending().is_none());
+    peer.snapshot(&mut session, &state(1));
+    assert_eq!(
+        session.select_profession(&original, Profession::Medic),
+        Err(CraftFailure::Stale)
+    );
+    assert_eq!(
+        session.select_profession(&session.craft_context().unwrap(), Profession::Medic),
+        Ok(2)
+    );
+    assert_eq!(peer.request().request_id, 2);
+}
+
+#[test]
+fn online_wrong_life_and_out_of_order_catalogs_are_fatal() {
+    for successor in [false, true] {
+        let (mut session, peer) = world();
+        peer.snapshot(&mut session, &fixture::dead(started()));
+        assert!(session.model.dead());
+        if successor {
+            peer.snapshot(&mut session, &state(2));
+        }
+        let bad = fixture::message(&session, state(1));
+        disconnect_on(&mut session, &peer, bad, "Survival");
+    }
+    let (mut session, peer) = world();
+    peer.send(&mut session, [login()[0].clone()]);
+    let early = fixture::message(&session, started());
+    disconnect_on(&mut session, &peer, early, "Login");
+    let [welcome, clock, items, recipes] = login();
+    let ServerMessage::RecipeCatalog(mut bad) = recipes.clone() else {
+        unreachable!()
+    };
+    bad.practice.pop();
+    for (valid, invalid) in [
+        (vec![welcome.clone(), clock.clone()], recipes.clone()),
+        (vec![welcome.clone()], items.clone()),
+        (
+            vec![welcome.clone(), clock.clone(), items.clone()],
+            ServerMessage::RecipeCatalog(bad),
+        ),
+        (
+            vec![
+                welcome.clone(),
+                ServerMessage::ClockSync {
+                    mode: GameMode::Sandbox,
+                    clock: Default::default(),
+                },
+                items.clone(),
+            ],
+            recipes.clone(),
+        ),
+    ] {
+        let mut session = Session::default();
+        let peer = Peer::attach(&mut session);
+        peer.send(&mut session, valid);
+        disconnect_on(&mut session, &peer, invalid, "Login");
+    }
 }

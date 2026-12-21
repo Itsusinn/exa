@@ -1,8 +1,12 @@
 mod connection;
 mod crafting;
+#[cfg(test)]
+mod fixture;
+mod online;
 mod requests;
 mod utility;
 pub use crafting::{CraftContext, CraftFailure, CraftPlan};
+pub use online::{FrontierEvents, Interaction, PageTurn, SubmitError, VehicleClick, VehicleEffect};
 pub use utility::{UtilityHints, UtilityIntent, UtilityPlan, UtilityStatus, UtilityTarget};
 
 use crate::local_server::{LocalEvent, LocalServer};
@@ -32,6 +36,8 @@ pub struct Session {
     pub certificate: String,
     pub status: String,
     pub generation: u64,
+    pub(crate) motion_revision: u64,
+    frontier_events: FrontierEvents,
     pub distant_mesher: crate::distant::Mesher,
     pub equipment_axis: u8,
     pub tank_size: TankSize,
@@ -70,6 +76,8 @@ impl Default for Session {
             certificate: "save/server.cert.der".into(),
             status: "Connect to explore the 3D world.".into(),
             generation: 0,
+            motion_revision: 0,
+            frontier_events: FrontierEvents::default(),
             distant_mesher: crate::distant::Mesher::default(),
             equipment_axis: 0,
             tank_size: TankSize::default(),
@@ -101,7 +109,7 @@ impl Default for Session {
 impl Session {
     #[cfg(test)]
     pub(crate) fn attach_test_transport(&mut self, t: impl Transport + 'static) {
-        self.connection = Connection::Remote(Box::new(t));
+        self.connection = Connection::remote(t);
     }
 
     pub fn start_singleplayer(&mut self, path: std::path::PathBuf) {
@@ -142,7 +150,7 @@ impl Session {
         })();
         match result {
             Ok(t) => {
-                self.connection = Connection::Remote(Box::new(t));
+                self.connection = Connection::remote(t);
                 self.status = "Connecting...".into();
             }
             Err(e) => self.status = format!("Connection failed: {e:#}"),
@@ -170,6 +178,7 @@ impl Session {
     // Also used when a new Welcome arrives on the same transport. Keep request
     // counters monotone until that transport is retired.
     fn reset_world(&mut self) {
+        self.frontier_events = FrontierEvents::default();
         self.craft.reset_login();
         self.utility_login = Default::default();
         self.utility_status = UtilityStatus::Idle;
@@ -189,31 +198,21 @@ impl Session {
             .retain(|transport| !transport.finished());
         self.poll_local();
         for _ in 0..256 {
-            match self.connection.poll() {
-                Some(NetworkEvent::Message(message)) => {
-                    if matches!(message, ServerMessage::Welcome3d { .. }) {
-                        self.reset_world();
-                    }
-                    let snapshot = matches!(message, ServerMessage::World3d(_));
-                    let generation = self.life_generation();
-                    self.model.apply(message);
-                    if snapshot {
-                        self.observe_crafting(generation);
-                        self.observe_utility(generation);
-                    }
-                    // Drain before another message can overwrite a terminal reply.
-                    self.apply_replies();
-                    if self.model.ready {
-                        self.status = "Connected / 3D world".into();
-                    }
-                }
-                Some(NetworkEvent::Disconnected(reason)) => {
-                    self.local_error |= self.local_running();
-                    self.disconnect();
-                    self.status = reason;
-                    break;
-                }
-                None => break,
+            let Some(event) = self.connection.poll() else {
+                break;
+            };
+            if let Err(reason) =
+                event.and_then(|(source, message)| self.receive_message(source, message))
+            {
+                self.local_error |= self.local_running();
+                self.disconnect();
+                self.status = reason;
+                break;
+            }
+            // Drain before another message can overwrite a terminal reply.
+            self.apply_replies();
+            if self.model.ready {
+                self.status = "Connected / 3D world".into();
             }
         }
         self.flush_distillation_cancel();
@@ -585,6 +584,9 @@ impl Session {
     }
 
     pub fn input(&mut self, input: PlayerInput) {
+        if self.input_paused() {
+            return;
+        }
         if self.demo() {
             let obstacles: Vec<_> = self
                 .model
@@ -962,7 +964,7 @@ impl Session {
                 reason = "位置与角色重叠";
             } else if self
                 .model
-                .items
+                .ground_items()
                 .iter()
                 .any(|item| cells.contains(&item.position.map(|p| p.floor() as i32)))
             {
@@ -1032,7 +1034,7 @@ impl Session {
             // Offline demo has no network login or clock and never receives recipes.
             self.model.item_registry = Some(items.clone());
         }
-        self.model.apply(ServerMessage::World3d(Snapshot3d {
+        self.model.apply_legacy_snapshot(Snapshot3d {
             survival: None,
             flying: false,
             seq: 0,
@@ -1060,7 +1062,7 @@ impl Session {
             log: vec![],
             container: None,
             container_error: String::new(),
-        }));
+        });
     }
 }
 
@@ -1072,15 +1074,15 @@ mod tests {
     fn distillation_send_cancel_retry_and_late_results_obey_session_lifetime() {
         let mut session = Session::default();
         session.model.ready = true;
-        session.connection = Connection::Remote(Box::new(Queue { fail: true }));
+        session.connection = Connection::remote(Queue { fail: true });
         assert!(session.open_distillation());
         assert!(!session.calculate_distillation(DistillationSpec::default()));
         assert_eq!(session.distillation_request, 0);
         assert!(!session.distillation_pending());
-        session.connection = Connection::Remote(Box::new(Queue { fail: false }));
+        session.connection = Connection::remote(Queue { fail: false });
         assert!(session.calculate_distillation(DistillationSpec::default()));
         assert_eq!(session.design.active(), Some(1));
-        session.connection = Connection::Remote(Box::new(Queue { fail: true }));
+        session.connection = Connection::remote(Queue { fail: true });
         session.close_distillation();
         assert!(!session.distillation_open() && !session.distillation_pending());
         assert_eq!(session.distillation_cancel_pending, Some(1));
@@ -1096,7 +1098,7 @@ mod tests {
             result: None,
         });
         assert!(session.distillation_reply().is_none());
-        session.connection = Connection::Remote(Box::new(Queue { fail: false }));
+        session.connection = Connection::remote(Queue { fail: false });
         session.tick();
         assert!(session.distillation_cancel_pending.is_none());
         assert!(session.open_distillation());
@@ -1136,14 +1138,14 @@ mod tests {
     #[test]
     fn distillation_invalid_input_and_demo_do_not_create_jobs() {
         let mut session = Session {
-            connection: Connection::Remote(Box::new(Queue { fail: false })),
+            connection: Connection::remote(Queue { fail: false }),
             ..Default::default()
         };
         assert!(!session.open_distillation());
         session.model.ready = true;
         session.connection = Connection::Demo;
         assert!(!session.open_distillation());
-        session.connection = Connection::Remote(Box::new(Queue { fail: false }));
+        session.connection = Connection::remote(Queue { fail: false });
         assert!(session.open_distillation());
         let spec = DistillationSpec {
             feed_tray: 0,
@@ -1212,14 +1214,10 @@ mod tests {
             })
         };
         let mut session = Session::default();
-        session.attach_test_transport(Incoming(
-            [
-                reply(DistillationStatus::Failed),
-                reply(DistillationStatus::Running),
-            ]
-            .into(),
-        ));
-        session.model.ready = true;
+        let peer = fixture::Peer::attach(&mut session);
+        peer.login(&mut session);
+        peer.push(reply(DistillationStatus::Failed));
+        peer.push(reply(DistillationStatus::Running));
         assert!(session.open_distillation());
         assert!(session.calculate_distillation(DistillationSpec::default()));
         session.tick();
@@ -1293,7 +1291,7 @@ mod tests {
     #[test]
     fn need_requests_wait_for_send_and_are_never_replayed() {
         let mut session = Session {
-            connection: Connection::Remote(Box::new(Queue { fail: true })),
+            connection: Connection::remote(Queue { fail: true }),
             ..Default::default()
         };
         session.model.ready = true;
@@ -1308,7 +1306,7 @@ mod tests {
         }));
         assert!(!session.needs(NeedsAction::Claim));
         assert_eq!(session.needs_request, 0);
-        session.connection = Connection::Remote(Box::new(Queue { fail: false }));
+        session.connection = Connection::remote(Queue { fail: false });
         session.tick();
         assert_eq!(session.needs_request, 0);
         assert!(session.needs(NeedsAction::Claim));
@@ -1342,17 +1340,17 @@ mod tests {
     #[test]
     fn unit_control_waits_for_send_and_resets_its_request_sequence_on_disconnect() {
         let mut session = Session {
-            connection: Connection::Remote(Box::new(Queue { fail: false })),
+            connection: Connection::remote(Queue { fail: false }),
             ..Default::default()
         };
         assert!(!session.set_unit_enabled(5, 2, true, 0.0, 0.0));
         assert_eq!(session.unit_request, 0);
         session.model.ready = true;
-        session.connection = Connection::Remote(Box::new(Queue { fail: true }));
+        session.connection = Connection::remote(Queue { fail: true });
         assert!(!session.set_unit_enabled(5, 2, true, 0.0, 0.0));
         assert_eq!(session.unit_request, 0);
         assert_eq!(session.model.container_error, "queue full");
-        session.connection = Connection::Remote(Box::new(Queue { fail: false }));
+        session.connection = Connection::remote(Queue { fail: false });
         assert!(session.set_unit_enabled(5, 2, true, 0.0, 0.0));
         assert_eq!(session.unit_request, 1);
         assert!(session.set_unit_enabled(5, 3, false, 0.0, 0.0));
@@ -1442,7 +1440,7 @@ mod tests {
     #[test]
     fn failed_send_does_not_enter_pending_and_requests_never_wrap() {
         let mut session = Session {
-            connection: Connection::Remote(Box::new(Queue { fail: true })),
+            connection: Connection::remote(Queue { fail: true }),
             ..Default::default()
         };
         assert!(
@@ -1454,7 +1452,7 @@ mod tests {
         );
         assert!(session.pipe_pending().is_none());
         assert_eq!(session.pipe_request, 1);
-        session.connection = Connection::Remote(Box::new(Queue { fail: false }));
+        session.connection = Connection::remote(Queue { fail: false });
         assert!(session.send_pipe(|request_id| EquipmentCommand::BeginPipe {
             request_id,
             yaw: 0.0,
@@ -1469,7 +1467,7 @@ mod tests {
     #[test]
     fn delayed_cancel_ack_cannot_exit_a_reopened_tool_before_its_next_begin() {
         let mut session = Session {
-            connection: Connection::Remote(Box::new(Queue { fail: false })),
+            connection: Connection::remote(Queue { fail: false }),
             route: Route::Selecting,
             ..Default::default()
         };

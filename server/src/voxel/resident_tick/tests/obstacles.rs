@@ -136,12 +136,28 @@ fn live_zombie_and_ineligible_walker_each_occlude_the_visitor() {
         &[w.npcs.npc(h).body.position]
     );
     w.npcs.despawn(h);
-    let (tx, mut rx) = mpsc::channel(4);
+    let (tx, rx) = mpsc::channel(4);
     w.register_at(2, tx, middle).unwrap(); // no profile
-    step(&mut w, &mut peer);
-    assert!(rx.try_recv().is_ok());
+    assert!(w.rejected_step(2).survival.is_some());
+    assert!(rx.is_empty() && peer[0].is_empty());
     assert!(!greeting(&w, id));
     w.unregister_player(2);
+    w.restart_inline_after_skip();
+    // A real but already closed connection is likewise ineligible and
+    // occludes until the end of the same send pass.
+    let mut second = login(&mut w, 2);
+    put(&mut w, 2, FAR);
+    step(&mut w, &mut peer);
+    assert!(matches!(
+        second.try_recv().unwrap(),
+        ServerMessage::World3d(_)
+    ));
+    assert!(second.is_empty());
+    put(&mut w, 2, middle);
+    second.close();
+    step(&mut w, &mut peer);
+    assert!(!greeting(&w, id));
+    assert!(!w.players.contains_key(&2));
     step(&mut w, &mut peer);
     assert!(greeting(&w, id));
 }
@@ -189,14 +205,18 @@ fn cross_column_chassis_and_seat_are_unique_and_driver_wakes_without_greeting() 
     assert_eq!(local.vehicles, pose.occupancy(true).collect::<Vec<_>>());
     assert!(local.others.is_empty());
     assert_eq!(local.players.len(), 1);
-    step(&mut w, &mut peers);
+    w.rejected_step(1);
     assert!(!greeting(&w, id));
     put(&mut w, 1, FAR);
     let before = facts(&w, id);
-    step(&mut w, &mut peers);
+    w.rejected_step(2);
     assert!(!greeting(&w, id));
     assert_ne!(facts(&w, id).position, before.position);
+    assert!(peers.iter().all(Peer::is_empty));
     put(&mut w, 2, pose.driver_feet());
+    w.restart_inline_after_skip();
+    step(&mut w, &mut peers);
+    assert!(!greeting(&w, id));
     let data = w.resident_local(id).unwrap();
     let local = data.local(&w.terrain);
     assert!(local.players.is_empty() && local.others.is_empty());

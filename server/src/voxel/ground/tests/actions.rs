@@ -35,7 +35,8 @@ fn competing_pickups_late_join_and_discarded_candidates_share_one_ordered_world(
         winner.inventory.slots[0].as_ref().unwrap().instance,
         tool.instance
     );
-    assert_eq!(observer.items, public);
+    assert!(observer.items.is_empty());
+    assert_eq!(c.rows, public);
     assert_eq!(w.ground_removed, [u32::MAX]);
     let discarded = w.ground_frame(7, Some(start.next)).unwrap();
     let late = first(&w, 8);

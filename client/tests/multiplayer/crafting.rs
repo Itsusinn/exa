@@ -66,7 +66,7 @@ async fn verify_catalog(recv: &mut quinn::RecvStream, alice: &Session) {
 async fn through_input(recv: &mut quinn::RecvStream, seq: u32) -> Snapshot3d {
     loop {
         match read_message(recv).await.unwrap() {
-            ServerMessage::World3d(s) if s.seq >= seq => return s,
+            ServerMessage::World3d(frame) if frame.snapshot.seq >= seq => return frame.snapshot,
             ServerMessage::RecipeCatalog(_) | ServerMessage::ItemCatalog(_) => {
                 panic!("duplicate login catalog")
             }

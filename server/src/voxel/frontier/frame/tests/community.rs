@@ -141,6 +141,7 @@ fn shared_notices_and_distinct_claims_across_panel_refresh_and_default() {
     while w.clock.elapsed_ticks() < DELIVERY_TICKS - 1 {
         w.advance_calendar().unwrap();
     }
+    w.restart_inline_after_skip();
     let snapshots = step(&mut w, &mut peers);
     let [owner, other] = compare(&mut w, &snapshots, true);
     observer(&other);
@@ -187,8 +188,11 @@ fn bad_sources_fail_before_the_open_panel_is_refreshed() {
     accept(&mut w, CLINIC);
     let who = w.community_recipient(1).unwrap();
     let stored = |w: &VoxelWorld| w.players[&1].dialogue.as_ref().unwrap().panel(who).unwrap();
-    let original = stored(&w);
     let [a, b] = step(&mut w, &mut peers);
+    let original = stored(&w);
+    // The queued frame already refreshed the panel. Prepare the next
+    // calendar step without refreshing it before the invalid projections.
+    w.advance_calendar().unwrap();
     assert!(w.frontier_frame(1, &b).is_err());
     let mut wrong = a.clone();
     wrong.actors.iter_mut().find(|p| p.id == 2).unwrap().yaw += 0.1;

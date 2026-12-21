@@ -1,10 +1,10 @@
-//! Complete candidate messages. Re-run with ServerMessage at activation.
+//! Complete v37 bodies using the production ServerMessage codec.
 //! These dense projections measure specific legal inputs, not an upper bound
 //! for every inventory, variable-length string or reachable world.
 
 use super::{
     catalog, frame, from_slice, ground, recipient, to_vec, GameMode, GroundItem3d, ItemRegistry,
-    ServerMessage, View, MAX_BODY, MAX_ITEM_KEY,
+    V36Message, View, MAX_BODY, MAX_ITEM_KEY,
 };
 use crate::frontier::{
     ground::{
@@ -13,20 +13,13 @@ use crate::frontier::{
     },
     world::WorldFrame,
 };
-use serde::{Deserialize, Serialize};
+use crate::ServerMessage;
 
 mod validation;
 
-// Preserve the exact external tags and newtype fields planned for v37.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-enum Message {
-    World3d(Box<WorldFrame>),
-    GroundPage(GroundPage),
-}
-
 fn world(view: View) -> (u32, WorldFrame) {
     let (id, message, frontier) = recipient(view);
-    let ServerMessage::World3d(snapshot) = message else {
+    let V36Message::World3d(snapshot) = message else {
         panic!("expected world")
     };
     (
@@ -51,7 +44,7 @@ fn legacy_rows(total: usize) -> Vec<GroundItem3d> {
         .collect()
 }
 
-fn roundtrip(message: Message, tag: &[u8], payload: &[u8]) -> (Message, usize) {
+fn roundtrip(message: ServerMessage, tag: &[u8], payload: &[u8]) -> (ServerMessage, usize) {
     let bytes = to_vec(&message).unwrap();
     let size = bytes.len();
     assert_eq!(MAX_BODY, 1_048_576);
@@ -64,7 +57,7 @@ fn roundtrip(message: Message, tag: &[u8], payload: &[u8]) -> (Message, usize) {
     assert_eq!(u32::from_be_bytes(header) as usize, size);
     assert_eq!(body, bytes.as_slice());
     let received = frame::decode(&header).unwrap().finish(bytes).unwrap();
-    let decoded = from_slice::<Message>(&received).unwrap();
+    let decoded = from_slice::<ServerMessage>(&received).unwrap();
     assert_eq!(decoded, message);
     (decoded, size)
 }
@@ -116,11 +109,28 @@ fn measure_world(
     assert_eq!(payload[0], 0x93);
     assert_eq!(payload.len(), 1 + snapshot + frontier + update);
     let tag = b"\x81\xa7World3d";
-    let (decoded, size) = roundtrip(Message::World3d(Box::new(w)), tag, &payload);
-    let Message::World3d(received) = decoded else {
+    let (decoded, size) = roundtrip(ServerMessage::World3d(Box::new(w)), tag, &payload);
+    let ServerMessage::World3d(received) = decoded else {
         panic!("expected world")
     };
     check(&received);
+    assert_eq!(received.snapshot.seq, u32::MAX);
+    assert_eq!(received.frontier.tick, (1 << 53) + 124);
+    // Pin both projections independently of the component sum.
+    let expected = match (&received.ground, total, inline) {
+        (GroundUpdate::Inline, 1024, 43_011) => 572_487,
+        (GroundUpdate::Inline, 1024, 163_843) => 693_319,
+        (GroundUpdate::Paged { .. }, 1025 | 4096, 1) => 529_480,
+        (GroundUpdate::Paged { .. }, 100_000, 1) => 529_482,
+        (GroundUpdate::Delta { .. }, 100_000, 1) => 529_493,
+        (GroundUpdate::Delta { .. }, 99_984, 1) => 529_575,
+        _ => panic!("unexpected world sample"),
+    };
+    let extra = match view {
+        View::Driving => 0,
+        View::Cargo => 471,
+    };
+    assert_eq!(size, expected + extra);
     println!(
         "{view:?} tick={tick} total={total} {:?} snapshot={snapshot} inline_in_snapshot={inline} times={times} scene={scene} notices={notices} private={private} frontier={frontier} update={update} array=1 tag={} body={size} remaining={} header=4",
         received.ground, tag.len(), MAX_BODY - size
@@ -165,11 +175,21 @@ fn pages(source: &[GroundItem3d], expected: GroundState, items: &ItemRegistry) -
             GroundPage::from_slice(expected.player_id, expected.tick, source, offset).unwrap();
         page.validate_for(expected, offset, items).unwrap();
         let payload = to_vec(&page).unwrap();
-        let (decoded, size) = roundtrip(Message::GroundPage(page), tag, &payload);
-        let Message::GroundPage(page) = decoded else {
+        let (decoded, size) = roundtrip(ServerMessage::GroundPage(page), tag, &payload);
+        let ServerMessage::GroundPage(page) = decoded else {
             panic!("expected page")
         };
         page.validate_for(expected, received, items).unwrap();
+        let expected_size = match (expected.total, count) {
+            (1025, 0) => 164_034,
+            (4096, 0) => 655_394,
+            (100_000, 0) => 655_396,
+            (100_000, 1..=15) => 655_398,
+            (100_000, 16..=23) => 655_400,
+            (100_000, 24) => 271_400,
+            _ => panic!("unexpected page sample"),
+        };
+        assert_eq!(size, expected_size);
         let n = page.rows().len();
         let rows = to_vec(page.rows()).unwrap().len();
         assert_eq!(rows, 3 + 160 * n);

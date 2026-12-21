@@ -61,7 +61,7 @@ fn packet(version: u32, rest: &mut &[u8]) -> Result<(Packet, Row)> {
     let mut tail = *rest;
     let msg = RecordedMessage::take(version, &mut tail)?;
     let source_ns = start.elapsed().as_nanos();
-    let kind = msg.common().map_or("ItemCatalog", diagnostic::kind);
+    let kind = msg.kind(diagnostic::kind);
     let start = Instant::now();
     let body = msg.encode()?;
     let (prefix, _) = frame::encode(&body).context("frame too large")?;
@@ -87,17 +87,17 @@ fn decode(version: u32, p: &Packet) -> Result<RecordedMessage> {
     RecordedMessage::body(version, &data)
 }
 
-// Only the diagnostic endpoint accepts the v1 layout. A production login
+// Only the diagnostic endpoint accepts the v1/v2 layouts. A production login
 // must still use read_message and reject an R6 registry.
 async fn receive_message(
     version: u32,
     stream: &mut quinn::RecvStream,
     expected: &Packet,
 ) -> Result<RecordedMessage> {
-    if version == 2 {
+    if version == 3 {
         return Ok(read_message(stream).await?.into());
     }
-    ensure!(version == 1, "unknown A2 layout");
+    ensure!(matches!(version, 1 | 2), "unknown A2 layout");
     let mut prefix = [0; frame::HEADER];
     stream.read_exact(&mut prefix).await?;
     ensure!(
@@ -144,13 +144,13 @@ fn prepare(data: &Dataset, report: &mut Report) -> Result<Vec<Packet>> {
             let msg = decode(data.index().version, &p)?;
             row.decode_ns = t.elapsed().as_nanos();
             let t = Instant::now();
-            msg.apply(&mut rx)?;
+            msg.apply_at(s.state.session, &mut rx)?;
             row.apply_ns = t.elapsed().as_nanos();
             ensure!(rx.session == s.state.session, "session boundary at {tick}");
             packets.push(p);
             report.messages.push(row);
         }
-        ensure!(State::read(&rx.model, rx.session)? == s.state);
+        ensure!(rx.state()? == s.state);
         report.steps.push(Step {
             tick,
             session: s.state.session,
@@ -214,17 +214,13 @@ impl Batch<'_> {
                 );
                 row.compare_ns = t.elapsed().as_nanos();
                 let t = Instant::now();
-                msg.apply(rx)?;
+                msg.apply_at(step.session, rx)?;
                 row.received_apply_ns = t.elapsed().as_nanos();
                 ensure!(rx.session == step.session);
                 i += 1;
             }
             let t = Instant::now();
-            ensure!(
-                State::read(&rx.model, rx.session)? == sample.state,
-                "state at {}",
-                step.tick
-            );
+            ensure!(rx.state()? == sample.state, "state at {}", step.tick);
             sample.state.check(&rx.model, sample.require)?;
             step.check_ns = t.elapsed().as_nanos();
         }
@@ -367,8 +363,12 @@ pub async fn run(dir: PathBuf, id: String) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "tests/wire.rs"]
+mod wire;
+#[cfg(test)]
 mod tests {
     use super::*;
+    use exa_protocol::frontier::ground::{GroundPage, GroundUpdate, INLINE_LIMIT};
 
     fn catalog35() -> Result<Vec<u8>> {
         #[derive(Serialize)]
@@ -385,7 +385,8 @@ mod tests {
         let current = rmp_serde::to_vec(&ServerMessage::ItemCatalog(
             exa_server::items::registry()?.clone(),
         ))?;
-        for (version, bytes, other) in [(1, &old, 2), (2, &current, 1)] {
+        let historical36 = wire::catalog36()?;
+        for (version, bytes, other) in [(1, &old, 2), (2, &historical36, 1), (3, &current, 1)] {
             let batch = [bytes.as_slice(), bytes.as_slice()].concat();
             let mut rest = batch.as_slice();
             let (mut p, row) = packet(version, &mut rest)?;
@@ -403,8 +404,40 @@ mod tests {
             assert!(decode(version, &p).is_err());
         }
         assert!(RecordedMessage::body(1, &old[..old.len() - 1]).is_err());
-        assert!(RecordedMessage::body(3, &current).is_err());
+        assert!(RecordedMessage::body(3, &old).is_err());
+        assert_eq!(RecordedMessage::body(3, &current)?.encode()?, current);
+        assert!(RecordedMessage::body(4, &current).is_err());
         Ok(())
+    }
+
+    fn world_packets() -> Result<Vec<(u32, Packet)>> {
+        let old = wire::old_world(wire::snapshot())?;
+        let rows: Vec<_> = (1..=INLINE_LIMIT + 1)
+            .map(|id| GroundItem3d {
+                id: id as u32,
+                position: [0., 1., 0.],
+                item_id: FIELD_SUPPLIES.into(),
+                instance: None,
+            })
+            .collect();
+        let page = ServerMessage::GroundPage(GroundPage::from_slice(1, 9, &rows, 0).unwrap());
+        let current = wire::frame(9, 123, GroundUpdate::Paged { total: rows.len() });
+        let mut packets = Vec::new();
+        for (version, bytes, kind) in [
+            (1, old.clone(), "LegacyWorld3d"),
+            (2, old, "LegacyWorld3d"),
+            (3, rmp_serde::to_vec(&page)?, "GroundPage"),
+            (3, rmp_serde::to_vec(&current)?, "World3d"),
+        ] {
+            let mut rest = bytes.as_slice();
+            let (p, row) = packet(version, &mut rest)?;
+            assert!(rest.is_empty());
+            assert_eq!(row.kind, kind);
+            assert_eq!(decode(version, &p)?.encode()?, bytes);
+            assert!(decode(if version == 3 { 2 } else { 3 }, &p).is_err());
+            packets.push((version, p));
+        }
+        Ok(packets)
     }
 
     #[tokio::test]
@@ -428,6 +461,14 @@ mod tests {
                 outgoing.write_all(&p.prefix).await?;
                 outgoing.write_all(&p.body).await?;
             }
+            let packets = world_packets()?;
+            for (_, object) in &packets {
+                outgoing.write_all(&object.prefix).await?;
+                outgoing.write_all(&object.body).await?;
+            }
+            // A bare v36 world sent to the actual production decoder.
+            outgoing.write_all(&packets[1].1.prefix).await?;
+            outgoing.write_all(&packets[1].1.body).await?;
             outgoing.finish()?;
             let mut incoming = connection.accept_uni().await?;
             let msg = receive_message(1, &mut incoming, &p).await?;
@@ -447,6 +488,11 @@ mod tests {
                 format!("{error:#}").contains("missing or invalid vehicle part"),
                 "{error:#}"
             );
+            for (version, object) in &packets {
+                let got = receive_message(*version, &mut incoming, object).await?;
+                assert_eq!(got.encode()?, object.body);
+            }
+            assert!(read_message(&mut incoming).await.is_err());
             ensure!(incoming.read(&mut [0]).await?.is_none());
             connection.close(0u32.into(), b"done");
             peer.closed().await;

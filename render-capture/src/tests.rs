@@ -1,7 +1,9 @@
 use super::*;
-use exa_protocol::{Body, ItemDefinition, Snapshot3d, AIR};
+use exa_protocol::{frontier::ground::GroundUpdate, ItemDefinition, AIR};
 use exa_render_replay::{Motion, Pose, Replay, R6_COMMIT, R6_VIEW};
 use serde_json::{json, Value};
+mod versions;
+mod wire;
 
 // 272f2f876c93a743db2b90626e43be11a85e5a2f, server/assets/items/{blocks,
 // equipment,supplies,crafting}.json in ItemRegistry's BTreeMap key order.
@@ -51,18 +53,26 @@ fn v35_catalog_is_not_a_live_registry() -> Result<()> {
 }
 
 // Small protocol fixture, never exported or used for performance measurements.
-fn sample_and_messages(catalog: &[u8]) -> Result<(Sample, Vec<u8>)> {
+fn sample_and_messages(version: u32, catalog: &[u8]) -> Result<(Sample, Vec<u8>)> {
     use ServerMessage::*;
     let mut rx = Receiver::default();
     let mut bytes = vec![];
-    let mut feed = |msg| {
-        rmp_serde::encode::write(&mut bytes, &msg)?;
+    let valid_catalog = match version {
+        1 => historical_catalog()?,
+        2 => wire::catalog36()?,
+        3 => current_catalog()?,
+        _ => anyhow::bail!("unknown fixture version"),
+    };
+    let mut feed = |msg: ServerMessage| {
+        let encoded = rmp_serde::to_vec(&msg)?;
+        bytes.extend_from_slice(&encoded);
+        RecordedMessage::body(version, &encoded)?.apply(&mut rx)?;
         if matches!(&msg, ClockSync { .. }) {
-            // The catalog follows the first clock in both sandbox logins.
-            // State::read does not need a registry to build this fixture.
+            // Build the expected state independently of negative wire mutations.
             bytes.extend_from_slice(catalog);
+            RecordedMessage::body(version, &valid_catalog)?.apply(&mut rx)?;
         }
-        rx.apply(msg)
+        Ok::<_, anyhow::Error>(())
     };
     feed(Welcome3d {
         seed: R6_SEED,
@@ -87,19 +97,13 @@ fn sample_and_messages(catalog: &[u8]) -> Result<(Sample, Vec<u8>)> {
             }
         }
     }
-    feed(World3d(Snapshot3d {
-        survival: None,
-        seq: 123,
-        body: Body::default(),
-        flying: true,
-        actors: vec![],
-        items: vec![],
-        hp: 100,
-        inventory: Default::default(),
-        log: vec![],
-        container: None,
-        container_error: String::new(),
-    }))?;
+    if version == 3 {
+        feed(wire::frame(9, 123, GroundUpdate::Inline))?;
+    } else {
+        let old = wire::old_world(wire::snapshot())?;
+        bytes.extend_from_slice(&old);
+        RecordedMessage::body(version, &old)?.apply(&mut rx)?;
+    }
     let sample = Sample {
         name: "unit".into(),
         key: Key {
@@ -118,13 +122,13 @@ fn sample_and_messages(catalog: &[u8]) -> Result<(Sample, Vec<u8>)> {
         elapsed_ms: 2,
         authority_tick: 7,
         explored: rx.model.terrain.columns().into_iter().collect(),
-        state: State::read(&rx.model, 1)?,
+        state: rx.state()?,
     };
     Ok((sample, bytes))
 }
 
 fn fixture() -> Result<(Index, Vec<u8>)> {
-    let (sample, bytes) = sample_and_messages(&current_catalog()?)?;
+    let (sample, bytes) = sample_and_messages(3, &current_catalog()?)?;
     let mut index = Index::new("127.0.0.1:10000".into(), 1)?;
     index.samples.push(sample);
     Ok((index, bytes))
@@ -169,7 +173,7 @@ fn historical_login_requires_a_fresh_catalog_after_each_welcome() -> Result<()> 
 
 #[test]
 fn legacy_index_preserves_raw_digest_and_cannot_start_a_new_capture() -> Result<()> {
-    let (sample, bytes) = sample_and_messages(&historical_catalog()?)?;
+    let (sample, bytes) = sample_and_messages(1, &historical_catalog()?)?;
     let mut index = json!({
         "version": 1, "seed": 12345, "address": "127.0.0.1:10000",
         "world_created_ms": 1, "samples": [&sample]
@@ -213,7 +217,7 @@ fn legacy_index_preserves_raw_digest_and_cannot_start_a_new_capture() -> Result<
         ([old.as_slice(), &old].concat(), "unexpected R6 catalog"),
         (vec![], "missing login catalog"),
     ] {
-        let (_, messages) = sample_and_messages(&bad)?;
+        let (_, messages) = sample_and_messages(1, &bad)?;
         let mut changed = index.clone();
         changed["samples"][0]["end"] = json!(messages.len());
         let raw = serde_json::to_vec(&changed)?;
@@ -253,7 +257,7 @@ fn collector_and_reader_bind_protocol_binary_and_original_index_bytes() -> Resul
     let metadata = serde_json::to_vec(&index)?;
     let d = Dataset::from_parts(metadata.clone(), bytes.clone())?;
     let recording = d.replay().recording();
-    assert_eq!((recording.version, recording.protocol), (2, 36));
+    assert_eq!((recording.version, recording.protocol), (3, 37));
     assert_eq!(recording.protocol, exa_protocol::PROTOCOL_VERSION);
     assert!(recording.commit.is_none());
     let producer = index.producer.as_ref().unwrap();
@@ -283,7 +287,7 @@ fn collector_and_reader_bind_protocol_binary_and_original_index_bytes() -> Resul
             "unexpected catalog",
         ),
     ] {
-        let (sample, messages) = sample_and_messages(&bad)?;
+        let (sample, messages) = sample_and_messages(3, &bad)?;
         let mut index = Index::new("127.0.0.1:10000".into(), 1)?;
         index.samples.push(sample);
         let bad = Dataset::from_parts(serde_json::to_vec(&index)?, messages)?;
@@ -321,13 +325,15 @@ fn collector_and_reader_bind_protocol_binary_and_original_index_bytes() -> Resul
     let original: Value = serde_json::from_slice(&metadata)?;
     let cases: &[fn(&mut Value)] = &[
         |v| v["version"] = json!(1),
-        |v| v["version"] = json!(3),
+        |v| v["version"] = json!(2),
+        |v| v["version"] = json!(4),
         |v| {
             v.as_object_mut().unwrap().remove("producer");
         },
         |v| v["producer"] = Value::Null,
         |v| v["producer"]["protocol"] = json!(35),
-        |v| v["producer"]["protocol"] = json!(37),
+        |v| v["producer"]["protocol"] = json!(36),
+        |v| v["producer"]["protocol"] = json!(38),
         |v| v["producer"]["collector_sha256"] = json!(R6_COMMIT),
         |v| v["producer"]["commit"] = json!(R6_COMMIT),
         |v| v["layout"] = json!("unknown"),
@@ -354,7 +360,9 @@ fn collector_and_reader_bind_protocol_binary_and_original_index_bytes() -> Resul
 fn independent_cursors_reconstruct_the_same_near_grid() -> Result<()> {
     let (index, data) = fixture()?;
     let d = Dataset::from_parts(serde_json::to_vec(&index)?, data)?;
-    assert_eq!(d.replay().recording().snapshot.sim_tick, 7);
+    assert_eq!(d.replay().recording().snapshot.sim_tick, 9);
+    assert_eq!(d.replay().recording().snapshot.clock_tick, 1);
+    assert_eq!(d.index().samples[0].authority_tick, 7);
     let mut a = d.cursor();
     let mut b = d.cursor();
     assert!(a.advance(1).is_err());
@@ -394,11 +402,13 @@ fn rejects_wrong_contract_trailing_data_and_bad_deltas() -> Result<()> {
     let (mut index, mut data) = fixture()?;
     let build = |i: &Index, d: &[u8]| Dataset::from_parts(serde_json::to_vec(i)?, d.to_vec());
     build(&index, &data)?.cursor().advance(0)?;
-    index.version = 3;
+    index.version = 4;
+    assert!(build(&index, &data).is_err());
+    index.version = 2;
     assert!(build(&index, &data).is_err());
     index.version = 1;
     assert!(build(&index, &data).is_err());
-    index.version = 2;
+    index.version = 3;
     index.samples[0].end += 1;
     assert!(build(&index, &data).is_err());
     index.samples[0].end -= 1;

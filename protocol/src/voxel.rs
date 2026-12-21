@@ -297,7 +297,7 @@ mod tests {
             rmp_serde::from_slice::<crate::ClientMessage>(&bytes).unwrap(),
             input
         );
-        let snapshot = crate::ServerMessage::World3d(Snapshot3d {
+        let snapshot = Snapshot3d {
             survival: None,
             seq: 11,
             flying: true,
@@ -320,7 +320,19 @@ mod tests {
             log: vec![],
             container: None,
             container_error: String::new(),
-        });
+        };
+        let snapshot =
+            crate::ServerMessage::World3d(Box::new(crate::frontier::world::WorldFrame {
+                snapshot,
+                frontier: crate::frontier::frame::FrontierSnapshot {
+                    tick: 42,
+                    clock: Default::default(),
+                    scene: Default::default(),
+                    notices: crate::frontier::notices::Notices::new(vec![]).unwrap(),
+                    private: None,
+                },
+                ground: crate::frontier::ground::GroundUpdate::Inline,
+            }));
         let bytes = rmp_serde::to_vec(&snapshot).unwrap();
         assert_eq!(
             rmp_serde::from_slice::<crate::ServerMessage>(&bytes).unwrap(),

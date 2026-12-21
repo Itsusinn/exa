@@ -92,6 +92,15 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
     for case in ["mine", "pickup", "transfer", "move", "select"] {
         let (mut w, mut rx) = world();
         stock(&mut w, [stack(WOOD_ID, 1)]);
+        // Ground rows must already exist when the craft's first frame is sent.
+        if case == "pickup" {
+            w.items.push(GroundItem3d {
+                id: 1,
+                position: w.players[&1].body.position,
+                item_id: STONE_ID.into(),
+                instance: None,
+            });
+        }
         if case == "mine" {
             w.terrain.set(stone, STONE);
         }
@@ -121,12 +130,6 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
                 expected.slots[1] = Some(stack(STONE_ID, 1));
             }
             "pickup" => {
-                w.items.push(GroundItem3d {
-                    id: 1,
-                    position: w.players[&1].body.position,
-                    item_id: STONE_ID.into(),
-                    instance: None,
-                });
                 w.input(
                     1,
                     1,

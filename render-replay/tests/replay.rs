@@ -150,6 +150,44 @@ fn v2_is_a_distinct_capture_identity() {
 }
 
 #[test]
+fn v3_requires_protocol_37_and_a_real_capture_identity() {
+    let mut data = recording();
+    data.version = 3;
+    data.protocol = 37;
+    data.commit = None;
+    data.collector_sha256 = Some("01".repeat(32));
+    data.snapshot.source = Source::Capture;
+    data.snapshot.id = format!("sha256-{}", "cd".repeat(32));
+    let replay = Replay::from_json(&serde_json::to_vec(&data).unwrap()).unwrap();
+    assert_eq!(replay.recording().protocol, 37);
+    assert_eq!(replay.sample(0), Some(data.camera[0].pose));
+    let cases: &[fn(&mut Recording)] = &[
+        |d| d.version = 1,
+        |d| d.version = 2,
+        |d| d.version = 4,
+        |d| d.protocol = 35,
+        |d| d.protocol = 36,
+        |d| d.protocol = 38,
+        |d| d.commit = Some(R6_COMMIT.into()),
+        |d| d.collector_sha256 = None,
+        |d| d.collector_sha256 = Some("0".repeat(64)),
+        |d| d.collector_sha256 = Some("A".repeat(64)),
+        |d| d.snapshot.source = Source::Example,
+        |d| d.snapshot.id = "sha256-bad".into(),
+        |d| d.snapshot.seed += 1,
+        |d| d.snapshot.mode = GameMode::Survival,
+        |d| d.hz = 31,
+        |d| d.view.near_radius += 1,
+        |d| d.view.strides[0] = 2,
+    ];
+    for (i, change) in cases.iter().enumerate() {
+        let mut bad = data.clone();
+        change(&mut bad);
+        assert!(Replay::new(bad).is_err(), "case {i}");
+    }
+}
+
+#[test]
 fn validate_camera_and_checkpoint_bounds() {
     invalid(|d| d.camera.clear());
     invalid(|d| d.camera[0].motion = Motion::Fly);

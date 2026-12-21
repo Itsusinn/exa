@@ -201,7 +201,7 @@ fn lifecycle_clears_stride_pending_and_investigation_without_empty_server_replay
     for mode in ["reconnect", "travel", "sandbox", "survival"] {
         let (mut w, h, mut rx) = arena();
         if mode == "survival" {
-            w.mode = GameMode::Survival;
+            rx = crate::voxel::npcs::tests::survival_peer(&mut w);
         }
         swing(&mut w, 1, 1);
         w.tick();
@@ -303,6 +303,7 @@ fn off_phase_outer_listener_remembers_until_due_and_expires_on_wake() {
     assert!(pos[0] < ORIGIN[0] - 0.04);
     w.players.get_mut(&1).unwrap().body.position = [1., 50., 1.];
     w.tick += LIFETIME;
+    w.restart_inline_after_skip();
     w.tick();
     snapshot(&mut rx);
     assert_eq!(pos, w.npcs.npc(h).body.position);
@@ -322,6 +323,7 @@ fn airborne_action_has_a_ground_goal_and_blocked_echo_times_out() {
     snapshot(&mut rx);
     assert_eq!(echo(&w, h).unwrap().1, HIDDEN);
     w.tick += LIFETIME - 2;
+    w.restart_inline_after_skip();
     w.tick();
     snapshot(&mut rx);
     assert!(echo(&w, h).is_some());
@@ -404,6 +406,7 @@ fn overload_limits_pending_age_and_rotates_players() {
         assert_eq!(p.pending_sounds(), BACKLOG);
     }
     w.tick += PERIOD - 1;
+    w.restart_inline_after_skip();
     w.tick();
     assert_eq!(w.npcs.noise_stats.sources, 0);
     assert!(w.players.values().all(|p| p.pending_sounds() == 0));

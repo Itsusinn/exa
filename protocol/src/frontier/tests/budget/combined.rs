@@ -1,7 +1,7 @@
 //! Compact MessagePack budget before the Snapshot3d integration. Each pair
 //! is ONE synthetic body. Neither a protocol version nor a worst-case bound.
 
-use super::{sample, ServerMessage, Snapshot3d, MAX_BODY};
+use super::{sample, Snapshot3d, V36Message, MAX_BODY};
 use crate::{
     frontier::frame::FrontierSnapshot, valid_position, GameMode, GroundItem3d, ItemRegistry,
     FIELD_SUPPLIES, MAX_ITEM_KEY,
@@ -34,12 +34,10 @@ fn check_body(bytes: &[u8]) {
     }
 }
 
-// The only temporary wrapper. Once Snapshot3d carries the frontier, encode
-// and decode a single ServerMessage here, replace the fixarray(2) accounting
-// with the actual field/header delta and keep the v36 baseline, frame checks,
-// decoded equality, validate_for and ground-item boundary assertions.
+// Preserve the old synthetic pair and failure boundaries. The world module
+// separately measures complete v37 messages with their actual external tags.
 fn temporary_body(
-    message: &ServerMessage,
+    message: &V36Message,
     frontier: &FrontierSnapshot,
     original: &[u8],
     extra: &[u8],
@@ -52,10 +50,10 @@ fn temporary_body(
     check_body(&pair);
 
     // Rejected bodies are decoded only as raw MessagePack in this test.
-    let (decoded, received): (ServerMessage, FrontierSnapshot) = from_slice(&pair).unwrap();
+    let (decoded, received): (V36Message, FrontierSnapshot) = from_slice(&pair).unwrap();
     assert_eq!(&decoded, message);
     assert_eq!(&received, frontier);
-    let ServerMessage::World3d(snapshot) = decoded else {
+    let V36Message::World3d(snapshot) = decoded else {
         panic!("expected decoded world")
     };
     (pair.len(), snapshot, received)
@@ -63,11 +61,11 @@ fn temporary_body(
 
 fn measure(
     id: u32,
-    message: &ServerMessage,
+    message: &V36Message,
     frontier: &FrontierSnapshot,
     items: &ItemRegistry,
 ) -> Sizes {
-    let ServerMessage::World3d(world) = message else {
+    let V36Message::World3d(world) = message else {
         panic!("expected world")
     };
     frontier
@@ -82,7 +80,7 @@ fn measure(
     assert_eq!(extra.len(), 1 + times + scene + notices + private);
 
     check_body(&original);
-    assert_eq!(&from_slice::<ServerMessage>(&original).unwrap(), message);
+    assert_eq!(&from_slice::<V36Message>(&original).unwrap(), message);
     let (combined, snapshot, received) = temporary_body(message, frontier, &original, &extra);
     received
         .validate_for(GameMode::Survival, id, &snapshot, items)
@@ -127,8 +125,8 @@ fn row_bytes(items: &ItemRegistry) -> usize {
     bytes
 }
 
-fn grow(message: &mut ServerMessage, count: usize) {
-    let ServerMessage::World3d(world) = message else {
+fn grow(message: &mut V36Message, count: usize) {
+    let V36Message::World3d(world) = message else {
         panic!("expected world")
     };
     let start = world.items.len();

@@ -38,6 +38,7 @@ pub use persistence::lock_world;
 pub use regions::Checkpoint;
 #[cfg(test)]
 mod legacy_fixture;
+mod live;
 #[cfg(test)]
 mod loot_tests;
 mod road_network;
@@ -102,6 +103,7 @@ struct Player {
     utility_reply: Option<UtilityResult>,
     dialogue: Option<survivors::exchange::Session>,
     garage: garage::Session,
+    ground_state: Option<exa_protocol::frontier::ground::GroundState>,
     tracking: Option<exa_protocol::frontier::private::PageRequest>,
     uuid: Option<[u8; 16]>,
     name: String,
@@ -535,6 +537,7 @@ impl VoxelWorld {
                 utility_reply: None,
                 dialogue: None,
                 garage: Default::default(),
+                ground_state: None,
                 tracking: None,
                 uuid: None,
                 name: String::new(),
@@ -679,13 +682,19 @@ impl VoxelWorld {
         }
     }
     pub fn tick(&mut self) {
+        if let Some(ids) = self.settle_tick() {
+            self.send_frames(&ids, &self.player_actors());
+        }
+    }
+
+    fn settle_tick(&mut self) -> Option<Vec<u32>> {
         if self.activity() == Activity::Paused {
             self.cool_saved_sections();
-            return;
+            return None;
         }
         if let Err(error) = self.advance_calendar() {
             tracing::error!(%error, "world calendar transition rejected");
-            return;
+            return None;
         }
         self.ground_removed.clear();
         self.resume_teleports();
@@ -701,7 +710,7 @@ impl VoxelWorld {
             .collect();
         let mut ids: Vec<_> = self.players.keys().copied().collect();
         ids.sort_unstable();
-        for id in ids {
+        for &id in &ids {
             let p = self.players.get_mut(&id).unwrap();
             if p.life_phase() == LifePhase::AwaitingSuccessor || p.hp == 0 {
                 continue;
@@ -830,6 +839,10 @@ impl VoxelWorld {
                 p.container_error = "距离箱子过远或被遮挡，已关闭。".into();
             }
         }
+        Some(ids)
+    }
+
+    fn player_actors(&self) -> Vec<Actor3d> {
         let mut actors: Vec<_> = self
             .players
             .iter()
@@ -844,39 +857,7 @@ impl VoxelWorld {
             })
             .collect();
         actors.sort_by_key(|a| a.id);
-        let mut slow = Vec::new();
-        let sync = self.clock.elapsed_ticks().is_multiple_of(TICKS_PER_SECOND);
-        for (&id, p) in &self.players {
-            if sync && p.tx.try_send(self.clock_sync()).is_err() {
-                slow.push(id);
-                continue;
-            }
-            if let Err(error) = p.tx.try_send(ServerMessage::World3d(Snapshot3d {
-                survival: self.survival_view_for(id, p),
-                /* Project the executed sequence from the verified FIFO.
-                 * Origin Rust: seq: p.last_seq,
-                 */
-                seq: p.inputs.snapshot_seq(),
-                body: p.body,
-                flying: p.flying,
-                actors: self.npcs.actors(p.body.position, &actors),
-                items: self.items.clone(),
-                hp: p.hp,
-                inventory: p.inventory.clone(),
-                log: self.player_log(p),
-                container: p
-                    .open_container
-                    .and_then(|pos| self.containers.get(&pos).cloned())
-                    .map(Box::new),
-                container_error: p.container_error.clone(),
-            })) {
-                tracing::warn!(player_id=id,tick=self.tick,capacity=p.tx.capacity(),error=%error,"live snapshot queue unavailable; disconnecting peer");
-                slow.push(id);
-            }
-        }
-        for id in slow {
-            self.unregister_player(id);
-        }
+        actors
     }
     fn commit_swing(&mut self, id: u32, target: Option<hecs::Entity>) {
         self.players.get_mut(&id).unwrap().attack_tick = self.tick;
@@ -1289,6 +1270,7 @@ mod tests {
             "enemy attack applies authoritative damage"
         );
         w.tick = 59;
+        w.restart_inline_after_skip();
         w.tick();
         assert_eq!(w.players[&1].hp, 100, "lethal damage respawns player");
         assert_eq!(
@@ -1491,7 +1473,7 @@ mod tests {
             let mut snapshots = vec![];
             while let Ok(message) = rx.try_recv() {
                 if let ServerMessage::World3d(s) = message {
-                    snapshots.push((s.seq, s.body));
+                    snapshots.push((s.snapshot.seq, s.snapshot.body));
                 }
             }
             assert_eq!(snapshots, [(seq, p.body)]);

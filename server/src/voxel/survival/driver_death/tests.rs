@@ -276,7 +276,13 @@ fn v29_full_cargo_full_pack_reopens_twice_and_transfers_only_personal_items() {
     // Use the actual death tick's actor slice, before any further world change.
     let mut snapshot = None;
     while let Ok(message) = rx.try_recv() {
-        if let ServerMessage::World3d(frame) = message {
+        if let ServerMessage::World3d(world_frame) = message {
+            assert!(world_frame.frontier.private.is_none());
+            assert_eq!(
+                world_frame.frontier.scene,
+                w.public_scene(1, &world_frame.snapshot.actors).unwrap()
+            );
+            let frame = world_frame.snapshot;
             assert!(snapshot.replace(frame).is_none());
         }
     }

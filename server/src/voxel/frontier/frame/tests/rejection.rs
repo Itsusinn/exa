@@ -99,13 +99,14 @@ fn anonymous_survival_registration_cannot_publish_a_frame() {
     let mut w = VoxelWorld::fixture(SEED);
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    let (tx, mut peer) = mpsc::channel(4);
+    let (tx, peer) = mpsc::channel(4);
     w.register_player(1, tx).unwrap();
-    w.tick();
-    let original = receive(&mut peer);
+    let original = w.rejected_step(1);
     assert!(original.survival.is_some());
     assert!(w.frontier_frame(1, &original).is_err());
-    assert!(peer.is_empty());
+    w.tick();
+    assert_eq!(w.player_count(), 0);
+    assert!(peer.is_closed() && peer.is_empty());
 }
 
 fn assert_same_recipient(w: &VoxelWorld, snapshot: &Snapshot3d) {

@@ -232,7 +232,7 @@ fn old_body_cannot_be_followed_after_death_reconnect_or_travel() {
     for transition in ["sandbox", "survival", "reconnect", "travel"] {
         let (mut w, h, mut rx) = arena();
         if transition == "survival" {
-            w.mode = GameMode::Survival;
+            rx = crate::voxel::npcs::tests::survival_peer(&mut w);
         }
         w.tick();
         let seen = snapshot(&mut rx).actors[1].clone();

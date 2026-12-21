@@ -11,6 +11,8 @@ pub(super) const CATALOG35: &[u8; 3381] = include_bytes!("r10_item_catalog_v35.r
 // docs/r10/server-cpu.md, the original complete messages.rmp. A snapshot
 // name in editable JSON is insufficient to grant legacy decoding.
 const R6_MESSAGES: &str = "395f702d567c8d78b68c3b1a4106c4c9c37d0e4777be7c41f717430308fc7509";
+// Compact 63-row ItemCatalog, independently reconstructed by the A2 v2 tests.
+const V36_CATALOG: &str = "29f60d1546e101f4f3b133135ebf2afd745a80a9ab25fbedd1382ce052596e0f";
 const CATALOG_TAG: &[u8] = b"\x81\xabItemCatalog";
 const WORLD_TAG: &[u8] = b"\x81\xa7World3d";
 
@@ -41,22 +43,34 @@ enum Phase {
     Ready,
 }
 
+// Chosen before decoding a single object. Only v35 has a different catalog,
+// while both v35 and v36 use the same bare world snapshot.
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Layout {
+    R6,
+    V36,
+    V37,
+}
+
 pub(super) struct Reader {
-    legacy: bool,
+    layout: Layout,
+    pending_pages: bool,
+    awaiting_frame: bool,
     phase: Phase,
     pub(super) session: u64,
     ack: u32,
+    last_sync: exa_protocol::WorldClock,
     // Keep the original fields outside the production registry.
     rows: Option<Vec<ItemDefinition>>,
 }
 
 pub(super) enum Record {
     Common(Box<Msg>),
-    World35(Box<Snapshot3d>),
+    BareWorld(Box<Snapshot3d>),
     Catalog35,
 }
 
-fn world35(body: &[u8], ack: u32) -> Result<(Snapshot3d, usize)> {
+fn bare_world(body: &[u8], ack: u32) -> Result<(Snapshot3d, usize)> {
     let mut input = Cursor::new(body);
     let snapshot: Snapshot3d = rmp_serde::from_read(&mut input)?;
     let n = input.position() as usize;
@@ -64,46 +78,65 @@ fn world35(body: &[u8], ack: u32) -> Result<(Snapshot3d, usize)> {
         snapshot.seq >= ack
             && snapshot.survival.is_none()
             && exa_protocol::valid_position(snapshot.body.position),
-        "invalid v35 snapshot"
+        "invalid bare snapshot"
     );
     ensure!(
         rmp_serde::to_vec(&snapshot)? == body[..n],
-        "noncompact v35 snapshot"
+        "noncompact bare snapshot"
     );
     Ok((snapshot, WORLD_TAG.len() + n))
 }
 
 impl Reader {
-    // Both diagnostics default to the immutable control. Only the client can
-    // opt in to a separately verified 36 stream with an external digest.
-    pub(super) fn open(bytes: &[u8], v36: Option<&str>) -> Result<Self> {
-        if let Some(digest) = v36 {
+    // Only independently verified inputs may opt out of the R6 control.
+    pub(super) fn open(bytes: &[u8], v36: Option<&str>, v37: Option<&str>) -> Result<Self> {
+        let (layout, expected) = match (v36, v37) {
+            (None, None) => (Layout::R6, R6_MESSAGES),
+            (Some(hash), None) => (Layout::V36, hash),
+            (None, Some(hash)) => (Layout::V37, hash),
+            _ => anyhow::bail!("ambiguous A2 layout"),
+        };
+        if layout != Layout::R6 {
             ensure!(
-                exa_protocol::PROTOCOL_VERSION == 36 && digest != R6_MESSAGES,
-                "not a v36 control"
+                exa_protocol::PROTOCOL_VERSION == 37 && expected != R6_MESSAGES,
+                "unreviewed catalog layout or mislabeled R6 control"
             );
         }
-        verify(bytes, v36.unwrap_or(R6_MESSAGES))?;
-        Ok(Self::new(v36.is_none()))
+        verify(bytes, expected)?;
+        Ok(Self::new(layout))
     }
 
-    fn new(legacy: bool) -> Self {
+    fn new(layout: Layout) -> Self {
         Self {
-            legacy,
+            layout,
+            pending_pages: false,
+            awaiting_frame: false,
             phase: Phase::Welcome,
             session: 0,
             ack: 0,
+            last_sync: Default::default(),
             rows: None,
         }
     }
 
     // Only for the short in-module regressions, never the file readers.
     pub(super) fn fixture() -> Self {
-        Self::new(true)
+        Self::new(Layout::R6)
+    }
+
+    pub(super) fn online_layout(&self) -> bool {
+        self.layout == Layout::V37
+    }
+
+    fn require_login(&self) -> Result<()> {
+        ensure!(self.phase == Phase::Ready, "incomplete A2 login");
+        Ok(())
     }
 
     pub(super) fn finish_sample(&self) -> Result<()> {
-        ensure!(self.phase == Phase::Ready, "incomplete A2 login");
+        self.require_login()?;
+        ensure!(!self.pending_pages, "incomplete ground baseline");
+        ensure!(!self.awaiting_frame, "missing first world frame");
         Ok(())
     }
 
@@ -111,7 +144,7 @@ impl Reader {
     // retry a production decoder failure as a historical variant.
     pub(super) fn take(&mut self, rest: &mut &[u8]) -> Result<Record> {
         let bytes = &rest[..rest.len().min(exa_codec::frame::MAX_BODY)];
-        let (record, n) = if self.legacy && bytes.starts_with(CATALOG_TAG) {
+        let (record, n) = if self.layout == Layout::R6 && bytes.starts_with(CATALOG_TAG) {
             ensure!(self.phase == Phase::Catalog, "unexpected v35 catalog");
             ensure!(bytes.starts_with(CATALOG35), "wrong or short v35 catalog");
             let body = &bytes[CATALOG_TAG.len()..CATALOG35.len()];
@@ -123,14 +156,20 @@ impl Reader {
             self.rows = Some(rows);
             self.phase = Phase::Ready;
             (Record::Catalog35, CATALOG35.len())
-        } else if let Some(body) = bytes.strip_prefix(WORLD_TAG).filter(|_| self.legacy) {
-            self.finish_sample()?;
-            let (snapshot, n) = world35(body, self.ack)?;
+        } else if let Some(body) = bytes
+            .strip_prefix(WORLD_TAG)
+            .filter(|_| self.layout != Layout::V37)
+        {
+            self.require_login()?;
+            let (snapshot, n) = bare_world(body, self.ack)?;
             self.ack = snapshot.seq;
-            (Record::World35(Box::new(snapshot)), n)
+            (Record::BareWorld(Box::new(snapshot)), n)
         } else {
             let mut input = Cursor::new(bytes);
             let msg: Msg = rmp_serde::from_read(&mut input)?;
+            if self.layout == Layout::V36 && matches!(msg, Msg::ItemCatalog(_)) {
+                verify(&bytes[..input.position() as usize], V36_CATALOG)?;
+            }
             self.accept(&msg)?;
             (Record::Common(Box::new(msg)), input.position() as usize)
         };
@@ -146,7 +185,9 @@ impl Reader {
                 rotation,
             } => {
                 ensure!(
-                    matches!(self.phase, Phase::Welcome | Phase::Ready)
+                    !self.pending_pages
+                        && !self.awaiting_frame
+                        && matches!(self.phase, Phase::Welcome | Phase::Ready)
                         && self.session < 2
                         && *player_id != 0
                         && *seed == 12345
@@ -154,43 +195,54 @@ impl Reader {
                     "invalid A2 welcome"
                 );
                 self.session += 1;
+                self.awaiting_frame = self.online_layout();
                 self.ack = 0;
                 self.rows = None;
                 self.phase = Phase::Clock;
             }
             Msg::ClockSync {
                 mode: GameMode::Sandbox,
-                ..
+                clock,
             } => {
+                ensure!(*clock >= self.last_sync, "A2 clock regression");
                 if self.phase == Phase::Clock {
                     self.phase = Phase::Catalog;
                 } else {
-                    self.finish_sample()?;
+                    self.require_login()?;
                 }
+                self.last_sync = *clock;
             }
             Msg::ItemCatalog(_) => {
                 ensure!(
-                    !self.legacy && self.phase == Phase::Catalog,
+                    self.layout != Layout::R6 && self.phase == Phase::Catalog,
                     "unexpected production catalog"
                 );
                 self.phase = Phase::Ready;
             }
-            Msg::World3d(s) => {
-                self.finish_sample()?;
+            Msg::GroundPage(_) => {
+                self.require_login()?;
+                ensure!(self.online_layout(), "unexpected ground page");
+                self.pending_pages = true;
+            }
+            Msg::World3d(frame) => {
+                self.require_login()?;
+                let s = &frame.snapshot;
                 ensure!(
-                    !self.legacy
+                    self.layout == Layout::V37
                         && s.seq >= self.ack
                         && s.survival.is_none()
                         && exa_protocol::valid_position(s.body.position),
                     "unexpected world layout or snapshot"
                 );
                 self.ack = s.seq;
+                self.pending_pages = false;
+                self.awaiting_frame = false;
             }
             Msg::DistantView { .. }
             | Msg::DistantTile { .. }
             | Msg::Chunk3d { .. }
             | Msg::UnloadColumn { .. }
-            | Msg::EquipmentState { .. } => self.finish_sample()?,
+            | Msg::EquipmentState { .. } => self.require_login()?,
             _ => anyhow::bail!("unexpected A2 message"),
         }
         Ok(())
@@ -242,9 +294,12 @@ fn v35_is_not_a_production_catalog() {
 #[test]
 fn pinned_control_cannot_be_claimed_by_a_short_stream() {
     let bytes = login(1);
-    assert!(Reader::open(&bytes, None).is_err());
-    assert!(Reader::open(&bytes, Some(R6_MESSAGES)).is_err());
-    assert!(Reader::open(&bytes, Some(&sha256(&login(2)))).is_err());
+    assert!(Reader::open(&bytes, None, None).is_err());
+    assert!(Reader::open(&bytes, Some(R6_MESSAGES), None).is_err());
+    assert!(Reader::open(&bytes, Some(&sha256(&login(2))), None).is_err());
+    assert!(Reader::open(&bytes, None, Some(R6_MESSAGES)).is_err());
+    let hash = sha256(&bytes);
+    assert!(Reader::open(&bytes, Some(&hash), Some(&hash)).is_err());
     let fake=br#"{"snapshot":{"id":"sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8"}}"#;
     assert!(verify(
         fake,
@@ -287,7 +342,7 @@ fn compact_objects_preserve_every_field_and_boundary() -> Result<()> {
         assert_eq!(before.len() - rest.len(), CATALOG35.len());
         assert_eq!(rmp_serde::to_vec(rows)?, CATALOG35[CATALOG_TAG.len()..]);
         if id == 4 {
-            let Record::World35(snapshot) = reader.take(&mut rest)? else {
+            let Record::BareWorld(snapshot) = reader.take(&mut rest)? else {
                 panic!()
             };
             assert_eq!(reader.ack, 7);
@@ -354,7 +409,7 @@ fn missing_duplicate_mixed_and_corrupt_logins_fail_closed() -> Result<()> {
             bad.len()
         );
     }
-    let mut normal = Reader::open(&valid, Some(&sha256(&valid)))?;
+    let mut normal = Reader::open(&valid, Some(&sha256(&valid)), None)?;
     let err = feed(&mut normal, &valid).unwrap_err();
     assert!(
         err.to_string().contains("missing or invalid vehicle part"),
@@ -386,5 +441,30 @@ fn world35_requires_a_compact_valid_sandbox_snapshot() -> Result<()> {
         assert!(feed(&mut reader, bad).is_err());
         assert_eq!(reader.ack, 7);
     }
+    Ok(())
+}
+
+#[test]
+fn repeated_clock_is_valid_but_reversed_clock_breaks_a_recording() -> Result<()> {
+    let mut reader = Reader::fixture();
+    feed(&mut reader, &login(1))?;
+    let mut earlier = exa_protocol::WorldClock::default();
+    for _ in 0..4 {
+        earlier.advance_tick();
+    }
+    let mut later = earlier;
+    later.advance_tick();
+    let sync = |clock| {
+        rmp_serde::to_vec(&Msg::ClockSync {
+            mode: GameMode::Sandbox,
+            clock,
+        })
+    };
+    feed(&mut reader, &sync(later)?)?;
+    feed(&mut reader, &sync(later)?)?;
+    let err = feed(&mut reader, &sync(earlier)?).unwrap_err();
+    assert!(err.to_string().contains("clock regression"));
+    let err = feed(&mut reader, &login(2)).unwrap_err();
+    assert!(err.to_string().contains("clock regression"));
     Ok(())
 }

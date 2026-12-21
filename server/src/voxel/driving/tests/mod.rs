@@ -112,7 +112,8 @@ fn queue(w: &mut VoxelWorld, id: u32, input: PlayerInput) {
 fn frame(rx: &mut Receiver) -> Snapshot3d {
     let mut result = None;
     while let Ok(message) = rx.try_recv() {
-        if let ServerMessage::World3d(snapshot) = message {
+        if let ServerMessage::World3d(world_frame) = message {
+            let snapshot = world_frame.snapshot;
             assert!(result.replace(snapshot).is_none());
         }
     }

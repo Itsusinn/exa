@@ -40,7 +40,8 @@ fn tick(w: &mut VoxelWorld, rx: &mut Receiver) -> Body {
     w.tick();
     let mut snapshot = None;
     while let Ok(message) = rx.try_recv() {
-        if let ServerMessage::World3d(frame) = message {
+        if let ServerMessage::World3d(world_frame) = message {
+            let frame = world_frame.snapshot;
             assert!(snapshot.replace(frame).is_none());
         }
     }
@@ -48,6 +49,19 @@ fn tick(w: &mut VoxelWorld, rx: &mut Receiver) -> Body {
     let p = &w.players[&1];
     assert_eq!(frame.seq, p.inputs.last_seq);
     assert_eq!(frame.body, p.body);
+    assert!(!w.frontier_occupied(frame.body.position));
+    frame.body
+}
+
+// Legacy sandbox collision rigs deliberately stage an impossible driver.
+// Retain their physical and FIFO assertions, and verify the scene is rejected.
+fn move_with_invalid_driver(w: &mut VoxelWorld, input: PlayerInput) -> Body {
+    let seq = w.players[&1].inputs.received + 1;
+    w.input(1, seq, input).unwrap();
+    let frame = w.rejected_step(1);
+    assert_eq!(frame.seq, seq);
+    assert_eq!(w.players[&1].inputs.last_seq, seq);
+    assert_eq!(frame.body, w.players[&1].body);
     assert!(!w.frontier_occupied(frame.body.position));
     frame.body
 }
@@ -242,7 +256,8 @@ fn flying_over_frame_hits_only_the_seated_driver() {
         ..right()
     };
     for _ in 0..14 {
-        move_once(&mut w, &mut rx, input);
+        move_with_invalid_driver(&mut w, input);
+        assert!(rx.is_empty());
     }
     let x = w.players[&1].body.position[0];
     assert!((PARK[0] - x - 2. * RADIUS).abs() < 0.01);
@@ -309,8 +324,8 @@ fn walking_peer_blocks_until_fleet_takes_over_its_occupancy() {
     // obstacle. A real driving branch will publish the seat pose separately.
     board(&mut w, id);
     for _ in 0..18 {
-        move_once(&mut w, &mut rx, forward);
-        while peer.try_recv().is_ok() {}
+        move_with_invalid_driver(&mut w, forward);
+        assert!(rx.is_empty() && peer.is_empty());
     }
     let x = w.players[&1].body.position[0];
     assert!((PARK[0] - x - 0.7 - RADIUS).abs() < 0.01);

@@ -9,6 +9,9 @@ use exa_server::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{oneshot, Mutex};
 
+#[path = "support/online.rs"]
+mod online;
+
 struct Peer {
     _endpoint: quinn::Endpoint,
     connection: quinn::Connection,
@@ -85,6 +88,7 @@ impl Peer {
 
     async fn connect(address: std::net::SocketAddr, cert: Vec<u8>, identity: u8) -> Self {
         let (endpoint, connection) = connect_endpoint(address, cert).await.unwrap();
+        let source = online::Connection::new();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
         write_message(
             &mut send,
@@ -100,7 +104,7 @@ impl Peer {
         let received = model.clone();
         let reader = tokio::spawn(async move {
             while let Ok(message) = read_message(&mut recv).await {
-                received.lock().await.apply(message);
+                online::receive(&mut *received.lock().await, source, message);
             }
         });
         let peer = Self {

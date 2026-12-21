@@ -14,6 +14,9 @@ use std::{
 };
 use tokio::sync::{oneshot, Mutex};
 
+#[path = "support/online.rs"]
+mod online;
+
 #[derive(Default)]
 struct Received {
     model: Client3d,
@@ -26,7 +29,7 @@ struct Received {
 }
 
 impl Received {
-    fn apply(&mut self, message: ServerMessage) {
+    fn apply(&mut self, source: crate::online::Connection, message: ServerMessage) {
         let changed_tile = match &message {
             ServerMessage::DistantTile {
                 epoch,
@@ -52,10 +55,10 @@ impl Received {
                     .get_or_insert(self.model.terrain.blocks.len());
                 self.far_bytes_received += blocks.len();
             }
-            ServerMessage::World3d(snapshot) => self.acknowledged = snapshot.seq,
+            ServerMessage::World3d(frame) => self.acknowledged = frame.snapshot.seq,
             _ => {}
         }
-        self.model.apply(message);
+        crate::online::receive(&mut self.model, source, message);
         assert_eq!(self.model.distant.epoch, self.epoch);
         let cache = &self.model.distant;
         self.max_far_tiles = self.max_far_tiles.max(cache.tiles.len());
@@ -248,6 +251,7 @@ struct Peer {
 impl Peer {
     async fn connect(address: std::net::SocketAddr, certificate: Vec<u8>, identity: u8) -> Self {
         let (endpoint, connection) = connect_endpoint(address, certificate).await.unwrap();
+        let source = crate::online::Connection::new();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
         write_message(
             &mut send,
@@ -263,7 +267,7 @@ impl Peer {
         let received = state.clone();
         let reader = tokio::spawn(async move {
             while let Ok(message) = read_message(&mut recv).await {
-                received.lock().await.apply(message);
+                received.lock().await.apply(source, message);
             }
         });
         let peer = Self {

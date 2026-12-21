@@ -219,9 +219,10 @@ impl Sink {
                     self.grid.unload_column(column);
                     d.unloads += 1;
                 }
-                Msg::World3d(s) => {
-                    self.feet = Some(s.body.position);
-                    self.flying = s.flying;
+                Msg::World3d(frame) => {
+                    assert!(frame.frontier.private.is_none());
+                    self.feet = Some(frame.snapshot.body.position);
+                    self.flying = frame.snapshot.flying;
                 }
                 Msg::ClockSync {
                     mode: GameMode::Sandbox,
@@ -429,7 +430,7 @@ fn compare_a2(sink: &Sink, explored: &BTreeSet<[i32; 2]>) -> Result<serde_json::
     let original: BTreeSet<[i32; 2]> = serde_json::from_value(sample["explored"].clone())?;
     let end = sample["end"].as_u64().unwrap();
     let data = fs::read(dir.join("messages.rmp"))?;
-    let reader = r10_input::Reader::open(&data, None)?;
+    let reader = r10_input::Reader::open(&data, None, None)?;
     let prefix = data
         .get(..usize::try_from(end)?)
         .ok_or_else(|| anyhow::anyhow!("invalid forest boundary"))?;

@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     frontier::{ground::INLINE_LIMIT, notices::Notices},
-    InventoryEntry, ServerMessage, FIELD_SUPPLIES,
+    messages::V36Message,
+    InventoryEntry, FIELD_SUPPLIES,
 };
 use rmp_serde::{from_slice, to_vec};
 
@@ -46,6 +47,10 @@ fn raw(w: &WorldFrame) -> Vec<u8> {
 }
 
 fn reject(w: &WorldFrame) {
+    let mut tagged = b"\x81\xa7World3d".to_vec();
+    tagged.extend(raw(w));
+    assert!(from_slice::<crate::ServerMessage>(&tagged).is_err());
+    assert!(to_vec(&crate::ServerMessage::World3d(Box::new(w.clone()))).is_err());
     assert!(to_vec(w).is_err());
     assert!(from_slice::<WorldFrame>(&raw(w)).is_err());
 }
@@ -53,19 +58,20 @@ fn reject(w: &WorldFrame) {
 #[test]
 fn capture_style_sandbox_stream_keeps_the_old_snapshot_and_next_boundary() {
     use std::io::Cursor;
-    let old = ServerMessage::World3d(sample().snapshot);
-    let next = ServerMessage::ClockSync {
+    let old = V36Message::World3d(sample().snapshot);
+    let next = V36Message::ClockSync {
         mode: crate::GameMode::Sandbox,
         clock: Default::default(),
     };
     let mut bytes = to_vec(&old).unwrap();
+    assert!(from_slice::<crate::ServerMessage>(&bytes).is_err());
     let boundary = bytes.len();
     bytes.extend(to_vec(&next).unwrap());
     let mut stream = Cursor::new(&bytes);
-    let first: ServerMessage = rmp_serde::from_read(&mut stream).unwrap();
+    let first: V36Message = rmp_serde::from_read(&mut stream).unwrap();
     assert_eq!(first, old);
     assert_eq!(stream.position() as usize, boundary);
-    let second: ServerMessage = rmp_serde::from_read(&mut stream).unwrap();
+    let second: V36Message = rmp_serde::from_read(&mut stream).unwrap();
     assert_eq!(second, next);
     assert_eq!(stream.position() as usize, bytes.len());
 }
@@ -120,9 +126,9 @@ fn only_wrapped_snapshot_rejects_oversized_or_invalid_inline_rows() {
     let mut w = sample();
     w.snapshot.items = (0..=INLINE_LIMIT as u32).map(item).collect();
     reject(&w);
-    let old = ServerMessage::World3d(w.snapshot);
+    let old = V36Message::World3d(w.snapshot);
     assert_eq!(
-        from_slice::<ServerMessage>(&to_vec(&old).unwrap()).unwrap(),
+        from_slice::<V36Message>(&to_vec(&old).unwrap()).unwrap(),
         old
     );
 

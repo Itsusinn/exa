@@ -31,6 +31,7 @@ pub fn kind(message: &ServerMessage) -> &'static str {
     match message {
         Welcome3d { .. } => "Welcome3d",
         World3d(_) => "World3d",
+        GroundPage(_) => "GroundPage",
         ClockSync { .. } => "ClockSync",
         EquipmentState { .. } => "EquipmentState",
         ItemCatalog(_) => "ItemCatalog",

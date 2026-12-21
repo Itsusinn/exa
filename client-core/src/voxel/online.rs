@@ -200,15 +200,37 @@ impl Client3d {
         })
     }
 
+    /// Dispatch one ordered message after Welcome. Only a complete world
+    /// publishes effects. A staged page cannot make the model ready.
+    pub fn receive_online(
+        &mut self,
+        connection: u64,
+        message: ServerMessage,
+    ) -> Result<Option<Effects>, Error> {
+        match message {
+            ServerMessage::World3d(frame) => self
+                .receive_world(connection, frame.snapshot, frame.frontier, frame.ground)
+                .map(Some),
+            ServerMessage::GroundPage(page) => {
+                self.receive_ground_page(connection, page)?;
+                Ok(None)
+            }
+            other => {
+                self.receive_aux(connection, other)?;
+                Ok(None)
+            }
+        }
+    }
+
     /// ClockSync establishes mode before ItemCatalog. Later clock messages
     /// constrain the next frame without publishing its calendar early.
     pub fn receive_aux(&mut self, connection: u64, message: ServerMessage) -> Result<(), Error> {
         self.receive(connection, |client| {
             let state = client.online.as_deref_mut().ok_or(Error::NoWelcome)?;
             match &message {
-                ServerMessage::Welcome3d { .. } | ServerMessage::World3d(_) => {
-                    return Err(Error::Login)
-                }
+                ServerMessage::Welcome3d { .. }
+                | ServerMessage::World3d(_)
+                | ServerMessage::GroundPage(_) => return Err(Error::Login),
                 ServerMessage::ClockSync { mode, clock } => {
                     if state
                         .login_clock

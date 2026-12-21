@@ -1053,7 +1053,8 @@ mod tests {
         let mut w = VoxelWorld::fixture(87);
         w.mode = GameMode::Survival;
         let (tx, _rx) = mpsc::channel(1024);
-        w.register_player(1, tx.clone()).unwrap();
+        w.register_profile(1, [1; 16], "Calendar".into(), tx.clone())
+            .unwrap();
         for _ in 0..29 {
             w.tick();
         }
@@ -1068,7 +1069,9 @@ mod tests {
         w.save(&path).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(loaded.mode(), GameMode::Survival);
-        loaded.register_player(2, tx).unwrap();
+        loaded
+            .register_profile(2, [1; 16], "Calendar".into(), tx)
+            .unwrap();
         loaded.tick();
         assert_eq!(loaded.clock().elapsed_seconds(), 1);
 

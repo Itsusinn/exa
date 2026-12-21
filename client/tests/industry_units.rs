@@ -19,6 +19,9 @@ use std::{
 };
 use tokio::sync::{oneshot, Mutex};
 
+#[path = "support/online.rs"]
+mod online;
+
 #[path = "../../server/tests/support/units_fixture.rs"]
 mod units_fixture;
 
@@ -39,6 +42,7 @@ impl Drop for Peer {
 impl Peer {
     async fn connect(address: std::net::SocketAddr, cert: Vec<u8>, identity: u8) -> Self {
         let (endpoint, connection) = connect_endpoint(address, cert).await.unwrap();
+        let source = online::Connection::new();
         let (mut send, mut receive) = connection.open_bi().await.unwrap();
         write_message(
             &mut send,
@@ -56,10 +60,10 @@ impl Peer {
         let received_sequence = sequence.clone();
         let reader = tokio::spawn(async move {
             while let Ok(message) = read_message(&mut receive).await {
-                if let ServerMessage::World3d(snapshot) = &message {
-                    received_sequence.fetch_max(snapshot.seq, Ordering::Relaxed);
+                if let ServerMessage::World3d(frame) = &message {
+                    received_sequence.fetch_max(frame.snapshot.seq, Ordering::Relaxed);
                 }
-                received.lock().await.apply(message);
+                online::receive(&mut *received.lock().await, source, message);
             }
         });
         let peer = Self {

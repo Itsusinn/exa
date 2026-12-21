@@ -48,8 +48,8 @@ impl Peer {
                         state.ready = true;
                         state.player_id = player_id;
                     }
-                    ServerMessage::World3d(snapshot) => {
-                        state.sequence = state.sequence.max(snapshot.seq)
+                    ServerMessage::World3d(frame) => {
+                        state.sequence = state.sequence.max(frame.snapshot.seq)
                     }
                     ServerMessage::Distillation(reply) => {
                         assert!(reply.valid());

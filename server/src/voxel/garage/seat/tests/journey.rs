@@ -5,7 +5,12 @@ use exa_protocol::vehicle::VehicleOperation;
 fn frame(w: &VoxelWorld, peer: &mut Peer, id: u32, seq: u32) -> Snapshot3d {
     let mut received = None;
     while let Ok(message) = peer.try_recv() {
-        if let ServerMessage::World3d(s) = message {
+        if let ServerMessage::World3d(world_frame) = message {
+            assert_eq!(
+                world_frame.frontier.scene,
+                w.public_scene(id, &world_frame.snapshot.actors).unwrap()
+            );
+            let s = world_frame.snapshot;
             assert!(received.replace(s).is_none());
         }
     }

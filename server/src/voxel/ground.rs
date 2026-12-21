@@ -1,4 +1,4 @@
-//! One recipient's ground projection. Protocol 36 still sends the full Vec.
+//! One recipient's ground projection.
 
 use super::VoxelWorld;
 use exa_protocol::{

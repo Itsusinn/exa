@@ -33,6 +33,7 @@ struct Capture {
     rx: Receiver,
 }
 struct Link {
+    source: u64,
     _endpoint: quinn::Endpoint,
     connection: quinn::Connection,
     send: quinn::SendStream,
@@ -40,6 +41,7 @@ struct Link {
 }
 impl Link {
     async fn login(
+        source: u64,
         address: SocketAddr,
         cert: Vec<u8>,
         id: Uuid,
@@ -68,6 +70,7 @@ impl Link {
             trace.span("login_write", start);
         }
         Ok(Self {
+            source,
             _endpoint: endpoint,
             connection,
             send,
@@ -103,6 +106,10 @@ impl Capture {
         delay_ms: u64,
         message: ClientMessage,
     ) -> Result<()> {
+        ensure!(
+            link.source == self.rx.session && self.rx.complete(),
+            "inactive command connection"
+        );
         if delay_ms != 0 {
             let t = Instant::now();
             sleep(Duration::from_millis(delay_ms)).await;
@@ -128,7 +135,7 @@ impl Capture {
         let mut report = Instant::now();
         let wait_start = report;
         timeout(Duration::from_secs(limit), async {
-            while !done(&self.rx) {
+            while self.rx.session != link.source || !self.rx.complete() || !done(&self.rx) {
                 let start = self.live.as_ref().map(|_| Instant::now());
                 let msg = read_message(&mut link.recv).await?;
                 if let ServerMessage::Error { text, .. } = &msg {
@@ -140,7 +147,7 @@ impl Capture {
                 rmp_serde::encode::write(&mut self.data, &msg)?;
                 ensure!(self.data.len() <= MAX_BYTES, "capture too large");
                 let apply = start.map(|_| Instant::now());
-                self.rx.apply(msg)?;
+                self.rx.apply_from(link.source, msg)?;
                 if let (Some(trace), Some(start), Some(record), Some(apply)) =
                     (&mut self.live, start, record, apply)
                 {
@@ -155,7 +162,7 @@ impl Capture {
                     eprintln!(
                         "{label} {:.2}s {:?} {:?}",
                         self.start.elapsed().as_secs_f32(),
-                        State::read(&self.rx.model, self.rx.session),
+                        self.rx.state(),
                         self.rx.model.log.last()
                     );
                     report = Instant::now();
@@ -167,7 +174,7 @@ impl Capture {
         .with_context(|| {
             format!(
                 "timeout: {label} {:?} {:?}",
-                State::read(&self.rx.model, self.rx.session),
+                self.rx.state(),
                 self.rx.model.log
             )
         })??;
@@ -202,7 +209,7 @@ impl Capture {
     ) -> Result<()> {
         let check = Instant::now();
         let m = &self.rx.model;
-        let state = State::read(m, self.rx.session)?;
+        let state = self.rx.state()?;
         state.check(m, require)?;
         let tick = self.index.samples.len() as u32;
         ensure!(self.index.samples.len() < MAX_SAMPLES);
@@ -439,7 +446,7 @@ async fn capture(full: bool, diagnose: bool) -> Result<()> {
         index: Index::new(address.to_string(), world_created_ms)?,
     };
     let tour = async {
-        let mut l = Link::login(address, cert.clone(), id, &mut c.live).await?;
+        let mut l = Link::login(1, address, cert.clone(), id, &mut c.live).await?;
         c.tour(&mut l, full).await?;
         l.close(&mut c.live, b"reconnect").await?;
         let logout = Instant::now();
@@ -452,7 +459,7 @@ async fn capture(full: bool, diagnose: bool) -> Result<()> {
         if let Some(trace) = &mut c.live {
             trace.span("logout", logout);
         }
-        let mut l = Link::login(address, cert, id, &mut c.live).await?;
+        let mut l = Link::login(2, address, cert, id, &mut c.live).await?;
         c.wait(&mut l, "reconnect", 60, |r| {
             r.session == 2 && near_ready(&r.model)
         })

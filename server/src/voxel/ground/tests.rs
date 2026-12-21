@@ -9,7 +9,12 @@ mod actions;
 mod baseline;
 
 const FEET: [f32; 3] = [30.5, 7., 31.5];
-type Peer = mpsc::Receiver<ServerMessage>;
+struct Peer {
+    id: u32,
+    rx: mpsc::Receiver<ServerMessage>,
+    previous: Option<GroundState>,
+    rows: Vec<GroundItem3d>,
+}
 
 fn world(count: usize) -> VoxelWorld {
     let mut w = VoxelWorld::fixture(12345);
@@ -37,14 +42,24 @@ fn join(w: &mut VoxelWorld, id: u32, pos: [f32; 3]) -> Peer {
     // Leave too little space for new terrain streaming.
     let (tx, rx) = mpsc::channel(4);
     w.register_at(id, tx, pos).unwrap();
-    rx
+    Peer {
+        id,
+        rx,
+        previous: None,
+        rows: Vec::new(),
+    }
 }
 
 fn login(w: &mut VoxelWorld, id: u32, profile: u8) -> Peer {
     let (tx, rx) = mpsc::channel(4);
     w.register_profile(id, [profile; 16], format!("Ground{profile}"), tx)
         .unwrap();
-    rx
+    Peer {
+        id,
+        rx,
+        previous: None,
+        rows: Vec::new(),
+    }
 }
 
 fn pick() -> PlayerInput {
@@ -60,16 +75,60 @@ fn step(w: &mut VoxelWorld) {
     assert_eq!(w.tick, next);
 }
 
-fn receive(w: &VoxelWorld, rx: &mut Peer) -> Snapshot3d {
+fn receive(w: &VoxelWorld, peer: &mut Peer) -> Snapshot3d {
+    let expected = GroundState {
+        player_id: peer.id,
+        tick: w.tick,
+        total: w.items.len(),
+    };
+    let mut staged = Vec::new();
     let mut result = None;
-    while let Ok(msg) = rx.try_recv() {
-        if let ServerMessage::World3d(snapshot) = msg {
-            assert!(result.replace(snapshot).is_none());
+    while let Ok(msg) = peer.rx.try_recv() {
+        match msg {
+            ServerMessage::GroundPage(page) => {
+                assert!(result.is_none());
+                page.validate_for(expected, staged.len(), w.registry)
+                    .unwrap();
+                staged.extend(page.into_rows());
+            }
+            ServerMessage::World3d(frame) => assert!(result.replace(frame).is_none()),
+            _ => {}
         }
     }
-    let snapshot = result.expect("one protocol-36 snapshot");
-    assert_eq!(snapshot.items, w.items);
-    snapshot
+    let frame = result.expect("one v37 world");
+    assert_eq!(frame.frontier.tick, w.tick);
+    frame
+        .frontier
+        .validate_for(w.mode, peer.id, &frame.snapshot, w.registry)
+        .unwrap();
+    let pages = (!staged.is_empty()).then_some(expected);
+    let next = frame
+        .ground
+        .validate_for(
+            peer.id,
+            w.tick,
+            &frame.snapshot.items,
+            pages,
+            peer.previous,
+            w.registry,
+        )
+        .unwrap();
+    assert_eq!(next, expected);
+    assert_eq!(w.players[&peer.id].ground_state, Some(next));
+    match frame.ground {
+        GroundUpdate::Inline => peer.rows.clone_from(&frame.snapshot.items),
+        GroundUpdate::Paged { .. } => peer.rows = staged,
+        GroundUpdate::Delta { removed, .. } => {
+            assert_eq!(removed, w.ground_removed);
+            for id in removed {
+                let index = peer.rows.iter().position(|row| row.id == id).unwrap();
+                peer.rows.remove(index);
+            }
+        }
+    }
+    assert_eq!(peer.rows, w.items);
+    peer.previous = Some(next);
+    frame.snapshot
 }
 
 fn first(w: &VoxelWorld, id: u32) -> GroundFrame {

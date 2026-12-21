@@ -954,7 +954,7 @@ pub fn actors(model: &Client3d) -> Mesh {
             v.normal = [n[0] * c + n[2] * s, n[1], -n[0] * s + n[2] * c];
         }
     }
-    for item in &model.items {
+    for item in model.ground_items() {
         let p = item.position;
         mesh.cuboid(
             [p[0] - 0.18, p[1] + 0.04, p[2] - 0.15],

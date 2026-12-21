@@ -86,7 +86,8 @@ fn frame(w: &mut VoxelWorld, rx: &mut mpsc::Receiver<ServerMessage>) -> Snapshot
     w.tick();
     let mut result = None;
     while let Ok(msg) = rx.try_recv() {
-        if let ServerMessage::World3d(s) = msg {
+        if let ServerMessage::World3d(world_frame) = msg {
+            let s = world_frame.snapshot;
             assert!(result.replace(s).is_none());
         }
     }

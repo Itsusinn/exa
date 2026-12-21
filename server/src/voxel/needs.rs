@@ -406,6 +406,7 @@ mod tests {
         assert_eq!(w.players[&1].hp, 88);
         assert!(w.players[&1].rest.is_none());
         w.mode = GameMode::Sandbox;
+        w.frontier.roster = None; // A sandbox has no survival roster.
         w.needs_request(1, start(7));
         let before = w.players[&1].recovery;
         w.tick();
@@ -476,6 +477,7 @@ mod tests {
         assert_eq!(w.players[&1].needs.food, FULL);
         assert_eq!(w.players[&1].inputs.last_seq, 0);
         w.mode = GameMode::Sandbox;
+        w.frontier.roster = None; // A sandbox has no survival roster.
         let before = w.players[&1].needs;
         w.needs_request(1, request(7, 2, NeedsAction::Claim));
         w.tick();

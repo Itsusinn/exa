@@ -3,7 +3,7 @@ use anyhow::Context;
 use exa_client::distant::{Mesher, ReadyMesh};
 use exa_render_replay::{
     Checkpoint, Event, Recording, Replay, Snapshot, Source, R6_COMMIT, R6_HZ, R6_PROTOCOL, R6_VIEW,
-    V2_PROTOCOL,
+    V2_PROTOCOL, V3_PROTOCOL,
 };
 use ring::digest;
 use std::{collections::BTreeSet, fs::File, io::Read, path::Path, sync::OnceLock};
@@ -31,7 +31,7 @@ impl Producer {
     pub fn current() -> Result<Self> {
         let protocol = exa_protocol::PROTOCOL_VERSION;
         ensure!(
-            protocol == V2_PROTOCOL,
+            protocol == V3_PROTOCOL,
             "unreviewed capture layout for protocol {protocol}"
         );
         static HASH: OnceLock<String> = OnceLock::new();
@@ -48,7 +48,7 @@ impl Producer {
 impl Index {
     pub fn new(address: String, world_created_ms: u64) -> Result<Self> {
         Ok(Self {
-            version: 2,
+            version: 3,
             producer: Some(Producer::current()?),
             seed: R6_SEED,
             address,
@@ -115,13 +115,15 @@ impl Dataset {
         );
         if let Some(expected) = writer {
             ensure!(
-                index.producer.as_ref() == Some(&expected),
+                index.version == 3 && index.producer.as_ref() == Some(&expected),
                 "wrong collector identity"
             );
         }
         let (protocol, commit, collector_sha256) = match (index.version, &index.producer) {
             (1, None) => (R6_PROTOCOL, Some(R6_COMMIT.into()), None),
-            (2, Some(p)) if p.protocol == V2_PROTOCOL => {
+            (version, Some(p))
+                if matches!((version, p.protocol), (2, V2_PROTOCOL) | (3, V3_PROTOCOL)) =>
+            {
                 (p.protocol, None, Some(p.collector_sha256.clone()))
             }
             _ => anyhow::bail!("unsupported capture index or producer"),
@@ -143,8 +145,13 @@ impl Dataset {
                 id: format!("sha256-{id}"),
                 mode: GameMode::Sandbox,
                 seed: index.seed,
-                sim_tick: first.authority_tick,
-                clock_tick: first.authority_tick,
+                // Legacy tracks used the server calendar at sample time for both.
+                sim_tick: first.state.frame.map_or(first.authority_tick, |f| f.tick),
+                clock_tick: if index.version == 3 {
+                    first.state.clock_sync
+                } else {
+                    first.authority_tick
+                },
                 center: first.state.center,
             },
             camera: Vec::new(),
@@ -154,6 +161,11 @@ impl Dataset {
         let mut previous = first;
         for (i, s) in index.samples.iter().enumerate() {
             let tick = i as u32;
+            match (index.version, s.state.frame) {
+                (1 | 2, None) => {}
+                (3, Some(frame)) if frame.tick > 0 && frame.tick >= s.state.clock_sync => {}
+                _ => anyhow::bail!("bad sample frame at {tick}"),
+            }
             ensure!(
                 s.key.tick == tick
                     && s.end >= previous.end
@@ -174,7 +186,7 @@ impl Dataset {
                 recording.checkpoints.push(Checkpoint { tick, require });
             }
             if s.state.session != previous.state.session {
-                ensure!(s.state.session == previous.state.session + 1);
+                ensure!(previous.state.session == 1 && s.state.session == 2);
                 recording.events.push(Event {
                     tick,
                     change: Change::Reconnect(s.state.center),
@@ -234,7 +246,7 @@ pub struct Scene<'a> {
     rx: Receiver,
 }
 impl Scene<'_> {
-    /// Exact v1 login table for the current session. Only v2 uses the
+    /// Exact v1 login table for the current session. v2 and v3 use the
     /// production registry on Client3d, which requires vehicle definitions.
     pub fn r6_items(&self) -> Option<&[exa_protocol::ItemDefinition]> {
         self.rx.r6_items.as_deref()
@@ -270,8 +282,12 @@ impl Scene<'_> {
         while !rest.is_empty() {
             let msg = RecordedMessage::take(self.dataset.index.version, &mut rest)
                 .with_context(|| format!("decode at {tick}"))?;
-            msg.apply(&mut self.rx)
+            msg.apply_at(s.state.session, &mut self.rx)
                 .with_context(|| format!("invalid message at {tick}"))?;
+            ensure!(
+                self.rx.session == s.state.session,
+                "session boundary at {tick}"
+            );
         }
         let m = self.model();
         if let Some(Change::Edit { voxel, after, .. }) = s.edit {
@@ -282,10 +298,7 @@ impl Scene<'_> {
                 "bad after at {tick} {voxel:?}"
             );
         }
-        ensure!(
-            State::read(m, self.rx.session)? == s.state,
-            "state mismatch at {tick}"
-        );
+        ensure!(self.rx.state()? == s.state, "state mismatch at {tick}");
         ensure!(
             m.terrain
                 .columns()

@@ -58,12 +58,17 @@ fn scene(w: &VoxelWorld, viewer: u32) -> PublicScene {
     roundtrip(w, viewer, &actors(w, viewer))
 }
 
-// Inspect the actual actor slice sent by the unmodified World3d path.
+// Inspect the actual actor slice sent in World3d.snapshot.
 fn tick_scene(w: &mut VoxelWorld, rx: &mut Peer) -> PublicScene {
     w.tick();
     let mut snapshot = None;
     while let Ok(message) = rx.try_recv() {
-        if let ServerMessage::World3d(frame) = message {
+        if let ServerMessage::World3d(world_frame) = message {
+            assert_eq!(
+                world_frame.frontier.scene,
+                w.public_scene(1, &world_frame.snapshot.actors).unwrap()
+            );
+            let frame = world_frame.snapshot;
             assert!(snapshot.replace(frame).is_none());
         }
     }

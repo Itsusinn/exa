@@ -14,8 +14,25 @@ fn apply_sample(
     use r10_input::Record;
     while !bytes.is_empty() {
         match reader.take(&mut bytes)? {
+            Record::Common(msg) if reader.online_layout() => {
+                let session = reader.session;
+                match *msg {
+                    ServerMessage::Welcome3d {
+                        player_id,
+                        rotation,
+                        ..
+                    } => model
+                        .begin_online(session, player_id, rotation)
+                        .map_err(|e| anyhow::anyhow!("A2 welcome: {e:?}"))?,
+                    message => {
+                        let _ = model
+                            .receive_online(session, message)
+                            .map_err(|e| anyhow::anyhow!("A2 message: {e:?}"))?;
+                    }
+                }
+            }
             Record::Common(msg) => model.apply(*msg),
-            Record::World35(snapshot) => model.apply(ServerMessage::World3d(*snapshot)),
+            Record::BareWorld(snapshot) => model.apply_legacy_snapshot(*snapshot),
             Record::Catalog35 => {}
         }
     }
@@ -57,10 +74,17 @@ fn explicit_v36_uses_the_production_registry() -> anyhow::Result<()> {
     bytes.truncate(bytes.len() - r10_input::CATALOG35.len());
     let registry = exa_server::items::registry()?.clone();
     rmp_serde::encode::write(&mut bytes, &ServerMessage::ItemCatalog(registry.clone()))?;
+    bytes.extend_from_slice(r10_input::WORLD35);
     let mut model = Client3d::default();
-    let mut reader = r10_input::Reader::open(&bytes, Some(&r10_input::sha256(&bytes)))?;
+    let digest = r10_input::sha256(&bytes);
+    let mut reader = r10_input::Reader::open(&bytes, Some(&digest), None)?;
     apply_sample(&mut model, &mut reader, &bytes)?;
     assert_eq!(model.item_registry.as_ref(), Some(&registry));
+    assert_eq!(model.last_ack(), 7);
+    assert_eq!(model.body.position, [1., 32., 2.]);
+    assert!(model.online().is_none());
+    let mut wrong = r10_input::Reader::open(&bytes, None, Some(&digest))?;
+    assert!(apply_sample(&mut Client3d::default(), &mut wrong, &bytes).is_err());
     assert!(apply_sample(&mut model, &mut r10_input::Reader::fixture(), &bytes).is_err());
     Ok(())
 }
@@ -73,9 +97,11 @@ fn replay_build() {
     let mut fields = input.split_whitespace();
     let mut model = Client3d::default();
     let cancellation = AtomicU64::new(0);
-    // New A2 v2 inputs require an explicit, independently verified message digest.
-    let digest = env::var_os("EXA_R10_V36_SHA256").map(|s| s.into_string().unwrap());
-    let mut reader = r10_input::Reader::open(&bytes, digest.as_deref()).unwrap();
+    // The caller independently verifies the matching A2 metadata and jobs.
+    let digest = |name| env::var_os(name).map(|s| s.into_string().unwrap());
+    let v36 = digest("EXA_R10_V36_SHA256");
+    let v37 = digest("EXA_R10_V37_SHA256");
+    let mut reader = r10_input::Reader::open(&bytes, v36.as_deref(), v37.as_deref()).unwrap();
     let mut start = 0;
     let mut rows = Vec::new();
     for tick in 0usize.. {
@@ -124,4 +150,79 @@ fn replay_build() {
     for (order, (tick, effective, vertices, ns)) in rows.into_iter().enumerate() {
         println!("build {tick} {order} {effective} {vertices} {ns}");
     }
+}
+
+#[test]
+fn frame_control_rejects_partial_pages_and_never_downgrades_to_bare_worlds() -> anyhow::Result<()> {
+    use exa_protocol::frontier::{
+        frame::FrontierSnapshot,
+        ground::{GroundPage, GroundUpdate, PAGE_SIZE},
+        notices::Notices,
+        world::WorldFrame,
+        PublicScene,
+    };
+
+    let mut bytes = r10_input::login(1);
+    bytes.truncate(bytes.len() - r10_input::CATALOG35.len());
+    let catalog = ServerMessage::ItemCatalog(exa_server::items::registry()?.clone());
+    rmp_serde::encode::write(&mut bytes, &catalog)?;
+    let login_end = bytes.len();
+    let rows: Vec<_> = (1..=PAGE_SIZE as u32 + 1)
+        .map(|id| GroundItem3d {
+            id,
+            position: [1., 32., 2.],
+            item_id: FIELD_SUPPLIES.into(),
+            instance: None,
+        })
+        .collect();
+    let mut ends = Vec::new();
+    for offset in [0, PAGE_SIZE] {
+        let page = GroundPage::from_slice(1, 20, &rows, offset).unwrap();
+        rmp_serde::encode::write(&mut bytes, &ServerMessage::GroundPage(page))?;
+        ends.push(bytes.len());
+    }
+    let mut snapshot: Snapshot3d =
+        rmp_serde::from_slice(&r10_input::WORLD35[b"\x81\xa7World3d".len()..])?;
+    snapshot.actors.push(Actor3d {
+        id: 1,
+        kind: 0,
+        position: snapshot.body.position,
+        yaw: 0.,
+        hp: snapshot.hp,
+        max_hp: 100,
+    });
+    let frame = ServerMessage::World3d(Box::new(WorldFrame {
+        snapshot,
+        frontier: FrontierSnapshot {
+            tick: 20,
+            clock: WorldClock::default(),
+            scene: PublicScene::default(),
+            notices: Notices::new(vec![]).unwrap(),
+            private: None,
+        },
+        ground: GroundUpdate::Paged { total: rows.len() },
+    }));
+    rmp_serde::encode::write(&mut bytes, &frame)?;
+    for end in ends.iter().copied().chain([bytes.len() - 1]) {
+        let cut = &bytes[..end];
+        let mut reader = r10_input::Reader::open(cut, None, Some(&r10_input::sha256(cut)))?;
+        let mut model = Client3d::default();
+        assert!(apply_sample(&mut model, &mut reader, cut).is_err());
+        assert!(model.ground_items().is_empty());
+        assert_eq!(model.last_ack(), 0);
+    }
+    let digest = r10_input::sha256(&bytes);
+    let mut reader = r10_input::Reader::open(&bytes, None, Some(&digest))?;
+    let mut model = Client3d::default();
+    apply_sample(&mut model, &mut reader, &bytes)?;
+    assert_eq!(model.ground_items(), rows);
+    assert_eq!(model.last_ack(), 7);
+    assert_eq!(model.online().unwrap().tick(), Some(20));
+    // A v36 reader rejects both the new page tag and a wrapped world by itself.
+    let no_pages = [&bytes[..login_end], &bytes[ends[1]..]].concat();
+    for invalid in [&bytes, &no_pages] {
+        let mut old = r10_input::Reader::open(invalid, Some(&r10_input::sha256(invalid)), None)?;
+        assert!(apply_sample(&mut Client3d::default(), &mut old, invalid).is_err());
+    }
+    Ok(())
 }

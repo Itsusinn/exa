@@ -1,7 +1,7 @@
 //! Synthetic survival projection. The parent's layers, dense actors and
 //! simultaneous claims do not demonstrate a reachable terrain or history.
 
-use super::{FrontierSnapshot, ServerMessage, Snapshot3d};
+use super::{FrontierSnapshot, Snapshot3d, V36Message};
 use crate::{
     community::{Notice, Receipt, Tracking},
     frontier::{
@@ -131,7 +131,7 @@ fn project(
     }
 }
 
-pub(super) fn recipient(view: View) -> (u32, ServerMessage, FrontierSnapshot) {
+pub(super) fn recipient(view: View) -> (u32, V36Message, FrontierSnapshot) {
     let (mut scene, mut world) = super::sample();
     fill_owner(&mut world);
     let me = Standing {
@@ -229,5 +229,5 @@ pub(super) fn recipient(view: View) -> (u32, ServerMessage, FrontierSnapshot) {
         }
         _ => panic!("unexpected recipient selection"),
     }
-    (id, ServerMessage::World3d(world), frame)
+    (id, V36Message::World3d(world), frame)
 }

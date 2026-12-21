@@ -1,5 +1,4 @@
-//! In-memory world tests. The queue still carries the original protocol-36
-//! World3d. Only this fixture pairs it with the candidate companion on wire.
+//! Check the actual v37 envelope and independent repeat projections.
 use crate::voxel::*;
 use exa_protocol::frontier::{
     frame::FrontierSnapshot,
@@ -30,10 +29,20 @@ fn put(w: &mut VoxelWorld, id: u32, position: [f32; 3]) {
 }
 
 fn receive(rx: &mut Peer) -> Snapshot3d {
+    envelope(rx).snapshot
+}
+
+fn envelope(rx: &mut Peer) -> exa_protocol::frontier::world::WorldFrame {
     let mut received = None;
     while let Ok(message) = rx.try_recv() {
-        if let ServerMessage::World3d(snapshot) = message {
-            assert!(received.replace(snapshot).is_none(), "multiple World3d");
+        if let ServerMessage::World3d(world_frame) = &message {
+            let bytes = rmp_serde::to_vec(&message).unwrap();
+            assert!(bytes.len() <= exa_codec::frame::MAX_BODY);
+            let ServerMessage::World3d(decoded) = rmp_serde::from_slice(&bytes).unwrap() else {
+                panic!("expected v37 envelope")
+            };
+            assert_eq!(&decoded, world_frame);
+            assert!(received.replace(*decoded).is_none(), "multiple World3d");
         }
     }
     received.expect("missing World3d")
@@ -43,7 +52,15 @@ fn step(w: &mut VoxelWorld, peers: &mut [Peer; 2]) -> [Snapshot3d; 2] {
     let next = w.tick + 1;
     w.tick();
     assert_eq!(w.tick, next);
-    peers.each_mut().map(receive)
+    let [a, b] = peers;
+    [(1, a), (2, b)].map(|(id, peer)| {
+        let frame = envelope(peer);
+        assert_eq!(
+            frame.frontier,
+            w.frontier_frame(id, &frame.snapshot).unwrap()
+        );
+        frame.snapshot
+    })
 }
 
 fn roundtrip(w: &mut VoxelWorld, id: u32, snapshot: &Snapshot3d) -> FrontierSnapshot {

@@ -139,7 +139,7 @@ fn exhausted_tick_retains_last_committed_removal_and_empty_inline() {
     assert_eq!(w.tick, i64::MAX as u64);
     assert_eq!(w.ground_removed, [1]);
     assert_eq!(w.ground_frame(1, Some(base)).unwrap(), empty);
-    assert!(rx.is_empty());
+    assert!(rx.rx.is_empty());
 }
 
 #[test]
