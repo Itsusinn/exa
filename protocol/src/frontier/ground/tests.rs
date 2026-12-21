@@ -4,13 +4,66 @@ use rmp_serde::{from_slice, to_vec};
 use serde::{Deserialize, Serialize};
 
 mod budget;
-// Share the checked test definitions without changing the v36 budget tests.
-#[path = "../tests/budget/combined/catalog.rs"]
-mod catalog;
-use catalog::catalog;
 
 const PLAYER: u32 = i32::MAX as u32;
 const LARGE: usize = INLINE_LIMIT + 1;
+
+// Exercise the real registry checks with a stackable supply and a 60-use
+// crowbar. The remaining definitions satisfy mandatory catalog coverage.
+fn catalog() -> ItemRegistry {
+    use crate::{
+        inventory_block, EquipmentKind, ItemDefinition, ItemKind, UseEffect, AIR, BANDAGE, BERRIES,
+        BLOCK_IDS, DRINK, ITEM_STACK_LIMIT, RATION, WATER,
+    };
+    use exa_model::vehicle::VehiclePart;
+
+    let item = |id: &str, kind| ItemDefinition {
+        id: id.into(),
+        name: id.into(),
+        kind,
+        legacy_name: None,
+        stack_limit: ITEM_STACK_LIMIT,
+        mass_g: None,
+        volume_ml: None,
+        durability_max: None,
+        effect: None,
+    };
+    let mut definitions = vec![
+        item(FIELD_SUPPLIES, ItemKind::Supply),
+        item(BANDAGE, ItemKind::Supply),
+        ItemDefinition {
+            stack_limit: 1,
+            durability_max: Some(60),
+            ..item(CROWBAR, ItemKind::Tool)
+        },
+    ];
+    for (index, key) in BLOCK_IDS.into_iter().enumerate() {
+        let block = index as u8;
+        if !matches!(block, AIR | WATER) && inventory_block(block) == block {
+            definitions.push(item(
+                &key.replace("game:", "exa:"),
+                ItemKind::Block(key.into()),
+            ));
+        }
+    }
+    for kind in EquipmentKind::ALL {
+        definitions.push(item(kind.item_id(), ItemKind::Equipment(kind)));
+    }
+    for part in VehiclePart::ALL {
+        definitions.push(item(part.item_id(), ItemKind::Supply));
+    }
+    for (id, effect) in [
+        (RATION, UseEffect::Food(4500)),
+        (BERRIES, UseEffect::Food(1500)),
+        (DRINK, UseEffect::Water(5000)),
+    ] {
+        definitions.push(ItemDefinition {
+            effect: Some(effect),
+            ..item(id, ItemKind::Supply)
+        });
+    }
+    ItemRegistry::try_from(definitions).unwrap()
+}
 
 fn state(tick: u64, total: usize) -> GroundState {
     GroundState {
