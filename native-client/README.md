@@ -94,6 +94,21 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::inspection::tests::online::sandbox_inspect_pump_and_check_assembly -- --exact --ignored --test-threads=1 --nocapture
 ```
 
+## 生存供电与供水
+
+按[双罐净水图](../README.md#生存供电与双罐净水)接好设备。瞄准发电机按 E，选择随身燃料格，一次装一件。分别启动发电机、取水机和净水器。开启只表示允许运行，实际供电和故障看服务端状态。罐表显示净流入和液量，「未测」不能当作零。每份饮用水消耗 0.5 升原水和 300 焦耳，可整批领取 1–64 份，缺货或背包装不下时一份也不取。
+
+**弃置燃料和排空原水都会损失全部余量。** 弃置前先停发电机。核对设备编号和损耗后再次确认，燃料不返还，排水也不会获得饮用水。确认在 60 秒后失效，移开瞄准、失焦、关页或更换角色也会撤销未发送的操作。
+
+原生控制器已接入操作模型。桌面绘制、真实双端争用和停服核账另验。
+
+1. 建造预览先短借 `Controller::utility_preview_hints()`，再取 `industry()` 的预览、接触面和阻挡原因。近区接线推断只作提示，不能据此允许放置或认定供电成功。
+2. 按 E 后沿用 `open_inspection`。每帧先取 `utility_panel()`，再借用 `inspection()`。只合并同一 `target` 的信息，设备 ID、修订和作用域都要匹配。用 `meters.stock` 读燃料毫焦或成品份数，`wire_faces` 按 −X、+X、−Y、+Y、−Z、+Z 显示接触面，`instruments` 区分状态和实测值。泵阀仍用检查页操作，电缆只读，沙盒保留测试动力。
+3. 绘制时保存 `controls` 给出的 `toggle()`、`load(slot)`、`collect(n)` 或 `review_loss()` 原动作。燃料格取自 `fuels()`，从 0 开始。一次点击只调用一次 `apply_utility(action)`，再同步页面和焦点。损耗首次点击后只显示 `confirmation` 的摘要、精确余量和独立的取消与确认按钮，不能从读数重建操作。保留 `error` 的具体拒绝原因。
+4. 收页用 `set_ui`，失焦立即通知 `focus(false)`。已入队操作继续由 `utility_status()` 跟踪。等待时禁用其他供水供电操作。只将 `Finished` 的本人请求号、设备编号和结果一起展示。`Superseded` 表示结果不明，请核对库存和背包，不自动重发。
+
+离线 CPU 检查运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility:: -- --test-threads=1`。计划与回执反例采用受控输入，真实 60 秒过期、入队和登录切换仍需联机验收。
+
 ## 昼夜、天气与声音
 
 运行核心已接通环境数据和软件混音。桌面程序还需接入天气绘制和音频设备。离线漫游固定在 08:00，联机跟随服务端时钟。每六个游戏小时有一轮晴雨，周围雪和冰的覆盖率达到 18% 时下雪。屋顶与树冠遮挡降水，雨停后地面逐渐变干。天气只影响表现。

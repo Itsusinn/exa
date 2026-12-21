@@ -4,7 +4,7 @@ use crate::{
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
     inspection,
     inventory::{Chest, Inventory, Shortcut},
-    terrain, Command, CommandError, Destination, Flow, Frame, Host, Scope,
+    terrain, utility, Command, CommandError, Destination, Flow, Frame, Host, Scope,
 };
 use exa_client::session::FrontierEvents;
 use exa_protocol::PlayerInput;
@@ -95,6 +95,29 @@ impl Controller {
             return Err(CommandError::Unavailable);
         }
         self.host.apply_inspection(self.input.view(), action)
+    }
+
+    /// 先短借供电供水页，再借 inspection()。同一帧只派发一个原始按钮。
+    pub fn utility_panel(&mut self) -> Option<utility::Panel<'_>> {
+        if !self.context.focused || self.context.panel != Panel::Inspection {
+            return None;
+        }
+        self.host.utility_panel(self.input.view())
+    }
+
+    pub fn utility_preview_hints(&mut self) -> Option<&utility::UtilityHints> {
+        self.host.utility_preview_hints(self.input.view())
+    }
+
+    pub fn utility_status(&self) -> &utility::UtilityStatus {
+        self.host.utility_status()
+    }
+
+    pub fn apply_utility(&mut self, action: utility::Action) -> Result<(), CommandError> {
+        if !self.context.focused || self.context.panel != Panel::Inspection {
+            return Err(CommandError::Unavailable);
+        }
+        self.host.apply_utility(self.input.view(), action)
     }
 
     pub fn industry(&self) -> Option<industry::Build<'_>> {
@@ -309,6 +332,7 @@ impl Controller {
         }
         if ctx.panel != Panel::Inspection {
             self.host.close_inspection();
+            self.host.close_utility();
         }
         self.context = ctx;
         let mut out = self.input.sync(ctx);

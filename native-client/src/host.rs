@@ -16,6 +16,7 @@ pub mod inspection;
 pub mod inventory;
 #[cfg(test)]
 mod tests;
+pub mod utility;
 
 pub enum Destination {
     Demo,
@@ -113,6 +114,7 @@ pub struct Host {
     inventory: inventory::State,
     industry: industry::State,
     inspection: Option<inspection::State>,
+    utility: utility::State,
     crafting: crafting::State,
     terrain: terrain::Terrain,
     movement: Movement,
@@ -247,6 +249,7 @@ impl Host {
     }
 
     fn reset_world(&mut self) {
+        self.utility = utility::State::default();
         self.industry = industry::State::default();
         self.crafting = crafting::State::default();
         self.inventory = inventory::State::default();
@@ -266,6 +269,7 @@ impl Host {
 
     /// 切入箱子界面时释放按键和捕获，保留刚请求的访问。
     pub(crate) fn release_inputs(&mut self) {
+        self.utility.close();
         self.cancel_route();
         self.crafting.clear();
         self.inventory.clear();
@@ -310,6 +314,8 @@ impl Host {
         self.update_flow();
         self.advance(before, paused, elapsed, controls);
         self.refresh_inspection();
+        let [yaw, pitch] = self.rotation;
+        self.refresh_utility(crate::input::View { yaw, pitch });
         self.crafting.refresh(&self.session);
     }
 
