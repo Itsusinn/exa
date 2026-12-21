@@ -48,6 +48,10 @@ fn source_id(name: &str) -> Result<String> {
 
 // 核对打开后的句柄。检查目录期间保留句柄，避免文件名核验后目录被替换。
 fn plain(path: &Path, dir: bool) -> Result<File> {
+    open_plain(path, dir, false)
+}
+
+fn open_plain(path: &Path, dir: bool, _writer_open: bool) -> Result<File> {
     let mut options = File::options();
     options.read(true);
     #[cfg(windows)]
@@ -61,7 +65,9 @@ fn plain(path: &Path, dir: bool) -> Result<File> {
                 .share_mode(3)
                 .custom_flags(NO_FOLLOW | BACKUP_SEMANTICS);
         } else {
-            options.share_mode(1).custom_flags(NO_FOLLOW);
+            options
+                .share_mode(if _writer_open { 3 } else { 1 })
+                .custom_flags(NO_FOLLOW);
         }
     }
     ensure!(!fs::symlink_metadata(path)?.is_symlink());
@@ -279,7 +285,10 @@ pub(in crate::check) fn verify(run: &Path) -> Result<Initial> {
 
 fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
     let _run = plain(run, true)?;
-    ensure!(names(run, 1)? == BTreeSet::from(["user".into()]));
+    ensure!(names(run, 2)? == BTreeSet::from(["user".into(), "stdout.log".into()]));
+    // 仅启动器已打开的日志允许共享写入，存档仍只共享读取。
+    let log = open_plain(&run.join("stdout.log"), false, true)?;
+    single(&log)?;
     let user = run.join("user");
     let _user = plain(&user, true)?;
     let mut src = names(root, 9)?;
@@ -502,7 +511,26 @@ mod tests {
                 }
             }
         }
+        // replay_pair 在创建子进程前打开日志，直到游戏退出仍持有写句柄。
+        let log = run.join("stdout.log");
+        let writer = File::create_new(&log)?;
         compare(&root, &run, id)?;
+        drop(writer);
+        fs::remove_file(&log)?;
+        ensure!(compare(&root, &run, id).is_err());
+        fs::create_dir(&log)?;
+        ensure!(compare(&root, &run, id).is_err());
+        fs::remove_dir(&log)?;
+        let other = base.join("other.log");
+        fs::write(&other, [])?;
+        fs::hard_link(other, &log)?;
+        ensure!(compare(&root, &run, id).is_err());
+        fs::remove_file(&log)?;
+        let _writer = File::create_new(&log)?;
+        let extra = run.join("exit.txt");
+        fs::write(&extra, [])?;
+        ensure!(compare(&root, &run, id).is_err());
+        fs::remove_file(extra)?;
         let dirs = [root.join("world.chunks"), user.join("world3d.chunks")];
         for dir in &dirs {
             fs::write(dir.join(format!("r-0--1-{id}.rkyv")), [])?;
