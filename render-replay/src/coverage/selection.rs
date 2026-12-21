@@ -1,6 +1,9 @@
 use super::*;
 use crate::{Coverage, SECTIONS_PER_COLUMN};
 
+#[cfg(test)]
+mod incremental;
+
 /// Empty meshes belong to the cut as well. Fallback sections are visible
 /// separately via Display::fallback, and contribute no completed area.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -108,10 +111,14 @@ impl Display {
         self.known.get(&tile).is_some_and(|&v| v != version)
     }
 
-    pub(super) fn select(&mut self, changes: &mut Changes) {
+    fn build_cut(&self, roots: Option<&BTreeSet<Tile>>) -> Cut {
+        let included = |tile| roots.is_none_or(|set| set.contains(&ancestor(tile, 32)));
         let mut counts = BTreeMap::<Tile, usize>::new();
         let mut visible_near = BTreeSet::new();
         for (&s, r) in &self.near {
+            if !included(fine(s)) {
+                continue;
+            }
             let current = self.targets[&s] == r.ticket;
             if current || self.cut.near.contains(&s) {
                 visible_near.insert(s);
@@ -134,7 +141,7 @@ impl Display {
             selected: Vec::new(),
         };
         for (&tile, r) in &self.far {
-            if self.cut.far.contains(&tile) || !self.obsolete(tile, r) {
+            if included(tile) && (self.cut.far.contains(&tile) || !self.obsolete(tile, r)) {
                 tree.mark(tile);
                 tree.available.insert(tile);
             }
@@ -143,7 +150,7 @@ impl Display {
             tree.mark(tile);
         }
         let mut cut = Cut::default();
-        for &root in &self.roots {
+        for &root in roots.unwrap_or(&self.roots) {
             let covered = tree.visit(root);
             cut.covered_columns += covered;
             if covered == usize::from(root.stride).pow(2) {
@@ -154,12 +161,51 @@ impl Display {
         cut.near_columns = near_columns;
         visible_near.retain(|&s| !cut.far.contains(&fine(s)));
         cut.near = visible_near;
-        for tile in self.cut.far.symmetric_difference(&cut.far) {
-            if let Some(r) = self.far.get_mut(tile) {
-                r.since_ms = self.now;
-            }
+        cut
+    }
+
+    // A view change can change the split rule or remove a whole root. Within a
+    // view, all dependencies of a tile (including its near column) share a root.
+    pub(super) fn select(&mut self, changes: &mut Changes, dirty: Option<&BTreeSet<Tile>>) {
+        if dirty.is_some_and(BTreeSet::is_empty) {
+            self.expire(changes);
+            return;
         }
-        self.cut = cut;
+        let dirty = dirty.filter(|roots| roots.len() < self.roots.len());
+        let next = self.build_cut(dirty);
+        let replace = |key| dirty.is_none_or(|set| set.contains(&ancestor(key, 32)));
+        for tile in next.far.difference(&self.cut.far) {
+            self.far.get_mut(tile).unwrap().since_ms = self.now;
+        }
+        let old = &mut self.cut;
+        old.far.retain(|tile| {
+            if !replace(*tile) {
+                return true;
+            }
+            if !next.far.contains(tile) {
+                if let Some(r) = self.far.get_mut(tile) {
+                    r.since_ms = self.now;
+                }
+            }
+            false
+        });
+        if let Some(roots) = dirty {
+            old.near.retain(|&s| !replace(fine(s)));
+            old.near_columns.retain(|&k| !replace(k));
+            old.complete_roots.retain(|k| !roots.contains(k));
+            old.far.extend(next.far);
+            old.near.extend(next.near);
+            old.near_columns.extend(next.near_columns);
+            old.complete_roots.extend(next.complete_roots);
+            old.covered_columns = old.near_columns.len()
+                + old
+                    .far
+                    .iter()
+                    .map(|t| usize::from(t.stride).pow(2))
+                    .sum::<usize>();
+        } else {
+            self.cut = next;
+        }
         self.expire(changes);
     }
 

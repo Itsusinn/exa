@@ -172,6 +172,48 @@ fn r6_forest_exact_cut_and_checkpoint() {
 }
 
 #[test]
+fn streamed_forest_publishes_each_ticket_once_without_losing_area() {
+    let mut d = Display::default();
+    let mut s = snapshot([-12, 0], 1);
+    let plan = distant_plan(s.center);
+    s.sections = (-15..=-9)
+        .flat_map(|x| (-3..=3).flat_map(move |z| column([x, z])))
+        .collect();
+    let _ = sync(&mut d, &s);
+    let mut near: Vec<_> = d.near_targets().values().copied().collect();
+    let mut area = 0;
+    let mut sync_time = std::time::Duration::ZERO;
+    let mut upload_time = std::time::Duration::ZERO;
+    for (index, &k) in plan.nodes.iter().enumerate() {
+        s.raw.insert(k, version((1 << 33) + index as u64));
+        let input = s.clone();
+        let start = std::time::Instant::now();
+        let change = d.sync(input, index as u64).unwrap();
+        sync_time += start.elapsed();
+        assert!(change.released.is_empty() && change.cancelled.is_empty());
+        let far = far(&s, k);
+        d.stage(far, 6).unwrap();
+        let local = near.pop();
+        if let Some(ticket) = local {
+            d.stage(ticket, 0).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let installed = d.complete(local.into_iter().chain([far]), index as u64);
+        upload_time += start.elapsed();
+        assert_eq!(installed.installed.len(), 1 + usize::from(local.is_some()));
+        assert!(installed.released.is_empty());
+        assert!(d.cut().covered_columns >= area);
+        area = d.cut().covered_columns;
+    }
+    assert!(near.is_empty());
+    assert_eq!((d.near().len(), d.far().len()), (392, 581));
+    assert_eq!(area, 82944);
+    assert_eq!(d.cut().far, &plan.leaves - &d.cut().near_columns);
+    assert_eq!(report(&d).level, Some(Coverage::Full));
+    eprintln!("Forest sync {sync_time:?}, publish {upload_time:?}");
+}
+
+#[test]
 fn negative_guard_air_edits_and_same_size_unload() {
     let mut d = Display::default();
     let mut s = snapshot([-1, -1], 1);

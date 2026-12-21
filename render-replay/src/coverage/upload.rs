@@ -195,7 +195,16 @@ impl Display {
             self.expire(&mut changes);
         } else {
             self.prune_watermarks();
-            self.select(&mut changes);
+            let roots = changes
+                .installed
+                .iter()
+                .chain(&changes.released)
+                .map(|t| match *t {
+                    Ticket::Far { tile, .. } => ancestor(tile, 32),
+                    Ticket::Near { origin, .. } => ancestor(fine(origin), 32),
+                })
+                .collect();
+            self.select(&mut changes, Some(&roots));
         }
         changes
     }

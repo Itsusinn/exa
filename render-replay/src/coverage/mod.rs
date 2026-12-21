@@ -226,7 +226,9 @@ impl Display {
             Changes::default()
         };
         self.now = self.now.max(now_ms);
-        if network != self.network {
+        let replan = network != self.network;
+        let mut changed = BTreeSet::new();
+        if replan {
             let plan = distant_plan(center);
             self.roots = plan.roots.into_iter().collect();
             self.leaves = plan.leaves;
@@ -248,6 +250,9 @@ impl Display {
             let stamp = self.known.entry(tile).or_insert(version);
             if version.mesh_revision > stamp.mesh_revision {
                 *stamp = version;
+                if self.far.contains_key(&tile) {
+                    changed.insert(ancestor(tile, 32));
+                }
             }
         }
         self.prune_watermarks();
@@ -264,6 +269,9 @@ impl Display {
                 || (old != installed
                     && !matches!(old, Some(Ticket::Near { network: n, .. }) if *n == network))
             {
+                if installed.is_some() {
+                    changed.insert(ancestor(fine(origin), 32));
+                }
                 self.serial += 1;
                 self.targets.insert(
                     origin,
@@ -284,10 +292,11 @@ impl Display {
             if self.targets.contains_key(&s) {
                 return true;
             }
+            changed.insert(ancestor(fine(s), 32));
             removed.push((s, *r));
             false
         });
-        self.select(&mut changes);
+        self.select(&mut changes, (!replan).then_some(&changed));
         let mut vertices = self.fallback_vertices();
         for (origin, mut old) in removed {
             changes.unloaded.insert(old.ticket);
