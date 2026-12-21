@@ -2,6 +2,7 @@
 mod camera;
 pub mod components;
 pub mod facility;
+pub mod fittings;
 pub mod ground;
 pub mod machinery;
 pub mod miniatures;
