@@ -143,7 +143,7 @@ impl Driver {
             assert!(area.top() > screen.top());
             page.show(ui, area);
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("复核重排不会重复操作");
+                ui.ctx().request_discard("Check repeated layout");
             }
         });
         assert_eq!(output.full.platform_output.num_completed_passes, 2);

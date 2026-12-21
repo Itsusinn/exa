@@ -175,7 +175,7 @@ impl Driver {
             assert!(body.top() > screen.top());
             pass.show(ui, body);
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("验证多遍布局");
+                ui.ctx().request_discard("Check repeated layout");
             }
         });
         assert_eq!(output.full.platform_output.num_completed_passes, 2);

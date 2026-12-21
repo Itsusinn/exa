@@ -134,7 +134,7 @@ impl Driver {
             assert!(area.top() > 0.);
             pass.show(ui, area);
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("复测设计器多遍布局");
+                ui.ctx().request_discard("Check repeated layout");
             }
         });
         let passes = out.full.platform_output.num_completed_passes;

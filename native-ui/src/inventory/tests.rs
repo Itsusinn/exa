@@ -128,7 +128,7 @@ impl Driver {
                     pass.show(ui, area);
                 }
                 if ui.ctx().current_pass_index() == 0 {
-                    ui.ctx().request_discard("多遍布局只派发一次");
+                    ui.ctx().request_discard("Check repeated layout");
                 }
             });
         assert!(out.full.platform_output.num_completed_passes >= 2);

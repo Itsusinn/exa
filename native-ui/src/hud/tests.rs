@@ -159,7 +159,7 @@ impl Driver {
         let menu = self.menu.run_with(&self.ctx, raw, &f, |ui| {
             self.content = pass.show(ui);
             if self.redraw && ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("验证布局重入");
+                ui.ctx().request_discard("Check repeated layout");
             }
         });
         let out = pass.finish(&self.ctx);

@@ -230,7 +230,7 @@ impl Layout {
                 .page
                 .draw(ui, area, &self.draft, view, available, draw.take());
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("复测多遍布局");
+                ui.ctx().request_discard("Check repeated layout");
             }
         });
         let passes = full.platform_output.num_completed_passes;

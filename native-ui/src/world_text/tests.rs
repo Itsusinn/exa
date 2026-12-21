@@ -178,7 +178,7 @@ mod installed {
                     assert_empty(&mesh);
                     mesh = previous_reading();
                 }
-                ui.ctx().request_discard("验证重排");
+                ui.ctx().request_discard("Check repeated layout");
             } else {
                 mesh.rebuild(ui.ctx(), CLIP, [label("流量 −0.1 kg/s")]);
             }

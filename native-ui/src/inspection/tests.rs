@@ -270,7 +270,7 @@ impl Driver {
                 pass.show(ui, area);
             }
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("验证多遍不会重复激活");
+                ui.ctx().request_discard("Check repeated layout");
             }
         });
         assert_eq!(output.full.platform_output.num_completed_passes, 2);

@@ -105,7 +105,7 @@ impl Driver {
             area = hud.show(ui).unwrap();
             pass.show_fixture(ui, area, &self.device);
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("复核供水供电控件不会重复激活");
+                ui.ctx().request_discard("Check repeated layout");
             }
         });
         assert_eq!(out.full.platform_output.num_completed_passes, 2);

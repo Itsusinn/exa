@@ -288,7 +288,7 @@ fn settings_relayout_once_numeric_input_and_save() {
         "force another layout pass",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("再布局一次");
+                ui.ctx().request_discard("Check repeated layout");
             }
         }),
     );
@@ -457,7 +457,7 @@ fn background_precedes_hud_on_every_pass_including_menus() {
                 assert_eq!(ctx.current_pass_index(), passes.get());
                 passes.set(passes.get() + 1);
                 if passes.get() == 1 {
-                    ctx.request_discard("模拟窗口重排");
+                    ctx.request_discard("Check repeated layout");
                 }
             },
             |ui| {
