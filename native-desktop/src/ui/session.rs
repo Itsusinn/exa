@@ -1,7 +1,8 @@
 //! 窗口持有一个上下文和一份设置原文，切换场景时保留两者及绘制器的字形图集。
 use super::{input::Input, platform::Platform};
+use crate::sound::Sound;
 use exa_native_client::{
-    audio::{Cue, Mixer},
+    audio::Cue,
     input::{Capture, Focus, Mode, Panel},
     settings::{Features, SettingsFile, Startup},
     weather, Controller, Flow, Frame,
@@ -17,8 +18,7 @@ pub(crate) struct Status {
     pub platform: Platform,
     pub input: Input,
     features: Features,
-    weather: weather::Driver,
-    mixer: Option<Mixer>,
+    pub sound: Sound,
     start: Instant,
     focused: bool,
     blocked: bool,
@@ -32,7 +32,7 @@ impl Status {
             context: egui::Context::default(),
             menu: Menu::new(start, &file.values),
             features: start.features.clone(),
-            weather: weather::Driver::default(),
+            sound: Sound::new(mode),
             file,
             platform: Platform::new(mode),
             input: Input::default(),
@@ -41,26 +41,18 @@ impl Status {
             blocked: false,
             title: String::new(),
             notice: String::new(),
-            mixer: None,
         }
     }
 
     pub fn install(&mut self) -> std::io::Result<()> {
-        theme::fonts::install_windows(&self.context)?;
-        // 随包资源尚未统一。只尝试程序旁的可选资源，不依赖启动目录。
-        if let Some(root) = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|dir| dir.join("audio")))
-            .filter(|p| p.is_dir())
-        {
-            self.mixer = Mixer::load(root, 48_000, 1)
-                .inspect_err(|e| eprintln!("无法载入音效 {e}"))
-                .ok();
-        }
-        Ok(())
+        theme::fonts::install_windows(&self.context)
     }
 
-    pub fn environment(&mut self, game: &Controller, elapsed: f32) {
+    pub fn environment(
+        &mut self,
+        game: &Controller,
+        elapsed: f32,
+    ) -> Option<weather::Projection<'_>> {
         self.sync(&game.frame());
         let options = weather::Options {
             features: &self.features,
@@ -69,23 +61,25 @@ impl Status {
             menu_visible: self.menu.visible(),
             gi_ready: false,
         };
-        // 当前场景尚未绘制天气。环境投影和世界音使用同一帧与同一份偏好。
-        self.weather
-            .present(game, options, elapsed, self.mixer.as_mut());
+        // 保留同帧投影给后续画面使用，不重复更新时钟和地表。
+        self.sound.present(
+            game,
+            options,
+            elapsed,
+            self.start.elapsed().as_millis() as u64,
+        )
     }
 
-    pub fn audio(&mut self, cue: Option<Cue>) {
-        if let Some(mixer) = &mut self.mixer {
-            let settings = &self.file.values;
-            mixer.configure(
-                self.focused,
-                settings.world_gain(&self.features),
-                settings.ui_sound,
-            );
-            if let Some(cue) = cue {
-                mixer.cue(cue, self.start.elapsed().as_millis() as u64);
-            }
-        }
+    pub fn audio(&mut self, frame: &Frame<'_>, cue: Option<Cue>) {
+        let options = weather::Options {
+            features: &self.features,
+            settings: &self.file.values,
+            focused: self.focused,
+            menu_visible: self.menu.visible(),
+            gi_ready: false,
+        };
+        self.sound
+            .event(frame, options, cue, self.start.elapsed().as_millis() as u64);
     }
 
     pub fn warn(&mut self, message: String) {
@@ -113,6 +107,7 @@ impl Status {
 
     pub fn focus(&mut self, focused: bool) {
         if !focused {
+            self.sound.silence();
             self.input.reset(&self.context);
             self.input = Input::default();
             self.blocked = true;
@@ -121,7 +116,6 @@ impl Status {
             self.input.cancel_preedit();
         }
         self.focused = focused;
-        self.audio(None);
     }
 
     pub fn sync(&mut self, frame: &Frame<'_>) {

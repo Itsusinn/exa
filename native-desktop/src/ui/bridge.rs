@@ -1,7 +1,7 @@
 //! 只有成功呈现的帧才能结算一次界面操作。这里不推进模拟或创建窗口。
 use crate::{controls::Controls, keys::Keys};
 use exa_desktop::Pointer;
-use exa_native_client::{input::Mode, Flow};
+use exa_native_client::{audio::Cue, input::Mode, Flow};
 use exa_native_ui::{Action, Output};
 use winit::{event::WindowEvent, window::Window};
 
@@ -26,6 +26,7 @@ impl Controls {
         if let Some(ui) = self.ui.menu.pause() {
             let effects = self.game.set_ui(ui);
             self.apply(effects, pointer);
+            self.ui.audio(&self.game.frame(), Some(Cue::Click));
         }
     }
 
@@ -61,6 +62,7 @@ impl Controls {
             self.apply(effects, pointer);
         }
         let mut closing = false;
+        let save = matches!(action, Some(Action::Settings(_)));
         match action {
             Some(Action::Start(start)) => match self.game.start(&start, start.launch.mode) {
                 Ok(effects) => self.apply(effects, pointer),
@@ -83,12 +85,14 @@ impl Controls {
             Some(Action::Settings(settings)) => {
                 self.game.apply_settings(&settings);
                 self.ui.file.values = settings;
-                let result = self.ui.file.save();
-                self.ui.menu.saved(result);
             }
             None => {}
         }
-        self.ui.audio(cue);
+        self.ui.audio(&self.game.frame(), cue);
+        if save {
+            let result = self.ui.file.save();
+            self.ui.menu.saved(result);
+        }
         if menu_drawn && matches!(self.game.frame().flow, Flow::Home | Flow::Entering) {
             let effects = self.game.menu_presented();
             self.apply(effects, pointer);

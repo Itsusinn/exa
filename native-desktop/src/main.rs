@@ -6,6 +6,7 @@ mod gpu;
 mod isolation;
 mod keys;
 mod readback;
+mod sound;
 mod ui;
 
 use anyhow::{anyhow, ensure, Context, Result};
@@ -134,6 +135,7 @@ impl App {
             return;
         }
         self.closing = true;
+        self.controls.ui.sound.silence();
         let effects = self.controls.game.request_exit();
         if let Some(window) = &self.window {
             let pointer = SystemPointer(window);

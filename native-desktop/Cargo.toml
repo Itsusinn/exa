@@ -13,7 +13,7 @@ required-features = ["desktop"]
 default = []
 desktop = [
     "dep:anyhow", "dep:exa-native-renderer", "exa-native-renderer/gpu",
-    "dep:exa-native-ui", "exa-native-ui/gpu", "dep:clipboard-win",
+    "dep:exa-native-ui", "exa-native-ui/gpu", "dep:clipboard-win", "dep:cpal",
     "dep:png", "dep:pollster", "dep:wgpu", "dep:winit", "dep:windows-sys",
 ]
 window-check = ["desktop", "dep:serde_json"]
@@ -30,5 +30,6 @@ wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulk
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+cpal = { version = "=0.17.3", default-features = false, optional = true }
 clipboard-win = { version = "=5.4.3", default-features = false, optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_System_StationsAndDesktops", "Win32_System_Threading"], optional = true }

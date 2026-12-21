@@ -147,6 +147,25 @@ impl Driver {
 }
 
 #[test]
+fn menu_click_reaches_virtual_pcm_and_blur_discards_the_tail() {
+    use crate::sound::tests::audible;
+    let mut d = Driver::new(&[]);
+    let c = &mut d.controls;
+    c.ui.environment(&c.game, 0.1);
+    assert!(!audible(&mut c.ui.sound));
+    d.key(NamedKey::Enter);
+    let c = &mut d.controls;
+    assert_eq!(c.ui.menu.panel(), Panel::SinglePlayer);
+    c.ui.environment(&c.game, 0.1);
+    assert!(audible(&mut c.ui.sound));
+    c.focus(false, &Forbidden);
+    assert!(!audible(&mut c.ui.sound));
+    c.focus(true, &Forbidden);
+    c.ui.environment(&c.game, 0.1);
+    assert!(!audible(&mut c.ui.sound));
+}
+
+#[test]
 fn settings_retry_keeps_live_value_and_respects_external_changes() {
     let mut d = Driver::new(&[]);
     d.key(NamedKey::ArrowDown);
