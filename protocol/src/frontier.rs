@@ -17,6 +17,7 @@ pub mod private;
 #[cfg(test)]
 mod tests;
 mod wire;
+pub mod world;
 
 /// Fleet capacity, including vehicles outside the receiver's near columns.
 pub const MAX_VEHICLES: usize = 4096;

@@ -12,6 +12,7 @@ use rmp_serde::{from_slice, to_vec};
 
 mod catalog;
 mod fixture;
+mod world;
 
 const SAVED_ITEMS: usize = 100_000;
 const MODERATE: usize = 1024;
