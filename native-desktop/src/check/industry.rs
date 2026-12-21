@@ -1,6 +1,7 @@
 //! 仅供 window-check 的工业实窗路线。外层负责桌面与 Job，子进程只走生产菜单。
 mod authority;
 mod input;
+pub(super) use input::Batch;
 mod layout;
 mod route;
 #[cfg(test)]

@@ -3,9 +3,9 @@
 use super::{inspection::Target, CommandError, Host, Scope};
 use crate::input::View;
 use exa_client::session::{Session, UtilityIntent, UtilityPlan, UtilityTarget};
+pub use exa_protocol::UtilityInventory;
 use exa_protocol::{
     CharacterLife, Equipment, EquipmentGeometry, EquipmentKind as Kind, PlayerInventory,
-    UtilityInventory,
 };
 
 mod controls;

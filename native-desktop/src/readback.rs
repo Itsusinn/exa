@@ -61,7 +61,7 @@ impl Readback {
         submission: w::SubmissionIndex,
         deadline: Instant,
         path: &Path,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let (tx, rx) = mpsc::channel();
         self.buffer.slice(..).map_async(w::MapMode::Read, move |r| {
             let _ = tx.send(r);
@@ -77,6 +77,10 @@ impl Readback {
         let data = rgba(&mapped, self.stride, self.width, self.bgra);
         drop(mapped);
         self.buffer.unmap();
+        #[cfg(feature = "window-check")]
+        let digest = std::env::var_os("EXA_R10_NATIVE_UTILITY").map(|_| rgba_sha256(&data));
+        #[cfg(not(feature = "window-check"))]
+        let digest = None;
         let mut png = png::Encoder::new(File::create_new(path)?, self.width, self.height);
         png.set_color(png::ColorType::Rgba);
         png.set_depth(png::BitDepth::Eight);
@@ -85,8 +89,34 @@ impl Readback {
         writer.write_image_data(&data)?;
         writer.finish()?;
         ensure!(Instant::now() < deadline, "截图写入超时");
-        Ok(())
+        Ok(digest)
     }
+}
+
+#[cfg(feature = "window-check")]
+fn rgba_sha256(data: &[u8]) -> String {
+    use ring::digest::{digest, SHA256};
+    use std::fmt::Write;
+    let mut text = String::with_capacity(64);
+    for byte in digest(&SHA256, data).as_ref() {
+        write!(text, "{byte:02x}").unwrap();
+    }
+    text
+}
+
+#[cfg(feature = "window-check")]
+#[test]
+fn utility_hashes_tight_rgba_including_alpha_in_row_order() {
+    let rows = [1, 2, 3, 4, 99, 99, 99, 99, 5, 6, 7, 8, 99, 99, 99, 99];
+    let hash = rgba_sha256(&rgba(&rows, 8, 1, true));
+    assert_eq!(
+        hash,
+        "cae87030276ce0b124623e4799aef1de51a30c80f5525cc8c91c7236a66681e3"
+    );
+    assert_ne!(hash, rgba_sha256(&rows));
+    assert_ne!(hash, rgba_sha256(&rgba(&rows, 8, 1, false)));
+    assert_ne!(hash, rgba_sha256(&[7, 6, 5, 8, 3, 2, 1, 4]));
+    assert_ne!(hash, rgba_sha256(&[3, 2, 1, 0, 7, 6, 5, 0]));
 }
 
 fn rgba(mapped: &[u8], stride: u32, width: u32, bgra: bool) -> Vec<u8> {

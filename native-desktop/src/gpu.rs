@@ -41,6 +41,8 @@ pub struct Shot {
 pub struct Presented {
     #[cfg(feature = "window-check")]
     pub landscape_seconds: Option<f32>,
+    #[cfg(feature = "window-check")]
+    pub rgba_sha256: Option<String>,
     pub flow: Flow,
     pub saved: bool,
     pub size: [u32; 2],
@@ -319,9 +321,15 @@ impl Graphics {
         #[cfg(feature = "window-check")]
         let ui = {
             let mut ui = ui;
-            if std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
+            let utility = std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some();
+            if utility || std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
                 ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
-                ui.drawing = crate::check::industry::Drawing::read(
+                let read = if utility {
+                    crate::check::industry::Drawing::read_utility
+                } else {
+                    crate::check::industry::Drawing::read
+                };
+                ui.drawing = read(
                     &self.renderer,
                     industrial.as_ref(),
                     &self.labels,
@@ -376,8 +384,14 @@ impl Graphics {
             self.depth = None;
         }
         let saved = copy.is_some();
+        #[cfg(feature = "window-check")]
+        let mut rgba_sha256 = None;
         if let Some((shot, copy)) = copy {
-            copy.save(&self.device, submission, shot.deadline, &shot.path)?;
+            let _digest = copy.save(&self.device, submission, shot.deadline, &shot.path)?;
+            #[cfg(feature = "window-check")]
+            {
+                rgba_sha256 = _digest;
+            }
             self.faults.check()?;
             #[cfg(windows)]
             if flow == Flow::World {
@@ -391,6 +405,8 @@ impl Graphics {
             Presented {
                 #[cfg(feature = "window-check")]
                 landscape_seconds: _landscape_seconds,
+                #[cfg(feature = "window-check")]
+                rgba_sha256,
                 flow,
                 saved,
                 size,

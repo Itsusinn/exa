@@ -727,6 +727,7 @@ dependencies = [
  "exa-native-ui",
  "png",
  "pollster",
+ "ring",
  "serde_json",
  "wgpu",
  "windows-sys 0.61.2",

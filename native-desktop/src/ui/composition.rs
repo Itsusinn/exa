@@ -25,6 +25,8 @@ pub(crate) struct Overlay {
     #[cfg(feature = "window-check")]
     pub industry: crate::check::industry::Layout,
     #[cfg(feature = "window-check")]
+    pub utility: crate::check::utility::Layout,
+    #[cfg(feature = "window-check")]
     pub drawing: crate::check::industry::Drawing,
     #[cfg(feature = "window-check")]
     pub surface_ready: bool,
@@ -89,6 +91,8 @@ impl Status {
         );
         #[cfg(feature = "window-check")]
         let industry = crate::check::industry::Layout::inspect(&output, panel, editing, consumes);
+        #[cfg(feature = "window-check")]
+        let utility = crate::check::utility::Layout::inspect(&output, panel, editing, consumes);
         let glyph_quads = if let Some(depth) = labels.depth {
             painter.paint_with_world(
                 &self.context,
@@ -106,6 +110,8 @@ impl Status {
             glyph_quads,
             #[cfg(feature = "window-check")]
             industry,
+            #[cfg(feature = "window-check")]
+            utility,
             #[cfg(feature = "window-check")]
             drawing: Default::default(),
             #[cfg(feature = "window-check")]

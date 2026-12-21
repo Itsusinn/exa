@@ -164,6 +164,21 @@ pub(crate) struct Drawing {
     pub meter: Option<[f32; 3]>,
 }
 
+fn within_limit(devices: usize, rows: usize, utility: bool) -> bool {
+    if utility {
+        devices <= 4 && rows <= 24
+    } else {
+        devices <= 2 && rows <= 8
+    }
+}
+
+#[test]
+fn utility_limits_never_apply_to_industry() {
+    assert!(within_limit(2, 8, false) && within_limit(4, 24, true));
+    assert!(!within_limit(3, 8, false) && !within_limit(2, 9, false));
+    assert!(!within_limit(5, 0, true) && !within_limit(4, 25, true));
+}
+
 impl Drawing {
     pub fn read(
         renderer: &Renderer,
@@ -171,11 +186,30 @@ impl Drawing {
         mesh: &Mesh,
         glyphs: usize,
     ) -> Result<Self> {
+        Self::measure(renderer, work, mesh, glyphs, false)
+    }
+
+    pub fn read_utility(
+        renderer: &Renderer,
+        work: Option<&(EquipmentUploads, EquipmentDraws)>,
+        mesh: &Mesh,
+        glyphs: usize,
+    ) -> Result<Self> {
+        Self::measure(renderer, work, mesh, glyphs, true)
+    }
+
+    fn measure(
+        renderer: &Renderer,
+        work: Option<&(EquipmentUploads, EquipmentDraws)>,
+        mesh: &Mesh,
+        glyphs: usize,
+        utility: bool,
+    ) -> Result<Self> {
         let Some((uploads, draws)) = work else {
             ensure!(glyphs == 0 && mesh.labels() == 0);
             return Ok(Self::default());
         };
-        ensure!(uploads.devices <= 2 && mesh.indices().len() == glyphs * 6);
+        ensure!(within_limit(uploads.devices, 0, utility) && mesh.indices().len() == glyphs * 6);
         let mut result = Self {
             devices: uploads.devices,
             solid: draws.solid_parts,
@@ -187,7 +221,10 @@ impl Drawing {
         };
         for (id, origin, rows) in renderer.equipment_labels() {
             for row in rows {
-                ensure!(result.rows.len() < 8 && row.text.len() <= 96);
+                ensure!(
+                    within_limit(uploads.devices, result.rows.len() + 1, utility)
+                        && row.text.len() <= 96
+                );
                 let role = format!("{:?}", row.role);
                 if role == "Quantity" {
                     result.meter = Some((origin + row.offset).to_array());

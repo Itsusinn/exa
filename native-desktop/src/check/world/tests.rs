@@ -30,6 +30,7 @@ fn presented(flow: Flow) -> Presented {
         solid: 0,
         scene: Scene::default(),
         landscape_seconds: None,
+        rgba_sha256: None,
     }
 }
 

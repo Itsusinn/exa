@@ -53,7 +53,13 @@ const FILES: [(&str, &str); 5] = [
     ("EXA_COLUMN_DESIGN_PATH", "column-design.json"),
 ];
 
-fn allowed(key: &str, industry: bool) -> bool {
+fn allowed(key: &str, industry: bool, utility: bool) -> bool {
+    if key == "EXA_R10_NATIVE_UTILITY" {
+        return utility && !industry;
+    }
+    if utility && matches!(key, "EXA_R10_NATIVE_WORLD" | "EXA_R10_NATIVE_INDUSTRY") {
+        return false;
+    }
     if matches!(key, "EXA_R10_NATIVE_WORLD" | "EXA_R10_NATIVE_INDUSTRY") {
         return industry == (key == "EXA_R10_NATIVE_INDUSTRY");
     }
@@ -106,6 +112,7 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
 
 pub(in crate::check) struct Guard {
     industry: bool,
+    utility: bool,
     out: PathBuf,
     user: PathBuf,
     identity: Option<Vec<u8>>,
@@ -114,14 +121,18 @@ pub(in crate::check) struct Guard {
 
 impl Guard {
     pub fn open(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false)
+        Self::open_mode(out, false, false)
     }
 
     pub fn open_industry(out: &Path) -> Result<Self> {
-        Self::open_mode(out, true)
+        Self::open_mode(out, true, false)
     }
 
-    fn open_mode(out: &Path, industry: bool) -> Result<Self> {
+    pub fn open_utility(out: &Path) -> Result<Self> {
+        Self::open_mode(out, false, true)
+    }
+
+    fn open_mode(out: &Path, industry: bool, utility: bool) -> Result<Self> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let target = repo.join("target");
         let run = run_dir(&target, out)?;
@@ -138,21 +149,28 @@ impl Guard {
         );
         for (key, _) in env::vars_os() {
             ensure!(
-                key.to_str().is_some_and(|k| allowed(k, industry)),
+                key.to_str().is_some_and(|k| allowed(k, industry, utility)),
                 "意外的启动环境变量"
             );
         }
         let root = PathBuf::from(env::var_os("SYSTEMROOT").context("缺少系统目录")?);
         ensure!(root.is_absolute() && env::var_os("WINDIR").as_deref() == Some(root.as_os_str()));
         ensure!(local(&root)?.is_dir());
-        let guard = Self {
+        let mut guard = Self {
             industry,
+            utility,
             user: run.join("user"),
             out: out.to_owned(),
             identity: None,
             manifest: None,
         };
         guard.verify(false)?;
+        if utility {
+            let initial = crate::check::utility::fixture::verify(run)?;
+            guard.identity = Some(initial.identity);
+            guard.manifest = Some(initial.manifest);
+            return Ok(guard);
+        }
         ensure!(
             fs::read_dir(&guard.user)?.next().is_none(),
             "需要空用户目录"
@@ -213,7 +231,10 @@ impl Guard {
                 Err(error) => return Err(error.into()),
             }
         }
-        let (required, forbidden) = if self.industry {
+        let (required, forbidden) = if self.utility {
+            ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
+            ("EXA_R10_NATIVE_UTILITY", "EXA_R10_NATIVE_WORLD")
+        } else if self.industry {
             ("EXA_R10_NATIVE_INDUSTRY", "EXA_R10_NATIVE_WORLD")
         } else {
             ("EXA_R10_NATIVE_WORLD", "EXA_R10_NATIVE_INDUSTRY")
@@ -223,6 +244,7 @@ impl Guard {
                 && env::var_os(forbidden).is_none()
                 && env::var_os("EXA_R10_NATIVE_MENU").is_none()
         );
+        ensure!(self.utility || env::var_os("EXA_R10_NATIVE_UTILITY").is_none());
         ensure!(env::var("EXA_R10_ADAPTER")? == "AMD Radeon RX 7900 XTX");
         let desktop = crate::isolation::verify()?;
         let id = desktop.strip_prefix("exa-r10-").context("桌面名称不符")?;
@@ -241,6 +263,13 @@ impl Guard {
         ensure!(local(&path)?.is_file());
         let mut bytes = vec![];
         fs::File::open(path)?.take(65).read_to_end(&mut bytes)?;
+        if self.utility {
+            ensure!(
+                bytes.len() == 36 && self.identity.as_ref() == Some(&bytes),
+                "生存档身份改变"
+            );
+            return Ok(());
+        }
         ensure!(bytes.len() == 37 && bytes.last() == Some(&b'\n'));
         ensure!(
             *self.identity.get_or_insert_with(|| bytes.clone()) == bytes,
@@ -257,6 +286,13 @@ impl Guard {
             .write(true)
             .open(self.user.join("world3d.bin.lock"))?;
         lock.try_lock().context("停服后世界仍被占用")?;
+        if self.utility {
+            let client = fs::File::options()
+                .write(true)
+                .open(self.user.join("client.uuid.lock"))?;
+            ensure!(lock.metadata()?.len() == 0 && client.metadata()?.len() == 0);
+            client.try_lock().context("停服后身份仍被占用")?;
+        }
         let mut data = vec![];
         fs::File::open(self.user.join("world3d.bin"))?
             .take(1 << 20)
@@ -305,6 +341,18 @@ mod tests {
 
     #[test]
     fn external_overrides_and_legacy_variables_are_rejected() {
+        assert!(allowed("EXA_R10_NATIVE_UTILITY", false, true));
+        for key in [
+            "EXA_R10_NATIVE_INDUSTRY",
+            "EXA_R10_NATIVE_WORLD",
+            "EXA_R10_NATIVE_MENU",
+            "EXA_SERVER",
+        ] {
+            assert!(!allowed(key, false, true));
+        }
+        for industry in [true, false] {
+            assert!(!allowed("EXA_R10_NATIVE_UTILITY", industry, false));
+        }
         for k in [
             "EXA_SERVER",
             "CDDA_SAVE_PATH",
@@ -312,13 +360,13 @@ mod tests {
             "EXA_SEED",
             "PATH",
         ] {
-            assert!(!allowed(k, false) && !allowed(k, true));
+            assert!(!allowed(k, false, false) && !allowed(k, true, false));
         }
-        assert!(allowed("EXA_R10_NATIVE_WORLD", false));
-        assert!(!allowed("EXA_R10_NATIVE_WORLD", true));
-        assert!(allowed("EXA_R10_NATIVE_INDUSTRY", true));
-        assert!(!allowed("EXA_R10_NATIVE_INDUSTRY", false));
-        assert!(allowed("EXA_SAVE_PATH", false));
+        assert!(allowed("EXA_R10_NATIVE_WORLD", false, false));
+        assert!(!allowed("EXA_R10_NATIVE_WORLD", true, false));
+        assert!(allowed("EXA_R10_NATIVE_INDUSTRY", true, false));
+        assert!(!allowed("EXA_R10_NATIVE_INDUSTRY", false, false));
+        assert!(allowed("EXA_SAVE_PATH", false, false));
     }
 
     #[test]

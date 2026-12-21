@@ -11,7 +11,7 @@ use winit::{
 };
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Batch {
+pub(in crate::check) enum Batch {
     Focus,
     Hover(&'static str, [f32; 2]),
     Down(&'static str, [f32; 2]),
@@ -44,6 +44,8 @@ pub(super) fn permitted(key: Key, panel: Panel, capture: Capture) -> bool {
 fn stroke(c: &mut Controls, key: Key, text: Option<&str>) -> Result<()> {
     let logical = match key {
         Key::Enter => Logical::Named(NamedKey::Enter),
+        Key::PageUp => Logical::Named(NamedKey::PageUp),
+        Key::PageDown => Logical::Named(NamedKey::PageDown),
         Key::Escape => Logical::Named(NamedKey::Escape),
         _ => Logical::Character(text.unwrap_or_default().into()),
     };
@@ -72,7 +74,12 @@ fn stroke(c: &mut Controls, key: Key, text: Option<&str>) -> Result<()> {
             false,
             &NoPointer,
         );
-        ensure!(edge == Edge::Release || handled, "未受理按键 {key:?}");
+        ensure!(
+            edge == Edge::Release
+                || handled
+                || consumed && matches!(key, Key::PageUp | Key::PageDown),
+            "未受理按键 {key:?}"
+        );
     }
     Ok(())
 }
@@ -95,8 +102,68 @@ pub(super) fn aimed(camera: Camera, point: [f32; 3]) -> bool {
     delta.sin().atan2(delta.cos()).abs() < 1e-5 && (camera.view.pitch - pitch).abs() < 1e-5
 }
 
+fn detail_key(
+    key: Key,
+    panel: Panel,
+    capture: Capture,
+    focused: bool,
+    consumed: bool,
+    details: bool,
+) -> bool {
+    details
+        && focused
+        && consumed
+        && panel == Panel::Inspection
+        && capture == Capture::Free
+        && matches!(key, Key::PageUp | Key::PageDown)
+}
+
+#[test]
+fn paging_requires_focused_free_utility_details() {
+    for k in [Key::PageUp, Key::PageDown] {
+        assert!(!permitted(k, Panel::Inspection, Capture::Free));
+        assert!(detail_key(
+            k,
+            Panel::Inspection,
+            Capture::Free,
+            true,
+            true,
+            true
+        ));
+        for (p, c, f, u, d) in [
+            (Panel::Inspection, Capture::Free, true, true, false),
+            (Panel::Inspection, Capture::Free, false, true, true),
+            (Panel::Inspection, Capture::Free, true, false, true),
+            (Panel::None, Capture::Free, true, true, true),
+            (Panel::Inspection, Capture::Captured, true, true, true),
+        ] {
+            assert!(!detail_key(k, p, c, f, u, d));
+        }
+    }
+}
+
 impl Batch {
     pub fn send(self, c: &mut Controls, keys: &mut Keys, dpi: f64) -> Result<Value> {
+        self.send_inner(c, keys, dpi, false)
+    }
+
+    pub(in crate::check) fn send_details(
+        self,
+        c: &mut Controls,
+        keys: &mut Keys,
+        dpi: f64,
+    ) -> Result<Value> {
+        ensure!(matches!(self, Self::Key(Key::PageUp | Key::PageDown)));
+        self.send_inner(c, keys, dpi, true)
+    }
+
+    fn send_inner(
+        self,
+        c: &mut Controls,
+        keys: &mut Keys,
+        dpi: f64,
+        details: bool,
+    ) -> Result<Value> {
         ensure!(c.mode == Mode::Virtual && (c.focused || matches!(self, Self::Focus)));
         let device_id = DeviceId::dummy();
         let mouse = |button, state| WindowEvent::MouseInput {
@@ -146,7 +213,17 @@ impl Batch {
                 json!({"virtual":"left-up","target":target})
             }
             Self::Key(key) => {
-                ensure!(permitted(key, panel, capture));
+                ensure!(
+                    permitted(key, panel, capture)
+                        || detail_key(
+                            key,
+                            panel,
+                            capture,
+                            c.focused && !c.ui.editing(),
+                            consumed,
+                            details
+                        )
+                );
                 let digit;
                 let text = match key {
                     Key::Slash => Some("/"),

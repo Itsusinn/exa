@@ -16,7 +16,7 @@ desktop = [
     "dep:exa-native-ui", "exa-native-ui/gpu", "dep:clipboard-win", "dep:cpal",
     "dep:png", "dep:pollster", "dep:wgpu", "dep:winit", "dep:windows-sys",
 ]
-window-check = ["desktop", "dep:serde_json"]
+window-check = ["desktop", "dep:serde_json", "dep:ring"]
 
 [dependencies]
 exa-native-client = { path = "../native-client" }
@@ -25,6 +25,7 @@ exa-native-renderer = { path = "../native-renderer", optional = true }
 exa-native-ui = { path = "../native-ui", optional = true }
 png = { version = "=0.18.1", optional = true }
 pollster = { version = "=0.4.0", optional = true }
+ring = { version = "=0.17.14", optional = true }
 serde_json = { version = "1", optional = true }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"], optional = true }

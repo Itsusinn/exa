@@ -98,6 +98,7 @@ fn production_menu_stops_before_sandbox_launch() -> Result<()> {
             solid: 0,
             scene: Scene::default(),
             landscape_seconds: None,
+            rgba_sha256: None,
         };
         let mut clicks = vec![];
         let mut intercepted = false;
@@ -189,6 +190,7 @@ fn reject_stale_or_unarmed_readback_and_unready_surface() {
             pending: 0,
         },
         landscape_seconds: None,
+        rgba_sha256: None,
     };
     let sample = Sample {
         ack: 1,
@@ -229,6 +231,7 @@ fn release_waits_for_the_first_unblocked_layout_after_escape_or_apply() -> Resul
         solid: 1,
         scene: Scene::default(),
         landscape_seconds: None,
+        rgba_sha256: None,
     };
     let step = |r: &mut Route, layout: &Layout, after, capture, after_consumes| {
         r.advance(Page {
@@ -420,6 +423,7 @@ fn placement(i: usize, fault: Option<&str>) -> Result<()> {
             pending: 0,
         },
         landscape_seconds: None,
+        rgba_sha256: None,
     };
     let mut drawing = Drawing {
         preview: 1,
