@@ -43,7 +43,7 @@ func observe(action: String, state: Dictionary, target: Dictionary, read_cell: C
 	var drops := []
 	var item_id := ""
 	if action == "pickup":
-		for item in state.items:
+		for item in target.get("drops",state.items):
 			if item.position.distance_to(state.body_position) < 2.0:
 				if drops.size() >= MAX_DROPS: return
 				drops.append(item)
@@ -99,6 +99,7 @@ func confirm(state: Dictionary, read_cell: Callable, now: int) -> void:
 			if state.journal.count(message) <= p.log.count(message): continue
 			if _quantity(state.inventory,drop.item_id) != _quantity(p.before,drop.item_id) + 1: continue
 			if state.items.any(func(row): return row.id == drop.id): continue
+			if state.get("ground_batches",[]).any(func(batch): return batch.ids.has(drop.id)): continue
 			removed.append(drop)
 		if removed.size() == 1:
 			_burst(removed[0].position + Vector3.UP * 0.25, Color("e5b562"), 5, 0.032, "pickup")

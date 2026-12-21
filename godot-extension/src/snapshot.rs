@@ -3,13 +3,57 @@
 use super::{vector, GameBridge};
 use exa_protocol::{Actor3d, ContainerSnapshot, GroundItem3d, InventoryEntry};
 use godot::prelude::*;
+use std::collections::BTreeMap;
 
 type Rows<T> = Option<(Vec<T>, VarArray)>;
 
 struct GroundView {
     connection: u64,
+    life: Option<u32>,
     changed_at: Option<u64>,
+    projection: GroundProjection,
+}
+
+#[derive(Clone)]
+struct GroundProjection {
     items: VarArray,
+    batches: VarArray,
+}
+
+#[derive(Default)]
+struct Batch {
+    ids: Vec<i64>,
+    buffer: Vec<f32>,
+}
+
+// One transform per ID, including coincident drops. Preserve the server's
+// ordered slice for selection; only the rendering projection is grouped.
+fn batches(items: &[GroundItem3d], known: impl Fn(&str) -> bool) -> BTreeMap<&str, Batch> {
+    let mut groups = BTreeMap::<&str, Batch>::new();
+    for run in items.chunk_by(|a, b| a.item_id == b.item_id) {
+        // Legacy names can all be different. They already share the
+        // fallback miniature, so don't allocate one renderer per name.
+        let kind = run[0].item_id.as_str();
+        let group = groups
+            .entry(if known(kind) { kind } else { "unknown" })
+            .or_default();
+        group.ids.reserve(run.len());
+        group.buffer.reserve(run.len() * 12);
+        for item in run {
+            let [x, y, z] = item.position;
+            group.ids.push(item.id.into());
+            // MultiMesh.TRANSFORM_3D stores three rows of four floats.
+            group
+                .buffer
+                .extend_from_slice(&[1., 0., 0., x, 0., 1., 0., y, 0., 0., 1., z]);
+        }
+    }
+    groups
+}
+
+fn ground_row(m: &exa_client::session::Model, i: &GroundItem3d) -> Variant {
+    vdict! { "id" => i64::from(i.id), "position" => vector(i.position), "item_id" => i.item_id.as_str(), "name" => m.item_label(&i.item_id) }
+        .into_read_only().to_variant()
 }
 
 #[derive(Default)]
@@ -87,36 +131,66 @@ fn stack(model: &exa_client::session::Model, item: &InventoryEntry) -> VarDictio
 }
 
 impl SnapshotCache {
-    fn ground_items(&mut self, m: &exa_client::session::Model) -> VarArray {
-        let encode = |i: &GroundItem3d| {
-            vdict! { "id" => i64::from(i.id), "position" => vector(i.position), "item_id" => i.item_id.as_str(), "name" => m.item_label(&i.item_id) }
-                .into_read_only().to_variant()
-        };
+    fn ground_items(&mut self, m: &exa_client::session::Model) -> GroundProjection {
+        let encode = |i: &GroundItem3d| ground_row(m, i);
         let Some(online) = m.online() else {
             self.ground = None;
-            return rows(&mut self.offline_items, m.ground_items().iter(), encode);
+            return GroundProjection {
+                items: rows(&mut self.offline_items, m.ground_items().iter(), encode),
+                batches: VarArray::new().into_read_only(),
+            };
         };
         // Page staging and empty deltas do not change the published rows.
         // Keep the same array identity so Godot can skip scene updates too.
         let connection = online.source().connection;
+        let life = m.survival.as_ref().map(|s| s.life.generation);
         let changed_at = online.ground_changed_at();
         if let Some(cached) = &self.ground {
-            if cached.connection == connection && cached.changed_at == changed_at {
-                return cached.items.clone();
+            if cached.connection == connection
+                && cached.life == life
+                && cached.changed_at == changed_at
+            {
+                return cached.projection.clone();
             }
         }
-        let items = m
-            .ground_items()
-            .iter()
-            .map(encode)
+        let source = m.ground_items();
+        let projection = if source.len() > exa_protocol::frontier::ground::INLINE_LIMIT {
+            let batches = batches(source, |id| {
+                m.item_registry
+                    .as_ref()
+                    .is_some_and(|r| r.get(id).is_some())
+            })
+            .into_iter()
+            .map(|(kind, batch)| {
+                let ids = PackedInt64Array::from(batch.ids.as_slice());
+                let buffer = PackedFloat32Array::from(batch.buffer.as_slice());
+                vdict! { "item_id" => kind, "ids" => &ids, "buffer" => &buffer }
+                    .into_read_only()
+                    .to_variant()
+            })
             .collect::<VarArray>()
             .into_read_only();
+            GroundProjection {
+                items: VarArray::new().into_read_only(),
+                batches,
+            }
+        } else {
+            GroundProjection {
+                items: source
+                    .iter()
+                    .map(encode)
+                    .collect::<VarArray>()
+                    .into_read_only(),
+                batches: VarArray::new().into_read_only(),
+            }
+        };
         self.ground = Some(GroundView {
             connection,
+            life,
             changed_at,
-            items: items.clone(),
+            projection: projection.clone(),
         });
-        items
+        projection
     }
 
     fn container(&mut self, m: &exa_client::session::Model) -> VarDictionary {
@@ -141,6 +215,21 @@ impl SnapshotCache {
 
 #[godot_api(secondary)]
 impl GameBridge {
+    // The existing particle ambiguity limit applies only to feedback. Pickup
+    // input and target selection never depend on this list or render batches.
+    #[func]
+    fn pickup_effect_rows(&self, limit: u32) -> VarArray {
+        let m = &self.session.model;
+        let body = vector(m.body.position);
+        m.ground_items()
+            .iter()
+            .filter(|i| vector(i.position).distance_to(body) < 2.)
+            .take(limit.saturating_add(1) as usize)
+            .map(|i| ground_row(m, i))
+            .collect::<VarArray>()
+            .into_read_only()
+    }
+
     #[func]
     pub(super) fn snapshot(&self) -> VarDictionary {
         let m = &self.session.model;
@@ -299,7 +388,45 @@ impl GameBridge {
             "inventory_slots" => &inventory_slots, "inventory_revision" => m.inventory.revision as i64,
             "selected_slot" => i64::from(m.inventory.selected), "stack_limit" => exa_protocol::ITEM_STACK_LIMIT,
             "container" => &container, "container_error" => m.container_error.as_str(),
-            "actors" => &actors, "items" => &items, "inventory" => &inventory, "journal" => &journal
+            "actors" => &actors, "items" => &items.items, "ground_batches" => &items.batches,
+            "ground_count" => m.ground_items().len() as i64, "inventory" => &inventory, "journal" => &journal
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_drops_keep_id_position_pairs_across_removals_and_unknown_names() {
+        let row = |id, name: &str, x| GroundItem3d {
+            id,
+            item_id: name.to_owned(),
+            position: [x, 7., -3.],
+            instance: None,
+        };
+        let mut rows = vec![
+            row(u32::MAX, "exa:stone", 8.),
+            row(4, "legacy:first", -4.),
+            row(9, "exa:stone", 8.),
+            row(1, "exa:stone", -2.),
+            row(0, "legacy:second", 2.),
+        ];
+        let known = |id: &str| id == "exa:stone";
+        let initial = batches(&rows, known);
+        assert_eq!(initial.len(), 2);
+        assert_eq!(initial["unknown"].ids, [4, 0]);
+        assert_eq!(initial["exa:stone"].ids, [i64::from(u32::MAX), 9, 1]);
+        drop(initial);
+        rows.remove(2);
+        let next = batches(&rows, known);
+        let stone = &next["exa:stone"];
+        assert_eq!(stone.ids, [i64::from(u32::MAX), 1]);
+        assert_eq!(stone.buffer.len(), 24);
+        assert_eq!(
+            &stone.buffer[12..],
+            &[1., 0., 0., -2., 0., 1., 0., 7., 0., 0., 1., -3.]
+        );
     }
 }

@@ -60,11 +60,13 @@ const TERRAIN_BUDGET_USEC := 2000
 const TERRAIN_UPDATES_PER_FRAME := 2
 var entities: Dictionary = {}
 var item_nodes: Dictionary = {}
+var ground_batches: Dictionary = {}
 var remains_nodes: Dictionary = {}
 var last_remains: Array = []
 # Immutable bridge arrays keep their identity until the corresponding data changes.
 var last_actors: Array = []
 var last_items: Array = []
+var last_batches: Array = []
 var actor_meshes: Array[ArrayMesh] = []
 var item_mesh: ArrayMesh
 var material: ShaderMaterial
@@ -754,6 +756,8 @@ func _intent(action: String) -> void:
 	first_person.play_action(action)
 	if action == "melee": return
 	var target: Dictionary = {} if action == "pickup" else bridge.block_target(yaw,pitch)
+	if action == "pickup" and not state.ground_batches.is_empty():
+		target = {"drops":bridge.pickup_effect_rows(ActionEffects.MAX_DROPS)}
 	action_effects.observe(action,state,target,bridge.visual_cell,Time.get_ticks_msec())
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -960,6 +964,10 @@ func _clear_world() -> void:
 		child.queue_free()
 	for node in entities.values(): node.queue_free()
 	for node in item_nodes.values(): node.queue_free()
+	for node in ground_batches.values():
+		node.hide()
+		node.queue_free()
+	ground_batches.clear()
 	entities.clear()
 	item_nodes.clear()
 	for node in remains_nodes.values(): node.queue_free()
@@ -967,6 +975,7 @@ func _clear_world() -> void:
 	last_remains = []
 	last_actors = []
 	last_items = []
+	last_batches = []
 	revision = Vector2i(state.generation,-1)
 
 func _rebuild_terrain() -> void:
@@ -1077,6 +1086,9 @@ func _update_entities() -> void:
 	if not is_same(last_items,state.items):
 		last_items = state.items
 		_sync_items()
+	if (not last_batches.is_empty() or not state.ground_batches.is_empty()) and not is_same(last_batches,state.ground_batches):
+		last_batches = state.ground_batches
+		_sync_batches(last_batches)
 
 func _sync_actors() -> void:
 	var live := {}
@@ -1148,6 +1160,38 @@ func _sync_items() -> void:
 		if not live.has(id):
 			item_nodes[id].queue_free()
 			item_nodes.erase(id)
+
+func _sync_batches(batches: Array) -> void:
+	var live := {}
+	for batch in batches:
+		var kind: String = batch.item_id
+		live[kind] = true
+		var node: MultiMeshInstance3D = ground_batches.get(kind)
+		if node == null:
+			node = MultiMeshInstance3D.new()
+			var multi := MultiMesh.new()
+			multi.transform_format = MultiMesh.TRANSFORM_3D
+			multi.mesh = ItemVisual.Models.for_item(kind) if v6_enabled else item_mesh
+			if v6_enabled:
+				var paint: StandardMaterial3D = multi.mesh.surface_get_material(0)
+				var spin := ShaderMaterial.new()
+				spin.shader = preload("res://materials/ground_item.gdshader")
+				spin.set_shader_parameter("center",multi.mesh.get_aabb().get_center())
+				spin.set_shader_parameter("metallic",paint.metallic)
+				spin.set_shader_parameter("roughness",paint.roughness)
+				node.material_override = spin
+				# Include the animated vertices outside the static mesh bounds.
+				node.extra_cull_margin = 1.0
+			node.multimesh = multi
+			add_child(node)
+			ground_batches[kind] = node
+		node.multimesh.instance_count = batch.ids.size()
+		node.multimesh.buffer = batch.buffer
+	for kind in ground_batches.keys():
+		if not live.has(kind):
+			ground_batches[kind].hide()
+			ground_batches[kind].queue_free()
+			ground_batches.erase(kind)
 
 func _capture() -> void:
 	await RenderingServer.frame_post_draw

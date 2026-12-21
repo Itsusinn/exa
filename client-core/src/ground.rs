@@ -229,7 +229,7 @@ impl GroundCache {
                         return Err(Error::MissingRemoval(id));
                     }
                 }
-                Change::Remove(removed.iter().copied().collect())
+                Change::Remove(removed.clone())
             }
         };
         Ok((next, change))
@@ -239,7 +239,7 @@ impl GroundCache {
 enum Change {
     Keep,
     Inline(Vec<GroundItem3d>),
-    Remove(HashSet<u32>),
+    Remove(Vec<u32>),
 }
 
 /// Exclusively borrows the exact cache that was checked. Dropping this
@@ -264,7 +264,13 @@ impl Candidate<'_> {
                     cache.ids = HashSet::new();
                 }
                 Change::Remove(ids) => {
-                    cache.rows.retain(|row| !ids.contains(&row.id));
+                    // A delta contains at most 16 distinct IDs. Avoid hashing
+                    // every surviving row for the common single pickup.
+                    if let [id] = ids.as_slice() {
+                        cache.rows.retain(|row| row.id != *id);
+                    } else {
+                        cache.rows.retain(|row| !ids.contains(&row.id));
+                    }
                     for id in ids {
                         cache.ids.remove(&id);
                     }

@@ -91,6 +91,17 @@ func run() -> void:
 	fx.observe("mine",s,TARGET,read_cell,402 + Effects.TIMEOUT_MS)
 	check(not fx.pending.is_empty() and fx.blocked_until == 0, "observation resumes at the deadline")
 	fx.reset_effects()
+	for removed in [false,true]:
+		s = snapshot()
+		var drop := {"id":4294967295,"item_id":"exa:stone","name":"石块","position":Vector3.RIGHT}
+		fx.observe("pickup",s,{"drops":[drop]},read_cell,450)
+		s.ground_batches = [{"ids":PackedInt64Array([1] if removed else [1,drop.id])}]
+		s.inventory = [STONE]
+		s.inventory_revision += 1
+		s.journal = ["Player 7 picked up 石块."]
+		fx.confirm(s,read_cell,460)
+		check(fx.motions.size() == (5 if removed else 0),"pickup checks the exact ID in packed batches")
+		fx.reset_effects()
 	for success in [false,true]:
 		s = snapshot()
 		s.items = [{"id":9,"item_id":"exa:stone","name":"石块","position":Vector3.RIGHT}]
