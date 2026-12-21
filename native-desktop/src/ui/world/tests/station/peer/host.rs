@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn world(root: &Path, ids: &[Vec<u8>; 2], initial: bool) -> Result<String> {
+pub(in super::super) fn world(root: &Path, ids: &[Vec<u8>], initial: bool) -> Result<String> {
     let world = read(&root.join("world.bin"), 1 << 20)?;
     let (key, regions) = manifest(&world, initial, false)?;
     let mut budget = 128 << 20;
@@ -135,51 +135,8 @@ impl Round {
     }
 
     pub fn start(&self) -> Result<Host> {
-        let address = UdpSocket::bind("127.0.0.1:0")?.local_addr()?.to_string();
-        let log = File::create_new(self.dir.join("server.log"))?;
-        let mut cmd = Command::new(&self.server);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        for (key, _) in std::env::vars_os() {
-            if ["EXA_", "CDDA_"]
-                .iter()
-                .any(|prefix| key.to_string_lossy().starts_with(prefix))
-            {
-                cmd.env_remove(key);
-            }
-        }
-        let cert = self.dir.join("server.der");
-        let child = cmd
-            .current_dir(&self.dir)
-            .env("EXA_BIND", &address)
-            .env("EXA_GAME_MODE", "survival")
-            .env("EXA_SAVE_PATH", self.root.join("world.bin"))
-            .env("EXA_CERT_PATH", &cert)
-            .env("EXA_RUN_SECONDS", "180")
-            .env("EXA_SHUTDOWN_ON_STDIN_CLOSE", "1")
-            .stdin(Stdio::piped())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn()?;
-        eprintln!("Independent server PID {}, address {address}", child.id());
-        let mut host = Host {
-            child,
-            address,
-            cert,
-        };
-        let until = Instant::now() + Duration::from_secs(30);
-        while !host.cert.try_exists()? || host.cert.metadata()?.len() == 0 {
-            ensure!(
-                host.child.try_wait()?.is_none() && Instant::now() < until,
-                "Server not ready"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+        let host = Host::start(&self.server, &self.dir, &self.root.join("world.bin"))?;
         let der = read(&host.cert, 65536)?;
-        ensure!(!der.is_empty());
         if self.prior.is_some() {
             ensure!(der != read(&self.root.join("native-live/server.der"), 65536)?);
         }
@@ -194,26 +151,7 @@ impl Round {
         out.write_all(&self.ids[i])?;
         out.sync_all()?;
         drop(out);
-        let cert = host.cert.to_str().context("Invalid certificate path")?;
-        let start = Startup::resolve(
-            [
-                "--connect",
-                "--server",
-                &host.address,
-                "--name",
-                NAMES[i],
-                "--cert",
-                cert,
-            ],
-            &dir,
-            Some(&dir),
-            |key| match key {
-                "EXA_SETTINGS_PATH" => Some(dir.join("preferences.cfg").into_os_string()),
-                "EXA_SAVE_PATH" => Some(dir.join("unused.bin").into_os_string()),
-                _ => None,
-            },
-        )?;
-        Run::open_with(start, path)
+        host.connect(&dir, NAMES[i], path)
     }
 
     pub fn stopped(&self) -> Result<()> {
@@ -245,12 +183,84 @@ impl Round {
     }
 }
 
-pub(super) struct Host {
+pub(in super::super) struct Host {
     child: Child,
     address: String,
     cert: PathBuf,
 }
 impl Host {
+    pub(in super::super) fn start(server: &Path, dir: &Path, save: &Path) -> Result<Self> {
+        let address = UdpSocket::bind("127.0.0.1:0")?.local_addr()?.to_string();
+        let log = File::create_new(dir.join("server.log"))?;
+        let mut cmd = Command::new(server);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        for (key, _) in std::env::vars_os() {
+            if ["EXA_", "CDDA_"]
+                .iter()
+                .any(|prefix| key.to_string_lossy().starts_with(prefix))
+            {
+                cmd.env_remove(key);
+            }
+        }
+        let cert = dir.join("server.der");
+        let child = cmd
+            .current_dir(dir)
+            .env("EXA_BIND", &address)
+            .env("EXA_GAME_MODE", "survival")
+            .env("EXA_SAVE_PATH", save)
+            .env("EXA_CERT_PATH", &cert)
+            .env("EXA_RUN_SECONDS", "180")
+            .env("EXA_SHUTDOWN_ON_STDIN_CLOSE", "1")
+            .stdin(Stdio::piped())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()?;
+        eprintln!("Independent server PID {}, address {address}", child.id());
+        let mut host = Host {
+            child,
+            address,
+            cert,
+        };
+        let until = Instant::now() + Duration::from_secs(30);
+        while !host.cert.try_exists()? || host.cert.metadata()?.len() == 0 {
+            ensure!(
+                host.child.try_wait()?.is_none() && Instant::now() < until,
+                "Server not ready"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        let der = read(&host.cert, 65536)?;
+        ensure!(!der.is_empty());
+        Ok(host)
+    }
+
+    pub(in super::super) fn connect(&self, dir: &Path, name: &str, path: PathBuf) -> Result<Run> {
+        let cert = self.cert.to_str().context("Invalid certificate path")?;
+        let start = Startup::resolve(
+            [
+                "--connect",
+                "--server",
+                &self.address,
+                "--name",
+                name,
+                "--cert",
+                cert,
+            ],
+            dir,
+            Some(dir),
+            |key| match key {
+                "EXA_SETTINGS_PATH" => Some(dir.join("preferences.cfg").into_os_string()),
+                "EXA_SAVE_PATH" => Some(dir.join("unused.bin").into_os_string()),
+                _ => None,
+            },
+        )?;
+        Run::open_with(start, path)
+    }
+
     pub fn stop(&mut self) -> Result<()> {
         ensure!(
             self.child.try_wait()?.is_none(),

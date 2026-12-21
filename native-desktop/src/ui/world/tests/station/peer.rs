@@ -1,5 +1,5 @@
 //! Two cold virtual desktop controllers, one standalone server and two same-revision contests.
-mod host;
+pub(super) mod host;
 mod state;
 
 use super::{Flow, Run};

@@ -114,7 +114,7 @@ impl Run {
         self.capture()
     }
 
-    fn job(&mut self, (name, ticks, wear, changes): Job) -> Result<()> {
+    pub(super) fn job(&mut self, (name, ticks, wear, changes): Job) -> Result<()> {
         let id = format!("exa:{name}");
         let target = (name == "dismantle_toolbox").then_some(13);
         let tab = if target.is_some() { "拆解" } else { "制作" };

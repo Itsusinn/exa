@@ -224,6 +224,12 @@ impl Controller {
         })
     }
 
+    /// Return the same block ray used by the next edit, from the predicted body.
+    pub fn block_target(&self) -> Option<[i32; 3]> {
+        let view = self.input.view();
+        self.host.block_target(view.yaw, view.pitch)
+    }
+
     pub fn capture(&self) -> Capture {
         self.input.capture()
     }

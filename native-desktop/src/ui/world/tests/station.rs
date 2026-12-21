@@ -4,6 +4,7 @@
 mod archive;
 mod build;
 mod craft;
+mod drive;
 mod driver;
 mod fixture;
 mod operation;

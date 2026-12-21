@@ -275,6 +275,18 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 只读核验 `target/industry-flow-quic/<源号>` 内 v29 沙盒的 70 列、四区索引与归档、两名原玩家标识及共 10 个文件。在 `target/r6-f3-validation/<新号>/play` 新建副本，使用独立身份。核对补给的 12 种增量、排空与 293.15 K 注水、泵向和测试动力提示、逆压输送、阀全关及四分之一开度、停泵、重开并再次启停。按每次客户端更新核两罐总量，停流时另核两个世界秒内液量不变。两次停服检查双锁、源档哈希和新检查点。失败也保留目录，后续仅用新号。该测试不覆盖 GPU 像素或两名原生玩家并发争用。
 
+### 从自然出生到脚踏驾驶
+
+在仓库根目录把 `CARGO_TARGET_DIR` 指向本树的 `target`，清空 `RUSTC_WRAPPER`，确保没有其他测试占用构建与回环。串行构建独立服务端，再运行一次精确测试。
+
+```powershell
+cargo +stable build --offline --locked --jobs 2 -p exa-server --bin exa-server
+$env:EXA_DRIVE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::drive::survival_drive -- --ignored --exact --test-threads=1 --nocapture
+```
+
+只接受新的正十进制编号。测试在 `target/m9e-world-<编号>` 建立空目录，启动独立生存服，客户端用本轮证书和新身份连接。默认种子 12345，无预置部件或传送。虚拟键鼠驱动 1280×800、1 倍缩放的生产 egui 布局，逐块核对命中与背包，逐笔核对配方和工具耐久，再经 V 面板放架、装配、检查和上车。驾驶结束核对服务端确认序号、驾驶员、车体与玩家位置，退出后检测双锁。失败时保留本轮目录，后续使用新号。此项不验证实窗像素、发动机或其他种子的路径。
+
 ### 工业沙盒、仪表和设计文件
 
 工业路线使用 `exa-native-industry-v1`。仅由配套启动器 `replay_pair --native-industry <新标识>` 启动。沿用单人生存的独立桌面、空目录、身份、回环与内存 TLS 证书，选择「沙盒世界」。每轮用新的 32 位小写十六进制标识。禁止直接启动验收版。

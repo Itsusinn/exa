@@ -93,6 +93,25 @@ impl Layout {
         Ok(())
     }
 
+    pub(super) fn inventory_key(&self, n: usize, bar: bool) -> Option<egui::Pos2> {
+        let text = format!("{n:02}");
+        let keys = self
+            .0
+            .iter()
+            .filter(|&(s, r, clip, ok)| {
+                *ok && *s == text && r.is_positive() && clip.contains_rect(*r)
+            })
+            .map(|(_, r, _, _)| r.center());
+        // The inventory grid is above the hotbar and both number their cells from one.
+        keys.min_by(|a, b| {
+            if bar {
+                b.y.total_cmp(&a.y)
+            } else {
+                a.y.total_cmp(&b.y)
+            }
+        })
+    }
+
     pub(super) fn hit(&self, label: &str) -> Option<egui::Pos2> {
         self.0.iter().find_map(|(s, rect, clip, ok)| {
             (*ok && s.starts_with(label) && clip.contains_rect(*rect) && rect.is_positive())
@@ -244,7 +263,7 @@ impl Run {
         self.c.route(&event, &mut self.keys, 1., &Forbidden);
     }
 
-    fn point(&mut self, p: egui::Pos2) {
+    pub(super) fn point(&mut self, p: egui::Pos2) {
         self.window(WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
             position: PhysicalPosition::new(p.x as f64, p.y as f64),
