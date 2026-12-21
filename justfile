@@ -1,50 +1,50 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 export CARGO_BUILD_JOBS := "2"
 
-# 列出所有常用命令
+# List common commands
 default:
     @just --list
 
-# 启动独立 Rust 服务端
+# Start the standalone Rust server
 server:
     cargo run -p exa-server --jobs 2
 
-# 构建扩展并启动 Godot 客户端
+# Build the extension and start the Godot client
 client:
     cargo +nightly -Zscript scripts/godot.rs run
 
-# 同时启动独立服务端与客户端，客户端退出后保存并关闭服务端
+# Start the server and client together, then save and stop the server on client exit
 dev:
     cargo +nightly -Zscript scripts/dev.rs
 
-# 启动离线漫游
+# Start offline exploration
 demo:
     cargo +nightly -Zscript scripts/godot.rs demo
 
-# 构建整个工作区并安装 Godot 扩展 DLL
+# Build the workspace and install the Godot extension DLL
 build:
     cargo build --workspace --jobs 2
     cargo +nightly -Zscript scripts/godot.rs build
 
-# 格式化所有 Rust 代码
+# Format all Rust code
 fmt:
     cargo fmt --all
     rustfmt --edition 2021 verification/lib.rs
     rustup run nightly rustfmt --edition 2024 scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs
 
-# 检查 Rust 格式，不修改文件
+# Check Rust formatting without modifying files
 fmt-check:
     cargo fmt --all -- --check
     rustfmt --edition 2021 --check verification/lib.rs
 
-# 严格检查全部 Rust target，警告视为错误
+# Run Clippy on all Rust targets with warnings treated as errors
 clippy:
     cargo clippy --workspace --all-targets --jobs 2 -- -D warnings
 
-# 依次执行格式检查和严格 Clippy
+# Check formatting and then run strict Clippy
 check: fmt-check clippy scripts-check
 
-# Windows 现有终端可能仍保留旧 PATH。CI 从同一处读取版本号。
+# Existing Windows terminals can retain an old PATH. CI reads the version here too.
 verus_version := "0.2026.11.22.1ce6a59"
 verus_windows := env("LOCALAPPDATA", "") / "Programs" / "Verus" / verus_version / "verus-x86-win"
 verus_env := if os() != "windows" {
@@ -55,15 +55,15 @@ verus_env := if os() != "windows" {
     ""
 }
 
-# 验证 Rust 生产代码的形式化规格，独立于常规 stable 构建
+# Verify formal specifications for production Rust code separately from the stable build
 verus:
     {{verus_env}}verus --crate-type lib --edition 2021 --no-cheating verification/lib.rs
 
-# 单独验证生产编解码器和依赖，仅向根包传递严格选项
+# Verify production codecs and dependencies, passing strict flags only to the root package
 vest:
     {{verus_env}}cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-{{verus_version}} --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
 
-# 检查所有 Cargo script 入口；不会启动 Godot 窗口或服务
+# Check all Cargo script entry points without starting Godot or the server
 scripts-check:
     rustup run nightly rustfmt --check --edition 2024 scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs
     cargo +nightly clippy -Zscript --manifest-path scripts/godot.rs --all-targets --jobs 2 -- -D warnings
@@ -71,122 +71,122 @@ scripts-check:
     cargo +nightly clippy -Zscript --manifest-path scripts/dev.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/thermo_oracle.rs --all-targets --jobs 2 -- -D warnings
 
-# 验证运行时导出过滤、脚本文件复制及 DLL 比较
+# Test runtime export filters, script copying and DLL comparison
 scripts-test:
     cargo +nightly -Zscript test --manifest-path scripts/godot.rs --jobs 2
 
-# 运行工作区全部 Rust 测试
+# Run all Rust workspace tests
 test:
     cargo test --workspace --jobs 2
 
-# 单独运行真实 QUIC 多客户端集成测试
+# Run the multi-client QUIC integration tests separately
 test-multiplayer:
     cargo test -p exa-client --test multiplayer --jobs 2
 
-# 生成工作区 API 文档（不生成依赖文档）
+# Generate workspace API docs without dependency docs
 doc:
     cargo doc --workspace --no-deps --jobs 2
 
-# 清理 Cargo 构建缓存；不清理 Godot 缓存或已安装的 DLL
+# Clean Cargo build artifacts while retaining Godot caches and installed DLLs
 clean:
     cargo clean
 
-# 构建扩展并打开正式项目编辑器
+# Build the extension and open the project editor
 editor:
     cargo +nightly -Zscript scripts/godot.rs editor
 
-# 安装/构建可选 MCP 插件并启动无窗口编辑器
+# Install or build the optional MCP plugin and start the headless editor
 godot-mcp:
     cargo +nightly -Zscript scripts/godot-mcp.rs
 
-# 检查 Godot 导入、扩展加载和离线场景
+# Check Godot import, extension loading and the offline scene
 godot-smoke:
     cargo +nightly -Zscript scripts/godot.rs smoke
 
-# 实际 Forward+ 窗口检查材质、去重复、法线与抗锯齿，使用离线演示
+# Check materials, tiling, normals and antialiasing in a Forward+ offline demo window
 godot-visuals:
     cargo +nightly -Zscript scripts/godot.rs visuals
 
-# 固定曝光下检查室内外光照、金属反射及渲染耗时
+# Check indoor and outdoor lighting, metal reflections and render time at fixed exposure
 godot-lighting:
     cargo +nightly -Zscript scripts/godot.rs lighting
 
-# 固定光照检查近远处石木与工业材质微细节
+# Check fine stone, wood and industrial surface details at two distances under fixed lighting
 godot-surface-details:
     cargo +nightly -Zscript scripts/godot.rs surface-details
 
-# 对照石木风化与真实生态地形的远景空气透视
+# Compare stone and wood weathering and atmospheric perspective across biomes
 godot-weathering:
     cargo +nightly -Zscript scripts/godot.rs weathering
 
-# 权威远景派生、近远交接与真实生态图形验收
+# Check authoritative distant terrain, near and far transitions and rendered biomes
 godot-distant:
     cargo +nightly -Zscript scripts/godot.rs distant
 
-# 使用隔离服务端检查两个 Godot 桥接实例联机
+# Test two Godot bridge instances against an isolated server
 godot-multiplayer:
     cargo +nightly -Zscript scripts/godot.rs multiplayer
 
-# 使用隔离生存世界验证死亡、重开、下一代与公共遗物
+# Check death, reopening, succession and public remains in an isolated survival world
 godot-survival:
     cargo +nightly -Zscript scripts/godot.rs survival
 
-# 在 Forward+ 窗口验证同一流程并保存死亡和遗物截图
+# Repeat the survival test in Forward+ and capture death and remains
 godot-survival-graphics:
     cargo +nightly -Zscript scripts/godot.rs survival-graphics
 
-# 使用隔离世界验证箱子 UI、存取和保存重开
+# Check container UI, transfers and reopening in an isolated world
 godot-containers:
     cargo +nightly -Zscript scripts/godot.rs containers
 
-# 使用隔离世界验证方块破坏、放置、UI 输入隔离和保存重开
+# Check block removal, placement, UI input isolation and reopening in an isolated world
 godot-editing:
     cargo +nightly -Zscript scripts/godot.rs editing
 
-# 使用隔离世界验证工业设备建造、旋转、碰撞、检查与保存重开
+# Check equipment construction, rotation, collision, inspection and reopening in an isolated world
 godot-industry:
     cargo +nightly -Zscript scripts/godot.rs industry
 
-# 使用实际 Forward+ 窗口检查工业设备、预览与面板截图
+# Capture equipment, previews and panels in a Forward+ window
 godot-industry-graphics:
     cargo +nightly -Zscript scripts/godot.rs industry-graphics
 
-# 验证 Blender 模型全部规格、端口及共享碰撞边界
+# Verify all Blender model sizes, ports and shared collision bounds
 godot-industry-models:
     cargo +nightly -Zscript scripts/godot.rs industry-models
 
-# 验证模型后输出实际 Forward+ 设备总览截图
+# Verify models and capture an equipment overview in Forward+
 godot-industry-models-graphics:
     cargo +nightly -Zscript scripts/godot.rs industry-models-graphics
 
-# 验证最小工业回路、控制面板与保存重开
+# Check the basic industrial circuit, control panel and reopening
 godot-industry-flow:
     cargo +nightly -Zscript scripts/godot.rs industry-flow
 
-# 在实际 Forward+ 窗口验证工业运行读数与控制
+# Check operating readings and controls in a Forward+ window
 godot-industry-flow-graphics:
     cargo +nightly -Zscript scripts/godot.rs industry-flow-graphics
 
-# 验证气液相态、双流换热、控制同步与保存重开
+# Verify vapor and liquid phases, two-stream heat exchange, control sync and reopening
 godot-industry-thermal:
     cargo +nightly -Zscript scripts/godot.rs industry-thermal
 
-# 在实际 Forward+ 窗口验证密闭罐与双流换热器
+# Check sealed tanks and the two-stream heat exchanger in a Forward+ window
 godot-industry-thermal-graphics:
     cargo +nightly -Zscript scripts/godot.rs industry-thermal-graphics
 
-# 验证再沸持液、冷凝、有限水换热及液体三通的启停和保存重开
+# Check reboiler holdup, condensation, finite cooling water, liquid tee controls and reopening
 godot-industry-units:
     cargo +nightly -Zscript scripts/godot.rs industry-units
 
 godot-industry-units-graphics:
     cargo +nightly -Zscript scripts/godot.rs industry-units-graphics
 
-# 验证原子铺管、弯头、管架及跨高度回路
+# Verify atomic pipe placement, elbows, racks and circuits spanning elevations
 godot-industry-route:
     cargo +nightly -Zscript scripts/godot.rs industry-route
 
-# 在实际 Forward+ 窗口验证整条路线预览和弯管回路
+# Check the complete route preview and elbow circuit in a Forward+ window
 godot-industry-route-graphics:
     cargo +nightly -Zscript scripts/godot.rs industry-route-graphics
 
@@ -204,11 +204,11 @@ godot-distillation:
 godot-distillation-graphics:
     cargo +nightly -Zscript scripts/godot.rs distillation-graphics
 
-# 验证蒸馏设计导入、塔体建造和三罐外部接管
+# Check design import, column construction and three external tank connections
 godot-column:
     cargo +nightly -Zscript scripts/godot.rs column
 
-# 实际图形窗口验收参数化塔体和设计面板
+# Check configurable columns and the design panel in a graphics window
 godot-column-graphics:
     cargo +nightly -Zscript scripts/godot.rs column-graphics
 
@@ -219,34 +219,34 @@ godot-column-loop:
 godot-column-loop-graphics:
     cargo +nightly -Zscript scripts/godot.rs column-loop-graphics
 
-# 真实 QUIC 探索后在图形窗口验证负坐标区块加载、卸载与保存
+# Check negative chunk loading, eviction and saving in a window after exploring over QUIC
 godot-streaming:
     cargo +nightly -Zscript scripts/godot.rs streaming
 
-# 实际图形窗口测量新区块加载耗时并检查地形队列清理
+# Measure new chunk load times and verify terrain queue cleanup in a window
 godot-streaming-perf:
     cargo +nightly -Zscript scripts/godot.rs streaming-perf
 
-# 实际图形窗口验证六类生态、128 格高度、保存重开与区块卸载
+# Check six biomes, 128-block height, reopening and chunk eviction in a window
 godot-ecology:
     cargo +nightly -Zscript scripts/godot.rs ecology
 
-# 实际图形窗口验证村庄、城堡、正负坐标区块与保存重开
+# Check villages, castles, positive and negative chunks and reopening in a window
 godot-structures:
     cargo +nightly -Zscript scripts/godot.rs structures
 
-# 实际图形窗口验证自然出生地形、移动、返回出生点和保存重开
+# Check natural spawn terrain, movement, return to spawn and reopening in a window
 godot-natural-spawn:
     cargo +nightly -Zscript scripts/godot.rs natural-spawn
 
-# 使用隔离世界验证聊天指令、传送、飞行与输入隔离
+# Check chat commands, teleportation, flight and input isolation in an isolated world
 godot-commands:
     cargo +nightly -Zscript scripts/godot.rs commands
 
-# 导出 Windows 调试客户端
+# Export the Windows debug client
 export-debug:
     cargo +nightly -Zscript scripts/godot.rs export-debug
 
-# 导出 Windows 发布客户端
+# Export the Windows release client
 export-release:
     cargo +nightly -Zscript scripts/godot.rs export-release

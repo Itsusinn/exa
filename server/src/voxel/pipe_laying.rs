@@ -26,7 +26,7 @@ impl VoxelWorld {
         /* Only new requests can reach the construction transaction.
          * Origin Rust: if request_id == 0 || request_id > i64::MAX as u64 {
          *             if let Some(p) = self.players.get_mut(&player) {
-         *                 p.container_error = "无效铺管请求编号。".into();
+         *                 p.container_error = "Invalid pipe placement request ID.".into();
          *             }
          *             return;
          *         }
@@ -43,7 +43,7 @@ impl VoxelWorld {
          *                     request_id,
          *                     stage: PipeRouteStage::Rejected,
          *                     anchor: p.pipe_start(),
-         *                     message: "铺管请求已过期。".into(),
+         *                     message: "The pipe placement request has expired.".into(),
          *                 }));
          *                 return;
          *             }
@@ -248,7 +248,7 @@ impl VoxelWorld {
                  *                         }
                  *                     }
                  *                 }
-                 *                 anyhow::ensure!(needed == 0, "背包中的管道数量不足，未放置任何管段。");
+                 *                 anyhow::ensure!(needed == 0, "Not enough pipes in inventory. No segments placed.");
                  *                 bag.revision = inventory::next_revision(bag.revision)?;
                  *                 // No fallible operation follows: inventory, IDs and every pipe commit together.
                  *                 for device in devices {

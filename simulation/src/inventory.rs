@@ -218,7 +218,7 @@ pub fn move_stack(
         return Err("无效槽位或数量。");
     }
     /* Copy the checked entry explicitly because derived Clone has no contract.
-     * Origin Rust: let source = inventory.slots[from].clone().ok_or("源槽位为空。")?;
+     * Origin Rust: let source = inventory.slots[from].clone().ok_or("Source slot is empty.")?;
      */
     let source = match &inventory.slots[from] {
         Some(s) => copy_stack(s),
@@ -299,7 +299,7 @@ pub fn quick_move(
         return Err("无效槽位。");
     }
     /* Copy the checked entry explicitly because derived Clone has no contract.
-     * Origin Rust: let source = inventory.slots[from].clone().ok_or("源槽位为空。")?;
+     * Origin Rust: let source = inventory.slots[from].clone().ok_or("Source slot is empty.")?;
      */
     let source = match &inventory.slots[from] {
         Some(s) => copy_stack(s),

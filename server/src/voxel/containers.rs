@@ -205,14 +205,14 @@ impl VoxelWorld {
             } => {
                 anyhow::ensure!(p.open_container == Some(position), "请先打开箱子。");
                 /* Verify both versions and the all-or-nothing transfer together, with definition lookup kept in the world.
-                 * Origin Rust: anyhow::ensure!(revision == c.revision, "箱子内容已变化，请重试。");
+                 * Origin Rust: anyhow::ensure!(revision == c.revision, "Container contents changed. Try again.");
                  * anyhow::ensure!(
                  *     inventory_revision == p.inventory.revision,
-                 *     "物品栏已变化，请重试。"
+                 *     "Inventory changed. Try again."
                  * );
                  * anyhow::ensure!(
                  *     (1..=CONTAINER_STACK_LIMIT).contains(&quantity),
-                 *     "无效物品或数量。"
+                 *     "Invalid item or quantity."
                  * );
                  * let next_revision = c
                  *     .revision
@@ -228,15 +228,15 @@ impl VoxelWorld {
                  *         .slots
                  *         .get(index)
                  *         .and_then(|s| s.as_ref())
-                 *         .context("源槽位为空或无效。")?
+                 *         .context("Source slot is empty or invalid.")?
                  *         .clone();
-                 *     anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
+                 *     anyhow::ensure!(source.quantity >= quantity, "Not enough items.");
                  *     let existing = contents.iter().position(|s| s.stacks_with(&source));
                  *     let total = existing.map_or(quantity, |i| contents[i].quantity + quantity);
                  *     anyhow::ensure!(
                  *         total <= CONTAINER_STACK_LIMIT
                  *             && (existing.is_some() || contents.len() < CONTAINER_SLOTS),
-                 *         "箱子已满（24 格，工具独占一格）。"
+                 *         "The container is full (24 slots, one slot per tool)."
                  *     );
                  *     if let Some(i) = existing {
                  *         contents[i].quantity = total;
@@ -249,13 +249,13 @@ impl VoxelWorld {
                  *         bag.slots[index].as_mut().unwrap().quantity -= quantity;
                  *     }
                  * } else {
-                 *     let source = contents.get(index).context("箱内物品已不存在。")?.clone();
-                 *     anyhow::ensure!(source.quantity >= quantity, "物品数量不足。");
+                 *     let source = contents.get(index).context("The item is no longer in the container.")?.clone();
+                 *     anyhow::ensure!(source.quantity >= quantity, "Not enough items.");
                  *     let item = InventoryEntry { quantity, ..source };
                  *     let limit = self.registry.stack_limit(&item.item_id);
                  *     let moved = if let Some(to) = target {
                  *         let destination =
-                 *             bag.slots.get_mut(to as usize).context("无效目标槽位。")?;
+                 *             bag.slots.get_mut(to as usize).context("Invalid destination slot.")?;
                  *         exa_simulation::inventory::insert(
                  *             limit,
                  *             std::slice::from_mut(destination),
@@ -264,7 +264,7 @@ impl VoxelWorld {
                  *     } else {
                  *         exa_simulation::inventory::insert(limit, &mut bag.slots, &item)
                  *     };
-                 *     anyhow::ensure!(moved == quantity, "物品栏空间不足或目标物品不同。");
+                 *     anyhow::ensure!(moved == quantity, "Not enough inventory space or the destination contains a different item.");
                  *     contents[index].quantity -= quantity;
                  *     if contents[index].quantity == 0 {
                  *         contents.remove(index);

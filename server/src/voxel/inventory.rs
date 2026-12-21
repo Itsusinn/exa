@@ -77,7 +77,7 @@ impl VoxelWorld {
          *     },
          * ) == 0
          * {
-         *     p.container_error = "物品栏已满，物品留在地面。".into();
+         *     p.container_error = "Inventory full. The item remains on the ground.".into();
          *     return;
          * }
          * p.inventory.revision = revision;
