@@ -1,0 +1,85 @@
+# 双窗口地面物品验收
+
+[启动器](../../render-wgpu/examples/replay_pair/desktop/drops.rs)只运行本树的两个专用客户端和一个独立生存服。每个窗口使用不同的非输入桌面、Windows Job、用户目录和测试身份。服务端仅绑定 IPv4 回环。客户端核对证书，使用虚拟输入，不动桌面鼠标。[桌面驱动](../../native-desktop/src/check/drops.rs)在两端都完成上一帧取证后才允许拾取者按 G。观察者只转向。双方断线清空地面缓存，回到首页后重连同一服务端。
+
+## 复跑
+
+限 Windows、AMD Radeon RX 7900 XTX、驱动 32.0.31036.5004。按[原生实窗](native-window.md)先做环境检查并执行构建启动器及专用客户端的首个 PowerShell 块，保留同一会话中的变量。按[逐轮守卫](terrain-buffer-benchmark.md)定义 `Test-ReplayState`，跳过其他回放命令。独占本树 Cargo、回环和 GPU。空闲物理内存至少 4 GiB、磁盘至少 6 GiB。任一步失败或出现驱动事件就停止，保留现场。下一轮从新标识和新夹具开始。
+
+第一次使用 1026，第二次另开新轮只把数量改成 100000。服务端构建也须固定二进制路径、Cargo 回执及散列。每次只生成一次[测试世界](../../server/src/voxel/personal/tests/workshop/drops.rs)，不得复用 CPU 回环档。
+
+```powershell
+$server = Join-Path $env:CARGO_TARGET_DIR 'debug\exa-server.exe'
+$pair = Join-Path $env:CARGO_TARGET_DIR 'debug\examples\replay_pair.exe'
+cargo +stable build --offline --locked --jobs 2 -p exa-server --bin exa-server --message-format=json-render-diagnostics > "$d/server.jsonl" 2> "$d/server.log"
+if ($LASTEXITCODE) { throw 'Server build failed' }
+$reports = Get-Content "$d/server.jsonl" | ConvertFrom-Json
+$art = @($reports | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'exa-server' -and $_.executable })
+if ($art.Count -ne 1 -or !$reports[-1].success -or $art[0].executable -cne $server -or $art[0].profile.test) { throw 'Server artifact mismatch' }
+@{artifact=$art[0];sha256=(Get-FileHash $server).Hash.ToLowerInvariant()} |
+    ConvertTo-Json -Depth 10 | Out-File "$run.server.json" -Encoding utf8NoBOM -NoClobber
+$env:EXA_PICKUP_COUNT = '1026'
+$env:EXA_PICKUP_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$world = Join-Path $env:CARGO_TARGET_DIR "m9t-world-$env:EXA_PICKUP_RUN"
+if (Test-Path $world) { throw 'Fixture exists' }
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::drops::prepare_drops -- --ignored --exact --test-threads=1 --nocapture
+if ($LASTEXITCODE) { throw 'Fixture creation failed' }
+Get-FileHash -LiteralPath $exe,$server,$pair,"$run.build.json","$run.server.json" | Export-Csv "$d/built.csv" -NoClobber
+```
+
+确认精确测试恰过一项。启动器检查 25 列、四个区域、同代索引、两个独立身份和完整目录，再独占创建 `windows` 标记。启动前复核构建散列，运行中按本树进程路径记录 PID、时间及本地端点，结束后核退出码和残留。
+
+```powershell
+foreach ($item in Import-Csv "$d/built.csv") {
+    if ((Get-FileHash -LiteralPath $item.Path).Hash -cne $item.Hash) { throw 'Build changed' }
+}
+Test-ReplayState before
+$p = $null
+$seen = @{}
+try {
+    $p = Start-Process -FilePath $pair -ArgumentList '--native-drops',$id,$env:EXA_PICKUP_RUN -WindowStyle Hidden -PassThru -RedirectStandardOutput "$d/launch.log" -RedirectStandardError "$d/launch.err"
+    $null = $p.Handle
+    while (!$p.WaitForExit(65)) {
+        foreach ($child in Get-Process exa,exa-server -ErrorAction SilentlyContinue) {
+            if ($child.Path -in $exe,$server) { $seen[$child.Id] = $child.ProcessName }
+        }
+        $ports = @(netstat.exe -ano | Where-Object { $_ -match '\s(\d+)\s*$' -and $seen.ContainsKey([int]$Matches[1]) })
+        "$(Get-Date -Format o) $($ports -join ' | ')" >> "$d/ports.txt"
+        if ($LASTEXITCODE -or $seen.Count -gt 3 -or ($ports | Where-Object { $_ -notmatch '^\s*UDP\s+(127\.0\.0\.1|0\.0\.0\.0):[0-9]+\s+\*:\*\s+[0-9]+\s*$' })) { throw 'Unexpected process or endpoint' }
+    }
+    $p.WaitForExit()
+    if ($p.ExitCode) { throw 'Window run failed' }
+} finally {
+    if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
+    Test-ReplayState after
+}
+$r = Get-Content "$run/native-drops.json" -Raw | ConvertFrom-Json
+if (!$r.passed -or $seen.Count -ne 3 -or $seen[[int]$r.server_pid] -ne 'exa-server') { throw 'Invalid report' }
+foreach ($role in 'alice','bob') {
+    if ($seen[[int]$r.$role.pid] -ne 'exa' -or $r.$role.pid -ne $r.$role.window_pid) { throw 'Invalid window owner' }
+}
+if (netstat.exe -ano | Where-Object { $_ -match '\s(\d+)\s*$' -and $seen.ContainsKey([int]$Matches[1]) }) { throw 'Endpoints still present' }
+```
+
+仅在成功退出且守卫通过后，以本轮编号执行[实录复核](../../render-wgpu/examples/replay_pair/desktop/drops/review.rs)和服务端停服读档。每条恰好一项。对比前后全目录文件集合、长度、修改时间和 SHA-256。两端 `out` 下逐张核画面、HUD、对方可见时的角色和重连后的物品。每份事件记录每行最多 8192 字节，文件最多 64 MiB。
+
+```powershell
+$env:EXA_R10_DROPS_ID = $id
+cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::drops::review::review_captured_drops -- --ignored --exact --test-threads=1 --nocapture
+if ($LASTEXITCODE) { throw 'Window review failed' }
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::drops::stopped_drops -- --ignored --exact --test-threads=1 --nocapture
+if ($LASTEXITCODE) { throw 'Stopped world mismatch' }
+```
+
+## 实测
+
+桌面驱动 `452d330`、启动与复核 `7aed0a8`。每轮证据在本树 `target/r10-native-<标识>`、同名 `.logs/evidence.csv` 及两个构建回执。板卡、进程、系统事件和清理守卫均通过，采到服务端回环和两组客户端通配 UDP，退出无残留。两轮均验证世界及两份身份锁释放，停服读档前后各 22 项不变。
+
+| 标识及测试世界 | 双端结果 |
+| --- | --- |
+| `ace0862ab6064bb985da75377adfea39`，`1797893813874` | 738、752 帧。第 153 拍两端均移除绷带，释放一批，零行写入。第 216 拍再移除石块，重建 1024 个独立实例，GPU 合并为三次绘制。重连再写 1024 行。拾取者绷带 2 到 3、第四格石块 1，观察者不变。 |
+| `110874c4703d4bb9892f2ca2e44a1ec4`，`1797893876097` | 779、857 帧。初次十万行写入 2000000 字节，第 168 拍减一件，两端各仅写一行 20 字节，仍为四次绘制。重连再写 99999 行。停服逐件核对名称、位置、编号和两份背包。 |
+
+首轮因回执路径斜线不一致在启动前停止，第二轮将初始化尺寸通知当成了输入帧，旧失败结果保留。审核区分系统通知和 1280×800 实际呈现，退出中的帧只接受断线、零实例和无输入。离线日志在 `target/m9u-drops-1797893415225`、`target/m9v-pair-1797893415225`。额外[像素测试](../../render-wgpu/examples/replay_pair/desktop/drops/pixels.rs)在取证后补充，先复现把绷带灰影当石块的问题，再按石块投影区复核。18 张原图均人工核对。近景阶段内 16 组有向替图均拒绝。全景和重连同机位仅查物品分布及同帧摘要，不能靠物品颜色区分会话。
+
+边界场景全景右墙可见短亮线。十万件按四层密排，重叠处形成连续色带，逐件核对来自发布列表及停服归档。此处没有逐像素证明每件可见，也没有测物理显示器、显存释放量、弱网、持续拾取或稳定帧率。
