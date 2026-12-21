@@ -7,6 +7,7 @@ members = [
     "server",
     "client",
     "native-client",
+    "native-ui",
     "native-renderer",
     "native-desktop",
     "client-core",

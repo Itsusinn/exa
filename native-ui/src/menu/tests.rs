@@ -1,0 +1,530 @@
+//! 使用生产控制器、真实 egui 布局和虚拟输入。绝不回报菜单已呈现，不会启动服务器。
+use super::*;
+use crate::theme;
+use egui::{vec2, Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, Rect};
+use exa_native_client::{
+    input::{self, Button, Capture, Edge},
+    settings::{Antialiasing, Particles, Preset, SettingsFile, Shadow, UiScale},
+    Controller,
+};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Driver {
+    menu: Menu,
+    ctx: Context,
+    controller: Controller,
+    file: SettingsFile,
+    pixels: [u32; 2],
+    dpi: f32,
+    time: f64,
+    cue: Option<Cue>,
+    focused: bool,
+    consumed: bool,
+    passes: usize,
+}
+
+impl Driver {
+    fn new() -> Self {
+        Self::with_fonts(true)
+    }
+
+    fn with_fonts(use_system: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target")
+            .join(format!(
+                "m5a-ui-{stamp}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        fs::create_dir(&dir).unwrap();
+        let start = Startup::resolve(["--server", "127.0.0.1:41327"], &dir, Some(&dir), |key| {
+            (key == "EXA_SAVE_PATH").then(|| dir.join("isolated.bin").into_os_string())
+        })
+        .unwrap();
+        let (mut controller, file) = Controller::open(&start, input::Mode::Virtual).unwrap();
+        assert!(controller.set_identity_path(dir.join("identity")));
+        let _ = controller.focus(true);
+        let ctx = Context::default();
+        // 干净 CI 可不带系统中文字体。仅测试允许 egui 用缺字框走控件逻辑。
+        let installed = if use_system {
+            theme::fonts::install_windows(&ctx)
+        } else {
+            theme::fonts::install(&ctx, &dir)
+        };
+        if let Err(error) = installed {
+            eprintln!("本次仅检查交互与布局，不验收字形。{error}");
+            theme::style(&ctx);
+        } else {
+            assert!(use_system, "隔离目录中不应存在字体");
+        }
+        let mut driver = Self {
+            menu: Menu::new(&start, &file.values),
+            ctx,
+            controller,
+            file,
+            pixels: [1280, 800],
+            dpi: 1.,
+            time: 0.,
+            cue: None,
+            focused: true,
+            consumed: false,
+            passes: 0,
+        };
+        driver.idle();
+        driver
+    }
+
+    fn send(&mut self, events: Vec<Event>) -> Option<Action> {
+        self.time += 1. / 30.;
+        let ratio = theme::pixels_per_point(self.menu.settings.scale, self.pixels, self.dpi);
+        let mut input = RawInput {
+            time: Some(self.time),
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(self.pixels[0] as f32, self.pixels[1] as f32) / ratio,
+            )),
+            events,
+            focused: self.focused,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&input.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(ratio);
+        let mut out = self.menu.run(&self.ctx, input, &self.controller.frame());
+        self.passes = out.full.platform_output.num_completed_passes;
+        let ppp = out.full.pixels_per_point;
+        let shapes = std::mem::take(&mut out.full.shapes);
+        out.full.drop_without_applying_deltas();
+        assert!((ppp - ratio).abs() < 0.001);
+        if self.menu.visible() {
+            assert!(!self.ctx.tessellate(shapes, ppp).is_empty());
+        }
+        if let Some(ui) = out.ui {
+            let _ = self.controller.set_ui(ui);
+        }
+        self.consumed = out.consumed;
+        self.cue = out.cue;
+        out.action
+    }
+
+    fn idle(&mut self) {
+        assert_eq!(self.send(vec![]), None);
+    }
+
+    fn key(&mut self, key: Key) -> Option<Action> {
+        self.send(keys(key))
+    }
+
+    fn row(&self, name: &str) -> Rect {
+        self.menu
+            .navigation
+            .rows
+            .iter()
+            .find(|row| row.label == name)
+            .unwrap()
+            .rect
+    }
+
+    fn click_at(&mut self, pos: Pos2) -> Option<Action> {
+        let viewport = self.menu.navigation.viewport;
+        assert!(viewport.contains(pos), "控件中心 {pos:?} 超出 {viewport:?}");
+        let event = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        assert_eq!(self.send(vec![Event::PointerMoved(pos), event(true)]), None);
+        self.send(vec![event(false)])
+    }
+
+    fn click(&mut self, name: &str) -> Option<Action> {
+        self.click_at(self.row(name).center())
+    }
+
+    fn open(&mut self, name: &str) {
+        assert_eq!(self.click(name), None);
+        self.idle();
+    }
+
+    fn replace(&mut self, event: Event) {
+        let mut select = keys(Key::A);
+        for e in &mut select {
+            if let Event::Key { modifiers, .. } = e {
+                modifiers.ctrl = true;
+                modifiers.command = true;
+            }
+        }
+        select.push(event);
+        assert_eq!(self.send(select), None);
+    }
+}
+
+fn keys(key: Key) -> Vec<Event> {
+    [true, false]
+        .map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        })
+        .to_vec()
+}
+
+#[test]
+fn missing_font_diagnostic() {
+    let mut d = Driver::with_fonts(false);
+    let error = theme::fonts::install(&d.ctx, &d.menu.startup.paths.settings).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert!(error.to_string().contains("安装"));
+    assert!(error.to_string().contains("msyh.ttc"));
+    assert!(error.to_string().contains("NotoSansSC-VF.ttf"));
+    assert!(error.to_string().contains("settings.cfg"));
+    d.open("单人游戏");
+    assert_eq!(d.menu.panel(), Panel::SinglePlayer);
+    assert_eq!(d.menu.focused_label(), Some("沙盒世界"));
+    assert_eq!(d.key(Key::Escape), None);
+    d.idle();
+    assert_eq!(d.menu.focused_label(), Some("单人游戏"));
+}
+
+#[test]
+fn multiplayer_edit_and_cancel_deferred_controller_start() {
+    let mut d = Driver::new();
+    assert_eq!(d.menu.focused_label(), Some("单人游戏"));
+    assert_eq!(d.key(Key::ArrowDown), None);
+    assert_eq!(d.menu.focused_label(), Some("多人游戏"));
+    assert_eq!(d.key(Key::Enter), None);
+    d.idle();
+    assert_eq!(d.menu.ui().focus, Focus::Text);
+    assert_eq!(d.menu.focused_label(), Some("服务器地址与端口"));
+    d.replace(Event::Text("127.0.0.1:".into()));
+    assert_eq!(d.send(vec![Event::Text("41328".into())]), None);
+    assert_eq!(d.key(Key::Tab), None);
+    assert_eq!(d.menu.focused_label(), Some("玩家名称"));
+    d.replace(Event::Ime(ImeEvent::Commit("林间 7".into())));
+    assert_eq!(d.key(Key::Tab), None);
+    assert_eq!(d.menu.focused_label(), Some("服务器证书 (.der)"));
+    d.replace(Event::Text(" ".into()));
+    assert_eq!(d.click("连接服务器"), None);
+    d.idle();
+    assert!(d.menu.feedback.contains("证书"));
+    let cert = d.menu.startup.paths.settings.with_extension("der");
+    d.replace(Event::Text(cert.display().to_string()));
+    let Some(Action::Start(start)) = d.click("连接服务器") else {
+        panic!("未提交连接")
+    };
+    assert_eq!(start.launch.mode, Mode::Multiplayer);
+    assert_eq!(start.launch.server, "127.0.0.1:41328");
+    assert_eq!(start.launch.name, "林间 7");
+    assert_eq!(start.launch.certificate, cert);
+    let _ = d.controller.start(&start, start.launch.mode).unwrap();
+    assert_eq!(d.controller.frame().flow, Flow::Entering);
+    d.idle();
+    assert_eq!(d.menu.panel(), Panel::Busy);
+    assert_eq!(d.click("取消"), Some(Action::Disconnect));
+    let _ = d.controller.disconnect();
+    d.idle();
+    assert_eq!(d.controller.frame().flow, Flow::Home);
+    assert_eq!(d.menu.focused_label(), Some("多人游戏"));
+}
+
+#[test]
+fn modes_errors_back_and_exit() {
+    let mut d = Driver::new();
+    for (label, mode) in [("生存世界", Mode::Survival), ("沙盒世界", Mode::Sandbox)] {
+        d.open("单人游戏");
+        let Some(Action::Start(start)) = d.click(label) else {
+            panic!("未提交单人选择")
+        };
+        assert_eq!(start.launch.mode, mode);
+        assert_eq!(start.paths, d.menu.startup.paths);
+        d.menu.error("无法打开世界");
+        d.idle();
+        assert_eq!(d.menu.feedback, "无法打开世界");
+        assert_eq!(d.menu.focused_label(), Some("单人游戏"));
+    }
+    d.open("多人游戏");
+    assert_eq!(d.key(Key::Escape), None);
+    d.idle();
+    assert_eq!(d.menu.focused_label(), Some("多人游戏"));
+    assert_eq!(d.click("退出游戏"), Some(Action::RequestExit));
+    let _ = d.controller.request_exit();
+    d.idle();
+    assert_eq!(d.controller.frame().flow, Flow::Exited);
+}
+
+#[test]
+fn settings_relayout_once_numeric_input_and_save() {
+    let mut d = Driver::new();
+    d.open("设置");
+    d.ctx.on_end_pass(
+        "强制复测多遍布局",
+        std::sync::Arc::new(|ui| {
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("再布局一次");
+            }
+        }),
+    );
+    assert!(matches!(d.click("界面缩放"), Some(Action::Settings(_))));
+    assert_eq!(d.passes, 2);
+    assert_eq!(d.menu.settings.scale, UiScale::Percent100);
+    assert_eq!(d.cue, Some(Cue::Click));
+    d.idle();
+    assert!(matches!(d.click("全局光照"), Some(Action::Settings(_))));
+    assert_eq!(d.menu.settings.preset(), Preset::Custom);
+    assert!(!d.menu.settings.quality().gi);
+    assert!(matches!(d.click("画质"), Some(Action::Settings(_))));
+    assert_eq!(d.menu.settings.preset(), Preset::Low);
+    assert!(matches!(d.key(Key::ArrowLeft), Some(Action::Settings(_))));
+    assert_eq!(d.menu.settings.preset(), Preset::Custom);
+    assert!(!d.menu.settings.quality().gi);
+    assert_eq!(d.key(Key::PageDown), None);
+    d.idle();
+    let nav = &d.menu.navigation;
+    assert!(nav.offset > 0.);
+    assert!(nav
+        .viewport
+        .expand(1.)
+        .contains_rect(nav.rows[nav.selected].rect));
+    let fov = nav
+        .rows
+        .iter()
+        .rev()
+        .find(|row| row.label == "视野范围")
+        .unwrap()
+        .rect;
+    assert_eq!(d.click_at(fov.center()), None);
+    d.idle();
+    d.replace(Event::Text("84".into()));
+    assert!(matches!(d.key(Key::Enter), Some(Action::Settings(_))));
+    assert_eq!(d.menu.settings.fov(), 84.);
+    assert!(matches!(d.click("世界静音"), Some(Action::Settings(_))));
+    assert!(d.menu.settings.world_muted);
+    assert_eq!(d.cue, Some(Cue::Click));
+    let Some(Action::Settings(settings)) = d.click("界面音效") else {
+        panic!("未提交设置")
+    };
+    assert_eq!(d.cue, None);
+    assert!(!settings.ui_sound);
+    d.file.values = settings.clone();
+    d.menu.saved(d.file.save());
+    assert_eq!(d.menu.startup.open_settings().unwrap().values, settings);
+    assert_eq!(d.key(Key::PageUp), None);
+    d.idle();
+    assert!(d.menu.navigation.offset <= 1.);
+    assert_eq!(d.key(Key::Escape), None);
+    d.idle();
+    assert_eq!(d.menu.focused_label(), Some("设置"));
+}
+
+#[test]
+fn controls_restore_custom_quality_and_retry_save() {
+    let mut d = Driver::new();
+    d.open("设置");
+    for label in ["全屏显示", "阴影", "雨雪粒子", "抗锯齿"] {
+        assert!(
+            matches!(d.click(label), Some(Action::Settings(_))),
+            "{label}"
+        );
+        d.idle();
+    }
+    let quality = d.menu.settings.quality();
+    assert_eq!(quality.shadow, Shadow::Ultra);
+    assert_eq!(quality.particles, Particles::Sparse);
+    assert_eq!(quality.antialiasing, Antialiasing::Taa);
+    assert!(d.menu.settings.fullscreen);
+    assert!(matches!(d.click("画质"), Some(Action::Settings(_))));
+    assert!(matches!(d.key(Key::ArrowLeft), Some(Action::Settings(_))));
+    assert_eq!(d.menu.settings.quality(), quality);
+    d.menu.saved(Err(std::io::Error::other("只读目录")));
+    d.idle();
+    assert_eq!(d.key(Key::PageDown), None);
+    d.idle();
+    assert!(matches!(
+        d.click("界面动效与受伤提示"),
+        Some(Action::Settings(_))
+    ));
+    assert!(!d.menu.settings.motion);
+    for (label, text) in [("鼠标灵敏度", "1.65"), ("世界音量", "39")] {
+        let input = d
+            .menu
+            .navigation
+            .rows
+            .iter()
+            .find(|r| r.label == label && r.text)
+            .unwrap()
+            .rect;
+        assert_eq!(d.click_at(input.center()), None);
+        d.idle();
+        d.replace(Event::Text(text.into()));
+        assert!(matches!(d.key(Key::Enter), Some(Action::Settings(_))));
+    }
+    assert_eq!(d.menu.settings.sensitivity(), 1.65);
+    assert_eq!(d.menu.settings.world_volume(), 39.);
+    assert_eq!(
+        d.click("重试保存"),
+        Some(Action::Settings(d.menu.settings.clone()))
+    );
+    d.menu.saved(Ok(true));
+    d.idle();
+    assert!(d.menu.navigation.rows.iter().all(|r| r.label != "重试保存"));
+}
+
+#[test]
+fn small_window_focus_scroll_and_keyboard_activation() {
+    let mut d = Driver::new();
+    d.pixels = [640, 400];
+    d.dpi = 2.;
+    d.idle();
+    d.idle();
+    for expected in ["多人游戏", "设置"] {
+        assert_eq!(d.key(Key::ArrowDown), None);
+        d.idle();
+        assert_eq!(d.menu.focused_label(), Some(expected));
+        assert!(d
+            .menu
+            .navigation
+            .viewport
+            .expand(1.)
+            .contains_rect(d.row(expected)));
+    }
+    assert_eq!(d.key(Key::Enter), None);
+    d.idle();
+    assert_eq!(d.menu.panel(), Panel::Settings);
+    let count = d.menu.navigation.rows.len();
+    for expected in 1..count {
+        assert_eq!(d.key(Key::Tab), None);
+        d.idle();
+        let nav = &d.menu.navigation;
+        assert_eq!(nav.selected, expected);
+        assert!(
+            nav.viewport
+                .expand(1.)
+                .contains_rect(nav.rows[expected].rect),
+            "{}",
+            nav.rows[expected].label
+        );
+    }
+    assert_eq!(d.menu.focused_label(), Some("返回"));
+    d.open("返回");
+    d.idle();
+    assert_eq!(d.menu.focused_label(), Some("设置"));
+    assert!(d
+        .menu
+        .navigation
+        .viewport
+        .expand(1.)
+        .contains_rect(d.row("设置")));
+}
+
+#[test]
+fn pause_does_not_capture_or_leak_clicks() {
+    let mut d = Driver::new();
+    let _ = d.controller.start(&d.menu.startup, Mode::Demo).unwrap();
+    d.idle();
+    assert!(!d.menu.visible());
+    let left = input::Event::Button(Button::Left, Edge::Press);
+    assert_eq!(
+        d.controller.event(left, false),
+        controller::Effects::default()
+    );
+    assert_eq!(d.controller.capture(), Capture::Captured);
+    let _ = d
+        .controller
+        .event(input::Event::Button(Button::Left, Edge::Release), false);
+    let escape = input::Event::Key {
+        logical: input::Key::Escape,
+        physical: input::Key::Escape,
+        edge: Edge::Press,
+        modifiers: input::Modifiers::default(),
+    };
+    let intent = d.controller.event(escape, false).intent.unwrap();
+    assert_eq!(intent.command, input::Command::Open(Panel::Pause));
+    let _ = d.controller.set_ui(d.menu.pause().unwrap());
+    assert_eq!(d.controller.capture(), Capture::Free);
+    d.idle();
+    d.open("设置");
+    assert_eq!(d.key(Key::Escape), None);
+    d.idle();
+    assert_eq!(d.menu.focused_label(), Some("设置"));
+    assert_eq!(d.click("继续游戏"), None);
+    assert!(d.consumed);
+    let _ = d.controller.event(left, d.consumed);
+    assert_eq!(d.controller.capture(), Capture::Free);
+    d.idle();
+    assert!(!d.consumed);
+    assert_eq!(
+        d.controller.event(left, d.consumed),
+        controller::Effects::default()
+    );
+    assert_eq!(d.controller.capture(), Capture::Captured);
+    let _ = d.controller.focus(false);
+    d.focused = false;
+    assert_eq!(d.controller.capture(), Capture::Free);
+    d.idle();
+}
+
+#[test]
+fn real_layout_across_scales_and_small_high_dpi_viewports() {
+    let mut d = Driver::new();
+    for (pixels, dpi) in [
+        ([1280, 800], 1.),
+        ([800, 500], 1.),
+        ([800, 500], 1.5),
+        ([640, 400], 2.),
+    ] {
+        d.pixels = pixels;
+        d.dpi = dpi;
+        for scale in [
+            UiScale::Auto,
+            UiScale::Percent100,
+            UiScale::Percent110,
+            UiScale::Percent125,
+        ] {
+            d.menu.settings.scale = scale;
+            for page in [
+                Panel::Home,
+                Panel::SinglePlayer,
+                Panel::Multiplayer,
+                Panel::Settings,
+            ] {
+                d.menu.change(page);
+                d.idle();
+                d.idle();
+                let area = d.menu.navigation.viewport;
+                let screen = d.ctx.content_rect();
+                assert!(screen.expand(1.).contains_rect(area));
+                assert!(!d.menu.navigation.footer.intersects(area));
+                assert!(screen.expand(1.).contains_rect(d.menu.navigation.footer));
+                if screen.width() >= 800. {
+                    assert!(area.right() <= screen.width() * 0.51 + 1.);
+                }
+                let rows = &d.menu.navigation.rows;
+                assert!(
+                    rows.iter().all(|r| r.rect.left() >= area.left() - 1.
+                        && r.rect.right() <= area.right() + 1.),
+                    "{pixels:?} {dpi} {scale:?} {page:?} {area:?}"
+                );
+                for pair in rows.windows(2) {
+                    assert!(!pair[0].rect.shrink(1.).intersects(pair[1].rect.shrink(1.)));
+                }
+                assert!(area.expand(1.).contains_rect(rows[0].rect));
+            }
+        }
+    }
+}
