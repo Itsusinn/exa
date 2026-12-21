@@ -1,0 +1,310 @@
+//! 默认种子，由生产 Controller 启动隔离单人服。窗口、音频及指针均不接入系统。
+use super::*;
+use exa_protocol::{Profession, TICKS_PER_SECOND};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+const PINE: &str = "exa:pine_wood";
+const SAW: &str = "exa:plank_from_pine_log";
+
+fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
+    let until = Instant::now() + Duration::from_secs(45);
+    loop {
+        let _ = g.tick(0.);
+        if done(g) {
+            return;
+        }
+        let f = g.frame();
+        assert!(
+            Instant::now() < until
+                && !matches!(f.flow, Flow::Home | Flow::Exited)
+                && !f.world.dead(),
+            "等待失败 {:?} {} {:?} {} {:?}",
+            f.flow,
+            f.status,
+            f.world.body.position,
+            f.world.container_error,
+            g.craft_state().owner
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn count(g: &Controller, id: &str) -> u32 {
+    g.frame()
+        .world
+        .inventory
+        .iter()
+        .filter(|e| e.item_id == id)
+        .map(|e| e.quantity)
+        .sum()
+}
+
+// 沿 M2f 的已知出生点路线，步行到松树旁，只采一块。
+fn harvest(g: &mut Controller) {
+    let _ = g.event(
+        input::Event::Button(input::Button::Left, Edge::Press),
+        false,
+    );
+    let _ = g.event(
+        input::Event::Button(input::Button::Left, Edge::Release),
+        true,
+    );
+    let yaw = g.camera().unwrap().view.yaw;
+    let _ = g.event(
+        input::Event::Motion {
+            dx: -f64::from(yaw) / 0.0025,
+            dy: 0.,
+        },
+        false,
+    );
+    for key in [Key::W, Key::D] {
+        let event = |edge| input::Event::Key {
+            physical: key,
+            logical: key,
+            edge,
+            modifiers: Default::default(),
+        };
+        let _ = g.event(event(Edge::Press), false);
+        for _ in 0..14 {
+            let _ = g.tick(1. / TICKS_PER_SECOND as f32);
+            thread::sleep(Duration::from_millis(36));
+        }
+        let _ = g.event(event(Edge::Release), true);
+    }
+    let _ = g.tick(1. / TICKS_PER_SECOND as f32);
+    let [x, eye, z] = g.camera().unwrap().eye;
+    let (dx, dz) = (40.01 - x, 26.5 - z);
+    let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
+    let ready = tick(g) + 6;
+    wait(g, |g| tick(g) >= ready);
+    let result = g.dispatch(
+        g.frame().scope,
+        Command::EditBlock {
+            yaw: dx.atan2(-dz),
+            pitch: (25.5 - eye).atan2(dx.hypot(dz)),
+            place: false,
+        },
+    );
+    assert_eq!(result.dispatch, Some(Ok(())));
+    wait(g, |g| count(g, PINE) == 1);
+    eprintln!("采集松木成功，位置 {:?}", g.frame().world.body.position);
+}
+
+fn receipt(g: &mut Controller, id: u64, event: Event) {
+    wait(g, |g| {
+        let v = g.craft_state();
+        v.pending_id.is_none()
+            && v.event == Some(event)
+            && v.owner.unwrap().result.as_ref().unwrap().request_id == id
+    });
+    eprintln!(
+        "回执 #{id} {event:?}，背包修订 {}，技能 {:?}",
+        g.frame().world.inventory.revision,
+        g.craft_state().owner.unwrap().progression
+    );
+}
+
+impl Driver {
+    fn open_craft(&mut self) {
+        assert_eq!(
+            tap(&mut self.game, Key::Tab, false).command,
+            input::Command::Open(Panel::Inventory)
+        );
+        let _ = self.game.set_ui(controller::Ui {
+            panel: Panel::Inventory,
+            ..Default::default()
+        });
+        let mut bag = crate::inventory::State::default();
+        let intent = tap(&mut self.game, Key::C, false);
+        assert!(bag.intent(Panel::Inventory, intent).is_none());
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            ..Default::default()
+        };
+        let frame = self.game.frame();
+        let mut pass = bag.begin(&self.game, Panel::Inventory, &mut raw, true);
+        let view = hud::View::new(&self.game, pass.panel(), &self.settings);
+        let mut overlay = self.hud.begin(&self.ctx, &frame, &mut raw, view);
+        let output = self.menu.run_with(&self.ctx, raw, &frame, |ui| {
+            let area = overlay.show(ui).unwrap();
+            pass.show(ui, area);
+        });
+        output.full.drop_without_applying_deltas();
+        assert!(!overlay.finish(&self.ctx).consumed);
+        let out = pass.finish();
+        assert_eq!(out.scope, frame.scope);
+        assert_eq!(out.ui.unwrap().panel, Panel::Craft);
+        let _ = self.game.set_ui(Crafting::ui());
+        self.idle();
+    }
+
+    fn submit(&mut self, key: Button) {
+        let out = self.click(key);
+        let effects = out
+            .request
+            .unwrap()
+            .dispatch(&mut self.page, &mut self.game);
+        assert_eq!(effects.dispatch, Some(Ok(())));
+        self.idle();
+    }
+
+    fn prepare_plank(&mut self) -> Action {
+        let rows = self.game.craft_catalog().unwrap();
+        let index = rows.iter().position(|r| r.id == SAW).unwrap();
+        let prepare = rows[index].prepare.unwrap();
+        let row = Button::Row(index);
+        for _ in 0..48 {
+            if self.rect(row).height() > 18. {
+                break;
+            }
+            let _ = self.key(Key::F6, false, egui::Key::F6);
+            self.idle();
+        }
+        let _ = self.click(row);
+        self.idle();
+        self.submit(Button::Prepare(prepare));
+        let v = self.game.craft_state();
+        assert_eq!(v.pending_id, None);
+        let selection = v.selection.unwrap();
+        assert_eq!(selection.recipe_id, SAW);
+        selection.start
+    }
+}
+
+#[test]
+#[ignore = "需要全新 EXA_HOST_TEST_DIR 和独占的本机 IPv4 TLS QUIC 时段"]
+fn survival_click_profession_and_planks() {
+    let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").expect("设置全新隔离目录"));
+    assert!(root.is_absolute());
+    let mut d = Driver::new(&["--singleplayer", "--survival"]);
+    for _ in 0..2 {
+        let output = d.menu.run(&d.ctx, RawInput::default(), &d.game.frame());
+        output.full.drop_without_applying_deltas();
+        let _ = d.game.menu_presented();
+    }
+    wait(&mut d.game, |g| {
+        let f = g.frame();
+        f.flow == Flow::World
+            && f.connected
+            && f.local_running
+            && f.world.body.grounded
+            && g.craft_state().owner.is_some()
+    });
+    harvest(&mut d.game);
+    d.open_craft();
+    let rows = d.game.craft_catalog().unwrap();
+    assert_eq!(rows.len(), 38);
+    assert_eq!(rows.iter().filter(|r| Tab::of(r) == Tab::Make).count(), 28);
+    let repair = rows
+        .iter()
+        .find(|r| r.id == "exa:repair_crowbar_small")
+        .unwrap();
+    assert!(repair.targets[0].prepare.is_err());
+    assert!(rows.iter().find(|r| r.id == SAW).unwrap().prepare.is_some());
+    let _ = d.click(Button::Tab(Tab::Skills));
+    d.idle();
+    let choose = d.game.craft_state().skills[0].select.unwrap();
+    let out = d.click(Button::Choose(choose));
+    assert!(out.request.is_none());
+    d.idle();
+    assert_eq!(d.game.craft_state().pending_id, None);
+    assert_eq!(d.page.controls.focus, Some(Button::Undo));
+    let _ = d.click(Button::Undo);
+    d.idle();
+    let _ = d.click(Button::Choose(choose));
+    d.idle();
+    d.submit(Button::Confirm(choose));
+    let id = d.game.craft_state().pending_id.unwrap();
+    receipt(&mut d.game, id, Event::Profession);
+    let v = d.game.craft_state();
+    assert_eq!(
+        v.owner.unwrap().progression.profession(),
+        Some(Profession::Carpenter)
+    );
+    assert_eq!(v.skills[0].xp, 10);
+    assert!(v.skills.iter().all(|s| s.select.is_none()));
+    d.idle();
+    let _ = d.click(Button::Tab(Tab::Make));
+    d.idle();
+
+    let _ = d.prepare_plank();
+    let undo = d.game.craft_state().selection.unwrap().clear;
+    d.submit(Button::Clear(undo));
+    assert!(d.game.craft_state().selection.is_none());
+    // 模拟两帧间收到库存变化。释放旧按钮不得对刷新后的页面生效。
+    let start = d.prepare_plank();
+    let point = d.press(Button::Confirm(start));
+    let revision = d.game.frame().world.inventory.revision;
+    let quick = d
+        .game
+        .inventory()
+        .unwrap()
+        .click(
+            exa_native_client::inventory::Slot::Player(0),
+            exa_native_client::inventory::Click::Quick,
+        )
+        .unwrap();
+    let change = d
+        .game
+        .dispatch(d.game.frame().scope, Command::Inventory(quick));
+    assert_eq!(change.dispatch, Some(Ok(())));
+    wait(&mut d.game, |g| {
+        g.frame().world.inventory.revision > revision
+    });
+    let released = d.draw(vec![pointer(point, false)]);
+    assert!(released.request.is_none() && released.cue.is_none());
+    assert!(d.game.craft_state().selection.is_none());
+    d.idle();
+    let start = d.prepare_plank();
+    let old = d.click(Button::Confirm(start)).request.unwrap();
+    let _ = d.game.focus(false);
+    d.page.reset();
+    let _ = d.game.set_ui(controller::Ui::default());
+    let _ = d.game.focus(true);
+    d.open_craft();
+    assert_eq!(
+        old.dispatch(&mut d.page, &mut d.game).dispatch,
+        Some(Err(CommandError::Stale))
+    );
+    assert_eq!(d.game.craft_state().pending_id, None);
+
+    let start = d.prepare_plank();
+    d.submit(Button::Confirm(start));
+    let id = d.game.craft_state().pending_id.unwrap();
+    receipt(&mut d.game, id, Event::Started);
+    d.idle();
+    let cancel = d.game.craft_state().cancel.unwrap();
+    d.submit(Button::Cancel(cancel));
+    let id = d.game.craft_state().pending_id.unwrap();
+    receipt(&mut d.game, id, Event::Interrupted);
+    assert_eq!(count(&d.game, PINE), 1);
+    d.idle();
+    let start = d.prepare_plank();
+    d.submit(Button::Confirm(start));
+    let id = d.game.craft_state().pending_id.unwrap();
+    let close = d.key(Key::Tab, false, egui::Key::Tab);
+    assert_eq!(close.ui, Some(controller::Ui::default()));
+    let _ = d.game.set_ui(close.ui.unwrap());
+    receipt(&mut d.game, id, Event::Started);
+    receipt(&mut d.game, id, Event::Completed);
+    assert_eq!((count(&d.game, PINE), count(&d.game, "exa:plank")), (0, 4));
+    assert_eq!(d.game.craft_state().skills[0].xp, 12);
+    d.open_craft();
+    let slash = d.key(Key::Slash, false, egui::Key::Slash);
+    assert_eq!(slash.slash, Some(d.game.frame().scope));
+    assert!(slash.cue.is_none() && slash.request.is_none());
+    let journal = d
+        .hud
+        .open(&d.game.frame(), slash.scope, hud::Open::Slash)
+        .unwrap();
+    assert_eq!(journal.panel, Panel::Journal);
+    let _ = d.game.set_ui(journal);
+    eprintln!("收起后完成制板，松木 1 → 0，木板 0 → 4，木工经验 10 → 12，斜杠转交日志");
+    let _ = d.game.request_exit();
+    wait(&mut d.game, |g| {
+        g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
+    });
+}

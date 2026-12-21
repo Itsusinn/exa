@@ -1,0 +1,382 @@
+//! 随身制作。进入时 set_ui(Crafting::ui())，离开、失焦时 reset。
+//! 意图来自 Controller::event。begin 一次，show 可重入，finish 后才提交一次。
+use crate::theme;
+use egui::{Context, RawInput, Rect, Ui};
+use exa_native_client::{
+    audio::Cue,
+    controller::{self, Effects, Intent},
+    crafting::{Action, Event, Recipe, View},
+    input::{self, Direction, Focus, Panel},
+    Command, CommandError, Controller, Flow, Frame, Scope,
+};
+use exa_protocol::{RecipeOperation, RecipeOutput};
+
+mod controls;
+mod details;
+#[cfg(test)]
+mod tests;
+
+use controls::{Controls, Drawing};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Make,
+    Dismantle,
+    Repair,
+    Skills,
+}
+
+impl Tab {
+    fn of(row: &Recipe) -> Self {
+        match row.operation {
+            RecipeOperation::Craft { .. } => Self::Make,
+            RecipeOperation::Dismantle { .. } => Self::Dismantle,
+            RecipeOperation::Repair { .. } => Self::Repair,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Make => "制作",
+            Self::Dismantle => "拆解",
+            Self::Repair => "修理",
+            Self::Skills => "职业与技能",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Button {
+    Leave(Panel),
+    Tab(Tab),
+    Row(usize),
+    List,
+    Target(u8, Action),
+    Choose(Action),
+    Undo,
+    Prepare(Action),
+    Clear(Action),
+    Confirm(Action),
+    Cancel(Action),
+}
+
+#[derive(Default)]
+pub struct Crafting {
+    epoch: u64,
+    scope: Option<Scope>,
+    tab: Tab,
+    row: Option<usize>,
+    target: Option<(u8, Action)>,
+    profession: Option<Action>,
+    prepared: Option<Action>,
+    controls: Controls,
+    notice: String,
+    job: Option<(u64, String)>,
+}
+
+#[must_use]
+pub struct Output {
+    pub scope: Scope,
+    pub ui: Option<controller::Ui>,
+    /// 交给 Hud::open 使用原作用域打开命令输入框，再同步返回的 Ui。
+    pub slash: Option<Scope>,
+    pub cue: Option<Cue>,
+    pub request: Option<Request>,
+    pub error: Option<CommandError>,
+    pub consumed: bool,
+}
+
+#[must_use]
+pub struct Request {
+    epoch: u64,
+    scope: Scope,
+    action: Action,
+}
+
+impl Request {
+    pub fn action(&self) -> Action {
+        self.action
+    }
+
+    /// 只在 run_with 结束后消费。具体拒绝原因也会在下次绘制时显示。
+    pub fn dispatch(self, page: &mut Crafting, game: &mut Controller) -> Effects<'static> {
+        if page.epoch != self.epoch
+            || page.scope != Some(self.scope)
+            || game.frame().scope != self.scope
+        {
+            return Effects {
+                dispatch: Some(Err(CommandError::Stale)),
+                ..Default::default()
+            };
+        }
+        let result = game.dispatch(self.scope, Command::Craft(self.action));
+        if let Some(Err(error)) = &result.dispatch {
+            page.notice = match error {
+                CommandError::Craft(reason) => reason.to_string(),
+                _ => "操作已失效，请重新核对。".into(),
+            };
+            page.controls.top(false);
+        }
+        result
+    }
+}
+
+struct Book<'a> {
+    frame: Frame<'a>,
+    state: View<'a>,
+    rows: &'a [Recipe],
+}
+
+#[must_use]
+pub struct Pass<'a> {
+    page: &'a mut Crafting,
+    book: Book<'a>,
+    sound: bool,
+    close: bool,
+    drawn: Option<Drawing>,
+}
+
+impl Crafting {
+    pub fn ui() -> controller::Ui {
+        controller::Ui {
+            panel: Panel::Craft,
+            focus: Focus::Control,
+            ..Default::default()
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self {
+            epoch: self.epoch.wrapping_add(1),
+            ..Default::default()
+        };
+    }
+
+    /// 在制作页逐条送入。其他面板的事件或已由库存处理的意图不会重放。
+    pub fn intent(&mut self, intent: &Intent<'_>) -> bool {
+        use input::Command as Key;
+        if intent.inventory.is_some() || self.scope != Some(intent.scope) {
+            return false;
+        }
+        let c = &mut self.controls;
+        match intent.command {
+            Key::Cycle { backwards } => c.cycle(backwards),
+            Key::Navigate(direction) => {
+                c.cycle(matches!(direction, Direction::Left | Direction::Up))
+            }
+            Key::Page { backwards } => c.page(backwards),
+            Key::Activate => c.activate(),
+            Key::Open(Panel::Inventory) => c.leave(Panel::Inventory),
+            Key::Close(Panel::Craft) => c.leave(Panel::None),
+            Key::StartCommand => c.leave(Panel::Journal),
+            _ => return false,
+        }
+        true
+    }
+
+    /// 只在制作页调用，先完成 set_ui，再取本页 scope。
+    pub fn begin<'a>(
+        &'a mut self,
+        game: &'a Controller,
+        raw: &mut RawInput,
+        ui_sound: bool,
+    ) -> Pass<'a> {
+        let frame = game.frame();
+        let state = game.craft_state();
+        let rows = game.craft_catalog().unwrap_or_default();
+        let close = !raw.focused
+            || frame.flow != Flow::World
+            || !frame.connected
+            || frame.world.dead()
+            || frame.seat_pending
+            || state.owner.is_none()
+            || self.scope.is_some_and(|s| s != frame.scope);
+        if close {
+            self.reset();
+            raw.events.clear();
+        } else {
+            let opening = self.scope.replace(frame.scope).is_none();
+            if opening {
+                raw.events.clear();
+                self.controls.top(true);
+                self.controls.list = state.owner.is_some_and(|o| o.active.is_none());
+            }
+            let ticket = state.selection.as_ref().map(|s| s.start);
+            if self.prepared.is_some() && self.prepared != ticket {
+                self.expired();
+            }
+            self.prepared = ticket;
+            if let Some(selection) = &state.selection {
+                if self
+                    .controls
+                    .focus
+                    .is_some_and(|b| matches!(b, Button::Prepare(_)))
+                {
+                    self.controls.focus = Some(Button::Clear(selection.clear));
+                }
+            }
+            let active = state.owner.and_then(|o| o.active.as_ref());
+            if let Some(job) = active {
+                if let Some(index) = rows.iter().position(|r| r.id == job.recipe_id) {
+                    if opening {
+                        self.tab = Tab::of(&rows[index]);
+                        self.row = Some(index);
+                    }
+                    self.job = Some((job.action_id, details::title(&frame, &rows[index])));
+                }
+            }
+            if self
+                .profession
+                .is_some_and(|a| !state.skills.iter().any(|s| s.select == Some(a)))
+            {
+                self.profession = None;
+                self.expired();
+            }
+            if self.row.is_none() {
+                self.row = rows.iter().position(|r| Tab::of(r) == self.tab);
+            }
+            if let Some((slot, action)) = self.target {
+                let valid = self.row.and_then(|i| rows.get(i)).is_some_and(|r| {
+                    r.targets
+                        .iter()
+                        .any(|t| t.item.slot == slot && t.prepare == Ok(action))
+                });
+                if !valid {
+                    self.target = None;
+                    self.expired();
+                }
+            }
+            self.controls.input(raw);
+        }
+        Pass {
+            page: self,
+            book: Book { frame, state, rows },
+            sound: ui_sound,
+            close,
+            drawn: None,
+        }
+    }
+
+    fn expired(&mut self) {
+        self.notice = "物品或角色状态已变化，请重新选择。".into();
+        self.controls.top(false);
+    }
+}
+
+impl Pass<'_> {
+    /// 使用 HUD 留出的矩形。所有遍次只收集控件和命中结果。
+    pub fn show(&mut self, ui: &mut Ui, body: Rect) {
+        let rect = body.intersect(ui.clip_rect());
+        if self.close || !rect.is_positive() {
+            return;
+        }
+        let mut draw = Drawing::new(self.page);
+        draw.layout(ui, rect, self.page, &self.book);
+        if let Some(first) = &self.drawn {
+            draw.click = first.click;
+        }
+        self.drawn = Some(draw);
+    }
+
+    pub fn finish(self, ctx: &Context) -> Output {
+        let scope = self.book.state.scope;
+        let mut out = Output {
+            scope,
+            consumed: true,
+            ui: None,
+            slash: None,
+            cue: None,
+            request: None,
+            error: None,
+        };
+        if self.close {
+            out.ui = Some(controller::Ui::default());
+            out.error = Some(CommandError::Unavailable);
+            return out;
+        }
+        let p = self.page;
+        let Some(draw) = self.drawn else {
+            p.controls = Controls::default();
+            return out;
+        };
+        let Some(button) = p.controls.finish(draw) else {
+            return out;
+        };
+        out.cue = self.sound.then_some(Cue::Click);
+        ctx.request_repaint();
+        p.notice.clear();
+        let clear = self.book.state.selection.as_ref().map(|s| s.clear);
+        let action = match button {
+            Button::Leave(panel) => {
+                if panel == Panel::Journal {
+                    out.slash = Some(scope);
+                    out.cue = None;
+                } else {
+                    out.ui = Some(controller::Ui {
+                        panel,
+                        ..Default::default()
+                    });
+                }
+                p.reset();
+                return out;
+            }
+            Button::Tab(tab) => {
+                p.tab = tab;
+                p.row = None;
+                p.target = None;
+                p.profession = None;
+                p.controls.list = tab != Tab::Skills;
+                p.controls.top(true);
+                clear
+            }
+            Button::List => {
+                p.controls.list = true;
+                p.target = None;
+                p.controls.top(true);
+                clear
+            }
+            Button::Row(i) => {
+                p.row = Some(i);
+                p.target = None;
+                p.controls.list = false;
+                p.controls.top(false);
+                clear
+            }
+            Button::Target(slot, action) => {
+                p.target = Some((slot, action));
+                None
+            }
+            Button::Choose(action) => {
+                p.profession = Some(action);
+                p.controls.focus = Some(Button::Undo);
+                p.controls.top(false);
+                None
+            }
+            Button::Undo => {
+                p.profession = None;
+                None
+            }
+            Button::Prepare(action) => {
+                p.controls.top(false);
+                Some(action)
+            }
+            Button::Clear(action) => Some(action),
+            Button::Cancel(action) | Button::Confirm(action) => {
+                p.profession = None;
+                p.target = None;
+                p.controls.top(false);
+                Some(action)
+            }
+        };
+        out.request = action.map(|action| Request {
+            epoch: p.epoch,
+            scope,
+            action,
+        });
+        if action.is_some() {
+            p.prepared = None;
+        }
+        out
+    }
+}
