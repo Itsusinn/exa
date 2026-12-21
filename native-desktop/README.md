@@ -79,9 +79,22 @@ V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面�
 - `Status::environment` 在每次控制器更新后调用一次，返回同一帧可借用的天气投影。主线程按设备速率预混最多 50 毫秒，回调只读有界队列，下溢补静音，上溢丢弃超出的新帧。已交给系统的缓冲无法撤回。伤害和快捷栏提示从同一角色的相邻快照生成，HUD 无需重复发送。背包、拖放和制作的点击提示由面板提供。点击声只说明操作已被界面接收，物品和行动结果以服务器回显为准。
 - 虚拟输入、截图、`window-check` 和普通测试仅用内存输出。单独验证默认输出时，在临时进程中显式设置 `EXA_TEST_SILENT_OUTPUT=1`，执行 `cargo +stable test --locked --jobs 2 -p exa-desktop --features desktop --bin exa sound::device::silent_default_output -- --exact --ignored --nocapture`。此专项只送数字静音，检查回调推进与释放。无设备时记为未验证。内存 PCM 和静音专项均不能证明实窗听感。
 
+## 生存供电供水检查
+
+瞄准发电机按 E，在检查页选中随身燃料格，再点「装入」。启动净水器后还要检查供电状态。领取饮用水时先选份数，库存不足会拒绝整批。弃置燃料和排空原水会造成永久损耗，确认前可取消。小窗口用 PgUp、PgDn 翻页，在「展开详情」中核对原水和内能。
+
+[桌面检查页回环](src/ui/world/inspection/tests/utility.rs)使用虚拟键鼠和 egui 的 CPU 布局。只在独占本机 IPv4 回环时，从仓库根目录串行执行。先运行第一条并确认恰好一项通过。将本轮输出的 `UTILITY_FIXTURE` 小写 UUID 设为 `EXA_UTILITY_FIXTURE`，将 `EXA_HOST_TEST_DIR` 设为本树 `target/m8i2-host-<同一 UUID>` 的绝对路径，目录须尚未创建。再运行第二条。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::utility_bridge_fixture -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::inspection::tests::utility::survival_utility_ui -- --exact --ignored --test-threads=1 --nocapture
+```
+
+夹具在 `target/r6-d2-validation/quic/<UUID>`，一旦写入 `started` 即不可复用，失败保留原目录。核对第 12 格煤、满批拒绝、领取三份、两次损耗确认、八笔本人回执、两次停服释放锁及同身份重开。此项不覆盖建站、双人争用、实窗和物理设备。
+
 ## 事件与绘制
 
-- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵回环只验证虚拟输入、桌面布局与权威回读，生存供能、双人争用和实窗仍待联验。
+- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵和生存供电供水回环均已用虚拟输入验证桌面布局与权威回读。生存场景另核对了八笔本人回执和保存重开。生存建站、双人争用及供电供水实窗仍待联验。
 - [建造规格](src/ui/world/build.rs)沿用世界面板的输入、HUD 留区和呈现后派发。数字框只切换平台文本输入，控制器始终保留本页作用域。导入使用启动时的 `Paths`，每次成功呈现后先处理离页，再尝试接收结果。离页帧未呈现时，保留尺寸和已受理的导入，下一批输入前清除旧按下和未派发的请求。实窗复核时可在 `App::presented` 前后对照面板、捕获状态及 `Controller::industry()` 的 `tank`、`column`、`preview.blocked`、`quantity` 和 `route`，另从权威快照核对已建设备的位置与规格。
 - `main.rs` 通过 winit 的 `ApplicationHandler` 运行。`Clock` 合并重绘与定时唤醒，每次给 `Controller::tick` 一份实际间隔。窗口最高调度频率 120 Hz，最小化和零尺寸时约每 33 毫秒继续轮询。30 Hz 模拟、预测和纠正保留在共享逻辑。
 - `ui/input.rs` 将绝对指针、滚动和客户区按同一倍率换算。文本仅在编辑焦点下接受，组合期间处理预编辑与提交，抑制同批重复字符。`keys.rs` 区分世界操作的物理键和布局键。菜单优先消费整批输入，控制器仍收到释放。失焦清除按键、拖动和组合输入。

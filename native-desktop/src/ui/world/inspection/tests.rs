@@ -11,6 +11,7 @@ use winit::{
 };
 
 mod online;
+mod utility;
 
 // winit 的 KeyEvent 有私有字段。与普通入口相同，先收集界面事件，再路由物理键。
 fn key(d: &mut Driver, key: Key, synthetic: bool) {
