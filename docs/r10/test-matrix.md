@@ -352,7 +352,7 @@ git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev
 
 ### 已有原生证据与缺项
 
-截至 M9q，Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提交对应各自实测时的代码，后续改动仍需回归。按[原生桌面手册](../../native-desktop/README.md)的同名小节设置新编号，具体测试名、命令和检查顺序见各节。证据目录均相对于本树 `target/`，不随 Git 分发。以下每行只覆盖列出的行为，没有一行据此批准旧脚本退役。
+截至 M9t，Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提交对应各自实测时的代码，后续改动仍需回归。按[原生桌面手册](../../native-desktop/README.md)的同名小节设置新编号，具体测试名、命令和检查顺序见各节。证据目录均相对于本树 `target/`，不随 Git 分发。以下每行只覆盖列出的行为，没有一行据此批准旧脚本退役。
 
 | 范围与版本 | 已观察到的行为 | 证据与未覆盖部分 |
 | --- | --- | --- |
@@ -364,6 +364,8 @@ git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev
 | 争料、修理和新档制作 `98669fe` 至 `aa96a66` | 两名胜者分轮争用、断线取消及并行制修。另档核先后搜刮、储物和拆解 | `m9m-bench-1797889777936`、`m9n-salvage-1797890456462`、`m9o-skill-1797890959671`。先后搜刮未验证同时在线，均缺实窗 |
 | [生存脚本](../../godot/tests/survival.gd) 98–178 行，`a01b9c1` | [natural_provisions](../../native-desktop/src/ui/world/tests/station/drive/provisions.rs) 核 K、U、背包点击、两种 H、Z、菜单拦截和跳跃。停服后核库存与冷却 | `m9p-needs-1797891641203`。背包和暂停菜单关闭后均要求首击重新捕获。未复现原截图及后续战斗 |
 | 同脚本 179–203 行，`704d7a9` | [cold_shelter](../../native-desktop/src/ui/world/tests/station/drive/provisions/shelter.rs) 核雪地封顶、受寒、回血与拆顶。V7 开关分档。两轮分别用[停服审计](../../server/src/voxel/personal/tests/workshop/audit.rs)复读 | `m9q-thermal-1797891928593`。原三面墙布置，原生档另用新身份和默认扩展种子。未验实窗天气 |
+| 同脚本 235–390 行，`3e2fb8f` 和 `48195cb` | [急救](../../native-desktop/src/ui/world/tests/station/drive/provisions/aid.rs)核敌人伤害、取消、跳跃打断、单份耗材和恢复。[继任](../../native-desktop/src/ui/world/tests/station/drive/provisions/aid/legacy.rs)核死亡后重开、旧追踪票据失效、重复确认、回程近战磨损和遗物取回 | `m9r-aid-1797892255204`、`m9s-succession-1797892607276`。单人虚拟输入和存档。缺死亡时音画清理与实窗截图 |
+| R7 地面物品，`122b47a` | [两端回环](../../native-desktop/src/ui/world/tests/station/workshop/drops.rs)逐项核权威发布、分组、单件索引和两人背包。1026 → 1025 → 1024、十万 → 99999，各含重连、独立服重启及两次[停服审计](../../server/src/voxel/personal/tests/workshop/drops.rs) | `m9t-drops-1797892905265`。四高度、两旧名、最大 u32 编号。CPU 投影与本机网络，不覆盖真实 GPU 上传、帧率和弱网 |
 
 ### 仍需逐项对照
 
