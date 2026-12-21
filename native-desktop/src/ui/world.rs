@@ -13,6 +13,7 @@ use exa_native_ui::{
 };
 use winit::event::WindowEvent;
 
+mod frontier;
 mod panels;
 pub(crate) use panels::Request;
 
@@ -23,6 +24,7 @@ mod tests;
 pub(super) struct World {
     hud: Hud,
     panels: panels::Panels,
+    frontier: frontier::Page,
     pub(super) ui: Ui,
     scope: Option<Scope>,
     owner: Option<(u64, Option<u64>, u32, u32)>,
@@ -49,12 +51,18 @@ impl Status {
         let invalid = owner.is_none()
             || owner != self.world.owner
             || frame.world.dead()
-            || frame.seat_pending
+            || frame.seat_pending && panel != Panel::Frontier
             || !frame.connected && !frame.demo;
         self.world.owner = owner;
         let changed = self.world.scope.is_some() && self.world.scope != scope;
+        let changed = if panel == Panel::Frontier {
+            self.world.frontier.invalidated(frame.seat_pending, changed)
+        } else {
+            changed
+        };
         if self.world.panel_active() && (invalid || changed || !self.focused) {
             self.world.panels.reset();
+            self.world.frontier.reset();
             // 失焦保留普通背包和身体页，身份或座位变化时仍须关闭。
             let keep = !invalid && !self.focused && matches!(panel, Panel::Inventory | Panel::Body);
             if scope.is_some() && panel != Panel::None && !keep {

@@ -9,7 +9,7 @@ use exa_native_client::{
 };
 use exa_native_ui::{
     crafting::{self, Crafting},
-    egui,
+    egui, frontier,
     hud::{self, Open, View},
     inventory, Output,
 };
@@ -30,6 +30,7 @@ pub(crate) enum Request {
     Hud(hud::Request),
     Items(inventory::Request),
     Craft(crafting::Request),
+    Frontier(frontier::Request),
 }
 
 impl Request {
@@ -38,12 +39,13 @@ impl Request {
             Self::Hud(r) => r.dispatch(&mut world.hud, game),
             Self::Items(r) => r.dispatch(&mut world.panels.items, game),
             Self::Craft(r) => r.dispatch(&mut world.panels.craft, game),
+            Self::Frontier(r) => r.dispatch(&mut world.frontier.ui, game),
         }
     }
 }
 
 fn owns(panel: Panel) -> bool {
-    inventory::owns(panel) || panel == Panel::Craft
+    inventory::owns(panel) || matches!(panel, Panel::Craft | Panel::Frontier)
 }
 
 impl World {
@@ -54,6 +56,9 @@ impl World {
     // 切页由 set_ui 换作用域。其他作用域变化来自失焦、换代或会话边界。
     pub(super) fn page(&mut self, ui: Ui) {
         self.panels.reset();
+        if self.ui.panel == Panel::Frontier {
+            self.frontier.reset();
+        }
         self.ui = ui;
         self.scope = None;
     }
@@ -97,6 +102,10 @@ impl Status {
             return None;
         }
         let panel = self.world.ui.panel;
+        if panel == Panel::Frontier {
+            self.world.frontier.intent(&intent);
+            return None;
+        }
         let panels = &mut self.world.panels;
         let scope = intent.scope;
         if panel == Panel::Craft {
@@ -156,6 +165,8 @@ impl Status {
             .then(|| panels.items.begin(game, panel, &mut raw, sound));
         let mut craft =
             (available && panel == Panel::Craft).then(|| panels.craft.begin(game, &mut raw, sound));
+        let mut frontier = (available && panel == Panel::Frontier)
+            .then(|| self.world.frontier.ui.begin(frame, &mut raw, sound));
         let panel = items.as_ref().map_or(panel, inventory::Pass::panel);
         let mut view = View::new(game, panel, &self.file.values);
         if matches!(view.target, Some(Target::Equipment { .. })) {
@@ -164,6 +175,7 @@ impl Status {
                 invalid: true,
             });
         }
+        super::frontier::hint(frame, &mut view);
         let mut hud = self.world.hud.begin(&self.context, frame, &mut raw, view);
         let mut output = self.menu.run_with(&self.context, raw, frame, |ui| {
             if let Some(body) = hud.show(ui) {
@@ -171,12 +183,15 @@ impl Status {
                     page.show(ui, body);
                 } else if let Some(page) = &mut craft {
                     page.show(ui, body);
+                } else if let Some(page) = &mut frontier {
+                    page.show(ui, body);
                 }
             }
         });
         let hud = hud.finish(&self.context);
         let items = items.map(inventory::Pass::finish);
         let craft = craft.map(|page| page.finish(&self.context));
+        let frontier = frontier.map(|page| page.finish(&self.context));
         let accept = !output.consumed && !hud.consumed;
         let mut request = hud.request.map(Request::Hud);
         output.ui = hud.ui;
@@ -214,6 +229,15 @@ impl Status {
             output.ui = output.ui.or(result.ui);
             request = request.or(result.request.map(Request::Craft));
             journal = result.slash.map(|scope| (scope, Open::Slash));
+        } else if let Some(result) = frontier.filter(|r| accept && r.scope == frame.scope) {
+            output.consumed |= result.consumed;
+            output.ui = result.ui;
+            if result.error.is_some() {
+                self.warn("车辆或居民操作已失效，请重新核对。".into());
+            } else {
+                output.cue = result.cue.or(self.world.frontier.opening_cue(sound));
+                request = result.request.map(Request::Frontier);
+            }
         }
         if let Some((scope, how)) = journal {
             output.ui = self.world.hud.open(frame, scope, how);

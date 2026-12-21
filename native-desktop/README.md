@@ -1,6 +1,6 @@
 # exa 原生窗口
 
-这里是 Windows 原生客户端的开发入口。可以用中文首页或命令行进入世界。首页、单人、多人和设置页共用独立河谷，浏览菜单不会加载存档或开服。关闭「界面动效与受伤提示」可让水面静止。游戏内打开菜单和设置时，身后的世界继续运行。工业、车辆与居民面板和实体模型仍待接入。日常游玩和对照验收继续使用[现有客户端](../README.md)。
+这里是 Windows 原生客户端的开发入口。可以用中文首页或命令行进入世界。首页、单人、多人和设置页共用独立河谷，浏览菜单不会加载存档或开服。关闭「界面动效与受伤提示」可让水面静止。游戏内打开菜单和设置时，身后的世界继续运行。工业面板和三维角色、车辆模型仍待接入。日常游玩和对照验收继续使用[现有客户端](../README.md)。
 
 ## 进入游戏
 
@@ -23,6 +23,10 @@ cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin ex
 进入世界后左击画面控制视角，首击不采掘。WASD 走动，空格跳跃，Esc 释放鼠标并打开游戏菜单。菜单内世界继续运行，可以调整设置、返回首页或退出。继续游戏和恢复焦点后都要重新左击。在线支持左右键编辑、滚轮或数字键选格、F 近战和 G 拾取。生存快捷键 U、H、K、Z 使用控制器采样时生成的操作。瞄准箱子或储物家具按 E，等待服务器确认后存取。若准星先命中工业设备，当前会提示检查功能尚未接入。
 
 画面显示生命、快捷栏、交互提示和生存警告。光标自由时，点击这些读数不会开始控制视角。**按 Tab 打开背包**。可以拖放物品，或用方向键选格，Enter 选取或放入，空格相当于右键，Shift + Enter 快移。Esc 先取消选择，再关面板。关闭后左击世界继续控制。
+
+生存模式下，控制视角时按 **V** 打开「车辆与居民」。准星提示车辆或居民时，可检查车辆或与居民交谈。无需瞄准也能查看声望、刷新委托首页和翻页。用滚轮查看列表，Tab、Shift + Tab 或方向键移动焦点，Enter 或空格确认。车辆、居民和追踪各自显示服务器回执。上下车时请等待座位确认。
+
+V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面板。想结束当前访问时，点「结束检查」或「结束对话」。已发出的请求可以在收起后完成，再次按 V 可查看结果。
 
 生存模式下，在背包按 B 查看身体状况，方向键选部位，Enter 使用绷带处理流血或取消包扎。按 B 回到背包，再按 C 打开随身制作。用 F6 或 Shift + F6 切换焦点，PgUp / PgDn 翻页，Enter 操作。核对材料、工具和目标后再确认制作。「职业与技能」中每代只能确认一次职业。C 返回背包，Tab 或 Esc 收起制作。切出窗口会清除选择和未提交的操作，已开工的行动继续由服务器处理。
 
@@ -49,11 +53,13 @@ cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin ex
 - `gpu.rs` 没有世界相机时按需创建[河谷](../native-renderer/src/landscape.rs)，在当前 sRGB 表面绘制。菜单切页复用场景，窗口尺寸变化时重建相关附件，进入世界即释放河谷资源。世界相机始终优先。河谷采用独立时钟和固定光照，不推进游戏时间。
 - `ui/composition.rs` 在同一编码器内将遮罩与文字叠加到河谷或世界，再按需回读。上下文、字形图集和绘制器跨帧复用，取得表面后才布局。空帧仍处理图集增量。多遍布局完成后，`ui/bridge.rs` 只在提交和呈现调用成功后消费一次操作，先处理取消，再计入启动帧。最小化、遮挡跳帧和重绘请求不计入。
 - `Controls::sync_ui` 在焦点变化、事件分派前和每次 tick 后同步菜单与 HUD。HUD 要求关闭记录时立即更新控制器并重新取帧。`Status::layout` 用同一控制器构造当帧视图，菜单和世界共用一次 egui 布局流程。`ui/world/panels.rs` 先准备当前面板，再在 HUD 留出的区域逐遍绘制，结束时只取一次结果。容器请求后和每次 tick 后都用 `inventory::sync` 核对等待、打开和关闭状态。普通选格不重复调用 `set_ui`。`Overlay.request` 随帧移交，呈现成功后由 `Controls::dispatch_world` 用原来源、角色和作用域派发。按键释放仍经控制器处理。
-- 虚拟窗口复核可沿用 `Controls::focus`、`Controls::route` 和内存平台。按键文本沿用菜单驱动的 `Input::key`，控制器按键经 `Controls::translated(event, consumed, synthetic, pointer)` 传入当时的消费状态和合成标记。背包、身体、容器和制作页的按键由控制器解释，指针只操作控件。应在 `Painter::paint` 前查看 `output.full.shapes` 和 `pixels_per_point`，对照 `game.frame()` 的来源、世代、座位等待、连接和作用域，以及 `game.capture()`、`ui.editing()`。CPU 测试用离线模型与只读连接标记检查输入和过期请求。真实聊天回显、死亡继任、双端同步和世界界面实窗效果仍待联验。
+- [车辆与居民](src/ui/world/frontier.rs)通过 `Controls::tick_world` 在每次 tick 后调用一次 `Frontier::observe`，独占读取三路事件。隐藏、打开菜单或跳过绘制时仍继续接收。换座清除旧按钮和输入，失焦或离页调用 `reset`，同一角色的回执仍可查看。实窗复核可在布局前读 `Panel::Frontier`，绘制前定位「收起」「刷新首页」及「追踪 #」文字，呈现后核对 `Request::Frontier` 的原动作和 `feedback().page`，再与私人页的请求号及游标对照。原有生存实窗驱动只验收它指定的页面。
+- 虚拟窗口复核可沿用 `Controls::focus`、`Controls::route` 和内存平台。按键文本沿用菜单驱动的 `Input::key`，控制器按键经 `Controls::translated(event, consumed, synthetic, pointer)` 传入当时的消费状态和合成标记。背包、身体、容器和制作页的按键由控制器解释，指针只操作控件。应在 `Painter::paint` 前查看 `output.full.shapes` 和 `pixels_per_point`，对照 `game.frame()` 的来源、世代、座位等待、连接和作用域，以及 `game.capture()`、`ui.editing()`。CPU 测试用离线模型与只读连接标记检查输入和过期请求。[单人生存实窗验收](../docs/r10/native-world.md)已核对聊天回显、背包和重开。V 页实窗、死亡继任和双端同步仍待联验。
 - `controls.rs` 同步处理光标票据。虚拟输入在控制器和后端入口分别阻断系统光标操作。截图与验收忽略真实键鼠，程序不注入系统输入。
 - `gpu.rs` 获取 Vulkan 表面纹理，用实时地形票据更新生产渲染器，再用插值眼位、即时朝向和视野编码。窗口尺寸取实际物理像素，超时或遮挡时跳过，表面失效时重建。设备故障报告错误并走正常关停。`present` 返回只记为呈现调用，不能推断物理扫描或 GPU 完成。仅截图时复制同帧表面纹理、限时等待提交和映射完成，移除行填充并转换为 sRGB RGBA8。
 - CPU 检查可用 `cargo +stable test --locked --jobs 2 -p exa-desktop --all-features`。这不会创建窗口或设备，不能代替图形、网络、输入和存档实测。
 - 隔离生存回环需独占本地 IPv4 测试时段。将 `EXA_HOST_TEST_DIR` 设为本树 `target` 下尚不存在的绝对目录，父目录须已存在。运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::panels::tests::online::survival_panels -- --exact --ignored --test-threads=1 --nocapture`。通过虚拟键鼠核对拖放前后的工具身份、身体选部位、记录返回、职业确认回执、失焦和箱子发布。此项使用真实 TLS QUIC 和隔离单人服，不创建窗口。
+- V 页回环另用全新 `EXA_HOST_TEST_DIR`，单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::frontier::tests::online::survival_tracking_twice -- --exact --ignored --test-threads=1 --nocapture`。虚拟输入经桌面路由和双遍布局点击两次「刷新首页」，分别在收起后和暂停菜单中等待权威回执。新世界使用空委托页，未覆盖车辆装拆、居民交易、多人竞争或实窗画面。
 
 ## 供隔离启动器使用
 
@@ -87,7 +93,7 @@ cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin ex
 
 ### 单人生存、聊天和重开
 
-客户端验收标记为 `exa-native-world-v1`。仅供配套的 `replay_pair --native-world <新标识>` 在非输入桌面启动固定的 `target/debug/exa.exe`。启动器及实窗图像另行验证。沿用菜单验收的全新运行目录和设备约定，子进程只增加单人生存模式变量，省略菜单模式变量。不要在日常用户目录直接启动验收版。
+客户端验收标记为 `exa-native-world-v1`。仅供配套的 `replay_pair --native-world <新标识>` 在非输入桌面启动固定的 `target/debug/exa.exe`。启动器核验、实窗图像和复跑命令见[单人生存实窗验收](../docs/r10/native-world.md)。沿用菜单验收的全新运行目录和设备约定，子进程只增加单人生存模式变量，省略菜单模式变量。不要在日常用户目录直接启动验收版。
 
 启动器将 HOME、USERPROFILE、APPDATA、LOCALAPPDATA、TEMP、TMP 都指向空白 `user/`。分别将 `EXA_SAVE_PATH`、`EXA_IDENTITY_PATH`、`EXA_CERT_PATH`、`EXA_SETTINGS_PATH`、`EXA_COLUMN_DESIGN_PATH` 设为其中的 `world3d.bin`、`client.uuid`、`cert.der`、`settings.cfg`、`column-design.json`。生存模式直接使用覆盖路径。驱动预先核对目录、重解析点和启动环境，在控制器进入世界前绑定身份。只准菜单启动本机生存模式，默认种子 12345。生产单人服绑定 `127.0.0.1:0`，客户端使用系统分配的临时端口，按本次内存证书校验 TLS，不写证书文件。
 

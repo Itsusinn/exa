@@ -100,6 +100,7 @@ impl Status {
                 Panel::Journal => "行动记录 · Esc 关闭",
                 Panel::Body => "身体状况 · B 返回背包",
                 Panel::Craft => "随身制作 · C 返回背包",
+                Panel::Frontier => "车辆与居民 · V 或 Esc 收起",
                 Panel::Chest => "容器 · Esc 取消选择或关闭",
                 Panel::RequestingChest => "正在打开容器 · Esc 取消",
                 Panel::Inventory => "背包 · Esc 取消选择或关闭",

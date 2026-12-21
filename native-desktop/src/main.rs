@@ -254,9 +254,7 @@ impl App {
         let Some(elapsed) = self.clock.advance(now, drawable) else {
             return Ok(());
         };
-        let effects = self.controls.game.tick(elapsed);
-        self.controls.apply(effects, &pointer);
-        self.controls.sync_ui(&pointer);
+        self.controls.tick_world(elapsed, &pointer);
         self.controls.ui.environment(&self.controls.game, elapsed);
         let f = self.controls.game.frame();
         match shutdown(f.flow, self.closing, f.local_error) {

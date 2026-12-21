@@ -110,6 +110,8 @@ impl Controls {
         if let Some(intent) = effects.intent.and_then(|i| self.ui.panel_intent(i)) {
             if intent.command == Action::Open(Panel::Pause) {
                 self.pause(pointer);
+            } else if intent.command == Action::Open(Panel::Frontier) {
+                self.open_frontier(intent.scope, pointer);
             } else if intent.command == Action::StartCommand {
                 self.journal(intent.scope, Open::Slash, pointer);
             } else if intent.command == Action::Open(Panel::Journal) {
