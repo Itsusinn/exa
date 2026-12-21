@@ -358,6 +358,10 @@ impl Input {
         out
     }
 
+    pub(crate) fn set_slot(&mut self, slot: u8) {
+        self.slot = slot;
+    }
+
     fn select(&mut self, slot: u8) -> Output<'static> {
         self.slot = slot;
         Output {

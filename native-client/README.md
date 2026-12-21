@@ -8,7 +8,7 @@
 
 - 按顺序调用 `focus`、`event` 和 `set_ui`。即使界面已消费按键，也传入释放事件。每次先处理返回的 `Effects` 再分发下一事件。窗口按请求号执行 `Cursor` 并用 `capture_result` 回报，丢失捕获调用 `release`。回放使用 `input::Mode::Virtual`，`--capture` 强制虚拟模式，两者都不请求桌面光标。
 - 左击画面开始控制，第二次左击采掘，右击放置。切换窗口或打开菜单后需重新点击。每显示帧仅调用一次 `Controller::tick`，传入秒数。控制器把按键、即时朝向和 F/G 边沿交给内部 `Host`。用 `camera()` 取得插值眼位、弧度朝向和角度制视野。
-- 采掘、放置和快捷格选择直接交给会话。其余操作见 `Effects::intent`，先处理 `cancel_route`，按当时的作用域和视角交给对应模块。确认面板实际打开后才同步 `Ui`。例如聊天框收到 `SubmitChat` 时用 `dispatch(intent.scope, Command::Chat(text))` 提交草稿，死亡页用显示时的作用域提交 `Command::NewCharacter`。提交结果仅表示本地处理情况，后续权威快照、回执和错误才是操作结果。这里尚未实现面板、截图或操作系统窗口。
+- 采掘、放置、快捷格选择、设备姿态和两点铺管由控制器直接处理。`cancel_route` 只通知界面清除提示，不用再发取消。其余操作见 `Effects::intent`，按当时的作用域和视角交给对应模块。确认面板实际打开后才同步 `Ui`。例如聊天框收到 `SubmitChat` 时用 `dispatch(intent.scope, Command::Chat(text))` 提交草稿，死亡页用显示时的作用域提交 `Command::NewCharacter`。提交结果仅表示本地处理情况，后续权威快照、回执和错误才是操作结果。这里尚未实现面板、截图或操作系统窗口。
 
 ## 物品、容器与生存
 
@@ -60,6 +60,21 @@
 3. HUD 只需读取 `craft_state()`。`pending_id` 表示等待回执，`owner.active` 给出服务端进度，按每秒 30 步显示。`cancel` 可取消已排队或进行中的制作。按 `owner.result.request_id` 和 `event` 一起识别反馈，开工和完成会复用同一个编号。最新事件可能是较早行动的结果，勿用最高已处理编号代替。
 
 给 `EXA_HOST_TEST_DIR` 指定本树 `target` 下的全新目录，运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --lib host::crafting -- --test-threads=1 --nocapture`。隔离单人 IPv4 TLS QUIC 回归从新档采集松木和石块，选择木匠，核对取消、攻击打断、制板、制锤、做椅子、重开后按格拆解。修理使用真实登录目录和临时客户端槽位验证预检与旧票据拒绝，未验证服务端成功修理。双人争料、继任和实窗交互仍按[制作验收](../godot/tests/CRAFTING.md)另测。
+
+## 设备建拆与两点铺管
+
+沙盒输入 `/industry kit` 领取设备。选中设备后按 R 切换姿态，右键建造，左键拆空设备。选中管道按 P 进入铺管模式，右键选空闲接口，等服务端确认起点，再瞄准另一接口右键提交。选定起点后，离它超过 32 米会取消路线。选择终点时，眼睛到接口的距离不得超过 4.5 米。每次最多新铺 32 段。铺管时左键不采掘。Esc、P、切格、失焦或打开面板会撤销草稿，服务端已经铺好的管段会保留。
+
+- 通过 `Controller::industry()` 读取当下的 `Build`。选格等待权威同步、死亡、换座等待和离线时返回 `None`。同批事件逐个处理，`Ui::route_active` 不会覆盖工具状态。换格未入队时返回 `CommandError::Unavailable`，滚轮和 U 键仍使用上次成功入队的格或权威选格，可重新选格。
+- 打开 B 页并同步 `Panel::Build` 后，用 `tank` 和 `industry::capacity_m3` 查看尺寸与有效容量。用 `set_tank` 或 `use_column` 生成显示时的操作，提交给 `Controller::apply_build`。J 页也可应用结构合法的塔设计，工艺结果需另验。取消只丢弃页面草稿。
+- 预览读取 `preview.device`、`blocked` 和 `wire_faces`，按 `industry::equipment_ports` 画接口。实物来自 `frame.world.terrain.equipment`，几何缓存核对会话和 `geometry_revision`。仪表从 `target` 借用设备、储量和读数，E 键的 `Shortcut::Inspect` 须核对设备 ID 与修订。
+- 路线从 `route` 取两端、接头、拐弯、用量与库存。用 `revision` 更新管段，单独刷新端点和提示。等待 `pending` 时不重复提交。`receipt` 保留最近结束的请求编号、操作、保留起点和提示。Session 内部消费原始回执阶段，界面应回读管段位置、接头和库存变化确认结果，不能仅按提示或请求结束判定成功。
+
+本包提供建拆和铺管的控制逻辑。规格页、预览绘制和实窗交互待单独验收。将 `EXA_HOST_TEST_DIR` 设为本树 `target` 下新建的空目录，再运行虚拟输入沙盒回环。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::industry::tests::online::sandbox_build_remove_and_pipe_route -- --exact --ignored --test-threads=1 --nocapture
+```
 
 ## 昼夜、天气与声音
 

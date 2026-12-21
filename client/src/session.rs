@@ -679,11 +679,19 @@ impl Session {
         }
     }
     pub fn inventory(&mut self, command: InventoryCommand) {
-        if let Some(t) = self.connection.transport() {
-            if let Err(e) = t.send(ClientMessage::Inventory(self.life_generation(), command)) {
-                self.model.container_error = e;
-            }
+        self.try_inventory(command);
+    }
+
+    /// 只确认消息已进入当前连接的发送队列，权威背包仍由快照更新。
+    pub fn try_inventory(&mut self, command: InventoryCommand) -> bool {
+        let Some(t) = self.connection.transport() else {
+            return false;
+        };
+        if let Err(e) = t.send(ClientMessage::Inventory(self.life_generation(), command)) {
+            self.model.container_error = e;
+            return false;
         }
+        true
     }
     pub fn container_target(&self, yaw: f32, pitch: f32) -> Option<[i32; 3]> {
         exa_simulation::targeted_container(
@@ -1288,6 +1296,40 @@ mod tests {
             None
         }
     }
+    #[test]
+    fn inventory_reports_queue_rejection_and_allows_explicit_retry() {
+        let mut session = Session::default();
+        let select = |slot| InventoryCommand::Select { slot };
+        assert!(!session.try_inventory(select(2)));
+        assert!(session.model.container_error.is_empty());
+        let peer = fixture::Peer::attach(&mut session);
+        peer.login(&mut session);
+        assert!(session.try_inventory(select(2)));
+        assert!(!session.try_inventory(select(5)));
+        let error = std::mem::take(&mut session.model.container_error);
+        assert!(!error.is_empty());
+        session.inventory(select(7));
+        assert_eq!(session.model.container_error, error);
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Inventory(
+                1,
+                InventoryCommand::Select { slot: 2 }
+            ))
+        ));
+        // 旧错误仍可见，不能据此推断本次入队失败。
+        assert!(session.try_inventory(select(5)));
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Inventory(
+                1,
+                InventoryCommand::Select { slot: 5 }
+            ))
+        ));
+        assert!(peer.outgoing.try_recv().is_err());
+        assert_eq!(session.model.inventory.selected, 0);
+    }
+
     #[test]
     fn need_requests_wait_for_send_and_are_never_replayed() {
         let mut session = Session {

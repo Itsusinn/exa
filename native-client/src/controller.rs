@@ -1,6 +1,6 @@
 //! 窗口和虚拟驱动共用的游戏控制器。按事件顺序立即消费 Effects，每帧只 tick 一次。
 use crate::{
-    crafting,
+    crafting, industry,
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
     inventory::{Chest, Inventory, Shortcut},
     terrain, Command, CommandError, Destination, Flow, Frame, Host, Scope,
@@ -15,6 +15,7 @@ pub struct Ui {
     pub panel: Panel,
     pub focus: Focus,
     pub item_selected: bool,
+    /// 保留旧调用方的结构布局。工具状态只由 Session 决定。
     pub route_active: bool,
 }
 
@@ -56,6 +57,18 @@ pub struct Controller {
 }
 
 impl Controller {
+    pub fn industry(&self) -> Option<industry::Build<'_>> {
+        self.host.industry(self.input.view())
+    }
+
+    /// 规格页只应用本地参数，设备仍须回到世界后右键放置。
+    pub fn apply_build(&mut self, action: industry::Action) -> Result<(), CommandError> {
+        if !self.context.focused || !action.accepts(self.context.panel) {
+            return Err(CommandError::Unavailable);
+        }
+        self.host.apply_build(self.input.view(), action)
+    }
+
     pub fn craft_state(&self) -> crafting::View<'_> {
         self.host.craft_state()
     }
@@ -139,7 +152,6 @@ impl Controller {
         self.context.panel = ui.panel;
         self.context.focus = ui.focus;
         self.context.item_selected = ui.item_selected;
-        self.context.route_active = ui.route_active;
         self.sync()
     }
 
@@ -151,6 +163,8 @@ impl Controller {
     pub fn dispatch(&mut self, scope: Scope, command: Command) -> Effects<'static> {
         let result = if self.context.focused
             && (!matches!(command, Command::Craft(_)) || self.context.panel == Panel::Craft)
+            && (!matches!(command, Command::EditBlock { .. } | Command::SelectSlot(_))
+                || self.capture() == Capture::Captured)
         {
             self.host.dispatch(scope, command)
         } else {
@@ -250,6 +264,7 @@ impl Controller {
         }
         self.context = ctx;
         let out = self.input.sync(ctx);
+        self.host.sync_slot(&mut self.input);
         self.consume(out)
     }
 
@@ -257,6 +272,11 @@ impl Controller {
         use input::Command as Key;
         if out.release_controls {
             self.host.release_inputs();
+        } else if out.cancel_route {
+            self.host.cancel_route();
+        }
+        if self.context.route_active {
+            self.host.sync_route(&mut self.input, &mut self.context);
         }
         let mut effects = Effects {
             cursor: out.cursor,
@@ -267,6 +287,11 @@ impl Controller {
             let scope = self.host.frame().scope;
             let view = self.input.view();
             let action = match command {
+                Key::TogglePipe | Key::PipePoint | Key::Rotate => {
+                    effects.dispatch = Some(self.host.industry_key(view, command));
+                    self.host.sync_route(&mut self.input, &mut self.context);
+                    return effects;
+                }
                 Key::Mine | Key::Place => Command::EditBlock {
                     yaw: view.yaw,
                     pitch: view.pitch,
@@ -286,6 +311,9 @@ impl Controller {
                 }
             };
             effects.dispatch = Some(self.host.dispatch(scope, action));
+            if matches!(command, Key::SelectSlot(_)) {
+                self.host.sync_slot(&mut self.input);
+            }
         }
         effects
     }

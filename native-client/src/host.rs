@@ -11,6 +11,7 @@ use std::{
 };
 
 pub mod crafting;
+pub mod industry;
 pub mod inventory;
 #[cfg(test)]
 mod tests;
@@ -109,6 +110,7 @@ pub enum CommandError {
 pub struct Host {
     session: Session,
     inventory: inventory::State,
+    industry: industry::State,
     crafting: crafting::State,
     terrain: terrain::Terrain,
     movement: Movement,
@@ -243,6 +245,7 @@ impl Host {
     }
 
     fn reset_world(&mut self) {
+        self.industry = industry::State::default();
         self.crafting = crafting::State::default();
         self.inventory = inventory::State::default();
         self.release_controls();
@@ -260,6 +263,7 @@ impl Host {
 
     /// 切入箱子界面时释放按键和捕获，保留刚请求的访问。
     pub(crate) fn release_inputs(&mut self) {
+        self.cancel_route();
         self.crafting.clear();
         self.inventory.clear();
         self.scope = Scope::default();
@@ -291,7 +295,11 @@ impl Host {
         }
         let before = self.boundary();
         let paused = self.seat_pending();
+        let pipe = industry::Request::pending(&self.session);
         self.session.tick();
+        if before.generation == self.session.generation {
+            self.industry.refresh(&self.session, pipe);
+        }
         if self.flow == Flow::Stopping {
             self.finish_stop();
             return;
@@ -388,14 +396,14 @@ impl Host {
             Command::Inventory(action) => return self.submit_inventory(action),
             Command::Craft(action) => return self.submit_craft(action),
             Command::Chat(text) => self.session.chat(text),
-            Command::SelectSlot(slot) => {
-                if usize::from(slot) >= exa_protocol::HOTBAR_SLOTS {
+            Command::SelectSlot(slot) => return self.select_slot(slot),
+            Command::EditBlock { yaw, pitch, place } => {
+                if self.session.pipe_mode()
+                    || !self.industry.selection_ready(&self.session)
+                    || self.session.model.hp <= 0
+                {
                     return Err(Unavailable);
                 }
-                self.session
-                    .inventory(exa_protocol::InventoryCommand::Select { slot });
-            }
-            Command::EditBlock { yaw, pitch, place } => {
                 if !(PlayerInput {
                     yaw,
                     pitch,
