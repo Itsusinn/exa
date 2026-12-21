@@ -73,7 +73,7 @@ fn reopen_participant() -> Result<()> {
     Ok(())
 }
 
-fn ready(r: &mut Run) -> Result<()> {
+pub(super) fn ready(r: &mut Run) -> Result<()> {
     r.wait("Connected survivor", |g| {
         let f = g.frame();
         let w = f.world;

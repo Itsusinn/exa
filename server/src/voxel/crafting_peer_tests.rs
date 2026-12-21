@@ -2,6 +2,7 @@
 //! Supply GODOT_BIN and two distinct hidden host HWNDs (EXA_CRAFT_WID_1/2).
 //! cargo test -p exa-server --lib --jobs 2 voxel::crafting_peer_tests::crafting_graphics -- --ignored --exact --nocapture
 mod launch;
+mod native;
 
 use super::{expedition_tests::rows, *};
 use exa_model::progression::{Profession, Skill};
@@ -38,6 +39,10 @@ struct Fixture {
 }
 
 fn checkpoint(dir: &Path) -> Result<Fixture> {
+    checkpoint_for(dir, ROLES.map(|i| [i; 16]))
+}
+
+fn checkpoint_for(dir: &Path, ids: [[u8; 16]; 2]) -> Result<Fixture> {
     let mut world = VoxelWorld::new(12345)?;
     world.mode = GameMode::Survival;
     let spawn = world.spawn_sites[0];
@@ -86,7 +91,7 @@ fn checkpoint(dir: &Path) -> Result<Fixture> {
     let mut initial = Vec::new();
     let (tx, _rx) = mpsc::channel(128);
     for (role, position) in ROLES.into_iter().zip([feet, second]) {
-        let uuid = [role; 16];
+        let uuid = ids[usize::from(role - 1)];
         fs::write(
             dir.join(format!("{role}.uuid")),
             Uuid::from_bytes(uuid).to_string(),
@@ -115,7 +120,7 @@ fn checkpoint(dir: &Path) -> Result<Fixture> {
         initial.push(rows(&p.inventory));
     }
     let fixture = json!({"chest":chest, "initial":initial, "feet":[feet,second]});
-    println!("CHECKPOINT {fixture}");
+    println!("Checkpoint ready at {chest:?}");
     fs::write(
         dir.join("fixture.json"),
         serde_json::to_vec_pretty(&fixture)?,
@@ -200,8 +205,24 @@ fn overlap(dir: &Path) -> Result<()> {
 }
 
 fn audit(dir: &Path, fixture: &Fixture, phase: &str) -> Result<()> {
+    audit_world(
+        dir,
+        fixture,
+        phase,
+        &dir.join("world3d.bin"),
+        ROLES.map(|role| (format!("Craft{role}"), format!("{role}.uuid"), [role; 16])),
+    )
+}
+
+fn audit_world(
+    dir: &Path,
+    fixture: &Fixture,
+    phase: &str,
+    path: &Path,
+    profiles: [(String, String, [u8; 16]); 2],
+) -> Result<()> {
     overlap(dir)?;
-    let world = VoxelWorld::load(&dir.join("world3d.bin"))?;
+    let world = VoxelWorld::load(path)?;
     assert_eq!(world.mode(), GameMode::Survival);
     assert_eq!(world.world_seed, 12345);
     assert_eq!(world.saved_players.len(), 2);
@@ -226,8 +247,8 @@ fn audit(dir: &Path, fixture: &Fixture, phase: &str) -> Result<()> {
     }
     let mut tools = BTreeSet::new();
     let mut originals = Vec::new();
-    for role in ROLES {
-        let (_, bag) = fixture.original.saved_players[&[role; 16]].restore()?;
+    for (_, _, uuid) in &profiles {
+        let (_, bag) = fixture.original.saved_players[uuid].restore()?;
         for instance in bag.iter().filter_map(|item| item.instance) {
             assert!(tools.insert(instance.uuid));
         }
@@ -235,11 +256,14 @@ fn audit(dir: &Path, fixture: &Fixture, phase: &str) -> Result<()> {
     }
     let mut wins = 0;
     for (role, mut expected) in ROLES.into_iter().zip(originals) {
-        let uuid = [role; 16];
-        let identity = fs::read_to_string(dir.join(format!("{role}.uuid")))?;
-        assert_eq!(Uuid::parse_str(identity.trim())?.into_bytes(), uuid);
+        let (name, file, uuid) = profiles[usize::from(role - 1)].clone();
+        let identity = fs::read_to_string(dir.join(file))?;
+        assert!(
+            Uuid::parse_str(identity.trim())?.into_bytes() == uuid,
+            "Identity mismatch at role {role}"
+        );
         let profile = &world.saved_players[&uuid];
-        assert_eq!(profile.name, format!("Craft{role}"));
+        assert_eq!(profile.name, name);
         let (_, bag) = profile.restore()?;
         let before_death = read(dir, "settled", role)?;
         let won = before_death["won"]
@@ -275,17 +299,21 @@ fn audit(dir: &Path, fixture: &Fixture, phase: &str) -> Result<()> {
         } else {
             wear(&mut expected.slots[4], 28);
         }
-        assert_eq!(settled.slots, expected.slots);
+        assert!(
+            settled.slots == expected.slots,
+            "Settlement mismatch at role {role}"
+        );
         let bonus = if won { 2 } else { 0 };
         let earned = if maker {
             [bonus, 0, 12]
         } else {
             [10 + bonus, 0, 2]
         };
-        assert_eq!(
-            before_death,
-            json!({"slots":rows(&expected),"won":won,"xp":earned,
-            "uuid":identity.trim(),"generation":1,"profession":if maker {"机械师"} else {"木匠"}})
+        let settlement = json!({"slots":rows(&expected),"won":won,"xp":earned,
+            "uuid":identity.trim(),"generation":1,"profession":if maker {"机械师"} else {"木匠"}});
+        assert!(
+            before_death == settlement,
+            "Incorrect settlement report for role {role}"
         );
         if maker {
             let starter = bag.slots[0].as_ref().unwrap();
@@ -295,7 +323,7 @@ fn audit(dir: &Path, fixture: &Fixture, phase: &str) -> Result<()> {
             fresh.slots[1] = Some(stack(RATION, 2));
             fresh.slots[2] = Some(stack(DRINK, 2));
             fresh.slots[8] = Some(stack(BANDAGE, 2));
-            assert_eq!(bag.slots, fresh.slots);
+            assert!(bag.slots == fresh.slots, "Incorrect successor inventory");
         }
         let gen = if maker { 2 } else { 1 };
         let life = survival.lives[&uuid];
@@ -316,11 +344,17 @@ fn audit(dir: &Path, fixture: &Fixture, phase: &str) -> Result<()> {
         assert_eq!(xp, if maker { [0, 10, 0] } else { earned });
         let observed = json!({"slots":rows(&bag),"uuid":identity.trim(),"generation":gen,
             "xp":xp,"profession":if maker {"医护员"} else {"木匠"},"bag":drop.id,"stacks":drop.stacks.len()});
-        assert_eq!(read(dir, "live", role)?, observed);
+        assert!(
+            read(dir, "live", role)? == observed,
+            "Incorrect live report for role {role}"
+        );
         if phase == "reopen" {
-            assert_eq!(read(dir, phase, role)?, observed);
+            assert!(
+                read(dir, phase, role)? == observed,
+                "Incorrect restart report for role {role}"
+            );
         }
-        println!("DISK {phase} role={role} settled={before_death} saved={observed}");
+        println!("Checked {phase} role {role} at generation {gen}, experience {xp:?}");
     }
     assert_eq!((wins, tools.len()), (1, 7));
     Ok(())

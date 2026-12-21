@@ -1,4 +1,5 @@
 //! Replay the survival workshop through production UI dispatch against an independent server.
+mod bench;
 mod contest;
 mod court;
 mod pair;

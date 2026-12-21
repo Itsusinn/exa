@@ -371,6 +371,24 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::zombie
 
 [两端](src/ui/world/tests/station/workshop/court.rs)在本机 TLS QUIC 中以虚拟键鼠聊天、传送和近战。观察端核对横向相差 48 与 49 格时的可见性。攻击端引守卫从第 −25 列追到第 −24 列，双方核对静止无声、追逐时重踏和拖步声部的 PCM 峰值、共同看到的伤害及击杀后停声。两人打开同一工具箱，仅攻击端取走耐久 35 的撬棍。两端分别重连，随后连同服务端重启。[停服审计](../server/src/voxel/zombie_tests.rs)从 `target/m9l-world-<编号>` 读取存档和双方报告，与重新生成的出生记录、容器和物品核对。此项使用内存音频和 CPU 布局，未检查声卡输出或实窗。
 
+### 双进程争料与并行制修
+
+按上节的独立服隔离方式使用全新编号，依次执行以下五条精确命令。每条只跑一次、恰好通过一项。首次审计通过才按同号重开。保留失败现场，重试须从新的夹具开始。
+
+```powershell
+$env:EXA_CRAFT_FIRST = '1'
+$env:EXA_BENCH_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::crafting_peer_tests::native::prepare_bench -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::bench::bench_live -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::crafting_peer_tests::native::audit_live -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::bench::bench_reopen -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::crafting_peer_tests::native::audit_reopen -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[起点](../server/src/voxel/crafting_peer_tests/native.rs)位于 `target/m9m-world-<编号>/initial`，使用生存模式，预置一块石头、两份随身材料与工具，清除附近敌人。编号 1 为机械师，临近脱水，编号 2 为木匠。两人各自以虚拟键鼠在原生桌面进程中打开同一箱子，按下 Shift 点击后都停在修订 0，直到双方提交。可用新的整轮把 `EXA_CRAFT_FIRST` 改为 `2` 或清空。它只调整发送先后，胜负由服务端决定。
+
+[制作测试](src/ui/world/tests/station/workshop/bench.rs)要求只有胜方制成石刀。机械师制撬棍时断开，重连后用原票据尝试开工和取消，超过原完成时刻仍无扣料。之后两人同时制撬棍和小修第 5 格的撬棍。机械师脱水死亡后留下一个遗物包，继任者选为医护员。木匠保留原技能和修理结果。[停服审计](../server/src/voxel/crafting_peer_tests.rs)用双方的世界秒与剩余步数核算必然重叠区间，检查箱子、技能、遗物、背包和七个不同工具身份。此项使用 CPU 界面布局和本机 TLS QUIC，未验收实窗画面。
+
 ### 居民委托、公告与重新连接
 
 沿用工坊的独立服务端构建、隔离环境和单次运行约束。先准备一份未接委托、初始背包和一辆脚踏车。每个命令只运行一项。
