@@ -286,17 +286,25 @@ impl Guard {
             .write(true)
             .open(self.user.join("world3d.bin.lock"))?;
         lock.try_lock().context("停服后世界仍被占用")?;
-        if self.utility {
+        let data = if self.utility {
             let client = fs::File::options()
                 .write(true)
                 .open(self.user.join("client.uuid.lock"))?;
             ensure!(lock.metadata()?.len() == 0 && client.metadata()?.len() == 0);
             client.try_lock().context("停服后身份仍被占用")?;
-        }
-        let mut data = vec![];
-        fs::File::open(self.user.join("world3d.bin"))?
-            .take(1 << 20)
-            .read_to_end(&mut data)?;
+            crate::check::utility::fixture::saved(
+                &self.user,
+                self.identity.as_deref().context("缺少初始身份")?,
+                &lock,
+                &client,
+            )?
+        } else {
+            let mut data = vec![];
+            fs::File::open(self.user.join("world3d.bin"))?
+                .take(1 << 20)
+                .read_to_end(&mut data)?;
+            data
+        };
         ensure!(data.starts_with(b"DNG3D001") && data.len() > 8 && data.len() < 1 << 20);
         ensure!(
             changed == (self.manifest.as_ref() != Some(&data)),

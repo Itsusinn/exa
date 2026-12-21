@@ -152,39 +152,101 @@ fn generation(data: &[u8]) -> Result<&str> {
     Ok(std::str::from_utf8(&first[2..])?)
 }
 
-fn regions(data: &[u8]) -> Result<BTreeSet<String>> {
+#[derive(Clone, Copy)]
+enum Phase {
+    Spawn,
+    Saved,
+}
+
+fn manifest_key(data: &[u8], phase: Phase) -> Result<&str> {
+    let (xs, zs) = match phase {
+        Phase::Spawn => (0_i8..=3, 0_i8..=3),
+        Phase::Saved => (-2_i8..=4, -1_i8..=5),
+    };
+    let count = xs.len() * zs.len();
+    let end = 140 + count * 3;
     ensure!(
-        data.len() >= 140
+        data.len() >= end + 47 + 43
             && data.starts_with(
                 b"DNG3D001\xdc\x00\x10\x1d\x93\x00\xcc\x80\x00\xcd\x30\x39\x90\x90\xd9\x24"
             )
     );
-    let (start, n) = match data[137] {
-        b @ 0x91..=0x9f => (138, usize::from(b - 0x90)),
-        0xdc => (140, usize::from(u16::from_be_bytes([data[138], data[139]]))),
-        _ => anyhow::bail!("初始列清单不符"),
-    };
-    let end = start + 3 * n;
+    let key = generation(data)?;
+    let reference = &data[22..60];
+    let tail = &data[data.len() - 43..];
     ensure!(
-        (1..=1024).contains(&n) && data.get(end + 38..end + 47) == Some(b"\xa8survival".as_slice())
+        &reference[2..] == key.as_bytes()
+            && data[60] == 0xc0
+            && &data[61..99] == reference
+            && &data[99..137] == reference
+            && &data[end..end + 38] == reference
+            && &data[end + 38..end + 47] == b"\xa8survival"
+            && tail[0] == 0x92
+            && &tail[1..39] == reference
+            && tail[39] == 0x93
     );
-    let mut result = BTreeSet::new();
+    ensure!(
+        data[137..140] == [0xdc, 0, count as u8],
+        "生存档列数与阶段不符"
+    );
+    // 每个矩形内不重复且列数已固定，因此初始仅一区，停服后跨两轴覆盖四区。
     let mut columns = BTreeSet::new();
-    for &[tag, x, z] in data[start..end].as_chunks::<3>().0 {
-        let (x, z) = (x as i8, z as i8);
+    for &[tag, x, z] in data[140..end].as_chunks::<3>().0 {
+        let pair = (x as i8, z as i8);
         ensure!(
-            tag == 0x92
-                && columns.insert((x, z))
-                && (-16..16).contains(&x)
-                && (-16..16).contains(&z)
+            tag == 0x92 && xs.contains(&pair.0) && zs.contains(&pair.1) && columns.insert(pair),
+            "生存档列重复或越界"
         );
-        result.insert(format!("{}-{}", x.div_euclid(16), z.div_euclid(16)));
     }
+    Ok(key)
+}
+
+// 固定夹具的 v29 rkyv 索引根。停服后可沿用旧区，逐区引用由启动器独立复核。
+fn index(body: &[u8], key: &str, phase: Phase) -> Result<()> {
+    let (size, count) = match phase {
+        Phase::Spawn => (128, 1_i32),
+        Phase::Saved => (312, 4_i32),
+    };
+    ensure!(body.len() == size && body.starts_with(key.as_bytes()));
+    let root = &body[size - 32..];
     ensure!(
-        result == BTreeSet::from(["-1--1", "-1-0", "0--1", "0-0"].map(String::from)),
-        "供水站初始档必须包含四个区域"
+        root[..8] == 12345_u64.to_le_bytes()
+            && root[15] < 128
+            && root[16..20] == [0xa4, 0, 0, 0]
+            && root[20..24] == (16 - size as i32).to_le_bytes()
+            && root[24..28] == (-24 * (count + 1)).to_le_bytes()
+            && root[28..] == count.to_le_bytes()
     );
-    Ok(result)
+    if matches!(phase, Phase::Spawn) {
+        ensure!(
+            &body[36..72] == key.as_bytes()
+                && body[72..80] == [0; 8]
+                && body[80..84] == [0xa4, 0, 0, 0]
+                && body[84..88] == (-44_i32).to_le_bytes()
+                && u64::from_le_bytes(body[88..96].try_into()?)
+                    <= u64::from_le_bytes(root[8..16].try_into()?)
+        );
+    }
+    Ok(())
+}
+
+pub(in crate::check) fn saved(
+    user: &Path,
+    identity: &[u8],
+    world: &File,
+    client: &File,
+) -> Result<Vec<u8>> {
+    single(world)?;
+    single(client)?;
+    ensure!(read(&user.join("client.uuid"), 36)? == identity);
+    let data = read(&user.join("world3d.bin"), (1 << 20) - 1)?;
+    let key = manifest_key(&data, Phase::Saved)?;
+    let chunks = user.join("world3d.chunks");
+    let _pin = plain(&chunks, true)?;
+    let bytes = read(&chunks.join(format!("{key}.rkyv")), 328)?;
+    ensure!(bytes.starts_with(b"DNGREG01\x38\x01\x00\x00\x00\x00\x00\x00"));
+    index(&bytes[16..], key, Phase::Saved)?;
+    Ok(data)
 }
 
 pub(in crate::check) struct Initial {
@@ -237,35 +299,29 @@ fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
         manifest == read(&user.join("world3d.bin"), (1 << 20) - 1)?,
         "清单不符"
     );
-    let key = generation(&manifest)?;
+    let key = manifest_key(&manifest, Phase::Spawn)?;
     let primary = format!("{key}.rkyv");
-    let expected = regions(&manifest)?;
+    let region = format!("r-0-0-{key}.rkyv");
     let mut budget = 128u64 << 20;
     for (ext, magic) in ARCHIVES {
         let (a, b) = (format!("world.{ext}"), format!("world3d.{ext}"));
         ensure!(src.remove(&a) && dst.remove(&b));
         let (a, b) = (root.join(a), user.join(b));
         let _pins = [plain(&a, true)?, plain(&b, true)?];
-        let files = names(&a, 5)?;
-        ensure!(files == names(&b, 5)? && files.contains(&primary));
-        let mut regions = BTreeSet::new();
+        let mut files = BTreeSet::from([primary.clone()]);
+        if ext == "chunks" {
+            files.insert(region.clone());
+        }
+        ensure!(names(&a, files.len())? == files && names(&b, files.len())? == files);
         for name in files {
-            let header = if name == primary {
-                magic
-            } else {
-                ensure!(ext == "chunks");
-                let region = expected
-                    .iter()
-                    .find(|r| name == format!("r-{r}-{key}.rkyv"))
-                    .context("意外区域")?;
-                ensure!(regions.insert(region));
-                b"DNGCHK01"
-            };
+            let header = if name == primary { magic } else { b"DNGCHK01" };
             let data = read(&a.join(&name), budget.min(32 << 20))?;
             ensure!(data.len() > 16 && data.starts_with(header));
             ensure!(u64::from_le_bytes(data[8..16].try_into()?) == (data.len() - 16) as u64);
             // 玩家归档只存版本和玩家。批次由清单与文件名绑定。
-            if ext == "players" {
+            if ext == "chunks" && name == primary {
+                index(&data[16..], key, Phase::Spawn)?;
+            } else if ext == "players" {
                 let hex = std::str::from_utf8(&identity)?.replace('-', "");
                 let player = u128::from_str_radix(&hex, 16)?.to_be_bytes();
                 ensure!(data[16..].windows(16).filter(|w| *w == player).count() == 1);
@@ -278,7 +334,6 @@ fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
             );
             budget -= data.len() as u64;
         }
-        ensure!(regions.len() == if ext == "chunks" { expected.len() } else { 0 });
     }
     ensure!(src.is_empty() && dst.is_empty());
     Ok(Initial { identity, manifest })
@@ -287,6 +342,125 @@ fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn sample(xs: std::ops::RangeInclusive<i8>, zs: std::ops::RangeInclusive<i8>) -> Vec<u8> {
+        let mut data = b"DNG3D001\xdc\x00\x10\x1d\x93\x00\xcc\x80\x00\xcd\x30\x39\x90\x90".to_vec();
+        let reference = b"\xd9\x2401234567-89ab-4def-8123-456789abcdef";
+        data.extend(reference);
+        data.push(0xc0);
+        data.extend(reference.repeat(2));
+        data.extend([0xdc, 0, (xs.len() * zs.len()) as u8]);
+        for x in xs {
+            for z in zs.clone() {
+                data.extend([0x92, x as u8, z as u8]);
+            }
+        }
+        data.extend(reference);
+        data.extend(b"\xa8survival\x00\x92");
+        data.extend(reference);
+        data.extend([0x93, 0, 0, 0]);
+        data
+    }
+
+    #[test]
+    fn initial_spawn_columns() -> Result<()> {
+        for (data, phase, wrong) in [
+            (sample(0..=3, 0..=3), Phase::Spawn, Phase::Saved),
+            (sample(-2..=4, -1..=5), Phase::Saved, Phase::Spawn),
+        ] {
+            manifest_key(&data, phase)?;
+            assert!(manifest_key(&data, wrong).is_err());
+            for end in 0..data.len() {
+                assert!(manifest_key(&data[..end], phase).is_err());
+            }
+            let mut missing = data.clone();
+            missing.drain(140..143);
+            missing[139] -= 1;
+            assert!(manifest_key(&missing, phase).is_err());
+            let mut duplicate = data.clone();
+            duplicate.copy_within(140..143, 143);
+            assert!(manifest_key(&duplicate, phase).is_err());
+            for pos in [24, 63, 101, 141, 142, data.len() - 40] {
+                let mut bad = data.clone();
+                bad[pos] = 9;
+                assert!(manifest_key(&bad, phase).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    fn spawn_index(id: &str) -> Vec<u8> {
+        let mut body = id.as_bytes().repeat(2);
+        body.extend([0; 8]);
+        body.extend(164_i32.to_le_bytes());
+        body.extend((-44_i32).to_le_bytes());
+        body.extend([0; 8]);
+        body.extend(12345_u64.to_le_bytes());
+        body.extend([0; 8]);
+        for value in [164_i32, -112, -48, 1] {
+            body.extend(value.to_le_bytes());
+        }
+        body
+    }
+
+    #[test]
+    fn reject_wrong_region_generation_pointer_or_phase() -> Result<()> {
+        let id = "01234567-89ab-4def-8123-456789abcdef";
+        let body = spawn_index(id);
+        index(&body, id, Phase::Spawn)?;
+        assert!(index(&body, id, Phase::Saved).is_err());
+        for pos in [0, 36, 72, 76, 80, 84, 88, 96, 112, 116, 120, 124] {
+            let mut bad = body.clone();
+            bad[pos] ^= 1;
+            assert!(index(&bad, id, Phase::Spawn).is_err());
+        }
+        let mut saved = id.as_bytes().repeat(5);
+        saved.resize(184, 0);
+        for (x, z, ptr) in [
+            (-1_i32, -1_i32, -156_i32),
+            (-1, 0, -144),
+            (0, -1, -132),
+            (0, 0, -120),
+        ] {
+            for value in [x, z, 164, ptr, 0, 0] {
+                saved.extend(value.to_le_bytes());
+            }
+        }
+        saved.extend(12345_u64.to_le_bytes());
+        saved.extend([0; 8]);
+        for value in [164_i32, -296, -120, 4] {
+            saved.extend(value.to_le_bytes());
+        }
+        index(&saved, id, Phase::Saved)?;
+        assert!(index(&saved, id, Phase::Spawn).is_err());
+
+        let user = super::super::tests::isolated()?;
+        let world = File::create(user.join("world3d.bin.lock"))?;
+        let client = File::create(user.join("client.uuid.lock"))?;
+        world.try_lock()?;
+        client.try_lock()?;
+        fs::write(user.join("client.uuid"), id)?;
+        let chunks = user.join("world3d.chunks");
+        fs::create_dir(&chunks)?;
+        let path = chunks.join(format!("{id}.rkyv"));
+        let manifest = user.join("world3d.bin");
+        let verify = || super::saved(&user, id.as_bytes(), &world, &client);
+        let data = sample(-2..=4, -1..=5);
+        fs::write(&manifest, &data)?;
+        fs::write(
+            &path,
+            [b"DNGREG01".as_slice(), &128_u64.to_le_bytes(), &body].concat(),
+        )?;
+        assert!(verify().is_err());
+        fs::write(
+            &path,
+            [b"DNGREG01".as_slice(), &312_u64.to_le_bytes(), &saved].concat(),
+        )?;
+        assert_eq!(verify()?, data);
+        fs::write(&manifest, sample(0..=3, 0..=3))?;
+        assert!(verify().is_err());
+        Ok(())
+    }
+
     #[test]
     fn reject_extra_files_links_truncation_and_changed_copies() -> Result<()> {
         let base = super::super::tests::isolated()?;
@@ -302,22 +476,7 @@ mod tests {
         fs::write(root.join("utility-bridge.txt"), id)?;
         fs::write(root.join("alice.uuid"), identity)?;
         fs::write(user.join("client.uuid"), identity)?;
-        let mut data = b"DNG3D001\xdc\x00\x10\x1d\x93\x00\xcc\x80\x00\xcd\x30\x39\x90\x90".to_vec();
-        let reference = [b"\xd9\x24".as_slice(), id.as_bytes()].concat();
-        data.extend(&reference);
-        data.push(0xc0);
-        data.extend(reference.repeat(2));
-        data.extend([0x94, 0x92, 0, 0, 0x92, 255, 0, 0x92, 0, 255, 0x92, 255, 255]);
-        data.extend(&reference);
-        data.extend(b"\xa8survival");
-        data.extend(&reference);
-        let mut missing = data.clone();
-        missing[148] = 1;
-        ensure!(regions(&missing).is_err());
-        let mut extra = data.clone();
-        extra[137] = 0x95;
-        extra.splice(150..150, [0x92, 16, 0]);
-        ensure!(regions(&extra).is_err());
+        let data = sample(0..=3, 0..=3);
         fs::write(root.join("world.bin"), &data)?;
         fs::write(user.join("world3d.bin"), &data)?;
         let player = u128::from_str_radix(&identity.replace('-', ""), 16)?.to_be_bytes();
@@ -326,7 +485,10 @@ mod tests {
             let b = user.join(format!("world3d.{ext}"));
             for dir in [a, b] {
                 fs::create_dir(&dir)?;
-                let body = if ext == "players" {
+                let index = spawn_index(id);
+                let body = if ext == "chunks" {
+                    index.as_slice()
+                } else if ext == "players" {
                     player.as_slice()
                 } else {
                     id.as_bytes()
@@ -336,11 +498,29 @@ mod tests {
                 fs::write(dir.join(format!("{id}.rkyv")), &bytes)?;
                 if ext == "chunks" {
                     bytes[..8].copy_from_slice(b"DNGCHK01");
-                    for r in ["-1--1", "-1-0", "0--1", "0-0"] {
-                        fs::write(dir.join(format!("r-{r}-{id}.rkyv")), &bytes)?;
-                    }
+                    fs::write(dir.join(format!("r-0-0-{id}.rkyv")), &bytes)?;
                 }
             }
+        }
+        compare(&root, &run, id)?;
+        let dirs = [root.join("world.chunks"), user.join("world3d.chunks")];
+        for dir in &dirs {
+            fs::write(dir.join(format!("r-0--1-{id}.rkyv")), [])?;
+        }
+        ensure!(compare(&root, &run, id).is_err());
+        for dir in &dirs {
+            fs::remove_file(dir.join(format!("r-0--1-{id}.rkyv")))?;
+            fs::rename(
+                dir.join(format!("r-0-0-{id}.rkyv")),
+                dir.join(format!("r-0-0-{identity}.rkyv")),
+            )?;
+        }
+        ensure!(compare(&root, &run, id).is_err());
+        for dir in &dirs {
+            fs::rename(
+                dir.join(format!("r-0-0-{identity}.rkyv")),
+                dir.join(format!("r-0-0-{id}.rkyv")),
+            )?;
         }
         compare(&root, &run, id)?;
         let paths = [root.join("world.players"), user.join("world3d.players")]
