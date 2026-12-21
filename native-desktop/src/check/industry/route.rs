@@ -49,6 +49,7 @@ pub(super) enum Stage {
     CaptureBuild,
     Search(usize),
     Placed(usize),
+    MeterSlot,
     Meter,
     Inspect,
     CapturePump,
@@ -256,7 +257,10 @@ impl Route {
                 ensure!(matches!(self.stage, Stage::Kit | Stage::Placed(_)));
             }
             if s.slot != old.slot {
-                ensure!(matches!(self.stage, Stage::Selected(_)));
+                ensure!(matches!(self.stage, Stage::Selected(_) | Stage::MeterSlot));
+            }
+            if matches!(self.stage, Stage::MeterSlot | Stage::Meter) {
+                ensure!(s.slots == old.slots);
             }
             self.live = Some(s.clone());
         } else if page.sample.is_some() {
@@ -459,29 +463,48 @@ impl Route {
                     return Ok(None);
                 }
                 ensure!(a.inventory == self.inventory + 1 && d.solid > 0);
-                let (next, point) = if i == 0 {
-                    let at = d.meter.context("储罐没有仪表")?;
-                    (Meter, aim_beside(at, a.eye))
-                } else {
-                    (Pump, pump_aim(dev.origin))
-                };
-                // 放置会刷新设备邻格的地形锚点。每帧照常核验，刷新结束才转向。
+                // 邻格刷新结束后才发送下一次输入。
+                if i == 0 {
+                    d.meter.context("储罐没有仪表")?;
+                }
                 if frame.scene.pending > 0 {
                     return Ok(None);
                 }
-                if i == 1 {
-                    self.pump = Some(dev);
+                if i == 0 {
+                    let slot = a.slots[2].context("缺少塔体")?;
+                    self.since = a.tick;
+                    return self.next(MeterSlot, key(Key::Digit(slot + 1)));
                 }
-                self.next(next, Batch::Aim(point))
+                self.pump = Some(dev);
+                self.next(Pump, Batch::Aim(pump_aim(dev.origin)))
             }
-            Meter => {
+            MeterSlot | Meter => {
                 let a = s()?;
+                ensure!(frame.flow == Flow::World && frame.scene.ready(false));
+                ensure!(page.surface_ready && frame.solid > 0 && a.ack > 0);
+                ensure!(l.panel == Panel::None && !l.consumes && !l.editing);
+                ensure!(
+                    page.capture == Capture::Captured
+                        && page.after == Panel::None
+                        && !page.after_consumes
+                );
+                ensure!(a.counts == [1, 2, 1] && a.pump.is_none() && a.column.is_null());
+                ensure!(d.devices == 1 && d.solid > 0);
+                let at = d.meter.context("储罐没有仪表")?;
+                if self.stage == MeterSlot {
+                    ensure!(!frame.saved && self.shot.is_none());
+                    if a.tick <= self.since || !clear_meter(a, d) {
+                        return Ok(None);
+                    }
+                    return self.next(Meter, Batch::Aim(meter_aim(at, a.eye)));
+                }
+                ensure!(clear_meter(a, d));
                 let tank = a.tank.context("储罐消失")?;
-                ensure!(a.target == Some(tank.id) && l.has("inspect"));
+                ensure!(a.target == Some(tank.id) && l.meter_hint(tank.id));
                 if a.readings["liquid_m3"].is_null() || a.readings["pressure_pa"].is_null() {
                     return Ok(None);
                 }
-                ensure!(d.devices == 1 && d.labels == d.rows.len() && d.readable());
+                ensure!(d.labels == 5 && d.readable() && d.bounds.is_some_and(meter_bounds));
                 ensure!(d.matches_tank(tank.id, &a.readings));
                 if !self.snapshot(4, frame)? {
                     return Ok(None);
@@ -677,6 +700,27 @@ pub(super) fn candidate(
 
 pub(super) fn pump_aim(origin: [i32; 3]) -> [f32; 3] {
     origin.map(|n| n as f32 + 0.5)
+}
+
+// 选择尚无设计的塔，等权威选格和上一件设备的预览都完成更新。
+pub(super) fn clear_meter(a: &Sample, d: &Drawing) -> bool {
+    Some(a.slot) == a.slots[2]
+        && a.selected == Some(ITEMS[2])
+        && a.column.is_null()
+        && a.preview.is_none()
+        && d.preview == 0
+        && d.calls[1] == 0
+}
+
+pub(super) fn meter_bounds([x, y, u, v]: [f32; 4]) -> bool {
+    x > 660. && y >= 160. && u <= 1280. && v <= 380. && u - x >= 60. && v - y >= 24.
+}
+
+// 只在首次读表时压低视线，给上方生命条和下方准星、提示横幅留白。
+pub(super) fn meter_aim(at: [f32; 3], eye: [f32; 3]) -> [f32; 3] {
+    let mut point = aim_beside(at, eye);
+    point[1] -= 0.29 * (at[0] - eye[0]).hypot(at[2] - eye[2]);
+    point
 }
 
 // 沿视线的水平左向偏移，文字留在准星和左侧菜单右方。

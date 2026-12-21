@@ -142,7 +142,34 @@ impl Sandbox {
     fn build(&mut self) -> Result<()> {
         self.find(0, true)?;
         let tank = self.place(0)?;
-        self.meter(tank)?;
+        let before = Sample::read(&self.0.game)?;
+        let slot = before.slots[2].context("缺少塔体")?;
+        self.send(Batch::Key(Key::Digit(slot + 1)))?;
+        self.wait(|g| {
+            Sample::read(g).is_ok_and(|s| {
+                s.tick > before.tick
+                    && Some(s.slot) == s.slots[2]
+                    && s.selected == Some(authority::ITEMS[2])
+            })
+        })?;
+        self.meter(tank, true)?;
+        let s = Sample::read(&self.0.game)?;
+        ensure!(
+            s.slot == slot
+                && s.slots == before.slots
+                && s.tank == Some(tank)
+                && s.inventory == before.inventory
+                && s.counts == [1, 2, 1]
+        );
+        ensure!(
+            s.preview.is_none() && s.column.is_null() && s.selected == Some(authority::ITEMS[2])
+        );
+        let mut scene = Facility::default();
+        scene.update(&self.0.game)?;
+        ensure!(scene.overlay().placement.is_none());
+        let l = self.layout();
+        eprintln!("slot {slot} preview {:?} {}", s.preview, l.record());
+        ensure!(l.meter_hint(tank.id));
         self.inspect(tank)?;
         self.send(Batch::Key(Key::Escape))?;
         self.select(1)?;
@@ -158,13 +185,13 @@ impl Sandbox {
         ensure!(s.tank == Some(tank));
         self.send(Batch::Key(Key::Escape))?;
         self.click("视角")?;
-        self.meter(tank)?;
+        self.meter(tank, false)?;
         self.send(Batch::Key(Key::Escape))?;
         ensure!(self.layout().panel == Panel::Pause);
-        self.project(tank)?;
+        self.project(tank, false)?;
         self.click("设置")?;
         ensure!(self.layout().panel == Panel::Settings);
-        self.project(tank)?;
+        self.project(tank, false)?;
         Ok(())
     }
 
@@ -207,7 +234,7 @@ impl Sandbox {
         Ok(d)
     }
 
-    fn meter(&mut self, d: Device) -> Result<()> {
+    fn meter(&mut self, d: Device, first: bool) -> Result<()> {
         let at = self
             .rows(d)?
             .into_iter()
@@ -215,7 +242,12 @@ impl Sandbox {
             .context("缺少液量行")?
             .offset;
         let at = std::array::from_fn(|i| d.origin[i] as f32 + at[i]);
-        let point = route::aim_beside(at, Sample::read(&self.0.game)?.eye);
+        let eye = Sample::read(&self.0.game)?.eye;
+        let point = if first {
+            route::meter_aim(at, eye)
+        } else {
+            route::aim_beside(at, eye)
+        };
         eprintln!("meter {at:?} aim {point:?}");
         self.send(Batch::Aim(point))?;
         self.wait(|g| {
@@ -223,7 +255,7 @@ impl Sandbox {
                 !s.readings["pressure_pa"].is_null() && !s.readings["liquid_m3"].is_null()
             })
         })?;
-        self.project(d)
+        self.project(d, first)
     }
 
     fn rows(&self, d: Device) -> Result<Vec<fittings::Label>> {
@@ -234,7 +266,7 @@ impl Sandbox {
         Ok(fittings::device(&model, instance, true)?.labels)
     }
 
-    fn project(&self, d: Device) -> Result<()> {
+    fn project(&self, d: Device, first: bool) -> Result<()> {
         let rows = self.rows(d)?;
         eprintln!(
             "rows {:?}",
@@ -270,7 +302,9 @@ impl Sandbox {
             mesh.labels()
         );
         ensure!(
-            mesh.labels() == rows.len()
+            mesh.labels() == 5
+                && rows.len() == 5
+                && (!first || bounds.is_some_and(route::meter_bounds))
                 && bounds.is_some_and(|[x, y, u, v]| x > 660.
                     && y >= 0.
                     && u <= 1280.

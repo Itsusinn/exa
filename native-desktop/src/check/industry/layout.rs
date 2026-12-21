@@ -11,6 +11,7 @@ pub(crate) struct Layout {
     pub panel: Panel,
     pub editing: bool,
     pub consumes: bool,
+    meter_id: Option<u64>,
     labels: BTreeMap<&'static str, [f32; 4]>,
 }
 
@@ -24,8 +25,18 @@ impl Layout {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn meter_view(id: u64) -> Self {
+        Self {
+            meter_id: Some(id),
+            labels: BTreeMap::from([("inspect", [476., 421., 804., 441.])]),
+            ..Default::default()
+        }
+    }
+
     pub fn inspect(out: &Output, panel: Panel, editing: bool, consumes: bool) -> Self {
         let mut labels = BTreeMap::new();
+        let mut meter_id = None;
         let mut plus = 0;
         let scale = out.full.pixels_per_point;
         for clipped in &out.full.shapes {
@@ -37,6 +48,14 @@ impl Layout {
                 continue;
             }
             let text = t.galley.text();
+            if clipped.clip_rect.contains_rect(rect) {
+                if let Some(id) = text
+                    .strip_prefix("E 查看储罐 #")
+                    .and_then(|t| t.strip_suffix(" · 缺少塔体设计 · B 导入 · J 设计"))
+                {
+                    meter_id = id.parse().ok();
+                }
+            }
             let tag = match text {
                 "+" => {
                     plus += 1;
@@ -101,7 +120,14 @@ impl Layout {
             editing,
             consumes,
             labels,
+            meter_id,
         }
+    }
+
+    pub fn meter_hint(&self, id: u64) -> bool {
+        self.meter_id == Some(id)
+            && self.pixel("inspect").is_ok()
+            && self.labels["inspect"][1] > 400.
     }
 
     pub fn has(&self, label: &str) -> bool {
@@ -211,6 +237,8 @@ impl Drawing {
         volume == 0.
             && capacity > 0.
             && pressure > 0.
+            && self.rows.len() == 5
+            && contains("Range", "显示 0–200 kPa".into())
             && self.rows.iter().all(|r| r[0] == id)
             && contains("Tag", format!("TK  常压罐  #{id}"))
             && contains("Quantity", "液量  0.0%".into())

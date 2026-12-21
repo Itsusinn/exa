@@ -32,12 +32,13 @@ fn require_separate_percentage_volume_and_pressure_on_same_tank() {
             json!([3, "Quantity", "液量  0.0%"]),
             json!([3, "Volume", "0.000 / 24.125 m³"]),
             json!([3, "Pressure", "绝压  101.00 kPa"]),
+            json!([3, "Range", "显示 0–200 kPa"]),
         ],
         ..Drawing::default()
     };
     assert!(drawing.matches_tank(3, &readings));
     assert!(!drawing.matches_tank(4, &readings));
-    for index in 0..4 {
+    for index in 0..5 {
         let row = drawing.rows.remove(index);
         assert!(!drawing.matches_tank(3, &readings));
         drawing.rows.insert(index, row);
@@ -431,6 +432,7 @@ fn placement(i: usize, fault: Option<&str>) -> Result<()> {
         ack: 1,
         inventory: 1 + i as u64,
         counts: if i == 0 { [2, 2, 1] } else { [1, 2, 1] },
+        slots: [Some(0), Some(2), Some(7)],
         selected: Some(authority::ITEMS[i]),
         size: dev.size,
         preview: Some((dev.origin, false)),
@@ -522,7 +524,23 @@ fn placement(i: usize, fault: Option<&str>) -> Result<()> {
     }
     frame.scene.pending = 0;
     let (next, expected) = if i == 0 {
-        (Stage::Meter, route::aim_beside(meter, sample.eye))
+        assert!(matches!(
+            step(&mut r, &frame, &drawing, &sample, true)?,
+            Some(Batch::Key(Key::Digit(8)))
+        ));
+        assert_eq!(r.stage, Stage::MeterSlot);
+        sample.tick += 1;
+        assert!(step(&mut r, &frame, &drawing, &sample, true)?.is_none());
+        sample.slot = 7;
+        sample.selected = Some(authority::ITEMS[2]);
+        sample.preview = None;
+        assert!(step(&mut r, &frame, &drawing, &sample, true)?.is_none());
+        drawing.preview = 0;
+        drawing.calls[1] = 1;
+        assert!(step(&mut r, &frame, &drawing, &sample, true)?.is_none());
+        assert!(r.shot.is_none());
+        drawing.calls[1] = 0;
+        (Stage::Meter, route::meter_aim(meter, sample.eye))
     } else {
         (Stage::Pump, route::pump_aim(dev.origin))
     };
@@ -530,5 +548,48 @@ fn placement(i: usize, fault: Option<&str>) -> Result<()> {
         matches!(step(&mut r, &frame, &drawing, &sample, true)?, Some(Batch::Aim(p)) if p == expected)
     );
     assert_eq!(r.stage, next);
+    if i == 0 {
+        sample.target = Some(tank.id);
+        sample.readings = json!({"liquid_m3":[0.,23.399],"pressure_pa":101325.});
+        drawing.labels = 5;
+        drawing.glyphs = 48;
+        drawing.bounds = Some([727., 205., 830., 338.]);
+        drawing.rows = vec![
+            json!([1, "Tag", "TK  常压罐  #1"]),
+            json!([1, "Quantity", "液量  0.0%"]),
+            json!([1, "Volume", "0.000 / 23.399 m³"]),
+            json!([1, "Pressure", "绝压  101.33 kPa"]),
+            json!([1, "Range", "显示 0–200 kPa"]),
+        ];
+        let read = |r: &mut Route, f: &Presented, d: &Drawing, s: &Sample, id| {
+            r.advance(Page {
+                frame: f,
+                layout: &Layout::meter_view(id),
+                drawing: d,
+                surface_ready: true,
+                after: Panel::None,
+                after_consumes: false,
+                capture: Capture::Captured,
+                sample: Some(s.clone()),
+            })
+        };
+        assert!(read(&mut r, &frame, &drawing, &sample, 1)?.is_none());
+        assert_eq!(r.shot, Some("meter.png"));
+        frame.saved = true;
+        assert!(read(&mut r, &frame, &drawing, &sample, 2).is_err());
+        sample.preview = Some((tank.origin, true));
+        assert!(read(&mut r, &frame, &drawing, &sample, 1).is_err());
+        sample.preview = None;
+        drawing.calls[1] = 1;
+        assert!(read(&mut r, &frame, &drawing, &sample, 1).is_err());
+        drawing.calls[1] = 0;
+        drawing.bounds = Some([727., 366., 829., 493.]);
+        assert!(read(&mut r, &frame, &drawing, &sample, 1).is_err());
+        drawing.bounds = Some([727., 205., 830., 338.]);
+        assert!(matches!(
+            read(&mut r, &frame, &drawing, &sample, 1)?,
+            Some(Batch::Key(Key::E))
+        ));
+    }
     Ok(())
 }
