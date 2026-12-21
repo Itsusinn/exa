@@ -174,6 +174,39 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 
 CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、双遍布局、过期操作、文件失败及铺管提示。单人 IPv4 TLS QUIC 回环使用真实控制器和沙盒补给，核对取消与应用不扣料、右键放置的权威位置、规格、轴向、容量和扣料，以及过期导入、坏文件和 J 草稿隔离。桌面接线、三维预览、实窗字形、声音及真实铺管不在本组测试内。
 
+## 设备检查与过程控制
+
+瞄准设备按 E，查看当前设定和实测值。Tab 和 Shift + Tab 切换控件，Enter 选择，PgUp / PgDn 翻页，Esc 关闭。默认显示仪表示意图，点「展开详情」查看位置、物料和相库存。`EXA_V5=0` 使用文字版并直接展开详情。黄色泵箭头表示设定方向，绿色流向取自读数。端口标注只表示几何定义。未测、暂停和实测零值分开显示。
+
+可以启停泵、反转泵向和选择五档阀门开度。热控先选关闭、手动或目标温度。修改数字后点「写入草稿」，核对后再点「应用热控设定」。「重读当前设置」放弃本地修改。单元运行许可单独控制。设备修订变化时按提示重读，等待期间不会自动重发。超过两秒未确认时请先核对当前设定。后续权威字段吻合无法证明由谁操作。
+
+双流换热器检查四罐及两路进料，三口塔仅检查外部三罐，五口塔检查冷凝、回流和再沸等九条工艺线路。报告失效后可重查。接管完整不能证明实际投运，含塔管组仍暂停。
+
+### E 页桌面接入顺序
+
+1. 每个控制器持有一份 `inspection::Inspection::default()`。收到原始 `Shortcut::Inspect` 意图时只调用一次 `game.open_inspection(&intent)`，处理返回的 Effects，成功后用 `page.set_ui(&mut game, ui)` 同步 `Panel::Inspection` 和 `Focus::Control`，再取得新作用域。不得重发已经处理的背包意图。
+2. 逐条把后续控制器意图交给 `page.intent(&intent)`。鼠标和数字编辑事件交给 egui，不重复投递文本。失焦、换代、断线、切页或丢弃未呈现的一帧时执行 `page.reset()` 并清空旧输入。关闭当批输入仍由界面消费。
+3. 调用 `page.begin(&game, &mut raw, settings.ui_sound, startup.features.v5)` 后再调用 HUD 的 `begin`。在同一帧 `Menu::run_with` 的每遍世界回调中，仅将 `hud_pass.show(ui)` 返回的 `Some(area)` 交给 `pass.show(ui, area)`，为生命告警留出空间。
+4. 只调用一次 `pass.finish(&ctx)`。核对菜单和 HUD 的消费状态、`out.scope`、`out.consumed` 和 `out.error`。呈现成功后、下次布局前消费一次 `request.dispatch(&mut page, &mut game)` 并处理错误，再将非空的 `out.ui` 交给 `page.set_ui`，处理所有 Effects。编辑焦点切换会改变作用域。只播放一次 `out.cue`。
+5. 扩展供电供水时用 `Inspection<T>`。在借用 Frame 前短借 `game.utility_panel()`，将同一目标和冻结动作保存为 `Supplement<T>`。用 `begin_with` 传入补充行，结束后用 `request.dispatch_with` 统一消费过程操作或补充操作。确认、预检和回执归供电供水模块，检查页只负责共同的焦点、滚动和点击。
+
+### E 页定向验证
+
+在仓库根串行运行，每次使用新目录。最后一条仅运行指定的单人回环。
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e2-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e2-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib inspection:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e2-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib inspection::tests::online::sandbox_inspection_click_and_readback -- --exact --ignored --test-threads=1 --nocapture
+```
+
+离线夹具用生产 Input 映射按键，检查双遍布局、窄屏滚动、失效按下、双流道、暂停与文字版。IPv4 TLS QUIC 回环通过生产 Controller、虚拟按键和 egui 点击核对启泵、反向、手动换热 25%、未接通的四条线路、关闭和停服。未覆盖真实阀门与单元投运、完整接管、双端争用、供电供水操作、桌面接线、实窗画面、字形或听感。
+
 ## 叠加到场景
 
 用场景已有的设备和队列创建一次 `Painter::new(&device, &queue)`。单个绘制器对应一个上下文和一个主视口。先取得可呈现的目标再运行菜单，避免丢掉增量。场景完成绘制和多重采样解析后，在同一编码器内调用 `painter.paint(&ctx, &mut output.full, &mut encoder, &view)?`，然后由宿主提交和呈现。下一帧复用网格缓冲前必须提交上一帧。
