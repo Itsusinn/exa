@@ -3,6 +3,13 @@ use super::*;
 #[test]
 fn native_mode_never_accepts_paths_or_replay_options() {
     let id = "deadc0de".repeat(4);
+    assert!(tag(Mode::Utility, std::slice::from_ref(&id)).is_err());
+    let valid = "0123456789ab4cde8abc0123456789ab".to_owned();
+    assert_eq!(
+        tag(Mode::Utility, std::slice::from_ref(&valid)).unwrap(),
+        valid
+    );
+    assert!(tag(Mode::Utility, &[valid.to_uppercase()]).is_err());
     for mode in [Mode::Demo, Mode::Menu, Mode::World, Mode::Industry] {
         assert_eq!(tag(mode, std::slice::from_ref(&id)).unwrap(), id);
         assert!(tag(mode, &[]).is_err());
@@ -22,7 +29,13 @@ fn native_mode_never_accepts_paths_or_replay_options() {
         format!("{}:", &id[1..]),
         "--sample".into(),
     ] {
-        for mode in [Mode::Demo, Mode::Menu, Mode::World, Mode::Industry] {
+        for mode in [
+            Mode::Demo,
+            Mode::Menu,
+            Mode::World,
+            Mode::Industry,
+            Mode::Utility,
+        ] {
             assert!(tag(mode, std::slice::from_ref(&invalid)).is_err());
             assert!(tag(mode, &[id.clone(), invalid.clone()]).is_err());
         }
@@ -63,6 +76,12 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
     let industry = b"MZ-focus-left-motion-W-exa-native-industry-v1";
     both["sha256"] = json!(sha256(industry));
     check_build(Mode::Industry, &both, repo, &exe, industry).unwrap();
+    assert!(check_build(Mode::Utility, &both, repo, &exe, industry).is_err());
+    let utility = b"MZ-focus-left-motion-W-exa-native-utility-v1";
+    let mut only = both.clone();
+    only["sha256"] = json!(sha256(utility));
+    check_build(Mode::Utility, &only, repo, &exe, utility).unwrap();
+    assert!(check_build(Mode::Industry, &only, repo, &exe, utility).is_err());
     assert!(check_build(Mode::World, &both, repo, &exe, industry).is_err());
     assert!(check_build(Mode::Industry, &both, repo, &exe, b"MZ-ordinary").is_err());
     assert!(check_build(Mode::Demo, &build, repo, &exe, b"MZ-replaced").is_err());
@@ -99,6 +118,9 @@ fn isolated_environment_has_no_inherited_paths_or_game_settings() {
     let industry = String::from_utf16(&environment(Mode::Industry, dir, "desk").unwrap()).unwrap();
     assert_ne!(industry, raw);
     assert_eq!(industry.replace("EXA_R10_NATIVE_INDUSTRY=1\0", ""), raw);
+    let utility = String::from_utf16(&environment(Mode::Utility, dir, "desk").unwrap()).unwrap();
+    assert_ne!(utility, raw);
+    assert_eq!(utility.replace("EXA_R10_NATIVE_UTILITY=1\0", ""), raw);
     let vars = raw
         .strip_suffix("\0\0")
         .unwrap()

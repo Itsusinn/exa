@@ -1,4 +1,4 @@
-//! 正式客户端实窗验收。生存和工业沙盒仅连接本机权威服，另两种模式离线运行。
+//! 正式客户端实窗验收。三个单人模式仅连接本机权威服，另两种模式离线运行。
 use super::{command, native, path, records, save};
 use anyhow::{bail, ensure, Context, Result};
 use exa_render_scene::sha256;
@@ -24,6 +24,8 @@ mod menu;
 #[cfg(test)]
 #[path = "desktop/tests.rs"]
 mod tests;
+#[path = "desktop/utility.rs"]
+mod utility;
 #[path = "desktop/world.rs"]
 mod world;
 
@@ -35,6 +37,7 @@ pub(super) enum Mode {
     Menu,
     World,
     Industry,
+    Utility,
 }
 
 fn tag(mode: Mode, args: &[String]) -> Result<&str> {
@@ -48,6 +51,9 @@ fn tag(mode: Mode, args: &[String]) -> Result<&str> {
                 .all(|c| c.is_ascii_hexdigit() && (mode == Mode::Demo || !c.is_ascii_uppercase())),
         "需要全新的 32 位十六进制标识，菜单和单人世界要求小写"
     );
+    if mode == Mode::Utility {
+        utility::validate_id(id)?;
+    }
     Ok(id)
 }
 
@@ -88,6 +94,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
         Mode::Menu => menu::PROFILE,
         Mode::World => world::PROFILE,
         Mode::Industry => industry::PROFILE,
+        Mode::Utility => utility::PROFILE,
     };
     ensure!(
         bytes
@@ -133,6 +140,8 @@ fn environment(mode: Mode, dir: &Path, desktop: &str) -> Result<Vec<u16>> {
         vars.insert("EXA_R10_NATIVE_WORLD", "1".to_owned());
     } else if mode == Mode::Industry {
         vars.insert("EXA_R10_NATIVE_INDUSTRY", "1".to_owned());
+    } else if mode == Mode::Utility {
+        vars.insert("EXA_R10_NATIVE_UTILITY", "1".to_owned());
     }
     let mut block = Vec::new();
     for (key, value) in vars {
@@ -149,7 +158,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let target = repo.join("target");
     let dir = target.join(format!("r10-native-{id}"));
     let receipt = dir.with_extension("build.json");
-    if mode == Mode::Industry {
+    if matches!(mode, Mode::Industry | Mode::Utility) {
         let logs = dir.with_extension("logs");
         local(&logs)?;
         ensure!(logs.is_dir(), "缺少本轮独立日志目录");
@@ -174,6 +183,9 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     local(&dir)?;
     fs::create_dir(dir.join("user"))?;
     local(&dir.join("user"))?;
+    let origin = (mode == Mode::Utility)
+        .then(|| utility::claim(id, &dir))
+        .transpose()?;
     let desktop = native::random_name()?;
     let block = environment(mode, &dir, &desktop)?;
     let exe = path(&exe)?;
@@ -182,6 +194,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         Mode::Menu => ("native-menu", menu::PROFILE, &[exe]),
         Mode::World => ("native-world", world::PROFILE, &[exe]),
         Mode::Industry => ("native-industry", industry::PROFILE, &[exe]),
+        Mode::Utility => ("native-utility", utility::PROFILE, &[exe]),
     };
     let cmd = command(args)?;
     // native::run 对 wgpu 强制窗口 PID 等于启动 PID。独立模式不生成回放报告。
@@ -198,6 +211,9 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
                 Mode::Menu => menu::verify(&dir, &mut report),
                 Mode::World => world::verify(&dir, &mut report),
                 Mode::Industry => industry::verify(&dir, &mut report),
+                Mode::Utility => {
+                    utility::verify(&dir, origin.as_ref().context("缺少独占夹具")?, &mut report)
+                }
             },
         );
     save(&dir.join(format!("{name}.json")), &mut report, &status)?;

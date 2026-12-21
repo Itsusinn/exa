@@ -304,6 +304,7 @@ pub fn run() -> Result<()> {
         Some("--native-menu") => return desktop::run(desktop::Mode::Menu, &args[1..]),
         Some("--native-world") => return desktop::run(desktop::Mode::World, &args[1..]),
         Some("--native-industry") => return desktop::run(desktop::Mode::Industry, &args[1..]),
+        Some("--native-utility") => return desktop::run(desktop::Mode::Utility, &args[1..]),
         _ => {}
     }
     if args.first().is_some_and(|arg| arg == "--live-report") {
