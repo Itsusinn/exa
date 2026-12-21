@@ -153,4 +153,8 @@ V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面�
 2. 按 J 计算默认设计。收到匹配报告后保存，等保存成功再把理想板数从 6 调到 7。重新导入应恢复 6 块，选「用于建造」，手持蒸馏塔按 B 复核塔高和进料板。只有工业模式接受新生成的 `user/column-design.json`，不接受残留的原子写入临时文件。
 3. 查看暂停和设置背景中的仪表。返回主菜单并等待停服，再开同档核对身份、设备编号、规格和泵状态。再次停服后退出。
 
+选址时保持原地，从脚下格向不同高度转动视角。射线可能先碰到凸起的侧面，实际落点以同帧预览为准。罐表应面向玩家，文字留在准星右边，泵放在另一侧。找不到合适位置时停止验收。
+
+仅在获准独占本机回环时，用全新的本树 `target` 下绝对路径作为 `EXA_HOST_TEST_DIR`，单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check check::industry::tests::online::sandbox_sites -- --exact --ignored --test-threads=1 --nocapture`。该测试会启动单人沙盒，检查真实放置、检查页、泵回执和 CPU 文字投影，退出时保存并停服。不会生成实窗截图。
+
 按 `out/events.jsonl` 的 `present`、`after_present` 和 `batch` 复核输入先后。每行上限 8192 字节，总计最多 64 MiB、256 批输入。`layout.boxes` 为可见文字的物理边界，`motion` 记录转向前眼位、弧度和目标点。`industry.drawing` 记录设备和预览绘制、仪表候选行、排版行数、字形四边形数和屏幕包围框。逐一对照 `hud`、`spec`、`blocked`、`valid`、`meter`、`inspect`、`control`、`report`、`applied`、`pause`、`settings`、`reopen` 的 PNG 和同帧权威数据。编码统计不能证明文字可见，仍须核对像素、遮挡和读数。此路线不覆盖完整工艺或双客户端争用。

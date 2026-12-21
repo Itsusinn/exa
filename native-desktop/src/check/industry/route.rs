@@ -203,7 +203,7 @@ impl Route {
         self.next(stage, Batch::Hover(name, pixel))
     }
 
-    // 以脚下格为中心逐步转向。只允许上帧准星确实命中的有效预览落地。
+    // 回读前后须命中同一预览，最终只在当前帧允许放置时右击。
     fn search_site(
         &mut self,
         i: usize,
@@ -213,58 +213,29 @@ impl Route {
     ) -> Result<Option<Batch>> {
         ensure!(s.selected == Some(ITEMS[i]) && s.counts[i] == 2);
         ensure!(i != 0 || s.size == Some([3, 4]));
-        let [x, y, z] = s.position.map(f32::floor);
+
         let blocked = self.saved == 2;
-        if let Some((origin, invalid)) = s.preview {
-            if invalid == blocked && d.preview > 0 && (blocked || site(i, s.position, origin)) {
-                if i == 0 && !self.snapshot(if blocked { 2 } else { 3 }, frame)? {
-                    return Ok(None);
-                }
-                if !blocked {
-                    self.origin = Some(origin);
-                    self.since = s.tick;
-                    self.inventory = s.inventory;
-                    return self.next(Stage::Placed(i), Batch::Place);
-                }
-                self.search = 0;
+        if let Some(origin) = accepted(s, i, blocked).filter(|_| d.preview > 0) {
+            if self.shot.is_some() {
+                ensure!(self.origin == Some(origin), "回读期间落点改变");
+            }
+            self.origin = Some(origin);
+            if i == 0 && !self.snapshot(if blocked { 2 } else { 3 }, frame)? {
                 return Ok(None);
             }
+            if !blocked {
+                self.since = s.tick;
+                self.inventory = s.inventory;
+                return self.next(Stage::Placed(i), Batch::Place);
+            }
+            self.search = 0;
+            return Ok(None);
         }
         ensure!(self.shot.is_none(), "回读期间预览改变");
-        let offsets: &[[i32; 2]] = if blocked {
-            &[[0, 0], [-1, 0], [0, -1], [-1, -1], [-2, -1], [-1, -2]]
-        } else if i == 0 {
-            &[
-                [-2, 1],
-                [-2, 2],
-                [-3, 2],
-                [-3, 1],
-                [-2, 3],
-                [-3, 3],
-                [-1, 2],
-                [-1, 3],
-            ]
-        } else {
-            &[
-                [2, -1],
-                [-2, -1],
-                [2, -2],
-                [-2, -2],
-                [1, -2],
-                [-1, -2],
-                [0, -2],
-                [0, -3],
-            ]
-        };
-        let [a, b] = *offsets
-            .get(self.search)
+        let point = candidate(i, blocked, s.position, self.search)
             .context("未找到可复核的预览，停止建造")?;
         self.search += 1;
-        Ok(Some(Batch::Aim([
-            x + a as f32 + 0.5,
-            y,
-            z + b as f32 + 0.5,
-        ])))
+        Ok(Some(Batch::Aim(point)))
     }
 
     fn observe(&mut self, page: &Page<'_>) -> Result<()> {
@@ -477,11 +448,11 @@ impl Route {
                 ensure!(a.inventory == self.inventory + 1 && d.solid > 0);
                 if i == 0 {
                     let at = d.meter.context("储罐没有仪表")?;
-                    self.next(Meter, Batch::Aim(aim_beside(at, a.position)))
+                    self.next(Meter, Batch::Aim(aim_beside(at, a.eye)))
                 } else {
                     ensure!(!dev.running);
                     self.pump = Some(dev);
-                    self.next(Pump, Batch::Aim(dev.origin.map(|n| n as f32 + 0.5)))
+                    self.next(Pump, Batch::Aim(pump_aim(dev.origin)))
                 }
             }
             Meter => {
@@ -590,7 +561,7 @@ impl Route {
             }
             Background => self.next(
                 Pause,
-                Batch::Aim(aim_beside(d.meter.context("缺少背景仪表")?, s()?.position)),
+                Batch::Aim(aim_beside(d.meter.context("缺少背景仪表")?, s()?.eye)),
             ),
             Pause => {
                 if l.panel == Panel::None {
@@ -632,24 +603,80 @@ impl Route {
     }
 }
 
-// 将仪表留在准星右侧，避免 HUD 遮住读数。偏移按眼位与表座的水平距离缩放。
-fn aim_beside(mut at: [f32; 3], [x, _, z]: [f32; 3]) -> [f32; 3] {
-    at[0] += (0.38 * (x - at[0]).hypot(z - at[2])).clamp(0.24, 0.48);
-    at
+pub(super) fn accepted(s: &Sample, i: usize, blocked: bool) -> Option<[i32; 3]> {
+    let (origin, invalid) = s.preview?;
+    (invalid == blocked && (blocked || site(i, s.eye, origin))).then_some(origin)
 }
 
-/// 罐表座在圆筒偏右的 -Z 面。只筛选方位，实际瞄准点取自本帧渲染器。
-pub(super) fn site(i: usize, position: [f32; 3], origin: [i32; 3]) -> bool {
-    let [x, y, z] = position;
+/// 这些是射线经过的点，不是预定落点。优先擦过凸起的侧面，再分层探查坡面。
+pub(super) fn candidate(
+    i: usize,
+    blocked: bool,
+    position: [f32; 3],
+    index: usize,
+) -> Option<[f32; 3]> {
+    let (fan, levels): (&[[i32; 2]], &[i32]) = match (i, blocked) {
+        (0, true) => (
+            &[[0, 0], [-1, 0], [0, -1], [-1, -1], [-2, -1], [-1, -2]],
+            &[0],
+        ),
+        (0, false) => (
+            &[
+                [1, 3],
+                [1, 4],
+                [-2, 2],
+                [-2, 3],
+                [-3, 2],
+                [-3, 1],
+                [-1, 2],
+                [-1, 3],
+                [0, 3],
+                [1, 2],
+            ],
+            &[0, -1, 1, -2, 2],
+        ),
+        (1, false) => (
+            &[
+                [-1, -3],
+                [0, -2],
+                [-2, -1],
+                [2, -1],
+                [2, -2],
+                [-2, -2],
+                [1, -2],
+                [-1, -2],
+            ],
+            &[0, -1, 1, -2, 2],
+        ),
+        _ => return None,
+    };
+    let dy = *levels.get(index / fan.len())?;
+    let [dx, dz] = fan[index % fan.len()];
+    let [x, y, z] = position.map(f32::floor);
+    Some([x + dx as f32 + 0.5, y + dy as f32, z + dz as f32 + 0.5])
+}
+
+pub(super) fn pump_aim(origin: [i32; 3]) -> [f32; 3] {
+    origin.map(|n| n as f32 + 0.5)
+}
+
+// 沿视线的水平左向偏移，文字留在准星和左侧菜单右方。
+pub(super) fn aim_beside([a, b, c]: [f32; 3], [x, _, z]: [f32; 3]) -> [f32; 3] {
+    let distance = (x - a).hypot(z - c);
+    let scale = (0.27 * distance).clamp(0.28, 0.44) / distance;
+    [a + (c - z) * scale, b, c + (x - a) * scale]
+}
+
+/// 按 3×4 罐表座的实际法向、液量行高度和眼距筛选。泵放在反方向，避免挡住回看仪表的视线。
+pub(super) fn site(i: usize, [x, y, z]: [f32; 3], origin: [i32; 3]) -> bool {
     let [a, b, c] = origin.map(|v| v as f32);
-    if b != y.floor() {
-        return false;
-    }
     if i == 1 {
-        return c < z.floor() && (a + 0.5 - x).hypot(c + 0.5 - z) <= 3.5;
+        return c + 0.5 < z && (x - a - 0.5).hypot(z - c - 0.5).hypot(y - b - 0.5) <= 3.5;
     }
-    let dx = x - (a + 1.98);
-    let dz = z - (c + 0.21);
-    let distance = dx.hypot(dz);
-    (0.55..=2.7).contains(&distance) && dx * 0.35 - dz * 0.937 > distance * 0.76
+    let nx = 0.48_f32 / 1.37;
+    let nz = -(1. - nx * nx).sqrt();
+    let dx = x - (a + 1.5 + nx * 1.3815);
+    let dz = z - (c + 1.5 + nz * 1.3815);
+    let distance = dx.hypot(dz).hypot(y - b - 1.739);
+    i == 0 && (0.8..=2.2).contains(&distance) && dx * nx + dz * nz > distance * 0.8
 }

@@ -145,7 +145,7 @@ impl Status {
     }
 
     #[cfg(test)]
-    pub(super) fn layout(
+    pub(crate) fn layout(
         &mut self,
         game: &mut Controller,
         size: [u32; 2],

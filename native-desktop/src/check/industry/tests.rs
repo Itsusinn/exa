@@ -287,7 +287,7 @@ fn reject_unfocused_controls_bad_sites_and_offscreen_labels() {
     assert!(!permitted(Key::E, Panel::Journal, Capture::Free));
     assert!(!permitted(Key::Enter, Panel::Home, Capture::Free));
     assert!(Layout::default().pixel("沙盒世界").is_err());
-    let eye = [-0.5, 64., -0.5];
+    let eye = [-0.5, 65.58, -0.5];
     assert!(site(0, eye, [-3, 64, 1]));
     assert!(!site(0, eye, [-3, 64, -4]));
     assert!(!site(0, eye, [-3, 67, 1]));
@@ -348,4 +348,31 @@ fn require_revised_same_pump_and_fresh_source_on_reopen() -> Result<()> {
     after.tank.as_mut().unwrap().size = Some([2, 3]);
     assert!(after.reopened(&first).is_err());
     Ok(())
+}
+
+mod online;
+
+#[test]
+fn rays_are_bounded_and_only_the_current_preview_can_pass() {
+    let p = [-0.5, 64.002, -0.5];
+    assert_eq!(route::candidate(0, false, p, 0), Some([0.5, 64., 2.5]));
+    assert_eq!(route::candidate(0, false, p, 10), Some([0.5, 63., 2.5]));
+    for (i, blocked, n) in [(0, true, 6), (0, false, 50), (1, false, 40)] {
+        assert!(route::candidate(i, blocked, p, n - 1).is_some());
+        assert!(route::candidate(i, blocked, p, n).is_none());
+    }
+    let mut s = Sample {
+        eye: [-0.5, 65.582, -0.5],
+        ..Default::default()
+    };
+    assert_eq!(route::accepted(&s, 0, false), None);
+    let origin = [-3, 65, 1];
+    s.preview = Some((origin, true));
+    assert_eq!(route::accepted(&s, 0, false), None);
+    s.preview = Some((origin, false));
+    assert_eq!(route::accepted(&s, 0, true), None);
+    assert_eq!(route::accepted(&s, 0, false), Some(origin));
+    assert!(!site(0, s.eye, [-3, 64, 3]));
+    assert!(!site(0, s.eye, [-1, 64, 1]));
+    assert!(!site(1, s.eye, [-1, 61, -2]));
 }

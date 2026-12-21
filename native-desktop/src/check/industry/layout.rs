@@ -169,15 +169,20 @@ impl Drawing {
                 result.rows.push(json!([id, role, row.text]));
             }
         }
+        result.bounds = Self::projected(mesh)?;
+        Ok(result)
+    }
+    pub(super) fn projected(mesh: &Mesh) -> Result<Option<[f32; 4]>> {
+        let mut bounds = None;
         for v in mesh.vertices() {
             ensure!(v[3] > 0.);
             let x = (1. + v[0] / v[3]) * 640.;
             let y = (1. - v[1] / v[3]) * 400.;
             ensure!(x.is_finite() && y.is_finite());
-            let b = result.bounds.get_or_insert([x, y, x, y]);
+            let b = bounds.get_or_insert([x, y, x, y]);
             *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
         }
-        Ok(result)
+        Ok(bounds)
     }
 
     pub fn readable(&self) -> bool {
