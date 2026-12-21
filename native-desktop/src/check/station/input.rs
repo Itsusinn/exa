@@ -1,4 +1,4 @@
-//! 仅补充本站所需的 Tab、C、滚轮和持续步行。其余复用既有虚拟事件。
+//! Extend shared virtual input with Tab, C, wheel scrolling and continuous walking.
 use super::{Batch, Controls, Keys, NoPointer};
 use anyhow::{ensure, Context, Result};
 use exa_native_client::input::{Capture, Edge, Event, Key, Mode, Panel};
@@ -95,7 +95,7 @@ impl Input {
                         && c.ui.file.values.sensitivity() == 1.
                 );
                 let [x, _, z] = c.game.frame().world.body.position;
-                let view = c.game.camera().context("缺步行相机")?.view;
+                let view = c.game.camera().context("missing walking camera")?.view;
                 let (dx, dy) = if e == Some(Edge::Release) {
                     (0., 0.)
                 } else {
@@ -112,7 +112,7 @@ impl Input {
                     Some(Edge::Press) => "down",
                     Some(Edge::Release) => "up",
                     None => "hold",
-                    Some(Edge::Repeat) => anyhow::bail!("禁止重复按键"),
+                    Some(Edge::Repeat) => anyhow::bail!("unexpected repeat input"),
                 };
                 json!({"virtual":"walk","goal":goal,"edge":name,"dx":dx,"dy":dy})
             }

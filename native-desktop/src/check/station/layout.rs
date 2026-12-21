@@ -1,4 +1,4 @@
-//! paint 消费之前检查最终排版。只导出当前目标和白名单 HUD，均为物理像素。
+//! Inspect final layout before painting. Export target and HUD bounds in physical pixels.
 use super::{plan::*, Drawing, Stage};
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{input::Panel, Controller};
@@ -127,7 +127,7 @@ impl Layout {
         let mut rows = self.texts.iter().filter(|h| hint(&h.text));
         let mut y = 0.;
         for expected in water.into_iter().chain(power) {
-            let h = rows.next().context("缺水电提示")?;
+            let h = rows.next().context("missing utility hint")?;
             ensure!(h.text == expected && h.rect[1] >= y);
             y = h.rect[3];
         }
@@ -168,10 +168,10 @@ pub(super) fn label(stage: Stage, job: usize, g: &Controller) -> Result<Option<S
             let row = g
                 .craft_catalog()
                 .ok()
-                .context("缺目录")?
+                .context("missing catalog")?
                 .iter()
                 .find(|r| r.id == format!("exa:{name}"))
-                .context("缺配方")?;
+                .context("missing recipe")?;
             ensure!(row.reason.is_none() && row.duration_ticks == ticks && row.experience == 2);
             if wear == 0 {
                 ensure!(row.tools.is_empty());

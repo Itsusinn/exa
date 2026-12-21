@@ -1,4 +1,4 @@
-//! 每次呈现只产生一个可追溯输入批。帧间状态只归验收器所有。
+//! Emit at most one input batch per present. Only the driver owns inter-frame state.
 use super::{
     authority, input::Input, layout::Hit, plan::*, Batch, Controls, Drawing, Layout, Presented,
 };
@@ -111,7 +111,10 @@ impl Click {
             return Ok(None);
         }
         if self.down {
-            ensure!(hit.is_some() && hit == &self.hover, "按下后目标移位");
+            ensure!(
+                hit.is_some() && hit == &self.hover,
+                "target moved after press"
+            );
             Ok(Some(Input::Shared(Batch::Up(name))))
         } else if let Some(h) = hit.as_ref() {
             let pixel = h.center();
@@ -129,7 +132,7 @@ impl Click {
         } else {
             ensure!(
                 matches!(stage, Recipe | Toolbox | Prepare | Start) && self.attempts < 32,
-                "缺完整控件 {name}"
+                "missing fully visible control {name}"
             );
             self.attempts += 1;
             self.scroll = Some(us);
@@ -166,7 +169,7 @@ impl Page<'_> {
     }
 }
 
-// 背包与制作页意图由下一次布局结算，入口面板不能作为点击新页的依据。
+// The next layout resolves page changes. Do not click controls on the outgoing page.
 fn page_change(stage: Stage, before: Panel, after: Panel) -> bool {
     matches!(
         (stage, before, after),
@@ -191,6 +194,14 @@ fn page_change_is_directional_and_must_finish() {
 }
 
 impl Route {
+    pub(super) fn records_meters(&self) -> bool {
+        self.aimed
+            && matches!(
+                self.stage,
+                TankLine | Wired | Front | East | Shutdown | Reopened
+            )
+    }
+
     fn next(&mut self, s: Stage, b: Input) -> Result<Option<Input>> {
         self.stage = s;
         Ok(Some(b))
@@ -245,7 +256,7 @@ impl Route {
         if dx.hypot(dz) > 0.09 {
             let e = (!self.walking).then_some(Edge::Press);
             self.walking = true;
-            let yaw = p.c.game.camera().context("缺相机")?.view.yaw;
+            let yaw = p.c.game.camera().context("missing camera")?.view.yaw;
             if e.is_none() && (dx.atan2(-dz) - yaw).abs() < 0.001 {
                 return Ok((false, None));
             }
@@ -350,7 +361,7 @@ impl Route {
             Prepare => self.click(&p, "prepare", Start),
             Start => {
                 let v = g.craft_state();
-                let s = v.selection.context("缺准备结果")?;
+                let s = v.selection.context("missing prepared selection")?;
                 ensure!(
                     s.recipe_id == format!("exa:{}", JOBS[self.job - 1].0)
                         && s.target_slot == (self.job == 5).then_some(13)
@@ -433,7 +444,10 @@ impl Route {
                 {
                     return Ok(None);
                 }
-                let tick = w.online().and_then(|o| o.tick()).context("缺建造时刻")?;
+                let tick = w
+                    .online()
+                    .and_then(|o| o.tick())
+                    .context("missing placement tick")?;
                 if tick - *self.placed.get_or_insert(tick) < 7 || !p.ready() {
                     return Ok(None);
                 }
@@ -469,9 +483,15 @@ impl Route {
                         return Ok(None);
                     }
                     self.aimed = true;
-                    return Ok(Some(Input::Shared(Batch::Aim([30.5, 48.8, 40.]))));
+                    // Keep the saved position fixed but distinguish the three views by their headings.
+                    let x = match self.stage {
+                        Shutdown => 29.6,
+                        Reopened => 31.4,
+                        _ => 30.5,
+                    };
+                    return Ok(Some(Input::Shared(Batch::Aim([x, 48.8, 40.]))));
                 }
-                // 管线完工时人仍在 +Z 侧，表盘朝 -Z，背面会被正常剔除。
+                // The player is on the +Z side of the pipes. The meters face -Z and can be culled.
                 if !p.ready() || !meters(self.stage, p.d) {
                     ensure!(!p.f.saved);
                     return Ok(None);
@@ -503,14 +523,14 @@ impl Route {
                 ensure!(panel == Panel::Home);
                 self.click(&p, "退出游戏", Done)
             }
-            Done => anyhow::bail!("退出后继续呈现"),
+            Done => anyhow::bail!("unexpected present after exit"),
         }
     }
 
     fn progress(&mut self, p: &Page<'_>) -> Result<Option<Input>> {
         let g = &p.c.game;
         let v = g.craft_state();
-        let owner = v.owner.context("缺本人")?;
+        let owner = v.owner.context("missing craft owner")?;
         let rev = g.frame().world.inventory.revision;
         if let Some(id) = v.pending_id {
             ensure!(id == self.request && !self.started && rev + 1 == self.job as u64);
@@ -581,6 +601,8 @@ fn meters(stage: Stage, d: &Drawing) -> bool {
     [
         (1, "Tag", "TK  常压罐  #1"),
         (5, "Tag", "TK  常压罐  #5"),
+        (1, "Quantity", "液量  0.0%"),
+        (5, "Quantity", "液量  0.0%"),
         (2, "Control", "已关闭"),
         (3, "Control", "开度  100.0%"),
     ]
@@ -603,6 +625,13 @@ fn meters_require_both_tanks_and_correct_controls() {
         ],
         ..Default::default()
     };
+    assert!(!meters(TankLine, &d));
+    d.rows
+        .push(serde_json::json!([1, "Quantity", "液量  0.0%"]));
+    d.rows
+        .push(serde_json::json!([5, "Quantity", "液量  无读数"]));
+    assert!(!meters(TankLine, &d));
+    d.rows[5][2] = serde_json::json!("液量  0.0%");
     assert!(meters(TankLine, &d));
     for s in [Wired, Front, East, Shutdown, Reopened] {
         assert!(!meters(s, &d));

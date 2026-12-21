@@ -1,4 +1,4 @@
-//! 仅 window-check。本模块只驱动生产输入，不持有或更改游戏事实。
+//! Exercise production input under window-check without mutating game state.
 mod authority;
 pub(in crate::check) mod fixture;
 mod input;
@@ -7,7 +7,7 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-// 与单人 CPU 路线共用固定配方与站位，不读取运行中的配方作为期望。
+// Share fixed expectations with the CPU route so the live catalog cannot define its own test.
 #[path = "../ui/world/tests/station/plan.rs"]
 pub(crate) mod plan;
 use super::industry::{Batch, Drawing};
@@ -76,25 +76,36 @@ impl Driver {
                     .game
                     .craft_catalog()
                     .ok()
-                    .context("缺制作目录")?
+                    .context("missing crafting catalog")?
                     .iter()
                     .find(|r| r.id == id)
-                    .context("缺制作配方")?;
+                    .context("missing crafting recipe")?;
                 if self.route.job == 5 {
                     let [target] = row.targets.as_slice() else {
-                        anyhow::bail!("拆解目标不唯一")
+                        anyhow::bail!("expected one dismantling target")
                     };
                     ensure!(target.item.slot == 13);
-                    *target.prepare.as_ref().ok().context("拆解未就绪")?
+                    *target
+                        .prepare
+                        .as_ref()
+                        .ok()
+                        .context("dismantling unavailable")?
                 } else {
-                    row.prepare.context("制作未就绪")?
+                    row.prepare.context("crafting unavailable")?
                 }
             } else {
-                let s = c.game.craft_state().selection.context("缺开工选择")?;
+                let s = c
+                    .game
+                    .craft_state()
+                    .selection
+                    .context("missing prepared recipe")?;
                 ensure!(s.recipe_id == id && s.target_slot == (self.route.job == 5).then_some(13));
                 s.start
             };
-            ensure!(ui.check_craft() == Some(ticket), "制作票据与当前动作不符");
+            ensure!(
+                ui.check_craft() == Some(ticket),
+                "craft ticket does not match the requested action"
+            );
         }
         Ok(match (up, ui.output.action.as_ref()) {
             (Some("生存世界"), Some(Action::Start(actual))) => {
@@ -127,10 +138,10 @@ impl Driver {
                 "RequestExit"
             }
             (Some("生存世界" | "返回主菜单" | "退出游戏"), _) => {
-                anyhow::bail!("菜单派发错误")
+                anyhow::bail!("menu dispatch mismatch")
             }
             (_, None) => expected,
-            _ => anyhow::bail!("意外派发"),
+            _ => anyhow::bail!("unexpected action"),
         })
     }
     pub fn report(&mut self, c: &Controls, report: &mut Value) -> Result<()> {
@@ -193,7 +204,7 @@ impl Check {
         ui: Overlay,
         count: u64,
     ) -> Result<bool> {
-        let driver = self.station.as_mut().context("缺少生存建站实窗驱动")?;
+        let driver = self.station.as_mut().context("missing station driver")?;
         let action = driver.action(c, &ui)?;
         let dpi = window.scale_factor();
         let ppp = ui.output.full.pixels_per_point;
@@ -250,7 +261,7 @@ impl Check {
 
         let png = if frame.saved { driver.shot() } else { None };
         let mut drawing = ui.drawing.record();
-        if !frame.saved {
+        if !frame.saved && !driver.route.records_meters() {
             drawing.as_object_mut().unwrap().remove("rows");
         }
         let previous = c.game.craft_state().owner.map(|o| o.request_id);
@@ -276,8 +287,8 @@ impl Check {
         let pending = c.game.craft_state().pending_id;
         row["after_pending"] = json!(pending);
         if up == Some("start") {
-            let id = pending.context("未派发制作")?;
-            ensure!(id > previous.context("缺制作序号")? && id > driver.route.request);
+            let id = pending.context("craft request was not sent")?;
+            ensure!(id > previous.context("missing craft sequence")? && id > driver.route.request);
             driver.route.request = id;
         } else if stage != Stage::Progress {
             ensure!(pending.is_none());
@@ -318,7 +329,7 @@ impl Check {
                 surface: ui.surface_ready,
                 sample: &sample,
             })
-            .with_context(|| format!("建站步骤 {stage:?}"))?;
+            .with_context(|| format!("station stage {stage:?}"))?;
         if let Some(batch) = next {
             driver.batches += 1;
             ensure!(driver.batches <= 2048);
@@ -336,7 +347,9 @@ impl Check {
 
 fn budget(before: usize, len: usize) -> Result<usize> {
     ensure!(len < 32768);
-    let n = before.checked_add(len + 1).context("事件长度溢出")?;
+    let n = before
+        .checked_add(len + 1)
+        .context("event length overflow")?;
     ensure!(n <= 128 * 1024 * 1024);
     Ok(n)
 }

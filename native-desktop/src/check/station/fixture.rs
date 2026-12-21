@@ -1,4 +1,4 @@
-//! F0 先核原件与副本，停服后按清单逐区验证，允许沿用未改动的旧区域。
+//! Compare F0 with its copy and follow the saved index, including unchanged regions.
 use crate::check::utility::fixture::{
     names, open_plain, plain, read, single, uuid, Initial, ARCHIVES,
 };
@@ -10,7 +10,9 @@ fn directory(path: &Path) -> Result<File> {
 }
 
 fn number(name: &str) -> Result<i64> {
-    let hex = name.strip_prefix("r10-native-").context("目录前缀不符")?;
+    let hex = name
+        .strip_prefix("r10-native-")
+        .context("invalid directory prefix")?;
     let n = i64::from_str_radix(hex, 16)?;
     ensure!(n > 0 && hex == format!("{n:032x}"));
     Ok(n)
@@ -20,7 +22,7 @@ pub(in crate::check) fn verify(run: &Path) -> Result<Initial> {
     let n = number(
         run.file_name()
             .and_then(|v| v.to_str())
-            .context("缺目录名")?,
+            .context("missing directory name")?,
     )?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -68,14 +70,14 @@ fn generation(data: &[u8]) -> Result<&str> {
     let mut ids = data
         .windows(38)
         .filter(|s| s.starts_with(b"\xd9\x24") && uuid(&s[2..]));
-    let first = ids.next().context("缺少归档批次")?;
+    let first = ids.next().context("missing archive generation")?;
     ensure!(ids.by_ref().take(4).filter(|s| *s == first).count() == 4 && ids.next().is_none());
     Ok(std::str::from_utf8(&first[2..])?)
 }
 
 type Keys = BTreeSet<[i32; 2]>;
 
-// 岸边起点只有 4×4 列。玩家移动后可跨区，按清单推导实际区域集合。
+// F0 starts with 4 by 4 columns. Movement can load more regions.
 fn manifest(data: &[u8], initial: bool) -> Result<(&str, Keys)> {
     let key = generation(data)?;
     ensure!(data.len() >= 140 && data[137] == 0xdc);
@@ -121,7 +123,7 @@ fn archive(path: &Path, magic: &[u8; 8], budget: &mut u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-// 逐条解出 Reference 的相对指针。停服时未改动的区域可继续引用旧世代。
+// Resolve each relative reference. Unchanged regions can retain an earlier generation.
 fn index<'a>(
     body: &'a [u8],
     key: &str,

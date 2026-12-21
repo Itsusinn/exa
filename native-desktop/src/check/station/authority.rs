@@ -1,4 +1,4 @@
-//! 逐帧以权威背包和设备核算，快照只在可审计的边界写入。
+//! Check authoritative inventory and devices every frame. Log snapshots at audit boundaries.
 use super::{plan::*, Drawing, Layout, Stage};
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{
@@ -32,7 +32,9 @@ pub(super) fn expected(rev: usize) -> Result<(BTreeMap<&'static str, i32>, u32)>
         }
     }
     for &(_, _, slot, _, _) in PLAN.iter().take(rev.saturating_sub(15)) {
-        *totals.get_mut(BAR[slot]).context("设备未制作")? -= 1;
+        *totals
+            .get_mut(BAR[slot])
+            .context("device has not been crafted")? -= 1;
     }
     totals.retain(|_, v| *v != 0);
     Ok((totals, 40 - wear))
@@ -53,7 +55,7 @@ fn devices(g: &Controller, l: &Layout) -> Result<(Value, Value)> {
     ensure!(map.len() <= 15 && l.upload.faces.len() == map.len());
     for (i, &(x, z, slot, _, _)) in PLAN.iter().take(map.len()).enumerate() {
         let id = i as u64 + 1;
-        let d = map.get(&id).context("缺设备")?;
+        let d = map.get(&id).context("missing device")?;
         ensure!(d.id == id && d.valid() && d.kind.item_id() == BAR[slot] && d.origin == [x, 48, z]);
         ensure!(
             d.axis == 0
@@ -67,9 +69,9 @@ fn devices(g: &Controller, l: &Layout) -> Result<(Value, Value)> {
         let stock = match (id, d.utility) {
             (8, Some(UtilityInventory::DrinkingWater(0)))
             | (15, Some(UtilityInventory::Fuel(0))) => Some(0),
-            (8 | 15, _) => anyhow::bail!("储量异常"),
+            (8 | 15, _) => anyhow::bail!("unexpected stock"),
             (_, None) => None,
-            _ => anyhow::bail!("设备储量类型异常"),
+            _ => anyhow::bail!("unexpected device stock type"),
         };
         if matches!(id, 1 | 5) {
             let s = d.tank_size_or_default();
@@ -81,8 +83,8 @@ fn devices(g: &Controller, l: &Layout) -> Result<(Value, Value)> {
         if (2..=5).contains(&id) {
             let left = equipment_ports(&map[&(id - 1)]);
             let right = equipment_ports(d);
-            let a = left.get(1).context("缺出口")?;
-            let b = right.first().context("缺入口")?;
+            let a = left.get(1).context("missing outlet")?;
+            let b = right.first().context("missing inlet")?;
             ensure!(
                 a.position == [27. + id as f32, 48.5, 40.5]
                     && a.position == b.position
@@ -90,8 +92,12 @@ fn devices(g: &Controller, l: &Layout) -> Result<(Value, Value)> {
                     && b.normal == [-1, 0, 0]
             );
         }
-        let faces = *l.upload.faces.get(&id).context("缺绘制掩码")?;
-        // 排除瞬时仪表和渲染连线，只比较可持久化事实。
+        let faces = *l
+            .upload
+            .faces
+            .get(&id)
+            .context("missing rendered face mask")?;
+        // Compare persistent facts without transient readings or rendered connections.
         facts.push(json!([
             d.id,
             d.revision,
@@ -145,7 +151,7 @@ pub(super) fn ready(g: &Controller, n: usize) -> bool {
 }
 
 impl Book {
-    // 首次见到开工时，服务端可能已推进了几步。只在首次有效进度留存未扣料快照。
+    // The first active update may already show progress. Record the unpaid inventory once.
     fn snapshot(
         &mut self,
         state: (u64, u64, usize),
@@ -169,11 +175,11 @@ impl Book {
     ) -> Result<Value> {
         let f = g.frame();
         let w = f.world;
-        let o = w.online().context("离线")?;
+        let o = w.online().context("offline")?;
         let source = o.source().connection;
-        let tick = o.tick().context("缺时刻")?;
+        let tick = o.tick().context("missing tick")?;
         let ack = w.last_ack();
-        let survival = w.survival.as_ref().context("缺生存状态")?;
+        let survival = w.survival.as_ref().context("missing survival state")?;
         ensure!(survival.needs.claim_in == 0 && survival.life.died_at.is_none());
         let life = survival.life.generation;
         ensure!(
@@ -197,7 +203,7 @@ impl Book {
         for [x, y, z] in [body, position] {
             ensure!(x.is_finite() && z.is_finite() && (y - 48.).abs() < 0.01);
         }
-        let cam = g.camera().context("缺相机")?;
+        let cam = g.camera().context("missing camera")?;
         let moving = w
             .pending
             .iter()
@@ -246,7 +252,7 @@ impl Book {
             ensure!(item.quantity > 0);
             *actual.entry(item.item_id.as_str()).or_insert(0i32) += i32::try_from(item.quantity)?;
             if item.item_id == HAMMER {
-                let t = item.instance.context("缺石锤")?;
+                let t = item.instance.context("missing hammer")?;
                 ensure!(
                     i == 1
                         && item.quantity == 1
@@ -287,7 +293,7 @@ impl Book {
             ensure!(slots == self.slots);
         }
         let v = g.craft_state();
-        let owner = v.owner.context("缺制作状态")?;
+        let owner = v.owner.context("missing craft state")?;
         ensure!(
             owner.progression.profession().is_none()
                 && matches!(v.event, None | Some(Event::Started | Event::Completed))
@@ -338,23 +344,23 @@ pub(super) fn preview(
     drawing: &Drawing,
 ) -> Result<Value> {
     let (x, z, slot, adjacent, faces) = PLAN[i];
-    // F0 的水平标记面。核实际视角落点，再用共享预览排除遮挡和不可放置。
-    let camera = g.camera().context("缺预览相机")?;
+    // Intersect the camera ray with the F0 plane before checking placement and occlusion.
+    let camera = g.camera().context("missing preview camera")?;
     let [ex, ey, ez] = camera.eye;
     let distance = (48. - ey) / camera.view.pitch.tan();
     ensure!(distance > 0.);
     ensure!((ex + camera.view.yaw.sin() * distance).floor() == x as f32);
     ensure!((ez - camera.view.yaw.cos() * distance).floor() == z as f32);
     let terrain = &g.frame().world.terrain;
-    // model/src/block.rs 的稳定方块 ID。木板线、砂岩线和岸边水源。
+    // Stable IDs from model/src/block.rs identify planks, sandstone and shoreline water.
     let floor = if matches!(z, 40 | 37) { 7 } else { 10 };
     ensure!(terrain.get([x, 47, z]) == floor && terrain.get([x, 48, z]) == 0);
     ensure!(terrain.get([26, 47, 39]) == 6);
-    let build = g.industry().context("缺建造状态")?;
+    let build = g.industry().context("missing placement state")?;
     ensure!(build.target.is_none() && !build.route.active && build.route.pending.is_none());
     ensure!(build.slot() as usize == slot && build.inventory_revision() == 15 + i as u64);
     ensure!(build.error.is_empty() && build.axis == 0 && build.quantity > 0);
-    let p = build.preview.context("未命中建造地面")?;
+    let p = build.preview.context("placement ray missed the ground")?;
     ensure!(p.blocked.is_none() && p.device.origin == [x, 48, z] && p.device.axis == 0);
     ensure!(p.device.kind.item_id() == BAR[slot] && build.selected == Some(p.device.kind));
     ensure!(p.wire_faces == faces);
@@ -364,7 +370,10 @@ pub(super) fn preview(
             && drawing.calls[1] > 0
     );
     let label = g.frame().world.item_label(BAR[slot]);
-    ensure!(layout.has(&format!("{label} · 右键建造")), "建造提示不完整");
+    ensure!(
+        layout.has(&format!("{label} · 右键建造")),
+        "incomplete placement hint"
+    );
     let hints = g.utility_preview_hints();
     if adjacent < 0 {
         ensure!(hints.is_none());
@@ -373,7 +382,7 @@ pub(super) fn preview(
             json!({"origin":p.device.origin,"kind":BAR[slot],"faces":faces,"floor":floor,"water":null,"power":null}),
         );
     }
-    let h = hints.context("缺共享预览提示")?;
+    let h = hints.context("missing shared preview hints")?;
     let water = match i + 1 {
         6 => Some("近区常压罐 #1 · 水源 (26, 47, 39)"),
         8 => Some("近区常压罐 #5 · 使用罐内原水"),

@@ -71,7 +71,7 @@ fn clipped_second_line_cannot_authorize_a_click() -> Result<()> {
         .shapes
         .iter_mut()
         .find(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.rows.len()>1))
-        .context("缺换行文本")?;
+        .context("missing wrapped text")?;
     s.clip_rect.max.y = 31.;
     let l = Layout::read(&full, Panel::None, false);
     ensure!(l.find(label).is_none() && l.hints(None, Some(label)).is_err());
@@ -109,7 +109,7 @@ fn actual_menu_clicks_stop_before_launch() -> Result<()> {
         let up = route.up.take();
         if let Some(action) = out.action.as_ref() {
             let Action::Start(actual) = action else {
-                anyhow::bail!("意外菜单操作")
+                anyhow::bail!("unexpected menu action")
             };
             ensure!(route.stage == Stage::Enter && up == Some("生存世界"));
             ensure!(actual.launch.mode == exa_native_client::settings::Mode::Survival);
@@ -136,5 +136,5 @@ fn actual_menu_clicks_stop_before_launch() -> Result<()> {
             batch.send(&mut c, &mut keys, 1.25)?;
         }
     }
-    anyhow::bail!("未到达生存启动动作")
+    anyhow::bail!("survival launch not reached")
 }
