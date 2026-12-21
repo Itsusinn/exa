@@ -5,6 +5,8 @@ mod terrain;
 
 #[cfg(feature = "gpu")]
 pub mod gpu;
+#[cfg(feature = "gpu")]
+pub mod landscape;
 
 pub use camera::{Bounds, Projection, NEAR};
 pub use packet::Packed;
