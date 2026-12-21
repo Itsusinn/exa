@@ -10,6 +10,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub mod inventory;
 #[cfg(test)]
 mod tests;
 
@@ -84,6 +85,7 @@ pub struct Frame<'a> {
 pub enum Command {
     Chat(String),
     SelectSlot(u8),
+    Inventory(inventory::Action),
     EditBlock { yaw: f32, pitch: f32, place: bool },
     NewCharacter,
     Vehicle(u64, VehicleClick),
@@ -103,6 +105,7 @@ pub enum CommandError {
 #[derive(Default)]
 pub struct Host {
     session: Session,
+    inventory: inventory::State,
     terrain: terrain::Terrain,
     movement: Movement,
     flow: Flow,
@@ -236,6 +239,7 @@ impl Host {
     }
 
     fn reset_world(&mut self) {
+        self.inventory = inventory::State::default();
         self.release_controls();
         self.events = FrontierEvents::default();
         self.rotation = self.session.model.spawn_rotation;
@@ -245,6 +249,13 @@ impl Host {
 
     /// 失焦或 UI 接管时立即调用，即使下一帧之前已恢复焦点。
     pub fn release_controls(&mut self) {
+        self.close_container();
+        self.release_inputs();
+    }
+
+    /// 切入箱子界面时释放按键和捕获，保留刚请求的访问。
+    pub(crate) fn release_inputs(&mut self) {
+        self.inventory.clear();
         self.scope = Scope::default();
         self.attack = false;
         self.pickup = false;
@@ -294,6 +305,7 @@ impl Host {
         if before != after {
             self.reset_world();
         }
+        self.refresh_inventory();
         self.collect_events();
         let pending = self.seat_pending();
         if before != after || paused || pending || after.phase != WorldPhase::Playing {
@@ -366,6 +378,7 @@ impl Host {
                     .ok_or(Unavailable)
             }
             _ if self.session.model.dead() => return Err(Unavailable),
+            Command::Inventory(action) => return self.submit_inventory(action),
             Command::Chat(text) => self.session.chat(text),
             Command::SelectSlot(slot) => {
                 if usize::from(slot) >= exa_protocol::HOTBAR_SLOTS {

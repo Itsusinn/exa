@@ -1,0 +1,184 @@
+use super::{Action, BodyPart, Inventory, NeedsAction, NeedsView, Operation, Position, Slot};
+use crate::input::Direction;
+use exa_protocol::{BANDAGE, WATER};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Equipment { id: u64, revision: u64 },
+    Container(Position),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gather {
+    Drink,
+    Berries,
+}
+
+impl Gather {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Drink => "饮水",
+            Self::Berries => "采野果",
+        }
+    }
+}
+
+pub struct Body<'a> {
+    /// 包含六处伤势、食水、体温、疲劳、休息和包扎进度，以及本人实际收到的请求号与反馈。
+    pub needs: &'a NeedsView,
+    pub selected: BodyPart,
+    pub bandages: u32,
+    pub first_bandage: Option<u8>,
+}
+
+impl<'a> Inventory<'a> {
+    pub fn body(&self) -> Option<Body<'a>> {
+        let m = &self.session.model;
+        let needs = &m.survival.as_ref()?.needs;
+        let mut bandages = 0;
+        let mut first_bandage = None;
+        for (i, stack) in m.inventory.slots.iter().enumerate() {
+            if let Some(item) = stack
+                .as_ref()
+                .filter(|s| s.item_id == BANDAGE && s.quantity > 0)
+            {
+                first_bandage.get_or_insert(i as u8);
+                bandages += item.quantity;
+            }
+        }
+        Some(Body {
+            needs,
+            selected: BodyPart::ALL[self.state.part],
+            bandages,
+            first_bandage,
+        })
+    }
+
+    pub fn select_part(&self, part: BodyPart) -> Action {
+        self.action(Operation::Part(part))
+    }
+
+    pub(super) fn navigate_part(&self, direction: Direction) -> Action {
+        let i = self.state.part;
+        self.select_part(
+            BodyPart::ALL[match direction {
+                Direction::Left | Direction::Right => i ^ 1,
+                Direction::Up => (i + 4) % 6,
+                Direction::Down => (i + 2) % 6,
+            }],
+        )
+    }
+
+    fn needs(&self, action: NeedsAction) -> Option<Action> {
+        self.session.model.survival.as_ref()?;
+        Some(self.action(Operation::Needs(action)))
+    }
+
+    pub fn use_stack(&self, slot: u8) -> Option<Action> {
+        let item_id = self.stack(Slot::Player(slot))?.entry.item_id.clone();
+        self.needs(NeedsAction::Use { slot, item_id })
+    }
+
+    pub fn treat(&self) -> Option<Action> {
+        let body = self.body()?;
+        if let Some(d) = body.needs.dressing {
+            return self.needs(NeedsAction::CancelBandage {
+                action_id: d.action_id,
+            });
+        }
+        self.bandage(body.selected, body.first_bandage?)
+    }
+
+    /// 供面板显式指定绷带。快捷键沿用从前到后找到的第一格。
+    pub fn bandage(&self, part: BodyPart, slot: u8) -> Option<Action> {
+        let needs = &self.session.model.survival.as_ref()?.needs;
+        let item = self.stack(Slot::Player(slot))?.entry;
+        if needs.dressing.is_some()
+            || needs.rest.is_some()
+            || needs.wounds[part as usize].bleeding == 0
+            || item.item_id != BANDAGE
+            || item.quantity == 0
+        {
+            return None;
+        }
+        self.needs(NeedsAction::Bandage {
+            part,
+            slot,
+            item_id: BANDAGE.into(),
+        })
+    }
+
+    pub fn rest(&self) -> Option<Action> {
+        self.needs(match self.body()?.needs.rest {
+            Some(rest) => NeedsAction::CancelRest {
+                action_id: rest.action_id,
+            },
+            None => NeedsAction::StartRest,
+        })
+    }
+
+    pub fn claim(&self) -> Option<Action> {
+        self.needs(NeedsAction::Claim)
+    }
+
+    pub fn target(&self) -> Option<Target> {
+        let (yaw, pitch) = (self.view.yaw, self.view.pitch);
+        if let Some(device) = self.session.equipment_target(yaw, pitch) {
+            return Some(Target::Equipment {
+                id: device.id,
+                revision: device.revision,
+            });
+        }
+        self.session
+            .container_target(yaw, pitch)
+            .map(Target::Container)
+    }
+
+    pub fn open(&self) -> Option<Action> {
+        let Target::Container(position) = self.target()? else {
+            return None;
+        };
+        Some(self.action(Operation::Open(self.view, position)))
+    }
+
+    pub fn gather_hint(&self) -> Option<Gather> {
+        let Operation::Needs(NeedsAction::Gather { expected, .. }) = self.gather()?.operation
+        else {
+            return None;
+        };
+        Some(if expected == WATER {
+            Gather::Drink
+        } else {
+            Gather::Berries
+        })
+    }
+
+    pub fn gather(&self) -> Option<Action> {
+        self.needs(self.session.gather_target(self.view.yaw, self.view.pitch)?)
+    }
+
+    // 取消只认当时显示的动作号。采集复验原射线，不能拿新的命中替换请求。
+    pub(super) fn current(&self, request: &NeedsAction) -> bool {
+        let Some(body) = self.body() else {
+            return false;
+        };
+        match request {
+            NeedsAction::Use { slot, item_id } => self
+                .stack(Slot::Player(*slot))
+                .is_some_and(|s| &s.entry.item_id == item_id),
+            NeedsAction::Gather { yaw, pitch, .. } => {
+                self.session.gather_target(*yaw, *pitch).as_ref() == Some(request)
+            }
+            NeedsAction::Claim => true,
+            NeedsAction::StartRest => body.needs.rest.is_none(),
+            NeedsAction::CancelRest { action_id } => {
+                body.needs.rest.is_some_and(|r| r.action_id == *action_id)
+            }
+            NeedsAction::CancelBandage { action_id } => body
+                .needs
+                .dressing
+                .is_some_and(|d| d.action_id == *action_id),
+            NeedsAction::Bandage { part, slot, .. } => self.bandage(*part, *slot).is_some(),
+        }
+    }
+}

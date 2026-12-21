@@ -10,6 +10,23 @@
 - 左击画面开始控制，第二次左击采掘，右击放置。切换窗口或打开菜单后需重新点击。每显示帧仅调用一次 `Controller::tick`，传入秒数。控制器把按键、即时朝向和 F/G 边沿交给内部 `Host`。用 `camera()` 取得插值眼位、弧度朝向和角度制视野。
 - 采掘、放置和快捷格选择直接交给会话。其余操作见 `Effects::intent`，先处理 `cancel_route`，按当时的作用域和视角交给对应模块。确认面板实际打开后才同步 `Ui`。例如聊天框收到 `SubmitChat` 时用 `dispatch(intent.scope, Command::Chat(text))` 提交草稿，死亡页用显示时的作用域提交 `Command::NewCharacter`。提交结果仅表示本地处理情况，后续权威快照、回执和错误才是操作结果。这里尚未实现面板、截图或操作系统窗口。
 
+## 物品、容器与生存
+
+以下操作已接入原生控制器和会话，面板绘制及实窗输入仍待接入。
+
+- Tab 打开背包。9 个快捷格和 27 个背包格保留空位。左键选一叠再点击目标格，也可拖放。右键取半叠，奇数向上取整，已有选择时右键放一个。Shift 点击在快捷栏与背包间快移，开箱时改为存取。方向键选格，Enter、空格和 Shift+Enter 对应上述三种点击，Esc 先取消选择。
+- E 先检查设备，再打开瞄准的箱子或储物家具。存入由服务端合并，取出可指定随身格。箱内大叠每次最多取一组随身上限。失焦、离开箱子页、失去访问或切换角色会清掉选择和访问。
+- 生存时 U 使用当前快捷格，H 瞄水饮用或瞄草地、树叶采果，K 在出生区领补给，Z 开始或结束短休。Tab 后按 B 查看六处伤势，方向键选择部位，Enter 用第一格可用绷带包扎或取消正在进行的包扎。
+
+### 面板接入
+
+1. 用 `Controller::inventory()` 借阅本帧。通过 `player()`、`storage()`、`selected()` 和 `load()` 读取格子、快捷格及负重。未知名称保留原文，未测重量和体积为 `None`。工具实例和耐久在 `Stack.entry.instance`，`worn()` 提示剩余 20% 及以下。`body().needs` 提供伤势、体温、庇护、食水、疲劳、倒计时及本人反馈。
+2. 面板打开或切换后同步 `set_ui`。键盘事件若有 `intent.inventory`，只处理一次。对 `Shortcut::Submit(action)` 调用 `dispatch(intent.scope, Command::Inventory(action))`，继续处理返回的光标与提交结果。`Inspect` 留给工业面板，连同当时视角和作用域保留设备 ID 与修订。`Unavailable` 表示当前无可提交动作。快捷格选择仍由控制器直接提交。
+3. 鼠标按钮在绘制时绑定 `click`、`use_stack` 或 `treat` 等生成的动作和当时的 `scope()`。拖动时保存来源 `drag`，松开用 `drop_on` 校验。键盘焦点见 `cursor()`，选择见 `held()`。失效后刷新界面，勿按原格号重新生成并重发。
+4. 按 `chest()` 从 `Waiting` 切换到 `Open`，只有新发布且坐标匹配的快照可展示。超过 3 秒仍未匹配、已开箱后丢失或坐标改变都会关闭。等待和已开箱分别使用 `RequestingChest`、`Chest`，关闭按钮提交显示时的 `close()`。只把 `dispatch` 成功视作本地处理。存取需核对后续双方修订、格子和 `error()`，生存操作看 `needs.request_id`、`feedback` 和实际状态变化。
+
+隔离回归运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --test inventory -- --test-threads=1 --nocapture`。使用虚拟输入和真实单人 TLS QUIC，核对采果、饮用、补给、短休、分叠、失焦、切页、开箱存取以及同身份重开。包扎、死亡切换与设备优先级另由模型测试覆盖。
+
 ## 会话与关停
 
 控制器中的 `Host` 沿用现有 UUID 路径规则。隔离测试可在首次菜单绘制前指定身份路径。单人通过回环 TLS QUIC 登录，已有存档的模式优先。离线漫游只演示移动与碰撞。

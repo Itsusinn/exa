@@ -1,6 +1,7 @@
 //! 窗口和虚拟驱动共用的游戏控制器。按事件顺序立即消费 Effects，每帧只 tick 一次。
 use crate::{
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
+    inventory::{Chest, Inventory, Shortcut},
     terrain, Command, CommandError, Destination, Flow, Frame, Host, Scope,
 };
 use exa_client::session::FrontierEvents;
@@ -24,11 +25,13 @@ pub struct Camera {
 }
 
 /// 尚需界面或领域模块处理。用事件当下的视角和作用域，不得延后重新取目标。
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Intent<'a> {
     pub scope: Scope,
     pub view: View,
     pub command: input::Command<'a>,
+    /// 物品与生存键在采样时冻结。Submit 经 dispatch 提交一次，Inspect 交给工业面板。
+    pub inventory: Option<Shortcut>,
 }
 
 #[must_use = "立即处理光标、铺管取消、未处理的意图和提交结果"]
@@ -52,6 +55,10 @@ pub struct Controller {
 }
 
 impl Controller {
+    pub fn inventory(&self) -> Option<Inventory<'_>> {
+        self.host.inventory(self.input.view())
+    }
+
     /// 每帧 tick 后调用一次，回调只确认能用于随后绘制的资源。
     pub fn update_terrain(
         &mut self,
@@ -103,7 +110,7 @@ impl Controller {
     }
 
     pub fn focus(&mut self, focused: bool) -> Effects<'static> {
-        if !focused && self.context.focused && self.capture() == Capture::Free {
+        if !focused && self.context.focused {
             self.host.release_controls();
         }
         self.context.focused = focused;
@@ -112,10 +119,13 @@ impl Controller {
 
     /// 在界面确认打开、关闭或焦点变化后调用。失败的打开请求不改变输入归属。
     pub fn set_ui(&mut self, ui: Ui) -> Effects<'static> {
+        if !matches!(ui.panel, Panel::RequestingChest | Panel::Chest) {
+            self.host.close_container();
+        }
         if (self.context.panel != ui.panel || self.context.focus != ui.focus)
             && self.capture() == Capture::Free
         {
-            self.host.release_controls();
+            self.host.release_inputs();
         }
         self.context.panel = ui.panel;
         self.context.focus = ui.focus;
@@ -211,6 +221,22 @@ impl Controller {
         ctx.body_available = model.survival.is_some();
         ctx.frontier_available =
             f.frontier_source.is_some() && model.online().and_then(|s| s.private()).is_some();
+        let items = self.inventory();
+        match items.as_ref().and_then(Inventory::chest) {
+            Some(Chest::Waiting(_)) => ctx.panel = Panel::RequestingChest,
+            Some(Chest::Open(_)) => ctx.panel = Panel::Chest,
+            None if matches!(ctx.panel, Panel::RequestingChest | Panel::Chest) => {
+                ctx.panel = Panel::None;
+                ctx.focus = Focus::None;
+            }
+            _ => {}
+        }
+        if matches!(ctx.panel, Panel::Chest | Panel::Inventory) {
+            ctx.item_selected = items.as_ref().is_some_and(|i| i.held().is_some());
+            if items.as_ref().is_some_and(|i| i.cursor().is_some()) {
+                ctx.focus = Focus::Slot;
+            }
+        }
         self.context = ctx;
         let out = self.input.sync(ctx);
         self.consume(out)
@@ -219,7 +245,7 @@ impl Controller {
     fn consume<'a>(&mut self, out: input::Output<'a>) -> Effects<'a> {
         use input::Command as Key;
         if out.release_controls {
-            self.host.release_controls();
+            self.host.release_inputs();
         }
         let mut effects = Effects {
             cursor: out.cursor,
@@ -241,6 +267,9 @@ impl Controller {
                         scope,
                         view,
                         command,
+                        inventory: self
+                            .inventory()
+                            .and_then(|i| i.shortcut(self.context.panel, command)),
                     });
                     return effects;
                 }

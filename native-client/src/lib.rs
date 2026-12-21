@@ -7,4 +7,4 @@ pub mod settings;
 pub mod terrain;
 
 pub use controller::Controller;
-pub use host::{Command, CommandError, Destination, Flow, Frame, Host, Scope};
+pub use host::{inventory, Command, CommandError, Destination, Flow, Frame, Host, Scope};
