@@ -1,0 +1,285 @@
+use super::*;
+use crate::ground::fixture::World;
+use exa_native_client::industry::{Anchor, Preview, Route};
+use exa_protocol::{
+    ColumnDesign, Equipment as Device, EquipmentKind as K, PipeAnchor, ServerMessage,
+};
+
+mod offscreen;
+
+fn device(id: u64, kind: K, origin: [i32; 3]) -> Device {
+    Device {
+        id,
+        revision: 3,
+        kind,
+        origin,
+        axis: 0,
+        pipe_ends: None,
+        tank_size: None,
+        column_design: kind.is_column().then(ColumnDesign::default),
+        utility: kind.initial_utility(),
+        contents: vec![],
+        internal_energy_j: 0.0,
+        enabled: false,
+        unit_enabled: false,
+        opening: 1.0,
+        pump_reversed: false,
+        thermal: kind.has_thermal_control().then(Default::default),
+        reading: None,
+    }
+}
+
+fn world(id: u64) -> World {
+    let mut w = World::new(id, 1);
+    w.inline(&[]);
+    w
+}
+
+fn publish(w: &mut World, f: &mut Facility, rows: &[Device]) -> Result<()> {
+    w.model
+        .receive_aux(
+            w.connection,
+            ServerMessage::EquipmentState {
+                revision: w.model.equipment_revision + 1,
+                devices: rows.iter().cloned().map(Into::into).collect(),
+            },
+        )
+        .unwrap();
+    f.test_frame(&w.frame())?;
+    ensure!(f.devices().len() == rows.len());
+    for d in rows {
+        let i = f.devices().get(&d.id).context("未发布测试设备")?;
+        ensure!(
+            i.device() == d && i.shape == Shape::from_device(d)?,
+            "设备未更新 {:?}",
+            d.kind
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn all_kinds_replace_same_id() -> Result<()> {
+    let lib = Library::load()?;
+    let mut w = world(10);
+    let mut f = Facility::default();
+    let mut scene = Scene::default();
+    assert_eq!(K::ALL.len(), 16);
+    for kind in K::ALL {
+        let d = device(1, kind, [4; 3]);
+        assert!(d.valid());
+        publish(&mut w, &mut f, &[d])?;
+        let mut stats = EquipmentUploads::default();
+        assert!(scene.sync(&f, &lib, true, &mut stats)?);
+        assert_eq!((stats.devices_changed, stats.models_built), (1, 1));
+        assert!(scene.models.contains_key(&f.devices()[&1].shape));
+    }
+    Ok(())
+}
+
+fn pipes() -> Vec<Device> {
+    (0..MAX_EQUIPMENT)
+        .map(|i| {
+            let n = i as i32;
+            device(i as u64 + 1, K::Pipe, [n % 32 - 16, 4, n / 32 - 16])
+        })
+        .collect()
+}
+
+fn route() -> Route<'static> {
+    Route {
+        active: false,
+        pending: None,
+        receipt: None,
+        revision: 1,
+        start: None,
+        target: None,
+        cells: &[],
+        elbows: 0,
+        held: 0,
+        message: "".into(),
+    }
+}
+
+fn ghost(blocked: bool) -> Preview {
+    Preview {
+        device: device(1, K::Pump, [4, 4, 4]),
+        wire_faces: 0,
+        blocked: blocked.then_some("位置被占用"),
+    }
+}
+
+fn preview_wire() -> Preview {
+    Preview {
+        device: device(2, K::Cable, [4, 4, 3]),
+        wire_faces: 32,
+        blocked: None,
+    }
+}
+
+#[test]
+fn v5_switch_rebuilds_body_and_preview() -> Result<()> {
+    let lib = Library::load()?;
+    let mut f = Facility::default();
+    let mut w = world(8);
+    publish(&mut w, &mut f, &[device(1, K::Pump, [4; 3])])?;
+    f.test_guides(&w.model, Some(preview_wire()), &route())?;
+    let g = f.overlay().placement.as_ref().unwrap();
+    assert_eq!((g.leads.faces, g.leads.clearance), (32, 32));
+    let mut scene = Scene::default();
+    let mut counts = Vec::new();
+    for v5 in [true, false, true, false, true] {
+        let mut stats = EquipmentUploads::default();
+        assert!(scene.sync(&f, &lib, v5, &mut stats)?);
+        assert_eq!(stats.models_built, 2);
+        assert!(stats.overlay_changed);
+        assert_eq!(scene.labels.contains_key(&1), v5);
+        let pump = machinery::build_with_v5(&lib, &f.devices()[&1].shape, v5)?;
+        let cable = machinery::build_with_v5(&lib, &g.shape, v5)?;
+        let expected = fittings::preview_with_v5(&cable, g, v5)?;
+        let rows = &scene.preview.batches[&Mesh::Cylinder(12)].rows;
+        for p in &expected.parts {
+            assert!(rows.iter().any(|r| r[1][..3] == p.offset.to_array()));
+        }
+        let solid = scene
+            .solid
+            .batches
+            .values()
+            .flat_map(|b| &b.rows)
+            .filter(|r| r[1][3] != 0.)
+            .count();
+        assert_eq!(solid, pump.instances.len());
+        let preview = scene
+            .preview
+            .batches
+            .values()
+            .flat_map(|b| &b.rows)
+            .filter(|r| r[1][3] != 0.)
+            .count();
+        assert_eq!(preview, cable.instances.len());
+        counts.push((solid, expected.parts.len()));
+        assert!(!scene.sync(&f, &lib, v5, &mut EquipmentUploads::default())?);
+    }
+    assert!(counts[0].0 > counts[1].0 && counts[0].1 > counts[1].1);
+    assert_eq!(counts[..3], counts[2..]);
+    publish(
+        &mut w,
+        &mut f,
+        &[device(1, K::Pump, [4; 3]), preview_wire().device],
+    )?;
+    for v5 in [true, false, true] {
+        scene.sync(&f, &lib, v5, &mut EquipmentUploads::default())?;
+        let wire = &scene.solid.batches[&Mesh::Cylinder(12)].rows;
+        let dynamic: Vec<_> = wire
+            .iter()
+            .filter(|r| r[1][3] == 0. && r[0][2] == 3.)
+            .collect();
+        assert_eq!(dynamic.len(), if v5 { 6 } else { 5 });
+        assert_eq!(dynamic.iter().any(|r| r[1][1] < 0.5), v5);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_patch_discards_ticket_and_rows() -> Result<()> {
+    let lib = Library::load()?;
+    let mut f = Facility::default();
+    let mut w = world(9);
+    let mut scene = Scene::default();
+    publish(&mut w, &mut f, &[device(1, K::Pump, [4; 3])])?;
+    flush(&mut scene, &f, &lib)?;
+    publish(&mut w, &mut f, &[device(1, K::Tank, [4; 3])])?;
+    let missing = Library {
+        components: vec![],
+        materials: vec![],
+    };
+    assert!(flush(&mut scene, &f, &missing).is_err());
+    assert!(scene.solid.batches.is_empty() && scene.labels.is_empty());
+    assert!(flush(&mut scene, &f, &lib)? > 0);
+    Ok(())
+}
+
+fn anchor(d: &Device, port: u8) -> Anchor {
+    let p = exa_native_client::industry::equipment_ports(d)[port as usize];
+    Anchor {
+        key: PipeAnchor {
+            id: d.id,
+            revision: d.revision,
+            port,
+        },
+        position: p.position,
+        normal: p.normal,
+    }
+}
+
+fn flush(scene: &mut Scene, f: &Facility, lib: &Library) -> Result<usize> {
+    let mut stats = EquipmentUploads::default();
+    let changed = scene.sync(f, lib, true, &mut stats)?;
+    let mut writes = 0;
+    for b in scene.solid.batches.values_mut() {
+        writes += b.dirty.len();
+        b.dirty.clear();
+    }
+    if !changed {
+        assert_eq!(writes, 0);
+        assert_eq!(stats.models_built, 0);
+    }
+    Ok(writes)
+}
+
+#[test]
+fn capacity_swap_and_rebuild() -> Result<()> {
+    let lib = Library::load()?;
+    let mut scene = Scene::default();
+    let mut f = Facility::default();
+    let mut w = world(42);
+    let mut rows = pipes();
+    publish(&mut w, &mut f, &rows)?;
+    let initial = flush(&mut scene, &f, &lib)?;
+    assert!(initial >= MAX_EQUIPMENT);
+    assert_eq!(flush(&mut scene, &f, &lib)?, 0);
+    rows.remove(0);
+    publish(&mut w, &mut f, &rows)?;
+    assert_eq!(flush(&mut scene, &f, &lib)?, initial / MAX_EQUIPMENT);
+    rows.last_mut().unwrap().origin = [1, 5, 1];
+    publish(&mut w, &mut f, &rows)?;
+    assert_eq!(flush(&mut scene, &f, &lib)?, initial / MAX_EQUIPMENT);
+    for b in scene.solid.batches.values() {
+        assert_eq!(b.rows.len() % rows.len(), 0);
+        assert_eq!(
+            b.rows.iter().filter(|r| r[0][1] == 5.).count(),
+            b.rows.len() / rows.len()
+        );
+    }
+    publish(&mut w, &mut f, &rows[..2])?;
+    publish(&mut w, &mut f, &rows[..1])?;
+    assert_eq!(flush(&mut scene, &f, &lib)?, initial / MAX_EQUIPMENT);
+    let mut fresh = Scene::default();
+    assert_eq!(flush(&mut fresh, &f, &lib)?, initial / MAX_EQUIPMENT);
+    Ok(())
+}
+
+#[test]
+fn independent_overlay_and_source() -> Result<()> {
+    let lib = Library::load()?;
+    let mut scene = Scene::default();
+    let mut f = Facility::default();
+    let mut w = world(3);
+    let mut pump = device(1, K::Pump, [1, 4, 1]);
+    publish(&mut w, &mut f, &[pump.clone()])?;
+    let initial = flush(&mut scene, &f, &lib)?;
+    pump.pump_reversed = true;
+    publish(&mut w, &mut f, &[pump.clone()])?;
+    let changed = flush(&mut scene, &f, &lib)?;
+    assert!(changed > 0 && changed < initial);
+    f.test_guides(&w.model, Some(ghost(false)), &route())?;
+    assert_eq!(flush(&mut scene, &f, &lib)?, 0);
+    assert!(!scene.preview.batches.is_empty());
+    let mut other = world(4);
+    publish(&mut other, &mut f, &[pump])?;
+    assert_eq!(flush(&mut scene, &f, &lib)?, initial);
+    assert!(scene.preview.batches.is_empty());
+    flush(&mut scene, &Facility::default(), &lib)?;
+    assert!(scene.solid.batches.is_empty() && scene.labels.is_empty() && scene.models.is_empty());
+    Ok(())
+}

@@ -1,0 +1,318 @@
+use super::*;
+use fittings::Group;
+use std::collections::BTreeSet;
+
+mod guides;
+
+// 分开传世界原点和局部偏移，先减相机再加螺栓等毫米级细节。
+pub(super) type Row = [[f32; 4]; 9];
+type Owner = (u64, Option<Group>);
+const GROUPS: [Group; 3] = [Group::Arrow, Group::Wire, Group::Instrument];
+type Entry = (Mesh, Row);
+
+#[derive(Default)]
+pub(super) struct Batch {
+    pub rows: Vec<Row>,
+    owners: Vec<(Owner, usize)>,
+    pub dirty: BTreeSet<usize>,
+    pub buffer: Option<w::Buffer>,
+}
+
+#[derive(Default)]
+pub(super) struct Layer {
+    pub batches: HashMap<Mesh, Batch>,
+    pub order: Vec<Mesh>,
+    slots: HashMap<Owner, Vec<(Mesh, usize)>>,
+}
+
+impl Layer {
+    fn remove(&mut self, owner: Owner) {
+        while let Some((key, index)) = self.slots.get_mut(&owner).and_then(Vec::pop) {
+            let batch = self.batches.get_mut(&key).unwrap();
+            batch.rows.swap_remove(index);
+            batch.owners.swap_remove(index);
+            batch.dirty.remove(&batch.rows.len());
+            if let Some(&(moved, slot)) = batch.owners.get(index) {
+                self.slots.get_mut(&moved).unwrap()[slot].1 = index;
+                batch.dirty.insert(index);
+            }
+        }
+        self.slots.remove(&owner);
+    }
+
+    fn set(&mut self, owner: Owner, rows: Vec<Entry>) {
+        if let Some(slots) = self.slots.get(&owner) {
+            if slots.iter().map(|s| s.0).eq(rows.iter().map(|r| r.0)) {
+                for (&(key, i), (_, row)) in slots.iter().zip(rows) {
+                    let batch = self.batches.get_mut(&key).unwrap();
+                    if batch.rows[i] != row {
+                        batch.rows[i] = row;
+                        batch.dirty.insert(i);
+                    }
+                }
+                return;
+            }
+            self.remove(owner);
+        }
+        let slots = self.slots.entry(owner).or_default();
+        for (key, row) in rows {
+            let b = self.batches.entry(key).or_default();
+            slots.push((key, b.rows.len()));
+            b.dirty.insert(b.rows.len());
+            b.owners.push((owner, slots.len() - 1));
+            b.rows.push(row);
+        }
+    }
+
+    fn prune(&mut self) {
+        self.batches.retain(|_, b| !b.rows.is_empty());
+        // 切换画质重建后仍保持透明混合顺序，轮廓线最后绘制。
+        self.order.clear();
+        self.order.extend(self.batches.keys().copied());
+        self.order.sort_unstable_by_key(|&key| match key {
+            Mesh::Part(name, index) => (0, name, index),
+            Mesh::Cylinder(n) => (1, "", usize::from(n)),
+            Mesh::Block => (2, "", 0),
+        });
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Scene {
+    installed: Option<(Revision, bool)>,
+    pub(super) models: HashMap<Shape, Arc<Model>>,
+    active: HashMap<u64, Arc<Model>>,
+    ghosts: Vec<Arc<Model>>,
+    pub labels: HashMap<u64, (Vec3, Vec<Label>)>,
+    pub solid: Layer,
+    pub preview: Layer,
+}
+
+fn origin(cell: [i32; 3]) -> Vec3 {
+    Vec3::from_array(cell.map(|c| c as f32))
+}
+
+fn transform(at: Vec3, offset: Vec3, basis: Mat3, normal: Mat3, color: [f32; 4]) -> Row {
+    [
+        at.extend(0.).to_array(),
+        offset.extend(0.).to_array(),
+        basis.x_axis.extend(0.).to_array(),
+        basis.y_axis.extend(0.5).to_array(),
+        basis.z_axis.extend(0.).to_array(),
+        normal.x_axis.extend(0.).to_array(),
+        normal.y_axis.extend(0.).to_array(),
+        normal.z_axis.extend(0.).to_array(),
+        color,
+    ]
+}
+
+fn part(at: Vec3, p: fittings::Part) -> Entry {
+    let mut row = transform(at, p.offset, p.basis, p.normal_matrix, p.color);
+    row[0][3] = p.emissive;
+    (p.mesh, row)
+}
+
+fn body(
+    lib: &Library,
+    model: &Model,
+    at: Vec3,
+    v5: bool,
+    valid: Option<bool>,
+) -> Result<Vec<Entry>> {
+    model
+        .instances
+        .iter()
+        .map(|i| {
+            let s = i.finish.surface(lib)?;
+            let mut color = s.color;
+            if let Some(ok) = valid {
+                let tint = if ok {
+                    [0.025, 0.85, 0.32]
+                } else {
+                    [1., 0.04, 0.025]
+                };
+                for (c, t) in color.iter_mut().zip(tint) {
+                    *c = 0.28 * *c + 0.72 * t;
+                }
+                color[3] = 0.62;
+            }
+            let mut r = transform(at, i.offset, i.basis, i.normal_matrix, color);
+            // 原版只给这六种表面添加纹理，瓷面等保留原件参数。
+            r[1][3] = match (s.name, v5) {
+                ("Brushed_stainless" | "Brushed stainless", true) => 1.,
+                ("Safety_brass" | "Safety brass", true) => 2.,
+                ("Cast_graphite" | "Cast graphite", true) => 3.,
+                (
+                    "Brushed_stainless" | "Brushed stainless" | "Safety_brass" | "Safety brass",
+                    false,
+                ) => 5.,
+                (
+                    "Cast_graphite" | "Cast graphite" | "Cool_process" | "Cool process"
+                    | "Warm_process" | "Warm process" | "Marine_enamel" | "Marine enamel",
+                    _,
+                ) => {
+                    if v5 {
+                        4.
+                    } else {
+                        6.
+                    }
+                }
+                _ => 7.,
+            };
+            r[2][3] = s.metallic;
+            r[3][3] = s.roughness;
+            r[4][3] = s.coat[0];
+            r[5][3] = s.coat[1];
+            Ok((i.mesh, r))
+        })
+        .collect()
+}
+
+impl Scene {
+    fn model(
+        &mut self,
+        lib: &Library,
+        shape: &Shape,
+        v5: bool,
+        stats: &mut EquipmentUploads,
+    ) -> Result<Arc<Model>> {
+        if let Some(m) = self.models.get(shape) {
+            return Ok(m.clone());
+        }
+        let m = Arc::new(machinery::build_with_v5(lib, shape, v5)?);
+        stats.models_built += 1;
+        self.models.insert(shape.clone(), m.clone());
+        Ok(m)
+    }
+
+    pub fn sync(
+        &mut self,
+        f: &Facility,
+        lib: &Library,
+        v5: bool,
+        stats: &mut EquipmentUploads,
+    ) -> Result<bool> {
+        let result = self.apply(f, lib, v5, stats);
+        if result.is_err() {
+            *self = Self::default();
+        }
+        result
+    }
+
+    fn apply(
+        &mut self,
+        f: &Facility,
+        lib: &Library,
+        v5: bool,
+        stats: &mut EquipmentUploads,
+    ) -> Result<bool> {
+        stats.devices = f.devices().len();
+        ensure!(stats.devices <= MAX_EQUIPMENT, "设备数超限");
+        // 同一 Shape 的细节、表盘与预览线缆必须一起换代。
+        if self.installed.is_some_and(|(_, old)| old != v5) {
+            *self = Self::default();
+        }
+        let ticket = self.installed.map(|t| t.0);
+        let changes = f.changes(ticket);
+        stats.overlay_changed = changes.replace_overlay;
+        let mut updates = Vec::new();
+        match changes.devices {
+            Devices::Keep if !changes.replace_overlay => return Ok(false),
+            Devices::Keep => {}
+            Devices::Replace => {
+                self.active.clear();
+                self.labels.clear();
+                self.solid = Layer::default();
+                updates.extend(f.devices().keys().map(|&id| (id, true)));
+            }
+            Devices::Patch(patches) => {
+                for p in patches {
+                    if p.removed {
+                        self.active.remove(&p.id);
+                        self.labels.remove(&p.id);
+                        self.solid.remove((p.id, None));
+                        for group in GROUPS {
+                            self.solid.remove((p.id, Some(group)));
+                        }
+                    } else if p.position || p.shape || p.signals || p.arrow || p.leads || p.record {
+                        updates.push((p.id, p.position || p.shape));
+                    }
+                }
+            }
+        }
+        stats.devices_changed = updates.len();
+        for (id, rebuild) in updates {
+            let i = f.devices().get(&id).context("设备补丁缺少实例")?;
+            let at = origin(i.origin);
+            if rebuild {
+                let m = self.model(lib, &i.shape, v5, stats)?;
+                self.solid.set((id, None), body(lib, &m, at, v5, None)?);
+                self.active.insert(id, m);
+            }
+            let m = self.active.get(&id).context("设备补丁缺少原模型")?;
+            let visual = fittings::device(m, i, v5)?;
+            for group in GROUPS {
+                let rows = visual
+                    .parts
+                    .iter()
+                    .filter(|p| p.group == group)
+                    .map(|&p| part(at, p))
+                    .collect();
+                self.solid.set((id, Some(group)), rows);
+            }
+            self.labels.remove(&id);
+            if !visual.labels.is_empty() {
+                self.labels.insert(id, (at, visual.labels));
+            }
+        }
+        self.solid.prune();
+        if changes.replace_overlay {
+            self.overlay(f.overlay(), lib, v5, stats)?;
+        }
+        self.models.retain(|_, m| Arc::strong_count(m) > 1);
+        self.installed = Some((f.revision(), v5));
+        Ok(true)
+    }
+
+    fn overlay(
+        &mut self,
+        o: &Overlay,
+        lib: &Library,
+        v5: bool,
+        stats: &mut EquipmentUploads,
+    ) -> Result<()> {
+        let mut rows = Vec::new();
+        self.ghosts.clear();
+        if let Some(g) = &o.placement {
+            let m = self.model(lib, &g.shape, v5, stats)?;
+            let at = origin(g.origin);
+            rows.extend(body(lib, &m, at, v5, Some(g.blocked.is_none()))?);
+            let size = (m.bounds.max - Vec3::splat(1e-5)).ceil().max(Vec3::ONE);
+            guides::guides(&mut rows, at, &g.shape, Some(size), g.blocked.is_none());
+            rows.extend(
+                fittings::preview_with_v5(&m, g, v5)?
+                    .parts
+                    .into_iter()
+                    .map(|p| part(at, p)),
+            );
+            self.ghosts.push(m);
+        }
+        if let Some(t) = &o.route {
+            ensure!(t.segments.len() <= 32, "管道预览超限");
+            for s in &t.segments {
+                let m = self.model(lib, &s.shape, v5, stats)?;
+                rows.extend(body(lib, &m, origin(s.origin), v5, Some(t.valid))?);
+                guides::guides(&mut rows, origin(s.origin), &s.shape, None, t.valid);
+                self.ghosts.push(m);
+            }
+            rows.extend(
+                fittings::markers(t)?
+                    .into_iter()
+                    .map(|p| part(Vec3::ZERO, p)),
+            );
+        }
+        self.preview.set((0, None), rows);
+        self.preview.prune();
+        Ok(())
+    }
+}

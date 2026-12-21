@@ -15,11 +15,11 @@
 原生端已能在 CPU 上组装 16 类设备并投影场景。玩家仍需在 Godot 中查看设备外观和建造预览。静态模型和接线支持 R7 的两档 V5 设置。关闭后仍能看到法兰、管口色环、爬梯、塔板环和机械表盘，省去焊缝、检修盖、底脚附件、接线盒触点和净水器刻度等细节。游戏窗口尚未绘制设备、预览、动态读数、泵向箭头、跨格电缆或 V5 关闭时的简化外观。
 
 1. 对实物或预览的 `Equipment` 调用 [`machinery::Shape::from_device`](src/machinery.rs)。按 `(Shape, v5)` 缓存 `machinery::build_with_v5(&library, &shape, v5)` 的结果。`build` 默认开启 V5。切换时需要重选模型并刷新附件，`Shape` 本身不变。端口和管颈来自共享查询，旧直管与等价显式接头共用模型。设备换位置、调流量或反转泵时可复用静态几何。
-2. 坐标单位为米，原点是设备占地最小角。按 `(Mesh, Finish)` 分批，用 `Mesh::data` 借用原始表面或共享单位附件。顶点乘 `basis` 后加 `offset`，最后加设备世界原点。法线乘 `normal_matrix` 后归一化，保留逆时针索引和 UV。`bounds` 仅包围局部静态网格，不能代替碰撞或直接用于跨格线缆剔除。
-3. `Finish::surface` 返回线性颜色和材质参数，新增漆色有清漆系数。原件缺少的 UV、未传递的双面与清漆信息仍沿用上节限制。箱体与圆柱附件独立生成，拓扑和 UV 未逐面比对 Godot。绘制时还需处理世界三平面纹理和金属、漆面细节。
-4. `Shape::ports()` 给出局部接口。`Model::instrument` 给出朝外面板位置、基底及底座深度。`pump_basis` 以格心为原点，默认出口沿局部 +X，反向同时翻转 X、Y。由共享 `presentation::wiring::faces` 决定线缆归属，按 `WIRE_DIRECTIONS` 从 `junction` 延伸，后续绘制须为仪表避让。
+2. 坐标单位为米，原点是设备占地最小角。按 `Mesh` 分批，材质参数随实例传递，用 `Mesh::data` 借用原始表面或共享单位附件。顶点乘 `basis` 后加 `offset`，最后加设备世界原点。法线乘 `normal_matrix` 后归一化，保留逆时针索引和 UV。`bounds` 仅包围局部静态网格，不能代替碰撞或直接用于跨格线缆剔除。
+3. `Finish::surface` 返回线性颜色和材质参数，新增漆色有清漆系数。原件缺少的 UV、未传递的双面与清漆信息仍沿用上节限制。箱体与圆柱附件独立生成，拓扑和 UV 未逐面比对 Godot。原生着色器按世界轴投影程序纹理。
+4. `Shape::ports()` 给出局部接口。`Model::instrument` 给出朝外面板位置、基底及底座深度。`pump_basis` 以格心为原点，默认出口沿局部 +X，反向同时翻转 X、Y。由共享 `presentation::wiring::faces` 决定线缆归属，按 `WIRE_DIRECTIONS` 从 `junction` 延伸，开启 V5 时为仪表避让。
 
-本机 CPU 测试遍历 100 种罐体和 770 种塔体规格及进料位置。默认开启 V5 时，直管为 13 个表面实例、2,024 个三角形，默认常压罐为 44 个、5,180 个，直径 6 米的 12 板回流塔为 125 个、17,952 个。数字按单台展开计算，实际绘制批次与帧率待测。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer machinery:: -- --test-threads=1 --nocapture`。
+本机 CPU 测试遍历 100 种罐体和 770 种塔体规格及进料位置。默认开启 V5 时，直管为 13 个表面实例、2,024 个三角形，默认常压罐为 44 个、5,180 个，直径 6 米的 12 板回流塔为 125 个、17,952 个。数字按单台展开计算，实际批次见下文，未测帧率。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer machinery:: -- --test-threads=1 --nocapture`。
 
 ## 工业场景与建造预览
 
@@ -37,7 +37,25 @@ CPU 测试通过真实控制器验证漫游、失焦和断开，通过内存发�
 
 - [`fittings::device(model, instance, v5)`](src/fittings.rs) 输出设备局部的 `Visual`。按 `Part.group` 分开更新泵向、线缆与仪表。每台泵四面各两层，每层九条，共 72 个方块。每个接触面直线用 5 个圆柱，绕表盘用 6 个，六面保守上限 36 个。关闭 V5 后不生成动态仪表和文字，泵向保留，线缆直连。实物和预览应传入与静态装配相同的 `v5`。
 - 每台最多 6 个仪表方块、5 条 `Label`。按设备 ID 和 `role` 替换，空串清除旧值。标签中心为 `offset`，`basis` 的 +Z 朝外，+Y 向上。按 `height` 排版，超过 0.31 米等比缩小。颜色为线性 RGBA。后续绘制需处理单面文字、遮挡与 R7 的 14 米可见距离和 1 米余量。
-- `preview_with_v5(model, ghost, v5)` 只生成泵向和临时接线。`preview` 默认开启 V5。关闭后实物与预览都忽略 `leads.clearance`，保留 `leads.faces` 的所有连接面。主体和路线管段按各自的 `Shape` 装配。`markers(trail)` 直接返回世界坐标的起点菱形和目标圆环，分别为 4 和 24 个方块。箭头和锚点用分段方块近似原曲面和交叉带，尚未复现 R7 按 V5 切换法线与粗糙度贴图的着色效果，GPU 绘制和实窗辨识度仍待验证。
+- `preview_with_v5(model, ghost, v5)` 只生成泵向和临时接线。`preview` 默认开启 V5。关闭后实物与预览都忽略 `leads.clearance`，保留 `leads.faces` 的所有连接面。主体和路线管段按各自的 `Shape` 装配。`markers(trail)` 直接返回世界坐标的起点菱形和目标圆环，分别为 4 和 24 个方块。箭头和锚点用分段方块近似原曲面和交叉带，实窗辨识度仍待验证。
+
+## 工业离屏绘制
+
+允许建造时，半透明轮廓为绿色，端口带圆环。受阻时显示红色轮廓、菱形端口和地面交叉线。铺管时，起点用金色菱形、终点用白色圆环标出。整条预览沿用共享规划结果，颜色只提示材料是否足够。
+
+1. 每台图形设备调用一次 [`Renderer::install_equipment`](src/gpu/equipment.rs)，传入宿主共享的 `Arc<components::Library>`。每次同步 `Facility` 后调用 `update_equipment(&facility, v5)`，断开时也交接空场景。V5 切换清空装配和实例缓存，主体、线缆与预览同步恢复。更新失败撤下旧图，下一次成功交接重新安装。设备丢失仍需由宿主重建渲染器。
+2. 地形与物件照常更新，使用 `encode_with_equipment(encoder, color, depth, camera, size, seconds)` 获取 `(Draws, ItemDraws, EquipmentDraws)`。设备写入反向深度，预览测试深度但不写入，最后恢复地形相机画水面。透明部件按稳定批次混合，未逐三角形排序。旧 `encode` 与 `encode_with_items` 不绘制设备。后续文字层可从 `equipment_labels()` 读取 ID、世界原点与局部标签。当前只绘制表板和指示条，未绘制文字。
+3. 静态、泵向、线缆和仪表分别记录槽位。一个网格在实物和预览间共享顶点与索引，实例行各 144 字节。移除时用尾行补位，合并连续写入。`EquipmentUploads` 记录本次网格和实例字节数、实例写入次数。稳定帧只更新相机，无场景上传。`EquipmentDraws` 统计实际编码的批次和部件，包含被遮挡或视锥外的设备。
+
+材质沿用线性颜色、金属度和粗糙度。按 R7 六种表面区分钢、黄铜、铸件和漆面，关闭 V5 时退回金属和漆面两档。着色器用三平面程序细纹近似原版法线和磨损，未逐像素还原 Godot 噪声贴图。泵近景单独关闭法线扰动、粗糙度变化分别影响 49,178 和 36 个像素，深度均不变，粗糙度差异在该视角很小。
+
+按下文设备守卫和隔离步骤另建新目录，将 `EXA_M3C_DIR` 换为 `EXA_M8G5_DIR`，仅在获准的独占时段执行。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib gpu::equipment::tests::offscreen::industrial_scene -- --exact --ignored --test-threads=1 --nocapture
+```
+
+RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×512 PNG、反向深度和有效实例回读。首轮夹具漏填三种热控设备的设定，客户端拒绝记录并保留上一台设备，首轮这三张图作废。修正后确认冷凝器、再沸器、换热器各自成像。净水器取景主要为背板，尚未验收正面刻度。泵 9 批 91 个部件，反转只写 10,368 字节。实物与预览线缆都验证了 V5 关闭直连和重新开启绕行。1,024 根管道仅核对 6 批共 1,916,928 字节实例及重建后的回读，未绘制该压力场景。未验证真实设备丢失、工业与水面混合实景、桌面窗口或线上玩法。
 
 ## 接入窗口
 

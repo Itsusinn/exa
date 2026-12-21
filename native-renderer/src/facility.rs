@@ -8,6 +8,9 @@ use exa_protocol::{CharacterLife, Equipment, EquipmentKind as Kind, CHUNK_EDGE};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(all(test, feature = "gpu"))]
+#[path = "gpu/equipment/fixture.rs"]
+mod equipment_fixture;
 mod overlay;
 #[cfg(test)]
 mod tests;

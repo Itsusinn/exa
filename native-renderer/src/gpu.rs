@@ -5,9 +5,11 @@ use exa_native_client::{controller::Camera, terrain::Frame, Controller};
 use std::sync::{Arc, OnceLock};
 use wgpu::{self as w, BufferUsages as B};
 
+mod equipment;
 mod items;
 mod material;
 mod pipeline;
+pub use equipment::{EquipmentDraws, EquipmentUploads};
 pub use items::{ItemDraws, ItemUploads};
 pub use material::MaterialOptions;
 
@@ -47,6 +49,8 @@ pub struct Renderer {
     pipelines: pipeline::Pipelines,
     material: material::State,
     items: items::Items,
+    format: w::TextureFormat,
+    equipment: Option<equipment::Equipment>,
 }
 
 #[derive(Debug, Default)]
@@ -77,6 +81,8 @@ impl Renderer {
             pipelines,
             material: material::State::default(),
             items,
+            format,
+            equipment: None,
         })
     }
 
@@ -87,6 +93,9 @@ impl Renderer {
     /// 丢弃设备、换控制器或重建设备资源前调用。断线走正常 update 即可。
     pub fn reset(&mut self, game: &mut Controller) {
         self.items.clear();
+        if let Some(state) = &mut self.equipment {
+            state.clear();
+        }
         self.terrain.reset(game);
     }
 
@@ -139,7 +148,24 @@ impl Renderer {
         seconds: f64,
     ) -> Result<(Draws, ItemDraws)> {
         ensure!(seconds.is_finite() && seconds >= 0., "物件时间异常");
-        self.encode_scene(encoder, color, depth, camera, size, Some(seconds))
+        let (terrain, items, _) =
+            self.encode_scene(encoder, color, depth, camera, size, Some((seconds, false)))?;
+        Ok((terrain, items))
+    }
+
+    /// 与地面物件共用相机和深度，依次绘制设备、建造预览和透明水面。
+    pub fn encode_with_equipment(
+        &self,
+        encoder: &mut w::CommandEncoder,
+        color: &w::TextureView,
+        depth: &w::TextureView,
+        camera: Camera,
+        size: [u32; 2],
+        seconds: f64,
+    ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
+        ensure!(seconds.is_finite() && seconds >= 0., "物件时间异常");
+        ensure!(self.equipment.is_some(), "尚未安装工业部件");
+        self.encode_scene(encoder, color, depth, camera, size, Some((seconds, true)))
     }
 
     fn encode_scene(
@@ -149,8 +175,8 @@ impl Renderer {
         depth: &w::TextureView,
         camera: Camera,
         size: [u32; 2],
-        time: Option<f64>,
-    ) -> Result<(Draws, ItemDraws)> {
+        objects: Option<(f64, bool)>,
+    ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
         let p = Projection::new(camera, size)?;
         let pipes = &self.pipelines;
@@ -198,8 +224,12 @@ impl Renderer {
             }
         }
         let mut items = ItemDraws::default();
-        if let Some(seconds) = time {
+        let mut equipment = EquipmentDraws::default();
+        if let Some((seconds, industrial)) = objects {
             items = self.items.draw(&mut pass, &self.queue, &p, seconds);
+            if let Some(state) = self.equipment.as_ref().filter(|_| industrial) {
+                equipment = state.draw(&mut pass, &self.queue, &p);
+            }
             pass.set_bind_group(0, &pipes.camera, &[]);
         }
         water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
@@ -211,6 +241,6 @@ impl Renderer {
         }
         drop(pass);
         self.faults.check()?;
-        Ok((draws, items))
+        Ok((draws, items, equipment))
     }
 }
