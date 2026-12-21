@@ -4,7 +4,7 @@ use exa_desktop::Pointer;
 use exa_native_client::{
     controller::{Effects, Intent, Ui},
     input::{Command, Event, Panel},
-    inventory::{Shortcut, Target},
+    inventory::Shortcut,
     Controller, Flow, Frame, Scope,
 };
 use exa_native_ui::{
@@ -16,6 +16,8 @@ use exa_native_ui::{
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use exa_native_client::inventory::Target;
 
 #[derive(Default)]
 pub(super) struct Panels {
@@ -31,21 +33,26 @@ pub(crate) enum Request {
     Items(inventory::Request),
     Craft(crafting::Request),
     Frontier(frontier::Request),
+    Build(Scope, u64, Box<super::build::Action>),
 }
 
 impl Request {
-    pub(super) fn dispatch(self, world: &mut World, game: &mut Controller) -> Effects<'static> {
+    pub(super) fn dispatch(self, status: &mut Status, game: &mut Controller) -> Effects<'static> {
+        let world = &mut status.world;
         match self {
             Self::Hud(r) => r.dispatch(&mut world.hud, game),
             Self::Items(r) => r.dispatch(&mut world.panels.items, game),
             Self::Craft(r) => r.dispatch(&mut world.panels.craft, game),
             Self::Frontier(r) => r.dispatch(&mut world.frontier.ui, game),
+            Self::Build(scope, layout, action) => {
+                status.dispatch_build(game, scope, layout, *action)
+            }
         }
     }
 }
 
 fn owns(panel: Panel) -> bool {
-    inventory::owns(panel) || matches!(panel, Panel::Craft | Panel::Frontier)
+    inventory::owns(panel) || matches!(panel, Panel::Craft | Panel::Frontier | Panel::Build)
 }
 
 impl World {
@@ -58,6 +65,9 @@ impl World {
         self.panels.reset();
         if self.ui.panel == Panel::Frontier {
             self.frontier.reset();
+        }
+        if self.ui.panel == Panel::Build {
+            self.build.reset();
         }
         self.ui = ui;
         self.scope = None;
@@ -90,6 +100,7 @@ impl Controls {
             && !ui.menu.visible()
             && !ui.world.hud.consumes(None)
             && !ui.world.panels.queued
+            && !(ui.world.ui.panel == Panel::Build && ui.input.composing())
             && owns(ui.world.ui.panel);
         self.send(event, synthetic || consumed && !panel_key, pointer) || consumed
     }
@@ -102,6 +113,13 @@ impl Status {
             return None;
         }
         let panel = self.world.ui.panel;
+        if panel == Panel::None && intent.command == Command::Open(Panel::Build) {
+            return Some(intent);
+        }
+        if panel == Panel::Build {
+            self.world.build.intent(&intent);
+            return None;
+        }
         if panel == Panel::Frontier {
             self.world.frontier.intent(&intent);
             return None;
@@ -167,15 +185,17 @@ impl Status {
             (available && panel == Panel::Craft).then(|| panels.craft.begin(game, &mut raw, sound));
         let mut frontier = (available && panel == Panel::Frontier)
             .then(|| self.world.frontier.ui.begin(frame, &mut raw, sound));
+        let mut build = (available && panel == Panel::Build)
+            .then(|| self.world.build.begin(game, &mut raw, sound));
         let panel = items.as_ref().map_or(panel, inventory::Pass::panel);
         let mut view = View::new(game, panel, &self.file.values);
-        if matches!(view.target, Some(Target::Equipment { .. })) {
-            view.hint = Some(hud::Hint {
-                text: "工业设备检查尚未接入",
-                invalid: true,
-            });
-        }
         super::frontier::hint(frame, &mut view);
+        super::build::hint(
+            &mut self.world.hints,
+            game,
+            &mut view,
+            std::time::Duration::from_secs_f64(raw.time.unwrap_or_default()),
+        );
         let mut hud = self.world.hud.begin(&self.context, frame, &mut raw, view);
         let mut output = self.menu.run_with(&self.context, raw, frame, |ui| {
             if let Some(body) = hud.show(ui) {
@@ -185,6 +205,8 @@ impl Status {
                     page.show(ui, body);
                 } else if let Some(page) = &mut frontier {
                     page.show(ui, body);
+                } else if let Some(page) = &mut build {
+                    page.show(ui, body);
                 }
             }
         });
@@ -192,13 +214,23 @@ impl Status {
         let items = items.map(inventory::Pass::finish);
         let craft = craft.map(|page| page.finish(&self.context));
         let frontier = frontier.map(|page| page.finish(&self.context));
+        let build = build.map(|page| page.finish(&self.context));
         let accept = !output.consumed && !hud.consumed;
         let mut request = hud.request.map(Request::Hud);
         output.ui = hud.ui;
         output.cue = hud.cue;
         output.consumed |= hud.consumed;
         let mut journal = None;
-        if let Some(result) = items.filter(|r| accept && r.scope == frame.scope) {
+        if let Some(result) = build {
+            if accept && self.focused && result.scope == frame.scope {
+                if result.error.is_some() {
+                    self.warn("建造条件已变化，请重新核对。".into());
+                }
+                request = self.world.build.collect(result, &mut output, sound);
+            } else {
+                self.world.build.reset();
+            }
+        } else if let Some(result) = items.filter(|r| accept && r.scope == frame.scope) {
             output.consumed |= result.consumed;
             output.cue = result.cue.or(output.cue);
             request = request.or(result.request.map(Request::Items));

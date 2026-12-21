@@ -22,6 +22,15 @@ pub(crate) struct Input {
 }
 
 impl Input {
+    /// 输入法可能先提交候选，再在同一批送来确认键。
+    pub(super) fn composing(&self) -> bool {
+        self.composition.active
+            || self
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Ime(_)))
+    }
+
     /// 与上一次布局使用同一倍率，物理坐标保留到取事件时才换算。
     pub(super) fn pointer(&self) -> Option<Pos2> {
         self.cursor

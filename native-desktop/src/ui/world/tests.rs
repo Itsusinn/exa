@@ -402,7 +402,7 @@ fn chat_ime_and_shortcuts_stay_local_and_old_request_expires() {
     let effects = c.game.set_ui(close);
     c.apply(effects, &Forbidden);
     assert!(!c.ui.editing() && !c.ui.modal());
-    let effects = request.dispatch(&mut c.ui.world, &mut c.game);
+    let effects = request.dispatch(&mut c.ui, &mut c.game);
     assert_eq!(effects.dispatch, Some(Err(CommandError::Stale)));
     c.apply(effects, &Forbidden);
     assert!(!c.game.frame().connected);

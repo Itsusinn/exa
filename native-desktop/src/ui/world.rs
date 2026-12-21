@@ -13,6 +13,7 @@ use exa_native_ui::{
 };
 use winit::event::WindowEvent;
 
+mod build;
 mod frontier;
 mod panels;
 pub(crate) use panels::Request;
@@ -25,6 +26,8 @@ pub(super) struct World {
     hud: Hud,
     panels: panels::Panels,
     frontier: frontier::Page,
+    pub(super) build: build::Page,
+    hints: build::Prompts,
     pub(super) ui: Ui,
     scope: Option<Scope>,
     owner: Option<(u64, Option<u64>, u32, u32)>,
@@ -63,6 +66,7 @@ impl Status {
         if self.world.panel_active() && (invalid || changed || !self.focused) {
             self.world.panels.reset();
             self.world.frontier.reset();
+            self.world.build.reset();
             // 失焦保留普通背包和身体页，身份或座位变化时仍须关闭。
             let keep = !invalid && !self.focused && matches!(panel, Panel::Inventory | Panel::Body);
             if scope.is_some() && panel != Panel::None && !keep {
@@ -142,7 +146,7 @@ impl Controls {
 
     /// 与成功呈现的帧一同移交。丢帧时直接丢弃请求，不能在下一帧换身份重建。
     pub fn dispatch_world(&mut self, request: Request, pointer: &impl Pointer) {
-        let effects = request.dispatch(&mut self.ui.world, &mut self.game);
+        let effects = request.dispatch(&mut self.ui, &mut self.game);
         self.apply(effects, pointer);
         self.sync_ui(pointer);
     }

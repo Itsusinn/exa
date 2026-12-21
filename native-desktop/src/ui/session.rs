@@ -4,7 +4,7 @@ use crate::sound::Sound;
 use exa_native_client::{
     audio::Cue,
     input::{Capture, Focus, Mode, Panel},
-    settings::{Features, SettingsFile, Startup},
+    settings::{Features, Paths, SettingsFile, Startup},
     weather, Controller, Flow, Frame,
 };
 use exa_native_ui::{egui, theme, Menu, Output};
@@ -15,6 +15,7 @@ pub(crate) struct Status {
     pub context: egui::Context,
     pub menu: Menu,
     pub file: SettingsFile,
+    pub(super) paths: Paths,
     pub platform: Platform,
     pub input: Input,
     pub(super) world: World,
@@ -35,6 +36,7 @@ impl Status {
             features: start.features.clone(),
             sound: Sound::new(mode),
             file,
+            paths: start.paths.clone(),
             platform: Platform::new(mode),
             input: Input::default(),
             world: World::default(),
@@ -101,6 +103,7 @@ impl Status {
                 Panel::Body => "身体状况 · B 返回背包",
                 Panel::Craft => "随身制作 · C 返回背包",
                 Panel::Frontier => "车辆与居民 · V 或 Esc 收起",
+                Panel::Build => "建造规格 · F6 切换 · Esc 取消",
                 Panel::Chest => "容器 · Esc 取消选择或关闭",
                 Panel::RequestingChest => "正在打开容器 · Esc 取消",
                 Panel::Inventory => "背包 · Esc 取消选择或关闭",
@@ -143,6 +146,7 @@ impl Status {
                 self.menu.ui().focus == Focus::Text
             } else {
                 self.world.ui.focus == Focus::Chat
+                    || self.world.ui.panel == Panel::Build && self.world.build.editing
             }
     }
 

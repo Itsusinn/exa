@@ -104,14 +104,14 @@ impl Controls {
                 self.ui.warn(e);
             }
         }
-        if effects.cancel_route {
-            self.ui.warn("已取消铺管".into());
-        }
+        // 取消只表示本地工具退出，服务端等待和反馈由建造提示统一显示。
         if let Some(intent) = effects.intent.and_then(|i| self.ui.panel_intent(i)) {
             if intent.command == Action::Open(Panel::Pause) {
                 self.pause(pointer);
             } else if intent.command == Action::Open(Panel::Frontier) {
                 self.open_frontier(intent.scope, pointer);
+            } else if intent.command == Action::Open(Panel::Build) {
+                self.open_build(&intent, pointer);
             } else if intent.command == Action::StartCommand {
                 self.journal(intent.scope, Open::Slash, pointer);
             } else if intent.command == Action::Open(Panel::Journal) {
