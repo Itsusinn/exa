@@ -1,5 +1,6 @@
 mod crafting;
 mod inputs;
+pub mod online;
 pub mod transfer;
 
 use exa_protocol::*;
@@ -17,6 +18,7 @@ pub enum WorldPhase {
 }
 
 pub struct Client3d {
+    online: Option<Box<online::Online>>,
     pub survival: Option<Box<SurvivalSnapshot>>,
     pub item_registry: Option<ItemRegistry>,
     recipes: crafting::Catalog,
@@ -55,6 +57,7 @@ impl Default for Client3d {
          */
         let (pending, next_seq, last_ack) = inputs::new();
         Self {
+            online: None,
             survival: None,
             item_registry: None,
             recipes: crafting::Catalog::default(),
@@ -129,7 +132,14 @@ impl Client3d {
         }
     }
 
+    /// Untagged legacy/offline messages cannot mutate a bound connection.
     pub fn apply(&mut self, message: ServerMessage) {
+        if self.online.is_none() {
+            self.apply_message(message);
+        }
+    }
+
+    fn apply_message(&mut self, message: ServerMessage) {
         match message {
             ServerMessage::DistantView { epoch, center } => {
                 let previous_fine: BTreeSet<_> = self
@@ -300,24 +310,28 @@ impl Client3d {
                 if changed && self.ready {
                     self.spawn_rotation = [0.0, -0.1];
                 }
-                self.survival = s.survival;
-                self.body = s.body;
-                self.authoritative_body = s.body;
-                self.flying = s.flying;
-                self.actors = s.actors;
-                self.items = s.items;
-                self.hp = s.hp;
-                self.inventory = s.inventory;
-                self.log = s.log;
-                self.container = s.container.map(|c| *c);
-                self.container_error = s.container_error;
-                self.ready = self.player_id != 0
-                    && (self.ready || self.terrain.nearby_known(s.body.position));
-                self.replay_inputs();
+                self.items = std::mem::take(&mut s.items);
+                self.publish_snapshot(s);
             }
             _ => {}
         }
     }
+    fn publish_snapshot(&mut self, s: Snapshot3d) {
+        self.survival = s.survival;
+        self.body = s.body;
+        self.authoritative_body = s.body;
+        self.flying = s.flying;
+        self.actors = s.actors;
+        self.hp = s.hp;
+        self.inventory = s.inventory;
+        self.log = s.log;
+        self.container = s.container.map(|c| *c);
+        self.container_error = s.container_error;
+        self.ready =
+            self.player_id != 0 && (self.ready || self.terrain.nearby_known(s.body.position));
+        self.replay_inputs();
+    }
+
     pub fn phase(&self) -> WorldPhase {
         match (self.ready, self.player_id, self.dead()) {
             (false, 0, _) => WorldPhase::AwaitWelcome,
@@ -347,6 +361,10 @@ impl Client3d {
     }
 
     fn replay_inputs(&mut self) {
+        if self.online.is_some() {
+            self.replay_online();
+            return;
+        }
         /* The replay loop takes the authoritative body as its initial state.
          * Origin Rust: self.body = self.authoritative_body;
          */
@@ -407,7 +425,11 @@ impl Client3d {
          * self.next_seq += 1;
          * self.pending.push_back((seq, input));
          */
-        let playing = self.phase() == WorldPhase::Playing;
+        let playing = self.phase() == WorldPhase::Playing
+            && self
+                .online
+                .as_deref()
+                .is_none_or(online::Online::allows_input);
         let generation = self.survival.as_ref().map_or(0, |s| s.life.generation);
         inputs::submit(
             &mut self.pending,
@@ -429,6 +451,10 @@ impl Client3d {
             inputs::Reject::Unavailable => String::from("Input queue unavailable"),
             inputs::Reject::Transport(error) => error,
         })?;
+        if self.online.is_some() {
+            self.predict_online(input);
+            return Ok(());
+        }
         let mobility = self.mobility();
         let obstacles: Vec<_> = self
             .actors

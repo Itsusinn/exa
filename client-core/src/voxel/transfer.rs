@@ -238,6 +238,13 @@ impl Transfer {
         self.pending.as_ref()
     }
 
+    /// Peek the envelope for Preview::target without reserving a number.
+    /// A pending request owns its number until a matching frame is adopted.
+    pub fn next_request_id(&self) -> Option<u64> {
+        let last = self.last.map_or(0, |r| r.number);
+        (self.pending.is_none() && last < MAX).then_some(last + 1)
+    }
+
     /// Additional gate for inputs::submit only. Keep acknowledging and
     /// replaying the old FIFO against each accepted authoritative frame.
     pub fn allows_input(&self) -> bool {
@@ -255,17 +262,17 @@ impl Transfer {
         [yaw, pitch]: [f32; 2],
         send: impl FnOnce(VehicleRequest) -> Result<T, String>,
     ) -> Result<T, SubmitError> {
-        if self.pending.is_some() {
-            return Err(SubmitError::Busy);
-        }
-        let last = self.last.map_or(0, |r| r.number);
-        if last == MAX {
-            return Err(SubmitError::Exhausted);
-        }
+        let Some(request_id) = self.next_request_id() else {
+            return Err(if self.pending.is_some() {
+                SubmitError::Busy
+            } else {
+                SubmitError::Exhausted
+            });
+        };
         let request = VehicleRequest {
             player_id: self.player,
             generation: self.generation,
-            request_id: last + 1,
+            request_id,
             yaw,
             pitch,
             action,
