@@ -9,6 +9,7 @@ pub use exa_simulation::equipment::{
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 
 pub mod near;
+pub mod weather;
 pub mod wiring;
 
 /// Identity of a *committed* all-air section. A halo edit cannot expose a

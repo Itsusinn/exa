@@ -38,6 +38,20 @@
 
 从仓库根运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --all-features -- --test-threads=1`。测试使用独立的临时世界、身份、证书和 IPv4 回环随机端口，仅验证运行逻辑与网络。测试中的绘制回执和鼠标事件均由用例注入，未验证实窗和 GPU。
 
+## 昼夜、天气与声音
+
+运行核心已接通环境数据和软件混音。桌面程序还需接入天气绘制和音频设备。离线漫游固定在 08:00，联机跟随服务端时钟。每六个游戏小时有一轮晴雨，周围雪和冰的覆盖率达到 18% 时下雪。屋顶与树冠遮挡降水，雨停后地面逐渐变干。天气只影响表现。
+
+世界音量控制风、水、树冠、雨、鸟鸣和脚步，界面提示音有独立开关。失焦停声，死亡页保留环境声。启动前设置 `EXA_V9=0` 关闭局部天光和体积雾，`EXA_V7=0` 同时关闭动态天气、昼夜、V9 和世界声音。
+
+### 每帧接入
+
+1. 每个控制器保留一个 `weather::Driver::default()`。在音频回调外用 `audio::Mixer::load` 读取仓库的 `godot/audio`。在 `Controller::tick` 后调用一次 `driver.present(&game, options, delta_seconds, Some(&mut mixer))`，切换和断开期间也调用。无混音器时传 `None`。用 `weather::Options` 传启动开关、当前设置、窗口焦点、菜单可见性和 GI 实际就绪状态。接口只读已发布世界和相机，不推进模拟。
+2. 返回的 `Projection` 借用本帧 33×33 地表。按 `sample_revision` 更新高度图，从 `surface.origin` 开始按 Z 行、X 列读取。每列必须有完整的 8 段近区数据，缺段记为 −1 并遮挡天空，远景不参与。小步移动和编辑合并到 125 毫秒，跨两格或垂直超过三格立即刷新。取 `weather`、`particles`、`weather_time` 和 `water_daylight` 驱动材质与粒子，取 `sky` 和可选的 `atmosphere` 驱动光照。返回 `None` 时清除旧高度图、降水和湿润，恢复 `Sky::default()`。
+3. 同一次调用已按同一份天气、脚下材质、身体和相机更新混音器。丧尸按已发布的世界 tick 分页读取。之后可提交一次性 `cue` 并用 `mix` 生成双声道 PCM。失焦事件立即调用 `mixer.configure(false, 0., false)`，不等待下一帧。失焦、断开和换角色时还须丢弃设备队列中的旧声音。
+
+在本树 `target` 下为 `EXA_HOST_TEST_DIR` 指定全新目录，独占回环时运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --all-features --lib weather::tests::online::isolated_controller_clock_and_disconnect -- --exact --ignored --test-threads=1 --nocapture`。此项检查隔离单人服的 TLS QUIC 登录、跨秒同步、地表齐备、软件混音和退出停声。实窗画面和设备听感需另验。
+
 ## 实时地形
 
 在线探索时，近处 7×7 列由服务端下发，每列 8 段。整列上传后才遮住同位置的精细远景。移动时，旧近景最多暂留 3 秒，共用 96 段和 30 万展开顶点的上限。远景逐步覆盖 2048 米，加载期间可能看到粗层或缺口。远景只用于显示，不参与碰撞、交互和存档。离线漫游只有固定 4×4 列、128 段，不报告远景覆盖。

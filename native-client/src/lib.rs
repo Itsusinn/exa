@@ -5,6 +5,7 @@ mod host;
 pub mod input;
 pub mod settings;
 pub mod terrain;
+pub mod weather;
 
 pub use controller::Controller;
 pub use host::{inventory, Command, CommandError, Destination, Flow, Frame, Host, Scope};
