@@ -10,6 +10,7 @@ mod fixture;
 mod operation;
 mod peer;
 mod sandbox;
+mod workshop;
 
 use crate::check::station::plan;
 use crate::ui::tests::Forbidden;

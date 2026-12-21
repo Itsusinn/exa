@@ -20,13 +20,18 @@ use exa_protocol::{
 mod lifecycle;
 mod pages;
 mod selection;
+mod workshop;
 
 const SEED: u64 = 12345;
 type Peer = mpsc::Receiver<ServerMessage>;
 
 fn login(w: &mut VoxelWorld, id: u32) -> Peer {
+    join(w, id, [id as u8; 16])
+}
+
+fn join(w: &mut VoxelWorld, id: u32, uuid: [u8; 16]) -> Peer {
     let (tx, rx) = mpsc::channel(64);
-    w.register_profile(id, [id as u8; 16], format!("Visitor{id}"), tx)
+    w.register_profile(id, uuid, format!("Visitor{id}"), tx)
         .unwrap();
     rx
 }
@@ -40,6 +45,10 @@ fn resident(index: i32) -> u32 {
 // Synthetic floor and restored patrols. Move players explicitly; all views,
 // claims, trades and receipts come from the live world command paths.
 fn room(count: i32) -> (VoxelWorld, Peer) {
+    room_for(count, [1; 16])
+}
+
+fn room_for(count: i32, uuid: [u8; 16]) -> (VoxelWorld, Peer) {
     let mut grid = Grid::unknown();
     for x in (-16..count.max(4) * 16).step_by(16) {
         for z in [-16, 0, 16, 32, 48] {
@@ -103,7 +112,7 @@ fn room(count: i32) -> (VoxelWorld, Peer) {
         )
         .unwrap(),
     );
-    let peer = login(&mut w, 1);
+    let peer = join(&mut w, 1, uuid);
     (w, peer)
 }
 

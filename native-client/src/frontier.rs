@@ -3,9 +3,10 @@
 use crate::{controller::Effects, Command, CommandError, Controller, Flow, Frame, Scope};
 pub use exa_client::presentation::FrontierTarget as Target;
 use exa_client::session::{FrontierEvents, Interaction, PageTurn, VehicleClick};
+pub use exa_protocol::frontier::private::Selection;
 use exa_protocol::{
     community::{Action as ResidentAction, PanelKey, Scores},
-    frontier::private::{Selection, TrackingPage},
+    frontier::private::TrackingPage,
     vehicle::{VehicleAction, VehicleTarget},
 };
 

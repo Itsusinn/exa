@@ -287,6 +287,27 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 只接受新的正十进制编号。测试在 `target/m9e-world-<编号>` 建立空目录，启动独立生存服，客户端用本轮证书和新身份连接。默认种子 12345，无预置部件或传送。虚拟键鼠驱动 1280×800、1 倍缩放的生产 egui 布局，逐块核对命中与背包，逐笔核对配方和工具耐久，再经 V 面板放架、装配、检查和上车。驾驶结束核对服务端确认序号、驾驶员、车体与玩家位置，退出后检测双锁。失败时保留本轮目录，后续使用新号。此项不验证实窗像素、发动机或其他种子的路径。
 
+成功停服后保留同一 `EXA_DRIVE_RUN`，用服务端读档核背包余料、锤耐久 31/40、车辆位置与模块，以及零燃料收支。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_drive -- --ignored --exact --test-threads=1 --nocapture
+```
+
+### 车辆工坊和私人委托
+
+沿用上面的构建环境和独立服务端。执行下列命令时，每一步须恰有一个测试通过，确认测试进程退出后再继续。出现错误时保留现场，后续另用全新编号。
+
+```powershell
+$env:EXA_WORKSHOP_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::prepare_workshop -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::native_workshop -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_workshop -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[准备测试](../server/src/voxel/personal/tests/workshop.rs)在 `target/m9f-world-<编号>` 新建生存存档，预置 18 名居民、17 份有效委托、部件和后轴耐久 85 的旧车，重开确认无遗留请求。[桌面路线](src/ui/world/tests/station/workshop.rs)在同一测试进程中使用两个独立控制器与身份，经本机 TLS QUIC 连接独立服务端。交易者以 3 份木板换 1 份绷带，查看 16+1 项委托并刷新。建造者没有这些委托，提交 19 次车辆请求。逐次核对本人等待和结果、背包及双方所见车辆。带油拆机应被拒绝，货箱第 9 格存二取一再取一。弃油提示先用 Enter 验证默认取消，重新打开再点确认。最后修复并拆回旧车。[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)独立读回两人库存、委托归属、车辆和燃料账。
+
+实测工坊编号 `1797887382353`，第 8 次请求被拒后车辆和背包均保持修订 7。停服仅存 2 号车，修订 13，装入与弃置各 60000000 mJ。自然驾驶编号 `1797886917495`，62 次采掘、两次移格、8 次制作和 6 次车辆回执，驾驶位置沿负 Z 方向移动 1.3925 米。两项均为 CPU 布局与独立服回环，未覆盖双客户端进程争用或 GPU 实窗。保持独立验证，运行结果不计入 [R7 历史轮次](../docs/r10/test-matrix.md)。
+
 ### 工业沙盒、仪表和设计文件
 
 工业路线使用 `exa-native-industry-v1`。仅由配套启动器 `replay_pair --native-industry <新标识>` 启动。沿用单人生存的独立桌面、空目录、身份、回环与内存 TLS 证书，选择「沙盒世界」。每轮用新的 32 位小写十六进制标识。禁止直接启动验收版。

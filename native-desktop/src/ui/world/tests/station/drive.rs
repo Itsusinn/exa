@@ -22,13 +22,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Bag = BTreeMap<String, i32>;
+pub(super) type Bag = BTreeMap<String, i32>;
 const PINE: &str = "exa:pine_wood";
 const FRAME: &str = "exa:vehicle/frame";
 const AXLE: &str = "exa:vehicle/axle";
 const SEAT: &str = "exa:vehicle/seat";
 
-fn bag(g: &Controller) -> Bag {
+pub(super) fn bag(g: &Controller) -> Bag {
     let mut items = Bag::new();
     for s in g.frame().world.inventory.slots.iter().flatten() {
         *items.entry(s.item_id.clone()).or_default() += s.quantity as i32;
@@ -36,7 +36,7 @@ fn bag(g: &Controller) -> Bag {
     items
 }
 
-fn change(b: &mut Bag, item: &str, n: i32) -> Result<()> {
+pub(super) fn change(b: &mut Bag, item: &str, n: i32) -> Result<()> {
     let count = b.get(item).copied().unwrap_or_default() + n;
     ensure!(count >= 0, "Insufficient {item}");
     if count == 0 {

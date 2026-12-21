@@ -1,0 +1,170 @@
+//! Independent server audit of the closed v29 desktop runs. Never advance the clock.
+use super::*;
+use std::collections::BTreeMap;
+
+struct Stopped {
+    dir: PathBuf,
+    world: VoxelWorld,
+    _locks: Vec<fs::File>,
+}
+
+impl Stopped {
+    fn read(key: &str, prefix: &str, keys: &[&str]) -> Result<Self> {
+        let raw = std::env::var(key)?;
+        let n = raw.parse::<i64>()?;
+        ensure!(n > 0 && raw == n.to_string());
+        let dir = target()?.join(format!("{prefix}-{n}"));
+        ensure!(fs::symlink_metadata(&dir)?.is_dir());
+        let mut locks = vec![];
+        for name in std::iter::once("world.bin.lock").chain(keys.iter().copied()) {
+            let path = dir.join(name);
+            ensure!(fs::symlink_metadata(&path)?.is_file());
+            let f = fs::File::open(path)?;
+            ensure!(f.metadata()?.len() == 0);
+            f.try_lock().context("Checkpoint in use")?;
+            locks.push(f);
+        }
+        let path = dir.join("world.bin");
+        let bytes = fs::read(&path)?;
+        ensure!(bytes.starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
+        let m: Save = rmp_serde::from_slice(&bytes[8..])?;
+        ensure!(
+            m.version == 29
+                && regions::WORLD_VERSION == 29
+                && m.mode == Some(GameMode::Survival)
+                && m.seed == SEED
+        );
+        let world = VoxelWorld::load(&path)?;
+        ensure!(world.saved_players.len() == keys.len() && world.players.is_empty());
+        ensure!(world.frontier.fleet.all().len() == 1 && fs::read(&path)? == bytes);
+        Ok(Self {
+            dir,
+            world,
+            _locks: locks,
+        })
+    }
+
+    fn bag(
+        &self,
+        id: [u8; 16],
+        supplies: &[(&str, u32)],
+        bandages: u32,
+    ) -> Result<PlayerInventory> {
+        let player = self
+            .world
+            .saved_players
+            .get(&id)
+            .context("Missing saved player")?;
+        let (_, bag) = player.restore()?;
+        let mut actual = BTreeMap::new();
+        for item in bag.slots.iter().flatten() {
+            *actual.entry(item.item_id.as_str()).or_insert(0u32) += item.quantity;
+        }
+        let mut expected = BTreeMap::from([
+            ("exa:crowbar", 1),
+            ("exa:ration", 2),
+            ("exa:drinking_water", 2),
+            ("exa:bandage", bandages),
+        ]);
+        expected.extend(supplies.iter().copied());
+        ensure!(actual == expected, "Saved inventory mismatch");
+        Ok(bag)
+    }
+
+    fn car(&self, id: u64) -> Result<()> {
+        let v = self
+            .world
+            .frontier
+            .fleet
+            .get(VehicleId::new(id).unwrap())
+            .context("Missing pedal vehicle")?;
+        ensure!(
+            v.driver.is_none()
+                && v.cargo.iter().all(Option::is_none)
+                && v.assembly.fuel_millijoules() == 0
+        );
+        ensure!(
+            VehicleSlot::ALL.map(|slot| v.assembly.durability(slot))
+                == [Some(100), Some(100), Some(100), None, None]
+        );
+        ensure!(self.world.frontier.fleet.snapshot().next_id == id + 1);
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "Read only after a successful native_workshop run"]
+fn stopped_workshop() -> Result<()> {
+    let save = Stopped::read(
+        "EXA_WORKSHOP_RUN",
+        "m9f-world",
+        &["trader.uuid.lock", "builder.uuid.lock"],
+    )?;
+    let a = identity(&save.dir, "trader.uuid")?;
+    let b = identity(&save.dir, "builder.uuid")?;
+    ensure!(a != b);
+    let w = &save.world;
+    let roster = w
+        .frontier
+        .roster
+        .as_ref()
+        .context("Missing saved residents")?;
+    let owner = |id| roster.check_life(id, w.survival.lives[&id]).unwrap();
+    ensure!(
+        roster.pending(owner(a)).eq((1..18).map(resident))
+            && roster.pending(owner(b)).next().is_none()
+    );
+    save.bag(a, &[], 3)?;
+    save.bag(
+        b,
+        &[
+            ("exa:plank", 2),
+            ("exa:vehicle/cargo_box", 1),
+            ("exa:vehicle/engine", 1),
+            ("exa:vehicle/axle", 1),
+            ("exa:vehicle/frame", 1),
+        ],
+        2,
+    )?;
+    save.car(2)?;
+    ensure!(w.frontier.fleet.all().next().unwrap().revision == 13);
+    let e = w.frontier.energy;
+    ensure!(e.loaded_mj() == 60_000_000 && e.discarded_mj() == 60_000_000 && e.driven_mj() == 0);
+    eprintln!("Workshop audit passed: 17 private claims, exact bags, only vehicle 2 v13, fuel loaded and discarded 60000000 mJ");
+    Ok(())
+}
+
+#[test]
+#[ignore = "Read only after a successful survival_drive run"]
+fn stopped_drive() -> Result<()> {
+    let save = Stopped::read("EXA_DRIVE_RUN", "m9e-world", &["identity.uuid.lock"])?;
+    let bytes = fs::read_to_string(save.dir.join("identity"))?;
+    let id = Uuid::parse_str(bytes.strip_suffix('\n').context("Missing line feed")?)?;
+    let bag = save.bag(
+        *id.as_bytes(),
+        &[
+            ("exa:grass", 1),
+            ("exa:dirt", 3),
+            ("exa:basalt", 18),
+            ("exa:plank", 2),
+            ("exa:stone", 8),
+            ("exa:iron_ore", 20),
+            ("exa:craft/stone_hammer", 1),
+        ],
+        2,
+    )?;
+    ensure!(bag
+        .slots
+        .iter()
+        .flatten()
+        .any(|s| s.item_id == "exa:craft/stone_hammer"
+            && s.instance.is_some_and(|i| i.durability == 31)));
+    save.car(1)?;
+    let w = &save.world;
+    let pos = w.frontier.fleet.all().next().unwrap().state.pose.position();
+    ensure!(pos[0] == 49.5 && pos[1] == 9. && pos[2] < 27.3);
+    let e = w.frontier.energy;
+    ensure!(e.loaded_mj() == 0 && e.discarded_mj() == 0 && e.driven_mj() == 0);
+    eprintln!("Natural drive audit passed: complete inventory, hammer 31/40, pedal vehicle parked at {pos:?}, no fuel used");
+    Ok(())
+}
