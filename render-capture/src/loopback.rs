@@ -1,0 +1,408 @@
+//! Pre-encode a verified A2 stream. No authority, pacing, meshing or login.
+use super::*;
+use exa_codec::frame;
+use serde::Serialize;
+use std::io::Cursor;
+use tokio::task::JoinSet;
+
+struct Packet {
+    prefix: [u8; frame::HEADER],
+    body: Vec<u8>,
+}
+
+#[derive(Default, Serialize)]
+struct Row {
+    tick: u32,
+    kind: &'static str,
+    bytes: usize,
+    source_ns: u128,
+    encode_ns: u128,
+    decode_ns: u128,
+    apply_ns: u128,
+    raw_write_ns: u128,
+    typed_write_ns: u128,
+    read_ns: u128,
+    compare_ns: u128,
+    received_apply_ns: u128,
+}
+
+#[derive(Serialize)]
+struct Step {
+    tick: u32,
+    session: u64,
+    end: usize,
+    scene_ns: u128,
+    check_ns: u128,
+}
+
+#[derive(Serialize)]
+struct Transfer {
+    session: u64,
+    typed: bool,
+    connect_ns: u128,
+    wall_ns: u128,
+    join_ns: u128,
+    raw_compare_ns: u128,
+    close_ns: u128,
+}
+
+#[derive(Default, Serialize)]
+struct Report {
+    id: String,
+    load_ns: u128,
+    prepare_ns: u128,
+    server_ns: u128,
+    steps: Vec<Step>,
+    messages: Vec<Row>,
+    transfers: Vec<Transfer>,
+}
+
+fn packet(rest: &mut &[u8]) -> Result<(Packet, Row)> {
+    let start = Instant::now();
+    let mut stream = Cursor::new(&rest[..rest.len().min(frame::MAX_BODY)]);
+    let msg: ServerMessage = rmp_serde::from_read(&mut stream)?;
+    let source_ns = start.elapsed().as_nanos();
+    let kind = diagnostic::kind(&msg);
+    let start = Instant::now();
+    let body = rmp_serde::to_vec(&msg)?;
+    let (prefix, _) = frame::encode(&body).context("frame too large")?;
+    let encode_ns = start.elapsed().as_nanos();
+    let (expected, tail) = rest.split_at(stream.position() as usize);
+    ensure!(body == expected, "noncanonical A2 message");
+    *rest = tail;
+    Ok((
+        Packet { prefix, body },
+        Row {
+            kind,
+            bytes: expected.len(),
+            source_ns,
+            encode_ns,
+            ..Default::default()
+        },
+    ))
+}
+
+fn decode(p: &Packet) -> Result<ServerMessage> {
+    let body = frame::decode(&p.prefix).map_err(|_| anyhow::anyhow!("invalid prefix"))?;
+    let data = body.finish(p.body.clone()).context("invalid length")?;
+    Ok(rmp_serde::from_slice(&data)?)
+}
+
+fn check_id(actual: &str, expected: &str) -> Result<()> {
+    ensure!(actual == expected, "snapshot.id mismatch");
+    Ok(())
+}
+
+fn prepare(data: &Dataset, report: &mut Report) -> Result<Vec<Packet>> {
+    let mut scene = data.cursor();
+    let mut rx = Receiver::default();
+    let mut packets = vec![];
+    let samples = &data.index().samples;
+    ensure!(
+        samples.last().is_some_and(|s| s.state.session == 2)
+            && samples.iter().any(|s| s.require == Some(Coverage::Full))
+            && samples.iter().filter(|s| s.edit.is_some()).count() == 2,
+        "expected full two-session A2 tour with both edits"
+    );
+    for s in samples {
+        let tick = s.key.tick;
+        let t = Instant::now();
+        scene.advance(tick)?;
+        let scene_ns = t.elapsed().as_nanos();
+        let mut rest = data.delta(tick as usize)?;
+        while !rest.is_empty() {
+            let (p, mut row) = packet(&mut rest)?;
+            row.tick = tick;
+            let t = Instant::now();
+            let msg = decode(&p)?;
+            row.decode_ns = t.elapsed().as_nanos();
+            let t = Instant::now();
+            rx.apply(msg)?;
+            row.apply_ns = t.elapsed().as_nanos();
+            ensure!(rx.session == s.state.session, "session boundary at {tick}");
+            packets.push(p);
+            report.messages.push(row);
+        }
+        ensure!(State::read(&rx.model, rx.session)? == s.state);
+        report.steps.push(Step {
+            tick,
+            session: s.state.session,
+            end: packets.len(),
+            scene_ns,
+            check_ns: 0,
+        });
+    }
+    Ok(packets)
+}
+
+// Keep Quinn writes on another task. The writer can overlap the reader and
+// can stall on flow control. Its timings are not additive with the wall time.
+async fn send(mut stream: quinn::SendStream, packets: Arc<[Packet]>) -> Result<Vec<u128>> {
+    let mut times = Vec::with_capacity(packets.len());
+    for p in packets.iter() {
+        let t = Instant::now();
+        stream.write_all(&p.prefix).await?;
+        stream.write_all(&p.body).await?;
+        times.push(t.elapsed().as_nanos());
+    }
+    stream.finish()?;
+    ensure!(stream.stopped().await?.is_none(), "receiver stopped early");
+    Ok(times)
+}
+
+fn check_raw(mut raw: &[u8], packets: &[Packet]) -> Result<()> {
+    for p in packets {
+        raw = raw
+            .strip_prefix(&p.prefix)
+            .and_then(|r| r.strip_prefix(p.body.as_slice()))
+            .context("frame or sequence mismatch")?;
+    }
+    ensure!(raw.is_empty(), "extra bytes");
+    Ok(())
+}
+
+struct Batch<'a> {
+    data: &'a Dataset,
+    packets: Arc<[Packet]>,
+    steps: &'a mut [Step],
+    rows: &'a mut [Row],
+}
+
+impl Batch<'_> {
+    async fn receive(&mut self, stream: &mut quinn::RecvStream, rx: &mut Receiver) -> Result<()> {
+        let mut i = 0;
+        for step in &mut *self.steps {
+            let sample = &self.data.index().samples[step.tick as usize];
+            while i < self.rows.len() && self.rows[i].tick == step.tick {
+                let row = &mut self.rows[i];
+                let t = Instant::now();
+                let msg = read_message(stream).await?;
+                row.read_ns = t.elapsed().as_nanos();
+                let t = Instant::now();
+                ensure!(
+                    rmp_serde::to_vec(&msg)? == self.packets[i].body,
+                    "payload or order mismatch at {}:{i}",
+                    step.tick
+                );
+                row.compare_ns = t.elapsed().as_nanos();
+                let t = Instant::now();
+                rx.apply(msg)?;
+                row.received_apply_ns = t.elapsed().as_nanos();
+                ensure!(rx.session == step.session);
+                i += 1;
+            }
+            let t = Instant::now();
+            ensure!(
+                State::read(&rx.model, rx.session)? == sample.state,
+                "state at {}",
+                step.tick
+            );
+            sample.state.check(&rx.model, sample.require)?;
+            step.check_ns = t.elapsed().as_nanos();
+        }
+        ensure!(i == self.packets.len());
+        Ok(())
+    }
+
+    async fn transfer(
+        &mut self,
+        server: &quinn::Endpoint,
+        cert: &[u8],
+        receiver: Option<&mut Receiver>,
+    ) -> Result<Transfer> {
+        let typed = receiver.is_some();
+        let mut raw = if typed {
+            vec![]
+        } else {
+            vec![
+                0;
+                self.packets
+                    .iter()
+                    .map(|p| frame::HEADER + p.body.len())
+                    .sum()
+            ]
+        };
+        let t = Instant::now();
+        let accept = async {
+            let peer = server.accept().await.context("endpoint closed")?.await?;
+            ensure!(peer.remote_address().ip() == std::net::Ipv4Addr::LOCALHOST);
+            Ok::<_, anyhow::Error>(peer)
+        };
+        let ((client, connection), peer) = tokio::try_join!(
+            diagnostic::connect(server.local_addr()?, cert.to_vec()),
+            accept
+        )?;
+        let connect_ns = t.elapsed().as_nanos();
+        let mut writer = JoinSet::new();
+        let t = Instant::now();
+        writer.spawn(send(peer.open_uni().await?, self.packets.clone()));
+        let mut stream = connection.accept_uni().await?;
+        if let Some(rx) = receiver {
+            self.receive(&mut stream, rx).await?;
+        } else {
+            stream.read_exact(&mut raw).await?;
+        }
+        ensure!(stream.read(&mut [0]).await?.is_none(), "extra stream data");
+        let wall_ns = t.elapsed().as_nanos();
+        let t = Instant::now();
+        let times = writer.join_next().await.context("missing writer")???;
+        let join_ns = t.elapsed().as_nanos();
+        ensure!(times.len() == self.rows.len());
+        for (row, ns) in self.rows.iter_mut().zip(times) {
+            if typed {
+                row.typed_write_ns = ns;
+            } else {
+                row.raw_write_ns = ns;
+            }
+        }
+        let t = Instant::now();
+        connection.close(0u32.into(), b"complete");
+        peer.closed().await;
+        tokio::join!(client.wait_idle(), server.wait_idle());
+        let close_ns = t.elapsed().as_nanos();
+        let mut raw_compare_ns = 0;
+        if !typed {
+            let t = Instant::now();
+            check_raw(&raw, &self.packets)?;
+            raw_compare_ns = t.elapsed().as_nanos();
+        }
+        Ok(Transfer {
+            session: self.steps[0].session,
+            typed,
+            connect_ns,
+            wall_ns,
+            join_ns,
+            raw_compare_ns,
+            close_ns,
+        })
+    }
+}
+
+pub async fn run(dir: PathBuf, id: String) -> Result<()> {
+    let t = Instant::now();
+    let data = Dataset::load(dir)?;
+    check_id(&data.replay().recording().snapshot.id, &id)?;
+    let mut report = Report {
+        id,
+        load_ns: t.elapsed().as_nanos(),
+        ..Default::default()
+    };
+    let t = Instant::now();
+    let packets = prepare(&data, &mut report)?;
+    report.prepare_ns = t.elapsed().as_nanos();
+    let mut packets = packets.into_iter();
+    let t = Instant::now();
+    let (server, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+    report.server_ns = t.elapsed().as_nanos();
+    let mut rx = Receiver::default();
+    let mut start = 0;
+    for steps in report.steps.chunk_by_mut(|a, b| a.session == b.session) {
+        let end = steps.last().context("missing step")?.end;
+        let mut batch = Batch {
+            data: &data,
+            packets: packets.by_ref().take(end - start).collect(),
+            rows: &mut report.messages[start..end],
+            steps,
+        };
+        for receiver in [None, Some(&mut rx)] {
+            report.transfers.push(
+                timeout(
+                    Duration::from_secs(120),
+                    batch.transfer(&server, &cert, receiver),
+                )
+                .await??,
+            );
+        }
+        start = end;
+    }
+    server.close(0u32.into(), b"complete");
+    timeout(Duration::from_secs(10), server.wait_idle()).await?;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target")
+        .join(format!("r10-d2c2-{}", Uuid::new_v4()));
+    fs::create_dir(&root)?;
+    let t = Instant::now();
+    let json = serde_json::to_vec(&report)?;
+    let json_ns = t.elapsed().as_nanos();
+    let t = Instant::now();
+    fs::write(root.join("loopback.json"), json)?;
+    let write_ns = t.elapsed().as_nanos();
+    println!("{}", root.display());
+    println!(
+        "steps={} messages={} json_ns={json_ns} write_ns={write_ns}",
+        report.steps.len(),
+        report.messages.len()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_id_and_order_required() -> Result<()> {
+        check_id("sha256-a", "sha256-a")?;
+        ensure!(check_id("sha256-ab", "sha256-a").is_err());
+        let messages = [
+            ServerMessage::UnloadColumn { column: [0, 1] },
+            ServerMessage::UnloadColumn { column: [1, 0] },
+        ];
+        let mut bytes = vec![];
+        let mut wire = vec![];
+        for m in &messages {
+            let body = rmp_serde::to_vec(m)?;
+            wire.extend(frame::encode(&body).unwrap().0);
+            wire.extend(&body);
+            bytes.extend(body);
+        }
+        let mut rest = bytes.as_slice();
+        let mut packets = [packet(&mut rest)?.0, packet(&mut rest)?.0];
+        ensure!(rest.is_empty());
+        for (packet, msg) in packets.iter().zip(messages) {
+            ensure!(decode(packet)? == msg);
+        }
+        check_raw(&wire, &packets)?;
+        ensure!(check_raw(&wire[1..], &packets).is_err());
+        ensure!(check_raw(&wire[..wire.len() - 1], &packets).is_err());
+        wire.push(0);
+        ensure!(check_raw(&wire, &packets).is_err());
+        wire.pop();
+        packets.reverse();
+        ensure!(check_raw(&wire, &packets).is_err());
+        packets[0].prefix = [0xff; frame::HEADER];
+        ensure!(decode(&packets[0]).is_err());
+        packets[1].body.pop();
+        ensure!(decode(&packets[1]).is_err());
+        ensure!(packet(&mut &bytes[..bytes.len() - 1 - packets[0].body.len()]).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn loopback_checks_certificate_and_closes() -> Result<()> {
+        timeout(Duration::from_secs(15), async {
+            let (server, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+            let (other, wrong) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+            let address = server.local_addr()?;
+            let accept = || async { server.accept().await.unwrap().await };
+            let (client, _) = tokio::join!(diagnostic::connect(address, wrong), accept());
+            let error = client.err().context("accepted unrelated certificate")?;
+            ensure!(
+                error.to_string().contains("invalid peer certificate"),
+                "{error:?}"
+            );
+            let (client, peer) = tokio::join!(diagnostic::connect(address, cert), accept());
+            let (endpoint, connection) = client?;
+            ensure!(endpoint.local_addr()?.ip() == std::net::Ipv4Addr::LOCALHOST);
+            connection.close(0u32.into(), b"done");
+            peer?.closed().await;
+            server.close(0u32.into(), b"done");
+            other.close(0u32.into(), b"done");
+            tokio::join!(endpoint.wait_idle(), server.wait_idle(), other.wait_idle());
+            Ok(())
+        })
+        .await?
+    }
+}

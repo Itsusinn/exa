@@ -10,6 +10,10 @@ members = [
     "simulation",
     "process",
     "godot-extension",
+    "render-replay",
+    "render-capture",
+    "render-scene",
+    "render-wgpu",
 ]
 
 [workspace.package]

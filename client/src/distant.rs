@@ -11,6 +11,8 @@ use std::sync::{
 pub const MAX_FINE_VERTICES: usize = 24_576;
 pub const MAX_COARSE_VERTICES: usize = 4_096;
 
+#[cfg(test)]
+mod r10;
 mod slot;
 use slot::MeshSlot;
 pub use slot::{Key, ReadyMesh};

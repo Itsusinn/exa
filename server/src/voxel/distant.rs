@@ -45,6 +45,8 @@ struct CachedTile {
 
 #[derive(Default)]
 pub(super) struct State {
+    #[cfg(test)]
+    pub(super) costs: Option<Costs>,
     sources: BTreeMap<[i32; 2], CachedSource>,
     source_lru: BTreeSet<(u64, [i32; 2])>,
     source_bytes: usize,
@@ -268,6 +270,8 @@ impl State {
 }
 
 pub(crate) struct Input {
+    #[cfg(test)]
+    pub(crate) queued: Option<std::time::Instant>,
     pub(crate) column: [i32; 2],
     minimum: u8,
     revision: u64,
@@ -276,10 +280,45 @@ pub(crate) struct Input {
     blocks: Option<Vec<u8>>,
 }
 pub(crate) struct Output {
+    #[cfg(test)]
+    pub(crate) sample: Option<Sample>,
     column: [i32; 2],
     revision: u64,
     known: bool,
     summary: Summary,
+}
+
+#[cfg(test)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Costs {
+    pub(crate) copies: usize,
+    pub(crate) copy_ns: u64,
+    pub(crate) commits: usize,
+    pub(crate) commit_ns: u64,
+}
+
+#[cfg(test)]
+pub(crate) struct Sample {
+    pub(crate) queued: std::time::Instant,
+    pub(crate) start: std::time::Instant,
+    pub(crate) reduced: std::time::Instant,
+    pub(crate) end: std::time::Instant,
+    pub(crate) known: bool,
+    pub(crate) column: [i32; 2],
+}
+
+#[cfg(test)]
+impl VoxelWorld {
+    pub(crate) fn take_costs(&mut self) -> Costs {
+        self.distant
+            .costs
+            .replace(Costs::default())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn current_revision(&self, key: Key) -> u64 {
+        self.distant.tile_revision(key)
+    }
 }
 
 pub(crate) fn build_batch(inputs: Vec<Input>, cancelled: &AtomicBool) -> Vec<Output> {
@@ -291,15 +330,30 @@ pub(crate) fn build_batch(inputs: Vec<Input>, cancelled: &AtomicBool) -> Vec<Out
                 return None;
             }
             let known = input.blocks.is_some();
+            #[cfg(test)]
+            let start = input
+                .queued
+                .map(|queued| (queued, std::time::Instant::now()));
             let blocks = match input.blocks {
                 Some(blocks) => Ok(blocks),
                 None => terrain::preview(input.seed, input.column, &input.towns),
             };
+            #[cfg(test)]
+            let times = start.map(|(q, s)| (q, s, std::time::Instant::now()));
             Some(blocks.map(|blocks| Output {
                 column: input.column,
                 revision: input.revision,
                 known,
                 summary: Summary::from_column(blocks, input.minimum),
+                #[cfg(test)]
+                sample: times.map(|(queued, start, reduced)| Sample {
+                    queued,
+                    start,
+                    reduced,
+                    end: std::time::Instant::now(),
+                    known,
+                    column: input.column,
+                }),
             }))
         })
         .filter_map(|result| match result {
@@ -486,14 +540,27 @@ impl VoxelWorld {
             .into_iter()
             .map(|(column, minimum)| {
                 let blocks = self.terrain.has_column(column).then(|| {
+                    #[cfg(test)]
+                    let start = self
+                        .distant
+                        .costs
+                        .as_ref()
+                        .map(|_| std::time::Instant::now());
                     let mut blocks = Vec::with_capacity(32768);
                     for y in (0..WORLD_HEIGHT).step_by(16) {
                         self.terrain.blocks[&[column[0] * 16, y, column[1] * 16]]
                             .append_to(&mut blocks);
                     }
+                    #[cfg(test)]
+                    if let (Some(costs), Some(start)) = (&mut self.distant.costs, start) {
+                        costs.copy_ns += start.elapsed().as_nanos() as u64;
+                        costs.copies += 1;
+                    }
                     blocks
                 });
                 Input {
+                    #[cfg(test)]
+                    queued: None,
                     column,
                     minimum,
                     revision: self.distant.source_revision(column),
@@ -675,6 +742,7 @@ mod tests {
         }
         world.players.get_mut(&1).unwrap().distant.sent.clear();
         let stale = Input {
+            queued: None,
             column: c,
             minimum: 1,
             revision: 0,
@@ -716,6 +784,7 @@ mod tests {
             columns
                 .into_iter()
                 .map(|c| Input {
+                    queued: None,
                     column: c,
                     minimum: 1,
                     revision: 0,
@@ -770,6 +839,7 @@ mod tests {
             .map(|s| key_for(c, s))
             .collect();
         world.distant.cache_source(Output {
+            sample: None,
             column: c,
             revision: 0,
             known: true,
@@ -808,6 +878,7 @@ mod tests {
         world.apply_distant(outputs);
         assert!(world.distant.sources.contains_key(&c));
         let stale = Input {
+            queued: None,
             column: c,
             minimum: 1,
             revision: 0,
@@ -865,6 +936,7 @@ mod tests {
         let mut rx = observer(&mut world, 1, [0, 0], 64);
         for x in 0..4 {
             world.distant.cache_source(Output {
+                sample: None,
                 column: [x, 0],
                 revision: 0,
                 known: world.terrain.has_column([x, 0]),
@@ -920,6 +992,7 @@ mod tests {
         let mut rx = observer(&mut world, 1, [0, 0], 64);
         for x in 0..4 {
             world.distant.cache_source(Output {
+                sample: None,
                 column: [x, 0],
                 revision: 0,
                 known: world.terrain.has_column([x, 0]),
@@ -940,6 +1013,7 @@ mod tests {
         let mut state = State::default();
         for i in 0..1200 {
             state.cache_source(Output {
+                sample: None,
                 column: [i, 0],
                 revision: 0,
                 known: false,
