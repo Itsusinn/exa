@@ -285,10 +285,11 @@ impl Pass<'_, '_> {
         let next = if owner.dead {
             self.death(ui)
         } else {
+            let in_panel = self.hud.journal.open || self.view.panel != Panel::None;
             if first {
-                self.hud.feedback.update(self.frame, self.now);
+                self.hud.feedback.update(self.frame, self.now, in_panel);
             }
-            if self.hud.journal.open || self.view.panel != Panel::None {
+            if in_panel {
                 let body = self.banner(ui);
                 if !self.hud.journal.open {
                     return Some(body);

@@ -16,6 +16,40 @@ use std::{
 mod online;
 mod tank;
 
+#[test]
+fn current_opening_uses_readable_inert_labels() {
+    let ctx = Context::default();
+    if let Err(error) = theme::fonts::install_windows(&ctx) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        eprintln!("Cannot check valve labels without an installed Chinese font");
+        return;
+    }
+    let labels = ["全关", "25%", "50%", "75%", "全开"];
+    let output = ctx.run_ui(RawInput::default(), |ui| {
+        for label in labels {
+            assert!(!layout::current_opening(ui, label).sense.senses_click());
+        }
+    });
+    let mut rows = Vec::new();
+    for s in &output.shapes {
+        if let egui::Shape::Text(t) = &s.shape {
+            rows.push(t.galley.text().to_owned());
+        }
+    }
+    output.drop_without_applying_deltas();
+    assert_eq!(rows.len(), labels.len());
+    for (text, label) in rows.iter().zip(labels) {
+        assert!(
+            ctx.fonts_mut(|f| f.has_glyphs(&theme::display(16.), text)),
+            "Selected valve button contains an unsupported glyph"
+        );
+        assert!(
+            text == &format!("当前 {label}"),
+            "Wrong selected valve label"
+        );
+    }
+}
+
 impl<T: Clone + PartialEq> Inspection<T> {
     pub(crate) fn begin_fixture(
         &mut self,

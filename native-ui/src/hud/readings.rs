@@ -32,6 +32,8 @@ pub(super) struct Feedback {
     held: Option<(u8, Option<InventoryEntry>)>,
     needs: Option<(u64, String)>,
     craft: Option<CraftResult>,
+    session_warning: String,
+    warning_until: f64,
     pub hurt_until: f64,
     pub held_until: f64,
     needs_until: f64,
@@ -39,8 +41,19 @@ pub(super) struct Feedback {
 }
 
 impl Feedback {
-    pub fn update(&mut self, frame: &Frame<'_>, now: f64) {
+    pub fn update(&mut self, frame: &Frame<'_>, now: f64, in_panel: bool) {
         let m = frame.world;
+        // The server can repeat the same text for many snapshots. Only announce
+        // transitions seen in play, never the baseline after a session or focus change.
+        if self.session_warning != m.container_error {
+            self.session_warning.clone_from(&m.container_error);
+            if self.hp.is_some() {
+                self.warning_until = now + 3.;
+            }
+        }
+        if in_panel || self.session_warning.is_empty() {
+            self.warning_until = 0.;
+        }
         if self.hp.replace(m.hp).is_some_and(|hp| hp > m.hp) {
             self.hurt_until = now + 1.8;
         }
@@ -83,6 +96,9 @@ impl Feedback {
             .filter(|(_, t)| !t.is_empty() && now < self.needs_until)
         {
             return Some((text.clone(), PAPER));
+        }
+        if !self.session_warning.is_empty() && now < self.warning_until {
+            return Some((self.session_warning.clone(), DANGER));
         }
         if let Some(job) = f.world.craft_view().and_then(|v| v.active.as_ref()) {
             let left = job.remaining_ticks as f32 / TICKS_PER_SECOND as f32;

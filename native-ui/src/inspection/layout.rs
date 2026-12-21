@@ -4,6 +4,15 @@ use super::{
 };
 use egui::{vec2, Rect, RichText, ScrollArea, TextEdit, Ui, UiBuilder};
 
+pub(super) fn current_opening(ui: &mut Ui, label: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(format!("当前 {label}")).color(theme::GOOD))
+            .min_size(vec2(0., 36.))
+            .fill(theme::SURFACE)
+            .sense(egui::Sense::hover()),
+    )
+}
+
 pub(super) fn parse(draft: &ThermalSettings, text: &str) -> Option<ThermalSettings> {
     let mut update = draft.clone();
     let value = text.trim().parse::<f64>().ok()?;
@@ -157,7 +166,7 @@ impl<T: Clone + PartialEq> Drawing<T> {
                     {
                         let fraction = i as f64 / 4.;
                         if d.opening == fraction {
-                            self.button(ui, c, &format!("✓ {label}"), None);
+                            current_opening(ui, label);
                         } else {
                             self.process(ui, c, label, p.valve(fraction));
                         }

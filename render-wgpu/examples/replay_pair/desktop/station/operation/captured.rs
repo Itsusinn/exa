@@ -57,6 +57,76 @@ fn review_captured_operation() -> Result<()> {
     origin.unchanged()
 }
 
+#[test]
+#[ignore = "Requires a verified capture with inline valve and removal feedback"]
+fn review_operation_feedback() -> Result<()> {
+    let (_, dir, origin) = source()?;
+    let _pin = pin(&dir)?;
+    let report = accepted(&dir, &origin)?;
+    let out = dir.join("out");
+    let _out = directory(&out)?;
+    let events = read(&out.join("events.jsonl"), 128 << 20)?;
+    let mut seen = BTreeSet::new();
+    for line in events.split_inclusive(|&b| b == b'\n') {
+        let event = records::parse(std::str::from_utf8(line)?)?;
+        let frame = &event["data"];
+        let Some(name) = frame["png"].as_str() else {
+            continue;
+        };
+        let (text, selected) = match name {
+            "closed-valve.png" => ("当前 全关", true),
+            "protected.png" => ("设备中仍有物料，不能拆除。", false),
+            _ => continue,
+        };
+        ensure!(seen.insert(name.to_owned()));
+        ensure!(frame["present"] == report["audit"]["shots"][name]["present"]);
+        let mut labels = frame["visible"]
+            .as_array()
+            .context("No visible labels")?
+            .iter()
+            .filter(|row| row["text"] == text);
+        let label = labels
+            .next()
+            .context("Missing current opening or removal warning")?;
+        ensure!(labels.next().is_none());
+        let [x, y, r, b] = bounds::label(label)?;
+        ensure!(b - y >= 18. && r - x >= if selected { 76. } else { 210. });
+        let mut rgba = audit::pixels(&read(&out.join(name), 8 << 20)?, SIZE)?;
+        bind(&rgba, &report["audit"]["shots"][name])?;
+        let check = |pixels: &[u8]| -> Result<()> {
+            for half in [[x, y, (x + r) * 0.5, b], [(x + r) * 0.5, y, r, b]] {
+                let area = json!(half);
+                let count = bounds::region(pixels, &area)?
+                    .flatten()
+                    .filter(|&&[r, g, b, _]| {
+                        if selected {
+                            g >= 150 && g > r.saturating_add(32) && b > r.saturating_add(12)
+                        } else {
+                            r >= 190 && r > g.saturating_add(56) && g > b
+                        }
+                    })
+                    .count();
+                ensure!(
+                    count > 50,
+                    "Missing status strokes in {name} at {half:?}: {count}"
+                );
+            }
+            Ok(())
+        };
+        check(&rgba)?;
+        for row in rgba
+            .chunks_exact_mut(SIZE[0] as usize * 4)
+            .take(b.ceil() as usize)
+            .skip(y as usize)
+        {
+            row[x as usize * 4..((x + r) * 0.5).ceil() as usize * 4].fill(0);
+        }
+        ensure!(check(&rgba).is_err(), "Accepted a missing status prefix");
+    }
+    ensure!(seen.len() == 2);
+    origin.unchanged()
+}
+
 fn negative(
     events: &[u8],
     rows: &[u8],

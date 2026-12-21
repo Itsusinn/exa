@@ -225,6 +225,41 @@ impl Driver {
 }
 
 #[test]
+fn session_warning_expires_without_replaying_after_panels_or_blur() {
+    let mut d = Driver::new();
+    let warning = "设备中仍有物料，不能拆除";
+    d.redraw = true;
+    d.world.container_error = warning.into();
+    d.idle();
+    assert_eq!(d.labels.matches(warning).count(), 1);
+    d.time += 3.1;
+    d.idle();
+    assert!(!d.labels.contains(warning));
+    d.world.container_error.clear();
+    d.idle();
+    d.world.container_error = warning.into();
+    d.idle();
+    assert!(d.labels.contains(warning));
+    d.focused = false;
+    d.idle();
+    d.focused = true;
+    d.idle();
+    assert!(!d.labels.contains(warning));
+    d.panel = Panel::Inspection;
+    d.world.container_error = "Rejected in panel".into();
+    d.idle();
+    d.panel = Panel::None;
+    d.idle();
+    assert!(!d.labels.contains("Rejected in panel"));
+    d.world.container_error = warning.into();
+    d.idle();
+    assert!(d.labels.contains(warning));
+    d.generation += 1;
+    d.idle();
+    assert!(!d.labels.contains(warning));
+}
+
+#[test]
 fn first_text_replaces_the_hint_immediately_and_sends_once() {
     for event in [
         Event::Text("w7".into()),
