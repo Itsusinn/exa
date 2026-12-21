@@ -51,7 +51,7 @@ impl Review<'_> {
             _ => None,
         };
         self.state
-            .check(&f, action, panel, self.stops.len())
+            .check::<false>(&f, action, panel, self.stops.len())
             .with_context(|| format!("present {} {stage}", self.log.frames))?;
         ensure!(f["job"] == self.job && f["site"] == self.site && f["stops"] == self.stops.len());
         let a = &f["authority"];

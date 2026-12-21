@@ -23,6 +23,8 @@ mod frame;
 mod input;
 #[path = "station/ledger.rs"]
 mod ledger;
+#[path = "station/operation.rs"]
+pub(super) mod operation;
 #[path = "station/route.rs"]
 mod route;
 #[path = "station/stream.rs"]

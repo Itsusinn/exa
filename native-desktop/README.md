@@ -114,7 +114,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utilit
 
 确认第一条恰好一项通过、同身份重开后再次停服、双锁释放且源档复核通过。保持新编号，另获授权后再执行第二条[只读审计](../server/src/voxel/utility_graphics/audit.rs)，按本次 25 阶段时间线核对水量和能耗。复制记录 `copied.log`、编号 `verified.txt` 和 `started/timeline.jsonl` 都在新编号目录内。时间线含测试身份，留在隔离目录。普通测试仅使用合成数据检查时序、来源、收支和归档变化，不覆盖实际回环或实窗。
 
-也可从[原生建站实窗](../docs/r10/native-station.md)已停服且实录复核通过的档案继续。设 `EXA_STATION_RUN` 为该轮的十进制编号，`EXA_STATION_REPORT_SHA256` 为复核时留存的 `native-station.json` SHA256，`EXA_UTILITY_RUN` 仍使用不同的新编号。用下面这条命令替换上面的第一条，完成后用同一新编号运行第二条。程序按源编号定位本树 `target/r10-native-<32 位小写十六进制编号>/user`，先核对报告摘要、进程退出、两次停服、15 幅截图与 210 组替图的审核结果，再逐一核对档案散列和锁。只在副本内将身份文件和锁映射为 `1.uuid`、`1.uuid.lock`，不复制图形缓存。此步骤使用 CPU 布局与虚拟输入，投产画面仍待独立实窗验证。
+也可从[原生建站实窗](../docs/r10/native-station.md)已停服且实录复核通过的档案继续。设 `EXA_STATION_RUN` 为该轮的十进制编号，`EXA_STATION_REPORT_SHA256` 为复核时留存的 `native-station.json` SHA256，`EXA_UTILITY_RUN` 仍使用不同的新编号。用下面这条命令替换上面的第一条，完成后用同一新编号运行第二条。程序按源编号定位本树 `target/r10-native-<32 位小写十六进制编号>/user`，先核对报告摘要、进程退出、两次停服、15 幅截图与 210 组替图的审核结果，再逐一核对档案散列和锁。只在副本内将身份文件和锁映射为 `1.uuid`、`1.uuid.lock`，不复制图形缓存。此步骤使用 CPU 布局与虚拟输入，投产画面见[独立实窗验证](../docs/r10/native-operation.md)。
 
 ```text
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::operation::operate_window_checkpoint -- --ignored --exact --test-threads=1 --nocapture
@@ -130,7 +130,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 同源第五轮副本 `1797880765587` 通过 25 阶段、9 次设备请求和 3 次生存操作。断缆时库存 9 份，复接后增加至 11 份。停机共生产 38 份，领取 11 份，重开余 27 份。服务端审计确认取水 1750 L，两罐余 1731 L，燃料余 1148314891 mJ，拒绝三项内存篡改。源档 57 项校验和审计前后 13 件存档均未变。前四轮暴露了测试驱动对背包请求、输入阻挡、回执可见性及领取后库存的判定错误，保留失败记录。
 
-[投产实窗驱动](src/check/station/operation/window.rs)仅在 `window-check` 下编译，标记为 `exa-native-operation-v1`。启动器须在新目录中提供独立的 `user`、`stdout.log` 及 `origin.txt`。来源文件按两行记录正十进制建站编号和原报告的 SHA256，每行以 LF 结尾。驱动核实报告、原件与副本、身份和空锁后，用 1280×800、每点 1.25 像素的窗口运行同一逐帧路线。每幅截图将实际 RGBA 摘要绑定至呈现帧，25 项时间线写入隔离的 `out/timeline.jsonl`。仅从隔离启动器执行，实窗与独立像素审核待验。
+[投产实窗驱动](src/check/station/operation/window.rs)仅在 `window-check` 下编译，标记为 `exa-native-operation-v1`。启动器须在新目录中提供独立的 `user`、`stdout.log` 及 `origin.txt`。来源文件按两行记录正十进制建站编号和原报告的 SHA256，每行以 LF 结尾。驱动核实报告、原件与副本、身份和空锁后，用 1280×800、每点 1.25 像素的窗口运行同一逐帧路线。每幅截图将实际 RGBA 摘要绑定至呈现帧，25 项时间线写入隔离的 `out/timeline.jsonl`。仅从隔离启动器执行 `replay_pair --native-operation <id>`。第三轮实窗、20 幅图、380 组替图和服务端独立审计结果见[投产实测](../docs/r10/native-operation.md#实测记录)。
 
 ### 在已有站点检查设备
 
@@ -147,7 +147,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 ## 事件与绘制
 
-- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵和生存供电供水回环均已用虚拟输入验证桌面布局与权威回读。生存场景另核对了八笔本人回执和保存重开。单人生存建站已通过虚拟输入和真实单人服回环，覆盖接线及水源提示的 CPU 布局、库存修订 1–30 和停服重开。建站实窗与双人争用仍待联验。
+- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵和生存供电供水回环均已用虚拟输入验证桌面布局与权威回读。生存场景另核对了八笔本人回执和保存重开。单人生存建站已通过虚拟输入和真实单人服回环，覆盖接线及水源提示的 CPU 布局、库存修订 1–30 和停服重开。建站和投产已分别通过单人实窗验证，双人争用仍待联验。
 - [建造规格](src/ui/world/build.rs)沿用世界面板的输入、HUD 留区和呈现后派发。数字框只切换平台文本输入，控制器始终保留本页作用域。导入使用启动时的 `Paths`，每次成功呈现后先处理离页，再尝试接收结果。离页帧未呈现时，保留尺寸和已受理的导入，下一批输入前清除旧按下和未派发的请求。实窗复核时可在 `App::presented` 前后对照面板、捕获状态及 `Controller::industry()` 的 `tank`、`column`、`preview.blocked`、`quantity` 和 `route`，另从权威快照核对已建设备的位置与规格。
 - `main.rs` 通过 winit 的 `ApplicationHandler` 运行。`Clock` 合并重绘与定时唤醒，每次给 `Controller::tick` 一份实际间隔。窗口最高调度频率 120 Hz，最小化和零尺寸时约每 33 毫秒继续轮询。30 Hz 模拟、预测和纠正保留在共享逻辑。
 - `ui/input.rs` 将绝对指针、滚动和客户区按同一倍率换算。文本仅在编辑焦点下接受，组合期间处理预编辑与提交，抑制同批重复字符。`keys.rs` 区分世界操作的物理键和布局键。菜单优先消费整批输入，控制器仍收到释放。失焦清除按键、拖动和组合输入。

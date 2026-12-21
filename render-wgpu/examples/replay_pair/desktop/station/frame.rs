@@ -47,7 +47,7 @@ impl Default for State {
 }
 
 impl State {
-    pub fn check(
+    pub fn check<const OPERATION: bool>(
         &mut self,
         f: &Value,
         action: &str,
@@ -72,7 +72,13 @@ impl State {
         let stopped = old_flow == "Stopping" && flow == "Home";
         ensure!(f["dpi"].as_f64() == Some(1.25) && f["ppp"].as_f64() == Some(1.25));
         ensure!(f.get("manifest_bytes").is_some() == stopped);
-        ensure!(f.get("after_pending").is_some());
+        ensure!(f
+            .get(if OPERATION {
+                "after_status"
+            } else {
+                "after_pending"
+            })
+            .is_some());
         let panel = self.panel;
         let next = match action {
             "StartSurvival" => "Entering",
@@ -88,14 +94,11 @@ impl State {
         ensure!(layout["panel"] == panel);
         ensure!(layout["hud"].is_array() && layout.get("hit").is_some());
         ensure!(f["after_consumes"].is_boolean());
-        for key in [
-            "focus",
-            "after_focus",
-            "source",
-            "after_source",
-            "authority",
-        ] {
+        for key in ["focus", "source", "after_source", "authority"] {
             ensure!(f.get(key).is_some());
+        }
+        if !OPERATION {
+            ensure!(f.get("after_focus").is_some());
         }
         if page == "None" {
             ensure!(f["focus"].is_null() && f["after_focus"].is_null());
@@ -110,11 +113,20 @@ impl State {
         }
         records::fields(
             f,
-            &json!({"flow":flow,"page":page,"after_panel":after,"after_flow":next,
+            &json!({"flow":flow,"after_panel":after,"after_flow":next,
                 "capture":self.capture,"after_capture":self.capture,"focused":f["stage"]!="Focus",
-                "action":action,"ready":world,"local_error":false,"shutdown_pending":flow=="Stopping",
-                "after_shutdown_pending":next=="Stopping","after_editing":false}),
+                "action":action,"local_error":false,"shutdown_pending":flow=="Stopping",
+                "after_editing":false}),
         )?;
+        if OPERATION {
+            ensure!(f["ready"].is_boolean() && (world || f["ready"] == false));
+        } else {
+            records::fields(
+                f,
+                &json!({"page":page,"ready":world,"after_shutdown_pending":next=="Stopping",
+            "after_local_running":f["local_running"]==true || matches!(action,"StartSurvival"|"Disconnect")}),
+            )?;
+        }
         if next != "Exited" && after != "None" {
             ensure!(f["after_consumes"] == true);
         }
@@ -149,7 +161,6 @@ impl State {
         let change = matches!(action, "StartSurvival" | "Disconnect");
         self.generation = generation + u64::from(change);
         ensure!(f["after_generation"] == self.generation);
-        ensure!(f["after_local_running"] == (running || change));
         ensure!(
             f["after_source"]
                 == if change {

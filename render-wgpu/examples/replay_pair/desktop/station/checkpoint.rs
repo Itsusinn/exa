@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-type Files = BTreeMap<PathBuf, Vec<u8>>;
+pub(super) type Files = BTreeMap<PathBuf, Vec<u8>>;
 
 pub(in super::super) struct Origin {
     id: String,
@@ -11,7 +11,7 @@ pub(in super::super) struct Origin {
 
 // Crossing x=32 and z=32 expands the union of near columns beyond the initial 4 by 4 area.
 // The exact crossing position determines whether the last corner is explored.
-fn saved(data: &[u8]) -> Result<&str> {
+pub(super) fn saved(data: &[u8]) -> Result<&str> {
     ensure!(data.len() >= 230 && data[137] == 0xdc);
     let count = usize::from(u16::from_be_bytes([data[138], data[139]]));
     ensure!((63..=64).contains(&count));
@@ -64,7 +64,7 @@ fn industry(body: &[u8], phase: Phase) -> Result<()> {
 }
 
 // Follow DNGPLY01 relative pointers from the player, inventory and item name fields.
-fn player(body: &[u8], identity: &[u8], initial: bool) -> Result<()> {
+fn player(body: &[u8], identity: &[u8], initial: bool, operated: bool) -> Result<()> {
     archive::player(body, identity)?;
     ensure!((132..=65536).contains(&body.len()));
     let word = |p: usize| -> Result<u32> {
@@ -97,6 +97,8 @@ fn player(body: &[u8], identity: &[u8], initial: bool) -> Result<()> {
     }
     let entries: &[(u8, u32)] = if initial {
         &[(9, 4), (10, 4), (11, 12), (12, 4), (13, 1), (14, 1)]
+    } else if operated {
+        &[(0, 11), (1, 1), (2, 1), (3, 2), (4, 7), (6, 17)]
     } else {
         &[(1, 1), (4, 7), (6, 17), (9, 1), (14, 1)]
     };
@@ -110,7 +112,13 @@ fn player(body: &[u8], identity: &[u8], initial: bool) -> Result<()> {
     for (i, &(slot, count)) in entries.iter().enumerate() {
         let row = start + i * 16;
         ensure!(body[row] == slot && word(row + 12)? == count);
-        let key = ledger::ITEMS[slot as usize].as_bytes();
+        let key = match (operated, slot) {
+            (true, 0) => "exa:drinking_water",
+            (true, 2) => "exa:ration",
+            (true, 3) => "exa:bandage",
+            _ => ledger::ITEMS[slot as usize],
+        }
+        .as_bytes();
         // Eight-byte names like exa:wood and exa:pipe can be inline.
         if key.len() == 8 && &body[row + 4..row + 12] == key {
             continue;
@@ -185,10 +193,16 @@ fn snapshot(root: &Path, phase: Phase) -> Result<Files> {
     } else {
         "client.uuid"
     };
-    snapshot_with_identity(root, phase, identity)
+    snapshot_with_identity(root, phase, identity, false)
 }
 
-fn snapshot_with_identity(root: &Path, phase: Phase, identity: &str) -> Result<Files> {
+pub(super) fn snapshot_with_identity(
+    root: &Path,
+    phase: Phase,
+    identity: &str,
+    operated: bool,
+) -> Result<Files> {
+    ensure!(!operated || phase == Phase::Saved);
     let initial = phase == Phase::Initial;
     let mut names = BTreeSet::from([identity.to_owned(), "world3d.bin".into()]);
     names.extend(archive::KINDS.map(|(k, _)| format!("world3d.{k}")));
@@ -229,7 +243,7 @@ fn snapshot_with_identity(root: &Path, phase: Phase, identity: &str) -> Result<F
                     expected.insert(name);
                 }
             }
-            "players" => self::player(body, &player, initial)?,
+            "players" => self::player(body, &player, initial, operated)?,
             _ => {
                 ensure!(body.windows(36).any(|w| w == generation.as_bytes()));
                 if kind == "industry" {
@@ -272,15 +286,16 @@ fn review_station_archives() -> Result<()> {
     let _world = lock(&dst.join("world3d.bin.lock"))?;
     let _client = lock(&dst.join("1.uuid.lock"))?;
     let first = original(&src, false).context("initial archive")?;
-    let last = snapshot_with_identity(&dst, Phase::Saved, "1.uuid").context("stopped archive")?;
+    let last =
+        snapshot_with_identity(&dst, Phase::Saved, "1.uuid", false).context("stopped archive")?;
     let key = Path::new("client.uuid");
     ensure!(first[key] == last[key]);
     ensure!(first == original(&src, false)?);
-    ensure!(last == snapshot_with_identity(&dst, Phase::Saved, "1.uuid")?);
+    ensure!(last == snapshot_with_identity(&dst, Phase::Saved, "1.uuid", false)?);
     Ok(())
 }
 
-fn hashes(files: &Files) -> Value {
+pub(super) fn hashes(files: &Files) -> Value {
     let mut out = json!({});
     for (path, bytes) in files {
         out[path.to_string_lossy().replace('\\', "/")] = json!(sha256(bytes));
@@ -333,18 +348,8 @@ impl Origin {
         let world = Path::new("world3d.bin");
         let generation = saved(&current[world])?;
         ensure!(generation != archive::manifest(&files[world], Phase::Initial)?.generation);
-        let path = PathBuf::from("world3d.players").join(format!("{generation}.rkyv"));
-        let body = archive::payload(&current[&path], b"DNGPLY01")?;
-        ensure!(body.len() <= 65536);
-        let mut keys = body
-            .windows(9)
-            .enumerate()
-            .filter(|(_, w)| *w == b"instance:");
-        let (at, _) = keys.next().context("missing hammer in player archive")?;
-        ensure!(keys.next().is_none());
-        let len = b"instance:".len() + 32 + b":13:exa:craft/stone_hammer".len();
         ensure!(
-            hammer_digest(body.get(at..at + len).context("truncated instance")?)? == hammer,
+            hammer_hash(&current)? == hammer,
             "hammer identity changed in player archive"
         );
         Ok(
@@ -353,6 +358,21 @@ impl Origin {
             "sha256":hashes(&current),"independent_decode":false}),
         )
     }
+}
+
+pub(super) fn hammer_hash(current: &Files) -> Result<String> {
+    let generation = saved(&current[Path::new("world3d.bin")])?;
+    let path = PathBuf::from("world3d.players").join(format!("{generation}.rkyv"));
+    let body = archive::payload(&current[&path], b"DNGPLY01")?;
+    ensure!(body.len() <= 65536);
+    let mut keys = body
+        .windows(9)
+        .enumerate()
+        .filter(|(_, w)| *w == b"instance:");
+    let (at, _) = keys.next().context("missing hammer in player archive")?;
+    ensure!(keys.next().is_none());
+    let len = b"instance:".len() + 32 + b":13:exa:craft/stone_hammer".len();
+    hammer_digest(body.get(at..at + len).context("truncated instance")?)
 }
 
 #[cfg(test)]

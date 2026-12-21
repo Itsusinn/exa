@@ -12,6 +12,11 @@ fn native_mode_never_accepts_paths_or_replay_options() {
     assert!(tag(Mode::Utility, &[valid.to_uppercase()]).is_err());
     let run = format!("{:032x}", 42);
     assert_eq!(tag(Mode::Station, std::slice::from_ref(&run)).unwrap(), run);
+    assert_eq!(
+        tag(Mode::Operation, std::slice::from_ref(&run)).unwrap(),
+        run
+    );
+    assert!(tag(Mode::Operation, std::slice::from_ref(&valid)).is_err());
     assert!(tag(Mode::Station, &[valid]).is_err());
     assert!(tag(Mode::Utility, &[run]).is_err());
     for mode in [Mode::Demo, Mode::Menu, Mode::World, Mode::Industry] {
@@ -40,6 +45,7 @@ fn native_mode_never_accepts_paths_or_replay_options() {
             Mode::Industry,
             Mode::Utility,
             Mode::Station,
+            Mode::Operation,
         ] {
             assert!(tag(mode, std::slice::from_ref(&invalid)).is_err());
             assert!(tag(mode, &[id.clone(), invalid.clone()]).is_err());
@@ -92,6 +98,7 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
     let mut station_build = only.clone();
     station_build["sha256"] = json!(sha256(station));
     check_build(Mode::Station, &station_build, repo, &exe, station).unwrap();
+    assert!(check_build(Mode::Operation, &station_build, repo, &exe, station).is_err());
     assert!(check_build(Mode::Utility, &station_build, repo, &exe, station).is_err());
     assert!(check_build(Mode::World, &both, repo, &exe, industry).is_err());
     assert!(check_build(Mode::Industry, &both, repo, &exe, b"MZ-ordinary").is_err());
@@ -135,6 +142,8 @@ fn isolated_environment_has_no_inherited_paths_or_game_settings() {
     let station = String::from_utf16(&environment(Mode::Station, dir, "desk").unwrap()).unwrap();
     assert_ne!(station, raw);
     assert_eq!(station.replace("EXA_R10_NATIVE_STATION=1\0", ""), raw);
+    let op = String::from_utf16(&environment(Mode::Operation, dir, "desk").unwrap()).unwrap();
+    assert_eq!(op.replace("EXA_R10_NATIVE_OPERATION=1\0", ""), raw);
     let vars = raw
         .strip_suffix("\0\0")
         .unwrap()

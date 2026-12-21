@@ -348,6 +348,8 @@ git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev
 
 ## R7 行为验收矩阵
 
+原生单人实窗已覆盖[供水供电](native-utility.md)、[从原料建站](native-station.md)和[投产、停服及独立审计](native-operation.md)。双端争用和沙盒测试动力仍需单独验证。
+
 固定 `5f33eebcdb612e9b7b1365004b01b7a28abb7824`，协议 37、世界 v29、工业 v8。**M1a 仅静查 Git 树、五份交接报告和文档结构**。旧入口已实现，已验证范围以各轮证据为准。新正式客户端及其等价验收尚未实现，表内所有迁移项均未验证。R8/R9 暂停。[实验决策](decision.md)当时建议保留 Godot，依据包括首次采掘长帧、远景交接和原型覆盖不足。实验数据保留，正式迁移按新授权执行。
 
 ### 如何判定一项可退役

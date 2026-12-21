@@ -9,6 +9,7 @@ pub(super) struct Stream<'a> {
     pub frames: u64,
     pub batches: u64,
     shots: usize,
+    operation: bool,
 }
 
 impl<'a> Stream<'a> {
@@ -21,7 +22,23 @@ impl<'a> Stream<'a> {
             frames: 0,
             batches: 0,
             shots: 0,
+            operation: false,
         })
+    }
+
+    pub fn operation(bytes: &'a [u8]) -> Result<Self> {
+        Ok(Self {
+            operation: true,
+            ..Self::new(bytes)?
+        })
+    }
+
+    fn contract(&self) -> (&'static str, &'static str, &'static [&'static str]) {
+        if self.operation {
+            ("native-operation", operation::PROFILE, &operation::SHOTS)
+        } else {
+            ("native-station", PROFILE, &SHOTS)
+        }
     }
 
     pub fn peek(&self) -> Result<Value> {
@@ -58,12 +75,13 @@ impl<'a> Stream<'a> {
     }
 
     pub fn startup(&mut self, report: &Value) -> Result<Value> {
+        let (mode, profile, _) = self.contract();
         let pid = number(report, "pid")?;
         ensure!((1..=u32::MAX as u64).contains(&pid));
         records::fields(
             report,
             &json!({"window_pid":pid,"exit":0,"window_exit":0,"timeout_seconds":240,
-            "timeout":false,"host":"wgpu","mode":"native-station","profile":PROFILE,
+            "timeout":false,"host":"wgpu","mode":mode,"profile":profile,
             "adapter":ADAPTER}),
         )?;
         let desktop = report["desktop"].as_str().context("missing desktop name")?;
@@ -105,7 +123,11 @@ impl<'a> Stream<'a> {
                 .as_str()
                 .context("missing frame digest")?;
             ensure!(hash.len() == 64 && hash.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')));
-            let name = *SHOTS.get(self.shots).context("unexpected readback")?;
+            let name = *self
+                .contract()
+                .2
+                .get(self.shots)
+                .context("unexpected readback")?;
             ensure!(png == name && shot == Some(name));
             ensure!(frame["surface_ready"] == true);
             ensure!(frame["near"] == 392 && frame["columns"] == 49 && frame["pending"] == 0);
@@ -130,19 +152,28 @@ impl<'a> Stream<'a> {
     }
 
     pub fn finish(mut self, result: &Value, desktop: &Value, stops: &[Value]) -> Result<Value> {
-        ensure!(self.shots == SHOTS.len() && stops.len() == 2);
+        let (_, profile, shots) = self.contract();
+        ensure!(self.shots == shots.len() && stops.len() == 2);
         let last = self.us;
         let done = self.next()?;
         ensure!(self.lines.next().is_none() && &done == result);
         let elapsed = number(result, "elapsed_ms")?;
         ensure!((last / 1000..=self.us / 1000).contains(&elapsed));
-        ensure!(
-            done == json!({"desktop":desktop,"profile":PROFILE,"passed":true,
-            "controller":"Exited","presented":self.frames,"elapsed_ms":elapsed,"readbacks":SHOTS,
+        let mut expected = json!({"desktop":desktop,"profile":profile,"passed":true,
+            "controller":"Exited","presented":self.frames,"elapsed_ms":elapsed,"readbacks":shots,
             "system_input":false,"scanout_verified":false,"batches":self.batches,"stops":2,
-            "manifest_bytes":stops[1]["manifest_bytes"],"identity_same":true,"requests":15,"receipts":15,"placements":15,
-            "connected":false,"local_running":false,"shutdown_pending":false,"local_error":false})
-        );
+            "manifest_bytes":stops[1]["manifest_bytes"],"identity_same":true,
+            "connected":false,"local_running":false,"shutdown_pending":false,"local_error":false});
+        if self.operation {
+            expected["requests"] = json!(9);
+            expected["needs"] = json!(3);
+            expected["marks"] = json!(25);
+        } else {
+            expected["requests"] = json!(15);
+            expected["receipts"] = json!(15);
+            expected["placements"] = json!(15);
+        }
+        ensure!(done == expected, "Unexpected result fields");
         Ok(json!({"os_events":self.os,"presented":self.frames,
             "batches":self.batches,"elapsed_ms":elapsed}))
     }

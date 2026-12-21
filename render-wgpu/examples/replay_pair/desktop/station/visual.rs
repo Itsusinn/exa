@@ -8,7 +8,10 @@ fn rect(v: &Value) -> Result<[f64; 4]> {
     Ok([x, y, u, b])
 }
 
-fn region<'a>(bytes: &'a [u8], bounds: &Value) -> Result<impl Iterator<Item = &'a [[u8; 4]]>> {
+pub(super) fn region<'a>(
+    bytes: &'a [u8],
+    bounds: &Value,
+) -> Result<impl Iterator<Item = &'a [[u8; 4]]>> {
     let [x, y, u, v] = rect(bounds)?;
     let [w, h] = SIZE.map(|n| n as usize);
     ensure!(bytes.len() == w * h * 4);
@@ -21,7 +24,7 @@ fn region<'a>(bytes: &'a [u8], bounds: &Value) -> Result<impl Iterator<Item = &'
         .map(move |line| &line[x as usize..u.ceil() as usize]))
 }
 
-fn text(bytes: &[u8], bounds: &Value) -> Result<usize> {
+pub(super) fn text(bytes: &[u8], bounds: &Value) -> Result<usize> {
     let mut ink = 0;
     let mut min = 255;
     let mut max = 0;
@@ -37,7 +40,7 @@ fn text(bytes: &[u8], bounds: &Value) -> Result<usize> {
     Ok(ink)
 }
 
-fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
+pub(super) fn toolbar(bytes: &[u8], shot: &Value) -> Result<Value> {
     let scale = shot["ppp"].as_f64().context("missing scale")?;
     ensure!((0.8..=1.5).contains(&scale));
     let slot = number(&shot["authority"], "slot")?;

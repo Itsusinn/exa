@@ -33,6 +33,7 @@ fn route(mode: Mode) -> (&'static str, &'static str, &'static [&'static str]) {
         Mode::Industry => ("native-industry", industry::PROFILE, &industry::SHOTS),
         Mode::Utility => ("native-utility", utility::PROFILE, &utility::SHOTS),
         Mode::Station => ("native-station", station::PROFILE, &station::SHOTS),
+        Mode::Operation => ("native-operation", operation::PROFILE, &operation::SHOTS),
     }
 }
 
@@ -55,7 +56,7 @@ fn frames(mode: Mode, audit: &Value, stdout: &str) -> Result<()> {
         Mode::World => WORLD,
         Mode::Industry => bail!("review the industrial sandbox independently"),
         Mode::Utility => bail!("review survival utilities independently"),
-        Mode::Station => bail!("station runs require a separate review"),
+        Mode::Station | Mode::Operation => bail!("station runs require a separate review"),
     };
     let mut seen = 0;
     let mut last = 0;
@@ -160,7 +161,7 @@ fn review_captured_materials() -> Result<()> {
             Mode::World => world::verify(&dir, &mut report),
             Mode::Industry => bail!("review the industrial sandbox independently"),
             Mode::Utility => bail!("review survival utilities independently"),
-            Mode::Station => bail!("station runs require a separate review"),
+            Mode::Station | Mode::Operation => bail!("station runs require a separate review"),
         }
         .with_context(|| format!("review {name}"))?;
         let stdout = world::read(&dir.join("stdout.log"), 16 << 20)?;

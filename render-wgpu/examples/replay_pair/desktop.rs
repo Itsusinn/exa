@@ -23,6 +23,7 @@ mod materials;
 mod menu;
 #[path = "desktop/station.rs"]
 mod station;
+use station::operation;
 #[cfg(test)]
 #[path = "desktop/tests.rs"]
 mod tests;
@@ -41,6 +42,7 @@ pub(super) enum Mode {
     Industry,
     Utility,
     Station,
+    Operation,
 }
 
 fn tag(mode: Mode, args: &[String]) -> Result<&str> {
@@ -56,7 +58,7 @@ fn tag(mode: Mode, args: &[String]) -> Result<&str> {
     );
     if mode == Mode::Utility {
         utility::validate_id(id)?;
-    } else if mode == Mode::Station {
+    } else if matches!(mode, Mode::Station | Mode::Operation) {
         station::validate_id(id)?;
     }
     Ok(id)
@@ -103,6 +105,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
         Mode::Industry => industry::PROFILE,
         Mode::Utility => utility::PROFILE,
         Mode::Station => station::PROFILE,
+        Mode::Operation => operation::PROFILE,
     };
     ensure!(
         bytes
@@ -152,6 +155,8 @@ fn environment(mode: Mode, dir: &Path, desktop: &str) -> Result<Vec<u16>> {
         vars.insert("EXA_R10_NATIVE_UTILITY", "1".to_owned());
     } else if mode == Mode::Station {
         vars.insert("EXA_R10_NATIVE_STATION", "1".to_owned());
+    } else if mode == Mode::Operation {
+        vars.insert("EXA_R10_NATIVE_OPERATION", "1".to_owned());
     }
     let mut block = Vec::new();
     for (key, value) in vars {
@@ -171,7 +176,10 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let target = repo.join("target");
     let dir = target.join(format!("r10-native-{id}"));
     let receipt = dir.with_extension("build.json");
-    if matches!(mode, Mode::Industry | Mode::Utility | Mode::Station) {
+    if matches!(
+        mode,
+        Mode::Industry | Mode::Utility | Mode::Station | Mode::Operation
+    ) {
         let logs = dir.with_extension("logs");
         local(&logs)?;
         ensure!(logs.is_dir(), "missing isolated log directory for this run");
@@ -202,6 +210,9 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let station_origin = (mode == Mode::Station)
         .then(|| station::claim(id, &dir))
         .transpose()?;
+    let operation_origin = (mode == Mode::Operation)
+        .then(|| operation::claim(id, &dir))
+        .transpose()?;
     let desktop = native::random_name()?;
     let block = environment(mode, &dir, &desktop)?;
     let exe = path(&exe)?;
@@ -212,6 +223,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         Mode::Industry => ("native-industry", industry::PROFILE, &[exe]),
         Mode::Utility => ("native-utility", utility::PROFILE, &[exe]),
         Mode::Station => ("native-station", station::PROFILE, &[exe]),
+        Mode::Operation => ("native-operation", operation::PROFILE, &[exe]),
     };
     let cmd = command(args)?;
     // native::run requires the wgpu window owner to match the launched PID. Standalone mode emits no replay report.
@@ -231,6 +243,13 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
                 Mode::Utility => utility::verify(
                     &dir,
                     origin.as_ref().context("missing exclusive fixture")?,
+                    &mut report,
+                ),
+                Mode::Operation => operation::verify(
+                    &dir,
+                    operation_origin
+                        .as_ref()
+                        .context("Missing station checkpoint")?,
                     &mut report,
                 ),
                 Mode::Station => station::verify(

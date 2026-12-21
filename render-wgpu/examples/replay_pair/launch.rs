@@ -305,6 +305,7 @@ pub fn run() -> Result<()> {
         Some("--native-world") => return desktop::run(desktop::Mode::World, &args[1..]),
         Some("--native-industry") => return desktop::run(desktop::Mode::Industry, &args[1..]),
         Some("--native-utility") => return desktop::run(desktop::Mode::Utility, &args[1..]),
+        Some("--native-operation") => return desktop::run(desktop::Mode::Operation, &args[1..]),
         Some("--native-station") => return desktop::run(desktop::Mode::Station, &args[1..]),
         _ => {}
     }
