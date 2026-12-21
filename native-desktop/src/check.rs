@@ -1,0 +1,251 @@
+//! 仅 window-check 构建。虚拟事件从同一 Controls 入口进入，不写系统输入队列。
+use crate::{
+    controls::{Controls, SystemPointer},
+    gpu::{Presented, Shot},
+    isolation,
+};
+use anyhow::{ensure, Context, Result};
+use exa_native_client::{
+    input::{Button, Capture, Edge, Event, Key, Mode},
+    settings::Startup,
+    Flow,
+};
+use serde_json::json;
+use std::{
+    env,
+    fs::{self, File},
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use winit::{dpi::PhysicalSize, window::Window};
+
+const RESIZED: [u32; 2] = [961, 601];
+
+#[derive(Debug)]
+enum Stage {
+    First,
+    Moving([f32; 3]),
+    Released([f32; 3], Instant),
+    Resizing,
+    Exit,
+}
+
+pub struct Check {
+    out: PathBuf,
+    events: File,
+    start: Instant,
+    pub deadline: Instant,
+    stage: Stage,
+}
+
+impl Check {
+    pub fn open(start: Instant) -> Result<Self> {
+        let path = env::var_os("EXA_R10_WINDOW_CHECK").context("验收需要独立输出目录")?;
+        let desktop = isolation::verify()?;
+        ensure!(
+            env::args_os().skip(1).eq([std::ffi::OsStr::new("--demo")]),
+            "验收仅接受 --demo"
+        );
+        let out = fresh_output(Path::new(&path))?;
+        let events = File::create_new(out.join("events.jsonl"))?;
+        let mut check = Self {
+            out,
+            events,
+            start,
+            deadline: start + Duration::from_secs(90),
+            stage: Stage::First,
+        };
+        check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
+        Ok(check)
+    }
+
+    pub fn startup(&self) -> Result<Startup> {
+        Ok(Startup::resolve(
+            ["--demo"],
+            &self.out,
+            Some(&self.out),
+            |key| (key == "EXA_SAVE_PATH").then(|| self.out.join("world.bin").into_os_string()),
+        )?)
+    }
+
+    pub fn adapter(&mut self, info: wgpu::AdapterInfo) -> Result<()> {
+        self.log(json!({"adapter":info.name,"backend":format!("{:?}",info.backend),
+            "kind":format!("{:?}",info.device_type),"driver":info.driver,"driver_info":info.driver_info}))?;
+        ensure!(
+            matches!(
+                info.device_type,
+                wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
+            ) && info.backend == wgpu::Backend::Vulkan,
+            "需要 Vulkan 硬件"
+        );
+        if let Ok(expected) = env::var("EXA_R10_ADAPTER") {
+            ensure!(expected == info.name, "实际图形设备与指定值不同");
+        }
+        Ok(())
+    }
+
+    pub fn log(&mut self, value: serde_json::Value) -> Result<()> {
+        writeln!(
+            self.events,
+            "{}",
+            json!({"us":self.start.elapsed().as_micros(),"data":value})
+        )?;
+        Ok(())
+    }
+
+    pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
+        let name = match self.stage {
+            Stage::First => "before.png",
+            Stage::Resizing if size == RESIZED => "after.png",
+            _ => return None,
+        };
+        Some(Shot {
+            path: self.out.join(name),
+            deadline: self.deadline,
+        })
+    }
+
+    pub fn presented(
+        &mut self,
+        window: &Window,
+        controls: &mut Controls,
+        frame: &Presented,
+        count: u64,
+    ) -> Result<bool> {
+        ensure!(controls.mode == Mode::Virtual && controls.game.frame().demo);
+        let pointer = SystemPointer(window);
+        let position = controls.game.frame().world.body.position;
+        let camera = controls.game.camera().context("离线相机未就绪")?;
+        self.log(
+            json!({"present":count,"size":frame.size,"dpi":window.scale_factor(),
+            "readback":frame.saved,"solid":frame.solid,"near":frame.scene.current,
+            "pending":frame.scene.pending,"columns":frame.scene.columns,
+            "body":position,"eye":camera.eye,"yaw":camera.view.yaw,"pitch":camera.view.pitch,
+            "capture":format!("{:?}",controls.game.capture()),"stage":format!("{:?}",self.stage)}),
+        )?;
+        if frame.saved {
+            ensure!(frame.scene.ready(true) && frame.solid > 0);
+            ensure!(window.inner_size() == PhysicalSize::new(frame.size[0], frame.size[1]));
+        }
+        match self.stage {
+            Stage::First if frame.saved => {
+                ensure!(frame.size == [1280, 800] && controls.game.capture() == Capture::Free);
+                controls.focus(true, &pointer);
+                click(controls, &pointer)?;
+                controls.send(Event::Motion { dx: 96., dy: 12. }, false, &pointer);
+                let view = controls.game.camera().context("转向后缺少相机")?.view;
+                ensure!(view.yaw != camera.view.yaw && view.pitch != camera.view.pitch);
+                controls.send(
+                    Event::Key {
+                        physical: Key::W,
+                        logical: Key::W,
+                        edge: Edge::Press,
+                        modifiers: Default::default(),
+                    },
+                    false,
+                    &pointer,
+                );
+                self.log(
+                    json!({"virtual":"focus-left-motion-W","first_click_dispatch":false,
+                    "from":position,"yaw":view.yaw,"pitch":view.pitch}),
+                )?;
+                self.stage = Stage::Moving(position);
+            }
+            Stage::Moving(from) if horizontal(from, position) > 0.2 => {
+                controls.focus(false, &pointer);
+                ensure!(controls.game.capture() == Capture::Free);
+                controls.focus(true, &pointer);
+                ensure!(controls.game.capture() == Capture::Free);
+                // 不发送 W 抬起。重新点击后仍须静止，才能证明旧按键已清空。
+                click(controls, &pointer)?;
+                self.log(json!({"virtual":"blur-focus-left","restored_free":true,"at":position}))?;
+                self.stage = Stage::Released(position, Instant::now());
+            }
+            Stage::Released(at, since) => {
+                ensure!(
+                    horizontal(at, position) < 1e-5,
+                    "重新点击后沿用失焦前的移动"
+                );
+                if since.elapsed() >= Duration::from_millis(180) {
+                    let effect = controls.game.release();
+                    controls.apply(effect, &pointer);
+                    let _ = window.request_inner_size(PhysicalSize::new(RESIZED[0], RESIZED[1]));
+                    self.log(
+                        json!({"stationary_ms":since.elapsed().as_millis(),"request_size":RESIZED}),
+                    )?;
+                    self.stage = Stage::Resizing;
+                }
+            }
+            Stage::Resizing if frame.saved => {
+                ensure!(frame.size == RESIZED);
+                self.stage = Stage::Exit;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    pub fn finish(&mut self, controls: &Controls, count: u64) -> Result<()> {
+        let f = controls.game.frame();
+        ensure!(
+            matches!(self.stage, Stage::Exit)
+                && f.flow == Flow::Exited
+                && !f.shutdown_pending
+                && !f.local_running
+                && controls.game.capture() == Capture::Free
+        );
+        ensure!(Instant::now() < self.deadline);
+        let desktop = isolation::verify()?;
+        let report = json!({"passed":true,"desktop":desktop,"controller":"Exited",
+            "presented":count,"readbacks":["before.png","after.png"],"system_input":false,
+            "scanout_verified":false,"elapsed_ms":self.start.elapsed().as_millis()});
+        self.log(report.clone())?;
+        serde_json::to_writer_pretty(File::create_new(self.out.join("result.json"))?, &report)?;
+        Ok(())
+    }
+}
+
+fn horizontal(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).hypot(a[2] - b[2])
+}
+
+fn fresh_output(path: &Path) -> Result<PathBuf> {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .canonicalize()?;
+    let target = repo.join("target");
+    ensure!(target.canonicalize()? == target, "拒绝重定向的 target");
+    ensure!(path.is_absolute(), "验收目录需要绝对路径");
+    let parent = path.parent().context("缺少输出父目录")?.canonicalize()?;
+    ensure!(parent.starts_with(&target), "验收输出必须位于本树 target");
+    let out = parent.join(path.file_name().context("缺少新目录名")?);
+    fs::create_dir(&out)?;
+    ensure!(out.canonicalize()? == out);
+    Ok(out)
+}
+
+#[test]
+fn output_must_be_new_and_under_this_target() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let out = repo
+        .join("target")
+        .join(format!("m3d1-check-{}-{stamp}", std::process::id()));
+    assert!(fresh_output(Path::new("relative")).is_err());
+    assert!(fresh_output(&repo.join("native-desktop")).is_err());
+    assert!(fresh_output(&out).is_ok());
+    assert!(fresh_output(&out).is_err());
+}
+
+fn click(controls: &mut Controls, pointer: &SystemPointer<'_>) -> Result<()> {
+    ensure!(!controls.send(Event::Button(Button::Left, Edge::Press), false, pointer));
+    controls.send(Event::Button(Button::Left, Edge::Release), true, pointer);
+    ensure!(controls.game.capture() == Capture::Captured);
+    Ok(())
+}

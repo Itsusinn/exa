@@ -1,0 +1,402 @@
+//! Windows 原生桌面入口。会话及固定步长调度只属于 Controller。
+#[cfg(feature = "window-check")]
+mod check;
+mod controls;
+mod gpu;
+mod isolation;
+mod keys;
+mod readback;
+mod ui;
+
+use anyhow::{anyhow, ensure, Context, Result};
+use controls::{Controls, SystemPointer};
+use exa_desktop::{shutdown, Clock, Shutdown};
+use exa_native_client::{
+    input::{Event, Mode},
+    settings::{Capture, SettingsFile},
+    Controller, Flow,
+};
+use gpu::{Graphics, Presented, Shot};
+use std::{env, sync::Arc, time::Instant};
+use ui::Overlay;
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::{DeviceEvent, DeviceId, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop},
+    window::{Fullscreen, Window, WindowId},
+};
+
+fn main() -> Result<()> {
+    let start = Instant::now();
+    #[cfg(feature = "window-check")]
+    let check = check::Check::open(start)?;
+    #[cfg(feature = "window-check")]
+    let launch = check.startup()?;
+    #[cfg(not(feature = "window-check"))]
+    let launch = exa_native_client::settings::Startup::from_process()?;
+    let capture = launch.launch.capture.clone();
+    let virtual_input = cfg!(feature = "window-check") || capture.is_some();
+    let isolated = env::var_os("EXA_R10_DESKTOP").is_some();
+    if isolated {
+        ensure!(virtual_input, "隔离桌面仅接受虚拟输入");
+        isolation::verify()?;
+    }
+    let mode = if virtual_input {
+        Mode::Virtual
+    } else {
+        Mode::Native
+    };
+    let (game, settings) = Controller::open(&launch, mode)?;
+    let events = EventLoop::new()?;
+    if virtual_input {
+        events.listen_device_events(DeviceEvents::Never);
+    }
+    let mut app = App {
+        clock: Clock::new(start),
+        settings,
+        controls: Controls::new(game, mode),
+        keys: keys::Keys::default(),
+        deadline: start + Capture::TIMEOUT,
+        capture,
+        ready_frames: 0,
+        isolated,
+        closing: false,
+        suspended: false,
+        ime: false,
+        gpu: None,
+        window: None,
+        error: None,
+        #[cfg(feature = "window-check")]
+        check: Some(check),
+    };
+    events.run_app(&mut app)?;
+    if let Some(error) = app.error {
+        return Err(error);
+    }
+    ensure!(
+        app.controls.game.frame().flow == Flow::Exited,
+        "事件循环提前退出"
+    );
+    ensure!(app.capture.is_none(), "截图未完成");
+    #[cfg(feature = "window-check")]
+    if let Some(check) = &mut app.check {
+        let gpu = app.gpu.as_ref().context("缺少图形设备")?;
+        gpu.poll()?;
+        check.finish(&app.controls, gpu.count)?;
+    }
+    Ok(())
+}
+
+struct App {
+    clock: Clock,
+    settings: SettingsFile,
+    controls: Controls,
+    keys: keys::Keys,
+    deadline: Instant,
+    capture: Option<Capture>,
+    ready_frames: u32,
+    isolated: bool,
+    closing: bool,
+    suspended: bool,
+    ime: bool,
+    gpu: Option<Graphics>,
+    window: Option<Arc<Window>>,
+    error: Option<anyhow::Error>,
+    #[cfg(feature = "window-check")]
+    check: Option<check::Check>,
+}
+
+impl App {
+    fn create(&mut self, events: &ActiveEventLoop) -> Result<()> {
+        if self.isolated {
+            isolation::verify()?;
+        }
+        let native = self.controls.mode == Mode::Native;
+        let attrs = Window::default_attributes()
+            .with_title("exa")
+            .with_active(native)
+            .with_inner_size(PhysicalSize::new(1280, 800));
+        let window = Arc::new(events.create_window(attrs)?);
+        self.window = Some(window.clone());
+        let gpu = Graphics::new(window.clone(), !native)?;
+        #[cfg(feature = "window-check")]
+        if let Some(check) = &mut self.check {
+            check.adapter(gpu.info())?;
+        }
+        self.gpu = Some(gpu);
+        if native {
+            self.controls
+                .focus(window.has_focus(), &SystemPointer(&window));
+        }
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        let effects = self.controls.game.request_exit();
+        if let Some(window) = &self.window {
+            let pointer = SystemPointer(window);
+            self.controls.apply(effects, &pointer);
+            self.controls.restore(&pointer);
+        }
+    }
+
+    fn fail(&mut self, error: anyhow::Error) {
+        eprintln!("exa 运行失败 {error:#}");
+        self.error.get_or_insert(error);
+        self.close();
+    }
+
+    fn shot(&self, _size: [u32; 2]) -> Option<Shot> {
+        #[cfg(feature = "window-check")]
+        if let Some(check) = &self.check {
+            return check.shot(_size);
+        }
+        let capture = self.capture.as_ref()?;
+        let flow = self.controls.game.frame().flow;
+        let expected = if capture.wait_for_world {
+            Flow::World
+        } else {
+            Flow::Home
+        };
+        (flow == expected && self.ready_frames + 1 >= u32::from(capture.frames)).then(|| Shot {
+            path: capture.path.clone(),
+            deadline: self.deadline,
+        })
+    }
+
+    fn presented(&mut self, window: &Window, frame: Presented) -> Result<()> {
+        if matches!(frame.flow, Flow::Home | Flow::Entering) {
+            let effects = self.controls.game.menu_presented();
+            self.controls.apply(effects, &SystemPointer(window));
+        }
+        #[cfg(feature = "window-check")]
+        if let Some(check) = &mut self.check {
+            let count = self.gpu.as_ref().context("缺少图形设备")?.count;
+            if check.presented(window, &mut self.controls, &frame, count)? {
+                self.close();
+            }
+            return Ok(());
+        }
+        if let Some(capture) = &self.capture {
+            if frame.saved {
+                eprintln!(
+                    "截图 {:?}，实体地形绘制 {} 次，近区 {:?}",
+                    frame.size, frame.solid, frame.scene
+                );
+                self.capture = None;
+                self.close();
+            } else if matches!(
+                (frame.flow, capture.wait_for_world),
+                (Flow::World, true) | (Flow::Home, false)
+            ) {
+                self.ready_frames += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn pump(&mut self, events: &ActiveEventLoop) -> Result<()> {
+        let now = Instant::now();
+        if now < self.clock.next {
+            return Ok(());
+        }
+        let Some(window) = self.window.clone() else {
+            events.exit();
+            return Ok(());
+        };
+        let pointer = SystemPointer(&window);
+        let size = window.inner_size();
+        let drawable = !self.suspended
+            && size.width > 0
+            && size.height > 0
+            && !window.is_minimized().unwrap_or(false)
+            && self.error.is_none();
+        let Some(elapsed) = self.clock.advance(now, drawable) else {
+            return Ok(());
+        };
+        let effects = self.controls.game.tick(elapsed);
+        self.controls.apply(effects, &pointer);
+        let f = self.controls.game.frame();
+        match shutdown(f.flow, self.closing, f.local_error) {
+            Shutdown::Exit => {
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.reset(&mut self.controls.game);
+                }
+                events.exit();
+                return Ok(());
+            }
+            Shutdown::SaveFailed => {
+                let error = format!("保存失败，关闭窗口可再次退出。{}", f.status);
+                self.closing = false;
+                if self.controls.mode == Mode::Virtual || self.error.is_some() {
+                    return Err(anyhow!(error));
+                }
+                self.controls.ui.warn(error);
+            }
+            Shutdown::Continue => {}
+        }
+        self.controls
+            .ui
+            .title(&window, &f, self.controls.game.capture());
+        if self.error.is_some() {
+            return Ok(());
+        }
+        if self.controls.mode == Mode::Native && self.settings.values.fullscreen {
+            // 启动、取消和保存失败的提示目前在标题栏，返回首页时必须可见。
+            let playing = f.flow == Flow::World;
+            if playing != window.fullscreen().is_some() {
+                window.set_fullscreen(playing.then_some(Fullscreen::Borderless(None)));
+                return Ok(());
+            }
+        }
+        if self.isolated {
+            isolation::verify()?;
+        }
+        if self.capture.is_some() {
+            ensure!(now < self.deadline, "等待截图超过 120 秒");
+            if f.flow == Flow::Home && self.capture.as_ref().is_some_and(|c| c.wait_for_world) {
+                anyhow::bail!("世界未就绪 {}", f.status);
+            }
+        }
+        #[cfg(feature = "window-check")]
+        if let Some(check) = &self.check {
+            ensure!(now < check.deadline, "窗口验收超时");
+        }
+        let size = [size.width, size.height];
+        let shot = self.shot(size);
+        let gpu = self.gpu.as_mut().context("缺少图形设备")?;
+        gpu.poll()?;
+        if drawable {
+            if let Some(frame) = gpu.draw(
+                &window,
+                &mut self.controls.game,
+                &mut self.controls.ui,
+                size,
+                shot,
+            )? {
+                self.presented(&window, frame)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn dispatch(&mut self, window: &Window, event: WindowEvent) -> Result<()> {
+        #[cfg(feature = "window-check")]
+        if let Some(check) = &mut self.check {
+            use serde_json::json;
+            match &event {
+                WindowEvent::Focused(focus) => check.log(json!({"os_focus":focus}))?,
+                WindowEvent::Resized(size) => {
+                    check.log(json!({"os_size":[size.width,size.height]}))?
+                }
+                WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                    check.log(json!({"os_dpi":scale_factor}))?
+                }
+                _ => {}
+            }
+        }
+        let pointer = SystemPointer(window);
+        match event {
+            WindowEvent::CloseRequested => self.close(),
+            WindowEvent::Destroyed => {
+                if self.controls.game.frame().flow != Flow::Exited {
+                    anyhow::bail!("窗口意外销毁");
+                }
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                window.request_redraw();
+            }
+            _ if self.controls.mode == Mode::Virtual || self.closing => {}
+            WindowEvent::Focused(focused) => {
+                self.keys = keys::Keys::default();
+                self.controls.focus(focused, &pointer);
+            }
+            _ if self.controls.focused => {
+                let editing = self.controls.ui.editing();
+                let consumed = self.controls.ui.event(&event);
+                self.keys
+                    .translate(&event, window.scale_factor(), editing, |event, skip| {
+                        self.controls.send(event, skip || consumed, &pointer)
+                    });
+            }
+            _ => {}
+        }
+        let ime = self.controls.mode == Mode::Native
+            && self.controls.focused
+            && self.controls.ui.editing();
+        if ime != self.ime {
+            self.ime = ime;
+            window.set_ime_allowed(ime);
+        }
+        Ok(())
+    }
+
+    fn drive(&mut self, events: &ActiveEventLoop) {
+        if let Err(error) = self.pump(events) {
+            self.fail(error);
+        }
+        events.set_control_flow(ControlFlow::WaitUntil(self.clock.next));
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        self.suspended = false;
+        if self.window.is_none() {
+            if let Err(error) = self.create(events) {
+                self.fail(error);
+            }
+        } else if let Some(window) = &self.window {
+            if self.controls.mode == Mode::Native {
+                self.controls
+                    .focus(window.has_focus(), &SystemPointer(window));
+            }
+        }
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.suspended = true;
+        self.keys = keys::Keys::default();
+        if let Some(window) = &self.window {
+            self.controls.focus(false, &SystemPointer(window));
+        }
+    }
+
+    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(window) = self.window.clone().filter(|w| w.id() == id) else {
+            return;
+        };
+        if matches!(event, WindowEvent::RedrawRequested) {
+            self.drive(events);
+        } else if let Err(error) = self.dispatch(&window, event) {
+            self.fail(error);
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if self.controls.mode == Mode::Native && self.controls.focused && !self.closing {
+            if let (Some(window), DeviceEvent::MouseMotion { delta: (dx, dy) }) =
+                (&self.window, event)
+            {
+                self.controls
+                    .send(Event::Motion { dx, dy }, false, &SystemPointer(window));
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        self.keys.end_batch();
+        self.drive(events);
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(window) = &self.window {
+            self.controls.restore(&SystemPointer(window));
+        }
+    }
+}

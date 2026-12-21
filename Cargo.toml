@@ -8,6 +8,7 @@ members = [
     "client",
     "native-client",
     "native-renderer",
+    "native-desktop",
     "client-core",
     "simulation",
     "process",

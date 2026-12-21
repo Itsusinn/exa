@@ -1,0 +1,247 @@
+use crate::{readback::Readback, ui::Overlay};
+use anyhow::{bail, ensure, Context, Result};
+use exa_desktop::Scene;
+use exa_native_client::{Controller, Flow};
+use exa_native_renderer::gpu::{Faults, Renderer, DEPTH};
+use std::{path::PathBuf, sync::Arc, time::Instant};
+use wgpu::{self as w, CurrentSurfaceTexture as Current, TextureUsages as Usage};
+use winit::window::Window;
+
+pub struct Graphics {
+    instance: w::Instance,
+    adapter: w::Adapter,
+    device: w::Device,
+    queue: w::Queue,
+    surface: w::Surface<'static>,
+    config: w::SurfaceConfiguration,
+    depth: Option<w::TextureView>,
+    faults: Faults,
+    renderer: Renderer,
+    retries: u32,
+    pub count: u64,
+}
+
+pub struct Shot {
+    pub path: PathBuf,
+    pub deadline: Instant,
+}
+
+#[derive(Debug)]
+pub struct Presented {
+    pub flow: Flow,
+    pub saved: bool,
+    pub size: [u32; 2],
+    pub scene: Scene,
+    pub solid: usize,
+}
+
+impl Graphics {
+    pub fn new(window: Arc<Window>, capture: bool) -> Result<Self> {
+        let instance = w::Instance::new(w::InstanceDescriptor {
+            backends: w::Backends::VULKAN,
+            ..w::InstanceDescriptor::new_without_display_handle()
+        });
+        let surface = instance.create_surface(window)?;
+        let adapter = pollster::block_on(instance.request_adapter(&w::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            power_preference: w::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))?;
+        let info = adapter.get_info();
+        eprintln!("图形设备 {info:?}");
+        ensure!(info.backend == w::Backend::Vulkan, "需要 Vulkan");
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+        let faults = Faults::watch(&device);
+        let caps = surface.get_capabilities(&adapter);
+        let mut config = surface
+            .get_default_config(&adapter, 1, 1)
+            .context("窗口不支持呈现")?;
+        config.format = caps
+            .formats
+            .into_iter()
+            .find(|f| {
+                matches!(
+                    f,
+                    w::TextureFormat::Bgra8UnormSrgb | w::TextureFormat::Rgba8UnormSrgb
+                )
+            })
+            .context("窗口不支持 sRGB")?;
+        config.present_mode = w::PresentMode::Fifo;
+        if capture {
+            config.usage |= Usage::COPY_SRC;
+            ensure!(caps.usages.contains(config.usage), "窗口不支持截图回读");
+        }
+        let renderer = Renderer::new(&device, &queue, faults.clone(), config.format)?;
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            surface,
+            config,
+            depth: None,
+            faults,
+            renderer,
+            retries: 0,
+            count: 0,
+        })
+    }
+
+    #[cfg(feature = "window-check")]
+    pub fn info(&self) -> w::AdapterInfo {
+        self.adapter.get_info()
+    }
+
+    pub fn poll(&self) -> Result<()> {
+        self.device.poll(w::PollType::Poll)?;
+        self.faults.check()
+    }
+
+    pub fn reset(&mut self, game: &mut Controller) {
+        self.renderer.reset(game);
+    }
+
+    fn configure(&mut self, [width, height]: [u32; 2]) -> Result<()> {
+        let max = self.device.limits().max_texture_dimension_2d;
+        ensure!(width <= max && height <= max, "窗口尺寸超过设备上限 {max}");
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.device, &self.config);
+        self.faults.check()?;
+        let depth = self.device.create_texture(&w::TextureDescriptor {
+            label: Some("场景深度"),
+            size: w::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format: DEPTH,
+            usage: Usage::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.depth = Some(depth.create_view(&Default::default()));
+        self.faults.check()
+    }
+
+    pub fn draw(
+        &mut self,
+        window: &Arc<Window>,
+        game: &mut Controller,
+        overlay: &mut impl Overlay,
+        size: [u32; 2],
+        shot: Option<Shot>,
+    ) -> Result<Option<Presented>> {
+        if self.depth.is_none() || [self.config.width, self.config.height] != size {
+            self.configure(size)?;
+        }
+        let acquired = self.surface.get_current_texture();
+        let refresh = matches!(acquired, Current::Suboptimal(_));
+        let surface = match acquired {
+            Current::Timeout | Current::Occluded => return Ok(None),
+            Current::Lost | Current::Outdated => {
+                self.retries += 1;
+                ensure!(self.retries <= 8, "多次重建呈现表面失败");
+                if matches!(acquired, Current::Lost) {
+                    self.surface = self.instance.create_surface(window.clone())?;
+                    ensure!(
+                        self.adapter.is_surface_supported(&self.surface),
+                        "设备不支持新窗口"
+                    );
+                }
+                self.depth = None;
+                return Ok(None);
+            }
+            Current::Validation => bail!("获取窗口纹理时校验失败"),
+            Current::Success(t) | Current::Suboptimal(t) => t,
+        };
+        self.retries = 0;
+        let [width, height] = size;
+        ensure!(
+            surface.texture.width() == width && surface.texture.height() == height,
+            "窗口和纹理尺寸不一致"
+        );
+        let color = surface.texture.create_view(&Default::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let camera = game.camera();
+        let flow = game.frame().flow;
+        let demo = game.frame().demo;
+        let terrain = self.renderer.update(game)?;
+        if let Some(e) = terrain.near_error.or(terrain.far_error) {
+            bail!("地形更新失败 {e}");
+        }
+        let scene = Scene {
+            columns: terrain.near_columns(),
+            current: terrain.near_current(),
+            pending: terrain.work.near_pending,
+        };
+        let shot = shot.filter(|_| match flow {
+            Flow::World => scene.ready(demo),
+            Flow::Home => true,
+            _ => false,
+        });
+        if shot.is_some() {
+            eprintln!(
+                "近区 {scene:?} 工作量 {:?} 远景 {:?}",
+                terrain.work,
+                terrain.coverage()
+            );
+        }
+        let solid = if let Some(camera) = camera {
+            self.renderer
+                .encode(
+                    &mut encoder,
+                    &color,
+                    self.depth.as_ref().context("缺少深度附件")?,
+                    camera,
+                    size,
+                )?
+                .solid
+        } else {
+            overlay.background(&mut encoder, &color);
+            0
+        };
+        overlay.draw(
+            game.frame(),
+            &mut encoder,
+            &color,
+            size,
+            window.scale_factor(),
+        );
+        let copy = if let Some(shot) = shot {
+            eprintln!("地面物品记录 {}", game.frame().world.ground_items().len());
+            Some((
+                shot,
+                Readback::encode(&self.device, &mut encoder, &surface.texture)?,
+            ))
+        } else {
+            None
+        };
+        let submission = self.queue.submit([encoder.finish()]);
+        self.faults.check()?;
+        let submission = submission.context("Vulkan 未接收本帧提交")?;
+        window.pre_present_notify();
+        self.queue.present(surface);
+        self.faults.check()?;
+        self.count += 1;
+        if refresh {
+            self.depth = None;
+        }
+        let saved = copy.is_some();
+        if let Some((shot, copy)) = copy {
+            copy.save(&self.device, submission, shot.deadline, &shot.path)?;
+            self.faults.check()?;
+            eprintln!("已回读第 {} 帧至 {:?}", self.count, shot.path);
+        }
+        Ok(Some(Presented {
+            flow,
+            saved,
+            size,
+            scene,
+            solid,
+        }))
+    }
+}
