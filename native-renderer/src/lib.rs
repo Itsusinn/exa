@@ -2,6 +2,7 @@
 mod camera;
 pub mod components;
 pub mod ground;
+pub mod machinery;
 pub mod miniatures;
 mod packet;
 mod terrain;

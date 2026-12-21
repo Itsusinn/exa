@@ -1,0 +1,81 @@
+//! 附件单位网格。侧面共用平滑法线，端盖独立，UV 接缝处复制首列。
+use super::*;
+use std::sync::OnceLock;
+
+#[derive(Default)]
+struct Unit {
+    vertices: Vec<Vertex>,
+    indices: Vec<u32>,
+}
+const SIDES: [u8; 7] = [6, 8, 12, 16, 20, 24, 32];
+pub(super) fn data(mesh: Mesh) -> Result<(&'static [Vertex], &'static [u32])> {
+    static BLOCK: OnceLock<Unit> = OnceLock::new();
+    static DISCS: [OnceLock<Unit>; SIDES.len()] = [const { OnceLock::new() }; SIDES.len()];
+    let unit = match mesh {
+        Mesh::Block => BLOCK.get_or_init(block),
+        Mesh::Cylinder(n) => {
+            let slot = SIDES
+                .iter()
+                .position(|&s| s == n)
+                .context("未定义的附件边数")?;
+            DISCS[slot].get_or_init(|| cylinder(n))
+        }
+        Mesh::Part(..) => anyhow::bail!("原件应从部件库读取"),
+    };
+    Ok((&unit.vertices, &unit.indices))
+}
+impl Unit {
+    fn push(&mut self, p: Vec3, n: Vec3, uv: [f32; 2]) {
+        self.vertices.push(Vertex {
+            position: p.to_array(),
+            normal: n.to_array(),
+            uv,
+        });
+    }
+}
+fn block() -> Unit {
+    let mut u = Unit::default();
+    for n in WIRE_DIRECTIONS {
+        let f = along(n);
+        let a = u.vertices.len() as u32;
+        for [x, y] in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+            u.push(f * v(0.5, x - 0.5, y - 0.5), n, [x, 1.0 - y]);
+        }
+        u.indices.extend([a, a + 1, a + 2, a, a + 2, a + 3]);
+    }
+    u
+}
+fn cylinder(sides: u8) -> Unit {
+    let mut u = Unit::default();
+    let n = u32::from(sides);
+    let radial = |i: u32| {
+        let (s, c) = (TAU * (i % n) as f32 / n as f32).sin_cos();
+        v(s, 0.0, c)
+    };
+    for i in 0..=n {
+        let r = radial(i);
+        for t in [0.0, 1.0] {
+            u.push(r + Y * (t - 0.5), r, [i as f32 / n as f32, 1.0 - t]);
+        }
+        if i < n {
+            let a = i * 2;
+            u.indices.extend([a, a + 2, a + 1, a + 1, a + 2, a + 3]);
+        }
+    }
+    for normal in [Y, -Y] {
+        let base = u.vertices.len() as u32;
+        u.push(normal * 0.5, normal, [0.5; 2]);
+        for i in 0..n {
+            let r = radial(i);
+            u.push(normal * 0.5 + r, normal, [r.x * 0.5 + 0.5, r.z * 0.5 + 0.5]);
+            let a = base + 1 + i;
+            let b = base + 1 + (i + 1) % n;
+            u.indices.extend(if normal == Y {
+                [base, a, b]
+            } else {
+                [base, b, a]
+            });
+        }
+    }
+    u
+}

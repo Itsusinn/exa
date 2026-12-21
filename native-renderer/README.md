@@ -4,11 +4,22 @@
 
 ## 工业部件原件
 
-`components::Library::load()` 从程序内嵌的 [Blender 原件](../godot/assets/industry/chemical_equipment.glb) 解码 15 个部件。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。退出 Godot 对照阶段时应将此唯一源文件移到共享资源目录并更新 `include_bytes!`。本步骤只准备 CPU 数据，设备组装、预览和画面仍需后续接入。
+`components::Library::load()` 从程序内嵌的 [Blender 原件](../godot/assets/industry/chemical_equipment.glb) 解码 15 个部件。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。退出 Godot 对照阶段时应将此唯一源文件移到共享资源目录并更新 `include_bytes!`。
 
 原件与 R7 使用相同的右手坐标，Y 向上，全部根节点变换均为单位矩阵。保留 glTF 逆时针三角形、法线、原始 UV 和材质槽。`dished_head`、`open_shell`、`shell_band` 缺少 UV，填零。七种材质保留原名、线性 RGBA、金属度（缺省为 1）与粗糙度。校验双面与清漆参数，但并未向下游传递，也未复现 Godot 三平面细节贴图和动态覆色。解码器只支持当前紧密排列的 GLB 2 布局，重新导出时需复核变换、属性、材质和测试基准。
 
 本机 Windows debug 默认与全特性各测一次，33 个图元共 19,766 个顶点、40,284 个索引，解码约 5.94 与 6.47 毫秒。按结构体大小和容器容量估算常驻 796,828 字节，另有内嵌原件 728,732 字节，未计分配器开销与解析峰值。可用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer components:: -- --test-threads=1 --nocapture` 复测。
+
+## 工业设备装配
+
+原生端已能在 CPU 上组装 16 类设备。玩家仍需在 Godot 中查看设备外观和建造预览。静态模型按 R7 默认 V5 制作，含法兰、管口色环、检修盖和表盘等附件。尚未接入场景、预览着色、动态读数、泵向箭头、跨格电缆或 V5 关闭时的简化外观。
+
+1. 对实物或预览的 `Equipment` 调用 [`machinery::Shape::from_device`](src/machinery.rs)。按形状缓存 `machinery::build(&library, &shape)` 的结果。端口和管颈来自共享查询，旧直管与等价显式接头共用模型。设备换位置、调流量或反转泵时可复用静态几何。
+2. 坐标单位为米，原点是设备占地最小角。按 `(Mesh, Finish)` 分批，用 `Mesh::data` 借用原始表面或共享单位附件。顶点乘 `basis` 后加 `offset`，最后加设备世界原点。法线乘 `normal_matrix` 后归一化，保留逆时针索引和 UV。`bounds` 仅包围局部静态网格，不能代替碰撞或直接用于跨格线缆剔除。
+3. `Finish::surface` 返回线性颜色和材质参数，新增漆色有清漆系数。原件缺少的 UV、未传递的双面与清漆信息仍沿用上节限制。箱体与圆柱附件独立生成，拓扑和 UV 未逐面比对 Godot。绘制时还需处理世界三平面纹理和金属、漆面细节。
+4. `Shape::ports()` 给出局部接口。`Model::instrument` 给出朝外面板位置、基底及底座深度。`pump_basis` 以格心为原点，默认出口沿局部 +X，反向同时翻转 X、Y。由共享 `presentation::wiring::faces` 决定线缆归属，按 `WIRE_DIRECTIONS` 从 `junction` 延伸，后续绘制须为仪表避让。
+
+本机 CPU 测试遍历 100 种罐体和 770 种塔体规格及进料位置。直管为 13 个表面实例、2,024 个三角形，默认常压罐为 44 个、5,180 个，直径 6 米的 12 板回流塔为 125 个、17,952 个。数字按单台展开计算，实际绘制批次与帧率待测。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer machinery:: -- --test-threads=1 --nocapture`。
 
 ## 接入窗口
 
