@@ -153,7 +153,7 @@ fn open(d: &mut Driver, id: u64) -> Target {
 
 fn press(d: &mut Driver, name: &str) {
     let out = d.layout();
-    let p = label(&out, name).unwrap_or_else(|| panic!("Missing text: {name}"));
+    let p = label(&out, name).expect("Missing inspection control");
     let scale = out.full.pixels_per_point;
     d.finish(out);
     point(d, p.x * scale, p.y * scale);

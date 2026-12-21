@@ -187,7 +187,7 @@ impl Screen {
             }
             self.tap(if i < 10 { Key::PageUp } else { Key::PageDown });
         }
-        panic!("No visible {name} in inspection page");
+        panic!("Inspection control unavailable after paging");
     }
 
     fn hover(&mut self, name: &str) {
@@ -197,7 +197,6 @@ impl Screen {
     }
 
     fn release_frame(&mut self, name: &str) -> (Output, Option<Request>) {
-        eprintln!("Click {name}");
         self.hover(name);
         self.button(ElementState::Pressed);
         self.frame();
@@ -216,7 +215,10 @@ impl Screen {
 
     pub fn click(&mut self, name: &str) {
         let (out, request) = self.release_frame(name);
-        assert!(request.is_some(), "Missed {name}");
+        assert!(
+            request.is_some(),
+            "Inspection click did not create a request"
+        );
         self.finish(out, request);
     }
 

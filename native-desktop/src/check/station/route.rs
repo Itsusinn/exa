@@ -132,7 +132,7 @@ impl Click {
         } else {
             ensure!(
                 matches!(stage, Recipe | Toolbox | Prepare | Start) && self.attempts < 32,
-                "missing fully visible control {name}"
+                "Missing fully visible control during {stage:?}"
             );
             self.attempts += 1;
             self.scroll = Some(us);

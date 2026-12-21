@@ -163,12 +163,12 @@ fn exercise(c: &mut Controls, start: &Startup) -> Result<()> {
                 ticket,
                 after_status: Status::read(&c.game)?,
             })
-            .with_context(|| format!("{stage:?} {:?}", ui.utility.record()))?;
+            .with_context(|| format!("Utility stage {stage:?}, panel {panel:?}"))?;
         if stage == Stage::MaxPage {
             eprintln!(
-                "MaxPage complete bounds center {:?}, visible claim amount {:?}, next batch {next:?}",
+                "MaxPage complete bounds center {:?}, visible claim amount {:?}, input scheduled {}",
                 ui.utility.pixel("64 份")?,
-                ui.utility.amount
+                ui.utility.amount, next.is_some()
             );
         }
         if let Some(batch) = next {
@@ -177,7 +177,7 @@ fn exercise(c: &mut Controls, start: &Startup) -> Result<()> {
             if matches!(r.stage, Stage::MaxPage | Stage::MaxTop) {
                 pages.push(r.stage);
             }
-            eprintln!("{stage:?} → {:?} {batch:?}", r.stage);
+            eprintln!("Input batch {batches}: {stage:?} -> {:?}", r.stage);
             r.send(batch, c, &mut keys, 1.25)?;
         }
         if closing {

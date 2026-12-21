@@ -307,7 +307,7 @@ fn exposure_bleeding_and_measurements_keep_units_and_precision() {
     };
     let text = body::climate(&n);
     for expected in ["34.12", "-0.03", "失温暂停回血", "封闭庇护", "夜间"] {
-        assert!(text.contains(expected), "{text}");
+        assert!(text.contains(expected), "Missing inventory details");
     }
     for part in BodyPart::ALL {
         let text = body::wound(

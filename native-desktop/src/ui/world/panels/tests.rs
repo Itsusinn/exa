@@ -91,7 +91,7 @@ impl Driver {
 
     fn locate(&mut self, name: &str) -> egui::Pos2 {
         let out = self.layout();
-        let p = label(&out, name).unwrap_or_else(|| panic!("Control not found: {name}"));
+        let p = label(&out, name).expect("Panel control not found");
         let scale = out.full.pixels_per_point;
         self.finish(out);
         (p.to_vec2() * scale).to_pos2()

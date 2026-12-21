@@ -49,7 +49,7 @@ impl Screen {
     fn receipt(&self) -> (u64, u64) {
         match self.c.game.utility_status() {
             UtilityStatus::Finished(r) if r.success => (r.id, r.request_id),
-            status => panic!("Expected retained successful local receipt, got {status:?}"),
+            _ => panic!("Expected retained successful local receipt"),
         }
     }
 
@@ -60,17 +60,14 @@ impl Screen {
             self.c.game.utility_status(),
             &UtilityStatus::Pending { request_id: n, id }
         );
-        self.find(&format!("Local request #{n} queued"));
+        self.find(&format!("本人请求 #{n} 已入队"));
         self.wait(|g| !matches!(g.utility_status(), UtilityStatus::Pending { .. }));
         let UtilityStatus::Finished(r) = self.c.game.utility_status() else {
             panic!("Missing receipt for local request #{n}");
         };
-        assert_eq!((r.request_id, r.id, r.success), (n, id, true), "{r:?}");
+        assert_eq!((r.request_id, r.id, r.success), (n, id, true));
         assert!(!r.message.is_empty());
-        eprintln!(
-            "Local request #{n} for device #{id} {name} complete, {}",
-            r.message
-        );
+        eprintln!("Local request #{n} for device #{id} completed");
         self.find(&format!("上次本人请求 #{n} 已完成"));
         // Use authoritative snapshots to pass the device edit interval without resending.
         let after = tick(&self.c.game) + 7;
@@ -83,8 +80,11 @@ impl Screen {
         self.click(button);
         let panel = self.c.game.utility_panel().unwrap();
         let summary = panel.confirmation.unwrap().summary.to_owned();
-        eprintln!("Loss confirmation (cancel={cancel}) {summary}");
-        assert!(summary.contains(detail), "{summary}");
+        eprintln!(
+            "Loss confirmation for device #{}, cancel={cancel}",
+            before.id
+        );
+        assert!(summary.contains(detail), "Unexpected loss details");
         self.find(&summary);
         if before.id == 4 {
             let moles = before.contents[0].moles;

@@ -117,7 +117,7 @@ impl Layout {
         let [x, y, u, v] = *self
             .boxes
             .get(name)
-            .with_context(|| format!("Control not visible: {name}"))?;
+            .with_context(|| format!("Missing control on panel {:?}", self.panel))?;
         ensure!(0. <= x && x < u && u <= 1280. && 0. <= y && y < v && v <= 800.);
         Ok([x, y, u, v])
     }

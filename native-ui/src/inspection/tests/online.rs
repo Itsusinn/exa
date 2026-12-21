@@ -126,7 +126,7 @@ impl Driver {
             .hits
             .iter()
             .find(|h| matches!(&h.0, Button::Process(name, _) if *name == label))
-            .unwrap_or_else(|| panic!("missing {label}"))
+            .expect("Missing process control")
             .0
             .clone();
         let out = self.click(&key);

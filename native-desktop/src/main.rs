@@ -320,7 +320,7 @@ impl App {
                 }
                 let error = format!("保存失败，关闭窗口可再次退出。{}", f.status);
                 self.controls.ui.menu.error(error.clone());
-                self.controls.ui.warn(error);
+                self.controls.ui.warn("Save failed during shutdown", error);
             }
             Shutdown::Continue => {}
         }

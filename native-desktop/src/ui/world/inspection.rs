@@ -52,7 +52,10 @@ impl Controls {
             return;
         }
         let Ok(effects) = self.game.open_inspection(intent) else {
-            self.ui.warn("设备已变化或无法检查，请重新瞄准。".into());
+            self.ui.warn(
+                "Inspection target changed or cannot be inspected",
+                "设备已变化或无法检查，请重新瞄准。".into(),
+            );
             return;
         };
         self.apply(effects, pointer);
@@ -186,7 +189,10 @@ impl Status {
             self.world.page(next);
             self.blocked = true;
             if action.unavailable {
-                self.warn("设备已不可用，请重新瞄准。".into());
+                self.warn(
+                    "Inspection target is no longer available",
+                    "设备已不可用，请重新瞄准。".into(),
+                );
             }
         }
         effects

@@ -65,10 +65,8 @@ fn pending_teleport_checks_occupancy_after_columns_become_ready() {
             w.frontier.fleet.recover(id, 1).unwrap();
         }
         w.resume_teleports();
-        eprintln!(
-            "resumed remove={remove} result={}",
-            w.players[&1].command_log.last().unwrap().text
-        );
+        assert!(!w.players[&1].command_log.last().unwrap().text.is_empty());
+        eprintln!("Teleport resumed, vehicle removed: {remove}");
         if remove {
             let p = &w.players[&1];
             assert_eq!(p.body.position, target);

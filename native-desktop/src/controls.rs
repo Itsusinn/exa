@@ -68,7 +68,7 @@ impl Controls {
 
     pub fn restore(&mut self, pointer: &impl Pointer) {
         if let Err(e) = self.owner.release(pointer) {
-            self.ui.warn(e);
+            self.ui.warn("Could not release the pointer", e);
         }
     }
 
@@ -102,7 +102,7 @@ impl Controls {
                 self.apply(reply, pointer);
             }
             if let Err(e) = result {
-                self.ui.warn(e);
+                self.ui.warn("Could not apply the cursor request", e);
             }
         }
         // Cancel dismisses the local tool. Construction hints show server waits and responses.
@@ -122,12 +122,15 @@ impl Controls {
             } else if intent.command == Action::Open(Panel::Journal) {
                 self.journal(intent.scope, Open::Journal, pointer);
             } else {
-                self.ui
-                    .warn(format!("此操作的界面尚未接入 {:?}", intent.command));
+                self.ui.warn(
+                    "No panel handler for this action",
+                    format!("此操作的界面尚未接入 {:?}", intent.command),
+                );
             }
         }
         if let Some(Err(error)) = effects.dispatch {
-            self.ui.warn(format!("操作未提交 {error:?}"));
+            self.ui
+                .warn("Command submission failed", format!("操作未提交 {error:?}"));
         }
     }
 }

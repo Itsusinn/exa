@@ -85,8 +85,8 @@ impl Status {
             .event(frame, options, cue, self.start.elapsed().as_millis() as u64);
     }
 
-    pub fn warn(&mut self, message: String) {
-        eprintln!("{message}");
+    pub fn warn(&mut self, diagnostic: &'static str, message: String) {
+        eprintln!("{diagnostic}");
         self.notice = message;
     }
 

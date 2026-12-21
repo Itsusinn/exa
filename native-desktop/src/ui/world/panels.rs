@@ -289,7 +289,10 @@ impl Status {
                     .as_ref()
                     .is_some_and(|e| *e != exa_native_client::CommandError::Stale)
                 {
-                    self.warn("设计操作未受理，请核对参数和计算状态。".into());
+                    self.warn(
+                        "Design request not accepted",
+                        "设计操作未受理，请核对参数和计算状态。".into(),
+                    );
                 }
                 request = self.world.design.collect(result, &mut output, sound);
             } else {
@@ -310,7 +313,10 @@ impl Status {
         } else if let Some(result) = build {
             if accept && self.focused && result.scope == frame.scope {
                 if result.error.is_some() {
-                    self.warn("建造条件已变化，请重新核对。".into());
+                    self.warn(
+                        "Construction requirements changed",
+                        "建造条件已变化，请重新核对。".into(),
+                    );
                 }
                 request = self.world.build.collect(result, &mut output, sound);
             } else {
@@ -326,11 +332,17 @@ impl Status {
                 _ => output.ui = output.ui.or(result.ui),
             }
             if result.error.is_some() {
-                self.warn("当前无法执行此操作，请重新选择。".into());
+                self.warn(
+                    "Requested inventory action is unavailable",
+                    "当前无法执行此操作，请重新选择。".into(),
+                );
             }
         } else if let Some(mut result) = craft.filter(|r| accept && r.scope == frame.scope) {
             if result.error.is_some() {
-                self.warn("制作操作已失效，请重新核对。".into());
+                self.warn(
+                    "Craft action is stale",
+                    "制作操作已失效，请重新核对。".into(),
+                );
             } else if let Some((scope, next)) = early.filter(|(s, _)| *s == result.scope) {
                 if next == Panel::Journal {
                     result.slash = Some(scope);
@@ -351,7 +363,10 @@ impl Status {
             output.consumed |= result.consumed;
             output.ui = result.ui;
             if result.error.is_some() {
-                self.warn("车辆或居民操作已失效，请重新核对。".into());
+                self.warn(
+                    "Vehicle or community action is stale",
+                    "车辆或居民操作已失效，请重新核对。".into(),
+                );
             } else {
                 output.cue = result.cue.or(self.world.frontier.opening_cue(sound));
                 request = result.request.map(Request::Frontier);

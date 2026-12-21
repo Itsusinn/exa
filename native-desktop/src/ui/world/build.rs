@@ -44,8 +44,10 @@ impl Controls {
             return;
         }
         let Some(ui) = Specs::open(&self.game, intent) else {
-            self.ui
-                .warn("请先选中储罐或蒸馏塔，再按 B 调整规格。".into());
+            self.ui.warn(
+                "Select a tank or column before opening specifications",
+                "请先选中储罐或蒸馏塔，再按 B 调整规格。".into(),
+            );
             return;
         };
         self.ui.input.reset(&self.ui.context);
@@ -196,7 +198,7 @@ impl Status {
             page.specs.presented();
         }
         if let Err(error) = page.reader.poll(current, &mut page.specs, game) {
-            self.warn(error);
+            self.warn("Could not load the column design", error);
         }
     }
 }

@@ -64,7 +64,10 @@ fn select(d: &mut Driver, item: &str) {
 
 fn expect(d: &mut Driver, text: &str) {
     let out = d.layout();
-    assert!(label(&out, text).is_some(), "Text not shown: {text}");
+    assert!(
+        label(&out, text).is_some(),
+        "Expected build text is not visible"
+    );
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
     d.finish(out);
 }
@@ -297,7 +300,7 @@ fn tank(d: &mut Driver) {
     let combined = view.hint.unwrap();
     assert_eq!(combined.invalid, blocked.is_some());
     assert!(combined.text.contains(blocked.unwrap_or("右键建造")));
-    eprintln!("Crosshair {}, blocked {}", combined.text, combined.invalid);
+    eprintln!("Crosshair placement blocked: {}", combined.invalid);
     // The sandbox has no residents. Check priority when a higher-level V prompt covers the same device target.
     let mut priority = View::new(game, Panel::None, &d.controls.ui.file.values);
     priority.hint = Some(Hint {

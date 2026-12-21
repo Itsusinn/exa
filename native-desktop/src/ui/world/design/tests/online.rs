@@ -69,7 +69,10 @@ fn command(d: &mut Driver, text: &str) {
 fn expect(d: &mut Driver, text: &str) {
     let (out, request) = draft(d);
     assert!(request.is_none());
-    assert!(label(&out, text).is_some(), "Text not shown: {text}");
+    assert!(
+        label(&out, text).is_some(),
+        "Expected design text is not visible"
+    );
     d.finish(out);
 }
 
@@ -102,7 +105,7 @@ fn hover(d: &mut Driver, name: &str) {
             egui::Shape::Text(t) if t.galley.text() == name => Some(t.pos + t.galley.size() * 0.5),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("Missing text: {name}"));
+        .expect("Missing design control");
     let scale = out.full.pixels_per_point;
     d.finish(out);
     point(d, p.x * scale, p.y * scale);

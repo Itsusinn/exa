@@ -77,8 +77,11 @@ fn send(g: &mut Controller, action: Action, request_id: u64) {
         panic!("no matching receipt")
     };
     assert_eq!((r.id, r.request_id), (id, request_id));
-    assert!(r.success && !r.message.is_empty(), "{r:?}");
-    eprintln!("receipt {r:?}");
+    assert!(
+        r.success && !r.message.is_empty(),
+        "Expected success and a message for request #{request_id}"
+    );
+    eprintln!("Received request #{request_id} for device #{id}");
     // Device subscriptions and private receipts are independent. Turn to the tank immediately after generator startup to sample the initial balance.
     if request_id != 3 {
         let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();

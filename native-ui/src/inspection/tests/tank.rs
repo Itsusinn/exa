@@ -93,7 +93,7 @@ fn tank_details_keep_both_rows_after_paging() {
                     .collect();
                 if previous.is_none() {
                     eprintln!(
-                        "scale {ppp} labels {labels:?} bounds {boxes:?} scroll offset {}",
+                        "scale {ppp} bounds {boxes:?} scroll offset {}",
                         page.controls.offset
                     );
                 }
@@ -124,10 +124,10 @@ fn text_box(output: &egui::FullOutput, label: &str, ppp: f32) -> Rect {
             let gap = (shape.clip_rect.bottom() - rect.bottom()) * ppp;
             assert!(
                 rect.is_positive() && shape.clip_rect.contains_rect(rect),
-                "{ppp} {label} bottom clearance {gap} px"
+                "Scale {ppp}, bottom clearance {gap} px"
             );
             return rect;
         }
     }
-    panic!("label not drawn: {label}");
+    panic!("Tank detail label not drawn at scale {ppp}");
 }

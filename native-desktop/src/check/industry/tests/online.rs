@@ -36,7 +36,7 @@ impl Sandbox {
         let p = self
             .layout()
             .pixel(label)
-            .with_context(|| format!("Could not find {label}"))?;
+            .context("Could not locate the industrial control")?;
         self.send(Batch::Hover(label, p))?;
         self.send(Batch::Down(label, p))?;
         self.send(Batch::Up(label))
@@ -168,7 +168,7 @@ impl Sandbox {
         scene.update(&self.0.game)?;
         ensure!(scene.overlay().placement.is_none());
         let l = self.layout();
-        eprintln!("slot {slot} preview {:?} {}", s.preview, l.record());
+        eprintln!("Slot {slot}, preview present {}", s.preview.is_some());
         ensure!(l.meter_hint(tank.id));
         self.inspect(tank)?;
         self.send(Batch::Key(Key::Escape))?;
@@ -269,10 +269,7 @@ impl Sandbox {
 
     fn project(&self, d: Device, first: bool) -> Result<()> {
         let rows = self.rows(d)?;
-        eprintln!(
-            "rows {:?}",
-            rows.iter().map(|r| &r.text).collect::<Vec<_>>()
-        );
+        eprintln!("Projected {} candidate rows", rows.len());
         let projection = Projection::new(self.0.game.camera().unwrap(), [1280, 800])?;
         let mut mesh = Mesh::default();
         // Use a separate font context so extra layout cannot advance the menu input clock.

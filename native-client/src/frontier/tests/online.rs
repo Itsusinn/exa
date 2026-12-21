@@ -141,7 +141,7 @@ fn survival_tracking_reconnect() {
                 == 1
         });
         let reply = events.page.unwrap();
-        eprintln!("receipt after dismissal {reply:?}");
+        eprintln!("Received request #{} after dismissal", reply.request_id);
         assert_eq!(
             (reply.player_id, reply.generation),
             (current.player_id, current.generation)

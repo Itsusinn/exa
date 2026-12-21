@@ -200,11 +200,15 @@ fn same_name_cells_keep_distinct_meshes_and_readable_numbers() {
                 Shape::Mesh(mesh) => icons.push(&mesh.indices),
                 Shape::Text(t) => {
                     let text = t.galley.text();
-                    assert!(!t.galley.elided, "{text} {scale} {:?}", shape.clip_rect);
+                    assert!(
+                        !t.galley.elided,
+                        "Elided icon label at scale {scale}, clip {:?}",
+                        shape.clip_rect
+                    );
                     let bounds = Rect::from_min_size(t.pos, t.galley.size());
                     assert!(
                         shape.clip_rect.expand(0.51).contains_rect(bounds),
-                        "{text} {scale} {bounds:?} {:?}",
+                        "Icon label at scale {scale}, bounds {bounds:?}, clip {:?}",
                         shape.clip_rect
                     );
                     labels.push(text);

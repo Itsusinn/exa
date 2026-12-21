@@ -351,7 +351,7 @@ fn controls_restore_custom_quality_and_retry_save() {
     for label in ["全屏显示", "阴影", "雨雪粒子", "抗锯齿"] {
         assert!(
             matches!(d.click(label), Some(Action::Settings(_))),
-            "{label}"
+            "Settings toggle did not submit a change"
         );
         d.idle();
     }
@@ -428,8 +428,7 @@ fn small_window_focus_scroll_and_keyboard_activation() {
             nav.viewport
                 .expand(1.)
                 .contains_rect(nav.rows[expected].rect),
-            "{}",
-            nav.rows[expected].label
+            "Selected row {expected} is outside the viewport"
         );
     }
     assert_eq!(d.menu.focused_label(), Some("返回"));
@@ -552,12 +551,15 @@ fn menu_title_bounds() {
                     if page == Panel::Settings {
                         assert!(rect.left() >= clip.left() && rect.right() <= clip.right());
                     } else {
-                        assert!(clip.contains_rect(rect), "{title} {rect:?} {clip:?}");
+                        assert!(
+                            clip.contains_rect(rect),
+                            "Title of {page:?} at {rect:?}, clip {clip:?}"
+                        );
                     }
                     return;
                 }
             }
-            panic!("missing title {title} on {page:?}");
+            panic!("Missing title on {page:?}");
         });
         assert_eq!(action, None);
     }

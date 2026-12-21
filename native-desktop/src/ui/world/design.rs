@@ -47,7 +47,10 @@ impl Controls {
             Ok(effects) => effects,
             Err(CommandError::Stale) => return,
             Err(_) => {
-                self.ui.warn("暂时无法打开蒸馏设计器，请稍后重试。".into());
+                self.ui.warn(
+                    "The distillation designer is unavailable",
+                    "暂时无法打开蒸馏设计器，请稍后重试。".into(),
+                );
                 return;
             }
         };

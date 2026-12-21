@@ -751,7 +751,11 @@ fn utility_rows_fit_between_feedback_sight_and_held_item_and_expire() {
             }
         });
         assert!(d.labels.contains("已领取补给") && d.labels.contains(hint().text));
-        assert_eq!(rows.len(), 2, "{pixels:?} {dpi} {rows:?}");
+        assert_eq!(
+            rows.len(),
+            2,
+            "Expected both utility hints at {pixels:?}, scale {dpi}"
+        );
         assert_eq!(rows[0].0, WATER);
         assert!(rows[1].0 == sample().power || rows[1].0 == format!("{POWER}…"));
         assert!(rows[0].1.bottom() <= rows[1].1.top() + 0.01);
