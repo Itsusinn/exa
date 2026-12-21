@@ -1,5 +1,5 @@
 //! 无参数菜单验收。仅 window-check 编译此模块，沿用离线验收的窗口和回读。
-mod input;
+pub(super) mod input;
 mod route;
 #[cfg(test)]
 mod tests;
@@ -30,17 +30,17 @@ pub(super) struct Driver {
     keys: Keys,
 }
 
-fn run_id(run: &Path) -> Result<()> {
+pub(super) fn run_id(run: &Path) -> Result<()> {
     let id = run
         .file_name()
         .and_then(|name| name.to_str())
         .and_then(|name| name.strip_prefix("r10-native-"))
-        .context("需要本轮菜单验收目录")?;
+        .context("需要本轮验收目录")?;
     ensure!(id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     Ok(())
 }
 
-fn startup(user: &Path) -> Result<Startup> {
+pub(super) fn startup(user: &Path) -> Result<Startup> {
     let mut launch = Startup::resolve([] as [&str; 0], user, Some(user), |key| {
         let file = match key {
             "EXA_SETTINGS_PATH" => "settings.cfg",

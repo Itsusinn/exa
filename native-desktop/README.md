@@ -65,6 +65,7 @@ cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin ex
 | `EXA_R10_WINDOW_CHECK` | 本工作树 `target` 内尚不存在的输出目录绝对路径，父目录已创建。拒绝复用。 |
 | `EXA_R10_ADAPTER` | 启动器指定的 Vulkan 硬件全名。记录实际设备和驱动，拒绝软件设备及名称不匹配。 |
 | `EXA_R10_NATIVE_MENU` | 菜单验收专用，值为 `1` 且游戏无参数。离线漫游必须省略此变量且只传 `--demo`。 |
+| `EXA_R10_NATIVE_WORLD` | 单人生存验收专用，值为 `1` 且游戏无参数。与菜单验收变量及 `--demo` 互斥。 |
 
 验收使用同一个窗口循环，总预算 90 秒。窗口系统的焦点、DPI 和尺寸事件单独记录，不把虚拟失焦计为真实切窗。启动器须另设进程超时，以处理驱动或系统调用无响应。
 
@@ -83,3 +84,14 @@ cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin ex
 - 依次回读 `home.png`、`river.png`、`single.png`、`multiplayer.png`、`settings.png` 和 `small.png`。前五张为 1280×800。首页两次取样的河谷时钟至少相隔一秒。方向键和 Enter 打开单人，Esc 返回，点击多人，Tab 到玩家名称，预编辑、确认并投递同批重复字符，检查最终只显示一次合成名称。设置页将缩放从自动改为 100%，重读 `user/settings.cfg`。请求窗口缩至 961×601 后返回首页，回读小窗并点击退出。
 - `events.jsonl` 沿用启动、设备、系统事件和最终行。虚拟输入行的 `after_present` 指刚完成的呈现调用，输入在下一帧处理。逐帧 `page`、`focus`、`scale_percent` 为布局入口状态，`after_*` 为处理 `action` 后的状态。焦点只记控件标签。合成文字按实际布局核对，日志只记 `preedit` 和 `committed`。用 `seconds` 核对河谷动画时间，用 `png` 匹配完成回读的表面。成功报告带 `profile=exa-native-menu-v1`。
 - CPU 测试可查两档 DPI 的控件命中、指令顺序、设置回读和截图计划。缺少系统中文字体时，仅测试代码允许用缺字框继续检查布局和交互，不能据此判断真实字形、字宽或文字可读性。普通客户端和实窗验收仍要求安装可读的中文字体。水面变化、文字可读性、实窗缩放和退出仍须由独立启动器结合实际图像与进程记录审核。
+
+### 单人生存、聊天和重开
+
+客户端验收标记为 `exa-native-world-v1`。仅供配套的 `replay_pair --native-world <新标识>` 在非输入桌面启动固定的 `target/debug/exa.exe`。启动器及实窗图像另行验证。沿用菜单验收的全新运行目录和设备约定，子进程只增加单人生存模式变量，省略菜单模式变量。不要在日常用户目录直接启动验收版。
+
+启动器将 HOME、USERPROFILE、APPDATA、LOCALAPPDATA、TEMP、TMP 都指向空白 `user/`。分别将 `EXA_SAVE_PATH`、`EXA_IDENTITY_PATH`、`EXA_CERT_PATH`、`EXA_SETTINGS_PATH`、`EXA_COLUMN_DESIGN_PATH` 设为其中的 `world3d.bin`、`client.uuid`、`cert.der`、`settings.cfg`、`column-design.json`。生存模式直接使用覆盖路径。驱动预先核对目录、重解析点和启动环境，在控制器进入世界前绑定身份。只准菜单启动本机生存模式，默认种子 12345。生产单人服绑定 `127.0.0.1:0`，客户端使用系统分配的临时端口，按本次内存证书校验 TLS，不写证书文件。
+
+- 在首页点「单人游戏」，Tab 聚焦并点击「生存世界」。两次进场都等到权威角色、输入确认和近区 49 列 392 段就绪。首次在画面中心点击只捕获视角，按 9 等待权威选中第九格。Tab 打开背包，查看身体和随身制作，各自返回背包，再点击「行动记录与聊天」。
+- 合成预编辑「河」、确认「河谷」并附带同批重复文字。按住 W 等待权威 tick 推进，松开并输入 7。回车发送「河谷w7」，核对水平位置、选格、单条本人服务器回显及实际布局。Esc 关闭记录，再从游戏菜单返回首页。等待停服、清单提交和世界锁释放。同档重开要见新会话来源、相同身份及生命代、恢复的第九格、无旧聊天。再回首页，等待第二次保存并点击退出。
+- `out/events.jsonl` 沿用微秒时间和呈现编号，每行内容最多 8192 字节，总计最多 64 MiB。虚拟事件最多 64 批，`batch` 与 `after_present` 关联输入和上次呈现。按钮分开记录按下与释放，`pixel` 取实际布局文字中心乘 `ppp`。帧行的 `layout` 记录入口面板、编辑和输入归属及可见文字坐标，`page` 只表示菜单，`after_*` 表示本帧派发完成后的状态。`authority` 记录会话、来源、玩家号、生命代、tick、ACK、零基选格、修订、权威与预测位置、回显次数和时刻。日志不保存 UUID 或证书。
+- 依次检查 `hud.png`、`inventory.png`、`body.png`、`craft.png`、`chat.png`、`reopen.png`。成功时 `result.json` 与末行数据一致，两次停服且控制器已退出。失败时保留已有记录，能安全写入时另记失败阶段。仍需独立核对原图、存档、网络边界和进程退出。近区就绪不代表 2 公里远景完整，合成输入也不验证真人键鼠或系统输入法。

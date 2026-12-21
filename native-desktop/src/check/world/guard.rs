@@ -1,0 +1,295 @@
+//! 单人验收只接受启动器的固定环境。创建 out 之前先核对本树及实际路径。
+use super::{menu, Startup};
+use anyhow::{ensure, Context, Result};
+use std::{
+    env, fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+fn local(path: &Path) -> Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    no_redirect(&meta)?;
+    Ok(meta)
+}
+
+fn no_redirect(meta: &fs::Metadata) -> Result<()> {
+    ensure!(!meta.is_symlink(), "禁止符号链接");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(meta.file_attributes() & 0x400 == 0, "禁止重解析点");
+    }
+    Ok(())
+}
+
+fn check_tree(path: &Path, depth: usize, left: &mut usize) -> Result<()> {
+    ensure!(depth < 12 && *left > 0, "隔离目录超出检查上限");
+    *left -= 1;
+    let meta = local(path)?;
+    if meta.is_dir() {
+        for child in fs::read_dir(path)? {
+            check_tree(&child?.path(), depth + 1, left)?;
+        }
+    } else {
+        ensure!(meta.is_file());
+    }
+    Ok(())
+}
+
+const DIRS: [&str; 6] = [
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+];
+const FILES: [(&str, &str); 5] = [
+    ("EXA_SETTINGS_PATH", "settings.cfg"),
+    ("EXA_IDENTITY_PATH", "client.uuid"),
+    ("EXA_CERT_PATH", "cert.der"),
+    ("EXA_SAVE_PATH", "world3d.bin"),
+    ("EXA_COLUMN_DESIGN_PATH", "column-design.json"),
+];
+
+fn allowed(key: &str) -> bool {
+    DIRS.contains(&key)
+        || FILES.iter().any(|(k, _)| key == *k)
+        || matches!(
+            key,
+            "SYSTEMROOT"
+                | "WINDIR"
+                | "EXA_R10_ADAPTER"
+                | "EXA_R10_DESKTOP"
+                | "EXA_R10_WINDOW_CHECK"
+                | "EXA_R10_NATIVE_WORLD"
+        )
+}
+
+fn run_dir<'a>(target: &Path, out: &'a Path) -> Result<&'a Path> {
+    let run = out.parent().context("缺少运行目录")?;
+    menu::run_id(run)?;
+    let expected = target.join(run.file_name().unwrap()).join("out");
+    ensure!(out.is_absolute() && out.as_os_str() == expected.as_os_str());
+    Ok(run)
+}
+
+fn check_user(user: &Path, fresh: bool) -> Result<()> {
+    check_tree(user, 0, &mut 16384)?;
+    for item in fs::read_dir(user)? {
+        let name = item?.file_name();
+        let name = name.to_str().context("用户目录文件名无效")?;
+        ensure!(
+            name == ".cache"
+                || !fresh
+                    && matches!(
+                        name,
+                        "client.uuid"
+                            | "client.uuid.lock"
+                            | "world3d.bin"
+                            | "world3d.bin.lock"
+                            | "world3d.chunks"
+                            | "world3d.entities"
+                            | "world3d.frontier"
+                            | "world3d.industry"
+                            | "world3d.players"
+                    ),
+            "用户目录出现非预期文件"
+        );
+    }
+    Ok(())
+}
+
+pub(super) struct Guard {
+    out: PathBuf,
+    user: PathBuf,
+    identity: Option<Vec<u8>>,
+    manifest: Option<Vec<u8>>,
+}
+
+impl Guard {
+    pub fn open(out: &Path) -> Result<Self> {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let target = repo.join("target");
+        let run = run_dir(&target, out)?;
+        for ancestor in repo.ancestors() {
+            ensure!(local(ancestor)?.is_dir());
+        }
+        let debug = target.join("debug");
+        for path in [&target, run, &debug] {
+            ensure!(local(path)?.is_dir());
+        }
+        let exe = debug.join("exa.exe");
+        ensure!(
+            local(&exe)?.is_file() && env::current_exe()?.canonicalize()? == exe.canonicalize()?
+        );
+        for (key, _) in env::vars_os() {
+            ensure!(key.to_str().is_some_and(allowed), "意外的启动环境变量");
+        }
+        let root = PathBuf::from(env::var_os("SYSTEMROOT").context("缺少系统目录")?);
+        ensure!(root.is_absolute() && env::var_os("WINDIR").as_deref() == Some(root.as_os_str()));
+        ensure!(local(&root)?.is_dir());
+        let guard = Self {
+            user: run.join("user"),
+            out: out.to_owned(),
+            identity: None,
+            manifest: None,
+        };
+        guard.verify(false)?;
+        ensure!(
+            fs::read_dir(&guard.user)?.next().is_none(),
+            "需要空用户目录"
+        );
+        Ok(guard)
+    }
+
+    pub fn startup(&self) -> Result<Startup> {
+        let start = menu::startup(&self.user)?;
+        ensure!(start.paths.world(true) == self.user.join("world3d.bin"));
+        Ok(start)
+    }
+
+    pub fn verify(&self, created: bool) -> Result<()> {
+        let run = self.out.parent().unwrap();
+        let target = run.parent().unwrap();
+        for p in [target, run, &self.user] {
+            ensure!(local(p)?.is_dir());
+        }
+        ensure!(
+            self.user.canonicalize()?
+                == target
+                    .canonicalize()?
+                    .join(run.file_name().unwrap())
+                    .join("user")
+        );
+        if created {
+            ensure!(
+                local(&self.out)?.is_dir()
+                    && self.out.canonicalize()? == run.canonicalize()?.join("out")
+            );
+        }
+        let same = |key, path: &Path| -> Result<()> {
+            ensure!(
+                env::var_os(key).as_deref() == Some(path.as_os_str()),
+                "隔离路径不符 {key}"
+            );
+            Ok(())
+        };
+        same("EXA_R10_WINDOW_CHECK", &self.out)?;
+        for key in DIRS {
+            same(key, &self.user)?;
+        }
+        for (key, name) in FILES {
+            let path = self.user.join(name);
+            same(key, &path)?;
+            match fs::symlink_metadata(&path) {
+                Ok(meta) => {
+                    no_redirect(&meta)?;
+                    ensure!(
+                        meta.is_file() && matches!(name, "world3d.bin" | "client.uuid"),
+                        "意外文件 {name}"
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        ensure!(
+            env::var("EXA_R10_NATIVE_WORLD")? == "1"
+                && env::var_os("EXA_R10_NATIVE_MENU").is_none()
+        );
+        ensure!(env::var("EXA_R10_ADAPTER")? == "AMD Radeon RX 7900 XTX");
+        let desktop = crate::isolation::verify()?;
+        let id = desktop.strip_prefix("exa-r10-").context("桌面名称不符")?;
+        ensure!(id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        Ok(())
+    }
+
+    /// 只在启动、停服和退出边界遍历，避免每帧遍历区块目录。
+    pub fn boundary(&self, fresh: bool) -> Result<()> {
+        self.verify(true)?;
+        check_user(&self.user, fresh)
+    }
+
+    pub fn identity(&mut self) -> Result<()> {
+        let path = self.user.join("client.uuid");
+        ensure!(local(&path)?.is_file());
+        let mut bytes = vec![];
+        fs::File::open(path)?.take(65).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() == 37 && bytes.last() == Some(&b'\n'));
+        ensure!(
+            *self.identity.get_or_insert_with(|| bytes.clone()) == bytes,
+            "本轮身份改变"
+        );
+        Ok(())
+    }
+
+    /// 只读取隔离清单，校验提交和锁释放。实际解码及角色恢复由正常重开路径完成。
+    pub fn stopped(&mut self, changed: bool) -> Result<usize> {
+        self.boundary(false)?;
+        self.identity()?;
+        let lock = fs::File::options()
+            .write(true)
+            .open(self.user.join("world3d.bin.lock"))?;
+        lock.try_lock().context("停服后世界仍被占用")?;
+        let mut data = vec![];
+        fs::File::open(self.user.join("world3d.bin"))?
+            .take(1 << 20)
+            .read_to_end(&mut data)?;
+        ensure!(data.starts_with(b"DNG3D001") && data.len() > 8 && data.len() < 1 << 20);
+        ensure!(
+            changed == (self.manifest.as_ref() != Some(&data)),
+            "清单提交状态异常"
+        );
+        let len = data.len();
+        self.manifest = Some(data);
+        Ok(len)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_aliases_other_roots_and_preexisting_data() -> Result<()> {
+        let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("target");
+        let id = "r10-native-0123456789abcdef0123456789abcdef";
+        let run = target.join(id);
+        ensure!(run_dir(&target, &run.join("out"))? == run);
+        for invalid in [
+            run.join("user"),
+            run.join("user/../out"),
+            target.join("other").join(id).join("out"),
+            target.join(id.to_uppercase()).join("out"),
+            target.join("r10-native-a/out"),
+        ] {
+            ensure!(run_dir(&target, &invalid).is_err());
+        }
+        for name in ["client.uuid", "cert.der", "world3d.bin", "world3d.players"] {
+            let user = super::super::tests::user();
+            fs::write(user.join(name), [])?;
+            ensure!(check_user(&user, true).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn external_overrides_and_legacy_variables_are_rejected() {
+        for k in [
+            "EXA_SERVER",
+            "CDDA_SAVE_PATH",
+            "EXA_R10_NATIVE_MENU",
+            "EXA_SEED",
+            "PATH",
+        ] {
+            assert!(!allowed(k));
+        }
+        assert!(allowed("EXA_R10_NATIVE_WORLD"));
+        assert!(allowed("EXA_SAVE_PATH"));
+    }
+}

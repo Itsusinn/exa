@@ -1,5 +1,6 @@
 //! 仅 window-check 构建。虚拟事件从同一 Controls 入口进入，不写系统输入队列。
 pub(crate) mod menu;
+pub(crate) mod world;
 
 use crate::{
     controls::{Controls, SystemPointer},
@@ -40,13 +41,26 @@ pub struct Check {
     pub deadline: Instant,
     stage: Stage,
     menu: Option<menu::Driver>,
+    world: Option<world::Driver>,
 }
 
-fn menu_mode(flag: Option<&std::ffi::OsStr>, args: &[std::ffi::OsString]) -> Result<bool> {
-    match (flag, args) {
-        (None, [arg]) if arg == "--demo" => Ok(false),
-        (Some(value), []) if value == "1" => Ok(true),
-        _ => anyhow::bail!("验收只接受独立的 --demo 或无参数菜单模式"),
+#[derive(Debug, PartialEq)]
+enum Profile {
+    Demo,
+    Menu,
+    World,
+}
+
+fn profile(
+    menu: Option<&std::ffi::OsStr>,
+    world: Option<&std::ffi::OsStr>,
+    args: &[std::ffi::OsString],
+) -> Result<Profile> {
+    match (menu, world, args) {
+        (None, None, [arg]) if arg == "--demo" => Ok(Profile::Demo),
+        (Some(value), None, []) if value == "1" => Ok(Profile::Menu),
+        (None, Some(value), []) if value == "1" => Ok(Profile::World),
+        _ => anyhow::bail!("漫游、菜单、单人生存必须独立验收"),
     }
 }
 
@@ -54,12 +68,18 @@ impl Check {
     pub fn open(start: Instant) -> Result<Self> {
         let path = env::var_os("EXA_R10_WINDOW_CHECK").context("验收需要独立输出目录")?;
         let desktop = isolation::verify()?;
-        let menu = menu_mode(
+        let mode = profile(
             env::var_os("EXA_R10_NATIVE_MENU").as_deref(),
+            env::var_os("EXA_R10_NATIVE_WORLD").as_deref(),
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
+        let world = (mode == Profile::World)
+            .then(|| world::Driver::open(Path::new(&path)))
+            .transpose()?;
         let out = fresh_output(Path::new(&path))?;
-        let menu = menu.then(|| menu::Driver::open(&out)).transpose()?;
+        let menu = (mode == Profile::Menu)
+            .then(|| menu::Driver::open(&out))
+            .transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
         let mut check = Self {
             out,
@@ -68,12 +88,16 @@ impl Check {
             deadline: start + Duration::from_secs(90),
             stage: Stage::First,
             menu,
+            world,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(world) = &self.world {
+            return Ok(world.startup.clone());
+        }
         if let Some(menu) = &self.menu {
             return Ok(menu.startup());
         }
@@ -90,7 +114,7 @@ impl Check {
     }
 
     pub fn configure(&self, game: &mut exa_native_client::Controller) -> Result<()> {
-        if self.is_menu() {
+        if self.is_menu() || self.is_world() {
             let user = self.out.parent().context("缺少运行目录")?.join("user");
             ensure!(game.set_identity_path(user.join("client.uuid")));
         }
@@ -114,17 +138,18 @@ impl Check {
     }
 
     pub fn log(&mut self, value: serde_json::Value) -> Result<()> {
-        writeln!(
-            self.events,
-            "{}",
-            json!({"us":self.start.elapsed().as_micros(),"data":value})
-        )?;
+        let row = json!({"us":self.start.elapsed().as_micros(),"data":value}).to_string();
+        if let Some(world) = &mut self.world {
+            world.account(row.len())?;
+        }
+        writeln!(self.events, "{row}")?;
         Ok(())
     }
 
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
             Some(menu) => menu.shot(size)?,
+            None if self.is_world() => self.world.as_ref()?.shot()?,
             None => match self.stage {
                 Stage::First => "before.png",
                 Stage::Resizing if size == RESIZED => "after.png",
@@ -221,7 +246,7 @@ impl Check {
     pub fn finish(&mut self, controls: &Controls, count: u64) -> Result<()> {
         let f = controls.game.frame();
         ensure!(
-            (self.is_menu() || matches!(self.stage, Stage::Exit))
+            (self.is_menu() || self.is_world() || matches!(self.stage, Stage::Exit))
                 && f.flow == Flow::Exited
                 && !f.shutdown_pending
                 && !f.local_running
@@ -235,6 +260,7 @@ impl Check {
         if let Some(menu) = &self.menu {
             menu.report(controls, &self.out, &mut report)?;
         }
+        self.world_report(controls, &mut report)?;
         self.log(report.clone())?;
         serde_json::to_writer_pretty(File::create_new(self.out.join("result.json"))?, &report)?;
         Ok(())
@@ -242,14 +268,20 @@ impl Check {
 }
 
 #[test]
-fn menu_and_demo_are_mutually_exclusive() {
+fn world_menu_and_demo_are_mutually_exclusive() {
     let demo = ["--demo".into()];
-    assert!(!menu_mode(None, &demo).unwrap());
-    assert!(menu_mode(Some("1".as_ref()), &[]).unwrap());
-    assert!(menu_mode(None, &[]).is_err());
-    assert!(menu_mode(Some("1".as_ref()), &demo).is_err());
-    assert!(menu_mode(Some("0".as_ref()), &[]).is_err());
-    assert!(menu_mode(Some("1".as_ref()), &["--connect".into()]).is_err());
+    let one = Some("1".as_ref());
+    assert_eq!(profile(None, None, &demo).unwrap(), Profile::Demo);
+    assert_eq!(profile(one, None, &[]).unwrap(), Profile::Menu);
+    assert_eq!(profile(None, one, &[]).unwrap(), Profile::World);
+    assert!(profile(None, None, &[]).is_err());
+    assert!(profile(one, one, &[]).is_err());
+    for (menu, world) in [(one, None), (None, one)] {
+        assert!(profile(menu, world, &demo).is_err());
+        assert!(profile(menu, world, &["--connect".into()]).is_err());
+    }
+    assert!(profile(Some("0".as_ref()), None, &[]).is_err());
+    assert!(profile(None, Some("0".as_ref()), &[]).is_err());
 }
 
 fn horizontal(a: [f32; 3], b: [f32; 3]) -> f32 {

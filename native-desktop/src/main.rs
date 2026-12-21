@@ -78,6 +78,10 @@ fn main() -> Result<()> {
     };
     events.run_app(&mut app)?;
     if let Some(error) = app.error {
+        #[cfg(feature = "window-check")]
+        if let Some(check) = &mut app.check {
+            check.world_failed(&app.controls, app.gpu.as_ref().map_or(0, |g| g.count));
+        }
         return Err(error);
     }
     ensure!(
@@ -88,8 +92,13 @@ fn main() -> Result<()> {
     #[cfg(feature = "window-check")]
     if let Some(check) = &mut app.check {
         let gpu = app.gpu.as_ref().context("缺少图形设备")?;
-        gpu.poll()?;
-        check.finish(&app.controls, gpu.count)?;
+        if let Err(error) = gpu
+            .poll()
+            .and_then(|_| check.finish(&app.controls, gpu.count))
+        {
+            check.world_failed(&app.controls, gpu.count);
+            return Err(error);
+        }
     }
     Ok(())
 }
@@ -178,6 +187,12 @@ impl App {
     }
 
     fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
+        #[cfg(feature = "window-check")]
+        if let Some(check) = self.check.as_mut().filter(|check| check.is_world()) {
+            let count = self.gpu.as_ref().context("缺少图形设备")?.count;
+            self.closing |= check.world_presented(window, &mut self.controls, &frame, ui, count)?;
+            return Ok(());
+        }
         #[cfg(feature = "window-check")]
         if let Some(check) = self.check.as_mut().filter(|check| check.is_menu()) {
             let count = self.gpu.as_ref().context("缺少图形设备")?.count;

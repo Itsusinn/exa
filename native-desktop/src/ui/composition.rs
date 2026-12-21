@@ -17,9 +17,22 @@ pub(crate) struct Overlay {
     pub scale: exa_native_client::settings::UiScale,
     #[cfg(feature = "window-check")]
     pub layout: crate::check::menu::Layout,
+    #[cfg(feature = "window-check")]
+    pub world: crate::check::world::Layout,
+    #[cfg(feature = "window-check")]
+    pub hud_request: bool,
 }
 
 impl Status {
+    #[cfg(feature = "window-check")]
+    pub fn check_panel(&self) -> exa_native_client::input::Panel {
+        if self.menu.visible() {
+            self.menu.panel()
+        } else {
+            self.world.ui.panel
+        }
+    }
+
     pub fn draw(
         &mut self,
         game: &Controller,
@@ -36,14 +49,28 @@ impl Status {
             self.menu.focused_label(),
             self.file.values.scale,
         );
+        #[cfg(feature = "window-check")]
+        let (panel, editing, consumes) = (self.check_panel(), self.editing(), self.consumes());
         let (mut output, request) = self.layout(game, size, dpi);
         let menu_drawn = matches!(game.frame().flow, Flow::Home | Flow::Entering)
             && output.consumed
             && !output.full.shapes.is_empty();
         #[cfg(feature = "window-check")]
         let layout = crate::check::menu::Layout::inspect(&output);
+        #[cfg(feature = "window-check")]
+        let world = crate::check::world::Layout::inspect(
+            &output,
+            panel,
+            editing,
+            consumes,
+            game.frame().world.player_id,
+        );
         painter.paint(&self.context, &mut output.full, encoder, color)?;
         Ok(Overlay {
+            #[cfg(feature = "window-check")]
+            hud_request: matches!(&request, Some(Request::Hud(_))),
+            #[cfg(feature = "window-check")]
+            world,
             output,
             request,
             menu_drawn,

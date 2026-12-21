@@ -13,7 +13,7 @@ use winit::{
 pub(super) const PREEDIT: &str = "林";
 pub(super) const NAME: &str = "林川";
 
-pub(super) struct NoPointer;
+pub(in crate::check) struct NoPointer;
 
 impl Pointer for NoPointer {
     fn grab(&self) -> Result<(), String> {
