@@ -17,7 +17,7 @@ impl Controls {
         self.sync_ui(pointer);
         let consumed = self.ui.event(event, self.game.capture());
         keys.translate(event, dpi, |event, skip| {
-            self.send(event, skip || consumed, pointer)
+            self.translated(event, consumed, skip, pointer)
         });
     }
 

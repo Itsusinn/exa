@@ -1,8 +1,8 @@
 //! 获取交换链纹理后才运行 egui。空帧也交给绘制器处理图集释放。
-use super::Status;
+use super::{world::Request, Status};
 use anyhow::Result;
 use exa_native_client::{Controller, Flow};
-use exa_native_ui::{hud::Request, painter::Painter, Output};
+use exa_native_ui::{painter::Painter, Output};
 use wgpu as w;
 
 pub(crate) struct Overlay {

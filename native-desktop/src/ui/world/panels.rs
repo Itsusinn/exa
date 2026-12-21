@@ -1,0 +1,232 @@
+//! 领域面板共用 HUD 留出的区域和一次布局。键盘意图和鼠标按钮都保留原票据。
+use super::{Controls, Status, World};
+use exa_desktop::Pointer;
+use exa_native_client::{
+    controller::{Effects, Intent, Ui},
+    input::{Command, Event, Panel},
+    inventory::{Shortcut, Target},
+    Controller, Flow, Frame, Scope,
+};
+use exa_native_ui::{
+    crafting::{self, Crafting},
+    egui,
+    hud::{self, Open, View},
+    inventory, Output,
+};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+pub(super) struct Panels {
+    items: inventory::State,
+    craft: Crafting,
+    queued: bool,
+    early_leave: Option<(Scope, Panel)>,
+}
+
+#[must_use]
+pub(crate) enum Request {
+    Hud(hud::Request),
+    Items(inventory::Request),
+    Craft(crafting::Request),
+}
+
+impl Request {
+    pub(super) fn dispatch(self, world: &mut World, game: &mut Controller) -> Effects<'static> {
+        match self {
+            Self::Hud(r) => r.dispatch(&mut world.hud, game),
+            Self::Items(r) => r.dispatch(&mut world.panels.items, game),
+            Self::Craft(r) => r.dispatch(&mut world.panels.craft, game),
+        }
+    }
+}
+
+fn owns(panel: Panel) -> bool {
+    inventory::owns(panel) || panel == Panel::Craft
+}
+
+impl World {
+    pub(super) fn panel_active(&self) -> bool {
+        owns(self.ui.panel) || self.panels.queued
+    }
+
+    // 切页由 set_ui 换作用域。其他作用域变化来自失焦、换代或会话边界。
+    pub(super) fn page(&mut self, ui: Ui) {
+        self.panels.reset();
+        self.ui = ui;
+        self.scope = None;
+    }
+}
+
+impl Panels {
+    pub(super) fn reset(&mut self) {
+        self.items.reset();
+        self.craft.reset();
+        self.queued = false;
+        self.early_leave = None;
+    }
+}
+
+impl Controls {
+    /// winit 和虚拟驱动共用。领域页键盘由控制器解析，指针仍只交给界面。
+    /// 合成按下不得进入控制器，释放则始终送达。
+    pub fn translated(
+        &mut self,
+        event: Event<'_>,
+        consumed: bool,
+        synthetic: bool,
+        pointer: &impl Pointer,
+    ) -> bool {
+        let ui = &self.ui;
+        let panel_key = matches!(event, Event::Key { .. })
+            && ui.focused
+            && !ui.blocked
+            && !ui.menu.visible()
+            && !ui.world.hud.consumes(None)
+            && !ui.world.panels.queued
+            && owns(ui.world.ui.panel);
+        self.send(event, synthetic || consumed && !panel_key, pointer) || consumed
+    }
+}
+
+impl Status {
+    pub(crate) fn panel_intent<'a>(&mut self, intent: Intent<'a>) -> Option<Intent<'a>> {
+        if !self.focused {
+            // Controller::focus 会同步关闭容器，不能把失焦产生的 Close 延至恢复后。
+            return None;
+        }
+        let panel = self.world.ui.panel;
+        let panels = &mut self.world.panels;
+        let scope = intent.scope;
+        if panel == Panel::Craft {
+            let handled = panels.craft.intent(&intent);
+            let next = match intent.command {
+                Command::Open(Panel::Inventory) => Panel::Inventory,
+                Command::Close(Panel::Craft) => Panel::None,
+                Command::StartCommand => Panel::Journal,
+                _ => return None,
+            };
+            // set_ui 到首次 begin 之间还没有制作控件，只保留离页意图。
+            if !handled {
+                panels.early_leave = Some((scope, next));
+            }
+            panels.queued = true;
+            return None;
+        }
+        if let Some(other) = panels.items.intent(panel, intent) {
+            if matches!(other.inventory, Some(Shortcut::Inspect { .. })) {
+                self.warn("工业设备检查尚未接入。".into());
+                return None;
+            }
+            // 离线漫游没有可操作的格子。
+            return (!inventory::owns(panel) || other.command == Command::StartCommand)
+                .then_some(other);
+        }
+        // Tab 释放捕获后才产生意图，用新作用域保护本批，不让后续点击穿透。
+        self.world.scope = Some(scope);
+        panels.queued = true;
+        None
+    }
+
+    pub(super) fn sync_panel(&mut self, game: &Controller) -> Option<Ui> {
+        if !self.focused || self.menu.visible() || game.frame().flow != Flow::World {
+            return None;
+        }
+        let ui = inventory::sync(game, self.world.ui.panel)?;
+        self.input.reset(&self.context);
+        self.world.page(ui);
+        self.blocked = ui.panel == Panel::None;
+        Some(ui)
+    }
+
+    pub(super) fn world_pass(
+        &mut self,
+        game: &Controller,
+        frame: &Frame<'_>,
+        mut raw: egui::RawInput,
+    ) -> (Output, Option<Request>) {
+        let panel = self.world.ui.panel;
+        let sound = self.file.values.ui_sound;
+        let panels = &mut self.world.panels;
+        let queued = std::mem::take(&mut panels.queued);
+        let available = !self.world.hud.consumes(None);
+        let early = panels.early_leave.take();
+        let mut items = (available && (inventory::owns(panel) || queued && panel == Panel::None))
+            .then(|| panels.items.begin(game, panel, &mut raw, sound));
+        let mut craft =
+            (available && panel == Panel::Craft).then(|| panels.craft.begin(game, &mut raw, sound));
+        let panel = items.as_ref().map_or(panel, inventory::Pass::panel);
+        let mut view = View::new(game, panel, &self.file.values);
+        if matches!(view.target, Some(Target::Equipment { .. })) {
+            view.hint = Some(hud::Hint {
+                text: "工业设备检查尚未接入",
+                invalid: true,
+            });
+        }
+        let mut hud = self.world.hud.begin(&self.context, frame, &mut raw, view);
+        let mut output = self.menu.run_with(&self.context, raw, frame, |ui| {
+            if let Some(body) = hud.show(ui) {
+                if let Some(page) = &mut items {
+                    page.show(ui, body);
+                } else if let Some(page) = &mut craft {
+                    page.show(ui, body);
+                }
+            }
+        });
+        let hud = hud.finish(&self.context);
+        let items = items.map(inventory::Pass::finish);
+        let craft = craft.map(|page| page.finish(&self.context));
+        let accept = !output.consumed && !hud.consumed;
+        let mut request = hud.request.map(Request::Hud);
+        output.ui = hud.ui;
+        output.cue = hud.cue;
+        output.consumed |= hud.consumed;
+        let mut journal = None;
+        if let Some(result) = items.filter(|r| accept && r.scope == frame.scope) {
+            output.consumed |= result.consumed;
+            output.cue = result.cue.or(output.cue);
+            request = request.or(result.request.map(Request::Items));
+            match result.ui.map(|ui| ui.panel) {
+                Some(Panel::Journal) => journal = Some((result.scope, Open::Journal)),
+                Some(Panel::Craft) => output.ui = Some(Crafting::ui()),
+                _ => output.ui = output.ui.or(result.ui),
+            }
+            if result.error.is_some() {
+                self.warn("当前无法执行此操作，请重新选择。".into());
+            }
+        } else if let Some(mut result) = craft.filter(|r| accept && r.scope == frame.scope) {
+            if result.error.is_some() {
+                self.warn("制作操作已失效，请重新核对。".into());
+            } else if let Some((scope, next)) = early.filter(|(s, _)| *s == result.scope) {
+                if next == Panel::Journal {
+                    result.slash = Some(scope);
+                } else {
+                    result.ui = Some(Ui {
+                        panel: next,
+                        ..Default::default()
+                    });
+                    result.cue = sound.then_some(exa_native_client::audio::Cue::Click);
+                }
+            }
+            output.consumed |= result.consumed;
+            output.cue = result.cue.or(output.cue);
+            output.ui = output.ui.or(result.ui);
+            request = request.or(result.request.map(Request::Craft));
+            journal = result.slash.map(|scope| (scope, Open::Slash));
+        }
+        if let Some((scope, how)) = journal {
+            output.ui = self.world.hud.open(frame, scope, how);
+            // HUD 在首次绘制记录时发声。
+            output.cue = None;
+        }
+        if let Some(ui) = output.ui {
+            self.input.reset(&self.context);
+            self.world.page(ui);
+        }
+        if self.focused {
+            self.blocked = output.consumed && !self.modal();
+        }
+        (output, request)
+    }
+}

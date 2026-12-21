@@ -63,6 +63,10 @@ impl Driver {
                 ID.fetch_add(1, Ordering::Relaxed)
             ));
         fs::create_dir(&root).unwrap();
+        Self::at(args, root)
+    }
+
+    pub(super) fn at(args: &[&str], root: std::path::PathBuf) -> Self {
         let start = Startup::resolve(args, &root, Some(&root), |key| {
             let path = match key {
                 "EXA_SAVE_PATH" => "isolated.bin",

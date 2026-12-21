@@ -5,13 +5,14 @@ use exa_native_client::{
     input::{Edge, Event, Key},
     CommandError,
 };
+use exa_native_ui::egui;
 use winit::{
     dpi::PhysicalPosition,
     event::{DeviceId, Ime},
     keyboard::{Key as Logical, ModifiersState, NamedKey},
 };
 
-fn label(out: &Output, expected: &str) -> Option<egui::Pos2> {
+pub(super) fn label(out: &Output, expected: &str) -> Option<egui::Pos2> {
     out.full.shapes.iter().find_map(|shape| match &shape.shape {
         egui::Shape::Text(t) if t.galley.text().contains(expected) => {
             Some(t.pos + t.galley.size() * 0.5)
@@ -76,6 +77,9 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
     edge(&mut d.controls, Key::Tab, Edge::Release);
     assert_eq!(d.controls.game.capture(), Capture::Free);
     assert!(d.controls.ui.modal() && !d.controls.ui.editing());
+    d.idle();
+    assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
+    d.choose("行动记录");
     let out = d.layout();
     assert!(label(&out, "离线漫游不可发送消息").is_some());
     let back = label(&out, "返回背包").unwrap();
@@ -89,6 +93,8 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
     point(&mut d, back, scale);
     d.click();
     d.idle();
+    assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
+    d.tap(Key::Tab);
     assert!(!d.controls.ui.modal());
     assert_eq!(d.controls.ui.world.ui.panel, Panel::None);
     d.click();
@@ -117,7 +123,7 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
     edge(c, Key::Tab, Edge::Press);
     edge(c, Key::Tab, Edge::Release);
     d.idle();
-    d.key(NamedKey::Escape);
+    d.tap(Key::Escape);
     assert!(!d.controls.ui.modal() && !d.controls.ui.menu.visible());
     d.idle();
     edge(&mut d.controls, Key::Escape, Edge::Press);
@@ -270,7 +276,7 @@ fn chat_ime_and_shortcuts_stay_local_and_old_request_expires() {
     let effects = c.game.set_ui(close);
     c.apply(effects, &Forbidden);
     assert!(!c.ui.editing() && !c.ui.modal());
-    let effects = request.dispatch(&mut c.ui.world.hud, &mut c.game);
+    let effects = request.dispatch(&mut c.ui.world, &mut c.game);
     assert_eq!(effects.dispatch, Some(Err(CommandError::Stale)));
     c.apply(effects, &Forbidden);
     assert!(!c.game.frame().connected);

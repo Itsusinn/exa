@@ -96,9 +96,17 @@ impl Status {
             Flow::Exited => "退出",
             Flow::World if self.menu.visible() => "游戏菜单",
             Flow::World if f.world.dead() => "角色已死亡",
-            Flow::World if self.modal() => "行动记录 · 按 Esc 返回游戏",
-            Flow::World if capture == Capture::Captured => "Tab 行动记录 · Esc 游戏菜单",
-            Flow::World => "左击画面控制视角 · Tab 行动记录",
+            Flow::World if self.world.ui.panel != Panel::None => match self.world.ui.panel {
+                Panel::Journal => "行动记录 · Esc 关闭",
+                Panel::Body => "身体状况 · B 返回背包",
+                Panel::Craft => "随身制作 · C 返回背包",
+                Panel::Chest => "容器 · Esc 取消选择或关闭",
+                Panel::RequestingChest => "正在打开容器 · Esc 取消",
+                Panel::Inventory => "背包 · Esc 取消选择或关闭",
+                _ => "按 Esc 返回游戏",
+            },
+            Flow::World if capture == Capture::Captured => "Tab 背包 · Esc 游戏菜单",
+            Flow::World => "左击画面控制视角 · Tab 背包",
         };
         let next = format!("exa · {hint}  {}  {}", f.status, self.notice);
         if next != self.title {

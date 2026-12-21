@@ -3,8 +3,7 @@ use exa_desktop::{Owner, Pointer};
 use exa_native_client::{
     controller::Effects,
     input::{Command as Action, Cursor, Edge, Event, Key, Mode, Panel},
-    inventory::Shortcut,
-    Command, Controller, Flow,
+    Controller, Flow,
 };
 use exa_native_ui::hud::Open;
 use winit::window::{CursorGrabMode, Window};
@@ -108,27 +107,12 @@ impl Controls {
         if effects.cancel_route {
             self.ui.warn("已取消铺管".into());
         }
-        if let Some(mut intent) = effects.intent {
-            if matches!(
-                intent.command,
-                Action::Gather | Action::UseSlot(_) | Action::ClaimProvisions | Action::ToggleRest
-            ) {
-                match intent.inventory.take() {
-                    Some(Shortcut::Submit(action)) => {
-                        let reply = self.game.dispatch(intent.scope, Command::Inventory(action));
-                        self.apply(reply, pointer);
-                    }
-                    _ => self.ui.warn("当前无法执行此生存操作".into()),
-                }
-            } else if intent.command == Action::Open(Panel::Pause) {
+        if let Some(intent) = effects.intent.and_then(|i| self.ui.panel_intent(i)) {
+            if intent.command == Action::Open(Panel::Pause) {
                 self.pause(pointer);
             } else if intent.command == Action::StartCommand {
                 self.journal(intent.scope, Open::Slash, pointer);
-            } else if matches!(
-                intent.command,
-                Action::Open(Panel::Inventory | Panel::Journal)
-            ) {
-                // 背包接入前由 Tab 临时直达记录，离线也能只读查看。
+            } else if intent.command == Action::Open(Panel::Journal) {
                 self.journal(intent.scope, Open::Journal, pointer);
             } else {
                 self.ui
