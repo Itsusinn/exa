@@ -1,0 +1,655 @@
+//! 每次只消费一帧。快照条件在请求与实际回读时各验证一次。
+use super::{
+    authority::{Device, Sample, ITEMS},
+    input::Batch,
+    Drawing, Layout, Presented, Startup,
+};
+use anyhow::{ensure, Context, Result};
+use exa_native_client::{
+    input::{Capture, Key, Panel},
+    settings::Mode,
+    Flow,
+};
+use exa_native_ui::Action;
+use serde_json::Value;
+
+pub(super) const SHOTS: [&str; 12] = [
+    "hud.png",
+    "spec.png",
+    "blocked.png",
+    "valid.png",
+    "meter.png",
+    "inspect.png",
+    "control.png",
+    "report.png",
+    "applied.png",
+    "pause.png",
+    "settings.png",
+    "reopen.png",
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Stage {
+    #[default]
+    Focus,
+    Single,
+    Sandbox,
+    Enter,
+    CaptureChat,
+    Slash,
+    Text,
+    Submit,
+    Kit,
+    CaptureTank,
+    Select(usize),
+    Selected(usize),
+    Diameter,
+    Height,
+    Spec,
+    CaptureBuild,
+    Search(usize),
+    Placed(usize),
+    Meter,
+    Inspect,
+    CapturePump,
+    Pump,
+    Toggle,
+    Control,
+    CaptureDesign,
+    Design,
+    Calculate,
+    Report,
+    Save,
+    Saved,
+    Changed,
+    Imported,
+    Frozen,
+    CaptureTower,
+    Applied,
+    CapturePause,
+    Background,
+    Pause,
+    Settings,
+    Home,
+    Stop,
+    Exit,
+    Done,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Click {
+    Hover(&'static str, [f32; 2]),
+    Down(&'static str),
+    Up(&'static str),
+}
+
+#[derive(Default)]
+pub(super) struct Route {
+    pub stage: Stage,
+    pub click: Option<Click>,
+    pub stops: usize,
+    pub shot: Option<&'static str>,
+    pub saved: usize,
+    pub live: Option<Sample>,
+    previous: Option<Sample>,
+    since: u64,
+    search: usize,
+    origin: Option<[i32; 3]>,
+    inventory: u64,
+    pump: Option<Device>,
+    design: Value,
+    revision: String,
+    changed: String,
+    pub file: Value,
+}
+
+pub(super) struct Page<'a> {
+    pub frame: &'a Presented,
+    pub layout: &'a Layout,
+    pub drawing: &'a Drawing,
+    pub surface_ready: bool,
+    pub after: Panel,
+    pub after_consumes: bool,
+    pub capture: Capture,
+    pub sample: Option<Sample>,
+}
+
+impl Route {
+    pub fn name(&self) -> String {
+        if let Some(file) = self.shot {
+            return file.trim_end_matches(".png").to_owned();
+        }
+        format!("{:?}", self.stage)
+    }
+
+    pub fn action(
+        &self,
+        start: &Startup,
+        action: Option<&Action>,
+        request: &str,
+        page: Panel,
+    ) -> Result<&'static str> {
+        let released = match self.click {
+            Some(Click::Up(name)) => Some(name),
+            _ => None,
+        };
+        let expected = match (released, self.stage, page) {
+            (Some("应用并预览"), Stage::CaptureBuild, Panel::Build) => "Build",
+            (Some("启动泵"), Stage::Control, Panel::Inspection) => "Inspection",
+            (Some("计算设计"), Stage::Report, Panel::Design)
+            | (Some("保存设计"), Stage::Saved, Panel::Design)
+            | (Some("板数+"), Stage::Changed, Panel::Design)
+            | (Some("导入设计"), Stage::Imported, Panel::Design)
+            | (Some("用于建造"), Stage::Frozen, Panel::Design) => "Design",
+            (None, Stage::Kit, Panel::Journal) if self.since == 0 => "Hud",
+            (None, Stage::CapturePump | Stage::CaptureDesign, Panel::Inspection) => "Inspection",
+            (None, Stage::CaptureTower, Panel::Design) => "Design",
+            (None, Stage::CapturePause, Panel::Build) => "Build",
+            _ => "None",
+        };
+        ensure!(
+            request == expected,
+            "意外的界面请求 {request}，预期 {expected}"
+        );
+        Ok(match (released, action) {
+            (Some("沙盒世界"), Some(Action::Start(actual))) if self.stops < 2 => {
+                let mut expected = start.clone();
+                expected.launch.mode = Mode::Sandbox;
+                ensure!(
+                    self.stage == Stage::Enter
+                        && page == Panel::SinglePlayer
+                        && **actual == expected
+                );
+                "StartSandbox"
+            }
+            (Some("返回主菜单"), Some(Action::Disconnect))
+                if self.stage == Stage::Stop && page == Panel::Pause =>
+            {
+                "Disconnect"
+            }
+            (Some("退出游戏"), Some(Action::RequestExit))
+                if self.stage == Stage::Done && self.stops == 2 && page == Panel::Home =>
+            {
+                "RequestExit"
+            }
+            (Some("沙盒世界" | "返回主菜单" | "退出游戏"), _) => {
+                anyhow::bail!("菜单操作不匹配")
+            }
+            (_, None) => expected,
+            _ => anyhow::bail!("拒绝未请求的菜单操作"),
+        })
+    }
+
+    fn snapshot(&mut self, index: usize, frame: &Presented) -> Result<bool> {
+        ensure!(self.saved == index && frame.flow == Flow::World);
+        if !frame.saved {
+            self.shot = Some(SHOTS[index]);
+            return Ok(false);
+        }
+        ensure!(frame.scene.ready(false) && frame.solid > 0);
+        ensure!(self.shot.take() == Some(SHOTS[index]));
+        self.saved += 1;
+        Ok(true)
+    }
+
+    fn next(&mut self, stage: Stage, input: Batch) -> Result<Option<Batch>> {
+        self.stage = stage;
+        Ok(Some(input))
+    }
+
+    fn click(&mut self, l: &Layout, name: &'static str, stage: Stage) -> Result<Option<Batch>> {
+        let pixel = l.pixel(name)?;
+        self.click = Some(Click::Hover(name, pixel));
+        self.next(stage, Batch::Hover(name, pixel))
+    }
+
+    // 以脚下格为中心逐步转向。只允许上帧准星确实命中的有效预览落地。
+    fn search_site(
+        &mut self,
+        i: usize,
+        s: &Sample,
+        frame: &Presented,
+        d: &Drawing,
+    ) -> Result<Option<Batch>> {
+        ensure!(s.selected == Some(ITEMS[i]) && s.counts[i] == 2);
+        ensure!(i != 0 || s.size == Some([3, 4]));
+        let [x, y, z] = s.position.map(f32::floor);
+        let blocked = self.saved == 2;
+        if let Some((origin, invalid)) = s.preview {
+            if invalid == blocked && d.preview > 0 && (blocked || site(i, s.position, origin)) {
+                if i == 0 && !self.snapshot(if blocked { 2 } else { 3 }, frame)? {
+                    return Ok(None);
+                }
+                if !blocked {
+                    self.origin = Some(origin);
+                    self.since = s.tick;
+                    self.inventory = s.inventory;
+                    return self.next(Stage::Placed(i), Batch::Place);
+                }
+                self.search = 0;
+                return Ok(None);
+            }
+        }
+        ensure!(self.shot.is_none(), "回读期间预览改变");
+        let offsets: &[[i32; 2]] = if blocked {
+            &[[0, 0], [-1, 0], [0, -1], [-1, -1], [-2, -1], [-1, -2]]
+        } else if i == 0 {
+            &[
+                [-2, 1],
+                [-2, 2],
+                [-3, 2],
+                [-3, 1],
+                [-2, 3],
+                [-3, 3],
+                [-1, 2],
+                [-1, 3],
+            ]
+        } else {
+            &[
+                [2, -1],
+                [-2, -1],
+                [2, -2],
+                [-2, -2],
+                [1, -2],
+                [-1, -2],
+                [0, -2],
+                [0, -3],
+            ]
+        };
+        let [a, b] = *offsets
+            .get(self.search)
+            .context("未找到可复核的预览，停止建造")?;
+        self.search += 1;
+        Ok(Some(Batch::Aim([
+            x + a as f32 + 0.5,
+            y,
+            z + b as f32 + 0.5,
+        ])))
+    }
+
+    fn observe(&mut self, page: &Page<'_>) -> Result<()> {
+        if let Some(old) = &self.live {
+            let s = page.sample.as_ref().context("提前离开世界")?;
+            s.follows(old)?;
+            if old.tank.is_some() {
+                ensure!(s.tank == old.tank);
+            }
+            if let Some(p) = old.pump {
+                ensure!(
+                    s.pump == Some(p)
+                        || self.stage == Stage::Control
+                            && s.pump.is_some_and(|next| next.started(p))
+                );
+            }
+            if s.inventory != old.inventory || s.counts != old.counts {
+                ensure!(matches!(self.stage, Stage::Kit | Stage::Placed(_)));
+            }
+            if s.slot != old.slot {
+                ensure!(matches!(self.stage, Stage::Selected(_)));
+            }
+            self.live = Some(s.clone());
+        } else if page.sample.is_some() {
+            ensure!(self.stage == Stage::Enter);
+        }
+        ensure!(
+            !page.frame.saved
+                || self.shot.is_some() && page.frame.scene.ready(false) && page.frame.solid > 0
+        );
+        Ok(())
+    }
+
+    pub fn advance(&mut self, page: Page<'_>) -> Result<Option<Batch>> {
+        use Stage::*;
+        self.observe(&page)?;
+        let l = page.layout;
+        let frame = page.frame;
+        let d = page.drawing;
+        ensure!(!frame.saved || page.surface_ready);
+        let s = || page.sample.as_ref().context("需要在线权威快照");
+        let key = Batch::Key;
+        if let Some(click) = self.click.take() {
+            ensure!(self.shot.is_none());
+            return match click {
+                Click::Hover(name, pixel) => {
+                    ensure!(page.capture == Capture::Free && l.pixel(name)? == pixel);
+                    if name == "视角" {
+                        ensure!(page.after == Panel::None && !page.after_consumes);
+                    }
+                    self.click = Some(Click::Down(name));
+                    Ok(Some(Batch::Down(name, pixel)))
+                }
+                Click::Down(name) => {
+                    ensure!((page.capture == Capture::Captured) == (name == "视角"));
+                    self.click = Some(Click::Up(name));
+                    Ok(Some(Batch::Up(name)))
+                }
+                Click::Up(name) => {
+                    if name == "返回主菜单" {
+                        self.previous = self.live.take();
+                        ensure!(matches!(page.after, Panel::Busy | Panel::Home));
+                    } else if name == "视角" {
+                        ensure!(page.capture == Capture::Captured && page.after == Panel::None);
+                    } else if name == "沙盒世界" {
+                        ensure!(page.after == Panel::Busy);
+                    } else if name == "应用并预览" {
+                        ensure!(l.panel == Panel::Build && page.after == Panel::None);
+                        ensure!(page.capture == Capture::Free);
+                    }
+                    Ok(None)
+                }
+            };
+        }
+        match self.stage {
+            Focus => {
+                ensure!(frame.flow == Flow::Home && l.panel == Panel::Home);
+                self.next(Single, Batch::Focus)
+            }
+            Single => self.click(l, "单人游戏", Sandbox),
+            Sandbox => self.click(l, "沙盒世界", Enter),
+            Enter => {
+                ensure!(matches!(frame.flow, Flow::Entering | Flow::World));
+                if frame.flow != Flow::World
+                    || !frame.scene.ready(false)
+                    || frame.solid == 0
+                    || s()?.ack == 0
+                    || !page.surface_ready
+                {
+                    return Ok(None);
+                }
+                let a = s()?;
+                ensure!(l.panel == Panel::None && l.has("hp") && l.has("free"));
+                ensure!(page.capture == Capture::Free && a.kit.is_none());
+                if let Some(old) = &self.previous {
+                    a.reopened(old)?;
+                    ensure!(d.devices == 2 && d.solid > 0 && a.column.is_null());
+                } else {
+                    ensure!(a.counts == [0; 3] && a.tank.is_none() && a.pump.is_none());
+                }
+                self.live = Some(a.clone());
+                if !self.snapshot(if self.stops == 0 { 0 } else { 11 }, frame)? {
+                    return Ok(None);
+                }
+                if self.stops == 0 {
+                    self.stage = CaptureChat;
+                    Ok(None)
+                } else {
+                    self.next(Home, key(Key::Escape))
+                }
+            }
+            CaptureChat | CaptureTank | CaptureBuild | CapturePump | CaptureDesign
+            | CaptureTower | CapturePause => {
+                ensure!(!frame.saved && self.shot.is_none());
+                ensure!(page.capture == Capture::Free && page.after == Panel::None);
+                if l.panel != Panel::None {
+                    ensure!(matches!(
+                        (self.stage, l.panel),
+                        (CaptureTank, Panel::Journal)
+                            | (CapturePump | CaptureDesign, Panel::Inspection)
+                            | (CaptureTower, Panel::Design)
+                            | (CapturePause, Panel::Build)
+                    ));
+                    return Ok(None);
+                }
+                // 布局入口仍可能保留上次离页的输入屏障。本帧解除也须等下一次布局。
+                if l.consumes && self.stage != CaptureChat {
+                    return Ok(None);
+                }
+                ensure!(!page.after_consumes);
+                let next = match self.stage {
+                    CaptureChat => Slash,
+                    CaptureTank => Select(0),
+                    CaptureBuild => Search(0),
+                    CapturePump => Select(1),
+                    CaptureDesign => Design,
+                    CaptureTower => Select(2),
+                    CapturePause => Background,
+                    _ => unreachable!(),
+                };
+                self.click(l, "视角", next)
+            }
+            Slash => {
+                ensure!(s()?.counts == [0; 3] && s()?.kit.is_none() && d.devices == 0);
+                self.next(Text, key(Key::Slash))
+            }
+            Text => {
+                ensure!(l.panel == Panel::Journal && l.editing);
+                self.next(Submit, Batch::Kit)
+            }
+            Submit => {
+                ensure!(l.has("/industry kit") && s()?.kit.is_none());
+                self.inventory = s()?.inventory;
+                self.next(Kit, key(Key::Enter))
+            }
+            Kit => {
+                let a = s()?;
+                if self.since == 0 {
+                    self.since = a.tick;
+                }
+                let Some(turn) = a.kit else { return Ok(None) };
+                ensure!(turn >= self.since && a.inventory == self.inventory + 1);
+                ensure!(a.counts == [2, 2, 1] && a.slots.iter().all(Option::is_some));
+                self.next(CaptureTank, key(Key::Escape))
+            }
+            Select(i) => {
+                let slot = s()?.slots[i].context("快捷栏没有目标设备")?;
+                self.since = s()?.tick;
+                self.next(Selected(i), key(Key::Digit(slot + 1)))
+            }
+            Selected(i) => {
+                let a = s()?;
+                if a.tick <= self.since || a.selected != Some(ITEMS[i]) {
+                    return Ok(None);
+                }
+                ensure!(Some(a.slot) == a.slots[i]);
+                match i {
+                    0 => self.next(Diameter, key(Key::B)),
+                    1 => {
+                        self.search = 0;
+                        self.stage = Search(1);
+                        Ok(None)
+                    }
+                    2 => self.next(Applied, key(Key::B)),
+                    _ => unreachable!(),
+                }
+            }
+            Diameter => {
+                ensure!(l.panel == Panel::Build && l.has("建造规格"));
+                self.click(l, "直径+", Height)
+            }
+            Height => self.click(l, "高度+", Spec),
+            Spec => {
+                ensure!(l.has("capacity") && l.has("3") && l.has("4"));
+                if !self.snapshot(1, frame)? {
+                    return Ok(None);
+                }
+                self.click(l, "应用并预览", CaptureBuild)
+            }
+            Search(i) => self.search_site(i, s()?, frame, d),
+            Placed(i) => {
+                let a = s()?;
+                let Some(dev) = [a.tank, a.pump][i] else {
+                    return Ok(None);
+                };
+                ensure!(Some(dev.origin) == self.origin);
+                if a.counts[i] != 1 || a.tick < self.since + 7 || d.devices != i + 1 {
+                    return Ok(None);
+                }
+                ensure!(a.inventory == self.inventory + 1 && d.solid > 0);
+                if i == 0 {
+                    let at = d.meter.context("储罐没有仪表")?;
+                    self.next(Meter, Batch::Aim(aim_beside(at, a.position)))
+                } else {
+                    ensure!(!dev.running);
+                    self.pump = Some(dev);
+                    self.next(Pump, Batch::Aim(dev.origin.map(|n| n as f32 + 0.5)))
+                }
+            }
+            Meter => {
+                let a = s()?;
+                let tank = a.tank.context("储罐消失")?;
+                ensure!(a.target == Some(tank.id) && l.has("inspect"));
+                if a.readings["liquid_m3"].is_null() || a.readings["pressure_pa"].is_null() {
+                    return Ok(None);
+                }
+                ensure!(d.devices == 1 && d.labels == d.rows.len() && d.readable());
+                ensure!(d.matches_tank(tank.id, &a.readings));
+                if !self.snapshot(4, frame)? {
+                    return Ok(None);
+                }
+                self.next(Inspect, key(Key::E))
+            }
+            Inspect => {
+                ensure!(l.panel == Panel::Inspection && l.has("liquid") && l.has("pressure"));
+                ensure!(s()?.inspecting == Some(s()?.tank.context("缺少储罐")?.id));
+                if !self.snapshot(5, frame)? {
+                    return Ok(None);
+                }
+                self.next(CapturePump, key(Key::Escape))
+            }
+            Pump => {
+                ensure!(s()?.target == Some(self.pump.context("缺少泵")?.id) && l.has("inspect"));
+                self.next(Toggle, key(Key::E))
+            }
+            Toggle => {
+                ensure!(l.panel == Panel::Inspection && s()?.inspecting == self.pump.map(|p| p.id));
+                self.click(l, "启动泵", Control)
+            }
+            Control => {
+                let a = s()?;
+                if !a.confirmed {
+                    return Ok(None);
+                }
+                let pump = a.pump.context("缺少新泵")?;
+                ensure!(
+                    pump.started(self.pump.context("缺少原泵")?) && a.inspecting == Some(pump.id)
+                );
+                ensure!(l.has("confirmed") && l.has("停止泵"));
+                if !self.snapshot(6, frame)? {
+                    return Ok(None);
+                }
+                self.next(CaptureDesign, key(Key::Escape))
+            }
+            Design => self.next(Calculate, key(Key::J)),
+            Calculate => {
+                ensure!(l.panel == Panel::Design && s()?.design["spec"]["trays"] == 6);
+                self.click(l, "计算设计", Report)
+            }
+            Report => {
+                let a = s()?;
+                if !a.solved {
+                    ensure!(matches!(
+                        a.report["phase"].as_str(),
+                        Some("Queued" | "Running")
+                    ));
+                    return Ok(None);
+                }
+                ensure!(l.has("matched"));
+                if !self.snapshot(7, frame)? {
+                    return Ok(None);
+                }
+                self.design = a.design.clone();
+                self.revision.clone_from(&a.revision);
+                self.stage = Save;
+                Ok(None)
+            }
+            Save => self.click(l, "保存设计", Saved),
+            Saved => {
+                if !l.has("saved") {
+                    return Ok(None);
+                }
+                ensure!(s()?.design == self.design && s()?.revision == self.revision);
+                ensure!(self.file == self.design);
+                self.click(l, "板数+", Changed)
+            }
+            Changed => {
+                let a = s()?;
+                ensure!(a.design["spec"]["trays"] == 7 && a.revision != self.revision);
+                self.changed.clone_from(&a.revision);
+                self.click(l, "导入设计", Imported)
+            }
+            Imported => {
+                if !l.has("imported") {
+                    return Ok(None);
+                }
+                let a = s()?;
+                ensure!(a.revision != self.changed && a.revision != self.revision);
+                ensure!(a.design == self.design && a.column.is_null());
+                self.click(l, "用于建造", Frozen)
+            }
+            Frozen => {
+                ensure!(l.has("frozen") && s()?.column == self.design);
+                self.next(CaptureTower, key(Key::Escape))
+            }
+            Applied => {
+                ensure!(l.panel == Panel::Build && l.has("tower") && l.has("导入塔体设计"));
+                ensure!(s()?.column == self.design);
+                if !self.snapshot(8, frame)? {
+                    return Ok(None);
+                }
+                self.next(CapturePause, key(Key::Escape))
+            }
+            Background => self.next(
+                Pause,
+                Batch::Aim(aim_beside(d.meter.context("缺少背景仪表")?, s()?.position)),
+            ),
+            Pause => {
+                if l.panel == Panel::None {
+                    ensure!(d.readable());
+                    return self.next(Pause, key(Key::Escape));
+                }
+                ensure!(l.panel == Panel::Pause && l.has("游戏菜单") && d.readable());
+                if !self.snapshot(9, frame)? {
+                    return Ok(None);
+                }
+                self.click(l, "设置", Settings)
+            }
+            Settings => {
+                ensure!(l.panel == Panel::Settings && l.has("设置") && d.readable());
+                if !self.snapshot(10, frame)? {
+                    return Ok(None);
+                }
+                self.next(Home, key(Key::Escape))
+            }
+            Home => {
+                if l.panel == Panel::Settings && page.after == Panel::Pause {
+                    return Ok(None);
+                }
+                ensure!(l.panel == Panel::Pause && l.has("游戏菜单"));
+                self.click(l, "返回主菜单", Stop)
+            }
+            Stop => {
+                if frame.flow == Flow::Stopping {
+                    return Ok(None);
+                }
+                ensure!(frame.flow == Flow::Home && page.after == Panel::Home);
+                self.stops += 1;
+                self.stage = if self.stops == 1 { Single } else { Exit };
+                Ok(None)
+            }
+            Exit => self.click(l, "退出游戏", Done),
+            Done => anyhow::bail!("退出后仍呈现"),
+        }
+    }
+}
+
+// 将仪表留在准星右侧，避免 HUD 遮住读数。偏移按眼位与表座的水平距离缩放。
+fn aim_beside(mut at: [f32; 3], [x, _, z]: [f32; 3]) -> [f32; 3] {
+    at[0] += (0.38 * (x - at[0]).hypot(z - at[2])).clamp(0.24, 0.48);
+    at
+}
+
+/// 罐表座在圆筒偏右的 -Z 面。只筛选方位，实际瞄准点取自本帧渲染器。
+pub(super) fn site(i: usize, position: [f32; 3], origin: [i32; 3]) -> bool {
+    let [x, y, z] = position;
+    let [a, b, c] = origin.map(|v| v as f32);
+    if b != y.floor() {
+        return false;
+    }
+    if i == 1 {
+        return c < z.floor() && (a + 0.5 - x).hypot(c + 0.5 - z) <= 3.5;
+    }
+    let dx = x - (a + 1.98);
+    let dz = z - (c + 0.21);
+    let distance = dx.hypot(dz);
+    (0.55..=2.7).contains(&distance) && dx * 0.35 - dz * 0.937 > distance * 0.76
+}

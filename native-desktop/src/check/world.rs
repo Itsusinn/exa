@@ -15,7 +15,7 @@ use exa_native_client::{
     input::{Mode, Panel},
     Flow,
 };
-use guard::Guard;
+pub(super) use guard::Guard;
 pub(crate) use layout::Layout;
 use layout::Target;
 use menu::input::NoPointer;
@@ -116,7 +116,7 @@ impl Driver {
 
 impl Check {
     pub fn is_world(&self) -> bool {
-        self.world.is_some()
+        self.world.is_some() || self.industry.is_some()
     }
 
     pub fn world_report(&mut self, c: &Controls, report: &mut Value) -> Result<()> {
@@ -128,6 +128,9 @@ impl Check {
 
     /// 故障后仍由宿主正常 tick 到停服。这里只保留阶段和清理状态，不写原始错误或身份。
     pub fn world_failed(&mut self, c: &Controls, count: u64) {
+        if self.industry.is_some() {
+            return self.industry_failed(c, count);
+        }
         let Some(driver) = &self.world else { return };
         if driver.guard.verify(true).is_err() {
             return;
@@ -151,6 +154,9 @@ impl Check {
         ui: Overlay,
         count: u64,
     ) -> Result<bool> {
+        if self.industry.is_some() {
+            return self.industry_presented(window, c, frame, ui, count);
+        }
         let driver = self.world.as_mut().context("缺少世界驱动")?;
         let stage = driver.route.stage;
         let action = driver.check_action(c, &ui)?;

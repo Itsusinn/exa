@@ -1,4 +1,5 @@
 //! 仅 window-check 构建。虚拟事件从同一 Controls 入口进入，不写系统输入队列。
+pub(crate) mod industry;
 pub(crate) mod menu;
 pub(crate) mod world;
 
@@ -42,6 +43,7 @@ pub struct Check {
     stage: Stage,
     menu: Option<menu::Driver>,
     world: Option<world::Driver>,
+    industry: Option<industry::Driver>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -49,6 +51,20 @@ enum Profile {
     Demo,
     Menu,
     World,
+    Industry,
+}
+
+fn select_profile(
+    menu: Option<&std::ffi::OsStr>,
+    world: Option<&std::ffi::OsStr>,
+    industry: Option<&std::ffi::OsStr>,
+    args: &[std::ffi::OsString],
+) -> Result<Profile> {
+    if let Some(value) = industry {
+        ensure!(menu.is_none() && world.is_none() && value == "1" && args.is_empty());
+        return Ok(Profile::Industry);
+    }
+    profile(menu, world, args)
 }
 
 fn profile(
@@ -68,13 +84,17 @@ impl Check {
     pub fn open(start: Instant) -> Result<Self> {
         let path = env::var_os("EXA_R10_WINDOW_CHECK").context("验收需要独立输出目录")?;
         let desktop = isolation::verify()?;
-        let mode = profile(
+        let mode = select_profile(
             env::var_os("EXA_R10_NATIVE_MENU").as_deref(),
             env::var_os("EXA_R10_NATIVE_WORLD").as_deref(),
+            env::var_os("EXA_R10_NATIVE_INDUSTRY").as_deref(),
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
         let world = (mode == Profile::World)
             .then(|| world::Driver::open(Path::new(&path)))
+            .transpose()?;
+        let industry = (mode == Profile::Industry)
+            .then(|| industry::Driver::open(Path::new(&path)))
             .transpose()?;
         let out = fresh_output(Path::new(&path))?;
         let menu = (mode == Profile::Menu)
@@ -85,16 +105,20 @@ impl Check {
             out,
             events,
             start,
-            deadline: start + Duration::from_secs(90),
+            deadline: start + Duration::from_secs(if industry.is_some() { 210 } else { 90 }),
             stage: Stage::First,
             menu,
             world,
+            industry,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(driver) = &self.industry {
+            return Ok(driver.startup.clone());
+        }
         if let Some(world) = &self.world {
             return Ok(world.startup.clone());
         }
@@ -142,6 +166,9 @@ impl Check {
         if let Some(world) = &mut self.world {
             world.account(row.len())?;
         }
+        if let Some(driver) = &mut self.industry {
+            driver.account(row.len())?;
+        }
         writeln!(self.events, "{row}")?;
         Ok(())
     }
@@ -149,6 +176,7 @@ impl Check {
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
             Some(menu) => menu.shot(size)?,
+            None if self.industry.is_some() => self.industry.as_ref()?.shot()?,
             None if self.is_world() => self.world.as_ref()?.shot()?,
             None => match self.stage {
                 Stage::First => "before.png",
@@ -261,9 +289,27 @@ impl Check {
             menu.report(controls, &self.out, &mut report)?;
         }
         self.world_report(controls, &mut report)?;
+        if let Some(driver) = &mut self.industry {
+            driver.report(controls, &mut report)?;
+        }
         self.log(report.clone())?;
         serde_json::to_writer_pretty(File::create_new(self.out.join("result.json"))?, &report)?;
         Ok(())
+    }
+}
+
+#[test]
+fn industry_requires_an_exclusive_argument_free_launch() {
+    let one = Some("1".as_ref());
+    assert_eq!(
+        select_profile(None, None, one, &[]).unwrap(),
+        Profile::Industry
+    );
+    assert!(select_profile(one, None, one, &[]).is_err());
+    assert!(select_profile(None, one, one, &[]).is_err());
+    assert!(select_profile(None, None, Some("0".as_ref()), &[]).is_err());
+    for arg in ["--demo", "--singleplayer", "--connect"] {
+        assert!(select_profile(None, None, one, &[arg.into()]).is_err());
     }
 }
 

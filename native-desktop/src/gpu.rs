@@ -316,6 +316,20 @@ impl Graphics {
                 mesh: &mut self.labels,
             },
         )?;
+        #[cfg(feature = "window-check")]
+        let ui = {
+            let mut ui = ui;
+            if std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
+                ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
+                ui.drawing = crate::check::industry::Drawing::read(
+                    &self.renderer,
+                    industrial.as_ref(),
+                    &self.labels,
+                    ui.glyph_quads,
+                )?;
+            }
+            ui
+        };
         let copy = if let Some(shot) = shot {
             if let Some((work, encoded)) = industrial {
                 let labels: usize = self

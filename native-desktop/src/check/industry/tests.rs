@@ -1,0 +1,351 @@
+//! CPU 反例。菜单真点击在启动动作交给控制器之前停止，不连接、不创建 GPU。
+use super::{authority::Device, input::permitted, route::site, *};
+use crate::{check::menu, ui::Status};
+use exa_desktop::Scene;
+use exa_native_client::{
+    input::{Capture, Key, Panel},
+    settings::Mode as Launch,
+    Controller,
+};
+use exa_native_ui::Action;
+use std::{
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn isolated() -> Result<PathBuf> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .join(format!("m8h1-menu-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root)?;
+    Ok(root)
+}
+
+#[test]
+fn require_separate_percentage_volume_and_pressure_on_same_tank() {
+    let readings = json!({"liquid_m3":[0.,24.125],"pressure_pa":101000.});
+    let mut drawing = Drawing {
+        rows: vec![
+            json!([3, "Tag", "TK  常压罐  #3"]),
+            json!([3, "Quantity", "液量  0.0%"]),
+            json!([3, "Volume", "0.000 / 24.125 m³"]),
+            json!([3, "Pressure", "绝压  101.00 kPa"]),
+        ],
+        ..Drawing::default()
+    };
+    assert!(drawing.matches_tank(3, &readings));
+    assert!(!drawing.matches_tank(4, &readings));
+    for index in 0..4 {
+        let row = drawing.rows.remove(index);
+        assert!(!drawing.matches_tank(3, &readings));
+        drawing.rows.insert(index, row);
+    }
+    drawing.rows[1][1] = json!("Volume");
+    drawing.rows[2][1] = json!("Quantity");
+    assert!(!drawing.matches_tank(3, &readings));
+    drawing.rows.remove(2);
+    drawing.rows[1] = json!([3, "Quantity", "液量  0.000 / 24.125 m³"]);
+    assert!(!drawing.matches_tank(3, &readings));
+}
+
+#[test]
+fn aim_uses_actual_eye_wraps_yaw_and_limits_pitch() -> Result<()> {
+    use exa_native_client::{controller::Camera, input::View};
+    let mut camera = Camera {
+        eye: [-12.5, 72.125, 21.],
+        view: View {
+            yaw: 5.75,
+            pitch: -0.32,
+        },
+        fov_degrees: 80.,
+    };
+    let point = [-12.51, 67., 21.];
+    let [dx, dy] = input::motion(camera, point, 1.)?;
+    assert!((5.75 + dx * 0.0025 + std::f64::consts::FRAC_PI_2).abs() < 1e-5);
+    assert!(-0.32 - dy * 0.0025 < -1.45);
+    assert!(!input::aimed(camera, point));
+    camera.view.yaw = 1.5 * std::f32::consts::PI;
+    camera.view.pitch = -1.45;
+    assert!(input::aimed(camera, point));
+    assert!(input::motion(camera, camera.eye, 1.).is_err());
+    assert!(input::motion(camera, point, 1.2).is_err());
+    assert!(input::motion(camera, [f32::NAN; 3], 1.).is_err());
+    camera.view.yaw = f32::INFINITY;
+    assert!(input::motion(camera, point, 1.).is_err());
+    Ok(())
+}
+
+#[test]
+fn production_menu_stops_before_sandbox_launch() -> Result<()> {
+    for dpi in [1., 1.25] {
+        let dir = isolated()?;
+        let start = menu::startup(&dir)?;
+        ensure!(start.paths.world(false) == dir.join("world3d.bin"));
+        let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
+        ensure!(game.set_identity_path(dir.join("client.uuid")));
+        let mut ui = Status::new(&start, file, Mode::Virtual);
+        ui.install_for_layout_test();
+        let mut c = Controls::new(game, Mode::Virtual, ui);
+        let mut keys = Keys::default();
+        let mut route = Route::default();
+        let frame = Presented {
+            size: [1280, 800],
+            flow: Flow::Home,
+            saved: false,
+            solid: 0,
+            scene: Scene::default(),
+            landscape_seconds: None,
+        };
+        let mut clicks = vec![];
+        let mut intercepted = false;
+        for _ in 0..24 {
+            let panel = c.ui.check_panel();
+            let mut out = c.ui.run(&c.game.frame(), frame.size, dpi);
+            out.full.textures_delta.clear();
+            let layout = Layout::inspect(&out, panel, false, true);
+            let action = route.action(&start, out.action.as_ref(), "None", panel)?;
+            if out.action.is_some() {
+                ensure!(action == "StartSandbox" && clicks == ["单人游戏", "沙盒世界"]);
+                intercepted = true;
+                break;
+            }
+            ensure!(!c.finish_ui(out, true, None, &NoPointer));
+            if let Some(batch) = route.advance(Page {
+                frame: &frame,
+                layout: &layout,
+                drawing: &Drawing::default(),
+                surface_ready: false,
+                after: c.ui.check_panel(),
+                after_consumes: c.ui.consumes(),
+                capture: c.game.capture(),
+                sample: None,
+            })? {
+                if let input::Batch::Down(label, _) = batch {
+                    clicks.push(label);
+                }
+                batch.send(&mut c, &mut keys, dpi)?;
+            }
+        }
+        ensure!(intercepted && !c.game.frame().local_running && !c.game.frame().connected);
+        ensure!(fs::read_dir(dir)?.count() == 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_unrequested_actions_and_path_substitution() -> Result<()> {
+    let start = menu::startup(&isolated()?)?;
+    let mut route = Route::default();
+    let mut expected = start.clone();
+    expected.launch.mode = Launch::Sandbox;
+    let launch = |s| Action::Start(Box::new(s));
+    let check =
+        |r: &Route, action: Action| r.action(&start, Some(&action), "None", Panel::SinglePlayer);
+    assert!(check(&route, launch(expected.clone())).is_err());
+    route.stage = Stage::Enter;
+    route.click = Some(Click::Up("沙盒世界"));
+    assert!(check(&route, launch(expected.clone())).is_ok());
+    for mode in [
+        Launch::Demo,
+        Launch::Multiplayer,
+        Launch::Survival,
+        Launch::Menu,
+    ] {
+        let mut wrong = expected.clone();
+        wrong.launch.mode = mode;
+        assert!(check(&route, launch(wrong)).is_err());
+    }
+    expected.paths.save_override = None;
+    assert!(check(&route, launch(expected)).is_err());
+    assert!(check(&route, Action::RequestExit).is_err());
+    route.click = Some(Click::Up("保存设计"));
+    assert!(route.action(&start, None, "Design", Panel::Design).is_err());
+    route.stage = Stage::Saved;
+    assert!(route.action(&start, None, "Design", Panel::Design).is_ok());
+    assert!(route
+        .action(&start, None, "Design", Panel::Inspection)
+        .is_err());
+    route.click = None;
+    for request in ["Build", "Design", "Inspection", "Hud", "Items"] {
+        assert!(route.action(&start, None, request, Panel::None).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_stale_or_unarmed_readback_and_unready_surface() {
+    let mut route = Route::default();
+    let mut frame = Presented {
+        size: [1280, 800],
+        flow: Flow::World,
+        saved: true,
+        solid: 1,
+        scene: Scene {
+            columns: 49,
+            current: 392,
+            pending: 0,
+        },
+        landscape_seconds: None,
+    };
+    let sample = Sample {
+        ack: 1,
+        tick: 8,
+        ..Sample::default()
+    };
+    let check = |r: &mut Route, f: &Presented, ready| {
+        r.advance(Page {
+            frame: f,
+            layout: &Layout::default(),
+            drawing: &Drawing::default(),
+            surface_ready: ready,
+            after: Panel::None,
+            after_consumes: false,
+            capture: Capture::Free,
+            sample: Some(sample.clone()),
+        })
+    };
+    route.stage = Stage::Enter;
+    assert!(check(&mut route, &frame, true).is_err());
+    route.shot = Some("hud.png");
+    assert!(check(&mut route, &frame, false).is_err());
+    route.stage = Stage::Control;
+    let mut stale = sample.clone();
+    stale.tick += 1;
+    route.live = Some(stale);
+    frame.saved = false;
+    assert!(check(&mut route, &frame, true).is_err());
+}
+
+#[test]
+fn release_waits_for_the_first_unblocked_layout_after_escape_or_apply() -> Result<()> {
+    use Stage::*;
+    let frame = Presented {
+        size: [1280, 800],
+        flow: Flow::World,
+        saved: false,
+        solid: 1,
+        scene: Scene::default(),
+        landscape_seconds: None,
+    };
+    let step = |r: &mut Route, layout: &Layout, after, capture, after_consumes| {
+        r.advance(Page {
+            frame: &frame,
+            layout,
+            drawing: &Drawing::default(),
+            surface_ready: true,
+            after,
+            after_consumes,
+            capture,
+            sample: None,
+        })
+    };
+    let free = Capture::Free;
+    let blocked = Layout::free_view(true);
+    let ready = Layout::free_view(false);
+    for (stage, panel, next) in [
+        (CaptureTank, Panel::Journal, Select(0)),
+        (CaptureBuild, Panel::Build, Search(0)),
+        (CapturePump, Panel::Inspection, Select(1)),
+        (CaptureDesign, Panel::Inspection, Design),
+        (CaptureTower, Panel::Design, Select(2)),
+        (CapturePause, Panel::Build, Background),
+    ] {
+        let mut route = Route::default();
+        route.stage = stage;
+        let mut old = Layout::default();
+        old.panel = panel;
+        if stage == CaptureBuild {
+            route.click = Some(Click::Up("应用并预览"));
+        }
+        assert!(step(&mut route, &old, Panel::None, free, true)?.is_none());
+        for consumes in [true, false] {
+            assert!(step(&mut route, &blocked, Panel::None, free, consumes)?.is_none());
+            assert_eq!(route.stage, stage);
+            assert!(route.click.is_none() && route.shot.is_none());
+        }
+        assert!(step(&mut route, &blocked, panel, free, false).is_err());
+        assert!(step(&mut route, &blocked, Panel::None, Capture::Captured, false).is_err());
+        assert!(step(&mut route, &ready, Panel::None, free, true).is_err());
+        assert!(step(&mut route, &Layout::default(), Panel::None, free, false).is_err());
+        assert!(matches!(
+            step(&mut route, &ready, Panel::None, free, false)?,
+            Some(input::Batch::Hover("视角", [640., 400.]))
+        ));
+        assert_eq!(route.stage, next);
+        assert!(step(&mut route, &blocked, Panel::None, free, false).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_unfocused_controls_bad_sites_and_offscreen_labels() {
+    assert!(permitted(Key::B, Panel::None, Capture::Captured));
+    assert!(!permitted(Key::B, Panel::None, Capture::Free));
+    assert!(!permitted(Key::Digit(0), Panel::None, Capture::Captured));
+    assert!(!permitted(Key::E, Panel::Journal, Capture::Free));
+    assert!(!permitted(Key::Enter, Panel::Home, Capture::Free));
+    assert!(Layout::default().pixel("沙盒世界").is_err());
+    let eye = [-0.5, 64., -0.5];
+    assert!(site(0, eye, [-3, 64, 1]));
+    assert!(!site(0, eye, [-3, 64, -4]));
+    assert!(!site(0, eye, [-3, 67, 1]));
+    assert!(!site(1, eye, [0, 64, 2]));
+    let mut drawing = Drawing {
+        glyphs: 22,
+        labels: 5,
+        bounds: Some([-1., 200., 120., 320.]),
+        ..Drawing::default()
+    };
+    assert!(!drawing.readable());
+    drawing.bounds = Some([10., 200., 120., 320.]);
+    assert!(drawing.readable());
+    drawing.glyphs = 0;
+    assert!(!drawing.readable());
+}
+
+#[test]
+fn require_revised_same_pump_and_fresh_source_on_reopen() -> Result<()> {
+    let pump = Device {
+        id: 2,
+        revision: 4,
+        origin: [-3, 40, 1],
+        size: None,
+        running: false,
+    };
+    let on = Device {
+        revision: 5,
+        running: true,
+        ..pump
+    };
+    assert!(on.started(pump));
+    assert!(!Device { id: 3, ..on }.started(pump));
+    assert!(!Device { revision: 4, ..on }.started(pump));
+    let first = Sample {
+        generation: 1,
+        source: 1,
+        tick: 120,
+        ack: 12,
+        counts: [1; 3],
+        tank: Some(Device {
+            id: 1,
+            size: Some([3, 4]),
+            ..pump
+        }),
+        pump: Some(on),
+        ..Sample::default()
+    };
+    let mut after = first.clone();
+    after.generation += 1;
+    assert!(after.reopened(&first).is_err());
+    after.source += 1;
+    after.reopened(&first)?;
+    assert!(after.follows(&first).is_err());
+    after.pump = Some(pump);
+    assert!(after.reopened(&first).is_err());
+    after.pump = Some(on);
+    after.tank.as_mut().unwrap().size = Some([2, 3]);
+    assert!(after.reopened(&first).is_err());
+    Ok(())
+}

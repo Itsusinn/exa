@@ -53,7 +53,10 @@ const FILES: [(&str, &str); 5] = [
     ("EXA_COLUMN_DESIGN_PATH", "column-design.json"),
 ];
 
-fn allowed(key: &str) -> bool {
+fn allowed(key: &str, industry: bool) -> bool {
+    if matches!(key, "EXA_R10_NATIVE_WORLD" | "EXA_R10_NATIVE_INDUSTRY") {
+        return industry == (key == "EXA_R10_NATIVE_INDUSTRY");
+    }
     DIRS.contains(&key)
         || FILES.iter().any(|(k, _)| key == *k)
         || matches!(
@@ -63,7 +66,6 @@ fn allowed(key: &str) -> bool {
                 | "EXA_R10_ADAPTER"
                 | "EXA_R10_DESKTOP"
                 | "EXA_R10_WINDOW_CHECK"
-                | "EXA_R10_NATIVE_WORLD"
         )
 }
 
@@ -75,13 +77,14 @@ fn run_dir<'a>(target: &Path, out: &'a Path) -> Result<&'a Path> {
     Ok(run)
 }
 
-fn check_user(user: &Path, fresh: bool) -> Result<()> {
+fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
     check_tree(user, 0, &mut 16384)?;
     for item in fs::read_dir(user)? {
         let name = item?.file_name();
         let name = name.to_str().context("用户目录文件名无效")?;
         ensure!(
             name == ".cache"
+                || industry && !fresh && name == "column-design.json"
                 || !fresh
                     && matches!(
                         name,
@@ -101,7 +104,8 @@ fn check_user(user: &Path, fresh: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) struct Guard {
+pub(in crate::check) struct Guard {
+    industry: bool,
     out: PathBuf,
     user: PathBuf,
     identity: Option<Vec<u8>>,
@@ -110,6 +114,14 @@ pub(super) struct Guard {
 
 impl Guard {
     pub fn open(out: &Path) -> Result<Self> {
+        Self::open_mode(out, false)
+    }
+
+    pub fn open_industry(out: &Path) -> Result<Self> {
+        Self::open_mode(out, true)
+    }
+
+    fn open_mode(out: &Path, industry: bool) -> Result<Self> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let target = repo.join("target");
         let run = run_dir(&target, out)?;
@@ -125,12 +137,16 @@ impl Guard {
             local(&exe)?.is_file() && env::current_exe()?.canonicalize()? == exe.canonicalize()?
         );
         for (key, _) in env::vars_os() {
-            ensure!(key.to_str().is_some_and(allowed), "意外的启动环境变量");
+            ensure!(
+                key.to_str().is_some_and(|k| allowed(k, industry)),
+                "意外的启动环境变量"
+            );
         }
         let root = PathBuf::from(env::var_os("SYSTEMROOT").context("缺少系统目录")?);
         ensure!(root.is_absolute() && env::var_os("WINDIR").as_deref() == Some(root.as_os_str()));
         ensure!(local(&root)?.is_dir());
         let guard = Self {
+            industry,
             user: run.join("user"),
             out: out.to_owned(),
             identity: None,
@@ -146,7 +162,7 @@ impl Guard {
 
     pub fn startup(&self) -> Result<Startup> {
         let start = menu::startup(&self.user)?;
-        ensure!(start.paths.world(true) == self.user.join("world3d.bin"));
+        ensure!(start.paths.world(!self.industry) == self.user.join("world3d.bin"));
         Ok(start)
     }
 
@@ -187,7 +203,9 @@ impl Guard {
                 Ok(meta) => {
                     no_redirect(&meta)?;
                     ensure!(
-                        meta.is_file() && matches!(name, "world3d.bin" | "client.uuid"),
+                        meta.is_file()
+                            && (matches!(name, "world3d.bin" | "client.uuid")
+                                || self.industry && name == "column-design.json"),
                         "意外文件 {name}"
                     );
                 }
@@ -195,8 +213,14 @@ impl Guard {
                 Err(error) => return Err(error.into()),
             }
         }
+        let (required, forbidden) = if self.industry {
+            ("EXA_R10_NATIVE_INDUSTRY", "EXA_R10_NATIVE_WORLD")
+        } else {
+            ("EXA_R10_NATIVE_WORLD", "EXA_R10_NATIVE_INDUSTRY")
+        };
         ensure!(
-            env::var("EXA_R10_NATIVE_WORLD")? == "1"
+            env::var(required)? == "1"
+                && env::var_os(forbidden).is_none()
                 && env::var_os("EXA_R10_NATIVE_MENU").is_none()
         );
         ensure!(env::var("EXA_R10_ADAPTER")? == "AMD Radeon RX 7900 XTX");
@@ -209,7 +233,7 @@ impl Guard {
     /// 只在启动、停服和退出边界遍历，避免每帧遍历区块目录。
     pub fn boundary(&self, fresh: bool) -> Result<()> {
         self.verify(true)?;
-        check_user(&self.user, fresh)
+        check_user(&self.user, fresh, self.industry)
     }
 
     pub fn identity(&mut self) -> Result<()> {
@@ -273,7 +297,8 @@ mod tests {
         for name in ["client.uuid", "cert.der", "world3d.bin", "world3d.players"] {
             let user = super::super::tests::user();
             fs::write(user.join(name), [])?;
-            ensure!(check_user(&user, true).is_err());
+            ensure!(check_user(&user, true, false).is_err());
+            ensure!(check_user(&user, true, true).is_err());
         }
         Ok(())
     }
@@ -287,9 +312,27 @@ mod tests {
             "EXA_SEED",
             "PATH",
         ] {
-            assert!(!allowed(k));
+            assert!(!allowed(k, false) && !allowed(k, true));
         }
-        assert!(allowed("EXA_R10_NATIVE_WORLD"));
-        assert!(allowed("EXA_SAVE_PATH"));
+        assert!(allowed("EXA_R10_NATIVE_WORLD", false));
+        assert!(!allowed("EXA_R10_NATIVE_WORLD", true));
+        assert!(allowed("EXA_R10_NATIVE_INDUSTRY", true));
+        assert!(!allowed("EXA_R10_NATIVE_INDUSTRY", false));
+        assert!(allowed("EXA_SAVE_PATH", false));
+    }
+
+    #[test]
+    fn only_industry_accepts_a_completed_design_after_startup() -> Result<()> {
+        let user = super::super::tests::user();
+        fs::write(user.join("column-design.json"), [])?;
+        ensure!(check_user(&user, true, true).is_err());
+        ensure!(check_user(&user, false, false).is_err());
+        check_user(&user, false, true)?;
+        fs::write(user.join(".column-1-1.tmp"), [])?;
+        ensure!(check_user(&user, false, true).is_err());
+        let user = super::super::tests::user();
+        fs::write(user.join("cert.der"), [])?;
+        ensure!(check_user(&user, false, true).is_err());
+        Ok(())
     }
 }

@@ -22,6 +22,26 @@ pub(crate) struct Overlay {
     pub world: crate::check::world::Layout,
     #[cfg(feature = "window-check")]
     pub hud_request: bool,
+    #[cfg(feature = "window-check")]
+    pub industry: crate::check::industry::Layout,
+    #[cfg(feature = "window-check")]
+    pub drawing: crate::check::industry::Drawing,
+    #[cfg(feature = "window-check")]
+    pub surface_ready: bool,
+}
+
+#[cfg(feature = "window-check")]
+impl Overlay {
+    pub fn check_request(&self) -> &'static str {
+        match self.request.as_ref() {
+            None => "None",
+            Some(Request::Hud(_)) => "Hud",
+            Some(Request::Build(..)) => "Build",
+            Some(Request::Inspection(_)) => "Inspection",
+            Some(Request::Design(_)) => "Design",
+            Some(_) => "Other",
+        }
+    }
 }
 
 impl Status {
@@ -67,6 +87,8 @@ impl Status {
             consumes,
             game.frame().world.player_id,
         );
+        #[cfg(feature = "window-check")]
+        let industry = crate::check::industry::Layout::inspect(&output, panel, editing, consumes);
         let glyph_quads = if let Some(depth) = labels.depth {
             painter.paint_with_world(
                 &self.context,
@@ -82,6 +104,12 @@ impl Status {
         };
         Ok(Overlay {
             glyph_quads,
+            #[cfg(feature = "window-check")]
+            industry,
+            #[cfg(feature = "window-check")]
+            drawing: Default::default(),
+            #[cfg(feature = "window-check")]
+            surface_ready: false,
             #[cfg(feature = "window-check")]
             hud_request: matches!(&request, Some(Request::Hud(_))),
             #[cfg(feature = "window-check")]
