@@ -75,7 +75,7 @@ let changes = display.sync(Snapshot {
 assert_eq!(display.wanted(), &d.desired);
 assert_eq!(display.leaves(), &d.leaves);
 assert_eq!(display.roots(), &d.roots.iter().copied().collect());
-// 先处理 changes，再派发新任务。
+// Process changes before dispatching new tasks.
 far.set_fallback_columns(display.fallback_priority().into_iter());
 let near_jobs: Vec<_> = display.pending_near().collect();
 ```
@@ -93,11 +93,11 @@ if let Some(result) = scene.take_distant(&mut far) {
     match display.stage(ticket, result.mesh.vertices.len()) {
         Ok(()) => { cpu_meshes.insert(ticket, result.mesh); }
         Err(exa_render_replay::coverage::StageError::OverBudget) => panic!("mesh budget"),
-        Err(_) => {} // 丢弃重复或过期的这份结果，不删除同键的有效资源
+        Err(_) => {} // Discard stale or duplicate results without removing the current resource for this key.
     }
 }
 let batch = display.uploads(2);
-// 宿主根据 batch.tickets 准备资源。completed 只含实际完成的票据。
+// Prepare resources for batch.tickets. Include only finished tickets in completed.
 let delta = display.complete(completed, now_ms);
 let draw: Vec<_> = display.visible().map(|r| r.ticket).collect();
 let report = display.report(Work {

@@ -14,7 +14,7 @@
 ```powershell
 $env:EXA_R10_INDUSTRY_ID = $id
 cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::industry::tests::review_captured_industry -- --exact --ignored --test-threads=1 --nocapture
-if ($LASTEXITCODE) { throw '工业实录复核失败' }
+if ($LASTEXITCODE) { throw 'Industrial capture review failed' }
 ```
 
 ## 逐图核对

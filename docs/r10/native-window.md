@@ -17,28 +17,28 @@ $ErrorActionPreference = 'Stop'
 $env:RUSTC_WRAPPER = ''
 $env:CARGO_NET_OFFLINE = 'true'
 if (!(Test-Path target)) { $null = New-Item -ItemType Directory -Path target }
-if ((Get-Item target).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '拒绝重定向的 target' }
+if ((Get-Item target).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected target directory rejected' }
 $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
 $env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
 $id = [guid]::NewGuid().ToString('N')
 $run = Join-Path $env:CARGO_TARGET_DIR "r10-native-$id"
-if ((Test-Path $run) -or (Test-Path "$run.build.json")) { throw '需要新标识' }
+if ((Test-Path $run) -or (Test-Path "$run.build.json")) { throw 'Use a new run ID' }
 $d = (New-Item -ItemType Directory -Path "$run.logs").FullName
 $env:TEMP = $env:TMP = $d
 cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair
-if ($LASTEXITCODE) { throw '启动器构建失败' }
+if ($LASTEXITCODE) { throw 'Launcher build failed' }
 cargo +stable build --locked --jobs 2 -p exa-desktop --features window-check --bin exa --config profile.dev.package.exa-desktop.incremental=false --message-format=json-render-diagnostics > "$d/rebuild.jsonl" 2> "$d/rebuild.log"
-if ($LASTEXITCODE) { throw '请查阅 rebuild.log' }
+if ($LASTEXITCODE) { throw 'Check rebuild.log' }
 $records = Get-Content "$d/rebuild.jsonl" | ConvertFrom-Json
 $items = @($records | Where-Object {
     $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'exa' -and $_.executable
 })
-if ($items.Count -ne 1 -or !$records[-1].success) { throw '构建记录异常' }
+if ($items.Count -ne 1 -or !$records[-1].success) { throw 'Invalid build record' }
 $a = $items[0]
 $exe = Join-Path $env:CARGO_TARGET_DIR 'debug\exa.exe'
 if ($a.manifest_path -cne (Resolve-Path native-desktop/Cargo.toml).Path -or
     $a.executable -cne $exe -or $a.features -cnotcontains 'window-check' -or
-    $a.profile.test) { throw '构建不匹配' }
+    $a.profile.test) { throw 'Build mismatch' }
 $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 @{artifact=$a;sha256=$sha} | ConvertTo-Json -Depth 10 |
     Out-File "$run.build.json" -Encoding utf8NoBOM -NoClobber
@@ -51,7 +51,7 @@ Test-ReplayState 'before'
 try {
     "target/debug/examples/replay_pair.exe --native-window $id" > "$d/command.txt"
     & target/debug/examples/replay_pair.exe --native-window $id *> "$d/launch.log"
-    if ($LASTEXITCODE) { throw '验收失败，请检查 launch.log 和运行目录' }
+    if ($LASTEXITCODE) { throw 'Acceptance failed. Check launch.log and the run directory' }
 } finally {
     Test-ReplayState 'after'
 }

@@ -16,7 +16,7 @@ Test-ReplayState 'before'
 try {
     "target/debug/examples/replay_pair.exe --native-menu $id" > "$d/command.txt"
     & target/debug/examples/replay_pair.exe --native-menu $id *> "$d/launch.log"
-    if ($LASTEXITCODE) { throw '请检查 launch.log、stdout.log 和本轮报告' }
+    if ($LASTEXITCODE) { throw 'Check launch.log, stdout.log and the report for this run' }
 } finally {
     Test-ReplayState 'after'
 }
@@ -28,7 +28,7 @@ Get-Content "$run/native-menu.json"
 ```powershell
 $env:EXA_R10_MENU_ID = $id
 cargo +stable test --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair review_captured_pages -- --ignored --nocapture
-if ($LASTEXITCODE) { throw '实窗记录或页面交叉复核失败' }
+if ($LASTEXITCODE) { throw 'Window capture or cross-page review failed' }
 ```
 
 ## 判读

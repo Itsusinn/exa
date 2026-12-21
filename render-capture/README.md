@@ -74,7 +74,7 @@ let data = exa_render_capture::Dataset::load(dir)?;
 let mut scene = data.cursor();
 let mut playback = data.replay().playback();
 let mut far = exa_client::distant::Mesher::default();
-// 在每个 Step::Frame(frame) 里执行一次
+// Execute once per Step::Frame(frame).
 scene.advance(frame.tick)?;
 let sample = &data.index().samples[frame.tick as usize];
 let model = scene.model();
@@ -189,8 +189,8 @@ let data = exa_render_capture::Dataset::load(capture_dir)?;
 let gallery = data.load_gallery(gallery_dir)?;
 for instance in &gallery.instances {
     let mesh = &gallery.meshes[instance.mesh];
-    // 只在 frame.tick == gallery.key.tick 的展示阶段使用，平移 instance.translation。
-    // mesh.surfaces 可共用 GPU 缓冲，surface.triangles() 统一产生局部下标三元组。
+    // Apply instance.translation only during presentation when frame.tick == gallery.key.tick.
+    // Mesh surfaces can share GPU buffers. surface.triangles() yields local index triples.
 }
 ```
 

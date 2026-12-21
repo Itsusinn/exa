@@ -69,7 +69,7 @@ function Invoke-UtilityCheck($program, $arguments, $marker, [int]$v5 = 1,
             if ([DateTime]::UtcNow -gt $limit) {
                 $p.Kill($true)
                 $p.WaitForExit()
-                throw "超时 $dir"
+                throw "Timeout in $dir"
             }
         }
         $p.WaitForExit()
@@ -78,10 +78,10 @@ function Invoke-UtilityCheck($program, $arguments, $marker, [int]$v5 = 1,
         Get-Content "$dir/stdout.log" -Tail 10 | Out-Host
         Get-Content "$dir/stderr.log" -Tail 10 | Out-Host
         if ($p.ExitCode -or (Select-String "$dir/std*.log" -Pattern 'ERROR:|RESULT=FAIL|panicked at|DEVICE_LOST|device lost|leaked at exit')) {
-            throw "检查失败 $dir"
+            throw "Check failed in $dir"
         }
-        if ($marker -and @(Select-String "$dir/stdout.log" -Pattern $marker).Count -ne 1) { throw "核对终态 $dir" }
-        if ($graphics -and !(Select-String "$dir/stdout.log" -Pattern 'Forward\+')) { throw "核对渲染器 $dir" }
+        if ($marker -and @(Select-String "$dir/stdout.log" -Pattern $marker).Count -ne 1) { throw "Verify final state in $dir" }
+        if ($graphics -and !(Select-String "$dir/stdout.log" -Pattern 'Forward\+')) { throw "Check renderer in $dir" }
         $dir
     } finally {
         if ($form) { $form.Dispose() }
@@ -109,7 +109,7 @@ foreach ($case in 'industry','industry-models','industry-flow','industry-thermal
     $dir = Invoke-UtilityCheck just "godot-$case" "^GODOT_$($name)_RESULT=PASS$"
     if ($case -notin 'industry','industry-models','distillation') {
         if (!(Select-String "$dir/stdout.log" -Pattern 'test result: ok\. 1 passed; 0 failed; 0 ignored')) {
-            throw "核对配方夹具 $dir"
+            throw "Check recipe fixture in $dir"
         }
     }
 }
@@ -148,19 +148,19 @@ function Invoke-UtilityScene($test, [int]$v5 = 1, $size = '1280x800', [switch]$g
     $cmd = 'test -p exa-client --test multiplayer --jobs 2 utility::utility_bridge_fixture -- --ignored --exact --nocapture'
     $prep = Invoke-UtilityCheck cargo $cmd '^test result: ok\. 1 passed; 0 failed; 0 ignored'
     $tokens = @(Select-String "$prep/stdout.log" -Pattern '^UTILITY_FIXTURE=([0-9a-f-]{36})$')
-    if ($tokens.Count -ne 1) { throw "缺少唯一夹具 $prep" }
+    if ($tokens.Count -ne 1) { throw "Expected exactly one fixture in $prep" }
     $token = $tokens[0].Matches[0].Groups[1].Value
     $extra = @{ EXA_UTILITY_FIXTURE = $token }
     if ($test -eq 'utility_bridge') { $extra.EXA_UTILITY_EXPIRY = '1' }
     $marker = "GODOT_$($test.ToUpperInvariant())_RESULT=PASS$"
     $dir = Invoke-UtilityCheck $g "--script res://tests/$test.gd" $marker $v5 $size -graphics:$graphics -extra $extra
     if ($test -eq 'utility_bridge' -and !(Select-String "$dir/stdout.log" -Pattern '^PASS 60 second expiry$')) {
-        throw "未验证过期 $dir"
+        throw "Expiration not verified in $dir"
     }
     if ($test -in 'utility_ui','utility_bridge') {
         $receipts = @(Select-String "$dir/stdout.log" -Pattern '^RECEIPT ')
         if ($receipts.Count -ne 8 -or ($receipts.Line -notmatch '"state": "finished".*"success": true')) {
-            throw "核对回执 $dir"
+            throw "Check receipts in $dir"
         }
         $receipts.Line
     }
@@ -206,12 +206,12 @@ $manifest = [IO.Path]::GetFullPath(($pointer -replace '^\\\\\?\\',''))
 $emitted = @(Select-String "$industry/stdout.log" -Pattern 'INDUSTRY_FLOW_FIXTURE=(.+)$')
 if ($emitted.Count -ne 1 -or
         [IO.Path]::GetFullPath(($emitted[0].Matches[0].Groups[1].Value -replace '^\\\\\?\\','')) -cne $manifest) {
-    throw '指针与本次 industry 输出不一致'
+    throw 'Pointer does not match the current industry output'
 }
 $source = Split-Path (Split-Path $manifest) -Leaf
 if ($source -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or $source -in $old -or
         $manifest -ne "$flow\$source\world3d.bin" -or !(Test-Path $manifest -PathType Leaf)) {
-    throw "核对本次沙盒夹具 $manifest"
+    throw "Check the sandbox fixture in $manifest"
 }
 Format-Hex -LiteralPath $manifest -Count 64
 $cmd = '--script res://tests/utility_sandbox.gd'
@@ -238,7 +238,7 @@ Get-FileHash $bins
 沿用本页开头的环境和 `Invoke-UtilityCheck`。以下函数仅在当前 PowerShell 窗口生效，不用默认存档。先核实没有遗留的 `EXA_UTILITY_*` 或 `EXA_PARTS_*` 环境变量。用不同的正十进制编号串起三份档。起点由 Rust 写入，建站和运行各自只复制上一步正常停服后的整个 `survival/`。检查源、目标路径和全部文件的 SHA256、长度与件数。原样保留空锁文件，禁止链接和复用目录。
 
 ```powershell
-if ((Get-ChildItem Env:EXA_UTILITY_*) -or (Get-ChildItem Env:EXA_PARTS_*)) { throw '请使用无遗留变量的会话' }
+if ((Get-ChildItem Env:EXA_UTILITY_*) -or (Get-ChildItem Env:EXA_PARTS_*)) { throw 'Use a session without leftover variables' }
 $one = '^test result: ok\. 1 passed; 0 failed; 0 ignored'
 $server = '+stable test -p exa-server --lib --jobs 2 voxel::utility_graphics::'
 $client = 'test -p exa-client --test multiplayer --jobs 2 utility::peer::'
@@ -247,7 +247,7 @@ $tail = ' -- --ignored --exact --nocapture'
 function Assert-LocalPath($path) {
     $item = Get-Item -LiteralPath $path -Force
     if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "链接 $path"
+        throw "Link detected at $path"
     }
 }
 
@@ -269,12 +269,12 @@ function New-StationCopy($from, $to, $count) {
     Assert-LocalPath $from
     $src = (Get-Item "$from/survival").FullName
     $initial = @(Get-StationFiles $src)
-    if ($initial.Count -ne $count) { throw "源文件数 $src" }
+    if ($initial.Count -ne $count) { throw "Unexpected source file count in $src" }
     $stage = switch ($to) {
         'f1a' { 'r6-f1a' }
         'f1b' { 'r6-f1b' }
         'e1a' { 'r7-e1a' }
-        default { throw "未知阶段 $to" }
+        default { throw "Unknown stage $to" }
     }
     $base = "$PWD/target/$stage-validation"
     if (!(Test-Path $base)) { New-Item $base -ItemType Directory | Out-Null }
@@ -285,8 +285,8 @@ function New-StationCopy($from, $to, $count) {
     $copy = @(Get-StationFiles "$dest/survival")
     $mapped = $copy | ForEach-Object { $_.Replace("$dest\survival", $src) }
     if ($copy.Count -ne $count -or (Compare-Object $initial $mapped -CaseSensitive) -or
-            (Compare-Object $initial (Get-StationFiles $src) -CaseSensitive)) { throw "复制失败 $dest" }
-    if (@($copy | Where-Object { $_.Contains('world3d.frontier') }).Count -ne 1) { throw '第五档件数不符' }
+            (Compare-Object $initial (Get-StationFiles $src) -CaseSensitive)) { throw "Copy failed at $dest" }
+    if (@($copy | Where-Object { $_.Contains('world3d.frontier') }).Count -ne 1) { throw 'Expected one frontier archive' }
     $copy | Set-Content "$dest/copied.log" -Encoding utf8NoBOM
     $n | Set-Content "$dest/verified.txt"
     Write-Host "$count files verified $dest"
@@ -331,7 +331,7 @@ $before = Get-StationFiles $f1b -times
 $audit = Invoke-UtilityCheck cargo ($server + 'audit::stopped_station' + $tail) $one -extra @{
     EXA_UTILITY_RUN = (Get-Content "$f1b/verified.txt")
 }
-if (Compare-Object $before (Get-StationFiles $f1b -times) -CaseSensitive) { throw '审计前后有变化' }
+if (Compare-Object $before (Get-StationFiles $f1b -times) -CaseSensitive) { throw 'Files changed during the audit' }
 Get-Content "$audit/stdout.log"
 ```
 
@@ -397,7 +397,7 @@ function Invoke-StationPair {
         if ($p.ExitCode -or $ids.Count -ne 1 -or
                 @(Select-String "$dir/stdout.log" -Pattern $one).Count -ne 1 -or
                 @(Select-String "$dir/stdout.log" -Pattern '^UTILITY_PEER_AUDIT=PASS$').Count -ne 1) {
-            throw "双端失败 $dir"
+            throw "Two-client test failed in $dir"
         }
         $ids[0].Matches[0].Groups[1].Value
     } finally {
@@ -409,9 +409,9 @@ function Confirm-StationPair($id) {
     $path = "$PWD/target/r6-d2-validation/quic/$id"
     $before = Get-StationFiles $path -times
     $checked = Invoke-UtilityCheck cargo ($client + 'verify_peer' + $tail) $one -extra @{ EXA_UTILITY_PEER = $id }
-    if (Compare-Object $before (Get-StationFiles $path -times) -CaseSensitive) { throw "检查差异 $path" }
+    if (Compare-Object $before (Get-StationFiles $path -times) -CaseSensitive) { throw "Check changes in $path" }
     $result = @(Select-String "$checked/stdout.log" -Pattern "^UTILITY_PEER_VERIFIED=$id ")
-    if ($result.Count -ne 1) { throw "核对停服结果 $path" }
+    if ($result.Count -ne 1) { throw "Check shutdown results in $path" }
     $result.Line
 }
 $first = Invoke-StationPair
@@ -422,7 +422,7 @@ Confirm-StationPair $first
 
 ```powershell
 $second = Invoke-StationPair
-if ($second -eq $first) { throw '重复 UUID' }
+if ($second -eq $first) { throw 'Duplicate UUID' }
 Confirm-StationPair $second
 Get-FileHash $bins
 ```

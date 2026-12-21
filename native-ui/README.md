@@ -37,7 +37,7 @@ let view = hud::View::new(&game, panel, &settings);
 let mut pass = hud.begin(&ctx, &frame, &mut raw, view);
 let menu_out = menu.run_with(&ctx, raw, &frame, |ui| {
     if let Some(area) = pass.show(ui) {
-        // 其他面板在 area 内布局，保留顶部生命警告。多遍布局中不派发操作。
+        // Lay out other panels inside area and keep the health alert visible. Do not dispatch actions during layout passes.
     }
 });
 let hud_out = pass.finish(&ctx);

@@ -267,7 +267,7 @@ $links.Count
 foreach ($link in $links) {
     $parts = $link.Groups[1].Value -split '#'
     $file = Join-Path 'docs/r10' $parts[0]
-    if (!(Test-Path -LiteralPath $file)) { throw "缺少 $file" }
+    if (!(Test-Path -LiteralPath $file)) { throw "Missing file $file" }
     if ($parts.Count -gt 1) {
         $heading = '^#+ ' + [regex]::Escape($parts[1]) + '$'
         if (!(Select-String -LiteralPath $file -Encoding UTF8 -Pattern $heading -Quiet)) { throw $link.Value }

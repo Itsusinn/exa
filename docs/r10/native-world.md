@@ -39,20 +39,20 @@ try {
         })) {
             if (!$jobProcess.HasExited) { $jobProcess.Kill() }
             $jobProcess.WaitForExit()
-            throw '端口采样异常，停止本轮'
+            throw 'Unexpected endpoint sample. Stop the run'
         }
     }
     $jobProcess.WaitForExit()
-    if ($jobProcess.ExitCode) { throw '检查 launch.err、stdout.log 和失败阶段' }
+    if ($jobProcess.ExitCode) { throw 'Check launch.err, stdout.log and the failed stage' }
 } finally {
     Test-ReplayState 'after'
     Save-ExaResources 'after'
 }
 $r = Get-Content "$run/native-world.json" -Raw | ConvertFrom-Json
-if (!$r.passed -or !$ownerId -or $r.window_pid -ne $ownerId -or $r.pid -ne $ownerId) { throw '核对 PID 和验收结果' }
+if (!$r.passed -or !$ownerId -or $r.window_pid -ne $ownerId -or $r.pid -ne $ownerId) { throw 'Verify the PIDs and acceptance result' }
 $left = @(netstat.exe -ano | Where-Object { $_ -match "\s$ownerId\s*$" })
 "owner $ownerId after endpoints $($left.Count)" > "$d/release.txt"
-if ($LASTEXITCODE -or $left.Count) { throw '未确认端口释放' }
+if ($LASTEXITCODE -or $left.Count) { throw 'Endpoint release not confirmed' }
 Get-Content "$d/ports.txt" | ForEach-Object { $_.Substring(34) } | Group-Object -NoElement
 ```
 
@@ -63,7 +63,7 @@ Get-Content "$d/ports.txt" | ForEach-Object { $_.Substring(34) } | Group-Object 
 ```powershell
 $env:EXA_R10_WORLD_ID = $id
 cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair review_captured_world -- --ignored --nocapture
-if ($LASTEXITCODE) { throw '单人生存实录复核失败' }
+if ($LASTEXITCODE) { throw 'Survival capture review failed' }
 ```
 
 ## 审核依据

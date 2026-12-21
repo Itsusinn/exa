@@ -137,7 +137,7 @@ $pair='target/debug/examples/replay_pair.exe'
 $c=[guid]::NewGuid().ToString('N')
 & $pair --live $p $h $c capture
 $env:EXA_LIVE_CAPTURE=(Resolve-Path "target/r10-live-$c").Path
-# 完成前述检查再启动第二轮
+# Finish the checks above before starting the second run
 $s=[guid]::NewGuid().ToString('N')
 & $pair --live $p $h $s no-readback --sample
 $env:EXA_LIVE_SAMPLE=(Resolve-Path "target/r10-live-$s").Path

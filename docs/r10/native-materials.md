@@ -18,7 +18,7 @@
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::materials::review_captured_materials -- --exact --ignored --test-threads=1 --nocapture
-if ($LASTEXITCODE) { throw '检查原件与实录审核日志' }
+if ($LASTEXITCODE) { throw 'Check the original files and capture review log' }
 ```
 
 确认输出为一项通过。默认 CPU 反例用同一命令去掉测试全名、`--exact` 和 `--ignored` 执行。[实录审核](../../render-wgpu/examples/replay_pair/desktop/materials.rs)只从本树 `target/r10-native-标识` 和相邻的 `.build.json` 取固定文件，拒绝重解析点、超限文件和错误构建。比较构建时仅允许 Cargo 的缓存命中字段 `fresh` 不同。核对启动产物、模式、命令和目录，复用各自原审核重新计算事件、退出、像素和哈希，与原始报告逐字节比较。仅适用于可信本机构建，不能认证外部提供的整套记录。

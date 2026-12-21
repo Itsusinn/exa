@@ -207,7 +207,7 @@ function Test-ReplayState($tag) {
     & {Get-Date -Format o; $v | Format-List Name,DriverVersion,Status,ConfigManagerErrorCode; $p; $e} > "$d/$tag.txt"
     if($p -or $e -or ($v | Where-Object {$_.Status -ne 'OK' -or $_.ConfigManagerErrorCode}) -or
        !($v | Where-Object {$_.Name -eq $env:EXA_R10_ADAPTER -and $_.DriverVersion -eq '32.0.31036.5004'})){
-        throw "检查 $tag 的现场记录"
+        throw "Check guard records for $tag"
     }
 }
 $seq='01-NG','02-SW','03-NW','04-SG','05-SG','06-NW','07-SW','08-NG'

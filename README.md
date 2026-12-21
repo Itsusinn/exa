@@ -336,7 +336,7 @@ $env:CARGO_TARGET_DIR = "$PWD\target"
 $id = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
 $env:EXA_KEEP_FIXTURE = $id
 cargo test -p exa-server --lib --jobs 2 voxel::population::authority::keep_graphics_start -- --ignored --exact
-if ($LASTEXITCODE) { throw '检查点创建失败' }
+if ($LASTEXITCODE) { throw 'Checkpoint creation failed' }
 Remove-Item Env:EXA_KEEP_FIXTURE
 $g = $env:GODOT_BIN.Replace('.exe','_console.exe')
 $opts = @('--path', "$PWD\godot", '--rendering-method', 'forward_plus', '--audio-driver', 'Dummy', '--disable-vsync', '--max-fps', '60', '--resolution', '1280x800')
@@ -351,7 +351,7 @@ foreach ($case in 'immediate','menu','cancel','cli','town','survival','static') 
     $env:EXA_V7 = '1'
     if ($case -eq 'cli') {
         & $g @opts -- --singleplayer --capture "$d\entry.png" --capture-frames 300
-        if (!(Test-Path "$d\entry.png")) { throw '未生成世界截图' }
+        if (!(Test-Path "$d\entry.png")) { throw 'Missing world screenshot' }
     } elseif ($case -eq 'town') {
         & $g @opts --script res://tests/town.gd
     } elseif ($case -in 'survival','static') {
@@ -361,7 +361,7 @@ foreach ($case in 'immediate','menu','cancel','cli','town','survival','static') 
     } else {
         & $g @opts --script res://tests/startup.gd -- "--$case"
     }
-    if ($LASTEXITCODE) { throw "$case 失败" }
+    if ($LASTEXITCODE) { throw "$case failed" }
 }
 ```
 

@@ -18,12 +18,12 @@ foreach ($key in 'SAVE','CERT','IDENTITY','SETTINGS','COLUMN_DESIGN') {
     Set-Item "Env:EXA_${key}_PATH" "$run/$key.bin"
 }
 just build
-if ($LASTEXITCODE) { throw '构建失败' }
+if ($LASTEXITCODE) { throw 'Build failed' }
 Get-FileHash target/debug/exa-server.exe,target/debug/exa_godot.dll,godot/bin/debug/exa_godot.dll
 cargo test -p exa-server --lib --jobs 2 voxel::crafting:: -- --test-threads=1
-if ($LASTEXITCODE) { throw '服务端制作测试失败' }
+if ($LASTEXITCODE) { throw 'Server crafting test failed' }
 cargo test -p exa-client --test multiplayer --jobs 2 crafting:: -- --test-threads=1
-if ($LASTEXITCODE) { throw 'QUIC 测试失败' }
+if ($LASTEXITCODE) { throw 'QUIC test failed' }
 ```
 
 隔离用户目录可能使编译缓存包装器找不到缓存，示例在本窗口禁用它。核对两份 DLL 的 SHA-256 一致，两个测试集都实际运行了用例。全仓回归入口见[验证](../../README.md#验证)。下文两项城堡检查点测试和一项双端测试默认忽略，需要逐项运行。每条带 `--ignored --exact` 的命令都应看到 `1 passed; 0 failed; 0 ignored`。
@@ -76,7 +76,7 @@ function Invoke-CraftingCheck($name, $program, $arguments, [int]$windows = 0) {
             if ([DateTime]::UtcNow -gt $limit) {
                 $p.Kill($true)
                 $p.WaitForExit()
-                throw "超时 $dir"
+                throw "Timeout in $dir"
             }
         }
         $p.WaitForExit()
@@ -85,7 +85,7 @@ function Invoke-CraftingCheck($name, $program, $arguments, [int]$windows = 0) {
         Get-Content "$dir/stderr.log" -Tail 12
         $log = [string](Get-Content "$dir/stdout.log" -Raw)
         if ($p.ExitCode -or (Select-String -Path "$dir/std*.log" -Pattern 'ERROR:|RESULT=FAIL|panicked at|DEVICE_LOST')) {
-            throw "检查失败 $dir"
+            throw "Check failed in $dir"
         }
         $marker = switch ($name) {
             'import'  { 'DONE.*loading_editor_layout' }
@@ -97,10 +97,10 @@ function Invoke-CraftingCheck($name, $program, $arguments, [int]$windows = 0) {
             default   { '^GODOT_' + $name.ToUpperInvariant() + '_RESULT=PASS$' }
         }
         if (@(Select-String -Path "$dir/stdout.log" -Pattern $marker).Count -ne 1) {
-            throw "请核对终态 $dir"
+            throw "Verify final state in $dir"
         }
         if ($program -eq 'cargo' -and $log -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored') {
-            throw "检查测试计数 $dir"
+            throw "Check test count in $dir"
         }
     } finally {
         foreach ($form in $forms) { $form.Dispose() }

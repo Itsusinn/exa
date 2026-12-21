@@ -142,7 +142,7 @@ cargo +stable clippy --locked --jobs 2 -p exa-native-renderer --all-targets --al
 $root = 'godot/materials/textures'
 $records = Get-Content -Raw "$root/sources.json" | ConvertFrom-Json
 $actual = (Get-ChildItem "$root/*.jpg" -File).Name
-if ($records.Count -ne 12 -or (Compare-Object $actual $records.file)) { throw '原件清单不符' }
+if ($records.Count -ne 12 -or (Compare-Object $actual $records.file)) { throw 'Source manifest mismatch' }
 foreach ($record in $records) {
     $file = Join-Path $root $record.file
     $sha = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
