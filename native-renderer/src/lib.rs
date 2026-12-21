@@ -1,6 +1,7 @@
 //! 原生客户端的实时地形绘制与地面物件投影。窗口控制提交和呈现。
 mod camera;
 pub mod ground;
+pub mod miniatures;
 mod packet;
 mod terrain;
 
