@@ -75,14 +75,14 @@ impl Run {
         Ok(())
     }
 
-    pub(super) fn inspect_device(&mut self, id: u64) -> Result<()> {
+    pub(in super::super) fn inspect_device(&mut self, id: u64) -> Result<()> {
         self.target(id)?;
         self.tap(Key::E)?;
         ensure!(
             self.c.game.capture() == Capture::Free
                 && self.c.game.inspection_target().is_some_and(|t| t.id == id)
         );
-        ensure!(self.frame()?.has("设备检查"));
+        ensure!(self.frame()?.has("设备检查"), "Missing inspection title");
         Ok(())
     }
 
@@ -111,7 +111,7 @@ impl Run {
         Ok(())
     }
 
-    pub(super) fn visible(&mut self, label: &str, button: bool) -> Result<()> {
+    pub(in super::super) fn visible(&mut self, label: &str, button: bool) -> Result<()> {
         for step in 0..26 {
             let layout = self.frame()?;
             if if button {
@@ -123,10 +123,10 @@ impl Run {
             }
             self.page(step < 10)?;
         }
-        anyhow::bail!("Incomplete inspection text: {label}")
+        anyhow::bail!("Incomplete inspection text")
     }
 
-    pub(super) fn click_device(&mut self, id: u64, label: &str) -> Result<()> {
+    pub(in super::super) fn click_device(&mut self, id: u64, label: &str) -> Result<()> {
         let t = self
             .c
             .game
@@ -163,7 +163,7 @@ impl Run {
         })
     }
 
-    pub(super) fn submit(&mut self, id: u64, label: &str, request_id: u64) -> Result<()> {
+    pub(in super::super) fn submit(&mut self, id: u64, label: &str, request_id: u64) -> Result<()> {
         let before = self
             .c
             .game

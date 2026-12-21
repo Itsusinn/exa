@@ -242,6 +242,26 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 - `out/events.jsonl` 沿用微秒时间和呈现编号，每行内容最多 8192 字节，总计最多 64 MiB。虚拟事件最多 64 批，`batch` 与 `after_present` 关联输入和上次呈现。按钮分开记录按下与释放，`pixel` 取实际布局文字中心乘 `ppp`。帧行的 `layout` 记录入口面板、编辑和输入归属及可见文字坐标，`page` 只表示菜单，`after_*` 表示本帧派发完成后的状态。`authority` 记录会话、来源、玩家号、生命代、tick、ACK、零基选格、修订、权威与预测位置、回显次数和时刻。日志不保存 UUID 或证书。
 - 依次检查 `hud.png`、`inventory.png`、`body.png`、`craft.png`、`chat.png`、`reopen.png`。成功时 `result.json` 与末行数据一致，两次停服且控制器已退出。失败时保留已有记录，能安全写入时另记失败阶段。仍需独立核对原图、存档、网络边界和进程退出。近区就绪不代表 2 公里远景完整，合成输入也不验证真人键鼠或系统输入法。
 
+### 两名生存玩家争用同一设备
+
+[双端专项](src/ui/world/tests/station/peer.rs)在同一测试进程内启动两个独立的原生控制器，各用自己的身份副本、虚拟输入、生产 egui 布局和 QUIC 会话。另起本树的 [独立服](src/ui/world/tests/station/peer/host.rs)，只监听 IPv4 回环。两个客户端同时冷登录，分别核本人及对方的 ID 和位置。两人看到相同的设备修订后，各自按住同一操作。两次释放之间不轮询服务器，等两边均显示请求已入队后再接收回执。装料与领取采用相反的释放顺序，每次独立核对唯一赢家、败方的过期回执、完整背包和公开设备状态。
+
+在仓库根目录独占本机回环，串行执行。先将 `CARGO_TARGET_DIR` 固定为本树 `target` 的绝对路径，清空 `RUSTC_WRAPPER`。用专属日志目录，玩家 UUID 留在本机，分享日志前脱敏。
+
+```text
+cargo +stable build --offline --locked --jobs 2 -p exa-server --bin exa-server
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::peer::prepare_peer -- --ignored --exact --test-threads=1 --nocapture
+```
+
+将本轮输出的 `UTILITY_PEER` 赋给 `EXA_UTILITY_PEER`，先用 `EXA_UTILITY_PHASE=live` 执行下列两条。两项分别恰好通过一次且核账一致后，保留同号，改为 `EXA_UTILITY_PHASE=reopen` 再各执行一次。两轮之间须保持同一服务端程序和存档，独立服重启时生成新证书。每次在两个客户端退出、服务器正常保存、三把锁和本机端点释放后才可读档。核对[独立审计](../client/tests/multiplayer/utility/peer.rs)的赢家与对应 `native-live` 或 `native-reopen` 目录的 `completed.json`，其中首个数组按装料、领取顺序记录赢家编号（0 为 Alice，1 为 Bob），第二个数组记录四台设备的修订。审计前后复核目录清单、长度、时间和 SHA256。失败保留 `target/r6-d2-validation/quic/<本轮号>`，下一次从准备新档开始。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::peer::native_utility_peers -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::peer::verify_peer -- --ignored --exact --test-threads=1 --nocapture
+```
+
+实测 Alice 装入一件木材，Bob 领取 3 份水。缺电时没有扣料，通电后制得 6 份，净水耗能 1800000 mJ，机内剩 3 份，原水余 0.25 L。重开后仍为同两人和同一库存，修订为 23、2、25、4，两端均无旧回执。两次停服读档均通过。此项使用 1280×800、1 倍 CPU 布局，未验证两个独立客户端进程的实窗、像素或物理输入。
+
 ### 沙盒测试动力与传统管路回环
 
 [沙盒专项](src/ui/world/tests/station/sandbox.rs)使用独立的本机 TLS QUIC 和 1280×800、1 倍缩放的 egui CPU 布局。串行独占回环，在仓库根目录将 `CARGO_TARGET_DIR` 固定为本树 `target` 的绝对路径，清空 `RUSTC_WRAPPER`。先保存旧的测试路径指针（若存在）。第一条命令会生成新的双客户端测试档并更新指针。须确认恰好一项通过且输出的路径与指针一致。把该路径的父目录名赋给 `EXA_SANDBOX_SOURCE`，另给 `EXA_SANDBOX_RUN` 一个不同的全新小写带连字符 v4 UUID，再执行第二条。

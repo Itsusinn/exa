@@ -7,6 +7,7 @@ mod craft;
 mod driver;
 mod fixture;
 mod operation;
+mod peer;
 mod sandbox;
 
 use crate::check::station::plan;

@@ -1,36 +1,10 @@
 //! Route chat, aiming and process controls through virtual desktop input.
 use super::*;
 use exa_native_client::{
-    input::{Capture, Edge, Key},
+    input::{Capture, Key},
     inspection::{Change, Feedback},
 };
-use winit::keyboard::{Key as Logical, NamedKey};
-
 impl Run {
-    fn command_key(&mut self, key: Key, text: Option<&str>) -> Result<()> {
-        let logical = match key {
-            Key::Enter => Logical::Named(NamedKey::Enter),
-            Key::Escape => Logical::Named(NamedKey::Escape),
-            _ => Logical::Character(text.context("Missing key text")?.into()),
-        };
-        for edge in [Edge::Press, Edge::Release] {
-            self.c.sync_ui(&Forbidden);
-            let ui = &mut self.c.ui;
-            if ui.consumes() {
-                ui.input.key(
-                    &logical,
-                    text,
-                    edge == Edge::Press,
-                    false,
-                    ui.editing(),
-                    &ui.platform,
-                );
-            }
-            self.edge(key, edge);
-        }
-        Ok(())
-    }
-
     pub(super) fn issue(&mut self, command: &str, receipt: &str) -> Result<()> {
         self.travel(&[])?;
         let start = seconds(&self.c.game)?;

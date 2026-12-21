@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const ARCHIVES: [(&str, &[u8; 8]); 5] = [
+pub(super) const ARCHIVES: [(&str, &[u8; 8]); 5] = [
     ("chunks", b"DNGREG01"),
     ("players", b"DNGPLY01"),
     ("entities", b"DNGENT01"),
@@ -112,7 +112,7 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn names(path: &Path, max: usize) -> Result<BTreeSet<String>> {
+pub(super) fn names(path: &Path, max: usize) -> Result<BTreeSet<String>> {
     let _pin = plain(path, true)?;
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(path)? {
@@ -150,7 +150,7 @@ pub(super) fn lock(path: &Path) -> Result<File> {
 type Keys = BTreeSet<[i32; 2]>;
 
 // The shore starts with 4 by 4 columns. Derive the region set from the manifest as players cross boundaries.
-fn manifest(data: &[u8], initial: bool, sandbox: bool) -> Result<(&str, Keys)> {
+pub(super) fn manifest(data: &[u8], initial: bool, sandbox: bool) -> Result<(&str, Keys)> {
     let key = generation(data)?;
     ensure!(data.len() >= 140 && data[137] == 0xdc);
     ensure!(data[12..22] == *b"\x93\x00\xcc\x80\x00\xcd\x30\x39\x90\x90");
@@ -198,7 +198,7 @@ fn manifest(data: &[u8], initial: bool, sandbox: bool) -> Result<(&str, Keys)> {
     Ok((key, regions))
 }
 
-fn archive(path: &Path, magic: &[u8; 8], budget: &mut u64) -> Result<Vec<u8>> {
+pub(super) fn archive(path: &Path, magic: &[u8; 8], budget: &mut u64) -> Result<Vec<u8>> {
     let data = read(path, (*budget).min(32 << 20))?;
     ensure!(data.len() > 16 && data.starts_with(magic));
     ensure!(u64::from_le_bytes(data[8..16].try_into()?) == (data.len() - 16) as u64);
@@ -207,7 +207,7 @@ fn archive(path: &Path, magic: &[u8; 8], budget: &mut u64) -> Result<Vec<u8>> {
 }
 
 // Decode each Reference relative pointer. Unchanged regions may retain older generations at shutdown.
-fn index<'a>(
+pub(super) fn index<'a>(
     body: &'a [u8],
     key: &str,
     mut regions: Keys,

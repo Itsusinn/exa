@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use winit::{
     dpi::PhysicalPosition,
     event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
+    keyboard::{Key as Logical, NamedKey},
 };
 
 pub(super) struct Run {
@@ -133,8 +134,12 @@ impl Run {
             },
         )?;
         ensure!(start.paths.world(survival) == save.join("world3d.bin"));
+        Self::open_with(start, save.join("1.uuid"))
+    }
+
+    pub(super) fn open_with(start: Startup, identity: std::path::PathBuf) -> Result<Self> {
         let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
-        ensure!(game.set_identity_path(save.join("1.uuid")));
+        ensure!(game.set_identity_path(identity));
         let mut ui = Status::new(&start, file, Mode::Virtual);
         ui.install_for_layout_test();
         let mut c = Controls::new(game, Mode::Virtual, ui);
@@ -158,6 +163,12 @@ impl Run {
         if let Some(monitor) = &mut self.circuit {
             monitor.observe(&c.game)?;
         }
+        self.present()
+    }
+
+    // Frozen peers can dispatch a release without polling for the other player's edit.
+    pub(super) fn present(&mut self) -> Result<Layout> {
+        let c = &mut self.c;
         let f = c.game.frame();
         ensure!(!f.local_error && !f.demo && !f.world.dead());
         let menu = matches!(f.flow, Flow::Home | Flow::Entering);
@@ -196,6 +207,30 @@ impl Run {
             false,
             &Forbidden,
         );
+    }
+
+    pub(super) fn command_key(&mut self, key: Key, text: Option<&str>) -> Result<()> {
+        let logical = match key {
+            Key::Enter => Logical::Named(NamedKey::Enter),
+            Key::Escape => Logical::Named(NamedKey::Escape),
+            _ => Logical::Character(text.context("Missing key text")?.into()),
+        };
+        for edge in [Edge::Press, Edge::Release] {
+            self.c.sync_ui(&Forbidden);
+            let ui = &mut self.c.ui;
+            if ui.consumes() {
+                ui.input.key(
+                    &logical,
+                    text,
+                    edge == Edge::Press,
+                    false,
+                    ui.editing(),
+                    &ui.platform,
+                );
+            }
+            self.edge(key, edge);
+        }
+        Ok(())
     }
 
     pub fn tap(&mut self, key: Key) -> Result<()> {
@@ -239,6 +274,13 @@ impl Run {
     }
 
     pub fn choose(&mut self, label: &str, pane: Option<f32>) -> Result<()> {
+        self.press_stable(label, pane)?;
+        self.button(MouseButton::Left, ElementState::Released);
+        self.frame()?;
+        Ok(())
+    }
+
+    pub(super) fn press_stable(&mut self, label: &str, pane: Option<f32>) -> Result<()> {
         for _ in 0..32 {
             if let Some(p) = self.frame()?.hit(label) {
                 self.point(p);
@@ -261,14 +303,12 @@ impl Run {
                 let after = self.frame()?;
                 ensure!(
                     after.hit(label) == Some(p),
-                    "Control moved after press: {label}, center, text and clip bounds before {before:?}, after {:?}, time since scroll {:?}",
+                    "Control moved after press, center, text and clip bounds before {before:?}, after {:?}, time since scroll {:?}",
                     after.bounds(label), self.scroll.map(|t| t.elapsed())
                 );
-                self.button(MouseButton::Left, ElementState::Released);
-                self.frame()?;
                 return Ok(());
             }
-            let x = pane.with_context(|| format!("Tab not found: {label}"))?;
+            let x = pane.context("Missing tab or clipped control")?;
             self.point(egui::pos2(x, 400.));
             self.scroll = Some(Instant::now());
             self.window(WindowEvent::MouseWheel {
@@ -281,7 +321,7 @@ impl Run {
                 self.frame()?;
             }
         }
-        anyhow::bail!("Complete control not found after scrolling: {label}")
+        anyhow::bail!("Complete control not found after scrolling")
     }
 }
 
