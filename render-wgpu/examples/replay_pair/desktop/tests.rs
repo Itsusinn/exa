@@ -3,11 +3,13 @@ use super::*;
 #[test]
 fn native_mode_never_accepts_paths_or_replay_options() {
     let id = "deadc0de".repeat(4);
-    for mode in [Mode::Demo, Mode::Menu] {
+    for mode in [Mode::Demo, Mode::Menu, Mode::World] {
         assert_eq!(tag(mode, std::slice::from_ref(&id)).unwrap(), id);
         assert!(tag(mode, &[]).is_err());
     }
     assert!(tag(Mode::Menu, &[id.to_uppercase()]).is_err());
+    assert!(tag(Mode::World, &[id.to_uppercase()]).is_err());
+    assert!(tag(Mode::World, &[id.clone(), "--native-menu".into()]).is_err());
     assert!(tag(Mode::Demo, &[id.to_uppercase()]).is_ok());
     for invalid in [
         String::new(),
@@ -19,7 +21,7 @@ fn native_mode_never_accepts_paths_or_replay_options() {
         format!("{}:", &id[1..]),
         "--sample".into(),
     ] {
-        for mode in [Mode::Demo, Mode::Menu] {
+        for mode in [Mode::Demo, Mode::Menu, Mode::World] {
             assert!(tag(mode, std::slice::from_ref(&invalid)).is_err());
             assert!(tag(mode, &[id.clone(), invalid.clone()]).is_err());
         }
@@ -51,6 +53,11 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
     let mut both = build.clone();
     both["sha256"] = json!(sha256(menu));
     check_build(Mode::Menu, &both, repo, &exe, menu).unwrap();
+    assert!(check_build(Mode::World, &both, repo, &exe, menu).is_err());
+    let world = b"MZ-focus-left-motion-W-exa-native-world-v1";
+    both["sha256"] = json!(sha256(world));
+    check_build(Mode::World, &both, repo, &exe, world).unwrap();
+    assert!(check_build(Mode::Menu, &both, repo, &exe, world).is_err());
     assert!(check_build(Mode::Demo, &build, repo, &exe, b"MZ-replaced").is_err());
     let mut ordinary = build.clone();
     ordinary["sha256"] = json!(sha256(b"MZ-ordinary"));
@@ -79,6 +86,9 @@ fn isolated_environment_has_no_inherited_paths_or_game_settings() {
     let menu = String::from_utf16(&environment(Mode::Menu, dir, "desk").unwrap()).unwrap();
     assert_ne!(menu, raw);
     assert_eq!(menu.replace("EXA_R10_NATIVE_MENU=1\0", ""), raw);
+    let world = String::from_utf16(&environment(Mode::World, dir, "desk").unwrap()).unwrap();
+    assert_ne!(world, raw);
+    assert_eq!(world.replace("EXA_R10_NATIVE_WORLD=1\0", ""), raw);
     let vars = raw
         .strip_suffix("\0\0")
         .unwrap()

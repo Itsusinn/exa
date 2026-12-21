@@ -1,4 +1,4 @@
-//! 正式客户端的离线实窗验收。只借用回放器的桌面与进程管理。
+//! 正式客户端实窗验收。单人生存仅连接本机权威服，另两种模式离线运行。
 use super::{command, native, path, records, save};
 use anyhow::{bail, ensure, Context, Result};
 use exa_render_scene::sha256;
@@ -19,6 +19,8 @@ mod menu;
 #[cfg(test)]
 #[path = "desktop/tests.rs"]
 mod tests;
+#[path = "desktop/world.rs"]
+mod world;
 
 const ADAPTER: &str = "AMD Radeon RX 7900 XTX";
 
@@ -26,18 +28,19 @@ const ADAPTER: &str = "AMD Radeon RX 7900 XTX";
 pub(super) enum Mode {
     Demo,
     Menu,
+    World,
 }
 
 fn tag(mode: Mode, args: &[String]) -> Result<&str> {
     let [id] = args else {
-        bail!("请在 --native-window 或 --native-menu 后仅提供本次标识")
+        bail!("请在 --native-window、--native-menu 或 --native-world 后仅提供本次标识")
     };
     ensure!(
         id.len() == 32
             && id
                 .bytes()
                 .all(|c| c.is_ascii_hexdigit() && (mode == Mode::Demo || !c.is_ascii_uppercase())),
-        "需要全新的 32 位十六进制标识，菜单模式要求小写"
+        "需要全新的 32 位十六进制标识，菜单和单人生存要求小写"
     );
     Ok(id)
 }
@@ -74,14 +77,17 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
             && bytes.windows(marker.len()).any(|s| s == marker),
         "需要与本次 window-check 构建记录匹配的 exa.exe"
     );
-    if mode == Mode::Menu {
-        ensure!(
-            bytes
-                .windows(menu::PROFILE.len())
-                .any(|s| s == menu::PROFILE.as_bytes()),
-            "缺少菜单验收标记"
-        );
-    }
+    let profile = match mode {
+        Mode::Demo => return Ok(()),
+        Mode::Menu => menu::PROFILE,
+        Mode::World => world::PROFILE,
+    };
+    ensure!(
+        bytes
+            .windows(profile.len())
+            .any(|s| s == profile.as_bytes()),
+        "缺少验收标记 {profile}"
+    );
     Ok(())
 }
 
@@ -116,6 +122,8 @@ fn environment(mode: Mode, dir: &Path, desktop: &str) -> Result<Vec<u16>> {
     }
     if mode == Mode::Menu {
         vars.insert("EXA_R10_NATIVE_MENU", "1".to_owned());
+    } else if mode == Mode::World {
+        vars.insert("EXA_R10_NATIVE_WORLD", "1".to_owned());
     }
     let mut block = Vec::new();
     for (key, value) in vars {
@@ -133,25 +141,32 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let dir = target.join(format!("r10-native-{id}"));
     let receipt = dir.with_extension("build.json");
     let exe = target.join("debug").join("exa.exe");
-    for p in [&target, &target.join("debug"), &exe, &receipt] {
+    for p in target.ancestors() {
         local(p)?;
     }
-    let build = records::parse(&fs::read_to_string(receipt)?)?;
+    for p in [&target.join("debug"), &exe, &receipt] {
+        local(p)?;
+    }
+    let build = records::parse(std::str::from_utf8(&world::read(&receipt, 1 << 20)?)?)?;
     // FILE_SHARE_READ。校验至 Job 清空前持续持有，拒绝中间被普通版覆盖或替换。
     let mut image = File::options().read(true).share_mode(1).open(&exe)?;
+    ensure!(image.metadata()?.len() <= 512 << 20, "程序大小超限");
     let mut bytes = Vec::new();
     image.read_to_end(&mut bytes)?;
     check_build(mode, &build, repo, &exe, &bytes)?;
     drop(bytes);
 
     fs::create_dir(&dir).context("运行目录必须全新")?;
+    local(&dir)?;
     fs::create_dir(dir.join("user"))?;
+    local(&dir.join("user"))?;
     let desktop = native::random_name()?;
     let block = environment(mode, &dir, &desktop)?;
     let exe = path(&exe)?;
     let (name, profile, args): (_, _, &[&str]) = match mode {
         Mode::Demo => ("native-window", "exa-desktop-demo-v1", &[exe, "--demo"]),
         Mode::Menu => ("native-menu", menu::PROFILE, &[exe]),
+        Mode::World => ("native-world", world::PROFILE, &[exe]),
     };
     let cmd = command(args)?;
     // native::run 对 wgpu 强制窗口 PID 等于启动 PID。独立模式不生成回放报告。
@@ -166,6 +181,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
             |()| match mode {
                 Mode::Demo => audit::verify(&dir, &mut report),
                 Mode::Menu => menu::verify(&dir, &mut report),
+                Mode::World => world::verify(&dir, &mut report),
             },
         );
     save(&dir.join(format!("{name}.json")), &mut report, &status)?;
