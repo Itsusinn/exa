@@ -86,6 +86,14 @@ impl Driver {
     }
 
     fn send(&mut self, events: Vec<Event>) -> Option<Action> {
+        self.inspect(events, |_| {})
+    }
+
+    fn inspect(
+        &mut self,
+        events: Vec<Event>,
+        inspect: impl FnOnce(&[egui::epaint::ClippedShape]),
+    ) -> Option<Action> {
         self.time += 1. / 30.;
         let ratio = theme::pixels_per_point(self.menu.settings.scale, self.pixels, self.dpi);
         let mut input = RawInput {
@@ -107,6 +115,7 @@ impl Driver {
         self.passes = out.full.platform_output.num_completed_passes;
         let ppp = out.full.pixels_per_point;
         let shapes = std::mem::take(&mut out.full.shapes);
+        inspect(&shapes);
         out.full.drop_without_applying_deltas();
         assert!((ppp - ratio).abs() < 0.001);
         if self.menu.visible() {
@@ -522,6 +531,52 @@ fn pause_does_not_capture_or_leak_clicks() {
     d.focused = false;
     assert_eq!(d.controller.capture(), Capture::Free);
     d.idle();
+}
+
+#[test]
+fn menu_title_bounds() {
+    fn check(d: &mut Driver, page: Panel, title: &str) {
+        assert_eq!(d.menu.panel(), page);
+        let action = d.inspect(vec![], |shapes| {
+            for s in shapes {
+                let egui::Shape::Text(t) = &s.shape else {
+                    continue;
+                };
+                if t.galley.text() == title {
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    let clip = s.clip_rect;
+                    // 设置页紧贴滚动区顶部，原有纵向取整独立于本次左缘修正。
+                    if page == Panel::Settings {
+                        assert!(rect.left() >= clip.left() && rect.right() <= clip.right());
+                    } else {
+                        assert!(clip.contains_rect(rect), "{title} {rect:?} {clip:?}");
+                    }
+                    return;
+                }
+            }
+            panic!("{page:?} 缺少标题 {title}");
+        });
+        assert_eq!(action, None);
+    }
+
+    for (dpi, system) in [(1., true), (1.25, true), (1.25, false)] {
+        let mut d = Driver::with_fonts(system);
+        d.dpi = dpi;
+        d.menu.settings.scale = UiScale::Percent100;
+        d.idle();
+        d.open("单人游戏");
+        check(&mut d, Panel::SinglePlayer, "单人游戏");
+        d.open("返回");
+        d.open("设置");
+        check(&mut d, Panel::Settings, "设置");
+        assert_eq!(d.key(Key::Escape), None);
+        d.idle();
+        let _ = d.controller.start(&d.menu.startup, Mode::Demo).unwrap();
+        d.idle();
+        let _ = d.controller.set_ui(d.menu.pause().unwrap());
+        check(&mut d, Panel::Pause, "游戏菜单");
+        assert_eq!(d.click("返回主菜单"), Some(Action::Disconnect));
+    }
 }
 
 #[test]

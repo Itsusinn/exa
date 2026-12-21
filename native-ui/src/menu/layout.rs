@@ -90,7 +90,12 @@ impl Menu {
             theme::logo(ui);
             ui.add_space(22.);
         } else {
-            ui.label(RichText::new(title).font(display(30.)).color(PAPER));
+            // 给像素取整留出左边距。标题沿用原换行宽度，后续控件仍按原列排布。
+            let inset = vec2(1., 0.);
+            let bounds = ui.available_rect_before_wrap().translate(inset);
+            let mut heading = ui.new_child(UiBuilder::new().max_rect(bounds));
+            let label = heading.label(RichText::new(title).font(display(30.)).color(PAPER));
+            ui.advance_cursor_after_rect(label.rect.translate(-inset));
             ui.add_space(6.);
         }
         if !self.feedback.is_empty() {
