@@ -1,4 +1,5 @@
 use crate::{
+    ground::GroundScene,
     readback::Readback,
     ui::{Overlay, Status},
 };
@@ -110,8 +111,15 @@ impl Graphics {
         self.faults.check()
     }
 
-    pub fn reset(&mut self, game: &mut Controller) {
+    pub fn reset(&mut self, game: &mut Controller, ground: &mut GroundScene) {
+        ground.invalidate();
         self.renderer.reset(game);
+    }
+
+    pub fn update_ground(&mut self, ground: &mut GroundScene, acquired: bool) -> Result<()> {
+        ground.upload(acquired, |projection, v6, seconds| {
+            self.renderer.update_items(projection, v6, seconds)
+        })
     }
 
     fn configure(&mut self, [width, height]: [u32; 2]) -> Result<()> {
@@ -145,6 +153,7 @@ impl Graphics {
         window: &Arc<Window>,
         game: &mut Controller,
         overlay: &mut Status,
+        ground: &mut GroundScene,
         size: [u32; 2],
         shot: Option<Shot>,
     ) -> Result<Option<(Presented, Overlay)>> {
@@ -182,6 +191,7 @@ impl Graphics {
         let camera = game.camera();
         let flow = game.frame().flow;
         let demo = game.frame().demo;
+        self.update_ground(ground, true)?;
         let terrain = self.renderer.update(game)?;
         if let Some(e) = terrain.near_error.or(terrain.far_error) {
             bail!("地形更新失败 {e}");
@@ -206,17 +216,16 @@ impl Graphics {
         // 世界相机优先，包括暂停和游戏内设置。进场即释放菜单的阴影、反射和多采样附件。
         let (solid, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
-            let draws = self
-                .renderer
-                .encode(
-                    &mut encoder,
-                    &color,
-                    self.depth.as_ref().context("缺少深度附件")?,
-                    camera,
-                    size,
-                )?
-                .solid;
-            (draws, None)
+            let (draws, items) = self.renderer.encode_with_items(
+                &mut encoder,
+                &color,
+                self.depth.as_ref().context("缺少深度附件")?,
+                camera,
+                size,
+                ground.seconds(),
+            )?;
+            ground.record(items)?;
+            (draws.solid, None)
         } else {
             if self.landscape.is_none() {
                 let scene = Landscape::new(&self.device, &self.queue, self.config.format)?;
@@ -230,6 +239,7 @@ impl Graphics {
                 0.
             };
             scene.encode(&mut encoder, &color, size, seconds, motion)?;
+            ground.record(Default::default())?;
             (0, Some(seconds))
         };
         let ui = overlay.draw(
@@ -241,7 +251,12 @@ impl Graphics {
             window.scale_factor(),
         )?;
         let copy = if let Some(shot) = shot {
-            eprintln!("地面物品记录 {}", game.frame().world.ground_items().len());
+            let (uploads, draws) = ground.stats().context("缺少地面物件统计")?;
+            eprintln!(
+                "地面物品记录 {}，交接 {uploads:?}，实例写入 {} 字节，已编码 {draws:?}",
+                ground.projection().len(),
+                uploads.instance_bytes()
+            );
             Some((
                 shot,
                 Readback::encode(&self.device, &mut encoder, &surface.texture)?,

@@ -3,6 +3,7 @@
 mod check;
 mod controls;
 mod gpu;
+mod ground;
 mod isolation;
 mod keys;
 mod readback;
@@ -62,6 +63,7 @@ fn main() -> Result<()> {
     }
     let mut app = App {
         clock: Clock::new(start),
+        ground: ground::GroundScene::new(&launch, start),
         controls: Controls::new(game, mode, ui),
         keys: keys::Keys::default(),
         deadline: start + Capture::TIMEOUT,
@@ -105,6 +107,7 @@ fn main() -> Result<()> {
 
 struct App {
     clock: Clock,
+    ground: ground::GroundScene,
     controls: Controls,
     keys: keys::Keys,
     deadline: Instant,
@@ -164,6 +167,9 @@ impl App {
 
     fn fail(&mut self, error: anyhow::Error) {
         eprintln!("exa 运行失败 {error:#}");
+        if let Some(gpu) = &mut self.gpu {
+            gpu.reset(&mut self.controls.game, &mut self.ground);
+        }
         self.error.get_or_insert(error);
         self.close();
     }
@@ -257,10 +263,15 @@ impl App {
         self.controls.tick_world(elapsed, &pointer);
         self.controls.ui.environment(&self.controls.game, elapsed);
         let f = self.controls.game.frame();
+        self.ground.tick(&f, now);
+        if self.error.is_none() {
+            let gpu = self.gpu.as_mut().context("缺少图形设备")?;
+            gpu.update_ground(&mut self.ground, false)?;
+        }
         match shutdown(f.flow, self.closing, f.local_error) {
             Shutdown::Exit => {
                 if let Some(gpu) = &mut self.gpu {
-                    gpu.reset(&mut self.controls.game);
+                    gpu.reset(&mut self.controls.game, &mut self.ground);
                 }
                 events.exit();
                 return Ok(());
@@ -311,6 +322,7 @@ impl App {
                 &window,
                 &mut self.controls.game,
                 &mut self.controls.ui,
+                &mut self.ground,
                 size,
                 shot,
             )? {
