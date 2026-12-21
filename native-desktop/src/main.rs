@@ -239,7 +239,27 @@ impl App {
         #[cfg(feature = "window-check")]
         if let Some(check) = &mut self.check {
             let count = self.gpu.as_ref().context("Missing graphics device")?.count;
-            if check.presented(window, &mut self.controls, &frame, count)? {
+            let done = if check.is_drops() {
+                #[cfg(windows)]
+                let materials = self
+                    .gpu
+                    .as_ref()
+                    .context("Missing graphics device")?
+                    .materials_ready();
+                #[cfg(not(windows))]
+                let materials = false;
+                check.drops_presented(
+                    window,
+                    &mut self.controls,
+                    &frame,
+                    count,
+                    &self.ground,
+                    materials,
+                )?
+            } else {
+                check.presented(window, &mut self.controls, &frame, count)?
+            };
+            if done {
                 self.close();
             }
             return Ok(());

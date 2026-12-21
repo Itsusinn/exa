@@ -43,7 +43,7 @@ fn check_tree(path: &Path, depth: usize, left: &mut usize) -> Result<()> {
     Ok(())
 }
 
-const DIRS: [&str; 6] = [
+pub(in crate::check) const DIRS: [&str; 6] = [
     "HOME",
     "USERPROFILE",
     "APPDATA",
@@ -51,7 +51,7 @@ const DIRS: [&str; 6] = [
     "TEMP",
     "TMP",
 ];
-const FILES: [(&str, &str); 5] = [
+pub(in crate::check) const FILES: [(&str, &str); 5] = [
     ("EXA_SETTINGS_PATH", "settings.cfg"),
     ("EXA_IDENTITY_PATH", "client.uuid"),
     ("EXA_CERT_PATH", "cert.der"),
@@ -59,7 +59,7 @@ const FILES: [(&str, &str); 5] = [
     ("EXA_COLUMN_DESIGN_PATH", "column-design.json"),
 ];
 
-fn allowed(key: &str, industry: bool, utility: bool) -> bool {
+pub(in crate::check) fn allowed(key: &str, industry: bool, utility: bool) -> bool {
     if key == "EXA_R10_NATIVE_UTILITY" {
         return utility && !industry;
     }

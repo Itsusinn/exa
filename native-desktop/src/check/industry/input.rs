@@ -84,7 +84,11 @@ fn stroke(c: &mut Controls, key: Key, text: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn motion(camera: Camera, point: [f32; 3], sensitivity: f64) -> Result<[f64; 2]> {
+pub(in crate::check) fn motion(
+    camera: Camera,
+    point: [f32; 3],
+    sensitivity: f64,
+) -> Result<[f64; 2]> {
     ensure!(sensitivity == 1.);
     ensure!(camera.eye.into_iter().chain(point).all(f32::is_finite));
     let [x, y, z]: [f32; 3] = std::array::from_fn(|i| point[i] - camera.eye[i]);
@@ -95,7 +99,7 @@ pub(super) fn motion(camera: Camera, point: [f32; 3], sensitivity: f64) -> Resul
     Ok([dx, dy])
 }
 
-pub(super) fn aimed(camera: Camera, point: [f32; 3]) -> bool {
+pub(in crate::check) fn aimed(camera: Camera, point: [f32; 3]) -> bool {
     let [x, y, z]: [f32; 3] = std::array::from_fn(|i| point[i] - camera.eye[i]);
     let delta = camera.view.yaw - x.atan2(-z);
     let pitch = y.atan2(x.hypot(z)).clamp(-1.45, 1.45);

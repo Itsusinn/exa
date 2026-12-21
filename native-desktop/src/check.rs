@@ -1,4 +1,5 @@
 //! Build only under window-check. Route virtual events through Controls without touching system input queues.
+pub(crate) mod drops;
 pub(crate) mod industry;
 pub(crate) mod menu;
 pub(crate) mod station;
@@ -49,6 +50,7 @@ pub struct Check {
     utility: Option<utility::Driver>,
     station: Option<station::Driver>,
     operation: Option<station::operation::Driver>,
+    drops: Option<drops::Driver>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -60,13 +62,18 @@ enum Profile {
     Utility,
     Station,
     Operation,
+    Drops,
 }
 
 fn launch_profile(
-    modes: [Option<&std::ffi::OsStr>; 6],
+    modes: [Option<&std::ffi::OsStr>; 7],
     args: &[std::ffi::OsString],
 ) -> Result<Profile> {
-    let [menu, world, industry, utility, station, operation] = modes;
+    let [menu, world, industry, utility, station, operation, drops] = modes;
+    if let Some(value) = drops {
+        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
+        return Ok(Profile::Drops);
+    }
     if let Some(value) = operation.or(station) {
         ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
         return Ok(if operation.is_some() {
@@ -81,12 +88,16 @@ fn launch_profile(
 #[test]
 fn station_is_exclusive() {
     let one = Some("1".as_ref());
-    for (slot, profile) in [(4, Profile::Station), (5, Profile::Operation)] {
-        let mut only = [None; 6];
+    for (slot, profile) in [
+        (4, Profile::Station),
+        (5, Profile::Operation),
+        (6, Profile::Drops),
+    ] {
+        let mut only = [None; 7];
         only[slot] = one;
         assert_eq!(launch_profile(only, &[]).unwrap(), profile);
         assert!(launch_profile(only, &["--demo".into()]).is_err());
-        for i in 0..6 {
+        for i in 0..7 {
             let mut mixed = only;
             mixed[i] = if i == slot { Some("0".as_ref()) } else { one };
             assert!(launch_profile(mixed, &[]).is_err());
@@ -167,6 +178,7 @@ impl Check {
                 env::var_os("EXA_R10_NATIVE_UTILITY").as_deref(),
                 env::var_os("EXA_R10_NATIVE_STATION").as_deref(),
                 env::var_os("EXA_R10_NATIVE_OPERATION").as_deref(),
+                env::var_os("EXA_R10_NATIVE_DROPS").as_deref(),
             ],
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
@@ -184,6 +196,9 @@ impl Check {
             .transpose()?;
         let guard = (mode == Profile::Operation)
             .then(|| world::Guard::open_operation(Path::new(&path)))
+            .transpose()?;
+        let drops = (mode == Profile::Drops)
+            .then(|| drops::Driver::open(Path::new(&path)))
             .transpose()?;
         let out = fresh_output(Path::new(&path))?;
         let operation = guard
@@ -209,12 +224,16 @@ impl Check {
             utility,
             station,
             operation,
+            drops,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(driver) = &self.drops {
+            return Ok(driver.files.startup.clone());
+        }
         if let Some(driver) = &self.operation {
             return Ok(driver.startup.clone());
         }
@@ -246,7 +265,9 @@ impl Check {
     }
 
     pub fn configure(&self, game: &mut exa_native_client::Controller) -> Result<()> {
-        if self.is_menu() || self.is_world() {
+        if let Some(driver) = &self.drops {
+            ensure!(game.set_identity_path(driver.files.identity.clone()));
+        } else if self.is_menu() || self.is_world() {
             let user = self
                 .out
                 .parent()
@@ -298,6 +319,10 @@ impl Check {
         if let Some(driver) = &mut self.operation {
             driver.account(row.len())?;
         }
+        if let Some(driver) = &mut self.drops {
+            driver.bytes += row.len() + 1;
+            ensure!(row.len() <= 8192 && driver.bytes <= 64 * 1024 * 1024);
+        }
         writeln!(self.events, "{row}")?;
         Ok(us)
     }
@@ -305,6 +330,7 @@ impl Check {
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
             Some(menu) => menu.shot(size)?,
+            None if self.drops.is_some() => self.drops.as_ref()?.shot()?,
             None if self.operation.is_some() => self.operation.as_ref()?.shot()?,
             None if self.station.is_some() => self.station.as_ref()?.shot()?,
             None if self.utility.is_some() => self.utility.as_ref()?.shot()?,
@@ -436,6 +462,9 @@ impl Check {
         }
         if let Some(driver) = &mut self.operation {
             driver.report(controls, &mut report)?;
+        }
+        if let Some(driver) = &self.drops {
+            driver.report(&mut report)?;
         }
         self.log(report.clone())?;
         serde_json::to_writer_pretty(File::create_new(self.out.join("result.json"))?, &report)?;

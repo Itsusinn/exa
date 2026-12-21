@@ -1,6 +1,6 @@
 //! Single-player survival under window-check. Derive every action from the presented UI.
 mod authority;
-mod guard;
+pub(super) mod guard;
 mod input;
 mod layout;
 mod route;

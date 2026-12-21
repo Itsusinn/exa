@@ -1,6 +1,6 @@
 //! Industrial window-check route. The parent owns desktop and Job. The child uses production menus.
 mod authority;
-mod input;
+pub(super) mod input;
 pub(super) use input::Batch;
 mod layout;
 mod route;
