@@ -30,7 +30,7 @@ fn uuid(bytes: &[u8]) -> bool {
 }
 
 // 核对打开后的句柄。检查目录期间保留句柄，避免文件名核验后目录被替换。
-fn plain(path: &Path, dir: bool) -> Result<File> {
+pub(super) fn plain(path: &Path, dir: bool) -> Result<File> {
     let mut options = File::options();
     options.read(true);
     #[cfg(windows)]
@@ -60,7 +60,7 @@ fn plain(path: &Path, dir: bool) -> Result<File> {
 }
 
 #[cfg(windows)]
-fn single(file: &File) -> Result<()> {
+pub(super) fn single(file: &File) -> Result<()> {
     use std::os::windows::io::{AsRawHandle, RawHandle};
     #[repr(C)]
     #[derive(Default)]
@@ -95,7 +95,7 @@ fn single(file: &File) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn single(file: &File) -> Result<()> {
+pub(super) fn single(file: &File) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     ensure!(file.metadata()?.nlink() == 1);
     Ok(())

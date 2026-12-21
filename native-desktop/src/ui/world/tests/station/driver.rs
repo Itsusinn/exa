@@ -91,7 +91,7 @@ impl Layout {
         Ok(())
     }
 
-    fn hit(&self, label: &str) -> Option<egui::Pos2> {
+    pub(super) fn hit(&self, label: &str) -> Option<egui::Pos2> {
         self.0.iter().find_map(|(s, rect, clip, ok)| {
             (*ok && s.starts_with(label) && clip.contains_rect(*rect) && rect.is_positive())
                 .then(|| rect.center())
@@ -108,19 +108,24 @@ impl Layout {
 
 impl Run {
     pub fn open(f: &Fixture) -> Result<Self> {
-        let start = Startup::resolve(
-            ["--singleplayer", "--survival"],
-            &f.root,
-            Some(&f.root),
-            |key| match key {
-                "EXA_SAVE_PATH" => Some(f.save.join("world3d.bin").into_os_string()),
-                "EXA_SETTINGS_PATH" => Some(f.root.join("preferences.cfg").into_os_string()),
-                _ => None,
-            },
-        )?;
-        ensure!(start.paths.world(true) == f.save.join("world3d.bin"));
+        Self::open_paths(&f.root, &f.save)
+    }
+
+    pub(super) fn open_paths(root: &std::path::Path, save: &std::path::Path) -> Result<Self> {
+        let start =
+            Startup::resolve(
+                ["--singleplayer", "--survival"],
+                root,
+                Some(root),
+                |key| match key {
+                    "EXA_SAVE_PATH" => Some(save.join("world3d.bin").into_os_string()),
+                    "EXA_SETTINGS_PATH" => Some(root.join("preferences.cfg").into_os_string()),
+                    _ => None,
+                },
+            )?;
+        ensure!(start.paths.world(true) == save.join("world3d.bin"));
         let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
-        ensure!(game.set_identity_path(f.save.join("1.uuid")));
+        ensure!(game.set_identity_path(save.join("1.uuid")));
         let mut ui = Status::new(&start, file, Mode::Virtual);
         ui.install_for_layout_test();
         let mut c = Controls::new(game, Mode::Virtual, ui);
@@ -198,7 +203,7 @@ impl Run {
         });
     }
 
-    fn button(&mut self, button: MouseButton, state: ElementState) {
+    pub(super) fn button(&mut self, button: MouseButton, state: ElementState) {
         self.window(WindowEvent::MouseInput {
             device_id: DeviceId::dummy(),
             state,

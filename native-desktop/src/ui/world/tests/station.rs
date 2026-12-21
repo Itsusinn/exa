@@ -6,6 +6,7 @@ mod build;
 mod craft;
 mod driver;
 mod fixture;
+mod operation;
 mod plan;
 
 use crate::ui::tests::Forbidden;
@@ -18,6 +19,11 @@ use std::time::{Duration, Instant};
 
 impl Run {
     fn enter(&mut self, count: usize) -> Result<()> {
+        self.wait_station(count)?;
+        build::devices(&self.c.game, count)
+    }
+
+    fn wait_station(&mut self, count: usize) -> Result<()> {
         self.wait("单人生存登录", |g| {
             let f = g.frame();
             f.flow == Flow::World
@@ -38,7 +44,7 @@ impl Run {
         ensure!(online
             .private()
             .is_some_and(|p| p.generation == 1 && p.player_id == f.world.player_id));
-        build::devices(&self.c.game, count)
+        Ok(())
     }
 
     fn exercise(&mut self, fixture: &mut Fixture) -> Result<()> {

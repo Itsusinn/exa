@@ -60,7 +60,7 @@ pub(super) fn devices(g: &Controller, count: usize) -> Result<()> {
 }
 
 impl Run {
-    fn look(&mut self, yaw: f32, pitch: f32) -> Result<()> {
+    pub(super) fn look(&mut self, yaw: f32, pitch: f32) -> Result<()> {
         let c = &mut self.c;
         ensure!(c.game.capture() == Capture::Captured && !c.ui.consumes());
         let view = c.game.camera().context("缺相机")?.view;
@@ -76,7 +76,7 @@ impl Run {
         Ok(())
     }
 
-    fn walk(&mut self, x: f32, z: f32) -> Result<()> {
+    pub(super) fn walk(&mut self, x: f32, z: f32) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(12);
         let mut moving = false;
         loop {

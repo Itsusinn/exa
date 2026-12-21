@@ -9,9 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-type Hashes = BTreeMap<String, (usize, [u8; 32])>;
+pub(super) type Hashes = BTreeMap<String, (usize, [u8; 32])>;
 
-fn hashes(files: &Files) -> Hashes {
+pub(super) fn hashes(files: &Files) -> Hashes {
     files
         .iter()
         .map(|(name, bytes)| {
@@ -21,7 +21,7 @@ fn hashes(files: &Files) -> Hashes {
         .collect()
 }
 
-fn number(key: &str) -> Result<i64> {
+pub(super) fn number(key: &str) -> Result<i64> {
     parse(&std::env::var(key)?)
 }
 

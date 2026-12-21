@@ -99,6 +99,21 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 核对 15 笔制作和拆解、15 次放置及库存修订 1–30。同身份重开后修订从零开始，石锤应为 13/40，三项经验为 6/0/24，剩余 7 根管、17 段电缆和各一份木料、煤矿石。此项不覆盖运行取水、双人争用和实窗呈现。
 
+### 从建好的站点取水和净水
+
+按 E 检查发电机，依次装入原木和煤。先空载启动，再停机，开启取水机和净水器，确认缺电时不产水。重新发电后关阀、开泵，等左罐水位超过泵口再开阀。观察右罐进水和成品增加。拆下主缆时两罐、燃料和成品应保持不变，按接线提示补回一段电缆后应恢复生产。停机后仍有燃料的发电机不能拆除。
+
+在净水器将领取量重置为「单份」（默认已选），再加 10，整批领取 11 份。选中饮用水按 U，背包应剩 10 份。再次口渴后瞄准池面按 H，背包不变。在出生点附近按 K 领取应急补给，饮用水回到 11 份。
+
+[单人运行回归](src/ui/world/tests/station/operation.rs)用生产布局和虚拟输入核对 9 条本人设备回执、3 条生存回执及泵阀权威回读。保持建站停服档的 `EXA_STATION_RUN`，把 `EXA_UTILITY_RUN` 换成不同的全新正十进制编号，均须在 i64 范围内且无前导零。获准独占回环后从仓库根目录执行第一条。它持有源档双锁，校验 13 件文件并复制到 `target/r6-f1b-validation/run-<新编号>/survival`，仅启动副本。失败时保留现场，重试另换新目标编号。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::operation::survival_station_operation -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::stopped_station -- --ignored --exact --test-threads=1
+```
+
+确认第一条恰好一项通过、同身份重开后再次停服、双锁释放且源档复核通过。保持新编号，另获授权后再执行第二条[只读审计](../server/src/voxel/utility_graphics/audit.rs)，按本次 25 阶段时间线核对水量和能耗。复制记录 `copied.log`、编号 `verified.txt` 和 `started/timeline.jsonl` 都在新编号目录内。时间线含测试身份，留在隔离目录。普通测试仅使用合成数据检查时序、来源、收支和归档变化，不覆盖实际回环或实窗。
+
 ### 在已有站点检查设备
 
 瞄准发电机按 E，在检查页选中随身燃料格，再点「装入」。启动净水器后还要检查供电状态。领取饮用水时先选份数，库存不足会拒绝整批。弃置燃料和排空原水会造成永久损耗，确认前可取消。小窗口用 PgUp、PgDn 翻页，在「展开详情」中核对原水和内能。
