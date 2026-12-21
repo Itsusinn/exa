@@ -33,10 +33,23 @@
 
 - 控制器用采样当时的 `Frame.scope` 搭配 `PlayerInput`，攻击和拾取只传按下边沿。失焦或打开面板时立即清空按键和未进入固定步的动作，保持中性输入。
 - 用 `frame()` 借阅本帧。相机使用 `render_position` 和 `rotation`，预测身体见 `world.body`，在线权威身体见 `world.authoritative_body()`。首次就绪或复活按出生朝向和 `world.inventory.selected` 初始化。地面物品借用 `world.ground_items()`，同一来源以 `ground_changed_at()` 判断变化。
-- `dispatch` 使用按钮绘制时的作用域，车辆、居民和分页还要保留当时的 `frontier_source` 和原始意图。每帧通过 `take_frontier_events` 取走三路完成事件。同一路有未读回执时先消费再提交。角色或会话失效时丢弃旧界面。
+- `dispatch` 使用按钮绘制时的作用域。车辆、居民和追踪操作统一交给下文的 `Frontier`，由它保留当时的来源和原始意图，并独占读取 `Controller::take_frontier_events`。角色或会话失效时丢弃旧界面。
 - 取消或返回首页用 `disconnect`，换世界可直接 `start`，关窗用 `request_exit`。在 `Stopping` 继续逐帧轮询，等到 `Exited` 再退出进程。若保存失败会返回 `Home`，显示 `status` 并等待玩家再次选择。
 
 从仓库根运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --all-features -- --test-threads=1`。测试使用独立的临时世界、身份、证书和 IPv4 回环随机端口，仅验证运行逻辑与网络。测试中的绘制回执和鼠标事件均由用例注入，未验证实窗和 GPU。
+
+## 车辆、居民与委托追踪
+
+生存模式下，控制视角时按 V。瞄准平地可按背包来源格放置车架，瞄准车辆可检查、上车或维护。货箱九格保留空位，可存取一件或整叠。弃油会清空整车燃料，请核对车辆和余额后再次确认。驾驶时先停稳再下车。瞄准居民可交谈、交易、接取或交付委托。无需瞄准也能看两派声望、刷新首页和翻页。V 或 Esc 收起面板，左击恢复视角。原生操作模型已接入，桌面控件、驾驶画面和实窗交互另验。
+
+窗口为每个控制器保留一个 `frontier::Frontier::default()` 实例，以下记作 `v`。
+
+1. 每帧处理完 `game.tick` 的效果后调用 `v.observe(&mut game)`，随即调用一次 `let events = v.take_events()`。逐一处理 `events.vehicle`、`events.resident` 和 `events.page`，三者可在同一帧完成。即使面板已收起或本帧跳过绘制也要执行这一步，未读取的回执会阻止该路再次提交。HUD 从 `v.feedback()` 读取各路最近状态，从 `frontier::hint(&game.frame())` 读取准星目标。
+2. 收到 `Open(Panel::Frontier)`，先同步 `game.set_ui`，再按 `v.panel(&game.frame())` 绘制。用 `subject`、`tab` 和 `description` 展示当前对象，`actions` 与 `pages` 分组。用 `scores`、`tracking` 或已排好的 `summary` 展示声望和委托。若返回 `None`，关闭本地界面。
+3. 每个按钮保存显示时的 `button.ticket`，样式判断用 `button.action()`。点击时只调用一次 `v.press(&mut game, ticket)`，立即处理返回的 `Effects`。本地切页无提交，过期或未发送时提示重选，入队后等相应回执。换座等待期间继续 tick，不补发移动。不要用文案、当前目标或新游标重建旧操作。
+4. V、Esc、失焦或离页时调用 `v.close()`、丢弃按钮并同步新的 `Ui`，继续每帧观察和取回执。只有点击「结束检查」或「结束对话」才向服务端发送关闭请求。
+
+在本树 `target` 下为 `EXA_HOST_TEST_DIR` 指定全新目录，独占回环时运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --all-features --lib frontier::tests::online::survival_tracking_reconnect -- --exact --ignored --test-threads=1 --nocapture`。此项用虚拟输入检查单人生存 TLS QUIC 首帧、收起后首页回执、重连和旧票据。车辆与居民的其他操作由模型测试覆盖，真实车辆装拆、居民交换及双端争用仍需专门场景。
 
 ## 随身制作与职业
 
