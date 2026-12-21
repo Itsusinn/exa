@@ -1195,6 +1195,14 @@ func _sync_batches(batches: Array) -> void:
 
 func _capture() -> void:
 	await RenderingServer.frame_post_draw
+	if state.get("ready", false):
+		var instances := 0
+		for batch in ground_batches.values():
+			instances += batch.multimesh.instance_count
+		print("CAPTURE_GROUND=", JSON.stringify({
+			"published": state.ground_count, "individual": item_nodes.size(),
+			"batches": ground_batches.size(), "instances": instances,
+		}))
 	# Record what was actually resident; a capture delay alone is not evidence
 	# that the independent distant stream and worker have finished.
 	var far: Dictionary = distant.stats()
