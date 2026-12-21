@@ -189,12 +189,12 @@ fn same_batch_routing_and_invalidation_need_no_draw_or_tick() {
 fn rejected_slot_does_not_block_edits_or_replace_an_earlier_request() {
     let mut h = scene(Kind::Pipe);
     h.industry.toggle(&mut h.session);
-    // 无传输时不能入队，沿用真实的选格和撤销路径。
+    // Without transport, enqueue fails through the real selection and cancellation paths.
     let result = h.select_slot(4);
     assert!(!h.session.pipe_mode());
     assert!(
         h.industry.selection_ready(&h.session),
-        "失败的选格阻塞了编辑"
+        "failed slot selection blocked editing"
     );
     assert_eq!(result, Err(CommandError::Unavailable));
 
@@ -246,7 +246,7 @@ fn failed_second_choice_keeps_use_and_wheel_on_the_last_queued_slot() {
         input.event(Event::Wheel(-1.), false).command,
         Some(Key::SelectSlot(3))
     );
-    // 连选成功后，早先选格的权威快照不能让后面的 U 键回退。
+    // An earlier slot snapshot cannot roll back U after consecutive successful selections.
     h.industry.queued_slot(3);
     h.session.model.inventory.selected = 2;
     h.industry.refresh(&h.session, None);
@@ -263,7 +263,7 @@ fn handoff_death_and_new_session_clear_drafts_and_old_tickets() {
     let mut h = scene(Kind::Pipe);
     let old = h.scope;
     h.industry.toggle(&mut h.session);
-    // 上一帧在等待座位，本次收包已经解除等待，不能在交接帧保留工具。
+    // Seat waiting ended on receipt this frame. Drop the tool during the transition.
     h.advance(h.boundary(), true, 0., None);
     assert_ne!(old, h.scope);
     assert!(!h.session.pipe_mode());

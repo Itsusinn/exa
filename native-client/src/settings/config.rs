@@ -1,5 +1,5 @@
-//! ConfigFile 的文本子集。已知值按原 Variant 类型读写，其他字段只定位边界，
-//! 保留原文（包括跨行数组、字典、引号内的分号和注释），不构造 Godot 对象。
+//! Text subset of ConfigFile. Read and write known Variant types. Preserve other fields verbatim,
+//! including multiline arrays, dictionaries, quoted semicolons and comments, without creating Godot objects.
 use super::{invalid, Antialiasing, Particles, Preset, Quality, Settings, Shadow, UiScale};
 use std::{collections::BTreeMap, io, ops::Range};
 
@@ -108,14 +108,14 @@ impl<'a> Document<'a> {
                 s.custom = Some(self.quality("custom_quality"));
             }
         } else {
-            // 旧版只存各项选择。即使预设名还在，冲突时仍以显式值为准。
+            // Older versions stored individual options. Explicit values override conflicting preset names.
             s.customize(active);
         }
         Ok(s)
     }
 
     fn quality(&self, section: &str) -> Quality {
-        // 和 quality.gd 一致，类型不符或越界的单项沿用高档，不能据预设名覆盖其他项。
+        // Match quality.gd. Default mistyped or invalid options to high without overriding other fields from the preset.
         let mut q = Quality::HIGH;
         let get = |key| self.get(section, key);
         q.antialiasing = match get("antialiasing") {
@@ -190,7 +190,7 @@ impl<'a> Document<'a> {
                     .push_str(&format!("{key}={value}{newline}"));
             }
         }
-        // 同一位置先补齐已有段落，再追加新段落。
+        // Complete existing sections before appending new sections at the same offset.
         let mut extra = String::new();
         for (section, values) in missing {
             if let Some(&end) = self.ends.get(section) {
@@ -222,7 +222,7 @@ impl<'a> Document<'a> {
     }
 }
 
-// 只扫描一项，防止未知多行值的内容被当成已知设置改写。
+// Scan one value at a time to avoid rewriting known-looking settings within unknown multiline values.
 fn variant_len(text: &str) -> Option<usize> {
     let mut expected = Vec::new();
     let mut quoted = false;
@@ -262,8 +262,8 @@ fn variant_len(text: &str) -> Option<usize> {
     if quoted || !expected.is_empty() || value.is_empty() {
         return None;
     }
-    // 区分合法但不适用的旧值（例如 shadow=1.0）与损坏的标记（gi=tru）。
-    // 复合 Variant 只检查结构，原文交还给它所属的模块。
+    // Distinguish valid but unsuitable values such as shadow=1.0 from invalid tokens such as gi=tru.
+    // Check only composite Variant structure and return the original text to its owner.
     let scalar = matches!(value, "true" | "false" | "null" | "nil")
         || value.parse::<f64>().is_ok()
         || (value.ends_with('"') && value.starts_with(['"', '&', '^']));

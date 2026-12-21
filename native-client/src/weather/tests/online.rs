@@ -88,7 +88,7 @@ fn only_published_frames_drive_time_and_actor_revision() {
             .unwrap();
         assert!(!effects.life_changed && !effects.reset_interpolation);
     };
-    // 世界 tick 必须逐帧递增，日历可以落后于它。
+    // World ticks must advance each frame. Calendar time can lag behind.
     const MIDNIGHT: u64 = 57600 * 30;
     publish(&mut model, &world, MIDNIGHT - 1, clock);
     let camera = game.camera();
@@ -143,7 +143,7 @@ fn only_published_frames_drive_time_and_actor_revision() {
 }
 
 #[test]
-#[ignore = "独占本机回环时段，显式指定全新 EXA_HOST_TEST_DIR"]
+#[ignore = "requires exclusive loopback and a new EXA_HOST_TEST_DIR"]
 fn isolated_controller_clock_and_disconnect() {
     assert!(std::env::var_os("EXA_HOST_TEST_DIR").is_some());
     let (start, dir) = start("--singleplayer");

@@ -58,7 +58,7 @@ struct Boundary {
     life: Option<CharacterLife>,
 }
 
-/// 采样输入和绘制按钮时保存。失焦、换座、换角色或切换世界后旧值失效。
+/// Save on input sampling and button draw. Invalidate on blur or seat, character or world changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scope(u64);
 
@@ -69,7 +69,7 @@ impl Default for Scope {
     }
 }
 
-/// 仅在下一次修改 Host 前有效。地面物品借用 world.ground_items()。
+/// Valid until the next Host mutation. Borrow dropped items via world.ground_items().
 pub struct Frame<'a> {
     pub flow: Flow,
     pub scope: Scope,
@@ -130,7 +130,7 @@ pub struct Host {
 }
 
 impl Host {
-    /// 每帧 tick 后交接一次，不推进模拟。断开后也需调用以取回释放清单。
+    /// Hand off once after each tick without advancing simulation. Collect releases even after disconnect.
     pub fn update_terrain(
         &mut self,
         upload: impl FnMut(terrain::Ticket, &terrain::Geometry) -> bool,
@@ -138,7 +138,7 @@ impl Host {
         self.terrain.update(&mut self.session, upload)
     }
 
-    /// 调用前渲染器必须已作废旧设备的全部资源和延迟回调。
+    /// Invalidate all old device resources and deferred callbacks before calling.
     pub fn terrain_device_lost(&mut self) {
         self.terrain.device_lost();
     }
@@ -175,12 +175,12 @@ impl Host {
         self.stop(AfterStop::Enter(destination));
     }
 
-    /// 同时用于取消登录和取消排队中的世界切换。
+    /// Cancel login or a queued world transition.
     pub fn disconnect(&mut self) {
         self.stop(AfterStop::Home);
     }
 
-    /// 调用后继续 tick，直到 Exited 或保存失败返回 Home。
+    /// Continue ticking until Exited or return to Home after a save failure.
     pub fn request_exit(&mut self) {
         self.stop(AfterStop::Exit);
     }
@@ -206,7 +206,7 @@ impl Host {
             return;
         }
         let next = std::mem::take(&mut self.after_stop);
-        // 先显示保存错误。回到首页后允许玩家再次主动退出。
+        // Show the save error first. Allow another explicit exit from home.
         if self.flow == Flow::Stopping && self.session.local_error {
             self.flow = Flow::Home;
             return;
@@ -262,7 +262,7 @@ impl Host {
         self.movement.sync(&self.session);
     }
 
-    /// 失焦或 UI 接管时立即调用，即使下一帧之前已恢复焦点。
+    /// Call immediately on blur or UI takeover even if focus returns before the next frame.
     pub fn release_controls(&mut self) {
         self.close_design();
         self.close_inspection();
@@ -270,7 +270,7 @@ impl Host {
         self.release_inputs();
     }
 
-    /// 切入箱子界面时释放按键和捕获，保留刚请求的访问。
+    /// Release keys and capture on container entry while keeping the new access request.
     pub(crate) fn release_inputs(&mut self) {
         self.utility.close();
         self.cancel_route();
@@ -298,7 +298,7 @@ impl Host {
             .is_some_and(|t| !t.allows_input())
     }
 
-    /// 每显示帧调用一次。None 保持视角并发送中性输入，F/G 只传按下边沿。
+    /// Call once per displayed frame. None preserves view and sends neutral input. F/G send rising edges only.
     pub fn tick(&mut self, elapsed: f32, controls: Option<(Scope, PlayerInput)>) {
         if matches!(self.flow, Flow::Home | Flow::Exited) {
             return;
@@ -388,7 +388,7 @@ impl Host {
         std::mem::take(&mut self.events)
     }
 
-    /// 只表示已交给 Session。聊天和方块编辑沿用其状态提示，权威结果由后续帧发布。
+    /// Indicates handoff to Session. Chat and edits retain their status hints. Later frames publish authoritative outcomes.
     pub fn dispatch(&mut self, scope: Scope, command: Command) -> Result<(), CommandError> {
         use CommandError::*;
         if self.scope != scope {

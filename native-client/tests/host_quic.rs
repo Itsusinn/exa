@@ -41,7 +41,7 @@ fn local(dir: &Path, name: &str, mode: GameMode) -> Destination {
 fn wait(host: &mut Host, done: impl Fn(&Frame<'_>) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        // 即使加载期间采样按键，首次就绪也不能发送这帧输入。
+        // Suppress input sampled during loading on the first ready frame.
         let entering = host.frame().flow == Flow::Entering;
         let controls = entering.then(|| (host.frame().scope, actions()));
         host.tick(if entering { DT } else { 0. }, controls);

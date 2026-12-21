@@ -573,7 +573,7 @@ fn blur_and_recapture_between_display_frames_signal_host_before_next_sample() {
     let _ = tap(&mut input, G);
     let frame = input.take_frame().unwrap();
     assert!(frame.attack && frame.pickup && frame.forward == 1.0);
-    // 宿主可能尚未运行固定步。下一帧即使指针已重新捕获，也必须先清除旧边沿。
+    // A fixed step may still be pending. Clear stale edges even if the pointer was recaptured by next frame.
     let mut ctx = context();
     ctx.focused = false;
     let blur = input.sync(ctx);

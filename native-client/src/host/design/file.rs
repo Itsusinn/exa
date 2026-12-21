@@ -1,4 +1,4 @@
-//! Godot schema 1 只有结构参数。读入时严格检查对象形状，写出时沿用领域字段。
+//! Godot schema 1 contains structural parameters only. Require exact object shapes and preserve domain fields on write.
 use exa_protocol::{ColumnDesign, DistillationSpec};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::value::RawValue;
@@ -43,7 +43,7 @@ fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "设计文件格式、修订或参数无效")
 }
 
-// serde 的结构体也可从位置数组反序列化。这里三层都只接受 JSON 对象。
+// Serde also accepts positional arrays for structs. Require JSON objects at all three levels.
 fn object<T: DeserializeOwned>(raw: &str) -> io::Result<T> {
     if !raw.trim_start().starts_with('{') {
         return Err(invalid());
@@ -51,8 +51,8 @@ fn object<T: DeserializeOwned>(raw: &str) -> io::Result<T> {
     serde_json::from_str(raw).map_err(|_| invalid())
 }
 
-// Godot 可将整数写成 6.0 或 6e0。直接转 f64 会把 6.0000000000000001 舍入成 6。
-// 输入已经过 JSON 语法校验，只需检查小数点移位后是否为正的整字节数。
+// Godot may write 6.0 or 6e0. Parsing through f64 could round 6.0000000000000001 to 6.
+// JSON syntax is valid. Check for a positive integer fitting one byte after shifting the decimal point.
 fn integer(raw: &RawValue) -> io::Result<u8> {
     let (digits, exponent) = match raw.get().split_once(['e', 'E']) {
         Some((d, e)) => (d, e.parse::<i64>().map_err(|_| invalid())?),
@@ -73,8 +73,8 @@ fn integer(raw: &RawValue) -> io::Result<u8> {
         .ok_or_else(invalid)
 }
 
-// 用与编辑框一致的十进制解析保留每个 f64。默认 JSON 浮点解析可能把
-// 自己刚保存的值读成相邻值，使同一设计的计算报告被误标为过期。
+// Use the editor's decimal parser to preserve every f64. Default JSON parsing can return
+// an adjacent value after a save and incorrectly mark the unchanged report stale.
 fn number(raw: &RawValue) -> io::Result<f64> {
     raw.get().parse().map_err(|_| invalid())
 }

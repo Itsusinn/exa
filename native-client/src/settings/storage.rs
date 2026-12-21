@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// 持有原始文本以保留未知设置。打开失败时请展示错误，不要用默认设置覆盖原件。
+/// Keep original text for unknown settings. Surface open failures without overwriting originals with defaults.
 #[derive(Debug)]
 pub struct SettingsFile {
     pub values: Settings,
@@ -29,7 +29,7 @@ impl SettingsFile {
         })
     }
 
-    /// 成功写入返回 true，内容相同时不触碰文件。关闭 V7 时保留原世界音量字段。
+    /// Return true after a write. Leave identical files untouched and preserve world volume with V7 disabled.
     pub fn save(&mut self) -> io::Result<bool> {
         let doc = Document::parse(self.original.as_deref().unwrap_or_default())?;
         let next = doc.encode(&self.values, self.v7);

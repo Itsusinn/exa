@@ -4,7 +4,7 @@ use exa_protocol::GameMode;
 use std::{io, path::PathBuf};
 
 impl Controller {
-    /// 启动时读取一次偏好。SettingsFile 留给菜单修改和显式保存。
+    /// Read preferences once at startup. Retain SettingsFile for menu edits and explicit saves.
     pub fn open(start: &Startup, mode: input::Mode) -> io::Result<(Self, SettingsFile)> {
         let settings = start.open_settings()?;
         let mode = if start.launch.capture.is_some() {
@@ -33,12 +33,12 @@ impl Controller {
         self.fov = settings.fov() as f32;
     }
 
-    /// 在首次菜单绘制前可指定隔离身份。普通游玩默认沿用 Session 的持久 UUID。
+    /// Override identity before the first menu draw for isolation. Normal play retains the persistent Session UUID.
     pub fn set_identity_path(&mut self, path: PathBuf) -> bool {
         self.host.set_identity_path(path)
     }
 
-    /// 菜单确认或重连。多人地址、名字、证书按本次确认值冻结。
+    /// Freeze multiplayer address, name and certificate on confirmation or reconnect.
     pub fn start(&mut self, start: &Startup, mode: Mode) -> io::Result<Effects<'static>> {
         if self.host.frame().flow == Flow::Exited {
             return Ok(Effects::default());
@@ -66,7 +66,10 @@ impl Controller {
                     .certificate
                     .to_str()
                     .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "证书路径不是有效文本")
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "certificate path is not valid text",
+                        )
                     })?
                     .to_owned(),
             },
@@ -81,7 +84,7 @@ impl Controller {
         Ok(self.sync())
     }
 
-    /// 只在菜单及背景实际绘制完成后回报。模拟帧、最小化和重绘请求均不计数。
+    /// Count completed menu and background draws only. Exclude simulation, minimization and redraw requests.
     pub fn menu_presented(&mut self) -> Effects<'static> {
         if matches!(self.frame().flow, Flow::Home | Flow::Entering) && self.menu_draws < 2 {
             self.menu_draws += 1;

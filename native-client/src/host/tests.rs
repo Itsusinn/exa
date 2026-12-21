@@ -18,7 +18,7 @@ fn seat_reply_frame_neither_spends_a_click_nor_banks_time() {
     let start = host.frame().world.body;
     let old = host.scope;
     host.tick(0., Some((old, action())));
-    // 模拟收包前等待换座、收包后已解除。实际票据校验由 Session 测试覆盖。
+    // Simulate seat waiting cleared during receive. Session tests cover actual tickets.
     host.advance(host.boundary(), true, 1., Some((old, action())));
     assert!(!host.attack && !host.pickup);
     assert_ne!(host.scope, old);

@@ -1,4 +1,4 @@
-//! 只借阅本帧。按钮和拖放持有绘制时生成的 Action / Drag，提交时不按格子重新选物。
+//! Borrow for this frame. Retain drawn Action and Drag values without selecting slots again on submission.
 use super::{CommandError, Flow, Host, Scope};
 use crate::input::{self, Panel, View};
 use exa_client::session::Session;
@@ -30,7 +30,7 @@ struct Access {
 }
 
 impl Access {
-    // 同坐标重开也等一帧新的权威发布。模拟步长和窗口 dt 都不能充当超时时钟。
+    // Wait for a new authoritative publication even when reopening at the same position. Measure timeouts independently of simulation and window deltas.
     fn update(&mut self, position: Option<Position>, tick: Option<u64>, now: Instant) -> bool {
         match self.chest {
             Chest::Waiting(p) => {
@@ -87,14 +87,14 @@ enum Operation {
     Close,
 }
 
-/// 只能由 Inventory 生成。外层 scope 即使用了新值也不能刷新内部票据。
+/// Only Inventory can issue these. Replacing the outer scope cannot refresh the inner ticket.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Action {
     stamp: Stamp,
     operation: Operation,
 }
 
-/// 设备面板由工业模块接管，保留命中时的设备和修订。
+/// The industrial panel retains the device and revision from the hit.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shortcut {
     Submit(Action),
@@ -210,7 +210,7 @@ impl<'a> Inventory<'a> {
 }
 
 impl Host {
-    /// view 使用事件当下的相机朝向，允许早于下一次模拟步。
+    /// Use the camera orientation at event time even before the next simulation step.
     pub fn inventory(&self, view: View) -> Option<Inventory<'_>> {
         (self.flow == Flow::World
             && self.session.connected()

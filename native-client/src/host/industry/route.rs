@@ -1,4 +1,4 @@
-//! 铺管状态始终来自 Session。只保存最近一次交接的数据，避免规划提示覆盖回执。
+//! Session owns pipe routing. Retain only the latest handoff so planning hints cannot overwrite receipts.
 use super::{CommandError, Host, Session, View};
 use crate::input::{Context, Input};
 use exa_client::presentation::equipment_ports;
@@ -33,8 +33,8 @@ impl Request {
     }
 }
 
-/// Session 已消费原始回包。这里记录请求结束时保留的起点和服务端提示，
-/// 不从提示文本猜测 Laid / Rejected，也不把取消当作已提交事务的回滚。
+/// Session consumed the raw response. Record the retained start and server message at completion.
+/// Never infer Laid or Rejected from text or treat cancellation as rollback of a committed transaction.
 #[derive(Debug)]
 pub struct Receipt {
     pub request: Request,
@@ -73,7 +73,7 @@ pub struct Route<'a> {
     pub revision: u64,
     pub start: Option<Anchor>,
     pub target: Option<Anchor>,
-    /// 每格一个新管段，两个接头依次按 -X、+X、-Y、+Y、-Z、+Z 编号。
+    /// One new segment per cell. Number both connectors in -X, +X, -Y, +Y, -Z, +Z order.
     pub cells: &'a [([i32; 3], [u8; 2])],
     pub elbows: usize,
     pub held: u32,
@@ -130,7 +130,7 @@ impl State {
         if self.selection_ready(s) {
             self.selection = None;
         }
-        // Session 也允许权威端在两次点击之间撤销已经确认的起点。
+        // The authority may revoke a confirmed start between clicks.
         let completed = pending.or_else(|| {
             self.receipt
                 .as_ref()
@@ -197,7 +197,7 @@ impl Host {
         Ok(())
     }
 
-    /// 快捷键和滚轮以最近成功入队的格为准，失败时保留上一个仍待确认的选择。
+    /// Use the latest enqueued slot for keys and wheel. Preserve the prior pending choice on failure.
     pub(crate) fn sync_slot(&self, input: &mut Input) {
         input.set_slot(
             self.industry
@@ -210,7 +210,7 @@ impl Host {
         self.industry.cancel(&mut self.session);
     }
 
-    /// 仅同步工具位，世界和焦点变更仍由 Controller::sync 完整处理。
+    /// Sync only the tool flag. Controller::sync handles world and focus changes.
     pub(crate) fn sync_route(&mut self, input: &mut Input, context: &mut Context) {
         let active = self.refresh_route(input.view());
         if context.route_active != active {

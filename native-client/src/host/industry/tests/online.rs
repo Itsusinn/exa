@@ -1,4 +1,4 @@
-//! 真实单人服绑定 127.0.0.1:0，经会话内证书连接。只用虚拟按键和相对位移。
+//! Live local server on 127.0.0.1:0 with session certificate. Use only virtual keys and relative motion.
 use super::{Kind, PipeAnchor};
 use crate::{
     controller::{Effects, Ui},
@@ -41,7 +41,7 @@ fn game() -> Controller {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let dir = root.join(format!("industry-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    eprintln!("沙盒隔离目录 {dir:?}");
+    eprintln!("isolated sandbox directory {dir:?}");
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
@@ -112,7 +112,7 @@ fn center([x, y, z]: Cell, height: f32) -> [f32; 3] {
     [x as f32 + 0.5, y as f32 + height, z as f32 + 0.5]
 }
 
-// 同一侧两根竖管，向上出管后跨接，避免角色处于路径上。
+// Connect two vertical pipes above the same side to keep the player off the route.
 fn pair(g: &mut Controller) -> [Cell; 2] {
     let [x, y, z] = g.frame().world.body.position.map(|v| v.floor() as i32);
     for d in [2, -2, 3, -3] {
@@ -132,7 +132,7 @@ fn pair(g: &mut Controller) -> [Cell; 2] {
             }
         }
     }
-    panic!("出生附近没有找到两个可见、可建且上方空闲的相邻管位");
+    panic!("no adjacent visible buildable pipe locations with headroom near spawn");
 }
 
 fn pipes(g: &Controller) -> u32 {
@@ -153,7 +153,7 @@ fn place(g: &mut Controller, p: Cell) -> PipeAnchor {
     aim(g, center(p, 1.));
     let d = g.industry().unwrap().target.unwrap();
     assert_eq!((d.kind, d.origin, d.axis), (Kind::Pipe, p, 1));
-    eprintln!("已建竖管 {} {:?} 剩余 {}", d.id, p, pipes(g));
+    eprintln!("placed riser {} {:?}, remaining {}", d.id, p, pipes(g));
     PipeAnchor {
         id: d.id,
         revision: d.revision,
@@ -181,11 +181,11 @@ fn begin(g: &mut Controller, p: Cell, expected: PipeAnchor) {
     assert_eq!(receipt.request, pending);
     assert_eq!(receipt.retained, Some(expected));
     assert_eq!(route.start.unwrap().key, expected);
-    eprintln!("起点回执 {receipt:?}");
+    eprintln!("start receipt {receipt:?}");
 }
 
 #[test]
-#[ignore = "独立临时目录、IPv4 回环和真实单人沙盒"]
+#[ignore = "isolated temporary directory, IPv4 loopback and live single-player sandbox"]
 fn sandbox_build_remove_and_pipe_route() {
     let mut g = game();
     chat(&mut g, "/industry kit");
@@ -224,7 +224,7 @@ fn sandbox_build_remove_and_pipe_route() {
         Some(Err(CommandError::Unavailable))
     );
     capture(&mut g);
-    // 同一批先选管道后一格，再用滚轮回到管道。两次之间没有快照。
+    // Select the next slot and wheel back to the pipe in one batch without an intervening snapshot.
     assert_eq!(key(&mut g, Key::Digit(slot + 2)).dispatch, Some(Ok(())));
     assert_eq!(g.event(Event::Wheel(1.), false).dispatch, Some(Ok(())));
     assert!(g.industry().is_none());
@@ -241,12 +241,12 @@ fn sandbox_build_remove_and_pipe_route() {
     wait(&mut g, |g| {
         !g.frame().world.terrain.equipment.contains_key(&old.id) && pipes(g) == 16
     });
-    eprintln!("已拆除 {} 并返还一件管道", old.id);
+    eprintln!("removed {} and recovered one pipe", old.id);
     let first = place(&mut g, a);
     let second = place(&mut g, b);
     wait_ticks(&mut g, 7);
 
-    // 不推进帧就撤销排队中的 Begin，重新开启工具后迟到回复不可复活旧起点。
+    // Cancel queued Begin before advancing. A late reply must not revive the start after reopening the tool.
     aim(&mut g, center(a, 1.));
     let _ = key(&mut g, Key::P);
     assert_eq!(click(&mut g, Button::Right).dispatch, Some(Ok(())));
@@ -268,20 +268,20 @@ fn sandbox_build_remove_and_pipe_route() {
     let route = g.industry().unwrap().route;
     assert!(!route.active && route.start.is_none() && route.cells.is_empty());
     assert_eq!(route.receipt.unwrap().request.operation, Operation::Cancel);
-    eprintln!("取消回执 {:?}", route.receipt);
+    eprintln!("cancel receipt {:?}", route.receipt);
 
     begin(&mut g, a, first);
     let y = g.frame().world.body.position[1];
     chat(&mut g, "/fly");
     wait(&mut g, |g| g.frame().world.flying);
-    // 沙盒指令之间至少相隔 15 个权威步，设备编辑只需 6 步。
+    // Separate sandbox commands by 15 authoritative steps and device edits by six.
     wait_ticks(&mut g, 16);
     chat(&mut g, "/tp ~ ~36 ~");
     wait(&mut g, |g| {
         g.frame().world.body.position[1] > y + 34. && !g.industry().unwrap().route.active
     });
     assert!(g.industry().unwrap().route.start.is_none());
-    eprintln!("离开起点 36 米后路线已失效");
+    eprintln!("route expired 36 metres from start");
     wait_ticks(&mut g, 16);
     chat(&mut g, "/tp ~ ~-36 ~");
     wait(&mut g, |g| {
@@ -313,7 +313,10 @@ fn sandbox_build_remove_and_pipe_route() {
     let route = g.industry().unwrap().route;
     assert_eq!(route.receipt.unwrap().request, pending);
     assert!(route.start.is_none() && route.cells.is_empty());
-    eprintln!("权威管路 {plan:?} 剩余 {left} 回执 {:?}", route.receipt);
+    eprintln!(
+        "authoritative route {plan:?}, remaining {left}, receipt {:?}",
+        route.receipt
+    );
     assert!(key(&mut g, Key::Digit(1)).cancel_route);
     wait(&mut g, |g| g.frame().world.inventory.selected == 0);
     assert!(!g.industry().unwrap().route.active);

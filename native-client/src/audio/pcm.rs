@@ -1,4 +1,4 @@
-//! 仓库合成音频与界面提示音。只在创建混音器时读取、校验和分配。
+//! Load, validate and allocate bundled sounds and UI cues only during mixer creation.
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
@@ -47,7 +47,7 @@ impl Bank {
             let clip = load_clip(&path).map_err(|err| {
                 io::Error::new(
                     err.kind(),
-                    format!("读取音效 {} 失败，{err}", path.display()),
+                    format!("failed to read sound {} ({err})", path.display()),
                 )
             })?;
             clips.push(clip);
@@ -69,7 +69,7 @@ fn load_clip(path: &Path) -> io::Result<Box<[f32]>> {
     decode(&bytes)
 }
 
-// 仅接受原素材的固定 44 字节头，拒绝扩展块、截断、空波形和伪造长度。
+// Accept the original fixed 44-byte header. Reject extensions, truncation, empty waveforms and forged lengths.
 fn decode(bytes: &[u8]) -> io::Result<Box<[f32]>> {
     if !(46..=MAX_BYTES).contains(&bytes.len())
         || !bytes.len().is_multiple_of(2)
@@ -77,16 +77,16 @@ fn decode(bytes: &[u8]) -> io::Result<Box<[f32]>> {
         || bytes[4..8] != (bytes.len() as u32 - 8).to_le_bytes()
         || &bytes[8..16] != b"WAVEfmt "
         || bytes[16..20] != 16_u32.to_le_bytes()
-        || bytes[20..24] != [1, 0, 1, 0] // PCM，单声道
+        || bytes[20..24] != [1, 0, 1, 0] // Mono PCM
         || bytes[24..28] != RATE.to_le_bytes()
         || bytes[28..32] != (RATE * 2).to_le_bytes()
-        || bytes[32..36] != [2, 0, 16, 0] // 每帧 2 字节，16 位
+        || bytes[32..36] != [2, 0, 16, 0] // Two bytes per frame, 16 bits
         || &bytes[36..40] != b"data"
         || bytes[40..44] != (bytes.len() as u32 - 44).to_le_bytes()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "需要 22050 Hz 单声道 PCM16 WAV",
+            "expected a 22050 Hz mono PCM16 WAV",
         ));
     }
     Ok(bytes[44..]
@@ -130,7 +130,7 @@ impl Voice {
         }
     }
 
-    // 四条环境轨首尾相接，其余声部播完即释放。跨缓冲区保留小数采样位置。
+    // Loop four ambient tracks. Release other voices at end and retain fractional sample positions across buffers.
     pub fn mix(&mut self, bank: &Bank, ratio: f64, pan: [f32; 2], out: &mut [[f32; 2]]) {
         if !self.playing {
             return;

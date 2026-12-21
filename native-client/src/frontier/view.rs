@@ -6,7 +6,7 @@ use exa_protocol::{
     vehicle::VehiclePart,
 };
 
-/// HUD 与打开面板时都用共享场景射线和实际显示位置。
+/// Use shared scene rays and displayed positions for HUD and panel opening.
 pub fn hint(frame: &Frame<'_>) -> Option<Target> {
     let owner = owner(frame)?;
     let online = frame.world.online()?;

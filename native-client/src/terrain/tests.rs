@@ -21,8 +21,8 @@ fn tile(m: &mut Model, key: Tile, revision: u64, block: u8) {
     assert!(m.distant.insert(m.distant.epoch, key, revision, blocks));
 }
 
-// 固定体积夹具，通过生产 Session 的调度、真实 CPU 网格与 Display。
-// 本文件不连接服务端，回调只验收 CPU 数据。
+// Pass fixed volumes through production Session scheduling, CPU meshing and Display.
+// No server connection. Callbacks accept CPU data only.
 fn fixture(center: [i32; 2]) -> (Terrain, Session) {
     let mut s = Session::default();
     s.disconnect();
@@ -63,7 +63,7 @@ fn drain(t: &mut Terrain, s: &mut Session) {
 #[test]
 fn moving_west_retires_near_until_empty_fine_mesh_is_confirmed() {
     let (mut t, mut s) = fixture([-3, 0]);
-    // 预测身体仍在原点，只有权威中心向西越界。
+    // The predicted body remains at the origin while only the authoritative centre crosses the western boundary.
     column(&mut s.model, 0, 0);
     let mut blocks = vec![AIR; 4096];
     blocks[0] = STONE;
@@ -88,7 +88,7 @@ fn moving_west_retires_near_until_empty_fine_mesh_is_confirmed() {
     let f = t.update(&mut s, |_, _| true).unwrap();
     assert!(f.changes.released.contains(&visible));
     assert!(f.scene.display.cut().far.contains(&fine));
-    // 视图先返回，块包没有重发。原来的空气段也要重新交接。
+    // The view returns first without resent chunks. Hand off former air sections again.
     assert!(s.model.distant.view(3, [-3, 0]));
     drain(&mut t, &mut s);
     assert_eq!(t.display.near().len(), 8);
@@ -110,7 +110,7 @@ fn demo_upload_failure_device_loss_and_disconnect() {
             let f = h
                 .update_terrain(|ticket, geometry| {
                     let Geometry::Near { solid, anchors, .. } = geometry else {
-                        panic!("漫游只能上传近区");
+                        panic!("roaming permits near terrain uploads only");
                     };
                     assert_eq!(solid.faces.len(), solid.tags.len());
                     anchors_seen |= !anchors.is_empty();
@@ -307,7 +307,7 @@ fn seam_edit_rebuilds_both_sides_and_unload_falls_back_until_timeout() {
             if solid.faces.is_empty() {
                 assert!(!water.vertices.is_empty());
             } else {
-                // y=0 不生成底面，其余五个面都应标记水平邻水。
+                // No bottom face at y=0. Mark horizontal water adjacency on all five other faces.
                 assert_eq!(solid.tags, vec![STONE | 32; 5]);
             }
             seen += 1;

@@ -102,7 +102,7 @@ fn virtual_controller_drops_scope_on_blur_and_refuses_an_unopened_or_closed_page
     assert_ne!(game.frame().scope, scope);
     assert!(game.utility_panel().is_none());
     let _ = game.focus(true);
-    // 离线漫游没有可操作的 E 目标。直接切 UI 也不能创建检查授权。
+    // Offline roaming has no E target. Switching UI directly cannot grant inspection access.
     let _ = game.set_ui(Ui {
         panel: input::Panel::Inspection,
         ..Ui::default()

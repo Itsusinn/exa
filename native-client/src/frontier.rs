@@ -1,5 +1,5 @@
-//! V 面板。每帧 tick 后 observe，即使面板隐藏也要取走三路事件。
-//! 界面先 set_ui，再用 panel 绘制。只传回原按钮的 ticket，不按文案查找操作。
+//! Observe the V panel after each tick and drain all three channels even when hidden.
+//! Call set_ui before drawing panel. Return the original ticket without matching actions by text.
 use crate::{controller::Effects, Command, CommandError, Controller, Flow, Frame, Scope};
 pub use exa_client::presentation::FrontierTarget as Target;
 use exa_client::session::{FrontierEvents, Interaction, PageTurn, VehicleClick};
@@ -124,7 +124,7 @@ struct Stamp {
     owner: Owner,
     scope: Scope,
     rotation: [f32; 2],
-    // 翻页只依赖 PageTurn 所带的源页与游标，不随车辆或报价一起失效。
+    // PageTurn uses only its source page and cursor. Vehicle and offer changes do not invalidate it.
     context: Option<(Subject, Tab, u64)>,
 }
 
@@ -175,7 +175,7 @@ pub struct Frontier {
 }
 
 impl Frontier {
-    /// V 和 Esc 只撤掉本地操作。结束检查、结束对话有各自的请求按钮。
+    /// V and Escape dismiss local actions only. Inspection and dialogue have separate end requests.
     pub fn close(&mut self) {
         self.tab = Tab::Home;
         self.actions.stamp = None;
@@ -212,7 +212,7 @@ impl Frontier {
         Some(current)
     }
 
-    /// 本模型是 Controller 三路回执的唯一消费者。读取后仍保留最近状态供 HUD 展示。
+    /// This model exclusively consumes three Controller receipt channels and keeps their latest HUD state.
     pub fn observe(&mut self, game: &mut Controller) {
         let events = game.take_frontier_events();
         self.update(&game.frame(), events);
@@ -224,7 +224,7 @@ impl Frontier {
         }
         self.feedback.receive(&mut self.unread, events);
         self.feedback.pending(frame);
-        // 已绘制的按钮即使在两次绘制之间失去访问权也不能复活。
+        // Losing access between draws permanently invalidates previously drawn buttons.
         if self.actions.active() || self.pages.active() {
             let _ = self.panel(frame);
         }
@@ -234,13 +234,13 @@ impl Frontier {
         &self.feedback
     }
 
-    /// 每路只允许一次未决。交给界面或日志前，不开放该路的下一次发送。
-    #[must_use = "即使面板关闭也要分别处理车辆、居民与追踪回执"]
+    /// Allow one pending action per channel until its outcome reaches the UI or log.
+    #[must_use = "consume vehicle, resident and tracking receipts separately even with the panel closed"]
     pub fn take_events(&mut self) -> FrontierEvents {
         std::mem::take(&mut self.unread)
     }
 
-    /// 本地切页没有 dispatch。其他情况沿用 Controller 的 Effects，入队仅表示等待。
+    /// Local page turns skip dispatch. Other actions use Controller Effects and remain pending after enqueue.
     pub fn press(&mut self, game: &mut Controller, ticket: Ticket) -> Effects<'static> {
         let result = self.resolve(&game.frame(), ticket);
         let effects = match result {
@@ -277,13 +277,13 @@ impl Frontier {
         frame: &Frame<'_>,
         ticket: Ticket,
     ) -> Result<Option<(Scope, Command)>, CommandError> {
-        // 先取出原始作用域和朝向。已关闭或用过的按钮不能重新激活每帧投影。
+        // Take the original scope and orientation first. Closed or spent buttons cannot reactivate frame projections.
         let displayed = self.group(ticket.action);
         if displayed.version != ticket.version || !displayed.actions.contains(&ticket.action) {
             return Err(CommandError::Stale);
         }
         let stamp = displayed.stamp.ok_or(CommandError::Stale)?;
-        // 重投影只用于核对版本。即使新按钮文案相同，也只提交原 ticket。
+        // Reproject only to verify revisions. Submit the original ticket even when labels match.
         self.panel(frame).ok_or(CommandError::Stale)?;
         let current = self.group(ticket.action);
         if current.version != ticket.version {

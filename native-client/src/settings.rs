@@ -1,9 +1,9 @@
-//! 原生窗口从 [Startup::from_process] 取得启动意图与路径，用 [Startup::open_settings]
-//! 读取偏好并应用命令行覆盖。启动和调整窗口尺寸都不写盘。菜单确认改变后调用
-//! [SettingsFile::save]，失败时向玩家显示错误，保留当前选择供重试。
+//! Read startup intent and paths via [Startup::from_process]. Use [Startup::open_settings]
+//! to load preferences with command-line overrides. Startup and resizing never write. After a menu change call
+//! [SettingsFile::save]. Show failures and retain the current selection for retry.
 //!
-//! 这里只描述偏好。实际全屏、输入、声音、GI 就绪和拍摄由宿主处理。
-//! 身份路径、UUID 与首启锁继续由客户端会话的 identity.rs 管理。
+//! Describe preferences only. The host handles fullscreen, input, sound, GI readiness and captures.
+//! Client session identity.rs still manages the identity path, UUID and first-start lock.
 use std::io;
 
 #[path = "settings/config.rs"]
@@ -26,7 +26,7 @@ pub enum UiScale {
 }
 
 impl UiScale {
-    /// 传入客户区像素尺寸。返回相对 1280×800 画布的额外界面倍率。
+    /// Return extra UI scaling relative to a 1280x800 canvas given the client area in pixels.
     pub fn factor(self, width: u32, height: u32) -> f32 {
         match self {
             Self::Auto => (width as f32 / 1280.0)
@@ -60,7 +60,7 @@ impl Shadow {
         [48, 72, 100, 144][self as usize]
     }
 
-    /// 级联数量和第一级分割比例。
+    /// Cascade count and first split fraction.
     pub fn cascades(self) -> (u8, f32) {
         match self {
             Self::Low | Self::Medium => (2, 0.25),
@@ -176,7 +176,7 @@ impl Settings {
             .unwrap_or(Quality::HIGH)
     }
 
-    /// 首次选自定义时沿用当前画质，以后恢复上次手动调整的值。
+    /// Keep current quality on first selecting custom. Later selections restore the previous manual values.
     pub fn select(&mut self, preset: Preset) {
         if preset == Preset::Custom && self.custom.is_none() {
             self.custom = Some(self.quality());
@@ -214,7 +214,7 @@ impl Settings {
         Ok(())
     }
 
-    /// 只用于世界声音。界面音效有独立开关。
+    /// World sound only. UI sound has a separate toggle.
     pub fn world_gain(&self, features: &Features) -> f32 {
         if features.v7 && !self.world_muted {
             self.world_volume as f32 / 100.0

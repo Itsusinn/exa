@@ -1,4 +1,4 @@
-//! 只通过共享模型的正式入口发布测试帧。用离线演示取得生产物品目录。
+//! Publish test frames through the shared model API. Use the offline demo's production catalogue.
 use super::*;
 use crate::{Destination, Host};
 use exa_client_core::voxel::online::Effects as Adoption;

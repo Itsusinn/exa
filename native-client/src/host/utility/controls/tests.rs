@@ -113,7 +113,7 @@ fn discard_requires_a_distinct_click_and_returns_the_same_checked_plan_once() {
     let confirm = review.button(Click::Confirm);
     review.check(Ok).unwrap();
     let Decision::Submit(original) = review.click(confirm, |_| unreachable!()).unwrap() else {
-        panic!("确认应交回原计划");
+        panic!("confirmation must return the original plan");
     };
     assert!(std::ptr::eq(ptr, original.as_ref()));
     assert!(review.click(confirm, |_| unreachable!()).is_err());

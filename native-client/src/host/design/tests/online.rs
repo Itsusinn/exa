@@ -1,4 +1,4 @@
-//! 真实单人沙盒，Session 自行分配回环端口并校验证书。只操作虚拟输入。
+//! Live single-player sandbox. Session allocates loopback ports and verifies certificates. Virtual input only.
 use super::{directory, ColumnDesign, Phase, Startup};
 use crate::{
     controller::Ui,
@@ -75,11 +75,11 @@ fn submit(g: &mut Controller) {
 }
 
 #[test]
-#[ignore = "仅独占时段运行，使用全新 EXA_HOST_TEST_DIR 及真实本机 TLS QUIC"]
+#[ignore = "requires exclusive local TLS QUIC and a fresh EXA_HOST_TEST_DIR"]
 fn sandbox_design_cancel_recalculate_and_build() {
     assert!(std::env::var_os("EXA_HOST_TEST_DIR").is_some());
     let dir = directory();
-    eprintln!("设计沙盒目录 {dir:?}");
+    eprintln!("design sandbox directory {dir:?}");
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |k| {
         (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
@@ -94,15 +94,18 @@ fn sandbox_design_cancel_recalculate_and_build() {
         f.flow == Flow::World && f.local_running && f.connected && f.world.body.grounded
     });
     assert_eq!(g.frame().world.calendar.unwrap().0, GameMode::Sandbox);
-    eprintln!("已登录单人沙盒 {:?}", g.frame().world.body.position);
+    eprintln!(
+        "entered single-player sandbox {:?}",
+        g.frame().world.body.position
+    );
     let _ = g.dispatch(g.frame().scope, Command::Chat("/fly".into()));
     wait(&mut g, |g| g.frame().world.flying);
-    // 沙盒指令冷却为 15 个权威步。
+    // Sandbox commands have a cooldown of 15 authoritative steps.
     advance(&mut g, 16);
     let y = g.frame().world.body.position[1];
     let _ = g.dispatch(g.frame().scope, Command::Chat("/tp ~ ~36 ~".into()));
     wait(&mut g, |g| g.frame().world.body.position[1] > y + 34.);
-    eprintln!("已离开地面 {:?}", g.frame().world.body.position);
+    eprintln!("left ground {:?}", g.frame().world.body.position);
     let bag = g.frame().world.inventory.slots.clone();
     let equipment = g.frame().world.equipment_revision;
     open(&mut g);
@@ -127,13 +130,13 @@ fn sandbox_design_cancel_recalculate_and_build() {
         if page.report.phase != Phase::Rejected {
             break;
         }
-        // 服务端的旧任务可能尚在协作取消，只对明确的繁忙回执重试。
+        // Previous work may still be cancelling on the server. Retry only explicit busy responses.
         assert!(page.report.message.contains("忙") && attempt < 19);
         thread::sleep(Duration::from_millis(50));
         edit(&mut g, ColumnDesign::default());
     }
     let page = g.design().unwrap();
-    eprintln!("重算回执 {:?}", page.report);
+    eprintln!("recalculation receipt {:?}", page.report);
     assert_eq!(page.report.phase, Phase::Completed);
     assert!(page.report.request_id.unwrap() > 1 && page.report.outdated);
     let result = page.report.result.unwrap();
@@ -162,7 +165,7 @@ fn sandbox_design_cancel_recalculate_and_build() {
     submit(&mut g);
     wait(&mut g, |g| !g.design().unwrap().report.pending());
     let page = g.design().unwrap();
-    eprintln!("范围外回执 {:?}", page.report);
+    eprintln!("out-of-range receipt {:?}", page.report);
     assert_eq!(page.report.phase, Phase::Failed);
     assert!(page.report.result.is_none() && page.report.explanation().is_some());
     page.file(&start.paths).save().unwrap();

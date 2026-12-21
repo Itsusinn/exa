@@ -1,5 +1,5 @@
-//! E 命中后打开单台设备。检查页只借用当前发布，按钮带上绘制时的目标和设置。
-//! 设备控制没有本人成功回执，只能对比权威修订和目标字段。接管报告另走 Session。
+//! E opens a single device. Borrow current data and freeze the target and settings on each drawn button.
+//! Device controls lack personal success receipts. Compare authoritative revisions and target fields. Use Session for connections.
 use super::{inventory::Shortcut, Boundary, CommandError, Host, Scope};
 use crate::input::View;
 use exa_client::session::Session;
@@ -16,7 +16,7 @@ pub use instruments::{Instruments, Port};
 
 const WAIT: Duration = Duration::from_secs(2);
 
-/// 检查页和供电供水操作共用的只读目标。重新瞄准或重新开页后须重新取值。
+/// Inspection and utilities share a read-only target. Refresh after aiming again or reopening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub id: u64,
@@ -51,7 +51,7 @@ pub enum Assembly<'a> {
     Idle,
     Waiting,
     Retry,
-    /// 包含服务端后续发来的 Stale。接管完整也不代表实际运行或工艺合格。
+    /// Includes subsequent Stale responses. Complete connections do not prove operation or process validity.
     Report(&'a AssemblyReport),
     Invalidated,
 }
@@ -71,7 +71,7 @@ impl Check {
         if device.revision != self.revision {
             return Assembly::Invalidated;
         }
-        // Session 已过滤请求号、已关闭的检查和其他主机。这里再核对设备种类。
+        // Session filters request IDs, closed inspections and other hosts. Also verify device kind.
         match report {
             Some(r) if r.master_id == device.id && r.master_kind == device.kind => {
                 Assembly::Report(r)
@@ -111,13 +111,13 @@ impl State {
 pub struct Inspection<'a> {
     stamp: Stamp,
     pub name: &'a str,
-    /// 配置、持料、内能和塔设计来自同一台设备。显示数值请用 instruments()。
+    /// Read configuration, contents, internal energy and design from the same device. Display instruments() values.
     pub device: &'a Equipment,
     pub supporting_pipe: bool,
     pub draft: Option<&'a Draft>,
     pub feedback: &'a Feedback,
     pub assembly: Assembly<'a>,
-    /// 会话通用提示，不能据此判定本次控制的结果。
+    /// A general session notice cannot establish the outcome of this control.
     pub error: &'a str,
 }
 
@@ -257,7 +257,7 @@ impl Host {
         state.edit = state.edit.wrapping_add(1);
         match action.operation {
             Operation::Check => {
-                // 先清理上次等待，避免重试入队失败时误读旧 pending。请求号由 Session 递增。
+                // Clear prior waits before retrying to avoid stale pending state on enqueue failure. Session assigns request IDs.
                 state.check = None;
                 s.clear_assembly();
                 s.check_assembly(id, revision, view.yaw, view.pitch);

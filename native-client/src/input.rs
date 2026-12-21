@@ -1,15 +1,15 @@
-//! 窗口和回放共用的输入仲裁。进场、恢复焦点和关闭界面后，左击画面开始控制，
-//! 再次左击才采掘。虚拟模式只改变本地状态。
+//! Shared window and replay input arbitration. After entry, refocus or panel closure, the first click
+//! takes control and a second click mines. Virtual mode changes local state only.
 //!
-//! 宿主每次发布会话、焦点或界面变化时立即调用 [Input::sync]，包括同帧内的
-//! 短暂座位等待。按顺序处理 [Input::event] 的结果，执行命令并同步实际打开的
-//! 面板后再分发下一事件。B/J/E 可能打开失败，此时仍可控制世界。瞄准类命令
-//! 使用事件当下的 [Input::view] 和当前展示的物品、修订。命中和提交归会话。
+//! Call [Input::sync] immediately on session, focus or UI changes, including transient
+//! seat waits within a frame. Consume [Input::event] results in order, execute commands and
+//! sync actual panels before dispatching the next event. Failed B/J/E opens leave world control available.
+//! Aim with [Input::view] and displayed items and revisions at event time. Session handles hits and submission.
 //!
-//! 窗口和回放每显示帧取一次 [Input::take_frame]，按同名字段转为 PlayerInput，
-//! 配对当前 scope 交给 Host::tick。宿主锁存 F/G 到首个 30 Hz 步，负责补步，
-//! 并在轮询前后检查阶段、代次和座位等待。每次收到 [Output::release_controls]
-//! 都要立即调用 Host::release_controls，下一事件重新取 scope。不能合并同帧焦点事件。
+//! Call [Input::take_frame] once per display frame. Map matching fields to PlayerInput
+//! and pass the current scope to Host::tick. The host latches F/G until the first 30 Hz step, catches up
+//! and checks stage, generation and seat waits around polling. On every [Output::release_controls]
+//! call Host::release_controls immediately and refresh scope before the next event. Preserve all focus events.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,7 +39,7 @@ pub enum Button {
     Right,
 }
 
-/// 修饰键快照用于界面组合键。升降、冲刺单独跟踪左右物理键的按下和释放。
+/// Use modifier snapshots for UI shortcuts. Track left and right physical keys separately for elevation and sprint.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub shift: bool,
@@ -56,15 +56,15 @@ pub enum Event<'a> {
         edge: Edge,
         modifiers: Modifiers,
     },
-    /// 仅传已提交的文本。快捷键已处理的同一按键不再派生文本（例如打开聊天的 /）。
+    /// Forward committed text only. Suppress text from consumed shortcuts such as slash opening chat.
     Text(&'a str),
     Button(Button, Edge),
-    /// 原始相对位移，向右、向下为正，不随界面缩放。
+    /// Raw relative motion, positive right and down, independent of UI scaling.
     Motion {
         dx: f64,
         dy: f64,
     },
-    /// 纵向滚动行数，向上为正。
+    /// Vertical scroll lines, positive upward.
     Wheel(f64),
 }
 
@@ -97,8 +97,8 @@ impl View {
     }
 }
 
-/// 仅在就绪时提供。新来源、新生命及复活时采纳出生朝向和快捷格，
-/// 普通快照、纠正与上下车不覆盖本地即时转向。
+/// Provide only when ready. Apply spawn view and hotbar slot on source change, new life or respawn.
+/// Ordinary snapshots, corrections and seat changes preserve immediate local turns.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct World {
     pub generation: u64,
@@ -156,15 +156,15 @@ pub enum Capture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cursor {
     Request(u64),
-    /// 只释放或撤销本次请求，防止旧回调释放新会话的光标。
+    /// Release or cancel only this request so stale callbacks cannot free a newer session's pointer.
     Release(u64),
 }
 
-#[must_use = "宿主需处理光标请求、取消铺管和输入命令"]
+#[must_use = "host must handle pointer requests, pipe cancellation and input commands"]
 #[derive(Debug, Default, PartialEq)]
 pub struct Output<'a> {
     pub cursor: Option<Cursor>,
-    /// 即使是虚拟模式，也须让宿主丢弃之前交给它但尚未进入固定步的 F/G。
+    /// Even virtual mode must discard F/G edges already handed off but still awaiting a fixed step.
     pub release_controls: bool,
     pub cancel_route: bool,
     pub command: Option<Command<'a>>,
@@ -179,7 +179,7 @@ pub struct Input {
     sensitivity: f64,
     slot: u8,
     wheel: f64,
-    // 已按下的物理键，以及该次按下是否获准控制移动。界面切换不能把旧按下变成移动。
+    // Track physical keys and movement permission at press time. UI transitions cannot turn earlier presses into movement.
     keys: HashMap<Key, bool>,
     buttons: HashSet<Button>,
     attack: bool,
@@ -218,7 +218,7 @@ impl Input {
         self.capture
     }
 
-    /// 主动释放、系统丢失捕获或窗口关闭时调用。恢复焦点不会自动捕获。
+    /// Call on explicit release, capture loss or window close. Focus restoration never captures automatically.
     pub fn release(&mut self) -> Output<'static> {
         self.keys.clear();
         self.buttons.clear();
@@ -263,7 +263,7 @@ impl Input {
         out
     }
 
-    /// 窗口按请求号回报。失败时保留自由光标，旧请求迟到成功时撤销旧锁定。
+    /// Report by request ID. Keep the pointer free on failure and revoke stale successful captures.
     pub fn capture_result(&mut self, ticket: u64, success: bool) -> Output<'static> {
         let mut out = Output::default();
         if self.mode == Mode::Native {
@@ -280,7 +280,7 @@ impl Input {
         out
     }
 
-    /// 即使 UI 已消费，也传入释放事件以解除按键。系统合成的恢复按下不应重放。
+    /// Forward releases even when consumed by the UI. Never replay synthetic restoration presses.
     pub fn event<'a>(&mut self, event: Event<'a>, consumed: bool) -> Output<'a> {
         let mut out = Output::default();
         match event {
@@ -371,8 +371,8 @@ impl Input {
         }
     }
 
-    /// 每显示帧交付一次，取走本帧 F/G 边沿，保留持续按键和朝向。
-    /// 界面打开时交付中性输入。未就绪、死亡及等待座位时交付 None。
+    /// Deliver once per displayed frame. Consume F/G edges and retain held keys and orientation.
+    /// Send neutral input with UI open and None during loading, death or pending seat changes.
     pub fn take_frame(&mut self) -> Option<FrameInput> {
         if !self.context.playable() {
             return None;

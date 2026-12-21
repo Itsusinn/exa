@@ -1,4 +1,4 @@
-//! 窗口和虚拟驱动共用的游戏控制器。按事件顺序立即消费 Effects，每帧只 tick 一次。
+//! Shared window and virtual controller. Consume Effects immediately in order and tick once per frame.
 use crate::{
     crafting, design, industry,
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
@@ -16,7 +16,7 @@ pub struct Ui {
     pub panel: Panel,
     pub focus: Focus,
     pub item_selected: bool,
-    /// 保留旧调用方的结构布局。工具状态只由 Session 决定。
+    /// Preserve legacy caller layout. Session alone determines tool state.
     pub route_active: bool,
 }
 
@@ -27,23 +27,23 @@ pub struct Camera {
     pub fov_degrees: f32,
 }
 
-/// 尚需界面或领域模块处理。用事件当下的视角和作用域，不得延后重新取目标。
+/// Forward to the UI or domain using the original view and scope. Never reacquire the target later.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Intent<'a> {
     pub scope: Scope,
     pub view: View,
     pub command: input::Command<'a>,
-    /// 物品与生存键在采样时冻结。Submit 经 dispatch 提交一次，Inspect 交给工业面板。
+    /// Freeze item and survival keys at sampling. Dispatch Submit once and route Inspect to the industrial panel.
     pub inventory: Option<Shortcut>,
 }
 
-#[must_use = "立即处理光标、铺管取消、未处理的意图和提交结果"]
+#[must_use = "handle pointer changes, pipe cancellation, unhandled intents and submission results immediately"]
 #[derive(Debug, Default, PartialEq)]
 pub struct Effects<'a> {
     pub cursor: Option<Cursor>,
     pub cancel_route: bool,
     pub intent: Option<Intent<'a>>,
-    /// Ok 仅表示 Host 已处理请求，编辑结果、错误和聊天回显由后续帧展示。
+    /// Ok means the Host handled the request. Later frames show edit results, errors and chat echoes.
     pub dispatch: Option<Result<(), CommandError>>,
 }
 
@@ -58,7 +58,7 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// J 键打开成功后交还光标，调用方按事件顺序处理 Effects。
+    /// Release the pointer after J opens successfully. Consume Effects in order.
     pub fn open_design(&mut self, intent: &Intent<'_>) -> Result<Effects<'static>, CommandError> {
         if !self.context.focused
             || self.context.panel != Panel::None
@@ -85,7 +85,7 @@ impl Controller {
         self.host.apply_design(self.input.view(), action)
     }
 
-    /// 用 E 事件的原始意图开页。成功后立即处理返回的光标释放。
+    /// Open with the original E intent and apply the returned pointer release immediately on success.
     pub fn open_inspection(
         &mut self,
         intent: &Intent<'_>,
@@ -124,7 +124,7 @@ impl Controller {
         self.host.apply_inspection(self.input.view(), action)
     }
 
-    /// 先短借供电供水页，再借 inspection()。同一帧只派发一个原始按钮。
+    /// Borrow the utility panel briefly before inspection(). Dispatch one original button per frame.
     pub fn utility_panel(&mut self) -> Option<utility::Panel<'_>> {
         if !self.context.focused || self.context.panel != Panel::Inspection {
             return None;
@@ -151,9 +151,9 @@ impl Controller {
         self.host.industry(self.input.view())
     }
 
-    /// 规格页只应用本地参数，设备仍须回到世界后右键放置。
+    /// Apply specifications locally. Right-click in the world to place equipment.
     pub fn apply_build(&mut self, action: industry::Action) -> Result<(), CommandError> {
-        // J 页须同时核对草稿修订，统一走 apply_design。
+        // Validate the draft revision on J and apply through apply_design.
         if !self.context.focused
             || self.context.panel != Panel::Build
             || !action.accepts(self.context.panel)
@@ -175,7 +175,7 @@ impl Controller {
         self.host.inventory(self.input.view())
     }
 
-    /// 每帧 tick 后调用一次，回调只确认能用于随后绘制的资源。
+    /// Call once after each tick. Acknowledge only resources ready for subsequent draws.
     pub fn update_terrain(
         &mut self,
         upload: impl FnMut(terrain::Ticket, &terrain::Geometry) -> bool,
@@ -183,7 +183,7 @@ impl Controller {
         self.host.update_terrain(upload)
     }
 
-    /// 先作废旧设备所有资源和回调，再请求下一帧重新上传。
+    /// Invalidate all old device resources and callbacks before requesting uploads next frame.
     pub fn terrain_device_lost(&mut self) {
         self.host.terrain_device_lost();
     }
@@ -204,7 +204,7 @@ impl Controller {
         let frame = self.frame();
         let [x, y, z] = frame.render_position;
         (frame.flow == Flow::World).then(|| Camera {
-            // 与共享模拟 EYE_HEIGHT 对齐，集成测试核对。
+            // Match shared EYE_HEIGHT and verify in integration tests.
             eye: [x, y + 1.58, z],
             view: self.input.view(),
             fov_degrees: self.fov,
@@ -233,7 +233,7 @@ impl Controller {
         self.sync()
     }
 
-    /// 在界面确认打开、关闭或焦点变化后调用。失败的打开请求不改变输入归属。
+    /// Call after confirmed panel or focus changes. Failed opens preserve input ownership.
     pub fn set_ui(&mut self, ui: Ui) -> Effects<'static> {
         if !matches!(ui.panel, Panel::RequestingChest | Panel::Chest) {
             self.host.close_container();

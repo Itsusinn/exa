@@ -1,4 +1,4 @@
-//! 隔离单人服务端，真实 QUIC、Session 与近远景调度。只接收 CPU 资源。
+//! Isolated local server with real QUIC, Session and near and distant scheduling. Accept CPU resources only.
 use super::*;
 use crate::{Command, Flow};
 use exa_protocol::GameMode;

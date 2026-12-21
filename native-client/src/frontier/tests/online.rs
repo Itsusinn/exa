@@ -1,4 +1,4 @@
-//! 隔离生存单人，使用虚拟输入、不打开窗口。检查真实追踪回显与退场。
+//! Isolated survival session with virtual input and no window. Verify actual tracking echoes and teardown.
 use super::*;
 use crate::{
     controller::Ui,
@@ -28,7 +28,10 @@ fn wait(
         if done(&f) {
             return events;
         }
-        assert!(events.page.is_none(), "未发布对应页面就收到回执");
+        assert!(
+            events.page.is_none(),
+            "receipt arrived before the corresponding page was published"
+        );
         assert!(
             Instant::now() < until,
             "{:?} {} {:?}",
@@ -68,7 +71,7 @@ fn open_v(game: &mut Controller) {
 }
 
 #[test]
-#[ignore = "隔离 IPv4 TLS QUIC，须指定 EXA_HOST_TEST_DIR"]
+#[ignore = "requires isolated IPv4 TLS QUIC and EXA_HOST_TEST_DIR"]
 fn survival_tracking_reconnect() {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let stamp = SystemTime::now()
@@ -78,7 +81,7 @@ fn survival_tracking_reconnect() {
     let dir = root.join(format!("frontier-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     fs::create_dir(&dir).unwrap();
-    eprintln!("隔离目录 {dir:?}");
+    eprintln!("isolated directory {dir:?}");
     let save = dir.join("world.bin");
     let start = Startup::resolve(["--singleplayer", "--survival"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| save.clone().into_os_string())
@@ -99,7 +102,7 @@ fn survival_tracking_reconnect() {
         let current = owner(&game.frame()).unwrap();
         let tick = game.frame().world.online().unwrap().tick().unwrap();
         eprintln!(
-            "首帧 tick={tick} 来源={} 玩家={} 世代={}",
+            "first frame tick={tick} source={} player={} generation={}",
             current.source, current.player_id, current.generation
         );
         open_v(&mut game);
@@ -138,7 +141,7 @@ fn survival_tracking_reconnect() {
                 == 1
         });
         let reply = events.page.unwrap();
-        eprintln!("收起后回执 {reply:?}");
+        eprintln!("receipt after dismissal {reply:?}");
         assert_eq!(
             (reply.player_id, reply.generation),
             (current.player_id, current.generation)

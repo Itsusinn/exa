@@ -1,6 +1,6 @@
-//! 实时地形。每帧在会话步进后更新一次，窗口按票据保存资源。
-//! 上传回调只能同步确认可用于随后绘制的资源。延后、取消或设备错误返回 false，
-//! 不保留借用，也不能用旧回调确认新票据。提交不表示 GPU 已执行完毕。
+//! Update live terrain after the session step each frame. The window retains resources by ticket.
+//! Upload callbacks synchronously acknowledge only drawable resources. Return false on delay, cancellation or device error.
+//! Retain no borrows or stale callbacks. Submission does not imply GPU completion.
 use exa_client::{
     mesh::Mesh,
     presentation::near::{Near, Output, SolidFaces},
@@ -30,7 +30,7 @@ pub enum Geometry {
         water: Mesh,
         anchors: Groups,
     },
-    /// 只更新已驻留票据的植被，不替换实体或水面。
+    /// Update vegetation only on resident tickets while preserving solids and water.
     Anchors(Groups),
     Far {
         mesh: Mesh,
@@ -56,7 +56,7 @@ impl Geometry {
         }
     }
 
-    /// 回退池和远景上限按展开后的顶点数计费。空网格也需要确认。
+    /// Charge expanded vertices against fallback and distance limits. Acknowledge empty meshes too.
     pub fn vertices(&self) -> usize {
         match self {
             Self::Near { solid, water, .. } => solid.faces.len() * 6 + water.vertices.len(),
@@ -81,7 +81,7 @@ pub(crate) struct Terrain {
     far_error: Option<&'static str>,
 }
 
-#[must_use = "按 installed 接管新资源，切换可见集合后再处理 released"]
+#[must_use = "take installed resources, switch the visible set, then process releases"]
 pub struct Frame<'a> {
     scene: &'a Terrain,
     pub changes: Changes,
@@ -93,12 +93,12 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// 含空结果和临时回退。只根据 released 销毁，隐藏的父层仍有所有权。
+    /// Includes empty results and temporary fallback. Destroy only released entries since hidden parents still own resources.
     pub fn visible(&self) -> impl Iterator<Item = &Resident> {
         self.scene.display.visible()
     }
 
-    /// 卸载回退、编辑和设备变化期间不绘制旧植被。
+    /// Hide stale vegetation during unload fallback, edits and equipment changes.
     pub fn anchors_visible(&self, ticket: Ticket) -> bool {
         let Ticket::Near { origin, .. } = ticket else {
             return false;
@@ -119,7 +119,7 @@ impl Frame<'_> {
             .count()
     }
 
-    /// 离线漫游没有远景计划。按需统计，静止帧不必扫描整片森林。
+    /// Offline roaming has no distance plan. Collect statistics on demand to avoid scanning static forests.
     pub fn coverage(&self) -> Option<Report> {
         self.network.map(|_| self.scene.display.report(self.work))
     }
@@ -171,7 +171,7 @@ impl Terrain {
                     submitted.push(ticket);
                 }
             }
-            // 待重试的近区结果占一个槽，不再补发任务或重复调度锚点。
+            // Pending near retries use one slot without duplicating jobs or anchor scheduling.
             if !retry {
                 self.near.schedule(
                     &session.model,
@@ -247,7 +247,7 @@ impl Terrain {
     }
 
     fn next_far(&mut self, session: &mut Session) -> Option<Ticket> {
-        // 同帧最多两个近区票据排在远景之前。
+        // Prioritize up to two near tickets over distant work per frame.
         let far_ticket = |t: &Ticket| matches!(t, Ticket::Far { .. });
         let waiting = self.staged.keys().any(far_ticket);
         let mesher = &mut session.distant_mesher;
@@ -258,7 +258,7 @@ impl Terrain {
             if let Some(ticket) = plan.tickets.into_iter().find(far_ticket) {
                 return Some(ticket);
             }
-            // 一个被容量阻挡的结果可暂留。让单槽 Mesher 优先生成能腾位的粗层。
+            // Hold one capacity-blocked result. Prioritize coarse layers that free space in the single-slot Mesher.
             let tile = plan.prioritize?;
             if mesher.peek_key(model, generation).map(|k| k.tile) != Some(tile) {
                 mesher.prioritize(model, generation, tile);
@@ -291,8 +291,8 @@ impl Terrain {
             }
             Err(StageError::Duplicate | StageError::Stale) => None,
             Err(StageError::OverBudget) => {
-                // 同帧可能已有近区提交和释放，仍须完成本帧交接。
-                self.far_error = Some("远景网格超过顶点上限");
+                // Complete handoff even after near submissions and releases in the same frame.
+                self.far_error = Some("distant mesh exceeds vertex limit");
                 None
             }
         }

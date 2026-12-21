@@ -1,5 +1,5 @@
-//! E 检查页的生存操作。检查页决定看哪台设备，Session 决定能否操作。
-//! 普通按钮一次点击即预检并提交。损耗按钮第一次只留存原计划，确认才提交。
+//! Survival actions on E. Inspection selects the device and Session decides availability.
+//! Preflight and submit ordinary buttons in one click. Retain loss plans until confirmation.
 use super::{inspection::Target, CommandError, Host, Scope};
 use crate::input::View;
 use exa_client::session::{Session, UtilityIntent, UtilityPlan, UtilityTarget};
@@ -25,11 +25,11 @@ const STALE: &str = "设备、背包或操作已变化，请重新选择。";
 pub struct Panel<'a> {
     pub target: Target,
     pub meters: Meters<'a>,
-    /// 服务端状态优先。近区推断不能证明已供电。
+    /// Prefer server status. Nearby topology cannot prove power delivery.
     pub hints: Option<&'a UtilityHints>,
     pub controls: Option<Controls<'a>>,
     pub confirmation: Option<Confirmation<'a>>,
-    /// 等待期间所有设备都禁用操作。完成或结果不明只显示在原设备上。
+    /// Disable operations on all devices while pending. Show completion or uncertainty only on the original device.
     pub status: Option<&'a UtilityStatus>,
     pub error: Option<&'a str>,
 }
@@ -43,7 +43,7 @@ fn visible_status(status: &UtilityStatus, device: u64) -> Option<&UtilityStatus>
     }
 }
 
-// 背包最多 36 格。只在建立一组按钮时复制，之后连同实例、数量逐格比较。
+// Copy up to 36 slots once per button set and compare each instance and quantity afterward.
 struct Snapshot {
     scope: Scope,
     login: u64,
@@ -118,12 +118,12 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn close(&mut self) {
-        // 已入队请求始终由 Session 追踪，关页只撤销未提交操作。
+        // Session retains queued requests. Closing cancels only unsubmitted actions.
         self.active = None;
         self.error = None;
     }
 
-    /// 在每次世界更新后和点击前调用。移开再瞄回也不能复活旧按钮。
+    /// Call after every world update and before clicking. Looking back cannot revive old buttons.
     pub(super) fn refresh(
         &mut self,
         s: &Session,
@@ -251,10 +251,10 @@ impl Host {
             .refresh(&self.session, self.scope, inspected, view);
     }
 
-    /// 成功只表示本地确认步骤已处理或请求已排队。实际结果见 utility_status。
+    /// Success covers local confirmation or enqueue only. Read utility_status for the outcome.
     pub(crate) fn apply_utility(&mut self, view: View, action: Action) -> Result<(), CommandError> {
         self.refresh_utility(view);
-        // 重验失败保留 Session 的具体原因，例如已满 60 秒。旧点击不能覆盖它。
+        // Preserve specific Session revalidation errors including expiry at 60 seconds. Stale clicks cannot overwrite them.
         if !self
             .utility
             .active
@@ -280,7 +280,7 @@ impl Host {
         self.utility.close();
     }
 
-    /// 关页仍可读取。Session 只按本人请求号与设备编号配对，Superseded 表示结果不明。
+    /// Readable after closing. Session matches local request and device IDs. Superseded means unknown outcome.
     pub fn utility_status(&self) -> &UtilityStatus {
         self.session.utility_status()
     }

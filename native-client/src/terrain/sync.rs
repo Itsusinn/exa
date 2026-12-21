@@ -23,7 +23,7 @@ impl Terrain {
         let m = &mut session.model;
         let generation = session.generation;
         if std::mem::take(&mut self.rebuild) {
-            // 设备丢失时调用方已清空所有句柄；旧票据不再有可释放的资源。
+            // The caller has cleared device handles on loss. Old tickets no longer own releasable resources.
             let _ = self.clear();
             self.display = Display::default();
             session.distant_mesher.reset();
@@ -43,7 +43,7 @@ impl Terrain {
             });
         }
 
-        // 漫游固定 4×4 列，中心取自固定网格。局部 epoch 只供 Display 分配近景票据。
+        // Roaming uses a fixed 4x4 grid and centre. The local epoch only allocates near tickets in Display.
         let network = Network {
             session: generation,
             epoch: m.distant.epoch.max(1),
@@ -54,7 +54,7 @@ impl Terrain {
         }
         let equipment_changed = self.equipment != m.equipment_geometry_revision;
         if equipment_changed {
-            // 还未确认的完整网格也携带旧锚点，不能按原票据发布。
+            // Unconfirmed complete meshes also carry old anchors and cannot publish under earlier tickets.
             for &t in self.staged.keys() {
                 if let Ticket::Near { origin, .. } = t {
                     if self.display.ready().contains_key(&t) {
@@ -77,7 +77,7 @@ impl Terrain {
             });
         let mut changes = Changes::default();
         if changed {
-            // 网络可能分帧送达视图与区块。已驻留段重入目标时即使没有新块包也要调度。
+            // Views and chunks can arrive separately. Reschedule resident sections on reentry even without new packets.
             let reenter = view_changed
                 && !first
                 && m.terrain
@@ -125,8 +125,8 @@ impl Terrain {
                 matches!(t, Ticket::Near { origin, .. } if self.display.near_targets().contains_key(origin))
             });
             if reenter || revoked {
-                // Near 已把取出的空段记为可复用。撤销尚未发布的结果时必须重新取回，
-                // 只重排当前未交接的段，保留仍在屏幕上的资源。
+                // Near already marked extracted empty sections reusable. Reacquire unpublished results on cancellation.
+                // Reschedule only sections awaiting handoff and retain resources still on screen.
                 self.near.reset(0);
                 m.dirty_chunks
                     .extend(self.display.pending_near().map(|(p, _)| p));
@@ -160,7 +160,7 @@ impl Terrain {
             .values()
             .map(|d| (d.origin, d.size()))
             .collect();
-        // 设备按占用格遮住相邻方块的锚点。包含一格邻边，负坐标向下取整。
+        // Occupied equipment cells hide neighbouring block anchors. Include a one-cell halo and floor negative coordinates.
         for &(origin, size) in self.bounds.symmetric_difference(&next) {
             let range = |i: usize| {
                 let low = (origin[i] - 1).div_euclid(CHUNK_EDGE);

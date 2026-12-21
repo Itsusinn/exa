@@ -1,4 +1,4 @@
-//! 每帧在 Controller::tick 后读取一次。画面借用本帧地表，混音器只在调用期间读取实体。
+//! Read once after Controller::tick. Borrow terrain for this frame and actors only during mixing.
 mod sky;
 #[cfg(test)]
 mod tests;
@@ -23,7 +23,7 @@ pub struct Options<'a> {
     pub settings: &'a Settings,
     pub focused: bool,
     pub menu_visible: bool,
-    /// 近区尚未就绪或暂时退回直射时为 false。
+    /// False while near terrain is loading or direct lighting temporarily replaces indirect light.
     pub gi_ready: bool,
 }
 
@@ -43,7 +43,7 @@ fn smooth(low: f64, high: f64, value: f64) -> f32 {
 }
 
 impl Weather {
-    // 每轮由同步时间直接确定。中途加入也能看到停雨后的残湿。
+    // Derive each cycle from synchronized time so late arrivals see residual wetness after rain.
     fn at(seconds: f64, cold: f64) -> Self {
         let elapsed = seconds - START;
         let cycle = (elapsed / PERIOD).floor() as i64;
@@ -72,10 +72,10 @@ pub struct Projection<'a> {
     pub weather: Weather,
     pub sky: Sky,
     pub atmosphere: Option<Atmosphere>,
-    /// 雨、雪、溅水的实例数上限，已应用粒子密度。
+    /// Rain, snow and splash instance limits after applying particle density.
     pub particles: [u32; 3],
     pub weather_time: f32,
-    /// 关闭动态水面时为 None，直射回退时为 1。
+    /// None for static water and 1 during direct-light fallback.
     pub water_daylight: Option<f32>,
 }
 
@@ -124,8 +124,8 @@ pub struct Driver {
 }
 
 impl Driver {
-    /// 每个 Controller 配一个 Driver。断开、切换中及 V7 关闭时返回 None，
-    /// 此时清空降水与湿润，恢复 Sky::default()。无设备也可传入软件混音器。
+    /// Use one Driver per Controller. Return None while disconnected, switching or running without V7.
+    /// Clear precipitation and wetness and restore Sky::default(). Software mixing works without a device.
     pub fn present(
         &mut self,
         game: &Controller,
@@ -189,7 +189,7 @@ impl Driver {
             .zip(elapsed)
             .is_some_and(|(old, new)| new < old || new - old > 1);
         let dt = if delta.is_finite() { delta.max(0.) } else { 0. };
-        // Mixer::present 自行处理会话、玩家和生命变化。额外清除同身份下的不连续输入。
+        // Mixer::present handles session, player and life changes. Also reset discontinuous input for the same identity.
         let source_changed = self
             .view
             .identity
@@ -337,7 +337,7 @@ fn mix_frame(
             spatial: Some(audio::Spatial {
                 ear: camera.eye,
                 yaw: camera.view.yaw,
-                // 漫游只有静态实体。联机按已发布的世界帧翻页，与地形修订无关。
+                // Roaming actors are static. Page online actors by published world frame independently of terrain revisions.
                 revision: online.and_then(|s| s.tick()).unwrap_or(0),
                 len: model.actors.len(),
                 row: &row,

@@ -1,5 +1,5 @@
-//! 建造页与准星共用的只读投影。建拆由 Session::edit_block 决定设备与方块的优先级。
-//! B 页打开后再取投影，按钮保存当时的 Action。预览及规格都不会扣料。
+//! Read-only projection for building and aiming. Session::edit_block decides equipment and block priority.
+//! Project after opening B and retain each button's Action. Preview and specification consume nothing.
 use super::{CommandError, Flow, Host, Scope};
 use crate::input::{Command as Key, Panel, View};
 use exa_client::{presentation, session::Session};
@@ -31,7 +31,7 @@ enum Spec {
     Column(ColumnDesign),
 }
 
-/// 规格只在当前面板内应用。换页、选格、转向、目标换代或背包变化后重新生成。
+/// Apply specifications only in this panel. Rebuild on page, slot, view, target generation or inventory changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Action {
     stamp: Stamp,
@@ -50,12 +50,12 @@ impl Action {
     }
 }
 
-/// 仅有本地预检。画面可按 device 的尺寸、姿态与接口生成轮廓，不使用预览 ID 索引实物。
+/// Local preflight only. Draw outlines from device dimensions, pose and ports without indexing real equipment by preview ID.
 #[derive(Debug)]
 pub struct Preview {
     pub device: Equipment,
     pub blocked: Option<&'static str>,
-    /// 预览自己绘制的临时电缆连接，按 -X、+X、-Y、+Y、-Z、+Z 排列。
+    /// Temporary preview cable connections in -X, +X, -Y, +Y, -Z, +Z order.
     pub wire_faces: u8,
 }
 
@@ -126,7 +126,7 @@ impl Build<'_> {
         })
     }
 
-    /// J 页可先冻结结构再去选择塔。结构有效不代表工艺求解成功。
+    /// Freeze structure on J before selecting a column. Structural validity does not imply solver success.
     pub fn use_column(&self, design: ColumnDesign) -> Option<Action> {
         design.valid().then(|| Action {
             stamp: self.stamp.clone(),

@@ -1,4 +1,4 @@
-//! 虚拟键盘和面板意图经过正式控制器、回环 TLS QUIC、单人服和保存重开。
+//! Exercise virtual keys and panel intents through Controller, loopback TLS QUIC, local server and save reopening.
 use exa_native_client::{
     controller::{Effects, Ui},
     input::{Button, Capture, Direction, Edge, Event, Key, Mode, Panel},
@@ -55,7 +55,7 @@ fn submit(game: &mut Controller, action: Action) -> Result<(), CommandError> {
 fn shortcut(game: &mut Controller, key: Key) {
     let intent = tap(game, key).intent.unwrap();
     let Some(Shortcut::Submit(action)) = intent.inventory else {
-        panic!("按键未生成物品或生存请求 {key:?}");
+        panic!("key did not produce an item or survival request {key:?}");
     };
     assert_eq!(
         game.dispatch(intent.scope, Command::Inventory(action))
@@ -72,7 +72,7 @@ fn receipt(game: &mut Controller, id: u64) {
     let n = inventory.body().unwrap().needs;
     assert!(!n.feedback.is_empty());
     eprintln!(
-        "生存请求 {} {} 背包修订 {}",
+        "survival request {} {} inventory revision {}",
         id,
         n.feedback,
         game.frame().world.inventory.revision
@@ -91,7 +91,7 @@ fn isolated() -> (Controller, Startup, PathBuf) {
     let dir = root.join(format!("inventory-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     fs::create_dir(&dir).unwrap();
-    eprintln!("隔离生存世界 {dir:?}");
+    eprintln!("isolated survival world {dir:?}");
     let start = Startup::resolve(["--singleplayer", "--survival"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
@@ -276,7 +276,7 @@ fn survival_receipts_split_move_stale_click_and_reopen() {
     assert_eq!(game.frame().world.inventory.slots, slots);
     assert_eq!(game.frame().world.inventory.revision, 0);
     assert_eq!(submit(&mut game, old), Err(CommandError::Stale));
-    eprintln!("同身份重开，全部 36 格与工具实例一致");
+    eprintln!("same identity reopened with all 36 slots and tool instances preserved");
     let _ = game.request_exit();
     wait(&mut game, |f| {
         f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending
@@ -292,7 +292,7 @@ fn aim_at_spawn_chest(game: &mut Controller) -> [i32; 3] {
     let target = (x - 3..=x + 3)
         .flat_map(|i| (z - 3..=z + 3).flat_map(move |j| (y - 1..=y + 1).map(move |k| [i, k, j])))
         .find(|&p| world.terrain.get(p) == CHEST)
-        .expect("出生地附近的天然箱子");
+        .expect("natural chest near spawn");
     aim(game, target);
     assert_eq!(
         game.inventory().unwrap().target(),
@@ -403,7 +403,7 @@ fn chest_lifetime_and_exact_tool_transfer() {
                 .as_ref()
                 .is_some_and(|c| c.items.is_empty() && c.revision > before)
     });
-    eprintln!("箱子 {p:?} 重开前存入，重开后原 UUID 与耐久取到第 13 格");
+    eprintln!("stored in chest {p:?} before reopening and recovered original UUID and durability in slot 13");
     shortcut(&mut game, Key::Escape);
     wait(&mut game, |f| f.world.container.is_none());
     let _ = game.request_exit();

@@ -1,4 +1,4 @@
-//! 车辆选择由同一帧的公开车况、私人货箱与背包生成。格号仅在显示时加一。
+//! Build vehicle choices from same-frame public state, private cargo and inventory. Add one to slots only for display.
 use super::{Action, Choices, Tab};
 use exa_client::session::Model;
 use exa_protocol::vehicle::{

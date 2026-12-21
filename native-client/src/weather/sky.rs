@@ -1,11 +1,11 @@
-//! 延用原场景的日月轨迹、单一投影光和近处漫反射参数。
+//! Retain original sun and moon paths, one shadow caster and nearby diffuse parameters.
 use super::{smooth, Surface, Weather, START};
 use crate::settings::Shadow;
 use std::f64::consts::{FRAC_PI_6, TAU};
 
 const DAY: f64 = 86400.0;
 
-/// 方向从观察点指向天体。颜色与原场景的十六进制 sRGB 一致，分量范围 0 到 1。
+/// Directions point from observer to body. Match original hexadecimal sRGB colours with components in 0..=1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sky {
     pub solar: [f32; 3],
@@ -26,7 +26,7 @@ fn tint(from: [u8; 3], to: [u8; 3], t: f32) -> [f32; 3] {
 }
 
 impl Default for Sky {
-    /// V7 关闭或世界未就绪时使用静态晨光。
+    /// Use static morning light when V7 is off or the world is unavailable.
     fn default() -> Self {
         Self::at(START, [0.; 3])
     }
@@ -106,7 +106,7 @@ impl Cycle {
 pub struct Atmosphere {
     pub openness: f32,
     pub fill_scale: f32,
-    /// 天空与地面两盏漫反射补光，直射回退期间能量为零。
+    /// Sky and ground diffuse fills have zero energy during direct-light fallback.
     pub bounce_energy: [f32; 2],
     pub bounce_color: [[f32; 3]; 2],
     pub fog_length: f32,

@@ -1,4 +1,4 @@
-//! 每帧按天气与实际位移驱动环境声、鸟鸣和本人脚步。
+//! Drive ambience, birdsong and local footsteps from weather and actual displacement each frame.
 use super::pcm::{self, Bank, Voice};
 use super::{finite, travel, unit, World};
 
@@ -12,7 +12,7 @@ pub(super) struct Environment {
     random: Random,
 }
 
-// 本地可重放的音色变化，不使用模拟或服务端随机源。
+// Use repeatable local timbre variation independent of simulation and server randomness.
 struct Random(u64);
 
 impl Random {
@@ -105,7 +105,7 @@ impl Environment {
         };
         let [x, y, z] = travel(w.body, last);
         let metres = x.hypot(z);
-        // 在 4.2 m/s 上限外允许约一个 30 Hz 步长的帧间抖动。
+        // Allow about one 30 Hz step of frame jitter above the 4.2 m/s limit.
         if delta <= 0.0 || delta > 0.25 || y.abs() > 0.1 || metres > 4.2 * delta + 0.15 {
             self.distance = 0.0;
             return;

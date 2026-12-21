@@ -1,4 +1,4 @@
-//! 虚拟输入和真实单人服。只在显式指定的隔离目录创建新档和身份。
+//! Virtual input and a live local server. Create saves and identities only in the explicit isolated directory.
 use super::{Assembly, AssemblyStatus, Change, Feedback, Kind, Shortcut};
 use crate::{
     controller::{Effects, Ui},
@@ -73,7 +73,7 @@ fn aim(g: &mut Controller, pos: [f32; 3]) {
 fn inspect(g: &mut Controller, id: u64) {
     let e = key(g, Key::E).intent.unwrap();
     let Some(Shortcut::Inspect { id: hit, revision }) = e.inventory else {
-        panic!("E 没有命中设备");
+        panic!("E missed equipment");
     };
     assert_eq!(hit, id);
     let _ = g.open_inspection(&e).unwrap();
@@ -85,7 +85,7 @@ fn inspect(g: &mut Controller, id: u64) {
     assert_eq!(key(g, Key::R), Effects::default());
 }
 
-// 从共享预览选可建位置，不改世界、玩家或射线。
+// Select a valid shared preview without altering the world, player or ray.
 fn place(g: &mut Controller, kind: Kind) -> u64 {
     let slot = g
         .frame()
@@ -130,21 +130,21 @@ fn place(g: &mut Controller, kind: Kind) -> u64 {
                 assert_eq!((d.kind, d.origin), (kind, origin));
                 let id = d.id;
                 inspect(g, id);
-                eprintln!("E 检查 {kind:?} #{id} {origin:?}");
+                eprintln!("E inspection {kind:?} #{id} {origin:?}");
                 return id;
             }
         }
     }
-    panic!("出生点附近无可用的 {kind:?} 建造位置");
+    panic!("no suitable {kind:?} placement near spawn");
 }
 
 #[test]
-#[ignore = "隔离沙盒通过 IPv4 回环与会话证书连接单人服"]
+#[ignore = "isolated sandbox over IPv4 loopback with session certificate"]
 fn sandbox_inspect_pump_and_check_assembly() {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let dir = root.join(format!("inspection-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    eprintln!("检查沙盒目录 {dir:?}");
+    eprintln!("inspection sandbox directory {dir:?}");
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
@@ -181,7 +181,10 @@ fn sandbox_inspect_pump_and_check_assembly() {
     assert_eq!(p.feedback, &Feedback::Confirmed(Change::Pump(true)));
     assert!(p.device.enabled && p.device.id == id && p.device.revision > revision);
     assert_eq!(p.device, &g.frame().world.terrain.equipment[&id]);
-    eprintln!("泵 #{id} 修订 {revision} → {} 已开启", p.device.revision);
+    eprintln!(
+        "pump #{id} enabled, revision {revision} to {}",
+        p.device.revision
+    );
     let old = p.reverse_pump().unwrap();
     let scope = p.target().scope;
     let _ = g.focus(false);
@@ -192,7 +195,7 @@ fn sandbox_inspect_pump_and_check_assembly() {
     assert_ne!(g.inspection_target().unwrap().scope, scope);
     assert!(g.apply_inspection(old).is_err());
     assert!(!g.inspection().unwrap().device.pump_reversed);
-    eprintln!("失焦后重开泵 #{id}，旧反转票据失效");
+    eprintln!("pump #{id} reopened after focus loss, old reversal ticket invalid");
     let _ = g.set_ui(Ui::default());
     advance(&mut g, 7);
 
@@ -200,14 +203,14 @@ fn sandbox_inspect_pump_and_check_assembly() {
     let check = g.inspection().unwrap().check_assembly().unwrap();
     g.apply_inspection(check.clone()).unwrap();
     assert_eq!(g.inspection().unwrap().assembly, Assembly::Waiting);
-    // 不推进会话就关页重开，第一份报告不能被新页面接收。
+    // Reopen without advancing the session. The new page must reject the original report.
     let _ = g.set_ui(Ui::default());
     assert_eq!(click(&mut g, Button::Left), Effects::default());
     inspect(&mut g, master);
     advance(&mut g, 18);
     assert_eq!(g.inspection().unwrap().assembly, Assembly::Idle);
     assert!(g.apply_inspection(check).is_err());
-    eprintln!("换热器 #{master} 重开后仍为空闲，旧检查票据失效");
+    eprintln!("exchanger #{master} idle on reopen, old inspection ticket invalid");
     let next = g.inspection().unwrap().check_assembly().unwrap();
     g.apply_inspection(next).unwrap();
     wait(&mut g, |g| {
@@ -219,7 +222,7 @@ fn sandbox_inspect_pump_and_check_assembly() {
     assert_eq!((report.request_id, report.master_id), (2, master));
     assert_eq!(report.status, AssemblyStatus::Incomplete);
     assert_eq!(report.lines.len(), 4);
-    eprintln!("换热器接管 {report:?}");
+    eprintln!("exchanger connections {report:?}");
     let _ = g.request_exit();
     wait(&mut g, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

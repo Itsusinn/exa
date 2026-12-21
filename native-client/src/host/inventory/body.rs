@@ -24,7 +24,7 @@ impl Gather {
 }
 
 pub struct Body<'a> {
-    /// 包含六处伤势、食水、体温、疲劳、休息和包扎进度，以及本人实际收到的请求号与反馈。
+    /// Include six injury sites, food, water, temperature, fatigue, rest, bandage progress and local receipts.
     pub needs: &'a NeedsView,
     pub selected: BodyPart,
     pub bandages: u32,
@@ -89,7 +89,7 @@ impl<'a> Inventory<'a> {
         self.bandage(body.selected, body.first_bandage?)
     }
 
-    /// 供面板显式指定绷带。快捷键沿用从前到后找到的第一格。
+    /// Explicit bandage selection for panels. The shortcut uses the first available slot.
     pub fn bandage(&self, part: BodyPart, slot: u8) -> Option<Action> {
         let needs = &self.session.model.survival.as_ref()?.needs;
         let item = self.stack(Slot::Player(slot))?.entry;
@@ -157,7 +157,7 @@ impl<'a> Inventory<'a> {
         self.needs(self.session.gather_target(self.view.yaw, self.view.pitch)?)
     }
 
-    // 取消只认当时显示的动作号。采集复验原射线，不能拿新的命中替换请求。
+    // Cancel only the displayed action ID. Recheck the original gathering ray without substituting a new target.
     pub(super) fn current(&self, request: &NeedsAction) -> bool {
         let Some(body) = self.body() else {
             return false;

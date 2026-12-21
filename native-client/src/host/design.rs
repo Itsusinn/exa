@@ -1,6 +1,6 @@
-//! J 页只维护本次登录的草稿。求解、请求编号和迟到回执都交给 Session。
-//! 编辑和导入不影响正在计算的参数。图表和逐级表统一读取 report，
-//! 末行是再沸器。塔径只影响建造，结构合法不代表热工计算收敛。
+//! J owns only the current login draft. Session handles solving, request IDs and late receipts.
+//! Edits and imports preserve active solver parameters. Charts and stage tables read report.
+//! The reboiler comes last. Diameter affects construction only. Structural validity does not imply convergence.
 use super::{industry, CommandError, Flow, Host, Scope};
 use crate::{input, settings::Paths};
 use exa_client::session::Session;
@@ -14,7 +14,7 @@ mod tests;
 
 pub use report::{Phase, Report};
 
-/// B 页可直接把返回值交给 Build::use_column，不改动 J 页草稿。
+/// B can pass the result directly to Build::use_column without changing the J draft.
 pub fn read(paths: &Paths) -> io::Result<ColumnDesign> {
     file::read(&paths.column_design)
 }
@@ -33,7 +33,7 @@ struct Stamp {
     revision: Scope,
 }
 
-/// 点击通过校验后交给后台。只携带路径、原草稿和修订，不借用控制器。
+/// After click validation send only path, original draft and revision to background work without borrowing the controller.
 pub struct DesignFile {
     path: PathBuf,
     draft: ColumnDesign,
@@ -45,7 +45,7 @@ impl DesignFile {
         file::save(&self.path, &self.draft)
     }
 
-    /// 导入返回原点击的操作。等待磁盘期间改过参数或关过页，派发时会拒绝它。
+    /// Return the original import action. Dispatch rejects edits and page closures during disk access.
     pub fn import(self) -> io::Result<Action> {
         Ok(Action {
             stamp: self.stamp,
@@ -77,7 +77,7 @@ pub struct Design<'a> {
 }
 
 impl Design<'_> {
-    /// 文件操作执行前同时核对画面作用域和此修订。改回原参数也不会恢复旧修订。
+    /// Check both display scope and this revision before file access. Reverting parameters cannot revive a revision.
     pub fn revision(&self) -> Scope {
         self.stamp.revision
     }
@@ -93,12 +93,12 @@ impl Design<'_> {
         }
     }
 
-    /// 在界面中编辑 kPa 后先换算成 Pa。板数减少时同时调整进料板。
+    /// Convert edited kPa to Pa. Clamp the feed stage when reducing tray count.
     pub fn edit(&self, draft: ColumnDesign) -> Option<Action> {
         draft.valid().then(|| self.action(Operation::Edit(draft)))
     }
 
-    /// 冻结显式保存或导入的目标。这里不访问磁盘。
+    /// Freeze the explicit save or import target without accessing disk.
     pub fn file(&self, paths: &Paths) -> DesignFile {
         DesignFile {
             path: paths.column_design.clone(),

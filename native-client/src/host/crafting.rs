@@ -1,4 +1,4 @@
-//! 制作页持有绘制时的 Action。HUD 只读 craft_state，无须生成配方或重新预检。
+//! The crafting page retains the drawn Action. The HUD reads craft_state without building or preflighting recipes.
 use super::{CommandError, Host, Scope};
 use exa_client::session::{CraftContext, CraftFailure, Session};
 use exa_protocol::{
@@ -20,7 +20,7 @@ enum Operation {
     Cancel(u64),
 }
 
-/// 只能由当前投影生成。更换外层 Scope 不能让旧按钮重新生效。
+/// Create only from the current projection. Replacing the outer Scope cannot revive a stale button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Action {
     version: Scope,
@@ -37,7 +37,7 @@ pub struct Training {
     pub xp: u8,
     pub next_xp: Option<u8>,
     pub bonus_xp: u8,
-    /// 提示本代不可改选，玩家确认后才提交。
+    /// Warn that the choice lasts this life. Submit only after confirmation.
     pub select: Option<Action>,
 }
 
@@ -61,14 +61,14 @@ pub struct Selection<'a> {
 pub struct View<'a> {
     pub scope: Scope,
     pub unavailable: Option<&'a CraftFailure>,
-    /// 本人的职业、经验、权威进度、最高已处理编号和最近一条事件。
+    /// Local profession, experience, authoritative progress, highest processed ID and latest event.
     pub owner: Option<&'a CraftView>,
     pub skills: &'a [Training],
     pub selection: Option<Selection<'a>>,
-    /// 已提交但还没有权威回执，可能是职业、开工或取消。
+    /// Submitted profession, start or cancel request awaiting an authoritative receipt.
     pub pending_id: Option<u64>,
     pub cancel: Option<Action>,
-    /// 对应 owner.result，完成旧行动时事件编号可能低于最高已处理编号。
+    /// Matches owner.result. Completing an older action may report an ID below the highest processed ID.
     pub event: Option<Event>,
 }
 
@@ -111,7 +111,7 @@ fn skills(p: &Progression, select: Option<Scope>) -> [Training; 3] {
     })
 }
 
-// 倒计时、普通输入确认不影响按钮。保留所有槽位，连同材料数量、目标和工具实例一起核对。
+// Ignore countdown and input ACK changes. Check all slots including materials, targets and tool instances.
 #[derive(PartialEq, Eq)]
 struct Inputs {
     login: u64,
@@ -212,7 +212,7 @@ pub(super) struct State {
 }
 
 impl State {
-    /// 失焦只撤销本地票据，不取消已经提交的行动或遗忘职业请求。
+    /// Blur revokes local tickets while retaining submitted actions and profession requests.
     pub(super) fn clear(&mut self) {
         self.controls.take();
         self.selection = None;

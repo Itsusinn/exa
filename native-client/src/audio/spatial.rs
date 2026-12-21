@@ -1,4 +1,4 @@
-//! 仅用已显示的实体位置估算落脚，不推断寻路、追击或墙体遮音。
+//! Estimate footfalls from displayed positions only. Do not infer paths, pursuit or wall attenuation.
 use super::pcm::{self, Voice};
 use super::{finite, travel};
 
@@ -8,7 +8,7 @@ const TRACKS: usize = 16;
 const PAGE: usize = 512;
 const VOICES: usize = 3;
 
-/// 直接按行投影宿主的 Actor3d，kind 为 1 且仍有生命值才参与跟踪。
+/// Project Actor3d rows directly. Track only living actors of kind 1.
 #[derive(Clone, Copy, Default)]
 pub struct Actor {
     pub id: u32,
@@ -17,8 +17,8 @@ pub struct Actor {
     pub position: [f32; 3],
 }
 
-/// 只在 present 内借用。实体列表或内容变化时更新 revision，重复帧只更新听者和过期时间。
-/// yaw 是游戏水平角（弧度），零朝 -Z，正方向转向 +X。ear 取实际相机位置。
+/// Borrow only during present. Update revision for changed actors or contents. Refresh listener and expiry on repeats.
+/// Yaw in radians starts at -Z and turns toward +X. Use the actual camera position for ear.
 #[derive(Clone, Copy)]
 pub struct Spatial<'a> {
     pub ear: [f32; 3],
@@ -93,7 +93,7 @@ impl Steps {
             self.revision = Some(scene.revision);
             self.refresh(scene);
         }
-        // 落脚声留在发声点。即使快照没有变化，转头和移动也改变声像和距离衰减。
+        // Keep footfalls at their origin. Listener motion changes pan and attenuation even with unchanged snapshots.
         let (sin, cos) = scene.yaw.sin_cos();
         for strike in &mut self.strikes {
             if !strike.voice.playing {
@@ -144,7 +144,7 @@ impl Steps {
             };
         };
         let old = &self.tracks[..self.count];
-        // 页外只复查原行且身份相符的对象，让后页丧尸能连续累计步距。
+        // Revisit off-page actors only at matching rows and IDs so distant pages can accumulate stride.
         for t in old {
             if t.row < scene.len && !(self.cursor..end).contains(&t.row) {
                 let actor = (scene.row)(t.row);
@@ -229,7 +229,7 @@ impl Track {
         }
         self.distance -= stride;
         stop(strikes, self.id);
-        // 按距离分配，满员时丢弃本声，步态继续交替，避免稍后集中补播。
+        // Allocate by distance. Drop excess sounds but alternate the gait to avoid replay bursts.
         if let Some(slot) = strikes.iter_mut().find(|s| !s.voice.playing) {
             slot.owner = self.id;
             slot.position = pos;

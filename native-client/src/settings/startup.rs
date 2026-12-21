@@ -16,7 +16,7 @@ pub enum Mode {
     Multiplayer,
 }
 
-/// 拍摄期间宿主使用虚拟输入。等待菜单或世界就绪、帧数达标且近区待办清空。
+/// Use virtual input during capture. Wait for menu or world readiness, enough frames and an empty near queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capture {
     pub path: PathBuf,
@@ -41,8 +41,8 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// 只传游戏参数，可带开头的 --。project 为原 res://.. 对应的项目目录。
-    /// CERT_PATH 是独立服的输出配置；客户端只用 --cert 或项目默认路径。
+    /// Pass only game arguments with an optional leading --. The project directory corresponds to res://..
+    /// CERT_PATH configures dedicated server output. The client uses --cert or its project default.
     pub fn parse(
         args: impl IntoIterator<Item = impl AsRef<str>>,
         project: &Path,
@@ -67,9 +67,9 @@ impl Launch {
             let mut value = || {
                 args.next()
                     .filter(|v| !v.as_ref().starts_with("--") && !v.as_ref().trim().is_empty())
-                    .ok_or_else(|| invalid(format!("{key} 缺少参数值")))
+                    .ok_or_else(|| invalid(format!("missing value for {key}")))
             };
-            let bad = || invalid(format!("{key} 的参数值无效"));
+            let bad = || invalid(format!("invalid value for {key}"));
             match key {
                 "--demo" | "--singleplayer" | "--connect" => {
                     let mode = match key {
@@ -78,7 +78,9 @@ impl Launch {
                         _ => Mode::Multiplayer,
                     };
                     if launch.mode != Mode::Menu && launch.mode != mode {
-                        return Err(invalid("离线漫游、单人游戏和多人连接只能选择一种"));
+                        return Err(invalid(
+                            "choose exactly one of roaming, single-player and multiplayer",
+                        ));
                     }
                     launch.mode = mode;
                 }
@@ -108,12 +110,12 @@ impl Launch {
                         _ => return Err(bad()),
                     }
                 }
-                _ => return Err(invalid(format!("无法识别启动参数 {key}"))),
+                _ => return Err(invalid(format!("unknown launch argument {key}"))),
             }
         }
         if survival {
             if launch.mode != Mode::Sandbox {
-                return Err(invalid("--survival 需与 --singleplayer 一起使用"));
+                return Err(invalid("--survival requires --singleplayer"));
             }
             launch.mode = Mode::Survival;
         }
@@ -160,7 +162,7 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// survival 仅用于选择默认路径及新建时的模式。旧世界模式由权威服读取。
+    /// Use survival only for default paths and new worlds. The server reads existing world modes.
     pub fn world(&self, survival: bool) -> &Path {
         self.save_override.as_deref().unwrap_or_else(|| {
             Path::new(if survival {
@@ -180,20 +182,20 @@ pub struct Startup {
 }
 
 impl Startup {
-    /// Windows 对应 %APPDATA%/Godot/app_userdata。用当前工作目录解析默认证书。
+    /// On Windows use %APPDATA%/Godot/app_userdata. Resolve the default certificate from the working directory.
     pub fn from_process() -> io::Result<Self> {
         let args = env::args_os()
             .skip(1)
             .map(|s| {
                 s.into_string()
-                    .map_err(|_| invalid("启动参数不是有效的 Unicode 文本"))
+                    .map_err(|_| invalid("launch argument is not valid Unicode"))
             })
             .collect::<io::Result<Vec<_>>>()?;
         Self::resolve(args, &env::current_dir()?, None, |k| env::var_os(k))
     }
 
-    /// 可注入项目目录、Godot 的 app_userdata 目录和环境。未指定目录时只从
-    /// 传入的环境推导，遇到显式覆盖不探测默认文件。仅读取文件元数据。
+    /// Accept injected project and Godot app_userdata directories and environment. Derive missing directories only
+    /// from the supplied environment. Read only metadata and skip default probing on explicit overrides.
     pub fn resolve(
         args: impl IntoIterator<Item = impl AsRef<str>>,
         project: &Path,
@@ -204,7 +206,7 @@ impl Startup {
         let userdata = userdata
             .map(Path::to_owned)
             .or_else(|| default_userdata(&read));
-        // 新变量存在但为空时也遮住旧值。路径再回到默认，开关仅以 "0" 禁用。
+        // Even empty new variables mask legacy values. Paths revert to defaults and only "0" disables switches.
         let var = |key: &str| read(&format!("EXA_{key}")).or_else(|| read(&format!("CDDA_{key}")));
         let enabled = |key| var(key).as_deref() != Some(std::ffi::OsStr::new("0"));
         let v6 = enabled("V6");
@@ -226,10 +228,10 @@ impl Startup {
             }
             let base = userdata
                 .as_deref()
-                .ok_or_else(|| invalid(format!("无法确定用户目录，请设置 EXA_{key}")))?;
+                .ok_or_else(|| invalid(format!("cannot locate user directory, set EXA_{key}")))?;
             let current = base.join("exa").join(filename);
             let legacy = base.join("Dungeon 3D").join(filename);
-            // 新路径是目录、链接或不可读时也不得绕过它另建设置。
+            // Never bypass a new path pointing to a directory, link or unreadable file to create settings elsewhere.
             match fs::symlink_metadata(&current) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => match fs::metadata(&legacy) {
                     Ok(m) if m.is_file() => return Ok(legacy),

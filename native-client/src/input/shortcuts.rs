@@ -8,7 +8,7 @@ pub enum Direction {
     Right,
 }
 
-/// 同一事件分别提供物理位置和布局解析后的键。Other 保留区别不同按键的编号。
+/// Provide physical position and layout key from the same event. Other preserves distinct key codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     W,
@@ -96,7 +96,7 @@ pub enum Focus {
     Chat,
 }
 
-/// 一次按下最多产生一条命令。面板负责命中、选中项、草稿、校验和实际提交。
+/// Each press emits at most one command. Panels handle hits, selection, drafts, validation and submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command<'a> {
     Mine,
@@ -104,7 +104,7 @@ pub enum Command<'a> {
     PipePoint,
     TogglePipe,
     Rotate,
-    /// 按当前准星先查设备，再查箱子或家具。
+    /// Check equipment before containers or furniture under the crosshair.
     Interact,
     SelectSlot(u8),
     UseSlot(u8),
@@ -114,7 +114,7 @@ pub enum Command<'a> {
     Open(Panel),
     Close(Panel),
     ClearSelection,
-    /// 打开日志，预填一个 / 并聚焦输入框。
+    /// Open the journal with a slash and focus the input.
     StartCommand,
     Text(&'a str),
     SubmitChat,
@@ -213,7 +213,7 @@ impl Input {
             return out;
         }
         if !ctx.panel.menu() && !ctx.playable() {
-            // 等待上下车回执时仍允许退出车辆面板，不转发驾驶和世界动作。
+            // Allow leaving the vehicle panel during pending seat changes. Block driving and world actions.
             if ctx.panel == Panel::Frontier
                 && matches!(key, Escape | V)
                 && ctx.world.is_some_and(|w| w.seat_pending && !w.dead)

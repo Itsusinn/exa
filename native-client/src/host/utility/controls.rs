@@ -39,7 +39,7 @@ enum Click {
     Cancel,
 }
 
-/// 只从本次显示的控件产生。按钮回调保存 Action，不在点击时重读槽位或份数。
+/// Issue only from displayed controls. Retain Action without rereading slots or quantities at click time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Action {
     version: Scope,
@@ -101,7 +101,7 @@ impl<'a> Controls<'a> {
         .then(|| self.prepare(UtilityIntent::SetEnabled(!self.device.enabled), None))
     }
 
-    /// 零基背包格，每次装一件。候选由 Session 按当前容量和物品目录生成。
+    /// Zero-based inventory slot, one item per load. Session derives candidates from capacity and catalogue.
     pub fn fuels(&self) -> &'a [Fuel] {
         self.fuel
     }
@@ -111,7 +111,7 @@ impl<'a> Controls<'a> {
             .then(|| self.prepare(UtilityIntent::LoadFuel(slot), None))
     }
 
-    /// 缺货或无法整批装入时，由预检返回原因，不缩小批量。
+    /// Return preflight reasons for shortages and insufficient space without shrinking the batch.
     pub fn collect(&self, servings: u32) -> Option<Action> {
         (self.device.kind == Kind::WaterPurifier && (1..=64).contains(&servings))
             .then(|| self.prepare(UtilityIntent::CollectWater(servings), None))
@@ -134,7 +134,7 @@ impl<'a> Controls<'a> {
 
 pub struct Confirmation<'a> {
     pub summary: &'a str,
-    /// 精确毫焦，或原水物质的量与内能。摘要中的近似值只供阅读。
+    /// Exact millijoules or raw water moles and internal energy. Approximate values are for display.
     pub loss: UtilityAction,
     pub confirm: Action,
     pub cancel: Action,

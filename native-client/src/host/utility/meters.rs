@@ -3,16 +3,16 @@ use crate::inspection::Instruments;
 use exa_client::presentation::wiring;
 use exa_protocol::GameMode;
 
-/// 开关是设定值。水机、发电机和电缆没有流量表，供电或故障看仪表原始状态。
+/// Switches represent settings. Water machines, generators and cables lack flow meters. Check raw status for power or faults.
 #[derive(Debug)]
 pub struct Meters<'a> {
     pub kind: Kind,
     pub enabled: Option<bool>,
-    /// 燃料毫焦或饮用水份数，独立于仪表是否有读数。
+    /// Fuel millijoules or drinking water portions independent of reading availability.
     pub stock: Option<UtilityInventory>,
-    /// -X、+X、-Y、+Y、-Z、+Z 的近区接触位。两端都显示，不表示实际分配到电力。
+    /// Near contact bits in -X, +X, -Y, +Y, -Z, +Z order. Display both ends without implying power allocation.
     pub wire_faces: u8,
-    /// 罐流量为净流入，液量与容量同为 m³。None 一律显示「未测」。
+    /// Tank flow is net inflow. Volume and capacity use cubic metres. Display None as unmeasured.
     pub instruments: Instruments<'a>,
 }
 
@@ -47,7 +47,7 @@ struct Key {
     axis: u8,
 }
 
-/// 检查和建造各保留一项。预览占位 ID 可能与实物相同，不能混用两份结果。
+/// Cache inspection and construction separately because preview IDs may collide with installed IDs.
 #[derive(Default)]
 pub(super) struct Cache(Option<(Key, Option<UtilityHints>)>);
 

@@ -1,4 +1,4 @@
-//! 正式原生客户端的运行核心。窗口持有 Controller，网络与权威世界仍由 Session 管理。
+//! Native client runtime. The window owns Controller while Session manages networking and authoritative worlds.
 pub mod audio;
 pub mod controller;
 pub mod frontier;

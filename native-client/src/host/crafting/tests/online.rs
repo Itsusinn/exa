@@ -1,4 +1,4 @@
-//! 默认种子生存新档，虚拟键盘步行采集。所有制作操作从正式 Controller 的显示投影提交。
+//! Fresh default-seed survival with virtual walking and gathering. Submit through displayed Controller projections.
 use super::super::{Action, Event, Recipe};
 use crate::{
     controller::Ui,
@@ -60,7 +60,7 @@ fn directory() -> PathBuf {
     let dir = root.join(format!("crafting-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     fs::create_dir(&dir).unwrap();
-    eprintln!("制作隔离目录 {dir:?}");
+    eprintln!("isolated crafting directory {dir:?}");
     dir
 }
 
@@ -86,7 +86,7 @@ fn isolated() -> (Controller, Startup) {
     (game, start)
 }
 
-// 真实登录目录，客户端临时替换槽位，只测预检和本地拒绝，不向服务端提交合成的物资。
+// Use the login catalogue with temporary client slots for preflight and local rejection. Never submit synthetic supplies.
 #[test]
 fn repair_preflight_pins_target_and_hammer_with_same_revision() {
     let dir = directory();
@@ -189,7 +189,7 @@ fn panel(g: &mut Controller, panel: Panel) {
 }
 
 fn mine(g: &mut Controller, yaw: f32, pitch: f32) {
-    // 从上一次回执再等六个权威步，让采掘冷却结束。
+    // Wait six authoritative steps after the last receipt for mining cooldown.
     let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
     let ready = tick(g) + 6;
     wait(g, |g| tick(g) >= ready);
@@ -207,7 +207,7 @@ fn mine(g: &mut Controller, yaw: f32, pitch: f32) {
         .unwrap()
         .to_owned();
     let n = count(g, &name);
-    eprintln!("采集 {name} {pos:?}");
+    eprintln!("gather {name} {pos:?}");
     assert_eq!(
         g.dispatch(
             f.scope,
@@ -273,7 +273,7 @@ fn harvest(g: &mut Controller) {
             if body.grounded && body.position[1] < height - 0.9 {
                 break;
             }
-            assert!(Instant::now() < until, "等待落地 {body:?}");
+            assert!(Instant::now() < until, "waiting for landing {body:?}");
         }
     }
     assert_eq!(count(g, STONE), 2);
@@ -325,7 +325,7 @@ fn receipt(g: &mut Controller, id: u64, event: Event) {
     let owner = g.craft_state().owner.unwrap();
     assert_eq!(owner.request_id, id);
     eprintln!(
-        "回执 {id} {event:?} 修订 {} {:?}",
+        "receipt {id} {event:?} revision {} {:?}",
         g.frame().world.inventory.revision,
         owner.progression
     );
@@ -468,7 +468,7 @@ fn survival_profession_cancel_make_and_dismantle() {
     let slot = row(&g, "exa:dismantle_chair").targets[0].item.slot;
     let old = prepare(&mut g, "exa:dismantle_chair", Some(slot));
     let mut saved = g.frame().world.inventory.clone();
-    // 槽位和实例随档保存，重连的背包修订从零开始。
+    // Save slots and instances. Reconnected inventory revisions start at zero.
     saved.revision = 0;
     let _ = g.disconnect();
     wait(&mut g, |g| {
@@ -497,7 +497,10 @@ fn survival_profession_cancel_make_and_dismantle() {
     let p = &g.craft_state().owner.unwrap().progression;
     assert_eq!(p.experience(Skill::Carpentry), 18);
     assert_eq!(p.experience(Skill::Mechanics), 2);
-    eprintln!("拆解格 {slot} 石锤 {original:?} → {:?} 木板 5", hammer(&g));
+    eprintln!(
+        "dismantled slot {slot}, hammer {original:?} to {:?}, five planks",
+        hammer(&g)
+    );
     let _ = g.request_exit();
     wait(&mut g, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

@@ -100,7 +100,7 @@ fn demo_view_interpolation_and_modal_input_use_one_clock() {
         ..Ui::default()
     }));
     quiet(click(&mut game, Button::Left));
-    // 菜单不暂停重力和碰撞，逐步对照生产会话收到的中性输入。
+    // Menus leave gravity and collision active. Compare each neutral step with the production session.
     let mut neutral = exa_client::session::Session::default();
     neutral.load_demo();
     neutral.model.body = game.frame().world.body;
@@ -181,7 +181,7 @@ fn cold_menu_cancellation_and_connection_errors_return_control() {
         }
     };
     let LocalEvent::Ready(address, certificate) = next(&mut server) else {
-        panic!("回环服务器启动失败");
+        panic!("loopback server failed to start");
     };
     start.launch.server = address.to_string();
     start.launch.certificate = dir.join("remote.der");
@@ -301,7 +301,7 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     quiet(tap(&mut game, Key::V));
     aim(&mut game, target);
 
-    // 先让 Host 锁存 F/G，固定步之前失焦并恢复，旧输入不得在下一帧生效。
+    // Latch F/G in Host, lose and restore focus before the fixed step and reject stale input on the next frame.
     quiet(key(&mut game, Key::W, Edge::Press));
     quiet(tap(&mut game, Key::F));
     quiet(tap(&mut game, Key::G));

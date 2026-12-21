@@ -1,12 +1,12 @@
-//! 原生立体声混音。世界音量只影响环境与脚步，界面音单独开关。失焦时全部停声。
+//! Native stereo mixing. World gain affects ambience and footsteps. UI sound is independent. Mute on blur.
 //!
-//! 启动时用 [Mixer::load] 加载项目原有的 22 份合成 WAV（目前位于
-//! `godot/audio`，沿用项目许可），无需导入文件。窗口在焦点或设置变化时调用
-//! [Mixer::configure]，每帧先 [Mixer::present] 再发 [Mixer::cue]。
-//! 主菜单、断线或尚未就绪传 None。游戏内菜单仍传世界，死亡页保留环境声。
+//! At startup [Mixer::load] reads the 22 synthesized WAVs directly from
+//! `godot/audio` under the project licence. On focus or settings changes call
+//! [Mixer::configure]. Call [Mixer::present] before [Mixer::cue] each frame.
+//! Pass None at the main menu, when disconnected or before readiness. Keep world ambience in game menus and on death.
 //!
-//! 混音器由一个线程独占。宿主可预混到有界队列交给设备端，失焦或切换会话时
-//! 也要丢弃队列中旧 PCM。混音不访问窗口、设备或世界，不调节系统音量。
+//! One thread owns the mixer. Hosts can queue bounded premixed PCM for the device.
+//! Flush queued PCM on blur or session change. Mixing never touches windows, devices, worlds or system volume.
 mod pcm;
 mod spatial;
 mod world;
@@ -16,7 +16,7 @@ pub use spatial::{Actor, Spatial};
 use std::{io, path::Path};
 use world::Environment;
 
-/// 宿主提供与画面相同的世界秒和本地环境采样，各强度范围 0 到 1。
+/// Supply the displayed world time in seconds and local environment samples with intensities in 0..=1.
 #[derive(Clone, Copy, Default)]
 pub struct Weather {
     pub seconds: f64,
@@ -28,7 +28,7 @@ pub struct Weather {
     pub snow: f32,
 }
 
-/// 只传就绪的本地漫游或已连接世界。相机与脚下身体坐标分开。
+/// Supply only ready roaming or connected worlds. Keep camera and foot positions separate.
 #[derive(Clone, Copy, Default)]
 pub struct World<'a> {
     pub generation: u64,
@@ -39,10 +39,10 @@ pub struct World<'a> {
     pub body: [f32; 3],
     pub grounded: bool,
     pub flying: bool,
-    /// 已知地面方块 ID，空串表示未知。
+    /// Known ground block ID or an empty string for unknown terrain.
     pub floor_id: &'a str,
     pub weather: Weather,
-    /// 无相机或实体快照时传 None。
+    /// Pass None without camera or actor snapshots.
     pub spatial: Option<Spatial<'a>>,
 }
 
@@ -73,12 +73,12 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// 在音频回调外调用。固定种子可重放相同的环境起点、脚步和鸟鸣变化。
+    /// Call outside the audio callback. A fixed seed reproduces ambient offsets, footsteps and bird variations.
     pub fn load(root: impl AsRef<Path>, sample_rate: u32, seed: u64) -> io::Result<Self> {
         if !(8_000..=384_000).contains(&sample_rate) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "输出频率须在 8000 至 384000 Hz 之间",
+                "output rate must be between 8000 and 384000 Hz",
             ));
         }
         Ok(Self {
@@ -95,8 +95,8 @@ impl Mixer {
         })
     }
 
-    /// 传设置的 world_gain（世界静音或 EXA_V7=0 时为零）和 ui_sound。
-    /// 未配置时保持静音。失焦时立即调用，无需等待下一帧。
+    /// Pass configured world_gain (zero when muted or EXA_V7=0) and ui_sound.
+    /// Stay muted until configured. Apply focus loss immediately.
     pub fn configure(&mut self, focused: bool, world_gain: f32, ui_sound: bool) {
         let gain = if focused { unit(world_gain) } else { 0.0 };
         if self.gain > 0.0 && gain == 0.0 {
@@ -114,7 +114,7 @@ impl Mixer {
         self.steps = spatial::Steps::default();
     }
 
-    /// 退出或更换宿主时清空所有尾音和步距，保留用户设置。
+    /// Clear tails and stride history on exit or host replacement while keeping user settings.
     pub fn reset(&mut self) {
         self.stop_world();
         self.identity = None;
@@ -123,7 +123,7 @@ impl Mixer {
         self.ui = Interface::default();
     }
 
-    /// delta 为实际帧间秒数，长帧不补播脚步。实体只在本次调用内按页读取。
+    /// Use actual frame seconds. Skip missed footsteps on long frames and page actors only during this call.
     pub fn present(&mut self, world: Option<World<'_>>, delta: f32) {
         let identity = world.map(|w| (w.generation, w.life_generation, w.player_id));
         if self.identity != identity {
@@ -147,8 +147,8 @@ impl Mixer {
             .present(if w.dead { None } else { w.spatial }, delta);
     }
 
-    /// UI 只传一次性事件（打开面板或按钮、选中或更新物品、受伤）及单调毫秒。
-    /// 返回是否发声。受伤可打断物品或点击，其他提示须等 75 ms 且不能打断受伤。
+    /// Supply one-shot UI events for panels, buttons, item selection, item changes and damage with monotonic milliseconds.
+    /// Return whether a cue played. Damage interrupts items and clicks. Other cues wait 75 ms and cannot interrupt damage.
     pub fn cue(&mut self, cue: Cue, now_ms: u64) -> bool {
         if !self.ui_enabled || (cue == Cue::Hit && (self.menu || self.dead)) {
             return false;
@@ -165,13 +165,13 @@ impl Mixer {
         true
     }
 
-    /// 诊断用，返回当前跟踪的丧尸数和正在播放的空间脚步数，分别至多 16 和 3。
+    /// Report tracked zombies and active spatial footsteps, limited to 16 and 3 respectively.
     pub fn spatial_counts(&self) -> (usize, usize) {
         self.steps.counts()
     }
 
-    /// 覆盖调用方给定的整块左右声道 PCM，范围 [-1, 1]，最多 10 个声部。
-    /// 工作量仅随请求的帧数线性增长，无锁、无文件读取、无堆分配。
+    /// Overwrite the entire stereo PCM buffer in [-1, 1] with up to ten voices.
+    /// Linear in requested frames without locking, file reads or heap allocation.
     pub fn mix(&mut self, out: &mut [[f32; 2]]) {
         out.fill([0.0; 2]);
         self.environment.mix(&self.bank, self.ratio, self.gain, out);

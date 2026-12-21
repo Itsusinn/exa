@@ -1,4 +1,4 @@
-//! 目录只在制作页首次索取或预检输入变化时生成。可用性与确认计划均取自 Session。
+//! Build the catalogue on first use or preflight changes. Session provides availability and confirmation plans.
 use super::{Action, Controls, Operation, Session};
 use exa_client::session::{CraftFailure, CraftPlan};
 use exa_protocol::{InventoryEntry, RecipeOperation, Skill, INVENTORY_SLOTS};
@@ -21,7 +21,7 @@ pub struct Material {
 pub struct Tool {
     pub item_id: String,
     pub wear: u32,
-    /// 包括耐久不足的工具，按随身格顺序展示。
+    /// Show tools in inventory order including those with insufficient durability.
     pub instances: Vec<Item>,
 }
 
@@ -34,7 +34,7 @@ pub struct Target {
 #[derive(Debug)]
 pub struct Recipe {
     pub id: String,
-    /// 保留产物数量、新工具标志、拆解或修理目标和恢复量。名称取本次登录的 world.item_label。
+    /// Keep output counts, tool creation, dismantle or repair targets and restoration amounts. Use current world.item_label names.
     pub operation: RecipeOperation,
     pub skill: Skill,
     pub current_level: u8,
@@ -43,10 +43,10 @@ pub struct Recipe {
     pub duration_ticks: u16,
     pub materials: Vec<Material>,
     pub tools: Vec<Tool>,
-    /// 普通制作从本行准备，拆解和修理必须使用具体目标的 prepare。
+    /// Prepare ordinary crafting from this row. Dismantling and repair require a specific target.
     pub prepare: Option<Action>,
     pub targets: Vec<Target>,
-    /// 整行不可用时的原因。各目标的具体原因在 Target 内。
+    /// Reason the entire row is unavailable. Individual reasons live in Target.
     pub reason: Option<String>,
 }
 

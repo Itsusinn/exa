@@ -7,7 +7,11 @@ fn plain(path: &Path) -> fs::Metadata {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        assert_eq!(m.file_attributes() & 0x400, 0, "拒绝重解析点 {path:?}");
+        assert_eq!(
+            m.file_attributes() & 0x400,
+            0,
+            "reparse point rejected at {path:?}"
+        );
     }
     m
 }
@@ -74,7 +78,7 @@ impl Fixture {
         )
         .unwrap();
         startup.paths.save_override = Some(dir.join("world.bin"));
-        eprintln!("本轮夹具 {id}");
+        eprintln!("fixture {id}");
         Self { dir, startup }
     }
 
@@ -114,6 +118,6 @@ impl Fixture {
             .open(self.dir.join("world.bin.lock"))
             .unwrap();
         lock.try_lock().unwrap();
-        eprintln!("正常退出，世界锁已释放");
+        eprintln!("clean exit and world lock released");
     }
 }

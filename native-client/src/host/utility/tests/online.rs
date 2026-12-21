@@ -74,12 +74,12 @@ fn send(g: &mut Controller, action: Action, request_id: u64) {
         !matches!(g.utility_status(), UtilityStatus::Pending { .. })
     });
     let UtilityStatus::Finished(r) = g.utility_status() else {
-        panic!("未收到配对回执")
+        panic!("no matching receipt")
     };
     assert_eq!((r.id, r.request_id), (id, request_id));
     assert!(r.success && !r.message.is_empty(), "{r:?}");
-    eprintln!("回执 {r:?}");
-    // 设备订阅与私人回执独立。开启发电机后立即转向水罐，捕捉生产前余量。
+    eprintln!("receipt {r:?}");
+    // Device subscriptions and private receipts are independent. Turn to the tank immediately after generator startup to sample the initial balance.
     if request_id != 3 {
         let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
         let end = tick(g) + 7;
@@ -99,7 +99,7 @@ fn review(g: &mut Controller) -> Action {
     assert!(p.controls.is_none());
     let c = p.confirmation.unwrap();
     let confirm = c.confirm;
-    eprintln!("待确认 {:?}", c.loss);
+    eprintln!("awaiting confirmation {:?}", c.loss);
     if let UtilityAction::DrainWater {
         expected_moles,
         expected_internal_energy_j,
@@ -118,7 +118,7 @@ fn water(g: &Controller, liters: f64) {
     assert!((d.contents[0].moles * 0.01801528 - liters).abs() < 1e-10);
     assert!((d.internal_energy_j - liters * 83600.).abs() < 1e-6);
     eprintln!(
-        "原水 {liters} L，内能 {} J，燃料 {:?}，成品 {:?}",
+        "raw water {liters} L, internal energy {} J, fuel {:?}, product {:?}",
         d.internal_energy_j,
         device(g, 1).utility,
         device(g, 3).utility
@@ -263,7 +263,7 @@ fn produce(g: &mut Controller) {
     wait(g, |g| {
         matches!(device(g, 3).utility, Some(DrinkingWater(3..=5)))
     });
-    // 保留原按钮；普通领取计划由点击时的生产预检创建。
+    // Retain the original button. Normal claims use preflight at click time.
     let batch = controls(g).collect(3).unwrap();
     wait(g, |g| {
         device(g, 3).utility == Some(DrinkingWater(6))
@@ -299,7 +299,7 @@ fn drain(g: &mut Controller) {
     assert!(g.utility_panel().unwrap().confirmation.is_some());
     wait(g, |g| g.utility_panel().unwrap().confirmation.is_none());
     let elapsed = start.elapsed();
-    eprintln!("排空确认到期 {elapsed:?}");
+    eprintln!("drain confirmation expired at {elapsed:?}");
     assert!(elapsed >= Duration::from_secs(60));
     assert!(g.utility_panel().unwrap().error.unwrap().contains("过期"));
     assert!(g.apply_utility(expired).is_err());
@@ -323,7 +323,7 @@ fn settled(g: &Controller) {
 }
 
 #[test]
-#[ignore = "一次性生存夹具，真实单人回环与 60 秒确认超时"]
+#[ignore = "single-use survival fixture, live local session and 60-second confirmation expiry"]
 fn survival_utility_tickets() {
     let fixture = fixture::Fixture::claim();
     let mut g = fixture.login();

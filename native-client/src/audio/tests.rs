@@ -9,7 +9,7 @@ pub(super) fn assets() -> PathBuf {
     if let Some(root) = std::env::var_os("EXA_TEST_AUDIO_ROOT") {
         return root.into();
     }
-    // Cargo 从包目录运行，独立 rustc 测试从仓库根运行。
+    // Cargo runs from the package and standalone rustc tests from the repository root.
     Path::new(option_env!("CARGO_MANIFEST_DIR").unwrap_or("native-client")).join("../godot/audio")
 }
 
@@ -285,7 +285,7 @@ fn walk(m: &mut Mixer, w: World<'_>, x: f32, ticks: std::ops::Range<u32>) {
     }
 }
 
-// 与旧版独立混音探针一致，测空间声时只关环境层，仍经过正式世界推子。
+// As in the legacy spatial probe, silence ambient layers while retaining the production world fader.
 fn isolated(m: &mut Mixer) -> [f32; 2] {
     m.environment.reset();
     peak(m, 4096)
@@ -298,7 +298,7 @@ fn spatial_pcm_rolloff_orientation_and_reused_snapshot() {
         m.reset();
         m.configure(true, gain, true);
         walk(&mut m, wet(), x, 0..22);
-        let row = |_| panic!("重复帧不读取行");
+        let row = |_| panic!("repeated frames must not read rows");
         let scene = Spatial {
             yaw,
             ..camera(21, &row)
@@ -338,7 +338,7 @@ fn heavy_then_scuff_and_idle_expiry() {
     walk(&mut m, wet(), 2.0, 37..38);
     let scuff = isolated(&mut m);
     assert!(heavy[1] > 0.01 && scuff[1] > 0.001 && heavy != scuff);
-    let row = |_| panic!("重复快照");
+    let row = |_| panic!("duplicate snapshot");
     let mut w = World {
         spatial: Some(camera(37, &row)),
         ..wet()
@@ -462,7 +462,7 @@ fn dense_pages_preserve_late_rows_and_drop_excess_strikes() {
     let p = peak(&mut m, 11520);
     println!("dense={p:?}");
     assert!(p.into_iter().all(|v| (0.02..0.8).contains(&v)));
-    // 同一页外行已换身份，不能继承上一只的轨迹。
+    // A replacement ID in the same off-page row must start its own trajectory.
     let changed = |index: usize| Actor {
         id: index as u32 + 10000,
         ..zombie(1.0, 25)

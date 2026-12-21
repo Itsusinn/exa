@@ -8,7 +8,7 @@ pub enum Phase {
     Queued,
     Running,
     Cancelled,
-    /// 旧任务已在本地作废，等待 Session 将取消请求送入队列。
+    /// The local task is invalid. Wait for Session to enqueue cancellation.
     WaitingForCancel,
     Rejected,
     Failed,
@@ -18,10 +18,10 @@ pub enum Phase {
 #[derive(Debug)]
 pub struct Report<'a> {
     pub phase: Phase,
-    /// 只在收到回执后可知，排队时不猜测请求号。
+    /// Learn the request ID from the receipt only.
     pub request_id: Option<u64>,
     pub message: &'a str,
-    /// 发送失败时保留上次已提交的回执，另行显示本地提示。
+    /// On send failure keep the previous submitted receipt and display a separate local notice.
     pub local: &'a str,
     pub result: Option<&'a DistillationResult>,
     pub outdated: bool,
@@ -32,7 +32,7 @@ impl<'a> Report<'a> {
         matches!(self.phase, Phase::Queued | Phase::Running)
     }
 
-    /// 保留原诊断，界面可在它之前显示中文说明。
+    /// Preserve the original diagnostic. The UI may prefix a localized explanation.
     pub fn explanation(&self) -> Option<&'static str> {
         if self.phase != Phase::Failed {
             return None;
@@ -82,8 +82,8 @@ impl<'a> Report<'a> {
             return report;
         };
 
-        // Session 已按当前请求号过滤。还须确认报告确属当时的输入，不能与
-        // 正在编辑的草稿比较后直接丢弃，也不能展示不匹配的级数据。
+        // Session filters by request ID. Check the report against the submitted input.
+        // Do not discard it because of draft changes or display stage data from another input.
         report.request_id = Some(reply.request_id);
         if submitted.is_none()
             || !reply.valid()

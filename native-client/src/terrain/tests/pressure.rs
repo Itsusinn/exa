@@ -11,7 +11,7 @@ fn fine(x: i32, z: i32) -> Tile {
 #[test]
 fn full_cache_defers_fine_and_retries_after_coarse_commit() {
     let (mut t, mut s) = fixture([0, 0]);
-    // 用真实重叠视图和空票据预填显示缓存，不把占位票据计作联机或网格实测。
+    // Prefill Display with real overlapping views and empty tickets. Exclude placeholders from live and mesh measurements.
     let mut epoch = 1;
     for x in (64..128).step_by(8) {
         for z in (64..88).step_by(8) {
@@ -56,7 +56,7 @@ fn full_cache_defers_fine_and_retries_after_coarse_commit() {
         origin: [1024, 1024],
         stride: 16,
     };
-    // 让第二块精细结果先占用 Mesher 的单槽，再收到能腾位的粗层。
+    // Occupy the single Mesher slot with the second fine result before receiving the coarse layer that frees capacity.
     for k in [first, other] {
         tile(&mut s.model, k, 1, STONE);
     }

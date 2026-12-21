@@ -105,7 +105,7 @@ impl<'a> Inventory<'a> {
         })
     }
 
-    /// 不压缩空槽。随身 0..9 是快捷栏，9..36 是背包。
+    /// Preserve empty slots. Inventory 0..9 is the hotbar and 9..36 is the backpack.
     pub fn player(&self) -> [Option<Stack<'a>>; INVENTORY_SLOTS] {
         std::array::from_fn(|i| self.stack(Slot::Player(i as u8)))
     }
@@ -122,7 +122,7 @@ impl<'a> Inventory<'a> {
         }
     }
 
-    // 上下按画面行序走，跨入八列的箱格时只收窄列号。
+    // Move vertically in display order. Clamp only the column when entering an eight-column container.
     pub(super) fn navigate(&self, direction: Direction) -> Action {
         let slot = self.cursor().unwrap_or(Slot::Player(self.selected()));
         let rows = if self.container().is_some() { 7 } else { 4 };

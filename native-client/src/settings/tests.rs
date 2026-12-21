@@ -463,7 +463,7 @@ fn windows_appdata_and_overrides_use_only_injected_environment() {
         "APPDATA" => Some(base.clone().into()),
         "CDDA_SAVE_PATH" => Some("ignored.bin".into()),
         "EXA_SAVE_PATH" => Some("current.bin".into()),
-        "EXA_IDENTITY_PATH" => panic!("设置不能读取玩家身份"),
+        "EXA_IDENTITY_PATH" => panic!("settings must not read player identity"),
         _ => None,
     })
     .unwrap();
@@ -482,7 +482,7 @@ fn windows_denied_rename_preserves_original_for_retry() {
     let app = fixture(original);
     let mut file = app.open_settings().unwrap();
     file.values.ui_sound = true;
-    // 允许读写，不共享删除权，模拟替换目标被其他程序占用。
+    // Share reads and writes without deletion to simulate another program holding the replacement target.
     let held = fs::OpenOptions::new()
         .read(true)
         .share_mode(3)

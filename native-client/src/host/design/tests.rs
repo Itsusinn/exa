@@ -29,7 +29,7 @@ pub(super) fn directory() -> PathBuf {
     dir
 }
 
-// Godot JSON.stringify 默认按键名排序。压强为 Pa，温度为 K。
+// Godot JSON.stringify sorts keys by default. Pressure in Pa and temperature in K.
 const GODOT: &str = r#"{"design":{"diameter":3,"spec":{"butane_fraction":0.5,"distillate_fraction":0.5,"feed_mol_s":1.0,"feed_temperature_k":330.0,"feed_tray":3,"pressure_pa":400000.0,"reflux_ratio":2.0,"trays":6},"thermo_revision":"butane-pentane-pr78-cp298-r1"},"schema":1}"#;
 
 fn paths() -> Paths {

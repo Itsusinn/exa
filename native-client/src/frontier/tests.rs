@@ -110,7 +110,7 @@ fn restored_private_access_between_draws_cannot_revive_discard() {
         a == Action::Vehicle(discard)
     });
 
-    // 两次绘制之间只有权威帧和 observe 的处理，不由 UI 撤销或切页。
+    // Only authoritative frames and observe run between draws. The UI never cancels or changes pages here.
     s.private().selection = None;
     let _ = s.publish();
     ui.update(&s.frame(), FrontierEvents::default());

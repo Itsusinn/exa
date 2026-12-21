@@ -10,7 +10,7 @@ fn forward() -> PlayerInput {
     }
 }
 
-// 站立时物理碰撞仍会调整脚点高度。逐坐标对照同一时段的中性模拟。
+// Standing collisions can adjust foot height. Compare every coordinate against neutral simulation over the same interval.
 fn check_neutral(host: &Host, session: &mut Session, movement: &mut Movement) {
     movement.advance(session, DT, PlayerInput::default);
     assert_eq!(host.frame().render_position, movement.position());

@@ -10,7 +10,7 @@ pub struct Draft {
     pub settings: ThermalSettings,
 }
 
-/// 显示的是绝对目标值。重发旧按钮不会在新状态上再翻转一次。
+/// Show absolute targets so a repeated old button cannot toggle a newer state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Pump(bool),
@@ -37,7 +37,7 @@ impl Change {
         let Some(d) = s.model.terrain.equipment.get(&id) else {
             return false;
         };
-        // 仅从同一修订补齐协议要求的未修改字段。
+        // Fill unchanged protocol fields from the same revision only.
         let configure = |enabled, opening, pump_reversed| EquipmentCommand::Configure {
             id,
             revision,
@@ -68,7 +68,7 @@ impl Change {
 pub enum Feedback {
     Idle,
     Sent(Change),
-    /// 只表明后续权威发布的目标字段相符，不能判断由谁操作。
+    /// Matching target fields in a later authoritative update do not identify the operator.
     Confirmed(Change),
     Conflict(Change),
     Unconfirmed(Change),
@@ -130,7 +130,7 @@ impl Control {
         } else if !change.matches(d) {
             Feedback::Conflict(change.clone())
         } else {
-            // 单元开关不能吃掉未应用的热控草稿，也不能替过期草稿刷新版本。
+            // Switching a unit must preserve unapplied thermal drafts without refreshing stale versions.
             if let Some(draft) = &mut self.draft {
                 if draft.revision == p.revision
                     && (matches!(change, Change::Thermal(_))
@@ -188,7 +188,7 @@ impl Inspection<'_> {
         })
     }
 
-    /// 只更新本地草稿。即使模式关闭，也校验手动比例和目标温度。
+    /// Update only the local draft. Validate manual fraction and target temperature even in disabled mode.
     pub fn edit_thermal(&self, settings: ThermalSettings) -> Option<Action> {
         self.current_draft()?;
         (!self.busy() && settings.valid()).then(|| self.action(Operation::Edit(settings)))

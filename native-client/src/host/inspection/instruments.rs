@@ -2,7 +2,7 @@ use super::{Equipment, Inspection, Kind};
 use exa_client::presentation;
 use exa_protocol::{ReadingQuality, ThermalReading};
 
-/// 端口是几何定义。是否接通以服务器接管检查为准。
+/// Ports describe geometry. Server connection checks determine actual connectivity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Port {
     pub id: u8,
@@ -12,16 +12,16 @@ pub struct Port {
     pub role: Option<&'static str>,
 }
 
-/// 只提供可显示的实测值。未测、故障和暂停保留原始提示，不能补零。
+/// Return measured values only. Preserve missing, fault and pause notices without substituting zero.
 #[derive(Debug, PartialEq)]
 pub struct Instruments<'a> {
     pub status: &'a str,
     pub temperature_k: Option<f64>,
     pub pressure_pa: Option<f64>,
-    /// 储液设备为净流入。双流道分别读取 thermal，不能合计后判断停流。
+    /// Storage uses net inflow. Read thermal streams separately so cancellation cannot look like stopped flow.
     pub flow_m3_s: Option<f64>,
     pub design_capacity_m3: Option<f64>,
-    /// 液体体积、容量，单位 m³。小余量换算为升后再显示。
+    /// Liquid volume and capacity in cubic metres. Display small residuals in litres.
     pub liquid_m3: Option<(f64, f64)>,
     pub thermal: Option<&'a ThermalReading>,
 }
