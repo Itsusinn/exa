@@ -67,6 +67,7 @@ impl Stopped {
             ("exa:bandage", bandages),
         ]);
         expected.extend(supplies.iter().copied());
+        expected.retain(|_, n| *n != 0);
         ensure!(actual == expected, "Saved inventory mismatch");
         Ok(bag)
     }
@@ -90,6 +91,58 @@ impl Stopped {
         ensure!(self.world.frontier.fleet.snapshot().next_id == id + 1);
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "Read only after a successful native_relief run"]
+fn stopped_relief() -> Result<()> {
+    let save = Stopped::read(
+        "EXA_RELIEF_RUN",
+        "m9h-world",
+        &["trader.uuid.lock", "builder.uuid.lock"],
+    )?;
+    let visitor = identity(&save.dir, "trader.uuid")?;
+    let driver = identity(&save.dir, "builder.uuid")?;
+    ensure!(visitor != driver);
+    save.bag(visitor, &[("exa:drinking_water", 0)], 4)?;
+    save.bag(driver, &[], 2)?;
+    let w = &save.world;
+    let roster = w.frontier.roster.as_ref().context("Missing settlement")?;
+    for (id, score) in [(visitor, 1), (driver, 0)] {
+        let owner = roster.check_life(id, w.survival.lives[&id]).unwrap();
+        ensure!(roster.pending(owner).next().is_none());
+        let rep = roster
+            .standing(owner)
+            .context("Missing reputation")?
+            .reputation;
+        ensure!(rep.score(Faction::ValleyAid) == score && rep.score(Faction::RoadCrew) == 0);
+    }
+    let snap = roster.snapshot(w.clock, &w.survival.lives).unwrap();
+    let [row] = snap.residents.as_slice() else {
+        anyhow::bail!("Expected a single aid resident")
+    };
+    ensure!(row.serial == 1 && row.patrol.identity.network_id == resident(0));
+    let stock = Stock::from_fields(row.faction_id, row.stock).unwrap();
+    ensure!(stock.count(Good::Drink) == 2 && stock.count(Faction::ValleyAid.specialty()) == 6);
+    let exa_model::relief::Phase::Waiting { ready_at } = row.phase else {
+        anyhow::bail!("Claim still active")
+    };
+    ensure!(ready_at > snap.as_of && ready_at <= snap.as_of + 900);
+    let car = w.frontier.fleet.all().next().unwrap();
+    ensure!(
+        car.id.get() == 1
+            && car.driver.is_none()
+            && car.state.speed_mm_s() == 0
+            && car.revision > 8
+    );
+    ensure!(
+        car.cargo[..8].iter().all(Option::is_none) && car.cargo[8] == Some(stack("exa:plank", 1))
+    );
+    ensure!(VehicleSlot::ALL.map(|s| car.assembly.durability(s)) == contest::MOUNTS);
+    let pos = car.state.pose.position();
+    ensure!(pos[0] == 16.5 && pos[1] == 7. && pos[2] < 16.3);
+    eprintln!("Relief audit passed: two drinks delivered, six bandages in stock, only visitor gained reputation, cooldown until {ready_at}, parked at {pos:?}");
+    Ok(())
 }
 
 #[test]

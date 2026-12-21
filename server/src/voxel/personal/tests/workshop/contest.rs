@@ -19,36 +19,7 @@ fn stage(dir: &Path) -> Result<()> {
         p.yaw = (CAR[0] - pos[0]).atan2(pos[2] - CAR[2]);
         p.pitch = -0.55;
     }
-    let fleet = &mut w.frontier.fleet;
-    let id = fleet
-        .create(VehiclePose::new(CAR, 0.).unwrap(), &w.terrain, &FEET)
-        .unwrap();
-    for slot in VehicleSlot::ALL {
-        if slot == VehicleSlot::Engine {
-            continue;
-        }
-        let v = fleet.get(id).unwrap();
-        let mut assembly = v.assembly;
-        assembly
-            .install(v.service_context(), slot, slot.part())
-            .unwrap();
-        fleet
-            .replace(id, v.revision, Change::Service(assembly), &w.terrain, &FEET)
-            .unwrap();
-    }
-    let v = fleet.get(id).unwrap();
-    fleet
-        .replace(
-            id,
-            v.revision,
-            Change::Deposit {
-                slot: 8,
-                item: stack("exa:plank", 1),
-            },
-            &w.terrain,
-            &FEET,
-        )
-        .unwrap();
+    let id = parked(&mut w, &FEET);
     let file = dir.join("world.bin");
     w.save(&file)?;
     let mut w = VoxelWorld::load(&file)?;
@@ -78,6 +49,40 @@ fn stage(dir: &Path) -> Result<()> {
     ensure!(VehicleSlot::ALL.map(|s| v.assembly.durability(s)) == MOUNTS);
     ensure!(v.cargo[..8].iter().all(Option::is_none) && v.cargo[8] == Some(stack("exa:plank", 1)));
     Ok(())
+}
+
+pub(super) fn parked(w: &mut VoxelWorld, feet: &[[f32; 3]]) -> VehicleId {
+    let fleet = &mut w.frontier.fleet;
+    let id = fleet
+        .create(VehiclePose::new(CAR, 0.).unwrap(), &w.terrain, feet)
+        .unwrap();
+    for slot in VehicleSlot::ALL {
+        if slot == VehicleSlot::Engine {
+            continue;
+        }
+        let v = fleet.get(id).unwrap();
+        let mut assembly = v.assembly;
+        assembly
+            .install(v.service_context(), slot, slot.part())
+            .unwrap();
+        fleet
+            .replace(id, v.revision, Change::Service(assembly), &w.terrain, feet)
+            .unwrap();
+    }
+    let v = fleet.get(id).unwrap();
+    fleet
+        .replace(
+            id,
+            v.revision,
+            Change::Deposit {
+                slot: 8,
+                item: stack("exa:plank", 1),
+            },
+            &w.terrain,
+            feet,
+        )
+        .unwrap();
+    id
 }
 
 #[test]

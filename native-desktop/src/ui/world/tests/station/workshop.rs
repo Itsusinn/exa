@@ -1,5 +1,6 @@
 //! Replay the survival workshop through production UI dispatch against an independent server.
 mod contest;
+mod relief;
 mod service;
 mod trader;
 
@@ -74,7 +75,7 @@ impl Run {
     }
 }
 
-fn workshop(trader: &mut Run, builder: &mut Run) -> Result<()> {
+fn ready_pair(trader: &mut Run, builder: &mut Run) -> Result<()> {
     let limit = Instant::now() + Duration::from_secs(50);
     loop {
         let mut ready = true;
@@ -95,12 +96,17 @@ fn workshop(trader: &mut Run, builder: &mut Run) -> Result<()> {
         }
         ensure!(Instant::now() < limit, "Workshop login timed out");
     }
+    ensure!(trader.c.game.frame().world.player_id != builder.c.game.frame().world.player_id);
+    Ok(())
+}
+
+fn workshop(trader: &mut Run, builder: &mut Run) -> Result<()> {
+    ready_pair(trader, builder)?;
     for (r, x) in [(&mut *trader, 8.5), (&mut *builder, 16.5)] {
         let w = r.c.game.frame().world;
         ensure!(w.body.position[0] == x && w.inventory.revision == 0);
         eprintln!("Player {} at {:?}", w.player_id, w.body.position);
     }
-    ensure!(trader.c.game.frame().world.player_id != builder.c.game.frame().world.player_id);
     trader.open_at(0., 0.)?;
     builder.open_at(0., -0.5)?;
     trader.trade_and_page()?;
@@ -115,6 +121,14 @@ fn workshop(trader: &mut Run, builder: &mut Run) -> Result<()> {
 #[test]
 #[ignore = "Requires a freshly prepared EXA_WORKSHOP_RUN and standalone debug server"]
 fn native_workshop() -> Result<()> {
+    run_world("m9f-world", "EXA_WORKSHOP_RUN", workshop)
+}
+
+fn run_world(
+    prefix: &str,
+    key: &str,
+    scenario: fn(&mut Run, &mut Run) -> Result<()>,
+) -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -125,7 +139,7 @@ fn native_workshop() -> Result<()> {
         .join("debug")
         .join(format!("exa-server{}", std::env::consts::EXE_SUFFIX));
     let _binary = plain(&server, false)?;
-    let dir = root.join(format!("m9f-world-{}", number("EXA_WORKSHOP_RUN")?));
+    let dir = root.join(format!("{prefix}-{}", number(key)?));
     let _dir = pin(&dir)?;
     let ids = [dir.join("trader.uuid"), dir.join("builder.uuid")];
     let before = [read(&ids[0], 36)?, read(&ids[1], 36)?];
@@ -144,7 +158,7 @@ fn native_workshop() -> Result<()> {
         let [a, b] = clients.as_mut_slice() else {
             anyhow::bail!("Two clients required")
         };
-        workshop(a, b)
+        scenario(a, b)
     })();
     let mut first = result.err();
     for check in clients

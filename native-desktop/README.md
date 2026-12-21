@@ -323,6 +323,21 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 实测 `1797887911126`，玩家 1 取得木板，玩家 2 重新检查后上车，输入确认从 126 到 178，待确认项清零。两端停车位置均为 [16.5, 7, 15.112501]，下车后修订 51。服务端只读复核前后 40 项清单一致。覆盖本机 TLS QUIC 和 1280×800、1 倍缩放的 CPU 布局，未覆盖弱网及双实窗。
 
+### 居民委托、公告与重新连接
+
+沿用工坊的独立服务端构建、隔离环境和单次运行约束。先准备一份未接委托、初始背包和一辆脚踏车。每个命令只运行一项。
+
+```powershell
+$env:EXA_RELIEF_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::relief::prepare_relief -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::relief::native_relief -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_relief -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[夹具](../server/src/voxel/personal/tests/workshop/relief.rs)和日志位于 `target/m9h-world-<编号>`。[桌面测试](src/ui/world/tests/station/workshop/relief.rs)以同进程两个控制器核对居民和车辆 HUD、公开公告的每个字段（各自的同步时刻除外）、私人追踪与独立回执。失焦时关闭面板，恢复焦点后先验证 V 无效，再首击捕获。重新连接前留一份未发出的刷新请求，重连后核旧票失效、三个通道为空、物资和声望保留。
+
+实测 `1797888195732`，木板不足时交易被拒，背包修订保持 0。交付两份饮用水得到两份绷带，背包修订 1，河谷声望 1。双方所见委托依次为已发布、已接取、等待，驾驶与下车后车位一致。[独立读档](../server/src/voxel/personal/tests/workshop/audit.rs)核实居民剩 6 份绷带、2 份水，冷却至世界时刻 1029。此项覆盖 CPU 布局和本机回环。未验双实窗、长时间补给和超时违约。
+
 ### 工业沙盒、仪表和设计文件
 
 工业路线使用 `exa-native-industry-v1`。仅由配套启动器 `replay_pair --native-industry <新标识>` 启动。沿用单人生存的独立桌面、空目录、身份、回环与内存 TLS 证书，选择「沙盒世界」。每轮用新的 32 位小写十六进制标识。禁止直接启动验收版。
