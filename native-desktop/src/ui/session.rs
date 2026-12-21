@@ -19,7 +19,7 @@ pub(crate) struct Status {
     pub platform: Platform,
     pub input: Input,
     pub(super) world: World,
-    features: Features,
+    pub(super) features: Features,
     pub sound: Sound,
     start: Instant,
     pub(super) focused: bool,
@@ -104,6 +104,7 @@ impl Status {
                 Panel::Craft => "随身制作 · C 返回背包",
                 Panel::Frontier => "车辆与居民 · V 或 Esc 收起",
                 Panel::Build => "建造规格 · F6 切换 · Esc 取消",
+                Panel::Inspection => "设备检查 · Tab 切换 · Esc 关闭",
                 Panel::Chest => "容器 · Esc 取消选择或关闭",
                 Panel::RequestingChest => "正在打开容器 · Esc 取消",
                 Panel::Inventory => "背包 · Esc 取消选择或关闭",
@@ -145,7 +146,7 @@ impl Status {
             && if self.menu.visible() {
                 self.menu.ui().focus == Focus::Text
             } else {
-                self.world.ui.focus == Focus::Chat
+                matches!(self.world.ui.focus, Focus::Chat | Focus::Text)
                     || self.world.ui.panel == Panel::Build && self.world.build.editing
             }
     }

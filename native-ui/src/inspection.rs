@@ -44,6 +44,15 @@ pub struct Inspection<T = ()> {
     draft: Option<model::Draft>,
     editor_epoch: u64,
     editing: bool,
+    presented: Option<Presented<T>>,
+}
+
+struct Presented<T> {
+    navigation: Controls<T>,
+    details: bool,
+    notice: Option<&'static str>,
+    number: Option<String>,
+    editing: bool,
 }
 
 impl<T> Default for Inspection<T> {
@@ -59,6 +68,7 @@ impl<T> Default for Inspection<T> {
             draft: None,
             editor_epoch: 0,
             editing: false,
+            presented: None,
         }
     }
 }
@@ -173,6 +183,42 @@ fn ui(focus: Focus) -> controller::Ui {
 }
 
 impl<T: Clone + PartialEq> Inspection<T> {
+    /// 在请求与焦点交接后记录实际显示的页面，包括无操作帧。
+    pub fn presented(&mut self) {
+        self.presented = self.target.map(|_| Presented {
+            navigation: self.controls.navigation(),
+            details: self.details,
+            notice: self.notice,
+            number: self.number.clone(),
+            editing: self.editing,
+        });
+    }
+
+    /// 下一次 intent 或 begin 之前调用。返回是否恢复了有效页面，失效时宿主应退出文本编辑。
+    pub fn discard_unpresented(&mut self) -> bool {
+        self.serial = self.serial.wrapping_add(1);
+        self.editor_epoch = self.serial;
+        self.closing = None;
+        let Some(saved) = &self.presented else {
+            self.controls = Controls::default();
+            self.number = None;
+            self.editing = false;
+            self.details = false;
+            return false;
+        };
+        let mut navigation = saved.navigation.navigation();
+        // 背包或损耗确认可能独立于设备修订更新。旧按钮只有仍完全相同时才能导航。
+        navigation
+            .hits
+            .retain(|(key, _)| self.controls.hits.iter().any(|(current, _)| current == key));
+        self.controls = navigation;
+        self.details = saved.details;
+        self.notice = saved.notice;
+        self.number.clone_from(&saved.number);
+        self.editing = saved.editing;
+        true
+    }
+
     pub fn reset(&mut self) {
         let serial = self.serial.wrapping_add(1);
         *self = Self::default();
@@ -189,6 +235,7 @@ impl<T: Clone + PartialEq> Inspection<T> {
         let previous = game.inspection_target();
         let effects = game.set_ui(next);
         if next.panel == Panel::Inspection && self.target == previous {
+            self.presented = None;
             self.target = game.inspection_target();
             self.controls.rebind();
         } else {
@@ -244,6 +291,7 @@ impl<T: Clone + PartialEq> Inspection<T> {
         self.prepare(raw, panel.as_ref().map(model::Inspection::target));
         let current = panel.as_ref().and_then(|p| p.draft);
         if current != self.draft.as_ref() {
+            self.presented = None;
             self.number = None;
             self.editor_epoch = self.serial;
             self.draft = current.cloned();
@@ -264,6 +312,7 @@ impl<T: Clone + PartialEq> Inspection<T> {
     fn prepare(&mut self, raw: &mut RawInput, target: Option<Target>) {
         self.serial = self.serial.wrapping_add(1);
         if target != self.target || target.is_none() {
+            self.presented = None;
             if matches!((self.target, target), (Some(a), Some(b)) if a.scope == b.scope && a.id == b.id)
             {
                 self.controls.invalidate();
@@ -330,7 +379,7 @@ impl<T: Clone + PartialEq> Pass<'_, T> {
         page.notice = None;
         let operation = match choice {
             Button::Close => {
-                page.reset();
+                // 桌面在确认呈现后才通过 set_ui 收页。
                 out.ui = Some(controller::Ui::default());
                 None
             }

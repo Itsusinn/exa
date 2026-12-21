@@ -102,6 +102,7 @@ impl Controls {
             self.apply(effects, pointer);
         }
         self.sync_ui(pointer);
+        self.ui.inspection_presented();
         self.ui.poll_build(&mut self.game);
         closing
     }

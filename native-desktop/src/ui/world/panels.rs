@@ -4,14 +4,14 @@ use exa_desktop::Pointer;
 use exa_native_client::{
     controller::{Effects, Intent, Ui},
     input::{Command, Event, Panel},
-    inventory::Shortcut,
     Controller, Flow, Frame, Scope,
 };
 use exa_native_ui::{
     crafting::{self, Crafting},
     egui, frontier,
     hud::{self, Open, View},
-    inventory, Output,
+    inspection::Supplement,
+    inventory, utility, Output,
 };
 
 #[cfg(test)]
@@ -34,6 +34,7 @@ pub(crate) enum Request {
     Craft(crafting::Request),
     Frontier(frontier::Request),
     Build(Scope, u64, Box<super::build::Action>),
+    Inspection(Box<super::inspection::Action>),
 }
 
 impl Request {
@@ -44,6 +45,7 @@ impl Request {
             Self::Items(r) => r.dispatch(&mut world.panels.items, game),
             Self::Craft(r) => r.dispatch(&mut world.panels.craft, game),
             Self::Frontier(r) => r.dispatch(&mut world.frontier.ui, game),
+            Self::Inspection(action) => status.dispatch_inspection(game, *action),
             Self::Build(scope, layout, action) => {
                 status.dispatch_build(game, scope, layout, *action)
             }
@@ -52,7 +54,11 @@ impl Request {
 }
 
 fn owns(panel: Panel) -> bool {
-    inventory::owns(panel) || matches!(panel, Panel::Craft | Panel::Frontier | Panel::Build)
+    inventory::owns(panel)
+        || matches!(
+            panel,
+            Panel::Craft | Panel::Frontier | Panel::Build | Panel::Inspection
+        )
 }
 
 impl World {
@@ -68,6 +74,9 @@ impl World {
         }
         if self.ui.panel == Panel::Build {
             self.build.reset();
+        }
+        if self.ui.panel == Panel::Inspection {
+            self.inspection.reset();
         }
         self.ui = ui;
         self.scope = None;
@@ -100,7 +109,8 @@ impl Controls {
             && !ui.menu.visible()
             && !ui.world.hud.consumes(None)
             && !ui.world.panels.queued
-            && !(ui.world.ui.panel == Panel::Build && ui.input.composing())
+            && !(matches!(ui.world.ui.panel, Panel::Build | Panel::Inspection)
+                && ui.input.composing())
             && owns(ui.world.ui.panel);
         self.send(event, synthetic || consumed && !panel_key, pointer) || consumed
     }
@@ -113,6 +123,10 @@ impl Status {
             return None;
         }
         let panel = self.world.ui.panel;
+        if panel == Panel::Inspection {
+            self.world.inspection.intent(&intent);
+            return None;
+        }
         if panel == Panel::None && intent.command == Command::Open(Panel::Build) {
             return Some(intent);
         }
@@ -142,8 +156,7 @@ impl Status {
             return None;
         }
         if let Some(other) = panels.items.intent(panel, intent) {
-            if matches!(other.inventory, Some(Shortcut::Inspect { .. })) {
-                self.warn("工业设备检查尚未接入。".into());
+            if other.command == Command::Interact && other.inventory.is_none() {
                 return None;
             }
             // 离线漫游没有可操作的格子。
@@ -160,7 +173,10 @@ impl Status {
         if !self.focused || self.menu.visible() || game.frame().flow != Flow::World {
             return None;
         }
-        let ui = inventory::sync(game, self.world.ui.panel)?;
+        let panel = self.world.ui.panel;
+        let ui = inventory::sync(game, panel).or_else(|| {
+            (panel == Panel::Inspection && game.inspection_target().is_none()).then(Ui::default)
+        })?;
         self.input.reset(&self.context);
         self.world.page(ui);
         self.blocked = ui.panel == Panel::None;
@@ -172,6 +188,7 @@ impl Status {
         game: &Controller,
         frame: &Frame<'_>,
         mut raw: egui::RawInput,
+        extra: Option<Supplement<utility::Action>>,
     ) -> (Output, Option<Request>) {
         let panel = self.world.ui.panel;
         let sound = self.file.values.ui_sound;
@@ -187,6 +204,11 @@ impl Status {
             .then(|| self.world.frontier.ui.begin(frame, &mut raw, sound));
         let mut build = (available && panel == Panel::Build)
             .then(|| self.world.build.begin(game, &mut raw, sound));
+        let mut inspection = (available && panel == Panel::Inspection).then(|| {
+            self.world
+                .inspection
+                .begin(game, &mut raw, sound, self.features.v5, extra)
+        });
         let panel = items.as_ref().map_or(panel, inventory::Pass::panel);
         let mut view = View::new(game, panel, &self.file.values);
         super::frontier::hint(frame, &mut view);
@@ -207,6 +229,8 @@ impl Status {
                     page.show(ui, body);
                 } else if let Some(page) = &mut build {
                     page.show(ui, body);
+                } else if let Some(page) = &mut inspection {
+                    page.show(ui, body);
                 }
             }
         });
@@ -215,13 +239,26 @@ impl Status {
         let craft = craft.map(|page| page.finish(&self.context));
         let frontier = frontier.map(|page| page.finish(&self.context));
         let build = build.map(|page| page.finish(&self.context));
+        let inspection = inspection.map(|page| page.finish(&self.context));
         let accept = !output.consumed && !hud.consumed;
         let mut request = hud.request.map(Request::Hud);
         output.ui = hud.ui;
         output.cue = hud.cue;
         output.consumed |= hud.consumed;
         let mut journal = None;
-        if let Some(result) = build {
+        if let Some(result) = inspection {
+            if accept && self.focused && result.scope == frame.scope {
+                request = self.world.inspection.collect(
+                    result,
+                    &mut output,
+                    game,
+                    self.world.ui.focus,
+                    sound,
+                );
+            } else {
+                self.world.inspection.reset();
+            }
+        } else if let Some(result) = build {
             if accept && self.focused && result.scope == frame.scope {
                 if result.error.is_some() {
                     self.warn("建造条件已变化，请重新核对。".into());

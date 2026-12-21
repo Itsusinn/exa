@@ -45,7 +45,7 @@ fn edge(c: &mut Controls, key: Key, edge: Edge) {
 fn scaled_hud_blocks_capture_only_under_a_free_pointer() {
     let mut d = Driver::new(&["--demo"]);
     let c = &mut d.controls;
-    let (mut out, request) = c.ui.layout(&c.game, [2560, 1600], 2.);
+    let (mut out, request) = c.ui.layout(&mut c.game, [2560, 1600], 2.);
     assert!(request.is_none());
     assert_eq!(out.full.pixels_per_point, 2.);
     let hp = label(&out, "HP ").unwrap();
@@ -175,7 +175,7 @@ fn chat(c: &mut Controls) -> (Output, Option<Request>) {
     let frame = connected(&c.game, 10);
     assert!(c.ui.sync_world(&frame).is_none());
     let raw = c.ui.raw([1280, 800], 1.);
-    let (mut output, request) = c.ui.world_pass(&c.game, &frame, raw);
+    let (mut output, request) = c.ui.world_pass(&c.game, &frame, raw, None);
     output.full.textures_delta.clear();
     (output, request)
 }
@@ -246,7 +246,7 @@ fn blank_journal_shows_each_ime_batch_before_send() {
         }
         #[cfg(feature = "window-check")]
         let before = (c.ui.check_panel(), c.ui.editing(), c.ui.consumes());
-        let (mut out, request) = c.ui.world_pass(&c.game, &frame, raw);
+        let (mut out, request) = c.ui.world_pass(&c.game, &frame, raw, None);
         out.full.textures_delta.clear();
         assert_eq!(out.full.pixels_per_point, 1.25);
         match request {

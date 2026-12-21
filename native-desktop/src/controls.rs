@@ -3,6 +3,7 @@ use exa_desktop::{Owner, Pointer};
 use exa_native_client::{
     controller::Effects,
     input::{Command as Action, Cursor, Edge, Event, Key, Mode, Panel},
+    inventory::Shortcut,
     Controller, Flow,
 };
 use exa_native_ui::hud::Open;
@@ -106,7 +107,9 @@ impl Controls {
         }
         // 取消只表示本地工具退出，服务端等待和反馈由建造提示统一显示。
         if let Some(intent) = effects.intent.and_then(|i| self.ui.panel_intent(i)) {
-            if intent.command == Action::Open(Panel::Pause) {
+            if matches!(intent.inventory, Some(Shortcut::Inspect { .. })) {
+                self.open_inspection(&intent, pointer);
+            } else if intent.command == Action::Open(Panel::Pause) {
                 self.pause(pointer);
             } else if intent.command == Action::Open(Panel::Frontier) {
                 self.open_frontier(intent.scope, pointer);

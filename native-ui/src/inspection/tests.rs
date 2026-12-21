@@ -393,7 +393,42 @@ fn narrow_scroll_focus_multiframe_and_close() {
     assert_eq!(d.page.controls.focus, Some(Button::Close));
     let out = d.key(Key::Escape, false, egui::Key::Escape);
     assert_eq!(out.ui, Some(controller::Ui::default()));
+    assert!(d.page.target.is_some());
+    let _ = d.page.set_ui(&mut d.game, out.ui.unwrap());
     assert!(d.page.target.is_none());
+}
+
+#[test]
+fn only_presented_presses_pair_and_old_navigation_cannot_reactivate() {
+    let mut d = Driver::new(false);
+    d.idle();
+    d.page.presented();
+    let pos = d.pos(&Button::Close);
+    let _ = d.draw(pointer(pos, true));
+    d.page.discard_unpresented();
+    assert!(d.draw(pointer(pos, false)).ui.is_none());
+    d.page.presented();
+    let _ = d.draw(pointer(pos, true));
+    d.page.presented();
+    let close = d.draw(pointer(pos, false));
+    assert_eq!(close.ui, Some(controller::Ui::default()));
+    d.page.discard_unpresented();
+    assert!(d.page.controls.focus.is_none());
+    let _ = d.key(Key::Tab, false, egui::Key::Tab);
+    d.page.presented();
+    let _ = d.key(Key::Tab, true, egui::Key::Tab);
+    d.page.discard_unpresented();
+    assert_eq!(d.page.controls.focus, Some(Button::Close));
+    let close = d.key(Key::Enter, false, egui::Key::Enter);
+    assert_eq!(close.ui, Some(controller::Ui::default()));
+    d.page.discard_unpresented();
+    d.fixture.as_mut().unwrap().revision += 1;
+    d.idle();
+    d.page.discard_unpresented();
+    assert!(d.page.controls.hits.is_empty());
+    assert!(d.page.controls.focus.is_none());
+    assert_eq!(d.page.target.unwrap().revision, 8);
+    assert!(d.key(Key::Enter, false, egui::Key::Enter).ui.is_none());
 }
 
 #[test]
@@ -563,7 +598,7 @@ fn editing_owns_text_and_tab_returns_to_buttons() {
         };
         let output = ctx.run_ui(input, |ui| {
             draw.hits.clear();
-            draw.editor(ui, &page.controls, 100., true, 1);
+            draw.editor(ui, &page.controls, 100., true, page.editor_epoch);
             draw.button(ui, &page.controls, "收起详情", Some(Button::Details));
         });
         output.drop_without_applying_deltas();
@@ -582,7 +617,27 @@ fn editing_owns_text_and_tab_returns_to_buttons() {
     assert_eq!(out.ui, Some(ui(Focus::Text)));
     let _ = render(&mut page, vec![Event::Text("25".into())]);
     assert_eq!(page.number.as_deref(), Some("25"));
-    page.controls.cycle(false);
+    page.presented();
+    let close = fixture_key(target.scope, Key::Escape, false);
+    assert!(page.intent(&close));
+    let out = render(&mut page, vec![]);
+    assert_eq!(out.ui, Some(controller::Ui::default()));
+    assert_eq!(page.number.as_deref(), Some("25"), "呈现前不能丢弃数字草稿");
+    page.discard_unpresented();
+    let tab = fixture_key(target.scope, Key::Tab, false);
+    assert!(page.intent(&tab));
+    let out = render(&mut page, vec![]);
+    assert_eq!(out.ui, Some(ui(Focus::Control)));
+    page.discard_unpresented();
+    assert!(page.editing);
+    assert_eq!(page.controls.focus, Some(Button::Number));
+    let _ = render(&mut page, vec![Event::Text("8".into())]);
+    assert_ne!(page.number.as_deref(), Some("25"));
+    page.discard_unpresented();
+    assert_eq!(page.number.as_deref(), Some("25"));
+    // 模拟 set_ui 已切换作用域，下一次 Tab 先于新作用域的首次绘制到达。
+    page.controls.rebind();
+    assert!(page.intent(&tab));
     let out = render(&mut page, vec![]);
     assert_eq!(out.ui, Some(ui(Focus::Control)));
     assert_eq!(page.controls.focus, Some(Button::Details));

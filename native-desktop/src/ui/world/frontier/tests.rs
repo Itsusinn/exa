@@ -111,3 +111,15 @@ fn resident_and_container_keep_distinct_controls() {
     assert!(hint.text.contains("V 与居民交谈") && hint.text.contains("E 打开容器"));
     assert!(!hint.invalid);
 }
+
+#[test]
+fn shared_sight_keeps_both_shortcuts() {
+    use exa_native_client::{frontier, inventory};
+
+    let hint = target_hint(
+        frontier::Target::Resident(7),
+        Some(inventory::Target::Equipment { id: 2, revision: 3 }),
+    );
+    assert!(!hint.invalid);
+    assert!(hint.text.contains("V 与居民交谈") && hint.text.contains("E 查看设备"));
+}

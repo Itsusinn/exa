@@ -132,7 +132,7 @@ fn left(d: &mut Driver, state: ElementState) {
 fn discard_leave(d: &mut Driver, destination: Panel, retained: &str) {
     let c = &mut d.controls;
     let scope = c.game.frame().scope;
-    let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+    let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
     let old = request.expect("没有收到离页请求");
     assert!(matches!(&old, Request::Build(s, _, action)
         if *s == scope && matches!(action.as_ref(), Action::Leave(ui) if ui.panel == destination)));
@@ -151,7 +151,7 @@ fn discarded_press(d: &mut Driver) {
     drop(d.layout());
     left(d, ElementState::Released);
     let c = &mut d.controls;
-    let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+    let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
     assert!(request.is_none(), "未呈现的按下与下一帧释放配对");
     assert!(!d.finish(out));
 }
@@ -175,7 +175,7 @@ fn discarded_tank_inputs(d: &mut Driver) {
     drop(d.layout());
     press(d, Key::Enter, false, false);
     let c = &mut d.controls;
-    let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+    let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
     assert!(matches!(request, Some(Request::Build(_, _, a)) if matches!(*a, Action::Apply(_))));
     drop(out);
     // 这次 Enter 和 Esc 同批到达，必须仅产生离页，不得延迟应用。
@@ -354,7 +354,7 @@ fn next_button(d: &mut Driver) -> (Output, Request) {
     d.tap(Key::F6);
     press(d, Key::Enter, false, false);
     let c = &mut d.controls;
-    let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+    let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
     let request = request.expect("未生成建造规格请求");
     assert!(matches!(request, Request::Build(..)));
     (out, request)
@@ -383,7 +383,7 @@ fn pending_import(d: &mut Driver) {
         d.idle();
         left(d, ElementState::Released);
         let c = &mut d.controls;
-        let (out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+        let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
         let request = request.expect("鼠标释放未生成导入请求");
         assert!(
             matches!(&request, Request::Build(_, _, a) if matches!(a.as_ref(), Action::Import(_)))

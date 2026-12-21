@@ -17,6 +17,8 @@ pub(super) struct Controls<T> {
     pub offset: f32,
     pub jump: Option<f32>,
     height: f32,
+    restore_offset: bool,
+    pending_cycle: Option<bool>,
     held: Option<Button<T>>,
     queued: Option<Button<T>>,
     released: bool,
@@ -32,6 +34,8 @@ impl<T> Default for Controls<T> {
             offset: 0.,
             jump: Some(0.),
             height: 0.,
+            restore_offset: false,
+            pending_cycle: None,
             held: None,
             queued: None,
             released: false,
@@ -41,9 +45,24 @@ impl<T> Default for Controls<T> {
 }
 
 impl<T: Clone + PartialEq> Controls<T> {
+    // 只记录已显示的导航位置。按下、释放和待激活操作不能随丢帧恢复。
+    pub fn navigation(&self) -> Self {
+        Self {
+            focus: self.focus.clone(),
+            hits: self.hits.clone(),
+            offset: self.offset,
+            height: self.height,
+            reveal: self.reveal,
+            jump: None,
+            restore_offset: true,
+            ..Self::default()
+        }
+    }
+
     pub fn rebind(&mut self) {
         self.held = None;
         self.queued = None;
+        self.pending_cycle = None;
         self.hits.clear();
     }
 
@@ -57,6 +76,10 @@ impl<T: Clone + PartialEq> Controls<T> {
     pub fn cycle(&mut self, backwards: bool) {
         let n = self.hits.len();
         if n == 0 {
+            // 切换数字焦点后旧作用域的按钮已作废。新 Tab 等本帧按钮排好再导航。
+            if self.focus.is_some() {
+                self.pending_cycle = Some(backwards);
+            }
             return;
         }
         self.conflict |= self.queued.is_some() || self.held.is_some();
@@ -98,6 +121,9 @@ impl<T: Clone + PartialEq> Controls<T> {
     }
 
     pub fn prepare(&mut self, raw: &mut RawInput, editing: bool) {
+        if std::mem::take(&mut self.restore_offset) {
+            self.jump.get_or_insert(self.offset);
+        }
         raw.events.retain(|e| match e {
             Event::Key { key, .. } => {
                 editing
@@ -158,6 +184,9 @@ impl<T: Clone + PartialEq> Controls<T> {
             choice = draw.click.filter(|b| Some(b) == held.as_ref());
         }
         self.held = self.held.take().filter(exists);
+        if let Some(backwards) = self.pending_cycle.take() {
+            self.cycle(backwards);
+        }
         if std::mem::take(&mut self.conflict) {
             self.held = None;
             return None;

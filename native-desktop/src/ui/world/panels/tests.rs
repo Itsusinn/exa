@@ -68,7 +68,7 @@ impl Driver {
     fn draft(&mut self) -> (Output, Option<Request>) {
         let c = &mut self.controls;
         c.sync_ui(&Forbidden);
-        let (mut out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+        let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
         out.full.textures_delta.clear();
         (out, request)
     }

@@ -15,6 +15,7 @@ use winit::event::WindowEvent;
 
 mod build;
 mod frontier;
+mod inspection;
 mod panels;
 pub(crate) use panels::Request;
 
@@ -26,6 +27,7 @@ pub(super) struct World {
     hud: Hud,
     panels: panels::Panels,
     frontier: frontier::Page,
+    inspection: inspection::Page,
     pub(super) build: build::Page,
     hints: build::Prompts,
     pub(super) ui: Ui,
@@ -67,6 +69,7 @@ impl Status {
             self.world.panels.reset();
             self.world.frontier.reset();
             self.world.build.reset();
+            self.world.inspection.reset();
             // 失焦保留普通背包和身体页，身份或座位变化时仍须关闭。
             let keep = !invalid && !self.focused && matches!(panel, Panel::Inventory | Panel::Body);
             if scope.is_some() && panel != Panel::None && !keep {
@@ -109,16 +112,23 @@ impl Status {
 
     pub(super) fn layout(
         &mut self,
-        game: &Controller,
+        game: &mut Controller,
         size: [u32; 2],
         dpi: f64,
     ) -> (Output, Option<Request>) {
-        let frame = game.frame();
         if self.menu.visible() {
-            return (self.run(&frame, size, dpi), None);
+            return (self.run(&game.frame(), size, dpi), None);
         }
-        let raw = self.raw(size, dpi);
-        self.world_pass(game, &frame, raw)
+        let mut raw = self.raw(size, dpi);
+        let extra = if self.world.ui.panel == Panel::Inspection
+            && self.focused
+            && !self.world.hud.consumes(None)
+        {
+            self.world.inspection.supplement(game, &mut raw)
+        } else {
+            None
+        };
+        self.world_pass(game, &game.frame(), raw, extra)
     }
 }
 

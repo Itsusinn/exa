@@ -102,8 +102,8 @@ fn target_hint(target: Target, interaction: Option<inventory::Target>) -> Hint<'
     let text = match (target, interaction) {
         (Target::Vehicle(_), Some(Container(_))) => "V 检查车辆    E 打开容器",
         (Target::Resident(_), Some(Container(_))) => "V 与居民交谈    E 打开容器",
-        (Target::Vehicle(_), Some(Equipment { .. })) => "V 检查车辆    设备检查尚未接入",
-        (Target::Resident(_), Some(Equipment { .. })) => "V 与居民交谈    设备检查尚未接入",
+        (Target::Vehicle(_), Some(Equipment { .. })) => "V 检查车辆    E 查看设备",
+        (Target::Resident(_), Some(Equipment { .. })) => "V 与居民交谈    E 查看设备",
         (Target::Vehicle(_), None) => "V 检查车辆",
         (Target::Resident(_), None) => "V 与居民交谈",
     };

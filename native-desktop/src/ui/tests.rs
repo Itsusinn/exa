@@ -96,7 +96,7 @@ impl Driver {
 
     pub(super) fn layout(&mut self) -> Output {
         let c = &mut self.controls;
-        let (mut out, request) = c.ui.layout(&c.game, [1280, 800], 1.);
+        let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
         assert!(request.is_none());
         // CPU 检查没有绘制设备，显式丢弃纹理更新，不将布局计作呈现。
         out.full.textures_delta.clear();

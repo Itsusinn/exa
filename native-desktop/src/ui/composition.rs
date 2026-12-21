@@ -35,7 +35,7 @@ impl Status {
 
     pub fn draw(
         &mut self,
-        game: &Controller,
+        game: &mut Controller,
         painter: &mut Painter,
         encoder: &mut w::CommandEncoder,
         color: &w::TextureView,

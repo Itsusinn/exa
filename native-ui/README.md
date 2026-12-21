@@ -186,9 +186,10 @@ CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、�
 ### E 页桌面接入顺序
 
 1. 每个控制器持有一份 `inspection::Inspection::default()`。收到原始 `Shortcut::Inspect` 意图时只调用一次 `game.open_inspection(&intent)`，处理返回的 Effects，成功后用 `page.set_ui(&mut game, ui)` 同步 `Panel::Inspection` 和 `Focus::Control`，再取得新作用域。不得重发已经处理的背包意图。
-2. 逐条把后续控制器意图交给 `page.intent(&intent)`。鼠标和数字编辑事件交给 egui，不重复投递文本。失焦、换代、断线、切页或丢弃未呈现的一帧时执行 `page.reset()` 并清空旧输入。关闭当批输入仍由界面消费。
+2. 逐条把后续控制器意图交给 `page.intent(&intent)`。鼠标和数字编辑事件交给 egui，不重复投递文本。失焦、换代、断线、切页或目标失效时执行 `page.reset()` 并清空旧输入。关闭当批输入仍由界面消费。
 3. 调用 `page.begin(&game, &mut raw, settings.ui_sound, startup.features.v5)` 后再调用 HUD 的 `begin`。在同一帧 `Menu::run_with` 的每遍世界回调中，仅将 `hud_pass.show(ui)` 返回的 `Some(area)` 交给 `pass.show(ui, area)`，为生命告警留出空间。
 4. 只调用一次 `pass.finish(&ctx)`。核对菜单和 HUD 的消费状态、`out.scope`、`out.consumed` 和 `out.error`。呈现成功后、下次布局前消费一次 `request.dispatch(&mut page, &mut game)` 并处理错误，再将非空的 `out.ui` 交给 `page.set_ui`，处理所有 Effects。编辑焦点切换会改变作用域。只播放一次 `out.cue`。
+5. Esc 和关闭按钮只提出离页。确认呈现并切页后再重置。仍在本页时，完成上述交接后调用 `page.presented()`，只有按下或没有输入的帧也要记录。丢帧时放弃该帧请求、切页与提示音，在下一次 `intent` 或 `begin_with` 前调用 `page.discard_unpresented()`。这会撤销旧按下和激活，恢复上次呈现的数字与焦点。目标或草稿版本失效时返回 `false`，宿主应退出旧文本焦点。
 
 ### 在同一 E 页操作生存供电与供水
 
