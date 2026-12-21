@@ -147,7 +147,7 @@ fn timeline(log: &[Value], result: &Value, report: &Value) -> Result<Value> {
     )
 }
 
-fn pixels(bytes: &[u8], [w, h]: [u32; 2]) -> Result<Vec<u8>> {
+pub(super) fn pixels(bytes: &[u8], [w, h]: [u32; 2]) -> Result<Vec<u8>> {
     let mut stream = Cursor::new(bytes);
     let mut reader = png::Decoder::new(&mut stream).read_info()?;
     let info = reader.info();

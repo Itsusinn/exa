@@ -2,6 +2,8 @@
 
 `replay_pair --native-window 新标识` 在独立非输入桌面运行一次[原生客户端](../../native-desktop/README.md)的离线漫游。玩家当前桌面上看不到窗口。它不会开服、连接网络、操作桌面鼠标或注入系统按键。用输出目录中的两张 PNG 和事件记录查看结果。验收版仅接受隔离启动，不用于日常游玩或发布。
 
+要检查无参数启动、中文输入、设置保存和按钮退出，请用[菜单实窗验收](native-menu.md)。两种模式共用构建与守卫，每轮各用一个新标识。
+
 ## 复跑
 
 在本树根目录使用 PowerShell 7.4+，独占 Cargo 与图形测试时段。以下步骤针对 AMD Radeon RX 7900 XTX，Windows 驱动 32.0.31036.5004。此前一次 Godot 长程测试曾丢失 Vulkan 设备。遇设备丢失、驱动重置、桌面或隔离异常时立即停测并保留现场，不自动重试。
@@ -11,6 +13,7 @@
 ```powershell
 $ErrorActionPreference = 'Stop'
 $env:RUSTC_WRAPPER = ''
+$env:CARGO_NET_OFFLINE = 'true'
 if (!(Test-Path target)) { $null = New-Item -ItemType Directory -Path target }
 if ((Get-Item target).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '拒绝重定向的 target' }
 $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
@@ -66,3 +69,5 @@ Get-Content "$run/native-window.json"
 启动和窗口 PID 均为 28504，退出码均为 0，控制器 Exited。记录 89 次呈现调用，第 65 和 89 帧回读 1280×800 和 961×601，系统尺寸事件也记录了新尺寸。水平移动 0.280 米，偏航从 0 到 0.24，俯仰从 −0.10 到 −0.13 弧度，失焦重获控制后静止 187 毫秒。182710 个像素超过差值阈值。原图可见墙面、木板与草地，转向后露出右侧台阶。前后检查未发现相关异常事件或进程残留。
 
 仅验收程序内虚拟输入、应用请求缩放和主动关停。未验证真人键鼠、系统切窗与捕获、跨屏 DPI、最小化恢复、系统关闭按钮、物理扫描输出、音频、联网、存档、完整界面或发布包。呈现调用数不能推断逐帧 GPU 完成或稳定帧率。
+
+同日挂载菜单验收后在 `694f5e4` 基线上复跑原模式，目录 `target/r10-native-78e6dc2c7bd448099de2b650003e25a9`。仍以 `--demo` 启动，PID 和窗口 PID 均为 31432，退出码均为 0。第 65、89 帧回读，水平移动 0.280 米，失焦重获控制后静止 182 毫秒，182710 个像素超过差值阈值。实图可见转向后右侧台阶。前后检查未见相关异常或残留。构建和现场记录在同名 `.build.json` 和 `.logs`。

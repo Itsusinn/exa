@@ -299,8 +299,10 @@ fn modes(hosts: &[Host], sample: bool, bench: bool, quality: bool) -> Result<()>
 
 pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    if args.first().is_some_and(|arg| arg == "--native-window") {
-        return desktop::run(&args[1..]);
+    match args.first().map(String::as_str) {
+        Some("--native-window") => return desktop::run(desktop::Mode::Demo, &args[1..]),
+        Some("--native-menu") => return desktop::run(desktop::Mode::Menu, &args[1..]),
+        _ => {}
     }
     if args.first().is_some_and(|arg| arg == "--live-report") {
         return live::report::run(&args[1..]);

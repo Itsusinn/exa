@@ -3,8 +3,12 @@ use super::*;
 #[test]
 fn native_mode_never_accepts_paths_or_replay_options() {
     let id = "deadc0de".repeat(4);
-    assert_eq!(tag(std::slice::from_ref(&id)).unwrap(), id);
-    assert!(tag(&[]).is_err());
+    for mode in [Mode::Demo, Mode::Menu] {
+        assert_eq!(tag(mode, std::slice::from_ref(&id)).unwrap(), id);
+        assert!(tag(mode, &[]).is_err());
+    }
+    assert!(tag(Mode::Menu, &[id.to_uppercase()]).is_err());
+    assert!(tag(Mode::Demo, &[id.to_uppercase()]).is_ok());
     for invalid in [
         String::new(),
         "a".repeat(31),
@@ -15,8 +19,10 @@ fn native_mode_never_accepts_paths_or_replay_options() {
         format!("{}:", &id[1..]),
         "--sample".into(),
     ] {
-        assert!(tag(std::slice::from_ref(&invalid)).is_err());
-        assert!(tag(&[id.clone(), invalid]).is_err());
+        for mode in [Mode::Demo, Mode::Menu] {
+            assert!(tag(mode, std::slice::from_ref(&invalid)).is_err());
+            assert!(tag(mode, &[id.clone(), invalid.clone()]).is_err());
+        }
     }
     assert!(super::super::options(&["--native-window".into()]).is_err());
     assert!(records::quality_mode("native-window").is_err());
@@ -39,11 +45,16 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
         },
         "sha256":sha256(bytes)
     });
-    check_build(&build, repo, &exe, bytes).unwrap();
-    assert!(check_build(&build, repo, &exe, b"MZ-replaced").is_err());
+    check_build(Mode::Demo, &build, repo, &exe, bytes).unwrap();
+    assert!(check_build(Mode::Menu, &build, repo, &exe, bytes).is_err());
+    let menu = b"MZ-focus-left-motion-W-exa-native-menu-v1";
+    let mut both = build.clone();
+    both["sha256"] = json!(sha256(menu));
+    check_build(Mode::Menu, &both, repo, &exe, menu).unwrap();
+    assert!(check_build(Mode::Demo, &build, repo, &exe, b"MZ-replaced").is_err());
     let mut ordinary = build.clone();
     ordinary["sha256"] = json!(sha256(b"MZ-ordinary"));
-    assert!(check_build(&ordinary, repo, &exe, b"MZ-ordinary").is_err());
+    assert!(check_build(Mode::Demo, &ordinary, repo, &exe, b"MZ-ordinary").is_err());
     for (key, value) in [
         ("/artifact/features", json!(["default", "desktop"])),
         ("/artifact/executable", json!(r"C:\other\exa.exe")),
@@ -54,14 +65,20 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
     ] {
         let mut bad = build.clone();
         *bad.pointer_mut(key).unwrap() = value;
-        assert!(check_build(&bad, repo, &exe, bytes).is_err(), "{key}");
+        assert!(
+            check_build(Mode::Demo, &bad, repo, &exe, bytes).is_err(),
+            "{key}"
+        );
     }
 }
 
 #[test]
 fn isolated_environment_has_no_inherited_paths_or_game_settings() {
     let dir = Path::new(r"C:\new run");
-    let raw = String::from_utf16(&environment(dir, "desk").unwrap()).unwrap();
+    let raw = String::from_utf16(&environment(Mode::Demo, dir, "desk").unwrap()).unwrap();
+    let menu = String::from_utf16(&environment(Mode::Menu, dir, "desk").unwrap()).unwrap();
+    assert_ne!(menu, raw);
+    assert_eq!(menu.replace("EXA_R10_NATIVE_MENU=1\0", ""), raw);
     let vars = raw
         .strip_suffix("\0\0")
         .unwrap()

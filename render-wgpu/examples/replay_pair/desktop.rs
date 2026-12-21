@@ -14,19 +14,30 @@ use std::{
 
 #[path = "desktop/audit.rs"]
 mod audit;
+#[path = "desktop/menu.rs"]
+mod menu;
 #[cfg(test)]
 #[path = "desktop/tests.rs"]
 mod tests;
 
 const ADAPTER: &str = "AMD Radeon RX 7900 XTX";
 
-fn tag(args: &[String]) -> Result<&str> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Demo,
+    Menu,
+}
+
+fn tag(mode: Mode, args: &[String]) -> Result<&str> {
     let [id] = args else {
-        bail!("用法 replay_pair --native-window NEW_32_HEX_ID")
+        bail!("请在 --native-window 或 --native-menu 后仅提供本次标识")
     };
     ensure!(
-        id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()),
-        "需要全新的 32 位十六进制标识"
+        id.len() == 32
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && (mode == Mode::Demo || !c.is_ascii_uppercase())),
+        "需要全新的 32 位十六进制标识，菜单模式要求小写"
     );
     Ok(id)
 }
@@ -41,7 +52,7 @@ fn local(p: &Path) -> Result<()> {
 }
 
 // 只比较构建记录中的路径，不按记录打开文件。程序固定在本树 target/debug。
-fn check_build(build: &Value, repo: &Path, exe: &Path, bytes: &[u8]) -> Result<()> {
+fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8]) -> Result<()> {
     let artifact = &build["artifact"];
     records::fields(
         artifact,
@@ -63,10 +74,18 @@ fn check_build(build: &Value, repo: &Path, exe: &Path, bytes: &[u8]) -> Result<(
             && bytes.windows(marker.len()).any(|s| s == marker),
         "需要与本次 window-check 构建记录匹配的 exa.exe"
     );
+    if mode == Mode::Menu {
+        ensure!(
+            bytes
+                .windows(menu::PROFILE.len())
+                .any(|s| s == menu::PROFILE.as_bytes()),
+            "缺少菜单验收标记"
+        );
+    }
     Ok(())
 }
 
-fn environment(dir: &Path, desktop: &str) -> Result<Vec<u16>> {
+fn environment(mode: Mode, dir: &Path, desktop: &str) -> Result<Vec<u16>> {
     let root = env::var("SYSTEMROOT")?;
     let user = dir.join("user");
     let mut vars = BTreeMap::from([
@@ -95,6 +114,9 @@ fn environment(dir: &Path, desktop: &str) -> Result<Vec<u16>> {
     ] {
         vars.insert(key, path(&user.join(file))?.to_owned());
     }
+    if mode == Mode::Menu {
+        vars.insert("EXA_R10_NATIVE_MENU", "1".to_owned());
+    }
     let mut block = Vec::new();
     for (key, value) in vars {
         block.extend(format!("{key}={value}\0").encode_utf16());
@@ -103,8 +125,8 @@ fn environment(dir: &Path, desktop: &str) -> Result<Vec<u16>> {
     Ok(block)
 }
 
-pub(super) fn run(args: &[String]) -> Result<()> {
-    let id = tag(args)?;
+pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
+    let id = tag(mode, args)?;
     ensure!(env::var("EXA_R10_ADAPTER")? == ADAPTER, "需要指定实测显卡");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let target = repo.join("target");
@@ -119,24 +141,33 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     let mut image = File::options().read(true).share_mode(1).open(&exe)?;
     let mut bytes = Vec::new();
     image.read_to_end(&mut bytes)?;
-    check_build(&build, repo, &exe, &bytes)?;
+    check_build(mode, &build, repo, &exe, &bytes)?;
     drop(bytes);
 
     fs::create_dir(&dir).context("运行目录必须全新")?;
     fs::create_dir(dir.join("user"))?;
     let desktop = native::random_name()?;
-    let block = environment(&dir, &desktop)?;
-    let args = [path(&exe)?, "--demo"];
-    let cmd = command(&args)?;
+    let block = environment(mode, &dir, &desktop)?;
+    let exe = path(&exe)?;
+    let (name, profile, args): (_, _, &[&str]) = match mode {
+        Mode::Demo => ("native-window", "exa-desktop-demo-v1", &[exe, "--demo"]),
+        Mode::Menu => ("native-menu", menu::PROFILE, &[exe]),
+    };
+    let cmd = command(args)?;
     // native::run 对 wgpu 强制窗口 PID 等于启动 PID。独立模式不生成回放报告。
     let mut report = json!({
-        "host":"wgpu", "mode":"native-window", "profile":"exa-desktop-demo-v1",
+        "host":"wgpu", "mode":name, "profile":profile,
         "build":build, "command":args, "desktop":desktop, "adapter":ADAPTER,
         "run":path(&dir)?, "timeout_seconds":native::LIMIT, "timeout":false, "passed":false
     });
     println!("{}", dir.display());
-    let status = native::run(args[0], &cmd, &desktop, &block, &dir, &mut report, None)
-        .and_then(|()| audit::verify(&dir, &mut report));
-    save(&dir.join("native-window.json"), &mut report, &status)?;
+    let status =
+        native::run(exe, &cmd, &desktop, &block, &dir, &mut report, None).and_then(
+            |()| match mode {
+                Mode::Demo => audit::verify(&dir, &mut report),
+                Mode::Menu => menu::verify(&dir, &mut report),
+            },
+        );
+    save(&dir.join(format!("{name}.json")), &mut report, &status)?;
     status
 }
