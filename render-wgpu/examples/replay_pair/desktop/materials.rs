@@ -30,6 +30,7 @@ fn route(mode: Mode) -> (&'static str, &'static str, &'static [&'static str]) {
         Mode::Demo => ("native-window", "exa-desktop-demo-v1", DEMO),
         Mode::Menu => ("native-menu", menu::PROFILE, MENU),
         Mode::World => ("native-world", world::PROFILE, WORLD),
+        Mode::Industry => ("native-industry", industry::PROFILE, &industry::SHOTS),
     }
 }
 
@@ -50,6 +51,7 @@ fn frames(mode: Mode, audit: &Value, stdout: &str) -> Result<()> {
         Mode::Demo => DEMO,
         Mode::Menu => &[],
         Mode::World => WORLD,
+        Mode::Industry => bail!("工业沙盒须独立复核"),
     };
     let mut seen = 0;
     let mut last = 0;
@@ -150,6 +152,7 @@ fn review_captured_materials() -> Result<()> {
             Mode::Demo => audit::verify(&dir, &mut report),
             Mode::Menu => menu::verify(&dir, &mut report),
             Mode::World => world::verify(&dir, &mut report),
+            Mode::Industry => bail!("工业沙盒须独立复核"),
         }
         .with_context(|| format!("重审 {name}"))?;
         let stdout = world::read(&dir.join("stdout.log"), 16 << 20)?;

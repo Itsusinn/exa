@@ -9,7 +9,49 @@ const ARCHIVES: [(&str, &[u8; 8]); 5] = [
     ("world3d.frontier", b"DNGFRT01"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Survival,
+    Industry,
+}
+
+impl Run {
+    fn report(self) -> &'static str {
+        match self {
+            Self::Survival => "native-world.json",
+            Self::Industry => "native-industry.json",
+        }
+    }
+
+    fn shots(self) -> &'static [&'static str] {
+        match self {
+            Self::Survival => &SHOTS,
+            Self::Industry => &super::super::industry::SHOTS,
+        }
+    }
+
+    fn design(self, level: usize, name: &str) -> bool {
+        self == Self::Industry && level == 0 && name == "column-design.json"
+    }
+
+    fn root_file(self, name: &str) -> bool {
+        matches!(name, "stdout.log" | "exit.txt") || name == self.report()
+    }
+
+    fn expected(self) -> std::collections::BTreeSet<&'static str> {
+        self.shots()
+            .iter()
+            .copied()
+            .chain(["events.jsonl", "result.json"])
+            .collect()
+    }
+}
+
 pub(super) fn inventory(dir: &Path) -> Result<()> {
+    inventory_for(dir, Run::Survival)
+}
+
+fn inventory_for(dir: &Path, run: Run) -> Result<()> {
     for p in dir.ancestors() {
         local(p)?;
     }
@@ -19,18 +61,14 @@ pub(super) fn inventory(dir: &Path) -> Result<()> {
         let ty = item.file_type()?;
         match item.file_name().to_str() {
             Some("out" | "user") if ty.is_dir() => {}
-            Some("stdout.log" | "exit.txt" | "native-world.json") if ty.is_file() => {}
+            Some(n) if ty.is_file() && run.root_file(n) => {}
             _ => anyhow::bail!("运行目录出现意外项"),
         }
     }
     ensure!(read(&dir.join("exit.txt"), 8)? == b"0\n");
     let out = dir.join("out");
     local(&out)?;
-    let mut expected = SHOTS
-        .map(String::from)
-        .into_iter()
-        .collect::<std::collections::BTreeSet<_>>();
-    expected.extend(["events.jsonl".to_owned(), "result.json".to_owned()]);
+    let mut expected = run.expected();
     for item in fs::read_dir(out)? {
         let item = item?;
         local(&item.path())?;
@@ -60,7 +98,7 @@ fn uuid(bytes: &[u8]) -> bool {
 }
 
 // 只允许隔离 HOME 下的 AMD 驱动缓存和存档。先查每一级，再进入目录。
-fn user_tree(dir: &Path, level: usize, left: &mut usize) -> Result<()> {
+fn user_tree(dir: &Path, level: usize, left: &mut usize, run: Run) -> Result<()> {
     local(dir)?;
     for item in fs::read_dir(dir)? {
         *left = left.checked_sub(1).context("隔离文件过多")?;
@@ -72,15 +110,16 @@ fn user_tree(dir: &Path, level: usize, left: &mut usize) -> Result<()> {
         if item.file_type()?.is_dir() {
             match (level, name) {
                 (0, ".cache") | (1, "AMD") | (2, "DxcCache" | "VkCache") => {
-                    user_tree(&path, level + 1, left)?;
+                    user_tree(&path, level + 1, left, run)?;
                 }
-                (0, n) if ARCHIVES.iter().any(|(a, _)| *a == n) => user_tree(&path, 4, left)?,
+                (0, n) if ARCHIVES.iter().any(|(a, _)| *a == n) => user_tree(&path, 4, left, run)?,
                 _ => anyhow::bail!("意外用户子目录"),
             }
         } else {
             ensure!(item.file_type()?.is_file());
             match (level, name) {
                 (0, "client.uuid" | "world3d.bin" | "client.uuid.lock" | "world3d.bin.lock") => {}
+                _ if run.design(level, name) => {}
                 (3, n)
                     if n.strip_suffix(".parc").is_some_and(|s| {
                         !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit() || c == b'.')
@@ -134,7 +173,21 @@ fn rejects_wrong_version_mixed_generation_and_invalid_identity() {
 }
 
 pub(super) fn saved(user: &Path) -> Result<Value> {
-    user_tree(user, 0, &mut 16384)?;
+    saved_for(user, Run::Survival)
+}
+
+pub(in super::super) fn industry_files(dir: &Path) -> Result<Value> {
+    inventory_for(dir, Run::Industry)?;
+    let user = dir.join("user");
+    let mut disk = saved_for(&user, Run::Industry)?;
+    disk["design"] = super::super::industry::saved_design(&user, 6)?;
+    disk["player_uuid_bytes_match"] = json!(true);
+    disk["industry_kind_bytes_match"] = json!(true);
+    Ok(disk)
+}
+
+fn saved_for(user: &Path, run: Run) -> Result<Value> {
+    user_tree(user, 0, &mut 16384, run)?;
     let _world = lock(&user.join("world3d.bin.lock"))?;
     let _client = lock(&user.join("client.uuid.lock"))?;
     let identity = read(&user.join("client.uuid"), 37)?;
@@ -159,6 +212,10 @@ pub(super) fn saved(user: &Path) -> Result<Value> {
                 let mut header = [0; 8];
                 File::open(item.path())?.read_exact(&mut header)?;
                 ensure!(!found && &header == magic, "归档头不符");
+                if run == Run::Industry && matches!(dir, "world3d.players" | "world3d.industry") {
+                    let bytes = read(&item.path(), 16 << 20)?;
+                    archive(&bytes, &identity, dir == "world3d.players")?;
+                }
                 found = true;
             }
         }
@@ -168,4 +225,75 @@ pub(super) fn saved(user: &Path) -> Result<Value> {
         json!({"version":29, "manifest_bytes":manifest.len(),"archive_headers":5,
         "uuid_v4":true,"locks_released":true,"independent_decode":false}),
     )
+}
+
+// 只核对固定头、负载长度和字节标记。结构解码交由真实重开验证。
+fn archive(bytes: &[u8], identity: &[u8], player: bool) -> Result<()> {
+    ensure!(bytes.len() > 16);
+    let length = u64::from_le_bytes(bytes[8..16].try_into()?);
+    let payload = &bytes[16..];
+    ensure!(length == payload.len() as u64);
+    if player {
+        let hex = std::str::from_utf8(identity)?.trim_end().replace('-', "");
+        let id = hex
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            id.len() == 16 && payload.windows(16).filter(|w| *w == id).count() == 1,
+            "身份与玩家归档不符"
+        );
+    } else {
+        for kind in [b"game:tank", b"game:pump"] {
+            ensure!(
+                payload.windows(kind.len()).any(|w| w == kind),
+                "工业归档缺少设备名称"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_cross_mode_reports_shots_and_design_paths() {
+    for (run, other, shot) in [
+        (Run::Industry, Run::Survival, "meter.png"),
+        (Run::Survival, Run::Industry, "inventory.png"),
+    ] {
+        assert!(run.root_file(run.report()));
+        assert!(!run.root_file(other.report()));
+        assert!(run.expected().remove(shot));
+        assert!(!other.expected().remove(shot));
+        assert_eq!(run.design(0, "column-design.json"), run == Run::Industry);
+        assert!(!run.design(1, "column-design.json"));
+        for file in [
+            "../column-design.json",
+            "column-design.json.tmp",
+            "cert.der",
+        ] {
+            assert!(!run.design(0, file));
+        }
+    }
+}
+
+#[test]
+fn rejects_wrong_uuid_missing_kind_and_truncated_payload() -> Result<()> {
+    let id = b"01234567-89ab-4cde-8abc-0123456789ab\n";
+    let mut data = b"DNGPLY01".to_vec();
+    data.extend(16u64.to_le_bytes());
+    data.extend(0x0123456789ab4cde8abc0123456789ab_u128.to_be_bytes());
+    archive(&data, id, true)?;
+    data[16] ^= 1;
+    assert!(archive(&data, id, true).is_err());
+    let mut data = b"DNGIND08".to_vec();
+    data.extend(18u64.to_le_bytes());
+    data.extend(b"game:tankgame:pump");
+    archive(&data, id, false)?;
+    assert!(archive(&data[..33], id, false).is_err());
+    data[16] ^= 1;
+    assert!(archive(&data, id, false).is_err());
+    Ok(())
 }

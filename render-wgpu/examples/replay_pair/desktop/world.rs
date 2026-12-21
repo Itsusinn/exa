@@ -13,6 +13,7 @@ use std::{
 mod authority;
 #[path = "world/files.rs"]
 mod files;
+pub(super) use files::industry_files;
 #[path = "world/images.rs"]
 mod images;
 #[path = "world/route.rs"]
