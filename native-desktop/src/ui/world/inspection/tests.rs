@@ -1,4 +1,4 @@
-//! 离线只检验输入归属、旧页失效与布局交接。设备与回读由单独回环取得。
+//! Check input ownership, stale pages and layout offline. Loopback provides devices and readings.
 use super::*;
 use crate::ui::{
     tests::{Driver, Forbidden},
@@ -13,7 +13,7 @@ use winit::{
 mod online;
 mod utility;
 
-// winit 的 KeyEvent 有私有字段。与普通入口相同，先收集界面事件，再路由物理键。
+// winit KeyEvent has private fields. Collect UI events before routing physical keys as in normal operation.
 fn key(d: &mut Driver, key: Key, synthetic: bool) {
     let logical = match key {
         Key::E => Logical::Character("e".into()),
@@ -81,14 +81,14 @@ fn demo_and_queued_bag_do_not_open_inspection() {
 #[test]
 fn missing_target_closes_once_and_dropped_close_cannot_commit() {
     let mut d = Driver::new(&["--demo"]);
-    // 模拟桌面仍显示上个目标，控制器已没有检查页。没有构造设备或按钮。
+    // Keep a stale desktop target after Controller loses the inspection page. Create no devices or buttons.
     d.controls.ui.world.page(controls());
     let (first, old) = draft(&mut d);
     assert!(first.consumed && first.cue.is_none() && first.ui.is_none());
     let (out, current) = draft(&mut d);
     let c = &mut d.controls;
     let Some(Request::Inspection(old)) = old else {
-        panic!("目标消失时应生成收页请求")
+        panic!("Missing target should request page close")
     };
     let effects = c.ui.dispatch_inspection(&mut c.game, *old);
     assert_eq!(effects, Effects::default());

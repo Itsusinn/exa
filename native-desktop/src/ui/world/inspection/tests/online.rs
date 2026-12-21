@@ -1,4 +1,4 @@
-//! 单独复跑。菜单、聊天、建造、E 和仪表全部经桌面输入与呈现交接。
+//! Run separately. Route menu, chat, construction, E and instruments through desktop input and presentation.
 use super::*;
 use exa_native_client::{
     inspection::{Change, Feedback},
@@ -74,7 +74,7 @@ fn advance(d: &mut Driver) {
     let start = tick(&d.controls.game);
     wait(d, |g| tick(g) >= start + 7);
     eprintln!(
-        "跨过设备操作间隔，权威 tick {start} → {}",
+        "Device edit interval elapsed, authoritative tick {start} to {}",
         tick(&d.controls.game)
     );
 }
@@ -128,7 +128,7 @@ fn place_pump(d: &mut Driver) -> u64 {
             }
         }
     }
-    panic!("出生点附近没有可建泵的位置");
+    panic!("No valid pump site near spawn");
 }
 
 fn open(d: &mut Driver, id: u64) -> Target {
@@ -153,7 +153,7 @@ fn open(d: &mut Driver, id: u64) -> Target {
 
 fn press(d: &mut Driver, name: &str) {
     let out = d.layout();
-    let p = label(&out, name).unwrap_or_else(|| panic!("未显示 {name}"));
+    let p = label(&out, name).unwrap_or_else(|| panic!("Missing text: {name}"));
     let scale = out.full.pixels_per_point;
     d.finish(out);
     point(d, p.x * scale, p.y * scale);
@@ -178,7 +178,7 @@ fn toggle(d: &mut Driver, enabled: bool) {
     assert_eq!((p.device.id, p.device.enabled), (before.id, enabled));
     assert!(p.device.revision > before.revision);
     eprintln!(
-        "泵 #{} 修订 {} → {}，权威开关 {enabled}",
+        "Pump #{} revision {} to {}, authoritative state {enabled}",
         before.id, before.revision, p.device.revision
     );
     let out = d.layout();
@@ -197,7 +197,7 @@ fn exercise(d: &mut Driver, id: u64) {
     assert!(d.controls.game.inspection().is_none());
     capture(d);
     let first = open(d, id);
-    // 丢弃 Esc、Tab 后仍然是原来的检查页，新的 Tab 应从关闭开始。
+    // Dropping Escape and Tab keeps the inspection page. The next Tab should start at Close.
     key(d, Key::Escape, false);
     let (_, leave) = draft(d);
     key(d, Key::Tab, false);
@@ -209,7 +209,7 @@ fn exercise(d: &mut Driver, id: u64) {
     assert!(matches!(enter, Some(Request::Inspection(a)) if a.next == Some(Ui::default())));
     d.idle();
     assert_eq!(d.controls.game.inspection_target(), Some(first));
-    // 未呈现的按下不能与后续释放配对。完整点击丢帧后也不能迟交。
+    // Unpresented presses cannot pair with later releases. Never deliver a dropped complete click late.
     press(d, "启动泵");
     drop(d.layout());
     button(d, MouseButton::Left, ElementState::Released);
@@ -236,7 +236,7 @@ fn exercise(d: &mut Driver, id: u64) {
     capture(d);
     let next = open(d, id);
     assert_ne!(first.scope, next.scope);
-    // 同一泵重开后，即使新布局正等待呈现，旧页的 Esc 也不能关掉它。
+    // Escape from the old pump page cannot close its replacement even while the new layout awaits presentation.
     let out = d.layout();
     d.controls.dispatch_world(leave.unwrap(), &Forbidden);
     assert_eq!(d.controls.game.inspection_target(), Some(next));
@@ -254,7 +254,7 @@ fn exercise(d: &mut Driver, id: u64) {
 }
 
 #[test]
-#[ignore = "仅单独授权的 IPv4 TLS QUIC 单人沙盒，全新 EXA_HOST_TEST_DIR"]
+#[ignore = "Requires exclusive IPv4 TLS QUIC single-player sandbox and a fresh EXA_HOST_TEST_DIR"]
 fn sandbox_pump() {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
@@ -266,7 +266,7 @@ fn sandbox_pump() {
         .unwrap()
         .starts_with(target.canonicalize().unwrap()));
     fs::create_dir(&root).unwrap();
-    eprintln!("隔离沙盒 {root:?}");
+    eprintln!("Isolated sandbox {root:?}");
     let mut d = Driver::at(&["--singleplayer"], root);
     for _ in 0..2 {
         let out = d.layout();
@@ -277,10 +277,11 @@ fn sandbox_pump() {
         f.flow == Flow::World && f.connected && f.local_running && f.world.body.grounded
     });
     d.controls.ui.context.on_end_pass(
-        "检查页重排",
+        "Inspection page relayout",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("检查多遍布局只提交一次");
+                ui.ctx()
+                    .request_discard("Check multi-pass layout commits once");
             }
         }),
     );
@@ -306,5 +307,5 @@ fn sandbox_pump() {
         let f = g.frame();
         f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending
     });
-    eprintln!("已保存并停止沙盒单人服");
+    eprintln!("Single-player sandbox saved and stopped");
 }

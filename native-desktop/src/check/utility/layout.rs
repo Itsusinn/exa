@@ -1,4 +1,4 @@
-//! 仅采集已显示的白名单字形，坐标统一为物理像素。
+//! Record only visible allowlisted glyphs in physical pixels.
 use anyhow::{ensure, Context, Result};
 use exa_native_client::input::Panel;
 use exa_native_ui::{egui::Shape, Output};
@@ -117,7 +117,7 @@ impl Layout {
         let [x, y, u, v] = *self
             .boxes
             .get(name)
-            .with_context(|| format!("控件不可见 {name}"))?;
+            .with_context(|| format!("Control not visible: {name}"))?;
         ensure!(0. <= x && x < u && u <= 1280. && 0. <= y && y < v && v <= 800.);
         Ok([x, y, u, v])
     }

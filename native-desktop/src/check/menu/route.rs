@@ -20,7 +20,7 @@ pub(super) const SHOTS: [&str; 6] = [
     "small.png",
 ];
 
-/// 读取最后一遍实际布局的字形。不记录任意文本或把控件位置写死在脚本里。
+/// Read final-pass glyphs without recording arbitrary text or hardcoding control positions.
 #[derive(Default)]
 pub(crate) struct Layout {
     multiplayer: Option<[f32; 2]>,
@@ -119,7 +119,7 @@ impl Route {
         (size == expected && self.last - self.stable? >= delay).then_some(SHOTS[index])
     }
 
-    /// 只允许预期的设置保存和退出进入宿主。即使误点世界按钮也不能启动会话。
+    /// Forward only expected preference saves and exit. Even accidental world clicks cannot start sessions.
     pub fn action(&self, action: Option<&Action>, settings: &Settings) -> Result<&'static str> {
         match (self.stage, action) {
             (Stage::Saving, Some(Action::Settings(next))) => {
@@ -130,13 +130,15 @@ impl Route {
                 Ok("Settings")
             }
             (Stage::Exiting, Some(Action::RequestExit)) => Ok("RequestExit"),
-            (Stage::Saving | Stage::Exiting, _) => anyhow::bail!("缺少预期的保存或退出操作"),
+            (Stage::Saving | Stage::Exiting, _) => {
+                anyhow::bail!("Expected save or exit action missing")
+            }
             (_, None) => Ok("None"),
-            _ => anyhow::bail!("拒绝派发意外菜单操作"),
+            _ => anyhow::bail!("Refusing unexpected menu action"),
         }
     }
 
-    /// 每个输入批次最早在下一帧生效。切页后先等新页实际布局，再读取焦点和坐标。
+    /// Input takes effect no earlier than next frame. Wait for actual layout before reading new page focus and positions.
     pub fn advance(
         &mut self,
         size: [u32; 2],
@@ -168,7 +170,10 @@ impl Route {
                 match self.stage {
                     Home => (River, None),
                     River => (Down, Some(Key(ArrowDown))),
-                    _ => (ExitPress, Some(Press(layout.exit.context("缺少退出按钮")?))),
+                    _ => (
+                        ExitPress,
+                        Some(Press(layout.exit.context("Missing exit button")?)),
+                    ),
                 }
             }
             Down if state == (Main, Some("多人游戏")) => (Up, Some(Key(ArrowUp))),
@@ -179,7 +184,10 @@ impl Route {
                     Single => ensure!(state == (SinglePlayer, Some("沙盒世界"))),
                     Multi => {
                         ensure!(state == (Multiplayer, Some("玩家名称")));
-                        ensure!(layout.committed && !layout.preedit, "玩家名称提交不唯一");
+                        ensure!(
+                            layout.committed && !layout.preedit,
+                            "Expected one player name submission"
+                        );
                     }
                     _ => ensure!(page == Prefs && layout.percent),
                 }
@@ -196,7 +204,9 @@ impl Route {
             BackSingle if page == Main => (MultiplayerButton, None),
             MultiplayerButton if page == Main => (
                 MultiplayerPress,
-                Some(Press(layout.multiplayer.context("缺少多人按钮")?)),
+                Some(Press(
+                    layout.multiplayer.context("Missing multiplayer button")?,
+                )),
             ),
             MultiplayerPress if page == Main => (OpenMulti, Some(Release)),
             OpenMulti if page == Multiplayer => (Server, None),
@@ -223,7 +233,7 @@ impl Route {
             BackSettings if page == Main => (Small, None),
             ExitPress if page == Main => (Exiting, Some(Release)),
             Exiting if page == Panel::None => (Done, None),
-            stage => anyhow::bail!("菜单步骤 {stage:?} 的页面或焦点异常 {state:?}"),
+            stage => anyhow::bail!("Unexpected page or focus in menu step {stage:?}: {state:?}"),
         };
         self.stable = (next == River).then_some(seconds);
         self.stage = next;

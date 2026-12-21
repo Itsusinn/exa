@@ -1,4 +1,4 @@
-//! V 页只拥有本地输入。收起不结束检查或对话，回执在无绘制的 tick 也照常接收。
+//! V owns local input only. Collapse preserves inspection and dialog. Receive receipts even on ticks without drawing.
 use super::{Capture, Controls, Frame, Panel, Pointer, Scope};
 use exa_native_client::{
     audio::Cue,
@@ -37,13 +37,13 @@ impl Page {
         }
     }
 
-    /// 身份、生命和焦点由世界层检查。只有座位等待的起止允许跨作用域保留 V 页。
+    /// The world checks identity, life and focus. Keep V across scope changes only when seat waiting starts or ends.
     pub fn invalidated(&mut self, pending: bool, changed: bool) -> bool {
         if self.seat_pending == pending {
             return changed;
         }
         self.seat_pending = pending;
-        // 上下车期间可能一直没画过等待帧。即使两次绘制的 pending 相同也丢掉旧操作。
+        // Boarding may skip all pending frames. Discard stale actions even if pending matches across draws.
         self.ui.reset();
         self.closing
     }
@@ -54,7 +54,7 @@ impl Page {
 }
 
 impl Controls {
-    /// 所有显示模式的同一个推进点，在是否绘制、暂停菜单等分支之前调用。
+    /// Advance once for all display modes before branching on rendering or pause.
     pub fn tick_world(&mut self, elapsed: f32, pointer: &impl Pointer) {
         let effects = self.game.tick(elapsed);
         self.apply(effects, pointer);
@@ -62,7 +62,7 @@ impl Controls {
         self.sync_ui(pointer);
     }
 
-    /// 只接收控制器已经释放捕获的 Open。立即切换输入归属，首帧之前也能收起。
+    /// Accept Open only after Controller releases capture. Transfer input immediately to support collapse before the first frame.
     pub fn open_frontier(&mut self, scope: Scope, pointer: &impl Pointer) {
         self.sync_ui(pointer);
         if self.ui.consumes() || self.game.frame().scope != scope {
@@ -82,7 +82,7 @@ pub(super) fn hint(frame: &Frame<'_>, view: &mut View<'_>) {
     if view.capture != Capture::Captured || view.panel != Panel::None || frame.seat_pending {
         return;
     }
-    // 驾驶提示由 HUD 提供，生命警告独占上方横幅。无目标仍保留采集、饮食等提示。
+    // The HUD supplies driving prompts. Reserve the upper banner for health warnings and keep gathering and food hints without targets.
     if frame
         .world
         .online()

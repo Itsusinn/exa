@@ -1,4 +1,4 @@
-//! 仅用于隔离窗口验收。保留首次合格布局的下一次呈现必须回读的约定。
+//! Isolated window checks require readback on the presentation following the first qualifying layout.
 use super::SurfaceFrame;
 use anyhow::{ensure, Context, Result};
 use exa_native_client::Flow;
@@ -26,7 +26,10 @@ impl FirstWorld {
             }
             return Ok(false);
         }
-        ensure!(!armed && !self.presented, "单人验收期间地表材质未就绪");
+        ensure!(
+            !armed && !self.presented,
+            "Surface material not ready during single-player check"
+        );
         self.since.get_or_insert_with(Instant::now);
         Ok(true)
     }
@@ -34,7 +37,10 @@ impl FirstWorld {
     pub fn presented(&mut self, flow: Flow) {
         if !self.presented && flow == Flow::World {
             self.presented = true;
-            eprintln!("单人验收首帧等待照片地表 {:?}", self.waited);
+            eprintln!(
+                "First single-player check frame waited {:?} for photo surface",
+                self.waited
+            );
         }
     }
 }
@@ -48,7 +54,7 @@ impl SurfaceFrame {
         let png = path
             .file_name()
             .and_then(|s| s.to_str())
-            .context("缺少截图文件名")?;
+            .context("Missing screenshot file name")?;
         let record = serde_json::json!({
             "present": present, "png": png, "ready": self.ready,
             "enabled": self.photo > 0, "solid": self.solid,
@@ -76,7 +82,7 @@ fn wait_only_before_first_survival_present_and_never_with_an_armed_shot() -> Res
     assert_eq!(since, gate.since);
     assert!(!gate.skip(true, World, true, false)?);
     assert!(gate.since.is_none());
-    // 表面超时没有 presented，不能把下一次尝试当成已呈现。
+    // Surface timeouts produce no presentation. Do not count the next attempt as presented.
     assert!(gate.skip(true, World, false, false)?);
     assert!(!gate.skip(true, World, true, false)?);
     gate.presented(World);

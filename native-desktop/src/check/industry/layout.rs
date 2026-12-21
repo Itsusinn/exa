@@ -1,4 +1,4 @@
-//! 只摘录已绘制的白名单控件。文件路径、聊天和身份不进入记录。
+//! Record only drawn allowlisted controls. Exclude paths, chat and identities.
 use anyhow::{ensure, Context, Result};
 use exa_native_client::input::Panel;
 use exa_native_renderer::gpu::{EquipmentDraws, EquipmentUploads, Renderer};
@@ -139,7 +139,7 @@ impl Layout {
             ensure!(self.panel == Panel::None && !self.consumes && self.has("free"));
             return Ok([640., 400.]);
         }
-        let [x, y, u, v] = *self.labels.get(target).context("没有可见控件")?;
+        let [x, y, u, v] = *self.labels.get(target).context("No visible controls")?;
         ensure!(0. <= x && x < u && u <= 1280. && 0. <= y && y < v && v <= 800.);
         Ok([(x + u) * 0.5, (y + v) * 0.5])
     }
@@ -150,7 +150,7 @@ impl Layout {
     }
 }
 
-/// 记录已提交网格的屏幕包围框。深度遮挡、对比度与文字可读性由 PNG 独立审核。
+/// Record submitted mesh screen bounds. Check depth, contrast and legibility independently in PNGs.
 #[derive(Default)]
 pub(crate) struct Drawing {
     pub devices: usize,

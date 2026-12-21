@@ -1,4 +1,4 @@
-//! 事件循环只尝试收取结果。即使设计文件所在的盘很慢，关页和退出也不用等它。
+//! Only poll results on the event loop. Slow design storage must not block page close or exit.
 use super::{Controller, Scope, Specs};
 use exa_native_client::settings::Paths;
 use exa_native_ui::build::{Import, Reply};
@@ -16,7 +16,7 @@ pub(super) struct Reader {
 
 type Task = Box<dyn FnOnce() + Send>;
 
-// 成功创建线程之后才交出原请求。启动失败也能沿用原票据回传错误，解除按钮等待。
+// Transfer the request after thread creation succeeds. On failure return the error on the same ticket to unblock the button.
 fn launch<T: Send + 'static, R: Send + 'static>(
     input: T,
     run: impl FnOnce(T) -> R + Send + 'static,
@@ -107,8 +107,8 @@ impl Reader {
 
 fn dispatch(reply: Reply, page: &mut Specs, game: &mut Controller) {
     if let Err(error) = reply.dispatch(page, game) {
-        // 文件错误显示在原页面；旧票据不会修改新页面。
-        eprintln!("未导入塔体设计 {error:?}");
+        // Show file errors on the originating page. Stale tickets never modify a new page.
+        eprintln!("Column design import failed: {error:?}");
     }
 }
 
@@ -145,7 +145,8 @@ mod tests {
     #[test]
     fn startup_failure_preserves_the_request_and_retry_can_complete() {
         let ticket = Scope::default();
-        let (original, _) = launch(ticket, |s| s, |_| Err(io::Error::other("未启动"))).unwrap_err();
+        let (original, _) =
+            launch(ticket, |s| s, |_| Err(io::Error::other("Not started"))).unwrap_err();
         assert_eq!(original, ticket);
         let mut task = None;
         let result = launch(

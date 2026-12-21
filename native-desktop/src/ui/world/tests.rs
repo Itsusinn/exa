@@ -1,4 +1,4 @@
-//! 复用桌面输入和控制器。仅布局，不呈现。单人建站回环须显式运行。
+//! Reuse desktop input and Controller for layout only. Run the single-player construction loopback explicitly.
 #[cfg(feature = "window-check")]
 mod station;
 
@@ -106,7 +106,7 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
     d.click();
     assert_eq!(d.controls.game.capture(), Capture::Captured);
     let c = &mut d.controls;
-    // 初始落地会微调高度，W 只影响水平位移。
+    // Initial settling adjusts height slightly. W only affects horizontal motion.
     let horizontal = |c: &Controls| {
         let [x, _, z] = c.game.frame().world.body.position;
         [x, z]
@@ -164,7 +164,7 @@ fn blur_and_disconnect_clear_the_modal_without_a_layout() {
     assert_eq!(c.ui.menu.panel(), Panel::Home);
 }
 
-// 只读连接标记使同一个离线模型可以布局输入框。控制器始终离线，不可发送。
+// A read-only connection flag allows offline input layout. Controller stays offline and cannot send.
 fn connected(game: &Controller, source: u64) -> Frame<'_> {
     Frame {
         demo: false,
@@ -255,10 +255,10 @@ fn blank_journal_shows_each_ime_batch_before_send() {
         match request {
             Some(Request::Hud(_)) => assert!(send),
             None => assert!(!send),
-            _ => panic!("聊天不得提交物品或制作请求"),
+            _ => panic!("Chat must not submit item or craft requests"),
         }
 
-        // 空框不能等到下一批确认时才显示预编辑。核对实际绘制内容和裁剪。
+        // Show preedit in empty fields before the next commit batch. Check actual drawing and clipping.
         let painted: Vec<_> = out
             .full
             .shapes
@@ -353,7 +353,7 @@ fn chat_ime_and_shortcuts_stay_local_and_old_request_expires() {
     let effects = c.game.set_ui(ui);
     c.apply(effects, &Forbidden);
     assert!(c.ui.editing() && c.ui.consumes());
-    // 打开至第一帧间输入的文字也要保留。
+    // Keep text entered between opening and the first frame.
     assert!(c.ui.sync_world(&connected(&c.game, 10)).is_none());
     let slot = c.game.frame().world.inventory.selected;
     let plain = ModifiersState::empty();
@@ -391,10 +391,10 @@ fn chat_ime_and_shortcuts_stay_local_and_old_request_expires() {
     d.stroke(Logical::Named(NamedKey::Enter), None, plain);
     let c = &mut d.controls;
     c.ui.context.on_end_pass(
-        "聊天重排",
+        "Chat relayout",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("测试");
+                ui.ctx().request_discard("Check repeated layout");
             }
         }),
     );

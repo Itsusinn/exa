@@ -1,4 +1,4 @@
-//! E 页保留事件当下的目标。过程控制与供电供水共用一次布局和一次呈现交接。
+//! E retains the event-time target. Process controls and utilities share one layout and presentation.
 use super::{Controls, Panel, Pointer, Request, Scope, Status, Ui};
 use exa_native_client::{
     audio::Cue,
@@ -45,7 +45,7 @@ fn controls() -> Ui {
 }
 
 impl Controls {
-    /// 只有背包交还的设备快捷键会到这里。开页失败时不改变捕获或输入归属。
+    /// Only equipment shortcuts returned by inventory reach this point. Preserve capture and input ownership on open failure.
     pub fn open_inspection(&mut self, intent: &Intent<'_>, pointer: &impl Pointer) {
         self.sync_ui(pointer);
         if self.ui.consumes() {
@@ -60,7 +60,7 @@ impl Controls {
         self.ui.world.page(controls());
         let page = &mut self.ui.world.inspection;
         page.opening = true;
-        // open_inspection 已释放捕获，初始焦点仍为 None。先启用按钮导航再接收同批输入。
+        // open_inspection released capture with no focus. Enable button navigation before processing more input in this batch.
         let effects = page.ui.set_ui(&mut self.game, controls());
         self.apply(effects, pointer);
         self.sync_ui(pointer);
@@ -76,8 +76,8 @@ impl Page {
         self.restore_focus = false;
     }
 
-    // 即使没有按钮请求，丢失的按下帧也不能与下一帧的释放配对。
-    // 保留 Utility 的原地连击保护，已发请求仍由会话追踪。
+    // Even without a button request, a dropped press cannot pair with the next frame's release.
+    // Keep Utility's repeated-click protection. The session tracks outstanding requests.
     fn discard_unpresented(&mut self) {
         if std::mem::take(&mut self.unpresented) {
             self.restore_focus = !self.ui.discard_unpresented();
@@ -89,7 +89,7 @@ impl Page {
         self.ui.intent(intent);
     }
 
-    /// 在借用 Frame 之前调用。begin_with 还会按完整 Target 筛选补充行。
+    /// Call before borrowing Frame. begin_with also filters extra rows by the full Target.
     pub fn supplement(
         &mut self,
         game: &mut Controller,
@@ -142,7 +142,7 @@ impl Page {
 }
 
 impl Status {
-    /// 在 finish_ui 调用，空闲帧和只有鼠标按下的帧也需交接。
+    /// Call from finish_ui even on idle and press-only frames.
     pub(in crate::ui) fn inspection_presented(&mut self) {
         let page = &mut self.world.inspection;
         if std::mem::take(&mut page.unpresented) {
@@ -169,8 +169,8 @@ impl Status {
         }
         if let Some(request) = action.request {
             if let Err(error) = page.utility.dispatch(request, &mut page.ui, game) {
-                // 页面提供具体诊断，不在标题栏重复报错。
-                eprintln!("设备操作未提交 {error:?}");
+                // The page shows detailed diagnostics. Avoid duplicating errors in the title bar.
+                eprintln!("Device operation not submitted: {error:?}");
             }
         }
         let Some(next) = action.next else {
@@ -179,7 +179,7 @@ impl Status {
         self.input.reset(&self.context);
         let effects = page.ui.set_ui(game, next);
         if next.panel == Panel::Inspection {
-            // 数字编辑切焦点会换作用域。只保留检查页重新绑定的状态。
+            // Numeric focus changes scope. Keep only state rebound by the inspection page.
             self.world.ui = next;
             self.world.scope = Some(game.frame().scope);
         } else {

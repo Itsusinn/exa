@@ -1,4 +1,4 @@
-//! 独占回环。沿用 M8i2 一次性夹具，真实菜单与 E 页。仅模拟 GPU 就绪和截图完成。
+//! Exclusive loopback with the single-use M8i2 fixture, real menus and E page. Simulate only GPU readiness and captures.
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,11 @@ fn claim() -> Result<(Startup, PathBuf)> {
         .join("target");
     plain(&target)?;
     let host = target.join(format!("m8i3a4-host-{id}"));
-    ensure!(PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").context("缺少隔离目录")?) == host);
+    ensure!(
+        PathBuf::from(
+            std::env::var_os("EXA_HOST_TEST_DIR").context("Missing isolation directory")?
+        ) == host
+    );
     let mut root = target;
     for name in ["r6-d2-validation", "quic", &id] {
         root.push(name);
@@ -114,7 +118,7 @@ fn exercise(c: &mut Controls, start: &Startup) -> Result<()> {
         let action = r.action(start, ui.output.action.as_ref(), ui.check_request(), panel)?;
         if matches!(r.stage, Stage::Two | Stage::Three) {
             eprintln!(
-                "{:?} 份数 {:?} 动作 {action} 请求 {}",
+                "{:?} amount {:?} action {action} request {}",
                 r.stage,
                 ui.utility.amount,
                 r.request()
@@ -162,7 +166,7 @@ fn exercise(c: &mut Controls, start: &Startup) -> Result<()> {
             .with_context(|| format!("{stage:?} {:?}", ui.utility.record()))?;
         if stage == Stage::MaxPage {
             eprintln!(
-                "MaxPage 完整框中心 {:?}，可见领取份数 {:?}，下一批 {next:?}",
+                "MaxPage complete bounds center {:?}, visible claim amount {:?}, next batch {next:?}",
                 ui.utility.pixel("64 份")?,
                 ui.utility.amount
             );
@@ -188,7 +192,7 @@ fn exercise(c: &mut Controls, start: &Startup) -> Result<()> {
 }
 
 #[test]
-#[ignore = "需全新 utility_bridge_fixture 和独占本机 TLS QUIC"]
+#[ignore = "Requires a fresh utility_bridge_fixture and exclusive local TLS QUIC"]
 fn survival_utility_route() -> Result<()> {
     let (start, root) = claim()?;
     let identity = root.join("alice.uuid");

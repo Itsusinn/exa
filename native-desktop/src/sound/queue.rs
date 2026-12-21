@@ -1,4 +1,4 @@
-//! 主线程单写，输出回调单读。音频在交给驱动之前可整批作废。
+//! The main thread writes and the output callback reads. Invalidate batches before handing them to the driver.
 use std::sync::{
     atomic::{AtomicU64, Ordering::*},
     Arc,
@@ -42,7 +42,7 @@ impl Writer {
         self.0.read.store(self.0.write.load(Relaxed), Release);
     }
 
-    /// 上溢时只保留能写入的前缀，不覆盖待读帧。
+    /// On overflow retain only the prefix that fits and never overwrite unread frames.
     pub(super) fn push(&mut self, pcm: &[[f32; 2]]) -> usize {
         let space = self.0.frames.len() - self.len();
         let mut write = self.0.write.load(Relaxed);
@@ -63,7 +63,7 @@ impl Drop for Writer {
 }
 
 impl Reader {
-    /// 单声道取均值，多声道只用前置左右。下溢、残缺帧和多余声道保持数字静音。
+    /// Average for mono and use front left and right for multichannel. Silence underflows, partial frames and unused channels.
     pub(super) fn render<T: Copy>(
         &mut self,
         out: &mut [T],
@@ -92,7 +92,7 @@ impl Reader {
             }
             read = read.wrapping_add(1);
         }
-        // clear 也能前移读指针。若复制期间发生切换，即使原槽已重用，也不交付混合世代。
+        // Clear can advance the read cursor. Never deliver mixed generations if slots are reused during a copy.
         if self
             .0
             .read

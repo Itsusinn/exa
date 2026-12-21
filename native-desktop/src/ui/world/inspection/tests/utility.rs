@@ -1,4 +1,4 @@
-//! 生存供电供水。只在独占时段显式运行，每次都需要未使用的 D2 初始档。
+//! Run survival utilities in isolation with a fresh D2 initial save each time.
 use super::*;
 use exa_native_client::{utility::UtilityStatus, Flow};
 use fixture::Fixture;
@@ -29,7 +29,10 @@ fn water(g: &Controller, liters: f64) {
     assert_eq!(tank.contents[0].material, "icheme:water");
     assert!((tank.contents[0].moles * 0.01801528 - liters).abs() < 1e-10);
     assert!((tank.internal_energy_j - liters * 83600.).abs() < 1e-6);
-    eprintln!("常压罐原水 {liters} L，内能 {} J", tank.internal_energy_j);
+    eprintln!(
+        "Atmospheric tank raw water {liters} L, internal energy {} J",
+        tank.internal_energy_j
+    );
 }
 
 fn bag(g: &Controller, coal: u32, water: u32) {
@@ -46,7 +49,7 @@ impl Screen {
     fn receipt(&self) -> (u64, u64) {
         match self.c.game.utility_status() {
             UtilityStatus::Finished(r) if r.success => (r.id, r.request_id),
-            status => panic!("预期保留本人成功回执，实际为 {status:?}"),
+            status => panic!("Expected retained successful local receipt, got {status:?}"),
         }
     }
 
@@ -57,16 +60,19 @@ impl Screen {
             self.c.game.utility_status(),
             &UtilityStatus::Pending { request_id: n, id }
         );
-        self.find(&format!("本人请求 #{n} 已入队"));
+        self.find(&format!("Local request #{n} queued"));
         self.wait(|g| !matches!(g.utility_status(), UtilityStatus::Pending { .. }));
         let UtilityStatus::Finished(r) = self.c.game.utility_status() else {
-            panic!("本人请求 #{n} 缺少回执");
+            panic!("Missing receipt for local request #{n}");
         };
         assert_eq!((r.request_id, r.id, r.success), (n, id, true), "{r:?}");
         assert!(!r.message.is_empty());
-        eprintln!("本人请求 #{n} 设备 #{id} {name} 完成，{}", r.message);
+        eprintln!(
+            "Local request #{n} for device #{id} {name} complete, {}",
+            r.message
+        );
         self.find(&format!("上次本人请求 #{n} 已完成"));
-        // 以权威快照跨过设备编辑间隔，不重发。
+        // Use authoritative snapshots to pass the device edit interval without resending.
         let after = tick(&self.c.game) + 7;
         self.wait(|g| tick(g) >= after);
     }
@@ -77,7 +83,7 @@ impl Screen {
         self.click(button);
         let panel = self.c.game.utility_panel().unwrap();
         let summary = panel.confirmation.unwrap().summary.to_owned();
-        eprintln!("损耗确认（取消={cancel}）{summary}");
+        eprintln!("Loss confirmation (cancel={cancel}) {summary}");
         assert!(summary.contains(detail), "{summary}");
         self.find(&summary);
         if before.id == 4 {
@@ -184,7 +190,7 @@ impl Screen {
 }
 
 #[test]
-#[ignore = "独占本机 TLS QUIC，需要全新生存供电供水夹具和隔离用户目录"]
+#[ignore = "Requires exclusive local TLS QUIC, fresh survival utility fixture and isolated user directory"]
 fn survival_utility_ui() {
     let fixture = Fixture::claim();
     let mut d = fixture.login();
@@ -194,7 +200,7 @@ fn survival_utility_ui() {
     d.verify();
     let slots = d.c.game.frame().world.inventory.slots.clone();
     let mut devices = d.c.game.frame().world.terrain.equipment.clone();
-    // 仪表读数由运行回路重建，设备事实逐项保留。
+    // Rebuild instrument readings from the running circuit and preserve each device fact.
     for device in devices.values_mut() {
         device.reading = None;
     }

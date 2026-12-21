@@ -1,4 +1,4 @@
-//! 复用 check/utility/fixture 的只读文件检查和 v29 布局，F0 没有 D2 的启动标记。
+//! Reuse read-only checks and v29 layout from check/utility/fixture. F0 lacks the D2 start marker.
 use anyhow::{ensure, Context, Result};
 use std::{
     collections::BTreeSet,
@@ -29,7 +29,7 @@ fn uuid(bytes: &[u8]) -> bool {
         })
 }
 
-// 核对打开后的句柄。检查目录期间保留句柄，避免文件名核验后目录被替换。
+// Verify open handles. Hold directories throughout inspection to prevent replacement after name checks.
 pub(super) fn plain(path: &Path, dir: bool) -> Result<File> {
     let mut options = File::options();
     options.read(true);
@@ -81,7 +81,7 @@ pub(super) fn single(file: &File) -> Result<()> {
         ) -> i32;
     }
     let mut info = Standard::default();
-    // SAFETY: FileStandardInfo 使用持有中的文件句柄和足尺寸的可写缓冲区。
+    // SAFETY: FileStandardInfo uses a live file handle and a sufficiently large writable buffer.
     let ok = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
@@ -119,7 +119,7 @@ fn names(path: &Path, max: usize) -> Result<BTreeSet<String>> {
         let name = entry?
             .file_name()
             .into_string()
-            .map_err(|_| anyhow::anyhow!("文件名无效"))?;
+            .map_err(|_| anyhow::anyhow!("Invalid file name"))?;
         ensure!(names.len() < max && name.is_ascii() && name.len() < 96 && names.insert(name));
     }
     Ok(names)
@@ -130,7 +130,7 @@ fn generation(data: &[u8]) -> Result<&str> {
     let mut ids = data
         .windows(38)
         .filter(|s| s.starts_with(b"\xd9\x24") && uuid(&s[2..]));
-    let first = ids.next().context("缺少归档批次")?;
+    let first = ids.next().context("Missing archive generation")?;
     ensure!(ids.by_ref().take(4).filter(|s| *s == first).count() == 4 && ids.next().is_none());
     Ok(std::str::from_utf8(&first[2..])?)
 }
@@ -149,7 +149,7 @@ pub(super) fn lock(path: &Path) -> Result<File> {
 
 type Keys = BTreeSet<[i32; 2]>;
 
-// 岸边起点只有 4×4 列。玩家移动后可跨区，按清单推导实际区域集合。
+// The shore starts with 4 by 4 columns. Derive the region set from the manifest as players cross boundaries.
 fn manifest(data: &[u8], initial: bool) -> Result<(&str, Keys)> {
     let key = generation(data)?;
     ensure!(data.len() >= 140 && data[137] == 0xdc);
@@ -195,7 +195,7 @@ fn archive(path: &Path, magic: &[u8; 8], budget: &mut u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-// 逐条解出 Reference 的相对指针。停服时未改动的区域可继续引用旧世代。
+// Decode each Reference relative pointer. Unchanged regions may retain older generations at shutdown.
 fn index<'a>(
     body: &'a [u8],
     key: &str,

@@ -1,4 +1,4 @@
-//! 领域面板共用 HUD 留出的区域和一次布局。键盘意图和鼠标按钮都保留原票据。
+//! Panels share HUD space and one layout. Keyboard intent and pointer buttons retain their tickets.
 use super::{Controls, Status, World};
 use exa_desktop::Pointer;
 use exa_native_client::{
@@ -68,7 +68,7 @@ impl World {
         owns(self.ui.panel) || self.panels.queued
     }
 
-    // 切页由 set_ui 换作用域。其他作用域变化来自失焦、换代或会话边界。
+    // set_ui changes scope on navigation. Other changes indicate focus loss, generation change or a session boundary.
     pub(super) fn page(&mut self, ui: Ui) {
         self.panels.reset();
         if self.ui.panel == Panel::Frontier {
@@ -98,8 +98,8 @@ impl Panels {
 }
 
 impl Controls {
-    /// winit 和虚拟驱动共用。领域页键盘由控制器解析，指针仍只交给界面。
-    /// 合成按下不得进入控制器，释放则始终送达。
+    /// Share routing between winit and virtual drivers. Controller handles panel keys and only UI handles the pointer.
+    /// Keep synthetic presses out of Controller and always forward releases.
     pub fn translated(
         &mut self,
         event: Event<'_>,
@@ -126,7 +126,7 @@ impl Controls {
 impl Status {
     pub(crate) fn panel_intent<'a>(&mut self, intent: Intent<'a>) -> Option<Intent<'a>> {
         if !self.focused {
-            // Controller::focus 会同步关闭容器，不能把失焦产生的 Close 延至恢复后。
+            // Controller::focus closes containers immediately. Never defer Close until focus returns.
             return None;
         }
         let panel = self.world.ui.panel;
@@ -161,7 +161,7 @@ impl Status {
                 Command::StartCommand => Panel::Journal,
                 _ => return None,
             };
-            // set_ui 到首次 begin 之间还没有制作控件，只保留离页意图。
+            // Before the first begin after set_ui there are no craft controls. Keep only navigation intent.
             if !handled {
                 panels.early_leave = Some((scope, next));
             }
@@ -172,11 +172,11 @@ impl Status {
             if other.command == Command::Interact && other.inventory.is_none() {
                 return None;
             }
-            // 离线漫游没有可操作的格子。
+            // Offline roaming has no actionable slots.
             return (!inventory::owns(panel) || other.command == Command::StartCommand)
                 .then_some(other);
         }
-        // Tab 释放捕获后才产生意图，用新作用域保护本批，不让后续点击穿透。
+        // Tab creates intent after releasing capture. Guard this batch with the new scope to prevent click-through.
         self.world.scope = Some(scope);
         panels.queued = true;
         None
@@ -359,7 +359,7 @@ impl Status {
         }
         if let Some((scope, how)) = journal {
             output.ui = self.world.hud.open(frame, scope, how);
-            // HUD 在首次绘制记录时发声。
+            // The HUD plays the sound when first drawing the entry.
             output.cue = None;
         }
         if let Some(ui) = output.ui {

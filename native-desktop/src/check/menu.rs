@@ -1,4 +1,4 @@
-//! 无参数菜单验收。仅 window-check 编译此模块，沿用离线验收的窗口和回读。
+//! No-argument menu validation under window-check. Share offline window and readback handling.
 pub(super) mod input;
 mod route;
 #[cfg(test)]
@@ -35,7 +35,7 @@ pub(super) fn run_id(run: &Path) -> Result<()> {
         .file_name()
         .and_then(|name| name.to_str())
         .and_then(|name| name.strip_prefix("r10-native-"))
-        .context("需要本轮验收目录")?;
+        .context("Current check directory required")?;
     ensure!(id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     Ok(())
 }
@@ -56,7 +56,7 @@ pub(super) fn startup(user: &Path) -> Result<Startup> {
 
 fn verify(out: &Path) -> Result<()> {
     isolation::verify()?;
-    let run = out.parent().context("缺少运行目录")?;
+    let run = out.parent().context("Missing run directory")?;
     run_id(run)?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -65,9 +65,14 @@ fn verify(out: &Path) -> Result<()> {
     ensure!(run.parent() == Some(repo.join("target").as_path()) && out == run.join("out"));
     ensure!(out.canonicalize()? == out && user.canonicalize()? == user && user.is_dir());
     let same = |key: &str, expected: &Path| -> Result<()> {
-        let path = PathBuf::from(env::var_os(key).context("缺少隔离变量")?);
+        let path = PathBuf::from(env::var_os(key).context("Missing isolation variable")?);
         ensure!(path.is_absolute() && path.file_name() == expected.file_name());
-        ensure!(path.parent().context("缺少父目录")?.canonicalize()? == expected.parent().unwrap());
+        ensure!(
+            path.parent()
+                .context("Missing parent directory")?
+                .canonicalize()?
+                == expected.parent().unwrap()
+        );
         Ok(())
     };
     same("EXA_R10_WINDOW_CHECK", out)?;
@@ -90,7 +95,10 @@ fn verify(out: &Path) -> Result<()> {
     ] {
         same(key, &user.join(file))?;
         if file != "settings.cfg" {
-            ensure!(!user.join(file).try_exists()?, "意外访问世界或身份文件");
+            ensure!(
+                !user.join(file).try_exists()?,
+                "Unexpected access to world or identity files"
+            );
         }
     }
     ensure!(env::var("EXA_R10_NATIVE_MENU")? == "1");
@@ -110,7 +118,10 @@ impl Driver {
     pub fn open(out: &Path) -> Result<Self> {
         verify(out)?;
         let user = out.parent().unwrap().join("user");
-        ensure!(fs::read_dir(&user)?.next().is_none(), "需要全新用户目录");
+        ensure!(
+            fs::read_dir(&user)?.next().is_none(),
+            "Fresh user directory required"
+        );
         Ok(Self {
             startup: startup(&user)?,
             route: Route::default(),
@@ -147,7 +158,7 @@ impl Driver {
 }
 
 impl Check {
-    /// queue.present 和可选回读成功后才调用。先核动作，走生产派发，再排下一批输入。
+    /// Call after successful presentation and optional readback. Check actions, dispatch normally and schedule the next input.
     pub fn menu_presented(
         &mut self,
         window: &Window,
@@ -160,7 +171,7 @@ impl Check {
         offline(c)?;
         ensure!(ui.menu_drawn && frame.flow == Flow::Home && frame.solid == 0);
         ensure!(window.inner_size() == PhysicalSize::new(frame.size[0], frame.size[1]));
-        let driver = self.menu.as_ref().context("缺少菜单驱动")?;
+        let driver = self.menu.as_ref().context("Missing menu driver")?;
         let stage = driver.route.stage;
         let action = driver
             .route
@@ -175,7 +186,7 @@ impl Check {
         }
         let layout = ui.layout;
         let dpi = window.scale_factor();
-        let seconds = frame.landscape_seconds.context("缺少河谷绘制")?;
+        let seconds = frame.landscape_seconds.context("Missing valley draw")?;
         let f = c.game.frame();
         let menu = &c.ui.menu;
         self.log(json!({

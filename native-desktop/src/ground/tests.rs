@@ -15,11 +15,11 @@ struct NoPointer;
 
 impl Pointer for NoPointer {
     fn grab(&self) -> Result<(), String> {
-        panic!("不得捕获鼠标")
+        panic!("Must not capture the mouse")
     }
 
     fn restore(&self) -> Result<(), String> {
-        panic!("不得操作系统光标")
+        panic!("Must not modify the system cursor")
     }
 }
 
@@ -49,7 +49,7 @@ fn tick(controls: &mut Controls, scene: &mut GroundScene, now: Instant) -> Work 
     scene.tick(&controls.game.frame(), now)
 }
 
-// 仅模拟设备版本和返回计数。核对送入渲染器的时间和差分，不模拟单件出生相位。
+// Simulate device revisions and counts only. Check renderer time and deltas independently of individual spawn phase.
 fn draw(scene: &mut GroundScene, device: &mut Option<Revision>, v6: bool) -> Result<usize> {
     let seconds = scene.seconds();
     scene.upload(true, |ground, enabled, uploaded_at| {
@@ -65,7 +65,7 @@ fn draw(scene: &mut GroundScene, device: &mut Option<Revision>, v6: bool) -> Res
         let writes = match ground.changes_since(*device).drops {
             Drops::Keep => 0,
             Drops::Replace => ground.len(),
-            Drops::Patch(_) => panic!("漫游没有分页移除"),
+            Drops::Patch(_) => panic!("Roaming does not evict pages"),
         };
         *device = Some(ground.revision());
         Ok(ItemUploads {
@@ -104,7 +104,9 @@ fn demo_reuses_projection_and_keeps_world_motion_behind_pause() -> Result<()> {
         assert!(controls.ui.menu.visible());
         let skipped = start + Duration::from_millis(1200);
         tick(&mut controls, &mut scene, skipped);
-        scene.upload(false, |_, _, _| panic!("跳绘时不能写队列"))?;
+        scene.upload(false, |_, _, _| {
+            panic!("Skipped draws must not write to the queue")
+        })?;
         assert!(scene.stats().is_none());
         for (ms, seconds) in [(1500, 1.5), (1100, 1.5), (3000, 3.)] {
             let now = start + Duration::from_millis(ms);
@@ -124,7 +126,7 @@ fn demo_reuses_projection_and_keeps_world_motion_behind_pause() -> Result<()> {
             assert!(g.changes_since(device).replace_remains);
             Ok(ItemUploads::default())
         })?;
-        scene.upload(true, |_, _, _| panic!("同帧重复清空"))?;
+        scene.upload(true, |_, _, _| panic!("Cleared twice in one frame"))?;
         scene.record(ItemDraws::default())?;
         assert_eq!(scene.stats().unwrap().1.calls, 0);
     }
@@ -152,12 +154,14 @@ fn skipped_sessions_and_recreated_device_require_full_handoff() -> Result<()> {
         Ok(ItemUploads::default())
     })?;
     assert!(scene.stats().is_none());
-    // 最小化期间再次直接切换世界，ID 和坐标相同，不能复用旧设备版本。
+    // Switch worlds again while minimized. Matching IDs and positions must not allow reusing the old device version.
     for n in [3, 4] {
         let _ = controls.game.start(&startup, Launch::Demo)?;
         let now = start + Duration::from_secs(n);
         assert_eq!(tick(&mut controls, &mut scene, now).built, 1);
-        scene.upload(false, |_, _, _| panic!("跳绘不应排入写操作"))?;
+        scene.upload(false, |_, _, _| {
+            panic!("Skipped draws must not enqueue writes")
+        })?;
         assert!(scene.record(ItemDraws::default()).is_err());
     }
     assert_eq!(draw(&mut scene, &mut device, true)?, 1);
@@ -175,7 +179,9 @@ fn skipped_sessions_and_recreated_device_require_full_handoff() -> Result<()> {
     assert!(scene.stats().is_none());
 
     tick(&mut controls, &mut scene, start + Duration::from_secs(6));
-    let failed = scene.upload(true, |_, _, _| anyhow::bail!("模拟写入中断"));
+    let failed = scene.upload(true, |_, _, _| {
+        anyhow::bail!("Simulated write interruption")
+    });
     assert!(failed.is_err());
     assert!(scene.record(ItemDraws::default()).is_err());
     assert!(scene

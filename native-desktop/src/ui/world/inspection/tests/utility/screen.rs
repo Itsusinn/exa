@@ -1,4 +1,4 @@
-//! 虚拟键鼠和 CPU 布局。交接每个有效帧，不创建窗口或图形设备。
+//! Use virtual input and CPU layout. Hand off every valid frame without a window or graphics device.
 use super::*;
 use crate::keys::Keys;
 use std::{
@@ -71,7 +71,10 @@ impl Screen {
                 return;
             }
             let f = self.c.game.frame();
-            assert!(f.connected && Instant::now() < until, "等待 {name} 超时");
+            assert!(
+                f.connected && Instant::now() < until,
+                "Timeout waiting for {name}"
+            );
             thread::sleep(Duration::from_millis(15));
         }
     }
@@ -157,10 +160,10 @@ impl Screen {
         assert_eq!(self.c.game.capture(), Capture::Free);
         assert_eq!(self.c.game.inspection_target().unwrap().id, id);
         self.find("设备检查");
-        eprintln!("虚拟 E 检查设备 #{id}，布局 {w} × {h}");
+        eprintln!("Virtual E inspection of device #{id}, layout {w} x {h}");
     }
 
-    // 只点裁剪区内的真实字形中心。先回页首，避免在长列表末尾漏掉上方按钮。
+    // Click actual glyph centers inside the clip. Return to the top first to reach buttons above long lists.
     pub fn find(&mut self, name: &str) -> egui::Pos2 {
         for i in 0..25 {
             let (out, request) = self.layout();
@@ -184,7 +187,7 @@ impl Screen {
             }
             self.tap(if i < 10 { Key::PageUp } else { Key::PageDown });
         }
-        panic!("检查页中未找到可见的 {name}");
+        panic!("No visible {name} in inspection page");
     }
 
     fn hover(&mut self, name: &str) {
@@ -194,7 +197,7 @@ impl Screen {
     }
 
     fn release_frame(&mut self, name: &str) -> (Output, Option<Request>) {
-        eprintln!("点击 {name}");
+        eprintln!("Click {name}");
         self.hover(name);
         self.button(ElementState::Pressed);
         self.frame();
@@ -204,13 +207,16 @@ impl Screen {
 
     pub fn expand_details(&mut self) {
         let (out, request) = self.release_frame("展开详情");
-        assert!(request.is_none(), "展开详情只改变本地检查页");
+        assert!(
+            request.is_none(),
+            "Expanding details changes only the local inspection page"
+        );
         self.finish(out, request);
     }
 
     pub fn click(&mut self, name: &str) {
         let (out, request) = self.release_frame(name);
-        assert!(request.is_some(), "未命中 {name}");
+        assert!(request.is_some(), "Missed {name}");
         self.finish(out, request);
     }
 

@@ -1,4 +1,4 @@
-//! 只读同一帧的权威快照、背包与检查回执。设备身份不以预览代替。
+//! Read authoritative snapshots, inventory and inspection receipts from one frame. Never substitute preview IDs.
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{
     design::Phase,
@@ -71,7 +71,7 @@ impl Sample {
         ensure!(f.flow == Flow::World && f.local_running && f.connected && !f.demo);
         ensure!(!f.seat_pending && !f.shutdown_pending && !f.local_error);
         ensure!(w.ready && !w.dead() && w.hp > 0 && w.survival.is_none());
-        let online = w.online().context("缺少在线权威状态")?;
+        let online = w.online().context("Missing online authoritative state")?;
         let source = online.source();
         ensure!(Some(source.connection) == f.frontier_source && online.allows_input());
         ensure!(source.player_id == w.player_id);
@@ -79,9 +79,9 @@ impl Sample {
             generation: f.generation,
             source: source.connection,
             player: w.player_id,
-            tick: online.tick().context("缺少权威时刻")?,
+            tick: online.tick().context("Missing authoritative timestamp")?,
             ack: w.last_ack(),
-            eye: game.camera().context("缺少眼位")?.eye,
+            eye: game.camera().context("Missing eye position")?.eye,
             position: w.authoritative_body().position,
             slot: w.inventory.selected,
             inventory: w.inventory.revision,
@@ -116,7 +116,7 @@ impl Sample {
                         "capacity_m3":m.design_capacity_m3});
                 }
                 "exa:pump" => ensure!(s.pump.replace(device).is_none()),
-                _ => anyhow::bail!("出现未请求的设备"),
+                _ => anyhow::bail!("Unexpected device"),
             }
         }
         if let Some(b) = game.industry() {

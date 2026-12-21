@@ -1,4 +1,4 @@
-//! 窗口持有一个上下文和一份设置原文，切换场景时保留两者及绘制器的字形图集。
+//! Keep the window context, original settings text and painter glyph atlas across scene changes.
 use super::{input::Input, platform::Platform, world::World};
 use crate::sound::Sound;
 use exa_native_client::{
@@ -64,7 +64,7 @@ impl Status {
             menu_visible: self.menu.visible(),
             gi_ready: false,
         };
-        // 保留同帧投影给后续画面使用，不重复更新时钟和地表。
+        // Reuse this frame's projection without updating the clock or surface again.
         self.sound.present(
             game,
             options,
@@ -128,7 +128,7 @@ impl Status {
             self.input = Input::default();
             self.blocked = true;
         } else if self.blocked {
-            // egui 会临时将预编辑串放进文本框。无焦点时菜单忽略输入，恢复后再撤销。
+            // egui temporarily inserts preedit text. Undo it on focus regain because unfocused menus ignore input.
             self.input.cancel_preedit();
         }
         self.focused = focused;

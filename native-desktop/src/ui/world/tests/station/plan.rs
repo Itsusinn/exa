@@ -1,4 +1,4 @@
-//! 对照 R7 utility_construction.gd。所有预期独立于本次登录下发的配方。
+//! Match R7 utility_construction.gd independently of the recipes received at login.
 pub const WOOD: &str = "exa:wood";
 pub const STONE: &str = "exa:stone";
 pub const IRON: &str = "exa:iron_ore";
@@ -29,7 +29,7 @@ pub const BAR: [&str; 9] = [
     INTAKE, HAMMER, GENERATOR, TANK, PIPE, VALVE, CABLE, PUMP, PURIFIER,
 ];
 
-// 配方、有效步数、锤损耗、净变化（首项为主产物）。
+// Recipe, effective steps, hammer wear and net changes with the primary output first.
 pub type Job = (&'static str, u16, u32, &'static [(&'static str, i32)]);
 const BOARD: Job = ("plank_from_oak_log", 60, 0, &[(PLANK, 4), (WOOD, -1)]);
 const VESSEL: Job = (
@@ -98,7 +98,7 @@ pub const JOBS: [Job; 15] = [
     ),
 ];
 
-// X、Z、快捷栏下标、相邻电缆数（-1 无电力提示）、预览接触面。
+// X, Z, hotbar index, adjacent cables (-1 for no power hint) and preview contact face.
 pub const PLAN: [(i32, i32, usize, i8, u8); 15] = [
     (27, 40, 3, -1, 0),
     (29, 40, 7, 0, 0),

@@ -45,7 +45,7 @@ pub(crate) fn audible(sound: &mut Sound) -> bool {
         .unwrap()
         .memory
         .as_mut()
-        .expect("测试打开了设备")
+        .expect("Test opened a device")
         .render(&mut pcm, 2, |v| v);
     pcm.iter().any(|v| v.abs() > 0.)
 }
@@ -123,7 +123,7 @@ fn real_click_duration_and_resampling_survive_delivery() {
         let mut out = vec![1.; n * 2];
         reader.render(&mut out, 2, |v| v);
         assert_eq!(out, pcm.as_flattened());
-        // 包络尾部量化为零，按相同时间位置与原始采样率下的波形对照。
+        // The envelope tail quantizes to zero. Compare the waveform at matching times at the original sample rate.
         let mut source = Mixer::load(assets(None), 22_050, 1).unwrap();
         source.configure(true, 0., true);
         assert!(source.cue(Cue::Click, 0));
@@ -135,7 +135,7 @@ fn real_click_duration_and_resampling_survive_delivery() {
             let j = t as usize;
             let expected =
                 reference[j][0] + (reference[j + 1][0] - reference[j][0]) * t.fract() as f32;
-            assert!((frame[0] - expected).abs() < 1e-6, "{rate} Hz 第 {i} 帧");
+            assert!((frame[0] - expected).abs() < 1e-6, "{rate} Hz frame {i}");
         }
     }
 }

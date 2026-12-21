@@ -1,4 +1,4 @@
-//! 只有成功呈现的帧才能结算一次界面操作。这里不推进模拟或创建窗口。
+//! Only successful presentation commits a UI action once. This code neither advances simulation nor creates windows.
 use crate::{controls::Controls, keys::Keys};
 use exa_desktop::Pointer;
 use exa_native_client::{audio::Cue, input::Mode, Flow};
@@ -6,7 +6,7 @@ use exa_native_ui::{Action, Output};
 use winit::{event::WindowEvent, window::Window};
 
 impl Controls {
-    /// 系统和虚拟事件共用此入口。即使菜单消费了按下，也向控制器投递释放。
+    /// System and virtual events share this entry. Forward releases even when the menu consumed the press.
     pub fn route(
         &mut self,
         event: &WindowEvent,
@@ -34,7 +34,7 @@ impl Controls {
         }
     }
 
-    /// 返回是否已请求退出。先处理取消，再计入当帧，避免恰逢第二帧启动已取消的连接。
+    /// Return whether exit was requested. Cancel before counting the frame to prevent a cancelled connection on frame two.
     pub fn finish_ui(
         &mut self,
         output: Output,

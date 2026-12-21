@@ -1,4 +1,4 @@
-//! 时间线只记当帧已发布的事实。停机后保存本次成品数，领取不再增加产量。
+//! Record only published facts. Freeze production totals on shutdown so claims cannot increase output.
 use super::super::plan::*;
 use super::{copy::Copy, *};
 use exa_native_client::utility::UtilityInventory;
@@ -45,19 +45,25 @@ impl Balance {
     pub fn read(g: &Controller) -> Result<Self> {
         let map = &g.frame().world.terrain.equipment;
         let liters = |id| -> Result<f64> {
-            match map.get(&id).context("缺常压罐")?.contents.as_slice() {
+            match map
+                .get(&id)
+                .context("Missing atmospheric tank")?
+                .contents
+                .as_slice()
+            {
                 [] => Ok(0.),
                 [a] if a.material == "icheme:water" && a.moles > 0. => Ok(a.moles * 0.01801528),
-                _ => anyhow::bail!("罐内物料异常"),
+                _ => anyhow::bail!("Unexpected tank contents"),
             }
         };
-        let Some(UtilityInventory::Fuel(fuel)) = map.get(&15).context("缺发电机")?.utility
+        let Some(UtilityInventory::Fuel(fuel)) = map.get(&15).context("Missing generator")?.utility
         else {
-            anyhow::bail!("缺燃料读数")
+            anyhow::bail!("Missing fuel reading")
         };
-        let Some(UtilityInventory::DrinkingWater(stock)) = map.get(&8).context("缺净水器")?.utility
+        let Some(UtilityInventory::DrinkingWater(stock)) =
+            map.get(&8).context("Missing purifier")?.utility
         else {
-            anyhow::bail!("缺成品读数")
+            anyhow::bail!("Missing product reading")
         };
         Ok(Self {
             left: liters(1)?,
@@ -86,7 +92,7 @@ impl Balance {
         };
         let paid = loaded
             .checked_sub(self.fuel + n * 200_000 + u64::from(produced) * 300_000)
-            .context("燃料不足以支付取水与制水")?;
+            .context("Insufficient fuel for intake and purification")?;
         let work = (self.right + 0.5 * f64::from(produced)) * 50_000.;
         if work == 0. {
             ensure!(paid == 0);
@@ -174,7 +180,7 @@ impl Book {
             };
             ensure!(
                 cell.as_ref().map(|a| (a.item_id.as_str(), a.quantity)) == expected,
-                "背包格 {slot} 不符"
+                "Inventory slot {slot} mismatch"
             );
             let mut row = json!({});
             if let Some(a) = cell {
@@ -205,9 +211,9 @@ impl Book {
     pub fn mark(&mut self, g: &Controller, label: &str) -> Result<()> {
         let f = g.frame();
         let w = f.world;
-        let s = w.survival.as_ref().context("缺生存快照")?;
+        let s = w.survival.as_ref().context("Missing survival snapshot")?;
         let n = &s.needs;
-        let o = w.online().context("缺在线来源")?;
+        let o = w.online().context("Missing online source")?;
         ensure!(f.connected && f.local_running && f.flow == Flow::World && o.allows_input());
         ensure!(
             Some(o.source().connection) == f.frontier_source
@@ -244,7 +250,7 @@ impl Book {
         }
         let slots = self.slots(g)?;
         let v = g.craft_state();
-        let owner = v.owner.context("缺制作资料")?;
+        let owner = v.owner.context("Missing crafting data")?;
         let profession = owner.progression.profession();
         ensure!(profession.is_none() && owner.active.is_none() && v.pending_id.is_none());
         ensure!(v.skills.iter().map(|s| (s.skill_name, s.xp)).eq([
@@ -321,7 +327,7 @@ impl Book {
         }
         writeln!(self.file, "{row}")?;
         self.file.flush()?;
-        eprintln!("{label} t={} {b:?} 累计 {produced}", now[1]);
+        eprintln!("{label} t={} {b:?} total {produced}", now[1]);
         self.last = Some(row);
         self.index += 1;
         self.prev = now;

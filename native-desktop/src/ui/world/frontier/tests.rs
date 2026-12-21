@@ -1,4 +1,4 @@
-//! 不创建窗口或设备。离线控制器没有私人页，真实开页和请求见单项回环。
+//! Create no window or device. Exercise private pages and requests separately on loopback.
 use super::*;
 use crate::ui::{
     tests::{Driver, Forbidden},
@@ -12,7 +12,7 @@ use winit::keyboard::Key as Logical;
 
 mod online;
 
-// winit 的 KeyEvent 有私有字段，和桌面一样先交 Input，再交控制器。
+// winit KeyEvent has private fields. Route through Input and then Controller as on desktop.
 fn v(d: &mut Driver) {
     let c = &mut d.controls;
     for edge in [Edge::Press, Edge::Release] {
@@ -65,7 +65,7 @@ fn demo_does_not_offer_or_open_a_private_page() {
 fn waiting_and_ack_keep_the_page_but_another_scope_closes_it() {
     let mut d = Driver::new(&["--demo"]);
     let c = &mut d.controls;
-    // 只验证桌面生命周期，模拟等待与回执均发生在两次绘制之间。
+    // Test only the desktop lifecycle. Both waiting and receipt occur between draws.
     let mut frame = c.game.frame();
     c.ui.world.page(Frontier::ui());
     assert_eq!(c.ui.sync_world(&frame), None);
@@ -88,7 +88,7 @@ fn waiting_and_ack_keep_the_page_but_another_scope_closes_it() {
 fn lost_private_page_cannot_route_tab_or_click_into_play() {
     let mut d = Driver::new(&["--demo"]);
     let c = &mut d.controls;
-    // 只保留旧界面，下一次布局时没有在线模型可用。
+    // Keep the stale UI with no online model available for the next layout.
     c.ui.world.page(Frontier::ui());
     let effects = c.game.set_ui(Frontier::ui());
     c.apply(effects, &Forbidden);

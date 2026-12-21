@@ -16,7 +16,7 @@ struct Backend(Cell<u32>);
 impl Pointer for Backend {
     fn grab(&self) -> Result<(), String> {
         self.0.set(self.0.get() + 1);
-        Err("模拟捕获失败".into())
+        Err("Simulated capture failure".into())
     }
 
     fn restore(&self) -> Result<(), String> {

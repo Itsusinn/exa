@@ -1,4 +1,4 @@
-//! CPU 验证实际菜单与控制器。只在延迟启动期间取消，禁止打开网络和系统输入。
+//! Exercise the menu and controller on CPU. Cancel during deferred startup to avoid network and system input.
 use super::Status;
 use crate::{controls::Controls, keys::Keys};
 use exa_desktop::Pointer;
@@ -21,11 +21,11 @@ use winit::{
 };
 
 impl Status {
-    /// 仅 CPU 测试允许缺字框。保留生产主题和控件，其他初始化错误仍须失败。
+    /// Only CPU tests allow missing glyphs. Keep production themes and controls and fail on other initialization errors.
     pub(crate) fn install_for_layout_test(&mut self) {
         if let Err(error) = self.install() {
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-            eprintln!("本次仅检查交互与布局，不验收字形。{error}");
+            eprintln!("Checking interaction and layout only, glyphs unverified. {error}");
             theme::style(&self.context);
         }
     }
@@ -34,11 +34,11 @@ impl Status {
 pub(super) struct Forbidden;
 impl Pointer for Forbidden {
     fn grab(&self) -> Result<(), String> {
-        panic!("虚拟路径请求系统捕获")
+        panic!("Virtual path requested system capture")
     }
 
     fn restore(&self) -> Result<(), String> {
-        panic!("虚拟路径请求系统释放")
+        panic!("Virtual path requested system release")
     }
 }
 
@@ -98,7 +98,7 @@ impl Driver {
         let c = &mut self.controls;
         let (mut out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
         assert!(request.is_none());
-        // CPU 检查没有绘制设备，显式丢弃纹理更新，不将布局计作呈现。
+        // CPU checks discard texture updates explicitly. Layout alone does not count as presentation.
         out.full.textures_delta.clear();
         out
     }
@@ -190,10 +190,10 @@ fn settings_retry_keeps_live_value_and_respects_external_changes() {
     d.idle();
     assert_eq!(d.controls.ui.menu.focused_label(), Some("界面缩放"));
     d.controls.ui.context.on_end_pass(
-        "多遍布局",
+        "Multi-pass layout",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("重排");
+                ui.ctx().request_discard("Relayout");
             }
         }),
     );
@@ -265,7 +265,7 @@ fn virtual_ime_and_clipboard_edit_the_real_multiplayer_fields_once() {
     d.stroke(Logical::Named(NamedKey::Enter), None, plain);
     let out = d.layout();
     let Some(Action::Start(start)) = &out.action else {
-        panic!("应提交多人启动参数")
+        panic!("Expected multiplayer launch parameters")
     };
     assert_eq!(start.launch.mode, Launch::Multiplayer);
     assert_eq!(start.launch.name, "林");
@@ -292,7 +292,7 @@ fn singleplayer_modes_use_isolated_paths_and_exit_is_final() {
         );
         let out = d.layout();
         let Some(Action::Start(start)) = &out.action else {
-            panic!("应按选择启动单人世界")
+            panic!("Expected selected single-player world")
         };
         assert_eq!(start.launch.mode, mode);
         assert_eq!(start.paths, d.start.paths);
@@ -430,7 +430,7 @@ fn dpi_conversion_uses_the_frame_size_and_drops_stale_input_on_blur() {
 #[test]
 fn clipboard_requires_focus_editing_and_an_explicit_shortcut() {
     let mut d = Driver::new(&[]);
-    // 模拟普通平台，系统后端在测试构建中一经调用就失败。
+    // Emulate a regular platform. Backend calls fail immediately in test builds.
     d.controls.ui.platform = super::platform::Platform::new(Mode::Native);
     let try_clipboard = |driver: &mut Driver| {
         for key in ["c", "x", "v"] {

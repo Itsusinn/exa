@@ -1,4 +1,4 @@
-//! 只用真实控制器和桌面路由。离线检查拒绝与失效，成功操作由独立沙盒覆盖。
+//! Use the real controller and desktop routing. Test rejection and invalidation offline and success in the sandbox.
 use super::*;
 use crate::ui::{
     tests::{Driver, Forbidden},
@@ -10,7 +10,7 @@ use winit::keyboard::{Key as Logical, ModifiersState, NamedKey};
 mod online;
 
 fn key(d: &mut Driver, key: Key, shift: bool, synthetic: bool) {
-    // winit 的 KeyEvent 含私有字段，按普通入口顺序交给文本服务和物理键路由。
+    // winit KeyEvent has private fields. Route to text services and physical keys in normal desktop order.
     let logical = match key {
         Key::J => Logical::Character("j".into()),
         Key::F6 => Logical::Named(NamedKey::F6),
@@ -58,10 +58,11 @@ fn key(d: &mut Driver, key: Key, shift: bool, synthetic: bool) {
 
 fn relayout(d: &Driver) {
     d.controls.ui.context.on_end_pass(
-        "设计页重排",
+        "Design page relayout",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("检查多遍布局只提交一次");
+                ui.ctx()
+                    .request_discard("Check multi-pass layout commits once");
             }
         }),
     );
@@ -100,7 +101,7 @@ fn demo_rejects_design_and_inventory_owns_the_batch() {
 fn absent_design_rejects_late_layout_and_releases_the_modal() {
     let mut d = Driver::new(&["--demo"]);
     relayout(&d);
-    // 只设置桌面遗留面板。真实离线控制器没有设计，界面须交还关闭请求。
+    // Keep only the stale desktop panel. With no offline design the UI must request closure.
     d.controls.ui.world.page(Ui {
         panel: Panel::Design,
         focus: Focus::Control,
@@ -110,9 +111,9 @@ fn absent_design_rejects_late_layout_and_releases_the_modal() {
     assert!(first.consumed && first.cue.is_none());
     let (second, next) = draft(&mut d);
     let Some(Request::Design(old)) = old else {
-        panic!("设计不可用，应产生收页请求")
+        panic!("Unavailable design should request page close")
     };
-    // 单独检查过期派发，避免后续 sync_panel 对缺失的设计执行正常收页。
+    // Test stale dispatch before sync_panel closes the missing design normally.
     let c = &mut d.controls;
     assert_eq!(c.ui.dispatch_design(&mut c.game, *old), Effects::default());
     assert_eq!(c.ui.world.ui.panel, Panel::Design);

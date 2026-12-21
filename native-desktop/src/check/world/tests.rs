@@ -1,4 +1,4 @@
-//! 只做 CPU 布局及验收条件反例。遇到第一笔生存启动操作立即截住，绝不派发。
+//! CPU layout and negative cases only. Intercept the first survival launch before dispatch.
 use super::*;
 use crate::ui::Status;
 use exa_desktop::Scene;

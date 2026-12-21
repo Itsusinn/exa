@@ -1,4 +1,4 @@
-//! 默认种子沙盒，复用实窗输入与选址。只核对 CPU 字形投影，不验证像素、深度或菜单遮挡。
+//! Reuse window inputs and site selection in the default sandbox. Verify CPU projection only, excluding pixels, depth and menu occlusion.
 use super::super::input::Batch;
 use super::*;
 use exa_native_renderer::{
@@ -36,7 +36,7 @@ impl Sandbox {
         let p = self
             .layout()
             .pixel(label)
-            .with_context(|| format!("找不到 {label}"))?;
+            .with_context(|| format!("Could not find {label}"))?;
         self.send(Batch::Hover(label, p))?;
         self.send(Batch::Down(label, p))?;
         self.send(Batch::Up(label))
@@ -62,7 +62,7 @@ impl Sandbox {
 
     fn select(&mut self, i: usize) -> Result<()> {
         self.click("视角")?;
-        let slot = Sample::read(&self.0.game)?.slots[i].context("缺少设备")?;
+        let slot = Sample::read(&self.0.game)?.slots[i].context("Missing device")?;
         self.send(Batch::Key(Key::Digit(slot + 1)))?;
         self.wait(|g| g.industry().is_some_and(|b| b.slot() == slot))
     }
@@ -132,9 +132,9 @@ impl Sandbox {
                         z as i32 + dz,
                     ]) != 0
                 })
-                .context("未见地表")?
+                .context("No surface found")?
                 + 1;
-            eprintln!("附近非空气格顶面 dx={dx} dz={dz} dy={h}");
+            eprintln!("Top of nearby non-air cell dx={dx} dz={dz} dy={h}");
         }
         Ok(())
     }
@@ -143,7 +143,7 @@ impl Sandbox {
         self.find(0, true)?;
         let tank = self.place(0)?;
         let before = Sample::read(&self.0.game)?;
-        let slot = before.slots[2].context("缺少塔体")?;
+        let slot = before.slots[2].context("Missing column")?;
         self.send(Batch::Key(Key::Digit(slot + 1)))?;
         self.wait(|g| {
             Sample::read(g).is_ok_and(|s| {
@@ -181,7 +181,7 @@ impl Sandbox {
             Sample::read(g).is_ok_and(|s| s.confirmed && s.pump.is_some_and(|p| p.started(pump)))
         })?;
         let s = Sample::read(&self.0.game)?;
-        eprintln!("泵回执 {:?} confirmed {}", s.pump, s.confirmed);
+        eprintln!("Pump receipt {:?} confirmed {}", s.pump, s.confirmed);
         ensure!(s.tank == Some(tank));
         self.send(Batch::Key(Key::Escape))?;
         self.click("视角")?;
@@ -211,7 +211,8 @@ impl Sandbox {
                 eprintln!("preview {i} {blocked} {origin:?}");
                 return Ok(origin);
             }
-            let point = route::candidate(i, blocked, s.position, index).context("候选耗尽")?;
+            let point =
+                route::candidate(i, blocked, s.position, index).context("No candidates left")?;
             eprintln!("ray {point:?}");
             self.send(Batch::Aim(point))?;
         }
@@ -239,7 +240,7 @@ impl Sandbox {
             .rows(d)?
             .into_iter()
             .find(|r| r.role == fittings::Role::Quantity)
-            .context("缺少液量行")?
+            .context("Missing quantity row")?
             .offset;
         let at = std::array::from_fn(|i| d.origin[i] as f32 + at[i]);
         let eye = Sample::read(&self.0.game)?.eye;
@@ -274,7 +275,7 @@ impl Sandbox {
         );
         let projection = Projection::new(self.0.game.camera().unwrap(), [1280, 800])?;
         let mut mesh = Mesh::default();
-        // 单独的字体上下文，避免额外排版推进游戏菜单的输入时钟。
+        // Use a separate font context so extra layout cannot advance the menu input clock.
         let ctx = exa_native_ui::egui::Context::default();
         exa_native_ui::theme::fonts::install_windows(&ctx)?;
         let out = ctx.run_ui(Default::default(), |ui| {
@@ -297,7 +298,7 @@ impl Sandbox {
         out.drop_without_applying_deltas();
         let bounds = Drawing::projected(&mesh)?;
         eprintln!(
-            "投影 {:?} 行 {} 边界 {bounds:?}",
+            "Projection {:?} row {} bounds {bounds:?}",
             self.0.ui.check_panel(),
             mesh.labels()
         );
@@ -317,9 +318,11 @@ impl Sandbox {
 }
 
 #[test]
-#[ignore = "需独占本机 IPv4 TLS QUIC 和全新 EXA_HOST_TEST_DIR"]
+#[ignore = "Requires exclusive local IPv4 TLS QUIC and a fresh EXA_HOST_TEST_DIR"]
 fn sandbox_sites() -> Result<()> {
-    let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").context("缺少隔离目录")?);
+    let root = PathBuf::from(
+        std::env::var_os("EXA_HOST_TEST_DIR").context("Missing isolation directory")?,
+    );
     ensure!(
         root.is_absolute()
             && root.parent().unwrap().canonicalize()?.starts_with(
@@ -345,6 +348,6 @@ fn sandbox_sites() -> Result<()> {
         f.flow == Flow::Exited && !f.connected && !f.local_running && !f.shutdown_pending
     })?;
     ensure!(start.paths.world(false).metadata()?.len() > 0);
-    eprintln!("已保存并停服");
+    eprintln!("Saved and stopped server");
     result
 }

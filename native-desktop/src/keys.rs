@@ -129,7 +129,7 @@ pub struct Keys {
     mods: Modifiers,
 }
 
-/// 预编辑和提交只交给当前文本控件，世界按键路径不再重新解释文字。
+/// Send preedit and commits only to the active text control. World keys never reinterpret text.
 #[derive(Default)]
 pub struct Composition {
     pub active: bool,

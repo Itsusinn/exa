@@ -1,4 +1,4 @@
-//! 每次只消费一帧。快照条件在请求与实际回读时各验证一次。
+//! Consume one frame at a time. Check capture conditions on both reservation and readback.
 use super::{
     authority::{Device, Sample, ITEMS},
     input::Batch,
@@ -150,7 +150,7 @@ impl Route {
         };
         ensure!(
             request == expected,
-            "意外的界面请求 {request}，预期 {expected}"
+            "Unexpected UI request {request}, expected {expected}"
         );
         Ok(match (released, action) {
             (Some("沙盒世界"), Some(Action::Start(actual))) if self.stops < 2 => {
@@ -174,10 +174,10 @@ impl Route {
                 "RequestExit"
             }
             (Some("沙盒世界" | "返回主菜单" | "退出游戏"), _) => {
-                anyhow::bail!("菜单操作不匹配")
+                anyhow::bail!("Menu action mismatch")
             }
             (_, None) => expected,
-            _ => anyhow::bail!("拒绝未请求的菜单操作"),
+            _ => anyhow::bail!("Refusing unsolicited menu action"),
         })
     }
 
@@ -204,7 +204,7 @@ impl Route {
         self.next(stage, Batch::Hover(name, pixel))
     }
 
-    // 回读前后须命中同一预览，最终只在当前帧允许放置时右击。
+    // Match the same preview across readback. Right-click only when placement is currently allowed.
     fn search_site(
         &mut self,
         i: usize,
@@ -218,7 +218,10 @@ impl Route {
         let blocked = self.saved == 2;
         if let Some(origin) = accepted(s, i, blocked).filter(|_| d.preview > 0) {
             if self.shot.is_some() {
-                ensure!(self.origin == Some(origin), "回读期间落点改变");
+                ensure!(
+                    self.origin == Some(origin),
+                    "Placement changed during readback"
+                );
             }
             self.origin = Some(origin);
             if i == 0 && !self.snapshot(if blocked { 2 } else { 3 }, frame)? {
@@ -232,16 +235,16 @@ impl Route {
             self.search = 0;
             return Ok(None);
         }
-        ensure!(self.shot.is_none(), "回读期间预览改变");
+        ensure!(self.shot.is_none(), "Preview changed during readback");
         let point = candidate(i, blocked, s.position, self.search)
-            .context("未找到可复核的预览，停止建造")?;
+            .context("No verifiable preview, stopping construction")?;
         self.search += 1;
         Ok(Some(Batch::Aim(point)))
     }
 
     fn observe(&mut self, page: &Page<'_>) -> Result<()> {
         if let Some(old) = &self.live {
-            let s = page.sample.as_ref().context("提前离开世界")?;
+            let s = page.sample.as_ref().context("Left the world early")?;
             s.follows(old)?;
             if old.tank.is_some() {
                 ensure!(s.tank == old.tank);
@@ -280,7 +283,11 @@ impl Route {
         let frame = page.frame;
         let d = page.drawing;
         ensure!(!frame.saved || page.surface_ready);
-        let s = || page.sample.as_ref().context("需要在线权威快照");
+        let s = || {
+            page.sample
+                .as_ref()
+                .context("An online authoritative snapshot is required")
+        };
         let key = Batch::Key;
         if let Some(click) = self.click.take() {
             ensure!(self.shot.is_none());
@@ -365,7 +372,7 @@ impl Route {
                     ));
                     return Ok(None);
                 }
-                // 布局入口仍可能保留上次离页的输入屏障。本帧解除也须等下一次布局。
+                // Layout entry can retain the previous panel barrier. Wait another layout even if this pass clears it.
                 if l.consumes && self.stage != CaptureChat {
                     return Ok(None);
                 }
@@ -406,7 +413,7 @@ impl Route {
                 self.next(CaptureTank, key(Key::Escape))
             }
             Select(i) => {
-                let slot = s()?.slots[i].context("快捷栏没有目标设备")?;
+                let slot = s()?.slots[i].context("Target device missing from hotbar")?;
                 self.since = s()?.tick;
                 self.next(Selected(i), key(Key::Digit(slot + 1)))
             }
@@ -463,15 +470,15 @@ impl Route {
                     return Ok(None);
                 }
                 ensure!(a.inventory == self.inventory + 1 && d.solid > 0);
-                // 邻格刷新结束后才发送下一次输入。
+                // Wait for neighbouring cells to refresh before sending further input.
                 if i == 0 {
-                    d.meter.context("储罐没有仪表")?;
+                    d.meter.context("Tank has no instrument")?;
                 }
                 if frame.scene.pending > 0 {
                     return Ok(None);
                 }
                 if i == 0 {
-                    let slot = a.slots[2].context("缺少塔体")?;
+                    let slot = a.slots[2].context("Missing column")?;
                     self.since = a.tick;
                     return self.next(MeterSlot, key(Key::Digit(slot + 1)));
                 }
@@ -490,7 +497,7 @@ impl Route {
                 );
                 ensure!(a.counts == [1, 2, 1] && a.pump.is_none() && a.column.is_null());
                 ensure!(d.devices == 1 && d.solid > 0);
-                let at = d.meter.context("储罐没有仪表")?;
+                let at = d.meter.context("Tank has no instrument")?;
                 if self.stage == MeterSlot {
                     ensure!(!frame.saved && self.shot.is_none());
                     if a.tick <= self.since || !clear_meter(a, d) {
@@ -499,7 +506,7 @@ impl Route {
                     return self.next(Meter, Batch::Aim(meter_aim(at, a.eye)));
                 }
                 ensure!(clear_meter(a, d));
-                let tank = a.tank.context("储罐消失")?;
+                let tank = a.tank.context("Tank disappeared")?;
                 ensure!(a.target == Some(tank.id) && l.meter_hint(tank.id));
                 if a.readings["liquid_m3"].is_null() || a.readings["pressure_pa"].is_null() {
                     return Ok(None);
@@ -513,14 +520,16 @@ impl Route {
             }
             Inspect => {
                 ensure!(l.panel == Panel::Inspection && l.has("liquid") && l.has("pressure"));
-                ensure!(s()?.inspecting == Some(s()?.tank.context("缺少储罐")?.id));
+                ensure!(s()?.inspecting == Some(s()?.tank.context("Missing tank")?.id));
                 if !self.snapshot(5, frame)? {
                     return Ok(None);
                 }
                 self.next(CapturePump, key(Key::Escape))
             }
             Pump => {
-                ensure!(s()?.target == Some(self.pump.context("缺少泵")?.id) && l.has("inspect"));
+                ensure!(
+                    s()?.target == Some(self.pump.context("Missing pump")?.id) && l.has("inspect")
+                );
                 self.next(Toggle, key(Key::E))
             }
             Toggle => {
@@ -532,9 +541,10 @@ impl Route {
                 if !a.confirmed {
                     return Ok(None);
                 }
-                let pump = a.pump.context("缺少新泵")?;
+                let pump = a.pump.context("Missing new pump")?;
                 ensure!(
-                    pump.started(self.pump.context("缺少原泵")?) && a.inspecting == Some(pump.id)
+                    pump.started(self.pump.context("Missing original pump")?)
+                        && a.inspecting == Some(pump.id)
                 );
                 ensure!(l.has("confirmed") && l.has("停止泵"));
                 if !self.snapshot(6, frame)? {
@@ -603,7 +613,10 @@ impl Route {
             }
             Background => self.next(
                 Pause,
-                Batch::Aim(aim_beside(d.meter.context("缺少背景仪表")?, s()?.eye)),
+                Batch::Aim(aim_beside(
+                    d.meter.context("Missing background instrument")?,
+                    s()?.eye,
+                )),
             ),
             Pause => {
                 if l.panel == Panel::None {
@@ -640,7 +653,7 @@ impl Route {
                 Ok(None)
             }
             Exit => self.click(l, "退出游戏", Done),
-            Done => anyhow::bail!("退出后仍呈现"),
+            Done => anyhow::bail!("Presented after exit"),
         }
     }
 }
@@ -650,7 +663,7 @@ pub(super) fn accepted(s: &Sample, i: usize, blocked: bool) -> Option<[i32; 3]> 
     (invalid == blocked && (blocked || site(i, s.eye, origin))).then_some(origin)
 }
 
-/// 这些是射线经过的点，不是预定落点。优先擦过凸起的侧面，再分层探查坡面。
+/// These points define rays. Graze raised sides before scanning the slope in layers.
 pub(super) fn candidate(
     i: usize,
     blocked: bool,
@@ -702,7 +715,7 @@ pub(super) fn pump_aim(origin: [i32; 3]) -> [f32; 3] {
     origin.map(|n| n as f32 + 0.5)
 }
 
-// 选择尚无设计的塔，等权威选格和上一件设备的预览都完成更新。
+// Select a column without a design. Wait for authoritative selection and previous preview replacement.
 pub(super) fn clear_meter(a: &Sample, d: &Drawing) -> bool {
     Some(a.slot) == a.slots[2]
         && a.selected == Some(ITEMS[2])
@@ -716,21 +729,21 @@ pub(super) fn meter_bounds([x, y, u, v]: [f32; 4]) -> bool {
     x > 660. && y >= 160. && u <= 1280. && v <= 380. && u - x >= 60. && v - y >= 24.
 }
 
-// 只在首次读表时压低视线，给上方生命条和下方准星、提示横幅留白。
+// Lower the first reading view to clear health bars above and the crosshair and hints below.
 pub(super) fn meter_aim(at: [f32; 3], eye: [f32; 3]) -> [f32; 3] {
     let mut point = aim_beside(at, eye);
     point[1] -= 0.29 * (at[0] - eye[0]).hypot(at[2] - eye[2]);
     point
 }
 
-// 沿视线的水平左向偏移，文字留在准星和左侧菜单右方。
+// Offset left horizontally so text stays right of the crosshair and sidebar.
 pub(super) fn aim_beside([a, b, c]: [f32; 3], [x, _, z]: [f32; 3]) -> [f32; 3] {
     let distance = (x - a).hypot(z - c);
     let scale = (0.27 * distance).clamp(0.28, 0.44) / distance;
     [a + (c - z) * scale, b, c + (x - a) * scale]
 }
 
-/// 按 3×4 罐表座的实际法向、液量行高度和眼距筛选。泵放在反方向，避免挡住回看仪表的视线。
+/// Use the 3x4 tank mount normal, quantity line height and eye distance. Place the pump opposite to preserve the return view.
 pub(super) fn site(i: usize, [x, y, z]: [f32; 3], origin: [i32; 3]) -> bool {
     let [a, b, c] = origin.map(|v| v as f32);
     if i == 1 {

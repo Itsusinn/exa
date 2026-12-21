@@ -1,4 +1,4 @@
-//! Windows 原生桌面入口。会话及固定步长调度只属于 Controller。
+//! Windows desktop entry point. Controller owns sessions and fixed-step scheduling.
 #[cfg(feature = "window-check")]
 mod check;
 mod controls;
@@ -44,7 +44,7 @@ fn main() -> Result<()> {
     let virtual_input = cfg!(feature = "window-check") || capture.is_some();
     let isolated = env::var_os("EXA_R10_DESKTOP").is_some();
     if isolated {
-        ensure!(virtual_input, "隔离桌面仅接受虚拟输入");
+        ensure!(virtual_input, "Isolated desktop accepts only virtual input");
         isolation::verify()?;
     }
     let mode = if virtual_input {
@@ -99,12 +99,12 @@ fn main() -> Result<()> {
     }
     ensure!(
         app.controls.game.frame().flow == Flow::Exited,
-        "事件循环提前退出"
+        "Event loop exited early"
     );
-    ensure!(app.capture.is_none(), "截图未完成");
+    ensure!(app.capture.is_none(), "Screenshot incomplete");
     #[cfg(feature = "window-check")]
     if let Some(check) = &mut app.check {
-        let gpu = app.gpu.as_ref().context("缺少图形设备")?;
+        let gpu = app.gpu.as_ref().context("Missing graphics device")?;
         if let Err(error) = gpu
             .poll()
             .and_then(|_| check.finish(&app.controls, gpu.count))
@@ -164,7 +164,7 @@ impl App {
             self.controls
                 .focus(window.has_focus(), &SystemPointer(&window));
         } else if self.capture.is_some() {
-            // 自动截图只设置虚拟焦点，以便世界截图包括 HUD。
+            // Automatic screenshots set only virtual focus to include the world HUD.
             self.controls.focus(true, &SystemPointer(&window));
         }
         Ok(())
@@ -185,7 +185,7 @@ impl App {
     }
 
     fn fail(&mut self, error: anyhow::Error) {
-        eprintln!("exa 运行失败 {error:#}");
+        eprintln!("exa failed: {error:#}");
         if let Some(gpu) = &mut self.gpu {
             gpu.reset(&mut self.controls.game, &mut self.ground);
         }
@@ -216,13 +216,13 @@ impl App {
         if let Some(check) = self.check.as_mut().filter(|check| check.is_world()) {
             #[cfg(windows)]
             self.first_world.presented(frame.flow);
-            let count = self.gpu.as_ref().context("缺少图形设备")?.count;
+            let count = self.gpu.as_ref().context("Missing graphics device")?.count;
             self.closing |= check.world_presented(window, &mut self.controls, &frame, ui, count)?;
             return Ok(());
         }
         #[cfg(feature = "window-check")]
         if let Some(check) = self.check.as_mut().filter(|check| check.is_menu()) {
-            let count = self.gpu.as_ref().context("缺少图形设备")?.count;
+            let count = self.gpu.as_ref().context("Missing graphics device")?.count;
             self.closing |= check.menu_presented(window, &mut self.controls, &frame, ui, count)?;
             return Ok(());
         }
@@ -238,7 +238,7 @@ impl App {
         );
         #[cfg(feature = "window-check")]
         if let Some(check) = &mut self.check {
-            let count = self.gpu.as_ref().context("缺少图形设备")?.count;
+            let count = self.gpu.as_ref().context("Missing graphics device")?.count;
             if check.presented(window, &mut self.controls, &frame, count)? {
                 self.close();
             }
@@ -247,7 +247,7 @@ impl App {
         if let Some(capture) = &self.capture {
             if frame.saved {
                 eprintln!(
-                    "截图 {:?}，实体地形绘制 {} 次，近区 {:?}",
+                    "Screenshot {:?}, solid terrain draws {}, near terrain {:?}",
                     frame.size, frame.solid, frame.scene
                 );
                 self.capture = None;
@@ -287,7 +287,7 @@ impl App {
         let f = self.controls.game.frame();
         self.ground.tick(&f, now);
         if self.error.is_none() {
-            let gpu = self.gpu.as_mut().context("缺少图形设备")?;
+            let gpu = self.gpu.as_mut().context("Missing graphics device")?;
             gpu.update_ground(&mut self.ground, false)?;
         }
         let world = shutdown(f.flow, self.closing, f.local_error);
@@ -330,18 +330,18 @@ impl App {
             isolation::verify()?;
         }
         if self.capture.is_some() {
-            ensure!(now < self.deadline, "等待截图超过 120 秒");
+            ensure!(now < self.deadline, "Screenshot wait exceeded 120 seconds");
             if f.flow == Flow::Home && self.capture.as_ref().is_some_and(|c| c.wait_for_world) {
-                anyhow::bail!("世界未就绪 {}", f.status);
+                anyhow::bail!("World not ready: {}", f.status);
             }
         }
         #[cfg(feature = "window-check")]
         if let Some(check) = &self.check {
-            ensure!(now < check.deadline, "窗口验收超时");
+            ensure!(now < check.deadline, "Window check timed out");
         }
         let size = [size.width, size.height];
         let shot = self.shot(size);
-        let gpu = self.gpu.as_mut().context("缺少图形设备")?;
+        let gpu = self.gpu.as_mut().context("Missing graphics device")?;
         gpu.poll()?;
         if drawable {
             #[cfg(windows)]
@@ -391,7 +391,7 @@ impl App {
             WindowEvent::CloseRequested => self.close(),
             WindowEvent::Destroyed => {
                 if self.controls.game.frame().flow != Flow::Exited {
-                    anyhow::bail!("窗口意外销毁");
+                    anyhow::bail!("Window destroyed unexpectedly");
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {

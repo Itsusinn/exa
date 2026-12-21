@@ -1,4 +1,4 @@
-//! 窗口调度与光标所有权。默认构建不链接窗口和 GPU。
+//! Window scheduling and cursor ownership. Default builds link neither window nor GPU support.
 use exa_native_client::{
     input::{Cursor, Mode},
     Flow,
@@ -18,7 +18,7 @@ impl Clock {
         }
     }
 
-    /// 重绘和定时唤醒可能落在同一轮。只消费一次真实间隔，不在窗口层补步。
+    /// Redraw and timer wakeups can coincide. Consume elapsed time once and leave catch-up to the controller.
     pub fn advance(&mut self, now: Instant, drawable: bool) -> Option<f32> {
         if now < self.next {
             return None;
@@ -40,7 +40,7 @@ pub trait Pointer {
     fn restore(&self) -> Result<(), String>;
 }
 
-/// 虚拟模式在调用后端前阻断请求和释放。迟到的释放不得解除后一次捕获。
+/// Block virtual requests and releases before calling the backend. Ignore releases from previous captures.
 pub struct Owner {
     mode: Mode,
     held: Option<u64>,
@@ -53,17 +53,17 @@ impl Owner {
 
     pub fn apply(&mut self, cursor: Cursor, pointer: &impl Pointer) -> Result<(), String> {
         if self.mode == Mode::Virtual {
-            return Err("虚拟输入拒绝系统光标请求".into());
+            return Err("Virtual input rejected system cursor request".into());
         }
         match cursor {
             Cursor::Request(id) => {
                 if self.held.is_some() {
-                    return Err("上次光标捕获尚未释放".into());
+                    return Err("Previous cursor capture has not been released".into());
                 }
                 self.held = Some(id);
                 if let Err(error) = pointer.grab() {
                     self.release(pointer)
-                        .map_err(|e| format!("{error}，恢复失败 {e}"))?;
+                        .map_err(|e| format!("{error}, restoration failed: {e}"))?;
                     return Err(error);
                 }
             }

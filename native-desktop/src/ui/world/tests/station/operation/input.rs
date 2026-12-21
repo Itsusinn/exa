@@ -1,4 +1,4 @@
-//! 检查页沿用建站驱动的完整字形与连续同点检查，翻页另送 egui 键盘事件。
+//! Reuse construction checks for full glyphs and stable hit points. Send egui key events separately for paging.
 use super::*;
 use exa_native_client::{
     input::{Capture, Edge},
@@ -26,13 +26,13 @@ impl Run {
 
     pub(super) fn select_bar(&mut self, i: u8) -> Result<()> {
         self.tap(Key::Digit(i + 1))?;
-        self.wait("选中快捷栏", |g| {
+        self.wait("Select hotbar slot", |g| {
             g.frame().world.inventory.selected == i
         })
     }
 
     pub(super) fn aim_at(&mut self, p: [f32; 3]) -> Result<()> {
-        let eye = self.c.game.camera().context("缺相机")?.eye;
+        let eye = self.c.game.camera().context("Missing camera")?.eye;
         let [x, y, z]: [f32; 3] = std::array::from_fn(|i| p[i] - eye[i]);
         self.look(x.atan2(-z), y.atan2(x.hypot(z)))?;
         self.frame()?;
@@ -49,7 +49,7 @@ impl Run {
             .terrain
             .equipment
             .get(&id)
-            .context("缺目标")?
+            .context("Missing target")?
             .origin;
         self.aim_at([
             x as f32 + 0.5,
@@ -62,7 +62,7 @@ impl Run {
                 .industry()
                 .and_then(|b| b.target)
                 .is_some_and(|d| d.id == id),
-            "准星未命中 #{id}"
+            "Crosshair missed #{id}"
         );
         Ok(())
     }
@@ -123,11 +123,15 @@ impl Run {
             }
             self.page(step < 10)?;
         }
-        anyhow::bail!("检查页未显示完整文字 {label}")
+        anyhow::bail!("Incomplete inspection text: {label}")
     }
 
     pub(super) fn click_device(&mut self, id: u64, label: &str) -> Result<()> {
-        let t = self.c.game.inspection_target().context("检查页已关闭")?;
+        let t = self
+            .c
+            .game
+            .inspection_target()
+            .context("Inspection page closed")?;
         ensure!(t.id == id);
         self.visible(label, true)?;
         ensure!(self.c.game.inspection_target() == Some(t));
@@ -148,9 +152,9 @@ impl Run {
             .world
             .online()
             .and_then(|o| o.tick())
-            .context("缺时刻")?
+            .context("Missing tick")?
             + 7;
-        self.wait("设备编辑间隔", |g| {
+        self.wait("Device edit interval", |g| {
             g.frame()
                 .world
                 .online()
@@ -160,23 +164,27 @@ impl Run {
     }
 
     pub(super) fn submit(&mut self, id: u64, label: &str, request_id: u64) -> Result<()> {
-        let before = self.c.game.inspection_target().context("缺检查目标")?;
+        let before = self
+            .c
+            .game
+            .inspection_target()
+            .context("Missing inspection target")?;
         self.click_device(id, label)?;
         ensure!(self.c.game.utility_status() == &UtilityStatus::Pending { id, request_id });
-        self.wait("本人设备回执", |g| {
+        self.wait("Local device receipt", |g| {
             !matches!(g.utility_status(), UtilityStatus::Pending { .. })
         })?;
         let UtilityStatus::Finished(r) = self.c.game.utility_status() else {
-            anyhow::bail!("缺本人设备回执")
+            anyhow::bail!("Missing local device receipt")
         };
         ensure!(r.success && r.id == id && r.request_id == request_id && !r.message.is_empty());
-        self.wait("设备修订", |g| {
+        self.wait("Device revision", |g| {
             g.inspection_target().is_some_and(|t| {
                 t.scope == before.scope && t.id == id && t.revision > before.revision
             })
         })?;
         self.visible(&format!("上次本人请求 #{request_id} 已完成"), false)?;
-        eprintln!("本人设备请求 #{request_id} 设备 #{id} {label} 已完成");
+        eprintln!("Local device request #{request_id} completed for device #{id} {label}");
         self.cooldown()
     }
 
@@ -185,19 +193,27 @@ impl Run {
             (2, true) => ("启动泵", Change::Pump(true)),
             (3, false) => ("全关", Change::Valve(0.)),
             (3, true) => ("全开", Change::Valve(1.)),
-            _ => anyhow::bail!("意外控制"),
+            _ => anyhow::bail!("Unexpected control"),
         };
-        let old = self.c.game.inspection_target().context("缺控制目标")?;
+        let old = self
+            .c
+            .game
+            .inspection_target()
+            .context("Missing control target")?;
         self.click_device(id, label)?;
         ensure!(self
             .c
             .game
             .inspection()
             .is_some_and(|p| p.feedback == &Feedback::Sent(change.clone())));
-        self.wait("泵阀权威回读", |g| {
+        self.wait("Authoritative pump and valve readback", |g| {
             g.inspection().is_some_and(|p| !p.busy())
         })?;
-        let p = self.c.game.inspection().context("检查目标消失")?;
+        let p = self
+            .c
+            .game
+            .inspection()
+            .context("Inspection target disappeared")?;
         ensure!(
             p.feedback == &Feedback::Confirmed(change)
                 && p.device.id == id

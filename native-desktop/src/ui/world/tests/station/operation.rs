@@ -1,4 +1,4 @@
-//! M8j2 生存站运行。仅通过虚拟输入操作，停服后另行调用原 F1c 审计。
+//! M8j2 survival station operation. Use virtual input and run the original F1c audit separately after shutdown.
 use super::{Flow, Forbidden, Mode, Run};
 use anyhow::{ensure, Context, Result};
 use copy::Copy as StationCopy;
@@ -6,7 +6,7 @@ use exa_native_client::{input::Key, inventory::Gather, utility::UtilityStatus, C
 use record::{Balance, Book};
 use std::time::{Duration, Instant};
 
-// 只排除派生仪表。保留所有设备字段，避免只比较显示时取整后的升数。
+// Exclude only derived instruments. Keep every device field to avoid comparing rounded liters alone.
 macro_rules! facts {
     ($g:expr) => {{
         let mut devices = $g
@@ -41,7 +41,7 @@ fn seconds(g: &Controller) -> Result<u64> {
     Ok(g.frame()
         .world
         .calendar
-        .context("缺世界时钟")?
+        .context("Missing world clock")?
         .1
         .elapsed_seconds())
 }
@@ -57,7 +57,7 @@ impl Run {
                 self.c.game.frame().connected
                     && Instant::now() < end
                     && facts!(&self.c.game) == before,
-                "{label} 期间设备变化或超时"
+                "Devices changed or timeout during {label}"
             );
             if seconds(&self.c.game)? >= until {
                 return book.mark(&self.c.game, label);
@@ -72,11 +72,16 @@ impl Run {
             before.frontier_source,
             before.world.player_id,
         );
-        let old = &before.world.survival.as_ref().context("缺生存状态")?.needs;
+        let old = &before
+            .world
+            .survival
+            .as_ref()
+            .context("Missing survival state")?
+            .needs;
         ensure!(old.request_id + 1 == id && old.claim_in == 0);
         let water = old.water;
         self.tap(key)?;
-        self.wait("本人生存回执", |g| {
+        self.wait("Local survival receipt", |g| {
             g.frame()
                 .world
                 .survival
@@ -84,7 +89,12 @@ impl Run {
                 .is_some_and(|s| s.needs.request_id >= id)
         })?;
         let f = self.c.game.frame();
-        let n = &f.world.survival.as_ref().context("缺生存回执")?.needs;
+        let n = &f
+            .world
+            .survival
+            .as_ref()
+            .context("Missing survival receipt")?
+            .needs;
         ensure!(
             owner == (f.generation, f.frontier_source, f.world.player_id)
                 && n.request_id == id
@@ -92,7 +102,7 @@ impl Run {
         );
         ensure!(f.world.inventory.revision == rev && (n.water > water) == (id < 3));
         ensure!(id != 2 || n.near_spawn);
-        eprintln!("本人生存请求 #{id} {key:?} 已完成");
+        eprintln!("Local survival request #{id} {key:?} completed");
         Ok(())
     }
 
@@ -100,7 +110,7 @@ impl Run {
         let before = Balance::read(&self.c.game)?;
         self.travel(&[(32.5, 34.5), (32.5, 36.5)])?;
         self.inspect_device(8)?;
-        // 默认一份时「单份」不可点击。先调至十一，再验证重置和加十。
+        // Single is disabled at the default amount. Set eleven before testing reset and increment by ten.
         for label in ["+10", "单份", "+10"] {
             self.click_device(8, label)?;
         }
@@ -114,7 +124,7 @@ impl Run {
         book.mark(&self.c.game, "collected")?;
         self.travel(&[])?;
         self.select_bar(0)?;
-        self.wait("自然口渴", |g| {
+        self.wait("Natural thirst", |g| {
             g.frame()
                 .world
                 .survival
@@ -125,7 +135,7 @@ impl Run {
         book.mark(&self.c.game, "U")?;
         self.travel(&[(32.5, 34.5), (25.5, 34.5), (25.5, 37.5)])?;
         self.aim_at([25.5, 48., 39.5])?;
-        self.wait("瞄准水面并再次口渴", |g| {
+        self.wait("Aim at water and become thirsty again", |g| {
             g.inventory().and_then(|v| v.gather_hint()) == Some(Gather::Drink)
                 && g.frame()
                     .world
@@ -155,7 +165,7 @@ impl Run {
         bag.revision = 0;
         let effects = self.c.game.disconnect();
         self.c.apply(effects, &Forbidden);
-        self.wait("首次停服", |g| {
+        self.wait("First shutdown", |g| {
             let f = g.frame();
             f.flow == Flow::Home && !f.local_running && !f.connected && !f.shutdown_pending
         })?;
@@ -163,7 +173,7 @@ impl Run {
         let effects = self.c.game.start(&self.start, Mode::Survival)?;
         self.c.apply(effects, &Forbidden);
         self.wait_station(15)?;
-        self.wait("重开仍断电", water::stopped)?;
+        self.wait("Power still disconnected after reopening", water::stopped)?;
         let w = self.c.game.frame().world;
         ensure!(
             w.inventory == bag
@@ -196,7 +206,7 @@ impl Run {
 }
 
 #[test]
-#[ignore = "独占单人 TLS 回环，仅从已停服的 EXA_STATION_RUN 复制到全新 EXA_UTILITY_RUN"]
+#[ignore = "Requires exclusive single-player TLS loopback, a stopped EXA_STATION_RUN and a fresh EXA_UTILITY_RUN"]
 fn survival_station_operation() -> Result<()> {
     let mut copy = StationCopy::claim()?;
     let mut book = Book::new(&copy)?;
@@ -204,7 +214,7 @@ fn survival_station_operation() -> Result<()> {
         Ok(r) => r,
         Err(first) => {
             if copy.unchanged().is_err() {
-                eprintln!("初始化失败后源档检查失败");
+                eprintln!("Source verification failed after initialization error");
             }
             return Err(first);
         }
@@ -212,22 +222,22 @@ fn survival_station_operation() -> Result<()> {
     let mut first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run.operate(&mut book, &mut copy)
     }))
-    .unwrap_or_else(|_| Err(anyhow::anyhow!("运行路线异常中止")))
+    .unwrap_or_else(|_| Err(anyhow::anyhow!("Operation route aborted")))
     .err();
     drop(book);
     for (stage, result) in [
         ("退出", run.quit()),
-        ("源档复核", copy.unchanged()),
-        ("停服与双锁", copy.stopped()),
+        ("Source verification", copy.unchanged()),
+        ("Shutdown and both locks", copy.stopped()),
     ] {
         if let Err(error) = result {
-            eprintln!("{stage}失败");
+            eprintln!("{stage} failed");
             first.get_or_insert(error);
         }
     }
     if let Some(error) = first {
         return Err(error);
     }
-    eprintln!("生存站运行完成，25 个阶段、9 条设备回执、3 条生存回执，重开后停服并释放双锁");
+    eprintln!("Survival station operation complete: 25 stages, 9 device receipts, 3 survival receipts, stopped after reopening and released both locks");
     Ok(())
 }

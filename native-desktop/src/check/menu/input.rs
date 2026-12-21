@@ -1,4 +1,4 @@
-//! 只投递到本窗口的生产事件转换层。没有系统键鼠、剪贴板或输入法后端。
+//! Feed only this window's production event conversion without system input, clipboard or IME backends.
 use super::offline;
 use crate::{controls::Controls, keys::Keys};
 use anyhow::{ensure, Result};
@@ -17,11 +17,11 @@ pub(in crate::check) struct NoPointer;
 
 impl Pointer for NoPointer {
     fn grab(&self) -> Result<(), String> {
-        unreachable!("虚拟输入不得调用系统捕获")
+        unreachable!("Virtual input must never capture the system cursor")
     }
 
     fn restore(&self) -> Result<(), String> {
-        unreachable!("虚拟输入不得调用系统释放")
+        unreachable!("Virtual input must never release the system cursor")
     }
 }
 
@@ -91,7 +91,7 @@ impl Input {
                 ensure!(c.ui.editing() && c.ui.input.composition.active);
                 let ime = Ime::Commit(NAME.into());
                 c.route(&WindowEvent::Ime(ime), keys, dpi, &NoPointer);
-                // 模拟同一批次伴随提交的重复字符。下一帧必须仍只显示一次。
+                // Simulate a duplicate character accompanying commit in the same batch. Show one copy next frame.
                 stroke(
                     c,
                     Key::Character(NAME.into()),
@@ -111,7 +111,7 @@ impl Input {
     }
 }
 
-// winit 的 KeyEvent 含平台私有字段，沿用 WindowEvent::KeyboardInput 的同一转换函数。
+// Reuse WindowEvent::KeyboardInput conversion because winit KeyEvent has private platform fields.
 fn stroke(c: &mut Controls, key: Key, text: Option<&str>, modifiers: ModifiersState) {
     let ui = &mut c.ui;
     let editing = ui.editing();

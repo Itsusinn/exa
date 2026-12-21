@@ -1,4 +1,4 @@
-//! 只允许本树本轮 F0。运行目录即使失败也保留，下一次必须换号。
+//! Accept only this worktree's fresh F0. Keep failed runs and require a new number each time.
 use super::archive::{inspect, lock, pin, Files};
 use anyhow::{ensure, Result};
 use ring::digest::{digest, SHA256};

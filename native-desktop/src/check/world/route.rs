@@ -68,7 +68,7 @@ pub(super) struct Page<'a> {
 }
 
 impl Route {
-    /// 先验收请求再走宿主派发。拒绝任何未在本轮点选的启动、联网、保存设置或世界请求。
+    /// Check requests before dispatch. Reject unselected launch, connection, save or world requests.
     pub fn action(
         &self,
         start: &Startup,
@@ -82,26 +82,26 @@ impl Route {
             (Released(Survival), Some(Action::Start(actual))) if self.stops < 2 => {
                 let mut expected = start.clone();
                 expected.launch.mode = Mode::Survival;
-                ensure!(**actual == expected, "启动目标发生变化");
+                ensure!(**actual == expected, "Launch target changed");
                 "StartSurvival"
             }
             (Released(Home), Some(Action::Disconnect)) => "Disconnect",
             (Released(Exit), Some(Action::RequestExit)) if self.stops == 2 => "RequestExit",
-            (Released(Survival | Home | Exit), _) => anyhow::bail!("缺少预期菜单操作"),
+            (Released(Survival | Home | Exit), _) => anyhow::bail!("Missing expected menu action"),
             (Sending, None) => "Chat",
             (_, None) => "None",
-            _ => anyhow::bail!("拒绝派发意外操作"),
+            _ => anyhow::bail!("Refusing unexpected action"),
         })
     }
 
     fn observe(&mut self, page: &Page<'_>) -> Result<()> {
         use Stage::*;
         if let Some(last) = self.live {
-            let current = page.sample.context("意外离开世界")?;
+            let current = page.sample.context("Left the world unexpectedly")?;
             current.follows(last)?;
             ensure!(
                 current.slot == last.slot || self.stage == Slot && current.slot == 8,
-                "意外选格"
+                "Unexpected slot selection"
             );
             if let Some(at) = self.origin {
                 current.stationary(at)?;
@@ -109,7 +109,7 @@ impl Route {
             if current.echo.is_some() {
                 ensure!(
                     self.stage == Echo || last.echo.is_some(),
-                    "发送前已出现回显"
+                    "Echo appeared before send"
                 );
             }
             self.live = Some(current);
@@ -117,7 +117,7 @@ impl Route {
             ensure!(self.stage == Entering);
         }
         if page.frame.saved {
-            let file = self.shot.take().context("意外回读")?;
+            let file = self.shot.take().context("Unexpected readback")?;
             ensure!(page.frame.scene.ready(false) && page.frame.solid > 0);
             ensure!(SHOTS.get(self.saved) == Some(&file));
             self.saved += 1;
@@ -125,7 +125,7 @@ impl Route {
         Ok(())
     }
 
-    /// 上一次实际布局已合格才请求回读。回读成功的这一帧也必须通过同一检查。
+    /// Request readback after a valid layout and repeat the same checks on the resulting frame.
     fn snapshot(&mut self, index: usize, page: &Page<'_>) -> Result<bool> {
         if page.frame.saved {
             ensure!(self.saved == index + 1);
@@ -143,7 +143,7 @@ impl Route {
         let l = page.layout;
         let frame = page.frame;
         let after = page.after;
-        let sample = || page.sample.context("缺少权威角色");
+        let sample = || page.sample.context("Missing authoritative character");
         let down = |target: Target| -> Result<_> {
             ensure!(after == target.page() && page.capture == Capture::Free);
             let pos = l.pixel(target, frame.size)?;
@@ -206,7 +206,7 @@ impl Route {
                     (Stopping, None)
                 }
                 Exit if after == Panel::None => (Done, None),
-                _ => anyhow::bail!("控件 {target:?} 未进入目标页 {after:?}"),
+                _ => anyhow::bail!("Control {target:?} did not reach the target page: {after:?}"),
             },
             Entering => {
                 ensure!(matches!(frame.flow, Flow::Entering | Flow::World));
@@ -307,7 +307,7 @@ impl Route {
                 ensure!(self.stops <= 2);
                 (Look(if self.stops == 1 { Single } else { Exit }), None)
             }
-            Done => anyhow::bail!("退出后继续呈现"),
+            Done => anyhow::bail!("Presentation continued after exit"),
         };
         self.stage = next;
         Ok(batch)

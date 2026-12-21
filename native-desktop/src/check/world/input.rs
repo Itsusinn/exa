@@ -1,5 +1,5 @@
-//! winit 的 KeyEvent 有私有字段。按桌面入口的次序给界面和控制器同一对按键。
-//! 指针及 IME 使用真实 WindowEvent 的转换路径，系统后端始终不可用。
+//! winit KeyEvent has private fields. Feed the same key pair to UI and Controller in desktop order.
+//! Use WindowEvent conversion for pointer and IME while keeping system backends unavailable.
 use super::{menu::input::NoPointer, Controls, Keys};
 use anyhow::{ensure, Result};
 use exa_native_client::input::{Capture, Edge, Event, Key, Mode};
@@ -58,7 +58,7 @@ fn key(c: &mut Controls, physical: Key, edge: Edge, text: Option<&str>) -> Resul
         &NoPointer,
     );
     if edge == Edge::Press {
-        ensure!(handled, "虚拟按键未被接收 {physical:?}");
+        ensure!(handled, "Virtual key rejected: {physical:?}");
     }
     Ok(())
 }
@@ -100,7 +100,7 @@ impl Batch {
                 let capture = target == "视角";
                 ensure!(consumed != capture && handled == Some(consumed));
                 ensure!((c.game.capture() == Capture::Captured) == capture);
-                // 世界中心取整像素。控件中心保留布局换算得到的亚像素坐标。
+                // Use whole pixels for world centre. Preserve subpixel positions for control centres.
                 let pixel = if capture {
                     ensure!(x.fract() == 0. && y.fract() == 0.);
                     json!([x as u32, y as u32])
@@ -118,7 +118,7 @@ impl Batch {
                 let text = match k {
                     Key::Digit(9) => Some("9"),
                     Key::Escape | Key::Enter | Key::Tab => None,
-                    _ => anyhow::bail!("验收路线之外的按键"),
+                    _ => anyhow::bail!("Key outside the check route"),
                 };
                 let consumed = c.ui.consumes();
                 stroke(c, k, text)?;

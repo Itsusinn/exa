@@ -1,4 +1,4 @@
-//! 单项独占回环。只通过实际控件和键鼠路由产生玩家操作。
+//! Run this loopback alone. Generate actions through actual controls and keyboard and mouse routing.
 use super::*;
 use exa_native_client::{crafting, inventory::Slot};
 use std::{
@@ -24,7 +24,7 @@ impl Driver {
                 Instant::now() < deadline
                     && !matches!(f.flow, Flow::Home | Flow::Exited)
                     && !f.world.dead(),
-                "等待失败 {:?} {} {} {:?}",
+                "Wait failed: {:?} {} {} {:?}",
                 f.flow,
                 f.status,
                 f.world.container_error,
@@ -44,7 +44,7 @@ impl Driver {
         let revision = inv.revision;
         assert!(tool.instance.is_some() && inv.slots[35].is_none());
         let out = self.layout();
-        // 背包与快捷栏各自从 01 编号，快捷栏在下方。
+        // Inventory and hotbar each start at 01. The hotbar is below inventory.
         let cell = |number| {
             out.full
                 .shapes
@@ -78,7 +78,7 @@ impl Driver {
         self.controls.dispatch_world(old, &Forbidden);
         assert!(self.controls.game.inventory().unwrap().held().is_none());
         eprintln!(
-            "拖放原工具 1 → 36，身份和耐久一致，背包修订 {revision} → {}",
+            "Moved original tool from 1 to 36 with matching identity and durability, inventory revision {revision} to {}",
             self.controls.game.frame().world.inventory.revision
         );
     }
@@ -97,7 +97,7 @@ impl Driver {
                 (z - 3..=z + 3).flat_map(move |j| (y - 1..=y + 1).map(move |k| [i, k, j]))
             })
             .find(|&p| registry.block_item_id(m.terrain.get(p)) == Some("exa:chest"))
-            .expect("出生点旁箱子");
+            .expect("Expected container near spawn");
         let camera = c.game.camera().unwrap();
         let [dx, dy, dz]: [f32; 3] = std::array::from_fn(|i| pos[i] as f32 + 0.5 - camera.eye[i]);
         c.send(
@@ -127,11 +127,11 @@ impl Driver {
         self.tap(Key::Escape);
         assert_eq!(self.panel(), Panel::None);
         assert!(self.controls.game.inventory().unwrap().chest().is_none());
-        eprintln!("E 请求、权威发布、选格、关闭箱子 {pos:?}");
+        eprintln!("E request, authoritative update, slot selection and container close at {pos:?}");
     }
 
     fn profession(&mut self) {
-        // 首次绘制制作页之前按 C，随后 Esc 和点击仍归旧页。
+        // Press C before drawing crafting. Escape and subsequent clicks still belong to the old page.
         self.tap(Key::C);
         assert_eq!(self.panel(), Panel::Craft);
         for key in [Key::C, Key::Escape] {
@@ -149,7 +149,7 @@ impl Driver {
         assert_eq!(self.controls.game.capture(), Capture::Free);
         self.batch();
         self.tap(Key::Tab);
-        eprintln!("制作页首次布局前 C 和 Esc 生效，后续按键和点击未穿透");
+        eprintln!("C and Escape worked before first crafting layout, subsequent keys and clicks stayed within UI");
         self.tap(Key::C);
         assert_eq!(self.panel(), Panel::Craft);
         self.batch();
@@ -198,12 +198,15 @@ impl Driver {
         );
         assert_eq!(skill.xp, 10);
         assert!(v.skills.iter().all(|s| s.select.is_none()));
-        eprintln!("旧确认失效，职业回执 #{id}，木匠经验 {}", skill.xp);
+        eprintln!(
+            "Stale confirmation invalidated, profession receipt #{id}, carpenter experience {}",
+            skill.xp
+        );
     }
 }
 
 #[test]
-#[ignore = "仅限 EXA_HOST_TEST_DIR 全新目录和独占 IPv4 TLS QUIC 回环时段"]
+#[ignore = "Requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
 fn survival_panels() {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
@@ -215,7 +218,7 @@ fn survival_panels() {
         .unwrap()
         .starts_with(target.canonicalize().unwrap()));
     fs::create_dir(&root).unwrap();
-    eprintln!("隔离单人世界 {root:?}");
+    eprintln!("Isolated single-player world {root:?}");
     let mut d = Driver::at(&["--singleplayer", "--survival"], root);
     d.batch();
     d.batch();
@@ -279,5 +282,5 @@ fn survival_panels() {
         let f = g.frame();
         f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending && !f.local_error
     });
-    eprintln!("控制器已退出，本地服已保存并停止");
+    eprintln!("Controller exited and local server saved and stopped");
 }

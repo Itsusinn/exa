@@ -25,7 +25,7 @@ fn materials(job: Job) -> Materials {
 }
 
 fn unexpected(_: &Maps, _: MaterialOptions) -> Result<()> {
-    panic!("意外上传")
+    panic!("Unexpected upload")
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn pending_work_does_not_block_or_restart_on_device_change() -> Result<()> {
     let main = thread::current().id();
     assert_ne!(running.recv_timeout(LIMIT)?, main);
     assert!(!app.prepare(Flow::Home, Mode::Native, unexpected)?);
-    app.job.new_device(|| panic!("未完成时重复启动"));
+    app.job.new_device(|| panic!("Restarted before completion"));
     assert!(!app.prepare(Flow::World, Mode::Virtual, unexpected)?);
     release.try_send(())?;
     let limit = Instant::now() + LIMIT;
@@ -66,7 +66,7 @@ fn only_replacing_the_device_needs_new_pixels() -> Result<()> {
         }
         use Flow::*;
         assert!(!app.prepare(Stopping, Mode::Native, unexpected)?);
-        // 首页、入场、同设备表面重建、回首页、重连均复用已安装的纹理。
+        // Reuse installed textures across home, entry, same-device surface recreation, return and reconnect.
         for flow in [Home, Entering, World, World, Stopping, Home, World] {
             assert!(app.prepare(flow, Mode::Native, |data, _| {
                 uploads.push((device, data.granular[0][0]));
@@ -84,16 +84,20 @@ fn unavailable_pixels_keep_fallback_but_fail_world_capture() -> Result<()> {
     drop(tx);
     for (job, reason) in [
         (
-            Job::from_worker(Err(std::io::Error::other("创建失败"))),
-            "创建失败",
+            Job::from_worker(Err(std::io::Error::other("Creation failed"))),
+            "Creation failed",
         ),
-        (queued(Err(anyhow::anyhow!("坏原件"))), "坏原件"),
-        (Job::from_worker(Ok(rx)), "提前退出"),
+        (
+            queued(Err(anyhow::anyhow!("Corrupt source"))),
+            "Corrupt source",
+        ),
+        (Job::from_worker(Ok(rx)), "exited early"),
     ] {
         let mut app = materials(job);
         assert!(!app.prepare(Flow::World, Mode::Native, unexpected)?);
         assert!(!app.prepare(Flow::Home, Mode::Virtual, unexpected)?);
-        app.job.new_device(|| panic!("生成失败后自动重试"));
+        app.job
+            .new_device(|| panic!("Automatic retry after generation failure"));
         let error = app
             .prepare(Flow::World, Mode::Virtual, unexpected)
             .unwrap_err();
@@ -106,9 +110,9 @@ fn unavailable_pixels_keep_fallback_but_fail_world_capture() -> Result<()> {
 fn upload_error_is_fatal_even_without_capture() {
     let mut app = materials(queued(Ok(maps(3))));
     let error = app
-        .prepare(Flow::Home, Mode::Native, |_, _| bail!("设备丢失"))
+        .prepare(Flow::Home, Mode::Native, |_, _| bail!("Device lost"))
         .unwrap_err();
-    assert!(error.to_string().contains("设备丢失"));
+    assert!(error.to_string().contains("Device lost"));
     assert!(app.prepare(Flow::World, Mode::Native, unexpected).is_err());
 }
 
@@ -178,7 +182,7 @@ fn only_installed_and_drawn_terrain_qualifies() -> Result<()> {
 #[test]
 fn background_load_delivers_one_complete_embedded_set() -> Result<()> {
     let Job::Pending(rx, _) = Job::start(Maps::load) else {
-        bail!("无法启动解码线程");
+        bail!("Could not start decoder thread");
     };
     let maps = rx.recv_timeout(Duration::from_secs(30))??;
     let bytes = maps

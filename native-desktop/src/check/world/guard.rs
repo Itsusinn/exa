@@ -1,4 +1,4 @@
-//! 单人验收只接受启动器的固定环境。创建 out 之前先核对本树及实际路径。
+//! Require the fixed single-player launcher environment. Check workspace and actual paths before creating out.
 use super::{menu, Startup};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -14,17 +14,23 @@ fn local(path: &Path) -> Result<fs::Metadata> {
 }
 
 fn no_redirect(meta: &fs::Metadata) -> Result<()> {
-    ensure!(!meta.is_symlink(), "禁止符号链接");
+    ensure!(!meta.is_symlink(), "Symbolic links prohibited");
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        ensure!(meta.file_attributes() & 0x400 == 0, "禁止重解析点");
+        ensure!(
+            meta.file_attributes() & 0x400 == 0,
+            "Reparse points prohibited"
+        );
     }
     Ok(())
 }
 
 fn check_tree(path: &Path, depth: usize, left: &mut usize) -> Result<()> {
-    ensure!(depth < 12 && *left > 0, "隔离目录超出检查上限");
+    ensure!(
+        depth < 12 && *left > 0,
+        "Isolation directory exceeds inspection limit"
+    );
     *left -= 1;
     let meta = local(path)?;
     if meta.is_dir() {
@@ -80,7 +86,7 @@ fn station_allowed(key: &str) -> bool {
 }
 
 fn run_dir<'a>(target: &Path, out: &'a Path) -> Result<&'a Path> {
-    let run = out.parent().context("缺少运行目录")?;
+    let run = out.parent().context("Missing run directory")?;
     menu::run_id(run)?;
     let expected = target.join(run.file_name().unwrap()).join("out");
     ensure!(out.is_absolute() && out.as_os_str() == expected.as_os_str());
@@ -91,7 +97,9 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
     check_tree(user, 0, &mut 16384)?;
     for item in fs::read_dir(user)? {
         let name = item?.file_name();
-        let name = name.to_str().context("用户目录文件名无效")?;
+        let name = name
+            .to_str()
+            .context("Invalid file name in user directory")?;
         ensure!(
             name == ".cache"
                 || industry && !fresh && name == "column-design.json"
@@ -108,7 +116,7 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
                             | "world3d.industry"
                             | "world3d.players"
                     ),
-            "用户目录出现非预期文件"
+            "Unexpected file in user directory"
         );
     }
     Ok(())
@@ -163,10 +171,10 @@ impl Guard {
                 } else {
                     allowed(k, industry, utility)
                 }),
-                "意外的启动环境变量"
+                "Unexpected startup environment variable"
             );
         }
-        let root = PathBuf::from(env::var_os("SYSTEMROOT").context("缺少系统目录")?);
+        let root = PathBuf::from(env::var_os("SYSTEMROOT").context("Missing system directory")?);
         ensure!(root.is_absolute() && env::var_os("WINDIR").as_deref() == Some(root.as_os_str()));
         ensure!(local(&root)?.is_dir());
         let mut guard = Self {
@@ -191,7 +199,7 @@ impl Guard {
         }
         ensure!(
             fs::read_dir(&guard.user)?.next().is_none(),
-            "需要空用户目录"
+            "Empty user directory required"
         );
         Ok(guard)
     }
@@ -224,7 +232,7 @@ impl Guard {
         let same = |key, path: &Path| -> Result<()> {
             ensure!(
                 env::var_os(key).as_deref() == Some(path.as_os_str()),
-                "隔离路径不符 {key}"
+                "Isolation path mismatch for {key}"
             );
             Ok(())
         };
@@ -242,7 +250,7 @@ impl Guard {
                         meta.is_file()
                             && (matches!(name, "world3d.bin" | "client.uuid")
                                 || self.industry && name == "column-design.json"),
-                        "意外文件 {name}"
+                        "Unexpected file {name}"
                     );
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -269,12 +277,14 @@ impl Guard {
         ensure!(self.utility || env::var_os("EXA_R10_NATIVE_UTILITY").is_none());
         ensure!(env::var("EXA_R10_ADAPTER")? == "AMD Radeon RX 7900 XTX");
         let desktop = crate::isolation::verify()?;
-        let id = desktop.strip_prefix("exa-r10-").context("桌面名称不符")?;
+        let id = desktop
+            .strip_prefix("exa-r10-")
+            .context("Desktop name mismatch")?;
         ensure!(id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
         Ok(())
     }
 
-    /// 只在启动、停服和退出边界遍历，避免每帧遍历区块目录。
+    /// Traverse at startup, shutdown and exit only to avoid walking chunk directories on every frame.
     pub fn boundary(&self, fresh: bool) -> Result<()> {
         self.verify(true)?;
         check_user(&self.user, fresh, self.industry)
@@ -288,32 +298,35 @@ impl Guard {
         if self.utility || self.station {
             ensure!(
                 bytes.len() == 36 && self.identity.as_ref() == Some(&bytes),
-                "生存档身份改变"
+                "Survival save identity changed"
             );
             return Ok(());
         }
         ensure!(bytes.len() == 37 && bytes.last() == Some(&b'\n'));
         ensure!(
             *self.identity.get_or_insert_with(|| bytes.clone()) == bytes,
-            "本轮身份改变"
+            "Run identity changed"
         );
         Ok(())
     }
 
-    /// 只读取隔离清单，校验提交和锁释放。实际解码及角色恢复由正常重开路径完成。
+    /// Check isolated manifest commit and lock release. Ordinary reopening validates decoding and character restoration.
     pub fn stopped(&mut self, changed: bool) -> Result<usize> {
         self.boundary(false)?;
         self.identity()?;
         let lock = fs::File::options()
             .write(true)
             .open(self.user.join("world3d.bin.lock"))?;
-        lock.try_lock().context("停服后世界仍被占用")?;
+        lock.try_lock()
+            .context("World still locked after shutdown")?;
         let data = if self.utility || self.station {
             let client = fs::File::options()
                 .write(true)
                 .open(self.user.join("client.uuid.lock"))?;
             ensure!(lock.metadata()?.len() == 0 && client.metadata()?.len() == 0);
-            client.try_lock().context("停服后身份仍被占用")?;
+            client
+                .try_lock()
+                .context("Identity still locked after shutdown")?;
             let saved = if self.station {
                 crate::check::station::fixture::saved
             } else {
@@ -321,7 +334,9 @@ impl Guard {
             };
             saved(
                 &self.user,
-                self.identity.as_deref().context("缺少初始身份")?,
+                self.identity
+                    .as_deref()
+                    .context("Missing initial identity")?,
                 &lock,
                 &client,
             )?
@@ -335,7 +350,7 @@ impl Guard {
         ensure!(data.starts_with(b"DNG3D001") && data.len() > 8 && data.len() < 1 << 20);
         ensure!(
             changed == (self.manifest.as_ref() != Some(&data)),
-            "清单提交状态异常"
+            "Invalid manifest commit state"
         );
         let len = data.len();
         self.manifest = Some(data);

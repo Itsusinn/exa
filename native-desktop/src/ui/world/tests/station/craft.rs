@@ -24,7 +24,7 @@ impl Ledger {
 
     pub fn change(&mut self, item: &'static str, amount: i32) -> Result<()> {
         let n = self.totals.get(item).copied().unwrap_or_default() + amount;
-        ensure!(n >= 0, "扣料不足 {item}");
+        ensure!(n >= 0, "Insufficient material deduction for {item}");
         if n == 0 {
             self.totals.remove(item);
         } else {
@@ -35,7 +35,7 @@ impl Ledger {
 
     pub fn audit(&mut self, game: &Controller, rev: u64, jobs: u8) -> Result<()> {
         let w = game.frame().world;
-        let survival = w.survival.as_ref().context("缺生存状态")?;
+        let survival = w.survival.as_ref().context("Missing survival state")?;
         ensure!(survival.life.generation == 1 && survival.needs.claim_in == 0);
         ensure!(w.hp == 100 && !w.dead() && !w.flying && w.container_error.is_empty());
         ensure!(w.inventory.revision == rev && w.inventory.slots.len() == 36);
@@ -45,25 +45,28 @@ impl Ledger {
             ensure!(item.quantity > 0);
             *actual.entry(item.item_id.as_str()).or_insert(0) += i32::try_from(item.quantity)?;
             if item.item_id == HAMMER {
-                let tool = item.instance.context("缺石锤实例")?;
+                let tool = item.instance.context("Missing stone hammer instance")?;
                 ensure!(i == 1 && tool.uuid != [0; 16] && item.quantity == 1);
                 ensure!(*self.hammer.get_or_insert(tool.uuid) == tool.uuid);
                 ensure!(tool.durability == self.durability);
-                let registry = w.item_registry.as_ref().context("缺物品目录")?;
+                let registry = w.item_registry.as_ref().context("Missing item catalog")?;
                 ensure!(registry.get(HAMMER).and_then(|d| d.durability_max) == Some(40));
             } else {
                 ensure!(item.instance.is_none());
             }
         }
-        ensure!(actual == self.totals, "库存不符，修订 {rev}");
+        ensure!(
+            actual == self.totals,
+            "Inventory mismatch at revision {rev}"
+        );
         let v = game.craft_state();
-        let owner = v.owner.context("缺个人制作状态")?;
+        let owner = v.owner.context("Missing personal crafting state")?;
         ensure!(owner.progression.profession().is_none());
         ensure!(v.pending_id.is_none() && owner.active.is_none());
         let xp: Vec<_> = v.skills.iter().map(|s| s.xp).collect();
         ensure!(xp == [jobs.min(3) * 2, 0, jobs.saturating_sub(3) * 2]);
         eprintln!(
-            "库存修订 {rev}，技能经验 {xp:?}，石锤 {:?}",
+            "Inventory revision {rev}, skill experience {xp:?}, stone hammer {:?}",
             self.hammer.map(|_| self.durability)
         );
         Ok(())
@@ -85,7 +88,9 @@ impl Run {
         let w = self.c.game.frame().world;
         ensure!(w.terrain.equipment.is_empty());
         for (i, (id, qty)) in RAW.into_iter().enumerate() {
-            let slot = w.inventory.slots[i + 9].as_ref().context("缺起始原料")?;
+            let slot = w.inventory.slots[i + 9]
+                .as_ref()
+                .context("Missing starting materials")?;
             ensure!(slot.item_id == id && slot.quantity == qty as u32);
         }
         self.tap(Key::Tab)?;
@@ -94,7 +99,7 @@ impl Run {
         ensure!(self.c.ui.world.ui.panel == Panel::Craft);
         for (i, job) in JOBS.into_iter().enumerate() {
             self.job(job)
-                .with_context(|| format!("制作第 {} 笔 {}", i + 1, job.0))?;
+                .with_context(|| format!("Craft job {}: {}", i + 1, job.0))?;
             for &(item, amount) in job.3 {
                 book.change(item, amount)?;
             }
@@ -118,10 +123,10 @@ impl Run {
         let row = g
             .craft_catalog()
             .ok()
-            .context("缺配方目录")?
+            .context("Missing recipe catalog")?
             .iter()
             .find(|r| r.id == id)
-            .context("缺配方")?;
+            .context("Missing recipe")?;
         ensure!(row.reason.is_none() && row.duration_ticks == ticks && row.experience == 2);
         if wear == 0 {
             ensure!(row.tools.is_empty());
@@ -132,7 +137,7 @@ impl Run {
         }
         let w = g.frame().world;
         let before = w.inventory.clone();
-        let owner = g.craft_state().owner.context("缺制作状态")?;
+        let owner = g.craft_state().owner.context("Missing crafting state")?;
         let previous = owner.request_id;
         let skills = owner.progression.clone();
         let (item, n) = changes[0];
@@ -156,15 +161,20 @@ impl Run {
         }
         self.choose(&format!("准备{tab}"), Some(840.))?;
         let view = self.c.game.craft_state();
-        let selected = view.selection.context("未准备")?;
+        let selected = view.selection.context("No prepared selection")?;
         ensure!(
             selected.recipe_id == id && selected.target_slot == target && view.pending_id.is_none()
         );
         ensure!(self.frame()?.has("尚未开工"));
         self.choose(&format!("开始{tab}"), Some(840.))?;
-        let request = self.c.game.craft_state().pending_id.context("未发起制作")?;
+        let request = self
+            .c
+            .game
+            .craft_state()
+            .pending_id
+            .context("Craft not submitted")?;
         ensure!(request > previous);
-        self.wait("制作开始", |g| {
+        self.wait("Craft start", |g| {
             let v = g.craft_state();
             v.event == Some(Event::Started)
                 && v.pending_id.is_none()
@@ -172,8 +182,13 @@ impl Run {
                     .and_then(|o| o.active.as_ref())
                     .is_some_and(|a| a.remaining_ticks < ticks)
         })?;
-        let owner = self.c.game.craft_state().owner.context("缺开工回执")?;
-        let active = owner.active.as_ref().context("缺行动")?;
+        let owner = self
+            .c
+            .game
+            .craft_state()
+            .owner
+            .context("Missing craft start receipt")?;
+        let active = owner.active.as_ref().context("Missing action")?;
         ensure!(owner
             .result
             .as_ref()
@@ -183,7 +198,7 @@ impl Run {
         ensure!(active.total_ticks == ticks && active.remaining_ticks > 0);
         ensure!(self.c.game.frame().world.inventory == before && owner.progression == skills);
         ensure!(self.frame()?.has(&format!("行动 #{request}　")));
-        self.wait("制作完成", |g| {
+        self.wait("Craft completion", |g| {
             let v = g.craft_state();
             v.event == Some(Event::Completed)
                 && v.owner
@@ -191,7 +206,7 @@ impl Run {
                     .is_some_and(|r| r.request_id == request)
                 && g.frame().world.inventory.revision == before.revision + 1
         })?;
-        eprintln!("{id} 完成，{ticks} 步，锤损耗 {wear}");
+        eprintln!("{id} completed in {ticks} steps, hammer wear {wear}");
         Ok(())
     }
 }

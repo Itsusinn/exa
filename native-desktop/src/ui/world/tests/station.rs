@@ -1,4 +1,4 @@
-//! M8j1 单人生存建站。仅 CPU 虚拟键鼠、生产布局及本机权威回环。
+//! M8j1 single-player survival construction with virtual input, production CPU layout and authoritative loopback.
 #![cfg(feature = "window-check")]
 
 mod archive;
@@ -24,7 +24,7 @@ impl Run {
     }
 
     fn wait_station(&mut self, count: usize) -> Result<()> {
-        self.wait("单人生存登录", |g| {
+        self.wait("Single-player survival login", |g| {
             let f = g.frame();
             f.flow == Flow::World
                 && f.connected
@@ -39,7 +39,7 @@ impl Run {
                     .is_some_and(|o| o.allows_input() && o.tick().is_some())
         })?;
         let f = self.c.game.frame();
-        let online = f.world.online().context("缺在线状态")?;
+        let online = f.world.online().context("Missing online state")?;
         ensure!(Some(online.source().connection) == f.frontier_source);
         ensure!(online
             .private()
@@ -59,7 +59,10 @@ impl Run {
         let (generation, source) = (f.generation, f.frontier_source);
         let w = f.world;
         let position = w.authoritative_body().position;
-        let tick = w.online().and_then(|o| o.tick()).context("缺停服前时刻")?;
+        let tick = w
+            .online()
+            .and_then(|o| o.tick())
+            .context("Missing tick before shutdown")?;
         let mut inventory = w.inventory.clone();
         inventory.revision = 0;
         let facts: Vec<_> = w
@@ -74,7 +77,7 @@ impl Run {
             .collect();
         let effects = self.c.game.disconnect();
         self.c.apply(effects, &Forbidden);
-        self.wait("首次停服", |g| {
+        self.wait("First shutdown", |g| {
             let f = g.frame();
             f.flow == Flow::Home && !f.connected && !f.local_running && !f.shutdown_pending
         })?;
@@ -99,10 +102,14 @@ impl Run {
                 .terrain
                 .equipment
                 .get(&expected.id)
-                .context("重开后缺设备")?
+                .context("Device missing after reopening")?
                 .clone();
             actual.reading = None;
-            ensure!(actual == expected, "重开设备事实变化 #{}", expected.id);
+            ensure!(
+                actual == expected,
+                "Device facts changed after reopening #{}",
+                expected.id
+            );
         }
         book.audit(&self.c.game, 0, 15)?;
         book.final_stock(&self.c.game)?;
@@ -114,7 +121,7 @@ impl Run {
         self.c.apply(effects, &Forbidden);
         let end = Instant::now() + Duration::from_secs(45);
         while self.c.game.frame().flow != Flow::Exited {
-            ensure!(Instant::now() < end, "退出超时");
+            ensure!(Instant::now() < end, "Exit timeout");
             std::thread::sleep(Duration::from_millis(10));
             let now = Instant::now();
             self.c
@@ -128,34 +135,34 @@ impl Run {
 }
 
 #[test]
-#[ignore = "须独占本机 TLS QUIC，使用全新 EXA_UTILITY_RUN 与 EXA_STATION_RUN"]
+#[ignore = "Requires exclusive local TLS QUIC with fresh EXA_UTILITY_RUN and EXA_STATION_RUN"]
 fn survival_station_construction() -> Result<()> {
     let mut fixture = Fixture::claim()?;
     let mut run = match Run::open(&fixture) {
         Ok(run) => run,
         Err(first) => {
             if fixture.unchanged().is_err() {
-                eprintln!("初始化失败后源档复核失败");
+                eprintln!("Source verification failed after initialization error");
             }
             return Err(first);
         }
     };
     let result = run.exercise(&mut fixture);
-    // 即使路线已失败，也逐项收尾。保留首个错误和所有后续检查的结果。
+    // Run all cleanup checks even on route failure. Keep the first error and all subsequent results.
     let mut first = result.err();
     for (stage, check) in [
         ("退出", run.quit()),
-        ("源档复核", fixture.unchanged()),
-        ("双锁和停服档", fixture.stopped()),
+        ("Source verification", fixture.unchanged()),
+        ("Both locks and stopped save", fixture.stopped()),
     ] {
         if let Err(error) = check {
-            eprintln!("{stage}失败");
+            eprintln!("{stage} failed");
             first.get_or_insert(error);
         }
     }
     if let Some(error) = first {
         return Err(error);
     }
-    eprintln!("单人生存建站完成，制作与建造各 15 笔，同身份重开后已停服并释放双锁");
+    eprintln!("Survival station construction complete: 15 craft jobs and 15 placements, reopened with the same identity, stopped and released both locks");
     Ok(())
 }

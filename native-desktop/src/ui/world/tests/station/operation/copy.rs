@@ -1,4 +1,4 @@
-//! 停服源只读持锁，保存目录只复制 F1a 白名单。复制记录使用 F1c 的绝对路径。
+//! Lock the stopped source read-only and copy only F1a save files. Record absolute paths for F1c.
 use super::super::{
     archive::{inspect, lock, pin, plain, single, Files},
     fixture::{hashes, number, Hashes},

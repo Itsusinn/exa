@@ -1,4 +1,4 @@
-//! 只认本树由 utility_bridge_fixture 导出的一次性初始档。
+//! Accept only a single-use initial save exported by utility_bridge_fixture in this worktree.
 use super::*;
 use exa_native_client::{input::Mode, settings::Startup};
 use std::fs;
@@ -10,7 +10,7 @@ fn plain(path: &Path) -> fs::Metadata {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        assert_eq!(meta.file_attributes() & 0x400, 0, "拒绝重解析点");
+        assert_eq!(meta.file_attributes() & 0x400, 0, "Reparse point rejected");
     }
     meta
 }
@@ -71,7 +71,7 @@ impl Fixture {
         }
         fs::create_dir(&host).unwrap();
         fs::File::create_new(root.join("started")).unwrap();
-        eprintln!("已独占一次性生存档 {id}");
+        eprintln!("Locked single-use survival save {id}");
         Self { root, host }
     }
 
@@ -128,6 +128,6 @@ impl Fixture {
                 .unwrap();
             lock.try_lock().unwrap();
         }
-        eprintln!("生存档正常退出，世界和身份锁均已释放");
+        eprintln!("Survival save closed normally, world and identity locks released");
     }
 }

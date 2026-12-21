@@ -2,7 +2,7 @@ use super::*;
 use exa_native_client::input::Key;
 use exa_native_ui::{egui, Output};
 
-// 保留真实字形，裁掉最后一行的下半截。
+// Preserve actual glyphs and clip the lower half of the final row.
 fn layout(clipped: bool, amount: u32) -> Layout {
     labels(clipped, amount, false)
 }
@@ -312,7 +312,7 @@ fn every_max_page_frame_needs_one_portion_and_no_click() -> Result<()> {
     Ok(())
 }
 
-// 与 E 页相同的非动画 ScrollArea、按视口减 40 点翻页及页首钳制。
+// Match the E page's nonanimated ScrollArea, viewport minus 40 points per page and top clamp.
 #[test]
 fn real_scroll_rebound() -> Result<()> {
     for hz in [30, 60, 90, 100, 120, 144, 165, 240] {
@@ -385,7 +385,10 @@ fn real_scroll_rebound() -> Result<()> {
                             && offsets.last() == Some(&0.)
                     );
                     hover = Some(bounds);
-                    eprintln!("{hz} Hz 第 {} 帧 {us} us 悬停，越界已归零", i - 2);
+                    eprintln!(
+                        "{hz} Hz hover on frame {} at {us} us with zero overscroll",
+                        i - 2
+                    );
                 }
             }
         }

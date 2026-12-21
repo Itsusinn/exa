@@ -1,4 +1,4 @@
-//! 虚拟输入只在已呈现帧之后送入桌面事件路径。
+//! Send virtual input through the desktop event path only after presentation.
 use super::{Controls, Keys, NoPointer};
 use anyhow::{ensure, Result};
 use exa_native_client::controller::Camera;
@@ -78,7 +78,7 @@ fn stroke(c: &mut Controls, key: Key, text: Option<&str>) -> Result<()> {
             edge == Edge::Release
                 || handled
                 || consumed && matches!(key, Key::PageUp | Key::PageDown),
-            "未受理按键 {key:?}"
+            "Key rejected: {key:?}"
         );
     }
     Ok(())
@@ -250,7 +250,10 @@ impl Batch {
             }
             Self::Aim(point) => {
                 ensure!(capture == Capture::Captured && panel == Panel::None && !consumed);
-                let camera = c.game.camera().ok_or_else(|| anyhow::anyhow!("缺少相机"))?;
+                let camera = c
+                    .game
+                    .camera()
+                    .ok_or_else(|| anyhow::anyhow!("Missing camera"))?;
                 let [dx, dy] = motion(camera, point, c.ui.file.values.sensitivity())?;
                 let event = json!({"virtual":"motion","dx":dx,"dy":dy,"point":point,
                     "eye":camera.eye,"yaw":camera.view.yaw,"pitch":camera.view.pitch});

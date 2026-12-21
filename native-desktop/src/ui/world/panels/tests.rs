@@ -1,4 +1,4 @@
-//! 虚拟键鼠，经窗口同一分派、布局和结算入口。这里不创建交换链。
+//! Use normal window dispatch, layout and commit for virtual input without creating a swapchain.
 use super::super::tests::label;
 use super::*;
 use crate::ui::tests::{Driver, Forbidden};
@@ -91,7 +91,7 @@ impl Driver {
 
     fn locate(&mut self, name: &str) -> egui::Pos2 {
         let out = self.layout();
-        let p = label(&out, name).unwrap_or_else(|| panic!("未找到控件 {name}"));
+        let p = label(&out, name).unwrap_or_else(|| panic!("Control not found: {name}"));
         let scale = out.full.pixels_per_point;
         self.finish(out);
         (p.to_vec2() * scale).to_pos2()
@@ -208,10 +208,10 @@ fn seat_wait_and_replaced_source_cancel_queued_or_visible_bags() {
 fn relayout_does_not_duplicate_navigation_and_disconnect_forgets_the_bag() {
     let mut d = Driver::new(&["--demo"]);
     d.controls.ui.context.on_end_pass(
-        "背包重排",
+        "Inventory relayout",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("测试");
+                ui.ctx().request_discard("Check repeated layout");
             }
         }),
     );

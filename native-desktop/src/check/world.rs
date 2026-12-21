@@ -1,4 +1,4 @@
-//! 仅 window-check 的单人生存实窗路线。所有动作均来自已呈现的界面。
+//! Single-player survival under window-check. Derive every action from the presented UI.
 mod authority;
 mod guard;
 mod input;
@@ -52,7 +52,7 @@ impl Driver {
         self.bytes += length + 1;
         ensure!(
             length <= 8192 && self.bytes <= 64 * 1024 * 1024,
-            "世界验收记录超限"
+            "World check log exceeds limit"
         );
         Ok(())
     }
@@ -129,7 +129,7 @@ impl Check {
         Ok(())
     }
 
-    /// 故障后仍由宿主正常 tick 到停服。这里只保留阶段和清理状态，不写原始错误或身份。
+    /// After failure keep ticking until shutdown. Record only stage and cleanup without raw errors or identities.
     pub fn world_failed(&mut self, c: &Controls, count: u64) {
         if self.industry.is_some() {
             return self.industry_failed(c, count);
@@ -172,7 +172,7 @@ impl Check {
         if self.station.is_some() {
             return self.station_presented(window, c, frame, ui, count);
         }
-        let driver = self.world.as_mut().context("缺少世界驱动")?;
+        let driver = self.world.as_mut().context("Missing world driver")?;
         let stage = driver.route.stage;
         let action = driver.check_action(c, &ui)?;
         let dpi = window.scale_factor();
@@ -242,7 +242,7 @@ impl Check {
                 consumes: c.ui.consumes(),
                 sample,
             })
-            .with_context(|| format!("世界验收步骤 {stage:?}"))?;
+            .with_context(|| format!("World check step {stage:?}"))?;
         ensure!(closing == (driver.route.stage == Stage::Done));
         if let Some(batch) = next {
             driver.batches += 1;

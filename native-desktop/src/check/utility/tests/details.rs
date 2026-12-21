@@ -1,4 +1,4 @@
-//! 同一检查页滚动参数和真实 egui，合成确认按钮及两条明细。
+//! Use production inspection scroll settings and egui with synthetic confirmation and two detail rows.
 use super::super::route::{drain_facts, DetailScroll};
 use super::*;
 use exa_native_ui::{egui, Output};
@@ -95,7 +95,7 @@ fn verify(hz: u32, wait: bool) -> Result<()> {
                     ensure!(actual == boxes && velocity == 0.);
                 }
                 eprintln!(
-                    "{hz}Hz 等待={wait} 预约帧={} 明细均完整 回读同框={} 回顶前速度={velocity}",
+                    "{hz}Hz wait={wait} capture scheduled at frame {} details complete, matching readback bounds={} velocity before returning to top={velocity}",
                     armed - 2,
                     actual == boxes
                 );
@@ -114,7 +114,7 @@ fn verify(hz: u32, wait: bool) -> Result<()> {
             }
         }
     }
-    eprintln!("回顶后确认中心 y 和速度 {top:?}");
+    eprintln!("Confirmation center y and velocity after returning to top: {top:?}");
     ensure!(top.len() == 4 && (top[0].0 == top[1].0) == wait);
     if wait {
         ensure!(top.iter().all(|p| *p == (top[0].0, 0.)));

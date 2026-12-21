@@ -1,4 +1,4 @@
-//! 仅单项运行。控制器照常驱动真实单人服，CPU 布局后模拟成功呈现的确认边界。
+//! Run alone. Drive the real single-player server and simulate presentation confirmation after CPU layout.
 use super::*;
 use exa_native_client::{design::Phase, Flow};
 use std::{
@@ -69,7 +69,7 @@ fn command(d: &mut Driver, text: &str) {
 fn expect(d: &mut Driver, text: &str) {
     let (out, request) = draft(d);
     assert!(request.is_none());
-    assert!(label(&out, text).is_some(), "未显示 {text}");
+    assert!(label(&out, text).is_some(), "Text not shown: {text}");
     d.finish(out);
 }
 
@@ -84,7 +84,10 @@ fn wait_notice(d: &mut Driver, text: &str) {
         if found {
             return;
         }
-        assert!(Instant::now() < until, "等待文件回执超时 {text}");
+        assert!(
+            Instant::now() < until,
+            "Timeout waiting for file receipt: {text}"
+        );
         thread::sleep(Duration::from_millis(5));
     }
 }
@@ -99,7 +102,7 @@ fn hover(d: &mut Driver, name: &str) {
             egui::Shape::Text(t) if t.galley.text() == name => Some(t.pos + t.galley.size() * 0.5),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("未显示 {name}"));
+        .unwrap_or_else(|| panic!("Missing text: {name}"));
     let scale = out.full.pixels_per_point;
     d.finish(out);
     point(d, p.x * scale, p.y * scale);
@@ -177,7 +180,7 @@ fn dropped_input(d: &mut Driver) {
     replace(d, "1");
     drop(d.layout());
     expect(d, "请补全范围内的参数");
-    // 不重新聚焦也不全选，续输为 12。丢弃合法编辑后不应自动重发。
+    // Continue typing to 12 without refocusing or selecting all. Never resend a dropped valid edit.
     assert!(d.controls.ui.editing());
     d.stroke(
         Logical::Character("2".into()),
@@ -209,7 +212,7 @@ fn dropped_leave(d: &mut Driver) {
     edit(d, "-");
     let (release, leave) = click_request(d, "返回游戏");
     drop(release);
-    // 丢弃的是释放帧。下一帧仍显示未输完的负号，旧离页请求也不能借它提交。
+    // Drop the release frame. The next frame keeps the unfinished minus sign and cannot commit stale navigation.
     let next = d.layout();
     incomplete(&next);
     d.controls.dispatch_world(leave, &Forbidden);
@@ -305,7 +308,7 @@ fn solve(d: &mut Driver) {
     assert_eq!(result.stages.len(), 7);
     assert!(result.max_energy_residual_w < 0.1 && result.max_component_residual_mol_s < 1e-6);
     assert!(result.condenser_duty_w > 0. && result.reboiler_duty_w > 0.);
-    eprintln!("取消后完成重算 {:?}", view.report);
+    eprintln!("Recalculated after cancellation: {:?}", view.report);
     expect(d, "结果匹配当前参数");
     d.choose("逐级数据与复核");
     d.idle();
@@ -336,7 +339,7 @@ fn late_import(d: &mut Driver) {
     wait(d, |c| {
         matches!(c.ui.world.design.files, files::Files::Ready(false, _))
     });
-    // 文件已经读完。按下和文本分别在布局后到达，必须先让下一帧解释输入。
+    // Reading is complete. A press and text arrived after layout. Process both on the next frame first.
     let out = d.layout();
     let p = out
         .full
@@ -361,7 +364,7 @@ fn late_import(d: &mut Driver) {
     d.idle();
     assert_eq!(d.controls.game.design().unwrap().draft().spec.trays, 9);
     edit(d, "8");
-    eprintln!("迟到导入已丢弃，未绘制的数字先交给原文本框");
+    eprintln!("Dropped stale import and routed pending digits to the original text field first");
 }
 
 fn files_and_build(d: &mut Driver) {
@@ -385,7 +388,7 @@ fn files_and_build(d: &mut Driver) {
     assert!(view.report.outdated && view.report.result.unwrap().spec.trays == 6);
     expect(d, "图表与复核仍显示上次结果");
     d.choose("保存设计");
-    // 文件任务已受理。丢失普通重绘和下一次 Esc 离页帧都不能撤销回交。
+    // Once accepted, file delivery survives dropped redraw and Escape navigation frames.
     assert_eq!(d.controls.ui.design_shutdown(Shutdown::Exit), None);
     drop(d.layout());
     key(d, Key::Escape, false, false);
@@ -422,9 +425,12 @@ fn files_and_build(d: &mut Driver) {
     expect(d, "塔高 9");
     d.tap(Key::Escape);
     assert_eq!(exa_native_client::design::read(&paths).unwrap(), saved);
-    eprintln!("建造冻结稿 {saved:?}，文件 {:?}", paths.column_design);
+    eprintln!(
+        "Frozen build draft {saved:?}, file {:?}",
+        paths.column_design
+    );
 
-    // 已确认的第二次保存即使马上退出也应完成，文件只保留最新接受稿。
+    // Finish the second confirmed save even on immediate exit. Keep only the last accepted draft on disk.
     open(d);
     d.idle();
     let (out, save) = click_request(d, "保存设计");
@@ -448,11 +454,11 @@ fn files_and_build(d: &mut Driver) {
         1
     );
     assert!(paths.world(false).is_file());
-    eprintln!("保存已收尾，单人服已停止");
+    eprintln!("Save finished and single-player server stopped");
 }
 
 #[test]
-#[ignore = "单独授权的本机 IPv4 TLS QUIC 沙盒及全新 EXA_HOST_TEST_DIR"]
+#[ignore = "Requires exclusive local IPv4 TLS QUIC sandbox and a fresh EXA_HOST_TEST_DIR"]
 fn sandbox_design() {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
@@ -464,7 +470,7 @@ fn sandbox_design() {
         .unwrap()
         .starts_with(target.canonicalize().unwrap()));
     fs::create_dir(&root).unwrap();
-    eprintln!("独立单人沙盒 {root:?}");
+    eprintln!("Isolated single-player sandbox {root:?}");
     let mut d = Driver::at(&["--singleplayer"], root.clone());
     assert_eq!(
         d.controls.ui.paths.column_design,

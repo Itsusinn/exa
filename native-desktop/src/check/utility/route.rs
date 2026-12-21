@@ -1,4 +1,4 @@
-//! 每个步骤只发送一次输入。悬停、按下、释放各占一个呈现帧。
+//! Send each input once. Hover, press and release occupy separate presentations.
 use super::{
     authority::{Book, Sample, Status, IDS},
     Batch, Drawing, Layout, Presented, Startup,
@@ -84,7 +84,7 @@ enum MaxScroll {
     Located,
 }
 
-// egui 越界回弹期间，字形取整可能连续数帧相同。
+// Rounded glyph positions can repeat during egui scroll rebound.
 #[derive(Default)]
 pub(super) struct Settle<T> {
     first: Option<u128>,
@@ -106,7 +106,10 @@ impl<T: PartialEq> Settle<T> {
         };
         self.bounds = Some(bounds);
         let ready = us - *self.first.get_or_insert(us) >= 900_000 && self.same >= 3;
-        ensure!(ready || self.frames < 256, "检查页翻页在 256 帧内未稳定");
+        ensure!(
+            ready || self.frames < 256,
+            "Inspection scrolling did not settle within 256 frames"
+        );
         Ok(ready)
     }
 }
@@ -123,7 +126,7 @@ pub(super) enum DetailScroll {
 }
 
 impl DetailScroll {
-    // 返回 true 时立即预约或接受本次回读。回读不占等待帧额度。
+    // Reserve or accept readback immediately on true. Exclude the readback itself from the wait limit.
     pub(super) fn observe(&mut self, us: u128, l: &Layout, saved: bool) -> Result<bool> {
         let rows = [l.bounds("moles")?, l.bounds("energy")?];
         match self {
@@ -136,7 +139,7 @@ impl DetailScroll {
             Self::Reserved(at, expected) if saved && us >= *at && rows == *expected => {
                 *self = Self::Returned;
             }
-            _ => anyhow::bail!("原水明细回读顺序或字形框不符"),
+            _ => anyhow::bail!("Raw water detail readback order or glyph bounds mismatch"),
         }
         Ok(true)
     }
@@ -306,10 +309,10 @@ impl Route {
                 "RequestExit"
             }
             (Some("生存世界" | "返回主菜单" | "退出游戏"), _) => {
-                anyhow::bail!("菜单目标不匹配")
+                anyhow::bail!("Menu target mismatch")
             }
             (_, None) => expected,
-            _ => anyhow::bail!("意外菜单操作"),
+            _ => anyhow::bail!("Unexpected menu action"),
         })
     }
 
@@ -399,7 +402,7 @@ impl Route {
         self.observe(&p)?;
         let l = p.layout;
         let f = p.frame;
-        let sample = || p.sample.as_ref().context("缺少权威状态");
+        let sample = || p.sample.as_ref().context("Missing authoritative state");
         if matches!(self.stage, Details | Confirm) || self.stage == Drained && self.click.is_some()
         {
             drain_facts(sample()?, self.ticket, p.ticket)?;
@@ -479,15 +482,15 @@ impl Route {
                     ensure!(l.amount == Some(3));
                     return self.click(l, "整批领取 3 份饮用水", Claimed);
                 }
-                _ => anyhow::bail!("领取份数调整顺序错误"),
+                _ => anyhow::bail!("Incorrect claim adjustment order"),
             }
         }
         if self.stage == MaxPage {
-            // 仅从已核实的 1 份页进入。领取键滚出时保留原选择，无操作能改变份数。
+            // Enter only from a verified single-portion page. No quantity changes are possible while the claim button is offscreen.
             ensure!(self.click.is_none() && !self.close && self.anchor.is_none());
             ensure!(l.amount.is_none_or(|n| n == 1));
             let MaxScroll::Waiting(wait) = &mut self.max_scroll else {
-                anyhow::bail!("净水器翻页顺序错误")
+                anyhow::bail!("Incorrect purifier paging order")
             };
             if !wait.ready(p.us, l.bounds("64 份")?)? {
                 return Ok(None);
@@ -610,7 +613,7 @@ impl Route {
                     1 => [29.5, 110.5, 30.5],
                     3 => [31.5, 110.5, 30.5],
                     4 => [33., 111.5, 31.],
-                    _ => anyhow::bail!("意外瞄准目标"),
+                    _ => anyhow::bail!("Unexpected aim target"),
                 };
                 self.next(Inspect, Batch::Aim(point))
             }
@@ -625,7 +628,7 @@ impl Route {
                     (0, 7, 4) => Discarded,
                     (1, 8, 1) => Reopen,
                     (1, 8, 3) => Reserve,
-                    _ => anyhow::bail!("检查目标与进度不符"),
+                    _ => anyhow::bail!("Inspection target does not match progress"),
                 };
                 self.next(stage, Batch::Key(Key::E))
             }
@@ -644,7 +647,7 @@ impl Route {
                 Ok(None)
             }
             Exit => self.click(l, "退出游戏", Done),
-            Done => anyhow::bail!("退出后仍呈现"),
+            Done => anyhow::bail!("Presented after exit"),
             _ => self.panel(&p, sample()?),
         }
     }
@@ -827,7 +830,7 @@ impl Route {
             Confirm => self.click(l, "确认排空", Drained),
             Drained | Reserve => self.inspect(0),
             Reopen => self.inspect(3),
-            _ => anyhow::bail!("检查页阶段错误"),
+            _ => anyhow::bail!("Incorrect inspection stage"),
         }
     }
 }

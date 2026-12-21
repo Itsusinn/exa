@@ -57,7 +57,7 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// 只保留白名单内的可见字形，禁止把任意聊天内容或路径写入证据。
+    /// Keep only visible allowlisted glyphs. Exclude arbitrary chat and paths from evidence.
     pub fn inspect(out: &Output, panel: Panel, editing: bool, consumes: bool, player: u32) -> Self {
         use Target::*;
         let mut result = Self {
@@ -142,11 +142,17 @@ impl Layout {
     }
 
     pub(super) fn pixel(&self, target: Target, [w, h]: [u32; 2]) -> Result<[f32; 2]> {
-        ensure!(self.matches(target.page()), "控件页面不符 {target:?}");
+        ensure!(
+            self.matches(target.page()),
+            "Unexpected control page for {target:?}"
+        );
         let pixel = if target == Target::View {
             [w as f32 / 2., h as f32 / 2.]
         } else {
-            *self.labels.get(target.label()).context("缺少可见按钮")?
+            *self
+                .labels
+                .get(target.label())
+                .context("Missing visible button")?
         };
         ensure!(pixel[0] > 0. && pixel[0] < w as f32 && pixel[1] > 0. && pixel[1] < h as f32);
         Ok(pixel)

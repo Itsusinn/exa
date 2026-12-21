@@ -1,4 +1,4 @@
-//! 启动器拥有 started。这里仅从本轮目录名反推原件，逐文件核对，不写源目录。
+//! The launcher owns started. Derive originals from the run directory and compare files without writing to the source.
 use anyhow::{ensure, Context, Result};
 use std::{
     collections::BTreeSet,
@@ -32,7 +32,7 @@ pub(in crate::check) fn uuid(bytes: &[u8]) -> bool {
 fn source_id(name: &str) -> Result<String> {
     let s = name
         .strip_prefix("r10-native-")
-        .context("运行目录前缀不符")?;
+        .context("Run directory prefix mismatch")?;
     ensure!(s.len() == 32 && s.bytes().all(lower));
     let id = format!(
         "{}-{}-{}-{}-{}",
@@ -46,7 +46,7 @@ fn source_id(name: &str) -> Result<String> {
     Ok(id)
 }
 
-// 核对打开后的句柄。检查目录期间保留句柄，避免文件名核验后目录被替换。
+// Inspect open handles and retain directory handles through validation to prevent replacement.
 pub(in crate::check) fn plain(path: &Path, dir: bool) -> Result<File> {
     open_plain(path, dir, false)
 }
@@ -104,7 +104,7 @@ pub(in crate::check) fn single(file: &File) -> Result<()> {
         ) -> i32;
     }
     let mut info = Standard::default();
-    // SAFETY: FileStandardInfo 使用持有中的文件句柄和足尺寸的可写缓冲区。
+    // SAFETY: FileStandardInfo receives a live handle and a sufficiently large writable buffer.
     let ok = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
@@ -142,7 +142,7 @@ pub(in crate::check) fn names(path: &Path, max: usize) -> Result<BTreeSet<String
         let name = entry?
             .file_name()
             .into_string()
-            .map_err(|_| anyhow::anyhow!("文件名无效"))?;
+            .map_err(|_| anyhow::anyhow!("Invalid file name"))?;
         ensure!(names.len() < max && name.is_ascii() && name.len() < 96 && names.insert(name));
     }
     Ok(names)
@@ -153,7 +153,7 @@ fn generation(data: &[u8]) -> Result<&str> {
     let mut ids = data
         .windows(38)
         .filter(|s| s.starts_with(b"\xd9\x24") && uuid(&s[2..]));
-    let first = ids.next().context("缺少归档批次")?;
+    let first = ids.next().context("Missing archive generation")?;
     ensure!(ids.by_ref().take(4).filter(|s| *s == first).count() == 4 && ids.next().is_none());
     Ok(std::str::from_utf8(&first[2..])?)
 }
@@ -193,21 +193,21 @@ fn manifest_key(data: &[u8], phase: Phase) -> Result<&str> {
     );
     ensure!(
         data[137..140] == [0xdc, 0, count as u8],
-        "生存档列数与阶段不符"
+        "Survival column count does not match stage"
     );
-    // 每个矩形内不重复且列数已固定，因此初始仅一区，停服后跨两轴覆盖四区。
+    // Unique columns and fixed counts imply one initial region and four across both axes after shutdown.
     let mut columns = BTreeSet::new();
     for &[tag, x, z] in data[140..end].as_chunks::<3>().0 {
         let pair = (x as i8, z as i8);
         ensure!(
             tag == 0x92 && xs.contains(&pair.0) && zs.contains(&pair.1) && columns.insert(pair),
-            "生存档列重复或越界"
+            "Duplicate or out-of-bounds survival column"
         );
     }
     Ok(key)
 }
 
-// 固定夹具的 v29 rkyv 索引根。停服后可沿用旧区，逐区引用由启动器独立复核。
+// Fixed v29 rkyv index root. Saved regions may reuse older generations. The launcher verifies each reference.
 fn index(body: &[u8], key: &str, phase: Phase) -> Result<()> {
     let (size, count) = match phase {
         Phase::Spawn => (128, 1_i32),
@@ -264,7 +264,7 @@ pub(in crate::check) fn verify(run: &Path) -> Result<Initial> {
     let id = source_id(
         run.file_name()
             .and_then(|s| s.to_str())
-            .context("缺少运行标识")?,
+            .context("Missing run ID")?,
     )?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -286,7 +286,7 @@ pub(in crate::check) fn verify(run: &Path) -> Result<Initial> {
 fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
     let _run = plain(run, true)?;
     ensure!(names(run, 2)? == BTreeSet::from(["user".into(), "stdout.log".into()]));
-    // 仅启动器已打开的日志允许共享写入，存档仍只共享读取。
+    // Allow shared writes only on the launcher's existing log. Share saves for reading only.
     let log = open_plain(&run.join("stdout.log"), false, true)?;
     single(&log)?;
     let user = run.join("user");
@@ -301,12 +301,12 @@ fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
     let identity = read(&root.join("alice.uuid"), 36)?;
     ensure!(
         uuid(&identity) && identity == read(&user.join("client.uuid"), 36)?,
-        "身份不符"
+        "Identity mismatch"
     );
     let manifest = read(&root.join("world.bin"), (1 << 20) - 1)?;
     ensure!(
         manifest == read(&user.join("world3d.bin"), (1 << 20) - 1)?,
-        "清单不符"
+        "Manifest mismatch"
     );
     let key = manifest_key(&manifest, Phase::Spawn)?;
     let primary = format!("{key}.rkyv");
@@ -327,7 +327,7 @@ fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
             let data = read(&a.join(&name), budget.min(32 << 20))?;
             ensure!(data.len() > 16 && data.starts_with(header));
             ensure!(u64::from_le_bytes(data[8..16].try_into()?) == (data.len() - 16) as u64);
-            // 玩家归档只存版本和玩家。批次由清单与文件名绑定。
+            // Player archives contain only version and players. Bind the generation via manifest and filename.
             if ext == "chunks" && name == primary {
                 index(&data[16..], key, Phase::Spawn)?;
             } else if ext == "players" {
@@ -339,7 +339,7 @@ fn compare(root: &Path, run: &Path, id: &str) -> Result<Initial> {
             }
             ensure!(
                 data == read(&b.join(name), data.len() as u64)?,
-                "归档副本不符"
+                "Archive copy mismatch"
             );
             budget -= data.len() as u64;
         }
@@ -511,7 +511,7 @@ mod tests {
                 }
             }
         }
-        // replay_pair 在创建子进程前打开日志，直到游戏退出仍持有写句柄。
+        // replay_pair opens the log before child creation and holds its writer until game exit.
         let log = run.join("stdout.log");
         let writer = File::create_new(&log)?;
         compare(&root, &run, id)?;

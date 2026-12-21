@@ -1,4 +1,4 @@
-//! 每次 Controller::tick 后只投影一次天气。主线程按输出速率预混，设备只取 PCM。
+//! Project weather once per Controller::tick. The main thread mixes at the output rate and the device consumes PCM.
 #[cfg(windows)]
 mod device;
 mod feedback;
@@ -26,7 +26,7 @@ fn assets(exe: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../godot/audio"))
 }
 
-// 最多预混 50 ms，长帧下溢时不补播断流期间的声音。
+// Mix up to 50 ms ahead. Skip missed audio after a long frame causes underflow.
 fn ahead(rate: u32) -> usize {
     (rate / 20) as usize
 }
@@ -58,7 +58,7 @@ impl Playback {
     fn fill(&mut self, delta: f32) {
         let target = ahead(self.rate);
         if let Some(reader) = &mut self.memory {
-            // 虚拟输入也经过同一消费路径，但不会请求系统设备。
+            // Virtual input follows the same path without requesting a system device.
             let mut discard = [0.; 512];
             let mut frames = target.min((delta * self.rate as f32).round() as usize);
             while frames != 0 {
@@ -162,13 +162,13 @@ impl Sound {
                 {
                     self.device = None;
                 }
-                eprintln!("音频输出不可用，暂时静音，5 秒后重试。{e:#}");
+                eprintln!("Audio output unavailable, muted until retry in 5 seconds. {e:#}");
                 self.retry = Instant::now() + Duration::from_secs(5);
             }
         }
     }
 
-    /// 在窗口失焦、挂起或请求关停时立即执行，不等下一次 tick。
+    /// Apply focus loss, suspension and shutdown immediately without waiting for another tick.
     pub(crate) fn silence(&mut self) {
         if let Some(p) = &mut self.playback {
             p.writer.clear();
@@ -199,7 +199,7 @@ impl Sound {
         }
     }
 
-    /// 仅在菜单操作实际结算后调用，设置与断开立即生效，不再推进天气。
+    /// Call after menu actions commit. Apply settings and disconnects without advancing weather.
     pub(crate) fn event(
         &mut self,
         frame: &Frame<'_>,
@@ -215,7 +215,7 @@ impl Sound {
         }
     }
 
-    /// 返回值供同帧画面借用。音频不可用时仍按原时钟投影。
+    /// Share this projection with the current frame. Keep the same clock when audio is unavailable.
     pub(crate) fn present(
         &mut self,
         game: &Controller,

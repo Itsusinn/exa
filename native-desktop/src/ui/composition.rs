@@ -1,4 +1,4 @@
-//! 获取交换链纹理后才运行 egui。空帧也交给绘制器处理图集释放。
+//! Run egui only after acquiring a swapchain texture. Pass empty frames to the painter for atlas cleanup.
 use super::{world::Request, Status};
 use anyhow::Result;
 use exa_native_client::{Controller, Flow};
@@ -74,7 +74,7 @@ impl Status {
         (size, dpi): ([u32; 2], f64),
         labels: crate::labels::Frame<'_>,
     ) -> Result<Overlay> {
-        // 控件可在 run 内切页。保留布局入口状态，字形在 paint 消费前读取。
+        // Controls can change pages during run. Keep the entry state and read glyphs before paint consumes them.
         #[cfg(feature = "window-check")]
         let (page, focus, scale) = (
             self.menu.panel(),

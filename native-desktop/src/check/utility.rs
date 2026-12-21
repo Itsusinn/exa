@@ -1,4 +1,4 @@
-//! 仅供 window-check 的供水供电实窗路线。外层负责桌面与 Job，子进程只走生产菜单。
+//! Utility window-check route. The parent owns desktop and Job. The child uses production menus.
 mod authority;
 pub(in crate::check) mod fixture;
 use super::industry::{Batch, Drawing};
@@ -142,7 +142,10 @@ impl Check {
         ui: Overlay,
         count: u64,
     ) -> Result<bool> {
-        let driver = self.utility.as_mut().context("缺少供水供电实窗驱动")?;
+        let driver = self
+            .utility
+            .as_mut()
+            .context("Missing utility window driver")?;
         let action = driver.action(c, &ui)?;
         let dpi = window.scale_factor();
         let ppp = ui.output.full.pixels_per_point;
@@ -235,7 +238,7 @@ impl Check {
                 ticket: confirmation.map(|v| v.0),
                 after_status,
             })
-            .with_context(|| format!("供水供电验收步骤 {stage}"))?;
+            .with_context(|| format!("Utility check step {stage}"))?;
         ensure!(closing == (driver.route.stage == Stage::Done && driver.route.click.is_none()));
         if let Some(batch) = next {
             driver.batches += 1;

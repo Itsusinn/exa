@@ -15,11 +15,11 @@ struct NoPointer;
 
 impl Pointer for NoPointer {
     fn grab(&self) -> Result<(), String> {
-        panic!("虚拟输入不能捕获系统光标")
+        panic!("Virtual input cannot capture the system cursor")
     }
 
     fn restore(&self) -> Result<(), String> {
-        panic!("虚拟输入不能操作系统光标")
+        panic!("Virtual input cannot modify the system cursor")
     }
 }
 
@@ -42,7 +42,7 @@ fn demo() -> Result<(Controls, Startup)> {
 fn finish(scene: &mut Equipment, game: &Controller) -> Result<()> {
     let start = Instant::now();
     while scene.pending.is_some() {
-        ensure!(start.elapsed() < Duration::from_secs(10), "解码超时");
+        ensure!(start.elapsed() < Duration::from_secs(10), "Decode timeout");
         scene.tick(game)?;
         thread::yield_now();
     }
@@ -56,7 +56,7 @@ fn embedded_parts_survive_skipped_frames_reconnect_and_device_change() -> Result
     finish(&mut scene, &controls.game)?;
     let library = scene.library.clone().unwrap();
     assert!(library.get("pipe_joint").is_some() && library.get("pump").is_some());
-    // 只模拟渲染器接收版本，不创建图形设备或声称发生了队列写入。
+    // Simulate renderer version acceptance without a GPU or queue writes.
     let mut ticket = None;
     let mut draw = |scene: &mut Equipment, install: bool, replace: bool| -> Result<()> {
         let work = scene.upload(|parts, facility, v5| {
@@ -110,7 +110,7 @@ fn pending_and_failed_loads_never_install() -> Result<()> {
     let (release, gate) = mpsc::channel();
     let mut scene = Equipment::start(true, move || {
         gate.recv()?;
-        anyhow::bail!("GLB 损坏")
+        anyhow::bail!("Corrupt GLB")
     })?;
     scene.tick(&game)?;
     assert!(scene.facility.published());
@@ -118,7 +118,7 @@ fn pending_and_failed_loads_never_install() -> Result<()> {
     scene.new_device();
     release.send(())?;
     let error = finish(&mut scene, &game).unwrap_err();
-    assert!(format!("{error:#}").contains("GLB 损坏"));
+    assert!(format!("{error:#}").contains("Corrupt GLB"));
     scene.tick(&game)?;
     assert!(scene.pending.is_none() && !scene.installed);
     assert!(scene.upload(|_, _, _| unreachable!())?.is_none());
@@ -132,7 +132,7 @@ fn failed_handoff_does_not_confirm_installation() -> Result<()> {
     finish(&mut scene, &controls.game)?;
     let result = scene.upload(|parts, facility, v5| {
         assert!(parts.is_some() && facility.published() && v5);
-        anyhow::bail!("安装失败")
+        anyhow::bail!("Installation failed")
     });
     assert!(result.is_err() && !scene.installed);
     let result = scene.upload(|parts, facility, _| {

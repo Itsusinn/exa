@@ -58,7 +58,7 @@ impl Pointer for Fake {
     fn grab(&self) -> Result<(), String> {
         self.calls.set(self.calls.get() + 1);
         if self.fail {
-            Err("拒绝".into())
+            Err("Rejected".into())
         } else {
             Ok(())
         }

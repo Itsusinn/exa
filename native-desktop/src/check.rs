@@ -1,4 +1,4 @@
-//! 仅 window-check 构建。虚拟事件从同一 Controls 入口进入，不写系统输入队列。
+//! Build only under window-check. Route virtual events through Controls without touching system input queues.
 pub(crate) mod industry;
 pub(crate) mod menu;
 pub(crate) mod station;
@@ -144,13 +144,14 @@ fn profile(
         (None, None, [arg]) if arg == "--demo" => Ok(Profile::Demo),
         (Some(value), None, []) if value == "1" => Ok(Profile::Menu),
         (None, Some(value), []) if value == "1" => Ok(Profile::World),
-        _ => anyhow::bail!("漫游、菜单、单人生存必须独立验收"),
+        _ => anyhow::bail!("Run roaming, menu and single-player survival checks separately"),
     }
 }
 
 impl Check {
     pub fn open(start: Instant) -> Result<Self> {
-        let path = env::var_os("EXA_R10_WINDOW_CHECK").context("验收需要独立输出目录")?;
+        let path = env::var_os("EXA_R10_WINDOW_CHECK")
+            .context("Dedicated check output directory required")?;
         let desktop = isolation::verify()?;
         let mode = launch_profile(
             [
@@ -229,7 +230,11 @@ impl Check {
 
     pub fn configure(&self, game: &mut exa_native_client::Controller) -> Result<()> {
         if self.is_menu() || self.is_world() {
-            let user = self.out.parent().context("缺少运行目录")?.join("user");
+            let user = self
+                .out
+                .parent()
+                .context("Missing run directory")?
+                .join("user");
             ensure!(game.set_identity_path(user.join("client.uuid")));
         }
         Ok(())
@@ -243,10 +248,13 @@ impl Check {
                 info.device_type,
                 wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
             ) && info.backend == wgpu::Backend::Vulkan,
-            "需要 Vulkan 硬件"
+            "Vulkan hardware required"
         );
         if let Ok(expected) = env::var("EXA_R10_ADAPTER") {
-            ensure!(expected == info.name, "实际图形设备与指定值不同");
+            ensure!(
+                expected == info.name,
+                "Graphics adapter differs from the requested device"
+            );
         }
         Ok(())
     }
@@ -303,7 +311,7 @@ impl Check {
         ensure!(controls.mode == Mode::Virtual && controls.game.frame().demo);
         let pointer = SystemPointer(window);
         let position = controls.game.frame().world.body.position;
-        let camera = controls.game.camera().context("离线相机未就绪")?;
+        let camera = controls.game.camera().context("Offline camera not ready")?;
         self.log(
             json!({"present":count,"size":frame.size,"dpi":window.scale_factor(),
             "readback":frame.saved,"solid":frame.solid,"near":frame.scene.current,
@@ -321,7 +329,11 @@ impl Check {
                 controls.focus(true, &pointer);
                 click(controls, &pointer)?;
                 controls.send(Event::Motion { dx: 96., dy: 12. }, false, &pointer);
-                let view = controls.game.camera().context("转向后缺少相机")?.view;
+                let view = controls
+                    .game
+                    .camera()
+                    .context("Camera missing after turn")?
+                    .view;
                 ensure!(view.yaw != camera.view.yaw && view.pitch != camera.view.pitch);
                 controls.send(
                     Event::Key {
@@ -344,7 +356,7 @@ impl Check {
                 ensure!(controls.game.capture() == Capture::Free);
                 controls.focus(true, &pointer);
                 ensure!(controls.game.capture() == Capture::Free);
-                // 不发送 W 抬起。重新点击后仍须静止，才能证明旧按键已清空。
+                // Omit W release. Remaining stationary after recapture verifies that held keys were cleared.
                 click(controls, &pointer)?;
                 self.log(json!({"virtual":"blur-focus-left","restored_free":true,"at":position}))?;
                 self.stage = Stage::Released(position, Instant::now());
@@ -352,7 +364,7 @@ impl Check {
             Stage::Released(at, since) => {
                 ensure!(
                     horizontal(at, position) < 1e-5,
-                    "重新点击后沿用失焦前的移动"
+                    "Reacquiring capture resumed movement from before focus loss"
                 );
                 if since.elapsed() >= Duration::from_millis(180) {
                     let effect = controls.game.release();
@@ -448,11 +460,20 @@ fn fresh_output(path: &Path) -> Result<PathBuf> {
         .join("..")
         .canonicalize()?;
     let target = repo.join("target");
-    ensure!(target.canonicalize()? == target, "拒绝重定向的 target");
-    ensure!(path.is_absolute(), "验收目录需要绝对路径");
-    let parent = path.parent().context("缺少输出父目录")?.canonicalize()?;
-    ensure!(parent.starts_with(&target), "验收输出必须位于本树 target");
-    let out = parent.join(path.file_name().context("缺少新目录名")?);
+    ensure!(
+        target.canonicalize()? == target,
+        "Redirected target directory rejected"
+    );
+    ensure!(path.is_absolute(), "Check directory must be absolute");
+    let parent = path
+        .parent()
+        .context("Missing output parent")?
+        .canonicalize()?;
+    ensure!(
+        parent.starts_with(&target),
+        "Check output must be under this worktree's target directory"
+    );
+    let out = parent.join(path.file_name().context("Missing new directory name")?);
     fs::create_dir(&out)?;
     ensure!(out.canonicalize()? == out);
     Ok(out)

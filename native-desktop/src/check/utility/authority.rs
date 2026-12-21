@@ -1,4 +1,4 @@
-//! 在真实回执和设备快照分别到达时核账。只把第一次完成算作一笔。
+//! Reconcile asynchronous receipts and device snapshots independently. Count only the first completion.
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{
     utility::{UtilityInventory, UtilityStatus},
@@ -22,7 +22,7 @@ impl Status {
             UtilityStatus::Finished(r) if r.success && !r.message.is_empty() => {
                 (r.id, r.request_id, false)
             }
-            _ => anyhow::bail!("本人操作失败或结果不明"),
+            _ => anyhow::bail!("Local request failed or outcome unknown"),
         };
         let n = usize::try_from(n)?;
         ensure!(n > 0 && IDS.get(n - 1) == Some(&id));
@@ -56,7 +56,7 @@ impl Book {
         } else if self.requests != self.receipts {
             ensure!(self.requests == self.receipts + 1);
             self.receipts += 1;
-            self.ready_at = tick.checked_add(7).context("时刻溢出")?;
+            self.ready_at = tick.checked_add(7).context("Timestamp overflow")?;
         }
         Ok(())
     }
@@ -146,10 +146,10 @@ impl Sample {
         ensure!(f.flow == Flow::World && f.local_running && f.connected && !f.demo);
         ensure!(!f.seat_pending && !f.shutdown_pending && !f.local_error);
         ensure!(w.ready && !w.dead() && w.hp > 0 && w.craft_view().is_some());
-        let online = w.online().context("缺少在线状态")?;
+        let online = w.online().context("Missing online state")?;
         let source = online.source();
-        let life = w.survival.as_ref().context("缺少生存状态")?.life;
-        let private = online.private().context("缺少本人快照")?;
+        let life = w.survival.as_ref().context("Missing survival state")?.life;
+        let private = online.private().context("Missing local player snapshot")?;
         ensure!(Some(source.connection) == f.frontier_source && online.allows_input());
         ensure!(source.player_id == w.player_id && private.player_id == w.player_id);
         ensure!(
@@ -160,7 +160,7 @@ impl Sample {
             source: source.connection,
             player: w.player_id,
             life: life.generation,
-            tick: online.tick().context("缺少权威时刻")?,
+            tick: online.tick().context("Missing authoritative timestamp")?,
             ack: w.last_ack(),
             inventory: w.inventory.revision,
             status: Status::read(g)?,
@@ -182,7 +182,7 @@ impl Sample {
                 (0, "exa:wood", 2) | (8, "exa:utility/cable", 1) => {}
                 (11, "exa:coal_ore", 1..=2) => s.ledger.coal = q,
                 (_, "exa:drinking_water", 1..=3) => s.ledger.water += q,
-                _ => anyhow::bail!("背包发生计划外变化"),
+                _ => anyhow::bail!("Unexpected inventory change"),
             }
             slots.push(json!([i, item.item_id, q]));
         }
@@ -202,7 +202,7 @@ impl Sample {
         .enumerate()
         {
             let id = i as u64 + 1;
-            let d = w.terrain.equipment.get(&id).context("缺少设备")?;
+            let d = w.terrain.equipment.get(&id).context("Missing device")?;
             ensure!(d.id == id && d.kind.item_id() == kind && d.origin == [29 + i as i32, 110, 30]);
             ensure!(
                 d.valid()
@@ -233,7 +233,7 @@ impl Sample {
                     json!(n)
                 }
                 (2 | 4, None) if !d.enabled => Value::Null,
-                _ => anyhow::bail!("设备库存种类不符"),
+                _ => anyhow::bail!("Device inventory type mismatch"),
             };
             if id == 4 {
                 if let [m] = d.contents.as_slice() {

@@ -1,4 +1,4 @@
-//! 从同一帧的既有权威快照取标量。会话编号和玩家编号不能代替磁盘身份。
+//! Read authoritative scalars from this frame. Session and player IDs cannot establish disk identity.
 use super::input::MESSAGE;
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{Flow, Frame};
@@ -25,7 +25,10 @@ fn reply<'a>(player: u32, log: impl Iterator<Item = (&'a str, u64)>) -> Result<O
     let mut echo = None;
     for (text, turn) in log {
         if text.contains(MESSAGE) {
-            ensure!(text == expected && echo.is_none(), "聊天回显重复或来源不符");
+            ensure!(
+                text == expected && echo.is_none(),
+                "Duplicate chat echo or source mismatch"
+            );
             echo = Some(turn);
         }
     }
@@ -49,10 +52,16 @@ impl Sample {
             !frame.demo && !frame.seat_pending && !frame.shutdown_pending && !frame.local_error
         );
         ensure!(world.ready && !world.dead() && world.hp > 0 && world.craft_view().is_some());
-        let life = world.survival.as_ref().context("缺少生存快照")?.life;
-        let online = world.online().context("缺少在线权威状态")?;
+        let life = world
+            .survival
+            .as_ref()
+            .context("Missing survival snapshot")?
+            .life;
+        let online = world
+            .online()
+            .context("Missing online authoritative state")?;
         let source = online.source();
-        let private = online.private().context("缺少本人快照")?;
+        let private = online.private().context("Missing local player snapshot")?;
         ensure!(Some(source.connection) == frame.frontier_source && online.allows_input());
         ensure!(source.player_id == world.player_id && private.player_id == world.player_id);
         ensure!(
@@ -67,7 +76,7 @@ impl Sample {
             source: source.connection,
             player: world.player_id,
             life: life.generation,
-            tick: online.tick().context("缺少权威 tick")?,
+            tick: online.tick().context("Missing authoritative tick")?,
             ack: world.last_ack(),
             slot: world.inventory.selected,
             inventory: world.inventory.revision,
@@ -84,11 +93,11 @@ impl Sample {
         ensure!(self.tick >= previous.tick && self.ack >= previous.ack);
         ensure!(
             previous.echo.is_none() || self.echo == previous.echo,
-            "回显被替换或消失"
+            "Echo changed or disappeared"
         );
         ensure!(
             self.inventory == previous.inventory && self.terrain == previous.terrain,
-            "查看期间发生物品或地形变更"
+            "Items or terrain changed during inspection"
         );
         Ok(())
     }
@@ -97,7 +106,7 @@ impl Sample {
         for p in [self.position, self.predicted] {
             ensure!(
                 crate::check::horizontal(p, origin.position) < 1e-5,
-                "聊天期间角色发生移动"
+                "Character moved during chat"
             );
         }
         Ok(())

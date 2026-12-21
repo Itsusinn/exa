@@ -1,4 +1,4 @@
-//! 世界界面与菜单共用上下文和绘制器。这里只分配输入和布局，不推进模拟。
+//! World UI and menus share context and painter. Route input and layout here without advancing simulation.
 use super::Status;
 use crate::controls::Controls;
 use exa_desktop::Pointer;
@@ -41,7 +41,7 @@ fn scene_text_stays_out_of_hud_and_pause_layouts() {
                 passes += 1;
                 crate::labels::tests::sample(ctx, &mut mesh);
                 if passes == 1 {
-                    ctx.request_discard("仪表与界面共用重排");
+                    ctx.request_discard("Shared instrument and UI relayout");
                 }
             });
         assert_eq!(passes, 2);
@@ -104,7 +104,7 @@ impl Status {
             self.world.build.reset();
             self.world.inspection.reset();
             self.world.design.reset();
-            // 失焦保留普通背包和身体页，身份或座位变化时仍须关闭。
+            // Keep inventory and body pages on focus loss but close them on identity or seat changes.
             let keep = !invalid && !self.focused && matches!(panel, Panel::Inventory | Panel::Body);
             if scope.is_some() && panel != Panel::None && !keep {
                 close = Some(Ui::default());
@@ -138,7 +138,7 @@ impl Status {
             return None;
         }
         let ui = self.world.hud.open(frame, scope, how)?;
-        // 开页的斜线由 Hud 预填，先前按键、拖动和预编辑不带入聊天框。
+        // Hud prefills the opening slash. Keep previous keys, drags and preedit out of chat.
         self.input.reset(&self.context);
         self.world.page(ui);
         Some(ui)
@@ -186,7 +186,7 @@ impl Status {
 }
 
 impl Controls {
-    /// 在事件前、焦点改变和 tick 后调用。set_ui 可更新作用域，随后重新取帧。
+    /// Call before events, on focus changes and after ticks. Refresh the frame after set_ui may change scope.
     pub fn sync_ui(&mut self, pointer: &impl Pointer) {
         while let Some(ui) = self
             .ui
@@ -208,7 +208,7 @@ impl Controls {
         }
     }
 
-    /// 与成功呈现的帧一同移交。丢帧时直接丢弃请求，不能在下一帧换身份重建。
+    /// Hand off with the presented frame. Drop requests on skipped frames to avoid rebuilding under another identity.
     pub fn dispatch_world(&mut self, request: Request, pointer: &impl Pointer) {
         let effects = request.dispatch(&mut self.ui, &mut self.game);
         self.apply(effects, pointer);

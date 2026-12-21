@@ -1,4 +1,4 @@
-//! 工业部件随应用解码一次。渲染器独占实例版本，只有取得窗口纹理后才交接。
+//! Decode industrial parts once per application. The renderer owns instance versions and receives updates after texture acquisition.
 use anyhow::{ensure, Context, Result};
 use exa_native_client::Controller;
 use exa_native_renderer::{components::Library, facility::Facility, gpu::EquipmentUploads};
@@ -28,13 +28,13 @@ impl Equipment {
 
     fn start(v5: bool, load: impl FnOnce() -> Result<Library> + Send + 'static) -> Result<Self> {
         let (send, receive) = mpsc::sync_channel(1);
-        // 线程只读内嵌数据，不持有窗口、设备或会话。退出时丢弃接收端即可。
+        // Workers read embedded data without holding windows, devices or sessions. Drop the receiver on exit.
         thread::Builder::new()
             .name("exa-equipment".into())
             .spawn(move || {
                 let _ = send.send(load());
             })
-            .context("无法启动工业部件解码线程")?;
+            .context("Could not start industrial component decoder thread")?;
         Ok(Self {
             facility: Facility::default(),
             pending: Some(receive),
@@ -49,7 +49,9 @@ impl Equipment {
     }
 
     pub fn tick(&mut self, game: &Controller) -> Result<()> {
-        self.facility.update(game).context("同步工业场景失败")?;
+        self.facility
+            .update(game)
+            .context("Industrial scene synchronization failed")?;
         if let Some(job) = &self.pending {
             let result = match job.try_recv() {
                 Err(TryRecvError::Empty) => return Ok(()),
@@ -57,14 +59,14 @@ impl Equipment {
             };
             self.pending = None;
             let library = result
-                .context("工业部件解码线程提前退出")?
-                .context("内嵌工业部件解码失败")?;
+                .context("Industrial component decoder thread exited early")?
+                .context("Failed to decode embedded industrial components")?;
             self.library = Some(Arc::new(library));
         }
         Ok(())
     }
 
-    /// 仅在取得表面后调用。加载中仍可绘制其他图层，失败交给窗口的错误退出流程。
+    /// Call after surface acquisition. Draw other layers while loading and propagate failures to window shutdown.
     pub fn upload(
         &mut self,
         update: impl FnOnce(Option<Arc<Library>>, &Facility, bool) -> Result<EquipmentUploads>,
@@ -74,14 +76,14 @@ impl Equipment {
         };
         let install = !self.installed;
         let work = update(install.then(|| library.clone()), &self.facility, self.v5)
-            .context("交接工业场景失败")?;
+            .context("Industrial scene handoff failed")?;
         ensure!(
             work.devices == self.facility.devices().len(),
-            "工业设备交接数量与当前发布不符"
+            "Industrial device count differs from current publication"
         );
         if install {
             eprintln!(
-                "已安装工业部件 {} 个，V5 {}",
+                "Installed {} industrial components, V5 {}",
                 library.components.len(),
                 self.v5
             );

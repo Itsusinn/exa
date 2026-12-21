@@ -1,4 +1,4 @@
-//! 文件任务跨页占用一个名额。离页不取消已经确认的原子保存，也不等待磁盘。
+//! One file task spans pages. Navigation neither cancels a confirmed atomic save nor waits for disk.
 use exa_desktop::Shutdown;
 use exa_native_ui::design::{FileReply, FileTask};
 use std::{
@@ -18,7 +18,7 @@ pub(super) enum Files<T = FileReply> {
         result: Receiver<T>,
         failed: Box<dyn Fn(io::Error) -> T>,
     },
-    // 无绘制时也回收任务。原页仍在处理输入时先保留回执，不抢先应用导入。
+    // Collect tasks even without drawing. Hold receipts during input so imports cannot preempt edits.
     Ready(bool, T),
 }
 
@@ -67,7 +67,7 @@ impl<T: Send + 'static> Files<T> {
     }
 
     fn saving(&self) -> bool {
-        // 退出前也要消费一次错误诊断，不能在拿到后台结果后直接绕过回交。
+        // Deliver diagnostics before exit even when background results have arrived.
         matches!(
             self,
             Self::Running { saving: true, .. } | Self::Ready(true, _)
@@ -75,7 +75,7 @@ impl<T: Send + 'static> Files<T> {
     }
 
     pub fn shutdown(&self, world: Shutdown) -> Option<Shutdown> {
-        // 世界保存失败必须照常回到菜单。只有原本要退出的 tick 才能因设计写盘而推迟。
+        // Return to the menu on world save failure. Design writes can delay only a tick already exiting.
         match world {
             Shutdown::Exit if self.saving() => None,
             other => Some(other),
@@ -115,8 +115,13 @@ mod tests {
     #[test]
     fn startup_failure_frees_the_slot_and_import_does_not_delay_exit() {
         let mut files = Files::default();
-        let reply = files.launch(true, || Ok(()), Err, |_| Err(io::Error::other("未启动")));
-        assert_eq!(reply.unwrap().unwrap_err().to_string(), "未启动");
+        let reply = files.launch(
+            true,
+            || Ok(()),
+            Err,
+            |_| Err(io::Error::other("Not started")),
+        );
+        assert_eq!(reply.unwrap().unwrap_err().to_string(), "Not started");
         assert_eq!(files.shutdown(Shutdown::Exit), Some(Shutdown::Exit));
         let mut held = None;
         let immediate = files.launch(
@@ -148,8 +153,8 @@ mod tests {
         let mut held = None;
         let result = c.ui.world.design.files.launch(
             true,
-            || panic!("任务应保持阻塞"),
-            |_| panic!("不应提前回交"),
+            || panic!("Task should remain blocked"),
+            |_| panic!("Premature delivery"),
             |work| {
                 held = Some(work);
                 Ok(())
@@ -171,16 +176,16 @@ mod tests {
 
     #[test]
     fn exit_drains_success_failure_and_channel_loss_once_without_a_frame() {
-        // 离线没有真实设计票据。直接控制生产任务槽的执行时机和返回值。
-        for outcome in ["已保存", "写入失败", "通道中断"] {
+        // Offline mode lacks real design tickets. Control the production task slot's timing and result directly.
+        for outcome in ["Saved", "Write failed", "Channel disconnected"] {
             let mut files = Files::default();
             let mut held = None;
             let result = files.launch(
                 true,
                 move || match outcome {
-                    "已保存" => Ok(()),
-                    "写入失败" => Err(io::Error::other("写入失败")),
-                    _ => panic!("中断时不运行任务"),
+                    "Saved" => Ok(()),
+                    "Write failed" => Err(io::Error::other("Write failed")),
+                    _ => panic!("Do not run task after disconnect"),
                 },
                 Err,
                 |work| {
@@ -195,19 +200,19 @@ mod tests {
                 files.shutdown(Shutdown::SaveFailed),
                 Some(Shutdown::SaveFailed)
             );
-            if outcome == "通道中断" {
+            if outcome == "Channel disconnected" {
                 drop(held);
             } else {
                 held.unwrap()();
             }
-            // 从通道收取后，还要等交给前台记录诊断，不能因为此刻尚无呈现就丢弃。
+            // After receiving the result, retain it until the foreground records diagnostics even without presentation.
             assert!(files.poll(false).is_none());
             assert_eq!(files.shutdown(Shutdown::Exit), None);
             let (save, result) = files.poll(true).unwrap();
             assert!(save);
             match outcome {
-                "已保存" => result.unwrap(),
-                "写入失败" => assert_eq!(result.unwrap_err().to_string(), outcome),
+                "Saved" => result.unwrap(),
+                "Write failed" => assert_eq!(result.unwrap_err().to_string(), outcome),
                 _ => assert!(result.unwrap_err().to_string().contains("意外中断")),
             }
             assert!(files.poll(true).is_none());
@@ -238,7 +243,12 @@ mod tests {
         draft.push_str("已修改");
         for _ in 0..32 {
             assert!(files.saving() && files.poll(true).is_none());
-            let busy = files.launch(false, || unreachable!(), Err, |_| panic!("另起了文件线程"));
+            let busy = files.launch(
+                false,
+                || unreachable!(),
+                Err,
+                |_| panic!("Started another file thread"),
+            );
             assert!(busy.unwrap().is_err());
         }
         held.unwrap()();

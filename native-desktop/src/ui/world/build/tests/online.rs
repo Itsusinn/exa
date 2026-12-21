@@ -1,4 +1,4 @@
-//! 独占本机沙盒。只有经确认的布局才执行请求，不直接构造聊天、规格或建造命令。
+//! Use an exclusive local sandbox. Execute only confirmed layouts through normal chat, specification and build controls.
 use super::*;
 use exa_native_client::Flow;
 use std::{
@@ -64,7 +64,7 @@ fn select(d: &mut Driver, item: &str) {
 
 fn expect(d: &mut Driver, text: &str) {
     let out = d.layout();
-    assert!(label(&out, text).is_some(), "未显示 {text}");
+    assert!(label(&out, text).is_some(), "Text not shown: {text}");
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
     d.finish(out);
 }
@@ -103,7 +103,7 @@ fn container_hint(d: &mut Driver) {
     let chest = (x - 3..=x + 3)
         .flat_map(|i| (z - 3..=z + 3).flat_map(move |j| (y - 1..=y + 1).map(move |k| [i, k, j])))
         .find(|&p| registry.block_item_id(m.terrain.get(p)) == Some("exa:chest"))
-        .expect("出生点旁箱子");
+        .expect("Expected container near spawn");
     aim(d, chest.map(|v| v as f32 + 0.5));
     expect(d, "E 打开容器");
     expect(d, "B 规格");
@@ -128,16 +128,16 @@ fn left(d: &mut Driver, state: ElementState) {
     });
 }
 
-// 这次布局给出了离页请求，但没有呈现。下一次正常布局后再迟交原请求。
+// This layout requested navigation but was never presented. Submit the stale request after the next normal layout.
 fn discard_leave(d: &mut Driver, destination: Panel, retained: &str) {
     let c = &mut d.controls;
     let scope = c.game.frame().scope;
     let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
-    let old = request.expect("没有收到离页请求");
+    let old = request.expect("Missing navigation request");
     assert!(matches!(&old, Request::Build(s, _, action)
         if *s == scope && matches!(action.as_ref(), Action::Leave(ui) if ui.panel == destination)));
     drop(out);
-    // Driver::layout 同时断言没有补发上帧的激活或离页。
+    // Driver::layout also checks that the previous activation or navigation was never replayed.
     expect(d, retained);
     d.controls.dispatch_world(old, &Forbidden);
     assert_eq!(d.controls.ui.world.ui.panel, Panel::Build);
@@ -152,12 +152,15 @@ fn discarded_press(d: &mut Driver) {
     left(d, ElementState::Released);
     let c = &mut d.controls;
     let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
-    assert!(request.is_none(), "未呈现的按下与下一帧释放配对");
+    assert!(
+        request.is_none(),
+        "Unpresented press paired with release on next frame"
+    );
     assert!(!d.finish(out));
 }
 
 fn discarded_tank_inputs(d: &mut Driver) {
-    // 此前 F6 已将焦点移到应用。丢掉移到取消的那一帧，新 Enter 应命中原来的应用。
+    // F6 focused Apply. Drop the frame moving to Cancel and verify that Enter still activates Apply.
     let out = d.layout();
     let capacity = out
         .full
@@ -178,7 +181,7 @@ fn discarded_tank_inputs(d: &mut Driver) {
     let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
     assert!(matches!(request, Some(Request::Build(_, _, a)) if matches!(*a, Action::Apply(_))));
     drop(out);
-    // 这次 Enter 和 Esc 同批到达，必须仅产生离页，不得延迟应用。
+    // Enter and Escape arrive together. Only navigate away and never defer Apply.
     press(d, Key::Enter, false, false);
     press(d, Key::Escape, false, false);
     discard_leave(d, Panel::None, &capacity);
@@ -193,7 +196,7 @@ fn discarded_tank_inputs(d: &mut Driver) {
     left(d, ElementState::Released);
     discard_leave(d, Panel::None, &capacity);
 
-    eprintln!("丢弃键盘和鼠标离页后仍保留 {capacity}，未呈现的按下没有提交");
+    eprintln!("Retained {capacity} after dropping keyboard and mouse navigation, unpresented press did not commit");
 }
 
 fn tank(d: &mut Driver) {
@@ -235,7 +238,7 @@ fn tank(d: &mut Driver) {
     edit(d, "4");
     expect(d, "有效容量");
     assert_eq!(d.controls.game.frame().scope, scope);
-    // 只布局不呈现，保留原请求至下一帧，验证过期确认不关页、不应用。
+    // Skip presentation and submit the request next frame. Stale confirmation must neither close the page nor apply changes.
     let (out, old) = next_button(d);
     assert!(matches!(&old, Request::Build(_, _, a) if matches!(a.as_ref(), Action::Apply(_))));
     drop(out);
@@ -259,7 +262,7 @@ fn tank(d: &mut Driver) {
     let b = d.controls.game.industry().unwrap();
     let device = b.preview.unwrap().device;
     assert_eq!(device.tank_size, Some(size));
-    eprintln!("本地预览 {origin:?} 规格 {size:?} 数量 {before}");
+    eprintln!("Local preview {origin:?} dimensions {size:?} count {before}");
     for state in [ElementState::Pressed, ElementState::Released] {
         d.window(WindowEvent::MouseInput {
             device_id: DeviceId::dummy(),
@@ -278,7 +281,10 @@ fn tank(d: &mut Driver) {
     });
     let f = d.controls.game.frame();
     assert_eq!(f.world.terrain.equipment.values().count(), 1);
-    eprintln!("权威回读 {origin:?} 规格 {size:?}，余量 {}", before - 1);
+    eprintln!(
+        "Authoritative readback {origin:?} dimensions {size:?}, remaining {}",
+        before - 1
+    );
     let [x, y, z] = origin.map(|v| v as f32);
     aim(d, [x + 1.5, y + 1.5, z + 1.5]);
     let game = &d.controls.game;
@@ -291,8 +297,8 @@ fn tank(d: &mut Driver) {
     let combined = view.hint.unwrap();
     assert_eq!(combined.invalid, blocked.is_some());
     assert!(combined.text.contains(blocked.unwrap_or("右键建造")));
-    eprintln!("准星 {}，阻挡 {}", combined.text, combined.invalid);
-    // 沙盒没有居民，额外验证同一真实设备目标遇到上层 V 提示时的优先级。
+    eprintln!("Crosshair {}, blocked {}", combined.text, combined.invalid);
+    // The sandbox has no residents. Check priority when a higher-level V prompt covers the same device target.
     let mut priority = View::new(game, Panel::None, &d.controls.ui.file.values);
     priority.hint = Some(Hint {
         text: "V 与居民交谈",
@@ -321,7 +327,7 @@ fn find_site(d: &mut Driver) -> [i32; 3] {
             }
         }
     }
-    panic!("出生点附近未找到允许放置的罐位");
+    panic!("No valid tank site near spawn");
 }
 
 fn pipes(d: &mut Driver) {
@@ -344,7 +350,7 @@ fn pipes(d: &mut Driver) {
     assert_eq!(route.receipt.unwrap().request, pending);
     assert_eq!(route.held, held);
     eprintln!(
-        "R 旋转、P 开启、Esc 退出本地铺管，持有 {held}，反馈 {:?}",
+        "R rotate, P start, Escape exit local pipe routing, held {held}, feedback {:?}",
         route.receipt
     );
     expect(d, "P 两点铺管");
@@ -355,7 +361,7 @@ fn next_button(d: &mut Driver) -> (Output, Request) {
     press(d, Key::Enter, false, false);
     let c = &mut d.controls;
     let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
-    let request = request.expect("未生成建造规格请求");
+    let request = request.expect("Build specification request missing");
     assert!(matches!(request, Request::Build(..)));
     (out, request)
 }
@@ -369,13 +375,16 @@ fn wait_label(d: &mut Driver, text: &str) {
         if shown {
             return;
         }
-        assert!(Instant::now() < deadline, "等待导入反馈超时 {text}");
+        assert!(
+            Instant::now() < deadline,
+            "Timeout waiting for import feedback: {text}"
+        );
         thread::sleep(Duration::from_millis(5));
     }
 }
 
 fn pending_import(d: &mut Driver) {
-    // 真正派发后只暂存接收端。无论文件何时读完，原页在下一批离页之前都收不到结果。
+    // Hold the receiver after dispatch so the old page cannot see results before the next navigation batch.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         point_at_button(d, "导入塔体设计");
@@ -384,7 +393,7 @@ fn pending_import(d: &mut Driver) {
         left(d, ElementState::Released);
         let c = &mut d.controls;
         let (out, request) = c.ui.layout(&mut c.game, [1280, 800], 1.);
-        let request = request.expect("鼠标释放未生成导入请求");
+        let request = request.expect("Mouse release produced no import request");
         assert!(
             matches!(&request, Request::Build(_, _, a) if matches!(a.as_ref(), Action::Import(_)))
         );
@@ -401,8 +410,11 @@ fn pending_import(d: &mut Driver) {
         if !busy {
             return;
         }
-        // 前次读取在失焦或离页时失效，但仍可能占用唯一名额。只在明确提示后重试。
-        assert!(Instant::now() < deadline, "旧导入未释放读盘名额");
+        // A read invalidated by focus loss or navigation may still occupy the only slot. Retry only on an explicit prompt.
+        assert!(
+            Instant::now() < deadline,
+            "Stale import did not release the read slot"
+        );
         d.idle();
     }
 }
@@ -419,7 +431,7 @@ fn import_across_leave(d: &mut Driver) {
     press(d, Key::Escape, false, false);
     discard_leave(d, Panel::None, "正在读取设计");
     wait_label(d, "塔高 8");
-    eprintln!("已呈现离页使原导入失效，丢弃离页后同一路径的原导入正常回交");
+    eprintln!("Presented navigation invalidated the original import, dropped navigation preserved delivery from the same path");
 }
 
 fn tower(d: &mut Driver) {
@@ -428,7 +440,7 @@ fn tower(d: &mut Driver) {
     expect(d, "导入塔体设计");
     let (out, old) = next_button(d);
     drop(out);
-    // 丢帧不启动工作，晚交旧请求也不能影响新布局。
+    // Dropped frames start no work and stale requests cannot affect the new layout.
     expect(d, "导入塔体设计");
     d.controls.dispatch_world(old, &Forbidden);
     expect(d, "导入塔体设计");
@@ -444,7 +456,7 @@ fn tower(d: &mut Driver) {
     d.tap(Key::B);
     let (out, request) = next_button(d);
     d.controls.dispatch_world(request, &Forbidden);
-    // 工作已派发，但在收结果前失焦，再用相同路径打开一次。
+    // Lose focus after dispatch but before receiving the result, then reopen the same path.
     d.controls.focus(false, &Forbidden);
     assert!(!d.finish(out));
     d.controls.focus(true, &Forbidden);
@@ -459,11 +471,13 @@ fn tower(d: &mut Driver) {
     );
     d.choose("应用并预览");
     assert!(!d.controls.ui.modal());
-    eprintln!("塔体导入丢帧、文件错误、失焦后重开与重试通过");
+    eprintln!(
+        "Column import passed dropped frame, file error, reopen after focus loss and retry checks"
+    );
 }
 
 #[test]
-#[ignore = "单独授权的 IPv4 TLS QUIC 沙盒及全新 EXA_HOST_TEST_DIR"]
+#[ignore = "Requires exclusive IPv4 TLS QUIC sandbox and a fresh EXA_HOST_TEST_DIR"]
 fn sandbox_specs() {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
@@ -475,7 +489,7 @@ fn sandbox_specs() {
         .unwrap()
         .starts_with(target.canonicalize().unwrap()));
     fs::create_dir(&root).unwrap();
-    eprintln!("独立单人沙盒 {root:?}");
+    eprintln!("Isolated single-player sandbox {root:?}");
     let mut d = Driver::at(&["--singleplayer"], root);
     for _ in 0..2 {
         let out = d.layout();
@@ -486,10 +500,10 @@ fn sandbox_specs() {
         f.flow == Flow::World && f.connected && f.local_running && f.world.body.grounded
     });
     d.controls.ui.context.on_end_pass(
-        "B 页重排",
+        "Build page relayout",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("检查确认只处理一次");
+                ui.ctx().request_discard("Check confirmation runs once");
             }
         }),
     );
@@ -514,5 +528,5 @@ fn sandbox_specs() {
         let f = g.frame();
         f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending
     });
-    eprintln!("本地服已保存并停止");
+    eprintln!("Saved and stopped local server");
 }

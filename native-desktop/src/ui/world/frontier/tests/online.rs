@@ -1,4 +1,4 @@
-//! 只允许单独运行。由正式单人入口启动 IPv4 回环服，使用正常证书验证。
+//! Run in isolation. Start IPv4 loopback through the regular single-player entry with certificate verification.
 use super::*;
 use exa_native_client::{frontier::Status, Flow};
 use std::{
@@ -16,7 +16,7 @@ fn wait(d: &mut Driver, ready: impl Fn(&Frame<'_>) -> bool) {
     let until = Instant::now() + Duration::from_secs(45);
     loop {
         let c = &mut d.controls;
-        // 不执行布局。即使窗口没有绘制，也必须及时读取和释放回执。
+        // Skip layout. Receive and release receipts promptly even without rendering.
         c.tick_world(0., &Forbidden);
         let f = c.game.frame();
         assert!(!f.local_error, "{}", f.status);
@@ -106,7 +106,7 @@ fn receipt(d: &mut Driver, id: u64) {
     assert_eq!(feedback.vehicle, Status::Idle);
     assert_eq!(feedback.resident, Status::Idle);
     eprintln!(
-        "追踪 #{id} 回执，玩家 {}，世代 {}，tick {:?}，暂停 {}",
+        "Tracking #{id} receipt, player {}, generation {}, tick {:?}, paused {}",
         view.player_id,
         view.generation,
         online.tick(),
@@ -115,7 +115,7 @@ fn receipt(d: &mut Driver, id: u64) {
 }
 
 #[test]
-#[ignore = "独占 IPv4 TLS QUIC 回环时段，并指定全新 EXA_HOST_TEST_DIR"]
+#[ignore = "Requires exclusive IPv4 TLS QUIC loopback and a fresh EXA_HOST_TEST_DIR"]
 fn survival_tracking_twice() {
     let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
@@ -127,7 +127,7 @@ fn survival_tracking_twice() {
         .unwrap()
         .starts_with(target.canonicalize().unwrap()));
     fs::create_dir(&root).unwrap();
-    eprintln!("隔离单人世界 {root:?}");
+    eprintln!("Isolated single-player world {root:?}");
     let mut d = Driver::at(&["--singleplayer", "--survival"], root.clone());
     for _ in 0..2 {
         let out = d.layout();
@@ -140,10 +140,11 @@ fn survival_tracking_twice() {
             && f.world.online().and_then(|o| o.private()).is_some()
     });
     d.controls.ui.context.on_end_pass(
-        "V 页重排",
+        "Frontier page relayout",
         std::sync::Arc::new(|ui| {
             if ui.ctx().current_pass_index() == 0 {
-                ui.ctx().request_discard("检查同一帧不重复提交");
+                ui.ctx()
+                    .request_discard("Check no duplicate submission within a frame");
             }
         }),
     );
@@ -156,7 +157,7 @@ fn survival_tracking_twice() {
     v(&mut d);
     assert!(!d.controls.ui.modal());
 
-    // 第一次布局之前就收起。后续左击和 Tab 不得交给世界或背包。
+    // Collapse before the first layout. Neither the world nor inventory should receive later left clicks or Tab.
     capture(&mut d);
     v(&mut d);
     v(&mut d);
@@ -205,5 +206,5 @@ fn survival_tracking_twice() {
         Status::Idle
     );
     assert!(root.join("isolated.bin").is_file());
-    eprintln!("控制器退出，本地服已保存并停止，追踪状态已释放");
+    eprintln!("Controller exited, local server saved and stopped, tracking released");
 }

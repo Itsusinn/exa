@@ -1,4 +1,4 @@
-//! 照片只依赖内嵌原件。应用持有一次解码任务，设备独占上传后的纹理。
+//! Decode the embedded photo once per application. The device owns its uploaded texture.
 use anyhow::{bail, Context, Result};
 use exa_native_client::{input::Mode, settings::Features, Flow};
 use exa_native_renderer::{
@@ -33,7 +33,7 @@ enum Job {
 impl Job {
     fn start(load: impl FnOnce() -> Result<Maps> + Send + 'static) -> Self {
         let (tx, rx) = mpsc::sync_channel(1);
-        // 一次有限计算，不持有任何宿主资源。退出只丢弃接收端，不等待解码。
+        // Bounded work holds no host resources. Drop the receiver on exit without waiting for decoding.
         let worker = thread::Builder::new()
             .name("exa-materials".into())
             .spawn(move || {
@@ -45,17 +45,20 @@ impl Job {
     fn from_worker(worker: std::io::Result<Receiver<Result<Maps>>>) -> Self {
         match worker {
             Ok(rx) => Self::Pending(rx, Instant::now()),
-            Err(error) => Self::failed(anyhow::Error::new(error).context("无法启动地表材质线程")),
+            Err(error) => Self::failed(
+                anyhow::Error::new(error).context("Could not start surface material thread"),
+            ),
         }
     }
 
     fn failed(error: anyhow::Error) -> Self {
-        let message = format!("照片地表不可用，保留程序材质。{error:#}");
+        let message =
+            format!("Photo surface unavailable, retaining procedural material. {error:#}");
         eprintln!("{message}");
         Self::Failed(message)
     }
 
-    // 只有真正新建设备才调用。未消费的结果与设备无关，生成失败不重试。
+    // Call only for a new device. Pending results are device independent and generation failures are final.
     fn new_device(&mut self, start: impl FnOnce() -> Self) {
         if matches!(self, Self::Installed) {
             *self = start();
@@ -75,7 +78,7 @@ impl Materials {
         self.job.new_device(|| Job::start(Maps::load));
     }
 
-    /// 安装只在主线程执行。上传出错交给原图形错误路径，禁止再提交同一份数据。
+    /// Install on the main thread. Propagate upload errors through graphics handling and never resubmit the data.
     pub fn prepare(
         &mut self,
         flow: Flow,
@@ -88,17 +91,21 @@ impl Materials {
         if let Job::Pending(rx, start) = &self.job {
             let result = match rx.try_recv() {
                 Err(TryRecvError::Empty) => return Ok(false),
-                Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("地表材质线程提前退出")),
-                Ok(result) => result.context("生成地表材质失败"),
+                Err(TryRecvError::Disconnected) => {
+                    Err(anyhow::anyhow!("Surface material thread exited early"))
+                }
+                Ok(result) => result.context("Failed to generate surface material"),
             };
             let waited = start.elapsed();
             self.job = match result {
                 Ok(maps) => match install(&maps, self.options) {
                     Ok(()) => {
-                        eprintln!("照片地表已安装，后台启动至取件 {waited:?}，尚需核对绘制");
+                        eprintln!("Installed photo surface after {waited:?} from launch to retrieval, drawing still unverified");
                         Job::Installed
                     }
-                    Err(error) => Job::DeviceError(format!("安装地表材质失败。{error:#}")),
+                    Err(error) => {
+                        Job::DeviceError(format!("Failed to install surface material. {error:#}"))
+                    }
                 },
                 Err(error) => Job::failed(error),
             };
@@ -123,7 +130,7 @@ fn options(features: &Features) -> MaterialOptions {
     }
 }
 
-/// 只取当前设备、同一次 encode_with_items 的不透明地形统计。
+/// Use opaque terrain stats only from this device and the same encode_with_items call.
 pub struct SurfaceFrame {
     ready: bool,
     photo: usize,
@@ -139,7 +146,7 @@ impl SurfaceFrame {
         }
     }
 
-    /// 仅检查地表要求。近区、帧数和超时仍由宿主判断。
+    /// Check only the surface requirement. The host checks near terrain, frame count and timeout.
     pub fn allow_shot(&self, flow: Flow, demo: bool) -> Result<bool> {
         if flow != Flow::World {
             return Ok(flow == Flow::Home);
@@ -148,17 +155,17 @@ impl SurfaceFrame {
             return Ok(true);
         }
         if cfg!(feature = "window-check") && !demo {
-            bail!("单人验收请求回读时缺少照片地表");
+            bail!("Missing photo surface at single-player readback request");
         }
         if self.ready && self.solid > 0 {
-            bail!("地表已安装，但不透明地形未使用照片管线");
+            bail!("Installed photo surface but opaque terrain bypassed the photo pipeline");
         }
         Ok(false)
     }
 
     pub fn log(&self, present: u64) {
         eprintln!(
-            "第 {present} 帧地表就绪 {}，程序回退 {}，照片绘制 {}，不透明绘制 {}",
+            "Frame {present} surface ready {}, procedural fallback {}, photo draws {}, opaque draws {}",
             self.ready,
             self.solid > self.photo,
             self.photo,

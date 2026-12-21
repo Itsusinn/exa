@@ -1,4 +1,4 @@
-//! 复用窗口键鼠分派和生产布局。每次操作先核对上一帧实际可见的文字。
+//! Reuse window input dispatch and production layout. Check visible text from the previous frame before each action.
 use super::fixture::Fixture;
 use crate::{controls::Controls, keys::Keys, ui::tests::Forbidden, ui::Status};
 use anyhow::{ensure, Context, Result};
@@ -25,8 +25,8 @@ pub(super) struct Run {
 #[derive(Default)]
 pub(super) struct Layout(Vec<(String, egui::Rect, egui::Rect, bool)>);
 
-// 滚轮平滑减速时，相邻两次排版可能落在同一像素，下一帧又移动。
-// 连续观察同一完整命中点，任何缺失、裁剪或漂移都重新计数。
+// Smooth scrolling can pause on the same pixel for two layouts and move again on the next frame.
+// Require consecutive identical complete hit points. Restart the count on absence, clipping or drift.
 #[derive(Default)]
 struct StableHit {
     point: Option<egui::Pos2>,
@@ -54,7 +54,7 @@ impl Layout {
             if let egui::Shape::Text(t) = &item.shape {
                 let rect = t.galley.rect.translate(t.pos.to_vec2());
                 let clip = screen.intersect(item.clip_rect);
-                // galley.text() 仍可能保存省略或被裁掉的底稿。
+                // galley.text() can retain text hidden by truncation or clipping.
                 let complete = !t.galley.elided
                     && !t.galley.rows.is_empty()
                     && t.galley.rows.iter().all(|row| {
@@ -82,12 +82,12 @@ impl Layout {
             s.starts_with("近区") || s.contains("相邻电缆") || s.contains("水源 (")
         });
         for expected in water.into_iter().chain(power) {
-            let (s, r, clip, complete) = rows.next().context("缺建站提示")?;
+            let (s, r, clip, complete) = rows.next().context("Missing station hint")?;
             ensure!(*complete);
             ensure!(s == expected && r.is_positive() && clip.contains_rect(*r) && r.top() >= top);
             top = r.bottom();
         }
-        ensure!(rows.next().is_none(), "多余的建站提示");
+        ensure!(rows.next().is_none(), "Unexpected station hint");
         Ok(())
     }
 
@@ -163,7 +163,7 @@ impl Run {
     pub fn wait(&mut self, stage: &str, ready: impl Fn(&Controller) -> bool) -> Result<()> {
         let until = Instant::now() + Duration::from_secs(45);
         while !ready(&self.c.game) {
-            ensure!(Instant::now() < until, "等待超时，{stage}");
+            ensure!(Instant::now() < until, "Timeout waiting for {stage}");
             self.frame()?;
         }
         Ok(())
@@ -248,14 +248,14 @@ impl Run {
                 let after = self.frame()?;
                 ensure!(
                     after.hit(label) == Some(p),
-                    "按下后控件移动，{label}，中心、文字框、裁剪框，按前 {before:?}，按后 {:?}，距滚动 {:?}",
+                    "Control moved after press: {label}, center, text and clip bounds before {before:?}, after {:?}, time since scroll {:?}",
                     after.bounds(label), self.scroll.map(|t| t.elapsed())
                 );
                 self.button(MouseButton::Left, ElementState::Released);
                 self.frame()?;
                 return Ok(());
             }
-            let x = pane.with_context(|| format!("找不到页签 {label}"))?;
+            let x = pane.with_context(|| format!("Tab not found: {label}"))?;
             self.point(egui::pos2(x, 400.));
             self.scroll = Some(Instant::now());
             self.window(WindowEvent::MouseWheel {
@@ -263,12 +263,12 @@ impl Run {
                 delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -160.)),
                 phase: TouchPhase::Moved,
             });
-            // 每次只滚动一小段，避免多次滚轮叠加越过目标。
+            // Scroll a short distance at a time to avoid cumulative wheel input overshooting the target.
             for _ in 0..32 {
                 self.frame()?;
             }
         }
-        anyhow::bail!("滚动后仍找不到完整控件 {label}")
+        anyhow::bail!("Complete control not found after scrolling: {label}")
     }
 }
 
@@ -313,7 +313,7 @@ fn stale_missing_and_partially_clipped_text_fail() -> Result<()> {
         .hints(Some(water), Some(&power.replace("1 段", "2 段")))
         .is_err());
     ensure!(layout.hit(power).is_some());
-    let row = full.shapes.iter_mut().find(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == power && t.galley.rows.len() > 1)).context("未生成多行文字")?;
+    let row = full.shapes.iter_mut().find(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == power && t.galley.rows.len() > 1)).context("Expected multiline text")?;
     row.clip_rect.max.y = 120.;
     let clipped = Layout::read(&full);
     ensure!(clipped.hints(Some(water), Some(power)).is_err() && clipped.hit(power).is_none());

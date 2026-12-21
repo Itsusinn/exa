@@ -1,4 +1,4 @@
-//! J 页只负责桌面输入、呈现确认和后台文件任务。求解与建造使用点击时的原操作。
+//! J handles desktop input, presentation and file tasks. Solve and build retain the original click action.
 use super::{Controls, Panel, Pointer, Request, Scope, Status, Ui};
 use exa_desktop::Shutdown;
 use exa_native_client::{
@@ -71,7 +71,7 @@ impl Page {
         self.ui.reset();
         self.clear_frame();
         self.editing = false;
-        // 保留文件名额。Designer 已撤销回交资格，晚到的导入不能作用于新页面。
+        // Keep the file slot occupied. Designer invalidated delivery so late imports cannot affect a new page.
     }
 
     fn clear_frame(&mut self) {
@@ -84,7 +84,7 @@ impl Page {
 
     pub(super) fn discard_unpresented(&mut self) {
         if self.unpresented {
-            // 作废未呈现的命中、导航和操作。数字框可接着输入，已受理任务仍能回交。
+            // Invalidate unpresented hits, navigation and actions. Preserve numeric edits and delivery of accepted tasks.
             self.ui.discard_unpresented();
             self.clear_frame();
         }
@@ -100,7 +100,7 @@ impl Page {
             Command::Close(Panel::Design) => Panel::None,
             Command::Open(Panel::Inventory) => Panel::Inventory,
             Command::Cycle { backwards } if !handled && self.cycle.is_none() => {
-                // 首帧还没有控件列表。只保留本次导航的原作用域和视角，不缓存激活。
+                // Before controls exist, retain only the navigation scope and view. Never cache activation.
                 self.cycle = Some(Intent {
                     scope: intent.scope,
                     view: intent.view,
@@ -137,7 +137,7 @@ impl Page {
         sound: bool,
     ) -> Option<Request> {
         output.consumed |= result.consumed;
-        // 控制器始终使用 Control，只有桌面文本服务跟随数字框。set_ui 会换作用域。
+        // Controller keeps Control focus. Only desktop text services follow numeric fields because set_ui changes scope.
         self.editing = output.full.platform_output.ime.is_some();
         let opening = std::mem::take(&mut self.opening);
         let leave = self.leaving.take().filter(|(s, _)| *s == result.scope);
@@ -165,22 +165,22 @@ impl Page {
     }
 
     fn reply(&mut self, saving: bool, reply: FileReply, game: &mut Controller, paths: &Paths) {
-        // 原页已显示文件错误。离页或改稿后的保存失败只记一次，不在新页提示。
+        // File errors appear on the original page. After navigation or edits, log save failure once without a new prompt.
         let diagnostic = reply.error().filter(|_| saving).map(ToString::to_string);
         match reply.dispatch(&mut self.ui, game, paths) {
             Err(Error::Command(CommandError::Stale)) => {
                 if let Some(error) = diagnostic {
-                    eprintln!("此前确认的蒸馏设计保存失败 {error}");
+                    eprintln!("Previously confirmed distillation design save failed: {error}");
                 }
             }
-            Err(Error::Command(error)) => eprintln!("未应用导入的设计 {error:?}"),
+            Err(Error::Command(error)) => eprintln!("Imported design not applied: {error:?}"),
             Ok(()) | Err(Error::File(_)) => {}
         }
     }
 }
 
 impl Status {
-    /// None 表示本次 pump 在关停处返回，保留原时钟和下次 tick。
+    /// None means pump returned during shutdown. Keep the original clock and next tick.
     pub(crate) fn design_shutdown(&self, world: Shutdown) -> Option<Shutdown> {
         self.world.design.files.shutdown(world)
     }
@@ -224,15 +224,15 @@ impl Status {
                 }
             }
             Ok(None) | Err(Error::Command(CommandError::Stale) | Error::File(_)) => {}
-            Err(Error::Command(error)) => eprintln!("设计操作未受理 {error:?}"),
+            Err(Error::Command(error)) => eprintln!("Design operation rejected: {error:?}"),
         }
         Effects::default()
     }
 
-    /// 当前页只在 finish_ui 最后回交，不能插入本批编辑、按下和派发之间。
-    /// 离页后由 sync_ui 回收，最小化、失焦和等待退出期间不依赖绘制。
+    /// Deliver only at the end of finish_ui to avoid interleaving with edits, presses and dispatch in this batch.
+    /// After navigation sync_ui collects results independently of drawing during minimize, focus loss or shutdown.
     pub(in crate::ui) fn poll_design(&mut self, game: &mut Controller, presented: bool) {
-        // 启动帧只收取结果。即使后台立即结束，也要等已受理的操作显示后再应用。
+        // Collect only on the launch frame. Show the accepted action before applying even immediate results.
         let deliver = !self.designing()
             || presented
                 && !self.world.design.file_started

@@ -17,12 +17,12 @@ pub struct SystemPointer<'a>(pub &'a Window);
 impl Pointer for SystemPointer<'_> {
     fn grab(&self) -> Result<(), String> {
         if !self.0.has_focus() {
-            return Err("窗口已失焦".into());
+            return Err("Window lost focus".into());
         }
         self.0
             .set_cursor_grab(CursorGrabMode::Locked)
             .or_else(|_| self.0.set_cursor_grab(CursorGrabMode::Confined))
-            .map_err(|e| format!("无法捕获光标 {e}"))?;
+            .map_err(|e| format!("Failed to capture cursor: {e}"))?;
         self.0.set_cursor_visible(false);
         Ok(())
     }
@@ -31,7 +31,7 @@ impl Pointer for SystemPointer<'_> {
         self.0.set_cursor_visible(true);
         self.0
             .set_cursor_grab(CursorGrabMode::None)
-            .map_err(|e| format!("无法释放光标 {e}"))
+            .map_err(|e| format!("Failed to release cursor: {e}"))
     }
 }
 
@@ -105,7 +105,7 @@ impl Controls {
                 self.ui.warn(e);
             }
         }
-        // 取消只表示本地工具退出，服务端等待和反馈由建造提示统一显示。
+        // Cancel dismisses the local tool. Construction hints show server waits and responses.
         if let Some(intent) = effects.intent.and_then(|i| self.ui.panel_intent(i)) {
             if matches!(intent.inventory, Some(Shortcut::Inspect { .. })) {
                 self.open_inspection(&intent, pointer);

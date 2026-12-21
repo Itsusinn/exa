@@ -1,4 +1,4 @@
-//! 窗口、控制器与原生菜单共用一次事件分派、绘制和呈现。
+//! Window, Controller and native menus share one event dispatch, draw and presentation.
 mod bridge;
 mod composition;
 mod input;

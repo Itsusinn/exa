@@ -1,4 +1,4 @@
-//! 收集一次重绘前的输入。绝对坐标和像素滚动量留到布局时统一换算。
+//! Collect input until redraw. Convert absolute coordinates and pixel scroll deltas together at layout time.
 use super::platform::Platform;
 use crate::keys::Composition;
 use exa_native_ui::egui::{
@@ -22,12 +22,12 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    /// 布局已经取走上一批事件。其后新收到的输入必须先交给下一次布局。
+    /// Layout has taken the previous batch. Deliver subsequent input to the next layout first.
     pub(super) fn has_pending(&self) -> bool {
         !self.events.is_empty()
     }
 
-    /// 输入法可能先提交候选，再在同一批送来确认键。
+    /// An IME can commit a candidate and send the confirmation key in the same batch.
     pub(super) fn composing(&self) -> bool {
         self.composition.active
             || self
@@ -36,7 +36,7 @@ impl Input {
                 .any(|event| matches!(event, Event::Ime(_)))
     }
 
-    /// 与上一次布局使用同一倍率，物理坐标保留到取事件时才换算。
+    /// Use the last layout scale and defer physical coordinate conversion until events are drained.
     pub(super) fn pointer(&self) -> Option<Pos2> {
         self.cursor
             .filter(|_| self.scale > 0.)
@@ -52,7 +52,7 @@ impl Input {
         self.composition = Composition::default();
         self.copy_requested = false;
         self.scale = 0.;
-        // 失焦时菜单会丢弃整批输入，不能靠伪造释放事件清理旧拖动。
+        // Unfocused menus discard all input. Synthetic releases cannot clear stale drag state.
         ctx.stop_dragging();
         ctx.input_mut(|i| {
             i.keys_down.clear();
@@ -207,7 +207,7 @@ impl Input {
     }
 
     pub fn take(&mut self, [w, h]: [u32; 2], scale: f32, focused: bool, time: f64) -> RawInput {
-        // 一帧前可经历多次 winit 等待。到真正取走输入时才结束提交回显去重。
+        // Several winit waits can precede a frame. Deduplicate commit echoes until input is drained.
         self.composition.end_batch();
         let mut events = std::mem::take(&mut self.events);
         if self.scale != scale {

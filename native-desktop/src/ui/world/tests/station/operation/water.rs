@@ -66,7 +66,7 @@ impl Run {
         self.travel(&[NORTH])?;
         self.inspect_device(15)?;
         self.submit(15, "启动", 7)?;
-        self.wait("取水", |g| {
+        self.wait("Water intake", |g| {
             status(g, 6, "取水中") && Balance::read(g).is_ok_and(|b| b.left > 0.)
         })?;
         book.mark(&self.c.game, "powered")
@@ -101,7 +101,7 @@ impl Run {
         book.mark(&self.c.game, "control-3-true")?;
         self.travel(&[PUMP])?;
         self.inspect_device(2)?;
-        self.wait("泵送与净水", pumping)?;
+        self.wait("Pumping and purification", pumping)?;
         book.mark(&self.c.game, "pumping")
     }
 
@@ -116,7 +116,7 @@ impl Run {
                 && w.terrain.equipment[&12].origin == [30, 48, 38]
         );
         self.remove_target(12)?;
-        self.wait("断缆停产", |g| {
+        self.wait("Production stopped after cable removal", |g| {
             let w = g.frame().world;
             w.inventory.revision == 3
                 && w.equipment_geometry_revision > geometry
@@ -138,7 +138,7 @@ impl Run {
         let layout = self.frame()?;
         let g = &mut self.c.game;
         ensure!(facts!(g) == frozen && stopped(g));
-        let build = g.industry().context("缺接线预览")?;
+        let build = g.industry().context("Missing wiring preview")?;
         let geometry = build.geometry_revision;
         ensure!(
             build.target.is_none()
@@ -146,7 +146,7 @@ impl Run {
                 && build.quantity == 18
                 && build.inventory_revision() == 3
         );
-        let p = build.preview.context("未瞄准断缆空位")?;
+        let p = build.preview.context("Missed cable gap")?;
         ensure!(
             p.blocked.is_none()
                 && p.device.origin == [30, 48, 38]
@@ -155,11 +155,17 @@ impl Run {
         );
         let mut scene = Facility::default();
         scene.update(g)?;
-        let ghost = scene.overlay().placement.as_ref().context("缺复接预览")?;
+        let ghost = scene
+            .overlay()
+            .placement
+            .as_ref()
+            .context("Missing reconnection preview")?;
         ensure!(
             ghost.origin == p.device.origin && ghost.blocked.is_none() && ghost.leads.faces == 19
         );
-        let h = g.utility_preview_hints().context("缺相邻接线提示")?;
+        let h = g
+            .utility_preview_hints()
+            .context("Missing adjacent cable hint")?;
         ensure!(
             h.power
                 .contains("相邻电缆 2 段，同网可见 1 台发电机，开启且有燃料 1 台")
@@ -168,7 +174,7 @@ impl Run {
         );
         layout.hints(None, Some(&h.power))?;
         self.right();
-        self.wait("复接供电", |g| {
+        self.wait("Power restored", |g| {
             let w = g.frame().world;
             w.inventory.revision == 4
                 && w.equipment_geometry_revision > geometry
@@ -206,7 +212,7 @@ impl Run {
         );
         let before = facts!(&self.c.game);
         self.remove_target(15)?;
-        self.wait("非空发电机拒拆", |g| {
+        self.wait("Reject removal of nonempty generator", |g| {
             g.frame()
                 .world
                 .container_error

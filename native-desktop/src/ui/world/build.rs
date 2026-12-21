@@ -1,4 +1,4 @@
-//! B 只编辑本地建造规格。旋转、铺管、取消和放置始终由控制器解释。
+//! B edits local build specifications. Controller handles rotation, routing, cancellation and placement.
 use super::{Controls, Panel, Pointer, Request, Scope, Status, Ui};
 use exa_native_client::{
     audio::Cue,
@@ -66,7 +66,7 @@ impl Page {
         self.unpresented = false;
         self.staged_import = false;
         self.layout = self.layout.wrapping_add(1);
-        // 关页不释放读盘名额。旧任务即使尚未返回，也不能借重开页面再派一个。
+        // Keep the read slot occupied across close and reopen until the old task returns.
         self.reader.invalidate();
     }
 
@@ -78,13 +78,13 @@ impl Page {
     }
 
     pub fn intent(&mut self, intent: &Intent<'_>) {
-        // 新帧的键盘意图会先于 begin 到达，先清理旧帧，不能把新按键一起清掉。
+        // Clear stale state before new keyboard intent arrives ahead of begin.
         self.discard_unpresented();
         if self.leaving.is_some() || intent.inventory.is_some() {
             return;
         }
         self.specs.intent(intent);
-        // 首次 begin 前 Specs 尚无选中项，仍须记住同批的第一次离页。
+        // Remember the first navigation in this batch even before Specs has a selection.
         let panel = match intent.command {
             Command::Close(Panel::Build) => Panel::None,
             Command::Open(Panel::Inventory) => Panel::Inventory,
@@ -115,7 +115,7 @@ impl Page {
         sound: bool,
     ) -> Option<Request> {
         output.consumed |= result.consumed;
-        // 改变 Controller 焦点会更换操作作用域。数字框只切换平台文本输入。
+        // Controller focus changes operation scope. Numeric fields only toggle platform text input.
         self.editing = output.full.platform_output.ime.is_some();
         let opening = std::mem::take(&mut self.opening);
         let leave = self.leaving.take().filter(|(s, _)| *s == result.scope);
@@ -163,8 +163,8 @@ impl Status {
             Action::Apply(request) => match request.dispatch(&mut page.specs, game) {
                 Ok(ui) => ui,
                 Err(error) => {
-                    // Specs 在页内展示错误，保留输入，避免第二次提示。
-                    eprintln!("建造规格未应用 {error:?}");
+                    // Specs displays errors inline and keeps the input. Avoid a second notification.
+                    eprintln!("Build specifications not applied: {error:?}");
                     return Effects::default();
                 }
             },
@@ -182,7 +182,7 @@ impl Status {
         game.set_ui(ui)
     }
 
-    /// 本帧的离页、失焦或断线先结算。读取结果不会插在按钮采样和派发之间。
+    /// Resolve navigation, focus loss and disconnect first. Keep reads out of the interval between button sampling and dispatch.
     pub(in crate::ui) fn poll_build(&mut self, game: &mut Controller) {
         let current = self.focused
             && self.world.ui.panel == Panel::Build
@@ -190,7 +190,7 @@ impl Status {
             && !self.world.hud.consumes(None);
         let page = &mut self.world.build;
         if page.staged_import {
-            // 宿主放弃了导入请求，不能把按钮留在等待状态。
+            // The host abandoned import. Clear the button's waiting state.
             page.discard_unpresented();
         } else if std::mem::take(&mut page.unpresented) {
             page.specs.presented();
@@ -226,7 +226,7 @@ pub(super) fn hint<'a>(
     {
         return;
     }
-    // 管线工具接管右键，否则保留 V 页提示。设备提示已含 E 和阻挡原因。
+    // The pipe tool takes right click. Otherwise keep the V prompt. Device prompts include E and blocking reasons.
     let container = matches!(view.target, Some(Target::Container(_)));
     if (view.hint.is_some() || container)
         && !game

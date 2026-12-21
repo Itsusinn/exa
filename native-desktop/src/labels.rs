@@ -1,4 +1,4 @@
-//! 只借用本帧成功编码的设备。跨帧仅复用文字网格的容量。
+//! Borrow only devices encoded this frame. Reuse only text mesh capacity across frames.
 use anyhow::Result;
 use exa_native_client::controller::Camera;
 use exa_native_renderer::{fittings, gpu::Renderer, Projection};
@@ -21,7 +21,7 @@ pub(crate) struct Frame<'a> {
     pub mesh: &'a mut Mesh,
 }
 
-/// 在进入菜单或世界布局前调用。即使本帧完全跳过回调，也不会绘制上帧读数。
+/// Call before menu or world layout so a skipped callback cannot draw stale readings.
 pub(crate) fn begin<'a>(
     mesh: &'a mut Mesh,
     source: Option<&'a Source<'a>>,

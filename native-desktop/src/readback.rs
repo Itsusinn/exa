@@ -27,10 +27,10 @@ impl Readback {
         let size = u64::from(stride) * u64::from(height);
         ensure!(
             size <= device.limits().max_buffer_size,
-            "截图超过显存缓冲上限"
+            "Screenshot exceeds GPU buffer limit"
         );
         let buffer = device.create_buffer(&w::BufferDescriptor {
-            label: Some("窗口截图"),
+            label: Some("Window screenshot"),
             size,
             usage: w::BufferUsages::MAP_READ | w::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -67,7 +67,7 @@ impl Readback {
             let _ = tx.send(r);
         });
         let left = deadline.saturating_duration_since(Instant::now());
-        ensure!(!left.is_zero(), "截图超时");
+        ensure!(!left.is_zero(), "Screenshot timeout");
         device.poll(w::PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(left.min(Duration::from_secs(10))),
@@ -90,7 +90,7 @@ impl Readback {
         let mut writer = png.write_header()?;
         writer.write_image_data(&data)?;
         writer.finish()?;
-        ensure!(Instant::now() < deadline, "截图写入超时");
+        ensure!(Instant::now() < deadline, "Screenshot write timeout");
         Ok(digest)
     }
 }

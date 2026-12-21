@@ -1,4 +1,4 @@
-//! Windows 默认共享输出。设备查询、错误报告和释放都在回调外。
+//! Default Windows shared output. Keep device queries, error reporting and cleanup outside the callback.
 use super::queue::{self, Reader, Writer};
 use anyhow::{bail, ensure, Context, Result};
 use cpal::{
@@ -17,7 +17,7 @@ use std::{
 
 use super::Playback;
 
-/// 同时最多一个设备线程。CPAL 在销毁流时会等待其回调线程，主循环不执行这项等待。
+/// Use one device thread at a time. CPAL waits for callbacks on stream drop, so keep that wait off the main loop.
 pub(super) struct Session {
     ready: mpsc::Receiver<Result<Playback>>,
     stop: mpsc::SyncSender<()>,
@@ -42,11 +42,14 @@ impl Session {
                     while let Err(RecvTimeoutError::Timeout) =
                         quit.recv_timeout(Duration::from_millis(200))
                     {
-                        ensure!(output.healthy(), "默认音频输出中断或回调停滞");
+                        ensure!(
+                            output.healthy(),
+                            "Default audio output interrupted or callback stalled"
+                        );
                     }
                     Ok(())
                 };
-                // 包括设备释放在内的上一次尝试结束后，才允许重新打开。
+                // Reopen only after the previous attempt finishes releasing its device.
                 if let Err(error) = run() {
                     let _ = tx.send(Err(error));
                 }
@@ -66,11 +69,11 @@ impl Session {
                 self.deadline = None;
                 result.map(Some)
             }
-            Err(TryRecvError::Disconnected) => bail!("音频线程已停止"),
+            Err(TryRecvError::Disconnected) => bail!("Audio thread stopped"),
             Err(TryRecvError::Empty) => {
                 if self.deadline.is_some_and(|t| Instant::now() >= t) {
                     self.deadline = None;
-                    eprintln!("仍在等待默认音频输出，游戏继续静音");
+                    eprintln!("Still waiting for default audio output, continuing silently");
                 }
                 Ok(None)
             }
@@ -81,11 +84,11 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.stop.try_send(());
-        // 只给正常关停留出有限时间，驱动卡住也不会拖住保存或退出。
+        // Bound normal shutdown so a stuck driver cannot stall saves or exit.
         if let Err(RecvTimeoutError::Timeout) =
             self.stopped.recv_timeout(Duration::from_millis(200))
         {
-            eprintln!("音频设备仍在后台释放，停止等待");
+            eprintln!("Audio device still shutting down in background, stopped waiting");
         }
     }
 }
@@ -107,18 +110,18 @@ impl Output {
     fn open() -> Result<(Self, Writer, u32)> {
         let device = cpal::default_host()
             .default_output_device()
-            .context("未找到默认输出设备")?;
+            .context("No default output device found")?;
         let format = device.default_output_config()?;
         let config = format.config();
         #[cfg(test)]
         println!(
-            "WASAPI 默认共享输出 {config:?}，采样格式 {}",
+            "WASAPI shared default output {config:?}, sample format {}",
             format.sample_format()
         );
         let rate = config.sample_rate;
         ensure!(
             (8_000..=384_000).contains(&rate) && (1..=32).contains(&config.channels),
-            "不支持的默认输出配置 {config:?}"
+            "Unsupported default output configuration {config:?}"
         );
         let (writer, reader) = queue::channel(super::ahead(rate));
         let health = Arc::new(Health::default());
@@ -128,7 +131,7 @@ impl Output {
             SampleFormat::I32 => build::<i32>(&device, &config, reader, &health),
             SampleFormat::I64 => build::<i64>(&device, &config, reader, &health),
             SampleFormat::U8 => build::<u8>(&device, &config, reader, &health),
-            other => bail!("不支持的默认输出格式 {other}"),
+            other => bail!("Unsupported default output format {other}"),
         }?;
         stream.play()?;
         Ok((
@@ -199,7 +202,8 @@ fn failed_device_retries_only_after_backoff_and_drops_its_queue() {
     tx.send(Ok(playback)).unwrap();
     sound.recover();
     assert!(sound.playback.is_some());
-    tx.send(Err(anyhow::anyhow!("模拟设备失效"))).unwrap();
+    tx.send(Err(anyhow::anyhow!("Simulated device failure")))
+        .unwrap();
     done.send(()).unwrap();
     sound.recover();
     quit.try_recv().unwrap();
@@ -220,33 +224,42 @@ fn failed_device_retries_only_after_backoff_and_drops_its_queue() {
 
 #[cfg(test)]
 #[test]
-#[ignore = "需显式允许默认设备全零输出，仅检验回调推进和关停"]
+#[ignore = "Requires explicit permission for silent output on the default device to check callback progress and shutdown"]
 fn silent_default_output() {
     assert_eq!(std::env::var("EXA_TEST_SILENT_OUTPUT").as_deref(), Ok("1"));
     let (tx, rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
-        // 整个专项不创建混音器，不写队列。回调只可能输出数字静音。
+        // This check never creates a mixer or writes to the queue. The callback outputs only digital silence.
         let result = (|| -> Result<_> {
             let (output, _writer, rate) = Output::open()?;
             let health = output.health.clone();
             let start = Instant::now();
             let first = health.frames.load(Relaxed);
             while health.frames.load(Relaxed) < first + u64::from(rate / 10) {
-                ensure!(!health.failed.load(Relaxed), "默认输出设备故障");
-                ensure!(start.elapsed() < Duration::from_secs(3), "默认输出未推进");
+                ensure!(!health.failed.load(Relaxed), "Default output device error");
+                ensure!(
+                    start.elapsed() < Duration::from_secs(3),
+                    "Default output did not advance"
+                );
                 thread::sleep(Duration::from_millis(10));
             }
             drop(output);
             let frames = health.frames.load(Relaxed);
-            ensure!(Arc::strong_count(&health) == 1, "默认输出回调尚未释放");
-            ensure!(!health.failed.load(Relaxed), "默认输出停止时故障");
+            ensure!(
+                Arc::strong_count(&health) == 1,
+                "Default output callback not released"
+            );
+            ensure!(
+                !health.failed.load(Relaxed),
+                "Default output failure during shutdown"
+            );
             Ok((rate, frames))
         })();
         let _ = tx.send(result);
     });
     let (rate, frames) = rx
         .recv_timeout(Duration::from_secs(8))
-        .expect("默认输出启动或释放超时")
-        .expect("默认输出未验证");
-    println!("默认输出全零专项 {rate} Hz，已消费 {frames} 帧并释放回调");
+        .expect("Default output startup or release timeout")
+        .expect("Default output not verified");
+    println!("Silent default output check at {rate} Hz consumed {frames} frames and released the callback");
 }

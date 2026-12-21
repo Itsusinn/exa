@@ -1,4 +1,4 @@
-//! 仅普通窗口允许访问系统。虚拟输入读写自己的文本，完全跳过窗口后端。
+//! Only regular windows access the system. Virtual input uses private text storage and skips the backend.
 use exa_native_client::input::Mode;
 use exa_native_ui::egui::{CursorIcon, OutputCommand, PlatformOutput};
 use winit::{
@@ -39,7 +39,7 @@ impl Platform {
                 }
                 OutputCommand::CopyText(text) => system::copy(text),
                 OutputCommand::TextSelectionSettled(_) => {}
-                _ => eprintln!("当前窗口仅支持文本剪贴板"),
+                _ => eprintln!("Window supports only text clipboard data"),
             }
         }
     }
@@ -55,7 +55,7 @@ impl Platform {
         if self.mode == Mode::Virtual {
             return;
         }
-        // 捕获与显示状态只归 Owner 管理。这里只同步普通指针形状。
+        // Owner controls capture and visibility. Only sync the regular pointer shape here.
         let icon = match output.cursor_icon {
             CursorIcon::PointingHand => Icon::Pointer,
             CursorIcon::Text => Icon::Text,
@@ -98,19 +98,19 @@ impl Platform {
 mod system {
     pub fn paste() -> Option<String> {
         if cfg!(test) {
-            panic!("测试不得访问系统剪贴板");
+            panic!("Tests must not access the system clipboard");
         }
         clipboard_win::get_clipboard_string()
-            .inspect_err(|e| eprintln!("读取剪贴板失败 {e:?}"))
+            .inspect_err(|e| eprintln!("Clipboard read failed: {e:?}"))
             .ok()
     }
 
     pub fn copy(text: &str) {
         if cfg!(test) {
-            panic!("测试不得写入系统剪贴板");
+            panic!("Tests must not write to the system clipboard");
         }
         if let Err(e) = clipboard_win::set_clipboard_string(text) {
-            eprintln!("写入剪贴板失败 {e:?}");
+            eprintln!("Clipboard write failed: {e:?}");
         }
     }
 }

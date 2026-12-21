@@ -1,4 +1,4 @@
-//! CPU 反例。菜单真点击在启动动作交给控制器之前停止，不连接、不创建 GPU。
+//! CPU negative cases. Stop real menu clicks before Controller launch without connecting or creating a GPU.
 use super::{authority::Device, input::permitted, route::site, *};
 use crate::{check::menu, ui::Status};
 use exa_desktop::Scene;
@@ -386,7 +386,17 @@ fn placement_waits_for_anchor_refresh_without_repeating_input() -> Result<()> {
     for i in 0..2 {
         placement(i, None)?;
         for fault in [
-            "列", "段", "地表", "实体", "确认", "原点", "库存", "来源", "捕获", "界面", "回读",
+            "columns",
+            "sections",
+            "surface",
+            "entities",
+            "ack",
+            "origin",
+            "inventory",
+            "source",
+            "capture",
+            "panel",
+            "readback",
         ] {
             placement(i, Some(fault))?;
         }
@@ -480,11 +490,11 @@ fn placement(i: usize, fault: Option<&str>) -> Result<()> {
     if let Some(fault) = fault {
         frame.scene.pending = 1;
         match fault {
-            "列" => frame.scene.columns -= 1,
-            "段" => frame.scene.current -= 1,
-            "实体" => frame.solid = 0,
-            "确认" => sample.ack = 0,
-            "原点" => {
+            "columns" => frame.scene.columns -= 1,
+            "sections" => frame.scene.current -= 1,
+            "entities" => frame.solid = 0,
+            "ack" => sample.ack = 0,
+            "origin" => {
                 let actual = if i == 0 {
                     &mut sample.tank
                 } else {
@@ -492,10 +502,10 @@ fn placement(i: usize, fault: Option<&str>) -> Result<()> {
                 };
                 actual.as_mut().unwrap().origin[0] += 1;
             }
-            "库存" => sample.inventory += 1,
-            "来源" => sample.source += 1,
-            "回读" => frame.saved = true,
-            "捕获" | "界面" | "地表" => (),
+            "inventory" => sample.inventory += 1,
+            "source" => sample.source += 1,
+            "readback" => frame.saved = true,
+            "capture" | "panel" | "surface" => (),
             _ => unreachable!(),
         }
         assert!(
@@ -503,10 +513,10 @@ fn placement(i: usize, fault: Option<&str>) -> Result<()> {
                 frame: &frame,
                 layout: &layout,
                 drawing: &drawing,
-                surface_ready: fault != "地表",
+                surface_ready: fault != "surface",
                 after: Panel::None,
-                after_consumes: fault == "界面",
-                capture: if fault == "捕获" {
+                after_consumes: fault == "panel",
+                capture: if fault == "capture" {
                     Capture::Free
                 } else {
                     Capture::Captured

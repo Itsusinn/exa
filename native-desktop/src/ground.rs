@@ -1,4 +1,4 @@
-//! 桌面持有当前发布，设备持有已上传版本。跳绘期间仅撤下失效世界。
+//! Desktop owns the publication and the device owns uploads. When skipping draws retire only invalid worlds.
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{settings::Startup, Frame};
 use exa_native_renderer::{
@@ -31,16 +31,16 @@ impl GroundScene {
         }
     }
 
-    /// 撤销本帧交接记录。设备重建后仍能用同一份发布完整上传。
+    /// Revoke the frame handoff so device recreation can upload the same publication in full.
     pub fn invalidate(&mut self) {
         self.uploaded = None;
         self.encoded = None;
     }
 
-    /// 每次控制器 tick 后调用，包含最小化、暂停页、断开和退出。
+    /// Run after every Controller tick including minimization, pause, disconnect and exit.
     pub fn tick(&mut self, frame: &Frame<'_>, now: Instant) -> Work {
         self.invalidate();
-        // 批绘使用全局时间。单件的出现时刻由渲染器在首次成功交接时记下。
+        // Use global time for batches. The renderer timestamps individual arrivals on first successful handoff.
         self.seconds = self
             .seconds
             .max(now.saturating_duration_since(self.start).as_secs_f64());
@@ -55,8 +55,8 @@ impl GroundScene {
         self.seconds
     }
 
-    /// 每次 tick 后和取得纹理后各检查一次。离开世界立即撤下旧资源，
-    /// 有世界时等取得纹理再写队列，避免最小化期间积压未提交的写入。
+    /// Check after each tick and texture acquisition. Drop old resources as soon as the world closes.
+    /// Wait for a texture before queuing world uploads to avoid accumulating writes while minimized.
     pub fn upload(
         &mut self,
         acquired: bool,
@@ -65,10 +65,11 @@ impl GroundScene {
         if self.uploaded.is_some() || (!acquired && self.projection.published()) {
             return Ok(());
         }
-        let work = update(&self.projection, self.v6, self.seconds).context("更新地面物件失败")?;
+        let work =
+            update(&self.projection, self.v6, self.seconds).context("Ground item update failed")?;
         ensure!(
             (work.drops, work.bags) == (self.projection.len(), self.projection.remains().len()),
-            "地面物件上传数量与当前发布不符"
+            "Ground item upload count differs from current publication"
         );
         self.uploaded = Some(work);
         Ok(())
@@ -76,16 +77,19 @@ impl GroundScene {
 
     pub fn record(&mut self, draws: ItemDraws) -> Result<()> {
         self.encoded = None;
-        let work = self.uploaded.as_ref().context("地面物件尚未交接")?;
+        let work = self
+            .uploaded
+            .as_ref()
+            .context("Ground items not handed off")?;
         ensure!(
             (draws.drops, draws.bags) == (work.drops, work.bags),
-            "地面物件绘制数量与当前上传不符"
+            "Ground item draw count differs from current upload"
         );
         self.encoded = Some(draws);
         Ok(())
     }
 
-    /// 供呈现回调核对同一帧的发布位置和工作量。编码数不表示可见或 GPU 完成。
+    /// The presentation callback checks frame position and workload. Encoding proves neither visibility nor GPU completion.
     pub fn stats(&self) -> Option<(&ItemUploads, &ItemDraws)> {
         Some((self.uploaded.as_ref()?, self.encoded.as_ref()?))
     }

@@ -33,7 +33,7 @@ fn layouts_follow_the_virtual_route_and_only_save_scale() -> Result<()> {
         let mut planned = Vec::new();
         let mut times = Vec::new();
         let mut actions = Vec::new();
-        // 只检验真实布局、命令和截图计划。无窗口、呈现、回读、验收日志或网络。
+        // Verify layout, commands and capture plans without a window, presentation, readbacks, evidence logs or networking.
         for tick in 0..120 {
             c.ui.input.composition.end_batch();
             offline(&c)?;

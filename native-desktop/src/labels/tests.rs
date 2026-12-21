@@ -6,12 +6,12 @@ use exa_native_ui::theme;
 fn install(ctx: &Context) -> bool {
     match theme::fonts::install_windows(ctx) {
         Ok(()) => {
-            eprintln!("本次使用已安装的中文字体检查仪表网格。");
+            eprintln!("Checking instrument meshes with installed Chinese fonts.");
             true
         }
         Err(error) => {
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-            eprintln!("本次检查无字体回退。{error}");
+            eprintln!("Checking fallback without fonts. {error}");
             false
         }
     }
@@ -29,7 +29,7 @@ fn projection(x: f32) -> Projection {
     .unwrap()
 }
 
-// 按常压罐表板的绝压行构造渲染器输出，不在桌面端生成读数。
+// Use the atmospheric tank's absolute pressure row as renderer output. The desktop never synthesizes readings.
 fn pressure() -> fittings::Label {
     fittings::Label {
         role: Role::Pressure,
@@ -109,7 +109,7 @@ fn final_pass_only_and_no_hud_shapes() {
         let mut out = ctx.run_ui(Default::default(), |ui| {
             passes += 1;
             let count = if passes == 1 {
-                ui.ctx().request_discard("重排仪表");
+                ui.ctx().request_discard("Relayout instruments");
                 2
             } else {
                 1

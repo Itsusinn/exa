@@ -63,14 +63,14 @@ impl Graphics {
             ..Default::default()
         }))?;
         let info = adapter.get_info();
-        eprintln!("图形设备 {info:?}");
-        ensure!(info.backend == w::Backend::Vulkan, "需要 Vulkan");
+        eprintln!("Graphics adapter {info:?}");
+        ensure!(info.backend == w::Backend::Vulkan, "Vulkan required");
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let faults = Faults::watch(&device);
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
-            .context("窗口不支持呈现")?;
+            .context("Window cannot present")?;
         config.format = caps
             .formats
             .into_iter()
@@ -80,11 +80,14 @@ impl Graphics {
                     w::TextureFormat::Bgra8UnormSrgb | w::TextureFormat::Rgba8UnormSrgb
                 )
             })
-            .context("窗口不支持 sRGB")?;
+            .context("Window does not support sRGB")?;
         config.present_mode = w::PresentMode::Fifo;
         if capture {
             config.usage |= Usage::COPY_SRC;
-            ensure!(caps.usages.contains(config.usage), "窗口不支持截图回读");
+            ensure!(
+                caps.usages.contains(config.usage),
+                "Window does not support screenshot readback"
+            );
         }
         let renderer = Renderer::new(&device, &queue, faults.clone(), config.format)?;
         let painter = Painter::new(&device, &queue);
@@ -128,10 +131,16 @@ impl Graphics {
     ) -> Result<()> {
         let ready = materials.prepare(flow, mode, |maps, options| {
             self.renderer.set_material_options(options);
-            ensure!(self.renderer.install_materials(maps)?, "重复安装照片地表");
+            ensure!(
+                self.renderer.install_materials(maps)?,
+                "Photo surface installed twice"
+            );
             Ok(())
         })?;
-        ensure!(ready == self.materials_ready(), "地表材质与当前设备不符");
+        ensure!(
+            ready == self.materials_ready(),
+            "Surface material does not match device"
+        );
         Ok(())
     }
 
@@ -153,13 +162,16 @@ impl Graphics {
 
     fn configure(&mut self, [width, height]: [u32; 2]) -> Result<()> {
         let max = self.device.limits().max_texture_dimension_2d;
-        ensure!(width <= max && height <= max, "窗口尺寸超过设备上限 {max}");
+        ensure!(
+            width <= max && height <= max,
+            "Window exceeds device limit {max}"
+        );
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.faults.check()?;
         let depth = self.device.create_texture(&w::TextureDescriptor {
-            label: Some("场景深度"),
+            label: Some("Scene depth"),
             size: w::Extent3d {
                 width,
                 height,
@@ -195,25 +207,25 @@ impl Graphics {
             Current::Timeout | Current::Occluded => return Ok(None),
             Current::Lost | Current::Outdated => {
                 self.retries += 1;
-                ensure!(self.retries <= 8, "多次重建呈现表面失败");
+                ensure!(self.retries <= 8, "Repeated surface recreation failed");
                 if matches!(acquired, Current::Lost) {
                     self.surface = self.instance.create_surface(window.clone())?;
                     ensure!(
                         self.adapter.is_surface_supported(&self.surface),
-                        "设备不支持新窗口"
+                        "Device does not support new window"
                     );
                 }
                 self.depth = None;
                 return Ok(None);
             }
-            Current::Validation => bail!("获取窗口纹理时校验失败"),
+            Current::Validation => bail!("Window texture acquisition failed validation"),
             Current::Success(t) | Current::Suboptimal(t) => t,
         };
         self.retries = 0;
         let [width, height] = size;
         ensure!(
             surface.texture.width() == width && surface.texture.height() == height,
-            "窗口和纹理尺寸不一致"
+            "Window and texture sizes differ"
         );
         let color = surface.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -229,7 +241,7 @@ impl Graphics {
             if let Some(library) = library {
                 self.renderer
                     .install_equipment(library)
-                    .context("安装工业部件失败")?;
+                    .context("Industrial component installation failed")?;
             }
             #[cfg(feature = "window-check")]
             if station {
@@ -239,18 +251,18 @@ impl Graphics {
         })?;
         let terrain = self.renderer.update(game)?;
         if let Some(e) = terrain.near_error.or(terrain.far_error) {
-            bail!("地形更新失败 {e}");
+            bail!("Terrain update failed: {e}");
         }
         let scene = Scene {
             columns: terrain.near_columns(),
             current: terrain.near_current(),
             pending: terrain.work.near_pending,
         };
-        // 世界相机优先，包括暂停和游戏内设置。进场即释放菜单的阴影、反射和多采样附件。
+        // Prefer the world camera during pause and settings. Release menu shadow, reflection and multisample attachments on entry.
         let mut industrial = None;
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
-            let depth = self.depth.as_ref().context("缺少深度附件")?;
+            let depth = self.depth.as_ref().context("Missing depth attachment")?;
             let (draws, items) = if let Some(work) = uploads {
                 let (draws, items, encoded) = self.renderer.encode_with_equipment(
                     &mut encoder,
@@ -279,7 +291,10 @@ impl Graphics {
                 let scene = Landscape::new(&self.device, &self.queue, self.config.format)?;
                 self.landscape = Some((scene, Instant::now()));
             }
-            let (scene, start) = self.landscape.as_mut().context("缺少河谷资源")?;
+            let (scene, start) = self
+                .landscape
+                .as_mut()
+                .context("Missing valley resources")?;
             let motion = overlay.file.values.motion;
             let seconds = if motion {
                 start.elapsed().as_secs_f32()
@@ -305,7 +320,7 @@ impl Graphics {
         });
         if shot.is_some() {
             eprintln!(
-                "近区 {scene:?} 工作量 {:?} 远景 {:?}",
+                "Near terrain {scene:?} workload {:?} far terrain {:?}",
                 terrain.work,
                 terrain.coverage()
             );
@@ -357,16 +372,18 @@ impl Graphics {
                     .map(|(_, _, text)| text.len())
                     .sum();
                 eprintln!(
-                    "工业交接 {work:?}，已编码 {encoded:?}，仪表候选 {labels} 行，排版 {} 行，已编码 {} 个字形四边形",
+                    "Industrial handoff {work:?}, encoded {encoded:?}, instrument candidates {labels} rows, laid out {} rows, encoded {} glyph quads",
                     self.labels.labels(),
                     ui.glyph_quads
                 );
             } else if camera.is_some() {
-                eprintln!("工业部件加载中，本帧未编码设备与预览");
+                eprintln!(
+                    "Loading industrial components, skipped devices and previews for this frame"
+                );
             }
-            let (uploads, draws) = ground.stats().context("缺少地面物件统计")?;
+            let (uploads, draws) = ground.stats().context("Missing ground item statistics")?;
             eprintln!(
-                "地面物品记录 {}，交接 {uploads:?}，实例写入 {} 字节，已编码 {draws:?}",
+                "Ground item records {}, handoff {uploads:?}, instance bytes {}, encoded {draws:?}",
                 ground.projection().len(),
                 uploads.instance_bytes()
             );
@@ -379,7 +396,7 @@ impl Graphics {
         };
         let submission = self.queue.submit([encoder.finish()]);
         self.faults.check()?;
-        let submission = submission.context("Vulkan 未接收本帧提交")?;
+        let submission = submission.context("Vulkan rejected this frame submission")?;
         window.pre_present_notify();
         self.queue.present(surface);
         self.faults.check()?;
@@ -410,7 +427,7 @@ impl Graphics {
                 #[cfg(feature = "window-check")]
                 surface_frame.readback(self.count, &shot.path)?;
             }
-            eprintln!("已回读第 {} 帧至 {:?}", self.count, shot.path);
+            eprintln!("Read back frame {} to {:?}", self.count, shot.path);
         }
         Ok(Some((
             Presented {

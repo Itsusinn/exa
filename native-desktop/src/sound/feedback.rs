@@ -1,4 +1,4 @@
-//! 只比较同一角色的就绪快照。按下拾取键或提交请求并不表示物品发生了变化。
+//! Compare ready snapshots of the same character. Pickup input and requests alone do not imply changes.
 use exa_native_client::{audio::Cue, Frame};
 
 #[derive(Default)]
@@ -25,7 +25,7 @@ pub(super) struct Feedback {
     hp: i32,
     selected: u8,
     revision: Option<u64>,
-    // 对应 PlayerInventory 的前九格。背包其余格需要面板可见性，暂不推断。
+    // Match the first nine PlayerInventory slots. Other slots need a visible inventory panel.
     slots: [Stack; 9],
 }
 

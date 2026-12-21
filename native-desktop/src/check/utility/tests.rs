@@ -1,4 +1,4 @@
-//! CPU 反例。菜单真点击在启动动作交给控制器之前停止，不连接、不创建 GPU。
+//! CPU negative cases. Stop menu clicks before Controller launch without connecting or creating a GPU.
 use super::{
     authority::{Book, Ledger},
     *,

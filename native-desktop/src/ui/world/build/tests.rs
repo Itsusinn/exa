@@ -1,4 +1,4 @@
-//! 只驱动真实布局和虚拟输入，不接触桌面鼠标、剪贴板或绘制设备。
+//! Drive real layout with virtual input only. Avoid the desktop mouse, clipboard and graphics device.
 use super::*;
 use crate::ui::{
     tests::{Driver, Forbidden},
@@ -9,7 +9,7 @@ use winit::keyboard::{Key as Logical, ModifiersState, NamedKey};
 
 mod online;
 
-// winit 的 KeyEvent 含私有字段，和普通入口一样先交给 Input，再投递控制器。
+// winit KeyEvent has private fields. Route through Input and then Controller as in the regular entry point.
 fn press(d: &mut Driver, key: Key, shift: bool, synthetic: bool) {
     let logical = match key {
         Key::F6 => Logical::Named(NamedKey::F6),
@@ -76,7 +76,7 @@ fn first_leave_wins_before_layout_and_blur_discards_it() {
         (Key::Escape, Key::Tab, Panel::None),
     ] {
         let mut d = Driver::new(&["--demo"]);
-        // 离线没有设备，仅模拟已打开的 UI。有效目标与实际开页由沙盒回环覆盖。
+        // Simulate only an open UI offline. Sandbox loopback covers valid targets and actual navigation.
         let c = &mut d.controls;
         let ui = Ui {
             panel: Panel::Build,
