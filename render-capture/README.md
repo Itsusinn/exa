@@ -4,24 +4,27 @@
 
 ## 采集与读取
 
-| 操作 | v1 索引和轨迹 | v2 索引和轨迹 |
+[现役写入](src/dataset.rs)只支持 **v3 / 协议 37**。`Index::new` 和 `Dataset::from_parts` 使用当前采集器身份，后者拒绝旧索引或其他程序的摘要。`capture`、`pilot`、`diagnose` 先检查生产协议和可执行文件 SHA-256，再启动同进程权威服。Git HEAD 不参与此校验。生产登录只收 37，旧协议只留给离线读取和诊断回环。
+
+| 索引与轨迹 / 协议 | `index.json` | `messages.rmp` 的世界与物品目录 |
 | --- | --- | --- |
-| `Dataset::load` | 保留 R6 提交和协议 35，原索引无 `producer` | 协议 36，按索引还原采集程序摘要，与轨迹一致 |
-| `Index::new`、`Dataset::from_parts`、`capture`、`pilot`、`diagnose` | 拒绝写入 | 限生产登录协议 36，核对当前程序摘要 |
+| v1 / 35，历史只读 | 无 `producer` 和 `state.frame`，轨迹固定 R6 提交 | 裸 `Snapshot3d`。固定 [R6 目录](src/tests/r6-items.json) 58 条、3381 字节，只经 `scene.r6_items()` 读取，模型注册表为空。 |
+| v2 / 36，历史只读 | `producer.protocol=36`，无 `state.frame` | 同一裸快照布局。固定 63 条、3605 字节的目录，含[五种车件](src/tests/v36-vehicles.json)，进入模型注册表。 |
+| v3 / 37，新采及读取 | `producer.protocol=37`，每个样本必有 `state.frame`，含 `tick`、`ack` | `World3d(WorldFrame)` 包含 `snapshot`、`frontier`、`ground`。按生产注册表规则检查目录，含车件，不锁历史目录摘要。 |
 
-v2 的 `index.json` 增加必填对象 `producer`，含 `protocol` 和 `collector_sha256`。两项也写入 `capture.json` 顶层。内存服务端和采集器在同一进程，启动时用已有的 ring 对当前可执行文件做 SHA-256，读取失败即终止。记录的是可核对的二进制来源。工作目录的 Git HEAD 无法证明已有程序的来源，因此 v2 不填 Git 提交。保存可信的构建记录、程序摘要及 `snapshot.id` 供独立对照。摘要检测文件损坏与混搭，不能认证能同时重写三件文件的人。读旧包无需原程序或 Git。完成采集前会按索引逐步应用消息，再落盘轨迹并重读三件核对 ID，诊断的 `verify_write_capture` 包含重读时间。
+每次登录按 `Welcome3d` → 沙盒 `ClockSync` → 一份 `ItemCatalog` 接收，重连须重新登录。[历史解码器](src/recorded.rs)核对按物品 ID 排序的完整目录对象 SHA-256。v1 为 `aab1cfab369809619891df4630ca2eb4851b4396f4320c6b76661f6f86bee8cb`，v2 为 `29f60d1546e101f4f3b133135ebf2afd745a80a9ab25fbedd1382ce052596e0f`。裸世界限 11 槽紧凑数组且须逐字节重编码一致。两旧版拒绝新包装和 `GroundPage`，v3 拒绝裸快照。
 
-轨迹和索引必须同版。拒绝缺失、混入、显式 null、未知字段或未知版本的身份。`Dataset::load` 检查轨迹和原件摘要，`Scene::advance` 逐步解码并核对状态。每次登录必须依次收到 Welcome3d、沙盒时钟和一份物品目录。重连清除前一份目录。
+回环对三版都逐条比对重编码。类型化接收仅 v3 用生产 `read_message`，两旧版走独立长度帧、原字节比对与离线解码。耗时不能直接并入 R6 原计时。
 
-R6 在沙盒也会发送 `ItemCatalog`。v1 只接受 R6 提交按物品 ID 排序的 58 条定义，完整紧凑 MessagePack 对象长 3381 字节，SHA-256 为 `aab1cfab369809619891df4630ca2eb4851b4396f4320c6b76661f6f86bee8cb`。离线解码器先核全对象摘要，再解码并逐字节复核重编码。用 `scene.r6_items()` 读取本会话原定义。v1 的 `scene.model().item_registry` 保持空，避免向旧世界添加车件。v2 使用生产目录校验和模型，必须含五种车件。换版、删改、乱序、缺失或重复的历史目录均拒绝。固定定义见 [R6 测试夹具](src/tests/r6-items.json)。
+**分层校验**
 
-回环诊断对 v1 仍检查长度帧、原始字节及逐条重编码，使用隔离的离线读取路径。v2 继续通过生产 `read_message`。回放解码时间含离线消息封装和历史目录校验，v1 回环读时还含原帧比较，不宜直接与 R6 原计时合并。生产登录和 TLS 不变。
-
-协议升到 37 时，已有录制仍保留 35/36，新采集在审核并登记新布局前报错。若 `World3d` 包装变化，先按录制版本在本包离线解码旧包装，保留确认号、沙盒状态、身体、库存及客户端重建所需事实。为新包装分配独立格式，同时检查回环诊断的逐字节重编码，禁止猜测布局、重写旧消息或放宽生产握手。
+1. `Dataset::load` 按原始 `index.json` 紧接 `messages.rmp` 计算 SHA-256，加 `sha256-` 前缀得到 `snapshot.id`，重建轨迹与解析后的 `capture.json` 核对。v2/v3 的 `producer.collector_sha256` 和协议须与轨迹顶层一致，读者无需原程序。拒绝错版、身份混用、显式 null 的身份或帧戳、未知字段和摘要不符。保留可信构建记录与原件摘要，三件一起重写无法靠自校验识别。
+2. [游标](src/dataset.rs)逐样本解码，按索引会话应用，检查沙盒快照、位置、非递减 ACK、状态及编辑。会话从 1 开始，只允许一次 1→2，重连重置 ACK。v3 按来源绑定[在线模型](../client-core/src/voxel/online.rs)，首个世界发布后才能取样，帧戳须等于最后已发布的 `frontier.tick` 和 `snapshot.seq`。错误帧戳即使重算了 ID 也会在此拒绝。失败的游标不可继续。
+3. v3 支持内联、分页基线和增量。[采集接收器](src/lib.rs)要求首个地面页到匹配世界之间只出现连续页，且在同一样本内完成。缺页、乱序、重复、错来源或错拍均拒绝。生产 Session 可穿插有序辅助消息。A2 没有记录出站请求，移动 ACK 也不能证明车辆、社区、追踪三路请求及回执正确。见[版本与分页反例](src/tests/versions.rs)。
 
 ## 复跑
 
-在仓库根目录运行。首次构建与采集分开，以下均使用 dev 档。完整采集可能需要数分钟。可先把 `capture` 换成 `pilot`，此时森林和航拍只等待近区，不能用于完整远景验收。
+在仓库根目录用 PowerShell 7.4+，沿用[隔离环境](../docs/r10/acceptance.md#环境与隔离)。首次构建与采集分开，以下均使用 dev 档。完整采集可能需要数分钟。可先把 `capture` 换成 `pilot`，此时森林和航拍只等待近区，可做 `verify` 和 `trace`，不能用于完整远景、回环或 B2 验收。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
@@ -29,13 +32,17 @@ $env:CARGO_TARGET_DIR = Join-Path (Get-Location) target
 cargo +stable build --locked -p exa-render-capture --jobs 2
 $out = & target/debug/exa-render-capture.exe capture
 if ($LASTEXITCODE -ne 0) { throw 'capture failed' }
-$dir = $out[0]
+$a2 = (Resolve-Path $out[0]).Path
+$id = $out[-1]
 $out
-$producer = (Get-Content -Raw "$dir/index.json" | ConvertFrom-Json).producer
+$index = Get-Content -Raw "$a2/index.json" | ConvertFrom-Json
+$producer = $index.producer
 $sha = (Get-FileHash target/debug/exa-render-capture.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($producer.protocol -ne 36 -or $producer.collector_sha256 -cne $sha) { throw 'wrong producer' }
-target/debug/exa-render-capture.exe verify $dir
-cargo +stable run --locked -p exa-render-replay --jobs 2 --example trace -- "$dir/capture.json"
+if ($index.version -ne 3 -or $producer.protocol -ne 37 -or $producer.collector_sha256 -cne $sha) { throw 'wrong producer' }
+if ($index.samples.Count -ne 133 -or $id -cne (Get-Content -Raw "$a2/capture.json" | ConvertFrom-Json).snapshot.id) { throw 'wrong tour' }
+Get-FileHash "$a2/index.json","$a2/messages.rmp","$a2/capture.json"
+target/debug/exa-render-capture.exe verify $a2
+cargo +stable run --locked -p exa-render-replay --jobs 2 --example trace -- "$a2/capture.json"
 cargo +stable test --locked -p exa-render-capture --jobs 2 -- --test-threads=1
 cargo +stable clippy --locked -p exa-render-capture --jobs 2 --all-targets -- -D warnings
 cargo +stable fmt -p exa-render-capture -- --check
@@ -44,21 +51,21 @@ cargo +stable fmt -p exa-render-capture -- --check
 `capture` 在本树 `target/r10-a2-<UUID>/` 新建目录。每轮用 `VoxelWorld::new(12345)`，不打开存档。生产服务端绑定 IPv4 回环动态端口，使用本轮内存证书和 `connect_endpoint` 的 TLS 校验，生成专用 UUID 登录。重连在同一内存世界等上一连接退出后复用本轮身份。无停服读档。保留的文件不含证书、私钥或登录请求。只消费成功退出、三件齐全且摘要符合约定的采集。
 
 - `messages.rmp` 是按接收顺序用 rmp-serde 重编码的连续 `ServerMessage` 对象，含登录响应、时钟、目录、权威快照、设备订阅、区段、卸载、远景中心和瓦片。无自制帧头，不含传输层分包。上限 128 MiB，单条读取上限 1 MiB。
-- 两版 `index.json` 每步记录采样名、姿态、门槛、编辑、累计字节终点（不含该偏移）、实采时间、服务端时钟、已探索列、会话、网络 epoch、中心、脚位、最近同步时钟、近区和设备修订及缓存计数。空差量可复用上一状态。最多 512 步，单个 JSON 最大 2 MiB。区段坐标与数据在 `Chunk3d`，R6 近区只有客户端累计修订。原始瓦片的原点、步幅和源修订见 `DistantTile`，网格修订由生产缓存派生。
-- `capture.json` 直接传给 `Replay::from_json`。标识为 `sha256-` 加 `index.json` 原字节紧接 `messages.rmp` 的 SHA-256。加载时从这两件重新构造轨迹，核对标识、姿态、事件和门槛。校验用于识别混用或损坏，使用本机可信来源。逐步解码失败、事实不符、缺段、门槛不足或超时即停止。
+- 三版 `index.json` 每步记录采样名、姿态、门槛、编辑、累计字节终点（不含该偏移）、实采时间、服务端时钟、已探索列、会话、网络 epoch、中心、脚位、客户端日历、近区和设备修订及缓存计数。空差量可复用上一状态。限 1–512 步，单个 JSON 最大 2 MiB。区段坐标与数据在 `Chunk3d`，原始瓦片的原点、步幅和源修订见 `DistantTile`。
+- 采集结束逐步应用消息，写出 `capture.json` 后重读三件并核对 ID，诊断的 `verify_write_capture` 包含重读时间。`trace` 只读轨迹并模拟就绪。A2 逐步检查支持 `near` 和 `full`，拒绝 `guard`。`full` 要求近区齐、81 根、全部目标收到且目标数至少 81。无门槛的飞行样本允许缺段。
 
 ## CPU 与 IPv4 回环分项
 
-沿用上面的环境与构建。完整实录另需从可信清单提供整个 `snapshot.id`。每条命令各启一个新进程。
+新采沿用上面的 `$a2` 和 `$id`，直接执行下方两条命令。仅复核 **R6 固定原件** 时，改用下方两行注释中的路径与完整 ID。文件不随 Git 分发。其他实录从可信清单取对应 ID。
 
 ```powershell
-$a2 = 'target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416'
-$id = 'sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8'
+# $a2 = 'target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416'
+# $id = 'sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8'
+target/debug/exa-render-capture.exe verify $a2
 target/debug/exa-render-capture.exe loopback $a2 $id
-target/debug/exa-render-capture.exe diagnose
 ```
 
-`loopback` 在新建的 `target/r10-d2c2-<UUID>/loopback.json` 给出内存、无节流 QUIC 和应用观测。它要求完整远景、两次编辑与重连，拒绝 pilot。无权威生成、网格或 GPU。`diagnose` 运行完整权威采集，在新建的 A2 目录附加 `live.json`。用原 `verify` 检查该目录。两种模式都将客户端和服务端限定在 IPv4 回环，使用内存证书和 TLS 校验。详细的[计时边界、复算和实测](../docs/r10/loopback.md)解释了两者的区别。
+`loopback` 在新建的 `target/r10-d2c2-<UUID>/loopback.json` 给出内存、无节流 QUIC 和应用观测。它要求末样本为会话 2、至少一个 `full` 门槛及恰好两次编辑，不要求固定 133 步。无权威生成、网格或 GPU。另跑 `target/debug/exa-render-capture.exe diagnose` 会重新采集 v3，在新建的 A2 目录附加 `live.json`，再用 `verify` 检查该目录。两种模式均限定在 IPv4 回环，使用内存证书和 TLS 校验。参见 [R6 计时边界与实测](../docs/r10/loopback.md)。
 
 ## 离线消费
 
@@ -75,18 +82,27 @@ let near = exa_client::presentation::terrain_chunk(model, origin);
 let ready = scene.take_distant(&mut far);
 ```
 
-每个宿主各建一套游标和网格器。按步从零开始，`advance` 用生产 `Client3d::apply` 恢复截至该步的全部输入，核对相机所对应的权威状态、编辑两端的近区和 1 m 远景前后值及库存修订。事件用于调度，无需再写方块。重连时清理旧上传队列、可见集合和网格，并调用 `far.reset()`。会话号与回放一致。实采从出生地传送到森林，因此首段网络 epoch 从 2 起，回放本地 epoch 从 1 起。用各自的令牌，不能混用。
+每个宿主各建一套游标和网格器。按步从零开始，`advance` 对历史世界调用 `apply_legacy_snapshot`，v3 通过 `begin_online`、`receive_aux`、`receive_ground_page` 和 `receive_world` 恢复状态，核对编辑两端的近区和 1 m 远景前后值及库存修订。事件用于调度，无需再写方块。重连时清理旧上传队列、可见集合和网格，并调用 `far.reset()`。会话号与回放一致。实采从出生地传送到森林，因此首段网络 epoch 从 2 起，回放本地 epoch 从 1 起。用各自的令牌，不能混用。
 
-`take_dirty_chunks()` 可取走近区脏集合，含卸载和邻居。持续轮询 `take_distant` 并检查 `far.error()`，返回的键含代次、网络 epoch、瓦片和两种修订，`effective_stride` 是预算降级后的实际步幅。遇 `Waiting` 继续处理资源，只有宿主按 [v1 覆盖规则](../render-replay/README.md) 实测上传和交接后才可 `confirm`。离线 `verify` 按索引检查 CPU 输入，每个检查点重算全部近段，增量排空远景 CPU 网格并核对已收目标的两种修订。它不代替 GPU 门槛，也不使用模拟回执。示例 `trace` 只验证调度。
+`take_dirty_chunks()` 可取走近区脏集合，含卸载和邻居。持续轮询 `take_distant` 并检查 `far.error()`，返回的键含代次、网络 epoch、瓦片和两种修订，`effective_stride` 是预算降级后的实际步幅。遇 `Waiting` 继续处理资源，只有宿主按[覆盖规则](../render-replay/README.md#调度与覆盖)实测上传和交接后才可 `confirm`。离线 `verify` 按索引检查 CPU 输入，每个检查点重算全部近段，增量排空远景 CPU 网格并核对已收目标的两种修订。它不代替 GPU 门槛，也不使用模拟回执。示例 `trace` 只验证调度。
 
 ## 采集与回放时间
 
 - 冷启动计时从创建内存世界前开始。目录创建、编译、进程与 Tokio 启动在计时外。传送日志在写出命令后采样。检查点 `elapsed_ms` 包括之前的生成、传输、等待、序列化、应用及近区与权威逐段核对，不是单独的网络延迟。最终落盘、读回和网格另计。没有逐包时间。
-- `authority_tick` 在采样时锁住世界读取 `clock().elapsed_ticks()`。本轮全新世界的两种时钟从零同步递增，空服暂停。该值可领先客户端最近的 `ClockSync`，也不等于某条消息的发送步。输入确认号 `seq` 只用于等待输入执行。
-- 回放从首个森林检查点的权威时钟起算，按固定 30 Hz 每个样本一步。等待、传送和网络间隔已压缩。实采 120 次左移加速输入依次等确认，每次留一个飞行样本。相机按脚位与预设朝向编排，竖直 FOV 72°，森林眼高 1.58 m，航拍仅调整观察姿态。未采集真实鼠标或宿主相机。
+- `authority_tick` 在采样时锁住世界读取 `clock().elapsed_ticks()`。索引要求该值与 `elapsed_ms` 各自不回退，且 `authority_tick >= state.clock_sync`。v3 另要求 `frame.tick > 0` 且 `frame.tick >= state.clock_sync`，没有规定 `authority_tick` 和 `frame.tick` 必须相等或谁更大。
+- v1/v2 的 `ClockSync` 可相等，同一权威世界内含重连都禁止回退。v3 在线模型按连接检查时钟下界，后续 `ClockSync` 提高下界，匹配世界发布后才更新日历，样本 `clock_sync` 取已发布日历。连接内相邻世界的 `frontier.tick` 必须递增 1，样本可复用或跨过多拍。重连不继承上个连接的在线下界。
+- 回放按 30 Hz 每样本一步，压缩等待、传送和网络间隔。v1/v2 的模拟和日历起点都取首个 `authority_tick`，v3 分取首个 `state.frame.tick`、`state.clock_sync`。实采 120 次左移加速输入依次等确认，每次留一个飞行样本。相机按脚位与预设朝向编排，竖直 FOV 72°，森林眼高 1.58 m，航拍仅调整观察姿态。未采集真实鼠标或宿主相机。
 - `verify` 的 `load_ms` 含文件加载、摘要及轨迹校验，`decode` 为该步解码、应用和状态检查，`near_time` 为近区 CPU 网格，`far_time` 包括远景任务、轮询休眠和修订检查。`new_lods` 统计本次新交付的（输入步幅，实际步幅）。均无 GPU 上传、绘制、读回、遮挡、帧率或图像结论。
 
+## R7 联验记录与限制
+
+2026-12-21 的 R7 交接证据见原工作树 `exa-r7-frontier/target/r7-v37-integration-validation/report.md`、`dataset-id.log` 和 `logs/31-full-verify.log`。当时 v3/37 的 pilot、完整采集、两次 verify 和完整回环均通过。完整 ID 为 `sha256-7f6b321d1e5830c51a40fbc5d90046987574f57e6d678a55b3fa141327480ed4`，133 步、2 会话、2 次编辑，森林 224.111 秒时收到 81 根和 581/581 目标。13210 条消息中有 7326 条世界消息，无 `GroundPage`。分页另有夹具和真实 QUIC 测试，不能由这份小量沙盒推断大地面、车辆或居民玩法验收通过。
+
+**这份实录不能直接用于现行 B2 v1。** 首样本 `frame.tick=110`、`clock_sync=110`、`authority_tick=111`，不满足[场景包时钟条件](../render-scene/README.md#在干净工作树建立新基线)。这是静态核对结果。R7 联验也未取得可信 35/36 完整旧包和对应 jobs，历史兼容证据限于固定目录、字节夹具、诊断回环和拒绝测试。本次文档核对未重跑采集、旧包、画廊或 GPU。
+
 ## 本机记录
+
+以下为 R6 路线的历史 v1/35 数据，路径和耗时只对应当时的工作树。
 
 2026-12-21 Windows dev，采集时 HEAD `1c2b961`。数据在 `target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416/`，标识 `sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8`。日志在 `target/r10-a2-run-e8af7861-c9a9-4c6d-a5d5-fc64fde8729c/`，含 `run.log`、`sha256.txt`、`trace.log`、`verify.log`、`repeat.log` 与 `comparison.txt`。这轮在开发中分两步采集原始文件并生成轨迹，当前 CLI 合并执行。三个文件共 50,741,560 字节。两次离线复核除耗时外报告相同，未逐顶点比较。数据和日志均在 Git 忽略目录。
 
@@ -121,17 +137,17 @@ let ready = scene.take_distant(&mut far);
 
 ### 复跑与验收
 
-在根目录的新 PowerShell 进程中复用 [R6 基线](../docs/r10/r6-baseline.md) 的已导入源码工程与 debug DLL。Godot 只运行无头导入和脚本，不接收桌面输入。在专用 PowerShell 中设置隔离环境，结束后关闭该进程。先确认 `DOTNET_ROOT` 指向含 SDK 的目录。每次导出须指定尚不存在的绝对目录。
+干净检出先按[分层验收](../docs/r10/acceptance.md#获取同一组输入)构建并核对当前 debug DLL。另开隔离 PowerShell，在仓库根目录重新设置 `$a2` 为本次已核验的采集绝对目录，`GODOT_BIN` 指向 Godot 4.7.2 Mono，`DOTNET_ROOT` 指向含 SDK 的目录。只运行无头导入和脚本，不接收桌面输入。每次导出须指定尚不存在的绝对目录。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $env:RUSTC_WRAPPER = ''
 $env:CARGO_TARGET_DIR = "$PWD\target"
-$env:EXA_CAPTURE = "$PWD\target\r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416"
+$env:EXA_CAPTURE = (Resolve-Path $a2).Path
 $r = "$PWD\target\r10-a3-$([guid]::NewGuid())"
 $d = "$r\user"
 New-Item -ItemType Directory $d | Out-Null
-$godot = 'C:\Apps\Godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe'
+$godot = $env:GODOT_BIN.Replace('.exe','_console.exe')
 $common = @('--headless','--audio-driver','Dummy','--path',"$PWD\godot")
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 $env:APPDATA=$env:LOCALAPPDATA=$env:USERPROFILE=$env:HOME=$env:TEMP=$env:TMP=$env:DOTNET_CLI_HOME=$d
@@ -146,12 +162,16 @@ foreach ($name in 'run1','run2','v5off') {
     & $godot @common --log-file "$r\$name.log" --script res://tests/r10_gallery.gd -- $env:EXA_CAPTURE "$r\$name"
     if ($LASTEXITCODE) { throw 'export failed' }
 }
-Get-FileHash "$r\run1\gallery.json","$r\run2\gallery.json"
+$hashes = Get-FileHash "$r\run1\gallery.json","$r\run2\gallery.json"
+if ($hashes[0].Hash -ne $hashes[1].Hash) { throw 'gallery mismatch' }
+$r
+$hashes
 ```
 
-在另一个干净进程中将 `$r` 设为上一步输出根目录的绝对路径，再按上方设置 `RUSTC_WRAPPER`、`CARGO_TARGET_DIR`、`EXA_CAPTURE`。普通测试不需要本地数据，以下命令显式包含实物验收。
+回到原生构建终端，沿用 `$a2`、`RUSTC_WRAPPER`、`CARGO_TARGET_DIR`，将 `$r` 设为上一步输出根目录的绝对路径。普通测试不需要本地数据，以下命令显式包含实物验收。
 
 ```powershell
+$env:EXA_CAPTURE = (Resolve-Path $a2).Path
 foreach ($name in 'run1','run2','v5off') {
     $env:EXA_GALLERY = "$r\$name"
     cargo +stable run --locked -p exa-render-capture --jobs 2 --example gallery -- $env:EXA_CAPTURE $env:EXA_GALLERY
@@ -159,6 +179,7 @@ foreach ($name in 'run1','run2','v5off') {
     cargo +stable test --locked -p exa-render-capture --jobs 2 -- --test-threads=1 --include-ignored
     if ($LASTEXITCODE) { throw 'test failed' }
 }
+$a3 = $env:EXA_GALLERY = "$r\run1"
 ```
 
 ### 宿主契约
@@ -173,7 +194,7 @@ for instance in &gallery.instances {
 }
 ```
 
-- `gallery.json` 为 UTF-8，`gallery.json.sha256` 是其原字节 SHA-256 的 64 位小写十六进制文本，无换行。用于检测本地文件损坏，来源须可信。装载器核对 A2 的重算标识、`gallery` 近区检查点、脚位 [64.5, 110, 32.5]、回放第 128 步及完整相机键。实采权威步为 7706，相机 [64.5, 111.58, 32.5]，yaw 0，pitch −0.3，竖直视场角 72°。性能脚本的 −0.04 仅用于其自己的展示。
+- `gallery.json` 为 UTF-8，`gallery.json.sha256` 是其原字节 SHA-256 的 64 位小写十六进制文本，无换行。来源须可信。[装载器](src/gallery.rs)核对 `capture_id` 与 A2 重算标识、`gallery` 近区检查点、脚位 [64.5, 110, 32.5]、回放第 128 步及完整相机键。相机 [64.5, 111.58, 32.5]，yaw 0，pitch −0.3，竖直视场角 72°。权威步 7706 仅属于 R6 原组。重采必须配套重导，B2 只收开启 V5 的画廊。
 - 右手系，米，Y 向上，零朝向看 −Z。实例按行引用网格下标 0–5，对应展示编号 0、4、5、9、10、2。变换仅有世界平移，法线不变。每个表面含局部位置、单位法线、原 UV1、从零开始的局部索引。空 UV 表示缺失，空索引表示按顶点顺序每三个绘制一面。Godot 用 ArrayMesh 三角形和原绕序，空索引留空。wgpu 在保持相同投影方向时用 TriangleList、Cw，按索引是否存在选择 draw_indexed 或 draw。若宿主额外镜像坐标系需相应翻转正面。
 - 导出时启用 JSON 完整浮点精度，装载为 f32。保留材质原名（空格和下划线有区别）、从 Godot sRGB 转换一次的线性 RGBA、metallic 与装配完成后的 roughness 标量。Godot 若赋回 albedo_color 先转回 sRGB，wgpu 着色直接使用线性值。记录 V5 开关，表面细节沿用生产默认开启。公共子集未带三平面纹理、法线扰动、粗糙度贴图或清漆，不能据此声称完整 PBR 一致。
 - v1 文件上限 12 MiB，每网格 1–16 个表面，每面最多 16,384 个顶点、65,536 个引用。校验长度、有限值、设备尺寸（1 mm 容差）、UV 绝对值 ≤16、材质范围、索引、非退化及叉积与平均法线方向。正常 [导出清单](../scripts/godot.rs) 未包含 tests，Windows 预设也排除 `tests/*`。本轮未打包。

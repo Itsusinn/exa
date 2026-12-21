@@ -6,7 +6,7 @@
 
 ## 复测本轮同一包
 
-B3、B4 仍只使用下文固定目录。宿主用 `Package::open_expected(dir, expected)`，或在 Godot 中独立比对文件哈希。expected 来自对照约定，必须是完整的 64 位小写十六进制清单 SHA-256，不从待测目录自行选定。以下在工作树根目录使用 PowerShell。
+复核 **R6 历史对照** 时，B3、B4 都用下文固定目录。宿主用 `Package::open_expected(dir, expected)`，或在 Godot 中独立比对文件哈希。expected 来自对照约定，必须是完整的 64 位小写十六进制清单 SHA-256，不从待测目录自行选定。以下在工作树根目录使用 PowerShell。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
@@ -15,19 +15,26 @@ $fixed = 'ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
 cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify target/r10-b2-7fd24d1c/run1 $fixed
 ```
 
-不指定指纹的 `verify DIR` 和 `Package::open(dir)` 核对包内摘要、格式、完整几何、引用、门控和轨迹，允许其他有效基线。指定指纹再核对该次对照的身份。独立读包无需 A2、A3 源文件。
+不指定指纹的 `verify DIR` 和 `Package::open(dir)` 核对包内摘要、格式、完整几何、引用、门控和轨迹，允许其他有效基线。指定指纹再核对该次对照的身份。独立读包无需 A2、A3 源文件。[read 样例](examples/read.rs)只收包目录，[实物测试](src/tests.rs)从包内读取 `scene.sha256`，两者均不能替代带外部指纹的 `verify DIR SHA`。
 
 ## 在干净工作树建立新基线
 
-Git 不含 target。先按 [A2 采集与 A3 导出说明](../render-capture/README.md) 用 `capture` 获取完整录像，保留三个文件，不能用 `pilot`。将其绝对目录设为 EXA_CAPTURE，按该说明导入工程并以 EXA_V5=1 在隔离环境导出默认画廊。将本次两个输出目录分别填到下方 `$a2`、`$a3`（示例路径来自本轮原组）。编译器通过 Dataset 重算采集标识，并由 load_gallery 核对画廊原字节摘要和 capture_id。交叉混用两次采集的画廊会失败。无需修改源代码。
+Git 不含 target。先按 [A2 采集与 A3 导出说明](../render-capture/README.md) 用 `capture` 获取完整录像，保留三个文件，不能用 `pilot`。B2 的 `version=1` 独立于 A2 的 v1/35、v2/36、v3/37。[编译器](src/compiler/mod.rs)通过 Dataset 重算采集标识，要求 133 步、第 1、2 步均为 full。传入[配套画廊](../render-capture/src/gallery.rs)时还查原字节摘要、`capture_id`、第 128 步相机和 V5 开关。
+
+**先检查首样本。** [B2 v1 读包校验](src/schedule.rs)要求两条回放时钟都从首个 `authority_tick` 起算。历史 v1/v2 的 A2 直接以该值起算。v3 分别用首个 `state.frame.tick` 和 `state.clock_sync`，只有三者相等才可能通过。R7 联验的完整采集为 110、110、111，按源码会在第 0 步违反此条件，未实际编包。保留原件与 A2 结果，标记该组 B2 受阻，不改时钟、不换用旧组报告。首样本相等也仍须通过全部路线、覆盖和交接检查。
+
+将 `EXA_CAPTURE` 设为已核验 A2 绝对路径，按上述说明导入工程并以 `EXA_V5=1` 在隔离环境导出默认画廊。回到构建终端，将 `EXA_GALLERY` 设为同次导出的 run1 绝对路径。
 
 只读已有可信本地数据。产物保存在忽略目录，勿提交或分发。输出必须是本树 target 下的新目录，已有输出不会覆盖。以下使用 Windows PowerShell、stable dev 档，各命令须成功才继续。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
 $env:CARGO_TARGET_DIR = "$PWD\target"
-$a2 = 'target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416'
-$a3 = 'target/r10-a3-efcbd127-aed3-40e6-8ca2-169211736bca/run1'
+$a2 = (Resolve-Path $env:EXA_CAPTURE).Path
+$a3 = (Resolve-Path $env:EXA_GALLERY).Path
+$index = Get-Content -Raw "$a2/index.json" | ConvertFrom-Json
+$first = $index.samples[0]
+if ($index.version -eq 3 -and ($first.state.frame.tick -ne $first.authority_tick -or $first.state.clock_sync -ne $first.authority_tick)) { throw 'incompatible B2 v1 clock' }
 $root = "target/r10-b2-$([guid]::NewGuid())"
 New-Item -ItemType Directory $root | Out-Null
 cargo +stable build --locked --jobs 2 -p exa-render-scene --features compiler
@@ -41,7 +48,7 @@ $expected = (Get-FileHash "$root/run1/scene.json").Hash.ToLowerInvariant()
 target/debug/exa-render-scene.exe verify "$root/run2" $expected
 if ($LASTEXITCODE) { throw 'repeat mismatch' }
 $env:EXA_SCENE = (Resolve-Path "$root/run1").Path
-cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify $env:EXA_SCENE
+cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify $env:EXA_SCENE $expected
 cargo +stable run --locked --jobs 2 -p exa-render-scene --example read -- $env:EXA_SCENE
 cargo +stable test --locked --jobs 2 -p exa-render-scene --all-features -- --include-ignored --test-threads=1 --nocapture
 cargo +stable clippy --locked --jobs 2 -p exa-render-scene --all-targets --all-features -- -D warnings
@@ -66,7 +73,7 @@ cargo +stable fmt -p exa-render-scene -- --check
 
 `Package::surface_bytes(sid)` 在同一验证完成后按表面索引借出只读原字节，范围与 `planes(sid)` 的全部分区一致，含表面局部索引。无此表面、长度或偏移溢出、越界均返回 None。见 [E1a 地形上传](../docs/r10/terrain-buffers.md)，包格式和生成过程不变。
 
-1. 使用本节末尾指定的同一指纹。固定文件名 `scene.json`（≤16 MiB）、`scene.sha256`（原始 JSON 的 64 个小写十六进制 SHA-256 字符，无换行）和 `geometry.bin`（≤1536 MiB）。JSON 内的 geometry_bytes 与 geometry_sha256 绑定完整缓冲。cpu.json 不参与。无清单指定路径。校验用于识别误用和损坏，不能认证来源。建议启动前运行 verify，在宿主内再次比对给定指纹和实际文件。两次单独采集或不同数学库的浮点结果不能假定一致。
+1. 两端使用该组约定的同一指纹。固定文件名 `scene.json`（≤16 MiB）、`scene.sha256`（原始 JSON 的 64 个小写十六进制 SHA-256 字符，无换行）和 `geometry.bin`（≤1536 MiB）。JSON 内的 geometry_bytes 与 geometry_sha256 绑定完整缓冲。cpu.json 不参与。无清单指定路径。校验用于识别误用和损坏，不能认证来源。建议启动前运行 verify，在宿主内再次比对给定指纹和实际文件。两次单独采集或不同数学库的浮点结果不能假定一致。
 2. B3 的 Godot 测试脚本可用 FileAccess.get_sha256、JSON.parse 和 FileAccess.open，逐面 seek 到 **字节** offset。下面是已验证文件中单个表面的读取顺序，实际宿主还要检查每次读取长度和数组长度。B4 在默认特性下用 [Package::open 和 planes](examples/read.rs)，其只读切片可直接作为独立的 Float32x3、Float32x3、Float32x2、可选 Float32x4 与 Float32x2、Uint32 缓冲。Rust 装载会一次性读取并检查整个缓冲，计时应单列。
 
 ```gdscript

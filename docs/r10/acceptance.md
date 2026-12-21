@@ -1,6 +1,6 @@
 # R10 分层验收
 
-先跑原生回归。只查代码可停在第一层，有可信包可直接离线复核，从干净检出做图形对照需依次完成 A2 → A3 → B2 → 正确性 → 计时。各层单独报告通过、失败和未验。[测试矩阵](test-matrix.md)保留 R6 全部入口。正式游戏仍是 Godot Forward+ 与 SDFGI，wgpu 仅用于实验。
+先跑原生回归。只查代码可停在第一层，有可信包可直接离线复核，从干净检出做图形对照需依次完成 A2 → A3 → B2 → 正确性 → 计时。各层单独报告通过、失败和未验。[测试矩阵](test-matrix.md)保留 R6 全部入口。迁移期间保留可运行的 Godot Forward+ 与 SDFGI 对照。本页回放只覆盖既有路线，不能替代原生客户端对 R7 玩法、交互、预测与纠正的等价验收。
 
 ## 环境与隔离
 
@@ -51,7 +51,11 @@ cargo +stable tree --locked --workspace --features exa-render-wgpu/window -i wgp
 
 ## 获取同一组输入
 
-**复核本机原件。** Git 不带这些目录。有固定 B2 时只需 `$b`、`$fp` 和下方 verify。另有源件时可补 A2、A3 验证。缺件请走新建流程，不拿新采集拼旧包。
+**版本与证据。** 生产登录为协议 37，世界存档 v29。新录制只写 A2 索引与轨迹 v3/37，历史 v1/35、v2/36 只读，可做离线验证和固定流诊断回环。A3 画廊和 B2 场景包各为 v1。公共档基准记录 `r10-d1b-v1` 对应[汇总](../../render-wgpu/examples/bench_report.rs) `r10-d1c2-v1`，Godot 固定日照 `r10-d2b-v1` 对应 `r10-d2b2-v1`，[长程报告](../../render-wgpu/examples/replay_pair/live_report.rs)为 `r10-long-report-v1`，进程采样 `resources.json` 为 v2。各版本独立。
+
+[R7 联验记录](../../render-capture/README.md#r7-联验记录与限制)仅确认新采集、验证和回环等相应项目。该沙盒未发地面分页，旧裸快照也无 R7 世界包装。分页发布、车辆、社区和追踪回执另查生产链路。此处未重跑历史整包、R7 画廊、场景编译或图形验收。
+
+**复核 R6 固定原件。** Git 不带这些目录。有固定 B2 时只需 `$b`、`$fp` 和下方「两条路径汇合」。另有源件时可按 [A2 原组 ID](../../render-capture/README.md#cpu-与-ipv4-回环分项)补 verify、loopback 和下方 A3 验证。缺件可另建新组，不能用它补齐旧组证据。
 
 ```powershell
 $a2="$PWD/target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416"
@@ -60,20 +64,18 @@ $b="$PWD/target/r10-b2-7fd24d1c/run1"
 $fp='ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
 ```
 
-**新建 A2。** [完整采集](../../render-capture/README.md#复跑)用种子 12345 的内存世界、临时 UUID、动态 IPv4 回环端口、本轮证书和真实 TLS/QUIC。保留 `messages.rmp`、`index.json`、`capture.json` 和打印的 snapshot.id。`pilot` 不满足完整门槛。检查 133 步、森林 392 段、81 根、581 目标、两次跨列编辑及重连。飞行等非门控步骤据实报告缺口。
+**新建 A2。** 执行[完整采集](../../render-capture/README.md#复跑)的 PowerShell 段，核对 `$a2`、`$id` 和采集程序摘要。采集使用种子 12345 的内存世界、临时 UUID、动态 IPv4 回环端口、本轮证书和真实 TLS/QUIC。保留 `messages.rmp`、`index.json`、`capture.json` 和打印的 snapshot.id。`pilot` 不满足完整门槛。检查 133 步、森林 392 段、81 根、581 目标、两次跨列编辑及重连。飞行等非门控步骤据实报告缺口。
+
+**先查 B2 时钟条件。** v3 的模拟与日历起点取已发布帧和客户端日历，B2 v1 要求二者都等于首样本权威日历。R7 联验完整组为 110、110、111，静态核对可知该组不能通过 [B2 校验](../../render-scene/src/schedule.rs)。不符时保留 A2，可单独验 A3，停止该组编包及后续同包对照，不能改写样本。
 
 ```powershell
-cargo +stable build --locked --jobs 2 -p exa-render-capture
-$record=& target/debug/exa-render-capture.exe capture
-$a2=$record[0]
-$record
-cargo +stable run --locked --jobs 2 -p exa-render-capture -- verify $a2
-cargo +stable run --locked --jobs 2 -p exa-render-replay --example trace -- "$a2/capture.json"
+$first = (Get-Content -Raw "$a2/index.json" | ConvertFrom-Json).samples[0]
+if ($first.state.frame.tick -ne $first.authority_tick -or $first.state.clock_sync -ne $first.authority_tick) { throw 'incompatible B2 v1 clock' }
 ```
 
 **新建 A3。** 准备 Godot 4.7.2 Mono Windows x64，`GODOT_BIN` 指向 `Godot_v4.7.2-stable_mono_win64.exe` 绝对路径，旁边须有同版 `_console.exe`。`DOTNET_ROOT` 指向含 SDK 8 的目录，放在 PATH 前。先关闭占用本树 DLL 的实例，按[构建配方](../../justfile)运行 `just build`，核对 `Get-FileHash target/debug/exa_godot.dll,godot/bin/debug/exa_godot.dll` 一致。已有固定包要跑 Godot 也需构建并无头导入。
 
-另开终端，重新指定 `$a2`、GODOT_BIN、DOTNET_ROOT。按 [A3 隔离导入与导出](../../render-capture/README.md#复跑与验收)第一段执行，用 `$env:EXA_CAPTURE=$a2` 和 `$godot=$env:GODOT_BIN.Replace('.exe','_console.exe')` 替换示例值，先导入再运行 `r10_gallery.gd`。核对导入日志、两份 V5 开启的 gallery.json 同哈希、各自摘要和 V5 关闭对照。回到原生终端，逐份把 `$a3` 设为输出目录的绝对路径，验证六种网格、材质及采集绑定。编译 B2 前切回 V5 开启的 run1。
+另开终端，重新指定 `$a2`、GODOT_BIN、DOTNET_ROOT。按 [A3 隔离导入与导出](../../render-capture/README.md#复跑与验收)第一段执行，先导入再运行 `r10_gallery.gd`。核对导入日志、两份 V5 开启的 gallery.json 同哈希、各自摘要和 V5 关闭对照。回到原生终端，逐份把 `$a3` 设为输出目录的绝对路径，验证六种网格、材质及采集绑定。编译 B2 前将 `$a3` 和 `EXA_GALLERY` 都切回 V5 开启的 run1。
 
 ```powershell
 $env:EXA_CAPTURE=(Resolve-Path $a2).Path
@@ -160,6 +162,7 @@ foreach($f in 'report.json','batches.jsonl','baseline/comparison.json','baseline
 
 按需单跑，分别记录 dev 和 release。保留输入标识、原始行与统计，不能把独立实验的耗时相加减解释为端到端成本。
 
-- [服务端生成与调度](server-cpu.md#复跑)只精确选 `network::distant::r10::forest`，检查 R10_CPU_PASS。把打印目录设为 EXA_R10_RUN 后用 stats::report 复算。[compare_a2](../../server/src/network/distant/r10.rs) 固定核对原组 snapshot.id。新采集**不设 EXA_R10_A2**，报告 a2=null，缺少该项跨记录对照。
+- [服务端生成与调度](server-cpu.md#复跑)只精确选 `network::distant::r10::forest`，检查 R10_CPU_PASS。把打印目录设为 EXA_R10_RUN 后用 stats::report 复算。[compare_a2](../../server/src/network/distant/r10.rs) 固定核对 R6 原组三件的原始摘要和 snapshot.id。新采集**不设 EXA_R10_A2**，报告 a2=null，缺少该项跨记录对照。
 - [编解码与回环](loopback.md#复跑)用 `exa-render-capture.exe loopback A2 SNAPSHOT_ID` 复放固定流，另跑 `diagnose` 后 verify 新实录。核对完整标识、帧和应用结果，保留实际到达与等待。
 - [网格和交接](mesh-cpu.md#复跑与复算)用同组 A2、A3 和 B2 的两项外部摘要，重复 compile/verify，核对 cpu.json 和 index.json 边界。按原段导出 jobs.txt，设置 EXA_MESSAGES、EXA_JOBS 后精确运行 `distant::r10::replay_build`，逐项核对键、步幅和顶点。未交付结果、轮询和写盘单列。
+  [测试读取器](../../tests/support/r10_input.rs)默认只接受 R6 固定原组的 `messages.rmp`。其他受支持的录制须另有可信消息文件摘要和同组 jobs。v2/36 只设 `EXA_R10_V36_SHA256`，v3/37 只设 `EXA_R10_V37_SHA256`，填消息文件本身的 64 位小写 SHA-256，不能填 snapshot.id、采集器或场景指纹。两变量同时存在会拒绝。测试读取器对跨会话 ClockSync 也检查非递减，不能据此推断生产连接共享时钟下界。
