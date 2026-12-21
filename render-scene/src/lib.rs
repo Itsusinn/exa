@@ -8,15 +8,39 @@ use ring::digest;
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::Path};
 
-pub const VERSION: u32 = 1;
+pub const LEGACY_VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const LIMIT: usize = 32;
 pub const MAX_BYTES: usize = 1536 << 20;
 pub const MAX_JSON: usize = 16 << 20;
+
+// Legacy packages omit these fields entirely. Explicit null is never a value.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaySource {
+    pub a2_version: u32,
+    pub protocol: u32,
+    pub collector_sha256: String,
+    pub sim_tick: String,
+    pub clock_tick: String,
+}
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub version: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub source: Option<ReplaySource>,
     pub capture: String,
     pub gallery_sha256: String,
     pub viewport: [u32; 2],
@@ -39,6 +63,13 @@ pub struct Frame {
     pub clock_tick: String,
     pub authority_tick: String,
     pub clock_sync: String,
+    /// Last published WorldFrame, independent of the compressed replay timeline.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub frame_tick: Option<String>,
     pub terrain_revision: String,
     pub name: String,
     pub eye: [f32; 3],

@@ -19,15 +19,32 @@ static func _sha(data: PackedByteArray) -> String:
 	return hash_context.finish().hex_encode()
 
 
+# Rust verify checks the full u64 timeline before the host gets its pinned hash.
+# Keep the origins as strings. JSON numbers cannot represent every tick.
+static func _supported(m: Dictionary) -> bool:
+	if m.get("version") == 1:
+		return not m.has("source")
+	var source: Variant = m.get("source")
+	if m.get("version") != 2 or not source is Dictionary \
+			or source.get("a2_version") != 3 or source.get("protocol") != 37 \
+			or not source.get("collector_sha256") is String \
+			or not source.get("sim_tick") is String or not source.get("clock_tick") is String:
+		return false
+	var first: Dictionary = m.frames[0]
+	return first.get("frame_tick") == source.sim_tick and first.get("sim_tick") == source.sim_tick \
+			and first.get("clock_sync") == source.clock_tick and first.get("clock_tick") == source.clock_tick
+
+
 static func read_package(path: String, expected: String, quality: bool) -> Dictionary:
 	var json := _read(path.path_join("scene.json"), 16 << 20)
 	if expected.length() != 64 or _sha(json) != expected \
 			or _read(path.path_join("scene.sha256"), 64) != expected.to_ascii_buffer():
 		return {"error": "scene fingerprint"}
 	var m: Variant = JSON.parse_string(json.get_string_from_utf8())
-	if not m is Dictionary or m.get("version") != 1 or m.hz != 30 or m.front != "cw" \
+	if not m is Dictionary or not m.get("frames") is Array or m.frames.size() != 133 \
+			or not _supported(m) or m.hz != 30 or m.front != "cw" \
 			or m.viewport != [1280.0, 800.0] or m.clip != [0.05, 2048.0] \
-			or m.frames.size() != 133 or m.resources.size() > 16384 or m.surfaces.size() > 32768:
+			or m.resources.size() > 16384 or m.surfaces.size() > 32768:
 		return {"error": "manifest header"}
 	var data := _read(path.path_join("geometry.bin"), 1536 << 20)
 	if data.is_empty() or data.size() != m.geometry_bytes or _sha(data) != m.geometry_sha256:

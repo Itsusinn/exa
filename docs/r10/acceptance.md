@@ -51,9 +51,9 @@ cargo +stable tree --locked --workspace --features exa-render-wgpu/window -i wgp
 
 ## 获取同一组输入
 
-**版本与证据。** 生产登录为协议 37，世界存档 v29。新录制只写 A2 索引与轨迹 v3/37，历史 v1/35、v2/36 只读，可做离线验证和固定流诊断回环。A3 画廊和 B2 场景包各为 v1。公共档基准记录 `r10-d1b-v1` 对应[汇总](../../render-wgpu/examples/bench_report.rs) `r10-d1c2-v1`，Godot 固定日照 `r10-d2b-v1` 对应 `r10-d2b2-v1`，[长程报告](../../render-wgpu/examples/replay_pair/live_report.rs)为 `r10-long-report-v1`，进程采样 `resources.json` 为 v2。各版本独立。
+**版本与证据。** 生产登录为协议 37，世界存档 v29。新录制只写 A2 索引与轨迹 v3/37，历史 v1/35、v2/36 只读，可做离线验证和固定流诊断回环。A3 画廊为 v1。A2 v1/35、v2/36 编译为 B2 v1，A2 v3/37 编译为 B2 v2。公共档基准记录 `r10-d1b-v1` 对应[汇总](../../render-wgpu/examples/bench_report.rs) `r10-d1c2-v1`，Godot 固定日照 `r10-d2b-v1` 对应 `r10-d2b2-v1`，[长程报告](../../render-wgpu/examples/replay_pair/live_report.rs)为 `r10-long-report-v1`，进程采样 `resources.json` 为 v2。各版本独立。
 
-[R7 联验记录](../../render-capture/README.md#r7-联验记录与限制)仅确认新采集、验证和回环等相应项目。该沙盒未发地面分页，旧裸快照也无 R7 世界包装。分页发布、车辆、社区和追踪回执另查生产链路。此处未重跑历史整包、R7 画廊、场景编译或图形验收。
+[R7 联验记录](../../render-capture/README.md#r7-联验记录与限制)仅确认新采集、验证和回环等相应项目。该沙盒未发地面分页，旧裸快照也无 R7 世界包装。分页发布、车辆、社区和追踪回执另查生产链路。本轮离线复核见下方 R7 时钟专项。
 
 **复核 R6 固定原件。** Git 不带这些目录。有固定 B2 时只需 `$b`、`$fp` 和下方「两条路径汇合」。另有源件时可按 [A2 原组 ID](../../render-capture/README.md#cpu-与-ipv4-回环分项)补 verify、loopback 和下方 A3 验证。缺件可另建新组，不能用它补齐旧组证据。
 
@@ -66,11 +66,11 @@ $fp='ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
 
 **新建 A2。** 执行[完整采集](../../render-capture/README.md#复跑)的 PowerShell 段，核对 `$a2`、`$id` 和采集程序摘要。采集使用种子 12345 的内存世界、临时 UUID、动态 IPv4 回环端口、本轮证书和真实 TLS/QUIC。保留 `messages.rmp`、`index.json`、`capture.json` 和打印的 snapshot.id。`pilot` 不满足完整门槛。检查 133 步、森林 392 段、81 根、581 目标、两次跨列编辑及重连。飞行等非门控步骤据实报告缺口。
 
-**先查 B2 时钟条件。** v3 的模拟与日历起点取已发布帧和客户端日历，B2 v1 要求二者都等于首样本权威日历。R7 联验完整组为 110、110、111，静态核对可知该组不能通过 [B2 校验](../../render-scene/src/schedule.rs)。不符时保留 A2，可单独验 A3，停止该组编包及后续同包对照，不能改写样本。
+**R7 时钟专项。** 使用 [B2 版本表](../../render-scene/README.md#在干净工作树建立新基线)选择对应读者。v3 实录的首个已发布帧、客户端日历和权威日历可以不同。只读原件时跳过采集，先用本树构建的采集器核对三件和已知标识，再导出配套画廊。
 
 ```powershell
-$first = (Get-Content -Raw "$a2/index.json" | ConvertFrom-Json).samples[0]
-if ($first.state.frame.tick -ne $first.authority_tick -or $first.state.clock_sync -ne $first.authority_tick) { throw 'incompatible B2 v1 clock' }
+Get-FileHash "$a2/capture.json","$a2/index.json","$a2/messages.rmp"
+target/debug/exa-render-capture.exe verify $a2
 ```
 
 **新建 A3。** 准备 Godot 4.7.2 Mono Windows x64，`GODOT_BIN` 指向 `Godot_v4.7.2-stable_mono_win64.exe` 绝对路径，旁边须有同版 `_console.exe`。`DOTNET_ROOT` 指向含 SDK 8 的目录，放在 PATH 前。先关闭占用本树 DLL 的实例，按[构建配方](../../justfile)运行 `just build`，核对 `Get-FileHash target/debug/exa_godot.dll,godot/bin/debug/exa_godot.dll` 一致。已有固定包要跑 Godot 也需构建并无头导入。
@@ -104,6 +104,19 @@ cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify $b $fp
 $env:EXA_SCENE=(Resolve-Path $b).Path
 cargo +stable test --locked --jobs 2 -p exa-render-scene --lib tests::actual_handoffs_and_corrupt_references -- --exact --ignored --test-threads=1
 ```
+
+**无头读包。** 先完成上面的 Rust 核验。另开终端按 [A3 隔离步骤](../../render-capture/README.md#复跑与验收)设置新用户目录、存档、身份、证书、设置、PATH、`$godot` 和 `$common`，其中 `$common` 含 `--headless --audio-driver Dummy --path` 及 Godot 工程路径。沿用经过核验的绝对路径 `$b` 和外部指纹 `$fp`，每组使用新目录。检查普通及画质模式各一行、退出码 0 和引擎无错误。
+
+```powershell
+& $godot @common --log-file "$d/reader.log" --script "$PWD/render-scene/tests/reader.gd" -- $b $fp
+if ($LASTEXITCODE -or (Select-String 'ERROR:' "$d/reader.log")) { throw 'reader' }
+```
+
+**M1e 离线记录（2026-12-21）**　本树 `target/r10-m1e-8c59fda81554` 保留输入摘要、命令与结果。A2 只读副本在 `target/r10-migration-5f33eebc/r7-v37-a2`，核对 [R7 完整 ID](../../render-capture/README.md#r7-联验记录与限制) 后验证 133 步。两次无头默认 V5 画廊摘要均为 `b2b9e38f5eae809c47dff61498dba46a66e0b833c1d50f3008b9457c0be0bd80`。旧编译器在首样本 110、110、111 复现 `invalid clock at 0`。新版保留三项事实。第 1 步回放为 111、111，实际已发布帧与客户端日历均为 6703。
+
+- `run1`、`run2` 的 B2 v2 清单均为 `77b03fb7c1e774b551a5be5dbf3a66aa5d4101c4261583a7e9313ed05fe7678d`，几何均为 `5a4fbe35d023fcf7ffaa43398a51795e79a9a1ec88512f4f1bd2eea414b86995`。286 批，5451 个上传 ID，含 2506 个空结果，释放 4964 个、关闭 487 个。见 `clocks.csv`、`recomputed.log` 和 `verify-new.log`。
+- R6 固定包读取通过，原组三件和配套画廊重编为 `r6`，清单、几何和摘要文件与固定包一致。两组互换画廊或外部指纹均拒绝。两组实物交接测试通过。A2 v2/36 只跑版本夹具，未取得对应整组重编证据。
+- Godot 4.7.2 Mono 无头读取两版，两种数据解码均通过，见 `new2.log`、`old2.log`。首次 `new.log` 的版本判断误拒已修正。wgpu 使用相同的 [Rust 读包入口](../../render-wgpu/src/main.rs)。使用更新后的 Godot 脚本并重新构建 Rust 宿主，旧读者拒绝新清单。只验数据和编译，未启动图形宿主、GPU、联机或服务端，未验证像素、性能或完整 R7 玩法。
 
 ## 图形正确性
 

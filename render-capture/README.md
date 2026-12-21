@@ -98,7 +98,7 @@ let ready = scene.take_distant(&mut far);
 
 2026-12-21 的 R7 交接证据见原工作树 `exa-r7-frontier/target/r7-v37-integration-validation/report.md`、`dataset-id.log` 和 `logs/31-full-verify.log`。当时 v3/37 的 pilot、完整采集、两次 verify 和完整回环均通过。完整 ID 为 `sha256-7f6b321d1e5830c51a40fbc5d90046987574f57e6d678a55b3fa141327480ed4`，133 步、2 会话、2 次编辑，森林 224.111 秒时收到 81 根和 581/581 目标。13210 条消息中有 7326 条世界消息，无 `GroundPage`。分页另有夹具和真实 QUIC 测试，不能由这份小量沙盒推断大地面、车辆或居民玩法验收通过。
 
-**这份实录不能直接用于现行 B2 v1。** 首样本 `frame.tick=110`、`clock_sync=110`、`authority_tick=111`，不满足[场景包时钟条件](../render-scene/README.md#在干净工作树建立新基线)。这是静态核对结果。R7 联验也未取得可信 35/36 完整旧包和对应 jobs，历史兼容证据限于固定目录、字节夹具、诊断回环和拒绝测试。本次文档核对未重跑采集、旧包、画廊或 GPU。
+首样本 `frame.tick=110`、`clock_sync=110`、`authority_tick=111`。旧编译器在第 0 步拒绝此组，现按 [B2 v2](../render-scene/README.md#在干净工作树建立新基线)保留独立起点。两轮离线编包与旧版回归见[分层验收](../docs/r10/acceptance.md#获取同一组输入)。原 R7 联验未取得可信 35/36 完整旧包和对应 jobs。
 
 ## 本机记录
 

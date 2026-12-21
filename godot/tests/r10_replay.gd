@@ -1,5 +1,5 @@
 extends SceneTree
-## R10-B3. Run only with an externally verified R10 v1 package. See docs/r10/godot-replay.md.
+## R10-B3. Run only with an externally verified B2 v1/v2 package. See docs/r10/godot-replay.md.
 const Data = preload("res://tests/r10_replay_data.gd")
 const Cut = preload("res://tests/r10_replay_cut.gd")
 const Paint = preload("res://tests/r10_replay.gdshader")

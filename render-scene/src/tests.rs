@@ -38,7 +38,7 @@ fn damaged_manifest_and_geometry_are_rejected() -> Result<()> {
     m.version = 0;
     write(&m)?;
     rejected("unsupported version");
-    m.version = VERSION;
+    m.version = LEGACY_VERSION;
     write(&m)?;
     fs::write(root.join("geometry.bin"), b"DATA")?;
     rejected("geometry digest");
@@ -83,7 +83,8 @@ fn raw_surface_covers_exactly_the_planes() {
 
 pub(super) fn empty() -> Manifest {
     Manifest {
-        version: VERSION,
+        version: LEGACY_VERSION,
+        source: None,
         capture: format!("sha256-{}", sha256(b"capture")),
         gallery_sha256: sha256(b"gallery"),
         viewport: [1280, 800],
@@ -201,26 +202,43 @@ fn actual_handoffs_and_corrupt_references() -> Result<()> {
     m.frames[132].batches[0].release.push(id);
     m.schedule()?;
     // Exercise a different start even if the real captures happen to coincide.
+    let shift = |value: &mut String| -> Result<()> {
+        *value = (value.parse::<u64>()? + 9876).to_string();
+        Ok(())
+    };
+    if let Some(source) = &mut m.source {
+        shift(&mut source.sim_tick)?;
+        shift(&mut source.clock_tick)?;
+    }
     for f in &mut m.frames {
+        if let Some(tick) = &mut f.frame_tick {
+            shift(tick)?;
+        }
         for value in [
             &mut f.sim_tick,
             &mut f.clock_tick,
             &mut f.authority_tick,
             &mut f.clock_sync,
         ] {
-            *value = (value.parse::<u64>()? + 9876).to_string();
+            shift(value)?;
         }
     }
     m.schedule()?;
-    m.frames[1].sim_tick = "1".into();
+    let saved = std::mem::replace(&mut m.frames[1].sim_tick, "1".into());
     assert!(m.schedule().is_err());
-    m.frames[1].sim_tick = m.frames[1].clock_tick.clone();
+    m.frames[1].sim_tick = saved;
+    m.schedule()?;
     m.close.pop();
     assert!(m.schedule().is_err());
     let start = u64::MAX.to_string();
-    m.frames[0].authority_tick = start.clone();
-    m.frames[0].sim_tick = start.clone();
-    m.frames[0].clock_tick = start;
+    if let Some(source) = &mut m.source {
+        source.sim_tick = start.clone();
+        m.frames[0].frame_tick = Some(start.clone());
+    } else {
+        m.frames[0].authority_tick = start.clone();
+        m.frames[0].clock_tick = start.clone();
+    }
+    m.frames[0].sim_tick = start;
     assert!(m
         .schedule()
         .unwrap_err()

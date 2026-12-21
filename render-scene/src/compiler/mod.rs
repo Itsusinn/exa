@@ -322,7 +322,24 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
     );
     let load = Instant::now();
     let data = Dataset::load(capture)?;
-    let capture_id = data.replay().recording().snapshot.id.clone();
+    let recording = data.replay().recording();
+    let (version, source) = match (recording.version, recording.protocol) {
+        (1, 35) | (2, 36) => (LEGACY_VERSION, None),
+        (3, 37) => (
+            VERSION,
+            Some(ReplaySource {
+                a2_version: recording.version,
+                protocol: recording.protocol,
+                collector_sha256: recording
+                    .collector_sha256
+                    .clone()
+                    .context("missing collector")?,
+                sim_tick: recording.snapshot.sim_tick.to_string(),
+                clock_tick: recording.snapshot.clock_tick.to_string(),
+            }),
+        ),
+        _ => bail!("unsupported A2 recording"),
+    };
     ensure!(
         data.index().samples.len() == 133
             && data.index().samples[1..=2]
@@ -374,6 +391,7 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
             clock_tick: frame.clock_tick.to_string(),
             authority_tick: sample.authority_tick.to_string(),
             clock_sync: state.clock_sync.to_string(),
+            frame_tick: state.frame.map(|stamp| stamp.tick.to_string()),
             terrain_revision: state.terrain_revision.to_string(),
             name: sample.name.clone(),
             eye: pose.eye,
@@ -485,8 +503,9 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
     let geometry_sha256 = sha256(&geometry);
     let geometry_hash_ns = hash.elapsed().as_nanos();
     let mut m = Manifest {
-        version: VERSION,
-        capture: capture_id,
+        version,
+        source,
+        capture: recording.snapshot.id.clone(),
         gallery_sha256: std::str::from_utf8(&digest)?.to_owned(),
         viewport: [1280, 800],
         clip: [0.05, 2048.],

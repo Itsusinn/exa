@@ -1,6 +1,6 @@
-# R10-B2 公共场景包 v1
+# R10-B2 公共场景包 v1 / v2
 
-[编译器](src/compiler/mod.rs) 在离线 Rust 进程里各运行一份 [A2 Scene、A3 Gallery](../render-capture/README.md)、[Playback 和 B1 Display](../render-replay/README.md)。输出给两个实验宿主共同读取。默认库与 `verify` 只用 serde、serde_json、ring 和 anyhow。生产客户端、独立服务端、协议和存档没有反向依赖。v1 接受相同 R6 路线的完整 133 步采集与配套默认 V5 画廊。
+[编译器](src/compiler/mod.rs) 在离线 Rust 进程里各运行一份 [A2 Scene、A3 Gallery](../render-capture/README.md)、[Playback 和 B1 Display](../render-replay/README.md)。输出给两个实验宿主共同读取。默认库与 `verify` 只用 serde、serde_json、ring 和 anyhow。生产客户端、独立服务端、协议和存档没有反向依赖。两版都要求完整 133 步路线和配套默认 V5 画廊。
 
 **编译和核验都没有上传 GPU 或显示帧。** 这里的完成是生成一份可重放计划所需的虚拟交接。宿主仍要独立核验真实资源、可见集合、帧提交、实际显示、退出清理及耗时。A2 的生成、网络和保存时间也不在本轮计时中。
 
@@ -19,9 +19,16 @@ cargo +stable run --locked --jobs 2 -p exa-render-scene -- verify target/r10-b2-
 
 ## 在干净工作树建立新基线
 
-Git 不含 target。先按 [A2 采集与 A3 导出说明](../render-capture/README.md) 用 `capture` 获取完整录像，保留三个文件，不能用 `pilot`。B2 的 `version=1` 独立于 A2 的 v1/35、v2/36、v3/37。[编译器](src/compiler/mod.rs)通过 Dataset 重算采集标识，要求 133 步、第 1、2 步均为 full。传入[配套画廊](../render-capture/src/gallery.rs)时还查原字节摘要、`capture_id`、第 128 步相机和 V5 开关。
+Git 不含 target。先按 [A2 采集与 A3 导出说明](../render-capture/README.md) 用 `capture` 获取完整录像，保留三个文件，不能用 `pilot`。[编译器](src/compiler/mod.rs)通过 Dataset 重算采集标识，按索引逐步应用消息并核对状态，要求 133 步、第 1、2 步均为 full。传入[配套画廊](../render-capture/src/gallery.rs)时还查原字节摘要、`capture_id`、第 128 步相机和 V5 开关。
 
-**先检查首样本。** [B2 v1 读包校验](src/schedule.rs)要求两条回放时钟都从首个 `authority_tick` 起算。历史 v1/v2 的 A2 直接以该值起算。v3 分别用首个 `state.frame.tick` 和 `state.clock_sync`，只有三者相等才可能通过。R7 联验的完整采集为 110、110、111，按源码会在第 0 步违反此条件，未实际编包。保留原件与 A2 结果，标记该组 B2 受阻，不改时钟、不换用旧组报告。首样本相等也仍须通过全部路线、覆盖和交接检查。
+**按来源选版本。** [时钟校验](src/schedule/clocks.rs)区分回放时钟和采样事实。两条回放时钟各自按起点加相对步数，检查 u64 溢出。采样的权威日历 `authority_tick` 跨会话不倒退，且不低于当步 `clock_sync`。
+
+| A2 索引与协议 | B2 清单 | 模拟起点、日历起点 |
+| --- | --- | --- |
+| v1/35、v2/36 | v1，省略 source 和 frame_tick | 均取首个 authority_tick |
+| v3/37 | v2，source 记录 a2_version、protocol、collector_sha256、sim_tick、clock_tick | 首个 state.frame.tick、state.clock_sync，允许不同 |
+
+v2 每步另存实录中最后发布的 `frame_tick`，须为正且不小于该步 `clock_sync`。同一连接可跳过或重复采样，已发布帧和日历不倒退，同帧日历相同。重连重建发布下界。首步两项须与 source 对应，不对帧号与权威日历强加先后关系。来源、起点或帧戳缺失、显式 null、错版和未知版本均拒绝。单独读包能检查内部一致性，来源真实性还须用可信外部指纹，或从可信 A2、A3 重编对照。
 
 将 `EXA_CAPTURE` 设为已核验 A2 绝对路径，按上述说明导入工程并以 `EXA_V5=1` 在隔离环境导出默认画廊。回到构建终端，将 `EXA_GALLERY` 设为同次导出的 run1 绝对路径。
 
@@ -32,9 +39,6 @@ $env:RUSTC_WRAPPER = ''
 $env:CARGO_TARGET_DIR = "$PWD\target"
 $a2 = (Resolve-Path $env:EXA_CAPTURE).Path
 $a3 = (Resolve-Path $env:EXA_GALLERY).Path
-$index = Get-Content -Raw "$a2/index.json" | ConvertFrom-Json
-$first = $index.samples[0]
-if ($index.version -eq 3 -and ($first.state.frame.tick -ne $first.authority_tick -or $first.state.clock_sync -ne $first.authority_tick)) { throw 'incompatible B2 v1 clock' }
 $root = "target/r10-b2-$([guid]::NewGuid())"
 New-Item -ItemType Directory $root | Out-Null
 cargo +stable build --locked --jobs 2 -p exa-render-scene --features compiler
@@ -60,7 +64,7 @@ cargo +stable fmt -p exa-render-scene -- --check
 ## 轨迹、版本与分批
 
 - [清单结构](src/lib.rs) 用 UTF-8 JSON，数组下标均从 **0** 开始。所有 u64 时钟、修订和 serial 为规范十进制字符串。其他整数受 v1 大小与范围约束，在 JSON 双精度下精确。1280×800，右手米制 Y 向上，相机 eye 是世界坐标，零朝向看 −Z。yaw 正向右、pitch 正向上，单位弧度。Godot 旋转 `(pitch, -yaw, 0)`，前向 `(sin(yaw)*cos(pitch), sin(pitch), -cos(yaw)*cos(pitch))`。竖直 FOV 72°，近远裁面 0.05 / 2048 米。每步用给定姿态，cut 时清插值，不用相机重推权威中心。
-- tick 0–132 每步恰调一次 advance，读取已验证的编辑前后值。sim_tick、clock_tick 都是首个 authority_tick 加相对 tick，按 30 Hz 前进并检查 u64 溢出。authority_tick、clock_sync 分别是 A2 采样权威时钟和最近同步值。logical_ms 取 floor(tick × 1000 / 30)，同一步分批不推进时间。中心改变可从 center、replay_epoch 判断，重连以 session 变化为准。首次网络 epoch 2 对应回放 epoch 1，重连后两者归 1。回放 gate 绑定 tick、session、replay_epoch、center 和要求，网格票据用网络 epoch。
+- tick 0–132 每步恰调一次 advance，读取已验证的编辑前后值。sim_tick、clock_tick 按上表起点以 30 Hz 前进。authority_tick、clock_sync 分别是 A2 采样权威时钟和客户端日历。logical_ms 取 floor(tick × 1000 / 30)，同一步分批不推进时间。中心改变可从 center、replay_epoch 判断，重连以 session 变化为准。首次网络 epoch 2 对应回放 epoch 1，重连后两者归 1。回放 gate 绑定 tick、session、replay_epoch、center 和要求，网格票据用网络 epoch。
 - 每步取脏段和完整段名单，用权威中心、原始 revision 与 mesh_revision 同步 B1，核对根、目标和叶集合。近段只重算 pending_near，调用生产 terrain_chunk。远景从生产单槽 Mesher 持续 take_distant，保留实际 effective_stride。重连 reset。stage 拒绝过期和重复结果；预算错误、工作失败、无法前进、未齐的已收目标或超时中止。近景、远景、分批各有每步 120 秒限时，在工作项间检查，不强杀单次同步调用。
 - CPU 先排空本步可得网格，再按 B1 同时准入的票据稳定排序，近段优先，远景从 32 米向 1 米，同档沿用票据顺序。每批最多 32 个资源。调用 complete 后只取一次可见集合。sync 的释放并入首批，完全无上传也保留一步。跨步不留待传 CPU 结果，已驻留资源保留原身份。画廊在 128 的末批额外交接六个网格，129 首批回收。末批检查 B1 实际报告后才给 Playback 回放令牌，非门控飞行逐步记录真实缺口。不能用根齐、接收数或上级回退推断 full。
 - `cpu.json` 为独立微秒报告。load_us 含两份输入加载校验，decode_us 含应用消息和状态检查，near_us 与 distant_us 含 CPU 网格和 stage，后者还含轮询等待。plan_pack_us 含选层、交接计划和几何编码。total_us 另含同步。through_write_us 从开始到写完缓冲和清单，含哈希和编码，不含读回核验。这些都是本机经过时间。没有模拟生产每帧两项或 2 ms 预算。

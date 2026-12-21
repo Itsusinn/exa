@@ -1,4 +1,5 @@
 //! Validate B1's recorded decisions without running a second LOD selector.
+mod clocks;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -254,11 +255,10 @@ impl Manifest {
     pub(super) fn schedule(&self) -> Result<()> {
         self.references()?;
         ensure!(self.frames.len() == 133);
+        self.check_clocks()?;
         let mut state = State::default();
         let mut epoch = 1;
         let mut previous = self.frames[0].center;
-        let start = decimal(&self.frames[0].authority_tick)?;
-        let mut previous_authority = start;
         let mut partial = false;
         for (tick, f) in self.frames.iter().enumerate() {
             if tick == 132 {
@@ -286,18 +286,6 @@ impl Manifest {
                     && f.network_epoch == if tick == 132 { 1 } else { epoch + 1 },
                 "epoch mismatch"
             );
-            let authority = decimal(&f.authority_tick)?;
-            ensure!(
-                decimal(&f.sim_tick)?
-                    == start
-                        .checked_add(tick as u64)
-                        .context("replay clock overflow")?
-                    && f.clock_tick == f.sim_tick
-                    && authority >= previous_authority
-                    && authority >= decimal(&f.clock_sync)?,
-                "invalid clock at {tick}"
-            );
-            previous_authority = authority;
             decimal(&f.terrain_revision)?;
             let gate = match tick {
                 1 | 2 => Some(Level::Full),
@@ -392,28 +380,7 @@ mod tests {
                 surfaces: vec![],
             });
         }
-        let f = Frame {
-            tick: 0,
-            logical_ms: 0,
-            sim_tick: "111".into(),
-            clock_tick: "111".into(),
-            authority_tick: "111".into(),
-            clock_sync: "111".into(),
-            terrain_revision: "0".into(),
-            name: "forest-near".into(),
-            eye: [0.; 3],
-            yaw: 0.,
-            pitch: 0.,
-            fov_y_deg: 72.,
-            cut: true,
-            center: [0; 2],
-            session: 1,
-            replay_epoch: 1,
-            network_epoch: 2,
-            gate: Some(Level::Near),
-            edit: None,
-            batches: Vec::new(),
-        };
+        let f = sample();
         let mut b = Batch {
             upload: vec![0, 1],
             visible: vec![1],
@@ -448,6 +415,32 @@ mod tests {
         m.resources[0].surfaces.push(usize::MAX);
         assert!(m.count(&[0], false).is_err());
         Ok(())
+    }
+
+    pub(super) fn sample() -> Frame {
+        Frame {
+            tick: 0,
+            logical_ms: 0,
+            sim_tick: "111".into(),
+            clock_tick: "111".into(),
+            authority_tick: "111".into(),
+            clock_sync: "111".into(),
+            frame_tick: None,
+            terrain_revision: "0".into(),
+            name: "forest-near".into(),
+            eye: [0.; 3],
+            yaw: 0.,
+            pitch: 0.,
+            fov_y_deg: 72.,
+            cut: true,
+            center: [0; 2],
+            session: 1,
+            replay_epoch: 1,
+            network_epoch: 2,
+            gate: Some(Level::Near),
+            edit: None,
+            batches: Vec::new(),
+        }
     }
     #[test]
     fn versions_are_decimal_strings() {
