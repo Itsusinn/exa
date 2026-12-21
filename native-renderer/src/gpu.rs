@@ -7,6 +7,8 @@ use wgpu::{self as w, BufferUsages as B};
 
 mod actors;
 mod equipment;
+#[cfg(test)]
+mod horizon;
 mod items;
 mod material;
 mod pipeline;
@@ -57,6 +59,8 @@ pub struct Renderer {
     queue: w::Queue,
     faults: Faults,
     terrain: Terrain<w::Buffer>,
+    #[cfg(test)]
+    near_only: bool,
     pipelines: pipeline::Pipelines,
     material: material::State,
     items: items::Items,
@@ -95,6 +99,8 @@ impl Renderer {
             queue: queue.clone(),
             faults,
             terrain: Terrain::default(),
+            #[cfg(test)]
+            near_only: false,
             pipelines,
             figures,
             material: material::State::default(),
@@ -244,6 +250,11 @@ impl Renderer {
         let mut draws = Draws::default();
         let mut water = Vec::new();
         for s in self.terrain.surfaces() {
+            #[cfg(test)]
+            if self.near_only && matches!(s.ticket, exa_native_client::terrain::Ticket::Far { .. })
+            {
+                continue;
+            }
             if !p.intersects(s.bounds) {
                 draws.culled += 1;
                 continue;
