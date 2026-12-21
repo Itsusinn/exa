@@ -313,7 +313,7 @@ impl Pass<'_> {
             out.cue = self.sound.then_some(Cue::Click);
         }
         if let Some(Button::Leave(panel)) = button {
-            page.reset();
+            // 本帧仍可能被丢弃。宿主确认切页后再 reset，保留此前的输入和文件任务。
             out.ui = Some(controller::Ui {
                 panel,
                 ..Default::default()

@@ -214,6 +214,67 @@ impl Driver {
         }
     }
 
+    fn leave(&mut self, keypress: Option<Physical>) -> controller::Ui {
+        let out = if let Some(physical) = keypress {
+            assert!(self.page.intent(&tap(&mut self.game, physical)));
+            let logical = match physical {
+                Physical::Escape => Key::Escape,
+                Physical::Tab => Key::Tab,
+                _ => unreachable!(),
+            };
+            self.draw(vec![key(logical, egui::Modifiers::default())])
+        } else {
+            let pos = self.press(Button::Leave(Panel::None));
+            self.draw(vec![pointer(pos, false)])
+        };
+        assert!(out.request.is_none());
+        assert_eq!(out.cue, Some(Cue::Click));
+        let ui = out.ui.unwrap();
+        let target = if keypress == Some(Physical::Tab) {
+            Panel::Inventory
+        } else {
+            Panel::None
+        };
+        assert_eq!(ui.panel, target);
+        ui
+    }
+
+    fn discard_leaves(&mut self) {
+        let revision = self.game.design().unwrap().revision();
+        let fields = self.page.fields.clone();
+        let pending = self.page.pending.is_some();
+        for source in [None, Some(Physical::Escape), Some(Physical::Tab)] {
+            // 宿主没有呈现释放帧，也不应用离页意图。重绘不得重放离页或点击音。
+            let _ = self.leave(source);
+            self.page.discard_unpresented();
+            self.idle();
+            assert_eq!(self.game.design().unwrap().revision(), revision);
+            assert_eq!(self.page.fields, fields, "丢弃离页后保留输入 {source:?}");
+            assert_eq!(self.page.pending.is_some(), pending, "保留任务 {source:?}");
+        }
+    }
+
+    fn resume_partial_pressure(&mut self) {
+        let pressure = Button::Field(2);
+        let p = self.press(pressure);
+        let _ = self.draw(vec![pointer(p, false)]);
+        let out = self.draw(replace("400."));
+        assert!(out.request.is_none());
+        assert_eq!(self.page.fields.as_ref().unwrap().0[2], "400.");
+        self.discard_leaves();
+
+        let p = self.press(pressure);
+        let _ = self.draw(vec![pointer(p, false)]);
+        let out = self.draw(vec![
+            key(Key::End, egui::Modifiers::default()),
+            Event::Text("0".into()),
+        ]);
+        assert!(out.request.is_none());
+        assert_eq!(self.page.fields.as_ref().unwrap().0[2], "400.0");
+        self.idle();
+        hit(&self.page, Button::Save);
+    }
+
     fn discarded_edit(&mut self) {
         let before = self.game.design().unwrap().draft().clone();
         let old = self.click(Button::Step(8, true));
@@ -398,11 +459,14 @@ fn sandbox_j_calculate_file_and_build() {
     d.idle();
     // 丢失的是保存受理后的普通重绘，先前确认的文件任务仍须回交。
     d.page.discard_unpresented();
+    d.idle();
+    d.discard_leaves();
     let saved_reply = worker.join().unwrap();
     assert!(saved_reply.error().is_none());
     d.deliver(saved_reply).unwrap();
     assert_eq!(design::read(&d.paths).unwrap(), saved);
     d.idle();
+    d.resume_partial_pressure();
     let frozen = d.start_file(Button::Save);
     d.run(Button::Step(8, true), Operation::Edit);
     let reply = thread::spawn(move || frozen.run()).join().unwrap();
@@ -433,10 +497,23 @@ fn sandbox_j_calculate_file_and_build() {
     let _ = d.game.focus(true);
     d.open();
     assert!(d.game.design().unwrap().report.result.is_none());
-    assert!(d.page.intent(&tap(&mut d.game, Physical::Escape)));
-    let out = d.draw(vec![key(Key::Escape, egui::Modifiers::default())]);
-    let _ = d.game.set_ui(out.ui.unwrap());
-    assert!(d.game.design().is_none());
+    for source in [None, Some(Physical::Escape), Some(Physical::Tab)] {
+        let reply = d.background(Button::Save);
+        assert!(reply.error().is_none());
+        let next = d.leave(source);
+        assert!(d.page.pending.is_some());
+        // 模拟宿主确认本帧呈现，实际切页并释放设计器。
+        let _ = d.game.set_ui(next);
+        d.page.reset();
+        assert!(d.game.design().is_none() && d.page.pending.is_none());
+        assert!(matches!(
+            reply.dispatch(&mut d.page, &mut d.game, &d.paths),
+            Err(Error::Command(CommandError::Stale))
+        ));
+        if next.panel == Panel::None {
+            d.open();
+        }
+    }
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

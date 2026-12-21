@@ -239,8 +239,8 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 ### J 页桌面接入顺序
 
 1. 宿主持有 `design::Designer::default()`。收到未由库存处理的 J 意图时调用 `game.open_design(&intent)`，成功后处理 Effects 并同步 `Panel::Design` 和 `Focus::Control`。只在开页时设置控制焦点，数字框的文本服务跟随 egui。将后续意图交给 `page.intent(&intent)`，文本、指针和编辑键走 RawInput，已处理的库存意图不重发。
-2. 每帧先取 `let mut pass = page.begin(&game, &startup.paths, &mut raw, settings.ui_sound);`，再开始 HUD。每遍 `Menu::run_with` 世界回调只在 `hud_pass.show(ui)` 返回 `Some(area)` 时调用 `pass.show(ui, area)`。最后调用一次 `pass.finish(&ctx)`。核对菜单、HUD、呈现和作用域，消费 `out.consumed` 和 `out.error`，只播放一次 `out.cue`。离页、失焦、断线或换代时同步控制器并调用 `page.reset()`。
-3. 呈现后同步非空的 `out.ui`，或将唯一请求交给 `request.dispatch(&mut page, &mut game, &startup.paths)`。普通操作成功返回 `Ok(None)`。如果仍在本页但该帧未呈现，丢弃这一帧的请求并调用 `page.discard_unpresented()`。下帧恢复已接受的草稿，保留未完成的文本和此前已受理的文件任务。只有离页、失焦、断线或换代才重置整页。
+2. 每帧先取 `let mut pass = page.begin(&game, &startup.paths, &mut raw, settings.ui_sound);`，再开始 HUD。每遍 `Menu::run_with` 世界回调只在 `hud_pass.show(ui)` 返回 `Some(area)` 时调用 `pass.show(ui, area)`。最后调用一次 `pass.finish(&ctx)`。核对菜单、HUD 和作用域，处理 `out.consumed` 和 `out.error`。「返回游戏」、Esc 和 Tab 只通过 `out.ui` 提出离页意图。
+3. 确认呈现后才播放一次 `out.cue`。若离页，宿主同步 `out.ui` 并调用 `page.reset()`，旧文件回执随即失效。若留在本页，将唯一请求交给 `request.dispatch(&mut page, &mut game, &startup.paths)`，普通操作成功返回 `Ok(None)`。未呈现且仍在本页时，丢弃该帧的离页意图、请求和声音，调用 `page.discard_unpresented()`。下帧恢复已接受的草稿，保留未完成的文本和此前已受理的文件任务。失焦、断线或换代时立即同步控制器并重置整页。
 4. 收到 `Ok(Some(task))` 后先保存 `task.ticket()`，由宿主限制并发，仅在后台运行 `task.run()`。启动失败或通道中断调用 `ticket.failed(error)` 生成回执。保存只写点击时确认的内容，路径取启动时的 `Paths.column_design`。前台不等待磁盘或线程。
 5. 当前帧操作派发完、按键输入与预编辑处理完且指针松开后再交回结果。先用 `reply.error()` 读取需要记录的保存错误，再调用 `reply.dispatch(&mut page, &mut game, &startup.paths)`。旧回执返回 `Error::Command(CommandError::Stale)`，旧保存失败可记录日志。不要重放、改写新页或补播声音。有效导入只提交原操作，读取失败保留草稿。
 
