@@ -11,6 +11,18 @@
 
 每张非空票据以一次写入交接实体面和水面，空票据不分配缓冲。按 `Frame::visible` 选择回退段和远近层级，隐藏父层保留到 `released`。改签只作用于未交接的 CPU 数据。植被位置可从 `terrain().anchors()` 读取。视锥只剔除完全在外的包围盒。日光固定，水面按票据中心由远到近混合且不写深度，同一票据内或相交水面的排序有局限。远景水沿用共享网格的图案 0 和水色约定。桌面程序用 [原生 UI](../native-ui/README.md) 叠加界面。游戏世界尚未绘制植被、角色和工业设备，也未接入全局光照、天气或照片材质。
 
+## 地形照片材质
+
+木板、石砖、草地和树皮沿用 [Poly Haven 的 12 张 CC0 原图](../godot/materials/textures/LICENSE.md)。目前已能离线生成贴图，游戏画面还需接入上传和采样。开启 `gpu` 后，桌面端应在后台调用一次 [`materials::Maps::load()`](src/materials.rs)，成功后把整组数据交给绘制端，上传后释放。失败时报告原图名和原因。绘制循环不等待加载，也不重复解码。原件编译时嵌入，无需 Godot、导入缓存或外部路径。
+
+| 字段 | 纹理排列和采样 |
+| --- | --- |
+| `color` | 第 0–3 层依次为木板、石砖、草地、树皮。每层 1024² 到 1² 共 11 级，RGBA8 sRGB，A 恒为 255。在线性空间过滤后编码。 |
+| `surface` | 与颜色相同的层序、行序和 11 级尺寸。RGBA8 线性 UNORM，RGB 为归一化的 OpenGL 切线法线，A 为独立线性粗糙度。沿用 JPEG 自上而下行序，保留绿色通道方向。 |
+| `granular` | 单张 512² 到 1² 共 10 级的线性 RGBA8 法线，A 恒为 255，按周期重复采样。用于沙、黏土、冰雪和石木微表面。 |
+
+各级紧密排列，无行填充。[颗粒生成](src/materials/granular.rs)沿用[原定义](../godot/materials/granular_normal.tres)的种子 731、三层噪声和强度 12，把 0.08 的基础频率取整为每边 41 格。采用周期值噪声与跨边界中心差分，颗粒分布和坡度与 FastNoiseLite 有差异。
+
 ## 地面物件与遗物
 
 [ground](src/ground.rs) 准备 CPU 显示数据。地面重叠的每件物品各有一个位置和 ID，旧名可共用外观。公共遗物包另列，拾取仍由服务端裁定。[小模型](src/miniatures.rs) 提供网格和变换。[实例绘制](src/gpu/items.rs) 已通过实机离屏专项，桌面接线、遗物标签和拾取亮屑另行验收。
@@ -60,6 +72,27 @@ cargo +stable test --locked --jobs 2 -p exa-native-renderer
 cargo +stable test --locked --jobs 2 -p exa-native-renderer --all-features
 cargo +stable clippy --locked --jobs 2 -p exa-native-renderer --all-targets --all-features -- -D warnings
 ```
+
+### 地形材质 CPU 专项
+
+沿用上面的环境变量，先对照[原件清单](../godot/materials/textures/sources.json)核查文件和摘要，再单独生成整组 mip。计时只含 `Maps::load()`，不含测试断言、GPU 上传和画面渲染。
+
+```powershell
+$root = 'godot/materials/textures'
+$records = Get-Content -Raw "$root/sources.json" | ConvertFrom-Json
+$actual = (Get-ChildItem "$root/*.jpg" -File).Name
+if ($records.Count -ne 12 -or (Compare-Object $actual $records.file)) { throw '原件清单不符' }
+foreach ($record in $records) {
+    $file = Join-Path $root $record.file
+    $sha = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    $md5 = (Get-FileHash -LiteralPath $file -Algorithm MD5).Hash
+    if ($sha -ne $record.sha256 -or $md5 -ne $record.md5) { throw $file }
+}
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --lib --features gpu materials::tests::real_maps -- --exact --ignored --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --lib --release --features gpu materials::tests::real_maps -- --exact --ignored --nocapture --test-threads=1
+```
+
+本机 Windows 单次测量，Debug 用时 1.469 秒，Release 用时 106.69 毫秒。两次各生成 46,137,332 字节的紧密 RGBA8 数据，约 44 MiB。此值不含解码期间的临时分配、内嵌 JPEG 或设备资源。
 
 ### 地面投影 CPU 专项
 

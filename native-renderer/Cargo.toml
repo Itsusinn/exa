@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = []
-gpu = ["dep:bytemuck", "dep:wgpu"]
+gpu = ["dep:bytemuck", "dep:jpeg-decoder", "dep:wgpu"]
 
 [dependencies]
 anyhow = "1"
@@ -15,6 +15,7 @@ exa-native-client = { path = "../native-client" }
 exa-protocol = { path = "../protocol" }
 glam = "=0.33.12"
 bytemuck = { version = "=1.25.2", optional = true }
+jpeg-decoder = { version = "=0.3.2", default-features = false, optional = true }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
 
 [dev-dependencies]
