@@ -11,6 +11,7 @@ use std::{
 };
 
 pub mod crafting;
+pub mod design;
 pub mod industry;
 pub mod inspection;
 pub mod inventory;
@@ -113,6 +114,7 @@ pub struct Host {
     session: Session,
     inventory: inventory::State,
     industry: industry::State,
+    design: design::State,
     inspection: Option<inspection::State>,
     utility: utility::State,
     crafting: crafting::State,
@@ -262,6 +264,7 @@ impl Host {
 
     /// 失焦或 UI 接管时立即调用，即使下一帧之前已恢复焦点。
     pub fn release_controls(&mut self) {
+        self.close_design();
         self.close_inspection();
         self.close_container();
         self.release_inputs();

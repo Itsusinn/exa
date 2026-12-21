@@ -10,6 +10,6 @@ pub mod weather;
 
 pub use controller::Controller;
 pub use host::{
-    crafting, industry, inspection, inventory, utility, Command, CommandError, Destination, Flow,
-    Frame, Host, Scope,
+    crafting, design, industry, inspection, inventory, utility, Command, CommandError, Destination,
+    Flow, Frame, Host, Scope,
 };

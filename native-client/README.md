@@ -109,6 +109,19 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 
 离线 CPU 检查运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility:: -- --test-threads=1`。计划与回执反例采用受控输入，真实 60 秒过期、入队和登录切换仍需联机验收。
 
+## J 蒸馏设计与 B 页导入
+
+原生控制器已提供操作模型，桌面界面另行接入。进入世界后用 J 设计正丁烷和正戊烷的稳态分离。理想板自上而下编号，最后一行是再沸器。改工艺参数后图表保留上次结果，塔径只影响建造。关页或失焦会取消计算，同次登录重开保留草稿，退出世界后清空。
+
+保存、导入和「用于建造」都取当前结构。即使没有收敛报告，也可以冻结合法设计，持塔按 B 查看。塔高等于板数加二。设计计算不消耗世界物料，也不能让含塔管组连续运行。
+
+- 将 J 事件的原始意图传给 `Controller::open_design`，立即处理返回的 `Effects`。用 `design()` 读取草稿和报告，绘制时保存 `edit`、`calculate`、`cancel` 或 `use_column` 生成的操作，交给 `apply_design` 一次。关闭时用 `set_ui`，失焦通知 `focus(false)`。
+- `submitted` 固定提交时的参数，`report.result` 提供逐级温度、气液组成、流量、产品、冷热负荷和残差。用 `outdated` 标记旧图，失败时保留诊断。取消待发期间等会话重试入队，再允许重新计算。
+- 文件操作执行前重验画面作用域、`Design::revision()`、输入内容和 `Paths.column_design`。J 页用 `Design::file(paths)` 冻结路径和草稿，在后台调用 `DesignFile::save` 或 `DesignFile::import`。回到原页且编辑内容未变时，才将导入返回的原操作交给 `apply_design`。B 页单独用 `design::read`、`Build::use_column` 和 `apply_build`。
+- 沿用 Godot 的 schema 1 和 65,536 字节上限，文件压力为 Pa，界面显示 kPa。原生端保存后重读保留各浮点参数的精度。读取失败保留草稿，保存失败保留原件。
+
+离线检查用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::design:: -- --test-threads=1`。真实单人回环须给 `EXA_HOST_TEST_DIR` 指定全新隔离目录，单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --all-features --lib host::design::tests::online::sandbox_design_cancel_recalculate_and_build -- --exact --ignored --test-threads=1 --nocapture`。
+
 ## 昼夜、天气与声音
 
 运行核心已接通环境数据和软件混音。桌面程序还需接入天气绘制和音频设备。离线漫游固定在 08:00，联机跟随服务端时钟。每六个游戏小时有一轮晴雨，周围雪和冰的覆盖率达到 18% 时下雪。屋顶与树冠遮挡降水，雨停后地面逐渐变干。天气只影响表现。

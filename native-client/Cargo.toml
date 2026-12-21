@@ -9,6 +9,8 @@ exa-client = { path = "../client" }
 exa-client-core = { path = "../client-core" }
 exa-protocol = { path = "../protocol" }
 exa-render-replay = { path = "../render-replay" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
 
 [dev-dependencies]
 exa-simulation = { path = "../simulation" }

@@ -1,6 +1,6 @@
 //! 窗口和虚拟驱动共用的游戏控制器。按事件顺序立即消费 Effects，每帧只 tick 一次。
 use crate::{
-    crafting, industry,
+    crafting, design, industry,
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
     inspection,
     inventory::{Chest, Inventory, Shortcut},
@@ -58,6 +58,33 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// J 键打开成功后交还光标，调用方按事件顺序处理 Effects。
+    pub fn open_design(&mut self, intent: &Intent<'_>) -> Result<Effects<'static>, CommandError> {
+        if !self.context.focused
+            || self.context.panel != Panel::None
+            || self.capture() != Capture::Captured
+            || intent.command != input::Command::Open(Panel::Design)
+        {
+            return Err(CommandError::Unavailable);
+        }
+        self.host.open_design(intent.scope)?;
+        Ok(self.set_ui(Ui {
+            panel: Panel::Design,
+            ..Ui::default()
+        }))
+    }
+
+    pub fn design(&self) -> Option<design::Design<'_>> {
+        self.host.design()
+    }
+
+    pub fn apply_design(&mut self, action: design::Action) -> Result<(), CommandError> {
+        if !self.context.focused || self.context.panel != Panel::Design {
+            return Err(CommandError::Unavailable);
+        }
+        self.host.apply_design(self.input.view(), action)
+    }
+
     /// 用 E 事件的原始意图开页。成功后立即处理返回的光标释放。
     pub fn open_inspection(
         &mut self,
@@ -126,7 +153,11 @@ impl Controller {
 
     /// 规格页只应用本地参数，设备仍须回到世界后右键放置。
     pub fn apply_build(&mut self, action: industry::Action) -> Result<(), CommandError> {
-        if !self.context.focused || !action.accepts(self.context.panel) {
+        // J 页须同时核对草稿修订，统一走 apply_design。
+        if !self.context.focused
+            || self.context.panel != Panel::Build
+            || !action.accepts(self.context.panel)
+        {
             return Err(CommandError::Unavailable);
         }
         self.host.apply_build(self.input.view(), action)
@@ -325,10 +356,17 @@ impl Controller {
                 ctx.focus = Focus::Slot;
             }
         }
-        let lost = ctx.panel == Panel::Inspection && self.inspection_target().is_none();
-        if lost {
+        let lost = match ctx.panel {
+            Panel::Inspection if self.inspection_target().is_none() => Some(Panel::Inspection),
+            Panel::Design if self.design().is_none() => Some(Panel::Design),
+            _ => None,
+        };
+        if lost.is_some() {
             ctx.panel = Panel::None;
             ctx.focus = Focus::None;
+        }
+        if ctx.panel != Panel::Design {
+            self.host.close_design();
         }
         if ctx.panel != Panel::Inspection {
             self.host.close_inspection();
@@ -336,8 +374,8 @@ impl Controller {
         }
         self.context = ctx;
         let mut out = self.input.sync(ctx);
-        if lost {
-            out.command = Some(input::Command::Close(Panel::Inspection));
+        if let Some(panel) = lost {
+            out.command = Some(input::Command::Close(panel));
         }
         self.host.sync_slot(&mut self.input);
         self.consume(out)

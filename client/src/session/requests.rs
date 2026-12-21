@@ -136,6 +136,9 @@ impl Session {
     pub fn distillation_pending(&self) -> bool {
         self.design.active().is_some()
     }
+    pub fn distillation_cancel_pending(&self) -> bool {
+        self.distillation_cancel_pending.is_some()
+    }
     pub fn distillation_spec(&self) -> Option<&DistillationSpec> {
         match &self.design {
             Design::Closed => None,

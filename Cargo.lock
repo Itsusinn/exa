@@ -758,6 +758,8 @@ dependencies = [
  "exa-protocol",
  "exa-render-replay",
  "exa-simulation",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
