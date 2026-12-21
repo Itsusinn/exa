@@ -21,6 +21,7 @@ use exa_simulation::{
 };
 use std::collections::BTreeMap;
 
+pub mod dialogue;
 pub mod driving;
 #[cfg(test)]
 mod tests;
