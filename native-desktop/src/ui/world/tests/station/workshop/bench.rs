@@ -1,6 +1,6 @@
 //! Race for one stone, prove concurrent independent work, then follow one successor.
-mod jobs;
-mod ledger;
+pub(super) mod jobs;
+pub(super) mod ledger;
 mod life;
 
 use super::*;

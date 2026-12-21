@@ -53,14 +53,14 @@ fn row(g: &Controller, task: Task) -> Result<&exa_native_client::crafting::Recip
         .context("Missing recipe")
 }
 
-fn pending(g: &Controller) -> Result<u64> {
+pub(in super::super) fn pending(g: &Controller) -> Result<u64> {
     let v = g.craft_state();
     let id = v.pending_id.context("No new submission")?;
     ensure!(id > v.owner.context("No private state")?.request_id);
     Ok(id)
 }
 
-fn received(g: &Controller, id: u64, event: Event) -> bool {
+pub(in super::super) fn received(g: &Controller, id: u64, event: Event) -> bool {
     let v = g.craft_state();
     v.pending_id.is_none()
         && v.event == Some(event)

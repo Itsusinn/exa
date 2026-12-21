@@ -389,6 +389,21 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::crafti
 
 [制作测试](src/ui/world/tests/station/workshop/bench.rs)要求只有胜方制成石刀。机械师制撬棍时断开，重连后用原票据尝试开工和取消，超过原完成时刻仍无扣料。之后两人同时制撬棍和小修第 5 格的撬棍。机械师脱水死亡后留下一个遗物包，继任者选为医护员。木匠保留原技能和修理结果。[停服审计](../server/src/voxel/crafting_peer_tests.rs)用双方的世界秒与剩余步数核算必然重叠区间，检查箱子、技能、遗物、背包和七个不同工具身份。此项使用 CPU 界面布局和本机 TLS QUIC，未验收实窗画面。
 
+### 城堡拆解与修理
+
+使用本树 `target`、离线 stable、空 `RUSTC_WRAPPER` 和独占的本机回环。依次执行三项精确测试，确认前项恰好通过一项才继续。失败保留现场，重测使用全新编号。
+
+```powershell
+$env:EXA_SALVAGE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::salvage_tests::salvage_start -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::workshop::salvage::castle_salvage -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::salvage_tests::salvage_audit -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[服务端夹具和停服审计](../server/src/voxel/salvage_tests.rs)使用 `target/r5-f2-validation/run-<编号>`，城堡守卫已被击败，两名生存角色预置不同的工具。[桌面流程](src/ui/world/tests/station/workshop/salvage.rs)通过同一个虚拟输入控制器依次进入两名角色的单人会话，再各重开一次。测试逐笔对照工具身份、磨损、经验、库存和修订，并悬停核对工具完整编号。
+
+实测 `1797890859884` 中，首名角色拆床获得 6 块木板和 2 份布料，制成绷带后共 3 份。第二名角色尝试破坏非空工具箱被拒，取出旧撬棍后拆箱，以回收的 2 份废金属修理。取消不结算，完成后旧撬棍耐久从 35 升至 59，初始撬棍仍为 60。停服审计核对两名角色、原址、守卫与桌面报告，审计前后目录及文件内容未变。此项覆盖 egui CPU 布局与本机 TLS QUIC，未覆盖实窗像素或同时在线。
+
 ### 居民委托、公告与重新连接
 
 沿用工坊的独立服务端构建、隔离环境和单次运行约束。先准备一份未接委托、初始背包和一辆脚踏车。每个命令只运行一项。

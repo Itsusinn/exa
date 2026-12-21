@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone)]
-pub(super) struct Book {
+pub(in super::super) struct Book {
     pub slots: Value,
     pub xp: [u8; 3],
     pub job: String,
@@ -75,7 +75,7 @@ impl Book {
         slots.push(json!([index, item, 1, id, wear]));
         Ok(())
     }
-    pub fn settle(&mut self, task: Task, actual: &Value) -> Result<()> {
+    pub(super) fn settle(&mut self, task: Task, actual: &Value) -> Result<()> {
         let mut next = self.clone();
         let s = &mut next.slots;
         match task {

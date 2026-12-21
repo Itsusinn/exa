@@ -1,8 +1,8 @@
 //! Set EXA_SALVAGE_RUN to a fresh decimal number. Run, in order:
 //! cargo test -p exa-server --lib --jobs 2 voxel::salvage_tests::salvage_start -- --exact --ignored --nocapture
-//! Godot --path godot --audio-driver Dummy --script res://tests/crafting_salvage.gd
+//! Run the native castle_salvage test or the legacy crafting_salvage.gd script.
 //! cargo test -p exa-server --lib --jobs 2 voxel::salvage_tests::salvage_audit -- --exact --ignored --nocapture
-//! Use a hidden parent (--wid, EXA_AUDIT_PARENT) for Forward+ or --headless for logic only.
+//! See native-desktop/README.md for the isolated native route.
 use super::expedition_tests::rows;
 use super::*;
 use exa_model::progression::{Profession, Skill};
@@ -130,7 +130,7 @@ fn equip(w: &mut VoxelWorld, role: u8, slot: usize, id: &str, durability: u32) -
 }
 
 #[test]
-#[ignore = "create a new isolated keep checkpoint for crafting_salvage.gd"]
+#[ignore = "create a new isolated keep checkpoint for salvage validation"]
 fn salvage_start() -> Result<()> {
     let dir = directory()?;
     fs::create_dir_all(dir.parent().unwrap())?;
@@ -167,14 +167,17 @@ fn salvage_start() -> Result<()> {
             dir.join(format!("initial-{role}.json")),
             serde_json::to_vec(&initial)?,
         )?;
-        println!("SALVAGE_INITIAL {role} {initial}");
+        println!(
+            "SALVAGE_INITIAL role={role} occupied={}",
+            initial.as_array().unwrap().len()
+        );
     }
     println!("SALVAGE_START=PASS {}", dir.display());
     Ok(())
 }
 
 #[test]
-#[ignore = "read back the stopped crafting_salvage.gd world without saving"]
+#[ignore = "read back the stopped salvage world without saving"]
 fn salvage_audit() -> Result<()> {
     let dir = directory()?;
     let mut w = VoxelWorld::load(&dir.join("survival/world3d.bin"))?;
@@ -218,7 +221,7 @@ fn salvage_audit() -> Result<()> {
                 serde_json::from_slice(&fs::read(dir.join(format!("{stage}-{role}.json")))?)?;
             assert_eq!(client, json!({"slots": slots, "xp": xp, "generation": 1}));
         }
-        println!("SALVAGE_DISK {role} {slots} xp={xp:?}");
+        println!("SALVAGE_DISK role={role} xp={xp:?}");
     }
     println!("SALVAGE_AUDIT=PASS");
     Ok(())

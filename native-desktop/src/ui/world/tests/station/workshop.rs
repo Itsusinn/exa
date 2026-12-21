@@ -5,6 +5,7 @@ mod court;
 mod pair;
 mod relief;
 mod rescue;
+mod salvage;
 mod service;
 mod trader;
 mod warehouse;
