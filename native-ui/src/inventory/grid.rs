@@ -1,6 +1,7 @@
 use super::{Choice, Control, Pass};
-use crate::theme::{display, ACCENT, BORDER, DANGER, GOOD, HOVER, INK, MUTED, PAPER, SURFACE};
-use egui::{vec2, Align2, FontId, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui};
+use crate::icons;
+use crate::theme::{display, ACCENT, BORDER, GOOD, HOVER, INK, MUTED, PAPER, SURFACE};
+use egui::{vec2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui};
 use exa_native_client::inventory::{Drag, Slot, Stack};
 use exa_protocol::{ItemKind, UseEffect, CONTAINER_SLOTS, HOTBAR_SLOTS, INVENTORY_SLOTS};
 
@@ -244,6 +245,25 @@ impl<'a> Pass<'a> {
             }
             self.cell(ui, slot, rect, response.contains_pointer(), focus);
             self.track(Control::Cell(slot), &response, None);
+            if response.hovered() && self.state.press.is_none() {
+                if let Some(s) = self.stack(slot) {
+                    response.on_hover_ui(|ui| {
+                        ui.label(format!("{} ×{}", s.name, s.entry.quantity));
+                        if let Some(item) = s.entry.instance {
+                            let id = u128::from_be_bytes(item.uuid);
+                            ui.colored_label(
+                                icons::condition(&s),
+                                format!("{}  ·  #{:06x}", icons::detail(&s), id >> 104),
+                            );
+                        }
+                        ui.label(format!(
+                            "重量 {}   体积 {}",
+                            measure(s.mass_g, "kg"),
+                            measure(s.volume_ml, "L")
+                        ));
+                    });
+                }
+            }
         }
     }
 
@@ -285,14 +305,6 @@ impl<'a> Pass<'a> {
             Stroke::new(if focus || held.is_some() { 2. } else { 1. }, edge),
             StrokeKind::Inside,
         );
-        let font = FontId::proportional(14.);
-        p.text(
-            rect.min + vec2(5., 4.),
-            Align2::LEFT_TOP,
-            format!("{:02}", number(slot)),
-            font.clone(),
-            if selected { ACCENT } else { MUTED },
-        );
         if selected {
             p.rect_filled(
                 Rect::from_min_size(rect.min + vec2(6., 0.), vec2(18., 3.)),
@@ -300,46 +312,13 @@ impl<'a> Pass<'a> {
                 ACCENT,
             );
         }
-        if let Some(s) = stack {
-            let quantity = held.map_or(s.entry.quantity, Drag::quantity);
-            let tint = if s.worn() {
-                DANGER
-            } else if dim {
-                MUTED
-            } else {
-                PAPER
-            };
-            p.text(
-                rect.right_top() + vec2(-5., 4.),
-                Align2::RIGHT_TOP,
-                format!("×{quantity}"),
-                font,
-                if held.is_some() { GOOD } else { tint },
-            );
-            let mut name = s.name.chars().take(4).collect::<String>();
-            if s.name.chars().count() > 4 {
-                name.truncate(name.char_indices().nth(3).unwrap().0);
-                name.push('…');
-            }
-            p.text(
-                rect.left_bottom() + vec2(5., -7.),
-                Align2::LEFT_BOTTOM,
-                name,
-                FontId::proportional(16.),
-                tint,
-            );
-            if let (Some(item), Some(max)) = (
-                s.entry.instance,
-                s.definition.and_then(|d| d.durability_max),
-            ) {
-                let width = (rect.width() - 10.) * item.durability as f32 / max.max(1) as f32;
-                p.rect_filled(
-                    Rect::from_min_size(rect.left_bottom() + vec2(5., -5.), vec2(width, 3.)),
-                    1,
-                    if s.worn() { DANGER } else { GOOD },
-                );
-            }
+        icons::Cell {
+            key: &format!("{:02}", number(slot)),
+            selected,
+            dim,
+            held: held.map(Drag::quantity),
         }
+        .paint(&p, rect, stack.as_ref());
     }
 
     fn details(&mut self, ui: &mut Ui, slot: Slot) {
@@ -400,7 +379,7 @@ impl<'a> Pass<'a> {
                 .and_then(|d| d.durability_max)
                 .map_or_else(|| "未知".into(), |n| n.to_string());
             ui.colored_label(
-                if s.worn() { DANGER } else { GOOD },
+                icons::condition(&s),
                 format!("耐久    {} / {max}", instance.durability),
             );
             ui.colored_label(

@@ -1,5 +1,6 @@
 use super::{owns, Choice, Control, Pass, Press};
-use crate::theme::{display, ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER, SURFACE};
+use crate::icons;
+use crate::theme::{display, ACCENT, BORDER, DANGER, INK, MUTED, PAPER, SURFACE};
 use egui::{
     vec2, Button, PointerButton, Rect, Response, RichText, ScrollArea, Stroke, Ui, UiBuilder,
 };
@@ -62,17 +63,13 @@ impl Pass<'_> {
                 ui.add_space(8.);
             });
         if let Some(drag) = self.state.press.as_ref().and_then(|p| p.drag.as_ref()) {
-            if let Some(pos) = root.input(|i| i.pointer.interact_pos()) {
-                let badge = Rect::from_min_size(pos + vec2(12., 12.), vec2(74., 30.));
-                let badge = badge.translate((area.max - badge.max).min(egui::Vec2::ZERO));
-                painter.rect_filled(badge, 5, GOOD);
-                painter.text(
-                    badge.center(),
-                    egui::Align2::CENTER_CENTER,
-                    format!("×{}", drag.quantity()),
-                    display(16.),
-                    INK,
-                );
+            if let (Some(pos), Some(s)) = (
+                root.input(|i| i.pointer.interact_pos()),
+                self.items
+                    .as_ref()
+                    .and_then(|items| items.stack(drag.source())),
+            ) {
+                icons::badge(&painter, area, pos, &s, drag.quantity());
             }
         }
         if root.ctx().current_pass_index() == 0 {

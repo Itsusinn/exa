@@ -1,5 +1,6 @@
 use super::{readings, Capture, Pass};
-use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER, SURFACE};
+use crate::icons;
+use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, PAPER, SURFACE};
 use egui::{pos2, text::LayoutJob, vec2, Color32, FontId, Rect, Stroke, StrokeKind, Ui};
 use exa_protocol::HOTBAR_SLOTS;
 
@@ -204,6 +205,8 @@ impl Pass<'_, '_> {
         self.hud.regions.push(bar);
         let width = bar.width() / HOTBAR_SLOTS as f32;
         let selected = self.frame.world.inventory.selected;
+        let mut hovered = None;
+        let mut caption = false;
         for i in 0..HOTBAR_SLOTS {
             let rect = Rect::from_min_size(
                 bar.min + vec2(width * i as f32, 0.),
@@ -219,45 +222,37 @@ impl Pass<'_, '_> {
                 Stroke::new(if chosen { 2. } else { 1. }, edge),
                 StrokeKind::Inside,
             );
-            let inner = rect.shrink(2.);
-            line(
-                ui,
-                row(inner, 0, 3),
-                &(i + 1).to_string(),
-                if chosen { ACCENT } else { MUTED },
-                14.,
-            );
-            let Some(stack) = readings::stack(self.frame, i as u8) else {
-                if chosen && self.now < self.hud.feedback.held_until {
-                    self.caption(ui, bar, "空手", false);
-                }
-                continue;
-            };
-            line(ui, row(inner, 1, 3), stack.name, PAPER, 14.);
-            let worn = stack.worn();
-            let (count, tint, detail) = match stack.entry.instance {
-                Some(tool) => {
-                    let d = tool.durability;
-                    let max = stack.definition.and_then(|def| def.durability_max);
-                    let color = if worn {
-                        DANGER
-                    } else if max.is_some_and(|max| d <= max / 2) {
-                        ACCENT
-                    } else {
-                        GOOD
-                    };
-                    let cap = max.map_or_else(String::new, |n| format!("/{n}"));
-                    (format!("{d}{cap}"), color, format!("耐久 {d}{cap}"))
-                }
-                None => {
-                    let count = format!("×{}", stack.entry.quantity);
-                    (count.clone(), MUTED, count)
-                }
-            };
-            line(ui, row(inner, 2, 3), &count, tint, 14.);
-            if chosen && (worn || self.now < self.hud.feedback.held_until) {
-                self.caption(ui, bar, &format!("{}  ·  {detail}", stack.name), worn);
+            let stack = readings::stack(self.frame, i as u8);
+            icons::Cell {
+                key: &(i + 1).to_string(),
+                selected: chosen,
+                dim: false,
+                held: None,
             }
+            .paint(ui.painter(), rect, stack.as_ref());
+            let worn = stack.as_ref().is_some_and(|s| s.worn());
+            let showing = chosen && (worn || self.now < self.hud.feedback.held_until);
+            let hover = self.view.capture == Capture::Free && ui.rect_contains_pointer(rect);
+            if showing || hover {
+                let text = stack.map_or_else(
+                    || "空手".into(),
+                    |s| format!("{}  ·  {}", s.name, icons::detail(&s)),
+                );
+                if showing {
+                    caption = true;
+                    self.caption(ui, bar, &text, worn);
+                } else {
+                    hovered = Some((text, worn));
+                }
+            }
+        }
+        // 悬浮提示只绘图，不扩展 HUD 的指针消费区域，也不遮挡低耐久警告。
+        if let Some((text, worn)) = hovered {
+            let h = bar.height() * 0.46;
+            let above = if caption { 2. } else { 1. };
+            let r = centered(bar, bar.top() - (h + 4.) * above, 460., h);
+            ui.painter().rect_filled(r, 5, INK);
+            line(ui, r, &text, if worn { DANGER } else { PAPER }, 16.);
         }
     }
 

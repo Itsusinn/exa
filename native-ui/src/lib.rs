@@ -2,6 +2,7 @@
 pub mod crafting;
 pub mod frontier;
 pub mod hud;
+mod icons;
 pub mod inventory;
 pub mod menu;
 #[cfg(feature = "gpu")]

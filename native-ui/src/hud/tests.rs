@@ -490,6 +490,41 @@ fn danger_order_temperature_and_recovery_follow_owner() {
 }
 
 #[test]
+fn hotbar_hover_preserves_hit_regions_and_the_selected_worn_warning() {
+    let mut d = Driver::new();
+    d.settings.scale = UiScale::Percent125;
+    d.world.inventory.slots[0] = Some(InventoryEntry {
+        item_id: CROWBAR.into(),
+        quantity: 1,
+        instance: Some(ItemInstance {
+            uuid: [1; 16],
+            durability: 12,
+        }),
+    });
+    d.world.inventory.slots[8] = Some(InventoryEntry {
+        item_id: RATION.into(),
+        quantity: 2,
+        instance: None,
+    });
+    for pixels in [[1280, 800], [961, 601]] {
+        d.pixels = pixels;
+        d.idle();
+        d.time += 3.;
+        d.idle();
+        let regions = d.hud.regions.clone();
+        let bar = *regions.iter().find(|r| r.width() == 610.).unwrap();
+        let last = bar.right_center() - vec2(bar.width() / 18., 0.);
+        assert!(d.hud.consumes(Some(last)));
+        let out = d.send(vec![Event::PointerMoved(last)]);
+        assert!(out.request.is_none() && out.ui.is_none() && out.cue.is_none());
+        assert_eq!(d.hud.regions, regions);
+        assert!(d.labels.contains("耐久 12/60"), "{}", d.labels);
+        assert!(d.labels.contains("口粮  ·  ×2"), "{}", d.labels);
+        assert_eq!(d.world.inventory.selected, 0);
+    }
+}
+
+#[test]
 fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     let mut d = Driver::new();
     let _ = theme::fonts::install_windows(&d.ctx);
