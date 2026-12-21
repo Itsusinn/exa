@@ -14,6 +14,9 @@ use std::{
 
 #[path = "desktop/audit.rs"]
 mod audit;
+#[cfg(test)]
+#[path = "desktop/materials.rs"]
+mod materials;
 #[path = "desktop/menu.rs"]
 mod menu;
 #[cfg(test)]
