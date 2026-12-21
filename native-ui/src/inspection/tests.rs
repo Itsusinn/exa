@@ -14,6 +14,7 @@ use std::{
 };
 
 mod online;
+mod tank;
 
 impl<T: Clone + PartialEq> Inspection<T> {
     pub(crate) fn begin_fixture(
@@ -48,13 +49,17 @@ impl<T: Clone + PartialEq> Inspection<T> {
 
 impl<T: Clone + PartialEq> Pass<'_, T> {
     pub(crate) fn show_fixture(&mut self, ui: &mut Ui, area: Rect, device: &Equipment) {
+        self.show_named_fixture(ui, area, device, &"名称很长的设备".repeat(8));
+    }
+
+    fn show_named_fixture(&mut self, ui: &mut Ui, area: Rect, device: &Equipment, name: &str) {
         let rect = area.intersect(ui.clip_rect());
         if !rect.is_positive() || self.page.target.is_none() {
             self.drawn = None;
             return;
         }
         let view = View {
-            name: &"名称很长的设备".repeat(8),
+            name,
             device,
             supported: false,
             meters: Instruments::read(device),

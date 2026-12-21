@@ -115,6 +115,10 @@ impl<T: Clone + PartialEq> Drawing<T> {
             }
             if !pass.v5 || page.details {
                 readings::details(ui, view);
+                // 为末行内能的字框留出像素取整余量。
+                if pass.v5 && view.device.kind == Kind::Tank && !view.device.contents.is_empty() {
+                    ui.expand_to_include_y(ui.min_rect().bottom() + 1.);
+                }
             }
         });
         draw.offset = result.state.clamped_offset().y;
