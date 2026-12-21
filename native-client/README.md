@@ -76,6 +76,24 @@
 cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::industry::tests::online::sandbox_build_remove_and_pipe_route -- --exact --ignored --test-threads=1 --nocapture
 ```
 
+## E 检查设备
+
+瞄准设备按 E，可查看编号、端口、运行状态和当前设置。泵可启停和反转，阀门开度为 0–100%。热控可关闭、手动调节负荷比例或指定 250–600 K 的目标温度。目标分别为换热器 A 侧出口、冷凝器工艺出口和再沸器持液温度。冷凝器、再沸器和三通另有单元运行许可。查看接管时，换热器检查四条线路，三口塔检查外部三罐，五口塔检查九条工艺线路。结构完整也不能证明工艺可行，塔体仍未运行。
+
+原生控制器已提供下列接口，检查页绘制和桌面接线另行验收。
+
+- 收到 `Interact` 且 `intent.inventory` 为 `Shortcut::Inspect`，立即调用 `Controller::open_inspection(&intent)`。成功时控制器已进入 `Panel::Inspection`，窗口同步页面并处理返回的光标和铺管效果。失败时保持原页。箱子继续使用物品接口。关闭或切页调用 `set_ui`，失焦、移开瞄准、死亡或断开后丢弃旧控件，处理 `Close` 并核对 `inspection()` 是否仍存在。
+- 供电供水从 `Controller::inspection_target()` 或 `Host::inspection_target(view)` 取 `Target { id, revision, scope }`，单独校验并跟踪本人请求。检查页用 `inspection()` 借阅当前设备。用 `device` 读生效配置、物料和内能，用 `ports()` 读几何接口及流道，用 `instruments()` 读实测值。保留故障原文，缺值显示「未测」，双流道分开显示，读数可在设备修订不变时刷新。
+- 绘制时从该页生成 `toggle_pump()`、`reverse_pump()`、`valve(0.25)`、`toggle_unit()` 等操作。按钮不可用时返回 `None`。点击后将原票据交给 `apply_inspection(action)` 一次。按 `feedback` 区分已发送、权威修订增加且目标字段吻合、值冲突和超过两秒仍未确认。吻合不能证明操作者身份。冲突或超时请核对当前值，客户端不会自动重发。
+- `edit_thermal(settings)` 只更新本地草稿，下一次取页后用 `apply_thermal()` 提交。单元许可变化获确认且热控值未变时，当前草稿随修订更新。其他操作导致版本过期时保留草稿供比对，需点 `reload_thermal()` 重新读取。
+- `check_assembly()` 单独提交，等待两秒后可重查。只展示 `assembly` 给出的当前主机报告，检查 `Invalidated` 和报告中的 `Stale`、`Rejected`。关页即清理报告，重开需重新请求。
+
+将 `EXA_HOST_TEST_DIR` 设为本树 `target` 下新建的空目录，运行虚拟输入的单人沙盒回环。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::inspection::tests::online::sandbox_inspect_pump_and_check_assembly -- --exact --ignored --test-threads=1 --nocapture
+```
+
 ## 昼夜、天气与声音
 
 运行核心已接通环境数据和软件混音。桌面程序还需接入天气绘制和音频设备。离线漫游固定在 08:00，联机跟随服务端时钟。每六个游戏小时有一轮晴雨，周围雪和冰的覆盖率达到 18% 时下雪。屋顶与树冠遮挡降水，雨停后地面逐渐变干。天气只影响表现。

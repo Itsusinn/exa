@@ -2,6 +2,7 @@
 use crate::{
     crafting, industry,
     input::{self, Capture, Context, Cursor, Event, Focus, Input, Panel, View, World},
+    inspection,
     inventory::{Chest, Inventory, Shortcut},
     terrain, Command, CommandError, Destination, Flow, Frame, Host, Scope,
 };
@@ -57,6 +58,45 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// 用 E 事件的原始意图开页。成功后立即处理返回的光标释放。
+    pub fn open_inspection(
+        &mut self,
+        intent: &Intent<'_>,
+    ) -> Result<Effects<'static>, CommandError> {
+        if !self.context.focused
+            || self.context.panel != Panel::None
+            || self.capture() != Capture::Captured
+            || intent.command != input::Command::Interact
+        {
+            return Err(CommandError::Unavailable);
+        }
+        if intent.view != self.input.view() {
+            return Err(CommandError::Stale);
+        }
+        let shortcut = intent.inventory.as_ref().ok_or(CommandError::Unavailable)?;
+        self.host
+            .open_inspection(intent.scope, intent.view, shortcut)?;
+        Ok(self.set_ui(Ui {
+            panel: Panel::Inspection,
+            ..Ui::default()
+        }))
+    }
+
+    pub fn inspection_target(&self) -> Option<inspection::Target> {
+        self.host.inspection_target(self.input.view())
+    }
+
+    pub fn inspection(&self) -> Option<inspection::Inspection<'_>> {
+        self.host.inspection(self.input.view())
+    }
+
+    pub fn apply_inspection(&mut self, action: inspection::Action) -> Result<(), CommandError> {
+        if !self.context.focused || self.context.panel != Panel::Inspection {
+            return Err(CommandError::Unavailable);
+        }
+        self.host.apply_inspection(self.input.view(), action)
+    }
+
     pub fn industry(&self) -> Option<industry::Build<'_>> {
         self.host.industry(self.input.view())
     }
@@ -262,8 +302,19 @@ impl Controller {
                 ctx.focus = Focus::Slot;
             }
         }
+        let lost = ctx.panel == Panel::Inspection && self.inspection_target().is_none();
+        if lost {
+            ctx.panel = Panel::None;
+            ctx.focus = Focus::None;
+        }
+        if ctx.panel != Panel::Inspection {
+            self.host.close_inspection();
+        }
         self.context = ctx;
-        let out = self.input.sync(ctx);
+        let mut out = self.input.sync(ctx);
+        if lost {
+            out.command = Some(input::Command::Close(Panel::Inspection));
+        }
         self.host.sync_slot(&mut self.input);
         self.consume(out)
     }

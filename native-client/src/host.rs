@@ -12,6 +12,7 @@ use std::{
 
 pub mod crafting;
 pub mod industry;
+pub mod inspection;
 pub mod inventory;
 #[cfg(test)]
 mod tests;
@@ -111,6 +112,7 @@ pub struct Host {
     session: Session,
     inventory: inventory::State,
     industry: industry::State,
+    inspection: Option<inspection::State>,
     crafting: crafting::State,
     terrain: terrain::Terrain,
     movement: Movement,
@@ -257,6 +259,7 @@ impl Host {
 
     /// 失焦或 UI 接管时立即调用，即使下一帧之前已恢复焦点。
     pub fn release_controls(&mut self) {
+        self.close_inspection();
         self.close_container();
         self.release_inputs();
     }
@@ -306,6 +309,7 @@ impl Host {
         }
         self.update_flow();
         self.advance(before, paused, elapsed, controls);
+        self.refresh_inspection();
         self.crafting.refresh(&self.session);
     }
 
