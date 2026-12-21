@@ -18,9 +18,9 @@
 
 ## 游玩、聊天与继任
 
-以下是 HUD 控件的操作约定，桌面游戏接入和实窗验证在后续阶段进行。
+桌面已接入 HUD、行动记录和继任控件。各面板的操作约定见下文，当前可用入口和验收范围见[桌面说明](../native-desktop/README.md)。
 
-- 黄铜色边框标记当前快捷格。换格后短暂显示手持物品，耐久不高于 20% 时保留红色提醒。生命不高于 30 时持续警告。生存模式最多突出两条危险提示，濒死时优先显示最近的致命扣血倒计时和流血。打开其他游戏面板时仍可查看生命和警告。体温旁的箭头表示升温或降温，R7 只提供寒冷等级。
+- 黄铜色边框标记当前快捷格。换格后短暂显示手持物品，耐久不高于 20% 时保留红色提醒。生命不高于 30 时持续警告。生存模式最多突出两条危险提示，濒死时优先显示最近的致命扣血倒计时和流血。打开其他游戏面板时仍可查看生命和警告。体温旁的箭头表示升温或降温。身体页还显示服务端同步的每秒温度变化、寒冷等级和庇护状态。
 - 从背包打开行动记录，或在控制视角时按 `/` 开始输入指令。滚轮或 PgUp / PgDn 翻阅记录。按 Enter 或点「发送」，以服务器回显为准。输入法选词后再按一次 Enter 发送。消息最多 512 个 UTF-8 字节。点「返回背包」保留草稿，Esc 或 Tab 关闭。切出窗口会清除草稿。离线漫游只能查看记录。
 - 生存角色死亡后可以查看死因、时间、坐标和末次身体状况。点「创建下一代角色」后等待服务器确认，三秒后仍未切代可手动重试。也可以直接返回主菜单。
 
@@ -44,6 +44,36 @@ let hud_out = pass.finish(&ctx);
 ```
 
 5. 保留 `menu_out.full`。菜单消费当帧时按菜单结果处理，游戏中用 `hud_out.request` 的 `dispatch(&mut hud, &mut game)` 消费一次冻结请求，然后同步 `hud_out.ui` 的非空值。不得换用新作用域重发。聊天只交给会话，发送错误见日志页的连接状态。继任以权威生命代变化为准，失败原因来自本人快照。HUD 只返回界面操作的 `Cue::Click`，受伤和快捷栏的 `Hit`、`Item` 由桌面音频模块根据权威状态变化统一触发。
+
+## 随身物品、箱子与身体
+
+背包控件接入桌面后，按 Tab 打开背包。左击两格或拖放可移动、合并或交换，右击取半组或放一个。按住 Shift 点击可在背包和快捷栏之间快移，打开容器时改为存取。用方向键选格，Enter 相当于左键，空格相当于右键，Shift + Enter 快移。Esc 先取消选择，再关闭页面。类别按钮只高亮匹配的物品，其他格仍可操作。窄窗横向滚动查看同一排，向下滚动查看详情和操作。
+
+对准箱子或储物家具按 E，等服务器确认坐标后再存取。存入时自动合并，取出可以指定随身格。等待超过三秒、容器消失或坐标改变时关闭。离线漫游只能查看随身格和行动记录。
+
+生存模式可选中食物或水后点详情中的使用按钮。按 B 检查伤势，用方向键或点击选择部位，按 Enter 开始或取消包扎。页面显示优先消耗的绷带格、短休与恢复、体温和庇护、危险倒计时及服务端反馈。C 切换到随身制作。
+
+### 桌面路由顺序
+
+1. 保留一个 `inventory::State::default()`。失焦、断线或换角色时调用 `state.reset()` 并清除旧事件。每次 tick 及开关容器请求后调用 `inventory::sync(&game, panel)`，有返回值就立即同步宿主页和 `game.set_ui`。等待页和已开页只读控制器的访问状态，不凭上次容器快照重开。
+2. 菜单、死亡页和日志优先。对 `inventory::owns(panel)` 的页面，指针交给 egui，世界侧标为已消费，键盘交给 `game.event`。正常游玩时也可把开背包、交互和生存按键产生的未处理意图送入 `state.intent(panel, intent)`。返回 `Some` 才继续路由，例如设备检查和斜杠聊天。每批只接收首个操作，已处理的 `intent.inventory` 不得再派发。关闭当批和按键释放也不能穿透。
+3. 在上述共享帧的 `hud.begin` 前调用 `let mut bag = state.begin(&game, panel, &mut raw, settings.ui_sound);`，用 `bag.panel()` 构造 HUD 视图。在每遍 `if let Some(area) = pass.show(ui)` 内调用 `bag.show(ui, area)`。保留生命提示的区域，勿另开 egui 帧。
+4. `Menu::run_with` 返回后只调用一次 `let out = bag.finish();`。当菜单或 HUD 已消费时丢弃冲突操作。核对 `out.scope`，用 `request.dispatch(&mut state, &mut game)` 消费 `out.request` 并处理 Effects，再同步非空 `out.ui`。日志跳转用 `hud.open(&game.frame(), out.scope, hud::Open::Journal)` 的返回值，打开提示音由 HUD 发出。其余直接反馈只播放一次 `out.cue`。保留 `out.consumed`、`out.error` 和提交错误，旧操作失效后让玩家重选。提交受理后等下一次权威发布。
+
+### 定向验证
+
+从仓库根运行，单独为回环分配全新目录。默认和全特性 CPU 用例都使用虚拟输入，不要求安装中文字体。
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+cargo +stable test --locked --jobs 2 -p exa-native-ui --lib inventory::tests:: -- --test-threads=1
+cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib inventory::tests:: -- --test-threads=1
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m6c-" + [guid]::NewGuid())
+cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib inventory::tests::online::survival_pointer_transfer_and_publication -- --exact --ignored --test-threads=1 --nocapture
+```
+
+隔离生存单人服通过 IPv4 TLS QUIC 验证绷带拆分和合并、饮水回执、箱子与背包双方修订、撬棍实例和耐久，以及过期拖放与失焦保护。测试不覆盖真实窗口、字形、桌面路由、双人争用、家具搜索、实际受伤包扎或短休结算。
 
 ## 叠加到场景
 
