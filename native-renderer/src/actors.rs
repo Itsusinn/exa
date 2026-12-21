@@ -3,6 +3,7 @@ use exa_native_client::{Flow, Frame};
 use glam::Vec3;
 use std::collections::HashMap;
 
+pub(crate) mod debris;
 pub(crate) mod fleet;
 pub(crate) mod hand;
 pub use fleet::FleetDraws;
@@ -85,6 +86,7 @@ pub struct Actors {
     people: HashMap<Identity, Motion>,
     fleet: HashMap<u64, fleet::Cart>,
     hand: hand::Hand,
+    debris: debris::Debris,
     mark: bool,
     v6: bool,
     articulated: bool,
@@ -97,6 +99,7 @@ impl Actors {
             people: HashMap::new(),
             fleet: HashMap::new(),
             hand: hand::Hand::default(),
+            debris: debris::Debris::default(),
             mark: false,
             v6,
             articulated: v6 && v11,
@@ -105,6 +108,7 @@ impl Actors {
 
     pub fn clear(&mut self) {
         self.source = None;
+        self.debris.reset();
         self.hand = hand::Hand::default();
         self.people.clear();
         self.fleet.clear();
@@ -168,11 +172,14 @@ impl Actors {
         if self.v6
             && captured
             && !w.dead()
+            && w.hp > 0
             && !frame.seat_pending
             && frame.render_position.iter().all(|x| x.is_finite())
         {
             self.hand.step(frame, dt, self.articulated, gesture);
+            self.debris.step(frame.render_position.into(), dt);
         } else {
+            self.debris.reset();
             self.hand = hand::Hand::default();
         }
         self.vehicles(frame);
@@ -228,6 +235,7 @@ impl Actors {
             self.people.clear();
             self.fleet.clear();
             self.hand = hand::Hand::default();
+            self.debris.reset();
             self.source = Some(source);
         }
         self.mark = !self.mark;

@@ -74,6 +74,7 @@ pub struct Draws {
     pub actors: crate::actors::Counts,
     pub actor_calls: usize,
     pub hand_calls: usize,
+    pub particles: usize,
     pub fleet: crate::actors::FleetDraws,
 }
 
@@ -274,6 +275,10 @@ impl Renderer {
                 equipment = state.draw(&mut pass, &self.queue, &p);
             }
             pass.set_bind_group(0, &pipes.camera, &[]);
+            if actors {
+                self.figures
+                    .draw_particles(&mut pass, &pipes.particles, &mut draws);
+            }
         }
         water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         pass.set_pipeline(&pipes.water);

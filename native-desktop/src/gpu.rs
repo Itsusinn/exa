@@ -387,6 +387,11 @@ impl Graphics {
                 draws.hand_calls
             );
             eprintln!(
+                "Action particles {}, encoded {}",
+                ground.actors.particle_count(),
+                draws.particles
+            );
+            eprintln!(
                 "Vehicle publication {}, encoded {:?}",
                 ground.actors.vehicle_count(),
                 draws.fleet

@@ -40,14 +40,18 @@ pub struct Vertex {
 
 impl Vertex {
     pub fn linear_rgb(&self) -> [f32; 3] {
-        self.srgb.map(|c| {
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        })
+        linear_rgb(self.srgb)
     }
+}
+
+pub(crate) fn linear_rgb(srgb: [f32; 3]) -> [f32; 3] {
+    srgb.map(|c| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

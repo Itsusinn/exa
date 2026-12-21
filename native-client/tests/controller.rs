@@ -1,6 +1,6 @@
 use exa_client::local_server::{LocalEvent, LocalServer};
 use exa_native_client::{
-    controller::{Effects, Gesture, Ui},
+    controller::{Contact, Effects, Gesture, Ui},
     input::{Button, Capture, Command as Intent, Cursor, Edge, Event, Focus, Key, Mode, Panel},
     settings::{Mode as Launch, Startup},
     Command, CommandError, Controller, Flow, Frame,
@@ -336,6 +336,15 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     });
     let mined = game.frame().world.inventory.slots[0].as_ref().unwrap();
     assert_eq!(mined.quantity, 1);
+    let item = mined.item_id.clone();
+    assert_eq!(
+        game.take_feedback().contact,
+        Some(Contact::Mine {
+            cell: target,
+            item: item.clone()
+        })
+    );
+    assert!(game.take_feedback().contact.is_none());
     let tick = game.frame().world.online().unwrap().tick().unwrap();
     wait(&mut game, |f| {
         f.world.online().unwrap().tick() >= Some(tick + 9)
@@ -346,6 +355,10 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     wait(&mut game, |f| {
         f.world.terrain.get(target) == block && f.world.inventory.is_empty()
     });
+    assert_eq!(
+        game.take_feedback().contact,
+        Some(Contact::Place { cell: target, item })
+    );
     assert_eq!(tap(&mut game, Key::Digit(2)).dispatch, Some(Ok(())));
     wait(&mut game, |f| f.world.inventory.selected == 1);
     assert_eq!(

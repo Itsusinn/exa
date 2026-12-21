@@ -143,6 +143,10 @@ impl Host {
         self.terrain.device_lost();
     }
 
+    pub(crate) fn block_target(&self, yaw: f32, pitch: f32) -> Option<[i32; 3]> {
+        self.session.block_target(yaw, pitch)
+    }
+
     pub fn frame(&self) -> Frame<'_> {
         let s = &self.session;
         Frame {

@@ -9,12 +9,25 @@ struct Camera {
 struct Surface {
     @builtin(position) position: vec4f,
     @location(0) rgb: vec3f,
+    @location(1) opacity: f32,
 }
 
 @vertex fn vertex(
     @location(0) point: vec3f, @location(1) normal: vec3f, @location(2) color: vec3f,
     @location(3) a: vec4f, @location(4) b: vec4f, @location(5) c: vec4f,
 ) -> Surface {
+    return shade(point, normal, color, a, b, c, 1.0);
+}
+
+@vertex fn particle(
+    @location(0) point: vec3f, @location(1) normal: vec3f,
+    @location(3) a: vec4f, @location(4) b: vec4f, @location(5) c: vec4f,
+    @location(6) tint: vec4f,
+) -> Surface {
+    return shade(point, normal, tint.rgb, a, b, c, tint.a);
+}
+
+fn shade(point: vec3f, normal: vec3f, color: vec3f, a: vec4f, b: vec4f, c: vec4f, opacity: f32) -> Surface {
     let vertex = vec4f(point, 1);
     let relative = vec3f(dot(a, vertex), dot(b, vertex), dot(c, vertex));
     // The wrist has different lateral and depth scales. Use the cofactor matrix
@@ -24,11 +37,11 @@ struct Surface {
     let sun = normalize(vec3f(0.72, 0.60, -0.35));
     let ambient = vec3f(0.54, 0.63, 0.76) * (0.77 + 0.23 * n.y);
     let direct = vec3f(1.0, 0.90, 0.75) * max(0.0, dot(n, sun));
-    return Surface(camera.clip * vec4f(relative, 1), color * (ambient + direct));
+    return Surface(camera.clip * vec4f(relative, 1), color * (ambient + direct), opacity);
 }
 
 @fragment fn fragment(v: Surface) -> @location(0) vec4f {
-    if camera.eye_srgb.w > 0.5 { return vec4f(v.rgb, 1); }
+    if camera.eye_srgb.w > 0.5 { return vec4f(v.rgb, v.opacity); }
     return vec4f(select(1.055 * pow(v.rgb, vec3f(1.0 / 2.4)) - 0.055,
-        12.92 * v.rgb, v.rgb <= vec3f(0.0031308)), 1);
+        12.92 * v.rgb, v.rgb <= vec3f(0.0031308)), v.opacity);
 }

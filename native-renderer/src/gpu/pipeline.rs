@@ -6,6 +6,7 @@ pub(super) struct Pipelines {
     pub camera: w::BindGroup,
     pub sky: w::RenderPipeline,
     pub actors: w::RenderPipeline,
+    pub particles: w::RenderPipeline,
     pub solid: w::RenderPipeline,
     pub photo: w::RenderPipeline,
     pub water: w::RenderPipeline,
@@ -119,7 +120,8 @@ impl Pipelines {
         Self {
             camera,
             sky: pipeline("sky"),
-            actors: super::actors::pipeline(device, format, &layout),
+            actors: super::actors::pipeline(device, format, &layout, false),
+            particles: super::actors::pipeline(device, format, &layout, true),
             solid: pipeline("solid"),
             photo: pipeline("photo"),
             water: pipeline("water"),

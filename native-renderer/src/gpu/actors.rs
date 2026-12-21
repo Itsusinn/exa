@@ -2,6 +2,7 @@
 use super::{Draws, EquipmentDraws, ItemDraws, Objects, Renderer, DEPTH};
 use crate::{
     actors::{
+        debris::LIMIT,
         fleet::Key,
         hand::{Assembly, Glove},
         Actors, Counts, FleetDraws, Rig,
@@ -21,6 +22,7 @@ pub(super) fn pipeline(
     device: &w::Device,
     format: w::TextureFormat,
     layout: &w::PipelineLayout,
+    particles: bool,
 ) -> w::RenderPipeline {
     let shader = device.create_shader_module(w::include_wgsl!("actors.wgsl"));
     let buffers = [
@@ -32,17 +34,29 @@ pub(super) fn pipeline(
             ],
         }),
         Some(w::VertexBufferLayout {
-            array_stride: size_of::<Row>() as u64,
+            array_stride: if particles {
+                64
+            } else {
+                size_of::<Row>() as u64
+            },
             step_mode: w::VertexStepMode::Instance,
-            attributes: &w::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4],
+            attributes: if particles {
+                &w::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4,6=>Float32x4]
+            } else {
+                &w::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4]
+            },
         }),
     ];
     device.create_render_pipeline(&w::RenderPipelineDescriptor {
-        label: Some("articulated actors"),
+        label: Some(if particles {
+            "action fragments"
+        } else {
+            "articulated actors"
+        }),
         layout: Some(layout),
         vertex: w::VertexState {
             module: &shader,
-            entry_point: Some("vertex"),
+            entry_point: Some(if particles { "particle" } else { "vertex" }),
             compilation_options: Default::default(),
             buffers: &buffers,
         },
@@ -50,7 +64,11 @@ pub(super) fn pipeline(
             module: &shader,
             entry_point: Some("fragment"),
             compilation_options: Default::default(),
-            targets: &[Some(format.into())],
+            targets: &[Some(w::ColorTargetState {
+                format,
+                blend: particles.then_some(w::BlendState::ALPHA_BLENDING),
+                write_mask: w::ColorWrites::ALL,
+            })],
         }),
         primitive: w::PrimitiveState {
             front_face: w::FrontFace::Ccw,
@@ -59,7 +77,7 @@ pub(super) fn pipeline(
         },
         depth_stencil: Some(w::DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(!particles),
             depth_compare: Some(w::CompareFunction::GreaterEqual),
             stencil: Default::default(),
             bias: Default::default(),
@@ -121,6 +139,9 @@ pub(super) struct Figures {
     held: Option<Held>,
     instances: Option<w::Buffer>,
     packed: Vec<Row>,
+    particles: w::Buffer,
+    visible: u32,
+    cube: Part,
     counts: Counts,
 }
 
@@ -163,6 +184,16 @@ impl Figures {
                 append(glove.mesh(detailed));
             }
         }
+        let mut cube = crate::miniatures::geometry::Mesh::default();
+        cube.cube(glam::Vec3::ZERO, glam::Vec3::ONE, glam::Vec3::ONE);
+        append(cube);
+        let cube = parts.pop().expect("particle mesh");
+        let particles = device.create_buffer(&w::BufferDescriptor {
+            label: Some("action particles"),
+            size: (LIMIT * 64) as u64,
+            mapped_at_creation: false,
+            usage: B::VERTEX | B::COPY_DST,
+        });
         let buffer = |label, usage, contents| {
             device.create_buffer_init(&w::util::BufferInitDescriptor {
                 label: Some(label),
@@ -182,6 +213,9 @@ impl Figures {
             fleet: FleetDraws::default(),
             instances: None,
             packed: Vec::new(),
+            particles,
+            cube,
+            visible: 0,
             counts: Counts::default(),
         }
     }
@@ -197,6 +231,7 @@ impl Figures {
             part.rows.clear();
         }
         self.packed.clear();
+        self.visible = 0;
         self.counts = Counts::default();
         self.fleet = FleetDraws::default();
     }
@@ -210,6 +245,25 @@ impl Figures {
         hand: Option<Assembly>,
     ) -> Result<()> {
         self.clear_rows();
+        if scene.particle_count() > 0 {
+            let mut rows = [[[0.; 4]; 4]; LIMIT];
+            scene.visit_particles(p, |matrix, color| {
+                rows[self.visible as usize] = [
+                    matrix.row(0).to_array(),
+                    matrix.row(1).to_array(),
+                    matrix.row(2).to_array(),
+                    color.to_array(),
+                ];
+                self.visible += 1;
+            });
+            if self.visible > 0 {
+                queue.write_buffer(
+                    &self.particles,
+                    0,
+                    bytemuck::cast_slice(&rows[..self.visible as usize]),
+                );
+            }
+        }
         self.counts = scene.visit(p, |rig, pose| {
             for (part, matrix) in self.parts[self.rigs[rig as usize].clone()]
                 .iter_mut()
@@ -311,6 +365,23 @@ impl Figures {
         }
         debug_assert_eq!(first as usize, self.packed.len());
         draws.actors = self.counts;
+    }
+
+    pub fn draw_particles(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        pipeline: &w::RenderPipeline,
+        draws: &mut Draws,
+    ) {
+        if self.visible == 0 {
+            return;
+        }
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.particles.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), w::IndexFormat::Uint16);
+        pass.draw_indexed(self.cube.indices.clone(), self.cube.base, 0..self.visible);
+        draws.particles = self.visible as usize;
     }
 }
 

@@ -285,6 +285,7 @@ impl App {
         self.equipment.tick(&self.controls.game)?;
         self.controls.ui.environment(&self.controls.game, elapsed);
         let gesture = self.controls.game.take_gesture();
+        let feedback = self.controls.game.take_feedback();
         let captured = self.controls.game.capture() == exa_native_client::input::Capture::Captured;
         let f = self.controls.game.frame();
         self.ground.tick(&f, now);
@@ -292,6 +293,7 @@ impl App {
             self.ground
                 .actors
                 .update_view(&f, camera.eye, elapsed, captured, gesture);
+            self.ground.actors.feedback(camera, feedback);
         } else {
             self.ground.actors.clear();
         }
@@ -312,11 +314,11 @@ impl App {
                 return Ok(());
             }
             Shutdown::SaveFailed => {
-                let error = format!("保存失败，关闭窗口可再次退出。{}", f.status);
                 self.closing = false;
                 if self.controls.mode == Mode::Virtual || self.error.is_some() {
-                    return Err(anyhow!(error));
+                    return Err(anyhow!("local save failed during shutdown"));
                 }
+                let error = format!("保存失败，关闭窗口可再次退出。{}", f.status);
                 self.controls.ui.menu.error(error.clone());
                 self.controls.ui.warn(error);
             }

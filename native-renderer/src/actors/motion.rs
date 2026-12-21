@@ -25,7 +25,7 @@ fn approach(v: f32, goal: f32, step: f32) -> f32 {
     v + (goal - v).clamp(-step, step)
 }
 
-fn smooth(t: f32) -> f32 {
+pub(super) fn smooth(t: f32) -> f32 {
     let u = t.clamp(0., 1.);
     u * u * (3. - 2. * u)
 }

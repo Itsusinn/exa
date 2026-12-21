@@ -114,6 +114,25 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 - [离屏专项](src/actors/hand/tests/hardware.rs) 遵守[设备守卫](../docs/r10/terrain-buffer-benchmark.md)，为 `EXA_M9C_DIR` 指定新的隔离目录，在上述命令中用 `actors::hand::tests::hardware::poses_depth_and_turns` 替换前缀并加 `--ignored --exact`。RX 7900 XTX Vulkan 在 576×768 的简化袖口首次出现小缝，调整腕点和皮革衔接后 14 张回读通过。挥动时覆盖 56,368 像素，恢复后与握持静帧一致，释放后零绘制。证据在 `target/m9c-hand-1797885126784/10-hand`。
 - [工业实窗](../docs/r10/native-industry.md) 复验批次 `1bf2f8a0a4e54e81ab6c31c7ca4d05b8` 在受阻、可放置两帧显示储罐，近看仪表时托着蒸馏塔，五行读数可辨。面板内和重开未捕获时隐藏手臂。重开时原有提示条仍跨过液位刻度。较早批次 `606e34acee784cf58b095f37d54e0de1` 的退出检查发现外部构建，不计入验收。实窗未覆盖每一种物品和动作的动态穿插。
 
+## 动作粒子
+
+[控制器](../native-client/src/controller/feedback.rs)核对世界变化后，桌面端在本帧更新姿势后调用 `Actors::feedback`。采掘产生九块碎屑，放置和拾取各五块。V11 下放置扬尘沿地面向外散开，拾取亮屑向内上升。本人受伤时从当前视角右下方发出五块红色碎屑。释放控制后清空。粒子只供显示，不参与碰撞。水面单独绘制，水下粒子与水面的透明混合顺序仍需核对。
+
+[粒子池](src/actors/debris.rs)同时保留至多 48 块，按出生位置和初速度计算重力轨迹，0.25–0.46 秒后消失。按观察方向从远到近排序，单次实例绘制，最多上传 3,072 字节。复用角色网格缓冲，使用独立透明管线，测试世界深度且不改写深度。
+
+验证时先跑 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::debris:: -- --test-threads=1`。以下专项另行独占，每次按[设备守卫](../docs/r10/terrain-buffer-benchmark.md)检查显卡和资源，为 `EXA_M9D_DIR` 指定本树 target 下的全新目录。把上述筛选替换为完整测试名，测试参数改用 `--ignored --exact --test-threads=1 --nocapture`。实测记录在 `target/m9d-feedback-1797885996365`。
+
+- `actors::debris::tests::hardware::impacts_fade_without_touching_depth` 是合成姿势和遮挡对照。粒子消退中点的画面差值总量为原来的 46%，被前景角色完全挡住时颜色和深度与无粒子时相同。受伤仅验证了合成画面和 CPU 扣血触发。
+- [单人离屏](src/actors/debris/tests/live.rs)使用真实本机 TLS QUIC、虚拟输入、49 列 392 段及照片材质。分别执行 `actors::debris::tests::live::articulated`、`actors::debris::tests::live::simple`、`actors::debris::tests::live::disabled`。逐轮采样本机 UDP 并复核进程退出及双锁释放。每轮使用独立沙盒，按图冻结客户端视觉时间，服务端继续运行。用同一帧隐藏粒子的回读核对颜色差异和深度，未包含 HUD 或实窗合成，不能用于帧率结论。
+
+| RX 7900 XTX Vulkan，1280×800 | 挖掘草方块 | 放回原位 | 拾取补给 |
+| --- | ---: | ---: | ---: |
+| V11 变化像素 | 2546 | 825 | 1229 |
+| 简化 V6 变化像素 | 2546 | 823 | 947 |
+| 关闭 V6 变化像素 | 0 | 0 | 0 |
+
+三轮均从空背包开始，拾取后修订为 3。近战挥动、尝试放置非方块补给和连续两次挖掘都没有生成粒子。最后一组中第一笔生效，背包修订升至 4。三轮退出后均无本轮进程或已采样端点残留。
+
 ## 地面物件与遗物
 
 [ground](src/ground.rs) 准备 CPU 显示数据。地面重叠的每件物品各有一个位置和 ID，旧名可共用外观。公共遗物包另列，拾取仍由服务端裁定。[小模型](src/miniatures.rs) 提供网格和变换。[实例绘制](src/gpu/items.rs) 已通过实机离屏专项，桌面接线、遗物标签和拾取亮屑另行验收。
