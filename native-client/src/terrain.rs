@@ -125,6 +125,16 @@ impl Frame<'_> {
     }
 }
 
+fn on_border(tile: exa_protocol::DistantTileKey, center: [i32; 2]) -> bool {
+    use exa_protocol::{CHUNK_EDGE, FAR_FINE_RADIUS, VIEW_RADIUS};
+    if tile.stride != 1 {
+        return false;
+    }
+    let [x, z] = tile.origin.map(|v| v.div_euclid(CHUNK_EDGE));
+    let radius = x.abs_diff(center[0]).max(z.abs_diff(center[1]));
+    radius > VIEW_RADIUS as u32 && radius <= FAR_FINE_RADIUS as u32
+}
+
 impl Terrain {
     pub(crate) fn device_lost(&mut self) {
         self.rebuild = true;
@@ -145,8 +155,20 @@ impl Terrain {
         if self.network.session != 0 {
             let far = &mut session.distant_mesher;
             far.set_fallback_columns(self.display.fallback_priority().into_iter());
-            let reserve = !self.display.fallback().is_empty()
-                && (self.staged.keys().any(|t| matches!(t, Ticket::Far { .. }))
+            // Keep the first slot for near geometry. Drain a ready far result when it
+            // covers a missing border or blocks the single mesher slot ahead of one.
+            let staged = self.staged.keys().find_map(|t| match t {
+                Ticket::Far { tile, .. } => Some(*tile),
+                _ => None,
+            });
+            let view = &session.model.distant;
+            let border = self.near.pending() > 0
+                && staged
+                    .iter()
+                    .chain(&view.dirty)
+                    .any(|&tile| on_border(tile, view.center));
+            let reserve = (border || !self.display.fallback().is_empty())
+                && (staged.is_some()
                     || far
                         .peek_key(&mut session.model, session.generation)
                         .is_some());
@@ -247,7 +269,7 @@ impl Terrain {
     }
 
     fn next_far(&mut self, session: &mut Session) -> Option<Ticket> {
-        // Prioritize up to two near tickets over distant work per frame.
+        // Take at most one far result within the shared frame budget.
         let far_ticket = |t: &Ticket| matches!(t, Ticket::Far { .. });
         let waiting = self.staged.keys().any(far_ticket);
         let mesher = &mut session.distant_mesher;

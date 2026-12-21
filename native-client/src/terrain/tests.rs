@@ -3,6 +3,7 @@ use crate::{Destination, Host};
 use exa_protocol::{distant_tile_block_count, DistantTileKey as Tile, ServerMessage, AIR, STONE};
 use std::thread;
 
+mod guard;
 mod live;
 mod pressure;
 
