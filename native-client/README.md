@@ -107,7 +107,12 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 3. 绘制时保存 `controls` 给出的 `toggle()`、`load(slot)`、`collect(n)` 或 `review_loss()` 原动作。燃料格取自 `fuels()`，从 0 开始。一次点击只调用一次 `apply_utility(action)`，再同步页面和焦点。损耗首次点击后只显示 `confirmation` 的摘要、精确余量和独立的取消与确认按钮，不能从读数重建操作。保留 `error` 的具体拒绝原因。
 4. 收页用 `set_ui`，失焦立即通知 `focus(false)`。已入队操作继续由 `utility_status()` 跟踪。等待时禁用其他供水供电操作。只将 `Finished` 的本人请求号、设备编号和结果一起展示。`Superseded` 表示结果不明，请核对库存和背包，不自动重发。
 
-离线 CPU 检查运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility:: -- --test-threads=1`。计划与回执反例采用受控输入，真实 60 秒过期、入队和登录切换仍需联机验收。
+离线 CPU 检查运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility:: -- --test-threads=1`。单人回环另用下列两步，串行独占本树的 `target`，每次从第一步开始，失败也保留原目录。
+
+1. 运行 `cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::utility_bridge_fixture -- --exact --ignored --test-threads=1 --nocapture`。确认只通过一项，把本次输出的 `UTILITY_FIXTURE` 小写 UUID 赋给 `EXA_UTILITY_FIXTURE`。将 `EXA_HOST_TEST_DIR` 设为本仓库下尚不存在的 `target/m8i1-host-<同一 UUID>` 的绝对路径。
+2. 运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility::tests::online::survival_utility_tickets -- --exact --ignored --test-threads=1 --nocapture`。测试在 `target/r6-d2-validation/quic/<同一 UUID>` 独占创建 `started`，使用夹具身份和存档，经虚拟输入、检查页与单人 TLS QUIC 收取回执。请勿将同一夹具再交给 Godot。
+
+净水器缺电时不耗燃料。接通后，3.25 升原水产出六份，余下 0.25 升，燃料从 240,000,000 降到 238,200,000 毫焦。原水变化后需要重新确认排空。测试领取三份、停机、弃置余燃料，检查关页和实际等待 60 秒后的旧确认均失效，再确认排空、退出并重开核对库存。夹具只有一台发电机、一段电缆、一台净水器和一个罐，未覆盖灯具、实窗、切换玩家或双端争用。
 
 ## J 蒸馏设计与 B 页导入
 
