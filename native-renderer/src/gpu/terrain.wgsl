@@ -2,6 +2,7 @@ struct Camera {
     clip: mat4x4f,
     inverse_clip: mat4x4f,
     eye_srgb: vec4f,
+    material: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 

@@ -6,8 +6,10 @@ use std::sync::{Arc, OnceLock};
 use wgpu::{self as w, BufferUsages as B};
 
 mod items;
+mod material;
 mod pipeline;
 pub use items::{ItemDraws, ItemUploads};
+pub use material::MaterialOptions;
 
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
@@ -43,12 +45,15 @@ pub struct Renderer {
     faults: Faults,
     terrain: Terrain<w::Buffer>,
     pipelines: pipeline::Pipelines,
+    material: material::State,
     items: items::Items,
 }
 
 #[derive(Debug, Default)]
 pub struct Draws {
     pub solid: usize,
+    /// 本帧实际用照片管线编码的地形绘制次数。全剔除、未安装或关闭时为零。
+    pub photo: usize,
     pub water: usize,
     pub culled: usize,
 }
@@ -70,6 +75,7 @@ impl Renderer {
             faults,
             terrain: Terrain::default(),
             pipelines,
+            material: material::State::default(),
             items,
         })
     }
@@ -148,7 +154,7 @@ impl Renderer {
         self.faults.check()?;
         let p = Projection::new(camera, size)?;
         let pipes = &self.pipelines;
-        pipes.set_camera(&self.queue, &p);
+        pipes.set_camera(&self.queue, &p, self.material.options.bits());
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
                 view: color,
@@ -172,7 +178,7 @@ impl Renderer {
         pass.set_bind_group(0, &pipes.camera, &[]);
         pass.set_pipeline(&pipes.sky);
         pass.draw(0..3, 0..1);
-        pass.set_pipeline(&pipes.solid);
+        let photo = self.material.bind(&mut pass, pipes);
         let mut draws = Draws::default();
         let mut water = Vec::new();
         for s in self.terrain.surfaces() {
@@ -184,6 +190,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, s.buffer.slice(..));
                 pass.draw(s.solid, 0..1);
                 draws.solid += 1;
+                draws.photo += usize::from(photo);
             }
             if !s.water.is_empty() {
                 let center = (s.bounds.min + s.bounds.max) * 0.5;

@@ -6,6 +6,7 @@ pub(super) struct Pipelines {
     pub camera: w::BindGroup,
     pub sky: w::RenderPipeline,
     pub solid: w::RenderPipeline,
+    pub photo: w::RenderPipeline,
     pub water: w::RenderPipeline,
     uniform: w::Buffer,
     srgb: bool,
@@ -13,7 +14,19 @@ pub(super) struct Pipelines {
 
 impl Pipelines {
     pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
-        let shader = device.create_shader_module(w::include_wgsl!("terrain.wgsl"));
+        let shader = device.create_shader_module(w::ShaderModuleDescriptor {
+            label: Some("地形与照片材质"),
+            source: w::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("terrain.wgsl"),
+                    "\n",
+                    include_str!("material/surface.wgsl"),
+                    "\n",
+                    include_str!("material/light.wgsl")
+                )
+                .into(),
+            ),
+        });
         let group = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: None,
             entries: &[w::BindGroupLayoutEntry {
@@ -31,9 +44,14 @@ impl Pipelines {
             bind_group_layouts: &[Some(&group)],
             ..Default::default()
         });
+        let maps = super::material::layout(device);
+        let photo_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(&group), Some(&maps)],
+            ..Default::default()
+        });
         let uniform = device.create_buffer(&w::BufferDescriptor {
             label: Some("地形相机"),
-            size: 144,
+            size: 160,
             usage: B::UNIFORM | B::COPY_DST,
             mapped_at_creation: false,
         });
@@ -58,7 +76,11 @@ impl Pipelines {
             let water = entry == "water";
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(entry),
-                layout: Some(&layout),
+                layout: Some(if entry == "photo" {
+                    &photo_layout
+                } else {
+                    &layout
+                }),
                 vertex: w::VertexState {
                     module: &shader,
                     entry_point: Some(if sky { "background" } else { "terrain" }),
@@ -97,18 +119,20 @@ impl Pipelines {
             camera,
             sky: pipeline("sky"),
             solid: pipeline("solid"),
+            photo: pipeline("photo"),
             water: pipeline("water"),
             uniform,
             srgb: format.has_srgb_suffix(),
         }
     }
 
-    pub fn set_camera(&self, queue: &w::Queue, p: &Projection) {
-        let mut data = [0.; 36];
+    pub fn set_camera(&self, queue: &w::Queue, p: &Projection, material: u32) {
+        let mut data = [0.; 40];
         data[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         data[16..32].copy_from_slice(&p.clip_from_relative.inverse().to_cols_array());
         data[32..35].copy_from_slice(&p.eye.to_array());
         data[35] = if self.srgb { 1. } else { 0. };
+        data[36] = material as f32;
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&data));
     }
 }
