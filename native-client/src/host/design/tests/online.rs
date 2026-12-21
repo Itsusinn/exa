@@ -22,12 +22,7 @@ fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
         let f = g.frame();
         assert!(
             Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {:?} {:?} {:?}",
-            f.flow,
-            f.status,
-            f.world.body.position,
-            f.world.log.last(),
-            g.design()
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -136,7 +131,10 @@ fn sandbox_design_cancel_recalculate_and_build() {
         edit(&mut g, ColumnDesign::default());
     }
     let page = g.design().unwrap();
-    eprintln!("recalculation receipt {:?}", page.report);
+    eprintln!(
+        "recalculation request {:?}, phase {:?}",
+        page.report.request_id, page.report.phase
+    );
     assert_eq!(page.report.phase, Phase::Completed);
     assert!(page.report.request_id.unwrap() > 1 && page.report.outdated);
     let result = page.report.result.unwrap();
@@ -165,7 +163,10 @@ fn sandbox_design_cancel_recalculate_and_build() {
     submit(&mut g);
     wait(&mut g, |g| !g.design().unwrap().report.pending());
     let page = g.design().unwrap();
-    eprintln!("out-of-range receipt {:?}", page.report);
+    eprintln!(
+        "out-of-range request {:?}, phase {:?}",
+        page.report.request_id, page.report.phase
+    );
     assert_eq!(page.report.phase, Phase::Failed);
     assert!(page.report.result.is_none() && page.report.explanation().is_some());
     page.file(&start.paths).save().unwrap();

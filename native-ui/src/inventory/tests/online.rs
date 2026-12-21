@@ -22,11 +22,7 @@ impl Driver {
                 Instant::now() < until
                     && !matches!(f.flow, Flow::Home | Flow::Exited)
                     && !f.world.dead(),
-                "{:?} {} {} {:?}",
-                f.flow,
-                f.status,
-                f.world.container_error,
-                f.world.inventory
+                "Session wait failed: {f:?}"
             );
             thread::sleep(Duration::from_millis(5));
         }

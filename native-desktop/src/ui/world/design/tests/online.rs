@@ -19,16 +19,13 @@ fn wait(d: &mut Driver, ready: impl Fn(&Controls) -> bool) {
         let c = &mut d.controls;
         c.tick_world(0., &Forbidden);
         let f = c.game.frame();
-        assert!(!f.local_error, "{}", f.status);
+        assert!(!f.local_error, "Session check failed: {:?}", f);
         if ready(c) {
             return;
         }
         assert!(
             Instant::now() < end && !matches!(f.flow, Flow::Home) && !f.world.dead(),
-            "{:?} {} {:?}",
-            f.flow,
-            f.status,
-            c.game.design()
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -87,10 +84,7 @@ fn wait_notice(d: &mut Driver, text: &str) {
         if found {
             return;
         }
-        assert!(
-            Instant::now() < until,
-            "Timeout waiting for file receipt: {text}"
-        );
+        assert!(Instant::now() < until, "Timeout waiting for file receipt");
         thread::sleep(Duration::from_millis(5));
     }
 }

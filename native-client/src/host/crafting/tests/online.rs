@@ -37,12 +37,7 @@ fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
             Instant::now() < until
                 && !matches!(f.flow, Flow::Home | Flow::Exited)
                 && !f.world.dead(),
-            "{:?} {} {:?} {} {:?}",
-            f.flow,
-            f.status,
-            f.world.body.position,
-            f.world.container_error,
-            g.craft_state().owner
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -100,7 +95,11 @@ fn repair_preflight_pins_target_and_hammer_with_same_revision() {
     let until = Instant::now() + Duration::from_secs(45);
     while h.frame().flow != Flow::World || !h.frame().world.body.grounded {
         h.tick(0., None);
-        assert!(Instant::now() < until, "{}", h.frame().status);
+        assert!(
+            Instant::now() < until,
+            "Session check failed: {:?}",
+            h.frame()
+        );
         thread::sleep(Duration::from_millis(10));
     }
     let tool = |id: &str, tag, durability| {
@@ -155,7 +154,11 @@ fn repair_preflight_pins_target_and_hammer_with_same_revision() {
     h.request_exit();
     while h.frame().flow != Flow::Exited {
         h.tick(0., None);
-        assert!(Instant::now() < until, "{}", h.frame().status);
+        assert!(
+            Instant::now() < until,
+            "Session check failed: {:?}",
+            h.frame()
+        );
         thread::sleep(Duration::from_millis(10));
     }
 }
@@ -295,7 +298,7 @@ fn send(g: &mut Controller, action: Action) -> Result<(), CommandError> {
 
 fn prepare(g: &mut Controller, id: &str, target: Option<u8>) -> Action {
     let r = row(g, id);
-    assert!(r.reason.is_none(), "{r:?}");
+    assert!(r.reason.is_none(), "Recipe {id} unavailable");
     let action = match target {
         None => r.prepare.unwrap(),
         Some(slot) => *r

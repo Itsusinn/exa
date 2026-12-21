@@ -18,17 +18,13 @@ fn wait(d: &mut Driver, ready: impl Fn(&Controller) -> bool) {
         let c = &mut d.controls;
         c.tick_world(0., &Forbidden);
         let f = c.game.frame();
-        assert!(!f.local_error, "{}", f.status);
+        assert!(!f.local_error, "Session check failed: {:?}", f);
         if ready(&c.game) {
             return;
         }
         assert!(
             Instant::now() < deadline && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {} {:?}",
-            f.flow,
-            f.status,
-            f.world.container_error,
-            c.game.industry()
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -380,7 +376,7 @@ fn wait_label(d: &mut Driver, text: &str) {
         }
         assert!(
             Instant::now() < deadline,
-            "Timeout waiting for import feedback: {text}"
+            "Timeout waiting for import feedback"
         );
         thread::sleep(Duration::from_millis(5));
     }

@@ -46,13 +46,21 @@ impl Peer {
             },
         );
         self.world(s, snapshot(1));
-        assert!(s.model.ready, "{}", s.status);
+        assert!(
+            s.model.ready,
+            "Session check failed at ack {}",
+            s.model.last_ack()
+        );
     }
 
     fn world(&self, s: &mut Session, state: Snapshot3d) {
         let message = fixture::message(s, state);
         self.send(s, message);
-        assert!(s.connected(), "{}", s.status);
+        assert!(
+            s.connected(),
+            "Session check failed at ack {}",
+            s.model.last_ack()
+        );
     }
 
     fn request(&mut self) -> UtilityRequest {

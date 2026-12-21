@@ -15,10 +15,7 @@ fn wait_world(host: &mut Host, destination: Option<[i32; 2]>) -> BTreeSet<Ticket
         let f = host.frame();
         assert!(
             Instant::now() < deadline && matches!(f.flow, Flow::Entering | Flow::World),
-            "{:?} {} {:?}",
-            f.flow,
-            f.status,
-            f.world.distant.center
+            "Session wait failed: {f:?}"
         );
         let center = f.world.distant.center;
         let generation = f.generation;

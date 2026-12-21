@@ -17,7 +17,7 @@ impl Court<'_> {
             line
         };
         r.command_key(Key::Other(0), Some(tail))?;
-        ensure!(r.frame()?.has(line), "Missing draft {line}");
+        ensure!(r.frame()?.has(line), "Missing chat draft");
         r.command_key(Key::Enter, None)?;
         r.frame()?;
         r.command_key(Key::Escape, None)?;

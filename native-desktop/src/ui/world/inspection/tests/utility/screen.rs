@@ -23,16 +23,13 @@ impl Screen {
             self.c.tick_world(0., &Forbidden);
             let g = &self.c.game;
             let f = g.frame();
-            assert!(!f.local_error, "{}", f.status);
+            assert!(!f.local_error, "Session check failed: {:?}", f);
             if ready(g) {
                 return;
             }
             assert!(
                 Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-                "{:?} {} {:?}",
-                f.flow,
-                f.status,
-                g.utility_status()
+                "Session wait failed: {f:?}"
             );
             thread::sleep(Duration::from_millis(10));
         }

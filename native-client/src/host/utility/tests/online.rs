@@ -27,11 +27,7 @@ fn wait(g: &mut Controller, ready: impl Fn(&mut Controller) -> bool) {
             Instant::now() < until
                 && !f.local_error
                 && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {:?} {:?}",
-            f.flow,
-            f.status,
-            g.utility_status(),
-            f.world.terrain.equipment.values().collect::<Vec<_>>()
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }

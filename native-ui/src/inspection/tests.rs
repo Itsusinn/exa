@@ -546,7 +546,11 @@ fn live_channels_are_independent_and_pause_clears_both_views() {
                 "345.000 K",
                 "热控受限",
             ] {
-                assert_eq!(d.labels.contains(field), status == "idle", "{}", d.labels);
+                assert_eq!(
+                    d.labels.contains(field),
+                    status == "idle",
+                    "Unexpected reading visibility"
+                );
             }
             assert!(!d.labels.contains("0.000 L/s"));
             if status != "idle" {

@@ -239,8 +239,7 @@ async fn design_requests_cancel_complete_and_do_not_block_authoritative_inputs()
         assert_eq!(
             result.status,
             DistillationStatus::Completed,
-            "{}",
-            result.message
+            "Distillation request {request:?} did not complete"
         );
         let data = result.result.as_ref().unwrap();
         assert_eq!(data.stages.len(), 7);
@@ -322,8 +321,7 @@ async fn design_disconnect_cancels_work_and_new_session_cannot_receive_old_resul
         assert_eq!(
             answer.status,
             DistillationStatus::Completed,
-            "{}",
-            answer.message
+            "Distillation request {request:?} did not complete"
         );
         reopened.close().await;
         let _ = stop.send(());

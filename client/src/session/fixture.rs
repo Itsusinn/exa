@@ -209,6 +209,10 @@ impl Peer {
         self.welcome();
         self.world(frame(1, snapshot(1)));
         session.tick();
-        assert!(session.model.ready, "{}", session.status);
+        assert!(
+            session.model.ready,
+            "Session check failed at ack {}",
+            session.model.last_ack()
+        );
     }
 }

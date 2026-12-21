@@ -21,12 +21,7 @@ fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
             Instant::now() < until
                 && !matches!(f.flow, Flow::Home | Flow::Exited)
                 && !f.world.dead(),
-            "wait failed {:?} {} {:?} {} {:?}",
-            f.flow,
-            f.status,
-            f.world.body.position,
-            f.world.container_error,
-            g.craft_state().owner
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }

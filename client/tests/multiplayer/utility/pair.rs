@@ -144,13 +144,13 @@ impl Pair {
                 .is_err()
             {
                 panic!(
-                    "{phase}: Alice {} {:?}, Bob seq={} {:?}, equipment {:?} / {:?}",
-                    self.alice.status,
-                    self.alice.utility_result(),
+                    "{phase}: Alice connected={} receipt={:?}, Bob seq={} receipt={:?}, device counts {} / {}",
+                    self.alice.connected(),
+                    self.alice.utility_result().map(|r| (r.request_id, r.id, r.success)),
                     self.seq,
-                    self.reply(),
-                    *self.alice.model.terrain.equipment,
-                    *self.bob.terrain.equipment
+                    self.reply().map(|r| (r.request_id, r.id, r.success)),
+                    self.alice.model.terrain.equipment.len(),
+                    self.bob.terrain.equipment.len()
                 );
             }
         }

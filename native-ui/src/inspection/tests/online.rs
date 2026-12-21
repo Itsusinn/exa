@@ -17,12 +17,7 @@ fn wait(g: &mut Controller, ready: impl Fn(&Controller) -> bool) {
         let f = g.frame();
         assert!(
             Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {:?} {} {:?}",
-            f.flow,
-            f.status,
-            f.world.body.position,
-            f.world.container_error,
-            g.inspection().map(|p| (p.device, p.feedback, p.assembly))
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -277,7 +272,12 @@ fn sandbox_inspection_click_and_readback() {
     };
     assert_eq!(r.status, AssemblyStatus::Incomplete);
     assert_eq!(r.lines.len(), 4);
-    eprintln!("exchanger report {r:?}");
+    eprintln!(
+        "exchanger report request {}, master {}, lines {}",
+        r.request_id,
+        r.master_id,
+        r.lines.len()
+    );
     d.idle();
     let out = d.key(Key::Escape, false, egui::Key::Escape);
     let _ = d.page.set_ui(&mut d.game, out.ui.unwrap());

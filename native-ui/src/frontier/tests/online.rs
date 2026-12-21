@@ -13,7 +13,7 @@ impl Driver {
             let _ = self.game.tick(0.);
             self.state.observe(&mut self.game);
             let frame = self.game.frame();
-            assert!(!frame.local_error, "{}", frame.status);
+            assert!(!frame.local_error, "Session check failed: {:?}", frame);
             if done(&frame) {
                 return;
             }

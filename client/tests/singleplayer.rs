@@ -30,8 +30,10 @@ fn wait(session: &mut Session, done: impl Fn(&Session) -> bool) {
         }
         assert!(
             Instant::now() < deadline,
-            "session timed out: {}",
-            session.status
+            "Session timed out: connected={}, local_running={}, shutdown_pending={}",
+            session.connected(),
+            session.local_running(),
+            session.shutdown_pending()
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -85,7 +87,11 @@ fn local_world_connects_plays_saves_unlocks_and_reopens() {
     wait(&mut session, |s| {
         !s.local_running() && !s.shutdown_pending()
     });
-    assert!(!session.local_error, "{}", session.status);
+    assert!(
+        !session.local_error,
+        "Session check failed at ack {}",
+        session.model.last_ack()
+    );
     assert!(!session.connected());
     exa_server::voxel::VoxelWorld::load(&path).unwrap();
     // A new client session reads the same local UUID even after changing name.

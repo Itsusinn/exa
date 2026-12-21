@@ -24,7 +24,7 @@ fn wait(
         let events = ui.take_events();
         assert!(events.vehicle.is_none() && events.resident.is_none());
         let f = game.frame();
-        assert!(!f.local_error, "{}", f.status);
+        assert!(!f.local_error, "Session check failed: {:?}", f);
         if done(&f) {
             return events;
         }
@@ -32,13 +32,7 @@ fn wait(
             events.page.is_none(),
             "receipt arrived before the corresponding page was published"
         );
-        assert!(
-            Instant::now() < until,
-            "{:?} {} {:?}",
-            f.flow,
-            f.status,
-            ui.feedback()
-        );
+        assert!(Instant::now() < until, "Session wait failed: {f:?}");
         thread::sleep(Duration::from_millis(10));
     }
 }

@@ -34,7 +34,11 @@ async fn connect_session(
     while !alice.model.ready {
         poll.tick().await;
         alice.tick();
-        assert!(alice.connected(), "{}", alice.status);
+        assert!(
+            alice.connected(),
+            "Session check failed at ack {}",
+            alice.model.last_ack()
+        );
     }
     alice
 }
@@ -158,7 +162,11 @@ async fn survival_recipe_login_and_private_profession_over_verified_quic() {
         assert_eq!(alice.craft_view().unwrap(), &initial);
         while alice.craft_pending().is_some() {
             alice.tick();
-            assert!(alice.connected(), "{}", alice.status);
+            assert!(
+                alice.connected(),
+                "Session check failed at ack {}",
+                alice.model.last_ack()
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let owner = alice.craft_view().unwrap();

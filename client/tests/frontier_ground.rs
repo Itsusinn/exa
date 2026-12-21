@@ -177,7 +177,12 @@ async fn pump_until(session: &mut Session, mut ready: impl FnMut(&Session) -> bo
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("Session receive timeout: {}", session.status));
+    .unwrap_or_else(|_| {
+        panic!(
+            "Session receive timeout at ack {}",
+            session.model.last_ack()
+        )
+    });
     session.tick();
 }
 
@@ -649,8 +654,7 @@ async fn invalid_ground_batches_disconnect_before_publication() -> anyhow::Resul
         assert!(session.model.ground_items().is_empty());
         assert!(
             session.status.contains(reason),
-            "{case}: {}",
-            session.status
+            "{case}: unexpected disconnect reason"
         );
     }
     Ok(())

@@ -163,7 +163,11 @@ fn isolated_controller_clock_and_disconnect() {
     loop {
         let _ = game.tick(0.01);
         let f = game.frame();
-        assert!(Instant::now() < end && !f.local_error, "{}", f.status);
+        assert!(
+            Instant::now() < end && !f.local_error,
+            "Session check failed: {:?}",
+            f
+        );
         if let Some(p) = driver.present(&game, opts, 0.01, Some(&mut m)) {
             assert!(f.local_running && f.connected && !f.demo);
             let elapsed = f.world.calendar.unwrap().1.elapsed_seconds();

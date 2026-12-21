@@ -31,12 +31,7 @@ fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
         let f = g.frame();
         assert!(
             Instant::now() < end && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {:?} {:?} {:?}",
-            f.flow,
-            f.status,
-            f.world.body.position,
-            f.world.log.last(),
-            g.design()
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }

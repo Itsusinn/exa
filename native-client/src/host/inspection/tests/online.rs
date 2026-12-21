@@ -25,12 +25,7 @@ fn wait(g: &mut Controller, ready: impl Fn(&Controller) -> bool) {
         let f = g.frame();
         assert!(
             Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {:?} {} {:?}",
-            f.flow,
-            f.status,
-            f.world.body.position,
-            f.world.container_error,
-            g.inspection().map(|p| (p.device, p.feedback, p.assembly))
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -222,7 +217,12 @@ fn sandbox_inspect_pump_and_check_assembly() {
     assert_eq!((report.request_id, report.master_id), (2, master));
     assert_eq!(report.status, AssemblyStatus::Incomplete);
     assert_eq!(report.lines.len(), 4);
-    eprintln!("exchanger connections {report:?}");
+    eprintln!(
+        "exchanger connections request {}, master {}, lines {}",
+        report.request_id,
+        report.master_id,
+        report.lines.len()
+    );
     let _ = g.request_exit();
     wait(&mut g, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

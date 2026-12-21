@@ -2162,7 +2162,7 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
         loop {
             let n = snapshot(&mut r1, seq + 2).await.survival.unwrap().needs;
             if n.request_id == 1 {
-                assert!(n.dressing.is_some(), "{}", n.feedback);
+                assert!(n.dressing.is_some(), "Dressing did not start");
                 break;
             }
         }
@@ -2191,7 +2191,7 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
             if n.dressing.is_some() {
                 continue;
             }
-            assert!(n.wounds[4].bandaged, "{}", n.feedback);
+            assert!(n.wounds[4].bandaged, "Wound was not bandaged");
             assert_eq!(s.inventory.slots[8].as_ref().unwrap().quantity, 1);
             assert_eq!(s.inventory.revision, 1);
             break;

@@ -46,7 +46,11 @@ impl Peer {
     fn snapshot(&self, session: &mut Session, state: &Snapshot3d) {
         let message = fixture::message(session, state.clone());
         self.send(session, [message]);
-        assert!(session.connected(), "{}", session.status);
+        assert!(
+            session.connected(),
+            "Session check failed at ack {}",
+            session.model.last_ack()
+        );
     }
 
     fn request(&mut self) -> CraftRequest {
@@ -577,7 +581,10 @@ fn death_successor_repeated_welcome_and_disconnect_expire_ui_handles() {
 fn disconnect_on(session: &mut Session, peer: &Peer, bad: ServerMessage, reason: &str) {
     peer.send(session, [bad, login()[0].clone()]);
     assert!(!session.connected() && !session.model.ready);
-    assert!(session.status.contains(reason), "{}", session.status);
+    assert!(
+        session.status.contains(reason),
+        "Unexpected disconnect reason"
+    );
     assert!(session.craft_view().is_none() && session.craft_pending().is_none());
     assert_eq!(session.model.last_ack(), 0);
     assert_eq!(session.model.player_id, 0);

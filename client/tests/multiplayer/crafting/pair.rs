@@ -249,16 +249,16 @@ impl Pair {
             let next = tokio::time::timeout_at(deadline, through_input(&mut self.recv, 0)).await;
             self.state = next.unwrap_or_else(|_| {
                 panic!(
-                    "{phase}: Alice {} {:?} rev={} error={:?}; Bob hp={} seq={} {:?} rev={} error={:?}",
-                    self.alice.status,
-                    self.alice.craft_view(),
+                    "{phase}: Alice connected={} request={:?} rev={} error={}, Bob hp={} seq={} request={:?} rev={} error={}",
+                    self.alice.connected(),
+                    self.alice.craft_view().map(|view| view.request_id),
                     self.alice.model.inventory.revision,
-                    self.alice.model.container_error,
+                    !self.alice.model.container_error.is_empty(),
                     self.state.hp,
                     self.state.seq,
-                    self.other(),
+                    self.state.survival.as_ref().and_then(|life| life.craft.as_ref()).map(|view| view.request_id),
                     self.state.inventory.revision,
-                    self.state.container_error
+                    !self.state.container_error.is_empty()
                 )
             });
             self.alice.tick();

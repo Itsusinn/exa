@@ -19,16 +19,13 @@ fn wait(d: &mut Driver, ready: impl Fn(&Frame<'_>) -> bool) {
         // Skip layout. Receive and release receipts promptly even without rendering.
         c.tick_world(0., &Forbidden);
         let f = c.game.frame();
-        assert!(!f.local_error, "{}", f.status);
+        assert!(!f.local_error, "Session check failed: {:?}", f);
         if ready(&f) {
             return;
         }
         assert!(
             Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {:?}",
-            f.flow,
-            f.status,
-            c.ui.world.frontier.ui.feedback()
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }

@@ -49,9 +49,7 @@ impl Sandbox {
             let f = self.0.game.frame();
             ensure!(
                 !f.local_error && Instant::now() < end,
-                "{:?} {}",
-                f.flow,
-                f.status
+                "Session wait failed: {f:?}"
             );
             if ready(&self.0.game) {
                 return Ok(());

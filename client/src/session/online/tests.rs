@@ -25,7 +25,11 @@ fn open(first: WorldFrame) -> (Session, Peer, u64) {
     peer.welcome();
     peer.world(first);
     s.tick();
-    assert!(s.model.ready, "{}", s.status);
+    assert!(
+        s.model.ready,
+        "Session check failed at ack {}",
+        s.model.last_ack()
+    );
     let source = s.frontier_source().unwrap();
     assert_ne!(source, 0);
     (s, peer, source)
@@ -274,7 +278,7 @@ fn first_failure_stops_this_batch_and_next_tick_cannot_poll_retired_queue() {
         s.tick();
         assert!(peer.closed() && !s.connected());
         assert_eq!(peer.remaining(), 1);
-        assert!(s.status.contains(reason), "{}", s.status);
+        assert!(s.status.contains(reason), "Unexpected disconnect reason");
         assert!(s.model.online().is_none() && !s.model.ready);
     }
 }
@@ -461,8 +465,7 @@ fn wrong_echo_and_late_ground_failure_publish_neither_ack_nor_notification() {
         assert!(
             s.status
                 .contains(if wrong_echo { "Vehicle" } else { "Ground" }),
-            "{}",
-            s.status
+            "Unexpected rejection for wrong_echo={wrong_echo}"
         );
         assert_eq!(peer.remaining(), 1);
         assert!(s.model.ground_items().is_empty());
@@ -548,14 +551,21 @@ fn two_ground_pages_wait_for_the_frame_and_missing_tail_disconnects() {
         peer.world(next);
         s.tick();
         if complete {
-            assert!(s.model.ready, "{}", s.status);
+            assert!(
+                s.model.ready,
+                "Session check failed at ack {}",
+                s.model.last_ack()
+            );
             assert_eq!(s.model.ground_items(), items.as_slice());
             assert!(s.model.items.is_empty());
             assert_eq!(s.model.online().unwrap().ground_changed_at(), Some(90));
             assert_eq!(s.model.online().unwrap().tick(), Some(91));
         } else {
             assert!(peer.closed() && !s.connected());
-            assert!(s.status.contains("Incomplete"), "{}", s.status);
+            assert!(
+                s.status.contains("Incomplete"),
+                "Unexpected disconnect reason"
+            );
             assert_eq!(peer.remaining(), 1);
             assert!(s.model.ground_items().is_empty());
         }
@@ -649,5 +659,8 @@ fn later_clock_is_a_floor_until_the_corresponding_world_is_received() {
     assert_eq!(s.model.calendar, Some((GameMode::Survival, clock)));
     peer.world(frame(102, snapshot(1)));
     s.tick();
-    assert!(peer.closed() && s.status.contains("Clock"), "{}", s.status);
+    assert!(
+        peer.closed() && s.status.contains("Clock"),
+        "Unexpected disconnect reason"
+    );
 }

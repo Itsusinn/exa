@@ -56,9 +56,7 @@ fn wait(host: &mut Host, done: impl Fn(&Frame<'_>) -> bool) {
         }
         assert!(
             Instant::now() < deadline && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "unexpected state or timeout {:?} {}",
-            f.flow,
-            f.status
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(5));
     }

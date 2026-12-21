@@ -87,6 +87,29 @@ pub struct Frame<'a> {
     pub local_error: bool,
 }
 
+// Session status, chat and server feedback contain localized or user-supplied text.
+impl std::fmt::Debug for Frame<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Frame")
+            .field("flow", &self.flow)
+            .field("generation", &self.generation)
+            .field("connected", &self.connected)
+            .field("local_error", &self.local_error)
+            .field("shutdown_pending", &self.shutdown_pending)
+            .field("local_running", &self.local_running)
+            .field("ready", &self.world.ready)
+            .field("position", &self.world.body.position)
+            .field("inventory_revision", &self.world.inventory.revision)
+            .field("pending_inputs", &self.world.pending.len())
+            .field("container_error", &!self.world.container_error.is_empty())
+            .field(
+                "craft_request",
+                &self.world.craft_view().map(|view| view.request_id),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
 pub enum Command {
     Chat(String),
     SelectSlot(u8),

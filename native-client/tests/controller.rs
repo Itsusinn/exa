@@ -207,10 +207,7 @@ fn wait(game: &mut Controller, done: impl Fn(&Frame<'_>) -> bool) {
         }
         assert!(
             Instant::now() < deadline && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {}",
-            f.flow,
-            f.status,
-            f.world.container_error
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(5));
     }

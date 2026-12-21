@@ -26,12 +26,7 @@ fn wait(g: &mut Controller, ready: impl Fn(&Controller) -> bool) {
         let f = g.frame();
         assert!(
             Instant::now() < until && !matches!(f.flow, Flow::Home | Flow::Exited),
-            "{:?} {} {:?} {} {:?}",
-            f.flow,
-            f.status,
-            f.world.body.position,
-            f.world.container_error,
-            g.industry()
+            "Session wait failed: {f:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -181,7 +176,10 @@ fn begin(g: &mut Controller, p: Cell, expected: PipeAnchor) {
     assert_eq!(receipt.request, pending);
     assert_eq!(receipt.retained, Some(expected));
     assert_eq!(route.start.unwrap().key, expected);
-    eprintln!("start receipt {receipt:?}");
+    eprintln!(
+        "start request {:?}, active {}",
+        receipt.request, receipt.active
+    );
 }
 
 #[test]
@@ -268,7 +266,7 @@ fn sandbox_build_remove_and_pipe_route() {
     let route = g.industry().unwrap().route;
     assert!(!route.active && route.start.is_none() && route.cells.is_empty());
     assert_eq!(route.receipt.unwrap().request.operation, Operation::Cancel);
-    eprintln!("cancel receipt {:?}", route.receipt);
+    eprintln!("cancel request {:?}", route.receipt.unwrap().request);
 
     begin(&mut g, a, first);
     let y = g.frame().world.body.position[1];
@@ -315,7 +313,7 @@ fn sandbox_build_remove_and_pipe_route() {
     assert!(route.start.is_none() && route.cells.is_empty());
     eprintln!(
         "authoritative route {plan:?}, remaining {left}, receipt {:?}",
-        route.receipt
+        route.receipt.unwrap().request
     );
     assert!(key(&mut g, Key::Digit(1)).cancel_route);
     wait(&mut g, |g| g.frame().world.inventory.selected == 0);

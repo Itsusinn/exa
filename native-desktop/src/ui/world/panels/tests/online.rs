@@ -24,11 +24,7 @@ impl Driver {
                 Instant::now() < deadline
                     && !matches!(f.flow, Flow::Home | Flow::Exited)
                     && !f.world.dead(),
-                "Wait failed: {:?} {} {} {:?}",
-                f.flow,
-                f.status,
-                f.world.container_error,
-                c.game.craft_state().owner
+                "Session wait failed: {f:?}"
             );
             thread::sleep(Duration::from_millis(10));
         }

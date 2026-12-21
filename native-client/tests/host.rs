@@ -84,7 +84,14 @@ fn invalid_time_or_input_cannot_poison_the_accumulator_or_camera() {
         assert_ne!(frame.scope, scope);
         assert_eq!(frame.world.body.position, start);
         assert_eq!(frame.rotation, rotation);
-        assert!(frame.status.contains("无效"));
+        assert!(
+            frame.status.contains("无效"),
+            "Missing invalid input warning"
+        );
+        let diagnostic = format!("{frame:?}");
+        assert!(diagnostic.is_ascii());
+        assert!(diagnostic.contains("inventory_revision"));
+        assert!(!diagnostic.contains(frame.status));
     }
     host.tick(90., Some((host.frame().scope, forward())));
     let delta = start[2] - host.frame().world.body.position[2];

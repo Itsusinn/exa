@@ -343,7 +343,7 @@ impl App {
         if self.capture.is_some() {
             ensure!(now < self.deadline, "Screenshot wait exceeded 120 seconds");
             if f.flow == Flow::Home && self.capture.as_ref().is_some_and(|c| c.wait_for_world) {
-                anyhow::bail!("World not ready: {}", f.status);
+                anyhow::bail!("World not ready: {f:?}");
             }
         }
         #[cfg(feature = "window-check")]

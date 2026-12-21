@@ -475,7 +475,10 @@ fn successor_needs_a_fresh_click_and_an_authoritative_life_change() {
     d.world.hp = 0;
     assert!(d.send(key(Key::Enter)).request.is_none());
     assert!(d.hud.journal.draft.is_empty() && d.hud.regions.is_empty());
-    assert!(d.labels.contains("第 1 代结束 · 脱水"), "{}", d.labels);
+    assert!(
+        d.labels.contains("第 1 代结束 · 脱水"),
+        "Missing cause of death"
+    );
     assert!(d.labels.contains("第 1 天 08:00") && d.labels.contains("流血 0 处"));
     d.redraw = true;
     let out = d.click(0);
@@ -589,8 +592,8 @@ fn hotbar_hover_preserves_hit_regions_and_the_selected_worn_warning() {
         let out = d.send(vec![Event::PointerMoved(last)]);
         assert!(out.request.is_none() && out.ui.is_none() && out.cue.is_none());
         assert_eq!(d.hud.regions, regions);
-        assert!(d.labels.contains("耐久 12/60"), "{}", d.labels);
-        assert!(d.labels.contains("口粮  ·  ×2"), "{}", d.labels);
+        assert!(d.labels.contains("耐久 12/60"), "Missing hotbar durability");
+        assert!(d.labels.contains("口粮  ·  ×2"), "Missing ration count");
         assert_eq!(d.world.inventory.selected, 0);
     }
 }
