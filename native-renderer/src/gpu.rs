@@ -1,4 +1,4 @@
-//! 宿主持有设备、队列和目标视图。本模块只上传并编码，不等待 GPU 或呈现。
+//! The host owns the device, queue and target views. Upload and encode without waiting or presenting.
 use crate::{Packed, Projection, Terrain};
 use anyhow::{ensure, Result};
 use exa_native_client::{controller::Camera, terrain::Frame, Controller};
@@ -15,7 +15,7 @@ pub use material::MaterialOptions;
 
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
-/// 每台新设备安装一次，供同设备的其他绘制模块共用。首个错误保持到设备重建。
+/// Install once per device for shared use. Retain the first error until device recreation.
 #[derive(Clone)]
 pub struct Faults(Arc<OnceLock<String>>);
 
@@ -56,7 +56,7 @@ pub struct Renderer {
 #[derive(Debug, Default)]
 pub struct Draws {
     pub solid: usize,
-    /// 本帧实际用照片管线编码的地形绘制次数。全剔除、未安装或关闭时为零。
+    /// Count actual terrain draws encoded with photo materials. Zero when culled, uninstalled or disabled.
     pub photo: usize,
     pub water: usize,
     pub culled: usize,
@@ -90,7 +90,7 @@ impl Renderer {
         &self.terrain
     }
 
-    /// 丢弃设备、换控制器或重建设备资源前调用。断线走正常 update 即可。
+    /// Call before device disposal, controller changes or resource rebuilds. Disconnect uses normal update.
     pub fn reset(&mut self, game: &mut Controller) {
         self.items.clear();
         if let Some(state) = &mut self.equipment {
@@ -107,9 +107,9 @@ impl Renderer {
             self.faults.check()?;
             let bytes = bytemuck::cast_slice(vertices);
             let size = bytes.len() as u64;
-            ensure!(size <= limit, "票据超过设备缓冲上限");
+            ensure!(size <= limit, "ticket exceeds device buffer limit");
             let buffer = self.device.create_buffer(&w::BufferDescriptor {
-                label: Some("地形整包"),
+                label: Some("terrain payload"),
                 size,
                 usage: B::VERTEX | B::COPY_DST,
                 mapped_at_creation: false,
@@ -123,7 +123,7 @@ impl Renderer {
         Ok(frame)
     }
 
-    /// 每次提交编码一个视角。先清空两张单采样附件，结束时均保存以供后续绘制。
+    /// Encode one view per submission. Clear and store both single-sample attachments for subsequent draws.
     pub fn encode(
         &self,
         encoder: &mut w::CommandEncoder,
@@ -137,7 +137,7 @@ impl Renderer {
             .0)
     }
 
-    /// 与 update_items 使用同一单调秒数。物件参与地形深度，先于透明水面绘制。
+    /// Use the same monotonic seconds as update_items. Draw items against terrain depth before transparent water.
     pub fn encode_with_items(
         &self,
         encoder: &mut w::CommandEncoder,
@@ -147,13 +147,13 @@ impl Renderer {
         size: [u32; 2],
         seconds: f64,
     ) -> Result<(Draws, ItemDraws)> {
-        ensure!(seconds.is_finite() && seconds >= 0., "物件时间异常");
+        ensure!(seconds.is_finite() && seconds >= 0., "invalid item time");
         let (terrain, items, _) =
             self.encode_scene(encoder, color, depth, camera, size, Some((seconds, false)))?;
         Ok((terrain, items))
     }
 
-    /// 与地面物件共用相机和深度，依次绘制设备、建造预览和透明水面。
+    /// Share ground item camera and depth. Draw devices, placement previews and transparent water in order.
     pub fn encode_with_equipment(
         &self,
         encoder: &mut w::CommandEncoder,
@@ -163,8 +163,8 @@ impl Renderer {
         size: [u32; 2],
         seconds: f64,
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
-        ensure!(seconds.is_finite() && seconds >= 0., "物件时间异常");
-        ensure!(self.equipment.is_some(), "尚未安装工业部件");
+        ensure!(seconds.is_finite() && seconds >= 0., "invalid item time");
+        ensure!(self.equipment.is_some(), "industrial parts not installed");
         self.encode_scene(encoder, color, depth, camera, size, Some((seconds, true)))
     }
 

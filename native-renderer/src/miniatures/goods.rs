@@ -44,7 +44,7 @@ pub(super) fn berries(m: &mut Mesh) {
 }
 
 pub(super) fn cloth(m: &mut Mesh) {
-    // 三道交替折边、织带和缝线。
+    // Three alternating folds, straps and seams.
     for i in 0..3 {
         let y = i as f32 * 4.;
         let tint = rgb(0x97b7c8) * (1. - 0.12 * (2 - i) as f32);

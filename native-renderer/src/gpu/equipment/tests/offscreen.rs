@@ -27,7 +27,7 @@ fn sync(p: &mut Probe, f: &Facility, v5: bool) -> Result<EquipmentUploads> {
 }
 
 #[test]
-#[ignore = "仅限放行后的 RX 7900 XTX Vulkan 工业离屏专项"]
+#[ignore = "requires exclusive RX 7900 XTX Vulkan industrial offscreen validation"]
 fn industrial_scene() -> Result<()> {
     let mut p = Probe::new()?;
     let library = Arc::new(Library::load()?);
@@ -52,7 +52,10 @@ fn industrial_scene() -> Result<()> {
             &format!("view-{kind:?}"),
             camera(at, size.max_element() * 2., 2.55, -0.33),
         )?;
-        ensure!(shot.covered() > 100, "{kind:?} 未覆盖足够像素");
+        ensure!(
+            shot.covered() > 100,
+            "insufficient pixel coverage for {kind:?}"
+        );
     }
     let front = camera([4.5; 3], 1.45, std::f32::consts::PI, -0.18);
     let mut pump = device(1, K::Pump, [4; 3]);

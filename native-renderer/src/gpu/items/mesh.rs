@@ -37,7 +37,7 @@ impl Pipeline {
             }),
         ];
         let render = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-            label: Some("地面物件"),
+            label: Some("ground items"),
             layout: None,
             vertex: w::VertexState {
                 module: &shader,
@@ -99,13 +99,13 @@ impl Pipeline {
             .collect();
         let buffer = |usage, contents| {
             device.create_buffer_init(&w::util::BufferInitDescriptor {
-                label: Some("物件网格"),
+                label: Some("item mesh"),
                 contents,
                 usage,
             })
         };
         let uniform = device.create_buffer(&w::BufferDescriptor {
-            label: Some("物件变换和材质"),
+            label: Some("item transforms and materials"),
             size: size_of::<Uniform>() as u64,
             usage: B::UNIFORM | B::COPY_DST,
             mapped_at_creation: false,

@@ -9,7 +9,7 @@ use exa_protocol::{
 use fixture::World;
 use std::time::Instant;
 
-// 复用地面物件测试的正式登录、近区和首帧发布流程。无需图形特性。
+// Reuse ground item login, near terrain and initial publication without graphics features.
 #[allow(dead_code)]
 mod fixture {
     include!("../ground/tests/fixture.rs");
@@ -177,7 +177,7 @@ fn signals_motion_wiring_and_replacement_are_independent() {
     assert_eq!(f.devices()[&1].pump_reversed, Some(true));
     assert_eq!(sync(&mut f, &w), super::Work::default());
     let Devices::Patch(delta) = f.changes(Some(initial)).devices else {
-        panic!("稳定帧不丢弃最近的增量");
+        panic!("stable frames must retain the latest delta");
     };
     assert_eq!(delta.len(), 3);
     rows[0].origin[2] += 1;
@@ -328,7 +328,7 @@ fn full_subscription_stable_ticks() {
         assert_eq!(sync(&mut f, &w), super::Work::default());
     }
     eprintln!(
-        "设备 {}，首帧 {first:?}，稳定千帧 {:?}",
+        "{} devices, initial frame {first:?}, 1000 steady frames {:?}",
         rows.len(),
         start.elapsed()
     );

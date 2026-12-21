@@ -1,5 +1,5 @@
-//! 每次 tick 后同步一次，包括断线与返回菜单。绘制端成功安装全部变化后才保存票据。
-//! 世界设备按 ID 索引，临时轮廓独立替换。预览永远不进入设备表或参与连通计算。
+//! Synchronize after each tick, including disconnect and menu return. Save the ticket after all changes install.
+//! Index devices by ID. Replace temporary outlines independently and exclude previews from connectivity.
 use crate::machinery::Shape;
 use anyhow::Result;
 use exa_client::{presentation::wiring, session::Model};
@@ -53,7 +53,7 @@ impl Source {
     }
 }
 
-/// 线缆拥有的接触面与相邻泵表盘的避让面。关闭 V5 时绘制端忽略避让与仪表。
+/// Cable contact faces and pump meter clearance. With V5 off the renderer ignores meters and clearance.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Leads {
     pub faces: u8,
@@ -69,12 +69,12 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// 已发布的设定、供电供水库存和原始诊断。不能从接触面推算运行状态。
+    /// Published settings, utility inventory and diagnostics. Contact geometry does not imply running state.
     pub fn device(&self) -> &Equipment {
         &self.device
     }
 
-    /// V5 复用检查页对暂停、缺测及双流道的解释。
+    /// Reuse inspection semantics for paused devices, missing readings and dual streams in V5.
     pub fn instruments(&self) -> exa_native_client::inspection::Instruments<'_> {
         exa_native_client::inspection::Instruments::read(&self.device)
     }
@@ -84,7 +84,7 @@ fn pump(d: &Equipment) -> Option<bool> {
     (d.kind == Kind::Pump).then_some(d.pump_reversed)
 }
 
-/// 同一 ID 可以同时改变多个通道。仅 shape 变化需要重新查找静态模型。
+/// One ID may update several channels. Only shape changes require another static model lookup.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Patch {
     pub id: u64,
@@ -161,7 +161,7 @@ impl Facility {
         self.revision
     }
 
-    /// 首帧或图形设备重建传 None。跳过多次设备变化时全量安装，预览独立交接。
+    /// Pass None initially and after device recreation. Reinstall skipped changes and handle previews separately.
     pub fn changes(&self, installed: Option<Revision>) -> Changes<'_> {
         let devices = match installed {
             Some(r) if r.devices == self.revision.devices => Devices::Keep,
@@ -224,14 +224,14 @@ impl Facility {
             Ok(work)
         })();
         if result.is_err() {
-            // 不让错误形状留下半套新旧混合的实例或仍可命中的旧票。
+            // Invalid geometry must not leave mixed instances or usable stale tickets.
             self.clear();
         }
         result
     }
 }
 
-// 只检查设备包围范围与已发布区段的相交，跨界设备只要仍有一段可见就保留。
+// Keep a cross-boundary device if its bounds intersect any published section.
 fn resident(m: &Model, d: &Equipment) -> bool {
     let size = d.size();
     let first = d.origin.map(|v| v.div_euclid(CHUNK_EDGE));
@@ -279,7 +279,7 @@ impl Facility {
                 .values()
                 .filter(|d| d.kind == Kind::Pump && resident(m, d))
             {
-                // 仪表朝 -Z（X 轴泵）或 -X（其余泵），邻格朝回的面绕开表盘。
+                // Meters face -Z on X-axis pumps and -X otherwise. Route the opposite face around the meter.
                 let mut cell = d.origin;
                 let axis = if d.axis == 0 { 2 } else { 0 };
                 cell[axis] -= 1;
@@ -355,7 +355,7 @@ impl Facility {
                 self.devices.insert(
                     id,
                     Instance {
-                        shape: candidate.expect("新增设备必有几何键"),
+                        shape: candidate.expect("new device requires a geometry key"),
                         origin: d.origin,
                         leads,
                         pump_reversed: arrow,

@@ -78,7 +78,7 @@ fn embedded_files_follow_manifest_and_shader_order() {
 }
 
 #[test]
-#[ignore = "完整解码十二张 JPG 并构建全部 CPU mip，单独计时"]
+#[ignore = "time full decoding of twelve JPEGs and all CPU mip levels separately"]
 fn real_maps() -> Result<()> {
     let start = Instant::now();
     let maps = Maps::load()?;

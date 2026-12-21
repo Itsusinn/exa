@@ -1,4 +1,4 @@
-//! 近似 granular_normal.tres。周期值噪声替代 FastNoiseLite，梯度跨边界取样。
+//! Approximate granular_normal.tres with periodic value noise instead of FastNoiseLite and wrap gradient samples.
 use super::mip;
 
 const SIDE: usize = 512;
@@ -20,14 +20,14 @@ pub(super) fn build() -> Vec<Vec<u8>> {
 
 fn gradient(heights: &[f32], x: usize, y: usize) -> [u8; 4] {
     let at = |x: usize, y: usize| heights[(y % SIDE) * SIDE + x % SIDE];
-    // 图像行号向下，OpenGL 法线的绿色正轴向上。
+    // Image rows increase downward and positive OpenGL normal green points up.
     let dx = at(x + 1, y) - at(x + SIDE - 1, y);
     let dy = at(x, y + 1) - at(x, y + SIDE - 1);
     mip::normal(-dx * STRENGTH * 0.5, dy * STRENGTH * 0.5, 1.0, 255)
 }
 
 fn height(x: usize, y: usize) -> f32 {
-    // 0.08 × 512 取整为 41 个格子，三层各自首尾相接。
+    // Round 0.08 times 512 to 41 cells and wrap each of the three layers independently.
     let x = (x % SIDE) as f32 / SIDE as f32;
     let y = (y % SIDE) as f32 / SIDE as f32;
     (noise(x, y, 41) + 0.5 * noise(x, y, 82) + 0.25 * noise(x, y, 164)) / 1.75
@@ -64,7 +64,7 @@ mod tests {
             for period in [41, 82, 164] {
                 let t = i as f32 / SIDE as f32;
                 let last = (SIDE - 1) as f32 / SIDE as f32;
-                // 最后一个像素与首像素相邻，不复制首行。平滑插值的差值上限为 3t²。
+                // The final pixel neighbours the first without duplicating a row. Smooth interpolation bounds the difference by 3t².
                 let limit = 3.0 * (period as f32 / SIDE as f32).powi(2);
                 assert!((noise(last, t, period) - noise(0.0, t, period)).abs() <= limit);
                 assert!((noise(t, last, period) - noise(t, 0.0, period)).abs() <= limit);

@@ -1,5 +1,5 @@
-//! R7 手持和地面物品。几何只按外观惰性生成，实例只需位置与动画时间。
-//! 右手系，Y 向上，正面逆时针。手中沿用腕部坐标，地面用米。
+//! Generate R7 hand and ground geometry lazily by appearance. Instances supply position and animation time.
+//! Right-handed, Y up, counterclockwise fronts. Use wrist space in hand and metres on the ground.
 use crate::Bounds;
 use glam::{vec3, EulerRot, Mat4, Quat, Vec3};
 use std::sync::LazyLock;
@@ -17,7 +17,7 @@ mod tests;
 
 use geometry::Mesh;
 
-/// 供设备端缓存使用。Item 只含本地目录的稳定 ID，不含存档里的未知字符串。
+/// Use only stable catalogue IDs in the GPU cache. Exclude unknown save strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     Item(&'static str),
@@ -31,9 +31,9 @@ pub enum Key {
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
-    /// 不透明 sRGB。光照前解码一次。
+    /// Opaque sRGB. Decode once before lighting.
     pub srgb: [f32; 3],
-    /// 仅旧掉落箱使用体素材质的 UV 与图案号。
+    /// Only legacy drop crates use voxel material UVs and pattern IDs.
     pub uv: [f32; 2],
     pub pattern: u32,
 }
@@ -83,7 +83,7 @@ pub struct Model {
     pub material: Material,
     pub bounds: Bounds,
     pub center: Vec3,
-    /// 工具握点在手柄内部。其余物品托在掌上。
+    /// Place tool grips inside handles. Rest other items on the palm.
     pub grip: Option<Vec3>,
     pose: Pose,
 }
@@ -112,8 +112,8 @@ impl Model {
         }
     }
 
-    /// 单件传出生后的秒数，批绘共用一份时钟。重复发布同一实例时保留原时钟。
-    /// 每批只需计算一次。实例平移在此变换之后应用，法线只旋转并归一化。
+    /// Use age in seconds for individual items and a shared batch clock. Preserve time across republication.
+    /// Compute once per batch. Translate instances afterward and only rotate and normalize normals.
     pub fn ground_local(&self, seconds: f64) -> Mat4 {
         if matches!(self.pose, Pose::Static) {
             return Mat4::IDENTITY;
@@ -131,12 +131,12 @@ impl Model {
         ) * Mat4::from_translation(-self.center)
     }
 
-    /// position 来自 Ground 的 Instance 或遗物的显示位置，保留权威坐标不变。
+    /// Use the Ground instance or remains display position without changing authoritative coordinates.
     pub fn world(&self, position: [f32; 3], seconds: f64) -> Mat4 {
         Mat4::from_translation(position.into()) * self.ground_local(seconds)
     }
 
-    /// 相对手腕的静态装配。detailed 对应 V11。手持不浮动、不投影。
+    /// Static wrist-relative assembly. The detailed flag corresponds to V11. Held items neither bob nor cast shadows.
     pub fn wrist(&self, detailed: bool) -> Option<Mat4> {
         use Pose::*;
         let (size, angles, offset) = match self.pose {
@@ -181,7 +181,7 @@ impl Model {
     }
 }
 
-/// 空 ID 表示空手。旧存档键、未登记 ID 与 Ground 的 unknown 共用一份模型。
+/// Empty IDs mean empty hands. Legacy and unregistered keys share the unknown Ground model.
 pub fn item(id: &str) -> Option<&'static Model> {
     static UNKNOWN: LazyLock<Model> = LazyLock::new(|| {
         let mut m = Mesh::default();
@@ -196,7 +196,7 @@ pub fn item(id: &str) -> Option<&'static Model> {
     Some(catalog::find(id).unwrap_or_else(|| LazyLock::force(&UNKNOWN)))
 }
 
-/// V6 关闭时不绘手持，地面使用共享客户端的旧掉落箱。
+/// With V6 off, hide held items and use the shared client's legacy drop crate.
 pub fn ground(id: &str, v6: bool) -> Option<&'static Model> {
     static LEGACY: LazyLock<Model> = LazyLock::new(|| {
         use exa_client::{presentation, session};
@@ -218,7 +218,7 @@ pub fn ground(id: &str, v6: bool) -> Option<&'static Model> {
                 pattern: v.pattern,
             });
         }
-        // 旧体素着色器的基值。图案 1 在绘制时另采木材纹理。
+        // Use legacy voxel base values. Sample wood texture separately for pattern 1.
         Model::build(
             Key::Legacy,
             m,
@@ -254,7 +254,7 @@ pub struct Label {
     pub srgb: [u8; 3],
 }
 
-/// 始终面向相机。可见距离只限制文字，不影响包体和拾取。
+/// Face the camera. Visibility range limits text alone and leaves the bag and pickup unchanged.
 pub const REMAINS_LABEL: Label = Label {
     text: "公共遗物包",
     anchor: vec3(0., 0.62, 0.),

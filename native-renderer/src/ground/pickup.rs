@@ -3,7 +3,7 @@ use glam::Vec3;
 
 pub const MAX_CANDIDATES: usize = 16;
 
-/// 仅用于拾取反馈。即使共用兜底外观，核账仍需要原物品键和原显示名。
+/// Pickup feedback still needs the original item key and display name even for a fallback appearance.
 #[derive(Debug)]
 pub struct Candidate {
     epoch: u64,
@@ -13,7 +13,7 @@ pub struct Candidate {
 }
 
 impl Ground {
-    /// 只在开始观察拾取时调用。第 17 件即放弃反馈，绝不能据此阻止发送命令。
+    /// Begin tracking only at pickup. Stop feedback at item 17 without blocking command submission.
     pub fn candidates(&self, frame: &Frame<'_>) -> Option<Vec<Candidate>> {
         let (source, changed) = Source::read(frame)?;
         let m = frame.world;
@@ -38,7 +38,7 @@ impl Ground {
         Some(found)
     }
 
-    /// None 表示观察已失效。消失只是必要条件，仍须核对本人日志、背包版本和数量。
+    /// None means tracking expired. Disappearance also requires checking the local log, inventory revision and quantity.
     pub fn disappeared(&self, candidate: &Candidate) -> Option<bool> {
         (candidate.epoch == self.epoch).then(|| self.get(candidate.instance.id).is_none())
     }

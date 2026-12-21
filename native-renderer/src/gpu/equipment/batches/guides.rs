@@ -1,4 +1,4 @@
-//! 只用共享装配给出的端口和外廓。轮廓不参与命中或放置判断。
+//! Use shared assembly ports and bounds. Outlines do not affect picking or placement.
 use super::*;
 use glam::Quat;
 use std::f32::consts::TAU;

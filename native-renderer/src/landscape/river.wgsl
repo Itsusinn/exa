@@ -1,4 +1,4 @@
-// 与 menu_landscape.gd 一致的静态斜阳。三个通道共用同一时刻的枝叶位置。
+// Use the fixed low sun from menu_landscape.gd. All three passes share foliage time.
 struct Frame {
     clip: mat4x4f,
     light: mat4x4f,
@@ -52,7 +52,7 @@ fn project(v: Vertex, scale: vec3f) -> Surface {
     return project(v, vec3f(1.));
 }
 
-// 从项目 daylight_sky.gdshader 移植的格点噪声和云层投影。
+// Lattice noise and cloud projection ported from daylight_sky.gdshader.
 fn hash(p: vec2f) -> f32 {
     var q = fract(p.xyx * vec3f(0.1031, 0.11369, 0.13787));
     q += vec3f(dot(q, q.yzx + 19.19));
@@ -104,7 +104,7 @@ fn visibility(p: vec3f, n: vec3f) -> f32 {
 }
 
 fn finish(rgb: vec3f) -> vec3f {
-    // 肩部保留拉丝高光和积雪层次，附件负责线性转 sRGB。
+    // Preserve brushed highlights and snow tones in the shoulder. The attachment converts linear to sRGB.
     return clamp(rgb * (1. + rgb * 0.22) / (0.8 + rgb), vec3f(0.), vec3f(1.));
 }
 
@@ -144,7 +144,7 @@ fn shade(s: Surface, eye: vec3f) -> vec3f {
         color = color * 0.68 + base * env * (0.39 + fresnel) + warmth * spec * shadowing * 2.6;
         color *= 0.91 + 0.16 * brush;
     }
-    // 岸边湿痕、罐底与基础接触处的遮蔽。
+    // Shoreline wetness and contact occlusion at tank foundations.
     if s.kind == 1u { color *= mix(0.38, 1., smoothstep(0., 0.28, p.y)); }
     if s.kind == 5u { color *= mix(0.44, 1., smoothstep(1.5, 1.98, p.y)); }
     let fog = pow(clamp((distance(p, eye) - 16.) / 100., 0., 1.), 1.08);

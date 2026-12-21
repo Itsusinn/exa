@@ -1,4 +1,4 @@
-//! 每个 Host 的当前区域一份缓存。只读完整发布的世界，动画时间由绘制端统一提供。
+//! Cache the current region per Host. Read only published worlds and use renderer animation time.
 use exa_client::session::Model;
 use exa_native_client::{Flow, Frame};
 use exa_protocol::{frontier::ground::INLINE_LIMIT, CharacterLife, GroundItem3d, RemainsView};
@@ -15,7 +15,7 @@ use batches::Groups;
 pub use batches::{Batch, Patch};
 pub use pickup::{Candidate, MAX_CANDIDATES};
 
-/// 物件原点，不含自转、模型中心和浮动偏移。每个 ID 独占一行。
+/// One row per ID. Item origin excludes spin, model centre and bobbing offsets.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
@@ -86,13 +86,13 @@ impl Source {
     }
 }
 
-// 帧号、地面戳和玩家号都可能在另一个会话复用。
+// Frame, ground stamp and player ID can all recur in another session.
 fn serial() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// 由绘制端在两组资源都成功交接后保存，设备丢失时丢弃。
+/// Save after both resource sets install. Discard on device loss.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Revision {
     drops: u64,
@@ -102,9 +102,9 @@ pub struct Revision {
 #[derive(Debug, PartialEq)]
 pub enum Drops<'a> {
     Keep,
-    /// 清除旧逐件和批绘资源，再按当前投影安装。允许为空。
+    /// Clear old individual and batched resources before installing the possibly empty projection.
     Replace,
-    /// 仅相邻批绘版本，按顺序执行。
+    /// Apply adjacent batch versions only, in order.
     Patch(&'a [Patch]),
 }
 
@@ -113,7 +113,7 @@ pub struct Changes<'a> {
     pub replace_remains: bool,
 }
 
-/// 仅统计本次地面投影，遗物独立比较。移除时比较旧 ID 序列，跳过重新分类。
+/// Count only this ground projection. Compare remains separately and skip reclassification on deletion.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Work {
     pub compared: usize,
@@ -136,7 +136,7 @@ pub struct Ground {
 }
 
 impl Ground {
-    /// 每次 tick 后调用，包括离开世界。发布和设备上传由不同的状态表示。
+    /// Call after every tick including world exit. Track publication separately from GPU upload.
     pub fn update(&mut self, frame: &Frame<'_>) -> Work {
         let Some((source, changed)) = Source::read(frame) else {
             if self.source.is_some() {
@@ -168,7 +168,7 @@ impl Ground {
         self.changed = changed;
         let rows = m.ground_items();
         let mut work = Work::default();
-        // 漫游没有地面戳，逐件核对小集合，不能只看数量。
+        // Roaming has no ground stamp. Compare each item in small sets even when counts match.
         if !reset && changed.is_none() && rows.len() == self.singles.len() && self.groups.is_empty()
         {
             let same = rows.iter().zip(&self.singles).all(|(row, (key, old))| {
@@ -205,12 +205,12 @@ impl Ground {
         work
     }
 
-    /// 世界已完整发布，地面可以为空。与设备是否已有相同版本无关。
+    /// A published world may have empty ground regardless of which version the GPU holds.
     pub fn published(&self) -> bool {
         self.source.is_some()
     }
 
-    /// 同一来源内 ID 可延续动画，换人、换代、换连接均失效。
+    /// Continue animations within one source. Invalidate on player, generation or connection change.
     #[cfg(feature = "gpu")]
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch
@@ -223,7 +223,7 @@ impl Ground {
         }
     }
 
-    /// 首帧、丢设备、部分写入失败都传 None。跨过多次移除直接重建。
+    /// Pass None on first use, device loss or partial write failure. Rebuild after skipped removals.
     pub fn changes_since(&self, uploaded: Option<Revision>) -> Changes<'_> {
         Changes {
             drops: match uploaded {
@@ -243,7 +243,7 @@ impl Ground {
         self.len() == 0
     }
 
-    /// 逐件和批绘互斥。按权威顺序遍历时用 ordered。
+    /// Individual and batch modes are exclusive. Use ordered for authoritative order.
     pub fn singles(&self) -> &[(String, Instance)] {
         &self.singles
     }

@@ -48,10 +48,13 @@ fn publish(w: &mut World, f: &mut Facility, rows: &[Device]) -> Result<()> {
     f.test_frame(&w.frame())?;
     ensure!(f.devices().len() == rows.len());
     for d in rows {
-        let i = f.devices().get(&d.id).context("未发布测试设备")?;
+        let i = f
+            .devices()
+            .get(&d.id)
+            .context("fixture device not published")?;
         ensure!(
             i.device() == d && i.shape == Shape::from_device(d)?,
-            "设备未更新 {:?}",
+            "device did not update {:?}",
             d.kind
         );
     }

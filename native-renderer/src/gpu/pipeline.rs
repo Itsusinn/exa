@@ -15,7 +15,7 @@ pub(super) struct Pipelines {
 impl Pipelines {
     pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
         let shader = device.create_shader_module(w::ShaderModuleDescriptor {
-            label: Some("地形与照片材质"),
+            label: Some("terrain and photo materials"),
             source: w::ShaderSource::Wgsl(
                 concat!(
                     include_str!("terrain.wgsl"),
@@ -50,7 +50,7 @@ impl Pipelines {
             ..Default::default()
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
-            label: Some("地形相机"),
+            label: Some("terrain camera"),
             size: 160,
             usage: B::UNIFORM | B::COPY_DST,
             mapped_at_creation: false,
@@ -98,7 +98,7 @@ impl Pipelines {
                     })],
                 }),
                 primitive: w::PrimitiveState {
-                    // 直接使用共享 Mesh 的 021、032 绕序，叉积与外法线同向。
+                    // Use shared Mesh winding 021 and 032 so cross products point outward.
                     front_face: w::FrontFace::Ccw,
                     cull_mode: (!sky && !water).then_some(w::Face::Back),
                     ..Default::default()

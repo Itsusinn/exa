@@ -1,4 +1,4 @@
-//! 首页河谷。宿主提供设备与单采样 sRGB 目标，负责检查设备错误、提交和呈现。
+//! Menu valley. The host supplies a device and single-sample sRGB target and handles faults, submission and presentation.
 use anyhow::{ensure, Result};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{vec3, Mat4, Vec3};
@@ -59,10 +59,10 @@ fn scene() -> Scene {
 fn camera([width, height]: [u32; 2], seconds: f32, motion: bool) -> Result<[f32; 36]> {
     ensure!(
         width > 0 && height > 0 && seconds.is_finite(),
-        "河谷视口或时钟无效"
+        "invalid valley viewport or clock"
     );
     let aspect = width as f32 / height as f32;
-    // 窄窗适当拉远并偏移视锥，让塔留在右侧，不横向压缩罐体。
+    // For narrow windows, back up and offset the frustum to keep the tower on the right without squeezing tanks.
     let half_height = 25_f32.to_radians().tan() * (1.1 / aspect).max(1.);
     let mut projection = directx::perspective(half_height.atan() * 2., aspect, 0.15, 300.);
     projection.z_axis.x = ((1.6 - aspect) * 0.38).clamp(0., 0.2);
@@ -88,7 +88,7 @@ struct Targets {
     bindings: w::BindGroup,
 }
 
-/// 资源随设备或表面格式一起重建。每次提交只编码一个河谷时刻。
+/// Rebuild with the device or surface format. Encode one valley instant per submission.
 pub struct Landscape {
     device: w::Device,
     queue: w::Queue,
@@ -110,21 +110,21 @@ impl Landscape {
                 format,
                 w::TextureFormat::Rgba8UnormSrgb | w::TextureFormat::Bgra8UnormSrgb
             ),
-            "河谷需要 RGBA8 或 BGRA8 sRGB 目标"
+            "valley requires an RGBA8 or BGRA8 sRGB target"
         );
         let scene = scene();
         let bytes = bytemuck::cast_slice(&scene.mesh.0);
         ensure!(
             bytes.len() as u64 <= device.limits().max_buffer_size,
-            "河谷超过设备缓冲上限"
+            "valley exceeds device buffer limit"
         );
         let vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
-            label: Some("河谷静态网格"),
+            label: Some("static valley mesh"),
             contents: bytes,
             usage: w::BufferUsages::VERTEX,
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
-            label: Some("河谷相机与日照"),
+            label: Some("valley camera and sunlight"),
             size: 144,
             usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -169,7 +169,7 @@ impl Landscape {
         }
     }
 
-    /// 改变尺寸只重建附件及其绑定。关闭动效时固定在零秒。
+    /// Resize only attachments and their bindings. Freeze at time zero when animation is off.
     pub fn encode(
         &mut self,
         encoder: &mut w::CommandEncoder,
@@ -181,7 +181,7 @@ impl Landscape {
         let data = camera(size, seconds, motion)?;
         ensure!(
             size.into_iter().max().unwrap() <= self.device.limits().max_texture_dimension_2d,
-            "河谷尺寸超过设备上限"
+            "valley dimensions exceed device limits"
         );
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
             self.targets = Some(self.resize(size));

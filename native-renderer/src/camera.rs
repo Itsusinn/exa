@@ -10,7 +10,7 @@ pub struct Bounds {
     pub max: Vec3,
 }
 
-/// 世界坐标先减眼位。无限远反向深度，近面为 1，天空为 0。
+/// Subtract the eye before projection. Infinite reversed depth maps the near plane to 1 and sky to 0.
 pub struct Projection {
     pub eye: Vec3,
     pub clip_from_relative: Mat4,
@@ -24,17 +24,17 @@ impl Projection {
         let fov = camera.fov_degrees.to_radians();
         ensure!(
             eye.is_finite() && view.yaw.is_finite() && view.pitch.is_finite(),
-            "相机位置或朝向异常"
+            "invalid camera pose"
         );
         ensure!(
             width > 0 && height > 0 && fov > 0. && fov < std::f32::consts::PI,
-            "无效的视场角或视口"
+            "invalid field of view or viewport"
         );
         let aspect = width as f32 / height as f32;
         let m = directx::perspective_infinite_reverse(fov, aspect, NEAR)
             * Mat4::from_rotation_x(-view.pitch)
             * Mat4::from_rotation_y(view.yaw);
-        ensure!(m.is_finite(), "投影溢出");
+        ensure!(m.is_finite(), "projection overflow");
         let w = m.row(3);
         Ok(Self {
             eye,
@@ -49,7 +49,7 @@ impl Projection {
         })
     }
 
-    /// 只在整盒严格位于同一裁剪面外时剔除。容差随距离增加。
+    /// Cull only if the entire box is outside one clip plane. Tolerance grows with distance.
     pub fn intersects(&self, bounds: Bounds) -> bool {
         let lo = bounds.min - self.eye;
         let hi = bounds.max - self.eye;

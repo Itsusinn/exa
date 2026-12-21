@@ -1,4 +1,4 @@
-//! 车架和货箱先俯转再取包围盒，让掌上能看清横梁和开口。
+//! Tilt frames and cargo bins before computing bounds so crossbars and openings remain visible in hand.
 use super::geometry::*;
 
 pub(super) fn frame(m: &mut Mesh) {

@@ -65,7 +65,7 @@ fn corner(bits: u32, shift: u32) -> f32 {
     let bevel = select(vec4f(0), vec4f(1) - smoothstep(vec4f(0), vec4f(0.024), edges), exposed);
     let edge = max(max(bevel.x, bevel.y), max(bevel.z, bevel.w));
 
-    // 近处按图案表现木纹、石粒和叶斑。亚像素细节随投影缩小淡出。
+    // Show grain, grit and leaf patterns nearby. Fade detail as it shrinks below a pixel.
     let fade = 1.0 - smoothstep(0.015, 0.075, length(fwidth(uv)));
     let p = v.pattern;
     let grain = sin(uv.x * 73.0 + 2.5 * sin(uv.y * 5.0));

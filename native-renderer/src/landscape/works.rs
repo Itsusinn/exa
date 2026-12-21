@@ -1,5 +1,5 @@
-//! 首页展示模型。沿用 industry_models.gd 的半径、封头和层间距，
-//! 只组合通用几何，不解释端口、库存或碰撞规则。
+//! Use the radii, heads and spacing from industry_models.gd for the menu exhibit.
+//! Assemble generic geometry only. Ignore ports, inventory and collision rules.
 use super::mesh::{paint, radial, Mesh};
 use glam::{vec3, Vec3};
 use std::f32::consts::TAU;
@@ -29,7 +29,7 @@ fn flange(mesh: &mut Mesh, at: Vec3, axis: Vec3, r: f32) {
 fn walkway(mesh: &mut Mesh, at: Vec3) {
     let frame = paint(GRAPHITE, 5);
     let rail = paint(BRASS, 6);
-    // 环形检修平台与双层栏杆。正面留出检修梯开口。
+    // Annular maintenance deck and double rails with an opening for the front ladder.
     mesh.tube(at - Vec3::Y * 0.11, at, [1.8; 2], 48, frame);
     let post = |i: u32| at + radial(i as f32 * TAU / 20.) * 1.74;
     for i in 0..20 {
@@ -106,7 +106,7 @@ pub(super) fn vessel(mesh: &mut Mesh, x: f32, tower: bool) {
         mesh.tube(port, port + dir * 0.18, [0.16; 2], 20, dark);
         flange(mesh, port + dir * 0.1, dir, 0.21);
     }
-    // 正面独立的小表盘和指针，只是模型装饰。
+    // The small front gauge and needle are decorative.
     let dial = at(1.08) + vec3(-0.55, 0., 1.31);
     mesh.tube(dial - Vec3::Z * 0.2, dial, [0.15; 2], 24, dark);
     mesh.tube(
@@ -145,7 +145,7 @@ pub(super) fn vessel(mesh: &mut Mesh, x: f32, tower: bool) {
             flange(mesh, foot + Vec3::Y * y, Vec3::Y, 0.19);
         }
     }
-    // 梯框固接在壳体外侧，扶手伸出最高平台。
+    // Attach ladder rails to the shell and extend handles above the top deck.
     let depth = if tower { 1.86 } else { 1.52 };
     let front = base + Vec3::Z * depth;
     for side in [-0.24, 0.24] {

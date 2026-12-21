@@ -52,7 +52,7 @@ fn comparison_options_do_not_disable_unrelated_layers() {
     assert_eq!(options.bits(), 511 ^ 4 ^ 32 ^ 256);
 }
 
-// 两个相邻区段，前后均有可见面。按从下到上、世界 X 从负到正排列。
+// Two adjacent sections with visible front and rear faces. Order bottom to top, then by increasing world X.
 const ROWS: [[u8; 8]; 4] = [
     [SAND, CLAY, SNOW, ICE, GRAVEL, ROAD_LANDING, CHEST, DIRT],
     [
@@ -86,7 +86,7 @@ fn gallery() -> Result<Vec<Packed>> {
                 .set([col as i32 - 4, row as i32 + 2, -2], block);
         }
     }
-    // 在墙外制造角遮蔽，不能挡住正面各格的测量区。
+    // Add corner occlusion outside the wall without blocking front sample areas.
     model.terrain.set([-5, 3, -3], PLANK);
     model.terrain.set([-5, 2, -2], WATER);
     let mut vertices = Vec::new();

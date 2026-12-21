@@ -1,4 +1,4 @@
-//! 设备按共享网格批绘。静态部件与动态附件各自跟踪槽位，预览独立换代。
+//! Batch devices by shared mesh. Track static and dynamic slots separately and replace previews independently.
 use super::{Faults, Renderer, DEPTH};
 use crate::{
     components::Library,
@@ -48,7 +48,7 @@ pub(super) struct Equipment {
 }
 
 impl Renderer {
-    /// 每台图形设备安装一次，复用宿主已解码的部件。再次安装会撤销全部旧实例。
+    /// Install decoded parts once per device. Reinstalling invalidates all previous instances.
     pub fn install_equipment(&mut self, library: Arc<Library>) -> Result<()> {
         self.equipment = None;
         self.faults.check()?;
@@ -62,9 +62,12 @@ impl Renderer {
         Ok(())
     }
 
-    /// 断线或回菜单也须交接空场景。失败后不绘制残留，下一次自动全量重建。
+    /// Publish an empty scene on disconnect or menu return. On failure hide stale draws and rebuild on the next update.
     pub fn update_equipment(&mut self, f: &Facility, v5: bool) -> Result<EquipmentUploads> {
-        let state = self.equipment.as_mut().context("尚未安装工业部件")?;
+        let state = self
+            .equipment
+            .as_mut()
+            .context("industrial parts not installed")?;
         let mut stats = EquipmentUploads::default();
         let result = (|| {
             self.faults.check()?;
@@ -87,7 +90,7 @@ impl Renderer {
         Ok(stats)
     }
 
-    /// 返回设备 ID、世界原点及局部仪表标签。标签随设备一同撤下。
+    /// Return device IDs, world origins and local meter labels. Remove labels with the device.
     pub fn equipment_labels(&self) -> impl Iterator<Item = (u64, Vec3, &[Label])> {
         self.equipment.iter().flat_map(|s| {
             s.scene

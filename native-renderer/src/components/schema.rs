@@ -1,5 +1,5 @@
-//! 只接受本次 Blender 导出的字段。节点全为根节点且变换为单位矩阵，
-//! 新增 TRS、子节点、交错步幅、稀疏属性或纹理时先报错，避免静默错画。
+//! Accept only the fields in the bundled Blender export. All nodes are roots with identity transforms.
+//! Reject TRS, children, interleaved strides, sparse attributes and textures to prevent misrendering.
 use serde::Deserialize;
 
 macro_rules! records {

@@ -1,10 +1,10 @@
-//! 一次构建的三角形批次。尺寸以米计，不依赖设备布局或玩法实体。
+//! Build triangle batches once in metres, independently of GPU layout and gameplay entities.
 use glam::{vec3, Vec3};
 use std::f32::consts::TAU;
 
-// 位置、法线、线性反射率、材质号与风中最大偏移（米）。
-// 与 river.wgsl 共用材质号。0 雪、1 岩、2 草皮、3 树皮、4 枝叶、
-// 5 钢、6 黄铜、7 砖石、8 水、9 天空。
+// Position, normal, linear reflectance, material ID and maximum wind displacement in metres.
+// Match river.wgsl material IDs. Snow 0, rock 1, turf 2, bark 3, foliage 4,
+// steel 5, brass 6, masonry 7, water 8 and sky 9.
 pub(super) type Vertex = [f32; 11];
 
 #[derive(Clone, Copy)]
@@ -52,7 +52,7 @@ impl Mesh {
         }
     }
 
-    /// 任意轴向的带盖圆台。侧壁法线连续，端盖保留硬边。
+    /// Capped frustum along an arbitrary axis with smooth walls and sharp cap edges.
     pub fn tube(&mut self, from: Vec3, to: Vec3, radii: [f32; 2], sides: u32, c: Paint) {
         let axis = (to - from).normalize();
         let u = axis.any_orthonormal_vector();
@@ -86,7 +86,7 @@ impl Mesh {
         }
     }
 
-    /// 中脉两侧的折面共用根和梢，风不会把叶片撕开。
+    /// Share leaf roots and tips across the folded midrib to prevent tearing in wind.
     pub fn leaf(&mut self, root: Vec3, tip: Vec3, width: f32, c: Paint, bend: f32) {
         let side = (tip - root).cross(Vec3::Y).normalize() * width;
         let mid = root.lerp(tip, 0.43) - Vec3::Y * width * 0.36;

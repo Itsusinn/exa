@@ -132,7 +132,9 @@ fn edit_failure_retag_and_empty_replacement() -> Result<()> {
     cache.publish(&changes, batch, [(old, 66, true)])?;
 
     let mut batch = BTreeMap::new();
-    let failed = cache.prepare(edit, &geometry(), &mut batch, |_| anyhow::bail!("上传失败"));
+    let failed = cache.prepare(edit, &geometry(), &mut batch, |_| {
+        anyhow::bail!("upload failed")
+    });
     assert!(failed.is_err() && batch.is_empty());
     cache.prepare(stale, &geometry(), &mut batch, |_| Ok(2))?;
     let mut changes = Changes::default();

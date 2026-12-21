@@ -69,7 +69,7 @@ impl CaptureGpu<'_> {
         let stride = (width * 4).next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
         let bytes = u64::from(stride) * u64::from(height);
         let buffer = self.device.create_buffer(&w::BufferDescriptor {
-            label: Some("离屏回读"),
+            label: Some("offscreen readback"),
             size: bytes * 2,
             usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -90,7 +90,7 @@ impl CaptureGpu<'_> {
         }
         let submission = self.queue.submit([encoder.finish()]);
         self.faults.check()?;
-        ensure!(submission.is_some(), "GPU 未接收本次提交");
+        ensure!(submission.is_some(), "GPU rejected submission");
         let (tx, rx) = mpsc::channel();
         buffer.slice(..).map_async(w::MapMode::Read, move |r| {
             let _ = tx.send(r);

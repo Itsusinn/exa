@@ -1,4 +1,4 @@
-//! 仅在 facility 的测试构建挂载。绕过输入采集，沿用正式投影和票据。
+//! Only built for facility tests. Bypass input capture and use production projection and tickets.
 use super::*;
 use exa_native_client::industry::{Preview, Route};
 

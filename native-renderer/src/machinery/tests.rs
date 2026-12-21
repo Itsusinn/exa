@@ -119,7 +119,7 @@ fn check(lib: &Library, d: &Equipment) -> Shape {
             if !matches!(i.mesh, Mesh::Part(..)) {
                 assert!(n.dot(Vec3::from_array(verts[tri[0] as usize].normal)) > 0.0);
             }
-            // 对原件保留已有硬边、退化面与绕序。正行列式变换不能反转面向。
+            // Preserve original sharp edges, degenerates and winding. Positive determinants cannot reverse facing.
             if n.length_squared() > 1e-14 {
                 let actual = (i.basis * (b - a)).cross(i.basis * (c - a));
                 assert!(actual.dot(i.normal_matrix * n) > 0.0);
@@ -139,7 +139,7 @@ fn check(lib: &Library, d: &Equipment) -> Shape {
     assert_eq!(accents, expected);
     if d.axis == 0 && d.pipe_ends.is_none() {
         println!(
-            "{:?} {:?} 实例 {} 三角形 {tris} 包围盒 {bounds:?}",
+            "{:?} {:?} instances {} triangles {tris} bounds {bounds:?}",
             d.kind,
             d.size(),
             model.instances.len()
@@ -301,7 +301,7 @@ fn rejects_invalid_geometry() {
     assert!(Mesh::Part("absent", 0).data(&lib).is_err());
 }
 
-// 按 R7 的部件清单核对差集，并逐个比较保留件的材质、位置与变换。
+// Compare the R7 parts list and check material, position and transform of each retained part.
 fn check_v5(lib: &Library, d: &Equipment, s: &Shape, default: &Model) {
     let full = build_with_v5(lib, s, true).unwrap();
     assert_eq!(default.instances, full.instances);
@@ -378,7 +378,7 @@ fn check_v5(lib: &Library, d: &Equipment, s: &Shape, default: &Model) {
             expect(Block, 33);
         }
     }
-    // 每口一道焊缝，侧盖和筒体检修盖也有二十边圆盘。
+    // One weld per port. Side caps and maintenance hatches also use 20-sided discs.
     let covers = match s.kind {
         K::Condenser | K::Reboiler | K::Tank | K::Vessel => 1,
         K::Column | K::RefluxColumn => (s.size[1] as usize - 2).div_ceil(3),

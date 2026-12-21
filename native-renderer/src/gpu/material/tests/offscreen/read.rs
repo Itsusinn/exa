@@ -12,7 +12,7 @@ pub(super) struct Shot {
 
 impl Shot {
     pub fn compare(&self, other: &Self, name: &str, threshold: u8) -> usize {
-        assert!(self.depth == other.depth, "{name} 改变了遮挡");
+        assert!(self.depth == other.depth, "{name} changed occlusion");
         let mut count = 0;
         let mut sum = 0usize;
         let pixels = self.color.as_chunks::<4>().0;
@@ -44,7 +44,7 @@ pub(super) struct Gallery {
 }
 
 impl Gallery {
-    // 夹具只替换票据来源，走生产相机、顶点格式、不透明管线和材质绑定。
+    // Replace only the ticket source. Use production camera, vertices, opaque pipeline and material bindings.
     fn draw(
         &self,
         r: &Renderer,
@@ -127,7 +127,7 @@ pub(super) fn capture(
         eprintln!("{name} {draws:?} {items:?}");
     }
     let buffer = r.device.create_buffer(&w::BufferDescriptor {
-        label: Some("地表离屏验收"),
+        label: Some("offscreen surface validation"),
         size: (PLANE * 2) as u64,
         usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
         mapped_at_creation: false,

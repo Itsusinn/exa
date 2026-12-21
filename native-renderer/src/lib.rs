@@ -1,4 +1,4 @@
-//! 原生客户端的实时地形绘制与地面物件投影。窗口控制提交和呈现。
+//! Real-time terrain and ground item projection. The window handles submission and presentation.
 mod camera;
 pub mod components;
 pub mod facility;

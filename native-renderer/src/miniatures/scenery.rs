@@ -56,7 +56,7 @@ pub(super) fn road(m: &mut Mesh, depth: f32) {
     tiled(m, rgb(0x928b83), Coarse, v(1., 0.5, depth));
 }
 
-// 每面 8 × 8 个独立色块。四个侧面的草边朝上，原木端面保留年轮。
+// Each face uses 8 by 8 colour patches. Keep grass edges up and growth rings on log ends.
 fn tiled(m: &mut Mesh, base: Vec3, pattern: Pattern, size: Vec3) {
     for n in FACES {
         let (right, up) = basis(n);
@@ -74,7 +74,7 @@ fn tiled(m: &mut Mesh, base: Vec3, pattern: Pattern, size: Vec3) {
     }
 }
 
-// 沿用物品图标的正视图分层。每片厚 9 个图标单位，逐层向前错开。
+// Layer the front view of the item icon in slices nine icon units thick, offset toward the viewer.
 type Panel = (i8, i8, i8, i8, Vec3);
 const TIMBER: Vec3 = rgb(0xc18a56);
 pub(super) const BED: &[Panel] = &[

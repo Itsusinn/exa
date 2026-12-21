@@ -35,7 +35,7 @@ fn display(rgb: vec3f) -> vec3f {
         12.92 * rgb, rgb <= vec3f(0.0031308));
 }
 
-// 每 25 厘米一个纹理单元。用导数过滤程序细纹，钢和黄铜分别沿 U 拉伸 8、4 倍。
+// One tile per 25 cm. Filter fine detail by derivatives and stretch steel and brass along U by 8 and 4.
 fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let q = uv * scale;
     return sin(q + sin(q.yx * 0.43)) * (1. - smoothstep(vec2f(0.4), vec2f(3.), fwidth(q)));
@@ -46,7 +46,7 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let view = -normalize(v.ray);
     let base = v.color.rgb;
     let metal = v.finish.x;
-    // 世界轴向的局部坐标不会因相机平移而游动。远处衰减细纹以减少闪烁。
+    // World-aligned offsets prevent camera-relative drift. Fade distant detail to reduce shimmer.
     let kind = u32(round(v.style.y));
     let strength = array<f32,8>(0., 0.21, 0.17, 0.28, 0.12, 0.16, 0.10, 0.)[kind];
     let midpoint = array<f32,8>(1., 0.80, 0.76, 0.85, 0.84, 0.92, 0.95, 1.)[kind];

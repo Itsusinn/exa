@@ -1,4 +1,4 @@
-//! 设备附件使用装配局部坐标。路线锚点单独使用世界坐标。
+//! Use assembly-local coordinates for fittings and world coordinates for route anchors.
 use crate::{
     facility::{Ghost, Instance, Leads, Trail},
     machinery::{Mesh, Model, Mount, WIRE_DIRECTIONS},
@@ -38,7 +38,7 @@ pub enum Role {
     Control,
     Flow,
 }
-/// 中心对齐，正面朝局部 +Z，排版时等比缩小到 max_width。
+/// Centre on local +Z and scale uniformly to max_width during layout.
 #[derive(Clone, Debug)]
 pub struct Label {
     pub role: Role,
@@ -96,7 +96,7 @@ impl Visual {
                 && p.basis.is_finite()
                 && p.basis.determinant() > 0.
                 && p.normal_matrix.is_finite()),
-            "工业附件变换无效"
+            "invalid industrial fitting transform"
         );
         Ok(self)
     }
@@ -126,12 +126,12 @@ fn project(
     }
     out.checked()
 }
-/// 预览没有仪表。相邻已安装的泵按默认 V5 避让。
+/// Previews have no meters. Neighbouring installed pumps use default V5 clearance.
 pub fn preview(model: &Model, ghost: &Ghost) -> Result<Visual> {
     preview_with_v5(model, ghost, true)
 }
 
-/// 预览没有读数，线缆与实物使用同一套面板避让设置。
+/// Previews lack readings. Apply the same meter clearance to preview and installed cables.
 pub fn preview_with_v5(model: &Model, ghost: &Ghost, v5: bool) -> Result<Visual> {
     project(model, ghost.pump_reversed, ghost.leads, v5, None)
 }
@@ -139,7 +139,7 @@ fn fittings(model: &Model, reversed: Option<bool>, leads: Leads, v5: bool) -> Re
     let mut out = Visual::default();
     ensure!(
         model.pump_basis.is_some() == reversed.is_some(),
-        "泵向与模型不匹配"
+        "pump direction incompatible with model"
     );
     if let (Some(mut frame), Some(reverse)) = (model.pump_basis, reversed) {
         if reverse {
@@ -148,7 +148,7 @@ fn fittings(model: &Model, reversed: Option<bool>, leads: Leads, v5: bool) -> Re
         }
         arrows(&mut out, frame);
     }
-    // 预览端点也能临时拥有跨格线路。
+    // Preview endpoints can temporarily own cross-cell connections.
     let center = model.junction.unwrap_or(Vec3::splat(0.5));
     for (i, axis) in WIRE_DIRECTIONS.into_iter().enumerate() {
         let bit = 1 << i;
@@ -159,7 +159,7 @@ fn fittings(model: &Model, reversed: Option<bool>, leads: Leads, v5: bool) -> Re
     Ok(out)
 }
 
-// 四面各两层。沿泵壳圆周分带，中心延伸至尾端，两翼从肩部向尖端逐级收窄。
+// Two layers per face around the pump. Extend the centre to the tail and taper both wings to the tip.
 fn arrows(out: &mut Visual, frame: Mat3) {
     let dark = linear([0.055, 0.065, 0.055]);
     let yellow = linear([1., 0.82, 0.24]);
@@ -245,7 +245,10 @@ pub fn markers(trail: &Trail) -> Result<Vec<Part>> {
         let Some(a) = anchor else { continue };
         let center = Vec3::from_array(a.position);
         let normal = Vec3::from_array(a.normal.map(|n| n as f32));
-        ensure!(WIRE_DIRECTIONS.contains(&normal), "路线锚点朝向无效");
+        ensure!(
+            WIRE_DIRECTIONS.contains(&normal),
+            "invalid route anchor orientation"
+        );
         let x = glam::Quat::from_rotation_arc(Vec3::Z, normal) * Vec3::NEG_X;
         let y = normal.cross(x);
         let half = PI / sides as f32;

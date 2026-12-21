@@ -74,7 +74,7 @@ fn capture(
         depth_or_array_layers: 1,
     };
     let target = device.create_texture(&w::TextureDescriptor {
-        label: Some("首页河谷离屏验收"),
+        label: Some("offscreen menu valley validation"),
         size,
         mip_level_count: 1,
         sample_count: 1,
@@ -95,7 +95,7 @@ fn capture(
     faults.check()?;
     let stride = (width * 4).next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = device.create_buffer(&w::BufferDescriptor {
-        label: Some("河谷回读"),
+        label: Some("valley readback"),
         size: stride as u64 * height as u64,
         usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
         mapped_at_creation: false,
@@ -114,7 +114,7 @@ fn capture(
     );
     let submission = river.queue.submit([encoder.finish()]);
     faults.check()?;
-    ensure!(submission.is_some(), "河谷提交被拒");
+    ensure!(submission.is_some(), "valley submission rejected");
     let (tx, rx) = mpsc::channel();
     buffer.slice(..).map_async(w::MapMode::Read, move |r| {
         let _ = tx.send(r);
@@ -174,7 +174,7 @@ fn changed(a: &[u8], b: &[u8], [x, y, right, bottom]: [usize; 4]) -> usize {
 }
 
 #[test]
-#[ignore = "仅限明确放行的 Vulkan 硬件离屏时段"]
+#[ignore = "requires exclusive Vulkan hardware offscreen validation"]
 fn daylight() -> Result<()> {
     use std::io::Write;
     let target = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -202,7 +202,7 @@ fn daylight() -> Result<()> {
                     w::DeviceType::DiscreteGpu | w::DeviceType::IntegratedGpu
                 )
         })
-        .ok_or_else(|| anyhow::anyhow!("未找到指定 Vulkan 硬件 {expected}"))?;
+        .ok_or_else(|| anyhow::anyhow!("requested Vulkan hardware {expected} unavailable"))?;
     writeln!(stats, "{:#?}", adapter.get_info())?;
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
     let faults = Faults::watch(&device);
@@ -212,7 +212,7 @@ fn daylight() -> Result<()> {
     writeln!(stats, "vertices={:?}", river.counts)?;
     let still = capture(&mut river, &faults, FULL, 90., false)?;
     save(&out, "still", FULL, &still)?;
-    // 右罐同一条母线上，塔影内应比上方的暖色受光面更暗、更冷。
+    // On the right tank, the tower shadow should be darker and cooler than the sunlit area directly above.
     let panel = |y: usize| {
         let mut rgb = [0_u32; 3];
         for row in y..y + 10 {
@@ -254,7 +254,7 @@ fn daylight() -> Result<()> {
         ensure!((100..350_000).contains(&total) && water > 10 && plants > 10);
         ensure!(changed(&still, &moving, [800, 0, 975, 320]) == 0);
     }
-    // 分别将指定批次的反射率清零，位置、深度、风和投影不变。
+    // Zero each selected batch's reflectance without changing geometry, depth, wind or projection.
     let mut s = scene();
     let [shore, tower, left, right, end] = s.starts;
     for (name, range, rect) in [
@@ -270,7 +270,7 @@ fn daylight() -> Result<()> {
             v[6..9].fill(0.);
         }
         river.vertices = device.create_buffer_init(&w::util::BufferInitDescriptor {
-            label: Some("可见性对照"),
+            label: Some("visibility reference"),
             contents: bytemuck::cast_slice(&s.mesh.0),
             usage: w::BufferUsages::VERTEX,
         });
@@ -278,11 +278,11 @@ fn daylight() -> Result<()> {
         let check = capture(&mut river, &faults, FULL, 0., false)?;
         let count = changed(&still, &check, rect);
         writeln!(stats, "{name} rect={rect:?} pixels={count}")?;
-        ensure!(count > 10_000, "{name} 可见面积不足");
+        ensure!(count > 10_000, "insufficient visible area for {name}");
         if name == "left" {
             let reflection = changed(&still, &check, [695, 700, 790, 755]);
             writeln!(stats, "left_tank_reflected={reflection}")?;
-            ensure!(reflection > 500, "左罐倒影缺失");
+            ensure!(reflection > 500, "missing left tank reflection");
         }
     }
     drop(river);

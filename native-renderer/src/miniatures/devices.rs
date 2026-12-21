@@ -1,4 +1,4 @@
-//! 设备的携带造型，不处理世界设备的尺寸、连接或运行状态。
+//! Carried representations omit world dimensions, connections and operating state.
 use super::geometry::*;
 use std::f32::consts::TAU;
 
@@ -125,7 +125,7 @@ pub(super) fn generator(m: &mut Mesh) {
 
 pub(super) fn cable(m: &mut Mesh) {
     let jacket = rgb(0x303944);
-    // 线圈沿 Z 堆叠，每圈 16 段，截面六边形。两端反向伸出并露出铜芯。
+    // Stack 16-segment coils along Z with hexagonal cross sections and opposing exposed copper ends.
     for z in [-4., 0., 4.] {
         let point = |i: i32, j: i32| {
             let (s, c) = (TAU * (i % 16) as f32 / 16.).sin_cos();

@@ -1,4 +1,4 @@
-// 与 terrain.wgsl 共用 Surface、相机、天空和输出变换。数组层为木板、石砖、草地、树皮。
+// Share Surface, camera, sky and output transforms with terrain.wgsl. Layers are plank, stone brick, grass and bark.
 @group(1) @binding(0) var colors: texture_2d_array<f32>;
 @group(1) @binding(1) var surfaces: texture_2d_array<f32>;
 @group(1) @binding(2) var grains: texture_2d<f32>;
@@ -30,8 +30,8 @@ fn variation(p: vec3f) -> f32 {
     return 2.0 * mix(noise(p), noise(p*2.03 + vec3f(17.0)), 0.3) - 1.0;
 }
 
-// 每个面沿世界 XZ、ZY 或 XY 正向投影，保留砖缝、横木与竖树皮的方向。
-// 与纹理文件的向下 V 相反，OpenGL 法线的绿色正值指向图像上方。
+// Project each face along positive XZ, ZY or XY to preserve mortar, horizontal wood and vertical bark.
+// Positive OpenGL normal green points up the image, opposite to downward texture V.
 struct Plane {
     uv: vec2f,
     dx: vec2f,
@@ -68,7 +68,7 @@ fn shift(i: f32) -> vec2f {
     return 8.0 * vec2f(cell_hash(vec3f(i,1,0)), cell_hash(vec3f(i,2,0)));
 }
 
-// 两组偏移只作用于采样点，导数始终来自连续投影。颜色、法线、粗糙度同相。
+// Offset only sample coordinates. Take derivatives from the continuous projection and align colour, normal and roughness.
 fn sample_layer(f: Plane, layer: i32, pos: vec3f, landscape: f32) -> Texel {
     if layer == 2 && enabled(2u) {
         let band = noise(pos*0.18)*8.0 + landscape*1.65;
@@ -106,7 +106,7 @@ struct Finish {
     direct_ao: f32,
 }
 
-// 只计算干燥表面，天气层后续可在照明前按朝向和露天掩码调整 Finish。
+// Compute dry surfaces. Weather can adjust Finish by orientation and exposure before lighting.
 fn finish(v: Surface, f: Plane, face: Plane, pos: vec3f, footprint: f32) -> Finish {
     let n = v.normal;
     let p = v.pattern;

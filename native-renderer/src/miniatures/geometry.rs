@@ -82,7 +82,7 @@ impl Mesh {
         }
     }
 
-    /// 十边柱，侧面平滑，端盖硬边。沿局部 Y 拉伸，半径在两横轴相同。
+    /// Ten-sided cylinder with smooth walls and hard caps. Stretch along local Y with equal transverse radii.
     pub fn tube(&mut self, pos: Vec3, diameter: f32, length: f32, color: Vec3, axes: Mat3) {
         let h = axes.y_axis * (0.5 * length);
         let rim = |i| {

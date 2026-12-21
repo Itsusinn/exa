@@ -30,7 +30,7 @@ fn r7_library() {
         );
         bytes += m.name.capacity();
     }
-    // 从 R7 原件按视图偏移独立读取，逐字折叠材质、长度、顶点各通道和三角形。
+    // Read R7 view offsets independently and fold each material, length, vertex channel and triangle.
     let expected = [
         2265124814, 2078732867, 3226696512, 1552457676, 1604975855, 3561799562, 3221774603,
         2629610586, 2032739775, 2346554709, 1417196741, 3842968687, 227937428, 1329357105,

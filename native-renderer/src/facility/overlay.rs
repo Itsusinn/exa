@@ -5,7 +5,7 @@ use exa_native_client::industry::{Anchor, Preview, Request, Route};
 pub struct Overlay {
     pub placement: Option<Ghost>,
     pub route: Option<Trail>,
-    /// 取消时起终点立即消失，仍可有等待回执的请求。
+    /// Cancel hides both endpoints immediately even if an acknowledgement is outstanding.
     pub pending: Option<Request>,
 }
 
@@ -24,7 +24,7 @@ pub struct Trail {
     pub start: Option<Anchor>,
     pub target: Option<Anchor>,
     pub segments: Vec<Segment>,
-    /// R7 用材料是否足够给路线着色。待确认时沿用颜色，不能再次提交。
+    /// R7 colours routes by material availability. Keep the colour while pending and prevent resubmission.
     pub valid: bool,
     pub can_submit: bool,
     pub revision: u64,
@@ -37,7 +37,7 @@ pub struct Segment {
     pub shape: Shape,
 }
 
-// 规划器已经给出接头。只向装配器描述局部管段，没有持久身份或工艺事实。
+// The planner supplies joints. Describe local segments without persistent IDs or process state.
 fn pipe(ends: [u8; 2]) -> Result<Shape> {
     Shape::from_device(&Equipment {
         id: 0,

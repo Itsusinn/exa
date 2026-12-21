@@ -1,4 +1,4 @@
-// 用当前天空和固定日光照亮干燥表面。动态日光、阴影可替换直射，GI 可替换环境漫反射。
+// Light dry surfaces with current sky and fixed sun. Dynamic sunlight and shadows can replace direct light and GI can replace ambient diffuse.
 fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec3f) -> vec3f {
     let n = m.normal;
     let h = (view + light) * inverseSqrt(max(1e-8, dot(view+light,view+light)));
@@ -25,17 +25,17 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
 @fragment fn photo(v: Surface) -> @location(0) vec4f {
     let n = v.normal;
     let eye = camera.eye_srgb.xyz;
-    // 在眼位附近保留纹素精度。每 20 米所有贴图频率都恰好重复整数次。
+    // Preserve texel precision near the eye. All texture frequencies repeat an integer number of times per 20 m.
     let local = v.ray + (eye - floor(eye/20.0)*20.0);
     let dx = dpdx(v.ray);
     let dy = dpdy(v.ray);
     let plane = project_plane(local,n,dx,dy);
-    // client::mesh::block_face 的六个局部 UV 方向，专供暴露边及箱体。
+    // Use the six client::mesh::block_face UV orientations for exposed edges and crates.
     let u = vec3f(-n.z,0,n.x-n.y);
     let b = vec3f(abs(n.y),1.0-abs(n.y),0);
     let face = Plane(v.uv,dpdx(v.uv),dpdy(v.uv),u,b);
     var m = finish(v,plane,face,v.ray+eye,length(abs(dx)+abs(dy)));
-    // 在统一控制流中测量法线方差，压低远处闪烁的镜面亮点。
+    // Measure normal variance in uniform control flow to reduce distant specular shimmer.
     let nx = dpdx(m.normal);
     let ny = dpdy(m.normal);
     let variance = min(dot(nx,nx)+dot(ny,ny),0.18);

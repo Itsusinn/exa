@@ -1,4 +1,4 @@
-//! 沿用 menu_landscape.gd 的山脊、岸线和植被尺度。种子只影响装饰。
+//! Match ridge, shoreline and vegetation scale in menu_landscape.gd. The seed controls decoration only.
 use super::mesh::{paint, radial, Mesh};
 use glam::{vec3, Vec3};
 use std::f32::consts::TAU;
@@ -24,7 +24,7 @@ impl Scatter {
             let c = paint(if i < 3 { 0x27463a } else { 0x406248 }, 4).tint(shade);
             mesh.block(at, vec3(span, height * 0.18, span * 0.64), c);
             mesh.block(at, vec3(span * 0.64, height * 0.17, span), c);
-            // 枝梢打破方块轮廓，远林只保留树冠体积。
+            // Twig tips break up the block silhouette. Distant trees retain only crown volumes.
             if base.z > -10. {
                 for j in 0..28 {
                     let d = radial(j as f32 * 2.399963 + i as f32);
@@ -41,7 +41,7 @@ impl Scatter {
                 }
             }
             if base.z > 0. {
-                // 近松的枝簇从树冠内部伸出，每簇有一条主枝和两组侧枝。
+                // Each nearby pine cluster grows from inside the crown with one main and two lateral branches.
                 for j in 0..110 {
                     let d = radial(j as f32 * 2.399963);
                     let root = at + d * span * 0.39 + Vec3::Y * height * self.range(-0.08, 0.07);
@@ -77,7 +77,7 @@ impl Scatter {
         }
         if index.is_multiple_of(13) {
             let bud = base + Vec3::Y * scale * 0.46;
-            // 花茎和花心固定，花瓣沿外缘轻摆。
+            // Keep stems and centres fixed while outer petals sway.
             mesh.block(
                 base.lerp(bud, 0.5),
                 vec3(0.013, 0.46 * scale, 0.013),

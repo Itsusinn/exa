@@ -1,4 +1,4 @@
-//! 只登记有造型的 ID。每个槽位最多持有一份 CPU 网格，不为未知字符串分配槽位。
+//! Register modelled IDs only. Cache at most one CPU mesh per slot and never allocate for unknown strings.
 use super::{
     devices, goods, scenery, tools, vehicle, Key, Material, Mesh, Model, Pose, MATTE, METAL,
 };

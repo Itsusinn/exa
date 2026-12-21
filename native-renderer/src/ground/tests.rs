@@ -97,7 +97,7 @@ fn threshold_both_directions_and_disappearance_across_layouts() {
     verify(&cache, &data[1..]);
     assert_eq!(cache.batches().count(), 3);
     let Drops::Patch(patches) = cache.changes_since(Some(before)).drops else {
-        panic!("应撤掉绷带批");
+        panic!("bandage batch should be removed");
     };
     assert_eq!(patches.len(), 1);
     assert_eq!((patches[0].kind.as_str(), patches[0].len), (BANDAGE, 0));
@@ -113,7 +113,7 @@ fn threshold_both_directions_and_disappearance_across_layouts() {
     w.inline(&data[2..]);
     assert_eq!(cache.update(&w.frame()), Work::default());
 
-    // 同一连接禁止插入，反向切档用新来源，相同 ID 改坐标。
+    // A connection cannot insert rows. Switch sources for reverse changes and move the same ID.
     for n in [1025, 1026] {
         let mut next = World::new(n as u64, 1);
         data[0].position[0] += 1.;
@@ -156,7 +156,7 @@ fn patch_replay_empty_delta_and_skipped_versions() {
         (2000, 0, ids.len())
     );
     let Drops::Patch(edits) = cache.changes_since(Some(first)).drops else {
-        panic!("应只交接发生移除的槽位");
+        panic!("update only slots affected by removals");
     };
     for edit in edits {
         let batch = replica.get_mut(&edit.kind).unwrap();

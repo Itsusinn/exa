@@ -1,4 +1,4 @@
-//! 照片地表只替换不透明通道。CPU 贴图可留给下一台设备，GPU 资源随 Renderer 释放。
+//! Photo materials replace only the opaque pass. Retain CPU textures for reuse and release GPU resources with Renderer.
 use super::{pipeline::Pipelines, Renderer};
 use crate::materials::Maps;
 use anyhow::{ensure, Result};
@@ -10,7 +10,7 @@ mod tests;
 const SIDE: u32 = 1024;
 const GRAIN: u32 = 512;
 
-/// 同机位比较用。关闭 enabled 会完全切回安装前的程序材质。
+/// Disable for same-view comparison with the original procedural materials.
 #[derive(Clone, Copy, Debug)]
 pub struct MaterialOptions {
     pub enabled: bool,
@@ -43,7 +43,7 @@ impl Default for MaterialOptions {
 }
 
 impl MaterialOptions {
-    // 和 surface.wgsl 的开关顺序一致，随相机一次写入。
+    // Match surface.wgsl switch order and write together with the camera.
     pub(super) fn bits(self) -> u32 {
         [
             self.normals,
@@ -82,7 +82,7 @@ impl State {
 }
 
 impl Renderer {
-    /// 首次安装前验证全部层。重复调用返回 false，不重复排队。下一次提交即可采样。
+    /// Validate every layer before installation. Duplicate calls return false without queueing. Sample on the next submission.
     pub fn install_materials(&mut self, maps: &Maps) -> Result<bool> {
         self.faults.check()?;
         if self.materials_ready() {
@@ -95,7 +95,7 @@ impl Renderer {
         Ok(true)
     }
 
-    /// 表示本设备已有可绑定的资源。设备错误仍通过 Faults 检查。
+    /// Indicates bindable resources on this device. Check device errors via Faults.
     pub fn materials_ready(&self) -> bool {
         self.material.group.is_some()
     }
@@ -114,10 +114,19 @@ fn validate(maps: &Maps) -> Result<()> {
             })
     }
     for (i, (color, surface)) in maps.color.iter().zip(&maps.surface).enumerate() {
-        ensure!(chain(SIDE, color), "地表颜色第 {i} 层尺寸异常");
-        ensure!(chain(SIDE, surface), "地表法线第 {i} 层尺寸异常");
+        ensure!(
+            chain(SIDE, color),
+            "invalid dimensions for surface colour layer {i}"
+        );
+        ensure!(
+            chain(SIDE, surface),
+            "invalid dimensions for surface normal layer {i}"
+        );
     }
-    ensure!(chain(GRAIN, &maps.granular), "颗粒法线尺寸异常");
+    ensure!(
+        chain(GRAIN, &maps.granular),
+        "invalid grain normal dimensions"
+    );
     Ok(())
 }
 
@@ -134,7 +143,7 @@ pub(super) fn layout(device: &w::Device) -> w::BindGroupLayout {
         multisampled: false,
     };
     device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
-        label: Some("地表照片"),
+        label: Some("photo surfaces"),
         entries: &[
             entry(0, texture(w::TextureViewDimension::D2Array)),
             entry(1, texture(w::TextureViewDimension::D2Array)),
@@ -147,7 +156,7 @@ pub(super) fn layout(device: &w::Device) -> w::BindGroupLayout {
 fn upload(r: &Renderer, maps: &Maps) -> Result<w::BindGroup> {
     let array = |layers: &[Vec<Vec<u8>>], side: u32, format| -> Result<w::TextureView> {
         let texture = r.device.create_texture(&w::TextureDescriptor {
-            label: Some("地表 mip 链"),
+            label: Some("surface mip chain"),
             size: w::Extent3d {
                 width: side,
                 height: side,
@@ -195,7 +204,7 @@ fn upload(r: &Renderer, maps: &Maps) -> Result<w::BindGroup> {
         w::TextureFormat::Rgba8Unorm,
     )?;
     let sampler = r.device.create_sampler(&w::SamplerDescriptor {
-        label: Some("地表重复采样"),
+        label: Some("repeating surface sampler"),
         address_mode_u: w::AddressMode::Repeat,
         address_mode_v: w::AddressMode::Repeat,
         min_filter: w::FilterMode::Linear,
@@ -209,7 +218,7 @@ fn upload(r: &Renderer, maps: &Maps) -> Result<w::BindGroup> {
         resource: w::BindingResource::TextureView(texture),
     };
     Ok(r.device.create_bind_group(&w::BindGroupDescriptor {
-        label: Some("地表照片"),
+        label: Some("photo surfaces"),
         layout: &r.pipelines.photo.get_bind_group_layout(1),
         entries: &[
             view(0, &color),

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 mod guides;
 
-// 分开传世界原点和局部偏移，先减相机再加螺栓等毫米级细节。
+// Separate origin and offset to subtract the camera before adding millimetre details.
 pub(super) type Row = [[f32; 4]; 9];
 type Owner = (u64, Option<Group>);
 const GROUPS: [Group; 3] = [Group::Arrow, Group::Wire, Group::Instrument];
@@ -66,7 +66,7 @@ impl Layer {
 
     fn prune(&mut self) {
         self.batches.retain(|_, b| !b.rows.is_empty());
-        // 切换画质重建后仍保持透明混合顺序，轮廓线最后绘制。
+        // Preserve alpha blend order across quality changes and draw outlines last.
         self.order.clear();
         self.order.extend(self.batches.keys().copied());
         self.order.sort_unstable_by_key(|&key| match key {
@@ -137,7 +137,7 @@ fn body(
                 color[3] = 0.62;
             }
             let mut r = transform(at, i.offset, i.basis, i.normal_matrix, color);
-            // 原版只给这六种表面添加纹理，瓷面等保留原件参数。
+            // Only the six original surfaces receive textures. Keep exported parameters for porcelain and others.
             r[1][3] = match (s.name, v5) {
                 ("Brushed_stainless" | "Brushed stainless", true) => 1.,
                 ("Safety_brass" | "Safety brass", true) => 2.,
@@ -207,8 +207,8 @@ impl Scene {
         stats: &mut EquipmentUploads,
     ) -> Result<bool> {
         stats.devices = f.devices().len();
-        ensure!(stats.devices <= MAX_EQUIPMENT, "设备数超限");
-        // 同一 Shape 的细节、表盘与预览线缆必须一起换代。
+        ensure!(stats.devices <= MAX_EQUIPMENT, "too many devices");
+        // Update details, meters and preview cables together for each Shape.
         if self.installed.is_some_and(|(_, old)| old != v5) {
             *self = Self::default();
         }
@@ -242,14 +242,20 @@ impl Scene {
         }
         stats.devices_changed = updates.len();
         for (id, rebuild) in updates {
-            let i = f.devices().get(&id).context("设备补丁缺少实例")?;
+            let i = f
+                .devices()
+                .get(&id)
+                .context("device patch missing instance")?;
             let at = origin(i.origin);
             if rebuild {
                 let m = self.model(lib, &i.shape, v5, stats)?;
                 self.solid.set((id, None), body(lib, &m, at, v5, None)?);
                 self.active.insert(id, m);
             }
-            let m = self.active.get(&id).context("设备补丁缺少原模型")?;
+            let m = self
+                .active
+                .get(&id)
+                .context("device patch missing original model")?;
             let visual = fittings::device(m, i, v5)?;
             for group in GROUPS {
                 let rows = visual
@@ -298,7 +304,7 @@ impl Scene {
             self.ghosts.push(m);
         }
         if let Some(t) = &o.route {
-            ensure!(t.segments.len() <= 32, "管道预览超限");
+            ensure!(t.segments.len() <= 32, "pipe preview too large");
             for s in &t.segments {
                 let m = self.model(lib, &s.shape, v5, stats)?;
                 rows.extend(body(lib, &m, origin(s.origin), v5, Some(t.valid))?);

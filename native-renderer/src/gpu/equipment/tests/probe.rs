@@ -72,7 +72,7 @@ impl Probe {
                     && i.name == name
                     && i.device_type == w::DeviceType::DiscreteGpu
             })
-            .context("未找到指定的 Vulkan 硬件")?;
+            .context("requested Vulkan hardware unavailable")?;
         eprintln!("out={out:?} {:?}", adapter.get_info());
         fs::write(
             out.join("adapter.txt"),
@@ -91,7 +91,7 @@ impl Probe {
         let r = &self.renderer;
         r.faults.check()?;
         let buffer = r.device.create_buffer(&w::BufferDescriptor {
-            label: Some("工业实例核对"),
+            label: Some("industrial instance validation"),
             size: bytes,
             usage: B::COPY_DST | B::MAP_READ,
             mapped_at_creation: false,
@@ -195,7 +195,7 @@ impl Probe {
                 })?;
                 fs::write(self.out.join(format!("{name}-{layer}-{i}.bin")), &raw)?;
                 eprintln!("{name}-{layer}-{i} {mesh:?} rows={}", batch.rows.len());
-                ensure!(raw == expected, "显存实例不一致 {mesh:?}");
+                ensure!(raw == expected, "GPU instance mismatch {mesh:?}");
             }
         }
         Ok(())

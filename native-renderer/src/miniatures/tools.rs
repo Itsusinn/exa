@@ -1,4 +1,4 @@
-//! 工具始终以握点为原点。石刃与锤头使用独立平面法线，保留缺口和棱线。
+//! Anchor tools at the grip. Separate flat normals preserve notches and ridges on stone blades and hammer heads.
 use super::geometry::*;
 
 pub(super) fn crowbar(m: &mut Mesh) {

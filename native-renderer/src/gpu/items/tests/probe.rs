@@ -58,7 +58,7 @@ impl Probe {
                     && i.name == name
                     && i.device_type == w::DeviceType::DiscreteGpu
             })
-            .context("未找到指定的 Vulkan 硬件")?;
+            .context("requested Vulkan hardware unavailable")?;
         eprintln!("out={out:?} {:?}", adapter.get_info());
         fs::write(
             out.join("adapter.txt"),
@@ -83,7 +83,7 @@ impl Probe {
         let r = &self.renderer;
         r.faults.check()?;
         let buffer = r.device.create_buffer(&w::BufferDescriptor {
-            label: Some("物件核对"),
+            label: Some("item validation"),
             size: bytes,
             usage: B::COPY_DST | B::MAP_READ,
             mapped_at_creation: false,
@@ -109,7 +109,7 @@ impl Probe {
         Ok(data)
     }
 
-    // 直接核对设备中每一条有效行，顺序和坐标位模式来自 Ground，不依赖上传端镜像。
+    // Check every live GPU row directly against Ground order and coordinate bits without the upload mirror.
     pub fn audit(&self, name: &str, g: &Ground) -> Result<()> {
         let cache = &self.renderer.items.cache;
         let mut groups = Vec::<(&str, Vec<([f32; 3], u64)>)>::new();
@@ -161,7 +161,10 @@ impl Probe {
                     "ID {key}:{slot}"
                 );
                 for (&word, c) in r[..12].as_chunks::<4>().0.iter().zip(position) {
-                    ensure!(u32::from_le_bytes(word) == c.to_bits(), "坐标 {key}:{slot}");
+                    ensure!(
+                        u32::from_le_bytes(word) == c.to_bits(),
+                        "position {key}:{slot}"
+                    );
                 }
             }
         }

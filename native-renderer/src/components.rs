@@ -1,4 +1,4 @@
-//! R7 工业部件。只解码随程序内嵌的 Blender 原件，不接受外部路径。
+//! Decode only the embedded R7 industrial parts exported by Blender. External paths are unsupported.
 mod decode;
 mod schema;
 #[cfg(test)]
@@ -6,7 +6,7 @@ mod tests;
 
 const SOURCE: &[u8] = include_bytes!("../../godot/assets/industry/chemical_equipment.glb");
 
-// 节点顺序、各表面材质及缺少 UV 的车削件均属于原件约定。
+// The asset contract includes node order, per-surface materials and missing UVs on turned parts.
 const NODES: [(&str, &[usize]); 15] = [
     ("condenser", &[0, 1, 2]),
     ("dished_head", &[0]),
@@ -41,7 +41,7 @@ pub struct Library {
 }
 
 impl Library {
-    /// 宿主加载一次，工作线程可共享 Arc<Library>。
+    /// Load once on the host and share Arc<Library> across worker threads.
     pub fn load() -> anyhow::Result<Self> {
         decode::read(SOURCE)
     }
@@ -65,7 +65,7 @@ pub struct Component {
 pub struct Part {
     pub material: usize,
     pub vertices: Vec<Vertex>,
-    /// glTF 原始逆时针三角形，索引相对于本表面。
+    /// Original counterclockwise glTF triangles with surface-relative indices.
     pub indices: Vec<u32>,
 }
 
@@ -79,7 +79,7 @@ pub struct Vertex {
 #[derive(Debug)]
 pub struct Material {
     pub name: String,
-    /// 线性 RGBA。
+    /// Linear RGBA.
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,

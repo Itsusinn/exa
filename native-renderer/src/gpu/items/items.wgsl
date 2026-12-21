@@ -24,9 +24,9 @@ fn turn(v: vec3f, c: f32, s: f32) -> vec3f {
     @location(4) pattern: f32, @location(5) origin: vec3f,
     @location(6) identity: vec2u) -> Surface {
     var local = (params.local * vec4f(p, 1)).xyz;
-    // ground_local 只使用均匀正缩放。方向向量不受中心偏移和浮动影响。
+    // ground_local uses positive uniform scale. Centre offsets and bobbing leave directions unchanged.
     var normal = normalize((params.local * vec4f(n, 0)).xyz);
-    // 批绘同相，只有单件需要在模型中心抵消出生时已有的转角和浮动。
+    // Batches share one phase. Cancel initial rotation and bobbing around the model centre only for single items.
     if params.finish.w > 0.5 && identity.y != 0u {
         let birth = bitcast<f32>(identity.y);
         let now = params.finish.z;

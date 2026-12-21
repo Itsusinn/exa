@@ -3,7 +3,9 @@ use anyhow::{ensure, Context, Result};
 use glam::Vec3;
 
 fn word(input: &mut &[u8]) -> Result<usize> {
-    let (bytes, rest) = input.split_first_chunk::<4>().context("缺少 GLB 字段")?;
+    let (bytes, rest) = input
+        .split_first_chunk::<4>()
+        .context("missing GLB field")?;
     *input = rest;
     Ok(u32::from_le_bytes(*bytes) as usize)
 }
@@ -12,9 +14,9 @@ fn chunk<'a>(input: &mut &'a [u8], tag: usize) -> Result<&'a [u8]> {
     let size = word(input)?;
     ensure!(
         word(input)? == tag && size.is_multiple_of(4),
-        "GLB 分块类型或对齐错误"
+        "invalid GLB chunk type or alignment"
     );
-    input.split_off(..size).context("GLB 分块截断")
+    input.split_off(..size).context("truncated GLB chunk")
 }
 
 pub(super) fn read(mut input: &[u8]) -> Result<Library> {
@@ -24,12 +26,13 @@ pub(super) fn read(mut input: &[u8]) -> Result<Library> {
             && word(&mut input)? == 0x46546c67
             && word(&mut input)? == 2
             && word(&mut input)? == size,
-        "工业模型需为完整 GLB 2"
+        "expected a complete GLB 2 industrial model"
     );
     let json = chunk(&mut input, 0x4e4f534a)?;
     let bin = chunk(&mut input, 0x004e4942)?;
     ensure!(input.is_empty() && json.len() <= 32768);
-    let doc: Document = serde_json::from_slice(json).context("不支持的工业模型布局")?;
+    let doc: Document =
+        serde_json::from_slice(json).context("unsupported industrial model layout")?;
     ensure!(
         doc.asset.version == "2.0"
             && !doc.asset.generator.is_empty()
@@ -62,7 +65,10 @@ pub(super) fn read(mut input: &[u8]) -> Result<Library> {
             coat.clearcoat_factor.unwrap_or(0.),
             coat.clearcoat_roughness_factor,
         ]) {
-            ensure!((0.0..=1.0).contains(&value), "材质 {name} 参数越界");
+            ensure!(
+                (0.0..=1.0).contains(&value),
+                "material {name} parameters out of range"
+            );
         }
         materials.push(Material {
             name: finish.name,
@@ -96,7 +102,7 @@ pub(super) fn read(mut input: &[u8]) -> Result<Library> {
             parts.push(
                 streams
                     .part(primitive)
-                    .with_context(|| format!("部件 {name} 材质 {material}"))?,
+                    .with_context(|| format!("part {name} material {material}"))?,
             );
         }
         components.push(Component {
@@ -111,7 +117,7 @@ pub(super) fn read(mut input: &[u8]) -> Result<Library> {
     })
 }
 
-// 原件按图元顺序紧密排列，每段只读一次。先验证实际切片再分配输出。
+// Primitives are tightly packed in order. Validate each slice before allocating output and read it once.
 struct Streams<'a> {
     views: &'a [View],
     accessors: &'a [Accessor],
@@ -122,8 +128,8 @@ struct Streams<'a> {
 
 impl<'a> Streams<'a> {
     fn take(&mut self, id: usize, kind: &str, width: usize) -> Result<&'a [u8]> {
-        let a = self.accessors.get(id).context("访问器越界")?;
-        let v = self.views.get(id).context("缓冲视图越界")?;
+        let a = self.accessors.get(id).context("accessor out of bounds")?;
+        let v = self.views.get(id).context("buffer view out of bounds")?;
         let (ty, target) = if kind == "SCALAR" {
             (5123, 34963)
         } else {
@@ -146,8 +152,8 @@ impl<'a> Streams<'a> {
         let end = self
             .offset
             .checked_add(v.byte_length)
-            .context("缓冲区长度溢出")?;
-        let data = self.bin.get(self.offset..end).context("缓冲区截断")?;
+            .context("buffer length overflow")?;
+        let data = self.bin.get(self.offset..end).context("truncated buffer")?;
         self.offset = end;
         self.next += 1;
         Ok(data)
@@ -198,12 +204,12 @@ impl<'a> Streams<'a> {
         let bounds = &self.accessors[a.position];
         ensure!(
             bounds.min == Some(min.to_array()) && bounds.max == Some(max.to_array()),
-            "位置包围盒不匹配"
+            "position bounds mismatch"
         );
         let mut indices = Vec::with_capacity(triangles.len() / 2);
         for pair in triangles.as_chunks::<2>().0 {
             let index = u16::from_le_bytes(*pair);
-            ensure!(usize::from(index) < count, "三角形索引越界");
+            ensure!(usize::from(index) < count, "triangle index out of bounds");
             indices.push(u32::from(index));
         }
         Ok(Part {

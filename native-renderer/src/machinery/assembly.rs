@@ -159,7 +159,7 @@ impl Builder<'_> {
             K::Tank | K::Vessel => Marine,
             K::Column | K::RefluxColumn => *[Brass, Marine, Warm, Cool, Warm]
                 .get(usize::from(p.id))
-                .context("未知塔口")?,
+                .context("unknown column port")?,
             K::Condenser | K::Reboiler if p.circuit != 1 => Marine,
             K::Reboiler => Warm,
             _ if p.circuit == 1 => Cool,
@@ -220,8 +220,8 @@ impl Builder<'_> {
                     None,
                 )?;
             }
-            // 进料环以实际端口为准，装饰板环不决定进料位置。
-            let feed = s.ports.first().context("缺少进料口")?.position();
+            // Place the feed ring at the real port independently of decorative tray rings.
+            let feed = s.ports.first().context("missing feed port")?.position();
             self.part(
                 "shell_band",
                 origin + Y * (feed.y - 0.035),

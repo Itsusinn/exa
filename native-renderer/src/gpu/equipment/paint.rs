@@ -34,7 +34,7 @@ impl Painter {
             }],
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
-            label: Some("设备相机"),
+            label: Some("device camera"),
             size: 96,
             usage: B::UNIFORM | B::COPY_DST,
             mapped_at_creation: false,
@@ -54,9 +54,9 @@ impl Painter {
         let make = |solid: bool| {
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(if solid {
-                    "工业设备"
+                    "industrial equipment"
                 } else {
-                    "建造预览"
+                    "placement preview"
                 }),
                 layout: Some(&layout),
                 vertex: w::VertexState {
@@ -144,7 +144,7 @@ impl Painter {
                     let data: Vec<_> = vertices.iter().map(|v| [v.position, v.normal]).collect();
                     let create = |usage, contents| {
                         device.create_buffer_init(&w::util::BufferInitDescriptor {
-                            label: Some("共享工业部件"),
+                            label: Some("shared industrial parts"),
                             contents,
                             usage,
                         })
@@ -165,9 +165,12 @@ impl Painter {
                     .is_none_or(|b| b.size() < len as u64 * stride);
                 if grow {
                     let size = len.next_power_of_two() as u64 * stride;
-                    ensure!(size <= device.limits().max_buffer_size, "设备实例批次过大");
+                    ensure!(
+                        size <= device.limits().max_buffer_size,
+                        "device instance batch too large"
+                    );
                     batch.buffer = Some(device.create_buffer(&w::BufferDescriptor {
-                        label: Some("工业部件实例"),
+                        label: Some("industrial part instances"),
                         size,
                         usage: B::VERTEX | B::COPY_DST | B::COPY_SRC,
                         mapped_at_creation: false,

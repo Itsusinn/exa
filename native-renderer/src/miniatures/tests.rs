@@ -1,4 +1,4 @@
-//! 对照 item_visual_v6.gd 的几何、握持与掉落断言。这里没有相机、动作或像素回读。
+//! Compare geometry, grip and drops with item_visual_v6.gd without camera, animation or pixel readback.
 use super::*;
 use exa_protocol::ItemKind;
 use std::ptr;
@@ -31,9 +31,17 @@ fn validate(m: &Model) {
         });
         let [a, b, c] = vertices.map(|v| Vec3::from(v.position));
         let normal = (b - a).cross(c - a);
-        assert!(normal.length_squared() > 1e-16, "{:?} 退化面", m.key);
+        assert!(
+            normal.length_squared() > 1e-16,
+            "{:?} degenerate face",
+            m.key
+        );
         for v in vertices {
-            assert!(normal.dot(v.normal.into()) > 0., "{:?} 反向面", m.key);
+            assert!(
+                normal.dot(v.normal.into()) > 0.,
+                "{:?} reversed face",
+                m.key
+            );
         }
     }
     assert!(used.into_iter().all(|x| x));
@@ -44,7 +52,7 @@ fn validate(m: &Model) {
 
 #[test]
 fn registered_items_have_distinct_bounded_meshes_and_two_finishes() {
-    // 与 Ground 测试共用正式离线目录源，不另写一份 ID 白名单。
+    // Share the offline catalogue with Ground tests to avoid duplicating the ID list.
     let mut session = exa_client::session::Session::default();
     session.load_demo();
     let registry = session.model.item_registry.as_ref().unwrap();
@@ -54,14 +62,14 @@ fn registered_items_have_distinct_bounded_meshes_and_two_finishes() {
         let id = d.id.as_str();
         let m = model(id);
         let Key::Item(key) = m.key else {
-            panic!("缺少 {id}")
+            panic!("missing {id}")
         };
         assert_eq!(key, id);
         validate(m);
         for other in &seen {
             assert!(
                 m.vertices != other.vertices || m.indices != other.indices,
-                "{id} 与 {:?} 重复",
+                "{id} duplicates {:?}",
                 other.key
             );
             if id.starts_with("exa:vehicle/")
@@ -169,7 +177,7 @@ fn tools_keep_their_handle_origin_and_working_end() {
     assert!(hammer.max.x - hammer.min.x > 0.45);
 }
 
-// 检查每种构造的部件数，防止仅改颜色就通过目录检查。
+// Check part counts per construction so a colour change alone cannot satisfy catalogue tests.
 #[test]
 fn profiles_preserve_parts_and_openings() {
     for (id, boxes, tubes, facets) in [
@@ -319,7 +327,7 @@ fn ground_switches_layout_without_multiplying_meshes_or_moving_bags() {
     use exa_native_client::{Flow, Frame, Host};
     use exa_protocol::{frontier::ground::MAX_ITEMS, GroundItem3d, RemainsView, SurvivalSnapshot};
 
-    // 在内存中扩展漫游帧，单独核对绘制端消费的三种数据，不经过网络。
+    // Extend a roaming frame in memory and check the three renderer inputs without networking.
     let host = Host::default();
     let mut session = exa_client::session::Session::default();
     session.load_demo();

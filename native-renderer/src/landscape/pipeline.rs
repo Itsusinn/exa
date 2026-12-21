@@ -14,7 +14,7 @@ pub(super) fn attachment(
     }
     device
         .create_texture(&w::TextureDescriptor {
-            label: Some("河谷附件"),
+            label: Some("valley attachments"),
             size: w::Extent3d {
                 width,
                 height,
@@ -158,7 +158,7 @@ pub(super) fn bindings(
         });
     }
     device.create_bind_group(&w::BindGroupDescriptor {
-        label: Some("河谷光照"),
+        label: Some("valley lighting"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
     })

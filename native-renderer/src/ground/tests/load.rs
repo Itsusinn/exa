@@ -1,15 +1,15 @@
-//! 两个用例各自用全新 release 测试进程。仅计 CPU 投影，排除协议、夹具和核验。
+//! Run each case in a fresh release test process. Time CPU projection excluding protocol, setup and validation.
 use super::*;
 use std::{hint::black_box, time::Instant};
 
 #[test]
-#[ignore = "单独运行普通 release CPU 负载"]
+#[ignore = "run the release CPU workload in isolation"]
 fn coincident() {
     run(false);
 }
 
 #[test]
-#[ignore = "单独运行普通 release CPU 负载"]
+#[ignore = "run the release CPU workload in isolation"]
 fn scattered() {
     run(true);
 }
@@ -55,7 +55,7 @@ fn run(mixed: bool) {
         let diff = black_box(cache.changes_since(Some(uploaded)));
         elapsed.push(start.elapsed());
         let Drops::Patch(edits) = diff.drops else {
-            panic!("移除必须增量交接");
+            panic!("removal requires an incremental update");
         };
         assert_eq!((edits.len(), work.removed, work.built), (1, 1, 0));
         assert!(cache.get(row.id).is_none());
@@ -64,7 +64,7 @@ fn run(mixed: bool) {
         uploaded = cache.revision();
     }
     let after = verify(&cache, &data[STEPS..]);
-    // 固定夹具的源序 ID、坐标位模式和外观键摘要。计时不参与判定。
+    // Fix the digest of source-ordered IDs, coordinate bits and appearance keys. Timing does not affect the verdict.
     let expected = if mixed {
         (0x974a_1e92_c36d_dc48, 0xfc5c_9915_3bc6_781a)
     } else {

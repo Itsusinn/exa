@@ -14,7 +14,7 @@ pub struct Surface<'a, B> {
     pub water: Range<u32>,
 }
 
-/// 一份缓存对应一个控制器和一台设备。空结果也占有票据。
+/// One cache per controller and device. Empty results still hold tickets.
 pub struct Terrain<B> {
     resident: BTreeMap<Ticket, Packet<B>>,
     visible: Vec<(Ticket, bool)>,
@@ -61,7 +61,7 @@ impl<B> Terrain<B> {
         game.terrain_device_lost();
     }
 
-    /// write 只在完整非空票据上调用一次，返回可随本帧使用的缓冲。
+    /// Call write once per complete nonempty ticket and return a buffer usable this frame.
     pub fn update<'a>(
         &mut self,
         game: &'a mut Controller,
@@ -108,7 +108,7 @@ impl<B> Terrain<B> {
     ) -> Result<()> {
         if let Geometry::Anchors(groups) = data {
             let Some(p) = self.resident.get_mut(&ticket) else {
-                anyhow::bail!("锚点对应的资源已失效");
+                anyhow::bail!("anchor resource expired");
             };
             p.anchors.clone_from(groups);
         } else {
@@ -123,11 +123,11 @@ impl<B> Terrain<B> {
         mut pending: BTreeMap<Ticket, Packet<B>>,
         visible: impl IntoIterator<Item = (Ticket, usize, bool)>,
     ) -> Result<()> {
-        // 改签和撤销仅作用于调度器的待交接数据。未获 installed 的本帧结果
-        // 随 pending 销毁，不能把旧缓冲改名交给新票据。
+        // Retag and revoke only pending scheduler data. Drop uninstalled results with pending
+        // and never relabel an old buffer for a new ticket.
         for &t in &changes.installed {
             let Some(packet) = pending.remove(&t) else {
-                anyhow::bail!("票据未上传 {t:?}");
+                anyhow::bail!("ticket not uploaded {t:?}");
             };
             self.resident.insert(t, packet);
         }
@@ -136,11 +136,11 @@ impl<B> Terrain<B> {
             ensure!(
                 !changes.released.contains(&ticket)
                     && self.resident.get(&ticket).map(|p| p.count as usize) == Some(count),
-                "可见票据与缓存不一致 {ticket:?}"
+                "visible ticket differs from cache {ticket:?}"
             );
             self.visible.push((ticket, anchors));
         }
-        // 包括卸载后仍可见的回退段及隐藏的父层，只按明确释放回收。
+        // Keep visible fallback sections and hidden parents until explicit release.
         for t in &changes.released {
             self.resident.remove(t);
         }

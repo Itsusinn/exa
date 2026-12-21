@@ -36,7 +36,7 @@ impl Panel<'_> {
     fn track(&mut self, y: f32, color: u32, fraction: f64) {
         self.block(v(0., y, 0.0012), v(0.30, 0.012, 0.001), STEEL);
         let width = 0.30 * fraction as f32;
-        // 极小非零读数保留文字，避免生成不可逆的缩放矩阵。
+        // Keep tiny readings as text to avoid singular scaling matrices.
         if width >= f32::EPSILON {
             self.block(
                 v((width - 0.30) * 0.5, y, 0.0024),
@@ -73,7 +73,7 @@ impl Panel<'_> {
         let mut ratio = 0.;
         let value = if let Some(pa) = r.pressure_pa {
             let kpa = pa / 1000.;
-            // 只为显示选量程，不能解释为设计压力。
+            // This scale is for display only and conveys no design pressure.
             let mut ceiling = 100.;
             while ceiling < kpa {
                 ceiling *= 2.;
@@ -142,7 +142,7 @@ pub(super) fn draw(out: &mut Visual, m: &Mount, d: &Equipment, r: Instruments<'_
         K::HeatExchanger => "E  双流换热器",
         K::Condenser => "C  冷凝器",
         K::Reboiler => "RB  再沸器",
-        _ => anyhow::bail!("设备与表座不匹配"),
+        _ => anyhow::bail!("device does not match meter mount"),
     };
     let mut p = Panel { out, m };
     let reach = m.shoe_depth;

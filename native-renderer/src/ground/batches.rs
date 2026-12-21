@@ -7,7 +7,7 @@ pub struct Batch {
     pub instances: Vec<Instance>,
 }
 
-/// 顺序消费。若有补位先写 index，再截到 len，零长度立即撤批。
+/// Apply in order. Write any moved row at index before truncating to len and retire empty batches immediately.
 #[derive(Debug, PartialEq)]
 pub struct Patch {
     pub kind: String,
@@ -20,7 +20,7 @@ pub struct Patch {
 pub(super) struct Groups {
     order: Vec<u32>,
     slots: HashMap<u32, (usize, usize)>,
-    // 按外观首次出现的顺序分配。空批释放实例，保留编号以免改写其他批的索引。
+    // Allocate by first appearance. Release empty batches but retain IDs to avoid renumbering other batches.
     batches: Vec<Batch>,
 }
 
@@ -78,8 +78,8 @@ impl Groups {
         count > INLINE_LIMIT && (1..=MAX_REMOVED).contains(&self.len().saturating_sub(count))
     }
 
-    // 协议 37 保证同一来源只能按原序删行，消费端可能跳过若干拍。
-    // 线性比对一次 ID，不访问幸存行的名称和目录。仅批内存储用末行补位。
+    // Protocol 37 only allows ordered deletion within a source. Consumers may skip ticks.
+    // Compare IDs in one pass without reading survivor names or catalogue entries. Swap only within batch storage.
     pub fn remove_missing(&mut self, rows: &[GroundItem3d], patches: &mut Vec<Patch>) {
         let mut next = 0;
         self.order.retain(|&id| {

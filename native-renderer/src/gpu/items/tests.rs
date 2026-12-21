@@ -15,7 +15,10 @@ struct Memory {
 impl Memory {
     fn attempt(&self) -> Result<()> {
         self.calls.set(self.calls.get() + 1);
-        ensure!(self.calls.get() != self.fail_at, "模拟交接中断");
+        ensure!(
+            self.calls.get() != self.fail_at,
+            "simulated handoff interruption"
+        );
         Ok(())
     }
 }
@@ -204,7 +207,7 @@ fn damaged_mapping_and_partial_writes_force_full_retry() -> Result<()> {
             }
             4 => first.model = crate::miniatures::remains(),
             5 => mem.fail_at = 2,
-            _ => mem.fail_at = 3, // 两批补位成功，遗物失败。
+            _ => mem.fail_at = 3, // Both batch moves succeed before the remains update fails.
         }
         assert!(cache.sync(&g, true, 0., &mem).is_err());
         assert_eq!(cache.batches().count(), 0);

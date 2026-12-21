@@ -1,6 +1,6 @@
-//! R7 工业设备局部装配。右手系、Y 向上、单位米，原点为设备占地最小角。
-//! 调用方按 (Shape, V5) 缓存 Model，按 (Mesh, Finish) 分批，再加设备世界平移。
-//! Bounds 仅包围静态画面，不能用于碰撞或选取。
+//! R7 industrial assemblies use right-handed Y-up metres from the minimum footprint corner.
+//! Cache Model by (Shape, V5), batch by (Mesh, Finish), then add world translation.
+//! Bounds cover only static visuals and are unsuitable for collision or picking.
 use crate::{
     components::{Library, Vertex},
     Bounds,
@@ -26,7 +26,7 @@ const Y: Vec3 = Vec3::Y;
 const Z: Vec3 = Vec3::Z;
 const I: Mat3 = Mat3::IDENTITY;
 
-/// 只保留共享查询返回的局部半格端口。旧直管和等价显式接头共用一份装配。
+/// Keep only local half-cell ports from shared queries. Legacy straight pipes share equivalent joint assemblies.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Port {
     pub id: u8,
@@ -46,7 +46,7 @@ pub struct Shape {
     axis: u8,
     size: [i32; 3],
     ports: Vec<Port>,
-    // 由离散直径唯一确定。保留共享查询的精度，不重新计算罐壁交点。
+    // Discrete diameter fixes wall intersections. Preserve shared query precision.
     neck_bits: u32,
 }
 impl Hash for Shape {
@@ -66,28 +66,31 @@ impl Shape {
         let kind = device.kind;
         ensure!(
             device.axis < kind.axis_count() && !(kind == K::PipeRack && device.axis == 1),
-            "无效设备姿态"
+            "invalid device pose"
         );
         if let Some([a, b]) = device.pipe_ends {
-            ensure!(kind == K::Pipe && a < b && b < 6, "管口无效");
+            ensure!(kind == K::Pipe && a < b && b < 6, "invalid pipe port");
         }
         if let Some(size) = device.tank_size {
             ensure!(
                 matches!(kind, K::Tank | K::Vessel) && size.valid(),
-                "罐体规格无效"
+                "invalid tank dimensions"
             );
         }
         match &device.column_design {
-            Some(d) => ensure!(kind.is_column() && d.valid(), "塔体设计无效"),
-            None => ensure!(!kind.is_column(), "缺少塔体设计"),
+            Some(d) => ensure!(kind.is_column() && d.valid(), "invalid column design"),
+            None => ensure!(!kind.is_column(), "missing column design"),
         }
-        // 先平移再查询，远处坐标转 f32 时不会丢失半格。预览无需有效持久 ID。
+        // Translate before querying to keep half cells at large f32 coordinates. Preview IDs need not persist.
         let mut local = device.clone();
         local.origin = [0; 3];
         let mut ports = Vec::new();
         for p in equipment_ports(&local) {
             let half = p.position.map(|x| (x * 2.0) as i32);
-            ensure!(half.map(|x| x as f32 * 0.5) == p.position, "端口偏离半格");
+            ensure!(
+                half.map(|x| x as f32 * 0.5) == p.position,
+                "port off half-cell grid"
+            );
             ports.push(Port {
                 id: p.id,
                 circuit: p.circuit,
@@ -112,14 +115,14 @@ pub enum Mesh {
     Cylinder(u8),
 }
 impl Mesh {
-    /// 原部件直接借用 GLB 解码结果。单位附件按边数共享，索引为逆时针三角形。
+    /// Borrow decoded GLB parts. Share unit fittings by side count and use counterclockwise triangles.
     pub fn data(self, library: &Library) -> Result<(&[Vertex], &[u32])> {
         match self {
             Self::Part(name, index) => {
                 let p = library
                     .get(name)
                     .and_then(|c| c.parts.get(index))
-                    .context("缺少工业模型表面")?;
+                    .context("missing industrial model surface")?;
                 Ok((&p.vertices, &p.indices))
             }
             _ => primitives::data(self),
@@ -137,7 +140,7 @@ pub enum Finish {
     Copper,
 }
 use Finish::*;
-/// 线性 RGBA、金属度、粗糙度和清漆（强度、粗糙度）。纹理细节由图形层处理。
+/// Linear RGBA, metalness, roughness and clearcoat strength and roughness. Graphics adds texture detail.
 pub struct Surface<'a> {
     pub name: &'a str,
     pub color: [f32; 4],
@@ -149,7 +152,10 @@ impl Finish {
     pub fn surface(self, lib: &Library) -> Result<Surface<'_>> {
         let (name, color) = match self {
             Original(index) => {
-                let m = lib.materials().get(index).context("工业材质索引无效")?;
+                let m = lib
+                    .materials()
+                    .get(index)
+                    .context("invalid industrial material index")?;
                 return Ok(Surface {
                     name: &m.name,
                     color: m.base_color,
@@ -197,7 +203,7 @@ impl Instance {
 #[derive(Debug, PartialEq)]
 pub struct Mount {
     pub position: Vec3,
-    /// 面板 +Z 朝外，+Y 朝上。
+    /// Panel +Z faces out and +Y points up.
     pub basis: Mat3,
     pub shoe_depth: f32,
 }
@@ -206,9 +212,9 @@ pub struct Model {
     pub instances: Vec<Instance>,
     pub bounds: Bounds,
     pub instrument: Option<Mount>,
-    /// 箭头原点为格心，+X 指向默认出口，反向时同时取反 X、Y 列。
+    /// Centre the arrow in the cell with +X toward the default outlet. Negate both X and Y columns for reverse.
     pub pump_basis: Option<Mat3>,
-    /// 线缆接线盒中心。跨格方向取共享 wiring::faces 的六面掩码。
+    /// Cable junction centre. Use the six-bit wiring::faces mask for intercell directions.
     pub junction: Option<Vec3>,
 }
 pub const WIRE_DIRECTIONS: [Vec3; 6] = [Vec3::NEG_X, X, Vec3::NEG_Y, Y, Vec3::NEG_Z, Z];
@@ -226,14 +232,14 @@ pub fn build(library: &Library, shape: &Shape) -> Result<Model> {
     build_with_v5(library, shape, true)
 }
 
-/// V5 仅选择静态附件。缓存模型时应同时区分形状和 V5 设置。
+/// V5 selects static fittings only. Include both shape and V5 in the model cache key.
 pub fn build_with_v5(library: &Library, shape: &Shape, v5: bool) -> Result<Model> {
     let first = |name| -> Result<Finish> {
         Ok(Original(
             library
                 .get(name)
                 .and_then(|c| c.parts.first())
-                .with_context(|| format!("缺少部件 {name}"))?
+                .with_context(|| format!("missing part {name}"))?
                 .material,
         ))
     };
@@ -248,7 +254,7 @@ pub fn build_with_v5(library: &Library, shape: &Shape, v5: bool) -> Result<Model
                 .materials()
                 .iter()
                 .position(|m| m.name.replace(' ', "_") == "Gauge_porcelain")
-                .context("缺少表盘瓷面")?,
+                .context("missing porcelain gauge face")?,
         ),
     };
     b.assemble(shape)?;
@@ -259,17 +265,17 @@ pub fn build_with_v5(library: &Library, shape: &Shape, v5: bool) -> Result<Model
     for item in &b.items {
         ensure!(
             item.basis.determinant() > 0.0 && item.normal_matrix.is_finite(),
-            "无效装配变换"
+            "invalid assembly transform"
         );
         item.finish.surface(library)?;
         for vertex in item.mesh.data(library)?.0 {
             let p = item.offset + item.basis * Vec3::from_array(vertex.position);
-            ensure!(p.is_finite(), "设备坐标溢出");
+            ensure!(p.is_finite(), "device coordinate overflow");
             bounds.min = bounds.min.min(p);
             bounds.max = bounds.max.max(p);
         }
     }
-    ensure!(bounds.min.cmple(bounds.max).all(), "设备模型为空");
+    ensure!(bounds.min.cmple(bounds.max).all(), "empty device model");
     Ok(Model {
         instances: b.items,
         bounds,
@@ -306,7 +312,7 @@ impl Builder<'_> {
         let component = self
             .lib
             .get(name)
-            .with_context(|| format!("缺少部件 {name}"))?;
+            .with_context(|| format!("missing part {name}"))?;
         for (i, part) in component.parts.iter().enumerate() {
             self.add(
                 Mesh::Part(name, i),

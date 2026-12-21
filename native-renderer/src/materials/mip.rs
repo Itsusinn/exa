@@ -1,4 +1,4 @@
-//! 每次只读上一层的 2×2 块。所有输入均为二次幂正方形。
+//! Read only 2x2 blocks from the preceding level. All inputs are power-of-two squares.
 type Block<'a> = [&'a [u8; 4]; 4];
 
 pub(super) fn chain(
@@ -25,7 +25,7 @@ pub(super) fn chain(
     levels
 }
 
-// 线性中间值保留 16 位，避免暗部量化。幂函数只在建表时使用。
+// Use 16-bit linear intermediates to reduce shadow quantization. Compute powers only during table creation.
 pub(super) struct Srgb {
     linear: [u32; 256],
     encoded: Vec<u8>,
@@ -75,7 +75,7 @@ pub(super) fn surface([a, b, c, d]: Block<'_>) -> [u8; 4] {
 }
 
 pub(super) fn normal(x: f32, y: f32, z: f32, alpha: u8) -> [u8; 4] {
-    // 相反法线抵消后最多剩下每轴半个码值的舍入偏差。
+    // Opposing normals leave at most half a code value of rounding error per axis.
     let squared = x * x + y * y + z * z;
     if squared <= 0.75 {
         return [128, 128, 255, alpha];

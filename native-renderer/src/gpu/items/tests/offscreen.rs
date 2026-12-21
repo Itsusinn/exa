@@ -1,4 +1,4 @@
-//! 真漫游验证地形与物件共用深度。分页和遗物走内存中的正式发布路径，不连接服务器。
+//! Check shared depth during roaming. Exercise paging and remains via in-memory publication without a server.
 use super::*;
 use crate::NEAR;
 use anyhow::Context;
@@ -15,7 +15,7 @@ mod probe;
 use probe::{Probe, COLOR};
 
 #[test]
-#[ignore = "仅限放行后的 RX 7900 XTX Vulkan 离屏专项"]
+#[ignore = "requires exclusive RX 7900 XTX Vulkan offscreen validation"]
 fn ground_items() -> Result<()> {
     let mut p = Probe::new()?;
     demo(&mut p)?;
@@ -54,11 +54,11 @@ fn demo(p: &mut Probe) -> Result<()> {
         if p.renderer.update(&mut game)?.near_current() == 128 {
             break;
         }
-        ensure!(Instant::now() < deadline, "漫游地形超时");
+        ensure!(Instant::now() < deadline, "roaming terrain timeout");
         std::thread::sleep(Duration::from_millis(1));
     }
     ensure!(game.frame().demo && g.len() == 1);
-    let (kind, first) = g.get(1).context("漫游补给缺失")?;
+    let (kind, first) = g.get(1).context("missing roaming supplies")?;
     ensure!(kind == "exa:supplies" && first.position == [27., 7., 29.]);
     ensure!(p.sync(&g, true)?.drop_writes == 1);
     p.audit("demo", &g)?;
@@ -101,7 +101,7 @@ fn small(p: &mut Probe) -> Result<()> {
     let old = p.capture("legacy", eye, Some(0.))?;
     ensure!(old.covered() > 0 && old != bandage);
     ensure!(p.capture("legacy-later", eye, Some(3.))? == old);
-    // 保留一件视锥外的物品，验证包移动不重写地面批次。
+    // Keep an item outside the frustum to verify that moving the bag leaves ground batches intact.
     let mut w = World::new(3, 1);
     data[0].position[2] += 6.;
     w.bags.push(bag(BODY));
@@ -111,7 +111,7 @@ fn small(p: &mut Probe) -> Result<()> {
     ensure!(s.drops == 1 && s.bag_writes == 1 && s.released_batches == 1);
     p.audit("bag", &g)?;
     let bag = p.capture("bag", eye, Some(0.))?;
-    // 高 0.28 米的中心射线首先命中宽 0.36 米的包盖。
+    // The central ray at 0.28 m first hits the 0.36 m wide bag flap.
     ensure!((bag.depth() - NEAR / (1.5 - 0.18)).abs() < 1e-5);
     let [r, green, b] = bag.rgb();
     ensure!(r > green && green > b);
@@ -135,7 +135,7 @@ fn small(p: &mut Probe) -> Result<()> {
 }
 
 fn staggered(p: &mut Probe) -> Result<()> {
-    // 协议 37 的线上序列只能删行。用漫游模型补入第二件同类，验证不同出生时钟。
+    // Protocol 37 only permits removal. Add another roaming instance to test independent spawn clocks.
     let mut host = Host::default();
     host.enter(Destination::Demo);
     let mut session = exa_client::session::Session::default();
@@ -165,7 +165,7 @@ fn staggered(p: &mut Probe) -> Result<()> {
 }
 
 fn check_bandage(shot: &probe::Shot) -> Result<()> {
-    // 绿色织带位于 +Z 正面，背向太阳，只有环境光。按标准 sRGB 独立验算。
+    // The green strap on +Z faces away from the sun. Check ambient light independently in standard sRGB.
     let depth = NEAR / (1.5 - 0.38 * 0.25);
     ensure!((shot.depth() - depth).abs() < 1e-5);
     for ((c, light), actual) in [51., 125., 121.]
@@ -183,7 +183,7 @@ fn check_bandage(shot: &probe::Shot) -> Result<()> {
 fn batched(p: &mut Probe) -> Result<()> {
     let mut g = Ground::default();
     let mut data = rows(1026, true);
-    // 只有首行在视锥内，补位后中心必须完全清空。
+    // Only the first row is visible. Its replacement must leave the centre clear.
     for item in &mut data {
         item.position = [BODY[0], BODY[1], BODY[2] + 6.];
     }
@@ -214,7 +214,7 @@ fn stress(p: &mut Probe, mixed: bool) -> Result<()> {
     let data = rows(MAX_ITEMS, mixed);
     let mut w = paged(&data, &mut g);
     let name = if mixed { "scattered" } else { "coincident" };
-    // 大集合只回读，不发绘制。异构组强制多键复用同一旧模型。
+    // Read back large sets without drawing. Mixed groups force multiple keys to reuse the same legacy model.
     let s = p.sync(&g, !mixed)?;
     ensure!(s.drop_batches == if mixed { 4 } else { 1 });
     ensure!(s.instance_bytes() == 20 * MAX_ITEMS && s.uploaded_meshes == 1);
@@ -231,7 +231,7 @@ fn stress(p: &mut Probe, mixed: bool) -> Result<()> {
     }
     ensure!(p.sync(&g, !mixed)?.drop_writes == MAX_ITEMS - 6);
     p.audit(&format!("{name}-skipped"), &g)?;
-    // 在同一设备上重建全部渲染资源，不模拟驱动丢失。
+    // Rebuild resources on the same device without simulating driver loss.
     let r = &p.renderer;
     p.renderer = Renderer::new(&r.device, &r.queue, r.faults.clone(), COLOR)?;
     ensure!(p.sync(&g, !mixed)?.drop_writes == MAX_ITEMS - 6);

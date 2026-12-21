@@ -1,4 +1,4 @@
-//! 仅在独占时段运行。全程离线，GPU 完成由提交后的两张附件回读确认。
+//! Run exclusively offline. Verify GPU completion by reading both attachments after submission.
 use anyhow::{ensure, Result};
 use exa_native_client::{
     input::{Button, Capture, Edge, Event, Mode},
@@ -33,7 +33,7 @@ fn isolated() -> Result<PathBuf> {
 }
 
 #[test]
-#[ignore = "仅限明确放行的 Vulkan 实机离屏验收"]
+#[ignore = "requires exclusive Vulkan hardware offscreen validation"]
 fn live_demo() -> Result<()> {
     let out = isolated()?;
     let start = Startup::resolve(["--fov", "72"], &out, Some(&out), |k| {
@@ -63,7 +63,7 @@ fn live_demo() -> Result<()> {
                 w::DeviceType::DiscreteGpu | w::DeviceType::IntegratedGpu
             )
     }) else {
-        anyhow::bail!("未找到指定的 Vulkan 硬件 {expected}");
+        anyhow::bail!("requested Vulkan hardware {expected} unavailable");
     };
     let info = adapter.get_info();
     eprintln!("{info:?}");
@@ -96,7 +96,10 @@ fn live_demo() -> Result<()> {
             ensure!(frame.near_columns() == 16 && frame.network.is_none());
             break;
         }
-        ensure!(Instant::now() < deadline, "近区交接超时 {count}");
+        ensure!(
+            Instant::now() < deadline,
+            "near terrain handoff timeout {count}"
+        );
         thread::sleep(Duration::from_millis(1));
     }
     ensure!(partial && renderer.terrain().surfaces().count() == 16);
@@ -107,7 +110,7 @@ fn live_demo() -> Result<()> {
     ensure!(camera.eye[0] == 28.5 && camera.eye[2] == 32.5 && camera.view.yaw == 0.);
     let front = gpu.capture(&renderer, camera, wide, "front")?;
     let tall = gpu.capture(&renderer, camera, [405, 493], "tall")?;
-    // 奇数尺寸的正中像素沿视线先撞到 z=19 的石墙，再到 y=7 的地面。
+    // With odd dimensions the central ray hits the z=19 stone wall before the y=7 floor.
     let (sy, cy) = camera.view.yaw.sin_cos();
     let (sp, cp) = camera.view.pitch.sin_cos();
     let wall = (camera.eye[2] - 19.) / (cy * cp);

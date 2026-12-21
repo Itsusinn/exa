@@ -1,4 +1,4 @@
-//! 地面散落物和公共遗物。宿主每次发布后更新，编码只读已交接的版本。
+//! Dropped items and shared remains. Update after publication and encode only the accepted version.
 use super::{Faults, Renderer};
 use crate::{ground::Ground, miniatures::Key, Projection};
 use anyhow::{ensure, Result};
@@ -13,7 +13,7 @@ mod tests;
 use cache::{Cache, Row, Upload};
 use mesh::Mesh;
 
-/// 本次交接统计。writes 按实例行计，释放按撤下的缓冲批次和网格计。
+/// Count writes per instance row and releases per retired buffer batch or mesh.
 #[derive(Debug, Default)]
 pub struct ItemUploads {
     pub drops: usize,
@@ -33,7 +33,7 @@ impl ItemUploads {
     }
 }
 
-/// 已编码的索引绘制。被遮挡或视口以外的实例也计入。
+/// Indexed draws encoded, including occluded and offscreen instances.
 #[derive(Debug, Default)]
 pub struct ItemDraws {
     pub calls: usize,
@@ -67,7 +67,7 @@ impl Upload for Writer<'_> {
         let buffer = self
             .device
             .create_buffer_init(&w::util::BufferInitDescriptor {
-                label: Some("地面实例"),
+                label: Some("ground instances"),
                 contents,
                 usage,
             });
@@ -85,8 +85,8 @@ impl Upload for Writer<'_> {
 }
 
 impl Renderer {
-    /// 每次 tick 后更新同一 Host 的 Ground。取得可绘制纹理后再交接，离开世界即使跳绘也交接空投影。
-    /// v6 取启动配置。换控制器或设备时先 reset，再用新设备完整交接。
+    /// Update Ground on the same Host after each tick. Publish on texture acquisition and clear on world exit even when skipping a draw.
+    /// Read v6 at startup. Reset before replacing the controller or device, then publish in full.
     pub fn update_items(&mut self, ground: &Ground, v6: bool, seconds: f64) -> Result<ItemUploads> {
         let writer = Writer {
             device: &self.device,

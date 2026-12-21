@@ -1,4 +1,4 @@
-//! 附件单位网格。侧面共用平滑法线，端盖独立，UV 接缝处复制首列。
+//! Unit fitting mesh with smooth side normals, separate caps and a duplicate first column at the UV seam.
 use super::*;
 use std::sync::OnceLock;
 
@@ -17,10 +17,10 @@ pub(super) fn data(mesh: Mesh) -> Result<(&'static [Vertex], &'static [u32])> {
             let slot = SIDES
                 .iter()
                 .position(|&s| s == n)
-                .context("未定义的附件边数")?;
+                .context("unsupported fitting side count")?;
             DISCS[slot].get_or_init(|| cylinder(n))
         }
-        Mesh::Part(..) => anyhow::bail!("原件应从部件库读取"),
+        Mesh::Part(..) => anyhow::bail!("load original parts from the library"),
     };
     Ok((&unit.vertices, &unit.indices))
 }
