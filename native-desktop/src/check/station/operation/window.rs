@@ -16,11 +16,33 @@ pub(in crate::check) struct Driver {
     batches: u64,
 }
 
+// fresh_output resolves the run directory to a verbatim path on Windows.
+fn same_world(world: &Path, user: &Path) -> Result<()> {
+    verify_child(world, user, "world3d.bin")
+}
+
+fn verify_child(path: &Path, root: &Path, name: &str) -> Result<()> {
+    ensure!(
+        path.canonicalize()? == root.join(name),
+        "Unexpected operation checkpoint path"
+    );
+    Ok(())
+}
+
+#[test]
+fn normalized_paths_must_still_name_the_expected_file() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let parent = root.canonicalize()?;
+    verify_child(&root.join("Cargo.toml"), &parent, "Cargo.toml")?;
+    ensure!(same_world(&root.join("Cargo.toml"), &parent).is_err());
+    Ok(())
+}
+
 impl Driver {
     pub fn open(out: &Path, mut guard: Guard) -> Result<Self> {
         let startup = guard.startup()?;
         let user = out.parent().context("Missing run directory")?.join("user");
-        ensure!(startup.paths.world(true) == user.join("world3d.bin"));
+        same_world(startup.paths.world(true), &user)?;
         guard.stopped(false)?;
         let identity = String::from_utf8(read(&user.join("client.uuid"), 36)?)?;
         let file = File::create_new(out.join("timeline.jsonl"))?;
