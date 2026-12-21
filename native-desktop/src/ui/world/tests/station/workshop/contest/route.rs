@@ -6,17 +6,7 @@ use exa_native_client::frontier::Selection;
 use serde_json::json;
 use winit::event::{ElementState, MouseButton};
 
-// Neither peer polls its network queue between this barrier and the release.
-fn barrier(user: &Path, other: &Path, phase: &str) -> Result<()> {
-    fs::File::create_new(user.join(phase))?;
-    let end = Instant::now() + Duration::from_secs(12);
-    while !other.join(phase).try_exists()? {
-        ensure!(Instant::now() < end, "Other client did not reach {phase}");
-        thread::sleep(Duration::from_millis(4));
-    }
-    ensure!(read(&other.join(phase), 0)?.is_empty());
-    Ok(())
-}
+use super::pair::barrier;
 
 fn cargo(r: &Run, full: bool) -> Result<()> {
     let w = r.c.game.frame().world;

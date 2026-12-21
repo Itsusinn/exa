@@ -19,6 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod native;
+
 const TOOLBOX: [i32; 3] = [-256, 29, -77];
 const FEET: [[f32; 3]; 2] = [[-253.5, 29., -76.5], [-254.5, 29., -75.5]];
 const ROLES: [u8; 2] = [1, 2];
@@ -186,6 +188,13 @@ fn warehouse_fight_precedes_dehydration_fixture() -> Result<()> {
 }
 
 fn checkpoint(dir: &Path) -> Result<(VoxelWorld, [mpsc::Receiver<ServerMessage>; 2])> {
+    checkpoint_for(dir, ROLES.map(|role| [role; 16]))
+}
+
+fn checkpoint_for(
+    dir: &Path,
+    ids: [[u8; 16]; 2],
+) -> Result<(VoxelWorld, [mpsc::Receiver<ServerMessage>; 2])> {
     let path = dir.join("world3d.bin");
     let mut world = VoxelWorld::new(12345)?;
     world.mode = GameMode::Survival;
@@ -198,7 +207,7 @@ fn checkpoint(dir: &Path) -> Result<(VoxelWorld, [mpsc::Receiver<ServerMessage>;
     clear_warehouse(&mut world)?;
     let peers = ROLES.map(|_| mpsc::channel(128));
     for ((role, feet), (tx, _)) in ROLES.into_iter().zip(FEET).zip(&peers) {
-        let uuid = [role; 16];
+        let uuid = ids[usize::from(role - 1)];
         fs::write(
             dir.join(format!("{role}.uuid")),
             uuid::Uuid::from_bytes(uuid).to_string(),
@@ -227,7 +236,12 @@ fn checkpoint(dir: &Path) -> Result<(VoxelWorld, [mpsc::Receiver<ServerMessage>;
     let mut starters = Vec::new();
     for ((role, feet), (tx, _)) in ROLES.into_iter().zip(FEET).zip(&peers) {
         let id = u32::from(role);
-        world.register_profile(id, [role; 16], format!("Expedition{role}"), tx.clone())?;
+        world.register_profile(
+            id,
+            ids[usize::from(role - 1)],
+            format!("Expedition{role}"),
+            tx.clone(),
+        )?;
         let p = &world.players[&id];
         assert_eq!(p.body.position, feet);
         assert_eq!(world.needs_view(p).damage_in, 60);
@@ -268,7 +282,23 @@ fn checkpoint(dir: &Path) -> Result<(VoxelWorld, [mpsc::Receiver<ServerMessage>;
 // Reopen only after the server has drained its queues and released the lock.
 // Check every original container, including the untouched warehouse stock.
 fn audit(dir: &Path, stages: &[&str], initial: &VoxelWorld) -> Result<()> {
-    let mut saved = VoxelWorld::load(&dir.join("world3d.bin"))?;
+    audit_saved(
+        dir,
+        stages,
+        initial,
+        &dir.join("world3d.bin"),
+        ROLES.map(|role| [role; 16]),
+    )
+}
+
+fn audit_saved(
+    dir: &Path,
+    stages: &[&str],
+    initial: &VoxelWorld,
+    path: &Path,
+    ids: [[u8; 16]; 2],
+) -> Result<()> {
+    let mut saved = VoxelWorld::load(path)?;
     assert_eq!(saved.mode(), GameMode::Survival);
     assert_eq!(saved.saved_players.len(), 2);
     for (pos, original) in &initial.containers {
@@ -285,7 +315,12 @@ fn audit(dir: &Path, stages: &[&str], initial: &VoxelWorld) -> Result<()> {
     let (tx, _rx) = mpsc::channel(128);
     for role in ROLES {
         let id = u32::from(role);
-        saved.register_profile(id, [role; 16], format!("Expedition{role}"), tx.clone())?;
+        saved.register_profile(
+            id,
+            ids[usize::from(role - 1)],
+            format!("Expedition{role}"),
+            tx.clone(),
+        )?;
         let player = &saved.players[&id];
         let view = saved.survival_view(player).unwrap();
         assert!(view.remains.is_empty() && view.life.died_at.is_none());
@@ -308,12 +343,15 @@ fn audit(dir: &Path, stages: &[&str], initial: &VoxelWorld) -> Result<()> {
             expected.slots[3] = initial.players[&(3 - id)].inventory.slots[0].clone();
             expected.slots[4] = Some(loot.clone());
         }
-        assert_eq!(player.inventory.slots, expected.slots);
+        assert!(
+            player.inventory.slots == expected.slots,
+            "Inventory mismatch for role {role}"
+        );
         let actual = json!({"generation": view.life.generation, "slots": rows(&player.inventory)});
         for stage in stages {
             let report = dir.join(format!("{stage}-{role}.json"));
             let client: Value = serde_json::from_slice(&fs::read(&report)?)?;
-            assert_eq!(client, actual, "{}", report.display());
+            assert!(client == actual, "Report mismatch for {stage} role {role}");
         }
     }
     assert_eq!(successors, 1);

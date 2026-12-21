@@ -5,7 +5,7 @@ use super::{
     pair::{self, root, CLIENTS},
     *,
 };
-use std::{path::PathBuf, thread};
+use std::path::PathBuf;
 
 const ENTRY: &str = "ui::world::tests::station::workshop::contest::cargo_participant";
 

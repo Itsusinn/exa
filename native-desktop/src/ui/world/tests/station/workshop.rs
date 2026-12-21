@@ -5,6 +5,7 @@ mod relief;
 mod rescue;
 mod service;
 mod trader;
+mod warehouse;
 
 use super::{
     archive::{lock, pin, plain, read, uuid},

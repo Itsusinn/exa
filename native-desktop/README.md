@@ -340,6 +340,23 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 实测 `1797888896462` 用时 13.75 秒。第二人取一份口粮后仍有四格遗物，继任者最终有两根撬棍、三份口粮、四份饮水和四份绷带。三把锁释放，停服复核前后 35 项清单一致。另用 `1797888790887` 复验共用的[双进程启动器](src/ui/world/tests/station/workshop/pair.rs)，货格与驾驶座争用及停服审计通过。两条路线覆盖独立服务端、本机 TLS QUIC、虚拟输入和 CPU 布局。双实窗的字形遮挡与像素仍待核对。
 
+### 双进程远行仓库
+
+按上节的独立服隔离方式使用全新编号，依次执行以下五条精确命令。每条只跑一次、恰好通过一项。首次审计通过才按同号重开。保留失败现场，重试须从新的夹具开始。
+
+```powershell
+$env:EXA_WAREHOUSE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::expedition_tests::native::prepare_warehouse -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::warehouse::warehouse_live -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::expedition_tests::native::audit_live -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::warehouse::warehouse_reopen -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::expedition_tests::native::audit_reopen -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[服务端](../server/src/voxel/expedition_tests/native.rs)在 `target/m9k-world-<编号>/initial` 保存独立起点，沿用仓库守卫战和两人脱水夹具。两个新身份各有初始物品、两点生命和 60 秒脱水宽限。[独立桌面进程](src/ui/world/tests/station/workshop/warehouse.rs)各自瞄准工具箱按 E，以 Shift 点击第一格，按下后双方停止轮询，确保同修订提交。只有胜方获得旧撬棍。败方收到拒绝后用第 3 格饮水，胜方脱水死亡，另一人用 G 取回五格遗物。继任者在出生区只拿到新的初始物品。两端先断线重连，再随独立服重开。停服时核对所有原有容器和每份客户端报告，按格比对工具身份、耐久、数量与角色代数。
+
+实测 `1797889117604`，初次运行 65.32 秒，重开 3.50 秒。第一人取得旧工具后脱水死亡，第二人取回两件初始工具及旧工具。两次审计分别核对 4 和 6 份报告、23 个原有容器，审计前后 64 项和 77 项清单各自相同。两轮分别重建服务端进程和两个客户端进程，证书不同，退出后三把锁可独占，本机采样未发现残留进程或端点。检查覆盖 1280×800 的 CPU 布局和本机 TLS QUIC，未验证双实窗画面。
+
 ### 居民委托、公告与重新连接
 
 沿用工坊的独立服务端构建、隔离环境和单次运行约束。先准备一份未接委托、初始背包和一辆脚踏车。每个命令只运行一项。
