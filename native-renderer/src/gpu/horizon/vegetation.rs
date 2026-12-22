@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 mod tags;
 mod tank;
+mod timing;
 
 const SIZE: [u32; 2] = [1280, 800];
 const PLANE: usize = 1280 * 800 * 4;

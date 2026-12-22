@@ -293,7 +293,15 @@ fn streamed_horizon() -> Result<()> {
 }
 
 fn sandbox(key: &str, play: impl FnOnce(&mut Trial, &Startup) -> Result<()>) -> Result<()> {
-    let (mut renderer, out) = probe::open(key, "horizon")?;
+    sandbox_with(key, wgpu::Features::empty(), play)
+}
+
+fn sandbox_with(
+    key: &str,
+    features: wgpu::Features,
+    play: impl FnOnce(&mut Trial, &Startup) -> Result<()>,
+) -> Result<()> {
+    let (mut renderer, out) = probe::open_with(key, "horizon", features)?;
     ensure!(renderer.install_materials(&Maps::load()?)?);
     let start = Startup::resolve(["--singleplayer", "--fov", "72"], &out, Some(&out), |k| {
         (k == "EXA_SAVE_PATH").then(|| out.join("world.bin").into_os_string())

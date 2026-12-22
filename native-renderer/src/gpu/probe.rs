@@ -11,6 +11,14 @@ use std::{
 pub(crate) const COLOR: w::TextureFormat = w::TextureFormat::Rgba8UnormSrgb;
 
 pub(crate) fn open(key: &str, folder: &str) -> Result<(Renderer, PathBuf)> {
+    open_with(key, folder, w::Features::empty())
+}
+
+pub(super) fn open_with(
+    key: &str,
+    folder: &str,
+    required_features: w::Features,
+) -> Result<(Renderer, PathBuf)> {
     let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../target")
         .canonicalize()?;
@@ -39,7 +47,14 @@ pub(crate) fn open(key: &str, folder: &str) -> Result<(Renderer, PathBuf)> {
         out.join("adapter.txt"),
         format!("{:#?}", adapter.get_info()),
     )?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+    ensure!(
+        adapter.features().contains(required_features),
+        "Missing probe features: {required_features:?}"
+    );
+    let (device, queue) = pollster::block_on(adapter.request_device(&w::DeviceDescriptor {
+        required_features,
+        ..Default::default()
+    }))?;
     let renderer = Renderer::new(&device, &queue, Faults::watch(&device), COLOR)?;
 
     Ok((renderer, out))
