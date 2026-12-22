@@ -20,7 +20,7 @@ pub(crate) use sample::Sample;
 use serde_json::{json, Value};
 use std::{fs::File, path::Path};
 
-const PROFILE: &str = "exa-native-horizon-v3";
+const PROFILE: &str = "exa-native-horizon-v4";
 
 pub(super) struct Driver {
     pub startup: Startup,

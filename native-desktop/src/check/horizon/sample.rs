@@ -41,6 +41,7 @@ impl Sample {
         ensure!(gi.active == (gi.frame > 0) && gi.uploads <= 392 && (!destination || gi.active));
         event["lighting"] = json!({"frame":gi.frame,"uploads":gi.uploads,"blend":gi.blend,
             "destination":destination,"samples":draws.samples,"layers":s.layers,
+            "contacts":draws.screen_contacts,"reflections":draws.screen_reflections,
             "resolution":s.resolution,"terrain":s.terrain,"foliage":s.foliage});
         let report = frame.coverage();
         if let Some(r) = &report {

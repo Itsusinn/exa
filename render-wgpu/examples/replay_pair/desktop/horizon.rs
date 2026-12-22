@@ -15,7 +15,7 @@ mod inputs;
 #[path = "horizon/lighting.rs"]
 mod lighting;
 
-pub(super) const PROFILE: &str = "exa-native-horizon-v3";
+pub(super) const PROFILE: &str = "exa-native-horizon-v4";
 pub(super) const SHOTS: [&str; 5] = [
     "forest.png",
     "west.png",
@@ -358,6 +358,16 @@ mod tests {
             (r#""png":"west.png""#, "/terrain/draws", json!(0)),
             (r#""png":"west.png""#, "/terrain/lighting/frame", json!(1)),
             (
+                r#""png":"west.png""#,
+                "/terrain/lighting/contacts",
+                json!(false),
+            ),
+            (
+                r#""png":"return.png""#,
+                "/terrain/lighting/reflections",
+                json!(false),
+            ),
+            (
                 r#""png":"desert.png""#,
                 "/terrain/lighting/terrain/3",
                 json!(0),
@@ -448,7 +458,7 @@ mod tests {
                 "yaw":0.35f64.atan(),"pitch":-0.28f64.atan2(0.35f64.hypot(1.)),"ack":12,
                 "fov":72,"flying":true,"ground":false},
             "terrain":{"draws":250,"photo":330,"in_flight":0,"ready":0,"pending":0,
-                "lighting":{"destination":true,"frame":37,"blend":1,"uploads":0,"layers":4,"resolution":1536,"samples":4,"terrain":[1,3,7,12],"foliage":[0,1,2,3]},
+                "lighting":{"contacts":true,"reflections":true,"destination":true,"frame":37,"blend":1,"uploads":0,"layers":4,"resolution":1536,"samples":4,"terrain":[1,3,7,12],"foliage":[0,1,2,3]},
                 "vegetation":{"batches":3,"calls":2,"instances":40,"submitted":27,"pending":0,"uploads":0,"capped":false},
                 "coverage":{"guard":81,"level":"Full","roots":81,"columns":82944,
                     "wanted":581,"received":581,"uploaded":581,"staged":0,"fallback":0,"outdated":0}}})
@@ -473,6 +483,8 @@ mod tests {
             ("/terrain/lighting/blend", json!(0.99)),
             ("/terrain/lighting/resolution", json!(1024)),
             ("/terrain/lighting/samples", json!(1)),
+            ("/terrain/lighting/contacts", json!(false)),
+            ("/terrain/lighting/reflections", Value::Null),
             ("/terrain/lighting/foliage/3", json!(0)),
             ("/terrain/lighting/destination", json!(false)),
             ("/terrain/vegetation/calls", json!(4)),

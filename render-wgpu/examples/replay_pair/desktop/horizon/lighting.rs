@@ -4,6 +4,10 @@ use super::*;
 pub(super) fn check(row: &Value, prior: &Value) -> Result<()> {
     let world = row["flow"] == "World";
     let v = &row["terrain"]["lighting"];
+    ensure!(
+        v["contacts"] == world && v["reflections"] == world,
+        "Unexpected screen lighting passes"
+    );
     let destination = v["destination"]
         .as_bool()
         .context("Missing destination status")?;
@@ -66,7 +70,9 @@ pub(super) fn check(row: &Value, prior: &Value) -> Result<()> {
 pub(super) fn settled(row: &Value) -> Result<()> {
     let v = &row["terrain"]["lighting"];
     ensure!(
-        number(v, "frame")? >= 37
+        v["contacts"] == true
+            && v["reflections"] == true
+            && number(v, "frame")? >= 37
             && v["destination"] == true
             && scalar(&v["blend"])? == 1.
             && v["uploads"] == 0
@@ -86,7 +92,7 @@ mod tests {
         let blend = 1. - (1. - (age.saturating_sub(1) as f64 / 36.).min(1.)).powi(2);
         json!({"flow":"World","generation":3,"source":7,"view":{"feet":[x,42.,0.]},
         "near":if ready{392}else{389},"columns":49,"pending":if ready{0}else{3},
-        "terrain":{"lighting":{"samples":4,"resolution":1536,"layers":4,"destination":ready,
+        "terrain":{"lighting":{"contacts":true,"reflections":true,"samples":4,"resolution":1536,"layers":4,"destination":ready,
             "frame":age,"blend":blend,"uploads":if age==1 {392}else{0},"terrain":[1,3,6,8],"foliage":[0,1,1,2]}}})
     }
     #[test]
@@ -108,6 +114,8 @@ mod tests {
             ("uploads", json!(391)),
             ("destination", json!(false)),
             ("blend", json!(1)),
+            ("contacts", Value::Null),
+            ("reflections", json!(false)),
         ] {
             let mut forged = start.clone();
             forged["terrain"]["lighting"][key] = value;
