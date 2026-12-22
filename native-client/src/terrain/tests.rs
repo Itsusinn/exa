@@ -79,6 +79,7 @@ fn moving_west_retires_near_until_empty_fine_mesh_is_confirmed() {
     assert_eq!(f.changes.unloaded.len(), 8);
     assert_eq!(f.changes.released.len(), 7);
     assert_eq!(f.visible().next().unwrap().ticket, visible);
+    assert!(f.section_cells(visible).is_none());
     let fine = Tile {
         origin: [0, 0],
         stride: 1,
@@ -128,6 +129,10 @@ fn demo_upload_failure_device_loss_and_disconnect() {
                 .unwrap();
             assert!(f.coverage().is_none());
             assert_eq!(f.near_current(), seen.len());
+            assert_eq!(
+                f.destination_ready(),
+                seen.len() == 128 && f.work.near_pending == 0
+            );
             if seen.len() == 128 {
                 assert_eq!(f.near_columns(), 16);
                 assert_eq!(f.visible().filter(|r| r.vertices != 0).count(), 16);
@@ -145,8 +150,53 @@ fn demo_upload_failure_device_loss_and_disconnect() {
     assert!(anchors_seen);
     h.disconnect();
     let f = h.update_terrain(|_, _| unreachable!()).unwrap();
+    assert!(!f.destination_ready());
     assert_eq!(f.changes.released, seen);
     assert_eq!(f.visible().count(), 0);
+}
+
+#[test]
+fn destination_requires_matching_columns_and_current_content() {
+    let (mut t, mut s) = fixture([-1, -1]);
+    s.model.body.position = [-0.5, 7., -0.5];
+    for x in -4..=2 {
+        for z in -4..=2 {
+            column(&mut s.model, x, z);
+        }
+    }
+    drain(&mut t, &mut s);
+    let empty = t.update(&mut s, |_, _| unreachable!()).unwrap();
+    assert_eq!(empty.near_current(), 392);
+    assert!(!empty.destination_ready());
+    let origin = [-16, 0, -16];
+    let previous = empty
+        .near_sections()
+        .find(|r| matches!(r.ticket,Ticket::Near{origin:p,..} if p==origin))
+        .unwrap()
+        .ticket;
+    assert_eq!(empty.section_cells(previous), Some(vec![AIR; 4096]));
+    let mut blocks = vec![AIR; 4096];
+    blocks[0] = STONE;
+    s.model.apply(ServerMessage::Chunk3d {
+        origin,
+        blocks: blocks.clone(),
+    });
+    let stale = t.update(&mut s, |_, _| false).unwrap();
+    assert!(!stale.destination_ready() && stale.section_cells(previous).is_none());
+    drain(&mut t, &mut s);
+    let ready = t.update(&mut s, |_, _| unreachable!()).unwrap();
+    assert!(ready.destination_ready() && ready.section_cells(previous).is_none());
+    let next = ready.scene.display.near()[&origin].ticket;
+    assert_eq!(ready.section_cells(next), Some(blocks));
+    s.model.body.position[0] = 0.;
+    let old_cut = t.update(&mut s, |_, _| unreachable!()).unwrap();
+    assert_eq!(old_cut.near_current(), 392);
+    assert!(!old_cut.destination_ready());
+    s.model.body.position = [-16., 80., -16.];
+    assert!(t
+        .update(&mut s, |_, _| unreachable!())
+        .unwrap()
+        .destination_ready());
 }
 
 #[test]

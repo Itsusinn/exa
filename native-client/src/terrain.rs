@@ -84,6 +84,8 @@ pub(crate) struct Terrain {
 #[must_use = "take installed resources, switch the visible set, then process releases"]
 pub struct Frame<'a> {
     scene: &'a Terrain,
+    model: &'a Model,
+    demo: bool,
     pub changes: Changes,
     pub work: Work,
     pub network: Option<Network>,
@@ -117,6 +119,72 @@ impl Frame<'_> {
             .iter()
             .filter(|(p, r)| d.near_targets().get(*p) == Some(&r.ticket))
             .count()
+    }
+
+    /// Only the current acknowledged mesh may seed secondary lighting.
+    /// A stale or distant ticket must not read replacement voxel data.
+    pub fn section_cells(&self, ticket: Ticket) -> Option<Vec<u8>> {
+        let Ticket::Near { origin, .. } = ticket else {
+            return None;
+        };
+        let display = &self.scene.display;
+        if display.near_targets().get(&origin) != Some(&ticket)
+            || display.near().get(&origin)?.ticket != ticket
+        {
+            return None;
+        }
+        self.model
+            .terrain
+            .blocks
+            .contains_key(&origin)
+            .then(|| self.model.terrain.chunk(origin))
+    }
+
+    /// Include empty sections. Do not include fallback or distant surfaces.
+    pub fn near_sections(&self) -> impl Iterator<Item = &Resident> {
+        self.scene.display.near().values()
+    }
+
+    /// A previous 7x7 cut can still be present when the new position arrives.
+    /// Check the full extent around the feet, not just the number of columns.
+    pub fn destination_ready(&self) -> bool {
+        use exa_protocol::{column_at, CHUNK_EDGE, SECTIONS_PER_COLUMN, VIEW_RADIUS};
+        if !self.model.ready || self.work.near_pending != 0 || self.near_error.is_some() {
+            return false;
+        }
+        let (lo, side) = if self.demo {
+            ([0, 0], 4)
+        } else {
+            let feet = self.model.body.position;
+            if self.network.is_none() || !feet.into_iter().all(f32::is_finite) {
+                return false;
+            }
+            (
+                column_at(feet).map(|i| i - VIEW_RADIUS),
+                VIEW_RADIUS * 2 + 1,
+            )
+        };
+        let count = (side * side) as usize * SECTIONS_PER_COLUMN;
+        let display = &self.scene.display;
+        let near = display.near();
+        if near.len() != count
+            || self.model.terrain.blocks.len() != count
+            || display.near_targets().len() != count
+            || self.near_columns() != (side * side) as usize
+            || !near.values().any(|r| r.vertices > 0)
+        {
+            return false;
+        }
+        // Unique aligned keys inside the full extent cover all eight heights.
+        near.iter().all(|(&origin, r)| {
+            let [x, y, z] = origin.map(|n| n.div_euclid(CHUNK_EDGE));
+            (lo[0]..lo[0] + side).contains(&x)
+                && (lo[1]..lo[1] + side).contains(&z)
+                && (0..SECTIONS_PER_COLUMN as i32).contains(&y)
+                && origin.into_iter().all(|v| v.rem_euclid(CHUNK_EDGE) == 0)
+                && display.near_targets().get(&origin) == Some(&r.ticket)
+                && self.model.terrain.blocks.contains_key(&origin)
+        })
     }
 
     /// Offline roaming has no distance plan. Collect statistics on demand to avoid scanning static forests.
@@ -232,6 +300,8 @@ impl Terrain {
         };
         Ok(Frame {
             scene: self,
+            model: &session.model,
+            demo: session.demo(),
             changes,
             work,
             network: (session.model.distant.epoch != 0 && self.network.session != 0)
