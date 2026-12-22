@@ -434,11 +434,14 @@ fn inventory_navigation_selection_body_craft_and_chat_are_exclusive() {
     ctx.panel = Panel::Journal;
     ctx.focus = Focus::Chat;
     let _ = input.sync(ctx);
-    assert_eq!(
-        input.event(Event::Text("输入 9 /"), false).command,
-        Some(Text("输入 9 /"))
+    assert!(
+        input.event(Event::Text("输入 9 /"), false).command == Some(Text("输入 9 /")),
+        "Text input changed in transit"
     );
-    assert_eq!(input.event(Event::Text("重复"), true), Output::default());
+    assert!(
+        input.event(Event::Text("重复"), true) == Output::default(),
+        "Repeated text generated an action"
+    );
     for key in [W, F, G, B, C, Space, Slash, Digit(9), H, K] {
         assert_eq!(tap(&mut input, key), None);
     }

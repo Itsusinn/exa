@@ -143,7 +143,10 @@ fn condition_and_counts_keep_exact_details() {
         });
         let s = stack(&entry, Some(def));
         assert_eq!(condition(&s), color);
-        assert_eq!(detail(&s), format!("耐久 {d}/60"));
+        assert!(
+            detail(&s) == format!("耐久 {d}/60"),
+            "Wrong durability label"
+        );
         assert_eq!(condition(&stack(&entry, None)), MUTED);
     }
     entry.instance = None;

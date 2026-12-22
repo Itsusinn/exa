@@ -51,7 +51,10 @@ fn demo_does_not_offer_or_open_a_private_page() {
     v(&mut d);
     d.controls.tick_world(0., &Forbidden);
     let out = d.layout();
-    assert!(label(&out, "车辆与居民").is_none());
+    assert!(
+        label(&out, "车辆与居民").is_none(),
+        "Unexpected vehicle panel"
+    );
     assert!(out.cue.is_none());
     d.finish(out);
     assert_eq!(d.controls.game.capture(), Capture::Captured);
@@ -108,7 +111,10 @@ fn resident_and_container_keep_distinct_controls() {
         Target::Resident(7),
         Some(inventory::Target::Container([4, 2, 1])),
     );
-    assert!(hint.text.contains("V 与居民交谈") && hint.text.contains("E 打开容器"));
+    assert!(
+        hint.text.contains("V 与居民交谈") && hint.text.contains("E 打开容器"),
+        "Missing conversation or container shortcut"
+    );
     assert!(!hint.invalid);
 }
 
@@ -121,5 +127,8 @@ fn shared_sight_keeps_both_shortcuts() {
         Some(inventory::Target::Equipment { id: 2, revision: 3 }),
     );
     assert!(!hint.invalid);
-    assert!(hint.text.contains("V 与居民交谈") && hint.text.contains("E 查看设备"));
+    assert!(
+        hint.text.contains("V 与居民交谈") && hint.text.contains("E 查看设备"),
+        "Missing conversation or inspection shortcut"
+    );
 }

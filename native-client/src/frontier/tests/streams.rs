@@ -28,7 +28,7 @@ fn quote_and_page_have_independent_frozen_actions_and_three_real_model_echoes() 
     let _ = s.publish();
     let panel = ui.panel(&s.frame()).unwrap();
     assert_eq!(panel.tracking.rows.len(), 16);
-    assert!(panel.summary.contains("480秒"));
+    assert!(panel.summary.contains("480秒"), "Wrong action duration");
     let next = find(&panel, |a| matches!(a, Action::Next(_)));
     let trade = find(&panel, |a| {
         matches!(a, Action::Resident(ResidentAction::Trade { .. }))
@@ -159,10 +159,12 @@ fn board_wait_suppresses_input_and_actions_until_real_rejection() {
     let Some((_, Command::Vehicle(SOURCE, click))) = ui.resolve(&s.frame(), board).unwrap() else {
         panic!()
     };
-    assert!(s
-        .world
-        .request_vehicle(SOURCE, click, |_| Err("队列已满".into()))
-        .is_err());
+    assert!(
+        s.world
+            .request_vehicle(SOURCE, click, |_| Err("队列已满".into()))
+            .is_err(),
+        "Full queue accepted a vehicle request"
+    );
     assert!(!s.frame().seat_pending);
     stale(&mut ui, &s, board);
     let req = s.world.request_vehicle(SOURCE, click, |_| Ok(())).unwrap();

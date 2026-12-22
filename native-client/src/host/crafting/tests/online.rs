@@ -125,19 +125,25 @@ fn repair_preflight_pins_target_and_hammer_with_same_revision() {
         let find = |id: &str| catalog.iter().find(|row| row.id == id).unwrap();
         let small = find("exa:repair_crowbar_small");
         assert_eq!(small.targets.len(), 2);
-        assert!(small.targets[0]
-            .prepare
-            .as_ref()
-            .unwrap_err()
-            .contains("耐久上限"));
+        assert!(
+            small.targets[0]
+                .prepare
+                .as_ref()
+                .unwrap_err()
+                .contains("耐久上限"),
+            "Missing durability limit warning"
+        );
         assert_eq!(small.targets[1].item.slot, 9);
         assert_eq!(small.tools[0].instances[0].slot, 10);
         let standard = find("exa:repair_crowbar_standard");
-        assert!(standard.targets[1]
-            .prepare
-            .as_ref()
-            .unwrap_err()
-            .contains("技能等级不足"));
+        assert!(
+            standard.targets[1]
+                .prepare
+                .as_ref()
+                .unwrap_err()
+                .contains("技能等级不足"),
+            "Missing skill requirement warning"
+        );
         let action = *small.targets[1].prepare.as_ref().unwrap();
         h.dispatch(h.scope, Command::Craft(action)).unwrap();
         let selection = h.craft_state().selection.unwrap();

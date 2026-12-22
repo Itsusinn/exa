@@ -121,17 +121,21 @@ fn launch_modes_capture_and_overrides() {
         &[],
     );
     assert_eq!(app.launch.mode, Mode::Multiplayer);
-    assert_eq!(app.launch.name, "乙");
+    assert!(app.launch.name == "乙", "Wrong player name");
     assert_eq!(app.launch.server, "[::1]:1234");
-    assert_eq!(app.launch.certificate, Path::new("本次.der"));
+    assert!(
+        app.launch.certificate == Path::new("本次.der"),
+        "Certificate path changed"
+    );
     assert_eq!(app.launch.yaw_radians, -std::f64::consts::FRAC_PI_2);
-    assert_eq!(
-        app.launch.capture,
-        Some(Capture {
-            path: "入场.png".into(),
-            frames: 4096,
-            wait_for_world: true
-        })
+    assert!(
+        app.launch.capture
+            == Some(Capture {
+                path: "入场.png".into(),
+                frames: 4096,
+                wait_for_world: true
+            }),
+        "Wrong capture path or limits"
     );
     let s = app.open_settings().unwrap().values;
     assert_eq!(s.fov(), 100.0);
@@ -208,9 +212,9 @@ fn legacy_files_are_selected_independently_and_never_copied() {
     fs::create_dir(new.join("settings.cfg")).unwrap();
     assert_eq!(resolve().settings, new.join("settings.cfg"));
     assert!(startup(&base, &[], &[]).open_settings().is_err());
-    assert_eq!(
-        fs::read_to_string(new.join("column-design.json")).unwrap(),
-        "新设计"
+    assert!(
+        fs::read_to_string(new.join("column-design.json")).unwrap() == "新设计",
+        "Existing design was overwritten"
     );
 }
 
@@ -400,7 +404,10 @@ fn unknown_multiline_fields_comments_and_disabled_audio_are_preserved() {
     f.save().unwrap();
     let next = fs::read_to_string(&app.paths.settings).unwrap();
     assert!(next.contains(unknown));
-    assert!(next.contains("fov = 90.0 ; 视野\r\n"));
+    assert!(
+        next.contains("fov = 90.0 ; 视野\r\n"),
+        "Field of view comment or line ending changed"
+    );
     assert!(next.contains("world_volume=41\r\nworld_muted=true\r\n"));
     let reopened = app.open_settings().unwrap().values;
     assert!(reopened.world_muted);
@@ -441,7 +448,10 @@ fn failed_save_preserves_external_edit_cleans_temp_and_can_retry() {
     f.values.set_fov(90.0).unwrap();
     fs::write(&app.paths.settings, "other=42").unwrap();
     let e = f.save().unwrap_err().to_string();
-    assert!(e.contains("保存设置失败") && e.contains("settings.cfg"));
+    assert!(
+        e.contains("保存设置失败") && e.contains("settings.cfg"),
+        "Missing settings failure or file name"
+    );
     assert_eq!(fs::read_to_string(&app.paths.settings).unwrap(), "other=42");
     assert_eq!(
         fs::read_dir(app.paths.settings.parent().unwrap())
@@ -489,7 +499,10 @@ fn windows_denied_rename_preserves_original_for_retry() {
         .open(&app.paths.settings)
         .unwrap();
     let err = file.save().unwrap_err();
-    assert!(err.to_string().contains("保存设置失败"));
+    assert!(
+        err.to_string().contains("保存设置失败"),
+        "Missing settings save failure"
+    );
     assert_eq!(fs::read_to_string(&app.paths.settings).unwrap(), original);
     drop(held);
     assert!(file.save().unwrap());

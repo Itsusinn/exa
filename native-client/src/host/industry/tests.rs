@@ -309,7 +309,10 @@ fn shared_planner_projects_elbows_materials_ports_and_stale_endpoints() {
     s.pipe_target = Some(b);
     let route = h.industry.route(s);
     assert!(route.elbows >= 2);
-    assert!(route.message.contains("管道不足"));
+    assert!(
+        route.message.contains("管道不足"),
+        "Missing pipe shortage notice"
+    );
     assert_eq!(route.target.unwrap().position, [5., 4.5, 5.5]);
     assert!(!route.can_submit());
     s.model.inventory.slots[15] = Some(stack(Kind::Pipe, 16));

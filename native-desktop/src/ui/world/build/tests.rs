@@ -61,7 +61,10 @@ fn unavailable_build_does_not_capture_or_steal_inventory_input() {
     press(&mut d, Key::B, false, false);
     assert_eq!(d.controls.game.capture(), Capture::Captured);
     let out = d.layout();
-    assert!(out.cue.is_none() && label(&out, "建造规格").is_none());
+    assert!(
+        out.cue.is_none() && label(&out, "建造规格").is_none(),
+        "Stale build panel or cue"
+    );
     d.finish(out);
     press(&mut d, Key::Tab, false, false);
     press(&mut d, Key::B, false, false);
@@ -110,6 +113,9 @@ fn captured_demo_has_no_survival_station_readings() {
     d.click();
     assert_eq!(d.controls.game.capture(), Capture::Captured);
     let out = d.layout();
-    assert!(label(&out, "近区推断").is_none() && label(&out, "近区常压罐").is_none());
+    assert!(
+        label(&out, "近区推断").is_none() && label(&out, "近区常压罐").is_none(),
+        "Stale utility preview"
+    );
     d.finish(out);
 }

@@ -273,9 +273,15 @@ fn public_bag_hint_uses_only_the_first_reachable_marker() {
         let f = frame(&d.game, &d.world, false, 1);
         readings::interaction(&f, &View::new(&d.game, d.panel, &d.settings))
     };
-    assert_eq!(text(&d), "G 拾取遗物包 · 9 格");
+    assert!(
+        text(&d) == "G 拾取遗物包 · 9 格",
+        "Expected nine occupied relic slots"
+    );
     d.world.survival.as_mut().unwrap().remains.remove(1);
-    assert_eq!(text(&d), "G 拾取遗物包 · 12 格");
+    assert!(
+        text(&d) == "G 拾取遗物包 · 12 格",
+        "Expected twelve occupied relic slots"
+    );
     d.world.survival.as_mut().unwrap().remains.pop();
     assert!(text(&d).is_empty());
 }
@@ -324,17 +330,26 @@ fn first_text_replaces_the_hint_immediately_and_sends_once() {
     ] {
         let mut d = Driver::new();
         d.open(Open::Journal);
-        assert!(d.labels.contains("输入消息或 /help"));
+        assert!(
+            d.labels.contains("输入消息或 /help"),
+            "Missing chat placeholder"
+        );
         assert!(d.send(vec![event]).request.is_none());
         assert!(d.labels.lines().any(|line| line == "w7"));
-        assert!(!d.labels.contains("输入消息或 /help"));
+        assert!(
+            !d.labels.contains("输入消息或 /help"),
+            "Unexpected chat placeholder"
+        );
         assert_eq!(d.hud.journal.draft, "w7");
         assert!(d.ctx.memory(|m| m.has_focus(d.hud.edit_id())));
         d.redraw = true;
         let request = d.send(key(Key::Enter)).request.unwrap();
         assert!(matches!(request.action, Action::Chat(t) if t == "w7"));
         d.idle();
-        assert!(d.labels.contains("输入消息或 /help"));
+        assert!(
+            d.labels.contains("输入消息或 /help"),
+            "Chat placeholder did not return"
+        );
     }
 }
 
@@ -355,7 +370,10 @@ fn slash_ime_and_enter_emit_one_scoped_request_even_on_relayout() {
     let mut commit = vec![Event::Ime(ImeEvent::Commit("林间".into()))];
     commit.extend(key(Key::Enter));
     assert!(d.send(commit).request.is_none());
-    assert_eq!(d.hud.journal.draft, "/wasd3林间");
+    assert!(
+        d.hud.journal.draft == "/wasd3林间",
+        "Draft lost mixed input"
+    );
     assert!(d.ctx.memory(|m| m.has_focus(d.hud.edit_id())));
     d.redraw = true;
     let expected = d.game.frame().scope;
@@ -363,10 +381,13 @@ fn slash_ime_and_enter_emit_one_scoped_request_even_on_relayout() {
     assert_eq!(out.cue, Some(Cue::Click));
     let request = out.request.unwrap();
     assert_eq!(request.scope, expected);
-    assert!(matches!(&request.action, Action::Chat(t) if t == "/wasd3林间"));
+    assert!(
+        matches!(&request.action, Action::Chat(t) if t == "/wasd3林间"),
+        "Chat action did not preserve mixed input"
+    );
     assert!(d.hud.journal.draft.is_empty());
     assert!(d.world.log.is_empty());
-    assert!(!d.hud.notice.contains("成功"));
+    assert!(!d.hud.notice.contains("成功"), "Premature success notice");
     assert_eq!(d.send(key(Key::Enter)).cue, None);
     let _ = d.game.focus(false);
     assert_eq!(
@@ -385,7 +406,7 @@ fn command_boundary_and_scope_change_during_pointer_press() {
     let req = d.send(batch).request.unwrap();
     assert!(matches!(req.action, Action::Chat(t) if t == "/help"));
     d.idle();
-    assert_eq!(d.hud.journal.draft, "下一条");
+    assert!(d.hud.journal.draft == "下一条", "New draft was overwritten");
     assert!(d.button(3, true).request.is_none());
     let _ = d.game.set_ui(controller::Ui::default());
     let stale = d.button(3, false);
@@ -408,7 +429,10 @@ fn live_overlay_reserves_warnings_and_pause_owns_escape() {
         let body = d.content.unwrap();
         assert!(!d.hud.regions[0].intersects(body));
         assert!(d.labels.contains("HP 2/100"));
-        assert!(d.labels.contains("失温") && d.labels.contains("流血"));
+        assert!(
+            d.labels.contains("失温") && d.labels.contains("流血"),
+            "Missing cold or bleeding alert"
+        );
     }
     d.panel = Panel::None;
     let _ = d.game.set_ui(d.menu.pause().unwrap());
@@ -513,13 +537,19 @@ fn successor_needs_a_fresh_click_and_an_authoritative_life_change() {
         d.labels.contains("第 1 代结束 · 脱水"),
         "Missing cause of death"
     );
-    assert!(d.labels.contains("第 1 天 08:00") && d.labels.contains("流血 0 处"));
+    assert!(
+        d.labels.contains("第 1 天 08:00") && d.labels.contains("流血 0 处"),
+        "Wrong initial clock or wound count"
+    );
     d.redraw = true;
     let out = d.click(0);
     assert_eq!(out.cue, Some(Cue::Click));
     let req = out.request.unwrap();
     assert!(matches!(req.action, Action::Successor));
-    assert!(d.world.dead() && d.hud.notice.contains("等待"));
+    assert!(
+        d.world.dead() && d.hud.notice.contains("等待"),
+        "Dead player missing wait notice"
+    );
     assert!(d.click(0).request.is_none());
     d.time += 4.;
     d.world.container_error = "出生点暂时被占用，请稍后重试。".into();
@@ -581,20 +611,29 @@ fn danger_order_temperature_and_recovery_follow_owner() {
         healing_blocked: true,
         heal_in: 0,
     });
-    assert_eq!(
-        readings::alerts(1, Some(&n), false),
-        ["失温 · 1 秒后扣血", "流血 · Tab → 身体"]
+    assert!(
+        readings::alerts(1, Some(&n), false) == ["失温 · 1 秒后扣血", "流血 · Tab → 身体"],
+        "Wrong cold and bleeding alert order"
     );
     n.damage_in = 1;
-    assert!(readings::alerts(1, Some(&n), false)[0].starts_with("脱水"));
-    assert_eq!(
-        readings::alerts(30, Some(&n), false),
-        ["流血 · Tab → 身体", "生命垂危"]
+    assert!(
+        readings::alerts(1, Some(&n), false)[0].starts_with("脱水"),
+        "Expected dehydration first"
     );
-    assert_eq!(readings::thermal(&n), "32.99°C ↓ 严重失温  庇护");
+    assert!(
+        readings::alerts(30, Some(&n), false) == ["流血 · Tab → 身体", "生命垂危"],
+        "Wrong bleeding and low health alert order"
+    );
+    assert!(
+        readings::thermal(&n) == "32.99°C ↓ 严重失温  庇护",
+        "Wrong temperature, trend or shelter status"
+    );
     n.thermal.change = 1;
     assert!(readings::thermal(&n).contains('↑'));
-    assert!(readings::rest(30, &n).contains("暂停回血"));
+    assert!(
+        readings::rest(30, &n).contains("暂停回血"),
+        "Missing recovery pause notice"
+    );
 }
 
 #[test]
@@ -655,7 +694,10 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
         instance: None,
     });
     let f = frame(&d.game, &d.world, false, d.generation);
-    assert!(readings::heading(&f).contains("生存 第 1 代    第 1 天 08:00"));
+    assert!(
+        readings::heading(&f).contains("生存 第 1 代    第 1 天 08:00"),
+        "Wrong survival generation or clock"
+    );
     let cap = readings::stack(&f, 0)
         .unwrap()
         .definition
@@ -690,8 +732,8 @@ fn worn_threshold_long_names_and_feedback_on_small_scaled_screens() {
     }
     d.time += 4.;
     d.idle();
-    assert!(d.labels.contains("耐久"));
-    assert!(!d.labels.contains("使用补给"));
+    assert!(d.labels.contains("耐久"), "Missing durability label");
+    assert!(!d.labels.contains("使用补给"), "Unexpected supply shortcut");
     let worn_regions = d.hud.regions.len();
     assert!(d.hud.feedback.held_until < d.time && d.hud.feedback.hurt_until < d.time);
     d.world.inventory.selected = 8;
@@ -706,7 +748,10 @@ fn utility_requires_a_live_survival_player_and_matching_unblocked_slot() {
     use exa_protocol::EquipmentKind::*;
     for kind in [Pump, Generator, Cable, WaterIntake, WaterPurifier] {
         assert!(utility::candidate(Some(kind), kind, None));
-        assert!(!utility::candidate(Some(kind), kind, Some("占用")));
+        assert!(
+            !utility::candidate(Some(kind), kind, Some("占用")),
+            "Blocked placement offered utility advice"
+        );
         assert!(!utility::candidate(Some(Tank), kind, None));
         assert!(!utility::candidate(None, kind, None));
     }
@@ -787,7 +832,10 @@ fn utility_rows_fit_between_feedback_sight_and_held_item_and_expire() {
                 }
             }
         });
-        assert!(d.labels.contains("已领取补给") && d.labels.contains(hint().text));
+        assert!(
+            d.labels.contains("已领取补给") && d.labels.contains(hint().text),
+            "Supply receipt obscured the placement hint"
+        );
         assert_eq!(
             rows.len(),
             2,
@@ -809,25 +857,34 @@ fn utility_rows_fit_between_feedback_sight_and_held_item_and_expire() {
         power: POWER.replace("2 段", "1 段"),
     };
     let _ = d.layout(vec![], Some((hint(), Some(cable))), |_| {});
-    assert!(d.labels.contains("相邻电缆 1 段") && !d.labels.contains(WATER));
+    assert!(
+        d.labels.contains("相邻电缆 1 段") && !d.labels.contains(WATER),
+        "Wrong cable count or unexpected water hint"
+    );
     d.idle();
-    assert!(!d.labels.contains("近区"));
+    assert!(
+        !d.labels.contains("近区"),
+        "Unexpected nearby network details"
+    );
     let blocked = Hint {
         text: "取水机 · 位置被占用",
         invalid: true,
     };
     let _ = d.layout(vec![], Some((blocked, None)), |_| {});
-    assert!(d.labels.contains("位置被占用") && !d.labels.contains("近区"));
+    assert!(
+        d.labels.contains("位置被占用") && !d.labels.contains("近区"),
+        "Missing obstruction or stale network hint"
+    );
     d.focused = false;
     let _ = d.layout(vec![], Some((hint(), Some(sample()))), |_| {});
-    assert!(!d.labels.contains("近区"));
+    assert!(!d.labels.contains("近区"), "Network hint remained visible");
     d.focused = true;
     d.panel = Panel::Inventory;
     let _ = d.layout(vec![], Some((hint(), Some(sample()))), |_| {});
-    assert!(!d.labels.contains("近区"));
+    assert!(!d.labels.contains("近区"), "Network hint remained visible");
     d.panel = Panel::None;
     d.generation += 1;
     d.world.survival.as_mut().unwrap().life.generation += 1;
     d.idle();
-    assert!(!d.labels.contains("近区"));
+    assert!(!d.labels.contains("近区"), "Network hint remained visible");
 }

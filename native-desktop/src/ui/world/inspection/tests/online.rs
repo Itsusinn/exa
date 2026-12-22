@@ -129,7 +129,10 @@ fn place_pump(d: &mut Driver) -> u64 {
 
 fn open(d: &mut Driver, id: u64) -> Target {
     let out = d.layout();
-    assert!(label(&out, "E 查看").is_some());
+    assert!(
+        label(&out, "E 查看").is_some(),
+        "Missing inspection shortcut"
+    );
     d.finish(out);
     key(d, Key::E, true);
     assert_eq!(d.controls.game.capture(), Capture::Captured);
@@ -141,8 +144,14 @@ fn open(d: &mut Driver, id: u64) -> Target {
     let out = d.layout();
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
     assert_eq!(out.cue, Some(Cue::Click));
-    assert!(label(&out, "设备检查").is_some());
-    assert!(label(&out, "沙盒使用测试动力").is_some());
+    assert!(
+        label(&out, "设备检查").is_some(),
+        "Missing inspection panel"
+    );
+    assert!(
+        label(&out, "沙盒使用测试动力").is_some(),
+        "Missing sandbox power label"
+    );
     d.finish(out);
     target
 }
@@ -166,7 +175,10 @@ fn toggle(d: &mut Driver, enabled: bool) {
         &Feedback::Sent(change.clone())
     );
     let out = d.layout();
-    assert!(out.cue.is_none() && label(&out, "等待权威回读").is_some());
+    assert!(
+        out.cue.is_none() && label(&out, "等待权威回读").is_some(),
+        "Unexpected cue or missing pending readback"
+    );
     d.finish(out);
     wait(d, |g| g.inspection().is_some_and(|p| !p.busy()));
     let p = d.controls.game.inspection().unwrap();
@@ -178,7 +190,10 @@ fn toggle(d: &mut Driver, enabled: bool) {
         before.id, before.revision, p.device.revision
     );
     let out = d.layout();
-    assert!(label(&out, "目标字段吻合").is_some());
+    assert!(
+        label(&out, "目标字段吻合").is_some(),
+        "Missing matching field confirmation"
+    );
     d.finish(out);
 }
 

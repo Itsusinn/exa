@@ -126,7 +126,10 @@ fn sandbox_design_cancel_recalculate_and_build() {
             break;
         }
         // Previous work may still be cancelling on the server. Retry only explicit busy responses.
-        assert!(page.report.message.contains("忙") && attempt < 19);
+        assert!(
+            page.report.message.contains("忙") && attempt < 19,
+            "Missing busy notice or too many retries"
+        );
         thread::sleep(Duration::from_millis(50));
         edit(&mut g, ColumnDesign::default());
     }

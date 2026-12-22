@@ -188,7 +188,10 @@ fn settings_retry_keeps_live_value_and_respects_external_changes() {
     d.key(NamedKey::ArrowDown);
     d.key(NamedKey::Enter);
     d.idle();
-    assert_eq!(d.controls.ui.menu.focused_label(), Some("界面缩放"));
+    assert!(
+        d.controls.ui.menu.focused_label() == Some("界面缩放"),
+        "Expected scale control focus"
+    );
     d.controls.ui.context.on_end_pass(
         "Multi-pass layout",
         std::sync::Arc::new(|ui| {
@@ -217,7 +220,10 @@ fn settings_retry_keeps_live_value_and_respects_external_changes() {
         }
         d.key(NamedKey::Tab);
     }
-    assert_eq!(d.controls.ui.menu.focused_label(), Some("重试保存"));
+    assert!(
+        d.controls.ui.menu.focused_label() == Some("重试保存"),
+        "Expected save retry focus"
+    );
     d.key(NamedKey::Enter);
     assert_eq!(
         d.start.open_settings().unwrap().values,
@@ -233,7 +239,10 @@ fn virtual_ime_and_clipboard_edit_the_real_multiplayer_fields_once() {
     d.idle();
     assert!(d.controls.ui.editing());
     d.key(NamedKey::Tab);
-    assert_eq!(d.controls.ui.menu.focused_label(), Some("玩家名称"));
+    assert!(
+        d.controls.ui.menu.focused_label() == Some("玩家名称"),
+        "Expected player name focus"
+    );
     let ctrl = ModifiersState::CONTROL;
     let plain = ModifiersState::empty();
     d.stroke(Logical::Character("a".into()), None, ctrl);
@@ -245,7 +254,10 @@ fn virtual_ime_and_clipboard_edit_the_real_multiplayer_fields_once() {
     d.stroke(Logical::Character("a".into()), None, ctrl);
     d.stroke(Logical::Character("c".into()), None, ctrl);
     d.idle();
-    assert_eq!(d.controls.ui.platform.paste().as_deref(), Some("林"));
+    assert!(
+        d.controls.ui.platform.paste().as_deref() == Some("林"),
+        "Clipboard text changed"
+    );
     d.stroke(Logical::Character("v".into()), None, ctrl);
     d.idle();
     d.key(NamedKey::End);
@@ -268,7 +280,7 @@ fn virtual_ime_and_clipboard_edit_the_real_multiplayer_fields_once() {
         panic!("Expected multiplayer launch parameters")
     };
     assert_eq!(start.launch.mode, Launch::Multiplayer);
-    assert_eq!(start.launch.name, "林");
+    assert!(start.launch.name == "林", "Launch name changed");
     assert_eq!(start.launch.certificate, d.start.launch.certificate);
     d.finish(out);
     assert_eq!(d.controls.game.frame().flow, Flow::Entering);
@@ -304,7 +316,10 @@ fn singleplayer_modes_use_isolated_paths_and_exit_is_final() {
         assert_eq!(d.controls.game.frame().flow, Flow::Home);
     }
     d.key(NamedKey::ArrowUp);
-    assert_eq!(d.controls.ui.menu.focused_label(), Some("退出游戏"));
+    assert!(
+        d.controls.ui.menu.focused_label() == Some("退出游戏"),
+        "Expected exit focus"
+    );
     d.stroke(
         Logical::Named(NamedKey::Enter),
         None,
@@ -355,10 +370,13 @@ fn empty_certificate_stays_on_the_form_with_a_visible_error() {
     d.key(NamedKey::Tab);
     d.key(NamedKey::Enter);
     let out = d.layout();
-    assert!(out.full.shapes.iter().any(|shape| matches!(
-        &shape.shape,
-        egui::Shape::Text(text) if text.galley.text().contains("请指定服务器证书")
-    )));
+    assert!(
+        out.full.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text().contains("请指定服务器证书")
+        )),
+        "Missing certificate prompt"
+    );
     assert_eq!(d.controls.game.frame().flow, Flow::Home);
     assert_eq!(d.controls.ui.menu.panel(), Panel::Multiplayer);
     assert!(d.controls.ui.editing());

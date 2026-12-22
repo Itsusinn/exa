@@ -98,10 +98,16 @@ fn all_tags_and_live_telemetry() -> Result<()> {
         } else {
             Role::Flow
         };
-        assert!(text(&missing, role).contains("无读数"));
+        assert!(
+            text(&missing, role).contains("无读数"),
+            "Missing unavailable reading"
+        );
         if count == 5 {
-            assert_eq!(text(&live, role), "液量  25.0%");
-            assert_eq!(text(&live, Role::Range), "显示 0–200 kPa");
+            assert!(text(&live, role) == "液量  25.0%", "Wrong fill level");
+            assert!(
+                text(&live, Role::Range) == "显示 0–200 kPa",
+                "Wrong gauge range"
+            );
             assert_eq!(live.parts.len(), 6);
             d.reading.as_mut().unwrap().volume_m3 = 0.000001;
             let tiny = show(&m, &d, true);
@@ -111,18 +117,22 @@ fn all_tags_and_live_telemetry() -> Result<()> {
             check(&tiny);
         } else {
             assert_eq!(text(&live, role), "-2.000 L/s");
-            assert_eq!(
-                text(&live, Role::Control),
-                if kind == K::Pump {
-                    "已启用"
-                } else {
-                    "开度  25.0%"
-                }
+            assert!(
+                text(&live, Role::Control)
+                    == if kind == K::Pump {
+                        "已启用"
+                    } else {
+                        "开度  25.0%"
+                    },
+                "Wrong control state"
             );
             d.reading.as_mut().unwrap().flow_m3_s = -1e-10;
             assert_eq!(text(&show(&m, &d, true), role), "−<0.0005 L/s");
             d.reading.as_mut().unwrap().flow_m3_s = 0.;
-            assert_eq!(text(&show(&m, &d, true), role), "无流量");
+            assert!(
+                text(&show(&m, &d, true), role) == "无流量",
+                "Expected no flow"
+            );
         }
         for (status, msg) in [("暂停维护", "已暂停"), ("unknown", "无读数")] {
             d.reading.as_mut().unwrap().status = status.into();

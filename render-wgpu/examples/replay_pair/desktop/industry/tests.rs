@@ -23,13 +23,19 @@ fn rejects_extra_text_or_second_command() -> Result<()> {
 fn rejects_wrong_pixel_unpaired_release_and_forged_motion() -> Result<()> {
     let mut pointer = input::Pointer::default();
     let layout = json!({"panel":"Home","consumes":true,"boxes":{"单人游戏":[10,20,50,40]}});
-    assert!(pointer.down(&layout, "单人游戏").is_err());
+    assert!(
+        pointer.down(&layout, "单人游戏").is_err(),
+        "Accepted invalid single-player button press"
+    );
     let mut expected = pointer.hover(&layout, "单人游戏")?;
     input::pixel(&mut expected, &json!({"pixel":[30,30]}))?;
     assert!(input::pixel(&mut expected, &json!({"pixel":[31,30]})).is_err());
     pointer.down(&layout, "单人游戏")?;
     pointer.up("单人游戏")?;
-    assert!(pointer.up("单人游戏").is_err());
+    assert!(
+        pointer.up("单人游戏").is_err(),
+        "Accepted invalid single-player button release"
+    );
     let point = [0., 0., -2.];
     let row = json!({"point":point,"dx":0,"dy":0,"eye":[0,0,0],"yaw":0,"pitch":0});
     input::motion(&mut None, point, &row)?;

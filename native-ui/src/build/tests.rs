@@ -357,7 +357,10 @@ fn leave_only_proposes_a_destination_and_keeps_pending_import() {
         reply.dispatch(&mut d.page, &mut d.game),
         Err(ImportError::File(_))
     ));
-    assert!(d.page.pending.is_none() && d.page.notice.contains("模拟读取失败"));
+    assert!(
+        d.page.pending.is_none() && d.page.notice.contains("模拟读取失败"),
+        "Read failure did not clear pending state and notify the player"
+    );
 }
 
 #[test]
@@ -393,7 +396,10 @@ fn dropped_press_and_queued_enter_do_not_pair_or_replay() {
         result.dispatch(&mut d.page, &mut d.game),
         Err(ImportError::File(_))
     ));
-    assert!(d.page.pending.is_none() && d.page.notice.contains("新请求"));
+    assert!(
+        d.page.pending.is_none() && d.page.notice.contains("新请求"),
+        "New request state was not restored"
+    );
 }
 
 #[test]
@@ -401,7 +407,10 @@ fn tower_import_failure_retry_and_late_result() {
     for kind in [Kind::Column, Kind::RefluxColumn] {
         let mut d = Driver::sample(kind);
         assert!(d.hit(Button::Apply(None)).is_none());
-        assert!(controls::structure(None).contains("尚无"));
+        assert!(
+            controls::structure(None).contains("尚无"),
+            "Missing empty structure hint"
+        );
         let pending = d.click(Button::Import).import.unwrap();
         d.idle();
         assert!(d.hit(Button::Import).is_none());
@@ -411,13 +420,16 @@ fn tower_import_failure_retry_and_late_result() {
             reply.dispatch(&mut d.page, &mut d.game),
             Err(ImportError::File(_))
         ));
-        assert!(d.page.notice.contains("保留"));
+        assert!(d.page.notice.contains("保留"), "Missing retention notice");
         d.idle();
         let old = d.click(Button::Import).import.unwrap();
         d.page.reset();
         let design = ColumnDesign::default();
         let text = controls::structure(Some(&design));
-        assert!(text.contains("塔高 8") && text.contains("6 块") && text.contains("进料板 3"));
+        assert!(
+            text.contains("塔高 8") && text.contains("6 块") && text.contains("进料板 3"),
+            "Wrong column geometry or feed stage"
+        );
         d.sample.as_mut().unwrap().column = Some(design.clone());
         d.idle();
         assert!(d.hit(Button::Apply(None)).is_some());

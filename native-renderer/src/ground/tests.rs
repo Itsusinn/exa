@@ -247,8 +247,11 @@ fn feedback_uses_exact_names_and_strict_radius_with_ambiguity_limit() {
     cache.update(&w.frame());
     let nearby = cache.candidates(&w.frame()).unwrap();
     assert_eq!(nearby.len(), MAX_CANDIDATES);
-    assert_eq!(nearby[0].item_id, "legacy:铁片");
-    assert_eq!(nearby[0].label, "铁片");
+    assert!(
+        nearby[0].item_id == "legacy:铁片",
+        "Legacy item identifier changed"
+    );
+    assert!(nearby[0].label == "铁片", "Legacy item label changed");
     assert_eq!(cache.get(nearby[0].instance.id).unwrap().0, "unknown");
 }
 

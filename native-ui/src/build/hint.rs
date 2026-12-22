@@ -210,28 +210,41 @@ mod tests {
             message: "".into(),
         };
         let mut show = |r: &Route<'_>| hints.route(generation, scope, r, Duration::ZERO).unwrap();
-        assert!(show(&route).0.contains("瞄准"));
+        assert!(show(&route).0.contains("瞄准"), "Missing aim prompt");
         route.target = Some(anchor(9));
-        assert!(show(&route).0.contains("右键选起点"));
+        assert!(
+            show(&route).0.contains("右键选起点"),
+            "Missing route start shortcut"
+        );
         route.start = Some(anchor(7));
         route.message = "pipe route endpoint is blocked or unknown".into();
         let (text, invalid) = show(&route);
-        assert!(invalid && text.contains("端点被占用"));
+        assert!(
+            invalid && text.contains("端点被占用"),
+            "Occupied endpoint was not flagged"
+        );
         route.cells = &[([0; 3], [0, 3]), ([0, 1, 0], [2, 3])];
         route.elbows = 1;
         let (text, invalid) = show(&route);
         assert!(
-            !invalid && text.contains("右键提交") && text.contains("1弯") && text.contains("#7")
+            !invalid && text.contains("右键提交") && text.contains("1弯") && text.contains("#7"),
+            "Missing bend or route submission details"
         );
         route.held = 1;
         let (text, invalid) = show(&route);
-        assert!(invalid && text.contains("管道不足") && text.contains("需2/有1"));
+        assert!(
+            invalid && text.contains("管道不足") && text.contains("需2/有1"),
+            "Incorrect pipe shortage"
+        );
         let request = Request {
             id: 4,
             operation: Operation::Lay,
         };
         route.pending = Some(request);
-        assert!(show(&route).0.contains("等待服务端"));
+        assert!(
+            show(&route).0.contains("等待服务端"),
+            "Missing pending route notice"
+        );
         route.pending = None;
         let rejected = Receipt {
             request,
@@ -241,7 +254,10 @@ mod tests {
         };
         route.receipt = Some(&rejected);
         let (text, invalid) = show(&route);
-        assert!(!invalid && text.contains("终点已变化"));
+        assert!(
+            !invalid && text.contains("终点已变化"),
+            "Missing endpoint change notice"
+        );
         route.active = false;
         assert!(hints
             .route(generation, Scope::default(), &route, Duration::from_secs(1))
@@ -250,6 +266,9 @@ mod tests {
             .route(generation, scope, &route, Duration::from_secs(4))
             .is_none());
         assert!(rotation(Kind::Tee, 11).contains("12/12"));
-        assert!(rotation(Kind::PipeRack, 2).contains("Z轴"));
+        assert!(
+            rotation(Kind::PipeRack, 2).contains("Z轴"),
+            "Wrong rack axis"
+        );
     }
 }

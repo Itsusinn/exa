@@ -87,7 +87,10 @@ fn demo_rejects_design_and_inventory_owns_the_batch() {
     key(&mut d, Key::J, false, false);
     d.idle();
     let (out, request) = draft(&mut d);
-    assert!(request.is_none() && label(&out, "二元蒸馏设计器").is_none());
+    assert!(
+        request.is_none() && label(&out, "二元蒸馏设计器").is_none(),
+        "Stale designer or request"
+    );
     assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
     assert!(d.controls.game.design().is_none());
     assert_eq!(

@@ -66,8 +66,14 @@ fn demo_and_queued_bag_do_not_open_inspection() {
     d.click();
     d.tap(Key::E);
     let out = d.layout();
-    assert!(label(&out, "E 查看设备").is_none());
-    assert!(label(&out, "设备检查").is_none());
+    assert!(
+        label(&out, "E 查看设备").is_none(),
+        "Unexpected inspection hint"
+    );
+    assert!(
+        label(&out, "设备检查").is_none(),
+        "Unexpected inspection panel"
+    );
     assert!(out.cue.is_none());
     d.finish(out);
     assert_eq!(d.controls.game.capture(), Capture::Captured);

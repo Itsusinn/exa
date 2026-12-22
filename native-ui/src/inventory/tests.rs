@@ -318,9 +318,15 @@ fn exposure_bleeding_and_measurements_keep_units_and_precision() {
                 bandaged: false,
             },
         );
-        assert!(text.contains("流血 3 级") && text.contains("16 / 100"));
+        assert!(
+            text.contains("流血 3 级") && text.contains("16 / 100"),
+            "Wrong wound severity or health"
+        );
     }
     assert_eq!(grid::measure(Some(2_597_400), "kg"), "2597.4 kg");
     assert_eq!(grid::measure(Some(1), "L"), "0.001 L");
-    assert_eq!(grid::measure(None, "L"), "未知");
+    assert!(
+        grid::measure(None, "L") == "未知",
+        "Unknown volume was displayed as measured"
+    );
 }

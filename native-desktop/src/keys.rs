@@ -257,12 +257,12 @@ mod tests {
                 assert!(!keys.key_text("z"));
             }
         }
-        assert_eq!(text, "中");
+        assert!(text == "中", "IME text changed");
         assert!(!keys.key_text("\r"));
-        assert!(!keys.key_text("中"));
-        assert!(keys.key_text("中"));
+        assert!(!keys.key_text("中"), "Unexpected key text");
+        assert!(keys.key_text("中"), "Missing key text");
         let _ = keys.ime(&Ime::Commit("中".into()));
         keys.end_batch();
-        assert!(keys.key_text("中"));
+        assert!(keys.key_text("中"), "Missing key text");
     }
 }

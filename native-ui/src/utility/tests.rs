@@ -53,7 +53,10 @@ fn load_requires_the_original_slot_and_action_even_with_identical_labels() {
     assert_eq!(enabled(&first).len(), 2);
     assert_eq!(selection.take_action(enabled(&first)[1]), None);
     let selected = draw(&mut selection, 100);
-    assert!(text(&selected).contains("装入第 12 格 × 1"));
+    assert!(
+        text(&selected).contains("装入第 12 格 × 1"),
+        "Wrong fuel slot or quantity"
+    );
     let load = enabled(&selected)[2];
     assert_eq!(load, Action(Click::Apply(111)));
     let replaced = draw(&mut selection, 200);
@@ -77,7 +80,10 @@ fn batch(s: &mut Selection<u32>, version: u32) -> Lines {
 fn whole_batch_and_limits_follow_the_displayed_version() {
     let mut s = Selection::default();
     let mut current = batch(&mut s, 100);
-    assert!(text(&current).contains("整批领取 1 份"));
+    assert!(
+        text(&current).contains("整批领取 1 份"),
+        "Wrong claim amount"
+    );
     assert_eq!(enabled(&current).len(), 4);
     for (step, n) in [
         (Step::More, 2),
@@ -123,7 +129,7 @@ fn review_has_no_confirm_action_and_expanded_loss_is_not_rounded() {
     let mut rows = Lines::new();
     rows::review(&mut rows, false, None);
     assert!(enabled(&rows).is_empty());
-    assert!(text(&rows).contains("先停机"));
+    assert!(text(&rows).contains("先停机"), "Missing stop requirement");
     rows::review(&mut rows, true, Some(20));
     assert_eq!(enabled(&rows), [Action(Click::Apply(20))]);
     let water = water();
@@ -144,7 +150,10 @@ fn review_has_no_confirm_action_and_expanded_loss_is_not_rounded() {
         32,
     );
     assert!(text(&rows).contains("238200001 mJ"));
-    assert!(text(&rows).contains("取消\n确认弃置"));
+    assert!(
+        text(&rows).contains("取消\n确认弃置"),
+        "Missing discard confirmation controls"
+    );
     assert_eq!(enabled(&rows)[1], Action(Click::Apply(32)));
 }
 
@@ -180,7 +189,10 @@ fn receipt_does_not_turn_pending_or_superseded_into_success() {
     ] {
         let mut rows = Lines::new();
         rows::feedback(&mut rows, Some(&status), None);
-        assert!(text(&rows).contains("本人请求 #9"));
+        assert!(
+            text(&rows).contains("本人请求 #9"),
+            "Missing request number"
+        );
         assert!(text(&rows).contains(expected));
         assert_eq!(matches!(rows[0], Row::Warning(_)), warning);
         assert!(enabled(&rows).is_empty());
@@ -235,7 +247,16 @@ fn read_only_panel_keeps_nearby_wiring_separate_from_server_fault() {
             .iter()
             .any(|row| matches!(row, Row::Note(t) if t.contains(s)))
     };
-    assert!(has("−X、+Y、+Z") && has("近区推断") && has("近区常压罐 #4"));
-    assert!(!has("0 L/s") && !has("已供电"));
-    assert!(matches!(&extra.rows[0], Row::Warning(t) if t == "确认已过期"));
+    assert!(
+        has("−X、+Y、+Z") && has("近区推断") && has("近区常压罐 #4"),
+        "Wrong inferred connections or tank identity"
+    );
+    assert!(
+        !has("0 L/s") && !has("已供电"),
+        "Unverified flow or power appeared confirmed"
+    );
+    assert!(
+        matches!(&extra.rows[0], Row::Warning(t) if t == "确认已过期"),
+        "Missing expired confirmation warning"
+    );
 }

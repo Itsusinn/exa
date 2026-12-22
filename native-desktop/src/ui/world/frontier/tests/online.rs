@@ -50,10 +50,13 @@ fn open(d: &mut Driver, previous: Option<u64>) {
     let out = d.layout();
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
     assert_eq!(out.cue, Some(Cue::Click));
-    assert!(label(&out, "车辆与居民").is_some());
-    assert!(label(&out, "刷新首页").is_some());
+    assert!(label(&out, "车辆与居民").is_some(), "Missing vehicle panel");
+    assert!(label(&out, "刷新首页").is_some(), "Missing refresh control");
     if let Some(id) = previous {
-        assert!(label(&out, &format!("追踪 #{id}")).is_some());
+        assert!(
+            label(&out, &format!("追踪 #{id}")).is_some(),
+            "Missing tracking action for target {id}"
+        );
     }
     d.finish(out);
     let out = d.layout();

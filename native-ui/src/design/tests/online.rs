@@ -385,7 +385,10 @@ impl Driver {
         let old = self.background(Button::Import);
         self.reopen();
         let new = self.background(Button::Import);
-        assert_eq!(failed.error().unwrap().to_string(), "旧页保存失败");
+        assert!(
+            failed.error().unwrap().to_string() == "旧页保存失败",
+            "Stale save error was lost"
+        );
         assert!(old.error().is_none() && new.error().is_none());
         for reply in [failed, old] {
             assert!(matches!(
@@ -432,7 +435,10 @@ fn sandbox_j_calculate_file_and_build() {
         if v.report.phase != Phase::Rejected {
             break;
         }
-        assert!(attempt < 19 && v.report.message.contains("忙"));
+        assert!(
+            attempt < 19 && v.report.message.contains("忙"),
+            "Missing busy status or retry limit exceeded"
+        );
         thread::sleep(Duration::from_millis(50));
     }
     let v = d.game.design().unwrap();

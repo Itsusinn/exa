@@ -52,7 +52,7 @@ fn scaled_hud_blocks_capture_only_under_a_free_pointer() {
     assert!(request.is_none());
     assert_eq!(out.full.pixels_per_point, 2.);
     let hp = label(&out, "HP ").unwrap();
-    assert!(label(&out, "离线漫游").is_some());
+    assert!(label(&out, "离线漫游").is_some(), "Missing offline status");
     out.full.textures_delta.clear();
     d.finish(out);
     point(&mut d, hp, 2.);
@@ -84,7 +84,10 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
     assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
     d.choose("行动记录");
     let out = d.layout();
-    assert!(label(&out, "离线漫游不可发送消息").is_some());
+    assert!(
+        label(&out, "离线漫游不可发送消息").is_some(),
+        "Missing offline chat warning"
+    );
     let back = label(&out, "返回背包").unwrap();
     let scale = out.full.pixels_per_point;
     d.finish(out);
@@ -243,9 +246,12 @@ fn blank_journal_shows_each_ime_batch_before_send() {
         assert!(c.ui.editing() && c.ui.consumes());
         let raw = c.ui.raw([1280, 800], 1.25);
         if want == "河" {
-            assert!(matches!(raw.events.as_slice(),
+            assert!(
+                matches!(raw.events.as_slice(),
                 [egui::Event::Ime(egui::ImeEvent::Preedit { text, active_range_chars })]
-                if text == "河" && *active_range_chars == Some(0..1)));
+                if text == "河" && *active_range_chars == Some(0..1)),
+                "Wrong preedit text or range"
+            );
         }
         #[cfg(feature = "window-check")]
         let before = (c.ui.check_panel(), c.ui.editing(), c.ui.consumes());
@@ -319,7 +325,10 @@ fn seat_wait_discards_unpainted_text_and_ime_before_reopening() {
         let effects = c.game.set_ui(ui);
         c.apply(effects, &Forbidden);
         let (out, request) = chat(c);
-        assert!(request.is_none() && label(&out, "输入消息").is_some());
+        assert!(
+            request.is_none() && label(&out, "输入消息").is_some(),
+            "Unexpected chat request or missing placeholder"
+        );
     };
     open(&mut d.controls);
     d.stroke(
@@ -385,8 +394,14 @@ fn chat_ime_and_shortcuts_stay_local_and_old_request_expires() {
     d.stroke(Logical::Character("林".into()), Some("林"), plain);
     d.stroke(Logical::Named(NamedKey::Enter), None, plain);
     let (out, request) = chat(&mut d.controls);
-    assert!(request.is_none() && label(&out, "/wasd3 g林").is_some());
-    assert!(label(&out, "//").is_none() && label(&out, "林林").is_none());
+    assert!(
+        request.is_none() && label(&out, "/wasd3 g林").is_some(),
+        "Draft was submitted or lost"
+    );
+    assert!(
+        label(&out, "//").is_none() && label(&out, "林林").is_none(),
+        "Duplicate slash or IME text"
+    );
     d.stroke(Logical::Named(NamedKey::PageUp), None, plain);
     d.stroke(Logical::Named(NamedKey::Enter), None, plain);
     let c = &mut d.controls;

@@ -416,7 +416,10 @@ fn old_drop_and_public_bag_keep_world_scale_and_orientation() {
     assert_eq!(bag.indices.len(), 7 * 36);
     near(bag.bounds.min, vec3(-0.27, 0.005, -0.2));
     near(bag.bounds.max, vec3(0.27, 0.395, 0.2));
-    assert_eq!(REMAINS_LABEL.text, "公共遗物包");
+    assert!(
+        REMAINS_LABEL.text == "公共遗物包",
+        "Wrong public relic label"
+    );
     assert_eq!(REMAINS_LABEL.visibility_end, 7.);
     near(REMAINS_LABEL.anchor, vec3(0., 0.62, 0.));
 }

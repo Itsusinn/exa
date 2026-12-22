@@ -41,7 +41,10 @@ fn require_exactly_one_server_line_from_this_player() {
     assert_eq!(reply(1, [entry].into_iter()).unwrap(), Some(3));
     assert!(reply(1, [entry, entry].into_iter()).is_err());
     assert!(reply(2, [entry].into_iter()).is_err());
-    assert!(reply(1, [("Player 1: 河谷河谷w7", 3)].into_iter()).is_err());
+    assert!(
+        reply(1, [("Player 1: 河谷河谷w7", 3)].into_iter()).is_err(),
+        "Duplicate chat echo was accepted"
+    );
 }
 
 impl Sample {

@@ -178,10 +178,19 @@ fn collision_preserves_both_files_and_failed_rename_cleans_only_own_temp() {
     fs::write(&path, "原件").unwrap();
     fs::write(&temp, "他人的文件").unwrap();
     assert!(publish(&path, &temp, b"new").is_err());
-    assert_eq!(fs::read_to_string(&path).unwrap(), "原件");
-    assert_eq!(fs::read_to_string(&temp).unwrap(), "他人的文件");
+    assert!(
+        fs::read_to_string(&path).unwrap() == "原件",
+        "Original file changed"
+    );
+    assert!(
+        fs::read_to_string(&temp).unwrap() == "他人的文件",
+        "Unrelated temporary file changed"
+    );
     let own = dir.join("own.tmp");
     assert!(publish(&dir, &own, b"new").is_err());
     assert!(!own.exists());
-    assert_eq!(fs::read_to_string(&path).unwrap(), "原件");
+    assert!(
+        fs::read_to_string(&path).unwrap() == "原件",
+        "Original file changed"
+    );
 }

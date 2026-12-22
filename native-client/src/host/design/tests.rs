@@ -289,7 +289,10 @@ fn queue_progress_cancellation_and_failure_have_no_chart() {
         assert_eq!(report.message, "temperature");
         assert!(report.result.is_none());
         if phase == Phase::Failed {
-            assert!(report.explanation().unwrap().contains("气液平衡"));
+            assert!(
+                report.explanation().unwrap().contains("气液平衡"),
+                "Missing phase equilibrium explanation"
+            );
         }
     }
 }

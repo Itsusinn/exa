@@ -34,7 +34,7 @@ fn markers_are_bounded_separately_from_instruments() {
     let p = [0., -0.62, -1.];
     let mut labels = remains::captions(CLIP, [p; 33]);
     let first = labels.next().unwrap();
-    assert_eq!(first.text, "公共遗物包");
+    assert!(first.text == "公共遗物包", "Wrong public relic label");
     assert_eq!(first.basis, label("").basis);
     assert_eq!(first.center, [0., 0., -1.]);
     assert_eq!(labels.count(), 31);
@@ -118,7 +118,10 @@ mod installed {
                 assert_eq!(direct.kind(), ErrorKind::NotFound);
                 assert_eq!(error.to_string(), direct.to_string());
                 assert!(error.to_string().contains(&dir.display().to_string()));
-                assert!(error.to_string().contains("请安装"));
+                assert!(
+                    error.to_string().contains("请安装"),
+                    "Missing font installation guidance"
+                );
                 eprintln!("testing missing glyph behaviour only, glyphs unverified: {error}");
                 (ctx, false)
             }

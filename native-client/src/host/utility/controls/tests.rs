@@ -72,7 +72,10 @@ fn ordinary_click_pins_the_slot_and_batch_and_cannot_be_replayed() {
                 assert_eq!(intent, UtilityIntent::CollectWater(n));
                 Err("饮用水不足".into())
             });
-            assert_eq!(result.err().as_deref(), Some("饮用水不足"));
+            assert!(
+                result.err().as_deref() == Some("饮用水不足"),
+                "Wrong water shortage error"
+            );
             assert!(review.plan().is_none());
         }
     }
@@ -176,7 +179,7 @@ fn failed_revalidation_consumes_the_plan_and_old_confirm_cannot_accept_its_repla
     };
     let expired = prepare(&mut review);
     let error = review.check(|_| Err("操作已过期，请重新选择。".into()));
-    assert!(error.unwrap_err().contains("过期"));
+    assert!(error.unwrap_err().contains("过期"), "Missing expiry notice");
     assert!(review.plan().is_none());
     let next = prepare(&mut review);
     assert_ne!(next, expired);

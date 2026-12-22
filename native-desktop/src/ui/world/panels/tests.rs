@@ -218,7 +218,10 @@ fn relayout_does_not_duplicate_navigation_and_disconnect_forgets_the_bag() {
     d.tap(Key::Tab);
     let out = d.layout();
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
-    assert!(label(&out, "随身物品").is_some());
+    assert!(
+        label(&out, "随身物品").is_some(),
+        "Missing inventory heading"
+    );
     d.finish(out);
     d.choose("行动记录");
     d.choose("返回背包");

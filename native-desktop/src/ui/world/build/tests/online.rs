@@ -295,7 +295,10 @@ fn tank(d: &mut Driver) {
     hint(&mut prompts, game, &mut view, Duration::ZERO);
     let combined = view.hint.unwrap();
     assert_eq!(combined.invalid, blocked.is_some());
-    assert!(combined.text.contains(blocked.unwrap_or("右键建造")));
+    assert!(
+        combined.text.contains(blocked.unwrap_or("右键建造")),
+        "Missing placement prompt or obstruction"
+    );
     eprintln!("Crosshair placement blocked: {}", combined.invalid);
     // The sandbox has no residents. Check priority when a higher-level V prompt covers the same device target.
     let mut priority = View::new(game, Panel::None, &d.controls.ui.file.values);
@@ -304,7 +307,10 @@ fn tank(d: &mut Driver) {
         invalid: false,
     });
     hint(&mut prompts, game, &mut priority, Duration::ZERO);
-    assert_eq!(priority.hint.unwrap().text, "V 与居民交谈");
+    assert!(
+        priority.hint.unwrap().text == "V 与居民交谈",
+        "Wrong conversation priority"
+    );
     expect(d, "E 查看");
     expect(d, "B 规格");
 }
@@ -402,7 +408,10 @@ fn pending_import(d: &mut Driver) {
         let pending = d.layout();
         let busy = label(&pending, "上一次读取尚未结束").is_some();
         if !busy {
-            assert!(label(&pending, "正在读取设计").is_some());
+            assert!(
+                label(&pending, "正在读取设计").is_some(),
+                "Missing design read notice"
+            );
         }
         assert!(!d.finish(pending));
         d.controls.ui.world.build.reader = reader;

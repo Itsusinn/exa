@@ -129,7 +129,10 @@ fn close_release_and_world_reset_clear_local_feedback_and_reject_expired_buttons
             host.apply_utility(View::default(), action),
             Err(CommandError::Stale)
         );
-        assert_eq!(host.utility.error.as_deref(), Some("操作已过期"));
+        assert!(
+            host.utility.error.as_deref() == Some("操作已过期"),
+            "Wrong expired operation error"
+        );
         close(&mut host);
         assert!(host.utility.error.is_none());
         assert!(host.utility.active.is_none());
@@ -194,7 +197,7 @@ fn live_zero_missing_fault_and_status_only_machines_are_distinct() {
     assert_eq!(Meters::read(&s, &d).instruments.flow_m3_s, Some(-0.1));
     d.reading.as_mut().unwrap().status = "暂停：供电不足。".into();
     let paused = Meters::read(&s, &d).instruments;
-    assert!(paused.status.contains("供电不足"));
+    assert!(paused.status.contains("供电不足"), "Missing power shortage");
     assert!(paused.liquid_m3.is_none() && paused.flow_m3_s.is_none());
     let mut d = device(2, Kind::WaterPurifier, [5, 3, 5]);
     d.enabled = true;
@@ -229,20 +232,35 @@ fn six_faces_and_preview_use_real_session_hints_without_publishing_a_device() {
     assert_eq!(meters.enabled, None);
     let mut state = State::default();
     let hints = state.hints.get(&s, &cable, false).unwrap();
-    assert!(hints.power.contains("同网可见 1 台发电机"));
-    assert_eq!(hints.server_status.as_deref(), Some("线路状态"));
+    assert!(
+        hints.power.contains("同网可见 1 台发电机"),
+        "Wrong visible generator count"
+    );
+    assert!(
+        hints.server_status.as_deref() == Some("线路状态"),
+        "Missing server line status"
+    );
     let preview = device(1, Kind::WaterPurifier, [7, 3, 5]);
     let ghost = state.preview.get(&s, &preview, true).unwrap();
-    assert!(ghost.water.as_deref().unwrap().contains("未接罐"));
+    assert!(
+        ghost.water.as_deref().unwrap().contains("未接罐"),
+        "Missing disconnected tank warning"
+    );
     assert!(ghost.server_status.is_none());
     assert_eq!(s.model.terrain.equipment.get(&1), Some(&cable));
     s.model.terrain.equipment.remove(&2);
     s.model.equipment_revision += 1;
     let hints = state.hints.get(&s, &cable, false).unwrap();
-    assert!(hints.power.contains("未见发电机"));
+    assert!(
+        hints.power.contains("未见发电机"),
+        "Missing generator warning"
+    );
     s.model.calendar = Some((GameMode::Sandbox, Default::default()));
     let hints = state.hints.get(&s, &cable, false).unwrap();
-    assert!(hints.power.contains("测试动力"));
+    assert!(
+        hints.power.contains("测试动力"),
+        "Missing test power notice"
+    );
 }
 
 #[test]

@@ -252,7 +252,10 @@ mod tests {
 
     #[test]
     fn receipts_keep_source_result_and_reason_separate() {
-        assert_eq!(feedback("追踪", &Status::Idle), None);
+        assert!(
+            feedback("追踪", &Status::Idle).is_none(),
+            "Idle tracking showed feedback"
+        );
         for (source, status, color, phrase) in [
             (
                 "车辆",

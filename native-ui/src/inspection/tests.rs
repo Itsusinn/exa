@@ -554,7 +554,10 @@ fn live_channels_are_independent_and_pause_clears_both_views() {
             }
             assert!(!d.labels.contains("0.000 L/s"));
             if status != "idle" {
-                assert!(d.labels.contains(status) && d.labels.contains("热过程未测"));
+                assert!(
+                    d.labels.contains(status) && d.labels.contains("热过程未测"),
+                    "Wrong process status or missing measurement warning"
+                );
             }
         }
     }
@@ -562,8 +565,14 @@ fn live_channels_are_independent_and_pause_clears_both_views() {
 
 #[test]
 fn no_sample_is_not_zero_and_small_signed_values_survive() {
-    assert_eq!(readings::flow(None), "未测");
-    assert_eq!(readings::flow(Some(f64::INFINITY)), "未测");
+    assert!(
+        readings::flow(None) == "未测",
+        "Missing flow appeared measured"
+    );
+    assert!(
+        readings::flow(Some(f64::INFINITY)) == "未测",
+        "Nonfinite flow appeared measured"
+    );
     assert_eq!(readings::flow(Some(-0.)), "0.000 L/s");
     assert_eq!(readings::flow(Some(-1e-9)), "−<0.0005 L/s");
     assert_eq!(readings::flow(Some(0.012)), "+12.000 L/s");
@@ -707,15 +716,24 @@ fn report_scope_lines_and_invalidation() {
             message: "断管".into(),
         }],
     };
-    assert!(report::scope(Kind::Column).unwrap().1.contains("三口塔"));
-    assert!(report::scope(Kind::RefluxColumn)
-        .unwrap()
-        .1
-        .contains("九条"));
-    assert!(report::scope(Kind::HeatExchanger)
-        .unwrap()
-        .1
-        .contains("进出罐"));
+    assert!(
+        report::scope(Kind::Column).unwrap().1.contains("三口塔"),
+        "Wrong three-port column scope"
+    );
+    assert!(
+        report::scope(Kind::RefluxColumn)
+            .unwrap()
+            .1
+            .contains("九条"),
+        "Wrong reflux circuit count"
+    );
+    assert!(
+        report::scope(Kind::HeatExchanger)
+            .unwrap()
+            .1
+            .contains("进出罐"),
+        "Missing exchanger tank scope"
+    );
     let text = report::line(r.master_kind, &r.lines[0]);
     for part in ["再沸蒸气返回", "泵 #25", "断管"] {
         assert!(text.contains(part));
@@ -729,7 +747,16 @@ fn report_scope_lines_and_invalidation() {
         r.status = s;
         assert!(report::status(Assembly::Report(&r)).1.contains(word));
     }
-    assert!(report::status(Assembly::Invalidated).1.contains("失效"));
-    assert!(report::status(Assembly::Waiting).1.contains("等待"));
-    assert!(report::status(Assembly::Retry).1.contains("重新检查"));
+    assert!(
+        report::status(Assembly::Invalidated).1.contains("失效"),
+        "Missing invalidation notice"
+    );
+    assert!(
+        report::status(Assembly::Waiting).1.contains("等待"),
+        "Missing waiting notice"
+    );
+    assert!(
+        report::status(Assembly::Retry).1.contains("重新检查"),
+        "Missing retry notice"
+    );
 }

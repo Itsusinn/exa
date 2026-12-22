@@ -159,7 +159,10 @@ fn edit(d: &mut Driver, text: &str) {
 }
 
 fn incomplete(out: &Output) {
-    assert!(label(out, "请补全范围内的参数").is_some());
+    assert!(
+        label(out, "请补全范围内的参数").is_some(),
+        "Missing parameter warning"
+    );
     assert!(out
         .full
         .shapes
@@ -185,7 +188,7 @@ fn dropped_input(d: &mut Driver) {
         ModifiersState::empty(),
     );
     let (out, edit) = draft(d);
-    assert!(label(&out, "塔高 14 m").is_some());
+    assert!(label(&out, "塔高 14 m").is_some(), "Wrong tower height");
     drop(out);
     expect(d, "上次编辑未提交");
     d.controls.dispatch_world(edit.unwrap(), &Forbidden);
@@ -295,7 +298,10 @@ fn solve(d: &mut Driver) {
         if report.phase != Phase::Rejected {
             break;
         }
-        assert!(attempt < 19 && report.message.contains("忙"));
+        assert!(
+            attempt < 19 && report.message.contains("忙"),
+            "Missing busy notice or too many retries"
+        );
         thread::sleep(Duration::from_millis(50));
     }
     let view = d.controls.game.design().unwrap();
@@ -327,7 +333,7 @@ fn failed_save_on_blur(d: &mut Driver) {
     d.controls.focus(true, &Forbidden);
     open(d);
     let out = d.layout();
-    assert!(label(&out, "保存失败").is_none());
+    assert!(label(&out, "保存失败").is_none(), "Unexpected save error");
     d.finish(out);
 }
 

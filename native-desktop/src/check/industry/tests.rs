@@ -276,10 +276,13 @@ fn release_waits_for_the_first_unblocked_layout_after_escape_or_apply() -> Resul
         assert!(step(&mut route, &blocked, Panel::None, Capture::Captured, false).is_err());
         assert!(step(&mut route, &ready, Panel::None, free, true).is_err());
         assert!(step(&mut route, &Layout::default(), Panel::None, free, false).is_err());
-        assert!(matches!(
-            step(&mut route, &ready, Panel::None, free, false)?,
-            Some(input::Batch::Hover("视角", [640., 400.]))
-        ));
+        assert!(
+            matches!(
+                step(&mut route, &ready, Panel::None, free, false)?,
+                Some(input::Batch::Hover("视角", [640., 400.]))
+            ),
+            "Missing center hover on the first free frame"
+        );
         assert_eq!(route.stage, next);
         assert!(step(&mut route, &blocked, Panel::None, free, false).is_err());
     }
@@ -293,7 +296,10 @@ fn reject_unfocused_controls_bad_sites_and_offscreen_labels() {
     assert!(!permitted(Key::Digit(0), Panel::None, Capture::Captured));
     assert!(!permitted(Key::E, Panel::Journal, Capture::Free));
     assert!(!permitted(Key::Enter, Panel::Home, Capture::Free));
-    assert!(Layout::default().pixel("沙盒世界").is_err());
+    assert!(
+        Layout::default().pixel("沙盒世界").is_err(),
+        "Resolved a missing sandbox control"
+    );
     let eye = [-0.5, 65.58, -0.5];
     assert!(site(0, eye, [-3, 64, 1]));
     assert!(!site(0, eye, [-3, 64, -4]));

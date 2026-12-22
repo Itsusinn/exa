@@ -205,7 +205,10 @@ fn sandbox_tank_spec_and_placement() {
     assert_eq!(g.frame().world.inventory.revision, revision);
     let mut hints = Hints::default();
     let hint = hints.update(g, Panel::None, Duration::ZERO).unwrap();
-    assert!(!hint.invalid && hint.text.contains("右键建造") && hint.text.contains("3×4"));
+    assert!(
+        !hint.invalid && hint.text.contains("右键建造") && hint.text.contains("3×4"),
+        "Wrong tank placement prompt"
+    );
     let place = g.event(Event::Button(Mouse::Right, Edge::Press), false);
     let _ = g.event(Event::Button(Mouse::Right, Edge::Release), false);
     assert_eq!(place.dispatch, Some(Ok(())));

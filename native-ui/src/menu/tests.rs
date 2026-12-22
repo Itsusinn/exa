@@ -202,39 +202,66 @@ fn missing_font_diagnostic() {
     let mut d = Driver::with_fonts(false);
     let error = theme::fonts::install(&d.ctx, &d.menu.startup.paths.settings).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
-    assert!(error.to_string().contains("安装"));
+    assert!(
+        error.to_string().contains("安装"),
+        "Missing installation guidance"
+    );
     assert!(error.to_string().contains("msyh.ttc"));
     assert!(error.to_string().contains("NotoSansSC-VF.ttf"));
     assert!(error.to_string().contains("settings.cfg"));
     d.open("单人游戏");
     assert_eq!(d.menu.panel(), Panel::SinglePlayer);
-    assert_eq!(d.menu.focused_label(), Some("沙盒世界"));
+    assert!(
+        d.menu.focused_label() == Some("沙盒世界"),
+        "Expected sandbox focus"
+    );
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert_eq!(d.menu.focused_label(), Some("单人游戏"));
+    assert!(
+        d.menu.focused_label() == Some("单人游戏"),
+        "Expected single-player focus"
+    );
 }
 
 #[test]
 fn multiplayer_edit_and_cancel_deferred_controller_start() {
     let mut d = Driver::new();
-    assert_eq!(d.menu.focused_label(), Some("单人游戏"));
+    assert!(
+        d.menu.focused_label() == Some("单人游戏"),
+        "Single-player focus was not restored"
+    );
     assert_eq!(d.key(Key::ArrowDown), None);
-    assert_eq!(d.menu.focused_label(), Some("多人游戏"));
+    assert!(
+        d.menu.focused_label() == Some("多人游戏"),
+        "Expected multiplayer focus"
+    );
     assert_eq!(d.key(Key::Enter), None);
     d.idle();
     assert_eq!(d.menu.ui().focus, Focus::Text);
-    assert_eq!(d.menu.focused_label(), Some("服务器地址与端口"));
+    assert!(
+        d.menu.focused_label() == Some("服务器地址与端口"),
+        "Expected server endpoint focus"
+    );
     d.replace(Event::Text("127.0.0.1:".into()));
     assert_eq!(d.send(vec![Event::Text("41328".into())]), None);
     assert_eq!(d.key(Key::Tab), None);
-    assert_eq!(d.menu.focused_label(), Some("玩家名称"));
+    assert!(
+        d.menu.focused_label() == Some("玩家名称"),
+        "Expected player name focus"
+    );
     d.replace(Event::Ime(ImeEvent::Commit("林间 7".into())));
     assert_eq!(d.key(Key::Tab), None);
-    assert_eq!(d.menu.focused_label(), Some("服务器证书 (.der)"));
+    assert!(
+        d.menu.focused_label() == Some("服务器证书 (.der)"),
+        "Expected certificate focus"
+    );
     d.replace(Event::Text(" ".into()));
     assert_eq!(d.click("连接服务器"), None);
     d.idle();
-    assert!(d.menu.feedback.contains("证书"));
+    assert!(
+        d.menu.feedback.contains("证书"),
+        "Missing certificate warning"
+    );
     let cert = d.menu.startup.paths.settings.with_extension("der");
     d.replace(Event::Text(cert.display().to_string()));
     let Some(Action::Start(start)) = d.click("连接服务器") else {
@@ -242,7 +269,10 @@ fn multiplayer_edit_and_cancel_deferred_controller_start() {
     };
     assert_eq!(start.launch.mode, Mode::Multiplayer);
     assert_eq!(start.launch.server, "127.0.0.1:41328");
-    assert_eq!(start.launch.name, "林间 7");
+    assert!(
+        start.launch.name == "林间 7",
+        "Player name changed during launch"
+    );
     assert_eq!(start.launch.certificate, cert);
     let _ = d.controller.start(&start, start.launch.mode).unwrap();
     assert_eq!(d.controller.frame().flow, Flow::Entering);
@@ -252,7 +282,10 @@ fn multiplayer_edit_and_cancel_deferred_controller_start() {
     let _ = d.controller.disconnect();
     d.idle();
     assert_eq!(d.controller.frame().flow, Flow::Home);
-    assert_eq!(d.menu.focused_label(), Some("多人游戏"));
+    assert!(
+        d.menu.focused_label() == Some("多人游戏"),
+        "Multiplayer focus was not restored"
+    );
 }
 
 #[test]
@@ -267,13 +300,22 @@ fn modes_errors_back_and_exit() {
         assert_eq!(start.paths, d.menu.startup.paths);
         d.menu.error("无法打开世界");
         d.idle();
-        assert_eq!(d.menu.feedback, "无法打开世界");
-        assert_eq!(d.menu.focused_label(), Some("单人游戏"));
+        assert!(
+            d.menu.feedback == "无法打开世界",
+            "Missing world load failure"
+        );
+        assert!(
+            d.menu.focused_label() == Some("单人游戏"),
+            "Expected single-player focus"
+        );
     }
     d.open("多人游戏");
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert_eq!(d.menu.focused_label(), Some("多人游戏"));
+    assert!(
+        d.menu.focused_label() == Some("多人游戏"),
+        "Expected multiplayer focus"
+    );
     assert_eq!(d.click("退出游戏"), Some(Action::RequestExit));
     let _ = d.controller.request_exit();
     d.idle();
@@ -292,15 +334,24 @@ fn settings_relayout_once_numeric_input_and_save() {
             }
         }),
     );
-    assert!(matches!(d.click("界面缩放"), Some(Action::Settings(_))));
+    assert!(
+        matches!(d.click("界面缩放"), Some(Action::Settings(_))),
+        "UI scale did not emit settings"
+    );
     assert_eq!(d.passes, 2);
     assert_eq!(d.menu.settings.scale, UiScale::Percent100);
     assert_eq!(d.cue, Some(Cue::Click));
     d.idle();
-    assert!(matches!(d.click("全局光照"), Some(Action::Settings(_))));
+    assert!(
+        matches!(d.click("全局光照"), Some(Action::Settings(_))),
+        "Global illumination did not emit settings"
+    );
     assert_eq!(d.menu.settings.preset(), Preset::Custom);
     assert!(!d.menu.settings.quality().gi);
-    assert!(matches!(d.click("画质"), Some(Action::Settings(_))));
+    assert!(
+        matches!(d.click("画质"), Some(Action::Settings(_))),
+        "Graphics quality did not emit settings"
+    );
     assert_eq!(d.menu.settings.preset(), Preset::Low);
     assert!(matches!(d.key(Key::ArrowLeft), Some(Action::Settings(_))));
     assert_eq!(d.menu.settings.preset(), Preset::Custom);
@@ -325,7 +376,10 @@ fn settings_relayout_once_numeric_input_and_save() {
     d.replace(Event::Text("84".into()));
     assert!(matches!(d.key(Key::Enter), Some(Action::Settings(_))));
     assert_eq!(d.menu.settings.fov(), 84.);
-    assert!(matches!(d.click("世界静音"), Some(Action::Settings(_))));
+    assert!(
+        matches!(d.click("世界静音"), Some(Action::Settings(_))),
+        "World mute did not emit settings"
+    );
     assert!(d.menu.settings.world_muted);
     assert_eq!(d.cue, Some(Cue::Click));
     let Some(Action::Settings(settings)) = d.click("界面音效") else {
@@ -341,7 +395,10 @@ fn settings_relayout_once_numeric_input_and_save() {
     assert!(d.menu.navigation.offset <= 1.);
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert_eq!(d.menu.focused_label(), Some("设置"));
+    assert!(
+        d.menu.focused_label() == Some("设置"),
+        "Expected settings focus"
+    );
 }
 
 #[test]
@@ -360,17 +417,20 @@ fn controls_restore_custom_quality_and_retry_save() {
     assert_eq!(quality.particles, Particles::Sparse);
     assert_eq!(quality.antialiasing, Antialiasing::Taa);
     assert!(d.menu.settings.fullscreen);
-    assert!(matches!(d.click("画质"), Some(Action::Settings(_))));
+    assert!(
+        matches!(d.click("画质"), Some(Action::Settings(_))),
+        "Graphics quality did not emit settings"
+    );
     assert!(matches!(d.key(Key::ArrowLeft), Some(Action::Settings(_))));
     assert_eq!(d.menu.settings.quality(), quality);
     d.menu.saved(Err(std::io::Error::other("只读目录")));
     d.idle();
     assert_eq!(d.key(Key::PageDown), None);
     d.idle();
-    assert!(matches!(
-        d.click("界面动效与受伤提示"),
-        Some(Action::Settings(_))
-    ));
+    assert!(
+        matches!(d.click("界面动效与受伤提示"), Some(Action::Settings(_))),
+        "Motion and injury option did not emit settings"
+    );
     assert!(!d.menu.settings.motion);
     for (label, text) in [("鼠标灵敏度", "1.65"), ("世界音量", "39")] {
         let input = d
@@ -394,7 +454,10 @@ fn controls_restore_custom_quality_and_retry_save() {
     );
     d.menu.saved(Ok(true));
     d.idle();
-    assert!(d.menu.navigation.rows.iter().all(|r| r.label != "重试保存"));
+    assert!(
+        d.menu.navigation.rows.iter().all(|r| r.label != "重试保存"),
+        "Save retry remained visible"
+    );
 }
 
 #[test]
@@ -431,16 +494,24 @@ fn small_window_focus_scroll_and_keyboard_activation() {
             "Selected row {expected} is outside the viewport"
         );
     }
-    assert_eq!(d.menu.focused_label(), Some("返回"));
+    assert!(
+        d.menu.focused_label() == Some("返回"),
+        "Expected back button focus"
+    );
     d.open("返回");
     d.idle();
-    assert_eq!(d.menu.focused_label(), Some("设置"));
-    assert!(d
-        .menu
-        .navigation
-        .viewport
-        .expand(1.)
-        .contains_rect(d.row("设置")));
+    assert!(
+        d.menu.focused_label() == Some("设置"),
+        "Expected settings focus"
+    );
+    assert!(
+        d.menu
+            .navigation
+            .viewport
+            .expand(1.)
+            .contains_rect(d.row("设置")),
+        "Settings row outside viewport"
+    );
 }
 
 #[test]
@@ -517,7 +588,10 @@ fn pause_does_not_capture_or_leak_clicks() {
     d.open("设置");
     assert_eq!(d.key(Key::Escape), None);
     d.idle();
-    assert_eq!(d.menu.focused_label(), Some("设置"));
+    assert!(
+        d.menu.focused_label() == Some("设置"),
+        "Settings focus was not restored"
+    );
     assert_eq!(d.click("继续游戏"), None);
     assert!(d.consumed);
     let _ = d.controller.event(left, d.consumed);

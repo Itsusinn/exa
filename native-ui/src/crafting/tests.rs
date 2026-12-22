@@ -395,13 +395,22 @@ fn reused_or_older_receipt_is_not_the_watermark() {
     };
     let job = (10, "轮轴".to_owned());
     let render = |view: &CraftView, event| details::receipt(view, event, Some(&job)).unwrap();
-    assert!(render(&owner, Event::Started).contains("已开工"));
+    assert!(
+        render(&owner, Event::Started).contains("已开工"),
+        "Missing craft start message"
+    );
     let end = render(&owner, Event::Completed);
-    assert!(end.contains("#10") && end.contains("轮轴 已完成"));
+    assert!(
+        end.contains("#10") && end.contains("轮轴 已完成"),
+        "Missing completed axle or job number"
+    );
     let result = owner.result.as_mut().unwrap();
     result.request_id = 11;
     result.status = CraftStatus::Rejected;
     result.message = "行动已结束".into();
     let rejected = render(&owner, Event::Rejected);
-    assert!(rejected.contains("行动已结束") && !rejected.contains("轮轴"));
+    assert!(
+        rejected.contains("行动已结束") && !rejected.contains("轮轴"),
+        "Expired action leaked the recipe"
+    );
 }

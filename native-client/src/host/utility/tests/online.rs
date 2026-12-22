@@ -127,7 +127,10 @@ fn water(g: &Controller, liters: f64) {
 fn load(g: &mut Controller) {
     inspect(g, 2);
     let p = g.utility_panel().unwrap();
-    assert!(p.controls.is_none() && p.hints.unwrap().power.contains("发电机"));
+    assert!(
+        p.controls.is_none() && p.hints.unwrap().power.contains("发电机"),
+        "Unexpected controls or missing generator hint"
+    );
     inspect(g, 1);
     let c = controls(g);
     let fuels = c.fuels();
@@ -231,12 +234,14 @@ fn produce(g: &mut Controller) {
     let bag = g.frame().world.inventory.clone();
     let too_many = controls(g).collect(64).unwrap();
     assert_eq!(g.apply_utility(too_many), Err(CommandError::Unavailable));
-    assert!(g
-        .utility_panel()
-        .unwrap()
-        .error
-        .unwrap()
-        .contains("饮用水不足"));
+    assert!(
+        g.utility_panel()
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("饮用水不足"),
+        "Missing drinking water shortage"
+    );
     assert_eq!(g.frame().world.inventory, bag);
     assert_eq!(device(g, 3).utility, Some(DrinkingWater(0)));
     inspect(g, 1);
@@ -300,7 +305,10 @@ fn drain(g: &mut Controller) {
     let elapsed = start.elapsed();
     eprintln!("drain confirmation expired at {elapsed:?}");
     assert!(elapsed >= Duration::from_secs(60));
-    assert!(g.utility_panel().unwrap().error.unwrap().contains("过期"));
+    assert!(
+        g.utility_panel().unwrap().error.unwrap().contains("过期"),
+        "Missing ticket expiry"
+    );
     assert!(g.apply_utility(expired).is_err());
     assert!(matches!(g.utility_status(),UtilityStatus::Finished(r) if r.request_id==7 && r.id==1));
     water(g, 0.25);

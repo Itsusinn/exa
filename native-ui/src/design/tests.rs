@@ -145,8 +145,14 @@ fn only_publish_complete_reports_and_distinguish_kettle() {
     assert_eq!(profile::temperature(320., 310., 320.), 1.);
     for n in [2, 12] {
         let mut data = sample(n);
-        assert_eq!(profile::stage_name(&data.spec, n), format!("进料 {n}"));
-        assert_eq!(profile::stage_name(&data.spec, n + 1), "再沸器");
+        assert!(
+            profile::stage_name(&data.spec, n) == format!("进料 {n}"),
+            "Wrong feed stage name"
+        );
+        assert!(
+            profile::stage_name(&data.spec, n + 1) == "再沸器",
+            "Wrong reboiler label"
+        );
         for phase in [
             Phase::Ready,
             Phase::Queued,

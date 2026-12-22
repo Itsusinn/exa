@@ -129,25 +129,29 @@ fn survival_receipts_split_move_stale_click_and_reopen() {
     shortcut(&mut game, Key::K);
     receipt(&mut game, 2);
     assert_eq!(game.inventory().unwrap().body().unwrap().bandages, 4);
-    assert!(game
-        .inventory()
-        .unwrap()
-        .body()
-        .unwrap()
-        .needs
-        .feedback
-        .contains("还需"));
+    assert!(
+        game.inventory()
+            .unwrap()
+            .body()
+            .unwrap()
+            .needs
+            .feedback
+            .contains("还需"),
+        "Missing remaining recovery time"
+    );
     let original = game.frame().world.inventory.slots[0].clone();
     shortcut(&mut game, Key::U);
     receipt(&mut game, 3);
-    assert!(game
-        .inventory()
-        .unwrap()
-        .body()
-        .unwrap()
-        .needs
-        .feedback
-        .contains("物品已变化"));
+    assert!(
+        game.inventory()
+            .unwrap()
+            .body()
+            .unwrap()
+            .needs
+            .feedback
+            .contains("物品已变化"),
+        "Missing changed item warning"
+    );
     assert_eq!(game.frame().world.inventory.slots[0], original);
     shortcut(&mut game, Key::Z);
     receipt(&mut game, 4);

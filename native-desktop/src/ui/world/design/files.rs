@@ -213,7 +213,10 @@ mod tests {
             match outcome {
                 "Saved" => result.unwrap(),
                 "Write failed" => assert_eq!(result.unwrap_err().to_string(), outcome),
-                _ => assert!(result.unwrap_err().to_string().contains("意外中断")),
+                _ => assert!(
+                    result.unwrap_err().to_string().contains("意外中断"),
+                    "Missing interruption message"
+                ),
             }
             assert!(files.poll(true).is_none());
             assert_eq!(files.shutdown(Shutdown::Exit), Some(Shutdown::Exit));
@@ -257,7 +260,10 @@ mod tests {
         assert!(files.saving());
         let (save, value) = files.poll(true).unwrap();
         assert!(save && !files.saving());
-        assert_eq!(value.unwrap(), "点击时");
+        assert!(
+            value.unwrap() == "点击时",
+            "Request lost the value at click time"
+        );
         assert!(files.poll(true).is_none());
     }
 }
