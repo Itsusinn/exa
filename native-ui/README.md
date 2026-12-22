@@ -27,7 +27,7 @@
 ### 共享菜单的一帧
 
 1. 宿主持有一个 `hud::Hud::default()`。每次会话或焦点变化后、分派输入前同步 `menu.sync(&frame)` 和 `hud.sync(&ctx, &frame, focused)`。后者返回 `Some(ui)` 时立即调用 `game.set_ui(ui)`。失焦时即使不绘制也要调用 `game.focus(false)` 和 HUD 同步，丢弃未绘制的旧输入。控制器的每次返回都按顺序处理 `Effects`。
-2. 菜单优先。日志或死亡页打开时 `hud.consumes(None)` 为真，把按键、文本、IME 和鼠标交给 egui，并给 `game.event` 传 `consumed = true`，包括关闭当批及按键释放。游玩中自由指针按下时传 `hud.consumes(Some(pos))` 判断 HUD 命中，`pos` 是逻辑坐标。捕获中不使用历史指针坐标。其他游戏面板另作命中与仲裁。
+2. 菜单优先。日志或死亡页打开时 `hud.consumes(None)` 为真，把按键、文本、IME 和鼠标交给 egui，并给 `game.event` 传 `consumed = true`，包括关闭当批及按键释放。游玩中自由指针按下时传 `hud.consumes(Some(pos))` 判断 HUD 命中，`pos` 是逻辑坐标。自由视角提示放在快捷栏上方，预留耐久警告和悬停说明的位置。捕获后交互提示跟随准星，不使用历史指针坐标。其他游戏面板另作命中与仲裁。
 3. 控制器给出 `StartCommand` 后，取新帧调用 `hud.open(&frame, intent.scope, hud::Open::Slash)`，不再转发该次按键派生的 `/` 文本。背包按钮使用绘制时的作用域和 `hud::Open::Journal`。返回 `Some(ui)` 时立即同步 `game.set_ui(ui)`，再接收下一事件。输入框独占文本，避免重复消费 `Text` 和 `SubmitChat`。
 4. 一帧只调用一次 `begin` 和一次 `finish`。下例的 `panel` 是当前面板，`raw` 只含本次应交给 egui 的事件。需要补充建造或设备预览时，在 `begin` 前设置 `view.hint`，使用当时已验证的文字和有效性。缺少预览时 HUD 不判断能否建造。
 

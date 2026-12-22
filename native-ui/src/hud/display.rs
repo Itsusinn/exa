@@ -138,9 +138,13 @@ impl Pass<'_, '_> {
             centered(area, heading.bottom() + 4., 560., 78. * unit)
         };
         self.vitals(ui, vitals, wide);
-        self.hotbar(ui, bar);
-
         let captured = self.view.capture == Capture::Captured;
+        // Reserve both a persistent tool warning and hover text even before the pointer moves.
+        let mut pitch = bar.height() * 0.46 + 4.;
+        if !captured {
+            pitch = pitch.min((bar.top() - screen.center().y - 48. * unit) * 0.5);
+        }
+        self.hotbar(ui, bar, pitch);
         let invalid = captured && self.view.hint.as_ref().is_some_and(|h| h.invalid);
         let hint = if self.frame.seat_pending {
             "等待服务器确认座位…".into()
@@ -155,7 +159,12 @@ impl Pass<'_, '_> {
             sight(ui, !hint.is_empty(), invalid);
         }
         if !hint.is_empty() {
-            let rect = centered(area, screen.center().y + 18. * unit, 548., 26. * unit);
+            let rect = if captured {
+                centered(area, screen.center().y + 18. * unit, 548., 26. * unit)
+            } else {
+                // Keep the aim point and nearby gauges clear when the pointer is free.
+                centered(area, bar.top() - 2. * pitch - 30. * unit, 360., 26. * unit)
+            };
             self.plate(ui, rect);
             line(ui, rect, &hint, if invalid { DANGER } else { ACCENT }, 16.);
             if captured && !invalid && !self.frame.seat_pending {
@@ -214,7 +223,7 @@ impl Pass<'_, '_> {
         }
     }
 
-    fn hotbar(&mut self, ui: &Ui, bar: Rect) {
+    fn hotbar(&mut self, ui: &Ui, bar: Rect, pitch: f32) {
         self.hud.regions.push(bar);
         let width = bar.width() / HOTBAR_SLOTS as f32;
         let selected = self.frame.world.inventory.selected;
@@ -253,7 +262,7 @@ impl Pass<'_, '_> {
                 );
                 if showing {
                     caption = true;
-                    self.caption(ui, bar, &text, worn);
+                    self.caption(ui, bar, pitch, &text, worn);
                 } else {
                     hovered = Some((text, worn));
                 }
@@ -261,17 +270,15 @@ impl Pass<'_, '_> {
         }
         // Tooltips are paint-only. Preserve HUD hit areas and low-durability warnings.
         if let Some((text, worn)) = hovered {
-            let h = bar.height() * 0.46;
             let above = if caption { 2. } else { 1. };
-            let r = centered(bar, bar.top() - (h + 4.) * above, 460., h);
+            let r = centered(bar, bar.top() - pitch * above, 460., pitch - 4.);
             ui.painter().rect_filled(r, 5, INK);
             line(ui, r, &text, if worn { DANGER } else { PAPER }, 16.);
         }
     }
 
-    fn caption(&mut self, ui: &Ui, bar: Rect, text: &str, worn: bool) {
-        let h = bar.height() * 0.46;
-        let rect = centered(bar, bar.top() - h - 4., 460., h);
+    fn caption(&mut self, ui: &Ui, bar: Rect, pitch: f32, text: &str, worn: bool) {
+        let rect = centered(bar, bar.top() - pitch, 460., pitch - 4.);
         self.plate(ui, rect);
         let mut color = if worn { DANGER } else { PAPER };
         if !worn && self.view.settings.motion {

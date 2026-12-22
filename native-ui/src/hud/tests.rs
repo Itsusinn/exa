@@ -637,6 +637,42 @@ fn danger_order_temperature_and_recovery_follow_owner() {
 }
 
 #[test]
+fn free_hint_leaves_the_view_center_and_meter_clear() {
+    let mut d = Driver::new();
+    let _ = theme::fonts::install_windows(&d.ctx);
+    d.redraw = true;
+    for (pixels, dpi) in [
+        ([1920, 1080], 1.),
+        ([1280, 800], 1.),
+        ([1280, 800], 1.25),
+        ([1280, 800], 1.5),
+        ([960, 600], 2.),
+        ([720, 480], 1.5),
+    ] {
+        d.pixels = pixels;
+        d.dpi = dpi;
+        let mut hint = None;
+        let _ = d.layout(vec![], None, |out| {
+            for shape in &out.shapes {
+                if let egui::Shape::Text(t) = &shape.shape {
+                    if t.galley.text().starts_with("左键开始控制视角") {
+                        assert!(!t.galley.elided);
+                        assert!(hint.replace(shape.clip_rect).is_none());
+                    }
+                }
+            }
+        });
+        let hint = hint.expect("Missing free camera shortcut");
+        let center = Pos2::new(pixels[0] as f32, pixels[1] as f32) / (2. * dpi);
+        assert!(!d.hud.consumes(Some(center)));
+        assert!(hint.top() > center.y && d.hud.consumes(Some(hint.center())));
+        if pixels == [1280, 800] && dpi <= 1.25 {
+            assert!(hint.top() * dpi > 525.);
+        }
+    }
+}
+
+#[test]
 fn hotbar_hover_preserves_hit_regions_and_the_selected_worn_warning() {
     let mut d = Driver::new();
     d.settings.scale = UiScale::Percent125;
@@ -662,7 +698,24 @@ fn hotbar_hover_preserves_hit_regions_and_the_selected_worn_warning() {
         let bar = *regions.iter().find(|r| r.width() == 610.).unwrap();
         let last = bar.right_center() - vec2(bar.width() / 18., 0.);
         assert!(d.hud.consumes(Some(last)));
-        let out = d.send(vec![Event::PointerMoved(last)]);
+        let mut rows = Vec::new();
+        let out = d.layout(vec![Event::PointerMoved(last)], None, |output| {
+            for shape in &output.shapes {
+                if let egui::Shape::Text(t) = &shape.shape {
+                    let label = t.galley.text();
+                    if label.starts_with("左键开始控制视角")
+                        || label.contains("耐久 12/60")
+                        || label.contains("口粮  ·  ×2")
+                    {
+                        rows.push(shape.clip_rect);
+                    }
+                }
+            }
+        });
+        assert_eq!(rows.len(), 3);
+        rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        assert!(rows.windows(2).all(|pair| pair[0].bottom() < pair[1].top()));
+        assert!(rows[2].bottom() < bar.top());
         assert!(out.request.is_none() && out.ui.is_none() && out.cue.is_none());
         assert_eq!(d.hud.regions, regions);
         assert!(d.labels.contains("耐久 12/60"), "Missing hotbar durability");
