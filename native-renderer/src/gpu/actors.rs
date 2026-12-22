@@ -79,11 +79,7 @@ pub(super) fn pipeline(
             module: &shader,
             entry_point: Some("fragment"),
             compilation_options: Default::default(),
-            targets: &[Some(w::ColorTargetState {
-                format,
-                blend: particles.then_some(w::BlendState::ALPHA_BLENDING),
-                write_mask: w::ColorWrites::ALL,
-            })],
+            targets: &crate::gpu::tone::attachments(format, particles),
         }),
         primitive: w::PrimitiveState {
             front_face: w::FrontFace::Ccw,

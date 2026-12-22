@@ -2,6 +2,8 @@ use super::*;
 use crate::gpu::probe;
 use std::io::Write;
 
+mod contact;
+
 impl Tone {
     pub(in crate::gpu) fn capture_linear(&self, reader: &probe::Reader) -> Result<Vec<u8>> {
         let target = self.cached.lock().unwrap().clone().expect("Missing scene");
@@ -104,7 +106,7 @@ fn fixed_exposure() -> Result<()> {
                 texture_binding_view_dimension: None,
             });
             let screen = color.create_view(&Default::default());
-            let target = tone.target(device, &screen)?;
+            let target = tone.target(device, &screen, None)?;
             ensure!(target.view.texture().format() == HDR && target.size == [width, 2]);
             ensure!(previous
                 .replace(target.view.clone())
@@ -114,7 +116,7 @@ fn fixed_exposure() -> Result<()> {
             for (input, expected) in TARGETS {
                 let [r, g, b] = input;
                 let raw = reader.read(bytes, |enc, dst| {
-                    ensure!(target.view == tone.target(device, &screen)?.view);
+                    ensure!(target.view == tone.target(device, &screen, None)?.view);
                     drop(enc.begin_render_pass(&w::RenderPassDescriptor {
                         label: Some("linear input"),
                         color_attachments: &[Some(w::RenderPassColorAttachment {

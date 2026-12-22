@@ -110,7 +110,7 @@ fn seeds(id: f32) -> vec3f {
     return Drop(camera.clip * vec4f(ray, 1), ray, q, opacity, kind);
 }
 
-@fragment fn precipitation(drop: Drop) -> @location(0) vec4f {
+@fragment fn precipitation(drop: Drop) -> Shaded {
     let h = roof_height(drop.ray);
     let y = drop.ray.y + camera.eye.y;
     if drop.opacity <= 0.0 || h < 0.0 || y <= h || (drop.kind == 2u && (h == 0.0 || y > h + 0.12)) {
@@ -118,5 +118,5 @@ fn seeds(id: f32) -> vec3f {
     }
     let coverage = 1.0 - smoothstep(0.12, 1.0, 4.0 * dot(drop.q, drop.q));
     let rgb = select(vec3f(0.55, 0.67, 0.76), vec3f(0.83, 0.89, 0.96), drop.kind == 1u);
-    return vec4f(rgb, drop.opacity * coverage);
+    return overlay(rgb, drop.opacity * coverage);
 }

@@ -26,7 +26,7 @@ fn wave_normal(v: Surface) -> vec3f {
     return normalize(rain + vec3f(tilt.x, 0.0, tilt.y) * max(v.normal.y, 0.0));
 }
 
-@fragment fn optical(v: Surface) -> @location(0) vec4f {
+@fragment fn optical(v: Surface) -> Shaded {
     let meters = length(v.ray);
     let far = smoothstep(26.0, 48.0, meters);
     let top = max(v.normal.y, 0.0);
@@ -65,5 +65,5 @@ fn wave_normal(v: Surface) -> vec3f {
         fill = body * mix(0.19, 0.37, day) * camera.water.z;
     }
     let sky = reflected * (0.022 + 0.70 * grazing) * camera.water.w;
-    return vec4f(horizon(lit + (sky + fill) * mask, v.ray), 1.0 - transmission * mask);
+    return overlay(horizon(lit + (sky + fill) * mask, v.ray), 1.0 - transmission * mask);
 }

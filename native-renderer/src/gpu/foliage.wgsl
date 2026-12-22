@@ -30,6 +30,7 @@ struct Sprig {
     return Sprig(clip, base * fill, base * direct, ray, select(-n,n,facing>=0.));
 }
 
-@fragment fn foliage(v: Sprig) -> @location(0) vec4f {
-    return vec4f(v.color * indirect(v.ray,v.normal,camera.eye.xyz) + v.direct * sunlight(v.ray,v.normal), 1.0);
+@fragment fn foliage(v: Sprig) -> Shaded {
+    let ambient = v.color * indirect(v.ray,v.normal,camera.eye.xyz);
+    return shaded(ambient + v.direct * sunlight(v.ray,v.normal), ambient);
 }

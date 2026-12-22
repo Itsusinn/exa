@@ -86,11 +86,7 @@ pub(in crate::gpu) fn pipelines(
                 module: &shader,
                 entry_point: Some("fragment"),
                 compilation_options: Default::default(),
-                targets: &[Some(w::ColorTargetState {
-                    format,
-                    blend: (!solid).then_some(w::BlendState::ALPHA_BLENDING),
-                    write_mask: w::ColorWrites::ALL,
-                })],
+                targets: &crate::gpu::tone::attachments(format, !solid),
             }),
             primitive: w::PrimitiveState {
                 cull_mode: Some(w::Face::Back),

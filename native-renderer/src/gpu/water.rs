@@ -81,27 +81,15 @@ impl Renderer {
 
 pub(super) fn begin<'a>(
     encoder: &'a mut w::CommandEncoder,
-    color: &w::TextureView,
+    target: &super::tone::Target,
     depth: &w::TextureView,
-    resolve_target: Option<&w::TextureView>,
+    ms: Option<&super::msaa::Multisample>,
     pipes: &Pipelines,
     binding: &w::BindGroup,
 ) -> w::RenderPass<'a> {
     let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
         label: Some("optical water and precipitation"),
-        color_attachments: &[Some(w::RenderPassColorAttachment {
-            view: color,
-            resolve_target,
-            depth_slice: None,
-            ops: w::Operations {
-                load: w::LoadOp::Load,
-                store: if resolve_target.is_some() {
-                    w::StoreOp::Discard
-                } else {
-                    w::StoreOp::Store
-                },
-            },
-        })],
+        color_attachments: &target.colors(ms, true, true),
         depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
             view: depth,
             depth_ops: None,

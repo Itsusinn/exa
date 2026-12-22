@@ -22,7 +22,7 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
     return lit + (indirect*diffuse + reflection)*m.ao;
 }
 
-@fragment fn photo(v: Surface) -> @location(0) vec4f {
+@fragment fn photo(v: Surface) -> Shaded {
     let n = v.normal;
     let eye = camera.eye.xyz;
     // Preserve texel precision near the eye. All texture frequencies repeat an integer number of times per 20 m.
@@ -56,5 +56,5 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
     }
     let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y) * indirect(v.ray,n,camera.eye.xyz);
     let rgb = illuminate(m,normalize(-v.ray),normalize(camera.toward.xyz),camera.direct.xyz * sunlight(v.ray,n),ambient);
-    return vec4f(horizon(rgb, v.ray),1);
+    return shaded(horizon(rgb, v.ray), ambient * m.albedo * (1. - m.metal) * m.ao);
 }

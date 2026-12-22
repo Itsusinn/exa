@@ -79,7 +79,7 @@ impl Pipeline {
                 module: &shader,
                 entry_point: Some("fragment"),
                 compilation_options: Default::default(),
-                targets: &[Some(format.into())],
+                targets: &crate::gpu::tone::attachments(format, false),
             }),
             primitive: w::PrimitiveState {
                 front_face: w::FrontFace::Ccw,

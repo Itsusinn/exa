@@ -38,7 +38,7 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     return sin(q + sin(q.yx * 0.43)) * (1. - smoothstep(vec2f(0.4), vec2f(3.), fwidth(q)));
 }
 
-@fragment fn fragment(v: Surface) -> @location(0) vec4f {
+@fragment fn fragment(v: Surface) -> Shaded {
     let sun = normalize(camera.toward.xyz);
     let view = -normalize(v.ray);
     let base = v.color.rgb;
@@ -72,5 +72,6 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let lit = base * (ambient + direct * (1. - metal) + vec3f(v.style.x))
         + mix(vec3f(0.04), base, metal) * (direct * spec + ambient * metal)
         + direct * coat;
-    return vec4f(lit, v.color.a);
+    let fill = base * ambient;
+    return Shaded(vec4f(lit, v.color.a), vec4f(select(vec3f(0.), fill, v.color.a == 1.), v.color.a));
 }

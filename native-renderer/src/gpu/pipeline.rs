@@ -27,7 +27,7 @@ pub(super) struct Pipelines {
     pub water: w::RenderPipeline,
     pub optical: w::RenderPipeline,
     pub bed: w::BindGroupLayout,
-    uniform: w::Buffer,
+    pub uniform: w::Buffer,
 }
 
 impl Pipelines {
@@ -163,11 +163,7 @@ impl Pipelines {
                     module: &shader,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    targets: &[Some(w::ColorTargetState {
-                        format,
-                        blend: transparent.then_some(w::BlendState::ALPHA_BLENDING),
-                        write_mask: w::ColorWrites::ALL,
-                    })],
+                    targets: &crate::gpu::tone::attachments(format, transparent),
                 }),
                 primitive: w::PrimitiveState {
                     // Use shared Mesh winding 021 and 032 so cross products point outward.

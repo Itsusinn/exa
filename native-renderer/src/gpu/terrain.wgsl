@@ -62,7 +62,7 @@ fn corner(bits: u32, shift: u32) -> f32 {
     return 1.0 - 0.18 * f32((bits >> shift) & 3u);
 }
 
-@fragment fn solid(v: Surface) -> @location(0) vec4f {
+@fragment fn solid(v: Surface) -> Shaded {
     let uv = v.uv;
     let bits = v.flags >> 8u;
     let ao = mix(mix(corner(bits, 0u), corner(bits, 2u), uv.x),
@@ -92,16 +92,16 @@ fn corner(bits: u32, shift: u32) -> f32 {
     let diffuse = max(0.0, dot(v.normal, normalize(camera.toward.xyz)));
     let ambient = camera.fill.xyz * (0.77 + 0.23 * v.normal.y) * indirect(v.ray,v.normal,camera.eye.xyz);
     let light = ambient + camera.direct.xyz * diffuse * sunlight(v.ray,v.normal);
-    let lit = base * light * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
-    return vec4f(horizon(lit, v.ray), 1);
+    let diffuse_color = base * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
+    return shaded(horizon(diffuse_color * light, v.ray), diffuse_color * ambient);
 }
 
-@fragment fn water(v: Surface) -> @location(0) vec4f {
+@fragment fn water(v: Surface) -> Shaded {
     let ray = normalize(v.ray);
     let grazing = pow(1.0 - abs(dot(ray, v.normal)), 4.0);
     let tilted = rain_normal(v.ray, v.normal);
     let reflected = sky_color(reflect(ray, tilted), true);
     let daylight = select(1.0, camera.solar_day.w, camera.toward.w > 0.5);
     let tint = mix(pow(v.color, vec3f(2.2)) * (0.22 + 0.78 * daylight), reflected, 0.12 + 0.68 * grazing);
-    return vec4f(horizon(tint, v.ray), 0.53 + 0.34 * grazing);
+    return overlay(horizon(tint, v.ray), 0.53 + 0.34 * grazing);
 }

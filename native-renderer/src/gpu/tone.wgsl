@@ -12,8 +12,7 @@ fn response(level: vec3f) -> vec3f {
     return signal / shoulder;
 }
 
-fn mapped(pixel: vec4f) -> vec4f {
-    let sample = textureLoad(scene, vec2i(pixel.xy), 0);
+fn mapped(sample: vec4f) -> vec4f {
     let linear = max(sample.rgb, vec3f(0.));
     let adapted = mat3x3f(
         vec3f(0.59719, 0.07600, 0.02840),
@@ -31,11 +30,14 @@ fn mapped(pixel: vec4f) -> vec4f {
 }
 
 @fragment fn hardware_srgb(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
-    return mapped(pixel);
+    return mapped(textureLoad(scene, vec2i(pixel.xy), 0));
 }
 
 @fragment fn manual_srgb(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
-    let c = mapped(pixel);
+    return encode_srgb(mapped(textureLoad(scene, vec2i(pixel.xy), 0)));
+}
+
+fn encode_srgb(c: vec4f) -> vec4f {
     let upper = 1.055 * pow(c.rgb, vec3f(1. / 2.4)) - 0.055;
     return vec4f(select(upper, 12.92 * c.rgb, c.rgb <= vec3f(0.0031308)), c.a);
 }

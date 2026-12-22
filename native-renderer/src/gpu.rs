@@ -102,6 +102,8 @@ pub struct Renderer {
     near_only: bool,
     #[cfg(test)]
     omit_item_shadows: bool,
+    #[cfg(test)]
+    omit_contacts: bool,
     pipelines: pipeline::Pipelines,
     material: material::State,
     items: items::Items,
@@ -113,6 +115,8 @@ pub struct Renderer {
 pub struct Draws {
     /// Samples per scene pixel. A frame with no world pass reports zero.
     pub samples: u32,
+    /// The full world pass used sampleable opaque depth for screen-space contacts.
+    pub screen_contacts: bool,
     /// A previous frame was available for temporal reprojection before per-pixel rejection.
     pub temporal_history: bool,
     pub shadows: ShadowDraws,
@@ -164,6 +168,8 @@ impl Renderer {
             near_only: false,
             #[cfg(test)]
             omit_item_shadows: false,
+            #[cfg(test)]
+            omit_contacts: false,
             pipelines,
             figures,
             foliage: foliage::Foliage::new(device),
@@ -334,17 +340,27 @@ impl Renderer {
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
         let output = color;
-        let hdr = self.tone.target(&self.device, output)?;
-        let color = &hdr.view;
         let refraction = self.water.binding(depth)?;
         let ms = self.msaa.as_ref();
         let resolved_depth = depth;
-        let (pipes, color, depth, resolve) = if let Some(m) = ms {
+        let (pipes, depth) = if let Some(m) = ms {
             m.validate(color, depth)?;
-            (m.scene.as_ref(), &m.color, &m.depth, Some(color))
+            (m.scene.as_ref(), &m.depth)
         } else {
-            (&self.pipelines, color, depth, None)
+            (&self.pipelines, depth)
         };
+        let contacts = objects.as_ref().is_some_and(|o| o.actors)
+            && resolved_depth
+                .texture()
+                .usage()
+                .contains(w::TextureUsages::TEXTURE_BINDING);
+        #[cfg(test)]
+        let contacts = contacts && !self.omit_contacts;
+        let hdr = self.tone.target(
+            &self.device,
+            output,
+            contacts.then_some((resolved_depth, &pipes.uniform)),
+        )?;
         // Optical water tests multisample depth but samples its single-sample resolve.
         let split = ms.is_some() && refraction.is_some();
         if let Some(o) = &objects {
@@ -362,19 +378,7 @@ impl Renderer {
             &self.weather,
         );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-            color_attachments: &[Some(w::RenderPassColorAttachment {
-                view: color,
-                resolve_target: resolve.filter(|_| !split),
-                depth_slice: None,
-                ops: w::Operations {
-                    load: w::LoadOp::Clear(w::Color::BLACK),
-                    store: if ms.is_some() && !split {
-                        w::StoreOp::Discard
-                    } else {
-                        w::StoreOp::Store
-                    },
-                },
-            })],
+            color_attachments: &hdr.colors(ms, false, !split),
             depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(w::Operations {
@@ -392,6 +396,7 @@ impl Renderer {
         let photo = self.material.bind(&mut pass, pipes);
         let mut draws = Draws {
             samples: depth.texture().sample_count(),
+            screen_contacts: contacts,
             precipitation,
             shadows,
             indirect,
@@ -463,7 +468,7 @@ impl Renderer {
             if let Some(m) = ms {
                 m.resolve_depth(encoder, resolved_depth);
             }
-            pass = water::begin(encoder, color, depth, resolve, pipes, binding);
+            pass = water::begin(encoder, &hdr, depth, ms, pipes, binding);
             pass.set_bind_group(1, lighting, &[]);
         } else if !water.is_empty() {
             pass.set_pipeline(&pipes.water);

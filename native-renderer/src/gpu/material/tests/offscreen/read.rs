@@ -54,7 +54,7 @@ impl Gallery {
         depth: &w::TextureView,
     ) -> Result<()> {
         let pipes = &r.pipelines;
-        let scene = r.tone.target(&r.device, color)?;
+        let scene = r.tone.target(&r.device, color, None)?;
         pipes.set_camera(
             &r.queue,
             p,
@@ -64,15 +64,7 @@ impl Gallery {
             &r.weather,
         );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-            color_attachments: &[Some(w::RenderPassColorAttachment {
-                view: &scene.view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: w::Operations {
-                    load: w::LoadOp::Clear(w::Color::BLACK),
-                    store: w::StoreOp::Store,
-                },
-            })],
+            color_attachments: &scene.colors(None, false, true),
             depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(w::Operations {

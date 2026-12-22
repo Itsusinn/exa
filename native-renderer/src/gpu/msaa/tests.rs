@@ -65,7 +65,7 @@ fn coverage(r: &Renderer, out: &Path, reader: &probe::Reader) -> Result<()> {
         &format!("mask-{}", m.count),
         m.size,
         |enc, color, depth| {
-            let target = r.tone.target(&r.device, color)?;
+            let target = r.tone.target(&r.device, color, None)?;
             let mut pass = enc.begin_render_pass(&w::RenderPassDescriptor {
                 color_attachments: &[Some(w::RenderPassColorAttachment {
                     view: &m.color,

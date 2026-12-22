@@ -78,7 +78,7 @@ fn sky_color(ray: vec3f, detail: bool) -> vec3f {
         + vec3f(1.0, 0.88, 0.65) * (0.22 * pow(glare, 32.0) + pow(glare, 800.0));
 }
 
-@fragment fn sky(v: SkyVertex) -> @location(0) vec4f {
+@fragment fn sky(v: SkyVertex) -> Shaded {
     let ray = normalize(v.ray);
     var rgb = sky_color(ray, true);
     if camera.toward.w > 0.5 {
@@ -89,5 +89,5 @@ fn sky_color(ray: vec3f, detail: bool) -> vec3f {
         let disks = sunlight * sun_disk + vec3f(1.6, 1.88, 2.2) * moon_disk;
         rgb += disks * smoothstep(-0.012, 0.01, ray.y) * (1.0 - camera.clouds.w);
     }
-    return vec4f(rgb, 1);
+    return shaded(rgb, vec3f(0.));
 }

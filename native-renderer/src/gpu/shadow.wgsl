@@ -1,3 +1,19 @@
+// Store the diffuse sky contribution separately so screen contacts never
+// attenuate direct light, highlights or emissive surfaces.
+struct Shaded {
+    @location(0) color: vec4f,
+    @location(1) diffuse: vec4f,
+}
+
+fn shaded(rgb: vec3f, diffuse: vec3f) -> Shaded {
+    return Shaded(vec4f(rgb, 1.), vec4f(diffuse, 1.));
+}
+
+// Transparent surfaces attenuate the background in both attachments.
+fn overlay(rgb: vec3f, opacity: f32) -> Shaded {
+    return Shaded(vec4f(rgb, opacity), vec4f(0., 0., 0., opacity));
+}
+
 // Positions and normals are in world axes, relative to the current camera.
 struct Shadows {
     clip: array<mat4x4f,4>,

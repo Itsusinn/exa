@@ -17,7 +17,7 @@ struct Surface {
     return Surface(params.clip * vec4f(pose.ray, 1), pose.normal, color, uv, pattern, pose.ray);
 }
 
-@fragment fn fragment(v: Surface) -> @location(0) vec4f {
+@fragment fn fragment(v: Surface) -> Shaded {
     let sun = normalize(params.toward.xyz);
     let n = normalize(v.normal);
     let metal = params.finish.x;
@@ -31,5 +31,5 @@ struct Surface {
     let base = v.color * select(1.0, 1.0 + 0.09 * grain, v.pattern == 1.0);
     let lit = base * (ambient + direct * (1.0 - metal))
         + mix(vec3f(0.04), base, metal) * (direct * spec + ambient * metal);
-    return vec4f(lit, 1);
+    return shaded(lit, base * ambient);
 }

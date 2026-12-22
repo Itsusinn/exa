@@ -8,16 +8,18 @@ mod tests;
 
 const EXTENDED: w::Features = w::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
 
-/// Require support for both world attachments, with an sRGB display target.
+/// Require support for all world attachments, with an sRGB display target.
 pub fn msaa_features(adapter: &w::Adapter, format: w::TextureFormat) -> w::Features {
     if format.has_srgb_suffix()
         && adapter.features().contains(EXTENDED)
-        && [super::tone::HDR, DEPTH].into_iter().all(|f| {
-            adapter
-                .get_texture_format_features(f)
-                .flags
-                .sample_count_supported(2)
-        })
+        && [super::tone::HDR, super::tone::DIFFUSE, DEPTH]
+            .into_iter()
+            .all(|f| {
+                adapter
+                    .get_texture_format_features(f)
+                    .flags
+                    .sample_count_supported(2)
+            })
     {
         EXTENDED
     } else {
@@ -31,6 +33,7 @@ pub(super) struct Multisample {
     count: u32,
     size: [u32; 2],
     pub color: w::TextureView,
+    pub diffuse: w::TextureView,
     pub depth: w::TextureView,
     pub scene: std::sync::Arc<Pipelines>,
     resolve: w::RenderPipeline,
@@ -149,6 +152,7 @@ impl Renderer {
                 .create_view(&Default::default())
         };
         let color = view(super::tone::HDR, Usage::empty());
+        let diffuse = view(super::tone::DIFFUSE, Usage::empty());
         let depth = view(DEPTH, Usage::TEXTURE_BINDING);
         self.faults.check()?;
         let input = device.create_bind_group(&w::BindGroupDescriptor {
@@ -164,6 +168,7 @@ impl Renderer {
             count,
             size: [width, height],
             color,
+            diffuse,
             depth,
             scene,
             resolve,
