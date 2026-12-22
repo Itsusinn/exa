@@ -88,8 +88,12 @@ impl Run {
     // Submit one input per step and let the independent server advance on its own clock.
     pub(super) fn advance_input(&mut self, seconds: f32) -> Result<()> {
         std::thread::sleep(Duration::from_millis(36));
-        self.c.tick_world(seconds, &Forbidden);
-        self.last = Instant::now();
+        if self.life.is_some() {
+            self.tick_scene(Instant::now(), seconds)?;
+        } else {
+            self.c.tick_world(seconds, &Forbidden);
+            self.last = Instant::now();
+        }
         self.present()?;
         Ok(())
     }

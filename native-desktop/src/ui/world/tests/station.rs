@@ -7,6 +7,7 @@ mod craft;
 mod drive;
 mod driver;
 mod fixture;
+mod life;
 mod operation;
 mod peer;
 mod sandbox;

@@ -47,6 +47,14 @@ pub(crate) fn footstep(sound: &Sound, id: u32) -> Option<exa_native_client::audi
     playback.mixer.footstep(id)
 }
 
+#[cfg(feature = "window-check")]
+pub(crate) fn peak(sound: &Sound) -> f32 {
+    let p = sound.playback.as_ref().expect("No virtual output");
+    assert!(p.memory.is_some());
+    assert_eq!(p.writer.len(), ahead(p.rate));
+    p.writer.peak()
+}
+
 pub(crate) fn audible(sound: &mut Sound) -> bool {
     let mut pcm = [1.; 1024];
     sound
@@ -75,6 +83,24 @@ fn prefer_packaged_audio_without_using_cwd() {
             .count(),
         22
     );
+}
+
+#[cfg(feature = "window-check")]
+#[test]
+fn virtual_peak_observes_only_unread_stereo_samples() {
+    let (mut writer, mut reader) = queue::channel(2);
+    assert_eq!(writer.push(&[[0., -0.8], [0.1, 0.]]), 2);
+    assert_eq!(writer.peak(), 0.8);
+    let mut pcm = [0.; 2];
+    reader.render(&mut pcm, 2, |v| v);
+    assert_eq!(pcm, [0., -0.8]);
+    assert_eq!(writer.peak(), 0.1);
+    assert_eq!(writer.push(&[[-0.6, 0.]]), 1);
+    assert_eq!(writer.peak(), 0.6);
+    writer.clear();
+    assert_eq!(writer.peak(), 0.);
+    assert_eq!(writer.push(&[[0., 0.]]), 1);
+    assert_eq!(writer.peak(), 0.);
 }
 
 #[test]

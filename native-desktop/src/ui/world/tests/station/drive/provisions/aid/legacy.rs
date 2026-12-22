@@ -172,6 +172,7 @@ fn return_to_bag(r: &mut Run, target: [f32; 3]) -> Result<()> {
 fn succession(r: &mut Run, save: &Path) -> Result<()> {
     play(r, save)?;
     let first = r.c.game.frame().world.inventory.slots.clone();
+    r.track_life()?;
     let old = end_life(r)?;
     let pos = restart_dead(r, save)?;
     r.confirm_successor()?;
@@ -197,6 +198,8 @@ fn succession(r: &mut Run, save: &Path) -> Result<()> {
     ensure!(starter.uuid != original.uuid && starter.durability == 60 && original.durability == 60);
     ensure!(r.c.game.capture() == Capture::Free);
     r.capture()?;
+    r.frame()?;
+    r.life.as_ref().unwrap().check_successor()?;
     r.tap(Key::V)?;
     ensure!(r.c.ui.world.ui.panel == Panel::Frontier);
     let result = old.dispatch(&mut r.c.ui, &mut r.c.game);
@@ -271,6 +274,7 @@ fn succession(r: &mut Run, save: &Path) -> Result<()> {
     let w = r.c.game.frame().world;
     ensure!(w.inventory.slots == collected.slots && w.inventory.revision == collected.revision);
     ensure!(w.survival.as_ref().unwrap().remains.is_empty() && w.hp > 0);
+    r.life.as_ref().unwrap().check_pickup()?;
     eprintln!(
         "Generation 2 survived with HP {}, original crowbar recovered once",
         w.hp

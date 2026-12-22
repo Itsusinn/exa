@@ -323,19 +323,8 @@ impl App {
         if let Some(gpu) = &mut self.gpu {
             gpu.set_weather(weather.as_ref());
         }
-        let gesture = self.controls.game.take_gesture();
-        let feedback = self.controls.game.take_feedback();
-        let captured = self.controls.game.capture() == exa_native_client::input::Capture::Captured;
+        self.ground.sample(&mut self.controls.game, now, elapsed);
         let f = self.controls.game.frame();
-        self.ground.tick(&f, now);
-        if let Some(camera) = self.controls.game.camera() {
-            self.ground
-                .actors
-                .update_view(&f, camera.eye, elapsed, captured, gesture);
-            self.ground.actors.feedback(camera, feedback);
-        } else {
-            self.ground.actors.clear();
-        }
         if self.error.is_none() {
             let gpu = self.gpu.as_mut().context("Missing graphics device")?;
             gpu.update_ground(&mut self.ground, false)?;

@@ -56,6 +56,22 @@ impl GroundScene {
         self.projection.update(frame)
     }
 
+    /// Consume each action once, even on frames without a drawable surface.
+    pub fn sample(&mut self, game: &mut exa_native_client::Controller, now: Instant, elapsed: f32) {
+        let gesture = game.take_gesture();
+        let feedback = game.take_feedback();
+        let captured = game.capture() == exa_native_client::input::Capture::Captured;
+        let f = game.frame();
+        self.tick(&f, now);
+        if let Some(camera) = game.camera() {
+            self.actors
+                .update_view(&f, camera.eye, elapsed, captured, gesture);
+            self.actors.feedback(camera, feedback);
+        } else {
+            self.actors.clear();
+        }
+    }
+
     pub fn projection(&self) -> &Ground {
         &self.projection
     }

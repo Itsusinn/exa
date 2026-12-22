@@ -38,6 +38,24 @@ impl Writer {
             .wrapping_sub(self.0.read.load(Acquire)) as usize
     }
 
+    // Inspect the virtual sink without consuming audio or changing the mixer's cadence.
+    #[cfg(all(test, feature = "window-check"))]
+    pub(super) fn peak(&self) -> f32 {
+        let start = self.0.read.load(Acquire);
+        let mut peak = 0f32;
+        for i in 0..self.len() {
+            let bits = self.0.slot(start.wrapping_add(i as u64)).load(Relaxed);
+            for value in [
+                f32::from_bits(bits as u32),
+                f32::from_bits((bits >> 32) as u32),
+            ] {
+                assert!(value.is_finite());
+                peak = peak.max(value.abs());
+            }
+        }
+        peak
+    }
+
     pub(super) fn clear(&mut self) {
         self.0.read.store(self.0.write.load(Relaxed), Release);
     }

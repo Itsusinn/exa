@@ -23,6 +23,7 @@ pub(super) struct Run {
     scroll: Option<Instant>,
     pub(super) allow_death: bool,
     pub(super) mix_audio: bool,
+    pub(super) life: Option<super::life::Trace>,
     pub(super) circuit: Option<super::sandbox::Monitor>,
 }
 
@@ -194,6 +195,7 @@ impl Run {
             scroll: None,
             allow_death: false,
             mix_audio: false,
+            life: None,
             circuit: None,
         })
     }
@@ -201,17 +203,25 @@ impl Run {
     pub fn frame(&mut self) -> Result<Layout> {
         std::thread::sleep(Duration::from_millis(10));
         let now = Instant::now();
-        let c = &mut self.c;
         let delta = (now - self.last).as_secs_f32();
+        self.tick_scene(now, delta)?;
+        self.present()
+    }
+
+    pub(super) fn tick_scene(&mut self, now: Instant, delta: f32) -> Result<()> {
+        let c = &mut self.c;
         c.tick_world(delta, &Forbidden);
-        if self.mix_audio {
+        if self.mix_audio || self.life.is_some() {
             c.ui.environment(&c.game, delta, false);
+        }
+        if let Some(trace) = &mut self.life {
+            trace.sample(c, now, delta)?;
         }
         self.last = now;
         if let Some(monitor) = &mut self.circuit {
             monitor.observe(&c.game)?;
         }
-        self.present()
+        Ok(())
     }
 
     // Frozen peers can dispatch a release without polling for the other player's edit.
@@ -224,6 +234,9 @@ impl Run {
         out.full.textures_delta.clear();
         ensure!(out.full.pixels_per_point == 1.);
         let layout = Layout::read(&out.full);
+        if let Some(trace) = &mut self.life {
+            trace.inspect(&c.game, &out.full)?;
+        }
         let drawn = menu && out.consumed && !out.full.shapes.is_empty();
         if let Some(request) = request {
             c.dispatch_world(request, &Forbidden);
