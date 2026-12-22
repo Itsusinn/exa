@@ -68,7 +68,7 @@ pub fn capture(command: &mut Command) -> Result<Vec<u8>> {
 }
 
 /// Cargo exposes the absolute source manifest path for single-file scripts.
-pub fn repo_root(script: &str) -> Result<PathBuf> {
+pub fn workspace_root(script: &str) -> Result<PathBuf> {
     let source = PathBuf::from(script);
     if !source.is_absolute() || !source.is_file() {
         return Err(format!("Invalid script manifest path: {script}").into());
@@ -77,10 +77,18 @@ pub fn repo_root(script: &str) -> Result<PathBuf> {
         .parent()
         .and_then(Path::parent)
         .ok_or("Script has no repository parent")?;
-    if !root.join("Cargo.toml").is_file() || !root.join("godot/project.godot").is_file() {
-        return Err("Script must belong to the game repository".into());
+    if !root.join("Cargo.toml").is_file() || !root.join("server/Cargo.toml").is_file() {
+        return Err("Script must belong to the Rust workspace".into());
     }
     Ok(root.to_path_buf())
+}
+
+pub fn repo_root(script: &str) -> Result<PathBuf> {
+    let root = workspace_root(script)?;
+    if !root.join("godot/project.godot").is_file() {
+        return Err("Script must belong to the game repository".into());
+    }
+    Ok(root)
 }
 
 pub fn cargo(repo: &Path) -> Command {

@@ -30,7 +30,7 @@ build:
 fmt:
     cargo fmt --all
     rustfmt --edition 2021 verification/lib.rs
-    rustup run nightly rustfmt --edition 2024 scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs
+    rustup run nightly rustfmt --edition 2024 scripts/native.rs scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs
 
 # Check Rust formatting without modifying files
 fmt-check:
@@ -63,9 +63,14 @@ verus:
 vest:
     {{verus_env}}cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-{{verus_version}} --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
 
+# Package standalone Windows binaries without changing the default client
+native-package profile="debug":
+    cargo +nightly -Zscript scripts/native.rs {{quote(profile)}}
+
 # Check all Cargo script entry points without starting Godot or the server
 scripts-check:
-    rustup run nightly rustfmt --check --edition 2024 scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs
+    rustup run nightly rustfmt --check --edition 2024 scripts/native.rs scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs
+    cargo +nightly clippy -Zscript --manifest-path scripts/native.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/godot.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/godot-mcp.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/dev.rs --all-targets --jobs 2 -- -D warnings
@@ -74,6 +79,7 @@ scripts-check:
 # Test runtime export filters, script copying and DLL comparison
 scripts-test:
     cargo +nightly -Zscript test --manifest-path scripts/godot.rs --jobs 2
+    cargo +nightly -Zscript test --manifest-path scripts/native.rs --jobs 2 -- --test-threads=1
 
 # Run all Rust workspace tests
 test:
