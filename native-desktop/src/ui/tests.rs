@@ -20,6 +20,8 @@ use winit::{
     keyboard::{Key as Logical, ModifiersState, NamedKey},
 };
 
+mod quality;
+
 impl Status {
     /// Only CPU tests allow missing glyphs. Keep production themes and controls and fail on other initialization errors.
     pub(crate) fn install_for_layout_test(&mut self) {
@@ -50,6 +52,10 @@ pub(super) struct Driver {
 
 impl Driver {
     pub(super) fn new(args: &[&str]) -> Self {
+        Self::at(args, Self::root())
+    }
+
+    fn root() -> std::path::PathBuf {
         static ID: AtomicU64 = AtomicU64::new(0);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -63,7 +69,7 @@ impl Driver {
                 ID.fetch_add(1, Ordering::Relaxed)
             ));
         fs::create_dir(&root).unwrap();
-        Self::at(args, root)
+        root
     }
 
     pub(super) fn at(args: &[&str], root: std::path::PathBuf) -> Self {
@@ -77,6 +83,10 @@ impl Driver {
         })
         .unwrap();
         fs::write(&start.paths.settings, "").unwrap();
+        Self::open(start, &root)
+    }
+
+    fn open(start: Startup, root: &Path) -> Self {
         let (mut game, settings) = Controller::open(&start, Mode::Virtual).unwrap();
         if start.launch.mode != Launch::Demo {
             assert!(game.set_identity_path(root.join("identity")));

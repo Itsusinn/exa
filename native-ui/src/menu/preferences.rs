@@ -5,7 +5,7 @@ use exa_native_client::settings::{Antialiasing, Particles, Preset, Settings, Sha
 use std::ops::RangeInclusive;
 
 impl Navigation {
-    pub fn preferences(&mut self, ui: &mut Ui, settings: &mut Settings, world_audio: bool) {
+    pub fn preferences(&mut self, ui: &mut Ui, settings: &mut Settings, v7: bool) {
         section(ui, "显示");
         self.choice(
             ui,
@@ -47,16 +47,18 @@ impl Navigation {
                 (Shadow::Ultra, "极高 · 144 米"),
             ],
         );
-        self.choice(
-            ui,
-            "雨雪粒子",
-            &mut quality.particles,
-            &[
-                (Particles::Sparse, "稀疏 · 25%"),
-                (Particles::Medium, "适中 · 50%"),
-                (Particles::Full, "完整 · 100%"),
-            ],
-        );
+        if v7 {
+            self.choice(
+                ui,
+                "雨雪粒子",
+                &mut quality.particles,
+                &[
+                    (Particles::Sparse, "稀疏 · 25%"),
+                    (Particles::Medium, "适中 · 50%"),
+                    (Particles::Full, "完整 · 100%"),
+                ],
+            );
+        }
         self.toggle(ui, "全局光照", &mut quality.gi);
         self.choice(
             ui,
@@ -100,7 +102,7 @@ impl Navigation {
         section(ui, "界面反馈");
         self.toggle(ui, "界面动效与受伤提示", &mut settings.motion);
         self.toggle(ui, "界面音效", &mut settings.ui_sound);
-        if world_audio {
+        if v7 {
             section(ui, "声音");
             if let Some(value) = self.number(
                 ui,
