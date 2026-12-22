@@ -111,6 +111,6 @@ pub(super) fn begin<'a>(
     });
     pass.set_pipeline(&pipes.optical);
     pass.set_bind_group(0, &pipes.camera, &[]);
-    pass.set_bind_group(1, binding, &[]);
+    pass.set_bind_group(2, binding, &[]);
     pass
 }

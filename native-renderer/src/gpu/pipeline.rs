@@ -49,7 +49,9 @@ impl Pipelines {
                     "\n",
                     include_str!("material/light.wgsl"),
                     "\n",
-                    include_str!("foliage.wgsl")
+                    include_str!("foliage.wgsl"),
+                    "\n",
+                    include_str!("shadow.wgsl")
                 )
                 .into(),
             ),
@@ -79,18 +81,19 @@ impl Pipelines {
                 },
             ],
         });
+        let shadow = super::shadow::layout(device);
         let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            bind_group_layouts: &[Some(&group)],
+            bind_group_layouts: &[Some(&group), Some(&shadow)],
             ..Default::default()
         });
         let bed = super::water::layout(device);
         let water_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            bind_group_layouts: &[Some(&group), Some(&bed)],
+            bind_group_layouts: &[Some(&group), Some(&shadow), Some(&bed)],
             ..Default::default()
         });
         let maps = super::material::layout(device);
         let photo_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            bind_group_layouts: &[Some(&group), Some(&maps)],
+            bind_group_layouts: &[Some(&group), Some(&shadow), Some(&maps)],
             ..Default::default()
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {

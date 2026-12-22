@@ -18,6 +18,7 @@ mod msaa;
 mod pipeline;
 #[cfg(test)]
 pub(crate) mod probe;
+mod shadow;
 mod taa;
 mod water;
 mod weather;
@@ -27,6 +28,7 @@ pub use foliage::Vegetation;
 pub use items::{ItemDraws, ItemUploads};
 pub use material::MaterialOptions;
 pub use msaa::msaa_features;
+pub use shadow::ShadowDraws;
 
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
@@ -79,6 +81,8 @@ pub struct Renderer {
     msaa: Option<msaa::Multisample>,
     taa: Option<taa::Temporal>,
     publication: taa::Publication,
+    caster: shadow::Caster,
+    shadows: shadow::Map,
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
@@ -103,6 +107,7 @@ pub struct Draws {
     pub samples: u32,
     /// A previous frame was available for temporal reprojection before per-pixel rejection.
     pub temporal_history: bool,
+    pub shadows: ShadowDraws,
     pub solid: usize,
     /// Nonempty, frustum-visible distant terrain draws in the opaque pass.
     pub distant: usize,
@@ -131,6 +136,8 @@ impl Renderer {
         let pipelines = pipeline::Pipelines::new(device, format, 1);
         let items = items::Items::default();
         let figures = actors::Figures::new(device);
+        let caster = shadow::Caster::new(device);
+        let shadows = shadow::Map::new(device, &caster, None);
         faults.check()?;
         Ok(Self {
             device: device.clone(),
@@ -151,6 +158,8 @@ impl Renderer {
             msaa: None,
             taa: None,
             publication: None,
+            caster,
+            shadows,
             material: material::State::default(),
             items,
             format,
@@ -313,6 +322,11 @@ impl Renderer {
         };
         // Optical water tests multisample depth but samples its single-sample resolve.
         let split = ms.is_some() && refraction.is_some();
+        let shadows = self.cast_shadows(
+            encoder,
+            p.eye,
+            objects.as_ref().is_some_and(|o| o.industrial),
+        );
         let precipitation = pipes.set_camera(
             &self.queue,
             &p,
@@ -346,12 +360,14 @@ impl Renderer {
             ..Default::default()
         });
         pass.set_bind_group(0, &pipes.camera, &[]);
+        pass.set_bind_group(1, &self.shadows.group, &[]);
         pass.set_pipeline(&pipes.sky);
         pass.draw(0..3, 0..1);
         let photo = self.material.bind(&mut pass, pipes);
         let mut draws = Draws {
             samples: depth.texture().sample_count(),
             precipitation,
+            shadows,
             ..Default::default()
         };
         let mut water = Vec::new();
@@ -428,6 +444,7 @@ impl Renderer {
                 m.resolve_depth(encoder, resolved_depth);
             }
             pass = water::begin(encoder, color, depth, resolve, pipes, binding);
+            pass.set_bind_group(1, &self.shadows.group, &[]);
         } else if !water.is_empty() {
             pass.set_pipeline(&pipes.water);
         }

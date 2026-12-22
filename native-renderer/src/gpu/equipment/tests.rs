@@ -6,6 +6,7 @@ use exa_protocol::{
 };
 
 mod offscreen;
+mod shadows;
 
 fn device(id: u64, kind: K, origin: [i32; 3]) -> Device {
     Device {

@@ -79,6 +79,7 @@ fn mask(r: &mut Renderer, out: &Path, name: &str, shot: Shot) -> Result<Vec<bool
             ..Default::default()
         });
         pass.set_bind_group(0, &pipes.camera, &[]);
+        pass.set_bind_group(1, &r.shadows.group, &[]);
         let stats = r.foliage.draw(&mut pass, &pipes.foliage, &p);
         ensure!(stats.calls == 1 && stats.submitted == 1);
         Ok(())

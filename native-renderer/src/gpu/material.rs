@@ -72,7 +72,7 @@ impl State {
     pub fn bind(&self, pass: &mut w::RenderPass<'_>, pipes: &Pipelines) -> bool {
         if let Some(group) = self.group.as_ref().filter(|_| self.options.enabled) {
             pass.set_pipeline(&pipes.photo);
-            pass.set_bind_group(1, group, &[]);
+            pass.set_bind_group(2, group, &[]);
             true
         } else {
             pass.set_pipeline(&pipes.solid);
@@ -219,7 +219,7 @@ fn upload(r: &Renderer, maps: &Maps) -> Result<w::BindGroup> {
     };
     Ok(r.device.create_bind_group(&w::BindGroupDescriptor {
         label: Some("photo surfaces"),
-        layout: &r.pipelines.photo.get_bind_group_layout(1),
+        layout: &r.pipelines.photo.get_bind_group_layout(2),
         entries: &[
             view(0, &color),
             view(1, &surface),

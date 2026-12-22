@@ -83,6 +83,7 @@ impl Gallery {
             ..Default::default()
         });
         pass.set_bind_group(0, &pipes.camera, &[]);
+        pass.set_bind_group(1, &r.shadows.group, &[]);
         pass.set_pipeline(&pipes.sky);
         pass.draw(0..3, 0..1);
         r.material.bind(&mut pass, pipes);

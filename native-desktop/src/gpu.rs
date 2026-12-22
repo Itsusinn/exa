@@ -304,6 +304,8 @@ impl Graphics {
             Aa::Msaa2 | Aa::Msaa4 => 4,
             _ => 1,
         };
+        self.renderer
+            .set_shadows(camera.map(|_| overlay.file.values.quality().shadow))?;
         self.renderer.set_msaa(samples, size)?;
         self.renderer.set_fxaa((aa == Aa::Fxaa).then_some(size))?;
         self.renderer
@@ -422,8 +424,8 @@ impl Graphics {
         let copy = if let Some(shot) = shot {
             if camera.is_some() {
                 eprintln!(
-                    "World antialiasing {aa:?}, scene samples {}, temporal history {}",
-                    draws.samples, draws.temporal_history
+                    "World antialiasing {aa:?}, scene samples {}, temporal history {}, shadows {:?}",
+                    draws.samples, draws.temporal_history,draws.shadows
                 );
             }
             if let Some((work, encoded)) = industrial {

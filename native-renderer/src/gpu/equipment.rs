@@ -19,8 +19,8 @@ mod paint;
 mod tests;
 
 use batches::{Layer, Scene};
-pub(super) use paint::pipelines;
 use paint::Painter;
+pub(super) use paint::{pipelines, BUFFERS};
 
 #[derive(Default, Debug)]
 pub struct EquipmentUploads {
@@ -103,6 +103,9 @@ impl Renderer {
 }
 
 impl Equipment {
+    pub(super) fn cast(&self, pass: &mut w::RenderPass<'_>, pipeline: &w::RenderPipeline) -> usize {
+        self.painter.layer(pass, &self.scene.solid, pipeline).0
+    }
     pub(super) fn clear(&mut self) {
         self.scene = Scene::default();
         self.painter.clear();

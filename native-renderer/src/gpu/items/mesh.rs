@@ -21,7 +21,17 @@ type Uniform = [f32; 52];
 
 impl Pipeline {
     pub fn new(device: &w::Device, format: w::TextureFormat, count: u32) -> Self {
-        let shader = device.create_shader_module(w::include_wgsl!("items.wgsl"));
+        let shader = device.create_shader_module(w::ShaderModuleDescriptor {
+            label: Some("items shading"),
+            source: w::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("items.wgsl"),
+                    "\n",
+                    include_str!("../shadow.wgsl")
+                )
+                .into(),
+            ),
+        });
         let buffers = [
             Some(w::VertexBufferLayout {
                 array_stride: size_of::<Vertex>() as u64,
@@ -51,7 +61,7 @@ impl Pipeline {
             }],
         });
         let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            bind_group_layouts: &[Some(&group)],
+            bind_group_layouts: &[Some(&group), Some(&crate::gpu::shadow::layout(device))],
             ..Default::default()
         });
         let render = device.create_render_pipeline(&w::RenderPipelineDescriptor {

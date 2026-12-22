@@ -31,15 +31,42 @@ fn uniform_layout(device: &w::Device) -> w::BindGroupLayout {
     })
 }
 
+pub(in crate::gpu) const BUFFERS: [Option<w::VertexBufferLayout<'static>>; 2] = [
+    Some(w::VertexBufferLayout {
+        array_stride: 24,
+        step_mode: w::VertexStepMode::Vertex,
+        attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+    }),
+    Some(w::VertexBufferLayout {
+        array_stride: size_of::<Row>() as u64,
+        step_mode: w::VertexStepMode::Instance,
+        attributes: &w::vertex_attr_array![
+            2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+            8 => Float32x4, 9 => Float32x4, 10 => Float32x4
+        ],
+    }),
+];
+
 pub(in crate::gpu) fn pipelines(
     device: &w::Device,
     format: w::TextureFormat,
     count: u32,
 ) -> [w::RenderPipeline; 2] {
     let group = uniform_layout(device);
-    let shader = device.create_shader_module(w::include_wgsl!("equipment.wgsl"));
+    let shader = device.create_shader_module(w::ShaderModuleDescriptor {
+        label: Some("equipment shading"),
+        source: w::ShaderSource::Wgsl(
+            concat!(
+                include_str!("equipment.wgsl"),
+                "\n",
+                include_str!("../shadow.wgsl")
+            )
+            .into(),
+        ),
+    });
     let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-        bind_group_layouts: &[Some(&group)],
+        bind_group_layouts: &[Some(&group), Some(&crate::gpu::shadow::layout(device))],
         ..Default::default()
     });
     let make = |solid: bool| {
@@ -54,22 +81,7 @@ pub(in crate::gpu) fn pipelines(
                 module: &shader,
                 entry_point: Some("vertex"),
                 compilation_options: Default::default(),
-                buffers: &[
-                    Some(w::VertexBufferLayout {
-                        array_stride: 24,
-                        step_mode: w::VertexStepMode::Vertex,
-                        attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
-                    }),
-                    Some(w::VertexBufferLayout {
-                        array_stride: size_of::<Row>() as u64,
-                        step_mode: w::VertexStepMode::Instance,
-                        attributes: &w::vertex_attr_array![
-                            2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-                            5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
-                            8 => Float32x4, 9 => Float32x4, 10 => Float32x4
-                        ],
-                    }),
-                ],
+                buffers: &BUFFERS,
             },
             fragment: Some(w::FragmentState {
                 module: &shader,
@@ -216,6 +228,29 @@ impl Painter {
         Ok(())
     }
 
+    pub(super) fn layer(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        layer: &Layer,
+        pipeline: &w::RenderPipeline,
+    ) -> (usize, usize) {
+        if layer.batches.is_empty() {
+            return (0, 0);
+        }
+        pass.set_pipeline(pipeline);
+        let mut count = 0;
+        for key in &layer.order {
+            let batch = &layer.batches[key];
+            let m = &self.geometry[key];
+            pass.set_vertex_buffer(0, m.vertices.slice(..));
+            pass.set_vertex_buffer(1, batch.buffer.as_ref().unwrap().slice(..));
+            pass.set_index_buffer(m.indices.slice(..), w::IndexFormat::Uint32);
+            pass.draw_indexed(0..m.count, 0, 0..batch.rows.len() as u32);
+            count += batch.rows.len();
+        }
+        (layer.batches.len(), count)
+    }
+
     pub fn draw(
         &self,
         pass: &mut w::RenderPass<'_>,
@@ -237,20 +272,8 @@ impl Painter {
         camera[24..].copy_from_slice(light);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&camera));
         pass.set_bind_group(0, &self.camera, &[]);
-        let mut draw = |layer: &Layer, pipeline: &w::RenderPipeline| {
-            pass.set_pipeline(pipeline);
-            let mut count = 0;
-            for key in &layer.order {
-                let batch = &layer.batches[key];
-                let m = &self.geometry[key];
-                pass.set_vertex_buffer(0, m.vertices.slice(..));
-                pass.set_vertex_buffer(1, batch.buffer.as_ref().unwrap().slice(..));
-                pass.set_index_buffer(m.indices.slice(..), w::IndexFormat::Uint32);
-                pass.draw_indexed(0..m.count, 0, 0..batch.rows.len() as u32);
-                count += batch.rows.len();
-            }
-            (layer.batches.len(), count)
-        };
+        let mut draw =
+            |layer: &Layer, pipeline: &w::RenderPipeline| self.layer(pass, layer, pipeline);
         (stats.solid_calls, stats.solid_parts) = draw(&scene.solid, &pipelines[0]);
         (stats.preview_calls, stats.preview_parts) = draw(&scene.preview, &pipelines[1]);
         stats

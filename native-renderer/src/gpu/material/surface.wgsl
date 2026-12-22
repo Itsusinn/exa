@@ -1,8 +1,8 @@
 // Share Surface, camera, sky and output transforms with terrain.wgsl. Layers are plank, stone brick, grass and bark.
-@group(1) @binding(0) var colors: texture_2d_array<f32>;
-@group(1) @binding(1) var surfaces: texture_2d_array<f32>;
-@group(1) @binding(2) var grains: texture_2d<f32>;
-@group(1) @binding(3) var repeat_sampler: sampler;
+@group(2) @binding(0) var colors: texture_2d_array<f32>;
+@group(2) @binding(1) var surfaces: texture_2d_array<f32>;
+@group(2) @binding(2) var grains: texture_2d<f32>;
+@group(2) @binding(3) var repeat_sampler: sampler;
 
 fn enabled(bit: u32) -> bool {
     return (u32(camera.material.x) & bit) != 0u;

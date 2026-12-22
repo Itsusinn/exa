@@ -54,7 +54,7 @@ fn display(rgb: vec3f) -> vec3f {
     let rough = params.finish.y;
     let diffuse = max(0.0, dot(n, sun));
     let ambient = params.fill.xyz * (0.77 + 0.23 * n.y);
-    let direct = params.direct.xyz * diffuse;
+    let direct = params.direct.xyz * diffuse * sunlight(v.ray,n);
     let spec = pow(max(0.0, dot(reflect(-sun, n), -normalize(v.ray))),
         mix(96.0, 3.0, rough)) * (1.0 - rough);
     let grain = sin(v.uv.x * 73.0 + 2.5 * sin(v.uv.y * 5.0));

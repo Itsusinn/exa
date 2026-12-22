@@ -25,7 +25,17 @@ pub(super) fn pipeline(
     particles: bool,
     count: u32,
 ) -> w::RenderPipeline {
-    let shader = device.create_shader_module(w::include_wgsl!("actors.wgsl"));
+    let shader = device.create_shader_module(w::ShaderModuleDescriptor {
+        label: Some("actors shading"),
+        source: w::ShaderSource::Wgsl(
+            concat!(
+                include_str!("actors.wgsl"),
+                "\n",
+                include_str!("shadow.wgsl")
+            )
+            .into(),
+        ),
+    });
     let buffers = [
         Some(w::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,

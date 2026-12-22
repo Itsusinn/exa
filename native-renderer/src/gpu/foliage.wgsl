@@ -2,6 +2,9 @@
 struct Sprig {
     @builtin(position) clip: vec4f,
     @location(0) color: vec3f,
+    @location(1) direct:vec3f,
+    @location(2) ray:vec3f,
+    @location(3) normal:vec3f,
 }
 fn turn_leaf(p: vec3f, sc: vec2f) -> vec3f {
     return vec3f(sc.y * p.x + sc.x * p.z, length(sc) * p.y, sc.y * p.z - sc.x * p.x);
@@ -37,9 +40,9 @@ fn turn_leaf(p: vec3f, sc: vec2f) -> vec3f {
     let facing = dot(n, normalize(camera.toward.xyz));
     let direct = camera.direct.xyz * (vec3f(max(0.0, facing)) + back * max(0.0, -facing));
     let fill = camera.fill.xyz * (0.77 + 0.23 * n.y);
-    return Sprig(clip, base * (direct + fill));
+    return Sprig(clip, base * fill, base * direct, delta + position * size, select(-n,n,facing>=0.));
 }
 
 @fragment fn foliage(v: Sprig) -> @location(0) vec4f {
-    return vec4f(display(v.color), 1.0);
+    return vec4f(display(v.color + v.direct * sunlight(v.ray,v.normal)), 1.0);
 }

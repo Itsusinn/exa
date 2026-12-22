@@ -13,6 +13,9 @@ struct Surface {
     @builtin(position) position: vec4f,
     @location(0) rgb: vec3f,
     @location(1) opacity: f32,
+    @location(2) direct:vec3f,
+    @location(3) ray:vec3f,
+    @location(4) normal:vec3f,
 }
 
 @vertex fn vertex(
@@ -40,11 +43,12 @@ fn shade(point: vec3f, normal: vec3f, color: vec3f, a: vec4f, b: vec4f, c: vec4f
     let sun = normalize(camera.toward.xyz);
     let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y);
     let direct = camera.direct.xyz * max(0.0, dot(n, sun));
-    return Surface(camera.clip * vec4f(relative, 1), color * (ambient + direct), opacity);
+    return Surface(camera.clip * vec4f(relative, 1), color * ambient, opacity,color * direct,relative,n);
 }
 
 @fragment fn fragment(v: Surface) -> @location(0) vec4f {
-    if camera.eye_srgb.w > 0.5 { return vec4f(v.rgb, v.opacity); }
-    return vec4f(select(1.055 * pow(v.rgb, vec3f(1.0 / 2.4)) - 0.055,
-        12.92 * v.rgb, v.rgb <= vec3f(0.0031308)), v.opacity);
+    let rgb = v.rgb + v.direct * sunlight(v.ray,v.normal);
+    if camera.eye_srgb.w > 0.5 { return vec4f(rgb, v.opacity); }
+    return vec4f(select(1.055 * pow(rgb, vec3f(1.0 / 2.4)) - 0.055,
+        12.92 * rgb, rgb <= vec3f(0.0031308)), v.opacity);
 }

@@ -1,5 +1,5 @@
 // World-space waves and bed transmission. Sample only the opaque pass.
-@group(1) @binding(4) var bed_depth: texture_depth_2d;
+@group(2) @binding(4) var bed_depth: texture_depth_2d;
 
 fn slope(p: vec2f, wave: vec2f, phase: f32, strength: f32, footprint: vec2f) -> vec2f {
     let weight = 1.0 - smoothstep(0.7, 2.9, dot(abs(wave), footprint));
@@ -52,7 +52,7 @@ fn wave_normal(v: Surface) -> vec3f {
     let ao = select(1.0, mix(1.0, 0.06 + 0.44 * camera.water.z, mask), local);
     let material = Finish(tint, normal, rough, 0., 0.16 * specular * specular, ao, 1.);
     let ambient = camera.fill.xyz * (0.77 + 0.23 * normal.y);
-    let lit = illuminate(material, view, normalize(camera.toward.xyz), camera.direct.xyz, ambient);
+    let lit = illuminate(material, view, normalize(camera.toward.xyz), camera.direct.xyz * sunlight(v.ray,v.normal), ambient);
     let ray = reflect(-view, normal);
     var reflected = sky_color(ray, true);
     var fill = vec3f(0.0);
