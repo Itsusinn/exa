@@ -1,7 +1,7 @@
 //! Camera-local diffuse irradiance. Reproject in integer cells, never in screen space.
 use super::{shadow, Frame, Renderer};
 use anyhow::Result;
-use exa_native_client::{Controller, Flow, Scope};
+use exa_native_client::{Controller, Flow};
 use glam::{IVec3, Vec3};
 use wgpu::{self as w, BufferUsages as B, TextureUsages as T};
 mod cache;
@@ -21,7 +21,8 @@ pub struct IndirectDraws {
 
 #[derive(Clone, Copy)]
 pub(super) struct Destination {
-    key: (Scope, u64, Option<u64>),
+    // Input scope also changes on blur and panel switches within the same world.
+    key: (u32, u64, Option<u64>),
     feet: Vec3,
 }
 
@@ -29,7 +30,7 @@ impl Destination {
     pub fn read(game: &Controller) -> Option<Self> {
         let f = game.frame();
         (f.flow == Flow::World && f.world.ready && (f.demo || f.connected)).then(|| Self {
-            key: (f.scope, f.generation, f.frontier_source),
+            key: (f.world.player_id, f.generation, f.frontier_source),
             feet: f.world.body.position.into(),
         })
     }

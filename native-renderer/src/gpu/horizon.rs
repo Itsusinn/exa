@@ -1,6 +1,7 @@
 //! Full-volume forest and desert review using an isolated local sandbox and real GPU uploads.
 mod climate;
 mod coverage;
+mod diffuse;
 mod images;
 mod motion;
 mod vegetation;

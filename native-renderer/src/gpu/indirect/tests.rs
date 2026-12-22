@@ -9,7 +9,7 @@ use exa_native_client::{controller::Camera, input::View, settings::Shadow};
 #[test]
 fn history_requires_the_same_destination_and_source() {
     let source = Destination {
-        key: (Scope::default(), 7, Some(9)),
+        key: (3, 7, Some(9)),
         feet: Vec3::new(-32., 10., 2.),
     };
     let mut next = source;
@@ -27,7 +27,7 @@ fn history_requires_the_same_destination_and_source() {
     next.key.1 += 1;
     assert!(!next.follows(source));
     next = source;
-    next.key.0 = Scope::default();
+    next.key.0 += 1;
     assert!(!next.follows(source));
 }
 
