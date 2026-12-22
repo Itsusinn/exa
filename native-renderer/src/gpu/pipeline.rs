@@ -49,6 +49,8 @@ impl Pipelines {
                     "\n",
                     include_str!("material/light.wgsl"),
                     "\n",
+                    include_str!("foliage/wind.wgsl"),
+                    "\n",
                     include_str!("foliage.wgsl"),
                     "\n",
                     include_str!("shadow.wgsl")

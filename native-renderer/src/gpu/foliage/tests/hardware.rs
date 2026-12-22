@@ -1,6 +1,7 @@
 //! Equivalent coverage probes to vegetation_shader.gd, isolating distance from perspective.
 use super::*;
 use crate::gpu::{probe, Camera, Horizon, MaterialOptions, Renderer, DEPTH};
+use crate::Projection;
 use anyhow::{ensure, Result};
 use exa_native_client::input::View;
 use glam::camera::rh::proj::directx;
@@ -80,7 +81,9 @@ fn mask(r: &mut Renderer, out: &Path, name: &str, shot: Shot) -> Result<Vec<bool
         });
         pass.set_bind_group(0, &pipes.camera, &[]);
         pass.set_bind_group(1, &r.shadows.group, &[]);
-        let stats = r.foliage.draw(&mut pass, &pipes.foliage, &p);
+        let stats = r
+            .foliage
+            .draw(&mut pass, &pipes.foliage, |b| p.intersects(b));
         ensure!(stats.calls == 1 && stats.submitted == 1);
         Ok(())
     })?;

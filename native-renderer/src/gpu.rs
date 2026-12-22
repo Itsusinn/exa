@@ -409,7 +409,9 @@ impl Renderer {
         }) = objects
         {
             if actors {
-                draws.vegetation = self.foliage.draw(&mut pass, &pipes.foliage, &p);
+                draws.vegetation = self
+                    .foliage
+                    .draw(&mut pass, &pipes.foliage, |b| p.intersects(b));
                 self.figures.draw(&mut pass, &pipes.actors, &mut draws);
             }
             items = self.items.draw(&mut pass, &pipes.items.render, 0);

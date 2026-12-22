@@ -1,6 +1,7 @@
 struct LightView {
     clip: mat4x4f,
     eye: vec4f,
+    wind: vec4f,
 }
 @group(0) @binding(0) var<uniform> light_view: LightView;
 
@@ -19,6 +20,12 @@ struct LightView {
     let vertex = vec4f(point,1.);
     let relative = vec3f(dot(a,vertex),dot(b,vertex),dot(c,vertex));
     return light_view.clip * vec4f(relative,1.);
+}
+
+@vertex fn leaves(@location(0) local:vec3f, @location(2) pigment:vec4f,
+                  @location(3) anchor:vec4f, @location(4) variation:vec4f)->@builtin(position) vec4f {
+    let ray = leaf_ray(local, pigment.a, anchor, variation, light_view.eye.xyz, light_view.wind.x, light_view.wind.y > 0.);
+    return light_view.clip * vec4f(ray, 1.);
 }
 
 @group(1) @binding(0) var<uniform> params: Parameters;

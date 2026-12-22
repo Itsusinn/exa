@@ -19,6 +19,7 @@ pub struct ShadowDraws {
     pub machines: [usize; 4],
     pub figures: [usize; 4],
     pub items: [usize; 4],
+    pub foliage: [usize; 4],
 }
 
 pub(super) struct Map {
@@ -41,6 +42,7 @@ pub(super) struct Caster {
     machine: w::RenderPipeline,
     actor: w::RenderPipeline,
     item: w::RenderPipeline,
+    leaves: w::RenderPipeline,
 }
 
 fn uniform(device: &w::Device, count: u64) -> w::Buffer {
@@ -111,6 +113,8 @@ impl Caster {
                 concat!(
                     include_str!("items/placement.wgsl"),
                     "\n",
+                    include_str!("foliage/wind.wgsl"),
+                    "\n",
                     include_str!("shadow/cast.wgsl")
                 )
                 .into(),
@@ -130,7 +134,7 @@ impl Caster {
                 },
                 fragment: None,
                 primitive: w::PrimitiveState {
-                    cull_mode: Some(w::Face::Back),
+                    cull_mode: (name != "leaves").then_some(w::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(w::DepthStencilState {
@@ -151,6 +155,7 @@ impl Caster {
             machine: make(&layout, "machine", &equipment::BUFFERS),
             actor: make(&layout, "actor", &super::actors::buffers(false)),
             item: make(&item_layout, "item", &super::items::BUFFERS),
+            leaves: make(&layout, "leaves", &super::foliage::BUFFERS),
         }
     }
 }
@@ -202,7 +207,7 @@ impl Map {
                     array_layer_count: Some(1),
                     ..Default::default()
                 });
-                let uniform = uniform(device, 20);
+                let uniform = uniform(device, 24);
                 let group = device.create_bind_group(&w::BindGroupDescriptor {
                     label: Some("cascade view"),
                     layout: &caster.layout,
@@ -298,9 +303,11 @@ impl Renderer {
         ]);
         for (i, layer) in map.layers.iter().enumerate() {
             let c = Cascade::new(eye, sun, radii[i], map.resolution);
-            let mut camera = [0.; 20];
+            let mut camera = [0.; 24];
             camera[..16].copy_from_slice(&c.clip.to_cols_array());
             camera[16..19].copy_from_slice(&eye.to_array());
+            camera[20] = self.lighting.wind_seconds;
+            camera[21] = f32::from(self.material.options.v4);
             data[16 * i..16 * (i + 1)].copy_from_slice(&camera[..16]);
             data[68 + i] = c.pitch;
             self.queue
@@ -340,6 +347,10 @@ impl Renderer {
                     stats.machines[i] = state.cast(&mut pass, &self.caster.machine);
                 }
                 if o.actors {
+                    stats.foliage[i] = self
+                        .foliage
+                        .draw(&mut pass, &self.caster.leaves, |b| c.overlaps(eye, b))
+                        .calls;
                     stats.figures[i] = self.figures.cast(&mut pass, &self.caster.actor);
                 }
                 stats.items[i] = self.items.draw(&mut pass, &self.caster.item, 1).calls;

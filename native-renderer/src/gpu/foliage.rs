@@ -1,5 +1,5 @@
 //! Instanced near vegetation. Solid voxels and the authoritative model stay unchanged.
-use crate::{Bounds, Projection, Terrain};
+use crate::{Bounds, Terrain};
 use glam::Vec3;
 use std::ops::Range;
 use wgpu::{self as w, util::DeviceExt, BufferUsages as B};
@@ -173,7 +173,7 @@ impl Foliage {
         &self,
         pass: &mut w::RenderPass<'_>,
         pipeline: &w::RenderPipeline,
-        p: &Projection,
+        visible: impl Fn(Bounds) -> bool,
     ) -> Vegetation {
         let mut stats = self.residency();
         for (&(ticket, _, kind), batch) in &self.selection.live {
@@ -181,7 +181,7 @@ impl Foliage {
                 continue;
             };
             let corner = Vec3::from_array(origin.map(|n| n as f32));
-            if !p.intersects(Bounds {
+            if !visible(Bounds {
                 min: corner - Vec3::ONE,
                 max: corner + Vec3::splat(17.),
             }) {
