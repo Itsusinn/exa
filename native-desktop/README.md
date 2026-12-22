@@ -4,7 +4,7 @@
 
 ## 进入游戏
 
-在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 `exa.exe`。不要将验收构建用于发包。用 `just native-package debug` 或 `just native-package release` 串行生成[独立测试包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内仅八项，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。
+在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 `exa.exe`。不要将验收构建用于发包。用 `just native-package debug` 或 `just native-package release` 串行生成[独立测试包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内仅八项，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../docs/r10/native-package.md)。
 
 ```text
 cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin exa

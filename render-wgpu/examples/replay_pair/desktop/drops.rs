@@ -12,6 +12,7 @@ mod rescue;
 mod review;
 #[path = "drops/server.rs"]
 mod server;
+pub(super) use server::Host;
 
 const PROFILE: &str = "exa-native-drops-v2";
 const ROLES: [&str; 2] = ["alice", "bob"];

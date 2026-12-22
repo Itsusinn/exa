@@ -300,6 +300,7 @@ fn modes(hosts: &[Host], sample: bool, bench: bool, quality: bool) -> Result<()>
 pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
+        Some("--native-package") => return desktop::package::run(&args[1..]),
         Some("--native-drops") => {
             return desktop::drops::run(&args[1..], desktop::drops::Scenario::Drops)
         }

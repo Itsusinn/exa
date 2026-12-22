@@ -27,6 +27,8 @@ mod life;
 mod materials;
 #[path = "desktop/menu.rs"]
 mod menu;
+#[path = "desktop/package.rs"]
+pub(super) mod package;
 #[path = "desktop/quality.rs"]
 mod quality;
 #[path = "desktop/station.rs"]

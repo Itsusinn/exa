@@ -147,7 +147,7 @@ fn lock(path: &Path) -> Result<File> {
 }
 
 // Extract the five repeated fixed-length archive generations from MessagePack. Never build paths from the manifest.
-fn generation(manifest: &[u8]) -> Result<&[u8]> {
+pub(in super::super) fn generation(manifest: &[u8]) -> Result<&[u8]> {
     ensure!(
         manifest.starts_with(b"DNG3D001\xdc\x00\x10\x1d"),
         "invalid world header or version"

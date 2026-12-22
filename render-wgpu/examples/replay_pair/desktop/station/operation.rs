@@ -179,6 +179,61 @@ pub(in super::super) fn claim(id: &str, dir: &Path) -> Result<Origin> {
     Ok(origin)
 }
 
+/// Run a distribution capture on an isolated copy of a verified stopped operation.
+pub(in super::super) fn packaged(
+    user: &Path,
+    capture: impl FnOnce() -> Result<()>,
+) -> Result<Value> {
+    let n = decimal(&env::var("EXA_UTILITY_RUN")?)?;
+    let source = target().join(format!("r10-native-{n:032x}"));
+    let src = source.join("user");
+    let _source = pin(&src)?;
+    let _dest = pin(user)?;
+    let _identity = lock(&src.join(LOCKS[0]))?;
+    let _world = lock(&src.join(LOCKS[1]))?;
+    let report = source.join("native-operation.json");
+    let digest = env::var("EXA_OPERATION_REPORT_SHA256")?;
+    let raw = read(&report, 2 << 20)?;
+    ensure!(
+        digest.eq_ignore_ascii_case(&sha256(&raw)),
+        "Operation report changed"
+    );
+    let evidence = records::parse(std::str::from_utf8(&raw)?)?;
+    records::fields(
+        &evidence,
+        &json!({"passed":true,"profile":PROFILE,"mode":"native-operation",
+        "host":"wgpu","adapter":super::ADAPTER,"run":source.to_str().context("Invalid source")?,
+        "exit":0,"window_exit":0,"timeout":false}),
+    )?;
+    let snapshot = |p: &Path| snapshot_with_identity(p, Phase::Saved, "client.uuid", true);
+    let before = snapshot(&src)?;
+    ensure!(evidence["audit"]["disk"]["sha256"] == hashes(&before));
+    let hammer = hammer_hash(&before)?;
+    ensure!(evidence["audit"]["hammer_sha256"] == hammer);
+    copy(user, &before)?;
+    for name in LOCKS {
+        create(&user.join(name), &[])?;
+    }
+    ensure!(snapshot(user)? == before);
+    let status = capture();
+    ensure!(
+        snapshot(&src)? == before && read(&report, 2 << 20)? == raw,
+        "Original changed"
+    );
+    let _dest_identity = lock(&user.join(LOCKS[0]))?;
+    let _dest_world = lock(&user.join(LOCKS[1]))?;
+    status?;
+    let after = snapshot(user)?;
+    let id = Path::new("client.uuid");
+    let manifest = Path::new("world3d.bin");
+    ensure!(after[id] == before[id] && hammer_hash(&after)? == hammer);
+    ensure!(checkpoint::saved(&after[manifest])? != checkpoint::saved(&before[manifest])?);
+    Ok(
+        json!({"source":n, "source_sha256":digest,"before":hashes(&before),"after":hashes(&after),
+        "identity_same":true,"hammer_sha256":hammer,"locks_released":true,"independent_decode":false}),
+    )
+}
+
 fn bind(rgba: &[u8], shot: &Value) -> Result<String> {
     ensure!(rgba.len() == 1280 * 800 * 4);
     let digest = sha256(rgba);

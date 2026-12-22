@@ -110,7 +110,7 @@ pub(super) fn stopped(
     Ok(after)
 }
 
-pub(super) struct Host(Child);
+pub(in super::super) struct Host(Child);
 
 impl Host {
     pub fn start(exe: &Path, run: &Path, world: &Path) -> Result<Self> {

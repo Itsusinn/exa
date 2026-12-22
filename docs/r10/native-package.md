@@ -1,0 +1,57 @@
+# Windows 独立包验收
+
+[打包脚本](../../scripts/native.rs)负责生成包，[成品启动器](../../render-wgpu/examples/replay_pair/desktop/package.rs)只在本机验证。随包提供[用户说明](windows.md)。普通客户端启用 `desktop`，不带 `window-check`。启动器留在包外。当前流程未切换正式发布入口。
+
+## 构建与解压
+
+在干净的 R10 工作树按[实窗检查](native-window.md)配置本树 target、离线环境、独占资源和守卫。使用 `just native-package debug`、`just native-package release` 逐个构建。只用本次生成的 `target/native-package/<档位>-<时间戳>`，不搜索最新文件。用以下命令核对并解压单档。先将变量设为本次构建值。已存在的解压目录不复用。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$kind = 'debug'
+$stamp = '1797915162896534700'
+$build = (Resolve-Path -LiteralPath "target/native-package/$kind-$stamp").Path
+$name = "exa-$kind-windows-x86_64"
+$zip = "$build/$name.zip"
+if ((Get-FileHash -LiteralPath $zip).Hash -ne (Get-Content "$build/SHA256SUMS.txt").Split(' ')[0]) { throw 'ZIP digest' }
+$expected = @('exa.exe','exa-server.exe','README.md','BUILD-INFO.txt','SHA256SUMS.txt','licenses/texture-sources.json','licenses/textures.md','licenses/LICENSE-IChemE')
+$archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    if (Compare-Object ($expected | ForEach-Object { "$name/$_" }) $archive.Entries.FullName -CaseSensitive) { throw 'Unexpected package contents' }
+} finally { $archive.Dispose() }
+if (Test-Path -LiteralPath "$build/$name") { throw 'Destination already exists' }
+[System.IO.Compression.ZipFile]::ExtractToDirectory($zip,$build)
+foreach ($line in Get-Content "$build/$name/SHA256SUMS.txt") {
+    $sum,$file = $line -split '  '
+    if ($file -cnotin $expected -or (Get-FileHash -LiteralPath "$build/$name/$file").Hash -ne $sum) { throw 'Member digest' }
+}
+```
+
+核对两份 `*.build.json` 中的程序摘要、档位、包和特性。用 `cargo +stable build --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair` 构建启动器。保存三份程序、ZIP、构建回执及内外清单摘要。逐轮前后检查显卡、内存、驱动事件、进程与文件，按 PID 采样端口，遇错保留现场停止。使用非输入桌面与虚拟输入，设置 `EXA_R10_ADAPTER=AMD Radeon RX 7900 XTX`。每轮都将 `$id` 设为新建的 `[Guid]::NewGuid().ToString('N')`，为本轮新建相邻 `.logs` 并将 TMP、TEMP 指到该目录。
+
+`target/debug/examples/replay_pair.exe --native-package $id $kind $stamp $case` 每次仅执行一行场景。客户端和服务器均取自解压目录，在独立目录启动。所有结果在 `target/r10-native-<id>/native-package.json`，分场景核窗口归属、退出码、输出和 `screen.png`。两次进入的场景第二张在 `reopen/`。每张均需人工检查。
+
+| 场景 | 验证内容 | Debug 运行号 | Release 运行号 |
+| --- | --- | --- | --- |
+| menu | 首页，无地面物品记录 | `0ae41317ea8b44399057cc98a844fde0` | `e9a460fefd21455f9c26ead9497de5dd` |
+| demo | 离线漫游，地面物品计数 | `ff8ff31f502b4bcc8e6d3d679530207c` | `d5ff0c18ca8e469f9d6db8b3de53626b` |
+| survival | 生存新建与重开，同身份、不同保存世代 | `d9ea109245154f1abdef5ffda28fc8f9` | `01aa2536d270497ab40581209cc7b3d7` |
+| server | 包内独立服，证书登录、断开和保存 | `0806a900e3d04aed87ed7265b4416c30` | `90aff830fd86432699b08fc54bb106ec` |
+| station | 既有停产供水站，隔离副本写回、双锁和身份检查 | `f9bd1a228b404187887e6b73720e862a` | `c76ea2d06bea4582a4c2a8fbcc8564c3` |
+
+仅 station 另设已通过[供水站运行验收](native-operation.md)的 `EXA_UTILITY_RUN` 和相应 `EXA_OPERATION_REPORT_SHA256`。本轮为 `1797882569995` 和 `D641D09258EBF90EDBBFEB17C58B9EEAA47E2749A8B1152E7CA70D68E304008D`。源档始终加锁，核归档集合、身份与锤实例后复制到新目录，创建两把空锁。退出后复核源档及原报告不变，副本换世代，身份及锤实例相同。启动器未完整解码工业账目。
+
+## M13e 本机记录
+
+两档均来自 `ec5a7271`，Windows x86-64，Rust stable 1.100.1。各 ZIP 8 项，内层清单覆盖其余 7 项。两次构建均逐项读回并另行解压复核。
+
+| 档位与时间戳 | ZIP SHA-256 |
+| --- | --- |
+| debug-1797915162896534700 | `9a2ef997c4d8191202e503f91957653a8491cac2699c12d3e1435b05c7547e96` |
+| release-1797915198084603000 | `ea7a1c12e7a9fa63006573f54698e7422f2e9fa3456d92d56427a5b79973191e` |
+
+两档各五轮通过，人工核对 12 张 1280×800 Vulkan 截图。联机与单人截图均有 392 段当前近景，远景只覆盖 81–82 / 82944 列，未完成全量加载。供水站可见两罐、管线及设备，快捷栏饮用水 11 份。独立服分别记录一次登录、断开及保存。各轮退出后采样无残留端点。端口采样不涵盖采样间隙，不能证明远端地址。
+
+首个 Debug 供水站运行 `825d75d0df4947968368d038a3e2537a` 的启动器通过，额外守卫发现旧目录两项 AMD 缓存时间戳不一致，保留为异常轮。源档没有该差异。44 个文件的长度和哈希一致，逐文件刷新后元数据和直接读取一致。上述两轮供水站均使用新目录及刷新后的检查，44 项全部一致。两份写回工业归档去掉世代号后与原件仍有字节差异，不能直接据此推断账目变化。
+
+证据在 `target/m13e-dist-1797915162198`。基础场景 `windows.csv` 218 项，供水站含异常轮 `station.csv` 100 项。19 项 `evidence.csv` 的 SHA-256 为 `58B8E6FB542656F80A9FD3FC27B259F9E1371ED5219D26C64D83E8B19417783D`。所有工作目录都在本树 target 下，未验证工程外干净系统、物理输入、系统音频、签名、CI 和发布。
