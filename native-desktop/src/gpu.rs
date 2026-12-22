@@ -20,6 +20,7 @@ pub struct Graphics {
     queue: w::Queue,
     surface: w::Surface<'static>,
     config: w::SurfaceConfiguration,
+    msaa2: bool,
     depth: Option<w::TextureView>,
     faults: Faults,
     renderer: Renderer,
@@ -65,8 +66,6 @@ impl Graphics {
         let info = adapter.get_info();
         eprintln!("Graphics adapter {info:?}");
         ensure!(info.backend == w::Backend::Vulkan, "Vulkan required");
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
-        let faults = Faults::watch(&device);
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
@@ -89,6 +88,16 @@ impl Graphics {
                 "Window does not support screenshot readback"
             );
         }
+        let features = exa_native_renderer::gpu::msaa_features(&adapter, config.format);
+        let msaa2 = !features.is_empty();
+        if !msaa2 {
+            eprintln!("Two-sample MSAA unavailable. Using four samples for both MSAA presets.");
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&w::DeviceDescriptor {
+            required_features: features,
+            ..Default::default()
+        }))?;
+        let faults = Faults::watch(&device);
         let renderer = Renderer::new(&device, &queue, faults.clone(), config.format)?;
         let painter = Painter::new(&device, &queue);
         faults.check()?;
@@ -101,6 +110,7 @@ impl Graphics {
             queue,
             surface,
             config,
+            msaa2,
             depth: None,
             faults,
             renderer,
@@ -283,10 +293,19 @@ impl Graphics {
         };
         // Prefer the world camera during pause and settings. Release menu shadow, reflection and multisample attachments on entry.
         let mut industrial = None;
-        let fxaa = overlay.file.values.quality().antialiasing
-            == exa_native_client::settings::Antialiasing::Fxaa;
-        self.renderer
-            .set_fxaa((camera.is_some() && fxaa).then_some(size))?;
+        use exa_native_client::settings::Antialiasing as Aa;
+        let aa = if camera.is_some() {
+            overlay.file.values.quality().antialiasing
+        } else {
+            Aa::Off
+        };
+        let samples = match aa {
+            Aa::Msaa2 if self.msaa2 => 2,
+            Aa::Msaa2 | Aa::Msaa4 => 4,
+            _ => 1,
+        };
+        self.renderer.set_msaa(samples, size)?;
+        self.renderer.set_fxaa((aa == Aa::Fxaa).then_some(size))?;
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
             let depth = self.depth.as_ref().context("Missing depth attachment")?;
@@ -399,6 +418,9 @@ impl Graphics {
             ui
         };
         let copy = if let Some(shot) = shot {
+            if camera.is_some() {
+                eprintln!("World antialiasing {aa:?}, scene samples {}", draws.samples);
+            }
             if let Some((work, encoded)) = industrial {
                 let labels: usize = self
                     .renderer

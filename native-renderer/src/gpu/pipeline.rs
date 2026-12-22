@@ -13,6 +13,8 @@ pub(super) const TERRAIN: [Option<w::VertexBufferLayout<'static>>; 1] =
     })];
 
 pub(super) struct Pipelines {
+    pub items: super::items::Pipeline,
+    pub equipment: [w::RenderPipeline; 2],
     pub camera: w::BindGroup,
     pub sky: w::RenderPipeline,
     pub foliage: w::RenderPipeline,
@@ -30,7 +32,7 @@ pub(super) struct Pipelines {
 }
 
 impl Pipelines {
-    pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
+    pub fn new(device: &w::Device, format: w::TextureFormat, count: u32) -> Self {
         let shader = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("terrain and photo materials"),
             source: w::ShaderSource::Wgsl(
@@ -176,19 +178,24 @@ impl Pipelines {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                multisample: w::MultisampleState {
+                    count,
+                    ..Default::default()
+                },
                 multiview_mask: None,
                 cache: None,
             })
         };
         Self {
             camera,
+            items: super::items::Pipeline::new(device, format, count),
+            equipment: super::equipment::pipelines(device, format, count),
             sky: pipeline("sky"),
             foliage: pipeline("foliage"),
             precipitation: pipeline("precipitation"),
             roofs,
-            actors: super::actors::pipeline(device, format, &layout, false),
-            particles: super::actors::pipeline(device, format, &layout, true),
+            actors: super::actors::pipeline(device, format, &layout, false, count),
+            particles: super::actors::pipeline(device, format, &layout, true, count),
             solid: pipeline("solid"),
             photo: pipeline("photo"),
             water: pipeline("water"),

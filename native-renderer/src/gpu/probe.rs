@@ -47,6 +47,12 @@ pub(super) fn open_with(
         out.join("adapter.txt"),
         format!("{:#?}", adapter.get_info()),
     )?;
+    if required_features.contains(w::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
+        ensure!(
+            !super::msaa_features(adapter, COLOR).is_empty(),
+            "Native two-sample MSAA unavailable"
+        );
+    }
     ensure!(
         adapter.features().contains(required_features),
         "Missing probe features: {required_features:?}"

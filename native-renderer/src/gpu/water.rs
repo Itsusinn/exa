@@ -83,6 +83,7 @@ pub(super) fn begin<'a>(
     encoder: &'a mut w::CommandEncoder,
     color: &w::TextureView,
     depth: &w::TextureView,
+    resolve_target: Option<&w::TextureView>,
     pipes: &Pipelines,
     binding: &w::BindGroup,
 ) -> w::RenderPass<'a> {
@@ -90,11 +91,15 @@ pub(super) fn begin<'a>(
         label: Some("optical water and precipitation"),
         color_attachments: &[Some(w::RenderPassColorAttachment {
             view: color,
-            resolve_target: None,
+            resolve_target,
             depth_slice: None,
             ops: w::Operations {
                 load: w::LoadOp::Load,
-                store: w::StoreOp::Store,
+                store: if resolve_target.is_some() {
+                    w::StoreOp::Discard
+                } else {
+                    w::StoreOp::Store
+                },
             },
         })],
         depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {

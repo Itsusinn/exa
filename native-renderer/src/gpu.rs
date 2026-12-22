@@ -14,6 +14,7 @@ mod horizon;
 mod items;
 mod lighting;
 mod material;
+mod msaa;
 mod pipeline;
 #[cfg(test)]
 pub(crate) mod probe;
@@ -24,6 +25,7 @@ pub use equipment::{EquipmentDraws, EquipmentUploads};
 pub use foliage::Vegetation;
 pub use items::{ItemDraws, ItemUploads};
 pub use material::MaterialOptions;
+pub use msaa::msaa_features;
 
 pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 
@@ -73,6 +75,7 @@ pub struct Renderer {
     figures: actors::Figures,
     foliage: foliage::Foliage,
     fxaa: Option<fxaa::Fxaa>,
+    msaa: Option<msaa::Multisample>,
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
@@ -93,6 +96,8 @@ pub struct Renderer {
 
 #[derive(Debug, Default)]
 pub struct Draws {
+    /// Samples per scene pixel. A frame with no world pass reports zero.
+    pub samples: u32,
     pub solid: usize,
     /// Nonempty, frustum-visible distant terrain draws in the opaque pass.
     pub distant: usize,
@@ -118,8 +123,8 @@ impl Renderer {
         format: w::TextureFormat,
     ) -> Result<Self> {
         faults.check()?;
-        let pipelines = pipeline::Pipelines::new(device, format);
-        let items = items::Items::new(device, format);
+        let pipelines = pipeline::Pipelines::new(device, format, 1);
+        let items = items::Items::default();
         let figures = actors::Figures::new(device);
         faults.check()?;
         Ok(Self {
@@ -138,6 +143,7 @@ impl Renderer {
             figures,
             foliage: foliage::Foliage::new(device),
             fxaa: None,
+            msaa: None,
             material: material::State::default(),
             items,
             format,
@@ -171,6 +177,7 @@ impl Renderer {
     pub fn reset(&mut self, game: &mut Controller) {
         self.clear_actors();
         self.fxaa = None;
+        self.msaa = None;
         self.foliage.clear();
         self.items.clear();
         if let Some(state) = &mut self.equipment {
@@ -284,8 +291,17 @@ impl Renderer {
         objects: Option<Objects>,
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
-        let pipes = &self.pipelines;
         let refraction = self.water.binding(depth)?;
+        let ms = self.msaa.as_ref();
+        let resolved_depth = depth;
+        let (pipes, color, depth, resolve) = if let Some(m) = ms {
+            m.validate(color, depth)?;
+            (&m.scene, &m.color, &m.depth, Some(color))
+        } else {
+            (&self.pipelines, color, depth, None)
+        };
+        // Optical water tests multisample depth but samples its single-sample resolve.
+        let split = ms.is_some() && refraction.is_some();
         let precipitation = pipes.set_camera(
             &self.queue,
             &p,
@@ -297,11 +313,15 @@ impl Renderer {
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
                 view: color,
-                resolve_target: None,
+                resolve_target: resolve.filter(|_| !split),
                 depth_slice: None,
                 ops: w::Operations {
                     load: w::LoadOp::Clear(w::Color::BLACK),
-                    store: w::StoreOp::Store,
+                    store: if ms.is_some() && !split {
+                        w::StoreOp::Discard
+                    } else {
+                        w::StoreOp::Store
+                    },
                 },
             })],
             depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
@@ -319,6 +339,7 @@ impl Renderer {
         pass.draw(0..3, 0..1);
         let photo = self.material.bind(&mut pass, pipes);
         let mut draws = Draws {
+            samples: depth.texture().sample_count(),
             precipitation,
             ..Default::default()
         };
@@ -366,11 +387,22 @@ impl Renderer {
                 draws.vegetation = self.foliage.draw(&mut pass, &pipes.foliage, &p);
                 self.figures.draw(&mut pass, &pipes.actors, &mut draws);
             }
-            items = self
-                .items
-                .draw(&mut pass, &self.queue, &p, seconds, &self.lighting.light);
+            items = self.items.draw(
+                &mut pass,
+                &pipes.items,
+                &self.queue,
+                &p,
+                seconds,
+                &self.lighting.light,
+            );
             if let Some(state) = self.equipment.as_ref().filter(|_| industrial) {
-                equipment = state.draw(&mut pass, &self.queue, &p, &self.lighting.light);
+                equipment = state.draw(
+                    &mut pass,
+                    &self.queue,
+                    &pipes.equipment,
+                    &p,
+                    &self.lighting.light,
+                );
             }
             pass.set_bind_group(0, &pipes.camera, &[]);
             if actors {
@@ -379,9 +411,12 @@ impl Renderer {
             }
         }
         water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        if let Some(binding) = refraction.filter(|_| !water.is_empty()) {
+        if let Some(binding) = refraction.filter(|_| split || !water.is_empty()) {
             drop(pass);
-            pass = water::begin(encoder, color, depth, pipes, binding);
+            if let Some(m) = ms {
+                m.resolve_depth(encoder, resolved_depth);
+            }
+            pass = water::begin(encoder, color, depth, resolve, pipes, binding);
         } else if !water.is_empty() {
             pass.set_pipeline(&pipes.water);
         }
@@ -392,6 +427,9 @@ impl Renderer {
         }
         weather::draw(&mut pass, &pipes.precipitation, precipitation);
         drop(pass);
+        if let Some(m) = ms.filter(|_| !split) {
+            m.resolve_depth(encoder, resolved_depth);
+        }
         self.faults.check()?;
         Ok((draws, items, equipment))
     }

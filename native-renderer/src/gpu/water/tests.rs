@@ -99,6 +99,35 @@ fn changed(a: &[u8], b: &[u8]) -> Result<usize> {
 }
 
 #[test]
+#[ignore = "Requires guarded Vulkan water capture with a fresh EXA_M10P_DIR"]
+fn multisampled_bed() -> Result<()> {
+    let (mut r, out) = probe::open("EXA_M10P_DIR", "bed")?;
+    let reader = probe::Reader::new(&r);
+    basin(&mut r, true, true)?;
+    let cam = camera([-1., 0.65, 0.5], [0., 0., -9.]);
+    r.set_weather(None);
+    r.set_msaa(4, SIZE)?;
+    let mut shot = |name: &str, time: Option<f64>| {
+        eprintln!("Encoding {name}");
+        reader.capture(&out, name, SIZE, |enc, c, d| {
+            r.set_water_surface(time.map(|_| d), time.unwrap_or_default())?;
+            let draw = r.encode(enc, c, d, cam, SIZE)?;
+            ensure!(draw.water == 2 && draw.solid == 2);
+            Ok(())
+        })
+    };
+    let a = shot("first", Some(1.))?;
+    let b = shot("later", Some(2.))?;
+    let waves = changed(&a, &b)?;
+    eprintln!("Four-sample wave pixels: {waves}");
+    ensure!(waves > 10000);
+    let opaque = shot("opaque", None)?;
+    ensure!(a[PLANE..] != opaque[PLANE..]);
+    ensure!(a == shot("repeat", Some(1.))?);
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires exclusive Vulkan water capture"]
 fn shelf_walls_and_weather() -> Result<()> {
     let (mut renderer, out) = probe::open("EXA_M10G_DIR", "water")?;

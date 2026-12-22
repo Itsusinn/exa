@@ -12,6 +12,7 @@ mod tests;
 
 use cache::{Cache, Row, Upload};
 use mesh::Mesh;
+pub(super) use mesh::Pipeline;
 
 /// Count writes per instance row and releases per retired buffer batch or mesh.
 #[derive(Debug, Default)]
@@ -41,8 +42,8 @@ pub struct ItemDraws {
     pub bags: usize,
 }
 
+#[derive(Default)]
 pub(super) struct Items {
-    pipeline: mesh::Pipeline,
     cache: Cache<w::Buffer>,
     meshes: HashMap<Key, Mesh>,
 }
@@ -93,7 +94,9 @@ impl Renderer {
             queue: &self.queue,
             faults: &self.faults,
         };
-        let result = self.items.sync(ground, v6, seconds, &writer);
+        let result = self
+            .items
+            .sync(ground, v6, seconds, &writer, &self.pipelines.items);
         if result.is_err() {
             self.items.clear();
         }
@@ -102,14 +105,6 @@ impl Renderer {
 }
 
 impl Items {
-    pub(super) fn new(device: &w::Device, format: w::TextureFormat) -> Self {
-        Self {
-            pipeline: mesh::Pipeline::new(device, format),
-            cache: Cache::default(),
-            meshes: HashMap::new(),
-        }
-    }
-
     pub(super) fn clear(&mut self) {
         self.cache = Cache::default();
         self.meshes.clear();
@@ -121,6 +116,7 @@ impl Items {
         v6: bool,
         seconds: f64,
         writer: &Writer<'_>,
+        pipeline: &Pipeline,
     ) -> Result<ItemUploads> {
         writer.faults.check()?;
         let mut stats = self.cache.sync(ground, v6, seconds, writer)?;
@@ -132,7 +128,7 @@ impl Items {
         }
         for batch in self.cache.batches() {
             if let Entry::Vacant(slot) = self.meshes.entry(batch.model.key) {
-                slot.insert(self.pipeline.upload(writer.device, batch.model));
+                slot.insert(pipeline.upload(writer.device, batch.model));
                 writer.faults.check()?;
                 stats.uploaded_meshes += 1;
             }
@@ -144,13 +140,14 @@ impl Items {
     pub(super) fn draw(
         &self,
         pass: &mut w::RenderPass<'_>,
+        pipeline: &Pipeline,
         queue: &w::Queue,
         projection: &Projection,
         seconds: f64,
         light: &[f32; 12],
     ) -> ItemDraws {
         let mut draws = ItemDraws::default();
-        pass.set_pipeline(&self.pipeline.render);
+        pass.set_pipeline(&pipeline.render);
         for mesh in self.meshes.values() {
             mesh.prepare(queue, projection, seconds, light);
         }

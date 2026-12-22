@@ -8,8 +8,6 @@ struct Geometry {
 }
 
 pub(super) struct Painter {
-    solid: w::RenderPipeline,
-    ghost: w::RenderPipeline,
     uniform: w::Buffer,
     camera: w::BindGroup,
     srgb: bool,
@@ -17,22 +15,98 @@ pub(super) struct Painter {
     geometry: HashMap<Mesh, Geometry>,
 }
 
+fn uniform_layout(device: &w::Device) -> w::BindGroupLayout {
+    device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[w::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: w::ShaderStages::VERTEX_FRAGMENT,
+            ty: w::BindingType::Buffer {
+                ty: w::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    })
+}
+
+pub(in crate::gpu) fn pipelines(
+    device: &w::Device,
+    format: w::TextureFormat,
+    count: u32,
+) -> [w::RenderPipeline; 2] {
+    let group = uniform_layout(device);
+    let shader = device.create_shader_module(w::include_wgsl!("equipment.wgsl"));
+    let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+        bind_group_layouts: &[Some(&group)],
+        ..Default::default()
+    });
+    let make = |solid: bool| {
+        device.create_render_pipeline(&w::RenderPipelineDescriptor {
+            label: Some(if solid {
+                "industrial equipment"
+            } else {
+                "placement preview"
+            }),
+            layout: Some(&layout),
+            vertex: w::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(w::VertexBufferLayout {
+                        array_stride: 24,
+                        step_mode: w::VertexStepMode::Vertex,
+                        attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                    }),
+                    Some(w::VertexBufferLayout {
+                        array_stride: size_of::<Row>() as u64,
+                        step_mode: w::VertexStepMode::Instance,
+                        attributes: &w::vertex_attr_array![
+                            2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+                            5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+                            8 => Float32x4, 9 => Float32x4, 10 => Float32x4
+                        ],
+                    }),
+                ],
+            },
+            fragment: Some(w::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(w::ColorTargetState {
+                    format,
+                    blend: (!solid).then_some(w::BlendState::ALPHA_BLENDING),
+                    write_mask: w::ColorWrites::ALL,
+                })],
+            }),
+            primitive: w::PrimitiveState {
+                cull_mode: Some(w::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(w::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(solid),
+                depth_compare: Some(w::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: w::MultisampleState {
+                count,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+
+    [make(true), make(false)]
+}
+
 impl Painter {
     pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
-        let shader = device.create_shader_module(w::include_wgsl!("equipment.wgsl"));
-        let group = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[w::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: w::ShaderStages::VERTEX_FRAGMENT,
-                ty: w::BindingType::Buffer {
-                    ty: w::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+        let group = uniform_layout(device);
         let uniform = device.create_buffer(&w::BufferDescriptor {
             label: Some("device camera"),
             size: size_of::<[f32; 36]>() as u64,
@@ -47,68 +121,7 @@ impl Painter {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            bind_group_layouts: &[Some(&group)],
-            ..Default::default()
-        });
-        let make = |solid: bool| {
-            device.create_render_pipeline(&w::RenderPipelineDescriptor {
-                label: Some(if solid {
-                    "industrial equipment"
-                } else {
-                    "placement preview"
-                }),
-                layout: Some(&layout),
-                vertex: w::VertexState {
-                    module: &shader,
-                    entry_point: Some("vertex"),
-                    compilation_options: Default::default(),
-                    buffers: &[
-                        Some(w::VertexBufferLayout {
-                            array_stride: 24,
-                            step_mode: w::VertexStepMode::Vertex,
-                            attributes: &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
-                        }),
-                        Some(w::VertexBufferLayout {
-                            array_stride: size_of::<Row>() as u64,
-                            step_mode: w::VertexStepMode::Instance,
-                            attributes: &w::vertex_attr_array![
-                                2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-                                5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
-                                8 => Float32x4, 9 => Float32x4, 10 => Float32x4
-                            ],
-                        }),
-                    ],
-                },
-                fragment: Some(w::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fragment"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(w::ColorTargetState {
-                        format,
-                        blend: (!solid).then_some(w::BlendState::ALPHA_BLENDING),
-                        write_mask: w::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: w::PrimitiveState {
-                    cull_mode: Some(w::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(w::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(solid),
-                    depth_compare: Some(w::CompareFunction::GreaterEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
         Self {
-            solid: make(true),
-            ghost: make(false),
             uniform,
             camera,
             srgb: format.has_srgb_suffix(),
@@ -209,6 +222,7 @@ impl Painter {
         queue: &w::Queue,
         p: &Projection,
         scene: &Scene,
+        pipelines: &[w::RenderPipeline; 2],
         light: &[f32; 12],
     ) -> EquipmentDraws {
         let mut stats = EquipmentDraws::default();
@@ -237,8 +251,8 @@ impl Painter {
             }
             (layer.batches.len(), count)
         };
-        (stats.solid_calls, stats.solid_parts) = draw(&scene.solid, &self.solid);
-        (stats.preview_calls, stats.preview_parts) = draw(&scene.preview, &self.ghost);
+        (stats.solid_calls, stats.solid_parts) = draw(&scene.solid, &pipelines[0]);
+        (stats.preview_calls, stats.preview_parts) = draw(&scene.preview, &pipelines[1]);
         stats
     }
 }

@@ -1,0 +1,187 @@
+//! One optional multisample variant at a time. Keep the single-sample attachment contract.
+use super::{pipeline::Pipelines, Renderer, DEPTH};
+use anyhow::{ensure, Result};
+use wgpu::{self as w, TextureUsages as Usage};
+
+#[cfg(test)]
+mod tests;
+
+const EXTENDED: w::Features = w::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+
+/// Request the extension only when both attachments support native two-sample rendering.
+pub fn msaa_features(adapter: &w::Adapter, format: w::TextureFormat) -> w::Features {
+    if adapter.features().contains(EXTENDED)
+        && [format, DEPTH].into_iter().all(|f| {
+            adapter
+                .get_texture_format_features(f)
+                .flags
+                .sample_count_supported(2)
+        })
+    {
+        EXTENDED
+    } else {
+        w::Features::empty()
+    }
+}
+
+pub(super) struct Multisample {
+    count: u32,
+    size: [u32; 2],
+    pub color: w::TextureView,
+    pub depth: w::TextureView,
+    pub scene: Pipelines,
+    resolve: w::RenderPipeline,
+    input: w::BindGroup,
+}
+
+fn resolver(device: &w::Device, count: u32) -> w::RenderPipeline {
+    let shader = device.create_shader_module(w::include_wgsl!("msaa.wgsl"));
+    device.create_render_pipeline(&w::RenderPipelineDescriptor {
+        label: Some("resolve nearest reverse depth"),
+        layout: None,
+        vertex: w::VertexState {
+            module: &shader,
+            entry_point: None,
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(w::FragmentState {
+            module: &shader,
+            entry_point: Some(if count == 2 { "nearest2" } else { "nearest4" }),
+            compilation_options: Default::default(),
+            targets: &[],
+        }),
+        primitive: Default::default(),
+        depth_stencil: Some(w::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(w::CompareFunction::Always),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+impl Renderer {
+    /// Call with 1, 2 or 4 before encoding a scene. For 2, request msaa_features at device creation.
+    pub fn set_msaa(&mut self, count: u32, [width, height]: [u32; 2]) -> Result<()> {
+        self.faults.check()?;
+        if count == 1 {
+            self.msaa = None;
+            return Ok(());
+        }
+        ensure!(
+            count == 4 || (count == 2 && self.device.features().contains(EXTENDED)),
+            "Unsupported MSAA count {count}"
+        );
+        if self
+            .msaa
+            .as_ref()
+            .is_some_and(|m| m.count == count && m.size == [width, height])
+        {
+            return Ok(());
+        }
+        let device = &self.device;
+        let limit = device.limits().max_texture_dimension_2d;
+        ensure!(
+            (1..=limit).contains(&width) && (1..=limit).contains(&height),
+            "Invalid MSAA extent"
+        );
+        ensure!(
+            matches!(
+                self.format,
+                w::TextureFormat::Rgba8UnormSrgb | w::TextureFormat::Bgra8UnormSrgb
+            ),
+            "MSAA requires an sRGB color target"
+        );
+        self.fxaa = None;
+        let (scene, resolve) = match self.msaa.take() {
+            Some(old) if old.count == count => (old.scene, old.resolve),
+            _ => {
+                #[cfg(test)]
+                eprintln!("Creating {count}x scene pipelines");
+                let pipelines = Pipelines::new(device, self.format, count);
+                self.faults.check()?;
+                #[cfg(test)]
+                eprintln!("Creating {count}x reverse depth pipeline");
+                (pipelines, resolver(device, count))
+            }
+        };
+        self.faults.check()?;
+        let view = |format, usage| {
+            device
+                .create_texture(&w::TextureDescriptor {
+                    label: Some("multisample scene"),
+                    size: w::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: count,
+                    dimension: w::TextureDimension::D2,
+                    format,
+                    usage: Usage::RENDER_ATTACHMENT | usage,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&Default::default())
+        };
+        let color = view(self.format, Usage::empty());
+        let depth = view(DEPTH, Usage::TEXTURE_BINDING);
+        self.faults.check()?;
+        let input = device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("opaque multisample depth"),
+            layout: &resolve.get_bind_group_layout(0),
+            entries: &[w::BindGroupEntry {
+                binding: 0,
+                resource: w::BindingResource::TextureView(&depth),
+            }],
+        });
+        self.faults.check()?;
+        self.msaa = Some(Multisample {
+            count,
+            size: [width, height],
+            color,
+            depth,
+            scene,
+            resolve,
+            input,
+        });
+        Ok(())
+    }
+}
+
+impl Multisample {
+    pub fn validate(&self, color: &w::TextureView, depth: &w::TextureView) -> Result<()> {
+        for view in [color, depth] {
+            let texture = view.texture();
+            ensure!(
+                [texture.width(), texture.height()] == self.size && texture.sample_count() == 1,
+                "MSAA resolve target mismatch"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn resolve_depth(&self, encoder: &mut w::CommandEncoder, output: &w::TextureView) {
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            label: Some("resolve reverse depth"),
+            depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
+                view: output,
+                depth_ops: Some(w::Operations {
+                    load: w::LoadOp::Clear(0.),
+                    store: w::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.resolve);
+        pass.set_bind_group(0, &self.input, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}

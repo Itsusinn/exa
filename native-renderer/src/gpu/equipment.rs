@@ -19,6 +19,7 @@ mod paint;
 mod tests;
 
 use batches::{Layer, Scene};
+pub(super) use paint::pipelines;
 use paint::Painter;
 
 #[derive(Default, Debug)]
@@ -111,10 +112,11 @@ impl Equipment {
         &self,
         pass: &mut w::RenderPass<'_>,
         queue: &w::Queue,
+        pipelines: &[w::RenderPipeline; 2],
         projection: &Projection,
         light: &[f32; 12],
     ) -> EquipmentDraws {
         self.painter
-            .draw(pass, queue, projection, &self.scene, light)
+            .draw(pass, queue, projection, &self.scene, pipelines, light)
     }
 }

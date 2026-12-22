@@ -23,6 +23,7 @@ pub(super) fn pipeline(
     format: w::TextureFormat,
     layout: &w::PipelineLayout,
     particles: bool,
+    count: u32,
 ) -> w::RenderPipeline {
     let shader = device.create_shader_module(w::include_wgsl!("actors.wgsl"));
     let buffers = [
@@ -82,7 +83,10 @@ pub(super) fn pipeline(
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: Default::default(),
+        multisample: w::MultisampleState {
+            count,
+            ..Default::default()
+        },
         multiview_mask: None,
         cache: None,
     })

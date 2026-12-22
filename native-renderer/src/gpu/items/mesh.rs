@@ -2,7 +2,7 @@ use super::{Projection, Row};
 use crate::{gpu::DEPTH, miniatures::Model};
 use wgpu::{self as w, util::DeviceExt, BufferUsages as B};
 
-pub(super) struct Pipeline {
+pub(in crate::gpu) struct Pipeline {
     pub render: w::RenderPipeline,
     srgb: bool,
 }
@@ -20,7 +20,7 @@ type Vertex = [f32; 12];
 type Uniform = [f32; 52];
 
 impl Pipeline {
-    pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
+    pub fn new(device: &w::Device, format: w::TextureFormat, count: u32) -> Self {
         let shader = device.create_shader_module(w::include_wgsl!("items.wgsl"));
         let buffers = [
             Some(w::VertexBufferLayout {
@@ -36,9 +36,27 @@ impl Pipeline {
                 attributes: &w::vertex_attr_array![5 => Float32x3, 6 => Uint32x2],
             }),
         ];
+        // Explicit layouts keep existing mesh bind groups compatible across sample counts.
+        let group = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
+            label: Some("ground item uniforms"),
+            entries: &[w::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: w::ShaderStages::VERTEX_FRAGMENT,
+                ty: w::BindingType::Buffer {
+                    ty: w::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(&group)],
+            ..Default::default()
+        });
         let render = device.create_render_pipeline(&w::RenderPipelineDescriptor {
             label: Some("ground items"),
-            layout: None,
+            layout: Some(&layout),
             vertex: w::VertexState {
                 module: &shader,
                 entry_point: Some("vertex"),
@@ -63,7 +81,10 @@ impl Pipeline {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: Default::default(),
+            multisample: w::MultisampleState {
+                count,
+                ..Default::default()
+            },
             multiview_mask: None,
             cache: None,
         });
@@ -73,7 +94,7 @@ impl Pipeline {
         }
     }
 
-    pub fn upload(&self, device: &w::Device, model: &'static Model) -> Mesh {
+    pub(super) fn upload(&self, device: &w::Device, model: &'static Model) -> Mesh {
         let data: Vec<Vertex> = model
             .vertices
             .iter()
