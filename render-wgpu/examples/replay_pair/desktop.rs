@@ -138,7 +138,7 @@ fn child_environment(
     mode: Mode,
     dir: &Path,
     desktop: &str,
-    identity: Option<&Path>,
+    identity: Option<(&Path, drops::Scenario)>,
 ) -> Result<Vec<u16>> {
     let root = env::var("SYSTEMROOT")?;
     let user = dir.join("user");
@@ -168,9 +168,9 @@ fn child_environment(
     ] {
         vars.insert(key, path(&user.join(file))?.to_owned());
     }
-    if let Some(identity) = identity {
+    if let Some((identity, scenario)) = identity {
         ensure!(mode == Mode::Demo);
-        vars.insert("EXA_R10_NATIVE_DROPS", "1".to_owned());
+        vars.insert(scenario.flag(), "1".to_owned());
         vars.insert("EXA_IDENTITY_PATH", path(identity)?.to_owned());
     } else if mode == Mode::Quality {
         vars.insert("EXA_R10_NATIVE_QUALITY", "1".to_owned());

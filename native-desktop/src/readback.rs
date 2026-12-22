@@ -80,11 +80,11 @@ impl Readback {
         #[cfg(feature = "window-check")]
         let digest = (std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some()
             || std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some()
-            || std::env::var_os("EXA_R10_NATIVE_LIFE").is_some()
+            || crate::check::life_layout()
             || std::env::var_os("EXA_R10_NATIVE_QUALITY").is_some()
             || std::env::var_os("EXA_R10_NATIVE_DROPS").is_some()
             || crate::check::station::active())
-        .then(|| rgba_sha256(&data));
+        .then(|| sha256(&data));
         #[cfg(not(feature = "window-check"))]
         let digest = None;
         let mut png = png::Encoder::new(File::create_new(path)?, self.width, self.height);
@@ -100,7 +100,7 @@ impl Readback {
 }
 
 #[cfg(feature = "window-check")]
-fn rgba_sha256(data: &[u8]) -> String {
+pub(crate) fn sha256(data: &[u8]) -> String {
     use ring::digest::{digest, SHA256};
     use std::fmt::Write;
     let mut text = String::with_capacity(64);
@@ -114,15 +114,15 @@ fn rgba_sha256(data: &[u8]) -> String {
 #[test]
 fn utility_hashes_tight_rgba_including_alpha_in_row_order() {
     let rows = [1, 2, 3, 4, 99, 99, 99, 99, 5, 6, 7, 8, 99, 99, 99, 99];
-    let hash = rgba_sha256(&rgba(&rows, 8, 1, true));
+    let hash = sha256(&rgba(&rows, 8, 1, true));
     assert_eq!(
         hash,
         "cae87030276ce0b124623e4799aef1de51a30c80f5525cc8c91c7236a66681e3"
     );
-    assert_ne!(hash, rgba_sha256(&rows));
-    assert_ne!(hash, rgba_sha256(&rgba(&rows, 8, 1, false)));
-    assert_ne!(hash, rgba_sha256(&[7, 6, 5, 8, 3, 2, 1, 4]));
-    assert_ne!(hash, rgba_sha256(&[3, 2, 1, 0, 7, 6, 5, 0]));
+    assert_ne!(hash, sha256(&rows));
+    assert_ne!(hash, sha256(&rgba(&rows, 8, 1, false)));
+    assert_ne!(hash, sha256(&[7, 6, 5, 8, 3, 2, 1, 4]));
+    assert_ne!(hash, sha256(&[3, 2, 1, 0, 7, 6, 5, 0]));
 }
 
 fn rgba(mapped: &[u8], stride: u32, width: u32, bgra: bool) -> Vec<u8> {

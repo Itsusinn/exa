@@ -13,6 +13,7 @@ use exa_native_client::{
     Flow,
 };
 use exa_native_ui::Action;
+pub(super) use route::Click;
 use route::{Input, Route, Step, SHOTS};
 use serde_json::{json, Value};
 use std::{fs::File, path::Path};

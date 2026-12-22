@@ -62,7 +62,7 @@ struct Plan {
     hit: bool,
 }
 
-fn target(l: &Value, name: &str) -> Result<[f64; 2]> {
+pub(super) fn target(l: &Value, name: &str) -> Result<[f64; 2]> {
     if name == "view" {
         ensure!(l["panel"] == "None" && l["consumes"] == false && l["boxes"]["free"].is_array());
         return Ok([640., 400.]);
@@ -304,7 +304,7 @@ fn photo(r: &Value, i: usize) -> Result<()> {
     Ok(())
 }
 
-fn check_pixels(i: usize, rgba: &[u8], boxes: &Value) -> Result<()> {
+pub(super) fn check_pixels(i: usize, rgba: &[u8], boxes: &Value) -> Result<()> {
     ensure!(rgba.len() == 1280 * 800 * 4);
     let pixel = |x: usize, y: usize| {
         let j = (y * 1280 + x) * 4;
@@ -334,6 +334,8 @@ fn check_pixels(i: usize, rgba: &[u8], boxes: &Value) -> Result<()> {
             (
                 if boxes["combat"].is_array() {
                     "combat"
+                } else if boxes["cold"].is_array() {
+                    "cold"
                 } else {
                     "blood_loss"
                 },
@@ -347,6 +349,9 @@ fn check_pixels(i: usize, rgba: &[u8], boxes: &Value) -> Result<()> {
         5 => &[("second", 0), ("hp", 0)],
         6 => &[("second", 0), ("relic", 2)],
         7 => &[("second", 0), ("hp", 0)],
+        8 => &[("hp", 0), ("relic", 2)],
+        9 => &[("hp", 0), ("full", 1)],
+        10 => &[("hp", 0)],
         _ => anyhow::bail!("Unknown image"),
     };
     for &(label, channel) in labels {
@@ -372,7 +377,7 @@ fn check_pixels(i: usize, rgba: &[u8], boxes: &Value) -> Result<()> {
             "Unexpected fourth slot in shot {i}"
         );
     }
-    if i == 6 {
+    if matches!(i, 6 | 8) {
         // The left quarter contains the pickup prompt, not just the central terrain hint.
         let [x, y, u, v] = rect("relic")?;
         ensure!(sample([x, y, x + (u - x) * 0.25, v])?[2] > 70);

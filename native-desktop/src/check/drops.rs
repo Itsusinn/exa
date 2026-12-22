@@ -1,5 +1,5 @@
 //! Two isolated windows. Only the owner can pick up, after both readbacks finish.
-mod files;
+pub(super) mod files;
 pub(crate) mod ring;
 pub(crate) mod rows;
 mod work;
@@ -73,7 +73,7 @@ fn inventory(f: &Frame<'_>, owner: bool, taken: usize, rejoined: bool) -> Result
 impl Driver {
     pub fn open(out: &Path) -> Result<Self> {
         Ok(Self {
-            files: Files::open(out)?,
+            files: Files::open(out, files::Fixture::Drops)?,
             bytes: 0,
             step: Step::Login,
             view: View::Near,

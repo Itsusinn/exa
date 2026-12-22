@@ -197,7 +197,7 @@ impl Batch {
                 json!({"virtual":"hover","target":target,"pixel":[x,y]})
             }
             Self::Down(target, pixel) => {
-                let life = std::env::var_os("EXA_R10_NATIVE_LIFE").is_some();
+                let life = crate::check::life_layout();
                 let view = target == if life { "view" } else { "视角" };
                 let death = life
                     && c.game.frame().world.dead()

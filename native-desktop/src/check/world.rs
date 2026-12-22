@@ -118,6 +118,7 @@ impl Check {
     pub fn is_world(&self) -> bool {
         self.world.is_some()
             || self.life.is_some()
+            || self.rescue.is_some()
             || self.horizon.is_some()
             || self.industry.is_some()
             || self.utility.is_some()
@@ -175,6 +176,9 @@ impl Check {
         ui: Overlay,
         count: u64,
     ) -> Result<bool> {
+        if self.rescue.is_some() {
+            return self.rescue_presented(window, c, frame, ui, count);
+        }
         if self.life.is_some() {
             return self.life_presented(window, c, frame, ui, count);
         }

@@ -38,7 +38,8 @@ impl Layout {
         let mut labels = BTreeMap::new();
         let mut meter_id = None;
         let mut plus = 0;
-        let life = std::env::var_os("EXA_R10_NATIVE_LIFE").is_some();
+        let life = crate::check::life_layout();
+        let rescue = std::env::var_os("EXA_R10_NATIVE_RESCUE").is_some();
         let scale = out.full.pixels_per_point;
         let survey =
             panel == Panel::Journal && std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some();
@@ -70,6 +71,14 @@ impl Layout {
                 "生存世界" if life => "survival",
                 "创建下一代角色" if life => "successor",
                 "/unsent" if life => "draft",
+                "第 1 代结束 · 失温" if rescue => "cold",
+                _ if rescue && text.contains("背包已满") => "full",
+                _ if rescue
+                    && text.starts_with("G 拾取遗物包")
+                    && !text.starts_with("G 拾取遗物包 · 4 格") =>
+                {
+                    continue
+                }
                 "第 1 代结束 · 战斗" if life => "combat",
                 "第 1 代结束 · 失血" if life => "blood_loss",
                 _ if life && text.starts_with("第 ") && text.contains("    X ") => "location",
@@ -160,9 +169,7 @@ impl Layout {
     }
 
     pub fn pixel(&self, target: &str) -> Result<[f32; 2]> {
-        if target == "视角"
-            || (target == "view" && std::env::var_os("EXA_R10_NATIVE_LIFE").is_some())
-        {
+        if target == "视角" || (target == "view" && crate::check::life_layout()) {
             ensure!(self.panel == Panel::None && !self.consumes && self.has("free"));
             return Ok([640., 400.]);
         }

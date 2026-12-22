@@ -37,11 +37,40 @@ pub(super) enum Step {
     Exit,
     Done,
 }
-pub(super) enum Click {
+pub(in crate::check) enum Click {
     Hover(&'static str, [f32; 2]),
     Down(&'static str, [f32; 2]),
     Up(&'static str),
 }
+impl Click {
+    pub(in crate::check) fn advance(
+        self,
+        next: &mut Option<Self>,
+        l: &Layout,
+        captured: bool,
+    ) -> Result<Option<Batch>> {
+        Ok(match self {
+            Click::Hover(name, pixel) => {
+                ensure!(!captured && l.pixel(name)? == pixel);
+                *next = Some(Click::Down(name, pixel));
+                Some(Batch::Down(name, pixel))
+            }
+            Click::Down(name, pixel) => {
+                ensure!(
+                    captured == (name == "view"),
+                    "Unexpected capture after pointer press"
+                );
+                if !captured {
+                    ensure!(l.pixel(name)? == pixel);
+                }
+                *next = Some(Click::Up(name));
+                Some(Batch::Up(name))
+            }
+            Click::Up(_) => None,
+        })
+    }
+}
+
 pub(super) enum Input {
     Common(Batch),
     Draft,
@@ -243,25 +272,9 @@ impl Route {
         let w = f.world;
         if let Some(click) = self.click.take() {
             ensure!(!saved);
-            return Ok(match click {
-                Click::Hover(name, pixel) => {
-                    ensure!(!captured && l.pixel(name)? == pixel);
-                    self.click = Some(Click::Down(name, pixel));
-                    Some(Input::Common(Batch::Down(name, pixel)))
-                }
-                Click::Down(name, pixel) => {
-                    ensure!(
-                        captured == (name == "view"),
-                        "Unexpected capture after pointer press"
-                    );
-                    if !captured {
-                        ensure!(l.pixel(name)? == pixel);
-                    }
-                    self.click = Some(Click::Up(name));
-                    Some(Input::Common(Batch::Up(name)))
-                }
-                Click::Up(_) => None,
-            });
+            return Ok(click
+                .advance(&mut self.click, l, captured)?
+                .map(Input::Common));
         }
         if !matches!(
             self.step,

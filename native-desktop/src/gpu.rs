@@ -526,7 +526,7 @@ impl Graphics {
         #[cfg(feature = "window-check")]
         let ui = {
             let mut ui = ui;
-            let life = std::env::var_os("EXA_R10_NATIVE_LIFE").is_some();
+            let life = crate::check::life_layout();
             if life {
                 ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
                 ui.bags = ground.stats().map_or(0, |(_, d)| d.bags);
