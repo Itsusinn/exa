@@ -386,10 +386,13 @@ mod tests {
     fn export_strips_editor_sections_without_removing_runtime_settings() {
         let source = "config_version=5\r\n[application]\r\nconfig/name=\"示例\"\r\n[dotnet]\r\nproject/assembly_name=\"Editor\"\r\n[rendering]\r\nrenderer=\"forward_plus\"\r\n[editor_plugins]\r\nenabled=[\"secret editor endpoint\"]\r\n";
         let clean = runtime_project(source);
-        assert!(clean.contains("config/name=\"示例\""));
+        assert!(
+            clean.contains("config/name=\"示例\""),
+            "Export filtering changed the localized project name"
+        );
         assert!(clean.contains("[rendering]\nrenderer=\"forward_plus\""));
         assert!(!clean.contains("Editor") && !clean.contains("endpoint"));
-        assert_eq!(runtime_project(&clean), clean);
+        assert!(runtime_project(&clean) == clean, "Export is not idempotent");
     }
 
     #[test]
