@@ -203,7 +203,8 @@ fn missing_font_diagnostic() {
     let error = theme::fonts::install(&d.ctx, &d.menu.startup.paths.settings).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     assert!(
-        error.to_string().contains("安装"),
+        error.to_string().contains("Install")
+            && error.to_string().contains("check access permissions"),
         "Missing installation guidance"
     );
     assert!(error.to_string().contains("msyh.ttc"));

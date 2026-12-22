@@ -16,7 +16,7 @@ pub fn install_windows(ctx: &Context) -> io::Result<()> {
     let root = env::var_os("SystemRoot").ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
-            "无法定位系统字体，请检查 SystemRoot 或指定中文字体目录",
+            "Cannot locate the system fonts directory. Check SystemRoot.",
         )
     })?;
     install(ctx, &Path::new(&root).join("Fonts"))
@@ -32,7 +32,7 @@ pub fn install(ctx: &Context, directory: &Path) -> io::Result<()> {
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        format!("在 {} 未找到可读取的简体中文字体。请安装或修复微软雅黑（msyh.ttc）或 Noto Sans SC（NotoSansSC-VF.ttf），检查读取权限后重启。", directory.display()),
+        format!("No readable Simplified Chinese font in {}. Install Microsoft YaHei (msyh.ttc) or Noto Sans SC (NotoSansSC-VF.ttf), check access permissions and restart.", directory.display()),
     ))
 }
 

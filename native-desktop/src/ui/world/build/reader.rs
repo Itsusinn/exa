@@ -1,7 +1,7 @@
 //! Only poll results on the event loop. Slow design storage must not block page close or exit.
 use super::{Controller, Scope, Specs};
 use exa_native_client::settings::Paths;
-use exa_native_ui::build::{Import, Reply};
+use exa_native_ui::build::{Import, ImportError, Reply};
 use std::{
     io,
     sync::mpsc::{self, Receiver, TryRecvError, TrySendError},
@@ -108,7 +108,10 @@ impl Reader {
 fn dispatch(reply: Reply, page: &mut Specs, game: &mut Controller) {
     if let Err(error) = reply.dispatch(page, game) {
         // Show file errors on the originating page. Stale tickets never modify a new page.
-        eprintln!("Column design import failed: {error:?}");
+        match error {
+            ImportError::File(file) => eprintln!("Column design read failed: {:?}", file.kind()),
+            ImportError::Build(command) => eprintln!("Column design import failed: {command:?}"),
+        }
     }
 }
 

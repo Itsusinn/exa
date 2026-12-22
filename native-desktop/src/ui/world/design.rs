@@ -169,11 +169,11 @@ impl Page {
 
     fn reply(&mut self, saving: bool, reply: FileReply, game: &mut Controller, paths: &Paths) {
         // File errors appear on the original page. After navigation or edits, log save failure once without a new prompt.
-        let diagnostic = reply.error().filter(|_| saving).map(ToString::to_string);
+        let diagnostic = reply.error().filter(|_| saving).map(std::io::Error::kind);
         match reply.dispatch(&mut self.ui, game, paths) {
             Err(Error::Command(CommandError::Stale)) => {
                 if let Some(error) = diagnostic {
-                    eprintln!("Previously confirmed distillation design save failed: {error}");
+                    eprintln!("Previously confirmed distillation design save failed: {error:?}");
                 }
             }
             Err(Error::Command(error)) => eprintln!("Imported design not applied: {error:?}"),
