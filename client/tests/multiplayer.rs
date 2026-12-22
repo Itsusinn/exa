@@ -260,7 +260,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
                     assert!(!s.log.iter().any(|e| e.text.contains("未知指令")
                         || e.text.contains("飞行已开启")
                         || (e.text.contains("已传送至") && e.text != observer_teleport_ack)
-                        || e.text.contains("已返回出生点")));
+                        || e.text.contains("已返回出生点")), "Private command feedback leaked to another player");
                     // Only this observer's own teleport may appear in its private
                     // feedback. Commander command replies remain private.
                     if exa_simulation::distance(s.body.position,initial_spawn)<0.02
@@ -1536,7 +1536,10 @@ async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expec
                     won += 1;
                 } else {
                     assert!(state.inventory.is_empty());
-                    assert!(state.container_error.contains("变化"));
+                    assert!(
+                        state.container_error.contains("变化"),
+                        "Missing stale transfer warning"
+                    );
                 }
                 break;
             }
@@ -1573,10 +1576,19 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
         let ServerMessage::ItemCatalog(catalog) = read_message(&mut r1).await.unwrap() else {
             panic!("missing item definitions before first snapshot");
         };
-        assert_eq!(catalog.display_name(PIPE_ITEM), "管道");
-        assert_eq!(&catalog, exa_server::items::registry().unwrap());
-        assert_eq!(catalog.display_name(PUMP_ITEM), "泵");
-        assert_eq!(catalog.display_name(WATER_PURIFIER_ITEM), "净水器");
+        assert!(
+            catalog.display_name(PIPE_ITEM) == "管道",
+            "Wrong pipe label"
+        );
+        assert!(
+            &catalog == exa_server::items::registry().unwrap(),
+            "Client catalog differs from the server registry"
+        );
+        assert!(catalog.display_name(PUMP_ITEM) == "泵", "Wrong pump label");
+        assert!(
+            catalog.display_name(WATER_PURIFIER_ITEM) == "净水器",
+            "Wrong purifier label"
+        );
         let mut map = exa_simulation::grid::Grid::unknown();
         let mut chunks = 0;
         let initial = loop {

@@ -40,8 +40,7 @@ fn reading(ds: &[Equipment], id: u64) -> &ThermalReading {
     let d = get(ds, id);
     assert!(
         !d.reading.as_ref().unwrap().status.starts_with("暂停"),
-        "device {id}: {:?}",
-        d.reading
+        "Device {id} was unexpectedly paused"
     );
     d.reading.as_ref().unwrap().thermal.as_ref().unwrap()
 }
@@ -183,12 +182,15 @@ fn liquid_splitter_uses_branch_resistance_and_rejects_multiple_inlets() {
             get(&next.devices, id).internal_energy_j
         );
     }
-    assert!(get(&next.devices, 21)
-        .reading
-        .as_ref()
-        .unwrap()
-        .status
-        .starts_with("暂停"));
+    assert!(
+        get(&next.devices, 21)
+            .reading
+            .as_ref()
+            .unwrap()
+            .status
+            .starts_with("暂停"),
+        "Device 21 did not report paused state"
+    );
 }
 
 #[test]
@@ -336,12 +338,15 @@ fn backpressure_and_wrong_utility_material_reject_the_whole_process_proposal() {
             get(&after.devices, id).internal_energy_j
         );
     }
-    assert!(get(&after.devices, 1)
-        .reading
-        .as_ref()
-        .unwrap()
-        .status
-        .starts_with("暂停"));
+    assert!(
+        get(&after.devices, 1)
+            .reading
+            .as_ref()
+            .unwrap()
+            .status
+            .starts_with("暂停"),
+        "Device 1 did not report paused state"
+    );
     let mut wrong = prepared();
     let d = get_mut(&mut wrong, 3);
     d.kind = EquipmentKind::Tank;

@@ -72,7 +72,10 @@ async fn race(p: &mut Pair, id: u64, bob_number: u64) {
     assert_eq!((alice.id, bob.id), (id, id));
     assert_ne!(alice.success, bob.success);
     let loser = if alice.success { bob } else { alice };
-    assert_eq!(loser.message, "设备已变化，请重试。");
+    assert!(
+        loser.message == "设备已变化，请重试。",
+        "Losing request did not report stale equipment"
+    );
     let winner = usize::from(bob.success);
     bags[winner].revision += 1;
     if id == GENERATOR {

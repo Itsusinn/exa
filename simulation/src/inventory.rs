@@ -471,7 +471,10 @@ mod tests {
             assert_eq!(slots[2], original[2]);
             for (index, offset, base) in [(1, 0, 2), (4, 2, 1), (0, 5, 0), (3, 9, 0)] {
                 let expected = (base + n.saturating_sub(offset).min(4)).min(4);
-                assert_eq!(slots[index], (expected > 0).then(|| item("岩石", expected)));
+                assert!(
+                    slots[index] == (expected > 0).then(|| item("岩石", expected)),
+                    "Wrong stack in slot {index}"
+                );
             }
         }
         let mut single = [None];
@@ -497,8 +500,14 @@ mod tests {
             expected.slots[far] = Some(item("x", 4));
             quick_move(4, &mut bag, from).unwrap();
             assert_eq!(bag, expected);
-            assert_eq!(quick_move(4, &mut bag, from), Err("目标物品栏已满。"));
-            assert_eq!(quick_move(4, &mut bag, usize::MAX), Err("无效槽位。"));
+            assert!(
+                quick_move(4, &mut bag, from) == Err("目标物品栏已满。"),
+                "Missing full destination error"
+            );
+            assert!(
+                quick_move(4, &mut bag, usize::MAX) == Err("无效槽位。"),
+                "Missing invalid slot error"
+            );
             assert_eq!(bag, expected);
         }
     }
@@ -522,7 +531,10 @@ mod tests {
             assert_eq!(move_stack(4, &mut bag, from, to, n), Err(error));
             assert_eq!(bag, original);
         }
-        assert_eq!(quick_move(4, &mut bag, 3), Err("源槽位为空。"));
+        assert!(
+            quick_move(4, &mut bag, 3) == Err("源槽位为空。"),
+            "Missing empty source error"
+        );
         assert_eq!(bag, original);
     }
 

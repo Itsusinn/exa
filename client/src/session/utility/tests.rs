@@ -190,7 +190,10 @@ fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_rece
     let target = s.utility_target(0., pitch()).unwrap();
     let plan = prepare(&s, SetEnabled(true)).unwrap();
     let duplicate = prepare(&s, SetEnabled(true)).unwrap();
-    assert!(!plan.requires_confirmation() && plan.summary().contains("取决于"));
+    assert!(
+        !plan.requires_confirmation() && plan.summary().contains("取决于"),
+        "Unexpected confirmation or missing conditional outcome"
+    );
     assert_eq!(s.submit_utility(plan, 0., pitch()), Ok(6));
     assert!(!machine(&mut s).enabled);
     let r = peer.request();
@@ -213,7 +216,8 @@ fn queued_switch_waits_through_panel_reopen_and_rejects_duplicate_and_wrong_rece
     }
     peer.reply(&mut s, 6, 1, false);
     assert!(
-        matches!(s.utility_status(), UtilityStatus::Finished(v) if !v.success && v.message == "失败")
+        matches!(s.utility_status(), UtilityStatus::Finished(v) if !v.success && v.message == "失败"),
+        "Failed receipt lost its error"
     );
     assert!(s.submit_utility(duplicate, 0., pitch()).is_err());
     assert!(peer.outgoing.try_recv().is_err());
@@ -273,9 +277,18 @@ fn fuel_choices_use_live_items_capacity_and_exact_slot_while_running() {
     machine(&mut s).enabled = true;
     let target = s.utility_target(0., pitch()).unwrap();
     let bag = s.model.inventory.clone();
-    assert!(prepare(&s, LoadFuel(1)).unwrap_err().contains("不能作燃料"));
-    assert!(prepare(&s, LoadFuel(2)).unwrap_err().contains("为空"));
-    assert!(prepare(&s, LoadFuel(36)).unwrap_err().contains("槽位"));
+    assert!(
+        prepare(&s, LoadFuel(1)).unwrap_err().contains("不能作燃料"),
+        "Missing unsupported fuel error"
+    );
+    assert!(
+        prepare(&s, LoadFuel(2)).unwrap_err().contains("为空"),
+        "Missing empty slot error"
+    );
+    assert!(
+        prepare(&s, LoadFuel(36)).unwrap_err().contains("槽位"),
+        "Missing invalid slot error"
+    );
     assert!(prepare(&s, CollectWater(1)).is_err());
     let registry = s.model.item_registry.take();
     assert!(prepare(&s, LoadFuel(0)).is_err());
@@ -285,7 +298,10 @@ fn fuel_choices_use_live_items_capacity_and_exact_slot_while_running() {
         .utility_fuel_choices(&target, 0., pitch())
         .unwrap()
         .is_empty());
-    assert!(prepare(&s, LoadFuel(35)).unwrap_err().contains("装不下"));
+    assert!(
+        prepare(&s, LoadFuel(35)).unwrap_err().contains("装不下"),
+        "Missing fuel capacity error"
+    );
     machine(&mut s).utility = Some(Fuel(2_000_000));
     let mut choices = s.utility_fuel_choices(&target, 0., pitch()).unwrap();
     assert_eq!(choices.len(), 2);
@@ -309,15 +325,24 @@ fn fuel_choices_use_live_items_capacity_and_exact_slot_while_running() {
 #[test]
 fn water_batch_must_fit_in_full_and_keep_the_original_bag_revision() {
     let (mut s, mut peer) = setup(WaterPurifier);
-    assert!(prepare(&s, CollectWater(1)).unwrap_err().contains("不足"));
+    assert!(
+        prepare(&s, CollectWater(1)).unwrap_err().contains("不足"),
+        "Missing drinking water shortage"
+    );
     machine(&mut s).utility = Some(DrinkingWater(64));
     for n in [0, 65, u32::MAX] {
-        assert!(prepare(&s, CollectWater(n))
-            .unwrap_err()
-            .contains("1 至 64"));
+        assert!(
+            prepare(&s, CollectWater(n))
+                .unwrap_err()
+                .contains("1 至 64"),
+            "Missing claim bounds"
+        );
     }
     s.model.inventory.slots.fill(stack("exa:wood"));
-    assert!(prepare(&s, CollectWater(1)).unwrap_err().contains("装不下"));
+    assert!(
+        prepare(&s, CollectWater(1)).unwrap_err().contains("装不下"),
+        "Missing inventory capacity error"
+    );
     s.model.inventory.slots.fill(None);
     let max = prepare(&s, CollectWater(64)).unwrap();
     assert!(max.summary().contains("64"));
@@ -357,7 +382,10 @@ fn discard_is_stopped_only_and_never_refreshes_a_confirmed_balance() {
     assert!(prepare(&s, DiscardFuel).is_err());
     machine(&mut s).utility = Some(Fuel(19));
     machine(&mut s).enabled = true;
-    assert!(prepare(&s, DiscardFuel).unwrap_err().contains("关闭"));
+    assert!(
+        prepare(&s, DiscardFuel).unwrap_err().contains("关闭"),
+        "Missing shutdown requirement"
+    );
     machine(&mut s).enabled = false;
     let stale = prepare(&s, DiscardFuel).unwrap();
     assert!(stale.requires_confirmation() && stale.summary().contains("19 mJ"));
@@ -386,12 +414,13 @@ fn drain_summary_shows_liters_first_and_keeps_small_residues_visible() {
         let (mut s, _peer) = setup(Tank);
         exa_server::process::fill_water(machine(&mut s), liters, 293.15).unwrap();
         let plan = prepare(&s, DrainWater).unwrap();
-        assert_eq!(
-            plan.summary(),
-            format!(
-                "排空常压罐 #1 将损失全部原水（约 {shown} L），不会获得饮用水。\n\
+        assert!(
+            plan.summary()
+                == format!(
+                    "排空常压罐 #1 将损失全部原水（约 {shown} L），不会获得饮用水。\n\
                  物质的量约 {mol} mol，内能约 {joules} J。"
-            )
+                ),
+            "Wrong drain loss or thermodynamic summary"
         );
     }
 }
@@ -488,10 +517,12 @@ fn plans_bind_control_object_aim_and_action_state_and_expire() {
     s.model.terrain.equipment.insert(1, d);
     let mut plan = make(&s);
     plan.created -= Duration::from_secs(61);
-    assert!(s
-        .submit_utility(plan, 0., pitch())
-        .unwrap_err()
-        .contains("过期"));
+    assert!(
+        s.submit_utility(plan, 0., pitch())
+            .unwrap_err()
+            .contains("过期"),
+        "Missing expired utility plan error"
+    );
     assert!(peer.outgoing.try_recv().is_err());
 }
 
@@ -559,34 +590,44 @@ fn reconnect_with_identical_owner_and_device_rejects_old_confirmation() {
 fn water_hints_share_real_tank_and_source_checks_including_unknown_columns() {
     let (mut s, _peer) = setup(WaterIntake);
     let water = |s: &Session| s.utility_hints(1).unwrap().water.unwrap();
-    assert!(water(&s).contains("未接罐"));
+    assert!(
+        water(&s).contains("未接罐"),
+        "Missing tank connection warning"
+    );
     s.model
         .terrain
         .equipment
         .insert(2, device(2, Tank, [28, 20, 30]));
-    assert!(water(&s).contains("未找到可用水源"));
+    assert!(
+        water(&s).contains("未找到可用水源"),
+        "Missing water source warning"
+    );
     s.model.terrain.set([30, 19, 30], WATER);
     assert!(water(&s).contains("#2") && water(&s).contains("(30, 19, 30)"));
     let preview = device(1, WaterPurifier, [30, 20, 31]);
-    assert!(s
-        .utility_preview_hints(&preview)
-        .unwrap()
-        .water
-        .unwrap()
-        .contains("罐内原水"));
+    assert!(
+        s.utility_preview_hints(&preview)
+            .unwrap()
+            .water
+            .unwrap()
+            .contains("罐内原水"),
+        "Missing tank water reading"
+    );
     s.model
         .terrain
         .equipment
         .insert(3, device(3, Tank, [31, 20, 30]));
-    assert!(water(&s).contains("多台"));
+    assert!(water(&s).contains("多台"), "Missing ambiguous tank warning");
     s.model.terrain.equipment.remove(&3);
     s.model.terrain.unload_column([1, 2]);
-    assert!(s
-        .utility_preview_hints(&preview)
-        .unwrap()
-        .water
-        .unwrap()
-        .contains("未知"));
+    assert!(
+        s.utility_preview_hints(&preview)
+            .unwrap()
+            .water
+            .unwrap()
+            .contains("未知"),
+        "Missing unknown water status"
+    );
 }
 
 #[test]
@@ -602,39 +643,64 @@ fn partial_wiring_distinguishes_multiple_networks_and_preserves_server_status() 
         thermal: None,
     });
     let first = s.utility_hints(1).unwrap();
-    assert_eq!(first.server_status.as_deref(), Some("服务端已供电"));
-    assert!(first.power.contains("未见接线") && first.power.contains("范围外接线未知"));
+    assert!(
+        first.server_status.as_deref() == Some("服务端已供电"),
+        "Server power status changed"
+    );
+    assert!(
+        first.power.contains("未见接线") && first.power.contains("范围外接线未知"),
+        "Missing wiring or visibility warning"
+    );
     let install = |s: &mut Session, id, kind, at| {
         s.model.terrain.equipment.insert(id, device(id, kind, at));
     };
     install(&mut s, 2, Cable, [29, 20, 30]);
-    assert!(s.utility_hints(1).unwrap().power.contains("未见发电机"));
+    assert!(
+        s.utility_hints(1).unwrap().power.contains("未见发电机"),
+        "Unexpected visible generator"
+    );
     install(&mut s, 3, Generator, [28, 20, 30]);
-    assert!(s.utility_hints(1).unwrap().power.contains("#3 关闭 0 mJ"));
+    assert!(
+        s.utility_hints(1).unwrap().power.contains("#3 关闭 0 mJ"),
+        "Wrong stopped generator reading"
+    );
     let generator = s.model.terrain.equipment.get_mut(&3).unwrap();
     generator.enabled = true;
     generator.utility = Some(Fuel(123));
-    assert!(s.utility_hints(1).unwrap().power.contains("#3 开启 123 mJ"));
+    assert!(
+        s.utility_hints(1).unwrap().power.contains("#3 开启 123 mJ"),
+        "Wrong running generator reading"
+    );
     install(&mut s, 4, Cable, [31, 20, 30]);
     let ambiguous = s.utility_hints(1).unwrap();
-    assert!(ambiguous.power.contains("相邻电缆 2 段") && ambiguous.power.contains("不同电网"));
+    assert!(
+        ambiguous.power.contains("相邻电缆 2 段") && ambiguous.power.contains("不同电网"),
+        "Missing split network warning or wrong cable count"
+    );
     install(&mut s, 5, Cable, [29, 21, 30]);
     install(&mut s, 6, Cable, [31, 21, 30]);
     let before = s.model.terrain.equipment.clone();
     let preview = s
         .utility_preview_hints(&device(1, Cable, [30, 21, 30]))
         .unwrap();
-    assert!(preview.power.contains("#3 开启 123 mJ"));
+    assert!(
+        preview.power.contains("#3 开启 123 mJ"),
+        "Preview lost the active generator"
+    );
     assert_eq!(s.model.terrain.equipment, before);
     assert_eq!(s.utility_hints(1).unwrap(), ambiguous);
     install(&mut s, 7, Cable, [30, 21, 30]);
     let connected = s.utility_hints(1).unwrap();
     assert!(
-        connected.power.contains("#3 开启 123 mJ") && connected.power.contains("相邻电缆 3 段")
+        connected.power.contains("#3 开启 123 mJ") && connected.power.contains("相邻电缆 3 段"),
+        "Wrong generator reading or cable count"
     );
     assert_eq!(connected.server_status, first.server_status);
     s.model.calendar = Some((GameMode::Sandbox, Default::default()));
-    assert!(s.utility_hints(1).unwrap().power.contains("测试动力"));
+    assert!(
+        s.utility_hints(1).unwrap().power.contains("测试动力"),
+        "Missing test power hint"
+    );
     *machine(&mut s) = device(1, Generator, [30, 20, 30]);
     assert!(s.utility_target(0., pitch()).is_none());
 }

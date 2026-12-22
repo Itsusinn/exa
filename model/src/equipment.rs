@@ -662,6 +662,9 @@ mod operating_state_tests {
         assert_eq!(OperatingState::from_flow(-0.0).status(), "idle");
         assert_eq!(OperatingState::from_flow(-0.001).status(), "flowing");
         let status = OperatingState::Paused(&"🙂".repeat(40)).status();
-        assert_eq!(status, format!("暂停：{}", "🙂".repeat(21)));
+        assert!(
+            status == format!("暂停：{}", "🙂".repeat(21)),
+            "Paused status was not truncated at the expected character boundary"
+        );
     }
 }

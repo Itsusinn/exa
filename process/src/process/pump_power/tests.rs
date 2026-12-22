@@ -275,12 +275,15 @@ fn splitter_bills_the_limited_inlet_and_each_active_branch_by_volume() {
     assert_eq!(loads.iter().map(|d| d.load_id).collect::<Vec<_>>(), [2, 4]);
     ds[2].unit_enabled = false;
     let paused = solve(&ds, DT).unwrap();
-    assert!(paused.devices[1]
-        .reading
-        .as_ref()
-        .unwrap()
-        .status
-        .starts_with("暂停"));
+    assert!(
+        paused.devices[1]
+            .reading
+            .as_ref()
+            .unwrap()
+            .status
+            .starts_with("暂停"),
+        "Missing paused pump status"
+    );
     assert!(pump_demands(&paused, DT).unwrap().is_empty());
 }
 

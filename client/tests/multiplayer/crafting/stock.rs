@@ -81,7 +81,7 @@ async fn one_shared_plank_makes_exactly_one_private_knife() {
         ] {
             assert_eq!(winner, error.is_empty());
             if !winner {
-                assert!(error.contains("变化"), "{error}");
+                assert!(error.contains("变化"), "Missing stale stock warning");
             }
         }
         assert_eq!(

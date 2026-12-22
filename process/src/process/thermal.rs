@@ -916,12 +916,15 @@ mod tests {
             let current = step.devices.iter().find(|d| d.id == original.id).unwrap();
             assert_eq!(current.contents, original.contents);
             assert_eq!(current.internal_energy_j, original.internal_energy_j);
-            assert!(current
-                .reading
-                .as_ref()
-                .unwrap()
-                .status
-                .contains("蒸馏塔尚未运行"));
+            assert!(
+                current
+                    .reading
+                    .as_ref()
+                    .unwrap()
+                    .status
+                    .contains("蒸馏塔尚未运行"),
+                "Missing idle column status"
+            );
         }
     }
     #[test]
@@ -956,7 +959,10 @@ mod tests {
                 let new = result.devices.iter().find(|d| d.id == old.id).unwrap();
                 assert_eq!(new.contents, old.contents);
                 assert_eq!(new.internal_energy_j, old.internal_energy_j);
-                assert!(new.reading.as_ref().unwrap().status.contains("尚未运行"));
+                assert!(
+                    new.reading.as_ref().unwrap().status.contains("尚未运行"),
+                    "New device did not report idle state"
+                );
             }
         }
     }
@@ -1216,7 +1222,10 @@ mod tests {
         let paused = result.devices.last().unwrap();
         assert_eq!(paused.contents, bad.contents);
         assert_eq!(paused.internal_energy_j, 42.0);
-        assert!(paused.reading.as_ref().unwrap().status.starts_with("暂停"));
+        assert!(
+            paused.reading.as_ref().unwrap().status.starts_with("暂停"),
+            "Device did not report paused state"
+        );
     }
 
     #[test]
@@ -1323,12 +1332,7 @@ mod tests {
                 .devices
                 .iter()
                 .all(|d| !d.reading.as_ref().unwrap().status.starts_with("暂停")),
-            "{:?}",
-            result
-                .devices
-                .iter()
-                .map(|d| &d.reading)
-                .collect::<Vec<_>>()
+            "At least one process device was unexpectedly paused"
         );
         let r = result.devices[3]
             .reading

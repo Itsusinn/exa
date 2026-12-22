@@ -624,9 +624,9 @@ fn placement_and_actor_mesh_share_only_the_adopted_ground_slice() {
     let (mut s, peer, _) = open(frame(1, state.clone()));
     let pitch = (-exa_simulation::EYE_HEIGHT).atan2(2.5);
     assert!(s.model.items.is_empty());
-    assert_eq!(
-        s.equipment_preview(0., pitch).unwrap().1,
-        "请先拾取地面物品"
+    assert!(
+        s.equipment_preview(0., pitch).unwrap().1 == "请先拾取地面物品",
+        "Expected the ground pickup requirement"
     );
     assert!(!crate::presentation::actors(&s.model).vertices.is_empty());
     state.items.clear();
