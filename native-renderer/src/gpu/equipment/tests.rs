@@ -5,6 +5,7 @@ use exa_protocol::{
     ColumnDesign, Equipment as Device, EquipmentKind as K, PipeAnchor, ServerMessage,
 };
 
+mod lighting;
 mod offscreen;
 mod shadows;
 
