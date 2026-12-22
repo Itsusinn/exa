@@ -5,6 +5,7 @@ use wgpu::{self as w, BufferUsages as B};
 pub(super) struct Pipelines {
     pub camera: w::BindGroup,
     pub sky: w::RenderPipeline,
+    pub foliage: w::RenderPipeline,
     pub precipitation: w::RenderPipeline,
     roofs: w::Buffer,
     pub actors: w::RenderPipeline,
@@ -34,7 +35,9 @@ impl Pipelines {
                     "\n",
                     include_str!("material/surface.wgsl"),
                     "\n",
-                    include_str!("material/light.wgsl")
+                    include_str!("material/light.wgsl"),
+                    "\n",
+                    include_str!("foliage.wgsl")
                 )
                 .into(),
             ),
@@ -116,7 +119,8 @@ impl Pipelines {
             let sky = entry == "sky";
             let precipitation = entry == "precipitation";
             let transparent = matches!(entry, "water" | "optical") || precipitation;
-            let terrain = !sky && !precipitation;
+            let foliage = entry == "foliage";
+            let terrain = !sky && !precipitation && !foliage;
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(if entry == "photo" {
@@ -132,11 +136,19 @@ impl Pipelines {
                         "background"
                     } else if precipitation {
                         "drop_vertex"
+                    } else if foliage {
+                        "sprout"
                     } else {
                         "terrain"
                     }),
                     compilation_options: Default::default(),
-                    buffers: if terrain { &buffers } else { &[] },
+                    buffers: if terrain {
+                        &buffers
+                    } else if foliage {
+                        &super::foliage::BUFFERS
+                    } else {
+                        &[]
+                    },
                 },
                 fragment: Some(w::FragmentState {
                     module: &shader,
@@ -151,7 +163,7 @@ impl Pipelines {
                 primitive: w::PrimitiveState {
                     // Use shared Mesh winding 021 and 032 so cross products point outward.
                     front_face: w::FrontFace::Ccw,
-                    cull_mode: (!sky && !transparent).then_some(w::Face::Back),
+                    cull_mode: (terrain && !transparent).then_some(w::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(w::DepthStencilState {
@@ -169,6 +181,7 @@ impl Pipelines {
         Self {
             camera,
             sky: pipeline("sky"),
+            foliage: pipeline("foliage"),
             precipitation: pipeline("precipitation"),
             roofs,
             actors: super::actors::pipeline(device, format, &layout, false),
@@ -199,6 +212,7 @@ impl Pipelines {
         data[35] = if self.srgb { 1. } else { 0. };
         data[36] = material as f32;
         data[37] = horizon as u8 as f32;
+        data[38] = lighting.wind_seconds;
         data[40..52].copy_from_slice(&lighting.light);
         data[52..64].copy_from_slice(&lighting.sky);
         let counts = weather.prepare(queue, &self.roofs, p, &mut data[64..72]);

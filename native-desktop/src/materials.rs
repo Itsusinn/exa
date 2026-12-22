@@ -74,6 +74,10 @@ impl Materials {
         }
     }
 
+    pub fn options(&self) -> MaterialOptions {
+        self.options
+    }
+
     pub fn new_device(&mut self) {
         self.job.new_device(|| Job::start(Maps::load));
     }

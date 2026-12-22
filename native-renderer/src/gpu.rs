@@ -7,6 +7,7 @@ use wgpu::{self as w, BufferUsages as B};
 
 mod actors;
 mod equipment;
+mod foliage;
 #[cfg(test)]
 mod horizon;
 mod items;
@@ -19,6 +20,7 @@ mod water;
 mod weather;
 pub use actors::WorldView;
 pub use equipment::{EquipmentDraws, EquipmentUploads};
+pub use foliage::Vegetation;
 pub use items::{ItemDraws, ItemUploads};
 pub use material::MaterialOptions;
 
@@ -68,6 +70,7 @@ struct Objects {
 
 pub struct Renderer {
     figures: actors::Figures,
+    foliage: foliage::Foliage,
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
@@ -99,6 +102,7 @@ pub struct Draws {
     pub actor_calls: usize,
     pub hand_calls: usize,
     pub particles: usize,
+    pub vegetation: Vegetation,
     /// Submitted rain, snow and splash instances before clipping.
     pub precipitation: [u32; 3],
     pub fleet: crate::actors::FleetDraws,
@@ -130,6 +134,7 @@ impl Renderer {
             near_only: false,
             pipelines,
             figures,
+            foliage: foliage::Foliage::new(device),
             material: material::State::default(),
             items,
             format,
@@ -162,6 +167,7 @@ impl Renderer {
     /// Call before device disposal, controller changes or resource rebuilds. Disconnect uses normal update.
     pub fn reset(&mut self, game: &mut Controller) {
         self.clear_actors();
+        self.foliage.clear();
         self.items.clear();
         if let Some(state) = &mut self.equipment {
             state.clear();
@@ -195,6 +201,9 @@ impl Renderer {
         })?;
         self.faults.check()?;
         self.streamed = frame.network.is_some();
+        if self.terrain.residents() == 0 {
+            self.foliage.clear();
+        }
         Ok(frame)
     }
 
@@ -350,6 +359,7 @@ impl Renderer {
         }) = objects
         {
             if actors {
+                draws.vegetation = self.foliage.draw(&mut pass, &pipes.foliage, &p);
                 self.figures.draw(&mut pass, &pipes.actors, &mut draws);
             }
             items = self

@@ -13,6 +13,7 @@ pub(crate) struct Packet<B> {
     pub split: u32,
     pub count: u32,
     pub anchors: Groups,
+    pub anchor_revision: u64,
 }
 
 fn pack(v: &Vertex, tag: u8, bounds: &mut Bounds) -> Result<Packed> {
@@ -106,6 +107,7 @@ impl<B> Packet<B> {
             split,
             count,
             anchors,
+            anchor_revision: 0,
         })
     }
 }

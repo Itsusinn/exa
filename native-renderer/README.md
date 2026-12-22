@@ -64,14 +64,14 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 3. 有相机且物理尺寸非零时，把编码器、颜色与深度视图、相机和尺寸传给 `encode`。每次提交只编码一个地形视角。后续绘制可加载两张附件，采用无限远反向深度，近面 5 厘米，深度越大越近。宿主提交后继续检查 `Faults::check`。生产路径只做非阻塞轮询。
 4. 更新或绘制出错时停止提交并报告。设备丢失时调用 `reset`，丢弃旧渲染器与旧命令，在新设备上重新初始化。不能把新设备与旧回调或旧缓冲混用。
 
-每张非空票据以一次写入交接实体面和水面，空票据不分配缓冲。按 `Frame::visible` 选择回退段和远近层级，隐藏父层保留到 `released`。改签只作用于未交接的 CPU 数据。植被位置可从 `terrain().anchors()` 读取。视锥只剔除完全在外的包围盒。[日月与天空](../docs/r10/native-weather.md)跟随同步时刻和天气。桌面调用 [set_water_surface](src/gpu/water.rs) 启用[水深与波纹](../docs/r10/native-weather.md#水深与波纹)，关闭时改画写入深度的不透明方块。未调用此方法的工具保留简化水面。透明水面按票据中心由远到近混合且不写深度，同一票据内或相交水面的排序有局限。远景水沿用共享网格的图案 0 和水色约定。桌面程序用 [原生 UI](../native-ui/README.md) 叠加界面。游戏世界尚未绘制额外植被，全局光照尚未接入。
+每张非空票据以一次写入交接实体面和水面，空票据不分配缓冲。按 `Frame::visible` 选择回退段和远近层级，隐藏父层保留到 `released`。改签只作用于未交接的 CPU 数据。植被位置可从 `terrain().anchors()` 读取。视锥只剔除完全在外的包围盒。[日月与天空](../docs/r10/native-weather.md)跟随同步时刻和天气。桌面调用 [set_water_surface](src/gpu/water.rs) 启用[水深与波纹](../docs/r10/native-weather.md#水深与波纹)，关闭时改画写入深度的不透明方块。未调用此方法的工具保留简化水面。透明水面按票据中心由远到近混合且不写深度，同一票据内或相交水面的排序有局限。远景水沿用共享网格的图案 0 和水色约定。桌面程序用 [原生 UI](../native-ui/README.md) 叠加界面。`encode_world` 另按近区锚点绘制[植被实例](../docs/r10/native-vegetation.md)。游戏世界全局光照尚未接入。
 
 ## 地形照片材质
 
 木板、石砖、草地和树皮沿用 [Poly Haven 的 12 张 CC0 原图](../godot/materials/textures/LICENSE.md)。原生绘制端已支持照片材质，桌面后台加载和实窗效果另行验收。开启 `gpu` 后，宿主在后台调用一次 [`materials::Maps::load()`](src/materials.rs)，失败时报告原图名和原因。绘制循环不等待加载，也不重复解码。原件编译时嵌入，无需 Godot、导入缓存或外部路径。
 
 1. 准备好后调用 [`Renderer::install_materials(&maps)`](src/gpu/material.rs)。先检查所有尺寸，再排入 98 次纹理写入，约 44 MiB。首次成功返回 `true`，重复调用返回 `false`。之后可释放 CPU 数据，或保留一份供重建设备使用。切换世界可以沿用同一渲染器的贴图。
-2. `materials_ready()` 表示已有可供下次提交绑定的贴图。未安装时继续用程序材质。用 `set_material_options(gpu::MaterialOptions { enabled: false, ..Default::default() })` 对照原画面。其余开关默认全开，宿主按启动设置传入 `v4` 和 `vegetation`。后者只控制树叶方块的明暗斑块。
+2. `materials_ready()` 表示已有可供下次提交绑定的贴图。未安装时继续用程序材质。用 `set_material_options(gpu::MaterialOptions { enabled: false, ..Default::default() })` 对照原画面。其余开关默认全开，宿主按启动设置传入 `v4` 和 `vegetation`。后者控制树叶方块的明暗斑块和世界绘制时的近景植被。
 3. `encode` 返回的 `Draws` 和 `encode_with_items` 返回的首项均用 `photo` 记录本帧采用照片管线的不透明地形绘制次数。取世界截图时检查 `draws.photo > 0`。即使贴图已安装，关闭照片或剔除所有不透明地形时也会返回零。该计数只证明已编码，提交、设备状态和实际画面仍需独立核对。
 
 | 字段 | 纹理排列和采样 |

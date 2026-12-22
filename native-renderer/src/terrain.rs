@@ -48,11 +48,18 @@ impl<B> Terrain<B> {
     }
 
     pub fn anchors(&self) -> impl Iterator<Item = (Ticket, &Groups)> {
+        self.anchor_sources()
+            .map(|(ticket, _, groups)| (ticket, groups))
+    }
+
+    pub(crate) fn anchor_sources(&self) -> impl Iterator<Item = (Ticket, u64, &Groups)> + Clone {
         self.visible
             .iter()
             .filter(|(_, show)| *show)
-            .map(|&(t, _)| (t, &self.resident[&t].anchors))
-            .filter(|(_, groups)| !groups.is_empty())
+            .filter_map(|&(ticket, _)| {
+                let p = &self.resident[&ticket];
+                (!p.anchors.is_empty()).then_some((ticket, p.anchor_revision, &p.anchors))
+            })
     }
 
     pub fn reset(&mut self, game: &mut Controller) {
@@ -110,7 +117,10 @@ impl<B> Terrain<B> {
             let Some(p) = self.resident.get_mut(&ticket) else {
                 anyhow::bail!("anchor resource expired");
             };
-            p.anchors.clone_from(groups);
+            if p.anchors != *groups {
+                p.anchors.clone_from(groups);
+                p.anchor_revision = p.anchor_revision.wrapping_add(1);
+            }
         } else {
             pending.insert(ticket, Packet::upload(data, write)?);
         }

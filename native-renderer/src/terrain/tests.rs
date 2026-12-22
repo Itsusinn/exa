@@ -142,6 +142,9 @@ fn hidden_fallback_and_anchor_refresh_do_not_reupload() -> Result<()> {
     cache.prepare(t, &anchor, &mut batch, |_| panic!())?;
     cache.publish(&Changes::default(), batch, [(t, 66, true)])?;
     assert_eq!(cache.anchors().next().unwrap().1[0].0, "fern");
+    assert_eq!(cache.anchor_sources().next().unwrap().1, 1);
+    cache.prepare(t, &anchor, &mut BTreeMap::new(), |_| panic!())?;
+    assert_eq!(cache.anchor_sources().next().unwrap().1, 1);
     let mut changes = Changes::default();
     changes.unloaded.insert(t);
     cache.publish(&changes, BTreeMap::new(), [(t, 66, false)])?;

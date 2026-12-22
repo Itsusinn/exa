@@ -129,8 +129,9 @@ impl Graphics {
         flow: Flow,
         mode: exa_native_client::input::Mode,
     ) -> Result<()> {
-        let ready = materials.prepare(flow, mode, |maps, options| {
-            self.renderer.set_material_options(options);
+        // Foliage switches apply during texture loading and in procedural fallback.
+        self.renderer.set_material_options(materials.options());
+        let ready = materials.prepare(flow, mode, |maps, _| {
             ensure!(
                 self.renderer.install_materials(maps)?,
                 "Photo surface installed twice"

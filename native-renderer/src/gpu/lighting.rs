@@ -9,6 +9,7 @@ pub(super) struct Lighting {
     pub sky: [f32; 12],
     // Wave time, specular daylight, local sky access (negative when disabled), reflection weight.
     pub water: [f32; 4],
+    pub wind_seconds: f32,
 }
 
 impl Default for Lighting {
@@ -20,6 +21,7 @@ impl Default for Lighting {
             ],
             sky: [0.; 12],
             water: [0., 1., -1., 1.],
+            wind_seconds: 0.,
         }
     }
 }

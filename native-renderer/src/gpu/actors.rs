@@ -416,6 +416,10 @@ impl Renderer {
             "industrial parts not installed"
         );
         let p = Projection::new(view.camera, view.size)?;
+        // Both gust and flutter repeat at this period.
+        self.lighting.wind_seconds = (view.seconds % (100. * std::f64::consts::TAU)) as f32;
+        self.foliage
+            .prepare(&self.queue, &self.terrain, p.eye, self.material.options);
         self.figures.prepare(
             &self.device,
             &self.queue,

@@ -3,6 +3,7 @@ mod climate;
 mod coverage;
 mod images;
 mod motion;
+mod vegetation;
 
 use super::{probe, Camera, Controller, Frame, Projection, Renderer};
 use crate::materials::Maps;
