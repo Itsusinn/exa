@@ -98,6 +98,8 @@ pub struct Renderer {
     streamed: bool,
     #[cfg(test)]
     near_only: bool,
+    #[cfg(test)]
+    omit_item_shadows: bool,
     pipelines: pipeline::Pipelines,
     material: material::State,
     items: items::Items,
@@ -156,6 +158,8 @@ impl Renderer {
             streamed: false,
             #[cfg(test)]
             near_only: false,
+            #[cfg(test)]
+            omit_item_shadows: false,
             pipelines,
             figures,
             foliage: foliage::Foliage::new(device),

@@ -12,6 +12,7 @@ use exa_native_client::{
 };
 use wgpu as w;
 
+mod drops;
 mod scene;
 use scene::Workload;
 
@@ -85,6 +86,9 @@ struct Row {
     parts: usize,
     equipment_calls: usize,
     object_shadows: usize,
+    drops: usize,
+    item_calls: usize,
+    item_shadows: usize,
 }
 
 impl Meter {
@@ -163,11 +167,14 @@ impl Meter {
             )
             .context("No calendar")?;
         let seconds = now.duration_since(t.start).as_secs_f64();
+        if let Workload::Drops(batch) = &mut self.workload {
+            batch.sync(r, &cut, seconds)?;
+        }
         r.set_weather(Some(&weather));
         r.set_water_surface(Some(&self.depth), seconds)?;
         let mut enc = r.device.create_command_encoder(&Default::default());
         enc.write_timestamp(&self.stamps, 0);
-        let (draw, _, equipment) = r.encode_world(
+        let (draw, items, equipment) = r.encode_world(
             &mut enc,
             &self.color,
             &self.depth,
@@ -203,6 +210,11 @@ impl Meter {
         ensure!(q.particles.density() == [0.25, 0.5, 1., 1.][i] && draw.precipitation == [0; 3]);
         ensure!(draw.photo == draw.solid && draw.solid > 0 && draw.distant > 0);
         self.workload.verify(&draw, &equipment)?;
+        if let Workload::Drops(batch) = &self.workload {
+            batch.verify(&items, s.items, complete)?;
+        } else {
+            ensure!(items.calls == 0 && s.items == [0; 4]);
+        }
         if index >= WARM {
             ensure!(
                 draw.indirect.blend == if q.gi { 1. } else { 0. } && draw.indirect.uploads == 0
@@ -225,6 +237,9 @@ impl Meter {
             parts: equipment.solid_parts,
             equipment_calls: equipment.solid_calls,
             object_shadows: s.machines.iter().chain(&s.figures).sum(),
+            drops: items.drops,
+            item_calls: items.calls,
+            item_shadows: s.items.iter().sum(),
         })
     }
 
@@ -253,7 +268,7 @@ impl Meter {
         let period = f64::from(t.renderer.queue.get_timestamp_period());
         ensure!(period.is_finite() && period > 0.);
         let mut file = File::create_new(t.out.join(format!("{name}.csv")))?;
-        writeln!(file,"frame,begin_ns,stream_ns,cpu_ns,complete_ns,lo,hi,period_ns,gpu_ns,near,far,roots,leaf_calls,submitted,shadow_calls,age,actors,actor_calls,parts,equipment_calls,object_shadows")?;
+        writeln!(file,"frame,begin_ns,stream_ns,cpu_ns,complete_ns,lo,hi,period_ns,gpu_ns,near,far,roots,leaf_calls,submitted,shadow_calls,age,actors,actor_calls,parts,equipment_calls,object_shadows,drops,item_calls,item_shadows")?;
         let mut series: [Vec<u64>; 5] = Default::default();
         let mut prev = 0;
         for (i, (row, ticks)) in rows
@@ -282,8 +297,11 @@ impl Meter {
                 parts,
                 equipment_calls,
                 object_shadows,
+                drops,
+                item_calls,
+                item_shadows,
             } = row;
-            writeln!(file,"{i},{begin},{step},{cpu},{complete},{lo},{hi},{period},{gpu},{section},{tiles},{roots},{visible},{instance},{shadow},{age},{actors},{actor_calls},{parts},{equipment_calls},{object_shadows}")?;
+            writeln!(file,"{i},{begin},{step},{cpu},{complete},{lo},{hi},{period},{gpu},{section},{tiles},{roots},{visible},{instance},{shadow},{age},{actors},{actor_calls},{parts},{equipment_calls},{object_shadows},{drops},{item_calls},{item_shadows}")?;
             if i >= WARM {
                 for (column, value) in
                     series

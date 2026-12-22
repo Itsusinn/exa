@@ -76,3 +76,30 @@ if ($LASTEXITCODE) { throw 'Scene measurement failed' }
 设备按格取整，六种模型共 1264 个部件，每帧 31 次主体绘制与 124 次阴影绘制。角色在独立渲染模型中水平正弦移动，玩家和丧尸各 16 个，每帧 20 次主体与 80 次阴影绘制。观察者另计，因此超出实际单场玩家上限。夹具悬空，设备有遮挡和边缘裁切，未计工业求解、AI、多人传输和设备文字排版。
 
 证据 `target/m11c-scenes-1797905688288/07-gallery`。逐帧复算四份 CSV 并逐张检查画面，退出后双锁可独占，进程和端点清零。上级目录的 `evidence.csv` 共 55 项，摘要 `06A0D34C251799C0558E0C057EF33D41C825E6954FB156BE0C1BD04345742CC2`，保留早期测试夹具的区块缺失、角色顺序和容量失败记录。
+
+## 十万件地面物品
+
+[密排测试](../../native-renderer/src/gpu/horizon/quality/drops.rs)走独立的分页发布、批次更新和 V6 正式绘制，在远眺点前方 6 到 37.2 米范围内分四层摆放。真实单人服负责地形与日历，未向服务器写入物品。守卫同上。
+
+```powershell
+$env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
+$env:EXA_M11D_DIR = (New-Item -ItemType Directory -Path "target/item-cost-$([guid]::NewGuid().ToString('N'))").FullName
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::horizon::quality::drops::packed_ground_items -- --ignored --exact --test-threads=1 --nocapture
+if ($LASTEXITCODE) { throw 'Ground item measurement failed' }
+```
+
+RX 7900 XTX 高档，七段 3360 帧全程保持 81 根覆盖。依次记录空场、1026 件、十万件仅主体、两次十万件含投影、再测仅主体、清空后。仅主体组由测试开关跳过物品投影，地形阴影照常绘制。每个带物品的阶段均有 4 次主体绘制，投影开启后额外 4 层各 4 次。十万件首次写入 2000000 字节实例，后续每帧均未改写实例。时间单位为毫秒。
+
+| 场景 | GPU 中位 | GPU P95 | CPU 中位 | 间隔 P95 |
+| --- | ---: | ---: | ---: | ---: |
+| 空场 | 0.716 | 0.758 | 0.815 | 1.955 |
+| 1026 件 | 0.747 | 0.799 | 0.830 | 2.014 |
+| 十万件仅主体 | 2.659 | 2.724 | 0.837 | 4.100 |
+| 十万件含投影 | 7.950 | 8.289 | 0.861 | 9.684 |
+| 重复含投影 | 7.716 | 8.093 | 0.865 | 9.446 |
+| 重复仅主体 | 2.672 | 2.724 | 0.838 | 4.013 |
+| 清空 | 0.692 | 0.833 | 0.827 | 1.962 |
+
+两组相邻 GPU 中位差为 5.291 和 5.044 毫秒。按固定机位和顺序估计，包含额外的深度绘制及阴影对着色的影响，物品仍在旋转。密排的重叠部分形成色带，不能凭截图确认每件都可见。未测持续拾取、真实网络发布或显示刷新。网络与存档见[双窗口验收](native-drops.md)。
+
+证据 `target/m11d-drops-1797905925841/02-packed`。复算全部 CSV 的时间戳与分位数，核对逐帧批次和覆盖数。前后守卫通过，进程、双锁与端点正常释放。上级目录 `evidence.csv` 共 52 项，摘要 `C0C1EF68AFD71369C91C411D67B4694444F87FE4FA84AF075CF771CE22C33708`。

@@ -8,12 +8,13 @@ use crate::{
 };
 use exa_protocol::Actor3d;
 
-const VISTA: [f32; 3] = [64.5, 110., 32.5];
+pub(super) const VISTA: [f32; 3] = [64.5, 110., 32.5];
 
 pub(super) enum Workload {
     Forest,
     Vista,
     Industry,
+    Drops(Box<drops::Batch>),
     Characters(Box<World>, Instant),
 }
 

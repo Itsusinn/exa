@@ -418,6 +418,10 @@ impl Renderer {
                         .calls;
                     stats.figures[i] = self.figures.cast(&mut pass, &self.caster.actor);
                 }
+                #[cfg(test)]
+                if self.omit_item_shadows {
+                    continue;
+                }
                 stats.items[i] = self.items.draw(&mut pass, &self.caster.item, 1).calls;
             }
         }
