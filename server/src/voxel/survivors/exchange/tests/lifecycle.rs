@@ -108,7 +108,10 @@ fn failed_payment_remains_consumed_after_inventory_changes_and_late_packets() {
     let view = p.open(&mut roster, 0, medic);
     let action = trade(view, Trade::Basic, 0);
     let failed = p.send(&mut roster, 0, access, action);
-    assert!(!failed.success && failed.message.contains("物资不足"));
+    assert!(
+        !failed.success && failed.message.contains("物资不足"),
+        "Missing insufficient supplies rejection"
+    );
     p.bag.slots[0] = Some(stack(Good::Plank, 3));
     p.bag.revision = 1;
     let before = p.bag.clone();
@@ -127,7 +130,10 @@ fn failed_payment_remains_consumed_after_inventory_changes_and_late_packets() {
         assert_eq!(p.view(), view);
     }
     let mismatch = p.send(&mut roster, 0, access, action);
-    assert!(!mismatch.success && mismatch.message.contains("背包已变化"));
+    assert!(
+        !mismatch.success && mismatch.message.contains("背包已变化"),
+        "Missing stale purchase inventory rejection"
+    );
     assert_eq!(p.bag, before);
     p.exchange(&mut roster, 0, medic, barter::Choice::Trade(Offer::Basic));
 }
@@ -403,7 +409,10 @@ fn signed_limits_never_wrap_or_reclassify_a_committed_claim() {
     let access = Access::Granted(medic);
     let posted = p.open(&mut roster, tick, medic);
     let rejected = p.send(&mut roster, tick, access, trade(posted, Trade::Basic, max));
-    assert!(!rejected.success && rejected.message.contains("上限"));
+    assert!(
+        !rejected.success && rejected.message.contains("上限"),
+        "Missing signed limit rejection"
+    );
     assert_eq!(p.bag, before);
     let req = p.request(max, accept(posted));
     let receipt = p

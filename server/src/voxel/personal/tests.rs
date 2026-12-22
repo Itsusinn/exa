@@ -244,7 +244,7 @@ fn command(w: &mut VoxelWorld, id: u32, action: Action, success: bool) {
     w.community_command(id, request);
     let r = w.community_receipt(id).unwrap();
     assert!(r.matches(&request));
-    assert_eq!(r.success, success, "{request:?} -> {r:?}");
+    assert_eq!(r.success, success, "Unexpected personal request outcome");
 }
 
 fn view(w: &mut VoxelWorld, id: u32, target: u32) -> Panel {

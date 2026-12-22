@@ -83,7 +83,7 @@ fn run(w: &mut VoxelWorld, req: VehicleRequest, success: bool) {
     let r = w.vehicle_result(req.player_id).unwrap();
     assert!(r.valid() && !r.message.is_empty());
     assert_eq!(r.request_id, req.request_id);
-    assert_eq!(r.success, success, "{req:?} -> {r:?}");
+    assert_eq!(r.success, success, "Unexpected garage request outcome");
     if let Some(facts) = before {
         assert_eq!(
             facts,

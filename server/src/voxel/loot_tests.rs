@@ -182,7 +182,10 @@ fn race_full_bag_loot_to_empty_save_reload_and_demolish() {
         )
     };
     mine(&mut w);
-    assert!(w.players[&1].container_error.contains("取空"));
+    assert!(
+        w.players[&1].container_error.contains("取空"),
+        "Missing empty container requirement"
+    );
     w.players.get_mut(&2).unwrap().body.position = [946.5, 36., -1459.5];
     open(&mut w, 1);
     open(&mut w, 2);

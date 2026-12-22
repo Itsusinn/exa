@@ -45,12 +45,15 @@ fn attempt(
 ) -> PipeRouteReply {
     no_commit(w, |w| w.equipment_command(1, cmd));
     let r = receive(rx);
-    assert_eq!(r.stage, stage, "{r:?}");
+    assert_eq!(r.stage, stage, "Wrong route stage");
     assert_eq!(r.anchor, anchor);
-    assert_eq!(r.message, message);
+    assert!(r.message == message, "Wrong obstruction response");
     assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&r));
     assert_eq!(w.players[&1].pipe_start(), anchor);
-    assert_eq!(w.players[&1].container_error, message);
+    assert!(
+        w.players[&1].container_error == message,
+        "Wrong obstruction response"
+    );
     r
 }
 
@@ -252,7 +255,10 @@ fn near_end_rechecks_both_rays_and_commits_all_eight_segments_from_far_start_onc
         (stale.request_id, stale.stage, stale.anchor),
         (2, Rejected, Some(START))
     );
-    assert_eq!(stale.message, "铺管请求已过期。");
+    assert!(
+        stale.message == "铺管请求已过期。",
+        "Wrong stale pipe request error"
+    );
     assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&denied));
     let mut wrong = lay(&w, 4);
     if let EquipmentCommand::LayPipe { end, .. } = &mut wrong {

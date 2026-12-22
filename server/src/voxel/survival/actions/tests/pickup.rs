@@ -53,7 +53,10 @@ fn ground_skips_hidden_and_exactly_two_metres_then_retains_order_and_full_feedba
         .slots
         .fill(Some(stone(64)));
     w.action(1, pick());
-    assert_eq!(w.players[&1].container_error, "物品栏已满，物品留在地面。");
+    assert!(
+        w.players[&1].container_error == "物品栏已满，物品留在地面。",
+        "Wrong ground item retention warning"
+    );
     assert_eq!(w.players[&1].inventory.revision, 0);
     assert_eq!(w.items, items);
     w.players.get_mut(&1).unwrap().inventory.slots.fill(None);
@@ -106,7 +109,10 @@ fn first_reachable_tail_bag_replaces_marker_32_and_preempts_ground_even_when_ful
         .slots
         .fill(Some(stone(64)));
     w.action(1, pick());
-    assert_eq!(w.players[&1].container_error, "背包已满，遗物仍留在原地。");
+    assert!(
+        w.players[&1].container_error == "背包已满，遗物仍留在原地。",
+        "Wrong relic retention warning"
+    );
     assert_eq!(w.players[&1].inventory.revision, 0);
     assert_eq!(markers(&w), shown);
     assert!(!w.survival_dirty);

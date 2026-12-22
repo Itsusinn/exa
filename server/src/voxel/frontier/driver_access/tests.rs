@@ -176,7 +176,10 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
 fn reject(w: &mut VoxelWorld, command: EquipmentCommand, expected: &str) {
     w.players.get_mut(&1).unwrap().container_error = "上一条反馈".into();
     unchanged(w, |w| w.equipment_command(1, command));
-    assert_eq!(w.players[&1].container_error, expected);
+    assert!(
+        w.players[&1].container_error == expected,
+        "Wrong seated action rejection"
+    );
 }
 
 fn commit(w: &mut VoxelWorld, command: EquipmentCommand) {

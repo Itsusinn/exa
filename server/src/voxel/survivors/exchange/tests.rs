@@ -296,7 +296,10 @@ fn both_factions_use_previewed_terms_and_earn_only_their_own_discount() {
         let view = p.open(&mut roster, 0, target);
         let initial = p.bag.clone();
         let locked = p.send(&mut roster, 0, access, trade(view, Trade::Trusted, 0));
-        assert!(!locked.success && locked.message.contains("信任"));
+        assert!(
+            !locked.success && locked.message.contains("信任"),
+            "Trust requirement did not reject the trade"
+        );
         assert_eq!(initial, p.bag);
         assert_eq!(view, p.view());
 
@@ -368,7 +371,10 @@ fn full_bag_delivery_requires_complete_reward_and_preserves_claim_on_failure() {
     let mine = p.view();
     let before = p.bag.clone();
     let failed = p.send(&mut roster, 0, access, deliver(mine, 0));
-    assert!(!failed.success && failed.message.contains("空间"));
+    assert!(
+        !failed.success && failed.message.contains("空间"),
+        "Delivery did not report insufficient space"
+    );
     assert_eq!(p.bag, before);
     assert_eq!(p.view(), mine);
     assert_eq!(
@@ -378,7 +384,10 @@ fn full_bag_delivery_requires_complete_reward_and_preserves_claim_on_failure() {
     p.bag.slots[5] = Some(stack(Good::Drink, 2));
     p.bag.revision += 1;
     let mismatch = p.send(&mut roster, 0, access, deliver(mine, 0));
-    assert!(!mismatch.success && mismatch.message.contains("背包已变化"));
+    assert!(
+        !mismatch.success && mismatch.message.contains("背包已变化"),
+        "Missing stale delivery inventory rejection"
+    );
     assert_eq!(p.view(), mine);
     p.exchange(
         &mut roster,
@@ -416,7 +425,10 @@ fn two_sessions_contest_one_claim_and_cannot_deliver_twice() {
     ));
     let before = b.bag.clone();
     let wrong = b.send(&mut roster, 0, access, deliver(b.view(), 0));
-    assert!(!wrong.success && wrong.message.contains("他人"));
+    assert!(
+        !wrong.success && wrong.message.contains("他人"),
+        "Missing competing claimant rejection"
+    );
     assert_eq!(b.bag, before);
     let mine = a.view();
     let retry = a.request(3, deliver(mine, 0));
@@ -465,7 +477,10 @@ fn last_reserved_units_cannot_be_bought_by_another_player() {
         Access::Granted(medic),
         trade(previous, Trade::Basic, 6),
     );
-    assert!(!refused.success && refused.message.contains("预留"));
+    assert!(
+        !refused.success && refused.message.contains("预留"),
+        "Missing reserved stock rejection"
+    );
     assert_eq!(b.bag, before);
     assert_eq!(b.view(), previous);
     assert_eq!(previous.stock.bandages, 2);

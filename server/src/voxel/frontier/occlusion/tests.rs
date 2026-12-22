@@ -127,9 +127,15 @@ fn diagonal_frame_across_negative_seam_blocks_both_edits_only_in_front() {
         let mut stale = command.clone();
         stale.inventory_revision += 1;
         unchanged(&mut w, |w| w.edit_block(1, stale));
-        assert_eq!(w.players[&1].container_error, "物品栏已变化，请重试。");
+        assert!(
+            w.players[&1].container_error == "物品栏已变化，请重试。",
+            "Wrong inventory revision error"
+        );
         unchanged(&mut w, |w| w.edit_block(1, command.clone()));
-        assert_eq!(w.players[&1].container_error, BLOCKED);
+        assert!(
+            w.players[&1].container_error == BLOCKED,
+            "Wrong obstruction response"
+        );
         assert_eq!(w.terrain.get(placed), before);
         assert_eq!(w.terrain.get(support), STONE);
         w.frontier.fleet.recover(id, 1).unwrap();
@@ -152,7 +158,10 @@ fn diagonal_frame_across_negative_seam_blocks_both_edits_only_in_front() {
         );
         assert_eq!(p.edit_after, w.tick + 6);
         unchanged(&mut w, |w| w.edit_block(1, command));
-        assert_eq!(w.players[&1].container_error, "操作过快，请稍后重试。");
+        assert!(
+            w.players[&1].container_error == "操作过快，请稍后重试。",
+            "Wrong action cooldown error"
+        );
         w.tick += 6;
     }
 }
@@ -189,7 +198,10 @@ fn only_the_occupied_seat_blocks_drinking_and_foraging_at_three_metres() {
         unchanged(&mut w, |w| w.needs_request(1, request.clone()));
         let denied = &w.players[&1].needs_reply;
         assert_eq!(denied.0, ticket);
-        assert_eq!(denied.1, "目标已变化、被遮挡或过远。");
+        assert!(
+            denied.1 == "目标已变化、被遮挡或过远。",
+            "Wrong obstructed target error"
+        );
         assert_eq!(w.terrain.get(target), block);
         change(&mut w, id, Change::Leave(10));
         unchanged(&mut w, |w| w.needs_request(1, request.clone()));
@@ -197,7 +209,10 @@ fn only_the_occupied_seat_blocks_drinking_and_foraging_at_three_metres() {
         w.players.get_mut(&1).unwrap().body.position[2] = 0.001;
         let far = gather(&w, ticket + 1, target, 0.);
         unchanged(&mut w, |w| w.needs_request(1, far));
-        assert_eq!(w.players[&1].needs_reply.1, "目标已变化、被遮挡或过远。");
+        assert!(
+            w.players[&1].needs_reply.1 == "目标已变化、被遮挡或过远。",
+            "Missing target change feedback"
+        );
         w.players.get_mut(&1).unwrap().body.position = FEET;
         let retry = gather(&w, ticket + 2, target, 0.);
         w.needs_request(1, retry.clone());
@@ -205,11 +220,17 @@ fn only_the_occupied_seat_blocks_drinking_and_foraging_at_three_metres() {
         assert_eq!(p.needs_reply.0, ticket + 2);
         assert_eq!(w.needs_view(p).water, 10_000);
         if block == WATER {
-            assert_eq!(p.needs_reply.1, "已从水面饮水。");
+            assert!(
+                p.needs_reply.1 == "已从水面饮水。",
+                "Missing surface drink confirmation"
+            );
             assert_eq!(p.inventory.revision, 0);
             assert!(w.survival.patches.is_empty());
         } else {
-            assert_eq!(p.needs_reply.1, "采得一份野果。");
+            assert!(
+                p.needs_reply.1 == "采得一份野果。",
+                "Missing berry harvest confirmation"
+            );
             assert_eq!(p.inventory.revision, 1);
             let fruit = p.inventory.slots[3].as_ref().unwrap();
             assert_eq!((fruit.item_id.as_str(), fruit.quantity), (BERRIES, 1));

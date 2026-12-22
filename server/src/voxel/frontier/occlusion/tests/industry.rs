@@ -82,7 +82,10 @@ fn no_commit(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
 
 fn deny(w: &mut VoxelWorld, command: EquipmentCommand, reason: &str) {
     no_commit(w, |w| w.equipment_command(1, command));
-    assert_eq!(w.players[&1].container_error, reason);
+    assert!(
+        w.players[&1].container_error == reason,
+        "Wrong obstruction response"
+    );
 }
 
 fn accept(w: &mut VoxelWorld, command: EquipmentCommand) {

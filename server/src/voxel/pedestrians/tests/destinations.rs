@@ -7,7 +7,10 @@ fn rejected(w: &VoxelWorld) {
     assert_eq!(p.open_container, Some([26, 7, 30]));
     assert_eq!(p.inputs.last_seq, 0);
     assert_eq!(p.inputs.inbox.len(), 1);
-    assert!(p.command_log.last().unwrap().text.contains("角色占用"));
+    assert!(
+        p.command_log.last().unwrap().text.contains("角色占用"),
+        "Missing occupied position warning"
+    );
 }
 
 fn prepare(w: &mut VoxelWorld) {
@@ -84,12 +87,15 @@ fn survival_keeps_coordinate_ban_and_selects_only_clear_spawn() {
     let (mut w, _rx) = world(GameMode::Survival);
     park(&mut w, PARK, 0.);
     w.player_command(1, "/tp 34.5 7 32.5");
-    assert!(w.players[&1]
-        .command_log
-        .last()
-        .unwrap()
-        .text
-        .contains("生存模式"));
+    assert!(
+        w.players[&1]
+            .command_log
+            .last()
+            .unwrap()
+            .text
+            .contains("生存模式"),
+        "Missing survival restriction"
+    );
     assert_eq!(w.players[&1].body.position, START);
     let fallback = [34.5, 7., 32.5];
     w.spawn_sites = vec![PARK, fallback];

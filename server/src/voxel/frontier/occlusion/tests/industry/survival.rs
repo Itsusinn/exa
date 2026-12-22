@@ -95,7 +95,7 @@ fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
     let denied = w.players[&1].utility_reply.clone().unwrap();
     assert_eq!(denied.request_id, 1);
     assert!(!denied.success);
-    assert_eq!(denied.message, HIDDEN);
+    assert!(denied.message == HIDDEN, "Wrong obstruction response");
     move_off_ray(&mut w, f);
     no_commit(&mut w, |w| w.equipment_command(1, load(1)));
     assert_eq!(w.players[&1].utility_reply.as_ref(), Some(&denied));
@@ -104,7 +104,7 @@ fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
     let missing = w.players[&1].utility_reply.clone().unwrap();
     assert_eq!(missing.request_id, 2);
     assert!(!missing.success);
-    assert_eq!(missing.message, HIDDEN);
+    assert!(missing.message == HIDDEN, "Wrong obstruction response");
     w.frontier.roster = Some(roster);
     w.take_survival_dirty();
     no_commit(&mut w, |w| w.equipment_command(1, load(2)));

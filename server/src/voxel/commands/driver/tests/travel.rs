@@ -36,7 +36,10 @@ fn spawn_keeps_driver_at_seat_and_checkpoint_parkable() {
         w.checkpoint_snapshot().err()
     );
     assert_eq!(w.players[&1].body, body);
-    assert!(last(&w, 1).contains("先下车"));
+    assert!(
+        last(&w, 1).contains("先下车"),
+        "Missing dismount requirement for spawn"
+    );
     assert_eq!(scene(&w).unwrap(), frame);
     assert_eq!(w.frontier_snapshot().unwrap(), parked);
     w.save(&path).unwrap();
@@ -63,7 +66,10 @@ fn private_rejections_leave_commands_and_pedestrian_chat_available() {
     assert!(!last(&w, 1).contains("/fly"));
     for command in ["/fly on", "/tp 500 90 500", "/industry kit"] {
         w.chat(1, command.into()).unwrap();
-        assert!(last(&w, 1).contains("生存模式已禁用"));
+        assert!(
+            last(&w, 1).contains("生存模式已禁用"),
+            "Missing survival command restriction"
+        );
     }
     let queued = PlayerInput {
         forward: 1.,
@@ -80,10 +86,16 @@ fn private_rejections_leave_commands_and_pedestrian_chat_available() {
         w.players.get_mut(&1).unwrap().command_after = deadline;
         unchanged(&mut w, |w| w.chat(1, "/spawn".into()).unwrap());
         let p = &w.players[&1];
-        assert!(last(&w, 1).contains("先下车"));
+        assert!(
+            last(&w, 1).contains("先下车"),
+            "Missing dismount requirement"
+        );
         assert_eq!(p.command_after, deadline);
         assert_eq!(p.open_container, Some([26, 7, 30]));
-        assert_eq!(p.container_error, "保留");
+        assert!(
+            p.container_error == "保留",
+            "Container feedback was overwritten"
+        );
         assert!(std::sync::Arc::ptr_eq(&token, &p.sight_token));
         assert!(!p.flying && p.teleport.is_none());
         assert_eq!((p.inputs.received, p.inputs.last_seq), (1, 0));
@@ -92,16 +104,19 @@ fn private_rejections_leave_commands_and_pedestrian_chat_available() {
     }
     assert_eq!(w.player_log(&w.players[&2]), other_log);
     w.chat(1, "路上小心".into()).unwrap();
-    assert_eq!(
-        w.player_log(&w.players[&2]).last().unwrap().text,
-        "Player 1: 路上小心"
+    assert!(
+        w.player_log(&w.players[&2]).last().unwrap().text == "Player 1: 路上小心",
+        "Chat text changed in transit"
     );
     w.players.get_mut(&2).unwrap().body.position = [30.5, 7., 39.5];
     let destination = w.spawn_position(2).unwrap();
     assert_ne!(w.players[&2].body.position, destination);
     w.chat(2, "/spawn".into()).unwrap();
     assert_eq!(w.players[&2].body.position, destination);
-    assert!(last(&w, 2).contains("已返回出生点"));
+    assert!(
+        last(&w, 2).contains("已返回出生点"),
+        "Missing return to spawn acknowledgement"
+    );
 }
 
 #[test]
@@ -120,7 +135,10 @@ fn legacy_intent_is_consumed_once_before_warm_or_cold_travel() {
         assert_eq!(w.players[&1].command_after, 0);
         let log = w.players[&1].command_log.clone();
         assert_eq!(log.len(), 1);
-        assert!(last(&w, 1).contains("先下车"));
+        assert!(
+            last(&w, 1).contains("先下车"),
+            "Missing dismount requirement"
+        );
         assert_eq!(w.player_log(&w.players[&2]), other_log);
         w.resume_teleports();
         leave(&mut w);
@@ -131,7 +149,10 @@ fn legacy_intent_is_consumed_once_before_warm_or_cold_travel() {
         assert_eq!(w.terrain.columns(), columns);
         assert_eq!(w.road_occupancy(), roads);
         w.chat(1, "/spawn".into()).unwrap();
-        assert!(last(&w, 1).contains("已返回出生点"));
+        assert!(
+            last(&w, 1).contains("已返回出生点"),
+            "Missing return to spawn acknowledgement"
+        );
     }
 }
 

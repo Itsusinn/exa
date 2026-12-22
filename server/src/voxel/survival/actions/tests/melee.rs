@@ -32,7 +32,10 @@ fn diagonal_frame_causes_a_real_miss_then_hits_wear_and_break_the_tool() {
     assert!(w.players[&1].inventory.slots[0].is_none());
     assert_eq!(w.players[&1].inventory.revision, 2);
     assert_eq!(w.npcs.npc(enemy).actor.hp, 10);
-    assert!(w.log.iter().any(|line| line.text.contains("撬棍已损坏")));
+    assert!(
+        w.log.iter().any(|line| line.text.contains("撬棍已损坏")),
+        "Missing broken crowbar notice"
+    );
     w.tick += 12;
     w.action(1, attack);
     assert!(!w.npcs.handles().contains(&enemy));

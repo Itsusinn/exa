@@ -277,9 +277,9 @@ fn failed_last_tick_tool_settlement_registers_nothing_and_rolls_back() {
     let changed = facts(&w);
     advance(&mut w, &mut rx, 2);
     assert_ended(&w, 1, CraftStatus::Interrupted);
-    assert_eq!(
-        w.craft_view(1).unwrap().result.unwrap().message,
-        "随身材料不足。"
+    assert!(
+        w.craft_view(1).unwrap().result.unwrap().message == "随身材料不足。",
+        "Wrong material shortage at settlement"
     );
     assert_eq!(facts(&w), changed);
     assert!(w.restored_instances.contains(&[19; 16]));

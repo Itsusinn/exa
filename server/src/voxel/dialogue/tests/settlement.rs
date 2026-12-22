@@ -117,7 +117,10 @@ fn both_published_factions_trade_deliver_and_unlock_only_their_own_discount() {
         let first = visit(&mut w, target);
         let locked = trade(first, Trade::Trusted, w.players[&1].inventory.revision);
         send(&mut w, 1, locked, false);
-        assert!(w.community_receipt(1).unwrap().message.contains("信任"));
+        assert!(
+            w.community_receipt(1).unwrap().message.contains("信任"),
+            "Missing trust requirement"
+        );
         assert_eq!(panel(&mut w, 1), first);
         let posted = exchange(&mut w, 1, first, Some(Trade::Basic));
         send(&mut w, 1, accept(posted), true);
@@ -229,11 +232,17 @@ fn last_unreserved_bandage_has_one_buyer_and_one_debit() {
     let winner = exchange(&mut w, 1, a, Some(Trade::Basic));
     assert_eq!(winner.stock.bandages, 2);
     send(&mut w, 2, second, false);
-    assert!(w.community_receipt(2).unwrap().message.contains("失效"));
+    assert!(
+        w.community_receipt(2).unwrap().message.contains("失效"),
+        "Missing expired trade warning"
+    );
     let refreshed = panel(&mut w, 2);
     assert_eq!(refreshed.stock, winner.stock);
     send(&mut w, 2, trade(refreshed, Trade::Basic, 0), false);
-    assert!(w.community_receipt(2).unwrap().message.contains("预留"));
+    assert!(
+        w.community_receipt(2).unwrap().message.contains("预留"),
+        "Missing reservation warning"
+    );
     assert_eq!(panel(&mut w, 1), winner);
 
     // The notice expires before the first supply. Race again, this time for
@@ -274,7 +283,10 @@ fn only_one_claimant_can_receive_payment_and_replay_cannot_pay_twice() {
         }
     ));
     send(&mut w, 2, deliver(other, 0), false);
-    assert!(w.community_receipt(2).unwrap().message.contains("他人"));
+    assert!(
+        w.community_receipt(2).unwrap().message.contains("他人"),
+        "Missing competing claimant warning"
+    );
     let mine = panel(&mut w, 1);
     let retry = request(&w, 1, deliver(mine, 0));
     let paid = exchange(&mut w, 1, mine, None);
@@ -296,7 +308,10 @@ fn stale_inventory_revision_and_full_bag_leave_both_sides_unchanged() {
     let bag = &mut w.players.get_mut(&1).unwrap().inventory;
     bag.revision += 1;
     send(&mut w, 1, trade(first, Trade::Basic, 0), false);
-    assert!(w.community_receipt(1).unwrap().message.contains("背包"));
+    assert!(
+        w.community_receipt(1).unwrap().message.contains("背包"),
+        "Missing inventory warning"
+    );
     assert_eq!(panel(&mut w, 1), first);
     send(&mut w, 1, accept(first), true);
     let mine = panel(&mut w, 1);
@@ -306,8 +321,14 @@ fn stale_inventory_revision_and_full_bag_leave_both_sides_unchanged() {
     bag.slots[7] = Some(stack(Good::Bandage, 63));
     bag.revision += 1;
     send(&mut w, 1, deliver(mine, 1), false);
-    assert!(w.community_receipt(1).unwrap().message.contains("背包"));
+    assert!(
+        w.community_receipt(1).unwrap().message.contains("背包"),
+        "Missing retry inventory warning"
+    );
     send(&mut w, 1, deliver(mine, 2), false);
-    assert!(w.community_receipt(1).unwrap().message.contains("空间"));
+    assert!(
+        w.community_receipt(1).unwrap().message.contains("空间"),
+        "Missing inventory space warning"
+    );
     assert_eq!(panel(&mut w, 1), mine);
 }

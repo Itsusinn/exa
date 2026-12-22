@@ -313,9 +313,18 @@ mod tests {
     #[test]
     fn utility_catalog_is_complete_bounded_and_never_promotes_legacy_names() {
         let table = registry().unwrap();
-        assert_eq!(table.display_name(PUMP_ITEM), "泵");
-        assert_eq!(table.migrate_name("测试泵"), PUMP_ITEM);
-        assert_eq!(table.migrate_name("泵"), "legacy:泵");
+        assert!(
+            table.display_name(PUMP_ITEM) == "泵",
+            "Wrong pump display name"
+        );
+        assert!(
+            table.migrate_name("测试泵") == PUMP_ITEM,
+            "Wrong test pump mapping"
+        );
+        assert!(
+            table.migrate_name("泵") == "legacy:泵",
+            "Wrong legacy pump key"
+        );
         assert_eq!(table.iter().len(), 63);
         for (kind, id, name) in [
             (
@@ -333,11 +342,14 @@ mod tests {
         ] {
             assert_eq!(EquipmentKind::from_item(id), Some(kind));
             let row = table.get(id).unwrap();
-            assert_eq!(row.name, name);
+            assert!(row.name == name, "Wrong utility label for {id}");
             assert_eq!(row.stack_limit, 64);
             assert!(row.mass_g.is_some() && row.volume_ml.is_some() && row.legacy_name.is_none());
             for old in [id, name] {
-                assert_eq!(table.migrate_name(old), format!("legacy:{old}"));
+                assert!(
+                    table.migrate_name(old) == format!("legacy:{old}"),
+                    "Wrong legacy utility mapping for {id}"
+                );
                 assert!(table.get(&table.migrate_name(old)).is_none());
             }
         }
@@ -348,9 +360,9 @@ mod tests {
         println!("ItemCatalog message bytes={}", bytes.len());
         assert!(bytes.len() < 1_048_576);
         assert!(exa_codec::frame::encode(&bytes).is_some());
-        assert_eq!(
-            rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap(),
-            catalog
+        assert!(
+            rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap() == catalog,
+            "Catalog round trip changed item definitions"
         );
         let old: Vec<_> = table
             .iter()
@@ -371,7 +383,7 @@ mod tests {
         {
             let id = part.item_id();
             let row = table.get(id).unwrap();
-            assert_eq!(row.name, name);
+            assert!(row.name == name, "Wrong vehicle part label for {id}");
             assert_eq!(row.kind, ItemKind::Supply);
             assert_eq!(row.stack_limit, 64);
             assert!(row.mass_g.is_some() && row.volume_ml.is_some());
@@ -382,7 +394,10 @@ mod tests {
             assert_eq!(EquipmentKind::from_item(id), None);
             for old in [name, id] {
                 let migrated = table.migrate_name(old);
-                assert_eq!(migrated, format!("legacy:{old}"));
+                assert!(
+                    migrated == format!("legacy:{old}"),
+                    "Wrong legacy vehicle part mapping for {id}"
+                );
                 assert!(table.get(&migrated).is_none());
                 assert_eq!(VehiclePart::from_item(&migrated), None);
             }
@@ -450,7 +465,10 @@ mod tests {
             ("Field supplies", "exa:field_supplies"),
             ("Supplies", "exa:supplies"),
         ] {
-            assert_eq!(table.migrate_name(old), id);
+            assert!(
+                table.migrate_name(old) == id,
+                "Legacy alias did not resolve to {id}"
+            );
         }
         for block in GRASS..BLOCK_IDS.len() as u8 {
             if block != WATER {
@@ -479,15 +497,18 @@ mod tests {
             d.name = "Same label".into();
         }
         let table = ItemRegistry::try_from(defs).unwrap();
-        assert_eq!(table.migrate_name("石块"), "exa:stone");
+        assert!(
+            table.migrate_name("石块") == "exa:stone",
+            "Renaming changed the stone alias"
+        );
         assert_eq!(table.item_block("exa:stone"), Some(STONE));
         assert_eq!(table.display_name(PIPE_ITEM), "Same label");
         let message = ServerMessage::ItemCatalog(table);
         let bytes = rmp_serde::to_vec(&message).unwrap();
         assert!(bytes.len() < 1_048_576);
-        assert_eq!(
-            rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap(),
-            message
+        assert!(
+            rmp_serde::from_slice::<ServerMessage>(&bytes).unwrap() == message,
+            "Reordered catalog did not round trip"
         );
     }
 

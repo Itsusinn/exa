@@ -104,7 +104,10 @@ fn blocked_full_exhausted_and_attack_only_actions_emit_empty_deltas() {
         let snapshot = receive(&w, &mut rx);
         assert_eq!(snapshot.seq, seq);
         if seq == 2 {
-            assert!(snapshot.container_error.contains("已满"));
+            assert!(
+                snapshot.container_error.contains("已满"),
+                "Missing full inventory warning"
+            );
         }
         assert_eq!(w.items, original);
         prev = delta(&w, prev, &[]);

@@ -37,7 +37,10 @@ fn visible_chest_denies_only_the_driver_and_allows_close_and_inventory() {
             "driver opened the reachable chest"
         );
     });
-    assert_eq!(w.players[&1].container_error, DENIED);
+    assert!(
+        w.players[&1].container_error == DENIED,
+        "Wrong seated action rejection"
+    );
     assert!(w.players[&2].container_error.is_empty());
     assert!(peer.try_recv().is_err());
 
@@ -55,7 +58,10 @@ fn visible_chest_denies_only_the_driver_and_allows_close_and_inventory() {
     for deposit in [true, false] {
         w.players.get_mut(&1).unwrap().container_error.clear();
         unchanged(&mut w, |w| w.container_command(1, transfer(deposit)));
-        assert_eq!(w.players[&1].container_error, DENIED);
+        assert!(
+            w.players[&1].container_error == DENIED,
+            "Wrong seated action rejection"
+        );
     }
     w.container_command(1, Close);
     assert_eq!(w.players[&1].open_container, None);
@@ -134,7 +140,10 @@ fn driving_and_stationary_bindings_prevent_visible_mining_and_placement() {
         p.start_rest(1).unwrap();
         let command = edit(&w, place);
         unchanged(&mut w, |w| w.edit_block(1, command));
-        assert_eq!(w.players[&1].container_error, DENIED);
+        assert!(
+            w.players[&1].container_error == DENIED,
+            "Wrong seated action rejection"
+        );
         w.players.get_mut(&1).unwrap().cancel_rest(1).unwrap();
 
         let v = w.frontier.fleet.get(car).unwrap();
@@ -161,7 +170,10 @@ fn driving_and_stationary_bindings_prevent_visible_mining_and_placement() {
         p.container_error.clear();
         let command = edit(&w, place);
         unchanged(&mut w, |w| w.edit_block(1, command));
-        assert_eq!(w.players[&1].container_error, DENIED);
+        assert!(
+            w.players[&1].container_error == DENIED,
+            "Wrong seated action rejection"
+        );
 
         leave(&mut w, car, WALK);
         w.edit_block(1, edit(&w, place));
@@ -214,6 +226,9 @@ fn denied_edits_cannot_interrupt_dressing_or_crafting() {
             assert!(w.craft_view(1).unwrap().active.is_some());
         }
         unchanged(&mut w, |w| w.edit_block(1, edit(w, false)));
-        assert_eq!(w.players[&1].container_error, DENIED);
+        assert!(
+            w.players[&1].container_error == DENIED,
+            "Wrong seated action rejection"
+        );
     }
 }

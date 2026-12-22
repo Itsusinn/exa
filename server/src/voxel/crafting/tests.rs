@@ -90,7 +90,11 @@ fn submit(w: &mut VoxelWorld, action: CraftAction) -> CraftResult {
 
 fn begin(w: &mut VoxelWorld, recipe: &str, slot: Option<u8>) -> CraftActionView {
     let event = submit(w, start(recipe, slot));
-    assert_eq!(event.status, CraftStatus::Success, "{event:?}");
+    assert_eq!(
+        event.status,
+        CraftStatus::Success,
+        "Unexpected crafting outcome"
+    );
     let action = w.craft_view(1).unwrap().active.unwrap();
     assert_eq!(action.action_id, event.request_id);
     assert_eq!(action.recipe_id, recipe);
@@ -135,7 +139,7 @@ fn assert_ended(w: &VoxelWorld, id: u64, status: CraftStatus) {
     assert!(view.active.is_none());
     let event = view.result.unwrap();
     assert_eq!(event.request_id, id);
-    assert_eq!(event.status, status, "{event:?}");
+    assert_eq!(event.status, status, "Unexpected crafting outcome");
 }
 
 #[test]

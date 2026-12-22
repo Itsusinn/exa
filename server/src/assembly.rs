@@ -276,19 +276,34 @@ pub(crate) mod tests {
         let mut ds = unit();
         assert_eq!(inspect(&ds, 1, 1).status, AssemblyStatus::Complete);
         ds.get_mut(&15).unwrap().kind = EquipmentKind::Vessel;
-        assert!(inspect(&ds, 1, 1).lines[1].message.contains("混接"));
+        assert!(
+            inspect(&ds, 1, 1).lines[1].message.contains("混接"),
+            "Missing mixed connection warning"
+        );
         ds.get_mut(&15).unwrap().kind = EquipmentKind::Tank;
         ds.get_mut(&11).unwrap().pump_reversed = true;
         let report = inspect(&ds, 1, 2);
         assert!(report.valid());
-        assert!(report.lines[0].message.contains("方向"));
+        assert!(
+            report.lines[0].message.contains("方向"),
+            "Missing direction warning"
+        );
         ds.remove(&12);
-        assert!(inspect(&ds, 1, 3).lines[0].message.contains("断管"));
+        assert!(
+            inspect(&ds, 1, 3).lines[0].message.contains("断管"),
+            "Missing broken pipe warning"
+        );
         ds.insert(12, device(12, EquipmentKind::Pipe, [-2, 1, 0]));
-        assert!(inspect(&ds, 1, 4).lines[0].message.contains("缺阀门"));
+        assert!(
+            inspect(&ds, 1, 4).lines[0].message.contains("缺阀门"),
+            "Missing valve requirement"
+        );
         ds.remove(&11);
         ds.insert(12, device(12, EquipmentKind::HeatExchanger, [-3, 1, 0]));
-        assert!(inspect(&ds, 1, 5).lines[0].message.contains("不支持"));
+        assert!(
+            inspect(&ds, 1, 5).lines[0].message.contains("不支持"),
+            "Missing unsupported component warning"
+        );
     }
     #[test]
     fn column_external_lines_require_three_vessels_valves_and_feed_direction() {
@@ -318,17 +333,26 @@ pub(crate) mod tests {
         ds.get_mut(&20).unwrap().kind = EquipmentKind::Pipe;
         let report = inspect(&ds, 1, 2);
         assert_eq!(report.status, AssemblyStatus::Incomplete);
-        assert!(report.lines[1].message.contains("缺阀门"));
+        assert!(
+            report.lines[1].message.contains("缺阀门"),
+            "Missing column valve requirement"
+        );
         ds.get_mut(&20).unwrap().kind = EquipmentKind::Valve;
         ds.get_mut(&11).unwrap().pump_reversed = true;
         let report = inspect(&ds, 1, 3);
         assert_eq!(report.status, AssemblyStatus::Incomplete);
-        assert!(report.lines[0].message.contains("方向"));
+        assert!(
+            report.lines[0].message.contains("方向"),
+            "Missing feed direction warning"
+        );
         ds.get_mut(&11).unwrap().pump_reversed = false;
         ds.get_mut(&31).unwrap().kind = EquipmentKind::Tank;
         let report = inspect(&ds, 1, 4);
         assert_eq!(report.status, AssemblyStatus::Incomplete);
-        assert!(report.lines[2].message.contains("密闭罐"));
+        assert!(
+            report.lines[2].message.contains("密闭罐"),
+            "Missing sealed tank requirement"
+        );
 
         // Join the two product lines vertically back to the same column.
         ds.remove(&21);
@@ -345,8 +369,14 @@ pub(crate) mod tests {
         }
         let report = inspect(&ds, 1, 5);
         assert_eq!(report.status, AssemblyStatus::Incomplete);
-        assert!(report.lines[1].message.contains("回环"));
-        assert!(report.lines[2].message.contains("回环"));
+        assert!(
+            report.lines[1].message.contains("回环"),
+            "Missing line 2 loop warning"
+        );
+        assert!(
+            report.lines[2].message.contains("回环"),
+            "Missing line 3 loop warning"
+        );
     }
     #[test]
     fn structure_ignores_process_facts_but_tracks_geometry_and_direction() {
@@ -383,6 +413,9 @@ pub(crate) mod tests {
         }
         let report = inspect(&ds, 1, 1);
         assert_eq!(report.status, AssemblyStatus::Incomplete);
-        assert!(report.lines[0].message.contains("回环"));
+        assert!(
+            report.lines[0].message.contains("回环"),
+            "Missing line 1 loop warning"
+        );
     }
 }

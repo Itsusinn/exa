@@ -79,7 +79,10 @@ fn untrusted_envelopes_cannot_advance_or_replace_either_private_reply() {
     );
     let stale = w.craft_view(1).unwrap().result.unwrap();
     assert_eq!((stale.request_id, stale.status), (2, CraftStatus::Rejected));
-    assert!(stale.message.contains("背包已变化"));
+    assert!(
+        stale.message.contains("背包已变化"),
+        "Missing inventory revision warning"
+    );
     w.needs_request(
         2,
         NeedsRequest {
@@ -208,7 +211,10 @@ fn spawn_cannot_interrupt_actions_but_owner_can_cancel_matching_ids() {
             NeedsAction::CancelBandage { action_id: 2 }
         };
         unchanged(&mut w, |w| w.needs_request(1, needs(w, 2, wrong)));
-        assert!(w.players[&1].needs_reply.1.contains("已结束"));
+        assert!(
+            w.players[&1].needs_reply.1.contains("已结束"),
+            "Missing ended action notice"
+        );
         w.needs_request(1, needs(&w, 3, cancel));
         let p = &w.players[&1];
         assert!(p.rest.is_none() && p.dressing.is_none());

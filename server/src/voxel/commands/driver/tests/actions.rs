@@ -55,10 +55,16 @@ fn driving_ticks_keep_acknowledgements_and_seat_through_spawn_and_claim_rejectio
     let second = frame(&mut w, &mut peer, 2);
     assert_ne!(second.body.position, first.body.position);
     assert!(w.frontier.fleet.driven_by(1).unwrap().state.speed_mm_s() > speed);
-    assert!(second.log.last().unwrap().text.contains("先下车"));
+    assert!(
+        second.log.last().unwrap().text.contains("先下车"),
+        "Missing dismount requirement in log"
+    );
     let reply = second.survival.unwrap().needs;
     assert_eq!((reply.request_id, reply.claim_in), (1, 0));
-    assert!(reply.feedback.contains("先下车"));
+    assert!(
+        reply.feedback.contains("先下车"),
+        "Missing dismount requirement in feedback"
+    );
     assert_eq!(second.inventory, first.inventory);
 
     w.input_for_life(
@@ -91,7 +97,10 @@ fn driving_ticks_keep_acknowledgements_and_seat_through_spawn_and_claim_rejectio
     w.input_for_life(1, generation, 4, PlayerInput::default())
         .unwrap();
     let walking = frame(&mut w, &mut peer, 4);
-    assert!(walking.log.last().unwrap().text.contains("已返回出生点"));
+    assert!(
+        walking.log.last().unwrap().text.contains("已返回出生点"),
+        "Missing return to spawn acknowledgement"
+    );
     assert_eq!(walking.inventory.revision, first.inventory.revision + 1);
     let claim = walking.survival.unwrap().needs;
     assert_eq!((claim.request_id, claim.claim_in), (2, 1800));
@@ -139,7 +148,10 @@ fn reject(w: &mut VoxelWorld, request: &NeedsRequest) {
     unchanged(w, |w| w.needs_request(1, request.clone()));
     let reply = w.needs_view(&w.players[&1]);
     assert_eq!(reply.request_id, request.request_id);
-    assert!(reply.feedback.contains("先下车"), "{reply:?}");
+    assert!(
+        reply.feedback.contains("先下车"),
+        "Missing dismount requirement for action"
+    );
     assert_eq!(w.craft_view(1), craft_before);
 }
 
@@ -151,7 +163,10 @@ fn reject_craft(w: &mut VoxelWorld, request: &CraftRequest) {
     let reply = view.result.unwrap();
     assert_eq!(reply.request_id, request.request_id);
     assert_eq!(reply.status, CraftStatus::Rejected);
-    assert!(reply.message.contains("先下车"), "{reply:?}");
+    assert!(
+        reply.message.contains("先下车"),
+        "Missing dismount requirement for crafting"
+    );
     assert_eq!(w.needs_view(&w.players[&1]), before);
 }
 
@@ -174,7 +189,10 @@ fn near_spawn_claim_cannot_supply_a_driver_or_start_the_cooldown() {
         &w.players[&1].inventory.slots[1..=2]
     );
     assert_eq!(denied.request_id, 1);
-    assert!(denied.feedback.contains("先下车"));
+    assert!(
+        denied.feedback.contains("先下车"),
+        "Missing dismount requirement for supplies"
+    );
     assert_eq!(w.players[&1].inventory, bag);
     assert!(!w.survival_dirty);
     leave(&mut w);
@@ -317,7 +335,10 @@ fn carried_food_water_and_one_profession_remain_available() {
         let revision = ticket.revision;
         w.needs_request(1, ticket.clone());
         let p = &w.players[&1];
-        assert!(p.needs_reply.1.contains("已使用"));
+        assert!(
+            p.needs_reply.1.contains("已使用"),
+            "Missing consumption receipt"
+        );
         assert_eq!(
             p.inventory.slots[usize::from(slot)]
                 .as_ref()

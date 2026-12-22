@@ -1003,7 +1003,10 @@ mod tests {
                 },
             )
             .unwrap_err();
-        assert!(err.to_string().contains("角色身体"), "{err}");
+        assert!(
+            err.to_string().contains("角色身体"),
+            "Missing tank obstruction warning"
+        );
         assert_eq!(w.players[&1].inventory, original);
         assert!(w.terrain.equipment.is_empty());
     }
@@ -1362,7 +1365,10 @@ mod tests {
         let tank = &restored.terrain.equipment[&1];
         assert_eq!(tank.contents, original.contents);
         assert_eq!(tank.internal_energy_j, original.internal_energy_j);
-        assert!(tank.reading.as_ref().unwrap().status.contains("暂停"));
+        assert!(
+            tank.reading.as_ref().unwrap().status.contains("暂停"),
+            "Migrated tank did not report paused state"
+        );
         restored.save(&path).unwrap();
         assert_eq!(
             VoxelWorld::load(&path).unwrap().terrain.equipment[&1],
@@ -1829,7 +1835,10 @@ mod tests {
             VoxelWorld::load(&path).unwrap().industry_ledger,
             w.industry_ledger
         );
-        assert!(w.apply_industry_result(w.industry_revision, Err("错误".repeat(100))));
+        assert!(
+            w.apply_industry_result(w.industry_revision, Err("错误".repeat(100))),
+            "Failed batch was not recorded"
+        );
         assert!(w.terrain.equipment[&1].valid());
     }
 
@@ -1874,12 +1883,15 @@ mod tests {
             }),
         );
         assert_eq!(w.terrain.equipment[&1].contents, expected.contents);
-        assert!(w.terrain.equipment[&1]
-            .reading
-            .as_ref()
-            .unwrap()
-            .status
-            .contains("暂停"));
+        assert!(
+            w.terrain.equipment[&1]
+                .reading
+                .as_ref()
+                .unwrap()
+                .status
+                .contains("暂停"),
+            "Invalid result did not pause the device"
+        );
     }
 
     #[test]
@@ -1913,11 +1925,13 @@ mod tests {
                 moles: 55.5,
             });
         let bag = w.players[&1].inventory.clone();
-        assert!(w
-            .apply_equipment_command(1, remove.clone())
-            .unwrap_err()
-            .to_string()
-            .contains("物料"));
+        assert!(
+            w.apply_equipment_command(1, remove.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("物料"),
+            "Missing nonempty device warning"
+        );
         assert_eq!(w.players[&1].inventory, bag);
         w.terrain.equipment.get_mut(&1).unwrap().contents.clear();
         assert_eq!(w.players[&1].pending_sounds(), 1);
@@ -1954,12 +1968,15 @@ mod tests {
         ));
         assert_eq!(w.terrain.equipment[&1].pipe_ends, None);
         assert_eq!(w.industry_ledger, ledger);
-        assert!(w.terrain.equipment[&1]
-            .reading
-            .as_ref()
-            .unwrap()
-            .status
-            .contains("暂停"));
+        assert!(
+            w.terrain.equipment[&1]
+                .reading
+                .as_ref()
+                .unwrap()
+                .status
+                .contains("暂停"),
+            "Invalid geometry did not pause the device"
+        );
     }
 
     #[test]
@@ -2036,12 +2053,17 @@ mod tests {
                 assert!(w.apply_industry_result(revision, Ok(step)));
                 let d = &w.terrain.equipment[&1];
                 assert_eq!(d.utility, stock);
-                assert!(d.reading.as_ref().unwrap().status.contains("暂停"));
-                assert!(w
-                    .apply_equipment_command(1, remove())
-                    .unwrap_err()
-                    .to_string()
-                    .contains("仍有物料"));
+                assert!(
+                    d.reading.as_ref().unwrap().status.contains("暂停"),
+                    "Invalid inventory did not pause the device"
+                );
+                assert!(
+                    w.apply_equipment_command(1, remove())
+                        .unwrap_err()
+                        .to_string()
+                        .contains("仍有物料"),
+                    "Missing residual material warning"
+                );
                 assert_eq!(w.terrain.equipment[&1].utility, stock);
                 assert!(w.players[&1].inventory.slots[0].is_none());
                 w.terrain.equipment.get_mut(&1).unwrap().utility = kind.initial_utility();
@@ -2215,22 +2237,27 @@ mod tests {
             *revision += 1;
         }
         let bag = w.players[&1].inventory.clone();
-        assert!(w
-            .apply_equipment_command(1, stale)
-            .unwrap_err()
-            .to_string()
-            .contains("已变化"));
+        assert!(
+            w.apply_equipment_command(1, stale)
+                .unwrap_err()
+                .to_string()
+                .contains("已变化"),
+            "Missing stale revision warning"
+        );
         assert_eq!(w.players[&1].inventory, bag);
         let old_position = w.players[&1].body.position;
         w.chat(1, "/tp 0 81 16".into()).unwrap();
         w.finish_travel();
         assert_eq!(w.players[&1].body.position, old_position);
-        assert!(w.players[&1]
-            .command_log
-            .last()
-            .unwrap()
-            .text
-            .contains("占用"));
+        assert!(
+            w.players[&1]
+                .command_log
+                .last()
+                .unwrap()
+                .text
+                .contains("占用"),
+            "Missing occupied teleport warning"
+        );
         let p = w.players.get_mut(&1).unwrap();
         p.inventory.selected = 2;
         p.inventory.slots[2] = Some(InventoryEntry {
@@ -2437,7 +2464,10 @@ mod tests {
             };
             assert!(w.apply_industry_result(w.industry_revision, Ok(step)));
             let mut actual = w.terrain.equipment[&1].clone();
-            assert!(actual.reading.take().unwrap().status.contains("暂停"));
+            assert!(
+                actual.reading.take().unwrap().status.contains("暂停"),
+                "Invalid tank result did not pause the device"
+            );
             actual.reading = before.reading.clone();
             assert_eq!(actual, before);
             assert_eq!(w.industry_ledger, ledger);

@@ -86,7 +86,10 @@ fn first_step_books_rounded_fuel_and_exact_work_once_and_reopens() {
     assert_stock(&w, 7, 1_000_000 - FIRST_MJ);
     assert_stock(&w, 8, 1234);
     for id in [9, 10] {
-        assert!(status(&w, id).contains("保留单机诊断"));
+        assert!(
+            status(&w, id).contains("保留单机诊断"),
+            "Missing retained pump diagnostic"
+        );
     }
     let total = |f: fn(&Equipment) -> f64| w.terrain.equipment.values().map(f).sum::<f64>();
     let ledger = &w.industry_ledger;
@@ -225,14 +228,20 @@ fn same_grid_reversed_batch_uses_stable_priority_and_one_step_cap() {
     assert_stock(&w, 7, 1_200_000);
     assert_eq!(status(&w, 2), "flowing");
     assert_eq!(status(&w, 12), "flowing");
-    assert!(status(&w, 22).contains("供电不足"));
+    assert!(
+        status(&w, 22).contains("供电不足"),
+        "Missing grid power shortage"
+    );
     assert_eq!(w.terrain.equipment[&21].contents, before.contents);
     println!("two groups spent 800000 mJ, third held, 1200000 mJ in stock");
     // A failed earlier group leaves allowance for later groups in this batch.
     let mut out: Vec<_> = next.into_iter().map(Input::solve).collect();
     out[0].result.as_mut().unwrap().devices[0].internal_energy_j += 1e5;
     rt.advance_online(&mut w, out);
-    assert!(status(&w, 2).contains("守恒"));
+    assert!(
+        status(&w, 2).contains("守恒"),
+        "Missing conservation message"
+    );
     assert_eq!(status(&w, 22), "flowing");
     assert_stock(&w, 7, 1_200_000 - 400_000 - FIRST_MJ);
 }

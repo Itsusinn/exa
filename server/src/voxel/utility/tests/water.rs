@@ -28,7 +28,10 @@ fn exact_residual_drain_accounts_for_gravity_and_never_grants_drinks() {
     w.terrain.equipment.insert(2, neighbor.clone());
     w.next_equipment_id = 3;
     remove(&mut w);
-    assert!(w.players[&1].container_error.contains("物料"));
+    assert!(
+        w.players[&1].container_error.contains("物料"),
+        "Missing material warning on drain"
+    );
     let before = w.players[&1].inventory.clone();
     let tank = &w.terrain.equipment[&1];
     let moles = tank.contents[0].moles;

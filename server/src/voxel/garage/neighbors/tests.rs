@@ -32,7 +32,10 @@ fn garage_puts_the_operator_back_after_aiming() {
             .view(&w.terrain)
             .resolve_vehicle(feet, &req, Some((target(&w, id), pose)))
             .unwrap();
-        assert_eq!(w.resolve_garage(&req), Err("车身被阻挡或支承不足。"));
+        assert!(
+            w.resolve_garage(&req) == Err("车身被阻挡或支承不足。"),
+            "Wrong garage clearance error"
+        );
     }
     let update = request(
         &w,
@@ -157,7 +160,10 @@ fn world_edges_keep_both_boxes_and_invalid_origins_never_scan() {
     let id = car(&mut w, CAR);
     w.frontier.roster = None;
     let req = request(&w, VehicleAction::Inspect { id: id.get() });
-    assert_eq!(w.resolve_garage(&req), Err("居民状态不可用。"));
+    assert!(
+        w.resolve_garage(&req) == Err("居民状态不可用。"),
+        "Wrong unavailable resident error"
+    );
     w.vehicle_command(1, req);
     assert!(!w.vehicle_result(1).unwrap().success);
     assert_eq!(w.npcs.visits(), visits);

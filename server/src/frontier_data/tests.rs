@@ -324,7 +324,10 @@ fn sandbox_allows_damaged_vehicles_with_sparse_tools_and_legacy_keys() {
     let v = world.fleet.get(id).unwrap();
     assert_eq!(v.driver, None);
     assert_eq!(v.state.speed_mm_s(), 0);
-    assert_eq!(v.cargo[0].as_ref().unwrap().item_id, "legacy:旧零件");
+    assert!(
+        v.cargo[0].as_ref().unwrap().item_id == "legacy:旧零件",
+        "Legacy cargo identifier changed"
+    );
     assert_eq!(world.fleet.snapshot(), d.fleet);
     let plank = u128::from(fuel_millijoules("exa:plank").unwrap());
     assert_eq!(world.energy.loaded_mj(), 2 * plank);

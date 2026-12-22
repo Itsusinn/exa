@@ -159,7 +159,7 @@ fn run(w: &mut VoxelWorld, req: Request, success: bool) {
     let r = w.community_receipt(id).unwrap();
     r.validate().unwrap();
     assert!(r.matches(&req));
-    assert_eq!(r.success, success, "{req:?} -> {r:?}");
+    assert_eq!(r.success, success, "Unexpected dialogue request outcome");
     let changed = success && !matches!(req.action, Action::View { .. } | Action::Close { .. });
     assert_eq!(w.take_survival_dirty(), changed);
     if !changed || matches!(req.action, Action::Accept { .. }) {

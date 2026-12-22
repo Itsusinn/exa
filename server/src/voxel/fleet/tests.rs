@@ -263,7 +263,10 @@ fn broken_box_keeps_slots_and_only_allows_retrieval() {
         },
     )
     .unwrap();
-    assert_eq!(got.withdrawn, Some(stack("legacy:旧零件", 3)));
+    assert!(
+        got.withdrawn == Some(stack("legacy:旧零件", 3)),
+        "Wrong legacy cargo withdrawal"
+    );
     let got = change(
         &mut fleet,
         &map,
@@ -277,7 +280,10 @@ fn broken_box_keeps_slots_and_only_allows_retrieval() {
     assert_eq!(got.withdrawn, Some(tool(9)));
     assert_eq!(fleet.tool_owner(&[9; 16]), None);
     let slots = &fleet.get(id).unwrap().cargo;
-    assert_eq!(slots[0], Some(stack("legacy:旧零件", 4)));
+    assert!(
+        slots[0] == Some(stack("legacy:旧零件", 4)),
+        "Wrong remaining legacy cargo"
+    );
     assert_eq!(slots[4], Some(stack("exa:unknown_old", 2)));
     assert!(slots[8].is_none());
 }

@@ -72,11 +72,14 @@ fn send(w: &mut VoxelWorld, r: UtilityRequest, success: bool) -> UtilityResult {
     w.equipment_command(r.player_id, EquipmentCommand::Utility(r));
     assert_eq!(w.take_survival_dirty(), success);
     let p = &w.players[&r.player_id];
-    assert_eq!(p.container_error, container_error);
+    assert!(
+        p.container_error == container_error,
+        "Wrong container feedback"
+    );
     let reply = w.survival_view(p).unwrap().utility.unwrap();
     assert_eq!(reply.request_id, r.request_id);
     assert_eq!(reply.id, if r.id > i64::MAX as u64 { 0 } else { r.id });
-    assert_eq!(reply.success, success, "{r:?} {reply:?}");
+    assert_eq!(reply.success, success, "Unexpected utility request outcome");
     assert!(!reply.message.is_empty() && reply.message.len() <= UTILITY_MESSAGE_BYTES);
     if success {
         assert_eq!(w.industry_revision, before.2 + 1);
@@ -156,7 +159,10 @@ fn switches_are_independent_of_resources_and_invalidate_old_results() {
         });
         let revision = w.industry_revision;
         let bag = w.players[&1].inventory.clone();
-        assert!(act(&mut w, ON, true).message.contains("开关"));
+        assert!(
+            act(&mut w, ON, true).message.contains("开关"),
+            "Missing switch restriction"
+        );
         assert!(!w.apply_industry_result(revision, Err("stale".into())));
         assert!(w.terrain.equipment[&1].enabled);
         assert!(w.terrain.equipment[&1].reading.is_none());
@@ -225,7 +231,10 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
     act(&mut w, SetEnabled { enabled: false }, true);
     w.tick += 6;
     remove(&mut w);
-    assert!(w.players[&1].container_error.contains("物料"));
+    assert!(
+        w.players[&1].container_error.contains("物料"),
+        "Missing material warning on fuel load"
+    );
     act(
         &mut w,
         DiscardFuel {
@@ -263,7 +272,10 @@ fn collect_uses_current_production_and_requires_full_batch_space() {
         false,
     );
     remove(&mut w);
-    assert!(w.players[&1].container_error.contains("物料"));
+    assert!(
+        w.players[&1].container_error.contains("物料"),
+        "Missing material warning on collection"
+    );
     w.players.get_mut(&1).unwrap().inventory.slots[2] = None;
     let r = request(&w, 1, collect(64));
     produce(&mut w, 64);
@@ -286,7 +298,10 @@ fn two_profiles_race_one_revision_with_private_sticky_receipts() {
     let b = request(&w, 2, collect(4));
     let first = send(&mut w, a, true);
     assert!(w.survival_view(&w.players[&2]).unwrap().utility.is_none());
-    assert!(send(&mut w, b, false).message.contains("变化"));
+    assert!(
+        send(&mut w, b, false).message.contains("变化"),
+        "Missing conflicting revision warning"
+    );
     w.tick += 6;
     let before = facts(&w, 1);
     let mut reuse = request(&w, 1, ON);

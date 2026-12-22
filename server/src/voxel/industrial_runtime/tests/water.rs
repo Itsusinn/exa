@@ -166,12 +166,18 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
         if before[0] <= process::TANK_AREA_M2 * 500. {
             assert_eq!((now.pump_mj, now.produced), (0, 0));
             assert_eq!(liters(&w, 5), 0.);
-            assert!(status(&w, PURIFIER).contains("原水不足"));
+            assert!(
+                status(&w, PURIFIER).contains("原水不足"),
+                "Missing raw water shortage"
+            );
         } else {
             pumped += 1;
             assert!(now.pump_mj > old.pump_mj);
             assert_eq!(now.produced, old.produced + 1);
-            assert_eq!(status(&w, PURIFIER), "净水中");
+            assert!(
+                status(&w, PURIFIER) == "净水中",
+                "Expected active purification"
+            );
             for id in [1, 2, 3, 4, 5] {
                 assert_eq!(status(&w, id), "flowing");
             }
@@ -226,7 +232,10 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
         loaded.industry_ledger.utility.pump_mj,
         ledger.utility.pump_mj
     );
-    assert!(status(&loaded, PURIFIER).contains("库存已满"));
+    assert!(
+        status(&loaded, PURIFIER).contains("库存已满"),
+        "Missing full stock status after reload"
+    );
     rt.advance_online(&mut loaded, vec![solve_loop(next)]);
     assert!(loaded.industry_ledger.utility.pump_mj > ledger.utility.pump_mj);
     assert_eq!(loaded.industry_ledger.utility.produced, 64);
@@ -263,7 +272,7 @@ fn pump_then_intake_then_purifiers_share_one_step_limit_and_retry() {
         Some(DrinkingWater(1))
     );
     assert_eq!(w.terrain.equipment[&9].utility, Some(DrinkingWater(0)));
-    assert!(status(&w, 9).contains("供电不足"));
+    assert!(status(&w, 9).contains("供电不足"), "Missing power shortage");
     assert_eq!(
         w.terrain.equipment[&GEN].utility,
         Some(Fuel(2_500_000 - u.pump_mj))
@@ -295,8 +304,11 @@ fn exact_budget_and_one_mj_short_retry_on_an_idle_group_with_shared_tank() {
     let work = rt.advance_online(&mut w, vec![]);
     assert_eq!(work.len(), 1);
     assert_eq!(w.terrain.equipment[&GEN].utility, Some(Fuel(299_999)));
-    assert_eq!(status(&w, INTAKE), "取水中");
-    assert!(status(&w, PURIFIER).contains("供电不足"));
+    assert!(status(&w, INTAKE) == "取水中", "Expected active intake");
+    assert!(
+        status(&w, PURIFIER).contains("供电不足"),
+        "Missing purifier power shortage"
+    );
     assert_eq!(liters(&w, 1), 10.);
     enable(&mut w, INTAKE, false);
     unchanged(&mut w, &mut rt, PURIFIER, "供电不足");
@@ -320,17 +332,26 @@ fn earlier_purifier_cannot_use_a_later_fill_or_block_a_cheaper_intake_on_failure
     w.terrain.equipment.remove(&PURIFIER);
     add(&mut w, 2, WaterPurifier, 28, 39);
     let work = rt.advance_online(&mut w, vec![]);
-    assert!(status(&w, 2).contains("原水不足"));
+    assert!(
+        status(&w, 2).contains("原水不足"),
+        "Missing raw water shortage"
+    );
     assert_eq!(liters(&w, 1), 10.);
     let work = rt.advance_online(&mut w, work.into_iter().map(Input::solve).collect());
-    assert!(status(&w, 2).contains("供电不足"));
+    assert!(
+        status(&w, 2).contains("供电不足"),
+        "Missing purifier power shortage"
+    );
     assert_eq!(liters(&w, 1), 20.);
     assert_eq!(w.terrain.equipment[&GEN].utility, Some(Fuel(0)));
     assert_eq!(w.industry_ledger.utility.produced, 0);
     fuel(&mut w, 300_000);
     rt.advance_online(&mut w, work.into_iter().map(Input::solve).collect());
     assert_eq!(w.terrain.equipment[&2].utility, Some(DrinkingWater(1)));
-    assert!(status(&w, INTAKE).contains("供电不足"));
+    assert!(
+        status(&w, INTAKE).contains("供电不足"),
+        "Missing intake power shortage"
+    );
     assert!((liters(&w, 1) - 19.5).abs() < 1e-12);
     audit(&w);
 }
@@ -467,7 +488,10 @@ fn invalid_grid_has_no_free_fallback_and_stopped_devices_preserve_diagnostics() 
     w.terrain.equipment.get_mut(&27).unwrap().origin = [27, 7, 38];
     enable(&mut w, INTAKE, false);
     enable(&mut w, PURIFIER, false);
-    assert!(w.pause_group(&[INTAKE, PURIFIER], "停机保留"));
+    assert!(
+        w.pause_group(&[INTAKE, PURIFIER], "停机保留"),
+        "Group did not enter the preserved pause state"
+    );
     let facts = w.terrain.equipment.clone();
     let ledger = w.industry_ledger.clone();
     rt.advance_online(&mut w, vec![]);

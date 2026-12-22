@@ -104,7 +104,10 @@ fn seated_unit_request_is_cached_across_exit_then_new_control_and_thermal_succee
             "driver enabled a visible unit"
         );
     });
-    assert_eq!(w.players[&1].container_error, DENIED);
+    assert!(
+        w.players[&1].container_error == DENIED,
+        "Wrong seated action rejection"
+    );
     assert_eq!(w.industry_revision, 0);
     assert_eq!(w.players[&1].edit_after, 0);
     let cached = Some((unit(2, true), Some(DENIED.to_owned())));

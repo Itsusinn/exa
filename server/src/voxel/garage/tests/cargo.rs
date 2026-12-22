@@ -207,7 +207,10 @@ fn fleet_veto_keeps_generated_tool_unregistered_even_after_replay() {
     let failed = operate(&mut w, 1, deposit(19, 3, 1), false);
     let reply = w.vehicle_result(1).unwrap().clone();
     assert_eq!(reply.id, Some(1));
-    assert_eq!(reply.message, "车身被阻挡或支承不足，更新失败。");
+    assert!(
+        reply.message == "车身被阻挡或支承不足，更新失败。",
+        "Wrong blocked vehicle update error"
+    );
     assert_eq!(w.players[&1].edit_after, deadline);
     assert!(!w.restored_instances.contains(&uuid));
     assert!(!w.survival_dirty);

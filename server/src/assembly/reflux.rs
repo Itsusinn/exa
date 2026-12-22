@@ -326,7 +326,10 @@ mod tests {
             assert_eq!(report.lines[2].tank_id, Some(4));
             assert_eq!(report.lines[5].tank_id, Some(6));
             assert_eq!(report.lines[8].tank_id, Some(8));
-            assert!(report.message.contains("公用工程口未检查"));
+            assert!(
+                report.message.contains("公用工程口未检查"),
+                "Missing unchecked utility port disclaimer"
+            );
         }
     }
 
@@ -343,7 +346,10 @@ mod tests {
         }
         let mut changed = initial.clone();
         changed.get_mut(&12).unwrap().pump_reversed = true;
-        assert!(inspect(&changed, 1, 1).lines[3].message.contains("方向"));
+        assert!(
+            inspect(&changed, 1, 1).lines[3].message.contains("方向"),
+            "Missing reversed component warning"
+        );
         let mut changed = initial.clone();
         changed.get_mut(&6).unwrap().kind = EquipmentKind::Tank;
         assert!(!inspect(&changed, 1, 1).lines[5].valid);
@@ -360,7 +366,10 @@ mod tests {
         changed.insert(extra.id, extra);
         let report = inspect(&changed, 1, 1);
         assert!(!report.lines[5].valid);
-        assert!(report.lines[5].message.contains("额外线路"));
+        assert!(
+            report.lines[5].message.contains("额外线路"),
+            "Missing extra circuit warning"
+        );
         // Utility connections are visible geometry but not claimed as process validation.
         let mut changed = initial;
         let utility = super::super::tests::device(999, EquipmentKind::Pipe, [5, 16, 2]);

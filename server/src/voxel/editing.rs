@@ -263,11 +263,13 @@ mod tests {
         w.tick += 6;
         let original = w.players[&1].inventory.clone();
         w.spawn_test_npc(1, [10.5, 1., 8.1]);
-        assert!(w
-            .apply_block_edit(1, command(&w, true))
-            .unwrap_err()
-            .to_string()
-            .contains("角色身体"));
+        assert!(
+            w.apply_block_edit(1, command(&w, true))
+                .unwrap_err()
+                .to_string()
+                .contains("角色身体"),
+            "Missing actor obstruction warning"
+        );
         assert_eq!(w.players[&1].inventory, original);
         assert_eq!(w.terrain.get([10, 2, 7]), AIR);
     }
@@ -287,7 +289,10 @@ mod tests {
         assert_eq!(w.players[&1].recovery.fatigue(), 3);
         w.players.get_mut(&1).unwrap().start_rest(2).unwrap();
         w.edit_block(1, mine);
-        assert_eq!(w.players[&1].container_error, "操作过快，请稍后重试。");
+        assert!(
+            w.players[&1].container_error == "操作过快，请稍后重试。",
+            "Wrong edit cooldown error"
+        );
         assert!(w.players[&1].rest.is_none());
         assert_eq!(w.players[&1].recovery.fatigue(), 3);
         w.tick += 6;
@@ -614,7 +619,10 @@ mod tests {
                 deposit: true,
             },
         );
-        assert!(w.players[&2].container_error.contains("变化"));
+        assert!(
+            w.players[&2].container_error.contains("变化"),
+            "Missing storage replacement warning"
+        );
         assert_eq!(w.players[&2].inventory, before);
         assert!(w.containers[&pos].items.is_empty());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");

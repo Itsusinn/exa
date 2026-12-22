@@ -109,7 +109,7 @@ fn assembly_replays_rejection_and_visible_report_then_invalidates_on_structure()
     let rejected = check(&mut w, 1);
     assert_eq!(receipt(), rejected);
     assert_eq!(rejected.status, AssemblyStatus::Rejected);
-    assert_eq!(rejected.message, HIDDEN);
+    assert!(rejected.message == HIDDEN, "Wrong obstruction response");
     w.frontier.fleet.recover(frame, 1).unwrap();
     w.tick += 15;
     assert_eq!(check(&mut w, 1), rejected);
@@ -150,9 +150,9 @@ fn exchange(w: &mut VoxelWorld, text: &str, reason: &str) {
     assert_eq!(w.players[&1].command_after, w.tick + 15);
     w.frontier.fleet.recover(frame, 1).unwrap();
     no_commit(w, |w| w.player_command(1, text));
-    assert_eq!(
-        w.players[&1].command_log.last().unwrap().text,
-        "指令操作过快，请稍后重试。"
+    assert!(
+        w.players[&1].command_log.last().unwrap().text == "指令操作过快，请稍后重试。",
+        "Wrong command cooldown feedback"
     );
     w.tick += 15;
     w.player_command(1, text);

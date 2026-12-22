@@ -512,7 +512,10 @@ mod tests {
         assert_eq!(w.industry_revision, revision + 1);
         for id in ids {
             let mut actual = w.terrain.equipment[&id].clone();
-            assert!(actual.reading.take().unwrap().status.contains("暂停"));
+            assert!(
+                actual.reading.take().unwrap().status.contains("暂停"),
+                "Missing paused device diagnostic"
+            );
             actual.reading = before[&id].reading.clone();
             assert_eq!(actual, before[&id]);
         }

@@ -346,11 +346,13 @@ mod tests {
             "/industry charge 1 1 1 300",
             "/industry drain 1",
         ] {
-            assert!(w
-                .execute_command(1, command)
-                .unwrap_err()
-                .to_string()
-                .contains("生存模式"));
+            assert!(
+                w.execute_command(1, command)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("生存模式"),
+                "Missing survival command restriction"
+            );
         }
         assert!(!w.players[&1].flying);
         assert!(w.players[&1].inventory.is_empty());
@@ -393,11 +395,13 @@ mod tests {
         w.spawn_test_npc(1, spawn);
         assert_ne!(w.spawn_position(1), Some(spawn));
         w.spawn_test_npc(2, [32.1, 90., 32.]);
-        assert!(w
-            .execute_command(1, "/tp 31.9 90 32")
-            .unwrap_err()
-            .to_string()
-            .contains("角色占用"));
+        assert!(
+            w.execute_command(1, "/tp 31.9 90 32")
+                .unwrap_err()
+                .to_string()
+                .contains("角色占用"),
+            "Missing occupied teleport warning"
+        );
     }
 
     #[test]
@@ -417,12 +421,15 @@ mod tests {
             if w.execute_command(1, &text).is_ok() {
                 assert!(w.players[&1].teleport.is_some());
                 w.finish_travel();
-                assert!(w.players[&1]
-                    .command_log
-                    .last()
-                    .unwrap()
-                    .text
-                    .contains("占用"));
+                assert!(
+                    w.players[&1]
+                        .command_log
+                        .last()
+                        .unwrap()
+                        .text
+                        .contains("占用"),
+                    "Missing obstruction in command log"
+                );
             }
             assert_eq!(w.players[&1].body, original);
         }
@@ -467,7 +474,10 @@ mod tests {
         assert!(p.container_error.is_empty());
         assert_eq!(p.inputs.last_seq, 0);
         assert_eq!(p.inputs.inbox.len(), 1);
-        assert!(p.command_log.last().unwrap().text.contains("已返回出生点"));
+        assert!(
+            p.command_log.last().unwrap().text.contains("已返回出生点"),
+            "Missing return to spawn acknowledgement"
+        );
         assert!(w.player_log(&w.players[&2]).is_empty());
         w.tick();
         assert_eq!(w.players[&1].inputs.last_seq, 1);
@@ -481,11 +491,13 @@ mod tests {
         let original = w.players[&1].body;
         w.tick += 15;
         w.players.get_mut(&1).unwrap().hp = 0;
-        assert!(w
-            .execute_command(1, "/spawn")
-            .unwrap_err()
-            .to_string()
-            .contains("复活"));
+        assert!(
+            w.execute_command(1, "/spawn")
+                .unwrap_err()
+                .to_string()
+                .contains("复活"),
+            "Missing respawn requirement"
+        );
         assert_eq!(w.players[&1].body, original);
         w.players.get_mut(&1).unwrap().hp = 100;
         for p in w.spawn_sites.clone() {
@@ -494,17 +506,21 @@ mod tests {
                 STONE,
             );
         }
-        assert!(w
-            .execute_command(1, "/spawn")
-            .unwrap_err()
-            .to_string()
-            .contains("没有可用的出生点"));
+        assert!(
+            w.execute_command(1, "/spawn")
+                .unwrap_err()
+                .to_string()
+                .contains("没有可用的出生点"),
+            "Missing unavailable spawn warning"
+        );
         assert_eq!(w.players[&1].body, original);
-        assert!(w
-            .execute_command(1, "/spawn")
-            .unwrap_err()
-            .to_string()
-            .contains("过快"));
+        assert!(
+            w.execute_command(1, "/spawn")
+                .unwrap_err()
+                .to_string()
+                .contains("过快"),
+            "Missing spawn cooldown warning"
+        );
     }
 
     #[test]
@@ -513,10 +529,12 @@ mod tests {
         let (tx, _other_rx) = mpsc::channel(64);
         w.register_player(2, tx).unwrap();
         w.chat(1, "/unknown".into()).unwrap();
-        assert!(w
-            .player_log(&w.players[&1])
-            .iter()
-            .any(|e| e.text.contains("未知指令")));
+        assert!(
+            w.player_log(&w.players[&1])
+                .iter()
+                .any(|e| e.text.contains("未知指令")),
+            "Missing unknown command feedback"
+        );
         assert!(w.player_log(&w.players[&2]).is_empty());
         w.chat(1, "hello".into()).unwrap();
         assert!(w

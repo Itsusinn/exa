@@ -466,7 +466,10 @@ mod tests {
         w.pipe_command(1, cmd);
         let reply = w.players[&1].pipe_reply.as_ref().unwrap();
         assert_eq!(reply.stage, PipeRouteStage::Rejected);
-        assert!(reply.message.contains("角色身体"));
+        assert!(
+            reply.message.contains("角色身体"),
+            "Missing route obstruction warning"
+        );
         assert_eq!(w.players[&1].inventory, before);
         assert_eq!(w.next_equipment_id, 3);
         assert_eq!(w.terrain.equipment.len(), 2);
@@ -771,12 +774,15 @@ mod tests {
         w.players.get_mut(&2).unwrap().body.position = [1.5, 82.0, 0.5];
         let cmd = lay(&mut w, start, 3);
         w.pipe_command(1, cmd.clone());
-        assert!(w.players[&1]
-            .pipe_reply
-            .as_ref()
-            .unwrap()
-            .message
-            .contains("角色"));
+        assert!(
+            w.players[&1]
+                .pipe_reply
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("角色"),
+            "Missing actor obstruction warning"
+        );
         w.players.get_mut(&2).unwrap().body.position = [5.5, 82.0, 0.5];
         w.pipe_command(1, cmd);
         assert_eq!(w.players[&1].inventory, bag);

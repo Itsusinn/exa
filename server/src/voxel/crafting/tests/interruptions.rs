@@ -199,9 +199,9 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
         assert_eq!(w.survival_dirty, success);
         assert!(w.items.is_empty());
         if case == "transfer" {
-            assert_eq!(
-                submit(&mut w, start(PLANKS, None)).message,
-                "随身材料不足。"
+            assert!(
+                submit(&mut w, start(PLANKS, None)).message == "随身材料不足。",
+                "Wrong material shortage at craft start"
             );
             assert_eq!(w.containers[&chest].items, vec![stack(WOOD_ID, 1)]);
         }
@@ -252,14 +252,20 @@ fn crafting_and_recovery_actions_are_mutually_exclusive_both_ways() {
         assert!(recovering(&w));
         let denied = submit(&mut w, start(PLANKS, None));
         assert_eq!(denied.status, CraftStatus::Rejected);
-        assert!(denied.message.contains("短休或包扎"));
+        assert!(
+            denied.message.contains("短休或包扎"),
+            "Missing recovery conflict"
+        );
         assert!(recovering(&w) && w.craft_view(1).unwrap().active.is_none());
         needs(&mut w, 2, Some(1));
         assert!(!recovering(&w));
         let action = begin(&mut w, PLANKS, None);
         needs(&mut w, 3, None);
         assert!(!recovering(&w));
-        assert!(w.players[&1].needs_reply.1.contains("制作期间"));
+        assert!(
+            w.players[&1].needs_reply.1.contains("制作期间"),
+            "Missing crafting conflict"
+        );
         advance(&mut w, &mut rx, 1);
         assert_eq!(
             w.craft_view(1).unwrap().active.unwrap().remaining_ticks,

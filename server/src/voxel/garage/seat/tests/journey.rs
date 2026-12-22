@@ -102,7 +102,10 @@ fn live_board_blocks_spawn_claim_and_reachable_chest_until_leave() {
     w.needs_request(1, claim.clone());
     w.container_command(1, open.clone());
     assert!(w.players[&1].open_container.is_none());
-    assert!(w.players[&1].container_error.contains("先下车"));
+    assert!(
+        w.players[&1].container_error.contains("先下车"),
+        "Missing dismount requirement in container"
+    );
     w.container_command(1, deposit.clone());
     let p = &w.players[&1];
     assert_eq!(p.body, first.body);
@@ -119,11 +122,20 @@ fn live_board_blocks_spawn_claim_and_reachable_chest_until_leave() {
     assert!(car(&w).state.speed_mm_s() > state.speed_mm_s());
     assert_ne!(moving.body.position, first.body.position);
     assert_eq!(moving.body.position, car(&w).state.pose.driver_feet());
-    assert!(moving.log.last().unwrap().text.contains("先下车"));
+    assert!(
+        moving.log.last().unwrap().text.contains("先下车"),
+        "Missing dismount requirement in log"
+    );
     let denied = moving.survival.unwrap().needs;
     assert_eq!((denied.request_id, denied.claim_in), (1, 0));
-    assert!(denied.feedback.contains("先下车"));
-    assert!(moving.container.is_none() && moving.container_error.contains("先下车"));
+    assert!(
+        denied.feedback.contains("先下车"),
+        "Missing dismount requirement in feedback"
+    );
+    assert!(
+        moving.container.is_none() && moving.container_error.contains("先下车"),
+        "Chest remained open or omitted the dismount warning"
+    );
     assert_eq!(moving.inventory, first.inventory);
     assert_eq!(w.vehicle_result(1).unwrap().request_id, enter.request_id);
 

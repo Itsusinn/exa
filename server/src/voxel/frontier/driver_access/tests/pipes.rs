@@ -73,10 +73,13 @@ fn attempt(
 ) -> PipeRouteReply {
     unchanged(w, |w| w.equipment_command(1, cmd));
     let r = receive(rx);
-    assert_eq!(r.stage, expected, "{r:?}");
+    assert_eq!(r.stage, expected, "Wrong route stage");
     assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&r));
     assert_eq!(w.players[&1].pipe_start(), r.anchor);
-    assert_eq!(w.players[&1].container_error, r.message);
+    assert!(
+        w.players[&1].container_error == r.message,
+        "Wrong seated action rejection"
+    );
     r
 }
 
@@ -91,7 +94,7 @@ fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay(
     assert!(w.players[&1].pipe_reply.is_none() && rx.try_recv().is_err());
     let begin = command(&w, 1, START);
     let first = attempt(&mut w, &mut rx, begin.clone(), Rejected);
-    assert_eq!(first.message, DENIED);
+    assert!(first.message == DENIED, "Wrong seated action rejection");
     assert!(first.anchor.is_none());
     w.players.get_mut(&1).unwrap().cancel_rest(1).unwrap();
     leave(&mut w, car, AISLE);
@@ -106,7 +109,7 @@ fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay(
     p.start_rest(2).unwrap();
     let lay = command(&w, 3, END);
     let denied = attempt(&mut w, &mut rx, lay.clone(), Rejected);
-    assert_eq!(denied.message, DENIED);
+    assert!(denied.message == DENIED, "Wrong seated action rejection");
     assert_eq!(denied.anchor, Some(START));
     let old = command(&w, 2, START);
     unchanged(&mut w, |w| w.equipment_command(1, old));
@@ -115,7 +118,10 @@ fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay(
         (stale.request_id, stale.stage, stale.anchor),
         (2, Rejected, Some(START))
     );
-    assert_eq!(stale.message, "铺管请求已过期。");
+    assert!(
+        stale.message == "铺管请求已过期。",
+        "Wrong stale pipe request error"
+    );
     assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&denied));
     w.players.get_mut(&1).unwrap().cancel_rest(2).unwrap();
     leave(&mut w, car, AISLE);
@@ -171,7 +177,7 @@ fn denied_begin_does_not_expire_a_peers_anchor_or_send_them_feedback() {
     w.players.get_mut(&2).unwrap().body.position = [30., 15., 1.5];
     let begin = command(&w, 1, START);
     let r = attempt(&mut w, &mut rx, begin, Rejected);
-    assert_eq!(r.message, DENIED);
+    assert!(r.message == DENIED, "Wrong seated action rejection");
     assert!(peer.try_recv().is_err());
     w.expire_pipe_starts();
     assert_eq!(receive(&mut peer).stage, Cancelled);

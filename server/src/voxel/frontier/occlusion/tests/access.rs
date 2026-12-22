@@ -40,7 +40,10 @@ fn transfer(w: &VoxelWorld, deposit: bool) -> ContainerCommand {
 
 fn rejected(w: &mut VoxelWorld, request: ContainerCommand, error: &str) {
     unchanged(w, |w| w.container_command(1, request));
-    assert_eq!(w.players[&1].container_error, error);
+    assert!(
+        w.players[&1].container_error == error,
+        "Wrong obstruction response"
+    );
 }
 
 #[test]
@@ -122,7 +125,10 @@ fn first_obstructed_tick_closes_before_the_world_snapshot() {
     let id = barrier(&mut w);
     let closed = frame(&mut w, &mut rx);
     assert!(closed.container.is_none());
-    assert_eq!(closed.container_error, "距离箱子过远或被遮挡，已关闭。");
+    assert!(
+        closed.container_error == "距离箱子过远或被遮挡，已关闭。",
+        "Wrong forced container close feedback"
+    );
     assert_eq!(closed.inventory, visible.inventory);
     assert!(w.players[&1].open_container.is_none());
     assert_eq!(w.containers[&CHEST_CELL], chest);

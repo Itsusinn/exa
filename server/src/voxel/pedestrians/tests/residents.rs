@@ -109,10 +109,12 @@ fn survival_spawn_cannot_land_inside_a_resident() {
     w.player_command(1, "/spawn");
     let p = &w.players[&1];
     assert_eq!(p.body.position, START);
-    assert!(p
-        .command_log
-        .last()
-        .unwrap()
-        .text
-        .contains("没有可用的出生点"));
+    assert!(
+        p.command_log
+            .last()
+            .unwrap()
+            .text
+            .contains("没有可用的出生点"),
+        "Missing unavailable spawn warning"
+    );
 }

@@ -71,7 +71,10 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
             "driver spent wood loading a visible generator"
         );
     });
-    assert_eq!(w.players[&1].container_error, "保留背包反馈");
+    assert!(
+        w.players[&1].container_error == "保留背包反馈",
+        "Inventory feedback was overwritten"
+    );
     assert_eq!(
         w.terrain.equipment[&1].utility,
         Some(UtilityInventory::Fuel(0))
@@ -82,7 +85,7 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
     let denial = reply(&w, 1).unwrap();
     assert_eq!((denial.request_id, denial.id), (3, 1));
     assert!(!denial.success);
-    assert_eq!(denial.message, DENIED);
+    assert!(denial.message == DENIED, "Wrong seated action rejection");
     assert!(reply(&w, 2).is_none());
     assert!(peer.try_recv().is_err() && rx.try_recv().is_err());
     leave(&mut w, car, WALK);
@@ -99,7 +102,10 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
     let fresh = request(&w, 4, LOAD);
     commit(&mut w, EquipmentCommand::Utility(fresh));
     assert!(reply(&w, 1).unwrap().success);
-    assert_eq!(w.players[&1].container_error, "保留背包反馈");
+    assert!(
+        w.players[&1].container_error == "保留背包反馈",
+        "Replay changed inventory feedback"
+    );
     assert_eq!(
         w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
         1
@@ -129,7 +135,7 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
         let result = reply(&w, 1).unwrap();
         assert_eq!(result.request_id, ticket);
         assert!(!result.success);
-        assert_eq!(result.message, DENIED);
+        assert!(result.message == DENIED, "Wrong seated action rejection");
     }
     leave(&mut w, car, WALK);
     let discard = request(
@@ -178,7 +184,7 @@ fn neither_drinking_water_nor_raw_water_moves_until_a_fresh_request_on_foot() {
         });
         let result = reply(&w, 1).unwrap();
         assert!(!result.success);
-        assert_eq!(result.message, DENIED);
+        assert!(result.message == DENIED, "Wrong seated action rejection");
         leave(&mut w, car, WALK);
         unchanged(&mut w, |w| {
             w.equipment_command(1, EquipmentCommand::Utility(command))
