@@ -283,6 +283,10 @@ impl Graphics {
         };
         // Prefer the world camera during pause and settings. Release menu shadow, reflection and multisample attachments on entry.
         let mut industrial = None;
+        let fxaa = overlay.file.values.quality().antialiasing
+            == exa_native_client::settings::Antialiasing::Fxaa;
+        self.renderer
+            .set_fxaa((camera.is_some() && fxaa).then_some(size))?;
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
             let depth = self.depth.as_ref().context("Missing depth attachment")?;

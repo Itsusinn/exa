@@ -8,6 +8,7 @@ use wgpu::{self as w, BufferUsages as B};
 mod actors;
 mod equipment;
 mod foliage;
+mod fxaa;
 #[cfg(test)]
 mod horizon;
 mod items;
@@ -71,6 +72,7 @@ struct Objects {
 pub struct Renderer {
     figures: actors::Figures,
     foliage: foliage::Foliage,
+    fxaa: Option<fxaa::Fxaa>,
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
@@ -135,6 +137,7 @@ impl Renderer {
             pipelines,
             figures,
             foliage: foliage::Foliage::new(device),
+            fxaa: None,
             material: material::State::default(),
             items,
             format,
@@ -167,6 +170,7 @@ impl Renderer {
     /// Call before device disposal, controller changes or resource rebuilds. Disconnect uses normal update.
     pub fn reset(&mut self, game: &mut Controller) {
         self.clear_actors();
+        self.fxaa = None;
         self.foliage.clear();
         self.items.clear();
         if let Some(state) = &mut self.equipment {

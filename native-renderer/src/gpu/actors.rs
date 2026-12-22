@@ -415,6 +415,16 @@ impl Renderer {
             !view.equipment || self.equipment.is_some(),
             "industrial parts not installed"
         );
+        let target = match &self.fxaa {
+            Some(aa) => {
+                ensure!(
+                    aa.size == view.size,
+                    "FXAA source does not match the viewport"
+                );
+                &aa.source
+            }
+            None => color,
+        };
         let p = Projection::new(view.camera, view.size)?;
         // Both gust and flutter repeat at this period.
         self.lighting.wind_seconds = (view.seconds % (100. * std::f64::consts::TAU)) as f32;
@@ -427,9 +437,9 @@ impl Renderer {
             &p,
             view.actors.assembly(view.camera, view.size),
         )?;
-        self.encode_scene(
+        let draws = self.encode_scene(
             encoder,
-            color,
+            target,
             depth,
             p,
             Some(Objects {
@@ -437,6 +447,11 @@ impl Renderer {
                 industrial: view.equipment,
                 actors: true,
             }),
-        )
+        )?;
+        if let Some(aa) = &self.fxaa {
+            aa.resolve(encoder, color);
+            self.faults.check()?;
+        }
+        Ok(draws)
     }
 }

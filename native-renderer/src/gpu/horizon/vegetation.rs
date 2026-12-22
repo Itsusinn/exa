@@ -34,29 +34,7 @@ fn pose(name: &str, [x, y, z]: [f32; 3]) -> Camera {
 }
 
 fn settle(t: &mut Trial, cam: Camera) -> Result<()> {
-    let r = &mut t.renderer;
-    let start = Instant::now();
-    let mut uploaded = 0;
-    for index in 1..=513 {
-        r.foliage
-            .prepare(&r.queue, &r.terrain, cam.eye.into(), r.material.options);
-        let stats = r.foliage.residency();
-        ensure!(stats.uploads <= 6 && stats.batches <= 512 && stats.instances <= 16384);
-        uploaded += stats.uploads;
-        if stats.uploads > 0 {
-            ensure!(r.queue.submit([]).is_some());
-        }
-        if stats.pending == 0 {
-            writeln!(
-                t.images,
-                "settled frames={index} uploads={uploaded} time={:?} {stats:?}",
-                start.elapsed()
-            )?;
-            return r.faults.check();
-        }
-        ensure!(stats.uploads > 0);
-    }
-    anyhow::bail!("Vegetation queue did not converge")
+    probe::settle(&mut t.renderer, cam, &mut t.images)
 }
 
 fn capture(t: &mut Trial, name: &str, camera: Camera, seconds: f64) -> Result<Vec<u8>> {

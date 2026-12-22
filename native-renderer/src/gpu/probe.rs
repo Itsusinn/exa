@@ -91,6 +91,35 @@ pub(crate) fn roaming(renderer: &mut Renderer, out: &Path) -> Result<super::Cont
     Ok(game)
 }
 
+pub(super) fn settle(
+    r: &mut Renderer,
+    cam: super::Camera,
+    mut log: impl std::io::Write,
+) -> Result<()> {
+    let start = std::time::Instant::now();
+    let mut uploaded = 0;
+    for index in 1..=513 {
+        r.foliage
+            .prepare(&r.queue, &r.terrain, cam.eye.into(), r.material.options);
+        let stats = r.foliage.residency();
+        ensure!(stats.uploads <= 6 && stats.batches <= 512 && stats.instances <= 16384);
+        uploaded += stats.uploads;
+        if stats.uploads > 0 {
+            ensure!(r.queue.submit([]).is_some());
+        }
+        if stats.pending == 0 {
+            writeln!(
+                log,
+                "settled frames={index} uploads={uploaded} time={:?} {stats:?}",
+                start.elapsed()
+            )?;
+            return r.faults.check();
+        }
+        ensure!(stats.uploads > 0);
+    }
+    anyhow::bail!("Vegetation queue did not converge")
+}
+
 pub(crate) struct Reader {
     device: w::Device,
     queue: w::Queue,
