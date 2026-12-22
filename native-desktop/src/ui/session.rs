@@ -48,6 +48,10 @@ impl Status {
         }
     }
 
+    pub fn water_enabled(&self) -> bool {
+        self.features.water
+    }
+
     pub fn layered_horizon(&self) -> bool {
         self.features.v9
     }

@@ -11,6 +11,7 @@ struct Camera {
     fog_dusk: vec4f,
     roof_wind_time: vec4f,
     wet_rain_grid_water: vec4f,
+    water: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 

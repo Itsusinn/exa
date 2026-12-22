@@ -188,7 +188,7 @@ impl Graphics {
             sample_count: 1,
             dimension: w::TextureDimension::D2,
             format: DEPTH,
-            usage: Usage::RENDER_ATTACHMENT,
+            usage: Usage::RENDER_ATTACHMENT | Usage::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -285,6 +285,8 @@ impl Graphics {
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
             let depth = self.depth.as_ref().context("Missing depth attachment")?;
+            self.renderer
+                .set_water_surface(overlay.water_enabled().then_some(depth), ground.seconds())?;
             let view = exa_native_renderer::gpu::WorldView {
                 camera,
                 size,

@@ -44,4 +44,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-feat
 
 首轮要求半强度雪在单帧改变超过 500 个像素，实测 245，保留失败。只修改测试，改看连续四次取样，每次变化须在 100 至 5000 之间，两帧间变化须超过当帧对干燥图的变化，累计覆盖和累计运动各须超过 500。间隔 0.12 游戏秒，四帧分别变化 245、265、293、333 个像素，相邻帧分别变化 510、558、626 个像素。能看到稀疏雪花，未测持续运动闪烁。
 
-证据 `target/m10f-rain-1797897811641` 下 `04-vulkan`、`06-vulkan` 和日月复测 `08-cycle`，93 项清单 SHA256 为 `BD26727DDE66D40BD2D9F2A26B7F5CAED15F04BD72A33AC9B7741FEB720AF9E7`。本次仓房中没有水面，尚未在水域核对雨纹。
+证据 `target/m10f-rain-1797897811641` 下 `04-vulkan`、`06-vulkan` 和日月复测 `08-cycle`，93 项清单 SHA256 为 `BD26727DDE66D40BD2D9F2A26B7F5CAED15F04BD72A33AC9B7741FEB720AF9E7`。该仓房中没有水面，雨纹另用水域核对。
+
+## 水深与波纹
+
+[桌面](../../native-desktop/src/gpu.rs)在发布天气后为渲染器指定同一帧的单采样深度视图和单调秒数。仅在视图变化时重建绑定。存在可见水面时，先完成实体、预览与碎屑，再以只读深度重开绘制，最后叠加降水。关闭水面效果时随地形直接绘制不透明方块。没有可采样深度的工具可以保留简化透明路径。
+
+[水面着色](../../native-renderer/src/gpu/water.wgsl)以同一条视线的反向深度比换算水面至最近不透明表面的距离，按距离衰减透射。没有深度命中按深水处理。五组波纹沿世界坐标运动，结合降雨与天空反射，26 至 48 米间淡出。侧面保持不透明。没有水下折射、岸边物体倒影、屏幕空间反射或水下相机专用效果。
+
+按上文守卫要求设置独立的 `EXA_M10G_DIR`，执行[浅滩测试](../../native-renderer/src/gpu/water/tests.rs)。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib gpu::water::tests::shelf_walls_and_weather -- --ignored --exact --test-threads=1 --nocapture
+```
+
+1280×800 合成沙石河床横跨两个区段，使用实际地形网格和程序材质，取景及亮度区域见[原对照](../../godot/tests/water.gd)。浅深亮度差 0.283，低角度关闭额外天空反射后的亮度差 0.117，露出侧壁差 0.341。波纹相隔一秒变化 486726 像素，整小时颜色和深度相同。关闭降水实例，仅开放水面雨纹时变化 75913 像素，未知和屋顶遮挡各为零。证据 `target/m10g-water-1797898128044` 共 40 项，清单 SHA256 为 `CBDAD735B8F34C8AD2F923BFE840E613C2AFD4C39A82E7B7802EFA7D86759E03`。
+
+[生存实窗](native-world.md) `114f1ed0b0d74cfd9f7e7dcf1829bc87` 使用隔离非输入桌面，1058 帧、39 批、15.603 秒，两次停服，退出端点为零。六图可见浅水河床与不同波相，远岸反光有平行条纹。实窗仅为清晨。相邻 `.logs/verified-sha256.csv` 共 45 项，SHA256 为 `24CC17427C3FA57870839655D551E948D3070BB4B562C483A1FE29ABC8610F4B`。

@@ -3,6 +3,38 @@ use exa_client::{mesh::Mesh, presentation::near::terrain_surfaces, session::Mode
 use exa_native_client::terrain::Network;
 use exa_protocol::{AIR, STONE, WATER};
 
+#[cfg(feature = "gpu")]
+impl Terrain<wgpu::Buffer> {
+    pub(crate) fn install_test_section(
+        &mut self,
+        device: &wgpu::Device,
+        origin: [i32; 3],
+        data: &Geometry,
+    ) -> Result<()> {
+        use wgpu::util::DeviceExt;
+        let packet = Packet::upload(data, |v| {
+            Ok(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("isolated terrain fixture"),
+                    contents: bytemuck::cast_slice(v),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            )
+        })?;
+        let key = Ticket::Near {
+            origin,
+            network: Network {
+                session: 1,
+                epoch: 1,
+            },
+            serial: self.resident.len() as u64 + 1,
+        };
+        self.resident.insert(key, packet);
+        self.visible.push((key, false));
+        Ok(())
+    }
+}
+
 fn ticket(serial: u64) -> Ticket {
     Ticket::Near {
         origin: [-16, 0, -16],

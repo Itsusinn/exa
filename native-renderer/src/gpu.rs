@@ -15,6 +15,7 @@ mod material;
 mod pipeline;
 #[cfg(test)]
 pub(crate) mod probe;
+mod water;
 mod weather;
 pub use actors::WorldView;
 pub use equipment::{EquipmentDraws, EquipmentUploads};
@@ -74,6 +75,7 @@ pub struct Renderer {
     horizon: Horizon,
     lighting: lighting::Lighting,
     weather: weather::Weather,
+    water: water::Surface,
     streamed: bool,
     #[cfg(test)]
     near_only: bool,
@@ -122,6 +124,7 @@ impl Renderer {
             horizon: Horizon::default(),
             lighting: lighting::Lighting::default(),
             weather: weather::Weather::default(),
+            water: water::Surface::default(),
             streamed: false,
             #[cfg(test)]
             near_only: false,
@@ -166,6 +169,7 @@ impl Renderer {
         self.streamed = false;
         self.lighting = lighting::Lighting::default();
         self.weather.clear();
+        self.water = water::Surface::default();
         self.terrain.reset(game);
     }
 
@@ -268,6 +272,7 @@ impl Renderer {
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
         let pipes = &self.pipelines;
+        let refraction = self.water.binding(depth)?;
         let precipitation = pipes.set_camera(
             &self.queue,
             &p,
@@ -326,6 +331,12 @@ impl Renderer {
                 draws.photo += usize::from(photo);
             }
             if !s.water.is_empty() {
+                if matches!(self.water, water::Surface::Opaque) {
+                    pass.set_vertex_buffer(0, s.buffer.slice(..));
+                    pass.draw(s.water, 0..1);
+                    draws.water += 1;
+                    continue;
+                }
                 let center = (s.bounds.min + s.bounds.max) * 0.5;
                 water.push((center.distance_squared(p.eye), s.buffer, s.water));
             }
@@ -354,7 +365,12 @@ impl Renderer {
             }
         }
         water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        pass.set_pipeline(&pipes.water);
+        if let Some(binding) = refraction.filter(|_| !water.is_empty()) {
+            drop(pass);
+            pass = water::begin(encoder, color, depth, pipes, binding);
+        } else if !water.is_empty() {
+            pass.set_pipeline(&pipes.water);
+        }
         for (_, buffer, range) in water {
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(range, 0..1);

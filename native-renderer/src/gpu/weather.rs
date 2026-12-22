@@ -123,7 +123,11 @@ impl Renderer {
     pub fn set_weather(&mut self, frame: Option<&weather::Projection<'_>>) {
         self.lighting = frame.map(|p| p.sky).unwrap_or_default().into();
         match frame {
-            Some(p) => self.weather.sample(p),
+            Some(p) => {
+                self.lighting.water[1] = p.water_daylight.unwrap_or(1.);
+                self.lighting.water[2] = p.atmosphere.map_or(1., |a| a.water_openness);
+                self.weather.sample(p);
+            }
             None => self.weather.clear(),
         }
     }

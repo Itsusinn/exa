@@ -147,7 +147,9 @@ impl Reader {
                 sample_count: 1,
                 dimension: w::TextureDimension::D2,
                 format,
-                usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+                usage: w::TextureUsages::RENDER_ATTACHMENT
+                    | w::TextureUsages::COPY_SRC
+                    | w::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             })

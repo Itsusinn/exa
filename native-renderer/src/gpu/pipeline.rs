@@ -12,6 +12,8 @@ pub(super) struct Pipelines {
     pub solid: w::RenderPipeline,
     pub photo: w::RenderPipeline,
     pub water: w::RenderPipeline,
+    pub optical: w::RenderPipeline,
+    pub bed: w::BindGroupLayout,
     uniform: w::Buffer,
     srgb: bool,
 }
@@ -27,6 +29,8 @@ impl Pipelines {
                     include_str!("sky.wgsl"),
                     "\n",
                     include_str!("weather.wgsl"),
+                    "\n",
+                    include_str!("water.wgsl"),
                     "\n",
                     include_str!("material/surface.wgsl"),
                     "\n",
@@ -64,6 +68,11 @@ impl Pipelines {
             bind_group_layouts: &[Some(&group)],
             ..Default::default()
         });
+        let bed = super::water::layout(device);
+        let water_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(&group), Some(&bed)],
+            ..Default::default()
+        });
         let maps = super::material::layout(device);
         let photo_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             bind_group_layouts: &[Some(&group), Some(&maps)],
@@ -71,7 +80,7 @@ impl Pipelines {
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
             label: Some("terrain camera"),
-            size: size_of::<[f32; 72]>() as u64,
+            size: size_of::<[f32; 76]>() as u64,
             usage: B::UNIFORM | B::COPY_DST,
             mapped_at_creation: false,
         });
@@ -106,12 +115,14 @@ impl Pipelines {
         let pipeline = |entry: &str| {
             let sky = entry == "sky";
             let precipitation = entry == "precipitation";
-            let transparent = entry == "water" || precipitation;
+            let transparent = matches!(entry, "water" | "optical") || precipitation;
             let terrain = !sky && !precipitation;
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(if entry == "photo" {
                     &photo_layout
+                } else if entry == "optical" {
+                    &water_layout
                 } else {
                     &layout
                 }),
@@ -165,6 +176,8 @@ impl Pipelines {
             solid: pipeline("solid"),
             photo: pipeline("photo"),
             water: pipeline("water"),
+            optical: pipeline("optical"),
+            bed,
             uniform,
             srgb: format.has_srgb_suffix(),
         }
@@ -179,7 +192,7 @@ impl Pipelines {
         lighting: &super::lighting::Lighting,
         weather: &super::weather::Weather,
     ) -> [u32; 3] {
-        let mut data = [0.; 72];
+        let mut data = [0.; 76];
         data[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         data[16..32].copy_from_slice(&p.clip_from_relative.inverse().to_cols_array());
         data[32..35].copy_from_slice(&p.eye.to_array());
@@ -188,7 +201,8 @@ impl Pipelines {
         data[37] = horizon as u8 as f32;
         data[40..52].copy_from_slice(&lighting.light);
         data[52..64].copy_from_slice(&lighting.sky);
-        let counts = weather.prepare(queue, &self.roofs, p, &mut data[64..]);
+        let counts = weather.prepare(queue, &self.roofs, p, &mut data[64..72]);
+        data[72..].copy_from_slice(&lighting.water);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&data));
         counts
     }
