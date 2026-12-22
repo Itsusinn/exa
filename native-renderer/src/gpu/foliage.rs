@@ -151,6 +151,14 @@ impl Foliage {
         });
     }
 
+    #[cfg(test)]
+    pub(super) fn has_point(&self, point: [f32; 3]) -> bool {
+        self.selection
+            .live
+            .values()
+            .any(|b| b.points.contains(&point))
+    }
+
     pub fn residency(&self) -> Vegetation {
         Vegetation {
             pending: self.selection.pending(),

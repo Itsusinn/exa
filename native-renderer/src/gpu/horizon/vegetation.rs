@@ -7,6 +7,8 @@ use crate::{
 use exa_native_client::input::View;
 use std::collections::BTreeMap;
 
+mod tank;
+
 const SIZE: [u32; 2] = [1280, 800];
 const PLANE: usize = 1280 * 800 * 4;
 
@@ -56,6 +58,16 @@ fn settle(t: &mut Trial, cam: Camera) -> Result<()> {
 }
 
 fn capture(t: &mut Trial, name: &str, camera: Camera, seconds: f64) -> Result<Vec<u8>> {
+    draw(t, name, camera, seconds, false)
+}
+
+fn draw(
+    t: &mut Trial,
+    name: &str,
+    camera: Camera,
+    seconds: f64,
+    equipment: bool,
+) -> Result<Vec<u8>> {
     let r = &mut t.renderer;
     let actors = Actors::new(true, true);
     t.reader.capture(&t.out, name, SIZE, |enc, color, depth| {
@@ -64,10 +76,11 @@ fn capture(t: &mut Trial, name: &str, camera: Camera, seconds: f64) -> Result<Ve
             camera,
             size: SIZE,
             seconds,
-            equipment: false,
+            equipment,
             actors: &actors,
         };
-        let (draws, _, _) = r.encode_world(enc, color, depth, view)?;
+        let (draws, _, devices) = r.encode_world(enc, color, depth, view)?;
+        ensure!((devices.solid_parts > 0) == equipment && devices.preview_parts == 0);
         let stats = draws.vegetation;
         writeln!(
             t.images,
