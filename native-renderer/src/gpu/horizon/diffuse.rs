@@ -11,7 +11,7 @@ use exa_native_client::{
 };
 use wgpu as w;
 
-const SITE: [f32; 3] = [-191.5, 37., 11.5];
+pub(super) const SITE: [f32; 3] = [-191.5, 37., 11.5];
 const SIZE: [u32; 2] = [1280, 800];
 const PIXELS: w::Extent3d = w::Extent3d {
     width: 1280,
@@ -19,7 +19,7 @@ const PIXELS: w::Extent3d = w::Extent3d {
     depth_or_array_layers: 1,
 };
 
-fn shade(rgba: &[u8]) -> f64 {
+pub(super) fn shade(rgba: &[u8]) -> f64 {
     let mut sum = 0.;
     for y in (360..720).step_by(4) {
         for x in (160..880).step_by(4) {
@@ -77,7 +77,7 @@ struct Forest<'a> {
     actors: Actors,
 }
 
-fn target(r: &Renderer, format: w::TextureFormat) -> w::TextureView {
+pub(super) fn target(r: &Renderer, format: w::TextureFormat) -> w::TextureView {
     r.device
         .create_texture(&w::TextureDescriptor {
             label: Some("forest light meter"),

@@ -4,6 +4,7 @@ mod coverage;
 mod diffuse;
 mod images;
 mod motion;
+mod quality;
 mod vegetation;
 
 use super::{probe, Camera, Controller, Frame, Projection, Renderer};
