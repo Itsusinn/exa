@@ -419,6 +419,9 @@ fn unknown_multiline_fields_comments_and_disabled_audio_are_preserved() {
 fn malformed_files_are_diagnosed_without_replacement() {
     for text in [
         "[video",
+        "[audio]\0",
+        "[input]\nsensitivity=NaN",
+        "[audio]\nworld_volume=inf",
         "[video]\nfov",
         "[video]\nfov=NaN",
         "[video]\nfov=\"72\"",
@@ -432,12 +435,15 @@ fn malformed_files_are_diagnosed_without_replacement() {
     ] {
         let app = fixture(text);
         let e = app.open_settings().unwrap_err();
-        assert!(e.to_string().contains("settings.cfg"));
+        let message = e.to_string();
+        assert!(message.starts_with("Cannot parse settings (") && message.contains("settings.cfg"));
+        assert!(message.rsplit_once("): ").unwrap().1.is_ascii());
         assert_eq!(fs::read_to_string(&app.paths.settings).unwrap(), text);
     }
     let app = fixture("");
     fs::write(&app.paths.settings, [0xff, 0xfe]).unwrap();
-    assert!(app.open_settings().is_err());
+    let error = app.open_settings().unwrap_err();
+    assert!(error.to_string().starts_with("Cannot read settings ("));
     assert_eq!(fs::read(&app.paths.settings).unwrap(), [0xff, 0xfe]);
 }
 
@@ -447,7 +453,16 @@ fn failed_save_preserves_external_edit_cleans_temp_and_can_retry() {
     let mut f = app.open_settings().unwrap();
     f.values.set_fov(90.0).unwrap();
     fs::write(&app.paths.settings, "other=42").unwrap();
-    let e = f.save().unwrap_err().to_string();
+    let error = f.save().unwrap_err();
+    assert!(error.to_string().starts_with("Cannot save settings ("));
+    assert!(error
+        .to_string()
+        .ends_with("file changed externally, reopen settings"));
+    let e = save_feedback(&error);
+    assert!(
+        e.contains("文件已在别处修改，请重新打开设置"),
+        "Missing retry guidance"
+    );
     assert!(
         e.contains("保存设置失败") && e.contains("settings.cfg"),
         "Missing settings failure or file name"
@@ -500,7 +515,8 @@ fn windows_denied_rename_preserves_original_for_retry() {
         .unwrap();
     let err = file.save().unwrap_err();
     assert!(
-        err.to_string().contains("保存设置失败"),
+        err.to_string().starts_with("Cannot save settings (")
+            && save_feedback(&err).contains("保存设置失败"),
         "Missing settings save failure"
     );
     assert_eq!(fs::read_to_string(&app.paths.settings).unwrap(), original);

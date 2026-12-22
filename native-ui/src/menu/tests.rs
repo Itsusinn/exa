@@ -402,6 +402,38 @@ fn settings_relayout_once_numeric_input_and_save() {
 }
 
 #[test]
+fn external_settings_change_leaves_localized_retry_feedback() {
+    let mut d = Driver::new();
+    d.open("设置");
+    let path = d.menu.startup.paths.settings.clone();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "[video]\nfov=76").unwrap();
+    let Some(Action::Settings(settings)) = d.click("全屏显示") else {
+        panic!("Fullscreen toggle did not emit settings");
+    };
+    d.file.values = settings;
+    let error = d.file.save().unwrap_err();
+    assert!(error
+        .to_string()
+        .ends_with("file changed externally, reopen settings"));
+    d.menu.saved(Err(error));
+    d.idle();
+    assert!(
+        d.menu
+            .save_error
+            .as_deref()
+            .is_some_and(|text| text.contains("文件已在别处修改，请重新打开设置")
+                && !text.contains("Cannot save settings")),
+        "Expected localized save feedback"
+    );
+    assert!(
+        d.menu.navigation.rows.iter().any(|r| r.label == "重试保存"),
+        "Missing retry action"
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), "[video]\nfov=76");
+}
+
+#[test]
 fn controls_restore_custom_quality_and_retry_save() {
     let mut d = Driver::new();
     d.open("设置");
@@ -423,7 +455,8 @@ fn controls_restore_custom_quality_and_retry_save() {
     );
     assert!(matches!(d.key(Key::ArrowLeft), Some(Action::Settings(_))));
     assert_eq!(d.menu.settings.quality(), quality);
-    d.menu.saved(Err(std::io::Error::other("只读目录")));
+    d.menu
+        .saved(Err(std::io::Error::other("read-only directory")));
     d.idle();
     assert_eq!(d.key(Key::PageDown), None);
     d.idle();

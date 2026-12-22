@@ -12,7 +12,7 @@ pub(super) struct Document<'a> {
 impl<'a> Document<'a> {
     pub fn parse(text: &'a str) -> io::Result<Self> {
         if text.contains('\0') {
-            return Err(invalid("设置文件含空字符"));
+            return Err(invalid("NUL byte in settings file"));
         }
         let mut fields = BTreeMap::new();
         let mut ends = BTreeMap::new();
@@ -28,7 +28,7 @@ impl<'a> Document<'a> {
             }
             let bad = || {
                 invalid(format!(
-                    "第 {} 行设置格式错误",
+                    "invalid syntax on line {}",
                     text[..start].lines().count() + 1
                 ))
             };
@@ -53,7 +53,7 @@ impl<'a> Document<'a> {
             let len = variant_len(&text[value_start..]).ok_or_else(bad)?;
             let end = value_start + len;
             if fields.insert((section, key), value_start..end).is_some() {
-                return Err(invalid(format!("重复设置 [{section}] {key}")));
+                return Err(invalid(format!("duplicate setting [{section}] {key}")));
             }
             offset = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
         }
@@ -73,13 +73,13 @@ impl<'a> Document<'a> {
             None => Ok(default),
             Some("true") => Ok(true),
             Some("false") => Ok(false),
-            _ => Err(invalid(format!("[{section}] {key} 需要布尔值"))),
+            _ => Err(invalid(format!("[{section}] {key} requires a boolean"))),
         };
         let number = |section, key, default| match self.get(section, key) {
             None => Ok(default),
             Some(v) => v
                 .parse::<f64>()
-                .map_err(|_| invalid(format!("[{section}] {key} 需要数值"))),
+                .map_err(|_| invalid(format!("[{section}] {key} requires a number"))),
         };
         s.scale = match self.get("interface", "scale_percent") {
             Some("100") => UiScale::Percent100,

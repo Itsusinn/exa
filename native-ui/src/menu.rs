@@ -104,7 +104,12 @@ impl Menu {
 
     /// Receive the host save result. Keep preferences for retry on failure.
     pub fn saved(&mut self, result: std::io::Result<bool>) {
-        self.save_error = result.err().map(|e| format!("设置未保存。{e}"));
+        self.save_error = result.err().map(|e| {
+            format!(
+                "设置未保存。{}",
+                exa_native_client::settings::save_feedback(&e)
+            )
+        });
     }
 
     pub fn error(&mut self, message: impl Into<String>) {

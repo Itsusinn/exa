@@ -14,7 +14,7 @@ mod startup;
 mod storage;
 
 pub use startup::{Capture, Features, Launch, Mode, Paths, Startup};
-pub use storage::SettingsFile;
+pub use storage::{save_feedback, SettingsFile};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UiScale {
@@ -200,17 +200,18 @@ impl Settings {
     }
 
     pub fn set_fov(&mut self, degrees: f64) -> io::Result<()> {
-        self.fov = finite(degrees, "视野")?.clamp(55.0, 100.0).round();
+        self.fov = finite(degrees, "field of view")?.clamp(55.0, 100.0).round();
         Ok(())
     }
 
     pub fn set_sensitivity(&mut self, value: f64) -> io::Result<()> {
-        self.sensitivity = (finite(value, "鼠标灵敏度")?.clamp(0.5, 2.0) * 20.0).round() / 20.0;
+        self.sensitivity =
+            (finite(value, "mouse sensitivity")?.clamp(0.5, 2.0) * 20.0).round() / 20.0;
         Ok(())
     }
 
     pub fn set_world_volume(&mut self, percent: f64) -> io::Result<()> {
-        self.world_volume = finite(percent, "世界音量")?.clamp(0.0, 100.0).round();
+        self.world_volume = finite(percent, "world volume")?.clamp(0.0, 100.0).round();
         Ok(())
     }
 
@@ -228,7 +229,7 @@ fn finite(value: f64, field: &str) -> io::Result<f64> {
     if value.is_finite() {
         Ok(value)
     } else {
-        Err(invalid(format!("{field}必须为有限数值")))
+        Err(invalid(format!("{field} must be finite")))
     }
 }
 

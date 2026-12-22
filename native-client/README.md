@@ -4,6 +4,8 @@
 
 ## 窗口接入
 
+设置文件读取、解析和保存的错误诊断使用英文，并保留文件路径。菜单保存失败时用 `settings::save_feedback` 生成玩家提示。若文件在别处被修改，提示重新打开设置，并保留磁盘上的修改。
+
 从 `Startup::from_process()` 读取启动参数，再用 `Controller::open(&start, mode)` 得到控制器和设置文件。默认首页不启动服务器。菜单选择世界或重连调用 `start`，单人和多人首次进入前需在菜单及背景完成两次绘制时各调用一次 `menu_presented`。离线漫游直接使用 `--yaw`，在线就绪后采用服务器给出的朝向。更改视野或灵敏度后调用 `apply_settings`，确认保存时再调用设置文件的 `save`。读取、连接和保存失败要向玩家展示原因。
 
 - 按顺序调用 `focus`、`event` 和 `set_ui`。即使界面已消费按键，也传入释放事件。每次先处理返回的 `Effects` 再分发下一事件。窗口按请求号执行 `Cursor` 并用 `capture_result` 回报，丢失捕获调用 `release`。回放使用 `input::Mode::Virtual`，`--capture` 强制虚拟模式，两者都不请求桌面光标。
