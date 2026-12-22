@@ -11,6 +11,7 @@ pub(crate) struct Sample {
     report: Option<Report>,
     work: Work,
     distant: usize,
+    foliage_ready: bool,
     event: Value,
 }
 
@@ -28,6 +29,11 @@ impl Sample {
             "pending":w.far_pending,"in_flight":w.in_flight,"ready":w.ready,"draws":draws.distant,
             "photo":draws.photo,"water":draws.water,"culled":draws.culled});
         ensure!(draws.distant <= draws.solid);
+        let g = draws.vegetation;
+        ensure!(g.uploads <= 6 && g.pending <= 512 && g.batches <= 512 && g.instances <= 16384);
+        ensure!(g.calls <= g.batches && g.submitted <= g.instances && g.submitted >= g.calls);
+        event["vegetation"] = json!({"pending":g.pending,"uploads":g.uploads,"batches":g.batches,
+            "instances":g.instances,"calls":g.calls,"submitted":g.submitted,"capped":g.capped});
         let report = frame.coverage();
         if let Some(r) = &report {
             ensure!(
@@ -47,6 +53,7 @@ impl Sample {
             report,
             work: w,
             distant: draws.distant,
+            foliage_ready: g.pending == 0 && g.uploads == 0 && g.calls > 0,
             event,
         })
     }
@@ -63,6 +70,10 @@ impl Sample {
 
     pub(super) fn empty(&self) -> bool {
         self.network.is_none() && self.report.is_none() && self.distant == 0
+    }
+
+    pub(super) fn foliage_ready(&self) -> bool {
+        self.foliage_ready
     }
 
     pub(super) fn ready(&self, full: bool) -> bool {

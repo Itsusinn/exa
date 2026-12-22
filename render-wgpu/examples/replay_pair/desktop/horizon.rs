@@ -13,7 +13,7 @@ use std::{collections::BTreeSet, path::Path};
 #[path = "horizon/inputs.rs"]
 mod inputs;
 
-pub(super) const PROFILE: &str = "exa-native-horizon-v1";
+pub(super) const PROFILE: &str = "exa-native-horizon-v2";
 pub(super) const SHOTS: [&str; 5] = [
     "forest.png",
     "west.png",
@@ -37,7 +37,33 @@ fn at(v: &Value, p: [f64; 3]) -> Result<()> {
     Ok(())
 }
 
+fn vegetation(row: &Value, settled: bool) -> Result<()> {
+    let v = &row["terrain"]["vegetation"];
+    let count = |key| number(v, key);
+    let batches = count("batches")?;
+    let instances = count("instances")?;
+    let calls = count("calls")?;
+    let submitted = count("submitted")?;
+    ensure!(v["capped"].is_boolean() && batches <= 512 && instances <= 16384);
+    ensure!(instances >= batches && instances <= batches * 256);
+    ensure!(
+        calls <= batches
+            && submitted >= calls
+            && submitted <= instances
+            && submitted <= calls * 256
+    );
+    ensure!(count("pending")? <= 512 && count("uploads")? <= 6 && count("uploads")? <= batches);
+    if row["flow"] == "Home" {
+        ensure!(batches == 0 && count("pending")? == 0 && v["capped"] == false);
+    }
+    if settled {
+        ensure!(calls > 0 && count("pending")? == 0 && count("uploads")? == 0);
+    }
+    Ok(())
+}
+
 fn view(row: &Value, index: usize) -> Result<()> {
+    vegetation(row, true)?;
     let t = &row["terrain"];
     let cut = &t["coverage"];
     let v = &row["view"];
@@ -169,6 +195,7 @@ fn timeline(events: &[u8], result: &Value, report: &Value) -> Result<Value> {
                         && number(t, "in_flight")? <= 3
                 );
                 ensure!(number(&row, "raw")? <= 48 << 20);
+                vegetation(&row, false)?;
                 if let Some(cut) = t.get("coverage") {
                     ensure!(
                         number(cut, "nodes")? <= 1536
@@ -324,6 +351,26 @@ mod tests {
             ),
             (r#""png":"west.png""#, "/terrain/draws", json!(0)),
             (
+                r#""png":"west.png""#,
+                "/terrain/vegetation/pending",
+                json!(1),
+            ),
+            (
+                r#""png":"landing.png""#,
+                "/terrain/vegetation/calls",
+                json!(0),
+            ),
+            (
+                r#""png":"forest.png""#,
+                "/terrain/vegetation/submitted",
+                json!(0),
+            ),
+            (
+                r#""png":"return.png""#,
+                "/terrain/vegetation/uploads",
+                json!(7),
+            ),
+            (
                 r#""png":"desert.png""#,
                 "/terrain/coverage/guard",
                 json!(80),
@@ -362,7 +409,7 @@ mod tests {
             }
         }
         ensure!(substitutions == 20);
-        println!("Verified five RGBA bindings, rejected 20 swaps and nine event changes");
+        println!("Verified five RGBA bindings and rejected 20 swaps and 13 event changes");
         Ok(())
     }
 
@@ -373,6 +420,7 @@ mod tests {
                 "yaw":0.35f64.atan(),"pitch":-0.28f64.atan2(0.35f64.hypot(1.)),"ack":12,
                 "fov":72,"flying":true,"ground":false},
             "terrain":{"draws":250,"photo":330,"in_flight":0,"ready":0,"pending":0,
+                "vegetation":{"batches":3,"calls":2,"instances":40,"submitted":27,"pending":0,"uploads":0,"capped":false},
                 "coverage":{"guard":81,"level":"Full","roots":81,"columns":82944,
                     "wanted":581,"received":581,"uploaded":581,"staged":0,"fallback":0,"outdated":0}}})
     }
@@ -392,6 +440,13 @@ mod tests {
             ("/terrain/ready", json!(1)),
             ("/terrain/draws", json!(0)),
             ("/terrain/photo", json!(0)),
+            ("/terrain/vegetation/calls", json!(4)),
+            ("/terrain/vegetation/batches", json!(513)),
+            ("/terrain/vegetation/instances", json!(16385)),
+            ("/terrain/vegetation/submitted", json!(41)),
+            ("/terrain/vegetation/capped", Value::Null),
+            ("/terrain/vegetation/pending", json!(1)),
+            ("/terrain/vegetation/uploads", json!(1)),
             ("/view/eye/0", json!(-191.8)),
             ("/pending", json!(1)),
             ("/center/0", json!(-11)),

@@ -106,6 +106,7 @@ impl Route {
         let p = w.authoritative_body();
         if !page.ready
             || !page.sample.ready(self.saved == 0)
+            || !page.sample.foliage_ready()
             || page.layout.panel != Panel::None
             || !page.layout.has("hp")
         {
