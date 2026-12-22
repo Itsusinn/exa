@@ -238,6 +238,35 @@ fn a_new_life_replaces_cached_terrain_and_death_keeps_ambience() {
 }
 
 #[test]
+fn replay_changes_neither_clock_nor_live_sample() {
+    let (mut start, _) = start("--demo");
+    let (game, file) = Controller::open(&start, Mode::Virtual).unwrap();
+    let camera = game.camera().unwrap();
+    let mut driver = Driver::default();
+    let mut replay = Replay::default();
+    let mut m = mixer();
+    let time = std::time::Duration::from_secs(41760);
+    let opts = options(&start, &file.values);
+    let clock = game.frame().world.calendar;
+    let live = driver.present(&game, opts, 0., None).unwrap();
+    let before = (live.sample_revision, live.weather);
+    let p = replay
+        .present(&game, camera, time, opts, 0.25, Some(&mut m))
+        .unwrap();
+    assert_eq!(p.weather.seconds, 41760.);
+    assert!(p.weather.rain > 0. && audible(&mut m));
+    assert_eq!(game.frame().world.calendar, clock);
+    let live = driver.present(&game, opts, 0., None).unwrap();
+    assert_eq!((live.sample_revision, live.weather), before);
+    start.features.v7 = false;
+    let off = options(&start, &file.values);
+    assert!(replay
+        .present(&game, camera, time, off, 0., Some(&mut m))
+        .is_none());
+    assert!(!audible(&mut m));
+}
+
+#[test]
 fn controller_demo_drives_one_surface_and_the_real_mixer() {
     let (mut start, _) = start("--demo");
     let (mut game, mut file) = Controller::open(&start, Mode::Virtual).unwrap();

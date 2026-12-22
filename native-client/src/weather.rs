@@ -123,6 +123,32 @@ pub struct Driver {
     serial: u64,
 }
 
+/// Sample a fixed camera and time on published worlds without touching the session clock.
+/// Keep this cache and its mixer separate from live presentation.
+#[derive(Default)]
+pub struct Replay(Driver);
+
+impl Replay {
+    pub fn present(
+        &mut self,
+        game: &Controller,
+        camera: Camera,
+        time: std::time::Duration,
+        options: Options<'_>,
+        delta: f32,
+        mixer: Option<&mut Mixer>,
+    ) -> Option<Projection<'_>> {
+        self.0.render(
+            &game.frame(),
+            Some(camera),
+            options,
+            delta,
+            mixer,
+            Some(time),
+        )
+    }
+}
+
 impl Driver {
     /// Use one Driver per Controller. Return None while disconnected, switching or running without V7.
     /// Clear precipitation and wetness and restore Sky::default(). Software mixing works without a device.
@@ -142,7 +168,19 @@ impl Driver {
         camera: Option<Camera>,
         options: Options<'_>,
         delta: f32,
+        mixer: Option<&mut Mixer>,
+    ) -> Option<Projection<'_>> {
+        self.render(frame, camera, options, delta, mixer, None)
+    }
+
+    fn render(
+        &mut self,
+        frame: &Frame<'_>,
+        camera: Option<Camera>,
+        options: Options<'_>,
+        delta: f32,
         mut mixer: Option<&mut Mixer>,
+        replay: Option<std::time::Duration>,
     ) -> Option<Projection<'_>> {
         if let Some(m) = mixer.as_mut() {
             m.configure(
@@ -206,7 +244,10 @@ impl Driver {
             };
         }
         let projection = if options.features.v7 {
-            let seconds = self.view.clock.seconds(elapsed, dt);
+            let seconds = replay.map_or_else(
+                || self.view.clock.seconds(elapsed, dt),
+                |time| time.as_secs_f64(),
+            );
             self.project(model, camera.eye, options, seconds, dt)
         } else {
             self.view.surface = None;

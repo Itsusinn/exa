@@ -125,7 +125,7 @@ impl Renderer {
         match frame {
             Some(p) => {
                 self.lighting.water[1] = p.water_daylight.unwrap_or(1.);
-                self.lighting.water[2] = p.atmosphere.map_or(1., |a| a.water_openness);
+                self.lighting.water[2] = p.atmosphere.map_or(-1., |a| a.water_openness);
                 self.weather.sample(p);
             }
             None => self.weather.clear(),

@@ -7,6 +7,7 @@ pub(super) struct Lighting {
     // Three vec4s shared by all camera layouts, followed by sky-only data.
     pub light: [f32; 12],
     pub sky: [f32; 12],
+    // Wave time, specular daylight, local sky access (negative when disabled), reflection weight.
     pub water: [f32; 4],
 }
 
@@ -18,7 +19,7 @@ impl Default for Lighting {
                 0.72, 0.60, -0.35, 0., 1., 0.90, 0.75, 0., 0.54, 0.63, 0.76, 0.,
             ],
             sky: [0.; 12],
-            water: [0., 1., 1., 1.],
+            water: [0., 1., -1., 1.],
         }
     }
 }

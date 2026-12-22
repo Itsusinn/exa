@@ -1,4 +1,5 @@
 //! Full-volume forest and desert review using an isolated local sandbox and real GPU uploads.
+mod climate;
 mod coverage;
 mod images;
 mod motion;
@@ -194,13 +195,17 @@ impl Trial {
         )
     }
 
-    fn play(&mut self, start: &Startup) -> Result<()> {
+    fn login(&mut self) -> Result<()> {
         let _ = self.game.focus(true);
         let _ = self.game.menu_presented();
         let _ = self.game.menu_presented();
         self.wait("login", 45, |g, r| {
             g.frame().connected && g.frame().local_running && r.level.is_some()
-        })?;
+        })
+    }
+
+    fn play(&mut self, start: &Startup) -> Result<()> {
+        self.login()?;
         let generation = self.game.frame().generation;
         let source = self
             .game
@@ -283,7 +288,11 @@ fn guard(r: &Report) -> bool {
 #[test]
 #[ignore = "Requires a private TLS sandbox and exclusive Vulkan device"]
 fn streamed_horizon() -> Result<()> {
-    let (mut renderer, out) = probe::open("EXA_M10A_DIR", "horizon")?;
+    sandbox("EXA_M10A_DIR", Trial::play)
+}
+
+fn sandbox(key: &str, play: impl FnOnce(&mut Trial, &Startup) -> Result<()>) -> Result<()> {
+    let (mut renderer, out) = probe::open(key, "horizon")?;
     ensure!(renderer.install_materials(&Maps::load()?)?);
     let start = Startup::resolve(["--singleplayer", "--fov", "72"], &out, Some(&out), |k| {
         (k == "EXA_SAVE_PATH").then(|| out.join("world.bin").into_os_string())
@@ -301,7 +310,7 @@ fn streamed_horizon() -> Result<()> {
         start: Instant::now(),
         index: 0,
     };
-    let result = trial.play(&start);
+    let result = play(&mut trial, &start);
     let stopped = trial.stop(true);
     result?;
     stopped
