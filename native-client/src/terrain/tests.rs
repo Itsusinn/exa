@@ -62,6 +62,25 @@ fn drain(t: &mut Terrain, s: &mut Session) {
 }
 
 #[test]
+fn capture_tracks_uploaded_and_loaded_sections_separately() {
+    let (mut terrain, mut session) = fixture([0, 0]);
+    column(&mut session.model, 0, 0);
+    let frame = terrain.update(&mut session, |_, _| false).unwrap();
+    let report = frame.capture_distant();
+    assert_eq!(report["loaded_sections"], 8);
+    assert_eq!(report["near_current"], 0);
+    assert_eq!(report["full"], false);
+    assert_eq!(report["coverage_ratio"], 0.0);
+    drain(&mut terrain, &mut session);
+    let frame = terrain.update(&mut session, |_, _| true).unwrap();
+    let report = frame.capture_distant();
+    assert_eq!(report["near_current"], 8);
+    assert_eq!(report["in_flight"], 0);
+    assert_eq!(report["ready"], 0);
+    assert_eq!(report["full"], false);
+}
+
+#[test]
 fn moving_west_retires_near_until_empty_fine_mesh_is_confirmed() {
     let (mut t, mut s) = fixture([-3, 0]);
     // The predicted body remains at the origin while only the authoritative centre crosses the western boundary.

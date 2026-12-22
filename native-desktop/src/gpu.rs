@@ -66,6 +66,13 @@ impl Graphics {
         let info = adapter.get_info();
         eprintln!("Graphics adapter {info:?}");
         ensure!(info.backend == w::Backend::Vulkan, "Vulkan required");
+        if std::env::var_os("EXA_R10_DESKTOP").is_some() {
+            let requested = std::env::var("EXA_R10_ADAPTER")?;
+            ensure!(
+                info.name == requested,
+                "Unexpected isolated desktop adapter"
+            );
+        }
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
@@ -373,6 +380,7 @@ impl Graphics {
             Flow::Home => true,
             _ => false,
         });
+        let distant = shot.as_ref().map(|_| terrain.capture_distant());
         if shot.is_some() {
             eprintln!(
                 "Near terrain {scene:?} workload {:?} far terrain {:?}",
@@ -521,6 +529,22 @@ impl Graphics {
                 #[cfg(feature = "window-check")]
                 surface_frame.readback(self.count, &shot.path)?;
             }
+            if flow == Flow::World {
+                let projection = ground.projection();
+                let instances: usize = projection.batches().map(|b| b.instances.len()).sum();
+                ensure!(
+                    projection.singles().len() + instances == projection.len(),
+                    "Incomplete ground projection"
+                );
+                println!(
+                    "CAPTURE_GROUND={{\"published\":{},\"individual\":{},\"batches\":{},\"instances\":{}}}",
+                    projection.len(), projection.singles().len(), projection.batches().count(), instances
+                );
+            }
+            println!(
+                "CAPTURE_DISTANT={}",
+                distant.context("Missing terrain snapshot")?
+            );
             eprintln!("Read back frame {} to {:?}", self.count, shot.path);
         }
         #[cfg(feature = "window-check")]

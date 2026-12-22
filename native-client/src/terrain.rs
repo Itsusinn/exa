@@ -86,6 +86,8 @@ pub struct Frame<'a> {
     scene: &'a Terrain,
     model: &'a Model,
     demo: bool,
+    far_in_flight: bool,
+    far_ready: bool,
     pub changes: Changes,
     pub work: Work,
     pub network: Option<Network>,
@@ -190,6 +192,40 @@ impl Frame<'_> {
     /// Offline roaming has no distance plan. Collect statistics on demand to avoid scanning static forests.
     pub fn coverage(&self) -> Option<Report> {
         self.network.map(|_| self.scene.display.report(self.work))
+    }
+
+    /// Snapshot the current display cut, including unfinished work. A screenshot never forces completion.
+    pub fn capture_distant(&self) -> serde_json::Value {
+        let report = self.coverage();
+        let count = |get: fn(&Report) -> usize| report.as_ref().map_or(0, get);
+        let columns = count(|r| r.columns_total);
+        let covered = count(|r| r.covered_columns);
+        let ratio = if columns == 0 {
+            0.0
+        } else {
+            covered as f64 / columns as f64
+        };
+        serde_json::json!({
+            "tiles": self.model.distant.tiles.len(),
+            "nodes": count(|r| r.nodes),
+            "wanted": count(|r| r.wanted),
+            "uploaded": count(|r| r.uploaded),
+            "roots_covered": count(|r| r.roots_covered),
+            "roots_total": count(|r| r.roots_total),
+            "coverage_ratio": ratio,
+            "pending": self.work.far_pending,
+            "in_flight": usize::from(self.far_in_flight),
+            "ready": usize::from(self.far_ready),
+            "full": report.as_ref().is_some_and(|r| r.level == Some(Coverage::Full)),
+            "outdated": count(|r| r.outdated),
+            "vertices": count(|r| r.vertices),
+            "loaded_sections": self.model.terrain.blocks.len(),
+            "near_current": self.near_current(),
+            "guard_current": count(|r| r.guard_current),
+            "covered_columns": covered,
+            "columns_total": columns,
+            "staged": count(|r| r.staged)
+        })
     }
 }
 
@@ -302,6 +338,8 @@ impl Terrain {
             scene: self,
             model: &session.model,
             demo: session.demo(),
+            far_in_flight: far.in_flight(),
+            far_ready: far.ready(),
             changes,
             work,
             network: (session.model.distant.epoch != 0 && self.network.session != 0)
