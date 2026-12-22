@@ -40,6 +40,20 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
     let ny = dpdy(m.normal);
     let variance = min(dot(nx,nx)+dot(ny,ny),0.18);
     m.rough = clamp(sqrt(m.rough*m.rough+variance),select(0.32,0.18,v.pattern==11u),0.98);
+    let id = v.flags & 31u;
+    let leaf = id == 5u || id == 18u || id == 20u;
+    if camera.wet_rain_grid_water.x > 0.0 && (v.flags & 255u) != 255u && n.y > 0.99 && !leaf {
+        let damp = camera.wet_rain_grid_water.x * open_surface(v.ray);
+        if damp > 0.0 {
+            let pos = eye + v.ray;
+            let basin = noise(pos * 1.16) + 0.18 * noise(pos * 5.3);
+            let film = damp * smoothstep(0.98, 1.12, basin + damp * 0.30)
+                * (1.0 - smoothstep(0.035, 0.11, length(abs(dx) + abs(dy))));
+            m.albedo *= 1.0 - damp * (0.12 + 0.15 * basin);
+            m.rough = mix(mix(m.rough, min(m.rough, 0.47), damp), 0.145, film);
+            m.normal = normalize(mix(m.normal, n, film * 0.94));
+        }
+    }
     let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y);
     let rgb = illuminate(m,normalize(-v.ray),normalize(camera.toward.xyz),camera.direct.xyz,ambient);
     return vec4f(display(horizon(rgb, v.ray)),1);

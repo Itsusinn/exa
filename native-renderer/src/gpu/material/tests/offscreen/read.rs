@@ -61,6 +61,7 @@ impl Gallery {
             r.material.options.bits(),
             r.active_horizon(),
             &r.lighting,
+            &r.weather,
         );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {

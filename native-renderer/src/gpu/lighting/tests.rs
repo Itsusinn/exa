@@ -1,13 +1,7 @@
 use super::*;
-use crate::gpu::{probe, Camera, Controller};
-use crate::materials::Maps;
+use crate::gpu::{probe, Camera};
 use anyhow::{ensure, Context, Result};
-use exa_native_client::{
-    input::{Mode, View},
-    settings::{self, Startup},
-    weather::Weather,
-};
-use std::time::{Duration, Instant};
+use exa_native_client::{input::View, weather::Weather};
 
 fn sample(hour: f64, cloud: f32) -> Sky {
     Sky::from(Weather {
@@ -76,25 +70,7 @@ fn means(shot: &[u8]) -> Result<[f64; 2]> {
 fn world_cycle() -> Result<()> {
     let (mut renderer, out) = probe::open("EXA_M10E_DIR", "cycle")?;
     let reader = probe::Reader::new(&renderer);
-    let start = Startup::resolve(["--fov", "72"], &out, Some(&out), |k| {
-        (k == "EXA_SAVE_PATH").then(|| out.join("world.bin").into_os_string())
-    })?;
-    let (mut game, _) = Controller::open(&start, Mode::Virtual)?;
-    ensure!(game.set_identity_path(out.join("identity")));
-    let _ = game.start(&start, settings::Mode::Demo)?;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let _ = game.tick(1. / 60.);
-        if renderer.update(&mut game)?.near_current() == 128 {
-            break;
-        }
-        ensure!(Instant::now() < deadline, "Roaming terrain timeout");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let mut ground = crate::ground::Ground::default();
-    ground.update(&game.frame());
-    ensure!(renderer.update_items(&ground, true, 0.)?.drop_writes == 1);
-    ensure!(renderer.install_materials(&Maps::load()?)?);
+    let mut game = probe::roaming(&mut renderer, &out)?;
     let camera = game.camera().context("Missing camera")?;
     let capture = |name: &str, camera: Camera, renderer: &mut super::super::Renderer, sky: Sky| {
         renderer.set_sky(sky);

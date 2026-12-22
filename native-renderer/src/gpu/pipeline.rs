@@ -5,6 +5,8 @@ use wgpu::{self as w, BufferUsages as B};
 pub(super) struct Pipelines {
     pub camera: w::BindGroup,
     pub sky: w::RenderPipeline,
+    pub precipitation: w::RenderPipeline,
+    roofs: w::Buffer,
     pub actors: w::RenderPipeline,
     pub particles: w::RenderPipeline,
     pub solid: w::RenderPipeline,
@@ -24,6 +26,8 @@ impl Pipelines {
                     "\n",
                     include_str!("sky.wgsl"),
                     "\n",
+                    include_str!("weather.wgsl"),
+                    "\n",
                     include_str!("material/surface.wgsl"),
                     "\n",
                     include_str!("material/light.wgsl")
@@ -33,16 +37,28 @@ impl Pipelines {
         });
         let group = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: None,
-            entries: &[w::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: w::ShaderStages::VERTEX_FRAGMENT,
-                ty: w::BindingType::Buffer {
-                    ty: w::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                w::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: w::ShaderStages::VERTEX_FRAGMENT,
+                    ty: w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                w::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: w::ShaderStages::VERTEX_FRAGMENT,
+                    ty: w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
         let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             bind_group_layouts: &[Some(&group)],
@@ -55,17 +71,29 @@ impl Pipelines {
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
             label: Some("terrain camera"),
-            size: size_of::<[f32; 64]>() as u64,
+            size: size_of::<[f32; 72]>() as u64,
             usage: B::UNIFORM | B::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let roofs = device.create_buffer(&w::BufferDescriptor {
+            label: Some("weather surface"),
+            size: super::weather::BYTES,
+            usage: B::STORAGE | B::COPY_DST,
             mapped_at_creation: false,
         });
         let camera = device.create_bind_group(&w::BindGroupDescriptor {
             label: None,
             layout: &group,
-            entries: &[w::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
+            entries: &[
+                w::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: roofs.as_entire_binding(),
+                },
+            ],
         });
         let buffers = [Some(w::VertexBufferLayout {
             array_stride: size_of::<Packed>() as u64,
@@ -77,7 +105,9 @@ impl Pipelines {
         })];
         let pipeline = |entry: &str| {
             let sky = entry == "sky";
-            let water = entry == "water";
+            let precipitation = entry == "precipitation";
+            let transparent = entry == "water" || precipitation;
+            let terrain = !sky && !precipitation;
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(if entry == "photo" {
@@ -87,9 +117,15 @@ impl Pipelines {
                 }),
                 vertex: w::VertexState {
                     module: &shader,
-                    entry_point: Some(if sky { "background" } else { "terrain" }),
+                    entry_point: Some(if sky {
+                        "background"
+                    } else if precipitation {
+                        "drop_vertex"
+                    } else {
+                        "terrain"
+                    }),
                     compilation_options: Default::default(),
-                    buffers: if sky { &[] } else { &buffers },
+                    buffers: if terrain { &buffers } else { &[] },
                 },
                 fragment: Some(w::FragmentState {
                     module: &shader,
@@ -97,19 +133,19 @@ impl Pipelines {
                     compilation_options: Default::default(),
                     targets: &[Some(w::ColorTargetState {
                         format,
-                        blend: water.then_some(w::BlendState::ALPHA_BLENDING),
+                        blend: transparent.then_some(w::BlendState::ALPHA_BLENDING),
                         write_mask: w::ColorWrites::ALL,
                     })],
                 }),
                 primitive: w::PrimitiveState {
                     // Use shared Mesh winding 021 and 032 so cross products point outward.
                     front_face: w::FrontFace::Ccw,
-                    cull_mode: (!sky && !water).then_some(w::Face::Back),
+                    cull_mode: (!sky && !transparent).then_some(w::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(w::DepthStencilState {
                     format: DEPTH,
-                    depth_write_enabled: Some(!sky && !water),
+                    depth_write_enabled: Some(!sky && !transparent),
                     depth_compare: Some(w::CompareFunction::GreaterEqual),
                     stencil: Default::default(),
                     bias: Default::default(),
@@ -122,6 +158,8 @@ impl Pipelines {
         Self {
             camera,
             sky: pipeline("sky"),
+            precipitation: pipeline("precipitation"),
+            roofs,
             actors: super::actors::pipeline(device, format, &layout, false),
             particles: super::actors::pipeline(device, format, &layout, true),
             solid: pipeline("solid"),
@@ -139,8 +177,9 @@ impl Pipelines {
         material: u32,
         horizon: super::Horizon,
         lighting: &super::lighting::Lighting,
-    ) {
-        let mut data = [0.; 64];
+        weather: &super::weather::Weather,
+    ) -> [u32; 3] {
+        let mut data = [0.; 72];
         data[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         data[16..32].copy_from_slice(&p.clip_from_relative.inverse().to_cols_array());
         data[32..35].copy_from_slice(&p.eye.to_array());
@@ -148,7 +187,9 @@ impl Pipelines {
         data[36] = material as f32;
         data[37] = horizon as u8 as f32;
         data[40..52].copy_from_slice(&lighting.light);
-        data[52..].copy_from_slice(&lighting.sky);
+        data[52..64].copy_from_slice(&lighting.sky);
+        let counts = weather.prepare(queue, &self.roofs, p, &mut data[64..]);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&data));
+        counts
     }
 }

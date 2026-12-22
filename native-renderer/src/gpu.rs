@@ -15,6 +15,7 @@ mod material;
 mod pipeline;
 #[cfg(test)]
 pub(crate) mod probe;
+mod weather;
 pub use actors::WorldView;
 pub use equipment::{EquipmentDraws, EquipmentUploads};
 pub use items::{ItemDraws, ItemUploads};
@@ -72,6 +73,7 @@ pub struct Renderer {
     terrain: Terrain<w::Buffer>,
     horizon: Horizon,
     lighting: lighting::Lighting,
+    weather: weather::Weather,
     streamed: bool,
     #[cfg(test)]
     near_only: bool,
@@ -95,6 +97,8 @@ pub struct Draws {
     pub actor_calls: usize,
     pub hand_calls: usize,
     pub particles: usize,
+    /// Submitted rain, snow and splash instances before clipping.
+    pub precipitation: [u32; 3],
     pub fleet: crate::actors::FleetDraws,
 }
 
@@ -117,6 +121,7 @@ impl Renderer {
             terrain: Terrain::default(),
             horizon: Horizon::default(),
             lighting: lighting::Lighting::default(),
+            weather: weather::Weather::default(),
             streamed: false,
             #[cfg(test)]
             near_only: false,
@@ -136,6 +141,7 @@ impl Renderer {
     /// Use the same weather sample as the mixer. Pass the static morning sky when V7 is off.
     pub fn set_sky(&mut self, sky: exa_native_client::weather::Sky) {
         self.lighting = sky.into();
+        self.weather.clear();
     }
 
     fn active_horizon(&self) -> Horizon {
@@ -159,6 +165,7 @@ impl Renderer {
         }
         self.streamed = false;
         self.lighting = lighting::Lighting::default();
+        self.weather.clear();
         self.terrain.reset(game);
     }
 
@@ -261,12 +268,13 @@ impl Renderer {
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
         let pipes = &self.pipelines;
-        pipes.set_camera(
+        let precipitation = pipes.set_camera(
             &self.queue,
             &p,
             self.material.options.bits(),
             self.active_horizon(),
             &self.lighting,
+            &self.weather,
         );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
@@ -292,7 +300,10 @@ impl Renderer {
         pass.set_pipeline(&pipes.sky);
         pass.draw(0..3, 0..1);
         let photo = self.material.bind(&mut pass, pipes);
-        let mut draws = Draws::default();
+        let mut draws = Draws {
+            precipitation,
+            ..Default::default()
+        };
         let mut water = Vec::new();
         for s in self.terrain.surfaces() {
             #[cfg(test)]
@@ -349,6 +360,7 @@ impl Renderer {
             pass.draw(range, 0..1);
             draws.water += 1;
         }
+        weather::draw(&mut pass, &pipes.precipitation, precipitation);
         drop(pass);
         self.faults.check()?;
         Ok((draws, items, equipment))

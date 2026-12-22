@@ -154,8 +154,8 @@ impl Graphics {
         self.renderer.reset(game);
     }
 
-    pub fn set_sky(&mut self, sky: exa_native_client::weather::Sky) {
-        self.renderer.set_sky(sky);
+    pub fn set_weather(&mut self, weather: Option<&exa_native_client::weather::Projection<'_>>) {
+        self.renderer.set_weather(weather);
     }
 
     pub fn update_ground(&mut self, ground: &mut GroundScene, acquired: bool) -> Result<()> {

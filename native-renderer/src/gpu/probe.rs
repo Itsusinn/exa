@@ -45,6 +45,37 @@ pub(crate) fn open(key: &str, folder: &str) -> Result<(Renderer, PathBuf)> {
     Ok((renderer, out))
 }
 
+pub(crate) fn roaming(renderer: &mut Renderer, out: &Path) -> Result<super::Controller> {
+    use super::Controller;
+    use crate::materials::Maps;
+    use exa_native_client::{
+        input::Mode,
+        settings::{self, Startup},
+    };
+    use std::time::Instant;
+
+    let start = Startup::resolve(["--fov", "72"], out, Some(out), |k| {
+        (k == "EXA_SAVE_PATH").then(|| out.join("world.bin").into_os_string())
+    })?;
+    let (mut game, _) = Controller::open(&start, Mode::Virtual)?;
+    ensure!(game.set_identity_path(out.join("identity")));
+    let _ = game.start(&start, settings::Mode::Demo)?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let _ = game.tick(1. / 60.);
+        if renderer.update(&mut game)?.near_current() == 128 {
+            break;
+        }
+        ensure!(Instant::now() < deadline, "Roaming terrain timeout");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut ground = crate::ground::Ground::default();
+    ground.update(&game.frame());
+    ensure!(renderer.update_items(&ground, true, 0.)?.drop_writes == 1);
+    ensure!(renderer.install_materials(&Maps::load()?)?);
+    Ok(game)
+}
+
 pub(crate) struct Reader {
     device: w::Device,
     queue: w::Queue,

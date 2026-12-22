@@ -9,6 +9,8 @@ struct Camera {
     solar_day: vec4f,
     clouds: vec4f,
     fog_dusk: vec4f,
+    roof_wind_time: vec4f,
+    wet_rain_grid_water: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 
@@ -101,7 +103,8 @@ fn corner(bits: u32, shift: u32) -> f32 {
 @fragment fn water(v: Surface) -> @location(0) vec4f {
     let ray = normalize(v.ray);
     let grazing = pow(1.0 - abs(dot(ray, v.normal)), 4.0);
-    let reflected = sky_color(reflect(ray, v.normal), true);
+    let tilted = rain_normal(v.ray, v.normal);
+    let reflected = sky_color(reflect(ray, tilted), true);
     let daylight = select(1.0, camera.solar_day.w, camera.toward.w > 0.5);
     let tint = mix(pow(v.color, vec3f(2.2)) * (0.22 + 0.78 * daylight), reflected, 0.12 + 0.68 * grazing);
     return vec4f(display(horizon(tint, v.ray)), 0.53 + 0.34 * grazing);
