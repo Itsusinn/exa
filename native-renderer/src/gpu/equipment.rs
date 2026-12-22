@@ -113,6 +113,16 @@ impl Equipment {
         self.painter.clear();
     }
 
+    pub(super) fn preview(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        pipeline: &w::RenderPipeline,
+        stats: &mut EquipmentDraws,
+    ) {
+        self.painter
+            .preview(pass, &self.scene.preview, pipeline, stats);
+    }
+
     pub(super) fn draw(
         &self,
         pass: &mut w::RenderPass<'_>,

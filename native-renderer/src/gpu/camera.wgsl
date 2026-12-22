@@ -1,0 +1,15 @@
+struct Camera {
+    clip: mat4x4f,
+    inverse_clip: mat4x4f,
+    eye: vec4f,
+    material: vec4f,
+    toward: vec4f,
+    direct: vec4f,
+    fill: vec4f,
+    solar_day: vec4f,
+    clouds: vec4f,
+    fog_dusk: vec4f,
+    roof_wind_time: vec4f,
+    wet_rain_grid_water: vec4f,
+    water: vec4f,
+}

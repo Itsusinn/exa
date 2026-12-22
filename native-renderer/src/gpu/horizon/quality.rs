@@ -202,7 +202,7 @@ impl Meter {
         let v = draw.vegetation;
         let q = self.opts.quality();
         let i = self.opts.preset() as usize;
-        ensure!(draw.screen_contacts);
+        ensure!(draw.screen_contacts && draw.screen_reflections);
         ensure!(ready == q.gi && draw.indirect.active == ready && draw.samples == [1, 2, 4, 4][i]);
         ensure!(
             q.shadow.distance() == [48, 72, 100, 144][i]

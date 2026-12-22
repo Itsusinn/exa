@@ -1,18 +1,3 @@
-struct Camera {
-    clip: mat4x4f,
-    inverse_clip: mat4x4f,
-    eye: vec4f,
-    material: vec4f,
-    toward: vec4f,
-    direct: vec4f,
-    fill: vec4f,
-    solar_day: vec4f,
-    clouds: vec4f,
-    fog_dusk: vec4f,
-    roof_wind_time: vec4f,
-    wet_rain_grid_water: vec4f,
-    water: vec4f,
-}
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 struct SkyVertex {
@@ -23,6 +8,20 @@ struct SkyVertex {
     let xy = array<vec2f, 3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
     let clip = vec4f(xy[i], 0, 1);
     return SkyVertex(clip, (camera.inverse_clip * clip).xyz);
+}
+
+@fragment fn sky(v: SkyVertex) -> Shaded {
+    let ray = normalize(v.ray);
+    var rgb = sky_color(ray, true);
+    if camera.toward.w > 0.5 {
+        let facing = dot(ray, camera.solar_day.xyz);
+        let sun_disk = smoothstep(cos(0.013), cos(0.0106), facing);
+        let moon_disk = smoothstep(cos(0.015), cos(0.012), -facing);
+        let sunlight = mix(vec3f(3.5, 0.97, 0.25), vec3f(4.08, 3.55, 2.86), camera.solar_day.w);
+        let disks = sunlight * sun_disk + vec3f(1.6, 1.88, 2.2) * moon_disk;
+        rgb += disks * smoothstep(-0.012, 0.01, ray.y) * (1.0 - camera.clouds.w);
+    }
+    return shaded(rgb, vec3f(0.));
 }
 
 // Match R7 radial depth fog in linear light. Never alter alpha, coverage or depth.

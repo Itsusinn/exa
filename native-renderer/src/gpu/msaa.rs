@@ -99,7 +99,7 @@ impl Renderer {
         if let Some(program) = &self.programs[index] {
             return Ok(program.clone());
         }
-        let scene = Pipelines::new(&self.device, super::tone::HDR, count);
+        let scene = self.pipelines.multisampled(&self.device, count);
         self.faults.check()?;
         let resolve = resolver(&self.device, count);
         self.faults.check()?;

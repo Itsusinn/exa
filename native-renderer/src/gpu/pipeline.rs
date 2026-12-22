@@ -31,11 +31,28 @@ pub(super) struct Pipelines {
 }
 
 impl Pipelines {
-    pub fn new(device: &w::Device, format: w::TextureFormat, count: u32) -> Self {
+    pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
+        let roofs = device.create_buffer(&w::BufferDescriptor {
+            label: Some("weather surface"),
+            size: super::weather::BYTES,
+            usage: B::STORAGE | B::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self::build(device, format, 1, roofs)
+    }
+
+    // A renderer owns one roof grid revision, independent of the sample count.
+    pub fn multisampled(&self, device: &w::Device, count: u32) -> Self {
+        Self::build(device, super::tone::HDR, count, self.roofs.clone())
+    }
+
+    fn build(device: &w::Device, format: w::TextureFormat, count: u32, roofs: w::Buffer) -> Self {
         let shader = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("terrain and photo materials"),
             source: w::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("camera.wgsl"),
+                    "\n",
                     include_str!("terrain.wgsl"),
                     "\n",
                     include_str!("sky.wgsl"),
@@ -101,12 +118,6 @@ impl Pipelines {
             label: Some("terrain camera"),
             size: size_of::<[f32; 76]>() as u64,
             usage: B::UNIFORM | B::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let roofs = device.create_buffer(&w::BufferDescriptor {
-            label: Some("weather surface"),
-            size: super::weather::BYTES,
-            usage: B::STORAGE | B::COPY_DST,
             mapped_at_creation: false,
         });
         let camera = device.create_bind_group(&w::BindGroupDescriptor {

@@ -85,10 +85,9 @@ pub(super) fn begin<'a>(
     depth: &w::TextureView,
     ms: Option<&super::msaa::Multisample>,
     pipes: &Pipelines,
-    binding: &w::BindGroup,
 ) -> w::RenderPass<'a> {
     let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-        label: Some("optical water and precipitation"),
+        label: Some("transparent world surfaces"),
         color_attachments: &target.colors(ms, true, true),
         depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
             view: depth,
@@ -97,8 +96,6 @@ pub(super) fn begin<'a>(
         }),
         ..Default::default()
     });
-    pass.set_pipeline(&pipes.optical);
     pass.set_bind_group(0, &pipes.camera, &[]);
-    pass.set_bind_group(2, binding, &[]);
     pass
 }

@@ -77,17 +77,3 @@ fn sky_color(ray: vec3f, detail: bool) -> vec3f {
     return mix(vec3f(0.72, 0.84, 0.92), vec3f(0.14, 0.38, 0.70), sqrt(clamp(ray.y, 0.0, 1.0)))
         + vec3f(1.0, 0.88, 0.65) * (0.22 * pow(glare, 32.0) + pow(glare, 800.0));
 }
-
-@fragment fn sky(v: SkyVertex) -> Shaded {
-    let ray = normalize(v.ray);
-    var rgb = sky_color(ray, true);
-    if camera.toward.w > 0.5 {
-        let facing = dot(ray, camera.solar_day.xyz);
-        let sun_disk = smoothstep(cos(0.013), cos(0.0106), facing);
-        let moon_disk = smoothstep(cos(0.015), cos(0.012), -facing);
-        let sunlight = mix(vec3f(3.5, 0.97, 0.25), vec3f(4.08, 3.55, 2.86), camera.solar_day.w);
-        let disks = sunlight * sun_disk + vec3f(1.6, 1.88, 2.2) * moon_disk;
-        rgb += disks * smoothstep(-0.012, 0.01, ray.y) * (1.0 - camera.clouds.w);
-    }
-    return shaded(rgb, vec3f(0.));
-}

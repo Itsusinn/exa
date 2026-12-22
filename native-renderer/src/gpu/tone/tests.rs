@@ -3,6 +3,7 @@ use crate::gpu::probe;
 use std::io::Write;
 
 mod contact;
+mod reflection;
 
 impl Tone {
     pub(in crate::gpu) fn capture_linear(&self, reader: &probe::Reader) -> Result<Vec<u8>> {

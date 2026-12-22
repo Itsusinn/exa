@@ -27,6 +27,8 @@ pub(super) fn attachments(
 }
 
 pub(super) struct Tone {
+    trace: w::RenderPipeline,
+    glossy: w::RenderPipeline,
     contacts: w::RenderPipeline,
     pipeline: w::RenderPipeline,
     cached: Mutex<Option<Target>>,
@@ -37,6 +39,7 @@ pub(super) struct Target {
     pub view: w::TextureView,
     diffuse: w::TextureView,
     inputs: Option<(w::TextureView, w::Buffer)>,
+    trace: Option<(w::TextureView, w::BindGroup)>,
     group: w::BindGroup,
     size: [u32; 2],
 }
@@ -51,7 +54,7 @@ impl Target {
         let views = [&self.view, &self.diffuse];
         let draw = ms.map_or(views, |m| [&m.color, &m.diffuse]);
         std::array::from_fn(|i| {
-            let resolve = ms.is_some() && finish;
+            let resolve = ms.is_some() && (finish || self.trace.is_some());
             Some(w::RenderPassColorAttachment {
                 view: draw[i],
                 resolve_target: resolve.then_some(views[i]),
@@ -62,7 +65,7 @@ impl Target {
                     } else {
                         w::LoadOp::Clear(w::Color::BLACK)
                     },
-                    store: if resolve {
+                    store: if resolve && finish {
                         w::StoreOp::Discard
                     } else {
                         w::StoreOp::Store
@@ -81,12 +84,18 @@ impl Tone {
                 concat!(
                     include_str!("tone.wgsl"),
                     "\n",
-                    include_str!("tone/contact.wgsl")
+                    include_str!("camera.wgsl"),
+                    "\n",
+                    include_str!("sky.wgsl"),
+                    "\n",
+                    include_str!("tone/contact.wgsl"),
+                    "\n",
+                    include_str!("tone/reflection.wgsl")
                 )
                 .into(),
             ),
         });
-        let make = |entry| {
+        let make = |entry, format: w::TextureFormat| {
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some("fixed exposure"),
                 layout: None,
@@ -111,16 +120,31 @@ impl Tone {
         };
         let hardware = format.has_srgb_suffix();
         Self {
-            pipeline: make(if hardware {
-                "hardware_srgb"
-            } else {
-                "manual_srgb"
-            }),
-            contacts: make(if hardware {
-                "hardware_contacts"
-            } else {
-                "manual_contacts"
-            }),
+            trace: make("reflection", HDR),
+            glossy: make(
+                if hardware {
+                    "hardware_glossy"
+                } else {
+                    "manual_glossy"
+                },
+                format,
+            ),
+            pipeline: make(
+                if hardware {
+                    "hardware_srgb"
+                } else {
+                    "manual_srgb"
+                },
+                format,
+            ),
+            contacts: make(
+                if hardware {
+                    "hardware_contacts"
+                } else {
+                    "manual_contacts"
+                },
+                format,
+            ),
             cached: Mutex::default(),
         }
     }
@@ -134,7 +158,7 @@ impl Tone {
         &self,
         device: &w::Device,
         output: &w::TextureView,
-        inputs: Option<(&w::TextureView, &w::Buffer)>,
+        inputs: Option<(&w::TextureView, &w::Buffer, bool)>,
     ) -> Result<Target> {
         let t = output.texture();
         let size = [t.width(), t.height()];
@@ -147,13 +171,15 @@ impl Tone {
             .lock()
             .map_err(|_| anyhow::anyhow!("Scene target lock poisoned"))?;
         let current = slot.as_ref().filter(|v| v.size == size);
-        if let Some(target) = current.filter(|v| v.inputs.as_ref().map(|(a, b)| (a, b)) == inputs) {
+        if let Some(target) =
+            current.filter(|v| v.inputs.as_ref().map(|(a, b)| (a, b, v.trace.is_some())) == inputs)
+        {
             return Ok(target.clone());
         }
         let usage = w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::TEXTURE_BINDING;
         #[cfg(test)]
         let usage = usage | w::TextureUsages::COPY_SRC;
-        let texture = |format, label| {
+        let texture = |format, label, size: [u32; 2]| {
             device
                 .create_texture(&w::TextureDescriptor {
                     label: Some(label),
@@ -175,8 +201,8 @@ impl Tone {
         let (view, diffuse) = current.map_or_else(
             || {
                 (
-                    texture(HDR, "world radiance"),
-                    texture(DIFFUSE, "ambient diffuse"),
+                    texture(HDR, "world radiance", size),
+                    texture(DIFFUSE, "ambient diffuse", size),
                 )
             },
             |v| (v.view.clone(), v.diffuse.clone()),
@@ -185,7 +211,8 @@ impl Tone {
             binding: 0,
             resource: w::BindingResource::TextureView(&view),
         }];
-        let pipeline = if let Some((depth, camera)) = inputs {
+        let mut trace = None;
+        let pipeline = if let Some((depth, camera, reflect)) = inputs {
             entries.extend([
                 w::BindGroupEntry {
                     binding: 1,
@@ -200,7 +227,25 @@ impl Tone {
                     resource: camera.as_entire_binding(),
                 },
             ]);
-            &self.contacts
+            if reflect {
+                let group = device.create_bind_group(&w::BindGroupDescriptor {
+                    label: Some("opaque radiance and depth"),
+                    layout: &self.trace.get_bind_group_layout(0),
+                    entries: &entries,
+                });
+                let half = current.and_then(|v| v.trace.as_ref()).map_or_else(
+                    || texture(HDR, "screen reflections", size.map(|s| s.div_ceil(2))),
+                    |(view, _)| view.clone(),
+                );
+                let (view, _) = trace.insert((half, group));
+                entries.push(w::BindGroupEntry {
+                    binding: 4,
+                    resource: w::BindingResource::TextureView(view),
+                });
+                &self.glossy
+            } else {
+                &self.contacts
+            }
         } else {
             &self.pipeline
         };
@@ -212,12 +257,35 @@ impl Tone {
         let target = Target {
             view,
             diffuse,
-            inputs: inputs.map(|(d, c)| (d.clone(), c.clone())),
+            inputs: inputs.map(|(d, c, _)| (d.clone(), c.clone())),
+            trace,
             group,
             size,
         };
         *slot = Some(target.clone());
         Ok(target)
+    }
+
+    pub fn trace(&self, encoder: &mut w::CommandEncoder, target: &Target) {
+        let Some((view, group)) = &target.trace else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            label: Some("trace opaque reflections"),
+            color_attachments: &[Some(w::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: w::Operations {
+                    load: w::LoadOp::Clear(w::Color::TRANSPARENT),
+                    store: w::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.trace);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     pub fn resolve(
@@ -239,7 +307,9 @@ impl Tone {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(if source.inputs.is_some() {
+        pass.set_pipeline(if source.trace.is_some() {
+            &self.glossy
+        } else if source.inputs.is_some() {
             &self.contacts
         } else {
             &self.pipeline

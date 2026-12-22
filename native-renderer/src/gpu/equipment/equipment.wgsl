@@ -73,5 +73,7 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
         + mix(vec3f(0.04), base, metal) * (direct * spec + ambient * metal)
         + direct * coat;
     let fill = base * ambient;
-    return Shaded(vec4f(lit, v.color.a), vec4f(select(vec3f(0.), fill, v.color.a == 1.), v.color.a));
+    if v.color.a < 1. { return overlay(lit, v.color.a); }
+    let gloss = (1. - smoothstep(0.20,0.58,rough)) * metal * 0.32;
+    return Shaded(vec4f(lit, 1.), vec4f(fill, 1.-gloss));
 }

@@ -104,6 +104,8 @@ pub struct Renderer {
     omit_item_shadows: bool,
     #[cfg(test)]
     omit_contacts: bool,
+    #[cfg(test)]
+    omit_reflections: bool,
     pipelines: pipeline::Pipelines,
     material: material::State,
     items: items::Items,
@@ -117,6 +119,8 @@ pub struct Draws {
     pub samples: u32,
     /// The full world pass used sampleable opaque depth for screen-space contacts.
     pub screen_contacts: bool,
+    /// Traced reflections from opaque color and depth before transparency.
+    pub screen_reflections: bool,
     /// A previous frame was available for temporal reprojection before per-pixel rejection.
     pub temporal_history: bool,
     pub shadows: ShadowDraws,
@@ -146,7 +150,7 @@ impl Renderer {
         format: w::TextureFormat,
     ) -> Result<Self> {
         faults.check()?;
-        let pipelines = pipeline::Pipelines::new(device, tone::HDR, 1);
+        let pipelines = pipeline::Pipelines::new(device, tone::HDR);
         let tone = tone::Tone::new(device, format);
         let items = items::Items::default();
         let figures = actors::Figures::new(device);
@@ -170,6 +174,8 @@ impl Renderer {
             omit_item_shadows: false,
             #[cfg(test)]
             omit_contacts: false,
+            #[cfg(test)]
+            omit_reflections: false,
             pipelines,
             figures,
             foliage: foliage::Foliage::new(device),
@@ -356,13 +362,19 @@ impl Renderer {
                 .contains(w::TextureUsages::TEXTURE_BINDING);
         #[cfg(test)]
         let contacts = contacts && !self.omit_contacts;
+        let reflections = contacts
+            && (self.lighting.light[3] > 0.5 || self.material.options.v4)
+            && (self.material.options.enabled && self.materials_ready()
+                || objects.as_ref().is_some_and(|o| o.industrial));
+        #[cfg(test)]
+        let reflections = reflections && !self.omit_reflections;
         let hdr = self.tone.target(
             &self.device,
             output,
-            contacts.then_some((resolved_depth, &pipes.uniform)),
+            contacts.then_some((resolved_depth, &pipes.uniform, reflections)),
         )?;
         // Optical water tests multisample depth but samples its single-sample resolve.
-        let split = ms.is_some() && refraction.is_some();
+        let split = reflections || ms.is_some() && refraction.is_some();
         if let Some(o) = &objects {
             self.items
                 .prepare(&self.queue, &p, o.seconds, &self.lighting.light);
@@ -397,6 +409,7 @@ impl Renderer {
         let mut draws = Draws {
             samples: depth.texture().sample_count(),
             screen_contacts: contacts,
+            screen_reflections: reflections,
             precipitation,
             shadows,
             indirect,
@@ -436,18 +449,19 @@ impl Renderer {
         }
         let mut items = ItemDraws::default();
         let mut equipment = EquipmentDraws::default();
-        if let Some(Objects {
-            industrial, actors, ..
-        }) = objects
-        {
-            if actors {
+        let devices = self
+            .equipment
+            .as_ref()
+            .filter(|_| objects.as_ref().is_some_and(|o| o.industrial));
+        if let Some(o) = &objects {
+            if o.actors {
                 draws.vegetation = self
                     .foliage
                     .draw(&mut pass, &pipes.foliage, |b| p.intersects(b));
                 self.figures.draw(&mut pass, &pipes.actors, &mut draws);
             }
             items = self.items.draw(&mut pass, &pipes.items.render, 0);
-            if let Some(state) = self.equipment.as_ref().filter(|_| industrial) {
+            if let Some(state) = devices {
                 equipment = state.draw(
                     &mut pass,
                     &self.queue,
@@ -456,22 +470,32 @@ impl Renderer {
                     &self.lighting.light,
                 );
             }
-            pass.set_bind_group(0, &pipes.camera, &[]);
-            if actors {
-                self.figures
-                    .draw_particles(&mut pass, &pipes.particles, &mut draws);
-            }
         }
         water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        if let Some(binding) = refraction.filter(|_| split || !water.is_empty()) {
+        if split || refraction.is_some() && !water.is_empty() {
             drop(pass);
             if let Some(m) = ms {
                 m.resolve_depth(encoder, resolved_depth);
             }
-            pass = water::begin(encoder, &hdr, depth, ms, pipes, binding);
+            self.tone.trace(encoder, &hdr);
+            pass = water::begin(encoder, &hdr, depth, ms, pipes);
             pass.set_bind_group(1, lighting, &[]);
-        } else if !water.is_empty() {
-            pass.set_pipeline(&pipes.water);
+        }
+        if let Some(state) = devices {
+            state.preview(&mut pass, &pipes.equipment[1], &mut equipment);
+        }
+        pass.set_bind_group(0, &pipes.camera, &[]);
+        if objects.is_some_and(|o| o.actors) {
+            self.figures
+                .draw_particles(&mut pass, &pipes.particles, &mut draws);
+        }
+        if !water.is_empty() {
+            if let Some(binding) = refraction {
+                pass.set_pipeline(&pipes.optical);
+                pass.set_bind_group(2, binding, &[]);
+            } else {
+                pass.set_pipeline(&pipes.water);
+            }
         }
         for (_, buffer, range) in water {
             pass.set_vertex_buffer(0, buffer.slice(..));

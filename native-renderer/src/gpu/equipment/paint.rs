@@ -265,10 +265,20 @@ impl Painter {
         camera[24..].copy_from_slice(light);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&camera));
         pass.set_bind_group(0, &self.camera, &[]);
-        let mut draw =
-            |layer: &Layer, pipeline: &w::RenderPipeline| self.layer(pass, layer, pipeline);
-        (stats.solid_calls, stats.solid_parts) = draw(&scene.solid, &pipelines[0]);
-        (stats.preview_calls, stats.preview_parts) = draw(&scene.preview, &pipelines[1]);
+        (stats.solid_calls, stats.solid_parts) = self.layer(pass, &scene.solid, &pipelines[0]);
         stats
+    }
+
+    pub fn preview(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        layer: &Layer,
+        pipeline: &w::RenderPipeline,
+        stats: &mut EquipmentDraws,
+    ) {
+        if !layer.batches.is_empty() {
+            pass.set_bind_group(0, &self.camera, &[]);
+            (stats.preview_calls, stats.preview_parts) = self.layer(pass, layer, pipeline);
+        }
     }
 }

@@ -8,13 +8,19 @@ use anyhow::Context;
 use exa_native_client::input::View;
 use std::path::Path;
 
-// Isolate the depth profiles in different frames so diagonal taps cannot
-// cross from the wide gap into the near step.
-fn step(r: &Renderer, reader: &probe::Reader, out: &Path) -> Result<()> {
-    const SIZE: [u32; 2] = [192, 128];
+const SIZE: [u32; 2] = [192, 128];
+
+pub(super) fn sample(
+    r: &Renderer,
+    reader: &probe::Reader,
+    out: &Path,
+    name: &str,
+    kind: u32,
+    effect: Option<bool>,
+) -> Result<Vec<u8>> {
     let device = &r.device;
     let shader = device.create_shader_module(w::ShaderModuleDescriptor {
-        label: Some("occlusion discontinuities"),
+        label: Some("screen space depth profiles"),
         source: w::ShaderSource::Wgsl(
             r#"
         struct Vertex {
@@ -30,6 +36,19 @@ fn step(r: &Renderer, reader: &probe::Reader, out: &Path) -> Result<()> {
             @builtin(frag_depth) depth: f32,
         }
         @fragment fn fragment(v: Vertex) -> Sample {
+            if v.kind >= 3u {
+                // A floor one meter below the eye, a wall five meters ahead.
+                let y = v.clip.y - 64.;
+                let focal = 64. / tan(radians(36.));
+                let floor_z = focal / max(y, 0.001);
+                if floor_z < 5. {
+                    let rough = v.kind == 4u;
+                    return Sample(vec4f(0.24,0.24,0.24,1.), vec4f(0.,0.,0.,select(0.2,1.,rough)), 0.05/floor_z);
+                }
+                let mark = abs(v.clip.x - 96.) < 28. && y < -3. && y > -22.;
+                let color = select(vec3f(0.2), vec3f(2.,0.,0.), mark);
+                return Sample(vec4f(color,1.),vec4f(0.,0.,0.,1.),select(0.01,0.,v.kind == 5u));
+            }
             let gap = select(0.15, 1., v.kind == 1u);
             let z = select(4., 4.-gap, v.clip.x >= 96.);
             let ambient = select(0.18, 0., v.kind == 2u);
@@ -39,7 +58,7 @@ fn step(r: &Renderer, reader: &probe::Reader, out: &Path) -> Result<()> {
         ),
     });
     let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-        label: Some("ambient edge"),
+        label: Some("surface samples"),
         layout: None,
         vertex: w::VertexState {
             module: &shader,
@@ -75,29 +94,38 @@ fn step(r: &Renderer, reader: &probe::Reader, out: &Path) -> Result<()> {
     )?;
     r.pipelines
         .set_camera(&r.queue, &p, 0, r.active_horizon(), &r.lighting, &r.weather);
-    let capture = |name: &str, active: bool, kind: u32| {
-        reader.capture(out, name, SIZE, |enc, c, d| {
-            let target = r
-                .tone
-                .target(device, c, active.then_some((d, &r.pipelines.uniform)))?;
-            let mut pass = enc.begin_render_pass(&w::RenderPassDescriptor {
-                color_attachments: &target.colors(None, false, true),
-                depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
-                    view: d,
-                    depth_ops: Some(w::Operations {
-                        load: w::LoadOp::Clear(0.),
-                        store: w::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
+    reader.capture(out, name, SIZE, |enc, c, d| {
+        let target = r.tone.target(
+            device,
+            c,
+            effect.map(|reflect| (d, &r.pipelines.uniform, reflect)),
+        )?;
+        let mut pass = enc.begin_render_pass(&w::RenderPassDescriptor {
+            color_attachments: &target.colors(None, false, true),
+            depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
+                view: d,
+                depth_ops: Some(w::Operations {
+                    load: w::LoadOp::Clear(0.),
+                    store: w::StoreOp::Store,
                 }),
-                ..Default::default()
-            });
-            pass.set_pipeline(&pipeline);
-            pass.draw(0..3, kind..kind + 1);
-            drop(pass);
-            r.tone.resolve(enc, &target, c);
-            Ok(())
-        })
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&pipeline);
+        pass.draw(0..3, kind..kind + 1);
+        drop(pass);
+        r.tone.trace(enc, &target);
+        r.tone.resolve(enc, &target, c);
+        Ok(())
+    })
+}
+
+// Isolate the depth profiles in different frames so diagonal taps cannot
+// cross from the wide gap into the near step.
+fn step(r: &Renderer, reader: &probe::Reader, out: &Path) -> Result<()> {
+    let capture = |name: &str, active: bool, kind: u32| {
+        sample(r, reader, out, name, kind, active.then_some(false))
     };
     for (kind, label) in [(1, "gap"), (2, "direct")] {
         let off = capture(&format!("{label}-base"), false, kind)?;
@@ -137,6 +165,7 @@ fn step(r: &Renderer, reader: &probe::Reader, out: &Path) -> Result<()> {
 fn corners_and_roaming() -> Result<()> {
     let (mut r, out) = probe::open("EXA_M11I_DIR", "contacts")?;
     let reader = probe::Reader::new(&r);
+    r.omit_reflections = true;
     step(&r, &reader, &out)?;
     let mut game = probe::roaming(&mut r, &out)?;
     let actors = Actors::new(true, true);
