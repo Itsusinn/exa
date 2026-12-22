@@ -287,3 +287,20 @@ try {
 表中为调试构建的单次事件间隔，包含宿主与驱动等待，不代表 GPU 单独耗时。截图帧另外包含同步回读和写盘，部分超过一秒。未测物理按键、显示器输出、弱显卡、其他分辨率或网络世界内切档。
 
 `target/m11n-preferences-1797910343302` 保留最初两次 CPU 菜单时序误判、格式错误和测试模式枚举漏项。修正后桌面和渲染包常规测试 296 项、启动器 127 项、严格 Clippy 与普通桌面 Release 检查通过。16 项清单摘要 `377A2B693DDED23CD792C0412032506EC00C85399BB75E2ABD1268CA7C9BE770`。
+
+## 中断光照与重连
+
+对照 R7 的 [quality_settings.gd](../../godot/tests/quality_settings.gd) 中 `check_pending_gi` 和 `check_gi_cancel`。[回环测试](../../native-renderer/src/gpu/horizon/preferences.rs)使用单人 TLS QUIC、真实地形上传和离屏 1280×800、4× MSAA。按[植被计时](native-vegetation.md)的 Vulkan 专用时段、虚拟输入和前后守卫，在本树 `target` 为 `EXA_M11O_DIR` 指定全新目录。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::horizon::preferences::cancel_indirect_in_flight -- --ignored --exact --test-threads=1 --nocapture
+if ($LASTEXITCODE) { throw 'Lighting cancellation failed' }
+```
+
+- 从出生地传送到林地，目的地未就绪时关开间接光，旧历史不能恢复。再次关掉，等 392 个近区段与 81 个守卫块就绪后仍只画直接光。
+- 分别开启与关闭天气投影，每次在首帧光照过渡后取消。随后 40 帧持续编码，核对没有间接光体积或混合权重。恢复光照，垂直传送 16 米，在已有地形上从首帧重新开始。
+- 过渡期间断开，核对地形和光照失效，天气与水面反射恢复默认，检查停服和存档、身份锁。重开时换用全新深度视图，要求水面绑定拒绝旧视图且新来源的间接光从首帧开始。
+
+`target/m11o-cancel-1797910820135/02-before` 复现了离开世界后水面绑定仍持有上次深度视图。渲染器现在在非世界状态的更新中释放该绑定。`04-after` 通过，87 次编码。另跑 `05-bed` 和 `06-shelf` 核对水面回读，四采样下波纹改变 487240 个像素，重复时刻颜色与深度一致。下雨时有 82939 个水圈变化像素，屋顶和未知区域均为零。严格 Clippy、渲染包 111 项常规测试和桌面 Release 检查通过。103 项清单摘要 `35FF9026176EB5CB0A87703285A96A74C9821375FB4F7A50EE82A13D244AD829`。
+
+取消测试切换同一进程中的天气参数，检查编码状态，未逐帧回读颜色。断线检查针对渲染器的资源引用，不测驱动何时归还显存。

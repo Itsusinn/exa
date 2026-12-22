@@ -4,6 +4,7 @@ mod coverage;
 mod diffuse;
 mod images;
 mod motion;
+mod preferences;
 mod quality;
 mod vegetation;
 

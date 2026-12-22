@@ -243,7 +243,14 @@ impl Renderer {
         self.device.poll(w::PollType::Poll)?;
         self.faults.check()?;
         let limit = self.device.limits().max_buffer_size;
-        let scope = game.frame().scope;
+        let current = game.frame();
+        let scope = current.scope;
+        // The menu does not draw a water pass. Drop the old depth view even if it resizes there.
+        if current.flow != exa_native_client::Flow::World
+            && matches!(self.water, water::Surface::Optical(..))
+        {
+            self.water = water::Surface::default();
+        }
         let destination = indirect::Destination::read(game);
         let frame = self.terrain.update(game, |vertices: &[Packed]| {
             self.faults.check()?;
