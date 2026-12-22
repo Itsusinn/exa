@@ -352,7 +352,7 @@ git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev
 
 ### 已有原生证据与缺项
 
-截至 M9v，Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提交对应各自实测时的代码，后续改动仍需回归。按[原生桌面手册](../../native-desktop/README.md)的同名小节设置新编号，具体测试名、命令和检查顺序见各节。证据目录均相对于本树 `target/`，不随 Git 分发。以下每行只覆盖列出的行为，没有一行据此批准旧脚本退役。
+截至 M10n，Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提交对应各自实测时的代码，后续改动仍需回归。按[原生桌面手册](../../native-desktop/README.md)的同名小节设置新编号，具体测试名、命令和检查顺序见各节。证据目录均相对于本树 `target/`，不随 Git 分发。以下每行只覆盖列出的行为，没有一行据此批准旧脚本退役。
 
 | 范围与版本 | 已观察到的行为 | 证据与未覆盖部分 |
 | --- | --- | --- |
@@ -367,6 +367,10 @@ git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev
 | 同脚本 235–390 行，`3e2fb8f` 和 `48195cb` | [急救](../../native-desktop/src/ui/world/tests/station/drive/provisions/aid.rs)核敌人伤害、取消、跳跃打断、单份耗材和恢复。[继任](../../native-desktop/src/ui/world/tests/station/drive/provisions/aid/legacy.rs)核死亡后重开、旧追踪票据失效、重复确认、回程近战磨损和遗物取回 | `m9r-aid-1797892255204`、`m9s-succession-1797892607276`。单人虚拟输入和存档。缺死亡时音画清理与实窗截图 |
 | R7 地面物品，`122b47a` | [两端回环](../../native-desktop/src/ui/world/tests/station/workshop/drops.rs)逐项核权威发布、分组、单件索引和两人背包。1026 → 1025 → 1024、十万 → 99999，各含重连、独立服重启及两次[停服审计](../../server/src/voxel/personal/tests/workshop/drops.rs) | `m9t-drops-1797892905265`。四高度、两旧名、最大 u32 编号。CPU 投影与本机网络，不覆盖真实 GPU 上传、帧率和弱网 |
 | R7 地面物品双实窗，`452d330`、`7aed0a8` | [隔离 Vulkan 窗口及独立服](native-drops.md)逐帧审核两档拾取、零行与单行更新、重建与重连、双身份背包、停服世界和 18 张图。1024 件仍合并为三次绘制 | `m9u-drops-1797893415225`、`m9v-pair-1797893415225`。十万件密排，不能逐件判遮挡。全景墙沿短亮线，未测显存释放、弱网和持续性能 |
+| 地面物品、远近交接，`1ff54d1`、`a6e5635` | [洞口双窗回归](native-drops.md)逐帧定位保护圈迟到。给细层远景保留上传机会，两档场景重跑，核 392 段、目标列、重连与停服 | `m9w-wall-1797894331389`、`m9x-guard-1797894737318`。1026 件场景复测两端四张图洞口天空色像素为零。远景迟到仍可能露空 |
+| distant 系列，`42b62f4` 至 `1d20e23`、`bd5c20e` | [远景](native-horizon.md)核部分与完整覆盖、增量重选、雾化、跨列、传送折返与重开。实窗 v2 加入植被队列、提交和同帧截图核验 | `m10a-horizon-1797895027609`、`m10b-incremental-1797895795955`、`m10c-atmosphere-1797896094107`、`m10d-window-1797896497808`、`m10j-foliage-window-1797900285834`。未验长程稳定性和弱网 |
+| sky_cycle、weather_surface、water、river、world_audio，`6a21064` 至 `a6bf552` | [世界环境](native-weather.md)核日夜、雨雪、屋顶遮挡、地表受潮、反向深度水面、河床与 V7 回退。软件混音核失焦静音，实窗与离屏分列 | `m10e-sky-1797897408811`、`m10f-rain-1797897811641`、`m10g-water-1797898128044`、`m10h-river-1797898553163`。未覆盖全部实窗天气切换、声卡或全局光照 |
+| vegetation 系列、surface_v4，`a977e74`、`177263e` 至 `45d93b4` | [植被](native-vegetation.md)核八处生态点、树冠与地表、风动、跨段罐体建拆、采掘、顶点标签与静动计时。[材质墙](../../native-renderer/README.md)分离邻接与倒角效果 | `m10i-vegetation-1797899579777`、`m10k-anchors-1797900495809`、`m10l-tags-1797900723370`、`m10m-surface-1797900870372`、`m10n-vegetation-timing-1797900992701`。离屏计时不含呈现，未验多人同步建拆与完整 R7 画质对照 |
 
 ### 仍需逐项对照
 
