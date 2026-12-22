@@ -82,7 +82,11 @@ fn clipped_second_line_cannot_authorize_a_click() -> Result<()> {
 fn actual_menu_clicks_stop_before_launch() -> Result<()> {
     use crate::{check::menu, ui::Status};
     use exa_native_client::Controller;
-    let root = std::env::temp_dir().join(format!("m8j3a-menu-{}", std::process::id()));
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target")
+        .join(format!("m8j3a-menu-{}-{stamp}", std::process::id()));
     std::fs::create_dir(&root)?;
     let startup = menu::startup(&root)?;
     let (mut game, file) = Controller::open(&startup, Mode::Virtual)?;
@@ -118,6 +122,7 @@ fn actual_menu_clicks_stop_before_launch() -> Result<()> {
             ensure!(actual.launch.mode == exa_native_client::settings::Mode::Survival);
             ensure!(!c.game.frame().local_running && !c.game.frame().connected);
             ensure!(std::fs::read_dir(&root)?.count() == 0);
+            std::fs::remove_dir(&root)?;
             return Ok(());
         }
         ensure!(!c.finish_ui(out, true, None, &NoPointer));
