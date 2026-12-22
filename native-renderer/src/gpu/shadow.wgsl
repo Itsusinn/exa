@@ -8,6 +8,20 @@ struct Shadows {
 @group(1) @binding(0) var<uniform> shadows: Shadows;
 @group(1) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(1) @binding(2) var shadow_filter: sampler_comparison;
+@group(1) @binding(3) var diffuse_map:texture_3d<f32>;
+@group(1) @binding(4) var diffuse_sampler:sampler;
+
+fn indirect(ray:vec3f,normal:vec3f,eye:vec3f)->vec3f {
+    let fade=shadows.parameters.w*(1.-smoothstep(16.,23.,length(ray)));
+    if fade<=0. {return vec3f(1.);}
+    // Shift into the adjacent air cell. Exclude solid taps and taper into
+    // the direct-only hemisphere near the edge of the moving volume.
+    let extent=vec3f(textureDimensions(diffuse_map));
+    let uvw=(ray+fract(eye)+0.55*normal)/extent+0.5;
+    let probe=textureSampleLevel(diffuse_map,diffuse_sampler,uvw,0.);
+    if probe.a<0.001 {return vec3f(1.);}
+    return mix(vec3f(1.),probe.rgb/probe.a,fade);
+}
 
 fn shadow_tap(i:u32, ray:vec3f, normal:vec3f)->f32 {
     let offset = normal * shadows.pitch[i] * 1.45;

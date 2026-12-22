@@ -47,7 +47,7 @@ fn shade(point: vec3f, normal: vec3f, color: vec3f, a: vec4f, b: vec4f, c: vec4f
 }
 
 @fragment fn fragment(v: Surface) -> @location(0) vec4f {
-    let rgb = v.rgb + v.direct * sunlight(v.ray,v.normal);
+    let rgb = v.rgb * indirect(v.ray,v.normal,camera.eye_srgb.xyz) + v.direct * sunlight(v.ray,v.normal);
     if camera.eye_srgb.w > 0.5 { return vec4f(rgb, v.opacity); }
     return vec4f(select(1.055 * pow(rgb, vec3f(1.0 / 2.4)) - 0.055,
         12.92 * rgb, rgb <= vec3f(0.0031308)), v.opacity);

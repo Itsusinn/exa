@@ -64,13 +64,14 @@ impl Status {
         &mut self,
         game: &Controller,
         elapsed: f32,
+        gi_ready: bool,
     ) -> Option<weather::Projection<'_>> {
         let options = weather::Options {
             features: &self.features,
             settings: &self.file.values,
             focused: self.focused,
             menu_visible: self.menu.visible(),
-            gi_ready: false,
+            gi_ready,
         };
         // Reuse this frame's projection without updating the clock or surface again.
         self.sound.present(

@@ -51,7 +51,7 @@ fn wave_normal(v: Surface) -> vec3f {
     let local = camera.water.z >= 0.0;
     let ao = select(1.0, mix(1.0, 0.06 + 0.44 * camera.water.z, mask), local);
     let material = Finish(tint, normal, rough, 0., 0.16 * specular * specular, ao, 1.);
-    let ambient = camera.fill.xyz * (0.77 + 0.23 * normal.y);
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * normal.y) * indirect(v.ray,normal,camera.eye_srgb.xyz);
     let lit = illuminate(material, view, normalize(camera.toward.xyz), camera.direct.xyz * sunlight(v.ray,v.normal), ambient);
     let ray = reflect(-view, normal);
     var reflected = sky_color(ray, true);

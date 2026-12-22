@@ -514,6 +514,9 @@ impl Renderer {
             view.actors.assembly(view.camera, view.size),
             self.outer_cascade(p.eye),
         )?;
+        if let Some(v) = &mut self.indirect {
+            v.encode(&self.queue, encoder, p.eye, &self.lighting.light);
+        }
         let mut draws = self.encode_scene(
             encoder,
             target,

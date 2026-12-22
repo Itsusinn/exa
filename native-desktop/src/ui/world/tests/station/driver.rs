@@ -205,7 +205,7 @@ impl Run {
         let delta = (now - self.last).as_secs_f32();
         c.tick_world(delta, &Forbidden);
         if self.mix_audio {
-            c.ui.environment(&c.game, delta);
+            c.ui.environment(&c.game, delta, false);
         }
         self.last = now;
         if let Some(monitor) = &mut self.circuit {

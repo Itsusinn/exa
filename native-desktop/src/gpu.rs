@@ -165,6 +165,10 @@ impl Graphics {
         self.renderer.reset(game);
     }
 
+    pub fn indirect_ready(&self, game: &Controller) -> bool {
+        self.renderer.indirect_ready(game)
+    }
+
     pub fn set_weather(&mut self, weather: Option<&exa_native_client::weather::Projection<'_>>) {
         self.renderer.set_weather(weather);
     }
@@ -276,6 +280,8 @@ impl Graphics {
         let measuring = std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some();
         #[cfg(feature = "window-check")]
         let started = measuring.then(Instant::now);
+        self.renderer
+            .set_indirect(camera.is_some() && overlay.file.values.quality().gi)?;
         let terrain = self.renderer.update(game)?;
         #[cfg(feature = "window-check")]
         let elapsed = started.map(|t| t.elapsed());

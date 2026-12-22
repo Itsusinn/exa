@@ -29,7 +29,7 @@ fn display(rgb: vec3f) -> vec3f {
     let metal = params.finish.x;
     let rough = params.finish.y;
     let diffuse = max(0.0, dot(n, sun));
-    let ambient = params.fill.xyz * (0.77 + 0.23 * n.y);
+    let ambient = params.fill.xyz * (0.77 + 0.23 * n.y) * indirect(v.ray,n,params.eye_srgb.xyz);
     let direct = params.direct.xyz * diffuse * sunlight(v.ray,n);
     let spec = pow(max(0.0, dot(reflect(-sun, n), -normalize(v.ray))),
         mix(96.0, 3.0, rough)) * (1.0 - rough);

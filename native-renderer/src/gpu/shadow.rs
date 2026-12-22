@@ -28,6 +28,9 @@ pub(super) struct Map {
     pub group: w::BindGroup,
     uniform: w::Buffer,
     layers: Vec<Layer>,
+    array: w::TextureView,
+    sampler: w::Sampler,
+    linear: w::Sampler,
 }
 
 struct Layer {
@@ -71,7 +74,7 @@ const UNIFORM: w::BindingType = w::BindingType::Buffer {
 
 pub(super) fn layout(device: &w::Device) -> w::BindGroupLayout {
     device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
-        label: Some("direct lighting"),
+        label: Some("world lighting"),
         entries: &[
             entry(0, UNIFORM),
             entry(
@@ -86,6 +89,15 @@ pub(super) fn layout(device: &w::Device) -> w::BindGroupLayout {
                 2,
                 w::BindingType::Sampler(w::SamplerBindingType::Comparison),
             ),
+            entry(
+                3,
+                w::BindingType::Texture {
+                    sample_type: w::TextureSampleType::Float { filterable: true },
+                    view_dimension: w::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+            ),
+            entry(4, w::BindingType::Sampler(w::SamplerBindingType::Filtering)),
         ],
     })
 }
@@ -224,32 +236,81 @@ impl Map {
             })
             .collect();
         let uniform = uniform(device, 76);
-        let group = device.create_bind_group(&w::BindGroupDescriptor {
-            label: Some("shadow receivers"),
-            layout: &layout(device),
-            entries: &[
-                w::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                w::BindGroupEntry {
-                    binding: 1,
-                    resource: w::BindingResource::TextureView(&array),
-                },
-                w::BindGroupEntry {
-                    binding: 2,
-                    resource: w::BindingResource::Sampler(&sampler),
-                },
-            ],
+        let linear = device.create_sampler(&w::SamplerDescriptor {
+            mag_filter: w::FilterMode::Linear,
+            min_filter: w::FilterMode::Linear,
+            ..Default::default()
         });
+        let group = receiver(
+            device,
+            &uniform,
+            &array,
+            &sampler,
+            &linear,
+            &super::indirect::texture(device, 1),
+        );
         Self {
             level,
             resolution,
             uniform,
             group,
             layers,
+            array,
+            sampler,
+            linear,
         }
     }
+
+    pub fn enabled(&self) -> bool {
+        self.level.is_some()
+    }
+
+    pub fn receiver(&self, device: &w::Device, map: &w::TextureView) -> w::BindGroup {
+        receiver(
+            device,
+            &self.uniform,
+            &self.array,
+            &self.sampler,
+            &self.linear,
+            map,
+        )
+    }
+}
+
+fn receiver(
+    device: &w::Device,
+    uniform: &w::Buffer,
+    array: &w::TextureView,
+    sampler: &w::Sampler,
+    linear: &w::Sampler,
+    probes: &w::TextureView,
+) -> w::BindGroup {
+    device.create_bind_group(&w::BindGroupDescriptor {
+        label: Some("shadow receivers"),
+        layout: &layout(device),
+        entries: &[
+            w::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            w::BindGroupEntry {
+                binding: 1,
+                resource: w::BindingResource::TextureView(array),
+            },
+            w::BindGroupEntry {
+                binding: 2,
+                resource: w::BindingResource::Sampler(sampler),
+            },
+            w::BindGroupEntry {
+                binding: 3,
+                resource: w::BindingResource::TextureView(probes),
+            },
+            w::BindGroupEntry {
+                binding: 4,
+                resource: w::BindingResource::Sampler(linear),
+            },
+        ],
+    })
 }
 
 impl Renderer {
@@ -262,6 +323,9 @@ impl Renderer {
                 "Shadow map exceeds the device texture limit"
             );
             self.shadows = Map::new(&self.device, &self.caster, level);
+            if let Some(v) = &mut self.indirect {
+                v.rebind(&self.device, &self.shadows);
+            }
             self.faults.check()?;
         }
         Ok(())
@@ -295,6 +359,7 @@ impl Renderer {
         let radii = splits(level);
         let sun = Vec3::from_slice(&self.lighting.light);
         let mut data = [0.; 76];
+        data[75] = self.diffuse(objects.is_some_and(|o| o.actors)).0.blend;
         data[64..68].copy_from_slice(&radii);
         data[72..75].copy_from_slice(&[
             f32::from(level.distance()),

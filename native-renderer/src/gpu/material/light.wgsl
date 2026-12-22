@@ -54,7 +54,7 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
             m.normal = normalize(mix(m.normal, n, film * 0.94));
         }
     }
-    let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y);
+    let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y) * indirect(v.ray,n,camera.eye_srgb.xyz);
     let rgb = illuminate(m,normalize(-v.ray),normalize(camera.toward.xyz),camera.direct.xyz * sunlight(v.ray,n),ambient);
     return vec4f(display(horizon(rgb, v.ray)),1);
 }

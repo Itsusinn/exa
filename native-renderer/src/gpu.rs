@@ -11,6 +11,7 @@ mod foliage;
 mod fxaa;
 #[cfg(test)]
 mod horizon;
+mod indirect;
 mod items;
 mod lighting;
 mod material;
@@ -25,6 +26,7 @@ mod weather;
 pub use actors::WorldView;
 pub use equipment::{EquipmentDraws, EquipmentUploads};
 pub use foliage::Vegetation;
+pub use indirect::IndirectDraws;
 pub use items::{ItemDraws, ItemUploads};
 pub use material::MaterialOptions;
 pub use msaa::msaa_features;
@@ -83,6 +85,7 @@ pub struct Renderer {
     publication: taa::Publication,
     caster: shadow::Caster,
     shadows: shadow::Map,
+    indirect: Option<indirect::Volume>,
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
@@ -108,6 +111,7 @@ pub struct Draws {
     /// A previous frame was available for temporal reprojection before per-pixel rejection.
     pub temporal_history: bool,
     pub shadows: ShadowDraws,
+    pub indirect: IndirectDraws,
     pub solid: usize,
     /// Nonempty, frustum-visible distant terrain draws in the opaque pass.
     pub distant: usize,
@@ -160,6 +164,7 @@ impl Renderer {
             publication: None,
             caster,
             shadows,
+            indirect: None,
             material: material::State::default(),
             items,
             format,
@@ -196,6 +201,7 @@ impl Renderer {
         self.msaa = None;
         self.taa = None;
         self.publication = None;
+        self.indirect = None;
         self.foliage.clear();
         self.items.clear();
         if let Some(state) = &mut self.equipment {
@@ -213,6 +219,7 @@ impl Renderer {
         self.faults.check()?;
         let limit = self.device.limits().max_buffer_size;
         let scope = game.frame().scope;
+        let destination = indirect::Destination::read(game);
         let frame = self.terrain.update(game, |vertices: &[Packed]| {
             self.faults.check()?;
             let bytes = bytemuck::cast_slice(vertices);
@@ -230,6 +237,9 @@ impl Renderer {
             Ok(buffer)
         })?;
         self.faults.check()?;
+        if let Some(v) = &mut self.indirect {
+            v.update(&self.queue, destination, &frame);
+        }
         self.publication = Some((scope, frame.network));
         self.streamed = frame.network.is_some();
         if self.terrain.residents() == 0 {
@@ -327,6 +337,7 @@ impl Renderer {
                 .prepare(&self.queue, &p, o.seconds, &self.lighting.light);
         }
         let shadows = self.cast_shadows(encoder, p.eye, objects.as_ref());
+        let (indirect, lighting) = self.diffuse(objects.as_ref().is_some_and(|o| o.actors));
         let precipitation = pipes.set_camera(
             &self.queue,
             &p,
@@ -360,7 +371,7 @@ impl Renderer {
             ..Default::default()
         });
         pass.set_bind_group(0, &pipes.camera, &[]);
-        pass.set_bind_group(1, &self.shadows.group, &[]);
+        pass.set_bind_group(1, lighting, &[]);
         pass.set_pipeline(&pipes.sky);
         pass.draw(0..3, 0..1);
         let photo = self.material.bind(&mut pass, pipes);
@@ -368,6 +379,7 @@ impl Renderer {
             samples: depth.texture().sample_count(),
             precipitation,
             shadows,
+            indirect,
             ..Default::default()
         };
         let mut water = Vec::new();
@@ -437,7 +449,7 @@ impl Renderer {
                 m.resolve_depth(encoder, resolved_depth);
             }
             pass = water::begin(encoder, color, depth, resolve, pipes, binding);
-            pass.set_bind_group(1, &self.shadows.group, &[]);
+            pass.set_bind_group(1, lighting, &[]);
         } else if !water.is_empty() {
             pass.set_pipeline(&pipes.water);
         }

@@ -29,5 +29,5 @@ struct Sprig {
 }
 
 @fragment fn foliage(v: Sprig) -> @location(0) vec4f {
-    return vec4f(display(v.color + v.direct * sunlight(v.ray,v.normal)), 1.0);
+    return vec4f(display(v.color * indirect(v.ray,v.normal,camera.eye_srgb.xyz) + v.direct * sunlight(v.ray,v.normal)), 1.0);
 }

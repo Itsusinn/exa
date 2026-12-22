@@ -95,7 +95,7 @@ fn corner(bits: u32, shift: u32) -> f32 {
         if (tag & 128u) != 0u { base *= vec3f(0.96, 1.03, 0.93); }
     }
     let diffuse = max(0.0, dot(v.normal, normalize(camera.toward.xyz)));
-    let ambient = camera.fill.xyz * (0.77 + 0.23 * v.normal.y);
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * v.normal.y) * indirect(v.ray,v.normal,camera.eye_srgb.xyz);
     let light = ambient + camera.direct.xyz * diffuse * sunlight(v.ray,v.normal);
     let lit = base * light * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
     return vec4f(display(horizon(lit, v.ray)), 1);

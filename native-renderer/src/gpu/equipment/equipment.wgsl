@@ -70,7 +70,7 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let noise = dot(sin(a + sin(a.zxy)) * (1. - smoothstep(vec3f(0.4), vec3f(3.), fwidth(a))), vec3f(0.3333));
     let ramp = midpoint + noise * select(midpoint - floor_value, 1. - midpoint, noise > 0.);
     let rough = mix(v.finish.y, min(v.finish.y / midpoint, 1.) * ramp, camera.detail.y);
-    let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y);
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y) * indirect(v.ray,normal,camera.eye_srgb.xyz);
     let direct = camera.direct.xyz * max(0., dot(n, sun)) * sunlight(v.ray,normal);
     let highlight = max(0., dot(reflect(-sun, n), view));
     let spec = pow(highlight, mix(128., 3., rough)) * (1. - rough);

@@ -303,7 +303,15 @@ impl App {
         };
         self.controls.tick_world(elapsed, &pointer);
         self.equipment.tick(&self.controls.game)?;
-        let weather = self.controls.ui.environment(&self.controls.game, elapsed);
+        // Atmosphere and water use the last uploaded destination until the new cut is ready.
+        let gi_ready = self
+            .gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.indirect_ready(&self.controls.game));
+        let weather = self
+            .controls
+            .ui
+            .environment(&self.controls.game, elapsed, gi_ready);
         if let Some(gpu) = &mut self.gpu {
             gpu.set_weather(weather.as_ref());
         }

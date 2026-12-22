@@ -33,7 +33,7 @@ impl From<Sky> for Lighting {
         light[..3].copy_from_slice(&s.toward_light);
         light[3] = 1.;
         light[4..7].copy_from_slice(&linear_rgb(s.color).map(|x| x * s.energy));
-        // Approximate hemispherical fill until a diffuse GI solution is available.
+        // Unoccluded hemispherical irradiance, modulated by local probes when available.
         for (value, night) in light[8..11].iter_mut().zip([0.075, 0.105, 0.175]) {
             *value = (night + (*value - night) * s.daylight) * (1. - 0.32 * s.storm);
         }
