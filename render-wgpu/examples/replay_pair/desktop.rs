@@ -25,6 +25,8 @@ mod industry;
 mod materials;
 #[path = "desktop/menu.rs"]
 mod menu;
+#[path = "desktop/quality.rs"]
+mod quality;
 #[path = "desktop/station.rs"]
 mod station;
 use station::operation;
@@ -41,6 +43,7 @@ const ADAPTER: &str = "AMD Radeon RX 7900 XTX";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Demo,
+    Quality,
     Menu,
     World,
     Industry,
@@ -106,6 +109,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
     let profile = match mode {
         Mode::Demo => return Ok(()),
         Mode::Menu => menu::PROFILE,
+        Mode::Quality => quality::PROFILE,
         Mode::World => world::PROFILE,
         Mode::Industry => industry::PROFILE,
         Mode::Horizon => horizon::PROFILE,
@@ -164,6 +168,8 @@ fn child_environment(
         ensure!(mode == Mode::Demo);
         vars.insert("EXA_R10_NATIVE_DROPS", "1".to_owned());
         vars.insert("EXA_IDENTITY_PATH", path(identity)?.to_owned());
+    } else if mode == Mode::Quality {
+        vars.insert("EXA_R10_NATIVE_QUALITY", "1".to_owned());
     } else if mode == Mode::Menu {
         vars.insert("EXA_R10_NATIVE_MENU", "1".to_owned());
     } else if mode == Mode::World {
@@ -199,7 +205,12 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let receipt = dir.with_extension("build.json");
     if matches!(
         mode,
-        Mode::Horizon | Mode::Industry | Mode::Utility | Mode::Station | Mode::Operation
+        Mode::Quality
+            | Mode::Horizon
+            | Mode::Industry
+            | Mode::Utility
+            | Mode::Station
+            | Mode::Operation
     ) {
         let logs = dir.with_extension("logs");
         local(&logs)?;
@@ -239,6 +250,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let exe = path(&exe)?;
     let (name, profile, args): (_, _, &[&str]) = match mode {
         Mode::Demo => ("native-window", "exa-desktop-demo-v1", &[exe, "--demo"]),
+        Mode::Quality => ("native-quality", quality::PROFILE, &[exe]),
         Mode::Menu => ("native-menu", menu::PROFILE, &[exe]),
         Mode::World => ("native-world", world::PROFILE, &[exe]),
         Mode::Horizon => ("native-horizon", horizon::PROFILE, &[exe]),
@@ -259,6 +271,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         native::run(exe, &cmd, &desktop, &block, &dir, &mut report, None).and_then(
             |()| match mode {
                 Mode::Demo => audit::verify(&dir, &mut report),
+                Mode::Quality => quality::verify(&dir, &mut report),
                 Mode::Menu => menu::verify(&dir, &mut report),
                 Mode::World => world::verify(&dir, &mut report),
                 Mode::Horizon => horizon::verify(&dir, &mut report),

@@ -13,6 +13,55 @@ fn startup(root: &Path, weather: bool) -> Startup {
     .unwrap()
 }
 
+#[cfg(feature = "window-check")]
+#[test]
+fn window_sequence_dispatches_eight_changes() {
+    use crate::check::quality::{changed, send};
+    let root = Driver::root();
+    let s = startup(&root, true);
+    fs::write(&s.paths.settings, LEGACY).unwrap();
+    let mut d = Driver::open(s, &root);
+    let mut updates = 0;
+    for step in 0..420 {
+        let out = d.layout();
+        assert_eq!(out.action.is_some(), changed(step), "Step {step}");
+        assert!(!d.finish(out));
+        if changed(step) {
+            updates += 1;
+            assert_eq!(
+                d.controls.ui.file.values,
+                d.start.open_settings().unwrap().values
+            );
+        }
+        let menu = &d.controls.ui.menu;
+        let expected = match step {
+            1 | 2 | 377 | 378 => Panel::Pause,
+            3..=376 => Panel::Settings,
+            _ => Panel::None,
+        };
+        assert_eq!(menu.panel(), expected, "Step {step}");
+        match step {
+            6..=249 => assert!(
+                menu.focused_label() == Some("画质"),
+                "Wrong preset focus at {step}"
+            ),
+            252..=293 => assert!(
+                menu.focused_label() == Some("全局光照"),
+                "Wrong lighting focus at {step}"
+            ),
+            294..=376 => assert!(
+                menu.focused_label() == Some("抗锯齿"),
+                "Wrong antialiasing focus at {step}"
+            ),
+            _ => {}
+        }
+        send(&mut d.controls, step).unwrap();
+    }
+    assert_eq!(updates, 8);
+    let q = d.controls.ui.file.values.quality();
+    assert!(q.gi && q.antialiasing == Antialiasing::Taa);
+}
+
 fn preferences(root: &Path, weather: bool) -> Driver {
     let mut d = Driver::open(startup(root, weather), root);
     d.open_pause();

@@ -301,6 +301,7 @@ pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
         Some("--native-drops") => return desktop::drops::run(&args[1..]),
+        Some("--native-quality") => return desktop::run(desktop::Mode::Quality, &args[1..]),
         Some("--native-window") => return desktop::run(desktop::Mode::Demo, &args[1..]),
         Some("--native-menu") => return desktop::run(desktop::Mode::Menu, &args[1..]),
         Some("--native-world") => return desktop::run(desktop::Mode::World, &args[1..]),

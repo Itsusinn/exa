@@ -112,7 +112,12 @@ impl Input {
 }
 
 // Reuse WindowEvent::KeyboardInput conversion because winit KeyEvent has private platform fields.
-fn stroke(c: &mut Controls, key: Key, text: Option<&str>, modifiers: ModifiersState) {
+pub(in crate::check) fn stroke(
+    c: &mut Controls,
+    key: Key,
+    text: Option<&str>,
+    modifiers: ModifiersState,
+) {
     let ui = &mut c.ui;
     let editing = ui.editing();
     ui.input.modifiers(modifiers);

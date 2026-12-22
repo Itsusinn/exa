@@ -55,6 +55,10 @@ pub(super) fn startup(user: &Path) -> Result<Startup> {
 }
 
 fn verify(out: &Path) -> Result<()> {
+    verify_paths(out, "EXA_R10_NATIVE_MENU")
+}
+
+pub(super) fn verify_paths(out: &Path, flag: &str) -> Result<()> {
     isolation::verify()?;
     let run = out.parent().context("Missing run directory")?;
     run_id(run)?;
@@ -101,7 +105,7 @@ fn verify(out: &Path) -> Result<()> {
             );
         }
     }
-    ensure!(env::var("EXA_R10_NATIVE_MENU")? == "1");
+    ensure!(env::var(flag)? == "1");
     ensure!(!env::var("EXA_R10_ADAPTER")?.is_empty());
     Ok(())
 }

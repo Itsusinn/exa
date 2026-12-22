@@ -34,6 +34,8 @@ pub(crate) struct Overlay {
     pub surface_ready: bool,
     #[cfg(feature = "window-check")]
     pub horizon: crate::check::horizon::Sample,
+    #[cfg(feature = "window-check")]
+    pub quality: Option<Box<exa_native_renderer::gpu::Draws>>,
 }
 
 #[cfg(feature = "window-check")]
@@ -144,6 +146,8 @@ impl Status {
             surface_ready: false,
             #[cfg(feature = "window-check")]
             horizon: Default::default(),
+            #[cfg(feature = "window-check")]
+            quality: None,
             #[cfg(feature = "window-check")]
             hud_request: matches!(&request, Some(Request::Hud(_))),
             #[cfg(feature = "window-check")]

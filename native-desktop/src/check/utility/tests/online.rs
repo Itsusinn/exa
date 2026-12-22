@@ -106,6 +106,7 @@ fn exercise(c: &mut Controls, start: &Startup) -> Result<()> {
             industry: Default::default(),
             station: Default::default(),
             horizon: Default::default(),
+            quality: None,
             hud_request: false,
             utility: Layout::inspect(&output, panel, editing, consumes),
             drawing: Drawing {

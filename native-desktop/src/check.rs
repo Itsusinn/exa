@@ -3,6 +3,7 @@ pub(crate) mod drops;
 pub(crate) mod horizon;
 pub(crate) mod industry;
 pub(crate) mod menu;
+pub(crate) mod quality;
 pub(crate) mod station;
 pub(crate) mod utility;
 pub(crate) mod world;
@@ -46,6 +47,7 @@ pub struct Check {
     pub deadline: Instant,
     stage: Stage,
     menu: Option<menu::Driver>,
+    quality: Option<quality::Driver>,
     world: Option<world::Driver>,
     industry: Option<industry::Driver>,
     utility: Option<utility::Driver>,
@@ -58,6 +60,7 @@ pub struct Check {
 #[derive(Debug, PartialEq)]
 enum Profile {
     Demo,
+    Quality,
     Menu,
     World,
     Industry,
@@ -69,10 +72,14 @@ enum Profile {
 }
 
 fn launch_profile(
-    modes: [Option<&std::ffi::OsStr>; 8],
+    modes: [Option<&std::ffi::OsStr>; 9],
     args: &[std::ffi::OsString],
 ) -> Result<Profile> {
-    let [menu, world, industry, utility, station, operation, drops, horizon] = modes;
+    let [menu, world, industry, utility, station, operation, drops, horizon, quality] = modes;
+    if let Some(value) = quality {
+        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
+        return Ok(Profile::Quality);
+    }
     if let Some(value) = horizon {
         ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
         return Ok(Profile::Horizon);
@@ -100,12 +107,13 @@ fn station_is_exclusive() {
         (5, Profile::Operation),
         (6, Profile::Drops),
         (7, Profile::Horizon),
+        (8, Profile::Quality),
     ] {
-        let mut only = [None; 8];
+        let mut only = [None; 9];
         only[slot] = one;
         assert_eq!(launch_profile(only, &[]).unwrap(), profile);
         assert!(launch_profile(only, &["--demo".into()]).is_err());
-        for i in 0..8 {
+        for i in 0..9 {
             let mut mixed = only;
             mixed[i] = if i == slot { Some("0".as_ref()) } else { one };
             assert!(launch_profile(mixed, &[]).is_err());
@@ -188,6 +196,7 @@ impl Check {
                 env::var_os("EXA_R10_NATIVE_OPERATION").as_deref(),
                 env::var_os("EXA_R10_NATIVE_DROPS").as_deref(),
                 env::var_os("EXA_R10_NATIVE_HORIZON").as_deref(),
+                env::var_os("EXA_R10_NATIVE_QUALITY").as_deref(),
             ],
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
@@ -219,6 +228,9 @@ impl Check {
         let menu = (mode == Profile::Menu)
             .then(|| menu::Driver::open(&out))
             .transpose()?;
+        let quality = (mode == Profile::Quality)
+            .then(|| quality::Driver::open(&out))
+            .transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
         let seconds = match mode {
             Profile::Horizon
@@ -234,6 +246,7 @@ impl Check {
             start,
             deadline: start + Duration::from_secs(seconds),
             stage: Stage::First,
+            quality,
             menu,
             world,
             industry,
@@ -248,6 +261,9 @@ impl Check {
     }
 
     pub fn startup(&self) -> Result<Startup> {
+        if let Some(driver) = &self.quality {
+            return Ok(driver.startup.clone());
+        }
         if let Some(h) = &self.horizon {
             return Ok(h.startup.clone());
         }
@@ -352,6 +368,7 @@ impl Check {
 
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
+            None if self.quality.is_some() => self.quality.as_ref()?.shot()?,
             Some(menu) => menu.shot(size)?,
             None if self.horizon.is_some() => self.horizon.as_ref()?.shot?,
             None if self.drops.is_some() => self.drops.as_ref()?.shot()?,
@@ -473,6 +490,9 @@ impl Check {
             "scanout_verified":false,"elapsed_ms":self.start.elapsed().as_millis()});
         if let Some(menu) = &self.menu {
             menu.report(controls, &self.out, &mut report)?;
+        }
+        if let Some(q) = &self.quality {
+            q.report(&self.out, controls, &mut report)?;
         }
         self.world_report(controls, &mut report)?;
         if let Some(h) = &mut self.horizon {

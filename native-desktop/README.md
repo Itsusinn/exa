@@ -187,6 +187,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 | `EXA_R10_WINDOW_CHECK` | 本工作树 `target` 内尚不存在的输出目录绝对路径，父目录已创建。拒绝复用。 |
 | `EXA_R10_ADAPTER` | 启动器指定的 Vulkan 硬件全名。记录实际设备和驱动，拒绝软件设备及名称不匹配。 |
 | `EXA_R10_NATIVE_MENU` | 菜单验收专用，值为 `1` 且游戏无参数。离线漫游必须省略此变量且只传 `--demo`。 |
+| `EXA_R10_NATIVE_QUALITY` | [离线画质切换](../docs/r10/native-quality.md#实窗切换画质)专用，值为 `1` 且游戏无参数，与其他模式互斥。 |
 | `EXA_R10_NATIVE_WORLD` | 单人生存验收专用，值为 `1` 且游戏无参数。与菜单验收变量及 `--demo` 互斥。 |
 | `EXA_R10_NATIVE_INDUSTRY` | 工业沙盒验收专用，值为 `1` 且游戏无参数。不得同时设置菜单、生存变量或传入 `--demo`。 |
 | `EXA_R10_NATIVE_UTILITY` | 生存供水供电验收专用，值为 `1` 且游戏无参数。与其余模式互斥，只接受本轮一次性存档副本。 |

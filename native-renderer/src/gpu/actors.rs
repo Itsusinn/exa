@@ -526,9 +526,11 @@ impl Renderer {
         )?;
         if let Some(aa) = &self.fxaa {
             aa.resolve(encoder, color);
+            draws.0.fxaa_resolved = true;
             self.faults.check()?;
         } else if let (Some(aa), Some(step)) = (&mut self.taa, temporal) {
             draws.0.temporal_history = aa.resolve(&self.queue, encoder, color, step);
+            draws.0.taa_resolved = true;
             self.faults.check()?;
         }
         Ok(draws)

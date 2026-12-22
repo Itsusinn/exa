@@ -523,6 +523,14 @@ impl Graphics {
             }
             eprintln!("Read back frame {} to {:?}", self.count, shot.path);
         }
+        #[cfg(feature = "window-check")]
+        let ui = {
+            let mut ui = ui;
+            if std::env::var_os("EXA_R10_NATIVE_QUALITY").is_some() {
+                ui.quality = Some(Box::new(draws));
+            }
+            ui
+        };
         Ok(Some((
             Presented {
                 #[cfg(feature = "window-check")]

@@ -123,6 +123,8 @@ pub struct Draws {
     pub screen_reflections: bool,
     /// A previous frame was available for temporal reprojection before per-pixel rejection.
     pub temporal_history: bool,
+    pub fxaa_resolved: bool,
+    pub taa_resolved: bool,
     pub shadows: ShadowDraws,
     pub indirect: IndirectDraws,
     pub solid: usize,

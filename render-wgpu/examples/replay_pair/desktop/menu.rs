@@ -47,7 +47,7 @@ shadow=2
 particles=2
 "#;
 
-fn inventory(dir: &Path, files: &[&str]) -> Result<()> {
+pub(super) fn inventory(dir: &Path, files: &[&str]) -> Result<()> {
     local(dir)?;
     crate::comparison::inventory(dir, &files.iter().map(|s| s.to_string()).collect())?;
     for file in files {
@@ -57,7 +57,7 @@ fn inventory(dir: &Path, files: &[&str]) -> Result<()> {
 }
 
 // AMD can create two caches under isolated HOME. Reject reparse points and unexpected entries at every level.
-fn user_files(dir: &Path, level: usize) -> Result<()> {
+pub(super) fn user_files(dir: &Path, level: usize) -> Result<()> {
     local(dir)?;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -94,15 +94,16 @@ fn settings(user: &Path) -> Result<Value> {
     Ok(json!(sha256(&bytes)))
 }
 
-pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
+pub(super) fn offline_files(dir: &Path, report_name: &str) -> Result<()> {
     local(dir)?;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         local(&entry.path())?;
         match entry.file_name().to_str() {
             Some("out" | "user") if entry.file_type()?.is_dir() => {}
-            Some("stdout.log" | "exit.txt" | "native-menu.json")
-                if entry.file_type()?.is_file() => {}
+            Some(name)
+                if (matches!(name, "stdout.log" | "exit.txt") || name == report_name)
+                    && entry.file_type()?.is_file() => {}
             _ => anyhow::bail!("unexpected run file {}", entry.path().display()),
         }
     }
@@ -110,6 +111,10 @@ pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
         fs::read(dir.join("exit.txt"))? == b"0\n",
         "exit code mismatch"
     );
+    Ok(())
+}
+pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
+    offline_files(dir, "native-menu.json")?;
     let out = dir.join("out");
     let mut files = vec!["events.jsonl", "result.json"];
     files.extend(SHOTS);

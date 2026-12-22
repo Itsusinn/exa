@@ -213,6 +213,14 @@ impl App {
 
     fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
         #[cfg(feature = "window-check")]
+        if let Some(check) = self.check.as_mut().filter(|check| check.is_quality()) {
+            let count = self.gpu.as_ref().context("Missing graphics device")?.count;
+            if check.quality_presented(window, &mut self.controls, &frame, ui, count)? {
+                self.close();
+            }
+            return Ok(());
+        }
+        #[cfg(feature = "window-check")]
         if let Some(check) = self.check.as_mut().filter(|check| check.is_world()) {
             #[cfg(windows)]
             self.first_world.presented(frame.flow);

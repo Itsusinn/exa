@@ -252,3 +252,38 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 两处背光区的自动检查要求低亮比例小于三分之一、水平变化次数超过区域像素数的 5%、平均亮度在 [7, 25) 内。均匀调亮的合成图不通过。查看缩图时砖缝和地板纹理更容易分辨，角落仍较暗。23 张深度图、两张天空图和关闭间接光的两张设备图与上轮逐字节相同。
 
 `03-gi` 单人回环中慢速林地曲线从 112.61 到 50.05，重开和全部曲线通过。明暗对比仍在，过渡后的树下亮度高于先前的 34.11。`04-bounce` 至 `07-contact` 的间接光、反射、阴影和接触遮蔽回归通过。两包非忽略测试共 295 项通过。以上为离屏结果。
+
+## 实窗切换画质
+
+沿用[离线漫游](native-window.md#复跑)的构建回执、全新小写标识、非输入桌面、进程与驱动守卫。实测构建额外传入 `--config profile.dev.package.exa-server.opt-level=3`，与远景实窗一致。本轮不启动服务器。将启动行的 `--native-window` 换成 `--native-quality`，报告改读 `$run/native-quality.json`。守卫和启动器都通过后，在同一会话复核该轮。
+
+```powershell
+$env:EXA_R10_QUALITY_ID = $id
+try {
+    cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::quality::tests::review_captured_quality -- --ignored --exact --test-threads=1 --nocapture
+    if ($LASTEXITCODE) { throw 'Quality capture review failed' }
+} finally {
+    Remove-Item Env:EXA_R10_QUALITY_ID
+}
+```
+
+[桌面驱动](../../native-desktop/src/check/quality.rs)只在隔离用户目录写入旧版 TAA、关闭间接光、83° 视野和未知键。等连续 12 次呈现都有完整漫游地形和照片材质后，虚拟 Esc 打开暂停页，用方向键、Enter 和 Tab 切换设置。首次操作画质前文件必须逐字节不变。每次改动后从磁盘重读，核对完整设置。画质操作后的下一次呈现才应用设置，再下一次呈现使用新管线。
+
+[启动器](../../render-wgpu/examples/replay_pair/desktop/quality.rs)核对连续 420 帧，包括页面和控件焦点、实际 FXAA 和 TAA 解析、场景采样数、阴影层数和尺寸、地形投影、接触遮蔽和反射。间接光首次开启时要有区块上传，随后逐帧重算混合权重。切换到 TAA 首帧不能读旧历史，稳定后的 TAA 截图帧要求有历史。回读按同帧 RGBA 摘要核对，人工检查焦点、档名和背景。仅凭图像摘要不能验证字义。
+
+| 操作 | 新设置 | 应用帧到下一帧的事件间隔（毫秒） |
+| --- | --- | ---: |
+| 选低档 | FXAA，关闭间接光 | 37.630 |
+| 选中档 | 2×，开启间接光 | 94.574 |
+| 选高档 | 4×，1536 阴影 | 5.542 |
+| 选极高 | 4×，2048 阴影 | 4.244 |
+| 回到自定义 | TAA，关闭间接光 | 10.080 |
+| 手动开启间接光 | TAA | 12.639 |
+| 关闭抗锯齿 | 单采样 | 4.845 |
+| 再选 TAA | 首帧历史为空 | 8.552 |
+
+`target/r10-native-cc7c90bef6664ca2aa14d2b4d47b3631` 用 RX 7900 XTX、Vulkan、1280×800，496 帧共 18.754 秒。两次开启间接光都上传 128 段，换阴影和抗锯齿时保持光照历史。11 张图逐张查看缩图，中档另查原图。菜单选中框、画质及参数变化可辨，退出设置后恢复漫游 HUD，屋檐下仍暗。逐张核对材质日志。实录复核 1 项通过，15 组篡改均被拒绝。331 次进程端点抽样未见连接，退出无残留。相邻 `.logs/verified-sha256.csv` 记录 38 项，清单摘要 `3413D820DD8616A64D4298BE43F01169C1D9AA0C72919B3732F48058A091D95F`。
+
+表中为调试构建的单次事件间隔，包含宿主与驱动等待，不代表 GPU 单独耗时。截图帧另外包含同步回读和写盘，部分超过一秒。未测物理按键、显示器输出、弱显卡、其他分辨率或网络世界内切档。
+
+`target/m11n-preferences-1797910343302` 保留最初两次 CPU 菜单时序误判、格式错误和测试模式枚举漏项。修正后桌面和渲染包常规测试 296 项、启动器 127 项、严格 Clippy 与普通桌面 Release 检查通过。16 项清单摘要 `377A2B693DDED23CD792C0412032506EC00C85399BB75E2ABD1268CA7C9BE770`。
