@@ -83,6 +83,34 @@ fn luminance(bytes: &[u8], x: usize, y: usize) -> f64 {
         / 255.
 }
 
+fn wall_detail(bytes: &[u8]) -> Result<()> {
+    for (x, y, width, height) in [(25, 255, 220, 260), (650, 178, 430, 135)] {
+        let mut low = 0;
+        let mut edges = 0;
+        let mut sum = 0;
+        for j in y..y + height {
+            let mut last = 0;
+            for i in x..x + width {
+                let value = (luminance(bytes, i, j) * 255.).round() as usize;
+                low += usize::from(value <= 5);
+                edges += usize::from(i > x && value.abs_diff(last) >= 4);
+                last = value;
+                sum += value;
+            }
+        }
+        let n = width * height;
+        eprintln!(
+            "Interior ({x},{y}) mean={} low={low}/{n} edges={edges}",
+            sum as f64 / n as f64
+        );
+        ensure!(
+            low * 3 < n && edges * 20 > n && (7 * n..25 * n).contains(&sum),
+            "Wall shading lost texture or contrast"
+        );
+    }
+    Ok(())
+}
+
 fn difference(a: &[u8], b: &[u8], bare: Option<&[u8]>, threshold: usize) -> Result<()> {
     ensure!(
         a.len() == PLANE * 2 && b.len() == a.len() && a[PLANE..] == b[PLANE..],
@@ -142,6 +170,13 @@ fn sky(r: &mut Renderer, m: &meter::Meter, out: &Path) -> Result<()> {
 }
 
 #[test]
+fn uniform_darkening_and_lift_are_not_texture() {
+    for value in [3, 12, 210] {
+        assert!(wall_detail(&vec![value; PLANE]).is_err());
+    }
+}
+
+#[test]
 fn fixed_sites_and_models() -> Result<()> {
     ensure!(targets()?.devices().len() == 3);
     for (_, eye, at) in SITES {
@@ -187,6 +222,9 @@ fn review_profiles() -> Result<()> {
             }
             r.lighting = light;
             let shot = m.measure(&mut r, p, &out, &format!("{site}-{name}"))?;
+            if site == "interior" && name == "daylight" {
+                wall_detail(&shot)?;
+            }
             if let Some(a) = previous.replace(shot) {
                 difference(&a, previous.as_ref().unwrap(), None, 16)?;
             }

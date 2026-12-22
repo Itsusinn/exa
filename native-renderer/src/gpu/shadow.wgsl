@@ -36,7 +36,12 @@ fn indirect(ray:vec3f,normal:vec3f,eye:vec3f)->vec3f {
     let uvw=(ray+fract(eye)+0.55*normal)/extent+0.5;
     let probe=textureSampleLevel(diffuse_map,diffuse_sampler,uvw,0.);
     if probe.a<0.001 {return vec3f(1.);}
-    return mix(vec3f(1.),probe.rgb/probe.a,fade);
+    // A full-sphere average includes rays into the receiver itself. Recover
+    // some of the exposed hemisphere in deep shade without tinting the light
+    // or amplifying bright probes. Keep this gain out of the bounce history.
+    let incoming = probe.rgb / probe.a;
+    let shade = 1. - saturate(max(incoming.x, max(incoming.y, incoming.z)));
+    return mix(vec3f(1.), incoming * (1. + shade * shade), fade);
 }
 
 fn shadow_tap(i:u32, ray:vec3f, normal:vec3f)->f32 {
