@@ -35,18 +35,28 @@ impl Projection {
             * Mat4::from_rotation_x(-view.pitch)
             * Mat4::from_rotation_y(view.yaw);
         ensure!(m.is_finite(), "projection overflow");
-        let w = m.row(3);
         Ok(Self {
             eye,
             clip_from_relative: m,
-            planes: [
-                w + m.row(0),
-                w - m.row(0),
-                w + m.row(1),
-                w - m.row(1),
-                w - m.row(2),
-            ],
+            planes: Self::planes(m),
         })
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn jitter(&mut self, offset: Vec3) {
+        self.clip_from_relative = Mat4::from_translation(offset) * self.clip_from_relative;
+        self.planes = Self::planes(self.clip_from_relative);
+    }
+
+    fn planes(m: Mat4) -> [Vec4; 5] {
+        let w = m.row(3);
+        [
+            w + m.row(0),
+            w - m.row(0),
+            w + m.row(1),
+            w - m.row(1),
+            w - m.row(2),
+        ]
     }
 
     /// Cull only if the entire box is outside one clip plane. Tolerance grows with distance.

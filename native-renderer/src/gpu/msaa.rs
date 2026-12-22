@@ -98,6 +98,7 @@ impl Renderer {
             "MSAA requires an sRGB color target"
         );
         self.fxaa = None;
+        self.taa = None;
         let (scene, resolve) = match self.msaa.take() {
             Some(old) if old.count == count => (old.scene, old.resolve),
             _ => {

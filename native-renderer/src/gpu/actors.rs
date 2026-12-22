@@ -419,6 +419,8 @@ impl Renderer {
             !view.equipment || self.equipment.is_some(),
             "industrial parts not installed"
         );
+        let mut p = Projection::new(view.camera, view.size)?;
+        let mut temporal = None;
         let target = match &self.fxaa {
             Some(aa) => {
                 ensure!(
@@ -427,9 +429,15 @@ impl Renderer {
                 );
                 &aa.source
             }
-            None => color,
+            None => {
+                if let Some(aa) = &self.taa {
+                    temporal = Some(aa.plan(self.publication, &view, &mut p, depth)?);
+                    &aa.source
+                } else {
+                    color
+                }
+            }
         };
-        let p = Projection::new(view.camera, view.size)?;
         // Both gust and flutter repeat at this period.
         self.lighting.wind_seconds = (view.seconds % (100. * std::f64::consts::TAU)) as f32;
         self.foliage
@@ -441,7 +449,7 @@ impl Renderer {
             &p,
             view.actors.assembly(view.camera, view.size),
         )?;
-        let draws = self.encode_scene(
+        let mut draws = self.encode_scene(
             encoder,
             target,
             depth,
@@ -454,6 +462,9 @@ impl Renderer {
         )?;
         if let Some(aa) = &self.fxaa {
             aa.resolve(encoder, color);
+            self.faults.check()?;
+        } else if let (Some(aa), Some(step)) = (&mut self.taa, temporal) {
+            draws.0.temporal_history = aa.resolve(&self.queue, encoder, color, step);
             self.faults.check()?;
         }
         Ok(draws)

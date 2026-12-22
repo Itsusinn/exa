@@ -306,6 +306,8 @@ impl Graphics {
         };
         self.renderer.set_msaa(samples, size)?;
         self.renderer.set_fxaa((aa == Aa::Fxaa).then_some(size))?;
+        self.renderer
+            .set_taa(self.depth.as_ref().filter(|_| aa == Aa::Taa))?;
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
             let depth = self.depth.as_ref().context("Missing depth attachment")?;
@@ -419,7 +421,10 @@ impl Graphics {
         };
         let copy = if let Some(shot) = shot {
             if camera.is_some() {
-                eprintln!("World antialiasing {aa:?}, scene samples {}", draws.samples);
+                eprintln!(
+                    "World antialiasing {aa:?}, scene samples {}, temporal history {}",
+                    draws.samples, draws.temporal_history
+                );
             }
             if let Some((work, encoded)) = industrial {
                 let labels: usize = self

@@ -62,6 +62,7 @@ impl Renderer {
             "FXAA requires an sRGB color target"
         );
         self.msaa = None;
+        self.taa = None;
         let device = &self.device;
         let pipeline = match self.fxaa.take() {
             Some(old) => old.pipeline,

@@ -18,6 +18,7 @@ mod msaa;
 mod pipeline;
 #[cfg(test)]
 pub(crate) mod probe;
+mod taa;
 mod water;
 mod weather;
 pub use actors::WorldView;
@@ -76,6 +77,8 @@ pub struct Renderer {
     foliage: foliage::Foliage,
     fxaa: Option<fxaa::Fxaa>,
     msaa: Option<msaa::Multisample>,
+    taa: Option<taa::Temporal>,
+    publication: taa::Publication,
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
@@ -98,6 +101,8 @@ pub struct Renderer {
 pub struct Draws {
     /// Samples per scene pixel. A frame with no world pass reports zero.
     pub samples: u32,
+    /// A previous frame was available for temporal reprojection before per-pixel rejection.
+    pub temporal_history: bool,
     pub solid: usize,
     /// Nonempty, frustum-visible distant terrain draws in the opaque pass.
     pub distant: usize,
@@ -144,6 +149,8 @@ impl Renderer {
             foliage: foliage::Foliage::new(device),
             fxaa: None,
             msaa: None,
+            taa: None,
+            publication: None,
             material: material::State::default(),
             items,
             format,
@@ -178,6 +185,8 @@ impl Renderer {
         self.clear_actors();
         self.fxaa = None;
         self.msaa = None;
+        self.taa = None;
+        self.publication = None;
         self.foliage.clear();
         self.items.clear();
         if let Some(state) = &mut self.equipment {
@@ -194,6 +203,7 @@ impl Renderer {
         self.device.poll(w::PollType::Poll)?;
         self.faults.check()?;
         let limit = self.device.limits().max_buffer_size;
+        let scope = game.frame().scope;
         let frame = self.terrain.update(game, |vertices: &[Packed]| {
             self.faults.check()?;
             let bytes = bytemuck::cast_slice(vertices);
@@ -211,6 +221,7 @@ impl Renderer {
             Ok(buffer)
         })?;
         self.faults.check()?;
+        self.publication = Some((scope, frame.network));
         self.streamed = frame.network.is_some();
         if self.terrain.residents() == 0 {
             self.foliage.clear();
