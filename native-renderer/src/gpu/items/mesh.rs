@@ -17,7 +17,7 @@ pub(super) struct Mesh {
 }
 
 type Vertex = [f32; 12];
-type Uniform = [f32; 40];
+type Uniform = [f32; 52];
 
 impl Pipeline {
     pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
@@ -130,8 +130,8 @@ impl Pipeline {
 }
 
 impl Mesh {
-    pub fn prepare(&self, queue: &w::Queue, p: &Projection, seconds: f64) {
-        let mut data: Uniform = [0.; 40];
+    pub fn prepare(&self, queue: &w::Queue, p: &Projection, seconds: f64, light: &[f32; 12]) {
+        let mut data: Uniform = [0.; 52];
         data[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         data[16..32].copy_from_slice(&self.model.ground_local(seconds).to_cols_array());
         data[32..35].copy_from_slice(&p.eye.to_array());
@@ -144,6 +144,7 @@ impl Mesh {
         } else {
             1.
         };
+        data[40..].copy_from_slice(light);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&data));
     }
 

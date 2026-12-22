@@ -32,6 +32,13 @@ impl Default for Sky {
     }
 }
 
+impl From<Weather> for Sky {
+    /// Sample an isolated frame with the same two-second quantization as a fresh connection.
+    fn from(weather: Weather) -> Self {
+        Cycle::default().update(weather, 0.)
+    }
+}
+
 impl Sky {
     fn at(seconds: f64, [cloud, precipitation, wind]: [f32; 3]) -> Self {
         let phase = TAU * (seconds - START) / DAY;

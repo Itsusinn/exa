@@ -112,7 +112,9 @@ impl Equipment {
         pass: &mut w::RenderPass<'_>,
         queue: &w::Queue,
         projection: &Projection,
+        light: &[f32; 12],
     ) -> EquipmentDraws {
-        self.painter.draw(pass, queue, projection, &self.scene)
+        self.painter
+            .draw(pass, queue, projection, &self.scene, light)
     }
 }

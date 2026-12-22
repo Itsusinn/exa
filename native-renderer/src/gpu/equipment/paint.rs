@@ -35,7 +35,7 @@ impl Painter {
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
             label: Some("device camera"),
-            size: 96,
+            size: size_of::<[f32; 36]>() as u64,
             usage: B::UNIFORM | B::COPY_DST,
             mapped_at_creation: false,
         });
@@ -209,16 +209,18 @@ impl Painter {
         queue: &w::Queue,
         p: &Projection,
         scene: &Scene,
+        light: &[f32; 12],
     ) -> EquipmentDraws {
         let mut stats = EquipmentDraws::default();
         if scene.solid.batches.is_empty() && scene.preview.batches.is_empty() {
             return stats;
         }
-        let mut camera = [0.; 24];
+        let mut camera = [0.; 36];
         camera[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         camera[16..19].copy_from_slice(&p.eye.to_array());
         camera[19] = if self.srgb { 1. } else { 0. };
         camera[20..22].copy_from_slice(&self.detail);
+        camera[24..].copy_from_slice(light);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&camera));
         pass.set_bind_group(0, &self.camera, &[]);
         let mut draw = |layer: &Layer, pipeline: &w::RenderPipeline| {

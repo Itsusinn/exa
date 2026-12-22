@@ -2,6 +2,9 @@ struct Camera {
     clip: mat4x4f,
     eye_srgb: vec4f,
     detail: vec4f,
+    toward: vec4f,
+    direct: vec4f,
+    fill: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 
@@ -42,7 +45,7 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
 }
 
 @fragment fn fragment(v: Surface) -> @location(0) vec4f {
-    let sun = normalize(vec3f(0.72, 0.60, -0.35));
+    let sun = normalize(camera.toward.xyz);
     let view = -normalize(v.ray);
     let base = v.color.rgb;
     let metal = v.finish.x;
@@ -67,8 +70,8 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let noise = dot(sin(a + sin(a.zxy)) * (1. - smoothstep(vec3f(0.4), vec3f(3.), fwidth(a))), vec3f(0.3333));
     let ramp = midpoint + noise * select(midpoint - floor_value, 1. - midpoint, noise > 0.);
     let rough = mix(v.finish.y, min(v.finish.y / midpoint, 1.) * ramp, camera.detail.y);
-    let ambient = vec3f(0.54, 0.63, 0.76) * (0.77 + 0.23 * n.y);
-    let direct = vec3f(1., 0.90, 0.75) * max(0., dot(n, sun));
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y);
+    let direct = camera.direct.xyz * max(0., dot(n, sun));
     let highlight = max(0., dot(reflect(-sun, n), view));
     let spec = pow(highlight, mix(128., 3., rough)) * (1. - rough);
     let coat = pow(highlight, mix(150., 4., v.finish.w)) * v.finish.z;

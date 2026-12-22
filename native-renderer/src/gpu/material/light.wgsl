@@ -1,4 +1,4 @@
-// Light dry surfaces with current sky and fixed sun. Dynamic sunlight and shadows can replace direct light and GI can replace ambient diffuse.
+// Use broad sky radiance for rough surfaces. Keep disks out of the reflection term.
 fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec3f) -> vec3f {
     let n = m.normal;
     let h = (view + light) * inverseSqrt(max(1e-8, dot(view+light,view+light)));
@@ -18,7 +18,7 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
     let diffuse = m.albedo*(1.0-m.metal);
     let lit = direct*nl*m.direct_ao*(diffuse*(vec3f(1)-fresnel) + gloss);
     let rim = mix(f0,vec3f(1),pow(1.0-nv,5.0));
-    let reflection = sky_color(reflect(-view,n))*rim*(1.0-m.rough)*0.26;
+    let reflection = sky_color(reflect(-view,n),false)*rim*(1.0-m.rough)*0.26;
     return lit + (indirect*diffuse + reflection)*m.ao;
 }
 
@@ -40,7 +40,7 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
     let ny = dpdy(m.normal);
     let variance = min(dot(nx,nx)+dot(ny,ny),0.18);
     m.rough = clamp(sqrt(m.rough*m.rough+variance),select(0.32,0.18,v.pattern==11u),0.98);
-    let ambient = vec3f(0.54,0.63,0.76)*(0.77+0.23*m.normal.y);
-    let rgb = illuminate(m,normalize(-v.ray),normalize(sun),vec3f(1.0,0.90,0.75),ambient);
+    let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y);
+    let rgb = illuminate(m,normalize(-v.ray),normalize(camera.toward.xyz),camera.direct.xyz,ambient);
     return vec4f(display(horizon(rgb, v.ray)),1);
 }

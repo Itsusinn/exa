@@ -303,7 +303,12 @@ impl App {
         };
         self.controls.tick_world(elapsed, &pointer);
         self.equipment.tick(&self.controls.game)?;
-        self.controls.ui.environment(&self.controls.game, elapsed);
+        let sky = self
+            .controls
+            .ui
+            .environment(&self.controls.game, elapsed)
+            .map(|projection| projection.sky)
+            .unwrap_or_default();
         let gesture = self.controls.game.take_gesture();
         let feedback = self.controls.game.take_feedback();
         let captured = self.controls.game.capture() == exa_native_client::input::Capture::Captured;
@@ -319,6 +324,7 @@ impl App {
         }
         if self.error.is_none() {
             let gpu = self.gpu.as_mut().context("Missing graphics device")?;
+            gpu.set_sky(sky);
             gpu.update_ground(&mut self.ground, false)?;
         }
         let world = shutdown(f.flow, self.closing, f.local_error);

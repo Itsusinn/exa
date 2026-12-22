@@ -147,11 +147,12 @@ impl Items {
         queue: &w::Queue,
         projection: &Projection,
         seconds: f64,
+        light: &[f32; 12],
     ) -> ItemDraws {
         let mut draws = ItemDraws::default();
         pass.set_pipeline(&self.pipeline.render);
         for mesh in self.meshes.values() {
-            mesh.prepare(queue, projection, seconds);
+            mesh.prepare(queue, projection, seconds, light);
         }
         for batch in self.cache.batches() {
             let mesh = &self.meshes[&batch.model.key];

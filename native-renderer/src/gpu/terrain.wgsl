@@ -3,6 +3,12 @@ struct Camera {
     inverse_clip: mat4x4f,
     eye_srgb: vec4f,
     material: vec4f,
+    toward: vec4f,
+    direct: vec4f,
+    fill: vec4f,
+    solar_day: vec4f,
+    clouds: vec4f,
+    fog_dusk: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 
@@ -21,18 +27,6 @@ struct SkyVertex {
     return SkyVertex(clip, (camera.inverse_clip * clip).xyz);
 }
 
-const sun = vec3f(0.72, 0.60, -0.35);
-fn sky_color(ray: vec3f) -> vec3f {
-    let horizon = vec3f(0.72, 0.84, 0.92);
-    let zenith = vec3f(0.14, 0.38, 0.70);
-    let glare = max(0.0, dot(ray, normalize(sun)));
-    return mix(horizon, zenith, sqrt(clamp(ray.y, 0.0, 1.0)))
-        + vec3f(1.0, 0.88, 0.65) * (0.22 * pow(glare, 32.0) + pow(glare, 800.0));
-}
-@fragment fn sky(v: SkyVertex) -> @location(0) vec4f {
-    return vec4f(display(sky_color(normalize(v.ray))), 1);
-}
-
 // Match R7 radial depth fog in linear light. Never alter alpha, coverage or depth.
 fn horizon(rgb: vec3f, ray: vec3f) -> vec3f {
     let mode = camera.material.y;
@@ -43,8 +37,8 @@ fn horizon(rgb: vec3f, ray: vec3f) -> vec3f {
     if meters <= begin { return rgb; }
     let t = smoothstep(begin, 1950.0, meters);
     let opacity = select(t*t, 0.68 * pow(t, 0.58), layered);
-    let haze = vec3f(0.520996, 0.597202, 0.637597);
-    let sky_light = sky_color(ray / meters);
+    let haze = select(vec3f(0.520996, 0.597202, 0.637597), camera.fog_dusk.xyz, camera.toward.w > 0.5);
+    let sky_light = sky_color(ray / meters, false);
     let light = select(sky_light, mix(haze, sky_light, 0.74), layered);
     return mix(rgb, light, opacity);
 }
@@ -97,9 +91,9 @@ fn corner(bits: u32, shift: u32) -> f32 {
         if (tag & 32u) != 0u { base *= 0.88; }
         if (tag & 128u) != 0u { base *= vec3f(0.96, 1.03, 0.93); }
     }
-    let diffuse = max(0.0, dot(v.normal, normalize(sun)));
-    let ambient = vec3f(0.54, 0.63, 0.76) * (0.77 + 0.23 * v.normal.y);
-    let light = ambient + vec3f(1.0, 0.90, 0.75) * diffuse;
+    let diffuse = max(0.0, dot(v.normal, normalize(camera.toward.xyz)));
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * v.normal.y);
+    let light = ambient + camera.direct.xyz * diffuse;
     let lit = base * light * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
     return vec4f(display(horizon(lit, v.ray)), 1);
 }
@@ -107,7 +101,8 @@ fn corner(bits: u32, shift: u32) -> f32 {
 @fragment fn water(v: Surface) -> @location(0) vec4f {
     let ray = normalize(v.ray);
     let grazing = pow(1.0 - abs(dot(ray, v.normal)), 4.0);
-    let reflected = sky_color(reflect(ray, v.normal));
-    let tint = mix(pow(v.color, vec3f(2.2)), reflected, 0.12 + 0.68 * grazing);
+    let reflected = sky_color(reflect(ray, v.normal), true);
+    let daylight = select(1.0, camera.solar_day.w, camera.toward.w > 0.5);
+    let tint = mix(pow(v.color, vec3f(2.2)) * (0.22 + 0.78 * daylight), reflected, 0.12 + 0.68 * grazing);
     return vec4f(display(horizon(tint, v.ray)), 0.53 + 0.34 * grazing);
 }

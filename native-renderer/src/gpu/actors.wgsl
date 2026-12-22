@@ -3,6 +3,9 @@ struct Camera {
     inverse_clip: mat4x4f,
     eye_srgb: vec4f,
     material: vec4f,
+    toward: vec4f,
+    direct: vec4f,
+    fill: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 
@@ -34,9 +37,9 @@ fn shade(point: vec3f, normal: vec3f, color: vec3f, a: vec4f, b: vec4f, c: vec4f
     // for all positive-determinant joint transforms and normalize away its scale.
     let n = normalize(vec3f(dot(cross(b.xyz, c.xyz), normal),
         dot(cross(c.xyz, a.xyz), normal), dot(cross(a.xyz, b.xyz), normal)));
-    let sun = normalize(vec3f(0.72, 0.60, -0.35));
-    let ambient = vec3f(0.54, 0.63, 0.76) * (0.77 + 0.23 * n.y);
-    let direct = vec3f(1.0, 0.90, 0.75) * max(0.0, dot(n, sun));
+    let sun = normalize(camera.toward.xyz);
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y);
+    let direct = camera.direct.xyz * max(0.0, dot(n, sun));
     return Surface(camera.clip * vec4f(relative, 1), color * (ambient + direct), opacity);
 }
 

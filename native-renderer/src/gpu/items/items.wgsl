@@ -3,6 +3,9 @@ struct Parameters {
     local: mat4x4f,
     eye_srgb: vec4f,
     finish: vec4f,
+    toward: vec4f,
+    direct: vec4f,
+    fill: vec4f,
 }
 @group(0) @binding(0) var<uniform> params: Parameters;
 
@@ -45,13 +48,13 @@ fn display(rgb: vec3f) -> vec3f {
 }
 
 @fragment fn fragment(v: Surface) -> @location(0) vec4f {
-    let sun = normalize(vec3f(0.72, 0.60, -0.35));
+    let sun = normalize(params.toward.xyz);
     let n = normalize(v.normal);
     let metal = params.finish.x;
     let rough = params.finish.y;
     let diffuse = max(0.0, dot(n, sun));
-    let ambient = vec3f(0.54, 0.63, 0.76) * (0.77 + 0.23 * n.y);
-    let direct = vec3f(1.0, 0.90, 0.75) * diffuse;
+    let ambient = params.fill.xyz * (0.77 + 0.23 * n.y);
+    let direct = params.direct.xyz * diffuse;
     let spec = pow(max(0.0, dot(reflect(-sun, n), -normalize(v.ray))),
         mix(96.0, 3.0, rough)) * (1.0 - rough);
     let grain = sin(v.uv.x * 73.0 + 2.5 * sin(v.uv.y * 5.0));

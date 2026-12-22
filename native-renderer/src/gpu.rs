@@ -10,6 +10,7 @@ mod equipment;
 #[cfg(test)]
 mod horizon;
 mod items;
+mod lighting;
 mod material;
 mod pipeline;
 #[cfg(test)]
@@ -70,6 +71,7 @@ pub struct Renderer {
     faults: Faults,
     terrain: Terrain<w::Buffer>,
     horizon: Horizon,
+    lighting: lighting::Lighting,
     streamed: bool,
     #[cfg(test)]
     near_only: bool,
@@ -114,6 +116,7 @@ impl Renderer {
             faults,
             terrain: Terrain::default(),
             horizon: Horizon::default(),
+            lighting: lighting::Lighting::default(),
             streamed: false,
             #[cfg(test)]
             near_only: false,
@@ -128,6 +131,11 @@ impl Renderer {
 
     pub fn set_horizon(&mut self, horizon: Horizon) {
         self.horizon = horizon;
+    }
+
+    /// Use the same weather sample as the mixer. Pass the static morning sky when V7 is off.
+    pub fn set_sky(&mut self, sky: exa_native_client::weather::Sky) {
+        self.lighting = sky.into();
     }
 
     fn active_horizon(&self) -> Horizon {
@@ -150,6 +158,7 @@ impl Renderer {
             state.clear();
         }
         self.streamed = false;
+        self.lighting = lighting::Lighting::default();
         self.terrain.reset(game);
     }
 
@@ -257,6 +266,7 @@ impl Renderer {
             &p,
             self.material.options.bits(),
             self.active_horizon(),
+            &self.lighting,
         );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
@@ -320,9 +330,11 @@ impl Renderer {
             if actors {
                 self.figures.draw(&mut pass, &pipes.actors, &mut draws);
             }
-            items = self.items.draw(&mut pass, &self.queue, &p, seconds);
+            items = self
+                .items
+                .draw(&mut pass, &self.queue, &p, seconds, &self.lighting.light);
             if let Some(state) = self.equipment.as_ref().filter(|_| industrial) {
-                equipment = state.draw(&mut pass, &self.queue, &p);
+                equipment = state.draw(&mut pass, &self.queue, &p, &self.lighting.light);
             }
             pass.set_bind_group(0, &pipes.camera, &[]);
             if actors {

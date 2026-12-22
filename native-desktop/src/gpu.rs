@@ -154,6 +154,10 @@ impl Graphics {
         self.renderer.reset(game);
     }
 
+    pub fn set_sky(&mut self, sky: exa_native_client::weather::Sky) {
+        self.renderer.set_sky(sky);
+    }
+
     pub fn update_ground(&mut self, ground: &mut GroundScene, acquired: bool) -> Result<()> {
         if !ground.actors.published() {
             self.renderer.clear_actors();

@@ -22,6 +22,8 @@ impl Pipelines {
                 concat!(
                     include_str!("terrain.wgsl"),
                     "\n",
+                    include_str!("sky.wgsl"),
+                    "\n",
                     include_str!("material/surface.wgsl"),
                     "\n",
                     include_str!("material/light.wgsl")
@@ -53,7 +55,7 @@ impl Pipelines {
         });
         let uniform = device.create_buffer(&w::BufferDescriptor {
             label: Some("terrain camera"),
-            size: 160,
+            size: size_of::<[f32; 64]>() as u64,
             usage: B::UNIFORM | B::COPY_DST,
             mapped_at_creation: false,
         });
@@ -136,14 +138,17 @@ impl Pipelines {
         p: &Projection,
         material: u32,
         horizon: super::Horizon,
+        lighting: &super::lighting::Lighting,
     ) {
-        let mut data = [0.; 40];
+        let mut data = [0.; 64];
         data[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         data[16..32].copy_from_slice(&p.clip_from_relative.inverse().to_cols_array());
         data[32..35].copy_from_slice(&p.eye.to_array());
         data[35] = if self.srgb { 1. } else { 0. };
         data[36] = material as f32;
         data[37] = horizon as u8 as f32;
+        data[40..52].copy_from_slice(&lighting.light);
+        data[52..].copy_from_slice(&lighting.sky);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&data));
     }
 }
