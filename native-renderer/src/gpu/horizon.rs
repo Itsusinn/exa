@@ -36,6 +36,8 @@ struct Trial {
     images: File,
     start: Instant,
     index: u64,
+    limit: Duration,
+    installed: [usize; 2],
 }
 
 fn at(p: [f32; 3], target: [f32; 3]) -> bool {
@@ -60,7 +62,7 @@ fn new_session_must_land_on_the_original_forest_column() {
 impl Trial {
     fn step(&mut self, phase: &str, dt: f32) -> Result<Option<Report>> {
         ensure!(
-            self.start.elapsed() < Duration::from_secs(360),
+            self.start.elapsed() < self.limit,
             "Global timeout at {phase}"
         );
         let before = Instant::now();
@@ -73,6 +75,8 @@ impl Trial {
         let roots = d.roots.clone();
         let raw = d.raw_bytes();
         let pos = world.body.position;
+        let authority = world.authoritative_body().position;
+        let tick = world.online().and_then(|s| s.tick());
         let generation = f.generation;
         let epoch = d.epoch;
         ensure!(
@@ -89,14 +93,16 @@ impl Trial {
         self.index += 1;
         let work = mesh.work;
         ensure!(mesh.attempts <= 2 && work.in_flight <= 3 && work.ready <= 3);
-        ensure!(
-            mesh.changes
-                .installed
-                .iter()
-                .filter(|t| matches!(t, Ticket::Far { .. }))
-                .count()
-                <= 1
-        );
+        let far = mesh
+            .changes
+            .installed
+            .iter()
+            .filter(|t| matches!(t, Ticket::Far { .. }))
+            .count();
+        let near = mesh.changes.installed.len() - far;
+        ensure!(far <= 1 && mesh.near_error.is_none() && mesh.far_error.is_none());
+        self.installed[0] += near;
+        self.installed[1] += far;
         if !mesh.changes.installed.is_empty() {
             self.renderer.queue.submit([]);
         }
@@ -117,7 +123,9 @@ impl Trial {
             .with_context(|| format!("Frame {} phase {phase}", self.index))?;
         let sample = serde_json::json!({
             "phase":phase,"frame":self.index,"us":self.start.elapsed().as_micros(),
+            "installed":[near,far],"released":mesh.changes.released.len(),
             "generation":generation,"epoch":epoch,"center":center,"position":pos,"raw":raw,
+            "authority":authority,"tick":tick,
             "update_us":total_us,"upload_us":upload_us,"attempts":mesh.attempts,
             "near":r.near_current,"guard":r.guard_current,"roots":r.roots_covered,"columns":r.covered_columns,
             "want":r.wanted,"received":r.received,"uploaded":r.uploaded,"outdated":r.outdated,
@@ -320,6 +328,8 @@ fn sandbox_with(
         out,
         start: Instant::now(),
         index: 0,
+        limit: Duration::from_secs(360),
+        installed: [0; 2],
     };
     let result = play(&mut trial, &start);
     let stopped = trial.stop(true);

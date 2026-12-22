@@ -13,6 +13,7 @@ use exa_native_client::{
 use wgpu as w;
 
 mod drops;
+mod flight;
 mod scene;
 use scene::Workload;
 
