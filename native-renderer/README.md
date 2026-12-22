@@ -253,6 +253,14 @@ $LASTEXITCODE
 
 在全新目录沿用上述隔离环境，将 `EXA_M3C_DIR` 换为 `EXA_M3F2_DIR`。仅在 AMD Radeon RX 7900 XTX 独占时段执行，每条图形命令前后独立检查设备。原有 `live_demo` 另开目录验证未安装路径。
 
+[邻接效果专项](src/gpu/material/tests/offscreen/surface.rs) 对照 [R7 材质墙](../godot/tests/surface_v4.gd)。另起新目录，变量改为 `EXA_M10M_DIR`，测试名改为 `gpu::material::tests::offscreen::surface::tagged_wall`，输出目录为 `surface/`。使用正交投影固定每格 192×192 像素，先在 4 米核对完整材质，再关掉有机材质去重复来单独检查边缘与遮蔽，最后比较 42 米和关闭倒角、接触遮蔽的结果。每组比较都要求深度完全一致。
+
+本机 `target/m10m-surface-1797900870372/02-wall` 保存 11 对颜色与深度。按每像素 RGB 三通道绝对差之和除以 255 后取区域平均，变化项要求大于 0.001，不变项小于 0.0001。完整材质的泥土差为 0.04192，未标记面为零，从 V4 切回 V3 后与初帧逐字节相同。
+
+- 独立检查中草边 0.20548、上有草地的泥土 0.18925、湿沙 0.16351、邻苔石 0.01965、苔石 0.08461、松针 0.03587、外露边 0.01740、接触遮蔽 0.01373。
+- 草地下部、干沙、内部接缝、裸土与邻水冰面差值均为零。远处和关闭对应开关时，外露边及接触遮蔽均无变化。
+- 同轮 `03-legacy` 的原照片材质专项复跑通过。以上为受控合成面，实际地形的顶点覆盖见[八个机位的诊断](../docs/r10/native-vegetation.md#实际顶点标签)。
+
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib gpu::material::tests::offscreen::terrain_materials -- --exact --ignored --nocapture --test-threads=1 *> "$d/gpu.log"
 $LASTEXITCODE

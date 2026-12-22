@@ -45,19 +45,18 @@ pub(super) struct Gallery {
 
 impl Gallery {
     // Replace only the ticket source. Use production camera, vertices, opaque pipeline and material bindings.
-    fn draw(
+    pub(super) fn draw(
         &self,
         r: &Renderer,
         encoder: &mut w::CommandEncoder,
-        camera: Camera,
+        p: &Projection,
         color: &w::TextureView,
         depth: &w::TextureView,
     ) -> Result<()> {
-        let p = Projection::new(camera, SIZE)?;
         let pipes = &r.pipelines;
         pipes.set_camera(
             &r.queue,
-            &p,
+            p,
             r.material.options.bits(),
             r.active_horizon(),
             &r.lighting,
@@ -125,7 +124,7 @@ pub(super) fn capture(
     let dv = depth.create_view(&Default::default());
     let mut encoder = r.device.create_command_encoder(&Default::default());
     if let Some(gallery) = scene {
-        gallery.draw(r, &mut encoder, camera, &cv, &dv)?;
+        gallery.draw(r, &mut encoder, &Projection::new(camera, SIZE)?, &cv, &dv)?;
     } else {
         let (draws, items) = r.encode_with_items(&mut encoder, &cv, &dv, camera, SIZE, 0.)?;
         ensure!(draws.solid > 0 && items.drops == 1);

@@ -15,6 +15,7 @@ use std::{
 use w::util::DeviceExt;
 
 mod read;
+mod surface;
 use read::{capture, Gallery, Shot};
 
 const COLOR: w::TextureFormat = w::TextureFormat::Rgba8UnormSrgb;
