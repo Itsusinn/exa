@@ -1,4 +1,4 @@
-//! One optional multisample variant at a time. Keep the single-sample attachment contract.
+//! Share device programs, keeping at most one set of multisampled attachments.
 use super::{pipeline::Pipelines, Renderer, DEPTH};
 use anyhow::{ensure, Result};
 use wgpu::{self as w, TextureUsages as Usage};
@@ -24,12 +24,14 @@ pub fn msaa_features(adapter: &w::Adapter, format: w::TextureFormat) -> w::Featu
     }
 }
 
+pub(super) type Program = (std::sync::Arc<Pipelines>, w::RenderPipeline);
+
 pub(super) struct Multisample {
     count: u32,
     size: [u32; 2],
     pub color: w::TextureView,
     pub depth: w::TextureView,
-    pub scene: Pipelines,
+    pub scene: std::sync::Arc<Pipelines>,
     resolve: w::RenderPipeline,
     input: w::BindGroup,
 }
@@ -66,30 +68,23 @@ fn resolver(device: &w::Device, count: u32) -> w::RenderPipeline {
 }
 
 impl Renderer {
-    /// Call with 1, 2 or 4 before encoding a scene. For 2, request msaa_features at device creation.
-    pub fn set_msaa(&mut self, count: u32, [width, height]: [u32; 2]) -> Result<()> {
+    /// Build the supported programs before the first interactive frame. No color
+    /// or depth surfaces are allocated until a multisampled world is drawn.
+    pub fn prepare_msaa(&mut self) -> Result<()> {
+        self.program(4)?;
+        if self.device.features().contains(EXTENDED) {
+            self.program(2)?;
+        }
+        Ok(())
+    }
+
+    fn program(&mut self, count: u32) -> Result<Program> {
         self.faults.check()?;
-        if count == 1 {
-            self.msaa = None;
-            return Ok(());
-        }
-        ensure!(
-            count == 4 || (count == 2 && self.device.features().contains(EXTENDED)),
-            "Unsupported MSAA count {count}"
-        );
-        if self
-            .msaa
-            .as_ref()
-            .is_some_and(|m| m.count == count && m.size == [width, height])
-        {
-            return Ok(());
-        }
-        let device = &self.device;
-        let limit = device.limits().max_texture_dimension_2d;
-        ensure!(
-            (1..=limit).contains(&width) && (1..=limit).contains(&height),
-            "Invalid MSAA extent"
-        );
+        let index = match count {
+            4 => 0,
+            2 if self.device.features().contains(EXTENDED) => 1,
+            _ => anyhow::bail!("Unsupported MSAA count {count}"),
+        };
         ensure!(
             matches!(
                 self.format,
@@ -97,21 +92,42 @@ impl Renderer {
             ),
             "MSAA requires an sRGB color target"
         );
+        if let Some(program) = &self.programs[index] {
+            return Ok(program.clone());
+        }
+        let scene = Pipelines::new(&self.device, self.format, count);
+        self.faults.check()?;
+        let resolve = resolver(&self.device, count);
+        self.faults.check()?;
+        let program = (std::sync::Arc::new(scene), resolve);
+        self.programs[index] = Some(program.clone());
+        Ok(program)
+    }
+
+    /// Call with 1, 2 or 4 before encoding a scene. For 2, request msaa_features at device creation.
+    pub fn set_msaa(&mut self, count: u32, [width, height]: [u32; 2]) -> Result<()> {
+        self.faults.check()?;
+        if count == 1 {
+            self.msaa = None;
+            return Ok(());
+        }
+        if self
+            .msaa
+            .as_ref()
+            .is_some_and(|m| m.count == count && m.size == [width, height])
+        {
+            return Ok(());
+        }
+        let limit = self.device.limits().max_texture_dimension_2d;
+        ensure!(
+            (1..=limit).contains(&width) && (1..=limit).contains(&height),
+            "Invalid MSAA extent"
+        );
+        let (scene, resolve) = self.program(count)?;
+        let device = &self.device;
         self.fxaa = None;
         self.taa = None;
-        let (scene, resolve) = match self.msaa.take() {
-            Some(old) if old.count == count => (old.scene, old.resolve),
-            _ => {
-                #[cfg(test)]
-                eprintln!("Creating {count}x scene pipelines");
-                let pipelines = Pipelines::new(device, self.format, count);
-                self.faults.check()?;
-                #[cfg(test)]
-                eprintln!("Creating {count}x reverse depth pipeline");
-                (pipelines, resolver(device, count))
-            }
-        };
-        self.faults.check()?;
+        self.msaa = None;
         let view = |format, usage| {
             device
                 .create_texture(&w::TextureDescriptor {

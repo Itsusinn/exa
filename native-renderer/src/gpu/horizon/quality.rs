@@ -307,6 +307,9 @@ impl Meter {
 
 fn run(control: bool, full: bool) -> Result<()> {
     sandbox_with("EXA_M11A_DIR", FEATURES, |t, start| {
+        let before = Instant::now();
+        t.renderer.prepare_msaa()?;
+        eprintln!("Prepared MSAA programs in {:?}", before.elapsed());
         t.login()?;
         t.command("/fly on")?;
         t.wait("flight", 10, |g, _| g.frame().world.flying)?;

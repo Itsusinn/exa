@@ -131,6 +131,10 @@ fn coverage_and_world() -> Result<()> {
     let (mut r, out) = probe::open_with("EXA_M10P_DIR", "msaa", EXTENDED)?;
     let reader = probe::Reader::new(&r);
     let mut game = probe::roaming(&mut r, &out)?;
+    r.prepare_msaa()?;
+    ensure!(r.msaa.is_none() && r.programs.iter().all(Option::is_some));
+    let reference = [r.program(2)?, r.program(4)?];
+    r.prepare_msaa()?;
     let actors = Actors::new(true, true);
     let camera = Camera {
         eye: [33., 13., 39.],
@@ -202,6 +206,11 @@ fn coverage_and_world() -> Result<()> {
     r.set_msaa(4, SIZE)?;
     ensure!(r.fxaa.is_none());
     ensure!(shot(&mut r, "repeat", true)? == prev);
+    for (count, (scene, resolve)) in [2, 4].into_iter().zip(reference) {
+        r.set_msaa(count, SIZE)?;
+        let current = r.msaa.as_ref().unwrap();
+        ensure!(std::sync::Arc::ptr_eq(&scene, &current.scene) && resolve == current.resolve);
+    }
     r.set_msaa(1, SIZE)?;
     ensure!(r.msaa.is_none() && shot(&mut r, "restored", true)? == base);
     let _ = game.disconnect();

@@ -98,7 +98,10 @@ impl Graphics {
             ..Default::default()
         }))?;
         let faults = Faults::watch(&device);
-        let renderer = Renderer::new(&device, &queue, faults.clone(), config.format)?;
+        let mut renderer = Renderer::new(&device, &queue, faults.clone(), config.format)?;
+        let start = Instant::now();
+        renderer.prepare_msaa()?;
+        eprintln!("Prepared world MSAA pipelines in {:?}", start.elapsed());
         let painter = Painter::new(&device, &queue);
         faults.check()?;
         Ok(Self {

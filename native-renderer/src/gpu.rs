@@ -81,6 +81,7 @@ pub struct Renderer {
     foliage: foliage::Foliage,
     fxaa: Option<fxaa::Fxaa>,
     msaa: Option<msaa::Multisample>,
+    programs: [Option<msaa::Program>; 2],
     taa: Option<taa::Temporal>,
     publication: taa::Publication,
     caster: shadow::Caster,
@@ -160,6 +161,7 @@ impl Renderer {
             foliage: foliage::Foliage::new(device),
             fxaa: None,
             msaa: None,
+            programs: Default::default(),
             taa: None,
             publication: None,
             caster,
@@ -326,7 +328,7 @@ impl Renderer {
         let resolved_depth = depth;
         let (pipes, color, depth, resolve) = if let Some(m) = ms {
             m.validate(color, depth)?;
-            (&m.scene, &m.color, &m.depth, Some(color))
+            (m.scene.as_ref(), &m.color, &m.depth, Some(color))
         } else {
             (&self.pipelines, color, depth, None)
         };
