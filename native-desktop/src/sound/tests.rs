@@ -2,6 +2,7 @@ use super::*;
 use exa_native_client::settings::{Settings, Startup};
 use std::{
     cell::RefCell,
+    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -72,17 +73,25 @@ pub(crate) fn audible(sound: &mut Sound) -> bool {
 fn prefer_packaged_audio_without_using_cwd() {
     let root = root();
     let exe = root.join("exa.exe");
-    assert_eq!(assets(Some(&exe)), assets(None));
-    std::fs::create_dir_all(root.join("audio")).unwrap();
-    assert_eq!(assets(Some(&exe)), root.join("audio"));
-    assert_eq!(
-        std::fs::read_dir(assets(None))
-            .unwrap()
-            .flatten()
-            .filter(|f| f.path().extension().is_some_and(|s| s == "wav"))
-            .count(),
-        22
-    );
+    assert!(open_mixer(Some(&exe), 48_000).is_ok());
+    assert!(open_mixer(None, 48_000).is_ok());
+    assert!(open_mixer(None, 0).is_err());
+    let audio = root.join("audio");
+    std::fs::create_dir_all(&audio).unwrap();
+    assert!(open_mixer(Some(&exe), 48_000).is_err());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../godot/audio");
+    let mut count = 0;
+    for entry in std::fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().extension().is_some_and(|s| s == "wav") {
+            std::fs::copy(entry.path(), audio.join(entry.file_name())).unwrap();
+            count += 1;
+        }
+    }
+    assert_eq!(count, 22);
+    assert!(open_mixer(Some(&exe), 48_000).is_ok());
+    std::fs::write(audio.join("sand2.wav"), b"truncated").unwrap();
+    assert!(open_mixer(Some(&exe), 48_000).is_err());
 }
 
 #[cfg(feature = "window-check")]
@@ -147,7 +156,7 @@ fn clear_during_callback_cannot_replay_or_consume_replacement() {
 #[test]
 fn real_click_duration_and_resampling_survive_delivery() {
     for rate in [8_000, 22_050, 44_100, 48_000, 96_000, 384_000] {
-        let mut mixer = Mixer::load(assets(None), rate, 1).unwrap();
+        let mut mixer = open_mixer(None, rate).unwrap();
         mixer.configure(true, 0., true);
         assert!(mixer.cue(Cue::Click, 0));
         assert!(!mixer.cue(Cue::Item, 20));
@@ -160,7 +169,7 @@ fn real_click_duration_and_resampling_survive_delivery() {
         reader.render(&mut out, 2, |v| v);
         assert_eq!(out, pcm.as_flattened());
         // The envelope tail quantizes to zero. Compare the waveform at matching times at the original sample rate.
-        let mut source = Mixer::load(assets(None), 22_050, 1).unwrap();
+        let mut source = open_mixer(None, 22_050).unwrap();
         source.configure(true, 0., true);
         assert!(source.cue(Cue::Click, 0));
         let mut reference = vec![[0.; 2]; ahead(22_050) + 2];

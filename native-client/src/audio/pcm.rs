@@ -5,7 +5,15 @@ use std::path::Path;
 
 pub(super) const RATE: u32 = 22_050;
 const MAX_BYTES: usize = 1 << 20;
-const FILES: [&str; 22] = [
+macro_rules! clips {
+    ($($name:literal),+ $(,)?) => {
+        const FILES: [(&str, &[u8]); 22] = [
+            $(($name, include_bytes!(concat!("../../../godot/audio/", $name)))),+
+        ];
+    };
+}
+
+clips! {
     "wind.wav",
     "brook.wav",
     "canopy.wav",
@@ -28,7 +36,7 @@ const FILES: [&str; 22] = [
     "sand0.wav",
     "sand1.wav",
     "sand2.wav",
-];
+}
 pub(super) const BIRD: usize = 4;
 pub(super) const GRASS: usize = 7;
 pub(super) const STONE: usize = 10;
@@ -40,15 +48,15 @@ pub(super) const UI: usize = FILES.len();
 pub(super) struct Bank(Vec<Box<[f32]>>);
 
 impl Bank {
-    pub fn load(root: &Path) -> io::Result<Self> {
+    pub fn load(root: Option<&Path>) -> io::Result<Self> {
         let mut clips = Vec::with_capacity(UI + 3);
-        for name in FILES {
-            let path = root.join(name);
-            let clip = load_clip(&path).map_err(|err| {
-                io::Error::new(
-                    err.kind(),
-                    format!("failed to read sound {} ({err})", path.display()),
-                )
+        for (name, bytes) in FILES {
+            let clip = match root {
+                Some(dir) => load_clip(&dir.join(name)),
+                None => decode(bytes),
+            }
+            .map_err(|err| {
+                io::Error::new(err.kind(), format!("failed to load sound {name} ({err})"))
             })?;
             clips.push(clip);
         }
@@ -163,8 +171,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn embedded_bank_matches_all_original_samples() {
+        let disk = Bank::load(Some(&super::super::tests::assets())).unwrap();
+        let embedded = Bank::load(None).unwrap();
+        assert_eq!(embedded.0.len(), 22 + 3);
+        for (index, samples) in embedded.0.iter().enumerate() {
+            assert!(samples.iter().any(|v| *v != 0.0), "silent clip {index}");
+            assert!(
+                samples.as_ref() == disk.samples(index),
+                "sample mismatch in clip {index}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_truncated_oversize_and_incompatible_pcm() {
-        let mut bytes = std::fs::read(super::super::tests::assets().join(FILES[0])).unwrap();
+        let mut bytes = std::fs::read(super::super::tests::assets().join(FILES[0].0)).unwrap();
         for len in [0, 11, 43, 44, 45, 46, bytes.len() - 1] {
             assert!(decode(&bytes[..len]).is_err());
         }

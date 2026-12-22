@@ -1,7 +1,7 @@
 //! Native stereo mixing. World gain affects ambience and footsteps. UI sound is independent. Mute on blur.
 //!
-//! At startup [Mixer::load] reads the 22 synthesized WAVs directly from
-//! `godot/audio` under the project licence. On focus or settings changes call
+//! [Mixer::bundled] decodes 22 embedded WAVs. [Mixer::load] accepts a complete
+//! external bank in the same format. On focus or settings changes call
 //! [Mixer::configure]. Call [Mixer::present] before [Mixer::cue] each frame.
 //! Pass None at the main menu, when disconnected or before readiness. Keep world ambience in game menus and on death.
 //!
@@ -75,6 +75,15 @@ pub struct Mixer {
 impl Mixer {
     /// Call outside the audio callback. A fixed seed reproduces ambient offsets, footsteps and bird variations.
     pub fn load(root: impl AsRef<Path>, sample_rate: u32, seed: u64) -> io::Result<Self> {
+        Self::open(Some(root.as_ref()), sample_rate, seed)
+    }
+
+    /// Use the original clips without accessing the filesystem.
+    pub fn bundled(sample_rate: u32, seed: u64) -> io::Result<Self> {
+        Self::open(None, sample_rate, seed)
+    }
+
+    fn open(root: Option<&Path>, sample_rate: u32, seed: u64) -> io::Result<Self> {
         if !(8_000..=384_000).contains(&sample_rate) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -82,7 +91,7 @@ impl Mixer {
             ));
         }
         Ok(Self {
-            bank: Bank::load(root.as_ref())?,
+            bank: Bank::load(root)?,
             ratio: pcm::RATE as f64 / sample_rate as f64,
             environment: Environment::new(seed),
             steps: spatial::Steps::default(),

@@ -15,15 +15,18 @@ use exa_native_client::{
 };
 use feedback::Feedback;
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 
-fn assets(exe: Option<&Path>) -> PathBuf {
-    exe.and_then(Path::parent)
-        .map(|dir| dir.join("audio"))
-        .filter(|dir| dir.is_dir())
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../godot/audio"))
+fn open_mixer(exe: Option<&Path>, rate: u32) -> std::io::Result<Mixer> {
+    if let Some(dir) = exe.and_then(Path::parent) {
+        let bank = dir.join("audio");
+        if bank.try_exists()? {
+            return Mixer::load(bank, rate, 1);
+        }
+    }
+    Mixer::bundled(rate, 1)
 }
 
 // Mix up to 50 ms ahead. Skip missed audio after a long frame causes underflow.
@@ -46,7 +49,7 @@ impl Playback {
     }
 
     fn new(writer: queue::Writer, memory: Option<queue::Reader>, rate: u32) -> Result<Self> {
-        let mixer = Mixer::load(assets(std::env::current_exe().ok().as_deref()), rate, 1)?;
+        let mixer = open_mixer(std::env::current_exe().ok().as_deref(), rate)?;
         Ok(Self {
             writer,
             memory,

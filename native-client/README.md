@@ -145,7 +145,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 
 ### 每帧接入
 
-1. 每个控制器保留一个 `weather::Driver::default()`。在音频回调外用 `audio::Mixer::load` 读取仓库的 `godot/audio`。在 `Controller::tick` 后调用一次 `driver.present(&game, options, delta_seconds, Some(&mut mixer))`，切换和断开期间也调用。无混音器时传 `None`。用 `weather::Options` 传启动开关、当前设置、窗口焦点、菜单可见性和 GI 实际就绪状态。接口只读已发布世界和相机，不推进模拟。
+1. 每个控制器保留一个 `weather::Driver::default()`。在音频回调外用 `audio::Mixer::bundled` 解码内嵌的 22 份音效，或用 `audio::Mixer::load` 读取完整外部音效目录。两条路径共用 WAV 校验及解码。在 `Controller::tick` 后调用一次 `driver.present(&game, options, delta_seconds, Some(&mut mixer))`，切换和断开期间也调用。无混音器时传 `None`。用 `weather::Options` 传启动开关、当前设置、窗口焦点、菜单可见性和 GI 实际就绪状态。接口只读已发布世界和相机，不推进模拟。
 2. 返回的 `Projection` 借用本帧 33×33 地表。按 `sample_revision` 更新高度图，从 `surface.origin` 开始按 Z 行、X 列读取。每列必须有完整的 8 段近区数据，缺段记为 −1 并遮挡天空，远景不参与。小步移动和编辑合并到 125 毫秒，跨两格或垂直超过三格立即刷新。取 `weather`、`particles`、`weather_time` 和 `water_daylight` 驱动材质与粒子，取 `sky` 和可选的 `atmosphere` 驱动光照。返回 `None` 时清除旧高度图、降水和湿润，恢复 `Sky::default()`。
 3. 同一次调用已按同一份天气、脚下材质、身体和相机更新混音器。丧尸按已发布的世界 tick 分页读取。之后可提交一次性 `cue` 并用 `mix` 生成双声道 PCM。失焦事件立即调用 `mixer.configure(false, 0., false)`，不等待下一帧。失焦、断开和换角色时还须丢弃设备队列中的旧声音。
 
