@@ -3,6 +3,31 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+fn local_world_message(error: &anyhow::Error) -> String {
+    if error.is::<exa_server::voxel::InsufficientSpawnLand>() {
+        "单人世界错误：出生区域没有足够的安全陆地，请使用其他世界种子。".into()
+    } else {
+        format!("单人世界错误：{error:#}")
+    }
+}
+
+#[test]
+fn safe_spawn_errors_are_localized_only_in_the_session() {
+    let error = anyhow::Error::new(exa_server::voxel::InsufficientSpawnLand)
+        .context("Cannot generate terrain");
+    assert!(format!("{error:#}").is_ascii() && format!("{error:?}").is_ascii());
+    assert!(
+        local_world_message(&error)
+            == "单人世界错误：出生区域没有足够的安全陆地，请使用其他世界种子。",
+        "Missing localized spawn advice"
+    );
+    let other = anyhow::anyhow!("missing checkpoint");
+    assert!(
+        local_world_message(&other) == "单人世界错误：missing checkpoint",
+        "Other errors must retain their details"
+    );
+}
+
 fn next_source() -> Option<u64> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -163,7 +188,7 @@ impl Session {
                 self.connection = Connection::Offline;
                 if let Err(e) = result {
                     self.local_error = true;
-                    self.status = format!("单人世界错误：{e:#}");
+                    self.status = local_world_message(&e);
                 } else if !self.local_error {
                     self.status = "单人世界已保存并关闭".into();
                 }

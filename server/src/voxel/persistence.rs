@@ -1,6 +1,25 @@
 use super::*;
 use crate::player_data::{self, PlayerArchive, PlayerData, DATA_VERSION};
 
+#[derive(Debug)]
+pub(crate) enum ProfileRejection {
+    InvalidUuid,
+    InvalidName,
+    AlreadyOnline,
+}
+
+impl std::fmt::Display for ProfileRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidUuid => "Invalid player UUID",
+            Self::InvalidName => "Invalid player name",
+            Self::AlreadyOnline => "Player UUID already online",
+        })
+    }
+}
+
+impl std::error::Error for ProfileRejection {}
+
 // Check the decoded ID, after migrating old display names and stripping instance keys.
 // The craft namespace was illegal even for unknown IDs in v17–26.
 pub(super) fn validate_saved_id(id: &str, version: u32) -> Result<()> {
@@ -183,14 +202,14 @@ impl VoxelWorld {
         name: String,
         tx: mpsc::Sender<ServerMessage>,
     ) -> Result<[f32; 2]> {
-        anyhow::ensure!(uuid != [0; 16], "无效玩家 UUID。");
+        anyhow::ensure!(uuid != [0; 16], ProfileRejection::InvalidUuid);
         anyhow::ensure!(
             !name.trim().is_empty() && name.len() <= 128,
-            "无效玩家昵称。"
+            ProfileRejection::InvalidName
         );
         anyhow::ensure!(
             !self.players.values().any(|p| p.uuid == Some(uuid)),
-            "该玩家 UUID 已在线，请关闭另一个客户端或使用不同身份文件。"
+            ProfileRejection::AlreadyOnline
         );
         anyhow::ensure!(
             self.saved_players.contains_key(&uuid)

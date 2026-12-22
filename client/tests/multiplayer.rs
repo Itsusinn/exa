@@ -824,13 +824,17 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
     )
     .await
     .unwrap();
-    assert!(matches!(
-        tokio::time::timeout(Duration::from_secs(3), read_message(&mut r2))
-            .await
-            .unwrap()
-            .unwrap(),
-        ServerMessage::Error { code: 409, .. }
-    ));
+    assert!(
+        matches!(
+            tokio::time::timeout(Duration::from_secs(3), read_message(&mut r2))
+                .await
+                .unwrap()
+                .unwrap(),
+            ServerMessage::Error { code: 409, text }
+                if text == "该玩家 UUID 已在线，请关闭另一个客户端或使用不同身份文件。"
+        ),
+        "Duplicate login must preserve the localized rejection"
+    );
     assert_eq!(manager.lock().await.player_count(), 1);
     c1.close(0u32.into(), b"reconnect");
     tokio::time::timeout(Duration::from_secs(3), async {

@@ -2,6 +2,42 @@ use super::{make_server_endpoint, read_frame, write_frame};
 use quinn::{ClientConfig, Endpoint, ReadExactError};
 use std::{sync::Arc, time::Duration};
 
+#[test]
+fn login_rejections_keep_feedback_out_of_server_diagnostics() -> anyhow::Result<()> {
+    use super::{login_rejection, ServerMessage, VoxelWorld};
+    let mut world = VoxelWorld::new(12345)?;
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    world.register_profile(1, [1; 16], "Alice".into(), tx.clone())?;
+    for (uuid, name, diagnostic, feedback) in [
+        (0, "Bob", "Invalid player UUID", "无效玩家 UUID。"),
+        (2, "  ", "Invalid player name", "无效玩家昵称。"),
+        (
+            1,
+            "Bob",
+            "Player UUID already online",
+            "该玩家 UUID 已在线，请关闭另一个客户端或使用不同身份文件。",
+        ),
+    ] {
+        let error = world
+            .register_profile(2, [uuid; 16], name.into(), tx.clone())
+            .unwrap_err();
+        assert!(
+            error.to_string() == diagnostic && format!("{error:?}").is_ascii(),
+            "Unexpected login diagnostic"
+        );
+        assert!(
+            matches!(login_rejection(&error),ServerMessage::Error{code:409,text} if text==feedback),
+            "Incorrect login feedback"
+        );
+        assert_eq!(world.player_count(), 1);
+    }
+    let other = anyhow::anyhow!("authority stopped");
+    assert!(
+        matches!(login_rejection(&other),ServerMessage::Error{code:409,text} if text=="authority stopped")
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn legacy_peer_checks_boundaries_and_error_order() -> anyhow::Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {

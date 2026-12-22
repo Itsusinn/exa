@@ -69,6 +69,18 @@ pub(super) fn spawn_sites(map: &Grid) -> Vec<[f32; 3]> {
         .collect()
 }
 
+/// World generation could not place the initial population on safe terrain.
+#[derive(Debug)]
+pub struct InsufficientSpawnLand;
+
+impl std::fmt::Display for InsufficientSpawnLand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Not enough safe land in the spawn area. Try a different world seed.")
+    }
+}
+
+impl std::error::Error for InsufficientSpawnLand {}
+
 pub(super) fn generate(world: &mut VoxelWorld) -> anyhow::Result<()> {
     // Usually the first 4x4 columns suffice. Expand only if the origin is water
     // or lacks safe ground. Never create an artificial island/platform fallback.
@@ -86,7 +98,7 @@ pub(super) fn generate(world: &mut VoxelWorld) -> anyhow::Result<()> {
             return Ok(());
         }
     }
-    anyhow::bail!("出生区域没有足够的安全陆地，请使用其他世界种子。")
+    Err(InsufficientSpawnLand.into())
 }
 
 pub(super) fn validate_structures() -> anyhow::Result<()> {

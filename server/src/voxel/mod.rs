@@ -35,7 +35,9 @@ mod regions;
 mod resident_tick;
 pub use ground::GroundFrame;
 pub use persistence::lock_world;
+pub(crate) use persistence::ProfileRejection;
 pub use regions::Checkpoint;
+pub use terrain::InsufficientSpawnLand;
 #[cfg(test)]
 mod legacy_fixture;
 mod live;

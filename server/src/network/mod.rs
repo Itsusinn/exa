@@ -11,7 +11,7 @@ use tracing_futures::Instrument;
 
 use exa_protocol::{ClientMessage, ServerMessage};
 
-use crate::voxel::VoxelWorld;
+use crate::voxel::{ProfileRejection, VoxelWorld};
 mod checkpoint;
 mod commands;
 mod distant;
@@ -216,6 +216,19 @@ async fn serve_loop(
     Ok(())
 }
 
+// Keep localized feedback on the wire and the original error in server diagnostics.
+fn login_rejection(error: &anyhow::Error) -> ServerMessage {
+    let text = match error.downcast_ref::<ProfileRejection>() {
+        Some(ProfileRejection::InvalidUuid) => "无效玩家 UUID。".into(),
+        Some(ProfileRejection::InvalidName) => "无效玩家昵称。".into(),
+        Some(ProfileRejection::AlreadyOnline) => {
+            "该玩家 UUID 已在线，请关闭另一个客户端或使用不同身份文件。".into()
+        }
+        None => error.to_string(),
+    };
+    ServerMessage::Error { code: 409, text }
+}
+
 #[instrument(level = "debug", skip(connection, commands), fields(addr = %connection.remote_address()))]
 async fn handle_connection(connection: Connection, commands: Commands) -> Result<()> {
     let (send, recv) =
@@ -249,14 +262,7 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
             {
                 Ok(login) => login,
                 Err(e) => {
-                    write_frame(
-                        &mut send,
-                        &rmp_serde::to_vec(&ServerMessage::Error {
-                            code: 409,
-                            text: e.to_string(),
-                        })?,
-                    )
-                    .await?;
+                    write_frame(&mut send, &rmp_serde::to_vec(&login_rejection(&e))?).await?;
                     let _ = send.finish();
                     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), send.stopped())
                         .await;
