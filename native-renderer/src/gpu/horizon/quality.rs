@@ -12,6 +12,9 @@ use exa_native_client::{
 };
 use wgpu as w;
 
+mod scene;
+use scene::Workload;
+
 const SIZE: [u32; 2] = [1280, 800];
 const WARM: usize = 120;
 const N: usize = 360;
@@ -59,6 +62,7 @@ struct Meter {
     stamps: w::QuerySet,
     times: w::Buffer,
     actors: Actors,
+    workload: Workload,
     driver: Driver,
     previous: Instant,
     opts: Settings,
@@ -76,6 +80,11 @@ struct Row {
     instance: usize,
     shadow: usize,
     age: u32,
+    actors: usize,
+    actor_calls: usize,
+    parts: usize,
+    equipment_calls: usize,
+    object_shadows: usize,
 }
 
 impl Meter {
@@ -95,6 +104,7 @@ impl Meter {
                 mapped_at_creation: false,
             }),
             actors: Actors::new(true, true),
+            workload: Workload::Forest,
             driver: Driver::default(),
             previous: Instant::now(),
             opts: Settings::default(),
@@ -126,14 +136,16 @@ impl Meter {
         let now = Instant::now();
         let delta = now.duration_since(self.previous).as_secs_f32();
         self.previous = now;
-        let cut = t.step(name, 0.)?.context("Missing forest")?;
+        let cut = t.step(name, 0.)?.context("Missing scene")?;
         let step = now.elapsed().as_nanos() as u64;
         ensure!(
             cut.near_current == 392
                 && cut.guard_current == 81
-                && at(t.game.frame().world.body.position, diffuse::SITE)
+                && at(t.game.frame().world.body.position, self.workload.site())
         );
         let r = &mut t.renderer;
+        self.workload
+            .animate(&mut self.actors, camera.eye, now, delta);
         let ready = r.indirect_ready(&t.game);
         let weather = self
             .driver
@@ -155,7 +167,7 @@ impl Meter {
         r.set_water_surface(Some(&self.depth), seconds)?;
         let mut enc = r.device.create_command_encoder(&Default::default());
         enc.write_timestamp(&self.stamps, 0);
-        let (draw, _, _) = r.encode_world(
+        let (draw, _, equipment) = r.encode_world(
             &mut enc,
             &self.color,
             &self.depth,
@@ -163,7 +175,7 @@ impl Meter {
                 camera,
                 seconds,
                 size: SIZE,
-                equipment: false,
+                equipment: self.workload.machines(),
                 actors: &self.actors,
             },
         )?;
@@ -178,7 +190,7 @@ impl Meter {
         })?;
         let complete = now.elapsed().as_nanos() as u64;
         r.faults.check()?;
-        let s = draw.shadows;
+        let s = &draw.shadows;
         let v = draw.vegetation;
         let q = self.opts.quality();
         let i = self.opts.preset() as usize;
@@ -190,9 +202,7 @@ impl Meter {
         );
         ensure!(q.particles.density() == [0.25, 0.5, 1., 1.][i] && draw.precipitation == [0; 3]);
         ensure!(draw.photo == draw.solid && draw.solid > 0 && draw.distant > 0);
-        ensure!(
-            v.instances == 6786 && v.pending == 0 && v.uploads == 0 && v.calls > 0 && !v.capped
-        );
+        self.workload.verify(&draw, &equipment)?;
         if index >= WARM {
             ensure!(
                 draw.indirect.blend == if q.gi { 1. } else { 0. } && draw.indirect.uploads == 0
@@ -210,6 +220,11 @@ impl Meter {
             instance: v.submitted,
             shadow: s.terrain.iter().chain(&s.foliage).sum(),
             age: draw.indirect.frame,
+            actors: draw.actors.total(),
+            actor_calls: draw.actor_calls,
+            parts: equipment.solid_parts,
+            equipment_calls: equipment.solid_calls,
+            object_shadows: s.machines.iter().chain(&s.figures).sum(),
         })
     }
 
@@ -238,7 +253,7 @@ impl Meter {
         let period = f64::from(t.renderer.queue.get_timestamp_period());
         ensure!(period.is_finite() && period > 0.);
         let mut file = File::create_new(t.out.join(format!("{name}.csv")))?;
-        writeln!(file,"frame,begin_ns,stream_ns,cpu_ns,complete_ns,lo,hi,period_ns,gpu_ns,near,far,roots,leaf_calls,submitted,shadow_calls,age")?;
+        writeln!(file,"frame,begin_ns,stream_ns,cpu_ns,complete_ns,lo,hi,period_ns,gpu_ns,near,far,roots,leaf_calls,submitted,shadow_calls,age,actors,actor_calls,parts,equipment_calls,object_shadows")?;
         let mut series: [Vec<u64>; 5] = Default::default();
         let mut prev = 0;
         for (i, (row, ticks)) in rows
@@ -262,8 +277,13 @@ impl Meter {
                 instance,
                 shadow,
                 age,
+                actors,
+                actor_calls,
+                parts,
+                equipment_calls,
+                object_shadows,
             } = row;
-            writeln!(file,"{i},{begin},{step},{cpu},{complete},{lo},{hi},{period},{gpu},{section},{tiles},{roots},{visible},{instance},{shadow},{age}")?;
+            writeln!(file,"{i},{begin},{step},{cpu},{complete},{lo},{hi},{period},{gpu},{section},{tiles},{roots},{visible},{instance},{shadow},{age},{actors},{actor_calls},{parts},{equipment_calls},{object_shadows}")?;
             if i >= WARM {
                 for (column, value) in
                     series
@@ -288,7 +308,7 @@ impl Meter {
                     camera,
                     seconds,
                     size: SIZE,
-                    equipment: false,
+                    equipment: self.workload.machines(),
                     actors: &self.actors,
                 },
             )?;

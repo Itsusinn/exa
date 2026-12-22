@@ -17,6 +17,8 @@ mod batches;
 mod paint;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::gallery;
 
 use batches::{Layer, Scene};
 use paint::Painter;

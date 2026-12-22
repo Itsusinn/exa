@@ -62,6 +62,44 @@ fn publish(w: &mut World, f: &mut Facility, rows: &[Device]) -> Result<()> {
     Ok(())
 }
 
+pub(in crate::gpu) fn gallery() -> Result<Facility> {
+    let kinds = [
+        K::Tank,
+        K::Vessel,
+        K::HeatExchanger,
+        K::Condenser,
+        K::Reboiler,
+        K::Pump,
+    ];
+    // Round the visual gallery positions to the closest legal origin cell.
+    let devices: Vec<_> = (0..24)
+        .map(|i| {
+            let row = i / 6;
+            let origin = [56 + i % 6 * 3, 109 + (3 * row + 1) / 2, 25 - row * 4];
+            device(i as u64 + 1, kinds[i as usize % 6], origin)
+        })
+        .collect();
+    let mut facility = Facility::default();
+    let mut w = world(27);
+    for x in [48, 64] {
+        for y in [96, 112] {
+            for z in [0, 16] {
+                w.model
+                    .receive_aux(
+                        w.connection,
+                        ServerMessage::Chunk3d {
+                            origin: [x, y, z],
+                            blocks: vec![exa_protocol::AIR; 4096],
+                        },
+                    )
+                    .map_err(|e| anyhow::anyhow!("Gallery chunk rejected: {e:?}"))?;
+            }
+        }
+    }
+    publish(&mut w, &mut facility, &devices)?;
+    Ok(facility)
+}
+
 #[test]
 fn all_kinds_replace_same_id() -> Result<()> {
     let lib = Library::load()?;

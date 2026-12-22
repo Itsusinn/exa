@@ -52,3 +52,27 @@ if ($LASTEXITCODE) { throw 'Quality sample failed' }
 - `91409b862c3b4d4bafac3672bd50db2d` 登录时采到第三个 UDP 端点 `[::]:59869`，守卫中止。即时采样仍有两个端点，复查进程和端点均清零，两把空锁可同时独占。锁定的 quinn-udp 0.5.14 在 Windows 的 `MAX_GSO_SEGMENTS` 探测中会短暂绑定 `[::]:0`，单次采样不能证明具体来源。此轮保持失败，27 项 `stopped-sha256.csv`。
 - `fb8e0174f56c4f819030ce070747e5ae` 离线漫游预建 1.241 秒，89 帧和两张回读通过，采样无端点。28 项 `verified-sha256.csv`。
 - `7bbee1cb6920419089f361f0711e6794` 新工业轮预建 1.259 秒，1061 帧、101 批和 12 张回读通过。两次均采到回环与 IPv4 通配 UDP，退出后无残留。复核拒绝全部 132 组错图，人工核对近看仪表无遮挡。52 项 `verified-sha256.csv`。
+
+## 高档分场景计时
+
+[原生路线](../../native-renderer/src/gpu/horizon/quality/scene.rs)沿用 [R7 观察点、排列和顺序](../../godot/tests/scene_performance.gd)，按本页守卫单独运行。
+
+```powershell
+$env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
+$env:EXA_M11C_DIR = (New-Item -ItemType Directory -Path "target/scenes-$([guid]::NewGuid().ToString('N'))").FullName
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::horizon::quality::scene::scene_performance -- --ignored --exact --test-threads=1 --nocapture
+if ($LASTEXITCODE) { throw 'Scene measurement failed' }
+```
+
+单人沙盒飞行到 (64.5, 110, 32.5)，俯仰从 −0.20 弧度改为 −0.04，最后传送至森林并改为 −0.24。每段 120 帧预热和 360 帧计时，单位为毫秒。近区 392 段和最细保护圈 81 项始终就绪，完整远景仍在加载，不能将段间差直接归因于前景模型。
+
+| 观察场景 | 完整根首尾 | GPU 中位 | GPU P95 | CPU 中位 | 间隔 P95 | 最长间隔 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 远眺 | 0 → 1 | 0.468 | 0.521 | 0.700 | 1.602 | 2.221 |
+| 24 台设备 | 1 → 4 | 0.593 | 0.677 | 0.766 | 1.765 | 3.030 |
+| 32 个移动角色 | 4 → 4 | 0.606 | 0.647 | 0.768 | 1.727 | 2.810 |
+| 森林 | 4 → 9 | 0.893 | 0.936 | 0.909 | 2.294 | 3.323 |
+
+设备按格取整，六种模型共 1264 个部件，每帧 31 次主体绘制与 124 次阴影绘制。角色在独立渲染模型中水平正弦移动，玩家和丧尸各 16 个，每帧 20 次主体与 80 次阴影绘制。观察者另计，因此超出实际单场玩家上限。夹具悬空，设备有遮挡和边缘裁切，未计工业求解、AI、多人传输和设备文字排版。
+
+证据 `target/m11c-scenes-1797905688288/07-gallery`。逐帧复算四份 CSV 并逐张检查画面，退出后双锁可独占，进程和端点清零。上级目录的 `evidence.csv` 共 55 项，摘要 `06A0D34C251799C0558E0C057EF33D41C825E6954FB156BE0C1BD04345742CC2`，保留早期测试夹具的区块缺失、角色顺序和容量失败记录。
