@@ -7,6 +7,7 @@ use crate::{
 use exa_native_client::input::View;
 use std::collections::BTreeMap;
 
+mod tags;
 mod tank;
 
 const SIZE: [u32; 2] = [1280, 800];
@@ -168,6 +169,7 @@ fn ecology_sites() -> Result<()> {
         t.command("/fly on")?;
         t.wait("flight", 10, |g, _| g.frame().world.flying)?;
         let mut all = BTreeMap::new();
+        let mut tags = tags::Audit::new(&t.renderer);
         for (site, position) in [
             ("grass", [-191.5, 54., 16.5]),
             ("pine", [0.5, 64., 192.5]),
@@ -179,8 +181,10 @@ fn ecology_sites() -> Result<()> {
             ("grove", FOREST),
         ] {
             t.teleport(site, position, false)?;
+            tags.record(t, site)?;
             review(t, site, position, &mut all)?;
         }
+        tags.finish()?;
         let source = t.game.frame().frontier_source.context("No source")?;
         t.stop(false)?;
         ensure!(t.renderer.foliage.residency() == Default::default());

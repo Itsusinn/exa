@@ -2,6 +2,16 @@ use super::{Projection, DEPTH};
 use crate::Packed;
 use wgpu::{self as w, BufferUsages as B};
 
+pub(super) const TERRAIN: [Option<w::VertexBufferLayout<'static>>; 1] =
+    [Some(w::VertexBufferLayout {
+        array_stride: size_of::<Packed>() as u64,
+        step_mode: w::VertexStepMode::Vertex,
+        attributes: &w::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2,
+            4 => Float32, 5 => Uint32, 6 => Uint32
+        ],
+    })];
+
 pub(super) struct Pipelines {
     pub camera: w::BindGroup,
     pub sky: w::RenderPipeline,
@@ -107,14 +117,7 @@ impl Pipelines {
                 },
             ],
         });
-        let buffers = [Some(w::VertexBufferLayout {
-            array_stride: size_of::<Packed>() as u64,
-            step_mode: w::VertexStepMode::Vertex,
-            attributes: &w::vertex_attr_array![
-                0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2,
-                4 => Float32, 5 => Uint32, 6 => Uint32
-            ],
-        })];
+
         let pipeline = |entry: &str| {
             let sky = entry == "sky";
             let precipitation = entry == "precipitation";
@@ -143,7 +146,7 @@ impl Pipelines {
                     }),
                     compilation_options: Default::default(),
                     buffers: if terrain {
-                        &buffers
+                        &TERRAIN
                     } else if foliage {
                         &super::foliage::BUFFERS
                     } else {
