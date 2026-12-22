@@ -136,7 +136,7 @@ impl Renderer {
         let pipelines = pipeline::Pipelines::new(device, format, 1);
         let items = items::Items::default();
         let figures = actors::Figures::new(device);
-        let caster = shadow::Caster::new(device);
+        let caster = shadow::Caster::new(device, &pipelines.items.render.get_bind_group_layout(0));
         let shadows = shadow::Map::new(device, &caster, None);
         faults.check()?;
         Ok(Self {
@@ -322,11 +322,11 @@ impl Renderer {
         };
         // Optical water tests multisample depth but samples its single-sample resolve.
         let split = ms.is_some() && refraction.is_some();
-        let shadows = self.cast_shadows(
-            encoder,
-            p.eye,
-            objects.as_ref().is_some_and(|o| o.industrial),
-        );
+        if let Some(o) = &objects {
+            self.items
+                .prepare(&self.queue, &p, o.seconds, &self.lighting.light);
+        }
+        let shadows = self.cast_shadows(encoder, p.eye, objects.as_ref());
         let precipitation = pipes.set_camera(
             &self.queue,
             &p,
@@ -405,23 +405,14 @@ impl Renderer {
         let mut items = ItemDraws::default();
         let mut equipment = EquipmentDraws::default();
         if let Some(Objects {
-            seconds,
-            industrial,
-            actors,
+            industrial, actors, ..
         }) = objects
         {
             if actors {
                 draws.vegetation = self.foliage.draw(&mut pass, &pipes.foliage, &p);
                 self.figures.draw(&mut pass, &pipes.actors, &mut draws);
             }
-            items = self.items.draw(
-                &mut pass,
-                &pipes.items,
-                &self.queue,
-                &p,
-                seconds,
-                &self.lighting.light,
-            );
+            items = self.items.draw(&mut pass, &pipes.items.render, 0);
             if let Some(state) = self.equipment.as_ref().filter(|_| industrial) {
                 equipment = state.draw(
                     &mut pass,

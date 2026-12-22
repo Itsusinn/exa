@@ -3,10 +3,13 @@ use super::{equipment, pipeline::TERRAIN, Renderer, DEPTH};
 use anyhow::{ensure, Result};
 use exa_native_client::settings::Shadow;
 use glam::Vec3;
-use projection::{splits, Cascade};
+use projection::splits;
+pub(super) use projection::Cascade;
 use wgpu::{self as w, BufferUsages as B};
 
 mod projection;
+#[cfg(test)]
+mod tests;
 
 #[derive(Default, Debug)]
 pub struct ShadowDraws {
@@ -14,6 +17,8 @@ pub struct ShadowDraws {
     pub resolution: u32,
     pub terrain: [usize; 4],
     pub machines: [usize; 4],
+    pub figures: [usize; 4],
+    pub items: [usize; 4],
 }
 
 pub(super) struct Map {
@@ -34,6 +39,8 @@ pub(super) struct Caster {
     layout: w::BindGroupLayout,
     terrain: w::RenderPipeline,
     machine: w::RenderPipeline,
+    actor: w::RenderPipeline,
+    item: w::RenderPipeline,
 }
 
 fn uniform(device: &w::Device, count: u64) -> w::Buffer {
@@ -82,7 +89,7 @@ pub(super) fn layout(device: &w::Device) -> w::BindGroupLayout {
 }
 
 impl Caster {
-    pub fn new(device: &w::Device) -> Self {
+    pub fn new(device: &w::Device, items: &w::BindGroupLayout) -> Self {
         let group = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: Some("light camera"),
             entries: &[w::BindGroupLayoutEntry {
@@ -94,11 +101,27 @@ impl Caster {
             bind_group_layouts: &[Some(&group)],
             ..Default::default()
         });
-        let shader = device.create_shader_module(w::include_wgsl!("shadow/cast.wgsl"));
-        let make = |name: &str, buffers: &[Option<w::VertexBufferLayout<'_>>]| {
+        let item_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(&group), Some(items)],
+            ..Default::default()
+        });
+        let shader = device.create_shader_module(w::ShaderModuleDescriptor {
+            label: Some("shadow casters"),
+            source: w::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("items/placement.wgsl"),
+                    "\n",
+                    include_str!("shadow/cast.wgsl")
+                )
+                .into(),
+            ),
+        });
+        let make = |layout: &w::PipelineLayout,
+                    name: &str,
+                    buffers: &[Option<w::VertexBufferLayout<'_>>]| {
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(name),
-                layout: Some(&layout),
+                layout: Some(layout),
                 vertex: w::VertexState {
                     module: &shader,
                     entry_point: Some(name),
@@ -124,8 +147,10 @@ impl Caster {
         };
         Self {
             layout: group,
-            terrain: make("terrain", &TERRAIN),
-            machine: make("machine", &equipment::BUFFERS),
+            terrain: make(&layout, "terrain", &TERRAIN),
+            machine: make(&layout, "machine", &equipment::BUFFERS),
+            actor: make(&layout, "actor", &super::actors::buffers(false)),
+            item: make(&item_layout, "item", &super::items::BUFFERS),
         }
     }
 }
@@ -237,11 +262,21 @@ impl Renderer {
         Ok(())
     }
 
+    pub(super) fn outer_cascade(&self, eye: Vec3) -> Option<Cascade> {
+        let level = self.shadows.level?;
+        Some(Cascade::new(
+            eye,
+            Vec3::from_slice(&self.lighting.light),
+            f32::from(level.distance()),
+            self.shadows.resolution,
+        ))
+    }
+
     pub(super) fn cast_shadows(
         &self,
         enc: &mut w::CommandEncoder,
         eye: Vec3,
-        industrial: bool,
+        objects: Option<&super::Objects>,
     ) -> ShadowDraws {
         let map = &self.shadows;
         let Some(level) = map.level else {
@@ -300,8 +335,14 @@ impl Renderer {
                     stats.terrain[i] += 1;
                 }
             }
-            if let Some(state) = self.equipment.as_ref().filter(|_| industrial) {
-                stats.machines[i] = state.cast(&mut pass, &self.caster.machine);
+            if let Some(o) = objects {
+                if let Some(state) = self.equipment.as_ref().filter(|_| o.industrial) {
+                    stats.machines[i] = state.cast(&mut pass, &self.caster.machine);
+                }
+                if o.actors {
+                    stats.figures[i] = self.figures.cast(&mut pass, &self.caster.actor);
+                }
+                stats.items[i] = self.items.draw(&mut pass, &self.caster.item, 1).calls;
             }
         }
         self.queue

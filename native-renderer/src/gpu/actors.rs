@@ -18,6 +18,31 @@ use wgpu::{self as w, util::DeviceExt, BufferUsages as B};
 type Vertex = [f32; 9];
 type Row = [[f32; 4]; 3];
 
+pub(super) fn buffers(particles: bool) -> [Option<w::VertexBufferLayout<'static>>; 2] {
+    const POINT: &[w::VertexAttribute] =
+        &w::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3];
+    const JOINT: &[w::VertexAttribute] =
+        &w::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4];
+    const PARTICLE: &[w::VertexAttribute] =
+        &w::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4];
+    [
+        Some(w::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: w::VertexStepMode::Vertex,
+            attributes: POINT,
+        }),
+        Some(w::VertexBufferLayout {
+            array_stride: if particles {
+                64
+            } else {
+                size_of::<Row>() as u64
+            },
+            step_mode: w::VertexStepMode::Instance,
+            attributes: if particles { PARTICLE } else { JOINT },
+        }),
+    ]
+}
+
 pub(super) fn pipeline(
     device: &w::Device,
     format: w::TextureFormat,
@@ -36,28 +61,7 @@ pub(super) fn pipeline(
             .into(),
         ),
     });
-    let buffers = [
-        Some(w::VertexBufferLayout {
-            array_stride: size_of::<Vertex>() as u64,
-            step_mode: w::VertexStepMode::Vertex,
-            attributes: &w::vertex_attr_array![
-                0 => Float32x3, 1 => Float32x3, 2 => Float32x3
-            ],
-        }),
-        Some(w::VertexBufferLayout {
-            array_stride: if particles {
-                64
-            } else {
-                size_of::<Row>() as u64
-            },
-            step_mode: w::VertexStepMode::Instance,
-            attributes: if particles {
-                &w::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4,6=>Float32x4]
-            } else {
-                &w::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4]
-            },
-        }),
-    ];
+    let buffers = buffers(particles);
     device.create_render_pipeline(&w::RenderPipelineDescriptor {
         label: Some(if particles {
             "action fragments"
@@ -139,6 +143,7 @@ struct Part {
     base: i32,
     indices: Range<u32>,
     rows: Vec<Row>,
+    shown: u32,
 }
 
 pub(super) struct Figures {
@@ -173,6 +178,7 @@ impl Figures {
                 base,
                 indices: start..indices.len() as u32,
                 rows: Vec::new(),
+                shown: 0,
             });
         };
         let mut rigs = Vec::new();
@@ -250,6 +256,29 @@ impl Figures {
         self.fleet = FleetDraws::default();
     }
 
+    fn gather(
+        &mut self,
+        scene: &Actors,
+        eye: glam::Vec3,
+        visible: impl Fn(crate::Bounds) -> bool + Copy,
+    ) -> (Counts, FleetDraws) {
+        let people = scene.visit(eye, visible, |rig, pose| {
+            for (part, matrix) in self.parts[self.rigs[rig as usize].clone()]
+                .iter_mut()
+                .zip(pose)
+            {
+                part.rows
+                    .push(std::array::from_fn(|i| matrix.row(i).to_array()));
+            }
+        });
+        let fleet = scene.visit_fleet(eye, visible, |key, matrix| {
+            self.parts[self.models[&key]]
+                .rows
+                .push(std::array::from_fn(|i| matrix.row(i).to_array()));
+        });
+        (people, fleet)
+    }
+
     fn prepare(
         &mut self,
         device: &w::Device,
@@ -257,6 +286,7 @@ impl Figures {
         scene: &Actors,
         p: &Projection,
         hand: Option<Assembly>,
+        cascade: Option<super::shadow::Cascade>,
     ) -> Result<()> {
         self.clear_rows();
         if scene.particle_count() > 0 {
@@ -278,20 +308,7 @@ impl Figures {
                 );
             }
         }
-        self.counts = scene.visit(p, |rig, pose| {
-            for (part, matrix) in self.parts[self.rigs[rig as usize].clone()]
-                .iter_mut()
-                .zip(pose)
-            {
-                part.rows
-                    .push(std::array::from_fn(|i| matrix.row(i).to_array()));
-            }
-        });
-        self.fleet = scene.visit_fleet(p, |key, matrix| {
-            self.parts[self.models[&key]]
-                .rows
-                .push(std::array::from_fn(|i| matrix.row(i).to_array()));
-        });
+        (self.counts, self.fleet) = self.gather(scene, p.eye, |b| p.intersects(b));
         let item = hand.and_then(|h| {
             let base = self.glove_start + usize::from(h.detailed) * Glove::ALL.len();
             for (piece, matrix) in [(h.glove, h.wrist), (Glove::Sleeve, h.sleeve)] {
@@ -301,6 +318,16 @@ impl Figures {
             }
             h.item
         });
+        // Visible instances form the prefix of each joint's range. Pose only
+        // the extra off-camera casters, once for the entire shadow array.
+        for part in &mut self.parts {
+            part.shown = part.rows.len() as u32;
+        }
+        if let Some(light) = cascade {
+            self.gather(scene, p.eye, |b| {
+                !p.intersects(b) && light.overlaps(p.eye, b)
+            });
+        }
         for part in &self.parts {
             self.packed.extend_from_slice(&part.rows);
         }
@@ -347,10 +374,7 @@ impl Figures {
         let Some(buffer) = self.instances.as_ref().filter(|_| !self.packed.is_empty()) else {
             return;
         };
-        pass.set_pipeline(pipeline);
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_vertex_buffer(1, buffer.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), w::IndexFormat::Uint16);
+        self.bind(pass, pipeline, buffer);
         let mut first = 0;
         draws.fleet = self.fleet;
         for (index, part) in self
@@ -360,7 +384,11 @@ impl Figures {
             .filter(|(_, part)| !part.rows.is_empty())
         {
             let end = first + part.rows.len() as u32;
-            pass.draw_indexed(part.indices.clone(), part.base, first..end);
+            if part.shown == 0 {
+                first = end;
+                continue;
+            }
+            pass.draw_indexed(part.indices.clone(), part.base, first..first + part.shown);
             if index < self.fleet_start {
                 draws.actor_calls += 1;
             } else if index < self.glove_start {
@@ -379,6 +407,32 @@ impl Figures {
         }
         debug_assert_eq!(first as usize, self.packed.len());
         draws.actors = self.counts;
+    }
+
+    fn bind(&self, pass: &mut w::RenderPass<'_>, pipeline: &w::RenderPipeline, buffer: &w::Buffer) {
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, buffer.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), w::IndexFormat::Uint16);
+    }
+
+    pub fn cast(&self, pass: &mut w::RenderPass<'_>, pipeline: &w::RenderPipeline) -> usize {
+        let Some(buffer) = self.instances.as_ref().filter(|_| !self.packed.is_empty()) else {
+            return 0;
+        };
+        self.bind(pass, pipeline, buffer);
+        let mut first = 0;
+        let mut calls = 0;
+        for part in self.parts[..self.glove_start]
+            .iter()
+            .filter(|part| !part.rows.is_empty())
+        {
+            let end = first + part.rows.len() as u32;
+            pass.draw_indexed(part.indices.clone(), part.base, first..end);
+            first = end;
+            calls += 1;
+        }
+        calls
     }
 
     pub fn draw_particles(
@@ -458,6 +512,7 @@ impl Renderer {
             view.actors,
             &p,
             view.actors.assembly(view.camera, view.size),
+            self.outer_cascade(p.eye),
         )?;
         let mut draws = self.encode_scene(
             encoder,

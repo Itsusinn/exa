@@ -1,5 +1,5 @@
 use super::{rider, Actors, Cart, FleetDraws};
-use crate::{Bounds, Projection};
+use crate::Bounds;
 use glam::{vec3, Mat4, Vec3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,7 +109,8 @@ impl Cart {
 impl Actors {
     pub(crate) fn visit_fleet(
         &self,
-        p: &Projection,
+        eye: Vec3,
+        visible: impl Fn(Bounds) -> bool,
         mut emit: impl FnMut(Key, Mat4),
     ) -> FleetDraws {
         let mut stats = FleetDraws::default();
@@ -119,7 +120,7 @@ impl Actors {
         for cart in self.fleet.values() {
             let center = cart.state.anchor + Vec3::Y;
             let extent = vec3(1.4, 1.25, 1.4);
-            if !p.intersects(Bounds {
+            if !visible(Bounds {
                 min: center - extent,
                 max: center + extent,
             }) {
@@ -130,7 +131,7 @@ impl Actors {
                 stats.occupied += 1;
                 stats.riders += usize::from(driver.player_id != source.player);
             }
-            cart.visit(p.eye, source.player, &mut |key, matrix| {
+            cart.visit(eye, source.player, &mut |key, matrix| {
                 stats.parts += 1;
                 emit(key, matrix);
             });

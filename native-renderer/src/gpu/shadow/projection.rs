@@ -13,7 +13,7 @@ pub(super) fn splits(level: Shadow) -> [f32; 4] {
     }
 }
 
-pub(super) struct Cascade {
+pub(crate) struct Cascade {
     pub clip: Mat4,
     pub pitch: f32,
 }

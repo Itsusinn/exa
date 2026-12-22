@@ -1,6 +1,6 @@
 //! One static indexed mesh per joint and outfit. Instance rows vary with pose.
 use super::{wardrobe as w, Actors, Kind, Mesh};
-use crate::{Bounds, Projection};
+use crate::Bounds;
 use glam::{Mat4, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,7 +138,8 @@ fn legacy(m: &mut Mesh, enemy: bool) {
 impl Actors {
     pub(crate) fn visit(
         &self,
-        p: &Projection,
+        eye: Vec3,
+        visible: impl Fn(Bounds) -> bool,
         mut emit: impl FnMut(Rig, &[Mat4]),
     ) -> super::Counts {
         let mut counts = super::Counts::default();
@@ -147,7 +148,7 @@ impl Actors {
             let s = person.sample;
             let center = s.feet + Vec3::Y;
             let extent = Vec3::splat(1.6);
-            if !p.intersects(Bounds {
+            if !visible(Bounds {
                 min: center - extent,
                 max: center + extent,
             }) {
@@ -155,7 +156,7 @@ impl Actors {
             }
             let rig = Rig::select(s.kind, person.far, self.v6, self.articulated);
             let joints = &mut transforms[..rig.count()];
-            person.pose(p.eye, rig.count() == 10, joints);
+            person.pose(eye, rig.count() == 10, joints);
             emit(rig, joints);
             counts.add(s.kind, person.far);
         }

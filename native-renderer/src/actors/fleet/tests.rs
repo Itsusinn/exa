@@ -38,7 +38,7 @@ fn fleet_culls_before_rigging_and_retires_unseen_rows() {
     .unwrap();
     assert_eq!(scene.vehicle_count(), 4097);
     let mut keys = Vec::new();
-    let stats = scene.visit_fleet(&p, |key, _| keys.push(key));
+    let stats = scene.visit_fleet(p.eye, |b| p.intersects(b), |key, _| keys.push(key));
     assert_eq!(
         (stats.vehicles, stats.occupied, stats.riders, stats.parts),
         (1, 1, 1, 26)
@@ -49,7 +49,7 @@ fn fleet_culls_before_rigging_and_retires_unseen_rows() {
     scene.finish();
     assert_eq!(scene.vehicle_count(), 0);
     assert_eq!(
-        scene.visit_fleet(&p, |_, _| unreachable!()),
+        scene.visit_fleet(p.eye, |b| p.intersects(b), |_, _| unreachable!()),
         FleetDraws::default()
     );
 }

@@ -12,7 +12,7 @@ mod tests;
 
 use cache::{Cache, Row, Upload};
 use mesh::Mesh;
-pub(super) use mesh::Pipeline;
+pub(super) use mesh::{Pipeline, BUFFERS};
 
 /// Count writes per instance row and releases per retired buffer batch or mesh.
 #[derive(Debug, Default)]
@@ -137,24 +137,30 @@ impl Items {
         Ok(stats)
     }
 
-    pub(super) fn draw(
+    pub(super) fn prepare(
         &self,
-        pass: &mut w::RenderPass<'_>,
-        pipeline: &Pipeline,
         queue: &w::Queue,
         projection: &Projection,
         seconds: f64,
         light: &[f32; 12],
-    ) -> ItemDraws {
-        let mut draws = ItemDraws::default();
-        pass.set_pipeline(&pipeline.render);
+    ) {
         for mesh in self.meshes.values() {
             mesh.prepare(queue, projection, seconds, light);
         }
+    }
+
+    pub(super) fn draw(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        pipeline: &w::RenderPipeline,
+        group: u32,
+    ) -> ItemDraws {
+        let mut draws = ItemDraws::default();
+        pass.set_pipeline(pipeline);
         for batch in self.cache.batches() {
             let mesh = &self.meshes[&batch.model.key];
             let count = batch.rows.len();
-            mesh.draw(pass, &batch.buffer, count as u32);
+            mesh.draw(pass, &batch.buffer, count as u32, group);
             draws.calls += 1;
             if batch.model.key == Key::Remains {
                 draws.bags += count;

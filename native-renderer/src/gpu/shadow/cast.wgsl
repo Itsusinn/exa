@@ -13,3 +13,18 @@ struct LightView {
     let local=offset.xyz+mat3x3f(x.xyz,y.xyz,z.xyz)*p;
     return light_view.clip * vec4f((origin.xyz-light_view.eye.xyz)+local,1.);
 }
+
+@vertex fn actor(@location(0) point:vec3f, @location(3) a:vec4f, @location(4) b:vec4f,
+                 @location(5) c:vec4f)->@builtin(position) vec4f {
+    let vertex = vec4f(point,1.);
+    let relative = vec3f(dot(a,vertex),dot(b,vertex),dot(c,vertex));
+    return light_view.clip * vec4f(relative,1.);
+}
+
+@group(1) @binding(0) var<uniform> params: Parameters;
+
+@vertex fn item(@location(0) p:vec3f, @location(1) n:vec3f, @location(5) origin:vec3f,
+                @location(6) identity:vec2u)->@builtin(position) vec4f {
+    let pose = place_item(p,n,origin,identity);
+    return light_view.clip * vec4f(pose.ray,1.);
+}

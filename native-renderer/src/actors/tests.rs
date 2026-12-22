@@ -108,11 +108,15 @@ fn same_numeric_id_in_two_namespaces_and_scope_retirement() {
         }
         actors.finish();
         let mut n = 0;
-        let stats = actors.visit(&p, |rig, parts| {
-            n += 1;
-            assert_eq!(parts.len(), 10);
-            assert!(matches!(rig, Rig::Worker | Rig::Mechanic));
-        });
+        let stats = actors.visit(
+            p.eye,
+            |b| p.intersects(b),
+            |rig, parts| {
+                n += 1;
+                assert_eq!(parts.len(), 10);
+                assert!(matches!(rig, Rig::Worker | Rig::Mechanic));
+            },
+        );
         assert_eq!(stats.total(), n);
         assert_eq!(stats.residents, usize::from(step == 0));
         assert_eq!(actors.people[&Identity::Actor(8)].phase > 0., step == 1);
@@ -138,7 +142,7 @@ fn cull_behind_camera_and_preserve_fallbacks() {
         }
         scene.finish();
         let mut rigs = Vec::new();
-        let stats = scene.visit(&p, |r, _| rigs.push(r));
+        let stats = scene.visit(p.eye, |b| p.intersects(b), |r, _| rigs.push(r));
         assert_eq!(scene.counts().zombies, 3);
         assert_eq!(stats.zombies, 2);
         assert_eq!(stats.distant, usize::from(v6));

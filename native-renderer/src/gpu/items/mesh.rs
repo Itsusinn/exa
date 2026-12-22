@@ -19,12 +19,29 @@ pub(super) struct Mesh {
 type Vertex = [f32; 12];
 type Uniform = [f32; 52];
 
+pub(in crate::gpu) const BUFFERS: [Option<w::VertexBufferLayout<'static>>; 2] = [
+    Some(w::VertexBufferLayout {
+        array_stride: size_of::<Vertex>() as u64,
+        step_mode: w::VertexStepMode::Vertex,
+        attributes: &w::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32
+        ],
+    }),
+    Some(w::VertexBufferLayout {
+        array_stride: size_of::<Row>() as u64,
+        step_mode: w::VertexStepMode::Instance,
+        attributes: &w::vertex_attr_array![5 => Float32x3, 6 => Uint32x2],
+    }),
+];
+
 impl Pipeline {
     pub fn new(device: &w::Device, format: w::TextureFormat, count: u32) -> Self {
         let shader = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("items shading"),
             source: w::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("placement.wgsl"),
+                    "\n",
                     include_str!("items.wgsl"),
                     "\n",
                     include_str!("../shadow.wgsl")
@@ -32,20 +49,7 @@ impl Pipeline {
                 .into(),
             ),
         });
-        let buffers = [
-            Some(w::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: w::VertexStepMode::Vertex,
-                attributes: &w::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32
-                ],
-            }),
-            Some(w::VertexBufferLayout {
-                array_stride: size_of::<Row>() as u64,
-                step_mode: w::VertexStepMode::Instance,
-                attributes: &w::vertex_attr_array![5 => Float32x3, 6 => Uint32x2],
-            }),
-        ];
+
         // Explicit layouts keep existing mesh bind groups compatible across sample counts.
         let group = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: Some("ground item uniforms"),
@@ -71,7 +75,7 @@ impl Pipeline {
                 module: &shader,
                 entry_point: Some("vertex"),
                 compilation_options: Default::default(),
-                buffers: &buffers,
+                buffers: &BUFFERS,
             },
             fragment: Some(w::FragmentState {
                 module: &shader,
@@ -179,8 +183,14 @@ impl Mesh {
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&data));
     }
 
-    pub fn draw(&self, pass: &mut w::RenderPass<'_>, instances: &w::Buffer, count: u32) {
-        pass.set_bind_group(0, &self.group, &[]);
+    pub fn draw(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        instances: &w::Buffer,
+        count: u32,
+        group: u32,
+    ) {
+        pass.set_bind_group(group, &self.group, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_vertex_buffer(1, instances.slice(..));
         pass.set_index_buffer(self.indices.slice(..), w::IndexFormat::Uint16);
