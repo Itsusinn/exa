@@ -20,7 +20,7 @@ pub(crate) use sample::Sample;
 use serde_json::{json, Value};
 use std::{fs::File, path::Path};
 
-const PROFILE: &str = "exa-native-horizon-v2";
+const PROFILE: &str = "exa-native-horizon-v3";
 
 pub(super) struct Driver {
     pub startup: Startup,
@@ -217,7 +217,7 @@ impl Check {
             "solid":frame.solid,"terrain":ui.horizon.record(f.generation,far.epoch)?,
             "epoch":far.epoch,"center":far.center,"raw":far.raw_bytes()});
         if let Some(camera) = c.game.camera() {
-            row["view"] = json!({"position":w.authoritative_body().position,"flying":w.flying,"ground":w.authoritative_body().grounded,
+            row["view"] = json!({"feet":w.body.position,"position":w.authoritative_body().position,"flying":w.flying,"ground":w.authoritative_body().grounded,
                 "eye":camera.eye,"yaw":camera.view.yaw,"pitch":camera.view.pitch,"fov":camera.fov_degrees,
                 "ack":w.last_ack(),"tick":w.online().and_then(|s|s.tick())});
         }

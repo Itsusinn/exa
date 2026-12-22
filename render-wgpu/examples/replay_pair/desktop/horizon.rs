@@ -12,8 +12,10 @@ use std::{collections::BTreeSet, path::Path};
 
 #[path = "horizon/inputs.rs"]
 mod inputs;
+#[path = "horizon/lighting.rs"]
+mod lighting;
 
-pub(super) const PROFILE: &str = "exa-native-horizon-v2";
+pub(super) const PROFILE: &str = "exa-native-horizon-v3";
 pub(super) const SHOTS: [&str; 5] = [
     "forest.png",
     "west.png",
@@ -64,6 +66,7 @@ fn vegetation(row: &Value, settled: bool) -> Result<()> {
 
 fn view(row: &Value, index: usize) -> Result<()> {
     vegetation(row, true)?;
+    lighting::settled(row)?;
     let t = &row["terrain"];
     let cut = &t["coverage"];
     let v = &row["view"];
@@ -196,6 +199,8 @@ fn timeline(events: &[u8], result: &Value, report: &Value) -> Result<Value> {
                 );
                 ensure!(number(&row, "raw")? <= 48 << 20);
                 vegetation(&row, false)?;
+                lighting::check(&row, &previous)
+                    .with_context(|| format!("Lighting at {frames}"))?;
                 if let Some(cut) = t.get("coverage") {
                     ensure!(
                         number(cut, "nodes")? <= 1536
@@ -343,6 +348,7 @@ mod tests {
         let result = load(&out.join("result.json"), 8192)?;
         let bytes = read(&out.join("events.jsonl"), 64 << 20)?;
         let events = std::str::from_utf8(&bytes)?;
+        let mut changes = 0;
         for (pattern, pointer, replacement) in [
             (
                 r#""png":"forest.png""#,
@@ -350,6 +356,27 @@ mod tests {
                 json!(80),
             ),
             (r#""png":"west.png""#, "/terrain/draws", json!(0)),
+            (r#""png":"west.png""#, "/terrain/lighting/frame", json!(1)),
+            (
+                r#""png":"desert.png""#,
+                "/terrain/lighting/terrain/3",
+                json!(0),
+            ),
+            (
+                r#""png":"landing.png""#,
+                "/terrain/lighting/foliage/3",
+                json!(0),
+            ),
+            (
+                r#""png":"forest.png""#,
+                "/terrain/lighting/blend",
+                json!(0.9),
+            ),
+            (
+                r#""png":"return.png""#,
+                "/terrain/lighting/samples",
+                json!(1),
+            ),
             (
                 r#""png":"west.png""#,
                 "/terrain/vegetation/pending",
@@ -397,6 +424,7 @@ mod tests {
                 timeline(changed.as_bytes(), &result, &report).is_err(),
                 "Accepted {pointer}"
             );
+            changes += 1;
         }
         let mut substitutions = 0;
         for (i, name) in SHOTS.iter().enumerate() {
@@ -409,7 +437,7 @@ mod tests {
             }
         }
         ensure!(substitutions == 20);
-        println!("Verified five RGBA bindings and rejected 20 swaps and 13 event changes");
+        println!("Verified five RGBA bindings and rejected {substitutions} swaps and {changes} event changes");
         Ok(())
     }
 
@@ -420,6 +448,7 @@ mod tests {
                 "yaw":0.35f64.atan(),"pitch":-0.28f64.atan2(0.35f64.hypot(1.)),"ack":12,
                 "fov":72,"flying":true,"ground":false},
             "terrain":{"draws":250,"photo":330,"in_flight":0,"ready":0,"pending":0,
+                "lighting":{"destination":true,"frame":37,"blend":1,"uploads":0,"layers":4,"resolution":1536,"samples":4,"terrain":[1,3,7,12],"foliage":[0,1,2,3]},
                 "vegetation":{"batches":3,"calls":2,"instances":40,"submitted":27,"pending":0,"uploads":0,"capped":false},
                 "coverage":{"guard":81,"level":"Full","roots":81,"columns":82944,
                     "wanted":581,"received":581,"uploaded":581,"staged":0,"fallback":0,"outdated":0}}})
@@ -440,6 +469,12 @@ mod tests {
             ("/terrain/ready", json!(1)),
             ("/terrain/draws", json!(0)),
             ("/terrain/photo", json!(0)),
+            ("/terrain/lighting/frame", json!(36)),
+            ("/terrain/lighting/blend", json!(0.99)),
+            ("/terrain/lighting/resolution", json!(1024)),
+            ("/terrain/lighting/samples", json!(1)),
+            ("/terrain/lighting/foliage/3", json!(0)),
+            ("/terrain/lighting/destination", json!(false)),
             ("/terrain/vegetation/calls", json!(4)),
             ("/terrain/vegetation/batches", json!(513)),
             ("/terrain/vegetation/instances", json!(16385)),

@@ -12,6 +12,7 @@ pub(crate) struct Sample {
     work: Work,
     distant: usize,
     foliage_ready: bool,
+    lighting_ready: bool,
     event: Value,
 }
 
@@ -34,6 +35,13 @@ impl Sample {
         ensure!(g.calls <= g.batches && g.submitted <= g.instances && g.submitted >= g.calls);
         event["vegetation"] = json!({"pending":g.pending,"uploads":g.uploads,"batches":g.batches,
             "instances":g.instances,"calls":g.calls,"submitted":g.submitted,"capped":g.capped});
+        let s = &draws.shadows;
+        let gi = draws.indirect;
+        let destination = frame.destination_ready();
+        ensure!(gi.active == (gi.frame > 0) && gi.uploads <= 392 && (!destination || gi.active));
+        event["lighting"] = json!({"frame":gi.frame,"uploads":gi.uploads,"blend":gi.blend,
+            "destination":destination,"samples":draws.samples,"layers":s.layers,
+            "resolution":s.resolution,"terrain":s.terrain,"foliage":s.foliage});
         let report = frame.coverage();
         if let Some(r) = &report {
             ensure!(
@@ -53,6 +61,7 @@ impl Sample {
             report,
             work: w,
             distant: draws.distant,
+            lighting_ready: destination && gi.blend == 1. && gi.uploads == 0,
             foliage_ready: g.pending == 0 && g.uploads == 0 && g.calls > 0,
             event,
         })
@@ -78,7 +87,8 @@ impl Sample {
 
     pub(super) fn ready(&self, full: bool) -> bool {
         let Some(r) = &self.report else { return false };
-        self.distant > 0
+        self.lighting_ready
+            && self.distant > 0
             && r.guard_current == 81
             && r.fallback_sections == 0
             && matches!(r.level, Some(Coverage::Full | Coverage::Guard))
