@@ -1,7 +1,7 @@
 struct Parameters {
     clip: mat4x4f,
     local: mat4x4f,
-    eye_srgb: vec4f,
+    eye: vec4f,
     finish: vec4f,
     toward: vec4f,
     direct: vec4f,
@@ -28,6 +28,6 @@ fn place_item(p:vec3f,n:vec3f,origin:vec3f,identity:vec2u)->Pose {
         local.y += 0.028 * (sin(3.0 * (now - birth)) - sin(3.0 * now));
         normal = turn(normal, cos(birth), sin(birth));
     }
-    let ray = (origin - params.eye_srgb.xyz) + local;
+    let ray = (origin - params.eye.xyz) + local;
     return Pose(ray, normal);
 }

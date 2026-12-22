@@ -251,17 +251,17 @@ $LASTEXITCODE
 
 ### 世界画面抗锯齿
 
-桌面每帧按设置调用 [set_fxaa](src/gpu/fxaa.rs)。启用时 `encode_world` 绘制到同尺寸、同格式的 sRGB 颜色纹理，再由[方向滤波](src/gpu/fxaa.wgsl)按局部亮度差决定是否沿边缘搜索，单侧最多 8 个像素。保留原像素透明度和场景深度。文字与界面在此后叠加。切换尺寸只替换输入资源，关闭、重置或返回标题释放中间目标。该滤波会柔化细叶和部分材质细节。
+桌面每帧按设置调用 [set_fxaa](src/gpu/fxaa.rs)。启用时 `encode_world` 先把世界颜色映射到与输出同尺寸、同格式的 sRGB 颜色纹理，再由[方向滤波](src/gpu/fxaa.wgsl)按局部亮度差决定是否沿边缘搜索，单侧最多 8 个像素。保留原像素透明度和场景深度。文字与界面在此后叠加。切换尺寸只替换输入资源，关闭、重置或返回标题释放中间目标。该滤波会柔化细叶和部分材质细节。
 
 [离屏回归](src/gpu/fxaa/tests.rs) 沿用上方空目录和设备守卫，用 `EXA_M10O_DIR` 替换 `EXA_M3C_DIR`。执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib gpu::fxaa::tests::edges_and_roaming -- --ignored --exact --test-threads=1 --nocapture`。
 
 `target/m10o-fxaa-1797901359009/02-vulkan` 首次比较时植被还在分批上传，两次观察到的深度不同。修正测试准备后，`04-vulkan` 在 RX 7900 XTX 上通过。斜线处 128 个像素出现中间色，竖边和平坦区域均保持原色，透明度与深度不变。漫游场景固定 62 批 2043 株，1024×640 有 8954 个像素至少一通道改变超过 5 级，深度逐字节一致。重复绘制同图，缩至 640×399 后再关闭并恢复原尺寸，与首帧颜色和深度一致。未验证该选项下的实窗和实际帧率。
 
-[多重采样](src/gpu/msaa.rs) 由桌面按适配器与颜色格式选择。若颜色与 Depth32Float 均支持 2×，创建设备时请求 `msaa_features` 返回的扩展特性。否则把 2× 请求提升至 4×。每帧先 `set_msaa` 设置 1、2 或 4 个样本，再配置 FXAA 和 TAA，三者互斥。仍传入单采样输出视图。桌面创建设备后调用 `prepare_msaa`，提前建立 4× 和可用的 2× 世界绘制与深度解析管线，持续保留到渲染器释放。其他调用方可在第一次选档时按需创建。缩放或切档只保留一套匹配当前尺寸与采样数的多重采样附件，复用地形、物品网格、设备实例和材质。1280×800 的 4× 颜色和深度附件按像素计算额外占 31.25 MiB，未计驱动开销。
+[多重采样](src/gpu/msaa.rs) 由桌面按适配器与颜色格式选择。在 sRGB 输出下，若 RGBA16Float 与 Depth32Float 均支持 2×，创建设备时请求 `msaa_features` 返回的扩展特性。否则把 2× 请求提升至 4×。每帧先 `set_msaa` 设置 1、2 或 4 个样本，再配置 FXAA 和 TAA，三者互斥。仍传入单采样输出视图。桌面创建设备后调用 `prepare_msaa`，提前建立 4× 和可用的 2× 世界绘制与深度解析管线，持续保留到渲染器释放。其他调用方可在第一次选档时按需创建。缩放或切档只保留一套匹配当前尺寸与采样数的多重采样附件，复用地形、物品网格、设备实例和材质。1280×800 的 4× 颜色和深度附件按像素计算额外占 46.875 MiB，独立的单采样场景颜色占 7.8125 MiB，未计驱动开销。
 
 光学水面使用多重采样深度测试和[最近深度](src/gpu/msaa.wgsl)取样。反向深度取所有样本的最大值，水面与降水不写深度，颜色在最后一遍解析。仪表和遗物文字复用单采样的最近深度，避免从遮挡边缘漏出，代价是部分覆盖的边缘可能少显示文字。
 
-按上方 FXAA 步骤使用 `EXA_M10P_DIR`，分别在新目录运行 [gpu::msaa::tests::coverage_and_world](src/gpu/msaa/tests.rs) 和 [gpu::water::tests::multisampled_bed](src/gpu/water/tests.rs)。前者需要硬件原生支持两种采样数。实测记录在 `target/m10p-msaa-1797901571526`。
+按上方 FXAA 步骤使用 `EXA_M10P_DIR`，分别在新目录运行 [gpu::msaa::tests::coverage_and_world](src/gpu/msaa/tests.rs) 和 [gpu::water::tests::multisampled_bed](src/gpu/water/tests.rs)。前者需要硬件原生支持两种采样数。引入[世界颜色映射](../docs/r10/native-quality.md#世界颜色映射)前的实测记录在 `target/m10p-msaa-1797901571526`。
 
 - `05-msaa` 在单采样基准图完成后进程访问冲突，未见驱动重置事件。后续按采样数分开编译深度读取，把测试中的动态片元掩码改为固定管线掩码。没有单独归因。
 - `07-bed` 在 4× 下两个时刻水面改变 483077 个像素，深度不变，不透明回退改变深度。恢复同一时刻后颜色和深度都相同。

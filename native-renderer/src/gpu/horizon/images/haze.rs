@@ -1,6 +1,30 @@
 //! Check color transfer independently of the shader using the two rendered images.
 use super::*;
 
+fn half(bytes: [u8; 2]) -> f64 {
+    let bits = u16::from_le_bytes(bytes);
+    let sign = if bits >> 15 == 0 { 1. } else { -1. };
+    let fraction = f64::from(bits & 1023);
+    match (bits >> 10) & 31 {
+        0 => sign * fraction / 16777216.,
+        31 => f64::NAN,
+        exp => sign * (1024. + fraction) * 2f64.powi(i32::from(exp) - 25),
+    }
+}
+
+#[test]
+fn decode_finite_half_samples() {
+    for (bits, value) in [
+        (1u16, 2f64.powi(-24)),
+        (0x3c00, 1.),
+        (0xc000, -2.),
+        (0x7bff, 65504.),
+    ] {
+        assert_eq!(half(bits.to_le_bytes()), value);
+    }
+    assert!(half([0, 124]).is_nan());
+}
+
 fn linear(byte: u8) -> f32 {
     let value = f32::from(byte) / 255.;
     if value <= 0.04045 {
@@ -25,13 +49,14 @@ pub(super) fn verify(
     clear: &[u8],
     fogged: &[u8],
     mode: Horizon,
-    aerial: bool,
+    radiance: Option<&[u8]>,
 ) -> Result<()> {
     ensure!(clear.len() == 2 * PLANE && clear.len() == fogged.len());
     ensure!(
         clear[PLANE..] == fogged[PLANE..],
         "Atmosphere changed depth at {name}"
     );
+    ensure!(radiance.is_none_or(|raw| raw.len() == 2 * PLANE));
     let mut changed = 0;
     let mut preserved = 0;
     let mut checked = [0; 2];
@@ -61,7 +86,10 @@ pub(super) fn verify(
         }
         // Downward rays use the constant horizon color apart from a weak sun lobe.
         // Ignore saturated input. Transparent water can differ from the solid depth.
-        if !aerial || y < 0. || a.contains(&255) {
+        let Some(raw) = radiance else {
+            continue;
+        };
+        if y < 0. || a.contains(&255) {
             continue;
         }
         let band = if (600.0..1200.0).contains(&meters) {
@@ -73,10 +101,17 @@ pub(super) fn verify(
         };
         checked[band] += 1;
         let amount = factor(meters, mode);
-        if (0..3).all(|j| {
-            let expected = linear(a[j]) * (1. - amount) + sky[j] * amount;
-            (linear(b[j]) - expected).abs() < 0.016
-        }) {
+        let source = raw[2 * p..2 * p + 6].as_chunks::<2>().0;
+        let rgb = std::array::from_fn(|j| half(source[j]));
+        let displayed = crate::gpu::tone::reference(rgb);
+        ensure!(
+            (0..3).all(|j| (displayed[j] - f64::from(linear(a[j]))).abs() < 0.016),
+            "Clear radiance does not match {name} at {i}"
+        );
+        let mixed =
+            std::array::from_fn(|j| rgb[j] * f64::from(1. - amount) + f64::from(sky[j] * amount));
+        let expected = crate::gpu::tone::reference(mixed);
+        if (0..3).all(|j| (f64::from(linear(b[j])) - expected[j]).abs() < 0.016) {
             matches[band] += 1;
         }
     }
@@ -84,7 +119,7 @@ pub(super) fn verify(
         "Haze {name} preserved {preserved} changed {changed} matched {matches:?} / {checked:?}"
     );
     ensure!(changed > 100, "No measurable haze for {name}");
-    if aerial {
+    if radiance.is_some() {
         for i in 0..2 {
             ensure!(
                 checked[i] > 100 && matches[i] * 10 >= checked[i] * 9,
@@ -117,7 +152,7 @@ fn reject_translated_depth_and_one_modified_foreground_pixel() {
     let mut bad = clear.clone();
     bad[PLANE] = bad[PLANE].wrapping_add(1);
     let check = |bad: &[u8]| {
-        verify("negative", &clear, bad, Horizon::Layered, false)
+        verify("negative", &clear, bad, Horizon::Layered, None)
             .unwrap_err()
             .to_string()
     };

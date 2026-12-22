@@ -8,10 +8,11 @@ mod tests;
 
 const EXTENDED: w::Features = w::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
 
-/// Request the extension only when both attachments support native two-sample rendering.
+/// Require support for both world attachments, with an sRGB display target.
 pub fn msaa_features(adapter: &w::Adapter, format: w::TextureFormat) -> w::Features {
-    if adapter.features().contains(EXTENDED)
-        && [format, DEPTH].into_iter().all(|f| {
+    if format.has_srgb_suffix()
+        && adapter.features().contains(EXTENDED)
+        && [super::tone::HDR, DEPTH].into_iter().all(|f| {
             adapter
                 .get_texture_format_features(f)
                 .flags
@@ -95,7 +96,7 @@ impl Renderer {
         if let Some(program) = &self.programs[index] {
             return Ok(program.clone());
         }
-        let scene = Pipelines::new(&self.device, self.format, count);
+        let scene = Pipelines::new(&self.device, super::tone::HDR, count);
         self.faults.check()?;
         let resolve = resolver(&self.device, count);
         self.faults.check()?;
@@ -147,7 +148,7 @@ impl Renderer {
                 })
                 .create_view(&Default::default())
         };
-        let color = view(self.format, Usage::empty());
+        let color = view(super::tone::HDR, Usage::empty());
         let depth = view(DEPTH, Usage::TEXTURE_BINDING);
         self.faults.check()?;
         let input = device.create_bind_group(&w::BindGroupDescriptor {

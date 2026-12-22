@@ -24,7 +24,7 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
 
 @fragment fn photo(v: Surface) -> @location(0) vec4f {
     let n = v.normal;
-    let eye = camera.eye_srgb.xyz;
+    let eye = camera.eye.xyz;
     // Preserve texel precision near the eye. All texture frequencies repeat an integer number of times per 20 m.
     let local = v.ray + (eye - floor(eye/20.0)*20.0);
     let dx = dpdx(v.ray);
@@ -54,7 +54,7 @@ fn illuminate(m: Finish, view: vec3f, light: vec3f, direct: vec3f, indirect: vec
             m.normal = normalize(mix(m.normal, n, film * 0.94));
         }
     }
-    let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y) * indirect(v.ray,n,camera.eye_srgb.xyz);
+    let ambient = camera.fill.xyz*(0.77+0.23*m.normal.y) * indirect(v.ray,n,camera.eye.xyz);
     let rgb = illuminate(m,normalize(-v.ray),normalize(camera.toward.xyz),camera.direct.xyz * sunlight(v.ray,n),ambient);
-    return vec4f(display(horizon(rgb, v.ray)),1);
+    return vec4f(horizon(rgb, v.ray),1);
 }

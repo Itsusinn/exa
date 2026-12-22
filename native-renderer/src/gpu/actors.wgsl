@@ -1,7 +1,7 @@
 struct Camera {
     clip: mat4x4f,
     inverse_clip: mat4x4f,
-    eye_srgb: vec4f,
+    eye: vec4f,
     material: vec4f,
     toward: vec4f,
     direct: vec4f,
@@ -47,8 +47,6 @@ fn shade(point: vec3f, normal: vec3f, color: vec3f, a: vec4f, b: vec4f, c: vec4f
 }
 
 @fragment fn fragment(v: Surface) -> @location(0) vec4f {
-    let rgb = v.rgb * indirect(v.ray,v.normal,camera.eye_srgb.xyz) + v.direct * sunlight(v.ray,v.normal);
-    if camera.eye_srgb.w > 0.5 { return vec4f(rgb, v.opacity); }
-    return vec4f(select(1.055 * pow(rgb, vec3f(1.0 / 2.4)) - 0.055,
-        12.92 * rgb, rgb <= vec3f(0.0031308)), v.opacity);
+    let rgb = v.rgb * indirect(v.ray,v.normal,camera.eye.xyz) + v.direct * sunlight(v.ray,v.normal);
+    return vec4f(rgb, v.opacity);
 }

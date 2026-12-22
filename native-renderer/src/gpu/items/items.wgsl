@@ -17,19 +17,13 @@ struct Surface {
     return Surface(params.clip * vec4f(pose.ray, 1), pose.normal, color, uv, pattern, pose.ray);
 }
 
-fn display(rgb: vec3f) -> vec3f {
-    if params.eye_srgb.w > 0.5 { return rgb; }
-    return select(1.055 * pow(rgb, vec3f(1.0 / 2.4)) - 0.055,
-        12.92 * rgb, rgb <= vec3f(0.0031308));
-}
-
 @fragment fn fragment(v: Surface) -> @location(0) vec4f {
     let sun = normalize(params.toward.xyz);
     let n = normalize(v.normal);
     let metal = params.finish.x;
     let rough = params.finish.y;
     let diffuse = max(0.0, dot(n, sun));
-    let ambient = params.fill.xyz * (0.77 + 0.23 * n.y) * indirect(v.ray,n,params.eye_srgb.xyz);
+    let ambient = params.fill.xyz * (0.77 + 0.23 * n.y) * indirect(v.ray,n,params.eye.xyz);
     let direct = params.direct.xyz * diffuse * sunlight(v.ray,n);
     let spec = pow(max(0.0, dot(reflect(-sun, n), -normalize(v.ray))),
         mix(96.0, 3.0, rough)) * (1.0 - rough);
@@ -37,5 +31,5 @@ fn display(rgb: vec3f) -> vec3f {
     let base = v.color * select(1.0, 1.0 + 0.09 * grain, v.pattern == 1.0);
     let lit = base * (ambient + direct * (1.0 - metal))
         + mix(vec3f(0.04), base, metal) * (direct * spec + ambient * metal);
-    return vec4f(display(lit), 1);
+    return vec4f(lit, 1);
 }

@@ -4,7 +4,6 @@ use wgpu::{self as w, util::DeviceExt, BufferUsages as B};
 
 pub(in crate::gpu) struct Pipeline {
     pub render: w::RenderPipeline,
-    srgb: bool,
 }
 
 pub(super) struct Mesh {
@@ -13,7 +12,6 @@ pub(super) struct Mesh {
     indices: w::Buffer,
     uniform: w::Buffer,
     group: w::BindGroup,
-    srgb: bool,
 }
 
 type Vertex = [f32; 12];
@@ -102,10 +100,7 @@ impl Pipeline {
             multiview_mask: None,
             cache: None,
         });
-        Self {
-            render,
-            srgb: format.has_srgb_suffix(),
-        }
+        Self { render }
     }
 
     pub(super) fn upload(&self, device: &w::Device, model: &'static Model) -> Mesh {
@@ -159,7 +154,6 @@ impl Pipeline {
             indices: buffer(B::INDEX, bytemuck::cast_slice(&model.indices)),
             uniform,
             group,
-            srgb: self.srgb,
         }
     }
 }
@@ -170,7 +164,6 @@ impl Mesh {
         data[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         data[16..32].copy_from_slice(&self.model.ground_local(seconds).to_cols_array());
         data[32..35].copy_from_slice(&p.eye.to_array());
-        data[35] = if self.srgb { 1. } else { 0. };
         data[36] = self.model.material.metallic;
         data[37] = self.model.material.roughness;
         data[38] = super::cache::phase(seconds);

@@ -39,7 +39,7 @@ fn coverage(r: &Renderer, out: &Path, reader: &probe::Reader) -> Result<()> {
                     module: &shader,
                     entry_point: None,
                     compilation_options: Default::default(),
-                    targets: &[Some(r.format.into())],
+                    targets: &[Some(crate::gpu::tone::HDR.into())],
                 }),
                 primitive: Default::default(),
                 depth_stencil: Some(w::DepthStencilState {
@@ -65,10 +65,11 @@ fn coverage(r: &Renderer, out: &Path, reader: &probe::Reader) -> Result<()> {
         &format!("mask-{}", m.count),
         m.size,
         |enc, color, depth| {
+            let target = r.tone.target(&r.device, color)?;
             let mut pass = enc.begin_render_pass(&w::RenderPassDescriptor {
                 color_attachments: &[Some(w::RenderPassColorAttachment {
                     view: &m.color,
-                    resolve_target: Some(color),
+                    resolve_target: Some(&target.view),
                     depth_slice: None,
                     ops: w::Operations {
                         load: w::LoadOp::Clear(w::Color::BLACK),
@@ -92,6 +93,7 @@ fn coverage(r: &Renderer, out: &Path, reader: &probe::Reader) -> Result<()> {
             }
             drop(pass);
             m.resolve_depth(enc, depth);
+            r.tone.resolve(enc, &target, color);
             Ok(())
         },
     )?;

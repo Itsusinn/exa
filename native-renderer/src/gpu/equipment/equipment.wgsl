@@ -1,6 +1,6 @@
 struct Camera {
     clip: mat4x4f,
-    eye_srgb: vec4f,
+    eye: vec4f,
     detail: vec4f,
     toward: vec4f,
     direct: vec4f,
@@ -26,16 +26,10 @@ struct Surface {
     @location(10) color: vec4f
 ) -> Surface {
     let local = offset.xyz + mat3x3f(x.xyz, y.xyz, z.xyz) * p;
-    let ray = (origin.xyz - camera.eye_srgb.xyz) + local;
+    let ray = (origin.xyz - camera.eye.xyz) + local;
     let normal = normalize(mat3x3f(nx.xyz, ny.xyz, nz.xyz) * n);
     return Surface(camera.clip * vec4f(ray, 1), normal, ray, local, color,
         vec4f(x.w, y.w, z.w, nx.w), vec2f(origin.w, offset.w));
-}
-
-fn display(rgb: vec3f) -> vec3f {
-    if camera.eye_srgb.w > 0.5 { return rgb; }
-    return select(1.055 * pow(rgb, vec3f(1.0 / 2.4)) - 0.055,
-        12.92 * rgb, rgb <= vec3f(0.0031308));
 }
 
 // One tile per 25 cm. Filter fine detail by derivatives and stretch steel and brass along U by 8 and 4.
@@ -70,7 +64,7 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let noise = dot(sin(a + sin(a.zxy)) * (1. - smoothstep(vec3f(0.4), vec3f(3.), fwidth(a))), vec3f(0.3333));
     let ramp = midpoint + noise * select(midpoint - floor_value, 1. - midpoint, noise > 0.);
     let rough = mix(v.finish.y, min(v.finish.y / midpoint, 1.) * ramp, camera.detail.y);
-    let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y) * indirect(v.ray,normal,camera.eye_srgb.xyz);
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * n.y) * indirect(v.ray,normal,camera.eye.xyz);
     let direct = camera.direct.xyz * max(0., dot(n, sun)) * sunlight(v.ray,normal);
     let highlight = max(0., dot(reflect(-sun, n), view));
     let spec = pow(highlight, mix(128., 3., rough)) * (1. - rough);
@@ -78,5 +72,5 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let lit = base * (ambient + direct * (1. - metal) + vec3f(v.style.x))
         + mix(vec3f(0.04), base, metal) * (direct * spec + ambient * metal)
         + direct * coat;
-    return vec4f(display(lit), v.color.a);
+    return vec4f(lit, v.color.a);
 }

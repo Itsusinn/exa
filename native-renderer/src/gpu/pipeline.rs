@@ -28,7 +28,6 @@ pub(super) struct Pipelines {
     pub optical: w::RenderPipeline,
     pub bed: w::BindGroupLayout,
     uniform: w::Buffer,
-    srgb: bool,
 }
 
 impl Pipelines {
@@ -207,7 +206,6 @@ impl Pipelines {
             optical: pipeline("optical"),
             bed,
             uniform,
-            srgb: format.has_srgb_suffix(),
         }
     }
 
@@ -224,7 +222,6 @@ impl Pipelines {
         data[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         data[16..32].copy_from_slice(&p.clip_from_relative.inverse().to_cols_array());
         data[32..35].copy_from_slice(&p.eye.to_array());
-        data[35] = if self.srgb { 1. } else { 0. };
         data[36] = material as f32;
         data[37] = horizon as u8 as f32;
         data[38] = lighting.wind_seconds;

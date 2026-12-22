@@ -55,7 +55,7 @@ impl Renderer {
     pub fn install_equipment(&mut self, library: Arc<Library>) -> Result<()> {
         self.equipment = None;
         self.faults.check()?;
-        let painter = Painter::new(&self.device, self.format);
+        let painter = Painter::new(&self.device);
         self.faults.check()?;
         self.equipment = Some(Equipment {
             library,

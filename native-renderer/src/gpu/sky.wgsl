@@ -89,5 +89,5 @@ fn sky_color(ray: vec3f, detail: bool) -> vec3f {
         let disks = sunlight * sun_disk + vec3f(1.6, 1.88, 2.2) * moon_disk;
         rgb += disks * smoothstep(-0.012, 0.01, ray.y) * (1.0 - camera.clouds.w);
     }
-    return vec4f(display(rgb), 1);
+    return vec4f(rgb, 1);
 }

@@ -168,13 +168,20 @@ fn check_bandage(shot: &probe::Shot) -> Result<()> {
     // The green strap on +Z faces away from the sun. Check ambient light independently in standard sRGB.
     let depth = NEAR / (1.5 - 0.38 * 0.25);
     ensure!((shot.depth() - depth).abs() < 1e-5);
-    for ((c, light), actual) in [51., 125., 121.]
+    let pigment = [51., 125., 121.];
+    let ambient = [0.54, 0.63, 0.76];
+    let radiance = std::array::from_fn(|i| {
+        ((pigment[i] / 255. + 0.055_f64) / 1.055).powf(2.4) * ambient[i] * 0.77
+    });
+    for (c, actual) in crate::gpu::tone::reference(radiance)
         .into_iter()
-        .zip([0.54, 0.63, 0.76])
         .zip(shot.rgb())
     {
-        let linear = ((c / 255. + 0.055_f32) / 1.055).powf(2.4);
-        let encoded = 1.055 * (linear * light * 0.77).powf(1. / 2.4) - 0.055;
+        let encoded = if c <= 0.0031308 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1. / 2.4) - 0.055
+        };
         ensure!(actual.abs_diff((encoded * 255.).round() as u8) <= 2);
     }
     Ok(())

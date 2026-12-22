@@ -54,6 +54,7 @@ impl Gallery {
         depth: &w::TextureView,
     ) -> Result<()> {
         let pipes = &r.pipelines;
+        let scene = r.tone.target(&r.device, color)?;
         pipes.set_camera(
             &r.queue,
             p,
@@ -64,7 +65,7 @@ impl Gallery {
         );
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
-                view: color,
+                view: &scene.view,
                 resolve_target: None,
                 depth_slice: None,
                 ops: w::Operations {
@@ -89,6 +90,8 @@ impl Gallery {
         r.material.bind(&mut pass, pipes);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..self.count, 0..1);
+        drop(pass);
+        r.tone.resolve(encoder, &scene, color);
         Ok(())
     }
 }

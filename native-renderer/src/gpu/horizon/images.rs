@@ -98,6 +98,10 @@ impl Trial {
         ensure!(cam.fov_degrees == 72. && self.renderer.active_horizon() == Horizon::Layered);
         self.renderer.set_horizon(Horizon::Clear);
         let clear = self.pair(name, cam, aerial)?;
+        // Clipping and cross-channel mixing prevent a unique inverse of the display transform.
+        let radiance = aerial
+            .then(|| self.renderer.tone.capture_linear(&self.reader))
+            .transpose()?;
         self.renderer.set_horizon(Horizon::Layered);
         if name != "rejoin" {
             for (label, mode) in [
@@ -107,7 +111,7 @@ impl Trial {
                 self.renderer.set_horizon(mode);
                 let label = format!("{name}-{label}");
                 let fogged = self.pair(&label, cam, aerial)?;
-                haze::verify(&label, &clear, &fogged, mode, aerial)?;
+                haze::verify(&label, &clear, &fogged, mode, radiance.as_deref())?;
             }
             self.renderer.set_horizon(Horizon::Layered);
         }

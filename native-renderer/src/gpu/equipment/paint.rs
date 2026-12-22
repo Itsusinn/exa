@@ -10,7 +10,6 @@ struct Geometry {
 pub(super) struct Painter {
     uniform: w::Buffer,
     camera: w::BindGroup,
-    srgb: bool,
     pub(super) detail: [f32; 2],
     geometry: HashMap<Mesh, Geometry>,
 }
@@ -117,7 +116,7 @@ pub(in crate::gpu) fn pipelines(
 }
 
 impl Painter {
-    pub fn new(device: &w::Device, format: w::TextureFormat) -> Self {
+    pub fn new(device: &w::Device) -> Self {
         let group = uniform_layout(device);
         let uniform = device.create_buffer(&w::BufferDescriptor {
             label: Some("device camera"),
@@ -136,7 +135,6 @@ impl Painter {
         Self {
             uniform,
             camera,
-            srgb: format.has_srgb_suffix(),
             detail: [1.; 2],
             geometry: HashMap::new(),
         }
@@ -267,7 +265,6 @@ impl Painter {
         let mut camera = [0.; 36];
         camera[..16].copy_from_slice(&p.clip_from_relative.to_cols_array());
         camera[16..19].copy_from_slice(&p.eye.to_array());
-        camera[19] = if self.srgb { 1. } else { 0. };
         camera[20..22].copy_from_slice(&self.detail);
         camera[24..].copy_from_slice(light);
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&camera));

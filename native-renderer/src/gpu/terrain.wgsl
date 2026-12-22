@@ -1,7 +1,7 @@
 struct Camera {
     clip: mat4x4f,
     inverse_clip: mat4x4f,
-    eye_srgb: vec4f,
+    eye: vec4f,
     material: vec4f,
     toward: vec4f,
     direct: vec4f,
@@ -14,11 +14,6 @@ struct Camera {
     water: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
-
-fn display(linear_rgb: vec3f) -> vec3f {
-    if camera.eye_srgb.w > 0.5 { return linear_rgb; }
-    return pow(max(linear_rgb, vec3f(0.0)), vec3f(1.0 / 2.2));
-}
 
 struct SkyVertex {
     @builtin(position) clip: vec4f,
@@ -59,7 +54,7 @@ struct Surface {
 @vertex fn terrain(@location(0) position: vec3f, @location(1) normal: vec3f,
     @location(2) color: vec3f, @location(3) uv: vec2f, @location(4) ao: f32,
     @location(5) pattern: u32, @location(6) flags: u32) -> Surface {
-    let ray = position - camera.eye_srgb.xyz;
+    let ray = position - camera.eye.xyz;
     return Surface(camera.clip * vec4f(ray, 1), normal, color, uv, ao, pattern, flags, ray);
 }
 
@@ -95,10 +90,10 @@ fn corner(bits: u32, shift: u32) -> f32 {
         if (tag & 128u) != 0u { base *= vec3f(0.96, 1.03, 0.93); }
     }
     let diffuse = max(0.0, dot(v.normal, normalize(camera.toward.xyz)));
-    let ambient = camera.fill.xyz * (0.77 + 0.23 * v.normal.y) * indirect(v.ray,v.normal,camera.eye_srgb.xyz);
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * v.normal.y) * indirect(v.ray,v.normal,camera.eye.xyz);
     let light = ambient + camera.direct.xyz * diffuse * sunlight(v.ray,v.normal);
     let lit = base * light * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
-    return vec4f(display(horizon(lit, v.ray)), 1);
+    return vec4f(horizon(lit, v.ray), 1);
 }
 
 @fragment fn water(v: Surface) -> @location(0) vec4f {
@@ -108,5 +103,5 @@ fn corner(bits: u32, shift: u32) -> f32 {
     let reflected = sky_color(reflect(ray, tilted), true);
     let daylight = select(1.0, camera.solar_day.w, camera.toward.w > 0.5);
     let tint = mix(pow(v.color, vec3f(2.2)) * (0.22 + 0.78 * daylight), reflected, 0.12 + 0.68 * grazing);
-    return vec4f(display(horizon(tint, v.ray)), 0.53 + 0.34 * grazing);
+    return vec4f(horizon(tint, v.ray), 0.53 + 0.34 * grazing);
 }

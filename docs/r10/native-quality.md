@@ -150,3 +150,30 @@ if ($LASTEXITCODE) { throw 'Preference tests failed' }
 两种天气开关下均核对旧 TAA 配置只读打开、缩放和失焦、四档往返、保存重开、自定义与高档数值相同时仍标为自定义。保留视野、灵敏度、世界声音和未知键。按未就绪、已就绪、再失效检查间接光与雾的输入。另从新档调低粒子密度，关闭 V7 后跨过隐藏控件，换档保存，再启用 V7 切回自定义，原密度仍在。未启动窗口或 GPU，未验证这些操作的最终像素效果。
 
 `target/m11f-menu-1797907239668` 保留修正前命中多余控件的失败记录。修正后定向 2 项、两包全特性常规测试 290 项通过，53 项忽略。8 项清单 `evidence.csv` 摘要 `B86C3EA68EAF6F0078FDA0530869F03635F227E9DE07D07597309C4CC0FFCF7E`。
+
+## 世界颜色映射
+
+[世界场景](../../native-renderer/src/gpu.rs)与 [R7 光照设置](../../godot/src/world_lighting.gd)一样固定曝光和白点为 1。天空、地表、植被、角色、掉落物、工业设备、预览、水面与降水先在 RGBA16Float 中完成照明、混合与多重采样解析。随后[着色器](../../native-renderer/src/gpu/tone.wgsl)用 1.8 的输入比例和白点归一化做一次 ACES 拟合，参考 [Godot 的曝光与白点说明](https://docs.godotengine.org/en/4.4/tutorials/3d/environment_and_post_processing.html)及 [Stephen Hill 的拟合系数](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl)。sRGB 附件由硬件编码，普通 UNORM 由着色器编码。FXAA 或 TAA 仍取映射后的颜色，界面与深度文字在其后绘制。首页河谷有自己的渲染管线。这一实现输出 SDR，未接显示器 HDR 或自动曝光。
+
+[单采样场景目标](../../native-renderer/src/gpu/tone.rs)按尺寸复用。1280×800 占 7.8125 MiB，4× MSAA 的场景颜色和反向深度另占 46.875 MiB。两者合计比原有 4× 方案增加 23.4375 MiB，未计驱动开销。多重采样的草叶边缘使用覆盖区域内的插值点，防止细三角形外推产生的负光照抵消其他样本。
+
+按本页守卫设置全新 `EXA_M11G_DIR`，离屏色块无需网络。用以下命令单独运行[固定曝光测试](../../native-renderer/src/gpu/tone/tests.rs)。
+
+```powershell
+cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::tone::tests::fixed_exposure -- --ignored --exact --test-threads=1 --nocapture
+```
+
+RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留三个首错现场。
+
+- `23-final` 在两种宽度、三种目标格式下共检查 72 组色块。每通道误差最多 1 级，透明度保持。线性输入 (1, 0.25, 0.125) 与 (2, 0.25, 0.125) 分别得到约 (255, 185, 138) 与 (255, 201, 150)，保留超过白点的输入对其他通道的影响。`24-msaa` 黑底白色覆盖 2× 得 0、224、255，4× 得 0、176、224、245、255。
+- `13-devices` 发现 4× 下有 3 个草叶边缘像素开启阴影后增亮超过 1 级。修正插值后 `14-shadow` 与 `26-shadow` 均通过原逐通道检查，后者有 63726 个像素至少一通道变暗超过 5 级，深度不变。
+- `16-items` 仍按旧曲线检查绷带。`19-items` 将束带的 sRGB 色值解码后独立计算补光、映射和输出，保留 2 级容差。`20-material` 的测试墙直接把浮点管线绑定到 sRGB 附件，触发 wgpu 校验。改用同一浮点目标和映射后，`21-material` 和 `22-surface` 均通过。
+- `01-linear`、`04-bounce` 的九张同机位深度文件逐字节相同。昼夜、水床、雨雪、FXAA、TAA、人物和植被投影以及工业场景分别通过离屏检查。颜色变化不能单独证明与 R7 的光照、反射或阴影等价。
+
+### 世界颜色与真实单人服
+
+同一证据目录的三项测试各一次通过。按[原生渲染器](../../native-renderer/README.md)的隔离规则执行 `gpu::horizon::streamed_horizon`、`gpu::horizon::diffuse::forest_transition` 和本页的 `forest_full`。三次退出后两把空锁均可独占，采样的本机 UDP 端点均已释放。
+
+- `27-horizon` 的[远雾检查](../../native-renderer/src/gpu/horizon/images/haze.rs)另读无雾原帧 RGBA16Float，在 CPU 按距离混合，再独立做颜色映射，和最终 sRGB 解码值逐通道比，误差须小于 0.016。两种雾效在 600–1200 m 和至少 1950 m 两段分别有 84161、4858 个向下、非饱和、不透明深度样本，均符合预期。取样时不透明深度前可有水面，不能把它当作水面距离。
+- `28-forest` 林地直射参照区均值 113.54，间接光过渡后 34.11。四条曲线每条 61 帧，最大相邻变化约 3.26，低于 12 的上限。树干阴面仍很暗。重开观察点变化，未把落地首帧当成原机位。
+- `29-forest` 等待完整覆盖 16.36 秒，分十段采集。低、中、高、极高的 GPU 中位数分别处于 0.738–0.752、0.863–0.886、0.990–1.101、1.120–1.121 ms 范围内。十段合计 3600 个计时帧，最长帧间隔 4.8721 ms。数值包括整个离屏世界绘制，不能由不同轮次的差值精确拆出颜色映射单独的耗时。

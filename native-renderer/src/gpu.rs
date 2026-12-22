@@ -21,6 +21,7 @@ mod pipeline;
 pub(crate) mod probe;
 mod shadow;
 mod taa;
+mod tone;
 mod water;
 mod weather;
 pub use actors::WorldView;
@@ -77,6 +78,7 @@ struct Objects {
 }
 
 pub struct Renderer {
+    tone: tone::Tone,
     figures: actors::Figures,
     foliage: foliage::Foliage,
     fxaa: Option<fxaa::Fxaa>,
@@ -140,7 +142,8 @@ impl Renderer {
         format: w::TextureFormat,
     ) -> Result<Self> {
         faults.check()?;
-        let pipelines = pipeline::Pipelines::new(device, format, 1);
+        let pipelines = pipeline::Pipelines::new(device, tone::HDR, 1);
+        let tone = tone::Tone::new(device, format);
         let items = items::Items::default();
         let figures = actors::Figures::new(device);
         let caster = shadow::Caster::new(device, &pipelines.items.render.get_bind_group_layout(0));
@@ -150,6 +153,7 @@ impl Renderer {
             device: device.clone(),
             queue: queue.clone(),
             faults,
+            tone,
             terrain: Terrain::default(),
             horizon: Horizon::default(),
             lighting: lighting::Lighting::default(),
@@ -203,6 +207,7 @@ impl Renderer {
     /// Call before device disposal, controller changes or resource rebuilds. Disconnect uses normal update.
     pub fn reset(&mut self, game: &mut Controller) {
         self.clear_actors();
+        self.tone.clear();
         self.fxaa = None;
         self.msaa = None;
         self.taa = None;
@@ -249,6 +254,7 @@ impl Renderer {
         self.publication = Some((scope, frame.network));
         self.streamed = frame.network.is_some();
         if self.terrain.residents() == 0 {
+            self.tone.clear();
             self.foliage.clear();
         }
         Ok(frame)
@@ -327,6 +333,9 @@ impl Renderer {
         objects: Option<Objects>,
     ) -> Result<(Draws, ItemDraws, EquipmentDraws)> {
         self.faults.check()?;
+        let output = color;
+        let hdr = self.tone.target(&self.device, output)?;
+        let color = &hdr.view;
         let refraction = self.water.binding(depth)?;
         let ms = self.msaa.as_ref();
         let resolved_depth = depth;
@@ -469,6 +478,7 @@ impl Renderer {
         if let Some(m) = ms.filter(|_| !split) {
             m.resolve_depth(encoder, resolved_depth);
         }
+        self.tone.resolve(encoder, &hdr, output);
         self.faults.check()?;
         Ok((draws, items, equipment))
     }

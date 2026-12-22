@@ -8,7 +8,7 @@ fn slope(p: vec2f, wave: vec2f, phase: f32, strength: f32, footprint: vec2f) -> 
 
 fn wave_normal(v: Surface) -> vec3f {
     let t = camera.water.x * 6.2831853;
-    var p = camera.eye_srgb.xz + v.ray.xz;
+    var p = camera.eye.xz + v.ray.xz;
     var footprint = fwidth(p);
     p += 0.72 * sin(vec2f(dot(p, vec2f(-0.37, 0.41)), dot(p, vec2f(0.52, 0.25))) + t * vec2f(-0.03, 0.02));
     p += 0.28 * sin(vec2f(dot(p, vec2f(0.81, 1.23)), dot(p, vec2f(-1.17, 0.63))) + t * vec2f(0.05, -0.04))
@@ -51,7 +51,7 @@ fn wave_normal(v: Surface) -> vec3f {
     let local = camera.water.z >= 0.0;
     let ao = select(1.0, mix(1.0, 0.06 + 0.44 * camera.water.z, mask), local);
     let material = Finish(tint, normal, rough, 0., 0.16 * specular * specular, ao, 1.);
-    let ambient = camera.fill.xyz * (0.77 + 0.23 * normal.y) * indirect(v.ray,normal,camera.eye_srgb.xyz);
+    let ambient = camera.fill.xyz * (0.77 + 0.23 * normal.y) * indirect(v.ray,normal,camera.eye.xyz);
     let lit = illuminate(material, view, normalize(camera.toward.xyz), camera.direct.xyz * sunlight(v.ray,v.normal), ambient);
     let ray = reflect(-view, normal);
     var reflected = sky_color(ray, true);
@@ -65,5 +65,5 @@ fn wave_normal(v: Surface) -> vec3f {
         fill = body * mix(0.19, 0.37, day) * camera.water.z;
     }
     let sky = reflected * (0.022 + 0.70 * grazing) * camera.water.w;
-    return vec4f(display(horizon(lit + (sky + fill) * mask, v.ray)), 1.0 - transmission * mask);
+    return vec4f(horizon(lit + (sky + fill) * mask, v.ray), 1.0 - transmission * mask);
 }

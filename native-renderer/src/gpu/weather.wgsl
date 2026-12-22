@@ -2,7 +2,7 @@
 @group(0) @binding(1) var<storage, read> heights: array<i32, 1089>;
 
 fn roof_height(ray: vec3f) -> f32 {
-    let cell = floor((camera.eye_srgb.xz - camera.roof_wind_time.xy) + ray.xz);
+    let cell = floor((camera.eye.xz - camera.roof_wind_time.xy) + ray.xz);
     if any(cell < vec2f(0)) || any(cell >= vec2f(33)) { return -1.0; }
     return f32(heights[u32(cell.y) * 33u + u32(cell.x)]);
 }
@@ -11,7 +11,7 @@ fn open_surface(ray: vec3f) -> f32 {
     let fade = 1.0 - smoothstep(10.0, 14.5, length(ray));
     if fade <= 0.0 { return 0.0; }
     let h = roof_height(ray);
-    return select(0.0, fade, h > 0.0 && abs(ray.y + camera.eye_srgb.y - h) < 0.025);
+    return select(0.0, fade, h > 0.0 && abs(ray.y + camera.eye.y - h) < 0.025);
 }
 
 fn rain_ring(p: vec2f, span: f32) -> vec2f {
@@ -33,7 +33,7 @@ fn rain_normal(ray: vec3f, n: vec3f) -> vec3f {
     if camera.wet_rain_grid_water.w > 0.5 && camera.wet_rain_grid_water.y > 0.0 && n.y > 0.99 {
         let strength = camera.wet_rain_grid_water.y * open_surface(ray);
         if strength > 0.0 {
-            let grid = (camera.eye_srgb.xz + ray.xz) * 1.3;
+            let grid = (camera.eye.xz + ray.xz) * 1.3;
             let tilt = strength * 0.115 * (rain_ring(grid, span) + rain_ring(grid + vec2f(0.48, 0.53), span));
             return normalize(n + vec3f(tilt.x, 0, tilt.y));
         }
@@ -64,7 +64,7 @@ fn seeds(id: f32) -> vec3f {
     let a = seeds(id + 1.0);
     let b = seeds(id + 9013.0);
     let time = camera.roof_wind_time.w;
-    let eye = camera.eye_srgb.xyz;
+    let eye = camera.eye.xyz;
     let right = normalize(camera.inverse_clip[0].xyz);
     let up = normalize(camera.inverse_clip[1].xyz);
     let back = -normalize(camera.inverse_clip[3].xyz);
@@ -112,11 +112,11 @@ fn seeds(id: f32) -> vec3f {
 
 @fragment fn precipitation(drop: Drop) -> @location(0) vec4f {
     let h = roof_height(drop.ray);
-    let y = drop.ray.y + camera.eye_srgb.y;
+    let y = drop.ray.y + camera.eye.y;
     if drop.opacity <= 0.0 || h < 0.0 || y <= h || (drop.kind == 2u && (h == 0.0 || y > h + 0.12)) {
         discard;
     }
     let coverage = 1.0 - smoothstep(0.12, 1.0, 4.0 * dot(drop.q, drop.q));
     let rgb = select(vec3f(0.55, 0.67, 0.76), vec3f(0.83, 0.89, 0.96), drop.kind == 1u);
-    return vec4f(display(rgb), drop.opacity * coverage);
+    return vec4f(rgb, drop.opacity * coverage);
 }
