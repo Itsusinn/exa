@@ -38,6 +38,7 @@ impl Layout {
         let mut labels = BTreeMap::new();
         let mut meter_id = None;
         let mut plus = 0;
+        let life = std::env::var_os("EXA_R10_NATIVE_LIFE").is_some();
         let scale = out.full.pixels_per_point;
         let survey =
             panel == Panel::Journal && std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some();
@@ -58,7 +59,26 @@ impl Layout {
                     meter_id = id.parse().ok();
                 }
             }
+            if life && (t.galley.elided || !clipped.clip_rect.contains_rect(rect)) {
+                continue;
+            }
             let tag = match text {
+                "单人游戏" if life => "single",
+                "返回主菜单" if life => "home",
+                "退出游戏" if life => "quit",
+                "发送" if life => "send",
+                "生存世界" if life => "survival",
+                "创建下一代角色" if life => "successor",
+                "/unsent" if life => "draft",
+                "第 1 代结束 · 战斗" if life => "combat",
+                "第 1 代结束 · 失血" if life => "blood_loss",
+                _ if life && text.starts_with("第 ") && text.contains("    X ") => "location",
+                _ if life && text.contains("遗物包对所有人开放") => "public",
+                _ if life && text.contains("流血") => "bleeding",
+                _ if life && text.contains("第 2 代") => "second",
+                _ if life && text.starts_with("G 拾取遗物包") => "relic",
+                _ if life && text.starts_with("左键开始控制视角") => "free",
+                _ if life && !text.is_ascii() => continue,
                 "/fly on" if survey => "/fly on",
                 "/tp -191.5 53 0.5" if survey => "/tp -191.5 53 0.5",
                 "/tp 192.5 88 16.5" if survey => "/tp 192.5 88 16.5",
@@ -140,7 +160,9 @@ impl Layout {
     }
 
     pub fn pixel(&self, target: &str) -> Result<[f32; 2]> {
-        if target == "视角" {
+        if target == "视角"
+            || (target == "view" && std::env::var_os("EXA_R10_NATIVE_LIFE").is_some())
+        {
             ensure!(self.panel == Panel::None && !self.consumes && self.has("free"));
             return Ok([640., 400.]);
         }

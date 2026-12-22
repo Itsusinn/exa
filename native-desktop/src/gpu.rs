@@ -526,8 +526,13 @@ impl Graphics {
         #[cfg(feature = "window-check")]
         let ui = {
             let mut ui = ui;
-            if std::env::var_os("EXA_R10_NATIVE_QUALITY").is_some() {
-                ui.quality = Some(Box::new(draws));
+            let life = std::env::var_os("EXA_R10_NATIVE_LIFE").is_some();
+            if life {
+                ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
+                ui.bags = ground.stats().map_or(0, |(_, d)| d.bags);
+            }
+            if life || std::env::var_os("EXA_R10_NATIVE_QUALITY").is_some() {
+                ui.draws = Some(Box::new(draws));
             }
             ui
         };

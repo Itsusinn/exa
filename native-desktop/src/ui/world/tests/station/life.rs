@@ -14,6 +14,8 @@ pub(super) struct Trace {
     quiet: bool,
     border: bool,
     deaths: Vec<u64>,
+    marker: Option<[f32; 3]>,
+    reached: bool,
     successor: bool,
 }
 
@@ -31,6 +33,8 @@ impl Run {
             quiet: false,
             border: false,
             deaths: Vec::new(),
+            marker: None,
+            reached: false,
             successor: false,
         });
         Ok(())
@@ -63,6 +67,10 @@ impl Trace {
             ensure!(s.life.generation == 1 && c.game.capture() == Capture::Free);
             ensure!(peak(&c.ui.sound) == 0., "Audible UI on first dead frame");
             self.deaths.push(f.frontier_source.unwrap());
+            let [bag] = s.remains.as_slice() else {
+                anyhow::bail!("Missing public bag")
+            };
+            ensure!(*self.marker.get_or_insert(bag.position) == bag.position);
             eprintln!(
                 "Death publication {}: silent UI, no hand, gesture or particles",
                 self.deaths.len()
@@ -76,6 +84,12 @@ impl Trace {
             );
             ensure!(c.game.capture() == Capture::Free && w.hp == 100);
             self.successor = true;
+        }
+        if s.life.generation == 2 {
+            if let Some(b) = s.remains.first() {
+                ensure!(Some(b.position) == self.marker && b.id == 1 && b.stacks == 5);
+                self.reached |= b.reachable;
+            }
         }
         self.just_hit =
             s.life.generation == 1 && !w.dead() && w.hp < prior && actors.hand_visible();
@@ -132,14 +146,15 @@ impl Trace {
         let a = &self.scene.actors;
         ensure!(a.hand_visible() && a.held_item() == Some(Key::Item("exa:crowbar")));
         ensure!(a.particle_count() == 0 && a.gesture().is_none());
-        ensure!(self.scene.projection().remains().len() == 1);
-        eprintln!("Injury borders cleared, successor recaptured a fresh crowbar, one public bag");
+        eprintln!("Injury borders cleared, successor recaptured a fresh crowbar");
         Ok(())
     }
 
     pub(super) fn check_pickup(&self) -> Result<()> {
         ensure!(
-            self.scene.projection().published() && self.scene.projection().remains().is_empty()
+            self.reached
+                && self.scene.projection().published()
+                && self.scene.projection().remains().is_empty()
         );
         Ok(())
     }

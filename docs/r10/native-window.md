@@ -4,7 +4,7 @@
 
 `replay_pair --native-window 新标识` 在独立非输入桌面运行一次[原生客户端](../../native-desktop/README.md)的离线漫游。玩家当前桌面上看不到窗口。它不会开服、连接网络、操作桌面鼠标或注入系统按键。用输出目录中的两张 PNG 和事件记录查看结果。验收版仅接受隔离启动，不用于日常游玩或发布。
 
-[实窗切换画质](native-quality.md#实窗切换画质)在离线场景中核对设置及逐帧渲染结果。要检查无参数启动、中文输入、设置保存和按钮退出，请用[菜单实窗验收](native-menu.md)。本机单人服分别验收[生存与聊天](native-world.md)、[工业沙盒](native-industry.md)、[供水供电](native-utility.md)、[建站](native-station.md)和[投产](native-operation.md)。另有[远景实窗](native-horizon.md#远景实窗)，验收时单独优化本机服包。以上模式共用构建绑定与守卫，每轮按相应的编号规则使用新标识。另有[双窗口地面拾取](native-drops.md)，须新增独立服构建回执和一次性测试世界。
+[实窗切换画质](native-quality.md#实窗切换画质)在离线场景中核对设置及逐帧渲染结果。要检查无参数启动、中文输入、设置保存和按钮退出，请用[菜单实窗验收](native-menu.md)。本机单人服分别验收[生存与聊天](native-world.md)、[死亡与继任](native-life.md)、[工业沙盒](native-industry.md)、[供水供电](native-utility.md)、[建站](native-station.md)和[投产](native-operation.md)。另有[远景实窗](native-horizon.md#远景实窗)，验收时单独优化本机服包。以上模式共用构建绑定与守卫，每轮按相应的编号规则使用新标识。另有[双窗口地面拾取](native-drops.md)，须新增独立服构建回执和一次性测试世界。
 
 ## 复跑
 

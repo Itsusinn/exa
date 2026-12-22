@@ -146,7 +146,7 @@ impl Check {
                 && f.size == [1280, 800]
                 && w.inner_size() == PhysicalSize::new(1280, 800)
         );
-        let draws = ui.quality.context("Missing world encoding")?;
+        let draws = ui.draws.context("Missing world encoding")?;
         let png = d.shot();
         ensure!(png.is_some() == f.saved && f.saved == f.rgba_sha256.is_some());
         let q = c.ui.file.values.quality();

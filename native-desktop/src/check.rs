@@ -2,6 +2,7 @@
 pub(crate) mod drops;
 pub(crate) mod horizon;
 pub(crate) mod industry;
+mod life;
 pub(crate) mod menu;
 pub(crate) mod quality;
 pub(crate) mod station;
@@ -55,6 +56,7 @@ pub struct Check {
     operation: Option<station::operation::Driver>,
     drops: Option<drops::Driver>,
     horizon: Option<horizon::Driver>,
+    life: Option<life::Driver>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -69,13 +71,18 @@ enum Profile {
     Operation,
     Drops,
     Horizon,
+    Life,
 }
 
 fn launch_profile(
-    modes: [Option<&std::ffi::OsStr>; 9],
+    modes: [Option<&std::ffi::OsStr>; 10],
     args: &[std::ffi::OsString],
 ) -> Result<Profile> {
-    let [menu, world, industry, utility, station, operation, drops, horizon, quality] = modes;
+    let [menu, world, industry, utility, station, operation, drops, horizon, quality, life] = modes;
+    if let Some(value) = life {
+        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
+        return Ok(Profile::Life);
+    }
     if let Some(value) = quality {
         ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
         return Ok(Profile::Quality);
@@ -108,12 +115,13 @@ fn station_is_exclusive() {
         (6, Profile::Drops),
         (7, Profile::Horizon),
         (8, Profile::Quality),
+        (9, Profile::Life),
     ] {
-        let mut only = [None; 9];
+        let mut only = [None; 10];
         only[slot] = one;
         assert_eq!(launch_profile(only, &[]).unwrap(), profile);
         assert!(launch_profile(only, &["--demo".into()]).is_err());
-        for i in 0..9 {
+        for i in 0..10 {
             let mut mixed = only;
             mixed[i] = if i == slot { Some("0".as_ref()) } else { one };
             assert!(launch_profile(mixed, &[]).is_err());
@@ -197,9 +205,13 @@ impl Check {
                 env::var_os("EXA_R10_NATIVE_DROPS").as_deref(),
                 env::var_os("EXA_R10_NATIVE_HORIZON").as_deref(),
                 env::var_os("EXA_R10_NATIVE_QUALITY").as_deref(),
+                env::var_os("EXA_R10_NATIVE_LIFE").as_deref(),
             ],
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
+        let life = (mode == Profile::Life)
+            .then(|| life::Driver::open(Path::new(&path)))
+            .transpose()?;
         let horizon = (mode == Profile::Horizon)
             .then(|| horizon::Driver::open(Path::new(&path)))
             .transpose()?;
@@ -233,7 +245,8 @@ impl Check {
             .transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
         let seconds = match mode {
-            Profile::Horizon
+            Profile::Life
+            | Profile::Horizon
             | Profile::Industry
             | Profile::Utility
             | Profile::Station
@@ -255,6 +268,7 @@ impl Check {
             operation,
             drops,
             horizon,
+            life,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
@@ -263,6 +277,9 @@ impl Check {
     pub fn startup(&self) -> Result<Startup> {
         if let Some(driver) = &self.quality {
             return Ok(driver.startup.clone());
+        }
+        if let Some(d) = &self.life {
+            return Ok(d.startup.clone());
         }
         if let Some(h) = &self.horizon {
             return Ok(h.startup.clone());
@@ -343,6 +360,9 @@ impl Check {
         if let Some(h) = &mut self.horizon {
             h.account(row.len())?;
         }
+        if let Some(d) = &mut self.life {
+            d.account(row.len())?;
+        }
         if let Some(world) = &mut self.world {
             world.account(row.len())?;
         }
@@ -370,6 +390,7 @@ impl Check {
         let name = match &self.menu {
             None if self.quality.is_some() => self.quality.as_ref()?.shot()?,
             Some(menu) => menu.shot(size)?,
+            None if self.life.is_some() => self.life.as_ref()?.shot?,
             None if self.horizon.is_some() => self.horizon.as_ref()?.shot?,
             None if self.drops.is_some() => self.drops.as_ref()?.shot()?,
             None if self.operation.is_some() => self.operation.as_ref()?.shot()?,
@@ -495,6 +516,9 @@ impl Check {
             q.report(&self.out, controls, &mut report)?;
         }
         self.world_report(controls, &mut report)?;
+        if let Some(d) = &mut self.life {
+            d.report(controls, &mut report)?;
+        }
         if let Some(h) = &mut self.horizon {
             h.report(controls, &mut report)?;
         }

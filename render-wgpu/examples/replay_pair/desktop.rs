@@ -20,6 +20,8 @@ pub(super) mod drops;
 mod horizon;
 #[path = "desktop/industry.rs"]
 mod industry;
+#[path = "desktop/life.rs"]
+mod life;
 #[cfg(test)]
 #[path = "desktop/materials.rs"]
 mod materials;
@@ -48,6 +50,7 @@ pub(super) enum Mode {
     World,
     Industry,
     Horizon,
+    Life,
     Utility,
     Station,
     Operation,
@@ -113,6 +116,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
         Mode::World => world::PROFILE,
         Mode::Industry => industry::PROFILE,
         Mode::Horizon => horizon::PROFILE,
+        Mode::Life => life::PROFILE,
         Mode::Utility => utility::PROFILE,
         Mode::Station => station::PROFILE,
         Mode::Operation => operation::PROFILE,
@@ -174,6 +178,8 @@ fn child_environment(
         vars.insert("EXA_R10_NATIVE_MENU", "1".to_owned());
     } else if mode == Mode::World {
         vars.insert("EXA_R10_NATIVE_WORLD", "1".to_owned());
+    } else if mode == Mode::Life {
+        vars.insert("EXA_R10_NATIVE_LIFE", "1".to_owned());
     } else if mode == Mode::Horizon {
         vars.insert("EXA_R10_NATIVE_HORIZON", "1".to_owned());
     } else if mode == Mode::Industry {
@@ -207,6 +213,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         mode,
         Mode::Quality
             | Mode::Horizon
+            | Mode::Life
             | Mode::Industry
             | Mode::Utility
             | Mode::Station
@@ -254,6 +261,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         Mode::Menu => ("native-menu", menu::PROFILE, &[exe]),
         Mode::World => ("native-world", world::PROFILE, &[exe]),
         Mode::Horizon => ("native-horizon", horizon::PROFILE, &[exe]),
+        Mode::Life => ("native-life", life::PROFILE, &[exe]),
         Mode::Industry => ("native-industry", industry::PROFILE, &[exe]),
         Mode::Utility => ("native-utility", utility::PROFILE, &[exe]),
         Mode::Station => ("native-station", station::PROFILE, &[exe]),
@@ -275,6 +283,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
                 Mode::Menu => menu::verify(&dir, &mut report),
                 Mode::World => world::verify(&dir, &mut report),
                 Mode::Horizon => horizon::verify(&dir, &mut report),
+                Mode::Life => life::verify(&dir, &mut report),
                 Mode::Industry => industry::verify(&dir, &mut report),
                 Mode::Utility => utility::verify(
                     &dir,

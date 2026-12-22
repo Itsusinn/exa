@@ -197,8 +197,13 @@ impl Batch {
                 json!({"virtual":"hover","target":target,"pixel":[x,y]})
             }
             Self::Down(target, pixel) => {
-                let view = target == "视角";
-                ensure!(capture == Capture::Free && view == (panel == Panel::None));
+                let life = std::env::var_os("EXA_R10_NATIVE_LIFE").is_some();
+                let view = target == if life { "view" } else { "视角" };
+                let death = life
+                    && c.game.frame().world.dead()
+                    && consumed
+                    && matches!(target, "successor" | "home");
+                ensure!(capture == Capture::Free && (view || death) == (panel == Panel::None));
                 ensure!(!view || !consumed);
                 let press = mouse(MouseButton::Left, ElementState::Pressed);
                 c.sync_ui(&NoPointer);

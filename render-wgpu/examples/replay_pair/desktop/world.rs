@@ -13,7 +13,7 @@ use std::{
 mod authority;
 #[path = "world/files.rs"]
 mod files;
-pub(super) use files::{horizon_files, industry_files};
+pub(super) use files::{horizon_files, industry_files, life_files};
 #[path = "world/images.rs"]
 mod images;
 #[path = "world/route.rs"]

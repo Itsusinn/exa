@@ -138,7 +138,7 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
 }
 
 pub(in crate::check) struct Guard {
-    horizon: bool,
+    alternate: Option<&'static str>,
     industry: bool,
     utility: bool,
     station: Option<Station>,
@@ -150,27 +150,31 @@ pub(in crate::check) struct Guard {
 
 impl Guard {
     pub fn open(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, None, false)
+        Self::open_mode(out, false, false, None, None)
     }
 
     pub fn open_industry(out: &Path) -> Result<Self> {
-        Self::open_mode(out, true, false, None, false)
+        Self::open_mode(out, true, false, None, None)
     }
 
     pub fn open_horizon(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, None, true)
+        Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_HORIZON"))
+    }
+
+    pub fn open_life(out: &Path) -> Result<Self> {
+        Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_LIFE"))
     }
 
     pub fn open_utility(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, true, None, false)
+        Self::open_mode(out, false, true, None, None)
     }
 
     pub fn open_station(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, Some(Station::Construction), false)
+        Self::open_mode(out, false, false, Some(Station::Construction), None)
     }
 
     pub fn open_operation(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, Some(Station::Operation), false)
+        Self::open_mode(out, false, false, Some(Station::Operation), None)
     }
 
     fn open_mode(
@@ -178,7 +182,7 @@ impl Guard {
         industry: bool,
         utility: bool,
         station: Option<Station>,
-        horizon: bool,
+        alternate: Option<&'static str>,
     ) -> Result<Self> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let target = repo.join("target");
@@ -196,9 +200,8 @@ impl Guard {
         );
         for (key, _) in env::vars_os() {
             ensure!(
-                key.to_str().is_some_and(|k| if horizon {
-                    k == "EXA_R10_NATIVE_HORIZON"
-                        || k != "EXA_R10_NATIVE_WORLD" && allowed(k, false, false)
+                key.to_str().is_some_and(|k| if let Some(flag) = alternate {
+                    k == flag || k != "EXA_R10_NATIVE_WORLD" && allowed(k, false, false)
                 } else if let Some(mode) = station {
                     mode.allowed(k)
                 } else {
@@ -211,7 +214,7 @@ impl Guard {
         ensure!(root.is_absolute() && env::var_os("WINDIR").as_deref() == Some(root.as_os_str()));
         ensure!(local(&root)?.is_dir());
         let mut guard = Self {
-            horizon,
+            alternate,
             industry,
             utility,
             station,
@@ -241,7 +244,10 @@ impl Guard {
     pub fn startup(&self) -> Result<Startup> {
         let start = menu::startup(&self.user)?;
         ensure!(
-            start.paths.world(!self.industry && !self.horizon) == self.user.join("world3d.bin")
+            start
+                .paths
+                .world(!self.industry && self.alternate != Some("EXA_R10_NATIVE_HORIZON"))
+                == self.user.join("world3d.bin")
         );
         Ok(start)
     }
@@ -293,9 +299,9 @@ impl Guard {
                 Err(error) => return Err(error.into()),
             }
         }
-        let (required, forbidden) = if self.horizon {
+        let (required, forbidden) = if let Some(flag) = self.alternate {
             ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
-            ("EXA_R10_NATIVE_HORIZON", "EXA_R10_NATIVE_WORLD")
+            (flag, "EXA_R10_NATIVE_WORLD")
         } else if let Some(mode) = self.station {
             ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
             (mode.flag(), "EXA_R10_NATIVE_WORLD")
@@ -360,7 +366,7 @@ impl Guard {
             .open(self.user.join("world3d.bin.lock"))?;
         lock.try_lock()
             .context("World still locked after shutdown")?;
-        let _identity_lock = if self.horizon {
+        let _identity_lock = if self.alternate.is_some() {
             let file = fs::File::options()
                 .write(true)
                 .open(self.user.join("client.uuid.lock"))?;
