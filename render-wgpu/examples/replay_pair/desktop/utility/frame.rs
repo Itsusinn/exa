@@ -107,7 +107,10 @@ impl State {
         ] {
             ensure!(u.get(key).is_some());
         }
-        ensure!(u["details"] == layout["boxes"].get("收起详情").is_some());
+        ensure!(
+            u["details"] == layout["boxes"].get("收起详情").is_some(),
+            "Detail toggle disagrees with panel state"
+        );
         ensure!(u["ticket_same"].is_boolean());
         let dpi = f["dpi"].as_f64().context("DPI")?;
         ensure!(dpi > 0. && *self.dpi.get_or_insert(dpi) == dpi);

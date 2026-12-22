@@ -170,7 +170,8 @@ impl Run {
             h.power
                 .contains("相邻电缆 2 段，同网可见 1 台发电机，开启且有燃料 1 台")
                 && h.water.is_none()
-                && h.server_status.is_none()
+                && h.server_status.is_none(),
+            "Powered cable hint mismatch"
         );
         layout.hints(None, Some(&h.power))?;
         self.right();

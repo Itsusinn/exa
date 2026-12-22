@@ -745,7 +745,8 @@ fn timeline(w: &VoxelWorld, events: &[Observation]) -> Result<()> {
                     && status(8) == "净水中"
                     && d[&2]["reading"]["flow_m3_s"]
                         .as_f64()
-                        .is_some_and(|q| q > 0.)
+                        .is_some_and(|q| q > 0.),
+                "Expected active intake, purification and positive flow"
             );
             ensure!(e.right_l > 1. && e.stock >= 4);
         }
@@ -756,7 +757,8 @@ fn timeline(w: &VoxelWorld, events: &[Observation]) -> Result<()> {
                         || id == 8
                             && s == GeneratorOff
                             && e.stock == 64
-                            && status(id).contains("库存已满")
+                            && status(id).contains("库存已满"),
+                    "Expected power shortage or full purifier inventory"
                 );
             }
         }

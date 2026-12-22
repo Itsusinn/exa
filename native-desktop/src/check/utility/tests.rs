@@ -70,7 +70,10 @@ fn production_menu_stops_before_survival_launch() -> Result<()> {
             let layout = Layout::inspect(&out, panel, false, true);
             let action = route.action(&start, out.action.as_ref(), "None", panel)?;
             if out.action.is_some() {
-                ensure!(action == "StartSurvival" && clicks == ["单人游戏", "生存世界"]);
+                ensure!(
+                    action == "StartSurvival" && clicks == ["单人游戏", "生存世界"],
+                    "Survival entry click sequence mismatch"
+                );
                 intercepted = true;
                 break;
             }

@@ -71,7 +71,10 @@ fn centre(hit: &Value, target: &str, job: usize) -> Result<[f64; 2]> {
         _ => target,
     };
     ensure!(text.starts_with(expected));
-    ensure!(target != "recipe" || text.ends_with("  ·  可准备"));
+    ensure!(
+        target != "recipe" || text.ends_with("  ·  可准备"),
+        "Recipe is not ready to prepare"
+    );
     Ok([(x + u) * 0.5, (y + v) * 0.5])
 }
 

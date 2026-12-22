@@ -111,7 +111,10 @@ fn actual_menu_clicks_stop_before_launch() -> Result<()> {
             let Action::Start(actual) = action else {
                 anyhow::bail!("unexpected menu action")
             };
-            ensure!(route.stage == Stage::Enter && up == Some("生存世界"));
+            ensure!(
+                route.stage == Stage::Enter && up == Some("生存世界"),
+                "Survival entry was not released"
+            );
             ensure!(actual.launch.mode == exa_native_client::settings::Mode::Survival);
             ensure!(!c.game.frame().local_running && !c.game.frame().connected);
             ensure!(std::fs::read_dir(&root)?.count() == 0);
@@ -119,7 +122,10 @@ fn actual_menu_clicks_stop_before_launch() -> Result<()> {
         }
         ensure!(!c.finish_ui(out, true, None, &NoPointer));
         if up.is_some() {
-            ensure!(up == Some("单人游戏"));
+            ensure!(
+                up == Some("单人游戏"),
+                "Single player entry was not released"
+            );
             continue;
         }
         let hit = layout::label(route.stage, 0, &c.game)?.and_then(|s| l.find(&s));

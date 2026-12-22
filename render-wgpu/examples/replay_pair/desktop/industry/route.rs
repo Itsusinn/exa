@@ -175,7 +175,7 @@ impl Review<'_> {
 
     fn stop(&mut self) -> Result<()> {
         self.show("Home")?;
-        ensure!(self.has("游戏菜单"));
+        ensure!(self.has("游戏菜单"), "Pause menu missing on exit");
         self.click("返回主菜单", "Stop", "Disconnect", "Busy")?;
         self.book.stopped = self.book.last.take();
         loop {

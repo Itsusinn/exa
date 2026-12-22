@@ -56,7 +56,10 @@ fn both(visitor: &mut Run, driver: &mut Run, phase: &str) -> Result<u64> {
         "Unexpected public fields at {phase}"
     );
     driver.verify_privacy()?;
-    ensure!(driver.frame()?.has("河谷声望 0"));
+    ensure!(
+        driver.frame()?.has("河谷声望 0"),
+        "Expected zero initial valley reputation"
+    );
     eprintln!(
         "Both sessions saw {phase} until {deadline}, no holder identity or private rows disclosed"
     );
@@ -99,7 +102,10 @@ fn claim(visitor: &mut Run, driver: &mut Run) -> Result<()> {
     ensure!((14400..17100).contains(&until));
     visitor.click_request(Channel::Page, 1, "刷新首页", true)?;
     let ui = visitor.frame()?;
-    ensure!(ui.has("共 1 项") && ui.has("饮用水 × 2") && ui.hit("交付物资").is_some());
+    ensure!(
+        ui.has("共 1 项") && ui.has("饮用水 × 2") && ui.hit("交付物资").is_some(),
+        "Delivery requirements or action missing"
+    );
     ensure!(matches!(visitor.receipt(resident), Status::Completed(3, _)));
     let o = visitor.c.game.frame().world.online().unwrap();
     let p = o.private().unwrap();
@@ -126,7 +132,10 @@ fn claim(visitor: &mut Run, driver: &mut Run) -> Result<()> {
     let ready = both(visitor, driver, "Waiting")?;
     ensure!(ready >= until - 14400 + 900 && ready < 3600);
     let ui = visitor.frame()?;
-    ensure!(ui.has("共 0 项") && ui.has("河谷声望 1") && ui.hit("交付物资").is_none());
+    ensure!(
+        ui.has("共 0 项") && ui.has("河谷声望 1") && ui.hit("交付物资").is_none(),
+        "Completed delivery still actionable or reputation mismatch"
+    );
     ensure!(matches!(
         visitor.receipt(Channel::Page),
         Status::Completed(1, _)
@@ -193,7 +202,7 @@ fn drive(driver: &mut Run, visitor: &mut Run) -> Result<()> {
     })?;
     driver.tap(Key::Escape)?;
     driver.capture()?;
-    ensure!(driver.frame()?.has("驾驶中"));
+    ensure!(driver.frame()?.has("驾驶中"), "Driving indicator missing");
     let ack = driver.c.game.frame().world.last_ack();
     driver.forward(0., 14)?;
     for _ in 0..36 {
@@ -293,7 +302,8 @@ fn reconnect(visitor: &mut Run, driver: &mut Run) -> Result<()> {
         ui.has("河谷声望 1")
             && p.scores.valley_aid == 1
             && p.tracking.total == 0
-            && p.tracking.request_id == 0
+            && p.tracking.request_id == 0,
+        "Saved delivery reputation or tracking mismatch"
     );
     ensure!(p.receipt.is_none() && p.vehicle_result.is_none() && p.selection.is_none());
     for channel in [Channel::Vehicle, Channel::Resident, Channel::Page] {

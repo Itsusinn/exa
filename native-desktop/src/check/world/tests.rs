@@ -58,7 +58,10 @@ fn click_production_menu_but_stop_before_any_launch() -> Result<()> {
             let action = route.action(&start, output.action.as_ref(), false)?;
             if output.action.is_some() {
                 ensure!(action == "StartSurvival");
-                ensure!(clicks == ["单人游戏", "生存世界"]);
+                ensure!(
+                    clicks == ["单人游戏", "生存世界"],
+                    "Survival menu click sequence mismatch"
+                );
                 break;
             }
             ensure!(!c.finish_ui(output, true, None, &NoPointer));

@@ -155,11 +155,14 @@ impl Route {
                 (Look(Single), Some(Batch::Focus))
             }
             Look(Survival) => {
-                ensure!(l.matches(Panel::SinglePlayer) && page.focus == Some("沙盒世界"));
+                ensure!(
+                    l.matches(Panel::SinglePlayer) && page.focus == Some("沙盒世界"),
+                    "Expected initial sandbox focus"
+                );
                 (Navigate, Some(Batch::Key(Key::Tab)))
             }
             Navigate => {
-                ensure!(page.focus == Some("生存世界"));
+                ensure!(page.focus == Some("生存世界"), "Expected survival focus");
                 down(Survival)?
             }
             Look(target) => {
@@ -261,7 +264,10 @@ impl Route {
                 (Holding, Some(Batch::HoldW))
             }
             Holding => {
-                ensure!(l.matches(Panel::Journal) && l.has("河谷w"));
+                ensure!(
+                    l.matches(Panel::Journal) && l.has("河谷w"),
+                    "Journal draft mismatch"
+                );
                 if sample()?.tick <= self.since {
                     return Ok(None);
                 }

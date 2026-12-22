@@ -253,11 +253,14 @@ impl Route {
             _ => None,
         };
         ensure!(g.inspection_target().map(|t| t.id) == expected);
-        ensure!(if expected.is_some() {
-            l.panel == Panel::Inspection && l.has("设备检查")
-        } else {
-            l.panel == Panel::None && g.capture() == Cursor::Captured
-        });
+        ensure!(
+            if expected.is_some() {
+                l.panel == Panel::Inspection && l.has("设备检查")
+            } else {
+                l.panel == Panel::None && g.capture() == Cursor::Captured
+            },
+            "Inspection title or capture state mismatch"
+        );
         let w = g.frame().world;
         let faces = &l.upload.faces;
         ensure!(faces.len() == w.terrain.equipment.len());

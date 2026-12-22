@@ -71,10 +71,13 @@ fn only_one_enter_between_mouse_adjustment_and_claim() -> Result<()> {
         .action(&start, None, "Inspection", Panel::Inspection)
         .is_err());
     let three = portions(3);
-    ensure!(matches!(
-        step(&mut r, &three, produced())?,
-        Some(Batch::Hover("整批领取 3 份饮用水", _))
-    ));
+    ensure!(
+        matches!(
+            step(&mut r, &three, produced())?,
+            Some(Batch::Hover("整批领取 3 份饮用水", _))
+        ),
+        "Three-portion claim hover missing"
+    );
     ensure!(r.request() == 0 && r.book.requests == 3 && r.saved == 6);
     ensure!(matches!(
         step(&mut r, &three, produced())?,

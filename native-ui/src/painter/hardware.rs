@@ -194,7 +194,10 @@ fn menu(probe: &mut Probe, ctx: &Context) -> Result<()> {
             format,
         )?;
         ensure!(output.action.is_none() && output.full.pixels_per_point == dpi);
-        ensure!(ctx.fonts_mut(|f| f.has_glyphs(&theme::display(18.), "单人游戏")));
+        ensure!(
+            ctx.fonts_mut(|f| f.has_glyphs(&theme::display(18.), "单人游戏")),
+            "Missing glyphs for the single player label"
+        );
         let rect = rect.context("single-player label missing")?;
         let mut ink = 0;
         let mut background = 0;

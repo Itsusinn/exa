@@ -109,7 +109,10 @@ fn production_menu_stops_before_sandbox_launch() -> Result<()> {
             let layout = Layout::inspect(&out, panel, false, true);
             let action = route.action(&start, out.action.as_ref(), "None", panel)?;
             if out.action.is_some() {
-                ensure!(action == "StartSandbox" && clicks == ["单人游戏", "沙盒世界"]);
+                ensure!(
+                    action == "StartSandbox" && clicks == ["单人游戏", "沙盒世界"],
+                    "Sandbox entry click sequence mismatch"
+                );
                 intercepted = true;
                 break;
             }

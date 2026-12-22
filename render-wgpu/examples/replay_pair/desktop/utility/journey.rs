@@ -143,7 +143,10 @@ impl Review<'_> {
     }
 
     fn read_details(&mut self) -> Result<()> {
-        ensure!(self.has("收起详情") && self.ticket.is_some());
+        ensure!(
+            self.has("收起详情") && self.ticket.is_some(),
+            "Expected expanded details with a pending ticket"
+        );
         let scroll = !self.has("moles") || !self.has("energy");
         if scroll {
             self.key("PageDown")?;
@@ -160,15 +163,21 @@ impl Review<'_> {
             self.show("Confirm")?;
             panel::confirmation(&self.f, self.sample()?)?;
         }
-        ensure!(self.f["utility"]["ticket_same"] == true && self.has("确认排空"));
+        ensure!(
+            self.f["utility"]["ticket_same"] == true && self.has("确认排空"),
+            "Drain confirmation lost its ticket"
+        );
         Ok(())
     }
 
     pub(super) fn run_station(&mut self) -> Result<()> {
         self.inspect(1, "Wood")?;
-        ensure!(self.has("燃料余量　0 J"));
+        ensure!(self.has("燃料余量　0 J"), "Fuel was not discarded");
         self.press("第 1 格", "Coal")?;
-        ensure!(self.f["utility"]["selected"] == 1 && self.has("装入第 1 格 × 1"));
+        ensure!(
+            self.f["utility"]["selected"] == 1 && self.has("装入第 1 格 × 1"),
+            "Fuel slot did not reset after reopening"
+        );
         self.press("第 12 格", "Fuel")?;
         ensure!(self.f["utility"]["selected"] == 12);
         self.shot(1)?;
@@ -205,7 +214,10 @@ impl Review<'_> {
         self.press("弃置燃料…", "Discard")?;
         self.shot(7)?;
         self.click("确认弃置", "Discarded")?;
-        ensure!(self.has("燃料余量　0 J"));
+        ensure!(
+            self.has("燃料余量　0 J"),
+            "Expected zero fuel after reopening"
+        );
         self.inspect(4, "Discarded")?;
         self.press("排空原水…", "DrainFirst")?;
         self.press("取消", "DrainCancel")?;
@@ -223,7 +235,7 @@ impl Review<'_> {
         self.capture("Pause")?;
         self.key("Escape")?;
         self.show("Home")?;
-        ensure!(self.has("游戏菜单"));
+        ensure!(self.has("游戏菜单"), "Pause menu missing");
         self.click("返回主菜单", "Stop")?;
         loop {
             self.show("Stop")?;

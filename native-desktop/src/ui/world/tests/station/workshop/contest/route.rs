@@ -150,7 +150,10 @@ pub(super) fn play(r: &mut Run, index: usize, user: &Path, other: &Path) -> Resu
     r.choose("返回车辆", None)?;
     r.click_request(Channel::Vehicle, 3, "检查车辆", true)?;
     cargo(r, false)?;
-    ensure!(r.frame()?.hit("货箱 0/9").is_some());
+    ensure!(
+        r.frame()?.hit("货箱 0/9").is_some(),
+        "Expected empty cargo hold"
+    );
     eprintln!(
         "Reinspection #3 confirmed empty cargo, bag revision {}",
         inv.revision

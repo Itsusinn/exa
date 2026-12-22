@@ -301,7 +301,10 @@ impl Route {
                     Ok(Some(Batch::Down(name, pixel)))
                 }
                 Click::Down(name) => {
-                    ensure!((page.capture == Capture::Captured) == (name == "视角"));
+                    ensure!(
+                        (page.capture == Capture::Captured) == (name == "视角"),
+                        "View capture state does not match the click target"
+                    );
                     self.click = Some(Click::Up(name));
                     Ok(Some(Batch::Up(name)))
                 }
@@ -435,7 +438,10 @@ impl Route {
                 }
             }
             Diameter => {
-                ensure!(l.panel == Panel::Build && l.has("建造规格"));
+                ensure!(
+                    l.panel == Panel::Build && l.has("建造规格"),
+                    "Build specification panel missing"
+                );
                 self.click(l, "直径+", Height)
             }
             Height => self.click(l, "高度+", Spec),
@@ -546,7 +552,10 @@ impl Route {
                     pump.started(self.pump.context("Missing original pump")?)
                         && a.inspecting == Some(pump.id)
                 );
-                ensure!(l.has("confirmed") && l.has("停止泵"));
+                ensure!(
+                    l.has("confirmed") && l.has("停止泵"),
+                    "Pump start confirmation or stop control missing"
+                );
                 if !self.snapshot(6, frame)? {
                     return Ok(None);
                 }
@@ -604,7 +613,10 @@ impl Route {
                 self.next(CaptureTower, key(Key::Escape))
             }
             Applied => {
-                ensure!(l.panel == Panel::Build && l.has("tower") && l.has("导入塔体设计"));
+                ensure!(
+                    l.panel == Panel::Build && l.has("tower") && l.has("导入塔体设计"),
+                    "Tower design import control missing"
+                );
                 ensure!(s()?.column == self.design);
                 if !self.snapshot(8, frame)? {
                     return Ok(None);
@@ -623,14 +635,20 @@ impl Route {
                     ensure!(d.readable());
                     return self.next(Pause, key(Key::Escape));
                 }
-                ensure!(l.panel == Panel::Pause && l.has("游戏菜单") && d.readable());
+                ensure!(
+                    l.panel == Panel::Pause && l.has("游戏菜单") && d.readable(),
+                    "Pause menu or instrument readings missing"
+                );
                 if !self.snapshot(9, frame)? {
                     return Ok(None);
                 }
                 self.click(l, "设置", Settings)
             }
             Settings => {
-                ensure!(l.panel == Panel::Settings && l.has("设置") && d.readable());
+                ensure!(
+                    l.panel == Panel::Settings && l.has("设置") && d.readable(),
+                    "Settings panel or background instrument readings missing"
+                );
                 if !self.snapshot(10, frame)? {
                     return Ok(None);
                 }
@@ -640,7 +658,10 @@ impl Route {
                 if l.panel == Panel::Settings && page.after == Panel::Pause {
                     return Ok(None);
                 }
-                ensure!(l.panel == Panel::Pause && l.has("游戏菜单"));
+                ensure!(
+                    l.panel == Panel::Pause && l.has("游戏菜单"),
+                    "Pause menu did not reopen"
+                );
                 self.click(l, "返回主菜单", Stop)
             }
             Stop => {

@@ -161,7 +161,7 @@ impl Route {
             Home | River | Small => {
                 ensure!(page == Main && layout.home_labels == 4);
                 if self.stage != Small {
-                    ensure!(label == Some("单人游戏"));
+                    ensure!(label == Some("单人游戏"), "Expected focus on single player");
                 }
                 if !saved {
                     self.stable.get_or_insert(seconds);
@@ -181,9 +181,15 @@ impl Route {
             OpenSingle if page == SinglePlayer => (Single, None),
             Single | Multi | Settings => {
                 match self.stage {
-                    Single => ensure!(state == (SinglePlayer, Some("沙盒世界"))),
+                    Single => ensure!(
+                        state == (SinglePlayer, Some("沙盒世界")),
+                        "Expected sandbox selection"
+                    ),
                     Multi => {
-                        ensure!(state == (Multiplayer, Some("玩家名称")));
+                        ensure!(
+                            state == (Multiplayer, Some("玩家名称")),
+                            "Expected player name focus"
+                        );
                         ensure!(
                             layout.committed && !layout.preedit,
                             "Expected one player name submission"

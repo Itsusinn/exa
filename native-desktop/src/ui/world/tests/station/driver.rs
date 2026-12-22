@@ -411,9 +411,12 @@ fn stale_missing_and_partially_clipped_text_fail() -> Result<()> {
     layout.hints(Some(water), Some(power))?;
     ensure!(layout.hints(None, Some(power)).is_err());
     ensure!(layout.hints(None, None).is_err());
-    ensure!(layout
-        .hints(Some(water), Some(&power.replace("1 段", "2 段")))
-        .is_err());
+    ensure!(
+        layout
+            .hints(Some(water), Some(&power.replace("1 段", "2 段")))
+            .is_err(),
+        "Accepted an incorrect cable count"
+    );
     ensure!(layout.hit(power).is_some());
     let row = full.shapes.iter_mut().find(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == power && t.galley.rows.len() > 1)).context("Expected multiline text")?;
     row.clip_rect.max.y = 120.;

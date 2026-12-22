@@ -79,7 +79,10 @@ fn verify(hz: u32, wait: bool) -> Result<()> {
             continue;
         }
         if i == 2 {
-            ensure!(!l.has("moles") && !l.has("energy") && l.has("确认排空"));
+            ensure!(
+                !l.has("moles") && !l.has("energy") && l.has("确认排空"),
+                "Expected drain confirmation before scrolling"
+            );
             jump = Some(step);
             continue;
         }

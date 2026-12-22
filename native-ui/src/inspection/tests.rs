@@ -665,7 +665,11 @@ fn editing_owns_text_and_tab_returns_to_buttons() {
     assert!(page.intent(&close));
     let out = render(&mut page, vec![]);
     assert_eq!(out.ui, Some(controller::Ui::default()));
-    assert_eq!(page.number.as_deref(), Some("25"), "呈现前不能丢弃数字草稿");
+    assert_eq!(
+        page.number.as_deref(),
+        Some("25"),
+        "Numeric draft discarded before presentation"
+    );
     page.discard_unpresented();
     let tab = fixture_key(target.scope, Key::Tab, false);
     assert!(page.intent(&tab));

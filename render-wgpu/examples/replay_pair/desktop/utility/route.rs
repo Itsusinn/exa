@@ -117,7 +117,8 @@ impl<'a> Review<'a> {
                         == format!(
                             "精确损耗　{} mol 原水，内能 {} J。",
                             balance.moles, balance.energy
-                        )
+                        ),
+                    "Drain amounts do not match the route balance"
                 );
             }
         } else if !u["confirmation"].is_null() {
@@ -237,7 +238,10 @@ impl<'a> Review<'a> {
                 self.show(stage)?;
                 let s = self.sample()?;
                 if !self.book.waiting(s.tick, n)? {
-                    ensure!(s.balance.step()? == n && self.has(&format!("上次本人请求 #{n}")));
+                    ensure!(
+                        s.balance.step()? == n && self.has(&format!("上次本人请求 #{n}")),
+                        "Missing utility receipt #{n} or incorrect ledger step"
+                    );
                     break;
                 }
             }

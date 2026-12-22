@@ -76,7 +76,10 @@ fn registry_sheet_has_distinct_designs_and_open_vehicle_silhouettes() {
             let visible = colors.iter().filter(|c| c.a() > 127).count();
             assert!(visible > side * side * 12 / 100, "{id} {side} {visible}");
             for (other, previous) in &seen {
-                assert_ne!(&colors, previous, "{side} {id} 与 {other} 同图");
+                assert_ne!(
+                    &colors, previous,
+                    "Icons {id} and {other} match at size {side}"
+                );
                 if id.starts_with("exa:vehicle/") || other.starts_with("exa:vehicle/") {
                     assert!(
                         colors.iter().zip(previous).any(|(a, b)| a.a() != b.a()),

@@ -24,7 +24,8 @@ pub(super) fn confirmation(frame: &Value, sample: &Sample) -> Result<String> {
                     == format!(
                         "精确损耗　{} mol 原水，内能 {} J。",
                         sample.balance.moles, sample.balance.energy
-                    )
+                    ),
+                "Drain amounts do not match the sample"
             );
             "排空常压罐 #4 将损失全部原水（约 0.25 L），不会获得饮用水。\n物质的量约 13.877 mol，内能约 20900 J。".to_owned()
         }
@@ -140,7 +141,10 @@ pub(super) fn claim_amount(frame: &Value, expected: u64) -> Result<()> {
         .filter(|label| label.starts_with("整批领取"));
     if let Some(label) = buttons.next() {
         ensure!(buttons.next().is_none() && amount.as_u64() == Some(expected));
-        ensure!(label == &format!("整批领取 {expected} 份饮用水"));
+        ensure!(
+            label == &format!("整批领取 {expected} 份饮用水"),
+            "Claim label does not match {expected} portions"
+        );
         center(layout, label)?;
     } else {
         ensure!(frame["stage"] == "MaxPage" && amount.is_null());
@@ -149,9 +153,12 @@ pub(super) fn claim_amount(frame: &Value, expected: u64) -> Result<()> {
 }
 
 pub(super) fn quantity(frame: &Value, expected: u64) -> Result<()> {
-    ensure!(!frame["authority"]["devices"][2]["reading"]["status"]
-        .as_str()
-        .is_some_and(|s| s.contains("供电不足")));
+    ensure!(
+        !frame["authority"]["devices"][2]["reading"]["status"]
+            .as_str()
+            .is_some_and(|s| s.contains("供电不足")),
+        "Unexpected power shortage"
+    );
     let u = &frame["utility"];
     ensure!(u["inspection"] == 3 && u["target"] == 3 && u["confirmation"].is_null());
     ensure!(frame["capture"] == "Free" && frame["focused"] == true);
@@ -163,9 +170,12 @@ pub(super) fn quantity(frame: &Value, expected: u64) -> Result<()> {
 }
 
 pub(super) fn shortage(frame: &Value) -> Result<()> {
-    ensure!(frame["authority"]["devices"][2]["reading"]["status"]
-        .as_str()
-        .is_some_and(|status| status.contains("供电不足")));
+    ensure!(
+        frame["authority"]["devices"][2]["reading"]["status"]
+            .as_str()
+            .is_some_and(|status| status.contains("供电不足")),
+        "Expected a power shortage"
+    );
     ensure!(frame["utility"]["inspection"] == 3 && frame["utility"]["target"] == 3);
     Ok(())
 }
@@ -207,11 +217,14 @@ pub(super) fn checkpoint(index: usize, frame: &Value, sample: &Sample, book: &Bo
     }
     if matches!(s.stage, "Reopen" | "Reserve") {
         book.reopened(&sample.facts, &frame["authority"])?;
-        ensure!(!l["boxes"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .any(|k| k.starts_with("上次本人请求 #")));
+        ensure!(
+            !l["boxes"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|k| k.starts_with("上次本人请求 #")),
+            "Receipt visible before the first request"
+        );
     }
     Ok(())
 }

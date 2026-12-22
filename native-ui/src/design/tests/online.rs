@@ -247,8 +247,15 @@ impl Driver {
             self.page.discard_unpresented();
             self.idle();
             assert_eq!(self.game.design().unwrap().revision(), revision);
-            assert_eq!(self.page.fields, fields, "丢弃离页后保留输入 {source:?}");
-            assert_eq!(self.page.pending.is_some(), pending, "保留任务 {source:?}");
+            assert_eq!(
+                self.page.fields, fields,
+                "Discarded navigation changed input for {source:?}"
+            );
+            assert_eq!(
+                self.page.pending.is_some(),
+                pending,
+                "Discarded navigation changed the pending task for {source:?}"
+            );
         }
     }
 

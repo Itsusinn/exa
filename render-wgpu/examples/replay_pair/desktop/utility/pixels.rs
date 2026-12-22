@@ -180,8 +180,14 @@ pub(super) fn check(bytes: &[u8], name: &str, shot: &Value) -> Result<Value> {
         result["toolbar"] = toolbar(bytes, shot)?;
         return Ok(result);
     }
-    ensure!(color(bytes, &b["设备检查"], [241, 240, 233])? > 50);
-    ensure!(color(bytes, &b["设备检查"], [20, 28, 29])? > 100);
+    ensure!(
+        color(bytes, &b["设备检查"], [241, 240, 233])? > 50,
+        "Inspection title lacks bright text"
+    );
+    ensure!(
+        color(bytes, &b["设备检查"], [20, 28, 29])? > 100,
+        "Inspection title lacks a dark background"
+    );
     for key in ["summary", "exact", "rejected"] {
         if let Some(bounds) = b.get(key) {
             ensure!(

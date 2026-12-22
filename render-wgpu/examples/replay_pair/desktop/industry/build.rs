@@ -342,7 +342,7 @@ impl Review<'_> {
         self.select(0)?;
         self.key("B")?;
         self.show("Diameter")?;
-        ensure!(self.has("建造规格"));
+        ensure!(self.has("建造规格"), "Build specification missing");
         self.click("直径+", "Height", "None", "Build")?;
         self.show("Height")?;
         self.click("高度+", "Spec", "None", "Build")?;
@@ -401,7 +401,10 @@ impl Review<'_> {
         }
         self.show("control")?;
         ledger::controlled(&before, &self.book.last)?;
-        ensure!(self.has("confirmed") && self.has("停止泵"));
+        ensure!(
+            self.has("confirmed") && self.has("停止泵"),
+            "Expected a running pump and a confirmed action"
+        );
         ensure!(
             self.f["industry"]["inspection"] == pump && self.f["industry"]["confirmed"] == true
         );

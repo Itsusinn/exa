@@ -146,7 +146,10 @@ fn timed(r: &mut Route, l: &Layout, a: Sample, us: u128) -> Result<Option<Batch>
 #[test]
 fn clipped_max_needs_page_down_after_readback() -> Result<()> {
     let l = layout(true, 1);
-    ensure!(l.has("+1") && !l.has("64 份"));
+    ensure!(
+        l.has("+1") && !l.has("64 份"),
+        "Maximum control should be clipped at the top"
+    );
     let mut r = Route::before_shortage(sample());
     ensure!(step(&mut r, &l, sample())?.is_none());
     ensure!(r.shot == Some("shortage.png"));
@@ -172,15 +175,21 @@ fn only_the_clipped_route_returns_to_the_top() -> Result<()> {
             ensure!(timed(&mut r, &visible, sample(), 899_999)?.is_none());
             next = timed(&mut r, &visible, sample(), 900_000)?;
         }
-        ensure!(matches!(next, Some(Batch::Hover("64 份", _))));
-        ensure!(matches!(
-            step(&mut r, &visible, sample())?,
-            Some(Batch::Down("64 份", _))
-        ));
-        ensure!(matches!(
-            step(&mut r, &visible, sample())?,
-            Some(Batch::Up("64 份"))
-        ));
+        ensure!(
+            matches!(next, Some(Batch::Hover("64 份", _))),
+            "Expected maximum control hover"
+        );
+        ensure!(
+            matches!(
+                step(&mut r, &visible, sample())?,
+                Some(Batch::Down("64 份", _))
+            ),
+            "Expected maximum control press"
+        );
+        ensure!(
+            matches!(step(&mut r, &visible, sample())?, Some(Batch::Up("64 份"))),
+            "Expected maximum control release"
+        );
         ensure!(step(&mut r, &visible, sample())?.is_none());
         if clipped {
             ensure!(
@@ -190,19 +199,28 @@ fn only_the_clipped_route_returns_to_the_top() -> Result<()> {
                 ) && r.stage == Stage::MaxTop
             );
         }
-        ensure!(matches!(
-            step(&mut r, &selected, sample())?,
-            Some(Batch::Hover("整批领取 64 份饮用水", _))
-        ));
+        ensure!(
+            matches!(
+                step(&mut r, &selected, sample())?,
+                Some(Batch::Hover("整批领取 64 份饮用水", _))
+            ),
+            "Full batch claim hover missing"
+        );
         ensure!(r.saved == 4 && r.shot.is_none() && r.book.requests == 2 && r.book.receipts == 2);
-        ensure!(matches!(
-            step(&mut r, &selected, sample())?,
-            Some(Batch::Down("整批领取 64 份饮用水", _))
-        ));
-        ensure!(matches!(
-            step(&mut r, &selected, sample())?,
-            Some(Batch::Up("整批领取 64 份饮用水"))
-        ));
+        ensure!(
+            matches!(
+                step(&mut r, &selected, sample())?,
+                Some(Batch::Down("整批领取 64 份饮用水", _))
+            ),
+            "Full batch claim press missing"
+        );
+        ensure!(
+            matches!(
+                step(&mut r, &selected, sample())?,
+                Some(Batch::Up("整批领取 64 份饮用水"))
+            ),
+            "Full batch claim release missing"
+        );
         ensure!(step(&mut r, &selected, sample())?.is_none());
         let rejected = labels(true, 64, true);
         ensure!(step(&mut r, &rejected, sample())?.is_none());
@@ -274,7 +292,10 @@ fn max_page_repositions_before_hover_only() -> Result<()> {
     let mut r = scrolled()?;
     let first = draw(false, None, false, 0.);
     let second = draw(false, None, false, 3.2);
-    ensure!(first.pixel("64 份")? != second.pixel("64 份")?);
+    ensure!(
+        first.pixel("64 份")? != second.pixel("64 份")?,
+        "Fixture must move the maximum control"
+    );
     ensure!(step(&mut r, &first, sample())?.is_none());
     ensure!(r.stage == Stage::MaxPage && r.click.is_none() && r.shot.is_none());
     ensure!(timed(&mut r, &first, sample(), 900_000)?.is_none());
@@ -283,7 +304,8 @@ fn max_page_repositions_before_hover_only() -> Result<()> {
     }
     let point = second.pixel("64 份")?;
     ensure!(
-        matches!(timed(&mut r,&second,sample(),900_003)?,Some(Batch::Hover("64 份",p)) if p==point)
+        matches!(timed(&mut r,&second,sample(),900_003)?,Some(Batch::Hover("64 份",p)) if p==point),
+        "Hover failed to follow the stabilized position"
     );
     ensure!(r.stage == Stage::Max);
     ensure!(step(&mut r, &first, sample()).is_err());
@@ -382,7 +404,8 @@ fn real_scroll_rebound() -> Result<()> {
                         matches!(batch, Batch::Hover("64 份", _))
                             && us >= 900_000
                             && us < 900_000 + 1_000_000 / hz as u128
-                            && offsets.last() == Some(&0.)
+                            && offsets.last() == Some(&0.),
+                        "Maximum control hover missed the first stable frame at {hz} Hz"
                     );
                     hover = Some(bounds);
                     eprintln!(
@@ -408,7 +431,10 @@ fn elapsed_uses_first_present_and_rejects_regression() -> Result<()> {
         }
         let batch = timed(&mut r, &l, sample(), end);
         if end == 1_900_000 {
-            ensure!(matches!(batch?, Some(Batch::Hover("64 份", _))));
+            ensure!(
+                matches!(batch?, Some(Batch::Hover("64 份", _))),
+                "Expected maximum control hover at the frame limit"
+            );
         } else {
             ensure!(batch.is_err());
         }
@@ -428,7 +454,10 @@ fn moving_boxes_never_reset_the_total_budget() -> Result<()> {
         }
         let next = timed(&mut r, if success { &b } else { &a }, sample(), 2_560_000);
         if success {
-            ensure!(matches!(next?, Some(Batch::Hover("64 份", _))));
+            ensure!(
+                matches!(next?, Some(Batch::Hover("64 份", _))),
+                "Visible maximum control should be targeted immediately"
+            );
         } else {
             ensure!(next.is_err());
             ensure!(timed(&mut r, &b, sample(), 2_570_000).is_err());

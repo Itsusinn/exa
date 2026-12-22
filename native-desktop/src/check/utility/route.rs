@@ -457,7 +457,8 @@ impl Route {
                     && p.after_consumes
                     && p.capture == Cursor::Free
                     && p.ticket.is_none()
-                    && self.ticket.is_none()
+                    && self.ticket.is_none(),
+                "Expected six available portions before adjustment"
             );
             l.pixel("+1")?;
             match (self.stage, &self.adjustment, self.click) {
@@ -517,7 +518,10 @@ impl Route {
                     Ok(Some(Batch::Down(name, point)))
                 }
                 Click::Down(name, point) => {
-                    ensure!((p.capture == Cursor::Captured) == (name == "视角"));
+                    ensure!(
+                        (p.capture == Cursor::Captured) == (name == "视角"),
+                        "View capture state does not match the utility target"
+                    );
                     if name != "视角" {
                         ensure!(l.pixel(name)? == point);
                     }
@@ -558,7 +562,8 @@ impl Route {
                 ensure!(
                     a.inspection == Some(self.target)
                         && p.capture == Cursor::Free
-                        && l.has("设备检查")
+                        && l.has("设备检查"),
+                    "Device inspection did not open on the selected target"
                 );
             }
         }
@@ -634,7 +639,10 @@ impl Route {
             }
             Pause => self.next(Home, Batch::Key(Key::Escape)),
             Home => {
-                ensure!(l.panel == Panel::Pause && l.has("游戏菜单"));
+                ensure!(
+                    l.panel == Panel::Pause && l.has("游戏菜单"),
+                    "Pause menu missing"
+                );
                 self.click(l, "返回主菜单", Stop)
             }
             Stop => {
@@ -663,7 +671,10 @@ impl Route {
             && !matches!(self.stage, Details | Drain | DrainFirst)
             && !(self.stage == Max && matches!(self.max_scroll, MaxScroll::Located))
         {
-            ensure!(l.has(&format!("上次本人请求 #{n}")));
+            ensure!(
+                l.has(&format!("上次本人请求 #{n}")),
+                "Missing utility receipt #{n}"
+            );
         }
         let review = matches!(
             self.stage,
@@ -673,7 +684,10 @@ impl Route {
         if let Some(ticket) = p.ticket {
             ensure!(*self.ticket.get_or_insert(ticket) == ticket);
             if self.stage != Details {
-                ensure!(l.has("取消") && l.summary.is_some());
+                ensure!(
+                    l.has("取消") && l.summary.is_some(),
+                    "Incomplete confirmation controls"
+                );
                 let summary = l.summary.as_deref().unwrap();
                 if self.target == 1 {
                     ensure!(
@@ -681,50 +695,70 @@ impl Route {
                             == format!(
                                 "确认丢弃发电机 #1 全部 {} mJ 燃料？不返还物品。",
                                 a.ledger.fuel
-                            )
+                            ),
+                        "Discard summary does not match the fuel balance"
                     );
-                    ensure!(l.has("确认弃置"));
+                    ensure!(l.has("确认弃置"), "Discard confirmation missing");
                 } else {
-                    ensure!(summary.contains("不会获得饮用水") && l.has("确认排空"));
+                    ensure!(
+                        summary.contains("不会获得饮用水") && l.has("确认排空"),
+                        "Missing drain warning or confirmation"
+                    );
                     ensure!(
                         l.exact
                             == Some(format!(
                                 "精确损耗　{} mol 原水，内能 {} J。",
                                 a.ledger.moles, a.ledger.energy
-                            ))
+                            )),
+                        "Water loss summary does not match the ledger"
                     );
                 }
             }
         }
         let shot = match self.stage {
             Fuel => {
-                ensure!(l.selected == Some(12) && l.has("装入第 12 格 × 1"));
+                ensure!(
+                    l.selected == Some(12) && l.has("装入第 12 格 × 1"),
+                    "Fuel control does not target slot twelve"
+                );
                 Some(1)
             }
             Loaded => {
-                ensure!(l.has("燃料余量　960 kJ"));
+                ensure!(l.has("燃料余量　960 kJ"), "Loaded fuel reading mismatch");
                 Some(2)
             }
             Shortage => {
                 if !a.shortage {
                     return Ok(None);
                 }
-                ensure!(l.has("shortage") && l.has("饮用水　可取 0 份"));
+                ensure!(
+                    l.has("shortage") && l.has("饮用水　可取 0 份"),
+                    "Power shortage must show no available water"
+                );
                 Some(3)
             }
             Rejected if self.target == 3 => {
-                ensure!(l.has("rejected") && l.has("饮用水　可取 0 份"));
+                ensure!(
+                    l.has("rejected") && l.has("饮用水　可取 0 份"),
+                    "Rejected claim must show no available water"
+                );
                 Some(4)
             }
             Produced => {
                 if a.ledger.reserve != 6 {
                     return Ok(None);
                 }
-                ensure!(l.has("饮用水　可取 6 份") && l.amount == Some(1));
+                ensure!(
+                    l.has("饮用水　可取 6 份") && l.amount == Some(1),
+                    "Expected six portions and the default claim size"
+                );
                 Some(5)
             }
             Claimed => {
-                ensure!(l.has("饮用水　可取 3 份"));
+                ensure!(
+                    l.has("饮用水　可取 3 份"),
+                    "Expected three remaining portions"
+                );
                 Some(6)
             }
             Discard => Some(7),
@@ -732,7 +766,7 @@ impl Route {
             Details => {
                 ensure!(self.saved == 9);
                 if matches!(self.scroll, DetailScroll::Direct) {
-                    ensure!(l.has("收起详情"));
+                    ensure!(l.has("收起详情"), "Expanded inspection details missing");
                     if !l.has("energy") || !l.has("moles") {
                         ensure!(!p.frame.saved);
                         self.scroll = DetailScroll::Waiting(Settle::default());
@@ -744,11 +778,14 @@ impl Route {
                 Some(9)
             }
             Reopen => {
-                ensure!(l.has("燃料余量　0 J"));
+                ensure!(l.has("燃料余量　0 J"), "Expected empty fuel reading");
                 Some(10)
             }
             Reserve => {
-                ensure!(l.has("饮用水　可取 3 份"));
+                ensure!(
+                    l.has("饮用水　可取 3 份"),
+                    "Expected three portions after reopening"
+                );
                 Some(11)
             }
             _ => None,
@@ -760,11 +797,17 @@ impl Route {
         }
         match self.stage {
             Wood => {
-                ensure!(l.has("燃料余量　0 J"));
+                ensure!(
+                    l.has("燃料余量　0 J"),
+                    "Expected empty fuel after reopening"
+                );
                 self.click(l, "第 1 格", Coal)
             }
             Coal => {
-                ensure!(l.selected == Some(1) && l.has("装入第 1 格 × 1"));
+                ensure!(
+                    l.selected == Some(1) && l.has("装入第 1 格 × 1"),
+                    "Fuel control does not target slot one"
+                );
                 self.click(l, "第 12 格", Fuel)
             }
             Fuel => self.click(l, "装入第 12 格 × 1", Loaded),
@@ -800,7 +843,10 @@ impl Route {
                     (self.stage, &self.max_scroll),
                     (Max, MaxScroll::Direct) | (MaxTop, MaxScroll::Located)
                 ));
-                ensure!(l.has("shortage") && l.has("饮用水　可取 0 份"));
+                ensure!(
+                    l.has("shortage") && l.has("饮用水　可取 0 份"),
+                    "Shortage readback must show no available water"
+                );
                 ensure!(l.amount == Some(64));
                 self.click(l, "整批领取 64 份饮用水", Rejected)
             }
@@ -814,7 +860,7 @@ impl Route {
             GeneratorOff => self.click(l, "弃置燃料…", Discard),
             Discard => self.click(l, "确认弃置", Discarded),
             Discarded if self.target == 1 => {
-                ensure!(l.has("燃料余量　0 J"));
+                ensure!(l.has("燃料余量　0 J"), "Expected zero fuel on readback");
                 self.inspect(4)
             }
             Discarded => self.click(l, "排空原水…", DrainFirst),

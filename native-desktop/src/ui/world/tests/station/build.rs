@@ -172,9 +172,12 @@ impl Run {
             _ => None,
         };
         ensure!(h.server_status.is_none() && h.water.as_deref() == water);
-        ensure!(h.power.starts_with(&format!(
-            "近区推断（范围外接线未知，以服务端为准）· 相邻电缆 {adjacent} 段，"
-        )));
+        ensure!(
+            h.power.starts_with(&format!(
+                "近区推断（范围外接线未知，以服务端为准）· 相邻电缆 {adjacent} 段，"
+            )),
+            "Nearby cable count mismatch"
+        );
         let summary = if BAR[slot] == CABLE || adjacent > 0 {
             "同网未见发电机。"
         } else {

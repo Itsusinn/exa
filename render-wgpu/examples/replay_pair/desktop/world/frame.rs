@@ -19,33 +19,36 @@ fn layout(f: &Value, stage: &str, panel: &str, captured: bool) -> Result<()> {
     ensure!(l["consumes"] == consumed);
     let labels = l["labels"].as_object().context("missing layout")?;
     for (label, point) in labels {
-        ensure!(matches!(
-            label.as_str(),
-            "hp" | "needs"
-                | "free"
-                | "随身物品"
-                | "身体状况"
-                | "随身制作"
-                | "行动记录"
-                | "发送"
-                | "沙盒世界"
-                | "多人游戏"
-                | "设置"
-                | "游戏菜单"
-                | "河"
-                | "河谷"
-                | "河谷w"
-                | "河谷w7"
-                | "单人游戏"
-                | "生存世界"
-                | "身体  B"
-                | "返回背包  B"
-                | "随身制作  C"
-                | "返回背包"
-                | "行动记录与聊天"
-                | "返回主菜单"
-                | "退出游戏"
-        ));
+        ensure!(
+            matches!(
+                label.as_str(),
+                "hp" | "needs"
+                    | "free"
+                    | "随身物品"
+                    | "身体状况"
+                    | "随身制作"
+                    | "行动记录"
+                    | "发送"
+                    | "沙盒世界"
+                    | "多人游戏"
+                    | "设置"
+                    | "游戏菜单"
+                    | "河"
+                    | "河谷"
+                    | "河谷w"
+                    | "河谷w7"
+                    | "单人游戏"
+                    | "生存世界"
+                    | "身体  B"
+                    | "返回背包  B"
+                    | "随身制作  C"
+                    | "返回背包"
+                    | "行动记录与聊天"
+                    | "返回主菜单"
+                    | "退出游戏"
+            ),
+            "Unexpected world layout label"
+        );
         let [x, y] = serde_json::from_value::<[f64; 2]>(point.clone())?;
         ensure!(x > 0. && x < 1280. && y > 0. && y < 800.);
     }
@@ -80,7 +83,10 @@ fn layout(f: &Value, stage: &str, panel: &str, captured: bool) -> Result<()> {
     }
     ensure!(labels.contains_key("free") == (panel == "None" && !captured));
     if panel != "Journal" {
-        ensure!(l["visible_echoes"] == 0 && !labels.contains_key("发送"));
+        ensure!(
+            l["visible_echoes"] == 0 && !labels.contains_key("发送"),
+            "Journal controls or chat echoes leaked into another view"
+        );
     }
     Ok(())
 }
@@ -138,9 +144,15 @@ impl Trace {
         )?;
         layout(f, stage, panel, captured)?;
         if stage == "Look(Survival)" {
-            ensure!(f["after_focus"] == "沙盒世界");
+            ensure!(
+                f["after_focus"] == "沙盒世界",
+                "Expected sandbox focus after entering single player"
+            );
         } else if stage == "Navigate" {
-            ensure!(f["focus"] == "沙盒世界" && f["after_focus"] == "生存世界");
+            ensure!(
+                f["focus"] == "沙盒世界" && f["after_focus"] == "生存世界",
+                "Expected focus to move from sandbox to survival"
+            );
         } else if page == "None" {
             ensure!(f["focus"].is_null() && f["after_focus"].is_null());
         }

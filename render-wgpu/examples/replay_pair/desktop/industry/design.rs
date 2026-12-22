@@ -95,7 +95,10 @@ impl Review<'_> {
         self.key("B")?;
         for stage in ["Applied", "applied"] {
             self.show(stage)?;
-            ensure!(self.has("tower") && self.has("导入塔体设计"));
+            ensure!(
+                self.has("tower") && self.has("导入塔体设计"),
+                "Tower design import control missing"
+            );
             ensure!(self.f["industry"]["column"] == saved);
         }
         self.leave("CapturePause", "Build", "Background")?;
@@ -116,13 +119,19 @@ impl Review<'_> {
         self.key("Escape")?;
         for stage in ["Pause", "pause"] {
             self.show(stage)?;
-            ensure!(self.has("游戏菜单"));
+            ensure!(
+                self.has("游戏菜单"),
+                "Pause title missing behind instrument review"
+            );
             self.background_meter()?;
         }
         self.click("设置", "Settings", "None", "Settings")?;
         for stage in ["Settings", "settings"] {
             self.show(stage)?;
-            ensure!(self.has("设置"));
+            ensure!(
+                self.has("设置"),
+                "Settings title missing behind instrument review"
+            );
             self.background_meter()?;
         }
         self.key("Escape")?;
