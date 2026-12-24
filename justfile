@@ -63,7 +63,7 @@ verus:
 vest:
     {{verus_env}}cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-{{verus_version}} --check-toolchain --fwd-verus-args-to roots --jobs 2 -- --no-cheating
 
-# Package standalone Windows binaries without changing the default client
+# Package standalone Windows binaries from the configured local Cargo target
 native-package profile="debug":
     cargo +nightly -Zscript scripts/native.rs {{quote(profile)}}
 
@@ -76,7 +76,7 @@ scripts-check:
     cargo +nightly clippy -Zscript --manifest-path scripts/dev.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/thermo_oracle.rs --all-targets --jobs 2 -- -D warnings
 
-# Test runtime export filters, script copying and DLL comparison
+# Test package receipts, build paths, export filters, script copying and DLL comparison
 scripts-test:
     cargo +nightly -Zscript test --manifest-path scripts/godot.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/native.rs --jobs 2 -- --test-threads=1

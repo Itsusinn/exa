@@ -11,6 +11,9 @@ mod launch;
 #[cfg(windows)]
 #[path = "replay_pair/native.rs"]
 mod native;
+#[cfg(any(windows, test))]
+#[path = "../../scripts/support/native_target.rs"]
+mod native_target;
 #[cfg(windows)]
 #[path = "bench_report/resources.rs"]
 pub mod resources;

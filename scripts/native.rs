@@ -7,6 +7,8 @@ ring = "=0.17.14"
 serde_json = "1"
 zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ---
+#[path = "support/native_target.rs"]
+mod native_target;
 mod support;
 
 use ring::digest::{SHA256, digest};
@@ -72,11 +74,15 @@ fn check_binary(bytes: &[u8]) -> Result {
     Ok(())
 }
 
-fn artifact(log: &[u8], root: &Path, package: &str, name: &str, profile: &str) -> Result<Value> {
-    let expected = root
-        .join("target")
-        .join(profile)
-        .join(format!("{name}.exe"));
+fn artifact(
+    log: &[u8],
+    root: &Path,
+    target: &Path,
+    package: &str,
+    name: &str,
+    profile: &str,
+) -> Result<Value> {
+    let expected = target.join(profile).join(format!("{name}.exe"));
     let manifest = root.join(package).join("Cargo.toml");
     let mut found = None;
     let mut success = false;
@@ -116,16 +122,17 @@ fn artifact(log: &[u8], root: &Path, package: &str, name: &str, profile: &str) -
     found.ok_or_else(|| format!("Missing artifact for {name}").into())
 }
 
-fn build(root: &Path, dir: &Path, profile: &str, client: bool) -> Result<Vec<u8>> {
+fn build(root: &Path, target: &Path, dir: &Path, profile: &str, client: bool) -> Result<Vec<u8>> {
     let (package, name, folder) = if client {
         ("exa-desktop", "exa", "native-desktop")
     } else {
         ("exa-server", "exa-server", "server")
     };
     let mut cmd = support::cargo(root);
-    cmd.env("CARGO_TARGET_DIR", root.join("target")).args([
+    cmd.env("CARGO_TARGET_DIR", target).args([
         "+stable",
         "build",
+        "--offline",
         "--locked",
         "--jobs",
         "2",
@@ -143,14 +150,11 @@ fn build(root: &Path, dir: &Path, profile: &str, client: bool) -> Result<Vec<u8>
     }
     let log = capture(&mut cmd)?;
     fs::write(dir.join(format!("{name}.jsonl")), &log)?;
-    let receipt = artifact(&log, root, folder, name, profile)?;
-    let bytes = fs::read(
-        root.join("target")
-            .join(profile)
-            .join(format!("{name}.exe")),
-    )?;
+    let receipt = artifact(&log, root, target, folder, name, profile)?;
+    let bytes = fs::read(target.join(profile).join(format!("{name}.exe")))?;
     check_binary(&bytes)?;
-    let record = serde_json::json!({"artifact":receipt, "sha256":sha(&bytes)});
+    let record =
+        serde_json::json!({"artifact":receipt, "sha256":sha(&bytes), "target_directory":target});
     fs::write(
         dir.join(format!("{name}.build.json")),
         serde_json::to_vec_pretty(&record)?,
@@ -220,6 +224,12 @@ fn execute() -> Result {
         return Err(usage.into());
     }
     let root = support::workspace_root(env!("CARGO_MANIFEST_PATH"))?;
+    let target = support::target_directory(&root)?;
+    if !native_target::local_build_dir(&root, &target) {
+        return Err(
+            "Set CARGO_TARGET_DIR to a build directory under this workspace's target".into(),
+        );
+    }
     let commit = revision(&root)?;
     let rust = String::from_utf8(capture(hidden(
         Command::new("rustc").args(["+stable", "--version"]),
@@ -233,8 +243,11 @@ fn execute() -> Result {
     fs::create_dir(&dir)?;
     println!("Build records: {}", dir.display());
     let mut files = vec![
-        ("exa.exe", build(&root, &dir, profile, true)?),
-        ("exa-server.exe", build(&root, &dir, profile, false)?),
+        ("exa.exe", build(&root, &target, &dir, profile, true)?),
+        (
+            "exa-server.exe",
+            build(&root, &target, &dir, profile, false)?,
+        ),
     ];
     for (name, source) in DOCS {
         let data = fs::read(root.join(source))?;
@@ -283,17 +296,28 @@ mod tests {
     #[test]
     fn only_an_exact_production_receipt_is_accepted() {
         let root = Path::new("root");
+        let target = root.join("target/cargo");
         let row = json!({"reason":"compiler-artifact","manifest_path":root.join("native-desktop").join("Cargo.toml"),
-            "executable":root.join("target").join("debug").join("exa.exe"),"target":{"kind":["bin"],"name":"exa"},
+            "executable":target.join("debug").join("exa.exe"),"target":{"kind":["bin"],"name":"exa"},
             "profile":{"test":false,"opt_level":"0","debug_assertions":true},"features":["desktop","default"]});
-        let accept =
-            |text: &str| artifact(text.as_bytes(), root, "native-desktop", "exa", "debug").is_ok();
+        let accept = |text: &str| {
+            artifact(
+                text.as_bytes(),
+                root,
+                &target,
+                "native-desktop",
+                "exa",
+                "debug",
+            )
+            .is_ok()
+        };
         let end = json!({"reason":"build-finished","success":true});
         assert!(accept(&format!("{row}\n{end}")));
         assert!(!accept(&row.to_string()));
         assert!(!accept(&format!("{row}\n{row}\n{end}")));
         for (key, value) in [
             ("executable", json!("other.exe")),
+            ("executable", json!(root.join("target/debug/exa.exe"))),
             ("features", json!(["desktop", "window-check"])),
             ("features", json!([])),
             ("manifest_path", json!("another")),

@@ -4,6 +4,8 @@
 
 ## 构建与解压
 
+打包脚本从工作区 Cargo 元数据读取构建目录，并为两次 stable 离线构建固定该值。可使用本树 `target` 或其中单独的构建目录，如 `target/cargo`。若系统全局配置使用外部缓存，请显式设置 `CARGO_TARGET_DIR`。构建目录不得使用 `native-package` 或 `r10-native-*` 证据目录。两份回执的 `target_directory` 须一致，程序路径与档位须吻合。旧版无此字段的回执只接受本树 `target`。ZIP、解压目录和运行记录始终以本树 `target` 为根。下列实窗流程使用 `CARGO_TARGET_DIR=$PWD/target`。
+
 在干净的 R10 工作树按[实窗检查](native-window.md)配置本树 target、离线环境、独占资源和守卫。使用 `just native-package debug`、`just native-package release` 逐个构建。只用本次生成的 `target/native-package/<档位>-<时间戳>`，不搜索最新文件。用以下命令核对并解压单档。先将变量设为本次构建值。已存在的解压目录不复用。
 
 ```powershell

@@ -54,12 +54,21 @@ fn executable(
     dir: &Path,
     name: &str,
     profile: &str,
-) -> Result<(File, String)> {
+) -> Result<(File, String, PathBuf)> {
     let client = name == "exa";
     let receipt = records::parse(std::str::from_utf8(&read(
         &build.join(format!("{name}.build.json")),
         1 << 20,
     )?)?)?;
+    // Receipts written before target_directory was recorded used the root target.
+    let target = match receipt.get("target_directory") {
+        Some(dir) => PathBuf::from(dir.as_str().context("Invalid build directory")?),
+        None => root.join("target"),
+    };
+    ensure!(
+        crate::native_target::local_build_dir(root, &target),
+        "Unexpected build directory"
+    );
     let artifact = &receipt["artifact"];
     let package = if client { "native-desktop" } else { "server" };
     let file = format!("{name}.exe");
@@ -68,7 +77,7 @@ fn executable(
         &json!({
             "reason":"compiler-artifact",
             "manifest_path":path(&root.join(package).join("Cargo.toml"))?,
-            "executable":path(&root.join("target").join(profile).join(&file))?
+            "executable":path(&target.join(profile).join(&file))?
         }),
     )?;
     records::fields(&artifact["target"], &json!({"kind":["bin"],"name":name}))?;
@@ -92,7 +101,7 @@ fn executable(
     ensure!(bytes.starts_with(b"MZ"));
     let hash = sha256(&bytes);
     ensure!(receipt["sha256"] == hash, "Package executable mismatch");
-    Ok((hold, hash))
+    Ok((hold, hash, target))
 }
 
 fn record(log: &str, prefix: &str) -> Result<Value> {
@@ -262,8 +271,9 @@ pub(in super::super) fn run(args: &[String]) -> Result<()> {
     let dir = build.join(format!("exa-{profile}-windows-x86_64"));
     let _pins = pin(&dir)?;
     contents(&dir)?;
-    let (_app, client) = executable(root, &build, &dir, "exa", profile)?;
-    let (_server, server) = executable(root, &build, &dir, "exa-server", profile)?;
+    let (_app, client, client_dir) = executable(root, &build, &dir, "exa", profile)?;
+    let (_server, server, server_dir) = executable(root, &build, &dir, "exa-server", profile)?;
+    ensure!(client_dir == server_dir, "Mixed package build directories");
     fs::create_dir(&run)?;
     let mut report =
         json!({"profile":profile,"scenario":args[3],"client_sha256":client,"server_sha256":server});
