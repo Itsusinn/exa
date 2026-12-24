@@ -178,7 +178,7 @@ fn same_name_cells_keep_distinct_meshes_and_readable_numbers() {
     };
     let tool = stack(&tool, registry.get(CROWBAR));
     let old = stack(&old, None);
-    for scale in [1., 1.25] {
+    for scale in [0.8, 1., 1.1, 1.25, 1.5, 2.] {
         let mut raw = RawInput::default();
         raw.viewports
             .get_mut(&raw.viewport_id)

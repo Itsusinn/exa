@@ -461,3 +461,9 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 启用 `gpu` 后，每帧场景完成时调用一次 `Painter::paint_with_world(context, output, encoder, color, depth, mesh)`，无需再调用 `paint`。两张附件使用同尺寸、单层、单采样的默认视图，颜色为 Rgba8UnormSrgb 或 Bgra8UnormSrgb，深度为反向 Depth32Float。沿用场景颜色和深度，单面字形按覆盖率在线性空间混合，不写深度。每批至多上传一次顶点和一次索引。返回已编码的字形四边形数，空批或整批退化返回 0。该数字不能证明提交、呈现或可见。每帧先提交再编码下一帧。设备或绘制器失效时丢弃本帧，连同上下文一起重建并清空旧网格。
 
 离屏专项沿用上面的硬件和事件守卫，每项单独执行并独立检查前后状态。新专项使用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features painter::world::hardware::vulkan_world_text -- --exact --ignored --test-threads=1 --nocapture`，在 `target/m8g7b-<时间戳>/` 保存 PNG、逐像素小端 f32 深度和摘要。它覆盖斜面、遮挡、HUD、图集更新、缩放与空帧。遗物标牌在两种颜色格式的 512×192 测试图中均覆盖 1446 个像素，遮挡后为零，深度字节不变。未核验实窗中真实死亡掉落的画面。
+
+### 物品名称高度
+
+格子和拖动标记按当前字体排版单行名称。若实际行高超出名称区，按高度比例缩小再核对，至多调整两次。保持原图标、数字、耐久条和交互区，过长名称仍可省略。使用系统中文字体运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --features gpu --lib icons::tests::same_name_cells_keep_distinct_meshes_and_readable_numbers -- --exact --test-threads=1`，核对 0.8、1、1.1、1.25、1.5 和 2 倍的同名物品、读数和图标。
+
+`target/linux-r10/menu-full-1798139784947277578` 的 Noto Sans CJK 字体在 1 倍下行高 20 点，原有 17.55 点可用高度不足。修后 `menu-full-1798139858394558815` 的界面普通测试 110 项通过、20 项忽略，另核无系统字体菜单 14 项和主机回环 5 项。该轮只核字框和网格，尚需实窗复测。
