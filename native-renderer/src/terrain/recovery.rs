@@ -18,6 +18,7 @@ use std::{
 
 mod ecology;
 mod spawn;
+mod streaming;
 mod structures;
 mod visit;
 
@@ -343,6 +344,13 @@ fn streamed_rebuild() -> Result<()> {
 }
 
 fn isolated(play: impl FnOnce(&mut Trial, &Startup) -> Result<()>) -> Result<()> {
+    run_isolated(false, play)
+}
+
+fn run_isolated(
+    existing: bool,
+    play: impl FnOnce(&mut Trial, &Startup) -> Result<()>,
+) -> Result<()> {
     let raw = std::env::var("EXA_TERRAIN_RUN")?;
     let id = raw.parse::<i64>()?;
     ensure!(id > 0 && raw == id.to_string());
@@ -352,7 +360,17 @@ fn isolated(play: impl FnOnce(&mut Trial, &Startup) -> Result<()>) -> Result<()>
         .join("target");
     ensure!(fs::symlink_metadata(&target)?.is_dir());
     let dir = target.join(format!("r10-terrain-{id}"));
-    fs::create_dir(&dir)?;
+    if existing {
+        ensure!(
+            fs::symlink_metadata(&dir)?.is_dir()
+                && fs::symlink_metadata(dir.join("world.bin"))?.is_file()
+                && fs::symlink_metadata(dir.join("client.uuid"))?.is_file()
+                && fs::symlink_metadata(dir.join("source"))?.is_dir()
+                && fs::symlink_metadata(dir.join("source/world.bin"))?.is_file()
+        );
+    } else {
+        fs::create_dir(&dir)?;
+    }
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |k| {
         (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })?;

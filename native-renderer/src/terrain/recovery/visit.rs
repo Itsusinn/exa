@@ -1,8 +1,21 @@
 //! Shared streaming checks for visits to generated sites.
 use super::*;
 use exa_client::presentation::near::terrain_surfaces;
+use exa_native_client::input::{Edge, Event, Key as Physical};
 use exa_protocol::column_at;
 use std::collections::BTreeSet;
+
+pub(super) fn key(g: &mut Controller, key: Physical, edge: Edge) {
+    let _ = g.event(
+        Event::Key {
+            physical: key,
+            logical: key,
+            edge,
+            modifiers: Default::default(),
+        },
+        false,
+    );
+}
 
 impl Trial {
     pub(super) fn enter_world(&mut self) -> Result<()> {

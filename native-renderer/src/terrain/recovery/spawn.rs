@@ -1,19 +1,8 @@
 //! Walk on the generated surface, collect the initial supply and compare the near meshes after return.
+use super::visit::key;
 use super::*;
 use exa_native_client::input::{Button, Capture, Edge, Event, Key as Physical};
 use exa_protocol::{column_at, FIELD_SUPPLIES};
-
-fn key(g: &mut Controller, key: Physical, edge: Edge) {
-    let _ = g.event(
-        Event::Key {
-            physical: key,
-            logical: key,
-            edge,
-            modifiers: Default::default(),
-        },
-        false,
-    );
-}
 
 fn close(p: [f32; 3], expected: [f32; 3]) -> bool {
     p.into_iter()

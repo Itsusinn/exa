@@ -5,6 +5,13 @@ use exa_protocol::{Body, PlayerInventory, FIELD_SUPPLIES};
 use std::{fs, path::Path};
 
 fn audit(check: impl FnOnce(&VoxelWorld, Body, PlayerInventory) -> Result<()>) -> Result<()> {
+    audit_profile(None, |_, w, body, bag| check(w, body, bag))
+}
+
+fn audit_profile(
+    fixture: Option<[u8; 16]>,
+    check: impl FnOnce(&Path, &VoxelWorld, Body, PlayerInventory) -> Result<()>,
+) -> Result<()> {
     let raw = std::env::var("EXA_TERRAIN_RUN")?;
     let id = raw.parse::<i64>()?;
     ensure!(id > 0 && raw == id.to_string());
@@ -30,7 +37,10 @@ fn audit(check: impl FnOnce(&VoxelWorld, Body, PlayerInventory) -> Result<()>) -
     ensure!(fs::symlink_metadata(&identity)?.is_file() && fs::symlink_metadata(&path)?.is_file());
     let raw = fs::read_to_string(&identity)?;
     let uuid = uuid::Uuid::parse_str(raw.trim())?;
-    ensure!(raw == format!("{uuid}\n") && uuid.get_version_num() == 4);
+    ensure!(
+        raw == format!("{uuid}\n")
+            && fixture.map_or_else(|| uuid.get_version_num() == 4, |id| *uuid.as_bytes() == id)
+    );
     let bytes = fs::read(&path)?;
     ensure!(bytes.starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
     let w = VoxelWorld::load(&path)?;
@@ -41,7 +51,7 @@ fn audit(check: impl FnOnce(&VoxelWorld, Body, PlayerInventory) -> Result<()>) -
         .get(uuid.as_bytes())
         .context("Missing profile")?
         .restore()?;
-    check(&w, body, bag)?;
+    check(&dir, &w, body, bag)?;
     ensure!(fs::read(&path)? == bytes && fs::read_to_string(&identity)? == raw);
     eprintln!("All terrain cells and the landing profile verified");
     Ok(())
@@ -266,5 +276,61 @@ fn audit_settlements() -> Result<()> {
             w.containers.len()
         );
         compare(w, &expected, &centers, 331)
+    })
+}
+
+#[test]
+#[ignore = "Read the stopped EXA_TERRAIN_RUN after negative streaming walk"]
+fn audit_negative_streaming() -> Result<()> {
+    let uuid = [91; 16];
+    audit_profile(Some(uuid), |dir, w, body, bag| {
+        let source = dir.join("source");
+        let source_path = source.join("world.bin");
+        ensure!(
+            fs::symlink_metadata(&source)?.is_dir()
+                && fs::symlink_metadata(&source_path)?.is_file()
+        );
+        let source_bytes = fs::read(&source_path)?;
+        ensure!(source_bytes.starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
+        let mut expected = VoxelWorld::load(&source_path)?;
+        ensure!(expected.world_seed == 12345 && expected.mode() == GameMode::Sandbox);
+        let (old_body, old_bag) = expected
+            .saved_players
+            .get(&uuid)
+            .context("Missing baseline negative profile")?
+            .restore()?;
+        ensure!(old_body.position[0] < -32.0);
+        let [old_center, z] = column_at(old_body.position);
+        ensure!([old_center, z] == [-3, 1] && old_body.grounded);
+        let destination = (old_center * 16) as f32 - 2.0;
+        ensure!(
+            body.grounded
+                && body.position[0] < destination
+                && bag == old_bag
+                && bag == Default::default(),
+            "Unexpected final streaming body {body:?}"
+        );
+        let new_center = column_at(body.position);
+        ensure!(new_center == [old_center - 1, z]);
+        ensure!((body.position[2] - old_body.position[2]).abs() < 0.1);
+        let old_columns = expected.terrain.columns().len();
+        let centers = [new_center, [old_center, z]];
+        generate(&mut expected, &centers)?;
+        let count = expected.terrain.columns().len();
+        ensure!(
+            count == old_columns + 7,
+            "Expected newly generated negative columns beyond {old_columns}"
+        );
+        ensure!(
+            w.items == expected.items && w.containers == expected.containers,
+            "Unexpected item or container change during streaming walk"
+        );
+        eprintln!(
+            "Verified negative walk from {:?} to {:?}, preserved {old_columns} baseline columns, total {count} columns",
+            old_body.position, body.position
+        );
+        compare(w, &expected, &centers, count)?;
+        ensure!(fs::read(&source_path)? == source_bytes);
+        Ok(())
     })
 }

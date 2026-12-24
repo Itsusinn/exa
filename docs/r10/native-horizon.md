@@ -248,3 +248,19 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::
 Linux `1798131662863355078` 回环 41.56 秒。沿正负 X 的城堡和村庄依次检查 392 段近景、中心段非空实体网格，使用虚拟鼠标和 E 瞄准并打开城堡工具箱，读取一件带实例的撬棍。在负 X 村庄用左键拆墙，核对物品类型与数量、重开后墙洞和背包。在正 X 村庄通过原生物品栏的快速转移逐次拿走三个物品栈，再次重开确认空箱、原工具身份和耐久 15。两次均核身份、会话更换和停服清理。
 
 独立复读 6.23 秒。按种子和八处邻域还原 331 列，独立应用一格拆墙和三次取物，核对全部 2648 段、27 个容器及完整背包。清单与散列前后一致。日志在 `target/linux-r10/structures-1798131662863355078`。未测 egui 点击命中、GPU 截图与窗口时序。
+
+## 负坐标步行跨区
+
+对应 R7 `5f33eebc` 的 [streaming.gd](../../godot/tests/streaming.gd) 第 17–73 行。旧入口仍能从原 multiplayer 测试取得 `STREAMING_TEST_SAVE`。下面的[新入口](../../client/tests/multiplayer.rs)复用同一条跑道和 QUIC 登入流程，在向东越过 80 米、向西越过 −35 米并断开后保存两份独立归档，重连复核，再交给[原生控制器](../../native-renderer/src/terrain/recovery/streaming.rs)。每轮新建目录，失败保留，三项依次精确命中一项且退出码为零才能继续。
+
+```bash
+export CARGO_TARGET_DIR="$PWD/target/linux-r10"
+export EXA_TERRAIN_RUN=$(date +%s%N)
+cargo +stable test --release --offline --locked --jobs 2 -p exa-client --test multiplayer prepare_negative_streaming -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --lib terrain::recovery::streaming::negative_streaming -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::tests::horizon::audit_negative_streaming -- --ignored --exact --nocapture --test-threads=1
+```
+
+Linux `1798137401026837744` 在种子 12345、世界 v29 上用虚拟左键取得控制，再按 A 走到相邻负列。输入确认至 108，权威 X 从 −35.060 到 −50.180 米，缓存始终不超过 392 段。越界前、回退期结束后、重登后分别核对 X 原点 0 和 −112 米两条边各 56 段的客户端与渲染缓存，含空段。三次重算全部近景网格。停服释放资源及双锁，重登保留原身份、更换会话来源。
+
+[独立审计](../../server/src/voxel/live/tests/horizon.rs)只对这项夹具接受固定身份。在原有 98 列上重建新增的 7 列，核对全部 840 段、地面物品、容器和背包。审计前后各文件散列一致。证据在 `target/linux-r10/streaming-1798137401026837744`，基准清单 SHA-256 为 `6841a73285d09c2ad408dd59cd998edd38d8a1f06ac12699feafc7c57a0cc0c0`。接手前仅留编译日志的 `1798137118318004787` 不计通过，首轮 `1798137193677113475` 只抽查一对边缘段。这里使用 CPU 缓冲，尚缺该视角的 GPU 截图与实窗验收。

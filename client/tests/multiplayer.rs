@@ -443,6 +443,43 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
 
 #[tokio::test]
 async fn exploration_streams_generated_columns_unloads_and_reconnects_at_negative_position() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/streaming-quic");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join(format!("{}.bin", uuid::Uuid::new_v4()));
+    run_negative_streaming_fixture(&path, None).await;
+    println!("STREAMING_TEST_SAVE={}", path.display());
+}
+
+#[tokio::test]
+#[ignore = "Prepare a fresh EXA_TERRAIN_RUN negative runway checkpoint over QUIC"]
+async fn prepare_negative_streaming() {
+    let raw = std::env::var("EXA_TERRAIN_RUN").expect("EXA_TERRAIN_RUN is required");
+    let id: i64 = raw.parse().expect("EXA_TERRAIN_RUN must be an integer");
+    assert!(id > 0 && raw == id.to_string());
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target");
+    assert!(std::fs::symlink_metadata(&target).unwrap().is_dir());
+    let dir = target.join(format!("r10-terrain-{id}"));
+    std::fs::create_dir(&dir).unwrap();
+    let source_dir = dir.join("source");
+    std::fs::create_dir(&source_dir).unwrap();
+    let live = dir.join("world.bin");
+    let source = source_dir.join("world.bin");
+    run_negative_streaming_fixture(&live, Some(&source)).await;
+    let uuid = uuid::Uuid::from_bytes([91; 16]);
+    std::fs::write(dir.join("client.uuid"), format!("{uuid}\n")).unwrap();
+    eprintln!(
+        "Prepared negative streaming checkpoint at {} with identity {uuid}",
+        live.display()
+    );
+}
+
+async fn run_negative_streaming_fixture(
+    path: &std::path::Path,
+    baseline: Option<&std::path::Path>,
+) {
     tokio::time::timeout(Duration::from_secs(40), async {
         let mut world = VoxelWorld::new(12345).unwrap();
         let chest = generated_chest(&world);
@@ -542,12 +579,11 @@ async fn exploration_streams_generated_columns_unloads_and_reconnects_at_negativ
         }
         ticker.abort();
         let _ = ticker.await;
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/streaming-quic");
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join(format!("{}.bin", uuid::Uuid::new_v4()));
-        manager.lock().await.save(&path).unwrap();
-        *manager.lock().await = VoxelWorld::load(&path).unwrap();
+        if let Some(source_path) = baseline {
+            manager.lock().await.save(source_path).unwrap();
+        }
+        manager.lock().await.save(path).unwrap();
+        *manager.lock().await = VoxelWorld::load(path).unwrap();
         let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
         let source2 = online::Connection::new();
         let (mut send2, mut recv2) = c2.open_bi().await.unwrap();
@@ -564,7 +600,6 @@ async fn exploration_streams_generated_columns_unloads_and_reconnects_at_negativ
         c2.close(0u32.into(), b"done");
         let _ = stop.send(());
         server.await.unwrap().unwrap();
-        println!("STREAMING_TEST_SAVE={}", path.display());
     })
     .await
     .expect("streaming QUIC exploration timed out");
