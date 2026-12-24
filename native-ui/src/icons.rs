@@ -41,7 +41,8 @@ struct Layout {
 impl Layout {
     fn new(rect: Rect) -> Self {
         let r = rect.shrink(3_f32.min(rect.width().min(rect.height()) * 0.08));
-        let x = r.center().x;
+        // Leave room for five rounded glyph advances at 80% scale.
+        let x = r.center().x + (r.width() * 0.04).min(2.5);
         let y = r.top() + r.height() * 0.62;
         let middle = (r.top() + y) * 0.5;
         let bottom = r.bottom() - (r.height() * 0.055).min(3.);

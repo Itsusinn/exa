@@ -1,4 +1,4 @@
-//! Default Windows shared output. Keep device queries, error reporting and cleanup outside the callback.
+//! Default system output. Keep device queries, error reporting and cleanup outside the callback.
 use super::queue::{self, Reader, Writer};
 use anyhow::{bail, ensure, Context, Result};
 use cpal::{
@@ -115,7 +115,7 @@ impl Output {
         let config = format.config();
         #[cfg(test)]
         println!(
-            "WASAPI shared default output {config:?}, sample format {}",
+            "CPAL default output {config:?}, sample format {}",
             format.sample_format()
         );
         let rate = config.sample_rate;

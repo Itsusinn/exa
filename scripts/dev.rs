@@ -43,8 +43,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let repo = support::workspace_root(env!("CARGO_MANIFEST_PATH"))?;
     env::set_current_dir(&repo)?;
-    if !cfg!(windows) {
-        return Err("The desktop client requires Windows x86-64".into());
+    if !cfg!(any(windows, target_os = "linux")) {
+        return Err("The desktop client requires Windows or Linux X11".into());
     }
     let mut address: SocketAddr = support::project_var("BIND")
         .unwrap_or_else(|_| "127.0.0.1:9876".into())
@@ -87,12 +87,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut server = Server(
-        hidden(&mut Command::new(target.join("debug/exa-server.exe")))
-            .env("EXA_SHUTDOWN_ON_STDIN_CLOSE", "1")
-            .env("RUST_LOG", "exa_server=info")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?,
+        hidden(&mut Command::new(
+            target
+                .join("debug")
+                .join(format!("exa-server{}", env::consts::EXE_SUFFIX)),
+        ))
+        .env("EXA_SHUTDOWN_ON_STDIN_CLOSE", "1")
+        .env("RUST_LOG", "exa_server=info")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?,
     );
     let output = server.0.stdout.take().unwrap();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -130,15 +134,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if INTERRUPTED.load(Ordering::SeqCst) || server.0.try_wait()?.is_some() {
             // The standalone server owns the world and will save it on shutdown.
-            let _ = hidden(Command::new("taskkill").args([
-                "/PID",
-                &client.id().to_string(),
-                "/T",
-                "/F",
-            ]))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+            let _ = client.kill();
             let _ = client.wait();
             break false;
         }
@@ -156,7 +152,11 @@ fn client_command(
     address: SocketAddr,
     certificate: &std::path::Path,
 ) -> Command {
-    let mut command = Command::new(target.join("debug/exa.exe"));
+    let mut command = Command::new(
+        target
+            .join("debug")
+            .join(format!("exa{}", env::consts::EXE_SUFFIX)),
+    );
     command
         .args(["--connect", "--server", &address.to_string(), "--cert"])
         .arg(certificate);
@@ -169,7 +169,12 @@ fn native_client_receives_direct_arguments_and_intact_paths() {
     let target = Path::new("build output");
     let cert = Path::new("test world/server.cert.der");
     let command = client_command(target, "[::1]:9876".parse().unwrap(), cert);
-    assert_eq!(command.get_program(), target.join("debug/exa.exe"));
+    assert_eq!(
+        command.get_program(),
+        target
+            .join("debug")
+            .join(format!("exa{}", env::consts::EXE_SUFFIX))
+    );
     assert_eq!(
         command.get_args().collect::<Vec<_>>(),
         [

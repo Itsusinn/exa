@@ -57,6 +57,9 @@ impl Status {
     }
 
     pub fn install(&mut self) -> std::io::Result<()> {
+        #[cfg(target_os = "linux")]
+        return theme::fonts::install_linux(&self.context);
+        #[cfg(not(target_os = "linux"))]
         theme::fonts::install_windows(&self.context)
     }
 

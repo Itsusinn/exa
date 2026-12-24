@@ -1,4 +1,6 @@
-use anyhow::{ensure, Context, Result};
+use anyhow::Result;
+#[cfg(windows)]
+use anyhow::{ensure, Context};
 
 #[cfg(windows)]
 pub fn verify() -> Result<String> {

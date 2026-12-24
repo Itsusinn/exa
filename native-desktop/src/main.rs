@@ -1,4 +1,4 @@
-//! Windows desktop entry point. Controller owns sessions and fixed-step scheduling.
+//! Desktop entry point. Controller owns sessions and fixed-step scheduling.
 #[cfg(feature = "window-check")]
 mod check;
 mod controls;
@@ -8,7 +8,6 @@ mod ground;
 mod isolation;
 mod keys;
 mod labels;
-#[cfg(windows)]
 mod materials;
 mod readback;
 mod sound;
@@ -60,7 +59,6 @@ fn main() -> Result<()> {
     } else {
         Mode::Native
     };
-    #[cfg(windows)]
     let materials = materials::Materials::new(&launch.features);
     let (game, settings) = Controller::open(&launch, mode)?;
     #[cfg(feature = "window-check")]
@@ -79,9 +77,8 @@ fn main() -> Result<()> {
         clock: Clock::new(start),
         ground: ground::GroundScene::new(&launch, start),
         equipment: equipment::Equipment::new(launch.features.v5)?,
-        #[cfg(windows)]
         materials,
-        #[cfg(all(windows, feature = "window-check"))]
+        #[cfg(feature = "window-check")]
         first_world: Default::default(),
         controls: Controls::new(game, mode, ui),
         keys: keys::Keys::default(),
@@ -128,9 +125,8 @@ struct App {
     clock: Clock,
     ground: ground::GroundScene,
     equipment: equipment::Equipment,
-    #[cfg(windows)]
     materials: materials::Materials,
-    #[cfg(all(windows, feature = "window-check"))]
+    #[cfg(feature = "window-check")]
     first_world: materials::FirstWorld,
     controls: Controls,
     keys: keys::Keys,
@@ -161,7 +157,6 @@ impl App {
         self.window = Some(window.clone());
         let gpu = Graphics::new(window.clone(), !native)?;
         self.equipment.new_device();
-        #[cfg(windows)]
         self.materials.new_device();
         #[cfg(feature = "window-check")]
         if let Some(check) = &mut self.check {
@@ -230,7 +225,6 @@ impl App {
         }
         #[cfg(feature = "window-check")]
         if let Some(check) = self.check.as_mut().filter(|check| check.is_world()) {
-            #[cfg(windows)]
             self.first_world.presented(frame.flow);
             let count = self.gpu.as_ref().context("Missing graphics device")?.count;
             self.closing |= check.world_presented(window, &mut self.controls, &frame, ui, count)?;
@@ -256,14 +250,11 @@ impl App {
         if let Some(check) = &mut self.check {
             let count = self.gpu.as_ref().context("Missing graphics device")?.count;
             let done = if check.is_drops() {
-                #[cfg(windows)]
                 let materials = self
                     .gpu
                     .as_ref()
                     .context("Missing graphics device")?
                     .materials_ready();
-                #[cfg(not(windows))]
-                let materials = false;
                 check.drops_presented(
                     window,
                     &mut self.controls,
@@ -391,7 +382,6 @@ impl App {
         let gpu = self.gpu.as_mut().context("Missing graphics device")?;
         gpu.poll()?;
         if drawable {
-            #[cfg(windows)]
             if !self.closing {
                 gpu.prepare_materials(&mut self.materials, f.flow, self.controls.mode)?;
                 #[cfg(feature = "window-check")]

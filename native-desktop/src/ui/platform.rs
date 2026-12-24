@@ -24,20 +24,20 @@ impl Platform {
     }
 
     pub fn paste(&self) -> Option<String> {
-        if self.mode == Mode::Virtual {
-            return Some(self.clipboard.clone());
+        #[cfg(windows)]
+        if self.mode == Mode::Native {
+            return system::paste();
         }
-        system::paste()
+        Some(self.clipboard.clone())
     }
 
     pub fn commands(&mut self, output: &PlatformOutput, copy: bool) {
         for command in &output.commands {
             match command {
                 OutputCommand::CopyText(_) if !copy => {}
-                OutputCommand::CopyText(text) if self.mode == Mode::Virtual => {
-                    self.clipboard.clone_from(text)
-                }
-                OutputCommand::CopyText(text) => system::copy(text),
+                #[cfg(windows)]
+                OutputCommand::CopyText(text) if self.mode == Mode::Native => system::copy(text),
+                OutputCommand::CopyText(text) => self.clipboard.clone_from(text),
                 OutputCommand::TextSelectionSettled(_) => {}
                 _ => eprintln!("Window supports only text clipboard data"),
             }
@@ -95,6 +95,7 @@ impl Platform {
     }
 }
 
+#[cfg(windows)]
 mod system {
     pub fn paste() -> Option<String> {
         if cfg!(test) {

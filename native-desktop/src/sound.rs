@@ -1,5 +1,4 @@
 //! Project weather once per Controller::tick. The main thread mixes at the output rate and the device consumes PCM.
-#[cfg(windows)]
 mod device;
 mod feedback;
 mod queue;
@@ -112,7 +111,6 @@ impl Source {
 pub(crate) struct Sound {
     driver: Driver,
     playback: Option<Playback>,
-    #[cfg(windows)]
     device: Option<device::Session>,
     native: bool,
     retry: Instant,
@@ -126,7 +124,6 @@ impl Sound {
         Self {
             driver: Driver::default(),
             playback: None,
-            #[cfg(windows)]
             device: None,
             native: mode == Mode::Native && !cfg!(any(test, feature = "window-check")),
             retry: Instant::now(),
@@ -137,14 +134,11 @@ impl Sound {
     }
 
     fn poll(&mut self) -> Result<Option<Playback>> {
-        #[cfg(windows)]
-        {
-            if self.native && self.device.is_none() {
-                self.device = Some(device::Session::start()?);
-            }
-            if let Some(device) = &mut self.device {
-                return device.poll();
-            }
+        if self.native && self.device.is_none() {
+            self.device = Some(device::Session::start()?);
+        }
+        if let Some(device) = &mut self.device {
+            return device.poll();
         }
         if self.playback.is_some() || self.native {
             return Ok(None);
@@ -161,10 +155,7 @@ impl Sound {
             Ok(None) => {}
             Err(e) => {
                 self.playback = None;
-                #[cfg(windows)]
-                {
-                    self.device = None;
-                }
+                self.device = None;
                 eprintln!("Audio output unavailable, muted until retry in 5 seconds. {e:#}");
                 self.retry = Instant::now() + Duration::from_secs(5);
             }
@@ -233,10 +224,7 @@ impl Sound {
             self.silence();
             if frame.flow == Flow::Exited {
                 self.playback = None;
-                #[cfg(windows)]
-                {
-                    self.device = None;
-                }
+                self.device = None;
             }
         } else if options.focused {
             self.recover();

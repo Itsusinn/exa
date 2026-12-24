@@ -26,6 +26,7 @@ window-check = ["desktop", "dep:serde_json", "dep:ring"]
 [dependencies]
 exa-native-client = { path = "../native-client" }
 anyhow = { version = "1", optional = true }
+cpal = { version = "=0.17.3", default-features = false, optional = true }
 exa-native-renderer = { path = "../native-renderer", optional = true }
 exa-native-ui = { path = "../native-ui", optional = true }
 png = { version = "=0.18.1", optional = true }
@@ -35,7 +36,9 @@ serde_json = { version = "1", optional = true }
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"], optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", "x11"], optional = true }
+
 [target.'cfg(windows)'.dependencies]
-cpal = { version = "=0.17.3", default-features = false, optional = true }
 clipboard-win = { version = "=5.4.3", default-features = false, optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_System_StationsAndDesktops", "Win32_System_Threading"], optional = true }

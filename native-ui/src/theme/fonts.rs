@@ -36,11 +36,46 @@ pub fn install(ctx: &Context, directory: &Path) -> io::Result<()> {
     ))
 }
 
+#[cfg(target_os = "linux")]
+pub fn install_linux(ctx: &Context) -> io::Result<()> {
+    let output = std::process::Command::new("fc-match")
+        .args(["-f", "%{index}\n%{file}", "sans:lang=zh-cn"])
+        .output()
+        .map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("Cannot start fc-match. Install fontconfig. {e}"),
+            )
+        })?;
+    let missing = || {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "Install a Simplified Chinese font such as Noto Sans CJK SC and refresh fontconfig.",
+        )
+    };
+    if !output.status.success() {
+        return Err(missing());
+    }
+    let text = std::str::from_utf8(&output.stdout).map_err(|_| missing())?;
+    let (index, path) = text.split_once('\n').ok_or_else(missing)?;
+    // Fontconfig stores a named variable font instance in the upper 16 bits.
+    let index = index.parse::<u32>().map_err(|_| missing())? & 0xffff;
+    let face =
+        checked_face(FontData::from_owned(fs::read(path)?), index..=index).ok_or_else(missing)?;
+    ctx.set_fonts(definitions(face, None));
+    super::style(ctx);
+    Ok(())
+}
+
 fn read_face(directory: &Path, file: &str) -> Option<FontData> {
-    let mut face = FontData::from_owned(fs::read(directory.join(file)).ok()?);
+    let face = FontData::from_owned(fs::read(directory.join(file)).ok()?);
     // Prefer YaHei UI at face index one. Use the first face for older single-face files.
     let preferred = u32::from(file.starts_with("msyh") && face.bytes().starts_with(b"ttcf"));
-    for index in (0..=preferred).rev() {
+    checked_face(face, (0..=preferred).rev())
+}
+
+fn checked_face(mut face: FontData, indices: impl Iterator<Item = u32>) -> Option<FontData> {
+    for index in indices {
         face.index = index;
         let mut probe = FontDefinitions::empty();
         probe

@@ -1,6 +1,6 @@
 # exa — Rust + wgpu
 
-Windows 桌面第一人称多人方块游戏。探索六类生态、洞穴、村庄、城堡与小镇，采集方块、建造、战斗。在生存模式中可制作设备，用木料或煤矿石发电，接线驱动泵、取水机和净水器，批量领取随身饮用水。沙盒提供测试动力和工业指令。Windows 客户端使用 winit、wgpu 和 egui，单人和多人共用 Rust 权威服务端。
+Windows 与 Linux 桌面第一人称多人方块游戏。探索六类生态、洞穴、村庄、城堡与小镇，采集方块、建造、战斗。在生存模式中可制作设备，用木料或煤矿石发电，接线驱动泵、取水机和净水器，批量领取随身饮用水。沙盒提供测试动力和工业指令。客户端使用 winit、wgpu 和 egui，单人和多人共用 Rust 权威服务端。
 
 [从源码运行](#从源码运行) · [操作](#操作) · [生存供电与双罐净水](#生存供电与双罐净水) · [沙盒工业](#沙盒工业) · [联机开服](#联机开服) · [存档与备份](#存档与备份) · [验证](#验证) · [架构与验收进度](PLAN.md)
 
@@ -21,6 +21,8 @@ Windows 桌面第一人称多人方块游戏。探索六类生态、洞穴、村
 
 在 Windows 上安装 Rust stable、MSVC C++ 构建工具、Windows SDK 和 `just`。在仓库根目录打开 PowerShell。游戏使用 stable，开发联机和打包脚本另需 nightly。
 
+在 Linux 上安装 Rust stable、just、C/C++ 构建工具、pkg-config 和 ALSA 开发包。运行客户端需要 X11 或 XWayland、Vulkan 驱动、fontconfig（含 `fc-match`）和简体中文字体（如 Noto Sans CJK SC）。在仓库根目录运行 `just build` 生成 `exa` 和 `exa-server`，或安装 nightly 后运行 `just dev` 自动开服联机。Linux 剪贴板目前仅在游戏内共享。
+
 ```powershell
 just client
 ```
@@ -32,7 +34,7 @@ just client
 | `just build` | 依次构建原生客户端与独立服，输出在 Cargo 目标目录的 `debug/` |
 | `just server` | 仅启动独立 Rust 服务端 |
 | `just dev` | 构建、启动独立服并使用当前证书自动连接，退出客户端后保存停服 |
-| `just export-debug`、`just export-release` | 在 `target/native-package/` 的独立时间戳目录生成 ZIP、摘要与回执 |
+| `just export-debug`、`just export-release` | 在 Windows 的 `target/native-package/` 的独立时间戳目录生成 ZIP、摘要与回执 |
 
 首次使用脚本前运行 `rustup toolchain install nightly --profile minimal --component rustfmt --component clippy`。打包使用离线构建，先执行 `cargo +stable fetch --locked`。直接进入生存世界可用 `cargo +stable run --locked --jobs 2 -p exa-desktop --features desktop --bin exa -- --singleplayer --survival`。解压后直接运行 `.\exa.exe --singleplayer --survival`，用 `.\exa.exe --version` 可在不开窗的情况下检查程序版本。
 
@@ -316,7 +318,7 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 验证
 
-串行执行 `just check`、`just test` 和 `just scripts-test`。Windows 上默认检查和测试包含桌面特性。Linux 使用无窗口核心与独立的 Vulkan 回读，Windows GNU 交叉包只用于静态复核。详见 [R7 行为验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)和[独立包验收](docs/r10/native-package.md)。旧档测试只用隔离副本。
+串行执行 `just check`、`just test` 和 `just scripts-test`。Windows 和 Linux 默认检查和测试均包含桌面特性。Linux 另有 X11 窗口联机与 Vulkan 回读记录，Windows GNU 交叉包只用于静态复核。详见 [R7 行为验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)和[独立包验收](docs/r10/native-package.md)。旧档测试只用隔离副本。
 
 [手动发布流程](.github/workflows/release.yml)生成原生 Release 包，校验解压内容、客户端版本和独立服启动保存。GPU、输入、双窗口和成品联机仍需在 Windows 桌面单独验证。
 

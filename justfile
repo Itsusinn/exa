@@ -9,7 +9,7 @@ default:
 server:
     cargo run -p exa-server --jobs 2
 
-# Start the Windows Rust + wgpu client
+# Start the Windows or Linux Rust + wgpu client
 client:
     cargo +stable run --locked --jobs 2 -p exa-desktop --features desktop --bin exa
 
@@ -47,7 +47,7 @@ fmt-check:
     cargo fmt --all -- --check
     rustfmt --edition 2021 --check verification/lib.rs
 
-desktop_features := if os() == "windows" { "--features exa-desktop/desktop" } else { "" }
+desktop_features := if os() =~ "^(windows|linux)$" { "--features exa-desktop/desktop" } else { "" }
 
 # Run strict Clippy on the native workspace
 clippy:

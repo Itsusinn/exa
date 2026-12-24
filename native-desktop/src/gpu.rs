@@ -24,7 +24,6 @@ pub struct Graphics {
     depth: Option<w::TextureView>,
     faults: Faults,
     renderer: Renderer,
-    #[cfg(windows)]
     last_photo: Option<bool>,
     landscape: Option<(Landscape, Instant)>,
     painter: Painter,
@@ -124,7 +123,6 @@ impl Graphics {
             depth: None,
             faults,
             renderer,
-            #[cfg(windows)]
             last_photo: None,
             landscape: None,
             retries: 0,
@@ -142,7 +140,6 @@ impl Graphics {
         self.faults.check()
     }
 
-    #[cfg(windows)]
     pub fn prepare_materials(
         &mut self,
         materials: &mut crate::materials::Materials,
@@ -165,7 +162,6 @@ impl Graphics {
         Ok(())
     }
 
-    #[cfg(windows)]
     pub fn materials_ready(&self) -> bool {
         self.renderer.materials_ready()
     }
@@ -369,9 +365,7 @@ impl Graphics {
             .map(|time| crate::check::horizon::Sample::read(&terrain, &draws, time))
             .transpose()?;
         let solid = draws.solid;
-        #[cfg(windows)]
         let surface_frame = crate::materials::SurfaceFrame::new(self.materials_ready(), &draws);
-        #[cfg(windows)]
         let shot = match shot {
             Some(_) if !surface_frame.allow_shot(flow, demo)? => None,
             request => request,
@@ -512,7 +506,6 @@ impl Graphics {
         self.queue.present(surface);
         self.faults.check()?;
         self.count += 1;
-        #[cfg(windows)]
         if solid > 0
             && self.last_photo.replace(draws.photo > 0) != Some(draws.photo > 0)
             && copy.is_none()
@@ -532,7 +525,6 @@ impl Graphics {
                 rgba_sha256 = _digest;
             }
             self.faults.check()?;
-            #[cfg(windows)]
             if flow == Flow::World {
                 surface_frame.log(self.count);
                 #[cfg(feature = "window-check")]

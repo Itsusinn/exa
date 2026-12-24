@@ -160,7 +160,17 @@ fn condition_and_counts_keep_exact_details() {
 #[test]
 fn same_name_cells_keep_distinct_meshes_and_readable_numbers() {
     let ctx = Context::default();
-    let _ = crate::theme::fonts::install_windows(&ctx);
+    check_cells(&ctx);
+    #[cfg(target_os = "linux")]
+    let installed = crate::theme::fonts::install_linux(&ctx);
+    #[cfg(not(target_os = "linux"))]
+    let installed = crate::theme::fonts::install_windows(&ctx);
+    if installed.is_ok() {
+        check_cells(&ctx);
+    }
+}
+
+fn check_cells(ctx: &Context) {
     let session = demo();
     let registry = session.model.item_registry.as_ref().unwrap();
     let tool = InventoryEntry {
