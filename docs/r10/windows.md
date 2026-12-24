@@ -20,4 +20,4 @@
 
 ## 文件核对
 
-包外的 `SHA256SUMS.txt` 用于核对 ZIP。包内同名文件列出两份程序、本文、构建记录和三份素材说明的 SHA-256。用 PowerShell 的 `Get-FileHash` 核对相应文件。`BUILD-INFO.txt` 记录档位、源码提交、编译器和依赖锁文件摘要。提交后缀 `-dirty` 表示构建时存在未提交改动。纹理来源与许可、物性参考许可见 `licenses/`。
+包外的 `SHA256SUMS.txt` 用于核对 ZIP。包内同名文件列出两份程序、本文、构建记录、三份素材说明和一份依赖许可清单的 SHA-256。用 PowerShell 的 `Get-FileHash` 核对相应文件。`BUILD-INFO.txt` 记录档位、源码提交、编译器和依赖锁文件摘要。提交后缀 `-dirty` 表示构建时存在未提交改动。纹理来源与许可、物性参考许可见 `licenses/`。第三方 Rust 包的版本、来源、许可声明和随包文本见 `licenses/cargo-notices.txt`，其中也列出构建工具和过程宏。

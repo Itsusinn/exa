@@ -16,14 +16,17 @@ $build = (Resolve-Path -LiteralPath "target/native-package/$kind-$stamp").Path
 $name = "exa-$kind-windows-x86_64"
 $zip = "$build/$name.zip"
 if ((Get-FileHash -LiteralPath $zip).Hash -ne (Get-Content "$build/SHA256SUMS.txt").Split(' ')[0]) { throw 'ZIP digest' }
-$expected = @('exa.exe','exa-server.exe','README.md','BUILD-INFO.txt','SHA256SUMS.txt','licenses/texture-sources.json','licenses/textures.md','licenses/LICENSE-IChemE')
+$expected = @('exa.exe','exa-server.exe','README.md','BUILD-INFO.txt','SHA256SUMS.txt','licenses/texture-sources.json','licenses/textures.md','licenses/LICENSE-IChemE','licenses/cargo-notices.txt')
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
 try {
     if (Compare-Object ($expected | ForEach-Object { "$name/$_" }) $archive.Entries.FullName -CaseSensitive) { throw 'Unexpected package contents' }
 } finally { $archive.Dispose() }
 if (Test-Path -LiteralPath "$build/$name") { throw 'Destination already exists' }
 [System.IO.Compression.ZipFile]::ExtractToDirectory($zip,$build)
-foreach ($line in Get-Content "$build/$name/SHA256SUMS.txt") {
+$members = Get-Content "$build/$name/SHA256SUMS.txt"
+$listed = @($members | ForEach-Object { ($_ -split '  ')[1] })
+if (Compare-Object ($expected | Where-Object { $_ -ne 'SHA256SUMS.txt' }) $listed -CaseSensitive) { throw 'Unexpected manifest contents' }
+foreach ($line in $members) {
     $sum,$file = $line -split '  '
     if ($file -cnotin $expected -or (Get-FileHash -LiteralPath "$build/$name/$file").Hash -ne $sum) { throw 'Member digest' }
 }
@@ -85,7 +88,7 @@ just native-package-gnu debug
 just native-package-gnu release
 ```
 
-每档只取当次输出的 `Build records` 目录 `target/native-package-gnu/<档位>-<时间戳>`。在该目录运行 `sha256sum -c SHA256SUMS.txt`，用 `unzip -t` 检查 `exa-<档位>-windows-x86_64-gnu.zip`，解压到新目录后复核上表所列八项及内层摘要。两份回执须含 `cross_target`，程序位于指定 Cargo 目录的目标三元组子目录。核对解压程序与回执中的摘要及档位，用 `x86_64-w64-mingw32-objdump -p` 检查架构和直接导入表。交叉包名和证据目录单独保留，勿传给本机 Windows 成品启动器。
+每档只取当次输出的 `Build records` 目录 `target/native-package-gnu/<档位>-<时间戳>`。在该目录运行 `sha256sum -c SHA256SUMS.txt`，用 `unzip -t` 检查 `exa-<档位>-windows-x86_64-gnu.zip`，解压到新目录后复核上表所列九项及八条内层摘要。两份回执须含 `cross_target`，程序位于指定 Cargo 目录的目标三元组子目录。核对解压程序与回执中的摘要及档位，用 `x86_64-w64-mingw32-objdump -p` 检查架构和直接导入表。交叉包名和证据目录单独保留，勿传给本机 Windows 成品启动器。
 
 | 构建目录 | 解压与导入表记录（target/linux-r10） | ZIP SHA-256 |
 | --- | --- | --- |
@@ -93,3 +96,12 @@ just native-package-gnu release
 | release-1798138761523268221 | package-release-1798138760817432527 | `1d75f91d4bf68658ac3cb175e913f7a343413eb7d7f55a015fd78508f8b5973a` |
 
 两档均为 Rust 1.100.1、`14c66b0-dirty`，包含打包脚本、辅助模块及 justfile 的本轮改动，另有本机未跟踪的 Cargo 配置。输入摘要见各自 `inputs.sha256`。暂停中断的 `package-release-1798138580852508749` 保留，未计通过。脚本检查与测试见 `scripts-1798138467974170390`。两档 ZIP 各八项，七份成员摘要通过。四份程序均为 x86-64 PE，直接导入表未见 Godot、MCP、libgcc、libstdc++ 或 winpthread。客户端仅启用 default 和 desktop，独立服务端无特性。静态检查不能验证运行时动态加载、驱动、音频或独立启动。仍需在干净工作树按 Windows 流程重建并验收。
+
+### 含 Cargo 许可清单的交叉包
+
+以下两档来自 `e734b38-dirty`，各九项。已复核构建输入、ZIP 及八条内层摘要。每档的 `notices.log` 记录 252 个包、470 条文本引用、192 份不同正文，其中 19 条引用采用注明来源的标准文本。两档清单 SHA-256 均为 `10c981281b5029d0577bf7669239cd2dda1be8793008c7cfdf41e5626ce736f2`。仍需人工核对缺少原文的依赖署名，并在 Windows 上验证独立启动与写回。
+
+| 构建目录 | 解压记录（target/linux-r10） | ZIP SHA-256 |
+| --- | --- | --- |
+| debug-1798140981431604343 | package-debug-1798140980741426055 | `4176ad8d52c3390e5550548e4403818d25408ff22bb6ef105912a33edc496d1f` |
+| release-1798141032082047781 | package-release-1798141031959380860 | `0acdd42dabe2e608a95695c0995b90ac6bd9ced080661f036291016b4e56b935` |

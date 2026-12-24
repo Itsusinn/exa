@@ -44,8 +44,27 @@ fn contents(dir: &Path) -> Result<()> {
     let _held = directory(&licenses)?;
     exact(
         &licenses,
-        BTreeSet::from(["textures.md", "texture-sources.json", "LICENSE-IChemE"].map(String::from)),
-    )
+        crate::native_target::MEMBERS
+            .iter()
+            .filter_map(|name| name.strip_prefix("licenses/").map(String::from))
+            .collect(),
+    )?;
+    let bytes = read(&dir.join("SHA256SUMS.txt"), 4096)?;
+    let sums = crate::native_target::manifest(std::str::from_utf8(&bytes)?)
+        .context("Invalid package manifest")?;
+    for (name, expected) in sums {
+        let limit = if name.ends_with(".exe") {
+            512 << 20
+        } else {
+            16 << 20
+        };
+        let data = read(&dir.join(name), limit)?;
+        ensure!(
+            !data.is_empty() && sha256(&data) == expected,
+            "Package digest mismatch for {name}"
+        );
+    }
+    Ok(())
 }
 
 fn executable(

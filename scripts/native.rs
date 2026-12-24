@@ -7,6 +7,8 @@ ring = "=0.17.14"
 serde_json = "1"
 zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ---
+#[path = "support/native_notices.rs"]
+mod native_notices;
 #[path = "support/native_target.rs"]
 mod native_target;
 mod support;
@@ -297,6 +299,18 @@ fn execute() -> Result {
         }
         files.push((name, data));
     }
+    let host = String::from_utf8(capture(hidden(
+        Command::new("rustc").args(["+stable", "-vV"]),
+    ))?)?;
+    let platform = match mode {
+        Build::Cross => WINDOWS_GNU,
+        Build::Native => host
+            .lines()
+            .find_map(|line| line.strip_prefix("host: "))
+            .ok_or("Missing Rust target")?,
+    };
+    let notices = native_notices::build(&root, &dir, platform)?;
+    files.push(("licenses/cargo-notices.txt", notices));
     if revision(&root)? != commit {
         return Err("Source revision changed while packaging".into());
     }
@@ -315,6 +329,7 @@ fn execute() -> Result {
     for (name, data) in &files {
         sums.push_str(&format!("{}  {name}\n", sha(data)));
     }
+    native_target::manifest(&sums).ok_or("Invalid package manifest")?;
     files.push(("SHA256SUMS.txt", sums.into_bytes()));
     let suffix = if mode == Build::Cross { "-gnu" } else { "" };
     let prefix = format!("exa-{profile}-windows-x86_64{suffix}");

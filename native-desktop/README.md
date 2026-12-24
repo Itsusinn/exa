@@ -4,7 +4,7 @@
 
 ## 进入游戏
 
-在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 `exa.exe`。不要将验收构建用于发包。用 `just native-package debug` 或 `just native-package release` 串行生成[独立测试包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内仅八项，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../docs/r10/native-package.md)。
+在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 `exa.exe`。不要将验收构建用于发包。用 `just native-package debug` 或 `just native-package release` 串行生成[独立测试包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内共九项，含按两次构建记录生成的依赖许可清单，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../docs/r10/native-package.md)。
 
 ```text
 cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin exa
@@ -161,7 +161,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 - [建造规格](src/ui/world/build.rs)沿用世界面板的输入、HUD 留区和呈现后派发。数字框只切换平台文本输入，控制器始终保留本页作用域。导入使用启动时的 `Paths`，每次成功呈现后先处理离页，再尝试接收结果。离页帧未呈现时，保留尺寸和已受理的导入，下一批输入前清除旧按下和未派发的请求。实窗复核时可在 `App::presented` 前后对照面板、捕获状态及 `Controller::industry()` 的 `tank`、`column`、`preview.blocked`、`quantity` 和 `route`，另从权威快照核对已建设备的位置与规格。
 - `main.rs` 通过 winit 的 `ApplicationHandler` 运行。`Clock` 合并重绘与定时唤醒，每次给 `Controller::tick` 一份实际间隔。窗口最高调度频率 120 Hz，最小化和零尺寸时约每 33 毫秒继续轮询。30 Hz 模拟、预测和纠正保留在共享逻辑。
 - `ui/input.rs` 将绝对指针、滚动和客户区按同一倍率换算。文本仅在编辑焦点下接受，组合期间处理预编辑与提交，抑制同批重复字符。`keys.rs` 区分世界操作的物理键和布局键。菜单优先消费整批输入，控制器仍收到释放。失焦清除按键、拖动和组合输入。
-- `ui/platform.rs` 只在聚焦编辑框中响应主动复制、剪切和粘贴。虚拟输入使用内存剪贴板，不设置系统指针形状或输入法。Windows 桌面特性使用 `clipboard-win 5.4.3`（不启用默认和 monitor 特性）及 `error-code 3.4.0`，两包均为 BSL-1.0，发包时应收录许可。界面依赖与字体说明见[原生菜单](../native-ui/README.md)。
+- `ui/platform.rs` 只在聚焦编辑框中响应主动复制、剪切和粘贴。虚拟输入使用内存剪贴板，不设置系统指针形状或输入法。Windows 桌面特性使用 `clipboard-win 5.4.3`（不启用默认和 monitor 特性）及 `error-code 3.4.0`，两包均为 BSL-1.0，独立包的 `licenses/cargo-notices.txt` 收录了这两项及共用的许可文本。界面依赖与字体说明见[原生菜单](../native-ui/README.md)。
 - `gpu.rs` 没有世界相机时按需创建[河谷](../native-renderer/src/landscape.rs)，在当前 sRGB 表面绘制。菜单切页复用场景，窗口尺寸变化时重建相关附件，进入世界即释放河谷资源。世界相机始终优先。河谷采用独立时钟和固定光照，不推进游戏时间。
 - [地面物件](src/ground.rs)在每次 `Controls::tick_world` 后更新。最小化或遮挡跳绘期间只在世界失效时撤下资源，恢复绘制后交接最新发布。上传和编码共用同帧单调秒数。大集合按批次同相，单件由[渲染器](../native-renderer/README.md#地面物件的桌面接线)保留同一来源、ID 和外观的首次成功上传时刻。换代、切回单件、重新启用 V6 或重建设备后重新起算。实例沿用地形相机和深度，绘制顺序为不透明地形、物件、工业设备、建造预览、水面、界面。
 - 实窗复核可在 `App::presented` 入口读取 `self.ground.stats()` 的上传和编码计数，用 `projection().get(id)` 或 `projection().remains()` 核对同帧发布位置。截图日志的写入字节只计实例数据，编码数量包括被遮挡和视野外的物件，不能证明像素可见或 GPU 已完成。普通运行不增加回读或等待。更新或设备出错时作废交接、停止绘制并报告退出。桌面 CPU 测试只模拟设备交接，实窗拾取与视觉回归另验。
