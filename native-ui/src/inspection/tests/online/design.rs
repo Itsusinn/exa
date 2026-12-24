@@ -3,7 +3,7 @@ use super::circuit::capture;
 use super::*;
 use crate::{build, design};
 use exa_native_client::settings::Paths;
-use exa_protocol::ColumnDesign;
+use exa_protocol::{ColumnDesign, TankSize};
 
 enum Page<'a> {
     Design(&'a mut design::Designer),
@@ -21,6 +21,21 @@ fn frame(
     events: Vec<Event>,
     label: &str,
 ) -> (Output, Option<Pos2>) {
+    frame_at(d, page, paths, events, label, 0)
+}
+
+fn frame_at(
+    d: &mut Driver,
+    page: &mut Page<'_>,
+    paths: &Paths,
+    events: Vec<Event>,
+    label: &str,
+    field: usize,
+) -> (Output, Option<Pos2>) {
+    let (index, count) = match page {
+        Page::Design(_) => (9, 9),
+        Page::Build(_) => (field + 1, 2),
+    };
     d.time += 1. / 30.;
     let mut raw = RawInput {
         time: Some(d.time),
@@ -67,7 +82,7 @@ fn frame(
         }
         if matches!(label, "+" | "−") {
             steps += 1;
-            if steps != 9 {
+            if steps != index {
                 continue;
             }
         }
@@ -81,7 +96,7 @@ fn frame(
         point = Some(rect.center());
     }
     if matches!(label, "+" | "−") {
-        assert_eq!(steps, 9);
+        assert_eq!(steps, count);
     }
     out.full.drop_without_applying_deltas();
     assert!(!overlay.finish(&d.ctx).consumed);
@@ -93,11 +108,21 @@ fn frame(
     (result, point)
 }
 
-fn click(d: &mut Driver, mut page: Page<'_>, paths: &Paths, label: &str) -> Output {
+fn click(d: &mut Driver, page: Page<'_>, paths: &Paths, label: &str) -> Output {
+    click_at(d, page, paths, label, 0)
+}
+fn click_at(
+    d: &mut Driver,
+    mut page: Page<'_>,
+    paths: &Paths,
+    label: &str,
+    field: usize,
+) -> Output {
+    let local = matches!(page, Page::Build(_)) && matches!(label, "+" | "−");
     let mut events = vec![];
     let mut pos = None;
     for step in 0..5 {
-        let (out, hit) = frame(d, &mut page, paths, events, label);
+        let (out, hit) = frame_at(d, &mut page, paths, events, label, field);
         let (click, action) = match &out {
             Output::Design(v) => {
                 assert!(v.error.is_none() && v.consumed && v.ui.is_none());
@@ -113,7 +138,7 @@ fn click(d: &mut Driver, mut page: Page<'_>, paths: &Paths, label: &str) -> Outp
         }
         if step == 4 {
             assert_eq!(click, Some(Cue::Click));
-            assert!(action);
+            assert_eq!(action, !local);
             return out;
         }
         assert!(!action && click.is_none());
@@ -265,4 +290,84 @@ pub(super) fn freeze(d: &mut Driver, paths: &Paths, expected: &ColumnDesign) {
     eprintln!(
         "Saved three versions, rejected seven bad imports, froze diameter 3 m without a solve"
     );
+}
+
+fn open_tank(d: &mut Driver, paths: &Paths) -> build::Specs {
+    capture(&mut d.game);
+    let key = tap(&mut d.game, Key::B, false).intent.unwrap();
+    let ui = build::Specs::open(&d.game, &key).unwrap();
+    let _ = d.game.set_ui(ui);
+    assert_eq!(d.game.capture(), Capture::Free);
+    let mut page = build::Specs::default();
+    let (_, hit) = frame(d, &mut Page::Build(&mut page), paths, vec![], "应用并预览");
+    assert!(hit.is_some());
+    page
+}
+
+pub(super) fn tank(d: &mut Driver, paths: &Paths, size: TankSize) {
+    let bag = d.game.frame().world.inventory.slots.clone();
+    let mut page = open_tank(d, paths);
+    for _ in 0..2 {
+        assert!(page.intent(&tap(&mut d.game, Key::F6, false).intent.unwrap()));
+        let (Output::Build(out), _) =
+            frame(d, &mut Page::Build(&mut page), paths, vec![], "应用并预览")
+        else {
+            unreachable!()
+        };
+        assert!(out.ui.is_none() && out.consumed && out.request.is_none());
+    }
+    assert!(press(&mut d.game, input::Button::Right).dispatch.is_none());
+    let _ = click(d, Page::Build(&mut page), paths, "+");
+    assert!(page.intent(&tap(&mut d.game, Key::Escape, false).intent.unwrap()));
+    let (Output::Build(cancel), _) =
+        frame(d, &mut Page::Build(&mut page), paths, vec![], "应用并预览")
+    else {
+        unreachable!()
+    };
+    assert_eq!(cancel.ui, Some(controller::Ui::default()));
+    let _ = d.game.set_ui(cancel.ui.unwrap());
+    assert_eq!(d.game.industry().unwrap().tank, Some(TankSize::default()));
+    let mut page = open_tank(d, paths);
+    for field in [0, 0, 1, 1, 1] {
+        let _ = click_at(d, Page::Build(&mut page), paths, "+", field);
+    }
+    let liters = exa_native_client::industry::capacity_m3(size).unwrap() * 1000.;
+    assert!((liters - 65778.).abs() < 1.);
+    let (_, hit) = frame(
+        d,
+        &mut Page::Build(&mut page),
+        paths,
+        vec![],
+        &format!("有效容量  {liters:.1} L"),
+    );
+    assert!(hit.is_some());
+    let Output::Build(out) = click(d, Page::Build(&mut page), paths, "应用并预览") else {
+        unreachable!()
+    };
+    let ui = out
+        .request
+        .unwrap()
+        .dispatch(&mut page, &mut d.game)
+        .unwrap();
+    let _ = d.game.set_ui(ui);
+    assert_eq!(d.game.industry().unwrap().tank, Some(size));
+    assert_eq!(d.game.frame().world.inventory.slots, bag);
+    eprintln!("Tank capacity {liters:.1} L, panel click and cancellation preserved inventory");
+}
+
+pub(super) fn blur_tank(d: &mut Driver, paths: &Paths, size: TankSize) {
+    let mut page = open_tank(d, paths);
+    let Output::Build(out) = click(d, Page::Build(&mut page), paths, "应用并预览") else {
+        unreachable!()
+    };
+    let _ = d.game.focus(false);
+    page.reset();
+    let _ = d.game.set_ui(controller::Ui::default());
+    let _ = d.game.focus(true);
+    assert_eq!(
+        out.request.unwrap().dispatch(&mut page, &mut d.game),
+        Err(CommandError::Stale)
+    );
+    assert_eq!(d.game.industry().unwrap().tank, Some(size));
+    assert_eq!(d.game.capture(), Capture::Free);
 }

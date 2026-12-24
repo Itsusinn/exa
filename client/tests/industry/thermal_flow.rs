@@ -3,9 +3,6 @@ use super::*;
 use exa_server::process::{stored_energy_j, water_moles};
 use std::{fs, path::PathBuf};
 
-#[path = "../support/circuit.rs"]
-mod circuit;
-
 fn directory() -> PathBuf {
     circuit::directory("EXA_THERMAL_FLOW_RUN", "thermal-flow")
 }

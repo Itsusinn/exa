@@ -311,6 +311,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-client --test column_loop 
 
 [五口塔回环](src/inspection/tests/online/reflux.rs)先核已有规划塔、五个端口和九条完整接管的文字框。随后从 J 保存、B 导入，分四次用不同物品建造回流蒸馏塔、冷凝器、再沸器和三通，逐件验扣料。三通轮换全部 12 种姿态，管道工具选中再沸器第五口后取消。重开后重新申请报告，复核四件设备身份和规格。[停服读档](../client/tests/industry/reflux.rs)核原 71 台设备和交换账目不变，另有四件新设备。接管完整只说明结构匹配，连接蒸馏塔的管组仍暂停。此项未测实际窗口、预览网格复用或双人争用。
 
+### 变径罐和双端换热报告
+
+沿用双端热控冲突的构建设置和字体。每轮用新编号，依次运行，每项恰好通过一例再继续。第一条通过[双端建造场景](../client/tests/industry.rs)生成本树 `target/r10-assembly-<编号>/{source,live}`，旧夹具指针保持不变。两人只打开 live。第二条前后比对 source，第三条前后比对整棵目录的清单、长度、修改时间和 SHA256。保留失败目录。
+
+```powershell
+$env:EXA_ASSEMBLY_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("assembly-" + $env:EXA_ASSEMBLY_RUN)
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry assembly::prepare -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection::tests::online::assembly::pump_and_report -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry assembly::stopped -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[原生回环](src/inspection/tests/online/assembly.rs)用 B 页核取消、F6、面板右键隔离、有效容量 65778.7 L 和失焦后的过期动作。建造直径 4 米、高 6 米的罐恰扣一件。甲保持 E 页打开，乙反转和恢复 A 进料泵。每次改动须使原请求失效并隐藏旧线路，重查仅 A 进料报泵向错误，恢复后四路都通过。反序登录核报告为空、重新申请及三件设备身份和修订。[独立读档](../client/tests/industry/assembly.rs)核原 14 件仅泵修订变化、新增一座空罐、交换账目和完整接管。两端比较设备事实时排除异步仪表采样。此项使用虚拟输入和 CPU 布局，未核实窗、罐体网格或实际输送。
+
 ### 三口塔设计和接管
 
 沿用本节的构建环境和中文字体，每轮使用新编号。第一条复用 [双端建塔场景](../client/tests/column.rs)，在本树 `target/r10-column-<编号>/{source,live}` 生成两份档案，不更新旧夹具指针。单人回环只打开 live。第二条前后核 source，第三条前后核全目录，比较清单、长度、时间和 SHA256。串行执行，每条恰好通过一项再继续，保留失败目录。

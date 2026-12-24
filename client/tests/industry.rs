@@ -310,6 +310,16 @@ impl Peer {
 
 #[tokio::test]
 async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
+    assembly_scenario(None).await;
+}
+
+#[path = "support/circuit.rs"]
+mod circuit;
+
+#[path = "industry/assembly.rs"]
+mod assembly;
+
+async fn assembly_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(120), async {
         let mut world = VoxelWorld::new(12345).unwrap();
         for x in [-16, 0, 16] {
@@ -493,10 +503,13 @@ async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
             exa_server::assembly::inspect(&manager.lock().await.terrain.equipment, hx, 1)
         );
 
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/industry-design-quic")
-            .join(uuid::Uuid::new_v4().to_string())
-            .join("world3d.bin");
+        let path = match native {
+            Some(dir) => dir.join("source/world.bin"),
+            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/industry-design-quic")
+                .join(uuid::Uuid::new_v4().to_string())
+                .join("world3d.bin"),
+        };
         let restored = {
             let world = manager.lock().await;
             world.save(&path).unwrap();
@@ -509,11 +522,20 @@ async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
                 exa_server::assembly::inspect(&restored.terrain.equipment, hx, 1).status,
                 AssemblyStatus::Complete
             );
+            if let Some(dir) = native {
+                let live = dir.join("live/world.bin");
+                world.save(&live).unwrap();
+                let copy = VoxelWorld::load(&live).unwrap();
+                assert_eq!(copy.terrain.equipment, restored.terrain.equipment);
+                assert_eq!(copy.industry_ledger(), restored.industry_ledger());
+            }
             restored
         };
-        let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/industry-design-fixture-path.txt");
-        std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
+        if native.is_none() {
+            let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/industry-design-fixture-path.txt");
+            std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
+        }
         println!("INDUSTRY_DESIGN_FIXTURE={}", path.display());
 
         // A physical edit invalidates both subscribers; a fresh request diagnoses the missing line.

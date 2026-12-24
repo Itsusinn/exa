@@ -7,10 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod assembly;
 mod circuit;
 mod column;
 mod design;
 mod flow;
+mod paired;
 mod reflux;
 mod thermal;
 mod units;

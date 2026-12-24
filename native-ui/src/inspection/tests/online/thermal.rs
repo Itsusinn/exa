@@ -1,6 +1,5 @@
 //! Hold a real client at the old revision until a conflicting control commits.
 use super::*;
-use exa_native_client::settings::Mode as Launch;
 use std::io::Write;
 
 const NAMES: [&str; 2] = ["north", "south"];
@@ -14,19 +13,9 @@ fn display(d: &mut Driver, prefix: &str) {
     );
 }
 
-fn open(d: &mut Driver, start: &Startup, revision: u64, expected: &ThermalSettings) {
+fn open(d: &mut Driver, revision: u64, expected: &ThermalSettings) {
     let g = &mut d.game;
-    let _ = g.start(start, Launch::Multiplayer).unwrap();
-    wait(g, |g| {
-        let f = g.frame();
-        f.connected
-            && f.flow == Flow::World
-            && f.world.body.grounded
-            && f.world.terrain.equipment.contains_key(&1)
-            && f.world.terrain.blocks.len() == 392
-    });
-    assert_eq!(g.frame().world.calendar.unwrap().0, GameMode::Sandbox);
-    assert_eq!(g.capture(), Capture::Free);
+    wait(g, |g| g.frame().world.terrain.equipment.contains_key(&1));
     let _ = press(g, input::Button::Left);
     aim(g, [0., 81.5, 16.5]);
     let intent = tap(g, Key::E, false).intent.unwrap();
@@ -169,86 +158,25 @@ fn target() -> ThermalSettings {
 #[test]
 #[ignore = "Requires a fresh EXA_THERMAL_PAIR_RUN, EXA_HOST_TEST_DIR, system fonts and exclusive loopback"]
 fn conflicting_settings() {
-    let value = std::env::var("EXA_THERMAL_PAIR_RUN").unwrap();
-    let id = value.parse::<i64>().unwrap();
-    assert!(id > 0 && id.to_string() == value);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("target");
-    let dir = root.join(format!("r10-thermal-pair-{id}"));
-    for p in [&root, &dir] {
-        assert!(fs::symlink_metadata(p).unwrap().is_dir());
-    }
-    assert!(fs::read(dir.join("world.bin"))
-        .unwrap()
-        .starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
-    let paths = NAMES.map(|n| dir.join(format!("{n}.uuid")));
-    let ids = paths.each_ref().map(|p| fs::read(p).unwrap());
-    assert!(ids[0] != ids[1] && ids.iter().all(|v| v.len() == 36));
+    let dir = super::paired::directory("EXA_THERMAL_PAIR_RUN", "thermal-pair");
     fs::File::create_new(dir.join("started")).unwrap();
-    let mut clients = paths.each_ref().map(|p| {
-        let mut d = Driver::open(&[]);
-        assert!(d.game.set_identity_path(p.clone()));
-        theme::fonts::install_windows(&d.ctx).unwrap();
-        for _ in 0..2 {
-            let _ = d.game.menu_presented();
-        }
-        d
-    });
     let mut revision = 0;
-    let mut sources = [None; 2];
-    for restart in [false, true] {
-        crate::pair::session(&dir, NAMES, restart, |starts| {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let expected = if restart {
-                    target()
-                } else {
-                    ThermalSettings::default()
-                };
-                for i in if restart { [1, 0] } else { [0, 1] } {
-                    let d = &mut clients[i];
-                    open(d, &starts[i], revision, &expected);
-                    let f = d.game.frame();
-                    assert!(f.frontier_source.is_some() && f.frontier_source != sources[i]);
-                    sources[i] = f.frontier_source;
-                    if restart {
-                        display(d, "当前热控　目标温度 350 K");
-                    }
-                }
-                if !restart {
-                    revision = race(&mut clients);
-                }
-            }));
-            for d in &mut clients {
-                let exit = restart || result.is_err();
-                let _ = if exit {
-                    d.game.request_exit()
-                } else {
-                    d.game.disconnect()
-                };
-                let end = Instant::now() + Duration::from_secs(45);
-                loop {
-                    let _ = d.game.tick(0.);
-                    let f = d.game.frame();
-                    assert!(Instant::now() < end && !f.local_error);
-                    if !f.connected
-                        && !f.shutdown_pending
-                        && f.flow == if exit { Flow::Exited } else { Flow::Home }
-                    {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(5));
-                }
-                assert!(d.game.inspection().is_none());
-                d.page = Inspection::default();
+    super::paired::paired(&dir, NAMES, |clients, _, restart| {
+        let expected = if restart {
+            target()
+        } else {
+            ThermalSettings::default()
+        };
+        for d in clients.iter_mut() {
+            open(d, revision, &expected);
+            if restart {
+                display(d, "当前热控　目标温度 350 K");
             }
-            if let Err(error) = result {
-                std::panic::resume_unwind(error);
-            }
-        });
-        assert!(paths.each_ref().map(|p| fs::read(p).unwrap()) == ids);
-    }
+        }
+        if !restart {
+            revision = race(clients);
+        }
+    });
     write!(
         fs::File::create_new(dir.join("revision")).unwrap(),
         "{revision}"
