@@ -29,6 +29,7 @@ pub(crate) struct Layout {
     pub committed: bool,
     pub percent: bool,
     pub home_labels: usize,
+    full_title: Option<Panel>,
 }
 
 impl Layout {
@@ -47,6 +48,17 @@ impl Layout {
             let label = text.galley.text();
             if matches!(label, "单人游戏" | "多人游戏" | "设置" | "退出游戏") {
                 layout.home_labels += 1;
+            }
+            if clipped
+                .clip_rect
+                .contains_rect(text.galley.rect.translate(text.pos.to_vec2()))
+            {
+                match label {
+                    "单人游戏" => layout.full_title = Some(Panel::SinglePlayer),
+                    "多人游戏" => layout.full_title = Some(Panel::Multiplayer),
+                    "设置" => layout.full_title = Some(Panel::Settings),
+                    _ => {}
+                }
             }
             match label {
                 "多人游戏" => layout.multiplayer = Some(pixel),
@@ -180,6 +192,10 @@ impl Route {
             Up if state == (Main, Some("单人游戏")) => (OpenSingle, Some(Key(Enter))),
             OpenSingle if page == SinglePlayer => (Single, None),
             Single | Multi | Settings => {
+                ensure!(
+                    layout.home_labels == 1 && layout.full_title == Some(page),
+                    "Missing or clipped menu title on {page:?}"
+                );
                 match self.stage {
                     Single => ensure!(
                         state == (SinglePlayer, Some("沙盒世界")),

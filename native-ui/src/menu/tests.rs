@@ -647,29 +647,61 @@ fn pause_does_not_capture_or_leak_clicks() {
 fn menu_title_bounds() {
     fn check(d: &mut Driver, page: Panel, title: &str) {
         assert_eq!(d.menu.panel(), page);
+        let mut bounds = None;
         let action = d.inspect(vec![], |shapes| {
-            for s in shapes {
-                let egui::Shape::Text(t) = &s.shape else {
-                    continue;
-                };
-                if t.galley.text() == title {
-                    let rect = t.galley.rect.translate(t.pos.to_vec2());
-                    let clip = s.clip_rect;
-                    // Settings abut the top of the scroll area. Vertical rounding is independent of the left inset.
-                    if page == Panel::Settings {
-                        assert!(rect.left() >= clip.left() && rect.right() <= clip.right());
-                    } else {
-                        assert!(
-                            clip.contains_rect(rect),
-                            "Title of {page:?} at {rect:?}, clip {clip:?}"
-                        );
-                    }
-                    return;
+            bounds = shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == title => {
+                    Some((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect))
                 }
-            }
-            panic!("Missing title on {page:?}");
+                _ => None,
+            });
         });
         assert_eq!(action, None);
+        let (rect, clip) = bounds.unwrap_or_else(|| panic!("Missing title on {page:?}"));
+        let top = rect.top() - clip.top();
+        assert!(
+            clip.contains_rect(rect),
+            "Title of {page:?} at {rect:?}, clip {clip:?}, top margin {top}, dpi {}",
+            d.dpi
+        );
+    }
+
+    for system in [true, false] {
+        let mut d = Driver::with_fonts(system);
+        for (pixels, dpi) in [
+            ([1280, 800], 1.25),
+            ([1280, 800], 1.5),
+            ([800, 500], 1.25),
+            ([800, 500], 1.5),
+            ([640, 400], 2.),
+        ] {
+            d.pixels = pixels;
+            d.dpi = dpi;
+            for scale in [
+                UiScale::Auto,
+                UiScale::Percent100,
+                UiScale::Percent110,
+                UiScale::Percent125,
+            ] {
+                d.menu.settings.scale = scale;
+                for (page, title) in [
+                    (Panel::SinglePlayer, "单人游戏"),
+                    (Panel::Multiplayer, "多人游戏"),
+                    (Panel::Settings, "设置"),
+                ] {
+                    d.menu.change(page);
+                    d.idle();
+                    d.idle();
+                    check(&mut d, page, title);
+                    let nav = &d.menu.navigation;
+                    let first = nav.rows[0].rect;
+                    assert!(
+                        first.top() >= nav.viewport.top()
+                            && first.bottom() <= nav.viewport.bottom()
+                    );
+                }
+            }
+        }
     }
 
     for (dpi, system) in [(1., true), (1.25, true), (1.25, false)] {
@@ -689,6 +721,47 @@ fn menu_title_bounds() {
         let _ = d.controller.set_ui(d.menu.pause().unwrap());
         check(&mut d, Panel::Pause, "游戏菜单");
         assert_eq!(d.click("返回主菜单"), Some(Action::Disconnect));
+    }
+}
+
+#[test]
+fn short_single_player_page_keeps_save_note_and_sandbox_button_visible() {
+    for custom in [false, true] {
+        let mut d = Driver::new();
+        d.pixels = [640, 400];
+        d.dpi = 2.;
+        d.menu.settings.scale = UiScale::Auto;
+        let note = if custom {
+            "已指定存档路径。已有世界沿用原模式。"
+        } else {
+            d.menu.startup.paths.save_override = None;
+            "两种模式分别存档，进入时自动继续。"
+        };
+        d.menu.change(Panel::SinglePlayer);
+        d.idle();
+        d.idle();
+        let mut lines = Vec::new();
+        let action = d.inspect(vec![], |shapes| {
+            for s in shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    if ["单人游戏", note].contains(&t.galley.text()) {
+                        lines.push((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect));
+                    }
+                }
+            }
+        });
+        assert_eq!(action, None);
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines.iter().all(|(rect, clip)| clip.contains_rect(*rect)),
+            "Clipped menu text {lines:?}"
+        );
+        assert!(lines[0].0.bottom() <= lines[1].0.top());
+        assert!(lines[1].0.bottom() <= d.row("沙盒世界").top());
+        let Some(Action::Start(start)) = d.click("沙盒世界") else {
+            panic!("Missing sandbox action");
+        };
+        assert_eq!(start.launch.mode, Mode::Sandbox);
     }
 }
 

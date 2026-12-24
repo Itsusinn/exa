@@ -385,6 +385,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 
 | 范围 | 实测结果 | 保留项 |
 | --- | --- | --- |
+| [菜单文字裁剪](native-menu.md#菜单文字裁剪回归) | `menu-title-cCHJqd3l` 核三个子页的完整标题、首行及小窗沙盒点击，菜单 12 项通过 | 桌面驱动只做交叉检查，实窗待重跑 |
 | [主机重试](../../native-client/README.md#失败后重连与存档保护) | `recovery-Vh34HMWQ` 的 host_quic 5 项通过。含三种证书失败、四种拒载、身份不变、旧请求失效和双锁释放 | Windows 菜单错误呈现及成品重试 |
 | [双客户端](../../client/tests/multiplayer.rs) | `quic-WHOwhLuS` 的 multiplayer 34 项通过，含旧协议拒绝、证书失败、重连、争用及私有状态。另有 controller 5 项通过 | 4 项供水夹具与图形专项忽略，未覆盖双实窗 |
 | [区域归档](../../server/src/voxel/regions/v29.rs) | `recovery-iG3CgKXv` 的 v29 过滤组 5 项通过，含 v28 备份回退、损坏拒载和发布失败清理 | 指定 R6 停产站旧档专项忽略 |

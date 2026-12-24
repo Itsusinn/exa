@@ -90,13 +90,18 @@ impl Menu {
             theme::logo(ui);
             ui.add_space(22.);
         } else {
-            // Allow for pixel rounding on the left. Preserve title wrap width and control column alignment.
-            let inset = vec2(1., 0.);
-            let bounds = ui.available_rect_before_wrap().translate(inset);
-            let mut heading = ui.new_child(UiBuilder::new().max_rect(bounds));
-            let label = heading.label(RichText::new(title).font(display(30.)).color(PAPER));
-            ui.advance_cursor_after_rect(label.rect.translate(-inset));
-            ui.add_space(6.);
+            let top_gap = ui.available_rect_before_wrap().top() - ui.clip_rect().top();
+            // A wrapped save note and the first focused button share the shortest viewport.
+            let compact = self.page == Panel::SinglePlayer && ui.clip_rect().height() < 160.;
+            let size = if compact { 24. } else { 30. };
+            inset_label(
+                ui,
+                RichText::new(title).font(display(size)).color(PAPER),
+                (1. - top_gap).clamp(0., 1.),
+            );
+            if !compact {
+                ui.add_space(6.);
+            }
         }
         if !self.feedback.is_empty() {
             note(ui, &self.feedback, DANGER);
@@ -172,7 +177,16 @@ impl Menu {
 }
 
 fn note(ui: &mut Ui, text: &str, color: Color32) {
-    ui.label(RichText::new(text).size(16.).color(color));
+    inset_label(ui, RichText::new(text).size(16.).color(color), 0.);
+}
+
+// Reserve room for pixel rounding without changing wrap width or the next control's origin.
+fn inset_label(ui: &mut Ui, text: RichText, top: f32) {
+    let inset = vec2(1., top);
+    let bounds = ui.available_rect_before_wrap().translate(inset);
+    let mut child = ui.new_child(UiBuilder::new().max_rect(bounds));
+    let label = child.label(text);
+    ui.advance_cursor_after_rect(label.rect.translate(-inset));
 }
 
 impl Navigation {

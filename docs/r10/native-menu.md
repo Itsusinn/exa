@@ -56,3 +56,11 @@ if ($LASTEXITCODE) { throw 'Window capture or cross-page review failed' }
 | small.png | 148 | `e3377a8062141ba03a5dc3d7b10971b0a7927c84c022ee63c88cf4e3362e5f50` |
 
 原图可读中文标题、按钮、单人说明和设置值。多人名称只显示一次“林川”，隔离证书路径超过单行输入框宽度，截图仅见前段。小窗首页焦点仍在“设置”，虚拟指针悬停“退出游戏”。未测真人键鼠、系统 IME、剪贴板、音频、网络、进入世界、跨屏 DPI、发布包或物理扫描输出。呈现序号不等同于逐帧 GPU 完成，含回读和写盘的用时不作为帧率依据。
+
+## 菜单文字裁剪回归
+
+[菜单布局](../../native-ui/src/menu/layout.rs)给贴边标题和说明留出取整余量。单人页的可用高度低于 160 逻辑点时，标题字号从 30 调至 24，取消标题后的 6 点附加间距，以便同时显示换行说明和首个焦点按钮。[实窗驱动](../../native-desktop/src/check/menu/route.rs)在单人、多人和设置页等待读回及读回当帧都要求对应标题的原始浮点字框完整。
+
+在本树设置可用的系统字体目录后，运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib menu:: -- --test-threads=1`。[标题测试](../../native-ui/src/menu/tests.rs)在五种尺寸和 DPI 组合、四档界面缩放、三个子页下同时核对标题和首行竖向范围，分别使用系统字体及无字体布局。640×400、2 倍 DPI 另核自定义和默认存档说明、标题间距及沙盒按钮点击。无字体分支只验布局。
+
+Linux 证据位于 `target/linux-r10`。修前 `menu-title-LCUiqroQ` 的设置标题在 1.25 倍时上缘越界 0.012497 逻辑点，`menu-title-924hPF1f` 的小窗单人标题因滚动越界 8 点，`menu-title-gt4soDpG` 的存档说明左缘越界 0.1 点。修后 `menu-title-cCHJqd3l` 菜单 12 项及全特性 UI 106 项通过，后者忽略 9 项。临时记录 `menu-probe-Rh4aWZzk` 和 `menu-probe-RQtC0dyY` 的 464 个控件矩形中，仅小窗单人页自动和 125% 两档各三个按钮位置改变。Windows GNU 交叉检查见 `menu-check-KM6Za5Cx`，仍需按上文重跑 Windows 实窗。
