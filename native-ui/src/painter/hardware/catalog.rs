@@ -12,7 +12,7 @@ use wgpu::TextureFormat::{Bgra8UnormSrgb, Rgba8UnormSrgb};
 #[test]
 #[ignore = "requires isolated Vulkan hardware and a system CJK font"]
 fn inventory_sheet() -> Result<()> {
-    let mut probe = pollster::block_on(Probe::catalog())?;
+    let mut probe = pollster::block_on(Probe::isolated("catalog"))?;
     let ctx = Context::default();
     theme::fonts::install_windows(&ctx)?;
     let mut session = Session::default();

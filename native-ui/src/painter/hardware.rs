@@ -4,7 +4,7 @@ mod catalog;
 use super::Painter;
 use crate::{theme, Menu};
 use anyhow::{ensure, Context as _, Result};
-use capture::Probe;
+pub(crate) use capture::Probe;
 use egui::{
     pos2, vec2, Align2, Color32, ColorImage, Context, FontId, LayerId, RawInput, Rect, Shape,
     TextureId, TextureOptions,

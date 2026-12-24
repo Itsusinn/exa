@@ -15,6 +15,8 @@ use std::{
 mod online;
 
 struct Driver {
+    #[cfg(feature = "gpu")]
+    recording: Option<Box<Recording>>,
     start: Startup,
     ctx: Context,
     state: State,
@@ -83,6 +85,8 @@ impl Driver {
         let ctx = Context::default();
         theme::style(&ctx);
         Self {
+            #[cfg(feature = "gpu")]
+            recording: None,
             ctx,
             game,
             menu: Menu::new(&start, &file.values),
@@ -126,6 +130,10 @@ impl Driver {
         let view = hud::View::new(&self.game, pass.panel(), &settings);
         let mut hud = self.hud.begin(&self.ctx, &frame, &mut raw, view);
         assert!(!raw.events.iter().any(|e| matches!(e, Event::Key { .. })));
+        #[cfg(not(feature = "gpu"))]
+        let repeat_layout = true;
+        #[cfg(feature = "gpu")]
+        let repeat_layout = self.recording.is_none();
         let out = self
             .menu
             .run_with(&self.ctx, raw, &self.game.frame(), |ui| {
@@ -133,12 +141,21 @@ impl Driver {
                     area.min.y = area.min.y.max(76.);
                     pass.show(ui, area);
                 }
-                if ui.ctx().current_pass_index() == 0 {
+                if repeat_layout && ui.ctx().current_pass_index() == 0 {
                     ui.ctx().request_discard("Check repeated layout");
                 }
             });
-        assert!(out.full.platform_output.num_completed_passes >= 2);
+        if repeat_layout {
+            assert!(out.full.platform_output.num_completed_passes >= 2);
+        }
         inspect(&out.full);
+        #[cfg(feature = "gpu")]
+        if let Some(recording) = &mut self.recording {
+            recording.frame.append(out.full);
+        } else {
+            out.full.drop_without_applying_deltas();
+        }
+        #[cfg(not(feature = "gpu"))]
         out.full.drop_without_applying_deltas();
         let h = hud.finish(&self.ctx);
         assert!(h.request.is_none() && h.ui.is_none() && h.cue.is_none());
@@ -336,4 +353,11 @@ fn exposure_bleeding_and_measurements_keep_units_and_precision() {
         grid::measure(None, "L") == "未知",
         "Unknown volume was displayed as measured"
     );
+}
+
+#[cfg(feature = "gpu")]
+struct Recording {
+    probe: crate::painter::Probe,
+    frame: egui::FullOutput,
+    captures: usize,
 }

@@ -137,6 +137,10 @@ fn pair(d: &mut Driver, labels: [&str; 4]) {
     let first = group(d, labels);
     let next = group(d, labels);
     assert_eq!(first, next, "Care labels moved between successive layouts");
+    #[cfg(feature = "gpu")]
+    if let Some(rec) = &mut d.recording {
+        rec.verify(&d.ctx, d.pixels, labels, next);
+    }
 }
 
 #[track_caller]
@@ -168,7 +172,10 @@ fn receipt(d: &mut Driver, id: u64, revision: u64, expected: &str) {
 #[test]
 #[ignore = "Exclusive TLS loopback, fresh EXA_HOST_TEST_DIR and system Chinese fonts"]
 fn natural_bandage_and_reopen() {
-    let mut d = Driver::new(true);
+    route(Driver::new(true));
+}
+
+fn route(mut d: Driver) {
     theme::fonts::install_windows(&d.ctx).unwrap();
     d.pixels = [1280, 800];
     d.scale = 1.25;
@@ -271,4 +278,94 @@ fn natural_bandage_and_reopen() {
     d.wait(|f| f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending);
     assert!(!d.game.frame().local_error);
     unlocked(&d);
+    #[cfg(feature = "gpu")]
+    if let Some(rec) = d.recording {
+        assert_eq!(rec.captures, 7);
+        rec.frame.drop_without_applying_deltas();
+    }
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "Exclusive survival loopback and isolated Vulkan hardware with CJK fonts"]
+fn bandage_pixels() {
+    let probe = pollster::block_on(crate::painter::Probe::isolated("aid")).unwrap();
+    let mut d = Driver::new(true);
+    d.recording = Some(Box::new(Recording {
+        probe,
+        frame: Default::default(),
+        captures: 0,
+    }));
+    route(d);
+}
+
+#[cfg(feature = "gpu")]
+impl Recording {
+    fn verify(&mut self, ctx: &Context, size: [u32; 2], labels: [&str; 4], boxes: [Rect; 4]) {
+        use wgpu::TextureFormat::Bgra8UnormSrgb;
+        let name = [
+            "bleeding",
+            "cancelled",
+            "interrupted",
+            "dressing",
+            "dressed",
+            "rested",
+            "reopened",
+        ][self.captures];
+        let frame = &mut self.frame;
+        let scale = frame.pixels_per_point;
+        assert_eq!(scale, 1.25);
+        let screen = Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(size[0] as f32, size[1] as f32) / scale,
+        );
+        for (i, rect) in boxes.iter().enumerate() {
+            assert!(screen.contains_rect(*rect), "Offscreen care label {i}");
+            assert!(
+                boxes[..i].iter().all(|other| !other.intersects(*rect)),
+                "Overlapping care label {i}"
+            );
+        }
+        // Replay the exact same geometry without the four labels. Their pixel
+        // contribution must survive clipping, later overlays and compositing.
+        let mut control = egui::FullOutput {
+            pixels_per_point: scale,
+            shapes: frame.shapes.clone(),
+            ..Default::default()
+        };
+        control.shapes.retain(|s| !matches!(&s.shape, egui::Shape::Text(t) if labels.iter().any(|prefix| t.galley.text().starts_with(prefix))));
+        assert_eq!(frame.shapes.len() - control.shapes.len(), 4);
+        let actual = self
+            .probe
+            .capture(ctx, frame, name, size, Bgra8UnormSrgb)
+            .unwrap();
+        let blank = self
+            .probe
+            .capture(
+                ctx,
+                &mut control,
+                &format!("{name}-control"),
+                size,
+                Bgra8UnormSrgb,
+            )
+            .unwrap();
+        let changed = boxes.map(|rect| {
+            let mut count = 0;
+            for y in (scale * rect.top()).ceil() as usize..(scale * rect.bottom()).floor() as usize
+            {
+                for x in
+                    (scale * rect.left()).ceil() as usize..(scale * rect.right()).floor() as usize
+                {
+                    let i = 4 * (size[0] as usize * y + x);
+                    if (0..3).any(|c| actual[i + c].abs_diff(blank[i + c]) > 32) {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        });
+        eprintln!("Care labels {name} changed pixels {changed:?}");
+        assert!(changed.iter().all(|&n| n > 50));
+        self.captures += 1;
+    }
 }

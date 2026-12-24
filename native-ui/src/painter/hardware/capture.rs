@@ -9,7 +9,7 @@ use std::{
 };
 use wgpu as w;
 
-pub(super) struct Probe {
+pub(crate) struct Probe {
     pub painter: Painter,
     pub out: PathBuf,
     errors: mpsc::Receiver<String>,
@@ -28,7 +28,7 @@ impl Probe {
         Self::hardware(out, NAME, true).await
     }
 
-    pub async fn catalog() -> Result<Self> {
+    pub async fn isolated(child: &str) -> Result<Self> {
         let target = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../target")
             .canonicalize()?;
@@ -36,12 +36,7 @@ impl Probe {
             PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").context("Missing test directory")?)
                 .canonicalize()?;
         ensure!(root.starts_with(&target) && root != target);
-        Self::hardware(
-            root.join("catalog"),
-            &std::env::var("EXA_R10_ADAPTER")?,
-            false,
-        )
-        .await
+        Self::hardware(root.join(child), &std::env::var("EXA_R10_ADAPTER")?, false).await
     }
 
     async fn hardware(out: PathBuf, name: &str, require_radeon: bool) -> Result<Self> {

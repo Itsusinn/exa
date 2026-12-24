@@ -7,6 +7,8 @@ mod world;
 #[cfg(test)]
 mod hardware;
 #[cfg(test)]
+pub(crate) use hardware::Probe;
+#[cfg(test)]
 mod tests;
 
 use anyhow::{bail, ensure, Result};

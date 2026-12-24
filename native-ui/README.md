@@ -501,3 +501,16 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 - `menu-full-1798140678537182870` 严格 Clippy、普通界面测试 112 项、无系统字体菜单 14 项、host_quic 5 项通过。共用排版后 `vulkan-1798140733746844980` 复核六档物品格均通过。与改动前六图逐通道比较，1.25 倍图有两个图标像素绿色通道 51 → 55，其余像素一致。
 
 仍缺 Windows 窗口、物理 DPI 变化、真实图形交互和旧版全场景图像对照。egui 每帧生成绘制指令，未复现 Godot 的静态槽位重绘计数。
+
+### 自然急救 Vulkan 回读
+
+沿用[自然受伤与包扎回环](#自然受伤与包扎回环)的虚拟输入、中文字体和单线程设置。新建本树 `target/linux-r10/aid-XXXXXXXX` 目录，末八位为字母或数字，将其绝对路径赋给 `EXA_HOST_TEST_DIR`，末级目录名赋给 `EXA_AID_UI_RUN`。把 `EXA_R10_ADAPTER` 设为核实空闲的 Vulkan 硬件全名。前后检查设备与驱动状态，发生复位或设备丢失即停止。第一条测试正常退出后再运行停服审计。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --features gpu --lib inventory::tests::online::aid::bandage_pixels -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::aid::stopped_ui_aid -- --ignored --exact --test-threads=1 --nocapture
+```
+
+在流血、取消、移动打断、包扎中、止血、短休结束和同身份重开七处，先核对连续两帧的四个中文文字框，再按 1280×800、1.25 倍回读。每组保留原图和仅移除四条文字的对照图。文字框须完整在屏内、互不重叠，且每框至少 51 个像素有一个 RGB 通道差值大于 32。普通排版回归仍强制重复布局，录制时让 egui 自行决定布局次数。
+
+Linux `target/linux-r10/aid-Us5lUQct` 使用 RADV 集显与 Noto Sans CJK SC，14 图中 28 处差异为 516–2299 像素。独立复读 11 个文件，左腿损伤 12、已包扎无流血、HP 96，两把锁已释放。蓝底离屏检查只验证文字对画面的贡献，未逐字识别，也未覆盖 Windows 实窗和世界背景。
