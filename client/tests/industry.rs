@@ -609,6 +609,13 @@ async fn assembly_scenario(native: Option<&std::path::Path>) {
 
 #[tokio::test]
 async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
+    pipe_scenario(None).await;
+}
+
+#[path = "industry/pipe.rs"]
+mod pipe;
+
+async fn pipe_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(150), async {
         let mut world = VoxelWorld::new(12345).unwrap();
         for x in [-32, -16, 0] {
@@ -898,10 +905,13 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
                     .is_some_and(|r| r.flow_m3_s > 0.0)
             })
             .await;
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/industry-route-quic")
-            .join(uuid::Uuid::new_v4().to_string())
-            .join("world3d.bin");
+        let path = match native {
+            Some(dir) => dir.join("source/world3d.bin"),
+            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/industry-route-quic")
+                .join(uuid::Uuid::new_v4().to_string())
+                .join("world3d.bin"),
+        };
         {
             let world = manager.lock().await;
             world.save(&path).unwrap();
@@ -910,13 +920,22 @@ async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
                 assert_eq!(restored.terrain.equipment[&id], facts(d));
             }
             assert_eq!(restored.industry_ledger(), world.industry_ledger());
+            if let Some(dir) = native {
+                let live = dir.join("live/world3d.bin");
+                world.save(&live).unwrap();
+                let copy = VoxelWorld::load(&live).unwrap();
+                assert_eq!(copy.terrain.equipment, restored.terrain.equipment);
+                assert_eq!(copy.industry_ledger(), restored.industry_ledger());
+            }
         }
-        std::fs::write(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../target/industry-route-fixture-path.txt"),
-            path.to_string_lossy().replace('\\', "/"),
-        )
-        .unwrap();
+        if native.is_none() {
+            std::fs::write(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../target/industry-route-fixture-path.txt"),
+                path.to_string_lossy().replace('\\', "/"),
+            )
+            .unwrap();
+        }
         println!("INDUSTRY_ROUTE_FIXTURE={}", path.display());
         drop(first);
         drop(second);

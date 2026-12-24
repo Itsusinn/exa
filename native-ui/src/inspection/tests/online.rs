@@ -13,6 +13,7 @@ mod column;
 mod design;
 mod flow;
 mod paired;
+mod pipe;
 mod reflux;
 mod thermal;
 mod units;
