@@ -113,3 +113,8 @@ impl Scene {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "offscreen"))]
+mod labels;
+#[cfg(all(test, feature = "offscreen"))]
+mod offscreen;

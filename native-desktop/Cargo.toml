@@ -11,6 +11,11 @@ required-features = ["desktop"]
 
 [features]
 default = []
+# Exercise the desktop render and UI handoff without a window or audio backend.
+offscreen = [
+    "dep:anyhow", "dep:exa-native-renderer", "exa-native-renderer/gpu",
+    "dep:exa-native-ui", "exa-native-ui/gpu", "dep:png", "dep:pollster", "dep:wgpu",
+]
 desktop = [
     "dep:anyhow", "dep:exa-native-renderer", "exa-native-renderer/gpu",
     "dep:exa-native-ui", "exa-native-ui/gpu", "dep:clipboard-win", "dep:cpal",
