@@ -7,6 +7,35 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod thermal;
+
+fn edit_number(d: &mut Driver, value: &str) {
+    d.idle();
+    for _ in 0..d.page.controls.hits.len() {
+        let out = d.key(Key::Tab, false, egui::Key::Tab);
+        if let Some(next) = out.ui {
+            assert_eq!(next, ui(Focus::Text));
+            let _ = d.page.set_ui(&mut d.game, next);
+            break;
+        }
+    }
+    assert!(d.page.editing);
+    d.idle();
+    let select = Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    let _ = d.draw(vec![select, Event::Text(value.into())]);
+    assert_eq!(d.page.number.as_deref(), Some(value));
+    let next = d.key(Key::Tab, false, egui::Key::Tab).ui.unwrap();
+    assert_eq!(next, ui(Focus::Control));
+    let _ = d.page.set_ui(&mut d.game, next);
+    d.process("写入草稿");
+}
+
 fn wait(g: &mut Controller, ready: impl Fn(&Controller) -> bool) {
     let until = Instant::now() + Duration::from_secs(45);
     loop {
@@ -222,30 +251,7 @@ fn sandbox_inspection_click_and_readback() {
     let p = d.game.inspection().unwrap();
     assert_eq!(p.draft.unwrap().settings.mode, Mode::Manual);
     assert_eq!(p.feedback, &Feedback::Idle);
-    d.idle();
-    for _ in 0..d.page.controls.hits.len() {
-        let out = d.key(Key::Tab, false, egui::Key::Tab);
-        if let Some(next) = out.ui {
-            assert_eq!(next, ui(Focus::Text));
-            let _ = d.page.set_ui(&mut d.game, next);
-            break;
-        }
-    }
-    assert!(d.page.editing);
-    d.idle();
-    let select = Event::Key {
-        key: egui::Key::A,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    };
-    let _ = d.draw(vec![select, Event::Text("25".into())]);
-    assert_eq!(d.page.number.as_deref(), Some("25"));
-    let next = d.key(Key::Tab, false, egui::Key::Tab).ui.unwrap();
-    assert_eq!(next, ui(Focus::Control));
-    let _ = d.page.set_ui(&mut d.game, next);
-    d.process("写入草稿");
+    edit_number(&mut d, "25");
     let p = d.game.inspection().unwrap();
     assert_eq!(p.draft.unwrap().settings.duty_fraction, 0.25);
     assert_eq!(p.device.thermal.as_ref().unwrap().mode, Mode::Off);

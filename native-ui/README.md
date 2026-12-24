@@ -253,6 +253,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 
 离线夹具用生产 Input 映射按键，检查双遍布局、窄屏滚动、失效按下、双流道、暂停与文字版。IPv4 TLS QUIC 回环通过生产 Controller、虚拟按键和 egui 点击核对启泵、反向、手动换热 25%、未接通的四条线路、关闭和停服。未覆盖真实阀门与单元投运、完整接管、双端争用、供电供水操作、桌面接线、实窗画面、字形或听感。
 
+### 双端热控冲突
+
+在仓库根沿用上面的构建设置，使用可加载的中文系统字体。每轮换一个正十进制 i64 编号。首条在本树 `target/r10-thermal-pair-<编号>` 新建独立沙盒、两个身份和一台未接管的换热器。每条必须恰好通过一项再继续，保留失败目录。第三条前后比对整棵目录的文件清单、长度、修改时间和 SHA256。
+
+```powershell
+$env:EXA_THERMAL_PAIR_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("thermal-pair-" + $env:EXA_THERMAL_PAIR_RUN)
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::industry::tests::thermal_pair::prepare_thermal_pair -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection::tests::online::thermal::conflicting_settings -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::industry::tests::thermal_pair::stopped_thermal_pair -- --ignored --exact --test-threads=1 --nocapture
+```
+
+两名操作员从相反方向用虚拟 E 键打开同一修订。甲先提交手动 25%，乙暂停轮询后提交旧修订的 340 K。检查冲突反馈、仅乙可见的拒绝提示和完整文字框。乙重读后提交 350 K，甲保存的点击动作和控制请求均应失效。停服后反序登录，核对新会话、两份身份、三把锁和监听端口释放。独立读档检查背包、修订、目标温度、保留的手动值、空库存和零内能。两个控制器在同一进程内使用独立 TLS QUIC 连接，未覆盖实际流动换热或双实窗。
+
 ### 供水供电离线验证
 
 沿用上面的构建环境，串行运行以下两条测试。只读设备夹具通过生产按键映射、检查页和 egui 多遍布局验证窄窗、选格、整批份数、旧动作、精确损耗、取消、确认和回执文案。离线控制器没有可命中设备，测试按钮使用本地标识，未签发真实操作。桌面接线、实窗、服务端结算、超时撤销与双端争用另验。

@@ -922,9 +922,14 @@ impl VoxelWorld {
 
 #[cfg(test)]
 mod tests {
+    mod thermal_pair;
     use super::*;
 
     fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
+        sandbox([1; 16])
+    }
+
+    fn sandbox(uuid: [u8; 16]) -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
         let mut grid = Grid::unknown();
         for x in -1..=1 {
             for z in -1..=1 {
@@ -943,7 +948,7 @@ mod tests {
         world.items.clear();
         let (tx, rx) = mpsc::channel(256);
         world
-            .register_profile(1, [1; 16], "builder".into(), tx)
+            .register_profile(1, uuid, "builder".into(), tx)
             .unwrap();
         world.players.get_mut(&1).unwrap().body.position = [-0.5, 81.0, 18.5];
         world.industry_kit(1).unwrap();

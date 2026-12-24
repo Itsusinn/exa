@@ -10,6 +10,8 @@ pub mod inventory;
 pub mod menu;
 #[cfg(feature = "gpu")]
 pub mod painter;
+#[cfg(test)]
+mod pair;
 pub mod theme;
 pub mod utility;
 pub mod world_text;

@@ -1,4 +1,4 @@
-//! Offline fixtures supply read-only fields. An isolated single-player server publishes interactive devices.
+//! Offline fixtures supply read-only fields. Isolated loopback servers publish interactive devices.
 use super::*;
 use crate::{hud, Menu};
 use egui::{vec2, Event, PointerButton, Pos2};
@@ -204,10 +204,20 @@ struct Driver {
     time: f64,
     v5: bool,
     labels: String,
+    complete: Vec<String>,
 }
 
 impl Driver {
     fn new(online: bool) -> Self {
+        Self::open(if online {
+            &["--singleplayer"]
+        } else {
+            &["--demo"]
+        })
+    }
+
+    fn open(args: &[&str]) -> Self {
+        let online = !args.contains(&"--demo");
         let root = std::env::var_os("EXA_HOST_TEST_DIR").map(PathBuf::from);
         assert!(!online || root.is_some());
         let root = root.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"));
@@ -219,8 +229,7 @@ impl Driver {
         fs::create_dir_all(&root).unwrap();
         fs::create_dir(&dir).unwrap();
         eprintln!("inspection directory {dir:?}");
-        let arg = if online { "--singleplayer" } else { "--demo" };
-        let start = Startup::resolve([arg], &dir, Some(&dir), |k| {
+        let start = Startup::resolve(args, &dir, Some(&dir), |k| {
             (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
         })
         .unwrap();
@@ -243,6 +252,7 @@ impl Driver {
             time: 0.,
             v5: true,
             labels: String::new(),
+            complete: Vec::new(),
         }
     }
 
@@ -310,8 +320,13 @@ impl Driver {
         assert_eq!(output.full.platform_output.num_completed_passes, 2);
         assert!(!output.consumed && output.cue.is_none());
         self.labels.clear();
+        self.complete.clear();
         for shape in &output.full.shapes {
             if let egui::Shape::Text(t) = &shape.shape {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                if !t.galley.elided && rect.is_positive() && shape.clip_rect.contains_rect(rect) {
+                    self.complete.push(t.galley.text().to_owned());
+                }
                 self.labels.push_str(t.galley.text());
                 self.labels.push('\n');
             }

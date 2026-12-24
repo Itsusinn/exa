@@ -1,9 +1,8 @@
 //! Observe one claimed deadline through two independent V panels and a server restart.
 use super::*;
-use exa_client::local_server::{LocalEvent, LocalServer};
+use crate::pair;
 use exa_native_client::settings::Mode as Launch;
 use exa_protocol::community::{Action as Resident, Holder, Notice, NoticeState, Phase};
-use std::io::Write;
 
 const NPC: u32 = 0x8280_0800;
 const DUE: u64 = 14_400;
@@ -325,17 +324,6 @@ fn exercise(clients: &mut [Driver; 2], restart: bool, offline: bool, start: &Sta
     }
 }
 
-fn event(server: &mut LocalServer) -> LocalEvent {
-    let end = Instant::now() + Duration::from_secs(45);
-    loop {
-        if let Some(e) = server.poll() {
-            return e;
-        }
-        assert!(Instant::now() < end, "Server timeout");
-        thread::sleep(Duration::from_millis(5));
-    }
-}
-
 fn session(
     dir: &Path,
     clients: &mut [Driver; 2],
@@ -343,74 +331,37 @@ fn session(
     offline: bool,
     previous: &mut [Option<u64>; 2],
 ) {
-    let mut server = LocalServer::start(dir.join("world.bin")).unwrap();
-    let LocalEvent::Ready(address, bytes) = event(&mut server) else {
-        panic!("Local startup failed")
-    };
-    assert!(address.ip().is_loopback());
-    let cert = dir.join(if restart { "second.der" } else { "first.der" });
-    fs::File::create_new(&cert)
-        .unwrap()
-        .write_all(&bytes)
-        .unwrap();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let starts = NAMES.map(|name| {
-            Startup::resolve(
-                [
-                    "--connect",
-                    "--server",
-                    &address.to_string(),
-                    "--cert",
-                    cert.to_str().unwrap(),
-                    "--name",
-                    name,
-                ],
-                dir,
-                Some(dir),
-                |_| None,
-            )
-            .unwrap()
-        });
-        for i in if restart { [1, 0] } else { [0, 1] } {
-            login(&mut clients[i], &starts[i]);
-            let f = clients[i].game.frame();
-            assert_ne!(f.frontier_source, previous[i]);
-            assert_eq!(
-                f.world.player_id,
-                if restart { 2 - i as u32 } else { i as u32 + 1 }
-            );
+    let result = pair::session(dir, NAMES, restart, |starts| {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for i in if restart { [1, 0] } else { [0, 1] } {
+                login(&mut clients[i], &starts[i]);
+                let f = clients[i].game.frame();
+                assert_ne!(f.frontier_source, previous[i]);
+                assert_eq!(
+                    f.world.player_id,
+                    if restart { 2 - i as u32 } else { i as u32 + 1 }
+                );
+            }
+            exercise(clients, restart, offline, &starts[0]);
+            *previous = clients.each_ref().map(|d| d.game.frame().frontier_source);
+        }));
+        for d in clients {
+            let exiting = restart || result.is_err();
+            let _ = if exiting {
+                d.game.request_exit()
+            } else {
+                d.game.disconnect()
+            };
+            d.wait(|f| {
+                !f.connected
+                    && !f.shutdown_pending
+                    && f.flow == if exiting { Flow::Exited } else { Flow::Home }
+            });
+            assert_eq!(d.state.feedback().page, Status::Idle);
+            assert_eq!(d.state.feedback().resident, Status::Idle);
         }
-        exercise(clients, restart, offline, &starts[0]);
-        *previous = clients.each_ref().map(|d| d.game.frame().frontier_source);
-    }));
-    for d in clients {
-        let exiting = restart || result.is_err();
-        let _ = if exiting {
-            d.game.request_exit()
-        } else {
-            d.game.disconnect()
-        };
-        d.wait(|f| {
-            !f.connected
-                && !f.shutdown_pending
-                && f.flow == if exiting { Flow::Exited } else { Flow::Home }
-        });
-        assert_eq!(d.state.feedback().page, Status::Idle);
-        assert_eq!(d.state.feedback().resident, Status::Idle);
-    }
-    server.stop();
-    let LocalEvent::Finished(done) = event(&mut server) else {
-        panic!("Missing server shutdown")
-    };
-    done.unwrap();
-    let _locks = ["world.bin.lock", "owner.uuid.lock", "witness.uuid.lock"].map(|name| {
-        let lock = fs::File::open(dir.join(name)).unwrap();
-        assert_eq!(lock.metadata().unwrap().len(), 0);
-        lock.try_lock().unwrap();
-        lock
+        result
     });
-    std::net::UdpSocket::bind(address).unwrap();
-    eprintln!("Shutdown restart={restart}: verified three locks and loopback port");
     if let Err(error) = result {
         std::panic::resume_unwind(error);
     }
