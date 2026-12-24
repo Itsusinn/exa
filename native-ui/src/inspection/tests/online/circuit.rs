@@ -1,6 +1,6 @@
 //! Shared virtual controls and shutdown checks for isolated process circuits.
 use super::*;
-use exa_native_client::settings::Mode as Launch;
+use exa_native_client::{inventory::Slot, settings::Mode as Launch};
 
 pub(super) fn find(g: &Controller, origin: [i32; 3]) -> &Equipment {
     g.frame()
@@ -223,4 +223,53 @@ pub(super) fn run(
         "{master} {a} {b}"
     )
     .unwrap();
+}
+
+pub(super) fn capture(g: &mut Controller) {
+    if g.capture() == Capture::Free {
+        let _ = press(g, input::Button::Left);
+    }
+    assert_eq!(g.capture(), Capture::Captured);
+}
+
+pub(super) fn slot(g: &Controller, kind: Kind) -> Option<u8> {
+    g.frame()
+        .world
+        .inventory
+        .slots
+        .iter()
+        .position(|e| e.as_ref().is_some_and(|v| v.item_id == kind.item_id()))
+        .map(|i| i as u8)
+}
+
+pub(super) fn select(g: &mut Controller, kind: Kind) {
+    let mut index = slot(g, kind).unwrap();
+    if index >= 9 {
+        let intent = tap(g, Key::Tab, false).intent.unwrap();
+        assert_eq!(intent.command, input::Command::Open(Panel::Inventory));
+        let _ = g.set_ui(controller::Ui {
+            panel: Panel::Inventory,
+            focus: Focus::Control,
+            ..Default::default()
+        });
+        let inv = g.inventory().unwrap();
+        let drag = inv.drag(Slot::Player(index)).unwrap();
+        let action = inv.drop_on(drag, Slot::Player(8)).unwrap();
+        assert_eq!(
+            g.dispatch(g.frame().scope, Command::Inventory(action))
+                .dispatch,
+            Some(Ok(()))
+        );
+        wait(g, |g| slot(g, kind) == Some(8));
+        let _ = g.set_ui(controller::Ui::default());
+        index = 8;
+    }
+    capture(g);
+    if g.frame().world.inventory.selected != index {
+        assert_eq!(tap(g, Key::Digit(index + 1), false).dispatch, Some(Ok(())));
+    }
+    wait(g, |g| {
+        g.industry()
+            .is_some_and(|b| b.selected == Some(kind) && b.slot() == index)
+    });
 }

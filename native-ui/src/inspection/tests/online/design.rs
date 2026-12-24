@@ -1,6 +1,9 @@
 //! Move a saved J draft to the construction panel using actual clipped text positions.
+use super::circuit::capture;
 use super::*;
 use crate::{build, design};
+use exa_native_client::settings::Paths;
+use exa_protocol::ColumnDesign;
 
 enum Page<'a> {
     Design(&'a mut design::Designer),
@@ -18,7 +21,9 @@ fn frame(
     events: Vec<Event>,
     label: &str,
 ) -> (Output, Option<Pos2>) {
+    d.time += 1. / 30.;
     let mut raw = RawInput {
+        time: Some(d.time),
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1240., 1050.))),
         focused: true,
         events,
@@ -52,12 +57,19 @@ fn frame(
     });
     assert_eq!(out.full.platform_output.num_completed_passes, 2);
     let mut point = None;
+    let mut steps = 0;
     for shape in &out.full.shapes {
         let egui::Shape::Text(t) = &shape.shape else {
             continue;
         };
         if t.galley.text() != label {
             continue;
+        }
+        if matches!(label, "+" | "−") {
+            steps += 1;
+            if steps != 9 {
+                continue;
+            }
         }
         let rect = t.galley.rect.translate(t.pos.to_vec2());
         assert!(
@@ -67,6 +79,9 @@ fn frame(
                 && shape.clip_rect.contains_rect(rect)
         );
         point = Some(rect.center());
+    }
+    if matches!(label, "+" | "−") {
+        assert_eq!(steps, 9);
     }
     out.full.drop_without_applying_deltas();
     assert!(!overlay.finish(&d.ctx).consumed);
@@ -112,7 +127,7 @@ fn click(d: &mut Driver, mut page: Page<'_>, paths: &Paths, label: &str) -> Outp
     unreachable!()
 }
 
-pub(super) fn save(d: &mut Driver, paths: &Paths) {
+fn open(d: &mut Driver, paths: &Paths) -> design::Designer {
     assert!(!paths.column_design.try_exists().unwrap());
     capture(&mut d.game);
     let j = tap(&mut d.game, Key::J, false).intent.unwrap();
@@ -122,23 +137,38 @@ pub(super) fn save(d: &mut Driver, paths: &Paths) {
         focus: Focus::Control,
         ..Default::default()
     });
-    let mut page = design::Designer::default();
+    let page = design::Designer::default();
     assert_eq!(d.game.design().unwrap().draft(), &ColumnDesign::default());
-    let Output::Design(out) = click(d, Page::Design(&mut page), paths, "保存设计") else {
+    page
+}
+
+fn design_action(
+    d: &mut Driver,
+    page: &mut design::Designer,
+    paths: &Paths,
+    label: &str,
+) -> Result<(), design::Error> {
+    let Output::Design(out) = click(d, Page::Design(page), paths, label) else {
         unreachable!()
     };
-    let task = out
-        .request
-        .unwrap()
-        .dispatch(&mut page, &mut d.game, paths)
-        .unwrap()
-        .unwrap();
-    let reply = thread::spawn(move || task.run()).join().unwrap();
-    reply.dispatch(&mut page, &mut d.game, paths).unwrap();
+    if let Some(task) = out.request.unwrap().dispatch(page, &mut d.game, paths)? {
+        let reply = thread::spawn(move || task.run()).join().unwrap();
+        reply.dispatch(page, &mut d.game, paths)?;
+    }
+    Ok(())
+}
+
+pub(super) fn save(d: &mut Driver, paths: &Paths) {
+    let mut page = open(d, paths);
+    design_action(d, &mut page, paths, "保存设计").unwrap();
     assert_eq!(
         exa_native_client::design::read(paths).unwrap(),
         ColumnDesign::default()
     );
+    leave(d, paths, page);
+}
+
+fn leave(d: &mut Driver, paths: &Paths, mut page: design::Designer) {
     let intent = tap(&mut d.game, Key::Escape, false).intent.unwrap();
     assert!(page.intent(&intent));
     let (Output::Design(out), _) =
@@ -150,23 +180,32 @@ pub(super) fn save(d: &mut Driver, paths: &Paths) {
     assert_eq!(d.game.capture(), Capture::Free);
 }
 
-pub(super) fn import(d: &mut Driver, paths: &Paths) {
+pub(super) fn specs(d: &mut Driver, paths: &Paths, expected: &ColumnDesign, import: bool) {
     capture(&mut d.game);
     let b = tap(&mut d.game, Key::B, false).intent.unwrap();
     let ui = build::Specs::open(&d.game, &b).unwrap();
     let _ = d.game.set_ui(ui);
     let mut page = build::Specs::default();
-    let Output::Build(out) = click(d, Page::Build(&mut page), paths, "导入塔体设计") else {
-        unreachable!()
-    };
-    let request = out.import.unwrap();
-    let copy = paths.clone();
-    let reply = thread::spawn(move || request.read(&copy)).join().unwrap();
-    reply.dispatch(&mut page, &mut d.game).unwrap();
-    assert_eq!(
-        d.game.industry().unwrap().column,
-        Some(&ColumnDesign::default())
+    if import {
+        let Output::Build(out) = click(d, Page::Build(&mut page), paths, "导入塔体设计")
+        else {
+            unreachable!()
+        };
+        let request = out.import.unwrap();
+        let copy = paths.clone();
+        let reply = thread::spawn(move || request.read(&copy)).join().unwrap();
+        reply.dispatch(&mut page, &mut d.game).unwrap();
+    }
+    assert_eq!(d.game.industry().unwrap().column, Some(expected));
+    let dimensions = format!(
+        "直径 {} m · 塔高 {} m\n{} 块理想板 · 进料板 {}",
+        expected.diameter,
+        expected.size()[1],
+        expected.spec.trays,
+        expected.spec.feed_tray
     );
+    let (_, pos) = frame(d, &mut Page::Build(&mut page), paths, vec![], &dimensions);
+    assert!(pos.is_some());
     let Output::Build(out) = click(d, Page::Build(&mut page), paths, "应用并预览") else {
         unreachable!()
     };
@@ -176,5 +215,54 @@ pub(super) fn import(d: &mut Driver, paths: &Paths) {
         .dispatch(&mut page, &mut d.game)
         .unwrap();
     let _ = d.game.set_ui(ui);
-    eprintln!("Saved and imported tower design through J and B");
+    eprintln!("Verified construction design, import={import}");
+}
+
+pub(super) fn freeze(d: &mut Driver, paths: &Paths, expected: &ColumnDesign) {
+    let mut page = open(d, paths);
+    for (step, diameter) in [("+", 3), ("−", 2), ("+", 3)] {
+        design_action(d, &mut page, paths, step).unwrap();
+        assert_eq!(d.game.design().unwrap().draft().diameter, diameter);
+        design_action(d, &mut page, paths, "保存设计").unwrap();
+        assert_eq!(
+            exa_native_client::design::read(paths).unwrap().diameter,
+            diameter
+        );
+    }
+    for _ in 0..2 {
+        design_action(d, &mut page, paths, "+").unwrap();
+    }
+    assert_eq!(d.game.design().unwrap().draft().diameter, 5);
+    design_action(d, &mut page, paths, "导入设计").unwrap();
+    assert_eq!(d.game.design().unwrap().draft(), expected);
+    let file = &paths.column_design;
+    let text = fs::read_to_string(file).unwrap();
+    let invalid = [
+        text.replace("\"schema\":1", "\"schema\":2"),
+        text.replace(&expected.thermo_revision, "unsupported"),
+        text.replace("\"trays\":6", "\"trays\":6.5"),
+        text.replace("\"diameter\":3", "\"diameter\":3,\"result\":1"),
+        text.replace("\"pressure_pa\":400000.0", "\"pressure_pa\":9e9"),
+        " ".repeat(65537),
+        r#"{"schema":1,"design":{"diameter":NaN}}"#.to_owned(),
+    ];
+    for bad in invalid {
+        assert_ne!(bad, text);
+        fs::write(file, &bad).unwrap();
+        let result = design_action(d, &mut page, paths, "导入设计");
+        fs::write(file, &text).unwrap();
+        assert!(matches!(result, Err(design::Error::File(_))));
+        assert_eq!(d.game.design().unwrap().draft(), expected);
+        assert!(d.game.industry().unwrap().column.is_none());
+    }
+    let view = d.game.design().unwrap();
+    assert_eq!(view.report.phase, exa_native_client::design::Phase::Ready);
+    design_action(d, &mut page, paths, "用于建造").unwrap();
+    design_action(d, &mut page, paths, "+").unwrap();
+    assert_eq!(d.game.design().unwrap().draft().diameter, 4);
+    assert_eq!(d.game.industry().unwrap().column, Some(expected));
+    leave(d, paths, page);
+    eprintln!(
+        "Saved three versions, rejected seven bad imports, froze diameter 3 m without a solve"
+    );
 }

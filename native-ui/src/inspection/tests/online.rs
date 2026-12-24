@@ -8,6 +8,8 @@ use std::{
 };
 
 mod circuit;
+mod column;
+mod design;
 mod flow;
 mod reflux;
 mod thermal;

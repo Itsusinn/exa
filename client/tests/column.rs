@@ -225,6 +225,13 @@ fn facts(d: &Equipment) -> Equipment {
 
 #[tokio::test]
 async fn column_construction_and_external_connections_emit_graphics_fixture() {
+    column_scenario(None).await;
+}
+
+#[path = "industry/column.rs"]
+mod native;
+
+async fn column_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(100), async {
         let mut world = VoxelWorld::new(12345).unwrap();
         for x in [-16, 0, 16] {
@@ -403,10 +410,13 @@ async fn column_construction_and_external_connections_emit_graphics_fixture() {
         );
         assert_eq!(manager.lock().await.industry_ledger(), &before_ledger);
         a.teleport([0.5, 81.0, 13.5]).await;
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/column-quic")
-            .join(uuid::Uuid::new_v4().to_string())
-            .join("world3d.bin");
+        let path = match native {
+            Some(dir) => dir.join("source/world3d.bin"),
+            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/column-quic")
+                .join(uuid::Uuid::new_v4().to_string())
+                .join("world3d.bin"),
+        };
         let restored = {
             let w = manager.lock().await;
             w.save(&path).unwrap();
@@ -415,14 +425,23 @@ async fn column_construction_and_external_connections_emit_graphics_fixture() {
                 assert_eq!(restored.terrain.equipment[id], facts(d));
             }
             assert_eq!(restored.industry_ledger(), w.industry_ledger());
+            if let Some(dir) = native {
+                let live = dir.join("live/world3d.bin");
+                w.save(&live).unwrap();
+                let copy = VoxelWorld::load(&live).unwrap();
+                assert_eq!(copy.terrain.equipment, restored.terrain.equipment);
+                assert_eq!(copy.industry_ledger(), restored.industry_ledger());
+            }
             restored
         };
-        std::fs::write(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../target/column-fixture-path.txt"),
-            path.to_string_lossy().replace('\\', "/"),
-        )
-        .unwrap();
+        if native.is_none() {
+            std::fs::write(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../target/column-fixture-path.txt"),
+                path.to_string_lossy().replace('\\', "/"),
+            )
+            .unwrap();
+        }
         println!("COLUMN_FIXTURE={}", path.display());
         a.teleport([-0.5, 84.0, 13.5]).await;
         let m = a.model.lock().await;

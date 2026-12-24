@@ -1,16 +1,8 @@
 //! Inspect a complete nine-line loop and build a separate set of planning equipment.
 use super::circuit::*;
 use super::*;
-use exa_native_client::{inventory::Slot, settings::Paths};
+use exa_native_client::settings::Paths;
 use exa_protocol::{ColumnDesign, PipeAnchor};
-mod design;
-
-fn capture(g: &mut Controller) {
-    if g.capture() == Capture::Free {
-        let _ = press(g, input::Button::Left);
-    }
-    assert_eq!(g.capture(), Capture::Captured);
-}
 
 fn report(d: &mut Driver, restart: bool) {
     inspect(
@@ -74,48 +66,6 @@ fn report(d: &mut Driver, restart: bool) {
     assert!(labels[4].contains("回流返回") && labels[8].contains("塔底产品"));
     eprintln!("Nine complete lines for request {id}, restart={restart}");
     close(d);
-}
-
-fn slot(g: &Controller, kind: Kind) -> Option<u8> {
-    g.frame()
-        .world
-        .inventory
-        .slots
-        .iter()
-        .position(|e| e.as_ref().is_some_and(|v| v.item_id == kind.item_id()))
-        .map(|i| i as u8)
-}
-
-fn select(g: &mut Controller, kind: Kind) {
-    let mut index = slot(g, kind).unwrap();
-    if index >= 9 {
-        let intent = tap(g, Key::Tab, false).intent.unwrap();
-        assert_eq!(intent.command, input::Command::Open(Panel::Inventory));
-        let _ = g.set_ui(controller::Ui {
-            panel: Panel::Inventory,
-            focus: Focus::Control,
-            ..Default::default()
-        });
-        let inv = g.inventory().unwrap();
-        let drag = inv.drag(Slot::Player(index)).unwrap();
-        let action = inv.drop_on(drag, Slot::Player(8)).unwrap();
-        assert_eq!(
-            g.dispatch(g.frame().scope, Command::Inventory(action))
-                .dispatch,
-            Some(Ok(()))
-        );
-        wait(g, |g| slot(g, kind) == Some(8));
-        let _ = g.set_ui(controller::Ui::default());
-        index = 8;
-    }
-    capture(g);
-    if g.frame().world.inventory.selected != index {
-        assert_eq!(tap(g, Key::Digit(index + 1), false).dispatch, Some(Ok(())));
-    }
-    wait(g, |g| {
-        g.industry()
-            .is_some_and(|b| b.selected == Some(kind) && b.slot() == index)
-    });
 }
 
 fn build(d: &mut Driver, kind: Kind, z: i32) -> Equipment {
@@ -219,7 +169,7 @@ fn construct(d: &mut Driver, paths: &Paths) {
     wait(&mut d.game, |g| slot(g, Kind::Tee).is_some());
     design::save(d, paths);
     select(&mut d.game, Kind::RefluxColumn);
-    design::import(d, paths);
+    design::specs(d, paths, &ColumnDesign::default(), true);
     build(d, Kind::RefluxColumn, 32);
     build(d, Kind::Condenser, 38);
     let boiler = build(d, Kind::Reboiler, 44);
