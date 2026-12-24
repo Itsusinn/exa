@@ -279,7 +279,8 @@ impl Graphics {
             if station {
                 station_upload = crate::check::station::Upload::read(facility);
             }
-            self.renderer.update_equipment(facility, v5)
+            self.renderer
+                .update_equipment_at(facility, v5, camera.map(|c| c.eye))
         })?;
         self.renderer.set_horizon(if overlay.layered_horizon() {
             Horizon::Layered

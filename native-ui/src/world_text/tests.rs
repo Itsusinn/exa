@@ -45,7 +45,7 @@ fn markers_are_bounded_separately_from_instruments() {
 #[test]
 fn front_distance_and_camera() {
     let mut l = label("液量");
-    let visible = |l: &Label<'_>| Plane::visible(l, &CLIP).is_some();
+    let visible = |l: &Label<'_>| Plane::visible(l, &CLIP, 14.).is_some();
     l.center[2] = -14.;
     assert!(visible(&l));
     l.center[2] = -14.001;
@@ -70,7 +70,7 @@ fn front_distance_and_camera() {
     turned[2] = [1., 0., 0., 0.];
     l.center = [2., 0., 0.];
     l.basis = [[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]];
-    let plane = Plane::visible(&l, &turned).unwrap();
+    let plane = Plane::visible(&l, &turned, 14.).unwrap();
     assert_eq!(plane.at(0.1, 0.2), [0.1, 0.2, 0.1, 2.]);
 }
 
@@ -145,13 +145,13 @@ mod installed {
         if !available {
             for width in [l.max_width, 0.08] {
                 l.max_width = width;
-                assert!(Plane::visible(&l, &CLIP).is_some());
+                assert!(Plane::visible(&l, &CLIP, 14.).is_some());
                 frame(&ctx, &mut mesh, &[l]);
                 assert_empty(&mesh);
             }
             l.center[2] = -0.1;
             l.basis = [[0.8, 0., -0.6], [0., 1., 0.], [0.6, 0., 0.8]];
-            let plane = Plane::visible(&l, &CLIP).unwrap();
+            let plane = Plane::visible(&l, &CLIP, 14.).unwrap();
             assert!(plane.at(-0.04, 0.)[3] < 0.1 && plane.at(0.04, 0.)[3] > 0.1);
             frame(&ctx, &mut mesh, &[l]);
             assert_empty(&mesh);
@@ -328,5 +328,24 @@ mod installed {
         }
         mesh.clear();
         assert_eq!(mesh.labels(), 0);
+    }
+}
+
+#[test]
+fn selected_panel_keeps_its_whole_reading_beyond_the_nominal_range() {
+    let ctx = Context::default();
+    let mut mesh = Mesh::default();
+    let mut row = label("绝压  101.33 kPa");
+    row.center[2] = -15.21;
+    assert!(Plane::visible(&row, &CLIP, 14.).is_none());
+    assert!(Plane::visible(&row, &CLIP, 16.).is_some());
+    if crate::theme::fonts::install_windows(&ctx).is_ok() {
+        ctx.run_ui(Default::default(), |ui| {
+            mesh.rebuild_panels(ui.ctx(), CLIP, [row], [], DepthSampling::Center);
+            assert_eq!(mesh.labels(), 1);
+            mesh.rebuild(ui.ctx(), CLIP, [row]);
+            assert_empty(&mesh);
+        })
+        .drop_without_applying_deltas();
     }
 }

@@ -67,6 +67,17 @@ impl Renderer {
 
     /// Publish an empty scene on disconnect or menu return. On failure hide stale draws and rebuild on the next update.
     pub fn update_equipment(&mut self, f: &Facility, v5: bool) -> Result<EquipmentUploads> {
+        self.update_equipment_at(f, v5, None)
+    }
+
+    /// Supply the current eye even on frames without device updates. Offscreen
+    /// callers without a camera can explicitly request the full assembly.
+    pub fn update_equipment_at(
+        &mut self,
+        f: &Facility,
+        v5: bool,
+        eye: Option<[f32; 3]>,
+    ) -> Result<EquipmentUploads> {
         let state = self
             .equipment
             .as_mut()
@@ -74,7 +85,15 @@ impl Renderer {
         let mut stats = EquipmentUploads::default();
         let result = (|| {
             self.faults.check()?;
-            if state.scene.sync(f, &state.library, v5, &mut stats)? {
+            let eye = eye.map(Vec3::from_array);
+            ensure!(
+                eye.is_none_or(|p| p.is_finite()),
+                "Invalid instrument camera"
+            );
+            if state
+                .scene
+                .sync_at(f, &state.library, v5, eye, &mut stats)?
+            {
                 state.painter.upload(
                     &self.device,
                     &self.queue,
@@ -95,12 +114,7 @@ impl Renderer {
 
     /// Return device IDs, world origins and local meter labels. Remove labels with the device.
     pub fn equipment_labels(&self) -> impl Iterator<Item = (u64, Vec3, &[Label])> {
-        self.equipment.iter().flat_map(|s| {
-            s.scene
-                .labels
-                .iter()
-                .map(|(&id, (at, text))| (id, *at, text.as_slice()))
-        })
+        self.equipment.iter().flat_map(|s| s.scene.labels())
     }
 }
 

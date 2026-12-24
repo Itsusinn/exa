@@ -90,7 +90,7 @@ mod tests {
                     max_width: 0.31,
                     text: "101.33 kPa",
                 };
-                let plane = Plane::visible(&label, &m).unwrap();
+                let plane = Plane::visible(&label, &m, 14.).unwrap();
                 let distance = c * label.center[2] - s * label.center[0];
                 for (u, v) in [(-0.15, -0.153), (0., 0.), (0.15, 0.205)] {
                     let [cx, cy, near, w] = plane.at(u, v);

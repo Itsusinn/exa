@@ -40,10 +40,10 @@ impl Layer {
         self.slots.remove(&owner);
     }
 
-    fn set(&mut self, owner: Owner, rows: Vec<Entry>) {
+    fn set(&mut self, owner: Owner, rows: &[Entry]) {
         if let Some(slots) = self.slots.get(&owner) {
             if slots.iter().map(|s| s.0).eq(rows.iter().map(|r| r.0)) {
-                for (&(key, i), (_, row)) in slots.iter().zip(rows) {
+                for (&(key, i), &(_, row)) in slots.iter().zip(rows) {
                     let batch = self.batches.get_mut(&key).unwrap();
                     if batch.rows[i] != row {
                         batch.rows[i] = row;
@@ -55,7 +55,7 @@ impl Layer {
             self.remove(owner);
         }
         let slots = self.slots.entry(owner).or_default();
-        for (key, row) in rows {
+        for &(key, row) in rows {
             let b = self.batches.entry(key).or_default();
             slots.push((key, b.rows.len()));
             b.dirty.insert(b.rows.len());
@@ -77,13 +77,45 @@ impl Layer {
     }
 }
 
+// Keep the backing, bars and all text on the same side of the distance threshold.
+// No glyphs or device facts are carried between installations.
+struct Meter {
+    at: Vec3,
+    mount: Vec3,
+    labels: Vec<Label>,
+    parts: Vec<Entry>,
+    visible: bool,
+}
+
+impl Meter {
+    fn in_range(&self, eye: Option<Vec3>, previous: Option<bool>) -> bool {
+        let Some(eye) = eye else { return true };
+        let limit = match previous {
+            None => 14.,
+            Some(true) => 15.,
+            Some(false) => 13.,
+        };
+        (self.at - eye + self.mount).length_squared() <= limit * limit
+    }
+
+    fn publish(&self, solid: &mut Layer, id: u64) {
+        let owner = (id, Some(Group::Instrument));
+        if self.visible {
+            solid.set(owner, &self.parts);
+        } else {
+            solid.remove(owner);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Scene {
     installed: Option<(Revision, bool)>,
     pub(super) models: HashMap<Shape, Arc<Model>>,
     active: HashMap<u64, Arc<Model>>,
     ghosts: Vec<Arc<Model>>,
-    pub labels: HashMap<u64, (Vec3, Vec<Label>)>,
+    meters: HashMap<u64, Meter>,
+    eye: Option<Vec3>,
     pub solid: Layer,
     pub preview: Layer,
 }
@@ -185,6 +217,31 @@ impl Scene {
         Ok(m)
     }
 
+    pub fn labels(&self) -> impl Iterator<Item = (u64, Vec3, &[Label])> {
+        self.meters
+            .iter()
+            .filter(|(_, m)| m.visible)
+            .map(|(&id, m)| (id, m.at, m.labels.as_slice()))
+    }
+
+    fn move_eye(&mut self, eye: Option<Vec3>) -> bool {
+        if self.eye == eye {
+            return false;
+        }
+        self.eye = eye;
+        let mut changed = false;
+        for (&id, meter) in &mut self.meters {
+            let visible = meter.in_range(eye, Some(meter.visible));
+            if visible != meter.visible {
+                meter.visible = visible;
+                meter.publish(&mut self.solid, id);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    #[cfg(test)]
     pub fn sync(
         &mut self,
         f: &Facility,
@@ -192,11 +249,30 @@ impl Scene {
         v5: bool,
         stats: &mut EquipmentUploads,
     ) -> Result<bool> {
-        let result = self.apply(f, lib, v5, stats);
-        if result.is_err() {
-            *self = Self::default();
+        self.sync_at(f, lib, v5, None, stats)
+    }
+
+    pub fn sync_at(
+        &mut self,
+        f: &Facility,
+        lib: &Library,
+        v5: bool,
+        eye: Option<Vec3>,
+        stats: &mut EquipmentUploads,
+    ) -> Result<bool> {
+        match self.apply(f, lib, v5, eye, stats) {
+            Ok(updated) => {
+                let moved = self.move_eye(eye);
+                if updated || moved {
+                    self.solid.prune();
+                }
+                Ok(updated || moved)
+            }
+            Err(error) => {
+                *self = Self::default();
+                Err(error)
+            }
         }
-        result
     }
 
     fn apply(
@@ -204,6 +280,7 @@ impl Scene {
         f: &Facility,
         lib: &Library,
         v5: bool,
+        eye: Option<Vec3>,
         stats: &mut EquipmentUploads,
     ) -> Result<bool> {
         stats.devices = f.devices().len();
@@ -221,7 +298,7 @@ impl Scene {
             Devices::Keep => {}
             Devices::Replace => {
                 self.active.clear();
-                self.labels.clear();
+                self.meters.clear();
                 self.solid = Layer::default();
                 updates.extend(f.devices().keys().map(|&id| (id, true)));
             }
@@ -229,7 +306,7 @@ impl Scene {
                 for p in patches {
                     if p.removed {
                         self.active.remove(&p.id);
-                        self.labels.remove(&p.id);
+                        self.meters.remove(&p.id);
                         self.solid.remove((p.id, None));
                         for group in GROUPS {
                             self.solid.remove((p.id, Some(group)));
@@ -249,7 +326,7 @@ impl Scene {
             let at = origin(i.origin);
             if rebuild {
                 let m = self.model(lib, &i.shape, v5, stats)?;
-                self.solid.set((id, None), body(lib, &m, at, v5, None)?);
+                self.solid.set((id, None), &body(lib, &m, at, v5, None)?);
                 self.active.insert(id, m);
             }
             let m = self
@@ -257,21 +334,44 @@ impl Scene {
                 .get(&id)
                 .context("device patch missing original model")?;
             let visual = fittings::device(m, i, v5)?;
-            for group in GROUPS {
-                let rows = visual
+            for group in [Group::Arrow, Group::Wire] {
+                let rows: Vec<_> = visual
                     .parts
                     .iter()
                     .filter(|p| p.group == group)
                     .map(|&p| part(at, p))
                     .collect();
-                self.solid.set((id, Some(group)), rows);
+                self.solid.set((id, Some(group)), &rows);
             }
-            self.labels.remove(&id);
-            if !visual.labels.is_empty() {
-                self.labels.insert(id, (at, visual.labels));
+            let previous = self
+                .meters
+                .remove(&id)
+                .filter(|_| !rebuild)
+                .map(|m| m.visible);
+            if visual.labels.is_empty() {
+                self.solid.remove((id, Some(Group::Instrument)));
+            } else {
+                let mut meter = Meter {
+                    at,
+                    mount: m
+                        .instrument
+                        .as_ref()
+                        .context("Missing instrument mount")?
+                        .position,
+                    labels: visual.labels,
+                    parts: visual
+                        .parts
+                        .into_iter()
+                        .filter(|p| p.group == Group::Instrument)
+                        .map(|p| part(at, p))
+                        .collect(),
+                    visible: false,
+                };
+                meter.visible = meter.in_range(eye, previous);
+                meter.publish(&mut self.solid, id);
+                self.meters.insert(id, meter);
             }
         }
-        self.solid.prune();
         if changes.replace_overlay {
             self.overlay(f.overlay(), lib, v5, stats)?;
         }
@@ -317,7 +417,7 @@ impl Scene {
                     .map(|p| part(Vec3::ZERO, p)),
             );
         }
-        self.preview.set((0, None), rows);
+        self.preview.set((0, None), &rows);
         self.preview.prune();
         Ok(())
     }

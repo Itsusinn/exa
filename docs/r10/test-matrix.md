@@ -385,6 +385,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 
 | 范围 | 实测结果 | 保留项 |
 | --- | --- | --- |
+| [仪表距离](../../native-renderer/README.md#仪表距离与显隐) | `meter-regress-tfc53xQ7` 核整块仪表按 13／15 米进出、状态更新、同号重装与换源。渲染 115 项、界面 107 项通过 | Windows GNU 交叉检查通过，未验实窗边界或逐件像素 |
 | [菜单文字裁剪](native-menu.md#菜单文字裁剪回归) | `menu-title-cCHJqd3l` 核三个子页的完整标题、首行及小窗沙盒点击，菜单 12 项通过 | 桌面驱动只做交叉检查，实窗待重跑 |
 | [主机重试](../../native-client/README.md#失败后重连与存档保护) | `recovery-Vh34HMWQ` 的 host_quic 5 项通过。含三种证书失败、四种拒载、身份不变、旧请求失效和双锁释放 | Windows 菜单错误呈现及成品重试 |
 | [双客户端](../../client/tests/multiplayer.rs) | `quic-WHOwhLuS` 的 multiplayer 34 项通过，含旧协议拒绝、证书失败、重连、争用及私有状态。另有 controller 5 项通过 | 4 项供水夹具与图形专项忽略，未覆盖双实窗 |

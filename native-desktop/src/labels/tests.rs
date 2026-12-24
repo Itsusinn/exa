@@ -147,7 +147,9 @@ fn distance_orientation_and_local_precision() {
         mesh.vertices().to_vec()
     };
     draw(0., -14., &row, true);
-    draw(0., -14.001, &row, false);
+    draw(0., -14.001, &row, true);
+    draw(0., -15.205, &row, true);
+    draw(0., -16.001, &row, false);
     draw(0., 2., &row, false);
     row.offset.x = 0.0015;
     let near = draw(0., -2., &row, true);

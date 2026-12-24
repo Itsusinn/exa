@@ -176,7 +176,7 @@ fn v5_switch_rebuilds_body_and_preview() -> Result<()> {
         assert!(scene.sync(&f, &lib, v5, &mut stats)?);
         assert_eq!(stats.models_built, 2);
         assert!(stats.overlay_changed);
-        assert_eq!(scene.labels.contains_key(&1), v5);
+        assert_eq!(scene.labels().any(|(id, _, _)| id == 1), v5);
         let pump = machinery::build_with_v5(&lib, &f.devices()[&1].shape, v5)?;
         let cable = machinery::build_with_v5(&lib, &g.shape, v5)?;
         let expected = fittings::preview_with_v5(&cable, g, v5)?;
@@ -237,7 +237,7 @@ fn failed_patch_discards_ticket_and_rows() -> Result<()> {
         materials: vec![],
     };
     assert!(flush(&mut scene, &f, &missing).is_err());
-    assert!(scene.solid.batches.is_empty() && scene.labels.is_empty());
+    assert!(scene.solid.batches.is_empty() && scene.labels().next().is_none());
     assert!(flush(&mut scene, &f, &lib)? > 0);
     Ok(())
 }
@@ -323,6 +323,132 @@ fn independent_overlay_and_source() -> Result<()> {
     assert_eq!(flush(&mut scene, &f, &lib)?, initial);
     assert!(scene.preview.batches.is_empty());
     flush(&mut scene, &Facility::default(), &lib)?;
-    assert!(scene.solid.batches.is_empty() && scene.labels.is_empty() && scene.models.is_empty());
+    assert!(
+        scene.solid.batches.is_empty()
+            && scene.labels().next().is_none()
+            && scene.models.is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn meter_range_tracks_the_camera_and_resets_with_the_device() -> Result<()> {
+    let lib = Library::load()?;
+    let mut w = world(17);
+    let mut f = Facility::default();
+    let mut scene = Scene::default();
+    let mut pump = device(1, K::Pump, [4; 3]);
+    publish(&mut w, &mut f, std::slice::from_ref(&pump))?;
+    let model = machinery::build_with_v5(&lib, &f.devices()[&1].shape, true)?;
+    let mount = model.instrument.as_ref().unwrap().position + Vec3::splat(4.);
+    let check = |scene: &mut Scene,
+                 f: &Facility,
+                 distance: f32,
+                 visible: bool,
+                 changed: bool|
+     -> Result<usize> {
+        let mut stats = EquipmentUploads::default();
+        let eye = mount + Vec3::X * distance;
+        assert_eq!(
+            scene.sync_at(f, &lib, true, Some(eye), &mut stats)?,
+            changed
+        );
+        assert_eq!(scene.labels().count(), usize::from(visible));
+        let mut parts = 0;
+        for batch in scene.solid.batches.values_mut() {
+            parts += batch.rows.len();
+            if !changed {
+                assert!(batch.dirty.is_empty());
+            }
+            batch.dirty.clear();
+        }
+        if !changed {
+            assert_eq!((stats.models_built, stats.devices_changed), (0, 0));
+        }
+        Ok(parts)
+    };
+    let on = check(&mut scene, &f, 14., true, true)?;
+    for d in [14.01, 13.99, 14.8, 15.] {
+        assert_eq!(check(&mut scene, &f, d, true, false)?, on);
+    }
+    let off = check(&mut scene, &f, 15.01, false, true)?;
+    let visual = fittings::device(&model, &f.devices()[&1], true)?;
+    assert_eq!(
+        on - off,
+        visual
+            .parts
+            .iter()
+            .filter(|p| p.group == fittings::Group::Instrument)
+            .count()
+    );
+    assert!(off >= model.instances.len());
+    for d in [14.5, 13.99, 13.01] {
+        assert_eq!(check(&mut scene, &f, d, false, false)?, off);
+    }
+    // Hidden control changes must appear on the next entry without resetting the threshold.
+    pump.enabled = true;
+    pump.revision += 1;
+    publish(&mut w, &mut f, std::slice::from_ref(&pump))?;
+    assert_eq!(check(&mut scene, &f, 13.5, false, true)?, off);
+    let updated = check(&mut scene, &f, 13., true, true)?;
+    assert_eq!(updated, on + 1);
+    let (_, _, labels) = scene.labels().next().unwrap();
+    assert!(labels
+        .iter()
+        .any(|l| l.role == fittings::Role::Control && l.text == "已启用"));
+    check(&mut scene, &f, 14.5, true, false)?;
+    publish(&mut w, &mut f, &[])?;
+    assert_eq!(check(&mut scene, &f, 14.5, false, true)?, 0);
+    publish(&mut w, &mut f, std::slice::from_ref(&pump))?;
+    assert_eq!(check(&mut scene, &f, 14.5, false, true)?, off);
+    check(&mut scene, &f, 12., true, true)?;
+    check(&mut scene, &f, 14.5, true, false)?;
+    let mut next = world(18);
+    publish(&mut next, &mut f, &[pump])?;
+    assert_eq!(check(&mut scene, &f, 14.5, false, true)?, off);
+    Ok(())
+}
+
+#[test]
+fn nearby_meter_survives_its_neighbors_batch_removal() -> Result<()> {
+    let lib = Library::load()?;
+    let mut w = world(19);
+    let mut f = Facility::default();
+    let mut scene = Scene::default();
+    let pumps = [device(1, K::Pump, [1, 4, 4]), device(2, K::Pump, [7, 4, 4])];
+    publish(&mut w, &mut f, &pumps)?;
+    let check = |scene: &mut Scene, f: &Facility, x: f32, expected: &[u64]| -> Result<()> {
+        let mut stats = EquipmentUploads::default();
+        let eye = Some(Vec3::new(x, 4.5, 4.2));
+        scene.sync_at(f, &lib, true, eye, &mut stats)?;
+        let mut visible: Vec<_> = scene.labels().map(|(id, _, _)| id).collect();
+        visible.sort_unstable();
+        assert_eq!(visible, expected);
+        let actual: usize = scene.solid.batches.values().map(|b| b.rows.len()).sum();
+        let mut wanted = 0;
+        for (&id, instance) in f.devices() {
+            let model = &scene.models[&instance.shape];
+            let visual = fittings::device(model, instance, true)?;
+            wanted += model.instances.len()
+                + visual
+                    .parts
+                    .iter()
+                    .filter(|p| p.group != fittings::Group::Instrument || expected.contains(&id))
+                    .count();
+        }
+        assert_eq!(actual, wanted);
+        Ok(())
+    };
+    check(&mut scene, &f, 4., &[1, 2])?;
+    check(&mut scene, &f, 17., &[2])?;
+    check(&mut scene, &f, 15., &[2])?;
+    check(&mut scene, &f, -9., &[1])?;
+    check(&mut scene, &f, 4., &[1, 2])?;
+    let mut moved = pumps;
+    moved[0].origin[0] = -10;
+    moved[0].revision += 1;
+    publish(&mut w, &mut f, &moved)?;
+    check(&mut scene, &f, 5., &[2])?;
+    check(&mut scene, &f, 3., &[1, 2])?;
     Ok(())
 }

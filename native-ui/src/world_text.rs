@@ -91,6 +91,31 @@ impl Mesh {
         bags: impl IntoIterator<Item = [f32; 3]>,
         sampling: DepthSampling,
     ) {
+        self.rebuild_rows(ctx, clip_from_relative, labels, bags, sampling, 14.);
+    }
+
+    /// The host selects whole panels with distance hysteresis. Allow room for
+    /// local label offsets around the furthest visible mount at 15 metres.
+    pub fn rebuild_panels<'a>(
+        &mut self,
+        ctx: &Context,
+        clip_from_relative: [[f32; 4]; 4],
+        labels: impl IntoIterator<Item = Label<'a>>,
+        bags: impl IntoIterator<Item = [f32; 3]>,
+        sampling: DepthSampling,
+    ) {
+        self.rebuild_rows(ctx, clip_from_relative, labels, bags, sampling, 16.);
+    }
+
+    fn rebuild_rows<'a>(
+        &mut self,
+        ctx: &Context,
+        clip_from_relative: [[f32; 4]; 4],
+        labels: impl IntoIterator<Item = Label<'a>>,
+        bags: impl IntoIterator<Item = [f32; 3]>,
+        sampling: DepthSampling,
+        range: f32,
+    ) {
         self.clear();
         let instruments = labels.into_iter().take(MAX_LABELS).map(|row| (row, false));
         let captions = remains::captions(clip_from_relative, bags).map(|row| (row, true));
@@ -104,7 +129,7 @@ impl Mesh {
                 return;
             }
             for (label, outlined) in instruments.chain(captions) {
-                let Some(plane) = Plane::visible(&label, &clip_from_relative) else {
+                let Some(plane) = Plane::visible(&label, &clip_from_relative, range) else {
                     continue;
                 };
                 let bias = if outlined { 0. } else { sampling.bias(&plane) };
@@ -170,13 +195,13 @@ impl Plane {
         std::array::from_fn(|i| self.origin[i] + x * self.right[i] + y * self.up[i])
     }
 
-    fn visible(label: &Label<'_>, m: &[[f32; 4]; 4]) -> Option<Self> {
+    fn visible(label: &Label<'_>, m: &[[f32; 4]; 4], range: f32) -> Option<Self> {
         let [right, up, normal] = label.basis;
         let dot = |[x, y, z]: [f32; 3]| {
             let [a, b, c] = label.center;
             a * x + b * y + c * z
         };
-        if !(dot(label.center) <= 14. * 14.
+        if !(dot(label.center) <= range * range
             && dot(normal) < 0.
             && label.height > 0.
             && label.max_width > 0.

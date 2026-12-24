@@ -78,7 +78,7 @@ fn rebuild<'a>(
     let relative = bags
         .into_iter()
         .map(|pos| std::array::from_fn(|i| pos[i] - projection.eye[i]));
-    mesh.rebuild_sampled(
+    mesh.rebuild_panels(
         ctx,
         projection.clip_from_relative.to_cols_array_2d(),
         rows,
