@@ -432,6 +432,14 @@ impl VoxelWorld {
                     continue;
                 }
                 let size = blocks.len();
+                if player.near_waiting
+                    || player
+                        .terrain_budget
+                        .as_ref()
+                        .is_some_and(|b| b.available() < size)
+                {
+                    break;
+                }
                 if tx
                     .try_send(ServerMessage::DistantTile {
                         epoch: player.distant.epoch,
@@ -444,6 +452,9 @@ impl VoxelWorld {
                     break;
                 }
                 count += 1;
+                if let Some(budget) = &player.terrain_budget {
+                    budget.spend(size);
+                }
                 bytes += size;
                 player.distant.sent.insert(key, revision);
                 self.distant.touch_tile(key);
@@ -622,6 +633,40 @@ mod tests {
             .collect();
         world.distant_input()
     }
+    #[test]
+    fn terrain_credit_reserves_whole_near_columns_before_far_tiles() {
+        let mut world = VoxelWorld::fixture(17);
+        let mut rx = observer(&mut world, 1, [0, 0], 64);
+        let c = [-4, 0];
+        let inputs = single(&mut world, c);
+        world.apply_distant(build_batch(inputs, &AtomicBool::new(false)));
+        let budget = world.pace_terrain(1);
+        world.stream_chunks();
+        assert_eq!(rx.live.len(), SECTIONS_PER_COLUMN);
+        assert_eq!(budget.available(), 0);
+        budget.grant(terrain_budget::COLUMN - 1);
+        world.stream_chunks();
+        world.stream_distant();
+        assert!(rx.try_recv().is_err());
+        assert!(world.players[&1].distant.sent.is_empty());
+        assert_eq!(world.players[&1].sent_columns.len(), 1);
+        assert_eq!(budget.available(), terrain_budget::COLUMN - 1);
+        budget.grant(1);
+        world.stream_chunks();
+        assert_eq!(world.players[&1].sent_columns.len(), 2);
+        assert_eq!(rx.live.len(), 2 * SECTIONS_PER_COLUMN);
+        assert_eq!(budget.available(), 0);
+        budget.grant(terrain_budget::COLUMN);
+        world.stream_distant();
+        let ServerMessage::DistantTile { key, blocks, .. } = rx.try_recv().unwrap() else {
+            panic!("Missing deferred tile")
+        };
+        assert_eq!(key, key_for(c, 1));
+        assert_eq!(budget.available(), terrain_budget::COLUMN - blocks.len());
+        world.stream_distant();
+        assert!(rx.try_recv().is_err());
+    }
+
     fn save_path() -> (tempfile::TempDir, std::path::PathBuf) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/distant-tests");
         std::fs::create_dir_all(&root).unwrap();

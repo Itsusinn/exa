@@ -53,6 +53,7 @@ mod streaming;
 mod survival;
 pub mod survivors;
 mod terrain;
+pub(crate) mod terrain_budget;
 mod thermal;
 #[cfg(test)]
 mod tool_instances;
@@ -124,6 +125,8 @@ struct Player {
      */
     inputs: inputs::Inputs,
     tx: mpsc::Sender<ServerMessage>,
+    terrain_budget: Option<terrain_budget::TerrainBudget>,
+    near_waiting: bool,
     distant_tx: Option<mpsc::Sender<ServerMessage>>,
     inventory: PlayerInventory,
     attack_tick: u64,
@@ -562,6 +565,8 @@ impl VoxelWorld {
                  */
                 inputs: inputs::new(),
                 tx,
+                terrain_budget: None,
+                near_waiting: false,
                 distant_tx: None,
                 inventory: PlayerInventory::default(),
                 attack_tick: 0,

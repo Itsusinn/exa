@@ -47,7 +47,11 @@ pub fn make_server_endpoint(addr: std::net::SocketAddr) -> Result<(Endpoint, Vec
     let quic_config = quinn::crypto::rustls::QuicServerConfig::try_from(tls_config)
         .context("convert to quic server config")?;
 
-    let server_config = ServerConfig::with_crypto(Arc::new(quic_config));
+    let mut server_config = ServerConfig::with_crypto(Arc::new(quic_config));
+    // Bound unacknowledged stream data when the path degrades abruptly.
+    let mut transport = quinn::TransportConfig::default();
+    transport.send_window(128 * 1024);
+    server_config.transport_config(Arc::new(transport));
     let endpoint = Endpoint::server(server_config, addr).context("create quinn endpoint")?;
 
     info!("TLS endpoint created with self-signed cert");
@@ -240,7 +244,7 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
         tokio::time::timeout(std::time::Duration::from_secs(10), read_frame(&mut recv)).await??;
     let msg: ClientMessage = rmp_serde::from_slice(&frame).context("deserialize login")?;
 
-    let (pid, player_rx, distant_rx) = match msg {
+    let (pid, player_rx, distant_rx, terrain_budget) = match msg {
         ClientMessage::Login {
             version,
             player_name,
@@ -252,6 +256,7 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
             );
             anyhow::ensure!(player_name.len() <= 128, "player name too long");
             let Login {
+                terrain_budget,
                 id: pid,
                 initial,
                 live,
@@ -281,7 +286,7 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
                 return Err(e);
             }
             info!(player_id = pid, %player_name, "Player logged in");
-            (pid, live, distant)
+            (pid, live, distant, terrain_budget)
         }
         _ => anyhow::bail!("expected login message"),
     };
@@ -315,6 +320,10 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
                 if let Err(error) = write_frame(&mut s, &data).await {
                     warn!(player_id=pid,bytes=data.len(),live_queued=rx.len(),distant_queued=distant_rx.len(),error=%error,"server message write failed");
                     break;
+                }
+                if matches!(msg, ServerMessage::World3d(_)) {
+                    let stats = writer_connection.stats().path;
+                    terrain_budget.on_snapshot(stats.cwnd, stats.rtt);
                 }
             }
             debug!("Message forwarder stopped");

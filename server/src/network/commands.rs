@@ -26,6 +26,7 @@ impl World<'_> {
 }
 
 pub(super) struct Login {
+    pub terrain_budget: crate::voxel::terrain_budget::TerrainBudget,
     pub id: u32,
     pub initial: Vec<ServerMessage>,
     pub live: mpsc::Receiver<ServerMessage>,
@@ -133,6 +134,7 @@ impl Command {
                     }
                     designer.register(id, tx, connection);
                     Ok(Login {
+                        terrain_budget: world.pace_terrain(id),
                         id,
                         initial,
                         live,

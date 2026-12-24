@@ -115,7 +115,7 @@ fn delayed_lossy_flight_converges_for_both_clients() {
 }
 
 #[test]
-#[ignore = "Sustained loss probe: snapshot delivery may exceed the deadline"]
+#[ignore = "Extended QUIC stress test with sustained bidirectional loss"]
 fn sustained_loss_flight() {
     flight(Duration::from_secs(120));
 }
@@ -205,6 +205,18 @@ fn flight(duration: Duration) {
         link.counts
     );
     assert!(link.counts.iter().all(|&n| n > 0));
+    let before = f.world.distant.tiles.len();
+    link.impaired_until = Instant::now();
+    link.until(&mut a, &mut b, |x, y| {
+        x.world.terrain.blocks.len() == 392
+            && y.world.terrain.blocks.len() == 392
+            && x.world.distant.tiles.len() > before
+            && sees(y, x)
+    });
+    eprintln!(
+        "Recovered both near volumes, pilot tiles {before} -> {}",
+        a.frame().world.distant.tiles.len()
+    );
     a.disconnect();
     b.disconnect();
     link.until(&mut a, &mut b, |x, y| idle(x) && idle(y));

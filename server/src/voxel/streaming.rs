@@ -44,6 +44,14 @@ impl Player {
 }
 
 impl VoxelWorld {
+    pub(crate) fn pace_terrain(&mut self, id: u32) -> terrain_budget::TerrainBudget {
+        self.players
+            .get_mut(&id)
+            .unwrap()
+            .terrain_budget
+            .get_or_insert_default()
+            .clone()
+    }
     /// Data only, on the authority thread. Never generate a column twice.
     pub(super) fn stream_chunks(&mut self) {
         self.cool_saved_sections();
@@ -57,6 +65,7 @@ impl VoxelWorld {
         for id in players {
             let p = self.players.get_mut(&id).unwrap();
             let center = column_at(p.body.position);
+            p.near_waiting = false;
             let mut wanted = Vec::new();
             for z in -VIEW_RADIUS..=VIEW_RADIUS {
                 for x in -VIEW_RADIUS..=VIEW_RADIUS {
@@ -87,6 +96,13 @@ impl VoxelWorld {
                 }
                 StreamStep::Load(column) => column,
             };
+            if p.terrain_budget
+                .as_ref()
+                .is_some_and(|b| b.available() < terrain_budget::COLUMN)
+            {
+                p.near_waiting = true;
+                continue;
+            }
             // Reserve the entire batch before generating a column or committing
             // its subscription. There is no partial-column send on saturation.
             let tx = p.tx.clone();
@@ -106,6 +122,9 @@ impl VoxelWorld {
                     }
                 }
                 generation_budget -= 1;
+            }
+            if let Some(budget) = &self.players[&id].terrain_budget {
+                budget.spend(terrain_budget::COLUMN);
             }
             for (permit, y) in permits.zip((0..WORLD_HEIGHT).step_by(16)) {
                 let origin = [column[0] * 16, y, column[1] * 16];
