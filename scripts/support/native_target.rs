@@ -10,7 +10,8 @@ pub fn local_build_dir(root: &Path, target: &Path) -> bool {
         .all(|part| matches!(part, Component::Normal(_)))
         && !relative.components().next().is_some_and(|part| {
             let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-            name == "native-package" || name.starts_with("r10-native-")
+            matches!(name.as_str(), "native-package" | "native-package-gnu")
+                || name.starts_with("r10-native-")
         })
 }
 
@@ -29,6 +30,7 @@ mod tests {
             "target/../elsewhere",
             "target/inside/../../outside",
             "target/native-package/debug",
+            "target/Native-Package-GNU/release",
             "target/R10-native-case",
         ] {
             assert!(!local_build_dir(root, &root.join(dir)));

@@ -67,6 +67,10 @@ vest:
 native-package profile="debug":
     cargo +nightly -Zscript scripts/native.rs {{quote(profile)}}
 
+# Cross-build isolated Windows GNU candidates without changing the native Windows release path
+native-package-gnu profile="debug":
+    cargo +nightly -Zscript scripts/native.rs {{quote(profile)}} --cross-windows-gnu
+
 # Check all Cargo script entry points without starting Godot or the server
 scripts-check:
     rustup run nightly rustfmt --check --edition 2024 scripts/native.rs scripts/godot.rs scripts/godot-mcp.rs scripts/dev.rs scripts/thermo_oracle.rs

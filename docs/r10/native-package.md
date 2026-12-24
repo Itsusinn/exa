@@ -4,7 +4,7 @@
 
 ## 构建与解压
 
-打包脚本从工作区 Cargo 元数据读取构建目录，并为两次 stable 离线构建固定该值。可使用本树 `target` 或其中单独的构建目录，如 `target/cargo`。若系统全局配置使用外部缓存，请显式设置 `CARGO_TARGET_DIR`。构建目录不得使用 `native-package` 或 `r10-native-*` 证据目录。两份回执的 `target_directory` 须一致，程序路径与档位须吻合。旧版无此字段的回执只接受本树 `target`。ZIP、解压目录和运行记录始终以本树 `target` 为根。下列实窗流程使用 `CARGO_TARGET_DIR=$PWD/target`。
+打包脚本从工作区 Cargo 元数据读取构建目录，并为两次 stable 离线构建固定该值。可使用本树 `target` 或其中单独的构建目录，如 `target/cargo`。若系统全局配置使用外部缓存，请显式设置 `CARGO_TARGET_DIR`。构建目录不得使用 `native-package`、`native-package-gnu` 或 `r10-native-*` 证据目录。两份回执的 `target_directory` 须一致，程序路径与档位须吻合。旧版无此字段的回执只接受本树 `target`。ZIP、解压目录和运行记录始终以本树 `target` 为根。下列实窗流程使用 `CARGO_TARGET_DIR=$PWD/target`。
 
 在干净的 R10 工作树按[实窗检查](native-window.md)配置本树 target、离线环境、独占资源和守卫。使用 `just native-package debug`、`just native-package release` 逐个构建。只用本次生成的 `target/native-package/<档位>-<时间戳>`，不搜索最新文件。用以下命令核对并解压单档。先将变量设为本次构建值。已存在的解压目录不复用。
 
@@ -73,3 +73,23 @@ if ($LASTEXITCODE -or !(Select-String -LiteralPath "$d/package-audit.log" -Simpl
 [独立审计](../../server/src/voxel/utility_graphics/audit/package.rs)核三份报告的摘要、程序与窗口退出、源号、档位、截图及每份档案的 11 项摘要，持有三组双锁，使用服务端加载器读取 v29 存档。检查玩家、地图、设备、下一设备号和交换账目。工业归档允许世代不同和保存时钟前进，时间须与各自世界 tick 一致。结束前复核三份报告和各 13 件含空锁的字节与修改时间。驱动缓存由外层守卫另查。退出后复核锁可独占、目录和摘要不变。
 
 Linux 已验证合成报告拒绝路径、隔离建站和再次保存、玩家或设备缺失及账目改动拒绝。迁机后的工作树缺少 M13e 原始成品目录。实际 Debug、Release 成品写回尚待 Windows 新轮复验。
+
+## Linux 交叉打包
+
+在本树配置 stable 的 `x86_64-pc-windows-gnu` 目标、MinGW-w64 编译器、链接器和 pthread 头文件与库。将目标专用的链接器及搜索路径指向同一工具链。依次运行以下命令。脚本先构建客户端，再构建独立服务端。
+
+```bash
+export CARGO_TARGET_DIR="$PWD/target/linux-r10" CARGO_NET_OFFLINE=true
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+just native-package-gnu debug
+just native-package-gnu release
+```
+
+每档只取当次输出的 `Build records` 目录 `target/native-package-gnu/<档位>-<时间戳>`。在该目录运行 `sha256sum -c SHA256SUMS.txt`，用 `unzip -t` 检查 `exa-<档位>-windows-x86_64-gnu.zip`，解压到新目录后复核上表所列八项及内层摘要。两份回执须含 `cross_target`，程序位于指定 Cargo 目录的目标三元组子目录。核对解压程序与回执中的摘要及档位，用 `x86_64-w64-mingw32-objdump -p` 检查架构和直接导入表。交叉包名和证据目录单独保留，勿传给本机 Windows 成品启动器。
+
+| 构建目录 | 解压与导入表记录（target/linux-r10） | ZIP SHA-256 |
+| --- | --- | --- |
+| debug-1798138513741455144 | package-debug-1798138513098328996 | `1750830f824e7aba4a176b411c7fea19a7dcf1442ef2b7553c999d14a7879b7f` |
+| release-1798138761523268221 | package-release-1798138760817432527 | `1d75f91d4bf68658ac3cb175e913f7a343413eb7d7f55a015fd78508f8b5973a` |
+
+两档均为 Rust 1.100.1、`14c66b0-dirty`，包含打包脚本、辅助模块及 justfile 的本轮改动，另有本机未跟踪的 Cargo 配置。输入摘要见各自 `inputs.sha256`。暂停中断的 `package-release-1798138580852508749` 保留，未计通过。脚本检查与测试见 `scripts-1798138467974170390`。两档 ZIP 各八项，七份成员摘要通过。四份程序均为 x86-64 PE，直接导入表未见 Godot、MCP、libgcc、libstdc++ 或 winpthread。客户端仅启用 default 和 desktop，独立服务端无特性。静态检查不能验证运行时动态加载、驱动、音频或独立启动。仍需在干净工作树按 Windows 流程重建并验收。

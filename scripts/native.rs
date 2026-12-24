@@ -122,7 +122,38 @@ fn artifact(
     found.ok_or_else(|| format!("Missing artifact for {name}").into())
 }
 
-fn build(root: &Path, target: &Path, dir: &Path, profile: &str, client: bool) -> Result<Vec<u8>> {
+const WINDOWS_GNU: &str = "x86_64-pc-windows-gnu";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Build {
+    Native,
+    Cross,
+}
+
+impl Build {
+    fn output(self, target: &Path) -> std::path::PathBuf {
+        match self {
+            Self::Native => target.to_owned(),
+            Self::Cross => target.join(WINDOWS_GNU),
+        }
+    }
+
+    fn packages(self) -> &'static str {
+        match self {
+            Self::Native => "native-package",
+            Self::Cross => "native-package-gnu",
+        }
+    }
+}
+
+fn build(
+    root: &Path,
+    target: &Path,
+    dir: &Path,
+    profile: &str,
+    client: bool,
+    build: Build,
+) -> Result<Vec<u8>> {
     let (package, name, folder) = if client {
         ("exa-desktop", "exa", "native-desktop")
     } else {
@@ -142,6 +173,9 @@ fn build(root: &Path, target: &Path, dir: &Path, profile: &str, client: bool) ->
         name,
         "--message-format=json-render-diagnostics",
     ]);
+    if build == Build::Cross {
+        cmd.args(["--target", WINDOWS_GNU]);
+    }
     if client {
         cmd.args(["--features", "desktop"]);
     }
@@ -150,11 +184,15 @@ fn build(root: &Path, target: &Path, dir: &Path, profile: &str, client: bool) ->
     }
     let log = capture(&mut cmd)?;
     fs::write(dir.join(format!("{name}.jsonl")), &log)?;
-    let receipt = artifact(&log, root, target, folder, name, profile)?;
-    let bytes = fs::read(target.join(profile).join(format!("{name}.exe")))?;
+    let output = build.output(target);
+    let receipt = artifact(&log, root, &output, folder, name, profile)?;
+    let bytes = fs::read(output.join(profile).join(format!("{name}.exe")))?;
     check_binary(&bytes)?;
-    let record =
+    let mut record =
         serde_json::json!({"artifact":receipt, "sha256":sha(&bytes), "target_directory":target});
+    if build == Build::Cross {
+        record["cross_target"] = Value::from(WINDOWS_GNU);
+    }
     fs::write(
         dir.join(format!("{name}.build.json")),
         serde_json::to_vec_pretty(&record)?,
@@ -216,9 +254,12 @@ fn revision(root: &Path) -> Result<String> {
 
 fn execute() -> Result {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    let usage = "Usage: cargo +nightly -Zscript scripts/native.rs debug|release";
-    let [profile] = args.as_slice() else {
-        return Err(usage.into());
+    let usage =
+        "Usage: cargo +nightly -Zscript scripts/native.rs debug|release [--cross-windows-gnu]";
+    let (profile, mode) = match args.as_slice() {
+        [profile] => (profile, Build::Native),
+        [profile, flag] if flag == "--cross-windows-gnu" => (profile, Build::Cross),
+        _ => return Err(usage.into()),
     };
     if !matches!(profile.as_str(), "debug" | "release") {
         return Err(usage.into());
@@ -234,7 +275,7 @@ fn execute() -> Result {
     let rust = String::from_utf8(capture(hidden(
         Command::new("rustc").args(["+stable", "--version"]),
     ))?)?;
-    let packages = root.join("target/native-package");
+    let packages = root.join("target").join(mode.packages());
     fs::create_dir_all(&packages)?;
     let dir = packages.join(format!(
         "{profile}-{}",
@@ -243,10 +284,10 @@ fn execute() -> Result {
     fs::create_dir(&dir)?;
     println!("Build records: {}", dir.display());
     let mut files = vec![
-        ("exa.exe", build(&root, &target, &dir, profile, true)?),
+        ("exa.exe", build(&root, &target, &dir, profile, true, mode)?),
         (
             "exa-server.exe",
-            build(&root, &target, &dir, profile, false)?,
+            build(&root, &target, &dir, profile, false, mode)?,
         ),
     ];
     for (name, source) in DOCS {
@@ -259,18 +300,24 @@ fn execute() -> Result {
     if revision(&root)? != commit {
         return Err("Source revision changed while packaging".into());
     }
-    let info = format!(
+    let mut info = format!(
         "exa for Windows x86-64\nProfile: {profile}\nCommit: {commit}\nRust: {}\nCargo.lock SHA-256: {}\n",
         rust.trim(),
         sha(&fs::read(root.join("Cargo.lock"))?)
     );
+    if mode == Build::Cross {
+        info.push_str(&format!(
+            "Cross target: {WINDOWS_GNU}\nWindows runtime validation pending\n"
+        ));
+    }
     files.push(("BUILD-INFO.txt", info.into_bytes()));
     let mut sums = String::new();
     for (name, data) in &files {
         sums.push_str(&format!("{}  {name}\n", sha(data)));
     }
     files.push(("SHA256SUMS.txt", sums.into_bytes()));
-    let prefix = format!("exa-{profile}-windows-x86_64");
+    let suffix = if mode == Build::Cross { "-gnu" } else { "" };
+    let prefix = format!("exa-{profile}-windows-x86_64{suffix}");
     let name = format!("{prefix}.zip");
     let path = dir.join(&name);
     archive(&path, &prefix, &files)?;
@@ -330,6 +377,38 @@ mod tests {
         let mut other = row.clone();
         other["profile"]["debug_assertions"] = json!(false);
         assert!(!accept(&format!("{other}\n{end}")));
+    }
+
+    #[test]
+    fn cross_and_native_receipts_are_not_interchangeable() {
+        let root = Path::new("root");
+        let target = root.join("target/cargo");
+        let native = Build::Native.output(&target);
+        let cross = Build::Cross.output(&target);
+        assert_ne!(Build::Native.packages(), Build::Cross.packages());
+        assert_eq!(native, target);
+        assert_eq!(cross, target.join("x86_64-pc-windows-gnu"));
+        for output in [&native, &cross] {
+            let row = json!({"reason":"compiler-artifact","manifest_path":root.join("server").join("Cargo.toml"),
+                "executable":output.join("release").join("exa-server.exe"),"target":{"kind":["bin"],"name":"exa-server"},
+                "profile":{"test":false,"opt_level":"3","debug_assertions":false},"features":[]});
+            let end = json!({"reason":"build-finished","success":true});
+            let log = format!("{row}\n{end}");
+            for expected in [&native, &cross] {
+                assert_eq!(
+                    artifact(
+                        log.as_bytes(),
+                        root,
+                        expected,
+                        "server",
+                        "exa-server",
+                        "release"
+                    )
+                    .is_ok(),
+                    output == expected
+                );
+            }
+        }
     }
 
     #[test]
