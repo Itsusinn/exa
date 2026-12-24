@@ -134,3 +134,105 @@ fn audit() -> Result<()> {
 fn audit_mixed() -> Result<()> {
     stopped(true)
 }
+
+fn shares(owners: &[u8]) -> Result<[Vec<(&'static str, u32)>; 2]> {
+    ensure!(owners.len() == 64 && owners[0] == 0 && owners.iter().all(|x| *x <= 1));
+    ensure!(owners[1..63]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|p| p[0] != p[1]));
+    let mut bags: [Vec<(&str, u32)>; 2] = Default::default();
+    for (i, &owner) in owners.iter().enumerate() {
+        let bag = &mut bags[owner as usize];
+        let key = TYPES[(i * STRIDE) % TYPES.len()];
+        match bag.iter_mut().find(|(kind, _)| *kind == key) {
+            Some((_, qty)) => *qty += 1,
+            None => bag.push((key, 1)),
+        }
+    }
+    Ok(bags)
+}
+
+#[test]
+fn validate_pair_shares() -> Result<()> {
+    let mut owners: Vec<_> = (0..64).map(|i| i % 2).collect();
+    let [a, b] = shares(&owners)?;
+    ensure!(a == [(TYPES[0], 16), (TYPES[2], 16)] && b == [(TYPES[1], 16), (TYPES[3], 16)]);
+    for (i, bad) in [(0, 1), (1, 0), (62, 1), (63, 2)] {
+        let old = owners[i];
+        owners[i] = bad;
+        ensure!(shares(&owners).is_err());
+        owners[i] = old;
+    }
+    ensure!(shares(&owners[..63]).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Read only after the two-client mixed run and authority restart"]
+fn audit_pair() -> Result<()> {
+    let dir = directory()?;
+    ensure!(fs::symlink_metadata(&dir)?.is_dir());
+    for name in ["alice", "bob"] {
+        ensure!(fs::symlink_metadata(dir.join(name))?.is_dir());
+    }
+    let mut locks = vec![];
+    for file in [
+        "world.bin.lock",
+        "alice/client.uuid.lock",
+        "bob/client.uuid.lock",
+    ] {
+        let path = dir.join(file);
+        ensure!(fs::symlink_metadata(&path)?.is_file());
+        let handle = fs::File::open(path)?;
+        ensure!(handle.metadata()?.len() == 0);
+        handle.try_lock()?;
+        locks.push(handle);
+    }
+    for (name, size) in [
+        ("reopened", 0),
+        ("owners.bin", 64),
+        ("alice/client.uuid", 37),
+        ("bob/client.uuid", 37),
+    ] {
+        let m = fs::symlink_metadata(dir.join(name))?;
+        ensure!(m.is_file() && m.len() == size);
+    }
+    let owners = fs::read(dir.join("owners.bin"))?;
+    let expected = shares(&owners)?;
+    let path = dir.join("world.bin");
+    let before = fs::read(&path)?;
+    ensure!(before.starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
+    let w = VoxelWorld::load(&path)?;
+    verify(&w, true, 64)?;
+    ensure!(w.saved_players.len() == 2 && w.players.is_empty());
+    for (name, bag) in ["alice", "bob"].into_iter().zip(expected) {
+        let raw = fs::read_to_string(dir.join(name).join("client.uuid"))?;
+        let uuid = uuid::Uuid::parse_str(raw.trim())?;
+        ensure!(raw == format!("{uuid}\n") && uuid.get_version_num() == 4);
+        let player = w
+            .saved_players
+            .get(uuid.as_bytes())
+            .context("Missing participant")?;
+        ensure!(player.name == name);
+        let (_, saved) = player.restore()?;
+        ensure!(saved.revision == 0 && saved.selected == 0);
+        for (i, slot) in saved.slots.iter().enumerate() {
+            match (slot, bag.get(i)) {
+                (Some(entry), Some((key, n))) => ensure!(
+                    entry.item_id == *key && entry.quantity == *n && entry.instance.is_none()
+                ),
+                (None, None) => {}
+                _ => anyhow::bail!("Unexpected stack at {i}"),
+            }
+        }
+        eprintln!("Participant {name} saved {bag:?}");
+    }
+    ensure!(fs::read(&path)? == before && fs::read(dir.join("owners.bin"))? == owners);
+    eprintln!(
+        "Verified {} rows, two profiles and three locks",
+        w.items.len()
+    );
+    Ok(())
+}

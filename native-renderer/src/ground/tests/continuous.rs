@@ -1,4 +1,5 @@
 //! Exercise the real sandbox and native input without a GPU or a desktop cursor.
+mod pair;
 use super::{Drops, Ground, Work, FIELD_SUPPLIES, MAX_ITEMS};
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{

@@ -144,3 +144,24 @@ Linux 首轮 `target/linux-r10/live-1798096483787421018` 在进入阶段误要�
 | 异构 `live-1798096938023280573` | 33.161 / 35.163 / 35.307 | 2.48 / 3.93 / 6.22 |
 
 两组各跑一次，六项精确测试均通过。每次按键都等上一次确认，未测积压输入、多人争用、实窗帧间隔、GPU 或成品性能。
+
+## 双客户端连续争用
+
+另取新编号，按[单人回环](#十万件连续拾取的单人回环)的条件依次执行三条命令。两名[虚拟输入客户端](../../native-renderer/src/ground/tests/continuous/pair.rs)同进程、独立身份，各自通过验证证书的 QUIC 连接进入本机沙盒。双方看见彼此且地形完整后才开始。首次只有 Alice 按 G，中间 31 轮每人各按一次，末轮两端都只有同一个候选物。每轮核对本人输入序号、待确认队列、两端地面删行补位和私有背包，再按实际收货人记录 64 个所有者。允许两个删除分帧到达。重启服务后反序登录，核对新证书、新连接来源、原身份和背包。两次关闭都同时试取世界和两个身份锁。
+
+```bash
+export EXA_PICKUP_RUN=$(date +%s%N)
+cargo +stable test --offline --locked --jobs 2 --release -p exa-server --lib voxel::live::tests::continuous::seed_mixed -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 --release -p exa-native-renderer --lib ground::tests::continuous::pair::two_clients -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 --release -p exa-server --lib voxel::live::tests::continuous::audit_pair -- --ignored --exact --nocapture --test-threads=1
+```
+
+Linux 首轮 `live-1798101463605313916` 三项通过，审计外层比对失败。挂载盘上五个目录报告的大小改变，文件内容、长度和修改时间均未变。保留原清单。复测按目录路径、类型、修改时间和文件路径、类型、长度、修改时间、SHA256 分别比对。审计前后清单见 `target/linux-r10/live-1798101619834321791/{before,after}`，完全一致。该轮三项各一过，独立读档逐行核完 99,936 件及两人各槽。Alice 获得 33 件，Bob 获得 31 件。胜者不固定。
+
+| 33 轮，最近秩 | P50 | P95 | 最大 |
+| --- | ---: | ---: | ---: |
+| 首个按键至双方收到地面更新且全部输入获确认 | 33.469 ms | 35.445 ms | 35.709 ms |
+| Alice 的 CPU 投影与补丁查询 | 4.53 µs | 7.77 µs | 8.97 µs |
+| Bob 的 CPU 投影与补丁查询 | 4.07 µs | 6.73 µs | 8.70 µs |
+
+两端各收 64 条补丁，其中 31 帧各两条。整轮计时含客户端轮询、查找预期槽位和补丁核对，排除事后归属推断。CPU 投影只计收到移除当帧的更新和查询。单次本机结果不覆盖独立进程、双窗口、弱网或 GPU 性能。
