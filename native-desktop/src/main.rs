@@ -33,6 +33,14 @@ use winit::{
 };
 
 fn main() -> Result<()> {
+    #[cfg(not(feature = "window-check"))]
+    if env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--version")])
+    {
+        println!("exa {} (wgpu)", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let start = Instant::now();
     #[cfg(feature = "window-check")]
     let check = check::Check::open(start)?;

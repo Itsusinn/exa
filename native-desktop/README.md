@@ -1,10 +1,10 @@
 # exa 原生窗口
 
-这里是 Windows 原生客户端的开发入口。可以用中文首页或命令行进入世界。首页、单人、多人和设置页共用独立河谷，浏览菜单不会加载存档或开服。关闭「界面动效与受伤提示」可让首页河谷的水面静止。游戏内打开菜单和设置时，身后的世界继续运行。现在能看到步行的其他玩家、丧尸和两类居民，详见[角色绘制](../native-renderer/README.md#步行角色)。[车辆](../native-renderer/README.md#车辆与驾驶员)显示已安装的部件和损坏状态。能看到其他驾驶员握把、踩踏和转头。本人驾驶时不绘制自己的身体，低头可见车把和踏板。日常游玩和对照验收继续使用[现有客户端](../README.md)。
+这里是 Windows 原生客户端的正式入口。可以用中文首页或命令行进入世界。首页、单人、多人和设置页共用独立河谷，浏览菜单不会加载存档或开服。关闭「界面动效与受伤提示」可让首页河谷的水面静止。游戏内打开菜单和设置时，身后的世界继续运行。现在能看到步行的其他玩家、丧尸和两类居民，详见[角色绘制](../native-renderer/README.md#步行角色)。[车辆](../native-renderer/README.md#车辆与驾驶员)显示已安装的部件和损坏状态。能看到其他驾驶员握把、踩踏和转头。本人驾驶时不绘制自己的身体，低头可见车把和踏板。在仓库根目录执行 `just client` 启动，离线漫游使用 `just demo`。
 
 ## 进入游戏
 
-在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 `exa.exe`。不要将验收构建用于发包。用 `just native-package debug` 或 `just native-package release` 串行生成[独立测试包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内共九项，含按两次构建记录生成的依赖许可清单，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../docs/r10/native-package.md)。
+在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 `exa.exe`。不要将验收构建用于发包。用 `just native-package debug` 或 `just native-package release` 串行生成[独立包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内共九项，含按两次构建记录生成的依赖许可清单，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../docs/r10/native-package.md)。
 
 ```text
 cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin exa

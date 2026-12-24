@@ -37,13 +37,15 @@ unsafe extern "system" fn on_console_event(event: u32) -> i32 {
 fn main() -> Result<(), Box<dyn Error>> {
     if env::args().any(|arg| arg == "--help") {
         println!(
-            "Run just dev from the repository to start server and client together.\nDirect invocation also accepts Godot game arguments, e.g. --name Player."
+            "Run just dev from the repository to start server and client together.\nDirect invocation also accepts native game arguments, e.g. --name Player."
         );
         return Ok(());
     }
-    let repo = support::repo_root(env!("CARGO_MANIFEST_PATH"))?;
+    let repo = support::workspace_root(env!("CARGO_MANIFEST_PATH"))?;
     env::set_current_dir(&repo)?;
-    let godot = support::Godot::load()?;
+    if !cfg!(windows) {
+        return Err("The desktop client requires Windows x86-64".into());
+    }
     let mut address: SocketAddr = support::project_var("BIND")
         .unwrap_or_else(|_| "127.0.0.1:9876".into())
         .parse()?;
@@ -119,16 +121,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         thread::sleep(Duration::from_millis(50));
     }
     println!("Connecting client to {address}. Closing the client saves and stops this server.");
-    let mut client = godot
-        .command(&repo.join("godot"))?
-        .args([
-            "--",
-            "--connect",
-            "--server",
-            &address.to_string(),
-            "--cert",
-        ])
-        .arg(certificate)
+    let mut client = client_command(&target, address, &certificate)
         .args(env::args_os().skip(1))
         .spawn()?;
     let result = loop {
@@ -136,7 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             break status.success();
         }
         if INTERRUPTED.load(Ordering::SeqCst) || server.0.try_wait()?.is_some() {
-            // End the client helper and its GUI; only the server owns saved state.
+            // The standalone server owns the world and will save it on shutdown.
             let _ = hidden(Command::new("taskkill").args([
                 "/PID",
                 &client.id().to_string(),
@@ -156,4 +149,35 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("Client interrupted or exited with an error".into());
     }
     Ok(())
+}
+
+fn client_command(
+    target: &std::path::Path,
+    address: SocketAddr,
+    certificate: &std::path::Path,
+) -> Command {
+    let mut command = Command::new(target.join("debug/exa.exe"));
+    command
+        .args(["--connect", "--server", &address.to_string(), "--cert"])
+        .arg(certificate);
+    command
+}
+
+#[test]
+fn native_client_receives_direct_arguments_and_intact_paths() {
+    use std::path::Path;
+    let target = Path::new("build output");
+    let cert = Path::new("test world/server.cert.der");
+    let command = client_command(target, "[::1]:9876".parse().unwrap(), cert);
+    assert_eq!(command.get_program(), target.join("debug/exa.exe"));
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        [
+            "--connect",
+            "--server",
+            "[::1]:9876",
+            "--cert",
+            "test world/server.cert.der"
+        ]
+    );
 }

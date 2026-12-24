@@ -9,22 +9,32 @@ default:
 server:
     cargo run -p exa-server --jobs 2
 
-# Build the extension and start the Godot client
+# Start the Windows Rust + wgpu client
 client:
-    cargo +nightly -Zscript scripts/godot.rs run
+    cargo +stable run --locked --jobs 2 -p exa-desktop --features desktop --bin exa
 
-# Start the server and client together, then save and stop the server on client exit
+# Start the standalone server and connect the native client
 dev:
     cargo +nightly -Zscript scripts/dev.rs
 
 # Start offline exploration
 demo:
-    cargo +nightly -Zscript scripts/godot.rs demo
+    cargo +stable run --locked --jobs 2 -p exa-desktop --features desktop --bin exa -- --demo
 
-# Build the workspace and install the Godot extension DLL
+# Build production binaries separately to avoid feature unification
 build:
-    cargo build --workspace --jobs 2
+    cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin exa
+    cargo +stable build --locked --jobs 2 -p exa-server --bin exa-server
+
+# Legacy Godot comparison only
+godot-client:
+    cargo +nightly -Zscript scripts/godot.rs run
+
+godot-build:
     cargo +nightly -Zscript scripts/godot.rs build
+
+godot-demo:
+    cargo +nightly -Zscript scripts/godot.rs demo
 
 # Format all Rust code
 fmt:
@@ -37,9 +47,11 @@ fmt-check:
     cargo fmt --all -- --check
     rustfmt --edition 2021 --check verification/lib.rs
 
-# Run Clippy on all Rust targets with warnings treated as errors
+desktop_features := if os() == "windows" { "--features exa-desktop/desktop" } else { "" }
+
+# Run strict Clippy on the native workspace
 clippy:
-    cargo clippy --workspace --all-targets --jobs 2 -- -D warnings
+    cargo clippy --workspace --exclude exa-godot --all-targets {{desktop_features}} --jobs 2 -- -D warnings
 
 # Check formatting and then run strict Clippy
 check: fmt-check clippy scripts-check
@@ -82,12 +94,13 @@ scripts-check:
 
 # Test package receipts, notices, build paths, export filters, script copying and DLL comparison
 scripts-test:
+    cargo +nightly -Zscript test --manifest-path scripts/dev.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/godot.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/native.rs --jobs 2 -- --test-threads=1
 
-# Run all Rust workspace tests
+# Run native workspace tests
 test:
-    cargo test --workspace --jobs 2
+    cargo test --workspace --exclude exa-godot {{desktop_features}} --jobs 2
 
 # Run the multi-client QUIC integration tests separately
 test-multiplayer:
@@ -95,7 +108,7 @@ test-multiplayer:
 
 # Generate workspace API docs without dependency docs
 doc:
-    cargo doc --workspace --no-deps --jobs 2
+    cargo doc --workspace --exclude exa-godot {{desktop_features}} --no-deps --jobs 2
 
 # Clean Cargo build artifacts while retaining Godot caches and installed DLLs
 clean:
@@ -253,10 +266,17 @@ godot-natural-spawn:
 godot-commands:
     cargo +nightly -Zscript scripts/godot.rs commands
 
-# Export the Windows debug client
+# Package the Windows client, server, instructions and notices
 export-debug:
+    just native-package debug
+
+export-release:
+    just native-package release
+
+# Legacy exports for comparison only
+godot-export-debug:
     cargo +nightly -Zscript scripts/godot.rs export-debug
 
 # Export the Windows release client
-export-release:
+godot-export-release:
     cargo +nightly -Zscript scripts/godot.rs export-release

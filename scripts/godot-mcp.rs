@@ -83,7 +83,7 @@ fn execute() -> Result {
         .args(["--no-restore", "--nologo", "--verbosity", "quiet"]);
     godot.configure(&mut build)?;
     run(&mut build)?;
-    // Build/stage the native DLL with just build before opening this editor.
+    // Build/stage the native DLL with just godot-build before opening this editor.
     let mut open = support::godot_cli()?;
     open.current_dir(&repo)
         .arg("open")

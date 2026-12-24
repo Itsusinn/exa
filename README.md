@@ -1,12 +1,14 @@
-# exa — Godot + Rust
+# exa — Rust + wgpu
 
-Windows 桌面第一人称多人方块游戏。探索六类生态、洞穴、村庄、城堡与小镇，采集方块、建造、战斗。在生存模式中可制作设备，用木料或煤矿石发电，接线驱动泵、取水机和净水器，批量领取随身饮用水。沙盒提供测试动力和工业指令。Godot 负责画面和交互，单人和多人共用 Rust 权威服务端。
+Windows 桌面第一人称多人方块游戏。探索六类生态、洞穴、村庄、城堡与小镇，采集方块、建造、战斗。在生存模式中可制作设备，用木料或煤矿石发电，接线驱动泵、取水机和净水器，批量领取随身饮用水。沙盒提供测试动力和工业指令。Windows 客户端使用 winit、wgpu 和 egui，单人和多人共用 Rust 权威服务端。
 
 [从源码运行](#从源码运行) · [操作](#操作) · [生存供电与双罐净水](#生存供电与双罐净水) · [沙盒工业](#沙盒工业) · [联机开服](#联机开服) · [存档与备份](#存档与备份) · [验证](#验证) · [架构与验收进度](PLAN.md)
 
 ## 快速开始
 
-完整解压 [Windows 发布包](https://github.com/Itsusinn/exa/releases)，将 `exa.exe`、`exa.pck` 和 `exa_godot.dll` 放在一起，运行 `exa.exe`。单人游戏自带服务端，无需安装 Godot 或 .NET。早期 `v0.1.0` 发布包沿用改名前的文件名。
+完整解压[原生 Windows 包](docs/r10/windows.md)，在可写目录运行 `exa.exe`。需要 Windows x86-64、支持 Vulkan 的显卡驱动和中文字体。单人游戏自带服务端，联机开服使用 `exa-server.exe`。
+
+本分支已切换入口，Windows 实机与独立包验收仍在进行。切换前请备份存档、身份、设置与设计文件。[历史发布包](https://github.com/Itsusinn/exa/releases)可能仍使用 Godot，请保留原包配套的 PCK 和 DLL，分目录解压。
 
 | 单人世界 | 默认存档 | 可用指令 |
 | --- | --- | --- |
@@ -17,17 +19,22 @@ Windows 桌面第一人称多人方块游戏。探索六类生态、洞穴、村
 
 ## 从源码运行
 
-在仓库根目录使用 PowerShell。准备 [Rust stable](rust-toolchain.toml)、`just` 和 Godot **4.7.2**，将下方示例路径换成本机可执行文件路径。nightly 只用于 Cargo 脚本，游戏使用 stable。
+在 Windows 上安装 Rust stable、MSVC C++ 构建工具、Windows SDK 和 `just`。在仓库根目录打开 PowerShell。游戏使用 stable，开发联机和打包脚本另需 nightly。
 
 ```powershell
-rustup toolchain install nightly --profile minimal --component rustfmt --component clippy
-$env:GODOT_BIN = 'C:\Tools\Godot\Godot.exe'
 just client
 ```
 
-`just client` 构建并安装扩展后打开主菜单。`just dev` 同时启动独立服和自动连接的客户端，关闭客户端时保存并停服。也可在两个终端分别运行 `just server` 和 `just client`。`just demo` 仅供离线漫游。
+| 命令 | 用途 |
+| --- | --- |
+| `just client` | 构建并运行 [exa-desktop](native-desktop/README.md) 的 `exa`，打开中文首页 |
+| `just demo` | 离线漫游 |
+| `just build` | 依次构建原生客户端与独立服，输出在 Cargo 目标目录的 `debug/` |
+| `just server` | 仅启动独立 Rust 服务端 |
+| `just dev` | 构建、启动独立服并使用当前证书自动连接，退出客户端后保存停服 |
+| `just export-debug`、`just export-release` | 在 `target/native-package/` 的独立时间戳目录生成 ZIP、摘要与回执 |
 
-直接进入生存世界可用 `cargo +nightly -Zscript scripts/godot.rs run --singleplayer --survival`。直接运行 Godot 或导出程序时，游戏参数放在 `--` 后，例如 `.\exa.exe -- --singleplayer`。
+首次使用脚本前运行 `rustup toolchain install nightly --profile minimal --component rustfmt --component clippy`。打包使用离线构建，先执行 `cargo +stable fetch --locked`。直接进入生存世界可用 `cargo +stable run --locked --jobs 2 -p exa-desktop --features desktop --bin exa -- --singleplayer --survival`。解压后直接运行 `.\exa.exe --singleplayer --survival`，用 `.\exa.exe --version` 可在不开窗的情况下检查程序版本。
 
 ## 操作
 
@@ -157,7 +164,7 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 1. 服务端每次启动都会生成新的 TLS 证书，默认写入 `save/server.cert.der`。将本次证书交给玩家，重启后需更新。
 2. 玩家进入「多人游戏」，填写主机实际 IP 和端口、昵称、本机证书路径。两端[协议版本](protocol/src/messages.rs)须一致，QUIC 连接会校验证书。
-3. 也可运行 `.\exa.exe -- --connect --server 192.168.1.10:9876 --name Alex --cert C:\Games\exa\server.cert.der`，按实际地址和路径替换。服务端按 Ctrl+C 保存并退出。
+3. 也可运行 `.\exa.exe --connect --server 192.168.1.10:9876 --name Alex --cert C:\Games\exa\server.cert.der`，按实际地址和路径替换。服务端按 Ctrl+C 保存并退出。
 
 **协议 37** 要求客户端和服务端同时更新，旧协议登录会被拒绝。沿用 4 字节大端长度和 MessagePack 正文。单条消息的正文最多 1 MiB，帧头另计。两端都在写入帧头前检查上限。
 
@@ -167,7 +174,7 @@ $env:EXA_SAVE_PATH = 'save/lan/world3d.bin'
 
 超过 1024 件的地面物品按模型批量显示，每件仍有独立 ID 和位置。同一批物品一起旋转、浮动，并按整批包围盒剔除，材质可能与单件略有差异。降到 1024 件及以下时恢复逐件显示。拾取顺序、距离和遮挡仍由服务端判定。
 
-Godot 的[随身制作页](#随身制作与职业)通过 [Rust 会话](client/src/session/crafting.rs)预检配方、选择职业、开始和取消行动。服务端按模拟步计时，完成时才结算物品和经验。提交后先等待服务端确认，背包或角色状态变化时需重新确认。
+原生[随身制作页](#随身制作与职业)通过 [Rust 会话](client/src/session/crafting.rs)预检配方、选择职业、开始和取消行动。服务端按模拟步计时，完成时才结算物品和经验。提交后先等待服务端确认，背包或角色状态变化时需重新确认。
 
 丧尸按最近的在线存活玩家调度。16 米内每秒更新 30 次，16 米外至 32 米每秒更新 5 次，每次仍只走一个模拟步。更远处休眠，靠近后从原处继续，不补走或补打。休眠期间仍占位，传送、建造和铺管不能穿过它们。每人只接收相对自己 X、Z 两轴偏移都不超过 48 米的丧尸，其他玩家和地面物品的同步规则不变。存档保留休眠丧尸，已击杀的丧尸不会因离开或重开而复生。
 
@@ -261,7 +268,7 @@ Godot 的[随身制作页](#随身制作与职业)通过 [Rust 会话](client/sr
 
 ## 昼夜、天气与世界音频
 
-Forward+ 默认随世界日历改变日月、阴影、云层和环境反射。每六个游戏小时有一轮晴雨变化。附近已知地表的雪和冰覆盖达到 18% 时改为降雪。近处屋顶和树冠遮挡降水，雨停后湿润逐渐消退。天气只影响表现，不积雪、不改变移动和物料。演示和首次时钟同步前固定在 08:00。
+原生客户端默认随世界日历改变日月、阴影、云层和环境反射。每六个游戏小时有一轮晴雨变化。附近已知地表的雪和冰覆盖达到 18% 时改为降雪。近处屋顶和树冠遮挡降水，雨停后湿润逐渐消退。天气只影响表现，不积雪、不改变移动和物料。演示和首次时钟同步前固定在 08:00。
 
 设置中的世界音量和静音控制风、水流、树冠、雨、鸟鸣、本人脚步和附近丧尸的脚步。失焦时停声，死亡页保留环境声并停止两类脚步。启动前设置 `EXA_V7=0` 并重启可恢复 V6 静态日光、静态云和无世界音频，移除变量后重启恢复默认。
 
@@ -271,7 +278,7 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 近处水面按不透明河床的视线深度改变透光率，波纹只改变法线。侧壁保持不透明，远处渐变回粗网格水色。没有水下视效、动态流体或游泳。
 
-透明水面保留太阳高光，V9 近水按波纹方向、昼夜和云雨近似天空反射，降低 GI 恢复时的明暗跳变。没有精确的云层和岸边倒影。工业金属保留 [Godot 屏幕空间反射](https://docs.godotengine.org/en/stable/tutorials/3d/environment_and_post_processing.html#screen-space-reflections-ssr)，只能反映屏幕内可见的不透明几何，屏外物体和透明水面不会出现在 SSR 中。
+水面、金属和光照的实现与验收记录见[原生渲染器](native-renderer/README.md)。旧版 Forward+ 与 SDFGI 结果仅供对照。
 
 ## 小镇、村庄、城堡与地表细节
 
@@ -309,9 +316,15 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 ## 验证
 
-**R7 从采集到驾驶**　使用空的隔离目录，给独立服务端设置 `EXA_GAME_MODE=survival`、独立的 `EXA_BIND` 回环地址及 `EXA_SAVE_PATH`、`EXA_CERT_PATH`。启动服务端后，客户端将 `EXA_TEST_ADDRESS` 设为同一地址，沿用该证书路径，另设隔离的 `EXA_IDENTITY_PATH` 和 `EXA_SETTINGS_PATH`。安装 Debug 扩展并导入工程后运行 `godot --headless --path godot --audio-driver Dummy --max-fps 60 --script res://tests/survival_drive.gd`。脚本用虚拟输入从默认种子出生点走到松树和铁矿，开挖试车通道，制作并装配脚踏车，核对服务端驾驶确认。检查退出码 0、日志无脚本错误且包含 `R7_SURVIVAL_DRIVE_RESULT=PASS`。每次复跑都用新世界，结束后关闭独立服。
+串行执行 `just check`、`just test` 和 `just scripts-test`。Windows 上默认检查和测试包含桌面特性。Linux 使用无窗口核心与独立的 Vulkan 回读，Windows GNU 交叉包只用于静态复核。详见 [R7 行为验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)和[独立包验收](docs/r10/native-package.md)。旧档测试只用隔离副本。
 
-**R10 原生客户端迁移**　正式游玩仍使用 Godot（Forward+ 与 SDFGI）。[Windows 原生开发入口](native-desktop/README.md)和[独立测试包](docs/r10/windows.md)已能进入漫游、单人和多人游戏。验证旧档时请先备份并使用隔离副本。迁移范围、实测记录与未完成项目见 [R7 行为验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)。早期 R6 对照实验见[技术决策](docs/r10/decision.md)及[分层验收](docs/r10/acceptance.md)。
+[手动发布流程](.github/workflows/release.yml)生成原生 Release 包，校验解压内容、客户端版本和独立服启动保存。GPU、输入、双窗口和成品联机仍需在 Windows 桌面单独验证。
+
+## 旧版回归与对照
+
+以下保留历史版本的 Rust 专项和 Godot 复现步骤。仅对照时安装 Godot 4.7.2 并设置 `GODOT_BIN`，用 `just godot-build` 安装扩展，`just godot-client` 或 `just godot-demo` 打开旧版。旧扩展单独运行 `cargo test -p exa-godot --jobs 2`。
+
+**R7 从采集到驾驶**　使用空的隔离目录，给独立服务端设置 `EXA_GAME_MODE=survival`、独立的 `EXA_BIND` 回环地址及 `EXA_SAVE_PATH`、`EXA_CERT_PATH`。启动服务端后，客户端将 `EXA_TEST_ADDRESS` 设为同一地址，沿用该证书路径，另设隔离的 `EXA_IDENTITY_PATH` 和 `EXA_SETTINGS_PATH`。安装 Debug 扩展并导入工程后运行 `godot --headless --path godot --audio-driver Dummy --max-fps 60 --script res://tests/survival_drive.gd`。脚本用虚拟输入从默认种子出生点走到松树和铁矿，开挖试车通道，制作并装配脚踏车，核对服务端驾驶确认。检查退出码 0、日志无脚本错误且包含 `R7_SURVIVAL_DRIVE_RESULT=PASS`。每次复跑都用新世界，结束后关闭独立服。
 
 **R6 生存供电与供水**　在仓库根目录串行运行以下三项，逐条确认退出码和实际执行数。依次检查[设备配方与练级](server/tests/recipe_progression/industry.rs)、[旧档升级与坏档保护](server/src/voxel/survival/utility_tests.rs)、[真实 QUIC 操作与争用](client/tests/multiplayer/utility.rs)。
 
@@ -329,7 +342,7 @@ cargo test -p exa-client --test multiplayer --jobs 2 utility:: -- --test-threads
 
 **聚落丧尸**　运行 `cargo test -p exa-server --lib --jobs 2 -- population:: keep_preview warehouse_fight expedition_density expedition_village_and_castle_density --nocapture --test-threads=1`，检查首次探索、身份与占位冲突、满载、跨列追击、重开后搜刮和多镇负载。`just test-multiplayer` 另验两端命中同步、离开返回、重连和重启。下方双窗口争抢的检查点由先行访客通过正常近战击杀仓库守卫后建立，保留两名参赛者的原始物资和脱水条件。
 
-**冷启动与城堡遭遇**　在单独的 PowerShell 窗口完成 `just build`、`just godot-smoke` 后执行。每个图形进程使用全新用户目录。生存起点只调整新角色脚位，主楼守卫由首次探索生成。静态沙盒仅在起点用一次 `/tp`。两条路线都用虚拟输入挥空引敌、步行脱离、迎战、取走工具并重开。Dummy 仅验证软件混音。
+**冷启动与城堡遭遇**　在单独的 PowerShell 窗口完成 `just godot-build`、`just godot-smoke` 后执行。每个图形进程使用全新用户目录。生存起点只调整新角色脚位，主楼守卫由首次探索生成。静态沙盒仅在起点用一次 `/tp`。两条路线都用虚拟输入挥空引敌、步行脱离、迎战、取走工具并重开。Dummy 仅验证软件混音。
 
 ```powershell
 $env:CARGO_TARGET_DIR = "$PWD\target"
@@ -380,7 +393,7 @@ cargo test -p exa-server --lib --jobs 2 network::expedition::expedition_streamin
 
 ```powershell
 $env:CARGO_TARGET_DIR = "$PWD\target"
-just build
+just godot-build
 just godot-smoke
 cargo test -p exa-server --lib --jobs 2 voxel::zombie_tests::zombie_graphics -- --ignored --exact --nocapture
 ```
@@ -390,12 +403,12 @@ cargo test -p exa-server --lib --jobs 2 voxel::zombie_tests::zombie_graphics -- 
 **双窗口争抢与继任**　沿用上述运行环境，在当前工作树执行以下命令。测试从仓库过道内的独立生存检查点开始，两人均为 2 HP、水分耗尽并有 60 秒宽限。两个真实 Forward+ 进程通过虚拟输入争抢同一件工具。失败方喝水并取回胜者的遗物。脚本随后验证继任、重连及停服重开。在 `EXPEDITION_EVIDENCE` 所示的 `target/r3f/` 子目录核对四份客户端日志的 `EXPEDITION_RESULT=PASS`、截图和两轮独立服日志。Rust 测试须实际执行一项并输出 `EXPEDITION_AUDIT=PASS`。
 
 ```powershell
-just build
+just godot-build
 just godot-smoke
 cargo test -p exa-server --lib --jobs 2 voxel::expedition_tests::expedition_graphics -- --ignored --exact --nocapture
 ```
 
-**道路**　运行 `cargo test -p exa-server --lib --jobs 2 road -- --nocapture --test-threads=1`，另用 `just test-multiplayer` 核对过桥、上台阶与另一名玩家看到的终点。图形专项用种子 200 的隔离存档，从出生点步行往返过桥。为排除敌人阻挡，只有图形测试存档清除了敌人。先完成 `just build`，每次用新编号。结束后清除变量再做小镇专项。
+**道路**　运行 `cargo test -p exa-server --lib --jobs 2 road -- --nocapture --test-threads=1`，另用 `just test-multiplayer` 核对过桥、上台阶与另一名玩家看到的终点。图形专项用种子 200 的隔离存档，从出生点步行往返过桥。为排除敌人阻挡，只有图形测试存档清除了敌人。先完成 `just godot-build`，每次用新编号。结束后清除变量再做小镇专项。
 
 ```powershell
 $env:EXA_ROAD_FIXTURE = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
@@ -422,7 +435,7 @@ godot --path godot --resolution 1280x800 --audio-driver Dummy --disable-vsync --
 
 **V11 角色与第一人称动作**　默认启用。近看玩家戴黄铜色工帽，敌人穿暗红兜帽。移动时肘膝弯曲，转向时头部先于躯干，掉血时上身后仰。挥击、采掘、放置和拾取手势只表示操作意图，命中看战斗记录。放置扬尘和拾取亮屑沿用 V6 的状态核对。启动前设 `EXA_V11=0` 可对照 V6 造型与动作，`EXA_V6=0` 同时移除两代手部和动作特效。开关独立于设置里的界面动效。
 
-运行 `just build`、`godot --headless --path godot --import` 和下方 V6 无窗口专项，另测 `res://tests/render_update_cache.gd`。在干净的 PowerShell 中逐条执行以下短测，逐次检查退出码和日志，遇设备丢失或驱动错误立即停止。脚本用虚拟输入，在 `target/v11/` 下单独创建世界、身份、证书路径和设置。
+运行 `just godot-build`、`godot --headless --path godot --import` 和下方 V6 无窗口专项，另测 `res://tests/render_update_cache.gd`。在干净的 PowerShell 中逐条执行以下短测，逐次检查退出码和日志，遇设备丢失或驱动错误立即停止。脚本用虚拟输入，在 `target/v11/` 下单独创建世界、身份、证书路径和设置。
 
 ```powershell
 $view = @('--path','godot','--rendering-method','forward_plus','--audio-driver','Dummy','--disable-vsync','--max-fps','60','--resolution','1280x800')
@@ -434,7 +447,7 @@ godot @view --script res://tests/review_v11.gd
 
 `V11_PATH` 指向本轮截图目录，`V11_COST` 和 `V11_TIME` 分别报告几何计数和耗时。采掘、回填、拾取、拒绝和储罐预览走真实单人服。双角色、步态、受击、持物连续帧、贴墙与远距用同机位合成快照，详见 [V11 验证记录](PLAN.md#验证记录)。
 
-**V10 建筑与地表**　在 Windows 按上文安装 Godot，执行 `just check`、`just test`、`just build` 和 `godot --headless --path godot --import`。结构回归使用 `res://tests/structures.gd`。植被缓存、着色器和占地回归分别用下方的图形参数运行 `vegetation.gd`、`vegetation_shader.gd` 和 `vegetation_world.gd -- --tank-only`，缓存测试的 MultiMesh 变换读回需要图形驱动。下面的实景短测独立创建世界和设置，使用默认种子、V9 高档与固定早晨光照。逐条运行并检查日志，如出现设备丢失或驱动错误立即停止。
+**V10 建筑与地表**　在 Windows 按上文安装 Godot，执行 `just check`、`just test`、`just godot-build` 和 `godot --headless --path godot --import`。结构回归使用 `res://tests/structures.gd`。植被缓存、着色器和占地回归分别用下方的图形参数运行 `vegetation.gd`、`vegetation_shader.gd` 和 `vegetation_world.gd -- --tank-only`，缓存测试的 MultiMesh 变换读回需要图形驱动。下面的实景短测独立创建世界和设置，使用默认种子、V9 高档与固定早晨光照。逐条运行并检查日志，如出现设备丢失或驱动错误立即停止。
 
 ```powershell
 $view = @('--path','godot','--audio-driver','Dummy','--disable-vsync','--max-fps','60','--accurate-breadcrumbs','--resolution','1280x800')
@@ -444,7 +457,7 @@ godot @view --script res://tests/review_v10.gd
 
 `V10_PATH` 指向 `target/v10/` 下本次村庄与城堡或四种地表的截图目录。`V10_COST` 分列当前近区主体网格和驻留植被的三角形数、植被批次和实例数。对照旧版时在旧源码中使用同一份测试脚本，分别构建对应的扩展，不能复用已探索世界。
 
-**V9 光影短测**　在 Windows 桌面完成 `just build` 和 `godot --headless --path godot --import`，使用干净的 EXA/CDDA 环境。下列命令逐条运行，逐次检查退出码和日志，出现设备丢失或驱动错误立即停止。把 `EXA_V9` 改为 `0` 后重复前两项，比较同机位 PNG、GPU 耗时和河面逐帧 `river.csv`。每次在 `target/v9/` 创建独立世界、身份、证书和设置。最后一项沿用 V8 的输出目录、采样帧数与断言，仅显式选择诊断限帧。
+**V9 光影短测**　在 Windows 桌面完成 `just godot-build` 和 `godot --headless --path godot --import`，使用干净的 EXA/CDDA 环境。下列命令逐条运行，逐次检查退出码和日志，出现设备丢失或驱动错误立即停止。把 `EXA_V9` 改为 `0` 后重复前两项，比较同机位 PNG、GPU 耗时和河面逐帧 `river.csv`。每次在 `target/v9/` 创建独立世界、身份、证书和设置。最后一项沿用 V8 的输出目录、采样帧数与断言，仅显式选择诊断限帧。
 
 ```powershell
 $env:EXA_V7 = '1'
@@ -458,7 +471,7 @@ godot @view --script res://tests/quality_gi.gd -- --diagnostic-60
 **V13 流送与 V8 基准**　2026-12-19 在 RX 7900 XTX 上以 120 FPS 上限运行场景测试曾发生 Vulkan 设备丢失。后续地形和 GI 短测未复现，原因仍待查。使用 Windows 桌面的独立 PowerShell，确保 .NET SDK 8 优先，关闭占用扩展 DLL 的实例，保持游戏窗口前台。使用干净的 EXA/CDDA 环境，逐次检查日志和 JSON，出现设备丢失或驱动错误时立即停止后续图形测试并保留现场。下列命令逐条串行执行，先看短测日志再跑完整远景与双会话。Godot 会过滤引擎参数，基准还需要 `--` 后的 `--diagnostic-60`，确认日志中的 `BENCHMARK_CAP`、`HORIZON_CAP` 或 `STABILITY_CAP` 为 60。旧配方可能使用 120 帧，在这台机器上请直接用下方命令。
 
 ```powershell
-just build
+just godot-build
 godot --headless --path godot --import
 $env:EXA_V7 = '1'
 $view = @('--path','godot','--rendering-method','forward_plus','--audio-driver','Dummy','--disable-vsync','--max-fps','60','--resolution','1280x800','--accurate-breadcrumbs')
@@ -509,7 +522,7 @@ godot @view --script res://tests/distant.gd -- --diagnostic-60
 
 该测试在 target 下另建世界与身份。查看 `progress.json`、`metrics.json` 和无雾对照图。实际呈现使用增量桥接，测试额外拉取全量状态审计上限，不能把诊断帧率当作正常游玩性能。原始缓存和顶点数分别检查，Godot 视频内存读数不代表整卡占用。
 
-**V7 实景对照**　在仓库根目录执行 `just build` 后，使用安装 .NET SDK 8 的 Godot 4.7.2。以下 PowerShell 命令使用独立设置。图形测试需要 Windows 桌面，Dummy 只检查混音信号。
+**V7 实景对照**　在仓库根目录执行 `just godot-build` 后，使用安装 .NET SDK 8 的 Godot 4.7.2。以下 PowerShell 命令使用独立设置。图形测试需要 Windows 桌面，Dummy 只检查混音信号。
 
 ```powershell
 $env:PATH="C:\Apps\dotnet;$env:PATH"
@@ -534,7 +547,7 @@ Remove-Item Env:EXA_V7, Env:EXA_SETTINGS_PATH
 
 | 范围 | 命令 |
 | --- | --- |
-| 格式、严格 Clippy、Rust 测试、构建 | `just check`、`just test`、`just build` |
+| 格式、严格 Clippy、Rust 测试、构建 | `just check`、`just test`、`just godot-build` |
 | 真实 QUIC、扩展加载、双桥接实例 | `just test-multiplayer`、`just godot-smoke`、`just godot-multiplayer` |
 | 生存领取、饮食、采果、体温、受伤、包扎、短休与打断、死亡、重开、创建下一代、取回遗物 | `just godot-survival`、`just godot-survival-graphics` |
 | 箱子、编辑、指令 | `just godot-containers`、`just godot-editing`、`just godot-commands` |
@@ -546,7 +559,7 @@ Remove-Item Env:EXA_V7, Env:EXA_SETTINGS_PATH
 在 PowerShell 里运行村庄生存回归。隔离存档中的角色空手、左腿受伤且需要食水，从村口步行去诊所和杂货店，包扎、饮食、取空医疗柜，验证货架非空禁拆及取空后拆放。进屋短休后撤回村口，重开再走回三只箱子、医疗柜和货架检查库存。测试使用虚拟输入，截图路径见 `VILLAGE_EVIDENCE`。
 
 ```powershell
-just build
+just godot-build
 $env:EXA_VILLAGE_FIXTURE = Get-Date -Format yyyyMMddHHmmssfff
 cargo test -p exa-server --lib --jobs 2 -- village_survival_walk_fixture_and_kitchen_shelter
 & $env:GODOT_BIN --path (Resolve-Path godot) --audio-driver Dummy --resolution 1280x800 --script res://tests/village.gd
@@ -556,7 +569,7 @@ Remove-Item Env:EXA_VILLAGE_FIXTURE
 用以下 PowerShell 命令在独立测试世界通过虚拟输入补屋顶、短休回暖再拆顶。每次生成新的目录，避免复用已编辑的世界。
 
 ```powershell
-just build
+just godot-build
 foreach ($mode in 1,0) {
     $env:EXA_V7 = "$mode"
     $env:EXA_THERMAL_FIXTURE = Get-Date -Format yyyyMMddHHmmssfff
@@ -582,7 +595,7 @@ godot --path godot --script res://tests/vegetation_world.gd -- --v4
 
 **V6 角色、持物与动作** 默认开启。启动前设置 `$env:EXA_V6='0'` 可恢复 V5 角色和统一掉落箱，移除手部和动作粒子。用 `Remove-Item Env:EXA_V6` 后重启恢复默认。工业和地表开关独立。1–9 或滚轮切换持物，左键采掘、右键放置、G 拾取、F 挥击。手势表示操作意图，命中看战斗记录。短时内背包和地形变化相符才显示编辑碎屑，拾取还需本人的拾取记录和掉落消失。快速重叠或延迟过长可能没有粒子。
 
-在仓库根目录运行 `just build` 后，用 PowerShell 复现。Godot .NET 编辑器若提示缺 SDK，先将安装了 SDK 8 的目录放到 PATH 首位。
+在仓库根目录运行 `just godot-build` 后，用 PowerShell 复现。Godot .NET 编辑器若提示缺 SDK，先将安装了 SDK 8 的目录放到 PATH 首位。
 
 ```powershell
 godot --headless --path godot --editor --import --quit
@@ -637,7 +650,7 @@ foreach ($test in 'industry-models','industry','industry-flow','industry-thermal
 
 ### 生存双窗口复测
 
-完成 `just build` 和导入后，在 PowerShell 中准备一个新的数字编号。下列测试把两名角色放在同一雪地平台，第一名角色濒临失温，第二名只能再装一份口粮。每次复测使用新目录。
+完成 `just godot-build` 和导入后，在 PowerShell 中准备一个新的数字编号。下列测试把两名角色放在同一雪地平台，第一名角色濒临失温，第二名只能再装一份口粮。每次复测使用新目录。
 
 ```powershell
 $env:EXA_RESCUE_FIXTURE = (Get-Date -Format yyyyMMddHHmmss)
@@ -670,13 +683,13 @@ $env:EXA_TEST_ADDRESS = $env:EXA_BIND
 
 远景检查可用 `EXA_VISUAL_PATH` 指定截图目录。完整远景验收需取消 `EXA_HORIZON_QUICK`，设为 `1` 只检查近区和保护圈。实机键鼠、DPI 和双窗口验收进度见 [PLAN.md](PLAN.md)。
 
-## 导出与编辑器
+## 旧版 Godot 导出与编辑器
 
 - **无图形打包检查**　`just scripts-check` 和 `just scripts-test` 检查脚本、运行资源和错误日志处理。两个导出配方在导入与打包时均使用 `--headless --audio-driver Dummy`，不运行导出的客户端。暂存包含 `godot/audio/`，任一阶段输出 `ERROR:` 即失败。验包时另核对 PCK 的 `audio/*.wav.import` 和对应的 `.sample`、模板及扩展 DLL。成功打包不能替代单人重开、TLS 联机和实际音画验收。
-- **Windows 导出**　安装 Godot 4.7.2 标准版 x86_64 模板至 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。关闭占用 DLL 的编辑器和游戏，串行运行 `just export-debug`、`just export-release`。产物在 Cargo 目标目录的 `export-debug/` 和 `export-release/`，配置全局缓存时用 `(cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory` 定位。各包保留配套 EXE、PCK 和 DLL，勿混用。使用独立设置、身份、存档和当前证书，在其他目录启动 EXE，按上文单人或联机参数追加 `--capture 截图绝对路径 --capture-frames 360`，可等待世界就绪、截图并正常退出。单人重开复用同一身份和存档。检查退出码、截图、服务端登录日志和 DLL 哈希，截图不代表远景已齐。
+- **Windows 导出**　安装 Godot 4.7.2 标准版 x86_64 模板至 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。关闭占用 DLL 的编辑器和游戏，串行运行 `just godot-export-debug`、`just godot-export-release`。产物在 Cargo 目标目录的 `export-debug/` 和 `export-release/`，配置全局缓存时用 `(cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory` 定位。各包保留配套 EXE、PCK 和 DLL，勿混用。使用独立设置、身份、存档和当前证书，在其他目录启动 EXE，按上文单人或联机参数追加 `--capture 截图绝对路径 --capture-frames 360`，可等待世界就绪、截图并正常退出。单人重开复用同一身份和存档。检查退出码、截图、服务端登录日志和 DLL 哈希，截图不代表远景已齐。
 - **导出复跑**　打包后再为每个图形进程指定各自全新的 `APPDATA` 和 `LOCALAPPDATA`，以免打包时找不到模板。每档从独立目录运行 `.\exa.exe --rendering-method forward_plus --audio-driver Dummy --disable-vsync --max-fps 60 --resolution 960x600 -- --singleplayer --survival --capture <截图绝对路径> --capture-frames 360` 两次，使用不同截图名，复用显式的 `EXA_SAVE_PATH`、`EXA_IDENTITY_PATH` 和 `EXA_SETTINGS_PATH`。第三次改用独立世界，把 `--singleplayer --survival` 换成[联机开服](#联机开服)中的连接参数。检查 `CAPTURE_DISTANT` 的 `loaded_sections` 为 392，远景覆盖另看 `coverage_ratio` 及 `roots_covered` / `roots_total`。`ready` 只表示有远景网格可领取。Dummy 仅检查软件音频，丧尸脚步专项见上方 `zombie_audio.gd`。
 - **发布**　[Windows 发布工作流](.github/workflows/release.yml) 仅手动触发。选择分支、填写指向构建提交的标签，默认直接发布 ZIP 和 `SHA256SUMS.txt`。勾选 `draft` 可保留为草稿，已有 Release 不覆盖。
-- **编辑器**　`just editor` 打开正式项目。可选 MCP 需要 Godot 4.7.2 .NET、.NET SDK 8 和 `godot-cli@0.33.0`。先 `just build`，再 `just godot-mcp`。操作前查询 `editor | select projectPath, editedScene` 确认指向本仓库 `godot/`。暂存项目排除 MCP 插件及编辑器 .NET 配置。Mono 编辑器可能在打包时写入默认程序集名 `exa`，当前标准模板包内无托管程序集。
+- **编辑器**　`just editor` 打开对照项目。可选 MCP 需要 Godot 4.7.2 .NET、.NET SDK 8 和 `godot-cli@0.33.0`。先 `just godot-build`，再 `just godot-mcp`。操作前查询 `editor | select projectPath, editedScene` 确认指向本仓库 `godot/`。暂存项目排除 MCP 插件及编辑器 .NET 配置。Mono 编辑器可能在打包时写入默认程序集名 `exa`，当前标准模板包内无托管程序集。
 
 ## 资源与参考
 
