@@ -1,4 +1,6 @@
 //! Run exclusively on IPv4 TLS QUIC loopback. Route clicks and drags through egui.
+mod aid;
+
 use super::*;
 use exa_native_client::input::{Button, Direction};
 use exa_protocol::{BANDAGE, CHEST, CROWBAR, DRINK};
@@ -164,8 +166,8 @@ fn survival_pointer_transfer_and_publication() {
                 .is_some_and(|s| s.quantity == bottles - 1)
     });
     eprintln!(
-        "selected slot drinking receipt #1 {}",
-        d.game.inventory().unwrap().body().unwrap().needs.feedback
+        "Selected slot drinking receipt #1, revision {}",
+        d.game.frame().world.inventory.revision
     );
     d.idle();
     d.key(Key::Escape);

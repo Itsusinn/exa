@@ -79,6 +79,18 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib inven
 
 隔离生存单人服通过 IPv4 TLS QUIC 验证绷带拆分和合并、饮水回执、箱子与背包双方修订、撬棍实例和耐久，以及过期拖放与失焦保护。测试不覆盖真实窗口、字形、桌面路由、双人争用、家具搜索、实际受伤包扎或短休结算。
 
+### 自然受伤与包扎回环
+
+用全新隔离目录、单测试线程和虚拟输入。需要通过 `SystemRoot/Fonts` 读取系统中文字体。先在仓库根目录设置 `EXA_HOST_TEST_DIR` 为本树 `target` 下新的绝对路径，按上节独占回环。
+
+```text
+cargo +stable test --offline --locked --jobs 2 --release -p exa-native-ui --lib inventory::tests::online::aid::natural_bandage_and_reopen -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[实测驱动](src/inventory/tests/online/aid.rs)在生存新档靠近敌人，受伤后经控制器发送 `/spawn`。按 1280×800、1.25 倍检查六个部位的完整字框，用文字中心按放，验证取消、跳跃打断、键盘选择和再次包扎。两次中断不扣物品，治疗仅扣第九格一件绷带。短休后左腿损伤由 16 降至 12，HP 增加一。停服后核两把锁，重开核身份、来源、所有背包格和六处伤情，确认没有残留治疗和旧回执。
+
+Linux Release 记录见 `target/linux-r10/aid-xizGotm0/first-aid.log`，一项通过。测试直接提交聊天命令，覆盖生产 egui 排版和本机 TLS/QUIC。日志编辑、实窗呈现、真实指针和显卡读回另验。
+
 ## 随身制作与职业
 
 桌面接入后，生存角色按 Tab 打开背包，再按 C 进入制作页。点「职业与技能」查看本代技能和经验。职业每代只能选一次，选定前还有一次确认。暂不选择也能练习。

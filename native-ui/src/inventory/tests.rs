@@ -15,6 +15,7 @@ use std::{
 mod online;
 
 struct Driver {
+    start: Startup,
     ctx: Context,
     state: State,
     hud: hud::Hud,
@@ -85,6 +86,7 @@ impl Driver {
             ctx,
             game,
             menu: Menu::new(&start, &file.values),
+            start,
             state: State::default(),
             hud: hud::Hud::default(),
             panel: Panel::None,
@@ -97,6 +99,10 @@ impl Driver {
     }
 
     fn send(&mut self, events: Vec<Event>) -> Output {
+        self.render(events, |_| {})
+    }
+
+    fn render(&mut self, events: Vec<Event>, inspect: impl FnOnce(&egui::FullOutput)) -> Output {
         self.time += 1. / 30.;
         let mut raw = RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -132,6 +138,7 @@ impl Driver {
                 }
             });
         assert!(out.full.platform_output.num_completed_passes >= 2);
+        inspect(&out.full);
         out.full.drop_without_applying_deltas();
         let h = hud.finish(&self.ctx);
         assert!(h.request.is_none() && h.ui.is_none() && h.cue.is_none());
