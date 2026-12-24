@@ -388,6 +388,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | [主机重试](../../native-client/README.md#失败后重连与存档保护) | `recovery-Vh34HMWQ` 的 host_quic 5 项通过。含三种证书失败、四种拒载、身份不变、旧请求失效和双锁释放 | Windows 菜单错误呈现及成品重试 |
 | [双客户端](../../client/tests/multiplayer.rs) | `quic-WHOwhLuS` 的 multiplayer 34 项通过，含旧协议拒绝、证书失败、重连、争用及私有状态。另有 controller 5 项通过 | 4 项供水夹具与图形专项忽略，未覆盖双实窗 |
 | [区域归档](../../server/src/voxel/regions/v29.rs) | `recovery-iG3CgKXv` 的 v29 过滤组 5 项通过，含 v28 备份回退、损坏拒载和发布失败清理 | 指定 R6 停产站旧档专项忽略 |
+| [十万件连续拾取](native-drops.md#十万件连续拾取的单人回环) | `live-1798096646472135691` 三个精确测试各通过一项。64 次虚拟按键、同身份两次重开、停服审计。跨帧批次回归见[投影测量](../../native-renderer/README.md#地面投影-cpu-专项) | 异构持续拾取、双实窗帧间隔、成品与 GPU 性能 |
 
 ### 仍需逐项对照
 

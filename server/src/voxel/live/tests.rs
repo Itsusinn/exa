@@ -4,6 +4,8 @@ use exa_protocol::frontier::{
     world::WorldFrame,
 };
 
+mod continuous;
+
 type Peer = mpsc::Receiver<ServerMessage>;
 
 impl VoxelWorld {

@@ -7,6 +7,7 @@ use exa_protocol::{
 use fixture::{rows, World, BODY, FIRST};
 use std::collections::BTreeMap;
 
+mod continuous;
 pub(crate) mod fixture;
 mod load;
 

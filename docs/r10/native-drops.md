@@ -111,3 +111,25 @@ if ($LASTEXITCODE) { throw 'Stopped world mismatch' }
 两轮 RX 7900 XTX Vulkan 均使用新档、独立服和两端虚拟输入。各运行一次实录检查与停服检查，核对双方背包，逐张查看 8、10 幅图，退出后未见残留端点。相邻 `.logs/verified-sha256.csv` 分别有 74、78 项，摘要为 `1EEB9CE3A37B35A8EA95887544EFFB112BADA66B01763943BDDE6C79D8F4D529` 和 `7F0A05F0EBF1C926CF35A2E7A5FCD00CE8658885445764B5756FA971BF839A8D`。时间数据包含等待网络同步和截图，不能用于推算常规游玩帧率。
 
 此前三次小场景实录检查分别漏认亮面、暗面及误认撬棍尖，第一次大场景检查误认绷带底面，均保留失败。中间通过的小场景 `75d432d9e8984a8fb30b66f28ed52c59` 未覆盖最后一次采样框修正。离线记录在 `target/m12e-rescue-1797913295449`。
+
+## 十万件连续拾取的单人回环
+
+[服务端夹具和审计](../../server/src/voxel/live/tests/continuous.rs)在同一个出生点放置十万件同类补给。[原生客户端](../../native-renderer/src/ground/tests/continuous.rs)通过本机 TLS/QUIC 进入沙盒。虚拟左键取得控制，每次按放 G 后等到地面和背包同时确认才继续，直到一组 64 件。超过 16 件近身候选时省略视觉反馈，拾取仍然有效。
+
+从仓库根执行。使用本树独立构建目录，禁用编译缓存包装器，逐条运行，每条必须恰好一项通过才能继续。每轮设置全新的正十进制 i64，测试档在 `target/r10-continuous-<编号>`。若失败保留现场，两端均从新编号开始。
+
+```bash
+export EXA_PICKUP_RUN=$(date +%s%N)
+cargo +stable test --offline --locked --jobs 2 --release -p exa-server --lib voxel::live::tests::continuous::seed -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 --release -p exa-native-renderer --lib ground::tests::continuous::virtual_pickups -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 --release -p exa-server --lib voxel::live::tests::continuous::audit -- --ignored --exact --nocapture --test-threads=1
+```
+
+Linux 首轮 `target/linux-r10/live-1798096483787421018` 在进入阶段误要求地面数据始终为空。世界快照可早于附近地形就绪。改为逐帧要求底层收到零件或完整基线，地形未就绪时渲染投影保持为空。复跑见 `target/linux-r10/live-1798096646472135691`。首次投影 389 ms，依次移除 ID 1 至 64，每次一条批次补丁，背包修订从 0 升至 64。两次回首页重开来源均改变，身份不变，修订归零，逐项核对 99,936 行与手持补给。退出后同时取得两个文件锁，生产加载器独立核完全部剩余地面行及唯一玩家的背包。
+
+| 64 次拾取 | P50 | P95 | 最大 |
+| --- | ---: | ---: | ---: |
+| 虚拟按键到收到并投影本次变更 | 33.157 ms | 33.526 ms | 35.796 ms |
+| 收到变更当帧的 CPU 投影和补丁查询 | 1.01 µs | 1.38 µs | 1.83 µs |
+
+按最近秩取分位数。输入到投影含本机服务端调度、网络与约 2 ms 间隔的客户端轮询。投影单项排除了协议接收、输入和事后逐行验证。此轮未启动图形设备，异构散落物、多人争用、实窗帧间隔及成品性能仍需分别验证。
