@@ -111,16 +111,22 @@ fn sees(observer: &Frame<'_>, player: &Frame<'_>) -> bool {
 
 #[test]
 fn delayed_lossy_flight_converges_for_both_clients() {
-    flight(Duration::from_secs(1));
+    flight(Duration::from_secs(1), false);
 }
 
 #[test]
 #[ignore = "Extended QUIC stress test with sustained bidirectional loss"]
 fn sustained_loss_flight() {
-    flight(Duration::from_secs(120));
+    flight(Duration::from_secs(120), false);
 }
 
-fn flight(duration: Duration) {
+#[test]
+#[ignore = "Two minutes of delayed lossy QUIC input and observer updates"]
+fn two_minute_flight() {
+    flight(Duration::from_secs(120), true);
+}
+
+fn flight(duration: Duration, endurance: bool) {
     let (mut a, dir) = isolated("impaired");
     let mut b = Host::default();
     assert!(b.set_identity_path(dir.join("observer.uuid")));
@@ -200,12 +206,75 @@ fn flight(duration: Duration) {
     let f = a.frame();
     assert_eq!(f.world.body, f.world.authoritative_body());
     assert!(f.world.body.position[1] > start + 1.);
+    if endurance {
+        // Keep sampling even when prediction is full. Alternate vertical
+        // direction by accepted sequence so rejected steps cannot cause drift.
+        let base = last;
+        let mut rejected = 0;
+        let mut previous = last;
+        let mut progress = Instant::now();
+        let mut longest = Duration::ZERO;
+        let mut report = Instant::now();
+        let mut range = [f.world.body.position[1]; 2];
+        while Instant::now() < link.impaired_until {
+            let next = Instant::now() + Duration::from_secs_f32(DT);
+            let up = (last - base) % 60 < 30;
+            let input = PlayerInput {
+                jump: up,
+                descend: !up,
+                ..Default::default()
+            };
+            a.tick(DT, Some((scope, input)));
+            let x = a.frame();
+            let y = b.frame();
+            assert!(
+                x.connected && y.connected && x.world.flying,
+                "Lost connection at {last}: {x:?} {y:?}"
+            );
+            let &(seq, queued) = x.world.pending.back().unwrap();
+            if seq == last {
+                assert_eq!(x.world.pending.len(), MAX_PENDING_INPUTS);
+                rejected += 1;
+            } else {
+                assert_eq!(seq, last + 1);
+                assert_eq!(queued, input);
+                last = seq;
+            }
+            peak = peak.max(x.world.pending.len());
+            let height = y
+                .world
+                .actors
+                .iter()
+                .find(|p| p.kind == 0 && p.id == x.world.player_id)
+                .unwrap()
+                .position[1];
+            range = [range[0].min(height), range[1].max(height)];
+            let ack = x.world.last_ack();
+            assert!((previous..=last).contains(&ack));
+            longest = longest.max(progress.elapsed());
+            if ack > previous {
+                previous = ack;
+                progress = Instant::now();
+            }
+            if report.elapsed() >= Duration::from_secs(10) {
+                eprintln!("Flight {:?}: sent {last}, ack {ack}, rejected {rejected}, max gap {longest:?}, observer height {range:?}", begin.elapsed());
+                report = Instant::now();
+            }
+            link.until(&mut a, &mut b, |_, _| Instant::now() >= next);
+        }
+        eprintln!("Endurance {:?}: sent {last}, rejected {rejected}, max gap {longest:?}, observer height {range:?}", begin.elapsed());
+        assert!(range[1] - range[0] > 2.);
+        link.until(&mut a, &mut b, |x, y| {
+            x.world.last_ack() == last && x.world.pending.is_empty() && sees(y, x)
+        });
+        assert_eq!(a.frame().world.body, a.frame().world.authoritative_body());
+    }
     eprintln!(
         "Datagrams {:?}, peak pending {peak}, final ack {last}",
         link.counts
     );
     assert!(link.counts.iter().all(|&n| n > 0));
-    let before = f.world.distant.tiles.len();
+    let before = a.frame().world.distant.tiles.len();
     link.impaired_until = Instant::now();
     link.until(&mut a, &mut b, |x, y| {
         x.world.terrain.blocks.len() == 392
