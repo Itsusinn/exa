@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod expiry;
+
 impl Driver {
     fn wait(&mut self, done: impl Fn(&Frame<'_>) -> bool) {
         let until = Instant::now() + Duration::from_secs(45);

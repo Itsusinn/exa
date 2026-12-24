@@ -155,6 +155,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 
 CPU 测试通过离线快照和生产投影检查按钮票据、旧报价、焦点、双遍布局、缩放滚动及 16+1 追踪分页。IPv4 TLS QUIC 单人回环验证打开 V 页、两次点击刷新、收起后接收回执和重开后拒绝旧请求。回环使用新世界空追踪页。未在本步验证真实车辆操作、居民结算、双端竞争、桌面接线、三维画面、字形或听感。
 
+### 居民委托到期与重连
+
+从根目录在隔离的本机环境串行运行。使用本树构建目录、虚拟输入和系统中文字体。每轮指定新的正整数 `EXA_EXPIRY_RUN`，设置 `EXA_HOST_TEST_DIR` 为本树 `target/` 下本轮独用的绝对路径。服务端在 `target/r10-expiry-<编号>/` 生成两份身份和一个带已认领委托的生存档。只运行指定用例，每条恰好一项通过后才进行下一步。第二轮换新编号和目录，将中间命令末尾的用例名换成 `offline_owner`，其余相同。失败保留原目录。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::expiry::prepare_expiry -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib frontier::tests::online::expiry::deadline_pair -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_expiry -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[夹具](../server/src/voxel/personal/tests/workshop/expiry.rs)在第 0 拍通过居民命令接单，用生产日历推进到第 14040 拍，保留 12 秒。另有普通测试在第 14399 拍取报价，到期后两次迟交均被服务端拒绝。[双端测试](src/frontier/tests/online/expiry.rs)使用同进程两条 TLS QUIC 连接和 1.25 倍 egui 布局。两人刷新首页，只有接单人显示饮用水追踪行。核完整字框、公开公告、私有声望、过期交付按钮、对话修订 3→4→5 和重开后反序登录。离线组让接单人断线，旁观者留服，接单人在冷却期间重连。
+
+第 14400 拍第四次商队补给增加一份绷带，违约时紧急援助消耗一份，库存仍为 11。接单人河谷声望降至 −1，另一人保持 0。第 15300 拍重新发布两份饮用水委托。两次停服均核三把锁和端口释放。[独立读档](../server/src/voxel/personal/tests/workshop/audit.rs)核两份身份、背包物品数、声望、库存、无持有人的第二单及其发布时间。审核前后另比对整个目录清单、时间、文件长度和 SHA256。只覆盖一次到期与重新发布，未覆盖长时间连续补给、弱网或双实窗。
+
 ## 建造规格与铺管提示
 
 生存建站的[水源和电力提示](src/hud/utility.rs)与主操作分开绘制。桌面在借用布局帧前调用一次 `hud::Utility::read`，把返回值交给当帧 `hud::View::utility`。近区接线沿用控制器缓存，读数不参与放置判断。失焦、打开面板或取消预览后不保留文字。

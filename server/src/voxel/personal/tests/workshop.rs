@@ -11,6 +11,7 @@ use uuid::Uuid;
 mod audit;
 mod contest;
 mod drops;
+mod expiry;
 mod relief;
 mod rescue;
 

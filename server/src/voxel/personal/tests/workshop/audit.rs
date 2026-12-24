@@ -530,3 +530,51 @@ fn stopped_drive() -> Result<()> {
     eprintln!("Natural drive audit passed: complete inventory, hammer 31/40, pedal vehicle parked at {pos:?}, no fuel used");
     Ok(())
 }
+
+#[test]
+#[ignore = "Read only after the two-client expiry run and restart"]
+fn stopped_expiry() -> Result<()> {
+    use exa_model::relief::{Phase, COOLDOWN_TICKS, DELIVERY_TICKS, OFFER_TICKS};
+    let save = Stopped::read_with_fleet(
+        "EXA_EXPIRY_RUN",
+        "r10-expiry",
+        &["owner.uuid.lock", "witness.uuid.lock"],
+        0,
+    )?;
+    ensure!(fs::symlink_metadata(save.dir.join("reopened"))?.is_file());
+    let owner = identity(&save.dir, "owner.uuid")?;
+    let witness = identity(&save.dir, "witness.uuid")?;
+    ensure!(owner != witness);
+    let w = &save.world;
+    let roster = w.frontier.roster.as_ref().context("Missing settlement")?;
+    for (uuid, expected) in [(owner, -1), (witness, 0)] {
+        save.bag(uuid, &[], 2)?;
+        let life = w.survival.lives[&uuid];
+        ensure!(life.generation == 1 && life.died_at.is_none());
+        let character = roster.check_life(uuid, life).unwrap();
+        ensure!(roster.pending(character).next().is_none());
+        let rep = roster
+            .standing(character)
+            .context("Missing reputation")?
+            .reputation;
+        ensure!(rep.score(Faction::ValleyAid) == expected && rep.score(Faction::RoadCrew) == 0);
+    }
+    let snap = roster.snapshot(w.clock, &w.survival.lives).unwrap();
+    let [row] = snap.residents.as_slice() else {
+        anyhow::bail!("Expected one patrol")
+    };
+    let posted = DELIVERY_TICKS + COOLDOWN_TICKS;
+    ensure!((posted..posted + OFFER_TICKS).contains(&snap.as_of));
+    ensure!(row.patrol.identity.network_id == resident(0) && row.serial == 2 && row.revision == 5);
+    let Phase::Active(request) = row.phase else {
+        anyhow::bail!("Missing reissued notice")
+    };
+    ensure!(request.opened_at == posted && request.quantity.get() == 2 && request.claim.is_none());
+    let stock = Stock::from_fields(row.faction_id, row.stock).unwrap();
+    ensure!(stock.count(Good::Bandage) == 11 && stock.count(Good::Drink) == 0);
+    eprintln!(
+        "Expiry audit tick={} serial=2 posted={posted} scores=-1/0 bandages=11 drinks=0",
+        snap.as_of
+    );
+    Ok(())
+}

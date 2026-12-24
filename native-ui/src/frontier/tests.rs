@@ -117,6 +117,10 @@ impl Driver {
     }
 
     fn draw(&mut self, events: Vec<Raw>) -> Output {
+        self.render(events, |_| {})
+    }
+
+    fn render(&mut self, events: Vec<Raw>, inspect: impl FnOnce(&egui::FullOutput)) -> Output {
         self.time += 1. / 30.;
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1080., 900.) / self.scale);
         let mut raw = RawInput {
@@ -148,6 +152,7 @@ impl Driver {
         });
         assert_eq!(output.full.platform_output.num_completed_passes, 2);
         assert!(output.cue.is_none() && output.action.is_none());
+        inspect(&output.full);
         output.full.drop_without_applying_deltas();
         let hud = overlay.finish(&self.ctx);
         assert!(!hud.consumed && hud.cue.is_none());
