@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod ecology;
 mod spawn;
 
 type Buffer = Rc<[Packed]>;
@@ -136,7 +137,11 @@ impl Trial {
         Ok(())
     }
 
-    fn wait(&mut self, phase: &str, done: impl Fn(&Controller, &Report) -> bool) -> Result<()> {
+    fn wait(
+        &mut self,
+        phase: &str,
+        mut done: impl FnMut(&Controller, &Report) -> bool,
+    ) -> Result<()> {
         let start = Instant::now();
         let mut times = Vec::new();
         let mut installed = [0; 2];

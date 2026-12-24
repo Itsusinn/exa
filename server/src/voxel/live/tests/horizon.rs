@@ -146,3 +146,35 @@ fn audit_natural_spawn() -> Result<()> {
         terrain(w, expected, &[column_at(spawn), column_at(view)], 63)
     })
 }
+
+#[test]
+#[ignore = "Read the stopped EXA_TERRAIN_RUN after visiting all eight ecology sites"]
+fn audit_biomes() -> Result<()> {
+    audit(|w, body, bag| {
+        ensure!(
+            body.grounded
+                && body
+                    .position
+                    .into_iter()
+                    .zip([328.5, 14., 327.5])
+                    .all(|(a, b)| (a - b).abs() < 0.1)
+        );
+        ensure!(bag == Default::default());
+        let expected = VoxelWorld::new(12345)?;
+        ensure!(w.items == expected.items);
+        let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
+        let centers = [
+            spawn,
+            [-12, 1],
+            [-12, 0],
+            [0, 12],
+            [12, 1],
+            [-8, 12],
+            [12, 0],
+            [-24, -37],
+            [20, 20],
+        ];
+        // Grassland and forest share six rows, as do desert and snow.
+        terrain(w, expected, &centers, 9 * 49 - 2 * 42)
+    })
+}

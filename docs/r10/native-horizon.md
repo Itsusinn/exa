@@ -220,3 +220,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::
 Linux 首轮 `1798131096951935256` 错读离线物品数组，已保留。改从联网地面物品视图核对后，`1798131268406105167` 两项各一过。角色落在 (35.5, 25.002, 28.5)，虚拟左键捕获后前进 12 步，每步按 G，首步跳跃。权威高度峰值 26.33 米，水平移动 1.68 米，输入确认至 12。飞至出生点偏移 (12, 25, 24) 米处，执行 `/spawn`，随后停服重登。两次返回均核对全部 392 段近景顶点、材质分界和植被锚点。身份不变，重开换来源，地面无补给，背包保留一份。
 
 停服审计从种子 12345 重建两个 7×7 邻域，合计 63 列、504 段逐格相同，核对落脚面、箱子和角色背包。两锁均可独占，审计前后清单、长度、时间与散列相同。证据在 `target/linux-r10/spawn-1798131268406105167` 及对应的 `target/r10-terrain-1798131268406105167/frames.csv`。本项只等近区完成，地面和俯瞰的 GPU 截图仍待实测。 原缓存重建与独立复读也已用新号 `1798131331718750598` 复验通过。
+
+## 生态与洞穴流送
+
+[原生路线](../../native-renderer/src/terrain/recovery/ecology.rs) 固定使用 [R7 生态测试](../../godot/tests/ecology.gd) 的种子 12345 和八个坐标，来自 [服务端生成测试](../../server/src/voxel/ecology.rs)。重建站点的日志和清单在 `target/linux-r10/sites-1798131448190870647`。沿用上节独占和新号要求，首项精确通过并确认停服、双锁释放后，才用同号执行第二项。
+
+```bash
+export EXA_TERRAIN_RUN=$(date +%s%N)
+cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --lib terrain::recovery::ecology::biome_streaming -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::tests::horizon::audit_biomes -- --ignored --exact --nocapture --test-threads=1
+```
+
+Linux `1798131495999610924` 回环 40.21 秒。草原、森林、针叶林、荒漠、湿地、雪地、冻湖和洞穴每站至少再更新 75 次。每次最多尝试两次上传。到站后从当前世界同步重算 392 段，对比驻留网格全部打包顶点、固体与水面分界以及植被锚点，覆盖 15 种生态方块和水。另核湖面结冰、洞穴 3×3×4 净空及上下岩层。原身份重开，飞行关闭，洞穴位置、392 段数据和网格复核通过。
+
+独立停服读档 6.64 秒，按出生点和八站的邻域并集逐格核对 357 列、2856 段，保留出生补给、空背包。前后清单一致。日志在 `target/linux-r10/ecology-1798131495999610924`。本项验证控制器和 CPU 数据，未验八个视角的 GPU 输出。
