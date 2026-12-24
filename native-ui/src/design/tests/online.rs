@@ -10,7 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod profile_check;
+
 struct Driver {
+    shapes: Vec<egui::epaint::ClippedShape>,
     game: Controller,
     ctx: Context,
     hud: hud::Hud,
@@ -85,6 +88,7 @@ impl Driver {
         let ctx = Context::default();
         theme::style(&ctx);
         Self {
+            shapes: Vec::new(),
             ctx,
             game,
             hud: hud::Hud::default(),
@@ -124,7 +128,7 @@ impl Driver {
         let mut pass = self.page.begin(&self.game, &self.paths, &mut raw, true);
         let view = hud::View::new(&self.game, Panel::Design, &self.settings);
         let mut overlay = self.hud.begin(&self.ctx, &f, &mut raw, view);
-        let out = self.menu.run_with(&self.ctx, raw, &f, |ui| {
+        let mut out = self.menu.run_with(&self.ctx, raw, &f, |ui| {
             let area = overlay.show(ui).unwrap();
             assert!(area.top() > 0.);
             pass.show(ui, area);
@@ -133,6 +137,7 @@ impl Driver {
             }
         });
         let passes = out.full.platform_output.num_completed_passes;
+        self.shapes = std::mem::take(&mut out.full.shapes);
         out.full.drop_without_applying_deltas();
         assert!(!out.consumed && out.cue.is_none());
         assert_eq!(passes, 2);

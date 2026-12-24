@@ -396,7 +396,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 
 ### J 页定向验证
 
-在仓库根串行执行，每次使用全新目录。最后一条只运行指定的沙盒 IPv4 TLS QUIC 回环。
+在仓库根串行执行，每次使用全新目录。最后两条分别运行指定的沙盒 IPv4 TLS QUIC 回环，各应恰好通过一项。最后一条需要可加载的中文系统字体。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
@@ -407,7 +407,11 @@ $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e4-" + [guid]::NewG
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design:: -- --test-threads=1
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e4-" + [guid]::NewGuid())
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design::tests::online::sandbox_j_calculate_file_and_build -- --exact --ignored --test-threads=1 --nocapture
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("design-" + [guid]::NewGuid())
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design::tests::online::profile_check::live_stages_and_failure -- --ignored --exact --test-threads=1 --nocapture
 ```
+
+[图表回环](src/design/tests/online/profile_check.rs)在 1240×1050 逻辑点的生产布局中提交默认设计，计算时把回流比从 2 改为 3。原报告的温度和两条组成曲线须与七级返回值逐点一致。按最终字框和曲线点核选级、方向键、再沸器、科学记数残差。翻页后等控件矩形连续 12 帧不变，再核悬停、按下、松开同点。另用 100 kPa 和正丁烷摩尔分率 0.99 验证越界诊断、无残图，重算时失焦，重开不能显示旧结果。退出核世界和身份锁。
 
 CPU 测试检查多遍布局、窄窗、输入精度、丢帧恢复、修订与图表边界。回环使用生产控制器、虚拟输入和 egui 点击，覆盖计算、取消、改参旧图、后台文件与建造交接。桌面线程调度、实窗画面、字形、听感、实际放塔和接管另验。
 
