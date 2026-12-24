@@ -173,3 +173,19 @@ Linux 首轮 `live-1798101463605313916` 三项通过，审计外层比对失败�
 Linux Release `target/linux-r10/live-1798101849244563690` 三项各一过。77 次按键中 64 次入队、13 次因窗口已满被拒，29 次收到变更，单帧最多移除 4 件。入队按键到投影 P50 / P95 / 最大为 494.026 / 618.116 / 619.291 ms，含人为暂停和队列等待。CPU 投影及补丁查询为 2.52 / 15.70 / 20.30 µs。拒绝次数随调度变化。测试要求确实触发满队列拒绝与单帧多条补丁，未模拟网络丢包。
 
 同版异构逐次、同位逐次和双客户端分别见 `live-1798101860402882021`、`live-1798101865471979362`、`live-1798101870542127774`。四组共十二项精确测试，停服复读前后四套清单比对均通过。
+
+## 独立服与两个客户端进程
+
+使用上文相同的离线构建、独占回环与编号要求。先构建独立服，核对 Cargo 回执中的程序来自本树同一个 Release 目录，记录 SHA256。使用全新编号，按顺序执行，每个精确测试须且仅须一项通过。不要设置由测试内部使用的 `EXA_PICKUP_PARTICIPANT`。
+
+```bash
+cargo +stable build --release --offline --locked --jobs 2 -p exa-server --bin exa-server --message-format=json-render-diagnostics
+export EXA_PICKUP_RUN=$(date +%s%N)
+cargo +stable test --offline --locked --jobs 2 --release -p exa-server --lib voxel::live::tests::continuous::seed_mixed -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 --release -p exa-native-renderer --lib ground::tests::continuous::pair::split::independent_clients -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 --release -p exa-server --lib voxel::live::tests::continuous::audit_pair -- --ignored --exact --nocapture --test-threads=1
+```
+
+[测试入口](../../native-renderer/src/ground/tests/continuous/pair/split.rs)启动两个独立测试进程，各自创建原生控制器，以虚拟输入和独立身份连接同一回环服。只通过空文件标记同步轮次。8 轮要求两端先核对 Alice 拾取后的单条补丁和各自背包，再允许 Bob 按键。另 8 轮 Bob 按键后暂停轮询 90 ms。末轮都指向唯一候选物。各自保存 64 个归属标记，主测试拒绝漏领、重复和同轮两件均归一人。两次关闭服务端后检查退出、重新绑定原 UDP 端口和同时取得三把锁。两端重登须验证新证书、连接来源变化、原身份、背包和全部地面行。
+
+Linux 首轮 `live-1798103138791041119` 两端均合帧 31 次。补充分帧要求后，`target/linux-r10/live-1798103282319077219` 的三项精确测试各一过。两端分别在 41 次变更中收到 64 条补丁，其中 23 次合帧。双方各领取 32 件，重启后两人连接号互换，物品归属仍正确。读档确认 99,936 行，文件清单不变。两端记录见 `target/r10-continuous-1798103282319077219/{alice,bob}.log`，独立服构建记录在 `target/linux-r10/split-build-n5Fpm9DC`，运行前后程序摘要一致。同进程双控制器回归见 `live-1798103296867044937`。这些测试没有开窗、提交 GPU 绘制或注入网络丢包。

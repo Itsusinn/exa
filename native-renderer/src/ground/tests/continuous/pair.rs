@@ -1,4 +1,5 @@
 //! Two independent multiplayer controllers share an ephemeral loopback authority.
+mod split;
 use super::*;
 use exa_client::local_server::{LocalEvent, LocalServer};
 use exa_protocol::{InventoryEntry, PlayerInput, PlayerInventory};
@@ -149,6 +150,30 @@ impl Client {
         Ok(true)
     }
 
+    fn capture(&mut self) -> Result<()> {
+        for edge in [Edge::Press, Edge::Release] {
+            quiet(self.game.event(Event::Button(Button::Left, edge), false))?;
+        }
+        ensure!(self.game.capture() == Capture::Captured);
+        Ok(())
+    }
+
+    fn check_last(&self) -> Result<()> {
+        let taken = LIMIT - 1;
+        let candidates = self
+            .ground
+            .candidates(&self.game.frame())
+            .context("Missing final candidates")?;
+        let [last] = candidates.as_slice() else {
+            anyhow::bail!("Expected exactly one nearby item")
+        };
+        ensure!(
+            last.instance.id == MIXED.target(taken) as u32
+                && last.item_id == MIXED.keys()[taken % 4]
+        );
+        Ok(())
+    }
+
     fn press(&mut self) -> Result<u32> {
         press(&mut self.game)?;
         let f = self.game.frame();
@@ -283,10 +308,7 @@ fn ownership(clients: &mut [Client; 2], start: usize, end: usize) -> Result<Vec<
 
 fn play(clients: &mut [Client; 2], dir: &Path) -> Result<()> {
     for c in &mut *clients {
-        for edge in [Edge::Press, Edge::Release] {
-            quiet(c.game.event(Event::Button(Button::Left, edge), false))?;
-        }
-        ensure!(c.game.capture() == Capture::Captured);
+        c.capture()?;
     }
     let mut taken = 0;
     let mut owners = Vec::new();
@@ -299,17 +321,7 @@ fn play(clients: &mut [Client; 2], dir: &Path) -> Result<()> {
         };
         if taken == LIMIT - 1 {
             for c in clients.iter() {
-                let candidates = c
-                    .ground
-                    .candidates(&c.game.frame())
-                    .context("Missing final candidates")?;
-                let [last] = candidates.as_slice() else {
-                    anyhow::bail!("Expected exactly one nearby item")
-                };
-                ensure!(
-                    last.instance.id == MIXED.target(taken) as u32
-                        && last.item_id == MIXED.keys()[taken % 4]
-                );
+                c.check_last()?;
             }
         }
         let mut seq = [0; 2];
@@ -413,6 +425,13 @@ fn session(dir: &Path, clients: &mut [Client; 2], reopen: bool) -> Result<()> {
         exit?;
     }
     result?;
+    for client in clients {
+        ensure!(fs::read(&client.identity)? == client.original);
+    }
+    stopped(dir, reopen)
+}
+
+fn stopped(dir: &Path, reopen: bool) -> Result<()> {
     let mut locks = Vec::new();
     for file in [
         "world.bin.lock",
@@ -423,9 +442,6 @@ fn session(dir: &Path, clients: &mut [Client; 2], reopen: bool) -> Result<()> {
         ensure!(lock.metadata()?.len() == 0);
         lock.try_lock()?;
         locks.push(lock);
-    }
-    for client in clients {
-        ensure!(fs::read(&client.identity)? == client.original);
     }
     let saved = fs::read(dir.join("world.bin"))?;
     ensure!(saved.starts_with(b"DNG3D001\xdc\x00\x10\x1d"));

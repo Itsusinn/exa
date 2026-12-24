@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn directory() -> Result<PathBuf> {
+fn location() -> Result<PathBuf> {
     let raw = std::env::var("EXA_PICKUP_RUN")?;
     let id = raw.parse::<i64>()?;
     ensure!(id > 0 && raw == id.to_string());
@@ -37,6 +37,11 @@ fn directory() -> Result<PathBuf> {
     }
     ensure!(fs::symlink_metadata(dir.join("world.bin"))?.is_file());
     ensure!(!dir.join("client.uuid").try_exists()?);
+    Ok(dir)
+}
+
+fn directory() -> Result<PathBuf> {
+    let dir = location()?;
     fs::File::create_new(dir.join("started"))?;
     Ok(dir)
 }
