@@ -267,6 +267,22 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::indust
 
 两名操作员从相反方向用虚拟 E 键打开同一修订。甲先提交手动 25%，乙暂停轮询后提交旧修订的 340 K。检查冲突反馈、仅乙可见的拒绝提示和完整文字框。乙重读后提交 350 K，甲保存的点击动作和控制请求均应失效。停服后反序登录，核对新会话、两份身份、三把锁和监听端口释放。独立读档检查背包、修订、目标温度、保留的手动值、空库存和零内能。两个控制器在同一进程内使用独立 TLS QUIC 连接，未覆盖实际流动换热或双实窗。
 
+### 双流换热和密闭罐
+
+沿用上述隔离构建与字体设置，每次使用新的正十进制 i64 编号。逐条串行执行，只有恰好通过一项才继续。保留失败目录。首条复用 [R7 双客户端测试](../client/tests/industry.rs)，同一时刻写入本树 `target/r10-thermal-flow-<编号>/{source,live}`，核对两份档案的设备和账目，不改旧图形夹具指针。第二条只在 live 中运行。第二条前后核 source，第三条前后核整个编号目录，比较路径、文件长度、修改时间和 SHA256。
+
+```powershell
+$env:EXA_THERMAL_FLOW_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("thermal-flow-" + $env:EXA_THERMAL_FLOW_RUN)
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry thermal_flow::prepare -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection::tests::online::flow::heat_exchange -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry thermal_flow::stopped -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[原生 E 页](src/inspection/tests/online/flow.rs)使用单人 TLS QUIC、虚拟输入和 1100 × 850 逻辑点的 egui 布局。先在停流时保存 42% 和 333.3 K 草稿，显式重读后确认手动 70%，启用两泵。流动时再次编辑并等待至少 21 拍和更新的热过程采样，再重读并提交 340 K。检查等待时不可重复提交、四口分侧、两路实测流量和进出口温度、调节或受限状态、密闭罐两组分的气液分配及完整文字框。关泵后检查零流量和零换热，同身份重开后复核设置、两相读数和两把锁。
+
+[停服读档](../client/tests/industry/thermal_flow.rs)对照原档和界面读回的三项修订，核每侧 6000 L、密闭罐各 1000 mol、泵功和含重力势能的总能量差。此项不覆盖网格复用、实际窗口、截图或 GPU 资源释放。
+
 ### 供水供电离线验证
 
 沿用上面的构建环境，串行运行以下两条测试。只读设备夹具通过生产按键映射、检查页和 egui 多遍布局验证窄窗、选格、整批份数、旧动作、精确损耗、取消、确认和回执文案。离线控制器没有可命中设备，测试按钮使用本地标识，未签发真实操作。桌面接线、实窗、服务端结算、超时撤销与双端争用另验。

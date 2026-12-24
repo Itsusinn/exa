@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod flow;
 mod thermal;
 
 fn edit_number(d: &mut Driver, value: &str) {

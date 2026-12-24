@@ -1348,6 +1348,13 @@ async fn industrial_flow_controls_conserve_and_emit_graphics_fixture() {
 
 #[tokio::test]
 async fn industrial_thermal_controls_sync_and_emit_graphics_fixture() {
+    thermal_scenario(None).await;
+}
+
+#[path = "industry/thermal_flow.rs"]
+mod thermal_flow;
+
+async fn thermal_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(150), async {
         let mut world = VoxelWorld::new(12345).unwrap();
         for x in [-16, 0] {
@@ -1632,10 +1639,13 @@ async fn industrial_thermal_controls_sync_and_emit_graphics_fixture() {
                 .quality,
             ReadingQuality::NoFlow
         );
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/industry-thermal-quic")
-            .join(uuid::Uuid::new_v4().to_string())
-            .join("world3d.bin");
+        let path = match native {
+            Some(dir) => dir.join("source/world3d.bin"),
+            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/industry-thermal-quic")
+                .join(uuid::Uuid::new_v4().to_string())
+                .join("world3d.bin"),
+        };
         {
             let world = manager.lock().await;
             world.save(&path).unwrap();
@@ -1644,10 +1654,19 @@ async fn industrial_thermal_controls_sync_and_emit_graphics_fixture() {
                 assert_eq!(restored.terrain.equipment[&id], facts(expected));
             }
             assert_eq!(restored.industry_ledger(), world.industry_ledger());
+            if let Some(dir) = native {
+                let live = dir.join("live/world3d.bin");
+                world.save(&live).unwrap();
+                let copy = VoxelWorld::load(&live).unwrap();
+                assert_eq!(copy.terrain.equipment, restored.terrain.equipment);
+                assert_eq!(copy.industry_ledger(), restored.industry_ledger());
+            }
         }
-        let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/industry-thermal-fixture-path.txt");
-        std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
+        if native.is_none() {
+            let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/industry-thermal-fixture-path.txt");
+            std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
+        }
         println!("INDUSTRY_THERMAL_FIXTURE={}", path.display());
         drop(first);
         drop(second);
