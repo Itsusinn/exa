@@ -9,6 +9,7 @@ use std::{
 
 mod circuit;
 mod flow;
+mod reflux;
 mod thermal;
 mod units;
 

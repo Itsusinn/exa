@@ -297,6 +297,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry_uni
 
 [单人 E 页](src/inspection/tests/online/units.rs)以虚拟输入验证启用再沸器时保留未提交的草稿、2 m³ 持液、340 K 控制、冷凝器出口两相和手动 75%、三通两路到料。停用冷凝器后保留再沸器许可，检查 21 拍内所有设备事实不变，同身份重开核对 64 台设备和三项修订。运行读数按需重建。[独立读档](../client/tests/industry/units.rs)分开核对工艺回路、热水、冷却水和三通的各组分，检查产品去向、泵功及总能量。此项使用 CPU 布局，未覆盖实窗与接塔运行。
 
+### 五口塔接管与建造
+
+使用新编号及上面的隔离构建和中文字体。以下各项串行执行，每条恰好通过一项才继续，失败保留整轮。首条基于 [R7 回流接管夹具](../client/tests/column_loop.rs)生成本树 `target/r10-reflux-<编号>/{source,live}`。第二条只打开 live，设计文件也写在该目录内。回环前后核 source，独立读档前后核全目录，逐项比对文件清单、长度、时间和 SHA256。
+
+```powershell
+$env:EXA_REFLUX_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("reflux-" + $env:EXA_REFLUX_RUN)
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test column_loop native::prepare -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection::tests::online::reflux::planning_loop -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test column_loop native::stopped -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[五口塔回环](src/inspection/tests/online/reflux.rs)先核已有规划塔、五个端口和九条完整接管的文字框。随后从 J 保存、B 导入，分四次用不同物品建造回流蒸馏塔、冷凝器、再沸器和三通，逐件验扣料。三通轮换全部 12 种姿态，管道工具选中再沸器第五口后取消。重开后重新申请报告，复核四件设备身份和规格。[停服读档](../client/tests/industry/reflux.rs)核原 71 台设备和交换账目不变，另有四件新设备。接管完整只说明结构匹配，连接蒸馏塔的管组仍暂停。此项未测实际窗口、预览网格复用或双人争用。
+
 ### 供水供电离线验证
 
 沿用上面的构建环境，串行运行以下两条测试。只读设备夹具通过生产按键映射、检查页和 egui 多遍布局验证窄窗、选格、整批份数、旧动作、精确损耗、取消、确认和回执文案。离线控制器没有可命中设备，测试按钮使用本地标识，未签发真实操作。桌面接线、实窗、服务端结算、超时撤销与双端争用另验。

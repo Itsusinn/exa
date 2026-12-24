@@ -28,7 +28,19 @@ pub(super) fn inspect(
     point: [f32; 3],
     ready: impl Fn(&Controller) -> bool,
 ) {
+    teleport(&mut d.game, feet, ready);
     let g = &mut d.game;
+    let expected = find(g, origin);
+    assert_eq!(expected.kind, kind);
+    let (id, revision) = (expected.id, expected.revision);
+    assert_eq!(g.capture(), Capture::Free);
+    let _ = press(g, input::Button::Left);
+    assert_eq!(g.capture(), Capture::Captured);
+    aim(g, point);
+    enter(d, id, revision);
+}
+
+pub(super) fn teleport(g: &mut Controller, feet: [f32; 3], ready: impl Fn(&Controller) -> bool) {
     let [x, y, z] = feet;
     thread::sleep(Duration::from_millis(600));
     let command = Command::Chat(format!("/tp {x} {y} {z}"));
@@ -45,13 +57,10 @@ pub(super) fn inspect(
             && f.world.terrain.blocks.len() == 392
             && ready(g)
     });
-    let expected = find(g, origin);
-    assert_eq!(expected.kind, kind);
-    let (id, revision) = (expected.id, expected.revision);
-    assert_eq!(g.capture(), Capture::Free);
-    let _ = press(g, input::Button::Left);
-    assert_eq!(g.capture(), Capture::Captured);
-    aim(g, point);
+}
+
+pub(super) fn enter(d: &mut Driver, id: u64, revision: u64) {
+    let g = &mut d.game;
     let intent = tap(g, Key::E, false).intent.unwrap();
     assert!(
         matches!(intent.inventory,Some(Shortcut::Inspect{id:i,revision:r}) if (i,r)==(id,revision))
@@ -61,6 +70,7 @@ pub(super) fn inspect(
     let p = g.inspection().unwrap();
     assert_eq!(p.device.id, id);
     assert!(p.error.is_empty());
+    let origin = p.device.origin;
     eprintln!("Opened device {id} revision {revision} at {origin:?}");
     d.idle();
 }
@@ -115,7 +125,7 @@ pub(super) fn expand(d: &mut Driver) {
 pub(super) fn run(
     variable: &str,
     name: &str,
-    mut exercise: impl FnMut(&mut Driver, bool) -> [u64; 3],
+    mut exercise: impl FnMut(&mut Driver, bool, &exa_native_client::settings::Paths) -> [u64; 3],
 ) {
     let value = std::env::var(variable).unwrap();
     let id = value.parse::<i64>().unwrap();
@@ -140,8 +150,10 @@ pub(super) fn run(
     fs::File::create_new(dir.join("started")).unwrap();
     let identity = live.join("operator.uuid");
     assert!(!identity.try_exists().unwrap());
-    let start = Startup::resolve([] as [&str; 0], &live, Some(&live), |k| {
-        (k == "EXA_SAVE_PATH").then(|| save.clone().into_os_string())
+    let start = Startup::resolve([] as [&str; 0], &live, Some(&live), |k| match k {
+        "EXA_SAVE_PATH" => Some(save.clone().into_os_string()),
+        "EXA_COLUMN_DESIGN_PATH" => Some(live.join("design.json").into_os_string()),
+        _ => None,
     })
     .unwrap();
     let mut d = Driver::open(&[]);
@@ -163,7 +175,7 @@ pub(super) fn run(
             assert_eq!(f.world.calendar.unwrap().0, GameMode::Sandbox);
             assert!(f.frontier_source.is_some() && f.frontier_source != previous);
             previous = f.frontier_source;
-            let revision = exercise(&mut d, restart);
+            let revision = exercise(&mut d, restart, &start.paths);
             let bytes = fs::read(&identity).unwrap();
             assert!(bytes.len() == 37 && bytes.ends_with(b"\n"));
             if let Some((old, first)) = &receipt {

@@ -236,7 +236,7 @@ fn isolate(d: &mut Driver) {
 #[ignore = "Requires a new EXA_UNITS_RUN from industry_units native::prepare and exclusive loopback"]
 fn process_units() {
     let mut saved = None;
-    run("EXA_UNITS_RUN", "units", |d, restart| {
+    run("EXA_UNITS_RUN", "units", |d, restart, _| {
         if !restart {
             reboiler(d);
             condenser(d);

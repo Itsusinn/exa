@@ -329,6 +329,9 @@ pub(super) fn details(ui: &mut Ui, v: &View<'_>) {
     if !note.is_empty() {
         ui.label(note);
     }
+    if d.kind.is_process_unit() {
+        ui.label("独立单元试验需先启用。连接蒸馏塔时整组暂停。");
+    }
     if let Some(c) = &d.column_design {
         let s = &c.spec;
         ui.label(format!(

@@ -238,7 +238,7 @@ fn stopped(d: &mut Driver) -> [u64; 3] {
 #[test]
 #[ignore = "Requires a fresh thermal_flow::prepare run, system fonts and exclusive loopback"]
 fn heat_exchange() {
-    run("EXA_THERMAL_FLOW_RUN", "thermal-flow", |d, restart| {
+    run("EXA_THERMAL_FLOW_RUN", "thermal-flow", |d, restart, _| {
         if !restart {
             exercise(d);
         }

@@ -236,6 +236,9 @@ fn facts(d: &Equipment) -> Equipment {
 #[path = "../../server/tests/support/reflux_fixture.rs"]
 mod reflux_fixture;
 
+#[path = "industry/reflux.rs"]
+mod native;
+
 fn seed_world(path: &std::path::Path) -> VoxelWorld {
     let mut world = VoxelWorld::new(12345).unwrap();
     for x in (-32..64).step_by(16) {
