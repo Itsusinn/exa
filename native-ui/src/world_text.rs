@@ -1,7 +1,9 @@
 //! Reuse one atlas and depth pass for instrument readings and public remains captions.
 use egui::{Color32, Context, FontFamily, FontId, TextureId};
 
+mod depth;
 mod remains;
+pub use depth::DepthSampling;
 #[cfg(test)]
 mod tests;
 
@@ -77,6 +79,18 @@ impl Mesh {
         labels: impl IntoIterator<Item = Label<'a>>,
         bags: impl IntoIterator<Item = [f32; 3]>,
     ) {
+        self.rebuild_sampled(ctx, clip_from_relative, labels, bags, DepthSampling::Center);
+    }
+
+    /// Match the resolved scene depth without moving glyphs or bag captions on screen.
+    pub fn rebuild_sampled<'a>(
+        &mut self,
+        ctx: &Context,
+        clip_from_relative: [[f32; 4]; 4],
+        labels: impl IntoIterator<Item = Label<'a>>,
+        bags: impl IntoIterator<Item = [f32; 3]>,
+        sampling: DepthSampling,
+    ) {
         self.clear();
         let instruments = labels.into_iter().take(MAX_LABELS).map(|row| (row, false));
         let captions = remains::captions(clip_from_relative, bags).map(|row| (row, true));
@@ -93,6 +107,7 @@ impl Mesh {
                 let Some(plane) = Plane::visible(&label, &clip_from_relative) else {
                     continue;
                 };
+                let bias = if outlined { 0. } else { sampling.bias(&plane) };
                 let text = label.text;
                 if text.is_empty()
                     || text.len() > 4 * MAX_CHARS
@@ -128,6 +143,7 @@ impl Mesh {
                     self.vertices.extend(mesh.vertices.iter().map(|v| {
                         let delta = (v.pos.to_vec2() - center) * scale;
                         let [x, y, z, w] = plane.at(delta.x + dx, -delta.y + dy);
+                        let z = depth::adjust(z, w, bias);
                         let [r, g, b, a] = if dx == 0. && dy == 0. {
                             label.color
                         } else {

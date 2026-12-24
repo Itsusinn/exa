@@ -44,7 +44,14 @@ fn pressure() -> fittings::Label {
 
 pub(crate) fn sample(ctx: &Context, mesh: &mut Mesh) {
     let rows = [pressure()];
-    rebuild(ctx, mesh, &projection(0.), [([0., 0., -2.], &rows[..])], []);
+    rebuild(
+        ctx,
+        mesh,
+        &projection(0.),
+        [([0., 0., -2.], &rows[..])],
+        [],
+        DepthSampling::Center,
+    );
 }
 
 #[test]
@@ -81,7 +88,7 @@ fn public_bags_face_the_camera_and_do_not_replace_device_readings() {
         let mut bag = at.to_array();
         bag[1] -= 0.62;
         ctx.run_ui(Default::default(), |ui| {
-            rebuild(ui.ctx(), &mut mesh, &p, [], [bag]);
+            rebuild(ui.ctx(), &mut mesh, &p, [], [bag], DepthSampling::Center);
         })
         .drop_without_applying_deltas();
         assert_eq!(mesh.labels(), usize::from(fonts));
@@ -104,6 +111,7 @@ fn public_bags_face_the_camera_and_do_not_replace_device_readings() {
                 &p,
                 [([x, 0., -2.], std::slice::from_ref(&row))],
                 [[x, -0.62, z]],
+                DepthSampling::Center,
             );
         })
         .drop_without_applying_deltas();
@@ -125,7 +133,14 @@ fn distance_orientation_and_local_precision() {
     let mut draw = |x, z, row: &fittings::Label, visible| {
         let out = ctx.run_ui(Default::default(), |ui| {
             let devices = [([x, 0., z], std::slice::from_ref(row))];
-            rebuild(ui.ctx(), &mut mesh, &projection(x), devices, []);
+            rebuild(
+                ui.ctx(),
+                &mut mesh,
+                &projection(x),
+                devices,
+                [],
+                DepthSampling::Center,
+            );
         });
         out.drop_without_applying_deltas();
         assert_eq!(mesh.labels(), usize::from(fonts && visible));
@@ -175,6 +190,7 @@ fn final_pass_only_and_no_hud_shapes() {
                 &p,
                 [([0., 0., -2.], &rows[..count])],
                 [],
+                DepthSampling::Center,
             );
             assert_eq!(mesh.labels(), if fonts { count } else { 0 });
         });
@@ -183,7 +199,7 @@ fn final_pass_only_and_no_hud_shapes() {
         assert!(ctx.tessellate(out.shapes, out.pixels_per_point).is_empty());
         assert_eq!(mesh.indices().len() * 2, mesh.vertices().len() * 3);
         let out = ctx.run_ui(Default::default(), |ui| {
-            rebuild(ui.ctx(), &mut mesh, &p, [], []);
+            rebuild(ui.ctx(), &mut mesh, &p, [], [], DepthSampling::Center);
         });
         out.drop_without_applying_deltas();
         assert_eq!(mesh.labels(), 0);
@@ -208,5 +224,48 @@ fn skipped_menu_pass_and_invalidated_source() {
         }
         assert_eq!(mesh.labels(), 0);
         assert!(mesh.vertices().is_empty() && mesh.indices().is_empty());
+    }
+}
+
+#[test]
+fn sampled_depth_changes_only_instrument_z() {
+    let ctx = Context::default();
+    if !install(&ctx) {
+        return;
+    }
+    let mut row = pressure();
+    row.basis.x_axis = [0.8, 0., -0.6].into();
+    row.basis.z_axis = [0.6, 0., 0.8].into();
+    let mut mesh = Mesh::default();
+    let mut render = |sampling| {
+        ctx.run_ui(Default::default(), |ui| {
+            rebuild(
+                ui.ctx(),
+                &mut mesh,
+                &projection(0.),
+                [([0., 0., -6.], std::slice::from_ref(&row))],
+                [[0., -0.62, -3.]],
+                sampling,
+            );
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(mesh.labels(), 2);
+        mesh.vertices().to_vec()
+    };
+    let original = render(DepthSampling::Center);
+    let bags = original.len() - 5 * 9 * 4;
+    assert!(bags > 0);
+    for mode in [
+        DepthSampling::Msaa2([800, 800]),
+        DepthSampling::Msaa4([800, 800]),
+        DepthSampling::Temporal([800, 800]),
+    ] {
+        let adjusted = render(mode);
+        assert_eq!(original[bags..], adjusted[bags..]);
+        for (a, b) in original[..bags].iter().zip(&adjusted) {
+            assert_eq!(a[..2], b[..2]);
+            assert_eq!(a[3..], b[3..]);
+            assert!(a[2] < b[2]);
+        }
     }
 }

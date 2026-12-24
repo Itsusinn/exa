@@ -26,3 +26,7 @@ fn main() -> anyhow::Result<()> {
 fn main() -> anyhow::Result<()> {
     anyhow::bail!("R10 desktop isolation unavailable outside Windows")
 }
+
+#[cfg(all(test, not(windows)))]
+#[path = "replay_pair/desktop/station/panel.rs"]
+mod panel;

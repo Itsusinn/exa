@@ -1,5 +1,7 @@
 //! Check layout, rays, devices and meters without using timestamps or digests as pixel evidence.
 use super::*;
+#[path = "panel.rs"]
+mod panel;
 use ledger::{ITEMS, PLAN};
 
 fn rect(v: &Value) -> Result<[f64; 4]> {
@@ -337,24 +339,13 @@ fn tank_panels(bytes: &[u8], a: &Value) -> Result<Value> {
                 41. - 0.88 * (1. - sine * sine).sqrt(),
             ],
         )?;
-        let mut dark = 0;
-        let mut bright = 0;
-        let mut steel = 0;
-        for (j, row) in region(bytes, &json!([x - 21., y - 15., x + 21., y + 15.]))?.enumerate() {
-            for (i, &[r, g, b, _]) in row.iter().enumerate() {
-                if (14..=28).contains(&i) && (4..=26).contains(&j) {
-                    dark += usize::from(r < 55 && g < 70 && b < 80);
-                    bright += usize::from(r > 185 && g > 150 && b > 85);
-                }
-                steel +=
-                    usize::from(r > 120 && b > r.saturating_add(25) && g > r.saturating_add(10));
-            }
-        }
+        let panel =
+            panel::Panel::measure(region(bytes, &json!([x - 21., y - 15., x + 21., y + 15.]))?);
         ensure!(
-            dark >= 140 && bright >= 2 && steel >= 30,
-            "tank at {origin}: panel ({x},{y}) dark={dark} ink={bright} steel={steel}"
+            panel.complete(),
+            "tank at {origin}: panel ({x},{y}) {panel:?}"
         );
-        panels.push(json!({"dark":dark,"ink":bright,"steel":steel}));
+        panels.push(json!({"dark":panel.dark,"ink":panel.ink,"steel":panel.steel}));
     }
     Ok(Value::Array(panels))
 }

@@ -4,7 +4,7 @@ use exa_native_client::controller::Camera;
 use exa_native_renderer::{fittings, gpu::Renderer, ground::Ground, Projection};
 use exa_native_ui::{
     egui::Context,
-    world_text::{Label, Mesh},
+    world_text::{DepthSampling, Label, Mesh},
 };
 
 #[cfg(test)]
@@ -14,6 +14,7 @@ pub(crate) struct Source<'a> {
     renderer: Option<&'a Renderer>,
     ground: &'a Ground,
     projection: Projection,
+    sampling: DepthSampling,
 }
 
 pub(crate) struct Frame<'a> {
@@ -41,10 +42,12 @@ impl<'a> Source<'a> {
         ground: &'a Ground,
         camera: Camera,
         size: [u32; 2],
+        sampling: DepthSampling,
     ) -> Result<Self> {
         Ok(Self {
             renderer,
             ground,
+            sampling,
             projection: Projection::new(camera, size)?,
         })
     }
@@ -56,7 +59,7 @@ impl<'a> Source<'a> {
             .flat_map(Renderer::equipment_labels)
             .map(|(_, origin, rows)| (origin.to_array(), rows));
         let bags = self.ground.remains().iter().map(|bag| bag.position);
-        rebuild(ctx, mesh, &self.projection, devices, bags);
+        rebuild(ctx, mesh, &self.projection, devices, bags, self.sampling);
     }
 }
 
@@ -66,6 +69,7 @@ fn rebuild<'a>(
     projection: &Projection,
     devices: impl IntoIterator<Item = ([f32; 3], &'a [fittings::Label])>,
     bags: impl IntoIterator<Item = [f32; 3]>,
+    sampling: DepthSampling,
 ) {
     let rows = devices.into_iter().flat_map(|(origin, rows)| {
         let relative = std::array::from_fn(|i| origin[i] - projection.eye[i]);
@@ -74,11 +78,12 @@ fn rebuild<'a>(
     let relative = bags
         .into_iter()
         .map(|pos| std::array::from_fn(|i| pos[i] - projection.eye[i]));
-    mesh.rebuild_with_remains(
+    mesh.rebuild_sampled(
         ctx,
         projection.clip_from_relative.to_cols_array_2d(),
         rows,
         relative,
+        sampling,
     );
 }
 

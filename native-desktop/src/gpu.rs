@@ -391,11 +391,19 @@ impl Graphics {
         let source = camera
             .filter(|_| industrial.is_some() || !ground.projection().remains().is_empty())
             .map(|camera| {
+                use exa_native_ui::world_text::DepthSampling;
+                let sampling = match samples {
+                    2 => DepthSampling::Msaa2(size),
+                    4 => DepthSampling::Msaa4(size),
+                    _ if aa == Aa::Taa => DepthSampling::Temporal(size),
+                    _ => DepthSampling::Center,
+                };
                 crate::labels::Source::new(
                     industrial.as_ref().map(|_| &self.renderer),
                     ground.projection(),
                     camera,
                     size,
+                    sampling,
                 )
             })
             .transpose()?;
