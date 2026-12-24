@@ -163,4 +163,6 @@ pub(crate) mod coverage;
 #[cfg(test)]
 mod recovery;
 #[cfg(test)]
+pub(crate) mod sites;
+#[cfg(test)]
 mod tests;

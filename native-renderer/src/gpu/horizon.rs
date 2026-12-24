@@ -5,6 +5,7 @@ mod images;
 mod motion;
 mod preferences;
 mod quality;
+mod sites;
 mod vegetation;
 
 use super::{probe, Camera, Controller, Projection, Renderer};
@@ -312,7 +313,13 @@ fn sandbox_with(
     features: wgpu::Features,
     play: impl FnOnce(&mut Trial, &Startup) -> Result<()>,
 ) -> Result<()> {
-    let (mut renderer, out) = probe::open_with(key, "horizon", features)?;
+    run_sandbox(probe::open_with(key, "horizon", features)?, play)
+}
+
+fn run_sandbox(
+    (mut renderer, out): (Renderer, PathBuf),
+    play: impl FnOnce(&mut Trial, &Startup) -> Result<()>,
+) -> Result<()> {
     ensure!(renderer.install_materials(&Maps::load()?)?);
     let start = Startup::resolve(["--singleplayer", "--fov", "72"], &out, Some(&out), |k| {
         (k == "EXA_SAVE_PATH").then(|| out.join("world.bin").into_os_string())

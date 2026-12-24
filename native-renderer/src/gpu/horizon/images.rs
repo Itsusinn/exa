@@ -118,7 +118,7 @@ impl Trial {
         Ok(())
     }
 
-    fn pair(&mut self, name: &str, cam: Camera, aerial: bool) -> Result<Vec<u8>> {
+    pub(super) fn pair(&mut self, name: &str, cam: Camera, aerial: bool) -> Result<Vec<u8>> {
         self.renderer.near_only = true;
         let near = self.photo(&format!("{name}-near"), cam);
         self.renderer.near_only = false;

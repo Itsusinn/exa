@@ -161,12 +161,7 @@ impl Trial {
         self.enter_world()?;
         self.command("/fly on")?;
         self.wait("flight", |g, _| g.frame().world.flying)?;
-        for (site, pos, center) in [
-            ("east keep", [66., 57., -520.], [40, 28, -552]),
-            ("west keep", [-344., 62., 174.], [-376, 33, 200]),
-            ("east village", [904., 64., -1422.], [936, 35, -1448]),
-            ("west village", [-562., 66., 936.], [-536, 37, 968]),
-        ] {
+        for (site, pos, center, _) in crate::terrain::sites::SETTLEMENTS {
             self.travel(site, pos, 90)?;
             self.verify_near(site)?;
             let section = center.map(|n: i32| n.div_euclid(16) * 16);

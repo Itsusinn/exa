@@ -264,3 +264,27 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::
 Linux `1798137401026837744` 在种子 12345、世界 v29 上用虚拟左键取得控制，再按 A 走到相邻负列。输入确认至 108，权威 X 从 −35.060 到 −50.180 米，缓存始终不超过 392 段。越界前、回退期结束后、重登后分别核对 X 原点 0 和 −112 米两条边各 56 段的客户端与渲染缓存，含空段。三次重算全部近景网格。停服释放资源及双锁，重登保留原身份、更换会话来源。
 
 [独立审计](../../server/src/voxel/live/tests/horizon.rs)只对这项夹具接受固定身份。在原有 98 列上重建新增的 7 列，核对全部 840 段、地面物品、容器和背包。审计前后各文件散列一致。证据在 `target/linux-r10/streaming-1798137401026837744`，基准清单 SHA-256 为 `6841a73285d09c2ad408dd59cd998edd38d8a1f06ac12699feafc7c57a0cc0c0`。接手前仅留编译日志的 `1798137118318004787` 不计通过，首轮 `1798137193677113475` 只抽查一对边缘段。这里使用 CPU 缓冲，尚缺该视角的 GPU 截图与实窗验收。
+
+## Linux 联网地形回读
+
+[离屏专项](../../native-renderer/src/gpu/horizon/sites.rs)使用真实 Vulkan 硬件，按完整名称选择，拒绝软件适配器。独占回环与测试显卡，关闭窗口显示环境变量，不操作桌面输入。以下示例适用本机 RADV 集显，需让动态加载器找到 Vulkan 并按本机情况调整设备地址和名称。原有 RX 7900 XTX 参照测试仍按原名称和独显类型筛选。每次在本树 target 新建目录，检查设备与驱动并保留日志，丢失或复位立即停止。
+
+```bash
+unset DISPLAY WAYLAND_DISPLAY
+export CARGO_TARGET_DIR="$PWD/target/linux-r10"
+export EXA_R10_ADAPTER='AMD Ryzen 9 7900X 12-Core Processor (RADV RAPHAEL_MENDOCINO)'
+export DRI_PRIME='pci-0000_12_00_0!'
+export EXA_M3C_DIR=$(mktemp -d "$CARGO_TARGET_DIR/demo-XXXXXXXX")
+cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --features gpu --test offscreen live_demo -- --exact --ignored --test-threads=1 --nocapture
+export EXA_SITE_DIR=$(mktemp -d "$CARGO_TARGET_DIR/survey-XXXXXXXX")
+cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib gpu::horizon::sites::survey_views -- --exact --ignored --test-threads=1 --nocapture
+```
+
+对应 R7 `5f33eebc` 的 [natural_spawn.gd](../../godot/tests/natural_spawn.gd) 第 44–67 行、[structures.gd](../../godot/tests/structures.gd) 第 123–142 行、[ecology.gd](../../godot/tests/ecology.gd) 第 57–70 行。原生端沿用[相同坐标](../../native-renderer/src/terrain/sites.rs)与角度。两处出生视角、四处聚落、八处生态及重开洞穴按 1280×800、纵向 72°、单采样、照片材质回读。每张使用 64×40 个像素中心射线，在已知区逐格查找首个不透明方块，跳过水面、家具命中、未知格和部分擦边样本。比较反向深度，绝对误差小于 0.000002。每张至少 200 个命中、16 种颜色。未检验整个桌面光照、动态植被、UI、人物或远处全部像素。
+
+Linux，Rust stable 1.100.1，Mesa 26.3.2，PCI 12:00.0。实录均在 `target/linux-r10` 下。
+
+- `vulkan-1798137452938826760` 的 [live_demo](../../native-renderer/tests/offscreen.rs) 从部分网格到 128 段。横竖视图中央射线先命中墙，转身后命中地面。断开释放 128 段，空场深度覆盖为零。
+- `vulkan-1798137745156082750` 在湿地第 4116 帧因近景当前段降到 389 而中止。权威位置与地形数据未丢，3 段排队重建。改为停留期逐帧核位置和 392 段地形，拍摄前另等 392 段当前网格、81 列细层与零回退。
+- `vulkan-1798137837525155664` 精确一项通过，92.10 秒。17 张 PNG 和 17 份深度文件散列复核通过，逐图查看缩图。16 个视图共 29,252 处方块深度一致，另有一张仅近区对照。洞穴飞行与落地相差 0.002 米，分别核深度。日志、逐帧记录、相机和图像见 `sites.log`、`survey/frames.jsonl`、`survey/views.txt` 与 `survey/`。
+- 东城堡截图时周边细层已就绪，远处仍截断。再等 21.96 秒，581 项上传完成、81 根与 82,944 列全部覆盖。固定相机与驻留集开关远景，415,516 个像素的深度增加，16 个命中至少 2048 米，最远约 2306 米。其他站只要求周边就绪。部分加载图仍可见空白和粗层台阶，不能据此判定连续移动画质、完整远景时延或帧率通过。

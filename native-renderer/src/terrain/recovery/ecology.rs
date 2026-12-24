@@ -1,21 +1,11 @@
 //! Revisit the seed 12345 biome, ice and cave sites used by the graphics fixture.
 use super::*;
+use crate::terrain::sites::BIOMES;
 use exa_protocol::{
     AIR, BASALT, BIRCH_LEAVES, BIRCH_WOOD, CLAY, COAL_ORE, COPPER_ORE, GRAVEL, ICE, IRON_ORE,
     MOSS_STONE, PINE_LEAVES, PINE_WOOD, SAND, SANDSTONE, SNOW, WATER,
 };
 use std::collections::BTreeSet;
-
-const SITES: [(&str, [f32; 3]); 8] = [
-    ("grassland", [-191.5, 54., 16.5]),
-    ("forest", [-191.5, 53., 0.5]),
-    ("taiga", [0.5, 64., 192.5]),
-    ("desert", [192.5, 88., 16.5]),
-    ("wetland", [-127.5, 43., 192.5]),
-    ("snow", [192.5, 91., 0.5]),
-    ("ice", [-383.5, 42., -591.5]),
-    ("cave", [328.5, 14., 327.5]),
-];
 
 impl Trial {
     fn explore(&mut self, start: &Startup) -> Result<()> {
@@ -29,7 +19,7 @@ impl Trial {
         self.command("/fly on")?;
         self.wait("flight", |g, _| g.frame().world.flying)?;
         let mut all = BTreeSet::new();
-        for (site, p) in SITES {
+        for (site, p) in BIOMES {
             self.travel(site, p, 75)?;
             let cells = self.verify_near(site)?;
             let grid = &self.game.frame().world.terrain;
@@ -87,7 +77,7 @@ impl Trial {
             .authoritative_body()
             .position
             .into_iter()
-            .zip(SITES[7].1)
+            .zip(BIOMES[7].1)
             .all(|(a, b)| (a - b).abs() < 0.1));
         ensure!(f.world.terrain.blocks == cave);
         self.verify_near("reopened cave")?;

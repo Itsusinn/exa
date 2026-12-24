@@ -19,6 +19,27 @@ pub(super) fn open_with(
     folder: &str,
     required_features: w::Features,
 ) -> Result<(Renderer, PathBuf)> {
+    open_adapter(key, folder, required_features, |info| {
+        info.name == "AMD Radeon RX 7900 XTX" && info.device_type == w::DeviceType::DiscreteGpu
+    })
+}
+
+// Functional image checks can run independently of the reference benchmark adapter.
+pub(super) fn open_images(key: &str, folder: &str) -> Result<(Renderer, PathBuf)> {
+    open_adapter(key, folder, w::Features::empty(), |info| {
+        matches!(
+            info.device_type,
+            w::DeviceType::DiscreteGpu | w::DeviceType::IntegratedGpu
+        )
+    })
+}
+
+fn open_adapter(
+    key: &str,
+    folder: &str,
+    required_features: w::Features,
+    accept: impl Fn(&w::AdapterInfo) -> bool,
+) -> Result<(Renderer, PathBuf)> {
     let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../target")
         .canonicalize()?;
@@ -27,7 +48,6 @@ pub(super) fn open_with(
     let out = root.join(folder);
     fs::create_dir(&out)?;
     let name = env::var("EXA_R10_ADAPTER")?;
-    ensure!(name == "AMD Radeon RX 7900 XTX");
     let instance = w::Instance::new(w::InstanceDescriptor {
         backends: w::Backends::VULKAN,
         ..w::InstanceDescriptor::new_without_display_handle()
@@ -37,9 +57,7 @@ pub(super) fn open_with(
         .iter()
         .find(|a| {
             let i = a.get_info();
-            i.backend == w::Backend::Vulkan
-                && i.name == name
-                && i.device_type == w::DeviceType::DiscreteGpu
+            i.backend == w::Backend::Vulkan && i.name == name && accept(&i)
         })
         .context("requested Vulkan hardware unavailable")?;
     eprintln!("out={out:?} {:?}", adapter.get_info());
