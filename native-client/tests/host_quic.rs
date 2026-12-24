@@ -240,22 +240,46 @@ fn remote_rejects_other_server_certificate_then_accepts_this_server() {
         name: "Remote".into(),
         certificate: cert.to_str().unwrap().into(),
     };
-    fs::write(&cert, wrong).unwrap();
-    host.enter(remote());
-    wait(&mut host, |f| {
-        assert!(!f.world.ready && f.frontier_source.is_none());
-        f.flow == Flow::Home && idle(f)
-    });
-    let reason = host.frame().status.to_lowercase();
-    assert!(
-        reason.contains("certificate") || reason.contains("issuer"),
-        "{reason}"
-    );
-    fs::write(&cert, correct).unwrap();
+    let key = dir.join("client.uuid");
+    let mut previous = Vec::new();
+    let mut identity = None;
+    for (bytes, expected) in [
+        (None, "read server certificate"),
+        (Some(&b"not a certificate"[..]), "load server certificate"),
+        (Some(wrong.as_slice()), "certificate"),
+    ] {
+        if let Some(data) = bytes {
+            fs::write(&cert, data).unwrap();
+        }
+        host.enter(remote());
+        previous.push(host.frame().scope);
+        wait(&mut host, |f| {
+            assert!(!f.world.ready && f.frontier_source.is_none() && f.world.pending.is_empty());
+            f.flow == Flow::Home && idle(f)
+        });
+        let reason = host.frame().status.to_lowercase();
+        assert!(
+            reason.contains(expected) || (expected == "certificate" && reason.contains("issuer")),
+            "Missing expected TLS failure"
+        );
+        assert!(!host.frame().local_error);
+        let id = fs::read(&key).unwrap();
+        assert!(!id.is_empty() && *identity.get_or_insert_with(|| id.clone()) == id);
+        assert!(fs::read(&cert).ok().as_deref() == bytes);
+    }
+    fs::write(&cert, &correct).unwrap();
     host.enter(remote());
     wait(&mut host, |f| {
         f.world.ready && f.connected && !f.local_running
     });
+    for scope in previous {
+        assert_eq!(
+            host.dispatch(scope, Command::NewCharacter),
+            Err(CommandError::Stale)
+        );
+    }
+    assert!(fs::read(&key).unwrap() == identity.unwrap());
+    assert!(fs::read(&cert).unwrap() == correct);
     host.request_exit();
     wait(&mut host, |f| f.flow == Flow::Exited && idle(f));
     server.stop();
@@ -263,4 +287,105 @@ fn remote_rejects_other_server_certificate_then_accepts_this_server() {
         server_event(&mut server),
         LocalEvent::Finished(Ok(()))
     ));
+    released(&dir);
+}
+
+fn checkpoint_files(dir: &Path) -> std::collections::BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            files.extend(checkpoint_files(&path));
+        } else {
+            assert!(meta.is_file());
+            files.insert(
+                path.clone(),
+                (meta.modified().unwrap(), fs::read(&path).unwrap()),
+            );
+        }
+    }
+    files
+}
+
+fn released(dir: &Path) {
+    let _locks = ["world.bin.lock", "client.uuid.lock"].map(|name| {
+        let file = fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap();
+        assert_eq!(file.metadata().unwrap().len(), 0);
+        file.try_lock().unwrap();
+        file
+    });
+}
+
+#[test]
+fn damaged_checkpoint_returns_home_preserves_files_and_allows_clean_retry() {
+    let (mut host, dir) = isolated("damaged");
+    host.enter(local(&dir, "Survivor", GameMode::Survival));
+    wait(&mut host, |f| f.world.ready);
+    let initial = host.frame();
+    let scope = initial.scope;
+    let source = initial.frontier_source.unwrap();
+    let starter = initial.world.inventory.slots[0].clone().unwrap();
+    let identity = fs::read(dir.join("client.uuid")).unwrap();
+    host.disconnect();
+    wait(&mut host, |f| f.flow == Flow::Home && idle(f));
+    assert!(!host.frame().local_error);
+    released(&dir);
+
+    let manifest = dir.join("world.bin");
+    let clean = fs::read(&manifest).unwrap();
+    assert!(clean.starts_with(b"DNG3D001"));
+    let mut entries = fs::read_dir(dir.join("world.industry")).unwrap();
+    let industry = entries.next().unwrap().unwrap().path();
+    assert!(entries.next().is_none());
+    let archive = fs::read(&industry).unwrap();
+    assert!(archive.starts_with(b"DNGIND08"));
+    let mut corrupted = archive.clone();
+    corrupted[0] ^= 1;
+    let mut trailing = clean.clone();
+    trailing.push(0);
+    for (path, damaged, reason) in [
+        (&manifest, &b"legacy flat world"[..], "not a 3D save"),
+        (&manifest, &clean[..8], "decode 3D world"),
+        (&manifest, &trailing, "trailing world manifest data"),
+        (&industry, &corrupted, "invalid archive magic"),
+    ] {
+        fs::write(path, damaged).unwrap();
+        let before = checkpoint_files(&dir);
+        host.enter(local(&dir, "Survivor", GameMode::Sandbox));
+        wait(&mut host, |f| {
+            assert!(!f.world.ready && !f.connected && f.frontier_source.is_none());
+            f.flow == Flow::Home && idle(f)
+        });
+        assert!(
+            host.frame().local_error && host.frame().status.contains(reason),
+            "Unexpected checkpoint error for {reason}"
+        );
+        assert_eq!(
+            host.dispatch(scope, Command::NewCharacter),
+            Err(CommandError::Stale)
+        );
+        assert!(
+            before == checkpoint_files(&dir),
+            "Rejected checkpoint changed"
+        );
+        released(&dir);
+        fs::write(path, if path == &manifest { &clean } else { &archive }).unwrap();
+    }
+
+    host.enter(local(&dir, "Survivor", GameMode::Sandbox));
+    wait(&mut host, |f| f.world.ready);
+    let f = host.frame();
+    assert!(!f.local_error && f.connected);
+    assert_eq!(f.world.calendar.unwrap().0, GameMode::Survival);
+    assert_ne!(f.frontier_source.unwrap(), source);
+    assert_eq!(f.world.inventory.slots[0].as_ref(), Some(&starter));
+    assert!(fs::read(dir.join("client.uuid")).unwrap() == identity);
+    host.request_exit();
+    wait(&mut host, |f| f.flow == Flow::Exited && idle(f));
+    assert!(!host.frame().local_error);
+    released(&dir);
 }

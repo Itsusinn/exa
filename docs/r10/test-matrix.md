@@ -379,6 +379,16 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | lighting、distant、quality_gi | [世界颜色映射](native-quality.md#世界颜色映射)核固定曝光、白点、浮点颜色、多重采样边缘、两种雾效和间接光过渡。[屏幕空间环境遮蔽](native-quality.md#屏幕空间环境遮蔽)核近距接触、远断层、纯直射光与漫游深度。[屏幕空间反射](native-quality.md#屏幕空间反射)核红色标记倒影、粗糙面、射线落空与湿地切档 | `m11g-color-1797907420411`、`m11i-contact-1797908520322`、`m11j-reflections-1797909060376`。[远景与工业实窗](native-horizon.md#屏幕空间光照回归)核逐帧开关与仪表。未验各平台显示输出及与 R7 的视觉一致性 |
 | lighting | [固定光照机位](native-quality.md#固定光照机位)核原四机位、太阳、云层、三台设备深度对照、反射开关和 72 帧转向 | `m11l-lighting-1797909791403`。历史照明近似，尚未证明运动无闪烁，室内背光面偏暗 |
 
+### Linux 迁机后复核
+
+在本树 `target/linux-r10` 下使用独立目录、stable 离线锁定构建、两项编译并发与单测试线程。以下记录只计原生逻辑、归档和回环。
+
+| 范围 | 实测结果 | 保留项 |
+| --- | --- | --- |
+| [主机重试](../../native-client/README.md#失败后重连与存档保护) | `recovery-Vh34HMWQ` 的 host_quic 5 项通过。含三种证书失败、四种拒载、身份不变、旧请求失效和双锁释放 | Windows 菜单错误呈现及成品重试 |
+| [双客户端](../../client/tests/multiplayer.rs) | `quic-WHOwhLuS` 的 multiplayer 34 项通过，含旧协议拒绝、证书失败、重连、争用及私有状态。另有 controller 5 项通过 | 4 项供水夹具与图形专项忽略，未覆盖双实窗 |
+| [区域归档](../../server/src/voxel/regions/v29.rs) | `recovery-iG3CgKXv` 的 v29 过滤组 5 项通过，含 v28 备份回退、损坏拒载和发布失败清理 | 指定 R6 停产站旧档专项忽略 |
+
 ### 仍需逐项对照
 
 已核对[双窗口救援](native-rescue.md)、[掉落物回归](native-drops.md)及[两档 Windows 成品](native-package.md)。后续要核对受伤包扎实窗、更多多人窗口同步场景、远景与持续拾取性能、画质与长帧、旧档和证书失败、工程外运行与构建发布。验收层与未列明的旧断言仍按下方完整清单执行。
