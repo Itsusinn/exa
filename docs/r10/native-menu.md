@@ -64,3 +64,19 @@ if ($LASTEXITCODE) { throw 'Window capture or cross-page review failed' }
 在本树设置可用的系统字体目录后，运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib menu:: -- --test-threads=1`。[标题测试](../../native-ui/src/menu/tests.rs)在五种尺寸和 DPI 组合、四档界面缩放、三个子页下同时核对标题和首行竖向范围，分别使用系统字体及无字体布局。640×400、2 倍 DPI 另核自定义和默认存档说明、标题间距及沙盒按钮点击。无字体分支只验布局。
 
 Linux 证据位于 `target/linux-r10`。修前 `menu-title-LCUiqroQ` 的设置标题在 1.25 倍时上缘越界 0.012497 逻辑点，`menu-title-924hPF1f` 的小窗单人标题因滚动越界 8 点，`menu-title-gt4soDpG` 的存档说明左缘越界 0.1 点。修后 `menu-title-cCHJqd3l` 菜单 12 项及全特性 UI 106 项通过，后者忽略 9 项。临时记录 `menu-probe-Rh4aWZzk` 和 `menu-probe-RQtC0dyY` 的 464 个控件矩形中，仅小窗单人页自动和 125% 两档各三个按钮位置改变。Windows GNU 交叉检查见 `menu-check-KM6Za5Cx`，仍需按上文重跑 Windows 实窗。
+
+## 独立服证书失败和菜单重试
+
+[菜单](../../native-ui/src/menu.rs)和窗口标题将已知的文件读取、DER 解析和握手证书校验错误转换为中文提示。会话仍保留原诊断，未改变 TLS 校验、信任来源或协议。匹配依赖当前错误文本，其他错误保留原提示。证书路径在多人设置中仍可编辑。
+
+用 [Vulkan 离屏配置](native-station.md#linux-仪表离屏复核)和本树空目录 `EXA_MENU_GPU_DIR`。先用 `cargo +stable build --offline --locked --jobs 2 -p exa-server --bin exa-server` 构建独立服。串行开启两次，设 `EXA_GAME_MODE=sandbox`、`EXA_SHUTDOWN_ON_STDIN_CLOSE=1`，各用新回环端口 `EXA_BIND`、独立子目录和其中的 `EXA_SAVE_PATH`，两次 `EXA_CERT_PATH` 分别指向测试根下的 `other.der`、`current.der`。首服就绪后关闭标准输入并确认保存退出。第二次就绪后将 `EXA_MENU_ADDRESS` 设为该服回环地址与端口，运行下列命令。结束后同样关闭标准输入，核对保存、正常退出及两份日志。
+
+```bash
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --lib --features offscreen offscreen::menu::certificate_retry -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[测试](../../native-desktop/src/offscreen/menu.rs)按 egui 实际文字中心虚拟按下、松开，逐次打开多人页并连接。使用同一控制器、同一身份与同一信任文件路径，检查失败后无已发布世界、待执行输入或会话来源。先缺文件，再放入无效 DER，随后使用另一台服的证书，最后换成本轮证书。仅允许一次成功登录。成功后用三次失败时的作用域分别提交过期请求，全部须拒绝。断线后回首页点击退出，验证身份锁释放和客户端没有新建本地世界。
+
+在 `target/linux-r10/vulkan-1798139600045534310` 复现缺证书诊断包含本机路径、占七行、退出按钮不可见。修后 `vulkan-1798139742456533961` 九幅 1280×800 离屏回读，三种中文警告区域分别有 1125、915、1104 个橙色像素，首页四个按钮文字完整。独立服仅一次预期的 BadSignature 握手拒绝，一次登录、一次断开并保存。另有 `menu-check-1798139735638055748` 在三组尺寸与 DPI、四档缩放下检查提示和多人按钮字框及重试点击。首版 `menu-check-1798139669687005253` 误把按钮按像素对齐后的外边界当作文字裁剪范围，已改核两个文字原始字框与实际点击结果。
+
+此处未创建系统窗口。实窗标题、系统 DPI、剪贴板和成品包仍需 Windows 验证。证书路径由启动参数提供，重试时测试在隔离目录更换文件，没有自动接受服务器提供的新证书。

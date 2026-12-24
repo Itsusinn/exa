@@ -9,6 +9,7 @@ use std::{
 };
 use wgpu::{self as w, TextureUsages as Usage};
 
+mod menu;
 mod station;
 #[path = "readback/transfer.rs"]
 mod transfer;

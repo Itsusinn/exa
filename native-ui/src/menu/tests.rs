@@ -814,3 +814,89 @@ fn real_layout_across_scales_and_small_high_dpi_viewports() {
         }
     }
 }
+
+#[test]
+fn certificate_diagnostics_are_short_and_do_not_replace_unrelated_reasons() {
+    for (reason, expected) in [
+        (
+            "read server certificate: /private/user/file.der: denied",
+            "证书读取失败，请检查路径。",
+        ),
+        (
+            "Connection failed: load server certificate: invalid peer certificate: BadEncoding",
+            "请选择有效的 DER 证书。",
+        ),
+        (
+            "the cryptographic handshake failed: error 51: invalid peer certificate: BadSignature",
+            "请核对服务器证书后重试。",
+        ),
+    ] {
+        assert!(
+            connection_feedback(reason) == expected,
+            "Wrong certificate guidance"
+        );
+    }
+    for status in [
+        "the cryptographic handshake failed: protocol version",
+        "certificate",
+        "world save failed",
+        "Connection failed: invalid socket address",
+        "Disconnected",
+    ] {
+        assert_eq!(connection_feedback(status), status);
+    }
+}
+
+#[test]
+fn home_shows_certificate_error_and_retry_together() {
+    let mut d = Driver::new();
+    for (size, dpi) in [([1280, 800], 1.25), ([961, 601], 1.5), ([640, 400], 2.)] {
+        d.pixels = size;
+        d.dpi = dpi;
+        for scale in [
+            UiScale::Auto,
+            UiScale::Percent100,
+            UiScale::Percent110,
+            UiScale::Percent125,
+        ] {
+            d.menu.settings.scale = scale;
+            d.menu.change(Panel::Busy);
+            let frame = d.controller.frame();
+            d.menu.sync(&Frame {
+                status: "read server certificate: /long/path/to/missing.der",
+                ..frame
+            });
+            d.menu.navigation.target = Some(1);
+            d.idle();
+            d.idle();
+            let mut warning = None;
+            let mut retry = None;
+            assert_eq!(
+                d.inspect(vec![], |shapes| {
+                    for s in shapes {
+                        let egui::Shape::Text(t) = &s.shape else {
+                            continue;
+                        };
+                        let bounds = (t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect);
+                        match t.galley.text() {
+                            "证书读取失败，请检查路径。" => warning = Some(bounds),
+                            "多人游戏" => retry = Some(bounds),
+                            _ => {}
+                        }
+                    }
+                }),
+                None
+            );
+            let (text, clip) = warning.expect("Missing certificate warning");
+            let (retry, button_clip) = retry.expect("Missing retry text");
+            assert!(
+                clip.contains_rect(text)
+                    && text.bottom() <= retry.top()
+                    && button_clip.contains_rect(retry),
+                "Warning {text:?} or retry {retry:?} clipped at {size:?} {scale:?}"
+            );
+            assert_eq!(d.click_at(retry.center()), None);
+            assert_eq!(d.menu.panel(), Panel::Multiplayer);
+        }
+    }
+}

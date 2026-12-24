@@ -389,6 +389,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | [仪表遮挡与距离](native-station.md#linux-仪表离屏复核) | `vulkan-1798139381336165457` 复用失败轮隔离副本，五机位十表盘、前景遮挡和七次距离采样，34 幅 Vulkan 回读通过 | 固定光照，距离用 18° 测试视野。Windows 新建站、投产和成品重开待验 |
 | [仪表距离](../../native-renderer/README.md#仪表距离与显隐) | `meter-regress-tfc53xQ7` 核整块仪表按 13／15 米进出、状态更新、同号重装与换源。渲染 115 项、界面 107 项通过 | Windows GNU 交叉检查通过，另有单罐离屏距离复核，未验实窗边界或全部设备的逐件像素 |
 | [菜单文字裁剪](native-menu.md#菜单文字裁剪回归) | `menu-title-cCHJqd3l` 核三个子页的完整标题、首行及小窗沙盒点击，菜单 12 项通过 | 桌面驱动只做交叉检查，实窗待重跑 |
+| [菜单证书重试](native-menu.md#独立服证书失败和菜单重试) | `vulkan-1798139742456533961` 独立进程服务端，三次登录拒绝、正确证书重试、三次过期请求拒绝，九图回读及退出通过 | 虚拟指针、离屏，Windows 标题、实窗与发布包待验 |
 | [主机重试](../../native-client/README.md#失败后重连与存档保护) | `recovery-Vh34HMWQ` 的 host_quic 5 项通过。含三种证书失败、四种拒载、身份不变、旧请求失效和双锁释放 | Windows 菜单错误呈现及成品重试 |
 | [双客户端](../../client/tests/multiplayer.rs) | `quic-WHOwhLuS` 的 multiplayer 34 项通过，含旧协议拒绝、证书失败、重连、争用及私有状态。另有 controller 5 项通过 | 4 项供水夹具与图形专项忽略，未覆盖双实窗 |
 | [区域归档](../../server/src/voxel/regions/v29.rs) | `recovery-iG3CgKXv` 的 v29 过滤组 5 项通过，含 v28 备份回退、损坏拒载和发布失败清理 | 指定 R6 停产站旧档专项忽略 |

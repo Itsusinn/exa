@@ -48,6 +48,23 @@ enum Click {
     Retry,
 }
 
+/// Keep paths and TLS diagnostics in the session. Use the same brief
+/// guidance in the menu and the desktop title without affecting retries.
+pub fn connection_feedback(status: &str) -> &str {
+    let reason = status.strip_prefix("Connection failed: ").unwrap_or(status);
+    if reason.starts_with("read server certificate:") {
+        "证书读取失败，请检查路径。"
+    } else if reason.starts_with("load server certificate:") {
+        "请选择有效的 DER 证书。"
+    } else if reason.starts_with("the cryptographic handshake failed:")
+        && (reason.contains("invalid peer certificate") || reason.contains("UnknownIssuer"))
+    {
+        "请核对服务器证书后重试。"
+    } else {
+        status
+    }
+}
+
 pub struct Menu {
     startup: Startup,
     name: String,
@@ -128,9 +145,10 @@ impl Menu {
             Flow::Home if previous != Flow::Home || self.page == Panel::Busy => {
                 self.change(Panel::Home);
                 if frame.local_error || !self.cancelled {
-                    self.feedback = match frame.status.strip_prefix("Connection failed: ") {
+                    let status = connection_feedback(frame.status);
+                    self.feedback = match status.strip_prefix("Connection failed: ") {
                         Some(reason) => format!("连接失败。{reason}"),
-                        None => frame.status.to_owned(),
+                        None => status.to_owned(),
                     };
                 }
                 self.cancelled = false;

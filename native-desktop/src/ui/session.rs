@@ -123,7 +123,8 @@ impl Status {
             Flow::World if capture == Capture::Captured => "Tab 背包 · Esc 游戏菜单",
             Flow::World => "左击画面控制视角 · Tab 背包",
         };
-        let next = format!("exa · {hint}  {}  {}", f.status, self.notice);
+        let status = exa_native_ui::menu::connection_feedback(f.status);
+        let next = format!("exa · {hint}  {status}  {}", self.notice);
         if next != self.title {
             window.set_title(&next);
             self.title = next;
