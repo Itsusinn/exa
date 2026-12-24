@@ -18,6 +18,8 @@ use std::{
 
 mod ecology;
 mod spawn;
+mod structures;
+mod visit;
 
 type Buffer = Rc<[Packed]>;
 

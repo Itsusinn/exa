@@ -234,3 +234,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::
 Linux `1798131495999610924` 回环 40.21 秒。草原、森林、针叶林、荒漠、湿地、雪地、冻湖和洞穴每站至少再更新 75 次。每次最多尝试两次上传。到站后从当前世界同步重算 392 段，对比驻留网格全部打包顶点、固体与水面分界以及植被锚点，覆盖 15 种生态方块和水。另核湖面结冰、洞穴 3×3×4 净空及上下岩层。原身份重开，飞行关闭，洞穴位置、392 段数据和网格复核通过。
 
 独立停服读档 6.64 秒，按出生点和八站的邻域并集逐格核对 357 列、2856 段，保留出生补给、空背包。前后清单一致。日志在 `target/linux-r10/ecology-1798131495999610924`。本项验证控制器和 CPU 数据，未验八个视角的 GPU 输出。
+
+## 村庄与城堡
+
+[原生路线](../../native-renderer/src/terrain/recovery/structures.rs) 采用 [R7 建筑测试](../../godot/tests/structures.gd) 和 [原生成器](../../server/src/voxel/structures.rs) 的四处坐标。站点清单散列见 `target/linux-r10/sites-1798131448190870647/sha256`。沿用上节独占和新号要求，首项精确通过并确认停服、双锁释放后，才用同号执行第二项。
+
+```bash
+export EXA_TERRAIN_RUN=$(date +%s%N)
+cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --lib terrain::recovery::structures::settlements -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::tests::horizon::audit_settlements -- --ignored --exact --nocapture --test-threads=1
+```
+
+Linux `1798131662863355078` 回环 41.56 秒。沿正负 X 的城堡和村庄依次检查 392 段近景、中心段非空实体网格，使用虚拟鼠标和 E 瞄准并打开城堡工具箱，读取一件带实例的撬棍。在负 X 村庄用左键拆墙，核对物品类型与数量、重开后墙洞和背包。在正 X 村庄通过原生物品栏的快速转移逐次拿走三个物品栈，再次重开确认空箱、原工具身份和耐久 15。两次均核身份、会话更换和停服清理。
+
+独立复读 6.23 秒。按种子和八处邻域还原 331 列，独立应用一格拆墙和三次取物，核对全部 2648 段、27 个容器及完整背包。清单与散列前后一致。日志在 `target/linux-r10/structures-1798131662863355078`。未测 egui 点击命中、GPU 截图与窗口时序。

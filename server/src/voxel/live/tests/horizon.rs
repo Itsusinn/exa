@@ -53,6 +53,11 @@ fn terrain(
     centers: &[[i32; 2]],
     count: usize,
 ) -> Result<()> {
+    generate(&mut expected, centers)?;
+    compare(w, &expected, centers, count)
+}
+
+fn generate(expected: &mut VoxelWorld, centers: &[[i32; 2]]) -> Result<()> {
     for &[x, z] in centers {
         for dx in -3..=3 {
             for dz in -3..=3 {
@@ -60,6 +65,15 @@ fn terrain(
             }
         }
     }
+    Ok(())
+}
+
+fn compare(
+    w: &VoxelWorld,
+    expected: &VoxelWorld,
+    centers: &[[i32; 2]],
+    count: usize,
+) -> Result<()> {
     let columns = w.terrain.columns();
     let planned = expected.terrain.columns();
     eprintln!(
@@ -176,5 +190,81 @@ fn audit_biomes() -> Result<()> {
         ];
         // Grassland and forest share six rows, as do desert and snow.
         terrain(w, expected, &centers, 9 * 49 - 2 * 42)
+    })
+}
+
+#[test]
+#[ignore = "Read the stopped EXA_TERRAIN_RUN after visiting the castles and villages"]
+fn audit_settlements() -> Result<()> {
+    use exa_protocol::{InventoryEntry, AIR, CROWBAR};
+    audit(|w, body, bag| {
+        ensure!(
+            body.grounded
+                && body
+                    .position
+                    .into_iter()
+                    .zip([945.5, 36., -1458.5])
+                    .all(|(a, b)| (a - b).abs() < 0.1)
+        );
+        let mut expected = VoxelWorld::new(12345)?;
+        ensure!(w.items == expected.items);
+        let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
+        let centers = [
+            spawn,
+            [4, -33],
+            [-22, 10],
+            [56, -89],
+            [-36, 58],
+            [2, -35],
+            [-33, 60],
+            [59, -92],
+        ];
+        generate(&mut expected, &centers)?;
+        let wall = [-528, 39, 975];
+        let block = expected.terrain.get(wall);
+        ensure!(block != AIR);
+        let item_id = expected
+            .registry
+            .block_item_id(block)
+            .context("Missing wall item")?
+            .to_owned();
+        expected.terrain.set(wall, AIR);
+        let mut inventory = PlayerInventory::default();
+        inventory.slots[0] = Some(InventoryEntry {
+            item_id,
+            quantity: 1,
+            instance: None,
+        });
+        let chest = expected
+            .containers
+            .get_mut(&[945, 36, -1461])
+            .context("No pantry")?;
+        let stacks = chest.items.len();
+        ensure!(
+            stacks > 0
+                && chest.items[0].item_id == CROWBAR
+                && chest.items[0].instance.is_some_and(|i| i.durability == 15)
+        );
+        for entry in chest.items.drain(..) {
+            let limit = expected.registry.stack_limit(&entry.item_id);
+            ensure!(
+                exa_simulation::inventory::insert(limit, &mut inventory.slots, &entry)
+                    == entry.quantity
+            );
+            chest.revision += 1;
+        }
+        ensure!(
+            bag == inventory,
+            "Wrong items or tool identity after withdrawal"
+        );
+        ensure!(
+            w.containers == expected.containers,
+            "Unexpected container change"
+        );
+        eprintln!(
+            "Verified one mined wall, {stacks} stacks and {} containers",
+            w.containers.len()
+        );
+        compare(w, &expected, &centers, 331)
     })
 }
