@@ -311,7 +311,7 @@ V9 默认开启。林下和洞内用附近已知地表估计天光遮挡，叠�
 
 **R7 从采集到驾驶**　使用空的隔离目录，给独立服务端设置 `EXA_GAME_MODE=survival`、独立的 `EXA_BIND` 回环地址及 `EXA_SAVE_PATH`、`EXA_CERT_PATH`。启动服务端后，客户端将 `EXA_TEST_ADDRESS` 设为同一地址，沿用该证书路径，另设隔离的 `EXA_IDENTITY_PATH` 和 `EXA_SETTINGS_PATH`。安装 Debug 扩展并导入工程后运行 `godot --headless --path godot --audio-driver Dummy --max-fps 60 --script res://tests/survival_drive.gd`。脚本用虚拟输入从默认种子出生点走到松树和铁矿，开挖试车通道，制作并装配脚踏车，核对服务端驾驶确认。检查退出码 0、日志无脚本错误且包含 `R7_SURVIVAL_DRIVE_RESULT=PASS`。每次复跑都用新世界，结束后关闭独立服。
 
-**R10 渲染实验**　游玩仍用 Godot（Forward+ 与 SDFGI）。独立 Rust + wgpu 原型只用于回放对照。选型依据和已知风险见[技术决策](docs/r10/decision.md)，复跑见[分层验收](docs/r10/acceptance.md)。
+**R10 原生客户端迁移**　正式游玩仍使用 Godot（Forward+ 与 SDFGI）。[Windows 原生开发入口](native-desktop/README.md)和[独立测试包](docs/r10/windows.md)已能进入漫游、单人和多人游戏。验证旧档时请先备份并使用隔离副本。迁移范围、实测记录与未完成项目见 [R7 行为验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)。早期 R6 对照实验见[技术决策](docs/r10/decision.md)及[分层验收](docs/r10/acceptance.md)。
 
 **R6 生存供电与供水**　在仓库根目录串行运行以下三项，逐条确认退出码和实际执行数。依次检查[设备配方与练级](server/tests/recipe_progression/industry.rs)、[旧档升级与坏档保护](server/src/voxel/survival/utility_tests.rs)、[真实 QUIC 操作与争用](client/tests/multiplayer/utility.rs)。
 
