@@ -941,3 +941,43 @@ fn utility_rows_fit_between_feedback_sight_and_held_item_and_expire() {
     d.idle();
     assert!(!d.labels.contains("近区"), "Network hint remained visible");
 }
+
+#[test]
+fn hotbar_and_caption_use_the_same_local_name_until_the_caption_expires() {
+    let mut d = Driver::new();
+    let _ = theme::fonts::install_windows(&d.ctx);
+    for (id, expected) in [
+        ("exa:vehicle/frame", "车架"),
+        ("exa:vehicle/axle", "轮轴"),
+        ("exa:vehicle/seat", "驾驶座"),
+        ("exa:vehicle/engine", "动力机"),
+        ("exa:vehicle/cargo_box", "货箱"),
+        ("exa:pump", "泵"),
+        ("exa:utility/generator", "燃料发电机"),
+        ("exa:utility/cable", "电缆"),
+        ("exa:utility/intake", "取水机"),
+        ("exa:utility/purifier", "净水器"),
+        ("exa:field_supplies", "野外补给"),
+        ("exa:supplies", "补给品"),
+        ("legacy:Field supplies", "Field supplies"),
+    ] {
+        d.world.inventory.slots[0] = Some(InventoryEntry {
+            item_id: id.to_owned(),
+            quantity: 2,
+            instance: None,
+        });
+        d.idle();
+        let visible = |s: &str| s == expected;
+        let caption = format!("{expected}  ·  ×2");
+        assert!(
+            d.labels.lines().any(visible),
+            "Missing hotbar label for {id}"
+        );
+        assert!(d.labels.contains(&caption), "Missing caption for {id}");
+        assert!(!d.labels.contains("U 进食") && !d.labels.contains("耐久"));
+        d.time += 2.;
+        d.idle();
+        assert!(d.labels.lines().any(visible));
+        assert!(!d.labels.contains(&caption));
+    }
+}

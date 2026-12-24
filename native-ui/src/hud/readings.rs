@@ -14,16 +14,7 @@ use exa_protocol::{
 pub(super) fn stack<'a>(f: &Frame<'a>, slot: u8) -> Option<Stack<'a>> {
     let m = f.world;
     let entry = m.inventory.slots.get(usize::from(slot))?.as_ref()?;
-    let definition = m.item_registry.as_ref().and_then(|r| r.get(&entry.item_id));
-    let total = |value: u32| u64::from(value) * u64::from(entry.quantity);
-    Some(Stack {
-        entry,
-        name: m.item_label(&entry.item_id),
-        definition,
-        limit: definition.map_or(exa_protocol::ITEM_STACK_LIMIT, |d| d.stack_limit),
-        mass_g: definition.and_then(|d| d.mass_g).map(total),
-        volume_ml: definition.and_then(|d| d.volume_ml).map(total),
-    })
+    Some(Stack::from_entry(m, entry))
 }
 
 #[derive(Default)]

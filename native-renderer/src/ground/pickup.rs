@@ -31,7 +31,7 @@ impl Ground {
                     epoch: self.epoch,
                     instance: row.into(),
                     item_id: row.item_id.clone(),
-                    label: m.item_label(&row.item_id).to_owned(),
+                    label: exa_native_client::item_name(m, &row.item_id).to_owned(),
                 });
             }
         }

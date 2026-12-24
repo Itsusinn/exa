@@ -15,7 +15,7 @@ mod tests;
 mod vehicle;
 
 /// Never cache server strings, scale settings or per-slot screen positions.
-fn draw(p: &Painter, rect: Rect, id: &str, dim: bool) {
+pub(super) fn draw(p: &Painter, rect: Rect, id: &str, dim: bool) {
     let clip = rect.intersect(p.clip_rect());
     if !clip.is_positive() || !rect.is_finite() {
         return;
@@ -170,7 +170,7 @@ impl Cell<'_> {
             (count(s.entry.quantity), tint)
         };
         reading(p, layout.value, &value, color);
-        label(p, layout.name, s.name, tint, 14.);
+        label(p, layout.name, &s.name, tint, 14.);
     }
 }
 
@@ -198,7 +198,7 @@ pub(super) fn badge(p: &Painter, area: Rect, pos: egui::Pos2, s: &Stack<'_>, qua
     let mut text = inner;
     text.min.x += side + 2.;
     text.max.y = rect.center().y;
-    label(&p, text, s.name, PAPER, 15.);
+    label(&p, text, &s.name, PAPER, 15.);
     let (value, tint) = if s.entry.instance.is_some() {
         (detail(s), condition(s))
     } else {

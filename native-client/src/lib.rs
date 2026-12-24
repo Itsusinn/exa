@@ -9,6 +9,7 @@ pub mod terrain;
 pub mod weather;
 
 pub use controller::Controller;
+pub use exa_client::presentation::{item_category, item_name};
 pub use host::{
     crafting, design, industry, inspection, inventory, utility, Command, CommandError, Destination,
     Flow, Frame, Host, Scope,

@@ -1,6 +1,7 @@
 //! Show the available action or blocker on the single HUD line. Fall back to the normal crosshair outside industrial interactions.
 use super::{industry, Build, Controller, Kind, Panel, Scope};
 use crate::hud;
+use exa_native_client::item_name;
 use exa_native_client::{
     industry::{Operation, Route},
     input::Capture,
@@ -133,7 +134,7 @@ fn placement(b: &Build<'_>, game: &Controller) -> Option<(String, bool)> {
     let world = game.frame().world;
     let inspect = b
         .target
-        .map(|d| format!("E 查看{} #{}", world.item_label(d.kind.item_id()), d.id));
+        .map(|d| format!("E 查看{} #{}", item_name(world, d.kind.item_id()), d.id));
     let Some(kind) = b.selected else {
         return inspect.map(|text| (text, false));
     };
@@ -142,7 +143,7 @@ fn placement(b: &Build<'_>, game: &Controller) -> Option<(String, bool)> {
     if let Some(p) = &b.preview {
         invalid = p.blocked.is_some();
         let action = p.blocked.unwrap_or("右键建造");
-        parts.push(format!("{} · {action}", world.item_label(kind.item_id())));
+        parts.push(format!("{} · {action}", item_name(world, kind.item_id())));
     }
     if let Some(target) = inspect {
         parts.push(target);

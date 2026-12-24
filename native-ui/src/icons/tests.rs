@@ -112,7 +112,7 @@ fn stack<'a>(entry: &'a InventoryEntry, definition: Option<&'a ItemDefinition>) 
     Stack {
         entry,
         definition,
-        name: "同名物品",
+        name: "同名物品".into(),
         limit: 64,
         mass_g: None,
         volume_ml: None,
@@ -224,7 +224,7 @@ fn same_name_cells_keep_distinct_meshes_and_readable_numbers() {
         }
         assert_eq!(icons.len(), 2);
         assert_ne!(icons[0], icons[1]);
-        assert_eq!(labels, ["01", "60/60", tool.name, "01", "999+", old.name]);
+        assert_eq!(labels, ["01", "60/60", &tool.name, "01", "999+", &old.name]);
     }
 }
 

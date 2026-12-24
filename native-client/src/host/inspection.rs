@@ -211,7 +211,7 @@ impl Host {
                 view,
                 edit: state.edit,
             },
-            name: m.item_label(device.kind.item_id()),
+            name: crate::item_name(m, device.kind.item_id()),
             device,
             supporting_pipe: device.kind == Kind::PipeRack
                 && m.terrain

@@ -2,6 +2,7 @@
 //! Begin once per frame. Repeat show in the HUD area and dispatch only after finish.
 use crate::theme;
 use egui::{Context, RawInput, Rect, Ui};
+use exa_native_client::item_name;
 use exa_native_client::{
     audio::Cue,
     controller::{self, Intent},
@@ -184,7 +185,7 @@ impl Specs {
             .and_then(|b| Selection::from_build(b, f.rotation));
         let title = selected
             .as_ref()
-            .map_or("", |s| f.world.item_label(s.kind.item_id()));
+            .map_or("", |s| item_name(f.world, s.kind.item_id()));
         let close = !self.prepare(selected, raw);
         Pass {
             page: self,

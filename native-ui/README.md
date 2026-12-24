@@ -467,3 +467,19 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 格子和拖动标记按当前字体排版单行名称。若实际行高超出名称区，按高度比例缩小再核对，至多调整两次。保持原图标、数字、耐久条和交互区，过长名称仍可省略。使用系统中文字体运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --features gpu --lib icons::tests::same_name_cells_keep_distinct_meshes_and_readable_numbers -- --exact --test-threads=1`，核对 0.8、1、1.1、1.25、1.5 和 2 倍的同名物品、读数和图标。
 
 `target/linux-r10/menu-full-1798139784947277578` 的 Noto Sans CJK 字体在 1 倍下行高 20 点，原有 17.55 点可用高度不足。修后 `menu-full-1798139858394558815` 的界面普通测试 110 项通过、20 项忽略，另核无系统字体菜单 14 项和主机回环 5 项。该轮只核字框和网格，尚需实窗复测。
+
+## 物品名称和分类
+
+对照 R7 的 `godot/tests/hud.gd` 第 32–102、225–266 行及后续旧物品与大堆叠断言。原生显示按稳定 ID 在内嵌目录取名称和分类，两个旧补给 ID 分别显示“野外补给”和“补给品”。未知 ID 用服务端名称或原键，旧名去掉一次 `legacy:` 前缀，格子内换行与制表符转为空格。详情增加分类与图标。数量、重量、体积、用途和耐久仍取当前会话，服务器日志匹配仍用原名。
+
+使用本树新建的 `target/linux-r10/<编号>` 作为 `EXA_HOST_TEST_DIR`，每轮换目录。设置 `SystemRoot/Fonts` 下的系统中文字体。离屏专项另设 `EXA_R10_ADAPTER` 为已核实的空闲 Vulkan 硬件全名，前后核对设备与驱动状态，设备丢失或复位即停。仅用虚拟输入。
+
+```bash
+cargo +stable test --offline --locked --jobs 2 -p exa-client -p exa-native-client -p exa-native-renderer -p exa-native-ui --lib --features exa-native-renderer/gpu,exa-native-ui/gpu -- --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib painter::hardware::catalog::inventory_sheet -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib inventory::tests::online::survival_pointer_transfer_and_publication -- --ignored --exact --nocapture --test-threads=1
+```
+
+- `catalog-1798140264512518497` 四库分别通过 122、130、116、112 项。改名目录覆盖 31 方块、16 设备、3 工具、13 补给。核对五种车件、泵和四种公用设备、快捷栏提示淡出、部分计量、999 件容器、原名回执和翻译回执拒绝。
+- `vulkan-1798140345705699713/catalog` 使用 RADV 集显和 Noto Sans CJK，六档各画 63 个已知格和一个同名旧轮轴，交替使用 RGBA 和 BGRA sRGB。逐图 64 种不同图标，192 个文字区均有像素，未发生字形缺失或省略。0.8 倍下图标、格号、数量或耐久、名称各区最少 108、19、36、45 个前景像素。人工复看 1.25 倍图。只核格子，未验 Windows 原生字体、实窗缩放或独显专项。
+- `inventory-1798140359921377435` 生存回环用虚拟键鼠拆并绷带、饮水、存入撬棍并拖回第 13 格，保留实例和耐久。桌面普通测试及 Windows GNU 交叉检查见 `desktop-check-1798140361416009958`。完整布局矩阵和实窗操作仍待验。

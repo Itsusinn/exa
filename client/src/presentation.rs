@@ -8,6 +8,23 @@ pub use exa_simulation::equipment::{
 };
 pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 
+/// Local captions are keyed by stable IDs. Keep server names for receipt matching
+/// and server definitions for quantities, effects, durability and measurements.
+pub fn item_name<'a>(model: &'a Client3d, id: &'a str) -> &'a str {
+    match id {
+        FIELD_SUPPLIES => "野外补给",
+        "exa:supplies" => "补给品",
+        _ => exa_server::items::registry()
+            .ok()
+            .and_then(|r| r.get(id))
+            .map_or_else(|| model.item_label(id), |d| d.name.as_str()),
+    }
+}
+
+pub fn item_category(id: &str) -> Option<&'static ItemKind> {
+    exa_server::items::registry().ok()?.get(id).map(|d| &d.kind)
+}
+
 pub mod near;
 pub mod weather;
 pub mod wiring;

@@ -136,7 +136,7 @@ impl<'a> Inventory<'a> {
             m.item_registry
                 .as_ref()
                 .and_then(|r| r.block_item_id(m.terrain.get(p)))
-                .map_or("容器", |id| m.item_label(id)),
+                .map_or("容器", |id| crate::item_name(m, id)),
         )
     }
 

@@ -59,7 +59,7 @@ pub(super) fn panel(
             for (i, item) in slots.iter().enumerate() {
                 let label = item.as_ref().map_or_else(
                     || "空".to_string(),
-                    |e| format!("{} × {}", model.item_label(&e.item_id), e.quantity),
+                    |e| format!("{} × {}", crate::item_name(model, &e.item_id), e.quantity),
                 );
                 buttons.push((
                     format!("货箱 {} · {label}", i + 1),
@@ -130,7 +130,7 @@ pub(super) fn panel(
                 format!(
                     "{verb}{name} · 背包 {} {}",
                     source + 1,
-                    model.item_label(&e.item_id)
+                    crate::item_name(model, &e.item_id)
                 ),
                 send(op),
             ));
@@ -143,7 +143,7 @@ pub(super) fn panel(
         text += "\n维修缺少 ";
         text += &missing
             .into_iter()
-            .map(|id| model.item_label(id))
+            .map(|id| crate::item_name(model, id))
             .collect::<Vec<_>>()
             .join("、");
     }
@@ -159,7 +159,7 @@ pub(super) fn panel(
                 format!(
                     "加燃料 · 背包 {} {}",
                     source + 1,
-                    model.item_label(&e.item_id)
+                    crate::item_name(model, &e.item_id)
                 ),
                 send(Op::LoadFuel { source }),
             ));
@@ -191,7 +191,11 @@ fn transfer(
     text += &format!("\n货箱 {}  ·  ", cargo_slot + 1);
     buttons.push(("返回货箱".into(), Action::Open(Tab::Cargo)));
     if let Some(entry) = current {
-        text += &format!("{} × {}", model.item_label(&entry.item_id), entry.quantity);
+        text += &format!(
+            "{} × {}",
+            crate::item_name(model, &entry.item_id),
+            entry.quantity
+        );
         for quantity in amounts(entry.quantity) {
             buttons.push((
                 format!("取出 × {quantity}"),
@@ -216,7 +220,7 @@ fn transfer(
                 format!(
                     "存入 · 背包 {} {} × {quantity}",
                     from + 1,
-                    model.item_label(&e.item_id)
+                    crate::item_name(model, &e.item_id)
                 ),
                 send(Op::Deposit {
                     cargo_slot,

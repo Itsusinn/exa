@@ -19,8 +19,21 @@ pub(super) enum Filter {
 }
 
 impl Filter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Block => "方块",
+            Self::Equipment => "设备",
+            Self::Tool => "工具",
+            Self::Supply => "补给",
+            Self::Stackable => "可堆叠",
+            Self::Other => "其他",
+            Self::Unknown => "数据不全",
+        }
+    }
+
     fn category(s: &Stack<'_>) -> Self {
-        match s.definition.map(|d| &d.kind) {
+        match exa_native_client::item_category(&s.entry.item_id) {
             Some(ItemKind::Block(_)) => Self::Block,
             Some(ItemKind::Equipment(_)) => Self::Equipment,
             Some(ItemKind::Tool) => Self::Tool,
@@ -184,22 +197,15 @@ impl<'a> Pass<'a> {
         }
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(MUTED, "高亮");
-            for (filter, label) in [
-                (All, "全部"),
-                (Block, "方块"),
-                (Equipment, "设备"),
-                (Tool, "工具"),
-                (Supply, "补给"),
-                (Stackable, "可堆叠"),
-                (Other, "其他"),
-                (Unknown, "数据不全"),
+            for filter in [
+                All, Block, Equipment, Tool, Supply, Stackable, Other, Unknown,
             ] {
                 if filter == Other && !other || filter == Unknown && !unknown {
                     continue;
                 }
                 self.button(
                     ui,
-                    label,
+                    filter.label(),
                     Control::Filter(filter),
                     Some(Choice::Filter(filter)),
                     self.state.filter == filter,
@@ -322,27 +328,9 @@ impl<'a> Pass<'a> {
     }
 
     fn details(&mut self, ui: &mut Ui, slot: Slot) {
-        let section = match slot {
-            Slot::Player(i) if i < HOTBAR_SLOTS as u8 => "快捷栏",
-            Slot::Player(_) => "背包",
-            Slot::Chest(_) => "容器",
-        };
-        ui.colored_label(ACCENT, format!("{section}  {:02}", number(slot)));
-        let Some(s) = self.stack(slot) else {
-            ui.label("空位");
-            return;
-        };
-        ui.label(RichText::new(s.name).font(display(20.)));
-        let limit = if matches!(slot, Slot::Chest(_)) {
-            format!(
-                "库存 / 单次可取    {} / {}",
-                s.entry.quantity,
-                s.limit.min(s.entry.quantity)
-            )
-        } else {
-            format!("数量 / 上限    {} / {}", s.entry.quantity, s.limit)
-        };
-        ui.label(limit);
+        let stack = self.stack(slot);
+        summary(ui, slot, stack.as_ref());
+        let Some(s) = stack else { return };
         if let Some(items) = &self.items {
             if let Some(held) = items.held() {
                 let clear = items.clear_selection();
@@ -389,3 +377,39 @@ impl<'a> Pass<'a> {
         }
     }
 }
+
+fn summary(ui: &mut Ui, slot: Slot, stack: Option<&Stack<'_>>) {
+    let section = match slot {
+        Slot::Player(i) if i < HOTBAR_SLOTS as u8 => "快捷栏",
+        Slot::Player(_) => "背包",
+        Slot::Chest(_) => "容器",
+    };
+    let mut origin = format!("{section}  {:02}", number(slot));
+    if let Some(s) = stack {
+        origin.push_str("  ·  ");
+        origin.push_str(Filter::category(s).label());
+    }
+    ui.colored_label(ACCENT, origin);
+    let Some(s) = stack else {
+        ui.label("空位");
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+        icons::draw(ui.painter(), rect, &s.entry.item_id, false);
+        ui.label(RichText::new(s.name.as_ref()).font(display(20.)));
+    });
+    let limit = if matches!(slot, Slot::Chest(_)) {
+        format!(
+            "库存 / 单次可取    {} / {}",
+            s.entry.quantity,
+            s.limit.min(s.entry.quantity)
+        )
+    } else {
+        format!("数量 / 上限    {} / {}", s.entry.quantity, s.limit)
+    };
+    ui.label(limit);
+}
+
+#[cfg(test)]
+mod tests;

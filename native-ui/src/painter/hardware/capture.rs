@@ -25,6 +25,26 @@ impl Probe {
             .unwrap()
             .join("target")
             .join(format!("m5b-{}", stamp.as_nanos()));
+        Self::hardware(out, NAME, true).await
+    }
+
+    pub async fn catalog() -> Result<Self> {
+        let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target")
+            .canonicalize()?;
+        let root =
+            PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").context("Missing test directory")?)
+                .canonicalize()?;
+        ensure!(root.starts_with(&target) && root != target);
+        Self::hardware(
+            root.join("catalog"),
+            &std::env::var("EXA_R10_ADAPTER")?,
+            false,
+        )
+        .await
+    }
+
+    async fn hardware(out: PathBuf, name: &str, require_radeon: bool) -> Result<Self> {
         fs::create_dir(&out)?;
         eprintln!("evidence directory {}", out.display());
         let instance = w::Instance::new(w::InstanceDescriptor {
@@ -38,11 +58,15 @@ impl Probe {
             .find(|adapter| {
                 let i = adapter.get_info();
                 i.backend == w::Backend::Vulkan
-                    && i.device_type == w::DeviceType::DiscreteGpu
-                    && i.vendor == 0x1002
-                    && i.name == NAME
+                    && i.name == name
+                    && matches!(
+                        i.device_type,
+                        w::DeviceType::DiscreteGpu | w::DeviceType::IntegratedGpu
+                    )
+                    && (!require_radeon
+                        || (i.device_type == w::DeviceType::DiscreteGpu && i.vendor == 0x1002))
             })
-            .context("requested Vulkan discrete GPU unavailable, GPU unverified")?;
+            .context("requested Vulkan hardware unavailable, GPU unverified")?;
         eprintln!("{:?}", adapter.get_info());
         let (device, queue) = adapter.request_device(&Default::default()).await?;
         let (tx, errors) = mpsc::channel();

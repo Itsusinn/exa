@@ -34,7 +34,7 @@ pub struct Target {
 #[derive(Debug)]
 pub struct Recipe {
     pub id: String,
-    /// Keep output counts, tool creation, dismantle or repair targets and restoration amounts. Use current world.item_label names.
+    /// Keep output counts, tool creation, dismantle or repair targets and restoration amounts. Use local captions for item IDs.
     pub operation: RecipeOperation,
     pub skill: Skill,
     pub current_level: u8,
@@ -155,7 +155,7 @@ pub(super) fn build(s: &Session, c: &Controls) -> Result<Catalog, String> {
                     });
                 }
                 let reason = if targets.is_empty() {
-                    let name = s.model.item_label(target);
+                    let name = crate::item_name(&s.model, target);
                     Some(
                         if matches!(definition.operation, RecipeOperation::Repair { .. }) {
                             format!("随身背包缺少修理目标「{name}」。")

@@ -170,7 +170,7 @@ fn offers(model: &Model, panel: &Quote, choices: &mut Choices) -> String {
     let expected_inventory_revision = model.inventory.revision;
     let mut text = format!("{}  ·  委托 #{}", faction(panel.faction), serial);
     if let Ok((ledger, actor)) = panel.preview_at(panel.tick) {
-        let label = |id| model.item_label(id);
+        let label = |id| crate::item_name(model, id);
         if let Some(deal) = ledger.terms() {
             let cost = deal.player_pays;
             let reward = deal.player_receives;

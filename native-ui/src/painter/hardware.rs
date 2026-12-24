@@ -1,4 +1,5 @@
 mod capture;
+mod catalog;
 
 use super::Painter;
 use crate::{theme, Menu};

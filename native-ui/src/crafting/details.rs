@@ -4,6 +4,7 @@ use super::{
 use crate::theme::{self, ACCENT, DANGER, GOOD, MUTED, PAPER};
 use egui::{ProgressBar, RichText, Ui};
 use exa_native_client::crafting::{Item, Training};
+use exa_native_client::item_name;
 use exa_protocol::{
     CraftView, EXPERIENCE_THRESHOLDS, HOTBAR_SLOTS, MAX_EXPERIENCE, TICKS_PER_SECOND,
 };
@@ -22,7 +23,7 @@ fn instance(f: &Frame<'_>, item: &Item) -> String {
     let mut text = format!(
         "{}　{} ×{}",
         slot(item.slot),
-        f.world.item_label(&e.item_id),
+        item_name(f.world, &e.item_id),
         e.quantity
     );
     if let Some(tool) = e.instance {
@@ -53,10 +54,10 @@ pub(super) fn identify_target(response: egui::Response, uuid: [u8; 16]) {
 fn product(f: &Frame<'_>, output: &RecipeOutput) -> String {
     match output {
         RecipeOutput::Ordinary(item) => {
-            format!("{} ×{}", f.world.item_label(&item.item_id), item.quantity)
+            format!("{} ×{}", item_name(f.world, &item.item_id), item.quantity)
         }
         RecipeOutput::NewTool { item_id } => {
-            format!("{} ×1（新工具）", f.world.item_label(item_id))
+            format!("{} ×1（新工具）", item_name(f.world, item_id))
         }
     }
 }
@@ -68,12 +69,12 @@ pub(super) fn title(f: &Frame<'_>, r: &Recipe) -> String {
                 .first()
                 .map_or_else(|| r.id.clone(), |o| product(f, o));
             if let [one] = r.materials.as_slice() {
-                label.push_str(&format!("  ·  {}", f.world.item_label(&one.item_id)));
+                label.push_str(&format!("  ·  {}", item_name(f.world, &one.item_id)));
             }
             label
         }
         RecipeOperation::Dismantle { target, .. } => {
-            format!("拆解 {} ×1", f.world.item_label(target))
+            format!("拆解 {} ×1", item_name(f.world, target))
         }
         RecipeOperation::Repair { target, restore } => {
             let kind = if r.id.ends_with("_small") {
@@ -83,7 +84,7 @@ pub(super) fn title(f: &Frame<'_>, r: &Recipe) -> String {
             } else {
                 "修理"
             };
-            format!("{kind} {}  +{restore} 耐久", f.world.item_label(target))
+            format!("{kind} {}  +{restore} 耐久", item_name(f.world, target))
         }
     }
 }
@@ -319,7 +320,7 @@ impl Drawing {
             for m in &r.materials {
                 let text = format!(
                     "{}　{} / {}",
-                    f.world.item_label(&m.item_id),
+                    item_name(f.world, &m.item_id),
                     m.have,
                     m.required
                 );
@@ -337,7 +338,7 @@ impl Drawing {
             ui.separator();
             ui.label(format!(
                 "所需工具　{}　磨损 {} 点耐久",
-                f.world.item_label(&tool.item_id),
+                item_name(f.world, &tool.item_id),
                 tool.wear
             ));
             if tool.instances.is_empty() {

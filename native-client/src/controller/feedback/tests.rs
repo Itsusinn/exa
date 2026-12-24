@@ -189,6 +189,8 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
     let now = Instant::now();
     for case in [
         "ok",
+        "supplies",
+        "translated",
         "other",
         "duplicate",
         "retained",
@@ -199,6 +201,11 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
         "outside",
     ] {
         let mut m = sample();
+        let id = if matches!(case, "supplies" | "translated") {
+            exa_protocol::FIELD_SUPPLIES
+        } else {
+            "exa:stone"
+        };
         let n = match case {
             "limit" => 16,
             "many" => 17,
@@ -210,7 +217,7 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
             m.items.push(GroundItem3d {
                 id: u32::MAX - i,
                 position,
-                item_id: "exa:stone".into(),
+                item_id: id.into(),
                 instance: None,
             });
         }
@@ -218,7 +225,11 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
             text: format!(
                 "Player {} picked up {}.",
                 if case == "other" { 8 } else { 7 },
-                m.item_label("exa:stone")
+                if case == "translated" {
+                    crate::item_name(&m, id)
+                } else {
+                    m.item_label(id)
+                }
             ),
             turn: 0,
             color: 0,
@@ -240,10 +251,11 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
             m.items.remove(0);
         }
         stock(&mut m, if case == "gain" { 2 } else { 1 });
+        m.inventory.slots[0].as_mut().unwrap().item_id = id.into();
         o.advance(&Frame { scope, ..frame(&m) }, now);
         assert_eq!(
             o.output.contact,
-            matches!(case, "ok" | "limit").then_some(Contact::Pickup { position }),
+            matches!(case, "ok" | "supplies" | "limit").then_some(Contact::Pickup { position }),
             "{case}"
         );
     }

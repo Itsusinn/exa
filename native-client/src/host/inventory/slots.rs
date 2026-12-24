@@ -3,7 +3,9 @@ use super::{
     Stamp,
 };
 use crate::input::Direction;
+use exa_client::session::Model;
 use exa_protocol::{CarryLoad, ItemDefinition, CONTAINER_SLOTS, INVENTORY_SLOTS, ITEM_STACK_LIMIT};
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -20,14 +22,38 @@ pub enum Click {
 
 pub struct Stack<'a> {
     pub entry: &'a InventoryEntry,
-    pub name: &'a str,
+    pub name: Cow<'a, str>,
     pub definition: Option<&'a ItemDefinition>,
     pub limit: u32,
     pub mass_g: Option<u64>,
     pub volume_ml: Option<u64>,
 }
 
-impl Stack<'_> {
+impl<'a> Stack<'a> {
+    pub fn from_entry(model: &'a Model, entry: &'a InventoryEntry) -> Self {
+        let definition = model
+            .item_registry
+            .as_ref()
+            .and_then(|r| r.get(&entry.item_id));
+        let total = |value: u32| u64::from(value) * u64::from(entry.quantity);
+        let label = crate::item_name(model, &entry.item_id).trim();
+        let name = if label.is_empty() {
+            Cow::Borrowed("未知物品")
+        } else if label.contains(['\n', '\r', '\t']) {
+            Cow::Owned(label.replace(['\n', '\r', '\t'], " "))
+        } else {
+            Cow::Borrowed(label)
+        };
+        Self {
+            entry,
+            name,
+            definition,
+            limit: definition.map_or(ITEM_STACK_LIMIT, |d| d.stack_limit),
+            mass_g: definition.and_then(|d| d.mass_g).map(total),
+            volume_ml: definition.and_then(|d| d.volume_ml).map(total),
+        }
+    }
+
     pub fn worn(&self) -> bool {
         self.entry.instance.is_some_and(|i| {
             self.definition
@@ -90,19 +116,7 @@ impl<'a> Inventory<'a> {
             Slot::Player(i) => model.inventory.slots.get(i as usize)?.as_ref()?,
             Slot::Chest(i) => self.container()?.items.get(i as usize)?,
         };
-        let definition = model
-            .item_registry
-            .as_ref()
-            .and_then(|r| r.get(&entry.item_id));
-        let total = |value: u32| u64::from(value) * u64::from(entry.quantity);
-        Some(Stack {
-            entry,
-            name: model.item_label(&entry.item_id),
-            definition,
-            limit: definition.map_or(ITEM_STACK_LIMIT, |d| d.stack_limit),
-            mass_g: definition.and_then(|d| d.mass_g).map(total),
-            volume_ml: definition.and_then(|d| d.volume_ml).map(total),
-        })
+        Some(Stack::from_entry(model, entry))
     }
 
     /// Preserve empty slots. Inventory 0..9 is the hotbar and 9..36 is the backpack.
