@@ -151,10 +151,8 @@ fn patch_replay_empty_delta_and_skipped_versions() {
     let ids = [0, 1995, 1, 1999, 768, 999].map(|i| data[i].id);
     w.delta(ids.to_vec());
     let work = cache.update(&w.frame());
-    assert_eq!(
-        (work.compared, work.built, work.removed),
-        (2000, 0, ids.len())
-    );
+    assert_eq!((work.built, work.removed), (0, ids.len()));
+    assert!((1..=12 * ids.len()).contains(&work.compared));
     let Drops::Patch(edits) = cache.changes_since(Some(first)).drops else {
         panic!("update only slots affected by removals");
     };
@@ -178,6 +176,51 @@ fn patch_replay_empty_delta_and_skipped_versions() {
     assert_eq!(cache.update(&w.frame()).built, w.model.ground_items().len());
     assert_eq!(cache.changes_since(Some(last)).drops, Drops::Replace);
     verify(&cache, w.model.ground_items());
+}
+
+#[test]
+fn skipped_updates_preserve_order_and_replay_across_repeated_deletions() {
+    let mut w = World::new(1, 1);
+    let mut cache = Ground::default();
+    let mut data = rows(4096, true);
+    w.stage(&data, &mut cache);
+    w.paged(data.len());
+    cache.update(&w.frame());
+    let mut replica = buffers(&cache);
+    for step in 0..128 {
+        let previous = cache.revision();
+        for side in 0..2 {
+            let mut ids = Vec::new();
+            for i in 0..8 {
+                let index = match (step + side + i) % 4 {
+                    0 => 0,
+                    1 => data.len() - 1,
+                    2 => data.len() / 2,
+                    _ => (step * 173 + i * 19 + side) % data.len(),
+                };
+                ids.push(data.remove(index).id);
+            }
+            ids.reverse();
+            w.delta(ids);
+            w.delta(vec![]);
+        }
+        let work = cache.update(&w.frame());
+        assert_eq!((work.built, work.removed), (0, 16));
+        assert!(work.compared <= 16 * 13);
+        let Drops::Patch(edits) = cache.changes_since(Some(previous)).drops else {
+            panic!("Skipped pickups must preserve incremental updates");
+        };
+        for edit in edits {
+            let batch = replica.get_mut(&edit.kind).unwrap();
+            if let Some(write) = edit.write {
+                batch[edit.index] = write;
+            }
+            batch.truncate(edit.len);
+        }
+        assert_eq!(buffers(&cache), replica);
+        assert_eq!(w.model.ground_items(), data);
+        verify(&cache, &data);
+    }
 }
 
 #[test]

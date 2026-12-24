@@ -188,7 +188,7 @@ impl Visit<'_> {
                 let Drops::Patch([patch]) = edit.drops else {
                     anyhow::bail!("Expected one removal")
                 };
-                ensure!(work.built == 0 && work.removed == 1 && work.compared == n + 1);
+                ensure!(work.built == 0 && work.removed == 1 && work.compared == 1);
                 ensure!(patch.kind == "exa:bandage" && patch.index == 0);
                 if n == 1025 {
                     ensure!(patch.write.is_none() && patch.len == 0);

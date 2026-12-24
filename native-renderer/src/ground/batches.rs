@@ -1,6 +1,6 @@
 use super::{kind, GroundItem3d, Instance, Model, INLINE_LIMIT};
 use exa_protocol::frontier::ground::MAX_REMOVED;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 pub struct Batch {
     pub kind: String,
@@ -18,7 +18,7 @@ pub struct Patch {
 
 #[derive(Default)]
 pub(super) struct Groups {
-    order: Vec<u32>,
+    order: VecDeque<u32>,
     slots: HashMap<u32, (usize, usize)>,
     // Allocate by first appearance. Release empty batches but retain IDs to avoid renumbering other batches.
     batches: Vec<Batch>,
@@ -27,7 +27,7 @@ pub(super) struct Groups {
 impl Groups {
     pub fn build(m: &Model, rows: &[GroundItem3d]) -> Self {
         let mut groups = Self {
-            order: Vec::with_capacity(rows.len()),
+            order: VecDeque::with_capacity(rows.len()),
             slots: HashMap::with_capacity(rows.len()),
             batches: Vec::new(),
         };
@@ -44,7 +44,7 @@ impl Groups {
             let data = &mut groups.batches[batch].instances;
             data.reserve(run.len());
             for row in run {
-                groups.order.push(row.id);
+                groups.order.push_back(row.id);
                 groups.slots.insert(row.id, (batch, data.len()));
                 data.push(row.into());
             }
@@ -78,15 +78,30 @@ impl Groups {
         count > INLINE_LIMIT && (1..=MAX_REMOVED).contains(&self.len().saturating_sub(count))
     }
 
-    // Protocol 37 only allows ordered deletion within a source. Consumers may skip ticks.
-    // Compare IDs in one pass without reading survivor names or catalogue entries. Swap only within batch storage.
-    pub fn remove_missing(&mut self, rows: &[GroundItem3d], patches: &mut Vec<Patch>) {
-        let mut next = 0;
-        self.order.retain(|&id| {
-            if rows.get(next).is_some_and(|row| row.id == id) {
-                next += 1;
-                return true;
+    // Protocol 37 guarantees unique IDs and a survivor subsequence, even across skipped ticks.
+    // Once an ID differs, no later pair can match until we account for that deletion.
+    pub fn remove_missing(&mut self, rows: &[GroundItem3d], patches: &mut Vec<Patch>) -> usize {
+        let mut compared = 0;
+        let mut first = 0;
+        while self.order.len() > rows.len() {
+            if first < rows.len() {
+                compared += 1;
+                if self.order[first] == rows[first].id {
+                    first += 1;
+                    let mut end = rows.len();
+                    while first < end {
+                        let mid = first + (end - first) / 2;
+                        compared += 1;
+                        if self.order[mid] == rows[mid].id {
+                            first = mid + 1;
+                        } else {
+                            end = mid;
+                        }
+                    }
+                }
             }
+            // The common first pickup only advances the deque head.
+            let id = self.order.remove(first).unwrap();
             let (batch, index) = self.slots.remove(&id).unwrap();
             let b = &mut self.batches[batch];
             let data = &mut b.instances;
@@ -104,8 +119,7 @@ impl Groups {
             if data.is_empty() {
                 *data = Vec::new();
             }
-            false
-        });
-        debug_assert_eq!(next, rows.len());
+        }
+        compared
     }
 }

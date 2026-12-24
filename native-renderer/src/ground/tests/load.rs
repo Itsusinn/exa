@@ -71,7 +71,7 @@ fn run(mixed: bool) {
         (0x0921_7416_0876_71fb, 0x0296_3f9c_fc3c_f57c)
     };
     assert_eq!((before, after), expected);
-    assert_eq!(compared, MAX_ITEMS * STEPS - STEPS * (STEPS - 1) / 2);
+    assert_eq!(compared, STEPS);
     assert_eq!(writes, STEPS);
     assert_eq!(cache.batches().count(), batches);
     let first = elapsed[0];

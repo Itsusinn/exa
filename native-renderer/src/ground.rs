@@ -184,8 +184,7 @@ impl Ground {
         self.previous = None;
         self.patches.clear();
         if !reset && changed.is_some() && self.groups.can_patch(rows.len()) {
-            work.compared = self.groups.len();
-            self.groups.remove_missing(rows, &mut self.patches);
+            work.compared = self.groups.remove_missing(rows, &mut self.patches);
             work.removed = self.patches.len();
             self.previous = Some(self.drops);
         } else {
