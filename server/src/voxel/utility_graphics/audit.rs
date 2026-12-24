@@ -1,6 +1,8 @@
 //! F1c. Inspect a stopped F1b checkpoint without creating a world or advancing time.
 //! EXA_UTILITY_RUN=<positive decimal run number>
 //! cargo test -p exa-server --lib --jobs 2 voxel::utility_graphics::audit::stopped_station -- --ignored --exact --nocapture
+mod package;
+
 use super::*;
 use crate::industry_data::{self, ExchangeLedger, UtilityLedger};
 use anyhow::ensure;
@@ -39,6 +41,11 @@ fn local(path: &Path, directory: bool) -> Result<fs::Metadata> {
             "reparse point: {}",
             path.display()
         );
+    }
+    #[cfg(unix)]
+    if !directory {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(m.nlink() == 1, "unexpected link count");
     }
     ensure!(
         if directory { m.is_dir() } else { m.is_file() },
@@ -82,29 +89,53 @@ fn run_dir(key: &str) -> Result<PathBuf> {
 }
 
 fn stopped(save: &Path) -> Result<Vec<File>> {
-    ["world3d.bin.lock", "1.uuid.lock"]
-        .map(|name| {
-            let path = save.join(name);
-            ensure!(local(&path, false)?.len() == 0);
-            let mut options = fs::OpenOptions::new();
-            options.read(true);
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::OpenOptionsExt;
-                options.share_mode(0);
-            }
-            let file = options.open(path)?;
-            file.try_lock().context("checkpoint in use")?;
-            Ok(file)
-        })
-        .into_iter()
-        .collect()
+    stopped_with_identity(save, "1.uuid")
+}
+
+fn stopped_with_identity(save: &Path, identity_name: &str) -> Result<Vec<File>> {
+    [
+        "world3d.bin.lock".to_owned(),
+        format!("{identity_name}.lock"),
+    ]
+    .map(|name| {
+        let path = save.join(name);
+        ensure!(local(&path, false)?.len() == 0);
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(0);
+        }
+        let file = options.open(path)?;
+        file.try_lock().context("checkpoint in use")?;
+        Ok(file)
+    })
+    .into_iter()
+    .collect()
+}
+
+type Snapshot = BTreeMap<PathBuf, (SystemTime, Vec<u8>)>;
+
+fn bounded(path: &Path, limit: u64) -> Result<(SystemTime, Vec<u8>)> {
+    use std::io::Read;
+    let m = local(path, false)?;
+    ensure!(m.len() <= limit, "file exceeds audit limit");
+    let mut bytes = Vec::new();
+    File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 == m.len(), "file size changed");
+    Ok((m.modified()?, bytes))
 }
 
 // Compare every byte and timestamp, including the two empty locks held throughout.
 // The F1b layout spans four regions, one index and four other archives.
-fn snapshot(save: &Path) -> Result<BTreeMap<PathBuf, (SystemTime, Vec<u8>)>> {
+fn snapshot(save: &Path) -> Result<Snapshot> {
+    snapshot_with_identity(save, "1.uuid")
+}
+
+fn snapshot_with_identity(save: &Path, identity_name: &str) -> Result<Snapshot> {
     let mut files = BTreeMap::new();
+    let mut remaining = 128_u64 << 20;
     let mut dirs = BTreeSet::from([
         "world3d.chunks",
         "world3d.players",
@@ -124,31 +155,47 @@ fn snapshot(save: &Path) -> Result<BTreeMap<PathBuf, (SystemTime, Vec<u8>)>> {
             for child in fs::read_dir(&path)? {
                 let f = child?.path();
                 ensure!(f.extension().is_some_and(|x| x == "rkyv"));
-                let m = local(&f, false)?;
-                files.insert(f.clone(), (m.modified()?, fs::read(f)?));
+                ensure!(files.len() < 13);
+                let entry = bounded(&f, remaining.min(32 << 20))?;
+                remaining -= entry.1.len() as u64;
+                files.insert(f, entry);
             }
-        } else {
-            ensure!(matches!(
-                name,
-                "1.uuid" | "1.uuid.lock" | "world3d.bin" | "world3d.bin.lock"
-            ));
-            let m = local(&path, false)?;
-            let bytes = if name.ends_with(".lock") {
-                ensure!(m.len() == 0);
-                vec![]
+        } else if name == "world3d.bin" || name == identity_name {
+            let limit = if name == identity_name {
+                36
             } else {
-                fs::read(&path)?
+                (1 << 20) - 1
             };
-            files.insert(path, (m.modified()?, bytes));
+            files.insert(path.clone(), bounded(&path, limit)?);
+        } else if name == "world3d.bin.lock" || name == format!("{identity_name}.lock") {
+            let m = local(&path, false)?;
+            ensure!(m.len() == 0);
+            files.insert(path, (m.modified()?, Vec::new()));
+        } else if name == ".cache" && identity_name == "client.uuid" {
+            local(&path, true)?;
+        } else {
+            anyhow::bail!("unexpected checkpoint entry: {name}");
         }
     }
     ensure!(dirs.is_empty() && files.len() == 13);
+    for name in [
+        "world3d.bin",
+        "world3d.bin.lock",
+        identity_name,
+        &format!("{identity_name}.lock"),
+    ] {
+        ensure!(files.contains_key(&save.join(name)));
+    }
     Ok(files)
 }
 
 fn load(save: &Path) -> Result<(VoxelWorld, Uuid)> {
+    load_with_identity(save, "1.uuid")
+}
+
+fn load_with_identity(save: &Path, identity_name: &str) -> Result<(VoxelWorld, Uuid)> {
     let path = save.join("world3d.bin");
-    let identity = fs::read_to_string(save.join("1.uuid"))?;
+    let identity = fs::read_to_string(save.join(identity_name))?;
     let uuid = Uuid::parse_str(&identity)?;
     ensure!(!uuid.is_nil() && uuid.to_string() == identity);
     let bytes = fs::read(&path)?;
@@ -198,7 +245,7 @@ fn load(save: &Path) -> Result<(VoxelWorld, Uuid)> {
     let records = archive.restore(&w.terrain)?;
     ensure!(records.len() == 15 && records.iter().eq(w.terrain.equipment.iter()));
     println!(
-        "world v29, industry v8 generation={key} tick={} revision={} next_id={}",
+        "world v29, industry v8 tick={} revision={} next_id={}",
         w.tick, archive.revision, archive.next_id
     );
     Ok((w, uuid))
@@ -962,4 +1009,10 @@ fn stopped_station() -> Result<()> {
         run.display()
     );
     Ok(())
+}
+
+#[test]
+#[ignore = "requires one completed package source and two stopped package writes"]
+fn packaged_station_archives_preserve_source_facts() -> Result<()> {
+    package::verify()
 }

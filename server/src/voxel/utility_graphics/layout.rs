@@ -312,8 +312,13 @@ fn check_needs(w: &mut VoxelWorld) {
 fn craft_build_power_and_cut_from_ground_stations() -> Result<()> {
     let temp = tempfile::tempdir_in(root()?)?;
     let dir = temp.path().join("rehearsal");
-    create(&dir)?;
-    let (mut w, mut rx) = reopen(&dir)?;
+    rehearse(&dir)?;
+    Ok(())
+}
+
+pub(super) fn rehearse(dir: &Path) -> Result<(VoxelWorld, Receiver)> {
+    create(dir)?;
+    let (mut w, mut rx) = reopen(dir)?;
     craft(&mut w, &mut rx);
     for (i, spec) in PLAN.into_iter().enumerate() {
         place(
@@ -359,5 +364,5 @@ fn craft_build_power_and_cut_from_ground_stations() -> Result<()> {
     place(&mut w, 16, PLAN[FEED as usize - 1], 3.);
     connections(&w);
     check_needs(&mut w);
-    Ok(())
+    Ok((w, rx))
 }

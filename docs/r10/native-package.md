@@ -55,3 +55,19 @@ foreach ($line in Get-Content "$build/$name/SHA256SUMS.txt") {
 首个 Debug 供水站运行 `825d75d0df4947968368d038a3e2537a` 的启动器通过，额外守卫发现旧目录两项 AMD 缓存时间戳不一致，保留为异常轮。源档没有该差异。44 个文件的长度和哈希一致，逐文件刷新后元数据和直接读取一致。上述两轮供水站均使用新目录及刷新后的检查，44 项全部一致。两份写回工业归档去掉世代号后与原件仍有字节差异，不能直接据此推断账目变化。
 
 证据在 `target/m13e-dist-1797915162198`。基础场景 `windows.csv` 218 项，供水站含异常轮 `station.csv` 100 项。19 项 `evidence.csv` 的 SHA-256 为 `58B8E6FB542656F80A9FD3FC27B259F9E1371ED5219D26C64D83E8B19417783D`。所有工作目录都在本树 target 下，未验证工程外干净系统、物理输入、系统音频、签名、CI 和发布。
+
+## M13f 停服成品档复核
+
+在同一 Windows 工作树保留投产原档、两份写回、启动器报告和截图。仅使用已通过的投产轮与两次独立的 station 场景。先按上述守卫确认进程已退出，输入路径及缓存无重解析点和硬链接。保持 `EXA_OPERATION_REPORT_SHA256` 为投产时记录的原报告摘要。从已核对的构建记录取两份 `native-package.json` 的摘要，按 Debug、Release 顺序填入，不能从待验文件临时生成期望值。使用新的隔离日志目录。
+
+```powershell
+$env:EXA_PACKAGE_SOURCE_ID = ([long]$env:EXA_UTILITY_RUN).ToString('x32')
+$env:EXA_PACKAGE_STATION_RUNS = "$debugId,$releaseId"
+$env:EXA_PACKAGE_STATION_SHA256 = "$debugReportHash,$releaseReportHash"
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::packaged_station_archives_preserve_source_facts -- --ignored --exact --test-threads=1 --nocapture *> "$d/package-audit.log"
+if ($LASTEXITCODE -or !(Select-String -LiteralPath "$d/package-audit.log" -SimpleMatch 'test result: ok. 1 passed; 0 failed; 0 ignored;')) { throw 'Station archive audit failed' }
+```
+
+[独立审计](../../server/src/voxel/utility_graphics/audit/package.rs)核三份报告的摘要、程序与窗口退出、源号、档位、截图及每份档案的 11 项摘要，持有三组双锁，使用服务端加载器读取 v29 存档。检查玩家、地图、设备、下一设备号和交换账目。工业归档允许世代不同和保存时钟前进，时间须与各自世界 tick 一致。结束前复核三份报告和各 13 件含空锁的字节与修改时间。驱动缓存由外层守卫另查。退出后复核锁可独占、目录和摘要不变。
+
+Linux 已验证合成报告拒绝路径、隔离建站和再次保存、玩家或设备缺失及账目改动拒绝。迁机后的工作树缺少 M13e 原始成品目录。实际 Debug、Release 成品写回尚待 Windows 新轮复验。
