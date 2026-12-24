@@ -159,4 +159,8 @@ impl<B> Terrain<B> {
 }
 
 #[cfg(test)]
+pub(crate) mod coverage;
+#[cfg(test)]
+mod recovery;
+#[cfg(test)]
 mod tests;

@@ -1,6 +1,5 @@
 //! Full-volume forest and desert review using an isolated local sandbox and real GPU uploads.
 mod climate;
-mod coverage;
 mod diffuse;
 mod images;
 mod motion;
@@ -8,8 +7,9 @@ mod preferences;
 mod quality;
 mod vegetation;
 
-use super::{probe, Camera, Controller, Frame, Projection, Renderer};
+use super::{probe, Camera, Controller, Projection, Renderer};
 use crate::materials::Maps;
+use crate::terrain::coverage;
 use anyhow::{ensure, Context, Result};
 use exa_native_client::{
     input::Mode,

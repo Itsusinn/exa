@@ -1,5 +1,6 @@
 //! Independently reconstruct non-overlapping square coverage from selected resident tickets.
-use super::*;
+use anyhow::{ensure, Context, Result};
+use exa_native_client::terrain::{Coverage, Frame, Report, Ticket};
 use exa_protocol::DistantTileKey as Tile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,7 +92,7 @@ impl Cut {
     }
 }
 
-pub(super) fn audit(frame: &Frame<'_>, center: [i32; 2], roots: &[Tile], r: &Report) -> Result<()> {
+pub(crate) fn audit(frame: &Frame<'_>, center: [i32; 2], roots: &[Tile], r: &Report) -> Result<()> {
     // Reconstruct the 9x9 root lattice from the stream center without using the plan builder.
     let [cx, cz] = center.map(|v| v.div_euclid(32));
     let unique: BTreeSet<_> = roots.iter().copied().collect();

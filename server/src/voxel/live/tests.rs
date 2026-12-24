@@ -5,6 +5,7 @@ use exa_protocol::frontier::{
 };
 
 mod continuous;
+mod horizon;
 
 type Peer = mpsc::Receiver<ServerMessage>;
 
