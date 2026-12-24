@@ -389,3 +389,6 @@ fn damaged_checkpoint_returns_home_preserves_files_and_allows_clean_retry() {
     assert!(!host.frame().local_error);
     released(&dir);
 }
+
+#[path = "host_quic/impaired.rs"]
+mod impaired;
