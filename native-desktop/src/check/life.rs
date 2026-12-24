@@ -65,6 +65,11 @@ impl Driver {
                 && self.shot.is_none()
         );
         ensure!(!f.connected && !f.local_error && !f.world.ready && f.frontier_source.is_none());
+        if self.route.aid {
+            report["tool_sha256"] = json!(crate::readback::sha256(
+                &self.route.original.context("Missing tool identity")?
+            ));
+        }
         report["profile"] = json!(self.route.profile());
         report["readbacks"] = json!(self.route.shots());
         report["stops"] = json!(self.route.stops);

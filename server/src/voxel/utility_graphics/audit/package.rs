@@ -4,7 +4,7 @@ use std::env;
 
 const IDENTITY: &str = "client.uuid";
 
-fn sha(bytes: &[u8]) -> String {
+pub(super) fn sha(bytes: &[u8]) -> String {
     let digest = rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256
         .tls13()
         .unwrap()
@@ -19,7 +19,7 @@ fn sha(bytes: &[u8]) -> String {
     text
 }
 
-fn hashes(root: &Path, files: &Snapshot) -> Result<Value> {
+pub(super) fn hashes(root: &Path, files: &Snapshot) -> Result<Value> {
     let mut result = json!({});
     for (path, (_, data)) in files {
         if !path.extension().is_some_and(|ext| ext == "lock") {
@@ -52,7 +52,7 @@ fn ids<'a>(source: &str, runs: &'a str) -> Result<(i64, [&'a str; 2])> {
     Ok((n, [debug, release]))
 }
 
-fn exited(record: &Value, mode: &str) -> Result<()> {
+pub(super) fn exited(record: &Value, mode: &str) -> Result<()> {
     ensure!(
         record["host"] == "wgpu"
             && record["mode"] == mode

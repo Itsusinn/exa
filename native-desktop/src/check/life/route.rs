@@ -103,7 +103,7 @@ pub(super) struct Route {
     pending: bool,
     walking: bool,
     first: Option<(u64, u64)>,
-    original: Option<[u8; 16]>,
+    pub(super) original: Option<[u8; 16]>,
     replacement: Option<[u8; 16]>,
     death: Option<Value>,
     bag_position: Option<[f32; 3]>,

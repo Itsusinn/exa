@@ -389,7 +389,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | [双客户端](../../client/tests/multiplayer.rs) | `quic-WHOwhLuS` 的 multiplayer 34 项通过，含旧协议拒绝、证书失败、重连、争用及私有状态。另有 controller 5 项通过 | 4 项供水夹具与图形专项忽略，未覆盖双实窗 |
 | [区域归档](../../server/src/voxel/regions/v29.rs) | `recovery-iG3CgKXv` 的 v29 过滤组 5 项通过，含 v28 备份回退、损坏拒载和发布失败清理 | 指定 R6 停产站旧档专项忽略 |
 | [十万件连续拾取](native-drops.md#十万件连续拾取的单人回环) | 同位 `live-1798097061622969452`、异构 `live-1798096938023280573` 六个精确测试各通过一项。每组 64 次虚拟按键、同身份两次重开、停服审计。跨帧批次回归见[投影测量](../../native-renderer/README.md#地面投影-cpu-专项) | 多人持续拾取、双实窗帧间隔、成品与 GPU 性能 |
-| [自然急救](../../native-ui/README.md#自然受伤与包扎回环) | `aid-xizGotm0` 自然受伤、同点操作、六笔请求、取消与移动中断、短休及同身份重开，精确一项通过。`aid-uZA7tbAL` 补七组连续两帧字框。`aid-audit-7gYJePJa` 核合成双会话与反例 | [急救实窗](native-life.md#单人急救实窗)已交叉检查，日志输入、九图读回和同号复审待 Windows 实测 |
+| [自然急救](../../native-ui/README.md#自然受伤与包扎回环) | `aid-xizGotm0` 自然受伤、同点操作、六笔请求、取消与移动中断、短休及同身份重开，精确一项通过。`aid-uZA7tbAL` 补七组连续两帧字框。`aid-audit-7gYJePJa` 核合成双会话与反例。`aid-decode-ed674GW3` [停服复读](native-life.md#急救停服归档)核四格物品、左腿损伤 12 和 HP 97 | [急救实窗](native-life.md#单人急救实窗)已交叉检查，日志输入、九图读回和同号复审待 Windows 实测 |
 
 ### 仍需逐项对照
 

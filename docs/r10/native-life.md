@@ -63,3 +63,28 @@ try {
 审核逐帧复算输入顺序、按放位置、回执和重开边界。短休按钮按下后的文字中心允许水平移动最多 1.25 像素，实际光标不动。九张图分别绑定预约帧、下一帧回读与 RGBA 摘要。72 组互换须全部被摘要拒绝。另报单独用像素拒绝的数量，字色和背景对比不能证明读字正确。停服检查覆盖清单、归档头和玩家身份字节，完整解码另验。
 
 Linux 已用[真实本机回环](../../native-ui/README.md#自然受伤与包扎回环)检查七组连续两帧的完整字框，并通过[合成双会话与篡改测试](../../render-wgpu/examples/replay_pair/desktop/aid/tests.rs)。Windows GNU 交叉检查已通过。实窗、实录复审和九图人工检查尚未执行。
+
+### 急救停服归档
+
+[服务端停服审计](../../server/src/voxel/utility_graphics/audit/aid.rs)先核世界 v29 清单、五项归档世代和身份，持有世界及身份两个空锁。以生产加载器读取停服世界，在内存中恢复同一角色，不推进模拟也不存盘。核左腿损伤 12、已包扎、无流血、其他五处无伤、背包四格、撬棍耐久 60 和一份绷带。前后核对 11 份文件及两个锁的内容、时间和集合。此处覆盖出生区四个区域的验收档。
+
+Linux 回环使用 `target/linux-r10/aid-XXXXXXXX` 作为全新 `EXA_HOST_TEST_DIR`，末尾八位为字母或数字。等唯一的 inventory 子目录所属测试正常退出，设置 `EXA_AID_UI_RUN` 为该父目录的末级名称，运行一次下列命令。
+
+```text
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::aid::stopped_ui_aid -- --ignored --exact --test-threads=1 --nocapture
+```
+
+实测 `aid-uZA7tbAL` 归档解码一项通过，HP 为 97。外层清单、长度、时间和 SHA-256 前后一致，见 `target/linux-r10/aid-decode-ed674GW3`。另有报告错配、路径歧义和锁占用反例。
+
+Windows 实窗在同号复审通过后，使用本轮新建的 GUID v4 标识和保存的报告摘要。停服审计还须复核运行目录、退出记录、最后两张图的状态、撬棍身份摘要及 11 份文件摘要。此条尚待实测。
+
+```powershell
+$env:EXA_R10_AID_ID = $id
+$env:EXA_R10_AID_SHA256 = (Get-FileHash -Algorithm SHA256 -LiteralPath "$run/native-aid.json").Hash
+try {
+    cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::aid::stopped_window_aid -- --ignored --exact --test-threads=1 --nocapture
+    if ($LASTEXITCODE) { throw 'First aid archive audit failed' }
+} finally {
+    Remove-Item Env:EXA_R10_AID_ID, Env:EXA_R10_AID_SHA256
+}
+```

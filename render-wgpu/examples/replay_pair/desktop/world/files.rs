@@ -224,10 +224,25 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
     );
     let manifest = read(&user.join("world3d.bin"), (1 << 20) - 1)?;
     let id = generation(&manifest)?;
+    let mut hashes = json!({});
+    let mut remaining = 128_u64 << 20;
+    if run == Run::Aid {
+        hashes["client.uuid"] = json!(sha256(&identity));
+        hashes["world3d.bin"] = json!(sha256(&manifest));
+    }
     for (dir, magic) in ARCHIVES {
         let mut found = false;
         for item in fs::read_dir(user.join(dir))? {
             let item = item?;
+            if run == Run::Aid {
+                ensure!(hashes.as_object().unwrap().len() < 11);
+                let file = item.file_name();
+                let name = file.to_str().context("Invalid archive name")?;
+                ensure!(name.ends_with(".rkyv"));
+                let bytes = read(&item.path(), remaining.min(32 << 20))?;
+                remaining -= bytes.len() as u64;
+                hashes[format!("{dir}/{name}")] = json!(sha256(&bytes));
+            }
             if item
                 .file_name()
                 .to_str()
@@ -251,10 +266,13 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
         }
         ensure!(found, "missing archive {dir}");
     }
-    Ok(
-        json!({"version":29, "manifest_bytes":manifest.len(),"archive_headers":5,
-        "uuid_v4":true,"locks_released":true,"independent_decode":false}),
-    )
+    let mut disk = json!({"version":29, "manifest_bytes":manifest.len(),"archive_headers":5,
+        "uuid_v4":true,"locks_released":true,"independent_decode":false});
+    if run == Run::Aid {
+        ensure!(hashes.as_object().unwrap().len() == 11);
+        disk["sha256"] = hashes;
+    }
+    Ok(disk)
 }
 
 // Check the fixed header, payload length and byte markers. Reopen the world for structural decoding.

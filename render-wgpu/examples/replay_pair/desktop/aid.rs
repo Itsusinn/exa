@@ -45,6 +45,10 @@ pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
             .with_context(|| format!("Pixel check for {name}"))?;
         hashes[name] = json!(sha256(&png));
     }
+    ensure!(result["tool_sha256"].as_str().is_some_and(|s| s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())));
+    review["tool_sha256"] = result["tool_sha256"].clone();
     review["disk"] = disk;
     report["audit"] = review;
     report["sha256"] = hashes;

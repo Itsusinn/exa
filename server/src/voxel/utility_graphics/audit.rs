@@ -1,6 +1,7 @@
 //! F1c. Inspect a stopped F1b checkpoint without creating a world or advancing time.
 //! EXA_UTILITY_RUN=<positive decimal run number>
 //! cargo test -p exa-server --lib --jobs 2 voxel::utility_graphics::audit::stopped_station -- --ignored --exact --nocapture
+mod aid;
 mod package;
 
 use super::*;
@@ -93,26 +94,27 @@ fn stopped(save: &Path) -> Result<Vec<File>> {
 }
 
 fn stopped_with_identity(save: &Path, identity_name: &str) -> Result<Vec<File>> {
-    [
-        "world3d.bin.lock".to_owned(),
-        format!("{identity_name}.lock"),
-    ]
-    .map(|name| {
-        let path = save.join(name);
-        ensure!(local(&path, false)?.len() == 0);
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(0);
-        }
-        let file = options.open(path)?;
-        file.try_lock().context("checkpoint in use")?;
-        Ok(file)
-    })
-    .into_iter()
-    .collect()
+    lock_pair(save, "world3d.bin", &format!("{identity_name}.lock"))
+}
+
+fn lock_pair(save: &Path, world: &str, identity_lock: &str) -> Result<Vec<File>> {
+    [format!("{world}.lock"), identity_lock.to_owned()]
+        .map(|name| {
+            let path = save.join(name);
+            ensure!(local(&path, false)?.len() == 0);
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.share_mode(0);
+            }
+            let file = options.open(path)?;
+            file.try_lock().context("checkpoint in use")?;
+            Ok(file)
+        })
+        .into_iter()
+        .collect()
 }
 
 type Snapshot = BTreeMap<PathBuf, (SystemTime, Vec<u8>)>;
@@ -134,15 +136,30 @@ fn snapshot(save: &Path) -> Result<Snapshot> {
 }
 
 fn snapshot_with_identity(save: &Path, identity_name: &str) -> Result<Snapshot> {
+    snapshot_files(
+        save,
+        "world3d.bin",
+        identity_name,
+        &format!("{identity_name}.lock"),
+        36,
+    )
+}
+
+fn snapshot_files(
+    save: &Path,
+    world_file: &str,
+    identity_name: &str,
+    identity_lock: &str,
+    identity_size: u64,
+) -> Result<Snapshot> {
+    let world = save.join(world_file);
     let mut files = BTreeMap::new();
     let mut remaining = 128_u64 << 20;
-    let mut dirs = BTreeSet::from([
-        "world3d.chunks",
-        "world3d.players",
-        "world3d.entities",
-        "world3d.industry",
-        "world3d.frontier",
-    ]);
+    let mut dirs = BTreeSet::from(
+        ["chunks", "players", "entities", "industry", "frontier"]
+            .map(|ext| world.with_extension(ext)),
+    );
+    let world_lock = format!("{world_file}.lock");
     for entry in fs::read_dir(save)? {
         let path = entry?.path();
         let name = path
@@ -150,7 +167,7 @@ fn snapshot_with_identity(save: &Path, identity_name: &str) -> Result<Snapshot> 
             .unwrap()
             .to_str()
             .context("invalid filename")?;
-        if dirs.remove(name) {
+        if dirs.remove(&path) {
             local(&path, true)?;
             for child in fs::read_dir(&path)? {
                 let f = child?.path();
@@ -160,14 +177,14 @@ fn snapshot_with_identity(save: &Path, identity_name: &str) -> Result<Snapshot> 
                 remaining -= entry.1.len() as u64;
                 files.insert(f, entry);
             }
-        } else if name == "world3d.bin" || name == identity_name {
+        } else if name == world_file || name == identity_name {
             let limit = if name == identity_name {
-                36
+                identity_size
             } else {
                 (1 << 20) - 1
             };
             files.insert(path.clone(), bounded(&path, limit)?);
-        } else if name == "world3d.bin.lock" || name == format!("{identity_name}.lock") {
+        } else if name == world_lock.as_str() || name == identity_lock {
             let m = local(&path, false)?;
             ensure!(m.len() == 0);
             files.insert(path, (m.modified()?, Vec::new()));
@@ -179,10 +196,10 @@ fn snapshot_with_identity(save: &Path, identity_name: &str) -> Result<Snapshot> 
     }
     ensure!(dirs.is_empty() && files.len() == 13);
     for name in [
-        "world3d.bin",
-        "world3d.bin.lock",
+        world_file,
+        world_lock.as_str(),
         identity_name,
-        &format!("{identity_name}.lock"),
+        identity_lock,
     ] {
         ensure!(files.contains_key(&save.join(name)));
     }
