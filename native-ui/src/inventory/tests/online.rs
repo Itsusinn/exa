@@ -1,5 +1,6 @@
 //! Run exclusively on IPv4 TLS QUIC loopback. Route clicks and drags through egui.
 mod aid;
+mod scales;
 
 use super::*;
 use exa_native_client::input::{Button, Direction};

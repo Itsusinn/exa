@@ -1,8 +1,6 @@
 //! Shared drawing for HUD, slots and dragging. Callers handle hits, focus and item selection.
 use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER};
-use egui::{
-    pos2, text::LayoutJob, vec2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind,
-};
+use egui::{pos2, vec2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind};
 use exa_native_client::inventory::Stack;
 
 mod art;
@@ -83,26 +81,8 @@ fn label(p: &Painter, rect: Rect, text: &str, color: Color32, size: f32) {
     if width <= 0. || !rect.is_positive() || !p.clip_rect().intersects(rect) {
         return;
     }
-    let layout = |size| {
-        let mut job = LayoutJob::simple_singleline(text.into(), FontId::proportional(size), color);
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        p.layout_job(job)
-    };
-    // A font's nominal size excludes some ascender, descender and line spacing.
-    // Measure at the active DPI and keep the resulting line above the wear bar.
-    let mut size = size.min(rect.height() * 0.82).min(width * 0.9);
-    let mut galley = layout(size);
-    for _ in 0..2 {
-        if galley.size().y <= rect.height() || size <= 8. {
-            break;
-        }
-        size = (size * rect.height() / galley.size().y - 0.5).max(8.);
-        galley = layout(size);
-    }
-    p.with_clip_rect(rect)
-        .galley(rect.center() - galley.size() * 0.5, galley, color);
+    let size = size.min(rect.height() * 0.82).min(width * 0.9);
+    crate::theme::fitted_line(p, rect, text, color, size, width);
 }
 
 pub(super) fn condition(s: &Stack<'_>) -> Color32 {

@@ -23,6 +23,39 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("exa title".into()))
 }
 
+pub(crate) fn fitted_line(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    text: &str,
+    color: Color32,
+    mut size: f32,
+    width: f32,
+) {
+    let layout = |size| {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.into(),
+            FontId::proportional(size),
+            color,
+        );
+        job.wrap.max_width = width;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        p.layout_job(job)
+    };
+    // A font's nominal size excludes some ascender, descender and line spacing.
+    // Keep the measured line clear of the health or wear bar at the active DPI.
+    let mut galley = layout(size);
+    for _ in 0..2 {
+        if galley.size().y <= rect.height() || size <= 8. {
+            break;
+        }
+        size = (size * rect.height() / galley.size().y - 0.5).max(8.);
+        galley = layout(size);
+    }
+    p.with_clip_rect(rect)
+        .galley(rect.center() - galley.size() * 0.5, galley, color);
+}
+
 /// Compute before RawInput so pointer, client area and rendering use the same scale.
 pub fn pixels_per_point(scale: UiScale, [width, height]: [u32; 2], dpi: f32) -> f32 {
     let fit = (width as f32 / 1280.).min(height as f32 / 800.);

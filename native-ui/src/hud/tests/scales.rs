@@ -1,0 +1,229 @@
+//! Exercise the R7 HUD states at each window size and user scale using virtual input.
+use super::*;
+use egui::{emath::GuiRounding, FullOutput, Shape};
+use theme::{ACCENT, DANGER, PAPER};
+
+fn visible(out: &FullOutput, needle: &str) -> Rect {
+    for s in &out.shapes {
+        let Shape::Text(t) = &s.shape else { continue };
+        if !t.galley.text().contains(needle) {
+            continue;
+        }
+        let bounds = t.galley.rect.translate(t.pos.to_vec2());
+        assert!(!t.galley.elided, "Truncated row in {:?}", s.clip_rect);
+        assert!(
+            s.clip_rect.expand(0.51).contains_rect(bounds),
+            "Text {bounds:?} exceeds clip {:?}",
+            s.clip_rect
+        );
+        return s.clip_rect;
+    }
+    panic!("Required HUD text missing");
+}
+
+fn critical(d: &mut Driver, clock: WorldClock) {
+    d.world.calendar = Some((GameMode::Survival, clock));
+    d.world.hp = 30;
+    d.world.flying = true;
+    d.world.inventory.slots[0] = Some(InventoryEntry {
+        item_id: CROWBAR.into(),
+        quantity: 1,
+        instance: Some(ItemInstance {
+            uuid: [1; 16],
+            durability: 1,
+        }),
+    });
+    let s = d.world.survival.as_mut().unwrap();
+    s.life.generation = 9;
+    let n = &mut s.needs;
+    n.food = 0;
+    n.water = 0;
+    n.damage_in = 60;
+    n.thermal.temperature = 3299;
+    n.thermal.change = -4;
+    n.thermal.cold = Cold::Severe;
+    n.thermal.damage_in = 5;
+    n.thermal.shelter = Shelter::Open;
+    n.melee_ticks = 24;
+    n.fatigue = 10000;
+    n.rest = Some(RestView {
+        action_id: 7,
+        remaining_seconds: 158,
+        healing_blocked: true,
+        heal_in: 0,
+    });
+}
+
+fn placement(d: &mut Driver, center: Pos2, invalid: bool) {
+    let hint = Hint {
+        text: if invalid {
+            "储罐 · 有障碍物"
+        } else {
+            "储罐 · 右键建造"
+        },
+        invalid,
+    };
+    let caption = hint.text;
+    let _ = d.layout(vec![], Some((hint, None)), |out| {
+        assert!(visible(out, caption).top() > center.y);
+        let color = if invalid { DANGER } else { ACCENT };
+        let mut arms = 0;
+        for s in &out.shapes {
+            if let Shape::LineSegment {
+                points: [a, b],
+                stroke,
+            } = &s.shape
+            {
+                if stroke.color != color {
+                    continue;
+                }
+                let dir = *b - center;
+                assert!((dir.length() - 10.).abs() < 0.1);
+                if invalid {
+                    assert!(a.distance(center) < 0.1 && (dir.x.abs() - dir.y.abs()).abs() < 0.1);
+                } else {
+                    assert!((a.distance(center) - 5.).abs() < 0.1 && (a.x == b.x || a.y == b.y));
+                }
+                arms += 1;
+            }
+        }
+        assert_eq!(arms, 4);
+    });
+    assert_eq!(d.labels.contains("右键建造"), !invalid);
+}
+
+fn check(d: &mut Driver, clock: WorldClock) {
+    critical(d, clock);
+    let ratio = theme::pixels_per_point(d.settings.scale, d.pixels, d.dpi);
+    let size = vec2(d.pixels[0] as f32, d.pixels[1] as f32) / ratio;
+    let screen = Rect::from_min_size(Pos2::ZERO, size).round_ui();
+    let center = screen.center();
+    d.idle();
+    d.time += 3.;
+    let _ = d.layout(vec![], None, |out| {
+        assert!(visible(out, "左键开始控制视角").top() > center.y);
+        for text in [
+            "第 9 代    第 21 天 23:59",
+            "HP 30/100  飞行",
+            "生命垂危",
+            "失温 · 5 秒后扣血",
+            "32.99°C ↓ 严重失温",
+            "短休 158 秒   Z 结束 · 暂停回血",
+            "撬棍  ·  耐久 1/60",
+        ] {
+            visible(out, text);
+        }
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape, Shape::Rect(r) if r.fill == DANGER
+                && (r.rect.height() - 3.).abs() < 0.01 && r.rect.width() > 50.)
+        }));
+    });
+    assert!(!d.hud.consumes(Some(center)));
+    for edge in [Edge::Press, Edge::Release] {
+        let _ = d
+            .game
+            .event(input::Event::Button(Button::Left, edge), false);
+    }
+    assert_eq!(d.game.capture(), Capture::Captured);
+    placement(d, center, true);
+    placement(d, center, false);
+    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    n.thermal.temperature = 3550;
+    n.thermal.change = 5;
+    n.thermal.cold = Cold::Chilly;
+    n.thermal.damage_in = 0;
+    n.thermal.shelter = Shelter::Enclosed;
+    let _ = d.layout(vec![], None, |out| {
+        visible(out, "35.50°C ↑ 寒冷  庇护");
+        visible(out, "脱水 · 60 秒后扣血");
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape, Shape::Circle(c) if c.fill == PAPER
+                && c.center.distance(center) < 0.1)
+        }));
+    });
+    d.world.hp = 1;
+    let s = d.world.survival.as_mut().unwrap();
+    s.needs.thermal.cold = Cold::Severe;
+    s.needs.thermal.damage_in = 1;
+    for w in &mut s.needs.wounds {
+        w.bleeding = 3;
+        w.damage = 100;
+    }
+    for panel in [
+        Panel::Inventory,
+        Panel::Body,
+        Panel::RequestingChest,
+        Panel::Chest,
+        Panel::Inspection,
+    ] {
+        d.panel = panel;
+        let _ = d.layout(vec![], None, |out| {
+            for text in ["HP 1/100", "失温 · 1 秒后扣血", "流血 · Tab → 身体"] {
+                visible(out, text);
+            }
+            assert!(!out
+                .shapes
+                .iter()
+                .any(|s| matches!(s.shape, Shape::Circle(_))));
+        });
+        assert!(!d.labels.contains("脱水") && !d.labels.contains("耐久"));
+        let area = d.content.unwrap();
+        assert!(
+            screen.contains_rect(area) && !d.hud.regions[0].intersects(area),
+            "Screen {screen:?} panel {area:?} banner {:?}",
+            d.hud.regions[0]
+        );
+    }
+    d.open(Open::Journal);
+    for rect in &d.hud.journal.buttons {
+        assert!(screen.contains_rect(*rect) && !rect.intersects(d.hud.regions[0]));
+    }
+    assert!(d.labels.contains("流血") && d.labels.contains("失温"));
+    let _ = d.send(key(Key::Escape));
+    d.world.hp = 0;
+    d.world.body.position = [-65535.5, 127., 65535.5];
+    d.world.survival.as_mut().unwrap().life.died_at = Some(clock);
+    d.idle();
+    let _ = d.layout(vec![], None, |out| {
+        for text in [
+            "死因未知",
+            "第 21 天 23:59",
+            "体温",
+            "流血 6 处",
+            "创建下一代角色",
+            "返回主菜单",
+        ] {
+            visible(out, text);
+        }
+    });
+    assert_eq!(d.hud.journal.buttons.len(), 3);
+    for rect in &d.hud.journal.buttons {
+        assert!(screen.contains_rect(*rect));
+    }
+}
+
+#[test]
+#[ignore = "requires a system CJK font"]
+fn survival_overlay() {
+    let mut clock = WorldClock::default();
+    for _ in 0..(20 * 1440 + 15 * 60 + 59) * 1800 {
+        clock.advance_tick();
+    }
+    assert_eq!(clock.calendar(), (21, 23, 59));
+    for pixels in [[800, 500], [1280, 720], [1280, 800], [2560, 1600]] {
+        for scale in [
+            UiScale::Auto,
+            UiScale::Percent100,
+            UiScale::Percent110,
+            UiScale::Percent125,
+        ] {
+            let mut d = Driver::new();
+            theme::fonts::install_windows(&d.ctx).unwrap();
+            d.pixels = pixels;
+            d.settings.scale = scale;
+            d.redraw = true;
+            check(&mut d, clock);
+            eprintln!("Checked survival HUD {pixels:?} {scale:?}");
+        }
+    }
+}

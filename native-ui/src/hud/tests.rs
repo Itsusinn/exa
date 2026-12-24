@@ -17,6 +17,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod scales;
+
 struct Driver {
     game: Controller,
     menu: Menu,
@@ -156,7 +158,7 @@ impl Driver {
             view.utility = utility;
         }
         let mut pass = self.hud.begin(&self.ctx, &f, &mut raw, view);
-        let menu = self.menu.run_with(&self.ctx, raw, &f, |ui| {
+        let mut menu = self.menu.run_with(&self.ctx, raw, &f, |ui| {
             self.content = pass.show(ui);
             if self.redraw && ui.ctx().current_pass_index() == 0 {
                 ui.ctx().request_discard("Check repeated layout");
@@ -176,6 +178,7 @@ impl Driver {
                 self.labels.push('\n');
             }
         }
+        menu.full.textures_delta.clear();
         check(&menu.full);
         menu.full.drop_without_applying_deltas();
         if let Some(ui) = out.ui {

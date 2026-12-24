@@ -1,7 +1,7 @@
 use super::{readings, Capture, Pass};
 use crate::icons;
 use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, PAPER, SURFACE};
-use egui::{pos2, text::LayoutJob, vec2, Color32, FontId, Rect, Stroke, StrokeKind, Ui};
+use egui::{pos2, vec2, Color32, Rect, Stroke, StrokeKind, Ui};
 use exa_protocol::HOTBAR_SLOTS;
 
 /// Bound each reading separately. Long names, commands and high-DPI fallback glyphs cannot invade the next cell.
@@ -9,14 +9,14 @@ pub(super) fn line(ui: &Ui, rect: Rect, text: &str, tint: Color32, size: f32) {
     if text.is_empty() || !rect.is_positive() {
         return;
     }
-    let p = ui.painter_at(rect);
-    let font = FontId::proportional(size.min(rect.height() * 0.75));
-    let mut job = LayoutJob::simple_singleline(text.into(), font, tint);
-    job.wrap.max_width = (rect.width() - 4.).max(1.);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let galley = p.layout_job(job);
-    p.galley(rect.center() - galley.size() * 0.5, galley, tint);
+    crate::theme::fitted_line(
+        ui.painter(),
+        rect,
+        text,
+        tint,
+        size.min(rect.height() * 0.75),
+        (rect.width() - 4.).max(1.),
+    );
 }
 
 fn row(rect: Rect, index: usize, count: usize) -> Rect {
