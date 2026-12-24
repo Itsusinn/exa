@@ -39,6 +39,7 @@ impl Layout {
         let mut meter_id = None;
         let mut plus = 0;
         let life = crate::check::life_layout();
+        let aid = std::env::var_os("EXA_R10_NATIVE_AID").is_some();
         let rescue = std::env::var_os("EXA_R10_NATIVE_RESCUE").is_some();
         let scale = out.full.pixels_per_point;
         let survey =
@@ -71,6 +72,22 @@ impl Layout {
                 "生存世界" if life => "survival",
                 "创建下一代角色" if life => "successor",
                 "/unsent" if life => "draft",
+                "/spawn" if aid => "spawn",
+                "身体状况" if aid => "body",
+                "包扎左腿  Enter" if aid => "treat",
+                "取消包扎  Enter" if aid => "cancel",
+                "开始短休" if aid => "rest",
+                "结束短休" if aid => "finish",
+                _ if aid && text.starts_with("左腿    损伤 16 / 100\n流血 1 级") => "cut",
+                _ if aid && text.starts_with("左腿    损伤 16 / 100\n已包扎") => "wrapped",
+                _ if aid && text.starts_with("左腿    损伤 12 / 100\n已包扎") => "healed",
+                _ if aid && text.starts_with("绷带 ×2    优先使用随身第 9 格") => "two",
+                _ if aid && text.starts_with("绷带 ×1    优先使用随身第 9 格") => "one",
+                _ if aid && text.starts_with("正在包扎左腿") => "progress",
+                _ if aid && text.starts_with("行动 #2  已取消包扎") => "cancelled",
+                _ if aid && text.starts_with("行动 #3  移动打断包扎") => "interrupted",
+                _ if aid && text.starts_with("行动 #4  已止血") => "treated",
+                _ if aid && text.starts_with("行动 #6  已结束短休") => "rested",
                 "第 1 代结束 · 失温" if rescue => "cold",
                 _ if rescue && text.contains("背包已满") => "full",
                 _ if rescue

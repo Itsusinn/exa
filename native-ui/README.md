@@ -89,7 +89,7 @@ cargo +stable test --offline --locked --jobs 2 --release -p exa-native-ui --lib 
 
 [实测驱动](src/inventory/tests/online/aid.rs)在生存新档靠近敌人，受伤后经控制器发送 `/spawn`。按 1280×800、1.25 倍检查六个部位的完整字框，用文字中心按放，验证取消、跳跃打断、键盘选择和再次包扎。两次中断不扣物品，治疗仅扣第九格一件绷带。短休后左腿损伤由 16 降至 12，HP 增加一。停服后核两把锁，重开核身份、来源、所有背包格和六处伤情，确认没有残留治疗和旧回执。
 
-Linux Release 记录见 `target/linux-r10/aid-xizGotm0/first-aid.log`，一项通过。测试直接提交聊天命令，覆盖生产 egui 排版和本机 TLS/QUIC。日志编辑、实窗呈现、真实指针和显卡读回另验。
+Linux Release 记录见 `target/linux-r10/aid-xizGotm0/first-aid.log`，一项通过。追加七组连续两帧完整字框检查后，`target/linux-r10/aid-uZA7tbAL/first-aid.log` 精确复验一项通过。测试直接提交聊天命令，覆盖生产 egui 排版和本机 TLS/QUIC。日志编辑、实窗呈现、真实指针和显卡读回另验。
 
 ## 随身制作与职业
 

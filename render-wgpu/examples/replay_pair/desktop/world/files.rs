@@ -15,6 +15,7 @@ enum Run {
     Industry,
     Horizon,
     Life,
+    Aid,
 }
 
 impl Run {
@@ -24,6 +25,7 @@ impl Run {
             Self::Industry => "native-industry.json",
             Self::Horizon => "native-horizon.json",
             Self::Life => "native-life.json",
+            Self::Aid => "native-aid.json",
         }
     }
 
@@ -33,6 +35,7 @@ impl Run {
             Self::Industry => &super::super::industry::SHOTS,
             Self::Horizon => &super::super::horizon::SHOTS,
             Self::Life => &super::super::life::SHOTS,
+            Self::Aid => &super::super::aid::SHOTS,
         }
     }
 
@@ -185,6 +188,11 @@ pub(super) fn saved(user: &Path) -> Result<Value> {
     saved_for(user, Run::Survival)
 }
 
+pub(in super::super) fn aid_files(dir: &Path) -> Result<Value> {
+    inventory_for(dir, Run::Aid)?;
+    saved_for(&dir.join("user"), Run::Aid)
+}
+
 pub(in super::super) fn life_files(dir: &Path) -> Result<Value> {
     inventory_for(dir, Run::Life)?;
     saved_for(&dir.join("user"), Run::Life)
@@ -232,7 +240,8 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
                 File::open(item.path())?.read_exact(&mut header)?;
                 ensure!(!found && &header == magic, "archive header mismatch");
                 if run == Run::Industry && matches!(dir, "world3d.players" | "world3d.industry")
-                    || matches!(run, Run::Horizon | Run::Life) && dir == "world3d.players"
+                    || matches!(run, Run::Horizon | Run::Life | Run::Aid)
+                        && dir == "world3d.players"
                 {
                     let bytes = read(&item.path(), 16 << 20)?;
                     archive(&bytes, &identity, dir == "world3d.players")?;

@@ -40,3 +40,26 @@ try {
 八图已人工核对。20 组事件篡改均被拒绝。56 组异图互换中，同帧摘要拒绝全部，单独的像素检查拒绝 50 组。首轮 `a2ba1e148ce24de5a2cd879ec6ff2ef3` 错把出生时看不见远处遗物包判为失败，保留失败现场。修正距离判据后，第二轮 `47c0e987c3dd477fb162e7a80fc5d394` 通过。当时用中文控件名标记事件，表中最终轮改为英文事件名，并核对死亡标题对应的死因。
 
 另在 `target/m12b-life-1797911453487` 留存 CPU、复核与独立回环证据。新档 `1797912129896` 从急救继续到继任，[回环和停服审计](../../native-desktop/README.md)确认两把撬棍耐久为 51 和 60，审计前后 18 项不变。该档与实窗档分开。未测试物理输入、显示器扫描输出、音频听感或双人争抢。端口为本机采样，无法排除采样间隔内的活动。
+
+## 单人急救实窗
+
+[急救驱动](../../native-desktop/src/check/life/route/aid.rs)从空档开始。保持第一代角色存活，在受伤后通过日志编辑框提交 `/spawn`。等到服务器回显并确认角色已在出生区落地，再打开身体面板。按 Tab、B、上方向键选择左腿。先按 Enter 开始并取消，再次开始，关闭面板、点击视角，按住空格至权威位置离地后松开。等落地，重新选左腿并包扎至完成。最后用鼠标点击开始和结束短休。两次返回首页都等本机服退出，同时核对世界锁和身份锁。
+
+1. 沿用上节复跑的构建、隔离和设备守卫。Windows 缩放固定 125%，窗口 1280×800。为急救单独分配全新小写 32 位十六进制标识，生成独立的构建回执和日志目录。只运行一次 `target/debug/examples/replay_pair.exe --native-aid $id`。启动器向子进程传入 `EXA_R10_NATIVE_AID=1`，与其他模式互斥。总时限 210 秒，启动器 240 秒，虚拟输入上限 2048 批，事件单行最多 8192 字节、合计最多 64 MiB。
+2. 仅在运行、进程和设备后置检查均通过后，保留同一程序及回执，执行一次[同号审核](../../render-wgpu/examples/replay_pair/desktop/aid.rs)。如失败，保留整轮目录和日志。
+
+```powershell
+$env:EXA_R10_AID_ID = $id
+try {
+    cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::aid::tests::review_captured_aid -- --ignored --exact --test-threads=1 --nocapture
+    if ($LASTEXITCODE) { throw 'First aid review failed' }
+} finally {
+    Remove-Item Env:EXA_R10_AID_ID
+}
+```
+
+3. 在 `target/r10-native-<标识>` 核对 `native-aid.json` 和 `out` 下的九张原图。依次查看健康、受伤、左腿流血、取消成功、跳跃打断、治疗进度、止血、短休结束和重开。核对红边、手持物、中文可读性、按钮、库存和伤情。两次中断都保留两份绷带。第四笔完成才扣一份，第五笔短休后左腿损伤从 16 降至 12、生命增加一点，第六笔结束短休。重开后物品和伤情保留，来源改变，背包修订及行动编号归零。
+
+审核逐帧复算输入顺序、按放位置、回执和重开边界。短休按钮按下后的文字中心允许水平移动最多 1.25 像素，实际光标不动。九张图分别绑定预约帧、下一帧回读与 RGBA 摘要。72 组互换须全部被摘要拒绝。另报单独用像素拒绝的数量，字色和背景对比不能证明读字正确。停服检查覆盖清单、归档头和玩家身份字节，完整解码另验。
+
+Linux 已用[真实本机回环](../../native-ui/README.md#自然受伤与包扎回环)检查七组连续两帧的完整字框，并通过[合成双会话与篡改测试](../../render-wgpu/examples/replay_pair/desktop/aid/tests.rs)。Windows GNU 交叉检查已通过。实窗、实录复审和九图人工检查尚未执行。

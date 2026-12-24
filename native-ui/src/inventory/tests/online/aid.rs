@@ -104,24 +104,39 @@ fn encounter(d: &mut Driver) {
 }
 
 #[track_caller]
-fn visible(d: &mut Driver, prefix: &str) -> Rect {
-    let mut boxes = Vec::new();
+fn group<const N: usize>(d: &mut Driver, prefixes: [&str; N]) -> [Rect; N] {
+    let mut boxes = [None; N];
+    let mut duplicates = [false; N];
     let out = d.render(vec![], |full| {
         for shape in &full.shapes {
             let egui::Shape::Text(t) = &shape.shape else {
                 continue;
             };
-            if t.galley.text().starts_with(prefix) {
-                let rect = t.galley.rect.translate(t.pos.to_vec2());
-                if !t.galley.elided && rect.is_positive() && shape.clip_rect.contains_rect(rect) {
-                    boxes.push(rect);
+            let rect = t.galley.rect.translate(t.pos.to_vec2());
+            if !t.galley.elided && rect.is_positive() && shape.clip_rect.contains_rect(rect) {
+                for (i, prefix) in prefixes.iter().enumerate() {
+                    if t.galley.text().starts_with(prefix) {
+                        duplicates[i] |= boxes[i].replace(rect).is_some();
+                    }
                 }
             }
         }
     });
     d.apply(out);
-    assert_eq!(boxes.len(), 1, "Expected one fully visible label");
-    boxes[0]
+    assert!(!duplicates.contains(&true), "Duplicate care label");
+    std::array::from_fn(|i| boxes[i].unwrap_or_else(|| panic!("Missing care label at index {i}")))
+}
+
+#[track_caller]
+fn visible(d: &mut Driver, prefix: &str) -> Rect {
+    group(d, [prefix])[0]
+}
+
+#[track_caller]
+fn pair(d: &mut Driver, labels: [&str; 4]) {
+    let first = group(d, labels);
+    let next = group(d, labels);
+    assert_eq!(first, next, "Care labels moved between successive layouts");
 }
 
 #[track_caller]
@@ -173,11 +188,17 @@ fn natural_bandage_and_reopen() {
         visible(&mut d, &format!("{part}    损伤"));
     }
     click(&mut d, "左腿    损伤 16 / 100\n流血 1 级");
+    let cut = "左腿    损伤 16 / 100\n流血 1 级";
+    let two = "绷带 ×2    优先使用随身第 9 格";
+    let one = "绷带 ×1    优先使用随身第 9 格";
+    let healed = "左腿    损伤 12 / 100\n已包扎";
+    pair(&mut d, ["身体状况", cut, two, "包扎左腿  Enter"]);
     click(&mut d, "包扎左腿  Enter");
     receipt(&mut d, 1, 0, "原地包扎中");
     visible(&mut d, "正在包扎左腿");
     click(&mut d, "取消包扎  Enter");
     receipt(&mut d, 2, 0, "已取消包扎");
+    pair(&mut d, ["身体状况", cut, two, "行动 #2  已取消包扎"]);
     assert!(needs(&d.game.frame()).dressing.is_none());
     d.key(Key::Enter);
     receipt(&mut d, 3, 0, "原地包扎中");
@@ -197,6 +218,7 @@ fn natural_bandage_and_reopen() {
         d.game.inventory().unwrap().body().unwrap().selected,
         BodyPart::LeftLeg
     );
+    pair(&mut d, ["身体状况", cut, two, "行动 #3  移动打断包扎"]);
     d.key(Key::Enter);
     receipt(&mut d, 4, 0, "原地包扎中");
     d.wait(|f| {
@@ -204,21 +226,29 @@ fn natural_bandage_and_reopen() {
             .dressing
             .is_some_and(|v| v.action_id == 4 && v.remaining <= 75)
     });
-    visible(&mut d, "正在包扎左腿");
-    visible(&mut d, "取消包扎  Enter");
+    pair(&mut d, ["身体状况", cut, "正在包扎左腿", "取消包扎  Enter"]);
     d.wait(|f| needs(f).dressing.is_none());
     receipt(&mut d, 4, 1, "已止血");
     bag[8].as_mut().unwrap().quantity -= 1;
     assert!(bag == d.game.frame().world.inventory.slots);
-    visible(&mut d, "左腿    损伤 16 / 100\n已包扎");
+    pair(
+        &mut d,
+        [
+            "身体状况",
+            "左腿    损伤 16 / 100\n已包扎",
+            one,
+            "行动 #4  已止血",
+        ],
+    );
     click(&mut d, "开始短休");
     receipt(&mut d, 5, 1, "移动、攻击");
     let hp = d.game.frame().world.hp;
     d.wait(|f| needs(f).wounds[4].damage == 12);
     click(&mut d, "结束短休");
     receipt(&mut d, 6, 1, "已结束短休");
-    let healed = needs(&d.game.frame()).wounds;
-    assert!(healed[4].bandaged && healed[4].bleeding == 0);
+    pair(&mut d, ["身体状况", healed, one, "行动 #6  已结束短休"]);
+    let wounds = needs(&d.game.frame()).wounds;
+    assert!(wounds[4].bandaged && wounds[4].bleeding == 0);
     d.key(Key::Tab);
     let _ = d.game.disconnect();
     d.wait(|f| f.flow == Flow::Home && !f.local_running && !f.shutdown_pending);
@@ -229,15 +259,14 @@ fn natural_bandage_and_reopen() {
     assert!(f.frontier_source.is_some_and(|s| s != old));
     assert!(fs::read(&identity).unwrap() == original);
     assert_eq!(f.world.hp, hp + 1);
-    assert_eq!(needs(&f).wounds, healed);
+    assert_eq!(needs(&f).wounds, wounds);
     assert_eq!(needs(&f).request_id, 0);
     assert!(needs(&f).rest.is_none() && needs(&f).dressing.is_none());
     assert!(bag == f.world.inventory.slots);
     assert_eq!(f.world.inventory.revision, 0);
     d.key(Key::Tab);
     d.key(Key::B);
-    visible(&mut d, "左腿    损伤 12 / 100\n已包扎");
-    visible(&mut d, "绷带 ×1");
+    pair(&mut d, ["身体状况", healed, one, "开始短休"]);
     let _ = d.game.request_exit();
     d.wait(|f| f.flow == Flow::Exited && !f.local_running && !f.shutdown_pending);
     assert!(!d.game.frame().local_error);

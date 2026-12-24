@@ -12,10 +12,14 @@ use std::{
     path::Path,
 };
 
+#[path = "desktop/aid.rs"]
+mod aid;
 #[path = "desktop/audit.rs"]
 mod audit;
 #[path = "desktop/drops.rs"]
 pub(super) mod drops;
+#[path = "desktop/gesture.rs"]
+mod gesture;
 #[path = "desktop/horizon.rs"]
 mod horizon;
 #[path = "desktop/industry.rs"]
@@ -53,6 +57,7 @@ pub(super) enum Mode {
     Industry,
     Horizon,
     Life,
+    Aid,
     Utility,
     Station,
     Operation,
@@ -119,6 +124,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
         Mode::Industry => industry::PROFILE,
         Mode::Horizon => horizon::PROFILE,
         Mode::Life => life::PROFILE,
+        Mode::Aid => aid::PROFILE,
         Mode::Utility => utility::PROFILE,
         Mode::Station => station::PROFILE,
         Mode::Operation => operation::PROFILE,
@@ -180,6 +186,8 @@ fn child_environment(
         vars.insert("EXA_R10_NATIVE_MENU", "1".to_owned());
     } else if mode == Mode::World {
         vars.insert("EXA_R10_NATIVE_WORLD", "1".to_owned());
+    } else if mode == Mode::Aid {
+        vars.insert("EXA_R10_NATIVE_AID", "1".to_owned());
     } else if mode == Mode::Life {
         vars.insert("EXA_R10_NATIVE_LIFE", "1".to_owned());
     } else if mode == Mode::Horizon {
@@ -216,6 +224,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         Mode::Quality
             | Mode::Horizon
             | Mode::Life
+            | Mode::Aid
             | Mode::Industry
             | Mode::Utility
             | Mode::Station
@@ -263,6 +272,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
         Mode::Menu => ("native-menu", menu::PROFILE, &[exe]),
         Mode::World => ("native-world", world::PROFILE, &[exe]),
         Mode::Horizon => ("native-horizon", horizon::PROFILE, &[exe]),
+        Mode::Aid => ("native-aid", aid::PROFILE, &[exe]),
         Mode::Life => ("native-life", life::PROFILE, &[exe]),
         Mode::Industry => ("native-industry", industry::PROFILE, &[exe]),
         Mode::Utility => ("native-utility", utility::PROFILE, &[exe]),
@@ -285,6 +295,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
                 Mode::Menu => menu::verify(&dir, &mut report),
                 Mode::World => world::verify(&dir, &mut report),
                 Mode::Horizon => horizon::verify(&dir, &mut report),
+                Mode::Aid => aid::verify(&dir, &mut report),
                 Mode::Life => life::verify(&dir, &mut report),
                 Mode::Industry => industry::verify(&dir, &mut report),
                 Mode::Utility => utility::verify(

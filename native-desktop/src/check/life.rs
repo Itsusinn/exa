@@ -1,4 +1,4 @@
-//! Follow a new survival profile through death and a second login with virtual input.
+//! Follow injury, treatment or succession through a second login using virtual input.
 mod route;
 use super::{
     industry::{input::stroke, Batch, Layout},
@@ -14,7 +14,7 @@ use exa_native_client::{
 };
 use exa_native_ui::Action;
 pub(super) use route::Click;
-use route::{Input, Route, Step, SHOTS};
+use route::{Input, Route, Step};
 use serde_json::{json, Value};
 use std::{fs::File, path::Path};
 
@@ -25,19 +25,27 @@ pub(super) struct Driver {
     guard: Guard,
     keys: Keys,
     route: Route,
+    expected: Option<exa_native_client::inventory::Action>,
+    select: bool,
     bytes: usize,
     batches: usize,
     pub shot: Option<&'static str>,
 }
 
 impl Driver {
-    pub fn open(path: &Path) -> Result<Self> {
-        let guard = Guard::open_life(path)?;
+    pub fn open(path: &Path, aid: bool) -> Result<Self> {
+        let guard = if aid {
+            Guard::open_aid(path)?
+        } else {
+            Guard::open_life(path)?
+        };
         Ok(Self {
             startup: guard.startup()?,
             guard,
             keys: Keys::default(),
-            route: Route::default(),
+            route: Route::new(aid),
+            expected: None,
+            select: false,
             bytes: 0,
             batches: 0,
             shot: None,
@@ -53,12 +61,12 @@ impl Driver {
         ensure!(
             self.route.step == Step::Done
                 && self.route.stops == 2
-                && self.route.saved == SHOTS.len()
+                && self.route.saved == self.route.shots().len()
                 && self.shot.is_none()
         );
         ensure!(!f.connected && !f.local_error && !f.world.ready && f.frontier_source.is_none());
-        report["profile"] = json!(PROFILE);
-        report["readbacks"] = json!(SHOTS);
+        report["profile"] = json!(self.route.profile());
+        report["readbacks"] = json!(self.route.shots());
         report["stops"] = json!(self.route.stops);
         report["batches"] = json!(self.batches);
         report["manifest_bytes"] = json!(self.guard.stopped(false)?);
@@ -67,6 +75,21 @@ impl Driver {
 
     fn action(&mut self, ui: &Overlay) -> Result<&'static str> {
         self.guard.verify(true)?;
+        let expected = self.expected.take();
+        let select = std::mem::take(&mut self.select);
+        if select || expected.is_some() {
+            ensure!(
+                self.route.aid
+                    && ui.industry.panel == Panel::Body
+                    && ui.output.action.is_none()
+                    && ui.check_request() == "Other"
+            );
+            let ticket = ui.check_items().context("Missing body panel ticket")?;
+            if !select {
+                ensure!(Some(ticket) == expected.as_ref(), "Unexpected care ticket");
+            }
+            return Ok("Items");
+        }
         let target = self.route.released();
         let panel = ui.industry.panel;
         Ok(
@@ -87,7 +110,7 @@ impl Driver {
                     "Successor"
                 }
                 (Some("home"), Panel::Pause, Some(Action::Disconnect), "None")
-                    if self.route.stops == 1 =>
+                    if self.route.stops == 1 || self.route.aid =>
                 {
                     "Disconnect"
                 }
@@ -96,6 +119,7 @@ impl Driver {
                 {
                     "Exit"
                 }
+                (None, Panel::Journal, None, "Hud") if self.route.sending_spawn() => "Spawn",
                 (None | Some("single" | "view"), _, None, "None") => "None",
                 _ => anyhow::bail!("Unexpected survival UI action in {:?}", self.route.step),
             },
@@ -117,8 +141,73 @@ impl Driver {
                 &NoPointer,
             );
         };
+        if self.route.aid {
+            match &input {
+                Input::Aid(Key::Arrow(_)) => self.select = true,
+                Input::Aid(Key::Enter) => {
+                    self.expected = Some(
+                        c.game
+                            .inventory()
+                            .and_then(|i| i.treat())
+                            .context("No treatment ticket")?,
+                    );
+                }
+                Input::Common(Batch::Up("rest" | "finish")) => {
+                    self.expected = Some(
+                        c.game
+                            .inventory()
+                            .and_then(|i| i.rest())
+                            .context("No rest ticket")?,
+                    );
+                }
+                _ => {}
+            }
+        }
         match input {
             Input::Common(b) => b.send(c, &mut self.keys, dpi),
+            Input::Jump(edge) => {
+                ensure!(
+                    self.route.aid
+                        && c.focused
+                        && !c.ui.consumes()
+                        && c.game.capture() == Capture::Captured
+                        && c.ui.check_panel() == Panel::None
+                );
+                send(c, Key::Space, edge);
+                Ok(json!({"virtual":"jump","pressed":edge == Edge::Press}))
+            }
+            Input::Aid(key) => {
+                ensure!(self.route.aid && c.focused && !c.ui.editing());
+                let consumed = c.ui.consumes();
+                for edge in [Edge::Press, Edge::Release] {
+                    c.sync_ui(&NoPointer);
+                    let handled = c.translated(
+                        Event::Key {
+                            physical: key,
+                            logical: key,
+                            edge,
+                            modifiers: Default::default(),
+                        },
+                        c.ui.consumes(),
+                        false,
+                        &NoPointer,
+                    );
+                    ensure!(handled || edge == Edge::Release);
+                }
+                Ok(
+                    json!({"virtual":"aid-key","key":format!("{key:?}"),"edges":["down","up"],"ui_consumed":consumed}),
+                )
+            }
+            Input::Spawn => {
+                ensure!(
+                    self.route.aid
+                        && c.ui.check_panel() == Panel::Journal
+                        && c.ui.editing()
+                        && c.ui.consumes()
+                );
+                stroke(c, Key::Other(0), Some("spawn"))?;
+                Ok(json!({"virtual":"spawn","text":"spawn"}))
+            }
             Input::Draft => {
                 ensure!(c.ui.check_panel() == Panel::Journal && c.ui.editing() && c.ui.consumes());
                 stroke(c, Key::Other(0), Some("unsent"))?;
@@ -166,7 +255,7 @@ impl Check {
             return;
         }
         let f = c.game.frame();
-        let row = json!({"passed":false,"profile":PROFILE,"stage":format!("{:?}",driver.route.step),
+        let row = json!({"passed":false,"profile":driver.route.profile(),"stage":format!("{:?}",driver.route.step),
         "presented":count,"batches":driver.batches,"controller":format!("{:?}",f.flow),
         "connected":f.connected,"local_running":f.local_running,"shutdown_pending":f.shutdown_pending,"local_error":f.local_error});
         let _ = self.log(row.clone());
@@ -192,6 +281,10 @@ impl Check {
         );
         ensure!(c.mode == Mode::Virtual && (c.focused || step == Step::Focus));
         ensure!(frame.saved == d.shot.is_some() && frame.saved == frame.rgba_sha256.is_some());
+        ensure!(
+            !d.route.aid || dpi == 1.25,
+            "First aid capture requires 125% scaling"
+        );
         let action = d.action(&ui)?;
         let f = c.game.frame();
         ensure!(f.flow == frame.flow && !f.local_error && !f.demo);

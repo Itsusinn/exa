@@ -161,6 +161,10 @@ impl Guard {
         Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_HORIZON"))
     }
 
+    pub fn open_aid(out: &Path) -> Result<Self> {
+        Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_AID"))
+    }
+
     pub fn open_life(out: &Path) -> Result<Self> {
         Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_LIFE"))
     }

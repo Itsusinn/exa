@@ -33,3 +33,15 @@ fn main() -> anyhow::Result<()> {
 #[cfg(all(test, not(windows)))]
 #[path = "replay_pair/desktop/station/panel.rs"]
 mod panel;
+
+#[cfg(all(test, not(windows)))]
+#[path = "replay_pair/desktop/gesture.rs"]
+mod gesture;
+#[cfg(all(test, not(windows)))]
+#[path = "compare/records.rs"]
+pub mod records;
+#[cfg(all(test, not(windows)))]
+const ADAPTER: &str = "AMD Radeon RX 7900 XTX";
+#[cfg(all(test, not(windows)))]
+#[path = "replay_pair/desktop/aid/review.rs"]
+mod aid_review;

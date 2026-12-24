@@ -1,3 +1,4 @@
+mod aid;
 use super::*;
 use exa_native_client::Frame;
 pub(super) const SHOTS: [&str; 8] = [
@@ -21,6 +22,7 @@ pub(super) enum Step {
     Alive,
     Approach,
     Injury,
+    Aid(aid::Phase),
     Text,
     Draft,
     Wait,
@@ -61,7 +63,12 @@ impl Click {
                     "Unexpected capture after pointer press"
                 );
                 if !captured {
-                    ensure!(l.pixel(name)? == pixel);
+                    let pressed = l.pixel(name)?;
+                    if matches!(name, "rest" | "finish") {
+                        ensure!(pressed[1] == pixel[1] && (pressed[0] - pixel[0]).abs() <= 1.25);
+                    } else {
+                        ensure!(pressed == pixel);
+                    }
                 }
                 *next = Some(Click::Up(name));
                 Some(Batch::Up(name))
@@ -73,6 +80,9 @@ impl Click {
 
 pub(super) enum Input {
     Common(Batch),
+    Aid(Key),
+    Jump(Edge),
+    Spawn,
     Draft,
     Travel {
         point: Option<[f32; 3]>,
@@ -84,7 +94,9 @@ pub(super) enum Input {
 
 #[derive(Default)]
 pub(super) struct Route {
+    pub aid: bool,
     pub step: Step,
+    healed_hp: Option<i32>,
     pub click: Option<Click>,
     pub stops: usize,
     pub saved: usize,
@@ -114,8 +126,31 @@ fn marker_uses_authoritative_three_dimensional_distance() {
 }
 
 impl Route {
+    pub fn new(aid: bool) -> Self {
+        Self {
+            aid,
+            ..Self::default()
+        }
+    }
+    pub fn profile(&self) -> &'static str {
+        if self.aid {
+            "exa-native-aid-v1"
+        } else {
+            PROFILE
+        }
+    }
+    pub fn shots(&self) -> &'static [&'static str] {
+        if self.aid {
+            &aid::SHOTS
+        } else {
+            &SHOTS
+        }
+    }
+    pub fn sending_spawn(&self) -> bool {
+        self.step == Step::Aid(aid::Phase::Submit)
+    }
     pub fn reserved(&self) -> Option<&'static str> {
-        self.pending.then(|| SHOTS[self.saved])
+        self.pending.then(|| self.shots()[self.saved])
     }
     pub fn released(&self) -> Option<&'static str> {
         if let Some(Click::Up(name)) = self.click {
@@ -239,12 +274,14 @@ impl Route {
                 _ => anyhow::bail!("Unexpected character generation"),
             }
         }
-        Ok(
-            json!({"player":w.player_id,"ack":w.last_ack(),"tick":online.tick(),"life":s.life.generation,"dead":w.dead(),"hp":w.hp,
+        let mut row = json!({"player":w.player_id,"ack":w.last_ack(),"tick":online.tick(),"life":s.life.generation,"dead":w.dead(),"hp":w.hp,
             "feet":w.body.position,"position":w.authoritative_body().position,"grounded":w.authoritative_body().grounded,"cuts":cuts,
             "bag":bag,"old_tool":original,"wear":wear,"revision":w.inventory.revision,"pending":w.pending.len(),
-            "death":if w.dead(){self.death.as_ref()}else{None}}),
-        )
+            "death":if w.dead(){self.death.as_ref()}else{None}});
+        if self.aid {
+            row["care"] = self.care(f)?;
+        }
+        Ok(row)
     }
 
     fn travel(&mut self, point: Option<[f32; 3]>, go: bool, attack: bool) -> Option<Input> {
@@ -313,6 +350,12 @@ impl Route {
                     }
                     ensure!(!w.dead() && w.hp == 100);
                     self.step = Acquire;
+                } else if self.aid {
+                    if c.ui.consumes() || after != Panel::None {
+                        return Ok(None);
+                    }
+                    self.step = Aid(aid::Phase::Reopen);
+                    return Ok(Some(Input::Aid(Key::Tab)));
                 } else {
                     ensure!(w.dead());
                     self.step = Restored;
@@ -349,10 +392,15 @@ impl Route {
             Injury => {
                 ensure!(captured && hand > 0 && w.hp < 100 && l.has("bleeding"));
                 if self.photo(1, ready, saved)? {
-                    self.step = Text;
+                    self.step = if self.aid {
+                        Aid(aid::Phase::Type)
+                    } else {
+                        Text
+                    };
                     return Ok(key(Key::Slash));
                 }
             }
+            Aid(phase) => return self.advance_aid(phase, c, l, ready, saved),
             Text => {
                 ensure!(l.panel == Panel::Journal && l.editing);
                 self.step = Draft;

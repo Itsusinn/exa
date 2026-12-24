@@ -32,7 +32,8 @@ use std::{
 use winit::{dpi::PhysicalSize, window::Window};
 
 pub(crate) fn life_layout() -> bool {
-    std::env::var_os("EXA_R10_NATIVE_LIFE").is_some()
+    std::env::var_os("EXA_R10_NATIVE_AID").is_some()
+        || std::env::var_os("EXA_R10_NATIVE_LIFE").is_some()
         || std::env::var_os("EXA_R10_NATIVE_RESCUE").is_some()
 }
 
@@ -79,15 +80,20 @@ enum Profile {
     Drops,
     Horizon,
     Life,
+    Aid,
     Rescue,
 }
 
 fn launch_profile(
-    modes: [Option<&std::ffi::OsStr>; 11],
+    modes: [Option<&std::ffi::OsStr>; 12],
     args: &[std::ffi::OsString],
 ) -> Result<Profile> {
-    let [menu, world, industry, utility, station, operation, drops, horizon, quality, life, rescue] =
+    let [menu, world, industry, utility, station, operation, drops, horizon, quality, life, rescue, aid] =
         modes;
+    if let Some(value) = aid {
+        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
+        return Ok(Profile::Aid);
+    }
     if let Some(value) = rescue {
         ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
         return Ok(Profile::Rescue);
@@ -130,12 +136,13 @@ fn station_is_exclusive() {
         (8, Profile::Quality),
         (9, Profile::Life),
         (10, Profile::Rescue),
+        (11, Profile::Aid),
     ] {
-        let mut only = [None; 11];
+        let mut only = [None; 12];
         only[slot] = one;
         assert_eq!(launch_profile(only, &[]).unwrap(), profile);
         assert!(launch_profile(only, &["--demo".into()]).is_err());
-        for i in 0..11 {
+        for i in 0..12 {
             let mut mixed = only;
             mixed[i] = if i == slot { Some("0".as_ref()) } else { one };
             assert!(launch_profile(mixed, &[]).is_err());
@@ -221,14 +228,15 @@ impl Check {
                 env::var_os("EXA_R10_NATIVE_QUALITY").as_deref(),
                 env::var_os("EXA_R10_NATIVE_LIFE").as_deref(),
                 env::var_os("EXA_R10_NATIVE_RESCUE").as_deref(),
+                env::var_os("EXA_R10_NATIVE_AID").as_deref(),
             ],
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
         let rescue = (mode == Profile::Rescue)
             .then(|| rescue::Driver::open(Path::new(&path)))
             .transpose()?;
-        let life = (mode == Profile::Life)
-            .then(|| life::Driver::open(Path::new(&path)))
+        let life = matches!(mode, Profile::Life | Profile::Aid)
+            .then(|| life::Driver::open(Path::new(&path), mode == Profile::Aid))
             .transpose()?;
         let horizon = (mode == Profile::Horizon)
             .then(|| horizon::Driver::open(Path::new(&path)))
@@ -264,6 +272,7 @@ impl Check {
         let events = File::create_new(out.join("events.jsonl"))?;
         let seconds = match mode {
             Profile::Life
+            | Profile::Aid
             | Profile::Horizon
             | Profile::Industry
             | Profile::Utility
