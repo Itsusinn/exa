@@ -206,3 +206,17 @@ Linux 复测编号 `1798102246050924511`，两项各一过。每次完整覆盖�
 | 停服后重登 | 18.606 | 2085 | 94.699 / 342.467 / 678.395 |
 
 [独立读档](../../server/src/voxel/live/tests/horizon.rs)从同一种子另建内存世界，仅生成出生点和森林各 7×7 列。停服档恰有 98 列、784 段，逐格一致，未多存远景预览。核对落地角色、空背包、身份和两把锁。逐帧记录见 `target/r10-terrain-1798102246050924511/frames.csv`，日志在 `target/linux-r10/rebuild-1798102246050924511` 和 `terrain-audit-1798102246050924511-4TlLDYj9`，审计前后目录和文件清单一致。首轮 `1798102042140325916` 未注入错误。两轮均未触发真实设备丢失，未计 GPU、呈现或显存回收。
+
+## 自然出生与补给
+
+[原生回环](../../native-renderer/src/terrain/recovery/spawn.rs)覆盖 [R7 自然出生](../../godot/tests/natural_spawn.gd) 的联网状态和近景网格。沿用上节的独占、失败保留和停服复核顺序，每轮换新号。
+
+```bash
+export EXA_TERRAIN_RUN=$(date +%s%N)
+cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --lib terrain::recovery::spawn::natural_spawn -- --ignored --exact --nocapture --test-threads=1
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::tests::horizon::audit_natural_spawn -- --ignored --exact --nocapture --test-threads=1
+```
+
+Linux 首轮 `1798131096951935256` 错读离线物品数组，已保留。改从联网地面物品视图核对后，`1798131268406105167` 两项各一过。角色落在 (35.5, 25.002, 28.5)，虚拟左键捕获后前进 12 步，每步按 G，首步跳跃。权威高度峰值 26.33 米，水平移动 1.68 米，输入确认至 12。飞至出生点偏移 (12, 25, 24) 米处，执行 `/spawn`，随后停服重登。两次返回均核对全部 392 段近景顶点、材质分界和植被锚点。身份不变，重开换来源，地面无补给，背包保留一份。
+
+停服审计从种子 12345 重建两个 7×7 邻域，合计 63 列、504 段逐格相同，核对落脚面、箱子和角色背包。两锁均可独占，审计前后清单、长度、时间与散列相同。证据在 `target/linux-r10/spawn-1798131268406105167` 及对应的 `target/r10-terrain-1798131268406105167/frames.csv`。本项只等近区完成，地面和俯瞰的 GPU 截图仍待实测。 原缓存重建与独立复读也已用新号 `1798131331718750598` 复验通过。

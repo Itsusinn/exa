@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod spawn;
+
 type Buffer = Rc<[Packed]>;
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -330,6 +332,10 @@ impl Trial {
 #[test]
 #[ignore = "Requires a fresh EXA_TERRAIN_RUN and exclusive loopback"]
 fn streamed_rebuild() -> Result<()> {
+    isolated(Trial::play)
+}
+
+fn isolated(play: impl FnOnce(&mut Trial, &Startup) -> Result<()>) -> Result<()> {
     let raw = std::env::var("EXA_TERRAIN_RUN")?;
     let id = raw.parse::<i64>()?;
     ensure!(id > 0 && raw == id.to_string());
@@ -356,8 +362,9 @@ fn streamed_rebuild() -> Result<()> {
         dir,
         log,
     };
-    let result = trial.play(&start);
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(&mut trial, &start)));
     let stopped = trial.stop(true);
-    result?;
+    result.unwrap_or_else(|err| std::panic::resume_unwind(err))?;
     stopped
 }

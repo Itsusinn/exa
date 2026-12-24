@@ -1,11 +1,10 @@
-//! Reconstruct only the two visited neighborhoods without any distant preview requests.
+//! Reconstruct only the visited neighborhoods without any distant preview requests.
 use super::{column_at, GameMode, VoxelWorld};
 use anyhow::{ensure, Context, Result};
+use exa_protocol::{Body, PlayerInventory, FIELD_SUPPLIES};
 use std::{fs, path::Path};
 
-#[test]
-#[ignore = "Read the stopped EXA_TERRAIN_RUN after terrain recovery"]
-fn audit_rebuilt_world() -> Result<()> {
+fn audit(check: impl FnOnce(&VoxelWorld, Body, PlayerInventory) -> Result<()>) -> Result<()> {
     let raw = std::env::var("EXA_TERRAIN_RUN")?;
     let id = raw.parse::<i64>()?;
     ensure!(id > 0 && raw == id.to_string());
@@ -42,19 +41,19 @@ fn audit_rebuilt_world() -> Result<()> {
         .get(uuid.as_bytes())
         .context("Missing profile")?
         .restore()?;
-    ensure!(
-        body.grounded
-            && body
-                .position
-                .into_iter()
-                .zip([-191.5, 43.002, 0.5])
-                .all(|(a, b)| (a - b).abs() < 0.1)
-    );
-    ensure!(bag == Default::default());
-    let mut expected = VoxelWorld::new(12345)?;
-    let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
-    let forest = [-12, 0];
-    for [x, z] in [spawn, forest] {
+    check(&w, body, bag)?;
+    ensure!(fs::read(&path)? == bytes && fs::read_to_string(&identity)? == raw);
+    eprintln!("All terrain cells and the landing profile verified");
+    Ok(())
+}
+
+fn terrain(
+    w: &VoxelWorld,
+    mut expected: VoxelWorld,
+    centers: &[[i32; 2]],
+    count: usize,
+) -> Result<()> {
+    for &[x, z] in centers {
         for dx in -3..=3 {
             for dz in -3..=3 {
                 expected.ensure_column([x + dx, z + dz])?;
@@ -64,7 +63,7 @@ fn audit_rebuilt_world() -> Result<()> {
     let columns = w.terrain.columns();
     let planned = expected.terrain.columns();
     eprintln!(
-        "Spawn {spawn:?}, forest {forest:?}, planned {} columns, saved {} columns and {} sections",
+        "Centers {centers:?}, planned {} columns, saved {} columns and {} sections",
         planned.len(),
         columns.len(),
         w.terrain.blocks.len()
@@ -75,14 +74,75 @@ fn audit_rebuilt_world() -> Result<()> {
         columns.difference(&planned).take(8).collect::<Vec<_>>(),
         planned.difference(&columns).take(8).collect::<Vec<_>>()
     );
-    ensure!(columns.len() == 98 && w.terrain.blocks.len() == 98 * 8);
+    ensure!(columns.len() == count && w.terrain.blocks.len() == count * 8);
     for (origin, section) in &expected.terrain.blocks {
         ensure!(
             w.terrain.blocks.get(origin) == Some(section),
             "Terrain mismatch at {origin:?}"
         );
     }
-    ensure!(fs::read(&path)? == bytes && fs::read_to_string(&identity)? == raw);
-    eprintln!("All terrain cells and the landing profile verified");
+
     Ok(())
+}
+
+#[test]
+#[ignore = "Read the stopped EXA_TERRAIN_RUN after terrain recovery"]
+fn audit_rebuilt_world() -> Result<()> {
+    audit(|w, body, bag| {
+        ensure!(
+            body.grounded
+                && body
+                    .position
+                    .into_iter()
+                    .zip([-191.5, 43.002, 0.5])
+                    .all(|(a, b)| (a - b).abs() < 0.1)
+        );
+        ensure!(bag == Default::default());
+        let expected = VoxelWorld::new(12345)?;
+        let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
+        let forest = [-12, 0];
+        terrain(w, expected, &[spawn, forest], 98)
+    })
+}
+
+#[test]
+#[ignore = "Read the stopped EXA_TERRAIN_RUN after the natural spawn trip"]
+fn audit_natural_spawn() -> Result<()> {
+    audit(|w, body, bag| {
+        let expected = VoxelWorld::new(12345)?;
+        let spawn = expected.spawn_position(0).context("Missing spawn")?;
+        let [x, y, z] = spawn;
+        ensure!(
+            crate::voxel::terrain::standing_position(
+                &w.terrain,
+                x.floor() as i32,
+                z.floor() as i32
+            ) == Some(spawn)
+        );
+        ensure!(
+            body.grounded
+                && body
+                    .position
+                    .into_iter()
+                    .zip(spawn)
+                    .all(|(a, b)| (a - b).abs() < 0.1)
+        );
+        ensure!(
+            expected.items.len() == 1
+                && expected.items[0].position == spawn
+                && expected.items[0].item_id == FIELD_SUPPLIES
+        );
+        ensure!(w.items.is_empty() && bag.iter().count() == 1);
+        let item = bag.iter().next().context("Missing collected supply")?;
+        ensure!(item.item_id == FIELD_SUPPLIES && item.quantity == 1 && item.instance.is_none());
+        ensure!(
+            !expected.containers.is_empty()
+                && expected
+                    .containers
+                    .iter()
+                    .all(|(p, c)| w.containers.get(p) == Some(c))
+        );
+        let view = [x + 12., y + 25., z + 24.];
+        terrain(w, expected, &[column_at(spawn), column_at(view)], 63)
+    })
 }
