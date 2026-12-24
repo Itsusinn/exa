@@ -1,6 +1,6 @@
 //! Verify native pump reversal and tank placement against a stopped baseline.
 use super::*;
-use std::{fs, io::Write};
+use std::fs;
 
 fn directory() -> std::path::PathBuf {
     circuit::directory("EXA_ASSEMBLY_RUN", "assembly")
@@ -12,15 +12,7 @@ async fn prepare() {
     let dir = directory();
     fs::create_dir(&dir).unwrap();
     assembly_scenario(Some(&dir)).await;
-    for name in ["inspector", "mechanic"] {
-        write!(
-            fs::File::create_new(dir.join(format!("live/{name}.uuid"))).unwrap(),
-            "{}",
-            uuid::Uuid::new_v4()
-        )
-        .unwrap();
-    }
-    fs::File::create_new(dir.join("ready")).unwrap();
+    checkpoint::operators(&dir);
 }
 
 #[test]

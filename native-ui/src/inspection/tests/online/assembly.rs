@@ -3,7 +3,6 @@ use super::circuit::*;
 use super::*;
 use exa_native_client::{industry, settings::Paths};
 use exa_protocol::TankSize;
-use std::io::Write;
 
 const SIZE: TankSize = TankSize {
     diameter: 4,
@@ -183,29 +182,10 @@ fn inspect_pair([a, b]: &mut [Driver; 2], restart: bool) -> [(u64, u64); 3] {
 #[test]
 #[ignore = "Requires a new EXA_ASSEMBLY_RUN from assembly::prepare and exclusive loopback"]
 fn pump_and_report() {
-    let root = super::paired::directory("EXA_ASSEMBLY_RUN", "assembly");
-    assert!(root.join("ready").symlink_metadata().unwrap().is_file());
-    fs::File::create_new(root.join("started")).unwrap();
-    let mut first = None;
-    super::paired::paired(
-        &root.join("live"),
-        ["inspector", "mechanic"],
-        |clients, starts, restart| {
-            if !restart {
-                build(&mut clients[0], &starts[0].paths);
-            }
-            let current = inspect_pair(clients, restart);
-            if restart {
-                assert_eq!(first, Some(current));
-            } else {
-                first = Some(current);
-            }
-        },
-    );
-    let [master, pump, tank] = first.unwrap().map(|v| v.1);
-    writeln!(
-        fs::File::create_new(root.join("reopened")).unwrap(),
-        "{master} {pump} {tank}"
-    )
-    .unwrap();
+    super::paired::operators("EXA_ASSEMBLY_RUN", "assembly", |clients, paths, restart| {
+        if !restart {
+            build(&mut clients[0], paths);
+        }
+        inspect_pair(clients, restart)
+    });
 }

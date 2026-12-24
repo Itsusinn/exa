@@ -101,3 +101,37 @@ pub(super) fn paired(
         assert!(paths.each_ref().map(|p| fs::read(p).unwrap()) == ids);
     }
 }
+
+pub(super) fn operators(
+    variable: &str,
+    name: &str,
+    mut exercise: impl FnMut(
+        &mut [Driver; 2],
+        &exa_native_client::settings::Paths,
+        bool,
+    ) -> [(u64, u64); 3],
+) {
+    use std::io::Write;
+    let root = directory(variable, name);
+    assert!(root.join("ready").symlink_metadata().unwrap().is_file());
+    fs::File::create_new(root.join("started")).unwrap();
+    let mut first = None;
+    paired(
+        &root.join("live"),
+        ["inspector", "mechanic"],
+        |clients, starts, restart| {
+            let current = exercise(clients, &starts[0].paths, restart);
+            if restart {
+                assert_eq!(first, Some(current));
+            } else {
+                first = Some(current);
+            }
+        },
+    );
+    let [first, second, third] = first.unwrap().map(|v| v.1);
+    writeln!(
+        fs::File::create_new(root.join("reopened")).unwrap(),
+        "{first} {second} {third}"
+    )
+    .unwrap();
+}

@@ -17,6 +17,7 @@ mod pipe;
 mod reflux;
 mod thermal;
 mod units;
+mod valve;
 
 fn edit_number(d: &mut Driver, value: &str) {
     d.idle();

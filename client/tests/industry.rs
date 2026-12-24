@@ -316,6 +316,9 @@ async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
 #[path = "support/circuit.rs"]
 mod circuit;
 
+#[path = "industry/checkpoint.rs"]
+mod checkpoint;
+
 #[path = "industry/assembly.rs"]
 mod assembly;
 
@@ -522,13 +525,7 @@ async fn assembly_scenario(native: Option<&std::path::Path>) {
                 exa_server::assembly::inspect(&restored.terrain.equipment, hx, 1).status,
                 AssemblyStatus::Complete
             );
-            if let Some(dir) = native {
-                let live = dir.join("live/world.bin");
-                world.save(&live).unwrap();
-                let copy = VoxelWorld::load(&live).unwrap();
-                assert_eq!(copy.terrain.equipment, restored.terrain.equipment);
-                assert_eq!(copy.industry_ledger(), restored.industry_ledger());
-            }
+            checkpoint::live(native, &path, &world, &restored);
             restored
         };
         if native.is_none() {
@@ -920,13 +917,7 @@ async fn pipe_scenario(native: Option<&std::path::Path>) {
                 assert_eq!(restored.terrain.equipment[&id], facts(d));
             }
             assert_eq!(restored.industry_ledger(), world.industry_ledger());
-            if let Some(dir) = native {
-                let live = dir.join("live/world3d.bin");
-                world.save(&live).unwrap();
-                let copy = VoxelWorld::load(&live).unwrap();
-                assert_eq!(copy.terrain.equipment, restored.terrain.equipment);
-                assert_eq!(copy.industry_ledger(), restored.industry_ledger());
-            }
+            checkpoint::live(native, &path, &world, &restored);
         }
         if native.is_none() {
             std::fs::write(
@@ -1146,6 +1137,13 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
 
 #[tokio::test]
 async fn industrial_flow_controls_conserve_and_emit_graphics_fixture() {
+    valve_scenario(None).await;
+}
+
+#[path = "industry/valve.rs"]
+mod valve;
+
+async fn valve_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(90), async {
         let mut world = VoxelWorld::new(12345).unwrap();
         for x in [-16, 0] {
@@ -1325,25 +1323,28 @@ async fn industrial_flow_controls_conserve_and_emit_graphics_fixture() {
             );
         }
         // A full-world checkpoint captures both endpoints and the work ledger together.
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/industry-flow-quic")
-            .join(uuid::Uuid::new_v4().to_string())
-            .join("world3d.bin");
+        let path = match native {
+            Some(dir) => dir.join("source/world.bin"),
+            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/industry-flow-quic")
+                .join(uuid::Uuid::new_v4().to_string())
+                .join("world3d.bin"),
+        };
         {
             let world = manager.lock().await;
             world.save(&path).unwrap();
             let restored = VoxelWorld::load(&path).unwrap();
             for (&id, expected) in &world.terrain.equipment {
-                let mut facts = expected.clone();
-                facts.reading = None;
-                assert_eq!(restored.terrain.equipment[&id], facts);
+                assert_eq!(restored.terrain.equipment[&id], facts(expected));
             }
             assert_eq!(restored.industry_ledger(), world.industry_ledger());
+            checkpoint::live(native, &path, &world, &restored);
         }
-        // Export a source fixture; the Godot scenario makes its own copy before opening it.
-        let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/industry-flow-fixture-path.txt");
-        std::fs::write(&pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
+        if native.is_none() {
+            let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/industry-flow-fixture-path.txt");
+            std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
+        }
         println!("INDUSTRY_FLOW_FIXTURE={}", path.display());
         first.teleport([-3.0, 81.0, 19.5]).await;
         let tank = first.model.lock().await.terrain.equipment[&left].clone();
@@ -1695,13 +1696,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
                 assert_eq!(restored.terrain.equipment[&id], facts(expected));
             }
             assert_eq!(restored.industry_ledger(), world.industry_ledger());
-            if let Some(dir) = native {
-                let live = dir.join("live/world3d.bin");
-                world.save(&live).unwrap();
-                let copy = VoxelWorld::load(&live).unwrap();
-                assert_eq!(copy.terrain.equipment, restored.terrain.equipment);
-                assert_eq!(copy.industry_ledger(), restored.industry_ledger());
-            }
+            checkpoint::live(native, &path, &world, &restored);
         }
         if native.is_none() {
             let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

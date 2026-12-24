@@ -311,6 +311,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-client --test column_loop 
 
 [五口塔回环](src/inspection/tests/online/reflux.rs)先核已有规划塔、五个端口和九条完整接管的文字框。随后从 J 保存、B 导入，分四次用不同物品建造回流蒸馏塔、冷凝器、再沸器和三通，逐件验扣料。三通轮换全部 12 种姿态，管道工具选中再沸器第五口后取消。重开后重新申请报告，复核四件设备身份和规格。[停服读档](../client/tests/industry/reflux.rs)核原 71 台设备和交换账目不变，另有四件新设备。接管完整只说明结构匹配，连接蒸馏塔的管组仍暂停。此项未测实际窗口、预览网格复用或双人争用。
 
+### 双人泵阀联动
+
+沿用双端热控冲突的构建设置和字体。第一条复用[双端输水场景](../client/tests/industry.rs)，在本树 `target/r10-valve-<编号>/{source,live}` 生成两份沙盒档案，旧指针不变。每轮换新编号，仅打开 live，按序串行运行，每项恰好通过一例再继续。第二条前后比对 source，第三条前后比对整棵目录的清单、长度、修改时间和 SHA256。保留失败目录。
+
+```powershell
+$env:EXA_VALVE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("valve-" + $env:EXA_VALVE_RUN)
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry valve::prepare -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection::tests::online::valve::shared_circuit -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry valve::stopped -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[两名操作员](src/inspection/tests/online/valve.rs)各有一条 TLS QUIC 连接。甲在 E 页启泵，乙全关阀门再调到 25%，甲停泵后反向。每端核对两罐、泵、阀的四个流量和当前面板完整字框。流动时两罐各变化超过 1 L，关阀和停泵后各端至少再观察 31 个服务端步长。重开后核泵向、阀开度、库存和设备修订。[停服复读](../client/tests/industry/valve.rs)独立核六件设备、两罐共 7000 L 水、能量与测试泵功。此项未覆盖两个实际窗口、泵向箭头的 GPU 变换和弱网。
+
 ### 跨高铺管和同格支架
 
 沿用双端热控冲突的构建设置和字体。每轮使用全新编号，按顺序串行执行，每项恰好通过一例再继续，保留失败目录。第一条在本树 `target/r10-pipe-<编号>/{source,live}` 建档，不改旧指针。第二条仅打开 live，前后比对 source。第三条前后比对整棵目录。两次比对均检查清单、长度、修改时间和 SHA256。

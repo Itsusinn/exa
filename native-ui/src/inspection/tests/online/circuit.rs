@@ -88,6 +88,9 @@ pub(super) fn submit(d: &mut Driver, label: &str, change: model::Change) {
     assert_eq!(p.feedback, &Feedback::Sent(change.clone()));
     assert!(
         p.busy()
+            && p.toggle_pump().is_none()
+            && p.reverse_pump().is_none()
+            && p.valve(0.75).is_none()
             && p.toggle_unit().is_none()
             && p.apply_thermal().is_none()
             && p.reload_thermal().is_none()
