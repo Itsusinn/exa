@@ -1,4 +1,5 @@
 //! Exercise the real sandbox and native input without a GPU or a desktop cursor.
+mod burst;
 mod pair;
 use super::{Drops, Ground, Work, FIELD_SUPPLIES, MAX_ITEMS};
 use anyhow::{ensure, Context, Result};
@@ -192,19 +193,7 @@ impl Scenario {
         let moved = (index != len).then_some(batch.instances[len]);
         let old = ground.revision();
         let start = Instant::now();
-        for edge in [Edge::Press, Edge::Release] {
-            quiet(game.event(
-                Event::Key {
-                    physical: Key::G,
-                    logical: Key::G,
-                    edge,
-                    modifiers: Default::default(),
-                },
-                false,
-            ))?;
-        }
-        quiet(game.tick(1. / 30.))?;
-        ensure!(game.take_gesture() == Some(Gesture::Pickup));
+        press(game)?;
         loop {
             let f = game.frame();
             ensure!(
@@ -264,6 +253,23 @@ impl Scenario {
     }
 }
 
+fn press(game: &mut Controller) -> Result<()> {
+    for edge in [Edge::Press, Edge::Release] {
+        quiet(game.event(
+            Event::Key {
+                physical: Key::G,
+                logical: Key::G,
+                edge,
+                modifiers: Default::default(),
+            },
+            false,
+        ))?;
+    }
+    quiet(game.tick(1. / 30.))?;
+    ensure!(game.take_gesture() == Some(Gesture::Pickup));
+    Ok(())
+}
+
 fn stop(game: &mut Controller, ground: &mut Ground, exit: bool) -> Result<()> {
     quiet(if exit {
         game.request_exit()
@@ -288,7 +294,39 @@ fn stop(game: &mut Controller, ground: &mut Ground, exit: bool) -> Result<()> {
     }
 }
 
-fn play(scenario: Scenario) -> Result<()> {
+fn sequential(
+    scenario: Scenario,
+    game: &mut Controller,
+    ground: &mut Ground,
+    source: u64,
+) -> Result<()> {
+    let total = ITEM_STACK_LIMIT as usize;
+    let mut latency = Vec::new();
+    let mut times = Vec::new();
+    for count in 1..=total {
+        let (elapsed, projection) = scenario.collect(game, ground, count, source)?;
+        eprintln!("pickup={count} elapsed={elapsed:?} projection={projection:?}");
+        latency.push(elapsed);
+        times.push(projection);
+    }
+
+    for (label, values) in [("input_to_publication", latency), ("projection", times)] {
+        let mut values = values;
+        values.sort_unstable();
+        eprintln!(
+            "{label} n={total} p50={:?} p95={:?} max={:?}",
+            values[total / 2 - 1],
+            values[(total * 95).div_ceil(100) - 1],
+            values[total - 1]
+        );
+    }
+    Ok(())
+}
+
+fn play(
+    scenario: Scenario,
+    workload: fn(Scenario, &mut Controller, &mut Ground, u64) -> Result<()>,
+) -> Result<()> {
     let dir = directory()?;
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
@@ -307,26 +345,9 @@ fn play(scenario: Scenario) -> Result<()> {
             quiet(game.event(Event::Button(Button::Left, edge), false))?;
         }
         ensure!(game.capture() == Capture::Captured);
+        workload(scenario, &mut game, &mut ground, source)?;
         let total = ITEM_STACK_LIMIT as usize;
-        let mut latency = Vec::new();
-        let mut times = Vec::new();
-        for count in 1..=total {
-            let (elapsed, projection) = scenario.collect(&mut game, &mut ground, count, source)?;
-            eprintln!("pickup={count} elapsed={elapsed:?} projection={projection:?}");
-            latency.push(elapsed);
-            times.push(projection);
-        }
         scenario.rows(&game.frame(), &ground, total)?;
-        for (label, values) in [("input_to_publication", latency), ("projection", times)] {
-            let mut values = values;
-            values.sort_unstable();
-            eprintln!(
-                "{label} n={total} p50={:?} p95={:?} max={:?}",
-                values[total / 2 - 1],
-                values[(total * 95).div_ceil(100) - 1],
-                values[total - 1]
-            );
-        }
         for _ in 0..2 {
             stop(&mut game, &mut ground, false)?;
             quiet(game.start(&start, Launch::Sandbox)?)?;
@@ -343,11 +364,11 @@ fn play(scenario: Scenario) -> Result<()> {
 #[test]
 #[ignore = "Fresh EXA_PICKUP_RUN sandbox from voxel::live::tests::continuous::seed"]
 fn virtual_pickups() -> Result<()> {
-    play(Scenario { mixed: false })
+    play(Scenario { mixed: false }, sequential)
 }
 
 #[test]
 #[ignore = "Fresh EXA_PICKUP_RUN sandbox from voxel::live::tests::continuous::seed_mixed"]
 fn virtual_pickups_mixed() -> Result<()> {
-    play(Scenario { mixed: true })
+    play(Scenario { mixed: true }, sequential)
 }

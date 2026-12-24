@@ -150,19 +150,7 @@ impl Client {
     }
 
     fn press(&mut self) -> Result<u32> {
-        for edge in [Edge::Press, Edge::Release] {
-            quiet(self.game.event(
-                Event::Key {
-                    physical: Key::G,
-                    logical: Key::G,
-                    edge,
-                    modifiers: Default::default(),
-                },
-                false,
-            ))?;
-        }
-        quiet(self.game.tick(1. / 30.))?;
-        ensure!(self.game.take_gesture() == Some(Gesture::Pickup));
+        press(&mut self.game)?;
         let f = self.game.frame();
         let &(seq, ref input) = f.world.pending.back().context("Missing submitted input")?;
         ensure!(f.world.pending.len() == 1 && seq == f.world.last_ack() + 1);
