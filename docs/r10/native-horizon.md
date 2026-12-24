@@ -288,3 +288,19 @@ Linux，Rust stable 1.100.1，Mesa 26.3.2，PCI 12:00.0。实录均在 `target/l
 - `vulkan-1798137745156082750` 在湿地第 4116 帧因近景当前段降到 389 而中止。权威位置与地形数据未丢，3 段排队重建。改为停留期逐帧核位置和 392 段地形，拍摄前另等 392 段当前网格、81 列细层与零回退。
 - `vulkan-1798137837525155664` 精确一项通过，92.10 秒。17 张 PNG 和 17 份深度文件散列复核通过，逐图查看缩图。16 个视图共 29,252 处方块深度一致，另有一张仅近区对照。洞穴飞行与落地相差 0.002 米，分别核深度。日志、逐帧记录、相机和图像见 `sites.log`、`survey/frames.jsonl`、`survey/views.txt` 与 `survey/`。
 - 东城堡截图时周边细层已就绪，远处仍截断。再等 21.96 秒，581 项上传完成、81 根与 82,944 列全部覆盖。固定相机与驻留集开关远景，415,516 个像素的深度增加，16 个命中至少 2048 米，最远约 2306 米。其他站只要求周边就绪。部分加载图仍可见空白和粗层台阶，不能据此判定连续移动画质、完整远景时延或帧率通过。
+
+## 方块编辑与遮蔽
+
+[编辑专项](../../native-renderer/src/gpu/horizon/editing.rs)对照 R7 `5f33eebc` 的 [editing.gd](../../godot/tests/editing.gd) 第 27–104 行。使用上一节的 Vulkan 硬件、虚拟输入和隔离设置。全新编号，第一项精确通过并退出、双锁释放后再读档。
+
+```bash
+export EXA_TERRAIN_RUN=$(date +%s%N)
+export EXA_SITE_DIR="$PWD/target/r10-terrain-$EXA_TERRAIN_RUN"
+mkdir "$EXA_SITE_DIR"
+cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib gpu::horizon::editing::edit_and_reopen -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::tests::horizon::audit_editing -- --exact --ignored --test-threads=1 --nocapture
+```
+
+Linux 集显 `1798138255035048086`，两项各一过。第一击只捕获，随后采掘 (36, 24, 28)，核对首格物品定义、名称和数量，瞄准下方支撑面放回，再次采掘。对同一视角的 160×160 中央区域，两次采掘各改变 25,440 处深度，放回后深度与初始值逐位相同，重开后与第一次采掘相同。编辑段三次更换 GPU 缓冲，(48, 0, 48) 保留原缓冲。V7 复用同一采样器，在 41760 秒、步进 0.13 秒时读取目标格中心的暴露值，依次为 0、1、0、1、1。打开背包前再次瞄准支撑面，背包状态下的右击没有发出放置请求，九个服务端 tick 后地形和库存不变。
+
+[停服复读](../../server/src/voxel/live/tests/horizon.rs)按种子 12345 重建出生区，只移除一格，验证 49 列 392 段、原位置、仅一个方块的背包、所有容器及地面物品。日志和前后散列见 `target/linux-r10/vulkan-1798138255035048086`，五组图与深度在相应 `editing/`。直接设置控制器的背包状态，未验证 egui 指针路由、双人抢放或 Windows 实窗。初轮 `1798138075860273139` 和显式检查固定远段的 `1798138138044662655` 均保留。

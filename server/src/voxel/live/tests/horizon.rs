@@ -5,10 +5,11 @@ use exa_protocol::{Body, PlayerInventory, FIELD_SUPPLIES};
 use std::{fs, path::Path};
 
 fn audit(check: impl FnOnce(&VoxelWorld, Body, PlayerInventory) -> Result<()>) -> Result<()> {
-    audit_profile(None, |_, w, body, bag| check(w, body, bag))
+    audit_profile(None, None, |_, w, body, bag| check(w, body, bag))
 }
 
 fn audit_profile(
+    subdir: Option<&str>,
     fixture: Option<[u8; 16]>,
     check: impl FnOnce(&Path, &VoxelWorld, Body, PlayerInventory) -> Result<()>,
 ) -> Result<()> {
@@ -23,6 +24,13 @@ fn audit_profile(
     for path in [&target, &dir] {
         ensure!(fs::symlink_metadata(path)?.is_dir());
     }
+    let dir = if let Some(folder) = subdir {
+        let path = dir.join(folder);
+        ensure!(fs::symlink_metadata(&path)?.is_dir());
+        path
+    } else {
+        dir
+    };
     let mut locks = Vec::new();
     for name in ["world.bin.lock", "client.uuid.lock"] {
         let path = dir.join(name);
@@ -283,7 +291,7 @@ fn audit_settlements() -> Result<()> {
 #[ignore = "Read the stopped EXA_TERRAIN_RUN after negative streaming walk"]
 fn audit_negative_streaming() -> Result<()> {
     let uuid = [91; 16];
-    audit_profile(Some(uuid), |dir, w, body, bag| {
+    audit_profile(None, Some(uuid), |dir, w, body, bag| {
         let source = dir.join("source");
         let source_path = source.join("world.bin");
         ensure!(
@@ -332,5 +340,46 @@ fn audit_negative_streaming() -> Result<()> {
         compare(w, &expected, &centers, count)?;
         ensure!(fs::read(&source_path)? == source_bytes);
         Ok(())
+    })
+}
+
+#[test]
+#[ignore = "Read the stopped EXA_TERRAIN_RUN after the Vulkan editing test"]
+fn audit_editing() -> Result<()> {
+    use exa_protocol::{InventoryEntry, AIR};
+    audit_profile(Some("editing"), None, |_, w, body, bag| {
+        let mut expected = VoxelWorld::new(12345)?;
+        let spawn = expected.spawn_position(0).context("Missing spawn")?;
+        ensure!(
+            body.grounded
+                && body
+                    .position
+                    .into_iter()
+                    .zip(spawn)
+                    .all(|(a, b)| (a - b).abs() < 0.1)
+        );
+        let cell = [
+            spawn[0].floor() as i32 + 1,
+            spawn[1].round() as i32 - 1,
+            spawn[2].floor() as i32,
+        ];
+        let block = expected.terrain.get(cell);
+        let item_id = expected
+            .registry
+            .block_item_id(block)
+            .context("Unknown mined block")?
+            .to_owned();
+        expected.terrain.set(cell, AIR);
+        let mut inventory = PlayerInventory::default();
+        inventory.slots[0] = Some(InventoryEntry {
+            item_id,
+            quantity: 1,
+            instance: None,
+        });
+        ensure!(
+            bag == inventory && w.items == expected.items && w.containers == expected.containers
+        );
+        eprintln!("Verified one removal at {cell:?}, one item and intact containers and drops");
+        terrain(w, expected, &[column_at(spawn)], 49)
     })
 }

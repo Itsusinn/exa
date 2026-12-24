@@ -62,7 +62,7 @@ fn depth_reference_skips_water_and_stops_at_unknown_negative_cells() {
     assert_eq!(hit(eye, ray, |_| Some(AIR)), None);
 }
 
-fn check_depth(bytes: &[u8], camera: Camera, game: &Controller) -> Result<usize> {
+pub(super) fn check_depth(bytes: &[u8], camera: Camera, game: &Controller) -> Result<usize> {
     let grid = &game.frame().world.terrain;
     let (color, depth) = bytes.split_at(WIDTH * HEIGHT * 4);
     let (depths, tail) = depth.as_chunks::<4>();
