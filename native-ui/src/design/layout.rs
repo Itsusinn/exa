@@ -17,16 +17,21 @@ impl Designer {
         let area = area.intersect(parent.clip_rect());
         let rect = Rect::from_center_size(area.center(), area.size().min(vec2(1120., 900.)));
         let body = rect.shrink(12.);
-        if !body.is_positive() {
+        // Leave space for pixel snapping at fractional UI scales.
+        let content = body.shrink(1.);
+        if !content.is_positive() {
             return None;
         }
         parent.painter_at(area).rect_filled(rect, 8, theme::INK);
         let mut ui = parent.new_child(
             UiBuilder::new()
-                .max_rect(body)
+                .max_rect(content)
                 .id_salt(("binary-design", self.epoch)),
         );
         ui.set_clip_rect(body);
+        if content.height() < 530. {
+            ui.spacing_mut().item_spacing.y = 4.;
+        }
         let mut draw = Drawing::new(&ui, &self.controls);
         let mut scroll = ScrollArea::vertical()
             .min_scrolled_height(0.)
@@ -39,11 +44,13 @@ impl Designer {
         let output = scroll.show(&mut ui, |ui| {
             ui.set_max_width((ui.available_width() - 16.).max(1.));
             draw.anchor(ui, Section::Inputs);
-            ui.heading("二元蒸馏设计器");
-            ui.colored_label(
-                theme::MUTED,
-                "正丁烷 / 正戊烷 · 恒压稳态 · 理想级 PR78 · 不取用世界物料",
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.heading("二元蒸馏设计器");
+                ui.colored_label(
+                    theme::MUTED,
+                    "正丁烷 / 正戊烷 · 恒压稳态 · 理想级 PR78 · 不取用世界物料",
+                );
+            });
             ui.label("F6 下一项　Shift + F6 上一项　PgUp / PgDn 翻页　Esc 返回");
             draw.inputs(ui, fields, draft);
             let value = fields.read(draft);
@@ -68,19 +75,6 @@ impl Designer {
                 draw.button(ui, "保存设计", Button::Save, file_ready);
                 draw.button(ui, "导入设计", Button::Import, file_ready);
                 draw.button(ui, "用于建造", Button::Apply, ready && available.apply);
-            });
-            if let Some(pending) = &self.pending {
-                ui.colored_label(theme::MUTED, pending.progress());
-            }
-            ui.colored_label(
-                theme::MUTED,
-                "两种塔共用结构，建造无需计算收敛。含塔管组暂停运行，已建设备不受影响。",
-            );
-            if !self.notice.is_empty() {
-                ui.colored_label(theme::ACCENT, &self.notice);
-            }
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
                 let calculate = if report.phase == Phase::Ready {
                     "计算设计"
                 } else {
@@ -102,6 +96,17 @@ impl Designer {
                 );
                 draw.button(ui, "返回游戏", Button::Leave(Panel::None), true);
             });
+            if let Some(pending) = &self.pending {
+                ui.colored_label(theme::MUTED, pending.progress());
+            }
+            ui.colored_label(
+                theme::MUTED,
+                "两种塔共用结构，建造无需计算收敛。含塔管组暂停运行，已建设备不受影响。",
+            );
+            if !self.notice.is_empty() {
+                ui.colored_label(theme::ACCENT, &self.notice);
+            }
+            ui.separator();
             draw.anchor(ui, Section::Profile);
             status(ui, report);
             profile::show(ui, &mut draw, report, value.as_ref(), self.selected);
@@ -155,7 +160,8 @@ impl Drawing {
                 Button::Step(i, false),
                 fields.step(i, false, draft).is_some(),
             );
-            let width = (ui.available_width() - 60.).clamp(60., 210.);
+            // Reserve both step buttons, spacing and editor margins on the same line.
+            let width = (ui.available_width() - 100.).clamp(60., 210.);
             let response = ui.add(
                 TextEdit::singleline(&mut fields.0[i])
                     .id_salt(("parameter", i))

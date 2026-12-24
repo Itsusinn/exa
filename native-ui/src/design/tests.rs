@@ -14,6 +14,7 @@ use std::{
 };
 
 mod online;
+mod scales;
 
 fn directory() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -183,6 +184,8 @@ struct Layout {
     stamp: Stamp,
     draft: ColumnDesign,
     screen: Rect,
+    ratio: f32,
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl Layout {
@@ -202,6 +205,8 @@ impl Layout {
                 revision: Scope::default(),
             },
             draft: ColumnDesign::default(),
+            ratio: 1.,
+            shapes: Vec::new(),
             screen: Rect::from_min_size(Pos2::ZERO, vec2(1100., 850.)),
         }
     }
@@ -213,6 +218,10 @@ impl Layout {
             focused: true,
             ..Default::default()
         };
+        raw.viewports
+            .get_mut(&raw.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(self.ratio);
         assert!(self
             .page
             .prepare(&mut raw, &self.paths, self.stamp, &self.draft));
@@ -226,7 +235,7 @@ impl Layout {
         let mut draw = None;
         let mut area = self.screen;
         area.min.y += 64.;
-        let full = self.ctx.run_ui(raw, |ui| {
+        let mut full = self.ctx.run_ui(raw, |ui| {
             let available = Available {
                 calculate: !view.pending() && view.phase != Phase::WaitingForCancel,
                 cancel: view.pending(),
@@ -239,6 +248,8 @@ impl Layout {
                 ui.ctx().request_discard("Check repeated layout");
             }
         });
+        assert!((full.pixels_per_point - self.ratio).abs() < 0.001);
+        self.shapes = std::mem::take(&mut full.shapes);
         let passes = full.platform_output.num_completed_passes;
         full.drop_without_applying_deltas();
         assert_eq!(passes, 2);

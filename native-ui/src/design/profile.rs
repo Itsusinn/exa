@@ -38,7 +38,7 @@ pub(super) fn show(
     let color = if stale { theme::DANGER } else { theme::GOOD };
     let index = selected.min(r.stages.len() - 1);
     ui.colored_label(color, label);
-    if ui.available_width() >= 820. {
+    if ui.available_width() >= 730. {
         ui.columns(2, |cols| {
             plot(&mut cols[0], draw, r, index);
             summary(&mut cols[1], r);
@@ -181,7 +181,7 @@ fn summary(ui: &mut Ui, r: &ResultData) {
 }
 
 fn table(ui: &mut Ui, draw: &mut Drawing, r: &ResultData, index: usize) {
-    let wide = ui.available_width() >= 780.;
+    let wide = ui.available_width() >= 730.;
     ui.label("从塔顶向下编号 · x、y 均为正丁烷摩尔分率");
     if wide {
         ui.columns(6, |cols| {

@@ -411,6 +411,8 @@ $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("design-" + [guid]::Ne
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design::tests::online::profile_check::live_stages_and_failure -- --ignored --exact --test-threads=1 --nocapture
 ```
 
+[缩放测试](src/design/tests/scales.rs)使用生产缩放计算和六板合成报告，给 HUD 留 64 个逻辑点。800×500、1280×720、1280×800、2560×1600 分别配自动、100%、110%、125%。输入页核九项编辑框、同排加减按钮和返回键，工艺页核七级曲线、读数、产品和热负荷，数据页核七行和残差。须有中文字体并看到 16 组完成日志，缺字体时跳过字框检查。该测试不包含系统 DPI 变化或 GPU。
+
 [图表回环](src/design/tests/online/profile_check.rs)在 1240×1050 逻辑点的生产布局中提交默认设计，计算时把回流比从 2 改为 3。原报告的温度和两条组成曲线须与七级返回值逐点一致。按最终字框和曲线点核选级、方向键、再沸器、科学记数残差。翻页后等控件矩形连续 12 帧不变，再核悬停、按下、松开同点。另用 100 kPa 和正丁烷摩尔分率 0.99 验证越界诊断、无残图，重算时失焦，重开不能显示旧结果。退出核世界和身份锁。
 
 CPU 测试检查多遍布局、窄窗、输入精度、丢帧恢复、修订与图表边界。回环使用生产控制器、虚拟输入和 egui 点击，覆盖计算、取消、改参旧图、后台文件与建造交接。桌面线程调度、实窗画面、字形、听感、实际放塔和接管另验。
