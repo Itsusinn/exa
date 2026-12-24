@@ -25,6 +25,9 @@ mod online;
 #[path = "../../server/tests/support/units_fixture.rs"]
 mod units_fixture;
 
+#[path = "industry/units.rs"]
+mod native;
+
 struct Peer {
     _endpoint: quinn::Endpoint,
     connection: quinn::Connection,

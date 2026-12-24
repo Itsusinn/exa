@@ -322,7 +322,7 @@ pub(super) fn details(ui: &mut Ui, v: &View<'_>) {
         Kind::Pump => "生存需供电，沙盒使用测试动力。关闭时隔离流路。",
         Kind::HeatExchanger => "橙色 A 侧和蓝色 B 侧只交换热量。",
         Kind::Condenser => "不持液，工艺出口可能部分冷凝。",
-        Kind::Reboiler => "液体口只出液，顶部口只出气，热水与烃不串料。",
+        Kind::Reboiler => "真实持液，液体口只出液，顶部口只出气，热水与烃不串料。",
         Kind::Tee => "仅支持单入口、双出口液体分流。",
         _ => "",
     };

@@ -283,6 +283,20 @@ cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry the
 
 [停服读档](../client/tests/industry/thermal_flow.rs)对照原档和界面读回的三项修订，核每侧 6000 L、密闭罐各 1000 mol、泵功和含重力势能的总能量差。此项不覆盖网格复用、实际窗口、截图或 GPU 资源释放。
 
+### 再沸、部分冷凝和三通分流
+
+在仓库根沿用上述环境和单次执行顺序。使用新编号，以 [R7 单元夹具](../client/tests/industry_units.rs)分别建立 `target/r10-units-<编号>/{source,live}`，先核对 64 台设备及账目。运行前后比对 source，停服审核前后比对全目录，核路径、文件长度、修改时间与 SHA256。每条只应通过一项，失败保留目录并换号。
+
+```powershell
+$env:EXA_UNITS_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
+$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("units-" + $env:EXA_UNITS_RUN)
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry_units native::prepare -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection::tests::online::units::process_units -- --ignored --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry_units native::stopped -- --ignored --exact --test-threads=1 --nocapture
+```
+
+[单人 E 页](src/inspection/tests/online/units.rs)以虚拟输入验证启用再沸器时保留未提交的草稿、2 m³ 持液、340 K 控制、冷凝器出口两相和手动 75%、三通两路到料。停用冷凝器后保留再沸器许可，检查 21 拍内所有设备事实不变，同身份重开核对 64 台设备和三项修订。运行读数按需重建。[独立读档](../client/tests/industry/units.rs)分开核对工艺回路、热水、冷却水和三通的各组分，检查产品去向、泵功及总能量。此项使用 CPU 布局，未覆盖实窗与接塔运行。
+
 ### 供水供电离线验证
 
 沿用上面的构建环境，串行运行以下两条测试。只读设备夹具通过生产按键映射、检查页和 egui 多遍布局验证窄窗、选格、整批份数、旧动作、精确损耗、取消、确认和回执文案。离线控制器没有可命中设备，测试按钮使用本地标识，未签发真实操作。桌面接线、实窗、服务端结算、超时撤销与双端争用另验。

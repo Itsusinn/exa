@@ -7,8 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod circuit;
 mod flow;
 mod thermal;
+mod units;
 
 fn edit_number(d: &mut Driver, value: &str) {
     d.idle();
