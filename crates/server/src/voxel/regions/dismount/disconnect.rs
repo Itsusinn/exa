@@ -61,7 +61,7 @@ impl VoxelWorld {
         let mut instances = InstanceCheck::default();
         for item in &data.inventory {
             let (key, tool) = crate::items::split_key(&item.id)?;
-            persistence::validate_saved_id(key, WORLD_VERSION)?;
+            persistence::validate_saved_id(key)?;
             anyhow::ensure!(
                 item.count <= self.registry.stack_limit(key),
                 "oversized driver stack"
@@ -76,11 +76,6 @@ impl VoxelWorld {
         }
         let mut life = survival::SurvivalArchive::default();
         life.record(data.uuid, player);
-        life.validate(
-            std::iter::once(data),
-            self.clock,
-            &mut instances,
-            WORLD_VERSION,
-        )
+        life.validate(std::iter::once(data), self.clock, &mut instances)
     }
 }

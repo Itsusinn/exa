@@ -13,7 +13,7 @@
 | 菜单 | `--native-menu` | `native-menu.json` | `$env:EXA_R10_MENU_ID = $id` |
 | 单人 | `--native-world` | `native-world.json` | `$env:EXA_R10_WORLD_ID = $id` |
 
-3. 每轮重新定义[现场守卫](terrain-buffer-benchmark.md#口径与复跑)中的 `$since` 和 `Test-ReplayState`。仅执行[单人复跑](native-world.md#复跑)步骤 3 的采样启动段一次，按表替换命令记录、启动参数和报告文件名。漫游与菜单须在端口异常判断中另加 `-or $ports.Count -gt 0`，单人同时出现两个端点时必须是 IPv4 回环和通配各一个。每轮核对前后设备、系统事件、内存、磁盘、隔离目录、PID、Job 清空和端点释放。只允许启动器在新的非输入桌面和 Win32 Job 中启动游戏，使用程序内虚拟输入、独立用户路径和静音模式。三轮都要保留命令、构建记录、日志和原图。
+3. 每轮重新定义[现场守卫](gpu-guard.md#口径与复跑)中的 `$since` 和 `Test-ReplayState`。仅执行[单人复跑](native-world.md#复跑)步骤 3 的采样启动段一次，按表替换命令记录、启动参数和报告文件名。漫游与菜单须在端口异常判断中另加 `-or $ports.Count -gt 0`，单人同时出现两个端点时必须是 IPv4 回环和通配各一个。每轮核对前后设备、系统事件、内存、磁盘、隔离目录、PID、Job 清空和端点释放。只允许启动器在新的非输入桌面和 Win32 Job 中启动游戏，使用程序内虚拟输入、独立用户路径和静音模式。三轮都要保留命令、构建记录、日志和原图。
 4. 保留同一个 `target/debug/exa.exe`，不切换构建配置。在同一会话中只读复核，三个变量各取不同的 32 位小写十六进制 ID。此命令不再开窗或启动服务器。
 
 ```powershell

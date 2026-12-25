@@ -19,7 +19,7 @@ fn frame<'a>(game: &'a Controller, world: &'a Model, source: u64) -> Frame<'a> {
 fn only_published_frames_drive_time_and_actor_revision() {
     let (start, _) = start("--demo");
     let (game, file) = Controller::open(&start, Mode::Virtual).unwrap();
-    let opts = options(&start, &file.values);
+    let opts = options(&file.values);
     let demo = game.frame().world;
     let mut model = Model::default();
     model.begin_online(42, 1, [0.; 2]).unwrap();
@@ -158,7 +158,7 @@ fn isolated_controller_clock_and_disconnect() {
     let _ = game.menu_presented();
     let mut m = mixer();
     let mut driver = Driver::default();
-    let opts = options(&start, &file.values);
+    let opts = options(&file.values);
     let end = Instant::now() + Duration::from_secs(60);
     let mut initial = None;
     loop {

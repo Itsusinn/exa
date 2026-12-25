@@ -230,107 +230,12 @@ fn directory() -> tempfile::TempDir {
     tempfile::tempdir_in(base).unwrap()
 }
 
-#[test]
-fn v25_frozen_roads_preserve_started_town_and_back_up_every_archive() {
-    use crate::voxel::Save;
-    use std::fs;
-    let dir = directory();
-    let path = dir.path().join("world3d.bin");
-    let mut w = VoxelWorld::new(12345).unwrap();
-    let tool = [-256, 29, -77];
-    let c = [-16, -5];
-    w.ensure_column(c).unwrap();
-    let pinned = w.towns.start(c).unwrap().1;
-    w.containers.get_mut(&tool).unwrap().items.clear();
-    let edit = [-254, 40, -77];
-    w.terrain.set(edit, BASALT);
-    assert!(w
-        .terrain
-        .blocks
-        .values()
-        .all(|section| section.iter().all(|&b| b < ROAD_STEP)));
-    w.save(&path).unwrap();
-    let mut bytes = fs::read(&path).unwrap();
-    let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-    crate::voxel::regions::v7_fixture(&path, &save);
-    save.version = 25;
-    save.frontier = None;
-    assert!(save.survival.is_none());
-    let plans = save.towns.as_mut().unwrap();
-    plans.roads = None;
-    // The exact five-field town record in v25, with no trailing nil.
-    assert_eq!(rmp_serde::to_vec(plans).unwrap()[0], 0x95);
-    bytes.truncate(8);
-    bytes.extend(rmp_serde::to_vec(&save).unwrap());
-    fs::write(&path, &bytes).unwrap();
-    let mut originals = Vec::new();
-    for ext in ["chunks", "entities", "players", "industry"] {
-        for entry in fs::read_dir(path.with_extension(ext)).unwrap() {
-            let entry = entry.unwrap();
-            originals.push((
-                path.with_extension(format!("v25.bak.{ext}"))
-                    .join(entry.file_name()),
-                fs::read(entry.path()).unwrap(),
-            ));
-        }
-    }
-    let mut old = VoxelWorld::load(&path).unwrap();
-    assert_eq!(old.terrain, w.terrain);
-    assert_eq!(old.towns.roads.protected.as_ref(), &w.terrain.columns());
-    assert_eq!(*old.towns.start(c).unwrap().1, *pinned);
-    // This edge normally joins the partially explored town. Do not
-    // build a truncated stub on the far side of its protected endpoint.
-    let pair = [[-300, -104], [-286, -293]];
-    assert!(w
-        .towns
-        .roads
-        .patch([-19, -11])
-        .unwrap()
-        .roads
-        .contains_key(&pair));
-    assert!(!old
-        .towns
-        .roads
-        .patch([-19, -11])
-        .unwrap()
-        .roads
-        .contains_key(&pair));
-    old.ensure_column([-19, -11]).unwrap();
-    old.save(&path).unwrap();
-    assert_eq!(fs::read(path.with_extension("v25.bak")).unwrap(), bytes);
-    for (copy, data) in originals {
-        assert_eq!(fs::read(copy).unwrap(), data)
-    }
-    let restored = VoxelWorld::load(&path).unwrap();
-    assert_eq!(restored.towns.roads.rules(), RoadRules::IndependentGuide);
-    assert_eq!(restored.towns.roads.protected, old.towns.roads.protected);
-    assert_eq!(restored.terrain.get(edit), BASALT);
-    assert!(restored.containers[&tool].items.is_empty());
-    let good = fs::read(&path).unwrap();
-    for i in 0..4 {
-        let mut save: Save = rmp_serde::from_slice(&good[8..]).unwrap();
-        let plan = &mut save.towns.as_mut().unwrap().roads;
-        match i {
-            0 => *plan = None,
-            1 => plan.as_mut().unwrap().rules += 1,
-            2 => plan.as_mut().unwrap().digest ^= 1,
-            _ => {
-                crate::voxel::regions::v7_fixture(&path, &save);
-                save.version = 25;
-                save.frontier = None;
-            }
-        }
-        let mut bad = good[..8].to_vec();
-        bad.extend(rmp_serde::to_vec(&save).unwrap());
-        fs::write(&path, &bad).unwrap();
-        assert!(VoxelWorld::open_or_create(&path, GameMode::Sandbox).is_err());
-        assert_eq!(fs::read(&path).unwrap(), bad);
-    }
-}
+// Both fixture seeds have no guide road under either rule. Switch the
+// untouched spawn manifest before exploring any disputed connections.
 
 // Both fixture seeds have no guide road under either rule. Switch the
 // untouched spawn manifest before exploring any disputed connections.
-fn v26_spawn(world: &VoxelWorld, path: &std::path::Path, rules: RoadRules) -> VoxelWorld {
+fn pinned_spawn(world: &VoxelWorld, path: &std::path::Path, rules: RoadRules) -> VoxelWorld {
     use crate::voxel::Save;
     use std::fs;
     world.save(path).unwrap();
@@ -338,20 +243,17 @@ fn v26_spawn(world: &VoxelWorld, path: &std::path::Path, rules: RoadRules) -> Vo
     let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
     assert_eq!(save.version, crate::voxel::regions::WORLD_VERSION);
     assert!(save.survival.is_none());
-    crate::voxel::regions::v7_fixture(path, &save);
-    save.version = 26;
-    save.frontier = None;
-    save.towns.as_mut().unwrap().roads.as_mut().unwrap().rules = rules as u32;
+    save.towns.as_mut().unwrap().roads.rules = rules as u32;
     bytes.truncate(8);
     bytes.extend(rmp_serde::to_vec(&save).unwrap());
     fs::write(path, &bytes).unwrap();
     let loaded = VoxelWorld::load(path).unwrap();
-    assert_eq!(fs::read(path.with_extension("v26.bak")).unwrap(), bytes);
+    assert_eq!(fs::read(path).unwrap(), bytes);
     loaded
 }
 
 #[test]
-fn road_guide_does_not_displace_settlements_and_v26_pins_both_rules() {
+fn road_guide_does_not_displace_settlements_and_v29_pins_both_rules() {
     use crate::voxel::terrain;
     let dir = directory();
     let pair = [[-281, 97], [-87, 281]];
@@ -369,7 +271,7 @@ fn road_guide_does_not_displace_settlements_and_v26_pins_both_rules() {
     assert_eq!((columns.len(), points.len()), (13, 201));
     for rules in [RoadRules::Legacy, RoadRules::IndependentGuide] {
         let path = dir.path().join(format!("world-{}.bin", rules as u32));
-        let mut w = v26_spawn(&fresh, &path, rules);
+        let mut w = pinned_spawn(&fresh, &path, rules);
         assert_eq!(w.towns.roads.rules(), rules);
         let preview: BTreeMap<_, _> = columns
             .iter()
@@ -405,7 +307,7 @@ fn road_guide_does_not_displace_settlements_and_v26_pins_both_rules() {
 fn road_reverse_preview_partial_checkpoint_and_edited_steps() {
     let fresh = VoxelWorld::new(12345).unwrap();
     let dir = directory();
-    let legacy = v26_spawn(&fresh, &dir.path().join("world3d.bin"), RoadRules::Legacy);
+    let legacy = pinned_spawn(&fresh, &dir.path().join("world3d.bin"), RoadRules::Legacy);
     assert_eq!(legacy.towns.roads.rules(), RoadRules::Legacy);
     let old = check_edited_road(legacy);
     assert_eq!(old.len(), 64);

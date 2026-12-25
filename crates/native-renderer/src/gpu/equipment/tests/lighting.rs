@@ -200,7 +200,7 @@ fn review_profiles() -> Result<()> {
     let _ = r.update(&mut game)?;
     ensure!(r.indirect_ready(&game));
     r.install_equipment(Arc::new(Library::load()?))?;
-    let uploads = r.update_equipment(&targets()?, true)?;
+    let uploads = r.update_equipment(&targets()?)?;
     ensure!(uploads.devices == 3 && uploads.meshes > 0);
     let m = meter::Meter::new(&r);
     r.material.options.weathering = false;

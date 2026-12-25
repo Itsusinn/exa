@@ -22,7 +22,7 @@
    cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::utility_bridge_fixture -- --ignored --exact --test-threads=1 --nocapture
    ```
 
-2. 在[构建步骤](native-window.md#复跑)中用上述 `$id` 替换随机标识生成行，创建全新 `$run.logs`、`$run.build.json` 并构建启动器和专用客户端。不要预建 `$run`。仅使用 AMD Radeon RX 7900 XTX、Vulkan、驱动 32.0.31036.5004。按[现场守卫](terrain-buffer-benchmark.md)和[单人生存端口采样](native-world.md#复跑)第 2、3 步运行，把两处 `--native-world` 改成 `--native-utility`，将报告文件改为 `native-utility.json`。只启动一次 `target/debug/examples/replay_pair.exe --native-utility <ID>`。严禁直接启动客户端。
+2. 在[构建步骤](native-window.md#复跑)中用上述 `$id` 替换随机标识生成行，创建全新 `$run.logs`、`$run.build.json` 并构建启动器和专用客户端。不要预建 `$run`。仅使用 AMD Radeon RX 7900 XTX、Vulkan、驱动 32.0.31036.5004。按[现场守卫](gpu-guard.md)和[单人生存端口采样](native-world.md#复跑)第 2、3 步运行，把两处 `--native-world` 改成 `--native-utility`，将报告文件改为 `native-utility.json`。只启动一次 `target/debug/examples/replay_pair.exe --native-utility <ID>`。严禁直接启动客户端。
 3. 核对窗口和客户端 PID，两次入场各采样本机服 `127.0.0.1:0` 和客户端 `0.0.0.0:0` 分配的临时 UDP 端口，确认最终退出和端口释放。客户端只连接内置单人服给出的回环地址，保持 QUIC 证书验证。端口表只能证明采样时的绑定，漏采应记录。使用非输入桌面、程序内虚拟输入，不触碰系统鼠标键盘、声音和剪贴板。设备、端口、桌面或其他隔离异常时立即停止，保留首错和现场，禁止自动重试。
 4. 逐张检查文字、按钮、读数与遮挡。另获实录复核授权后才运行以下只读测试。它不启动游戏。
 

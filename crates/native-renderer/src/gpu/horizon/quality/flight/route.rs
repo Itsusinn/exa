@@ -172,7 +172,7 @@ impl Flight<'_> {
             .reader
             .capture(&self.t.out, "recovery", SIZE, |enc, c, d| {
                 let r = &mut self.t.renderer;
-                r.set_water_surface(Some(d), seconds)?;
+                r.set_water_surface(d, seconds)?;
                 r.encode_world(
                     enc,
                     c,

@@ -52,9 +52,10 @@ fn main() -> Result<()> {
     #[cfg(not(feature = "window-check"))]
     let launch = exa_native_client::settings::Startup::from_process()?;
     let capture = launch.launch.capture.clone();
-    let virtual_input = cfg!(feature = "window-check")
-        || capture.is_some()
-        || cfg!(feature = "mcp") && mcp.is_some();
+    #[cfg(feature = "mcp")]
+    let virtual_input = cfg!(feature = "window-check") || capture.is_some() || mcp.is_some();
+    #[cfg(not(feature = "mcp"))]
+    let virtual_input = cfg!(feature = "window-check") || capture.is_some();
     let isolated = env::var_os("EXA_R10_DESKTOP").is_some();
     if isolated {
         ensure!(virtual_input, "Isolated desktop accepts only virtual input");
@@ -65,9 +66,10 @@ fn main() -> Result<()> {
     } else {
         Mode::Native
     };
-    let materials = materials::Materials::new(&launch.features);
-    let (mut game, settings) =
-        Controller::open_with_launcher(&launch, mode, exa_local_server::start)?;
+    let materials = materials::Materials::new();
+    let (game, settings) = Controller::open_with_launcher(&launch, mode, exa_local_server::start)?;
+    #[cfg(feature = "mcp")]
+    let mut game = game;
     #[cfg(feature = "mcp")]
     if let Some(bridge) = &mcp {
         ensure!(
@@ -89,8 +91,8 @@ fn main() -> Result<()> {
     }
     let mut app = App {
         clock: Clock::new(start),
-        ground: ground::GroundScene::new(&launch, start),
-        equipment: equipment::Equipment::new(launch.features.v5)?,
+        ground: ground::GroundScene::new(start),
+        equipment: equipment::Equipment::new()?,
         materials,
         #[cfg(feature = "window-check")]
         first_world: Default::default(),
@@ -188,9 +190,15 @@ impl App {
         if native {
             self.controls
                 .focus(window.has_focus(), &SystemPointer(&window));
-        } else if self.capture.is_some() || cfg!(feature = "mcp") && self.mcp.is_some() {
-            // Automatic screenshots set only virtual focus to include the world HUD.
-            self.controls.focus(true, &SystemPointer(&window));
+        } else {
+            #[cfg(feature = "mcp")]
+            let mcp_active = self.mcp.is_some();
+            #[cfg(not(feature = "mcp"))]
+            let mcp_active = false;
+            if self.capture.is_some() || mcp_active {
+                // Automatic screenshots set only virtual focus to include the world HUD.
+                self.controls.focus(true, &SystemPointer(&window));
+            }
         }
         Ok(())
     }

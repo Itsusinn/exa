@@ -14,7 +14,7 @@ pub(super) struct Mesh {
     group: w::BindGroup,
 }
 
-type Vertex = [f32; 12];
+type Vertex = [f32; 9];
 type Uniform = [f32; 52];
 
 pub(in crate::gpu) const BUFFERS: [Option<w::VertexBufferLayout<'static>>; 2] = [
@@ -22,13 +22,13 @@ pub(in crate::gpu) const BUFFERS: [Option<w::VertexBufferLayout<'static>>; 2] = 
         array_stride: size_of::<Vertex>() as u64,
         step_mode: w::VertexStepMode::Vertex,
         attributes: &w::vertex_attr_array![
-            0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2, 4 => Float32
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x3
         ],
     }),
     Some(w::VertexBufferLayout {
         array_stride: size_of::<Row>() as u64,
         step_mode: w::VertexStepMode::Instance,
-        attributes: &w::vertex_attr_array![5 => Float32x3, 6 => Uint32x2],
+        attributes: &w::vertex_attr_array![3 => Float32x3, 4 => Uint32x2],
     }),
 ];
 
@@ -111,20 +111,7 @@ impl Pipeline {
                 let [x, y, z] = v.position;
                 let [nx, ny, nz] = v.normal;
                 let [r, g, b] = v.linear_rgb();
-                [
-                    x,
-                    y,
-                    z,
-                    nx,
-                    ny,
-                    nz,
-                    r,
-                    g,
-                    b,
-                    v.uv[0],
-                    v.uv[1],
-                    v.pattern as f32,
-                ]
+                [x, y, z, nx, ny, nz, r, g, b]
             })
             .collect();
         let buffer = |usage, contents| {

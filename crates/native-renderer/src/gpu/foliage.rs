@@ -130,14 +130,14 @@ impl Foliage {
         queue: &w::Queue,
         terrain: &Terrain<w::Buffer>,
         eye: Vec3,
-        options: super::MaterialOptions,
+        _options: super::MaterialOptions,
     ) {
-        if !options.vegetation {
+        #[cfg(test)]
+        if !_options.vegetation {
             self.clear();
             return;
         }
-        self.selection
-            .select(terrain.anchor_sources(), eye, options.v4);
+        self.selection.select(terrain.anchor_sources(), eye);
         self.uploads = self.selection.upload(|kind, slot, points| {
             let mut data = [[0.; 8]; PER_BATCH];
             for (out, &p) in data.iter_mut().zip(points) {

@@ -15,7 +15,7 @@ mod probe;
 use probe::{Probe, COLOR};
 
 #[test]
-#[ignore = "requires exclusive RX 7900 XTX Vulkan offscreen validation"]
+#[ignore = "requires exclusive hardware Vulkan offscreen validation"]
 fn ground_items() -> Result<()> {
     let mut p = Probe::new()?;
     demo(&mut p)?;
@@ -60,13 +60,13 @@ fn demo(p: &mut Probe) -> Result<()> {
     ensure!(game.frame().demo && g.len() == 1);
     let (kind, first) = g.get(1).context("missing roaming supplies")?;
     ensure!(kind == "exa:supplies" && first.position == [27., 7., 29.]);
-    ensure!(p.sync(&g, true)?.drop_writes == 1);
+    ensure!(p.sync(&g)?.drop_writes == 1);
     p.audit("demo", &g)?;
     let front = camera(first.position);
     let bare = p.capture("bare", front, None)?;
     let item = p.capture("demo", front, Some(0.))?;
     ensure!(item.depth() > bare.depth() && item.rgb() != bare.rgb());
-    ensure!(p.sync(&g, true)?.instance_bytes() == 0);
+    ensure!(p.sync(&g)?.instance_bytes() == 0);
     let rotated = p.capture("rotated", front, Some(1.8))?;
     ensure!(rotated != item && (rotated.depth() - item.depth()).abs() > 1e-5);
     let mut behind = front;
@@ -77,11 +77,11 @@ fn demo(p: &mut Probe) -> Result<()> {
     ensure!(wall == p.capture("occluded", behind, Some(0.))?);
     p.renderer.reset(&mut game);
     ensure!(p.renderer.items.cache.batches().count() == 0 && p.renderer.items.meshes.is_empty());
-    ensure!(p.sync(&g, true)?.uploaded_meshes == 1);
+    ensure!(p.sync(&g)?.uploaded_meshes == 1);
     let _ = game.disconnect();
     g.update(&game.frame().render());
     ensure!(p.renderer.update(&mut game)?.visible().count() == 0);
-    ensure!(p.sync(&g, true)?.released_batches == 1);
+    ensure!(p.sync(&g)?.released_batches == 1);
     ensure!(p.capture("disconnected", front, Some(0.))?.covered() == 0);
     Ok(())
 }
@@ -94,20 +94,16 @@ fn small(p: &mut Probe) -> Result<()> {
     w.inline(&data);
     g.update(&w.frame().render());
     let eye = camera(BODY);
-    ensure!(p.sync(&g, true)?.drop_writes == 1);
+    ensure!(p.sync(&g)?.drop_writes == 1);
     let bandage = p.capture("bandage", eye, Some(0.))?;
     check_bandage(&bandage)?;
-    ensure!(p.sync(&g, false)?.drop_writes == 1);
-    let old = p.capture("legacy", eye, Some(0.))?;
-    ensure!(old.covered() > 0 && old != bandage);
-    ensure!(p.capture("legacy-later", eye, Some(3.))? == old);
     // Keep an item outside the frustum to verify that moving the bag leaves ground batches intact.
     let mut w = World::new(3, 1);
     data[0].position[2] += 6.;
     w.bags.push(bag(BODY));
     w.inline(&data);
     g.update(&w.frame().render());
-    let s = p.sync(&g, false)?;
+    let s = p.sync(&g)?;
     ensure!(s.drops == 1 && s.bag_writes == 1 && s.released_batches == 1);
     p.audit("bag", &g)?;
     let bag = p.capture("bag", eye, Some(0.))?;
@@ -115,13 +111,12 @@ fn small(p: &mut Probe) -> Result<()> {
     ensure!((bag.depth() - NEAR / (1.5 - 0.18)).abs() < 1e-5);
     let [r, green, b] = bag.rgb();
     ensure!(r > green && green > b);
-    let switched = p.sync(&g, true)?;
-    ensure!(switched.drop_writes == 1 && switched.bag_writes == 0);
+    ensure!(p.sync(&g)?.instance_bytes() == 0);
     ensure!(bag == p.capture("bag-later", eye, Some(7.))?);
     w.bags[0].position[0] += 0.6;
     w.inline(&data);
     g.update(&w.frame().render());
-    let moved = p.sync(&g, true)?;
+    let moved = p.sync(&g)?;
     ensure!(moved.bag_writes == 1 && moved.drop_writes == 0);
     p.audit("bag-moved", &g)?;
     let shifted = p.capture("bag-moved", eye, Some(7.))?;
@@ -129,7 +124,7 @@ fn small(p: &mut Probe) -> Result<()> {
     w.bags.clear();
     w.inline(&[]);
     g.update(&w.frame().render());
-    ensure!(p.sync(&g, true)?.released_batches == 2);
+    ensure!(p.sync(&g)?.released_batches == 2);
     ensure!(p.capture("bag-empty", eye, Some(7.))?.covered() == 0);
     Ok(())
 }
@@ -155,7 +150,7 @@ fn staggered(p: &mut Probe) -> Result<()> {
             }
             .render(),
         );
-        let s = p.renderer.update_items(&g, true, t)?;
+        let s = p.renderer.update_items(&g, t)?;
         ensure!(s.drop_batches == 1 && s.drop_writes == count);
     }
     p.audit("staggered", &g)?;
@@ -163,7 +158,7 @@ fn staggered(p: &mut Probe) -> Result<()> {
     let latest = p.capture("newborn", camera(data[1].position), Some(3.8))?;
     check_bandage(&latest)?;
     ensure!(old.depth() > 0. && (old.depth() - latest.depth()).abs() > 1e-5);
-    ensure!(p.renderer.update_items(&g, true, 5.)?.instance_bytes() == 0);
+    ensure!(p.renderer.update_items(&g, 5.)?.instance_bytes() == 0);
     Ok(())
 }
 
@@ -200,19 +195,19 @@ fn batched(p: &mut Probe) -> Result<()> {
     data[0].position = BODY;
     let mut w = paged(&data, &mut g);
     let eye = camera(BODY);
-    let s = p.sync(&g, true)?;
+    let s = p.sync(&g)?;
     ensure!((s.drop_batches, s.drop_writes, s.uploaded_meshes) == (4, 1026, 4));
     p.audit("batches", &g)?;
     check_bandage(&p.capture("batches", eye, Some(0.))?)?;
     w.delta(vec![data[0].id]);
     g.update(&w.frame().render());
-    let s = p.sync(&g, true)?;
+    let s = p.sync(&g)?;
     ensure!((s.removals, s.drop_writes, s.drops) == (1, 1, 1025));
     p.audit("patched", &g)?;
     ensure!(p.capture("patched", eye, Some(0.))?.covered() == 0);
     w.inline(&data[2..]);
     g.update(&w.frame().render());
-    let s = p.sync(&g, true)?;
+    let s = p.sync(&g)?;
     ensure!(s.drop_writes == 1024 && s.released_batches == 4);
     p.audit("inline", &g)?;
     ensure!(p.capture("inline", eye, Some(0.))?.covered() == 0);
@@ -224,27 +219,27 @@ fn stress(p: &mut Probe, mixed: bool) -> Result<()> {
     let data = rows(MAX_ITEMS, mixed);
     let mut w = paged(&data, &mut g);
     let name = if mixed { "scattered" } else { "coincident" };
-    // Read back large sets without drawing. Mixed groups force multiple keys to reuse the same legacy model.
-    let s = p.sync(&g, !mixed)?;
+    // Read back large sets without drawing.
+    let s = p.sync(&g)?;
     ensure!(s.drop_batches == if mixed { 4 } else { 1 });
-    ensure!(s.instance_bytes() == 20 * MAX_ITEMS && s.uploaded_meshes == 1);
+    ensure!(s.instance_bytes() == 20 * MAX_ITEMS && s.uploaded_meshes == s.drop_batches);
     p.audit(name, &g)?;
-    ensure!(p.sync(&g, !mixed)?.instance_bytes() == 0);
+    ensure!(p.sync(&g)?.instance_bytes() == 0);
     w.delta(data[..4].iter().map(|d| d.id).collect());
     g.update(&w.frame().render());
-    let s = p.sync(&g, !mixed)?;
+    let s = p.sync(&g)?;
     ensure!((s.drops, s.removals, s.instance_bytes()) == (MAX_ITEMS - 4, 4, 80));
     p.audit(&format!("{name}-patch"), &g)?;
     for d in &data[4..6] {
         w.delta(vec![d.id]);
         g.update(&w.frame().render());
     }
-    ensure!(p.sync(&g, !mixed)?.drop_writes == MAX_ITEMS - 6);
+    ensure!(p.sync(&g)?.drop_writes == MAX_ITEMS - 6);
     p.audit(&format!("{name}-skipped"), &g)?;
     // Rebuild resources on the same device without simulating driver loss.
     let r = &p.renderer;
     p.renderer = Renderer::new(&r.device, &r.queue, r.faults.clone(), COLOR)?;
-    ensure!(p.sync(&g, !mixed)?.drop_writes == MAX_ITEMS - 6);
+    ensure!(p.sync(&g)?.drop_writes == MAX_ITEMS - 6);
     p.audit(&format!("{name}-rebuilt"), &g)?;
     g.update(
         &Frame {
@@ -253,7 +248,7 @@ fn stress(p: &mut Probe, mixed: bool) -> Result<()> {
         }
         .render(),
     );
-    ensure!(p.sync(&g, !mixed)?.released_batches == s.drop_batches);
+    ensure!(p.sync(&g)?.released_batches == s.drop_batches);
     ensure!(p.renderer.items.meshes.is_empty());
     Ok(())
 }

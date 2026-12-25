@@ -1,4 +1,4 @@
-//! Historical map used only by migration and fixed-scenario unit tests.
+//! Deterministic map used by fixed-scenario unit tests.
 use exa_protocol::*;
 use exa_simulation::grid::Grid;
 pub fn generate(seed: u64) -> Grid {

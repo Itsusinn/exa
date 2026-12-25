@@ -215,7 +215,7 @@ pub(super) fn verify(dir: &Path, report: &mut Value) -> Result<()> {
     let out = dir.join("out");
     local(&out)?;
     let files = ["events.jsonl", "result.json", "before.png", "after.png"];
-    crate::comparison::inventory(&out, &files.map(String::from).into())?;
+    crate::records::inventory(&out, &files.map(String::from).into())?;
     for name in files {
         local(&out.join(name))?;
     }

@@ -4,7 +4,7 @@
 
 首页用 ↑ ↓ 或 Tab 选择，Enter 确认。单人沙盒和生存默认分别存档，指定存档路径后沿用已有世界的模式。多人页填写服务器地址、名称和对应的 DER 证书。连接期间可以取消。游戏中按 Esc 打开菜单，世界继续运行。返回游戏后再左击画面开始控制视角。
 
-设置中点选或按 ← → 切换选项。单独修改阴影、粒子、全局光照或抗锯齿会切到自定义。换用其他预设后仍能切回先前的自定义画质。拖动滑块或点数字输入视野、灵敏度和世界音量。世界静音与界面音效独立。关闭天气和世界声音（`EXA_V7=0`）时隐藏雨雪粒子、世界音量和世界静音，仍可调整界面音效。用 PgUp / PgDn 翻页，Esc 逐层返回。偏好由宿主应用，显示选项的实际效果需相应渲染模块支持。
+设置中点选或按 ← → 切换选项。单独修改阴影、粒子、全局光照或抗锯齿会切到自定义。换用其他预设后仍能切回先前的自定义画质。拖动滑块或点数字输入视野、灵敏度和世界音量。世界静音与界面音效独立。用 PgUp / PgDn 翻页，Esc 逐层返回。偏好由宿主应用，显示选项的实际效果需相应渲染模块支持。
 
 ## 桌面接入
 
@@ -209,7 +209,7 @@ CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、�
 
 ## 设备检查与过程控制
 
-瞄准设备按 E，查看当前设定和实测值。Tab 和 Shift + Tab 切换控件，Enter 选择，PgUp / PgDn 翻页，Esc 关闭。默认显示仪表示意图，点「展开详情」查看位置、物料和相库存。`EXA_V5=0` 使用文字版并直接展开详情。黄色泵箭头表示设定方向，绿色流向取自读数。端口标注只表示几何定义。未测、暂停和实测零值分开显示。
+瞄准设备按 E，查看当前设定和实测值。Tab 和 Shift + Tab 切换控件，Enter 选择，PgUp / PgDn 翻页，Esc 关闭。默认显示仪表示意图，点「展开详情」查看位置、物料和相库存。黄色泵箭头表示设定方向，绿色流向取自读数。端口标注只表示几何定义。未测、暂停和实测零值分开显示。
 
 可以启停泵、反转泵向和选择五档阀门开度。绿色「当前」标出已生效的档位，不能重复提交。热控先选关闭、手动或目标温度。修改数字后点「写入草稿」，核对后再点「应用热控设定」。「重读当前设置」放弃本地修改。单元运行许可单独控制。设备修订变化时按提示重读，等待期间不会自动重发。超过两秒未确认时请先核对当前设定。后续权威字段吻合无法证明由谁操作。
 
@@ -221,7 +221,7 @@ CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、�
 
 1. 每个控制器持有一份 `inspection::Inspection::default()`。收到原始 `Shortcut::Inspect` 意图时只调用一次 `game.open_inspection(&intent)`，处理返回的 Effects，成功后用 `page.set_ui(&mut game, ui)` 同步 `Panel::Inspection` 和 `Focus::Control`，再取得新作用域。不得重发已经处理的背包意图。
 2. 逐条把后续控制器意图交给 `page.intent(&intent)`。鼠标和数字编辑事件交给 egui，不重复投递文本。失焦、换代、断线、切页或目标失效时执行 `page.reset()` 并清空旧输入。关闭当批输入仍由界面消费。
-3. 调用 `page.begin(&game, &mut raw, settings.ui_sound, startup.features.v5)` 后再调用 HUD 的 `begin`。在同一帧 `Menu::run_with` 的每遍世界回调中，仅将 `hud_pass.show(ui)` 返回的 `Some(area)` 交给 `pass.show(ui, area)`，为生命告警留出空间。
+3. 调用 `page.begin(&game, &mut raw, settings.ui_sound)` 后再调用 HUD 的 `begin`。在同一帧 `Menu::run_with` 的每遍世界回调中，仅将 `hud_pass.show(ui)` 返回的 `Some(area)` 交给 `pass.show(ui, area)`，为生命告警留出空间。
 4. 只调用一次 `pass.finish(&ctx)`。核对菜单和 HUD 的消费状态、`out.scope`、`out.consumed` 和 `out.error`。呈现成功后、下次布局前消费一次 `request.dispatch(&mut page, &mut game)` 并处理错误，再将非空的 `out.ui` 交给 `page.set_ui`，处理所有 Effects。编辑焦点切换会改变作用域。只播放一次 `out.cue`。
 5. Esc 和关闭按钮只提出离页。确认呈现并切页后再重置。仍在本页时，完成上述交接后调用 `page.presented()`，只有按下或没有输入的帧也要记录。丢帧时放弃该帧请求、切页与提示音，在下一次 `intent` 或 `begin_with` 前调用 `page.discard_unpresented()`。这会撤销旧按下和激活，恢复上次呈现的数字与焦点。目标或草稿版本失效时返回 `false`，宿主应退出旧文本焦点。
 
@@ -233,7 +233,7 @@ CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、�
 
 桌面沿用上面的按键、HUD、呈现和焦点顺序，持有 `Inspection<utility::Action>` 与 `utility::Utility`。将第 3、4 步的调用替换如下。
 
-1. 在借用 `Frame` 前调用一次 `let extra = utility.supplement(&mut game, &mut raw);`，短借 `utility_panel()` 保存目标与原动作。再用 `page.begin_with(&game, &mut raw, settings.ui_sound, startup.features.v5, extra)`。各遍只绘制，检查页统一处理键鼠与点击音。
+1. 在借用 `Frame` 前调用一次 `let extra = utility.supplement(&mut game, &mut raw);`，短借 `utility_panel()` 保存目标与原动作。再用 `page.begin_with(&game, &mut raw, settings.ui_sound, extra)`。各遍只绘制，检查页统一处理键鼠与点击音。
 2. `finish` 后核对呈现结果和作用域。将唯一请求交给 `utility.dispatch(request, &mut page, &mut game)`，由 `dispatch_with` 分流过程控制、本地选择与 `apply_utility`，再同步非空的 `out.ui`。关页、失焦、换代和断线时同步控制器并同时调用 `page.reset()` 和 `utility.reset()`。丢帧只清检查页旧按下，保留原地连击保护。
 
 ### E 页定向验证
@@ -431,7 +431,7 @@ CPU 测试检查多遍布局、窄窗、输入精度、丢帧恢复、修订与�
 
 在安装了微软雅黑 UI 常规与粗体的 Windows 上，另运行 `cargo +stable test --locked --jobs 2 -p exa-native-ui windows_yahei_glyphs_and_regular_fallback -- --ignored`。此项要求两个真实字体集合，检查字面、中文、拉丁字符、数字、方向符号及无粗体回退。普通 CI 结果不能代替字形验收。CPU 布局、字形和三角化检查不覆盖实窗、硬件输入、图形后端、实际听感或 TLS 连接。
 
-`cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features` 还会检查裁剪、坐标变换、网格和图集更新边界，不主动访问 GPU。硬件专项显式忽略，复跑前后按[驱动与系统事件检查](../../docs/r10/terrain-buffer-benchmark.md)核对显卡、相关进程和系统日志。设备丢失、重置或隔离异常时立即停止并保留证据。
+`cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features` 还会检查裁剪、坐标变换、网格和图集更新边界，不主动访问 GPU。硬件专项显式忽略，复跑前后按[驱动与系统事件检查](../../docs/r10/gpu-guard.md)核对显卡、相关进程和系统日志。设备丢失、重置或隔离异常时立即停止并保留证据。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
@@ -448,7 +448,7 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 
 宿主复用一个 `world_text::Mesh`，每帧在 `Menu::run_with_background` 前调用 `clear`。同一次 `run_ui` 的每遍布局先运行背景回调，再绘制菜单或 HUD。暂停和游戏内设置保留世界背景，首页没有设备来源。原有 `run`、`run_with` 使用空背景，菜单可见时始终跳过 HUD。
 
-背景回调调用 `rebuild_with_remains`，传入同一 egui 上下文、列主序的 `clip_from_relative`、本帧已编码设备的标签和遗物包相对眼位的位置。先减眼位再加局部偏移，避免大坐标吞掉小偏移。关闭 V5 或没有设备时，遗物标牌仍可单独绘制。只提交最后一遍的网格，不缓存跨帧 UV。
+背景回调调用 `rebuild_with_remains`，传入同一 egui 上下文、列主序的 `clip_from_relative`、本帧已编码设备的标签和遗物包相对眼位的位置。先减眼位再加局部偏移，避免大坐标吞掉小偏移。没有设备时，遗物标牌仍可单独绘制。只提交最后一遍的网格，不缓存跨帧 UV。
 
 [公共遗物包标牌](src/world_text/remains.rs)沿用服务端的显示点，向上偏移 0.62 米，字高 0.084 米。标牌随相机转向，以文字中心到眼位的距离为准，超过 7 米隐藏。描边由八个方向的偏移字形和正面字形组成，合计 45 个四边形。与仪表共用图集、批次和只读深度。
 
@@ -470,7 +470,7 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 
 ## 物品名称和分类
 
-对照 R7 的 `godot/tests/hud.gd` 第 32–102、225–266 行及后续旧物品与大堆叠断言。原生显示按稳定 ID 在[内嵌目录](../catalog/items/README.md)取中文名称，已知物品的分类取自[本次会话的定义](../client/src/presentation.rs)，两个旧补给 ID 分别显示“野外补给”和“补给品”。未知 ID 归入“其他”，用服务端名称或原键，旧名去掉一次 `legacy:` 前缀，格子内换行与制表符转为空格。详情增加分类与图标。数量、重量、体积、用途和耐久仍取当前会话，服务器日志匹配仍用原名。
+原生显示按稳定 ID 在[内嵌目录](../catalog/items/README.md)取中文名称，已知物品的分类取自[本次会话的定义](../client/src/presentation.rs)，两个旧补给 ID 分别显示“野外补给”和“补给品”。未知 ID 归入“其他”，用服务端名称或原键，旧名去掉一次 `legacy:` 前缀，格子内换行与制表符转为空格。详情增加分类与图标。数量、重量、体积、用途和耐久仍取当前会话，服务器日志匹配仍用原名。
 
 使用本树新建的 `target/linux-r10/<编号>` 作为 `EXA_HOST_TEST_DIR`，每轮换目录。设置 `SystemRoot/Fonts` 下的系统中文字体。离屏专项另设 `EXA_R10_ADAPTER` 为已核实的空闲 Vulkan 硬件全名，前后核对设备与驱动状态，设备丢失或复位即停。仅用虚拟输入。
 
@@ -486,7 +486,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 
 ## 生存 HUD 和面板缩放
 
-基线为 R7 `5f33eebc` 的 `godot/tests/hud.gd` 第 111–223、293–304、340–355 行，Git 对象 `c8b053455b82b953592931892f2992ca5d3bda58`。使用前节的环境，每项单独新建隔离目录。两项都要求中文字体和 16 组完成记录。
+使用前节的环境，每项单独新建隔离目录。两项都要求中文字体和 16 组完成记录。
 
 ```bash
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib hud::tests::scales::survival_overlay -- --ignored --exact --nocapture --test-threads=1
@@ -500,7 +500,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 - `inventory-1798140701794753659` 在新生存世界实连 TLS QUIC。每组点选六种筛选，遍历背包页 36 格、身体页 6 个部位、出生箱页 60 格，检查滚动后命中区、悬停位置及背包未变，逐轮开关箱，最后正常停服。小窗允许滚动，未断言全部控件同时可见。
 - `menu-full-1798140678537182870` 严格 Clippy、普通界面测试 112 项、无系统字体菜单 14 项、host_quic 5 项通过。共用排版后 `vulkan-1798140733746844980` 复核六档物品格均通过。与改动前六图逐通道比较，1.25 倍图有两个图标像素绿色通道 51 → 55，其余像素一致。
 
-仍缺 Windows 窗口、物理 DPI 变化、真实图形交互和旧版全场景图像对照。egui 每帧生成绘制指令，未复现 Godot 的静态槽位重绘计数。
+仍缺 Windows 窗口、物理 DPI 变化、真实图形交互。egui 每帧生成绘制指令。
 
 ### 自然急救 Vulkan 回读
 

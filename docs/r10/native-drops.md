@@ -4,7 +4,7 @@
 
 ## 复跑
 
-限 Windows、AMD Radeon RX 7900 XTX、驱动 32.0.31036.5004。按[原生实窗](native-window.md)先做环境检查并执行构建启动器及专用客户端的首个 PowerShell 块，保留同一会话中的变量。按[逐轮守卫](terrain-buffer-benchmark.md)定义 `Test-ReplayState`，跳过其他回放命令。独占本树 Cargo、回环和 GPU。空闲物理内存至少 4 GiB、磁盘至少 6 GiB。任一步失败或出现驱动事件就停止，保留现场。下一轮从新标识和新夹具开始。
+限 Windows、AMD Radeon RX 7900 XTX、驱动 32.0.31036.5004。按[原生实窗](native-window.md)先做环境检查并执行构建启动器及专用客户端的首个 PowerShell 块，保留同一会话中的变量。按[逐轮守卫](gpu-guard.md)定义 `Test-ReplayState`，跳过其他回放命令。独占本树 Cargo、回环和 GPU。空闲物理内存至少 4 GiB、磁盘至少 6 GiB。任一步失败或出现驱动事件就停止，保留现场。下一轮从新标识和新夹具开始。
 
 第一次使用 1026，第二次另开新轮只把数量改成 100000。服务端构建也须固定二进制路径、Cargo 回执及散列。每次只生成一次[测试世界](../../crates/server/src/voxel/personal/tests/workshop/drops.rs)，不得复用 CPU 回环档。
 

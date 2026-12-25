@@ -63,39 +63,39 @@ fn anchor_updates_supersede_pending_work_and_never_inherit_old_instances() {
     let next = vec![("grass", vec![[1., 0., 0.]])];
     let mut s = Selection::default();
     let sources = |n, v| std::iter::once((ticket(n), v, &old));
-    s.select(sources(1, 0), Vec3::ZERO, true);
+    s.select(sources(1, 0), Vec3::ZERO);
     settle(&mut s);
-    s.select(sources(1, 0), Vec3::X * 0.49, true);
+    s.select(sources(1, 0), Vec3::X * 0.49);
     assert_eq!(s.upload(|_, _, _| panic!("Static view uploaded twice")), 0);
-    s.select(std::iter::once((ticket(1), 1, &next)), Vec3::ZERO, true);
+    s.select(std::iter::once((ticket(1), 1, &next)), Vec3::ZERO);
     assert!(s.live.is_empty());
-    s.select(sources(2, 0), Vec3::ZERO, true);
+    s.select(sources(2, 0), Vec3::ZERO);
     assert_eq!(s.pending(), 1);
     settle(&mut s);
     assert_eq!(s.live[&(ticket(2), 0, Grass)].points, old[0].1);
-    s.select(std::iter::empty(), Vec3::ZERO, true);
+    s.select(std::iter::empty(), Vec3::ZERO);
     assert!(s.live.is_empty() && s.pending() == 0);
 }
 
 #[test]
-fn v4_defers_only_radial_replacement_and_cancels_an_immediate_return() {
+fn defers_only_radial_replacement_and_cancels_an_immediate_return() {
     let anchors = vec![("pine", vec![[0., 2., 0.], [10., 2., 0.]])];
     let src = || std::iter::once((ticket(8), 0, &anchors));
     let eye = Vec3::new(-37., 2., 0.);
     let mut s = Selection::default();
-    s.select(src(), eye, true);
+    s.select(src(), eye);
     settle(&mut s);
     let both = |s: &Selection| s.live[&(ticket(8), 0, Pine)].points.len() == 2;
     assert!(both(&s));
-    s.select(src(), eye - Vec3::X, true);
+    s.select(src(), eye - Vec3::X);
     assert!(both(&s) && s.pending() == 1);
-    s.select(src(), eye, true);
+    s.select(src(), eye);
     assert!(both(&s) && s.pending() == 0);
-    s.select(src(), eye - Vec3::X, false);
-    assert!(s.live.is_empty() && s.pending() == 1);
+    s.select(src(), eye - Vec3::X);
+    assert!(both(&s) && s.pending() == 1);
     settle(&mut s);
     assert_eq!(s.live[&(ticket(8), 0, Pine)].points, vec![anchors[0].1[0]]);
-    s.select(src(), eye - Vec3::X * 11., true);
+    s.select(src(), eye - Vec3::X * 11.);
     assert!(s.live.is_empty() && s.pending() == 0);
 }
 
@@ -104,7 +104,7 @@ fn pressure_bounds_batches_points_attempts_and_slot_reuse() {
     for (points, limit) in [(300, 64), (1, 512)] {
         let a: Groups = vec![("rush", vec![[2.; 3]; points])];
         let mut s = Selection::default();
-        s.select((0..513).rev().map(|n| (ticket(n), 0, &a)), Vec3::ZERO, true);
+        s.select((0..513).rev().map(|n| (ticket(n), 0, &a)), Vec3::ZERO);
         assert!(s.capped);
         assert_eq!(s.pending(), limit);
         settle(&mut s);
@@ -113,7 +113,7 @@ fn pressure_bounds_batches_points_attempts_and_slot_reuse() {
             s.live.values().map(|b| b.points.len()).sum::<usize>(),
             limit * points.min(256)
         );
-        s.select((1..514).map(|n| (ticket(n), 0, &a)), Vec3::ZERO, true);
+        s.select((1..514).map(|n| (ticket(n), 0, &a)), Vec3::ZERO);
         assert_eq!(s.pending(), 1);
         settle(&mut s);
         assert!(s.live.keys().all(|k| k.0 != ticket(0)));

@@ -16,9 +16,9 @@ type Frozen = Arc<BTreeSet<Xz>>;
 
 #[derive(Serialize, Deserialize)]
 pub(in crate::voxel) struct Boundary {
-    rules: u32,
+    pub(super) rules: u32,
     columns: Vec<Xz>,
-    digest: u64,
+    pub(super) digest: u64,
 }
 impl Boundary {
     pub(super) fn capture(seed: u64, columns: &BTreeSet<Xz>, rules: RoadRules) -> Self {

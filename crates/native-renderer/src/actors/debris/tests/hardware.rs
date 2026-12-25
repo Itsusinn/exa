@@ -32,7 +32,7 @@ fn impacts_fade_without_touching_depth() -> Result<()> {
             Ok(())
         })
     };
-    let mut a = published(true, true);
+    let mut a = published();
     let empty = shot("rest", &a, 0)?;
     let plane = empty.len() / 2;
     let difference = |name: &str, raw: &[u8]| -> Result<usize> {

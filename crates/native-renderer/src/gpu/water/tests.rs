@@ -101,40 +101,38 @@ fn changed(a: &[u8], b: &[u8]) -> Result<usize> {
 #[test]
 #[ignore = "Requires guarded Vulkan water capture with a fresh EXA_M10P_DIR"]
 fn multisampled_bed() -> Result<()> {
-    let (mut r, out) = probe::open("EXA_M10P_DIR", "bed")?;
+    let (mut r, out) = probe::open_images("EXA_M10P_DIR", "bed")?;
     let reader = probe::Reader::new(&r);
     basin(&mut r, true, true)?;
     let cam = camera([-1., 0.65, 0.5], [0., 0., -9.]);
     r.set_weather(None);
     r.set_msaa(4, SIZE)?;
-    let mut shot = |name: &str, time: Option<f64>| {
+    let mut shot = |name: &str, time: f64| {
         eprintln!("Encoding {name}");
         reader.capture(&out, name, SIZE, |enc, c, d| {
-            r.set_water_surface(time.map(|_| d), time.unwrap_or_default())?;
+            r.set_water_surface(d, time)?;
             let draw = r.encode(enc, c, d, cam, SIZE)?;
             ensure!(draw.water == 2 && draw.solid == 2);
             Ok(())
         })
     };
-    let a = shot("first", Some(1.))?;
-    let b = shot("later", Some(2.))?;
+    let a = shot("first", 1.)?;
+    let b = shot("later", 2.)?;
     let waves = changed(&a, &b)?;
     eprintln!("Four-sample wave pixels: {waves}");
     ensure!(waves > 10000);
-    let opaque = shot("opaque", None)?;
-    ensure!(a[PLANE..] != opaque[PLANE..]);
-    ensure!(a == shot("repeat", Some(1.))?);
+    ensure!(a == shot("repeat", 1.)?);
     Ok(())
 }
 
 #[test]
 #[ignore = "requires exclusive Vulkan water capture"]
 fn shelf_walls_and_weather() -> Result<()> {
-    let (mut renderer, out) = probe::open("EXA_M10G_DIR", "water")?;
+    let (mut renderer, out) = probe::open_images("EXA_M10G_DIR", "water")?;
     let reader = probe::Reader::new(&renderer);
-    let capture = |r: &mut Renderer, name: &str, cam: Camera, time: Option<f64>| {
+    let capture = |r: &mut Renderer, name: &str, cam: Camera, time: f64| {
         reader.capture(&out, name, SIZE, |encoder, color, depth| {
-            r.set_water_surface(time.map(|_| depth), time.unwrap_or_default())?;
+            r.set_water_surface(depth, time)?;
             let draws = r.encode(encoder, color, depth, cam, SIZE)?;
             ensure!(draws.water == 2 && draws.solid == 2);
             Ok(())
@@ -143,31 +141,29 @@ fn shelf_walls_and_weather() -> Result<()> {
     renderer.set_weather(None);
     basin(&mut renderer, true, false)?;
     let overhead = camera([0., 4., 1.], [0., 0., -4.]);
-    let plain = capture(&mut renderer, "opaque", overhead, None)?;
-    let shallow = capture(&mut renderer, "water", overhead, Some(0.))?;
-    ensure!(plain[PLANE..] != shallow[PLANE..]);
+    let shallow = capture(&mut renderer, "water", overhead, 0.)?;
     basin(&mut renderer, false, false)?;
-    let deep = capture(&mut renderer, "deep", overhead, Some(0.))?;
+    let deep = capture(&mut renderer, "deep", overhead, 0.)?;
     let contrast = patch(&shallow, &deep, 680..760, 400..480, 4);
     eprintln!("Shelf contrast: {contrast}");
     ensure!(contrast > 0.03);
     basin(&mut renderer, true, false)?;
     let grazing = camera([-1., 0.65, 0.5], [0., 0., -9.]);
-    let sky = capture(&mut renderer, "grazing", grazing, Some(1.))?;
-    let later = capture(&mut renderer, "later", grazing, Some(2.))?;
+    let sky = capture(&mut renderer, "grazing", grazing, 1.)?;
+    let later = capture(&mut renderer, "later", grazing, 2.)?;
     let waves = changed(&sky, &later)?;
     eprintln!("Wave pixels: {waves}");
     ensure!(waves > 10000);
     renderer.lighting.water[3] = 0.;
-    let dark = capture(&mut renderer, "no-sky", grazing, Some(1.))?;
+    let dark = capture(&mut renderer, "no-sky", grazing, 1.)?;
     let reflection = patch(&sky, &dark, 320..960, 450..550, 2);
     eprintln!("Sky contrast: {reflection}");
     ensure!(reflection > 0.01 && changed(&sky, &dark)? > 10000);
     renderer.set_weather(None);
     let side = camera([0., 0.35, 2.], [0., -0.3, 0.]);
-    let open = capture(&mut renderer, "open", side, Some(3.))?;
+    let open = capture(&mut renderer, "open", side, 3.)?;
     basin(&mut renderer, true, true)?;
-    let closed = capture(&mut renderer, "side", side, Some(3.))?;
+    let closed = capture(&mut renderer, "side", side, 3.)?;
     let difference = (luminance(&open, 640, 400) - luminance(&closed, 640, 400)).abs();
     eprintln!("Exposed wall contrast: {difference}");
     ensure!(difference > 0.02 && changed(&open, &closed)? > 1000);
@@ -205,7 +201,7 @@ fn shelf_walls_and_weather() -> Result<()> {
             water_daylight: Some(1.),
         };
         renderer.set_weather(Some(&sample));
-        let shot = capture(&mut renderer, height.0, overhead, Some(0.))?;
+        let shot = capture(&mut renderer, height.0, overhead, 0.)?;
         let delta = changed(&shallow, &shot)?;
         eprintln!("{} rain ring pixels: {delta}", height.0);
         if height.1 == 16 {
@@ -215,6 +211,6 @@ fn shelf_walls_and_weather() -> Result<()> {
         }
     }
     renderer.set_weather(None);
-    ensure!(capture(&mut renderer, "wrap", overhead, Some(3600.))? == shallow);
+    ensure!(capture(&mut renderer, "wrap", overhead, 3600.)? == shallow);
     Ok(())
 }

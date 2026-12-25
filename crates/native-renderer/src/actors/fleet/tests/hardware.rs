@@ -22,7 +22,7 @@ fn camera(eye: Vec3, target: Vec3, fov: f32) -> Camera {
 fn seated_and_parked() -> Result<()> {
     let (mut r, out) = probe::open("EXA_M9B_DIR", "fleet")?;
     let read = probe::Reader::new(&r);
-    let mut scene = Actors::new(true, true);
+    let mut scene = Actors::default();
     let mut shot =
         |name: &str, viewer, cart: Option<State>, camera: Camera, expected: [usize; 3]| {
             scene.begin(super::super::super::Source {

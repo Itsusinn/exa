@@ -151,7 +151,7 @@ impl Menu {
                 button!("返回", Quiet, Click::Back);
             }
             Panel::Settings => {
-                nav.preferences(ui, &mut self.settings, self.startup.features.v7);
+                nav.preferences(ui, &mut self.settings);
                 if let Some(error) = &self.save_error {
                     note(ui, error, DANGER);
                     button!("重试保存", Normal, Click::Retry);

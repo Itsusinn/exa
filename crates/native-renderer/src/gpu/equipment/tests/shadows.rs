@@ -41,7 +41,7 @@ fn directional_light() -> Result<()> {
     let (mut r, out) = probe::open("EXA_M10R_DIR", "shadows")?;
     let reader = probe::Reader::new(&r);
     let mut game = probe::roaming(&mut r, &out)?;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     let camera = Camera {
         eye: [33., 13., 39.],
         view: View {
@@ -56,7 +56,7 @@ fn directional_light() -> Result<()> {
         r.set_shadows(level)?;
         r.set_sky(sky);
         reader.capture(&out, name, SIZE, |enc, c, d| {
-            r.set_water_surface(Some(d), 0.)?;
+            r.set_water_surface(d, 0.)?;
             let camera = if name.starts_with("floor") {
                 Camera {
                     view: View {
@@ -151,11 +151,11 @@ fn directional_light() -> Result<()> {
         }),
         &route(),
     )?;
-    r.update_equipment(&f, true)?;
+    r.update_equipment(&f)?;
     let preview = shot(&mut r, "preview", high, sun)?;
     publish(&mut world, &mut f, &[tank])?;
     f.test_guides(&world.model, None, &route())?;
-    r.update_equipment(&f, true)?;
+    r.update_equipment(&f)?;
     let tank = shot(&mut r, "tank", high, sun)?;
     ensure!(tank[PLANE..] != preview[PLANE..] && preview[PLANE..] == empty[PLANE..]);
     let mut projected = 0;
@@ -174,10 +174,10 @@ fn directional_light() -> Result<()> {
     eprintln!("Multisampled darker pixels: {dim}");
     ensure!(dim > 1000);
     publish(&mut world, &mut f, &[])?;
-    r.update_equipment(&f, true)?;
+    r.update_equipment(&f)?;
     let ground = shot(&mut r, "floor", high, sun)?;
     publish(&mut world, &mut f, &[device(1, K::Tank, [29, 7, 33])])?;
-    r.update_equipment(&f, true)?;
+    r.update_equipment(&f)?;
     let installed = shot(&mut r, "floor-tank", high, sun)?;
     let mut contact = 0;
     for offset in (0..PLANE).step_by(4) {

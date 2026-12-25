@@ -18,15 +18,14 @@ pub struct Equipment {
     pending: Option<Receiver<Result<Library>>>,
     library: Option<Arc<Library>>,
     installed: bool,
-    v5: bool,
 }
 
 impl Equipment {
-    pub fn new(v5: bool) -> Result<Self> {
-        Self::start(v5, Library::load)
+    pub fn new() -> Result<Self> {
+        Self::start(Library::load)
     }
 
-    fn start(v5: bool, load: impl FnOnce() -> Result<Library> + Send + 'static) -> Result<Self> {
+    fn start(load: impl FnOnce() -> Result<Library> + Send + 'static) -> Result<Self> {
         let (send, receive) = mpsc::sync_channel(1);
         // Workers read embedded data without holding windows, devices or sessions. Drop the receiver on exit.
         thread::Builder::new()
@@ -40,7 +39,6 @@ impl Equipment {
             pending: Some(receive),
             library: None,
             installed: false,
-            v5,
         })
     }
 
@@ -69,13 +67,13 @@ impl Equipment {
     /// Call after surface acquisition. Draw other layers while loading and propagate failures to window shutdown.
     pub fn upload(
         &mut self,
-        update: impl FnOnce(Option<Arc<Library>>, &Facility, bool) -> Result<EquipmentUploads>,
+        update: impl FnOnce(Option<Arc<Library>>, &Facility) -> Result<EquipmentUploads>,
     ) -> Result<Option<EquipmentUploads>> {
         let Some(library) = &self.library else {
             return Ok(None);
         };
         let install = !self.installed;
-        let work = update(install.then(|| library.clone()), &self.facility, self.v5)
+        let work = update(install.then(|| library.clone()), &self.facility)
             .context("Industrial scene handoff failed")?;
         ensure!(
             work.devices == self.facility.devices().len(),
@@ -83,9 +81,8 @@ impl Equipment {
         );
         if install {
             eprintln!(
-                "Installed {} industrial components, V5 {}",
-                library.components.len(),
-                self.v5
+                "Installed {} industrial components",
+                library.components.len()
             );
             self.installed = true;
         }

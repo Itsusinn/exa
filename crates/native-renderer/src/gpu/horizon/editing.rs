@@ -45,9 +45,8 @@ fn buffer(t: &Trial, origin: [i32; 3]) -> Result<&wgpu::Buffer> {
         .with_context(|| format!("No surface in {origin:?}"))
 }
 
-fn shelter(t: &Trial, start: &Startup, replay: &mut Replay, open: bool) -> Result<()> {
+fn shelter(t: &Trial, replay: &mut Replay, open: bool) -> Result<()> {
     let options = Options {
-        features: &start.features,
         settings: &settings::Settings::default(),
         focused: true,
         menu_visible: false,
@@ -64,7 +63,7 @@ fn shelter(t: &Trial, start: &Startup, replay: &mut Replay, open: bool) -> Resul
             0.13,
             None,
         )
-        .context("Missing V7 weather")?;
+        .context("Missing weather")?;
     eprintln!(
         "Surface revision {}, exposure {}",
         p.sample_revision, p.exposure
@@ -114,7 +113,7 @@ impl Trial {
         ensure!(item.starts_with("exa:") && !label.is_empty() && w.inventory.is_empty());
 
         let mut replay = Replay::default();
-        shelter(self, start, &mut replay, false)?;
+        shelter(self, &mut replay, false)?;
         let original = self.edit_view("original", camera)?;
         let mut hole = None;
         let far = buffer(self, [48, 0, 48])?.clone();
@@ -147,7 +146,7 @@ impl Trial {
                     .as_ref()
                     .is_some_and(|r| r.display_name(&entry.item_id) == label));
             }
-            shelter(self, start, &mut replay, mining)?;
+            shelter(self, &mut replay, mining)?;
             ensure!(
                 buffer(self, [48, 0, 48])? == &far,
                 "Unrelated surface replaced at [48, 0, 48]"
@@ -206,7 +205,7 @@ impl Trial {
         click(&mut self.game, Button::Left, false)?;
         let current = aim(&mut self.game, CELL)?;
         ensure!(self.game.block_target() != Some(CELL) && at(current.eye, camera.eye));
-        shelter(self, start, &mut replay, true)?;
+        shelter(self, &mut replay, true)?;
         ensure!(Some(self.edit_view("reopened", camera)?) == hole);
         Ok(())
     }

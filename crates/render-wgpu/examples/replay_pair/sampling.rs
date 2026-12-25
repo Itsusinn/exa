@@ -1,4 +1,4 @@
-//! D1a2: warm up on the sampler thread before either host can start.
+//! D1a2: warm up on the sampler thread before launching the replay.
 #[path = "counters.rs"]
 mod counters;
 use anyhow::{ensure, Context, Result};
@@ -396,7 +396,8 @@ fn verify_binding(
             && report["window_pid"] == early.pid
             && report["exit"] == 0
             && report["window_exit"] == 0
-            && (report["host"] == "wgpu") == (report["pid"] == report["window_pid"]),
+            && report["host"] == "wgpu"
+            && report["pid"] == report["window_pid"],
         "process binding or exit"
     );
     Ok(())
@@ -569,7 +570,7 @@ mod tests {
     }
     #[test]
     fn same_window_process_required() {
-        let mut report = json!({"pid":1,"window_pid":2,"host":"godot","exit":0,"window_exit":0});
+        let mut report = json!({"pid":2,"window_pid":2,"host":"wgpu","exit":0,"window_exit":0});
         let engine = Identity {
             pid: 2,
             created_filetime_100ns: 15,
@@ -586,7 +587,7 @@ mod tests {
         assert!(verify_binding(reused, reused, times, &report).is_err());
         report["window_pid"] = json!(1);
         assert!(verify_binding(wrapper, wrapper, times, &report).is_err());
-        report["host"] = json!("wgpu");
+        report["pid"] = json!(1);
         assert!(verify_binding(wrapper, wrapper, times, &report).is_ok());
         report["window_exit"] = json!(1);
         assert!(verify_binding(wrapper, wrapper, times, &report).is_err());

@@ -26,50 +26,41 @@ const ACTIONS: [Gesture; 4] = [
 #[test]
 fn grip_and_retrigger_preserve_the_wrist_socket() {
     let mut m = motion::Motion::default();
-    m.step(0.09, Vec3::ZERO, true, false, Some(Gesture::Melee), true);
-    let windup = m.joints(true);
+    m.step(0.09, Vec3::ZERO, true, false, Some(Gesture::Melee));
+    let windup = m.joints();
     assert!(windup[0].w_axis.z > 0. && windup[0].y_axis.z > 0.);
-    m.step(0., Vec3::ZERO, true, false, Some(Gesture::Mine), true);
-    assert_eq!(windup, m.joints(true));
-    m.step(0.16, Vec3::ZERO, true, false, None, true);
-    let [w, s] = m.joints(true);
+    m.step(0., Vec3::ZERO, true, false, Some(Gesture::Mine));
+    assert_eq!(windup, m.joints());
+    m.step(0.16, Vec3::ZERO, true, false, None);
+    let [w, s] = m.joints();
     assert!(w.w_axis.z < -1. && w.y_axis.z < 0.);
     assert!(w
         .transform_point3(HEEL)
         .abs_diff_eq(s.transform_point3(HEEL), 1e-6));
-    for detailed in [true, false] {
-        for g in ACTIONS {
-            m.step(
-                motion::duration(g) * 0.5,
-                Vec3::ZERO,
-                true,
-                false,
-                Some(g),
-                detailed,
-            );
-            assert!(m.joints(detailed)[0].w_axis.z < -0.5);
-            m.step(0.5, Vec3::ZERO, true, false, None, detailed);
-            assert!(m.action.is_none());
-            assert_eq!(m.joints(detailed), [Mat4::IDENTITY; 2]);
-        }
+    for g in ACTIONS {
+        m.step(motion::duration(g) * 0.5, Vec3::ZERO, true, false, Some(g));
+        assert!(m.joints()[0].w_axis.z < -0.5);
+        m.step(0.5, Vec3::ZERO, true, false, None);
+        assert!(m.action.is_none());
+        assert_eq!(m.joints(), [Mat4::IDENTITY; 2]);
     }
 }
 
 #[test]
 fn fall_recovery_ignores_interrupted_flight() {
     let mut m = motion::Motion::default();
-    m.step(0.05, Vec3::Y * 0.2, false, false, None, true);
-    assert!(m.joints(true)[0].w_axis.y < 0.);
-    m.step(0.1, Vec3::ZERO, true, false, None, true);
-    assert!(m.joints(true)[0].w_axis.y < -0.15);
+    m.step(0.05, Vec3::Y * 0.2, false, false, None);
+    assert!(m.joints()[0].w_axis.y < 0.);
+    m.step(0.1, Vec3::ZERO, true, false, None);
+    assert!(m.joints()[0].w_axis.y < -0.15);
     let mut m = motion::Motion::default();
-    m.step(0.01, Vec3::ZERO, false, false, None, true);
-    m.step(0.01, Vec3::ZERO, true, true, None, true);
-    m.step(0.05, Vec3::ZERO, true, false, None, true);
-    assert_eq!(m.joints(true), [Mat4::IDENTITY; 2]);
+    m.step(0.01, Vec3::ZERO, false, false, None);
+    m.step(0.01, Vec3::ZERO, true, true, None);
+    m.step(0.05, Vec3::ZERO, true, false, None);
+    assert_eq!(m.joints(), [Mat4::IDENTITY; 2]);
     m.equip();
-    m.step(0.05, Vec3::ZERO, true, false, None, true);
-    assert!(m.joints(true)[0].w_axis.y < -0.3);
+    m.step(0.05, Vec3::ZERO, true, false, None);
+    assert!(m.joints()[0].w_axis.y < -0.3);
 }
 
 #[test]
@@ -80,51 +71,45 @@ fn walking_gestures_keep_all_models_inside_depth_band_and_off_center() {
     let mut nearest = 1f32;
     let mut deepest = 0f32;
     let mut margin = 1f32;
-    for detailed in [true, false] {
-        let mut a = Actors::new(true, detailed);
-        a.hand.previous = Some(Vec3::ZERO);
-        let gloves = Glove::ALL.map(|g| g.mesh(detailed).bounds());
-        for id in registry
-            .iter()
-            .map(|e| e.id.as_str())
-            .chain(["", "unknown"])
-        {
-            a.hand.model = miniatures::held(id, true);
-            for g in ACTIONS {
-                let mut m = motion::Motion::default();
-                for i in 0..25 {
-                    m.step(
-                        1. / 60.,
-                        Vec3::X * 0.05,
-                        true,
-                        false,
-                        (i == 0).then_some(g),
-                        detailed,
-                    );
-                    a.hand.joints = m.joints(detailed);
-                    for [w, h] in [[600, 800], [800, 800], [1280, 800], [1920, 800]] {
-                        for fov in [55., 72., 100.] {
-                            let view = a.assembly(camera(fov), [w, h]).unwrap();
-                            assert_eq!(view.detailed, detailed);
-                            let mut check = |b: Bounds, t: Mat4| {
-                                let mid = t.transform_point3((b.max + b.min) * 0.5);
-                                let r = glam::Mat3::from_mat4(t).abs() * ((b.max - b.min) * 0.5);
-                                let depth = -mid.z + r.z;
-                                let x = (mid.x - r.x)
-                                    / (depth * (w as f32 / h as f32) * (fov * PI / 360.).tan());
-                                nearest = nearest.min(-mid.z - r.z);
-                                deepest = deepest.max(depth);
-                                margin = margin.min(x);
-                                assert!(-mid.z-r.z>NEAR && depth<0.18 && x>0.05,"{id} {detailed} {g:?} {i} {w} {fov} near={} far={depth} margin={x}",-mid.z-r.z);
-                            };
-                            check(gloves[view.glove as usize], view.wrist);
-                            check(gloves[Glove::Sleeve as usize], view.sleeve);
-                            if let Some((model, t)) = view.item {
-                                assert_eq!(view.glove == Glove::Grip, model.grip.is_some());
-                                check(model.bounds, t);
-                            } else {
-                                assert_eq!(view.glove, Glove::Relaxed);
-                            }
+    let mut a = Actors::default();
+    a.hand.previous = Some(Vec3::ZERO);
+    let gloves = Glove::ALL.map(|g| g.mesh().bounds());
+    for id in registry
+        .iter()
+        .map(|e| e.id.as_str())
+        .chain(["", "unknown"])
+    {
+        a.hand.model = miniatures::item(id);
+        for g in ACTIONS {
+            let mut m = motion::Motion::default();
+            for i in 0..25 {
+                m.step(1. / 60., Vec3::X * 0.05, true, false, (i == 0).then_some(g));
+                a.hand.joints = m.joints();
+                for [w, h] in [[600, 800], [800, 800], [1280, 800], [1920, 800]] {
+                    for fov in [55., 72., 100.] {
+                        let view = a.assembly(camera(fov), [w, h]).unwrap();
+                        let mut check = |b: Bounds, t: Mat4| {
+                            let mid = t.transform_point3((b.max + b.min) * 0.5);
+                            let r = glam::Mat3::from_mat4(t).abs() * ((b.max - b.min) * 0.5);
+                            let depth = -mid.z + r.z;
+                            let x = (mid.x - r.x)
+                                / (depth * (w as f32 / h as f32) * (fov * PI / 360.).tan());
+                            nearest = nearest.min(-mid.z - r.z);
+                            deepest = deepest.max(depth);
+                            margin = margin.min(x);
+                            assert!(
+                                -mid.z - r.z > NEAR && depth < 0.18 && x > 0.05,
+                                "{id} {g:?} {i} {w} {fov} near={} far={depth} margin={x}",
+                                -mid.z - r.z
+                            );
+                        };
+                        check(gloves[view.glove as usize], view.wrist);
+                        check(gloves[Glove::Sleeve as usize], view.sleeve);
+                        if let Some((model, t)) = view.item {
+                            assert_eq!(view.glove == Glove::Grip, model.grip.is_some());
+                            check(model.bounds, t);
+                        } else {
+                            assert_eq!(view.glove, Glove::Relaxed);
                         }
                     }
                 }
@@ -146,7 +131,7 @@ fn publication_resets_when_dead_free_teleported_or_replaced() {
         quantity: 1,
         instance: None,
     });
-    let mut a = Actors::new(true, true);
+    let mut a = Actors::default();
     let update = |a: &mut Actors, f: &Frame<'_>| {
         a.update_view(&f.render(), [0.; 3], 0.05, true, Some(Gesture::Mine))
     };
@@ -187,9 +172,6 @@ fn publication_resets_when_dead_free_teleported_or_replaced() {
         },
     );
     assert!(!a.hand_visible());
-    let mut disabled = Actors::new(false, true);
-    update(&mut disabled, &w.frame());
-    assert!(!disabled.hand_visible());
     w.life.died_at = Some(exa_protocol::WorldClock::default());
     w.inline(&[]);
     update(&mut a, &w.frame());

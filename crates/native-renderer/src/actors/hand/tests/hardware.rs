@@ -37,23 +37,21 @@ fn largest_region(depth: &[u8], w: usize) -> usize {
 #[test]
 #[ignore = "requires exclusive RX 7900 XTX Vulkan offscreen validation"]
 fn poses_depth_and_turns() -> Result<()> {
-    let (mut r, out) = probe::open("EXA_M9C_DIR", "hand")?;
+    let (mut r, out) = probe::open_images("EXA_M9C_DIR", "hand")?;
     let reader = probe::Reader::new(&r);
-    let mut a = Actors::new(true, true);
+    let mut a = Actors::default();
     let mut shot = |name: &str,
                     id: Option<&str>,
                     g: Option<Gesture>,
                     dt: f32,
                     cam: Camera,
-                    size: [u32; 2],
-                    detailed: bool| {
-        a.articulated = detailed;
+                    size: [u32; 2]| {
         a.hand = Hand::default();
         if let Some(item) = id {
             a.hand.previous = Some(Vec3::ZERO);
             a.hand.model = miniatures::item(item);
-            a.hand.motion.step(dt, Vec3::ZERO, true, false, g, detailed);
-            a.hand.joints = a.hand.motion.joints(detailed);
+            a.hand.motion.step(dt, Vec3::ZERO, true, false, g);
+            a.hand.joints = a.hand.motion.joints();
         }
         let expected = if !a.hand_visible() {
             0
@@ -120,11 +118,11 @@ fn poses_depth_and_turns() -> Result<()> {
         pitch: 1.1,
     };
     turned.eye = [9000., 30., -2000.];
-    let empty = shot("hidden", None, None, 0., front, size, true)?;
-    let hand = shot("relaxed", Some(""), None, 0., front, size, true)?;
+    let empty = shot("hidden", None, None, 0., front, size)?;
+    let hand = shot("relaxed", Some(""), None, 0., front, size)?;
     let tool = Some("exa:crowbar");
-    let grip = shot("grip", tool, None, 0., front, size, true)?;
-    let look = shot("turn", tool, None, 0., turned, size, true)?;
+    let grip = shot("grip", tool, None, 0., front, size)?;
+    let look = shot("turn", tool, None, 0., turned, size)?;
     let plane = grip.len() / 2;
     let changed = |a: &[u8], b: &[u8]| {
         a[..plane]
@@ -151,7 +149,7 @@ fn poses_depth_and_turns() -> Result<()> {
         ("place", "exa:tank", Gesture::Place, 0.12),
         ("pickup", "exa:field_supplies", Gesture::Pickup, 0.27),
     ] {
-        let image = shot(name, Some(id), Some(g), dt, front, size, true)?;
+        let image = shot(name, Some(id), Some(g), dt, front, size)?;
         ensure!(changed(&image, &grip) > 1000);
     }
     shot(
@@ -161,7 +159,6 @@ fn poses_depth_and_turns() -> Result<()> {
         0.,
         front,
         size,
-        true,
     )?;
     shot(
         "narrow",
@@ -170,7 +167,6 @@ fn poses_depth_and_turns() -> Result<()> {
         0.24,
         camera(55.),
         [576, 768],
-        false,
     )?;
     shot(
         "wide",
@@ -179,19 +175,8 @@ fn poses_depth_and_turns() -> Result<()> {
         0.,
         camera(100.),
         [1536, 640],
-        true,
     )?;
-    ensure!(
-        shot(
-            "recovered",
-            tool,
-            Some(Gesture::Place),
-            0.4,
-            front,
-            size,
-            true
-        )? == grip
-    );
-    ensure!(shot("free", None, None, 0., front, size, true)? == empty);
+    ensure!(shot("recovered", tool, Some(Gesture::Place), 0.4, front, size,)? == grip);
+    ensure!(shot("free", None, None, 0., front, size)? == empty);
     Ok(())
 }

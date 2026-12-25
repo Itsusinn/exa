@@ -172,9 +172,9 @@ pub fn setting(name: &str) -> Result<Option<OsString>> {
     }
 }
 
-/// EXA_* overrides the legacy CDDA_* environment, including explicit empty values.
+/// Read a project environment variable using its current EXA_* name.
 pub fn project_var_os(suffix: &str) -> Option<OsString> {
-    env::var_os(format!("EXA_{suffix}")).or_else(|| env::var_os(format!("CDDA_{suffix}")))
+    env::var_os(format!("EXA_{suffix}"))
 }
 
 pub fn project_var(suffix: &str) -> std::result::Result<String, env::VarError> {

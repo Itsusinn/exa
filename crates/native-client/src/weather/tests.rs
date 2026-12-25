@@ -29,9 +29,8 @@ fn start(arg: &str) -> (Startup, PathBuf) {
     (start, dir)
 }
 
-fn options<'a>(start: &'a Startup, settings: &'a Settings) -> Options<'a> {
+fn options(settings: &Settings) -> Options<'_> {
     Options {
-        features: &start.features,
         settings,
         focused: true,
         menu_visible: false,
@@ -137,9 +136,8 @@ fn light_direction_twilight_and_cloud_cooldown() {
 #[test]
 fn signed_grid_edits_jumps_unload_and_distant_only() {
     use exa_protocol::{distant_tile_block_count, DistantTileKey};
-    let (start, _) = start("--demo");
     let settings = Settings::default();
-    let opts = options(&start, &settings);
+    let opts = options(&settings);
     let mut m = Model::default();
     m.ready = true;
     m.body.position = [-0.1, 7., -2.2];
@@ -172,9 +170,7 @@ fn signed_grid_edits_jumps_unload_and_distant_only() {
     assert!(p.atmosphere.unwrap().openness > open);
     let mut low = Settings::default();
     low.select(Preset::Low);
-    let p = d
-        .project(&m, eye, options(&start, &low), 41760., 0.)
-        .unwrap();
+    let p = d.project(&m, eye, options(&low), 41760., 0.).unwrap();
     assert_eq!(p.particles[1], (1024. * p.weather.snow).ceil() as u32);
     let p = d.project(&m, eye, opts, 47160., 0.).unwrap();
     assert!(p.weather.wetness > 0. && p.particles == [0; 3]);
@@ -207,7 +203,7 @@ fn a_new_life_replaces_cached_terrain_and_death_keeps_ambience() {
     use exa_protocol::{CharacterLife, SurvivalSnapshot};
     let (start, _) = start("--demo");
     let (game, file) = Controller::open(&start, Mode::Virtual).unwrap();
-    let opts = options(&start, &file.values);
+    let opts = options(&file.values);
     let mut session = exa_client::session::Session::default();
     session.load_demo();
     let mut d = Driver::default();
@@ -239,14 +235,14 @@ fn a_new_life_replaces_cached_terrain_and_death_keeps_ambience() {
 
 #[test]
 fn replay_changes_neither_clock_nor_live_sample() {
-    let (mut start, _) = start("--demo");
+    let (start, _) = start("--demo");
     let (game, file) = Controller::open(&start, Mode::Virtual).unwrap();
     let camera = game.camera().unwrap();
     let mut driver = Driver::default();
     let mut replay = Replay::default();
     let mut m = mixer();
     let time = std::time::Duration::from_secs(41760);
-    let opts = options(&start, &file.values);
+    let opts = options(&file.values);
     let clock = game.frame().world.calendar;
     let live = driver.present(&game, opts, 0., None).unwrap();
     let before = (live.sample_revision, live.weather);
@@ -258,23 +254,17 @@ fn replay_changes_neither_clock_nor_live_sample() {
     assert_eq!(game.frame().world.calendar, clock);
     let live = driver.present(&game, opts, 0., None).unwrap();
     assert_eq!((live.sample_revision, live.weather), before);
-    start.features.v7 = false;
-    let off = options(&start, &file.values);
-    assert!(replay
-        .present(&game, camera, time, off, 0., Some(&mut m))
-        .is_none());
-    assert!(!audible(&mut m));
 }
 
 #[test]
 fn controller_demo_drives_one_surface_and_the_real_mixer() {
-    let (mut start, _) = start("--demo");
+    let (start, _) = start("--demo");
     let (mut game, mut file) = Controller::open(&start, Mode::Virtual).unwrap();
     let _ = game.focus(true);
     let _ = game.tick(0.04);
     let mut d = Driver::default();
     let mut m = mixer();
-    let mut opts = options(&start, &file.values);
+    let mut opts = options(&file.values);
     let p = d.present(&game, opts, 0.04, Some(&mut m)).unwrap();
     assert_eq!(p.weather.seconds, START);
     assert_eq!(p.surface.floor_id, "exa:grass");
@@ -298,28 +288,21 @@ fn controller_demo_drives_one_surface_and_the_real_mixer() {
     assert_eq!(m.spatial_counts(), (0, 0));
     file.values.world_muted = true;
     file.values.select(Preset::Low);
-    let opts = options(&start, &file.values);
+    let opts = options(&file.values);
     let p = d.present(&game, opts, 0.02, Some(&mut m)).unwrap();
     assert_eq!(p.atmosphere.unwrap().bounce_energy, [0.; 2]);
     assert_eq!(p.atmosphere.unwrap().fog_length, 0.);
     assert!(!audible(&mut m));
     file.values.world_muted = false;
-    start.features.v9 = false;
-    start.features.water = false;
-    let opts = options(&start, &file.values);
+    let opts = options(&file.values);
     let p = d.present(&game, opts, 0.02, Some(&mut m)).unwrap();
-    assert!(p.atmosphere.is_none() && p.water_daylight.is_none());
+    assert!(p.atmosphere.is_some() && p.water_daylight.is_some());
     assert!(audible(&mut m));
-    start.features.v7 = false;
-    let opts = options(&start, &file.values);
-    assert!(d.present(&game, opts, 0.02, Some(&mut m)).is_none());
-    assert!(!audible(&mut m) && m.cue(Cue::Click, 900));
     let _ = game.disconnect();
     assert!(d.present(&game, opts, 0.02, Some(&mut m)).is_none());
     assert!(!audible(&mut m));
-    start.features.v7 = true;
     let _ = game.start(&start, crate::settings::Mode::Demo).unwrap();
-    let opts = options(&start, &file.values);
+    let opts = options(&file.values);
     let p = d.present(&game, opts, 0.02, None).unwrap();
     assert!(p.sample_revision > serial);
 }

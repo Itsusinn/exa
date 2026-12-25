@@ -79,7 +79,7 @@ impl Scene<'_> {
             0.25,
             None,
         );
-        ensure!(self.opts.features.v7 == frame.is_some());
+        ensure!(frame.is_some());
         if let Some(p) = &frame {
             let w = p.weather;
             ensure!(w.seconds == seconds as f64 && p.surface.heights.iter().all(|h| *h >= 0));
@@ -105,14 +105,10 @@ impl Scene<'_> {
         }
         let particles = frame.as_ref().map_or([0; 3], |p| p.particles);
         let r = &mut t.renderer;
-        r.set_horizon(if self.opts.features.v9 {
-            Horizon::Layered
-        } else {
-            Horizon::Standard
-        });
+        r.set_horizon(Horizon::Layered);
         r.set_weather(frame.as_ref());
         let shot = t.reader.capture(&t.out, name, SIZE, |enc, color, depth| {
-            r.set_water_surface(Some(depth), wave)?;
+            r.set_water_surface(depth, wave)?;
             let draws = r.encode(enc, color, depth, cam, SIZE)?;
             ensure!(draws.solid > 0 && draws.photo == draws.solid);
             ensure!(draws.precipitation == particles);
@@ -190,21 +186,6 @@ impl Scene<'_> {
                 "Night phase {wave} {light:?}"
             );
         }
-        let original = self.opts.features;
-        let mut off = original.clone();
-        off.v7 = false;
-        off.v9 = false;
-        let mut fallback = Scene {
-            trial: self.trial,
-            driver: Replay::default(),
-            opts: Options {
-                features: &off,
-                ..self.opts
-            },
-        };
-        let day = fallback.shot("static-morning", cam, 28800)?;
-        let dark = fallback.shot("static-night", cam, 82800)?;
-        ensure!(day == dark && day[PLANE..] == first[PLANE..]);
         self.shot("vista", look([-63., 39., 158.], [-49., 25., 100.]), 28800)?;
         Ok((river_brightness(&first), night))
     }
@@ -213,7 +194,7 @@ impl Scene<'_> {
 #[test]
 #[ignore = "requires exclusive Vulkan and private local TLS sandbox"]
 fn river_and_shelter() -> Result<()> {
-    sandbox("EXA_M10H_DIR", |trial, start| {
+    sandbox("EXA_M10H_DIR", |trial, _| {
         trial.login()?;
         trial.wait("sync", 30, |g, _| {
             g.frame()
@@ -222,7 +203,6 @@ fn river_and_shelter() -> Result<()> {
                 .is_some_and(|(_, c)| c.elapsed_seconds() >= 1)
         })?;
         let opts = Options {
-            features: &start.features,
             settings: &Settings::default(),
             focused: true,
             menu_visible: false,

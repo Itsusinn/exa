@@ -66,8 +66,8 @@ impl Renderer {
     }
 
     /// Publish an empty scene on disconnect or menu return. On failure hide stale draws and rebuild on the next update.
-    pub fn update_equipment(&mut self, f: &Facility, v5: bool) -> Result<EquipmentUploads> {
-        self.update_equipment_at(f, v5, None)
+    pub fn update_equipment(&mut self, f: &Facility) -> Result<EquipmentUploads> {
+        self.update_equipment_at(f, None)
     }
 
     /// Supply the current eye even on frames without device updates. Offscreen
@@ -75,7 +75,6 @@ impl Renderer {
     pub fn update_equipment_at(
         &mut self,
         f: &Facility,
-        v5: bool,
         eye: Option<[f32; 3]>,
     ) -> Result<EquipmentUploads> {
         let state = self
@@ -90,10 +89,7 @@ impl Renderer {
                 eye.is_none_or(|p| p.is_finite()),
                 "Invalid instrument camera"
             );
-            if state
-                .scene
-                .sync_at(f, &state.library, v5, eye, &mut stats)?
-            {
+            if state.scene.sync_at(f, &state.library, eye, &mut stats)? {
                 state.painter.upload(
                     &self.device,
                     &self.queue,

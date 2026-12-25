@@ -24,7 +24,7 @@ pub use overlay::{Ghost, Overlay, Segment, Trail};
 
 type Cell = [i32; 3];
 
-/// Cable contact faces and pump meter clearance. With V5 off the renderer ignores meters and clearance.
+/// Cable contact faces and pump meter clearance.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Leads {
     pub faces: u8,
@@ -45,7 +45,7 @@ impl Instance {
         &self.device
     }
 
-    /// Reuse inspection semantics for paused devices, missing readings and dual streams in V5.
+    /// Reuse inspection semantics for paused devices, missing readings and dual streams.
     pub fn instruments(&self) -> exa_native_client::inspection::Instruments<'_> {
         exa_native_client::inspection::Instruments::read(&self.device)
     }

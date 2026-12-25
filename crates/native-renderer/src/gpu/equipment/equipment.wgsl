@@ -45,10 +45,10 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
     let metal = v.finish.x;
     // World-aligned offsets prevent camera-relative drift. Fade distant detail to reduce shimmer.
     let kind = u32(round(v.style.y));
-    let strength = array<f32,8>(0., 0.21, 0.17, 0.28, 0.12, 0.16, 0.10, 0.)[kind];
-    let midpoint = array<f32,8>(1., 0.80, 0.76, 0.85, 0.84, 0.92, 0.95, 1.)[kind];
-    let floor_value = array<f32,8>(1., 0.52, 0.45, 0.52, 0.56, 0.84, 0.90, 1.)[kind];
-    let freq = array<f32,8>(1., 82., 61., 35., 61., 41., 61., 1.)[kind];
+    let strength = array<f32,6>(0., 0.21, 0.17, 0.28, 0.12, 0.)[kind];
+    let midpoint = array<f32,6>(1., 0.80, 0.76, 0.85, 0.84, 1.)[kind];
+    let floor_value = array<f32,6>(1., 0.52, 0.45, 0.52, 0.56, 1.)[kind];
+    let freq = array<f32,6>(1., 82., 61., 35., 61., 1.)[kind];
     let stretch = select(select(1., 4., kind == 2u), 8., kind == 1u);
     let scale = vec2f(freq / stretch, freq);
     let q = v.local * 4.;
@@ -59,7 +59,7 @@ fn grain(uv: vec2f, scale: vec2f) -> vec2f {
         + vec3f(grain(q.xz, scale), 0.).xzy * w.y
         + vec3f(grain(q.xy, scale), 0.) * w.z;
     let n = normalize(normal + bump * strength * camera.detail.x * 0.45);
-    let wear = array<f32,8>(1., 5.89, 10.5, 16.13, 8.19, 6.14, 9.22, 1.)[kind];
+    let wear = array<f32,6>(1., 5.89, 10.5, 16.13, 8.19, 1.)[kind];
     let a = q * wear;
     let noise = dot(sin(a + sin(a.zxy)) * (1. - smoothstep(vec3f(0.4), vec3f(3.), fwidth(a))), vec3f(0.3333));
     let ramp = midpoint + noise * select(midpoint - floor_value, 1. - midpoint, noise > 0.);

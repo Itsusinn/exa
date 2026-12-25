@@ -145,7 +145,6 @@ impl Forest<'_> {
             .present(
                 &t.game,
                 Options {
-                    features: &self.start.features,
                     settings: &self.opts,
                     focused: true,
                     menu_visible: false,
@@ -157,7 +156,7 @@ impl Forest<'_> {
             .context("No calendar")?;
         let seconds = t.start.elapsed().as_secs_f64();
         r.set_weather(Some(&weather));
-        r.set_water_surface(Some(&self.depth), seconds)?;
+        r.set_water_surface(&self.depth, seconds)?;
         let rgba = t.reader.read(1280 * 800 * 4, |enc, buffer| {
             let (draws, _, _) = r.encode_world(
                 enc,
@@ -348,7 +347,7 @@ fn forest_transition() -> Result<()> {
             opts: Settings::default(),
             driver: Driver::default(),
             previous: Instant::now(),
-            actors: Actors::new(true, true),
+            actors: Actors::default(),
         }
         .route()
     })

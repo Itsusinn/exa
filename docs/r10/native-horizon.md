@@ -4,7 +4,7 @@
 
 ## 复跑
 
-在仓库根目录的独立 PowerShell 会话中串行执行。先按[设备检查](terrain-buffer-benchmark.md#口径与复跑)载入其中的 `Test-ReplayState` 函数定义。确认无其他构建、游戏或图形任务，系统可用内存至少 4 GiB，本树所在盘可用至少 6 GiB。先完成预编译，再开新目录独占 GPU 和本机回环。
+在仓库根目录的独立 PowerShell 会话中串行执行。先按[设备检查](gpu-guard.md#口径与复跑)载入其中的 `Test-ReplayState` 函数定义。确认无其他构建、游戏或图形任务，系统可用内存至少 4 GiB，本树所在盘可用至少 6 GiB。先完成预编译，再开新目录独占 GPU 和本机回环。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -42,7 +42,7 @@ try {
 
 ## 2026-12-22 实测
 
-RX 7900 XTX，Vulkan，驱动 32.0.31036.5004，Release。证据在本树 `target/m10a-horizon-1797895027609`。首轮 `04-run` 错把会话内飞行高度当作重开位置，等待超时。按[重开基线](r6-baseline.md)修正为落地并添加反例。`06-run` 单项通过，用时 55.90 秒。以下是各阶段达到各自条件时的快照，未等满的阶段不能计作全覆盖。
+RX 7900 XTX，Vulkan，驱动 32.0.31036.5004，Release。证据在本树 `target/m10a-horizon-1797895027609`。首轮 `04-run` 错把会话内飞行高度当作重开位置，等待超时。修正为落地并添加反例。`06-run` 单项通过，用时 55.90 秒。以下是各阶段达到各自条件时的快照，未等满的阶段不能计作全覆盖。
 
 | 阶段 | 等待秒 | 完整根 / 81 | 覆盖列 / 82,944 | 上传 / 目标 | 过期 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -81,26 +81,15 @@ cargo +stable test --offline --locked --jobs 2 -p exa-render-replay --release --
 
 ## 地形大气对照
 
-M10c 在[地形着色器](../../crates/native-renderer/src/gpu/terrain.wgsl)与[实拍材质](../../crates/native-renderer/src/gpu/material/light.wgsl)中接入 [R7 远景参数](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/world_lighting.gd)。线性颜色按视线距离混合，实体和水各按自身位置采样。两档均把从起点到 1950 m 的归一化距离限在 [0,1]，求平滑阶跃，再取幂并乘最大不透明度。
+M10c 在[地形着色器](../../crates/native-renderer/src/gpu/terrain.wgsl)与[实拍材质](../../crates/native-renderer/src/gpu/material/light.wgsl)中接入 [R7 远景参数](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/world_lighting.gd)。线性颜色按视线距离混合，实体和水各按自身位置采样。把从起点到 1950 m 的归一化距离限在 [0,1]，求平滑阶跃，再取幂并乘最大不透明度。
 
 | 模式 | 起点 | 幂 | 最大不透明度 | 混合目标 |
 | --- | ---: | ---: | ---: | --- |
 | 默认分层 | 52 m | 0.58 | 0.68 | 74% 对应视线天空与 26% 日间雾色 |
-| 关闭 V9 | 320 m | 2 | 1 | 对应视线天空 |
 
 没有修改地形请求、深度、透明度或物理范围。沉浸效果仍受限于固定日光与现有天空。暂未在角色、设备、物品或离线漫游中加入此效果。默认分层下远处轮廓更淡，仍能辨认粗层树冠的薄片状边缘。这里没有验证局部体积雾、曝光、ACES、四倍多重采样或日夜动态天气。
 
-仍用上文精确命令。森林、上空与荒漠各保留无雾及追加 `-layered`、`-standard` 的两套图，每套都含关闭远景绘制的 `-near` 图。西移、落地取默认分层，重开固定森林机位保留无雾。共 81 对 PNG 和深度。逐图对照使用**同一轮**的无雾基准以固定覆盖。对有实体深度的像素，预留 1 cm 边界检查起点以内 RGB 不变。高空下半幅按[独立参考](../../crates/native-renderer/src/gpu/horizon/images/haze.rs)从未饱和的无雾颜色反推线性值，用日间地平线色近似下视天空。每档、每个采样带至少 101 点，要求至少 90% 样本三通道绝对误差均小于 0.016。透明水面和太阳光晕可能产生差异。
-
-| 机位 | 分层起点内不变 | 分层改变 | 标准起点内不变 | 标准改变 |
-| --- | ---: | ---: | ---: | ---: |
-| 森林 | 414,087 | 307,672 | 674,971 | 25,894 |
-| 上空 | 0 | 503,245 | 195,432 | 166,330 |
-| 荒漠 | 422,664 | 230,101 | 617,504 | 34,749 |
-
-2026-12-22 同机 Release 实测 57.22 秒通过。森林 20.461 秒达到完整覆盖。两种设置在 600 至不足 1200 m 的 84,161 个样本和至少 1950 m 的 4,858 个样本均满足误差要求。12 组同机位有雾和无雾的深度逐字节一致。森林和上空的无雾 PNG 与深度仍同 M10a。两包严格 Clippy、格式、桌面普通 Release 检查通过，全目标全特性渲染库及集成测试 86 过 16 忽略，桌面 182 过 44 忽略。证据 `target/m10c-atmosphere-1797896094107` 中的 `02-run`，201 项 `evidence.csv` 的 SHA256 为 `B28753C9D18E9BF393D45602F476302C315D95D44FB09B23E04A4D8A58A0A598`。
-
-按[实窗生存路线](native-world.md)另跑 Debug 单人测试 `61aa99c2ec79490babd493bd8ba5159c`，非输入桌面 1045 帧、39 批、15.376 秒，窗口进程与游戏进程相符，两次停服，端点已释放。人工核对六张回读，水边、背包、身体、制作、聊天及重开后第九格绷带可辨。该窗口路线只验证正常进入、交互和重开，未等待森林全覆盖。证据在本树 `target/r10-native-<ID>` 及相邻日志，45 项 `verified-sha256.csv` 清单 SHA256 为 `9FC69625CD64908E0CCD87D05E6DB15ADC4C3A16F248AEC9684DA135D0998052`。
+森林、上空与荒漠使用同一轮无雾图作为覆盖基准。高空下半幅按[独立参考](../../crates/native-renderer/src/gpu/horizon/images/haze.rs)核对分层大气混合，检查起点以内 RGB 不变。
 
 ## 远景实窗
 
@@ -251,7 +240,7 @@ Linux `1798131662863355078` 回环 41.56 秒。沿正负 X 的城堡和村庄依
 
 ## 负坐标步行跨区
 
-对应 R7 `5f33eebc` 的 [streaming.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/streaming.gd) 第 17–73 行。旧入口仍能从原 multiplayer 测试取得 `STREAMING_TEST_SAVE`。下面的[新入口](../../crates/client/tests/multiplayer.rs)复用同一条跑道和 QUIC 登入流程，在向东越过 80 米、向西越过 −35 米并断开后保存两份独立归档，重连复核，再交给[原生控制器](../../crates/native-renderer/src/terrain/recovery/streaming.rs)。每轮新建目录，失败保留，三项依次精确命中一项且退出码为零才能继续。
+[联机测试](../../crates/client/tests/multiplayer.rs)复用同一条跑道和 QUIC 登入流程，在向东越过 80 米、向西越过 −35 米并断开后保存两份独立归档，重连复核，再交给[原生控制器](../../crates/native-renderer/src/terrain/recovery/streaming.rs)。每轮新建目录，失败保留，三项依次精确命中一项且退出码为零才能继续。
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target/linux-r10"
@@ -280,7 +269,7 @@ export EXA_SITE_DIR=$(mktemp -d "$CARGO_TARGET_DIR/survey-XXXXXXXX")
 cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib gpu::horizon::sites::survey_views -- --exact --ignored --test-threads=1 --nocapture
 ```
 
-对应 R7 `5f33eebc` 的 [natural_spawn.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/natural_spawn.gd) 第 44–67 行、[structures.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/structures.gd) 第 123–142 行、[ecology.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/ecology.gd) 第 57–70 行。原生端沿用[相同坐标](../../crates/native-renderer/src/terrain/sites.rs)与角度。两处出生视角、四处聚落、八处生态及重开洞穴按 1280×800、纵向 72°、单采样、照片材质回读。每张使用 64×40 个像素中心射线，在已知区逐格查找首个不透明方块，跳过水面、家具命中、未知格和部分擦边样本。比较反向深度，绝对误差小于 0.000002。每张至少 200 个命中、16 种颜色。未检验整个桌面光照、动态植被、UI、人物或远处全部像素。
+原生端采用[固定坐标](../../crates/native-renderer/src/terrain/sites.rs)与角度。两处出生视角、四处聚落、八处生态及重开洞穴按 1280×800、纵向 72°、单采样、照片材质回读。每张使用 64×40 个像素中心射线，在已知区逐格查找首个不透明方块，跳过水面、家具命中、未知格和部分擦边样本。比较反向深度，绝对误差小于 0.000002。每张至少 200 个命中、16 种颜色。未检验整个桌面光照、动态植被、UI、人物或远处全部像素。
 
 Linux，Rust stable 1.100.1，Mesa 26.3.2，PCI 12:00.0。实录均在 `target/linux-r10` 下。
 
@@ -291,7 +280,7 @@ Linux，Rust stable 1.100.1，Mesa 26.3.2，PCI 12:00.0。实录均在 `target/l
 
 ## 方块编辑与遮蔽
 
-[编辑专项](../../crates/native-renderer/src/gpu/horizon/editing.rs)对照 R7 `5f33eebc` 的 [editing.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/editing.gd) 第 27–104 行。使用上一节的 Vulkan 硬件、虚拟输入和隔离设置。全新编号，第一项精确通过并退出、双锁释放后再读档。
+[编辑专项](../../crates/native-renderer/src/gpu/horizon/editing.rs)使用上一节的 Vulkan 硬件、虚拟输入和隔离设置。全新编号，第一项精确通过并退出、双锁释放后再读档。
 
 ```bash
 export EXA_TERRAIN_RUN=$(date +%s%N)
@@ -301,6 +290,6 @@ cargo +stable test --release --offline --locked --jobs 2 -p exa-native-renderer 
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::live::tests::horizon::audit_editing -- --exact --ignored --test-threads=1 --nocapture
 ```
 
-Linux 集显 `1798138255035048086`，两项各一过。第一击只捕获，随后采掘 (36, 24, 28)，核对首格物品定义、名称和数量，瞄准下方支撑面放回，再次采掘。对同一视角的 160×160 中央区域，两次采掘各改变 25,440 处深度，放回后深度与初始值逐位相同，重开后与第一次采掘相同。编辑段三次更换 GPU 缓冲，(48, 0, 48) 保留原缓冲。V7 复用同一采样器，在 41760 秒、步进 0.13 秒时读取目标格中心的暴露值，依次为 0、1、0、1、1。打开背包前再次瞄准支撑面，背包状态下的右击没有发出放置请求，九个服务端 tick 后地形和库存不变。
+Linux 集显 `1798138255035048086`，两项各一过。第一击只捕获，随后采掘 (36, 24, 28)，核对首格物品定义、名称和数量，瞄准下方支撑面放回，再次采掘。对同一视角的 160×160 中央区域，两次采掘各改变 25,440 处深度，放回后深度与初始值逐位相同，重开后与第一次采掘相同。编辑段三次更换 GPU 缓冲，(48, 0, 48) 保留原缓冲。天气复用同一采样器，在 41760 秒、步进 0.13 秒时读取目标格中心的暴露值，依次为 0、1、0、1、1。打开背包前再次瞄准支撑面，背包状态下的右击没有发出放置请求，九个服务端 tick 后地形和库存不变。
 
 [停服复读](../../crates/server/src/voxel/live/tests/horizon.rs)按种子 12345 重建出生区，只移除一格，验证 49 列 392 段、原位置、仅一个方块的背包、所有容器及地面物品。日志和前后散列见 `target/linux-r10/vulkan-1798138255035048086`，五组图与深度在相应 `editing/`。直接设置控制器的背包状态，未验证 egui 指针路由、双人抢放或 Windows 实窗。初轮 `1798138075860273139` 和显式检查固定远段的 `1798138138044662655` 均保留。

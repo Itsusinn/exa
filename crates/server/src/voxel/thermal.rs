@@ -536,24 +536,10 @@ mod tests {
         w.terrain.set([28, 10, 31], PLANK);
     }
 
-    // A fresh, isolated world for the scripted Godot build / rest / remove loop.
     #[test]
     fn cold_shelter_graphics_fixture() {
         let (mut w, _rx) = fixture();
         prepare_shelter(&mut w);
-        if let Ok(key) = std::env::var("EXA_THERMAL_FIXTURE") {
-            assert!(!key.is_empty() && key.bytes().all(|c| c.is_ascii_digit()));
-            let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("../../target/godot-cold-{key}"));
-            std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
-            std::fs::create_dir(&dir).unwrap();
-            std::fs::write(
-                dir.join("client.uuid"),
-                uuid::Uuid::from_bytes([1; 16]).to_string(),
-            )
-            .unwrap();
-            w.save(&dir.join("world3d.bin")).unwrap();
-        }
         let p = &w.players[&1];
         let e = Exposure::sample(p.character.body.position, w.clock, |cell| {
             w.terrain.get(cell)
@@ -588,7 +574,7 @@ mod tests {
         let account = uuid::Uuid::new_v4();
         write!(fs::File::create_new(dir.join("1.uuid"))?, "{account}")?;
         // Keep the original shelter geometry, with the default seed for newly explored columns.
-        let mut w = VoxelWorld::with_map(12345, legacy_fixture::generate(1))?;
+        let mut w = VoxelWorld::with_map(12345, test_fixture::generate(1))?;
         w.mode = GameMode::Survival;
         w.npcs.clear();
         let (tx, _rx) = mpsc::channel(2048);

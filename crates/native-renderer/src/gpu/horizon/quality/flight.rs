@@ -6,7 +6,6 @@ mod route;
 
 struct Flight<'a> {
     t: &'a mut Trial,
-    start: &'a Startup,
     meter: Meter,
     generation: u64,
     source: u64,
@@ -87,7 +86,6 @@ impl Flight<'_> {
             .present(
                 &t.game,
                 Options {
-                    features: &self.start.features,
                     settings: &m.opts,
                     focused: true,
                     menu_visible: false,
@@ -99,7 +97,7 @@ impl Flight<'_> {
             .context("Calendar missing")?;
         let seconds = now.duration_since(t.start).as_secs_f64();
         r.set_weather(Some(&weather));
-        r.set_water_surface(Some(&m.depth), seconds)?;
+        r.set_water_surface(&m.depth, seconds)?;
         let mut encoder = r.device.create_command_encoder(&Default::default());
         encoder.write_timestamp(&m.stamps, 0);
         let (draw, _, _) = r.encode_world(
@@ -214,7 +212,6 @@ fn run(kind: route::Route) -> Result<()> {
         ensure!(t.installed.iter().all(|&n| n > 0));
         let mut flight = Flight {
             t,
-            start,
             meter,
             generation,
             source,

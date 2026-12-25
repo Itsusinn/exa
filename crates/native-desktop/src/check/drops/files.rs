@@ -147,7 +147,6 @@ impl Files {
                 _ => None,
             },
         )?;
-        ensure!(startup.features.v6);
         Ok(Self {
             startup,
             identity,

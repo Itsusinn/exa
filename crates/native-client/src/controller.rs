@@ -60,7 +60,7 @@ pub enum Gesture {
 
 pub struct Controller {
     gesture: Option<Gesture>,
-    observer: Option<feedback::Observer>,
+    observer: feedback::Observer,
     host: Host,
     input: Input,
     context: Context,
@@ -253,10 +253,7 @@ impl Controller {
 
     /// Take only evidence observed by the most recent tick.
     pub fn take_feedback(&mut self) -> Feedback {
-        self.observer
-            .as_mut()
-            .map(|o| std::mem::take(&mut o.output))
-            .unwrap_or_default()
+        std::mem::take(&mut self.observer.output)
     }
 
     pub fn capture_result(&mut self, ticket: u64, success: bool) -> Effects<'static> {
@@ -323,13 +320,11 @@ impl Controller {
         let controls = self.input.take_frame().map(|i| {
             if i.pickup {
                 self.gesture = Some(Gesture::Pickup);
-                if let Some(o) = &mut self.observer {
-                    o.observe(
-                        &self.host.frame(),
-                        feedback::Intent::Pickup,
-                        std::time::Instant::now(),
-                    );
-                }
+                self.observer.observe(
+                    &self.host.frame(),
+                    feedback::Intent::Pickup,
+                    std::time::Instant::now(),
+                );
             } else if i.attack {
                 self.gesture = Some(Gesture::Melee);
             }
@@ -347,13 +342,13 @@ impl Controller {
             (scope, input)
         });
         self.host.tick(elapsed, controls);
-        if let Some(o) = &mut self.observer {
-            if self.input.capture() == Capture::Captured {
-                o.advance(&self.host.frame(), std::time::Instant::now());
-            } else {
-                *o = Default::default();
-            }
+        if self.input.capture() == Capture::Captured {
+            self.observer
+                .advance(&self.host.frame(), std::time::Instant::now());
+        } else {
+            self.observer = Default::default();
         }
+
         let mut effects = self.sync();
         if self.host.frame().scope != scope && self.input.capture() != Capture::Free {
             effects.cursor = self.release().cursor;
@@ -448,9 +443,8 @@ impl Controller {
         use input::Command as Key;
         if out.release_controls {
             self.gesture = None;
-            if let Some(o) = &mut self.observer {
-                *o = Default::default();
-            }
+            self.observer = Default::default();
+
             self.host.release_inputs();
         } else if out.cancel_route {
             self.host.cancel_route();
@@ -475,14 +469,13 @@ impl Controller {
                 Key::Mine | Key::Place => {
                     let place = command == Key::Place;
                     self.gesture = Some(if place { Gesture::Place } else { Gesture::Mine });
-                    if let Some(o) = &mut self.observer {
-                        let target = self.host.block_target(view.yaw, view.pitch);
-                        o.observe(
-                            &self.host.frame(),
-                            feedback::Intent::Edit { target, place },
-                            std::time::Instant::now(),
-                        );
-                    }
+                    let target = self.host.block_target(view.yaw, view.pitch);
+                    self.observer.observe(
+                        &self.host.frame(),
+                        feedback::Intent::Edit { target, place },
+                        std::time::Instant::now(),
+                    );
+
                     Command::EditBlock {
                         yaw: view.yaw,
                         pitch: view.pitch,
@@ -504,9 +497,7 @@ impl Controller {
             };
             let result = self.host.dispatch(scope, action);
             if result.is_err() && matches!(command, Key::Mine | Key::Place) {
-                if let Some(o) = &mut self.observer {
-                    *o = Default::default();
-                }
+                self.observer = Default::default();
             }
             effects.dispatch = Some(result);
             if matches!(command, Key::SelectSlot(_)) {

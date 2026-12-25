@@ -8,7 +8,7 @@
 
 ## 复跑
 
-在本树根目录使用 PowerShell 7.4+，独占 Cargo 与图形测试时段。以下步骤针对 AMD Radeon RX 7900 XTX，Windows 驱动 32.0.31036.5004。此前一次 Godot 长程测试曾丢失 Vulkan 设备。遇设备丢失、驱动重置、桌面或隔离异常时立即停测并保留现场，不自动重试。
+在本树根目录使用 PowerShell 7.4+，独占 Cargo 与图形测试时段。以下步骤针对 AMD Radeon RX 7900 XTX，Windows 驱动 32.0.31036.5004。遇设备丢失、驱动重置、桌面或隔离异常时立即停测并保留现场，不自动重试。
 
 先构建启动器和专用客户端。用 Cargo 的单条二进制产物记录及文件 SHA-256 绑定本次标识。使用可信工作树与本机构建输出，构建记录用于防止误启普通版，不能认证外来文件。
 
@@ -44,7 +44,7 @@ $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     Out-File "$run.build.json" -Encoding utf8NoBOM -NoClobber
 ```
 
-在同一会话中，按[逐轮现场检查](terrain-buffer-benchmark.md)复制从 `$since=(Get-Item $d).CreationTime.AddMinutes(-1)` 到 `function Test-ReplayState` 定义结束的部分。仅使用该函数，不运行后面的回放。它会检查视频控制器、相关进程以及 System 和 Application 日志。每轮使用新标识，保留失败目录。
+在同一会话中，按[逐轮现场检查](gpu-guard.md)复制从 `$since=(Get-Item $d).CreationTime.AddMinutes(-1)` 到 `function Test-ReplayState` 定义结束的部分。仅使用该函数，不运行后面的回放。它会检查视频控制器、相关进程以及 System 和 Application 日志。每轮使用新标识，保留失败目录。
 
 ```powershell
 Test-ReplayState 'before'
@@ -62,7 +62,7 @@ Get-Content "$run/native-window.json"
 
 - 只接受一个 32 位十六进制标识。启动器固定使用本树 `target/debug/exa.exe --demo`，核对构建记录、验收事件标记和哈希，持有只读文件句柄至进程结束。它为每次运行新建 `target/r10-native-标识`、用户目录、桌面和专属 Job。子进程只获得 Windows 目录、隔离路径和本轮验收变量。客户端自行创建 `out`，使用空白设置和离线世界。控制器预算 90 秒，Job 上限 240 秒。
 - 查 `native-window.json` 的 `passed`、窗口 PID、两份退出码和 `audit`。启动器要求在新桌面看见本 Job 中同 PID 的窗口并等到 Job 清空。复核 `stdout.log`、`exit.txt`、`out/events.jsonl` 和 `out/result.json`。虚拟焦点与系统事件分列。首击仅捕获，转向和 W 使视角和位置改变。失焦时不发 W 抬起，恢复焦点不自动捕获，再次点击后至少 180 毫秒保持水平静止。
-- `out/before.png` 和 `out/after.png` 来自两次实际表面纹理回读。逐张要求 sRGB RGBA8、不透明、非纯色，16 列 128 段就绪且有实体地形绘制。按像素中心最近邻对齐到 961×601，任一 RGB 通道差超过 16 的像素须多于 1%。该阈值用于发现画面没有明显变化，无法单独证明移动或画质等价。此模式无需 B2、Godot 或采样，不能当作旧回放或 `compare` 输入。
+- `out/before.png` 和 `out/after.png` 来自两次实际表面纹理回读。逐张要求 sRGB RGBA8、不透明、非纯色，16 列 128 段就绪且有实体地形绘制。按像素中心最近邻对齐到 961×601，任一 RGB 通道差超过 16 的像素须多于 1%。该阈值用于发现画面没有明显变化，无法单独证明移动或画质等价。此模式无需 B2 或采样，不能当作旧回放或 `compare` 输入。
 
 ## 2026-12-21 实测
 

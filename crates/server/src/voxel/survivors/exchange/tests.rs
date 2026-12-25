@@ -27,7 +27,7 @@ fn clock(tick: u64) -> WorldClock {
 // scores, claims and subsequent revisions go through production Roster APIs.
 fn setup(tick: u64) -> (Roster, [Identity; 3]) {
     let lives = BTreeMap::from([A, B].map(|n| ([n; 16], CharacterLife::default())));
-    let mut roster = Roster::from_v28(SEED, clock(tick), &lives).unwrap();
+    let mut roster = Roster::from_current_lives(SEED, clock(tick), &lives).unwrap();
     let mut terrain = Grid::unknown();
     let targets = [[-2, -2], [-1, -2], [2, -2]].map(|column| {
         let [x, z] = column.map(|v| v * CHUNK_EDGE);

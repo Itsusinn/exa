@@ -52,15 +52,14 @@ fn finish(scene: &mut Equipment, game: &Controller) -> Result<()> {
 #[test]
 fn embedded_parts_survive_skipped_frames_reconnect_and_device_change() -> Result<()> {
     let (mut controls, startup) = demo()?;
-    let mut scene = Equipment::new(false)?;
+    let mut scene = Equipment::new()?;
     finish(&mut scene, &controls.game)?;
     let library = scene.library.clone().unwrap();
     assert!(library.get("pipe_joint").is_some() && library.get("pump").is_some());
     // Simulate renderer version acceptance without a GPU or queue writes.
     let mut ticket = None;
     let mut draw = |scene: &mut Equipment, install: bool, replace: bool| -> Result<()> {
-        let work = scene.upload(|parts, facility, v5| {
-            assert!(!v5);
+        let work = scene.upload(|parts, facility| {
             assert_eq!(parts.is_some(), install);
             if let Some(parts) = parts {
                 assert!(Arc::ptr_eq(&parts, &library));
@@ -108,34 +107,34 @@ fn pending_and_failed_loads_never_install() -> Result<()> {
     let (controls, _) = demo()?;
     let game = controls.game;
     let (release, gate) = mpsc::channel();
-    let mut scene = Equipment::start(true, move || {
+    let mut scene = Equipment::start(move || {
         gate.recv()?;
         anyhow::bail!("Corrupt GLB")
     })?;
     scene.tick(&game)?;
     assert!(scene.facility.published());
-    assert!(scene.upload(|_, _, _| unreachable!())?.is_none());
+    assert!(scene.upload(|_, _| unreachable!())?.is_none());
     scene.new_device();
     release.send(())?;
     let error = finish(&mut scene, &game).unwrap_err();
     assert!(format!("{error:#}").contains("Corrupt GLB"));
     scene.tick(&game)?;
     assert!(scene.pending.is_none() && !scene.installed);
-    assert!(scene.upload(|_, _, _| unreachable!())?.is_none());
+    assert!(scene.upload(|_, _| unreachable!())?.is_none());
     Ok(())
 }
 
 #[test]
 fn failed_handoff_does_not_confirm_installation() -> Result<()> {
-    let (controls, startup) = demo()?;
-    let mut scene = Equipment::new(startup.features.v5)?;
+    let (controls, _) = demo()?;
+    let mut scene = Equipment::new()?;
     finish(&mut scene, &controls.game)?;
-    let result = scene.upload(|parts, facility, v5| {
-        assert!(parts.is_some() && facility.published() && v5);
+    let result = scene.upload(|parts, facility| {
+        assert!(parts.is_some() && facility.published());
         anyhow::bail!("Installation failed")
     });
     assert!(result.is_err() && !scene.installed);
-    let result = scene.upload(|parts, facility, _| {
+    let result = scene.upload(|parts, facility| {
         assert!(parts.is_some());
         Ok(EquipmentUploads {
             devices: facility.devices().len() + 1,

@@ -103,40 +103,6 @@ fn v29_two_reopens_keep_actual_stock_claim_generation_clock_loot_and_guard_absen
 }
 
 #[test]
-fn v28_occupied_town_is_not_repopulated_but_new_columns_are_eligible() {
-    let dir = directory();
-    let path = dir.path().join("world.bin");
-    // Produce pre-resident exploration and the exact 15-field legacy manifest.
-    let mut old = VoxelWorld::new(SEED).unwrap();
-    old.ensure_column(WEST).unwrap();
-    old.mode = GameMode::Survival;
-    login(&mut old, [9; 16]);
-    old.unregister_player(1);
-    old.save(&path).unwrap();
-    regions::legacy_manifest(&path, 28);
-    let original = fs::read(&path).unwrap();
-    let mut w = VoxelWorld::load(&path).unwrap();
-    assert_eq!(fs::read(path.with_extension("v28.bak")).unwrap(), original);
-    assert_eq!(snapshot(&w), snapshot(&old));
-    assert!(snapshot(&w).residents.is_empty());
-    w.ensure_column(WEST).unwrap();
-    assert_eq!(entities(&w), entities(&old));
-    assert_eq!(w.containers, old.containers);
-    assert!(!w.take_survival_dirty());
-    w.ensure_column(CLINIC).unwrap();
-    let facts = snapshot(&w);
-    assert_eq!(facts.residents.len(), 1);
-    assert_eq!(facts.residents[0].patrol.position, FEET[0]);
-    assert_eq!(facts.scores, snapshot(&old).scores);
-    w.save(&path).unwrap();
-    let mut reopened = VoxelWorld::load(&path).unwrap();
-    reopened.ensure_column(WEST).unwrap();
-    assert_eq!(snapshot(&reopened), facts);
-    println!("v28 existing={WEST:?} new={CLINIC:?} restored={facts:?}");
-    assert_eq!(fs::read(path.with_extension("v28.bak")).unwrap(), original);
-}
-
-#[test]
 fn arbitrary_restored_keys_exclude_only_the_target_resident() {
     let key = Identity::for_home(SEED, WEST, Faction::RoadCrew).unwrap();
     for case in ["npc_id", "npc_uuid", "offline", "tool"] {

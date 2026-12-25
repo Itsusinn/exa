@@ -104,16 +104,15 @@ impl Trial {
             .transpose()?;
         self.renderer.set_horizon(Horizon::Layered);
         if name != "rejoin" {
-            for (label, mode) in [
-                ("layered", Horizon::Layered),
-                ("standard", Horizon::Standard),
-            ] {
-                self.renderer.set_horizon(mode);
-                let label = format!("{name}-{label}");
-                let fogged = self.pair(&label, cam, aerial)?;
-                haze::verify(&label, &clear, &fogged, mode, radiance.as_deref())?;
-            }
-            self.renderer.set_horizon(Horizon::Layered);
+            let label = format!("{name}-layered");
+            let fogged = self.pair(&label, cam, aerial)?;
+            haze::verify(
+                &label,
+                &clear,
+                &fogged,
+                Horizon::Layered,
+                radiance.as_deref(),
+            )?;
         }
         Ok(())
     }

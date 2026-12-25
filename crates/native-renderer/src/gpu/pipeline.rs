@@ -24,7 +24,6 @@ pub(super) struct Pipelines {
     pub particles: w::RenderPipeline,
     pub solid: w::RenderPipeline,
     pub photo: w::RenderPipeline,
-    pub water: w::RenderPipeline,
     pub optical: w::RenderPipeline,
     pub bed: w::BindGroupLayout,
     pub uniform: w::Buffer,
@@ -138,7 +137,7 @@ impl Pipelines {
         let pipeline = |entry: &str| {
             let sky = entry == "sky";
             let precipitation = entry == "precipitation";
-            let transparent = matches!(entry, "water" | "optical") || precipitation;
+            let transparent = entry == "optical" || precipitation;
             let foliage = entry == "foliage";
             let terrain = !sky && !precipitation && !foliage;
             device.create_render_pipeline(&w::RenderPipelineDescriptor {
@@ -209,7 +208,6 @@ impl Pipelines {
             particles: super::actors::pipeline(device, format, &layout, true, count),
             solid: pipeline("solid"),
             photo: pipeline("photo"),
-            water: pipeline("water"),
             optical: pipeline("optical"),
             bed,
             uniform,

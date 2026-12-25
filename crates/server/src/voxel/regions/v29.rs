@@ -1,6 +1,5 @@
-//! Publication and migration with real immutable files. Corruption cases
+//! Publication and rejection with real immutable files. Corruption cases
 //! always start from a readable checkpoint and assert the failing layer.
-mod station;
 use super::*;
 
 fn directory() -> tempfile::TempDir {
@@ -47,6 +46,19 @@ fn rejected(path: &Path, reason: &str) {
         "expected {reason}, got {err:#}"
     );
     assert_eq!(files(root), before);
+}
+
+#[test]
+fn unsupported_world_versions_fail_before_payload_decode_without_changing_files() {
+    let dir = directory();
+    let path = dir.path().join("world.bin");
+    for version in (0..WORLD_VERSION).chain([WORLD_VERSION + 1, u32::MAX]) {
+        let mut bytes = b"DNG3D001".to_vec();
+        // An incompatible body must never reach the current version's decoder.
+        bytes.extend(rmp_serde::to_vec(&(version, "different layout")).unwrap());
+        fs::write(&path, bytes).unwrap();
+        rejected(&path, &format!("unsupported 3D save version {version},"));
+    }
 }
 
 #[test]
@@ -102,11 +114,11 @@ fn v29_manifest_requires_exact_tail_counts_generation_and_end() {
         let reason = match case {
             0 => {
                 save.frontier = None;
-                "missing or unexpected frontier reference"
+                "missing frontier reference"
             }
             1 => {
                 save.version = 28;
-                "missing or unexpected frontier reference"
+                "unsupported 3D save version 28"
             }
             2 => {
                 reference.generation = uuid::Uuid::new_v4().to_string();
@@ -139,7 +151,7 @@ fn v29_manifest_requires_exact_tail_counts_generation_and_end() {
                 save.entity_archive = Some(id.clone());
                 save.industry_archive = Some(id.clone());
                 save.chunk_archive = Some(id);
-                "invalid chunk checkpoint reference"
+                "invalid checkpoint reference"
             }
             9 => {
                 reference.generation.clear();
@@ -157,128 +169,18 @@ fn v29_manifest_requires_exact_tail_counts_generation_and_end() {
     let save: Save = rmp_serde::from_slice(&good[8..]).unwrap();
     let tail = rmp_serde::to_vec(&save.frontier).unwrap();
     let prefix = good.strip_suffix(tail.as_slice()).unwrap();
-    for version in [28, 29] {
+    for (version, reason) in [
+        (28, "unsupported 3D save version"),
+        (29, "missing frontier reference"),
+    ] {
         let mut nil = prefix.to_vec();
         nil[11] = version;
         nil.push(0xc0);
         fs::write(&path, nil).unwrap();
-        rejected(&path, "decode 3D world");
+        rejected(&path, reason);
     }
     fs::write(&path, good).unwrap();
     VoxelWorld::load(&path).unwrap();
-}
-
-#[test]
-fn v28_four_directories_rollback_and_unowned_fifth_file_survive_retirement() {
-    let dir = directory();
-    let path = dir.path().join("world.bin");
-    let mut w = VoxelWorld::fixture(32);
-    w.mode = GameMode::Survival;
-    let (tx, _rx) = mpsc::channel(64);
-    w.register_profile(1, [8; 16], "Offline".into(), tx)
-        .unwrap();
-    w.unregister_player(1);
-    w.ground.items_for_test_mut()[0].item_id = "legacy:exa:vehicle/frame".into();
-    w.save(&path).unwrap();
-    legacy_manifest(&path, 28);
-    let bytes = fs::read(&path).unwrap();
-    let key = manifest(&path).chunk_archive.unwrap();
-    let foreign = archive_path(&path, FRONTIER, &key);
-    fs::write(&foreign, b"unrelated").unwrap();
-    let region = region_path(&path, &key, [0, 0]);
-    let mut originals = BTreeMap::new();
-    for ext in LEGACY_ARCHIVES {
-        let folder = path.with_extension(ext);
-        fs::write(folder.join("unreferenced.bin"), ext).unwrap();
-        originals.insert(ext, files(&folder));
-    }
-    // A matching manifest alone must not be reused or repaired in place.
-    let partial = path.with_extension("v28.bak");
-    fs::write(&partial, &bytes).unwrap();
-    let loaded = VoxelWorld::load(&path).unwrap();
-    assert_eq!(fs::read(&partial).unwrap(), bytes);
-    assert!(!path.with_extension("v28.bak.chunks").exists());
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(
-        loaded.ground.items_for_test().clone(),
-        w.ground.items_for_test().clone()
-    );
-    assert!(loaded
-        .registry
-        .get(&loaded.ground.items_for_test()[0].item_id)
-        .is_none());
-    assert_eq!(
-        loaded.frontier_snapshot().unwrap(),
-        w.frontier_snapshot().unwrap()
-    );
-    let backup = path.with_extension("v28.1.bak");
-    assert_eq!(fs::read(&backup).unwrap(), bytes);
-    assert!(!path.with_extension("v28.1.bak.frontier").exists());
-    loaded.save(&path).unwrap();
-    let first = manifest(&path).frontier.unwrap();
-    assert_eq!(region_path(&path, &first.generation, [0, 0]), region);
-    loaded.save(&path).unwrap();
-    assert!(!archive_path(&path, FRONTIER, &first.generation).exists());
-    assert_eq!(fs::read(&foreign).unwrap(), b"unrelated");
-    let rollback = dir.path().join("rollback.bin");
-    fs::copy(backup, &rollback).unwrap();
-    for (ext, saved) in originals {
-        assert!(!archive_path(&path, ext, &key).exists());
-        let folder = rollback.with_extension(ext);
-        fs::create_dir(&folder).unwrap();
-        for (source, data) in saved {
-            let name = source.file_name().unwrap();
-            let copy = path.with_extension(format!("v28.1.bak.{ext}")).join(name);
-            assert_eq!(fs::read(&copy).unwrap(), data);
-            fs::copy(copy, folder.join(name)).unwrap();
-        }
-    }
-    let reverted = VoxelWorld::load(&rollback).unwrap();
-    let upgraded = VoxelWorld::load(&path).unwrap();
-    assert_eq!(reverted.saved_players, upgraded.saved_players);
-    assert_eq!(
-        reverted.ground.items_for_test().clone(),
-        upgraded.ground.items_for_test().clone()
-    );
-    assert_eq!(reverted.terrain, upgraded.terrain);
-    assert_eq!(
-        reverted.frontier_snapshot().unwrap(),
-        upgraded.frontier_snapshot().unwrap()
-    );
-}
-
-#[test]
-fn v28_vehicle_items_rejected_in_each_owner_before_any_backup() {
-    let dir = directory();
-    for owner in 0..4 {
-        let path = dir.path().join(format!("world-{owner}.bin"));
-        let mut w = VoxelWorld::fixture(32);
-        w.mode = GameMode::Survival;
-        let (tx, _rx) = mpsc::channel(64);
-        w.register_profile(1, [8; 16], "Owner".into(), tx).unwrap();
-        let item = InventoryEntry {
-            item_id: exa_model::vehicle::VehiclePart::Frame.item_id().into(),
-            quantity: 1,
-            instance: None,
-        };
-        match owner {
-            0 => w.players.get_mut(&1).unwrap().character.inventory.slots[4] = Some(item),
-            1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
-            2 => w.ground.items_for_test_mut()[0].item_id = item.item_id,
-            _ => {
-                let p = w.players.get_mut(&1).unwrap();
-                p.character.inventory.slots[4] = Some(item);
-                p.hurt(injury::Damage::OutOfWorld);
-                w.end_life(1);
-            }
-        }
-        w.unregister_player(1);
-        w.save(&path).unwrap();
-        VoxelWorld::load(&path).unwrap();
-        legacy_manifest(&path, 28);
-        rejected(&path, "unexpected vehicle item in legacy world");
-        assert!(!path.with_extension("v28.bak").exists());
-    }
 }
 
 #[test]

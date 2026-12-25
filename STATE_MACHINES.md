@@ -2,7 +2,7 @@
 
 按玩家正在做的事查找状态。表中列出互斥阶段和负责转换的代码。窗口焦点、会话、角色世代、单次请求和后台任务各自独立。例如，玩家可以在菜单里保持在线，设计面板关闭时后台也可能仍在取消计算。
 
-当前入口为 [exa](crates/native-desktop/src/main.rs)，使用[协议 37](crates/protocol/src/messages.rs)和[世界 v29](crates/server/src/voxel/regions.rs)。旧版 [R7 行为契约](docs/r10/r7-client-contract.md)仅用于历史对照。
+当前入口为 [exa](crates/native-desktop/src/main.rs)，使用[协议 37](crates/protocol/src/messages.rs)和[世界 v29](crates/server/src/voxel/regions.rs)。
 
 ## 进入、游玩与退出
 
@@ -22,14 +22,14 @@
 | 自救 | [Dressing](crates/server/src/voxel/injury.rs) 与短休互斥，开始请求号标识动作。仅本人流血部位可开始，90 步内持续检查背包版本、槽位和绷带 ID。主动取消须匹配动作号，移动、攻击、方块操作、传送、受伤或背包变化中断 | 单纯失血仍可包扎。敌人和死亡先结算，存活到最后一步才原子止血、扣一件并更新版本。断线不续，继任无伤。仅向本人发进度和反馈 |
 | 权威服玩家 | [注册和登出](crates/server/src/voxel/player.rs)为每次连接新建输入队列、发送通道、操作与订阅。[角色恢复](crates/server/src/voxel/persistence.rs)从存档读取身体、本代成长和 UUID 冷却。驾驶员登出先[停车并校验离线记录](crates/server/src/voxel/regions/dismount/disconnect.rs) | 死亡清除待执行输入、飞行、传送意图、发声与视线标识、私人面板和待办动作。已有铺管起点在结算后取消。沙盒保留操作限速，生存继任重建本代操作。已执行输入序号和按连接去重的工业请求跨生命保留 |
 | 观察订阅 | [近区](crates/server/src/voxel/streaming.rs)、[远景](crates/server/src/voxel/distant.rs)、设备与[地面分页](crates/server/src/voxel/live.rs)分别跟踪本人已入队的状态 | 死亡和继任继续按原订阅卸载、更新和发送增量。断线丢弃全部基线，新连接从空订阅开始，旧写入方补充的额度不能转给新连接。[回归](crates/server/src/voxel/player/tests.rs) |
-| 本人死因 | [hurt](crates/server/src/voxel/injury.rs) 首次归零时确定来源。坠出世界 → 食水（同时空时脱水）→ 失温 → 失血 → 战斗。只有 Fatal 进入一次结算，AwaitingSuccessor 冻结死因和身体 | [世界 v24 起](crates/server/src/voxel/survival.rs) 只给当前死者保存匹配世代的记录，旧档填未知。断线和重开保留，继任清除。运动包包含世代，旧包只校验接收序号，不执行移动、攻击或拾取，不改变 World3d.seq |
+| 本人死因 | [hurt](crates/server/src/voxel/injury.rs) 首次归零时确定来源。坠出世界 → 食水（同时空时脱水）→ 失温 → 失血 → 战斗。只有 Fatal 进入一次结算，AwaitingSuccessor 冻结死因和身体 | [生存清单](crates/server/src/voxel/survival.rs) 只给当前死者保存匹配世代的记录。断线和重开保留，继任清除。运动包包含世代，旧包只校验接收序号，不执行移动、攻击或拾取，不改变 World3d.seq |
 | 暂停和死亡 | [Activity、Pursuit](crates/server/src/voxel/mod.rs) 与 [LifePhase](crates/server/src/voxel/player.rs) 由在线人数、死亡记录、位置、生命值和视线推导。NPC 接近和攻击距离有交集 | 最后一人离开暂停模拟与工业。沙盒尝试复活，生存只[结算一次遗物](crates/server/src/voxel/survival.rs)，按世代确认下一角色 |
 | 聚落丧尸 | [首次提交列](crates/server/src/voxel/terrain.rs)在道路绘制及完整性、容器与工具校验后，以本列新生成的储物点和暂存地形[选择至多一只](crates/server/src/voxel/population.rs)。出生选址未完成时跳过。校验失败则整列拒绝，位置不安全、身份冲突或满员只跳过丧尸 | 已探索列即为一次性记录。迁出或击杀后保留空列，预览、重访与加载不再抽取。网络 ID 和 UUID 索引随 hecs 插入、移除、清空和恢复同步更新。[权威路径测试](crates/server/src/voxel/population/authority.rs) |
 | 丧尸调度与同步 | [Npcs](crates/server/src/voxel/npcs.rs) 在玩家移动和近战后，按存活玩家三维距离取并集。≤16 米每步更新，(16, 32] 米按协议 ID 分六组轮转，再远休眠。每步按协议 ID 依次结算，距离相同的目标按玩家 ID 选择 | 移动跨格立即迁移索引，击杀立即移除，读档从 hecs 实体重建。休眠不补步，绝对攻击时刻保留。碰撞和占位独立查询。每步以接收者当前脚位重算 X/Z 各 ±48 米的快照，传送和重连不沿用旧集合 |
 | 动作发声与听觉 | [Emitter → Npcs::listen](crates/server/src/voxel/npcs/hearing.rs) 从贴地位移、已出手近战和已提交建拆、铺管取样。每人最多暂存四声，满六步丢弃。玩家按 ID 轮转，每步最多八声、16,384 次读格。每声轮查至多 512 个局部候选，向 [propagate](crates/server/src/voxel/acoustics.rs) 交至多 128 个听者 | 仅确定听见时更新单个静态声源，按发声步较新、剩余强度较大、玩家 ID 较小选取。与调度相位无关，不提前移动或唤醒。死亡、成功传送、离线清空待发声和步距。已消费或被视觉覆盖的旧声音不重放。[听觉回归](crates/server/src/voxel/npcs/hearing/tests.rs) |
 | 丧尸感知与调查 | [decide → Intent](crates/server/src/voxel/npcs.rs) 只处理本步调度的丧尸。按三维距离和玩家 ID 选择 13 米内最近可见的存活玩家。仅本步可见目标可受击。优先级为当前可见、静态目击点、静态声源、待机。前两者丢弃听觉记录 | 到点 ≤0.25 米、目击满 120 步或声音满 960 步后放弃对应记录。按世界 tick 检查，唤醒不续期。玩家死亡、传送成功或离线使旧记录失效，实体移除或读档丢弃记忆。[视线回归](crates/server/src/voxel/npcs/tests/vision.rs) |
 | 丧尸行走 | [Steering](crates/server/src/voxel/npcs/steering.rs) 根据当步意图直行或排队。按等待起始步、协议 ID 分配[地面 A*](crates/server/src/voxel/navigation.rs)，每步至多 4 次、合计 480 次展开。成功后按原端点复核下一段，失败冷却。伤害和共享物理位移各自仍按协议 ID 升序执行 | 连续 6 次前进无进展时短暂停步。偏离、封路、目标移动或身体变化后重新判断。待机、贴身停步、调度间隔超过 6 步、实体移除及读档清空路线。等待不延长记忆。[实际世界步回放](crates/server/src/voxel/npcs/tests/walking.rs) |
-| 保存、重开与迁移 | [Checkpoints](crates/server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](crates/server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。世界 v29 同批提交区块 v3、玩家 v1、实体 v2、工业 v8 和[车辆居民 v1](crates/server/src/frontier_data.rs)。v1–28 先完整验证并备份，下次成功保存升级 |
+| 保存与重开 | [Checkpoints](crates/server/src/network/checkpoint.rs) 从 Idle → Requested → Writing。写入期间的多次请求合并为 WritingWithQueuedRequest，完成后转 Requested | 停服先等旧写入，再捕获最新快照。[区域提交](crates/server/src/voxel/regions.rs) 区分 Pending 和 Committed，发布清单前保留上次提交。世界 v29 同批提交区块 v3、玩家 v1、实体 v2、工业 v8 和[车辆居民 v1](crates/server/src/frontier_data.rs)。不支持的版本拒载且不写回，保留[通用备份](crates/server/src/voxel/versions.rs) |
 
 ## 车辆、居民与地面物品
 
@@ -49,7 +49,7 @@
 | 去重与反馈 | [服务端](crates/server/src/voxel/crafting.rs)校验连接对应玩家、在线档案、存活世代及[请求范围](crates/protocol/src/crafting.rs)。请求号 1 至 i64::MAX，背包版本 0 至 i64::MAX。忽略身份或范围不符、重复或倒序的请求。通过后先更新 `CraftView.request_id`，再核对版本和动作，拒绝也占号。请求号用尽须重连 | 开始成功仅表示进入倒计时，开始号即动作号。主动取消须版本和动作号都匹配，反馈用取消请求号。完成或被动中断的 `result.request_id` 用开始号。例如 2 号取消被拒，1 号仍可完成，已处理最大号保持 2 |
 | 倒计时与中断 | 落地且无制作、短休、包扎才可开始，三者互斥。移动输入（含受阻）、实际位移超过 1 毫米、跳跃、离地、攻击、方块操作、传送、受伤（含失血）均可打断。每步核对连接、世代、背包版本和目标格内容，变化即中断。单纯切换快捷格可继续 | [世界步](crates/server/src/voxel/mod.rs)先处理运动、身体消耗、战斗及死亡，再让存活角色的倒计时减一步（30 Hz）。最后一步受伤也先中断。死亡转交遗物，清除动作和可见反馈，保留本代成长到成功继任。断线不续做 |
 | 结算 | 开始不扣料。最后一步按实时背包和成长重新[试算](crates/simulation/src/crafting.rs)，[分配工具 UUID](crates/server/src/items.rs)时排除零值、批内重复及世界已登记值，涵盖在线和离线玩家、地面、箱子、遗物 | 成功才一起登记新实例、替换背包、版本加一并更新经验。空间不足、编号耗尽或复验失败不提交本次变化。选职或结算成功请求后台保存，落盘前仍可能回滚 |
-| 世界 v27 起的成长记录 | [生存清单](crates/server/src/voxel/survival.rs)在死因表后按玩家 UUID 保存世代、可选职业与三项经验。沙盒无此表。配方、倒计时、请求和反馈不入档。继任成功重置成长 | v26 及更早的生存档保留物资与世代，初始化未选职业、零经验。v27 当时沿用区块、玩家、实体和工业归档版本。已有成长表缺记录、世代不符或经验越界拒载。[迁移回归](crates/server/src/voxel/survival/progression_tests.rs) |
+| 成长记录 | [生存清单](crates/server/src/voxel/survival.rs)在死因表后按玩家 UUID 保存世代、可选职业与三项经验。沙盒无此表。配方、倒计时、请求和反馈不入档。继任成功重置成长 | 缺记录、世代不符或经验越界拒载。见[成长回归](crates/server/src/voxel/survival/progression_tests.rs) |
 
 ## 界面和操作
 
@@ -107,7 +107,7 @@
 | 下一轮 | 水机结算后才截取下轮管组输入。稳态且输入未变可休眠，过期解丢弃，变化后重算 | [最后一人离开](crates/server/src/voxel/mod.rs)后暂停，不提交在途解。恢复时废弃旧组身份，不补离线生产 |
 | 世界 v29 | [工业 v8](crates/server/src/industry_data.rs)（`DNGIND08`）保存设备身份、控制、物料、内能、燃料、成品、下一 ID 与[账目](crates/server/src/industry_data/ledger.rs)。读数、接线、预算和回执不入档 | 全部发电机余额等于装入减丢弃及泵、取水、净水耗电。全部成品等于产出减领取，净水耗电须与产量相符。缺档、混版、溢出或不平衡拒载 |
 
-[读档](crates/server/src/voxel/industry.rs)按世界 v8–13 分别读取工业 v1–6，v14–27 读取[原 v7 布局](crates/server/src/industry_data/v7.rs)，v28–29 读取工业 v8。保留旧控制、成长、物料和交换记录，新增供电与成品账从零开始。历史 `pump_work_j` 包含测试动力，不能反推生存耗电。旧档完整校验并备份后随下次成功保存升级。[迁移回归](crates/server/src/voxel/survival/utility_tests.rs)覆盖旧档保护与重开。
+[工业读档](crates/server/src/voxel/industry.rs)校验文件标记、数据版本、提交批次与库存。见[坏档保护与重开回归](crates/server/src/voxel/survival/utility_tests.rs)。
 
 ## 地形与异步结果
 
@@ -134,4 +134,4 @@
 - 工业联机用 `cargo +stable test --locked --jobs 2 -p exa-client --test industry --test industry_units --test distillation -- --test-threads=1`，复查取消后重开、旧回复晚到和断线清理。
 - [接收队列](crates/client/src/network_client/inbox.rs)用 `cargo test -p exa-client --lib --jobs 2 network_client::inbox::tests`，[双端争用与重连](crates/client/tests/multiplayer/utility.rs)用 `cargo test -p exa-client --test multiplayer --jobs 2 utility::`。另见[停服账目核对](crates/server/src/voxel/utility_graphics/audit.rs)，其中 `stopped_station` 依赖完整图形运行记录，默认忽略。
 
-此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。历史版本中，R2-E 使用协议 30 与世界版本 24，R5 使用协议 33 与世界版本 27，R6 使用协议 35 和世界 v28。
+此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。

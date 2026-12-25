@@ -1,5 +1,5 @@
 //! R7 industrial assemblies use right-handed Y-up metres from the minimum footprint corner.
-//! Cache Model by (Shape, V5), batch by (Mesh, Finish), then add world translation.
+//! Cache Model by Shape, batch by (Mesh, Finish), then add world translation.
 //! Bounds cover only static visuals and are unsuitable for collision or picking.
 use crate::{
     components::{Library, Vertex},
@@ -220,7 +220,6 @@ pub struct Model {
 pub const WIRE_DIRECTIONS: [Vec3; 6] = [Vec3::NEG_X, X, Vec3::NEG_Y, Y, Vec3::NEG_Z, Z];
 
 struct Builder<'a> {
-    v5: bool,
     lib: &'a Library,
     items: Vec<Instance>,
     steel: Finish,
@@ -229,11 +228,6 @@ struct Builder<'a> {
 }
 
 pub fn build(library: &Library, shape: &Shape) -> Result<Model> {
-    build_with_v5(library, shape, true)
-}
-
-/// V5 selects static fittings only. Include both shape and V5 in the model cache key.
-pub fn build_with_v5(library: &Library, shape: &Shape, v5: bool) -> Result<Model> {
     let first = |name| -> Result<Finish> {
         Ok(Original(
             library
@@ -244,7 +238,6 @@ pub fn build_with_v5(library: &Library, shape: &Shape, v5: bool) -> Result<Model
         ))
     };
     let mut b = Builder {
-        v5,
         lib: library,
         items: Vec::new(),
         steel: first("pipe_shaft")?,

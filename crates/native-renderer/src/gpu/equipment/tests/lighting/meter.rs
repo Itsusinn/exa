@@ -53,7 +53,7 @@ impl Meter {
                 usage: B::QUERY_RESOLVE | B::COPY_SRC,
                 mapped_at_creation: false,
             }),
-            actors: Actors::new(true, true),
+            actors: Actors::default(),
             reader: probe::Reader::new(r),
         }
     }
@@ -66,7 +66,7 @@ impl Meter {
         d: &w::TextureView,
         view: Pose,
     ) -> Result<()> {
-        r.set_water_surface(Some(d), 0.)?;
+        r.set_water_surface(d, 0.)?;
         let (draw, _, machines) = r.encode_world(
             encoder,
             c,

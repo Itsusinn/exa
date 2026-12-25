@@ -71,10 +71,7 @@ fn defaults_do_not_write_on_open_or_resize() {
     let s = app.open_settings().unwrap().values;
     assert_eq!(s.preset(), Preset::High);
     assert!(s.motion && s.ui_sound && !s.fullscreen);
-    assert_eq!(
-        (s.fov(), s.sensitivity(), s.world_gain(&app.features)),
-        (72.0, 1.0, 0.7)
-    );
+    assert_eq!((s.fov(), s.sensitivity(), s.world_gain()), (72.0, 1.0, 0.7));
     for (w, h, f) in [
         (0, 0, 1.25),
         (800, 500, 1.25),
@@ -187,7 +184,7 @@ fn reject_conflicting_or_incomplete_arguments() {
 }
 
 #[test]
-fn legacy_files_are_selected_independently_and_never_copied() {
+fn settings_and_design_use_only_the_current_user_directory() {
     let base = root();
     let old = base.join("Dungeon 3D");
     let new = base.join("exa");
@@ -197,18 +194,21 @@ fn legacy_files_are_selected_independently_and_never_copied() {
     fs::write(old.join("settings.cfg"), "[video]\nfov=88").unwrap();
     fs::write(old.join("column-design.json"), "旧设计").unwrap();
     let resolve = || startup(&base, &[], &[]).paths;
-    assert_eq!(resolve().settings, old.join("settings.cfg"));
-    assert_eq!(resolve().column_design, old.join("column-design.json"));
+    assert_eq!(resolve().settings, new.join("settings.cfg"));
+    assert_eq!(resolve().column_design, new.join("column-design.json"));
     fs::write(new.join("column-design.json"), "新设计").unwrap();
     assert_eq!(resolve().column_design, new.join("column-design.json"));
     let mut file = startup(&base, &[], &[]).open_settings().unwrap();
-    assert_eq!(file.values.fov(), 88.0);
     file.values.fullscreen = true;
     file.save().unwrap();
-    assert!(!new.join("settings.cfg").exists());
-    assert!(fs::read_to_string(old.join("settings.cfg"))
+    assert!(fs::read_to_string(new.join("settings.cfg"))
         .unwrap()
         .contains("fullscreen=true"));
+    assert_eq!(
+        fs::read_to_string(old.join("settings.cfg")).unwrap(),
+        "[video]\nfov=88"
+    );
+    fs::remove_file(new.join("settings.cfg")).unwrap();
     fs::create_dir(new.join("settings.cfg")).unwrap();
     assert_eq!(resolve().settings, new.join("settings.cfg"));
     assert!(startup(&base, &[], &[]).open_settings().is_err());
@@ -219,7 +219,7 @@ fn legacy_files_are_selected_independently_and_never_copied() {
 }
 
 #[test]
-fn empty_current_variable_shadows_legacy_and_switches_depend_on_parent() {
+fn only_exa_environment_names_are_used() {
     let base = root();
     let app = startup(
         &base,
@@ -231,49 +231,28 @@ fn empty_current_variable_shadows_legacy_and_switches_depend_on_parent() {
             ("EXA_SAVE_PATH", ""),
             ("CDDA_COLUMN_DESIGN_PATH", "old.json"),
             ("EXA_COLUMN_DESIGN_PATH", "new.json"),
-            ("EXA_V6", "0"),
-            ("CDDA_V11", "1"),
-            ("CDDA_V7", "0"),
-            ("EXA_V9", "1"),
-            ("EXA_WATER", ""),
-            ("CDDA_WATER", "0"),
-            ("CDDA_VEGETATION", "0"),
-            ("EXA_V4", "false"),
-            ("EXA_V5", "0"),
         ],
     );
     assert_eq!(app.paths.settings, base.join("exa/settings.cfg"));
     assert_eq!(app.paths.column_design, Path::new("new.json"));
     assert_eq!(app.paths.save_override, None);
-    assert_eq!(
-        app.features,
-        Features {
-            water: true,
-            vegetation: false,
-            v4: true,
-            v5: false,
-            v6: false,
-            v7: false,
-            v9: false,
-            v11: false
-        }
-    );
-    let vars = [
-        ("CDDA_SAVE_PATH", "shared.bin"),
-        ("CDDA_SETTINGS_PATH", "test.cfg"),
-        ("CDDA_COLUMN_DESIGN_PATH", "test.json"),
-    ];
-    let legacy = Startup::resolve(["--singleplayer"], &base, None, |k| {
+    let vars = [("CDDA_SAVE_PATH", "shared.bin")];
+    let legacy = Startup::resolve(["--singleplayer"], &base, Some(&base), |k| {
         vars.iter()
             .find(|(name, _)| *name == k)
             .map(|(_, v)| (*v).into())
     })
     .unwrap();
-    assert_eq!(legacy.paths.settings, Path::new("test.cfg"));
-    assert_eq!(legacy.paths.column_design, Path::new("test.json"));
-    assert_eq!(legacy.paths.world(true), Path::new("shared.bin"));
-    assert_eq!(legacy.paths.world(false), legacy.paths.world(true));
-    assert!(legacy.features.v9 && legacy.features.v11);
+    assert_eq!(legacy.paths.settings, base.join("exa/settings.cfg"));
+    assert_eq!(
+        legacy.paths.column_design,
+        base.join("exa/column-design.json")
+    );
+    assert_eq!(
+        legacy.paths.world(true),
+        Path::new("save/survival/world3d.bin")
+    );
+    assert_eq!(legacy.paths.world(false), Path::new("save/world3d.bin"));
 }
 
 #[test]
@@ -320,7 +299,7 @@ fn legacy_custom_values_survive_all_presets_and_reopen() {
         ),
         (83.0, 1.5, 41.0)
     );
-    assert_eq!(f.values.world_gain(&app.features), 0.0);
+    assert_eq!(f.values.world_gain(), 0.0);
     assert!(fs::read_to_string(&app.paths.settings)
         .unwrap()
         .contains("keep=17"));
@@ -391,16 +370,14 @@ fn quality_fallback_and_slider_limits() {
 }
 
 #[test]
-fn unknown_multiline_fields_comments_and_disabled_audio_are_preserved() {
+fn unknown_multiline_fields_and_comments_survive_audio_changes() {
     let unknown = "future={\r\n\"nested\": [Vector2(1,2), \"escaped\\\";[]\"],\r\n\"text\": \"line\r\n[video]\r\nfov=99\"\r\n} ; keep\r\n";
     let app = fixture(&format!("\u{feff}[audio]\r\nworld_volume=41\r\nworld_muted=true\r\n[video]\r\n{unknown}fov = 80 ; 视野"));
-    let mut features = app.features.clone();
-    features.v7 = false;
-    let mut f = SettingsFile::open(&app.paths.settings, &features).unwrap();
+    let mut f = app.open_settings().unwrap();
     f.values.set_fov(90.0).unwrap();
     f.values.world_muted = false;
     f.values.set_world_volume(90.0).unwrap();
-    assert_eq!(f.values.world_gain(&features), 0.0);
+    assert!(f.values.world_gain() > 0.);
     f.save().unwrap();
     let next = fs::read_to_string(&app.paths.settings).unwrap();
     assert!(next.contains(unknown));
@@ -408,10 +385,9 @@ fn unknown_multiline_fields_comments_and_disabled_audio_are_preserved() {
         next.contains("fov = 90.0 ; 视野\r\n"),
         "Field of view comment or line ending changed"
     );
-    assert!(next.contains("world_volume=41\r\nworld_muted=true\r\n"));
     let reopened = app.open_settings().unwrap().values;
-    assert!(reopened.world_muted);
-    assert_eq!(reopened.world_volume(), 41.0);
+    assert!(!reopened.world_muted);
+    assert_eq!(reopened.world_volume(), 90.0);
     assert_eq!(reopened.fov(), 90.0);
 }
 
@@ -479,14 +455,18 @@ fn failed_save_preserves_external_edit_cleans_temp_and_can_retry() {
     assert_eq!(app.open_settings().unwrap().values.fov(), 90.0);
 }
 
-#[cfg(windows)]
 #[test]
-fn windows_appdata_and_overrides_use_only_injected_environment() {
+fn user_directory_and_overrides_use_only_injected_environment() {
     let base = root();
-    let data = base.join("Godot/app_userdata");
+    let (variable, data) = if cfg!(windows) {
+        ("APPDATA", base.clone())
+    } else if cfg!(target_os = "macos") {
+        ("HOME", base.join("Library/Application Support"))
+    } else {
+        ("XDG_DATA_HOME", base.clone())
+    };
     let app = Startup::resolve(["--demo"], &base, None, |key| match key {
-        "APPDATA" => Some(base.clone().into()),
-        "CDDA_SAVE_PATH" => Some("ignored.bin".into()),
+        k if k == variable => Some(base.clone().into()),
         "EXA_SAVE_PATH" => Some("current.bin".into()),
         "EXA_IDENTITY_PATH" => panic!("settings must not read player identity"),
         _ => None,
@@ -496,7 +476,7 @@ fn windows_appdata_and_overrides_use_only_injected_environment() {
     assert_eq!(app.paths.column_design, data.join("exa/column-design.json"));
     assert_eq!(app.paths.world(true), Path::new("current.bin"));
     assert!(Startup::resolve(["--demo"], &base, None, |_| None).is_err());
-    assert!(!data.exists());
+    assert!(!data.join("exa").exists());
 }
 
 #[cfg(windows)]

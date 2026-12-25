@@ -24,14 +24,14 @@ struct LightView {
 
 @vertex fn leaves(@location(0) local:vec3f, @location(2) pigment:vec4f,
                   @location(3) anchor:vec4f, @location(4) variation:vec4f)->@builtin(position) vec4f {
-    let ray = leaf_ray(local, pigment.a, anchor, variation, light_view.eye.xyz, light_view.wind.x, light_view.wind.y > 0.);
+    let ray = leaf_ray(local, pigment.a, anchor, variation, light_view.eye.xyz, light_view.wind.x);
     return light_view.clip * vec4f(ray, 1.);
 }
 
 @group(1) @binding(0) var<uniform> params: Parameters;
 
-@vertex fn item(@location(0) p:vec3f, @location(1) n:vec3f, @location(5) origin:vec3f,
-                @location(6) identity:vec2u)->@builtin(position) vec4f {
+@vertex fn item(@location(0) p:vec3f, @location(1) n:vec3f, @location(3) origin:vec3f,
+                @location(4) identity:vec2u)->@builtin(position) vec4f {
     let pose = place_item(p,n,origin,identity);
     return light_view.clip * vec4f(pose.ray,1.);
 }

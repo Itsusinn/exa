@@ -48,22 +48,8 @@ impl VoxelWorld {
                 && self.players.values().all(|p| p.profile.uuid.is_none()),
             "missing roster for existing survival profiles"
         );
-        Roster::from_v28(self.world_seed, self.clock, &self.survival.lives)
+        Roster::from_current_lives(self.world_seed, self.clock, &self.survival.lives)
             .map_err(|e| anyhow::anyhow!("initialize survival roster: {e:?}"))
-    }
-
-    /// After restore_item_ids validates all players, lives and inventories.
-    /// No exploration or backfill, including in already generated towns.
-    pub(super) fn restore_legacy_frontier(&mut self, version: u32) -> Result<()> {
-        anyhow::ensure!(version <= 28, "frontier archive required");
-        anyhow::ensure!(self.frontier.roster.is_none(), "roster already initialized");
-        if self.mode == GameMode::Survival {
-            self.frontier.roster = Some(
-                Roster::from_v28(self.world_seed, self.clock, &self.survival.lives)
-                    .map_err(|e| anyhow::anyhow!("migrate survival roster: {e:?}"))?,
-            );
-        }
-        Ok(())
     }
 
     pub(super) fn check_returning_profile(

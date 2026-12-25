@@ -25,7 +25,7 @@ pub(super) fn open_with(
 }
 
 // Functional image checks can run independently of the reference benchmark adapter.
-pub(super) fn open_images(key: &str, folder: &str) -> Result<(Renderer, PathBuf)> {
+pub(crate) fn open_images(key: &str, folder: &str) -> Result<(Renderer, PathBuf)> {
     open_adapter(key, folder, w::Features::empty(), |info| {
         matches!(
             info.device_type,
@@ -110,7 +110,7 @@ pub(crate) fn roaming(renderer: &mut Renderer, out: &Path) -> Result<super::Cont
     }
     let mut ground = crate::ground::Ground::default();
     ground.update(&game.frame().render());
-    ensure!(renderer.update_items(&ground, true, 0.)?.drop_writes == 1);
+    ensure!(renderer.update_items(&ground, 0.)?.drop_writes == 1);
     ensure!(renderer.install_materials(&Maps::load()?)?);
     Ok(game)
 }

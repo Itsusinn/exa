@@ -48,19 +48,18 @@ impl Motion {
         }
     }
 
-    pub fn advance(&mut self, id: u32, next: Sample, eye: Vec3, dt: f32, v6: bool, v11: bool) {
+    pub fn advance(&mut self, id: u32, next: Sample, eye: Vec3, dt: f32) {
         let old = self.sample;
         let offset = next.feet - old.feet;
         let resident = next.kind.resident();
         let distance = next.feet.distance_squared(eye);
         let changed = next.kind != old.kind;
-        let far = (resident || v6)
-            && distance
-                > if self.far && !changed {
-                    24. * 24.
-                } else {
-                    28. * 28.
-                };
+        let far = distance
+            > if self.far && !changed {
+                24. * 24.
+            } else {
+                28. * 28.
+            };
         let snap = if resident {
             offset.length_squared() > 0.4 * 0.4
         } else {
@@ -74,7 +73,7 @@ impl Motion {
             self.elapsed = GREETING;
         }
         self.sample = next;
-        if far || (!resident && !v6) {
+        if far {
             return;
         }
         if !reset {
@@ -93,9 +92,7 @@ impl Motion {
                     self.coast = 0.1;
                 }
             } else {
-                if v11 {
-                    self.turn = (self.turn + turn).clamp(-0.48, 0.48);
-                }
+                self.turn = (self.turn + turn).clamp(-0.48, 0.48);
                 if offset.x != 0. || offset.z != 0. {
                     self.travel = (self.travel + offset.x.hypot(offset.z)).min(0.65);
                     self.coast = 0.085;
@@ -115,18 +112,14 @@ impl Motion {
         self.travel -= step;
         self.phase = (self.phase + step * TAU / cycle) % TAU;
         self.coast = (self.coast - dt).max(0.);
-        if v11 || resident {
-            if step > 0. {
-                self.stride = approach(self.stride, 1., dt * 8.);
-            } else if self.coast == 0. {
-                self.stride = approach(self.stride, 0., dt * if resident { 6. } else { 5. });
-            }
-            self.turn *= (-dt * if resident { 10. } else { 12. }).exp();
-            if self.turn.abs() < 0.001 {
-                self.turn = 0.;
-            }
-        } else {
-            self.stride = approach(self.stride, if step > 0.0001 { 1. } else { 0. }, dt * 6.);
+        if step > 0. {
+            self.stride = approach(self.stride, 1., dt * 8.);
+        } else if self.coast == 0. {
+            self.stride = approach(self.stride, 0., dt * if resident { 6. } else { 5. });
+        }
+        self.turn *= (-dt * if resident { 10. } else { 12. }).exp();
+        if self.turn.abs() < 0.001 {
+            self.turn = 0.;
         }
         self.hurt = approach(self.hurt, 0., 4.5 * dt);
         self.breath = (self.breath + 2.3 * dt) % TAU;
@@ -150,8 +143,8 @@ fn joint(p: Vec3, rot: Vec3) -> Mat4 {
 
 #[cfg(any(feature = "gpu", test))]
 impl Motion {
-    /// Torso, head, paired shoulders, thighs, forearms and boots. Distant and legacy models use only the root.
-    pub fn pose(&self, eye: Vec3, articulated: bool, out: &mut [Mat4]) {
+    /// Torso, head, paired shoulders, thighs, forearms and boots. Distant models use only the root.
+    pub fn pose(&self, eye: Vec3, out: &mut [Mat4]) {
         let root = Mat4::from_rotation_translation(
             Quat::from_rotation_y(-self.sample.yaw),
             self.sample.feet - eye,
@@ -165,14 +158,8 @@ impl Motion {
         let inhale = self.breath.sin();
         let transfer = self.phase.cos() * self.stride;
         let recoil = smooth(self.hurt);
-        let lean = if !zombie {
-            0.
-        } else if articulated {
-            -0.19
-        } else {
-            -0.105
-        };
-        let (torso, head) = if articulated {
+        let lean = if zombie { -0.19 } else { 0. };
+        let (torso, head) = {
             (
                 joint(
                     vec3(
@@ -194,39 +181,12 @@ impl Motion {
                     if zombie { 0.13 } else { 0. } + 0.08 * recoil,
                 ),
             )
-        } else {
-            (
-                joint(
-                    Vec3::Y * (0.62 + 0.005 * inhale + 0.014 * swing.abs()),
-                    vec3(
-                        lean + 0.009 * inhale + 0.16 * self.hurt,
-                        0.055 * swing,
-                        -0.08 * self.hurt,
-                    ),
-                ),
-                vec3(
-                    -lean * 0.6 + 0.08 * self.hurt,
-                    -swing * 0.04,
-                    if zombie { 0.065 } else { 0. },
-                ),
-            )
         };
         out[0] = root * torso;
         out[1] = out[0] * joint(Vec3::Y * 0.68, head);
         for (i, side) in [-1., 1.].into_iter().enumerate() {
             let forward = -side * swing;
             let pivot = vec3(side * 0.32, 0.64, 0.);
-            if !articulated {
-                let rest = if zombie { [0.41, 0.27][i] } else { 0. };
-                out[2 + i] =
-                    out[0] * joint(pivot, Vec3::X * (rest - 0.34 * forward - 0.13 * self.hurt));
-                out[4 + i] = root
-                    * joint(
-                        vec3(side * 0.135, 0.62 + 0.058 * forward.abs(), 0.),
-                        Vec3::X * (0.42 * forward),
-                    );
-                continue;
-            }
             let wave = if i == 1 { self.wave } else { 0. };
             let rest = if zombie { [0.52, 0.32][i] } else { 0. };
             let arm = vec3(

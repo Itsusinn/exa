@@ -1,6 +1,6 @@
 //! Decode the embedded photo once per application. The device owns its uploaded texture.
 use anyhow::{bail, Context, Result};
-use exa_native_client::{input::Mode, settings::Features, Flow};
+use exa_native_client::{input::Mode, Flow};
 use exa_native_renderer::{
     gpu::{Draws, MaterialOptions},
     materials::Maps,
@@ -67,9 +67,9 @@ impl Job {
 }
 
 impl Materials {
-    pub fn new(features: &Features) -> Self {
+    pub fn new() -> Self {
         Self {
-            options: options(features),
+            options: MaterialOptions::default(),
             job: Job::start(Maps::load),
         }
     }
@@ -122,15 +122,6 @@ impl Materials {
             Job::Installed => Ok(true),
             _ => Ok(false),
         }
-    }
-}
-
-fn options(features: &Features) -> MaterialOptions {
-    MaterialOptions {
-        enabled: true,
-        v4: features.v4,
-        vegetation: features.vegetation,
-        ..Default::default()
     }
 }
 

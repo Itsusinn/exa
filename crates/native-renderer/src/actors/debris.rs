@@ -137,10 +137,9 @@ impl Debris {
 impl Actors {
     /// Supply observations once, after updating the camera and actor publication.
     pub fn feedback(&mut self, camera: Camera, feedback: Feedback) {
-        if !self.hand_visible() || !self.v6 {
+        if !self.hand_visible() {
             return;
         }
-        let style = |b| if self.articulated { b } else { Burst::Impact };
         if feedback.hurt {
             let orientation =
                 Quat::from_rotation_y(-camera.view.yaw) * Quat::from_rotation_x(camera.view.pitch);
@@ -163,14 +162,14 @@ impl Actors {
                 tint(&item).lerp(Vec3::ONE, 0.2),
                 5,
                 0.041,
-                style(Burst::Place),
+                Burst::Place,
             ),
             Some(Contact::Pickup { position }) => self.debris.burst(
                 Vec3::from(position) + Vec3::Y * 0.25,
                 srgb(0xe5b562),
                 5,
                 0.032,
-                style(Burst::Pickup),
+                Burst::Pickup,
             ),
             None => (),
         }

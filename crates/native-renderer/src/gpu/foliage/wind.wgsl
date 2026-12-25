@@ -3,13 +3,12 @@ fn turn_leaf(p: vec3f, sc: vec2f) -> vec3f {
     return vec3f(sc.y * p.x + sc.x * p.z, length(sc) * p.y, sc.y * p.z - sc.x * p.x);
 }
 
-fn leaf_ray(local: vec3f, weight:f32, anchor:vec4f, variation:vec4f, eye:vec3f, time:f32, v4:bool) -> vec3f {
+fn leaf_ray(local: vec3f, weight:f32, anchor:vec4f, variation:vec4f, eye:vec3f, time:f32) -> vec3f {
     let crown = anchor.w < 0.0;
     let flexible = anchor.w != 0.0;
     let delta = anchor.xyz - eye;
-    let limit = select(40.0, 42.0, crown) + 4.0 * variation.z;
-    let end = select(46.0, limit, v4);
-    let size = 1.0 - smoothstep(end - select(14.0, 18.0, v4), end, length(delta));
+    let end = select(40.0, 42.0, crown) + 4.0 * variation.z;
+    let size = 1.0 - smoothstep(end - 18.0, end, length(delta));
     var position = turn_leaf(local, variation.xy);
     if flexible {
         let phase = variation.z * 6.2831853;

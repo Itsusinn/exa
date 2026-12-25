@@ -175,7 +175,7 @@ impl Sound {
     fn sync(&mut self, source: Source, options: Options<'_>) {
         let settings = (
             options.focused,
-            options.settings.world_gain(options.features),
+            options.settings.world_gain(),
             options.settings.ui_sound,
         );
         let switched = self.source.as_ref() != Some(&source);

@@ -1,4 +1,4 @@
-use super::{config::Document, invalid, Features, Settings};
+use super::{config::Document, invalid, Settings};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -12,11 +12,10 @@ pub struct SettingsFile {
     pub values: Settings,
     path: PathBuf,
     original: Option<String>,
-    v7: bool,
 }
 
 impl SettingsFile {
-    pub fn open(path: &Path, features: &Features) -> io::Result<Self> {
+    pub fn open(path: &Path) -> io::Result<Self> {
         let original = read(path).map_err(|e| context("read", path, e))?;
         let values = Document::parse(original.as_deref().unwrap_or_default())
             .and_then(|doc| doc.settings())
@@ -25,14 +24,13 @@ impl SettingsFile {
             values,
             path: path.into(),
             original,
-            v7: features.v7,
         })
     }
 
-    /// Return true after a write. Leave identical files untouched and preserve world volume with V7 disabled.
+    /// Return true after a write. Leave identical files untouched.
     pub fn save(&mut self) -> io::Result<bool> {
         let doc = Document::parse(self.original.as_deref().unwrap_or_default())?;
-        let next = doc.encode(&self.values, self.v7);
+        let next = doc.encode(&self.values);
         if self.original.as_ref() == Some(&next) {
             return Ok(false);
         }

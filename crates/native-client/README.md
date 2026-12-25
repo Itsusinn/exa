@@ -13,7 +13,7 @@
 - 采掘、放置、快捷格选择、设备姿态和两点铺管由控制器直接处理。`cancel_route` 只通知界面清除提示，不用再发取消。其余操作见 `Effects::intent`，按当时的作用域和视角交给对应模块。确认面板实际打开后才同步 `Ui`。例如聊天框收到 `SubmitChat` 时用 `dispatch(intent.scope, Command::Chat(text))` 提交草稿，死亡页用显示时的作用域提交 `Command::NewCharacter`。提交结果仅表示本地处理情况，后续权威快照、回执和错误才是操作结果。这里尚未实现面板、截图或操作系统窗口。
 - 在 `tick` 后调用一次 `Controller::take_gesture()`，为第一人称动作取走本帧最后一个意图。挖掘和放置取自方块编辑命令，近战和拾取取自世界输入，同时按下 F 和 G 时优先拾取。首击捕获、释放控制、离线漫游都不发动作。此信号不能用于确认命中、扣料或入包。
 
-- 同一帧用 `Controller::take_feedback()` 取走[动作反馈](src/controller/feedback.rs)。只在 V6 开启、人物存活且控制视角时观察。客户端没有方块编辑回执，反馈是保守的显示判断。只认原目标或点击时为空的六邻格之一，要求背包修订恰增一、物品数量变动一件及方块变化匹配。区块和背包可先后到达。本人拾取须在两米内最多 16 个候选中同时满足原 ID 消失、入包和对应本人日志增加，且只匹配一件。连击会把无法区分结果的时段延至末次操作后 850 毫秒。丢失区块覆盖、换人、断线、失焦、位置跳变、报错或超时会丢弃本次观察。
+- 同一帧用 `Controller::take_feedback()` 取走[动作反馈](src/controller/feedback.rs)。只在人物存活且控制视角时观察。客户端没有方块编辑回执，反馈是保守的显示判断。只认原目标或点击时为空的六邻格之一，要求背包修订恰增一、物品数量变动一件及方块变化匹配。区块和背包可先后到达。本人拾取须在两米内最多 16 个候选中同时满足原 ID 消失、入包和对应本人日志增加，且只匹配一件。连击会把无法区分结果的时段延至末次操作后 850 毫秒。丢失区块覆盖、换人、断线、失焦、位置跳变、报错或超时会丢弃本次观察。
 - [单元测试](src/controller/feedback/tests.rs)覆盖负坐标、乱序、拒绝、丢块重载、多个目标、受伤和失效边界。实际单人拾取、拒绝和连续操作的离屏检查见[渲染器说明](../native-renderer/README.md#动作粒子)。
 
 ## 物品、容器与生存
@@ -71,7 +71,7 @@
 2. 需要配方时读取 `craft_catalog()`。物品名称用 `frame().world.item_label`。目录按预检输入缓存，倒计时变化不会重新预检。普通制作使用行内 `prepare`，修理或拆解使用 `targets` 中对应格的 `prepare`，不可用时显示整行或该格原因。准备仅生成本地 `selection`。用它的 `start` 确认，用 `clear` 撤销。离页或失焦会撤销未提交的选择。
 3. HUD 只需读取 `craft_state()`。`pending_id` 表示等待回执，`owner.active` 给出服务端进度，按每秒 30 步显示。`cancel` 可取消已排队或进行中的制作。按 `owner.result.request_id` 和 `event` 一起识别反馈，开工和完成会复用同一个编号。最新事件可能是较早行动的结果，勿用最高已处理编号代替。
 
-给 `EXA_HOST_TEST_DIR` 指定本树 `target` 下的全新目录，运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --lib host::crafting -- --test-threads=1 --nocapture`。隔离单人 IPv4 TLS QUIC 回归从新档采集松木和石块，选择木匠，核对取消、攻击打断、制板、制锤、做椅子、重开后按格拆解。修理使用真实登录目录和临时客户端槽位验证预检与旧票据拒绝，未验证服务端成功修理。双人争料、继任和实窗交互仍按[制作验收](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/CRAFTING.md)另测。
+给 `EXA_HOST_TEST_DIR` 指定本树 `target` 下的全新目录，运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --lib host::crafting -- --test-threads=1 --nocapture`。隔离单人 IPv4 TLS QUIC 回归从新档采集松木和石块，选择木匠，核对取消、攻击打断、制板、制锤、做椅子、重开后按格拆解。修理使用真实登录目录和临时客户端槽位验证预检与旧票据拒绝，未验证服务端成功修理。双人争料、继任和实窗交互见[原生验收矩阵](../../docs/r10/test-matrix.md)。
 
 ## 设备建拆与两点铺管
 
@@ -122,7 +122,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 离线 CPU 检查运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility:: -- --test-threads=1`。单人回环另用下列两步，串行独占本树的 `target`，每次从第一步开始，失败也保留原目录。
 
 1. 运行 `cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::utility_bridge_fixture -- --exact --ignored --test-threads=1 --nocapture`。确认只通过一项，把本次输出的 `UTILITY_FIXTURE` 小写 UUID 赋给 `EXA_UTILITY_FIXTURE`。将 `EXA_HOST_TEST_DIR` 设为本仓库下尚不存在的 `target/m8i1-host-<同一 UUID>` 的绝对路径。
-2. 运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility::tests::online::survival_utility_tickets -- --exact --ignored --test-threads=1 --nocapture`。测试在 `target/r6-d2-validation/quic/<同一 UUID>` 独占创建 `started`，使用夹具身份和存档，经虚拟输入、检查页与单人 TLS QUIC 收取回执。请勿将同一夹具再交给 Godot。
+2. 运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::utility::tests::online::survival_utility_tickets -- --exact --ignored --test-threads=1 --nocapture`。测试在 `target/r6-d2-validation/quic/<同一 UUID>` 独占创建 `started`，使用夹具身份和存档，经虚拟输入、检查页与单人 TLS QUIC 收取回执。
 
 净水器缺电时不耗燃料。接通后，3.25 升原水产出六份，余下 0.25 升，燃料从 240,000,000 降到 238,200,000 毫焦。原水变化后需要重新确认排空。测试领取三份、停机、弃置余燃料，检查关页和实际等待 60 秒后的旧确认均失效，再确认排空、退出并重开核对库存。夹具只有一台发电机、一段电缆、一台净水器和一个罐，未覆盖灯具、实窗、切换玩家或双端争用。
 
@@ -135,7 +135,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 - 将 J 事件的原始意图传给 `Controller::open_design`，立即处理返回的 `Effects`。用 `design()` 读取草稿和报告，绘制时保存 `edit`、`calculate`、`cancel` 或 `use_column` 生成的操作，交给 `apply_design` 一次。关闭时用 `set_ui`，失焦通知 `focus(false)`。
 - `submitted` 固定提交时的参数，`report.result` 提供逐级温度、气液组成、流量、产品、冷热负荷和残差。用 `outdated` 标记旧图，失败时保留诊断。取消待发期间等会话重试入队，再允许重新计算。
 - 文件操作执行前重验画面作用域、`Design::revision()`、输入内容和 `Paths.column_design`。J 页用 `Design::file(paths)` 冻结路径和草稿，在后台调用 `DesignFile::save` 或 `DesignFile::import`。回到原页且编辑内容未变时，才将导入返回的原操作交给 `apply_design`。B 页单独用 `design::read`、`Build::use_column` 和 `apply_build`。
-- 沿用 Godot 的 schema 1 和 65,536 字节上限，文件压力为 Pa，界面显示 kPa。原生端保存后重读保留各浮点参数的精度。读取失败保留草稿，保存失败保留原件。
+- 设计文件使用 schema 1 和 65,536 字节上限，文件压力为 Pa，界面显示 kPa。原生端保存后重读保留各浮点参数的精度。读取失败保留草稿，保存失败保留原件。
 
 离线检查用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::design:: -- --test-threads=1`。真实单人回环须给 `EXA_HOST_TEST_DIR` 指定全新隔离目录，单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-client --all-features --lib host::design::tests::online::sandbox_design_cancel_recalculate_and_build -- --exact --ignored --test-threads=1 --nocapture`。
 
@@ -143,7 +143,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 
 运行核心已接通环境数据和软件混音。[桌面程序](../native-desktop/README.md)共用同一帧的环境数据驱动[天气绘制](../../docs/r10/native-weather.md)与声音。离线漫游固定在 08:00，联机跟随服务端时钟。每六个游戏小时有一轮晴雨，周围雪和冰的覆盖率达到 18% 时下雪。屋顶与树冠遮挡降水，雨停后地面逐渐变干。天气只影响表现。
 
-世界音量控制风、水、树冠、雨、鸟鸣和脚步，界面提示音有独立开关。失焦停声，死亡页保留环境声。启动前设置 `EXA_V9=0` 停用局部天光和雾参数，切回标准远景大气。当前渲染器尚未实现体积雾。`EXA_V7=0` 同时关闭动态天气、昼夜、V9 和世界声音。
+世界音量控制风、水、树冠、雨、鸟鸣和脚步，界面提示音有独立开关。失焦停声，死亡页保留环境声。当前渲染器尚未实现体积雾。
 
 诊断时可用 `Mixer::footstep(id)` 单独查看指定丧尸的脚步。`None` 表示未跟踪，`Quiet` 表示当前没有播放脚步。`Heavy` 和 `Scuff` 返回该声部接下来 256 帧双声道 PCM 的绝对峰值。采样在声部副本上执行，保留实际播放位置。设备端的响度和听感需另验。
 
@@ -151,7 +151,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-client --lib host::
 
 ### 每帧接入
 
-1. 每个控制器保留一个 `weather::Driver::default()`。在音频回调外用 `audio::Mixer::bundled` 解码内嵌的 22 份音效，或用 `audio::Mixer::load` 读取完整外部音效目录。两条路径共用 WAV 校验及解码。在 `Controller::tick` 后调用一次 `driver.present(&game, options, delta_seconds, Some(&mut mixer))`，切换和断开期间也调用。无混音器时传 `None`。用 `weather::Options` 传启动开关、当前设置、窗口焦点、菜单可见性和 GI 实际就绪状态。接口只读已发布世界和相机，不推进模拟。
+1. 每个控制器保留一个 `weather::Driver::default()`。在音频回调外用 `audio::Mixer::bundled` 解码内嵌的 22 份音效，或用 `audio::Mixer::load` 读取完整外部音效目录。两条路径共用 WAV 校验及解码。在 `Controller::tick` 后调用一次 `driver.present(&game, options, delta_seconds, Some(&mut mixer))`，切换和断开期间也调用。无混音器时传 `None`。用 `weather::Options` 传当前设置、窗口焦点、菜单可见性和 GI 实际就绪状态。接口只读已发布世界和相机，不推进模拟。
 2. 返回的 `Projection` 借用本帧 33×33 地表。按 `sample_revision` 更新高度图，从 `surface.origin` 开始按 Z 行、X 列读取。每列必须有完整的 8 段近区数据，缺段记为 −1 并遮挡天空，远景不参与。小步移动和编辑合并到 125 毫秒，跨两格或垂直超过三格立即刷新。取 `weather`、`particles`、`weather_time` 和 `water_daylight` 驱动材质与粒子，取 `sky` 和可选的 `atmosphere` 驱动光照。返回 `None` 时清除旧高度图、降水和湿润，恢复 `Sky::default()`。
 3. 同一次调用已按同一份天气、脚下材质、身体和相机更新混音器。丧尸按已发布的世界 tick 分页读取。之后可提交一次性 `cue` 并用 `mix` 生成双声道 PCM。失焦事件立即调用 `mixer.configure(false, 0., false)`，不等待下一帧。失焦、断开和换角色时还须丢弃设备队列中的旧声音。
 

@@ -28,9 +28,8 @@ fn world() -> (Controller, Startup, Settings) {
     (game, start, file.values)
 }
 
-fn options<'a>(start: &'a Startup, settings: &'a Settings) -> Options<'a> {
+fn options(settings: &Settings) -> Options<'_> {
     Options {
-        features: &start.features,
         settings,
         focused: true,
         menu_visible: false,
@@ -186,10 +185,10 @@ fn real_click_duration_and_resampling_survive_delivery() {
 }
 
 #[test]
-fn controller_world_pause_focus_settings_and_v7_fallback() {
-    let (game, mut start, mut settings) = world();
+fn controller_world_pause_focus_settings() {
+    let (game, _, mut settings) = world();
     let mut sound = Sound::new(Mode::Virtual);
-    let mut opts = options(&start, &settings);
+    let mut opts = options(&settings);
     let p = sound.present(&game, opts, 0.04, 0).unwrap();
     assert_eq!(p.weather.seconds, 28_800.);
     let revision = p.sample_revision;
@@ -217,32 +216,23 @@ fn controller_world_pause_focus_settings_and_v7_fallback() {
     sound.present(&game, opts, 0.1, 300);
     assert!(audible(&mut sound));
     settings.world_muted = true;
-    let opts = options(&start, &settings);
+    let opts = options(&settings);
     sound.event(&game.frame(), opts, None, 400);
     assert!(!audible(&mut sound));
     sound.event(&game.frame(), opts, Some(Cue::Click), 420);
     sound.present(&game, opts, 0.1, 430);
     assert!(audible(&mut sound));
     settings.ui_sound = false;
-    let opts = options(&start, &settings);
+    let opts = options(&settings);
     sound.event(&game.frame(), opts, Some(Cue::Click), 600);
     sound.present(&game, opts, 0.1, 610);
     assert!(!audible(&mut sound));
-    settings.world_muted = false;
-    settings.ui_sound = true;
-    start.features.v7 = false;
-    let opts = options(&start, &settings);
-    assert!(sound.present(&game, opts, 0.1, 700).is_none());
-    assert!(!audible(&mut sound));
-    sound.event(&game.frame(), opts, Some(Cue::Click), 710);
-    sound.present(&game, opts, 0.1, 720);
-    assert!(audible(&mut sound));
 }
 
 #[test]
 fn generation_disconnect_home_click_reentry_and_exit() {
     let (mut game, start, settings) = world();
-    let opts = options(&start, &settings);
+    let opts = options(&settings);
     let mut sound = Sound::new(Mode::Virtual);
     sound.present(&game, opts, 0.04, 0);
     assert!(audible(&mut sound));
@@ -297,9 +287,9 @@ fn feedback_deduplicates_authoritative_changes_and_prioritizes_damage() {
 
 #[test]
 fn unavailable_output_keeps_weather_and_does_not_queue_missed_cues() {
-    let (game, start, mut settings) = world();
+    let (game, _, mut settings) = world();
     settings.world_muted = true;
-    let opts = options(&start, &settings);
+    let opts = options(&settings);
     let mut sound = Sound::new(Mode::Virtual);
     sound.retry = Instant::now() + Duration::from_secs(30);
     let revision = sound.present(&game, opts, 0.04, 0).unwrap().sample_revision;

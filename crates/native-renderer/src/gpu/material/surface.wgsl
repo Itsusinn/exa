@@ -112,7 +112,7 @@ fn finish(v: Surface, f: Plane, face: Plane, pos: vec3f, footprint: f32) -> Fini
     let p = v.pattern;
     let tag = v.flags & 255u;
     let id = tag & 31u;
-    let marked = tag != 255u && enabled(128u);
+    let marked = tag != 255u;
     let soil = id == 1u || id == 2u;
     let rock = id == 3u || id == 10u || id == 15u || id == 16u;
     let leaf = id == 5u || id == 18u || id == 20u;
@@ -187,7 +187,7 @@ fn finish(v: Surface, f: Plane, face: Plane, pos: vec3f, footprint: f32) -> Fini
         } else if p == 4u || p == 13u {
             if p == 4u { a *= vec3f(0.65,0.8,0.6); }
             else { a = tint*(0.6+luma*1.8); }
-            if enabled(256u) {
+            {
                 let near = (1.0-smoothstep(32.0,46.0,dist))*detail;
                 let clump = smoothstep(0.28,0.72,noise(pos*4.3));
                 let canopy = mix(vec3f(0.48,0.59,0.58),vec3f(1.21,1.12,0.89),clump);

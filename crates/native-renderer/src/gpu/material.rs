@@ -21,7 +21,7 @@ pub struct MaterialOptions {
     pub contact_ao: bool,
     pub bevel: bool,
     pub variation: bool,
-    pub v4: bool,
+    #[cfg(test)]
     pub vegetation: bool,
 }
 
@@ -36,7 +36,7 @@ impl Default for MaterialOptions {
             contact_ao: true,
             bevel: true,
             variation: true,
-            v4: true,
+            #[cfg(test)]
             vegetation: true,
         }
     }
@@ -53,8 +53,6 @@ impl MaterialOptions {
             self.contact_ao,
             self.bevel,
             self.variation,
-            self.v4,
-            self.vegetation,
         ]
         .into_iter()
         .enumerate()

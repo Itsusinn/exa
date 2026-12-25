@@ -73,6 +73,7 @@ impl Counts {
     }
 }
 
+#[derive(Default)]
 pub struct Actors {
     source: Option<Source>,
     people: HashMap<Identity, Motion>,
@@ -80,24 +81,9 @@ pub struct Actors {
     hand: hand::Hand,
     debris: debris::Debris,
     mark: bool,
-    v6: bool,
-    articulated: bool,
 }
 
 impl Actors {
-    pub fn new(v6: bool, v11: bool) -> Self {
-        Self {
-            source: None,
-            people: HashMap::new(),
-            fleet: HashMap::new(),
-            hand: hand::Hand::default(),
-            debris: debris::Debris::default(),
-            mark: false,
-            v6,
-            articulated: v6 && v11,
-        }
-    }
-
     pub fn clear(&mut self) {
         self.source = None;
         self.debris.reset();
@@ -141,9 +127,8 @@ impl Actors {
             return;
         };
         self.begin(actors.source);
-        if let Some(hand) = actors.hand.as_ref().filter(|_| self.v6 && captured) {
-            self.hand
-                .step(hand, actors.render_position, dt, self.articulated, gesture);
+        if let Some(hand) = actors.hand.as_ref().filter(|_| captured) {
+            self.hand.step(hand, actors.render_position, dt, gesture);
             self.debris.step(actors.render_position.into(), dt);
         } else {
             self.debris.reset();
@@ -212,7 +197,7 @@ impl Actors {
             .entry(key)
             .or_insert_with(|| Motion::new(id, sample, self.mark));
         row.mark = self.mark;
-        row.advance(id, sample, eye, dt, self.v6, self.articulated);
+        row.advance(id, sample, eye, dt);
     }
 
     fn finish(&mut self) {

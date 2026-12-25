@@ -89,28 +89,19 @@ fn play(r: &mut Run) -> Result<()> {
     ensure!(w.hp == 82 && w.inventory.revision == 2 && w.terrain.get(ROOF) == 0);
     let n = body(r)?.needs;
     ensure!(n.rest.is_none() && n.request_id == 1 && n.fatigue >= 3 && bag(&r.c.game) == before);
-    eprintln!(
-        "Roof recovered, weather {}, temperature {t}, fatigue {}",
-        r.start.features.v7, n.fatigue
-    );
+    eprintln!("Roof recovered, temperature {t}, fatigue {}", n.fatigue);
     Ok(())
 }
 
 #[test]
-#[ignore = "Requires a fresh EXA_SHELTER_RUN, explicit EXA_V7 and exclusive local TLS QUIC"]
+#[ignore = "Requires a fresh EXA_SHELTER_RUN, exclusive local TLS QUIC"]
 fn cold_shelter() -> Result<()> {
-    let v7 = match std::env::var("EXA_V7")?.as_str() {
-        "1" => true,
-        "0" => false,
-        _ => anyhow::bail!("Expected EXA_V7=0 or 1"),
-    };
     let mut fixture = Fixture::shelter()?;
-    let mut r = Run::open_weather(&fixture.root, &fixture.save, true, v7)?;
+    let mut r = Run::open_paths(&fixture.root, &fixture.save)?;
     r.mix_audio = true;
     let route = play(&mut r);
     let exit = r.quit();
     let saved = fixture.stopped();
     let source = fixture.unchanged();
-    ensure!(r.start.features.v7 == v7 && r.start.features.v9 == v7);
     route.and(exit).and(saved).and(source)
 }

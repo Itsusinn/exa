@@ -234,11 +234,8 @@ impl Status {
             .then(|| self.world.build.begin(game, &mut raw, sound));
         let mut design = (available && panel == Panel::Design)
             .then(|| self.world.design.begin(game, &self.paths, &mut raw, sound));
-        let mut inspection = (available && panel == Panel::Inspection).then(|| {
-            self.world
-                .inspection
-                .begin(game, &mut raw, sound, self.features.v5, extra)
-        });
+        let mut inspection = (available && panel == Panel::Inspection)
+            .then(|| self.world.inspection.begin(game, &mut raw, sound, extra));
         let panel = items.as_ref().map_or(panel, inventory::Pass::panel);
         let mut view = View::new(game, panel, &self.file.values);
         view.utility = preview;

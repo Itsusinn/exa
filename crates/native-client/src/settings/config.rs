@@ -140,7 +140,7 @@ impl<'a> Document<'a> {
         q
     }
 
-    pub fn encode(&self, s: &Settings, v7: bool) -> String {
+    pub fn encode(&self, s: &Settings) -> String {
         let mut fields = vec![
             ("interface", "scale_percent", (s.scale as u8).to_string()),
             ("interface", "motion", s.motion.to_string()),
@@ -156,11 +156,9 @@ impl<'a> Document<'a> {
                     ["low", "medium", "high", "ultra", "custom"][s.preset as usize]
                 ),
             ),
+            ("audio", "world_volume", format!("{:?}", s.world_volume)),
+            ("audio", "world_muted", s.world_muted.to_string()),
         ];
-        if v7 {
-            fields.push(("audio", "world_volume", format!("{:?}", s.world_volume)));
-            fields.push(("audio", "world_muted", s.world_muted.to_string()));
-        }
         let mut quality = |section, q: Quality| {
             let aa = ["off", "fxaa", "msaa2", "msaa4", "taa"][q.antialiasing as usize];
             fields.push((section, "antialiasing", format!("{aa:?}")));

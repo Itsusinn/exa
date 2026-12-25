@@ -41,7 +41,7 @@ fn who(uuid: Uuid) -> Character {
 // C1b's synthetic indoor room, repeated across distant columns. Create in
 // reverse order. All production identities, revisions and claims start here.
 fn setup<const N: usize>() -> (Roster, Grid, [u32; N]) {
-    let mut roster = Roster::from_v28(SEED, clock(0), &lives()).unwrap();
+    let mut roster = Roster::from_current_lives(SEED, clock(0), &lives()).unwrap();
     let mut terrain = Grid::unknown();
     let mut ids = [0; N];
     for i in (0..N).rev() {

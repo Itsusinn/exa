@@ -36,13 +36,13 @@ pub(super) struct Probe {
 
 impl Probe {
     pub fn new() -> Result<Self> {
-        let (renderer, out) = probe::open("EXA_M3E3_DIR", "items")?;
+        let (renderer, out) = probe::open_images("EXA_M3E3_DIR", "items")?;
         Ok(Self { renderer, out })
     }
 
-    pub fn sync(&mut self, ground: &Ground, v6: bool) -> Result<ItemUploads> {
-        let s = self.renderer.update_items(ground, v6, 0.)?;
-        eprintln!("v6={v6} instance_bytes={} {s:?}", s.instance_bytes());
+    pub fn sync(&mut self, ground: &Ground) -> Result<ItemUploads> {
+        let s = self.renderer.update_items(ground, 0.)?;
+        eprintln!("instance_bytes={} {s:?}", s.instance_bytes());
         Ok(s)
     }
 

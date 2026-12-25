@@ -47,7 +47,7 @@ fn who(uuid: [u8; 16]) -> Character {
 
 // C1b rooms, created off the calendar origin so supply must use created_at.
 fn setup(lives: &Lives) -> (Roster, Grid, [u32; 2]) {
-    let mut r = Roster::from_v28(SEED, clock(CREATED), lives).unwrap();
+    let mut r = Roster::from_current_lives(SEED, clock(CREATED), lives).unwrap();
     let mut terrain = Grid::unknown();
     let ids = [
         ([-2, -2], FurnitureKind::MedicalCabinet, Faction::ValleyAid),

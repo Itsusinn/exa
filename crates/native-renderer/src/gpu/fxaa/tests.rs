@@ -111,7 +111,7 @@ fn edges_and_roaming() -> Result<()> {
     let (mut r, out) = probe::open("EXA_M10O_DIR", "fxaa")?;
     let reader = probe::Reader::new(&r);
     let mut game = probe::roaming(&mut r, &out)?;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     let camera = Camera {
         eye: [33., 13., 39.],
         view: View {
@@ -124,7 +124,7 @@ fn edges_and_roaming() -> Result<()> {
     probe::settle(&mut r, camera, std::io::stderr())?;
     let shot = |r: &mut Renderer, name: &str, size| {
         reader.capture(&out, name, size, |enc, color, depth| {
-            r.set_water_surface(Some(depth), 0.)?;
+            r.set_water_surface(depth, 0.)?;
             let (draws, items, _) = r.encode_world(
                 enc,
                 color,

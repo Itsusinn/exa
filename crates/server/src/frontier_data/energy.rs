@@ -10,7 +10,7 @@ pub enum Transfer<'a> {
     Discard(u64),
 }
 
-/// Independent cumulative vehicle ledger. New worlds and v28 start at zero.
+/// Independent cumulative vehicle ledger. New worlds start at zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Energy {
     loaded: u128,

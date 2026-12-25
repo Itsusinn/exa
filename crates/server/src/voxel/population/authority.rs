@@ -366,32 +366,6 @@ fn step(w: &mut VoxelWorld, rx: &mut mpsc::Receiver<ServerMessage>, input: Playe
     assert!(w.players[&1].character.hp > 0);
 }
 
-// Only move a fresh survivor. The first client visit must generate KEEP.
-#[test]
-#[ignore = "writes a fresh starting checkpoint for Godot zombie_encounter.gd"]
-fn keep_graphics_start() {
-    let key: u64 = std::env::var("EXA_KEEP_FIXTURE").unwrap().parse().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r4-f2");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = root.join(format!("keep-{key}"));
-    std::fs::create_dir(&dir).unwrap();
-    let mut w = VoxelWorld::new(12345).unwrap();
-    w.mode = GameMode::Survival;
-    let _rx = survivor(&mut w);
-    let start = [-370.5, 34., 201.5];
-    w.ensure_column(NEXT).unwrap();
-    assert!(!overlaps_grid(start, &w.terrain));
-    assert!(w.terrain.solid([-371, 33, 201]));
-    assert!(!w.terrain.has_column(KEEP));
-    w.players.get_mut(&1).unwrap().character.body.position = start;
-    w.save(&dir.join("world3d.bin")).unwrap();
-    std::fs::write(
-        dir.join("client.uuid"),
-        uuid::Uuid::from_bytes([1; 16]).to_string(),
-    )
-    .unwrap();
-}
-
 #[test]
 fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
     let directory = dir();

@@ -107,12 +107,11 @@ impl Page {
         game: &'a Controller,
         raw: &mut egui::RawInput,
         sound: bool,
-        v5: bool,
         extra: Option<inspection::Supplement<utility::Action>>,
     ) -> inspection::Pass<'a, utility::Action> {
         self.layout = self.layout.wrapping_add(1);
         self.unpresented = true;
-        self.ui.begin_with(game, raw, sound, v5, extra)
+        self.ui.begin_with(game, raw, sound, extra)
     }
 
     pub fn collect(

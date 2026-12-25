@@ -108,7 +108,7 @@ impl Meter {
                 usage: w::BufferUsages::QUERY_RESOLVE | w::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
-            actors: Actors::new(true, true),
+            actors: Actors::default(),
             workload: Workload::Forest,
             driver: Driver::default(),
             previous: Instant::now(),
@@ -130,14 +130,7 @@ impl Meter {
         r.set_fxaa((n == 1).then_some(SIZE))?;
         Ok(())
     }
-    fn sample(
-        &mut self,
-        t: &mut Trial,
-        start: &Startup,
-        name: &str,
-        camera: Camera,
-        index: usize,
-    ) -> Result<Row> {
+    fn sample(&mut self, t: &mut Trial, name: &str, camera: Camera, index: usize) -> Result<Row> {
         let now = Instant::now();
         let delta = now.duration_since(self.previous).as_secs_f32();
         self.previous = now;
@@ -157,7 +150,6 @@ impl Meter {
             .present(
                 &t.game,
                 Options {
-                    features: &start.features,
                     settings: &self.opts,
                     focused: true,
                     menu_visible: false,
@@ -172,7 +164,7 @@ impl Meter {
             batch.sync(r, &cut, seconds)?;
         }
         r.set_weather(Some(&weather));
-        r.set_water_surface(Some(&self.depth), seconds)?;
+        r.set_water_surface(&self.depth, seconds)?;
         let mut enc = r.device.create_command_encoder(&Default::default());
         enc.write_timestamp(&self.stamps, 0);
         let (draw, items, equipment) = r.encode_world(
@@ -245,21 +237,14 @@ impl Meter {
         })
     }
 
-    fn phase(
-        &mut self,
-        t: &mut Trial,
-        start: &Startup,
-        name: &str,
-        camera: Camera,
-        preset: Preset,
-    ) -> Result<f64> {
+    fn phase(&mut self, t: &mut Trial, name: &str, camera: Camera, preset: Preset) -> Result<f64> {
         let changing = Instant::now();
         self.apply(&mut t.renderer, preset)?;
         let config = changing.elapsed().as_micros();
         let mut rows = Vec::with_capacity(TOTAL);
         for i in 0..TOTAL {
             rows.push(
-                self.sample(t, start, name, camera, i)
+                self.sample(t, name, camera, i)
                     .with_context(|| format!("{name} frame {i}"))?,
             );
         }
@@ -319,7 +304,7 @@ impl Meter {
         let image = t.reader.capture(&t.out, name, SIZE, |enc, c, d| {
             let r = &mut t.renderer;
             let seconds = t.start.elapsed().as_secs_f64();
-            r.set_water_surface(Some(d), seconds)?;
+            r.set_water_surface(d, seconds)?;
             r.encode_world(
                 enc,
                 c,
@@ -346,7 +331,7 @@ impl Meter {
 }
 
 fn run(control: bool, full: bool) -> Result<()> {
-    sandbox_with("EXA_M11A_DIR", FEATURES, |t, start| {
+    sandbox_with("EXA_M11A_DIR", FEATURES, |t, _| {
         let before = Instant::now();
         t.renderer.prepare_msaa()?;
         eprintln!("Prepared MSAA programs in {:?}", before.elapsed());
@@ -373,7 +358,7 @@ fn run(control: bool, full: bool) -> Result<()> {
         let mut first = None;
         for (i, preset) in sequence(control).into_iter().enumerate() {
             let phase = format!("{i:02}-{preset:?}");
-            let shade = meter.phase(t, start, &phase, camera, preset)?;
+            let shade = meter.phase(t, &phase, camera, preset)?;
             if full {
                 ensure!(t
                     .step("verify", 0.)?

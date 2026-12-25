@@ -38,12 +38,11 @@ fn sample() -> EquipmentReading {
         thermal: None,
     }
 }
-fn show(model: &Model, d: &Equipment, v5: bool) -> Visual {
+fn show(model: &Model, d: &Equipment) -> Visual {
     project(
         model,
         (d.kind == K::Pump).then_some(d.pump_reversed),
         Leads::default(),
-        v5,
         Some((d, Instruments::read(d))),
     )
     .unwrap()
@@ -81,14 +80,12 @@ fn all_tags_and_live_telemetry() -> Result<()> {
     ] {
         let mut d = record(kind);
         let m = build(&lib, &Shape::from_device(&d)?)?;
-        let off = show(&m, &d, false);
-        assert!(off.labels.is_empty() && off.parts.iter().all(|p| p.group == Group::Arrow));
-        let missing = show(&m, &d, true);
+        let missing = show(&m, &d);
         assert_eq!(missing.labels.len(), count);
         assert!(text(&missing, Role::Tag).ends_with(&format!("{name}  #17")));
         check(&missing);
         d.reading = Some(sample());
-        let live = show(&m, &d, true);
+        let live = show(&m, &d);
         check(&live);
         if count == 1 {
             continue;
@@ -110,7 +107,7 @@ fn all_tags_and_live_telemetry() -> Result<()> {
             );
             assert_eq!(live.parts.len(), 6);
             d.reading.as_mut().unwrap().volume_m3 = 0.000001;
-            let tiny = show(&m, &d, true);
+            let tiny = show(&m, &d);
             if kind == K::Tank {
                 assert!(text(&tiny, Role::Volume).starts_with("0.001 L"));
             }
@@ -127,16 +124,13 @@ fn all_tags_and_live_telemetry() -> Result<()> {
                 "Wrong control state"
             );
             d.reading.as_mut().unwrap().flow_m3_s = -1e-10;
-            assert_eq!(text(&show(&m, &d, true), role), "−<0.0005 L/s");
+            assert_eq!(text(&show(&m, &d), role), "−<0.0005 L/s");
             d.reading.as_mut().unwrap().flow_m3_s = 0.;
-            assert!(
-                text(&show(&m, &d, true), role) == "无流量",
-                "Expected no flow"
-            );
+            assert!(text(&show(&m, &d), role) == "无流量", "Expected no flow");
         }
         for (status, msg) in [("暂停维护", "已暂停"), ("unknown", "无读数")] {
             d.reading.as_mut().unwrap().status = status.into();
-            let out = show(&m, &d, true);
+            let out = show(&m, &d);
             assert!(text(&out, role).contains(msg));
             if count == 5 {
                 assert_eq!(text(&out, Role::Range), "");
@@ -158,7 +152,7 @@ fn discharge_and_preview() -> Result<()> {
         for reverse in [false, true] {
             d.pump_reversed = reverse;
             let forward = if reverse { -dir } else { dir };
-            let out = show(&m, &d, false);
+            let out = project(&m, Some(reverse), Leads::default(), None)?;
             check(&out);
             assert_eq!(out.parts.len(), 72);
             for bands in out.parts.as_chunks::<9>().0 {
@@ -178,23 +172,11 @@ fn discharge_and_preview() -> Result<()> {
                     faces: 1,
                     clearance: 0,
                 },
-                true,
                 None,
             )?;
             assert!(ghost.labels.is_empty());
             assert_eq!(ghost.parts.len(), 77);
-            let simple = project(
-                &m,
-                Some(reverse),
-                Leads {
-                    faces: 1,
-                    clearance: 1,
-                },
-                false,
-                None,
-            )?;
-            assert_eq!(simple.parts, ghost.parts);
-            assert_eq!(&simple.parts[..72], out.parts.as_slice());
+            assert_eq!(&ghost.parts[..72], out.parts.as_slice());
             check(&ghost);
         }
     }
@@ -210,40 +192,32 @@ fn cable_faces_and_panel_gap() -> Result<()> {
             faces,
             clearance: 0b100010,
         };
-        for v5 in [true, false] {
-            let out = project(&m, None, leads, v5, None)?;
-            let cable = record(K::Cable);
-            let installed = project(
-                &m,
-                None,
-                leads,
-                v5,
-                Some((&cable, Instruments::read(&cable))),
-            )?;
-            assert_eq!(out.parts, installed.parts);
-            check(&out);
-            let mut parts = out.parts.as_slice();
-            for (i, axis) in WIRE_DIRECTIONS.into_iter().enumerate() {
-                if faces & (1 << i) == 0 {
-                    continue;
-                }
-                let bent = v5 && leads.clearance & (1 << i) != 0;
-                let (run, rest) = parts.split_at(if bent { 6 } else { 5 });
-                parts = rest;
-                let center = m.junction.unwrap();
-                if bent {
-                    let line = &run[3];
-                    assert!((line.offset - center).dot(axis) > 0.65);
-                    assert!(line.offset.y + line.basis.x_axis.length() < 0.39);
-                    assert!((line.offset + line.basis.y_axis * 0.5 - center).dot(axis) > 0.85);
-                    assert!(run[2].basis.y_axis.y < -0.19);
-                } else {
-                    assert_eq!(run[0].offset, center + axis * 0.5);
-                    assert_eq!(run[0].basis.y_axis, axis * 0.76);
-                }
+        let out = project(&m, None, leads, None)?;
+        let cable = record(K::Cable);
+        let installed = project(&m, None, leads, Some((&cable, Instruments::read(&cable))))?;
+        assert_eq!(out.parts, installed.parts);
+        check(&out);
+        let mut parts = out.parts.as_slice();
+        for (i, axis) in WIRE_DIRECTIONS.into_iter().enumerate() {
+            if faces & (1 << i) == 0 {
+                continue;
             }
-            assert!(parts.is_empty());
+            let bent = leads.clearance & (1 << i) != 0;
+            let (run, rest) = parts.split_at(if bent { 6 } else { 5 });
+            parts = rest;
+            let center = m.junction.unwrap();
+            if bent {
+                let line = &run[3];
+                assert!((line.offset - center).dot(axis) > 0.65);
+                assert!(line.offset.y + line.basis.x_axis.length() < 0.39);
+                assert!((line.offset + line.basis.y_axis * 0.5 - center).dot(axis) > 0.85);
+                assert!(run[2].basis.y_axis.y < -0.19);
+            } else {
+                assert_eq!(run[0].offset, center + axis * 0.5);
+                assert_eq!(run[0].basis.y_axis, axis * 0.76);
+            }
         }
+        assert!(parts.is_empty());
     }
     Ok(())
 }

@@ -104,7 +104,7 @@ impl Mixer {
         })
     }
 
-    /// Pass configured world_gain (zero when muted or EXA_V7=0) and ui_sound.
+    /// Pass configured world_gain (zero when muted) and ui_sound.
     /// Stay muted until configured. Apply focus loss immediately.
     pub fn configure(&mut self, focused: bool, world_gain: f32, ui_sound: bool) {
         let gain = if focused { unit(world_gain) } else { 0.0 };

@@ -120,7 +120,7 @@ fn reprojection_and_roaming() -> Result<()> {
     let reader = probe::Reader::new(&r);
     edge(&mut r, &reader, &out)?;
     let mut game = probe::roaming(&mut r, &out)?;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     let camera = Camera {
         eye: [33., 13., 39.],
         view: View {
@@ -136,7 +136,7 @@ fn reprojection_and_roaming() -> Result<()> {
             r.set_msaa(1, size)?;
             r.set_fxaa(None)?;
             r.set_taa(enabled.then_some(depth))?;
-            r.set_water_surface(Some(depth), 0.)?;
+            r.set_water_surface(depth, 0.)?;
             let (draw, _, _) = r.encode_world(
                 enc,
                 color,

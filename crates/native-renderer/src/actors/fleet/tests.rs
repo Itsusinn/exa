@@ -12,7 +12,7 @@ mod hardware;
 #[test]
 fn fleet_culls_before_rigging_and_retires_unseen_rows() {
     use super::super::Source;
-    let mut scene = Actors::new(true, true);
+    let mut scene = Actors::default();
     let source = Source {
         generation: 1,
         connection: Some(2),
@@ -117,7 +117,7 @@ fn published_seats_replace_walkers_and_use_local_camera_interpolation() {
     world.scene = PublicScene::new(vec![mine, other], vec![]).unwrap();
     world.inline(&[]);
     assert!(world.model.online().unwrap().prediction().is_some());
-    let mut actors = Actors::new(true, true);
+    let mut actors = Actors::default();
     let mut frame = world.frame();
     frame.render_position = [BODY[0], BODY[1], BODY[2] - 0.1];
     actors.update(&frame.render(), BODY, 0.05);

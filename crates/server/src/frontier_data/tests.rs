@@ -154,7 +154,7 @@ fn vehicle(energy: &mut Energy) -> ParkedVehicle {
     }
     let mut cargo = std::array::from_fn(|_| None);
     cargo[0] = Some(InventoryEntry {
-        item_id: crate::items::registry().unwrap().migrate_name("旧零件"),
+        item_id: "legacy:旧零件".into(),
         quantity: 7,
         instance: None,
     });
@@ -242,7 +242,7 @@ fn create(r: &mut Roster, grid: &mut Grid, home: [i32; 2], kind: FurnitureKind) 
 
 pub(super) fn populated() -> (Data, Grid) {
     let (mut d, mut grid) = with_vehicle();
-    let mut r = Roster::from_v28(SEED, clock(8), &lives()).unwrap();
+    let mut r = Roster::from_current_lives(SEED, clock(8), &lives()).unwrap();
     let first = create(&mut r, &mut grid, [-2, -2], FurnitureKind::MedicalCabinet);
     let second = create(&mut r, &mut grid, [2, -2], FurnitureKind::Toolbox);
     let active = create(&mut r, &mut grid, [-1, -2], FurnitureKind::MedicalCabinet);
@@ -291,7 +291,7 @@ fn empty_and_migrated_survival_keep_zero_energy_and_monotone_lives() {
     let zero = roundtrip(dir.path(), &d, checkpoint(&d));
     assert_eq!(zero.energy, Energy::default());
     let time = clock(33);
-    d.roster = Roster::from_v28(SEED, time, &lives())
+    d.roster = Roster::from_current_lives(SEED, time, &lives())
         .unwrap()
         .snapshot(time, &lives())
         .unwrap();
@@ -406,7 +406,7 @@ fn first_cooldown_rejects_a_one_tick_late_close_on_archive_write_and_read() {
     use exa_model::relief::{COOLDOWN_TICKS, OFFER_TICKS};
 
     let dir = temp();
-    let mut roster = Roster::from_v28(SEED, clock(8), &lives()).unwrap();
+    let mut roster = Roster::from_current_lives(SEED, clock(8), &lives()).unwrap();
     let id = create(
         &mut roster,
         &mut Grid::unknown(),

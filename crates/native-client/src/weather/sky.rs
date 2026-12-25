@@ -26,7 +26,7 @@ fn tint(from: [u8; 3], to: [u8; 3], t: f32) -> [f32; 3] {
 }
 
 impl Default for Sky {
-    /// Use static morning light when V7 is off or the world is unavailable.
+    /// Use static morning light when the world is unavailable.
     fn default() -> Self {
         Self::at(START, [0.; 3])
     }

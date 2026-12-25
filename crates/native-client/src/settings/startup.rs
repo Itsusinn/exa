@@ -2,7 +2,7 @@ use super::{finite, invalid, Settings, SettingsFile};
 use std::{
     env,
     ffi::OsString,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -41,7 +41,7 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// Pass only game arguments with an optional leading --. The project directory corresponds to res://..
+    /// Pass only game arguments with an optional leading --.
     /// CERT_PATH configures dedicated server output. The client uses --cert or its project default.
     pub fn parse(
         args: impl IntoIterator<Item = impl AsRef<str>>,
@@ -143,18 +143,6 @@ impl Launch {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Features {
-    pub water: bool,
-    pub vegetation: bool,
-    pub v4: bool,
-    pub v5: bool,
-    pub v6: bool,
-    pub v7: bool,
-    pub v9: bool,
-    pub v11: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paths {
     pub settings: PathBuf,
     pub column_design: PathBuf,
@@ -177,12 +165,11 @@ impl Paths {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Startup {
     pub launch: Launch,
-    pub features: Features,
     pub paths: Paths,
 }
 
 impl Startup {
-    /// On Windows use %APPDATA%/Godot/app_userdata. Resolve the default certificate from the working directory.
+    /// Resolve the default user data directory and certificate from the working directory.
     pub fn from_process() -> io::Result<Self> {
         let args = env::args_os()
             .skip(1)
@@ -194,8 +181,8 @@ impl Startup {
         Self::resolve(args, &env::current_dir()?, None, |k| env::var_os(k))
     }
 
-    /// Accept injected project and Godot app_userdata directories and environment. Derive missing directories only
-    /// from the supplied environment. Read only metadata and skip default probing on explicit overrides.
+    /// Accept injected project and user data directories and environment. Derive missing directories only
+    /// from the supplied environment. Explicit overrides take precedence.
     pub fn resolve(
         args: impl IntoIterator<Item = impl AsRef<str>>,
         project: &Path,
@@ -206,57 +193,28 @@ impl Startup {
         let userdata = userdata
             .map(Path::to_owned)
             .or_else(|| default_userdata(&read));
-        // Even empty new variables mask legacy values. Paths revert to defaults and only "0" disables switches.
-        let var = |key: &str| read(&format!("EXA_{key}")).or_else(|| read(&format!("CDDA_{key}")));
-        let enabled = |key| var(key).as_deref() != Some(std::ffi::OsStr::new("0"));
-        let v6 = enabled("V6");
-        let v7 = enabled("V7");
-        let features = Features {
-            water: enabled("WATER"),
-            vegetation: enabled("VEGETATION"),
-            v4: enabled("V4"),
-            v5: enabled("V5"),
-            v6,
-            v7,
-            v9: v7 && enabled("V9"),
-            v11: v6 && enabled("V11"),
-        };
+        // Only current EXA names are read. Rendering follows its single default path.
+        let var = |key: &str| read(&format!("EXA_{key}"));
         let path = |key| var(key).filter(|p| !p.is_empty()).map(PathBuf::from);
-        let user_file = |key, filename: &str| {
+        let user_file = |key, filename: &str| -> io::Result<PathBuf> {
             if let Some(p) = path(key) {
                 return Ok(p);
             }
             let base = userdata
                 .as_deref()
                 .ok_or_else(|| invalid(format!("cannot locate user directory, set EXA_{key}")))?;
-            let current = base.join("exa").join(filename);
-            let legacy = base.join("Dungeon 3D").join(filename);
-            // Never bypass a new path pointing to a directory, link or unreadable file to create settings elsewhere.
-            match fs::symlink_metadata(&current) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => match fs::metadata(&legacy) {
-                    Ok(m) if m.is_file() => return Ok(legacy),
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                    _ => {}
-                },
-                Err(e) => return Err(e),
-                Ok(_) => {}
-            }
-            Ok(current)
+            Ok(base.join("exa").join(filename))
         };
         let paths = Paths {
             settings: user_file("SETTINGS_PATH", "settings.cfg")?,
             column_design: user_file("COLUMN_DESIGN_PATH", "column-design.json")?,
             save_override: path("SAVE_PATH"),
         };
-        Ok(Self {
-            launch,
-            features,
-            paths,
-        })
+        Ok(Self { launch, paths })
     }
 
     pub fn open_settings(&self) -> io::Result<SettingsFile> {
-        let mut file = SettingsFile::open(&self.paths.settings, &self.features)?;
+        let mut file = SettingsFile::open(&self.paths.settings)?;
         self.launch.apply(&mut file.values)?;
         Ok(file)
     }
@@ -265,13 +223,11 @@ impl Startup {
 fn default_userdata(read: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let dir = |k| read(k).map(PathBuf::from).filter(|p| p.is_absolute());
     let data = if cfg!(windows) {
-        dir("APPDATA")?.join("Godot")
+        dir("APPDATA")?
     } else if cfg!(target_os = "macos") {
-        dir("HOME")?.join("Library/Application Support/Godot")
+        dir("HOME")?.join("Library/Application Support")
     } else {
-        dir("XDG_DATA_HOME")
-            .or_else(|| dir("HOME").map(|p| p.join(".local/share")))?
-            .join("godot")
+        dir("XDG_DATA_HOME").or_else(|| dir("HOME").map(|p| p.join(".local/share")))?
     };
-    Some(data.join("app_userdata"))
+    Some(data)
 }

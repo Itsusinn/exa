@@ -170,7 +170,6 @@ pub struct Pass<'a, T = ()> {
     panel: Option<model::Inspection<'a>>,
     extra: Option<Supplement<T>>,
     sound: bool,
-    v5: bool,
     drawn: Option<Drawing<T>>,
 }
 
@@ -271,9 +270,8 @@ impl<T: Clone + PartialEq> Inspection<T> {
         game: &'a Controller,
         raw: &mut RawInput,
         sound: bool,
-        v5: bool,
     ) -> Pass<'a, T> {
-        self.begin_with(game, raw, sound, v5, None)
+        self.begin_with(game, raw, sound, None)
     }
 
     pub fn begin_with<'a>(
@@ -281,7 +279,6 @@ impl<T: Clone + PartialEq> Inspection<T> {
         game: &'a Controller,
         raw: &mut RawInput,
         sound: bool,
-        v5: bool,
         extra: Option<Supplement<T>>,
     ) -> Pass<'a, T> {
         let scope = game.frame().scope;
@@ -304,7 +301,6 @@ impl<T: Clone + PartialEq> Inspection<T> {
             scope,
             panel,
             sound,
-            v5,
             drawn: None,
         }
     }

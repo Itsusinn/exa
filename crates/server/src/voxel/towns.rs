@@ -30,8 +30,7 @@ pub(in crate::voxel) struct Archive {
     frozen: Vec<Column>,
     boundary: u64,
     starts: Vec<([i32; 2], TownLayout)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::voxel) roads: Option<roads::Boundary>,
+    pub(in crate::voxel) roads: roads::Boundary,
 }
 
 pub(in crate::voxel) struct Snapshot {
@@ -53,11 +52,7 @@ impl Snapshot {
         let frozen: Vec<_> = self.frozen.iter().copied().collect();
         Archive {
             rules: RULES,
-            roads: Some(roads::Boundary::capture(
-                seed,
-                &self.protected,
-                self.road_rules,
-            )),
+            roads: roads::Boundary::capture(seed, &self.protected, self.road_rules),
             templates: structures::revision(),
             boundary: boundary(seed, &frozen),
             frozen,
@@ -107,10 +102,7 @@ impl Towns {
                 && boundary(seed, &archive.frozen) == archive.boundary,
             "invalid pre-town exploration boundary"
         );
-        let (protected, rules) = match archive.roads {
-            None => (columns.clone(), RoadRules::IndependentGuide),
-            Some(saved) => saved.restore(seed, &columns)?,
-        };
+        let (protected, rules) = archive.roads.restore(seed, &columns)?;
         ensure!(
             archive.frozen.iter().all(|p| protected.contains(p)),
             "road boundary omits legacy columns"

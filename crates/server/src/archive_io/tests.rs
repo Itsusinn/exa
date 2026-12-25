@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 
-const MAGIC: &[u8; 8] = b"DNGIND07";
+const MAGIC: &[u8; 8] = b"DNGIND08";
 const MAX: usize = 64 * 1024 * 1024;
 
 fn directory() -> tempfile::TempDir {
@@ -15,7 +15,7 @@ fn open_error(path: &Path) -> String {
 }
 
 #[test]
-fn legacy_layout_alignment_and_exclusive_creation() {
+fn current_archive_layout_alignment_and_exclusive_creation() {
     let dir = directory();
     let path = dir.path().join("archive");
     assert_eq!(open_error(&path), "open archive");

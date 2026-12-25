@@ -23,7 +23,7 @@ if ($LASTEXITCODE -or !(Select-String -LiteralPath "$d/fixture.log" -SimpleMatch
 Remove-Item Env:EXA_UTILITY_RUN
 ```
 
-3. 串行离线构建 `replay_pair` 和 `exa` 的 `window-check` 版本。按实窗构建步骤写入同编号的 `.build.json`，核对可执行文件、特性、标记与 SHA-256。按[现场守卫](terrain-buffer-benchmark.md)和[单人生存端口采样](native-world.md#复跑)运行，把模式替换为 `--native-station`，报告文件替换为 `native-station.json`。每轮只运行一次 `target/debug/examples/replay_pair.exe --native-station <id>`。启动器验证原料档的 8 件文件后独占创建同级空文件 `started`，复制到新目录的 `user`，将 `1.uuid` 映射为 `client.uuid`。只允许内置单人服的本机 TLS QUIC。异常立即停下，保留首错，检查退出后端点、进程、事件、显卡和资源。
+3. 串行离线构建 `replay_pair` 和 `exa` 的 `window-check` 版本。按实窗构建步骤写入同编号的 `.build.json`，核对可执行文件、特性、标记与 SHA-256。按[现场守卫](gpu-guard.md)和[单人生存端口采样](native-world.md#复跑)运行，把模式替换为 `--native-station`，报告文件替换为 `native-station.json`。每轮只运行一次 `target/debug/examples/replay_pair.exe --native-station <id>`。启动器验证原料档的 8 件文件后独占创建同级空文件 `started`，复制到新目录的 `user`，将 `1.uuid` 映射为 `client.uuid`。只允许内置单人服的本机 TLS QUIC。异常立即停下，保留首错，检查退出后端点、进程、事件、显卡和资源。
 
 4. 运行与后守卫均通过后，逐图核对制作进度、提示、预览及仪表，用同一编号只读复验。复验只在内存中篡改事件。
 

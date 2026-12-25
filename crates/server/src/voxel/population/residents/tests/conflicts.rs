@@ -39,7 +39,7 @@ fn invalid_section_chest_tool_or_clock_aborts_before_any_column_fact() {
             "clock" => w.clock.advance_tick(),
             "seed" => {
                 w.frontier.roster =
-                    Some(Roster::from_v28(SEED + 1, w.clock, &w.survival.lives).unwrap())
+                    Some(Roster::from_current_lives(SEED + 1, w.clock, &w.survival.lives).unwrap())
             }
             _ => unreachable!(),
         }

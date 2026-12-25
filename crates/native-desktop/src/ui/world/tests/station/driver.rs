@@ -155,15 +155,6 @@ impl Run {
         save: &std::path::Path,
         survival: bool,
     ) -> Result<Self> {
-        Self::open_weather(root, save, survival, true)
-    }
-
-    pub(super) fn open_weather(
-        root: &std::path::Path,
-        save: &std::path::Path,
-        survival: bool,
-        weather: bool,
-    ) -> Result<Self> {
         let args = ["--singleplayer", "--survival"];
         let start = Startup::resolve(
             args[..if survival { 2 } else { 1 }].iter().copied(),
@@ -171,7 +162,6 @@ impl Run {
             Some(root),
             |key| match key {
                 "EXA_SAVE_PATH" => Some(save.join("world3d.bin").into_os_string()),
-                "EXA_V7" if !weather => Some("0".into()),
                 "EXA_SETTINGS_PATH" => Some(root.join("preferences.cfg").into_os_string()),
                 _ => None,
             },

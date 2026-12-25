@@ -87,8 +87,8 @@ impl Upload for Writer<'_> {
 
 impl Renderer {
     /// Update Ground on the same Host after each tick. Publish on texture acquisition and clear on world exit even when skipping a draw.
-    /// Read v6 at startup. Reset before replacing the controller or device, then publish in full.
-    pub fn update_items(&mut self, ground: &Ground, v6: bool, seconds: f64) -> Result<ItemUploads> {
+    /// Reset before replacing the controller or device, then publish in full.
+    pub fn update_items(&mut self, ground: &Ground, seconds: f64) -> Result<ItemUploads> {
         let writer = Writer {
             device: &self.device,
             queue: &self.queue,
@@ -96,7 +96,7 @@ impl Renderer {
         };
         let result = self
             .items
-            .sync(ground, v6, seconds, &writer, &self.pipelines.items);
+            .sync(ground, seconds, &writer, &self.pipelines.items);
         if result.is_err() {
             self.items.clear();
         }
@@ -113,13 +113,12 @@ impl Items {
     fn sync(
         &mut self,
         ground: &Ground,
-        v6: bool,
         seconds: f64,
         writer: &Writer<'_>,
         pipeline: &Pipeline,
     ) -> Result<ItemUploads> {
         writer.faults.check()?;
-        let mut stats = self.cache.sync(ground, v6, seconds, writer)?;
+        let mut stats = self.cache.sync(ground, seconds, writer)?;
         if stats.released_batches != 0 {
             let before = self.meshes.len();
             self.meshes

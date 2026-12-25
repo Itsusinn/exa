@@ -5,8 +5,7 @@ use exa_model::item::ItemInstance;
 use exa_model::item::{ItemDefinition, ItemRegistry};
 use uuid::Uuid;
 
-// v18 keeps the immutable rkyv layouts. The reserved prefix cannot occur in a
-// v17 definition ID, and arbitrary v1–16 names are migrated before decoding.
+// Tool instances are embedded in item keys while immutable player archives remain compact.
 pub(crate) fn archive_key(id: &str, instance: Option<ItemInstance>) -> String {
     match instance {
         Some(i) => format!(
@@ -280,19 +279,11 @@ mod tests {
     }
 
     #[test]
-    fn utility_catalog_is_complete_bounded_and_never_promotes_legacy_names() {
+    fn utility_catalog_is_complete_and_bounded() {
         let table = registry().unwrap();
         assert!(
             table.display_name(PUMP_ITEM) == "泵",
             "Wrong pump display name"
-        );
-        assert!(
-            table.migrate_name("测试泵") == PUMP_ITEM,
-            "Wrong test pump mapping"
-        );
-        assert!(
-            table.migrate_name("泵") == "legacy:泵",
-            "Wrong legacy pump key"
         );
         assert_eq!(table.iter().len(), 63);
         for (kind, id, name) in [
@@ -313,14 +304,7 @@ mod tests {
             let row = table.get(id).unwrap();
             assert!(row.name == name, "Wrong utility label for {id}");
             assert_eq!(row.stack_limit, 64);
-            assert!(row.mass_g.is_some() && row.volume_ml.is_some() && row.legacy_name.is_none());
-            for old in [id, name] {
-                assert!(
-                    table.migrate_name(old) == format!("legacy:{old}"),
-                    "Wrong legacy utility mapping for {id}"
-                );
-                assert!(table.get(&table.migrate_name(old)).is_none());
-            }
+            assert!(row.mass_g.is_some() && row.volume_ml.is_some());
         }
         assert!(!ItemRegistry::valid_saved_id("exa:utility/battery"));
         assert!(!ItemRegistry::valid_saved_id("exa:utility/cable/"));
@@ -357,19 +341,9 @@ mod tests {
             assert_eq!(row.stack_limit, 64);
             assert!(row.mass_g.is_some() && row.volume_ml.is_some());
             assert!(row.effect.is_none() && row.durability_max.is_none());
-            assert!(row.legacy_name.is_none());
             assert!(ItemRegistry::valid_saved_id(id));
             assert_eq!(table.item_block(id), None);
             assert_eq!(EquipmentKind::from_item(id), None);
-            for old in [name, id] {
-                let migrated = table.migrate_name(old);
-                assert!(
-                    migrated == format!("legacy:{old}"),
-                    "Wrong legacy vehicle part mapping for {id}"
-                );
-                assert!(table.get(&migrated).is_none());
-                assert_eq!(VehiclePart::from_item(&migrated), None);
-            }
             assert_eq!(split_key(&archive_key(id, None)).unwrap(), (id, None));
             check.check(id, 64, None).unwrap();
             let instance = ItemInstance {
@@ -393,52 +367,8 @@ mod tests {
     }
 
     #[test]
-    fn every_legacy_key_has_a_stable_binding() {
+    fn current_ids_map_blocks_and_equipment_without_display_names() {
         let table = registry().unwrap();
-        // Freeze the world v16 names independently of future label edits.
-        for (old, id) in [
-            ("草方块", "exa:grass"),
-            ("泥土", "exa:dirt"),
-            ("石块", "exa:stone"),
-            ("原木", "exa:wood"),
-            ("树叶", "exa:leaves"),
-            ("木板", "exa:plank"),
-            ("箱子", "exa:chest"),
-            ("沙子", "exa:sand"),
-            ("砂岩", "exa:sandstone"),
-            ("砾石", "exa:gravel"),
-            ("黏土", "exa:clay"),
-            ("雪块", "exa:snow"),
-            ("冰块", "exa:ice"),
-            ("苔石", "exa:moss_stone"),
-            ("玄武岩", "exa:basalt"),
-            ("白桦原木", "exa:birch_wood"),
-            ("白桦树叶", "exa:birch_leaves"),
-            ("松木", "exa:pine_wood"),
-            ("松针叶", "exa:pine_leaves"),
-            ("煤矿石", "exa:coal_ore"),
-            ("铁矿石", "exa:iron_ore"),
-            ("铜矿石", "exa:copper_ore"),
-            ("蒸馏塔", "exa:column"),
-            ("回流蒸馏塔", "exa:reflux_column"),
-            ("冷凝器", "exa:condenser"),
-            ("再沸器", "exa:reboiler"),
-            ("回流三通", "exa:tee"),
-            ("储罐", "exa:tank"),
-            ("管道", "exa:pipe"),
-            ("测试泵", "exa:pump"),
-            ("阀门", "exa:valve"),
-            ("密闭罐", "exa:vessel"),
-            ("双流换热器", "exa:heat_exchanger"),
-            ("管架", "exa:pipe_rack"),
-            ("Field supplies", "exa:field_supplies"),
-            ("Supplies", "exa:supplies"),
-        ] {
-            assert!(
-                table.migrate_name(old) == id,
-                "Legacy alias did not resolve to {id}"
-            );
-        }
         for block in GRASS..BLOCK_IDS.len() as u8 {
             if block != WATER {
                 let id = table.block_item_id(block).unwrap();
@@ -466,10 +396,6 @@ mod tests {
             d.name = "Same label".into();
         }
         let table = ItemRegistry::try_from(defs).unwrap();
-        assert!(
-            table.migrate_name("石块") == "exa:stone",
-            "Renaming changed the stone alias"
-        );
         assert_eq!(table.item_block("exa:stone"), Some(STONE));
         assert_eq!(table.display_name(PIPE_ITEM), "Same label");
         let message = ServerMessage::ItemCatalog(table);
@@ -520,12 +446,6 @@ mod tests {
                 reject(bad);
             }
         }
-        let mut bad = source.clone();
-        bad.iter_mut()
-            .find(|row| row.id == FIELD_SUPPLIES)
-            .unwrap()
-            .legacy_name = Some("Supplies".into());
-        reject(bad);
         let mut missing = source.clone();
         missing.retain(|d| d.id != PIPE_ITEM);
         reject(missing);

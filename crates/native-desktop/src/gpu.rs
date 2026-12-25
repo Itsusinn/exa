@@ -183,8 +183,8 @@ impl Graphics {
         if !ground.actors.published() {
             self.renderer.clear_actors();
         }
-        ground.upload(acquired, |projection, v6, seconds| {
-            self.renderer.update_items(projection, v6, seconds)
+        ground.upload(acquired, |projection, seconds| {
+            self.renderer.update_items(projection, seconds)
         })
     }
 
@@ -265,7 +265,7 @@ impl Graphics {
         let station = crate::check::station::active();
         #[cfg(feature = "window-check")]
         let mut station_upload = crate::check::station::Upload::default();
-        let uploads = equipment.upload(|library, facility, v5| {
+        let uploads = equipment.upload(|library, facility| {
             if let Some(library) = library {
                 self.renderer
                     .install_equipment(library)
@@ -276,13 +276,9 @@ impl Graphics {
                 station_upload = crate::check::station::Upload::read(facility);
             }
             self.renderer
-                .update_equipment_at(facility, v5, camera.map(|c| c.eye))
+                .update_equipment_at(facility, camera.map(|c| c.eye))
         })?;
-        self.renderer.set_horizon(if overlay.layered_horizon() {
-            Horizon::Layered
-        } else {
-            Horizon::Standard
-        });
+        self.renderer.set_horizon(Horizon::Layered);
         #[cfg(feature = "window-check")]
         let measuring = std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some();
         #[cfg(feature = "window-check")]
@@ -326,8 +322,7 @@ impl Graphics {
         let (draws, _landscape_seconds) = if let Some(camera) = camera {
             self.landscape = None;
             let depth = self.depth.as_ref().context("Missing depth attachment")?;
-            self.renderer
-                .set_water_surface(overlay.water_enabled().then_some(depth), ground.seconds())?;
+            self.renderer.set_water_surface(depth, ground.seconds())?;
             let view = exa_native_renderer::gpu::WorldView {
                 camera,
                 size,

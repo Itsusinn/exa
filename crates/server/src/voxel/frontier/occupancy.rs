@@ -269,7 +269,7 @@ fn restored_inventory_index_protects_offline_bag_remains_container_and_ground() 
             quantity: 1,
             instance: None,
         });
-    w.restore_item_ids(28).unwrap();
+    w.restore_item_ids().unwrap();
     let id = park(&mut w, HOME);
     install(&mut w, id);
     let mut data = w.frontier_snapshot().unwrap();

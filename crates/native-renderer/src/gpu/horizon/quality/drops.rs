@@ -49,7 +49,7 @@ impl Batch {
         );
         let work = self.ground.update(&self.world.frame().render());
         ensure!(work == Default::default());
-        let stats = r.update_items(&self.ground, true, seconds)?;
+        let stats = r.update_items(&self.ground, seconds)?;
         ensure!(
             stats.drops == self.count
                 && stats.drop_batches == 4
@@ -95,7 +95,7 @@ fn packed_rows_require_all_item_draws_and_cascades() -> Result<()> {
 #[test]
 #[ignore = "Requires EXA_M11D_DIR, an isolated world and exclusive Vulkan with timestamps"]
 fn packed_ground_items() -> Result<()> {
-    sandbox_with("EXA_M11D_DIR", FEATURES, |t, start| {
+    sandbox_with("EXA_M11D_DIR", FEATURES, |t, _| {
         t.renderer.prepare_msaa()?;
         t.login()?;
         t.command("/fly on")?;
@@ -116,12 +116,12 @@ fn packed_ground_items() -> Result<()> {
         probe::settle(&mut t.renderer, camera, std::io::stderr())?;
         let mut meter = Meter::new(&t.renderer);
         meter.workload = Workload::Vista;
-        meter.phase(t, start, "empty", camera, Preset::High)?;
+        meter.phase(t, "empty", camera, Preset::High)?;
         for count in [1026, MAX_ITEMS] {
             let batch = Batch::publish(count)?;
-            let stats =
-                t.renderer
-                    .update_items(&batch.ground, true, t.start.elapsed().as_secs_f64())?;
+            let stats = t
+                .renderer
+                .update_items(&batch.ground, t.start.elapsed().as_secs_f64())?;
             ensure!(stats.drops == count && stats.instance_bytes() == count * 20);
             eprintln!("Item publication: {stats:?}");
             meter.workload = Workload::Drops(Box::new(batch));
@@ -141,16 +141,16 @@ fn packed_ground_items() -> Result<()> {
                 };
                 batch.cast = cast;
                 t.renderer.omit_item_shadows = !cast;
-                meter.phase(t, start, phase, camera, Preset::High)?;
+                meter.phase(t, phase, camera, Preset::High)?;
             }
         }
         t.renderer.omit_item_shadows = false;
-        let stats =
-            t.renderer
-                .update_items(&Ground::default(), true, t.start.elapsed().as_secs_f64())?;
+        let stats = t
+            .renderer
+            .update_items(&Ground::default(), t.start.elapsed().as_secs_f64())?;
         ensure!(stats.drops == 0 && stats.released_batches == 4);
         meter.workload = Workload::Vista;
-        meter.phase(t, start, "cleared", camera, Preset::High)?;
+        meter.phase(t, "cleared", camera, Preset::High)?;
         Ok(())
     })
 }

@@ -49,9 +49,9 @@ fn draw(
     equipment: bool,
 ) -> Result<Vec<u8>> {
     let r = &mut t.renderer;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     t.reader.capture(&t.out, name, SIZE, |enc, color, depth| {
-        r.set_water_surface(Some(depth), 7.)?;
+        r.set_water_surface(depth, 7.)?;
         let view = WorldView {
             camera,
             size: SIZE,
@@ -97,24 +97,22 @@ fn review(
     }
     writeln!(t.images, "{name} anchors={counts:?}")?;
     let camera = pose(name, position);
-    let mut photo = |label: &str, vegetation, v4| {
+    let mut photo = |label: &str, vegetation| {
         t.renderer.set_material_options(MaterialOptions {
             vegetation,
-            v4,
             ..Default::default()
         });
         settle(t, camera)?;
         capture(t, &format!("{name}-{label}"), camera, 0.)
     };
-    let off = photo("off", false, false)?;
-    let legacy = photo("v3", true, false)?;
-    let current = photo("v4", true, true)?;
+    let off = photo("bare", false)?;
+    let current = photo("current", true)?;
     let mut covered = 0;
     for (a, b) in off[PLANE..]
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(legacy[PLANE..].as_chunks::<4>().0.iter())
+        .zip(current[PLANE..].as_chunks::<4>().0.iter())
     {
         let [a, b] = [a, b].map(|p| f32::from_le_bytes(*p));
         ensure!(b >= a, "Foliage erased terrain depth");

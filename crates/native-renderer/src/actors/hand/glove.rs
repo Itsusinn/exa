@@ -24,7 +24,7 @@ pub(crate) enum Glove {
 impl Glove {
     pub const ALL: [Self; 4] = [Self::Relaxed, Self::Grip, Self::Support, Self::Sleeve];
 
-    pub fn mesh(self, detailed: bool) -> Mesh {
+    pub fn mesh(self) -> Mesh {
         let mut m = Mesh::default();
         let mut piece = |at: Vec3, size: Vec3, color: u32, angles: Vec3, flare: f32| {
             let [_, r, g, b] = color.to_be_bytes();
@@ -103,10 +103,8 @@ impl Glove {
                 );
                 // Keep the palm seated inside the cuff through the full swing.
                 part(v(0.28, -0.24, 0.44), v(0.86, 0.78, 0.50), LEATHER, SLEEVE);
-                if detailed {
-                    part(v(0.43, -0.23, 1.42), v(0.68, 0.12, 0.48), FOLD, SLEEVE);
-                    part(v(0.40, -0.17, 1.45), v(0.42, 0.10, 0.32), BRASS, SLEEVE);
-                }
+                part(v(0.43, -0.23, 1.42), v(0.68, 0.12, 0.48), FOLD, SLEEVE);
+                part(v(0.40, -0.17, 1.45), v(0.42, 0.10, 0.32), BRASS, SLEEVE);
             }
             Self::Support => {
                 part(
@@ -139,14 +137,12 @@ impl Glove {
                     HIDE,
                     v(-16., 0., 17.),
                 );
-                if detailed {
-                    part(
-                        v(-0.51, 0.26, 0.59),
-                        v(0.20, 0.16, 0.06),
-                        BRASS,
-                        v(-16., 0., 17.),
-                    );
-                }
+                part(
+                    v(-0.51, 0.26, 0.59),
+                    v(0.20, 0.16, 0.06),
+                    BRASS,
+                    v(-16., 0., 17.),
+                );
             }
             Self::Relaxed | Self::Grip => {
                 part(
@@ -200,28 +196,26 @@ impl Glove {
                     HIDE,
                     v(-15., 31., 0.),
                 );
-                if detailed {
+                part(
+                    v(0.32, 0.015, 0.49),
+                    v(0.45, 0.64, 0.11),
+                    SEAM,
+                    v(-8., 15., -6.),
+                );
+                for i in [0., 1., 2.] {
                     part(
-                        v(0.32, 0.015, 0.49),
-                        v(0.45, 0.64, 0.11),
-                        SEAM,
+                        v(0.32, 0.22 - i * 0.19, 0.56),
+                        v(0.40, 0.14, 0.09),
+                        HIDE,
                         v(-8., 15., -6.),
                     );
-                    for i in [0., 1., 2.] {
-                        part(
-                            v(0.32, 0.22 - i * 0.19, 0.56),
-                            v(0.40, 0.14, 0.09),
-                            HIDE,
-                            v(-8., 15., -6.),
-                        );
-                    }
-                    part(
-                        v(-0.06, 0.24, 0.46),
-                        v(0.29, 0.19, 0.06),
-                        BRASS,
-                        v(9., 0., -24.),
-                    );
                 }
+                part(
+                    v(-0.06, 0.24, 0.46),
+                    v(0.29, 0.19, 0.06),
+                    BRASS,
+                    v(9., 0., -24.),
+                );
             }
         }
         m

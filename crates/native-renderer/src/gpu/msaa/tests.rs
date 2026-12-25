@@ -137,7 +137,7 @@ fn coverage_and_world() -> Result<()> {
     ensure!(r.msaa.is_none() && r.programs.iter().all(Option::is_some));
     let reference = [r.program(2)?, r.program(4)?];
     r.prepare_msaa()?;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     let camera = Camera {
         eye: [33., 13., 39.],
         view: View {
@@ -150,9 +150,9 @@ fn coverage_and_world() -> Result<()> {
     r.set_sky(Default::default());
     const SIZE: [u32; 2] = [1024, 640];
     const PLANE: usize = 1024 * 640 * 4;
-    let shot = |r: &mut Renderer, name: &str, optical: bool| {
+    let shot = |r: &mut Renderer, name: &str| {
         reader.capture(&out, name, SIZE, |enc, c, d| {
-            r.set_water_surface(optical.then_some(d), 0.)?;
+            r.set_water_surface(d, 0.)?;
             let (draw, items, _) = r.encode_world(
                 enc,
                 c,
@@ -178,7 +178,7 @@ fn coverage_and_world() -> Result<()> {
         })
     };
     ensure!(r.set_msaa(3, SIZE).is_err());
-    let base = shot(&mut r, "off", true)?;
+    let base = shot(&mut r, "off")?;
     let mut prev = base.clone();
     for count in [2, 4] {
         r.set_msaa(count, [256, 17])?;
@@ -186,9 +186,7 @@ fn coverage_and_world() -> Result<()> {
         let scene = r.msaa.as_ref().unwrap().scene.photo.clone();
         r.set_msaa(count, SIZE)?;
         ensure!(r.msaa.as_ref().unwrap().scene.photo == scene);
-        let a = shot(&mut r, &format!("split-{count}"), true)?;
-        let b = shot(&mut r, &format!("opaque-{count}"), false)?;
-        ensure!(a == b, "Split pass changed a dry view");
+        let a = shot(&mut r, &format!("split-{count}"))?;
         let differences = |x: &[u8], y: &[u8]| {
             x.as_chunks::<4>()
                 .0
@@ -207,14 +205,14 @@ fn coverage_and_world() -> Result<()> {
     ensure!(r.msaa.is_none());
     r.set_msaa(4, SIZE)?;
     ensure!(r.fxaa.is_none());
-    ensure!(shot(&mut r, "repeat", true)? == prev);
+    ensure!(shot(&mut r, "repeat")? == prev);
     for (count, (scene, resolve)) in [2, 4].into_iter().zip(reference) {
         r.set_msaa(count, SIZE)?;
         let current = r.msaa.as_ref().unwrap();
         ensure!(std::sync::Arc::ptr_eq(&scene, &current.scene) && resolve == current.resolve);
     }
     r.set_msaa(1, SIZE)?;
-    ensure!(r.msaa.is_none() && shot(&mut r, "restored", true)? == base);
+    ensure!(r.msaa.is_none() && shot(&mut r, "restored")? == base);
     let _ = game.disconnect();
     r.reset(&mut game);
     r.faults.check()

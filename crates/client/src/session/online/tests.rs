@@ -612,7 +612,7 @@ fn sandbox_and_offline_demo_do_not_expose_survival_streams() {
 }
 
 #[test]
-fn placement_and_actor_mesh_share_only_the_adopted_ground_slice() {
+fn placement_uses_only_the_adopted_ground_slice() {
     let mut state = snapshot(1);
     state.inventory.slots[0] = Some(InventoryEntry {
         item_id: PIPE_ITEM.into(),
@@ -628,13 +628,13 @@ fn placement_and_actor_mesh_share_only_the_adopted_ground_slice() {
         s.equipment_preview(0., pitch).unwrap().1 == "请先拾取地面物品",
         "Expected the ground pickup requirement"
     );
-    assert!(!crate::presentation::actors(&s.model).vertices.is_empty());
+    assert_eq!(s.model.ground_items(), state.items.as_slice());
     state.items.clear();
     peer.world(frame(2, state));
     s.tick();
     assert!(s.model.ready);
     assert_eq!(s.equipment_preview(0., pitch).unwrap().1, "");
-    assert!(crate::presentation::actors(&s.model).vertices.is_empty());
+    assert!(s.model.ground_items().is_empty());
 }
 
 #[test]

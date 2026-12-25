@@ -85,7 +85,7 @@ impl<T: Clone + PartialEq> Drawing<T> {
             if !pinned {
                 ui.colored_label(theme::ACCENT, title);
             }
-            readings::dashboard(ui, view, pass.v5);
+            readings::dashboard(ui, view);
             if let Some(warning) = page.notice {
                 ui.colored_label(theme::DANGER, warning);
             }
@@ -114,18 +114,16 @@ impl<T: Clone + PartialEq> Drawing<T> {
                 draw.actions(ui, c, panel, page.editor_epoch);
             }
             report::show(ui, view);
-            if pass.v5 {
-                let label = if page.details {
-                    "收起详情"
-                } else {
-                    "展开详情"
-                };
-                draw.button(ui, c, label, Some(Button::Details));
-            }
-            if !pass.v5 || page.details {
+            let label = if page.details {
+                "收起详情"
+            } else {
+                "展开详情"
+            };
+            draw.button(ui, c, label, Some(Button::Details));
+            if page.details {
                 readings::details(ui, view);
                 // Allow pixel rounding for the final internal energy line.
-                if pass.v5 && view.device.kind == Kind::Tank && !view.device.contents.is_empty() {
+                if view.device.kind == Kind::Tank && !view.device.contents.is_empty() {
                     ui.expand_to_include_y(ui.min_rect().bottom() + 1.);
                 }
             }

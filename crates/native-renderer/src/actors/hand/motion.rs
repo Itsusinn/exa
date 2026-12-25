@@ -77,26 +77,6 @@ fn arc(g: Gesture, t: f32, from: Pose) -> Pose {
     pose
 }
 
-fn simple(g: Gesture, t: f32) -> Pose {
-    let reach = (PI * t).sin();
-    let swing = (TAU * t).sin() * reach;
-    match g {
-        Gesture::Melee => Pose::new(
-            v(-0.57, 0.37, -0.94) * reach + v(0.41, 0.25, 0.32) * swing,
-            v(-28., 7., 12.) * reach + v(29., -9., -15.) * swing,
-        ),
-        Gesture::Mine => Pose::new(
-            v(-0.26, 0.13, -0.72) * reach + Vec3::Y * 0.51 * swing,
-            Vec3::X * (28. * swing - 21. * reach),
-        ),
-        Gesture::Place => Pose::new(v(-0.35, 0.26, -1.2) * reach, Vec3::X * (-13. * reach)),
-        Gesture::Pickup => Pose::new(
-            v(-0.33, -0.17, -0.81) * reach - Vec3::Y * 0.36 * swing,
-            Vec3::Z * (19. * reach),
-        ),
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Motion {
     phase: f32,
@@ -123,7 +103,6 @@ impl Motion {
         grounded: bool,
         flying: bool,
         action: Option<Gesture>,
-        detailed: bool,
     ) {
         let distance = travel.with_y(0.).length();
         let walking = grounded && !flying;
@@ -159,33 +138,16 @@ impl Motion {
             self.current = if t >= 1. {
                 self.action = None;
                 Pose::default()
-            } else if detailed {
-                arc(g, t, self.from)
             } else {
-                simple(g, t)
+                arc(g, t, self.from)
             };
         }
     }
 
-    pub fn joints(&self, detailed: bool) -> [Mat4; 2] {
+    pub fn joints(&self) -> [Mat4; 2] {
         let sway = self.phase.sin() * self.stride;
         let landing = (PI * self.landing).sin();
         let mut wrist = self.current;
-        if !detailed {
-            wrist.delta += v(
-                0.085 * sway,
-                (2. * self.phase).cos() * 0.07 * self.stride + self.lift
-                    - 0.22 * landing
-                    - 0.46 * self.switch * self.switch,
-                0.,
-            );
-            wrist.angles += v(-9. * self.switch, 0., 3. * sway);
-            let wrist = wrist.transform();
-            return [
-                wrist,
-                Mat4::from_translation(wrist.transform_point3(HEEL) - HEEL),
-            ];
-        }
         let bob = (2. * self.phase).sin() * self.stride;
         let lower = (PI * self.switch.powf(1.6)).sin();
         wrist.delta += v(

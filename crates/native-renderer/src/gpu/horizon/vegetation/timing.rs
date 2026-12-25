@@ -51,7 +51,7 @@ impl Bench {
                 usage: w::BufferUsages::QUERY_RESOLVE | w::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
-            actors: Actors::new(true, true),
+            actors: Actors::default(),
         }
     }
 
@@ -69,7 +69,7 @@ impl Bench {
             let start = Instant::now();
             let mut encoder = r.device.create_command_encoder(&Default::default());
             let seconds = i as f64 / 60.;
-            r.set_water_surface(Some(&self.depth), seconds)?;
+            r.set_water_surface(&self.depth, seconds)?;
             encoder.write_timestamp(&self.stamps, 0);
             let (draw, _, _) = r.encode_world(
                 &mut encoder,
@@ -176,14 +176,9 @@ fn stationary_and_moving() -> Result<()> {
         for (site, point) in [("desert", DESERT), ("grove", FOREST)] {
             t.teleport(site, point, false)?;
             let camera = pose(site, point);
-            for (mode, vegetation, v4) in [
-                ("v2", false, false),
-                ("v3", true, false),
-                ("v4", true, true),
-            ] {
+            for (mode, vegetation) in [("bare", false), ("current", true)] {
                 t.renderer.set_material_options(MaterialOptions {
                     vegetation,
-                    v4,
                     ..Default::default()
                 });
                 settle(t, camera)?;

@@ -50,7 +50,7 @@ fn moving_casters() -> Result<()> {
         ..Sky::default()
     });
     let mut world = World::new(1, 7);
-    let mut actors = Actors::new(true, true);
+    let mut actors = Actors::default();
     let mut ground = Ground::default();
     let mut shot = |name: &str, world: &World, expected: [usize; 5]| {
         // Freeze breathing for exact depth comparisons between frames.
@@ -62,9 +62,9 @@ fn moving_casters() -> Result<()> {
             None,
         );
         ground.update(&world.frame().render());
-        r.update_items(&ground, true, 0.5)?;
+        r.update_items(&ground, 0.5)?;
         reader.capture(&out, name, SIZE, |enc, c, d| {
-            r.set_water_surface(Some(d), 0.)?;
+            r.set_water_surface(d, 0.)?;
             let (scene, items, _) = r.encode_world(
                 enc,
                 c,
@@ -197,18 +197,17 @@ fn wind_and_shade() -> Result<()> {
     };
 
     r.set_sky(Sky::default());
-    r.update_items(&Ground::default(), true, 0.)?;
-    let actors = Actors::new(true, true);
-    let mut shot = |name: &str, v4: bool, vegetation: bool, cast: bool, seconds: f64| {
+    r.update_items(&Ground::default(), 0.)?;
+    let actors = Actors::default();
+    let mut shot = |name: &str, vegetation: bool, cast: bool, seconds: f64| {
         r.set_material_options(crate::gpu::MaterialOptions {
-            v4,
             vegetation,
             ..Default::default()
         });
         r.set_shadows(cast.then_some(Shadow::High))?;
         probe::settle(&mut r, camera, std::io::stderr())?;
         reader.capture(&out, name, SIZE, |enc, c, d| {
-            r.set_water_surface(Some(d), 0.)?;
+            r.set_water_surface(d, 0.)?;
             let (scene, items, _) = r.encode_world(
                 enc,
                 c,
@@ -231,35 +230,34 @@ fn wind_and_shade() -> Result<()> {
             Ok(())
         })
     };
-    for (v4, mode) in [(false, "legacy"), (true, "current")] {
-        let mut pair = |cast| -> Result<_> {
-            let tag = if cast { "shade" } else { "sun" };
-            let a = shot(&format!("{mode}-{tag}-a"), v4, true, cast, 0.)?;
-            let b = shot(&format!("{mode}-{tag}-b"), v4, true, cast, 1.7)?;
-            Ok((a, b))
-        };
-        let (a, b) = pair(false)?;
-        let (c, d) = pair(true)?;
-        ensure!(a[PLANE..] == c[PLANE..] && b[PLANE..] == d[PLANE..] && a[PLANE..] != b[PLANE..]);
-        let bare = shot(&format!("{mode}-bare"), v4, false, true, 0.)?;
-        // Exclude every pixel covered by a sprig at either instant. Also
-        // exclude any color change observed without a shadow map.
-        let mut moved = 0;
-        for o in (0..PLANE).step_by(4) {
-            let z = PLANE + o;
-            if bare[z..z + 4] != [0; 4]
-                && c[z..z + 4] == bare[z..z + 4]
-                && d[z..z + 4] == bare[z..z + 4]
-                && a[o..o + 4] == b[o..o + 4]
-                && c[o].abs_diff(d[o]) > 8
-            {
-                moved += 1;
-            }
+    let mode = "current";
+    let mut pair = |cast| -> Result<_> {
+        let tag = if cast { "shade" } else { "sun" };
+        let a = shot(&format!("{mode}-{tag}-a"), true, cast, 0.)?;
+        let b = shot(&format!("{mode}-{tag}-b"), true, cast, 1.7)?;
+        Ok((a, b))
+    };
+    let (a, b) = pair(false)?;
+    let (c, d) = pair(true)?;
+    ensure!(a[PLANE..] == c[PLANE..] && b[PLANE..] == d[PLANE..] && a[PLANE..] != b[PLANE..]);
+    let bare = shot(&format!("{mode}-bare"), false, true, 0.)?;
+    // Exclude every pixel covered by a sprig at either instant. Also
+    // exclude any color change observed without a shadow map.
+    let mut moved = 0;
+    for o in (0..PLANE).step_by(4) {
+        let z = PLANE + o;
+        if bare[z..z + 4] != [0; 4]
+            && c[z..z + 4] == bare[z..z + 4]
+            && d[z..z + 4] == bare[z..z + 4]
+            && a[o..o + 4] == b[o..o + 4]
+            && c[o].abs_diff(d[o]) > 8
+        {
+            moved += 1;
         }
-        eprintln!("{mode} moving shadows on static surfaces={moved}");
-        ensure!(moved > 150);
-        ensure!(shot(&format!("{mode}-restored"), v4, true, true, 0.)? == c);
     }
+    eprintln!("{mode} moving shadows on static surfaces={moved}");
+    ensure!(moved > 150);
+    ensure!(shot(&format!("{mode}-restored"), true, true, 0.)? == c);
     let _ = game.disconnect();
     r.reset(&mut game);
     r.faults.check()

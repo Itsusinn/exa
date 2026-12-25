@@ -67,7 +67,7 @@ fn reflected_wall_and_wet_ground() -> Result<()> {
     let reader = probe::Reader::new(&r);
     mirror(&r, &reader, &out)?;
     let mut game = probe::roaming(&mut r, &out)?;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     let mut camera = game.camera().context("Missing roaming camera")?;
     camera.view.pitch = -0.28;
     probe::settle(&mut r, camera, std::io::stderr())?;
@@ -103,7 +103,7 @@ fn reflected_wall_and_wet_ground() -> Result<()> {
                 &format!("{round}-{name}-{count}"),
                 SIZE,
                 |enc, c, d| {
-                    r.set_water_surface(Some(d), 0.)?;
+                    r.set_water_surface(d, 0.)?;
                     let (draw, items, _) = r.encode_world(
                         enc,
                         c,

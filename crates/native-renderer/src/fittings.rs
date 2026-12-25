@@ -101,12 +101,11 @@ impl Visual {
         Ok(self)
     }
 }
-pub fn device(model: &Model, instance: &Instance, v5: bool) -> Result<Visual> {
+pub fn device(model: &Model, instance: &Instance) -> Result<Visual> {
     project(
         model,
         instance.pump_reversed,
         instance.leads,
-        v5,
         Some((instance.device(), instance.instruments())),
     )
 }
@@ -114,28 +113,22 @@ fn project(
     model: &Model,
     reversed: Option<bool>,
     leads: Leads,
-    v5: bool,
     reading: Option<(
         &exa_protocol::Equipment,
         exa_native_client::inspection::Instruments<'_>,
     )>,
 ) -> Result<Visual> {
-    let mut out = fittings(model, reversed, leads, v5)?;
-    if let (Some(mount), Some((d, r))) = (model.instrument.as_ref().filter(|_| v5), reading) {
+    let mut out = fittings(model, reversed, leads)?;
+    if let (Some(mount), Some((d, r))) = (model.instrument.as_ref(), reading) {
         panel::draw(&mut out, mount, d, r)?;
     }
     out.checked()
 }
-/// Previews have no meters. Neighbouring installed pumps use default V5 clearance.
+/// Previews have no meters. Neighbouring installed pumps use the same clearance.
 pub fn preview(model: &Model, ghost: &Ghost) -> Result<Visual> {
-    preview_with_v5(model, ghost, true)
+    project(model, ghost.pump_reversed, ghost.leads, None)
 }
-
-/// Previews lack readings. Apply the same meter clearance to preview and installed cables.
-pub fn preview_with_v5(model: &Model, ghost: &Ghost, v5: bool) -> Result<Visual> {
-    project(model, ghost.pump_reversed, ghost.leads, v5, None)
-}
-fn fittings(model: &Model, reversed: Option<bool>, leads: Leads, v5: bool) -> Result<Visual> {
+fn fittings(model: &Model, reversed: Option<bool>, leads: Leads) -> Result<Visual> {
     let mut out = Visual::default();
     ensure!(
         model.pump_basis.is_some() == reversed.is_some(),
@@ -153,7 +146,7 @@ fn fittings(model: &Model, reversed: Option<bool>, leads: Leads, v5: bool) -> Re
     for (i, axis) in WIRE_DIRECTIONS.into_iter().enumerate() {
         let bit = 1 << i;
         if leads.faces & bit != 0 {
-            wire(&mut out, center, axis, v5 && leads.clearance & bit != 0);
+            wire(&mut out, center, axis, leads.clearance & bit != 0);
         }
     }
     Ok(out)

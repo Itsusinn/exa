@@ -59,8 +59,7 @@ fn occlusion(p: vec2i) -> f32 {
         sum += max(blocker(p + inner, center, normal, size),
                    blocker(p + outer, center, normal, size));
     }
-    let legacy = select(0.65, 0.50, (u32(camera.material.x) & 128u) != 0u);
-    let intensity = select(legacy, 0.38, camera.toward.w > 0.5);
+    let intensity = select(0.50, 0.38, camera.toward.w > 0.5);
     return intensity * saturate(0.25 * sum) * (1. - smoothstep(24., 40., meters));
 }
 

@@ -132,26 +132,6 @@ fn exit_drops_receiver_without_waiting_for_worker() -> Result<()> {
 }
 
 #[test]
-fn surface_switches_are_independent_and_do_not_disable_photos() {
-    for v4 in [true, false] {
-        for vegetation in [true, false] {
-            let settings = options(&Features {
-                v4,
-                vegetation,
-                water: false,
-                v5: false,
-                v6: false,
-                v7: false,
-                v9: false,
-                v11: false,
-            });
-            assert_eq!((settings.v4, settings.vegetation), (v4, vegetation));
-            assert!(settings.enabled && settings.normals && settings.microdetail);
-        }
-    }
-}
-
-#[test]
 fn only_installed_and_drawn_terrain_qualifies() -> Result<()> {
     let mut draws = Draws {
         solid: 12,

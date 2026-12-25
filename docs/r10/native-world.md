@@ -9,7 +9,7 @@
 ## 复跑
 
 1. Windows 上独占 Cargo、图形和本机回环时段。使用可信工作树、PowerShell 7.4+ 和已有本地缓存。按[原生实窗复跑](native-window.md#复跑)第一段构建，保持当前会话的 `$id`、`$run`、`$d` 与构建凭据。每轮新建 32 位小写十六进制 ID，禁止覆盖旧证据。启用离线模式，构建用 stable、`--locked --jobs 2` 串行执行。需要强制重编启动器时，可在其 build 命令追加 `--config profile.dev.package.exa-render-wgpu.incremental=false`。
-2. 确认显卡为 AMD Radeon RX 7900 XTX，驱动 32.0.31036.5004。按[现场检查](terrain-buffer-benchmark.md)复制从 `$since=(Get-Item $d).CreationTime.AddMinutes(-1)` 到 `function Test-ReplayState` 定义末尾的部分，只定义守卫。此前长程曾发生设备丢失。发现设备丢失、重置、外部连接、桌面或隔离异常，立即停止图形验收并保留目录，禁止自动重试。
+2. 确认显卡为 AMD Radeon RX 7900 XTX，驱动 32.0.31036.5004。按[现场检查](gpu-guard.md)复制从 `$since=(Get-Item $d).CreationTime.AddMinutes(-1)` 到 `function Test-ReplayState` 定义末尾的部分，只定义守卫。此前长程曾发生设备丢失。发现设备丢失、重置、外部连接、桌面或隔离异常，立即停止图形验收并保留目录，禁止自动重试。
 3. 仅启动配套启动器。下段按本树进程路径筛选采样，结束时与启动器从 Job 实窗取得的 PID 交叉核对。保留日志和未通过的轮次。不要直接运行 exa。
 
 ```powershell

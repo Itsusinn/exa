@@ -9,7 +9,7 @@ const H: usize = 3 * TILE;
 const SIZE: [u32; 2] = [W as u32, H as u32];
 const COLOR_BYTES: usize = W * H * 4;
 
-fn wall(r: &Renderer, ice: bool) -> Result<Gallery> {
+fn wall(r: &Renderer, ice: bool, tagged: bool) -> Result<Gallery> {
     // Match the R7 gallery. Local +Z faces have reversed horizontal UVs.
     let cells = [
         (GRASS, 1, 0, 0),
@@ -50,7 +50,7 @@ fn wall(r: &Renderer, ice: bool) -> Result<Gallery> {
         f.cell = [x - 2, y, -1];
         f.face_occlusion = ao;
         f.bevel_mask = bevel;
-        solid.tags.push(tag);
+        solid.tags.push(if tagged { tag } else { 255 });
     }
     let data = Geometry::Near {
         solid,
@@ -59,7 +59,7 @@ fn wall(r: &Renderer, ice: bool) -> Result<Gallery> {
     };
     let buffer = Packet::upload(&data, |v| {
         Ok(r.device.create_buffer_init(&w::util::BufferInitDescriptor {
-            label: Some("V4 material wall"),
+            label: Some("Material wall"),
             contents: bytemuck::cast_slice(v),
             usage: w::BufferUsages::VERTEX,
         }))
@@ -147,39 +147,24 @@ impl Comparison {
 #[test]
 #[ignore = "Requires exclusive Vulkan and EXA_M10M_DIR"]
 fn tagged_wall() -> Result<()> {
-    let (mut r, out) = probe::open("EXA_M10M_DIR", "surface")?;
+    let (mut r, out) = probe::open_images("EXA_M10M_DIR", "surface")?;
     ensure!(r.install_materials(&Maps::load()?)?);
-    let tiles = wall(&r, false)?;
-    let frozen = wall(&r, true)?;
-    let mut pair = |g: &Gallery, label: &str, z: f32, opts: MaterialOptions| {
-        let mut render = |suffix: &str, v4| {
-            shot(
-                &mut r,
-                &out,
-                g,
-                &format!("{label}-{suffix}"),
-                z,
-                MaterialOptions { v4, ..opts },
-            )
-        };
-        let old = render("v3", false)?;
-        let new = render("v4", true)?;
-        if label == "full" {
-            ensure!(
-                old == render("restored", false)?,
-                "V3 did not restore all pixels"
-            );
-        }
-        Ok::<_, anyhow::Error>(Comparison(old, new))
+    let mut pair = |ice: bool, label: &str, z: f32, opts: MaterialOptions| {
+        let plain = wall(&r, ice, false)?;
+        let tagged = wall(&r, ice, true)?;
+        Ok::<_, anyhow::Error>(Comparison(
+            shot(&mut r, &out, &plain, &format!("{label}-plain"), z, opts)?,
+            shot(&mut r, &out, &tagged, label, z, opts)?,
+        ))
     };
-    let full = pair(&tiles, "full", 4., MaterialOptions::default())?;
+    let full = pair(false, "full", 4., MaterialOptions::default())?;
     full.check("untagged", 7, false)?;
     full.check("organic", 11, true)?;
     let isolated = MaterialOptions {
         organic_detiling: false,
         ..Default::default()
     };
-    let near = pair(&tiles, "isolated", 4., isolated)?;
+    let near = pair(false, "isolated", 4., isolated)?;
     near.region("grass rim", 0, true, [4, 4, 184, 36])?;
     near.region("lower soil", 0, false, [4, 150, 184, 32])?;
     near.region("grass above", 1, true, [4, 3, 184, 15])?;
@@ -192,12 +177,12 @@ fn tagged_wall() -> Result<()> {
     near.region("internal seam", 8, false, [182, 8, 20, 176])?;
     near.check("contact", 10, true)?;
     near.check("bare soil", 11, false)?;
-    pair(&frozen, "ice", 4., isolated)?.check("ice beside water", 11, false)?;
-    let far = pair(&frozen, "far", 42., isolated)?;
+    pair(true, "ice", 4., isolated)?.check("ice beside water", 11, false)?;
+    let far = pair(true, "far", 42., isolated)?;
     far.check("distant bevel", 8, false)?;
     far.check("distant contact", 10, false)?;
     let disabled = pair(
-        &frozen,
+        true,
         "controls",
         4.,
         MaterialOptions {

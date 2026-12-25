@@ -1,4 +1,4 @@
-//! An immutable v15 region index and v3 chunk archives. The manifest rename is
+//! An immutable current region index and v3 chunk archives. The manifest rename is
 //! the only commit point. The writer cache is never locked by the tick loop.
 mod dismount;
 mod sequence;
@@ -25,37 +25,14 @@ use std::{
 
 pub(super) const WORLD_VERSION: u32 = 29;
 const INDEX_MAGIC: &[u8; 8] = b"DNGREG01";
-pub(super) const LEGACY_ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
+const CHECKPOINT_ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 const FRONTIER: &str = "frontier";
+
+pub(super) fn archive_directories() -> impl Iterator<Item = &'static str> {
+    CHECKPOINT_ARCHIVES.into_iter().chain([FRONTIER])
+}
+
 type Region = [i32; 2];
-
-/// Pair a downgraded manifest with the actual rkyv layout used in worlds 14–27.
-/// Return the original bytes for tests that also exercise the current version.
-#[cfg(test)]
-pub(super) fn v7_fixture(path: &Path, save: &Save) -> (PathBuf, Vec<u8>) {
-    let ip = archive_path(path, "industry", save.industry_archive.as_ref().unwrap());
-    let bytes = fs::read(&ip).unwrap();
-    let current = industry_data::read(&ip).unwrap();
-    fs::remove_file(&ip).unwrap();
-    industry_data::write_v7_fixture(&ip, current).unwrap();
-    (ip, bytes)
-}
-
-/// Worlds 27 and 28 have the same fifteen manifest slots. Their industrial
-/// payloads differ, so v27 callers must also install the v7 fixture.
-#[cfg(test)]
-pub(super) fn legacy_manifest(path: &Path, version: u32) {
-    assert!(matches!(version, 27 | 28));
-    let current = fs::read(path).unwrap();
-    let mut save: Save = rmp_serde::from_slice(&current[8..]).unwrap();
-    assert!(save.towns.is_some());
-    save.version = version;
-    save.frontier = None;
-    let mut bytes = b"DNG3D001".to_vec();
-    bytes.extend(rmp_serde::to_vec(&save).unwrap());
-    assert_eq!(&bytes[8..10], &[0x9f, version as u8]);
-    fs::write(path, bytes).unwrap();
-}
 
 fn region(column: [i32; 2]) -> Region {
     column.map(|c| c.div_euclid(16))
@@ -169,7 +146,6 @@ impl CachedRegion {
 struct Committed {
     path: PathBuf,
     manifest: Vec<u8>,
-    owns_frontier: bool,
     generation: String,
     seed: u64,
     regions: BTreeMap<Region, CachedRegion>,
@@ -225,7 +201,6 @@ pub(super) fn load(
     generation: &str,
     seed: u64,
     manifest: &[u8],
-    owns_frontier: bool,
 ) -> Result<(RestoredChunks, u64, Checkpoints)> {
     let index = read_index(path, generation)?;
     anyhow::ensure!(index.seed == seed, "region index seed mismatch");
@@ -285,7 +260,6 @@ pub(super) fn load(
     let committed = Committed {
         path: path.into(),
         manifest: manifest.to_vec(),
-        owns_frontier,
         generation: generation.into(),
         seed,
         regions,
@@ -417,11 +391,8 @@ impl Drop for Pending {
 
 impl Committed {
     fn retire_obsolete(&self, current: &Self) {
-        for extension in LEGACY_ARCHIVES {
+        for extension in archive_directories() {
             retire(&archive_path(&self.path, extension, &self.generation));
-        }
-        if self.owns_frontier {
-            retire(&archive_path(&self.path, FRONTIER, &self.generation));
         }
         for (key, old) in &self.regions {
             if current
@@ -456,12 +427,7 @@ impl Checkpoint {
             instances.check(&item.item_id, 1, item.instance)?;
         }
         if let Some(survival) = &self.survival {
-            survival.validate(
-                self.players.players.iter(),
-                self.clock,
-                &mut instances,
-                WORLD_VERSION,
-            )?;
+            survival.validate(self.players.players.iter(), self.clock, &mut instances)?;
         }
         Ok(instances)
     }
@@ -563,7 +529,7 @@ impl Checkpoint {
                 .push(item);
         }
 
-        for extension in LEGACY_ARCHIVES {
+        for extension in CHECKPOINT_ARCHIVES {
             fs::create_dir_all(path.with_extension(extension))?;
         }
         let temp = path.with_extension("tmp");
@@ -679,7 +645,6 @@ impl Checkpoint {
             path: path.clone(),
             generation,
             manifest,
-            owns_frontier: true,
             seed: self.seed,
             regions,
             sequence: self.sequence,
@@ -798,263 +763,6 @@ mod tests {
     }
 
     #[test]
-    fn v15_regional_save_gets_a_fresh_calendar_and_independent_backup() {
-        let dir = directory();
-        let path = dir.path().join("world.bin");
-        let mut world = VoxelWorld::fixture(87);
-        world.tick = 1234;
-        world.ground.items_for_test_mut()[0].item_id = "Field supplies".into();
-        world.save(&path).unwrap();
-        let bytes = fs::read(&path).unwrap();
-        let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        v7_fixture(&path, &saved);
-        // Exact positional MessagePack layout before the two new fields.
-        let mut legacy = b"DNG3D001".to_vec();
-        legacy.extend(
-            rmp_serde::to_vec(&(
-                15u32,
-                saved.size,
-                saved.seed,
-                saved.blocks,
-                saved.containers,
-                saved.player_archive,
-                saved.items,
-                saved.chunk_archive,
-                saved.entity_archive,
-                saved.generated_columns,
-                saved.industry_archive,
-            ))
-            .unwrap(),
-        );
-        fs::write(&path, &legacy).unwrap();
-        let migrated = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
-        assert_eq!(migrated.tick, 1234);
-        assert_eq!(migrated.clock(), WorldClock::default());
-        assert_eq!(migrated.mode(), GameMode::Sandbox);
-        assert_eq!(fs::read(&path).unwrap(), legacy);
-        let old_regions: Vec<_> = fs::read_dir(path.with_extension("chunks"))
-            .unwrap()
-            .map(|entry| {
-                let file = entry.unwrap();
-                (file.file_name(), fs::read(file.path()).unwrap())
-            })
-            .collect();
-        migrated.save(&path).unwrap();
-        generation(&path);
-        for (name, original) in old_regions {
-            let backup = path.with_extension("v15.bak.chunks").join(name);
-            assert_eq!(fs::read(backup).unwrap(), original);
-        }
-        assert_eq!(fs::read(path.with_extension("v15.bak")).unwrap(), legacy);
-        assert_eq!(VoxelWorld::load(&path).unwrap().terrain, world.terrain);
-    }
-
-    // v16–18 end at clock, before survival, towns and frontier existed.
-    fn pre_survival(s: &Save, version: u32) -> Vec<u8> {
-        let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(
-            rmp_serde::to_vec(&(
-                version,
-                s.size,
-                s.seed,
-                &s.blocks,
-                &s.containers,
-                &s.player_archive,
-                &s.items,
-                &s.chunk_archive,
-                &s.entity_archive,
-                &s.generated_columns,
-                &s.industry_archive,
-                s.mode,
-                s.clock,
-            ))
-            .unwrap(),
-        );
-        assert_eq!(bytes[8], 0x9d);
-        bytes
-    }
-
-    #[test]
-    fn v18_survival_preserves_tool_and_clock_and_migrates_to_first_life() {
-        let dir = directory();
-        let path = dir.path().join("world.bin");
-        let mut w = VoxelWorld::fixture(3);
-        w.mode = GameMode::Survival;
-        let (tx, _rx) = mpsc::channel(128);
-        w.register_profile(1, [1; 16], "One".into(), tx.clone())
-            .unwrap();
-        w.players.get_mut(&1).unwrap().character.inventory.slots[1..].fill(None);
-        w.tick();
-        let old = w.players[&1].character.inventory.clone();
-        w.save(&path).unwrap();
-        let save: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
-        v7_fixture(&path, &save);
-        let bytes = pre_survival(&save, 18);
-        fs::write(&path, &bytes).unwrap();
-        let mut loaded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(loaded.clock, w.clock);
-        assert_eq!(fs::read(path.with_extension("v18.bak")).unwrap(), bytes);
-        loaded
-            .register_profile(2, [1; 16], "Two".into(), tx)
-            .unwrap();
-        assert_eq!(loaded.players[&2].character.inventory, old);
-        assert_eq!(loaded.players[&2].character.life, CharacterLife::default());
-        loaded.save(&path).unwrap();
-        generation(&path);
-        VoxelWorld::load(&path).unwrap();
-    }
-
-    #[test]
-    fn v17_migration_preserves_existing_survival_characters_and_ordinary_items() {
-        let dir = directory();
-        let path = dir.path().join("world.bin");
-        let mut world = VoxelWorld::fixture(5);
-        let (tx, _rx) = mpsc::channel(64);
-        world
-            .register_profile(1, [7; 16], "Alice".into(), tx.clone())
-            .unwrap();
-        world.pickup_item(1, 0);
-        let original = world.players[&1].character.inventory.slots.clone();
-        world.save(&path).unwrap();
-        let mut saved: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
-        v7_fixture(&path, &saved);
-        saved.mode = Some(GameMode::Survival);
-        let bytes = pre_survival(&saved, 17);
-        fs::write(&path, &bytes).unwrap();
-        let mut migrated = VoxelWorld::load(&path).unwrap();
-        assert_eq!(fs::read(path.with_extension("v17.bak")).unwrap(), bytes);
-        migrated
-            .register_profile(1, [7; 16], "Alice".into(), tx.clone())
-            .unwrap();
-        assert_eq!(migrated.players[&1].character.inventory.slots, original);
-        migrated
-            .register_profile(2, [8; 16], "Bob".into(), tx)
-            .unwrap();
-        assert_eq!(
-            migrated.players[&2].character.inventory.slots[0]
-                .as_ref()
-                .unwrap()
-                .item_id,
-            CROWBAR
-        );
-        migrated.save(&path).unwrap();
-        generation(&path);
-        VoxelWorld::load(&path).unwrap();
-    }
-
-    #[test]
-    fn v16_migrates_all_item_owners_once_and_keeps_unknown_names_inert() {
-        let dir = directory();
-        let path = dir.path().join("world.bin");
-        let mut w = VoxelWorld::fixture(13);
-        w.mode = GameMode::Survival;
-        w.tick = 100;
-        w.clock.advance_tick();
-        let (tx, _rx) = mpsc::channel(16);
-        w.register_profile(1, [8; 16], "offline".into(), tx.clone())
-            .unwrap();
-        // v16 predated starter tools and provisions.
-        w.players
-            .get_mut(&1)
-            .unwrap()
-            .character
-            .inventory
-            .slots
-            .fill(None);
-        w.players.get_mut(&1).unwrap().character.inventory.slots[35] = Some(InventoryEntry {
-            instance: None,
-            item_id: "管道".into(),
-            quantity: 7,
-        });
-        w.unregister_player(1);
-        let chest = [26, 7, 30];
-        w.containers.get_mut(&chest).unwrap().items = ["石块", "exa:stone", &"x".repeat(128)]
-            .into_iter()
-            .map(|name| InventoryEntry {
-                instance: None,
-                item_id: name.into(),
-                quantity: 999,
-            })
-            .collect();
-        w.ground.items_for_test_mut()[0].item_id = "Field supplies".into();
-        w.save(&path).unwrap();
-        let old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
-        v7_fixture(&path, &old);
-        let bytes = pre_survival(&old, 16);
-        fs::write(&path, &bytes).unwrap();
-        let upgraded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), bytes);
-        assert_eq!(upgraded.saved_players[&[8; 16]].inventory[0].id, PIPE_ITEM);
-        upgraded.save(&path).unwrap();
-        assert_eq!(fs::read(path.with_extension("v16.bak")).unwrap(), bytes);
-        let mut reloaded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(reloaded.mode, w.mode);
-        assert_eq!(reloaded.clock, w.clock);
-        assert_eq!(reloaded.ground.items()[0].item_id, FIELD_SUPPLIES);
-        assert_eq!(reloaded.containers, upgraded.containers);
-        let items = &reloaded.containers[&chest].items;
-        assert_eq!(items[0].item_id, "exa:stone");
-        assert_eq!(items[0].quantity, 999);
-        assert_eq!(items[1].item_id, "legacy:exa:stone");
-        assert_eq!(reloaded.registry.item_block(&items[1].item_id), None);
-        assert_eq!(
-            reloaded.registry.display_name(&items[2].item_id),
-            "x".repeat(128)
-        );
-        reloaded
-            .register_profile(2, [8; 16], "renamed".into(), tx)
-            .unwrap();
-        let pipe = reloaded.players[&2].character.inventory.slots[35]
-            .as_ref()
-            .unwrap();
-        assert_eq!((pipe.item_id.as_str(), pipe.quantity), (PIPE_ITEM, 7));
-    }
-
-    #[test]
-    fn previously_unknown_furniture_names_remain_inert_in_world_24() {
-        let dir = directory();
-        let path = dir.path().join("world3d.bin");
-        let mut w = VoxelWorld::fixture(87);
-        let (tx, _rx) = mpsc::channel(512);
-        w.register_profile(1, [8; 16], "Test".into(), tx).unwrap();
-        let unknown = InventoryEntry {
-            instance: None,
-            item_id: "exa:bed".into(),
-            quantity: ITEM_STACK_LIMIT,
-        };
-        w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(unknown.clone());
-        w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![unknown.clone()];
-        w.ground.items_for_test_mut()[0].item_id = unknown.item_id.clone();
-        w.save(&path).unwrap();
-        let mut bytes = fs::read(&path).unwrap();
-        let mut legacy: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        v7_fixture(&path, &legacy);
-        legacy.version = 24;
-        legacy.frontier = None;
-        legacy.towns = None;
-        bytes.truncate(8);
-        bytes.extend(rmp_serde::to_vec(&legacy).unwrap());
-        fs::write(&path, &bytes).unwrap();
-        let migrated = VoxelWorld::load(&path).unwrap();
-        migrated.save(&path).unwrap();
-        assert_eq!(fs::read(path.with_extension("v24.bak")).unwrap(), bytes);
-        let restored = VoxelWorld::load(&path).unwrap();
-        assert_eq!(restored.ground.items()[0].item_id, unknown.item_id);
-        assert_eq!(
-            restored.saved_players[&[8; 16]].inventory[0].count,
-            ITEM_STACK_LIMIT
-        );
-        assert_eq!(restored.registry.item_block(&unknown.item_id), None);
-        assert_eq!(restored.containers[&[26, 7, 30]].items, [unknown]);
-        assert!(!ItemRegistry::valid_saved_id("exa:furniture/bed_nx"));
-        assert!(!ItemRegistry::valid_saved_id("exa:furniture/unknown"));
-        assert_eq!(
-            restored.registry.item_block("exa:furniture/bed"),
-            Some(FurnitureKind::Bed.block(FurnitureFacing::PosZ))
-        );
-    }
-
-    #[test]
     fn calendar_pauses_with_npcs_and_preserves_fractional_seconds() {
         let dir = directory();
         let path = dir.path().join("world.bin");
@@ -1096,45 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn v14_is_validated_and_backed_up_before_regional_upgrade() {
-        let dir = directory();
-        let path = dir.path().join("world.bin");
-        let w = VoxelWorld::fixture(87);
-        w.save_v14_fixture(&path).unwrap();
-        let bytes = fs::read(&path).unwrap();
-        let old: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        let old_id = old.chunk_archive.unwrap();
-        let ip = archive_path(&path, "industry", &old_id);
-        let facts = fs::read(&ip).unwrap();
-        fs::write(&ip, b"broken").unwrap();
-        assert!(VoxelWorld::load(&path).is_err());
-        assert!(!path.with_extension("v14.bak").exists());
-        assert_eq!(fs::read(&path).unwrap(), bytes);
-        fs::write(&ip, facts).unwrap();
-
-        let migrated = VoxelWorld::load(&path).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), bytes);
-        assert_eq!(fs::read(path.with_extension("v14.bak")).unwrap(), bytes);
-        migrated.save(&path).unwrap();
-        migrated.save(&path).unwrap();
-        assert_ne!(generation(&path), old_id);
-        for extension in LEGACY_ARCHIVES {
-            let backup = dir
-                .path()
-                .join(format!("world.v14.bak.{extension}/{old_id}.rkyv"));
-            assert_eq!(
-                fs::read(backup).unwrap(),
-                fs::read(archive_path(&path, extension, &old_id)).unwrap()
-            );
-        }
-        let restored = VoxelWorld::load(&path).unwrap();
-        assert_eq!(w.terrain, restored.terrain);
-        assert_eq!(w.ground.items(), restored.ground.items());
-        assert_eq!(w.containers, restored.containers);
-        assert_eq!(w.industry.ledger(), restored.industry.ledger());
-    }
-
-    #[test]
     fn negative_regions_reuse_unchanged_files_even_after_reload() {
         let dir = directory();
         let path = dir.path().join("world.bin");
@@ -1153,7 +822,7 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(west, region_path(&path, &second, [-1, 0]));
         assert_eq!(east, region_path(&path, &second, [0, 0]));
-        for extension in LEGACY_ARCHIVES.into_iter().chain([FRONTIER]) {
+        for extension in archive_directories() {
             assert!(!archive_path(&path, extension, &first).exists());
         }
 

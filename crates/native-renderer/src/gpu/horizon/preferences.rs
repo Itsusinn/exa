@@ -30,7 +30,7 @@ impl Monitor {
         Ok(())
     }
 
-    fn draw(&mut self, t: &mut Trial, start: &Startup, age: u32) -> Result<()> {
+    fn draw(&mut self, t: &mut Trial, age: u32) -> Result<()> {
         let settings = &self.settings;
         let enabled = settings.quality().gi;
         let r = &mut t.renderer;
@@ -40,7 +40,6 @@ impl Monitor {
             &t.game,
             Options {
                 settings,
-                features: &start.features,
                 focused: true,
                 menu_visible: false,
                 gi_ready: ready,
@@ -48,7 +47,7 @@ impl Monitor {
             1. / 60.,
             None,
         );
-        ensure!(optics.is_some() == start.features.v7);
+        ensure!(optics.is_some());
         if let Some(projection) = &optics {
             let a = projection
                 .atmosphere
@@ -56,10 +55,10 @@ impl Monitor {
             ensure!(a.fog_length == 38. && (ready || a.bounce_energy == [0.; 2]));
         }
         r.set_weather(optics.as_ref());
-        ensure!((r.lighting.water[2] >= 0.) == start.features.v7);
+        ensure!(r.lighting.water[2] >= 0.);
         let camera = t.game.camera().context("Missing survey camera")?;
         let seconds = t.start.elapsed().as_secs_f64();
-        r.set_water_surface(Some(&self.depth), seconds)?;
+        r.set_water_surface(&self.depth, seconds)?;
         let mut enc = r.device.create_command_encoder(&Default::default());
         let (scene, _, _) = r.encode_world(
             &mut enc,
@@ -86,11 +85,7 @@ impl Monitor {
             "Unexpected history {gi:?}"
         );
         ensure!(scene.solid > 0 && scene.photo == scene.solid && scene.shadows.layers == 4);
-        writeln!(
-            t.images,
-            "frame={} v7={} enabled={enabled} {gi:?}",
-            t.index, start.features.v7
-        )?;
+        writeln!(t.images, "frame={} enabled={enabled} {gi:?}", t.index)?;
         Ok(())
     }
 
@@ -103,7 +98,7 @@ impl Monitor {
         t.login()?;
         t.command("/fly on")?;
         t.wait("flight", 20, |g, r| g.frame().world.flying && guard(r))?;
-        self.draw(t, start, 1)?;
+        self.draw(t, 1)?;
         let source = t
             .game
             .frame()
@@ -121,32 +116,27 @@ impl Monitor {
         ensure!(!cut.destination_ready() && !t.renderer.indirect_ready(&t.game));
         self.change(t, false)?;
         t.wait("remain-off", 60, |_, r| guard(r))?;
-        self.draw(t, start, 0)?;
+        self.draw(t, 0)?;
 
-        for v7 in [true, false] {
-            let mut setup = start.clone();
-            setup.features.v7 = v7;
-            setup.features.v9 = v7;
-            self.change(t, true)?;
-            t.step("start-fill", 0.)?;
-            self.draw(t, &setup, 1)?;
-            self.change(t, false)?;
-            for _ in 0..40 {
-                t.step("canceled", 0.)?;
-                self.draw(t, &setup, 0)?;
-            }
+        self.change(t, true)?;
+        t.step("start-fill", 0.)?;
+        self.draw(t, 1)?;
+        self.change(t, false)?;
+        for _ in 0..40 {
+            t.step("canceled", 0.)?;
+            self.draw(t, 0)?;
         }
 
         self.change(t, true)?;
         t.step("restart", 0.)?;
-        self.draw(t, start, 1)?;
+        self.draw(t, 1)?;
         thread::sleep(Duration::from_millis(620));
         t.command("/tp -191.5 69 0.5")?;
         t.wait("vertical", 10, |g, _| {
             at(g.frame().world.body.position, [-191.5, 69., 0.5])
         })?;
         ensure!(t.renderer.indirect_ready(&t.game));
-        self.draw(t, start, 1)?;
+        self.draw(t, 1)?;
         ensure!(matches!(&t.renderer.water, Surface::Optical(view,_) if view == &self.depth));
         t.stop(false)?;
         ensure!(!t.renderer.indirect_ready(&t.game));
@@ -158,7 +148,6 @@ impl Monitor {
             &t.game,
             Options {
                 settings: &self.settings,
-                features: &start.features,
                 focused: true,
                 menu_visible: true,
                 gi_ready: false,
@@ -174,7 +163,7 @@ impl Monitor {
             guard(r) && g.frame().frontier_source.is_some_and(|next| next != source)
         })?;
         let previous = std::mem::replace(&mut self.depth, diffuse::target(&t.renderer, DEPTH));
-        self.draw(t, start, 1)?;
+        self.draw(t, 1)?;
         ensure!(t.renderer.water.binding(&previous).is_err());
         ensure!(t.renderer.water.binding(&self.depth)?.is_some());
         eprintln!("Lighting cancellation and depth replacement verified");
@@ -189,7 +178,7 @@ fn cancel_indirect_in_flight() -> Result<()> {
         let mut monitor = Monitor {
             settings: Settings::default(),
             weather: Driver::default(),
-            actors: Actors::new(true, true),
+            actors: Actors::default(),
             color: diffuse::target(&t.renderer, probe::COLOR),
             depth: diffuse::target(&t.renderer, DEPTH),
         };

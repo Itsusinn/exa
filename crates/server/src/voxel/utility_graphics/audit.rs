@@ -348,7 +348,7 @@ fn position(text: &str) -> Result<[f32; 3]> {
     let xyz = text
         .strip_prefix('(')
         .and_then(|s| s.strip_suffix(')'))
-        .context("expected Godot Vector3")?;
+        .context("expected three coordinates")?;
     let v = xyz
         .split(',')
         .map(|s| s.trim().parse::<f32>())
@@ -949,21 +949,6 @@ fn balance(w: &VoxelWorld, l: &ExchangeLedger, last: &Observation, closed: u64) 
     close(l.pump_work_j, transferred * 50., 1e-6)?;
     let margin = pump_margin(expected.pump_mj, l.pump_work_j, steps - closed)?;
     println!("{l:#?}\nvalid_for=true; intake={steps}x10 L, pumped={transferred} L, margin={margin} mJ (<{}), total={energy} J; dn={dn:e} mol, de={de:e} J",steps-closed);
-    Ok(())
-}
-
-#[test]
-fn stopped_reader_rejects_legacy_before_world_load_or_backup() -> Result<()> {
-    let temp = tempfile::tempdir_in(root()?)?;
-    let run = temp.path().join("checkpoint");
-    create(&run)?;
-    let save = run.join("survival");
-    let path = save.join("world3d.bin");
-    regions::legacy_manifest(&path, 28);
-    let bytes = fs::read(&path)?;
-    let err = load(&save).err().context("accepted a legacy station")?;
-    ensure!(err.to_string().contains("expected stopped world v29"));
-    ensure!(fs::read(&path)? == bytes && !path.with_extension("v28.bak").try_exists()?);
     Ok(())
 }
 

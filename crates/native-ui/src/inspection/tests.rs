@@ -65,7 +65,6 @@ impl<T: Clone + PartialEq> Inspection<T> {
             panel: None,
             extra: Some(extra),
             sound: true,
-            v5: true,
             drawn: None,
         }
     }
@@ -202,7 +201,6 @@ struct Driver {
     fixture: Option<Equipment>,
     size: egui::Vec2,
     time: f64,
-    v5: bool,
     labels: String,
     complete: Vec<String>,
 }
@@ -253,7 +251,6 @@ impl Driver {
             fixture: (!online).then(|| device(Kind::Generator)),
             size: vec2(1100., 850.),
             time: 0.,
-            v5: true,
             labels: String::new(),
             complete: Vec::new(),
         }
@@ -276,7 +273,7 @@ impl Driver {
                 revision: d.revision,
                 scope: frame.scope,
             };
-            let mut pass = self.page.begin_fixture(
+            self.page.begin_fixture(
                 &mut raw,
                 Supplement {
                     target,
@@ -288,11 +285,9 @@ impl Driver {
                         },
                     ],
                 },
-            );
-            pass.v5 = self.v5;
-            pass
+            )
         } else {
-            self.page.begin(&self.game, &mut raw, true, self.v5)
+            self.page.begin(&self.game, &mut raw, true)
         };
         assert!(!raw.events.iter().any(|e| matches!(
             e,
@@ -510,21 +505,20 @@ fn stale_press_scope_and_blur() {
         events: pointer(pos, false),
         ..Default::default()
     };
-    let out = d.page.begin(&d.game, &mut raw, true, true).finish(&d.ctx);
+    let out = d.page.begin(&d.game, &mut raw, true).finish(&d.ctx);
     assert_eq!(out.error, Some(CommandError::Unavailable));
     assert_eq!(raw.events, [Event::PointerGone]);
     assert!(out.request.is_none());
 }
 
 #[test]
-fn diagrams_and_fallback_for_every_device() {
+fn diagrams_for_every_device() {
     let mut d = Driver::new(false);
     for kind in Kind::ALL {
         d.fixture = Some(device(kind));
-        for v5 in [true, false] {
-            d.v5 = v5;
+        {
             d.idle();
-            assert_eq!(d.page.controls.hits.len(), 1 + usize::from(v5));
+            assert_eq!(d.page.controls.hits.len(), 2);
         }
     }
 }
@@ -552,8 +546,7 @@ fn live_channels_are_independent_and_pause_clears_both_views() {
         }),
     });
     d.fixture = Some(exchanger);
-    for v5 in [true, false] {
-        d.v5 = v5;
+    {
         for status in ["idle", "暂停：仪表故障"] {
             d.fixture.as_mut().unwrap().reading.as_mut().unwrap().status = status.into();
             d.idle();
@@ -678,7 +671,6 @@ fn editing_owns_text_and_tab_returns_to_buttons() {
             panel: None,
             extra: None,
             sound: true,
-            v5: true,
             drawn: Some(draw),
         }
         .finish(&ctx)

@@ -37,7 +37,6 @@ fn linear(byte: u8) -> f32 {
 fn factor(distance: f32, mode: Horizon) -> f32 {
     let (start, gain, curve) = match mode {
         Horizon::Layered => (52., 0.68, 0.58),
-        Horizon::Standard => (320., 1., 2.),
         Horizon::Clear => return 0.,
     };
     let x = ((distance - start) / (1950. - start)).clamp(0., 1.);
@@ -134,14 +133,12 @@ pub(super) fn verify(
 
 #[test]
 fn radial_reference_preserves_the_foreground_and_caps_at_the_horizon() {
-    for (mode, clear, cap) in [(Horizon::Standard, 320., 1.), (Horizon::Layered, 52., 0.68)] {
-        assert_eq!(factor(clear, mode), 0.);
-        let middle = factor(1000., mode);
-        assert!(middle > 0. && middle < cap);
-        assert_eq!(factor(1950., mode), cap);
-        assert_eq!(factor(4096., mode), cap);
-    }
-    assert!(factor(1000., Horizon::Layered) > factor(1000., Horizon::Standard));
+    let (mode, clear, cap) = (Horizon::Layered, 52., 0.68);
+    assert_eq!(factor(clear, mode), 0.);
+    let middle = factor(1000., mode);
+    assert!(middle > 0. && middle < cap);
+    assert_eq!(factor(1950., mode), cap);
+    assert_eq!(factor(4096., mode), cap);
     assert_eq!(factor(4096., Horizon::Clear), 0.);
 }
 

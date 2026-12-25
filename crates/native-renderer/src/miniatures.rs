@@ -22,7 +22,6 @@ use geometry::Mesh;
 pub enum Key {
     Item(&'static str),
     Unknown,
-    Legacy,
     Remains,
 }
 
@@ -33,9 +32,6 @@ pub struct Vertex {
     pub normal: [f32; 3],
     /// Opaque sRGB. Decode once before lighting.
     pub srgb: [f32; 3],
-    /// Only legacy drop crates use voxel material UVs and pattern IDs.
-    pub uv: [f32; 2],
-    pub pattern: u32,
 }
 
 impl Vertex {
@@ -140,26 +136,17 @@ impl Model {
         Mat4::from_translation(position.into()) * self.ground_local(seconds)
     }
 
-    /// Static wrist-relative assembly. The detailed flag corresponds to V11. Held items neither bob nor cast shadows.
-    pub fn wrist(&self, detailed: bool) -> Option<Mat4> {
+    /// Static wrist-relative assembly. Held items neither bob nor cast shadows.
+    pub fn wrist(&self) -> Option<Mat4> {
         use Pose::*;
         let (size, angles, offset) = match self.pose {
             Static => return None,
             Crowbar | Knife | Hammer => {
-                let at = if detailed {
-                    vec3(-0.055, 0.03, 0.015)
-                } else {
-                    Vec3::ZERO
-                };
-                let roll = if detailed { 12. } else { 3. };
+                let at = vec3(-0.055, 0.03, 0.015);
+                let roll = 12.;
                 match self.pose {
-                    Crowbar if detailed => (3.65, vec3(-11., 42., 2.), at),
-                    Crowbar => (3.65, vec3(-17., 34., 5.), at),
-                    Hammer => (
-                        if detailed { 2.65 } else { 2.35 },
-                        vec3(-10., -36., roll),
-                        at,
-                    ),
+                    Crowbar => (3.65, vec3(-11., 42., 2.), at),
+                    Hammer => (2.65, vec3(-10., -36., roll), at),
                     _ => (2.24, vec3(-10., -12., roll), at),
                 }
             }
@@ -169,10 +156,8 @@ impl Model {
                     Supply => (1.32, -12.),
                     _ => (1.25, -21.),
                 };
-                let mut at = vec3(0.03, 0.02 - self.bounds.min.y * size, -0.12);
-                if detailed {
-                    at += vec3(0.035, 0.015, 0.09);
-                }
+                let at =
+                    vec3(0.03, 0.02 - self.bounds.min.y * size, -0.12) + vec3(0.035, 0.015, 0.09);
                 (size, Vec3::Y * yaw, at)
             }
         };
@@ -198,48 +183,6 @@ pub fn item(id: &str) -> Option<&'static Model> {
         return None;
     }
     Some(catalog::find(id).unwrap_or_else(|| LazyLock::force(&UNKNOWN)))
-}
-
-/// With V6 off, hide held items and use the shared client's legacy drop crate.
-pub fn ground(id: &str, v6: bool) -> Option<&'static Model> {
-    static LEGACY: LazyLock<Model> = LazyLock::new(|| {
-        let mut source = exa_client::mesh::Mesh::default();
-        exa_client::presentation::append_drop(&mut source, [0.; 3]);
-        let mut m = Mesh::default();
-        for v in source.vertices {
-            m.indices.push(m.vertices.len() as u16);
-            m.vertices.push(Vertex {
-                position: v.position,
-                normal: v.normal,
-                srgb: v.color,
-                uv: v.uv,
-                pattern: v.pattern,
-            });
-        }
-        // Use legacy voxel base values. Sample wood texture separately for pattern 1.
-        Model::build(
-            Key::Legacy,
-            m,
-            Material {
-                metallic: 0.,
-                roughness: 0.86,
-            },
-            Pose::Static,
-        )
-    });
-    if v6 {
-        item(id)
-    } else {
-        Some(&LEGACY)
-    }
-}
-
-pub fn held(id: &str, v6: bool) -> Option<&'static Model> {
-    if v6 {
-        item(id)
-    } else {
-        None
-    }
 }
 
 pub struct Label {

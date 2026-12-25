@@ -15,7 +15,7 @@ fn select(r: &mut Run, item: &str) -> Result<()> {
 }
 
 fn hands(r: &mut Run) -> Result<()> {
-    let mut actors = Actors::new(true, true);
+    let mut actors = Actors::default();
     r.look(0., 1.15)?;
     for (item, wear) in [(HAMMER, "38/40"), (KNIFE, "24/24")] {
         select(r, item)?;

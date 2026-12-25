@@ -113,7 +113,7 @@ fn all_kinds_replace_same_id() -> Result<()> {
         assert!(d.valid());
         publish(&mut w, &mut f, &[d])?;
         let mut stats = EquipmentUploads::default();
-        assert!(scene.sync(&f, &lib, true, &mut stats)?);
+        assert!(scene.sync(&f, &lib, &mut stats)?);
         assert_eq!((stats.devices_changed, stats.models_built), (1, 1));
         assert!(scene.models.contains_key(&f.devices()[&1].shape));
     }
@@ -161,7 +161,7 @@ fn preview_wire() -> Preview {
 }
 
 #[test]
-fn v5_switch_rebuilds_body_and_preview() -> Result<()> {
+fn body_and_preview_share_clearance_and_reuse_cached_models() -> Result<()> {
     let lib = Library::load()?;
     let mut f = Facility::default();
     let mut w = world(8);
@@ -170,16 +170,15 @@ fn v5_switch_rebuilds_body_and_preview() -> Result<()> {
     let g = f.overlay().placement.as_ref().unwrap();
     assert_eq!((g.leads.faces, g.leads.clearance), (32, 32));
     let mut scene = Scene::default();
-    let mut counts = Vec::new();
-    for v5 in [true, false, true, false, true] {
+    {
         let mut stats = EquipmentUploads::default();
-        assert!(scene.sync(&f, &lib, v5, &mut stats)?);
+        assert!(scene.sync(&f, &lib, &mut stats)?);
         assert_eq!(stats.models_built, 2);
         assert!(stats.overlay_changed);
-        assert_eq!(scene.labels().any(|(id, _, _)| id == 1), v5);
-        let pump = machinery::build_with_v5(&lib, &f.devices()[&1].shape, v5)?;
-        let cable = machinery::build_with_v5(&lib, &g.shape, v5)?;
-        let expected = fittings::preview_with_v5(&cable, g, v5)?;
+        assert!(scene.labels().any(|(id, _, _)| id == 1));
+        let pump = machinery::build(&lib, &f.devices()[&1].shape)?;
+        let cable = machinery::build(&lib, &g.shape)?;
+        let expected = fittings::preview(&cable, g)?;
         let rows = &scene.preview.batches[&Mesh::Cylinder(12)].rows;
         for p in &expected.parts {
             assert!(rows.iter().any(|r| r[1][..3] == p.offset.to_array()));
@@ -200,25 +199,22 @@ fn v5_switch_rebuilds_body_and_preview() -> Result<()> {
             .filter(|r| r[1][3] != 0.)
             .count();
         assert_eq!(preview, cable.instances.len());
-        counts.push((solid, expected.parts.len()));
-        assert!(!scene.sync(&f, &lib, v5, &mut EquipmentUploads::default())?);
+        assert!(!scene.sync(&f, &lib, &mut EquipmentUploads::default())?);
     }
-    assert!(counts[0].0 > counts[1].0 && counts[0].1 > counts[1].1);
-    assert_eq!(counts[..3], counts[2..]);
     publish(
         &mut w,
         &mut f,
         &[device(1, K::Pump, [4; 3]), preview_wire().device],
     )?;
-    for v5 in [true, false, true] {
-        scene.sync(&f, &lib, v5, &mut EquipmentUploads::default())?;
+    {
+        scene.sync(&f, &lib, &mut EquipmentUploads::default())?;
         let wire = &scene.solid.batches[&Mesh::Cylinder(12)].rows;
         let dynamic: Vec<_> = wire
             .iter()
             .filter(|r| r[1][3] == 0. && r[0][2] == 3.)
             .collect();
-        assert_eq!(dynamic.len(), if v5 { 6 } else { 5 });
-        assert_eq!(dynamic.iter().any(|r| r[1][1] < 0.5), v5);
+        assert_eq!(dynamic.len(), 6);
+        assert!(dynamic.iter().any(|r| r[1][1] < 0.5));
     }
     Ok(())
 }
@@ -257,7 +253,7 @@ fn anchor(d: &Device, port: u8) -> Anchor {
 
 fn flush(scene: &mut Scene, f: &Facility, lib: &Library) -> Result<usize> {
     let mut stats = EquipmentUploads::default();
-    let changed = scene.sync(f, lib, true, &mut stats)?;
+    let changed = scene.sync(f, lib, &mut stats)?;
     let mut writes = 0;
     for b in scene.solid.batches.values_mut() {
         writes += b.dirty.len();
@@ -339,7 +335,7 @@ fn meter_range_tracks_the_camera_and_resets_with_the_device() -> Result<()> {
     let mut scene = Scene::default();
     let mut pump = device(1, K::Pump, [4; 3]);
     publish(&mut w, &mut f, std::slice::from_ref(&pump))?;
-    let model = machinery::build_with_v5(&lib, &f.devices()[&1].shape, true)?;
+    let model = machinery::build(&lib, &f.devices()[&1].shape)?;
     let mount = model.instrument.as_ref().unwrap().position + Vec3::splat(4.);
     let check = |scene: &mut Scene,
                  f: &Facility,
@@ -349,10 +345,7 @@ fn meter_range_tracks_the_camera_and_resets_with_the_device() -> Result<()> {
      -> Result<usize> {
         let mut stats = EquipmentUploads::default();
         let eye = mount + Vec3::X * distance;
-        assert_eq!(
-            scene.sync_at(f, &lib, true, Some(eye), &mut stats)?,
-            changed
-        );
+        assert_eq!(scene.sync_at(f, &lib, Some(eye), &mut stats)?, changed);
         assert_eq!(scene.labels().count(), usize::from(visible));
         let mut parts = 0;
         for batch in scene.solid.batches.values_mut() {
@@ -372,7 +365,7 @@ fn meter_range_tracks_the_camera_and_resets_with_the_device() -> Result<()> {
         assert_eq!(check(&mut scene, &f, d, true, false)?, on);
     }
     let off = check(&mut scene, &f, 15.01, false, true)?;
-    let visual = fittings::device(&model, &f.devices()[&1], true)?;
+    let visual = fittings::device(&model, &f.devices()[&1])?;
     assert_eq!(
         on - off,
         visual
@@ -420,7 +413,7 @@ fn nearby_meter_survives_its_neighbors_batch_removal() -> Result<()> {
     let check = |scene: &mut Scene, f: &Facility, x: f32, expected: &[u64]| -> Result<()> {
         let mut stats = EquipmentUploads::default();
         let eye = Some(Vec3::new(x, 4.5, 4.2));
-        scene.sync_at(f, &lib, true, eye, &mut stats)?;
+        scene.sync_at(f, &lib, eye, &mut stats)?;
         let mut visible: Vec<_> = scene.labels().map(|(id, _, _)| id).collect();
         visible.sort_unstable();
         assert_eq!(visible, expected);
@@ -428,7 +421,7 @@ fn nearby_meter_survives_its_neighbors_batch_removal() -> Result<()> {
         let mut wanted = 0;
         for (&id, instance) in f.devices() {
             let model = &scene.models[&instance.shape];
-            let visual = fittings::device(model, instance, true)?;
+            let visual = fittings::device(model, instance)?;
             wanted += model.instances.len()
                 + visual
                     .parts

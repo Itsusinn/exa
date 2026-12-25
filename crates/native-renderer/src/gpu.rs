@@ -40,7 +40,6 @@ pub const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 #[repr(u8)]
 pub enum Horizon {
     Clear = 0,
-    Standard = 1,
     #[default]
     Layered = 2,
 }
@@ -200,7 +199,7 @@ impl Renderer {
         self.horizon = horizon;
     }
 
-    /// Use the same weather sample as the mixer. Pass the static morning sky when V7 is off.
+    /// Use the same weather sample as the mixer.
     pub fn set_sky(&mut self, sky: exa_native_client::weather::Sky) {
         self.lighting = sky.into();
         self.weather.clear();
@@ -370,7 +369,6 @@ impl Renderer {
         #[cfg(test)]
         let contacts = contacts && !self.omit_contacts;
         let reflections = contacts
-            && (self.lighting.light[3] > 0.5 || self.material.options.v4)
             && (self.material.options.enabled && self.materials_ready()
                 || objects.as_ref().is_some_and(|o| o.industrial));
         #[cfg(test)]
@@ -444,12 +442,6 @@ impl Renderer {
                 draws.photo += usize::from(photo);
             }
             if !s.water.is_empty() {
-                if matches!(self.water, water::Surface::Opaque) {
-                    pass.set_vertex_buffer(0, s.buffer.slice(..));
-                    pass.draw(s.water, 0..1);
-                    draws.water += 1;
-                    continue;
-                }
                 let center = (s.bounds.min + s.bounds.max) * 0.5;
                 water.push((center.distance_squared(p.eye), s.buffer, s.water));
             }
@@ -479,7 +471,7 @@ impl Renderer {
             }
         }
         water.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        if split || refraction.is_some() && !water.is_empty() {
+        if split || !water.is_empty() {
             drop(pass);
             if let Some(m) = ms {
                 m.resolve_depth(encoder, resolved_depth);
@@ -497,12 +489,15 @@ impl Renderer {
                 .draw_particles(&mut pass, &pipes.particles, &mut draws);
         }
         if !water.is_empty() {
-            if let Some(binding) = refraction {
-                pass.set_pipeline(&pipes.optical);
-                pass.set_bind_group(2, binding, &[]);
+            let uncached;
+            let binding = if let Some(binding) = refraction {
+                binding
             } else {
-                pass.set_pipeline(&pipes.water);
-            }
+                uncached = self.water_binding(resolved_depth)?;
+                &uncached
+            };
+            pass.set_pipeline(&pipes.optical);
+            pass.set_bind_group(2, binding, &[]);
         }
         for (_, buffer, range) in water {
             pass.set_vertex_buffer(0, buffer.slice(..));

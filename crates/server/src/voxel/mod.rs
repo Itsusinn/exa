@@ -37,14 +37,15 @@ mod recovery;
 mod regions;
 mod resident_tick;
 mod subsystems;
+#[cfg(test)]
+mod test_fixture;
 mod tick;
+mod versions;
 pub use ground::GroundFrame;
 pub use persistence::lock_world;
 pub(crate) use persistence::ProfileRejection;
 pub use regions::Checkpoint;
 pub use terrain::InsufficientSpawnLand;
-#[cfg(test)]
-mod legacy_fixture;
 mod live;
 #[cfg(test)]
 mod loot_tests;
@@ -281,7 +282,7 @@ impl VoxelWorld {
     }
     #[cfg(test)]
     fn fixture(seed: u64) -> Self {
-        Self::with_map(seed, legacy_fixture::generate(seed)).unwrap()
+        Self::with_map(seed, test_fixture::generate(seed)).unwrap()
     }
     fn with_map(seed: u64, terrain: Grid) -> Result<Self> {
         Self::with_towns(seed, terrain, None)
@@ -295,13 +296,11 @@ impl VoxelWorld {
         let columns = terrain.columns();
         let towns = match archive {
             Some(saved) => terrain::towns::Towns::restore(seed, columns, saved)?,
-            // Empty for a new world. In v1–24 every restored column predates towns.
             None => terrain::towns::Towns::new(seed, columns)?,
         };
         let spawn_sites = terrain::spawn_sites(&terrain);
         let containers = containers::empty_containers(&terrain);
-        // Legacy saves without entity archives retain their original actors.
-        // New worlds replace these positions with safe natural surfaces above.
+        // Fixed test maps retain their initial actors. New worlds replace these positions with safe natural surfaces above.
         let mut npcs = npcs::Npcs::default();
         for (i, p) in [[31.5, 7.0, 21.5], [41.5, 7.0, 27.5], [19.5, 7.0, 42.5]]
             .into_iter()
@@ -514,7 +513,7 @@ impl VoxelWorld {
         let bytes = std::fs::read(path).context("read 3D world")?;
         anyhow::ensure!(
             bytes.starts_with(b"DNG3D001"),
-            "not a 3D save; legacy 2D saves are preserved and require explicit migration. Use a new EXA_SAVE_PATH"
+            "not a 3D save; 2D saves are preserved and cannot be loaded here. Use a new EXA_SAVE_PATH"
         );
         let mut cursor = std::io::Cursor::new(&bytes[8..]);
         let saved: Save = rmp_serde::from_read(&mut cursor).context("decode 3D world")?;
@@ -523,266 +522,87 @@ impl VoxelWorld {
             "trailing world manifest data"
         );
         anyhow::ensure!(
-            matches!(saved.version, 1..=regions::WORLD_VERSION)
-                && saved.size
-                    == if saved.version >= 7 {
-                        [0, WORLD_HEIGHT, 0]
-                    } else if saved.version == 6 {
-                        [0, 32, 0]
-                    } else {
-                        WORLD_SIZE
-                    },
-            "unsupported 3D save version/dimensions"
+            saved.size == [0, WORLD_HEIGHT, 0],
+            "unsupported 3D save dimensions"
         );
         anyhow::ensure!(
-            saved.version >= 5 || saved.entity_archive.is_none(),
-            "unexpected entity reference in legacy world"
+            saved.entity_archive.is_some() && saved.industry_archive.is_some(),
+            "missing entity or industry checkpoint"
         );
+        let mode = saved.mode.context("missing world mode")?;
+        let clock = saved.clock.context("missing world calendar")?;
         anyhow::ensure!(
-            saved.version >= 8 || saved.industry_archive.is_none(),
-            "unexpected industry reference in legacy world"
-        );
-        let (mode, clock) = match (saved.version, saved.mode, saved.clock) {
-            (1..=15, None, None) => (GameMode::Sandbox, WorldClock::default()),
-            (16..=regions::WORLD_VERSION, Some(mode), Some(clock)) => (mode, clock),
-            _ => anyhow::bail!("missing or unexpected world mode/calendar"),
-        };
-        anyhow::ensure!(
-            saved.survival.is_some() == (saved.version >= 19 && mode == GameMode::Survival),
+            saved.survival.is_some() == (mode == GameMode::Survival),
             "missing or unexpected survival state"
         );
+        anyhow::ensure!(saved.towns.is_some(), "missing or unexpected town archive");
+        let reference = saved.frontier.context("missing frontier reference")?;
         anyhow::ensure!(
-            saved.towns.is_some() == (saved.version >= 25)
-                && saved.towns.as_ref().is_some_and(|t| t.roads.is_some()) == (saved.version >= 26),
-            "missing or unexpected town archive"
+            saved.blocks.is_empty() && saved.containers.is_empty() && saved.items.is_none(),
+            "flat data in chunk-based world"
+        );
+        let generation = saved.chunk_archive.context("missing chunk checkpoint")?;
+        anyhow::ensure!(
+            saved.player_archive.as_ref() == Some(&generation)
+                && saved.entity_archive.as_ref() == Some(&generation)
+                && saved.industry_archive.as_ref() == Some(&generation),
+            "checkpoint generation mismatch"
+        );
+        let id = uuid::Uuid::parse_str(&generation)?;
+        anyhow::ensure!(
+            id.to_string() == generation && !id.is_nil(),
+            "invalid checkpoint reference"
         );
         anyhow::ensure!(
-            saved.frontier.is_some() == (saved.version >= 29),
-            "missing or unexpected frontier reference"
+            reference.generation == generation,
+            "frontier checkpoint mismatch"
         );
-        if saved.version >= 4 {
-            anyhow::ensure!(
-                saved.blocks.is_empty() && saved.containers.is_empty() && saved.items.is_none(),
-                "flat data in chunk-based world"
-            );
-            let generation = saved.chunk_archive.context("missing chunk checkpoint")?;
-            anyhow::ensure!(
-                saved.player_archive.as_ref() == Some(&generation),
-                "chunk/player checkpoint mismatch"
-            );
-            let id = uuid::Uuid::parse_str(&generation)?;
-            anyhow::ensure!(
-                id.to_string() == generation && (saved.version < 29 || !id.is_nil()),
-                "invalid chunk checkpoint reference"
-            );
-            let (decoded, tick, checkpoints) = if saved.version >= 15 {
-                if let Some(reference) = &saved.frontier {
-                    anyhow::ensure!(
-                        reference.generation == generation,
-                        "frontier checkpoint mismatch"
-                    );
-                }
-                regions::load(
-                    path,
-                    &generation,
-                    saved.seed,
-                    &bytes,
-                    saved.frontier.is_some(),
-                )?
-            } else {
-                let archive = crate::chunk_data::read(
-                    &path
-                        .with_extension("chunks")
-                        .join(format!("{generation}.rkyv")),
-                )?;
-                anyhow::ensure!(
-                    archive.generation == generation && archive.seed == saved.seed,
-                    "chunk checkpoint identity mismatch"
-                );
-                anyhow::ensure!(
-                    archive.data_version
-                        == if saved.version >= 7 {
-                            3
-                        } else if saved.version == 6 {
-                            2
-                        } else {
-                            1
-                        },
-                    "world/chunk version mismatch"
-                );
-                (
-                    archive.restore()?,
-                    archive.last_update,
-                    regions::Checkpoints::default(),
-                )
-            };
-            if saved.version >= 6 {
-                let columns = saved
-                    .generated_columns
-                    .context("missing generated column manifest")?;
-                anyhow::ensure!(
-                    columns.len() == decoded.terrain.columns().len()
-                        && columns.into_iter().collect::<BTreeSet<_>>()
-                            == decoded.terrain.columns(),
-                    "missing or unexpected generated columns"
-                );
-            }
-            let mut world = Self::with_towns(saved.seed, decoded.terrain, saved.towns)?;
-            world.restore_containers(decoded.containers)?;
-            world.load_player_checkpoint(path, generation.clone(), decoded.items)?;
-            anyhow::ensure!(
-                clock.elapsed_ticks() <= tick,
-                "world calendar exceeds simulation tick"
-            );
-            world.clock = clock;
-            world.mode = mode;
-            world.tick = tick;
-            world.checkpoints = checkpoints;
-            if saved.version >= 5 {
-                anyhow::ensure!(
-                    saved.entity_archive.as_ref() == Some(&generation),
-                    "entity checkpoint mismatch"
-                );
-                world.load_entity_checkpoint(path, &generation)?;
-            }
-            if saved.version >= 8 {
-                anyhow::ensure!(
-                    saved.industry_archive.as_ref() == Some(&generation),
-                    "industry checkpoint mismatch"
-                );
-                world.load_industry_checkpoint(path, &generation, saved.version)?;
-            }
-            world.restore_survival(saved.version, saved.survival)?;
-            world.restore_item_ids(saved.version)?;
-            if let Some(reference) = saved.frontier {
-                world.load_frontier_checkpoint(path, reference)?;
-            } else {
-                world.restore_legacy_frontier(saved.version)?;
-                containers::backup_version(path, &bytes, saved.version)?;
-            }
-            return Ok(world);
-        }
+        let (decoded, tick, checkpoints) = regions::load(path, &generation, saved.seed, &bytes)?;
+        let columns = saved
+            .generated_columns
+            .context("missing generated column manifest")?;
         anyhow::ensure!(
-            saved.chunk_archive.is_none(),
-            "unexpected chunk reference in legacy world"
+            columns.len() == decoded.terrain.columns().len()
+                && columns.into_iter().collect::<BTreeSet<_>>() == decoded.terrain.columns(),
+            "missing or unexpected generated columns"
         );
+        let mut world = Self::with_towns(saved.seed, decoded.terrain, saved.towns)?;
+        world.restore_containers(decoded.containers)?;
+        world.load_player_checkpoint(path, generation.clone(), decoded.items)?;
         anyhow::ensure!(
-            saved.blocks.len() == (64 * 32 * 64)
-                && saved
-                    .blocks
-                    .iter()
-                    .all(|b| *b <= if saved.version == 1 { PLANK } else { CHEST }),
-            "invalid voxel data"
+            clock.elapsed_ticks() <= tick,
+            "world calendar exceeds simulation tick"
         );
-        let mut world = Self::with_map(saved.seed, Grid::from_legacy(&saved.blocks))?;
-        if saved.version == 1 {
-            anyhow::ensure!(
-                saved.containers.is_empty(),
-                "v1 save contains unexpected container data"
-            );
-            world.add_migration_chest()?;
-        } else {
-            world.restore_containers(saved.containers)?;
-        }
-        if saved.version == 3 {
-            world.load_player_checkpoint(
-                path,
-                saved.player_archive.context("missing player checkpoint")?,
-                saved.items.context("missing saved ground items")?,
-            )?;
-        } else {
-            anyhow::ensure!(
-                saved.player_archive.is_none() && saved.items.is_none(),
-                "unexpected player data in legacy world"
-            );
-        }
-        world.restore_item_ids(saved.version)?;
-        world.restore_legacy_frontier(saved.version)?;
-        containers::backup_version(path, &bytes, saved.version)?;
+        world.clock = clock;
+        world.mode = mode;
+        world.tick = tick;
+        world.checkpoints = checkpoints;
+        world.load_entity_checkpoint(path, &generation)?;
+        world.load_industry_checkpoint(path, &generation)?;
+        world.restore_survival(saved.survival)?;
+        world.restore_item_ids()?;
+        world.load_frontier_checkpoint(path, reference)?;
         Ok(world)
-    }
-    #[cfg(test)]
-    fn save_v14_fixture(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        let player_archive = self.write_player_checkpoint(path)?;
-        let mut items = self.ground.items().to_vec();
-        for item in &mut items {
-            if item.item_id == FIELD_SUPPLIES {
-                item.item_id = "Field supplies".into();
-            }
-        }
-        let chunks = crate::chunk_data::ChunkArchive::capture(
-            &self.terrain,
-            &self.containers,
-            &items,
-            self.world_seed,
-            player_archive.clone(),
-            self.tick,
-        )?;
-        let folder = path.with_extension("chunks");
-        std::fs::create_dir_all(&folder)?;
-        crate::chunk_data::write_new(&folder.join(format!("{player_archive}.rkyv")), &chunks)?;
-        self.write_entity_checkpoint(path, &player_archive)?;
-        self.write_industry_checkpoint(path, &player_archive)?;
-        let saved = Save {
-            version: 14,
-            frontier: None,
-            towns: None,
-            survival: None,
-            mode: None,
-            clock: None,
-            size: [0, WORLD_HEIGHT, 0],
-            generated_columns: Some(self.terrain.columns().into_iter().collect()),
-            seed: self.world_seed,
-            blocks: vec![],
-            containers: vec![],
-            chunk_archive: Some(player_archive.clone()),
-            entity_archive: Some(player_archive.clone()),
-            industry_archive: Some(player_archive.clone()),
-            player_archive: Some(player_archive),
-            items: None,
-        };
-        let mut data = b"DNG3D001".to_vec();
-        data.extend(saved.pre_calendar_fixture());
-        std::fs::write(path, data)?;
-        Ok(())
     }
 }
 #[derive(Serialize, Deserialize)]
 struct Save {
+    #[serde(deserialize_with = "versions::world")]
     version: u32,
     size: [i32; 3],
     seed: u64,
     blocks: Vec<u8>,
-    #[serde(default)]
     containers: Vec<ContainerSnapshot>,
-    #[serde(default)]
     player_archive: Option<String>,
-    #[serde(default)]
     items: Option<Vec<GroundItem3d>>,
-    #[serde(default)]
     chunk_archive: Option<String>,
-    #[serde(default)]
     entity_archive: Option<String>,
-    #[serde(default)]
     generated_columns: Option<Vec<[i32; 2]>>,
-    #[serde(default)]
     industry_archive: Option<String>,
-    #[serde(default)]
     mode: Option<GameMode>,
-    #[serde(default)]
     clock: Option<WorldClock>,
-    #[serde(default)]
     survival: Option<survival::SurvivalArchive>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     towns: Option<terrain::towns::Archive>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "frontier_reference"
-    )]
     frontier: Option<FrontierReference>,
 }
 
@@ -791,53 +611,6 @@ struct Save {
 struct FrontierReference {
     generation: String,
     counts: crate::frontier_data::Counts,
-}
-
-#[cfg(test)]
-impl Save {
-    // Exact outer layouts for fixtures derived from the flat and v14 worlds.
-    // v3–5 and v15 already have independent tuple fixtures.
-    fn pre_calendar_fixture(&self) -> Vec<u8> {
-        let s = self;
-        match s.version {
-            1 => rmp_serde::to_vec(&(s.version, s.size, s.seed, &s.blocks)),
-            2 => rmp_serde::to_vec(&(s.version, s.size, s.seed, &s.blocks, &s.containers)),
-            6 | 7 => rmp_serde::to_vec(&(
-                s.version,
-                s.size,
-                s.seed,
-                &s.blocks,
-                &s.containers,
-                &s.player_archive,
-                &s.items,
-                &s.chunk_archive,
-                &s.entity_archive,
-                &s.generated_columns,
-            )),
-            8..=14 => rmp_serde::to_vec(&(
-                s.version,
-                s.size,
-                s.seed,
-                &s.blocks,
-                &s.containers,
-                &s.player_archive,
-                &s.items,
-                &s.chunk_archive,
-                &s.entity_archive,
-                &s.generated_columns,
-                &s.industry_archive,
-            )),
-            _ => panic!("unsupported pre-calendar fixture"),
-        }
-        .unwrap()
-    }
-}
-
-// A legacy record ends before this slot. Explicit nil is not a reference.
-fn frontier_reference<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<FrontierReference>, D::Error> {
-    FrontierReference::deserialize(d).map(Some)
 }
 
 #[cfg(test)]

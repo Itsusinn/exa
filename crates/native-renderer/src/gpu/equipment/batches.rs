@@ -110,7 +110,7 @@ impl Meter {
 
 #[derive(Default)]
 pub(super) struct Scene {
-    installed: Option<(Revision, bool)>,
+    installed: Option<Revision>,
     pub(super) models: HashMap<Shape, Arc<Model>>,
     active: HashMap<u64, Arc<Model>>,
     ghosts: Vec<Arc<Model>>,
@@ -144,13 +144,7 @@ fn part(at: Vec3, p: fittings::Part) -> Entry {
     (p.mesh, row)
 }
 
-fn body(
-    lib: &Library,
-    model: &Model,
-    at: Vec3,
-    v5: bool,
-    valid: Option<bool>,
-) -> Result<Vec<Entry>> {
+fn body(lib: &Library, model: &Model, at: Vec3, valid: Option<bool>) -> Result<Vec<Entry>> {
     model
         .instances
         .iter()
@@ -170,26 +164,13 @@ fn body(
             }
             let mut r = transform(at, i.offset, i.basis, i.normal_matrix, color);
             // Only the six original surfaces receive textures. Keep exported parameters for porcelain and others.
-            r[1][3] = match (s.name, v5) {
-                ("Brushed_stainless" | "Brushed stainless", true) => 1.,
-                ("Safety_brass" | "Safety brass", true) => 2.,
-                ("Cast_graphite" | "Cast graphite", true) => 3.,
-                (
-                    "Brushed_stainless" | "Brushed stainless" | "Safety_brass" | "Safety brass",
-                    false,
-                ) => 5.,
-                (
-                    "Cast_graphite" | "Cast graphite" | "Cool_process" | "Cool process"
-                    | "Warm_process" | "Warm process" | "Marine_enamel" | "Marine enamel",
-                    _,
-                ) => {
-                    if v5 {
-                        4.
-                    } else {
-                        6.
-                    }
-                }
-                _ => 7.,
+            r[1][3] = match s.name {
+                "Brushed_stainless" | "Brushed stainless" => 1.,
+                "Safety_brass" | "Safety brass" => 2.,
+                "Cast_graphite" | "Cast graphite" => 3.,
+                "Cool_process" | "Cool process" | "Warm_process" | "Warm process"
+                | "Marine_enamel" | "Marine enamel" => 4.,
+                _ => 5.,
             };
             r[2][3] = s.metallic;
             r[3][3] = s.roughness;
@@ -205,13 +186,12 @@ impl Scene {
         &mut self,
         lib: &Library,
         shape: &Shape,
-        v5: bool,
         stats: &mut EquipmentUploads,
     ) -> Result<Arc<Model>> {
         if let Some(m) = self.models.get(shape) {
             return Ok(m.clone());
         }
-        let m = Arc::new(machinery::build_with_v5(lib, shape, v5)?);
+        let m = Arc::new(machinery::build(lib, shape)?);
         stats.models_built += 1;
         self.models.insert(shape.clone(), m.clone());
         Ok(m)
@@ -246,21 +226,19 @@ impl Scene {
         &mut self,
         f: &Facility,
         lib: &Library,
-        v5: bool,
         stats: &mut EquipmentUploads,
     ) -> Result<bool> {
-        self.sync_at(f, lib, v5, None, stats)
+        self.sync_at(f, lib, None, stats)
     }
 
     pub fn sync_at(
         &mut self,
         f: &Facility,
         lib: &Library,
-        v5: bool,
         eye: Option<Vec3>,
         stats: &mut EquipmentUploads,
     ) -> Result<bool> {
-        match self.apply(f, lib, v5, eye, stats) {
+        match self.apply(f, lib, eye, stats) {
             Ok(updated) => {
                 let moved = self.move_eye(eye);
                 if updated || moved {
@@ -279,18 +257,12 @@ impl Scene {
         &mut self,
         f: &Facility,
         lib: &Library,
-        v5: bool,
         eye: Option<Vec3>,
         stats: &mut EquipmentUploads,
     ) -> Result<bool> {
         stats.devices = f.devices().len();
         ensure!(stats.devices <= MAX_EQUIPMENT, "too many devices");
-        // Update details, meters and preview cables together for each Shape.
-        if self.installed.is_some_and(|(_, old)| old != v5) {
-            *self = Self::default();
-        }
-        let ticket = self.installed.map(|t| t.0);
-        let changes = f.changes(ticket);
+        let changes = f.changes(self.installed);
         stats.overlay_changed = changes.replace_overlay;
         let mut updates = Vec::new();
         match changes.devices {
@@ -325,15 +297,15 @@ impl Scene {
                 .context("device patch missing instance")?;
             let at = origin(i.origin);
             if rebuild {
-                let m = self.model(lib, &i.shape, v5, stats)?;
-                self.solid.set((id, None), &body(lib, &m, at, v5, None)?);
+                let m = self.model(lib, &i.shape, stats)?;
+                self.solid.set((id, None), &body(lib, &m, at, None)?);
                 self.active.insert(id, m);
             }
             let m = self
                 .active
                 .get(&id)
                 .context("device patch missing original model")?;
-            let visual = fittings::device(m, i, v5)?;
+            let visual = fittings::device(m, i)?;
             for group in [Group::Arrow, Group::Wire] {
                 let rows: Vec<_> = visual
                     .parts
@@ -373,30 +345,24 @@ impl Scene {
             }
         }
         if changes.replace_overlay {
-            self.overlay(f.overlay(), lib, v5, stats)?;
+            self.overlay(f.overlay(), lib, stats)?;
         }
         self.models.retain(|_, m| Arc::strong_count(m) > 1);
-        self.installed = Some((f.revision(), v5));
+        self.installed = Some(f.revision());
         Ok(true)
     }
 
-    fn overlay(
-        &mut self,
-        o: &Overlay,
-        lib: &Library,
-        v5: bool,
-        stats: &mut EquipmentUploads,
-    ) -> Result<()> {
+    fn overlay(&mut self, o: &Overlay, lib: &Library, stats: &mut EquipmentUploads) -> Result<()> {
         let mut rows = Vec::new();
         self.ghosts.clear();
         if let Some(g) = &o.placement {
-            let m = self.model(lib, &g.shape, v5, stats)?;
+            let m = self.model(lib, &g.shape, stats)?;
             let at = origin(g.origin);
-            rows.extend(body(lib, &m, at, v5, Some(g.blocked.is_none()))?);
+            rows.extend(body(lib, &m, at, Some(g.blocked.is_none()))?);
             let size = (m.bounds.max - Vec3::splat(1e-5)).ceil().max(Vec3::ONE);
             guides::guides(&mut rows, at, &g.shape, Some(size), g.blocked.is_none());
             rows.extend(
-                fittings::preview_with_v5(&m, g, v5)?
+                fittings::preview(&m, g)?
                     .parts
                     .into_iter()
                     .map(|p| part(at, p)),
@@ -406,8 +372,8 @@ impl Scene {
         if let Some(t) = &o.route {
             ensure!(t.segments.len() <= 32, "pipe preview too large");
             for s in &t.segments {
-                let m = self.model(lib, &s.shape, v5, stats)?;
-                rows.extend(body(lib, &m, origin(s.origin), v5, Some(t.valid))?);
+                let m = self.model(lib, &s.shape, stats)?;
+                rows.extend(body(lib, &m, origin(s.origin), Some(t.valid))?);
                 guides::guides(&mut rows, origin(s.origin), &s.shape, None, t.valid);
                 self.ghosts.push(m);
             }

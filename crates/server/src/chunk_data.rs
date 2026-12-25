@@ -6,8 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use exa_protocol::{
-    ContainerSnapshot, GroundItem3d, InventoryEntry, CHEST, CHUNK_EDGE, CONTAINER_SLOTS,
-    CONTAINER_STACK_LIMIT, WORLD_SIZE,
+    ContainerSnapshot, GroundItem3d, InventoryEntry, CHUNK_EDGE, CONTAINER_SLOTS,
+    CONTAINER_STACK_LIMIT,
 };
 use exa_simulation::grid::Grid;
 use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
@@ -18,6 +18,7 @@ use std::{
 
 pub const DATA_VERSION: u32 = 3;
 const MAGIC: &[u8; 8] = b"DNGCHK01";
+#[cfg(test)]
 const BLOCKS: usize = exa_simulation::palette::CELLS;
 const IDS: [&str; exa_protocol::BLOCK_IDS.len()] = exa_protocol::BLOCK_IDS;
 
@@ -215,27 +216,14 @@ impl ChunkArchive {
 
     pub fn restore(&self) -> Result<RestoredChunks> {
         anyhow::ensure!(
-            matches!(self.data_version, 1..=DATA_VERSION)
-                && self.size
-                    == if self.data_version == 1 {
-                        WORLD_SIZE
-                    } else if self.data_version == 2 {
-                        [0, 32, 0]
-                    } else {
-                        [0, exa_protocol::WORLD_HEIGHT, 0]
-                    }
+            self.data_version == DATA_VERSION
+                && self.size == [0, exa_protocol::WORLD_HEIGHT, 0]
                 && self.last_update <= i64::MAX as u64,
             "unsupported chunk archive metadata"
         );
         anyhow::ensure!(
             uuid::Uuid::parse_str(&self.generation)?.to_string() == self.generation,
             "invalid chunk generation"
-        );
-        let nx = WORLD_SIZE[0] / 16;
-        let nz = WORLD_SIZE[2] / 16;
-        anyhow::ensure!(
-            self.data_version != 1 || self.chunks.len() == (nx * nz) as usize,
-            "missing or excess chunk columns"
         );
         let mut terrain = Grid::unknown();
         let mut columns = HashSet::new();
@@ -249,8 +237,6 @@ impl ChunkArchive {
             );
             anyhow::ensure!(
                 exa_protocol::valid_column([chunk.x_pos, chunk.z_pos])
-                    && (self.data_version != 1
-                        || ((0..nx).contains(&chunk.x_pos) && (0..nz).contains(&chunk.z_pos)))
                     && columns.insert((chunk.x_pos, chunk.z_pos)),
                 "duplicate or invalid chunk position"
             );
@@ -261,15 +247,6 @@ impl ChunkArchive {
             let mut sections = HashSet::new();
             for section in &chunk.sections {
                 anyhow::ensure!(
-                    self.data_version == DATA_VERSION
-                        || section
-                            .block_states
-                            .palette
-                            .iter()
-                            .all(|id| IDS[..=CHEST as usize].contains(&id.as_str())),
-                    "new block state in legacy archive"
-                );
-                anyhow::ensure!(
                     (0..self.size[1] / 16).contains(&section.y) && sections.insert(section.y),
                     "duplicate or invalid section Y"
                 );
@@ -279,14 +256,6 @@ impl ChunkArchive {
                         &section.block_states.restore()?
                     ),
                     "invalid decoded section"
-                );
-            }
-            // Only validated legacy archives gain air above their original ceiling.
-            // Missing sections in a current archive must still fail validation.
-            for y in (self.size[1]..exa_protocol::WORLD_HEIGHT).step_by(16) {
-                terrain.apply_chunk(
-                    [chunk.x_pos * 16, y, chunk.z_pos * 16],
-                    &vec![exa_protocol::AIR; BLOCKS],
                 );
             }
         }
@@ -400,6 +369,7 @@ pub fn read(path: &Path) -> Result<ChunkArchive> {
 mod tests {
     use super::codec::{pack, unpack};
     use super::*;
+    use exa_protocol::CHEST;
 
     fn sample() -> ChunkArchive {
         let mut grid = Grid::empty();
@@ -507,13 +477,10 @@ mod tests {
     fn invalid_or_missing_chunk_data_is_never_filled_with_air() {
         let original = sample();
         let mut bad = original.clone();
-        bad.data_version = 1;
-        bad.size = WORLD_SIZE;
-        for c in &mut bad.chunks {
-            c.data_version = 1;
+        for version in 1..DATA_VERSION {
+            bad.data_version = version;
+            assert!(bad.restore().is_err());
         }
-        bad.chunks.pop();
-        assert!(bad.restore().is_err());
         bad = original.clone();
         bad.chunks[1] = bad.chunks[0].clone();
         assert!(bad.restore().is_err());

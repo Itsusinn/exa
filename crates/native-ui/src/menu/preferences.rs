@@ -5,7 +5,7 @@ use exa_native_client::settings::{Antialiasing, Particles, Preset, Settings, Sha
 use std::ops::RangeInclusive;
 
 impl Navigation {
-    pub fn preferences(&mut self, ui: &mut Ui, settings: &mut Settings, v7: bool) {
+    pub fn preferences(&mut self, ui: &mut Ui, settings: &mut Settings) {
         section(ui, "显示");
         self.choice(
             ui,
@@ -47,18 +47,16 @@ impl Navigation {
                 (Shadow::Ultra, "极高 · 144 米"),
             ],
         );
-        if v7 {
-            self.choice(
-                ui,
-                "雨雪粒子",
-                &mut quality.particles,
-                &[
-                    (Particles::Sparse, "稀疏 · 25%"),
-                    (Particles::Medium, "适中 · 50%"),
-                    (Particles::Full, "完整 · 100%"),
-                ],
-            );
-        }
+        self.choice(
+            ui,
+            "雨雪粒子",
+            &mut quality.particles,
+            &[
+                (Particles::Sparse, "稀疏 · 25%"),
+                (Particles::Medium, "适中 · 50%"),
+                (Particles::Full, "完整 · 100%"),
+            ],
+        );
         self.toggle(ui, "全局光照", &mut quality.gi);
         self.choice(
             ui,
@@ -102,20 +100,18 @@ impl Navigation {
         section(ui, "界面反馈");
         self.toggle(ui, "界面动效与受伤提示", &mut settings.motion);
         self.toggle(ui, "界面音效", &mut settings.ui_sound);
-        if v7 {
-            section(ui, "声音");
-            if let Some(value) = self.number(
-                ui,
-                "世界音量",
-                settings.world_volume(),
-                0.0..=100.0,
-                1.,
-                "%",
-            ) {
-                let _ = settings.set_world_volume(value);
-            }
-            self.toggle(ui, "世界静音", &mut settings.world_muted);
+        section(ui, "声音");
+        if let Some(value) = self.number(
+            ui,
+            "世界音量",
+            settings.world_volume(),
+            0.0..=100.0,
+            1.,
+            "%",
+        ) {
+            let _ = settings.set_world_volume(value);
         }
+        self.toggle(ui, "世界静音", &mut settings.world_muted);
         ui.add_space(8.);
     }
 

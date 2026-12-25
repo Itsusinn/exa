@@ -52,7 +52,7 @@ cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::
 | batches.json | queued 在 spawn_blocking 前，begin 为 [build_batch](../../crates/server/src/voxel/distant.rs) 首列取得来源前，end 为末列归约后。queue 包含提交和 worker 进入首列的开销，reaped 在 next 返回后，reap 含退出、通知及回收等待。complete_ns 包括 apply_ns 及后续补位，apply 含检查、缓存及父层装配。 |
 | batches.json 的 columns | key 为列坐标。未知列 source_ns 包含 terrain::preview 的逐方块生成、结构和道路处理，已知列仅取出已有缓冲。reduce_ns 包含 Summary::from_column 逐层归约及紧邻的结果构造。work 为 end − begin，含列间开销。 |
 
-工作累计量按整批相加，可超过墙钟。另把每个 [begin, end) 裁到 [tp, full)，按起止事件扫描并发占用。0 批时间含节拍、预算、队列限制、任务切换等可能因素，不能逐项归因。权威线程与后台可重叠，选取、应用、stream、复制、提交等存在嵌套，未将它们相加解释总墙钟。未测线程 CPU 周期、QUIC、编解码、客户端网格、上传、后绘或显示。队列交付也不代表玩家看到画面的时刻。不能从[原版基线](r6-baseline.md)、[长程](godot-live-long.md)或[宿主报告](godot-live-report.md)减去本轮结果来估算网络或 GPU 成本。
+工作累计量按整批相加，可超过墙钟。另把每个 [begin, end) 裁到 [tp, full)，按起止事件扫描并发占用。0 批时间含节拍、预算、队列限制、任务切换等可能因素，不能逐项归因。权威线程与后台可重叠，选取、应用、stream、复制、提交等存在嵌套，未将它们相加解释总墙钟。未测线程 CPU 周期、QUIC、编解码、客户端网格、上传、后绘或显示。队列交付也不代表玩家看到画面的时刻。不能用不同工作负载下的耗时相减来估算网络或 GPU 成本。
 
 ## 2026-12-21 本机结果
 
@@ -135,4 +135,4 @@ cargo +stable test --locked --jobs 2 -p exa-server -- --test-threads=2
 git diff --check
 ```
 
-格式与严格 Clippy 通过。normal 依赖未见实验包、Godot 或 wgpu。原生测试 436 项库测试、27 项集成测试通过，13 项默认忽略，其中本轮 forest 与 report 各另跑 6 次通过。见 `target/r10-d2c1-tree.log`、`target/r10-d2c1-clippy.log`、`target/r10-d2c1-tests.log`。差异、新文件空白、相对链接和本轮证据目录检查通过，测后复核 A2 三文件摘要未变。未改网络会话、正常构建逻辑或依赖，未运行图形、外网服务和 WASM。
+格式与严格 Clippy 通过。normal 依赖未见实验包或 wgpu。原生测试 436 项库测试、27 项集成测试通过，13 项默认忽略，其中本轮 forest 与 report 各另跑 6 次通过。见 `target/r10-d2c1-tree.log`、`target/r10-d2c1-clippy.log`、`target/r10-d2c1-tests.log`。差异、新文件空白、相对链接和本轮证据目录检查通过，测后复核 A2 三文件摘要未变。未改网络会话、正常构建逻辑或依赖，未运行图形、外网服务和 WASM。

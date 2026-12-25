@@ -1,32 +1,32 @@
 # 原生客户端实时地形
 
-这个库把离线漫游或在线会话交给控制器的地形画到 wgpu 目标上。[原生桌面程序](../native-desktop/README.md)和离屏验收共用这条绘制路径。旧 Godot 客户端的行为与画质基线见[历史记录](../../docs/r10/test-matrix.md#r7-行为验收矩阵)。
+这个库把离线漫游或在线会话交给控制器的地形画到 wgpu 目标上。[原生桌面程序](../native-desktop/README.md)和离屏验收共用这条绘制路径。行为验收见[历史记录](../../docs/r10/test-matrix.md#r7-行为验收矩阵)。
 
 ## 工业部件原件
 
 `components::Library::load()` 从程序内嵌的 [Blender 原件](../../assets/industry/chemical_equipment.glb) 解码 15 个部件。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。
 
-原件与 R7 使用相同的右手坐标，Y 向上，全部根节点变换均为单位矩阵。保留 glTF 逆时针三角形、法线、原始 UV 和材质槽。`dished_head`、`open_shell`、`shell_band` 缺少 UV，填零。七种材质保留原名、线性 RGBA、金属度（缺省为 1）与粗糙度。校验双面与清漆参数，但并未向下游传递，也未复现 Godot 三平面细节贴图和动态覆色。解码器只支持当前紧密排列的 GLB 2 布局，重新导出时需复核变换、属性、材质和测试基准。
+原件与 R7 使用相同的右手坐标，Y 向上，全部根节点变换均为单位矩阵。保留 glTF 逆时针三角形、法线、原始 UV 和材质槽。`dished_head`、`open_shell`、`shell_band` 缺少 UV，填零。七种材质保留原名、线性 RGBA、金属度（缺省为 1）与粗糙度。校验双面与清漆参数，但并未向下游传递。解码器只支持当前紧密排列的 GLB 2 布局，重新导出时需复核变换、属性、材质和测试基准。
 
 本机 Windows debug 默认与全特性各测一次，33 个图元共 19,766 个顶点、40,284 个索引，解码约 5.94 与 6.47 毫秒。按结构体大小和容器容量估算常驻 796,828 字节，另有内嵌原件 728,732 字节，未计分配器开销与解析峰值。可用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer components:: -- --test-threads=1 --nocapture` 复测。
 
 ## 工业设备装配
 
-原生端已能在 CPU 上组装 16 类设备并投影场景。桌面端使用同一批模型绘制实物和建造预览。静态模型和接线支持 R7 的两档 V5 设置。关闭后仍能看到法兰、管口色环、爬梯、塔板环和机械表盘，省去焊缝、检修盖、底脚附件、接线盒触点和净水器刻度等细节。窗口验证范围见[工业沙盒](../../docs/r10/native-industry.md)、[建站](../../docs/r10/native-station.md)和[投产](../../docs/r10/native-operation.md)。
+原生端已能在 CPU 上组装 16 类设备并投影场景。桌面端使用同一批模型绘制实物和建造预览。静态模型和接线包含焊缝、检修盖、接线盒触点和净水器刻度等细节。窗口验证范围见[工业沙盒](../../docs/r10/native-industry.md)、[建站](../../docs/r10/native-station.md)和[投产](../../docs/r10/native-operation.md)。
 
-1. 对实物或预览的 `Equipment` 调用 [`machinery::Shape::from_device`](src/machinery.rs)。按 `(Shape, v5)` 缓存 `machinery::build_with_v5(&library, &shape, v5)` 的结果。`build` 默认开启 V5。切换时需要重选模型并刷新附件，`Shape` 本身不变。端口和管颈来自共享查询，旧直管与等价显式接头共用模型。设备换位置、调流量或反转泵时可复用静态几何。
+1. 对实物或预览的 `Equipment` 调用 [`machinery::Shape::from_device`](src/machinery.rs)。按 `Shape` 缓存 `machinery::build(&library, &shape)` 的结果。端口和管颈来自共享查询，旧直管与等价显式接头共用模型。设备换位置、调流量或反转泵时可复用静态几何。
 2. 坐标单位为米，原点是设备占地最小角。按 `Mesh` 分批，材质参数随实例传递，用 `Mesh::data` 借用原始表面或共享单位附件。顶点乘 `basis` 后加 `offset`，最后加设备世界原点。法线乘 `normal_matrix` 后归一化，保留逆时针索引和 UV。`bounds` 仅包围局部静态网格，不能代替碰撞或直接用于跨格线缆剔除。
-3. `Finish::surface` 返回线性颜色和材质参数，新增漆色有清漆系数。原件缺少的 UV、未传递的双面与清漆信息仍沿用上节限制。箱体与圆柱附件独立生成，拓扑和 UV 未逐面比对 Godot。原生着色器按世界轴投影程序纹理。
-4. `Shape::ports()` 给出局部接口。`Model::instrument` 给出朝外面板位置、基底及底座深度。`pump_basis` 以格心为原点，默认出口沿局部 +X，反向同时翻转 X、Y。由共享 `presentation::wiring::faces` 决定线缆归属，按 `WIRE_DIRECTIONS` 从 `junction` 延伸，开启 V5 时为仪表避让。
+3. `Finish::surface` 返回线性颜色和材质参数，新增漆色有清漆系数。原件缺少的 UV、未传递的双面与清漆信息仍沿用上节限制。箱体与圆柱附件独立生成。原生着色器按世界轴投影程序纹理。
+4. `Shape::ports()` 给出局部接口。`Model::instrument` 给出朝外面板位置、基底及底座深度。`pump_basis` 以格心为原点，默认出口沿局部 +X，反向同时翻转 X、Y。由共享 `presentation::wiring::faces` 决定线缆归属，按 `WIRE_DIRECTIONS` 从 `junction` 延伸，为仪表避让。
 
-本机 CPU 测试遍历 100 种罐体和 770 种塔体规格及进料位置。默认开启 V5 时，直管为 13 个表面实例、2,024 个三角形，默认常压罐为 44 个、5,180 个，直径 6 米的 12 板回流塔为 125 个、17,952 个。数字按单台展开计算，实际批次见下文，未测帧率。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer machinery:: -- --test-threads=1 --nocapture`。
+本机 CPU 测试遍历 100 种罐体和 770 种塔体规格及进料位置。直管为 13 个表面实例、2,024 个三角形，默认常压罐为 44 个、5,180 个，直径 6 米的 12 板回流塔为 125 个、17,952 个。数字按单台展开计算，实际批次见下文，未测帧率。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer machinery:: -- --test-threads=1 --nocapture`。
 
 ## 工业场景与建造预览
 
 每个控制器保留一个 [`facility::Facility`](src/facility.rs)。每次 tick 后调用 `update(&controller)`，包括离开世界时。只显示已发布且仍与已知近区相交的设备。失焦或打开面板时收起轮廓，保留实物。建造受阻时保留原因，隐藏临时接线。铺管起终点分别显示，材料足够时，待确认的路线仍沿用有效颜色。取消后立即撤掉路线和标记，回执由会话处理。
 
 - 绘制端调用 `changes(installed)`。首次安装或图形设备重建传 `None`。收到 `Replace` 时清空旧实例并读取 `devices()`，即使结果为空。收到 `Patch` 时按 ID 移除或读取当前实例，`Keep` 可跳过。换源和漏过多版设备更新会要求完整安装。仅在实物和预览都成功交接后保存 `revision()`。
-- 实例按 `(shape, v5)` 查装配缓存，按 `origin` 平移。依据 `signals` 更新 `instruments()` 与 `device().utility`，按 `pump_reversed` 应用泵基底。线缆只绘制 `leads.faces` 指定的面，位序为 −X、+X、−Y、+Y、−Z、+Z，V5 开启时按 `leads.clearance` 绕开泵表盘。接触面不代表实际供电。
+- 实例按 `(shape)` 查装配缓存，按 `origin` 平移。依据 `signals` 更新 `instruments()` 与 `device().utility`，按 `pump_reversed` 应用泵基底。线缆只绘制 `leads.faces` 指定的面，位序为 −X、+X、−Y、+Y、−Z、+Z，按 `leads.clearance` 绕开泵表盘。接触面不代表实际供电。
 - `replace_overlay` 单独控制 `overlay()` 的交接。建造轮廓与管段各带形状和位置，不能用预览占位 ID 覆盖实物。有效性和待确认只用于显示，点击仍走控制器。
 
 CPU 测试通过真实控制器验证漫游、失焦和断开，通过内存发布夹具验证设备更新和换源，预览直接使用共享投影类型。默认调试构建下，1,024 根管道首次投影约 2.20 毫秒，随后 1,000 次稳定同步共约 0.12 毫秒，未扫描设备。这组计时不含会话、准星查询、模型装配和绘制。复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer facility:: -- --test-threads=1 --nocapture`。
@@ -35,15 +35,15 @@ CPU 测试通过真实控制器验证漫游、失焦和断开，通过内存发�
 
 两种罐显示液量和绝压，压力条会自动换量程，不表示安全上限。泵和阀分别显示开关或开度，流量正负沿用检查页的端口约定。暂停、无读数和实测无流量分别显示。两类塔、换热器、冷凝器和再沸器只显示铭牌。桌面端用原生 UI 的字形图集绘制这些文字，按世界深度遮挡，再叠加 HUD。
 
-- [`fittings::device(model, instance, v5)`](src/fittings.rs) 输出设备局部的 `Visual`。按 `Part.group` 分开更新泵向、线缆与仪表。每台泵四面各两层，每层九条，共 72 个方块。每个接触面直线用 5 个圆柱，绕表盘用 6 个，六面保守上限 36 个。关闭 V5 后不生成动态仪表和文字，泵向保留，线缆直连。实物和预览应传入与静态装配相同的 `v5`。
+- [`fittings::device(model, instance)`](src/fittings.rs) 输出设备局部的 `Visual`。按 `Part.group` 分开更新泵向、线缆与仪表。每台泵四面各两层，每层九条，共 72 个方块。每个接触面直线用 5 个圆柱，绕表盘用 6 个，六面保守上限 36 个。
 - 每台最多 6 个仪表方块、5 条 `Label`。按设备 ID 和 `role` 替换，空串清除旧值。标签中心为 `offset`，`basis` 的 +Z 朝外，+Y 向上。按 `height` 排版，超过 0.31 米等比缩小。颜色为线性 RGBA。桌面按下述距离筛选后，将可见行交给原生 UI 做单面文字和深度测试。
-- `preview_with_v5(model, ghost, v5)` 只生成泵向和临时接线。`preview` 默认开启 V5。关闭后实物与预览都忽略 `leads.clearance`，保留 `leads.faces` 的所有连接面。主体和路线管段按各自的 `Shape` 装配。`markers(trail)` 直接返回世界坐标的起点菱形和目标圆环，分别为 4 和 24 个方块。箭头和锚点用分段方块近似原曲面和交叉带，实窗辨识度仍待验证。
+- `preview(model, ghost)` 只生成泵向和临时接线。主体和路线管段按各自的 `Shape` 装配。`markers(trail)` 直接返回世界坐标的起点菱形和目标圆环，分别为 4 和 24 个方块。箭头和锚点用分段方块近似原曲面和交叉带，实窗辨识度仍待验证。
 
 ### 仪表距离与显隐
 
 桌面每帧把当前眼睛坐标传入 `Renderer::update_equipment_at`。按[仪表安装点](src/machinery/assembly.rs)计算距离，先从设备原点减去眼睛坐标，再加本地偏移。保留 [R7 仪表](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/industry_instruments.gd)的 14 米范围和 1 米余量。这里按整块仪表做一次决定，原节点逐件设置范围，临界处的个别部件可能有差异。
 
-首次安装在 14 米内显示，已显示时超过 15 米才隐藏，隐藏后回到 13 米内才显示。文字、底板、指示条和支座一起切换。主体、走线、泵向与预览不受影响。只改变读数会保留显隐状态，设备卸载、移动、换形、换来源或重装 V5 后重新判断。相机固定且设备未变时跳过检查。移动时只检查有仪表的设备，未跨阈值不重传实例。无相机的离屏装配检查可调用 `update_equipment` 保留所有仪表。
+首次安装在 14 米内显示，已显示时超过 15 米才隐藏，隐藏后回到 13 米内才显示。文字、底板、指示条和支座一起切换。主体、走线、泵向与预览不受影响。只改变读数会保留显隐状态，设备卸载、移动、换形或换来源后重新判断。相机固定且设备未变时跳过检查。移动时只检查有仪表的设备，未跨阈值不重传实例。无相机的离屏装配检查可调用 `update_equipment` 保留所有仪表。
 
 [批次测试](src/gpu/equipment/tests.rs)覆盖双泵共用网格、远处开泵后返回、同编号重装及跨会话替换。文字测试核已选中的远侧行仍产生字形，普通独立行仍按 14 米裁剪。上述 CPU 检查不验证 GPU 遮挡或实窗可读性。
 
@@ -51,11 +51,11 @@ CPU 测试通过真实控制器验证漫游、失焦和断开，通过内存发�
 
 允许建造时，半透明轮廓为绿色，端口带圆环。受阻时显示红色轮廓、菱形端口和地面交叉线。铺管时，起点用金色菱形、终点用白色圆环标出。整条预览沿用共享规划结果，颜色只提示材料是否足够。
 
-1. 每台图形设备调用一次 [`Renderer::install_equipment`](src/gpu/equipment.rs)，传入宿主共享的 `Arc<components::Library>`。每次同步 `Facility` 后调用 `update_equipment(&facility, v5)`，断开时也交接空场景。V5 切换清空装配和实例缓存，主体、线缆与预览同步恢复。更新失败撤下旧图，下一次成功交接重新安装。设备丢失仍需由宿主重建渲染器。
+1. 每台图形设备调用一次 [`Renderer::install_equipment`](src/gpu/equipment.rs)，传入宿主共享的 `Arc<components::Library>`。每次同步 `Facility` 后调用 `update_equipment(&facility)`，断开时也交接空场景。更新失败撤下旧图，下一次成功交接重新安装。设备丢失仍需由宿主重建渲染器。
 2. 地形与物件照常更新，使用 `encode_with_equipment(encoder, color, depth, camera, size, seconds)` 获取 `(Draws, ItemDraws, EquipmentDraws)`。设备写入反向深度，预览测试深度但不写入，最后恢复地形相机画水面。透明部件按稳定批次混合，未逐三角形排序。旧 `encode` 与 `encode_with_items` 不绘制设备。后续文字层可从 `equipment_labels()` 读取 ID、世界原点与局部标签。场景层绘制表板和指示条，桌面另由原生 UI 绘制文字。
 3. 静态、泵向、线缆和仪表分别记录槽位。一个网格在实物和预览间共享顶点与索引，实例行各 144 字节。移除时用尾行补位，合并连续写入。`EquipmentUploads` 记录本次网格和实例字节数、实例写入次数。稳定帧只更新相机，无场景上传。`EquipmentDraws` 统计实际编码的批次和部件，包含被遮挡或视锥外的设备。
 
-材质沿用线性颜色、金属度和粗糙度。按 R7 六种表面区分钢、黄铜、铸件和漆面，关闭 V5 时退回金属和漆面两档。着色器用三平面程序细纹近似原版法线和磨损，未逐像素还原 Godot 噪声贴图。泵近景单独关闭法线扰动、粗糙度变化分别影响 49,178 和 36 个像素，深度均不变，粗糙度差异在该视角很小。
+材质沿用线性颜色、金属度和粗糙度。按 R7 六种表面区分钢、黄铜、铸件和漆面。着色器用三平面程序细纹近似原版法线和磨损。泵近景单独关闭法线扰动、粗糙度变化分别影响 49,178 和 36 个像素，深度均不变，粗糙度差异在该视角很小。
 
 按下文设备守卫和隔离步骤另建新目录，将 `EXA_M3C_DIR` 换为 `EXA_M8G5_DIR`，仅在获准的独占时段执行。
 
@@ -63,23 +63,23 @@ CPU 测试通过真实控制器验证漫游、失焦和断开，通过内存发�
 cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib gpu::equipment::tests::offscreen::industrial_scene -- --exact --ignored --test-threads=1 --nocapture
 ```
 
-RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×512 PNG、反向深度和有效实例回读。首轮夹具漏填三种热控设备的设定，客户端拒绝记录并保留上一台设备，首轮这三张图作废。修正后确认冷凝器、再沸器、换热器各自成像。净水器取景主要为背板，尚未验收正面刻度。泵 9 批 91 个部件，反转只写 10,368 字节。实物与预览线缆都验证了 V5 关闭直连和重新开启绕行。1,024 根管道仅核对 6 批共 1,916,928 字节实例及重建后的回读，未绘制该压力场景。未验证真实设备丢失、工业与水面混合实景、桌面窗口或线上玩法。
+RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×512 PNG、反向深度和有效实例回读。首轮夹具漏填三种热控设备的设定，客户端拒绝记录并保留上一台设备，首轮这三张图作废。修正后确认冷凝器、再沸器、换热器各自成像。净水器取景主要为背板，尚未验收正面刻度。泵 9 批 91 个部件，反转只写 10,368 字节。1,024 根管道仅核对 6 批共 1,916,928 字节实例及重建后的回读，未绘制该压力场景。未验证真实设备丢失、工业与水面混合实景、桌面窗口或线上玩法。
 
 ## 接入窗口
 
 1. 在设备创建后调用一次 `gpu::Faults::watch` 安装丢失与未捕获错误回调，保留副本供宿主检查。用同一设备、队列和颜色格式创建 `gpu::Renderer`。优先使用 RGBA8 或 BGRA8 sRGB，深度用 `gpu::DEPTH`，均为单采样。窗口负责表面、尺寸和提交。
-2. 每帧处理输入、调用 `Controller::tick`，读取 `camera()`，将同一环境帧传给 `Renderer::set_weather`，再调用 `Renderer::update`。关闭 V7 或无天气帧时传 `None` 恢复静态清晨。`set_sky` 可单独测试光照并清空降水，未调用这一接口的离屏工具保留原有固定参考光。断开后也调用一次以释放资源。返回的帧可检查近区和远景交接进度。上传成功只表示缓冲可排入随后绘制的命令。
+2. 每帧处理输入、调用 `Controller::tick`，读取 `camera()`，将同一环境帧传给 `Renderer::set_weather`，再调用 `Renderer::update`。无天气帧时传 `None` 恢复静态清晨。`set_sky` 可单独测试光照并清空降水，未调用这一接口的离屏工具保留原有固定参考光。断开后也调用一次以释放资源。返回的帧可检查近区和远景交接进度。上传成功只表示缓冲可排入随后绘制的命令。
 3. 有相机且物理尺寸非零时，把编码器、颜色与深度视图、相机和尺寸传给 `encode`。每次提交只编码一个地形视角。后续绘制可加载两张附件，采用无限远反向深度，近面 5 厘米，深度越大越近。宿主提交后继续检查 `Faults::check`。生产路径只做非阻塞轮询。
 4. 更新或绘制出错时停止提交并报告。设备丢失时调用 `reset`，丢弃旧渲染器与旧命令，在新设备上重新初始化。不能把新设备与旧回调或旧缓冲混用。
 
-每张非空票据以一次写入交接实体面和水面，空票据不分配缓冲。按 `Frame::visible` 选择回退段和远近层级，隐藏父层保留到 `released`。改签只作用于未交接的 CPU 数据。植被位置可从 `terrain().anchors()` 读取。视锥只剔除完全在外的包围盒。[日月与天空](../../docs/r10/native-weather.md)跟随同步时刻和天气。桌面调用 [set_water_surface](src/gpu/water.rs) 启用[水深与波纹](../../docs/r10/native-weather.md#水深与波纹)，关闭时改画写入深度的不透明方块。未调用此方法的工具保留简化水面。透明水面按票据中心由远到近混合且不写深度，同一票据内或相交水面的排序有局限。远景水沿用共享网格的图案 0 和水色约定。桌面程序用 [原生 UI](../native-ui/README.md) 叠加界面。`encode_world` 另按近区锚点绘制[植被实例](../../docs/r10/native-vegetation.md)。[近区体素间接光](#近区体素间接光)随画质切换。离开世界后首次更新即释放水面深度绑定，见[中断光照与重连](../../docs/r10/native-quality.md#中断光照与重连)。
+每张非空票据以一次写入交接实体面和水面，空票据不分配缓冲。按 `Frame::visible` 选择回退段和远近层级，隐藏父层保留到 `released`。改签只作用于未交接的 CPU 数据。植被位置可从 `terrain().anchors()` 读取。视锥只剔除完全在外的包围盒。[日月与天空](../../docs/r10/native-weather.md)跟随同步时刻和天气。桌面调用 [set_water_surface](src/gpu/water.rs) 传入可采样的场景深度与时间，用于[水深与波纹](../../docs/r10/native-weather.md#水深与波纹)。透明水面按票据中心由远到近混合且不写深度，同一票据内或相交水面的排序有局限。远景水沿用共享网格的图案 0 和水色约定。桌面程序用 [原生 UI](../native-ui/README.md) 叠加界面。`encode_world` 另按近区锚点绘制[植被实例](../../docs/r10/native-vegetation.md)。[近区体素间接光](#近区体素间接光)随画质切换。离开世界后首次更新即释放水面深度绑定，见[中断光照与重连](../../docs/r10/native-quality.md#中断光照与重连)。
 
 ## 地形照片材质
 
 木板、石砖、草地和树皮沿用 [Poly Haven 的 12 张 CC0 原图](../../assets/textures/LICENSE.md)。原生绘制端已支持照片材质，桌面后台加载和实窗效果另行验收。开启 `gpu` 后，宿主在后台调用一次 [`materials::Maps::load()`](src/materials.rs)，失败时报告原图名和原因。绘制循环不等待加载，也不重复解码。原件编译时嵌入，无需外部路径或导入缓存。
 
 1. 准备好后调用 [`Renderer::install_materials(&maps)`](src/gpu/material.rs)。先检查所有尺寸，再排入 98 次纹理写入，约 44 MiB。首次成功返回 `true`，重复调用返回 `false`。之后可释放 CPU 数据，或保留一份供重建设备使用。切换世界可以沿用同一渲染器的贴图。
-2. `materials_ready()` 表示已有可供下次提交绑定的贴图。未安装时继续用程序材质。用 `set_material_options(gpu::MaterialOptions { enabled: false, ..Default::default() })` 对照原画面。其余开关默认全开，宿主按启动设置传入 `v4` 和 `vegetation`。后者控制树叶方块的明暗斑块和世界绘制时的近景植被。
+2. `materials_ready()` 表示已有可供下次提交绑定的贴图。未安装时继续用程序材质。用 `set_material_options(gpu::MaterialOptions { enabled: false, ..Default::default() })` 对照原画面。植被对照仅在测试中可用。
 3. `encode` 返回的 `Draws` 和 `encode_with_items` 返回的首项均用 `photo` 记录本帧采用照片管线的不透明地形绘制次数。取世界截图时检查 `draws.photo > 0`。即使贴图已安装，关闭照片或剔除所有不透明地形时也会返回零。该计数只证明已编码，提交、设备状态和实际画面仍需独立核对。
 
 | 字段 | 纹理排列和采样 |
@@ -94,11 +94,11 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 
 ## 步行角色
 
-[角色状态](src/actors.rs)直接读取已发布的场景。略过本人及已入座玩家，居民与战斗角色各用独立 ID 空间。每次控制器更新后按水平位移累计步幅，角色的转身、受击、居民挥手只影响姿态。传送、退场、断线、换人会清除相应历史。开启 V6 和 V11 时近身玩家和丧尸各有十个关节，关闭 V11 退到六个，关闭 V6 使用静态模型。两类居民保留各自衣着。超过 28 米换远模，回到 24 米恢复近模。
+[角色状态](src/actors.rs)直接读取已发布的场景。略过本人及已入座玩家，居民与战斗角色各用独立 ID 空间。每次控制器更新后按水平位移累计步幅，角色的转身、受击、居民挥手只影响姿态。传送、退场、断线、换人会清除相应历史。近身玩家和丧尸各有十个关节。两类居民保留各自衣着。超过 28 米换远模，回到 24 米恢复近模。
 
 桌面端调用 [`Renderer::encode_world`](src/gpu/actors.rs)，把角色和地形、地面物品、设备画到同一张深度图。先剔除视锥外包围盒，减去相机位置后再组合关节，按造型与关节批量绘制。当帧有可见角色时只上传一次变换。单个模型的绘制次数与同造型人数无关。`Draws::actors` 统计通过视锥的角色，不能表明其像素一定可见。
 
-- 离线单线程复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib actors:: -- --test-threads=1`。离屏测试先按[显卡守卫](../../docs/r10/terrain-buffer-benchmark.md)核对独占和设备，设 `EXA_R10_ADAPTER=AMD Radeon RX 7900 XTX`，把 `EXA_M9A_DIR` 指向本树 target 下新建的空目录。再单独执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib actors::tests::hardware::visible_poses_and_depth -- --ignored --exact --test-threads=1 --nocapture`，检查后守卫和 actors 目录内 PNG 及深度。
+- 离线单线程复测用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib actors:: -- --test-threads=1`。离屏测试先按[显卡守卫](../../docs/r10/gpu-guard.md)核对独占和设备，设 `EXA_R10_ADAPTER=AMD Radeon RX 7900 XTX`，把 `EXA_M9A_DIR` 指向本树 target 下新建的空目录。再单独执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib actors::tests::hardware::visible_poses_and_depth -- --ignored --exact --test-threads=1 --nocapture`，检查后守卫和 actors 目录内 PNG 及深度。
 - 本机离屏证据在 `target/m9a-actors-1797883865486/15-poses`。首轮前景呼吸相位不一致，保留失败。统一起始相位后，前景胸前 60×90 区域的颜色和深度完全一致。补齐居民肩部接缝后再验四种角色，32 只近处丧尸共 10 次绘制，角色清空后颜色和深度与空场相同。这组测试没有地形或网络。
 - 肩部修正前，同一构建实窗[漫游](../../docs/r10/native-window.md) `51b41cef65a84327ba31f006e10d00c0`、菜单 `9ed1e63cd60243b88a535a33f26c6d71` 和[单人生存](../../docs/r10/native-world.md) `4ef7e8c36f264f0d97bcf0440f50f559` 及三模式材质复核通过。漫游仓房和生存湖边都看到了丧尸。这三轮未见居民或其他玩家，未验证联网动作、接触阴影或长期帧率。
 
@@ -109,37 +109,35 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 - [车身与部件](src/actors/fleet/model.rs)区分未装、完好、磨损和损坏，缺轴时显示支架。入座后改用可动曲柄和水平踏板。[远端驾驶员](src/actors/fleet/rider.rs)按握把与踏板反解肘、膝位置，头部随视线转动，向正后方看时逐渐回正。本人驾驶时保留控制件，隐藏自身模型。
 - `Draws::fleet` 分列视锥内车辆、有人座位、可绘制的驾驶员、部件实例及调用数。驾驶员在远处仍保持坐姿。各车共用模型，随步行角色一起上传一次当帧变换。遮挡由深度测试决定。
 - CPU 测试运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib actors::fleet:: -- --test-threads=1`。遍历 32 种装配组合，检查一整圈 121 个姿态的握把、踏板接触及净空，另核对发布、下车、断开和视锥剔除。
-- 先按[显卡守卫](../../docs/r10/terrain-buffer-benchmark.md)核对独占与设备。设 `EXA_R10_ADAPTER=AMD Radeon RX 7900 XTX`，将 `EXA_M9B_DIR` 指向本树 target 下新的空目录，单跑 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::fleet::tests::hardware::seated_and_parked -- --ignored --exact --test-threads=1 --nocapture`，核对后守卫与 fleet 目录的颜色和深度。
+- 先按[显卡守卫](../../docs/r10/gpu-guard.md)核对独占与设备。设 `EXA_R10_ADAPTER=AMD Radeon RX 7900 XTX`，将 `EXA_M9B_DIR` 指向本树 target 下新的空目录，单跑 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::fleet::tests::hardware::seated_and_parked -- --ignored --exact --test-threads=1 --nocapture`，核对后守卫与 fleet 目录的颜色和深度。
 - 本机 Vulkan 离屏记录在 `target/m9b-fleet-1797884606661/09-fleet`。完好车停车时 6 次绘制，远端入座 21 次，本人入座 8 次，移除后有效深度像素归零。侧视复查了肘部和靴口重叠面修正。同行的 `10-walkers` 步行角色深度回归也通过。这是合成场景，实际两端驾驶、网络延迟、地形遮挡与性能仍须另测。
 
 ## 第一人称手持与动作
 
-在 [Actors::update_view](src/actors.rs) 传入捕获状态和本帧的本地动作。V6 开启、世界可用、存活且已捕获时才显示手臂。空手、握柄、托物三种手型各有 V11 和简化两档，袖口围绕同一个腕点转动。手持物只取前九格的当前正数量物品。切换时只保留一份手持物 GPU 网格。移动距离驱动摆臂，腾空时跟随升降，落地后回弹。单帧位移超过两米会重置姿势。切换生命或会话、释放控制和等待座位会清除手臂。
+在 [Actors::update_view](src/actors.rs) 传入捕获状态和本帧的本地动作。世界可用、存活且已捕获时才显示手臂。空手、握柄、托物三种手型共用腕点，袖口围绕同一个腕点转动。手持物只取前九格的当前正数量物品。切换时只保留一份手持物 GPU 网格。移动距离驱动摆臂，腾空时跟随升降，落地后回弹。单帧位移超过两米会重置姿势。切换生命或会话、释放控制和等待座位会清除手臂。
 
 手和物品使用相机局部坐标，随视场及宽高比调整大小，共用世界的反向深度。着色器通过基向量叉积变换法线，支持非等比缩放。挖掘、放置、近战和拾取只播放腕部动作。生产输入到动作的对应关系见[控制器测试](../native-client/tests/controller.rs)。
 
 - 用 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::hand::tests:: -- --test-threads=1 --nocapture` 核对两档、四动作、四种宽高比、55°/72°/100° 和 63 种物品及空手、未知物。测试采样中最近深度 0.0542 米，最远 0.1371 米，包围盒左缘到准星至少为半屏宽的 6.49%。
-- [离屏专项](src/actors/hand/tests/hardware.rs) 遵守[设备守卫](../../docs/r10/terrain-buffer-benchmark.md)，为 `EXA_M9C_DIR` 指定新的隔离目录，在上述命令中用 `actors::hand::tests::hardware::poses_depth_and_turns` 替换前缀并加 `--ignored --exact`。RX 7900 XTX Vulkan 在 576×768 的简化袖口首次出现小缝，调整腕点和皮革衔接后 14 张回读通过。挥动时覆盖 56,368 像素，恢复后与握持静帧一致，释放后零绘制。证据在 `target/m9c-hand-1797885126784/10-hand`。
+- [离屏专项](src/actors/hand/tests/hardware.rs) 遵守[设备守卫](../../docs/r10/gpu-guard.md)，为 `EXA_M9C_DIR` 指定新的隔离目录，在上述命令中用 `actors::hand::tests::hardware::poses_depth_and_turns` 替换前缀并加 `--ignored --exact`。RX 7900 XTX Vulkan 在 576×768 下核验手腕与袖口衔接。挥动时覆盖 56,368 像素，恢复后与握持静帧一致，释放后零绘制。
 - [工业实窗](../../docs/r10/native-industry.md) 复验批次 `1bf2f8a0a4e54e81ab6c31c7ca4d05b8` 在受阻、可放置两帧显示储罐，近看仪表时托着蒸馏塔，五行读数可辨。面板内和重开未捕获时隐藏手臂。重开时原有提示条仍跨过液位刻度。较早批次 `606e34acee784cf58b095f37d54e0de1` 的退出检查发现外部构建，不计入验收。实窗未覆盖每一种物品和动作的动态穿插。
 
 ## 动作粒子
 
-[控制器](../native-client/src/controller/feedback.rs)核对世界变化后，桌面端在本帧更新姿势后调用 `Actors::feedback`。采掘产生九块碎屑，放置和拾取各五块。V11 下放置扬尘沿地面向外散开，拾取亮屑向内上升。本人受伤时从当前视角右下方发出五块红色碎屑。释放控制后清空。粒子只供显示，不参与碰撞。水面单独绘制，水下粒子与水面的透明混合顺序仍需核对。
+[控制器](../native-client/src/controller/feedback.rs)核对世界变化后，桌面端在本帧更新姿势后调用 `Actors::feedback`。采掘产生九块碎屑，放置和拾取各五块。放置扬尘沿地面向外散开，拾取亮屑向内上升。本人受伤时从当前视角右下方发出五块红色碎屑。释放控制后清空。粒子只供显示，不参与碰撞。水面单独绘制，水下粒子与水面的透明混合顺序仍需核对。
 
 [粒子池](src/actors/debris.rs)同时保留至多 48 块，按出生位置和初速度计算重力轨迹，0.25–0.46 秒后消失。按观察方向从远到近排序，单次实例绘制，最多上传 3,072 字节。复用角色网格缓冲，使用独立透明管线，测试世界深度且不改写深度。
 
-验证时先跑 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::debris:: -- --test-threads=1`。以下专项另行独占，每次按[设备守卫](../../docs/r10/terrain-buffer-benchmark.md)检查显卡和资源，为 `EXA_M9D_DIR` 指定本树 target 下的全新目录。把上述筛选替换为完整测试名，测试参数改用 `--ignored --exact --test-threads=1 --nocapture`。实测记录在 `target/m9d-feedback-1797885996365`。
+验证时先跑 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-features --lib actors::debris:: -- --test-threads=1`。以下专项另行独占，每次按[设备守卫](../../docs/r10/gpu-guard.md)检查显卡和资源，为 `EXA_M9D_DIR` 指定本树 target 下的全新目录。把上述筛选替换为完整测试名，测试参数改用 `--ignored --exact --test-threads=1 --nocapture`。实测记录在 `target/m9d-feedback-1797885996365`。
 
 - `actors::debris::tests::hardware::impacts_fade_without_touching_depth` 是合成姿势和遮挡对照。粒子消退中点的画面差值总量为原来的 46%，被前景角色完全挡住时颜色和深度与无粒子时相同。受伤仅验证了合成画面和 CPU 扣血触发。
 - [单人离屏](src/actors/debris/tests/live.rs)使用真实本机 TLS QUIC、虚拟输入、49 列 392 段及照片材质。分别执行 `actors::debris::tests::live::articulated`、`actors::debris::tests::live::simple`、`actors::debris::tests::live::disabled`。逐轮采样本机 UDP 并复核进程退出及双锁释放。每轮使用独立沙盒，按图冻结客户端视觉时间，服务端继续运行。用同一帧隐藏粒子的回读核对颜色差异和深度，未包含 HUD 或实窗合成，不能用于帧率结论。
 
 | RX 7900 XTX Vulkan，1280×800 | 挖掘草方块 | 放回原位 | 拾取补给 |
 | --- | ---: | ---: | ---: |
-| V11 变化像素 | 2546 | 825 | 1229 |
-| 简化 V6 变化像素 | 2546 | 823 | 947 |
-| 关闭 V6 变化像素 | 0 | 0 | 0 |
+| 变化像素 | 2546 | 825 | 1229 |
 
-三轮均从空背包开始，拾取后修订为 3。近战挥动、尝试放置非方块补给和连续两次挖掘都没有生成粒子。最后一组中第一笔生效，背包修订升至 4。三轮退出后均无本轮进程或已采样端点残留。
+均从空背包开始，拾取后修订为 3。近战挥动、尝试放置非方块补给和连续两次挖掘都没有生成粒子。最后一组中第一笔生效，背包修订升至 4。退出后均无本轮进程或已采样端点残留。
 
 ## 渲染视图边界
 
@@ -163,19 +161,19 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 
 沿用 [R7 物品造型](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/item_models.gd) 和[配色](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/item_icons.gd)。[目录](src/miniatures/catalog.rs) 包含 22 种方块和矿石、两种道路、七件家具、三种工具、八种补给与材料、五种车辆部件和 16 种设备。普通物品在掌上托起，撬棍、石刀和石锤以手柄为原点。落地后都绕自身包围盒中心旋转。公共遗物包静止，沿用服务端给出的显示位置，水中也不自行推算高度。
 
-- 对 `Ground::singles()` 的外观名或 `batches()` 的 `kind` 调用 `miniatures::ground(id, v6)`。按返回的 `Model.key` 缓存设备网格，保留原批次名以处理补丁。手持用 `held(id, v6)`，两处共用不可变 CPU 网格。目录按需构建，另有三份独立资源，合计最多 66 份。空手无模型，`unknown`、`legacy:*`（包括 `legacy:exa:pipe`）和其他未登记的非空 ID 共用深色黄铜绑带箱，不按旧名称猜测物品。
+- 对 `Ground::singles()` 的外观名或 `batches()` 的 `kind` 调用 `miniatures::item(id)`。按返回的 `Model.key` 缓存设备网格，保留原批次名以处理补丁。手持与地面物品共用不可变 CPU 网格。目录按需构建，另有未知物品与遗物包两份独立资源。空手无模型，`unknown`、`legacy:*`（包括 `legacy:exa:pipe`）和其他未登记的非空 ID 共用深色黄铜绑带箱，不按旧名称猜测物品。
 - `vertices` 为 48 字节的 C 布局。依次为位置、法线、sRGB 三个 `[f32; 3]`，再接 `[f32; 2]` UV 和 `u32` 图案号。`indices` 为逆时针三角形的 `u16` 索引，右手系，Y 向上。上传时可用 `Vertex::linear_rgb()` 解码一次，已有线性数据不要再转换。设备、撬棍、废金属、轮轴和动力机的金属度与粗糙度为 0.46 和 0.36，其余普通模型为 0 和 0.84。
-- 单件用 `Model::world(position, seconds)`，时间从该实例出现起算，相同快照不重置。批绘每批共用 `ground_local(seconds)`，先应用局部矩阵再加实例位置。该矩阵已减去 `center`，缩放到 0.38 米，按每秒 0.65 弧度旋转，中心在 0.28 米上下浮动 0.028 米。法线只取旋转并归一化，剔除需包含运动范围。手持改用 `wrist(detailed)` 相对手腕装配，`detailed` 对应 V11，`grip` 标记工具握点。
-- V6 关闭时手持为空，地面统一复用 [共享旧掉落箱](../client/src/presentation.rs)，保留米制尺寸、UV、图案和体素材质基值，木纹采样留给绘制端。两档都用 `miniatures::remains()` 取得公共遗物包，传入 `Ground::remains()` 的显示位置。包体无自转和浮动，`REMAINS_LABEL` 给出面向相机的文字、相对锚点和样式，7 米限制仅用于标签。
+- 单件用 `Model::world(position, seconds)`，时间从该实例出现起算，相同快照不重置。批绘每批共用 `ground_local(seconds)`，先应用局部矩阵再加实例位置。该矩阵已减去 `center`，缩放到 0.38 米，按每秒 0.65 弧度旋转，中心在 0.28 米上下浮动 0.028 米。法线只取旋转并归一化，剔除需包含运动范围。手持改用 `wrist()` 相对手腕装配，`grip` 标记工具握点。
+- 用 `miniatures::remains()` 取得公共遗物包，传入 `Ground::remains()` 的显示位置。包体无自转和浮动，`REMAINS_LABEL` 给出面向相机的文字、相对锚点和样式，7 米限制仅用于标签。
 
-[CPU 专项](src/miniatures/tests.rs) 对照 [R7 物品测试](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/item_visual_v6.gd)，核对正式注册表、网格、材质、两档握持、变换、回退及单件与十万件批次切换。未绘制标签、手臂、动作和二维图标，未验证 GPU 颜色、明暗截图、手套穿插、动作中不同视场的近面与准星避让。原图形专项仍需保留。
+[CPU 专项](src/miniatures/tests.rs)核对正式注册表、网格、材质、握持、变换、未知物品及单件与十万件批次切换。未绘制标签、手臂、动作和二维图标，未验证 GPU 颜色、明暗截图、手套穿插、动作中不同视场的近面与准星避让。原图形专项仍需保留。
 
 ### 地面物件的桌面接线
 
-1. 每次 tick 更新 `Ground`，包括跳绘和断开。取得可绘制的纹理后，用 `Renderer::update_items(&ground, startup.features.v6, seconds)` 上传当前发布。离开世界时即使没有纹理也交接空投影，释放旧批次与网格。时间取同一单调时钟的非负有限 `f64` 秒数。跳绘时可以暂缓上传，避免向未提交的队列堆积补丁。
+1. 每次 tick 更新 `Ground`，包括跳绘和断开。取得可绘制的纹理后，用 `Renderer::update_items(&ground, seconds)` 上传当前发布。离开世界时即使没有纹理也交接空投影，释放旧批次与网格。时间取同一单调时钟的非负有限 `f64` 秒数。跳绘时可以暂缓上传，避免向未提交的队列堆积补丁。
 2. 沿用地形的 `Renderer::update`。同一帧把相同秒数传给 `encode_with_items(encoder, color, depth, camera, size, seconds)`，得到 `(Draws, ItemDraws)`。原 `encode` 仍只绘制地形与天空。物件与地形共用投影和反向深度，在不透明地形之后绘制，再恢复相机绑定绘制透明水面。每次编码后先提交，再更新下一帧。生产路径不回读、不等待 GPU。
 3. `ItemUploads` 分别记录散落物和遗物行数、写入行数、散落物批数、移除数、撤下批数及网格增减。`instance_bytes()` 只计实例数据。每行 20 字节，前三字为位置，随后是 ID 和出生相位，遗物最后两字为 ID 低位和高位。`ItemDraws` 的 `calls`、`drops` 和 `bags` 计已编码的绘制调用和实例，包含视锥外和遮挡物件，不能当作可见像素数或 GPU 完成证明。
-4. 单件按 ID 和模型保留第一次成功交接时的相位，同类共用网格和实例缓冲。换代、切回单件或重新开启 V6 时从零开始。大集合按批次同相，稳定帧仅更新每种网格的变换和材质。遗物和旧箱始终静止。切换 V6 只重建散落物，移动遗物不重传散落物。跨多版删除直接重建当前批次。同步交接失败时丢弃两组资源，下次完整上传。设备故障按上方步骤停用旧设备，重建后单件相位重新起算。
+4. 单件按 ID 和模型保留第一次成功交接时的相位，同类共用网格和实例缓冲。换代或切回单件时从零开始。大集合按批次同相，稳定帧仅更新每种网格的变换和材质。遗物始终静止，移动遗物不重传散落物。跨多版删除直接重建当前批次。同步交接失败时丢弃两组资源，下次完整上传。设备故障按上方步骤停用旧设备，重建后单件相位重新起算。
 
 ## 首页河谷
 
@@ -249,7 +247,7 @@ Linux 上按同一组命令复测，原版见 `target/linux-r10/ground-3mseh6ub`
 
 [联机远景与离屏深度](../../docs/r10/native-horizon.md)使用独立单人沙盒和 Release 渲染器，核对森林完整覆盖、同机位远景开关、飞行跨列、传送与落地重开。仅森林等待全覆盖，其他机位单列实际进度。
 
-仅在实机独占时段运行下列测试。指定本机核实过的 Vulkan 硬件全名，拒绝软件回退。图形命令前后按[设备检查](../../docs/r10/terrain-buffer-benchmark.md#口径与复跑)记录显卡、驱动、进程和系统事件。设备丢失、重置或隔离异常立即停止，保留原件。
+仅在实机独占时段运行下列测试。指定本机核实过的 Vulkan 硬件全名，拒绝软件回退。图形命令前后按[设备检查](../../docs/r10/gpu-guard.md#口径与复跑)记录显卡、驱动、进程和系统事件。设备丢失、重置或隔离异常立即停止，保留原件。
 
 ```powershell
 $env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
@@ -287,7 +285,7 @@ $LASTEXITCODE
 按上方 FXAA 步骤使用 `EXA_M10P_DIR`，分别在新目录运行 [gpu::msaa::tests::coverage_and_world](src/gpu/msaa/tests.rs) 和 [gpu::water::tests::multisampled_bed](src/gpu/water/tests.rs)。前者需要硬件原生支持两种采样数。引入[世界颜色映射](../../docs/r10/native-quality.md#世界颜色映射)前的实测记录在 `target/m10p-msaa-1797901571526`。
 
 - `05-msaa` 在单采样基准图完成后进程访问冲突，未见驱动重置事件。后续按采样数分开编译深度读取，把测试中的动态片元掩码改为固定管线掩码。没有单独归因。
-- `07-bed` 在 4× 下两个时刻水面改变 483077 个像素，深度不变，不透明回退改变深度。恢复同一时刻后颜色和深度都相同。
+- 4× 采样下检查水面随时间变化、河床深度不变和固定时间回读一致。
 - `09-mask` 和增加实际附件采样数断言的 `11-msaa` 均通过。黑底白色覆盖在 2× 下得到 0、188、255，在 4× 下得到 0、137、188、225、255。部分覆盖时深度均为 0.75，空处为 0.25。漫游转到 2× 后 12925 个像素颜色改变，再转到 4× 改变 14087 个，关闭后与基准完全一致。实窗结果见[工业沙盒](../../docs/r10/native-industry.md#世界多重采样回归)。
 
 [时间抗锯齿](src/gpu/taa.rs)在第一帧不偏移相机，后续使用居中的八个子像素偏移，每个世界帧必须单独提交。[重投影](src/gpu/taa/history.rs)使用前后两帧相机的相对位移。世界或角色切换、失焦导致作用域变化、视野或尺寸改变、跨帧超 250 ms、移动超 2 米或朝向点积低于 0.9 时，重新从首帧开始。1280×800 下当前颜色、两组历史颜色和深度共占约 19.53 MiB。
@@ -317,7 +315,7 @@ $LASTEXITCODE
 
 同上指定 `EXA_M10T_DIR`，精确运行 [gpu::shadow::tests::moving_casters](src/gpu/shadow/tests.rs)。`target/m10t-dynamic-1797903171903` 的 `04-dynamic` 和 `05-dynamic` 分别因夹具的 NPC 编号不在高半区、同一来源内新增掉落物而被拒。修正编号并为掉落物另起来源后 `06-dynamic` 通过。冻结呼吸并补画内外同模型混合对照后 `08-dynamic` 通过。高档四层，1024×640 漫游地形，合成角色在画内、画外分别使 2123、2626 个深度不变的像素红通道降低超过 8 级。停放车辆、单件补给、遗留包分别为 2927、267、309 个。画外同模型实例加入后主画面深度逐字节不变，第一人称空手无投影，全部移除后颜色和深度恢复。
 
-指定 `EXA_M10U_DIR`，精确运行同文件的 `gpu::shadow::tests::wind_and_shade`。`target/m10u-wind-1797903480682` 的 `04-wind` 用 0 与 1.7 秒两组叶片位置，逐像素排除植被自身、背景和关闭阴影仍会变色的表面，要求开关阴影时世界深度完全相同。V3 与 V4 分别在 7791 与 7809 个静态表面像素上测得红通道变化超过 8 级。关闭植被后投影批次归零，重新启用并等待上传后恢复原画面。另用 `05-leaves`、`06-dynamic` 回归[距离渐隐](../../docs/r10/native-vegetation.md)和角色、物品投影。均为 RX 7900 XTX Vulkan 离屏。
+指定 `EXA_M10U_DIR`，精确运行同文件的 `gpu::shadow::tests::wind_and_shade`。`target/m10u-wind-1797903480682` 的 `04-wind` 用 0 与 1.7 秒两组叶片位置，逐像素排除植被自身、背景和关闭阴影仍会变色的表面，要求开关阴影时世界深度完全相同。另用[距离渐隐](../../docs/r10/native-vegetation.md)探针检查覆盖。
 
 ### 近区体素间接光
 
@@ -346,13 +344,9 @@ $LASTEXITCODE
 
 在全新目录沿用上述隔离环境，将 `EXA_M3C_DIR` 换为 `EXA_M3F2_DIR`。仅在 AMD Radeon RX 7900 XTX 独占时段执行，每条图形命令前后独立检查设备。原有 `live_demo` 另开目录验证未安装路径。
 
-[邻接效果专项](src/gpu/material/tests/offscreen/surface.rs) 对照 [R7 材质墙](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/surface_v4.gd)。另起新目录，变量改为 `EXA_M10M_DIR`，测试名改为 `gpu::material::tests::offscreen::surface::tagged_wall`，输出目录为 `surface/`。使用正交投影固定每格 192×192 像素，先在 4 米核对完整材质，再关掉有机材质去重复来单独检查边缘与遮蔽，最后比较 42 米和关闭倒角、接触遮蔽的结果。每组比较都要求深度完全一致。
+[邻接效果专项](src/gpu/material/tests/offscreen/surface.rs)使用合成材质墙。另起新目录，变量改为 `EXA_M10M_DIR`，测试名改为 `gpu::material::tests::offscreen::surface::tagged_wall`，输出目录为 `surface/`。使用正交投影固定每格 192×192 像素，先在 4 米核对完整材质，再关掉有机材质去重复来单独检查边缘与遮蔽，最后比较 42 米和关闭倒角、接触遮蔽的结果。每组比较都要求深度完全一致。
 
-本机 `target/m10m-surface-1797900870372/02-wall` 保存 11 对颜色与深度。按每像素 RGB 三通道绝对差之和除以 255 后取区域平均，变化项要求大于 0.001，不变项小于 0.0001。完整材质的泥土差为 0.04192，未标记面为零，从 V4 切回 V3 后与初帧逐字节相同。
-
-- 独立检查中草边 0.20548、上有草地的泥土 0.18925、湿沙 0.16351、邻苔石 0.01965、苔石 0.08461、松针 0.03587、外露边 0.01740、接触遮蔽 0.01373。
-- 草地下部、干沙、内部接缝、裸土与邻水冰面差值均为零。远处和关闭对应开关时，外露边及接触遮蔽均无变化。
-- 同轮 `03-legacy` 的原照片材质专项复跑通过。以上为受控合成面，实际地形的顶点覆盖见[八个机位的诊断](../../docs/r10/native-vegetation.md#实际顶点标签)。
+按每像素 RGB 三通道绝对差之和除以 255 后取区域平均，逐个核对边缘、遮蔽、标签和距离。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --features gpu --lib gpu::material::tests::offscreen::terrain_materials -- --exact --ignored --nocapture --test-threads=1 *> "$d/gpu.log"
@@ -374,7 +368,7 @@ Get-ChildItem "$d/materials" -File | Get-FileHash -Algorithm SHA256 | Export-Csv
 | 石木近景风化开关 | 0 | 7,011 |
 | 关闭后与安装前、同设备重建后与重建前 | 0 | 各 0 |
 
-风化差异较弱，草地偏黄褐，背光砖墙较暗。固定光照离屏图尚未验证运动闪烁、真实远景接缝、水面混合、设备丢失恢复或与 Godot 的完整画质等价。
+风化差异较弱，草地偏黄褐，背光砖墙较暗。固定光照离屏图尚未验证运动闪烁、真实远景接缝、水面混合、设备丢失恢复。
 
 ### 地面物件离屏专项
 
@@ -386,7 +380,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --all-feat
 $LASTEXITCODE
 ```
 
-本机 RX 7900 XTX Vulkan 实测，`items/` 保存 320×192 PNG、逐像素深度和各批有效实例的显存副本。漫游实测补给旋转、石墙遮挡和断开。同类先后出现使用可修改的漫游夹具。分页和遗物使用内存里的正式发布接口，1,026 件实例分四批提交绘制，只有首件位于视锥内。移除首件并补位后画面清空，切换至 1,024 件时仍为空。另核对织带颜色、旧箱与遗物静止和遗物移动。十万件同位组开启 V6，分散组关闭 V6 以验证四批共用旧箱模型。两组只回读缓冲，逐行核对 ID、坐标和批内顺序。各组首次上传 2,000,000 字节，稳定帧零实例写入，四次补位共 80 字节。跨过两版和在同一设备上重建渲染器后均完整恢复 99,994 行。本专项未实测驱动丢失、在线传输、水面与物件叠加、实窗或手持效果。十万件另有[实际绘制计时](../../docs/r10/native-quality.md#十万件地面物品)和[双窗口实测](../../docs/r10/native-drops.md)。
+本机 RX 7900 XTX Vulkan 实测，`items/` 保存 320×192 PNG、逐像素深度和各批有效实例的显存副本。漫游实测补给旋转、石墙遮挡和断开。同类先后出现使用可修改的漫游夹具。分页和遗物使用内存里的正式发布接口，1,026 件实例分四批提交绘制，只有首件位于视锥内。移除首件并补位后画面清空，切换至 1,024 件时仍为空。另核对织带颜色、遗物静止和移动。十万件同位组与分散组只回读缓冲，逐行核对 ID、坐标和批内顺序。各组首次上传 2,000,000 字节，稳定帧零实例写入，四次补位共 80 字节。跨过两版和在同一设备上重建渲染器后均完整恢复 99,994 行。本专项未实测驱动丢失、在线传输、水面与物件叠加、实窗或手持效果。十万件另有[实际绘制计时](../../docs/r10/native-quality.md#十万件地面物品)和[双窗口实测](../../docs/r10/native-drops.md)。
 
 ### 首页离屏专项
 

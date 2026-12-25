@@ -131,7 +131,6 @@ fn validate_settlement(
         std::iter::once(&data),
         w.clock,
         &mut InstanceCheck::default(),
-        regions::WORLD_VERSION,
     )
 }
 

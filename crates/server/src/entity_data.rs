@@ -2,7 +2,7 @@
 //! Game-native rkyv records; neither NBT nor serialized hecs handles.
 use crate::archive_io::{self, MappedArchive};
 use anyhow::{Context, Result};
-use exa_protocol::{Actor3d, Body, CHUNK_EDGE, WORLD_SIZE};
+use exa_protocol::{Actor3d, Body, CHUNK_EDGE};
 use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
 
@@ -168,7 +168,7 @@ impl EntityArchive {
 
     pub fn validate(&self) -> Result<()> {
         anyhow::ensure!(
-            matches!(self.data_version, 1 | DATA_VERSION)
+            self.data_version == DATA_VERSION
                 && self.dimension == crate::player_data::DIMENSION
                 && self.last_update <= i64::MAX as u64,
             "unsupported entity archive metadata"
@@ -176,12 +176,6 @@ impl EntityArchive {
         anyhow::ensure!(
             uuid::Uuid::parse_str(&self.generation)?.to_string() == self.generation,
             "invalid entity generation"
-        );
-        let nx = WORLD_SIZE[0] / CHUNK_EDGE;
-        let nz = WORLD_SIZE[2] / CHUNK_EDGE;
-        anyhow::ensure!(
-            self.data_version != 1 || self.chunks.len() == (nx * nz) as usize,
-            "missing entity chunks"
         );
         anyhow::ensure!(
             self.chunks.iter().map(|c| c.entities.len()).sum::<usize>() <= MAX_ENTITIES,
@@ -193,9 +187,7 @@ impl EntityArchive {
         for chunk in &self.chunks {
             let [x, z] = chunk.position;
             anyhow::ensure!(
-                exa_protocol::valid_column([x, z])
-                    && (self.data_version != 1 || ((0..nx).contains(&x) && (0..nz).contains(&z)))
-                    && chunks.insert(chunk.position),
+                exa_protocol::valid_column([x, z]) && chunks.insert(chunk.position),
                 "invalid/duplicate entity chunk"
             );
             for entity in &chunk.entities {
@@ -353,11 +345,7 @@ mod tests {
         }
         let mut archive = original.clone();
         archive.data_version = 1;
-        archive.chunks.pop();
-        assert!(
-            archive.validate().is_err(),
-            "missing empty chunks are not regenerated"
-        );
+        assert!(archive.validate().is_err());
         let mut archive = original.clone();
         archive.chunks[0].position = [1, 0];
         assert!(archive.validate().is_err());

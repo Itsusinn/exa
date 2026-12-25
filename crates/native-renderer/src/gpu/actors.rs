@@ -195,10 +195,8 @@ impl Figures {
             })
             .collect();
         let glove_start = fleet_start + models.len();
-        for detailed in [false, true] {
-            for glove in Glove::ALL {
-                append(glove.mesh(detailed));
-            }
+        for glove in Glove::ALL {
+            append(glove.mesh());
         }
         let mut cube = crate::miniatures::geometry::Mesh::default();
         cube.cube(glam::Vec3::ZERO, glam::Vec3::ONE, glam::Vec3::ONE);
@@ -306,7 +304,7 @@ impl Figures {
         }
         (self.counts, self.fleet) = self.gather(scene, p.eye, |b| p.intersects(b));
         let item = hand.and_then(|h| {
-            let base = self.glove_start + usize::from(h.detailed) * Glove::ALL.len();
+            let base = self.glove_start;
             for (piece, matrix) in [(h.glove, h.wrist), (Glove::Sleeve, h.sleeve)] {
                 self.parts[base + piece as usize]
                     .rows

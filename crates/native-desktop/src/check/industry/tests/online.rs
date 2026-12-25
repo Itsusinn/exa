@@ -262,7 +262,7 @@ impl Sandbox {
         scene.update(&self.0.game)?;
         let instance = &scene.devices()[&d.id];
         let model = machinery::build(&Library::load()?, &instance.shape)?;
-        Ok(fittings::device(&model, instance, true)?.labels)
+        Ok(fittings::device(&model, instance)?.labels)
     }
 
     fn project(&self, d: Device, first: bool) -> Result<()> {

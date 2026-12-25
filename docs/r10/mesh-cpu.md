@@ -160,7 +160,7 @@ dev 最慢一轮比最快多 2.294 s，远段在 22.122–24.401 s 之间，dev2
 | 独立 build | 4710 | 21742.661 | 17391.500 / 21493.700 / 24081.700 / 27289.700 | 1151.044 | 812.100 / 1289.300 / 1540.000 / 2512.400 |
 | 其中重复 build | 831 | 2857.994 | 6049.000 / 20840.300 / 22258.900 / 23163.600 | 160.568 | 246.400 / 1219.200 / 1540.000 / 1738.200 |
 
-按步总量严格大于各阈值计数，互相包含。最大值并列取最后一项。这里只借用[公共画质对照](common-quality-benchmark.md)的分位和阈值，离线步长取决于该步需排空的全部工作，无法按 30 Hz 反推游戏掉帧。
+按步总量严格大于各阈值计数，互相包含。最大值并列取最后一项。离线步长取决于该步需排空的全部工作，无法按 30 Hz 反推游戏掉帧。
 
 | 轮 | 步 >16.667 / 33.333 / 50 / 100 ms | 最大步 ms @tick | 最大飞行步 ms @tick | 近景调用 ms @tick | 远交付 ms @tick | 独立 build ms @tick |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -184,7 +184,7 @@ dev 最慢一轮比最快多 2.294 s，远段在 22.122–24.401 s 之间，dev2
 
 ## 口径与边界
 
-- [B2 编译器](../../crates/render-scene/src/compiler/mod.rs)在一个进程内从空 Planner 开始。全程使用同一游标、Playback、单槽 Mesher、Display、几何缓冲与表面缓存。每次启动重新解码、计算和写出。冷指进程内首次到达，不清 Windows 文件缓存，不固定频率、核或后台负载。复跑编号不表示继承前一轮网格。每步收完 CPU 网格再分批，不受 Godot 每帧调度预算约束。
+- [B2 编译器](../../crates/render-scene/src/compiler/mod.rs)在一个进程内从空 Planner 开始。全程使用同一游标、Playback、单槽 Mesher、Display、几何缓冲与表面缓存。每次启动重新解码、计算和写出。冷指进程内首次到达，不清 Windows 文件缓存，不固定频率、核或后台负载。复跑编号不表示继承前一轮网格。每步收完 CPU 网格再分批，不受实窗每帧调度预算约束。
 - 全部时间取 Instant 经过时间，包含抢占。保留旧微秒字段，按区间截断。新增纳秒字段表达单位，计时分辨率可更粗。计时调用、统计结构分配和索引记账有开销，未从读数扣除。各段之和与外层存在循环、校验、表操作、输出及取整差额。**以下子项嵌套于父项**。
 - `load_us` 含路径、目录和 A2、A3 读入验证。capture_ns 包含 [Dataset::load](../../crates/render-capture/src/dataset.rs) 逐文件读取、摘要与路线重建检查，gallery_load_ns 包括两次 sidecar 读取与画廊加载验证。没有拆出物理存储延迟。每步 `total_us` 起于 Scene::advance 前，包含 decode_us 的消息解码、应用、编辑前后与状态校验。sync_ns 包含重连重置、脏段提取、快照、[Display::sync](../../crates/render-replay/src/coverage/mod.rs)、优先级和释放。Playback 前进和相机组装在步外。
 - [jobs](../../crates/render-scene/src/compiler/timing.rs) 按实际收集顺序记录。近景 near_us 含待算列表、逐段 [terrain_chunk](../../crates/client/src/presentation.rs) 调用和暂存。远景 distant_us 从进入排空循环到退出校验。每项 delivery_ns 从本步远段起点或前一结果记账后到本次 take 返回后，含当前任务查找、投递、等待、取回和循环检查。polls.take_ns 累加所有 Scene::take_distant 调用，calls 包含成功项，None 才请求 sleep 200 µs，按调用前后实测累计 sleep_ns，另记次数与最长一次。尾部没有产出结果的轮询计入 tail。discarded 是 Mesher 自己的丢弃增量。两类 stage_ns 均计入 Display 暂存和 pending 插入或拒绝，远景含票据转换。outcome 区分 staged、duplicate、stale。
@@ -196,7 +196,7 @@ dev 最慢一轮比最快多 2.294 s，远段在 22.122–24.401 s 之间，dev2
 
 1. 森林 0–1 两步合计 dev 9.622–10.354 s、release 0.812–0.821 s，2–3 复用已有网格的步骤轻得多。把首次生成网格、驻留复用、换中心与重连分别对比。远景交付次数按实际 take 返回计，不能只按已安装资源评估。重复任务在 release 独立 build 中平均每轮约 161 ms，主要发生在跨站点回到已缓存区域。未来若研究复用，须保留淘汰后重建、双修订、水位和会话失效语义，本轮没有预先跳算。
 2. release 地形编码平均每轮约 922 ms，其中表面摘要约 285 ms，另有整包几何哈希和写出。B2 用它们生成稳定的跨宿主输入。不能把这些离线工作直接计入正式渲染。近景调用 60.5% 为空，这些空段平均每轮调用耗时合计仅 4.7 ms。总件数难以单独表示工作量。
-3. [D2c1 服务端](server-cpu.md)测世界生成与交付，[D2c2](loopback.md)测消息与回环，Scene::advance 在本轮又做应用和检查。[D2a](common-quality-benchmark.md)消费已编译包，[D2b](godot-live-report.md)经过实时网络、正式调度和 Godot 后绘。各自的时钟、并发、输入与起止条件不同，不相加或相减推算端到端收益。没有启动服务端、Godot 或 wgpu，没有更改正式入口、Forward+、SDFGI、协议、存档或依赖。
+3. [D2c1 服务端](server-cpu.md)测世界生成与交付，[D2c2](loopback.md)测消息与回环，Scene::advance 在本轮又做应用和检查。各自的时钟、并发、输入与起止条件不同，不相加或相减推算端到端收益。
 
 ## 复跑与复算
 

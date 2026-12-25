@@ -11,7 +11,7 @@ fn publication_filters_local_and_invalidates_on_connection_change() {
     use crate::ground::fixture::World;
     let mut world = World::new(12, 7);
     world.inline(&[]);
-    let mut actors = Actors::new(true, true);
+    let mut actors = Actors::default();
     for (id, kind) in [(8, 0), (1_000_001, 1)] {
         let hp = if kind == 0 { 100 } else { 30 };
         world.model.actors.push(exa_protocol::Actor3d {
@@ -67,7 +67,7 @@ fn subtract_eye_before_composing_joint_offsets() {
         s.feet = vec3(offset, 1., -offset);
         let m = Motion::new(7, s, true);
         let mut out = [Mat4::IDENTITY; 10];
-        m.pose(vec3(offset, 2., 4. - offset), true, &mut out);
+        m.pose(vec3(offset, 2., 4. - offset), &mut out);
         out
     };
     assert_eq!(pose(0.), pose(1_000_000.));
@@ -96,7 +96,7 @@ fn camera() -> crate::Projection {
 
 #[test]
 fn same_numeric_id_in_two_namespaces_and_scope_retirement() {
-    let mut actors = Actors::new(true, true);
+    let mut actors = Actors::default();
     let p = camera();
     for step in 0..3 {
         actors.begin(Source {
@@ -130,29 +130,23 @@ fn same_numeric_id_in_two_namespaces_and_scope_retirement() {
 }
 
 #[test]
-fn cull_behind_camera_and_preserve_fallbacks() {
+fn cull_behind_camera_and_select_distant_rig() {
     let p = camera();
-    for (v6, v11, expected) in [
-        (true, true, Rig::Undead),
-        (true, false, Rig::SimpleEnemy),
-        (false, true, Rig::LegacyEnemy),
-    ] {
-        let mut scene = Actors::new(v6, v11);
-        scene.begin(source());
-        for (id, z) in [(8, -4.), (9, 12.), (10, -34.)] {
-            let mut s = sample(Kind::Zombie);
-            s.feet.z = z;
-            scene.track(Identity::Actor(id), s, p.eye, 0.01);
-        }
-        scene.finish();
-        let mut rigs = Vec::new();
-        let stats = scene.visit(p.eye, |b| p.intersects(b), |r, _| rigs.push(r));
-        assert_eq!(scene.counts().zombies, 3);
-        assert_eq!(stats.zombies, 2);
-        assert_eq!(stats.distant, usize::from(v6));
-        assert!(rigs.contains(&expected));
-        assert_eq!(rigs.contains(&Rig::FarEnemy), v6);
+    let mut scene = Actors::default();
+    scene.begin(source());
+    for (id, z) in [(8, -4.), (9, 12.), (10, -34.)] {
+        let mut s = sample(Kind::Zombie);
+        s.feet.z = z;
+        scene.track(Identity::Actor(id), s, p.eye, 0.01);
     }
+    scene.finish();
+    let mut rigs = Vec::new();
+    let stats = scene.visit(p.eye, |b| p.intersects(b), |r, _| rigs.push(r));
+    assert_eq!(scene.counts().zombies, 3);
+    assert_eq!(stats.zombies, 2);
+    assert_eq!(stats.distant, 1);
+    assert!(rigs.contains(&Rig::Undead));
+    assert!(rigs.contains(&Rig::FarEnemy));
 }
 use glam::{vec3, Mat4};
 
@@ -206,7 +200,7 @@ fn raised_sleeve_and_jacket_share_an_interior_point() {
         for i in 0..=100 {
             m.wave = i as f32 * 0.01;
             let mut pose = [Mat4::IDENTITY; 10];
-            m.pose(Vec3::ZERO, true, &mut pose);
+            m.pose(Vec3::ZERO, &mut pose);
             let p = vec3(0.31, 0.63, 0.);
             assert!(contains(&jacket, p));
             let local = pose[3].inverse() * pose[0];
@@ -223,7 +217,7 @@ fn planted_sole_and_lift_follow_the_local_ground_plane() {
     let boot = Rig::Worker.mesh(8);
     for i in 0..120 {
         motion.phase = std::f32::consts::TAU * i as f32 / 120.;
-        motion.pose(Vec3::ZERO, true, &mut pose);
+        motion.pose(Vec3::ZERO, &mut pose);
         for (joint, sign) in [(8, 1.), (9, -1.)] {
             let low = boot
                 .vertices
@@ -243,22 +237,22 @@ fn displacement_hurt_and_detail_transitions() {
     let mut s = sample(Kind::Zombie);
     let mut m = Motion::new(1, s, true);
     s.feet.y = 1.;
-    m.advance(1, s, Vec3::ZERO, 0.1, true, true);
+    m.advance(1, s, Vec3::ZERO, 0.1);
     assert_eq!(m.phase, 0.);
     s.feet.x = 0.35;
     s.hp -= 1;
-    m.advance(1, s, Vec3::ZERO, 0.05, true, true);
+    m.advance(1, s, Vec3::ZERO, 0.05);
     assert!(m.phase > 0. && m.hurt > 0.);
     for _ in 0..60 {
-        m.advance(1, s, Vec3::ZERO, 0.02, true, true);
+        m.advance(1, s, Vec3::ZERO, 0.02);
     }
     assert_eq!(m.hurt, 0.);
     assert!((m.phase - 0.35 * std::f32::consts::TAU / 1.65).abs() < 1e-5);
     s.feet.z = 2.;
-    m.advance(1, s, Vec3::ZERO, 0.016, true, true);
+    m.advance(1, s, Vec3::ZERO, 0.016);
     assert_eq!(m.phase, 0.);
     for (meters, far) in [(28., false), (29., true), (25., true), (24., false)] {
-        m.advance(1, s, s.feet + Vec3::Z * meters, 0.1, true, true);
+        m.advance(1, s, s.feet + Vec3::Z * meters, 0.1);
         assert_eq!(m.far, far);
     }
 }
@@ -269,21 +263,21 @@ fn resident_greets_once_and_never_walks_in_place() {
     s.greeting = true;
     let mut m = Motion::new(4, s, true);
     for _ in 0..6 {
-        m.advance(4, s, Vec3::ZERO, 0.1, false, false);
+        m.advance(4, s, Vec3::ZERO, 0.1);
     }
     assert!(m.wave > 0.95);
     for _ in 0..30 {
-        m.advance(4, s, Vec3::ZERO, 0.1, false, false);
+        m.advance(4, s, Vec3::ZERO, 0.1);
     }
     assert_eq!(m.wave, 0.);
     s.greeting = false;
     s.feet = vec3(0.2, 0., 0.);
-    m.advance(4, s, Vec3::ZERO, 0.1, false, false);
+    m.advance(4, s, Vec3::ZERO, 0.1);
     assert_eq!(m.phase, 0.);
     s.feet.z -= 0.1;
-    m.advance(4, s, Vec3::ZERO, 0.1, false, false);
+    m.advance(4, s, Vec3::ZERO, 0.1);
     assert!(m.phase > 0.);
     s.feet.z -= 0.5;
-    m.advance(4, s, Vec3::ZERO, 0.1, false, false);
+    m.advance(4, s, Vec3::ZERO, 0.1);
     assert_eq!(m.phase, 0.);
 }

@@ -28,7 +28,6 @@ struct Trial {
     ground: Ground,
     reader: probe::Reader,
     out: PathBuf,
-    v6: bool,
     clock: f64,
 }
 
@@ -60,8 +59,7 @@ impl Trial {
         }
         self.clock += f64::from(dt);
         self.ground.update(&f.render());
-        self.renderer
-            .update_items(&self.ground, self.v6, self.clock)?;
+        self.renderer.update_items(&self.ground, self.clock)?;
         let scene = self.renderer.update(&mut self.game)?;
         ensure!(scene.near_error.is_none() && scene.far_error.is_none());
         Ok(scene.near_current() == 392
@@ -131,7 +129,7 @@ impl Trial {
 
     fn shot(&mut self, name: &str, expected: usize) -> Result<Vec<u8>> {
         let camera = self.game.camera().context("missing camera")?;
-        let count = if self.v6 { expected } else { 0 };
+        let count = expected;
         ensure!(
             self.actors.particle_count() == count,
             "{name} expected {count} fragments, got {}",
@@ -155,9 +153,7 @@ impl Trial {
                     self.actors.gesture()
                 );
                 ensure!(draws.photo > 0 && (draws.particles > 0) == (count > 0));
-                ensure!(
-                    (draws.hand_calls > 0) == (self.v6 && self.game.capture() == Capture::Captured)
-                );
+                ensure!((draws.hand_calls > 0) == (self.game.capture() == Capture::Captured));
                 Ok(())
             })
     }
@@ -181,10 +177,7 @@ impl Trial {
             .filter(|(a, b)| a != b)
             .count();
         eprintln!("{name} changed {pixels} pixels");
-        ensure!(
-            if self.v6 { pixels > 12 } else { pixels == 0 },
-            "{name} contrast missing or unexpected"
-        );
+        ensure!(pixels > 12, "{name} contrast missing or unexpected");
         Ok(())
     }
 
@@ -247,7 +240,7 @@ impl Trial {
         self.aim(target)?;
         self.step(0., 0.)?;
         self.tap(Key::F)?;
-        ensure!(self.actors.gesture() == self.v6.then_some(Gesture::Melee));
+        ensure!(self.actors.gesture() == Some(Gesture::Melee));
         self.step(0., 0.17)?;
         self.shot("swing", 0)?;
         self.click(Button::Right, true)?;
@@ -290,7 +283,7 @@ impl Trial {
     }
 }
 
-fn trial(name: &str, v6: bool, v11: bool) -> Result<()> {
+fn trial(name: &str) -> Result<()> {
     let (mut renderer, out) = probe::open("EXA_M9D_DIR", name)?;
     ensure!(renderer.install_materials(&Maps::load()?)?);
     let reader = probe::Reader::new(&renderer);
@@ -301,23 +294,19 @@ fn trial(name: &str, v6: bool, v11: bool) -> Result<()> {
             Some(&out),
             |key| match key {
                 "EXA_SAVE_PATH" => Some(out.join("world.bin").into_os_string()),
-                "EXA_V6" if !v6 => Some("0".into()),
-                "EXA_V11" if !v11 => Some("0".into()),
                 _ => None,
             },
         )?;
-    ensure!(start.features.v6 == v6 && start.features.v11 == v11);
     let (mut game, _) =
         Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(out.join("client.uuid")));
     let mut t = Trial {
         game,
-        actors: Actors::new(v6, v11),
+        actors: Actors::default(),
         ground: Ground::default(),
         renderer,
         reader,
         out,
-        v6,
         clock: 0.,
     };
     let result = t.play();
@@ -328,17 +317,5 @@ fn trial(name: &str, v6: bool, v11: bool) -> Result<()> {
 #[test]
 #[ignore = "isolated local TLS sandbox and exclusive Vulkan readback"]
 fn articulated() -> Result<()> {
-    trial("v11", true, true)
-}
-
-#[test]
-#[ignore = "isolated local TLS sandbox and exclusive Vulkan readback"]
-fn simple() -> Result<()> {
-    trial("v6", true, false)
-}
-
-#[test]
-#[ignore = "isolated local TLS sandbox and exclusive Vulkan readback"]
-fn disabled() -> Result<()> {
-    trial("v5", false, false)
+    trial("articulated")
 }

@@ -52,11 +52,6 @@ fn native_mode_never_accepts_paths_or_replay_options() {
         }
     }
     assert!(super::super::options(&["--native-window".into()]).is_err());
-    assert!(records::quality_mode("native-window").is_err());
-    let profile = json!({"profile":"exa-desktop-demo-v1"});
-    for quality in [true, false] {
-        assert!(records::profile(&profile, quality).is_err());
-    }
 }
 
 #[test]

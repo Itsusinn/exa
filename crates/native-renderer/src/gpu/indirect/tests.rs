@@ -116,12 +116,12 @@ fn roaming_bounce() -> Result<()> {
         fov_degrees: 72.,
     };
     probe::settle(&mut r, camera, std::io::stderr())?;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     const SIZE: [u32; 2] = [640, 400];
     const PLANE: usize = 640 * 400 * 4;
     let shot = |r: &mut Renderer, name: &str, expected: u32| {
         reader.capture(&out, name, SIZE, |enc, c, d| {
-            r.set_water_surface(Some(d), 0.)?;
+            r.set_water_surface(d, 0.)?;
             let (scene, _, _) = r.encode_world(
                 enc,
                 c,

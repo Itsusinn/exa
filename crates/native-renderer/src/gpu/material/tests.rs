@@ -43,13 +43,13 @@ fn check_every_layer_before_upload() {
 #[test]
 fn comparison_options_do_not_disable_unrelated_layers() {
     let mut options = MaterialOptions::default();
-    assert_eq!(options.bits(), 511);
+    assert_eq!(options.bits(), 127);
     options.enabled = false;
-    assert_eq!(options.bits(), 511);
+    assert_eq!(options.bits(), 127);
     options.microdetail = false;
     options.bevel = false;
     options.vegetation = false;
-    assert_eq!(options.bits(), 511 ^ 4 ^ 32 ^ 256);
+    assert_eq!(options.bits(), 127 ^ 4 ^ 32);
 }
 
 // Two adjacent sections with visible front and rear faces. Order bottom to top, then by increasing world X.

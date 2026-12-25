@@ -81,7 +81,7 @@ fn setup() -> (Roster, Grid, [u32; 3]) {
 }
 
 fn setup_at(created: WorldClock) -> (Roster, Grid, [u32; 3]) {
-    let mut roster = Roster::from_v28(SEED, created, &lives()).unwrap();
+    let mut roster = Roster::from_current_lives(SEED, created, &lives()).unwrap();
     let mut terrain = Grid::unknown();
     for home in HOMES.into_iter().rev() {
         let kind = if home == HOMES[2] {
@@ -111,7 +111,7 @@ fn score(r: &Roster, faction: Faction) -> i8 {
 
 #[test]
 fn create_rechecks_capacity_keys_lives_and_occupancy_before_publication() {
-    let mut r = Roster::from_v28(SEED, clock(0), &lives()).unwrap();
+    let mut r = Roster::from_current_lives(SEED, clock(0), &lives()).unwrap();
     let known = Grid::unknown();
     let (staged, anchor) = room(HOMES[0], FurnitureKind::MedicalCabinet);
     let p = plan(&known, &staged, &anchor);
@@ -165,7 +165,7 @@ fn create_rechecks_capacity_keys_lives_and_occupancy_before_publication() {
     assert!(r.create(&p, key, clock(0), FREE).is_err());
     assert!(r.start_life(key.uuid, CharacterLife::default()).is_err());
     assert_eq!(before, r.snapshot(clock(0), &lives()).unwrap());
-    let mut other = Roster::from_v28(SEED, clock(0), &lives()).unwrap();
+    let mut other = Roster::from_current_lives(SEED, clock(0), &lives()).unwrap();
     other
         .start_life(key.uuid, CharacterLife::default())
         .unwrap();
@@ -448,7 +448,7 @@ fn lazy_offer_expiry_and_supply_survive_a_failed_trade() {
 }
 
 #[test]
-fn migration_validates_current_lives_and_never_backfills_residents() {
+fn creation_validates_current_lives_and_never_backfills_residents() {
     let now = clock(10);
     let mut current = lives();
     current.insert(
@@ -458,7 +458,7 @@ fn migration_validates_current_lives_and_never_backfills_residents() {
             died_at: Some(now),
         },
     );
-    let mut r = Roster::from_v28(SEED, now, &current).unwrap();
+    let mut r = Roster::from_current_lives(SEED, now, &current).unwrap();
     assert!(r.is_empty());
     let saved = r.snapshot(now, &current).unwrap();
     assert_eq!(saved.scores.len(), 2);
@@ -468,12 +468,12 @@ fn migration_validates_current_lives_and_never_backfills_residents() {
         .all(|v| v.valley_aid == 0 && v.road_crew == 0));
     assert_eq!(saved.scores[0].generation, 42);
     assert!(r.snapshot(clock(11), &current).is_err());
-    assert!(Roster::from_v28(SEED, clock(9), &current).is_err());
+    assert!(Roster::from_current_lives(SEED, clock(9), &current).is_err());
     assert!(r.start_life([0; 16], CharacterLife::default()).is_err());
     assert!(r.start_life(B, CharacterLife::default()).is_err());
     current.get_mut(&A).unwrap().generation = 0;
-    assert!(Roster::from_v28(SEED, now, &current).is_err());
-    assert!(Roster::from_v28(
+    assert!(Roster::from_current_lives(SEED, now, &current).is_err());
+    assert!(Roster::from_current_lives(
         SEED,
         now,
         &BTreeMap::from([([0; 16], CharacterLife::default())])
@@ -483,7 +483,7 @@ fn migration_validates_current_lives_and_never_backfills_residents() {
         .map(|i| (i.to_be_bytes(), CharacterLife::default()))
         .collect();
     assert!(matches!(
-        Roster::from_v28(SEED, now, &too_many),
+        Roster::from_current_lives(SEED, now, &too_many),
         Err(Error::Capacity)
     ));
 }

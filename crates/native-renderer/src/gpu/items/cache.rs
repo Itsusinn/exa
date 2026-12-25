@@ -1,4 +1,4 @@
-//! Keep swap removal within each publication key even when two keys share the legacy crate.
+//! Keep swap removal within each publication key.
 use crate::{
     ground::{Drops, Ground, Instance, Patch, Revision},
     miniatures::{self, Model},
@@ -42,7 +42,6 @@ pub(super) struct Cache<B> {
     pub drops: Vec<Batch<B>>,
     pub bags: Option<Batch<B>>,
     revision: Option<Revision>,
-    v6: bool,
     singles_epoch: Option<u64>,
 }
 
@@ -52,7 +51,6 @@ impl<B> Default for Cache<B> {
             drops: Vec::new(),
             bags: None,
             revision: None,
-            v6: false,
             singles_epoch: None,
         }
     }
@@ -66,7 +64,6 @@ impl<B> Cache<B> {
     pub fn sync(
         &mut self,
         ground: &Ground,
-        v6: bool,
         seconds: f64,
         upload: &impl Upload<Buffer = B>,
     ) -> Result<ItemUploads> {
@@ -75,16 +72,10 @@ impl<B> Cache<B> {
         ensure!(seconds.is_finite() && seconds >= 0., "invalid item time");
         let changes = ground.changes_since(pending.revision);
         let mut stats = ItemUploads::default();
-        let drops = if v6 == pending.v6 {
-            changes.drops
-        } else {
-            Drops::Replace
-        };
-        match drops {
+        match changes.drops {
             Drops::Keep => {}
             Drops::Replace => {
                 stats.released_batches = pending.drops.len();
-                pending.v6 = v6;
                 pending.replace(ground, seconds, upload)?;
                 stats.drop_writes = ground.len();
             }
@@ -98,7 +89,7 @@ impl<B> Cache<B> {
                     let src = expected.next().context("unexpected ground batch")?;
                     ensure!(src.kind == b.kind && src.instances.len() == b.rows.len());
                     ensure!(
-                        miniatures::ground(&src.kind, v6).is_some_and(|m| m.key == b.model.key),
+                        miniatures::item(&src.kind).is_some_and(|m| m.key == b.model.key),
                         "batch and mesh differ"
                     );
                     for edit in edits.iter().filter(|p| p.kind == b.kind) {
@@ -141,8 +132,8 @@ impl<B> Cache<B> {
         seconds: f64,
         upload: &impl Upload<Buffer = B>,
     ) -> Result<()> {
-        let epoch = (self.v6 && !ground.singles().is_empty()).then(|| ground.epoch());
-        // Scan only the previous small set. Start fresh on batch exit, source change or V6 activation.
+        let epoch = (!ground.singles().is_empty()).then(|| ground.epoch());
+        // Scan only the previous small set. Start fresh on batch exit or source change.
         let mut births = HashMap::new();
         if epoch.is_some() && epoch == self.singles_epoch {
             for b in &self.drops {
@@ -154,7 +145,7 @@ impl<B> Cache<B> {
         self.singles_epoch = epoch;
         self.drops.clear();
         let mut install = |kind: &str, rows: Vec<Row>| -> Result<()> {
-            let model = miniatures::ground(kind, self.v6).context("missing ground appearance")?;
+            let model = miniatures::item(kind).context("missing ground appearance")?;
             self.drops.push(Batch {
                 kind: kind.to_owned(),
                 model,
@@ -175,13 +166,11 @@ impl<B> Cache<B> {
                 groups.len() - 1
             });
             let mut r = drop_row(i);
-            if self.v6 {
-                let model = miniatures::item(kind).context("missing individual appearance")?;
-                r[4] = births
-                    .get(&(i.id, model.key))
-                    .copied()
-                    .unwrap_or_else(|| phase(seconds).to_bits());
-            }
+            let model = miniatures::item(kind).context("missing individual appearance")?;
+            r[4] = births
+                .get(&(i.id, model.key))
+                .copied()
+                .unwrap_or_else(|| phase(seconds).to_bits());
             groups[slot].1.push(r);
         }
         for (kind, rows) in groups {

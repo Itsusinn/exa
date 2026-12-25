@@ -89,7 +89,7 @@ fn independent_visual_fixtures() -> Result<()> {
     let shop = gallery()?;
     ensure!(shop.devices().len() == 24);
     let mut scene = Workload::crowd();
-    let mut actors = Actors::new(true, true);
+    let mut actors = Actors::default();
     let now = Instant::now();
     scene.animate(&mut actors, VISTA, now, 0.);
     let Workload::Characters(world, _) = &scene else {
@@ -108,7 +108,7 @@ fn independent_visual_fixtures() -> Result<()> {
 #[test]
 #[ignore = "Requires EXA_M11C_DIR, a fresh isolated world and exclusive Vulkan with timestamps"]
 fn scene_performance() -> Result<()> {
-    sandbox_with("EXA_M11C_DIR", FEATURES, |t, start| {
+    sandbox_with("EXA_M11C_DIR", FEATURES, |t, _| {
         t.renderer.prepare_msaa()?;
         t.renderer
             .install_equipment(std::sync::Arc::new(Library::load()?))?;
@@ -125,20 +125,20 @@ fn scene_performance() -> Result<()> {
         probe::settle(&mut t.renderer, camera, std::io::stderr())?;
         let mut meter = Meter::new(&t.renderer);
         meter.workload = Workload::Vista;
-        meter.phase(t, start, "vista", camera, Preset::High)?;
+        meter.phase(t, "vista", camera, Preset::High)?;
 
         camera.view.pitch = -0.04;
         let shop = gallery()?;
-        let upload = t.renderer.update_equipment(&shop, true)?;
+        let upload = t.renderer.update_equipment(&shop)?;
         ensure!(upload.devices == 24 && upload.models_built == 6 && upload.devices_changed == 24);
         eprintln!("Gallery upload: {upload:?}");
         meter.workload = Workload::Industry;
-        meter.phase(t, start, "industry", camera, Preset::High)?;
-        let clear = t.renderer.update_equipment(&Facility::default(), true)?;
+        meter.phase(t, "industry", camera, Preset::High)?;
+        let clear = t.renderer.update_equipment(&Facility::default())?;
         ensure!(clear.devices == 0);
 
         meter.workload = Workload::crowd();
-        meter.phase(t, start, "characters", camera, Preset::High)?;
+        meter.phase(t, "characters", camera, Preset::High)?;
         meter.actors.clear();
         meter.workload = Workload::Forest;
         t.teleport("forest_guard", diffuse::SITE, false)?;
@@ -149,7 +149,7 @@ fn scene_performance() -> Result<()> {
         };
         ensure!(at(camera.eye, [-191.5, 38.58, 11.5]));
         probe::settle(&mut t.renderer, camera, std::io::stderr())?;
-        meter.phase(t, start, "forest", camera, Preset::High)?;
+        meter.phase(t, "forest", camera, Preset::High)?;
         Ok(())
     })
 }

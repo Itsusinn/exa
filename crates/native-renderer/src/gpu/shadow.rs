@@ -372,7 +372,6 @@ impl Renderer {
             camera[..16].copy_from_slice(&c.clip.to_cols_array());
             camera[16..19].copy_from_slice(&eye.to_array());
             camera[20] = self.lighting.wind_seconds;
-            camera[21] = f32::from(self.material.options.v4);
             data[16 * i..16 * (i + 1)].copy_from_slice(&camera[..16]);
             data[68 + i] = c.pitch;
             self.queue

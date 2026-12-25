@@ -6,7 +6,7 @@ mod tests;
 use crate::{
     audio::{self, Mixer},
     controller::Camera,
-    settings::{Features, Settings},
+    settings::Settings,
     Controller, Flow, Frame,
 };
 pub use exa_client::presentation::weather::{Surface, SIDE};
@@ -19,7 +19,6 @@ const PERIOD: f64 = 21600.;
 
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
-    pub features: &'a Features,
     pub settings: &'a Settings,
     pub focused: bool,
     pub menu_visible: bool,
@@ -150,7 +149,7 @@ impl Replay {
 }
 
 impl Driver {
-    /// Use one Driver per Controller. Return None while disconnected, switching or running without V7.
+    /// Use one Driver per Controller. Return None while disconnected or switching scenes.
     /// Clear precipitation and wetness and restore Sky::default(). Software mixing works without a device.
     pub fn present(
         &mut self,
@@ -185,7 +184,7 @@ impl Driver {
         if let Some(m) = mixer.as_mut() {
             m.configure(
                 options.focused,
-                options.settings.world_gain(options.features),
+                options.settings.world_gain(),
                 options.settings.ui_sound,
             );
         }
@@ -243,18 +242,12 @@ impl Driver {
                 ..View::default()
             };
         }
-        let projection = if options.features.v7 {
+        let projection = {
             let seconds = replay.map_or_else(
                 || self.view.clock.seconds(elapsed, dt),
                 |time| time.as_secs_f64(),
             );
             self.project(model, camera.eye, options, seconds, dt)
-        } else {
-            self.view.surface = None;
-            self.view.cycle = sky::Cycle::default();
-            self.view.local = sky::LocalSky::default();
-            self.view.clock = Clock::default();
-            None
         };
         if let Some(m) = mixer {
             mix_frame(
@@ -301,12 +294,7 @@ impl Driver {
         let sky = view.cycle.update(weather, dt);
         let quality = options.settings.quality();
         let gi = options.gi_ready && quality.gi;
-        let atmosphere = if options.features.v9 {
-            Some(view.local.update(surface, eye, sky, gi, quality.shadow, dt))
-        } else {
-            view.local = sky::LocalSky::default();
-            None
-        };
+        let atmosphere = Some(view.local.update(surface, eye, sky, gi, quality.shadow, dt));
         let density = quality.particles.density();
         let particles = [
             8192. * weather.rain,
@@ -323,10 +311,7 @@ impl Driver {
             atmosphere,
             particles,
             weather_time: seconds.rem_euclid(64.) as f32,
-            water_daylight: options
-                .features
-                .water
-                .then_some(if gi { sky.daylight } else { 1. }),
+            water_daylight: Some(if gi { sky.daylight } else { 1. }),
         })
     }
 }

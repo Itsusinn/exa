@@ -49,7 +49,7 @@ particles=2
 
 pub(super) fn inventory(dir: &Path, files: &[&str]) -> Result<()> {
     local(dir)?;
-    crate::comparison::inventory(dir, &files.iter().map(|s| s.to_string()).collect())?;
+    crate::records::inventory(dir, &files.iter().map(|s| s.to_string()).collect())?;
     for file in files {
         local(&dir.join(file))?;
     }

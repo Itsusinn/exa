@@ -80,7 +80,7 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 - 磁盘 `pack` 保证输出表示原标签序列，`unpack` 对任意长度和内容的字切片与任意 n，成功当且仅当长度、填充和所有标签都合法。对表示任一合法序列的输入，解码必成功并逐格等于该序列。单色要求空数据，其余至少 4 位。数值 `capture` 在 ID 上限为 1–256 时精确拒绝长度或 ID 越界，输出严格递增且只含出现过的 ID。`restore` 用给定顺序还原，输出与原 4096 格相等。实际名称表有 57 项。
 - 内存要求合法段，原始段恰好 4096 字节。压缩后仍合法且[逻辑序列](../crates/simulation/src/grid/section/proof.rs)不变，单色走常量表示，多色按首次出现顺序编号，最低 1 位。已压缩段再次压缩返回 `None`。合法下标的读取、追加和展开都按同一序列取值，追加要求原长度加 4096 不超出 `usize`。`make_raw` 返回原内容的可写切片，借用结束后原始段精确反映切片终值。vstd 的可变切片契约未单独给出终值长度，因此保持段合法的条件是终值长度仍为 4096。[Grid::set](../crates/simulation/src/grid.rs) 使用的 `Section::set` 已证明这个条件，并证明只改变传入下标。
 
-**原生回归与边界**　运行 `cargo test --locked -p exa-simulation --jobs 2 -- grid::` 和 `cargo test --locked -p exa-server --jobs 2 -- chunk_data:: voxel::regions::`。本机分别通过 4 和 16 项。[独立参考编码器](../crates/server/src/chunk_data/codec_tests.rs)按基数逆序累积，覆盖 1–256 项调色板，逐字节比较旧规则生成的 rkyv 载荷，检查首尾槽、填充、越界、截断、重复与未知名称。真实 mmap 读取拒绝语义损坏但结构合法的文件，坏数据不能写出。区域回归覆盖冷却、快照、重开、旧档升级及失败保护。名称解析、错误文本、rkyv、文件系统、原始段构造、`Index` 的断言与转发、迭代器、`Arc` 写时复制和旧版稠密布局换算属于原生边界。流式区块坐标见 V7。证明直接覆盖 `Index` 调用的 `read`。
+**原生回归与边界**　运行 `cargo test --locked -p exa-simulation --jobs 2 -- grid::` 和 `cargo test --locked -p exa-server --jobs 2 -- chunk_data:: voxel::regions::`。本机分别通过 4 和 16 项。[独立参考编码器](../crates/server/src/chunk_data/codec_tests.rs)按基数逆序累积，覆盖 1–256 项调色板，逐字节比较旧规则生成的 rkyv 载荷，检查首尾槽、填充、越界、截断、重复与未知名称。真实 mmap 读取拒绝语义损坏但结构合法的文件，坏数据不能写出。区域回归覆盖冷却、快照、重开、旧档拒载及失败保护。名称解析、错误文本、rkyv、文件系统、原始段构造、`Index` 的断言与转发、迭代器、`Arc` 写时复制和旧版稠密布局换算属于原生边界。流式区块坐标见 V7。证明直接覆盖 `Index` 调用的 `read`。
 
 在 `target/` 副本中单独验证 V4，基线 56 项通过。每次只改一处并复原，将写入位移从 `j * b` 改成 `j`、放过值为 1 的高位填充、放过等于 n 的标签、将任意编辑写入第 0 格，四次均为 55 项通过、1 项失败。前三次违反循环不变量，末次违反编辑后置条件。
 
@@ -162,7 +162,7 @@ V7 当时在 Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`�
 - [客户端接收](../crates/client-core/src/distant/receive.rs)只对合法中心且严格更新的视图调用规划器并更新视图号、中心和时钟。瓦片要求非零当前视图、当前需要该键、载荷合法，已有同键记录时还须严格更新来源版本。首次接收允许版本 0。成功交出原消息和加一后的网格版本，拒绝不推进时钟。时钟须有递增空间，规划回调须正常返回。
 - [网格槽位](../crates/client/src/distant/slot.rs)只接收与在建任务完全一致的回复，包括原视图号。当前仍需且驻留同键、连接代次和两个版本均匹配时，普通视图变化允许复用。取出再次核对，只将视图号更新为当前值，保留完整网格和有效步幅。重置把在途任务转为取消中，已就绪结果清空。即使全部键值复用，取消中的旧回复也只能腾空槽位。假定单工作线程对每个任务只回一条消息，重建会话按原流程重置。
 - [蒸馏任务](../crates/server/src/network/distillation/delivery.rs)按玩家和可选请求号取消，关服可无条件取消。匹配时通知原令牌并撤销发布资格。只有未撤销、仍有对应玩家会话且最近同号请求状态为运行中，才能交出原计算结果或错误。假定原生层按玩家查当前会话，注销时先撤销旧任务再复用身份。取消不会提前释放计算槽位。
-- 上述接收依赖原生层提供准确的缓存查找、目标集合、版本、会话和任务结果。容器修改、线程与原子信号、GDScript、求解器、结果数值审计和 QUIC 投递不在证明范围内。
+- 上述接收依赖原生层提供准确的缓存查找、目标集合、版本、会话和任务结果。容器修改、线程与原子信号、求解器、结果数值审计和 QUIC 投递不在证明范围内。
 
 **Windows 回归**
 
@@ -187,7 +187,7 @@ V7 当时在 Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`�
 | --- | --- |
 | `cargo test --locked -p exa-codec --test archive --jobs 2` | [2 项](../crates/codec/tests/archive.rs)通过，独立参考字节、合法边界、短头、逐字节损坏、错误顺序、极值和超限 |
 | `cargo test --locked -p exa-server --lib --jobs 2 -- archive_io:: chunk_data:: industry_data:: player_data:: entity_data:: voxel::regions::` | 23 项通过，含 [3 项文件层测试](../crates/server/src/archive_io/tests.rs)，覆盖空载荷、最大文件、对齐、映射期间禁止写入及删除、关闭后释放、不覆盖与失败保护 |
-| `cargo test --locked -p exa-server --lib --jobs 2 -- voxel::industry::` | 27 项通过，含旧版工业归档迁移、备份及损坏拒载 |
+| `cargo test --locked -p exa-server --lib --jobs 2 -- voxel::industry::` | 现行设备与账目往返、损坏拒载。旧版拒载见 `voxel::survival::utility_tests::`，备份见 `voxel::versions::` |
 
 **负对照**　在 `target/` 的独立源码副本中使用同一组验证参数，每次只改一处。写入或读取改用大端、反转魔数判断、放行多字节或少字节、读或写排除上限、拒绝空载荷、先加后判上限，共 9 次各 6 项通过、1 项失败。最后一项报告整数溢出风险，复原后 7 项通过。
 

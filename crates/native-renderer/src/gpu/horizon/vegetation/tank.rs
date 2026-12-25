@@ -210,7 +210,7 @@ fn cross_section_occupancy() -> Result<()> {
         let _ = t.game.release();
         ensure!(t.game.capture() == Capture::Free);
         scene.update(&t.game)?;
-        ensure!(t.renderer.update_equipment(&scene, true)?.devices == 1);
+        ensure!(t.renderer.update_equipment(&scene)?.devices == 1);
         draw(t, "tank", camera, 0., true)?;
         click(&mut t.game, Button::Left)?;
         let mut previous = built.0;

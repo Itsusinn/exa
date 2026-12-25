@@ -260,92 +260,6 @@ fn preview_shuffle_reopen_and_evict_preserve_edited_town_and_tool_identity() {
 }
 
 #[test]
-fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() {
-    let d = dir();
-    let path = d.path().join("legacy.bin");
-    let mut w = VoxelWorld::new(SEED).unwrap();
-    w.mode = GameMode::Survival;
-    let (tx, _rx) = tokio::sync::mpsc::channel(512);
-    w.register_profile(1, [7; 16], "Survivor".into(), tx)
-        .unwrap();
-    w.players.get_mut(&1).unwrap().character.hp = 61;
-    w.tick();
-    // Only a sliver of the corner column overlaps the reservation. Even
-    // without a house in this column it must veto the whole future town.
-    let c = columns(&w)[0];
-    let [x, z] = c.map(|p| p * 16);
-    let old = terrain::generate_column(SEED, c, None, None).unwrap();
-    for (i, section) in old.as_chunks::<4096>().0.iter().enumerate() {
-        assert!(w.terrain.apply_chunk([x, i as i32 * 16, z], section));
-    }
-    let edit = [x + 8, 109, z + 8];
-    w.terrain.set(edit, BASALT);
-    let device = crate::assembly::tests::device(1, EquipmentKind::Tank, [x + 8, 110, z + 8]);
-    w.terrain.equipment.insert(1, device.clone());
-    *w.industry.next_equipment_id_for_test_mut() = 2;
-    w.industry.ledger_for_test_mut().pump_work_j = 123.;
-    w.save(&path).unwrap();
-    // v24 ends at survival in the manifest and at deaths inside survival.
-    let mut bytes = fs::read(&path).unwrap();
-    assert_eq!(&bytes[8..12], &[0xdc, 0, 16, 29]);
-    let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-    crate::voxel::regions::v7_fixture(&path, &save);
-    save.version = 24;
-    save.frontier = None;
-    save.towns = None;
-    save.survival.as_mut().unwrap().progression = None;
-    assert_eq!(rmp_serde::to_vec(&save.survival).unwrap()[0], 0x99);
-    bytes.truncate(8);
-    bytes.extend(rmp_serde::to_vec(&save).unwrap());
-    assert_eq!(bytes[8], 0x9e);
-    fs::write(&path, &bytes).unwrap();
-    let mut originals = Vec::new();
-    for ext in ["chunks", "industry", "players", "entities"] {
-        for entry in fs::read_dir(path.with_extension(ext)).unwrap() {
-            let file = entry.unwrap();
-            originals.push((
-                path.with_extension(format!("v24.bak.{ext}"))
-                    .join(file.file_name()),
-                fs::read(file.path()).unwrap(),
-            ));
-        }
-    }
-    let mut loaded = VoxelWorld::open_or_create(&path, GameMode::Sandbox).unwrap();
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(loaded.mode, GameMode::Survival);
-    assert_eq!(loaded.terrain.get(edit), BASALT);
-    assert_eq!(loaded.terrain.equipment[&1], device);
-    assert_eq!(loaded.industry.ledger(), w.industry.ledger());
-    assert_eq!(
-        rmp_serde::to_vec(&loaded.captured_survival()).unwrap(),
-        rmp_serde::to_vec(&w.captured_survival()).unwrap()
-    );
-    let other = [-16, -5];
-    assert!(loaded.towns.start(other).is_none());
-    let natural = terrain::generate_column(SEED, other, None, None).unwrap();
-    assert_eq!(
-        terrain::preview(SEED, other, &loaded.towns).unwrap(),
-        natural
-    );
-    loaded.ensure_column(other).unwrap();
-    loaded.ensure_column(c).unwrap();
-    assert_eq!(loaded.npcs.len(), w.npcs.len());
-    assert!(!loaded.containers.contains_key(&TOOL));
-    loaded.save(&path).unwrap();
-    assert_eq!(fs::read(path.with_extension("v24.bak")).unwrap(), bytes);
-    for (copy, data) in originals {
-        assert_eq!(fs::read(copy).unwrap(), data)
-    }
-    let restored = VoxelWorld::load(&path).unwrap();
-    assert_eq!(restored.terrain.get(edit), BASALT);
-    assert_eq!(restored.terrain.equipment[&1], device);
-    assert_eq!(restored.towns.frozen.as_ref(), &w.terrain.columns());
-    assert!(restored.towns.start(other).is_none());
-    assert!(restored.towns.planner.layout([-2, 0]).is_some());
-    assert!(restored.towns.planner.layout([0, 0]).is_none());
-}
-
-#[test]
 fn corrupted_or_wrong_version_town_facts_never_overwrite_a_checkpoint() {
     let d = dir();
     let path = d.path().join("world.bin");
@@ -364,41 +278,16 @@ fn corrupted_or_wrong_version_town_facts_never_overwrite_a_checkpoint() {
             4 => a.starts[0].1.roads[0][1] = i32::MAX,
             5 => a.starts[0].1.lots[0].rotation = 4,
             6 => a.frozen.push([0, 0]),
-            7 => {} // Write an explicit nil below to keep frontier in slot 16.
-            8 => {
-                save.version = 24;
-                save.frontier = None;
-            }
-            9 => save.version = crate::voxel::regions::WORLD_VERSION + 1,
-            _ => {}
+            7 => save.towns = None,
+            8 => save.version = crate::voxel::regions::WORLD_VERSION + 1,
+            9 => a.roads.rules = u32::MAX,
+            _ => a.roads.digest ^= 1,
         }
-        let current = (variant == 8).then(|| crate::voxel::regions::v7_fixture(&path, &save));
         let mut bytes = original[..8].to_vec();
-        if variant == 7 {
-            let tail = rmp_serde::to_vec(&save.frontier).unwrap();
-            let towns = rmp_serde::to_vec(&save.towns).unwrap();
-            bytes.extend(
-                original[8..]
-                    .strip_suffix(tail.as_slice())
-                    .unwrap()
-                    .strip_suffix(towns.as_slice())
-                    .unwrap(),
-            );
-            bytes.push(0xc0);
-            bytes.extend(tail);
-        } else {
-            bytes.extend(rmp_serde::to_vec(&save).unwrap());
-        }
-        if variant == 10 {
-            bytes.push(0)
-        }
+        bytes.extend(rmp_serde::to_vec(&save).unwrap());
         fs::write(&path, &bytes).unwrap();
         assert!(VoxelWorld::open_or_create(&path, GameMode::Sandbox).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        assert!(!path.with_extension("v24.bak").exists());
-        if let Some((ip, bytes)) = current {
-            fs::write(ip, bytes).unwrap();
-        }
     }
 }
 

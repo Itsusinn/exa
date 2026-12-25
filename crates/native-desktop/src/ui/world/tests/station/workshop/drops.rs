@@ -231,7 +231,7 @@ fn play(r: &mut Run, index: usize, user: &Path, other: &Path) -> Result<()> {
         owner: index == 0,
         total,
     };
-    let mut scene = GroundScene::new(&r.start, Instant::now());
+    let mut scene = GroundScene::new(Instant::now());
     login(r, &mut scene, total, 0)?;
     let before = check::inventory(r, v.owner, 0, 0)?;
     let candidate = scene
@@ -280,7 +280,7 @@ fn play(r: &mut Run, index: usize, user: &Path, other: &Path) -> Result<()> {
 
 fn reopen(r: &mut Run, index: usize, user: &Path, other: &Path) -> Result<()> {
     let total = count()?;
-    let mut scene = GroundScene::new(&r.start, Instant::now());
+    let mut scene = GroundScene::new(Instant::now());
     login(r, &mut scene, total, removed(total))?;
     let after = check::inventory(r, index == 0, removed(total), 0)?;
     serde_json::to_writer(fs::File::create_new(user.join("after.json"))?, &after)?;

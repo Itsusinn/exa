@@ -40,7 +40,7 @@ fn publish(actors: &mut Actors, rows: &[(Kind, f32, f32)], phase: usize) {
 #[test]
 #[ignore = "requires exclusive RX 7900 XTX Vulkan offscreen validation"]
 fn visible_poses_and_depth() -> Result<()> {
-    let (mut renderer, out) = probe::open("EXA_M9A_DIR", "actors")?;
+    let (mut renderer, out) = probe::open_images("EXA_M9A_DIR", "actors")?;
     let reader = probe::Reader::new(&renderer);
     let camera = Camera {
         eye: [0., 1., 0.],
@@ -62,7 +62,7 @@ fn visible_poses_and_depth() -> Result<()> {
             Ok(())
         })
     };
-    let mut scene = Actors::new(true, true);
+    let mut scene = Actors::default();
     let empty = take("empty", &scene, Counts::default(), 0)?;
     let cast = [
         (Kind::Player, -1.74, -3.96),

@@ -4,7 +4,7 @@ use crate::sound::Sound;
 use exa_native_client::{
     audio::Cue,
     input::{Capture, Focus, Mode, Panel},
-    settings::{Features, Paths, SettingsFile, Startup},
+    settings::{Paths, SettingsFile, Startup},
     weather, Controller, Flow, Frame,
 };
 use exa_native_ui::{egui, theme, Menu, Output};
@@ -19,7 +19,6 @@ pub(crate) struct Status {
     pub platform: Platform,
     pub input: Input,
     pub(super) world: World,
-    pub(super) features: Features,
     pub sound: Sound,
     start: Instant,
     pub(super) focused: bool,
@@ -33,7 +32,6 @@ impl Status {
         Self {
             context: egui::Context::default(),
             menu: Menu::new(start, &file.values),
-            features: start.features.clone(),
             sound: Sound::new(mode),
             file,
             paths: start.paths.clone(),
@@ -46,14 +44,6 @@ impl Status {
             title: String::new(),
             notice: String::new(),
         }
-    }
-
-    pub fn water_enabled(&self) -> bool {
-        self.features.water
-    }
-
-    pub fn layered_horizon(&self) -> bool {
-        self.features.v9
     }
 
     pub fn install(&mut self) -> std::io::Result<()> {
@@ -70,7 +60,6 @@ impl Status {
         gi_ready: bool,
     ) -> Option<weather::Projection<'_>> {
         let options = weather::Options {
-            features: &self.features,
             settings: &self.file.values,
             focused: self.focused,
             menu_visible: self.menu.visible(),
@@ -87,7 +76,6 @@ impl Status {
 
     pub fn audio(&mut self, frame: &Frame<'_>, cue: Option<Cue>) {
         let options = weather::Options {
-            features: &self.features,
             settings: &self.file.values,
             focused: self.focused,
             menu_visible: self.menu.visible(),

@@ -32,10 +32,9 @@ impl Hand {
         hand: &render::Hand<'_>,
         position: [f32; 3],
         dt: f32,
-        detailed: bool,
         gesture: Option<Gesture>,
     ) {
-        let model = hand.item.and_then(|item| miniatures::held(item, true));
+        let model = hand.item.and_then(miniatures::item);
         let current = Vec3::from(position);
         let travel = self
             .previous
@@ -54,9 +53,8 @@ impl Hand {
             hand.grounded,
             hand.flying,
             gesture.filter(|_| travel.is_some() && hand.gestures),
-            detailed,
         );
-        self.joints = self.motion.joints(detailed);
+        self.joints = self.motion.joints();
     }
 }
 
@@ -78,7 +76,6 @@ pub(crate) struct Assembly {
     pub wrist: Mat4,
     pub sleeve: Mat4,
     pub item: Option<(&'static Model, Mat4)>,
-    pub detailed: bool,
 }
 
 #[cfg(any(test, feature = "gpu"))]
@@ -89,7 +86,7 @@ impl Actors {
         [w, h]: [u32; 2],
     ) -> Option<Assembly> {
         self.hand.previous?;
-        let detailed = self.articulated;
+
         let width = (w as f32 / h as f32).min(1.70);
         let depth = 0.099;
         let height = depth * (camera.fov_degrees.to_radians() * 0.5).tan();
@@ -97,13 +94,9 @@ impl Actors {
         let unit = height
             * 0.225
             * width.min(1.)
-            // Leave room for a full crowbar swing even with the simpler glove.
+            // Leave room for a full crowbar swing.
             * (0.87 + 0.13 * wide);
-        let position = vec3(
-            height * width * if detailed { 0.66 } else { 0.68 - 0.07 * wide },
-            -height * 0.54,
-            -depth,
-        );
+        let position = vec3(height * width * 0.66, -height * 0.54, -depth);
         let view =
             Mat4::from_rotation_y(-camera.view.yaw) * Mat4::from_rotation_x(camera.view.pitch);
         let root = view
@@ -121,13 +114,12 @@ impl Actors {
         let item = self
             .hand
             .model
-            .and_then(|m| m.wrist(detailed).map(|at| (m, wrist * at)));
+            .and_then(|m| m.wrist().map(|at| (m, wrist * at)));
         Some(Assembly {
             glove,
             wrist,
             sleeve,
             item,
-            detailed,
         })
     }
 }

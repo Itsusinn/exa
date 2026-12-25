@@ -8,10 +8,8 @@ mod tests;
 
 #[derive(Default)]
 pub(super) enum Surface {
-    // Keep support for callers that own a render-only depth attachment.
     #[default]
-    Simple,
-    Opaque,
+    Unbound,
     Optical(w::TextureView, w::BindGroup),
 }
 
@@ -45,17 +43,19 @@ pub(super) fn layout(device: &w::Device) -> w::BindGroupLayout {
 }
 
 impl Renderer {
-    /// Configure after publishing weather and before encoding. None selects the opaque block fallback.
-    pub fn set_water_surface(&mut self, view: Option<&w::TextureView>, seconds: f64) -> Result<()> {
-        let Some(depth) = view else {
-            self.water = Surface::Opaque;
-            return Ok(());
-        };
+    /// Configure after publishing weather and before encoding.
+    pub fn set_water_surface(&mut self, depth: &w::TextureView, seconds: f64) -> Result<()> {
         ensure!(seconds.is_finite() && seconds >= 0., "Invalid wave time");
         self.lighting.water[0] = (seconds % 3600.) as f32;
         if matches!(&self.water, Surface::Optical(current, _) if current == depth) {
             return Ok(());
         }
+        let binding = self.water_binding(depth)?;
+        self.water = Surface::Optical(depth.clone(), binding);
+        Ok(())
+    }
+
+    pub(super) fn water_binding(&self, depth: &w::TextureView) -> Result<w::BindGroup> {
         let texture = depth.texture();
         ensure!(
             texture.format() == DEPTH
@@ -74,8 +74,7 @@ impl Renderer {
             }],
         });
         self.faults.check()?;
-        self.water = Surface::Optical(depth.clone(), binding);
-        Ok(())
+        Ok(binding)
     }
 }
 

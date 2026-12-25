@@ -274,7 +274,7 @@ fn lost_focus_rejects_fixture_request_before_the_callback() {
     let extra = utility.supplement(&mut d.game, &mut raw);
     assert!(extra.is_none() && utility.review_point.is_none());
     let out = Inspection::default()
-        .begin_with(&d.game, &mut raw, true, true, extra)
+        .begin_with(&d.game, &mut raw, true, extra)
         .finish(&d.ctx);
     assert_eq!(out.error, Some(CommandError::Unavailable));
     assert!(out.cue.is_none() && out.request.is_none());

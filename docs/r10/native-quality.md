@@ -79,7 +79,7 @@ if ($LASTEXITCODE) { throw 'Scene measurement failed' }
 
 ## 十万件地面物品
 
-[密排测试](../../crates/native-renderer/src/gpu/horizon/quality/drops.rs)走独立的分页发布、批次更新和 V6 正式绘制，在远眺点前方 6 到 37.2 米范围内分四层摆放。真实单人服负责地形与日历，未向服务器写入物品。守卫同上。
+[密排测试](../../crates/native-renderer/src/gpu/horizon/quality/drops.rs)走独立的分页发布、批次更新和正式绘制，在远眺点前方 6 到 37.2 米范围内分四层摆放。真实单人服负责地形与日历，未向服务器写入物品。守卫同上。
 
 ```powershell
 $env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
@@ -147,7 +147,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features desktop
 if ($LASTEXITCODE) { throw 'Preference tests failed' }
 ```
 
-两种天气开关下均核对旧 TAA 配置只读打开、缩放和失焦、四档往返、保存重开、自定义与高档数值相同时仍标为自定义。保留视野、灵敏度、世界声音和未知键。按未就绪、已就绪、再失效检查间接光与雾的输入。另从新档调低粒子密度，关闭 V7 后跨过隐藏控件，换档保存，再启用 V7 切回自定义，原密度仍在。未启动窗口或 GPU，未验证这些操作的最终像素效果。
+核对旧 TAA 配置只读打开、缩放和失焦、四档往返、保存重开、自定义与高档数值相同时仍标为自定义。保留视野、灵敏度、世界声音和未知键。按未就绪、已就绪、再失效检查间接光与雾的输入。未启动窗口或 GPU，未验证这些操作的最终像素效果。
 
 `target/m11f-menu-1797907239668` 保留修正前命中多余控件的失败记录。修正后定向 2 项、两包全特性常规测试 290 项通过，53 项忽略。8 项清单 `evidence.csv` 摘要 `B86C3EA68EAF6F0078FDA0530869F03635F227E9DE07D07597309C4CC0FFCF7E`。
 
@@ -174,7 +174,7 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 同一证据目录的三项测试各一次通过。按[原生渲染器](../../crates/native-renderer/README.md)的隔离规则执行 `gpu::horizon::streamed_horizon`、`gpu::horizon::diffuse::forest_transition` 和本页的 `forest_full`。三次退出后两把空锁均可独占，采样的本机 UDP 端点均已释放。
 
-- `27-horizon` 的[远雾检查](../../crates/native-renderer/src/gpu/horizon/images/haze.rs)另读无雾原帧 RGBA16Float，在 CPU 按距离混合，再独立做颜色映射，和最终 sRGB 解码值逐通道比，误差须小于 0.016。两种雾效在 600–1200 m 和至少 1950 m 两段分别有 84161、4858 个向下、非饱和、不透明深度样本，均符合预期。取样时不透明深度前可有水面，不能把它当作水面距离。
+- `27-horizon` 的[远雾检查](../../crates/native-renderer/src/gpu/horizon/images/haze.rs)另读无雾原帧 RGBA16Float，在 CPU 按距离混合，再独立做颜色映射，和最终 sRGB 解码值逐通道比，误差须小于 0.016。分层雾效在 600–1200 m 和至少 1950 m 两段分别有 84161、4858 个向下、非饱和、不透明深度样本，均符合预期。取样时不透明深度前可有水面，不能把它当作水面距离。
 - `28-forest` 林地直射参照区均值 113.54，间接光过渡后 34.11。四条曲线每条 61 帧，最大相邻变化约 3.26，低于 12 的上限。树干阴面仍很暗。重开观察点变化，未把落地首帧当成原机位。
 - `29-forest` 等待完整覆盖 16.36 秒，分十段采集。低、中、高、极高的 GPU 中位数分别处于 0.738–0.752、0.863–0.886、0.990–1.101、1.120–1.121 ms 范围内。十段合计 3600 个计时帧，最长帧间隔 4.8721 ms。数值包括整个离屏世界绘制，不能由不同轮次的差值精确拆出颜色映射单独的耗时。
 
@@ -195,10 +195,10 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 完整世界绘制在深度纹理可读时使用[接触遮蔽](../../crates/native-renderer/src/gpu/tone/contact.wgsl)。`Draws.screen_contacts` 记录这一帧的实际选择。简化的地形、物品和设备入口以及仅作附件使用的深度纹理跳过采样。体素角遮蔽仍由地形材质计算。
 
 - 各物体分别输出浮点场景光和 RGBA8Unorm 环境漫反射。透明叠层按不透明度衰减后方的漫反射。多重采样先解析颜色与最近不透明深度，再按当前帧投影重建相对位置。接触遮蔽只扣减漫反射，发生在颜色映射、抗锯齿后处理和文字绘制之前。
-- 沿横纵方向分别选较短的一侧计算切线，减少轮廓两侧深度差造成的法线偏转。半径 0.45 米，屏幕投影半径限制在 2–64 像素，八个方向各看两个位置，逐方向取较强的遮挡。昼夜启用时强度 0.38，其余按增强材质开关取 0.50 或 0.65，24–40 米逐渐淡出。
+- 沿横纵方向分别选较短的一侧计算切线，减少轮廓两侧深度差造成的法线偏转。半径 0.45 米，屏幕投影半径限制在 2–64 像素，八个方向各看两个位置，逐方向取较强的遮挡。有昼夜投影时强度 0.38，其余取 0.50，24–40 米逐渐淡出。
 - 在 1280×800 下新增单采样漫反射附件 3.90625 MiB，4× 另加 15.625 MiB。8 位漫反射有量化和饱和误差，深度缺少画外、遮挡后和透明表面信息。细枝和复杂轮廓附近可能产生光晕或漏光，未验证与 R7 逐像素等价。
 
-按[硬件守卫](terrain-buffer-benchmark.md)使用独立空目录 `EXA_M11I_DIR`，串行执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::tone::tests::contact::corners_and_roaming -- --ignored --exact --test-threads=1 --nocapture`。RX 7900 XTX Vulkan 的离屏证据在 `target/m11i-contact-1797908520322`。
+按[硬件守卫](gpu-guard.md)使用独立空目录 `EXA_M11I_DIR`，串行执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::tone::tests::contact::corners_and_roaming -- --ignored --exact --test-threads=1 --nocapture`。RX 7900 XTX Vulkan 的离屏证据在 `target/m11i-contact-1797908520322`。
 
 - `04-step` 混放不同深度场景引起跨区采样，`06-step` 把附在颜色后的深度数据也按颜色比较。保留两次失败。改成整帧独立场景并分别比较颜色、透明度与深度后，`08-step` 的 15 厘米台阶有 630 个像素变暗，1 米断层与纯直射光对照整帧一致。漫游中 1×、4× 绿色通道下降超过两级的像素分别为 20985 和 25267，深度未变。查看原图可见石墙根部与树干旁局部变暗。
 - `09-msaa` 至 `21-color` 共 13 个离屏回归通过，覆盖抗锯齿、水床、间接光、设备、材质、雨、阴影、物品和固定曝光。
@@ -211,7 +211,7 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 - 先解析不透明颜色与深度。按命中颜色和同方向天空亮度之差计算修正量，另外记录接收面的深度。1280×800 增加一张 640×400 RGBA16Float 纹理，约 1.95 MiB。多重采样附件保留到透明层结束。设备预览、粒子、光学水面和雨雪在追踪后绘制，按覆盖衰减后方的反射。透明水仍用自己的天空反射和折射。
 - 环境漫反射附件的透明通道保存反射权重的补数。照片材质按粗糙度、视角和材质反射率调节，设备金属使用近似权重。按接收面局部深度斜率加权重建，在颜色映射前合成。未追踪画外、遮挡后、极细结构或多次反射。凹凸贴图和几何法线可能不一致，设备的环境光与天空参考存在偏差，仍可能漏光、闪烁或出现轮廓断续。
 
-按[硬件守卫](terrain-buffer-benchmark.md)设置全新空目录 `EXA_M11J_DIR`，执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::tone::tests::reflection::reflected_wall_and_wet_ground -- --ignored --exact --test-threads=1 --nocapture`。下列证据来自 `target/m11j-reflections-1797909060376`，RX 7900 XTX Vulkan。
+按[硬件守卫](gpu-guard.md)设置全新空目录 `EXA_M11J_DIR`，执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::tone::tests::reflection::reflected_wall_and_wet_ground -- --ignored --exact --test-threads=1 --nocapture`。下列证据来自 `target/m11j-reflections-1797909060376`，RX 7900 XTX Vulkan。
 
 - `04-mirror` 从 1× 切到 4× 后，湿地场景中至少一个颜色通道变化达三级的像素从 78486 降至 25。天气高度已上传到单采样缓冲，切换时没有向另一管线更新。改成共享同一份屋顶高度后，`06-mirror` 两档均超过 77000 个像素。
 - 查看 `06-mirror` 红色标记下方的地面，固定深度阈值误拒斜面相邻采样，中心第 83、84 行的蓝色值为 114、172。按平面预测深度后，`23-mirror` 两行均为 114。第 84–99 行、横坐标 72–119 逐通道相邻行差均不超过四级。1083 个红色倒影像素位于预计范围内。粗糙和射线落空的画面与关闭时完全相同。湿地 1×、4×、再回 1× 分别有 78486、77946、78486 个像素达到阈值，切回图像逐字节一致，深度、天空与输出透明度未变。
@@ -219,9 +219,9 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 ## 固定光照机位
 
-对照 R7 `5f33eebc` 的 [lighting.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/lighting.gd) 第 70–149、169–201 和 245 行至末尾。[原生测试](../../crates/native-renderer/src/gpu/equipment/tests/lighting.rs)使用漫游地形的四个原机位、垂直视场角 72°、1280×800、4× MSAA 和高档阴影。按原坐标放置密闭罐、冷凝器和双流换热器，复用正式设备库。设备为本地展示用夹具，不向服务器发送建造请求。固定相机和天气时间，关闭材质风化，保留几何、植被和物品。两种历史照明近似均沿用当前阴影与环境遮蔽实现，使用同一朝向、原有冷暖配色和不同直射能量。第一种关闭屏幕空间反射，第二种开启。第三种采用正式晨光和云层。
+[原生测试](../../crates/native-renderer/src/gpu/equipment/tests/lighting.rs)使用漫游地形的四个原机位、垂直视场角 72°、1280×800、4× MSAA 和高档阴影。按原坐标放置密闭罐、冷凝器和双流换热器，复用正式设备库。设备为本地展示用夹具，不向服务器发送建造请求。固定相机和天气时间，关闭材质风化，保留几何、植被和物品。两种历史照明近似均沿用当前阴影与环境遮蔽实现，使用同一朝向、原有冷暖配色和不同直射能量。第一种关闭屏幕空间反射，第二种开启。第三种采用正式晨光和云层。
 
-按[离屏守卫](terrain-buffer-benchmark.md)给 `EXA_M11L_DIR` 指定新空目录。执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::equipment::tests::lighting::review_profiles -- --ignored --exact --test-threads=1 --nocapture`。证据在 `target/m11l-lighting-1797909791403`。首次 `02-profiles` 切换 V4 材质同时改变了植被，室外第 424–446 行有 439 个深度像素不同。固定 V4 后 `03-fixed` 通过，所有同机位对照均核对整幅深度。渲染器另通过 110 项非忽略测试与严格 Clippy。
+按[离屏守卫](gpu-guard.md)给 `EXA_M11L_DIR` 指定新空目录。执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::equipment::tests::lighting::review_profiles -- --ignored --exact --test-threads=1 --nocapture`。证据在 `target/m11l-lighting-1797909791403`。首次 `02-profiles` 切换 V4 材质同时改变了植被，室外第 424–446 行有 439 个深度像素不同。固定 V4 后 `03-fixed` 通过，所有同机位对照均核对整幅深度。渲染器另通过 110 项非忽略测试与严格 Clippy。
 
 每次预热 96 帧，采 64 帧，16 段共 1024 个有效样本。[计时程序](../../crates/native-renderer/src/gpu/equipment/tests/lighting/meter.rs)分别保留编码提交、等待提交完成、GPU 时间戳与周期。每帧等 GPU 完成，图像回读和计时结果下载在采样之外。下表是 RX 7900 XTX Vulkan 的 GPU 中位耗时，单位为毫秒。取画面下方四分之三、中间 80% 宽度，每四像素采一点，共 38400 点，RGB 绝对差之和超过 0.015 计为变化。
 
@@ -290,7 +290,7 @@ try {
 
 ## 中断光照与重连
 
-对照 R7 的 [quality_settings.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/quality_settings.gd) 中 `check_pending_gi` 和 `check_gi_cancel`。[回环测试](../../crates/native-renderer/src/gpu/horizon/preferences.rs)使用单人 TLS QUIC、真实地形上传和离屏 1280×800、4× MSAA。按[植被计时](native-vegetation.md)的 Vulkan 专用时段、虚拟输入和前后守卫，在本树 `target` 为 `EXA_M11O_DIR` 指定全新目录。
+[回环测试](../../crates/native-renderer/src/gpu/horizon/preferences.rs)使用单人 TLS QUIC、真实地形上传和离屏 1280×800、4× MSAA。按[植被计时](native-vegetation.md)的 Vulkan 专用时段、虚拟输入和前后守卫，在本树 `target` 为 `EXA_M11O_DIR` 指定全新目录。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::horizon::preferences::cancel_indirect_in_flight -- --ignored --exact --test-threads=1 --nocapture
@@ -298,9 +298,9 @@ if ($LASTEXITCODE) { throw 'Lighting cancellation failed' }
 ```
 
 - 从出生地传送到林地，目的地未就绪时关开间接光，旧历史不能恢复。再次关掉，等 392 个近区段与 81 个守卫块就绪后仍只画直接光。
-- 分别开启与关闭天气投影，每次在首帧光照过渡后取消。随后 40 帧持续编码，核对没有间接光体积或混合权重。恢复光照，垂直传送 16 米，在已有地形上从首帧重新开始。
+- 在首帧光照过渡后取消间接光。随后 40 帧持续编码，核对没有间接光体积或混合权重。恢复光照，垂直传送 16 米，在已有地形上从首帧重新开始。
 - 过渡期间断开，核对地形和光照失效，天气与水面反射恢复默认，检查停服和存档、身份锁。重开时换用全新深度视图，要求水面绑定拒绝旧视图且新来源的间接光从首帧开始。
 
 `target/m11o-cancel-1797910820135/02-before` 复现了离开世界后水面绑定仍持有上次深度视图。渲染器现在在非世界状态的更新中释放该绑定。`04-after` 通过，87 次编码。另跑 `05-bed` 和 `06-shelf` 核对水面回读，四采样下波纹改变 487240 个像素，重复时刻颜色与深度一致。下雨时有 82939 个水圈变化像素，屋顶和未知区域均为零。严格 Clippy、渲染包 111 项常规测试和桌面 Release 检查通过。103 项清单摘要 `35FF9026176EB5CB0A87703285A96A74C9821375FB4F7A50EE82A13D244AD829`。
 
-取消测试切换同一进程中的天气参数，检查编码状态，未逐帧回读颜色。断线检查针对渲染器的资源引用，不测驱动何时归还显存。
+取消测试检查同一进程中的光照编码状态，未逐帧回读颜色。断线检查针对渲染器的资源引用，不测驱动何时归还显存。

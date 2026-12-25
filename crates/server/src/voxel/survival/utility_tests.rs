@@ -1,5 +1,3 @@
-//! End-to-end world migration, including the four immutable archive directories.
-mod v28;
 use super::{tests::fixture, *};
 use crate::{
     assembly::tests::device,
@@ -7,8 +5,6 @@ use crate::{
 };
 use exa_model::progression::{Profession, Skill};
 use std::{fs, path::PathBuf};
-
-const ARCHIVES: [&str; 4] = ["chunks", "players", "entities", "industry"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r6-c1-validation")
@@ -23,24 +19,13 @@ fn manifest(path: &Path) -> Save {
     let bytes = fs::read(path).unwrap();
     assert_eq!(&bytes[..8], b"DNG3D001");
     let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-    if save.version == 29 {
-        assert_eq!(&bytes[8..12], &[0xdc, 0, 16, 29]);
-        assert!(save.frontier.is_some());
-    } else {
-        assert_eq!(bytes[8], 0x9f);
-        assert!(save.frontier.is_none());
-    }
+    assert_eq!(save.version, 29);
     save
 }
 
 fn industry_path(path: &Path) -> PathBuf {
     path.with_extension("industry")
         .join(format!("{}.rkyv", manifest(path).industry_archive.unwrap()))
-}
-
-fn version(path: &Path, version: u32) {
-    regions::legacy_manifest(path, version);
-    assert_eq!(manifest(path).version, version);
 }
 
 fn rejected(path: &Path) -> String {
@@ -52,11 +37,10 @@ fn rejected(path: &Path) -> String {
         .expect("accepted invalid checkpoint");
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(fs::read(ip).ok(), before);
-    assert!(!path.with_extension("v27.bak").exists());
     format!("{err:#}")
 }
 
-fn legacy_world() -> VoxelWorld {
+fn equipment_world() -> VoxelWorld {
     let (mut w, _rx) = fixture();
     let p = w.players.get_mut(&1).unwrap();
     assert!(p
@@ -99,175 +83,278 @@ fn legacy_world() -> VoxelWorld {
     w
 }
 
-fn write_v27(path: &Path) -> VoxelWorld {
-    let w = legacy_world();
-    w.save(path).unwrap();
-    regions::v7_fixture(path, &manifest(path));
-    version(path, 27);
+use crate::industry_data::{self, UtilityData};
+use exa_model::{
+    utility::{
+        GENERATOR_CAPACITY_MILLIJOULES, PURIFIER_CAPACITY, PURIFIER_MILLIJOULES_PER_SERVING,
+    },
+    UtilityInventory::{DrinkingWater, Fuel},
+};
+
+fn powered_world() -> VoxelWorld {
+    let mut w = equipment_world();
+    // Non-contiguous IDs, two generators (one switched off) and two purifiers.
+    for (id, kind, stock, enabled) in [
+        (14, EquipmentKind::Generator, Some(Fuel(59_473_877)), true),
+        (15, EquipmentKind::Cable, None, false),
+        (16, EquipmentKind::WaterIntake, None, true),
+        (
+            17,
+            EquipmentKind::WaterPurifier,
+            Some(DrinkingWater(4)),
+            true,
+        ),
+        (18, EquipmentKind::Generator, Some(Fuel(57_000_000)), false),
+        (
+            19,
+            EquipmentKind::WaterPurifier,
+            Some(DrinkingWater(2)),
+            false,
+        ),
+    ] {
+        let mut e = device(id, kind, [id as i32, 20, 22]);
+        e.utility = stock;
+        e.enabled = enabled;
+        e.revision = id;
+        w.terrain.equipment.insert(id, e);
+    }
+    w.industry.ledger_for_test_mut().utility = UtilityLedger {
+        fuel_loaded_mj: 120_000_000,
+        fuel_discarded_mj: 1_000_000,
+        pump_mj: 123,
+        intake_mj: 126_000,
+        purifier_mj: 8 * PURIFIER_MILLIJOULES_PER_SERVING,
+        produced: 8,
+        collected: 2,
+    };
+    assert!(w.industry.ledger().valid_for(w.terrain.equipment.values()));
     w
 }
 
-fn check_upgrade(path: &Path) -> VoxelWorld {
-    let bytes = fs::read(path).unwrap();
-    let old = manifest(path);
-    assert_eq!(old.version, 27);
-    assert_eq!(&fs::read(industry_path(path)).unwrap()[..8], b"DNGIND07");
-    assert!(
-        old.survival
-            .as_ref()
-            .unwrap()
-            .progression
-            .as_ref()
-            .unwrap()
-            .len()
-            >= 2
-    );
-    let mut files = Vec::new();
-    for ext in ARCHIVES {
-        let before = files.len();
-        for entry in fs::read_dir(path.with_extension(ext)).unwrap() {
-            let entry = entry.unwrap();
-            files.push((ext, entry.file_name(), fs::read(entry.path()).unwrap()));
-        }
-        assert!(files.len() > before);
-    }
-    let loaded = VoxelWorld::open_or_create(path, GameMode::Sandbox).unwrap();
-    assert_eq!(loaded.mode, GameMode::Survival);
-    assert_eq!(loaded.industry.ledger().utility, UtilityLedger::default());
-    assert_eq!(fs::read(path).unwrap(), bytes);
-    assert_eq!(fs::read(path.with_extension("v27.bak")).unwrap(), bytes);
-    loaded.checkpoint().unwrap();
-    let new = manifest(path);
-    assert_eq!(new.version, 29);
-    assert_eq!(
-        rmp_serde::to_vec(&new.towns).unwrap(),
-        rmp_serde::to_vec(&old.towns).unwrap()
-    );
-    assert_eq!(
-        rmp_serde::to_vec(&new.survival).unwrap(),
-        rmp_serde::to_vec(&old.survival).unwrap()
-    );
-    assert_eq!(&fs::read(industry_path(path)).unwrap()[..8], b"DNGIND08");
-    let reopened = VoxelWorld::load(path).unwrap();
-    assert_eq!(reopened.saved_players, loaded.saved_players);
-    assert_eq!(reopened.industry.ledger(), loaded.industry.ledger());
-    assert_eq!(reopened.terrain, loaded.terrain);
-    assert_eq!(reopened.clock, loaded.clock);
-    let rollback = path.with_file_name("rollback.bin");
-    fs::copy(path.with_extension("v27.bak"), &rollback).unwrap();
-    for (ext, name, data) in files {
-        let copy = path.with_extension(format!("v27.bak.{ext}")).join(&name);
-        assert_eq!(fs::read(&copy).unwrap(), data);
-        let folder = rollback.with_extension(ext);
-        fs::create_dir_all(&folder).unwrap();
-        fs::copy(copy, folder.join(name)).unwrap();
-    }
-    let restored = VoxelWorld::load(&rollback).unwrap();
-    assert_eq!(restored.saved_players, reopened.saved_players);
-    assert_eq!(restored.terrain, reopened.terrain);
-    assert_eq!(restored.industry.ledger(), reopened.industry.ledger());
-    reopened
-}
-
 #[test]
-fn exact_v27_preserves_old_controls_ledger_progression_and_recoverable_backups() {
+fn equipment_stocks_switches_and_balanced_transactions_roundtrip() {
     let dir = directory();
     let path = dir.path().join("world.bin");
-    let w = write_v27(&path);
-    let mut reopened = check_upgrade(&path);
-    assert_eq!(reopened.terrain.equipment, w.terrain.equipment);
-    assert_eq!(reopened.industry.ledger(), w.industry.ledger());
-    assert_eq!(reopened.industry.revision(), 30);
-    assert_eq!(reopened.industry.next_equipment_id(), 37);
-    let (tx, _rx) = mpsc::channel(64);
-    reopened
-        .register_profile(3, [1; 16], "renamed".into(), tx)
+    let w = powered_world();
+    w.save(&path).unwrap();
+    let ip = industry_path(&path);
+    let archive = industry_data::read(&ip).unwrap();
+    assert_eq!(archive.data_version, 8);
+    assert_eq!(
+        archive.equipment[3..7]
+            .iter()
+            .map(|e| e.kind.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "game:generator",
+            "game:cable",
+            "game:water_intake",
+            "game:water_purifier"
+        ]
+    );
+    let mut loaded = VoxelWorld::load(&path).unwrap();
+    assert_eq!(loaded.industry.ledger(), w.industry.ledger());
+    assert_eq!(loaded.terrain.equipment, w.terrain.equipment);
+    let snapshot = fs::read(&path).unwrap();
+    let original = fs::read(&ip).unwrap();
+    let next = loaded
+        .industry
+        .ledger()
+        .utility
+        .checked_add(UtilityLedger {
+            collected: 4,
+            fuel_discarded_mj: 57_000_000,
+            ..Default::default()
+        })
         .unwrap();
-    assert_eq!(
-        reopened.players[&3].character.progression,
-        w.survival.progression.unwrap()[&[1; 16]]
-    );
+    loaded.industry.ledger_for_test_mut().utility = next;
+    // Saving only the ledger or only one stock update must not publish either.
+    assert!(loaded.save(&path).is_err());
+    loaded.terrain.equipment.get_mut(&18).unwrap().utility = Some(Fuel(0));
+    assert!(loaded.save(&path).is_err());
+    loaded.terrain.equipment.get_mut(&17).unwrap().utility = None;
+    assert!(loaded.save(&path).is_err());
+    assert_eq!(fs::read(&path).unwrap(), snapshot);
+    assert_eq!(fs::read(&ip).unwrap(), original);
+    loaded.terrain.equipment.get_mut(&17).unwrap().utility = Some(DrinkingWater(0));
+    loaded.save(&path).unwrap();
+    assert_eq!(manifest(&path).version, 29);
+    let reopened = VoxelWorld::load(&path).unwrap();
+    assert_eq!(reopened.terrain.equipment, loaded.terrain.equipment);
+    assert_eq!(reopened.industry.ledger(), loaded.industry.ledger());
 }
 
 #[test]
-#[ignore = "requires an isolated copy of an R5 two-player graphics checkpoint in target/r6-c1-validation/r5-copy"]
-fn replay_r5_graphics_v27_checkpoint() {
+fn invalid_industry_transactions_are_rejected() {
     let dir = directory();
     let path = dir.path().join("world.bin");
-    let source = root().join("r5-copy/world3d.bin");
-    fs::copy(&source, &path).unwrap();
-    for ext in ARCHIVES {
-        let dest = path.with_extension(ext);
-        fs::create_dir(&dest).unwrap();
-        for entry in fs::read_dir(source.with_extension(ext)).unwrap() {
-            let file = entry.unwrap();
-            fs::copy(file.path(), dest.join(file.file_name())).unwrap();
+    powered_world().save(&path).unwrap();
+    let ip = industry_path(&path);
+    let valid = industry_data::read(&ip).unwrap();
+    for case in 0..20 {
+        let mut bad = valid.clone();
+        let ledger = &mut bad.ledger.utility;
+        let stock = &mut bad.equipment;
+        match case {
+            0 => stock[3].utility = None,
+            1 => stock[3].utility = Some(UtilityData::DrinkingWater(0)),
+            2 => stock[4].utility = Some(UtilityData::Fuel(0)),
+            3 => stock[5].utility = Some(UtilityData::DrinkingWater(0)),
+            4 => stock[6].utility = Some(UtilityData::Fuel(0)),
+            5 => stock[0].utility = Some(UtilityData::Fuel(0)),
+            6 => {
+                stock[3].utility = Some(UtilityData::Fuel(GENERATOR_CAPACITY_MILLIJOULES + 1));
+                ledger.fuel_loaded_mj += GENERATOR_CAPACITY_MILLIJOULES + 1 - 59_473_877;
+            }
+            7 => {
+                stock[6].utility = Some(UtilityData::DrinkingWater(PURIFIER_CAPACITY + 1));
+                let extra = u64::from(PURIFIER_CAPACITY + 1 - 4);
+                ledger.produced += extra;
+                ledger.purifier_mj += extra * PURIFIER_MILLIJOULES_PER_SERVING;
+                ledger.fuel_loaded_mj += extra * PURIFIER_MILLIJOULES_PER_SERVING;
+            }
+            8 => stock[4].enabled = true,
+            9 => ledger.fuel_discarded_mj += 1,
+            10 => ledger.pump_mj = u64::MAX,
+            11 => ledger.intake_mj += 1,
+            12 => {
+                ledger.purifier_mj -= 1;
+                ledger.pump_mj += 1;
+            }
+            13 => ledger.collected += 1,
+            14 => ledger.produced = u64::MAX,
+            15 => ledger.collected = u64::MAX,
+            16 => {
+                stock.remove(3);
+            }
+            17 => {
+                stock.remove(6);
+            }
+            18 => bad.data_version = 7,
+            _ => bad.ledger.pump_work_j = f64::NAN,
         }
+        fs::remove_file(&ip).unwrap();
+        industry_data::write_new(&ip, &bad).unwrap();
+        let error = rejected(&path);
+        let expected = match case {
+            0..=8 => "invalid equipment facts",
+            18 => "unsupported industry archive version",
+            _ => "invalid industry exchange ledger",
+        };
+        assert!(error.contains(expected), "case {case}: {error}");
     }
-    check_upgrade(&path);
 }
 
 #[test]
-fn v27_rejects_mixed_versions_and_failed_backups_preserve_original() {
-    let dir = directory();
-    let path = dir.path().join("old.bin");
-    legacy_world().save(&path).unwrap();
-    version(&path, 27);
-    rejected(&path);
-    let (ip, _) = regions::v7_fixture(&path, &manifest(&path));
-    version(&path, 28);
-    rejected(&path);
-    version(&path, 27);
-    let good = fs::read(&ip).unwrap();
-    let original = crate::industry_data::read_v7(&ip).unwrap();
-    for case in 0..5 {
-        let mut bad = original.clone();
-        let expected = match case {
-            0 => {
-                bad.ledger.hydro_injected_energy_j = f64::NAN;
-                "invalid industry exchange ledger"
-            }
-            1 => {
-                bad.thermo_revision.push_str("-future");
-                "unsupported thermodynamic model"
-            }
-            2 => {
-                bad.equipment[0].kind = "game:cable".into();
-                "unknown saved equipment kind"
-            }
-            3 => {
-                bad.next_id = 12;
-                "future equipment identity"
-            }
-            _ => {
-                bad.last_update += 1;
-                "industry checkpoint identity mismatch"
-            }
-        };
-        fs::remove_file(&ip).unwrap();
-        crate::industry_data::write_v7_fixture(&ip, bad).unwrap();
-        assert!(rejected(&path).contains(expected));
+fn utility_ledger_stages_checked_credits_debits_and_servings() {
+    let ledger = UtilityLedger::default()
+        .checked_add(UtilityLedger {
+            fuel_loaded_mj: u64::MAX,
+            ..Default::default()
+        })
+        .unwrap();
+    for bad in [
+        UtilityLedger {
+            fuel_loaded_mj: 1,
+            ..Default::default()
+        },
+        UtilityLedger {
+            produced: u64::MAX,
+            ..Default::default()
+        },
+        UtilityLedger {
+            fuel_discarded_mj: u64::MAX,
+            pump_mj: 1,
+            ..Default::default()
+        },
+        UtilityLedger {
+            collected: 1,
+            ..Default::default()
+        },
+        UtilityLedger {
+            produced: 1,
+            purifier_mj: PURIFIER_MILLIJOULES_PER_SERVING - 1,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(ledger.checked_add(bad), None);
     }
-    fs::remove_file(&ip).unwrap();
-    rejected(&path);
-    fs::write(&ip, &good[..good.len() - 1]).unwrap();
-    rejected(&path);
-    fs::write(&ip, &good).unwrap();
-    let bytes = fs::read(&path).unwrap();
-    let conflict = path.with_extension("v27.bak.industry");
-    fs::write(&conflict, b"reserved").unwrap();
-    assert!(VoxelWorld::open_or_create(&path, GameMode::Survival).is_err());
-    assert_eq!(fs::read(conflict).unwrap(), b"reserved");
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(fs::read(&ip).unwrap(), good);
-    VoxelWorld::load(&path).unwrap();
-    assert_eq!(fs::read(path.with_extension("v27.1.bak")).unwrap(), bytes);
+    let made = ledger
+        .checked_add(UtilityLedger {
+            produced: 2,
+            purifier_mj: 2 * PURIFIER_MILLIJOULES_PER_SERVING,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(made.produced, 2);
     assert_eq!(
-        fs::read(
-            path.with_extension("v27.1.bak.industry")
-                .join(ip.file_name().unwrap())
-        )
-        .unwrap(),
-        good
+        made.checked_add(UtilityLedger {
+            collected: 2,
+            ..Default::default()
+        })
+        .unwrap()
+        .collected,
+        2
     );
+}
+
+#[test]
+fn utility_items_roundtrip_every_owner_in_current_world() {
+    let dir = directory();
+    for (owner, kind) in [
+        EquipmentKind::Generator,
+        EquipmentKind::Cable,
+        EquipmentKind::WaterIntake,
+        EquipmentKind::WaterPurifier,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = dir.path().join(format!("world-{owner}.bin"));
+        let (mut w, _rx) = fixture();
+        let item = InventoryEntry {
+            item_id: kind.item_id().into(),
+            instance: None,
+            quantity: 1,
+        };
+        match owner {
+            0 => w.players.get_mut(&1).unwrap().character.inventory.slots[4] = Some(item),
+            1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
+            2 => w.ground.items_for_test_mut()[0].item_id = item.item_id,
+            _ => {
+                let p = w.players.get_mut(&2).unwrap();
+                p.character.inventory.slots[4] = Some(item);
+                p.hurt(injury::Damage::OutOfWorld);
+                w.end_life(2);
+            }
+        }
+        w.unregister_player(1);
+        w.save(&path).unwrap();
+        let loaded = VoxelWorld::load(&path).unwrap();
+        assert_eq!(loaded.saved_players[&[1; 16]], w.saved_players[&[1; 16]]);
+        assert_eq!(loaded.containers, w.containers);
+        assert_eq!(
+            loaded.ground.items_for_test().clone(),
+            w.ground.items_for_test().clone()
+        );
+        assert_eq!(
+            rmp_serde::to_vec(&loaded.survival.columns).unwrap(),
+            rmp_serde::to_vec(&w.survival.columns).unwrap()
+        );
+    }
+}
+
+#[test]
+fn old_industry_headers_never_replace_a_current_checkpoint() {
+    let dir = directory();
+    let path = dir.path().join("world.bin");
+    powered_world().save(&path).unwrap();
+    let ip = industry_path(&path);
+    let mut bytes = fs::read(&ip).unwrap();
+    assert_eq!(&bytes[..8], b"DNGIND08");
+    for digit in b'1'..=b'7' {
+        bytes[7] = digit;
+        fs::write(&ip, &bytes).unwrap();
+        assert!(rejected(&path).contains("invalid archive magic"));
+    }
 }

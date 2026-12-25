@@ -236,7 +236,7 @@ fn thermal(ui: &mut Ui, v: &View<'_>) {
     }
 }
 
-pub(super) fn dashboard(ui: &mut Ui, v: &View<'_>, v5: bool) {
+pub(super) fn dashboard(ui: &mut Ui, v: &View<'_>) {
     let d = v.device;
     let status = match v.meters.status {
         "" if d.kind == Kind::PipeRack => "结构件，不参与输送",
@@ -274,15 +274,13 @@ pub(super) fn dashboard(ui: &mut Ui, v: &View<'_>, v5: bool) {
     } else {
         ui.colored_label(theme::DANGER, status);
     }
-    if v5 && ui.available_width() >= 400. {
+    if ui.available_width() >= 400. {
         ui.horizontal(|ui| {
             diagram::draw(ui, v);
             ui.vertical(|ui| metrics(ui, v));
         });
     } else {
-        if v5 {
-            diagram::draw(ui, v);
-        }
+        diagram::draw(ui, v);
         metrics(ui, v);
     }
     thermal(ui, v);

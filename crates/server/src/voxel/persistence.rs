@@ -20,21 +20,7 @@ impl std::fmt::Display for ProfileRejection {
 
 impl std::error::Error for ProfileRejection {}
 
-// Check the decoded ID, after migrating old display names and stripping instance keys.
-// The craft namespace was illegal even for unknown IDs in v17–26.
-pub(super) fn validate_saved_id(id: &str, version: u32) -> Result<()> {
-    anyhow::ensure!(
-        version >= 27 || !id.starts_with("exa:craft/"),
-        "unexpected crafting item in legacy world"
-    );
-    anyhow::ensure!(
-        version >= 28 || !id.starts_with("exa:utility/"),
-        "unexpected utility item in legacy world"
-    );
-    anyhow::ensure!(
-        version >= 29 || !id.starts_with("exa:vehicle/"),
-        "unexpected vehicle item in legacy world"
-    );
+pub(super) fn validate_saved_id(id: &str) -> Result<()> {
     anyhow::ensure!(ItemRegistry::valid_saved_id(id), "invalid saved item ID");
     Ok(())
 }
@@ -53,44 +39,16 @@ impl Player {
 }
 
 impl VoxelWorld {
-    /// Older manifests used display names in all three locations, including
-    /// offline characters. Convert before backup, without touching the on-disk regions.
-    pub(super) fn restore_item_ids(&mut self, version: u32) -> Result<()> {
+    pub(super) fn restore_item_ids(&mut self) -> Result<()> {
         let registry = self.registry;
         let mut instances = crate::items::InstanceCheck::default();
         if self.mode == GameMode::Survival {
-            self.survival.validate(
-                self.saved_players.values(),
-                self.clock,
-                &mut instances,
-                version,
-            )?;
+            self.survival
+                .validate(self.saved_players.values(), self.clock, &mut instances)?;
         }
         let mut restore = |key: &mut String, quantity: u32| -> Result<Option<ItemInstance>> {
-            if version < 17 {
-                anyhow::ensure!(
-                    !key.is_empty() && key.len() <= 128,
-                    "invalid legacy item name"
-                );
-                *key = registry.migrate_name(key);
-            }
-            if (17..23).contains(&version) && key == BANDAGE {
-                *key = format!("{LEGACY_PREFIX}{BANDAGE}");
-            }
-            if (17..20).contains(&version) && registry.get(key).is_some_and(|d| d.effect.is_some())
-            {
-                *key = format!("{LEGACY_PREFIX}{key}");
-            }
-            if version == 17 && key == CROWBAR {
-                // Only this v18 tool was a legal unknown v17 ID.
-                *key = format!("{LEGACY_PREFIX}{key}");
-            }
             let (id, instance) = crate::items::split_key(key)?;
-            anyhow::ensure!(
-                version >= 18 || instance.is_none(),
-                "unexpected legacy instance"
-            );
-            validate_saved_id(id, version)?;
+            validate_saved_id(id)?;
             instances.check(id, quantity, instance)?;
             if instance.is_some() {
                 *key = id.to_owned();
@@ -115,14 +73,11 @@ impl VoxelWorld {
                 item.instance = restore(&mut item.item_id, item.quantity)?;
             }
         }
-        // v1/v2 have no saved ground items. Their newly spawned supplies already use IDs.
-        if version >= 3 {
-            self.ground.try_for_each_mut(|item| {
-                anyhow::ensure!(item.instance.is_none(), "unexpected inline instance");
-                item.instance = restore(&mut item.item_id, 1)?;
-                Ok(())
-            })?;
-        }
+        self.ground.try_for_each_mut(|item| {
+            anyhow::ensure!(item.instance.is_none(), "unexpected inline instance");
+            item.instance = restore(&mut item.item_id, 1)?;
+            Ok(())
+        })?;
         self.restored_instances = instances;
         Ok(())
     }
@@ -337,20 +292,6 @@ impl VoxelWorld {
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn write_player_checkpoint(&self, path: &Path) -> Result<String> {
-        let folder = path.with_extension("players");
-        std::fs::create_dir_all(&folder)?;
-        let generation = uuid::Uuid::new_v4().to_string();
-        player_data::write_new(
-            &folder.join(format!("{generation}.rkyv")),
-            &self.captured_players()?,
-        )?;
-        // World rename is the commit point. Interrupted writes leave an unused
-        // immutable generation; the previous world still names its exact data.
-        Ok(generation)
-    }
-
     pub(super) fn load_player_checkpoint(
         &mut self,
         path: &Path,
@@ -444,254 +385,18 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 
-    #[test]
-    fn v6_height_upgrade_preserves_edits_and_backs_up_all_archives() {
-        let dir = directory();
-        let path = dir.path().join("world3d.bin");
-        let mut w = VoxelWorld::fixture(17);
-        terrain::ensure_column(&mut w.terrain, 17, [-3, 7]).unwrap();
-        // Build an actual old-format fixture with only old block IDs and two sections.
-        for blocks in w.terrain.blocks.values_mut() {
-            for b in std::sync::Arc::make_mut(blocks).make_raw() {
-                if *b > CHEST {
-                    *b = STONE;
-                }
-            }
-        }
-        w.terrain.set([-40, 20, 115], PLANK);
-        w.npcs.clear();
-        register(&mut w, 1, [8; 16], "Explorer");
-        w.players.get_mut(&1).unwrap().character.hp = 61;
-        w.save_v14_fixture(&path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        saved.version = 6;
-        saved.industry_archive = None;
-        saved.size = [0, 32, 0];
-        let generation = saved.chunk_archive.as_ref().unwrap();
-        let cp = path
-            .with_extension("chunks")
-            .join(format!("{generation}.rkyv"));
-        let mut chunks = crate::chunk_data::read(&cp).unwrap();
-        chunks.data_version = 2;
-        chunks.size = [0, 32, 0];
-        for c in &mut chunks.chunks {
-            c.data_version = 2;
-            c.sections.retain(|s| s.y < 2);
-        }
-        std::fs::remove_file(&cp).unwrap();
-        crate::chunk_data::write_new(&cp, &chunks).unwrap();
-        let mut original = b"DNG3D001".to_vec();
-        original.extend(saved.pre_calendar_fixture());
-        std::fs::write(&path, &original).unwrap();
-        let migrated = VoxelWorld::load(&path).unwrap();
-        assert_eq!(migrated.terrain.get([-40, 20, 115]), PLANK);
-        assert_eq!(migrated.terrain.get([-40, 127, 115]), AIR);
-        assert_eq!(migrated.saved_players[&[8; 16]].health, 61.0);
-        assert!(migrated.npcs.is_empty());
-        assert_eq!(
-            std::fs::read(path.with_extension("v6.bak")).unwrap(),
-            original
-        );
-        for ext in ["chunks", "players", "entities"] {
-            let source = path.with_extension(ext).join(format!("{generation}.rkyv"));
-            let backup = dir
-                .path()
-                .join(format!("world3d.v6.bak.{ext}/{generation}.rkyv"));
-            assert_eq!(
-                std::fs::read(source).unwrap(),
-                std::fs::read(backup).unwrap()
-            );
-        }
-        migrated.save(&path).unwrap();
-        assert_eq!(VoxelWorld::load(&path).unwrap().terrain, migrated.terrain);
-        // A missing high section in a current region is corruption.
-        let latest: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
-        let cp = regions::region_path(&path, &latest.chunk_archive.unwrap(), [0, 0]);
-        let mut archive = crate::chunk_data::read(&cp).unwrap();
-        archive.chunks[0].sections.pop();
-        assert!(archive.restore().is_err());
-    }
-    #[test]
-    fn v5_migration_preserves_old_area_players_and_dead_monsters() {
-        let dir = directory();
-        let path = dir.path().join("world3d.bin");
-        let mut w = VoxelWorld::fixture(17);
-        w.npcs.clear();
-        register(&mut w, 1, [8; 16], "Old explorer");
-        w.players.get_mut(&1).unwrap().character.hp = 63;
-        w.save_v14_fixture(&path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        saved.version = 5;
-        saved.industry_archive = None;
-        saved.size = WORLD_SIZE;
-        saved.generated_columns = None;
-        let generation = saved.chunk_archive.as_ref().unwrap();
-        let cp = path
-            .with_extension("chunks")
-            .join(format!("{generation}.rkyv"));
-        let ep = path
-            .with_extension("entities")
-            .join(format!("{generation}.rkyv"));
-        let mut chunks = crate::chunk_data::read(&cp).unwrap();
-        chunks.data_version = 1;
-        chunks.size = WORLD_SIZE;
-        for c in &mut chunks.chunks {
-            c.data_version = 1;
-            c.sections.retain(|s| s.y < 2);
-        }
-        let mut entities = crate::entity_data::read(&ep).unwrap();
-        entities.data_version = 1;
-        std::fs::remove_file(&cp).unwrap();
-        std::fs::remove_file(&ep).unwrap();
-        crate::chunk_data::write_new(&cp, &chunks).unwrap();
-        crate::entity_data::write_new(&ep, &entities).unwrap();
-        let mut original = b"DNG3D001".to_vec();
-        original.extend(
-            rmp_serde::to_vec(&(
-                saved.version,
-                saved.size,
-                saved.seed,
-                saved.blocks,
-                saved.containers,
-                saved.player_archive,
-                saved.items,
-                saved.chunk_archive,
-                saved.entity_archive,
-            ))
-            .unwrap(),
-        );
-        std::fs::write(&path, &original).unwrap();
-        let mut migrated = VoxelWorld::load(&path).unwrap();
-        assert_eq!(
-            std::fs::read(path.with_extension("v5.bak")).unwrap(),
-            original
-        );
-        assert!(migrated.npcs.is_empty());
-        assert_eq!(migrated.terrain, w.terrain);
-        assert_eq!(migrated.saved_players[&[8; 16]].health, 63.0);
-        terrain::ensure_column(&mut migrated.terrain, 17, [-1, 0]).unwrap();
-        migrated.save(&path).unwrap();
-        let restored = VoxelWorld::load(&path).unwrap();
-        assert!(restored.terrain.has_column([-1, 0]));
-        assert_eq!(restored.terrain.legacy_blocks(), w.terrain.legacy_blocks());
-        assert!(cp.exists() && ep.exists());
-        assert!(restored.npcs.is_empty());
-    }
     fn register(w: &mut VoxelWorld, id: u32, uuid: [u8; 16], name: &str) {
         let (tx, _rx) = mpsc::channel(64);
         w.register_profile(id, uuid, name.into(), tx).unwrap();
     }
 
     #[test]
-    fn utility_ids_are_rejected_for_every_v27_owner() {
-        for (owner, id) in [
-            "exa:utility/generator",
-            "exa:utility/cable",
-            "exa:utility/intake",
-            "exa:utility/purifier",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut w = VoxelWorld::fixture(1);
-            w.mode = GameMode::Survival;
-            register(&mut w, 1, [1; 16], "builder");
-            let item = InventoryEntry {
-                item_id: id.into(),
-                quantity: 1,
-                instance: None,
-            };
-            match owner {
-                0 => w.players.get_mut(&1).unwrap().character.inventory.slots[3] = Some(item),
-                1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
-                2 => w.ground.items_for_test_mut()[0].item_id = id.into(),
-                _ => {
-                    let p = w.players.get_mut(&1).unwrap();
-                    p.character.inventory.slots[3] = Some(item);
-                    p.hurt(injury::Damage::OutOfWorld);
-                    w.end_life(1);
-                }
-            }
-            w.unregister_player(1);
-            let err = w.restore_item_ids(27).unwrap_err();
-            assert!(
-                format!("{err:#}").contains("unexpected utility item"),
-                "{id}: {err:#}"
-            );
-        }
-    }
-
-    #[test]
-    fn vehicle_ids_are_reserved_until_v29_and_legacy_display_names_stay_inert() {
-        for part in exa_model::vehicle::VehiclePart::ALL {
-            let id = part.item_id();
-            for version in 1..=28 {
-                assert!(validate_saved_id(id, version).is_err());
-                assert!(validate_saved_id(&format!("legacy:{id}"), version).is_ok());
-            }
-            validate_saved_id(id, 29).unwrap();
-            let mut w = VoxelWorld::fixture(1);
-            w.ground.items_for_test_mut()[0].item_id = crate::items::archive_key(
-                id,
-                Some(ItemInstance {
-                    uuid: [3; 16],
-                    durability: 1,
-                }),
-            );
-            assert!(w
-                .restore_item_ids(28)
-                .unwrap_err()
-                .to_string()
-                .contains("unexpected vehicle item"));
-            w.ground.items_for_test_mut()[0].item_id = id.into();
-            w.restore_item_ids(16).unwrap();
-            assert_eq!(
-                w.ground.items_for_test().clone()[0].item_id,
-                format!("legacy:{id}")
-            );
-            assert!(w
-                .registry
-                .get(&w.ground.items_for_test()[0].item_id)
-                .is_none());
-        }
-    }
-
-    #[test]
-    fn utility_ids_never_promote_in_pre_v28_worlds() {
-        for kind in EquipmentKind::ALL.into_iter().filter(|k| k.is_utility()) {
-            let id = kind.item_id();
-            for version in 1..=27 {
-                assert!(validate_saved_id(id, version).is_err());
-                assert!(validate_saved_id(&format!("legacy:{id}"), version).is_ok());
-            }
-            let mut w = VoxelWorld::fixture(1);
-            w.ground.items_for_test_mut()[0].item_id = id.into();
-            assert!(w.restore_item_ids(27).is_err());
-            w.ground.items_for_test_mut()[0].item_id = crate::items::archive_key(
-                id,
-                Some(ItemInstance {
-                    uuid: [1; 16],
-                    durability: 1,
-                }),
-            );
-            assert!(w
-                .restore_item_ids(27)
-                .unwrap_err()
-                .to_string()
-                .contains("unexpected utility item"));
-            w.ground.items_for_test_mut()[0].item_id = id.into();
-            w.restore_item_ids(16).unwrap();
-            assert_eq!(
-                w.ground.items_for_test().clone()[0].item_id,
-                format!("legacy:{id}")
-            );
-            assert!(w
-                .registry
-                .get(&w.ground.items_for_test()[0].item_id)
-                .is_none());
-        }
+    fn current_item_ids_are_validated_by_the_current_catalog() {
+        assert!(validate_saved_id("exa:stone").is_ok());
+        assert!(validate_saved_id("exa:vehicle/frame").is_ok());
+        assert!(validate_saved_id("exa:missing/item").is_err());
+        assert!(validate_saved_id("exa:craft/stone_knife").is_ok());
+        assert!(validate_saved_id("Field supplies").is_err());
     }
 
     #[test]
@@ -774,84 +479,6 @@ mod tests {
         );
         empty.save(&path).unwrap();
         assert!(VoxelWorld::load(&path).unwrap().npcs.is_empty());
-    }
-
-    #[test]
-    fn v4_migration_backs_up_manifest_and_retains_both_archives() {
-        let dir = directory();
-        let path = dir.path().join("world3d.bin");
-        let mut w = VoxelWorld::fixture(42);
-        register(&mut w, 1, [1; 16], "Legacy");
-        w.save_v14_fixture(&path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        let generation = save.player_archive.clone().unwrap();
-        // Eight-field fixture exactly matches the previous v4 manifest layout.
-        let mut original = b"DNG3D001".to_vec();
-        original.extend(
-            rmp_serde::to_vec(&(
-                4u32,
-                WORLD_SIZE,
-                save.seed,
-                save.blocks,
-                save.containers,
-                save.player_archive,
-                save.items,
-                save.chunk_archive,
-            ))
-            .unwrap(),
-        );
-        std::fs::write(&path, &original).unwrap();
-        let chunk_path = path
-            .with_extension("chunks")
-            .join(format!("{generation}.rkyv"));
-        let player_path = path
-            .with_extension("players")
-            .join(format!("{generation}.rkyv"));
-        let mut old = crate::chunk_data::read(&chunk_path).unwrap();
-        old.data_version = 1;
-        old.size = WORLD_SIZE;
-        for c in &mut old.chunks {
-            c.data_version = 1;
-            c.sections.retain(|s| s.y < 2);
-        }
-        std::fs::remove_file(&chunk_path).unwrap();
-        crate::chunk_data::write_new(&chunk_path, &old).unwrap();
-        let chunks = std::fs::read(&chunk_path).unwrap();
-        let players = std::fs::read(&player_path).unwrap();
-        let loaded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert_eq!(
-            std::fs::read(path.with_extension("v4.bak")).unwrap(),
-            original
-        );
-        assert_eq!(
-            loaded.npcs.len(),
-            3,
-            "legacy worlds initialize NPCs once during migration"
-        );
-        loaded.save(&path).unwrap();
-        assert_eq!(std::fs::read(chunk_path).unwrap(), chunks);
-        assert_eq!(std::fs::read(player_path).unwrap(), players);
-        let upgraded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(upgraded.saved_players, loaded.saved_players);
-        assert_eq!(
-            upgraded.ground.items_for_test().clone(),
-            loaded.ground.items_for_test().clone()
-        );
-        assert_eq!(upgraded.containers, loaded.containers);
-        assert_eq!(upgraded.terrain.blocks, loaded.terrain.blocks);
-        assert_eq!(
-            upgraded.entity_checkpoint(&generation).unwrap(),
-            loaded.entity_checkpoint(&generation).unwrap()
-        );
-        let blocked = dir.path().join("blocked.bin");
-        // Same stem keeps the valid existing archives; a directory blocks backup.
-        std::fs::write(&path, &original).unwrap();
-        std::fs::rename(path.with_extension("v4.bak"), blocked).unwrap();
-        std::fs::create_dir(path.with_extension("v4.bak")).unwrap();
-        assert!(VoxelWorld::load(&path).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), original);
     }
 
     #[test]
@@ -1027,127 +654,5 @@ mod tests {
         assert!(VoxelWorld::load(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         assert_eq!(std::fs::read(archive).unwrap(), b"broken");
-    }
-
-    #[test]
-    fn v2_backup_and_blocked_position_preserve_inventory() {
-        let dir = directory();
-        let path = dir.path().join("world3d.bin");
-        let w = VoxelWorld::fixture(1);
-        let mut bytes = b"DNG3D001".to_vec();
-        bytes.extend(
-            rmp_serde::to_vec(&(
-                2u32,
-                WORLD_SIZE,
-                1u64,
-                &w.terrain.legacy_blocks(),
-                w.containers.values().collect::<Vec<_>>(),
-            ))
-            .unwrap(),
-        );
-        std::fs::write(&path, &bytes).unwrap();
-        let mut world = VoxelWorld::load(&path).unwrap();
-        assert_eq!(std::fs::read(path.with_extension("v2.bak")).unwrap(), bytes);
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        register(&mut world, 1, [1; 16], "Player");
-        world
-            .players
-            .get_mut(&1)
-            .unwrap()
-            .character
-            .inventory
-            .selected = 6;
-        world.unregister_player(1);
-        world.saved_players.get_mut(&[1; 16]).unwrap().pos = [0.0, 0.0, 0.0];
-        register(&mut world, 2, [1; 16], "Renamed");
-        assert_ne!(world.players[&2].character.body.position, [0.0, 0.0, 0.0]);
-        assert_eq!(world.players[&2].character.inventory.selected, 6);
-        world.save(&path).unwrap();
-        assert!(VoxelWorld::load(&path).is_ok());
-        assert_eq!(std::fs::read(path.with_extension("v2.bak")).unwrap(), bytes);
-        let blocked = dir.path().join("blocked.bin");
-        std::fs::write(&blocked, &bytes).unwrap();
-        std::fs::create_dir(blocked.with_extension("v2.bak")).unwrap();
-        assert!(VoxelWorld::load(&blocked).is_err());
-        assert_eq!(std::fs::read(blocked).unwrap(), bytes);
-    }
-
-    #[test]
-    fn v3_migration_keeps_players_chests_items_and_original_archive() {
-        let dir = directory();
-        let path = dir.path().join("world3d.bin");
-        let mut w = VoxelWorld::fixture(47);
-        register(&mut w, 1, [3; 16], "Legacy");
-        w.players.get_mut(&1).unwrap().character.inventory.selected = 8;
-        w.containers
-            .get_mut(&[26, 7, 30])
-            .unwrap()
-            .items
-            .push(InventoryEntry {
-                instance: None,
-                item_id: "Supplies".into(),
-                quantity: 99,
-            });
-        let generation = w.write_player_checkpoint(&path).unwrap();
-        let player_path = path
-            .with_extension("players")
-            .join(format!("{generation}.rkyv"));
-        let player_bytes = std::fs::read(&player_path).unwrap();
-        let mut original = b"DNG3D001".to_vec();
-        // Seven-field v3 fixture predates the chunk reference field.
-        w.ground.items_for_test_mut()[0].item_id = "Field supplies".into();
-        original.extend(
-            rmp_serde::to_vec(&(
-                3u32,
-                WORLD_SIZE,
-                w.world_seed,
-                &w.terrain.legacy_blocks(),
-                w.containers.values().collect::<Vec<_>>(),
-                Some(generation),
-                Some(&w.ground.items_for_test()),
-            ))
-            .unwrap(),
-        );
-        std::fs::write(&path, &original).unwrap();
-        let loaded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(loaded.terrain.blocks, w.terrain.blocks);
-        w.containers.get_mut(&[26, 7, 30]).unwrap().items[0].item_id = "exa:supplies".into();
-        w.ground.items_for_test_mut()[0].item_id = FIELD_SUPPLIES.into();
-        assert_eq!(loaded.containers, w.containers);
-        assert_eq!(
-            loaded.ground.items_for_test().clone(),
-            w.ground.items_for_test().clone()
-        );
-        assert_eq!(loaded.saved_players[&[3; 16]].selected_item_slot, 8);
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert_eq!(
-            std::fs::read(path.with_extension("v3.bak")).unwrap(),
-            original
-        );
-        loaded.save(&path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        assert_eq!(save.version, regions::WORLD_VERSION);
-        assert!(save.blocks.is_empty() && save.containers.is_empty() && save.items.is_none());
-        assert_eq!(save.player_archive, save.chunk_archive);
-        let restored = VoxelWorld::load(&path).unwrap();
-        assert_eq!(restored.terrain.blocks, loaded.terrain.blocks);
-        assert_eq!(restored.containers, loaded.containers);
-        assert_eq!(
-            restored.ground.items_for_test().clone(),
-            loaded.ground.items_for_test().clone()
-        );
-        assert_eq!(restored.saved_players, loaded.saved_players);
-        assert_eq!(std::fs::read(player_path).unwrap(), player_bytes);
-        let chunk_path = path
-            .with_extension("chunks")
-            .join(format!("{}.rkyv", save.chunk_archive.unwrap()));
-        let chunk_bytes = std::fs::read(&chunk_path).unwrap();
-        std::fs::remove_file(&chunk_path).unwrap();
-        assert!(VoxelWorld::load(&path).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        std::fs::write(&chunk_path, &chunk_bytes[..chunk_bytes.len() - 1]).unwrap();
-        assert!(VoxelWorld::load(&path).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 }

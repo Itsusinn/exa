@@ -23,10 +23,10 @@ impl Run {
     pub(super) fn track_life(&mut self) -> Result<()> {
         // Isolate the UI channel without changing any device or saved preference.
         let options = &mut self.c.ui.file.values;
-        ensure!(options.motion && options.ui_sound && self.start.features.v6);
+        ensure!(options.motion && options.ui_sound);
         options.world_muted = true;
         self.life = Some(Trace {
-            scene: GroundScene::new(&self.start, Instant::now()),
+            scene: GroundScene::new(Instant::now()),
             hp: self.c.game.frame().world.hp,
             hit: false,
             just_hit: false,

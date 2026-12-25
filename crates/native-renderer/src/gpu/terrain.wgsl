@@ -28,15 +28,14 @@ struct SkyVertex {
 fn horizon(rgb: vec3f, ray: vec3f) -> vec3f {
     let mode = camera.material.y;
     if mode < 0.5 { return rgb; }
-    let layered = mode > 1.5;
-    let begin = select(320.0, 52.0, layered);
+    let begin = 52.0;
     let meters = length(ray);
     if meters <= begin { return rgb; }
     let t = smoothstep(begin, 1950.0, meters);
-    let opacity = select(t*t, 0.68 * pow(t, 0.58), layered);
+    let opacity = 0.68 * pow(t, 0.58);
     let haze = select(vec3f(0.520996, 0.597202, 0.637597), camera.fog_dusk.xyz, camera.toward.w > 0.5);
     let sky_light = sky_color(ray / meters, false);
-    let light = select(sky_light, mix(haze, sky_light, 0.74), layered);
+    let light = mix(haze, sky_light, 0.74);
     return mix(rgb, light, opacity);
 }
 
@@ -93,14 +92,4 @@ fn corner(bits: u32, shift: u32) -> f32 {
     let light = ambient + camera.direct.xyz * diffuse * sunlight(v.ray,v.normal);
     let diffuse_color = base * mix(v.ao, ao, 0.8) * (1.0 + fade * (detail + 0.18 * edge));
     return shaded(horizon(diffuse_color * light, v.ray), diffuse_color * ambient);
-}
-
-@fragment fn water(v: Surface) -> Shaded {
-    let ray = normalize(v.ray);
-    let grazing = pow(1.0 - abs(dot(ray, v.normal)), 4.0);
-    let tilted = rain_normal(v.ray, v.normal);
-    let reflected = sky_color(reflect(ray, tilted), true);
-    let daylight = select(1.0, camera.solar_day.w, camera.toward.w > 0.5);
-    let tint = mix(pow(v.color, vec3f(2.2)) * (0.22 + 0.78 * daylight), reflected, 0.12 + 0.68 * grazing);
-    return overlay(horizon(tint, v.ray), 0.53 + 0.34 * grazing);
 }

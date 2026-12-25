@@ -19,7 +19,6 @@ fn validate(m: &Model) {
         let p = Vec3::from(v.position);
         assert!(p.is_finite() && p.cmpge(m.bounds.min).all() && p.cmple(m.bounds.max).all());
         assert!(Vec3::from(v.normal).is_normalized());
-        assert!(v.uv.into_iter().all(f32::is_finite));
         for c in v.srgb.into_iter().chain(v.linear_rgb()) {
             assert!((0.0..=1.).contains(&c));
         }
@@ -104,8 +103,6 @@ fn registered_items_have_distinct_bounded_meshes_and_two_finishes() {
         if m.grip.is_none() {
             near(m.center, Vec3::ZERO);
         }
-        assert!(ptr::eq(m, held(id, true).unwrap()));
-        assert!(ptr::eq(m, ground(id, true).unwrap()));
         check_transforms(m);
     }
     assert_eq!(counts, [31, 16, 13, 3]);
@@ -113,22 +110,13 @@ fn registered_items_have_distinct_bounded_meshes_and_two_finishes() {
 }
 
 fn check_transforms(m: &Model) {
-    for detailed in [false, true] {
-        let wrist = m.wrist(detailed).unwrap();
-        assert!(wrist.is_finite() && wrist.determinant() > 0.);
-        if let Some(grip) = m.grip {
-            near(
-                wrist.transform_point3(grip),
-                if detailed {
-                    vec3(-0.055, 0.03, 0.015)
-                } else {
-                    Vec3::ZERO
-                },
-            );
-        } else {
-            let bottom = wrist.transform_point3(m.bounds.min).y;
-            assert!((bottom - if detailed { 0.035 } else { 0.02 }).abs() < 0.00001);
-        }
+    let wrist = m.wrist().unwrap();
+    assert!(wrist.is_finite() && wrist.determinant() > 0.);
+    if let Some(grip) = m.grip {
+        near(wrist.transform_point3(grip), vec3(-0.055, 0.03, 0.015));
+    } else {
+        let bottom = wrist.transform_point3(m.bounds.min).y;
+        assert!((bottom - 0.035).abs() < 0.00001);
     }
     let at = vec3(-42., 16., 23.);
     let start = m.world(at.into(), 0.);
@@ -151,19 +139,17 @@ fn check_transforms(m: &Model) {
 
 #[test]
 fn tools_keep_their_handle_origin_and_working_end() {
-    for (id, simple, detailed) in [
-        ("exa:crowbar", 3.65, 3.65),
-        ("exa:craft/stone_knife", 2.24, 2.24),
-        ("exa:craft/stone_hammer", 2.35, 2.65),
+    for (id, scale) in [
+        ("exa:crowbar", 3.65),
+        ("exa:craft/stone_knife", 2.24),
+        ("exa:craft/stone_hammer", 2.65),
     ] {
         let m = model(id);
         assert_eq!(m.grip, Some(Vec3::ZERO));
         assert!(m.bounds.min.cmplt(Vec3::ZERO).all() && m.bounds.max.cmpgt(Vec3::ZERO).all());
         assert!(m.bounds.max.y > 0.7 && m.center.y > 0.2);
-        for (detail, scale) in [(false, simple), (true, detailed)] {
-            let axis = m.wrist(detail).unwrap().transform_vector3(Vec3::Y);
-            assert!((axis.length() - scale).abs() < 1e-5 && axis.z < 0.);
-        }
+        let axis = m.wrist().unwrap().transform_vector3(Vec3::Y);
+        assert!((axis.length() - scale).abs() < 1e-5 && axis.z < 0.);
     }
     let bar = model("exa:crowbar");
     assert!(bar.bounds.min.z < -0.14 && bar.bounds.max.z < 0.05);
@@ -301,7 +287,7 @@ fn srgb_is_decoded_once_with_a_linear_toe() {
 
 #[test]
 fn empty_legacy_and_future_ids_never_allocate_per_instance_meshes() {
-    assert!(item("").is_none() && ground("", true).is_none() && held("", true).is_none());
+    assert!(item("").is_none());
     let fallback = model("unknown");
     assert_eq!(fallback.key, Key::Unknown);
     validate(fallback);
@@ -370,13 +356,13 @@ fn ground_switches_layout_without_multiplying_meshes_or_moving_bags() {
         let world = one.world(position, 0.5);
         if n == 1 {
             let (kind, row) = &cache.singles()[0];
-            let mesh = ground(kind, true).unwrap();
+            let mesh = item(kind).unwrap();
             assert!(ptr::eq(mesh, one));
             assert_eq!(mesh.world(row.position, 0.5), world);
         } else {
             assert_eq!(cache.batches().count(), 1);
             let batch = cache.batches().next().unwrap();
-            let mesh = ground(&batch.kind, true).unwrap();
+            let mesh = item(&batch.kind).unwrap();
             assert!(ptr::eq(mesh, one));
             let local = mesh.ground_local(0.5);
             assert_eq!(batch.instances.len(), MAX_ITEMS);
@@ -392,29 +378,15 @@ fn ground_switches_layout_without_multiplying_meshes_or_moving_bags() {
 }
 
 #[test]
-fn old_drop_and_public_bag_keep_world_scale_and_orientation() {
-    let old = ground("exa:stone", false).unwrap();
+fn public_bag_keeps_world_scale_and_orientation() {
     let bag = remains();
-    for m in [old, bag] {
-        validate(m);
-        assert!(m.wrist(true).is_none());
-        for t in [0., 0.3, 9.] {
-            let at = vec3(7., 4., -5.);
-            assert_eq!(m.world(at.into(), t), Mat4::from_translation(at));
-        }
+    let m = bag;
+    validate(m);
+    assert!(m.wrist().is_none());
+    for t in [0., 0.3, 9.] {
+        let at = vec3(7., 4., -5.);
+        assert_eq!(m.world(at.into(), t), Mat4::from_translation(at));
     }
-    assert!(held("exa:crowbar", false).is_none());
-    assert!(ptr::eq(old, ground("future:x", false).unwrap()));
-    assert_eq!(old.key, Key::Legacy);
-    assert_eq!(old.indices.len(), 72);
-    near(old.bounds.min, vec3(-0.19, 0.04, -0.16));
-    near(old.bounds.max, vec3(0.19, 0.44, 0.16));
-    assert!(old.vertices[..36]
-        .iter()
-        .all(|v| v.pattern == 1 && v.srgb == [0.74, 0.59, 0.32]));
-    assert!(old.vertices[36..]
-        .iter()
-        .all(|v| v.pattern == 0 && v.srgb == [0.40, 0.32, 0.22]));
     assert_eq!(bag.key, Key::Remains);
     assert_eq!(bag.indices.len(), 7 * 36);
     near(bag.bounds.min, vec3(-0.27, 0.005, -0.2));

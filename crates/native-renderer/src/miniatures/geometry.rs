@@ -44,8 +44,6 @@ impl Mesh {
             position: p.into(),
             normal: n.into(),
             srgb: color.into(),
-            uv: [0.; 2],
-            pattern: 0,
         });
     }
 

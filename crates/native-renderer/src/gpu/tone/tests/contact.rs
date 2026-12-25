@@ -168,7 +168,7 @@ fn corners_and_roaming() -> Result<()> {
     r.omit_reflections = true;
     step(&r, &reader, &out)?;
     let mut game = probe::roaming(&mut r, &out)?;
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     let camera = Camera {
         eye: [33., 13., 39.],
         view: View {
@@ -186,7 +186,7 @@ fn corners_and_roaming() -> Result<()> {
         let mut capture = |name: &str, active: bool| {
             r.omit_contacts = !active;
             reader.capture(&out, &format!("{name}-{count}"), SIZE, |enc, c, d| {
-                r.set_water_surface(Some(d), 0.)?;
+                r.set_water_surface(d, 0.)?;
                 let (draw, items, _) = r.encode_world(
                     enc,
                     c,

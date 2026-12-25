@@ -1,6 +1,6 @@
 //! Desktop owns the publication and the device owns uploads. When skipping draws retire only invalid worlds.
 use anyhow::{ensure, Context, Result};
-use exa_native_client::{render::View, settings::Startup};
+use exa_native_client::render::View;
 use exa_native_renderer::{
     gpu::{ItemDraws, ItemUploads},
     ground::{Ground, Work},
@@ -15,7 +15,6 @@ pub struct GroundScene {
     pub ring: crate::check::drops::ring::Ring,
     pub actors: exa_native_renderer::actors::Actors,
     projection: Ground,
-    v6: bool,
     start: Instant,
     seconds: f64,
     uploaded: Option<ItemUploads>,
@@ -23,16 +22,12 @@ pub struct GroundScene {
 }
 
 impl GroundScene {
-    pub fn new(startup: &Startup, start: Instant) -> Self {
+    pub fn new(start: Instant) -> Self {
         Self {
-            actors: exa_native_renderer::actors::Actors::new(
-                startup.features.v6,
-                startup.features.v11,
-            ),
+            actors: exa_native_renderer::actors::Actors::default(),
             #[cfg(feature = "window-check")]
             ring: Default::default(),
             projection: Ground::default(),
-            v6: startup.features.v6,
             start,
             seconds: 0.,
             uploaded: None,
@@ -85,13 +80,12 @@ impl GroundScene {
     pub fn upload(
         &mut self,
         acquired: bool,
-        update: impl FnOnce(&Ground, bool, f64) -> Result<ItemUploads>,
+        update: impl FnOnce(&Ground, f64) -> Result<ItemUploads>,
     ) -> Result<()> {
         if self.uploaded.is_some() || (!acquired && self.projection.published()) {
             return Ok(());
         }
-        let work =
-            update(&self.projection, self.v6, self.seconds).context("Ground item update failed")?;
+        let work = update(&self.projection, self.seconds).context("Ground item update failed")?;
         ensure!(
             (work.drops, work.bags) == (self.projection.len(), self.projection.remains().len()),
             "Ground item upload count differs from current publication"

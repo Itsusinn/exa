@@ -13,7 +13,7 @@ mod startup;
 #[path = "settings/storage.rs"]
 mod storage;
 
-pub use startup::{Capture, Features, Launch, Mode, Paths, Startup};
+pub use startup::{Capture, Launch, Mode, Paths, Startup};
 pub use storage::{save_feedback, SettingsFile};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -216,8 +216,8 @@ impl Settings {
     }
 
     /// World sound only. UI sound has a separate toggle.
-    pub fn world_gain(&self, features: &Features) -> f32 {
-        if features.v7 && !self.world_muted {
+    pub fn world_gain(&self) -> f32 {
+        if !self.world_muted {
             self.world_volume as f32 / 100.0
         } else {
             0.0

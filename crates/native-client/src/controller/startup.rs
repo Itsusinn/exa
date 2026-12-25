@@ -39,7 +39,7 @@ impl Controller {
             deferred: None,
             demo_yaw: 0.,
             gesture: None,
-            observer: start.features.v6.then(Default::default),
+            observer: Default::default(),
             fov: settings.values.fov() as f32,
         };
         let initial = game.start(start, start.launch.mode)?;

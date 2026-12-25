@@ -5,6 +5,8 @@ use crate::{items::InstanceCheck, player_data::PlayerData};
 mod actions;
 pub(crate) use actions::commit_swing;
 mod driver_death;
+#[cfg(test)]
+mod utility_tests;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Bag {
@@ -19,28 +21,14 @@ pub(super) struct SurvivalArchive {
     pub(super) lives: BTreeMap<[u8; 16], CharacterLife>,
     last_id: u64,
     columns: BTreeMap<[i32; 2], Vec<Bag>>,
-    #[serde(default)]
     pub(super) bodies: BTreeMap<[u8; 16], needs::SavedNeeds>,
-    #[serde(default)]
     pub(super) patches: BTreeMap<[i32; 2], WorldClock>,
-    // The v20 positional archive ends at patches. Only migration may fill this map.
-    #[serde(default)]
     pub(super) recovery: Option<BTreeMap<[u8; 16], recovery::Recovery>>,
-    // The v21 positional archive ends at recovery.
-    #[serde(default)]
     pub(super) thermal: Option<BTreeMap<[u8; 16], thermal::Thermal>>,
-    // v22 ends at thermal. A v23 profile must have a matching injury record.
-    #[serde(default)]
     pub(super) injuries: Option<BTreeMap<[u8; 16], injury::Injuries>>,
-    // v23 ends at injuries. v24 requires a map even when nobody has died.
-    #[serde(default, deserialize_with = "read_profiles")]
+    #[serde(deserialize_with = "read_profiles")]
     pub(super) deaths: Option<Deaths>,
-    // v24–26 end at deaths. A present field must be a map, never nil.
-    #[serde(
-        default,
-        deserialize_with = "read_profiles",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "read_profiles")]
     pub(super) progression: Option<Profiles<Progression>>,
 }
 
@@ -53,8 +41,7 @@ fn read_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     read_unique_profiles(d).map(Some)
 }
 
-// Roster migration needs a duplicate-checked life table. The ordinary map
-// decoder would silently keep the last generation for a repeated UUID.
+// The ordinary map decoder would silently keep the last generation for a repeated UUID.
 fn read_unique_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> std::result::Result<Profiles<T>, D::Error> {
@@ -112,7 +99,6 @@ impl SurvivalArchive {
         players: impl ExactSizeIterator<Item = &'a PlayerData>,
         clock: WorldClock,
         instances: &mut InstanceCheck,
-        version: u32,
     ) -> Result<()> {
         let progression = self
             .progression
@@ -193,7 +179,7 @@ impl SurvivalArchive {
                     "invalid remains bag"
                 );
                 for item in &bag.stacks {
-                    persistence::validate_saved_id(&item.item_id, version)?;
+                    persistence::validate_saved_id(&item.item_id)?;
                     anyhow::ensure!(
                         (1..=registry.stack_limit(&item.item_id)).contains(&item.quantity),
                         "invalid remains item"
@@ -235,140 +221,18 @@ impl VoxelWorld {
         Some(archive)
     }
 
-    pub(super) fn restore_survival(
-        &mut self,
-        version: u32,
-        saved: Option<SurvivalArchive>,
-    ) -> Result<()> {
+    pub(super) fn restore_survival(&mut self, saved: Option<SurvivalArchive>) -> Result<()> {
         if self.mode == GameMode::Sandbox {
             return Ok(());
         }
-        if version < 19 {
-            for player in self.saved_players.values_mut() {
-                // Before permanent death zero health meant pending automatic respawn.
-                if player.health == 0.0 {
-                    player.health = 100.0;
-                }
-                self.survival
-                    .lives
-                    .insert(player.uuid, CharacterLife::default());
-            }
-        } else {
-            self.survival = saved.context("missing survival archive")?;
-            anyhow::ensure!(
-                self.survival
-                    .columns
-                    .keys()
-                    .all(|&c| self.terrain.has_column(c)),
-                "remains outside explored world"
-            );
-        }
-        if version < 27 {
-            anyhow::ensure!(
-                self.survival.progression.is_none(),
-                "unexpected progression records"
-            );
-            let mut records = Profiles::new();
-            for (&uuid, life) in &self.survival.lives {
-                let initial =
-                    Progression::new(life.generation).context("invalid character generation")?;
-                records.insert(uuid, initial);
-            }
-            self.survival.progression = Some(records);
-        }
-        if version < 20 {
-            anyhow::ensure!(
-                self.survival.bodies.is_empty() && self.survival.patches.is_empty(),
-                "unexpected needs records"
-            );
-            for item in self
-                .survival
+        self.survival = saved.context("missing survival archive")?;
+        anyhow::ensure!(
+            self.survival
                 .columns
-                .values_mut()
-                .flatten()
-                .flat_map(|bag| &mut bag.stacks)
-            {
-                if self
-                    .registry
-                    .get(&item.item_id)
-                    .is_some_and(|d| d.effect.is_some())
-                {
-                    item.item_id = format!("{LEGACY_PREFIX}{}", item.item_id);
-                }
-            }
-            for (&uuid, life) in &self.survival.lives {
-                self.survival.bodies.insert(
-                    uuid,
-                    needs::SavedNeeds::capture(
-                        needs::Needs::new(life.generation),
-                        Default::default(),
-                    ),
-                );
-            }
-        }
-        if version < 24 {
-            anyhow::ensure!(self.survival.deaths.is_none(), "unexpected death records");
-            self.survival.deaths = Some(
-                self.survival
-                    .lives
-                    .iter()
-                    .filter_map(|(&uuid, life)| {
-                        life.died_at
-                            .map(|_| (uuid, (life.generation, DeathCause::Unknown)))
-                    })
-                    .collect(),
-            );
-        }
-        if version < 23 {
-            anyhow::ensure!(
-                self.survival.injuries.is_none(),
-                "unexpected injury records"
-            );
-            self.survival.injuries = Some(
-                self.survival
-                    .lives
-                    .iter()
-                    .map(|(&uuid, life)| (uuid, injury::Injuries::new(life.generation)))
-                    .collect(),
-            );
-            for item in self
-                .survival
-                .columns
-                .values_mut()
-                .flatten()
-                .flat_map(|bag| &mut bag.stacks)
-            {
-                if item.item_id == BANDAGE {
-                    item.item_id = format!("{LEGACY_PREFIX}{BANDAGE}");
-                }
-            }
-        }
-        if version < 22 {
-            anyhow::ensure!(
-                self.survival.thermal.is_none(),
-                "unexpected thermal records"
-            );
-            self.survival.thermal = Some(
-                self.survival
-                    .lives
-                    .iter()
-                    .map(|(&uuid, life)| (uuid, thermal::Thermal::new(life.generation)))
-                    .collect(),
-            );
-        }
-        if version < 21 {
-            anyhow::ensure!(
-                self.survival.recovery.is_none(),
-                "unexpected recovery records"
-            );
-            self.survival.recovery = Some(
-                self.survival
-                    .lives
-                    .iter()
-                    .map(|(&uuid, life)| (uuid, recovery::Recovery::new(life.generation)))
-                    .collect(),
-            );
-        }
+                .keys()
+                .all(|&c| self.terrain.has_column(c)),
+            "remains outside explored world"
+        );
         Ok(())
     }
 
@@ -684,8 +548,6 @@ impl VoxelWorld {
 #[cfg(test)]
 mod progression_tests;
 #[cfg(test)]
-mod utility_tests;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -694,7 +556,8 @@ mod tests {
     fn seed_fixture_roster(w: &mut VoxelWorld) {
         let archive = w.captured_survival().unwrap();
         w.frontier.roster = Some(
-            survivors::roster::Roster::from_v28(w.world_seed, w.clock, &archive.lives).unwrap(),
+            survivors::roster::Roster::from_current_lives(w.world_seed, w.clock, &archive.lives)
+                .unwrap(),
         );
     }
 
@@ -707,290 +570,6 @@ mod tests {
             .unwrap();
         w.register_profile(2, [2; 16], "Bob".into(), tx).unwrap();
         (w, rx)
-    }
-
-    #[test]
-    fn exact_v20_preserves_needs_cooldowns_and_bags_and_backs_up_before_upgrade() {
-        check_upgrade(20);
-    }
-
-    #[test]
-    fn exact_v21_preserves_recovery_and_all_older_facts_before_adding_temperature() {
-        check_upgrade(21);
-    }
-
-    #[test]
-    fn exact_v22_preserves_temperature_and_initializes_no_wounds() {
-        check_upgrade(22);
-    }
-
-    #[test]
-    fn exact_v23_preserves_wounds_loss_and_marks_legacy_death_unknown() {
-        check_upgrade(23);
-    }
-
-    fn check_upgrade(version: u8) {
-        let (mut w, _rx) = fixture();
-        let request = |request_id, revision, action| NeedsRequest {
-            player_id: 1,
-            generation: 1,
-            request_id,
-            revision,
-            action,
-        };
-        w.needs_request(1, request(1, 0, NeedsAction::Claim));
-        for p in w.players.values_mut() {
-            for cell in &mut p.character.inventory.slots {
-                if cell.as_ref().is_some_and(|s| s.item_id == BANDAGE) {
-                    *cell = None;
-                }
-            }
-        }
-        let target = [28, 8, 30];
-        w.players.get_mut(&1).unwrap().character.body.position = [28.5, 7., 32.5];
-        w.terrain.set(target, LEAVES);
-        w.needs_request(
-            1,
-            request(
-                2,
-                1,
-                NeedsAction::Gather {
-                    target,
-                    expected: LEAVES,
-                    yaw: 0.,
-                    pitch: 0.,
-                },
-            ),
-        );
-        assert_eq!(w.survival.patches.len(), 1);
-        let p = w.players.get_mut(&1).unwrap();
-        p.character.hp = 43;
-        p.start_rest(2).unwrap();
-        for _ in 0..73 {
-            p.recover();
-        }
-        p.cancel_rest(2).unwrap();
-        // Include a running dehydration deadline and fractional costs in the legacy body.
-        for _ in 0..90_500 {
-            assert_eq!(p.character.needs.tick(true), 0);
-        }
-        if version == 23 {
-            p.hurt(injury::Damage::Enemy(GameMode::Survival));
-        }
-        w.players
-            .get_mut(&2)
-            .unwrap()
-            .hurt(injury::Damage::OutOfWorld);
-        w.end_life(2);
-        for _ in 0..13 {
-            w.tick();
-        }
-        let old_inventory = w.players[&1].character.inventory.slots.clone();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/recovery");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
-        let path = dir.path().join("world.bin");
-        w.save(&path).unwrap();
-        let mut bytes = std::fs::read(&path).unwrap();
-        let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        regions::v7_fixture(&path, &save);
-        save.towns = None;
-        save.frontier = None;
-        bytes.truncate(8);
-        bytes.extend(rmp_serde::to_vec(&save).unwrap());
-        let a = save.survival.unwrap();
-        let current = rmp_serde::to_vec(&a).unwrap();
-        assert!(bytes.ends_with(&current));
-        bytes.truncate(bytes.len() - current.len());
-        let legacy = if version == 23 {
-            rmp_serde::to_vec(&(
-                &a.lives,
-                a.last_id,
-                &a.columns,
-                &a.bodies,
-                &a.patches,
-                &a.recovery,
-                &a.thermal,
-                &a.injuries,
-            ))
-            .unwrap()
-        } else if version == 22 {
-            rmp_serde::to_vec(&(
-                &a.lives,
-                a.last_id,
-                &a.columns,
-                &a.bodies,
-                &a.patches,
-                &a.recovery,
-                &a.thermal,
-            ))
-            .unwrap()
-        } else if version == 21 {
-            rmp_serde::to_vec(&(
-                &a.lives,
-                a.last_id,
-                &a.columns,
-                &a.bodies,
-                &a.patches,
-                &a.recovery,
-            ))
-            .unwrap()
-        } else {
-            rmp_serde::to_vec(&(&a.lives, a.last_id, &a.columns, &a.bodies, &a.patches)).unwrap()
-        };
-        bytes.extend(legacy);
-        assert_eq!(bytes[8], 0x9e);
-        bytes[9] = version + 1;
-        std::fs::write(&path, &bytes).unwrap();
-        assert!(
-            VoxelWorld::load(&path).is_err(),
-            "incomplete current archive"
-        );
-        bytes[9] = version;
-        std::fs::write(&path, &bytes).unwrap();
-        let mut loaded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(
-            std::fs::read(path.with_extension(format!("v{version}.bak"))).unwrap(),
-            bytes
-        );
-        for ext in ["players", "chunks", "industry", "entities"] {
-            let backup = path.with_extension(format!("v{version}.bak.{ext}"));
-            for file in std::fs::read_dir(path.with_extension(ext)).unwrap() {
-                let file = file.unwrap();
-                assert_eq!(
-                    std::fs::read(backup.join(file.file_name())).unwrap(),
-                    std::fs::read(file.path()).unwrap()
-                );
-            }
-        }
-        let (tx, _rx) = mpsc::channel(1024);
-        loaded
-            .register_profile(3, [1; 16], "Alice".into(), tx.clone())
-            .unwrap();
-        loaded
-            .register_profile(4, [2; 16], "Bob".into(), tx)
-            .unwrap();
-        let p = &loaded.players[&3];
-        assert_eq!(p.character.hp, if version == 23 { 39 } else { 43 });
-        assert_eq!(loaded.needs_view(p).damage_in, 43);
-        assert_eq!(p.character.inventory.slots, old_inventory);
-        assert_eq!(p.character.injuries, w.players[&1].character.injuries);
-        assert_eq!(
-            loaded.players[&4].character.death_cause,
-            Some(DeathCause::Unknown)
-        );
-        if version >= 22 {
-            assert_eq!(p.character.thermal, w.players[&1].character.thermal);
-        } else {
-            assert_eq!(p.character.thermal, thermal::Thermal::new(1));
-        }
-        assert_eq!(
-            loaded.players[&4].character.thermal,
-            thermal::Thermal::new(1)
-        );
-        if version >= 21 {
-            assert_eq!(p.character.recovery, w.players[&1].character.recovery);
-        } else {
-            assert_eq!(p.character.recovery, recovery::Recovery::new(1));
-        }
-        assert!(loaded.needs_view(p).claim_in > 0 && loaded.needs_view(p).forage_in > 0);
-        assert!(loaded.awaiting_successor(4));
-        loaded.save(&path).unwrap();
-        let upgraded = VoxelWorld::load(&path).unwrap().survival;
-        assert_eq!(upgraded.deaths.unwrap()[&[2; 16]], (1, DeathCause::Unknown));
-        if version == 23 {
-            assert_eq!(upgraded.injuries, a.injuries);
-        }
-        if version >= 21 {
-            assert_eq!(upgraded.recovery, a.recovery);
-        }
-        assert_eq!(upgraded.bodies, a.bodies);
-        assert_eq!(upgraded.patches, a.patches);
-        assert_eq!(upgraded.lives, a.lives);
-        assert_eq!(upgraded.last_id, a.last_id);
-        assert_eq!(
-            rmp_serde::to_vec(&upgraded.columns).unwrap(),
-            rmp_serde::to_vec(&a.columns).unwrap()
-        );
-    }
-
-    #[test]
-    fn exact_v19_archive_preserves_old_lives_and_bags_without_provisioning() {
-        let (mut w, _rx) = fixture();
-        for p in w.players.values_mut() {
-            p.character.inventory.slots[1..].fill(None);
-        }
-        let p = w.players.get_mut(&1).unwrap();
-        p.character.hp = 37;
-        p.character.life.generation = 3;
-        p.character.progression = Progression::new(3).unwrap();
-        p.character.needs = needs::Needs::new(3);
-        p.character.recovery = recovery::Recovery::new(3);
-        p.character.thermal = thermal::Thermal::new(3);
-        p.character.injuries = injury::Injuries::new(3);
-        let inventory = p.character.inventory.clone();
-        seed_fixture_roster(&mut w);
-        w.players
-            .get_mut(&2)
-            .unwrap()
-            .hurt(injury::Damage::OutOfWorld);
-        w.end_life(2);
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/needs");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
-        let path = dir.path().join("world.bin");
-        w.save(&path).unwrap();
-        let mut bytes = std::fs::read(&path).unwrap();
-        let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
-        regions::v7_fixture(&path, &save);
-        save.towns = None;
-        save.frontier = None;
-        bytes.truncate(8);
-        bytes.extend(rmp_serde::to_vec(&save).unwrap());
-        let archive = save.survival.unwrap();
-        let current = rmp_serde::to_vec(&archive).unwrap();
-        assert!(bytes.ends_with(&current));
-        bytes.truncate(bytes.len() - current.len());
-        assert_eq!(bytes[8], 0x9e);
-        bytes[9] = 19;
-        bytes.extend(
-            rmp_serde::to_vec(&(&archive.lives, archive.last_id, &archive.columns)).unwrap(),
-        );
-        std::fs::write(&path, &bytes).unwrap();
-        let mut loaded = VoxelWorld::load(&path).unwrap();
-        assert_eq!(
-            std::fs::read(path.with_extension("v19.bak")).unwrap(),
-            bytes
-        );
-        for ext in ["players", "chunks", "industry", "entities"] {
-            let backup = path.with_extension(format!("v19.bak.{ext}"));
-            for file in std::fs::read_dir(path.with_extension(ext)).unwrap() {
-                let file = file.unwrap();
-                assert_eq!(
-                    std::fs::read(backup.join(file.file_name())).unwrap(),
-                    std::fs::read(file.path()).unwrap()
-                );
-            }
-        }
-        let (tx, _rx) = mpsc::channel(128);
-        loaded
-            .register_profile(3, [1; 16], "new name".into(), tx.clone())
-            .unwrap();
-        loaded
-            .register_profile(4, [2; 16], "other".into(), tx)
-            .unwrap();
-        let p = &loaded.players[&3];
-        assert_eq!(p.character.inventory, inventory);
-        assert_eq!(p.character.hp, 37);
-        assert_eq!(p.character.needs, needs::Needs::new(3));
-        assert_eq!(p.character.progression, Progression::new(3).unwrap());
-        assert!(loaded.awaiting_successor(4));
-        assert_eq!(loaded.survival.last_id, 1);
-        loaded.save(&path).unwrap();
-        assert_eq!(
-            VoxelWorld::load(&path).unwrap().survival.lives,
-            archive.lives
-        );
     }
 
     #[test]
@@ -1320,9 +899,8 @@ mod tests {
         w.unregister_player(1);
         w.save(&path).unwrap();
         let original = std::fs::read(&path).unwrap();
-        for variant in 0..6 {
+        for variant in 0..5 {
             let mut save: Save = rmp_serde::from_slice(&original[8..]).unwrap();
-            let current = (variant == 5).then(|| regions::v7_fixture(&path, &save));
             let records = &mut save.survival.as_mut().unwrap().deaths;
             match variant {
                 0 => *records = None,
@@ -1335,22 +913,13 @@ mod tests {
                         .insert([2; 16], (1, DeathCause::Combat));
                 }
                 4 => records.as_mut().unwrap().get_mut(&[1; 16]).unwrap().1 = DeathCause::BloodLoss,
-                _ => {
-                    save.version = 23;
-                    save.towns = None;
-                    save.frontier = None;
-                    save.survival.as_mut().unwrap().progression = None;
-                }
+                _ => unreachable!(),
             }
             let mut bytes = original[..8].to_vec();
             bytes.extend(rmp_serde::to_vec(&save).unwrap());
             std::fs::write(&path, &bytes).unwrap();
             assert!(VoxelWorld::load(&path).is_err());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
-            assert!(!path.with_extension("v23.bak").exists());
-            if let Some((ip, bytes)) = current {
-                std::fs::write(ip, bytes).unwrap();
-            }
         }
         std::fs::write(&path, &original).unwrap();
         let mut w = VoxelWorld::load(&path).unwrap();

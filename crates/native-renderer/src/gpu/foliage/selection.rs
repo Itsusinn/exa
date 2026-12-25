@@ -21,7 +21,6 @@ pub(super) struct Resident {
 #[derive(Default)]
 pub(super) struct Selection {
     eye: Option<Vec3>,
-    v4: bool,
     sources: Vec<(Ticket, u64)>,
     pub live: BTreeMap<Key, Resident>,
     pending: VecDeque<Key>,
@@ -38,11 +37,9 @@ impl Selection {
         &mut self,
         sources: impl Iterator<Item = (Ticket, u64, &'a Groups)> + Clone,
         eye: Vec3,
-        v4: bool,
     ) {
         let eye = eye.round();
         if self.eye == Some(eye)
-            && self.v4 == v4
             && sources
                 .clone()
                 .map(|(t, v, _)| (t, v))
@@ -51,7 +48,6 @@ impl Selection {
             return;
         }
         self.eye = Some(eye);
-        self.v4 = v4;
         self.sources.clear();
         let mut ranked = Vec::new();
         for (t, v, groups) in sources {
@@ -105,7 +101,7 @@ impl Selection {
                 return true;
             }
             let extra = b.points.len().saturating_sub(next.len());
-            if v4 && count + extra <= LIMIT {
+            if count + extra <= LIMIT {
                 count += extra;
                 true
             } else {

@@ -22,8 +22,8 @@ fn spawn(a: &mut Actors) {
 
 #[test]
 fn gravity_rotation_and_expiry_are_independent_of_frame_rate() {
-    let mut a = Actors::new(true, true);
-    let mut b = Actors::new(true, true);
+    let mut a = Actors::default();
+    let mut b = Actors::default();
     spawn(&mut a);
     spawn(&mut b);
     a.debris.step(Vec3::ZERO, 0.2);
@@ -49,7 +49,7 @@ fn gravity_rotation_and_expiry_are_independent_of_frame_rate() {
 
 #[test]
 fn pool_saturates_culls_sorts_and_resets_on_teleport() {
-    let mut a = Actors::new(true, true);
+    let mut a = Actors::default();
     for _ in 0..100 {
         spawn(&mut a);
     }
@@ -78,10 +78,10 @@ fn pool_saturates_culls_sorts_and_resets_on_teleport() {
 }
 
 #[cfg(feature = "gpu")]
-fn published(v6: bool, v11: bool) -> Actors {
+fn published() -> Actors {
     let mut w = crate::ground::fixture::World::new(19, 4);
     w.inline(&[]);
-    let mut a = Actors::new(v6, v11);
+    let mut a = Actors::default();
     a.update_view(&w.frame().render(), cam().eye, 0., true, None);
     a.debris.step(Vec3::ZERO, 0.);
     a
@@ -101,7 +101,7 @@ fn confirmed_contacts_select_motion_and_an_inactive_view_suppresses_feedback() {
             },
         )
     };
-    let mut a = published(true, true);
+    let mut a = published();
     add(&mut a);
     assert_eq!(a.particle_count(), 10);
     let eye = Vec3::from(cam().eye);
@@ -131,10 +131,4 @@ fn confirmed_contacts_select_motion_and_an_inactive_view_suppresses_feedback() {
     a.clear();
     add(&mut a);
     assert_eq!(a.particle_count(), 0);
-    let mut v6 = published(true, false);
-    add(&mut v6);
-    assert!(v6.debris.pieces[5..].iter().all(|p| p.velocity.y <= 2.));
-    let mut disabled = published(false, true);
-    add(&mut disabled);
-    assert_eq!(disabled.particle_count(), 0);
 }

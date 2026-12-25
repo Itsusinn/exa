@@ -62,9 +62,8 @@ fn character(uuid: Uuid, life: CharacterLife, clock: WorldClock) -> Result<Chara
 }
 
 impl Roster {
-    /// New survival world (empty map) or v28 migration only. The caller
-    /// supplies the complete, already duplicate-checked survival lives.
-    pub fn from_v28(
+    /// Initialize a new roster from the complete, duplicate-checked life table.
+    pub fn from_current_lives(
         seed: u64,
         clock: WorldClock,
         lives: &BTreeMap<Uuid, CharacterLife>,
@@ -159,7 +158,7 @@ impl Roster {
         if snapshot.scores.len() != lives.len() {
             return Err(Error::InvalidLife);
         }
-        let mut roster = Self::from_v28(seed, clock, lives)?;
+        let mut roster = Self::from_current_lives(seed, clock, lives)?;
         let mut seen = BTreeSet::new();
         for record in &snapshot.scores {
             let profile = roster

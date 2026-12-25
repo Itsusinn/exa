@@ -9,7 +9,7 @@
 ## 复跑
 
 1. 在本树根目录用 PowerShell 7.4+，独占 Cargo 和图形时段。按[原生实窗复跑](native-window.md#复跑)执行第一段构建命令，使用本地缓存，生成新的 32 位小写十六进制 `$id` 和本轮构建记录。核对 AMD Radeon RX 7900 XTX 和驱动 32.0.31036.5004。只用本树可信工作区，实际运行固定为 `target/debug/exa.exe`。启动器核对哈希、构建特性和两种验收标记，菜单另需 `exa-native-menu-v1`。只有菜单模式对子进程设置 `EXA_R10_NATIVE_MENU=1`。
-2. 在同一会话按[现场检查](terrain-buffer-benchmark.md)复制从 `$since=(Get-Item $d).CreationTime.AddMinutes(-1)` 到 `function Test-ReplayState` 定义结束的部分。仅定义函数，然后执行下段。每轮使用独立用户目录、非输入桌面和 Job。控制器限时 90 秒，Job 限时 240 秒。设备丢失、重置、桌面或隔离异常立即停测并保留现场，禁止自动重试。前置检查失败不算实跑。
+2. 在同一会话按[现场检查](gpu-guard.md)复制从 `$since=(Get-Item $d).CreationTime.AddMinutes(-1)` 到 `function Test-ReplayState` 定义结束的部分。仅定义函数，然后执行下段。每轮使用独立用户目录、非输入桌面和 Job。控制器限时 90 秒，Job 限时 240 秒。设备丢失、重置、桌面或隔离异常立即停测并保留现场，禁止自动重试。前置检查失败不算实跑。
 
 ```powershell
 Test-ReplayState 'before'

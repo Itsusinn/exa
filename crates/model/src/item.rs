@@ -36,7 +36,7 @@ pub enum ItemKind {
 pub struct ItemDefinition {
     pub id: String,
     pub name: String,
-    /// Immutable pre-v17 save key. New definitions need no legacy key.
+    /// Reserved third field in protocol 37 and recorded catalogs. Never used for item lookup.
     pub legacy_name: Option<String>,
     pub kind: ItemKind,
     pub stack_limit: u32,
@@ -87,7 +87,6 @@ fn valid_id(id: &str) -> bool {
 #[serde(try_from = "Vec<ItemDefinition>")]
 pub struct ItemRegistry {
     definitions: BTreeMap<String, ItemDefinition>,
-    legacy: BTreeMap<String, String>,
     blocks: Box<[Option<String>; BLOCK_IDS.len()]>,
 }
 
@@ -105,7 +104,7 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
             return Err("too many item definitions".into());
         }
         let mut definitions = BTreeMap::new();
-        let mut legacy = BTreeMap::new();
+        let mut names = std::collections::BTreeSet::new();
         let mut blocks = [const { None }; BLOCK_IDS.len()];
         for row in rows {
             let id = &row.id;
@@ -132,10 +131,7 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
                 return Err(format!("duplicate item id {id}"));
             }
             if let Some(old) = &row.legacy_name {
-                if old.trim().is_empty()
-                    || old.len() > 128
-                    || legacy.insert(old.clone(), id.clone()).is_some()
-                {
+                if old.trim().is_empty() || old.len() > 128 || !names.insert(old.clone()) {
                     return Err(format!("invalid or duplicate legacy name for {id}"));
                 }
             }
@@ -227,7 +223,6 @@ impl TryFrom<Vec<ItemDefinition>> for ItemRegistry {
         }
         Ok(Self {
             definitions,
-            legacy,
             blocks: Box::new(blocks),
         })
     }
@@ -261,14 +256,6 @@ impl ItemRegistry {
             .iter()
             .position(|key| key.as_deref() == Some(id))
             .map(|i| i as u8)
-    }
-
-    pub fn migrate_name(&self, name: &str) -> String {
-        // Even a legacy item literally called "exa:pipe" must stay inert.
-        self.legacy
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| format!("{LEGACY_PREFIX}{name}"))
     }
 
     pub fn valid_saved_id(id: &str) -> bool {

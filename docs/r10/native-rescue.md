@@ -4,7 +4,7 @@
 
 ## 复跑
 
-按[双窗口地面物品](native-drops.md)和[实窗守卫](terrain-buffer-benchmark.md)独占本树构建、回环和 GPU。先按[实窗构建](native-window.md)生成全新窗口标识、日志及客户端回执，再按地面物品步骤生成独立服回执。三个程序均须核路径及 SHA-256。跳过地面物品的夹具和运行部分，改为执行下列专用步骤。
+按[双窗口地面物品](native-drops.md)和[实窗守卫](gpu-guard.md)独占本树构建、回环和 GPU。先按[实窗构建](native-window.md)生成全新窗口标识、日志及客户端回执，再按地面物品步骤生成独立服回执。三个程序均须核路径及 SHA-256。跳过地面物品的夹具和运行部分，改为执行下列专用步骤。
 
 ```powershell
 $env:EXA_RESCUE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()

@@ -209,9 +209,7 @@ fn draw(
     camera: Camera,
     name: &str,
 ) -> Result<Vec<u8>> {
-    let uploads = s
-        .renderer
-        .update_equipment_at(facility, true, Some(camera.eye))?;
+    let uploads = s.renderer.update_equipment_at(facility, Some(camera.eye))?;
     ensure!(uploads.devices == 15);
     if name != "wired" {
         ensure!(uploads.models_built == 0 && uploads.mesh_bytes == 0);
@@ -238,7 +236,7 @@ fn draw(
 }
 
 fn inspect(s: &mut Screen, facility: &Facility) -> Result<()> {
-    let actors = Actors::new(true, true);
+    let actors = Actors::default();
     for (name, [x, z, yaw, pitch]) in VIEWS {
         let camera = Camera {
             eye: [x, 49.582, z],
@@ -370,7 +368,7 @@ fn station_panels() -> Result<()> {
     s.renderer.set_shadows(Some(Shadow::High))?;
     s.renderer.set_indirect(true)?;
     s.renderer.set_msaa(4, SIZE)?;
-    s.renderer.set_water_surface(Some(&s.depth), 0.)?;
+    s.renderer.set_water_surface(&s.depth, 0.)?;
     let (mut game, _) =
         Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(identity.clone()));
@@ -382,7 +380,7 @@ fn station_panels() -> Result<()> {
     ensure!(fs::read(identity)? == original);
     let cleared = s.renderer.update(&mut game)?;
     ensure!(cleared.visible().next().is_none() && cleared.network.is_none());
-    s.renderer.update_equipment(&Facility::default(), true)?;
+    s.renderer.update_equipment(&Facility::default())?;
     ensure!(
         s.renderer.terrain().residents() == 0 && s.renderer.equipment_labels().next().is_none()
     );
