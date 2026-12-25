@@ -1,6 +1,6 @@
 use super::{readings, Capture, Pass};
 use crate::icons;
-use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, PAPER, SURFACE};
+use crate::theme::{ACCENT, BORDER, DANGER, GOOD, INK, MUTED, PAPER, SURFACE};
 use egui::{pos2, vec2, Color32, Rect, Stroke, StrokeKind, Ui};
 use exa_protocol::HOTBAR_SLOTS;
 
@@ -91,9 +91,22 @@ impl Pass<'_, '_> {
         self.plate(ui, rect);
         let color = if alerts.is_empty() { PAPER } else { DANGER };
         let warnings = alerts.join("    ");
+        let tip = self.goal_tip().filter(|_| {
+            alerts.is_empty()
+                && rect.width() >= 340.
+                && self
+                    .frame
+                    .world
+                    .survival
+                    .as_ref()
+                    .is_some_and(|s| s.needs.rest.is_none())
+        });
         if split {
             line(ui, row(rect, 0, 2), &hp, color, 16.);
             line(ui, row(rect, 1, 2), &warnings, color, 15.);
+        } else if let Some(tip) = tip {
+            let size = (rect.width() / 34.).min(15.);
+            line(ui, rect, &format!("{hp}    开局 · {tip}"), PAPER, size);
         } else {
             line(ui, rect, &format!("{hp}    {warnings}"), color, 16.);
         }
@@ -176,10 +189,82 @@ impl Pass<'_, '_> {
                 }
             }
         }
+        let mut bottom = screen.center().y - 16.;
         if let Some((text, color)) = self.hud.feedback.message(self.frame, self.now) {
             let rect = centered(area, screen.center().y - 44. * unit, 484., 26. * unit);
             self.plate(ui, rect);
             line(ui, rect, &text, color, 16.);
+            bottom = rect.top() - 2.;
+        }
+        if let Some(tip) = self.goal_tip() {
+            let mut space = area;
+            space.max.y = bottom;
+            if wide {
+                space.max.x = heading.left() - 4.;
+            } else {
+                space.min.y = vitals.bottom() + 2.;
+            }
+            self.goals(ui, space, &tip, wide);
+        }
+    }
+
+    fn goals(&mut self, ui: &Ui, space: Rect, tip: &str, wide: bool) {
+        let folded = self.hud.goals.folded;
+        let steps = self.hud.goals.steps();
+        let count = steps.iter().filter(|&&done| done).count();
+        let compact = space.height() < 50. || space.width() < 450.;
+        let (width, height) = if folded {
+            (130., 26.)
+        } else if compact {
+            (500., 26.)
+        } else {
+            (460., 50.)
+        };
+        if space.height() < 18. || space.width() < 260. {
+            return;
+        }
+        let mut rect = centered(space, space.top(), width, space.height().min(height));
+        if wide {
+            rect.set_left(space.left());
+            rect.set_right(space.left() + width);
+        }
+        self.plate(ui, rect);
+        if folded {
+            line(ui, rect, tip, MUTED, 15.);
+        } else if compact {
+            let size = (rect.width() / 30.).min(14.);
+            line(
+                ui,
+                rect,
+                &format!("F1  开局 {count}/4    {tip}"),
+                PAPER,
+                size,
+            );
+        } else {
+            let head = row(rect, 0, 2);
+            let mut title = head;
+            title.max.x = title.left() + 104.;
+            line(ui, title, &format!("开局目标 {count}/4"), ACCENT, 15.);
+            let mut toggle = head;
+            toggle.min.x = toggle.right() - 70.;
+            line(ui, toggle, "F1 收起", MUTED, 14.);
+            let width = (toggle.left() - title.right()) / 4.;
+            for (i, label) in ["WASD 移动", "左键采木", "Tab 背包", "C 制板"]
+                .iter()
+                .enumerate()
+            {
+                let min = pos2(title.right() + i as f32 * width, head.top());
+                let cell = Rect::from_min_size(min, vec2(width, head.height()));
+                line(ui, cell, label, if steps[i] { GOOD } else { MUTED }, 13.);
+                if steps[i] {
+                    ui.painter().hline(
+                        cell.shrink(6.).x_range(),
+                        cell.bottom(),
+                        Stroke::new(2., GOOD),
+                    );
+                }
+            }
+            line(ui, row(rect, 1, 2), tip, PAPER, 16.);
         }
     }
 

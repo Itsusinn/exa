@@ -169,9 +169,7 @@ impl Driver {
     }
 }
 
-#[test]
-#[ignore = "requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
-fn craft_confirmation_tracks_inventory_and_focus() {
+fn survival() -> Driver {
     let root = PathBuf::from(
         std::env::var_os("EXA_HOST_TEST_DIR").expect("set a fresh isolated directory"),
     );
@@ -190,6 +188,13 @@ fn craft_confirmation_tracks_inventory_and_focus() {
             && f.world.body.grounded
             && g.craft_state().owner.is_some()
     });
+    d
+}
+
+#[test]
+#[ignore = "requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
+fn craft_confirmation_tracks_inventory_and_focus() {
+    let mut d = survival();
     harvest(&mut d.game);
     d.open_craft();
     let rows = d.game.craft_catalog().unwrap();
@@ -292,4 +297,86 @@ fn craft_confirmation_tracks_inventory_and_focus() {
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
     });
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires isolated Vulkan hardware, CJK fonts and IPv4 TLS QUIC loopback"]
+fn opening_goals_pixels() -> anyhow::Result<()> {
+    use crate::{painter::Probe, theme};
+    let mut probe = pollster::block_on(Probe::isolated("goals"))?;
+    let ctx = Context::default();
+    theme::fonts::install_for_test(&ctx)?;
+    let mut d = survival();
+    let mut capture = |d: &mut Driver,
+                       panel: Panel,
+                       name: &str,
+                       size: [u32; 2],
+                       expected: &str|
+     -> anyhow::Result<()> {
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(size[0] as f32, size[1] as f32),
+            )),
+            focused: true,
+            ..Default::default()
+        };
+        let frame = d.game.frame();
+        let mut page = Crafting::default();
+        let mut craft = (panel == Panel::Craft).then(|| page.begin(&d.game, &mut raw, false));
+        let view = hud::View::new(&d.game, panel, &d.settings);
+        let mut pass = d.hud.begin(&ctx, &frame, &mut raw, view);
+        let mut output = d.menu.run_with(&ctx, raw, &frame, |ui| {
+            ui.painter().rect_filled(ui.max_rect(), 0, theme::SURFACE);
+            if let (Some(body), Some(craft)) = (pass.show(ui), &mut craft) {
+                craft.show(ui, body);
+            }
+        });
+        assert!(!pass.finish(&ctx).consumed);
+        if let Some(craft) = craft {
+            assert!(craft.finish(&ctx).request.is_none());
+        }
+        let visible = output.full.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text().contains(expected) && !t.galley.elided
+                && s.clip_rect.expand(0.51).contains_rect(t.galley.rect.translate(t.pos.to_vec2())))
+        });
+        probe.capture(
+            &ctx,
+            &mut output.full,
+            name,
+            size,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        )?;
+        anyhow::ensure!(visible, "Missing or clipped goal in {name}");
+        Ok(())
+    };
+    capture(&mut d, Panel::None, "spawn", [1280, 800], "开局目标 0/4")?;
+    harvest(&mut d.game);
+    capture(&mut d, Panel::None, "pine", [800, 500], "按 Tab 打开背包")?;
+    d.open_craft();
+    capture(
+        &mut d,
+        Panel::Craft,
+        "recipe",
+        [1280, 800],
+        "选「木板 ×4 · 松木」",
+    )?;
+    let start = d.prepare_plank();
+    d.submit(Button::Confirm(start));
+    let id = d.game.craft_state().pending_id.unwrap();
+    let _ = d.game.set_ui(controller::Ui::default());
+    capture(&mut d, Panel::None, "pending", [800, 500], "等待制作")?;
+    receipt(&mut d.game, id, Event::Started);
+    capture(&mut d, Panel::None, "working", [1280, 800], "站稳等候")?;
+    receipt(&mut d.game, id, Event::Completed);
+    assert_eq!((count(&d.game, PINE), count(&d.game, "exa:plank")), (0, 4));
+    capture(&mut d, Panel::None, "done", [1280, 800], "开局目标 4/4")?;
+    capture(&mut d, Panel::None, "narrow", [430, 370], "下一步")?;
+    let _ = d.game.request_exit();
+    wait(&mut d.game, |g| {
+        g.frame().flow == Flow::Exited && !g.frame().shutdown_pending
+    });
+    Ok(())
 }

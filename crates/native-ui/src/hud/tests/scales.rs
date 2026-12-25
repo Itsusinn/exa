@@ -102,6 +102,9 @@ fn check(d: &mut Driver, clock: WorldClock) {
     d.time += 3.;
     let _ = d.layout(vec![], None, |out| {
         assert!(visible(out, "左键开始控制视角").top() > center.y);
+        assert!(visible(out, "开局目标 0/4").bottom() < center.y);
+        visible(out, "F1 收起");
+        visible(out, "按 WASD 向树走几步");
         for text in [
             "第 9 代    第 21 天 23:59",
             "HP 30/100  飞行",
@@ -167,6 +170,7 @@ fn check(d: &mut Driver, clock: WorldClock) {
                 .any(|s| matches!(s.shape, Shape::Circle(_))));
         });
         assert!(!d.labels.contains("脱水") && !d.labels.contains("耐久"));
+        assert!(!d.labels.contains("开局"));
         let area = d.content.unwrap();
         assert!(
             screen.contains_rect(area) && !d.hud.regions[0].intersects(area),
@@ -218,7 +222,7 @@ fn survival_overlay() {
             UiScale::Percent125,
         ] {
             let mut d = Driver::new();
-            theme::fonts::install_windows(&d.ctx).unwrap();
+            theme::fonts::install_for_test(&d.ctx).unwrap();
             d.pixels = pixels;
             d.settings.scale = scale;
             d.redraw = true;

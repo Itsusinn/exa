@@ -159,8 +159,11 @@ impl Status {
     }
 
     pub fn event(&mut self, event: &WindowEvent, capture: Capture) -> bool {
+        // The non-modal HUD only needs its own shortcut. Keep gameplay keys out of egui.
+        let help = matches!(event, WindowEvent::KeyboardInput { event, .. }
+            if event.logical_key == winit::keyboard::NamedKey::F1);
         if self.focused
-            && (!self.blocked && (self.menu.visible() || self.modal())
+            && (!self.blocked && (self.menu.visible() || self.modal() || help)
                 || matches!(
                     event,
                     WindowEvent::ModifiersChanged(_)

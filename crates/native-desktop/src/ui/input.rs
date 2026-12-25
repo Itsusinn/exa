@@ -263,6 +263,7 @@ fn named(key: NamedKey) -> Option<Key> {
         NamedKey::ArrowDown => Key::ArrowDown,
         NamedKey::ArrowLeft => Key::ArrowLeft,
         NamedKey::ArrowRight => Key::ArrowRight,
+        NamedKey::F1 => Key::F1,
         NamedKey::F6 => Key::F6,
         _ => return None,
     })

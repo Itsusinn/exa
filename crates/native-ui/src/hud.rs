@@ -12,6 +12,7 @@ use exa_native_client::{
 
 mod controls;
 mod display;
+mod goals;
 mod readings;
 #[cfg(test)]
 mod tests;
@@ -55,6 +56,7 @@ pub struct View<'a> {
     pub gather: Option<Gather>,
     pub hint: Option<Hint<'a>>,
     pub utility: Option<Utility>,
+    craft_pending: bool,
 }
 
 impl<'a> View<'a> {
@@ -71,6 +73,8 @@ impl<'a> View<'a> {
             gather: items.as_ref().and_then(|i| i.gather_hint()),
             hint: None,
             utility: None,
+            craft_pending: game.frame().world.craft_view().is_some()
+                && game.craft_state().pending_id.is_some(),
         }
     }
 }
@@ -80,6 +84,7 @@ pub struct Hud {
     owner: Option<Identity>,
     journal: Journal,
     feedback: Feedback,
+    goals: goals::Goals,
     regions: Vec<Rect>,
     // Isolate press, release and scroll state across lives or focus changes in one egui context.
     epoch: u64,
@@ -197,6 +202,12 @@ impl Hud {
             let close = self.journal.open && owner.is_some();
             self.forget_edit(ctx);
             *self = Self {
+                // Focus and panel changes discard input, but keep this character's progress.
+                goals: if self.owner == owner {
+                    std::mem::take(&mut self.goals)
+                } else {
+                    Default::default()
+                },
                 epoch: self.epoch.wrapping_add(1),
                 owner,
                 focused,
@@ -288,6 +299,12 @@ impl Pass<'_, '_> {
             let in_panel = self.hud.journal.open || self.view.panel != Panel::None;
             if first {
                 self.hud.feedback.update(self.frame, self.now, in_panel);
+                if utility::eligible(self.frame) {
+                    self.hud.goals.observe(self.frame, self.view.panel);
+                    if !in_panel {
+                        self.hud.goals.shortcut(ui);
+                    }
+                }
             }
             if in_panel {
                 let body = self.banner(ui);

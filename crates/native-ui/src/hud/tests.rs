@@ -17,6 +17,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod goals;
 mod scales;
 
 struct Driver {
