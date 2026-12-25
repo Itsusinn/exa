@@ -57,7 +57,7 @@ impl Workload {
                 let column = (a.id - 100) % 8;
                 a.position[0] = VISTA[0] + column as f32 * 1.45 - 5.075 + shift;
             }
-            actors.update(&world.frame(), eye, delta);
+            actors.update(&world.frame().render(), eye, delta);
         }
     }
 

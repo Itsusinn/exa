@@ -6,7 +6,7 @@ use crate::{
     grid::Grid,
     overlaps_grid, EYE_HEIGHT, HEIGHT, RADIUS,
 };
-use exa_protocol::{valid_position, PlayerInput};
+use exa_model::{player::PlayerInput, valid_position};
 
 #[cfg(test)]
 mod tests;
@@ -113,12 +113,7 @@ impl<'a> Sight<'a> {
     /// Reach is measured between feet, not along the pitched ray. The caller
     /// must still validate the live target, reservations and interaction rights.
     pub fn target_distance(&self, viewer: u32, yaw: f32, pitch: f32) -> Option<f32> {
-        let view = PlayerInput {
-            yaw,
-            pitch,
-            ..Default::default()
-        };
-        if !view.valid() {
+        if !PlayerInput::valid_view(yaw, pitch) {
             return None;
         }
         let origin = eye(self.visible_player(viewer)?);

@@ -7,8 +7,8 @@ use exa_model::{
     community::{Bundle, Good, Offer, Terms},
     item::{ItemKind, ItemRegistry},
     relief::{self, Deal, Relief, Standing},
+    InventoryEntry, PlayerInventory,
 };
-use exa_protocol::{InventoryEntry, PlayerInventory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {

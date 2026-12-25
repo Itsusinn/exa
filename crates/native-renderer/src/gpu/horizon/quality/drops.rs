@@ -30,7 +30,7 @@ impl Batch {
         }
         world.stage(&data, &mut ground);
         world.paged(count);
-        let work = ground.update(&world.frame());
+        let work = ground.update(&world.frame().render());
         ensure!(work.built == count && ground.batches().count() == 4);
         Ok(Self {
             world,
@@ -47,7 +47,7 @@ impl Batch {
                 && cut.uploaded == cut.wanted
                 && cut.outdated == 0
         );
-        let work = self.ground.update(&self.world.frame());
+        let work = self.ground.update(&self.world.frame().render());
         ensure!(work == Default::default());
         let stats = r.update_items(&self.ground, true, seconds)?;
         ensure!(

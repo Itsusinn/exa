@@ -35,7 +35,7 @@ fn board(w: &mut VoxelWorld) -> VehicleId {
     };
     change(w, id, Change::Deposit { slot: 8, item });
     change(w, id, Change::Board(1));
-    w.players.get_mut(&1).unwrap().body.position = pose.driver_feet();
+    w.players.get_mut(&1).unwrap().character.body.position = pose.driver_feet();
     id
 }
 
@@ -45,7 +45,7 @@ fn occupied_pose_blocks_headroom_but_stale_walking_position_is_free() {
     let _driver = login(&mut w, 1, A).unwrap();
     let _peer = login(&mut w, 2, B).unwrap();
     let above = [PARK[0], PARK[1] + 1.5, PARK[2]];
-    w.players.get_mut(&2).unwrap().body.position = above;
+    w.players.get_mut(&2).unwrap().character.body.position = above;
     w.unregister_player(2);
     let id = board(&mut w);
     let pose = w.frontier.fleet.get(id).unwrap().state.pose;
@@ -53,9 +53,9 @@ fn occupied_pose_blocks_headroom_but_stale_walking_position_is_free() {
     assert_vertical_overlap(pose.driver_feet(), above);
     assert!(w.frontier_occupied(above));
     // Simulate an outdated pedestrian snapshot while the seat is authoritative.
-    w.players.get_mut(&1).unwrap().body.position = HOME;
+    w.players.get_mut(&1).unwrap().character.body.position = HOME;
     let _back = login(&mut w, 3, B).unwrap();
-    assert_eq!(w.players[&3].body.position, HOME);
+    assert_eq!(w.players[&3].character.body.position, HOME);
     assert_eq!(w.frontier.fleet.get(id).unwrap().driver, Some(1));
 }
 
@@ -86,10 +86,10 @@ fn trapped_driver_reopens_v29_and_cannot_rejoin_inside_a_sleeping_zombie() {
     let _driver = login(&mut w, 1, A).unwrap();
     let id = board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    p.hp = 78;
-    p.inventory.selected = 8;
-    let life = p.life;
-    let seat = p.body.position;
+    p.character.hp = 78;
+    p.character.inventory.selected = 8;
+    let life = p.character.life;
+    let seat = p.character.body.position;
     let mut expected = p.saved_data(A).unwrap();
     expected.on_ground = false;
     assert!(!expected.inventory.is_empty());
@@ -139,6 +139,6 @@ fn trapped_driver_reopens_v29_and_cannot_rejoin_inside_a_sleeping_zombie() {
     expected.pos = HOME.map(f64::from);
     expected.on_ground = true;
     assert_eq!(loaded.players[&3].saved_data(A).unwrap(), expected);
-    assert_eq!(loaded.players[&3].life, life);
+    assert_eq!(loaded.players[&3].character.life, life);
     assert_eq!(loaded.frontier_snapshot().unwrap(), parked);
 }

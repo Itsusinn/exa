@@ -269,12 +269,7 @@ checked_row! {
 impl Request {
     pub fn validate(&self) -> Result<(), Error> {
         check_envelope(self.player_id, self.generation, self.request_id)?;
-        let view = PlayerInput {
-            yaw: self.yaw,
-            pitch: self.pitch,
-            ..Default::default()
-        };
-        if !view.valid() {
+        if !PlayerInput::valid_view(self.yaw, self.pitch) {
             return Err(Error::Pose);
         }
         self.action.validate()

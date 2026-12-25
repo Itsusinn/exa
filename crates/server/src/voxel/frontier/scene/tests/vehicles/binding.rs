@@ -12,7 +12,7 @@ fn mismatched_frame_unseated_body_dead_or_unregistered_driver_are_rejected() {
     assert_eq!(frame[1].id, 2);
     let good = roundtrip(&w, 1, &frame);
     drop(b);
-    assert!(w.players[&2].tx.is_closed());
+    assert!(w.players[&2].connection.tx.is_closed());
     assert_eq!(roundtrip(&w, 1, &frame), good);
     assert!(w.public_scene(1, &frame[..1]).is_err());
     let mut duplicate = frame.clone();
@@ -31,15 +31,15 @@ fn mismatched_frame_unseated_body_dead_or_unregistered_driver_are_rejected() {
         assert!(w.public_scene(1, &stale).is_err());
     }
     // A consistent actor/body pair is insufficient if both miss the seat.
-    w.players.get_mut(&2).unwrap().body.position[0] += 0.01;
+    w.players.get_mut(&2).unwrap().character.body.position[0] += 0.01;
     assert!(w.public_scene(1, &actors(&w, 1)).is_err());
     put(&mut w, 2, frame[1].position);
-    w.players.get_mut(&2).unwrap().pitch = 1.51;
+    w.players.get_mut(&2).unwrap().character.pitch = 1.51;
     assert!(w.public_scene(1, &frame).is_err());
-    w.players.get_mut(&2).unwrap().pitch = 0.75;
-    w.players.get_mut(&2).unwrap().life.generation += 1;
+    w.players.get_mut(&2).unwrap().character.pitch = 0.75;
+    w.players.get_mut(&2).unwrap().character.life.generation += 1;
     assert!(w.public_scene(1, &frame).is_err());
-    w.players.get_mut(&2).unwrap().life.generation -= 1;
+    w.players.get_mut(&2).unwrap().character.life.generation -= 1;
     assert_eq!(scene(&w, 1), good);
     w.players
         .get_mut(&2)
@@ -58,7 +58,7 @@ fn mismatched_frame_unseated_body_dead_or_unregistered_driver_are_rejected() {
     // Reinsert an invalid driver through Fleet after retirement, without
     // depending on how death or disconnection normally clears a seat.
     board(&mut w, id);
-    assert_eq!(w.players[&2].body.position, frame[1].position);
+    assert_eq!(w.players[&2].character.body.position, frame[1].position);
     assert!(w.awaiting_successor(2));
     assert!(w.public_scene(1, &actors(&w, 1)).is_err());
     w.players.remove(&2).unwrap();
@@ -75,7 +75,7 @@ fn sandbox_profile_cannot_be_a_public_driver() {
     put(&mut w, 1, [10., 4., 6.]);
     let id = assemble(&mut w);
     assert!(w.frontier.roster.is_none());
-    assert_eq!(w.players[&2].uuid, Some([2; 16]));
+    assert_eq!(w.players[&2].profile.uuid, Some([2; 16]));
     assert_eq!(scene(&w, 1).vehicle(id.get()).unwrap().driver, None);
     board(&mut w, id);
     let frame = actors(&w, 1);
@@ -100,10 +100,10 @@ fn driver_health_cannot_exceed_the_live_range_even_with_a_matching_actor() {
     let id = assemble(&mut w);
     board(&mut w, id);
     for hp in [1, 100] {
-        w.players.get_mut(&2).unwrap().hp = hp;
+        w.players.get_mut(&2).unwrap().character.hp = hp;
         assert!(scene(&w, 1).vehicle(id.get()).unwrap().driver.is_some());
     }
-    w.players.get_mut(&2).unwrap().hp = 101;
+    w.players.get_mut(&2).unwrap().character.hp = 101;
     assert!(w.public_scene(1, &actors(&w, 1)).is_err());
 }
 
@@ -120,7 +120,7 @@ fn driver_with_stale_death_cause_is_rejected_before_retirement() {
         .unwrap()
         .driver
         .is_some());
-    w.players.get_mut(&2).unwrap().death_cause = Some(DeathCause::OutOfWorld);
+    w.players.get_mut(&2).unwrap().character.death_cause = Some(DeathCause::OutOfWorld);
     assert_eq!(w.players[&2].life_phase(), LifePhase::Alive);
     assert!(w.public_scene(1, &frame).is_err());
 }

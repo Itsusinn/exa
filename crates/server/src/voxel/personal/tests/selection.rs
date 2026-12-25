@@ -16,7 +16,7 @@ fn park(w: &mut VoxelWorld) -> VehicleId {
         .create(
             pose,
             &w.terrain,
-            &[[8.5, 7., 8.5], w.players[&1].body.position],
+            &[[8.5, 7., 8.5], w.players[&1].character.body.position],
         )
         .unwrap()
 }
@@ -36,7 +36,7 @@ fn assemble(w: &mut VoxelWorld, id: VehicleId) {
 }
 
 fn inspect(w: &mut VoxelWorld) {
-    w.players.get_mut(&1).unwrap().pitch = -0.8;
+    w.players.get_mut(&1).unwrap().character.pitch = -0.8;
     vehicle(w, 1, VehicleAction::Inspect { id: 1 }, true);
 }
 
@@ -78,7 +78,7 @@ fn equal_tickets_trade_and_inspect_switch_panels_but_keep_independent_replies() 
     assert!(w.vehicle_cargo(1).is_none());
     command(&mut w, 1, trade(current), true);
     let paid = read(&mut w, 1);
-    assert_eq!(w.players[&1].inventory.revision, 1);
+    assert_eq!(w.players[&1].character.inventory.revision, 1);
     assert!(matches!(paid.selection, Some(Selection::Resident(_))));
     assert!(paid.receipt.as_ref().unwrap().success);
     assert_eq!(paid.vehicle_result, bare.vehicle_result);
@@ -98,7 +98,7 @@ fn equal_tickets_trade_and_inspect_switch_panels_but_keep_independent_replies() 
     assert!(slots.iter().all(Option::is_none));
     let deposit = VehicleAction::Operate {
         target: cargo(&boxed).target,
-        inventory_revision: w.players[&1].inventory.revision,
+        inventory_revision: w.players[&1].character.inventory.revision,
         operation: VehicleOperation::Deposit {
             from: 11,
             cargo_slot: 8,
@@ -127,10 +127,10 @@ fn both_access_losses_require_explicit_reselection_and_preserve_failures() {
     let initial = read(&mut w, 1);
     assert!(matches!(initial.selection, Some(Selection::Resident(_))));
     assert!(!initial.vehicle_result.as_ref().unwrap().success);
-    w.players.get_mut(&1).unwrap().yaw = 0.;
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
     let gone = read(&mut w, 1);
     assert!(gone.selection.is_none());
-    w.players.get_mut(&1).unwrap().yaw = -std::f32::consts::FRAC_PI_2;
+    w.players.get_mut(&1).unwrap().character.yaw = -std::f32::consts::FRAC_PI_2;
     assert_eq!(read(&mut w, 1), gone);
     assert_eq!(gone.receipt, initial.receipt);
     assert_eq!(gone.vehicle_result, initial.vehicle_result);
@@ -139,10 +139,10 @@ fn both_access_losses_require_explicit_reselection_and_preserve_failures() {
     let live = read(&mut w, 1);
     assert!(matches!(live.selection, Some(Selection::Vehicle(_))));
     assert!(!live.receipt.as_ref().unwrap().success);
-    w.players.get_mut(&1).unwrap().pitch = 1.;
+    w.players.get_mut(&1).unwrap().character.pitch = 1.;
     let closed = read(&mut w, 1);
     assert!(closed.selection.is_none());
-    w.players.get_mut(&1).unwrap().pitch = -0.8;
+    w.players.get_mut(&1).unwrap().character.pitch = -0.8;
     assert_eq!(read(&mut w, 1), closed);
     assert_eq!(closed.receipt, live.receipt);
     assert_eq!(closed.vehicle_result, live.vehicle_result);
@@ -163,7 +163,7 @@ fn occupied_seat_revokes_cargo_only_and_keeps_the_drivers_private_page() {
         .fleet
         .replace(id, target.revision, Change::Board(1), &w.terrain, &[])
         .unwrap();
-    w.players.get_mut(&1).unwrap().body.position = seat;
+    w.players.get_mut(&1).unwrap().character.body.position = seat;
     let seated = read(&mut w, 1);
     assert!(seated.selection.is_none());
     assert_eq!(seated.tracking.total, 1);
@@ -183,15 +183,15 @@ fn seat_frame(w: &mut VoxelWorld, ticket: u64, driver: Option<u32>) -> PrivateSn
         .map(|(&id, p)| Actor3d {
             id,
             kind: 0,
-            position: p.body.position,
-            yaw: p.yaw,
-            hp: p.hp,
+            position: p.character.body.position,
+            yaw: p.character.yaw,
+            hp: p.character.hp,
             max_hp: 100,
         })
         .collect();
     players.sort_by_key(|a| a.id);
     let [mine, other] = [1, 2].map(|id| {
-        let position = w.players[&id].body.position;
+        let position = w.players[&id].character.body.position;
         let actors = w.npcs.actors(position, &players);
         let scene = w.public_scene(id, &actors).unwrap();
         let frame = w.private_snapshot(id, &scene).unwrap().unwrap();
@@ -204,7 +204,7 @@ fn seat_frame(w: &mut VoxelWorld, ticket: u64, driver: Option<u32>) -> PrivateSn
         private
             .validate_for(
                 id,
-                w.players[&id].life.generation,
+                w.players[&id].character.life.generation,
                 w.clock.elapsed_ticks(),
                 &public,
                 w.registry,
@@ -245,7 +245,7 @@ fn inspect_board_and_leave_match_public_seats_without_sharing_private_state() {
     assert!(original.receipt.as_ref().unwrap().success);
     let id = park(&mut w);
     assemble(&mut w, id);
-    assert!(w.tick >= w.players[&1].edit_after);
+    assert!(w.tick >= w.players[&1].actions.edit_after);
     inspect(&mut w);
     let inspected = seat_frame(&mut w, 1, None);
     let target = cargo(&inspected).target;
@@ -253,7 +253,7 @@ fn inspect_board_and_leave_match_public_seats_without_sharing_private_state() {
     let aboard = seat_frame(&mut w, 2, Some(1));
     assert!(aboard.selection.is_none());
     // Stopped drivers may leave immediately, even inside the edit cooldown.
-    assert!(w.tick < w.players[&1].edit_after);
+    assert!(w.tick < w.players[&1].actions.edit_after);
     vehicle(&mut w, 1, VehicleAction::Leave { id: target.id }, true);
     let on_foot = seat_frame(&mut w, 3, None);
     assert!(on_foot.selection.is_none());

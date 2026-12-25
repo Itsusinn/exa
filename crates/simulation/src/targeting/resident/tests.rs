@@ -2,8 +2,10 @@ use super::{actor_bounds, Sight, LOCAL_LIMIT};
 use crate::{
     equipment::CollisionBox, grid::Grid, vehicle::VehiclePose, EYE_HEIGHT, HEIGHT, RADIUS,
 };
-use exa_protocol::{
-    Equipment, EquipmentKind, FurnitureFacing, FurnitureKind, AIR, STONE, WATER, WORLD_LIMIT,
+use exa_model::{
+    block::{AIR, STONE, WATER},
+    furniture::{FurnitureFacing, FurnitureKind},
+    Equipment, EquipmentKind, WORLD_LIMIT,
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 

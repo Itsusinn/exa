@@ -16,7 +16,7 @@ fn request(w: &VoxelWorld, request_id: u64, action: UtilityAction) -> UtilityReq
     let (yaw, pitch) = sight(w, 1, point);
     UtilityRequest {
         player_id: 1,
-        generation: w.players[&1].life.generation,
+        generation: w.players[&1].character.life.generation,
         request_id,
         id: 1,
         revision: w.terrain.equipment[&1].revision,
@@ -37,7 +37,7 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
     while rx.try_recv().is_ok() {}
     seed(&mut w, EquipmentKind::Generator, [-1, 16, -3]);
     hold(&mut w, "exa:wood", 2);
-    w.players.get_mut(&1).unwrap().container_error = "保留背包反馈".into();
+    w.players.get_mut(&1).unwrap().actions.container_error = "保留背包反馈".into();
     let load = request(&w, 3, LOAD);
     for invalid in [
         UtilityRequest {
@@ -62,17 +62,17 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
         });
         assert!(reply(&w, 1).is_none());
     }
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     w.take_survival_dirty();
     unchanged(&mut w, |w| {
         w.equipment_command(1, EquipmentCommand::Utility(load));
         assert_eq!(
-            w.players[&1].inventory, bag,
+            w.players[&1].character.inventory, bag,
             "driver spent wood loading a visible generator"
         );
     });
     assert!(
-        w.players[&1].container_error == "保留背包反馈",
+        w.players[&1].actions.container_error == "保留背包反馈",
         "Inventory feedback was overwritten"
     );
     assert_eq!(
@@ -80,7 +80,7 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
         Some(UtilityInventory::Fuel(0))
     );
     assert_eq!(w.industry_ledger.utility.fuel_loaded_mj, 0);
-    assert_eq!(w.players[&1].edit_after, 0);
+    assert_eq!(w.players[&1].actions.edit_after, 0);
     assert_eq!(w.industry_revision, 0);
     let denial = reply(&w, 1).unwrap();
     assert_eq!((denial.request_id, denial.id), (3, 1));
@@ -103,11 +103,14 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
     commit(&mut w, EquipmentCommand::Utility(fresh));
     assert!(reply(&w, 1).unwrap().success);
     assert!(
-        w.players[&1].container_error == "保留背包反馈",
+        w.players[&1].actions.container_error == "保留背包反馈",
         "Replay changed inventory feedback"
     );
     assert_eq!(
-        w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+        w.players[&1].character.inventory.slots[0]
+            .as_ref()
+            .unwrap()
+            .quantity,
         1
     );
     let fuel = fuel_millijoules("exa:wood").unwrap();
@@ -195,7 +198,10 @@ fn neither_drinking_water_nor_raw_water_moves_until_a_fresh_request_on_foot() {
         if collect {
             assert_eq!(w.industry_ledger.utility.collected, 2);
             assert_eq!(
-                w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+                w.players[&1].character.inventory.slots[0]
+                    .as_ref()
+                    .unwrap()
+                    .quantity,
                 2
             );
         } else {

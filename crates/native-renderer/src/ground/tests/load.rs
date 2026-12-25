@@ -22,7 +22,7 @@ fn run(mixed: bool) {
     let mut cache = Ground::default();
     w.stage(&data, &mut cache);
     w.paged(MAX_ITEMS);
-    let frame = w.frame();
+    let frame = w.frame().render();
     let start = Instant::now();
     let work = cache.update(black_box(&frame));
     let build = start.elapsed();
@@ -32,7 +32,7 @@ fn run(mixed: bool) {
     assert_eq!(batches, if mixed { 4 } else { 1 });
     let mut uploaded = cache.revision();
     w.delta(vec![]);
-    let frame = w.frame();
+    let frame = w.frame().render();
     let start = Instant::now();
     for _ in 0..FRAMES {
         let work = black_box(cache.update(black_box(&frame)));
@@ -49,7 +49,7 @@ fn run(mixed: bool) {
     let mut writes = 0;
     for row in &data[..STEPS] {
         w.delta(vec![row.id]);
-        let frame = w.frame();
+        let frame = w.frame().render();
         let start = Instant::now();
         let work = cache.update(black_box(&frame));
         let diff = black_box(cache.changes_since(Some(uploaded)));

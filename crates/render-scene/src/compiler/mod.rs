@@ -2,7 +2,7 @@
 mod geometry;
 mod timing;
 use anyhow::{bail, ensure, Context, Result};
-use exa_client::{distant::Mesher, mesh::Mesh, presentation};
+use exa_client::{distant::Mesher, mesh::TerrainMesh, presentation};
 use exa_render_capture::{Dataset, Scene};
 use exa_render_replay::{
     coverage::{Changes, Display, Network, Snapshot, StageError, Ticket, Version, Work},
@@ -59,7 +59,7 @@ fn report(d: &Display) -> Coverage {
 struct Planner {
     display: Display,
     far: Mesher,
-    pending: BTreeMap<Ticket, (Mesh, u16, usize)>,
+    pending: BTreeMap<Ticket, (TerrainMesh, u16, usize)>,
     resident: BTreeMap<Ticket, usize>,
     geometry: Geometry,
     gallery: Vec<usize>,
@@ -132,8 +132,14 @@ impl Planner {
             .map(|t| self.resident.remove(t).context("unknown release"))
             .collect()
     }
-    fn stage(&mut self, t: Ticket, mesh: Mesh, effective: u16, index: usize) -> Result<Outcome> {
-        match self.display.stage(t, mesh.vertices.len()) {
+    fn stage(
+        &mut self,
+        t: Ticket,
+        mesh: TerrainMesh,
+        effective: u16,
+        index: usize,
+    ) -> Result<Outcome> {
+        match self.display.stage(t, mesh.vertex_count()) {
             Ok(()) => ensure!(self.pending.insert(t, (mesh, effective, index)).is_none()),
             Err(StageError::Duplicate) => return Ok(Outcome::Duplicate),
             Err(StageError::Stale) => return Ok(Outcome::Stale),
@@ -145,8 +151,15 @@ impl Planner {
         let start = Instant::now();
         for (origin, t) in self.display.pending_near().collect::<Vec<_>>() {
             let call = Instant::now();
-            let mesh = presentation::terrain_chunk(scene.model(), origin);
-            let mut job = JobCost::near(call.elapsed(), mesh.vertices.len());
+            let mut water = Default::default();
+            let solid = presentation::terrain_sections(
+                scene.model(),
+                origin,
+                Some(&mut water),
+                |_, _, _, _| {},
+            );
+            let mesh = TerrainMesh { solid, water };
+            let mut job = JobCost::near(call.elapsed(), mesh.vertex_count());
             let stage = Instant::now();
             job.outcome = self.stage(t, mesh, 1, cost.jobs.len())?;
             job.stage_ns = stage.elapsed().as_nanos();

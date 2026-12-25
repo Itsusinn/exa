@@ -26,10 +26,10 @@ impl Action {
     }
 
     fn matches(&self, player: &Player) -> bool {
-        player.life.generation == self.generation
-            && player.inventory.revision == self.revision
+        player.character.life.generation == self.generation
+            && player.character.inventory.revision == self.revision
             && self.target_slot.is_none_or(|slot| {
-                player.inventory.slots.get(usize::from(slot)) == Some(&self.target)
+                player.character.inventory.slots.get(usize::from(slot)) == Some(&self.target)
             })
     }
 }
@@ -53,18 +53,18 @@ impl VoxelWorld {
             return;
         }
         let player = self.players.get_mut(&id).expect("matched an online life");
-        if !player.has_craft_profile() || request.request_id <= player.craft_request_id {
+        if !player.has_craft_profile() || request.request_id <= player.actions.craft_request_id {
             return;
         }
-        player.craft_request_id = request.request_id;
-        let (status, message) = if request.revision != player.inventory.revision {
+        player.actions.craft_request_id = request.request_id;
+        let (status, message) = if request.revision != player.character.inventory.revision {
             (CraftStatus::Rejected, "背包已变化，请重试。")
         } else {
             match request.action {
                 CraftAction::SelectProfession { profession } => {
-                    if player.craft_action.is_some() {
+                    if player.actions.craft_action.is_some() {
                         (CraftStatus::Rejected, "制作期间不能更换职业。")
-                    } else if player.progression.select_profession(profession) {
+                    } else if player.character.progression.select_profession(profession) {
                         self.survival_dirty = true;
                         (CraftStatus::Success, "职业已选定，本代不能更换。")
                     } else {
@@ -73,11 +73,12 @@ impl VoxelWorld {
                 }
                 CraftAction::Cancel { action_id } => {
                     if player
+                        .actions
                         .craft_action
                         .as_ref()
                         .is_some_and(|a| a.id == action_id)
                     {
-                        player.craft_action = None;
+                        player.actions.craft_action = None;
                         (CraftStatus::Interrupted, "已取消制作，材料未消耗。")
                     } else {
                         (CraftStatus::Rejected, "该次制作已结束。")
@@ -95,7 +96,7 @@ impl VoxelWorld {
                 },
             }
         };
-        player.craft_reply = Some(CraftResult {
+        player.actions.craft_reply = Some(CraftResult {
             request_id: request.request_id,
             status,
             message: message.into(),
@@ -106,15 +107,15 @@ impl VoxelWorld {
 impl Player {
     pub(super) fn craft_view(&self) -> Option<CraftView> {
         self.has_craft_profile().then(|| CraftView {
-            progression: self.progression.clone(),
-            active: self.craft_action.as_ref().map(Action::view),
-            request_id: self.craft_request_id,
-            result: self.craft_reply.clone(),
+            progression: self.character.progression.clone(),
+            active: self.actions.craft_action.as_ref().map(Action::view),
+            request_id: self.actions.craft_request_id,
+            result: self.actions.craft_reply.clone(),
         })
     }
 
     fn has_craft_profile(&self) -> bool {
-        self.uuid.is_some() && !self.tx.is_closed()
+        self.profile.uuid.is_some() && !self.connection.tx.is_closed()
     }
 
     fn start_crafting(
@@ -127,36 +128,37 @@ impl Player {
         if recipe_id.len() > 64 {
             return Err("配方编号过长。");
         }
-        if self.craft_action.is_some() {
+        if self.actions.craft_action.is_some() {
             return Err("已有制作正在进行。");
         }
-        if self.rest.is_some() || self.dressing.is_some() {
+        if self.actions.rest.is_some() || self.actions.dressing.is_some() {
             return Err("短休或包扎期间不能制作。");
         }
-        if !self.body.grounded {
+        if !self.character.body.grounded {
             return Err("请落地后再制作。");
         }
         let table = crate::recipes::practice_table().map_err(|_| "配方表不可用。")?;
         let preview = RecipeRequest {
             recipe_id: &recipe_id,
-            expected_revision: self.inventory.revision,
+            expected_revision: self.character.inventory.revision,
             target_slot,
         }
         .preflight_practice(
-            self.life.generation,
+            self.character.life.generation,
             registry,
             table,
-            &self.inventory,
-            &self.progression,
+            &self.character.inventory,
+            &self.character.progression,
         )
         .map_err(practice_message)?;
-        self.craft_action = Some(Action {
-            id: self.craft_request_id,
-            generation: self.life.generation,
-            revision: self.inventory.revision,
+        self.actions.craft_action = Some(Action {
+            id: self.actions.craft_request_id,
+            generation: self.character.life.generation,
+            revision: self.character.inventory.revision,
             recipe_id,
             target_slot,
-            target: target_slot.and_then(|slot| self.inventory.slots[usize::from(slot)].clone()),
+            target: target_slot
+                .and_then(|slot| self.character.inventory.slots[usize::from(slot)].clone()),
             remaining_ticks: preview.duration_ticks,
             preview,
         });
@@ -164,8 +166,8 @@ impl Player {
     }
 
     pub(super) fn interrupt_crafting(&mut self, reason: &str) {
-        if let Some(action) = self.craft_action.take() {
-            self.craft_reply = Some(CraftResult {
+        if let Some(action) = self.actions.craft_action.take() {
+            self.actions.craft_reply = Some(CraftResult {
                 request_id: action.id,
                 status: CraftStatus::Interrupted,
                 message: reason.into(),
@@ -180,7 +182,7 @@ impl Player {
         registry: &ItemRegistry,
         instances: &mut InstanceCheck,
     ) -> bool {
-        let Some(action) = &self.craft_action else {
+        let Some(action) = &self.actions.craft_action else {
             return false;
         };
         // The snapshot sender may notice a disconnected peer later in this same tick.
@@ -188,7 +190,7 @@ impl Player {
             self.interrupt_crafting("状态或目标已变化，制作中断。");
             return false;
         }
-        let action = self.craft_action.as_mut().unwrap();
+        let action = self.actions.craft_action.as_mut().unwrap();
         action.remaining_ticks -= 1;
         if action.remaining_ticks > 0 {
             return false;
@@ -196,7 +198,7 @@ impl Player {
 
         // Re-evaluate the live bag (including its current selection) before publishing
         // either the new UUIDs or the candidate. A failed settlement reserves nothing.
-        let action = self.craft_action.take().unwrap();
+        let action = self.actions.craft_action.take().unwrap();
         let request = RecipeRequest {
             recipe_id: &action.recipe_id,
             expected_revision: action.revision,
@@ -209,21 +211,21 @@ impl Player {
                         action.generation,
                         registry,
                         crate::recipes::practice_table().map_err(|_| "配方表不可用。")?,
-                        &self.inventory,
-                        &self.progression,
+                        &self.character.inventory,
+                        &self.character.progression,
                         uuids,
                     )
                     .map_err(practice_message)
             });
         let (status, message) = match result {
             Ok(candidate) => {
-                self.inventory = candidate.inventory;
-                self.progression = candidate.progression;
+                self.character.inventory = candidate.inventory;
+                self.character.progression = candidate.progression;
                 (CraftStatus::Success, "制作完成。")
             }
             Err(reason) => (CraftStatus::Interrupted, reason),
         };
-        self.craft_reply = Some(CraftResult {
+        self.actions.craft_reply = Some(CraftResult {
             request_id: action.id,
             status,
             message: message.into(),
@@ -274,7 +276,7 @@ fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
     world
         .register_profile(1, [1; 16], "Alice".into(), tx)
         .unwrap();
-    world.players.get_mut(&1).unwrap().inventory.slots[9] = Some(InventoryEntry {
+    world.players.get_mut(&1).unwrap().character.inventory.slots[9] = Some(InventoryEntry {
         item_id: "exa:wood".into(),
         quantity: 1,
         instance: None,
@@ -286,7 +288,7 @@ fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
             if let ServerMessage::World3d(world_frame) = &message {
                 let snapshot = &world_frame.snapshot;
                 let bytes = roundtrip(&message);
-                assert_eq!(snapshot.inventory, world.players[&1].inventory);
+                assert_eq!(snapshot.inventory, world.players[&1].character.inventory);
                 return (
                     snapshot.survival.as_ref().unwrap().craft.clone().unwrap(),
                     bytes,
@@ -297,7 +299,7 @@ fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
     let (idle, idle_bytes) = next(&mut world);
     assert_eq!(idle, world.craft_view(1).unwrap());
     assert!(idle.active.is_none());
-    let revision = world.players[&1].inventory.revision;
+    let revision = world.players[&1].character.inventory.revision;
     world.craft_request(
         1,
         CraftRequest {
@@ -313,7 +315,7 @@ fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
     );
     let (busy, active_bytes) = next(&mut world);
     assert_eq!(busy, world.craft_view(1).unwrap());
-    assert_eq!(world.players[&1].inventory.revision, revision);
+    assert_eq!(world.players[&1].character.inventory.revision, revision);
     let remaining = busy.active.unwrap().remaining_ticks;
     assert_eq!(remaining, 59);
     world.craft_request(
@@ -337,8 +339,8 @@ fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
         (1, CraftStatus::Success)
     );
     assert_eq!(done.progression.experience(Skill::Carpentry), 2);
-    assert_eq!(world.players[&1].inventory.revision, revision + 1);
-    world.players.get_mut(&1).unwrap().death_cause = Some(DeathCause::Combat);
+    assert_eq!(world.players[&1].character.inventory.revision, revision + 1);
+    world.players.get_mut(&1).unwrap().character.death_cause = Some(DeathCause::Combat);
     world.end_life(1);
     let (dead, dead_bytes) = next(&mut world);
     assert_eq!(dead.progression, done.progression);

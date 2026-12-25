@@ -65,7 +65,7 @@ fn sleeping_resident_stops_walker_and_scheduled_zombie_and_survives_reopen() {
     start[axis] -= 3.;
     let mut enemy = feet;
     enemy[axis] += 3.;
-    w.players.get_mut(&1).unwrap().body.position = start;
+    w.players.get_mut(&1).unwrap().character.body.position = start;
     let h = w.spawn_test_npc(4, enemy);
     // The resident blocks sight. A swing draws the zombie toward the sound
     // without granting a visible target or bypassing the resident's body.
@@ -89,10 +89,10 @@ fn sleeping_resident_stops_walker_and_scheduled_zombie_and_survives_reopen() {
         assert!(body.position[axis] < feet[axis]);
         assert!(!w.frontier_occupied(w.npcs.npc(h).body.position));
     }
-    assert!((feet[axis] - w.players[&1].body.position[axis] - 2. * RADIUS).abs() < 0.01);
+    assert!((feet[axis] - w.players[&1].character.body.position[axis] - 2. * RADIUS).abs() < 0.01);
     eprintln!(
         "sleeping resident={feet:?} walker={:?} zombie={:?}",
-        w.players[&1].body.position,
+        w.players[&1].character.body.position,
         w.npcs.npc(h).body.position
     );
     round_trip(&w);
@@ -108,9 +108,10 @@ fn survival_spawn_cannot_land_inside_a_resident() {
     w.spawn_sites = vec![feet];
     w.player_command(1, "/spawn");
     let p = &w.players[&1];
-    assert_eq!(p.body.position, START);
+    assert_eq!(p.character.body.position, START);
     assert!(
-        p.command_log
+        p.actions
+            .command_log
             .last()
             .unwrap()
             .text

@@ -4,7 +4,7 @@
 //! Exclude the moving character and all represented drivers from the actor list.
 
 use super::{actor_bounds, equipment, in_world, Blocked, CollisionBox, VehiclePose};
-use exa_protocol::{valid_position, Body};
+use exa_model::{player::Body, valid_position};
 
 #[cfg(test)]
 mod tests;

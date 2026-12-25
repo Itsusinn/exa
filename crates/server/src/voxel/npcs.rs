@@ -197,8 +197,8 @@ impl Npcs {
             .values()
             .filter(|p| p.life_phase() == LifePhase::Alive)
         {
-            for (handle, n) in self.nearby(p.body.position, OUTER) {
-                let d = distance(p.body.position, n.body.position);
+            for (handle, n) in self.nearby(p.character.body.position, OUTER) {
+                let d = distance(p.character.body.position, n.body.position);
                 if d <= FULL || (d <= OUTER && u64::from(n.actor.id) % PERIOD == tick % PERIOD) {
                     due.insert(n.actor.id, handle);
                 }
@@ -240,7 +240,7 @@ impl Sighting {
         tick - self.tick < ttl
             && players.get(&self.player).is_some_and(|p| {
                 p.life_phase() == LifePhase::Alive
-                    && std::sync::Arc::ptr_eq(&self.token, &p.sight_token)
+                    && std::sync::Arc::ptr_eq(&self.token, &p.actions.sight_token)
             })
             && distance(origin, self.point) > ARRIVAL
     }
@@ -276,7 +276,7 @@ fn decide(
         .iter()
         .filter(|(_, p)| p.life_phase() == LifePhase::Alive)
         .filter_map(|(&id, p)| {
-            let point = p.body.position;
+            let point = p.character.body.position;
             let d = distance(origin, point);
             let pursuit = Pursuit::at(d, || sight.clear(origin, id, point));
             (pursuit != Pursuit::Idle).then_some((d, id, p, pursuit))
@@ -284,10 +284,10 @@ fn decide(
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     if let Some((_, player, p, pursuit)) = visible {
         hearing.dismiss(tick);
-        let point = p.body.position;
+        let point = p.character.body.position;
         *memory = Some(Sighting {
             player,
-            token: p.sight_token.clone(),
+            token: p.actions.sight_token.clone(),
             point,
             tick,
         });
@@ -295,7 +295,7 @@ fn decide(
             player,
             point,
             pursuit,
-            token: p.sight_token.clone(),
+            token: p.actions.sight_token.clone(),
         };
     }
 

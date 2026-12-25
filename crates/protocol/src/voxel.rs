@@ -3,34 +3,19 @@ pub use ownership::*;
 
 use serde::{Deserialize, Serialize};
 
-/* Keep column validity and the edge constant together.
- * Origin Rust: pub const CHUNK_EDGE: i32 = 16;
- */
-mod column;
-pub use column::*;
-/// Legacy spawn area's dimensions; not the streaming world's horizontal bounds.
-pub const WORLD_SIZE: [i32; 3] = [64, 32, 64];
-pub use exa_model::{valid_voxel, WORLD_HEIGHT, WORLD_LIMIT};
-pub const SECTIONS_PER_COLUMN: usize = (WORLD_HEIGHT / CHUNK_EDGE) as usize;
-pub const MAX_LOADED_SECTIONS: usize = 49 * SECTIONS_PER_COLUMN;
 mod input;
 pub use input::*;
+
+pub use exa_model::{
+    block::*,
+    column_at,
+    player::{Body, BodyPart, Wound, DRESSING_TICKS},
+    valid_column, valid_position, valid_voxel, BLOCK_REACH, CHUNK_EDGE, CONTAINER_REACH,
+    SECTIONS_PER_COLUMN, WORLD_HEIGHT, WORLD_LIMIT, WORLD_SIZE,
+};
+
+pub const MAX_LOADED_SECTIONS: usize = 49 * SECTIONS_PER_COLUMN;
 pub const VIEW_RADIUS: i32 = 3;
-pub fn valid_position(p: [f32; 3]) -> bool {
-    p.iter().all(|v| v.is_finite()) && valid_voxel(p.map(|v| v.floor() as i32))
-}
-pub fn column_at(p: [f32; 3]) -> [i32; 2] {
-    [p[0], p[2]].map(|v| (v / CHUNK_EDGE as f32).floor() as i32)
-}
-/* Use the shared two-axis check.
- * Origin Rust: pub fn valid_column(c: [i32; 2]) -> bool {
- *     c.iter()
- *         .all(|v| (-WORLD_LIMIT / CHUNK_EDGE..WORLD_LIMIT / CHUNK_EDGE).contains(v))
- * }
- */
-pub use exa_model::block::*;
-pub const CONTAINER_REACH: f32 = 3.5;
-pub const BLOCK_REACH: f32 = 4.5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlockEdit {
@@ -61,27 +46,6 @@ pub enum ContainerCommand {
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Body {
-    /// Feet position. Y is up; X/Z are horizontal world coordinates.
-    pub position: [f32; 3],
-    pub velocity: [f32; 3],
-    pub grounded: bool,
-}
-
-impl PlayerInput {
-    pub fn valid(&self) -> bool {
-        self.forward.is_finite()
-            && self.strafe.is_finite()
-            && self.yaw.is_finite()
-            && self.pitch.is_finite()
-            && self.forward.abs() <= 1.0
-            && self.strafe.abs() <= 1.0
-            && self.yaw.abs() <= std::f32::consts::TAU
-            && self.pitch.abs() <= 1.5
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Actor3d {
     pub id: u32,
@@ -100,38 +64,6 @@ pub struct RemainsView {
     pub stacks: u8,
     pub reachable: bool,
 }
-
-/// Discriminants also index the fixed, owner-only wound array.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[repr(u8)]
-pub enum BodyPart {
-    Head,
-    Torso,
-    LeftArm,
-    RightArm,
-    LeftLeg,
-    RightLeg,
-}
-
-impl BodyPart {
-    pub const ALL: [Self; 6] = [
-        Self::Head,
-        Self::Torso,
-        Self::LeftArm,
-        Self::RightArm,
-        Self::LeftLeg,
-        Self::RightLeg,
-    ];
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Wound {
-    pub damage: u8,
-    pub bleeding: u8,
-    pub bandaged: bool,
-}
-
-pub const DRESSING_TICKS: u8 = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DressingView {

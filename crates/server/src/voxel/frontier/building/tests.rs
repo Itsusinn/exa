@@ -37,7 +37,7 @@ fn park(w: &mut VoxelWorld, position: [f32; 3]) -> VehicleId {
     let pose = VehiclePose::new(position, 0.).unwrap();
     w.frontier
         .fleet
-        .create(pose, &w.terrain, &[w.players[&1].body.position])
+        .create(pose, &w.terrain, &[w.players[&1].character.body.position])
         .unwrap()
 }
 
@@ -50,7 +50,7 @@ fn change(w: &mut VoxelWorld, id: VehicleId, action: Change) {
 }
 
 fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
-    let [x, y, z] = w.players[&1].body.position;
+    let [x, y, z] = w.players[&1].character.body.position;
     let dx = point[0] - x;
     let dz = point[2] - z;
     (
@@ -61,7 +61,7 @@ fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
 
 // Fixtures supply the item, but every debit goes through the command.
 fn hold(w: &mut VoxelWorld, item: &str, quantity: u32) {
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     let slot = BUILD_SLOT;
     assert!(bag.slots[slot]
         .as_ref()
@@ -79,7 +79,7 @@ fn edit(w: &VoxelWorld, target: [i32; 3], face: [i32; 3], place: bool) -> BlockE
         w,
         std::array::from_fn(|i| target[i] as f32 + 0.5 + face[i] as f32 * 0.5),
     );
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     BlockEdit {
         target,
         expected: w.terrain.get(target),
@@ -125,18 +125,26 @@ fn rejected(w: &mut VoxelWorld, reason: &str, command: impl FnOnce(&mut VoxelWor
         w.industry_interrupted,
     );
     let p = &w.players[&1];
-    let inventory = p.inventory.clone();
-    let activity = (p.edit_after, p.pending_sounds(), p.recovery.fatigue());
+    let inventory = p.character.inventory.clone();
+    let activity = (
+        p.actions.edit_after,
+        p.pending_sounds(),
+        p.character.recovery.fatigue(),
+    );
     command(w);
     let p = &w.players[&1];
     assert!(
-        p.container_error.contains(reason),
+        p.actions.container_error.contains(reason),
         "{:?}",
-        p.container_error
+        p.actions.container_error
     );
-    assert_eq!(p.inventory, inventory);
+    assert_eq!(p.character.inventory, inventory);
     assert_eq!(
-        (p.edit_after, p.pending_sounds(), p.recovery.fatigue()),
+        (
+            p.actions.edit_after,
+            p.pending_sounds(),
+            p.character.recovery.fatigue()
+        ),
         activity
     );
     assert_eq!(w.terrain, terrain);
@@ -183,7 +191,7 @@ fn low_side_and_adjacent_tread_across_negative_seams() {
         w.terrain.set([x, 15, -1], ROAD_LANDING);
     }
     park(&mut w, [-0.5, 16., -0.5]);
-    w.players.get_mut(&1).unwrap().body.position = [-0.5, 15., 2.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 15., 2.5];
     // The low support voxel is two indices below the body, across Y=16.
     rejected(&mut w, "车辆", |w| {
         w.edit_block(1, edit(w, [-1, 14, 0], [0, 1, 0], false))
@@ -209,7 +217,7 @@ fn low_side_and_adjacent_tread_across_negative_seams() {
 fn frame_rejects_furniture_and_container_but_only_driver_needs_extra_height() {
     let mut w = world(GameMode::Sandbox);
     let id = park(&mut w, [10.5, 15., 10.5]);
-    w.players.get_mut(&1).unwrap().body.position = [10.5, 15., 13.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [10.5, 15., 13.5];
     let cell = [10, 15, 10];
     w.retired_chests.insert(cell, 8);
     for block in [

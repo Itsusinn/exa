@@ -4,9 +4,9 @@
 //! Never accept a client-supplied plan or replacement inventory as a grant.
 
 use crate::inventory::insert;
-use exa_protocol::{
-    InventoryEntry, ItemInstance, ItemRegistry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS,
-    ITEM_STACK_LIMIT,
+use exa_model::{
+    item::{ItemInstance, ItemRegistry, ITEM_STACK_LIMIT},
+    InventoryEntry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS,
 };
 use std::collections::BTreeSet;
 

@@ -23,7 +23,7 @@ fn held_pump_cannot_be_built_reconfigured_or_refunded_from_a_seat() {
         }
     };
     let p = w.players.get_mut(&1).unwrap();
-    p.body.grounded = true;
+    p.character.body.grounded = true;
     p.start_rest(1).unwrap();
     let build = place(&w);
     reject(&mut w, build, DENIED);
@@ -33,7 +33,10 @@ fn held_pump_cannot_be_built_reconfigured_or_refunded_from_a_seat() {
     commit(&mut w, build);
     assert_eq!(w.terrain.equipment[&1].origin, [-1, 16, -3]);
     assert_eq!(
-        w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+        w.players[&1].character.inventory.slots[0]
+            .as_ref()
+            .unwrap()
+            .quantity,
         1
     );
     w.tick += 6;
@@ -77,7 +80,10 @@ fn held_pump_cannot_be_built_reconfigured_or_refunded_from_a_seat() {
     commit(&mut w, dismantle);
     assert!(w.terrain.equipment.is_empty());
     assert_eq!(
-        w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+        w.players[&1].character.inventory.slots[0]
+            .as_ref()
+            .unwrap()
+            .quantity,
         2
     );
 }
@@ -96,7 +102,7 @@ fn seated_unit_request_is_cached_across_exit_then_new_control_and_thermal_succee
         enabled,
     };
     reject(&mut w, unit(0, true), "无效单元请求编号。");
-    assert!(w.players[&1].unit_request.is_none());
+    assert!(w.players[&1].connection.unit_request.is_none());
     unchanged(&mut w, |w| {
         w.equipment_command(1, unit(2, true));
         assert!(
@@ -105,13 +111,13 @@ fn seated_unit_request_is_cached_across_exit_then_new_control_and_thermal_succee
         );
     });
     assert!(
-        w.players[&1].container_error == DENIED,
+        w.players[&1].actions.container_error == DENIED,
         "Wrong seated action rejection"
     );
     assert_eq!(w.industry_revision, 0);
-    assert_eq!(w.players[&1].edit_after, 0);
+    assert_eq!(w.players[&1].actions.edit_after, 0);
     let cached = Some((unit(2, true), Some(DENIED.to_owned())));
-    assert_eq!(w.players[&1].unit_request, cached);
+    assert_eq!(w.players[&1].connection.unit_request, cached);
     reject(&mut w, unit(2, false), "单元请求编号重复且内容不同。");
     reject(&mut w, unit(1, true), "单元控制请求已过期。");
     let settings = ThermalSettings {
@@ -126,7 +132,7 @@ fn seated_unit_request_is_cached_across_exit_then_new_control_and_thermal_succee
         settings: settings.clone(),
     };
     reject(&mut w, thermal(0), DENIED);
-    assert_eq!(w.players[&1].unit_request, cached);
+    assert_eq!(w.players[&1].connection.unit_request, cached);
     leave(&mut w, car, WALK);
     reject(&mut w, unit(2, true), DENIED);
     commit(&mut w, unit(3, true));
@@ -165,7 +171,10 @@ fn seated_assembly_inspection_still_produces_a_private_live_report() {
     assert!(report.valid());
     assert_eq!(report.status, AssemblyStatus::Incomplete);
     assert_eq!(report.lines.len(), 4);
-    assert_eq!(w.players[&1].assembly_report.as_ref(), Some(&report));
+    assert_eq!(
+        w.players[&1].connection.assembly_report.as_ref(),
+        Some(&report)
+    );
     assert!(peer.try_recv().is_err());
-    assert!(w.players[&2].assembly_report.is_none());
+    assert!(w.players[&2].connection.assembly_report.is_none());
 }

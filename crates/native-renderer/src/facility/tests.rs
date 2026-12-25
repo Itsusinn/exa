@@ -53,7 +53,7 @@ fn publish(w: &mut World, devices: &[Equipment]) {
 }
 
 fn sync(f: &mut Facility, w: &World) -> super::Work {
-    f.sync(&w.frame(), None).unwrap()
+    f.sync(&w.frame().render(), None).unwrap()
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn publication_unknown_sections_unload_and_new_source() {
     assert!(matches!(f.changes(Some(old)).devices, Devices::Replace));
     let mut stale = b.frame();
     stale.frontier_source = Some(2);
-    f.sync(&stale, None).unwrap();
+    f.sync(&stale.render(), None).unwrap();
     assert!(!f.published() && f.devices().is_empty());
 }
 
@@ -207,6 +207,7 @@ fn placement_route_pending_and_stale_anchor() {
     let b = device(2, Kind::Pipe, [6, 4, 4]);
     publish(&mut w, &[a.clone(), b.clone()]);
     sync(&mut f, &w);
+    let equipment = w.frame().render().facility.unwrap().equipment;
     let anchor = |d: &Equipment, port| {
         let p = industry::equipment_ports(d)[port as usize];
         Anchor {
@@ -237,7 +238,7 @@ fn placement_route_pending_and_stale_anchor() {
             wire_faces: 32,
             blocked,
         };
-        assert!(f.project(&w.model, Some(p), &r).unwrap());
+        assert!(f.project(equipment, Some(p), &r).unwrap());
         let ghost = f.overlay().placement.as_ref().unwrap();
         assert_eq!(ghost.leads.faces, if blocked.is_some() { 0 } else { 32 });
         assert_eq!(ghost.leads.clearance, 32);
@@ -245,36 +246,36 @@ fn placement_route_pending_and_stale_anchor() {
     }
     r.active = true;
     r.start = Some(anchor(&a, 1));
-    assert!(f.project(&w.model, None, &r).unwrap());
+    assert!(f.project(equipment, None, &r).unwrap());
     assert!(f.overlay().placement.is_none());
     assert_eq!(f.overlay().route.as_ref().unwrap().start, r.start);
     for port in [1, 0] {
         r.target = Some(anchor(&b, port));
-        assert!(f.project(&w.model, None, &r).unwrap());
+        assert!(f.project(equipment, None, &r).unwrap());
         assert_eq!(f.overlay().route.as_ref().unwrap().target, r.target);
     }
     r.cells = &[([5, 4, 4], [0, 1])];
-    assert!(f.project(&w.model, None, &r).unwrap());
+    assert!(f.project(equipment, None, &r).unwrap());
     assert!(!f.overlay().route.as_ref().unwrap().valid);
     r.held = 1;
-    assert!(f.project(&w.model, None, &r).unwrap());
+    assert!(f.project(equipment, None, &r).unwrap());
     assert!(f.overlay().route.as_ref().unwrap().can_submit);
-    assert!(!f.project(&w.model, None, &r).unwrap());
+    assert!(!f.project(equipment, None, &r).unwrap());
     r.pending = Some(Request {
         id: 3,
         operation: Operation::Lay,
     });
-    assert!(f.project(&w.model, None, &r).unwrap());
+    assert!(f.project(equipment, None, &r).unwrap());
     let trail = f.overlay().route.as_ref().unwrap();
     assert!(trail.valid && !trail.can_submit);
     assert_eq!(trail.segments.len(), 1);
     r.target.as_mut().unwrap().key.revision += 1;
-    assert!(f.project(&w.model, None, &r).unwrap());
+    assert!(f.project(equipment, None, &r).unwrap());
     let trail = f.overlay().route.as_ref().unwrap();
     assert!(trail.target.is_none() && trail.segments.is_empty());
     r.active = false;
     r.pending.as_mut().unwrap().operation = Operation::Cancel;
-    assert!(f.project(&w.model, None, &r).unwrap());
+    assert!(f.project(equipment, None, &r).unwrap());
     assert!(f.overlay().route.is_none());
     assert_eq!(f.overlay().pending, r.pending);
     let old = f.revision();

@@ -1,7 +1,7 @@
 //! Rapier queries are rebuilt from the current local snapshot for each fixed step.
 //! No hidden physics state survives a rewind, terrain edit, or session change.
 use crate::{DT, HEIGHT, RADIUS};
-use exa_protocol::Body;
+use exa_model::player::Body;
 use rapier3d::{
     control::{CharacterLength, KinematicCharacterController},
     parry::{
@@ -25,7 +25,10 @@ fn insert_box(colliders: &mut ColliderSet, min: [f32; 3], max: [f32; 3]) {
 /// A road riser only permits two half-steps. Require actual contact with
 /// the tread (or its swept destination), never just a nearby road block.
 fn climbs_step(feet: [f32; 3], desired: Vector, at: &impl Fn([i32; 3]) -> u8) -> bool {
-    use exa_protocol::{road_step, GRAVEL, PLANK};
+    use exa_model::{
+        block::{GRAVEL, PLANK},
+        furniture::road_step,
+    };
     let [x, y, z] = feet;
     let level = y.round();
     let half = (y - level).abs() > 0.48;
@@ -74,12 +77,12 @@ pub(super) fn move_character(
             for x in min[0]..=max[0] {
                 let cell = [x, y, z];
                 let block = block_at(cell);
-                if let Some(parts) = exa_protocol::block_parts(block) {
+                if let Some(parts) = exa_model::furniture::block_parts(block) {
                     for part in parts {
                         let (min, max) = part.bounds_at(cell);
                         insert_box(&mut colliders, min, max);
                     }
-                } else if !matches!(block, exa_protocol::AIR | exa_protocol::WATER) {
+                } else if !matches!(block, exa_model::block::AIR | exa_model::block::WATER) {
                     voxels.insert(cell);
                 }
             }
@@ -221,7 +224,10 @@ pub(super) fn move_character(
 mod tests {
     use super::*;
     use crate::{grid::Grid, overlaps, step, step_with_actors, SPEED};
-    use exa_protocol::{PlayerInput, AIR, STONE};
+    use exa_model::{
+        block::{AIR, STONE},
+        player::PlayerInput,
+    };
 
     fn body(position: [f32; 3]) -> Body {
         Body {

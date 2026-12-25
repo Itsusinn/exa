@@ -118,7 +118,7 @@ fn room_for(count: i32, uuid: [u8; 16]) -> (VoxelWorld, Peer) {
 
 // D1c1 fixture only. These worlds have no zombies and at most one local car.
 fn scene(w: &VoxelWorld, id: u32) -> PublicScene {
-    let position = w.players[&id].body.position;
+    let position = w.players[&id].character.body.position;
     let [x, z] = column_at(position);
     let columns = (x - VIEW_RADIUS..=x + VIEW_RADIUS)
         .flat_map(|a| (z - VIEW_RADIUS..=z + VIEW_RADIUS).map(move |b| [a, b]));
@@ -144,8 +144,8 @@ fn scene(w: &VoxelWorld, id: u32) -> PublicScene {
         .map(|v| {
             let driver = v.driver.map(|player_id| Driver {
                 player_id,
-                yaw: w.players[&player_id].yaw,
-                pitch: w.players[&player_id].pitch,
+                yaw: w.players[&player_id].character.yaw,
+                pitch: w.players[&player_id].character.pitch,
             });
             VehicleSnapshot::new(
                 VehicleTarget {
@@ -168,9 +168,9 @@ fn scene(w: &VoxelWorld, id: u32) -> PublicScene {
         .map(|(&id, p)| Actor3d {
             id,
             kind: 0,
-            position: p.body.position,
-            yaw: p.yaw,
-            hp: p.hp,
+            position: p.character.body.position,
+            yaw: p.character.yaw,
+            hp: p.character.hp,
             max_hp: 100,
         })
         .collect();
@@ -188,7 +188,7 @@ fn read(w: &mut VoxelWorld, id: u32) -> PrivateSnapshot {
     decoded
         .validate_for(
             id,
-            w.players[&id].life.generation,
+            w.players[&id].character.life.generation,
             w.clock.elapsed_ticks(),
             &public,
             w.registry,
@@ -225,7 +225,7 @@ fn stack(item: &str, quantity: u32) -> InventoryEntry {
 }
 
 fn supply(w: &mut VoxelWorld) {
-    let slots = &mut w.players.get_mut(&1).unwrap().inventory.slots;
+    let slots = &mut w.players.get_mut(&1).unwrap().character.inventory.slots;
     slots[9] = Some(stack(Good::Plank.item_id(), 30));
     slots[10] = Some(stack(Good::Berries.item_id(), 4));
     slots[11] = Some(stack(Faction::ValleyAid.relief().item_id(), 2));
@@ -235,10 +235,10 @@ fn command(w: &mut VoxelWorld, id: u32, action: Action, success: bool) {
     let p = &w.players[&id];
     let request = Request {
         player_id: id,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id: w.community_receipt(id).map_or(1, |r| r.request_id + 1),
-        yaw: p.yaw,
-        pitch: p.pitch,
+        yaw: p.character.yaw,
+        pitch: p.character.pitch,
         action,
     };
     w.community_command(id, request);
@@ -258,13 +258,13 @@ fn view(w: &mut VoxelWorld, id: u32, target: u32) -> Panel {
         .facts()
         .position;
     let p = w.players.get_mut(&id).unwrap();
-    p.body = Body {
+    p.character.body = Body {
         position: [x + 2.5, y, z],
         grounded: true,
         ..Default::default()
     };
-    p.yaw = -std::f32::consts::FRAC_PI_2;
-    p.pitch = 0.;
+    p.character.yaw = -std::f32::consts::FRAC_PI_2;
+    p.character.pitch = 0.;
     command(w, id, Action::View { id: target }, true);
     w.community_panel(id).unwrap()
 }
@@ -284,7 +284,7 @@ fn accept(w: &mut VoxelWorld, id: u32, target: u32) {
 
 fn deliver(w: &mut VoxelWorld, target: u32) {
     let panel = view(w, 1, target);
-    let revision = w.players[&1].inventory.revision;
+    let revision = w.players[&1].character.inventory.revision;
     command(
         w,
         1,
@@ -301,10 +301,10 @@ fn vehicle(w: &mut VoxelWorld, id: u32, action: VehicleAction, success: bool) {
     let p = &w.players[&id];
     let request = VehicleRequest {
         player_id: id,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id: w.vehicle_result(id).map_or(1, |r| r.request_id + 1),
-        yaw: p.yaw,
-        pitch: p.pitch,
+        yaw: p.character.yaw,
+        pitch: p.character.pitch,
         action,
     };
     w.vehicle_command(id, request);

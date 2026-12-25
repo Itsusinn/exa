@@ -120,6 +120,10 @@ impl Peer {
     }
 
     async fn wait(&self, predicate: impl Fn(&Client3d) -> bool) {
+        self.wait_for("industrial condition", predicate).await;
+    }
+
+    async fn wait_for(&self, condition: &str, predicate: impl Fn(&Client3d) -> bool) {
         let result = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 if predicate(&*self.model.lock().await) {
@@ -131,7 +135,8 @@ impl Peer {
         .await;
         if result.is_err() {
             let model = self.model.lock().await;
-            panic!("industrial condition timed out: body={:?}, equipment={:?}, inventory={:?}, error={}, log={:?}",
+            panic!("{condition} timed out: player={}, tick={:?}, ack={}, body={:?}, equipment={:?}, inventory={:?}, error={}, log={:?}",
+                model.player_id, model.online().and_then(|o| o.tick()), model.last_ack(),
                 model.body.position, model.terrain.equipment, model.inventory, model.container_error, model.log);
         }
     }
@@ -242,7 +247,11 @@ impl Peer {
             },
         })
         .await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.wait_for(
+            &format!("aim input {} for device {}", self.sequence, device.id),
+            |m| m.last_ack() == self.sequence,
+        )
+        .await;
         (yaw, pitch)
     }
 
@@ -1396,6 +1405,9 @@ async fn industrial_thermal_controls_sync_and_emit_graphics_fixture() {
 #[path = "industry/thermal_flow.rs"]
 mod thermal_flow;
 
+#[path = "industry/thermal_commands.rs"]
+mod thermal_commands;
+
 async fn thermal_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(150), async {
         let mut world = VoxelWorld::new(12345).unwrap();
@@ -1426,19 +1438,11 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
         }));
         let mut first = Peer::connect(address, cert.clone(), 93).await;
         let mut second = Peer::connect(address, cert, 94).await;
-        first.teleport([0.5, 81.0, 13.5]).await;
-        second.teleport([8.5, 81.0, 24.5]).await;
-        for _ in 0..2 {
-            tokio::time::sleep(Duration::from_millis(550)).await;
-            first.chat("/industry kit").await;
+        first.thermal_teleport([0.5, 81.0, 13.5]).await;
+        second.thermal_teleport([8.5, 81.0, 24.5]).await;
+        for count in 1..=2 {
+            first.thermal_kit(count).await;
         }
-        first
-            .wait(|m| {
-                m.inventory
-                    .iter()
-                    .any(|i| i.item_id == TANK_ITEM && i.quantity >= 4)
-            })
-            .await;
         let mut ids = std::collections::BTreeMap::new();
         for z in [16, 18] {
             let stand_z = if z == 16 { 13.5 } else { 21.5 };
@@ -1449,7 +1453,9 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
                 (2, EquipmentKind::Pipe),
                 (3, EquipmentKind::Tank),
             ] {
-                first.teleport([x as f32 + 0.5, 81.0, stand_z]).await;
+                first
+                    .thermal_teleport([x as f32 + 0.5, 81.0, stand_z])
+                    .await;
                 first.place(kind, 0, [x, 80, z]).await;
                 first
                     .wait(|m| m.terrain.equipment.values().any(|e| e.origin == [x, 81, z]))
@@ -1467,7 +1473,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
                 ids.insert((x, z), id);
             }
         }
-        first.teleport([0.5, 81.0, 13.5]).await;
+        first.thermal_teleport([0.5, 81.0, 13.5]).await;
         first
             .place(EquipmentKind::HeatExchanger, 0, [0, 80, 16])
             .await;
@@ -1489,7 +1495,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
             .find(|e| e.kind == EquipmentKind::HeatExchanger)
             .unwrap()
             .id;
-        first.teleport([-5.5, 81.0, 25.5]).await;
+        first.thermal_teleport([-5.5, 81.0, 25.5]).await;
         first.place(EquipmentKind::Vessel, 0, [-6, 80, 22]).await;
         first.wait(|m| m.terrain.equipment.len() == 12).await;
         let vessel = first
@@ -1506,26 +1512,35 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
         for (z, temperature) in [(16, 350.0), (18, 295.0)] {
             let stand_z = if z == 16 { 13.5 } else { 21.5 };
             for (x, liters) in [(-4, 4000), (3, 2000)] {
-                first.teleport([x as f32 + 1.0, 81.0, stand_z]).await;
+                first
+                    .thermal_teleport([x as f32 + 1.0, 81.0, stand_z])
+                    .await;
                 let id = ids[&(x, z)];
                 let device = first.model.lock().await.terrain.equipment[&id].clone();
                 first.point_at(&device).await;
-                tokio::time::sleep(Duration::from_millis(550)).await;
                 first
-                    .chat(&format!("/industry fill {id} {liters} {temperature}"))
+                    .thermal_command(
+                        &format!("/industry fill {id} {liters} {temperature}"),
+                        |m| {
+                            let tank = &m.terrain.equipment[&id];
+                            tank.revision > device.revision
+                                && (exa_server::process::water_moles(tank)
+                                    - f64::from(liters) / 0.01801528)
+                                    .abs()
+                                    < 1e-5
+                        },
+                    )
                     .await;
-                first.wait(|m| !m.terrain.equipment[&id].is_empty()).await;
             }
         }
-        first.teleport([-5.0, 81.0, 25.5]).await;
+        first.thermal_teleport([-5.0, 81.0, 25.5]).await;
         let device = first.model.lock().await.terrain.equipment[&vessel].clone();
         first.point_at(&device).await;
-        tokio::time::sleep(Duration::from_millis(550)).await;
         first
-            .chat(&format!("/industry charge {vessel} 1000 1000 320"))
-            .await;
-        first
-            .wait(|m| m.terrain.equipment[&vessel].contents.len() == 2)
+            .thermal_command(&format!("/industry charge {vessel} 1000 1000 320"), |m| {
+                let charged = &m.terrain.equipment[&vessel];
+                charged.revision > device.revision && charged.contents.len() == 2
+            })
             .await;
         first
             .wait(|m| {
@@ -1542,7 +1557,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
             assert!((phase.liquid_moles[i] + phase.vapor_moles[i] - 1000.0).abs() < 1e-5);
         }
         assert!(phase.vapor_fraction.is_some_and(|v| v > 0.0 && v < 1.0));
-        first.teleport([0.5, 81.0, 13.5]).await;
+        first.thermal_teleport([0.5, 81.0, 13.5]).await;
         first
             .configure_thermal(
                 hx,
@@ -1555,7 +1570,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
             .await;
         for z in [16, 18] {
             first
-                .teleport([-1.5, 81.0, if z == 16 { 13.5 } else { 21.5 }])
+                .thermal_teleport([-1.5, 81.0, if z == 16 { 13.5 } else { 21.5 }])
                 .await;
             first.configure(ids[&(-2, z)], true, 1.0, false).await;
         }
@@ -1618,7 +1633,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
             }
             assert_eq!(world.terrain.equipment[&vessel].contents, mixture.contents);
         }
-        first.teleport([0.5, 81.0, 13.5]).await;
+        first.thermal_teleport([0.5, 81.0, 13.5]).await;
         first
             .configure_thermal(
                 hx,
@@ -1630,7 +1645,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
             )
             .await;
         let revision = first.model.lock().await.terrain.equipment[&hx].revision;
-        second.teleport([1.5, 81.0, 13.5]).await;
+        second.thermal_teleport([1.5, 81.0, 13.5]).await;
         let device = second.model.lock().await.terrain.equipment[&hx].clone();
         let (yaw, pitch) = second.point_at(&device).await;
         second
@@ -1654,10 +1669,10 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
                 .mode,
             HeatControlMode::OutletTemperature
         );
-        second.teleport([8.5, 81.0, 24.5]).await;
+        second.thermal_teleport([8.5, 81.0, 24.5]).await;
         for z in [16, 18] {
             first
-                .teleport([-1.5, 81.0, if z == 16 { 13.5 } else { 21.5 }])
+                .thermal_teleport([-1.5, 81.0, if z == 16 { 13.5 } else { 21.5 }])
                 .await;
             first.configure(ids[&(-2, z)], false, 1.0, false).await;
         }

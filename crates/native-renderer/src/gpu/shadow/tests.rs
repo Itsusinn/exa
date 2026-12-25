@@ -54,8 +54,14 @@ fn moving_casters() -> Result<()> {
     let mut ground = Ground::default();
     let mut shot = |name: &str, world: &World, expected: [usize; 5]| {
         // Freeze breathing for exact depth comparisons between frames.
-        actors.update_view(&world.frame(), camera.eye, 0., name == "hand", None);
-        ground.update(&world.frame());
+        actors.update_view(
+            &world.frame().render(),
+            camera.eye,
+            0.,
+            name == "hand",
+            None,
+        );
+        ground.update(&world.frame().render());
         r.update_items(&ground, true, 0.5)?;
         reader.capture(&out, name, SIZE, |enc, c, d| {
             r.set_water_surface(Some(d), 0.)?;

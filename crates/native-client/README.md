@@ -33,6 +33,12 @@
 
 隔离回归运行 `cargo +stable test --locked --jobs 2 -p exa-native-client --test inventory -- --test-threads=1 --nocapture`。使用虚拟输入和真实单人 TLS QUIC，核对采果、饮用、补给、短休、分叠、失焦、切页、开箱存取以及同身份重开。包扎、死亡切换与设备优先级另由模型测试覆盖。
 
+## 渲染视图
+
+每次控制器变更后可调用 `Controller::render()`，借用一个只读 `render::View`。它按 `Source { generation, connection, player, life }` 绑定角色、地面和设备投影，来源失效或地面基线尚未完整时返回空的对应投影。渲染器只接收这个视图，不读取网络状态、私有回执或整份 `Client3d`。`Actors` 保留步行者、居民、车辆和本地预测姿态，`Ground` 保留地面戳、遗物和物品注册表，`Facility` 只暴露设备表及三个修订号。
+
+远景网格由 `TerrainMesh` 分开保存 `solid` 与 `water` 顶点。两类顶点共享同一张票据和预算，材质分类在远景生成时确定，上传和离线回放不再按 RGB 或图案猜测水面。
+
 ## 会话与关停
 
 控制器中的 `Host` 沿用现有 UUID 路径规则。隔离测试可在首次菜单绘制前指定身份路径。单人通过回环 TLS QUIC 登录，已有存档的模式优先。离线漫游只演示移动与碰撞。

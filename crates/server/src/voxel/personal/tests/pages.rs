@@ -108,7 +108,7 @@ fn wrong_calendar_cannot_settle_a_default_during_refresh_and_expiry_is_once() {
 fn latest_patrol_is_required_on_screen_and_wire_errors_cannot_publish_partial_pages() {
     let (mut w, _peer) = room(1);
     accept(&mut w, 1, resident(0));
-    w.players.get_mut(&1).unwrap().body.position = [20., 7., 8.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [20., 7., 8.5];
     let stale = scene(&w, 1);
     let first = read(&mut w, 1);
     assert!(first.selection.is_none());
@@ -161,7 +161,7 @@ fn forged_late_and_replayed_pages_preserve_both_owners_and_input_order() {
     assert!(a.vehicle_result.as_ref().unwrap().success);
     assert!(!b.vehicle_result.as_ref().unwrap().success);
     let facts = w.frontier_snapshot().unwrap();
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     let _ = w.take_survival_dirty();
     w.input_for_life(1, 1, 1, PlayerInput::default()).unwrap();
     let other = page(1, 8, Some(u32::MAX));
@@ -190,15 +190,16 @@ fn forged_late_and_replayed_pages_preserve_both_owners_and_input_order() {
     assert_eq!(latest.selection, a.selection);
     assert!(latest.tracking.rows.is_empty());
     assert_eq!(w.frontier_snapshot().unwrap(), facts);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
     assert!(!w.take_survival_dirty());
-    assert_eq!(w.players[&1].inputs.snapshot_seq(), 0);
+    assert_eq!(w.players[&1].connection.inputs.snapshot_seq(), 0);
     w.input_for_life(1, 1, 2, PlayerInput::default()).unwrap();
     w.players
         .get_mut(&1)
         .unwrap()
+        .connection
         .inputs
         .execute(PlayerInput::default(), |_| {});
-    assert_eq!(w.players[&1].inputs.snapshot_seq(), 1);
+    assert_eq!(w.players[&1].connection.inputs.snapshot_seq(), 1);
     seek(&mut w, page(1, i64::MAX as u64, None));
 }

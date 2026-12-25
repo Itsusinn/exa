@@ -31,9 +31,9 @@ impl VoxelWorld {
         }
         if self.mode == GameMode::Survival
             && self.players.get(&id).is_some_and(|p| {
-                p.uuid.is_some()
-                    && !p.tx.is_closed()
-                    && p.hp > 0
+                p.profile.uuid.is_some()
+                    && !p.connection.tx.is_closed()
+                    && p.character.hp > 0
                     && p.life_phase() == LifePhase::Alive
             })
         {
@@ -55,11 +55,12 @@ impl VoxelWorld {
             .players
             .get_mut(&id)
             .context("missing tracking recipient")?;
-        if !p.tx.is_closed()
-            && p.tracking
+        if !p.connection.tx.is_closed()
+            && p.actions
+                .tracking
                 .is_none_or(|old| request.request_id > old.request_id)
         {
-            p.tracking = Some(request);
+            p.actions.tracking = Some(request);
         }
         Ok(())
     }
@@ -76,11 +77,12 @@ impl VoxelWorld {
             return Ok(None);
         };
         let p = self.players.get(&id).context("missing private recipient")?;
-        let login = p.uuid.context("missing login UUID")?;
-        let generation = p.life.generation;
+        let login = p.profile.uuid.context("missing login UUID")?;
+        let generation = p.character.life.generation;
         // The world installs a session only when handling a genuine request.
         // A retained session must have a receipt for this exact recipient.
         let receipt = p
+            .actions
             .dialogue
             .as_ref()
             .map(|session| {
@@ -90,7 +92,7 @@ impl VoxelWorld {
                     .context("private dialogue recipient mismatch")
             })
             .transpose()?;
-        let (request_id, after) = match p.tracking {
+        let (request_id, after) = match p.actions.tracking {
             Some(r) => {
                 r.validate_for(id, generation)
                     .map_err(|e| anyhow!("stored page request: {e:?}"))?;
@@ -175,6 +177,6 @@ impl VoxelWorld {
             )
             .map_err(|e| anyhow!("private snapshot for player {id}: {e:?}"))?;
         let recipient = self.players.get(&id).context("missing private recipient")?;
-        Ok((!recipient.tx.is_closed()).then_some(snapshot))
+        Ok((!recipient.connection.tx.is_closed()).then_some(snapshot))
     }
 }

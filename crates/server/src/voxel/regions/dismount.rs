@@ -28,7 +28,7 @@ impl VoxelWorld {
             if let Some(car) = fleet.driven_by(id) {
                 anyhow::ensure!(car.driver == Some(id), "occupied vehicle driver mismatch");
             } else if p.life_phase() == LifePhase::Alive {
-                walking.push(p.body.position);
+                walking.push(p.character.body.position);
             }
         }
 
@@ -64,27 +64,27 @@ impl VoxelWorld {
         );
         // Registration, not channel liveness, owns the body until unloading.
         let p = self.players.get(&id).context("unregistered driver")?;
-        let uuid = p.uuid.context("anonymous driver")?;
+        let uuid = p.profile.uuid.context("anonymous driver")?;
         anyhow::ensure!(
             uuid != [0; 16]
                 && self
                     .players
                     .iter()
-                    .all(|(&other, q)| other == id || q.uuid != Some(uuid))
+                    .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
                 && p.life_phase() == LifePhase::Alive
-                && (1..=100).contains(&p.hp)
-                && p.death_cause.is_none(),
+                && (1..=100).contains(&p.character.hp)
+                && p.character.death_cause.is_none(),
             "invalid or duplicate driver profile"
         );
         // An offline record can predate succession. The live life and roster
         // are authoritative, just as in captured_survival.
-        self.check_returning_profile(uuid, p.life)?;
+        self.check_returning_profile(uuid, p.character.life)?;
         // An impact may have disabled an axle. Do not require propulsion.
         anyhow::ensure!(
             car.assembly
                 .durability(VehicleSlot::Seat)
                 .is_some_and(|hp| hp > 0)
-                && p.body.position == car.state.pose.driver_feet(),
+                && p.character.body.position == car.state.pose.driver_feet(),
             "invalid driver seat"
         );
         Ok(uuid)
@@ -142,8 +142,8 @@ impl VoxelWorld {
                 let area = survivors::actor_bounds(feet);
                 self.players
                     .values()
-                    .filter(|p| p.hp > 0)
-                    .map(|p| p.body.position)
+                    .filter(|p| p.character.hp > 0)
+                    .map(|p| p.character.body.position)
                     .chain(staged.iter().copied())
                     .chain(
                         self.npcs

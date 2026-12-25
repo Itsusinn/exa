@@ -21,13 +21,13 @@ fn village_survival_walk_fixture_and_kitchen_shelter() {
         .unwrap();
     let start = [916.5, 36., -1443.5];
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = start;
-    p.inventory.slots.fill(None);
+    p.character.body.position = start;
+    p.character.inventory.slots.fill(None);
     p.hurt(injury::Damage::Enemy(GameMode::Survival));
     for _ in 0..36_000 {
-        assert_eq!(p.needs.tick(true), 0);
+        assert_eq!(p.character.needs.tick(true), 0);
     }
-    w.warm_region(column_at(w.players[&1].body.position));
+    w.warm_region(column_at(w.players[&1].character.body.position));
     w.stream_chunks();
     assert_eq!(w.terrain.get([916, 35, -1444]), GRAVEL);
     assert!(!exa_simulation::overlaps_grid(start, &w.terrain));
@@ -50,8 +50,11 @@ fn village_survival_walk_fixture_and_kitchen_shelter() {
         w.ensure_column(column).unwrap();
     }
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = [945.5, 36., -1456.5];
-    assert!(!exa_simulation::overlaps_grid(p.body.position, &w.terrain));
+    p.character.body.position = [945.5, 36., -1456.5];
+    assert!(!exa_simulation::overlaps_grid(
+        p.character.body.position,
+        &w.terrain
+    ));
     for expected in [Shelter::Enclosed, Shelter::Open] {
         for _ in 0..TICKS_PER_SECOND {
             p.regulate(&w.terrain, w.clock, false);
@@ -96,7 +99,7 @@ fn open(w: &mut VoxelWorld, id: u32) {
             position: CHEST_POS,
         },
     );
-    assert_eq!(w.players[&id].open_container, Some(CHEST_POS));
+    assert_eq!(w.players[&id].actions.open_container, Some(CHEST_POS));
 }
 
 fn take(w: &VoxelWorld, id: u32) -> ContainerCommand {
@@ -104,7 +107,7 @@ fn take(w: &VoxelWorld, id: u32) -> ContainerCommand {
     ContainerCommand::Transfer {
         position: CHEST_POS,
         revision: c.revision,
-        inventory_revision: w.players[&id].inventory.revision,
+        inventory_revision: w.players[&id].character.inventory.revision,
         slot: 0,
         target: None,
         quantity: c.items[0].quantity,
@@ -119,8 +122,8 @@ fn streaming_and_teleport_match_preview_and_reject_archived_uuid_collision_atomi
     let mut w = VoxelWorld::new(12345).unwrap();
     let (tx, _rx) = mpsc::channel(128);
     w.register_player(1, tx).unwrap();
-    w.players.get_mut(&1).unwrap().body.position = FEET;
-    w.warm_region(column_at(w.players[&1].body.position));
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
+    w.warm_region(column_at(w.players[&1].character.body.position));
     w.stream_chunks();
     assert_eq!(w.terrain.get(CHEST_POS), CHEST);
     let c = &w.containers[&CHEST_POS];
@@ -131,7 +134,7 @@ fn streaming_and_teleport_match_preview_and_reject_archived_uuid_collision_atomi
     other.register_player(1, tx).unwrap();
     other.chat(1, "/tp 945.5 36 -1458.5".into()).unwrap();
     other.finish_travel();
-    assert_eq!(other.players[&1].body.position, FEET);
+    assert_eq!(other.players[&1].character.body.position, FEET);
     assert_eq!(&other.containers[&CHEST_POS], c);
 
     let mut conflict = VoxelWorld::new(12345).unwrap();
@@ -177,21 +180,21 @@ fn race_full_bag_loot_to_empty_save_reload_and_demolish() {
                 pitch: -0.5,
                 place: false,
                 slot: 0,
-                inventory_revision: w.players[&1].inventory.revision,
+                inventory_revision: w.players[&1].character.inventory.revision,
             },
         )
     };
     mine(&mut w);
     assert!(
-        w.players[&1].container_error.contains("取空"),
+        w.players[&1].actions.container_error.contains("取空"),
         "Missing empty container requirement"
     );
-    w.players.get_mut(&2).unwrap().body.position = [946.5, 36., -1459.5];
+    w.players.get_mut(&2).unwrap().character.body.position = [946.5, 36., -1459.5];
     open(&mut w, 1);
     open(&mut w, 2);
     let original = w.containers[&CHEST_POS].clone();
     let tool = original.items[0].clone();
-    let full = &mut w.players.get_mut(&2).unwrap().inventory;
+    let full = &mut w.players.get_mut(&2).unwrap().character.inventory;
     full.slots.fill(Some(InventoryEntry {
         item_id: "exa:stone".into(),
         quantity: 64,
@@ -200,13 +203,19 @@ fn race_full_bag_loot_to_empty_save_reload_and_demolish() {
     let before = full.clone();
     let request = take(&w, 2);
     w.container_command(2, request.clone());
-    assert_eq!(w.players[&2].inventory, before);
+    assert_eq!(w.players[&2].character.inventory, before);
     assert_eq!(w.containers[&CHEST_POS], original);
-    w.players.get_mut(&2).unwrap().inventory.slots.fill(None);
+    w.players
+        .get_mut(&2)
+        .unwrap()
+        .character
+        .inventory
+        .slots
+        .fill(None);
     w.container_command(1, take(&w, 1));
     w.container_command(2, request.clone());
-    assert!(w.players[&2].inventory.is_empty());
-    assert_eq!(w.players[&1].inventory.slots[0], Some(tool));
+    assert!(w.players[&2].character.inventory.is_empty());
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(tool));
     while !w.containers[&CHEST_POS].items.is_empty() {
         let rev = w.containers[&CHEST_POS].revision;
         w.container_command(1, take(&w, 1));
@@ -221,16 +230,16 @@ fn race_full_bag_loot_to_empty_save_reload_and_demolish() {
     open(&mut w, 2);
     w.container_command(2, request);
     assert_eq!(w.containers[&CHEST_POS], empty);
-    assert!(w.players[&2].inventory.is_empty());
+    assert!(w.players[&2].character.inventory.is_empty());
     w.register_profile(1, [1; 16], "p1".into(), tx).unwrap();
     mine(&mut w);
     assert!(
-        w.players[&1].container_error.is_empty(),
+        w.players[&1].actions.container_error.is_empty(),
         "{}",
-        w.players[&1].container_error
+        w.players[&1].actions.container_error
     );
     assert_eq!(w.terrain.get(CHEST_POS), AIR);
-    assert!(w.players[&2].open_container.is_none());
+    assert!(w.players[&2].actions.open_container.is_none());
     w.save(&path).unwrap();
     let mut w = VoxelWorld::load(&path).unwrap();
     w.ensure_column(COLUMN).unwrap();
@@ -246,14 +255,14 @@ fn generated_tool_survives_hit_death_and_successor_with_same_identity() {
     let (tx, _rx) = mpsc::channel(128);
     w.register_profile(1, [1; 16], "P".into(), tx.clone())
         .unwrap();
-    w.players.get_mut(&1).unwrap().body.position = FEET;
-    w.warm_region(column_at(w.players[&1].body.position));
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
+    w.warm_region(column_at(w.players[&1].character.body.position));
     w.stream_chunks();
     open(&mut w, 1);
     let mut tool = w.containers[&CHEST_POS].items[0].clone();
     w.container_command(1, take(&w, 1));
     w.container_command(1, ContainerCommand::Close);
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     let index = bag
         .slots
         .iter()
@@ -272,9 +281,12 @@ fn generated_tool_survives_hit_death_and_successor_with_same_identity() {
         },
     );
     tool.instance.as_mut().unwrap().durability -= 1;
-    assert_eq!(w.players[&1].inventory.slots[index].as_ref(), Some(&tool));
+    assert_eq!(
+        w.players[&1].character.inventory.slots[index].as_ref(),
+        Some(&tool)
+    );
     let p = w.players.get_mut(&1).unwrap();
-    let generation = p.life.generation;
+    let generation = p.character.life.generation;
     p.hurt(injury::Damage::OutOfWorld);
     w.end_life(1);
     w.save(&path).unwrap();
@@ -282,10 +294,11 @@ fn generated_tool_survives_hit_death_and_successor_with_same_identity() {
     w.register_profile(1, [1; 16], "P".into(), tx).unwrap();
     w.new_character(1, generation);
     assert!(!w.matches_life(1, generation));
-    w.players.get_mut(&1).unwrap().body.position = FEET;
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
     assert!(w.collect_remains(1));
     assert_eq!(
         w.players[&1]
+            .character
             .inventory
             .iter()
             .filter(|i| **i == tool)

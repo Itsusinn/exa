@@ -248,12 +248,12 @@ fn utility_items_roundtrip_every_owner_in_v28_and_are_rejected_in_v27() {
             quantity: 1,
         };
         match owner {
-            0 => w.players.get_mut(&1).unwrap().inventory.slots[4] = Some(item),
+            0 => w.players.get_mut(&1).unwrap().character.inventory.slots[4] = Some(item),
             1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
             2 => w.items[0].item_id = item.item_id,
             _ => {
                 let p = w.players.get_mut(&2).unwrap();
-                p.inventory.slots[4] = Some(item);
+                p.character.inventory.slots[4] = Some(item);
                 p.hurt(injury::Damage::OutOfWorld);
                 w.end_life(2);
             }

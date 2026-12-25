@@ -28,7 +28,7 @@ fn reopen(w: &VoxelWorld, id: VehicleId) -> VoxelWorld {
     assert_eq!(parked.driver, None);
     assert_eq!(parked.state, DriveState::parked(state.pose));
     let _rx = login(&mut loaded, 1);
-    let body = loaded.players[&1].body;
+    let body = loaded.players[&1].character.body;
     assert!(body.grounded);
     assert_eq!(body.velocity, [0.; 3]);
     assert_ne!(body.position, seat);
@@ -44,7 +44,7 @@ fn ordinary_driving_defers_checkpoints_and_preserves_pending_requests() {
     assert!(!w.take_survival_dirty());
     let first = drive_once(&mut w, &mut rx, gas());
     assert_eq!(first.state.speed_mm_s(), 150);
-    assert!(w.players[&1].sent_columns.is_empty());
+    assert!(w.players[&1].view.sent_columns.is_empty());
     assert_eq!(w.terrain.columns(), columns);
     assert!(w.frontier.roster.as_ref().unwrap().is_empty());
     assert!(
@@ -94,8 +94,8 @@ fn forty_three_ticks_debit_three_assists_and_reopen_without_moving_tools() {
     change(&mut w, id, Change::Deposit { slot: 8, item });
     board(&mut w, id, 1);
     let cargo = w.frontier.fleet.get(id).unwrap().cargo.clone();
-    let inventory = w.players[&1].inventory.clone();
-    let mut needs = w.players[&1].needs;
+    let inventory = w.players[&1].character.inventory.clone();
+    let mut needs = w.players[&1].character.needs;
     let columns = w.terrain.columns();
     assert!(w.frontier.roster.as_ref().unwrap().is_empty());
     assert!(!w.take_survival_dirty());
@@ -108,17 +108,17 @@ fn forty_three_ticks_debit_three_assists_and_reopen_without_moving_tools() {
             "assist debit {cost} requested a save"
         );
     }
-    assert!(w.players[&1].sent_columns.is_empty());
+    assert!(w.players[&1].view.sent_columns.is_empty());
     assert_eq!(w.terrain.columns(), columns);
     assert!(w.frontier.roster.as_ref().unwrap().is_empty());
     for _ in 0..43 {
         needs.tick(true);
     }
     let p = &w.players[&1];
-    assert_eq!(p.needs, needs);
+    assert_eq!(p.character.needs, needs);
     assert!(p.thermal_view().active);
-    assert_eq!(p.recovery.fatigue(), 4);
-    assert_eq!(p.inventory, inventory);
+    assert_eq!(p.character.recovery.fatigue(), 4);
+    assert_eq!(p.character.inventory, inventory);
     assert_eq!(p.pending_sounds(), 0);
     assert_eq!(w.frontier.energy.driven_mj(), 189_000);
     let row = w.frontier.fleet.get(id).unwrap();
@@ -128,7 +128,10 @@ fn forty_three_ticks_debit_three_assists_and_reopen_without_moving_tools() {
     let loaded = reopen(&w, id);
     assert_eq!(loaded.frontier.energy.driven_mj(), 189_000);
     assert_eq!(loaded.frontier.fleet.tool_owner(&TOOL), Some(id));
-    assert_eq!(loaded.players[&1].inventory.slots, inventory.slots);
+    assert_eq!(
+        loaded.players[&1].character.inventory.slots,
+        inventory.slots
+    );
     let coast = advance(&mut w, &mut rx);
     assert_eq!(coast.state.speed_mm_s(), 6375);
     assert_eq!(coast.spent_millijoules, 0);
@@ -183,19 +186,19 @@ fn invalid_credit_preserves_motion_and_fifo_then_commits_exactly_once() {
     );
     let valid = std::mem::take(&mut w.frontier.energy);
     let old = w.frontier.fleet.snapshot();
-    let body = w.players[&1].body;
-    let mut needs = w.players[&1].needs;
+    let body = w.players[&1].character.body;
+    let mut needs = w.players[&1].character.needs;
     w.take_survival_dirty();
     for _ in 0..2 {
         w.tick();
         needs.tick(false);
         check_frame(&w, &mut rx, 1, 40, gas());
         let p = &w.players[&1];
-        assert_eq!(p.body, body);
-        assert_eq!(p.needs, needs);
-        assert_eq!(p.inputs.inbox.len(), 2);
-        assert_eq!(p.inputs.inbox[0], (41, input));
-        assert_eq!(p.inputs.received, 42);
+        assert_eq!(p.character.body, body);
+        assert_eq!(p.character.needs, needs);
+        assert_eq!(p.connection.inputs.inbox.len(), 2);
+        assert_eq!(p.connection.inputs.inbox[0], (41, input));
+        assert_eq!(p.connection.inputs.received, 42);
         assert_eq!(w.frontier.energy, Energy::default());
         assert_eq!(w.frontier.fleet.snapshot(), old);
         assert!(!w.take_survival_dirty());
@@ -204,7 +207,7 @@ fn invalid_credit_preserves_motion_and_fifo_then_commits_exactly_once() {
     assert_eq!(advance(&mut w, &mut rx).spent_millijoules, 61_500);
     assert_eq!(advance(&mut w, &mut rx).spent_millijoules, 0);
     assert_eq!(w.frontier.energy.driven_mj(), 61_500);
-    assert!(w.players[&1].inputs.inbox.is_empty());
+    assert!(w.players[&1].connection.inputs.inbox.is_empty());
 }
 
 #[test]
@@ -221,7 +224,7 @@ fn last_powered_receipt_parks_look_still_works_and_logout_gets_last_revision() {
     let car = w.frontier.fleet.driven_by(1).unwrap();
     assert_eq!(car.state, DriveState::parked(step.state.pose));
     assert_eq!(car.revision, MAX_REVISION - 1);
-    assert_eq!(w.players[&1].body.velocity, [0.; 3]);
+    assert_eq!(w.players[&1].character.body.velocity, [0.; 3]);
     assert_eq!(w.frontier.energy.driven_mj(), 61_500);
     let parked = w.frontier.fleet.snapshot();
     assert!(!w.take_survival_dirty());
@@ -243,11 +246,11 @@ fn last_powered_receipt_parks_look_still_works_and_logout_gets_last_revision() {
 fn first_assist_and_fatal_blood_loss_settle_once_in_the_same_world_tick() {
     let (mut w, mut rx) = seated();
     let p = w.players.get_mut(&1).unwrap();
-    p.hp = 1;
-    let wound = &mut p.injuries.wounds[BodyPart::LeftArm as usize];
+    p.character.hp = 1;
+    let wound = &mut p.character.injuries.wounds[BodyPart::LeftArm as usize];
     wound.damage = 80;
     wound.bleeding = 3;
-    let stacks: Vec<_> = p.inventory.iter().cloned().collect();
+    let stacks: Vec<_> = p.character.inventory.iter().cloned().collect();
     assert!(!stacks.is_empty());
     // Three units per tick. Nine idle ticks and forty pedal ticks leave
     // 147/150, so the first powered input reaches the real bleed threshold.
@@ -255,7 +258,7 @@ fn first_assist_and_fatal_blood_loss_settle_once_in_the_same_world_tick() {
         advance(&mut w, &mut rx);
     }
     warm_up(&mut w, &mut rx);
-    assert_eq!(w.players[&1].hp, 1);
+    assert_eq!(w.players[&1].character.hp, 1);
     assert!(!w.take_survival_dirty());
     let car = w.frontier.fleet.driven_by(1).unwrap();
     let (id, revision) = (car.id, car.revision);
@@ -287,7 +290,7 @@ fn first_assist_and_fatal_blood_loss_settle_once_in_the_same_world_tick() {
     assert_eq!((row.speed_mm_s, row.driver), (0, None));
     assert_eq!(row.fuel_millijoules, 59_938_500);
     assert!(w.awaiting_successor(1));
-    let inputs = &w.players[&1].inputs;
+    let inputs = &w.players[&1].connection.inputs;
     assert_eq!((inputs.last_seq, inputs.received), (41, 42));
     assert!(inputs.inbox.is_empty());
     assert!(w.frontier.fleet.driven_by(1).is_none());
@@ -319,11 +322,12 @@ fn first_assist_and_fatal_blood_loss_settle_once_in_the_same_world_tick() {
     assert_eq!(loaded.frontier.fleet.get(id).unwrap().driver, None);
     let _peer_rx = login(&mut loaded, 2);
     let peer = loaded.players.get_mut(&2).unwrap();
-    peer.body.position = bag.position;
-    peer.inventory = PlayerInventory::default();
+    peer.character.body.position = bag.position;
+    peer.character.inventory = PlayerInventory::default();
     assert!(loaded.collect_remains(2));
     assert_eq!(
         loaded.players[&2]
+            .character
             .inventory
             .iter()
             .cloned()

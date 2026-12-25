@@ -13,7 +13,7 @@ fn greeting_does_not_authorize_and_refresh_uses_confirmed_gaze() {
     assert!(roster(&w).greeting(target, w.tick));
     let view = Action::View { id: target };
     let aimed = request(&w, 1, view);
-    w.players.get_mut(&1).unwrap().yaw = 0.;
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
     run(&mut w, aimed, true);
     assert!(w.community_panel(1).is_none());
     face(&mut w, 1, NEAR, target);
@@ -25,7 +25,7 @@ fn greeting_does_not_authorize_and_refresh_uses_confirmed_gaze() {
     assert!(w.community_panel(1).is_none());
     let second = open(&mut w, 1, target);
     assert_ne!(first.key.token, second.key.token);
-    w.players.get_mut(&1).unwrap().pitch = 1.2;
+    w.players.get_mut(&1).unwrap().character.pitch = 1.2;
     assert!(w.community_panel(1).is_none());
     face(&mut w, 1, NEAR, target);
     send(&mut w, 1, trade(second, Trade::Basic, 0), false);
@@ -124,7 +124,7 @@ fn board(w: &mut VoxelWorld, car: VehicleId, driver: u32) {
 #[test]
 fn lowered_ray_hits_chassis_and_level_ray_hits_only_an_occupied_seat() {
     let (mut w, target, _peer) = room(None);
-    w.players.get_mut(&1).unwrap().pitch = -0.5;
+    w.players.get_mut(&1).unwrap().character.pitch = -0.5;
     open(&mut w, 1, target);
     let car = frame(&mut w);
     assert!(w.community_panel(1).is_none());
@@ -144,7 +144,7 @@ fn driver_and_each_busy_state_block_a_previously_issued_quote() {
         supply(&mut w, 1, Faction::ValleyAid);
         let view = open(&mut w, 1, target);
         let p = w.players.get_mut(&1).unwrap();
-        let revision = p.inventory.revision;
+        let revision = p.character.inventory.revision;
         match state {
             "driving" => {
                 // Keep the walking body aimed and an occupied car away from
@@ -157,18 +157,18 @@ fn driver_and_each_busy_state_block_a_previously_issued_quote() {
                     .unwrap();
                 board(&mut w, car, 1);
             }
-            "container" => p.open_container = Some([-14, 15, -9]),
+            "container" => p.actions.open_container = Some([-14, 15, -9]),
             "rest" => {
                 p.start_rest(1).unwrap();
             }
             "dressing" => {
-                p.inventory.slots[12] = Some(stack(Good::Bandage, 1));
+                p.character.inventory.slots[12] = Some(stack(Good::Bandage, 1));
                 p.hurt(injury::Damage::Enemy(GameMode::Survival));
                 p.start_dressing(1, revision, BodyPart::LeftLeg, 12, Good::Bandage.item_id())
                     .unwrap();
             }
             "craft" => {
-                p.inventory.slots[12] = Some(InventoryEntry {
+                p.character.inventory.slots[12] = Some(InventoryEntry {
                     item_id: "exa:wood".into(),
                     quantity: 1,
                     instance: None,
@@ -205,7 +205,7 @@ fn only_successful_target_selection_switches_panels_and_neither_watermark_resets
         player_id: 1,
         generation: 1,
         request_id: 1,
-        yaw: w.players[&1].yaw,
+        yaw: w.players[&1].character.yaw,
         pitch: -0.8,
         action: VehicleAction::Inspect { id: car.get() },
     };
@@ -226,7 +226,7 @@ fn only_successful_target_selection_switches_panels_and_neither_watermark_resets
     w.vehicle_command(1, select);
     assert!(w.vehicle_result(1).unwrap().success);
     assert!(w.community_panel(1).is_none());
-    w.players.get_mut(&1).unwrap().pitch = select.pitch;
+    w.players.get_mut(&1).unwrap().character.pitch = select.pitch;
     let cargo = w.vehicle_cargo(1).unwrap();
     let replay = Request {
         request_id: 1,

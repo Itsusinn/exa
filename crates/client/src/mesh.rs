@@ -21,6 +21,20 @@ pub struct Vertex {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
 }
+/// One terrain ticket, with material selected before applying cosmetic finishes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Default)]
+pub struct TerrainMesh {
+    pub solid: Mesh,
+    pub water: Mesh,
+}
+
+impl TerrainMesh {
+    pub fn vertex_count(&self) -> usize {
+        self.solid.vertices.len() + self.water.vertices.len()
+    }
+}
+
 impl Mesh {
     pub fn face(&mut self, points: [[f32; 3]; 4], normal: [f32; 3], color: [f32; 3], pattern: u32) {
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];

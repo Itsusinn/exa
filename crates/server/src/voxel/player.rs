@@ -1,0 +1,421 @@
+//! Online player state. Only profile and character facts cross the archive boundary.
+use super::*;
+
+#[cfg(test)]
+mod tests;
+
+pub(super) struct Player {
+    pub(super) profile: Profile,
+    pub(super) character: Character,
+    pub(super) connection: Connection,
+    pub(super) actions: Actions,
+    pub(super) view: Subscriptions,
+}
+
+/// Identity and UUID-scoped deadlines survive every character.
+#[derive(Default)]
+pub(super) struct Profile {
+    pub(super) uuid: Option<[u8; 16]>,
+    pub(super) name: String,
+    pub(super) cooldowns: needs::Cooldowns,
+}
+
+/// Authoritative facts for the current generation, including a retired survivor.
+pub(super) struct Character {
+    pub(super) life: CharacterLife,
+    pub(super) death_cause: Option<DeathCause>,
+    pub(super) body: Body,
+    pub(super) hp: i32,
+    pub(super) yaw: f32,
+    pub(super) pitch: f32,
+    pub(super) inventory: PlayerInventory,
+    pub(super) progression: Progression,
+    pub(super) needs: needs::Needs,
+    pub(super) recovery: recovery::Recovery,
+    pub(super) thermal: thermal::Thermal,
+    pub(super) injuries: injury::Injuries,
+    pub(super) exposure: thermal::Exposure,
+}
+
+/// Stream watermarks and unversioned industrial request caches last until logout.
+pub(super) struct Connection {
+    // Keep both counters and the FIFO in the verified transition.
+    pub(super) inputs: inputs::Inputs,
+    pub(super) tx: mpsc::Sender<ServerMessage>,
+    pub(super) disconnect: Option<tokio::sync::oneshot::Sender<()>>,
+    pub(super) distant_tx: Option<mpsc::Sender<ServerMessage>>,
+    pub(super) terrain_budget: Option<terrain_budget::TerrainBudget>,
+    pub(super) pipe_reply: Option<PipeRouteReply>,
+    pub(super) assembly_report: Option<AssemblyReport>,
+    pub(super) assembly_after: u64,
+    pub(super) unit_request: Option<(EquipmentCommand, Option<String>)>,
+}
+
+/// Private operations belong to one connected incarnation of the character.
+#[derive(Default)]
+pub(super) struct Actions {
+    pub(super) noise: npcs::Emitter,
+    // Distinguish successive bodies even under the same sandbox player ID.
+    pub(super) sight_token: std::sync::Arc<()>,
+    pub(super) flying: bool,
+    pub(super) teleport: Option<[f32; 3]>,
+    pub(super) command_log: Vec<LogEntry>,
+    pub(super) attack_tick: u64,
+    pub(super) edit_after: u64,
+    pub(super) command_after: u64,
+    pub(super) open_container: Option<[i32; 3]>,
+    pub(super) container_error: String,
+    pub(super) dressing: Option<injury::Dressing>,
+    pub(super) rest: Option<recovery::Rest>,
+    pub(super) needs_reply: (u64, String),
+    pub(super) craft_request_id: u64,
+    pub(super) craft_reply: Option<CraftResult>,
+    pub(super) craft_action: Option<crafting::Action>,
+    pub(super) utility_reply: Option<UtilityResult>,
+    pub(super) dialogue: Option<survivors::exchange::Session>,
+    pub(super) garage: garage::Session,
+    pub(super) tracking: Option<exa_protocol::frontier::private::PageRequest>,
+}
+
+/// Successfully queued observations. Preserve across respawns for deltas and unloads.
+#[derive(Default)]
+pub(super) struct Subscriptions {
+    pub(super) sent_columns: BTreeSet<[i32; 2]>,
+    pub(super) near_waiting: bool,
+    pub(super) industry_columns: BTreeSet<[i32; 2]>,
+    pub(super) industry_revision: Option<u64>,
+    pub(super) visible_devices: Vec<Equipment>,
+    pub(super) ground_state: Option<exa_protocol::frontier::ground::GroundState>,
+    pub(super) distant: distant::View,
+}
+
+// Derived from authoritative facts. A lethal hit is resolved once at the
+// end of the tick. Only survival waits for an explicit successor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LifePhase {
+    Alive,
+    Fatal,
+    AwaitingSuccessor,
+}
+
+impl Character {
+    pub(super) fn spawn(
+        life: CharacterLife,
+        inventory: PlayerInventory,
+        position: [f32; 3],
+    ) -> Self {
+        let generation = life.generation;
+        Self {
+            life,
+            inventory,
+            body: Self::standing(position),
+            hp: 100,
+            yaw: 0.,
+            pitch: -0.1,
+            death_cause: None,
+            progression: Progression::new(generation).expect("validated generation"),
+            needs: needs::Needs::new(generation),
+            recovery: recovery::Recovery::new(generation),
+            thermal: thermal::Thermal::new(generation),
+            injuries: injury::Injuries::new(generation),
+            exposure: Default::default(),
+        }
+    }
+
+    fn standing(position: [f32; 3]) -> Body {
+        Body {
+            position,
+            grounded: true,
+            ..Default::default()
+        }
+    }
+}
+
+impl Connection {
+    // Both deduplication and the next lay use the very same acknowledged anchor.
+    pub(super) fn pipe_start(&self) -> Option<PipeAnchor> {
+        self.pipe_reply.as_ref().and_then(|reply| reply.anchor)
+    }
+
+    fn new(tx: mpsc::Sender<ServerMessage>) -> Self {
+        Self {
+            inputs: inputs::new(),
+            tx,
+            disconnect: None,
+            distant_tx: None,
+            terrain_budget: None,
+            pipe_reply: None,
+            assembly_report: None,
+            assembly_after: 0,
+            unit_request: None,
+        }
+    }
+}
+
+impl Player {
+    fn connect(profile: Profile, character: Character, tx: mpsc::Sender<ServerMessage>) -> Self {
+        Self {
+            profile,
+            character,
+            connection: Connection::new(tx),
+            actions: Actions::default(),
+            view: Subscriptions::default(),
+        }
+    }
+
+    // Discard queued actions without acknowledging them.
+    // The verified clear leaves both connection watermarks intact.
+    fn end_actions(&mut self) {
+        self.connection.inputs.end_life();
+        self.interrupt_crafting("死亡打断制作。");
+        self.actions = Actions {
+            // Keep the terminal craft outcome for local queries on a retired
+            // generation. The death snapshot omits it. Succession drops it.
+            craft_request_id: self.actions.craft_request_id,
+            craft_reply: self.actions.craft_reply.take(),
+            // Sandbox respawns must not bypass rate limits.
+            attack_tick: self.actions.attack_tick,
+            edit_after: self.actions.edit_after,
+            command_after: self.actions.command_after,
+            ..Default::default()
+        };
+    }
+
+    fn respawn_sandbox(&mut self, position: Option<[f32; 3]>) {
+        self.end_actions();
+        // A blocked spawn stays fatal. Preserve the inventory and camera.
+        if let Some(position) = position {
+            self.character.body = Character::standing(position);
+            self.character.hp = 100;
+            self.character.death_cause = None;
+        }
+    }
+
+    pub(super) fn retire(&mut self, clock: WorldClock) -> ownership::Settlement {
+        let settlement = ownership::end_life(
+            &mut self.character.life,
+            &mut self.character.inventory,
+            clock,
+        );
+        if matches!(settlement, ownership::Settlement::AlreadyDead) {
+            return settlement;
+        }
+        debug_assert!(self.character.death_cause.is_some());
+        self.character.hp = 0;
+        self.character.body.velocity = [0.; 3];
+        self.end_actions();
+        settlement
+    }
+
+    pub(super) fn start_successor(
+        &mut self,
+        position: [f32; 3],
+        generation: u32,
+        starter: ItemInstance,
+    ) -> u32 {
+        // The world already checked the successor gate before allocating this tool.
+        let next = ownership::new_character(
+            &mut self.character.life,
+            &mut self.character.inventory,
+            generation,
+            starter,
+        )
+        .expect("same validated life and generation");
+        let mut inventory = std::mem::take(&mut self.character.inventory);
+        needs::provision(&mut inventory);
+        self.character = Character::spawn(self.character.life, inventory, position);
+        self.actions = Actions::default();
+        next
+    }
+
+    pub(super) fn life_phase(&self) -> LifePhase {
+        if self.character.life.died_at.is_some() {
+            LifePhase::AwaitingSuccessor
+        } else if self.character.hp == 0 {
+            LifePhase::Fatal
+        } else {
+            LifePhase::Alive
+        }
+    }
+
+    pub(super) fn tick_vitals(
+        &mut self,
+        terrain: &Grid,
+        clock: WorldClock,
+        input: PlayerInput,
+        moved: bool,
+        jumped: bool,
+    ) {
+        if self.character.needs.tick(moved) > 0 {
+            self.hurt(self.character.needs.damage_source());
+        }
+        if self.character.hp == 0 {
+            return;
+        }
+        self.exert(input, moved, jumped);
+        self.regulate(terrain, clock, moved);
+        self.bleed();
+    }
+}
+
+impl VoxelWorld {
+    pub(crate) fn matches_life(&self, id: u32, generation: u32) -> bool {
+        self.players.get(&id).is_some_and(|p| {
+            p.life_phase() == LifePhase::Alive
+                && generation
+                    == if self.mode == GameMode::Survival {
+                        p.character.life.generation
+                    } else {
+                        0
+                    }
+        })
+    }
+
+    pub(super) fn end_life(&mut self, id: u32) {
+        match self.mode {
+            GameMode::Survival => {
+                if !self.retire_survivor(id) {
+                    return;
+                }
+            }
+            GameMode::Sandbox => {
+                let position = self.spawn_position(id);
+                let Some(p) = self.players.get_mut(&id) else {
+                    return;
+                };
+                if p.life_phase() != LifePhase::Fatal {
+                    return;
+                }
+                p.respawn_sandbox(position);
+            }
+        }
+        // A failed required reply can remove the player. Commit death first.
+        self.cancel_pipe_start(id, "死亡或复活已取消铺管起点。");
+    }
+
+    pub fn register_player(&mut self, id: u32, tx: mpsc::Sender<ServerMessage>) -> Result<()> {
+        let position = self
+            .spawn_position(id)
+            .context("no unoccupied spawn position")?;
+        self.register_at(id, tx, position)
+    }
+    pub(super) fn register_at(
+        &mut self,
+        id: u32,
+        tx: mpsc::Sender<ServerMessage>,
+        position: [f32; 3],
+    ) -> Result<()> {
+        self.check_registration(id)?;
+        self.players.insert(
+            id,
+            Player::connect(
+                Profile::default(),
+                Character::spawn(
+                    CharacterLife::default(),
+                    PlayerInventory::default(),
+                    position,
+                ),
+                tx,
+            ),
+        );
+        Ok(())
+    }
+
+    pub fn register_profile(
+        &mut self,
+        id: u32,
+        uuid: [u8; 16],
+        name: String,
+        tx: mpsc::Sender<ServerMessage>,
+    ) -> Result<[f32; 2]> {
+        anyhow::ensure!(uuid != [0; 16], ProfileRejection::InvalidUuid);
+        anyhow::ensure!(
+            !name.trim().is_empty() && name.len() <= 128,
+            ProfileRejection::InvalidName
+        );
+        anyhow::ensure!(
+            !self.players.values().any(|p| p.profile.uuid == Some(uuid)),
+            ProfileRejection::AlreadyOnline
+        );
+        anyhow::ensure!(
+            self.saved_players.contains_key(&uuid)
+                || self.saved_players.len() + self.players.len() < 10_000,
+            "player storage capacity reached"
+        );
+        let (mut character, cooldowns) = self.load_or_spawn_character(id, uuid)?;
+        self.check_registration(id)?;
+        let profile = Profile {
+            uuid: Some(uuid),
+            name,
+            cooldowns,
+        };
+        // Last fallible step. Reconnect only reads the existing binding.
+        match (self.mode, self.survival.lives.get(&uuid).copied()) {
+            (GameMode::Survival, Some(life)) => {
+                self.check_returning_profile(uuid, life)?;
+            }
+            (GameMode::Survival, None) => {
+                anyhow::ensure!(
+                    !self.restored_instances.contains(&uuid)
+                        && self.frontier.fleet.tool_owner(&uuid).is_none()
+                        && !self
+                            .frontier
+                            .roster
+                            .as_ref()
+                            .context("missing survival roster")?
+                            .taken(id, uuid),
+                    "survival identity conflict"
+                );
+                character.inventory.slots[0] = Some(self.starter(uuid)?);
+                needs::provision(&mut character.inventory);
+            }
+            (GameMode::Sandbox, _) => {
+                anyhow::ensure!(
+                    self.frontier.fleet.tool_owner(&uuid).is_none(),
+                    "sandbox profile conflicts with vehicle tool"
+                );
+            }
+        }
+        let rotation = [character.yaw, character.pitch];
+        self.players
+            .insert(id, Player::connect(profile, character, tx));
+        Ok(rotation)
+    }
+
+    fn check_registration(&mut self, id: u32) -> Result<()> {
+        anyhow::ensure!(
+            (1..(1 << 31)).contains(&id) && !self.players.contains_key(&id),
+            "invalid or duplicate player ID"
+        );
+        anyhow::ensure!(self.players.len() < 16, "world is full");
+        self.ensure_new_roster()
+    }
+
+    pub fn unregister_player(&mut self, id: u32) {
+        let driver = match self.park_disconnecting_driver(id) {
+            Ok(data) => data,
+            Err(error) => {
+                tracing::error!(player_id = id, %error, "driver disconnect rejected");
+                return;
+            }
+        };
+        if let Some(p) = self.players.remove(&id) {
+            if self.players.is_empty() {
+                self.industry_interrupted = true;
+            }
+            if let Some(uuid) = p.profile.uuid {
+                match driver.map_or_else(|| p.saved_data(uuid), Ok) {
+                    Ok(data) => {
+                        if self.mode == GameMode::Survival {
+                            // Only the live body moves offline. Its standing
+                            // and indexed deadlines stay in the world roster.
+                            self.survival.record(uuid, &p);
+                        }
+                        self.saved_players.insert(uuid, data);
+                    }
+                    Err(e) => tracing::error!(error=%e, "cannot capture disconnected player"),
+                }
+            }
+        }
+    }
+}

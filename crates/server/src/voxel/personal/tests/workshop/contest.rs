@@ -15,9 +15,9 @@ fn stage(dir: &Path) -> Result<()> {
     let _b = join(&mut w, 2, *ids[1].as_bytes());
     for (id, pos) in [1, 2].into_iter().zip(FEET) {
         let p = w.players.get_mut(&id).unwrap();
-        p.body.position = pos;
-        p.yaw = (CAR[0] - pos[0]).atan2(pos[2] - CAR[2]);
-        p.pitch = -0.55;
+        p.character.body.position = pos;
+        p.character.yaw = (CAR[0] - pos[0]).atan2(pos[2] - CAR[2]);
+        p.character.pitch = -0.55;
     }
     let id = parked(&mut w, &FEET);
     let file = dir.join("world.bin");
@@ -28,8 +28,12 @@ fn stage(dir: &Path) -> Result<()> {
     let _b = join(&mut w, 2, identity(dir, "bob.uuid")?);
     for (id, pos) in [1, 2].into_iter().zip(FEET) {
         let p = &w.players[&id];
-        ensure!(p.body.position == pos && p.inventory.revision == 0);
-        ensure!(!p.inventory.iter().any(|e| e.item_id == "exa:plank"));
+        ensure!(p.character.body.position == pos && p.character.inventory.revision == 0);
+        ensure!(!p
+            .character
+            .inventory
+            .iter()
+            .any(|e| e.item_id == "exa:plank"));
     }
     let v = w.frontier.fleet.get(id).context("Missing parked car")?;
     ensure!(

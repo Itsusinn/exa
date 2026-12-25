@@ -12,16 +12,16 @@ impl VoxelWorld {
     pub fn inventory_command(&mut self, id: u32, command: InventoryCommand) {
         let result = self.apply_inventory_command(id, command);
         if let Some(p) = self.players.get_mut(&id) {
-            p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
+            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }
 
     fn apply_inventory_command(&mut self, id: u32, command: InventoryCommand) -> Result<()> {
         let p = self.players.get_mut(&id).context("unknown player")?;
-        anyhow::ensure!(p.hp > 0, "当前无法操作物品栏。");
+        anyhow::ensure!(p.character.hp > 0, "当前无法操作物品栏。");
         if let InventoryCommand::Select { slot } = command {
             anyhow::ensure!((slot as usize) < HOTBAR_SLOTS, "无效快捷栏槽位。");
-            p.inventory.selected = slot;
+            p.character.inventory.selected = slot;
             return Ok(());
         }
         let revision = match command {
@@ -29,11 +29,15 @@ impl VoxelWorld {
             | InventoryCommand::QuickMove { revision, .. } => revision,
             _ => unreachable!(),
         };
-        anyhow::ensure!(revision == p.inventory.revision, "物品栏已变化，请重试。");
-        let mut updated = p.inventory.clone();
+        anyhow::ensure!(
+            revision == p.character.inventory.revision,
+            "物品栏已变化，请重试。"
+        );
+        let mut updated = p.character.inventory.clone();
         updated.revision = next_revision(revision)?;
         let limit = |slot: u8| {
-            p.inventory
+            p.character
+                .inventory
                 .slots
                 .get(slot as usize)
                 .and_then(Option::as_ref)
@@ -56,7 +60,7 @@ impl VoxelWorld {
         };
         result.map_err(anyhow::Error::msg)?;
         p.interrupt_crafting("背包物品改变，制作中断。");
-        p.inventory = updated;
+        p.character.inventory = updated;
         Ok(())
     }
 
@@ -85,16 +89,21 @@ impl VoxelWorld {
          * let item = self.items.remove(item_index);
          */
         let limit = self.registry.stack_limit(&self.items[item_index].item_id);
-        let item = match ownership::pickup(&mut p.inventory, &mut self.items, item_index, limit) {
+        let item = match ownership::pickup(
+            &mut p.character.inventory,
+            &mut self.items,
+            item_index,
+            limit,
+        ) {
             Err(_) => return,
             Ok(None) => {
-                p.container_error = "物品栏已满，物品留在地面。".into();
+                p.actions.container_error = "物品栏已满，物品留在地面。".into();
                 return;
             }
             Ok(Some(item)) => item,
         };
         self.ground_removed.push(item.id);
-        p.container_error.clear();
+        p.actions.container_error.clear();
         self.note(format!(
             "Player {id} picked up {}.",
             self.registry.display_name(&item.item_id)
@@ -115,7 +124,7 @@ mod tests {
     #[test]
     fn inventory_commands_validate_revisions_and_hotbar_bounds() {
         let mut w = world();
-        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+        w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
             instance: None,
             item_id: "exa:supplies".into(),
             quantity: 16,
@@ -127,12 +136,12 @@ mod tests {
             quantity: 8,
         };
         w.apply_inventory_command(1, command.clone()).unwrap();
-        let before = w.players[&1].inventory.clone();
+        let before = w.players[&1].character.inventory.clone();
         assert!(w.apply_inventory_command(1, command).is_err());
-        assert_eq!(w.players[&1].inventory, before);
+        assert_eq!(w.players[&1].character.inventory, before);
         w.apply_inventory_command(1, InventoryCommand::Select { slot: 8 })
             .unwrap();
-        assert_eq!(w.players[&1].inventory.selected, 8);
+        assert_eq!(w.players[&1].character.inventory.selected, 8);
         assert!(w
             .apply_inventory_command(1, InventoryCommand::Select { slot: 9 })
             .is_err());
@@ -144,12 +153,15 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(w.players[&1].inventory.slots[9].is_none());
+        assert!(w.players[&1].character.inventory.slots[9].is_none());
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             16
         );
-        assert_eq!(w.players[&1].inventory.selected, 8);
+        assert_eq!(w.players[&1].character.inventory.selected, 8);
     }
 
     #[test]
@@ -166,14 +178,14 @@ mod tests {
         last.id = 76;
         w.items = vec![w.items[0].clone(), tool.clone(), last];
         let items = w.items.clone();
-        w.players.get_mut(&1).unwrap().inventory.revision = i64::MAX as u64;
+        w.players.get_mut(&1).unwrap().character.inventory.revision = i64::MAX as u64;
         w.pickup_item(1, 1);
         assert_eq!(w.items, items);
-        assert!(w.players[&1].inventory.is_empty());
-        w.players.get_mut(&1).unwrap().inventory.revision -= 1;
+        assert!(w.players[&1].character.inventory.is_empty());
+        w.players.get_mut(&1).unwrap().character.inventory.revision -= 1;
         w.pickup_item(1, 1);
         assert_eq!(w.items, [items[0].clone(), items[2].clone()]);
-        let bag = &w.players[&1].inventory;
+        let bag = &w.players[&1].character.inventory;
         assert_eq!(bag.revision, i64::MAX as u64);
         assert_eq!(
             bag.slots[0],
@@ -191,6 +203,7 @@ mod tests {
         w.players
             .get_mut(&1)
             .unwrap()
+            .character
             .inventory
             .slots
             .fill(Some(InventoryEntry {
@@ -201,14 +214,17 @@ mod tests {
         let items = w.items.clone();
         w.pickup_item(1, 0);
         assert_eq!(w.items, items);
-        assert_eq!(w.players[&1].inventory.revision, 0);
-        w.players.get_mut(&1).unwrap().inventory.slots[35] = None;
+        assert_eq!(w.players[&1].character.inventory.revision, 0);
+        w.players.get_mut(&1).unwrap().character.inventory.slots[35] = None;
         w.pickup_item(1, 0);
         assert!(w.items.is_empty());
         assert_eq!(
-            w.players[&1].inventory.slots[35].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[35]
+                .as_ref()
+                .unwrap()
+                .quantity,
             1
         );
-        assert_eq!(w.players[&1].inventory.revision, 1);
+        assert_eq!(w.players[&1].character.inventory.revision, 1);
     }
 }

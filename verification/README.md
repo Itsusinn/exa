@@ -1,6 +1,8 @@
 # exa 的 Rust 形式化验证
 
-**R3-E**　当前协议为 32，世界清单为 v26。调色板与远景方块 ID 合法范围已更新到 0–56。小镇和道路规划、台阶通行、结构裁剪、库存生成与清单恢复由原生测试覆盖，尚未形式化证明。下文 V8–V11 所述的协议 25 和世界 v19 是各阶段验证时的版本。R2 扩展了消息与生存记录，继续使用已验证的帧、归档公共头、区块调色板和远景载荷逻辑。
+**P1-1**　当前协议为 37，世界清单为 v29。验证入口直接使用模型层的背包、玩家输入和区块列边界，协议层保留输入队列容量和顺序规格。迁移后 `just verus` 和 `just vest` 在 Linux 分别通过 167 项和 119 项证明（不计依赖），均启用 `--no-cheating`。
+
+**R3-E**　当时协议为 32，世界清单为 v26。调色板与远景方块 ID 合法范围已更新到 0–56。小镇和道路规划、台阶通行、结构裁剪、库存生成与清单恢复由原生测试覆盖，尚未形式化证明。下文 V8–V11 所述的协议 25 和世界 v19 是各阶段验证时的版本。R2 扩展了消息与生存记录，继续使用已验证的帧、归档公共头、区块调色板和远景载荷逻辑。
 
 在仓库根目录依次执行 `just verus` 和 `just vest`。前者通过[模块入口](lib.rs)直接引入生产文件，后者用 cargo-verus 验证[生产编解码包](../crates/codec/Cargo.toml)、[地形、远景接收与网格槽位](terrain.rs)及[区块调色板位布局](sections.rs)。两个入口都对项目代码使用 `--no-cheating`。[KVerus](https://github.com/asterinas/KVerus) 可辅助编写和审查证明，运行检查无需安装 KVerus。
 
@@ -40,7 +42,7 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 
 ### V2 背包
 
-[槽位操作](../crates/simulation/src/inventory.rs)直接使用 [InventoryEntry 和 stacks_with](../crates/protocol/src/types.rs)、[PlayerInventory](../crates/protocol/src/inventory.rs) 与 [ItemInstance](../crates/model/src/item/instance.rs)。[证明](../crates/simulation/src/inventory/proof.rs)对任意物品 ID 统计所有槽位的数量，也可按同一 ID 和完整实例（16 字节 UUID 与耐久）精确统计。
+[槽位操作](../crates/simulation/src/inventory.rs)直接使用 [InventoryEntry、stacks_with 和 PlayerInventory](../crates/model/src/inventory.rs) 与 [ItemInstance](../crates/model/src/item/instance.rs)。[证明](../crates/simulation/src/inventory/proof.rs)对任意物品 ID 统计所有槽位的数量，也可按同一 ID 和完整实例（16 字节 UUID 与耐久）精确统计。
 
 **调用方前提**　非空槽数量为 1–64，带实例的槽数量为 1。`insert` 接受任意长度的槽位切片，传入数量可大于单槽上限。`move_stack` 和 `quick_move` 要求背包恰有 36 格且传入上限不超过 64，槽号及请求数量允许越界。要保持每种物品自己的上限，调用方须传入该物品的定义上限，并保证已有槽位符合各自定义。证明不检查物品表、UUID 唯一性、耐久合法性或插入来源是否已扣除。
 
@@ -88,7 +90,7 @@ cargo +1.100.0 verus verify --locked -p exa-codec --target-dir target/vest-0.202
 
 ### V5 输入、确认与重放
 
-验证入口直接编译[协议输入与容量](../crates/protocol/src/voxel/input.rs)、[客户端输入操作](../crates/client-core/src/voxel/inputs.rs)和[服务端输入操作](../crates/server/src/voxel/inputs.rs)。Windows 使用 Verus 0.2026.11.22.1ce6a59 执行 `just verus`，从 104 增至 118 项通过，零错误。这里只处理解码后的输入和回调结果，沿用原有 Serde 编解码及协议格式。
+验证入口直接编译[玩家输入](../crates/model/src/player.rs)、[输入队列容量与顺序规格](../crates/protocol/src/voxel/input.rs)、[客户端输入操作](../crates/client-core/src/voxel/inputs.rs)和[服务端输入操作](../crates/server/src/voxel/inputs.rs)。Windows 使用 Verus 0.2026.11.22.1ce6a59 执行 `just verus`，从 104 增至 118 项通过，零错误。这里只处理解码后的输入和回调结果，沿用原有 Serde 编解码及协议格式。
 
 **前提**　双方从空队列开始。每次操作的队列最多 16 条，序号为严格递增的正数。客户端队列内序号小于 `next_seq`，服务端队列内序号在 `(last_seq, received]` 内。客户端公开的 `pending` 由会话维护，外部不得写入破坏不变量的记录。正常同会话快照的确认号不超过最后成功发送的序号。回调须能接受传给它的参数并正常返回，发送的 `Err` 是正常返回的一种。
 
@@ -147,7 +149,7 @@ V7 当时在 Windows 使用固定版 Verus 和 Rust 1.100.0 执行 `just verus`�
 **区块和远景**
 
 - [Grid 调用的坐标内核](../crates/simulation/src/grid/coordinates.rs)对任意三个 `i32` 分量成立，包括两端极值。每轴先平移到非负区间再取余，平移量是 16 的倍数。证明无溢出，原点等于向下取整商乘 16，局部值在 0–15，二者相加恢复原坐标。索引 `x + 16 × (z + 16 × y)` 在 0–4095，原点和索引同时相等蕴含三轴全相等。
-- [列边界](../crates/protocol/src/voxel/column.rs)和[瓦片布局](../crates/protocol/src/distant/layout.rs)使用真实的世界常量和方块表。合法层级为 1、2、4、8、16、32，两轴按跨度对齐，半开范围在 `[-32768, 32768)` 内。体积数据依层级要求 32768、16384 或 8192 字节，所有 ID 小于 57。非法键和最细层没有子键。其余合法键按 X 先变、Z 后变生成四个合法半跨度子键。对任意列，四个子键包含它的次数之和恰好等于父键的包含次数，因而没有重叠或空缺。
+- [列边界](../crates/model/src/column.rs)和[瓦片布局](../crates/protocol/src/distant/layout.rs)使用真实的世界常量和方块表。合法层级为 1、2、4、8、16、32，两轴按跨度对齐，半开范围在 `[-32768, 32768)` 内。体积数据依层级要求 32768、16384 或 8192 字节，所有 ID 小于 57。非法键和最细层没有子键。其余合法键按 X 先变、Z 后变生成四个合法半跨度子键。对任意列，四个子键包含它的次数之和恰好等于父键的包含次数，因而没有重叠或空缺。
 - 对合法键、合法中心和传入的距离，单步细分严格使用保护圈相交或距离小于两倍跨度的条件。只要父键覆盖中心正负 4 列方形内的任一列且可细分，就一定返回四子键。根列表、距离计算、递归遍历及预算由原生测试覆盖。几何划分不保证子网格已就绪或原生渲染器已上传和选用这些网格。
 
 **存档**

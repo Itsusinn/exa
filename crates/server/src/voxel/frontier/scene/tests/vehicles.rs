@@ -28,7 +28,11 @@ fn road(mode: GameMode) -> VoxelWorld {
 
 fn park(w: &mut VoxelWorld, x: f32, z: f32) -> VehicleId {
     let pose = VehiclePose::new([x, 4., z], 0.).unwrap();
-    let others: Vec<_> = w.players.values().map(|p| p.body.position).collect();
+    let others: Vec<_> = w
+        .players
+        .values()
+        .map(|p| p.character.body.position)
+        .collect();
     w.frontier.fleet.create(pose, &w.terrain, &others).unwrap()
 }
 
@@ -67,8 +71,8 @@ fn board(w: &mut VoxelWorld, id: VehicleId) {
         .driver_feet();
     put(w, 2, feet);
     let p = w.players.get_mut(&2).unwrap();
-    p.yaw = -1.25;
-    p.pitch = 0.75;
+    p.character.yaw = -1.25;
+    p.character.pitch = 0.75;
 }
 
 fn drive_once(w: &mut VoxelWorld) -> drive::DriveStep {
@@ -82,7 +86,7 @@ fn drive_once(w: &mut VoxelWorld) -> drive::DriveStep {
     let others: Vec<_> = w.frontier.fleet.obstacles(area, Some(id)).collect();
     let near = Neighborhood {
         map: &w.terrain,
-        actors: &[w.players[&1].body.position],
+        actors: &[w.players[&1].character.body.position],
         vehicles: &others,
     };
     let step = drive::step(
@@ -119,12 +123,12 @@ fn sandbox_negative_corner_uses_footprint_and_deduplicates_without_sent_terrain(
     let v = w.frontier.fleet.get(cross).unwrap();
     assert_eq!(column_at(v.state.pose.position()), [-5, -1]);
     assert!(w.frontier.roster.is_none());
-    assert!(w.players[&1].sent_columns.is_empty());
+    assert!(w.players[&1].view.sent_columns.is_empty());
     let before = w.frontier_snapshot().unwrap();
     assert_eq!(ids(&scene(&w, 1)), [cross.get(), middle.get()]);
     assert_eq!(ids(&scene(&w, 2)), [cross.get(), outside.get()]);
     assert_eq!(w.frontier_snapshot().unwrap(), before);
-    assert!(w.players[&1].sent_columns.is_empty());
+    assert!(w.players[&1].view.sent_columns.is_empty());
     assert!(w.frontier.roster.is_none());
 }
 
@@ -138,11 +142,13 @@ fn falling_over_unknown_columns_and_both_world_edges() {
     let known = w.terrain.columns();
     for (x, id) in [(-limit, low), (limit - 0.5, high)] {
         put(&mut w, 1, [x, -0.5, 4.]);
-        w.players.get_mut(&1).unwrap().body.grounded = false;
+        w.players.get_mut(&1).unwrap().character.body.grounded = false;
         assert_eq!(ids(&scene(&w, 1)), [id.get()]);
     }
     put(&mut w, 1, [limit - 20., 7., 4.]);
-    assert!(!w.terrain.has_column(column_at(w.players[&1].body.position)));
+    assert!(!w
+        .terrain
+        .has_column(column_at(w.players[&1].character.body.position)));
     assert_eq!(ids(&scene(&w, 1)), [high.get()]);
     for pos in [
         [limit, 4., 0.],

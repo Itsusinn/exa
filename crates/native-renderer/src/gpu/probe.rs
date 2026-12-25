@@ -109,7 +109,7 @@ pub(crate) fn roaming(renderer: &mut Renderer, out: &Path) -> Result<super::Cont
         std::thread::sleep(Duration::from_millis(1));
     }
     let mut ground = crate::ground::Ground::default();
-    ground.update(&game.frame());
+    ground.update(&game.frame().render());
     ensure!(renderer.update_items(&ground, true, 0.)?.drop_writes == 1);
     ensure!(renderer.install_materials(&Maps::load()?)?);
     Ok(game)

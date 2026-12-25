@@ -141,7 +141,7 @@ fn replay_build() {
             let ready = result.unwrap();
             assert_eq!(ready.key, key);
             assert_eq!(ready.effective_stride, effective);
-            assert_eq!(ready.mesh.vertices.len(), vertices);
+            assert_eq!(ready.mesh.vertex_count(), vertices);
             rows.push((tick, effective, vertices, ns));
         }
     }

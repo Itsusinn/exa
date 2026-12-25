@@ -11,7 +11,7 @@ fn fleet_rejects_stale_revision_wrong_seat_and_late_obstacle_before_retiring() {
     tests::board(&mut w, id, 1);
     tests::lethal(&mut w);
     let before = w.frontier_snapshot().unwrap();
-    let inventory = w.players[&1].inventory.clone();
+    let inventory = w.players[&1].character.inventory.clone();
     for fault in ["Stale", "WrongDriver", "Blocked"] {
         let p = &w.players[&1];
         let mut plan = prepare(&w, 1, p).unwrap().unwrap();
@@ -23,7 +23,7 @@ fn fleet_rejects_stale_revision_wrong_seat_and_late_obstacle_before_retiring() {
         let err = retire(&mut w.frontier, &w.terrain, w.clock, p, Some(plan)).unwrap_err();
         assert!(err.to_string().contains(fault), "{err:#}");
         assert_eq!(w.players[&1].life_phase(), LifePhase::Fatal);
-        assert_eq!(w.players[&1].inventory, inventory);
+        assert_eq!(w.players[&1].character.inventory, inventory);
         assert_eq!(w.frontier_snapshot().unwrap(), before);
         assert_eq!(w.frontier.fleet.driven_by(1).unwrap().id, id);
         assert_eq!(w.frontier.fleet.get(id).unwrap().driver, Some(1));

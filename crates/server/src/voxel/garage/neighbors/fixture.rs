@@ -18,9 +18,9 @@ pub(super) fn world() -> (VoxelWorld, [mpsc::Receiver<ServerMessage>; 2]) {
         w.register_profile(id, [id as u8 + 6; 16], format!("driver-{id}"), tx)
             .unwrap();
         let p = w.players.get_mut(&id).unwrap();
-        p.body.position = if id == 1 { [37.5, 7., 33.5] } else { FAR };
-        p.yaw = 0.;
-        p.pitch = -0.4;
+        p.character.body.position = if id == 1 { [37.5, 7., 33.5] } else { FAR };
+        p.character.yaw = 0.;
+        p.character.pitch = -0.4;
         rx
     });
     (w, channels)
@@ -29,7 +29,7 @@ pub(super) fn world() -> (VoxelWorld, [mpsc::Receiver<ServerMessage>; 2]) {
 pub(super) fn request(w: &VoxelWorld, action: VehicleAction) -> VehicleRequest {
     VehicleRequest {
         player_id: 1,
-        generation: w.players[&1].life.generation,
+        generation: w.players[&1].character.life.generation,
         request_id: w.vehicle_result(1).map_or(1, |r| r.request_id + 1),
         yaw: 0.,
         pitch: -0.4,

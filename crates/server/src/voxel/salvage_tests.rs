@@ -95,7 +95,7 @@ fn cleared_keep() -> Result<VoxelWorld> {
         }
     }
     assert_eq!(hits, [30, 20, 10]);
-    assert!(w.players[&3].hp > 0);
+    assert!(w.players[&3].character.hp > 0);
     w.unregister_player(3);
     assert!(!w.npcs.all().iter().any(|npc| npc.actor.id == GUARD));
     sources(&w);
@@ -124,7 +124,12 @@ fn equip(w: &mut VoxelWorld, role: u8, slot: usize, id: &str, durability: u32) -
         }),
     };
     w.restored_instances.check(id, 1, item.instance)?;
-    let bag = &mut w.players.get_mut(&u32::from(role)).unwrap().inventory;
+    let bag = &mut w
+        .players
+        .get_mut(&u32::from(role))
+        .unwrap()
+        .character
+        .inventory;
     assert!(bag.slots[slot].replace(item).is_none());
     Ok(())
 }
@@ -142,7 +147,7 @@ fn salvage_start() -> Result<()> {
     for role in [1u8, 2] {
         let _rx = join(&mut w, role)?;
         let id = u32::from(role);
-        w.players.get_mut(&id).unwrap().body.position = FEET[id as usize - 1];
+        w.players.get_mut(&id).unwrap().character.body.position = FEET[id as usize - 1];
         equip(&mut w, role, 3, "exa:craft/stone_hammer", 40)?;
         if role == 1 {
             equip(&mut w, role, 4, "exa:craft/stone_knife", 24)?;
@@ -159,10 +164,13 @@ fn salvage_start() -> Result<()> {
         let _rx = join(&mut restored, role)?;
         let id = u32::from(role);
         let p = &restored.players[&id];
-        assert_eq!(p.body.position, FEET[id as usize - 1]);
-        assert_eq!(p.inventory.slots, w.players[&id].inventory.slots);
-        assert_eq!(p.progression, Progression::new(1).unwrap());
-        let initial = rows(&p.inventory);
+        assert_eq!(p.character.body.position, FEET[id as usize - 1]);
+        assert_eq!(
+            p.character.inventory.slots,
+            w.players[&id].character.inventory.slots
+        );
+        assert_eq!(p.character.progression, Progression::new(1).unwrap());
+        let initial = rows(&p.character.inventory);
         fs::write(
             dir.join(format!("initial-{role}.json")),
             serde_json::to_vec(&initial)?,
@@ -191,8 +199,12 @@ fn salvage_audit() -> Result<()> {
     for role in [1u8, 2] {
         let _rx = join(&mut w, role)?;
         let p = &w.players[&u32::from(role)];
-        assert!(p.life.died_at.is_none() && p.life.generation == 1 && p.hp > 0);
-        assert!(distance(p.body.position, FEET[usize::from(role - 1)]) < 0.1);
+        assert!(
+            p.character.life.died_at.is_none()
+                && p.character.life.generation == 1
+                && p.character.hp > 0
+        );
+        assert!(distance(p.character.body.position, FEET[usize::from(role - 1)]) < 0.1);
         let initial: Value =
             serde_json::from_slice(&fs::read(dir.join(format!("initial-{role}.json")))?)?;
         let mut expected = initial.as_array().unwrap().clone();
@@ -207,13 +219,13 @@ fn salvage_audit() -> Result<()> {
             5,
             json!([5, "exa:plank", if role == 1 { 6 } else { 2 }, "", 0]),
         );
-        let slots = rows(&p.inventory);
+        let slots = rows(&p.character.inventory);
         assert_eq!(slots, Value::Array(expected));
         let xp = [Skill::Carpentry, Skill::FirstAid, Skill::Mechanics]
-            .map(|s| p.progression.experience(s));
+            .map(|s| p.character.progression.experience(s));
         assert_eq!(xp, if role == 1 { [2, 2, 0] } else { [0, 0, 14] });
         assert_eq!(
-            p.progression.profession(),
+            p.character.progression.profession(),
             (role == 2).then_some(Profession::Mechanic)
         );
         for stage in ["settled", "reopened"] {

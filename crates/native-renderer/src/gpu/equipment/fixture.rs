@@ -1,10 +1,12 @@
 //! Only built for facility tests. Bypass input capture and use production projection and tickets.
 use super::*;
+use exa_client::session::Model;
 use exa_native_client::industry::{Preview, Route};
+use exa_native_client::Frame;
 
 impl Facility {
     pub(crate) fn test_frame(&mut self, frame: &Frame<'_>) -> Result<()> {
-        self.sync(frame, None)?;
+        self.sync(&frame.render(), None)?;
         Ok(())
     }
 
@@ -14,7 +16,7 @@ impl Facility {
         p: Option<Preview>,
         route: &Route<'_>,
     ) -> Result<()> {
-        if self.project(model, p, route)? {
+        if self.project(EquipmentView::new(model), p, route)? {
             self.revision.overlay = serial();
         }
         Ok(())

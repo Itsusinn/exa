@@ -357,12 +357,15 @@ fn ground_switches_layout_without_multiplying_meshes_or_moving_bags() {
                 instance: None,
             })
             .collect();
-        cache.update(&Frame {
-            world: w,
-            flow: Flow::World,
-            demo: true,
-            ..host.frame()
-        });
+        cache.update(
+            &Frame {
+                world: w,
+                flow: Flow::World,
+                demo: true,
+                ..host.frame()
+            }
+            .render(),
+        );
         assert_eq!(cache.len(), n);
         let world = one.world(position, 0.5);
         if n == 1 {

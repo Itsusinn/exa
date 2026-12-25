@@ -25,7 +25,7 @@ impl VoxelWorld {
         let fleet = &self.frontier.fleet;
         let car = fleet.driven_by(id).context("missing driver binding")?;
         let p = &self.players[&id];
-        let uuid = p.uuid.context("anonymous driver")?;
+        let uuid = p.profile.uuid.context("anonymous driver")?;
         ensure!(
             self.mode == GameMode::Survival
                 && car.driver == Some(id)
@@ -34,15 +34,15 @@ impl VoxelWorld {
                 && self
                     .players
                     .iter()
-                    .all(|(&other, q)| other == id || q.uuid != Some(uuid))
+                    .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
                 && p.life_phase() == LifePhase::Alive
-                && (1..=100).contains(&p.hp)
-                && p.death_cause.is_none(),
+                && (1..=100).contains(&p.character.hp)
+                && p.character.death_cause.is_none(),
             "invalid driver binding or profile"
         );
-        self.check_returning_profile(uuid, p.life)?;
+        self.check_returning_profile(uuid, p.character.life)?;
         ensure!(
-            p.body.position == car.state.pose.driver_feet()
+            p.character.body.position == car.state.pose.driver_feet()
                 && car
                     .assembly
                     .durability(VehicleSlot::Seat)
@@ -52,7 +52,12 @@ impl VoxelWorld {
 
         // No world or FIFO change between this peek and execute. Fetch fresh
         // neighbors here so lower player IDs have already moved this tick.
-        let input = p.inputs.inbox.front().map_or(idle, |&(_, input)| input);
+        let input = p
+            .connection
+            .inputs
+            .inbox
+            .front()
+            .map_or(idle, |&(_, input)| input);
         let local = self
             .vehicle_neighbors(car.state.pose.position(), id, Some(car.id))
             .map_err(anyhow::Error::msg)?;
@@ -104,12 +109,12 @@ impl VoxelWorld {
             self.survival_dirty |= step.impact.is_some_and(|hit| hit.damage > 0);
         }
         let feet = state.pose.driver_feet();
-        let moved = exa_simulation::distance(p.body.position, feet) > 0.001;
-        p.inputs.execute(idle, |input| {
-            p.yaw = input.yaw;
-            p.pitch = input.pitch;
-            p.flying = false;
-            p.body = Body {
+        let moved = exa_simulation::distance(p.character.body.position, feet) > 0.001;
+        p.connection.inputs.execute(idle, |input| {
+            p.character.yaw = input.yaw;
+            p.character.pitch = input.pitch;
+            p.actions.flying = false;
+            p.character.body = Body {
                 position: feet,
                 velocity: state
                     .pose

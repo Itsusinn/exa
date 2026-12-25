@@ -1,6 +1,7 @@
 use super::*;
-use exa_protocol::{
-    Equipment, EquipmentKind, PLANK, ROAD_LANDING, ROAD_STEP, STONE, WATER, WORLD_LIMIT,
+use exa_model::{
+    block::{PLANK, ROAD_LANDING, ROAD_STEP, STONE, WATER},
+    Equipment, EquipmentKind, WORLD_LIMIT,
 };
 use std::f32::consts::{FRAC_PI_4, PI};
 

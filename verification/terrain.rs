@@ -8,7 +8,7 @@ pub mod block;
 #[path = "../crates/model/src/bounds.rs"]
 pub mod bounds;
 pub use bounds::*;
-#[path = "../crates/protocol/src/voxel/column.rs"]
+#[path = "../crates/model/src/column.rs"]
 pub mod column;
 pub use column::*;
 #[path = "../crates/simulation/src/grid/coordinates.rs"]

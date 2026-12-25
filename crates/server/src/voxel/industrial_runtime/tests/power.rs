@@ -302,7 +302,7 @@ fn old_entry_points_bad_readings_and_worker_errors_cannot_grant_work_or_bill() {
 fn player_pump_switch_invalidates_pending_work_and_control_revision_survives_billing() {
     let (mut w, _rx, mut rt) = wired(500_000);
     let switch = |w: &mut VoxelWorld, enabled| {
-        w.players.get_mut(&1).unwrap().body.position = [29.5, 7., 43.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [29.5, 7., 43.5];
         w.tick += 6;
         w.equipment_command(
             1,

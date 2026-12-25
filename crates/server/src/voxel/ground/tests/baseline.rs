@@ -118,7 +118,7 @@ fn bypassing_the_tick_limit_rejects_the_frame_without_truncating_ownership() {
         w.pickup_item(1, 0);
     }
     assert_eq!(w.ground_removed, ids);
-    assert_eq!(w.players[&1].inventory.revision, 17);
+    assert_eq!(w.players[&1].character.inventory.revision, 17);
     assert_eq!(w.items.len(), INLINE_LIMIT + 1);
     assert_eq!(w.ground_frame(1, Some(prev)), Err(Error::Removals));
     assert_eq!(w.ground_frame(1, None), Err(Error::Removals));
@@ -146,7 +146,7 @@ fn exhausted_tick_retains_last_committed_removal_and_empty_inline() {
 fn v29_reload_pages_the_restored_order_without_a_previous_record() {
     let mut w = world(INLINE_LIMIT + 2);
     let mut rx = login(&mut w, 1, 8);
-    w.items[0].position = w.players[&1].body.position;
+    w.items[0].position = w.players[&1].character.body.position;
     tool(&mut w.items[1], 99);
     w.input(1, 1, pick()).unwrap();
     step(&mut w);

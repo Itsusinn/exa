@@ -42,7 +42,9 @@ impl super::VoxelWorld {
             && !self.restored_instances.contains(&uuid)
             && !pending_tool(generated, uuid)
             && !self.players.iter().any(|(&id, player)| {
-                id == network_id || player.uuid == Some(uuid) || overlaps(player.body.position)
+                id == network_id
+                    || player.profile.uuid == Some(uuid)
+                    || overlaps(player.character.body.position)
             })
             && !self
                 .npcs

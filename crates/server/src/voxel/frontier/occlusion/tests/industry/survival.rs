@@ -36,8 +36,8 @@ fn room(w: &mut VoxelWorld) -> Facts {
 
 fn move_off_ray(w: &mut VoxelWorld, f: Facts) {
     let id = f.identity.network_id;
-    let viewer = w.players[&1].body.position;
-    w.players.get_mut(&1).unwrap().body.position = FEET;
+    let viewer = w.players[&1].character.body.position;
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
     for _ in 0..150 {
         w.advance_calendar().unwrap();
         let local = Local {
@@ -51,7 +51,7 @@ fn move_off_ray(w: &mut VoxelWorld, f: Facts) {
         let now = roster.patrol(id).unwrap().facts();
         if !now.outbound {
             assert_eq!(now.position.map(|x| x.floor() as i32), f.end);
-            w.players.get_mut(&1).unwrap().body.position = viewer;
+            w.players.get_mut(&1).unwrap().character.body.position = viewer;
             return;
         }
     }
@@ -70,11 +70,11 @@ fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
     origin[side] += 1;
     viewer[side] -= 1.25;
     assert_eq!(w.terrain.get(origin), AIR);
-    w.players.get_mut(&1).unwrap().body.position = viewer;
+    w.players.get_mut(&1).unwrap().character.body.position = viewer;
     seed(&mut w, EquipmentKind::Generator, origin);
     hold(&mut w, "exa:wood", 2);
     let (yaw, pitch) = sight(&w, 1, origin.map(|x| x as f32 + 0.5));
-    let generation = w.players[&1].life.generation;
+    let generation = w.players[&1].character.life.generation;
     let load = |request_id| {
         EquipmentCommand::Utility(UtilityRequest {
             player_id: 1,
@@ -92,29 +92,29 @@ fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
     };
     w.take_survival_dirty();
     no_commit(&mut w, |w| w.equipment_command(1, load(1)));
-    let denied = w.players[&1].utility_reply.clone().unwrap();
+    let denied = w.players[&1].actions.utility_reply.clone().unwrap();
     assert_eq!(denied.request_id, 1);
     assert!(!denied.success);
     assert!(denied.message == HIDDEN, "Wrong obstruction response");
     move_off_ray(&mut w, f);
     no_commit(&mut w, |w| w.equipment_command(1, load(1)));
-    assert_eq!(w.players[&1].utility_reply.as_ref(), Some(&denied));
+    assert_eq!(w.players[&1].actions.utility_reply.as_ref(), Some(&denied));
     let roster = w.frontier.roster.take().unwrap();
     no_commit(&mut w, |w| w.equipment_command(1, load(2)));
-    let missing = w.players[&1].utility_reply.clone().unwrap();
+    let missing = w.players[&1].actions.utility_reply.clone().unwrap();
     assert_eq!(missing.request_id, 2);
     assert!(!missing.success);
     assert!(missing.message == HIDDEN, "Wrong obstruction response");
     w.frontier.roster = Some(roster);
     w.take_survival_dirty();
     no_commit(&mut w, |w| w.equipment_command(1, load(2)));
-    assert_eq!(w.players[&1].utility_reply.as_ref(), Some(&missing));
+    assert_eq!(w.players[&1].actions.utility_reply.as_ref(), Some(&missing));
     accept(&mut w, load(3));
-    let reply = w.players[&1].utility_reply.clone().unwrap();
+    let reply = w.players[&1].actions.utility_reply.clone().unwrap();
     assert!(reply.success);
     assert_eq!(reply.request_id, 3);
     assert!(w.take_survival_dirty());
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     assert_eq!(bag.revision, 1);
     assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 1);
     let fuel = exa_model::utility::fuel_millijoules("exa:wood").unwrap();
@@ -127,5 +127,5 @@ fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
     assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
     w.tick += 6;
     no_commit(&mut w, |w| w.equipment_command(1, load(3)));
-    assert_eq!(w.players[&1].utility_reply.as_ref(), Some(&reply));
+    assert_eq!(w.players[&1].actions.utility_reply.as_ref(), Some(&reply));
 }

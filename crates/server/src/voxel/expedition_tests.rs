@@ -15,7 +15,7 @@ fn hex(instance: ItemInstance) -> String {
 }
 
 fn starter(p: &Player) -> ItemInstance {
-    let item = p.inventory.slots[0].as_ref().unwrap();
+    let item = p.character.inventory.slots[0].as_ref().unwrap();
     assert_eq!(item.item_id, CROWBAR);
     assert_eq!(item.quantity, 1);
     let tool = item.instance.unwrap();
@@ -63,7 +63,7 @@ fn clear_warehouse(world: &mut VoxelWorld) -> Result<()> {
         if hits.last() != Some(&actor.hp) {
             hits.push(actor.hp);
         }
-        let [x, _, z] = world.players[&visitor].body.position;
+        let [x, _, z] = world.players[&visitor].character.body.position;
         world.input_for_life(
             visitor,
             1,
@@ -83,7 +83,7 @@ fn clear_warehouse(world: &mut VoxelWorld) -> Result<()> {
         }
     }
     assert_eq!(hits, [30, 20, 10]);
-    assert!(world.players[&visitor].hp > 0);
+    assert!(world.players[&visitor].character.hp > 0);
     world.unregister_player(visitor);
     assert_eq!(world.npcs.len() + 1, before);
     assert!(!world
@@ -103,7 +103,7 @@ fn warehouse_fight_precedes_dehydration_fixture() -> Result<()> {
     let (mut world, mut receivers) = checkpoint(dir.path())?;
     assert_eq!(world.saved_players.len(), 2);
     let stock = world.containers.clone();
-    let kits = ROLES.map(|id| world.players[&u32::from(id)].inventory.clone());
+    let kits = ROLES.map(|id| world.players[&u32::from(id)].character.inventory.clone());
     let start = world.tick;
     let grace = u64::from(world.needs_view(&world.players[&1]).damage_in) * TICKS_PER_SECOND;
     assert_eq!(grace, 60 * TICKS_PER_SECOND);
@@ -123,14 +123,14 @@ fn warehouse_fight_precedes_dehydration_fixture() -> Result<()> {
         for ((role, rx), kit) in ROLES.into_iter().zip(&mut receivers).zip(&kits) {
             let id = u32::from(role);
             let p = &world.players[&id];
-            assert_eq!(p.uuid, Some([role; 16]));
+            assert_eq!(p.profile.uuid, Some([role; 16]));
             let mut snapshots = 0;
             while let Ok(message) = rx.try_recv() {
                 if let ServerMessage::World3d(world_frame) = message {
                     let snapshot = world_frame.snapshot;
                     snapshots += 1;
-                    assert_eq!(snapshot.hp, p.hp);
-                    assert_eq!(snapshot.inventory, p.inventory);
+                    assert_eq!(snapshot.hp, p.character.hp);
+                    assert_eq!(snapshot.inventory, p.character.inventory);
                     assert_eq!(snapshot.survival, world.survival_view(p));
                 }
             }
@@ -138,32 +138,32 @@ fn warehouse_fight_precedes_dehydration_fixture() -> Result<()> {
             let needs = world.needs_view(p);
             assert_eq!(needs.water, 0);
             assert!(needs.food > 0);
-            assert_eq!(p.life.generation, 1);
+            assert_eq!(p.character.life.generation, 1);
             if elapsed < grace {
                 assert_eq!(p.life_phase(), LifePhase::Alive);
-                assert_eq!(p.death_cause, None);
-                assert_eq!(p.hp, 2, "id={id} tick={elapsed}");
-                assert_eq!(&p.inventory, kit);
+                assert_eq!(p.character.death_cause, None);
+                assert_eq!(p.character.hp, 2, "id={id} tick={elapsed}");
+                assert_eq!(&p.character.inventory, kit);
                 assert_eq!(
                     u64::from(needs.damage_in),
                     (grace - elapsed).div_ceil(TICKS_PER_SECOND)
                 );
             } else {
                 assert!(world.awaiting_successor(id));
-                assert_eq!(p.life.died_at, Some(world.clock));
-                assert_eq!(p.death_cause, Some(DeathCause::Dehydration));
-                assert_eq!(p.hp, 0);
-                assert!(p.inventory.slots.iter().all(Option::is_none));
+                assert_eq!(p.character.life.died_at, Some(world.clock));
+                assert_eq!(p.character.death_cause, Some(DeathCause::Dehydration));
+                assert_eq!(p.character.hp, 0);
+                assert!(p.character.inventory.slots.iter().all(Option::is_none));
                 let drops = world.survival_view(p).unwrap().remains;
                 assert_eq!(drops.len(), ROLES.len());
                 let own = drops
                     .iter()
-                    .find(|bag| bag.position == p.body.position)
+                    .find(|bag| bag.position == p.character.body.position)
                     .unwrap();
                 assert_eq!(usize::from(own.stacks), kit.slots.iter().flatten().count());
             }
             if elapsed >= grace - 1 {
-                println!("elapsed={elapsed} tick={} online={} id={id} hp={} phase={:?} cause={:?} damage_in={}s",world.tick,world.player_count(),p.hp,p.life_phase(),p.death_cause,needs.damage_in);
+                println!("elapsed={elapsed} tick={} online={} id={id} hp={} phase={:?} cause={:?} damage_in={}s",world.tick,world.player_count(),p.character.hp,p.life_phase(),p.character.death_cause,needs.damage_in);
             }
         }
     }
@@ -199,12 +199,12 @@ fn checkpoint_for(
         let id = u32::from(role);
         world.register_profile(id, uuid, format!("Expedition{role}"), tx.clone())?;
         let player = world.players.get_mut(&id).unwrap();
-        player.body.position = feet;
+        player.character.body.position = feet;
         // Both have a full starter kit, zero water and the whole grace period.
         // Whichever client loses the race drinks once. No timed server hooks.
-        player.hp = 2;
+        player.character.hp = 2;
         for _ in 0..90_000 {
-            assert_eq!(player.needs.tick(true), 0);
+            assert_eq!(player.character.needs.tick(true), 0);
         }
     }
     world.save(&path)?;
@@ -227,9 +227,9 @@ fn checkpoint_for(
             tx.clone(),
         )?;
         let p = &world.players[&id];
-        assert_eq!(p.body.position, feet);
+        assert_eq!(p.character.body.position, feet);
         assert_eq!(world.needs_view(p).damage_in, 60);
-        assert_eq!(p.hp, 2);
+        assert_eq!(p.character.hp, 2);
         starters.push(hex(starter(p)));
         let dx = TOOLBOX[0] as f32 + 0.5 - feet[0];
         let dz = TOOLBOX[2] as f32 + 0.5 - feet[2];
@@ -298,7 +298,7 @@ fn audit_saved(
         let player = &saved.players[&id];
         let view = saved.survival_view(player).unwrap();
         assert!(view.remains.is_empty() && view.life.died_at.is_none());
-        let mut expected = initial.players[&id].inventory.clone();
+        let mut expected = initial.players[&id].character.inventory.clone();
         if view.life.generation == 2 {
             successors += 1;
             let fresh = starter(player);
@@ -309,19 +309,20 @@ fn audit_saved(
             expected.slots[0].as_mut().unwrap().instance = Some(fresh);
         } else {
             assert_eq!(view.life.generation, 1);
-            assert!(distance(player.body.position, FEET[usize::from(role - 1)]) < 0.1);
+            assert!(distance(player.character.body.position, FEET[usize::from(role - 1)]) < 0.1);
             // One water consumed, then the other player's five stacks recovered.
             for (slot, count) in [(1, 4), (2, 3), (8, 4)] {
                 expected.slots[slot].as_mut().unwrap().quantity = count;
             }
-            expected.slots[3] = initial.players[&(3 - id)].inventory.slots[0].clone();
+            expected.slots[3] = initial.players[&(3 - id)].character.inventory.slots[0].clone();
             expected.slots[4] = Some(loot.clone());
         }
         assert!(
-            player.inventory.slots == expected.slots,
+            player.character.inventory.slots == expected.slots,
             "Inventory mismatch for role {role}"
         );
-        let actual = json!({"generation": view.life.generation, "slots": rows(&player.inventory)});
+        let actual =
+            json!({"generation": view.life.generation, "slots": rows(&player.character.inventory)});
         for stage in stages {
             let report = dir.join(format!("{stage}-{role}.json"));
             let client: Value = serde_json::from_slice(&fs::read(&report)?)?;

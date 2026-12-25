@@ -71,15 +71,15 @@ fn exact_v26_preserves_lives_worn_tools_remains_and_all_backups() {
     w.new_character(1, 1);
     let p = w.players.get_mut(&1).unwrap();
     p.hurt(injury::Damage::Enemy(GameMode::Survival));
-    p.inventory.slots[0]
+    p.character.inventory.slots[0]
         .as_mut()
         .unwrap()
         .instance
         .as_mut()
         .unwrap()
         .durability = 13;
-    p.inventory.slots[1] = None;
-    let old_inventory = p.inventory.clone();
+    p.character.inventory.slots[1] = None;
+    let old_inventory = p.character.inventory.clone();
     w.tick();
     die(&mut w, 2);
     w.unregister_player(1);
@@ -105,10 +105,16 @@ fn exact_v26_preserves_lives_worn_tools_remains_and_all_backups() {
     assert_eq!(loaded.mode, GameMode::Survival);
     login(&mut loaded, 3, 1);
     login(&mut loaded, 4, 2);
-    assert_eq!(loaded.players[&3].inventory, old_inventory);
-    assert_eq!(loaded.players[&3].progression, Progression::new(2).unwrap());
+    assert_eq!(loaded.players[&3].character.inventory, old_inventory);
+    assert_eq!(
+        loaded.players[&3].character.progression,
+        Progression::new(2).unwrap()
+    );
     assert!(loaded.awaiting_successor(4));
-    assert_eq!(loaded.players[&4].progression, Progression::new(1).unwrap());
+    assert_eq!(
+        loaded.players[&4].character.progression,
+        Progression::new(1).unwrap()
+    );
     assert_eq!(loaded.survival.last_id, 2);
     loaded.checkpoint().unwrap();
     assert_eq!(manifest(&path).version, regions::WORLD_VERSION);
@@ -126,7 +132,7 @@ fn exact_v26_preserves_lives_worn_tools_remains_and_all_backups() {
         rmp_serde::to_vec(&w.captured_survival()).unwrap()
     );
     login(&mut reopened, 5, 1);
-    assert_eq!(reopened.players[&5].inventory, old_inventory);
+    assert_eq!(reopened.players[&5].character.inventory, old_inventory);
 }
 
 #[test]
@@ -152,30 +158,34 @@ fn online_and_offline_progression_resets_only_on_successful_succession() {
     let path = dir.path().join("world.bin");
     let (mut w, _rx) = fixture();
     let p = w.players.get_mut(&1).unwrap();
-    let starter = p.inventory.clone();
-    assert!(p.progression.select_profession(Profession::Carpenter));
-    assert!(p.progression.practice(Skill::FirstAid, 8));
-    assert!(p.progression.practice(Skill::Mechanics, 7));
-    let alice = p.progression.clone();
-    assert!(!p.progression.select_profession(Profession::Medic));
-    assert_eq!(p.inventory, starter);
+    let starter = p.character.inventory.clone();
+    assert!(p
+        .character
+        .progression
+        .select_profession(Profession::Carpenter));
+    assert!(p.character.progression.practice(Skill::FirstAid, 8));
+    assert!(p.character.progression.practice(Skill::Mechanics, 7));
+    let alice = p.character.progression.clone();
+    assert!(!p.character.progression.select_profession(Profession::Medic));
+    assert_eq!(p.character.inventory, starter);
     let p = w.players.get_mut(&2).unwrap();
-    assert!(p.progression.select_profession(Profession::Medic));
-    assert!(p.progression.practice(Skill::Carpentry, 4));
-    let bob = p.progression.clone();
+    assert!(p.character.progression.select_profession(Profession::Medic));
+    assert!(p.character.progression.practice(Skill::Carpentry, 4));
+    let bob = p.character.progression.clone();
     w.unregister_player(2);
     login(&mut w, 3, 2);
-    assert_eq!(w.players[&3].progression, bob);
+    assert_eq!(w.players[&3].character.progression, bob);
     w.unregister_player(3);
     w.save(&path).unwrap();
     let mut w = VoxelWorld::load(&path).unwrap();
     login(&mut w, 4, 1);
-    assert_eq!(w.players[&4].progression, alice);
-    assert_eq!(w.players[&4].inventory, starter);
+    assert_eq!(w.players[&4].character.progression, alice);
+    assert_eq!(w.players[&4].character.inventory, starter);
     assert!(!w
         .players
         .get_mut(&4)
         .unwrap()
+        .character
         .progression
         .select_profession(Profession::Mechanic));
     die(&mut w, 4);
@@ -189,20 +199,23 @@ fn online_and_offline_progression_resets_only_on_successful_succession() {
     w.spawn_sites = sites;
     w.new_character(5, 2);
     assert!(w.awaiting_successor(5));
-    assert_eq!(w.players[&5].progression, alice);
-    assert!(w.players[&5].inventory.is_empty());
+    assert_eq!(w.players[&5].character.progression, alice);
+    assert!(w.players[&5].character.inventory.is_empty());
     w.new_character(5, 1);
     let p = w.players.get_mut(&5).unwrap();
-    assert_eq!(p.progression, Progression::new(2).unwrap());
-    let next = p.inventory.clone();
+    assert_eq!(p.character.progression, Progression::new(2).unwrap());
+    let next = p.character.inventory.clone();
     assert_eq!(next.len(), 4);
     assert_ne!(next, starter);
-    assert!(p.progression.select_profession(Profession::Mechanic));
-    let second = p.progression.clone();
+    assert!(p
+        .character
+        .progression
+        .select_profession(Profession::Mechanic));
+    let second = p.character.progression.clone();
     w.new_character(5, 1);
-    assert_eq!(w.players[&5].inventory, next);
-    assert_eq!(w.players[&5].progression, second);
-    assert_eq!(w.players[&6].progression, bob);
+    assert_eq!(w.players[&5].character.inventory, next);
+    assert_eq!(w.players[&5].character.progression, second);
+    assert_eq!(w.players[&6].character.progression, bob);
     w.save(&path).unwrap();
     let reopened = VoxelWorld::load(&path).unwrap();
     let records = reopened.survival.progression.unwrap();
@@ -232,7 +245,10 @@ fn empty_survival_requires_a_map_and_sandbox_rejects_survival() {
     assert_eq!(rmp_serde::to_vec(a).unwrap()[0], 0x9a);
     let mut loaded = VoxelWorld::load(&path).unwrap();
     login(&mut loaded, 1, 1);
-    assert_eq!(loaded.players[&1].progression, Progression::new(1).unwrap());
+    assert_eq!(
+        loaded.players[&1].character.progression,
+        Progression::new(1).unwrap()
+    );
     save.survival.as_mut().unwrap().progression = None;
     rejected(&path, &encode(&save));
 
@@ -255,10 +271,10 @@ fn bad_progression_never_loads_or_replaces_committed_facts() {
     w.unregister_player(2);
     w.save(&path).unwrap();
     let original = fs::read(&path).unwrap();
-    w.players.get_mut(&1).unwrap().progression = Progression::new(2).unwrap();
+    w.players.get_mut(&1).unwrap().character.progression = Progression::new(2).unwrap();
     assert!(w.save(&path).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
-    w.players.get_mut(&1).unwrap().progression = Progression::new(1).unwrap();
+    w.players.get_mut(&1).unwrap().character.progression = Progression::new(1).unwrap();
     w.survival.progression.as_mut().unwrap().clear();
     assert!(w.save(&path).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -342,14 +358,14 @@ fn craft_items_roundtrip_in_v27_but_fail_in_every_v26_owner() {
         };
         let chest = [26, 7, 30];
         match owner {
-            0 => w.players.get_mut(&1).unwrap().inventory.slots[3] = Some(item.clone()),
+            0 => w.players.get_mut(&1).unwrap().character.inventory.slots[3] = Some(item.clone()),
             1 => w.containers.get_mut(&chest).unwrap().items = vec![item.clone()],
             2 => {
                 w.items[0].item_id = id.into();
                 w.items[0].instance = item.instance;
             }
             _ => {
-                w.players.get_mut(&2).unwrap().inventory.slots[3] = Some(item.clone());
+                w.players.get_mut(&2).unwrap().character.inventory.slots[3] = Some(item.clone());
                 die(&mut w, 2);
             }
         }
@@ -361,7 +377,10 @@ fn craft_items_roundtrip_in_v27_but_fail_in_every_v26_owner() {
         fs::write(&path, encode(&save)).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();
         login(&mut loaded, 3, 1);
-        assert_eq!(loaded.players[&3].inventory, w.players[&1].inventory);
+        assert_eq!(
+            loaded.players[&3].character.inventory,
+            w.players[&1].character.inventory
+        );
         assert_eq!(loaded.containers, w.containers);
         assert_eq!(loaded.items, w.items);
         assert_eq!(

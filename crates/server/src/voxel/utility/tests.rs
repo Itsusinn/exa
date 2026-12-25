@@ -20,8 +20,8 @@ fn login(w: &mut VoxelWorld, player: u32, profile: u8) -> Receiver {
     w.register_profile(player, [profile; 16], format!("P{player}"), tx)
         .unwrap();
     let p = w.players.get_mut(&player).unwrap();
-    p.body.position = POSITION;
-    p.body.grounded = true;
+    p.character.body.position = POSITION;
+    p.character.body.grounded = true;
     rx
 }
 
@@ -40,8 +40,8 @@ fn world(kind: EquipmentKind) -> (VoxelWorld, Receiver) {
     w.items.clear();
     let rx = login(&mut w, 1, 1);
     let p = w.players.get_mut(&1).unwrap();
-    p.inventory = PlayerInventory::default();
-    p.inventory.slots[11] = stack("exa:wood", 2);
+    p.character.inventory = PlayerInventory::default();
+    p.character.inventory.slots[11] = stack("exa:wood", 2);
     let mut d = device(1, kind, [30, 20, 30]);
     d.utility = kind.initial_utility();
     d.revision = 3;
@@ -55,8 +55,12 @@ fn request(w: &VoxelWorld, player: u32, action: UtilityAction) -> UtilityRequest
     let p = &w.players[&player];
     UtilityRequest {
         player_id: player,
-        generation: p.life.generation,
-        request_id: p.utility_reply.as_ref().map_or(1, |r| r.request_id + 1),
+        generation: p.character.life.generation,
+        request_id: p
+            .actions
+            .utility_reply
+            .as_ref()
+            .map_or(1, |r| r.request_id + 1),
         id: 1,
         revision: w.terrain.equipment[&1].revision,
         yaw: 0.,
@@ -67,13 +71,13 @@ fn request(w: &VoxelWorld, player: u32, action: UtilityAction) -> UtilityRequest
 
 fn send(w: &mut VoxelWorld, r: UtilityRequest, success: bool) -> UtilityResult {
     let before = facts(w, r.player_id);
-    let container_error = w.players[&r.player_id].container_error.clone();
+    let container_error = w.players[&r.player_id].actions.container_error.clone();
     w.take_survival_dirty();
     w.equipment_command(r.player_id, EquipmentCommand::Utility(r));
     assert_eq!(w.take_survival_dirty(), success);
     let p = &w.players[&r.player_id];
     assert!(
-        p.container_error == container_error,
+        p.actions.container_error == container_error,
         "Wrong container feedback"
     );
     let reply = w.survival_view(p).unwrap().utility.unwrap();
@@ -84,7 +88,7 @@ fn send(w: &mut VoxelWorld, r: UtilityRequest, success: bool) -> UtilityResult {
     if success {
         assert_eq!(w.industry_revision, before.2 + 1);
         assert_eq!(w.terrain.equipment[&r.id].revision, w.industry_revision);
-        assert_eq!(p.edit_after, w.tick + 6);
+        assert_eq!(p.actions.edit_after, w.tick + 6);
         assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
     } else {
         assert_eq!(facts(w, r.player_id), before);
@@ -98,11 +102,11 @@ fn facts(
 ) -> (PlayerInventory, Vec<Equipment>, u64, ExchangeLedger, u64) {
     let p = &w.players[&player];
     (
-        p.inventory.clone(),
+        p.character.inventory.clone(),
         w.terrain.equipment.values().cloned().collect(),
         w.industry_revision,
         w.industry_ledger.clone(),
-        p.edit_after,
+        p.actions.edit_after,
     )
 }
 
@@ -139,7 +143,7 @@ fn remove(w: &mut VoxelWorld) {
             revision: r.revision,
             yaw: r.yaw,
             pitch: r.pitch,
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
         },
     );
 }
@@ -158,7 +162,7 @@ fn switches_are_independent_of_resources_and_invalidate_old_results() {
             thermal: None,
         });
         let revision = w.industry_revision;
-        let bag = w.players[&1].inventory.clone();
+        let bag = w.players[&1].character.inventory.clone();
         assert!(
             act(&mut w, ON, true).message.contains("开关"),
             "Missing switch restriction"
@@ -176,7 +180,7 @@ fn switches_are_independent_of_resources_and_invalidate_old_results() {
         act(&mut w, ON, false);
         act(&mut w, off, true);
         assert!(!w.terrain.equipment[&1].enabled);
-        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].character.inventory, bag);
     }
     for kind in [Cable, Tank, EquipmentKind::Pump, EquipmentKind::Valve] {
         let (mut w, _rx) = world(kind);
@@ -215,8 +219,11 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
     act(&mut w, ON, true);
     w.tick += 6;
     act(&mut w, LOAD, true);
-    assert_eq!(w.players[&1].inventory.slots[11], stack("exa:wood", 1));
-    assert_eq!(w.players[&1].inventory.revision, 1);
+    assert_eq!(
+        w.players[&1].character.inventory.slots[11],
+        stack("exa:wood", 1)
+    );
+    assert_eq!(w.players[&1].character.inventory.revision, 1);
     assert_eq!(w.terrain.equipment[&1].utility, Some(Fuel(mj)));
     assert_eq!(
         w.industry_ledger.utility.fuel_loaded_mj,
@@ -232,7 +239,7 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
     w.tick += 6;
     remove(&mut w);
     assert!(
-        w.players[&1].container_error.contains("物料"),
+        w.players[&1].actions.container_error.contains("物料"),
         "Missing material warning on fuel load"
     );
     act(
@@ -242,9 +249,9 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
         },
         false,
     );
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     act(&mut w, discard, true);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(
         w.industry_ledger.utility.fuel_discarded_mj,
         GENERATOR_CAPACITY_MILLIJOULES + mj
@@ -257,7 +264,7 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
 #[test]
 fn collect_uses_current_production_and_requires_full_batch_space() {
     let (mut w, _rx) = world(WaterPurifier);
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     bag.slots.fill(stack("exa:stone", 1));
     bag.slots[35] = stack(DRINK, 61);
     produce(&mut w, 4);
@@ -273,14 +280,14 @@ fn collect_uses_current_production_and_requires_full_batch_space() {
     );
     remove(&mut w);
     assert!(
-        w.players[&1].container_error.contains("物料"),
+        w.players[&1].actions.container_error.contains("物料"),
         "Missing material warning on collection"
     );
-    w.players.get_mut(&1).unwrap().inventory.slots[2] = None;
+    w.players.get_mut(&1).unwrap().character.inventory.slots[2] = None;
     let r = request(&w, 1, collect(64));
     produce(&mut w, 64);
     send(&mut w, r, true);
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     assert_eq!(bag.slots[35], stack(DRINK, 64));
     assert_eq!(bag.slots[2], stack(DRINK, 61));
     assert_eq!(bag.revision, 1);
@@ -292,7 +299,7 @@ fn collect_uses_current_production_and_requires_full_batch_space() {
 fn two_profiles_race_one_revision_with_private_sticky_receipts() {
     let (mut w, _rx) = world(WaterPurifier);
     let _peer = login(&mut w, 2, 2);
-    w.players.get_mut(&2).unwrap().inventory = PlayerInventory::default();
+    w.players.get_mut(&2).unwrap().character.inventory = PlayerInventory::default();
     produce(&mut w, 10);
     let a = request(&w, 1, collect(3));
     let b = request(&w, 2, collect(4));
@@ -317,13 +324,21 @@ fn two_profiles_race_one_revision_with_private_sticky_receipts() {
     let retry = request(&w, 2, collect(4));
     send(&mut w, retry, true);
     assert_eq!(w.industry_ledger.utility.collected, 7);
-    assert_eq!(w.players[&2].inventory.slots[0], stack(DRINK, 4));
+    assert_eq!(w.players[&2].character.inventory.slots[0], stack(DRINK, 4));
     w.tick += 6;
     let mut older = request(&w, 2, ON);
     older.request_id = 1;
     w.equipment_command(2, EquipmentCommand::Utility(older));
     assert!(!w.terrain.equipment[&1].enabled);
-    assert_eq!(w.players[&2].utility_reply.as_ref().unwrap().request_id, 2);
+    assert_eq!(
+        w.players[&2]
+            .actions
+            .utility_reply
+            .as_ref()
+            .unwrap()
+            .request_id,
+        2
+    );
 }
 
 mod rejection;

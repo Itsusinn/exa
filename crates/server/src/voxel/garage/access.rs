@@ -13,7 +13,13 @@ impl VoxelWorld {
         request: &VehicleRequest,
     ) -> Outcome<(Intent, Vec<[f32; 3]>)> {
         let id = request.player_id;
-        let feet = self.players.get(&id).ok_or(UNAVAILABLE)?.body.position;
+        let feet = self
+            .players
+            .get(&id)
+            .ok_or(UNAVAILABLE)?
+            .character
+            .body
+            .position;
         let fleet = &self.frontier.fleet;
         let target = match request.action {
             VehicleAction::Inspect { id } => Some(key(id)?),
@@ -34,13 +40,15 @@ impl VoxelWorld {
 
         let mut neighbors = self.vehicle_neighbors(feet, id, target)?;
         let near = neighbors.view(&self.terrain);
-        let intent = near.resolve_vehicle(feet, request, current).map_err(|_| {
-            if target.is_some() {
-                UNAVAILABLE
-            } else {
-                "放置点不可见、地面不符或空间不足。"
-            }
-        })?;
+        let intent = near
+            .resolve_vehicle(feet, &request.interaction().ok_or(UNAVAILABLE)?, current)
+            .map_err(|_| {
+                if target.is_some() {
+                    UNAVAILABLE
+                } else {
+                    "放置点不可见、地面不符或空间不足。"
+                }
+            })?;
 
         // The operator is excluded from their own ray, but still occupies
         // space. Fleet::replace checks the full footprint with these actors,

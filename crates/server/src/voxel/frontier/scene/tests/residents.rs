@@ -58,7 +58,7 @@ fn generated_factions_share_a_square_view_without_exploration_or_private_facts()
     let before = w.frontier_snapshot().unwrap();
     let tick = (w.tick, w.clock, w.survival_dirty);
     let columns = w.terrain.columns();
-    let inventory = w.players[&1].inventory.clone();
+    let inventory = w.players[&1].character.inventory.clone();
     let first = scene(&w, 1);
     let second = scene(&w, 2);
     let keys: Vec<_> = first
@@ -82,8 +82,8 @@ fn generated_factions_share_a_square_view_without_exploration_or_private_facts()
     assert_eq!(w.terrain.columns(), columns);
     assert_eq!(w.frontier_snapshot().unwrap(), before);
     assert_eq!((w.tick, w.clock, w.survival_dirty), tick);
-    assert_eq!(w.players[&1].inventory, inventory);
-    assert!(w.players.values().all(|p| p.sent_columns.is_empty()));
+    assert_eq!(w.players[&1].character.inventory, inventory);
+    assert!(w.players.values().all(|p| p.view.sent_columns.is_empty()));
     assert!(peer.is_empty() && other.is_empty());
 
     let owner = Character::new([1; 16], 1).unwrap();

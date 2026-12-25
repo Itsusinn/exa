@@ -25,8 +25,8 @@ fn world() -> (VoxelWorld, Peer) {
     w.npcs.clear();
     let peer = login(&mut w, 1);
     let p = w.players.get_mut(&1).unwrap();
-    p.body.grounded = true;
-    p.inventory.slots[9] = Some(InventoryEntry {
+    p.character.body.grounded = true;
+    p.character.inventory.slots[9] = Some(InventoryEntry {
         item_id: "exa:wood".into(),
         quantity: 1,
         instance: None,
@@ -48,7 +48,11 @@ fn change(w: &mut VoxelWorld, id: VehicleId, change: Change) {
 
 fn board(w: &mut VoxelWorld, moving: bool) {
     let pose = VehiclePose::new(PARK, 0.).unwrap();
-    let actors: Vec<_> = w.players.values().map(|p| p.body.position).collect();
+    let actors: Vec<_> = w
+        .players
+        .values()
+        .map(|p| p.character.body.position)
+        .collect();
     let id = w.frontier.fleet.create(pose, &w.terrain, &actors).unwrap();
     let row = w.frontier.fleet.get(id).unwrap();
     let mut assembly = row.assembly;
@@ -59,7 +63,7 @@ fn board(w: &mut VoxelWorld, moving: bool) {
     }
     change(w, id, Change::Service(assembly));
     change(w, id, Change::Board(1));
-    w.players.get_mut(&1).unwrap().body.position = pose.driver_feet();
+    w.players.get_mut(&1).unwrap().character.body.position = pose.driver_feet();
     if moving {
         let row = w.frontier.fleet.driven_by(1).unwrap();
         let near = w.vehicle_neighbors(PARK, 1, Some(id)).unwrap();
@@ -78,7 +82,7 @@ fn board(w: &mut VoxelWorld, moving: bool) {
     }
     let state = w.frontier.fleet.driven_by(1).unwrap().state;
     assert_eq!(state.speed_mm_s() != 0, moving);
-    w.players.get_mut(&1).unwrap().body = Body {
+    w.players.get_mut(&1).unwrap().character.body = Body {
         position: state.pose.driver_feet(),
         velocity: state
             .pose
@@ -99,7 +103,7 @@ fn leave(w: &mut VoxelWorld) {
     change(w, id, Change::Leave(1));
     assert!(w.frontier.fleet.driven_by(1).is_none());
     assert_eq!(w.frontier.fleet.get(id).unwrap().driver, None);
-    w.players.get_mut(&1).unwrap().body = Body {
+    w.players.get_mut(&1).unwrap().character.body = Body {
         position: feet,
         grounded: true,
         ..Default::default()
@@ -114,22 +118,32 @@ fn scene(w: &VoxelWorld) -> Result<PublicScene> {
         .map(|(&id, p)| Actor3d {
             id,
             kind: 0,
-            position: p.body.position,
-            yaw: p.yaw,
-            hp: p.hp,
+            position: p.character.body.position,
+            yaw: p.character.yaw,
+            hp: p.character.hp,
             max_hp: 100,
         })
         .collect();
     players.sort_by_key(|p| p.id);
-    w.public_scene(1, &w.npcs.actors(w.players[&1].body.position, &players))
+    w.public_scene(
+        1,
+        &w.npcs
+            .actors(w.players[&1].character.body.position, &players),
+    )
 }
 
 // Compare all action state except the separate feedback/watermark fields.
 fn unchanged(w: &mut VoxelWorld, send: impl FnOnce(&mut VoxelWorld)) {
     let p = &w.players[&1];
-    let body = p.body;
-    let bag = p.inventory.clone();
-    let before = (p.hp, p.needs, p.injuries, p.recovery, p.thermal);
+    let body = p.character.body;
+    let bag = p.character.inventory.clone();
+    let before = (
+        p.character.hp,
+        p.character.needs,
+        p.character.injuries,
+        p.character.recovery,
+        p.character.thermal,
+    );
     let view = w.needs_view(p);
     let craft = w.craft_view(1).unwrap();
     let patches = w.survival.patches.clone();
@@ -138,13 +152,22 @@ fn unchanged(w: &mut VoxelWorld, send: impl FnOnce(&mut VoxelWorld)) {
     let frame = scene(w).unwrap();
     send(w);
     let p = &w.players[&1];
-    assert_eq!(p.body, body);
-    assert_eq!(p.inventory, bag);
-    assert_eq!((p.hp, p.needs, p.injuries, p.recovery, p.thermal), before);
+    assert_eq!(p.character.body, body);
+    assert_eq!(p.character.inventory, bag);
+    assert_eq!(
+        (
+            p.character.hp,
+            p.character.needs,
+            p.character.injuries,
+            p.character.recovery,
+            p.character.thermal
+        ),
+        before
+    );
     let after = w.needs_view(p);
     assert_eq!((after.dressing, after.rest), (view.dressing, view.rest));
     assert_eq!(w.craft_view(1).unwrap().active, craft.active);
-    assert_eq!(p.progression, craft.progression);
+    assert_eq!(p.character.progression, craft.progression);
     assert_eq!(w.survival.patches, patches);
     assert_eq!((w.survival_dirty, &w.dirty_chunks), (dirty.0, &dirty.1));
     assert_eq!(w.frontier_snapshot().unwrap(), vehicle);

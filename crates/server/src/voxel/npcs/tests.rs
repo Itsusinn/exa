@@ -34,7 +34,7 @@ pub(super) fn player(
     // Deliberately too small for a column. Isolate simulation and live snapshots.
     let (tx, rx) = mpsc::channel(4);
     w.register_at(id, tx, position).unwrap();
-    w.players.get_mut(&id).unwrap().flying = true;
+    w.players.get_mut(&id).unwrap().actions.flying = true;
     rx
 }
 
@@ -43,16 +43,16 @@ pub(super) fn snapshot(rx: &mut mpsc::Receiver<ServerMessage>) -> Snapshot3d {
 }
 
 pub(super) fn survival_peer(w: &mut VoxelWorld) -> mpsc::Receiver<ServerMessage> {
-    let body = w.players[&1].body;
+    let body = w.players[&1].character.body;
     w.unregister_player(1);
     w.mode = GameMode::Survival;
     let (tx, rx) = mpsc::channel(4);
     w.register_profile(1, [1; 16], "Listener".into(), tx)
         .unwrap();
     let p = w.players.get_mut(&1).unwrap();
-    p.body = body;
-    p.flying = true;
-    p.inventory.slots.fill(None);
+    p.character.body = body;
+    p.actions.flying = true;
+    p.character.inventory.slots.fill(None);
     rx
 }
 
@@ -182,7 +182,7 @@ fn distance_tiers_overlap_separation_death_and_wake_use_one_fixed_step() {
     assert!((w.npcs.npc(outer).body.velocity[1] + 2. * 23. / 30.).abs() < 0.001);
     w.tick = 3000;
     w.restart_inline_after_skip();
-    w.players.get_mut(&2).unwrap().body.position = [59., 24., 32.];
+    w.players.get_mut(&2).unwrap().character.body.position = [59., 24., 32.];
     w.tick();
     let sa = snapshot(&mut a);
     let sb = snapshot(&mut b);
@@ -190,13 +190,13 @@ fn distance_tiers_overlap_separation_death_and_wake_use_one_fixed_step() {
     assert_eq!(sb.actors.last().unwrap().id, (1 << 31) + 3);
     assert_eq!(sb.hp, 96);
     assert!((w.npcs.npc(far).body.velocity[1] + 23. / 30.).abs() < 0.001);
-    w.players.get_mut(&2).unwrap().body.position = [9., 24., 32.];
+    w.players.get_mut(&2).unwrap().character.body.position = [9., 24., 32.];
     w.tick();
     assert_eq!(snapshot(&mut a).actors, snapshot(&mut b).actors);
     let sleeping = w.npcs.npc(far).body;
     w.unregister_player(1);
-    w.players.get_mut(&2).unwrap().life.died_at = Some(w.clock);
-    w.players.get_mut(&2).unwrap().hp = 0;
+    w.players.get_mut(&2).unwrap().character.life.died_at = Some(w.clock);
+    w.players.get_mut(&2).unwrap().character.hp = 0;
     let frozen = heights(&w);
     // A synthetic retired body in sandbox must stay off the wire.
     assert_eq!(w.rejected_step(2).hp, 0);
@@ -243,7 +243,7 @@ fn collision_across_cell_edge_and_tied_targets_are_deterministic() {
         assert!(rear - front >= 2. * exa_simulation::RADIUS - 0.001);
         assert!(consistent(&w.npcs));
     }
-    assert!(w.players[&1].body.position[0] > 31.3);
+    assert!(w.players[&1].character.body.position[0] > 31.3);
     assert!(w.npcs.npc(behind).body.position[0] < 32.65);
 }
 
@@ -277,7 +277,7 @@ fn snapshot_edges_follow_movement_and_melee_removes_from_both_indexes() {
     let mut rx = player(&mut w, 1, [8., 24., 32.]);
     let h = w.spawn_test_npc(1, [56., 24., 32.]);
     for (x, count) in [(8., 2), (7.99, 1), (8.1, 2)] {
-        w.players.get_mut(&1).unwrap().body.position[0] = x;
+        w.players.get_mut(&1).unwrap().character.body.position[0] = x;
         w.tick();
         assert_eq!(snapshot(&mut rx).actors.len(), count);
     }

@@ -22,7 +22,7 @@ fn untrusted_envelopes_cannot_advance_or_replace_either_private_reply() {
     assert_eq!(replies[1].0.request_id, 0);
     assert!(replies[1].0.feedback.is_empty());
     assert_eq!(replies[1].1.as_ref().unwrap().request_id, 0);
-    let other_inventory = w.players[&2].inventory.clone();
+    let other_inventory = w.players[&2].character.inventory.clone();
     // A different action with the same ticket would replace the feedback if processed.
     for (sender, owner, generation, seq) in [
         (2, 1, 1, 99),
@@ -58,7 +58,7 @@ fn untrusted_envelopes_cannot_advance_or_replace_either_private_reply() {
             );
         });
         assert_eq!(views(&w), replies);
-        assert_eq!(w.players[&2].inventory, other_inventory);
+        assert_eq!(w.players[&2].character.inventory, other_inventory);
     }
     w.craft_request(
         1,
@@ -87,7 +87,7 @@ fn untrusted_envelopes_cannot_advance_or_replace_either_private_reply() {
         2,
         NeedsRequest {
             player_id: 2,
-            revision: w.players[&2].inventory.revision,
+            revision: w.players[&2].character.inventory.revision,
             ..first
         },
     );
@@ -106,7 +106,7 @@ fn previous_life_tickets_do_not_poison_the_successors_first_rest_or_craft() {
         .hurt(injury::Damage::OutOfWorld);
     w.end_life(1);
     w.new_character(1, 1);
-    assert_eq!(w.players[&1].life.generation, 2);
+    assert_eq!(w.players[&1].character.life.generation, 2);
     board(&mut w, false);
     let before = (w.needs_view(&w.players[&1]), w.craft_view(1));
     unchanged(&mut w, |w| {
@@ -137,12 +137,12 @@ fn fatal_life_cannot_consume_tickets_before_resolution() {
     let p = w.players.get_mut(&1).unwrap();
     p.hurt(injury::Damage::OutOfWorld);
     assert_eq!(p.life_phase(), LifePhase::Fatal);
-    let bag = p.inventory.clone();
+    let bag = p.character.inventory.clone();
     let before = (w.needs_view(&w.players[&1]), w.craft_view(1));
     w.needs_request(1, needs(&w, 1, NeedsAction::Claim));
     w.craft_request(1, craft(&w, 1, planks()));
     assert_eq!((w.needs_view(&w.players[&1]), w.craft_view(1)), before);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
 }
 
 #[test]
@@ -198,13 +198,13 @@ fn spawn_cannot_interrupt_actions_but_owner_can_cancel_matching_ids() {
             .get_mut(&1)
             .unwrap()
             .hurt(injury::Damage::Enemy(GameMode::Survival));
-        let bag = w.players[&1].inventory.clone();
+        let bag = w.players[&1].character.inventory.clone();
         w.needs_request(1, needs(&w, 1, action));
         let original = w.needs_view(&w.players[&1]);
         assert!(original.rest.is_some() ^ original.dressing.is_some());
         board(&mut w, false);
         unchanged(&mut w, |w| w.chat(1, "/spawn".into()).unwrap());
-        assert_eq!(w.players[&1].needs_reply, (1, original.feedback));
+        assert_eq!(w.players[&1].actions.needs_reply, (1, original.feedback));
         let wrong = if original.rest.is_some() {
             NeedsAction::CancelRest { action_id: 2 }
         } else {
@@ -212,17 +212,17 @@ fn spawn_cannot_interrupt_actions_but_owner_can_cancel_matching_ids() {
         };
         unchanged(&mut w, |w| w.needs_request(1, needs(w, 2, wrong)));
         assert!(
-            w.players[&1].needs_reply.1.contains("已结束"),
+            w.players[&1].actions.needs_reply.1.contains("已结束"),
             "Missing ended action notice"
         );
         w.needs_request(1, needs(&w, 3, cancel));
         let p = &w.players[&1];
-        assert!(p.rest.is_none() && p.dressing.is_none());
-        assert_eq!(p.inventory, bag);
+        assert!(p.actions.rest.is_none() && p.actions.dressing.is_none());
+        assert_eq!(p.character.inventory, bag);
     }
 
     let (mut w, _peer) = world();
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     w.craft_request(1, craft(&w, 1, planks()));
     assert_eq!(w.craft_view(1).unwrap().active.unwrap().action_id, 1);
     board(&mut w, false);
@@ -240,5 +240,5 @@ fn spawn_cannot_interrupt_actions_but_owner_can_cancel_matching_ids() {
     let after = w.craft_view(1).unwrap();
     assert!(after.active.is_none());
     assert_eq!(after.result.unwrap().status, CraftStatus::Interrupted);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
 }

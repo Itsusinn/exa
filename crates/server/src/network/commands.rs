@@ -3,11 +3,11 @@
 use super::{checkpoint::Checkpoints, distillation::DesignService, VoxelWorld};
 use anyhow::{Context, Result};
 use exa_protocol::{ClientMessage, GameMode, ServerMessage};
-use quinn::Connection;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 const CAPACITY: usize = 64;
+const LIVE_CAPACITY: usize = 64;
 
 /// Production borrows the world exclusively for the entire server lifetime.
 /// Integration tests can pause or inspect that same loop through the shared adapter.
@@ -29,6 +29,7 @@ pub(super) struct Login {
     pub terrain_budget: crate::voxel::terrain_budget::TerrainBudget,
     pub id: u32,
     pub initial: Vec<ServerMessage>,
+    pub disconnected: oneshot::Receiver<()>,
     pub live: mpsc::Receiver<ServerMessage>,
     pub distant: mpsc::Receiver<ServerMessage>,
 }
@@ -37,7 +38,6 @@ pub(super) enum Command {
     Login {
         name: String,
         uuid: [u8; 16],
-        connection: Connection,
         reply: oneshot::Sender<Result<Login>>,
     },
     Player {
@@ -68,19 +68,9 @@ impl Commands {
         result.await.context("authority dropped command")?
     }
 
-    pub(super) async fn login(
-        &self,
-        name: String,
-        uuid: [u8; 16],
-        connection: Connection,
-    ) -> Result<Login> {
-        self.request(|reply| Command::Login {
-            name,
-            uuid,
-            connection,
-            reply,
-        })
-        .await
+    pub(super) async fn login(&self, name: String, uuid: [u8; 16]) -> Result<Login> {
+        self.request(|reply| Command::Login { name, uuid, reply })
+            .await
     }
 
     pub(super) async fn player(&self, id: u32, message: ClientMessage) -> Result<()> {
@@ -97,17 +87,12 @@ impl Command {
         saves: &mut Checkpoints,
     ) {
         match self {
-            Self::Login {
-                name,
-                uuid,
-                connection,
-                reply,
-            } => {
+            Self::Login { name, uuid, reply } => {
                 if reply.is_closed() {
                     return;
                 }
                 let id = world.allocate_player_id();
-                let (tx, live) = mpsc::channel(64);
+                let (tx, live) = mpsc::channel(LIVE_CAPACITY);
                 let (far_tx, distant) = mpsc::channel(crate::voxel::distant::FAR_QUEUE_CAPACITY);
                 let result = (|| {
                     // Validate the embedded rows before registering any player. Keep
@@ -115,7 +100,7 @@ impl Command {
                     let recipes = (world.mode() == GameMode::Survival)
                         .then(crate::recipes::practice_table)
                         .transpose()?;
-                    let rotation = world.register_profile(id, uuid, name, tx.clone())?;
+                    let rotation = world.register_profile(id, uuid, name, tx)?;
                     if let Err(error) = world.attach_distant_sender(id, far_tx) {
                         world.unregister_player(id);
                         return Err(error);
@@ -132,9 +117,10 @@ impl Command {
                     if let Some(table) = recipes {
                         initial.push(ServerMessage::RecipeCatalog(table.into()));
                     }
-                    designer.register(id, tx, connection);
+                    designer.register(id);
                     Ok(Login {
                         terrain_budget: world.pace_terrain(id),
+                        disconnected: world.watch_disconnect(id),
                         id,
                         initial,
                         live,
@@ -166,6 +152,7 @@ fn apply_player(
             message,
             ClientMessage::NewCharacter { .. }
                 | ClientMessage::Input3d { .. }
+                | ClientMessage::Ping { .. }
                 | ClientMessage::Logout
         )
     {
@@ -199,13 +186,18 @@ fn apply_player(
         ClientMessage::Inventory(_, command) => world.inventory_command(id, command),
         ClientMessage::EditBlock(_, command) => world.edit_block(id, command),
         ClientMessage::Equipment(_, command) => world.equipment_command(id, command),
-        ClientMessage::Distillation(command) => designer.command(id, command),
+        ClientMessage::Distillation(command) => {
+            if let Some(answer) = designer.command(id, command) {
+                world.send_required(id, ServerMessage::Distillation(answer));
+            }
+        }
         ClientMessage::Logout => {
             designer.unregister(id);
             world.unregister_player(id);
             saves.request();
         }
-        ClientMessage::Login { .. } | ClientMessage::Ping { .. } => {}
+        ClientMessage::Ping { seq } => world.send_required(id, ServerMessage::Pong { seq }),
+        ClientMessage::Login { .. } => {}
     }
     Ok(())
 }
@@ -454,6 +446,105 @@ mod tests {
         submit(&mut w, input(3)).unwrap();
         w.tick();
         assert_eq!(receive(&mut rx).snapshot.seq, 3);
+    }
+
+    #[test]
+    fn full_design_reply_queue_disconnects_only_its_owner() -> Result<()> {
+        let mut w = VoxelWorld::new(12345)?;
+        let mut designer = DesignService::default();
+        let mut saves = Checkpoints::default();
+        let (tx, mut rx) = mpsc::channel(1);
+        w.register_player(1, tx)?;
+        designer.register(1);
+        let (tx, mut other) = mpsc::channel(1);
+        w.register_player(2, tx)?;
+        let cancel = ClientMessage::Distillation(exa_protocol::DistillationCommand::Cancel {
+            request_id: 5,
+        });
+        apply_player(&mut w, &mut designer, &mut saves, 1, cancel.clone())?;
+        apply_player(&mut w, &mut designer, &mut saves, 1, cancel)?;
+        assert!(rx.is_closed());
+        let ServerMessage::Distillation(answer) = rx.try_recv()? else {
+            panic!("missing design rejection")
+        };
+        assert_eq!(answer.request_id, 5);
+        assert_eq!(answer.status, exa_protocol::DistillationStatus::Rejected);
+        w.tick();
+        assert!(matches!(other.try_recv()?, ServerMessage::World3d(_)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn quic_saturated_pipe_reply_interrupts_blocked_writer_and_drains_logout() -> Result<()> {
+        use super::super::{handle_connection, make_server_endpoint, write_frame};
+        use quinn::{ClientConfig, Endpoint, TransportConfig};
+        use std::time::Duration;
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let (server, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(cert.into())?;
+            let mut peer = Endpoint::client("127.0.0.1:0".parse()?)?;
+            let mut config = ClientConfig::with_root_certificates(Arc::new(roots))?;
+            let mut transport = TransportConfig::default();
+            // Even the first frame header cannot fit. No sleeps or races with
+            // the writer draining the live queue while we fill it.
+            transport.stream_receive_window(1u32.into());
+            config.transport_config(Arc::new(transport));
+            peer.set_default_client_config(config);
+            let (remote, local) =
+                tokio::try_join!(peer.connect(server.local_addr()?, "localhost")?, async {
+                    server.accept().await.unwrap().await
+                })?;
+            let (mut tx, mut rx) = remote.open_bi().await?;
+            let login = ClientMessage::Login {
+                version: exa_protocol::PROTOCOL_VERSION,
+                player_name: "Builder".into(),
+                player_uuid: [11; 16],
+            };
+            write_frame(&mut tx, &rmp_serde::to_vec(&login)?).await?;
+            let (commands, mut inbox) = channel();
+            let authority = async {
+                let mut w = VoxelWorld::new(12345)?;
+                let mut designer = DesignService::default();
+                let mut saves = Checkpoints::default();
+                inbox
+                    .recv()
+                    .await
+                    .unwrap()
+                    .apply(&mut w, &mut designer, &mut saves);
+                rx.read_exact(&mut [0; 1]).await?;
+                for seq in 0..LIVE_CAPACITY as u32 {
+                    w.send_required(1, ServerMessage::Pong { seq });
+                }
+                assert_eq!(w.player_count(), 1);
+                w.equipment_command(
+                    1,
+                    exa_protocol::EquipmentCommand::CancelPipe { request_id: 1 },
+                );
+                assert_eq!(w.player_count(), 0);
+                let logout = inbox.recv().await.unwrap();
+                assert!(matches!(
+                    &logout,
+                    Command::Player {
+                        id: 1,
+                        message: ClientMessage::Logout,
+                        ..
+                    }
+                ));
+                logout.apply(&mut w, &mut designer, &mut saves);
+                assert!(saves.ready());
+                assert!(inbox.recv().await.is_none());
+                assert!(matches!(
+                    remote.closed().await,
+                    quinn::ConnectionError::ApplicationClosed(_)
+                ));
+                Ok::<_, anyhow::Error>(())
+            };
+            tokio::try_join!(handle_connection(local, commands), authority)?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?
     }
 
     #[tokio::test]

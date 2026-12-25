@@ -153,7 +153,7 @@ impl Scenario {
                 !f.local_error && start.elapsed() < Duration::from_secs(45),
                 "Login failed"
             );
-            let work = ground.update(&f);
+            let work = ground.update(&f.render());
             if ground.published() {
                 ensure!(f.connected && f.local_running && f.flow == Flow::World);
                 ensure!(work.built == MAX_ITEMS - count && game.capture() == Capture::Free);
@@ -161,9 +161,11 @@ impl Scenario {
                 self.bag(&f, count, 0)?;
                 self.rows(&f, ground, count)?;
                 if self.mixed && count > 0 {
-                    ensure!(ground.candidates(&f).is_some_and(|items| items.is_empty()));
+                    ensure!(ground
+                        .candidates(&f.render())
+                        .is_some_and(|items| items.is_empty()));
                 } else {
-                    ensure!(ground.candidates(&f).is_none());
+                    ensure!(ground.candidates(&f.render()).is_none());
                 }
                 eprintln!("Published {} items in {elapsed:?}", ground.len());
                 return f.frontier_source.context("Missing source");
@@ -210,7 +212,7 @@ impl Scenario {
                     && f.local_running
             );
             let projection = Instant::now();
-            let work = ground.update(&f);
+            let work = ground.update(&f.render());
             let changes = ground.changes_since(Some(old));
             let duration = projection.elapsed();
             let elapsed = start.elapsed();
@@ -287,7 +289,7 @@ fn stop(game: &mut Controller, ground: &mut Ground, exit: bool) -> Result<()> {
     loop {
         quiet(game.tick(0.))?;
         let f = game.frame();
-        ground.update(&f);
+        ground.update(&f.render());
         ensure!(
             !f.local_error && start.elapsed() < Duration::from_secs(45),
             "Shutdown failed"

@@ -11,13 +11,20 @@ pub use exa_simulation::equipment::{process_capacity_m3, tank_capacity_m3};
 /// Local captions are keyed by stable IDs. Keep server names for receipt matching
 /// and server definitions for quantities, effects, durability and measurements.
 pub fn item_name<'a>(model: &'a Client3d, id: &'a str) -> &'a str {
+    item_name_from_registry(model.item_registry.as_ref(), id)
+}
+
+pub fn item_name_from_registry<'a>(registry: Option<&'a ItemRegistry>, id: &'a str) -> &'a str {
     match id {
         FIELD_SUPPLIES => "野外补给",
         "exa:supplies" => "补给品",
         _ => exa_catalog::registry()
             .ok()
             .and_then(|r| r.get(id))
-            .map_or_else(|| model.item_label(id), |d| d.name.as_str()),
+            .map_or_else(
+                || registry.map_or(id, |r| r.display_name(id)),
+                |d| d.name.as_str(),
+            ),
     }
 }
 
@@ -25,6 +32,28 @@ pub fn item_name<'a>(model: &'a Client3d, id: &'a str) -> &'a str {
 pub fn item_category(definition: &ItemDefinition) -> Option<&ItemKind> {
     exa_catalog::registry().ok()?.get(&definition.id)?;
     Some(&definition.kind)
+}
+
+/// Borrow equipment and section membership without exposing the rest of the session.
+#[derive(Clone, Copy)]
+pub struct EquipmentView<'a>(&'a exa_simulation::grid::Grid);
+
+impl<'a> EquipmentView<'a> {
+    pub fn new(model: &'a Client3d) -> Self {
+        Self(&model.terrain)
+    }
+
+    pub fn rows(self) -> &'a std::collections::BTreeMap<u64, Equipment> {
+        &self.0.equipment
+    }
+
+    pub fn at_cell(self, cell: [i32; 3]) -> impl Iterator<Item = &'a Equipment> {
+        self.0.equipment.at_cell(cell)
+    }
+
+    pub fn has_section(self, origin: [i32; 3]) -> bool {
+        self.0.blocks.contains_key(&origin)
+    }
 }
 
 pub mod near;
@@ -977,21 +1006,24 @@ pub fn actors(model: &Client3d) -> Mesh {
         }
     }
     for item in model.ground_items() {
-        let p = item.position;
-        mesh.cuboid(
-            [p[0] - 0.18, p[1] + 0.04, p[2] - 0.15],
-            [0.36, 0.40, 0.30],
-            [0.74, 0.59, 0.32],
-            1,
-        );
-        mesh.cuboid(
-            [p[0] - 0.19, p[1] + 0.31, p[2] - 0.16],
-            [0.38, 0.06, 0.32],
-            [0.40, 0.32, 0.22],
-            0,
-        );
+        append_drop(&mut mesh, item.position);
     }
     mesh
+}
+
+pub fn append_drop(mesh: &mut Mesh, p: [f32; 3]) {
+    mesh.cuboid(
+        [p[0] - 0.18, p[1] + 0.04, p[2] - 0.15],
+        [0.36, 0.40, 0.30],
+        [0.74, 0.59, 0.32],
+        1,
+    );
+    mesh.cuboid(
+        [p[0] - 0.19, p[1] + 0.31, p[2] - 0.16],
+        [0.38, 0.06, 0.32],
+        [0.40, 0.32, 0.22],
+        0,
+    );
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ fn movement_intent_interrupts_without_consuming_inventory_or_experience() {
         let (mut w, mut rx) = world();
         stock(&mut w, [stack(WOOD_ID, 1)]);
         if case == "spawn" {
-            w.players.get_mut(&1).unwrap().body.position = [31.5, 7., 32.5];
+            w.players.get_mut(&1).unwrap().character.body.position = [31.5, 7., 32.5];
         }
         if case == "blocked" {
             for y in 7..=9 {
@@ -29,7 +29,7 @@ fn movement_intent_interrupts_without_consuming_inventory_or_experience() {
         advance(&mut w, &mut rx, 1);
         let action = last_tick(&mut w, &mut rx, PLANKS, None);
         let before = facts(&w);
-        let pos = w.players[&1].body.position;
+        let pos = w.players[&1].character.body.position;
         match case {
             "spawn" => w.chat(1, "/spawn".into()).unwrap(),
             "fall" => {
@@ -68,18 +68,24 @@ fn movement_intent_interrupts_without_consuming_inventory_or_experience() {
         let player = &w.players[&1];
         match case {
             "spawn" => {
-                assert_ne!(player.body.position, pos);
-                assert!(distance(player.body.position, w.spawn_position(1).unwrap()) < 0.01);
+                assert_ne!(player.character.body.position, pos);
+                assert!(
+                    distance(player.character.body.position, w.spawn_position(1).unwrap()) < 0.01
+                );
             }
-            "move" => assert!(player.body.position[0] > pos[0]),
+            "move" => assert!(player.character.body.position[0] > pos[0]),
             "blocked" => assert!(
-                distance(pos, player.body.position) < 0.001,
+                distance(pos, player.character.body.position) < 0.001,
                 "{pos:?} -> {:?}",
-                player.body.position
+                player.character.body.position
             ),
-            "jump" => assert!(player.body.position[1] > pos[1] && !player.body.grounded),
-            "fall" => assert!(player.body.position[1] < pos[1] && !player.body.grounded),
-            "miss" => assert_eq!(player.attack_tick, w.tick),
+            "jump" => assert!(
+                player.character.body.position[1] > pos[1] && !player.character.body.grounded
+            ),
+            "fall" => assert!(
+                player.character.body.position[1] < pos[1] && !player.character.body.grounded
+            ),
+            "miss" => assert_eq!(player.actions.attack_tick, w.tick),
             _ => {}
         }
     }
@@ -96,7 +102,7 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
         if case == "pickup" {
             w.items.push(GroundItem3d {
                 id: 1,
-                position: w.players[&1].body.position,
+                position: w.players[&1].character.body.position,
                 item_id: STONE_ID.into(),
                 instance: None,
             });
@@ -105,12 +111,12 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
             w.terrain.set(stone, STONE);
         }
         if case == "transfer" {
-            w.players.get_mut(&1).unwrap().body.position = [26.5, 7., 32.];
+            w.players.get_mut(&1).unwrap().character.body.position = [26.5, 7., 32.];
             w.container_command(1, ContainerCommand::Open { position: chest });
-            assert_eq!(w.players[&1].open_container, Some(chest));
+            assert_eq!(w.players[&1].actions.open_container, Some(chest));
         }
         last_tick(&mut w, &mut rx, PLANKS, None);
-        let mut expected = w.players[&1].inventory.clone();
+        let mut expected = w.players[&1].character.inventory.clone();
         let count = w.restored_instances.registered_count();
         match case {
             "mine" => {
@@ -172,7 +178,7 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
             }
             "select" => {
                 w.inventory_command(1, InventoryCommand::Select { slot: 5 });
-                assert_eq!(w.players[&1].inventory.revision, 0);
+                assert_eq!(w.players[&1].character.inventory.revision, 0);
                 expected.selected = 5;
                 expected.slots[0] = Some(stack(PLANK_ID, 4));
             }
@@ -190,9 +196,12 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
             },
         );
         expected.revision = 1;
-        assert_eq!(w.players[&1].inventory, expected, "{case}");
+        assert_eq!(w.players[&1].character.inventory, expected, "{case}");
         assert_eq!(
-            w.players[&1].progression.experience(Skill::Carpentry),
+            w.players[&1]
+                .character
+                .progression
+                .experience(Skill::Carpentry),
             if success { 2 } else { 0 }
         );
         assert_eq!(w.restored_instances.registered_count(), count);
@@ -217,7 +226,7 @@ fn crafting_and_recovery_actions_are_mutually_exclusive_both_ways() {
             .get_mut(&1)
             .unwrap()
             .hurt(injury::Damage::Enemy(GameMode::Survival));
-        assert!(w.players[&1].injuries.bleeding());
+        assert!(w.players[&1].character.injuries.bleeding());
         let before = facts(&w);
         let needs = |w: &mut VoxelWorld, id, cancel| {
             let action = match (bandage, cancel) {
@@ -243,9 +252,9 @@ fn crafting_and_recovery_actions_are_mutually_exclusive_both_ways() {
         };
         let recovering = |w: &VoxelWorld| {
             if bandage {
-                w.players[&1].dressing.is_some()
+                w.players[&1].actions.dressing.is_some()
             } else {
-                w.players[&1].rest.is_some()
+                w.players[&1].actions.rest.is_some()
             }
         };
         needs(&mut w, 1, None);
@@ -263,7 +272,7 @@ fn crafting_and_recovery_actions_are_mutually_exclusive_both_ways() {
         needs(&mut w, 3, None);
         assert!(!recovering(&w));
         assert!(
-            w.players[&1].needs_reply.1.contains("制作期间"),
+            w.players[&1].actions.needs_reply.1.contains("制作期间"),
             "Missing crafting conflict"
         );
         advance(&mut w, &mut rx, 1);

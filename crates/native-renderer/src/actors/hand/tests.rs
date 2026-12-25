@@ -1,5 +1,7 @@
 use super::*;
 use crate::{Bounds, NEAR};
+#[cfg(feature = "gpu")]
+use exa_native_client::Frame;
 use exa_native_client::{controller::Camera, input::View};
 use std::f32::consts::PI;
 
@@ -145,8 +147,9 @@ fn publication_resets_when_dead_free_teleported_or_replaced() {
         instance: None,
     });
     let mut a = Actors::new(true, true);
-    let update =
-        |a: &mut Actors, f: &Frame<'_>| a.update_view(f, [0.; 3], 0.05, true, Some(Gesture::Mine));
+    let update = |a: &mut Actors, f: &Frame<'_>| {
+        a.update_view(&f.render(), [0.; 3], 0.05, true, Some(Gesture::Mine))
+    };
     update(&mut a, &w.frame());
     assert!(a.hand_visible() && a.gesture().is_none());
     assert_eq!(a.held_item(), Some(miniatures::Key::Item("exa:crowbar")));
@@ -172,7 +175,7 @@ fn publication_resets_when_dead_free_teleported_or_replaced() {
     w.model.inventory.slots[0].as_mut().unwrap().quantity = 0;
     update(&mut a, &w.frame());
     assert!(a.hand_visible() && a.held_item().is_none());
-    a.update(&w.frame(), [0.; 3], 0.05);
+    a.update(&w.frame().render(), [0.; 3], 0.05);
     assert!(!a.hand_visible());
     update(&mut a, &w.frame());
     assert!(a.hand_visible());

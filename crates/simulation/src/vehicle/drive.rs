@@ -4,8 +4,10 @@
 
 use super::{Blocked, Neighborhood, VehiclePose, MAX_STEP_DISTANCE, MAX_STEP_TURN};
 use crate::DT;
-use exa_model::vehicle::{VehicleAssembly, VehicleError, VehicleSlot};
-use exa_protocol::PlayerInput;
+use exa_model::{
+    player::PlayerInput,
+    vehicle::{VehicleAssembly, VehicleError, VehicleSlot},
+};
 use std::f32::consts::TAU;
 
 #[cfg(test)]
@@ -19,7 +21,7 @@ const COAST: i32 = 75;
 const BRAKE: i32 = 350;
 const TURN_RADIUS: f32 = 2.2;
 const MAX_YAW_RATE: f32 = 1.35;
-const _: () = assert!(exa_protocol::TICKS_PER_SECOND == 30);
+const _: () = assert!(exa_model::time::TICKS_PER_SECOND == 30);
 
 /// Signed longitudinal speed is the only transient field besides the pose.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,10 +204,7 @@ pub fn step(
     if !input.valid() {
         return Err(DriveError::InvalidInput);
     }
-    if near
-        .actors
-        .iter()
-        .any(|&p| !exa_protocol::valid_position(p))
+    if near.actors.iter().any(|&p| !exa_model::valid_position(p))
         || near.vehicles.iter().any(|b| {
             super::in_world(*b).is_err()
                 || (0..3)

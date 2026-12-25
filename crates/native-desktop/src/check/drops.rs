@@ -147,7 +147,7 @@ impl Driver {
         ensure!(*self.tool.get_or_insert(tool) == tool);
         let candidates = g
             .projection()
-            .candidates(&f)
+            .candidates(&f.render())
             .context("Missing pickup range")?;
         ensure!(
             candidates.len()

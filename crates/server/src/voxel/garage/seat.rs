@@ -15,23 +15,23 @@ impl VoxelWorld {
     // and request watermark. Check the same active profile as tick_driver.
     fn seat_user(&self, id: u32) -> Outcome<&Player> {
         let p = &self.players[&id];
-        let uuid = p.uuid.ok_or(PROFILE)?;
+        let uuid = p.profile.uuid.ok_or(PROFILE)?;
         if uuid == [0; 16]
             || self
                 .players
                 .iter()
-                .any(|(&other, q)| other != id && q.uuid == Some(uuid))
+                .any(|(&other, q)| other != id && q.profile.uuid == Some(uuid))
             || self
                 .saved_players
                 .get(&uuid)
                 .is_some_and(|old| old.uuid != uuid)
             || self.frontier.fleet.tool_owner(&uuid).is_some()
-            || !(1..=100).contains(&p.hp)
-            || p.death_cause.is_some()
+            || !(1..=100).contains(&p.character.hp)
+            || p.character.death_cause.is_some()
         {
             return Err(PROFILE);
         }
-        self.check_returning_profile(uuid, p.life)
+        self.check_returning_profile(uuid, p.character.life)
             .map_err(|_| PROFILE)?;
         Ok(p)
     }
@@ -44,14 +44,18 @@ impl VoxelWorld {
         let id = request.player_id;
         let p = self.seat_user(id)?;
         let key = access::key(target.id)?;
-        if !p.garage.inspected || p.garage.selected != Some(key) {
+        if !p.actions.garage.inspected || p.actions.garage.selected != Some(key) {
             return Err("请先检查这辆车。");
         }
         self.available_for_vehicle(id, p)?;
-        if self.tick < p.edit_after {
+        if self.tick < p.actions.edit_after {
             return Err("操作过快，请稍后重试。");
         }
-        if !p.body.grounded || p.flying || p.teleport.is_some() || p.pipe_start().is_some() {
+        if !p.character.body.grounded
+            || p.actions.flying
+            || p.actions.teleport.is_some()
+            || p.connection.pipe_start().is_some()
+        {
             return Err("请先落地并结束传送或铺管。");
         }
         let car = self.frontier.fleet.get(key).ok_or(access::UNAVAILABLE)?;
@@ -67,7 +71,7 @@ impl VoxelWorld {
             .check_pedal()
             .map_err(|_| "请先装好并修复车座和前后车轴。")?;
 
-        let feet = p.body.position;
+        let feet = p.character.body.position;
         let local = self.vehicle_neighbors(feet, id, Some(key))?;
         let current = VehicleTarget {
             id: car.id.get(),
@@ -79,7 +83,11 @@ impl VoxelWorld {
         let pose = car.state.pose;
         let intent = local
             .view(&self.terrain)
-            .resolve_vehicle(feet, request, Some((current, pose)))
+            .resolve_vehicle(
+                feet,
+                &request.interaction().ok_or(access::UNAVAILABLE)?,
+                Some((current, pose)),
+            )
             .map_err(|error| match error {
                 InteractionError::Blocked(_) => "请靠近车辆，确认地面干燥且上车通道畅通。",
                 _ => access::UNAVAILABLE,
@@ -99,7 +107,7 @@ impl VoxelWorld {
             || !fleet
                 .driven_by(id)
                 .is_some_and(|bound| std::ptr::eq(car, bound))
-            || p.body.position != car.state.pose.driver_feet()
+            || p.character.body.position != car.state.pose.driver_feet()
             || !matches!(car.assembly.durability(VehicleSlot::Seat), Some(1..))
         {
             return Err("你不在这辆车的驾驶座上。");
@@ -139,20 +147,20 @@ impl VoxelWorld {
 
         // Infallible publication. Reset stride without deleting pending
         // sounds, enemy memory, attack cooldowns or the live sight token.
-        p.body = Body {
+        p.character.body = Body {
             position: exit.unwrap_or_else(|| receipt.state.pose.driver_feet()),
             velocity: [0.; 3],
             grounded: exit.is_some(),
         };
-        p.flying = false;
-        p.footsteps(p.body.position, false, self.tick);
+        p.actions.flying = false;
+        p.footsteps(p.character.body.position, false, self.tick);
         // Reuse only the verified FIFO-clear transition. No life change,
         // no change to received or last_seq, no ACK for discarded controls.
-        p.inputs.end_life();
-        if let Some(dialogue) = &mut p.dialogue {
+        p.connection.inputs.end_life();
+        if let Some(dialogue) = &mut p.actions.dialogue {
             dialogue.revoke();
         }
-        p.edit_after = p.edit_after.max(self.tick.saturating_add(6));
+        p.actions.edit_after = p.actions.edit_after.max(self.tick.saturating_add(6));
         self.survival_dirty = true;
         // vehicle_command clears selection and pairs the requested (checked)
         // vehicle ID with this new revision in the owner's private receipt.

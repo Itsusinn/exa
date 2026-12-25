@@ -487,13 +487,13 @@ fn cold_stream_and_superseded_teleport_never_commit_stale_geometry() {
     w.chat(1, "/tp -20479.5 110 20480.5".into()).unwrap();
     let started = Instant::now();
     w.resume_teleports();
-    assert!(w.players[&1].teleport.is_some());
+    assert!(w.players[&1].actions.teleport.is_some());
     assert!(!w.terrain.has_column(old));
     w.tick += 15;
     w.chat(1, "/tp -200.5 110 300.5".into()).unwrap();
     let mut peak = std::time::Duration::ZERO;
     let mut frames = 0;
-    while w.players[&1].teleport.is_some() || w.players[&1].sent_columns.len() < 49 {
+    while w.players[&1].actions.teleport.is_some() || w.players[&1].view.sent_columns.len() < 49 {
         let now = Instant::now();
         w.tick();
         peak = peak.max(now.elapsed());
@@ -503,7 +503,7 @@ fn cold_stream_and_superseded_teleport_never_commit_stale_geometry() {
         assert!(started.elapsed().as_secs() < 30);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert_eq!(w.players[&1].sent_columns.len(), 49);
+    assert_eq!(w.players[&1].view.sent_columns.len(), 49);
     assert!(w.terrain.nearby_known([-200.5, 110., 300.5]));
     println!(
         "cold travel and stream frames={frames} elapsed={:?} peak_tick={peak:?}",
@@ -575,7 +575,7 @@ fn expedition_bridge_survival() {
     w.mode = GameMode::Survival;
     let (tx, mut rx) = tokio::sync::mpsc::channel(256);
     w.register_profile(1, [1; 16], "Walker".into(), tx).unwrap();
-    let spawn = w.players[&1].body.position;
+    let spawn = w.players[&1].character.body.position;
     assert_eq!(spawn, [26.5, 25., 32.5]);
     assert_eq!(w.npcs.len(), 3);
     let patch = w.towns.roads.patch([0, 0]).unwrap();
@@ -597,8 +597,8 @@ fn expedition_bridge_survival() {
     let mut travel = |w: &mut VoxelWorld, [x, z]: Xz| {
         for _ in 0..240 {
             let p = &w.players[&1];
-            let pos = p.body.position;
-            assert!(p.hp > 0 && !p.flying, "lost at {pos:?}");
+            let pos = p.character.body.position;
+            assert!(p.character.hp > 0 && !p.actions.flying, "lost at {pos:?}");
             let dx = x as f32 + 0.5 - pos[0];
             let dz = z as f32 + 0.5 - pos[2];
             let enemy = w
@@ -616,7 +616,7 @@ fn expedition_bridge_survival() {
                     ..Default::default()
                 }
             } else {
-                if dx.hypot(dz) < 0.09 && p.body.grounded {
+                if dx.hypot(dz) < 0.09 && p.character.body.grounded {
                     return;
                 }
                 PlayerInput {
@@ -630,7 +630,7 @@ fn expedition_bridge_survival() {
             w.tick();
             while rx.try_recv().is_ok() {}
         }
-        panic!("blocked {:?} -> {x},{z}", w.players[&1].body);
+        panic!("blocked {:?} -> {x},{z}", w.players[&1].character.body);
     };
     for &p in &path {
         travel(&mut w, p);
@@ -638,7 +638,7 @@ fn expedition_bridge_survival() {
     let arrival = w.tick;
     assert!(w.npcs.len() < 3);
     let position = [63, 29, 50];
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     assert_eq!(
         exa_simulation::targeted_container(&w.terrain, feet, std::f32::consts::FRAC_PI_2, -0.5),
         Some(position)
@@ -652,7 +652,7 @@ fn expedition_bridge_survival() {
         ContainerCommand::Transfer {
             position,
             revision: 0,
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
             slot: 0,
             target: None,
             quantity,
@@ -667,7 +667,7 @@ fn expedition_bridge_survival() {
             NeedsRequest {
                 player_id: 1,
                 generation: 1,
-                revision: w.players[&1].inventory.revision,
+                revision: w.players[&1].character.inventory.revision,
                 request_id,
                 action,
             },
@@ -688,11 +688,11 @@ fn expedition_bridge_survival() {
     for &p in path.iter().rev() {
         travel(&mut w, p);
     }
-    assert!(distance(w.players[&1].body.position, spawn) < 0.1);
+    assert!(distance(w.players[&1].character.body.position, spawn) < 0.1);
     request(&mut w, 3, NeedsAction::Claim);
     let player = &w.players[&1];
     assert_eq!(w.needs_view(player).claim_in, 1800);
-    let slots = &player.inventory.slots;
+    let slots = &player.character.inventory.slots;
     assert_eq!(slots[1].as_ref().unwrap().quantity, 2 + quantity);
     let tool = slots[0].as_ref().unwrap().instance.unwrap();
     assert!(tool.durability < 60);
@@ -700,7 +700,7 @@ fn expedition_bridge_survival() {
         "cells={} arrival={arrival} roundtrip={} hp={} NPCs={} tool={} rations={quantity}",
         path.len() - 1,
         w.tick,
-        player.hp,
+        player.character.hp,
         w.npcs.len(),
         tool.durability
     );
@@ -716,6 +716,6 @@ fn expedition_bridge_survival() {
         .register_profile(1, [1; 16], "Walker".into(), tx)
         .unwrap();
     request(&mut reopened, 4, NeedsAction::Claim);
-    assert_eq!(&reopened.players[&1].inventory.slots, slots);
+    assert_eq!(&reopened.players[&1].character.inventory.slots, slots);
     assert_eq!(reopened.needs_view(&reopened.players[&1]).claim_in, 1800);
 }

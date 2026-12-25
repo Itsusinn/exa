@@ -6,10 +6,11 @@
 
 use super::{CraftError, RecipeRequest};
 use exa_model::{
+    item::ItemRegistry,
     progression::{Progression, Skill},
     recipe::{RecipeOperation, RecipeOutput, RecipePracticeTable},
+    PlayerInventory,
 };
-use exa_protocol::{ItemRegistry, PlayerInventory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PracticeError {
@@ -145,12 +146,13 @@ mod tests {
     use super::*;
     use crate::crafting::tests::{stack, REGISTRY};
     use exa_model::{
+        item::CROWBAR,
         progression::{PracticeRule, Skill},
         recipe::{
             ItemAmount, RecipeDefinition, RecipeOperation, RecipeOutput, RecipePracticeEntry,
         },
+        PlayerInventory,
     };
-    use exa_protocol::{PlayerInventory, CROWBAR};
 
     const WOOD: &str = "exa:wood";
 
@@ -374,10 +376,10 @@ mod tests {
         assert_eq!(tools[1].instance.unwrap().uuid, [2; 16]);
 
         let mut occupied = bag(WOOD, 1);
-        occupied.slots[1] = Some(exa_protocol::InventoryEntry {
+        occupied.slots[1] = Some(exa_model::InventoryEntry {
             item_id: CROWBAR.into(),
             quantity: 1,
-            instance: Some(exa_protocol::ItemInstance {
+            instance: Some(exa_model::item::ItemInstance {
                 uuid: [9; 16],
                 durability: 60,
             }),

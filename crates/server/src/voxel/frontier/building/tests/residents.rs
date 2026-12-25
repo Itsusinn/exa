@@ -60,18 +60,18 @@ fn beside(w: &mut VoxelWorld, f: Facts, cell: [i32; 3]) -> u8 {
     let side = if f.start[0] == f.end[0] { 0 } else { 2 };
     let mut p = [cell[0] as f32 + 0.5, 32., cell[2] as f32 + 0.5];
     p[side] += if cell[side] < ANCHOR[side] { -2. } else { 2. };
-    w.players.get_mut(&1).unwrap().body.position = p;
+    w.players.get_mut(&1).unwrap().character.body.position = p;
     side as u8
 }
 
 fn walk_until(w: &mut VoxelWorld, f: Facts, done: impl Fn(Facts) -> bool) {
-    w.players.get_mut(&1).unwrap().body.position = w.spawn_sites[0];
+    w.players.get_mut(&1).unwrap().character.body.position = w.spawn_sites[0];
     let id = f.identity.network_id;
     for _ in 0..150 {
         w.advance_calendar().unwrap();
         let local = Local {
             grid: &w.terrain,
-            players: &[(1, w.players[&1].body.position)],
+            players: &[(1, w.players[&1].character.body.position)],
             others: &[],
             vehicles: &[],
         };
@@ -107,7 +107,7 @@ fn moving_resident_needs_both_floors_and_air_cells_then_releases_start() {
     beside(&mut w, f, f.start);
     w.edit_block(1, edit(&w, [x, y - 1, z], [0, 1, 0], false));
     assert_eq!(w.terrain.get([x, y - 1, z]), AIR);
-    assert_eq!(w.players[&1].recovery.fatigue(), 3);
+    assert_eq!(w.players[&1].character.recovery.fatigue(), 3);
     reopen(w);
 }
 

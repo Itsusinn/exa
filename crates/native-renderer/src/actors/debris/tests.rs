@@ -82,7 +82,7 @@ fn published(v6: bool, v11: bool) -> Actors {
     let mut w = crate::ground::fixture::World::new(19, 4);
     w.inline(&[]);
     let mut a = Actors::new(v6, v11);
-    a.update_view(&w.frame(), cam().eye, 0., true, None);
+    a.update_view(&w.frame().render(), cam().eye, 0., true, None);
     a.debris.step(Vec3::ZERO, 0.);
     a
 }

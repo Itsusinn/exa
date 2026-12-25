@@ -39,7 +39,9 @@ fn negative_seam_and_heading_match_shared_placement_and_request() {
                 inventory_revision: 12,
             },
         };
-        let intent = near.resolve_vehicle(feet, &request, None).unwrap();
+        let intent = near
+            .resolve_vehicle(feet, &request.interaction().unwrap(), None)
+            .unwrap();
         assert!(matches!(intent, Intent::Service { site: Site::Place(p), .. } if p == preview));
     }
     for (feet, angle) in [

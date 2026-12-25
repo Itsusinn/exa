@@ -50,7 +50,7 @@ fn furniture_device_floor_and_unknown_section_occlude_real_ticks() {
                 [30.5, 7., 30.5]
             }
         };
-        w.players.get_mut(&1).unwrap().body.position = target;
+        w.players.get_mut(&1).unwrap().character.body.position = target;
         w.npcs.update(h, |npc| npc.actor.yaw = 0.72);
         assert!(
             !clear_line_grid(chest(START), chest(target), &w.terrain),
@@ -90,7 +90,7 @@ fn hidden_strafing_does_not_steer_investigation_or_refresh_memory() {
     w.tick();
     let first = snapshot(&mut rx).actors[1].clone();
     assert_eq!(remembered(&w, h), Some((1, EAST, 1)));
-    w.players.get_mut(&1).unwrap().body.position = HIDDEN;
+    w.players.get_mut(&1).unwrap().character.body.position = HIDDEN;
     let mut prev = first.position;
     for seq in 1..=100 {
         w.input(
@@ -127,11 +127,11 @@ fn hidden_strafing_does_not_steer_investigation_or_refresh_memory() {
 fn range_exit_expires_by_simulation_time_even_across_sleep() {
     for sleep in [false, true] {
         let (mut w, h, mut rx) = arena();
-        w.players.get_mut(&1).unwrap().body.position = [44.5, 7., 34.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [44.5, 7., 34.5];
         w.tick();
         let seen = snapshot(&mut rx).actors[1].clone();
         // Keep one living player to advance world time, outside sight or outside scheduling.
-        w.players.get_mut(&1).unwrap().body.position = if sleep {
+        w.players.get_mut(&1).unwrap().character.body.position = if sleep {
             [1., 24., 1.]
         } else {
             [34.5, 20.1, 34.5]
@@ -147,7 +147,7 @@ fn range_exit_expires_by_simulation_time_even_across_sleep() {
             assert!(before.position[0] > seen.position[0] + 5.);
         }
         assert_eq!(remembered(&w, h).unwrap().2, 1);
-        w.players.get_mut(&1).unwrap().body.position = HIDDEN;
+        w.players.get_mut(&1).unwrap().character.body.position = HIDDEN;
         w.tick();
         let idle = snapshot(&mut rx).actors[1].clone();
         assert_eq!(remembered(&w, h), None);
@@ -161,7 +161,7 @@ fn visible_replacement_and_reacquisition_supersede_old_point_immediately() {
     let (mut w, h, mut rx) = arena();
     w.tick();
     snapshot(&mut rx);
-    w.players.get_mut(&1).unwrap().body.position = HIDDEN;
+    w.players.get_mut(&1).unwrap().character.body.position = HIDDEN;
     w.tick();
     let last = snapshot(&mut rx).actors[1].position;
     let west = [26.5, 7., 34.5];
@@ -169,7 +169,7 @@ fn visible_replacement_and_reacquisition_supersede_old_point_immediately() {
     w.tick();
     assert_eq!(remembered(&w, h), Some((2, west, 3)));
     assert!(snapshot(&mut b).actors[2].position[0] < last[0]);
-    w.players.get_mut(&1).unwrap().body.position = EAST;
+    w.players.get_mut(&1).unwrap().character.body.position = EAST;
     w.tick();
     assert_eq!(remembered(&w, h), Some((1, EAST, 4)));
     assert!(snapshot(&mut b).actors[2].position[0] >= last[0] - 0.001);
@@ -179,7 +179,7 @@ fn visible_replacement_and_reacquisition_supersede_old_point_immediately() {
 fn close_wall_rechecks_sight_and_never_attacks_a_memory() {
     let (mut w, h, mut rx) = arena();
     w.npcs.update(h, |n| n.body.position = [32.64, 7., 34.5]);
-    w.players.get_mut(&1).unwrap().body.position = [34.31, 7., 34.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [34.31, 7., 34.5];
     w.tick = 28;
     w.tick();
     assert_eq!(snapshot(&mut rx).hp, 100);
@@ -192,7 +192,7 @@ fn close_wall_rechecks_sight_and_never_attacks_a_memory() {
     }
     for _ in 0..31 {
         let origin = w.npcs.npc(h).body.position;
-        let target = w.players[&1].body.position;
+        let target = w.players[&1].character.body.position;
         assert!(distance(origin, target) < 1.65);
         assert!(!clear_line_grid(chest(origin), chest(target), &w.terrain));
         w.tick();
@@ -218,7 +218,7 @@ fn lethal_hit_stops_later_attackers_in_the_same_scheduled_pass() {
     w.tick();
     let before = snapshot(&mut rx).actors[1].clone();
     assert!(remembered(&w, h).is_some());
-    w.players.get_mut(&1).unwrap().hp = 4;
+    w.players.get_mut(&1).unwrap().character.hp = 4;
     let killer = w.spawn_test_npc(0, [36.5, 7., 33.5]);
     w.tick();
     assert_eq!(w.npcs.npc(killer).attack_tick, 30);
@@ -244,7 +244,7 @@ fn old_body_cannot_be_followed_after_death_reconnect_or_travel() {
             "travel" => {
                 w.player_command(1, "/tp 32.5 7 38.5");
                 w.finish_travel();
-                assert_eq!(w.players[&1].body.position, HIDDEN);
+                assert_eq!(w.players[&1].character.body.position, HIDDEN);
             }
             _ => {
                 w.players
@@ -256,10 +256,10 @@ fn old_body_cannot_be_followed_after_death_reconnect_or_travel() {
                 if transition == "survival" {
                     assert!(w.awaiting_successor(1));
                     w.new_character(1, 1);
-                    assert_eq!(w.players[&1].life.generation, 2);
+                    assert_eq!(w.players[&1].character.life.generation, 2);
                 }
-                assert_eq!(w.players[&1].hp, 100);
-                w.players.get_mut(&1).unwrap().body.position = HIDDEN;
+                assert_eq!(w.players[&1].character.hp, 100);
+                w.players.get_mut(&1).unwrap().character.body.position = HIDDEN;
             }
         }
         w.tick();

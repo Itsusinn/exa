@@ -242,7 +242,7 @@ mod tests {
     }
 
     fn set_valve(w: &mut VoxelWorld, opening: f64) {
-        w.players.get_mut(&1).unwrap().body.position = [30.5, 7.0, 43.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [30.5, 7.0, 43.5];
         w.tick += 6;
         w.equipment_command(
             1,

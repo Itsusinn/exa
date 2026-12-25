@@ -8,8 +8,8 @@ pub mod proof;
 #[cfg(verus_keep_ghost)]
 use proof::*;
 
-use exa_protocol::{
-    InventoryEntry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS, ITEM_STACK_LIMIT,
+use exa_model::{
+    item::ITEM_STACK_LIMIT, InventoryEntry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS,
 };
 
 /* Verus cannot infer equality for a derived non-Copy Clone.
@@ -355,9 +355,9 @@ mod tests {
     fn distinct_instances_swap_without_merging_or_splitting() {
         let mut bag = PlayerInventory::default();
         let tool = |n: u8| InventoryEntry {
-            item_id: exa_protocol::CROWBAR.into(),
+            item_id: exa_model::item::CROWBAR.into(),
             quantity: 1,
-            instance: Some(exa_protocol::ItemInstance {
+            instance: Some(exa_model::item::ItemInstance {
                 uuid: [n; 16],
                 durability: 10,
             }),
@@ -541,9 +541,9 @@ mod tests {
     #[test]
     fn worn_instances_of_one_definition_keep_distinct_durability() {
         let tool = |byte, durability| InventoryEntry {
-            item_id: exa_protocol::CROWBAR.into(),
+            item_id: exa_model::item::CROWBAR.into(),
             quantity: 1,
-            instance: Some(exa_protocol::ItemInstance {
+            instance: Some(exa_model::item::ItemInstance {
                 uuid: [byte; 16],
                 durability,
             }),

@@ -183,25 +183,26 @@ impl Exposure {
 
 impl Player {
     pub(super) fn regulate(&mut self, grid: &Grid, clock: WorldClock, moved: bool) {
-        let damage = self
-            .thermal
-            .advance(moved, self.rest.is_some(), &mut self.exposure, || {
-                Exposure::sample(self.body.position, clock, |cell| grid.get(cell))
-            });
+        let damage = self.character.thermal.advance(
+            moved,
+            self.actions.rest.is_some(),
+            &mut self.character.exposure,
+            || Exposure::sample(self.character.body.position, clock, |cell| grid.get(cell)),
+        );
         if damage > 0 {
             self.hurt(injury::Damage::Cold);
         }
     }
 
     pub(super) fn melee_ticks(&self) -> u8 {
-        self.recovery.melee_ticks()
-            + self.injuries.arm_delay()
-            + if self.thermal.numb() { 6 } else { 0 }
+        self.character.recovery.melee_ticks()
+            + self.character.injuries.arm_delay()
+            + if self.character.thermal.numb() { 6 } else { 0 }
     }
 
     pub(super) fn thermal_view(&self) -> ThermalView {
-        let t = self.thermal;
-        let e = self.exposure;
+        let t = self.character.thermal;
+        let e = self.character.exposure;
         ThermalView {
             temperature: t.temperature,
             change: e.change,
@@ -347,8 +348,8 @@ mod tests {
         assert_eq!(sample(&g).shelter, Shelter::Enclosed);
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.body.position = pos;
-        p.thermal.temperature = 3480;
+        p.character.body.position = pos;
+        p.character.thermal.temperature = 3480;
         p.start_rest(1).unwrap();
         for _ in 0..SECOND {
             p.regulate(&g, w.clock, false);
@@ -373,27 +374,27 @@ mod tests {
     fn cold_slows_then_blocks_healing_and_extends_melee_only_until_warm() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.hp = 88;
-        p.thermal.temperature = 3530;
+        p.character.hp = 88;
+        p.character.thermal.temperature = 3530;
         p.start_rest(1).unwrap();
         for _ in 0..299 {
             w.tick();
         }
         let p = w.players.get_mut(&1).unwrap();
-        assert_eq!(p.hp, 88);
+        assert_eq!(p.character.hp, 88);
         assert_eq!(p.rest_view().unwrap().heal_in, 1);
         w.tick();
         let p = w.players.get_mut(&1).unwrap();
-        assert_eq!(p.hp, 89);
-        p.thermal.temperature = 3460;
+        assert_eq!(p.character.hp, 89);
+        p.character.thermal.temperature = 3460;
         assert_eq!(p.melee_ticks(), 18);
         assert!(p.rest_view().unwrap().healing_blocked);
         for _ in 0..150 {
             w.tick();
         }
         let p = w.players.get_mut(&1).unwrap();
-        assert_eq!(p.hp, 89);
-        p.thermal.temperature = 3500;
+        assert_eq!(p.character.hp, 89);
+        p.character.thermal.temperature = 3500;
         assert_eq!(p.melee_ticks(), 12);
         assert!(!p.rest_view().unwrap().healing_blocked);
     }
@@ -406,37 +407,37 @@ mod tests {
             ..Default::default()
         };
         let p = w.players.get_mut(&1).unwrap();
-        p.thermal.temperature = 3499;
+        p.character.thermal.temperature = 3499;
         assert_eq!(w.needs_view(&w.players[&1]).melee_ticks, 18);
         w.tick = 17;
         w.action(1, attack);
-        assert_eq!(w.players[&1].attack_tick, 0);
+        assert_eq!(w.players[&1].actions.attack_tick, 0);
         w.tick = 18;
         w.action(1, attack);
-        assert_eq!(w.players[&1].attack_tick, 18);
-        w.players.get_mut(&1).unwrap().thermal.temperature = 3500;
+        assert_eq!(w.players[&1].actions.attack_tick, 18);
+        w.players.get_mut(&1).unwrap().character.thermal.temperature = 3500;
         w.tick = 30;
         w.action(1, attack);
-        assert_eq!(w.players[&1].attack_tick, 30);
+        assert_eq!(w.players[&1].actions.attack_tick, 30);
     }
 
     #[test]
     fn severe_cold_exhaustion_and_maximum_arm_injury_bound_melee_delay() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.thermal.temperature = MINIMUM;
+        p.character.thermal.temperature = MINIMUM;
         for _ in 0..2000 {
-            p.recovery.hit();
+            p.character.recovery.hit();
         }
-        p.injuries.wounds.fill(Wound {
+        p.character.injuries.wounds.fill(Wound {
             damage: 100,
             bleeding: 3,
             bandaged: false,
         });
         assert_eq!(p.melee_ticks(), 40);
-        assert_eq!(p.thermal.heal_interval(true), 2);
-        p.thermal.temperature = 3500;
-        assert_eq!(p.thermal.heal_interval(true), 3);
+        assert_eq!(p.character.thermal.heal_interval(true), 2);
+        p.character.thermal.temperature = 3500;
+        assert_eq!(p.character.thermal.heal_interval(true), 3);
         assert_eq!(p.melee_ticks(), 34);
     }
 
@@ -445,11 +446,11 @@ mod tests {
         for hp in [2, 6, 7] {
             let (mut w, _rx) = fixture();
             let p = w.players.get_mut(&1).unwrap();
-            p.hp = hp;
+            p.character.hp = hp;
             p.start_rest(1).unwrap();
-            p.thermal.temperature = 3280;
-            p.thermal.damage_ticks = DAMAGE_PERIOD - 1;
-            p.thermal.ticks = SECOND - 1;
+            p.character.thermal.temperature = 3280;
+            p.character.thermal.damage_ticks = DAMAGE_PERIOD - 1;
+            p.character.thermal.ticks = SECOND - 1;
             let position = [28.5, 7., 31.2];
             w.npcs.spawn((Npc {
                 uuid: [4; 16],
@@ -471,28 +472,28 @@ mod tests {
             w.tick = 29;
             w.tick();
             let p = &w.players[&1];
-            assert_eq!(p.hp, (hp - 6).max(0));
+            assert_eq!(p.character.hp, (hp - 6).max(0));
             assert_eq!(
-                p.death_cause,
+                p.character.death_cause,
                 match hp {
                     2 => Some(DeathCause::Hypothermia),
                     6 => Some(DeathCause::Combat),
                     _ => None,
                 }
             );
-            assert!(p.rest.is_none());
+            assert!(p.actions.rest.is_none());
             if hp == 7 {
                 continue;
             }
-            let frozen = p.thermal;
+            let frozen = p.character.thermal;
             for _ in 0..60 {
                 w.tick();
             }
             let p = &w.players[&1];
-            assert_eq!(p.thermal, frozen);
+            assert_eq!(p.character.thermal, frozen);
             assert_eq!(w.survival_view(p).unwrap().remains.len(), 1);
             w.new_character(1, 1);
-            assert_eq!(w.players[&1].thermal, Thermal::new(2));
+            assert_eq!(w.players[&1].character.thermal, Thermal::new(2));
         }
     }
 
@@ -507,16 +508,16 @@ mod tests {
         }
         let p = &w.players[&1];
         assert!(w.survival_view(p).is_none());
-        assert_eq!(p.thermal, Thermal::new(1));
-        assert_eq!(p.exposure.shelter, Shelter::Surveying);
+        assert_eq!(p.character.thermal, Thermal::new(1));
+        assert_eq!(p.character.exposure.shelter, Shelter::Surveying);
     }
 
     fn prepare_shelter(w: &mut VoxelWorld) {
         let p = w.players.get_mut(&1).unwrap();
-        p.body.position = [28.5, 7., 32.5];
-        p.hp = 81;
-        p.thermal.temperature = 3490;
-        p.inventory.slots[3] = Some(InventoryEntry {
+        p.character.body.position = [28.5, 7., 32.5];
+        p.character.hp = 81;
+        p.character.thermal.temperature = 3490;
+        p.character.inventory.slots[3] = Some(InventoryEntry {
             item_id: w.registry.block_item_id(PLANK).unwrap().into(),
             quantity: 1,
             instance: None,
@@ -554,7 +555,9 @@ mod tests {
             w.save(&dir.join("world3d.bin")).unwrap();
         }
         let p = &w.players[&1];
-        let e = Exposure::sample(p.body.position, w.clock, |cell| w.terrain.get(cell));
+        let e = Exposure::sample(p.character.body.position, w.clock, |cell| {
+            w.terrain.get(cell)
+        });
         assert!(e.snow && e.shelter == Shelter::Open);
     }
 
@@ -597,9 +600,10 @@ mod tests {
         let (tx, _rx) = mpsc::channel(2048);
         saved.register_profile(1, *account.as_bytes(), "Alice".into(), tx)?;
         let p = &saved.players[&1];
-        let exposure =
-            Exposure::sample(p.body.position, saved.clock, |cell| saved.terrain.get(cell));
-        anyhow::ensure!(p.hp == 81 && p.thermal.temperature == 3490);
+        let exposure = Exposure::sample(p.character.body.position, saved.clock, |cell| {
+            saved.terrain.get(cell)
+        });
+        anyhow::ensure!(p.character.hp == 81 && p.character.thermal.temperature == 3490);
         anyhow::ensure!(exposure.snow && exposure.shelter == Shelter::Open);
         anyhow::ensure!(saved.terrain.get([28, 10, 32]) == AIR);
         eprintln!("Snow shelter ready, HP 81, temperature 3490, open sky");
@@ -617,7 +621,7 @@ mod tests {
             damage_ticks: 149,
             generation: 1,
         };
-        p.thermal = original;
+        p.character.thermal = original;
         p.start_rest(1).unwrap();
         w.unregister_player(1);
         for _ in 0..90 {
@@ -643,12 +647,16 @@ mod tests {
             .register_profile(2, [1; 16], "Alice".into(), tx)
             .unwrap();
         let p = &loaded.players[&2];
-        assert_eq!(p.thermal, original);
-        assert!(p.rest.is_none() && p.exposure.shelter == Shelter::Surveying);
+        assert_eq!(p.character.thermal, original);
+        assert!(p.actions.rest.is_none() && p.character.exposure.shelter == Shelter::Surveying);
         loaded.tick();
         let p = &loaded.players[&2];
         assert_eq!(
-            (p.hp, p.thermal.temperature, p.thermal.damage_ticks),
+            (
+                p.character.hp,
+                p.character.thermal.temperature,
+                p.character.thermal.damage_ticks
+            ),
             (98, 3242, 0)
         );
         let bytes = std::fs::read(&path).unwrap();

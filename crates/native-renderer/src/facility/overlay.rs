@@ -63,7 +63,7 @@ fn pipe(ends: [u8; 2]) -> Result<Shape> {
 impl Facility {
     pub(super) fn preview(
         &mut self,
-        m: &Model,
+        m: EquipmentView<'_>,
         build: Option<industry::Build<'_>>,
     ) -> Result<bool> {
         match build {
@@ -78,7 +78,7 @@ impl Facility {
 
     pub(super) fn project(
         &mut self,
-        m: &Model,
+        m: EquipmentView<'_>,
         preview: Option<Preview>,
         route: &Route<'_>,
     ) -> Result<bool> {
@@ -98,7 +98,7 @@ impl Facility {
                 && target.is_some()
                 && route.cells.iter().all(|&(p, _)| {
                     let origin = p.map(|v| v.div_euclid(CHUNK_EDGE) * CHUNK_EDGE);
-                    m.terrain.blocks.contains_key(&origin)
+                    m.has_section(origin)
                 }) {
                 route.cells
             } else {

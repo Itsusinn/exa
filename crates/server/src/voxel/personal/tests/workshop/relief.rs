@@ -13,13 +13,13 @@ fn prepare(dir: &Path) -> Result<()> {
     let (mut w, _a) = room_for(1, *ids[0].as_bytes());
     let _b = join(&mut w, 2, *ids[1].as_bytes());
     let a = w.players.get_mut(&1).unwrap();
-    a.body.position = VISITOR;
-    a.yaw = 0.;
-    a.pitch = 0.;
+    a.character.body.position = VISITOR;
+    a.character.yaw = 0.;
+    a.character.pitch = 0.;
     let b = w.players.get_mut(&2).unwrap();
-    b.body.position = DRIVER;
-    b.yaw = std::f32::consts::FRAC_PI_2;
-    b.pitch = -0.55;
+    b.character.body.position = DRIVER;
+    b.character.yaw = std::f32::consts::FRAC_PI_2;
+    b.character.pitch = -0.55;
     let id = contest::parked(&mut w, &[VISITOR, DRIVER]);
     w.save(&dir.join("world.bin"))?;
     let mut w = VoxelWorld::load(&dir.join("world.bin"))?;
@@ -28,8 +28,12 @@ fn prepare(dir: &Path) -> Result<()> {
     let _b = join(&mut w, 2, identity(dir, "builder.uuid")?);
     for (player, pos) in [(1, VISITOR), (2, DRIVER)] {
         let p = &w.players[&player];
-        ensure!(p.body.position == pos && p.inventory.revision == 0);
-        ensure!(!p.inventory.iter().any(|e| e.item_id == "exa:plank"));
+        ensure!(p.character.body.position == pos && p.character.inventory.revision == 0);
+        ensure!(!p
+            .character
+            .inventory
+            .iter()
+            .any(|e| e.item_id == "exa:plank"));
         let f = read(&mut w, player);
         ensure!(f.selection.is_none() && f.tracking.total == 0 && f.scores.valley_aid == 0);
     }

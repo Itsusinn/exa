@@ -31,20 +31,20 @@ pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<Option<Park
             && (1..fleet::MAX_REVISION).contains(&car.revision),
         "invalid fatal driver binding or revision"
     );
-    let uuid = p.uuid.context("anonymous fatal driver")?;
+    let uuid = p.profile.uuid.context("anonymous fatal driver")?;
     // A closed sender does not release the registered body. The offline
     // generation can predate succession. retire checks the live roster.
     anyhow::ensure!(
         uuid != [0; 16]
             && w.players
                 .iter()
-                .all(|(&other, q)| other == id || q.uuid != Some(uuid))
+                .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
             && w.saved_players
                 .get(&uuid)
                 .is_none_or(|old| old.uuid == uuid)
             && fleet.tool_owner(&uuid).is_none()
             && p.life_phase() == LifePhase::Fatal
-            && !matches!(p.death_cause, None | Some(DeathCause::Unknown)),
+            && !matches!(p.character.death_cause, None | Some(DeathCause::Unknown)),
         "invalid fatal driver profile or cause"
     );
     let pose = car.state.pose;
@@ -54,7 +54,7 @@ pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<Option<Park
             .durability(VehicleSlot::Seat)
             .is_some_and(|hp| hp > 0)
             && (car.state.speed_mm_s() == 0 || car.assembly.check_pedal().is_ok())
-            && p.body.position == pose.driver_feet(),
+            && p.character.body.position == pose.driver_feet(),
         "invalid fatal driver seat or assembly"
     );
     let local = w
@@ -64,7 +64,7 @@ pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<Option<Park
         Ok(feet) => feet,
         // exit has already validated the occupied pose. No live actor
         // needs a spawn. Retain ownership here until the vehicle moves.
-        Err(Blocked::NoExit) => p.body.position,
+        Err(Blocked::NoExit) => p.character.body.position,
         Err(reason) => anyhow::bail!("invalid fatal driver pose: {reason:?}"),
     };
     validate_settlement(w, p, uuid, position)?;
@@ -97,17 +97,22 @@ fn validate_settlement(
         uuid,
         CharacterLife {
             died_at: Some(w.clock),
-            ..p.life
+            ..p.character.life
         },
     );
-    if !p.inventory.is_empty() {
+    if !p.character.inventory.is_empty() {
         let column = column_at(position);
         anyhow::ensure!(w.terrain.has_column(column), "unexplored driver remains");
         archive.last_id = archive
             .last_id
             .checked_add(1)
             .context("driver remains counter overflow")?;
-        for tool in p.inventory.iter().filter_map(|item| item.instance) {
+        for tool in p
+            .character
+            .inventory
+            .iter()
+            .filter_map(|item| item.instance)
+        {
             anyhow::ensure!(
                 w.frontier.fleet.tool_owner(&tool.uuid).is_none(),
                 "driver tool already in cargo"
@@ -118,7 +123,7 @@ fn validate_settlement(
             vec![Bag {
                 id: archive.last_id,
                 position,
-                stacks: p.inventory.iter().cloned().collect(),
+                stacks: p.character.inventory.iter().cloned().collect(),
             }],
         );
     }
@@ -137,11 +142,11 @@ pub(super) fn retire(
     p: &Player,
     parking: Option<Parking>,
 ) -> Result<Option<[f32; 3]>> {
-    let Some(uuid) = p.uuid else {
+    let Some(uuid) = p.profile.uuid else {
         return Ok(None);
     };
     let roster = frontier.roster.as_mut();
-    let retire = || frontier::retire(roster, clock, uuid, p.life);
+    let retire = || frontier::retire(roster, clock, uuid, p.character.life);
     if let Some(plan) = parking {
         frontier.fleet.leave_on_death(
             plan.vehicle,

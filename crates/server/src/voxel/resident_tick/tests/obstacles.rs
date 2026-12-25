@@ -225,7 +225,7 @@ fn cross_column_chassis_and_seat_are_unique_and_driver_wakes_without_greeting() 
 
 fn edit(w: &mut VoxelWorld, target: [i32; 3], place: bool) {
     let p = &w.players[&1];
-    let [x, y, z] = p.body.position;
+    let [x, y, z] = p.character.body.position;
     let dx = target[0] as f32 + 0.5 - x;
     let dz = target[2] as f32 + 0.5 - z;
     let dy = target[1] as f32 + if place { 1. } else { 0.5 } - y - EYE_HEIGHT;
@@ -237,21 +237,21 @@ fn edit(w: &mut VoxelWorld, target: [i32; 3], place: bool) {
             place,
             yaw: dx.atan2(-dz).rem_euclid(std::f32::consts::TAU),
             pitch: dy.atan2(dx.hypot(dz)),
-            slot: p.inventory.selected,
-            inventory_revision: p.inventory.revision,
+            slot: p.character.inventory.selected,
+            inventory_revision: p.character.inventory.revision,
         },
     );
     assert!(
-        w.players[&1].container_error.is_empty(),
+        w.players[&1].actions.container_error.is_empty(),
         "{}",
-        w.players[&1].container_error
+        w.players[&1].actions.container_error
     );
 }
 
 #[test]
 fn building_and_removal_recheck_route_and_protect_both_contact_cells() {
     let (mut w, id, mut peer) = room();
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     bag.selected = 7;
     bag.slots[7] = Some(InventoryEntry {
         item_id: w.registry.block_item_id(STONE).unwrap().into(),

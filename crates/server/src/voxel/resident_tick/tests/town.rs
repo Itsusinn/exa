@@ -120,7 +120,7 @@ fn real_town_guarded_round_trips_actual_wait_and_visitors() {
             assert!(!w.frontier_occupied(n.body.position));
             println!(
                 "after {id:#x} guard={:#x} initial={initial:?} now={:?} player_hp={}",
-                n.actor.id, n.body.position, w.players[&1].hp
+                n.actor.id, n.body.position, w.players[&1].character.hp
             );
         }
         assert!(!w.take_survival_dirty());

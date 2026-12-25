@@ -174,8 +174,8 @@ fn independent_initial_inventory_and_reuse_protection() -> Result<()> {
         copy.register_profile(u32::from(role), id, name.into(), tx)?;
         let p = &copy.players[&u32::from(role)];
         let (body, bag) = initial.saved_players[&id].restore()?;
-        ensure!(p.inventory == bag && p.body.position == body.position);
-        ensure!(p.hp == if role == 1 { 2 } else { 100 });
+        ensure!(p.character.inventory == bag && p.character.body.position == body.position);
+        ensure!(p.character.hp == if role == 1 { 2 } else { 100 });
     }
     Ok(())
 }

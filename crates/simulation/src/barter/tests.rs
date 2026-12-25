@@ -3,8 +3,8 @@ use exa_model::{
     community::{Faction, Reputation, Stock, StockFields, TradeError},
     item::{ItemInstance, CROWBAR, ITEM_STACK_LIMIT},
     relief::{Character, Error as ReliefError, COOLDOWN_TICKS, SUPPLY_TICKS},
+    HOTBAR_SLOTS, INVENTORY_SLOTS,
 };
-use exa_protocol::{HOTBAR_SLOTS, INVENTORY_SLOTS};
 
 mod catalog;
 use catalog::ITEMS;

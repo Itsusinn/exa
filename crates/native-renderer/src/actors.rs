@@ -1,5 +1,5 @@
 //! Walkers and vehicles share a publication. Never reuse a stride or seat across sessions.
-use exa_native_client::{Flow, Frame};
+use exa_native_client::render::{Source, View};
 use glam::Vec3;
 use std::collections::HashMap;
 
@@ -48,14 +48,6 @@ struct Sample {
     yaw: f32,
     hp: i32,
     greeting: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Source {
-    generation: u64,
-    connection: Option<u64>,
-    player: u32,
-    life: Option<exa_protocol::CharacterLife>,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,67 +119,38 @@ impl Actors {
     }
 
     /// Call after polling even if minimized. The camera selects detail but cannot move the feet.
-    pub fn update(&mut self, frame: &Frame<'_>, eye: [f32; 3], dt: f32) {
+    pub fn update(&mut self, frame: &View<'_>, eye: [f32; 3], dt: f32) {
         self.update_view(frame, eye, dt, false, None);
     }
 
     pub fn update_view(
         &mut self,
-        frame: &Frame<'_>,
+        frame: &View<'_>,
         eye: [f32; 3],
         dt: f32,
         captured: bool,
         gesture: Option<exa_native_client::controller::Gesture>,
     ) {
-        let w = frame.world;
-        let online = w.online();
-        let valid = match (frame.demo, frame.connected, frame.frontier_source, online) {
-            (true, false, None, None) => true,
-            (false, true, Some(id), Some(stream)) => {
-                !stream.failed()
-                    && stream.source().connection == id
-                    && stream.source().player_id == w.player_id
-            }
-            _ => false,
-        };
         let eye = Vec3::from(eye);
-        if !valid
-            || frame.flow != Flow::World
-            || !w.ready
-            || w.player_id == 0
-            || !eye.is_finite()
-            || !dt.is_finite()
-            || dt < 0.
-        {
+        let Some(actors) = frame
+            .actors
+            .as_ref()
+            .filter(|_| eye.is_finite() && dt.is_finite() && dt >= 0.)
+        else {
             self.clear();
             return;
-        }
-        let source = Source {
-            generation: frame.generation,
-            connection: frame.frontier_source,
-            player: w.player_id,
-            life: w.survival.as_ref().map(|s| s.life),
         };
-        self.begin(source);
-        if self.v6
-            && captured
-            && !w.dead()
-            && w.hp > 0
-            && !frame.seat_pending
-            && frame.render_position.iter().all(|x| x.is_finite())
-        {
-            self.hand.step(frame, dt, self.articulated, gesture);
-            self.debris.step(frame.render_position.into(), dt);
+        self.begin(actors.source);
+        if let Some(hand) = actors.hand.as_ref().filter(|_| self.v6 && captured) {
+            self.hand
+                .step(hand, actors.render_position, dt, self.articulated, gesture);
+            self.debris.step(actors.render_position.into(), dt);
         } else {
             self.debris.reset();
             self.hand = hand::Hand::default();
         }
-        self.vehicles(frame);
-        let scene = online.and_then(|s| s.scene());
-        for a in &w.actors {
-            if a.id == w.player_id || scene.is_some_and(|s| s.driven_by(a.id).is_some()) {
-                continue;
-            }
+        self.vehicles(actors);
+        for a in actors.walkers() {
             let kind = match a.kind {
                 0 => Kind::Player,
                 1 => Kind::Zombie,
@@ -206,26 +169,24 @@ impl Actors {
                 dt,
             );
         }
-        if let Some(scene) = scene {
-            for r in scene.rows().residents() {
-                let kind = match r.faction {
-                    1 => Kind::Aid,
-                    2 => Kind::Crew,
-                    _ => continue,
-                };
-                self.track(
-                    Identity::Resident(r.id),
-                    Sample {
-                        kind,
-                        feet: r.position.into(),
-                        yaw: r.yaw,
-                        hp: 1,
-                        greeting: r.greeting,
-                    },
-                    eye,
-                    dt,
-                );
-            }
+        for r in actors.residents() {
+            let kind = match r.faction {
+                1 => Kind::Aid,
+                2 => Kind::Crew,
+                _ => continue,
+            };
+            self.track(
+                Identity::Resident(r.id),
+                Sample {
+                    kind,
+                    feet: r.position.into(),
+                    yaw: r.yaw,
+                    hp: 1,
+                    greeting: r.greeting,
+                },
+                eye,
+                dt,
+            );
         }
         self.finish();
     }

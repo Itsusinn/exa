@@ -27,8 +27,8 @@ fn park(w: &mut VoxelWorld, position: [f32; 3]) -> VehicleId {
     let actors: Vec<_> = w
         .players
         .values()
-        .filter(|p| p.hp > 0)
-        .map(|p| p.body.position)
+        .filter(|p| p.character.hp > 0)
+        .map(|p| p.character.body.position)
         .collect();
     w.frontier
         .fleet
@@ -54,15 +54,15 @@ fn install(w: &mut VoxelWorld, id: VehicleId) {
 fn disconnect_park_reject_all_then_clear_one_spawn_without_losing_owner() {
     let mut w = world();
     join(&mut w, 1, UUID).unwrap();
-    assert_eq!(w.players[&1].body.position, HOME);
-    let original = w.players[&1].inventory.clone();
-    w.players.get_mut(&1).unwrap().body.velocity = [1., 0., 0.];
+    assert_eq!(w.players[&1].character.body.position, HOME);
+    let original = w.players[&1].character.inventory.clone();
+    w.players.get_mut(&1).unwrap().character.body.velocity = [1., 0., 0.];
     w.unregister_player(1);
     let away = park(&mut w, OTHER);
     w.spawn_sites = vec![OTHER];
     join(&mut w, 2, UUID).unwrap();
-    assert_eq!(w.players[&2].body.position, HOME);
-    assert_eq!(w.players[&2].body.velocity, [1., 0., 0.]);
+    assert_eq!(w.players[&2].character.body.position, HOME);
+    assert_eq!(w.players[&2].character.body.velocity, [1., 0., 0.]);
     w.unregister_player(2);
     w.spawn_sites = vec![HOME, OTHER];
     park(&mut w, HOME);
@@ -76,10 +76,10 @@ fn disconnect_park_reject_all_then_clear_one_spawn_without_losing_owner() {
     w.frontier.fleet.recover(away, 1).unwrap();
     join(&mut w, 5, UUID).unwrap();
     let p = &w.players[&5];
-    assert_eq!(p.body.position, OTHER);
-    assert_eq!(p.body.velocity, [0.; 3]);
-    assert_eq!(p.inventory, original);
-    assert_eq!(p.life.generation, 1);
+    assert_eq!(p.character.body.position, OTHER);
+    assert_eq!(p.character.body.velocity, [0.; 3]);
+    assert_eq!(p.character.inventory, original);
+    assert_eq!(p.character.life.generation, 1);
     assert!(join(&mut w, 6, [8; 16]).is_err());
     w.unregister_player(5);
     let npc = w.npcs.spawn((Npc::zombie(1 << 31, [9; 16], OTHER),));
@@ -89,7 +89,7 @@ fn disconnect_park_reject_all_then_clear_one_spawn_without_losing_owner() {
     assert!(join(&mut w, 8, UUID).is_err());
     w.terrain.set([34, 7, 32], AIR);
     join(&mut w, 9, [8; 16]).unwrap();
-    assert_eq!(w.players[&9].body.position, OTHER);
+    assert_eq!(w.players[&9].character.body.position, OTHER);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn sandbox_login_cannot_claim_a_cargo_tool_uuid() {
     assert!(w.players.is_empty());
     assert_eq!(w.frontier_snapshot().unwrap(), before);
     join(&mut w, 2, [8; 16]).unwrap();
-    assert_eq!(w.players[&2].body.position, OTHER);
+    assert_eq!(w.players[&2].character.body.position, OTHER);
 }
 
 #[test]
@@ -139,10 +139,10 @@ fn only_an_occupied_seat_blocks_the_gap_above_the_frame() {
         .unwrap();
     assert!(w.frontier_occupied(above));
     join(&mut w, 1, UUID).unwrap();
-    w.players.get_mut(&1).unwrap().body.position = above;
+    w.players.get_mut(&1).unwrap().character.body.position = above;
     w.unregister_player(1);
     join(&mut w, 2, UUID).unwrap();
-    assert_eq!(w.players[&2].body.position, OTHER);
+    assert_eq!(w.players[&2].character.body.position, OTHER);
     w.frontier
         .fleet
         .replace(id, revision + 1, Change::Leave(10), &w.terrain, &[])
@@ -209,9 +209,9 @@ fn resident_blocks_return_and_fresh_spawn_even_when_the_column_sleeps() {
     assert_eq!(terrain::standing_position(&w.terrain, x, z), Some(feet));
     w.spawn_sites = vec![feet, HOME, OTHER];
     join(&mut w, 2, UUID).unwrap();
-    assert_eq!(w.players[&2].body.position, HOME);
+    assert_eq!(w.players[&2].character.body.position, HOME);
     join(&mut w, 3, [8; 16]).unwrap();
-    assert_eq!(w.players[&3].body.position, OTHER);
+    assert_eq!(w.players[&3].character.body.position, OTHER);
 }
 
 #[test]
@@ -229,21 +229,21 @@ fn retired_profile_can_rejoin_but_needs_a_clear_site_for_succession() {
     join(&mut w, 2, UUID).unwrap();
     w.new_character(2, 1);
     assert!(w.awaiting_successor(2));
-    assert!(w.players[&2].inventory.is_empty());
+    assert!(w.players[&2].character.inventory.is_empty());
     w.frontier.fleet.recover(spare, 1).unwrap();
     w.new_character(2, 1);
-    assert_eq!(w.players[&2].life.generation, 2);
-    assert_eq!(w.players[&2].body.position, OTHER);
+    assert_eq!(w.players[&2].character.life.generation, 2);
+    assert_eq!(w.players[&2].character.body.position, OTHER);
 }
 
 #[test]
 fn restored_inventory_index_protects_offline_bag_remains_container_and_ground() {
     let mut w = world();
     join(&mut w, 1, UUID).unwrap();
-    let bag = w.players[&1].inventory.slots[0].clone().unwrap();
+    let bag = w.players[&1].character.inventory.slots[0].clone().unwrap();
     w.unregister_player(1);
     join(&mut w, 2, [8; 16]).unwrap();
-    let remains = w.players[&2].inventory.slots[0].clone().unwrap();
+    let remains = w.players[&2].character.inventory.slots[0].clone().unwrap();
     w.players
         .get_mut(&2)
         .unwrap()

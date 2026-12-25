@@ -63,7 +63,7 @@ fn demo(r: &mut Renderer, out: &Path, maps: &Maps) -> Result<()> {
     }
     ensure!(game.frame().demo && r.terrain().surfaces().count() == 16);
     let mut ground = crate::ground::Ground::default();
-    ground.update(&game.frame());
+    ground.update(&game.frame().render());
     ensure!(r.update_items(&ground, true, 0.)?.drop_writes == 1);
     let camera = game.camera().context("roaming camera")?;
     let fallback = capture(r, out, None, camera, "demo-before")?;

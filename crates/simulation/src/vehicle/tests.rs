@@ -1,7 +1,8 @@
 use super::*;
-use exa_protocol::{
-    Equipment, EquipmentKind, FurnitureFacing, FurnitureKind, AIR, GRAVEL, PLANK, ROAD_LANDING,
-    ROAD_STEP, STONE, WATER,
+use exa_model::{
+    block::{AIR, GRAVEL, PLANK, ROAD_LANDING, ROAD_STEP, STONE, WATER},
+    furniture::{FurnitureFacing, FurnitureKind},
+    Equipment, EquipmentKind,
 };
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 

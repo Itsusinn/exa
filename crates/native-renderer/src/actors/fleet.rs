@@ -1,6 +1,6 @@
 //! Display poses are sampled from the same publication as walkers and the camera.
 //! Never substitute interpolated wheel or seat poses into gameplay requests.
-use super::{Actors, Frame, Vec3};
+use super::{Actors, Vec3};
 use exa_protocol::vehicle::{Driver, VehicleSnapshot};
 use std::f32::consts::{PI, TAU};
 
@@ -110,16 +110,11 @@ impl Actors {
             .or_insert_with(|| Cart::new(state, self.mark));
     }
 
-    pub(super) fn vehicles(&mut self, frame: &Frame<'_>) {
-        let Some(stream) = frame.world.online() else {
-            return;
-        };
-        let Some(scene) = stream.scene() else { return };
-        let prediction = stream.prediction().map(|p| p.sample());
-        for row in scene.rows().vehicles() {
+    pub(super) fn vehicles(&mut self, frame: &exa_native_client::render::Actors<'_>) {
+        for (row, prediction) in frame.vehicles() {
             let id = row.target.id;
             let mut state = State::from(row);
-            if let Some(local) = prediction.filter(|s| s.vehicle_id() == id) {
+            if let Some(local) = prediction {
                 let offset = Vec3::from(frame.render_position) - Vec3::from(local.body.position);
                 state.anchor = Vec3::from(local.state.pose.position()) + offset;
                 state.yaw = local.state.pose.yaw();

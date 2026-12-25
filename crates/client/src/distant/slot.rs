@@ -1,7 +1,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use crate::mesh::Mesh;
+use crate::mesh::TerrainMesh;
 use exa_protocol::DistantTileKey;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -19,7 +19,7 @@ pub struct Key {
 pub struct ReadyMesh {
     pub key: Key,
     pub effective_stride: u16,
-    pub mesh: Mesh,
+    pub mesh: TerrainMesh,
 }
 
 /// The single CPU slot is retained through cancellation until the worker replies.

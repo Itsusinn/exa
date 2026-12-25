@@ -5,23 +5,26 @@ impl VoxelWorld {
     pub fn edit_block(&mut self, id: u32, command: BlockEdit) {
         let result = self.apply_block_edit(id, command);
         if let Some(p) = self.players.get_mut(&id) {
-            p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
+            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }
 
     fn apply_block_edit(&mut self, id: u32, c: BlockEdit) -> Result<()> {
         self.require_external_access(id)?;
         let p = self.players.get_mut(&id).context("unknown player")?;
-        p.rest = None;
+        p.actions.rest = None;
         p.interrupt_dressing("方块操作打断包扎。");
         p.interrupt_crafting("方块操作打断制作。");
-        anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法编辑方块。");
-        anyhow::ensure!(self.tick >= p.edit_after, "操作过快，请稍后重试。");
         anyhow::ensure!(
-            c.inventory_revision == p.inventory.revision,
+            p.character.hp > 0 && p.actions.open_container.is_none(),
+            "当前无法编辑方块。"
+        );
+        anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");
+        anyhow::ensure!(
+            c.inventory_revision == p.character.inventory.revision,
             "物品栏已变化，请重试。"
         );
-        let feet = p.body.position;
+        let feet = p.character.body.position;
         let visible = self
             .frontier
             .with_interaction(self.mode, id, feet, |view| {
@@ -37,11 +40,11 @@ impl VoxelWorld {
             {
                 if !c.place {
                     self.check_frontier_edit(hit.position, AIR)?;
-                } else if c.slot == p.inventory.selected
+                } else if c.slot == p.character.inventory.selected
                     && c.slot < HOTBAR_SLOTS as u8
                     && hit.normal != [0; 3]
                 {
-                    if let Some(block) = p.inventory.slots[c.slot as usize]
+                    if let Some(block) = p.character.inventory.slots[c.slot as usize]
                         .as_ref()
                         .filter(|item| item.quantity > 0)
                         .and_then(|item| self.registry.item_block(&item.item_id))
@@ -59,7 +62,7 @@ impl VoxelWorld {
             hit.position == c.target && self.terrain.get(hit.position) == c.expected,
             "目标方块已变化，请重新瞄准。"
         );
-        let mut bag = p.inventory.clone();
+        let mut bag = p.character.inventory.clone();
         bag.revision = inventory::next_revision(bag.revision)?;
         let (position, block) = if c.place {
             anyhow::ensure!(
@@ -88,7 +91,7 @@ impl VoxelWorld {
                 !self
                     .players
                     .values()
-                    .any(|p| p.hp > 0 && collides(p.body.position))
+                    .any(|p| p.character.hp > 0 && collides(p.character.body.position))
                     && !self
                         .npcs
                         .nearby(position.map(|v| v as f32 + 0.5), 1.)
@@ -151,9 +154,9 @@ impl VoxelWorld {
             let previous = self.containers.remove(&position).expect("checked chest");
             self.retired_chests.insert(position, previous.revision);
             for player in self.players.values_mut() {
-                if player.open_container == Some(position) {
-                    player.open_container = None;
-                    player.container_error = "箱子已被破坏。".into();
+                if player.actions.open_container == Some(position) {
+                    player.actions.open_container = None;
+                    player.actions.container_error = "箱子已被破坏。".into();
                 }
             }
         }
@@ -169,11 +172,11 @@ impl VoxelWorld {
             );
         }
         let p = self.players.get_mut(&id).unwrap();
-        p.inventory = bag;
+        p.character.inventory = bag;
         if !c.place && self.mode == GameMode::Survival {
-            p.recovery.mine();
+            p.character.recovery.mine();
         }
-        p.edit_after = self.tick + 6;
+        p.actions.edit_after = self.tick + 6;
         self.dirty_chunks.insert(Grid::origin(position));
         p.construction(self.tick);
         Ok(())
@@ -190,27 +193,22 @@ impl VoxelWorld {
             .collect();
         let mut slow = vec![];
         for (&id, p) in &self.players {
-            if messages
+            if let Err(error) = messages
                 .iter()
                 .filter(|m| match m {
-                    ServerMessage::Chunk3d { origin, .. } => {
-                        p.sent_columns.contains(&[origin[0] / 16, origin[2] / 16])
-                    }
+                    ServerMessage::Chunk3d { origin, .. } => p
+                        .view
+                        .sent_columns
+                        .contains(&[origin[0] / 16, origin[2] / 16]),
                     _ => false,
                 })
-                .any(|m| match p.tx.try_send(m.clone()) {
-                    Ok(()) => false,
-                    Err(error) => {
-                        tracing::warn!(player_id=id,tick=self.tick,capacity=p.tx.capacity(),error=%error,"terrain update queue unavailable; disconnecting peer");
-                        true
-                    }
-                })
+                .try_for_each(|m| p.connection.queue_required(m.clone()))
             {
-                slow.push(id);
+                slow.push((id, error));
             }
         }
-        for id in slow {
-            self.unregister_player(id);
+        for (id, error) in slow {
+            self.delivery_failed(id, error);
         }
     }
 }
@@ -236,7 +234,7 @@ mod tests {
         w.register_profile(1, [1; 16], "Builder".into(), tx)
             .unwrap();
         while rx.try_recv().is_ok() {}
-        w.players.get_mut(&1).unwrap().body.position = [10.5, 1.0, 10.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [10.5, 1.0, 10.5];
         w.terrain.set([10, 2, 7], STONE);
         w.terrain.set([10, 2, 6], STONE);
         w.stream_chunks();
@@ -245,15 +243,15 @@ mod tests {
     }
     fn command(w: &VoxelWorld, place: bool) -> BlockEdit {
         let p = &w.players[&1];
-        let hit = target_block(&w.terrain, p.body.position, 0.0, 0.0).unwrap();
+        let hit = target_block(&w.terrain, p.character.body.position, 0.0, 0.0).unwrap();
         BlockEdit {
             target: hit.position,
             expected: w.terrain.get(hit.position),
             yaw: 0.0,
             pitch: 0.0,
             place,
-            slot: p.inventory.selected,
-            inventory_revision: p.inventory.revision,
+            slot: p.character.inventory.selected,
+            inventory_revision: p.character.inventory.revision,
         }
     }
     #[test]
@@ -261,7 +259,7 @@ mod tests {
         let (mut w, _rx) = world();
         w.apply_block_edit(1, command(&w, false)).unwrap();
         w.tick += 6;
-        let original = w.players[&1].inventory.clone();
+        let original = w.players[&1].character.inventory.clone();
         w.spawn_test_npc(1, [10.5, 1., 8.1]);
         assert!(
             w.apply_block_edit(1, command(&w, true))
@@ -270,7 +268,7 @@ mod tests {
                 .contains("角色身体"),
             "Missing actor obstruction warning"
         );
-        assert_eq!(w.players[&1].inventory, original);
+        assert_eq!(w.players[&1].character.inventory, original);
         assert_eq!(w.terrain.get([10, 2, 7]), AIR);
     }
 
@@ -279,28 +277,28 @@ mod tests {
         let (mut w, _rx) = world_in(GameMode::Survival);
         // Survival registration initializes the roster and fills slots 0–2.
         // Select the first free slot so we can place the mined block back.
-        w.players.get_mut(&1).unwrap().inventory.selected = 3;
+        w.players.get_mut(&1).unwrap().character.inventory.selected = 3;
         w.players.get_mut(&1).unwrap().start_rest(1).unwrap();
         let mine = command(&w, false);
         w.edit_block(1, mine.clone());
-        assert!(w.players[&1].container_error.is_empty());
+        assert!(w.players[&1].actions.container_error.is_empty());
         assert_eq!(w.terrain.get([10, 2, 7]), AIR);
-        assert!(w.players[&1].rest.is_none());
-        assert_eq!(w.players[&1].recovery.fatigue(), 3);
+        assert!(w.players[&1].actions.rest.is_none());
+        assert_eq!(w.players[&1].character.recovery.fatigue(), 3);
         w.players.get_mut(&1).unwrap().start_rest(2).unwrap();
         w.edit_block(1, mine);
         assert!(
-            w.players[&1].container_error == "操作过快，请稍后重试。",
+            w.players[&1].actions.container_error == "操作过快，请稍后重试。",
             "Wrong edit cooldown error"
         );
-        assert!(w.players[&1].rest.is_none());
-        assert_eq!(w.players[&1].recovery.fatigue(), 3);
+        assert!(w.players[&1].actions.rest.is_none());
+        assert_eq!(w.players[&1].character.recovery.fatigue(), 3);
         w.tick += 6;
         w.players.get_mut(&1).unwrap().start_rest(3).unwrap();
         w.edit_block(1, command(&w, true));
-        assert!(w.players[&1].container_error.is_empty());
-        assert!(w.players[&1].rest.is_none());
-        assert_eq!(w.players[&1].recovery.fatigue(), 3);
+        assert!(w.players[&1].actions.container_error.is_empty());
+        assert!(w.players[&1].actions.rest.is_none());
+        assert_eq!(w.players[&1].character.recovery.fatigue(), 3);
         assert_eq!(w.terrain.get([10, 2, 7]), STONE);
     }
 
@@ -316,7 +314,7 @@ mod tests {
                 }
             }
         }
-        w.players.get_mut(&1).unwrap().body.position = [-10.5, 20.0, 10.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [-10.5, 20.0, 10.5];
         w.terrain.set([-11, 21, 7], STONE);
         w.terrain.set([-11, 21, 6], STONE);
         for _ in 0..13 {
@@ -337,7 +335,7 @@ mod tests {
         w.tick += 6;
         w.apply_block_edit(1, command(&w, true)).unwrap();
         assert_eq!(w.terrain.get([-11, 21, 7]), STONE);
-        assert!(w.players[&1].inventory.is_empty());
+        assert!(w.players[&1].character.inventory.is_empty());
     }
     #[test]
     fn place_and_collect_furniture_and_road_steps_at_cardinal_yaws() {
@@ -353,14 +351,15 @@ mod tests {
                 let yaw = turn as f32 * std::f32::consts::FRAC_PI_2;
                 let normal = facing.front_normal();
                 let p = w.players.get_mut(&1).unwrap();
-                p.body.position = std::array::from_fn(|i| center[i] + normal[i] as f32 * 2.);
+                p.character.body.position =
+                    std::array::from_fn(|i| center[i] + normal[i] as f32 * 2.);
                 let block = rotate_block(base, turn as u8);
                 let item = InventoryEntry {
                     instance: None,
                     quantity: 1,
                     item_id: w.registry.block_item_id(block).unwrap().into(),
                 };
-                p.inventory.slots[0] = Some(item.clone());
+                p.character.inventory.slots[0] = Some(item.clone());
                 let place = BlockEdit {
                     target: [24, 0, 24],
                     expected: STONE,
@@ -368,12 +367,12 @@ mod tests {
                     pitch: (-exa_simulation::EYE_HEIGHT).atan2(2.),
                     place: true,
                     slot: 0,
-                    inventory_revision: p.inventory.revision,
+                    inventory_revision: p.character.inventory.revision,
                 };
                 w.tick += 6;
                 w.apply_block_edit(1, place.clone()).unwrap();
                 assert_eq!(w.terrain.get(cell), block);
-                assert!(w.players[&1].inventory.is_empty());
+                assert!(w.players[&1].character.inventory.is_empty());
                 assert_eq!(w.containers.contains_key(&cell), container_block(block));
                 w.tick += 6;
                 assert!(w.apply_block_edit(1, place.clone()).is_err());
@@ -393,14 +392,14 @@ mod tests {
                     expected: block,
                     pitch,
                     place: false,
-                    inventory_revision: w.players[&1].inventory.revision,
+                    inventory_revision: w.players[&1].character.inventory.revision,
                     ..place
                 };
                 w.apply_block_edit(1, mine)
                     .unwrap_or_else(|e| panic!("{block} {facing:?}: {e}"));
                 assert_eq!(w.terrain.get(cell), AIR);
                 assert!(!w.containers.contains_key(&cell));
-                assert_eq!(w.players[&1].inventory.slots[0], Some(item));
+                assert_eq!(w.players[&1].character.inventory.slots[0], Some(item));
             }
         }
     }
@@ -408,7 +407,7 @@ mod tests {
     #[test]
     fn every_new_block_can_be_collected_placed_and_saved_above_old_ceiling() {
         let (mut w, _rx) = world();
-        w.players.get_mut(&1).unwrap().body.position = [10.5, 65.0, 10.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [10.5, 65.0, 10.5];
         w.terrain.set([10, 66, 6], STONE);
         for block in SAND..=COPPER_ORE {
             w.terrain.set([10, 66, 7], block);
@@ -416,13 +415,16 @@ mod tests {
             w.apply_block_edit(1, command(&w, false)).unwrap();
             assert_eq!(w.terrain.get([10, 66, 7]), AIR);
             assert_eq!(
-                w.players[&1].inventory.slots[0].as_ref().unwrap().item_id,
+                w.players[&1].character.inventory.slots[0]
+                    .as_ref()
+                    .unwrap()
+                    .item_id,
                 w.registry.block_item_id(block).unwrap()
             );
             w.tick += 6;
             w.apply_block_edit(1, command(&w, true)).unwrap();
             assert_eq!(w.terrain.get([10, 66, 7]), block);
-            assert!(w.players[&1].inventory.is_empty());
+            assert!(w.players[&1].character.inventory.is_empty());
             w.terrain.set([block as i32, 100, 12], block);
         }
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ecology-edit");
@@ -442,9 +444,9 @@ mod tests {
         for place in [false, true] {
             let c = command(&w, place);
             w.edit_block(1, c.clone());
-            assert!(w.players[&1].container_error.is_empty());
+            assert!(w.players[&1].actions.container_error.is_empty());
             w.edit_block(1, c);
-            assert!(!w.players[&1].container_error.is_empty());
+            assert!(!w.players[&1].actions.container_error.is_empty());
             assert_eq!(w.players[&1].pending_sounds(), 1);
             let x = w.npcs.npc(h).body.position[0];
             for _ in 0..6 {
@@ -463,7 +465,7 @@ mod tests {
         w.apply_block_edit(1, c.clone()).unwrap();
         assert_eq!(w.terrain.get([10, 2, 7]), AIR);
         assert_eq!(
-            w.players[&1].inventory.slots[0],
+            w.players[&1].character.inventory.slots[0],
             Some(InventoryEntry {
                 instance: None,
                 item_id: "exa:stone".into(),
@@ -485,7 +487,7 @@ mod tests {
         assert!(w.apply_block_edit(1, c).is_err()); // Stale inventory/target cannot duplicate drops.
         w.apply_block_edit(1, command(&w, true)).unwrap();
         assert_eq!(w.terrain.get([10, 2, 7]), STONE);
-        assert!(w.players[&1].inventory.is_empty());
+        assert!(w.players[&1].character.inventory.is_empty());
         w.tick += 6;
         w.apply_block_edit(1, command(&w, false)).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -498,7 +500,7 @@ mod tests {
             .register_profile(2, [1; 16], "Renamed".into(), tx)
             .unwrap();
         assert_eq!(
-            restored.players[&2].inventory.slots[0]
+            restored.players[&2].character.inventory.slots[0]
                 .as_ref()
                 .unwrap()
                 .quantity,
@@ -529,12 +531,13 @@ mod tests {
         ] {
             assert!(w.apply_block_edit(1, c).is_err());
         }
-        w.players.get_mut(&1).unwrap().body.position[2] = 15.0;
+        w.players.get_mut(&1).unwrap().character.body.position[2] = 15.0;
         assert!(w.apply_block_edit(1, valid.clone()).is_err());
-        w.players.get_mut(&1).unwrap().body.position[2] = 10.5;
+        w.players.get_mut(&1).unwrap().character.body.position[2] = 10.5;
         w.players
             .get_mut(&1)
             .unwrap()
+            .character
             .inventory
             .slots
             .fill(Some(InventoryEntry {
@@ -542,20 +545,20 @@ mod tests {
                 item_id: "exa:stone".into(),
                 quantity: 64,
             }));
-        let before = w.players[&1].inventory.clone();
+        let before = w.players[&1].character.inventory.clone();
         assert!(w.apply_block_edit(1, valid).is_err());
         assert_eq!(w.terrain.get([10, 2, 7]), STONE);
-        assert_eq!(w.players[&1].inventory, before);
+        assert_eq!(w.players[&1].character.inventory, before);
         // Placement in the builder or another actor must not consume items.
         w.terrain.set([10, 2, 9], STONE);
         assert!(w.apply_block_edit(1, command(&w, true)).is_err());
         w.terrain.set([10, 2, 9], AIR);
         let (tx, _other) = mpsc::channel(64);
         w.register_player(2, tx).unwrap();
-        w.players.get_mut(&2).unwrap().body.position = [10.5, 1.0, 8.5];
+        w.players.get_mut(&2).unwrap().character.body.position = [10.5, 1.0, 8.5];
         assert!(w.apply_block_edit(1, command(&w, true)).is_err());
         assert_eq!(w.terrain.get([10, 2, 8]), AIR);
-        assert_eq!(w.players[&1].inventory, before);
+        assert_eq!(w.players[&1].character.inventory, before);
     }
     #[test]
     fn chests_must_be_empty_and_replacement_has_fresh_container() {
@@ -586,10 +589,10 @@ mod tests {
         w.containers.get_mut(&pos).unwrap().items.clear();
         let (tx, _other) = mpsc::channel(64);
         w.register_player(2, tx).unwrap();
-        w.players.get_mut(&2).unwrap().open_container = Some(pos);
+        w.players.get_mut(&2).unwrap().actions.open_container = Some(pos);
         w.apply_block_edit(1, command(&w, false)).unwrap();
         assert!(!w.containers.contains_key(&pos));
-        assert!(w.players[&2].open_container.is_none());
+        assert!(w.players[&2].actions.open_container.is_none());
         w.tick += 6;
         w.apply_block_edit(1, command(&w, true)).unwrap();
         assert_eq!(w.terrain.get(pos), block);
@@ -598,15 +601,15 @@ mod tests {
         assert_eq!(w.containers[&pos].revision, 5);
         // A delayed deposit may arrive after the observer reopens the new chest.
         let observer = w.players.get_mut(&2).unwrap();
-        observer.body.position = [11.5, 1., 9.5];
-        observer.inventory.slots[0] = Some(InventoryEntry {
+        observer.character.body.position = [11.5, 1., 9.5];
+        observer.character.inventory.slots[0] = Some(InventoryEntry {
             item_id: "exa:stone".into(),
             quantity: 1,
             instance: None,
         });
-        let before = observer.inventory.clone();
+        let before = observer.character.inventory.clone();
         w.container_command(2, ContainerCommand::Open { position: pos });
-        assert_eq!(w.players[&2].open_container, Some(pos));
+        assert_eq!(w.players[&2].actions.open_container, Some(pos));
         w.container_command(
             2,
             ContainerCommand::Transfer {
@@ -620,10 +623,10 @@ mod tests {
             },
         );
         assert!(
-            w.players[&2].container_error.contains("变化"),
+            w.players[&2].actions.container_error.contains("变化"),
             "Missing storage replacement warning"
         );
-        assert_eq!(w.players[&2].inventory, before);
+        assert_eq!(w.players[&2].character.inventory, before);
         assert!(w.containers[&pos].items.is_empty());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
         let dir = tempfile::tempdir_in(root).unwrap();
@@ -647,7 +650,7 @@ mod tests {
             slot: 0,
             inventory_revision: 0,
         };
-        assert_eq!(w.players[&1].body.position, feet);
+        assert_eq!(w.players[&1].character.body.position, feet);
         assert!(w.apply_block_edit(1, c).is_err());
         assert_eq!(w.terrain.get([10, 0, 10]), STONE);
         let (tx, _full) = mpsc::channel(32);
@@ -655,7 +658,12 @@ mod tests {
             tx.try_send(ServerMessage::Pong { seq }).unwrap();
         }
         w.register_player(2, tx).unwrap();
-        w.players.get_mut(&2).unwrap().sent_columns.insert([0, 0]);
+        w.players
+            .get_mut(&2)
+            .unwrap()
+            .view
+            .sent_columns
+            .insert([0, 0]);
         w.apply_block_edit(1, command(&w, false)).unwrap();
         w.broadcast_terrain();
         assert!(w.players.contains_key(&1));

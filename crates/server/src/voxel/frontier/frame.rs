@@ -48,7 +48,9 @@ impl VoxelWorld {
             .validate_for(self.mode, id, snapshot, self.registry)
             .map_err(|e| anyhow!("frontier frame for player {id}: {e:?}"))?;
         ensure!(
-            self.players.get(&id).is_some_and(|p| !p.tx.is_closed()),
+            self.players
+                .get(&id)
+                .is_some_and(|p| !p.connection.tx.is_closed()),
             "closed frame recipient {id}"
         );
         Ok(frame)
@@ -59,7 +61,7 @@ impl VoxelWorld {
             .players
             .get(&id)
             .with_context(|| format!("missing frame recipient {id}"))?;
-        ensure!(!p.tx.is_closed(), "closed frame recipient {id}");
+        ensure!(!p.connection.tx.is_closed(), "closed frame recipient {id}");
         ensure!(
             (1..=i32::MAX as u32).contains(&id),
             "invalid frame recipient {id}"
@@ -69,34 +71,37 @@ impl VoxelWorld {
             "invalid frontier clocks"
         );
         ensure!(
-            snapshot.seq == p.inputs.snapshot_seq(),
+            snapshot.seq == p.connection.inputs.snapshot_seq(),
             "stale executed sequence for player {id}"
         );
         ensure!(
-            snapshot.body == p.body && snapshot.flying == p.flying,
+            snapshot.body == p.character.body && snapshot.flying == p.actions.flying,
             "stale movement for player {id}"
         );
         ensure!(
-            snapshot.hp == p.hp && (0..=100).contains(&p.hp),
+            snapshot.hp == p.character.hp && (0..=100).contains(&p.character.hp),
             "invalid health for player {id}"
         );
         ensure!(
-            snapshot.inventory == p.inventory,
+            snapshot.inventory == p.character.inventory,
             "stale inventory for player {id}"
         );
         match (self.mode, snapshot.survival.as_deref()) {
             // Sandbox may retain a zero-HP actor while waiting for a spawn.
             (GameMode::Sandbox, None) => {}
             (GameMode::Survival, Some(view)) => {
-                ensure!(p.uuid.is_some(), "missing survival profile for player {id}");
-                let dead = p.life.died_at.is_some();
                 ensure!(
-                    view.life == p.life
-                        && view.death_cause == p.death_cause
-                        && p.life.generation != 0
-                        && dead == (p.hp == 0)
-                        && dead == p.death_cause.is_some()
-                        && p.life.died_at.is_none_or(|at| at <= self.clock),
+                    p.profile.uuid.is_some(),
+                    "missing survival profile for player {id}"
+                );
+                let dead = p.character.life.died_at.is_some();
+                ensure!(
+                    view.life == p.character.life
+                        && view.death_cause == p.character.death_cause
+                        && p.character.life.generation != 0
+                        && dead == (p.character.hp == 0)
+                        && dead == p.character.death_cause.is_some()
+                        && p.character.life.died_at.is_none_or(|at| at <= self.clock),
                     "inconsistent survival life for player {id}"
                 );
                 self.frontier

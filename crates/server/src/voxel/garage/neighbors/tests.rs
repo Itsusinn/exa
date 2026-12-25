@@ -14,23 +14,27 @@ fn garage_puts_the_operator_back_after_aiming() {
         &w,
         VehicleAction::Operate {
             target: target(&w, id),
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
             operation: VehicleOperation::RecoverFrame,
         },
     );
     let (_, actors) = w.resolve_garage(&inspect).unwrap();
-    assert_eq!(actors, [w.players[&1].body.position]);
+    assert_eq!(actors, [w.players[&1].character.body.position]);
 
     // A controlled overlap at the rear. Both rays are clear, so the veto
     // must come from the check after the operator has been restored.
     let feet = [37.5, 7., 31.8];
-    w.players.get_mut(&1).unwrap().body.position = feet;
+    w.players.get_mut(&1).unwrap().character.body.position = feet;
     let local = w.vehicle_neighbors(feet, 1, Some(id)).unwrap();
     assert!(local.actors.is_empty() && local.vehicles.is_empty());
     for req in [inspect, recover] {
         local
             .view(&w.terrain)
-            .resolve_vehicle(feet, &req, Some((target(&w, id), pose)))
+            .resolve_vehicle(
+                feet,
+                &req.interaction().unwrap(),
+                Some((target(&w, id), pose)),
+            )
             .unwrap();
         assert!(
             w.resolve_garage(&req) == Err("车身被阻挡或支承不足。"),
@@ -41,7 +45,7 @@ fn garage_puts_the_operator_back_after_aiming() {
         &w,
         VehicleAction::Operate {
             target: target(&w, id),
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
             operation: VehicleOperation::Install {
                 mount: exa_model::vehicle::VehicleSlot::Seat,
                 source: 10,
@@ -73,8 +77,8 @@ fn full_local_buckets_and_rotated_negative_seam_without_distant_visits() {
     stage(&mut w, distant, Change::Board(2));
     // Outside by centre, inside by the rotated corner across column -1/-2.
     let center = [-16.5 - RANGE, 7., -8.];
-    w.players.get_mut(&1).unwrap().body.position = center;
-    w.players.get_mut(&2).unwrap().body.position = center;
+    w.players.get_mut(&1).unwrap().character.body.position = center;
+    w.players.get_mut(&2).unwrap().character.body.position = center;
     for i in 0..128 {
         let point = [
             center[0] + (i % 16) as f32 * 0.6,
@@ -114,7 +118,7 @@ fn full_local_buckets_and_rotated_negative_seam_without_distant_visits() {
     stage(&mut w, distant, Change::Leave(2));
     let walking = w.vehicle_neighbors(center, 1, None).unwrap();
     assert_eq!(walking.actors.len(), 129);
-    w.players.get_mut(&2).unwrap().hp = 0;
+    w.players.get_mut(&2).unwrap().character.hp = 0;
     assert_eq!(
         w.vehicle_neighbors(center, 1, None).unwrap().actors.len(),
         128

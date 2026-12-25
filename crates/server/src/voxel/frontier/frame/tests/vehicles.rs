@@ -98,10 +98,10 @@ fn command(w: &mut VoxelWorld, request_id: u64, action: VehicleAction) {
     let p = &w.players[&1];
     let request = VehicleRequest {
         player_id: 1,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id,
-        yaw: p.yaw,
-        pitch: p.pitch,
+        yaw: p.character.yaw,
+        pitch: p.character.pitch,
         action,
     };
     w.vehicle_command(1, request);
@@ -119,8 +119,8 @@ fn boarded() -> (VoxelWorld, [Peer; 2]) {
     put(&mut w, 1, DOOR);
     put(&mut w, 2, [28.5, 7., 32.5]);
     let p = w.players.get_mut(&1).unwrap();
-    p.yaw = 0.;
-    p.pitch = -0.4;
+    p.character.yaw = 0.;
+    p.character.pitch = -0.4;
     park(&mut w);
     command(&mut w, 1, VehicleAction::Inspect { id: 1 });
     let parked = step(&mut w, &mut peers);

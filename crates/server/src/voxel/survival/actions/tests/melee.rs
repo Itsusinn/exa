@@ -5,14 +5,20 @@ fn diagonal_frame_causes_a_real_miss_then_hits_wear_and_break_the_tool() {
     let (mut w, _rx) = world();
     let id = corner(&mut w);
     let enemy = zombie(&mut w, 9, CORNER);
-    w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(tool());
+    w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(tool());
     let attack = swing(-3. * FRAC_PI_4);
     let previous = w.log.len();
     w.action(1, attack);
     let p = &w.players[&1];
-    assert_eq!(p.inventory.slots[0], Some(tool()));
-    assert_eq!((p.inventory.revision, p.recovery.fatigue()), (0, 0));
-    assert_eq!((p.attack_tick, p.pending_sounds()), (100, 1));
+    assert_eq!(p.character.inventory.slots[0], Some(tool()));
+    assert_eq!(
+        (
+            p.character.inventory.revision,
+            p.character.recovery.fatigue()
+        ),
+        (0, 0)
+    );
+    assert_eq!((p.actions.attack_tick, p.pending_sounds()), (100, 1));
     assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
     assert_eq!(w.log.len(), previous);
     w.frontier.fleet.recover(id, 1).unwrap();
@@ -23,14 +29,24 @@ fn diagonal_frame_causes_a_real_miss_then_hits_wear_and_break_the_tool() {
     w.tick += 1;
     w.action(1, attack);
     let p = &w.players[&1];
-    assert_eq!((p.inventory.revision, p.recovery.fatigue()), (1, 5));
-    let instance = p.inventory.slots[0].as_ref().unwrap().instance.unwrap();
+    assert_eq!(
+        (
+            p.character.inventory.revision,
+            p.character.recovery.fatigue()
+        ),
+        (1, 5)
+    );
+    let instance = p.character.inventory.slots[0]
+        .as_ref()
+        .unwrap()
+        .instance
+        .unwrap();
     assert_eq!((instance.uuid, instance.durability), ([83; 16], 1));
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
     w.tick += 12;
     w.action(1, attack);
-    assert!(w.players[&1].inventory.slots[0].is_none());
-    assert_eq!(w.players[&1].inventory.revision, 2);
+    assert!(w.players[&1].character.inventory.slots[0].is_none());
+    assert_eq!(w.players[&1].character.inventory.revision, 2);
     assert_eq!(w.npcs.npc(enemy).actor.hp, 10);
     assert!(
         w.log.iter().any(|line| line.text.contains("撬棍已损坏")),
@@ -39,7 +55,7 @@ fn diagonal_frame_causes_a_real_miss_then_hits_wear_and_break_the_tool() {
     w.tick += 12;
     w.action(1, attack);
     assert!(!w.npcs.handles().contains(&enemy));
-    assert_eq!(w.players[&1].recovery.fatigue(), 15);
+    assert_eq!(w.players[&1].character.recovery.fatigue(), 15);
     assert!(w.log.last().unwrap().text.contains("defeated"));
 }
 
@@ -72,28 +88,28 @@ fn occupied_seat_alone_blocks_elevated_melee_and_pickup_segments() {
     w.register_at(10, tx, seat).unwrap();
     // Synthetic airborne endpoints above the chassis. The descending
     // eye-to-centre ray crosses the head, never the frame.
-    w.players.get_mut(&1).unwrap().body.position[1] += 0.6;
+    w.players.get_mut(&1).unwrap().character.body.position[1] += 0.6;
     let enemy = zombie(&mut w, 9, [-0.5, 15.6, -2.4]);
     w.action(1, swing(0.));
     assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
     // High drops isolate the seat. A ground-level ray through its centre
     // would already hit the frame.
-    w.players.get_mut(&1).unwrap().body.position = [-0.5, 16.25, -0.55];
+    w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 16.25, -0.55];
     let at = [-0.5, 16.25, -1.85];
     bag(&mut w, at, stone(2));
     drop_item(&mut w, at, tool());
     w.action(1, pick());
     assert!(!markers(&w)[0].reachable);
     assert!(!w.collect_remains(1));
-    assert_eq!(w.players[&1].inventory.revision, 0);
+    assert_eq!(w.players[&1].character.inventory.revision, 0);
     change(&mut w, id, Change::Leave(10));
-    w.players.get_mut(&10).unwrap().body.position = [2., 15., -1.2];
+    w.players.get_mut(&10).unwrap().character.body.position = [2., 15., -1.2];
     assert!(markers(&w)[0].reachable);
     w.action(1, pick());
     w.action(1, pick());
     assert!(w.items.is_empty());
-    assert_eq!(w.players[&1].inventory.slots[1], Some(tool()));
-    w.players.get_mut(&1).unwrap().body.position = [-0.5, 15.6, 0.];
+    assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
+    w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 15.6, 0.];
     w.tick += 12;
     w.action(1, swing(0.));
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
@@ -114,6 +130,6 @@ fn ordinary_player_does_not_hide_zombie_and_neither_hides_ground_loot() {
         },
     );
     assert!(w.items.is_empty());
-    assert_eq!(w.players[&1].inventory.slots[0], Some(stone(1)));
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(1)));
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
 }

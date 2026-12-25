@@ -77,9 +77,9 @@ fn patrol_changes_which_close_lane_blocks_enemy_damage() {
         assert!(clear_line_grid(chest(from), chest(to), &w.terrain));
         assert!(!w.frontier_occupied(from) && !w.frontier_occupied(to));
         w.npcs.update(h, |n| n.body.position = from);
-        w.players.get_mut(&1).unwrap().body.position = to;
+        w.players.get_mut(&1).unwrap().character.body.position = to;
         pass(w);
-        assert_eq!(w.players[&1].hp, 100);
+        assert_eq!(w.players[&1].character.hp, 100);
         assert_eq!(w.npcs.npc(h).attack_tick, 0);
         assert_eq!(seen(w, h), None);
     };
@@ -105,9 +105,9 @@ fn patrol_changes_which_close_lane_blocks_enemy_damage() {
     assert_eq!(current(&w).position.map(|v| v.floor() as i32), f.end);
     blocked(&mut w, lane(f.end));
     w.npcs.update(h, |n| n.body.position = origin);
-    w.players.get_mut(&1).unwrap().body.position = target;
+    w.players.get_mut(&1).unwrap().character.body.position = target;
     pass(&mut w);
-    assert_eq!(w.players[&1].hp, 96);
+    assert_eq!(w.players[&1].character.hp, 96);
     assert_eq!(w.npcs.npc(h).attack_tick, w.tick);
     assert_eq!(seen(&w, h), Some((1, target, w.tick)));
 }

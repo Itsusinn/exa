@@ -371,19 +371,19 @@ fn character(w: &mut VoxelWorld, uuid: Uuid, events: &[Observation]) -> Result<U
     let _rx = join(w, uuid)?;
     let p = &w.players[&1];
     ensure!(
-        p.uuid == Some(*uuid.as_bytes())
-            && p.hp == 100
-            && !p.flying
-            && p.body.position == body.position
-            && p.inventory == bag
+        p.profile.uuid == Some(*uuid.as_bytes())
+            && p.character.hp == 100
+            && !p.actions.flying
+            && p.character.body.position == body.position
+            && p.character.inventory == bag
     );
     ensure!(
-        p.life.generation == 1
-            && p.life.died_at.is_none()
-            && p.progression.generation() == 1
-            && p.progression.profession().is_none()
+        p.character.life.generation == 1
+            && p.character.life.died_at.is_none()
+            && p.character.progression.generation() == 1
+            && p.character.progression.profession().is_none()
     );
-    let xp = [Carpentry, FirstAid, Mechanics].map(|s| p.progression.experience(s));
+    let xp = [Carpentry, FirstAid, Mechanics].map(|s| p.character.progression.experience(s));
     ensure!(xp == [6, 0, 24]);
     let tool = bag.slots[1]
         .as_ref()
@@ -409,7 +409,10 @@ fn character(w: &mut VoxelWorld, uuid: Uuid, events: &[Observation]) -> Result<U
         (view.water..=10000).contains(&last.water)
             && u64::from(last.water - view.water) <= cost.div_ceil(45)
     );
-    let claimed = serde_json::to_value(p.needs)?["claimed"]
+    let claimed = serde_json::to_value(needs::SavedNeeds::capture(
+        p.character.needs,
+        p.profile.cooldowns,
+    ))?["claimed"]
         .as_u64()
         .context("missing claim clock")?;
     let remaining = (claimed + 1800 * 30)
@@ -418,9 +421,9 @@ fn character(w: &mut VoxelWorld, uuid: Uuid, events: &[Observation]) -> Result<U
     ensure!(u64::from(view.claim_in) == remaining.div_ceil(30) && view.claim_in > 0);
     println!(
         "uuid={uuid} life={:?} xp={xp:?} hp={} position={:?} hammer={hammer} bag={bag:?}",
-        p.life, p.hp, p.body.position
+        p.character.life, p.character.hp, p.character.body.position
     );
-    println!("clock={} ticks, needs={:?}, cooldown={}s, final observation t={} food={} water={} cooldown={}s",w.clock.elapsed_ticks(),p.needs,view.claim_in,last.elapsed_seconds,last.food,last.water,last.claim_in);
+    println!("clock={} ticks, needs={:?}, cooldown={}s, final observation t={} food={} water={} cooldown={}s",w.clock.elapsed_ticks(),p.character.needs,view.claim_in,last.elapsed_seconds,last.food,last.water,last.claim_in);
     let claim = events.iter().find(|e| e.label == Claim).unwrap();
     ensure!(claim.elapsed_seconds.abs_diff(claimed / 30) <= 2);
     for e in events {
@@ -1018,7 +1021,7 @@ fn stopped_station() -> Result<()> {
     ensure!(balance(&w, &heat, last, closed).is_err());
     let h = events.iter_mut().find(|e| e.label == Stage::Drink).unwrap();
     h.inventory_slots[0]["quantity"] = json!(11);
-    ensure!(slots(h, &w.players[&1].inventory, hammer).is_err());
+    ensure!(slots(h, &w.players[&1].character.inventory, hammer).is_err());
     ensure!(
         before == snapshot(&save)?
             && text == fs::read_to_string(run.join("started/timeline.jsonl"))?

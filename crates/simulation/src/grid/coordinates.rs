@@ -1,7 +1,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use exa_protocol::CHUNK_EDGE;
+use exa_model::CHUNK_EDGE;
 
 #[cfg(verus_keep_ghost)]
 verus! {

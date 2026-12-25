@@ -1,5 +1,6 @@
 use super::*;
-use exa_native_client::{Destination, Host};
+use exa_native_client::{Destination, Frame, Host};
+use exa_protocol::CharacterLife;
 use exa_protocol::{
     frontier::ground::{GroundPage, MAX_ITEMS, PAGE_SIZE},
     WorldClock, BANDAGE, FIELD_SUPPLIES,
@@ -59,15 +60,15 @@ fn pages_stay_private_and_bad_order_clears_old_view() {
     let data = rows(PAGE_SIZE + 1, true);
     w.stage(&data, &mut cache);
     w.paged(data.len());
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     verify(&cache, &data);
     let page = GroundPage::from_slice(1, FIRST, &data, PAGE_SIZE).unwrap();
     assert!(w.model.receive_ground_page(1, page.clone()).is_err());
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     assert!(!cache.published() && cache.is_empty());
     let mut fresh = World::new(2, 1);
     assert!(fresh.model.receive_ground_page(2, page).is_err());
-    cache.update(&fresh.frame());
+    cache.update(&fresh.frame().render());
     assert!(!cache.published() && fresh.model.ground_items().is_empty());
 }
 
@@ -86,15 +87,15 @@ fn threshold_both_directions_and_disappearance_across_layouts() {
     }
     w.stage(&data, &mut cache);
     w.paged(data.len());
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     verify(&cache, &data);
     assert_eq!(cache.batches().count(), 4);
     let before = cache.revision();
-    let candidates = cache.candidates(&w.frame()).unwrap();
+    let candidates = cache.candidates(&w.frame().render()).unwrap();
     assert_eq!(candidates.len(), 2);
     w.delta(vec![data[0].id]);
-    assert!(cache.candidates(&w.frame()).is_none());
-    cache.update(&w.frame());
+    assert!(cache.candidates(&w.frame().render()).is_none());
+    cache.update(&w.frame().render());
     verify(&cache, &data[1..]);
     assert_eq!(cache.batches().count(), 3);
     let Drops::Patch(patches) = cache.changes_since(Some(before)).drops else {
@@ -106,13 +107,13 @@ fn threshold_both_directions_and_disappearance_across_layouts() {
     assert_eq!(cache.disappeared(&candidates[1]), Some(false));
     let previous = cache.revision();
     w.inline(&data[2..]);
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     verify(&cache, &data[2..]);
     assert_eq!(cache.changes_since(Some(previous)).drops, Drops::Replace);
     assert_eq!(cache.disappeared(&candidates[1]), Some(true));
     assert_eq!(cache.singles().len(), 1024);
     w.inline(&data[2..]);
-    assert_eq!(cache.update(&w.frame()), Work::default());
+    assert_eq!(cache.update(&w.frame().render()), Work::default());
 
     // A connection cannot insert rows. Switch sources for reverse changes and move the same ID.
     for n in [1025, 1026] {
@@ -121,14 +122,14 @@ fn threshold_both_directions_and_disappearance_across_layouts() {
         next.stage(&data[..n], &mut Ground::default());
         next.paged(n);
         let last = cache.revision();
-        cache.update(&next.frame());
+        cache.update(&next.frame().render());
         assert_eq!(cache.changes_since(Some(last)).drops, Drops::Replace);
         verify(&cache, &data[..n]);
         assert_eq!(cache.disappeared(&candidates[1]), None);
     }
     let mut empty = World::new(3, 1);
     empty.inline(&[]);
-    cache.update(&empty.frame());
+    cache.update(&empty.frame().render());
     verify(&cache, &[]);
 }
 
@@ -139,11 +140,11 @@ fn patch_replay_empty_delta_and_skipped_versions() {
     let data = rows(2000, true);
     w.stage(&data, &mut cache);
     w.paged(data.len());
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     let first = cache.revision();
     let ptr = cache.batches().next().unwrap().instances.as_ptr();
     w.delta(vec![]);
-    assert_eq!(cache.update(&w.frame()), Work::default());
+    assert_eq!(cache.update(&w.frame().render()), Work::default());
     assert_eq!(cache.revision(), first);
     assert_eq!(cache.batches().next().unwrap().instances.as_ptr(), ptr);
     assert_eq!(cache.changes_since(Some(first)).drops, Drops::Keep);
@@ -151,7 +152,7 @@ fn patch_replay_empty_delta_and_skipped_versions() {
     let mut replica = buffers(&cache);
     let ids = [0, 1995, 1, 1999, 768, 999].map(|i| data[i].id);
     w.delta(ids.to_vec());
-    let work = cache.update(&w.frame());
+    let work = cache.update(&w.frame().render());
     assert_eq!((work.built, work.removed), (0, ids.len()));
     assert!((1..=12 * ids.len()).contains(&work.compared));
     let Drops::Patch(edits) = cache.changes_since(Some(first)).drops else {
@@ -168,13 +169,16 @@ fn patch_replay_empty_delta_and_skipped_versions() {
     verify(&cache, w.model.ground_items());
     assert_eq!(cache.changes_since(None).drops, Drops::Replace);
     w.delta(vec![data[5].id]);
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     assert_eq!(cache.changes_since(Some(first)).drops, Drops::Replace);
     let last = cache.revision();
     for _ in 0..2 {
         w.delta(w.model.ground_items()[..16].iter().map(|r| r.id).collect());
     }
-    assert_eq!(cache.update(&w.frame()).built, w.model.ground_items().len());
+    assert_eq!(
+        cache.update(&w.frame().render()).built,
+        w.model.ground_items().len()
+    );
     assert_eq!(cache.changes_since(Some(last)).drops, Drops::Replace);
     verify(&cache, w.model.ground_items());
 }
@@ -186,7 +190,7 @@ fn skipped_updates_preserve_order_and_replay_across_repeated_deletions() {
     let mut data = rows(4096, true);
     w.stage(&data, &mut cache);
     w.paged(data.len());
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     let mut replica = buffers(&cache);
     for step in 0..128 {
         let previous = cache.revision();
@@ -205,7 +209,7 @@ fn skipped_updates_preserve_order_and_replay_across_repeated_deletions() {
             w.delta(ids);
             w.delta(vec![]);
         }
-        let work = cache.update(&w.frame());
+        let work = cache.update(&w.frame().render());
         assert_eq!((work.built, work.removed), (0, 16));
         assert!(work.compared <= 16 * 13);
         let Drops::Patch(edits) = cache.changes_since(Some(previous)).drops else {
@@ -230,9 +234,13 @@ fn bags_death_successor_and_disconnect_do_not_reuse_observations() {
     let data = rows(1, false);
     let mut cache = Ground::default();
     w.inline(&data);
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     let old = cache.revision();
-    let seen = cache.candidates(&w.frame()).unwrap().pop().unwrap();
+    let seen = cache
+        .candidates(&w.frame().render())
+        .unwrap()
+        .pop()
+        .unwrap();
     w.bags.push(RemainsView {
         id: 1,
         position: BODY,
@@ -240,38 +248,41 @@ fn bags_death_successor_and_disconnect_do_not_reuse_observations() {
         reachable: true,
     });
     w.inline(&data);
-    assert_eq!(cache.update(&w.frame()), Work::default());
+    assert_eq!(cache.update(&w.frame().render()), Work::default());
     let changes = cache.changes_since(Some(old));
     assert_eq!(changes.drops, Drops::Keep);
     assert!(changes.replace_remains);
     assert_eq!(cache.remains(), w.bags);
     w.inline(&[]);
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     assert_eq!(cache.disappeared(&seen), Some(true));
     assert_eq!(cache.remains(), w.bags);
     w.life.died_at = Some(WorldClock::default());
     w.inline(&[]);
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     assert_eq!(cache.disappeared(&seen), None);
-    assert!(cache.candidates(&w.frame()).is_none());
+    assert!(cache.candidates(&w.frame().render()).is_none());
     let dead = cache.revision();
     w.life = CharacterLife {
         generation: 2,
         died_at: None,
     };
     w.inline(&[]);
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     assert_eq!(cache.changes_since(Some(dead)).drops, Drops::Replace);
     let alive = cache.revision();
-    cache.update(&Frame {
-        connected: false,
-        ..w.frame()
-    });
+    cache.update(
+        &Frame {
+            connected: false,
+            ..w.frame()
+        }
+        .render(),
+    );
     assert!(!cache.published() && cache.remains().is_empty());
     assert!(cache.changes_since(Some(alive)).replace_remains);
     let mut rejoined = World::new(9, 1);
     rejoined.inline(&data);
-    cache.update(&rejoined.frame());
+    cache.update(&rejoined.frame().render());
     verify(&cache, &data);
     assert_eq!(cache.disappeared(&seen), None);
 }
@@ -284,12 +295,12 @@ fn feedback_uses_exact_names_and_strict_radius_with_ambiguity_limit() {
     data[1].item_id = "legacy:铁片".into();
     data[17].position[1] += 2.;
     w.inline(&data);
-    cache.update(&w.frame());
-    assert!(cache.candidates(&w.frame()).is_none());
+    cache.update(&w.frame().render());
+    assert!(cache.candidates(&w.frame().render()).is_none());
     assert_eq!(cache.len(), 18);
     w.inline(&data[1..]);
-    cache.update(&w.frame());
-    let nearby = cache.candidates(&w.frame()).unwrap();
+    cache.update(&w.frame().render());
+    let nearby = cache.candidates(&w.frame().render()).unwrap();
     assert_eq!(nearby.len(), MAX_CANDIDATES);
     assert!(
         nearby[0].item_id == "legacy:铁片",
@@ -304,35 +315,44 @@ fn host_demo_and_reused_session_player_and_tick() {
     let mut cache = Ground::default();
     let mut host = Host::default();
     host.enter(Destination::Demo);
-    cache.update(&host.frame());
+    cache.update(&host.frame().render());
     verify(&cache, host.frame().world.ground_items());
     assert_eq!(cache.len(), 1);
-    assert_eq!(cache.update(&host.frame()).built, 0);
+    assert_eq!(cache.update(&host.frame().render()).built, 0);
     host.disconnect();
-    cache.update(&host.frame());
+    cache.update(&host.frame().render());
     assert!(cache.is_empty() && !cache.published());
 
     let mut w = World::new(1, 1);
     w.inline(&rows(1, false));
-    cache.update(&w.frame());
+    cache.update(&w.frame().render());
     let first = cache.revision();
-    cache.update(&Frame {
-        generation: 13,
-        ..w.frame()
-    });
+    cache.update(
+        &Frame {
+            generation: 13,
+            ..w.frame()
+        }
+        .render(),
+    );
     assert_ne!(first, cache.revision());
     let mut other = World::new(1, 2);
     let data = rows(1, true);
     other.inline(&data);
-    cache.update(&Frame {
-        generation: 13,
-        ..other.frame()
-    });
+    cache.update(
+        &Frame {
+            generation: 13,
+            ..other.frame()
+        }
+        .render(),
+    );
     verify(&cache, &data);
-    cache.update(&Frame {
-        frontier_source: Some(2),
-        ..other.frame()
-    });
+    cache.update(
+        &Frame {
+            frontier_source: Some(2),
+            ..other.frame()
+        }
+        .render(),
+    );
     assert!(cache.is_empty() && !cache.published());
 }
 
@@ -345,11 +365,11 @@ fn full_protocol_limit_keeps_coincident_and_scattered_items() {
         let data = rows(MAX_ITEMS, mixed);
         w.stage(&data, &mut cache);
         w.paged(data.len());
-        assert_eq!(cache.update(&w.frame()).built, MAX_ITEMS);
+        assert_eq!(cache.update(&w.frame().render()).built, MAX_ITEMS);
         verify(&cache, &data);
         assert_eq!(cache.batches().count(), if mixed { 4 } else { 1 });
         w.delta(vec![data[0].id]);
-        cache.update(&w.frame());
+        cache.update(&w.frame().render());
         verify(&cache, &data[1..]);
     }
 }

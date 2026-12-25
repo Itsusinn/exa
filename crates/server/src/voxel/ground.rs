@@ -38,7 +38,7 @@ impl VoxelWorld {
         previous: Option<GroundState>,
     ) -> Result<GroundFrame, Error> {
         let player = self.players.get(&player_id).ok_or(Error::PlayerId)?;
-        if player.tx.is_closed() {
+        if player.connection.tx.is_closed() {
             return Err(Error::PlayerId);
         }
         let total = self.items.len();
@@ -82,7 +82,7 @@ impl VoxelWorld {
             previous,
             self.registry,
         )?;
-        if player.tx.is_closed() {
+        if player.connection.tx.is_closed() {
             return Err(Error::PlayerId);
         }
         Ok(GroundFrame {

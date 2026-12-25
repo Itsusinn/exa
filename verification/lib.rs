@@ -10,15 +10,14 @@ extern crate self as exa_simulation;
 pub mod item;
 #[path = "../crates/model/src/time.rs"]
 pub mod time;
-pub use item::{ItemInstance, CROWBAR};
-#[path = "../crates/protocol/src/types.rs"]
-pub mod types;
-pub use types::InventoryEntry;
-#[path = "../crates/protocol/src/inventory.rs"]
-pub mod protocol_inventory;
-pub use protocol_inventory::*;
+pub use item::{ItemInstance, CROWBAR, ITEM_STACK_LIMIT};
+#[path = "../crates/model/src/inventory.rs"]
+pub mod model_inventory;
+pub use model_inventory::*;
 #[path = "../crates/simulation/src/inventory.rs"]
 pub mod inventory;
+#[path = "../crates/model/src/player.rs"]
+pub mod player;
 pub use time::WorldClock;
 #[path = "../crates/protocol/src/voxel/ownership.rs"]
 pub mod facts;

@@ -1,4 +1,4 @@
-use super::{Frame, Ground, Instance, Source};
+use super::{Ground, Instance, View};
 use glam::Vec3;
 
 pub const MAX_CANDIDATES: usize = 16;
@@ -14,15 +14,14 @@ pub struct Candidate {
 
 impl Ground {
     /// Begin tracking only at pickup. Stop feedback at item 17 without blocking command submission.
-    pub fn candidates(&self, frame: &Frame<'_>) -> Option<Vec<Candidate>> {
-        let (source, changed) = Source::read(frame)?;
-        let m = frame.world;
-        if frame.demo || m.dead() || self.source != Some(source) || changed != self.changed {
+    pub fn candidates(&self, frame: &View<'_>) -> Option<Vec<Candidate>> {
+        let ground = frame.ground.as_ref()?;
+        if self.source != Some(ground.source) || ground.changed != self.changed {
             return None;
         }
-        let body = Vec3::from(m.body.position);
+        let body = Vec3::from(ground.pickup_origin?);
         let mut found = Vec::new();
-        for row in m.ground_items() {
+        for row in ground.items {
             if body.distance(Vec3::from(row.position)) < 2.0 {
                 if found.len() == MAX_CANDIDATES {
                     return None;
@@ -31,7 +30,7 @@ impl Ground {
                     epoch: self.epoch,
                     instance: row.into(),
                     item_id: row.item_id.clone(),
-                    label: exa_native_client::item_name(m, &row.item_id).to_owned(),
+                    label: ground.label(&row.item_id).to_owned(),
                 });
             }
         }

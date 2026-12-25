@@ -40,13 +40,13 @@ fn facts(w: &VoxelWorld, id: u32) -> Facts {
 fn face(w: &mut VoxelWorld, id: u32, feet: [f32; 3], target: u32) {
     let [x, _, z] = facts(w, target).position;
     let p = w.players.get_mut(&id).unwrap();
-    p.body = Body {
+    p.character.body = Body {
         position: feet,
         grounded: true,
         ..Default::default()
     };
-    p.yaw = (x - feet[0]).atan2(feet[2] - z);
-    p.pitch = 0.;
+    p.character.yaw = (x - feet[0]).atan2(feet[2] - z);
+    p.character.pitch = 0.;
 }
 
 // Synthetic v29 facts for deterministic lines of sight and contested stock.
@@ -133,7 +133,7 @@ fn stack(good: Good, quantity: u32) -> InventoryEntry {
 }
 
 fn supply(w: &mut VoxelWorld, id: u32, faction: Faction) {
-    let slots = &mut w.players.get_mut(&id).unwrap().inventory.slots;
+    let slots = &mut w.players.get_mut(&id).unwrap().character.inventory.slots;
     slots[9] = Some(stack(Good::Plank, 30));
     slots[10] = Some(stack(Good::Berries, 4));
     slots[11] = Some(stack(faction.relief(), 2));
@@ -143,17 +143,17 @@ fn request(w: &VoxelWorld, id: u32, action: Action) -> Request {
     let p = &w.players[&id];
     Request {
         player_id: id,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id: w.community_receipt(id).map_or(1, |r| r.request_id + 1),
-        yaw: p.yaw,
-        pitch: p.pitch,
+        yaw: p.character.yaw,
+        pitch: p.character.pitch,
         action,
     }
 }
 
 fn run(w: &mut VoxelWorld, req: Request, success: bool) {
     let id = req.player_id;
-    let before = w.players[&id].inventory.clone();
+    let before = w.players[&id].character.inventory.clone();
     let _ = w.take_survival_dirty();
     w.community_command(id, req);
     let r = w.community_receipt(id).unwrap();
@@ -163,7 +163,7 @@ fn run(w: &mut VoxelWorld, req: Request, success: bool) {
     let changed = success && !matches!(req.action, Action::View { .. } | Action::Close { .. });
     assert_eq!(w.take_survival_dirty(), changed);
     if !changed || matches!(req.action, Action::Accept { .. }) {
-        assert_eq!(w.players[&id].inventory, before);
+        assert_eq!(w.players[&id].character.inventory, before);
     }
 }
 

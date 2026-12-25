@@ -3,7 +3,7 @@
 //! proposal; actor overlap, inventory and the player session are server concerns.
 mod path;
 use crate::{equipment, grid::Grid, targeting::frontier::Obstacles, EYE_HEIGHT};
-use exa_protocol::{EquipmentKind, PipeAnchor, AIR, BLOCK_REACH, MAX_PIPE_ROUTE};
+use exa_model::{block::AIR, EquipmentKind, PipeAnchor, BLOCK_REACH, MAX_PIPE_ROUTE};
 use path::{admits, Room};
 use std::{
     cmp::Reverse,
@@ -102,7 +102,7 @@ pub fn anchor_cell(grid: &Grid, anchor: PipeAnchor) -> Result<Cell, String> {
     let port = anchor_port(grid, anchor)?;
     let cell =
         std::array::from_fn(|i| (port.position[i] + port.normal[i] as f32 * 0.5).floor() as i32);
-    if !exa_protocol::valid_voxel(cell) || cell[1] == 0 {
+    if !exa_model::valid_voxel(cell) || cell[1] == 0 {
         return Err("pipe anchor faces outside build bounds".into());
     }
     Ok(cell)
@@ -177,7 +177,7 @@ pub fn validate(
      *     let mut seen = BTreeSet::new();
      *     let mut result = Vec::with_capacity(cells.len());
      *     for (i, &cell) in cells.iter().enumerate() {
-     *         if !exa_protocol::valid_voxel(cell) || !seen.insert(cell) {
+     *         if !exa_model::valid_voxel(cell) || !seen.insert(cell) {
      *             return Err("pipe route repeats a cell or exceeds world bounds".into());
      *         }
      *         let mut ends = [
@@ -205,7 +205,7 @@ pub fn validate(
      */
     let rooms: Vec<_> = cells
         .iter()
-        .map(|&cell| exa_protocol::valid_voxel(cell).then(|| room(grid, cell)))
+        .map(|&cell| exa_model::valid_voxel(cell).then(|| room(grid, cell)))
         .collect();
     path::check(cells, &rooms, a, enter, b, leave).map_err(String::from)
 }
@@ -290,7 +290,7 @@ pub fn plan(grid: &Grid, start: PipeAnchor, end: PipeAnchor) -> Result<Vec<Cell>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exa_protocol::{Equipment, STONE};
+    use exa_model::{block::STONE, Equipment};
 
     fn pipe(id: u64, origin: Cell, axis: u8) -> Equipment {
         Equipment {

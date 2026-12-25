@@ -19,11 +19,14 @@ impl VoxelWorld {
         p: &Player,
         query: impl FnOnce(Obstacles<'_>) -> T,
     ) -> Option<T> {
-        if p.hp <= 0 || p.life.died_at.is_some() || self.frontier.fleet.driven_by(id).is_some() {
+        if p.character.hp <= 0
+            || p.character.life.died_at.is_some()
+            || self.frontier.fleet.driven_by(id).is_some()
+        {
             return None;
         }
         self.frontier
-            .with_interaction(self.mode, id, p.body.position, query)
+            .with_interaction(self.mode, id, p.character.body.position, query)
     }
 
     fn can_pick_up(&self, view: Obstacles<'_>, pos: Point, target: Point) -> bool {
@@ -97,14 +100,14 @@ impl VoxelWorld {
         } else {
             12
         };
-        let attack = input.attack && self.tick >= p.attack_tick + u64::from(cooldown);
+        let attack = input.attack && self.tick >= p.actions.attack_tick + u64::from(cooldown);
         if !attack && !input.pickup {
             return;
         }
 
         // Neither transfer moves a body or obstacle. Resolve both rays together,
         // then apply pickup first so a newly held tool can still wear on this hit.
-        let pos = p.body.position;
+        let pos = p.character.body.position;
         let Some((pickup, target)) = self.with_action_view(id, p, |view| {
             let pickup = if input.pickup {
                 self.pickup_target(view, pos)
@@ -133,7 +136,7 @@ impl VoxelWorld {
     }
 
     pub(super) fn remains_view(&self, id: u32, p: &Player) -> Vec<RemainsView> {
-        let pos = p.body.position;
+        let pos = p.character.body.position;
         let mut nearby = self.survival.nearby(pos).peekable();
         if nearby.peek().is_none() {
             return Vec::new();
@@ -172,9 +175,9 @@ impl VoxelWorld {
         let Some(p) = self.players.get(&id) else {
             return false;
         };
-        let Some(Some(Pickup::Remains(column, bag_id))) =
-            self.with_action_view(id, p, |view| self.first_remains(view, p.body.position))
-        else {
+        let Some(Some(Pickup::Remains(column, bag_id))) = self.with_action_view(id, p, |view| {
+            self.first_remains(view, p.character.body.position)
+        }) else {
             return false;
         };
         self.transfer_remains(id, column, bag_id)

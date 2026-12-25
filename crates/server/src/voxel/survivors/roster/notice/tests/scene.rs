@@ -15,14 +15,14 @@ fn visible(world: &VoxelWorld, viewer: u32) -> Notices {
         .map(|(&id, p)| Actor3d {
             id,
             kind: 0,
-            position: p.body.position,
-            yaw: p.yaw,
-            hp: p.hp,
+            position: p.character.body.position,
+            yaw: p.character.yaw,
+            hp: p.character.hp,
             max_hp: 100,
         })
         .collect();
     players.sort_by_key(|p| p.id);
-    let position = world.players[&viewer].body.position;
+    let position = world.players[&viewer].character.body.position;
     let actors = world.npcs.actors(position, &players);
     let scene = world.public_scene(viewer, &actors).unwrap();
     let roster = world.frontier.roster.as_ref().unwrap();
@@ -52,7 +52,7 @@ fn both_nearby_peers_share_public_scene_notices_even_after_the_holder_disconnect
     let (tx, _second) = mpsc::channel(4);
     world.register_profile(2, B, "Two".into(), tx).unwrap();
     for (id, x) in [(1, -280.), (2, -278.)] {
-        world.players.get_mut(&id).unwrap().body = Body {
+        world.players.get_mut(&id).unwrap().character.body = Body {
             position: [x, 38., -104.],
             grounded: true,
             ..Default::default()
@@ -74,7 +74,7 @@ fn both_nearby_peers_share_public_scene_notices_even_after_the_holder_disconnect
         Action::Accept(1),
     );
     let before = world.frontier_snapshot().unwrap();
-    let bags = [1, 2].map(|id| world.players[&id].inventory.clone());
+    let bags = [1, 2].map(|id| world.players[&id].character.inventory.clone());
     let holder = visible(&world, 1);
     let observer = visible(&world, 2);
     assert_eq!(holder, observer);
@@ -85,7 +85,10 @@ fn both_nearby_peers_share_public_scene_notices_even_after_the_holder_disconnect
     assert!(matches!(claimed[0].state, Claimed { .. }));
     assert_eq!(claimed[1], posted[1]);
     assert_eq!(world.frontier_snapshot().unwrap(), before);
-    assert_eq!([1, 2].map(|id| world.players[&id].inventory.clone()), bags);
+    assert_eq!(
+        [1, 2].map(|id| world.players[&id].character.inventory.clone()),
+        bags
+    );
     world.unregister_player(1);
     assert!(!world.players.contains_key(&1));
     assert!(world.saved_players.contains_key(&A));

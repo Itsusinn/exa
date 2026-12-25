@@ -1,5 +1,7 @@
 use super::render::Finish;
 use super::*;
+#[cfg(feature = "gpu")]
+use exa_native_client::Frame;
 use exa_protocol::{frontier::PublicScene, vehicle::VehicleTarget};
 use glam::{vec3, Mat4};
 use std::collections::BTreeMap;
@@ -118,7 +120,7 @@ fn published_seats_replace_walkers_and_use_local_camera_interpolation() {
     let mut actors = Actors::new(true, true);
     let mut frame = world.frame();
     frame.render_position = [BODY[0], BODY[1], BODY[2] - 0.1];
-    actors.update(&frame, BODY, 0.05);
+    actors.update(&frame.render(), BODY, 0.05);
     assert_eq!(actors.vehicle_count(), 2);
     assert_eq!(actors.counts().total(), 0);
     assert!(actors.fleet[&1]
@@ -129,14 +131,15 @@ fn published_seats_replace_walkers_and_use_local_camera_interpolation() {
     // Only the peer dismounts. A local dismount requires a matching receipt.
     world.scene = PublicScene::new(vec![mine], vec![]).unwrap();
     world.inline(&[]);
-    actors.update(&world.frame(), BODY, 0.05);
+    actors.update(&world.frame().render(), BODY, 0.05);
     assert_eq!(actors.vehicle_count(), 1);
     assert_eq!(actors.counts().players, 1);
     actors.update(
         &Frame {
             connected: false,
             ..world.frame()
-        },
+        }
+        .render(),
         BODY,
         0.05,
     );

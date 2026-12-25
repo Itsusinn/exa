@@ -10,7 +10,7 @@ fn natural_spawn_is_safe_seeded_and_supports_sixteen_players() {
             let (tx, rx) = mpsc::channel(64);
             world.register_player(id, tx).unwrap();
             receivers.push(rx);
-            let p = world.players[&id].body.position;
+            let p = world.players[&id].character.body.position;
             assert!(!overlaps(p, &|v| world.terrain.solid(v)));
             assert_eq!(
                 terrain::standing_position(&world.terrain, p[0] as i32, p[2] as i32),
@@ -36,13 +36,13 @@ fn natural_spawn_is_safe_seeded_and_supports_sixteen_players() {
         }
         println!(
             "SPAWN seed={seed} player={:?} chest={:?}",
-            world.players[&1].body.position,
+            world.players[&1].character.body.position,
             world.containers.keys().collect::<Vec<_>>()
         );
         if seed == 12345 {
             let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
             std::fs::create_dir_all(&folder).unwrap();
-            let p = world.players[&1].body.position;
+            let p = world.players[&1].character.body.position;
             let chest = world.containers.keys().next().unwrap();
             std::fs::write(
                 folder.join("spawn-site.json"),
@@ -85,11 +85,11 @@ fn natural_spawn_matches_streamed_terrain_and_survives_reopen_and_edits() {
     w.register_player(1, tx).unwrap();
     w.terrain.set(p.map(|v| v.floor() as i32), STONE);
     w.chat(1, "/spawn".into()).unwrap();
-    assert_ne!(w.players[&1].body.position, p);
-    w.players.get_mut(&1).unwrap().hp = 0;
+    assert_ne!(w.players[&1].character.body.position, p);
+    w.players.get_mut(&1).unwrap().character.hp = 0;
     w.tick();
-    assert_eq!(w.players[&1].hp, 100);
-    assert!(!overlaps(w.players[&1].body.position, &|p| w
+    assert_eq!(w.players[&1].character.hp, 100);
+    assert!(!overlaps(w.players[&1].character.body.position, &|p| w
         .terrain
         .solid(p)));
     let before = w.terrain.clone();

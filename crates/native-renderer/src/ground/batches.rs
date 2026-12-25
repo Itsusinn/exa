@@ -1,4 +1,4 @@
-use super::{kind, GroundItem3d, Instance, Model, INLINE_LIMIT};
+use super::{GroundItem3d, Instance, INLINE_LIMIT};
 use exa_protocol::frontier::ground::MAX_REMOVED;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -25,7 +25,8 @@ pub(super) struct Groups {
 }
 
 impl Groups {
-    pub fn build(m: &Model, rows: &[GroundItem3d]) -> Self {
+    pub fn build(ground: &exa_native_client::render::Ground<'_>) -> Self {
+        let rows = ground.items;
         let mut groups = Self {
             order: VecDeque::with_capacity(rows.len()),
             slots: HashMap::with_capacity(rows.len()),
@@ -33,7 +34,7 @@ impl Groups {
         };
         let mut keys = BTreeMap::new();
         for run in rows.chunk_by(|a, b| a.item_id == b.item_id) {
-            let key = kind(m, &run[0].item_id);
+            let key = ground.kind(&run[0].item_id);
             let batch = *keys.entry(key).or_insert_with(|| {
                 groups.batches.push(Batch {
                     kind: key.to_owned(),

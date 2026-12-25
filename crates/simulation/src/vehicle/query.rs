@@ -2,7 +2,11 @@ use super::{
     actor_bounds, aim, equipment, in_world, Blocked, CollisionBox, Neighborhood, VehiclePose,
 };
 use crate::RADIUS;
-use exa_protocol::{block_parts, valid_position, AIR, WATER};
+use exa_model::{
+    block::{AIR, WATER},
+    furniture::block_parts,
+    valid_position,
+};
 use std::f32::consts::{PI, TAU};
 
 fn union(a: CollisionBox, b: CollisionBox) -> CollisionBox {

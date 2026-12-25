@@ -58,12 +58,12 @@ impl VoxelWorld {
         let observers: Vec<_> = self
             .players
             .iter()
-            .filter(|(_, p)| p.life_phase() == LifePhase::Alive && !p.tx.is_closed())
+            .filter(|(_, p)| p.life_phase() == LifePhase::Alive && !p.connection.tx.is_closed())
             .map(|(&id, p)| {
                 self.frontier
                     .fleet
                     .driven_by(id)
-                    .map_or(p.body.position, |v| v.state.pose.driver_feet())
+                    .map_or(p.character.body.position, |v| v.state.pose.driver_feet())
             })
             .filter(|&feet| valid_position(feet))
             .collect();
@@ -110,13 +110,14 @@ impl VoxelWorld {
             if p.life_phase() != LifePhase::Alive || fleet.driven_by(player).is_some() {
                 continue;
             }
-            let at = p.body.position;
+            let at = p.character.body.position;
             if !nearby(at)? {
                 continue;
             }
-            if !p.tx.is_closed()
-                && p.uuid
-                    .is_some_and(|uuid| roster.check_life(uuid, p.life).is_ok())
+            if !p.connection.tx.is_closed()
+                && p.profile
+                    .uuid
+                    .is_some_and(|uuid| roster.check_life(uuid, p.character.life).is_ok())
             {
                 push(&mut data.players, (player, at))?;
             } else {

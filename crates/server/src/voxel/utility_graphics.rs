@@ -100,8 +100,8 @@ fn create(dir: &Path) -> Result<()> {
     w.items.clear();
     let _rx = join(&mut w, uuid)?;
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = START;
-    p.inventory = initial_bag();
+    p.character.body.position = START;
+    p.character.inventory = initial_bag();
     w.save(&save.join("world3d.bin"))?;
     Ok(())
 }
@@ -139,17 +139,21 @@ fn reopen(dir: &Path) -> Result<(VoxelWorld, Receiver)> {
     assert!(w.saved_players.contains_key(uuid.as_bytes()));
     let rx = join(&mut w, uuid)?;
     let p = &w.players[&1];
-    assert_eq!(p.body.position, START);
-    assert!(p.body.grounded && !p.flying && !exa_simulation::overlaps_grid(START, &w.terrain));
-    assert_eq!(p.hp, 100);
-    assert_eq!(p.life.generation, 1);
-    assert!(p.life.died_at.is_none());
-    assert_eq!(p.needs, needs::Needs::new(1));
-    assert_eq!(p.recovery, recovery::Recovery::new(1));
-    assert_eq!(p.thermal, thermal::Thermal::new(1));
-    assert_eq!(p.injuries, injury::Injuries::new(1));
-    assert_eq!(p.progression, Progression::new(1).unwrap());
-    assert_eq!(p.inventory, initial_bag());
+    assert_eq!(p.character.body.position, START);
+    assert!(
+        p.character.body.grounded
+            && !p.actions.flying
+            && !exa_simulation::overlaps_grid(START, &w.terrain)
+    );
+    assert_eq!(p.character.hp, 100);
+    assert_eq!(p.character.life.generation, 1);
+    assert!(p.character.life.died_at.is_none());
+    assert_eq!(p.character.needs, needs::Needs::new(1));
+    assert_eq!(p.character.recovery, recovery::Recovery::new(1));
+    assert_eq!(p.character.thermal, thermal::Thermal::new(1));
+    assert_eq!(p.character.injuries, injury::Injuries::new(1));
+    assert_eq!(p.character.progression, Progression::new(1).unwrap());
+    assert_eq!(p.character.inventory, initial_bag());
     let view = w.needs_view(p);
     assert!(view.near_spawn && view.claim_in == 0);
     Ok((w, rx))

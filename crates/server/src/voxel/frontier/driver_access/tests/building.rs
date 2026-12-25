@@ -26,26 +26,26 @@ fn visible_chest_denies_only_the_driver_and_allows_close_and_inventory() {
     let open = Open {
         position: CHEST_POS,
     };
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     assert!(w
         .frontier
         .container_reachable(w.mode, 1, &w.terrain, feet, CHEST_POS));
     unchanged(&mut w, |w| {
         w.container_command(1, open.clone());
         assert_eq!(
-            w.players[&1].open_container, None,
+            w.players[&1].actions.open_container, None,
             "driver opened the reachable chest"
         );
     });
     assert!(
-        w.players[&1].container_error == DENIED,
+        w.players[&1].actions.container_error == DENIED,
         "Wrong seated action rejection"
     );
-    assert!(w.players[&2].container_error.is_empty());
+    assert!(w.players[&2].actions.container_error.is_empty());
     assert!(peer.try_recv().is_err());
 
     // A previously opened panel cannot confer transfer authority.
-    w.players.get_mut(&1).unwrap().open_container = Some(CHEST_POS);
+    w.players.get_mut(&1).unwrap().actions.open_container = Some(CHEST_POS);
     let transfer = |deposit| Transfer {
         position: CHEST_POS,
         revision: 9,
@@ -56,16 +56,21 @@ fn visible_chest_denies_only_the_driver_and_allows_close_and_inventory() {
         deposit,
     };
     for deposit in [true, false] {
-        w.players.get_mut(&1).unwrap().container_error.clear();
+        w.players
+            .get_mut(&1)
+            .unwrap()
+            .actions
+            .container_error
+            .clear();
         unchanged(&mut w, |w| w.container_command(1, transfer(deposit)));
         assert!(
-            w.players[&1].container_error == DENIED,
+            w.players[&1].actions.container_error == DENIED,
             "Wrong seated action rejection"
         );
     }
     w.container_command(1, Close);
-    assert_eq!(w.players[&1].open_container, None);
-    assert!(w.players[&1].container_error.is_empty());
+    assert_eq!(w.players[&1].actions.open_container, None);
+    assert!(w.players[&1].actions.container_error.is_empty());
     w.inventory_command(
         1,
         InventoryCommand::Move {
@@ -76,7 +81,7 @@ fn visible_chest_denies_only_the_driver_and_allows_close_and_inventory() {
         },
     );
     w.inventory_command(1, InventoryCommand::Select { slot: 1 });
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     assert_eq!((bag.revision, bag.selected), (1, 1));
     assert_eq!(bag.slots[1].as_ref().unwrap().quantity, 1);
 
@@ -84,12 +89,15 @@ fn visible_chest_denies_only_the_driver_and_allows_close_and_inventory() {
     w.container_command(2, transfer(false));
     assert_eq!(w.containers[&CHEST_POS].revision, 10);
     assert_eq!(
-        w.players[&2].inventory.slots[7].as_ref().unwrap().item_id,
+        w.players[&2].character.inventory.slots[7]
+            .as_ref()
+            .unwrap()
+            .item_id,
         RATION
     );
     leave(&mut w, car, WALK);
     w.container_command(1, open);
-    assert_eq!(w.players[&1].open_container, Some(CHEST_POS));
+    assert_eq!(w.players[&1].actions.open_container, Some(CHEST_POS));
     w.container_command(
         1,
         Transfer {
@@ -103,12 +111,12 @@ fn visible_chest_denies_only_the_driver_and_allows_close_and_inventory() {
         },
     );
     assert_eq!(w.containers[&CHEST_POS].revision, 11);
-    assert!(w.players[&1].inventory.slots[1].is_none());
+    assert!(w.players[&1].character.inventory.slots[1].is_none());
 }
 
 fn edit(w: &VoxelWorld, place: bool) -> BlockEdit {
     let (yaw, pitch) = aim(w, [-0.5, 16.5, -3.5]);
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     let hit = w
         .frontier
         .with_interaction(w.mode, 1, feet, |view| {
@@ -136,12 +144,12 @@ fn driving_and_stationary_bindings_prevent_visible_mining_and_placement() {
         hold(&mut w, "exa:stone", 2);
         assert_eq!(w.registry.item_block("exa:stone"), Some(STONE));
         let p = w.players.get_mut(&1).unwrap();
-        p.body.grounded = true;
+        p.character.body.grounded = true;
         p.start_rest(1).unwrap();
         let command = edit(&w, place);
         unchanged(&mut w, |w| w.edit_block(1, command));
         assert!(
-            w.players[&1].container_error == DENIED,
+            w.players[&1].actions.container_error == DENIED,
             "Wrong seated action rejection"
         );
         w.players.get_mut(&1).unwrap().cancel_rest(1).unwrap();
@@ -165,13 +173,13 @@ fn driving_and_stationary_bindings_prevent_visible_mining_and_placement() {
         assert_ne!(step.state.speed_mm_s(), 0);
         change(&mut w, car, Change::Drive { driver: 1, step });
         let p = w.players.get_mut(&1).unwrap();
-        p.body.position = step.state.pose.driver_feet();
-        p.body.grounded = false;
-        p.container_error.clear();
+        p.character.body.position = step.state.pose.driver_feet();
+        p.character.body.grounded = false;
+        p.actions.container_error.clear();
         let command = edit(&w, place);
         unchanged(&mut w, |w| w.edit_block(1, command));
         assert!(
-            w.players[&1].container_error == DENIED,
+            w.players[&1].actions.container_error == DENIED,
             "Wrong seated action rejection"
         );
 
@@ -182,10 +190,13 @@ fn driving_and_stationary_bindings_prevent_visible_mining_and_placement() {
             if place { STONE } else { AIR }
         );
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             if place { 1 } else { 3 }
         );
-        assert_eq!(w.players[&1].edit_after, w.tick + 6);
+        assert_eq!(w.players[&1].actions.edit_after, w.tick + 6);
     }
 }
 
@@ -221,13 +232,13 @@ fn denied_edits_cannot_interrupt_dressing_or_crafting() {
         }
         board(&mut w, car);
         if dressing {
-            assert!(w.players[&1].dressing.is_some());
+            assert!(w.players[&1].actions.dressing.is_some());
         } else {
             assert!(w.craft_view(1).unwrap().active.is_some());
         }
         unchanged(&mut w, |w| w.edit_block(1, edit(w, false)));
         assert!(
-            w.players[&1].container_error == DENIED,
+            w.players[&1].actions.container_error == DENIED,
             "Wrong seated action rejection"
         );
     }

@@ -78,10 +78,14 @@ fn craft(w: &mut VoxelWorld, rx: &mut Receiver) {
             .active
             .unwrap_or_else(|| panic!("{recipe} {:?}", view.result));
         advance(w, rx, action.total_ticks);
-        assert_eq!(w.players[&1].inventory.revision, i as u64 + 1, "{recipe}");
+        assert_eq!(
+            w.players[&1].character.inventory.revision,
+            i as u64 + 1,
+            "{recipe}"
+        );
     }
     assert_eq!(w.tick, 1788);
-    println!("B6 {:?}", w.players[&1].inventory);
+    println!("B6 {:?}", w.players[&1].character.inventory);
 }
 
 fn check_ground(map: &Grid, feet: [f32; 3]) {
@@ -94,8 +98,8 @@ fn aim(w: &mut VoxelWorld, x: i32, z: i32, offset_z: f32, height: f32) -> (f32, 
     let feet = [x as f32 + 0.5, Y as f32, z as f32 + 0.5 + offset_z];
     check_ground(&w.terrain, feet);
     let p = w.players.get_mut(&1).unwrap();
-    assert!(p.body.grounded && !p.flying);
-    p.body.position = feet;
+    assert!(p.character.body.grounded && !p.actions.flying);
+    p.character.body.position = feet;
     let yaw = if offset_z > 0. {
         0.
     } else {
@@ -113,13 +117,13 @@ fn place(w: &mut VoxelWorld, id: u64, spec: (EquipmentKind, i32, i32, u8), offse
     let (kind, x, z, slot) = spec;
     let (yaw, pitch) = aim(w, x, z, offset_z, 0.);
     let p = w.players.get_mut(&1).unwrap();
-    p.inventory.selected = slot;
-    let hit = target(&w.terrain, p.body.position, yaw, pitch).unwrap();
+    p.character.inventory.selected = slot;
+    let hit = target(&w.terrain, p.character.body.position, yaw, pitch).unwrap();
     assert_eq!(
         (hit.position, hit.normal, hit.equipment),
         ([x, Y - 1, z], [0, 1, 0], None)
     );
-    let inventory_revision = p.inventory.revision;
+    let inventory_revision = p.character.inventory.revision;
     w.equipment_command(
         1,
         EquipmentCommand::Place {
@@ -136,15 +140,15 @@ fn place(w: &mut VoxelWorld, id: u64, spec: (EquipmentKind, i32, i32, u8), offse
     );
     let p = &w.players[&1];
     assert!(
-        p.container_error.is_empty(),
+        p.actions.container_error.is_empty(),
         "{kind:?} {}",
-        p.container_error
+        p.actions.container_error
     );
-    assert_eq!(p.inventory.revision, inventory_revision + 1);
+    assert_eq!(p.character.inventory.revision, inventory_revision + 1);
     let d = &w.terrain.equipment[&id];
     assert_eq!((d.kind, d.origin), (kind, [x, Y, z]));
     assert!(d.valid() && !d.enabled);
-    check_ground(&w.terrain, p.body.position);
+    check_ground(&w.terrain, p.character.body.position);
 }
 
 fn inspect(w: &mut VoxelWorld, id: u64) -> (f32, f32) {
@@ -154,7 +158,13 @@ fn inspect(w: &mut VoxelWorld, id: u64) -> (f32, f32) {
     let dz = if id == FEED || z == 40 { 3. } else { -3. };
     let height = if z == 39 { 0.65 } else { 0.5 };
     let angles = aim(w, x, z, dz, height);
-    let hit = target(&w.terrain, w.players[&1].body.position, angles.0, angles.1).unwrap();
+    let hit = target(
+        &w.terrain,
+        w.players[&1].character.body.position,
+        angles.0,
+        angles.1,
+    )
+    .unwrap();
     assert_eq!(hit.equipment, Some(id), "{hit:?}");
     angles
 }
@@ -211,7 +221,7 @@ fn utility(w: &mut VoxelWorld, id: u64, request_id: u64, action: UtilityAction) 
             action,
         }),
     );
-    let result = w.players[&1].utility_reply.as_ref().unwrap();
+    let result = w.players[&1].actions.utility_reply.as_ref().unwrap();
     assert!(
         result.success && result.request_id == request_id,
         "{result:?}"
@@ -240,7 +250,7 @@ fn run_plant(w: &mut VoxelWorld, rx: &mut Receiver) {
         1,
         UtilityAction::LoadFuel {
             slot: 14,
-            expected_inventory_revision: w.players[&1].inventory.revision,
+            expected_inventory_revision: w.players[&1].character.inventory.revision,
         },
     );
     for (request, id) in [(2, GENERATOR), (3, 6), (4, 8)] {
@@ -266,12 +276,17 @@ fn check_needs(w: &mut VoxelWorld) {
     let (yaw, pitch) = aim(w, 25, 39, -2., 0.);
     let target = [25, Y - 1, 39];
     assert_eq!(
-        gather_target(&w.terrain, w.players[&1].body.position, yaw, pitch),
+        gather_target(
+            &w.terrain,
+            w.players[&1].character.body.position,
+            yaw,
+            pitch
+        ),
         Some((target, WATER))
     );
     let before = w.needs_view(&w.players[&1]);
     assert!(before.water < 10_000 && before.near_spawn && before.claim_in == 0);
-    let revision = w.players[&1].inventory.revision;
+    let revision = w.players[&1].character.inventory.revision;
     for (request_id, action) in [
         (
             1,
@@ -298,7 +313,7 @@ fn check_needs(w: &mut VoxelWorld) {
     let after = w.needs_view(&w.players[&1]);
     assert_eq!(after.water, 10_000);
     assert!(after.claim_in > 0);
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     assert_eq!(bag.revision, revision + 1);
     for (id, count) in [(RATION, 1), (DRINK, 1), (BANDAGE, 2)] {
         assert_eq!(
@@ -352,7 +367,7 @@ pub(super) fn rehearse(dir: &Path) -> Result<(VoxelWorld, Receiver)> {
             revision: w.terrain.equipment[&FEED].revision,
             yaw,
             pitch,
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
         },
     );
     assert!(!w.terrain.equipment.contains_key(&FEED));

@@ -57,7 +57,7 @@ fn publish(w: &mut VoxelWorld) -> Facts {
 }
 
 fn walk(w: &mut VoxelWorld, facts: Facts) {
-    w.players.get_mut(&1).unwrap().body.position = FEET;
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
     let id = facts.identity.network_id;
     for _ in 0..150 {
         w.advance_calendar().unwrap();
@@ -94,7 +94,7 @@ fn sleeping_resident_then_live_patrol_blocks_only_the_current_lane() {
     let lane = |w: &mut VoxelWorld, cell: [i32; 3]| {
         let mut feet = [cell[0] as f32 + 0.5, 32., cell[2] as f32 + 0.5];
         feet[side] += sign as f32;
-        w.players.get_mut(&1).unwrap().body.position = feet;
+        w.players.get_mut(&1).unwrap().character.body.position = feet;
         let mut target = cell;
         target[1] += 1;
         target[side] -= sign;
@@ -120,14 +120,14 @@ fn sleeping_resident_then_live_patrol_blocks_only_the_current_lane() {
         let request = gather(&w, ticket, target, yaw);
         unchanged(&mut w, |w| w.needs_request(1, request));
         assert!(
-            w.players[&1].needs_reply.1 == "目标已变化、被遮挡或过远。",
+            w.players[&1].actions.needs_reply.1 == "目标已变化、被遮挡或过远。",
             "Wrong blocked lane feedback"
         );
-        assert_eq!(w.players[&1].needs_reply.0, ticket);
+        assert_eq!(w.players[&1].actions.needs_reply.0, ticket);
         let command = edit(&w, target, false, yaw, 0.);
         unchanged(&mut w, |w| w.edit_block(1, command));
         assert!(
-            w.players[&1].container_error == BLOCKED,
+            w.players[&1].actions.container_error == BLOCKED,
             "Wrong obstruction response"
         );
         assert_eq!(w.terrain.get(target), GRASS);
@@ -135,13 +135,13 @@ fn sleeping_resident_then_live_patrol_blocks_only_the_current_lane() {
     let target = lane(&mut w, f.start);
     w.needs_request(1, gather(&w, 3, target, yaw));
     assert!(
-        w.players[&1].needs_reply.1 == "采得一份野果。",
+        w.players[&1].actions.needs_reply.1 == "采得一份野果。",
         "Missing berry harvest confirmation"
     );
     w.edit_block(1, edit(&w, target, false, yaw, 0.));
-    assert!(w.players[&1].container_error.is_empty());
+    assert!(w.players[&1].actions.container_error.is_empty());
     assert_eq!(w.terrain.get(target), AIR);
-    assert_eq!(w.players[&1].inventory.revision, 2);
+    assert_eq!(w.players[&1].character.inventory.revision, 2);
 }
 
 #[test]
@@ -155,6 +155,6 @@ fn ordinary_players_and_zombies_are_not_added_to_the_interaction_view() {
         .spawn((Npc::zombie(1 << 31, [9; 16], [-0.5, 15., -2.]),));
     w.edit_block(1, edit(&w, target, false, 0., 0.));
     assert_eq!(w.terrain.get(target), AIR);
-    assert_eq!(w.players[&1].inventory.revision, 1);
-    assert!(w.players[&1].container_error.is_empty());
+    assert_eq!(w.players[&1].character.inventory.revision, 1);
+    assert!(w.players[&1].actions.container_error.is_empty());
 }

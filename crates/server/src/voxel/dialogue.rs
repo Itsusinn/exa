@@ -18,8 +18,8 @@ impl VoxelWorld {
     pub(super) fn community_recipient(&self, id: u32) -> Option<Recipient> {
         let p = self.players.get(&id)?;
         if self.mode != GameMode::Survival
-            || p.tx.is_closed()
-            || p.hp <= 0
+            || p.connection.tx.is_closed()
+            || p.character.hp <= 0
             || p.life_phase() != LifePhase::Alive
         {
             return None;
@@ -28,7 +28,7 @@ impl VoxelWorld {
             .frontier
             .roster
             .as_ref()?
-            .check_life(p.uuid?, p.life)
+            .check_life(p.profile.uuid?, p.character.life)
             .ok()?;
         Some(Recipient {
             player_id: id,
@@ -39,10 +39,10 @@ impl VoxelWorld {
     fn resident_hit(&self, id: u32, target: u32, yaw: f32, pitch: f32) -> Option<Identity> {
         let p = self.players.get(&id)?;
         if self.frontier.fleet.driven_by(id).is_some()
-            || p.open_container.is_some()
-            || p.rest.is_some()
-            || p.dressing.is_some()
-            || p.craft_action.is_some()
+            || p.actions.open_container.is_some()
+            || p.actions.rest.is_some()
+            || p.actions.dressing.is_some()
+            || p.actions.craft_action.is_some()
         {
             return None;
         }
@@ -51,7 +51,9 @@ impl VoxelWorld {
         // targets before collecting even the bounded neighborhood.
         let patrol = self.frontier.roster.as_ref()?.patrol(target)?;
         let facts = patrol.facts();
-        if !(0.0..=REACH + CONTACT_EPS).contains(&distance(p.body.position, facts.position)) {
+        if !(0.0..=REACH + CONTACT_EPS)
+            .contains(&distance(p.character.body.position, facts.position))
+        {
             return None;
         }
         let data = self.resident_local(target)?;
@@ -80,6 +82,7 @@ impl VoxelWorld {
             || request.player_id != id
             || request.generation != who.owner.generation()
             || self.players[&id]
+                .actions
                 .dialogue
                 .as_ref()
                 .and_then(|s| s.receipt(who))
@@ -95,20 +98,27 @@ impl VoxelWorld {
         };
         let p = self.players.get_mut(&id).expect("authenticated connection");
         let roster = self.frontier.roster.as_mut().expect("registered life");
-        if p.dialogue.is_none() {
-            p.dialogue = Session::new(who, roster);
+        if p.actions.dialogue.is_none() {
+            p.actions.dialogue = Session::new(who, roster);
         }
-        let Some(session) = &mut p.dialogue else {
+        let Some(session) = &mut p.actions.dialogue else {
             return;
         };
         if !session
-            .handle(who, access, self.clock, roster, &mut p.inventory, request)
+            .handle(
+                who,
+                access,
+                self.clock,
+                roster,
+                &mut p.character.inventory,
+                request,
+            )
             .is_some_and(|reply| reply.success)
         {
             return;
         }
         match request.action {
-            Action::View { .. } => p.garage.revoke(),
+            Action::View { .. } => p.actions.garage.revoke(),
             Action::Close { .. } => {}
             Action::Trade { .. } | Action::Accept { .. } | Action::Deliver { .. } => {
                 self.survival_dirty = true;
@@ -120,26 +130,36 @@ impl VoxelWorld {
     /// and resident updates. Losing access requires an explicit new View.
     pub fn community_panel(&mut self, id: u32) -> Option<Panel> {
         let p = self.players.get(&id)?;
-        let session = p.dialogue.as_ref()?;
+        let session = p.actions.dialogue.as_ref()?;
         let Some(who) = self.community_recipient(id) else {
-            self.players.get_mut(&id)?.dialogue.as_mut()?.revoke();
+            self.players
+                .get_mut(&id)?
+                .actions
+                .dialogue
+                .as_mut()?
+                .revoke();
             return None;
         };
         let target = session.panel(who)?.key.id;
         let access = self
-            .resident_hit(id, target, p.yaw, p.pitch)
+            .resident_hit(id, target, p.character.yaw, p.character.pitch)
             .map_or(Access::Denied, Access::Granted);
-        self.players.get_mut(&id)?.dialogue.as_mut()?.refresh(
-            who,
-            access,
-            self.clock,
-            self.frontier.roster.as_mut()?,
-        )
+        self.players
+            .get_mut(&id)?
+            .actions
+            .dialogue
+            .as_mut()?
+            .refresh(who, access, self.clock, self.frontier.roster.as_mut()?)
     }
 
     /// Private even when the panel is closed. Never include in public rows.
     pub fn community_receipt(&self, id: u32) -> Option<&Receipt> {
         let who = self.community_recipient(id)?;
-        self.players.get(&id)?.dialogue.as_ref()?.receipt(who)
+        self.players
+            .get(&id)?
+            .actions
+            .dialogue
+            .as_ref()?
+            .receipt(who)
     }
 }

@@ -60,6 +60,24 @@ pub const PIPE_RACK_ITEM: &str = "exa:pipe_rack";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PIPE_ROUTE: usize = 32;
 pub const PIPE_START_RANGE: f32 = 32.0;
+
+/// A validated interface of an existing device. New route cells exclude anchors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub struct PipeAnchor {
+    pub id: u64,
+    pub revision: u64,
+    pub port: u8,
+}
+impl PipeAnchor {
+    pub fn valid(self) -> bool {
+        self.id > 0
+            && self.id <= i64::MAX as u64
+            && self.revision <= i64::MAX as u64
+            && self.port < 5
+    }
+}
+
 // Keep a complete visible equipment message below the transport's 1 MiB frame limit,
 // including the worst-case material names and MessagePack overhead.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

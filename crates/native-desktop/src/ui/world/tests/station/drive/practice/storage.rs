@@ -24,7 +24,7 @@ fn hands(r: &mut Run) -> Result<()> {
             let g = &r.c.game;
             let eye = g.camera().context("Missing camera")?.eye;
             let f = g.frame();
-            actors.update_view(&f, eye, 1. / 60., true, None);
+            actors.update_view(&f.render(), eye, 1. / 60., true, None);
             ensure!(
                 actors.hand_visible() && actors.held_item() == Some(miniatures::Key::Item(item))
             );

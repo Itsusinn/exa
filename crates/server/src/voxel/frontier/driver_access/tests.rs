@@ -19,9 +19,9 @@ fn login(w: &mut VoxelWorld, id: u32, position: [f32; 3]) -> Receiver {
     w.register_profile(id, [id as u8; 16], format!("P{id}"), tx)
         .unwrap();
     let p = w.players.get_mut(&id).unwrap();
-    p.body.position = position;
-    p.body.grounded = true;
-    p.inventory = PlayerInventory::default();
+    p.character.body.position = position;
+    p.character.body.grounded = true;
+    p.character.inventory = PlayerInventory::default();
     while rx.try_recv().is_ok() {}
     rx
 }
@@ -40,16 +40,16 @@ fn board(w: &mut VoxelWorld, car: VehicleId) {
     assert_eq!(vehicle.id, car);
     assert_eq!(vehicle.state.speed_mm_s(), 0);
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = vehicle.state.pose.driver_feet();
-    p.body.grounded = false;
+    p.character.body.position = vehicle.state.pose.driver_feet();
+    p.character.body.grounded = false;
 }
 
 fn leave(w: &mut VoxelWorld, car: VehicleId, position: [f32; 3]) {
     change(w, car, Change::Leave(1));
     assert!(w.frontier.fleet.driven_by(1).is_none());
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = position;
-    p.body.grounded = true;
+    p.character.body.position = position;
+    p.character.body.grounded = true;
 }
 
 fn world(position: [f32; 3], yaw: f32) -> (VoxelWorld, VehicleId, Receiver) {
@@ -75,7 +75,7 @@ fn world(position: [f32; 3], yaw: f32) -> (VoxelWorld, VehicleId, Receiver) {
     let car = w
         .frontier
         .fleet
-        .create(pose, &w.terrain, &[w.players[&1].body.position])
+        .create(pose, &w.terrain, &[w.players[&1].character.body.position])
         .unwrap();
     for slot in VehicleSlot::ALL {
         let v = w.frontier.fleet.get(car).unwrap();
@@ -91,7 +91,7 @@ fn world(position: [f32; 3], yaw: f32) -> (VoxelWorld, VehicleId, Receiver) {
 }
 
 fn hold(w: &mut VoxelWorld, item: &str, quantity: u32) {
-    w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+    w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
         item_id: item.into(),
         quantity,
         instance: None,
@@ -108,7 +108,7 @@ fn seed(w: &mut VoxelWorld, kind: EquipmentKind, origin: [i32; 3]) {
 }
 
 fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
-    let [x, y, z] = w.players[&1].body.position;
+    let [x, y, z] = w.players[&1].character.body.position;
     let dx = point[0] - x;
     let dz = point[2] - z;
     (
@@ -127,7 +127,7 @@ fn sight(w: &VoxelWorld, id: u64, point: [f32; 3]) -> (f32, f32) {
 // Only private feedback, command receipts and the inspection timer may change.
 fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     let terrain = w.terrain.clone();
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     let chest = w.containers.clone();
     let retired = w.retired_chests.clone();
     let dirty = w.dirty_chunks.clone();
@@ -136,13 +136,17 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
         let p = &w.players[&1];
         (
             (
-                p.open_container,
-                p.edit_after,
+                p.actions.open_container,
+                p.actions.edit_after,
                 p.pending_sounds(),
-                p.recovery,
-                p.needs,
+                p.character.recovery,
+                p.character.needs,
             ),
-            (p.rest_view(), p.dressing.map(|d| d.view), p.craft_view()),
+            (
+                p.rest_view(),
+                p.actions.dressing.map(|d| d.view),
+                p.craft_view(),
+            ),
             (
                 w.industry_revision,
                 w.next_equipment_id,
@@ -151,13 +155,13 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
             ),
             w.players.get(&2).map(|p| {
                 (
-                    p.tx.capacity(),
-                    p.container_error.clone(),
-                    p.open_container,
-                    p.inventory.clone(),
-                    p.utility_reply.clone(),
-                    p.pipe_reply.clone(),
-                    p.unit_request.clone(),
+                    p.connection.tx.capacity(),
+                    p.actions.container_error.clone(),
+                    p.actions.open_container,
+                    p.character.inventory.clone(),
+                    p.actions.utility_reply.clone(),
+                    p.connection.pipe_reply.clone(),
+                    p.connection.unit_request.clone(),
                 )
             }),
         )
@@ -165,7 +169,7 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     let before = state(w);
     action(w);
     assert_eq!(state(w), before);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(w.containers, chest);
     assert_eq!(w.retired_chests, retired);
     assert_eq!(w.dirty_chunks, dirty);
@@ -174,10 +178,10 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
 }
 
 fn reject(w: &mut VoxelWorld, command: EquipmentCommand, expected: &str) {
-    w.players.get_mut(&1).unwrap().container_error = "上一条反馈".into();
+    w.players.get_mut(&1).unwrap().actions.container_error = "上一条反馈".into();
     unchanged(w, |w| w.equipment_command(1, command));
     assert!(
-        w.players[&1].container_error == expected,
+        w.players[&1].actions.container_error == expected,
         "Wrong seated action rejection"
     );
 }
@@ -189,7 +193,7 @@ fn commit(w: &mut VoxelWorld, command: EquipmentCommand) {
         w.industry_revision,
         revision + 1,
         "{}",
-        w.players[&1].container_error
+        w.players[&1].actions.container_error
     );
-    assert_eq!(w.players[&1].edit_after, w.tick + 6);
+    assert_eq!(w.players[&1].actions.edit_after, w.tick + 6);
 }

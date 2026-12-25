@@ -1,7 +1,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use exa_model::WORLD_LIMIT;
+use crate::WORLD_LIMIT;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const CHUNK_EDGE: i32 = 16;
@@ -15,7 +15,10 @@ verus! {
 }
 
 /* Expand the two iterator steps for Verus.
- * Origin Rust: <none; new executable code>
+ * Origin Rust: pub fn valid_column(c: [i32; 2]) -> bool {
+ *     c.iter()
+ *         .all(|v| (-WORLD_LIMIT / CHUNK_EDGE..WORLD_LIMIT / CHUNK_EDGE).contains(v))
+ * }
  */
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == column_in_world(c)))]

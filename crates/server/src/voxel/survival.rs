@@ -19,7 +19,7 @@ pub(super) struct SurvivalArchive {
     last_id: u64,
     columns: BTreeMap<[i32; 2], Vec<Bag>>,
     #[serde(default)]
-    pub(super) bodies: BTreeMap<[u8; 16], needs::Needs>,
+    pub(super) bodies: BTreeMap<[u8; 16], needs::SavedNeeds>,
     #[serde(default)]
     pub(super) patches: BTreeMap<[i32; 2], WorldClock>,
     // The v20 positional archive ends at patches. Only migration may fill this map.
@@ -81,24 +81,29 @@ fn read_unique_profiles<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 
 impl SurvivalArchive {
     pub(super) fn record(&mut self, uuid: [u8; 16], p: &Player) {
-        self.lives.insert(uuid, p.life);
+        self.lives.insert(uuid, p.character.life);
         self.progression
             .get_or_insert_default()
-            .insert(uuid, p.progression.clone());
+            .insert(uuid, p.character.progression.clone());
         let deaths = self.deaths.get_or_insert_default();
-        if let Some(cause) = p.death_cause {
-            deaths.insert(uuid, (p.life.generation, cause));
+        if let Some(cause) = p.character.death_cause {
+            deaths.insert(uuid, (p.character.life.generation, cause));
         } else {
             deaths.remove(&uuid);
         }
         self.injuries
             .get_or_insert_default()
-            .insert(uuid, p.injuries);
-        self.thermal.get_or_insert_default().insert(uuid, p.thermal);
-        self.bodies.insert(uuid, p.needs);
+            .insert(uuid, p.character.injuries);
+        self.thermal
+            .get_or_insert_default()
+            .insert(uuid, p.character.thermal);
+        self.bodies.insert(
+            uuid,
+            needs::SavedNeeds::capture(p.character.needs, p.profile.cooldowns),
+        );
         self.recovery
             .get_or_insert_default()
-            .insert(uuid, p.recovery);
+            .insert(uuid, p.character.recovery);
     }
 
     pub(super) fn validate<'a>(
@@ -161,7 +166,7 @@ impl SurvivalArchive {
                 "invalid character life or dead inventory"
             );
             if let Some((_, cause)) = deaths.get(&player.uuid) {
-                let body = self.bodies[&player.uuid];
+                let (body, _) = self.bodies[&player.uuid].restore();
                 let wounds = injuries[&player.uuid];
                 let consistent = match cause {
                     DeathCause::Unknown | DeathCause::OutOfWorld => true,
@@ -222,7 +227,7 @@ impl VoxelWorld {
         archive.thermal.get_or_insert_default();
         archive.recovery.get_or_insert_default();
         for p in self.players.values() {
-            if let Some(uuid) = p.uuid {
+            if let Some(uuid) = p.profile.uuid {
                 archive.record(uuid, p);
             }
         }
@@ -291,9 +296,13 @@ impl VoxelWorld {
                 }
             }
             for (&uuid, life) in &self.survival.lives {
-                self.survival
-                    .bodies
-                    .insert(uuid, needs::Needs::new(life.generation));
+                self.survival.bodies.insert(
+                    uuid,
+                    needs::SavedNeeds::capture(
+                        needs::Needs::new(life.generation),
+                        Default::default(),
+                    ),
+                );
             }
         }
         if version < 24 {
@@ -443,22 +452,22 @@ impl VoxelWorld {
         Ok(ItemInstance { uuid, durability })
     }
 
-    pub(super) fn end_life(&mut self, id: u32) {
+    pub(super) fn retire_survivor(&mut self, id: u32) -> bool {
         let Some(p) = self.players.get(&id) else {
-            return;
+            return false;
         };
-        if p.life.died_at.is_some() {
-            return;
+        if p.character.life.died_at.is_some() {
+            return false;
         }
         let parking = match driver_death::prepare(self, id, p) {
             Ok(plan) => plan,
             Err(error) => {
                 tracing::error!(id, %error, "driver death preflight rejected");
-                return;
+                return false;
             }
         };
         let Some(p) = self.players.get_mut(&id) else {
-            return;
+            return false;
         };
         // The verified transition below accepts every not-yet-retired life.
         // No other world mutation can intervene between the two commits.
@@ -467,7 +476,7 @@ impl VoxelWorld {
                 Ok(position) => position,
                 Err(error) => {
                     tracing::error!(id, %error, "survival retirement rejected");
-                    return;
+                    return false;
                 }
             };
         /* Commit life and inventory before publishing any world effects.
@@ -476,33 +485,16 @@ impl VoxelWorld {
          * }
          * p.life.died_at = Some(self.clock);
          */
-        let settlement = ownership::end_life(&mut p.life, &mut p.inventory, self.clock);
+        let settlement = p.retire(self.clock);
         if matches!(settlement, ownership::Settlement::AlreadyDead) {
-            return;
+            return false;
         }
-        p.hp = 0;
-        debug_assert!(p.death_cause.is_some());
-        p.dressing = None;
-        p.rest = None;
-        p.interrupt_crafting("死亡打断制作。");
-        p.utility_reply = None;
-        p.dialogue = None;
-        p.tracking = None;
-        p.garage = Default::default();
-        p.flying = false;
-        /* Drop queued actions without resetting session counters.
-         * Origin Rust: p.inbox.clear();
-         */
-        p.inputs.end_life();
-        p.container_error.clear();
-        p.open_container = None;
-        p.body.velocity = [0.0; 3];
-        if !valid_position(p.body.position) {
+        if !valid_position(p.character.body.position) {
             // Out-of-bounds falls have no legal drop coordinate. Prefer the
             // last column, even if builders have occupied every spawn site.
-            let [x, _, z] = p.body.position;
+            let [x, _, z] = p.character.body.position;
             let fallback = [x, 1.0, z];
-            p.body.position =
+            p.character.body.position =
                 if valid_position(fallback) && self.terrain.has_column(column_at(fallback)) {
                     terrain::standing_position(&self.terrain, x.floor() as i32, z.floor() as i32)
                         .unwrap_or(fallback)
@@ -510,8 +502,8 @@ impl VoxelWorld {
                     self.spawn_sites.first().copied().unwrap_or([0.5, 1.0, 0.5])
                 };
         }
-        let position = drop_position.unwrap_or(p.body.position);
-        let generation = p.life.generation;
+        let position = drop_position.unwrap_or(p.character.body.position);
+        let generation = p.character.life.generation;
         /* Only publish a nonempty first settlement.
          * Origin Rust: let stacks: Vec<_> = std::mem::take(&mut p.inventory)
          *     .slots
@@ -534,6 +526,7 @@ impl VoxelWorld {
         }
         self.survival_dirty = true;
         self.note(format!("玩家 {id} 的第 {generation} 代角色已死亡。"));
+        true
     }
 
     pub(crate) fn new_character(&mut self, id: u32, generation: u32) {
@@ -554,12 +547,12 @@ impl VoxelWorld {
         if self.mode != GameMode::Survival {
             return;
         }
-        let Some(next) = ownership::successor(p.life, generation) else {
+        let Some(next) = ownership::successor(p.character.life, generation) else {
             return;
         };
-        let profile = p.uuid;
+        let profile = p.profile.uuid;
         let Some(position) = self.spawn_position(id) else {
-            self.players.get_mut(&id).unwrap().container_error =
+            self.players.get_mut(&id).unwrap().actions.container_error =
                 "出生点暂时被占用，请稍后重试。".into();
             return;
         };
@@ -589,30 +582,7 @@ impl VoxelWorld {
          *     died_at: None,
          * };
          */
-        // ownership::new_character uses exactly the checked successor gate
-        // above. Neither spawn lookup nor starter allocation changes p.life.
-        let next = ownership::new_character(&mut p.life, &mut p.inventory, generation, instance)
-            .expect("same validated life and generation");
-        p.body = Body {
-            position,
-            grounded: true,
-            ..Default::default()
-        };
-        p.provision();
-        p.craft_action = None;
-        p.craft_request_id = 0;
-        p.craft_reply = None;
-        p.utility_reply = None;
-        p.dialogue = None;
-        p.tracking = None;
-        p.garage = Default::default();
-        p.hp = 100;
-        p.yaw = 0.0;
-        p.pitch = -0.1;
-        p.attack_tick = 0;
-        p.edit_after = 0;
-        p.command_after = 0;
-        p.container_error.clear();
+        let next = p.start_successor(position, generation, instance);
         /* The verified transition already installed the starter.
          * Origin Rust: p.inventory.slots[0] = Some(starter);
          */
@@ -644,16 +614,16 @@ impl VoxelWorld {
             }
         }
         Some(Box::new(SurvivalSnapshot {
-            utility: p.utility_reply.clone(),
+            utility: p.actions.utility_reply.clone(),
             craft: p.craft_view().map(|mut view| {
                 // Death retains progression, but ends the actionable UI and its feedback.
-                if p.life.died_at.is_some() {
+                if p.character.life.died_at.is_some() {
                     view.result = None;
                 }
                 view
             }),
-            life: p.life,
-            death_cause: p.death_cause,
+            life: p.character.life,
+            death_cause: p.character.death_cause,
             needs: self.needs_view(p),
             remains,
         }))
@@ -686,17 +656,18 @@ impl VoxelWorld {
             .iter()
             .map(|item| self.registry.stack_limit(&item.item_id))
             .collect();
-        let Ok(moved) = ownership::collect(&mut p.inventory, &mut bag.stacks, &limits) else {
+        let Ok(moved) = ownership::collect(&mut p.character.inventory, &mut bag.stacks, &limits)
+        else {
             return true;
         };
         if moved == 0 {
-            p.container_error = "背包已满，遗物仍留在原地。".into();
+            p.actions.container_error = "背包已满，遗物仍留在原地。".into();
             return true;
         }
         /* The verified collection increments the revision only on a positive transfer.
          * Origin Rust: p.inventory.revision = next;
          */
-        p.container_error.clear();
+        p.actions.container_error.clear();
         if bag.stacks.is_empty() {
             bags.retain(|b| b.id != bag_id);
             if bags.is_empty() {
@@ -768,14 +739,14 @@ mod tests {
         };
         w.needs_request(1, request(1, 0, NeedsAction::Claim));
         for p in w.players.values_mut() {
-            for cell in &mut p.inventory.slots {
+            for cell in &mut p.character.inventory.slots {
                 if cell.as_ref().is_some_and(|s| s.item_id == BANDAGE) {
                     *cell = None;
                 }
             }
         }
         let target = [28, 8, 30];
-        w.players.get_mut(&1).unwrap().body.position = [28.5, 7., 32.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [28.5, 7., 32.5];
         w.terrain.set(target, LEAVES);
         w.needs_request(
             1,
@@ -792,7 +763,7 @@ mod tests {
         );
         assert_eq!(w.survival.patches.len(), 1);
         let p = w.players.get_mut(&1).unwrap();
-        p.hp = 43;
+        p.character.hp = 43;
         p.start_rest(2).unwrap();
         for _ in 0..73 {
             p.recover();
@@ -800,7 +771,7 @@ mod tests {
         p.cancel_rest(2).unwrap();
         // Include a running dehydration deadline and fractional costs in the legacy body.
         for _ in 0..90_500 {
-            assert_eq!(p.needs.tick(true), 0);
+            assert_eq!(p.character.needs.tick(true), 0);
         }
         if version == 23 {
             p.hurt(injury::Damage::Enemy(GameMode::Survival));
@@ -813,7 +784,7 @@ mod tests {
         for _ in 0..13 {
             w.tick();
         }
-        let old_inventory = w.players[&1].inventory.slots.clone();
+        let old_inventory = w.players[&1].character.inventory.slots.clone();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/recovery");
         std::fs::create_dir_all(&root).unwrap();
         let dir = tempfile::tempdir_in(root).unwrap();
@@ -899,21 +870,27 @@ mod tests {
             .register_profile(4, [2; 16], "Bob".into(), tx)
             .unwrap();
         let p = &loaded.players[&3];
-        assert_eq!(p.hp, if version == 23 { 39 } else { 43 });
+        assert_eq!(p.character.hp, if version == 23 { 39 } else { 43 });
         assert_eq!(loaded.needs_view(p).damage_in, 43);
-        assert_eq!(p.inventory.slots, old_inventory);
-        assert_eq!(p.injuries, w.players[&1].injuries);
-        assert_eq!(loaded.players[&4].death_cause, Some(DeathCause::Unknown));
+        assert_eq!(p.character.inventory.slots, old_inventory);
+        assert_eq!(p.character.injuries, w.players[&1].character.injuries);
+        assert_eq!(
+            loaded.players[&4].character.death_cause,
+            Some(DeathCause::Unknown)
+        );
         if version >= 22 {
-            assert_eq!(p.thermal, w.players[&1].thermal);
+            assert_eq!(p.character.thermal, w.players[&1].character.thermal);
         } else {
-            assert_eq!(p.thermal, thermal::Thermal::new(1));
+            assert_eq!(p.character.thermal, thermal::Thermal::new(1));
         }
-        assert_eq!(loaded.players[&4].thermal, thermal::Thermal::new(1));
+        assert_eq!(
+            loaded.players[&4].character.thermal,
+            thermal::Thermal::new(1)
+        );
         if version >= 21 {
-            assert_eq!(p.recovery, w.players[&1].recovery);
+            assert_eq!(p.character.recovery, w.players[&1].character.recovery);
         } else {
-            assert_eq!(p.recovery, recovery::Recovery::new(1));
+            assert_eq!(p.character.recovery, recovery::Recovery::new(1));
         }
         assert!(loaded.needs_view(p).claim_in > 0 && loaded.needs_view(p).forage_in > 0);
         assert!(loaded.awaiting_successor(4));
@@ -940,17 +917,17 @@ mod tests {
     fn exact_v19_archive_preserves_old_lives_and_bags_without_provisioning() {
         let (mut w, _rx) = fixture();
         for p in w.players.values_mut() {
-            p.inventory.slots[1..].fill(None);
+            p.character.inventory.slots[1..].fill(None);
         }
         let p = w.players.get_mut(&1).unwrap();
-        p.hp = 37;
-        p.life.generation = 3;
-        p.progression = Progression::new(3).unwrap();
-        p.needs = needs::Needs::new(3);
-        p.recovery = recovery::Recovery::new(3);
-        p.thermal = thermal::Thermal::new(3);
-        p.injuries = injury::Injuries::new(3);
-        let inventory = p.inventory.clone();
+        p.character.hp = 37;
+        p.character.life.generation = 3;
+        p.character.progression = Progression::new(3).unwrap();
+        p.character.needs = needs::Needs::new(3);
+        p.character.recovery = recovery::Recovery::new(3);
+        p.character.thermal = thermal::Thermal::new(3);
+        p.character.injuries = injury::Injuries::new(3);
+        let inventory = p.character.inventory.clone();
         seed_fixture_roster(&mut w);
         w.players
             .get_mut(&2)
@@ -1002,10 +979,10 @@ mod tests {
             .register_profile(4, [2; 16], "other".into(), tx)
             .unwrap();
         let p = &loaded.players[&3];
-        assert_eq!(p.inventory, inventory);
-        assert_eq!(p.hp, 37);
-        assert_eq!(p.needs, needs::Needs::new(3));
-        assert_eq!(p.progression, Progression::new(3).unwrap());
+        assert_eq!(p.character.inventory, inventory);
+        assert_eq!(p.character.hp, 37);
+        assert_eq!(p.character.needs, needs::Needs::new(3));
+        assert_eq!(p.character.progression, Progression::new(3).unwrap());
         assert!(loaded.awaiting_successor(4));
         assert_eq!(loaded.survival.last_id, 1);
         loaded.save(&path).unwrap();
@@ -1019,18 +996,21 @@ mod tests {
     fn empty_death_repeat_and_generation_exhaustion_never_issue_extra_starters() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.inventory.slots.fill(None);
-        p.inventory.revision = 91;
-        p.inventory.selected = 8;
-        p.life.generation = u32::MAX - 1;
-        p.progression = Progression::new(u32::MAX - 1).unwrap();
+        p.character.inventory.slots.fill(None);
+        p.character.inventory.revision = 91;
+        p.character.inventory.selected = 8;
+        p.character.life.generation = u32::MAX - 1;
+        p.character.progression = Progression::new(u32::MAX - 1).unwrap();
         seed_fixture_roster(&mut w);
         w.players
             .get_mut(&1)
             .unwrap()
             .hurt(injury::Damage::OutOfWorld);
         w.end_life(1);
-        assert_eq!(w.players[&1].inventory, PlayerInventory::default());
+        assert_eq!(
+            w.players[&1].character.inventory,
+            PlayerInventory::default()
+        );
         assert!(w.survival.columns.is_empty());
         assert_eq!(w.survival.last_id, 0);
         assert!(w.take_survival_dirty());
@@ -1043,29 +1023,30 @@ mod tests {
         assert!(!w.take_survival_dirty());
         assert!(w.awaiting_successor(1));
         w.new_character(1, u32::MAX - 1);
-        let bag = w.players[&1].inventory.clone();
+        let bag = w.players[&1].character.inventory.clone();
         assert_eq!(bag.len(), 4);
         let starter = bag.slots[0].clone().unwrap();
         assert_eq!(starter.item_id, CROWBAR);
         assert_eq!(starter.quantity, 1);
         assert!(starter.instance.is_some());
-        assert_eq!(w.players[&1].life.generation, u32::MAX);
-        assert_eq!(w.players[&1].progression.generation(), u32::MAX);
+        assert_eq!(w.players[&1].character.life.generation, u32::MAX);
+        assert_eq!(w.players[&1].character.progression.generation(), u32::MAX);
         w.new_character(1, u32::MAX - 1);
-        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].character.inventory, bag);
         assert!(w
             .players
             .get_mut(&1)
             .unwrap()
+            .character
             .progression
             .practice(exa_model::progression::Skill::Mechanics, 7));
-        let final_progression = w.players[&1].progression.clone();
+        let final_progression = w.players[&1].character.progression.clone();
         w.players
             .get_mut(&1)
             .unwrap()
             .hurt(injury::Damage::OutOfWorld);
         w.end_life(1);
-        let death = w.players[&1].life;
+        let death = w.players[&1].character.life;
         assert!(w.take_survival_dirty());
         w.players
             .get_mut(&1)
@@ -1073,9 +1054,9 @@ mod tests {
             .hurt(injury::Damage::OutOfWorld);
         w.end_life(1);
         w.new_character(1, u32::MAX);
-        assert_eq!(w.players[&1].life, death);
-        assert_eq!(w.players[&1].progression, final_progression);
-        assert!(w.players[&1].inventory.is_empty());
+        assert_eq!(w.players[&1].character.life, death);
+        assert_eq!(w.players[&1].character.progression, final_progression);
+        assert!(w.players[&1].character.inventory.is_empty());
         assert!(!w.take_survival_dirty());
         assert_eq!(w.survival.last_id, 1);
         assert_eq!(
@@ -1131,15 +1112,15 @@ mod tests {
     fn public_bag_respects_reach_visibility_space_and_instance_identity() {
         let (mut w, mut rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.body.position = [28.5, 7.0, 32.5];
-        p.inventory.slots[0]
+        p.character.body.position = [28.5, 7.0, 32.5];
+        p.character.inventory.slots[0]
             .as_mut()
             .unwrap()
             .instance
             .as_mut()
             .unwrap()
             .durability = 8;
-        let tool = p.inventory.slots[0].clone().unwrap();
+        let tool = p.character.inventory.slots[0].clone().unwrap();
         let stack = |quantity| {
             Some(InventoryEntry {
                 item_id: "exa:stone".into(),
@@ -1147,10 +1128,10 @@ mod tests {
                 instance: None,
             })
         };
-        p.inventory.slots[1..].fill(None);
-        p.inventory.slots[35] = stack(6);
+        p.character.inventory.slots[1..].fill(None);
+        p.character.inventory.slots[35] = stack(6);
         p.hurt(injury::Damage::OutOfWorld);
-        p.open_container = Some([26, 7, 30]);
+        p.actions.open_container = Some([26, 7, 30]);
         w.input(
             1,
             1,
@@ -1162,8 +1143,12 @@ mod tests {
         .unwrap();
         w.tick();
         let p = &w.players[&1];
-        assert!(p.open_container.is_none() && p.inventory.is_empty() && p.inputs.inbox.is_empty());
-        assert!(p.life.died_at.is_some());
+        assert!(
+            p.actions.open_container.is_none()
+                && p.character.inventory.is_empty()
+                && p.connection.inputs.inbox.is_empty()
+        );
+        assert!(p.character.life.died_at.is_some());
         let mut seen = false;
         while let Ok(msg) = rx.try_recv() {
             if let ServerMessage::World3d(world_frame) = msg {
@@ -1183,17 +1168,17 @@ mod tests {
         );
         assert_eq!(w.survival.columns[&[1, 2]][0].position[1], 7.);
         w.terrain.set([28, 7, 32], AIR);
-        w.players.get_mut(&2).unwrap().body.position = [28.5, 7.0, 30.5];
+        w.players.get_mut(&2).unwrap().character.body.position = [28.5, 7.0, 30.5];
         assert!(!w.collect_remains(2));
-        w.players.get_mut(&2).unwrap().body.position = [28.5, 7.0, 30.8];
+        w.players.get_mut(&2).unwrap().character.body.position = [28.5, 7.0, 30.8];
         w.terrain.set([28, 7, 31], STONE);
         assert!(!w.collect_remains(2));
         w.terrain.set([28, 7, 31], AIR);
-        let bag = &mut w.players.get_mut(&2).unwrap().inventory;
+        let bag = &mut w.players.get_mut(&2).unwrap().character.inventory;
         bag.slots.fill(stack(64));
         assert!(w.collect_remains(2));
-        assert_eq!(w.players[&2].inventory.revision, 0);
-        w.players.get_mut(&2).unwrap().inventory.slots[0] = stack(62);
+        assert_eq!(w.players[&2].character.inventory.revision, 0);
+        w.players.get_mut(&2).unwrap().character.inventory.slots[0] = stack(62);
         w.action(
             2,
             PlayerInput {
@@ -1203,13 +1188,19 @@ mod tests {
         );
         let left = &w.survival.columns[&[1, 2]][0].stacks;
         assert_eq!(left, &[tool.clone(), stack(4).unwrap()]);
-        assert_eq!(w.players[&2].inventory.slots[0], stack(64));
-        w.players.get_mut(&2).unwrap().inventory.slots.fill(None);
+        assert_eq!(w.players[&2].character.inventory.slots[0], stack(64));
+        w.players
+            .get_mut(&2)
+            .unwrap()
+            .character
+            .inventory
+            .slots
+            .fill(None);
         assert!(w.collect_remains(2));
         assert!(!w.collect_remains(2));
-        assert_eq!(w.players[&2].inventory.slots[0], Some(tool));
-        assert_eq!(w.players[&2].inventory.slots[1], stack(4));
-        assert_eq!(w.players[&2].inventory.revision, 2);
+        assert_eq!(w.players[&2].character.inventory.slots[0], Some(tool));
+        assert_eq!(w.players[&2].character.inventory.slots[1], stack(4));
+        assert_eq!(w.players[&2].character.inventory.revision, 2);
         assert!(w.survival.columns.is_empty());
     }
 
@@ -1225,36 +1216,39 @@ mod tests {
         w.input(1, 1, PlayerInput::default()).unwrap();
         w.input(1, 2, action).unwrap();
         w.tick();
-        assert_eq!(w.players[&1].inputs.inbox, [(2, action)]);
+        assert_eq!(w.players[&1].connection.inputs.inbox, [(2, action)]);
         let p = w.players.get_mut(&1).unwrap();
-        p.hp = 4;
+        p.character.hp = 4;
         p.hurt(injury::Damage::Enemy(GameMode::Survival));
         w.tick();
         assert!(w.awaiting_successor(1));
-        assert_eq!(w.players[&1].death_cause, Some(DeathCause::Combat));
-        assert!(w.players[&1].inputs.inbox.is_empty());
+        assert_eq!(
+            w.players[&1].character.death_cause,
+            Some(DeathCause::Combat)
+        );
+        assert!(w.players[&1].connection.inputs.inbox.is_empty());
         assert!(w.input(1, 2, action).is_err());
         w.input(1, 3, action).unwrap();
         w.tick();
         let p = &w.players[&1];
-        assert_eq!(p.inputs.received, 3);
-        assert_eq!(p.inputs.last_seq, 1);
-        assert!(p.inputs.inbox.is_empty());
+        assert_eq!(p.connection.inputs.received, 3);
+        assert_eq!(p.connection.inputs.last_seq, 1);
+        assert!(p.connection.inputs.inbox.is_empty());
         w.new_character(1, 1);
         assert!(!w.awaiting_successor(1));
         // A delayed pickup consumes its stream number without reaching the successor.
         w.input_for_life(1, 1, 4, action).unwrap();
-        assert_eq!(w.players[&1].inputs.received, 4);
-        assert_eq!(w.players[&1].inputs.last_seq, 1);
-        assert!(w.players[&1].inputs.inbox.is_empty());
+        assert_eq!(w.players[&1].connection.inputs.received, 4);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 1);
+        assert!(w.players[&1].connection.inputs.inbox.is_empty());
         let next = PlayerInput {
             yaw: -1.,
             ..Default::default()
         };
         w.input_for_life(1, 2, 5, next).unwrap();
         w.tick();
-        assert_eq!(w.players[&1].yaw, next.yaw);
-        assert!(w.players[&1].inputs.inbox.is_empty());
+        assert_eq!(w.players[&1].character.yaw, next.yaw);
+        assert!(w.players[&1].connection.inputs.inbox.is_empty());
         let mut acks = Vec::new();
         while let Ok(message) = rx.try_recv() {
             if let ServerMessage::World3d(world_frame) = message {
@@ -1269,22 +1263,26 @@ mod tests {
     fn fall_precedes_metabolic_damage_and_drops_at_legal_position_once() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.body.position[1] = -3.;
-        p.hp = 2;
+        p.character.body.position[1] = -3.;
+        p.character.hp = 2;
         for _ in 0..91_799 {
-            assert_eq!(p.needs.tick(true), 0);
+            assert_eq!(p.character.needs.tick(true), 0);
         }
-        let before = p.needs;
+        let before = p.character.needs;
         w.tick();
         w.tick();
         let p = &w.players[&1];
-        assert_eq!(p.death_cause, Some(DeathCause::OutOfWorld));
-        assert_eq!(p.needs, before);
-        assert!(valid_position(p.body.position));
+        assert_eq!(p.character.death_cause, Some(DeathCause::OutOfWorld));
+        assert_eq!(p.character.needs, before);
+        assert!(valid_position(p.character.body.position));
         assert_eq!(w.survival.last_id, 1);
         assert_eq!(
-            w.survival.nearby(p.body.position).next().unwrap().position,
-            p.body.position
+            w.survival
+                .nearby(p.character.body.position)
+                .next()
+                .unwrap()
+                .position,
+            p.character.body.position
         );
     }
 
@@ -1295,16 +1293,16 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let dir = tempfile::tempdir_in(root).unwrap();
         let path = dir.path().join("world.bin");
-        let old = w.players[&1].inventory.clone();
+        let old = w.players[&1].character.inventory.clone();
         w.new_character(1, 1);
-        assert_eq!(w.players[&1].inventory, old);
+        assert_eq!(w.players[&1].character.inventory, old);
         w.players
             .get_mut(&1)
             .unwrap()
             .hurt(injury::Damage::OutOfWorld);
         w.tick();
-        let death = w.players[&1].life;
-        let pos = w.players[&1].body.position;
+        let death = w.players[&1].character.life;
+        let pos = w.players[&1].character.body.position;
         w.input(
             1,
             1,
@@ -1316,8 +1314,8 @@ mod tests {
         )
         .unwrap();
         w.tick();
-        assert_eq!(w.players[&1].body.position, pos);
-        assert_eq!(w.players[&1].inputs.last_seq, 0);
+        assert_eq!(w.players[&1].character.body.position, pos);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 0);
         w.unregister_player(1);
         w.save(&path).unwrap();
         let original = std::fs::read(&path).unwrap();
@@ -1358,10 +1356,13 @@ mod tests {
         let (tx, _rx) = mpsc::channel(512);
         w.register_profile(3, [1; 16], "Alice2".into(), tx.clone())
             .unwrap();
-        assert_eq!(w.players[&3].life, death);
-        assert_eq!(w.players[&3].death_cause, Some(DeathCause::OutOfWorld));
-        assert_eq!(w.players[&3].hp, 0);
-        assert_eq!(w.players[&3].body.position, pos);
+        assert_eq!(w.players[&3].character.life, death);
+        assert_eq!(
+            w.players[&3].character.death_cause,
+            Some(DeathCause::OutOfWorld)
+        );
+        assert_eq!(w.players[&3].character.hp, 0);
+        assert_eq!(w.players[&3].character.body.position, pos);
         assert_eq!(w.survival.nearby(pos).count(), 1);
         let sites = std::mem::take(&mut w.spawn_sites);
         w.new_character(3, 1);
@@ -1370,21 +1371,21 @@ mod tests {
         w.new_character(3, 2);
         assert!(w.awaiting_successor(3));
         w.new_character(3, 1);
-        let new = w.players[&3].inventory.clone();
+        let new = w.players[&3].character.inventory.clone();
         assert_eq!(new.len(), 4);
         assert_ne!(new, old);
         w.new_character(3, 1);
-        assert_eq!(w.players[&3].inventory, new);
-        assert_eq!(w.players[&3].life.generation, 2);
-        assert_eq!(w.players[&3].hp, 100);
+        assert_eq!(w.players[&3].character.inventory, new);
+        assert_eq!(w.players[&3].character.life.generation, 2);
+        assert_eq!(w.players[&3].character.hp, 100);
         w.save(&path).unwrap();
         let mut reopened = VoxelWorld::load(&path).unwrap();
         reopened
             .register_profile(4, [1; 16], "Alice3".into(), tx)
             .unwrap();
-        assert_eq!(reopened.players[&4].inventory, new);
-        assert_eq!(reopened.players[&4].death_cause, None);
-        assert_eq!(reopened.players[&4].life.generation, 2);
+        assert_eq!(reopened.players[&4].character.inventory, new);
+        assert_eq!(reopened.players[&4].character.death_cause, None);
+        assert_eq!(reopened.players[&4].character.life.generation, 2);
         // A reused tool UUID in the manifest must invalidate the whole checkpoint.
         let mut bytes = std::fs::read(&path).unwrap();
         assert_ne!(bytes, original);

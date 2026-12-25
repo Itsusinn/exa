@@ -1,5 +1,7 @@
 use super::*;
-use exa_native_client::{Destination, Host, Scope};
+use exa_client::session::Model;
+use exa_native_client::{Destination, Flow, Frame, Host, Scope};
+use exa_protocol::CharacterLife;
 use exa_protocol::{
     community::Scores,
     frontier::{
@@ -135,7 +137,7 @@ impl World {
                 .receive_ground_page(self.connection, page)
                 .unwrap();
             assert!(self.model.ground_items().is_empty());
-            assert_eq!(cache.update(&self.frame()), Work::default());
+            assert_eq!(cache.update(&self.frame().render()), Work::default());
             assert!(!cache.published() && cache.is_empty());
         }
     }

@@ -22,7 +22,7 @@ fn powered_collision_rolls_back_motion_and_fuel_then_broken_axle_stays_put() {
     assert_eq!(hit.assembly.durability(VehicleSlot::FrontAxle), Some(0));
     assert_eq!(hit.assembly.fuel_millijoules(), worn.fuel_millijoules());
     assert_eq!(w.frontier.energy.driven_mj(), 0);
-    assert_eq!(w.players[&1].hp, 100);
+    assert_eq!(w.players[&1].character.hp, 100);
     assert!(w.take_survival_dirty());
     assert!(!w.take_survival_dirty());
     for _ in 0..3 {
@@ -75,7 +75,7 @@ fn pedestrian_and_zombie_each_block_a_legal_step_without_impact() {
             w.spawn_test_npc(3, feet);
         } else {
             peer = Some(login(&mut w, 2));
-            w.players.get_mut(&2).unwrap().body.position = feet;
+            w.players.get_mut(&2).unwrap().character.body.position = feet;
         }
         let input = PlayerInput {
             attack: true,
@@ -84,14 +84,14 @@ fn pedestrian_and_zombie_each_block_a_legal_step_without_impact() {
             ..gas()
         };
         w.items[0].position = feet;
-        let inventory = w.players[&1].inventory.clone();
+        let inventory = w.players[&1].character.inventory.clone();
         w.take_survival_dirty();
         let step = drive_once(&mut w, &mut rx, input);
         assert_eq!(step.stop, Some(Stop::Blocked(Blocked::Actor)));
         assert!(step.impact.is_none());
         assert!(!w.take_survival_dirty());
         assert_eq!(w.items[0].position, feet);
-        assert_eq!(w.players[&1].inventory, inventory);
+        assert_eq!(w.players[&1].character.inventory, inventory);
         if let Some(ref mut channel) = peer {
             assert_eq!(frame(channel).body.position[2], feet[2]);
         }
@@ -103,23 +103,23 @@ fn mismatched_seat_life_or_invalid_start_never_acknowledges_or_walks() {
     let (mut w, mut rx) = seated();
     queue(&mut w, 1, gas());
     let before = w.frontier.fleet.snapshot();
-    let seat = w.players[&1].body;
-    let life = w.players[&1].life;
+    let seat = w.players[&1].character.body;
+    let life = w.players[&1].character.life;
     w.take_survival_dirty();
     for case in 0..4 {
         w.mode = GameMode::Survival;
         let p = w.players.get_mut(&1).unwrap();
-        p.life = life;
-        p.body = seat;
+        p.character.life = life;
+        p.character.body = seat;
         match case {
-            0 => p.body.position = [28.5, 7., 32.5],
-            1 => p.life.generation += 1,
+            0 => p.character.body.position = [28.5, 7., 32.5],
+            1 => p.character.life.generation += 1,
             2 => w.mode = GameMode::Sandbox,
             _ => {
                 w.terrain.set([40, 7, 30], STONE);
             }
         }
-        let body = p.body;
+        let body = p.character.body;
         let snapshot = if case < 3 {
             let snapshot = w.rejected_step(1);
             assert!(rx.is_empty());
@@ -130,7 +130,7 @@ fn mismatched_seat_life_or_invalid_start_never_acknowledges_or_walks() {
         };
         assert_eq!(snapshot.seq, 0);
         assert_eq!(snapshot.body, body);
-        assert_eq!(w.players[&1].inputs.inbox[0], (1, gas()));
+        assert_eq!(w.players[&1].connection.inputs.inbox[0], (1, gas()));
         assert_eq!(w.frontier.fleet.snapshot(), before);
         assert!(!w.take_survival_dirty());
     }

@@ -1,7 +1,7 @@
 //! Camera-relative view model. Movement affects presentation only.
 use super::Actors;
 use crate::miniatures::{self, Model};
-use exa_native_client::{controller::Gesture, Frame};
+use exa_native_client::{controller::Gesture, render};
 use glam::{vec3, EulerRot, Mat4, Quat, Vec3};
 
 #[cfg(any(test, feature = "gpu"))]
@@ -29,22 +29,14 @@ pub(crate) struct Hand {
 impl Hand {
     pub(super) fn step(
         &mut self,
-        frame: &Frame<'_>,
+        hand: &render::Hand<'_>,
+        position: [f32; 3],
         dt: f32,
         detailed: bool,
         gesture: Option<Gesture>,
     ) {
-        let world = frame.world;
-        let inv = &world.inventory;
-        let slot = usize::from(inv.selected);
-        let model = inv
-            .slots
-            .get(slot)
-            .filter(|_| slot < 9)
-            .and_then(Option::as_ref)
-            .filter(|row| row.quantity > 0)
-            .and_then(|row| miniatures::held(&row.item_id, true));
-        let current = Vec3::from(frame.render_position);
+        let model = hand.item.and_then(|item| miniatures::held(item, true));
+        let current = Vec3::from(position);
         let travel = self
             .previous
             .replace(current)
@@ -59,9 +51,9 @@ impl Hand {
         self.motion.step(
             dt,
             travel.unwrap_or_default(),
-            world.body.grounded,
-            world.flying,
-            gesture.filter(|_| travel.is_some() && !frame.demo),
+            hand.grounded,
+            hand.flying,
+            gesture.filter(|_| travel.is_some() && hand.gestures),
             detailed,
         );
         self.joints = self.motion.joints(detailed);

@@ -16,7 +16,7 @@ fn login(w: &mut VoxelWorld, id: u32) -> Peer {
 }
 
 fn put(w: &mut VoxelWorld, id: u32, position: [f32; 3]) {
-    w.players.get_mut(&id).unwrap().body = Body {
+    w.players.get_mut(&id).unwrap().character.body = Body {
         position,
         grounded: true,
         ..Default::default()
@@ -33,14 +33,15 @@ fn actors(w: &VoxelWorld, viewer: u32) -> Vec<Actor3d> {
         .map(|(&id, p)| Actor3d {
             id,
             kind: 0,
-            position: p.body.position,
-            yaw: p.yaw,
-            hp: p.hp,
+            position: p.character.body.position,
+            yaw: p.character.yaw,
+            hp: p.character.hp,
             max_hp: 100,
         })
         .collect();
     players.sort_by_key(|a| a.id);
-    w.npcs.actors(w.players[&viewer].body.position, &players)
+    w.npcs
+        .actors(w.players[&viewer].character.body.position, &players)
 }
 
 fn roundtrip(w: &VoxelWorld, viewer: u32, frame: &[Actor3d]) -> PublicScene {
@@ -48,7 +49,7 @@ fn roundtrip(w: &VoxelWorld, viewer: u32, frame: &[Actor3d]) -> PublicScene {
     let bytes = rmp_serde::to_vec(&scene).unwrap();
     let decoded: PublicScene = rmp_serde::from_slice(&bytes).unwrap();
     decoded
-        .validate_for(w.players[&viewer].body.position, frame)
+        .validate_for(w.players[&viewer].character.body.position, frame)
         .unwrap();
     assert_eq!(decoded, scene);
     decoded
@@ -73,7 +74,7 @@ fn tick_scene(w: &mut VoxelWorld, rx: &mut Peer) -> PublicScene {
         }
     }
     let frame = snapshot.unwrap();
-    assert_eq!(frame.body.position, w.players[&1].body.position);
+    assert_eq!(frame.body.position, w.players[&1].character.body.position);
     assert_eq!(frame.actors, actors(w, 1));
     roundtrip(w, 1, &frame.actors)
 }
@@ -91,13 +92,13 @@ fn survival_requires_the_current_profile_and_roster_even_without_cars() {
     assert!(w.frontier.roster.is_none());
     w.frontier.roster = roster;
     let p = w.players.get_mut(&1).unwrap();
-    let uuid = p.uuid.take();
+    let uuid = p.profile.uuid.take();
     assert!(w.public_scene(1, &frame).is_err());
     let p = w.players.get_mut(&1).unwrap();
-    p.uuid = uuid;
-    p.life.generation += 1;
+    p.profile.uuid = uuid;
+    p.character.life.generation += 1;
     assert!(w.public_scene(1, &frame).is_err());
-    w.players.get_mut(&1).unwrap().life.generation -= 1;
+    w.players.get_mut(&1).unwrap().character.life.generation -= 1;
     assert_eq!(scene(&w, 1), PublicScene::default());
 }
 

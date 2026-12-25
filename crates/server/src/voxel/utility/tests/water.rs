@@ -29,10 +29,10 @@ fn exact_residual_drain_accounts_for_gravity_and_never_grants_drinks() {
     w.next_equipment_id = 3;
     remove(&mut w);
     assert!(
-        w.players[&1].container_error.contains("物料"),
+        w.players[&1].actions.container_error.contains("物料"),
         "Missing material warning on drain"
     );
-    let before = w.players[&1].inventory.clone();
+    let before = w.players[&1].character.inventory.clone();
     let tank = &w.terrain.equipment[&1];
     let moles = tank.contents[0].moles;
     let joules = crate::process::stored_energy_j(tank);
@@ -41,7 +41,7 @@ fn exact_residual_drain_accounts_for_gravity_and_never_grants_drinks() {
     assert_eq!(w.industry_ledger.drained_moles, moles);
     assert_eq!(w.industry_ledger.drained_energy_j, joules);
     assert_eq!(w.industry_ledger.utility, UtilityLedger::default());
-    assert_eq!(w.players[&1].inventory, before);
+    assert_eq!(w.players[&1].character.inventory, before);
     assert_eq!(w.terrain.equipment[&2], neighbor);
     assert!(w.terrain.equipment[&1].is_empty());
     assert_eq!(w.terrain.equipment[&1].internal_energy_j, 0.);

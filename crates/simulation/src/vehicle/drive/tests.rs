@@ -1,9 +1,9 @@
 use super::*;
 use crate::grid::Grid;
-use exa_model::vehicle::{
-    AssemblyFields, ServiceContext, VehicleSlot::*, FUEL_CAPACITY_MILLIJOULES,
+use exa_model::{
+    block::{AIR, GRAVEL},
+    vehicle::{AssemblyFields, ServiceContext, VehicleSlot::*, FUEL_CAPACITY_MILLIJOULES},
 };
-use exa_protocol::{AIR, GRAVEL};
 
 mod obstacles;
 

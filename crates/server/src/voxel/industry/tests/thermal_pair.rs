@@ -39,12 +39,12 @@ fn prepare(dir: &Path) -> Result<()> {
     w.next_equipment_id = 2;
     for (id, z) in [(1, 13.5), (2, 19.5)] {
         let p = w.players.get_mut(&id).unwrap();
-        p.body.position = [0., 81., z];
-        p.yaw = if id == 1 { std::f32::consts::PI } else { 0. };
-        p.pitch = -0.35;
+        p.character.body.position = [0., 81., z];
+        p.character.yaw = if id == 1 { std::f32::consts::PI } else { 0. };
+        p.character.pitch = -0.35;
         let p = &w.players[&id];
         ensure!(w
-            .equipment_target(id, p, p.yaw, p.pitch)
+            .equipment_target(id, p, p.character.yaw, p.character.pitch)
             .is_some_and(|hit| hit.equipment == Some(1)));
     }
     w.save(&dir.join("world.bin"))?;

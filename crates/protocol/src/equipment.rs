@@ -267,22 +267,6 @@ impl AssemblyReport {
     }
 }
 
-/// A validated interface of an existing device. New route cells exclude anchors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PipeAnchor {
-    pub id: u64,
-    pub revision: u64,
-    pub port: u8,
-}
-impl PipeAnchor {
-    pub fn valid(self) -> bool {
-        self.id > 0
-            && self.id <= i64::MAX as u64
-            && self.revision <= i64::MAX as u64
-            && self.port < 5
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PipeRouteStage {
     Started,

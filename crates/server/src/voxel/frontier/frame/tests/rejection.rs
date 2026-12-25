@@ -87,9 +87,9 @@ fn mismatches_reject_the_entire_pair_without_changing_authority() {
     }
     w.tick = tick;
     let p = w.players.get_mut(&1).unwrap();
-    let uuid = p.uuid.replace([9; 16]);
+    let uuid = p.profile.uuid.replace([9; 16]);
     assert!(w.frontier_frame(1, &original).is_err());
-    w.players.get_mut(&1).unwrap().uuid = uuid;
+    w.players.get_mut(&1).unwrap().profile.uuid = uuid;
     assert_eq!(roundtrip(&mut w, 1, &original), frame);
     assert!(peer.is_empty());
 }
@@ -111,10 +111,10 @@ fn anonymous_survival_registration_cannot_publish_a_frame() {
 
 fn assert_same_recipient(w: &VoxelWorld, snapshot: &Snapshot3d) {
     let p = &w.players[&1];
-    assert_eq!(p.uuid, Some([1; 16]));
-    assert_eq!(p.body, snapshot.body);
-    assert_eq!(p.hp, snapshot.hp);
-    assert_eq!(p.inventory, snapshot.inventory);
+    assert_eq!(p.profile.uuid, Some([1; 16]));
+    assert_eq!(p.character.body, snapshot.body);
+    assert_eq!(p.character.hp, snapshot.hp);
+    assert_eq!(p.character.inventory, snapshot.inventory);
     assert_eq!(w.survival_view_for(1, p), snapshot.survival);
 }
 

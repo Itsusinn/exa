@@ -363,8 +363,8 @@ impl VoxelWorld {
             guest_items: self
                 .players
                 .values()
-                .filter(|p| p.uuid.is_none())
-                .flat_map(|p| p.inventory.slots.iter().flatten().cloned())
+                .filter(|p| p.profile.uuid.is_none())
+                .flat_map(|p| p.character.inventory.slots.iter().flatten().cloned())
                 .collect(),
             mode: self.mode,
             clock: self.clock,
@@ -883,9 +883,9 @@ mod tests {
         let (tx, _rx) = mpsc::channel(128);
         w.register_profile(1, [1; 16], "One".into(), tx.clone())
             .unwrap();
-        w.players.get_mut(&1).unwrap().inventory.slots[1..].fill(None);
+        w.players.get_mut(&1).unwrap().character.inventory.slots[1..].fill(None);
         w.tick();
-        let old = w.players[&1].inventory.clone();
+        let old = w.players[&1].character.inventory.clone();
         w.save(&path).unwrap();
         let save: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         v7_fixture(&path, &save);
@@ -897,8 +897,8 @@ mod tests {
         loaded
             .register_profile(2, [1; 16], "Two".into(), tx)
             .unwrap();
-        assert_eq!(loaded.players[&2].inventory, old);
-        assert_eq!(loaded.players[&2].life, CharacterLife::default());
+        assert_eq!(loaded.players[&2].character.inventory, old);
+        assert_eq!(loaded.players[&2].character.life, CharacterLife::default());
         loaded.save(&path).unwrap();
         generation(&path);
         VoxelWorld::load(&path).unwrap();
@@ -914,7 +914,7 @@ mod tests {
             .register_profile(1, [7; 16], "Alice".into(), tx.clone())
             .unwrap();
         world.pickup_item(1, 0);
-        let original = world.players[&1].inventory.slots.clone();
+        let original = world.players[&1].character.inventory.slots.clone();
         world.save(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         v7_fixture(&path, &saved);
@@ -926,12 +926,12 @@ mod tests {
         migrated
             .register_profile(1, [7; 16], "Alice".into(), tx.clone())
             .unwrap();
-        assert_eq!(migrated.players[&1].inventory.slots, original);
+        assert_eq!(migrated.players[&1].character.inventory.slots, original);
         migrated
             .register_profile(2, [8; 16], "Bob".into(), tx)
             .unwrap();
         assert_eq!(
-            migrated.players[&2].inventory.slots[0]
+            migrated.players[&2].character.inventory.slots[0]
                 .as_ref()
                 .unwrap()
                 .item_id,
@@ -954,8 +954,14 @@ mod tests {
         w.register_profile(1, [8; 16], "offline".into(), tx.clone())
             .unwrap();
         // v16 predated starter tools and provisions.
-        w.players.get_mut(&1).unwrap().inventory.slots.fill(None);
-        w.players.get_mut(&1).unwrap().inventory.slots[35] = Some(InventoryEntry {
+        w.players
+            .get_mut(&1)
+            .unwrap()
+            .character
+            .inventory
+            .slots
+            .fill(None);
+        w.players.get_mut(&1).unwrap().character.inventory.slots[35] = Some(InventoryEntry {
             instance: None,
             item_id: "管道".into(),
             quantity: 7,
@@ -998,7 +1004,9 @@ mod tests {
         reloaded
             .register_profile(2, [8; 16], "renamed".into(), tx)
             .unwrap();
-        let pipe = reloaded.players[&2].inventory.slots[35].as_ref().unwrap();
+        let pipe = reloaded.players[&2].character.inventory.slots[35]
+            .as_ref()
+            .unwrap();
         assert_eq!((pipe.item_id.as_str(), pipe.quantity), (PIPE_ITEM, 7));
     }
 
@@ -1014,7 +1022,7 @@ mod tests {
             item_id: "exa:bed".into(),
             quantity: ITEM_STACK_LIMIT,
         };
-        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(unknown.clone());
+        w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(unknown.clone());
         w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![unknown.clone()];
         w.items[0].item_id = unknown.item_id.clone();
         w.save(&path).unwrap();

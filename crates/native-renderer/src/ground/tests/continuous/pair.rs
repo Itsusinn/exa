@@ -90,7 +90,7 @@ impl Client {
                     && matches!(f.flow, Flow::Entering | Flow::World),
                 "Multiplayer login failed"
             );
-            let work = self.ground.update(&f);
+            let work = self.ground.update(&f.render());
             let published = f.world.ground_items().len();
             ensure!(published == 0 || published == MAX_ITEMS - count);
             if self.ground.published() {
@@ -127,7 +127,7 @@ impl Client {
                 && f.frontier_source == self.source
                 && !f.local_running
                 && f.world.inventory == self.bag
-                && self.ground.update(&f) == Work::default()
+                && self.ground.update(&f.render()) == Work::default()
         );
         let w = f.world;
         if w.actors.iter().filter(|a| a.kind == 0).count() != 2
@@ -143,9 +143,12 @@ impl Client {
             "Outside pickup range"
         );
         if count == 0 {
-            ensure!(self.ground.candidates(&f).is_none());
+            ensure!(self.ground.candidates(&f.render()).is_none());
         } else {
-            ensure!(self.ground.candidates(&f).is_some_and(|v| v.is_empty()));
+            ensure!(self
+                .ground
+                .candidates(&f.render())
+                .is_some_and(|v| v.is_empty()));
         }
         Ok(true)
     }
@@ -162,7 +165,7 @@ impl Client {
         let taken = LIMIT - 1;
         let candidates = self
             .ground
-            .candidates(&self.game.frame())
+            .candidates(&self.game.frame().render())
             .context("Missing final candidates")?;
         let [last] = candidates.as_slice() else {
             anyhow::bail!("Expected exactly one nearby item")
@@ -226,7 +229,7 @@ impl Client {
         }
         let rev = self.ground.revision();
         let now = Instant::now();
-        let work = self.ground.update(&f);
+        let work = self.ground.update(&f.render());
         let changes = self.ground.changes_since(Some(rev));
         let elapsed = now.elapsed();
         ensure!(!changes.replace_remains && self.ground.len() == MAX_ITEMS - after);

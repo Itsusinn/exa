@@ -33,9 +33,9 @@ fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     let (tx, rx) = mpsc::channel(1024);
     w.register_profile(1, [7; 16], "Walker".into(), tx).unwrap();
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = FEET;
-    p.inventory.slots.fill(None);
-    p.inventory.selected = 0;
+    p.character.body.position = FEET;
+    p.character.inventory.slots.fill(None);
+    p.character.inventory.selected = 0;
     w.survival_dirty = false;
     w.tick = 100;
     (w, rx)
@@ -45,7 +45,7 @@ fn park(w: &mut VoxelWorld, position: Point, yaw: f32) -> VehicleId {
     let pose = VehiclePose::new(position, yaw).unwrap();
     w.frontier
         .fleet
-        .create(pose, &w.terrain, &[w.players[&1].body.position])
+        .create(pose, &w.terrain, &[w.players[&1].character.body.position])
         .unwrap()
 }
 
@@ -173,7 +173,7 @@ fn death_missing_roster_and_missing_player_do_not_authorize_actions() {
         attack: true,
         ..pick()
     };
-    let inventory = w.players[&1].inventory.clone();
+    let inventory = w.players[&1].character.inventory.clone();
     let items = w.items.clone();
     let roster = w.frontier.roster.take().unwrap();
     let check = |w: &mut VoxelWorld| {
@@ -181,8 +181,8 @@ fn death_missing_roster_and_missing_player_do_not_authorize_actions() {
         assert!(!w.collect_remains(1));
         w.action(1, input);
         let p = &w.players[&1];
-        assert_eq!((p.attack_tick, p.pending_sounds()), (0, 0));
-        assert_eq!(p.inventory, inventory);
+        assert_eq!((p.actions.attack_tick, p.pending_sounds()), (0, 0));
+        assert_eq!(p.character.inventory, inventory);
         assert_eq!(w.items, items);
         assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
         assert!(!w.survival_dirty);
@@ -190,12 +190,12 @@ fn death_missing_roster_and_missing_player_do_not_authorize_actions() {
     };
     check(&mut w);
     w.frontier.roster = Some(roster);
-    w.players.get_mut(&1).unwrap().hp = 0;
+    w.players.get_mut(&1).unwrap().character.hp = 0;
     check(&mut w);
-    w.players.get_mut(&1).unwrap().life.died_at = Some(w.clock);
+    w.players.get_mut(&1).unwrap().character.life.died_at = Some(w.clock);
     check(&mut w);
-    w.players.get_mut(&1).unwrap().life.died_at = None;
-    w.players.get_mut(&1).unwrap().hp = 100;
+    w.players.get_mut(&1).unwrap().character.life.died_at = None;
+    w.players.get_mut(&1).unwrap().character.hp = 100;
     w.action(17, input);
     assert!(!w.collect_remains(17));
     assert!(markers(&w)[0].reachable);
@@ -205,8 +205,8 @@ fn death_missing_roster_and_missing_player_do_not_authorize_actions() {
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
     let mut worn = tool();
     worn.instance.as_mut().unwrap().durability = 1;
-    assert_eq!(w.players[&1].inventory.slots[0], Some(worn));
-    assert_eq!(w.players[&1].inventory.revision, 2);
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(worn));
+    assert_eq!(w.players[&1].character.inventory.revision, 2);
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn own_driver_cannot_swing_or_take_either_drop_until_on_foot() {
     let (mut w, _rx) = world();
     let id = board(&mut w, 1);
     let seat = w.frontier.fleet.get(id).unwrap().state.pose.driver_feet();
-    w.players.get_mut(&1).unwrap().body.position = seat;
+    w.players.get_mut(&1).unwrap().character.body.position = seat;
     let at = [-0.5, 15., -2.4];
     let enemy = zombie(&mut w, 9, at);
     bag(&mut w, at, stone(2));
@@ -226,14 +226,14 @@ fn own_driver_cannot_swing_or_take_either_drop_until_on_foot() {
     w.action(1, input);
     assert!(!markers(&w)[0].reachable);
     assert!(!w.collect_remains(1));
-    assert_eq!(w.players[&1].attack_tick, 0);
+    assert_eq!(w.players[&1].actions.attack_tick, 0);
     assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
-    assert_eq!(w.players[&1].inventory.revision, 0);
+    assert_eq!(w.players[&1].character.inventory.revision, 0);
     assert!(!w.survival_dirty);
     assert_eq!(w.items.len(), 1);
     // Also isolate the membership gate without relying on a ray starting
     // inside the chassis. Artificially move the body before releasing the seat.
-    w.players.get_mut(&1).unwrap().body.position = [-0.5, 15., -3.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 15., -3.5];
     let retry = PlayerInput {
         pickup: true,
         ..swing(std::f32::consts::PI)
@@ -241,14 +241,14 @@ fn own_driver_cannot_swing_or_take_either_drop_until_on_foot() {
     w.action(1, retry);
     assert!(!markers(&w)[0].reachable);
     assert!(!w.collect_remains(1));
-    assert_eq!(w.players[&1].inventory.revision, 0);
-    assert_eq!(w.players[&1].attack_tick, 0);
+    assert_eq!(w.players[&1].character.inventory.revision, 0);
+    assert_eq!(w.players[&1].actions.attack_tick, 0);
     change(&mut w, id, Change::Leave(1));
     assert!(markers(&w)[0].reachable);
     w.action(1, retry);
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
-    assert_eq!(w.players[&1].inventory.slots[0], Some(stone(2)));
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(2)));
     w.action(1, pick());
-    assert_eq!(w.players[&1].inventory.slots[1], Some(tool()));
+    assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
     assert!(w.items.is_empty());
 }

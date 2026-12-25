@@ -50,10 +50,10 @@ fn bad_envelopes_closed_connections_and_unidentified_users_do_not_consume_ids() 
             ..close
         },
     );
-    assert!(w.players[&2].garage.reply.is_none());
+    assert!(w.players[&2].actions.garage.reply.is_none());
     drop(rx);
     w.vehicle_command(1, close);
-    assert_eq!(w.players[&1].garage.reply, old);
+    assert_eq!(w.players[&1].actions.garage.reply, old);
     assert!(w.vehicle_result(1).is_none());
     assert!(w.vehicle_cargo(1).is_none());
 }
@@ -69,13 +69,13 @@ fn cooldown_container_and_close_without_gaze() {
     let too_early = operation(&w, 1, seat);
     w.vehicle_command(1, too_early);
     assert!(!w.vehicle_result(1).unwrap().success);
-    w.players.get_mut(&1).unwrap().open_container = Some([26, 7, 30]);
+    w.players.get_mut(&1).unwrap().actions.open_container = Some([26, 7, 30]);
     operate(&mut w, 1, seat, false);
     let mut close = request(&w, 1, VehicleAction::Close);
     close.pitch = 1.5;
     run(&mut w, close, true);
     assert!(w.vehicle_cargo(1).is_none());
-    w.players.get_mut(&1).unwrap().open_container = None;
+    w.players.get_mut(&1).unwrap().actions.open_container = None;
     operate(&mut w, 1, seat, false);
     inspect(&mut w, 1, true);
     operate(&mut w, 1, seat, true);
@@ -92,12 +92,12 @@ fn death_successor_and_relogin_start_without_selection_or_receipt() {
         .hurt(injury::Damage::OutOfWorld);
     w.end_life(1);
     w.vehicle_command(1, old);
-    assert!(w.players[&1].garage.reply.is_none());
-    assert!(w.players[&1].garage.selected.is_none());
+    assert!(w.players[&1].actions.garage.reply.is_none());
+    assert!(w.players[&1].actions.garage.selected.is_none());
     w.new_character(1, 1);
-    assert_eq!(w.players[&1].life.generation, 2);
-    w.players.get_mut(&1).unwrap().body.position = FEET;
-    w.players.get_mut(&1).unwrap().pitch = -0.4;
+    assert_eq!(w.players[&1].character.life.generation, 2);
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
+    w.players.get_mut(&1).unwrap().character.pitch = -0.4;
     w.vehicle_command(1, old);
     assert!(w.vehicle_result(1).is_none());
     assert!(w.vehicle_cargo(1).is_none());
@@ -121,7 +121,7 @@ fn v29_shutdown_restart_then_transfer_and_save_again() {
     let _b = login(&mut w, 2, B);
     assemble(&mut w);
     operate(&mut w, 1, LoadFuel { source: 15 }, true);
-    let tool = w.players[&1].inventory.slots[0].clone().unwrap();
+    let tool = w.players[&1].character.inventory.slots[0].clone().unwrap();
     let uuid = tool.instance.unwrap().uuid;
     operate(
         &mut w,
@@ -161,8 +161,11 @@ fn v29_shutdown_restart_then_transfer_and_save_again() {
     let _reader = login(&mut w, 2, B);
     assert!(w.vehicle_result(1).is_none());
     assert!(w.vehicle_cargo(1).is_none());
-    assert!(w.players[&1].inventory.slots[0].is_none());
-    assert_eq!(w.players[&1].inventory.slots[2], Some(stack(WATER_ID, 1)));
+    assert!(w.players[&1].character.inventory.slots[0].is_none());
+    assert_eq!(
+        w.players[&1].character.inventory.slots[2],
+        Some(stack(WATER_ID, 1))
+    );
     let withdraw = Withdraw {
         cargo_slot: 8,
         target: Some(20),
@@ -175,12 +178,15 @@ fn v29_shutdown_restart_then_transfer_and_save_again() {
     assert_eq!(slots[0], Some(stack(WATER_ID, 1)));
     let req = operate(&mut w, 2, withdraw, true);
     w.vehicle_command(2, req);
-    assert_eq!(w.players[&2].inventory.slots[20].as_ref(), Some(&tool));
+    assert_eq!(
+        w.players[&2].character.inventory.slots[20].as_ref(),
+        Some(&tool)
+    );
     w.save(&path).unwrap();
     drop(w);
     let mut w = VoxelWorld::load(&path).unwrap();
     let _again = login(&mut w, 2, B);
-    assert_eq!(w.players[&2].inventory.slots[20], Some(tool));
+    assert_eq!(w.players[&2].character.inventory.slots[20], Some(tool));
     assert!(vehicle(&w).cargo[8].is_none());
     assert!(w.frontier.fleet.tool_owner(&uuid).is_none());
     assert!(w.restored_instances.contains(&uuid));

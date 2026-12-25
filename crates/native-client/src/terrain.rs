@@ -2,7 +2,7 @@
 //! Upload callbacks synchronously acknowledge only drawable resources. Return false on delay, cancellation or device error.
 //! Retain no borrows or stale callbacks. Submission does not imply GPU completion.
 use exa_client::{
-    mesh::Mesh,
+    mesh::{Mesh, TerrainMesh},
     presentation::near::{Near, Output, SolidFaces},
     session::{Model, Session},
 };
@@ -33,7 +33,7 @@ pub enum Geometry {
     /// Update vegetation only on resident tickets while preserving solids and water.
     Anchors(Groups),
     Far {
-        mesh: Mesh,
+        mesh: TerrainMesh,
         effective_stride: u16,
     },
 }
@@ -60,7 +60,7 @@ impl Geometry {
     pub fn vertices(&self) -> usize {
         match self {
             Self::Near { solid, water, .. } => solid.faces.len() * 6 + water.vertices.len(),
-            Self::Far { mesh, .. } => mesh.vertices.len(),
+            Self::Far { mesh, .. } => mesh.vertex_count(),
             Self::Anchors(_) => 0,
         }
     }
@@ -408,7 +408,7 @@ impl Terrain {
                 mesh_revision: k.mesh_revision,
             },
         };
-        match self.display.stage(ticket, result.mesh.vertices.len()) {
+        match self.display.stage(ticket, result.mesh.vertex_count()) {
             Ok(()) => {
                 self.staged.insert(
                     ticket,

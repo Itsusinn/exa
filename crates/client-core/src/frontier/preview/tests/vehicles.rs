@@ -22,7 +22,11 @@ fn exact_key_matches_shared_inspect_and_operator_is_restored_for_check() {
             vehicles: &[],
         };
         assert_eq!(
-            near.resolve_vehicle(feet, &request, Some((v.target, pose))),
+            near.resolve_vehicle(
+                feet,
+                &request.interaction().unwrap(),
+                Some((v.target, pose))
+            ),
             Ok(Intent::Inspect(v.target))
         );
         let complete = Neighborhood {

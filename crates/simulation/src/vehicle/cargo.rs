@@ -1,9 +1,10 @@
 //! Exact transfers between a player and one vehicle slot. Only the request
 //! comes from controls. Recompute against live facts inside the world commit.
 use crate::inventory::insert_target;
-use exa_model::vehicle::{VehicleAssembly, CARGO_SLOTS};
-use exa_protocol::{
-    InventoryEntry, ItemRegistry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS, ITEM_STACK_LIMIT,
+use exa_model::{
+    item::{ItemRegistry, ITEM_STACK_LIMIT},
+    vehicle::{VehicleAssembly, CARGO_SLOTS},
+    InventoryEntry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS,
 };
 use std::collections::BTreeSet;
 

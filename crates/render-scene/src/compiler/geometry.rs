@@ -1,5 +1,5 @@
 use anyhow::{ensure, Result};
-use exa_client::mesh::{Mesh, Vertex};
+use exa_client::mesh::{TerrainMesh, Vertex};
 use exa_render_capture::gallery::Gallery;
 use exa_render_scene::*;
 use std::{collections::BTreeMap, time::Instant};
@@ -11,9 +11,6 @@ pub struct Encoding {
     encoded_bytes: usize,
     new_bytes: usize,
 }
-
-// Fixed R6 terrain_finish palette. A2's distant mesher only exposes tint and pattern.
-const WATER: [f32; 3] = [0.29, 0.49, 0.58];
 
 #[derive(Default)]
 pub struct Geometry {
@@ -37,16 +34,13 @@ fn linear(c: f32) -> f32 {
     }
 }
 impl Geometry {
-    pub fn terrain(&mut self, mesh: Mesh, cost: &mut Encoding) -> Result<Vec<usize>> {
-        let (quads, tail) = mesh.vertices.as_chunks::<6>();
-        ensure!(tail.is_empty(), "partial terrain face");
+    pub fn terrain(&mut self, mesh: TerrainMesh, cost: &mut Encoding) -> Result<Vec<usize>> {
         let mut ids = Vec::new();
-        for water in [false, true] {
+        for (water, surface) in [(false, mesh.solid), (true, mesh.water)] {
+            let (quads, tail) = surface.vertices.as_chunks::<6>();
+            ensure!(tail.is_empty(), "partial terrain face");
             let mut corners = Vec::<&Vertex>::new();
             for q in quads {
-                if (q[0].color == WATER && q[0].pattern == 0) != water {
-                    continue;
-                }
                 // CPU triangles 021,032 share corners 0 and 2. Keep original attributes.
                 corners.extend([&q[0], &q[2], &q[1], &q[4]]);
             }
@@ -154,18 +148,21 @@ mod tests {
     fn terrain_corners_water_and_dedup() -> Result<()> {
         let mut g = Geometry::default();
         for pass in 0..2 {
-            let mut mesh = Mesh::default();
-            mesh.block_face([0.; 3], [1.; 3], 3, WATER, 0);
-            mesh.block_face([0.; 3], [1.; 3], 0, [0.5; 3], 2);
+            let mut mesh = TerrainMesh::default();
+            // Even identical, recolored surfaces need separate materials and cache keys.
+            for surface in [&mut mesh.solid, &mut mesh.water] {
+                surface.block_face([0.; 3], [1.; 3], 3, [0.5; 3], 2);
+            }
             let mut cost = Encoding::default();
             assert_eq!(g.terrain(mesh, &mut cost)?, [0, 1]);
             assert_eq!(cost.encoded_bytes, 8 * 62);
             assert_eq!(cost.new_bytes, if pass == 0 { 8 * 62 } else { 0 });
         }
         assert_eq!(g.surfaces.len(), 2);
+        assert!(matches!(g.surfaces[0].material, Material::Solid));
         assert!(matches!(g.surfaces[1].material, Material::Water));
         let mut cost = Encoding::default();
-        assert!(g.terrain(Mesh::default(), &mut cost)?.is_empty());
+        assert!(g.terrain(TerrainMesh::default(), &mut cost)?.is_empty());
         assert_eq!(cost.encoded_bytes, 0);
         Ok(())
     }

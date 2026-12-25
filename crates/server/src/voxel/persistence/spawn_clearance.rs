@@ -30,7 +30,10 @@ fn reject(w: &mut VoxelWorld, id: u32, uuid: [u8; 16]) {
     let count = w.player_count();
     match login(w, id, uuid) {
         Err(err) => assert_eq!(err.to_string(), "no unoccupied spawn position"),
-        Ok(_) => panic!("unexpected login at {:?}", w.players[&id].body.position),
+        Ok(_) => panic!(
+            "unexpected login at {:?}",
+            w.players[&id].character.body.position
+        ),
     }
     assert_eq!(w.player_count(), count);
     assert!(!w.players.contains_key(&id));
@@ -49,10 +52,10 @@ fn saved_body_and_fresh_spawn_skip_a_jumping_player() {
         let mut w = world(mode);
         let _owner = login(&mut w, 1, A).unwrap();
         let _peer = login(&mut w, 2, B).unwrap();
-        assert_eq!(w.players[&1].body.position, HOME);
-        let bag = w.players[&1].inventory.clone();
+        assert_eq!(w.players[&1].character.body.position, HOME);
+        let bag = w.players[&1].character.inventory.clone();
         w.unregister_player(1);
-        let body = &mut w.players.get_mut(&2).unwrap().body;
+        let body = &mut w.players.get_mut(&2).unwrap().character.body;
         body.position = ABOVE;
         body.grounded = false;
         body.velocity[1] = 1.;
@@ -60,13 +63,13 @@ fn saved_body_and_fresh_spawn_skip_a_jumping_player() {
         let peer = w.players[&2].saved_data(B).unwrap();
         let _back = login(&mut w, 3, A).unwrap();
         assert_eq!(
-            w.players[&3].body.position, OTHER,
+            w.players[&3].character.body.position, OTHER,
             "{mode:?} rejoined inside jumper"
         );
-        assert_eq!(w.players[&3].inventory, bag);
+        assert_eq!(w.players[&3].character.inventory, bag);
         w.unregister_player(3);
         let _fresh = login(&mut w, 4, [9; 16]).unwrap();
-        assert_eq!(w.players[&4].body.position, OTHER);
+        assert_eq!(w.players[&4].character.body.position, OTHER);
         assert_eq!(w.players[&2].saved_data(B).unwrap(), peer);
         assert_eq!(w.spawn_position(4), Some(OTHER));
     }
@@ -77,7 +80,7 @@ fn sleeping_zombie_across_column_blocks_saved_body_from_either_side() {
     for (saved, blocker) in [(HOME, [28.5, 8.2, 31.96]), (ABOVE, [28.5, 7., 31.96])] {
         let mut w = world(GameMode::Survival);
         let _owner = login(&mut w, 1, A).unwrap();
-        let body = &mut w.players.get_mut(&1).unwrap().body;
+        let body = &mut w.players.get_mut(&1).unwrap().character.body;
         body.position = saved;
         body.grounded = false;
         body.velocity = [0., -2., 0.];
@@ -93,11 +96,11 @@ fn sleeping_zombie_across_column_blocks_saved_body_from_either_side() {
         let _back = login(&mut w, 2, A).unwrap();
         let p = &w.players[&2];
         assert_eq!(
-            p.body.position, OTHER,
+            p.character.body.position, OTHER,
             "saved {saved:?}, zombie {blocker:?}"
         );
-        assert!(p.body.grounded);
-        assert_eq!(p.body.velocity, [0.; 3]);
+        assert!(p.character.body.grounded);
+        assert_eq!(p.character.body.velocity, [0.; 3]);
         // One nearby zombie for the saved position and the first spawn.
         assert_eq!(w.npcs.visits() - visits, 2);
         assert_eq!(w.npcs.npc(local).body.position, blocker);
@@ -111,15 +114,15 @@ fn no_site_rejects_without_consuming_identity_then_restores_airborne_profile() {
     let _owner = login(&mut w, 1, A).unwrap();
     let _peer = login(&mut w, 2, B).unwrap();
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = ABOVE;
-    p.body.grounded = false;
-    p.body.velocity = [0., -2., 0.];
-    p.inventory.selected = 8;
-    p.hp = 73;
+    p.character.body.position = ABOVE;
+    p.character.body.grounded = false;
+    p.character.body.velocity = [0., -2., 0.];
+    p.character.inventory.selected = 8;
+    p.character.hp = 73;
     let saved = p.saved_data(A).unwrap();
     assert!(!saved.inventory.is_empty());
     w.unregister_player(1);
-    w.players.get_mut(&2).unwrap().body.position = HOME;
+    w.players.get_mut(&2).unwrap().character.body.position = HOME;
     w.spawn_sites = vec![OTHER];
     let other = w.spawn_test_npc(3, [OTHER[0], OTHER[1] + 1.2, OTHER[2]]);
     assert_vertical_overlap(HOME, ABOVE);
@@ -131,7 +134,7 @@ fn no_site_rejects_without_consuming_identity_then_restores_airborne_profile() {
     assert_eq!(w.players[&5].saved_data(A).unwrap(), saved);
     w.npcs.despawn(other);
     let _fresh = login(&mut w, 6, [9; 16]).unwrap();
-    assert_eq!(w.players[&6].body.position, OTHER);
+    assert_eq!(w.players[&6].character.body.position, OTHER);
 }
 
 #[test]
@@ -153,7 +156,10 @@ fn strict_spacing_and_face_contact_are_independent_constraints() {
         let obstacle = [HOME[0] + dx, HOME[1] + dy, HOME[2]];
         let handle = w.spawn_test_npc(4, obstacle);
         let _fresh = login(&mut w, 1, [10 + i as u8; 16]).unwrap();
-        assert_eq!(w.players[&1].body.position, expected, "{obstacle:?}");
+        assert_eq!(
+            w.players[&1].character.body.position, expected,
+            "{obstacle:?}"
+        );
         w.unregister_player(1);
         w.npcs.despawn(handle);
     }
@@ -163,7 +169,7 @@ fn strict_spacing_and_face_contact_are_independent_constraints() {
 fn walker_at_one_metre_still_blocks_but_inactive_bodies_do_not() {
     let mut w = world(GameMode::Sandbox);
     let _peer = login(&mut w, 1, B).unwrap();
-    w.players.get_mut(&1).unwrap().body.position[0] += 1.;
+    w.players.get_mut(&1).unwrap().character.body.position[0] += 1.;
     w.spawn_sites = vec![HOME];
     reject(&mut w, 2, A);
     w.players
@@ -173,7 +179,7 @@ fn walker_at_one_metre_still_blocks_but_inactive_bodies_do_not() {
     let dead = w.spawn_test_npc(5, HOME);
     w.npcs.update(dead, |npc| npc.actor.hp = 0);
     let _fresh = login(&mut w, 3, A).unwrap();
-    assert_eq!(w.players[&3].body.position, HOME);
+    assert_eq!(w.players[&3].character.body.position, HOME);
 }
 
 #[test]
@@ -192,17 +198,17 @@ fn retired_login_has_no_body_and_succession_requires_clearance() {
     assert!(w.awaiting_successor(2));
     w.new_character(2, 1);
     assert!(w.awaiting_successor(2));
-    assert!(w.players[&2].inventory.is_empty());
+    assert!(w.players[&2].character.inventory.is_empty());
     w.npcs.despawn(zombie);
     let _peer = login(&mut w, 3, B).unwrap();
-    assert_eq!(w.players[&3].body.position, HOME);
+    assert_eq!(w.players[&3].character.body.position, HOME);
     w.players
         .get_mut(&3)
         .unwrap()
         .hurt(injury::Damage::OutOfWorld);
     w.new_character(2, 1);
-    assert_eq!(w.players[&2].life.generation, 2);
-    assert_eq!(w.players[&2].body.position, HOME);
+    assert_eq!(w.players[&2].character.life.generation, 2);
+    assert_eq!(w.players[&2].character.body.position, HOME);
 }
 
 #[test]
@@ -211,21 +217,21 @@ fn sandbox_respawn_skips_jumper_and_preserves_bag() {
     let _owner = login(&mut w, 1, A).unwrap();
     let _peer = login(&mut w, 2, B).unwrap();
     let p = w.players.get_mut(&1).unwrap();
-    p.inventory.selected = 3;
-    p.inventory.slots[3] = Some(InventoryEntry {
+    p.character.inventory.selected = 3;
+    p.character.inventory.slots[3] = Some(InventoryEntry {
         item_id: FIELD_SUPPLIES.into(),
         quantity: 2,
         instance: None,
     });
-    let bag = p.inventory.clone();
+    let bag = p.character.inventory.clone();
     p.hurt(injury::Damage::OutOfWorld);
-    let body = &mut w.players.get_mut(&2).unwrap().body;
+    let body = &mut w.players.get_mut(&2).unwrap().character.body;
     body.position = ABOVE;
     body.grounded = false;
     body.velocity[1] = 1.;
     w.tick();
-    assert_vertical_overlap(HOME, w.players[&2].body.position);
-    assert_eq!(w.players[&1].hp, 100);
-    assert_eq!(w.players[&1].inventory, bag);
-    assert_eq!(w.players[&1].body.position, OTHER);
+    assert_vertical_overlap(HOME, w.players[&2].character.body.position);
+    assert_eq!(w.players[&1].character.hp, 100);
+    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(w.players[&1].character.body.position, OTHER);
 }

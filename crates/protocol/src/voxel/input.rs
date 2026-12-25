@@ -2,28 +2,12 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-#[cfg(not(verus_keep_ghost))]
-use serde::{Deserialize, Serialize};
+pub use exa_model::player::PlayerInput;
 
 /// Server inbox capacity and maximum client inputs awaiting execution acknowledgement.
 /// Includes inputs still in transport so a stalled server cannot overflow its inbox.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PENDING_INPUTS: usize = 16;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct PlayerInput {
-    pub forward: f32,
-    pub strafe: f32,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub jump: bool,
-    pub descend: bool,
-    pub sprint: bool,
-    pub attack: bool,
-    pub pickup: bool,
-}
 
 #[cfg(verus_keep_ghost)]
 verus! {

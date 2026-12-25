@@ -5,9 +5,8 @@ use exa_model::{
     utility::{
         fuel_millijoules, GeneratorFuel, PurifierStock, PURIFIER_CAPACITY, PURIFIER_PRODUCT,
     },
-    UtilityInventory,
+    InventoryEntry, PlayerInventory, UtilityInventory, INVENTORY_SLOTS,
 };
-use exa_protocol::{InventoryEntry, PlayerInventory, INVENTORY_SLOTS};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

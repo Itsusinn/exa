@@ -30,7 +30,7 @@ fn advance(w: &mut VoxelWorld, input: PlayerInput) {
         )
         .unwrap();
     w.frontier.energy = energy;
-    let body = &mut w.players.get_mut(&1).unwrap().body;
+    let body = &mut w.players.get_mut(&1).unwrap().character.body;
     body.position = receipt.state.pose.driver_feet();
     body.velocity = receipt
         .state
@@ -50,16 +50,16 @@ fn v29_moving_and_braked_seats_freeze_only_the_captured_frame() {
         w.set_save_path(path.clone());
         let rx = login(&mut w, 1, A);
         let p = w.players.get_mut(&1).unwrap();
-        let personal = p.inventory.slots[0]
+        let personal = p.character.inventory.slots[0]
             .as_ref()
             .unwrap()
             .instance
             .unwrap()
             .uuid;
-        p.hp = 83;
-        p.yaw = 0.7;
-        p.pitch = -0.23;
-        p.inventory.selected = 2;
+        p.character.hp = 83;
+        p.character.yaw = 0.7;
+        p.character.pitch = -0.23;
+        p.character.inventory.selected = 2;
         let id = car(&mut w, PARK, 0.);
         change(
             &mut w,
@@ -89,7 +89,7 @@ fn v29_moving_and_braked_seats_freeze_only_the_captured_frame() {
                 );
             }
             drop(rx);
-            assert!(w.players[&1].tx.is_closed());
+            assert!(w.players[&1].connection.tx.is_closed());
         }
         w.input(1, 1, gas).unwrap();
         w.survival_dirty = true;
@@ -118,7 +118,7 @@ fn v29_moving_and_braked_seats_freeze_only_the_captured_frame() {
         assert_eq!(w.dirty_chunks, dirty);
         assert!(w.survival_dirty);
         assert!(w.saved_players.is_empty());
-        let inputs = &w.players[&1].inputs;
+        let inputs = &w.players[&1].connection.inputs;
         assert_eq!((inputs.last_seq, inputs.received), (0, 1));
         assert_eq!(inputs.inbox.len(), 1);
         assert_eq!(inputs.inbox[0], (1, gas));
@@ -135,13 +135,16 @@ fn v29_moving_and_braked_seats_freeze_only_the_captured_frame() {
         );
 
         advance(&mut w, gas);
-        w.players.get_mut(&1).unwrap().inventory.selected = 0;
+        w.players.get_mut(&1).unwrap().character.inventory.selected = 0;
         let later = w.frontier.fleet.driven_by(1).unwrap().state;
         assert_ne!(later.pose, state.pose);
         assert_ne!(w.frontier_snapshot().unwrap(), expected);
         frame.write().unwrap();
         assert_eq!(w.frontier.fleet.driven_by(1).unwrap().state, later);
-        assert_eq!(w.players[&1].body.position, later.pose.driver_feet());
+        assert_eq!(
+            w.players[&1].character.body.position,
+            later.pose.driver_feet()
+        );
 
         for session in [9, 10] {
             assert!(fs::read(&path)
@@ -160,7 +163,10 @@ fn v29_moving_and_braked_seats_freeze_only_the_captured_frame() {
             assert_eq!(reopened.saved_players[&A], saved);
             let _rx = login(&mut reopened, session, A);
             assert_eq!(profile(&reopened, session), saved);
-            assert_eq!(reopened.players[&session].life, w.players[&1].life);
+            assert_eq!(
+                reopened.players[&session].character.life,
+                w.players[&1].character.life
+            );
             if session == 9 {
                 reopened.save(&path).unwrap();
             }

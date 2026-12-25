@@ -8,8 +8,8 @@ use crate::crafting::{self, Craft, CraftError};
 use exa_model::{
     item::ItemRegistry,
     vehicle::{ServiceContext, VehicleAssembly, VehicleError, VehiclePart, VehicleSlot},
+    InventoryEntry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS,
 };
-use exa_protocol::{InventoryEntry, PlayerInventory, HOTBAR_SLOTS, INVENTORY_SLOTS};
 use std::collections::BTreeSet;
 
 /// Source is an absolute carried slot, including the hotbar.

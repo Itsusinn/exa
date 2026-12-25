@@ -61,13 +61,13 @@ impl VoxelWorld {
         // last walking position can be stale even if their car is far away.
         for (&id, p) in &self.players {
             if id != operator
-                && p.hp > 0
+                && p.character.hp > 0
                 && fleet.driven_by(id).is_none()
                 && [0, 2]
                     .iter()
-                    .all(|&i| (p.body.position[i] - center[i]).abs() <= RANGE)
+                    .all(|&i| (p.character.body.position[i] - center[i]).abs() <= RANGE)
             {
-                actors.push(p.body.position);
+                actors.push(p.character.body.position);
             }
         }
         actors.extend(

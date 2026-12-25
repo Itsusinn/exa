@@ -5,6 +5,7 @@ mod containers;
 mod crafting;
 #[cfg(test)]
 mod crafting_peer_tests;
+mod delivery;
 mod dialogue;
 pub(crate) mod distant;
 mod driving;
@@ -29,6 +30,7 @@ mod pedestrians;
 mod persistence;
 mod personal;
 mod pipe_laying;
+mod player;
 mod population;
 mod recovery;
 mod regions;
@@ -76,108 +78,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-struct Player {
-    noise: npcs::Emitter,
-    // Session-local continuity of this body, including sandbox lives with the same ID.
-    sight_token: std::sync::Arc<()>,
-    death_cause: Option<DeathCause>,
-    life: CharacterLife,
-    progression: Progression,
-    needs: needs::Needs,
-    recovery: recovery::Recovery,
-    thermal: thermal::Thermal,
-    exposure: thermal::Exposure,
-    injuries: injury::Injuries,
-    dressing: Option<injury::Dressing>,
-    rest: Option<recovery::Rest>,
-    needs_reply: (u64, String),
-    craft_request_id: u64,
-    craft_reply: Option<CraftResult>,
-    craft_action: Option<crafting::Action>,
-    distant: distant::View,
-    sent_columns: BTreeSet<[i32; 2]>,
-    industry_columns: BTreeSet<[i32; 2]>,
-    industry_revision: Option<u64>,
-    visible_devices: Vec<Equipment>,
-    pipe_reply: Option<PipeRouteReply>,
-    assembly_report: Option<AssemblyReport>,
-    assembly_after: u64,
-    unit_request: Option<(EquipmentCommand, Option<String>)>,
-    utility_reply: Option<UtilityResult>,
-    dialogue: Option<survivors::exchange::Session>,
-    garage: garage::Session,
-    ground_state: Option<exa_protocol::frontier::ground::GroundState>,
-    tracking: Option<exa_protocol::frontier::private::PageRequest>,
-    uuid: Option<[u8; 16]>,
-    name: String,
-    body: Body,
-    flying: bool,
-    command_after: u64,
-    teleport: Option<[f32; 3]>,
-    command_log: Vec<LogEntry>,
-    hp: i32,
-    yaw: f32,
-    pitch: f32,
-    /* Keep both counters and the queue in the verified transition.
-     * Origin Rust: last_seq: u32,
-     * received: u32,
-     * inbox: VecDeque<(u32, PlayerInput)>,
-     */
-    inputs: inputs::Inputs,
-    tx: mpsc::Sender<ServerMessage>,
-    terrain_budget: Option<terrain_budget::TerrainBudget>,
-    near_waiting: bool,
-    distant_tx: Option<mpsc::Sender<ServerMessage>>,
-    inventory: PlayerInventory,
-    attack_tick: u64,
-    open_container: Option<[i32; 3]>,
-    edit_after: u64,
-    container_error: String,
-}
-// Derived from authoritative facts. A lethal hit is resolved once at the
-// end of the tick. Only survival waits for an explicit successor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LifePhase {
-    Alive,
-    Fatal,
-    AwaitingSuccessor,
-}
-
-impl Player {
-    fn life_phase(&self) -> LifePhase {
-        if self.life.died_at.is_some() {
-            LifePhase::AwaitingSuccessor
-        } else if self.hp == 0 {
-            LifePhase::Fatal
-        } else {
-            LifePhase::Alive
-        }
-    }
-
-    fn tick_vitals(
-        &mut self,
-        terrain: &Grid,
-        clock: WorldClock,
-        input: PlayerInput,
-        moved: bool,
-        jumped: bool,
-    ) {
-        if self.needs.tick(moved) > 0 {
-            self.hurt(self.needs.damage_source());
-        }
-        if self.hp == 0 {
-            return;
-        }
-        self.exert(input, moved, jumped);
-        self.regulate(terrain, clock, moved);
-        self.bleed();
-    }
-
-    // Both deduplication and the next lay use the very same acknowledged anchor.
-    fn pipe_start(&self) -> Option<PipeAnchor> {
-        self.pipe_reply.as_ref().and_then(|reply| reply.anchor)
-    }
-}
+use player::{LifePhase, Player};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Activity {
@@ -484,125 +385,6 @@ impl VoxelWorld {
             .expect("player ID exhausted");
         id
     }
-    pub fn register_player(&mut self, id: u32, tx: mpsc::Sender<ServerMessage>) -> Result<()> {
-        let position = self
-            .spawn_position(id)
-            .context("no unoccupied spawn position")?;
-        self.register_at(id, tx, position)
-    }
-    fn register_at(
-        &mut self,
-        id: u32,
-        tx: mpsc::Sender<ServerMessage>,
-        position: [f32; 3],
-    ) -> Result<()> {
-        self.check_registration(id)?;
-        self.insert_player(id, tx, position);
-        Ok(())
-    }
-
-    fn check_registration(&mut self, id: u32) -> Result<()> {
-        anyhow::ensure!(
-            (1..(1 << 31)).contains(&id) && !self.players.contains_key(&id),
-            "invalid or duplicate player ID"
-        );
-        anyhow::ensure!(self.players.len() < 16, "world is full");
-        self.ensure_new_roster()
-    }
-
-    fn insert_player(&mut self, id: u32, tx: mpsc::Sender<ServerMessage>, position: [f32; 3]) {
-        self.players.insert(
-            id,
-            Player {
-                noise: Default::default(),
-                sight_token: Default::default(),
-                life: CharacterLife::default(),
-                progression: Progression::new(1).expect("positive initial generation"),
-                death_cause: None,
-                needs: needs::Needs::new(1),
-                recovery: recovery::Recovery::new(1),
-                thermal: thermal::Thermal::new(1),
-                exposure: Default::default(),
-                injuries: injury::Injuries::new(1),
-                dressing: None,
-                rest: None,
-                needs_reply: Default::default(),
-                craft_request_id: 0,
-                craft_reply: None,
-                craft_action: None,
-                distant: distant::View::default(),
-                sent_columns: BTreeSet::new(),
-                industry_columns: BTreeSet::new(),
-                industry_revision: None,
-                visible_devices: vec![],
-                pipe_reply: None,
-                assembly_report: None,
-                assembly_after: 0,
-                unit_request: None,
-                utility_reply: None,
-                dialogue: None,
-                garage: Default::default(),
-                ground_state: None,
-                tracking: None,
-                uuid: None,
-                name: String::new(),
-                body: Body {
-                    position,
-                    grounded: true,
-                    ..Default::default()
-                },
-                hp: 100,
-                flying: false,
-                command_after: 0,
-                teleport: None,
-                command_log: vec![],
-                yaw: 0.0,
-                pitch: -0.1,
-                /* Establish the session invariant at registration.
-                 * Origin Rust: last_seq: 0,
-                 * received: 0,
-                 * inbox: VecDeque::new(),
-                 */
-                inputs: inputs::new(),
-                tx,
-                terrain_budget: None,
-                near_waiting: false,
-                distant_tx: None,
-                inventory: PlayerInventory::default(),
-                attack_tick: 0,
-                open_container: None,
-                edit_after: 0,
-                container_error: String::new(),
-            },
-        );
-    }
-    pub fn unregister_player(&mut self, id: u32) {
-        let driver = match self.park_disconnecting_driver(id) {
-            Ok(data) => data,
-            Err(error) => {
-                tracing::error!(player_id = id, %error, "driver disconnect rejected");
-                return;
-            }
-        };
-        if let Some(p) = self.players.remove(&id) {
-            if self.players.is_empty() {
-                self.industry_interrupted = true;
-            }
-            if let Some(uuid) = p.uuid {
-                match driver.map_or_else(|| p.saved_data(uuid), Ok) {
-                    Ok(data) => {
-                        if self.mode == GameMode::Survival {
-                            // Only the live body moves offline. Its standing
-                            // and indexed deadlines stay in the world roster.
-                            self.survival.record(uuid, &p);
-                        }
-                        self.saved_players.insert(uuid, data);
-                    }
-                    Err(e) => tracing::error!(error=%e, "cannot capture disconnected player"),
-                }
-            }
-        }
-    }
     fn spawn_position(&self, exclude: u32) -> Option<[f32; 3]> {
         self.spawn_sites
             .iter()
@@ -654,8 +436,9 @@ impl VoxelWorld {
          * }
          * Ok(())
          */
-        let discard = !current || p.life_phase() == LifePhase::AwaitingSuccessor;
-        p.inputs
+        let discard = !current || p.life_phase() != LifePhase::Alive;
+        p.connection
+            .inputs
             .receive(seq, input, input.valid(), discard)
             .map_err(|reason| {
                 anyhow::anyhow!(match reason {
@@ -712,14 +495,14 @@ impl VoxelWorld {
         let mut occupants: Vec<_> = self
             .players
             .iter()
-            .filter(|&(&id, p)| p.hp > 0 && self.frontier.fleet.driven_by(id).is_none())
-            .map(|(&id, p)| (id, p.body.position))
+            .filter(|&(&id, p)| p.character.hp > 0 && self.frontier.fleet.driven_by(id).is_none())
+            .map(|(&id, p)| (id, p.character.body.position))
             .collect();
         let mut ids: Vec<_> = self.players.keys().copied().collect();
         ids.sort_unstable();
         for &id in &ids {
             let p = self.players.get_mut(&id).unwrap();
-            if p.life_phase() == LifePhase::AwaitingSuccessor || p.hp == 0 {
+            if p.life_phase() == LifePhase::AwaitingSuccessor || p.character.hp == 0 {
                 continue;
             }
             /* Publish the consumed sequence only after the movement step returns.
@@ -744,51 +527,51 @@ impl VoxelWorld {
              * );
              */
             let idle = PlayerInput {
-                yaw: p.yaw,
-                pitch: p.pitch,
+                yaw: p.character.yaw,
+                pitch: p.character.pitch,
                 ..PlayerInput::default()
             };
             if self.frontier.fleet.driven_by(id).is_some() {
                 self.tick_driver(id, idle);
                 continue;
             }
-            let obstacles = self.npcs.obstacles(id, p.body, &occupants);
-            let before = p.body.position;
-            let grounded = p.body.grounded;
+            let obstacles = self.npcs.obstacles(id, p.character.body, &occupants);
+            let before = p.character.body.position;
+            let grounded = p.character.body.grounded;
             let mobility = if self.mode == GameMode::Survival {
-                exa_simulation::Mobility::from_wounds(&p.injuries.wounds)
+                exa_simulation::Mobility::from_wounds(&p.character.injuries.wounds)
             } else {
                 Default::default()
             };
-            let input = p.inputs.execute(idle, |input| {
-                p.yaw = input.yaw;
-                p.pitch = input.pitch;
+            let input = p.connection.inputs.execute(idle, |input| {
+                p.character.yaw = input.yaw;
+                p.character.pitch = input.pitch;
                 pedestrians::step(
-                    &mut p.body,
+                    &mut p.character.body,
                     input,
-                    p.flying,
+                    p.actions.flying,
                     &self.terrain,
                     &obstacles,
                     mobility,
                     &self.frontier,
                 );
             });
-            if p.body.position[1] < -2.0 {
+            if p.character.body.position[1] < -2.0 {
                 p.hurt(injury::Damage::OutOfWorld);
                 continue;
             }
             if let Some(a) = occupants.iter_mut().find(|a| a.0 == id) {
-                a.1 = p.body.position;
+                a.1 = p.character.body.position;
             }
             if self.mode == GameMode::Survival {
-                let moved = distance(before, p.body.position) > 0.001;
-                let jumped = grounded && input.jump && p.body.position[1] > before[1];
+                let moved = distance(before, p.character.body.position) > 0.001;
+                let jumped = grounded && input.jump && p.character.body.position[1] > before[1];
                 p.tick_vitals(&self.terrain, self.clock, input, moved, jumped);
             }
-            if p.hp > 0 {
+            if p.character.hp > 0 {
                 p.footsteps(before, grounded, self.tick);
             }
-            if p.hp > 0 && (input.attack || input.pickup) {
+            if p.character.hp > 0 && (input.attack || input.pickup) {
                 actions.push((id, input));
             }
         }
@@ -804,28 +587,9 @@ impl VoxelWorld {
             .collect();
         dead.sort_unstable();
         for id in dead {
-            let p = self.players.get_mut(&id).unwrap();
-            p.sight_token = Default::default();
-            p.noise = Default::default();
-            p.teleport = None;
-            self.cancel_pipe_start(id, "死亡或复活已取消铺管起点。");
-            self.players.get_mut(&id).unwrap().open_container = None;
-            if self.mode == GameMode::Survival {
-                self.end_life(id);
-                continue;
-            }
-            if let Some(position) = self.spawn_position(id) {
-                let p = self.players.get_mut(&id).unwrap();
-                p.body = Body {
-                    position,
-                    grounded: true,
-                    ..Default::default()
-                };
-                p.hp = 100;
-                p.death_cause = None;
-                p.flying = false;
-            }
+            self.end_life(id);
         }
+        ids.retain(|id| self.players.contains_key(id));
         self.step_residents();
         for (&id, p) in &mut self.players {
             if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
@@ -833,17 +597,17 @@ impl VoxelWorld {
                 self.survival_dirty |= p.advance_dressing();
                 p.recover();
             }
-            if p.open_container.is_some_and(|position| {
+            if p.actions.open_container.is_some_and(|position| {
                 !self.frontier.container_reachable(
                     self.mode,
                     id,
                     &self.terrain,
-                    p.body.position,
+                    p.character.body.position,
                     position,
                 )
             }) {
-                p.open_container = None;
-                p.container_error = "距离箱子过远或被遮挡，已关闭。".into();
+                p.actions.open_container = None;
+                p.actions.container_error = "距离箱子过远或被遮挡，已关闭。".into();
             }
         }
         Some(ids)
@@ -857,9 +621,9 @@ impl VoxelWorld {
             .map(|(&id, p)| Actor3d {
                 id,
                 kind: 0,
-                position: p.body.position,
-                yaw: p.yaw,
-                hp: p.hp,
+                position: p.character.body.position,
+                yaw: p.character.yaw,
+                hp: p.character.hp,
                 max_hp: 100,
             })
             .collect();
@@ -867,9 +631,9 @@ impl VoxelWorld {
         actors
     }
     fn commit_swing(&mut self, id: u32, target: Option<hecs::Entity>) {
-        self.players.get_mut(&id).unwrap().attack_tick = self.tick;
+        self.players.get_mut(&id).unwrap().actions.attack_tick = self.tick;
         if let Some(target) = target {
-            let bag = &mut self.players.get_mut(&id).unwrap().inventory;
+            let bag = &mut self.players.get_mut(&id).unwrap().character.inventory;
             let held = &mut bag.slots[usize::from(bag.selected)];
             if let Some(tool) = held.as_mut().filter(|i| i.item_id == CROWBAR) {
                 let (Some(instance), Ok(next)) = (
@@ -889,7 +653,7 @@ impl VoxelWorld {
                 }
             }
             if self.mode == GameMode::Survival {
-                self.players.get_mut(&id).unwrap().recovery.hit();
+                self.players.get_mut(&id).unwrap().character.recovery.hit();
             }
             self.npcs.update(target, |n| n.actor.hp -= 10);
             let killed = self.npcs.npc(target).actor.hp <= 0;
@@ -1264,8 +1028,8 @@ mod tests {
             },
             attack_tick: 0,
         },));
-        w.players.get_mut(&1).unwrap().hp = 8;
-        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+        w.players.get_mut(&1).unwrap().character.hp = 8;
+        w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
             instance: None,
             item_id: "exa:supplies".into(),
             quantity: 1,
@@ -1273,18 +1037,24 @@ mod tests {
         w.tick = 29;
         w.tick();
         assert_eq!(
-            w.players[&1].hp, 4,
+            w.players[&1].character.hp, 4,
             "enemy attack applies authoritative damage"
         );
         w.tick = 59;
         w.restart_inline_after_skip();
         w.tick();
-        assert_eq!(w.players[&1].hp, 100, "lethal damage respawns player");
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.hp, 100,
+            "lethal damage respawns player"
+        );
+        assert_eq!(
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             1
         );
-        assert!(!overlaps(w.players[&1].body.position, &|p| w
+        assert!(!overlaps(w.players[&1].character.body.position, &|p| w
             .terrain
             .solid(p)));
     }
@@ -1315,7 +1085,7 @@ mod tests {
             attack: true,
             ..Default::default()
         };
-        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+        w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
             item_id: CROWBAR.into(),
             quantity: 1,
             instance: Some(ItemInstance {
@@ -1337,13 +1107,13 @@ mod tests {
             },
         );
         assert_eq!(w.npcs.npc(npc).actor.hp, 30);
-        assert_eq!(w.players[&1].inventory.revision, 0);
+        assert_eq!(w.players[&1].character.inventory.revision, 0);
         w.tick += 12;
         w.action(1, attack);
         assert_eq!(w.npcs.npc(npc).actor.hp, 20);
         w.action(1, attack);
         assert_eq!(w.npcs.npc(npc).actor.hp, 20);
-        let bag = &w.players[&1].inventory;
+        let bag = &w.players[&1].character.inventory;
         assert_eq!(bag.revision, 1);
         assert_eq!(
             bag.slots[0].as_ref().unwrap().instance.unwrap().durability,
@@ -1351,8 +1121,8 @@ mod tests {
         );
         w.tick += 12;
         w.action(1, attack);
-        assert_eq!(w.players[&1].inventory.revision, 2);
-        assert!(w.players[&1].inventory.slots[0].is_none());
+        assert_eq!(w.players[&1].character.inventory.revision, 2);
+        assert!(w.players[&1].character.inventory.slots[0].is_none());
         w.tick += 12;
         w.action(1, attack);
         assert!(!w.npcs.handles().contains(&npc));
@@ -1367,8 +1137,13 @@ mod tests {
         w.register_player(2, tx2).unwrap();
         w.unregister_player(1);
         w.register_player(3, tx3).unwrap();
-        assert!(distance(w.players[&2].body.position, w.players[&3].body.position) > 1.0);
-        w.items[0].position = w.players[&3].body.position;
+        assert!(
+            distance(
+                w.players[&2].character.body.position,
+                w.players[&3].character.body.position
+            ) > 1.0
+        );
+        w.items[0].position = w.players[&3].character.body.position;
         for _ in 0..2 {
             w.action(
                 3,
@@ -1379,7 +1154,7 @@ mod tests {
             );
         }
         assert!(w.items.is_empty());
-        assert_eq!(w.players[&3].inventory.len(), 1);
+        assert_eq!(w.players[&3].character.inventory.len(), 1);
     }
     #[test]
     fn pursuit_preserves_visibility_and_overlapping_attack_range() {
@@ -1441,7 +1216,7 @@ mod tests {
             w.input(2, 0, bad).unwrap_err().to_string(),
             "unknown player"
         );
-        let stream = &mut w.players.get_mut(&1).unwrap().inputs;
+        let stream = &mut w.players.get_mut(&1).unwrap().connection.inputs;
         stream.received = u32::MAX - 2;
         stream.last_seq = stream.received;
         assert_eq!(
@@ -1462,7 +1237,7 @@ mod tests {
             w.input(1, 0, last).unwrap_err().to_string(),
             "input sequence exhausted"
         );
-        let stream = &w.players[&1].inputs;
+        let stream = &w.players[&1].connection.inputs;
         assert_eq!(stream.received, u32::MAX);
         assert_eq!(stream.last_seq, u32::MAX - 2);
         assert_eq!(stream.inbox, [(u32::MAX - 1, first), (u32::MAX, last)]);
@@ -1473,17 +1248,17 @@ mod tests {
         ] {
             w.tick();
             let p = &w.players[&1];
-            assert_eq!(p.inputs.inbox.len(), remaining);
-            assert_eq!(p.inputs.received, u32::MAX);
-            assert_eq!(p.inputs.last_seq, seq);
-            assert_eq!(p.yaw, yaw);
+            assert_eq!(p.connection.inputs.inbox.len(), remaining);
+            assert_eq!(p.connection.inputs.received, u32::MAX);
+            assert_eq!(p.connection.inputs.last_seq, seq);
+            assert_eq!(p.character.yaw, yaw);
             let mut snapshots = vec![];
             while let Ok(message) = rx.try_recv() {
                 if let ServerMessage::World3d(s) = message {
                     snapshots.push((s.snapshot.seq, s.snapshot.body));
                 }
             }
-            assert_eq!(snapshots, [(seq, p.body)]);
+            assert_eq!(snapshots, [(seq, p.character.body)]);
         }
     }
 
@@ -1492,7 +1267,7 @@ mod tests {
         let mut w = VoxelWorld::fixture(42);
         let (tx, _rx) = mpsc::channel(64);
         w.register_player(1, tx).unwrap();
-        let start = w.players[&1].body;
+        let start = w.players[&1].character.body;
         for seq in 1..=MAX_PENDING_INPUTS as u32 {
             w.input(1, seq, PlayerInput::default()).unwrap();
         }
@@ -1502,13 +1277,16 @@ mod tests {
             error.to_string(),
             "client sends inputs faster than simulation"
         );
-        assert_eq!(w.players[&1].body, start);
-        assert_eq!(w.players[&1].inputs.last_seq, 0);
-        assert_eq!(w.players[&1].inputs.received, next - 1);
+        assert_eq!(w.players[&1].character.body, start);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 0);
+        assert_eq!(w.players[&1].connection.inputs.received, next - 1);
         w.tick();
-        assert_eq!(w.players[&1].inputs.last_seq, 1);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 1);
         w.input(1, next, PlayerInput::default()).unwrap();
-        assert_eq!(w.players[&1].inputs.inbox.len(), MAX_PENDING_INPUTS);
+        assert_eq!(
+            w.players[&1].connection.inputs.inbox.len(),
+            MAX_PENDING_INPUTS
+        );
     }
 
     #[test]
@@ -1516,7 +1294,7 @@ mod tests {
         let mut w = VoxelWorld::fixture(42);
         let (tx, mut rx) = mpsc::channel(64);
         w.register_player(1, tx).unwrap();
-        let start = w.players[&1].body.position;
+        let start = w.players[&1].character.body.position;
         for seq in 1..=4 {
             w.input(
                 1,
@@ -1528,10 +1306,10 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(w.players[&1].inputs.last_seq, 0);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 0);
         w.tick();
-        assert_eq!(w.players[&1].inputs.last_seq, 1);
-        assert!(distance(start, w.players[&1].body.position) < 0.15);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 1);
+        assert!(distance(start, w.players[&1].character.body.position) < 0.15);
         while rx.try_recv().is_ok() {}
         assert!(w
             .input(

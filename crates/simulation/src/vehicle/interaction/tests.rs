@@ -4,9 +4,10 @@ use crate::{
     vehicle::{pedestrian::VehicleObstacles, BODY_HEIGHT},
     EYE_HEIGHT,
 };
-use exa_protocol::{
-    Equipment, EquipmentKind, FurnitureFacing, FurnitureKind, AIR, GRAVEL, PLANK, ROAD_LANDING,
-    ROAD_STEP, STONE, WORLD_LIMIT,
+use exa_model::{
+    block::{AIR, GRAVEL, PLANK, ROAD_LANDING, ROAD_STEP, STONE},
+    furniture::{FurnitureFacing, FurnitureKind},
+    Equipment, EquipmentKind, WORLD_LIMIT,
 };
 use std::f32::consts::TAU;
 
@@ -69,18 +70,15 @@ fn pitch() -> f32 {
     -(EYE_HEIGHT / 3.).atan()
 }
 
-fn request(action: VehicleAction) -> VehicleRequest {
-    VehicleRequest {
-        player_id: 1,
-        generation: 2,
-        request_id: 3,
+fn request(action: VehicleAction) -> VehicleInteraction {
+    VehicleInteraction {
         yaw: 0.,
         pitch: pitch(),
         action,
     }
 }
 
-fn place(ground: [i32; 3]) -> VehicleRequest {
+fn place(ground: [i32; 3]) -> VehicleInteraction {
     request(VehicleAction::PlaceFrame {
         ground,
         source: 35,

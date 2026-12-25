@@ -31,29 +31,29 @@ pub(in crate::voxel) struct Emitter {
 
 impl Player {
     fn emit(&mut self, tick: u64, strength: u8) {
-        let queue = &mut self.noise.pending;
+        let queue = &mut self.actions.noise.pending;
         if queue.len() == BACKLOG {
             queue.pop_front();
         }
         queue.push_back(Sound {
             tick,
-            feet: self.body.position,
-            grounded: self.body.grounded && !self.flying,
+            feet: self.character.body.position,
+            grounded: self.character.body.grounded && !self.actions.flying,
             strength,
         });
     }
 
     pub(in crate::voxel) fn footsteps(&mut self, before: [f32; 3], grounded: bool, tick: u64) {
-        if self.flying || !grounded || !self.body.grounded {
-            self.noise.walked = 0.;
+        if self.actions.flying || !grounded || !self.character.body.grounded {
+            self.actions.noise.walked = 0.;
             return;
         }
-        let [x, _, z] = self.body.position;
+        let [x, _, z] = self.character.body.position;
         let travel = (x - before[0]).hypot(z - before[2]);
         if travel > 0.001 {
-            self.noise.walked += travel;
-            if self.noise.walked >= STRIDE {
-                self.noise.walked -= STRIDE;
+            self.actions.noise.walked += travel;
+            if self.actions.noise.walked >= STRIDE {
+                self.actions.noise.walked -= STRIDE;
                 self.emit(tick, STEP);
             }
         }
@@ -69,7 +69,7 @@ impl Player {
 
     #[cfg(test)]
     pub(in crate::voxel) fn pending_sounds(&self) -> usize {
-        self.noise.pending.len()
+        self.actions.noise.pending.len()
     }
 }
 
@@ -215,7 +215,7 @@ impl Npcs {
         let mut stats = Stats::default();
         let mut emitters = VecDeque::new();
         for (&id, p) in players.iter_mut() {
-            let queue = &mut p.noise.pending;
+            let queue = &mut p.actions.noise.pending;
             queue.retain(|s| tick - s.tick < PERIOD);
             if !queue.is_empty() && p.life_phase() == LifePhase::Alive {
                 emitters.push_back(id);
@@ -229,15 +229,15 @@ impl Npcs {
                 break;
             };
             let p = players.get_mut(&id).unwrap();
-            let sound = p.noise.pending.pop_front().unwrap();
-            if !p.noise.pending.is_empty() {
+            let sound = p.actions.noise.pending.pop_front().unwrap();
+            if !p.actions.noise.pending.is_empty() {
                 emitters.push_back(id);
             }
             let previous = self.last_emitter;
             self.last_emitter = id;
             stats.sources += 1;
             let source = chest(sound.feet);
-            let cursor = &mut p.noise.cursors[match sound.strength {
+            let cursor = &mut p.actions.noise.cursors[match sound.strength {
                 STEP => 0,
                 SWING => 1,
                 _ => 2,
@@ -269,7 +269,7 @@ impl Npcs {
                     self.world.query_one_mut::<&mut Hearing>(h).unwrap().record(
                         Sighting {
                             player: id,
-                            token: p.sight_token.clone(),
+                            token: p.actions.sight_token.clone(),
                             point: goal,
                             tick: sound.tick,
                         },

@@ -22,9 +22,9 @@ fn inspect_is_explicit_same_car_and_revocable_even_after_service() {
     w.vehicle_command(1, close);
     deny_board(&mut w);
     inspect(&mut w, 1);
-    w.players.get_mut(&1).unwrap().yaw = std::f32::consts::PI;
+    w.players.get_mut(&1).unwrap().character.yaw = std::f32::consts::PI;
     assert!(w.vehicle_cargo(1).is_none());
-    w.players.get_mut(&1).unwrap().yaw = 0.;
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
     deny_board(&mut w);
 
     // Placement and service select a car for maintenance too. Neither
@@ -32,7 +32,7 @@ fn inspect_is_explicit_same_car_and_revocable_even_after_service() {
     let (mut w, _rx) = world();
     w.frontier.fleet = fleet::Fleet::default();
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position[2] = 33.5;
+    p.character.body.position[2] = 33.5;
     for (i, part) in [
         exa_model::vehicle::VehiclePart::Frame,
         VehicleSlot::FrontAxle.part(),
@@ -42,7 +42,7 @@ fn inspect_is_explicit_same_car_and_revocable_even_after_service() {
     .into_iter()
     .enumerate()
     {
-        p.inventory.slots[9 + i] = Some(InventoryEntry {
+        p.character.inventory.slots[9 + i] = Some(InventoryEntry {
             item_id: part.item_id().into(),
             quantity: 1,
             instance: None,
@@ -54,7 +54,7 @@ fn inspect_is_explicit_same_car_and_revocable_even_after_service() {
         VehicleAction::PlaceFrame {
             ground: [37, 6, 30],
             source: 9,
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
         },
     );
     place.pitch = -(exa_simulation::EYE_HEIGHT / 3.).atan();
@@ -74,7 +74,7 @@ fn inspect_is_explicit_same_car_and_revocable_even_after_service() {
             1,
             VehicleAction::Operate {
                 target: target(&w),
-                inventory_revision: w.players[&1].inventory.revision,
+                inventory_revision: w.players[&1].character.inventory.revision,
                 operation: exa_protocol::vehicle::VehicleOperation::Install {
                     mount,
                     source: 10 + i as u8,
@@ -85,7 +85,7 @@ fn inspect_is_explicit_same_car_and_revocable_even_after_service() {
         assert!(w.vehicle_result(1).unwrap().success);
     }
     w.tick += 6;
-    w.players.get_mut(&1).unwrap().body.position = DOOR;
+    w.players.get_mut(&1).unwrap().character.body.position = DOOR;
     assert!(car(&w).assembly.check_pedal().is_ok());
     deny_board(&mut w);
     inspect(&mut w, 1);
@@ -106,10 +106,10 @@ fn revalidate_revision_ray_dry_ground_and_full_corridor_at_commit() {
     let mut miss = board(&w);
     miss.yaw = std::f32::consts::PI;
     reject(&mut w, miss);
-    w.players.get_mut(&1).unwrap().body.position[2] = 33.5;
+    w.players.get_mut(&1).unwrap().character.body.position[2] = 33.5;
     assert!(w.vehicle_cargo(1).is_some());
     deny_board(&mut w);
-    w.players.get_mut(&1).unwrap().body.position = DOOR;
+    w.players.get_mut(&1).unwrap().character.body.position = DOOR;
     let h = w.spawn_test_npc(3, [37.5, 7., 31.8]);
     deny_board(&mut w);
     w.npcs.update(h, |n| n.body.position = [37.5, 7., 32.65]);
@@ -122,8 +122,8 @@ fn revalidate_revision_ray_dry_ground_and_full_corridor_at_commit() {
     // The diagonal transfer crosses a third actor clear of both end
     // positions, the vehicle body and the line of sight.
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = [38.8, 7., 31.8];
-    p.yaw = -std::f32::consts::FRAC_PI_4;
+    p.character.body.position = [38.8, 7., 31.8];
+    p.character.yaw = -std::f32::consts::FRAC_PI_4;
     let h = w.spawn_test_npc(4, [38.85, 7., 30.5]);
     assert!(w.vehicle_cargo(1).is_some());
     deny_board(&mut w);
@@ -137,9 +137,9 @@ fn two_inspectors_race_only_the_seated_owner_can_leave() {
     let (mut w, _a) = world();
     let _b = login(&mut w, 2);
     let other = w.players.get_mut(&2).unwrap();
-    other.body.position = [37.5, 7., 28.8];
-    other.yaw = std::f32::consts::PI;
-    other.pitch = -0.4;
+    other.character.body.position = [37.5, 7., 28.8];
+    other.character.yaw = std::f32::consts::PI;
+    other.character.pitch = -0.4;
     inspect(&mut w, 1);
     inspect(&mut w, 2);
     queue(&mut w, 2, PlayerInput::default());
@@ -151,16 +151,16 @@ fn two_inspectors_race_only_the_seated_owner_can_leave() {
         let req = request(&w, 2, action);
         reject(&mut w, req);
     }
-    assert_eq!(w.players[&2].inputs.inbox.len(), 1);
+    assert_eq!(w.players[&2].connection.inputs.inbox.len(), 1);
     assert!(w.vehicle_cargo(2).is_none());
     assert!(w.vehicle_result(1).unwrap().success);
     let wrong = request(&w, 1, VehicleAction::Leave { id: 2 });
     reject(&mut w, wrong);
-    let seat = w.players[&1].body.position;
-    w.players.get_mut(&1).unwrap().body.position = DOOR;
+    let seat = w.players[&1].character.body.position;
+    w.players.get_mut(&1).unwrap().character.body.position = DOOR;
     let req = request(&w, 1, LEAVE);
     reject(&mut w, req);
-    w.players.get_mut(&1).unwrap().body.position = seat;
+    w.players.get_mut(&1).unwrap().character.body.position = seat;
     let req = request(&w, 1, LEAVE);
     switch(&mut w, req);
 }
@@ -184,27 +184,27 @@ fn authenticated_generation_unique_profile_and_living_roster_on_both_edges() {
                 ..req
             },
         );
-        w.players.get_mut(&1).unwrap().hp = 0;
+        w.players.get_mut(&1).unwrap().character.hp = 0;
         w.vehicle_command(1, req);
-        w.players.get_mut(&1).unwrap().hp = 100;
+        w.players.get_mut(&1).unwrap().character.hp = 100;
         assert_eq!(w.vehicle_result(1), previous.as_ref());
-        assert_eq!(w.players[&1].inputs.inbox.len(), 1);
+        assert_eq!(w.players[&1].connection.inputs.inbox.len(), 1);
         for uuid in [[0; 16], [8; 16], [70; 16]] {
-            w.players.get_mut(&1).unwrap().uuid = Some(uuid);
+            w.players.get_mut(&1).unwrap().profile.uuid = Some(uuid);
             let req = request(&w, 1, action);
             reject(&mut w, req);
         }
         let p = w.players.get_mut(&1).unwrap();
-        p.uuid = Some([7; 16]);
-        p.life.generation = 2;
+        p.profile.uuid = Some([7; 16]);
+        p.character.life.generation = 2;
         let wrong_life = request(&w, 1, action);
         reject(&mut w, wrong_life);
         let p = w.players.get_mut(&1).unwrap();
-        p.life.generation = 1;
-        p.death_cause = Some(DeathCause::Combat);
+        p.character.life.generation = 1;
+        p.character.death_cause = Some(DeathCause::Combat);
         let invalid = request(&w, 1, action);
         reject(&mut w, invalid);
-        w.players.get_mut(&1).unwrap().death_cause = None;
+        w.players.get_mut(&1).unwrap().character.death_cause = None;
         let valid = request(&w, 1, action);
         switch(&mut w, valid);
     }
@@ -222,9 +222,9 @@ fn waiting_successor_and_delayed_old_ticket_never_take_the_seat() {
     w.end_life(1);
     assert!(w.awaiting_successor(1));
     w.vehicle_command(1, old);
-    assert!(w.players[&1].garage.reply.is_none());
+    assert!(w.players[&1].actions.garage.reply.is_none());
     w.new_character(1, 1);
-    assert_eq!(w.players[&1].life.generation, 2);
+    assert_eq!(w.players[&1].character.life.generation, 2);
     w.vehicle_command(1, old);
     assert!(w.vehicle_result(1).is_none());
     assert_eq!(car(&w).driver, None);
@@ -235,26 +235,26 @@ fn no_delayed_intent_or_busy_action_can_be_carried_aboard() {
     let (mut w, _rx) = world();
     inspect(&mut w, 1);
     queue(&mut w, 1, PlayerInput::default());
-    w.players.get_mut(&1).unwrap().edit_after = w.tick + 1;
+    w.players.get_mut(&1).unwrap().actions.edit_after = w.tick + 1;
     deny_board(&mut w);
     w.tick += 1;
-    w.players.get_mut(&1).unwrap().open_container = Some([26, 7, 30]);
+    w.players.get_mut(&1).unwrap().actions.open_container = Some([26, 7, 30]);
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    p.open_container = None;
-    p.body.grounded = false;
+    p.actions.open_container = None;
+    p.character.body.grounded = false;
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    p.body.grounded = true;
-    p.flying = true;
+    p.character.body.grounded = true;
+    p.actions.flying = true;
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    p.flying = false;
-    p.teleport = Some([25.5, 7., 42.5]);
+    p.actions.flying = false;
+    p.actions.teleport = Some([25.5, 7., 42.5]);
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    p.teleport = None;
-    p.pipe_reply = Some(PipeRouteReply {
+    p.actions.teleport = None;
+    p.connection.pipe_reply = Some(PipeRouteReply {
         request_id: 8,
         stage: PipeRouteStage::Started,
         anchor: Some(PipeAnchor {
@@ -266,23 +266,29 @@ fn no_delayed_intent_or_busy_action_can_be_carried_aboard() {
     });
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    p.pipe_reply = None;
+    p.connection.pipe_reply = None;
     p.start_rest(7).unwrap();
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
     p.cancel_rest(7).unwrap();
-    p.injuries.wounds[BodyPart::LeftLeg as usize].bleeding = 1;
-    p.start_dressing(8, p.inventory.revision, BodyPart::LeftLeg, 8, BANDAGE)
-        .unwrap();
+    p.character.injuries.wounds[BodyPart::LeftLeg as usize].bleeding = 1;
+    p.start_dressing(
+        8,
+        p.character.inventory.revision,
+        BodyPart::LeftLeg,
+        8,
+        BANDAGE,
+    )
+    .unwrap();
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    assert!(p.dressing.take().is_some());
-    p.inventory.slots[9] = Some(InventoryEntry {
+    assert!(p.actions.dressing.take().is_some());
+    p.character.inventory.slots[9] = Some(InventoryEntry {
         item_id: "exa:wood".into(),
         quantity: 1,
         instance: None,
     });
-    let revision = p.inventory.revision;
+    let revision = p.character.inventory.revision;
     w.craft_request(
         1,
         CraftRequest {
@@ -296,9 +302,9 @@ fn no_delayed_intent_or_busy_action_can_be_carried_aboard() {
             },
         },
     );
-    assert!(w.players[&1].craft_action.is_some());
+    assert!(w.players[&1].actions.craft_action.is_some());
     deny_board(&mut w);
-    assert!(w.players[&1].craft_action.is_some());
+    assert!(w.players[&1].actions.craft_action.is_some());
 }
 
 #[test]
@@ -362,7 +368,7 @@ fn no_exit_does_not_fall_back_to_spawn_or_consume_the_input() {
     w.npcs.despawn(blockers.pop().unwrap());
     w.vehicle_command(1, req);
     assert!(!w.vehicle_result(1).unwrap().success);
-    assert_eq!(w.players[&1].inputs.inbox.len(), 1);
+    assert_eq!(w.players[&1].connection.inputs.inbox.len(), 1);
     let retry = request(&w, 1, LEAVE);
     switch(&mut w, retry);
 }

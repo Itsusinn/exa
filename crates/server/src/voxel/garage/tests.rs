@@ -24,9 +24,9 @@ fn login(w: &mut VoxelWorld, id: u32, uuid: [u8; 16]) -> mpsc::Receiver<ServerMe
     w.register_profile(id, uuid, format!("driver-{id}"), tx)
         .unwrap();
     let p = w.players.get_mut(&id).unwrap();
-    p.body.position = if id == 1 { FEET } else { [37.5, 7., 27.5] };
-    p.yaw = if id == 1 { 0. } else { std::f32::consts::PI };
-    p.pitch = -0.4;
+    p.character.body.position = if id == 1 { FEET } else { [37.5, 7., 27.5] };
+    p.character.yaw = if id == 1 { 0. } else { std::f32::consts::PI };
+    p.character.pitch = -0.4;
     rx
 }
 
@@ -35,7 +35,7 @@ fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     w.npcs.clear();
     w.mode = GameMode::Survival;
     let rx = login(&mut w, 1, A);
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory.slots;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory.slots;
     bag[9] = Some(stack(VehiclePart::Frame.item_id(), 1));
     for (i, mount) in VehicleSlot::ALL.into_iter().enumerate() {
         bag[10 + i] = Some(stack(mount.part().item_id(), 1));
@@ -60,10 +60,10 @@ fn request(w: &VoxelWorld, id: u32, action: VehicleAction) -> VehicleRequest {
     let p = &w.players[&id];
     VehicleRequest {
         player_id: id,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id: w.vehicle_result(id).map_or(1, |r| r.request_id + 1),
-        yaw: p.yaw,
-        pitch: p.pitch,
+        yaw: p.character.yaw,
+        pitch: p.character.pitch,
         action,
     }
 }
@@ -74,7 +74,7 @@ fn run(w: &mut VoxelWorld, req: VehicleRequest, success: bool) {
         (
             w.frontier.fleet.snapshot(),
             w.frontier.energy,
-            w.players[&req.player_id].inventory.clone(),
+            w.players[&req.player_id].character.inventory.clone(),
             w.restored_instances.registered_count(),
             w.survival_dirty,
         )
@@ -90,7 +90,7 @@ fn run(w: &mut VoxelWorld, req: VehicleRequest, success: bool) {
             (
                 w.frontier.fleet.snapshot(),
                 w.frontier.energy,
-                w.players[&req.player_id].inventory.clone(),
+                w.players[&req.player_id].character.inventory.clone(),
                 w.restored_instances.registered_count(),
                 w.survival_dirty
             )
@@ -106,7 +106,7 @@ fn placement(w: &VoxelWorld) -> VehicleRequest {
         VehicleAction::PlaceFrame {
             ground: [37, 6, 30],
             source: 9,
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
         },
     );
     req.pitch = -(exa_simulation::EYE_HEIGHT / 3.).atan();
@@ -124,7 +124,7 @@ fn operation(w: &VoxelWorld, id: u32, operation: VehicleOperation) -> VehicleReq
         id,
         VehicleAction::Operate {
             target: target(w),
-            inventory_revision: w.players[&id].inventory.revision,
+            inventory_revision: w.players[&id].character.inventory.revision,
             operation,
         },
     )
@@ -140,7 +140,7 @@ fn place(w: &mut VoxelWorld) {
     let req = placement(w);
     run(w, req, true);
     assert_eq!(vehicle(w).revision, 1);
-    assert!(w.players[&1].inventory.slots[9].is_none());
+    assert!(w.players[&1].character.inventory.slots[9].is_none());
     assert!(w.vehicle_cargo(1).unwrap().slots.is_none());
 }
 
@@ -157,7 +157,7 @@ fn assemble(w: &mut VoxelWorld) {
             true,
         );
         assert_eq!(vehicle(w).assembly.durability(mount), Some(100));
-        assert!(w.players[&1].inventory.slots[10 + i].is_none());
+        assert!(w.players[&1].character.inventory.slots[10 + i].is_none());
     }
     assert!(vehicle(w).assembly.check_pedal().is_ok());
     assert_eq!(vehicle(w).revision, 6);
@@ -186,11 +186,11 @@ fn damage(w: &mut VoxelWorld, mount: VehicleSlot, speed: u32) {
 #[test]
 fn service_exact_debits_repair_energy_and_frame_recovery() {
     let (mut w, _rx) = world();
-    let revision = w.players[&1].inventory.revision;
+    let revision = w.players[&1].character.inventory.revision;
     w.take_survival_dirty();
     assemble(&mut w);
     assert!(w.take_survival_dirty());
-    assert_eq!(w.players[&1].inventory.revision, revision + 6);
+    assert_eq!(w.players[&1].character.inventory.revision, revision + 6);
     operate(&mut w, 1, RecoverFrame, false);
     damage(&mut w, VehicleSlot::RearAxle, 3500);
     assert_eq!(
@@ -206,7 +206,7 @@ fn service_exact_debits_repair_energy_and_frame_recovery() {
         },
         true,
     );
-    assert!(w.players[&1].inventory.slots[16].is_none());
+    assert!(w.players[&1].character.inventory.slots[16].is_none());
     assert_eq!(
         vehicle(&w).assembly.durability(VehicleSlot::RearAxle),
         Some(100)
@@ -214,7 +214,7 @@ fn service_exact_debits_repair_energy_and_frame_recovery() {
     let load = operate(&mut w, 1, LoadFuel { source: 15 }, true);
     w.vehicle_command(1, load);
     assert_eq!(
-        w.players[&1].inventory.slots[15],
+        w.players[&1].character.inventory.slots[15],
         Some(stack("exa:plank", 1))
     );
     let fuel = vehicle(&w).assembly.fuel_millijoules();
@@ -236,7 +236,7 @@ fn service_exact_debits_repair_energy_and_frame_recovery() {
         },
         false,
     );
-    let before = w.players[&1].inventory.clone();
+    let before = w.players[&1].character.inventory.clone();
     operate(
         &mut w,
         1,
@@ -245,7 +245,7 @@ fn service_exact_debits_repair_energy_and_frame_recovery() {
         },
         true,
     );
-    assert_eq!(w.players[&1].inventory, before);
+    assert_eq!(w.players[&1].character.inventory, before);
     assert_eq!(w.frontier.energy.discarded_mj(), u128::from(fuel));
     assert_eq!(vehicle(&w).assembly.fuel_millijoules(), 0);
     for mount in VehicleSlot::ALL.into_iter().rev() {
@@ -260,6 +260,7 @@ fn service_exact_debits_repair_energy_and_frame_recovery() {
     for part in VehiclePart::ALL {
         assert_eq!(
             w.players[&1]
+                .character
                 .inventory
                 .iter()
                 .filter(|i| i.item_id == part.item_id())
@@ -286,7 +287,7 @@ fn cross_column_zombie_player_wall_and_wrong_ground_block_access() {
     w.npcs.despawn(h);
     place(&mut w);
     let _b = login(&mut w, 2, B);
-    w.players.get_mut(&2).unwrap().body.position = [37.5, 7., 32.5];
+    w.players.get_mut(&2).unwrap().character.body.position = [37.5, 7., 32.5];
     assert!(w.vehicle_cargo(1).is_none());
     inspect(&mut w, 1, false);
     w.unregister_player(2);
@@ -314,7 +315,7 @@ fn cross_column_zombie_player_wall_and_wrong_ground_block_access() {
     w.terrain.set([37, 8, 32], AIR);
     assert!(w.vehicle_cargo(1).is_none());
     inspect(&mut w, 1, true);
-    w.players.get_mut(&1).unwrap().body.position[2] += 8.;
+    w.players.get_mut(&1).unwrap().character.body.position[2] += 8.;
     assert!(w.vehicle_cargo(1).is_none());
 }
 
@@ -343,13 +344,13 @@ fn exhausted_fleet_revision_vetoes_prepared_fuel_and_inventory() {
     snapshot.vehicles[0].revision = fleet::MAX_REVISION;
     w.frontier.fleet = fleet::Fleet::restore(snapshot, &w.terrain, |_| false).unwrap();
     w.take_survival_dirty();
-    let old_deadline = w.players[&1].edit_after;
+    let old_deadline = w.players[&1].actions.edit_after;
     operate(&mut w, 1, LoadFuel { source: 15 }, false);
-    assert_eq!(w.players[&1].edit_after, old_deadline);
+    assert_eq!(w.players[&1].actions.edit_after, old_deadline);
     assert!(!w.take_survival_dirty());
     assert_eq!(w.frontier.energy.loaded_mj(), 0);
     assert_eq!(
-        w.players[&1].inventory.slots[15],
+        w.players[&1].character.inventory.slots[15],
         Some(stack("exa:plank", 2))
     );
 }
@@ -367,9 +368,9 @@ fn selected_id_does_not_authorize_another_vehicle_or_a_forged_ray() {
     miss.yaw = std::f32::consts::PI;
     run(&mut w, miss, false);
     assert!(w.vehicle_cargo(1).is_some());
-    w.players.get_mut(&1).unwrap().yaw = miss.yaw;
+    w.players.get_mut(&1).unwrap().character.yaw = miss.yaw;
     assert!(w.vehicle_cargo(1).is_none());
-    w.players.get_mut(&1).unwrap().yaw = 0.;
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
     assert!(w.vehicle_cargo(1).is_none());
 }
 
@@ -446,8 +447,8 @@ fn local_roster_resident_alone_blocks_the_same_frame_placement() {
         }
         w.terrain.set([x + 8, 31, z + CHUNK_EDGE], PLANK);
         let p = w.players.get_mut(&1).unwrap();
-        p.body.position = [px, py, pz + 3.];
-        assert_eq!(column_at(p.body.position), [-3, -14]);
+        p.character.body.position = [px, py, pz + 3.];
+        assert_eq!(column_at(p.character.body.position), [-3, -14]);
         let mut req = placement(&w);
         let VehicleAction::PlaceFrame { ground, .. } = &mut req.action else {
             unreachable!()
@@ -457,12 +458,12 @@ fn local_roster_resident_alone_blocks_the_same_frame_placement() {
         if occupied {
             assert_eq!(w.frontier.fleet.all().len(), 0);
             assert_eq!(
-                w.players[&1].inventory.slots[9],
+                w.players[&1].character.inventory.slots[9],
                 Some(stack(VehiclePart::Frame.item_id(), 1))
             );
         } else {
             assert_eq!(vehicle(&w).state.pose.position(), site.position());
-            assert!(w.players[&1].inventory.slots[9].is_none());
+            assert!(w.players[&1].character.inventory.slots[9].is_none());
         }
     }
 }

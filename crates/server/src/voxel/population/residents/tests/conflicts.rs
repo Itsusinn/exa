@@ -100,8 +100,8 @@ fn offline_position_is_rechecked_at_login_without_reserving_the_room() {
     let before = snapshot(&w);
     assert_eq!(before.residents[0].patrol.position, FEET[0]);
     login(&mut w, uuid);
-    assert_ne!(w.players[&1].body.position, FEET[0]);
-    assert!(!w.frontier_occupied(w.players[&1].body.position));
+    assert_ne!(w.players[&1].character.body.position, FEET[0]);
+    assert!(!w.frontier_occupied(w.players[&1].character.body.position));
     assert_eq!(snapshot(&w), before);
 }
 

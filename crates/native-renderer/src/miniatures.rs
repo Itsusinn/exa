@@ -203,16 +203,10 @@ pub fn item(id: &str) -> Option<&'static Model> {
 /// With V6 off, hide held items and use the shared client's legacy drop crate.
 pub fn ground(id: &str, v6: bool) -> Option<&'static Model> {
     static LEGACY: LazyLock<Model> = LazyLock::new(|| {
-        use exa_client::{presentation, session};
-        let mut source = session::Model::default();
-        source.items.push(exa_protocol::GroundItem3d {
-            id: 1,
-            position: [0.; 3],
-            item_id: String::new(),
-            instance: None,
-        });
+        let mut source = exa_client::mesh::Mesh::default();
+        exa_client::presentation::append_drop(&mut source, [0.; 3]);
         let mut m = Mesh::default();
-        for v in presentation::actors(&source).vertices {
+        for v in source.vertices {
             m.indices.push(m.vertices.len() as u16);
             m.vertices.push(Vertex {
                 position: v.position,

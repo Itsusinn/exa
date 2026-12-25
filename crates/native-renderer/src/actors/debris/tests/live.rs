@@ -50,7 +50,7 @@ impl Trial {
         ensure!(!matches!(f.flow, Flow::Home | Flow::Exited) && !f.local_error);
         if let Some(cam) = self.game.camera() {
             self.actors.update_view(
-                &f,
+                &f.render(),
                 cam.eye,
                 dt,
                 self.game.capture() == Capture::Captured,
@@ -59,7 +59,7 @@ impl Trial {
             self.actors.feedback(cam, feedback);
         }
         self.clock += f64::from(dt);
-        self.ground.update(&f);
+        self.ground.update(&f.render());
         self.renderer
             .update_items(&self.ground, self.v6, self.clock)?;
         let scene = self.renderer.update(&mut self.game)?;

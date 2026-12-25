@@ -31,6 +31,7 @@ impl VoxelWorld {
             .players
             .get(&viewer)
             .context("unknown scene viewer")?
+            .character
             .body
             .position;
         let center = column_at(position);
@@ -94,10 +95,10 @@ impl VoxelWorld {
         let mut profiles = BTreeSet::new();
         for (&id, p) in &self.players {
             if let Some(roster) = roster {
-                let uuid = p.uuid.context("missing survival scene profile")?;
+                let uuid = p.profile.uuid.context("missing survival scene profile")?;
                 ensure!(profiles.insert(uuid), "duplicate survival scene profile");
                 roster
-                    .check_life(uuid, p.life)
+                    .check_life(uuid, p.character.life)
                     .map_err(|e| anyhow::anyhow!("invalid scene life for player {id}: {e:?}"))?;
             }
             if p.life_phase() != LifePhase::AwaitingSuccessor {
@@ -114,9 +115,9 @@ impl VoxelWorld {
                 .with_context(|| format!("unexpected scene actor {id}"))?;
             ensure!(
                 actor.kind == 0
-                    && actor.position == p.body.position
-                    && actor.yaw == p.yaw
-                    && actor.hp == p.hp
+                    && actor.position == p.character.body.position
+                    && actor.yaw == p.character.yaw
+                    && actor.hp == p.character.hp
                     && actor.max_hp == 100,
                 "stale scene actor {id}"
             );
@@ -145,15 +146,15 @@ impl VoxelWorld {
                         .driven_by(id)
                         .is_some_and(|v| std::ptr::eq(v, car))
                     && p.life_phase() == LifePhase::Alive
-                    && (1..=100).contains(&p.hp)
-                    && p.death_cause.is_none()
-                    && p.body.position == pose.driver_feet(),
+                    && (1..=100).contains(&p.character.hp)
+                    && p.character.death_cause.is_none()
+                    && p.character.body.position == pose.driver_feet(),
                 "invalid occupied seat for player {id}"
             );
             Some(Driver {
                 player_id: id,
-                yaw: p.yaw,
-                pitch: p.pitch,
+                yaw: p.character.yaw,
+                pitch: p.character.pitch,
             })
         } else {
             None

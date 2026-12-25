@@ -1,8 +1,12 @@
 use super::*;
-use exa_model::block::{AIR, BLOCK_IDS, WATER};
-use exa_protocol::{
-    inventory_block, EquipmentKind, ItemDefinition, ItemKind, UseEffect, BANDAGE, BERRIES, CROWBAR,
-    DRINK, FIELD_SUPPLIES, RATION,
+use exa_model::{
+    block::{AIR, BLOCK_IDS, WATER},
+    furniture::inventory_block,
+    item::{
+        ItemDefinition, ItemKind, UseEffect, BANDAGE, BERRIES, CROWBAR, DRINK, FIELD_SUPPLIES,
+        RATION,
+    },
+    EquipmentKind,
 };
 use std::sync::LazyLock;
 

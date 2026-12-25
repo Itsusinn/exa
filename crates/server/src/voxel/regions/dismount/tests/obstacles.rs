@@ -83,7 +83,7 @@ fn v29_resident_blocks_the_preferred_door_in_a_negative_column() {
     frame.write().unwrap();
     let mut loaded = VoxelWorld::load(&path).unwrap();
     let _rx = login(&mut loaded, 2, A);
-    assert_eq!(loaded.players[&2].body.position, feet);
+    assert_eq!(loaded.players[&2].character.body.position, feet);
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn v29_vehicle_order_reserves_negative_seam_for_both_login_orders() {
             for (id, uuid) in [6, 7].into_iter().zip(order) {
                 let _rx = login(&mut loaded, id, uuid);
                 assert_eq!(
-                    loaded.players[&id].body.position,
+                    loaded.players[&id].character.body.position,
                     if uuid == A { second } else { first }
                 );
             }
@@ -145,7 +145,7 @@ fn v29_live_guest_and_zombie_exclude_close_but_nonintersecting_exits() {
     let (tx, _rx) = mpsc::channel(32);
     w.register_player(2, tx).unwrap();
     let guest = [first[0] + 0.8, first[1], first[2]];
-    w.players.get_mut(&2).unwrap().body.position = guest;
+    w.players.get_mut(&2).unwrap().character.body.position = guest;
     assert_eq!(exit(&w, 1), Ok(first));
     let opposite = projected(&w.snapshot_for(&path).unwrap(), A);
     assert!(opposite[0] < PARK[0]);
@@ -159,7 +159,7 @@ fn v29_live_guest_and_zombie_exclude_close_but_nonintersecting_exits() {
     frame.write().unwrap();
     let mut loaded = VoxelWorld::load(&path).unwrap();
     let _rx = login(&mut loaded, 4, A);
-    assert_eq!(loaded.players[&4].body.position, end);
+    assert_eq!(loaded.players[&4].character.body.position, end);
 }
 
 #[test]
@@ -188,6 +188,6 @@ fn v29_no_exits_rechecks_spawn_terrain_live_bodies_and_earlier_reservations() {
     let mut loaded = VoxelWorld::load(&path).unwrap();
     let _b = login(&mut loaded, 7, B);
     let _a = login(&mut loaded, 8, A);
-    assert_eq!(loaded.players[&7].body.position, b);
-    assert_eq!(loaded.players[&8].body.position, a);
+    assert_eq!(loaded.players[&7].character.body.position, b);
+    assert_eq!(loaded.players[&8].character.body.position, a);
 }

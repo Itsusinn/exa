@@ -21,10 +21,11 @@ impl VoxelWorld {
             return;
         }
         let p = &self.players[&player];
-        if p.uuid.is_none()
-            || p.tx.is_closed()
-            || p.hp <= 0
-            || p.utility_reply
+        if p.profile.uuid.is_none()
+            || p.connection.tx.is_closed()
+            || p.character.hp <= 0
+            || p.actions
+                .utility_reply
                 .as_ref()
                 .is_some_and(|r| request.request_id <= r.request_id)
         {
@@ -34,7 +35,7 @@ impl VoxelWorld {
         let result = self.apply_utility(player, request);
         let success = result.is_ok();
         let message = result.unwrap_or_else(|e| e.to_string());
-        self.players.get_mut(&player).unwrap().utility_reply = Some(UtilityResult {
+        self.players.get_mut(&player).unwrap().actions.utility_reply = Some(UtilityResult {
             request_id: request.request_id,
             id: if request.id <= i64::MAX as u64 {
                 request.id
@@ -54,13 +55,13 @@ impl VoxelWorld {
         self.require_external_access(player)?;
         let p = &self.players[&player];
         anyhow::ensure!(
-            p.open_container.is_none()
-                && p.rest.is_none()
-                && p.dressing.is_none()
-                && p.craft_action.is_none(),
+            p.actions.open_container.is_none()
+                && p.actions.rest.is_none()
+                && p.actions.dressing.is_none()
+                && p.actions.craft_action.is_none(),
             "请先关闭容器或结束当前动作。"
         );
-        anyhow::ensure!(self.tick >= p.edit_after, "操作过快，请稍后重试。");
+        anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");
         let edit_after = self.tick.checked_add(6).context("操作时间已耗尽。")?;
         let revision = inventory::next_revision(self.industry_revision)
             .map_err(|_| anyhow::anyhow!("设备版本已耗尽。"))?;
@@ -112,7 +113,7 @@ impl VoxelWorld {
                 let candidate = transfer
                     .apply(
                         self.registry,
-                        &p.inventory,
+                        &p.character.inventory,
                         expected_inventory_revision,
                         old.utility,
                     )
@@ -179,9 +180,9 @@ impl VoxelWorld {
         // still refers to the previous revision and device facts.
         let p = self.players.get_mut(&player).unwrap();
         if let Some(bag) = bag {
-            p.inventory = bag;
+            p.character.inventory = bag;
         }
-        p.edit_after = edit_after;
+        p.actions.edit_after = edit_after;
         self.terrain.equipment.insert(id, changed);
         self.industry_revision = revision;
         self.industry_ledger = ledger;

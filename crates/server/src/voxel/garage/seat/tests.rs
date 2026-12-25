@@ -41,13 +41,13 @@ fn world() -> (VoxelWorld, Peer) {
     w.spawn_sites = vec![[28.5, 7., 32.5], [32.5, 7., 32.5]];
     let rx = login(&mut w, 1);
     let p = w.players.get_mut(&1).unwrap();
-    p.body = Body {
+    p.character.body = Body {
         position: DOOR,
         grounded: true,
         ..Default::default()
     };
-    p.yaw = 0.;
-    p.pitch = -0.4;
+    p.character.yaw = 0.;
+    p.character.pitch = -0.4;
     let pose = VehiclePose::new(PARK, 0.).unwrap();
     w.frontier.fleet.create(pose, &w.terrain, &[DOOR]).unwrap();
     let row = car(&w);
@@ -81,10 +81,15 @@ fn request(w: &VoxelWorld, id: u32, action: VehicleAction) -> VehicleRequest {
     let p = &w.players[&id];
     VehicleRequest {
         player_id: id,
-        generation: p.life.generation,
-        request_id: p.garage.reply.as_ref().map_or(1, |r| r.request_id + 1),
-        yaw: p.yaw,
-        pitch: p.pitch,
+        generation: p.character.life.generation,
+        request_id: p
+            .actions
+            .garage
+            .reply
+            .as_ref()
+            .map_or(1, |r| r.request_id + 1),
+        yaw: p.character.yaw,
+        pitch: p.character.pitch,
         action,
     }
 }
@@ -104,8 +109,13 @@ fn inspect(w: &mut VoxelWorld, id: u32) {
 
 fn queue(w: &mut VoxelWorld, id: u32, input: PlayerInput) {
     let p = &w.players[&id];
-    w.input_for_life(id, p.life.generation, p.inputs.received + 1, input)
-        .unwrap();
+    w.input_for_life(
+        id,
+        p.character.life.generation,
+        p.connection.inputs.received + 1,
+        input,
+    )
+    .unwrap();
 }
 
 fn exit(w: &VoxelWorld) -> std::result::Result<[f32; 3], Blocked> {
@@ -127,11 +137,11 @@ fn switch(w: &mut VoxelWorld, req: VehicleRequest) {
     };
     let revision = car(w).revision + 1;
     let p = &w.players[&1];
-    let view = (p.yaw, p.pitch);
-    let watermarks = (p.inputs.received, p.inputs.last_seq);
-    let life = p.life;
-    let token = p.sight_token.clone();
-    let bag = p.inventory.clone();
+    let view = (p.character.yaw, p.character.pitch);
+    let watermarks = (p.connection.inputs.received, p.connection.inputs.last_seq);
+    let life = p.character.life;
+    let token = p.actions.sight_token.clone();
+    let bag = p.character.inventory.clone();
     let dialogue = w.community_receipt(1).cloned();
     let cargo = car(w).cargo.clone();
     let energy = w.frontier.energy;
@@ -154,20 +164,23 @@ fn switch(w: &mut VoxelWorld, req: VehicleRequest) {
     assert_eq!(car(w).state.speed_mm_s(), 0);
     let p = &w.players[&1];
     assert_eq!(
-        p.body,
+        p.character.body,
         Body {
             position: feet,
             velocity: [0.; 3],
             grounded: !boarding
         }
     );
-    assert!(!p.flying && p.garage.selected.is_none());
-    assert_eq!((p.yaw, p.pitch), view);
-    assert_eq!(p.life, life);
-    assert!(std::sync::Arc::ptr_eq(&token, &p.sight_token));
-    assert_eq!((p.inputs.received, p.inputs.last_seq), watermarks);
-    assert!(p.inputs.inbox.is_empty());
-    assert_eq!(p.inventory, bag);
+    assert!(!p.actions.flying && p.actions.garage.selected.is_none());
+    assert_eq!((p.character.yaw, p.character.pitch), view);
+    assert_eq!(p.character.life, life);
+    assert!(std::sync::Arc::ptr_eq(&token, &p.actions.sight_token));
+    assert_eq!(
+        (p.connection.inputs.received, p.connection.inputs.last_seq),
+        watermarks
+    );
+    assert!(p.connection.inputs.inbox.is_empty());
+    assert_eq!(p.character.inventory, bag);
     assert_eq!(w.community_receipt(1), dialogue.as_ref());
     assert_eq!(car(w).assembly, assembly);
     assert_eq!(car(w).cargo, cargo);
@@ -186,16 +199,27 @@ fn reject(w: &mut VoxelWorld, req: VehicleRequest) {
             w.frontier.fleet.driven_by(id).map(|v| v.id),
             w.frontier.energy,
             w.survival_dirty,
-            p.inventory.clone(),
-            (p.body, p.flying, p.yaw, p.pitch, p.life, p.edit_after),
+            p.character.inventory.clone(),
             (
-                p.teleport,
-                p.pipe_reply.clone(),
-                p.open_container,
+                p.character.body,
+                p.actions.flying,
+                p.character.yaw,
+                p.character.pitch,
+                p.character.life,
+                p.actions.edit_after,
+            ),
+            (
+                p.actions.teleport,
+                p.connection.pipe_reply.clone(),
+                p.actions.open_container,
                 p.rest_view(),
             ),
-            (p.inputs.received, p.inputs.last_seq, p.inputs.inbox.clone()),
-            p.garage.selected,
+            (
+                p.connection.inputs.received,
+                p.connection.inputs.last_seq,
+                p.connection.inputs.inbox.clone(),
+            ),
+            p.actions.garage.selected,
             w.community_receipt(id).cloned(),
         )
     };
@@ -212,18 +236,18 @@ fn inspected_stationary_car_boards_then_exits_during_cooldown() {
     let (mut w, _rx) = world();
     inspect(&mut w, 1);
     let p = w.players.get_mut(&1).unwrap();
-    p.body.velocity = [0.4, 0., 0.];
-    p.yaw = 1.2;
+    p.character.body.velocity = [0.4, 0., 0.];
+    p.character.yaw = 1.2;
     p.swing(0);
     let mut req = board(&w);
     req.yaw = 0.;
     switch(&mut w, req);
-    assert_eq!(w.players[&1].edit_after, w.tick + 6);
+    assert_eq!(w.players[&1].actions.edit_after, w.tick + 6);
     assert_eq!(w.players[&1].pending_sounds(), 1);
     let mut leave = request(&w, 1, LEAVE);
     leave.pitch = 1.5;
     switch(&mut w, leave);
-    assert_eq!(w.players[&1].edit_after, w.tick + 6);
+    assert_eq!(w.players[&1].actions.edit_after, w.tick + 6);
 }
 
 #[test]
@@ -231,7 +255,7 @@ fn occupied_correct_seat_leaves_without_inspect_or_gaze() {
     let (mut w, _rx) = world();
     stage(&mut w, Change::Board(1));
     let feet = car(&w).state.pose.driver_feet();
-    w.players.get_mut(&1).unwrap().body = Body {
+    w.players.get_mut(&1).unwrap().character.body = Body {
         position: feet,
         ..Default::default()
     };

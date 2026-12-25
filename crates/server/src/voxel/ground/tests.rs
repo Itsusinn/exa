@@ -114,7 +114,7 @@ fn receive(w: &VoxelWorld, peer: &mut Peer) -> Snapshot3d {
         )
         .unwrap();
     assert_eq!(next, expected);
-    assert_eq!(w.players[&peer.id].ground_state, Some(next));
+    assert_eq!(w.players[&peer.id].view.ground_state, Some(next));
     match frame.ground {
         GroundUpdate::Inline => peer.rows.clone_from(&frame.snapshot.items),
         GroundUpdate::Paged { .. } => peer.rows = staged,

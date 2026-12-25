@@ -68,7 +68,7 @@ pub fn verify(dir: &Path) -> Result<()> {
                 );
                 *lod.entry((result.key.tile.stride, result.effective_stride))
                     .or_insert(0usize) += 1;
-                vertices += result.mesh.vertices.len();
+                vertices += result.mesh.vertex_count();
             } else {
                 ensure!(start.elapsed() < Duration::from_secs(120), "mesh timeout");
                 if let Some(error) = mesher.error() {

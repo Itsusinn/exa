@@ -127,10 +127,10 @@ fn stopped_rescue() -> Result<()> {
     for (id, generation) in [(1, 2), (2, 1)] {
         let p = &w.players[&id];
         let s = w.survival_view(p).context("Missing survival view")?;
-        ensure!(s.life.generation == generation && p.hp == 100);
+        ensure!(s.life.generation == generation && p.character.hp == 100);
         ensure!(s.life.died_at.is_none() && s.death_cause.is_none() && s.remains.is_empty());
     }
-    let tool = w.players[&1].inventory.slots[0].clone();
+    let tool = w.players[&1].character.inventory.slots[0].clone();
     ensure!(tool != first.slots[0] && tool != other.slots[0]);
     ensure!(tool
         .as_ref()
@@ -143,7 +143,8 @@ fn stopped_rescue() -> Result<()> {
     }
     other.slots[1].as_mut().unwrap().quantity += 1;
     ensure!(
-        w.players[&1].inventory.slots == expected && w.players[&2].inventory.slots == other.slots
+        w.players[&1].character.inventory.slots == expected
+            && w.players[&2].character.inventory.slots == other.slots
     );
     eprintln!("Restored generations 2 and 1, all 72 slots, both original tools and one new tool");
     Ok(())
@@ -340,15 +341,17 @@ fn stopped_practice() -> Result<()> {
     let _peer = join(w, 1, *id.as_bytes());
     let p = &w.players[&1];
     ensure!(
-        p.progression.generation() == 1
-            && p.progression.profession().is_none()
-            && p.inventory.slots == bag.slots
+        p.character.progression.generation() == 1
+            && p.character.progression.profession().is_none()
+            && p.character.inventory.slots == bag.slots
     );
     ensure!(
-        [Skill::Carpentry, Skill::FirstAid, Skill::Mechanics].map(|s| p.progression.experience(s))
+        [Skill::Carpentry, Skill::FirstAid, Skill::Mechanics]
+            .map(|s| p.character.progression.experience(s))
             == [24, 0, 2]
     );
     ensure!(p
+        .character
         .body
         .position
         .into_iter()
@@ -416,12 +419,14 @@ fn stopped_legacy() -> Result<()> {
     let _peer = join(w, 1, *id.as_bytes());
     let p = &w.players[&1];
     let s = w.survival_view(p).context("Missing successor")?;
-    ensure!(s.life.generation == 2 && p.hp > 0 && p.inventory.slots == bag.slots);
+    ensure!(
+        s.life.generation == 2 && p.character.hp > 0 && p.character.inventory.slots == bag.slots
+    );
     ensure!(s.life.died_at.is_none() && s.death_cause.is_none() && s.remains.is_empty());
     ensure!(s.needs.claim_in > 0 && s.needs.request_id == 0);
     eprintln!(
         "Generation 2, HP {}, crowbar durability {} and {}, no nearby bag",
-        p.hp, fresh.durability, old.durability
+        p.character.hp, fresh.durability, old.durability
     );
     Ok(())
 }
@@ -447,16 +452,16 @@ fn provisions(dir: std::path::PathBuf, treated: bool) -> Result<()> {
     let _peer = join(w, 1, *id.as_bytes());
     let p = &w.players[&1];
     let n = w.needs_view(p);
-    ensure!(p.life.generation == 1 && p.inventory.slots == bag.slots);
+    ensure!(p.character.life.generation == 1 && p.character.inventory.slots == bag.slots);
     ensure!(n.near_spawn && n.request_id == 0 && n.rest.is_none() && n.dressing.is_none());
     if treated {
         let leg = n.wounds[4];
         ensure!(leg.damage == 12 && leg.bandaged && leg.bleeding == 0);
         ensure!(n.wounds.iter().filter(|part| part.damage != 0).count() == 1);
-        ensure!(p.hp > 0 && p.hp <= 97);
+        ensure!(p.character.hp > 0 && p.character.hp <= 97);
         eprintln!(
             "Treated leg: damage 12, no bleeding, HP {}, three bandages",
-            p.hp
+            p.character.hp
         );
     } else {
         ensure!(n.fatigue >= 2);
@@ -484,7 +489,11 @@ fn stopped_shelter() -> Result<()> {
     let _peer = join(w, 1, *id.as_bytes());
     let p = &w.players[&1];
     let n = w.needs_view(p);
-    ensure!(p.life.generation == 1 && p.inventory.slots == bag.slots && p.hp == 82);
+    ensure!(
+        p.character.life.generation == 1
+            && p.character.inventory.slots == bag.slots
+            && p.character.hp == 82
+    );
     ensure!(n.rest.is_none() && n.request_id == 0 && n.fatigue >= 3);
     ensure!((3500..3600).contains(&n.thermal.temperature));
     ensure!(w.terrain.get([28, 6, 32]) == SNOW);

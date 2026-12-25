@@ -9,9 +9,10 @@ use crate::{
     vehicle::{pedestrian::VehicleObstacles, VehiclePose},
     EYE_HEIGHT,
 };
-use exa_protocol::{
-    Equipment, EquipmentKind, FurnitureFacing::PosZ, FurnitureKind::Shelf, PipeAnchor, AIR,
-    BIRCH_LEAVES, CHEST, GRASS, LEAVES, PINE_LEAVES, ROAD_LANDING, STONE, WATER,
+use exa_model::{
+    block::{AIR, BIRCH_LEAVES, CHEST, GRASS, LEAVES, PINE_LEAVES, ROAD_LANDING, STONE, WATER},
+    furniture::{FurnitureFacing::PosZ, FurnitureKind::Shelf},
+    Equipment, EquipmentKind, PipeAnchor,
 };
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 

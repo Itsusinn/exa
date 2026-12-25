@@ -1,5 +1,5 @@
 //! Bounded CPU-only distant meshing. No engine objects cross the worker boundary.
-use crate::mesh::{Mesh, NORMALS};
+use crate::mesh::{TerrainMesh, NORMALS};
 use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
 use std::sync::{
@@ -426,13 +426,13 @@ fn build(job: &Job, cancellation: &AtomicU64) -> Option<ReadyMesh> {
 }
 
 enum Build {
-    Ready(Mesh),
+    Ready(TerrainMesh),
     OverBudget,
     Cancelled,
 }
 
 fn mesh(job: &Job, cells: &Cells, budget: usize, cancellation: &AtomicU64) -> Build {
-    let mut result = Mesh::default();
+    let mut result = TerrainMesh::default();
     let dimensions = cells.dimensions;
     let base = [job.key.tile.origin[0], 0, job.key.tile.origin[1]];
     // Closed boundaries are deliberate: a neighboring tile or parent may not
@@ -486,7 +486,7 @@ fn mesh(job: &Job, cells: &Cells, budget: usize, cancellation: &AtomicU64) -> Bu
                     while v + h < height && (u..u + w).all(|x| mask[x + width * (v + h)] == block) {
                         h += 1;
                     }
-                    if result.vertices.len() + 6 > budget {
+                    if result.vertex_count() + 6 > budget {
                         return Build::OverBudget;
                     }
                     let mut min = base.map(|v| v as f32);
@@ -497,7 +497,12 @@ fn mesh(job: &Job, cells: &Cells, budget: usize, cancellation: &AtomicU64) -> Bu
                     size[axes[0]] *= w as f32;
                     size[axes[1]] *= h as f32;
                     let (color, pattern) = crate::presentation::terrain_finish(block, face);
-                    result.block_face(min, size, face, color, pattern);
+                    let surface = if block == WATER {
+                        &mut result.water
+                    } else {
+                        &mut result.solid
+                    };
+                    surface.block_face(min, size, face, color, pattern);
                     for row in v..v + h {
                         mask[u + width * row..u + w + width * row].fill(AIR);
                     }
@@ -585,15 +590,42 @@ mod tests {
             );
             let result = build(&job, &AtomicU64::new(0)).unwrap();
             assert_eq!(result.effective_stride, u16::from(stride));
-            assert_eq!(result.mesh.vertices.len(), 36);
-            assert!(result.mesh.vertices.iter().all(|v| (tile.origin[0] as f32
-                ..=(tile.origin[0] + tile.span()) as f32)
-                .contains(&v.position[0])
-                && (tile.origin[1] as f32..=(tile.origin[1] + tile.span()) as f32)
-                    .contains(&v.position[2])
-                && (3.0 * tile.y_stride() as f32..=4.0 * tile.y_stride() as f32)
-                    .contains(&v.position[1])));
+            assert_eq!(result.mesh.vertex_count(), 36);
+            assert!(result
+                .mesh
+                .solid
+                .vertices
+                .iter()
+                .all(
+                    |v| (tile.origin[0] as f32..=(tile.origin[0] + tile.span()) as f32)
+                        .contains(&v.position[0])
+                        && (tile.origin[1] as f32..=(tile.origin[1] + tile.span()) as f32)
+                            .contains(&v.position[2])
+                        && (3.0 * tile.y_stride() as f32..=4.0 * tile.y_stride() as f32)
+                            .contains(&v.position[1])
+                ));
         }
+    }
+
+    #[test]
+    fn adjacent_water_and_stone_share_one_budget() {
+        let mut blocks = vec![AIR; 32768];
+        blocks[0] = WATER;
+        blocks[1] = STONE;
+        let job = job([0, 0], 1, blocks);
+        let cells = Cells::from_job(&job, 1);
+        let cancellation = AtomicU64::new(0);
+        assert!(matches!(
+            mesh(&job, &cells, 65, &cancellation),
+            Build::OverBudget
+        ));
+        let Build::Ready(result) = mesh(&job, &cells, 66, &cancellation) else {
+            panic!()
+        };
+        assert_eq!(result.solid.vertices.len(), 36);
+        assert_eq!(result.water.vertices.len(), 30);
+        assert!(result.water.vertices.iter().all(|v| v.position[0] <= 1.));
+        assert!(result.solid.vertices.iter().all(|v| v.position[0] >= 1.));
     }
 
     #[test]
@@ -608,16 +640,18 @@ mod tests {
         let mut coarse = vec![AIR; distant_tile_block_count(coarse_key).unwrap()];
         coarse[16 * (2 + 16 * 3)] = STONE;
         let coarse = build(&job([0, 0], 2, coarse), &AtomicU64::new(0)).unwrap();
-        assert_eq!(fine.mesh.vertices.len(), 36);
-        assert_eq!(coarse.mesh.vertices.len(), 36);
+        assert_eq!(fine.mesh.vertex_count(), 36);
+        assert_eq!(coarse.mesh.vertex_count(), 36);
         assert!(fine
             .mesh
+            .solid
             .vertices
             .iter()
             .filter(|v| v.normal == [1.0, 0.0, 0.0])
             .all(|v| v.position[0] == 0.0));
         assert!(coarse
             .mesh
+            .solid
             .vertices
             .iter()
             .filter(|v| v.normal == [-1.0, 0.0, 0.0])
@@ -644,9 +678,9 @@ mod tests {
             let job = job([0, 0], stride, blocks);
             let result = build(&job, &AtomicU64::new(0)).unwrap();
             assert!(result.effective_stride > u16::from(stride));
-            assert!(!result.mesh.vertices.is_empty());
+            assert!(result.mesh.vertex_count() > 0);
             assert!(
-                result.mesh.vertices.len()
+                result.mesh.vertex_count()
                     <= if stride == 1 {
                         MAX_FINE_VERTICES
                     } else {
@@ -711,7 +745,7 @@ mod tests {
     #[test]
     fn empty_tile_is_a_completed_zero_geometry_result() {
         let result = build(&job([0, 0], 1, vec![AIR; 32768]), &AtomicU64::new(0)).unwrap();
-        assert!(result.mesh.vertices.is_empty());
+        assert_eq!(result.mesh.vertex_count(), 0);
         assert_eq!(result.effective_stride, 1);
     }
 

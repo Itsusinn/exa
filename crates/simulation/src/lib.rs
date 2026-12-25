@@ -1,5 +1,9 @@
 //! Deterministic, host-independent character movement shared by authority and prediction.
-use exa_protocol::{Body, PlayerInput};
+use exa_model::{
+    block,
+    furniture::{block_parts, container_block, furniture},
+    player::{Body, PlayerInput, Wound},
+};
 pub mod barter;
 pub mod crafting;
 pub mod equipment;
@@ -13,7 +17,7 @@ pub mod targeting;
 pub mod utility;
 pub mod vehicle;
 
-pub const DT: f32 = 1.0 / exa_protocol::TICKS_PER_SECOND as f32;
+pub const DT: f32 = 1.0 / exa_model::time::TICKS_PER_SECOND as f32;
 pub const RADIUS: f32 = 0.29;
 pub const HEIGHT: f32 = 1.75;
 pub const EYE_HEIGHT: f32 = 1.58;
@@ -88,8 +92,8 @@ enum Locomotion {
 pub struct Mobility(u16);
 
 impl Mobility {
-    pub fn from_wounds(wounds: &[exa_protocol::Wound; 6]) -> Self {
-        use exa_protocol::BodyPart::*;
+    pub fn from_wounds(wounds: &[Wound; 6]) -> Self {
+        use exa_model::player::BodyPart::*;
         Self(
             (u16::from(wounds[LeftLeg as usize].damage)
                 + u16::from(wounds[RightLeg as usize].damage))
@@ -288,25 +292,24 @@ fn player_bounds(position: [f32; 3]) -> equipment::CollisionBox {
 }
 
 pub fn overlaps_block(position: [f32; 3], cell: [i32; 3], block: u8) -> bool {
-    if let Some(parts) = exa_protocol::block_parts(block) {
+    if let Some(parts) = block_parts(block) {
         let body = player_bounds(position);
         parts.iter().any(|part| {
             let (min, max) = part.bounds_at(cell);
             body.overlaps(&equipment::CollisionBox { min, max })
         })
     } else {
-        !matches!(block, exa_protocol::AIR | exa_protocol::WATER)
-            && overlaps(position, &|p| p == cell)
+        !matches!(block, block::AIR | block::WATER) && overlaps(position, &|p| p == cell)
     }
 }
 
 pub fn overlaps_grid(position: [f32; 3], map: &grid::Grid) -> bool {
     if overlaps(position, &|p| {
         let block = map.get(p);
-        if exa_protocol::block_parts(block).is_some() {
+        if block_parts(block).is_some() {
             overlaps_block(position, p, block)
         } else {
-            !matches!(block, exa_protocol::AIR | exa_protocol::WATER)
+            !matches!(block, block::AIR | block::WATER)
         }
     }) {
         return true;
@@ -374,16 +377,16 @@ fn container_visible(
     let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
     let center = target.map(|v| v as f32 + 0.5);
     let block = map.get(target);
-    if !exa_protocol::valid_position(eye)
-        || !exa_protocol::container_block(block)
-        || distance(eye, center) > exa_protocol::CONTAINER_REACH
+    if !exa_model::valid_position(eye)
+        || !container_block(block)
+        || distance(eye, center) > exa_model::CONTAINER_REACH
     {
         return false;
     }
     let visible = |point| {
         !obstacles.blocks_line(eye, point) && clear_line_grid_except(eye, point, map, Some(target))
     };
-    if let Some((kind, facing)) = exa_protocol::furniture(block) {
+    if let Some((kind, facing)) = furniture(block) {
         // An open shelf can have air at the cell centre. Require a visible
         // solid part even for a direct network request without a client ray.
         return kind.boxes(facing).iter().any(|part| {
@@ -409,7 +412,7 @@ pub fn targeted_container(
 mod tests {
     #[test]
     fn road_tread_requires_contact_known_headroom_and_a_real_riser() {
-        use exa_protocol::{AIR, GRAVEL, ROAD_STEP, STONE};
+        use exa_model::block::{AIR, GRAVEL, ROAD_STEP, STONE};
         let mut g = grid::Grid::empty();
         for z in 6..=12 {
             g.set([10, 0, z], GRAVEL);
@@ -449,7 +452,10 @@ mod tests {
 
     #[test]
     fn furniture_gaps_faces_and_reach_share_the_same_parts() {
-        use exa_protocol::{FurnitureFacing::PosZ, FurnitureKind::*, CHEST};
+        use exa_model::{
+            block::CHEST,
+            furniture::{FurnitureFacing::PosZ, FurnitureKind::*},
+        };
         let mut map = grid::Grid::empty();
         let cell = [10, 2, 9];
         let behind = [10, 2, 8];
@@ -477,7 +483,7 @@ mod tests {
 
     #[test]
     fn mobility_bounds_apply_after_diagonal_normalization_and_leave_flight_unchanged() {
-        let mut wounds = [exa_protocol::Wound::default(); 6];
+        let mut wounds = [Wound::default(); 6];
         wounds[4].damage = 100;
         wounds[5].damage = 100;
         let hurt = Mobility::from_wounds(&wounds);
@@ -638,7 +644,7 @@ mod tests {
     #[test]
     fn chest_targeting_stops_at_walls_and_respects_reach() {
         let mut map = grid::Grid::empty();
-        map.set([10, 7, 10], exa_protocol::CHEST);
+        map.set([10, 7, 10], exa_model::block::CHEST);
         let feet = [10.5, 7.0, 12.5];
         let pitch = (-1.08f32).atan2(2.0);
         assert_eq!(
@@ -649,10 +655,10 @@ mod tests {
             targeted_container(&map, feet, std::f32::consts::PI, pitch),
             None
         );
-        map.set([10, 8, 11], exa_protocol::STONE);
+        map.set([10, 8, 11], exa_model::block::STONE);
         assert_eq!(targeted_container(&map, feet, 0.0, pitch), None);
         assert!(!container_reachable(&map, feet, [10, 7, 10]));
-        map.set([10, 8, 11], exa_protocol::AIR);
+        map.set([10, 8, 11], block::AIR);
         assert!(!container_reachable(&map, [10.5, 7.0, 15.5], [10, 7, 10]));
         assert!(map.solid([10, 7, 10]));
     }

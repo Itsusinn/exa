@@ -181,7 +181,7 @@ fn v29_sandbox_guest_feet_tools_and_occupied_seat_gate_publication() {
     let id = park(&mut w);
     let (tx, _rx) = mpsc::channel(64);
     w.register_player(7, tx).unwrap();
-    let feet = w.players[&7].body.position;
+    let feet = w.players[&7].character.body.position;
     w.save(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
     let expected = w.frontier_snapshot().unwrap();
@@ -201,14 +201,14 @@ fn v29_sandbox_guest_feet_tools_and_occupied_seat_gate_publication() {
         .contains("occupied vehicle"));
     assert!(w.frontier.fleet.driven_by(7).is_some());
     change(&mut w, id, Change::Leave(7));
-    w.players.get_mut(&7).unwrap().body.position = PARK;
+    w.players.get_mut(&7).unwrap().character.body.position = PARK;
     assert_eq!(
         w.save(&path).unwrap_err().to_string(),
         "vehicle overlaps actor"
     );
     let guest = w.players.get_mut(&7).unwrap();
-    guest.body.position = feet;
-    guest.inventory.slots[4] = Some(knife());
+    guest.character.body.position = feet;
+    guest.character.inventory.slots[4] = Some(knife());
     assert!(w
         .save(&path)
         .unwrap_err()
@@ -234,7 +234,7 @@ fn v29_writer_checks_cargo_against_every_persistent_owner() {
         match owner {
             0..=2 => {
                 let p = w.players.get_mut(&1).unwrap();
-                p.inventory.slots[4] = Some(knife());
+                p.character.inventory.slots[4] = Some(knife());
                 if owner == 2 {
                     p.hurt(injury::Damage::OutOfWorld);
                     w.end_life(1);

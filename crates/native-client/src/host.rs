@@ -69,7 +69,7 @@ impl Default for Scope {
     }
 }
 
-/// Valid until the next Host mutation. Borrow dropped items via world.ground_items().
+/// Valid until the next Host mutation. Use [Frame::render] for renderer inputs.
 pub struct Frame<'a> {
     pub flow: Flow,
     pub scope: Scope,

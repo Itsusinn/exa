@@ -6,8 +6,10 @@ use crate::{
     grid::Grid,
     EYE_HEIGHT, HEIGHT, RADIUS,
 };
-use exa_model::vehicle::VehicleSlot;
-use exa_protocol::{valid_position, BLOCK_REACH, WORLD_HEIGHT, WORLD_LIMIT};
+use exa_model::{
+    player::PlayerInput, valid_position, vehicle::VehicleSlot, BLOCK_REACH, WORLD_HEIGHT,
+    WORLD_LIMIT,
+};
 use std::f32::consts::TAU;
 
 pub mod cargo;
@@ -134,7 +136,7 @@ impl VehiclePose {
 
 fn aim(feet: [f32; 3], yaw: f32, pitch: f32) -> Option<([f32; 3], [f32; 3])> {
     let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
-    if !valid_position(feet) || !valid_position(eye) || !(yaw.abs() <= TAU && pitch.abs() <= 1.5) {
+    if !valid_position(feet) || !valid_position(eye) || !PlayerInput::valid_view(yaw, pitch) {
         return None;
     }
     Some((

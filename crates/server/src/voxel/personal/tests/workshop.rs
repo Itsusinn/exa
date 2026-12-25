@@ -72,14 +72,14 @@ fn create(dir: &Path) -> Result<()> {
         accept(&mut w, 1, resident(i));
     }
     let a = w.players.get_mut(&1).unwrap();
-    a.body.position = TRADER;
-    a.yaw = 0.;
-    a.inventory.slots[9] = Some(stack("exa:plank", 3));
+    a.character.body.position = TRADER;
+    a.character.yaw = 0.;
+    a.character.inventory.slots[9] = Some(stack("exa:plank", 3));
     let b = w.players.get_mut(&2).unwrap();
-    b.body.position = BUILDER;
-    b.yaw = 0.;
-    b.pitch = -0.5;
-    for (slot, (item, qty)) in b.inventory.slots[9..].iter_mut().zip(PARTS) {
+    b.character.body.position = BUILDER;
+    b.character.yaw = 0.;
+    b.character.pitch = -0.5;
+    for (slot, (item, qty)) in b.character.inventory.slots[9..].iter_mut().zip(PARTS) {
         *slot = Some(stack(item, qty));
     }
     park(&mut w);
@@ -101,12 +101,19 @@ fn reopen(dir: &Path) -> Result<()> {
     let _b = join(&mut w, 2, identity(dir, "builder.uuid")?);
     for (id, feet) in [(1, TRADER), (2, BUILDER)] {
         let p = &w.players[&id];
-        ensure!(p.body.position == feet && p.life.generation == 1 && p.inventory.revision == 0);
+        ensure!(
+            p.character.body.position == feet
+                && p.character.life.generation == 1
+                && p.character.inventory.revision == 0
+        );
         let f = read(&mut w, id);
         ensure!(f.selection.is_none() && f.receipt.is_none() && f.vehicle_result.is_none());
     }
-    ensure!(w.players[&1].inventory.slots[9] == Some(stack("exa:plank", 3)));
-    for (s, (item, n)) in w.players[&2].inventory.slots[9..].iter().zip(PARTS) {
+    ensure!(w.players[&1].character.inventory.slots[9] == Some(stack("exa:plank", 3)));
+    for (s, (item, n)) in w.players[&2].character.inventory.slots[9..]
+        .iter()
+        .zip(PARTS)
+    {
         ensure!(*s == Some(stack(item, n)));
     }
     let first = read(&mut w, 1).tracking;

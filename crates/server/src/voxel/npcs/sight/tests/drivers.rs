@@ -40,7 +40,7 @@ fn bound_targets_chassis_stops_low_hit_but_exposed_chest_takes_high_hit() {
     assert!(clear_line_grid(chest(low), chest(target), &w.terrain));
     pass(&mut w);
     assert_eq!(seen(&w, h), None);
-    assert_eq!(w.players[&1].hp, 100);
+    assert_eq!(w.players[&1].character.hp, 100);
     assert_eq!(w.npcs.npc(h).attack_tick, 0);
 
     // Move the attacker onto an adjacent full block, outside the chassis.
@@ -54,7 +54,7 @@ fn bound_targets_chassis_stops_low_hit_but_exposed_chest_takes_high_hit() {
         .blocks_line(chest(high), chest(target)));
     pass(&mut w);
     assert_eq!(seen(&w, h), Some((1, target, 31)));
-    assert_eq!(w.players[&1].hp, 96);
+    assert_eq!(w.players[&1].character.hp, 96);
     assert_eq!(w.npcs.npc(h).attack_tick, 31);
 }
 
@@ -70,7 +70,7 @@ fn earlier_lethal_hit_skips_fatal_target_but_other_driver_box_blocks_until_leave
     let killer = w.spawn_test_npc(0, [33.5, 8., 34.5]);
     let h = w.spawn_test_npc(1, from);
     let _peer = player(&mut w, 2, to);
-    w.players.get_mut(&1).unwrap().hp = 4;
+    w.players.get_mut(&1).unwrap().character.hp = 4;
     assert!(clear_line_grid(chest(from), chest(to), &w.terrain));
     for occupied in [false, true] {
         let boxes: Vec<_> = pose.occupancy(occupied).collect();
@@ -85,12 +85,12 @@ fn earlier_lethal_hit_skips_fatal_target_but_other_driver_box_blocks_until_leave
     // The earlier NPC kills the driver in this very pass. The later observer
     // must skip that player, but Fleet still owns the seat until dismount.
     pass(&mut w);
-    assert_eq!(w.players[&1].hp, 0);
+    assert_eq!(w.players[&1].character.hp, 0);
     assert_eq!(w.npcs.npc(killer).attack_tick, 30);
     assert_eq!(seen(&w, h), None);
     assert_eq!(w.npcs.npc(h).attack_tick, 0);
     change(&mut w, id, Change::Leave(1));
     pass(&mut w);
     assert_eq!(seen(&w, h), Some((2, to, 31)));
-    assert_eq!(w.players[&2].hp, 100);
+    assert_eq!(w.players[&2].character.hp, 100);
 }

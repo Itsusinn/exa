@@ -50,7 +50,7 @@ fn demo(p: &mut Probe) -> Result<()> {
     let mut g = Ground::default();
     loop {
         let _ = game.tick(1. / 60.);
-        g.update(&game.frame());
+        g.update(&game.frame().render());
         if p.renderer.update(&mut game)?.near_current() == 128 {
             break;
         }
@@ -79,7 +79,7 @@ fn demo(p: &mut Probe) -> Result<()> {
     ensure!(p.renderer.items.cache.batches().count() == 0 && p.renderer.items.meshes.is_empty());
     ensure!(p.sync(&g, true)?.uploaded_meshes == 1);
     let _ = game.disconnect();
-    g.update(&game.frame());
+    g.update(&game.frame().render());
     ensure!(p.renderer.update(&mut game)?.visible().count() == 0);
     ensure!(p.sync(&g, true)?.released_batches == 1);
     ensure!(p.capture("disconnected", front, Some(0.))?.covered() == 0);
@@ -92,7 +92,7 @@ fn small(p: &mut Probe) -> Result<()> {
     let mut data = rows(1, false);
     data[0].item_id = BANDAGE.into();
     w.inline(&data);
-    g.update(&w.frame());
+    g.update(&w.frame().render());
     let eye = camera(BODY);
     ensure!(p.sync(&g, true)?.drop_writes == 1);
     let bandage = p.capture("bandage", eye, Some(0.))?;
@@ -106,7 +106,7 @@ fn small(p: &mut Probe) -> Result<()> {
     data[0].position[2] += 6.;
     w.bags.push(bag(BODY));
     w.inline(&data);
-    g.update(&w.frame());
+    g.update(&w.frame().render());
     let s = p.sync(&g, false)?;
     ensure!(s.drops == 1 && s.bag_writes == 1 && s.released_batches == 1);
     p.audit("bag", &g)?;
@@ -120,7 +120,7 @@ fn small(p: &mut Probe) -> Result<()> {
     ensure!(bag == p.capture("bag-later", eye, Some(7.))?);
     w.bags[0].position[0] += 0.6;
     w.inline(&data);
-    g.update(&w.frame());
+    g.update(&w.frame().render());
     let moved = p.sync(&g, true)?;
     ensure!(moved.bag_writes == 1 && moved.drop_writes == 0);
     p.audit("bag-moved", &g)?;
@@ -128,7 +128,7 @@ fn small(p: &mut Probe) -> Result<()> {
     ensure!(shifted.depth() == 0. && shifted.covered() > 0);
     w.bags.clear();
     w.inline(&[]);
-    g.update(&w.frame());
+    g.update(&w.frame().render());
     ensure!(p.sync(&g, true)?.released_batches == 2);
     ensure!(p.capture("bag-empty", eye, Some(7.))?.covered() == 0);
     Ok(())
@@ -148,10 +148,13 @@ fn staggered(p: &mut Probe) -> Result<()> {
     let mut g = Ground::default();
     for (count, t) in [(1, 2.), (2, 3.8)] {
         session.model.items = data[..count].to_vec();
-        g.update(&Frame {
-            world: &session.model,
-            ..host.frame()
-        });
+        g.update(
+            &Frame {
+                world: &session.model,
+                ..host.frame()
+            }
+            .render(),
+        );
         let s = p.renderer.update_items(&g, true, t)?;
         ensure!(s.drop_batches == 1 && s.drop_writes == count);
     }
@@ -202,13 +205,13 @@ fn batched(p: &mut Probe) -> Result<()> {
     p.audit("batches", &g)?;
     check_bandage(&p.capture("batches", eye, Some(0.))?)?;
     w.delta(vec![data[0].id]);
-    g.update(&w.frame());
+    g.update(&w.frame().render());
     let s = p.sync(&g, true)?;
     ensure!((s.removals, s.drop_writes, s.drops) == (1, 1, 1025));
     p.audit("patched", &g)?;
     ensure!(p.capture("patched", eye, Some(0.))?.covered() == 0);
     w.inline(&data[2..]);
-    g.update(&w.frame());
+    g.update(&w.frame().render());
     let s = p.sync(&g, true)?;
     ensure!(s.drop_writes == 1024 && s.released_batches == 4);
     p.audit("inline", &g)?;
@@ -228,13 +231,13 @@ fn stress(p: &mut Probe, mixed: bool) -> Result<()> {
     p.audit(name, &g)?;
     ensure!(p.sync(&g, !mixed)?.instance_bytes() == 0);
     w.delta(data[..4].iter().map(|d| d.id).collect());
-    g.update(&w.frame());
+    g.update(&w.frame().render());
     let s = p.sync(&g, !mixed)?;
     ensure!((s.drops, s.removals, s.instance_bytes()) == (MAX_ITEMS - 4, 4, 80));
     p.audit(&format!("{name}-patch"), &g)?;
     for d in &data[4..6] {
         w.delta(vec![d.id]);
-        g.update(&w.frame());
+        g.update(&w.frame().render());
     }
     ensure!(p.sync(&g, !mixed)?.drop_writes == MAX_ITEMS - 6);
     p.audit(&format!("{name}-skipped"), &g)?;
@@ -243,10 +246,13 @@ fn stress(p: &mut Probe, mixed: bool) -> Result<()> {
     p.renderer = Renderer::new(&r.device, &r.queue, r.faults.clone(), COLOR)?;
     ensure!(p.sync(&g, !mixed)?.drop_writes == MAX_ITEMS - 6);
     p.audit(&format!("{name}-rebuilt"), &g)?;
-    g.update(&Frame {
-        connected: false,
-        ..w.frame()
-    });
+    g.update(
+        &Frame {
+            connected: false,
+            ..w.frame()
+        }
+        .render(),
+    );
     ensure!(p.sync(&g, !mixed)?.released_batches == s.drop_batches);
     ensure!(p.renderer.items.meshes.is_empty());
     Ok(())

@@ -59,8 +59,11 @@ fn rejected(path: &Path) -> String {
 fn legacy_world() -> VoxelWorld {
     let (mut w, _rx) = fixture();
     let p = w.players.get_mut(&1).unwrap();
-    assert!(p.progression.select_profession(Profession::Mechanic));
-    assert!(p.progression.practice(Skill::Carpentry, 8));
+    assert!(p
+        .character
+        .progression
+        .select_profession(Profession::Mechanic));
+    assert!(p.character.progression.practice(Skill::Carpentry, 8));
     w.unregister_player(1);
     let mut pump = device(4, EquipmentKind::Pump, [26, 20, 26]);
     pump.revision = 6;
@@ -181,7 +184,7 @@ fn exact_v27_preserves_old_controls_ledger_progression_and_recoverable_backups()
         .register_profile(3, [1; 16], "renamed".into(), tx)
         .unwrap();
     assert_eq!(
-        reopened.players[&3].progression,
+        reopened.players[&3].character.progression,
         w.survival.progression.unwrap()[&[1; 16]]
     );
 }

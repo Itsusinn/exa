@@ -19,7 +19,7 @@ fn malformed_impersonated_duplicate_and_reordered_packets_are_inert() {
         false,
     );
     let result = w.community_receipt(1).cloned();
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     let visits = w.npcs.visits();
     for bad in [
         Request {
@@ -60,7 +60,7 @@ fn malformed_impersonated_duplicate_and_reordered_packets_are_inert() {
         assert_eq!(w.community_receipt(1), result.as_ref());
     }
     assert_eq!(w.npcs.visits(), visits);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(panel(&mut w, 1), view);
     run(&mut w, req, true);
     assert!(w.community_panel(1).is_none());
@@ -73,7 +73,7 @@ fn only_registered_live_survival_connections_can_read_or_change_private_state() 
     w.register_player(2, tx).unwrap();
     let guest = request(&w, 2, Action::View { id: target });
     w.community_command(2, guest);
-    assert!(w.players[&2].dialogue.is_none());
+    assert!(w.players[&2].actions.dialogue.is_none());
     let view = open(&mut w, 1, target);
     let req = request(&w, 1, accept(view));
     let result = w.community_receipt(1).cloned();
@@ -81,11 +81,11 @@ fn only_registered_live_survival_connections_can_read_or_change_private_state() 
     w.community_command(1, req);
     assert!(w.community_receipt(1).is_none());
     w.mode = GameMode::Survival;
-    w.players.get_mut(&1).unwrap().uuid = Some([9; 16]);
+    w.players.get_mut(&1).unwrap().profile.uuid = Some([9; 16]);
     w.community_command(1, req);
     assert!(w.community_receipt(1).is_none());
-    w.players.get_mut(&1).unwrap().uuid = Some([1; 16]);
-    w.players.get_mut(&1).unwrap().life.generation = 2;
+    w.players.get_mut(&1).unwrap().profile.uuid = Some([1; 16]);
+    w.players.get_mut(&1).unwrap().character.life.generation = 2;
     w.community_command(
         1,
         Request {
@@ -94,7 +94,7 @@ fn only_registered_live_survival_connections_can_read_or_change_private_state() 
         },
     );
     assert!(w.community_receipt(1).is_none());
-    w.players.get_mut(&1).unwrap().life.generation = 1;
+    w.players.get_mut(&1).unwrap().character.life.generation = 1;
     assert_eq!(w.community_receipt(1), result.as_ref());
     assert_eq!(panel(&mut w, 1), view);
     drop(peer);
@@ -115,18 +115,18 @@ fn strict_close_works_without_gaze_and_retains_watermark_across_revoke() {
     assert_eq!(panel(&mut w, 1), fresh);
     let mut req = request(&w, 1, Action::Close { panel: fresh.key });
     req.yaw = 0.;
-    w.players.get_mut(&1).unwrap().open_container = Some([-14, 15, -9]);
+    w.players.get_mut(&1).unwrap().actions.open_container = Some([-14, 15, -9]);
     run(&mut w, req, true);
-    w.players.get_mut(&1).unwrap().open_container = None;
+    w.players.get_mut(&1).unwrap().actions.open_container = None;
     let replay = Request {
         action: Action::View { id: target },
-        yaw: w.players[&1].yaw,
+        yaw: w.players[&1].character.yaw,
         ..req
     };
     w.community_command(1, replay);
     assert!(w.community_panel(1).is_none());
     let old = send(&mut w, 1, Action::View { id: target }, true);
-    w.players.get_mut(&1).unwrap().yaw = 0.;
+    w.players.get_mut(&1).unwrap().character.yaw = 0.;
     assert!(w.community_panel(1).is_none());
     face(&mut w, 1, NEAR, target);
     w.community_command(1, old);
@@ -148,7 +148,7 @@ fn death_successor_and_same_id_same_uuid_reconnect_start_clean() {
     w.community_command(1, late);
     assert!(w.community_receipt(1).is_none() && w.community_panel(1).is_none());
     w.end_life(1);
-    assert!(w.players[&1].dialogue.is_none());
+    assert!(w.players[&1].actions.dialogue.is_none());
     assert_eq!(
         roster(&w)
             .pending(Character::new([1; 16], 1).unwrap())
@@ -156,12 +156,12 @@ fn death_successor_and_same_id_same_uuid_reconnect_start_clean() {
         0
     );
     w.community_command(1, late);
-    assert!(w.players[&1].dialogue.is_none());
+    assert!(w.players[&1].actions.dialogue.is_none());
     w.new_character(1, 1);
-    assert_eq!(w.players[&1].life.generation, 2);
+    assert_eq!(w.players[&1].character.life.generation, 2);
     face(&mut w, 1, NEAR, target);
     w.community_command(1, late);
-    assert!(w.players[&1].dialogue.is_none());
+    assert!(w.players[&1].actions.dialogue.is_none());
     let next = open(&mut w, 1, target);
     assert_eq!(next.scores.generation, 2);
     assert_eq!(next.scores.valley_aid, 0);

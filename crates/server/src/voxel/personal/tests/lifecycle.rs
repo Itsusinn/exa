@@ -29,7 +29,7 @@ fn missing_guests_sandbox_and_closed_connections_cannot_read_or_advance() {
         w.tracking_request(id, page(id, 18, None)).unwrap();
         assert!(w.private_snapshot(id, &public).unwrap().is_none());
     }
-    assert!(w.players[&2].tracking.is_none());
+    assert!(w.players[&2].actions.tracking.is_none());
     let next = page(1, 18, None);
     w.mode = GameMode::Sandbox;
     w.tracking_request(1, next).unwrap();
@@ -39,7 +39,10 @@ fn missing_guests_sandbox_and_closed_connections_cannot_read_or_advance() {
     drop(peer);
     w.tracking_request(1, next).unwrap();
     assert!(w.private_snapshot(1, &public).unwrap().is_none());
-    assert_eq!(w.players[&1].tracking, Some(page(1, 17, Some(u32::MAX))));
+    assert_eq!(
+        w.players[&1].actions.tracking,
+        Some(page(1, 17, Some(u32::MAX)))
+    );
     w.unregister_player(1);
     assert!(w.private_snapshot(1, &public).unwrap().is_none());
     let _again = login(&mut w, 1);
@@ -58,7 +61,7 @@ fn internal_binding_drift_is_diagnostic_even_with_an_empty_tail() {
     assert!(w.private_snapshot(1, &public).is_err());
     assert!(w.tracking_request(1, page(1, 18, None)).is_err());
     w.frontier.roster = roster;
-    w.players.get_mut(&1).unwrap().life.generation = 2;
+    w.players.get_mut(&1).unwrap().character.life.generation = 2;
     assert!(w.private_snapshot(1, &public).is_err());
     assert!(w
         .tracking_request(
@@ -69,17 +72,17 @@ fn internal_binding_drift_is_diagnostic_even_with_an_empty_tail() {
             }
         )
         .is_err());
-    w.players.get_mut(&1).unwrap().life.generation = 1;
-    w.players.get_mut(&1).unwrap().uuid = Some([9; 16]);
+    w.players.get_mut(&1).unwrap().character.life.generation = 1;
+    w.players.get_mut(&1).unwrap().profile.uuid = Some([9; 16]);
     assert!(w.private_snapshot(1, &public).is_err());
-    w.players.get_mut(&1).unwrap().uuid = Some([1; 16]);
+    w.players.get_mut(&1).unwrap().profile.uuid = Some([1; 16]);
     assert_eq!(read(&mut w, 1), live);
     let _other = login(&mut w, 2);
-    let dialogue = w.players.get_mut(&1).unwrap().dialogue.take();
-    w.players.get_mut(&2).unwrap().dialogue = dialogue;
+    let dialogue = w.players.get_mut(&1).unwrap().actions.dialogue.take();
+    w.players.get_mut(&2).unwrap().actions.dialogue = dialogue;
     let second = scene(&w, 2);
     assert!(w.private_snapshot(2, &second).is_err());
-    w.players.get_mut(&1).unwrap().tracking = Some(page(2, 17, None));
+    w.players.get_mut(&1).unwrap().actions.tracking = Some(page(2, 17, None));
     assert!(w.private_snapshot(1, &public).is_err());
 }
 
@@ -95,9 +98,12 @@ fn fatal_retirement_and_successor_do_not_inherit_the_watermark_or_receipts() {
         .hurt(injury::Damage::OutOfWorld);
     w.tracking_request(1, late).unwrap();
     assert!(w.private_snapshot(1, &public).unwrap().is_none());
-    assert_eq!(w.players[&1].tracking, Some(page(1, 17, Some(u32::MAX))));
+    assert_eq!(
+        w.players[&1].actions.tracking,
+        Some(page(1, 17, Some(u32::MAX)))
+    );
     w.end_life(1);
-    assert!(w.players[&1].tracking.is_none());
+    assert!(w.players[&1].actions.tracking.is_none());
     w.tracking_request(1, late).unwrap();
     assert!(w.private_snapshot(1, &public).unwrap().is_none());
     w.new_character(1, 1);
@@ -117,6 +123,64 @@ fn fatal_retirement_and_successor_do_not_inherit_the_watermark_or_receipts() {
 }
 
 #[test]
+fn reconnect_while_dead_cannot_reopen_private_panels_or_replay_controls() {
+    let (mut w, peer) = room(1);
+    let old = active(&mut w);
+    let input = PlayerInput {
+        pickup: true,
+        yaw: 1.,
+        ..Default::default()
+    };
+    w.input_for_life(1, 1, 1, input).unwrap();
+    let p = w.players.get_mut(&1).unwrap();
+    let tool = p.character.inventory.slots[0]
+        .as_ref()
+        .unwrap()
+        .instance
+        .unwrap();
+    p.hurt(injury::Damage::OutOfWorld);
+    w.tick();
+    assert!(w.awaiting_successor(1));
+    assert!(w.players[&1].connection.inputs.inbox.is_empty());
+    w.unregister_player(1);
+    assert!(peer.is_closed());
+
+    let _again = join(&mut w, 2, [1; 16]);
+    assert!(w.awaiting_successor(2));
+    assert_eq!(
+        w.players[&2].character.death_cause,
+        Some(DeathCause::OutOfWorld)
+    );
+    assert!(w.players[&2].character.inventory.is_empty());
+    assert!(w.private_snapshot(2, &scene(&w, 2)).unwrap().is_none());
+    assert!(w.input_for_life(1, 1, 2, input).is_err());
+    w.input_for_life(2, 1, 1, input).unwrap();
+    w.new_character(2, 1);
+    w.tracking_request(2, page(2, old.tracking.request_id, None))
+        .unwrap();
+    w.input_for_life(2, 1, 2, input).unwrap();
+    w.tick();
+    let fresh = read(&mut w, 2);
+    clean(&fresh);
+    assert_eq!((fresh.generation, fresh.tracking.total), (2, 0));
+    let p = &w.players[&2];
+    assert_eq!(
+        (
+            p.connection.inputs.received,
+            p.connection.inputs.snapshot_seq()
+        ),
+        (2, 0)
+    );
+    assert_ne!(
+        p.character.inventory.slots[0].as_ref().unwrap().instance,
+        Some(tool)
+    );
+    w.input_for_life(2, 2, 3, PlayerInput::default()).unwrap();
+    w.tick();
+    assert_eq!(w.players[&2].connection.inputs.snapshot_seq(), 3);
+}
+
+#[test]
 fn isolated_v29_restores_scores_bag_and_claim_but_no_private_session() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c6b1-validation/worlds");
     std::fs::create_dir_all(&root).unwrap();
@@ -129,7 +193,7 @@ fn isolated_v29_restores_scores_bag_and_claim_but_no_private_session() {
     let before = active(&mut w);
     assert_eq!(before.scores.valley_aid, 1);
     let facts = w.frontier_snapshot().unwrap();
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     w.save(&path).unwrap();
     drop(w);
     let bytes = std::fs::read(&path).unwrap();
@@ -144,7 +208,7 @@ fn isolated_v29_restores_scores_bag_and_claim_but_no_private_session() {
     assert_eq!(fresh.scores, before.scores);
     assert_eq!(fresh.tracking.total, 1);
     assert_eq!(fresh.tracking.rows[0].id, resident(0));
-    assert_eq!(w.players[&1].inventory.slots, bag.slots);
+    assert_eq!(w.players[&1].character.inventory.slots, bag.slots);
     assert_eq!(w.frontier_snapshot().unwrap(), facts);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }

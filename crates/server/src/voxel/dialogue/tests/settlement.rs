@@ -22,11 +22,11 @@ fn visit(w: &mut VoxelWorld, id: u32) -> Panel {
         local.vehicles,
     )
     .unwrap()
-    .target_distance(1, p.yaw, p.pitch)
+    .target_distance(1, p.character.yaw, p.character.pitch)
     .unwrap();
     println!(
         "seed={} resident={id:#x} at={:?} visitor={feet:?} yaw={} pitch={} hit={hit}",
-        w.world_seed, f.position, p.yaw, p.pitch
+        w.world_seed, f.position, p.character.yaw, p.character.pitch
     );
     open(w, 1, id)
 }
@@ -41,7 +41,7 @@ fn count(bag: &PlayerInventory, good: Good) -> i64 {
 // Check the preview against independent world facts, down to each good in
 // the actual inventory and the resident ledger, after a public command.
 fn exchange(w: &mut VoxelWorld, id: u32, view: Panel, offer: Option<Trade>) -> Panel {
-    let before = w.players[&id].inventory.clone();
+    let before = w.players[&id].character.inventory.clone();
     let revision = before.revision;
     let (choice, action) = match offer {
         Some(o) => (barter::Choice::Trade(o.into()), trade(view, o, revision)),
@@ -65,10 +65,10 @@ fn exchange(w: &mut VoxelWorld, id: u32, view: Panel, offer: Option<Trade>) -> P
     assert_ne!(view.key.token, fresh.key.token);
     assert_eq!(view.key.revision + 1, fresh.key.revision);
     let p = &w.players[&id];
-    let after = &p.inventory;
+    let after = &p.character.inventory;
     assert_eq!(after.revision, revision + 1);
     assert_eq!(after.slots[0], before.slots[0]);
-    let owner = Character::new(p.uuid.unwrap(), p.life.generation).unwrap();
+    let owner = Character::new(p.profile.uuid.unwrap(), p.character.life.generation).unwrap();
     let real = w
         .frontier
         .roster
@@ -113,9 +113,13 @@ fn both_published_factions_trade_deliver_and_unlock_only_their_own_discount() {
         w.ensure_column(home).unwrap();
         assert_eq!(facts(&w, target).identity.faction, faction);
         supply(&mut w, 1, faction);
-        let initial = count(&w.players[&1].inventory, faction.specialty());
+        let initial = count(&w.players[&1].character.inventory, faction.specialty());
         let first = visit(&mut w, target);
-        let locked = trade(first, Trade::Trusted, w.players[&1].inventory.revision);
+        let locked = trade(
+            first,
+            Trade::Trusted,
+            w.players[&1].character.inventory.revision,
+        );
         send(&mut w, 1, locked, false);
         assert!(
             w.community_receipt(1).unwrap().message.contains("信任"),
@@ -141,7 +145,7 @@ fn both_published_factions_trade_deliver_and_unlock_only_their_own_discount() {
         let discounted = exchange(&mut w, 1, paid, Some(Trade::Trusted));
         assert_eq!(discounted.scores, scores);
         assert_eq!(
-            count(&w.players[&1].inventory, faction.specialty()),
+            count(&w.players[&1].character.inventory, faction.specialty()),
             initial + 4
         );
     }
@@ -161,7 +165,7 @@ fn real_town_v29_persists_bag_stocks_claim_and_standing_without_the_session() {
         w.ensure_column(home).unwrap();
     }
     supply(&mut w, 1, Faction::ValleyAid);
-    w.players.get_mut(&1).unwrap().inventory.slots[12] = Some(stack(Good::Ration, 2));
+    w.players.get_mut(&1).unwrap().character.inventory.slots[12] = Some(stack(Good::Ration, 2));
     let view = visit(&mut w, CLINIC);
     let posted = exchange(&mut w, 1, view, Some(Trade::Basic));
     send(&mut w, 1, accept(posted), true);
@@ -170,7 +174,7 @@ fn real_town_v29_persists_bag_stocks_claim_and_standing_without_the_session() {
     let west = visit(&mut w, WEST);
     send(&mut w, 1, accept(west), true);
     let claim = panel(&mut w, 1);
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     let snapshot = w.frontier_snapshot().unwrap();
     w.save(&path).unwrap();
     drop(w);
@@ -182,8 +186,8 @@ fn real_town_v29_persists_bag_stocks_claim_and_standing_without_the_session() {
     assert_eq!(w.mode, GameMode::Survival);
     assert_eq!(w.frontier_snapshot().unwrap(), snapshot);
     let _again = login(&mut w, 1);
-    assert_eq!(w.players[&1].inventory.slots, bag.slots);
-    assert_eq!(w.players[&1].inventory.selected, bag.selected);
+    assert_eq!(w.players[&1].character.inventory.slots, bag.slots);
+    assert_eq!(w.players[&1].character.inventory.selected, bag.selected);
     assert!(w.community_receipt(1).is_none() && w.community_panel(1).is_none());
     let owner = Character::new([1; 16], 1).unwrap();
     assert_eq!(roster(&w).pending(owner).collect::<Vec<_>>(), [WEST]);
@@ -192,7 +196,7 @@ fn real_town_v29_persists_bag_stocks_claim_and_standing_without_the_session() {
     assert_eq!(fresh.stock, claim.stock);
     assert_eq!(fresh.phase, claim.phase);
     assert_eq!(fresh.scores, paid.scores);
-    let old = deliver(claim, w.players[&1].inventory.revision);
+    let old = deliver(claim, w.players[&1].character.inventory.revision);
     send(&mut w, 1, old, false);
     let done = exchange(&mut w, 1, fresh, None);
     assert_eq!((done.scores.valley_aid, done.scores.road_crew), (1, 1));
@@ -217,8 +221,8 @@ fn last_unreserved_bandage_has_one_buyer_and_one_debit() {
     let totals = |world: &VoxelWorld, view: Panel| {
         let stock = view.preview_at(view.tick).unwrap().0.fields().stock;
         Good::ALL.map(|good| {
-            count(&world.players[&1].inventory, good)
-                + count(&world.players[&2].inventory, good)
+            count(&world.players[&1].character.inventory, good)
+                + count(&world.players[&2].character.inventory, good)
                 + i64::from(stock.count(good))
         })
     };
@@ -228,7 +232,7 @@ fn last_unreserved_bandage_has_one_buyer_and_one_debit() {
     }
     assert_eq!(a.stock.bandages, 3);
     let b = open(&mut w, 2, target);
-    let second = trade(b, Trade::Basic, w.players[&2].inventory.revision);
+    let second = trade(b, Trade::Basic, w.players[&2].character.inventory.revision);
     let winner = exchange(&mut w, 1, a, Some(Trade::Basic));
     assert_eq!(winner.stock.bandages, 2);
     send(&mut w, 2, second, false);
@@ -257,7 +261,11 @@ fn last_unreserved_bandage_has_one_buyer_and_one_debit() {
     assert_eq!(contender.stock.bandages, 1);
     let empty = exchange(&mut w, 2, contender, Some(Trade::Basic));
     assert_eq!(empty.stock.bandages, 0);
-    let stale = trade(last, Trade::Basic, w.players[&1].inventory.revision);
+    let stale = trade(
+        last,
+        Trade::Basic,
+        w.players[&1].character.inventory.revision,
+    );
     send(&mut w, 1, stale, false);
     assert_eq!(panel(&mut w, 1).stock, empty.stock);
     assert_eq!(totals(&w, empty), initial);
@@ -290,13 +298,13 @@ fn only_one_claimant_can_receive_payment_and_replay_cannot_pay_twice() {
     let mine = panel(&mut w, 1);
     let retry = request(&w, 1, deliver(mine, 0));
     let paid = exchange(&mut w, 1, mine, None);
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     let receipt = w.community_receipt(1).cloned();
     w.community_command(1, retry);
     assert_eq!(w.community_receipt(1), receipt.as_ref());
     assert_eq!(panel(&mut w, 1), paid);
     send(&mut w, 1, deliver(mine, 1), false);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(panel(&mut w, 2).scores.valley_aid, 0);
 }
 
@@ -305,7 +313,7 @@ fn stale_inventory_revision_and_full_bag_leave_both_sides_unchanged() {
     let (mut w, target, _peer) = room(None);
     supply(&mut w, 1, Faction::ValleyAid);
     let first = open(&mut w, 1, target);
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     bag.revision += 1;
     send(&mut w, 1, trade(first, Trade::Basic, 0), false);
     assert!(
@@ -315,7 +323,7 @@ fn stale_inventory_revision_and_full_bag_leave_both_sides_unchanged() {
     assert_eq!(panel(&mut w, 1), first);
     send(&mut w, 1, accept(first), true);
     let mine = panel(&mut w, 1);
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     bag.slots[1..].fill(Some(stack(Good::Plank, 1)));
     bag.slots[5] = Some(stack(Good::Drink, 3));
     bag.slots[7] = Some(stack(Good::Bandage, 63));

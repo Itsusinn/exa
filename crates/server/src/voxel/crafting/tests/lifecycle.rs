@@ -33,11 +33,11 @@ fn last_tick_enemy_damage_and_death_preempt_settlement_and_successor_starts_fres
         let action = last_tick(&mut w, &mut rx, REPAIR, Some(0));
         let before = facts(&w);
         let hp = if lethal { 4 } else { 100 };
-        w.players.get_mut(&1).unwrap().hp = hp;
+        w.players.get_mut(&1).unwrap().character.hp = hp;
         w.spawn_test_npc(0, [28.5, 7., 31.2]);
         advance(&mut w, &mut rx, 1);
         assert_ended(&w, action.action_id, CraftStatus::Interrupted);
-        assert_eq!(w.players[&1].hp, hp - 4);
+        assert_eq!(w.players[&1].character.hp, hp - 4);
         assert_eq!(w.awaiting_successor(1), lethal);
         assert_eq!(w.craft_view(1).unwrap().progression, before.1);
         assert_eq!(w.restored_instances.registered_count(), before.2);
@@ -46,8 +46,11 @@ fn last_tick_enemy_damage_and_death_preempt_settlement_and_successor_starts_fres
             continue;
         }
         assert!(w.take_survival_dirty());
-        assert_eq!(w.players[&1].death_cause, Some(DeathCause::Combat));
-        assert!(w.players[&1].inventory.iter().next().is_none());
+        assert_eq!(
+            w.players[&1].character.death_cause,
+            Some(DeathCause::Combat)
+        );
+        assert!(w.players[&1].character.inventory.iter().next().is_none());
         w.npcs.clear();
         let dead = w.craft_view(1).unwrap();
         let delayed = request(
@@ -72,7 +75,7 @@ fn last_tick_enemy_damage_and_death_preempt_settlement_and_successor_starts_fres
         assert!(fresh.active.is_none() && fresh.result.is_none());
         w.craft_request(1, delayed);
         assert_eq!(w.craft_view(1).unwrap(), fresh);
-        let starter = w.players[&1].inventory.clone();
+        let starter = w.players[&1].character.inventory.clone();
         let event = submit(
             &mut w,
             CraftAction::SelectProfession {
@@ -80,14 +83,30 @@ fn last_tick_enemy_damage_and_death_preempt_settlement_and_successor_starts_fres
             },
         );
         assert_eq!((event.request_id, event.status), (1, CraftStatus::Success));
-        assert_eq!(w.players[&1].inventory, starter);
-        assert_eq!(w.players[&1].progression.experience(Skill::Mechanics), 10);
-        assert_eq!(w.players[&1].progression.experience(Skill::FirstAid), 0);
+        assert_eq!(w.players[&1].character.inventory, starter);
+        assert_eq!(
+            w.players[&1]
+                .character
+                .progression
+                .experience(Skill::Mechanics),
+            10
+        );
+        assert_eq!(
+            w.players[&1]
+                .character
+                .progression
+                .experience(Skill::FirstAid),
+            0
+        );
         // Retrieve through the real remains path and verify every original stack and UUID.
         assert!(w.collect_remains(1));
         assert!(w.survival_view(&w.players[&1]).unwrap().remains.is_empty());
         for original in before.0.iter() {
-            assert!(w.players[&1].inventory.iter().any(|e| e == original));
+            assert!(w.players[&1]
+                .character
+                .inventory
+                .iter()
+                .any(|e| e == original));
         }
     }
 }
@@ -95,10 +114,10 @@ fn last_tick_enemy_damage_and_death_preempt_settlement_and_successor_starts_fres
 #[test]
 fn two_profiles_craft_independently_on_the_same_tick() {
     let (mut w, mut rx) = world();
-    let tx = w.players[&1].tx.clone();
+    let tx = w.players[&1].connection.tx.clone();
     w.register_profile(2, [2; 16], "Bob".into(), tx).unwrap();
     stock(&mut w, [stack(STONE_ID, 1), stack(PLANK_ID, 1)]);
-    w.players.get_mut(&2).unwrap().inventory = w.players[&1].inventory.clone();
+    w.players.get_mut(&2).unwrap().character.inventory = w.players[&1].character.inventory.clone();
     let count = w.restored_instances.registered_count();
     let a = begin(&mut w, KNIFE, None);
     assert!(w.craft_view(2).unwrap().active.is_none());
@@ -112,7 +131,7 @@ fn two_profiles_craft_independently_on_the_same_tick() {
         assert_eq!(view.request_id, 1);
         assert_eq!(view.active.unwrap().remaining_ticks, 1);
     }
-    let bob = w.players[&2].inventory.clone();
+    let bob = w.players[&2].character.inventory.clone();
     w.input(
         2,
         1,
@@ -128,10 +147,19 @@ fn two_profiles_craft_independently_on_the_same_tick() {
         w.craft_view(2).unwrap().result.unwrap().status,
         CraftStatus::Interrupted
     );
-    assert_eq!(w.players[&2].inventory, bob);
-    assert_eq!(w.players[&2].progression, Progression::new(1).unwrap());
-    assert_eq!(w.players[&1].inventory.revision, 1);
-    assert_eq!(w.players[&1].progression.experience(Skill::Carpentry), 2);
+    assert_eq!(w.players[&2].character.inventory, bob);
+    assert_eq!(
+        w.players[&2].character.progression,
+        Progression::new(1).unwrap()
+    );
+    assert_eq!(w.players[&1].character.inventory.revision, 1);
+    assert_eq!(
+        w.players[&1]
+            .character
+            .progression
+            .experience(Skill::Carpentry),
+        2
+    );
     assert_eq!(w.restored_instances.registered_count(), count + 1);
 }
 
@@ -148,7 +176,7 @@ fn old_connection_request_cannot_reach_a_new_session() {
     let action = last_tick(&mut w, &mut rx, PLANKS, None);
     let old = request(&w, 1, 3, start(PLANKS, None));
     let before = facts(&w);
-    let tx = w.players[&1].tx.clone();
+    let tx = w.players[&1].connection.tx.clone();
     w.unregister_player(1);
     assert!(w.craft_view(1).is_none());
     w.register_profile(2, [1; 16], "Alice".into(), tx).unwrap();
@@ -159,7 +187,7 @@ fn old_connection_request_cannot_reach_a_new_session() {
     assert_eq!(view.request_id, 0);
     assert!(view.active.is_none() && view.result.is_none());
     assert_eq!(view.progression, before.1);
-    assert_eq!(w.players[&2].inventory, before.0);
+    assert_eq!(w.players[&2].character.inventory, before.0);
     assert_eq!(w.restored_instances.registered_count(), before.2);
     w.craft_request(2, request(&w, 2, 1, start(PLANKS, None)));
     assert_eq!(w.craft_view(2).unwrap().active.unwrap().action_id, 1);
@@ -174,13 +202,13 @@ fn closed_receiver_before_the_last_tick_cannot_finish_a_tool_on_disconnect() {
     drop(rx);
     assert!(w.craft_view(1).is_none());
     w.craft_request(1, request(&w, 1, 2, CraftAction::Cancel { action_id: 1 }));
-    assert_eq!(w.players[&1].craft_request_id, 1);
+    assert_eq!(w.players[&1].actions.craft_request_id, 1);
     w.tick();
     assert!(!w.players.contains_key(&1));
     let (tx, _rx) = mpsc::channel(1024);
     w.register_profile(2, [1; 16], "Alice".into(), tx).unwrap();
-    assert_eq!(w.players[&2].inventory, before.0);
-    assert_eq!(w.players[&2].progression, before.1);
+    assert_eq!(w.players[&2].character.inventory, before.0);
+    assert_eq!(w.players[&2].character.progression, before.1);
     assert_eq!(w.restored_instances.registered_count(), before.2);
     assert!(!w.survival_dirty);
 }
@@ -217,8 +245,8 @@ fn saves_restore_only_profession_and_committed_inventory_and_practice() {
         );
         advance(&mut loaded, &mut queue, action.total_ticks + 1);
         assert_eq!(loaded.craft_view(1).unwrap(), view);
-        let bag = &loaded.players[&1].inventory;
-        assert_eq!(bag.slots, w.players[&1].inventory.slots);
+        let bag = &loaded.players[&1].character.inventory;
+        assert_eq!(bag.slots, w.players[&1].character.inventory.slots);
         assert_eq!(bag.revision, 0);
         if finished {
             let knife = bag
@@ -254,7 +282,7 @@ fn dead_profile_keeps_practice_on_disk_only_until_succession() {
     assert_eq!(old.experience(Skill::Carpentry), 2);
     assert_eq!(old.experience(Skill::FirstAid), 10);
     last_tick(&mut w, &mut rx, PLANKS, None);
-    w.players.get_mut(&1).unwrap().hp = 4;
+    w.players.get_mut(&1).unwrap().character.hp = 4;
     w.spawn_test_npc(0, [28.5, 7., 31.2]);
     advance(&mut w, &mut rx, 1);
     assert!(w.awaiting_successor(1));

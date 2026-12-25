@@ -268,7 +268,7 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     let (tx, _rx) = tokio::sync::mpsc::channel(512);
     w.register_profile(1, [7; 16], "Survivor".into(), tx)
         .unwrap();
-    w.players.get_mut(&1).unwrap().hp = 61;
+    w.players.get_mut(&1).unwrap().character.hp = 61;
     w.tick();
     // Only a sliver of the corner column overlaps the reservation. Even
     // without a house in this column it must veto the whole future town.
@@ -594,10 +594,11 @@ impl VoxelWorld {
     }
     pub(crate) fn reached_town(&self, id: u32, [x, z]: Column) -> bool {
         let p = &self.players[&id];
-        assert!(p.sent_columns.len() <= 49);
-        p.teleport.is_none()
-            && p.sent_columns.len() == 49
-            && crate::voxel::column_at(p.body.position) == [x.div_euclid(16), z.div_euclid(16)]
+        assert!(p.view.sent_columns.len() <= 49);
+        p.actions.teleport.is_none()
+            && p.view.sent_columns.len() == 49
+            && crate::voxel::column_at(p.character.body.position)
+                == [x.div_euclid(16), z.div_euclid(16)]
     }
     pub(crate) fn expedition_inventory(&self) -> &BTreeMap<[i32; 3], ContainerSnapshot> {
         &self.containers

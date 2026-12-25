@@ -92,21 +92,22 @@ fn one_write_preserves_real_faces_tags_and_water() {
 }
 
 #[test]
-fn far_water_first_reorders_whole_triangles_without_rescaling() {
-    let Geometry::Near {
-        water: mut mesh, ..
-    } = geometry()
-    else {
+fn far_material_survives_recoloring_and_pattern_changes_without_rescaling() {
+    let Geometry::Near { mut water, .. } = geometry() else {
         unreachable!()
     };
-    let water_color = mesh.vertices[0].color.map(f32::to_bits);
-    for v in &mut mesh.vertices {
+    let old = water.vertices[0].color;
+    let water_color = [0.7_f32, 0.2, 0.1];
+    for v in &mut water.vertices {
         v.position[0] -= 4094.;
+        v.color = water_color;
+        v.pattern = 9;
     }
-    mesh.block_face([-4096., 0., 0.], [32.; 3], 3, [0.5; 3], 0);
-    mesh.block_face([-4096., 0., 0.], [32.; 3], 0, [0.5; 3], 2);
+    let mut solid = Mesh::default();
+    solid.block_face([-4096., 0., 0.], [32.; 3], 3, old, 0);
+    solid.block_face([-4096., 0., 0.], [32.; 3], 0, [0.5; 3], 2);
     let g = Geometry::Far {
-        mesh,
+        mesh: exa_client::mesh::TerrainMesh { solid, water },
         effective_stride: 32,
     };
     let p = Packet::upload(&g, |data| Ok(data.to_vec())).unwrap();
@@ -116,11 +117,11 @@ fn far_water_first_reorders_whole_triangles_without_rescaling() {
     let vertices = p.buffer.unwrap();
     assert!(vertices[..6]
         .iter()
-        .all(|v| v[12] == 0 && v[6..9] != water_color));
+        .all(|v| v[12] == 0 && v[6..9] == old.map(f32::to_bits)));
     assert!(vertices[6..12].iter().all(|v| v[12] == 2));
     assert!(vertices[12..]
         .iter()
-        .all(|v| v[12] == 0 && v[6..9] == water_color));
+        .all(|v| v[12] == 9 && v[6..9] == water_color.map(f32::to_bits)));
 }
 
 #[test]

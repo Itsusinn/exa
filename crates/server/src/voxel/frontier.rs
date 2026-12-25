@@ -45,7 +45,7 @@ impl VoxelWorld {
         anyhow::ensure!(
             self.saved_players.is_empty()
                 && self.survival.lives.is_empty()
-                && self.players.values().all(|p| p.uuid.is_none()),
+                && self.players.values().all(|p| p.profile.uuid.is_none()),
             "missing roster for existing survival profiles"
         );
         Roster::from_v28(self.world_seed, self.clock, &self.survival.lives)

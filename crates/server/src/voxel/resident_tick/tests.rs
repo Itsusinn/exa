@@ -31,7 +31,7 @@ fn login(w: &mut VoxelWorld, id: u32) -> Peer {
 }
 
 fn put(w: &mut VoxelWorld, id: u32, position: [f32; 3]) {
-    w.players.get_mut(&id).unwrap().body = Body {
+    w.players.get_mut(&id).unwrap().character.body = Body {
         position,
         grounded: true,
         ..Default::default()
@@ -225,12 +225,12 @@ fn invalid_generation_and_closed_peer_stay_solid_until_removed_but_cannot_greet(
     put(&mut w, 1, NEAR);
     step(&mut w, &mut peer);
     assert!(greeting(&w, id));
-    w.players.get_mut(&1).unwrap().life.generation += 1;
+    w.players.get_mut(&1).unwrap().character.life.generation += 1;
     let data = w.resident_local(id).unwrap();
     let local = data.local(&w.terrain);
     assert!(local.players.is_empty());
-    assert_eq!(local.others, &[w.players[&1].body.position]);
-    w.players.get_mut(&1).unwrap().life.generation -= 1;
+    assert_eq!(local.others, &[w.players[&1].character.body.position]);
+    w.players.get_mut(&1).unwrap().character.life.generation -= 1;
     drop(peer);
     let before = facts(&w, id);
     let data = w.resident_local(id).unwrap();

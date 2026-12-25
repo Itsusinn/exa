@@ -9,10 +9,11 @@ use super::{
     service::ServiceRequest,
     Blocked, CollisionBox, Neighborhood, VehiclePose,
 };
-use exa_protocol::{
-    block_parts, road_step, valid_block,
-    vehicle::{VehicleAction, VehicleOperation, VehicleRequest, VehicleTarget},
-    BLOCK_REACH, CHEST, WATER,
+use exa_model::{
+    block::{valid_block, CHEST, WATER},
+    furniture::{block_parts, road_step},
+    vehicle::{VehicleAction, VehicleInteraction, VehicleOperation, VehicleTarget},
+    BLOCK_REACH,
 };
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -155,7 +156,7 @@ impl Neighborhood<'_> {
     pub fn resolve_vehicle(
         &self,
         feet: [f32; 3],
-        request: &VehicleRequest,
+        request: &VehicleInteraction,
         current: Option<(VehicleTarget, VehiclePose)>,
     ) -> Result<Intent, InteractionError> {
         use InteractionError::*;

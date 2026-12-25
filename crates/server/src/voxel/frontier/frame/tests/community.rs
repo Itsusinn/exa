@@ -9,10 +9,10 @@ fn command(w: &mut VoxelWorld, action: Action) -> Request {
     let p = &w.players[&1];
     let req = Request {
         player_id: 1,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id: w.community_receipt(1).map_or(1, |r| r.request_id + 1),
-        yaw: p.yaw,
-        pitch: p.pitch,
+        yaw: p.character.yaw,
+        pitch: p.character.pitch,
         action,
     };
     w.community_command(1, req);
@@ -42,8 +42,8 @@ fn accept(w: &mut VoxelWorld, id: u32) -> Request {
     put(w, 2, roof);
     put(w, 1, feet);
     let p = w.players.get_mut(&1).unwrap();
-    p.yaw = (facts.position[0] - feet[0]).atan2(feet[2] - facts.position[2]);
-    p.pitch = 0.;
+    p.character.yaw = (facts.position[0] - feet[0]).atan2(feet[2] - facts.position[2]);
+    p.character.pitch = 0.;
     command(w, Action::View { id });
     let panel = w.community_panel(1).unwrap();
     command(
@@ -81,14 +81,14 @@ fn shared_notices_and_distinct_claims_across_panel_refresh_and_default() {
     let (mut w, mut peers) = town();
     // Preload the two relief items. Payment and standing go through the
     // same inventory and resident transaction as a normal delivery.
-    w.players.get_mut(&1).unwrap().inventory.slots[11] = Some(InventoryEntry {
+    w.players.get_mut(&1).unwrap().character.inventory.slots[11] = Some(InventoryEntry {
         item_id: Faction::ValleyAid.relief().item_id().into(),
         quantity: 2,
         instance: None,
     });
     accept(&mut w, CLINIC);
     let panel = w.community_panel(1).unwrap();
-    let revision = w.players[&1].inventory.revision;
+    let revision = w.players[&1].character.inventory.revision;
     command(
         &mut w,
         Action::Deliver {
@@ -97,7 +97,7 @@ fn shared_notices_and_distinct_claims_across_panel_refresh_and_default() {
             expected_inventory_revision: revision,
         },
     );
-    assert_eq!(w.players[&1].inventory.revision, revision + 1);
+    assert_eq!(w.players[&1].character.inventory.revision, revision + 1);
     let claim = accept(&mut w, WEST);
     for observer_first in [true, false] {
         let snapshots = step(&mut w, &mut peers);
@@ -187,7 +187,15 @@ fn bad_sources_fail_before_the_open_panel_is_refreshed() {
     let (mut w, mut peers) = town();
     accept(&mut w, CLINIC);
     let who = w.community_recipient(1).unwrap();
-    let stored = |w: &VoxelWorld| w.players[&1].dialogue.as_ref().unwrap().panel(who).unwrap();
+    let stored = |w: &VoxelWorld| {
+        w.players[&1]
+            .actions
+            .dialogue
+            .as_ref()
+            .unwrap()
+            .panel(who)
+            .unwrap()
+    };
     let [a, b] = step(&mut w, &mut peers);
     let original = stored(&w);
     // The queued frame already refreshed the panel. Prepare the next

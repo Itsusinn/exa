@@ -15,7 +15,7 @@ fn driving_ticks_keep_acknowledgements_and_seat_through_spawn_and_claim_rejectio
         }
         let snapshot = world.unwrap();
         assert_eq!(snapshot.seq, seq);
-        assert_eq!(snapshot.body, w.players[&1].body);
+        assert_eq!(snapshot.body, w.players[&1].character.body);
         let scene = w.public_scene(1, &snapshot.actors).unwrap();
         let car = w.frontier.fleet.all().next().unwrap();
         let row = scene.vehicle(car.id.get()).unwrap();
@@ -36,7 +36,7 @@ fn driving_ticks_keep_acknowledgements_and_seat_through_spawn_and_claim_rejectio
     let (mut w, mut peer) = world();
     // Only Board is staged. All motion and braking use the live input FIFO.
     board(&mut w, false);
-    let generation = w.players[&1].life.generation;
+    let generation = w.players[&1].character.life.generation;
     let pedal = PlayerInput {
         forward: 1.,
         ..Default::default()
@@ -51,7 +51,7 @@ fn driving_ticks_keep_acknowledgements_and_seat_through_spawn_and_claim_rejectio
     unchanged(&mut w, |w| w.chat(1, "/spawn".into()).unwrap());
     let ticket = needs(&w, 1, NeedsAction::Claim);
     reject(&mut w, &ticket);
-    assert_eq!(w.players[&1].inputs.inbox, [(2, pedal)]);
+    assert_eq!(w.players[&1].connection.inputs.inbox, [(2, pedal)]);
     let second = frame(&mut w, &mut peer, 2);
     assert_ne!(second.body.position, first.body.position);
     assert!(w.frontier.fleet.driven_by(1).unwrap().state.speed_mm_s() > speed);
@@ -82,11 +82,11 @@ fn driving_ticks_keep_acknowledgements_and_seat_through_spawn_and_claim_rejectio
     assert_eq!(w.frontier.fleet.driven_by(1).unwrap().state.speed_mm_s(), 0);
     leave(&mut w);
     let spawn = w.spawn_position(1).unwrap();
-    assert_ne!(w.players[&1].body.position, spawn);
+    assert_ne!(w.players[&1].character.body.position, spawn);
     w.chat(1, "/spawn".into()).unwrap();
-    assert_eq!(w.players[&1].body.position, spawn);
+    assert_eq!(w.players[&1].character.body.position, spawn);
     w.needs_request(1, ticket.clone());
-    assert_eq!(w.players[&1].inventory, first.inventory);
+    assert_eq!(w.players[&1].character.inventory, first.inventory);
     w.needs_request(
         1,
         NeedsRequest {
@@ -110,9 +110,9 @@ fn needs(w: &VoxelWorld, request_id: u64, action: NeedsAction) -> NeedsRequest {
     let p = &w.players[&1];
     NeedsRequest {
         player_id: 1,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id,
-        revision: p.inventory.revision,
+        revision: p.character.inventory.revision,
         action,
     }
 }
@@ -121,9 +121,9 @@ fn craft(w: &VoxelWorld, request_id: u64, action: CraftAction) -> CraftRequest {
     let p = &w.players[&1];
     CraftRequest {
         player_id: 1,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id,
-        revision: p.inventory.revision,
+        revision: p.character.inventory.revision,
         action,
     }
 }
@@ -177,7 +177,7 @@ fn near_spawn_claim_cannot_supply_a_driver_or_start_the_cooldown() {
     let before = w.needs_view(&w.players[&1]);
     assert!(before.near_spawn);
     assert_eq!(before.claim_in, 0);
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     let ticket = needs(&w, 1, NeedsAction::Claim);
     w.needs_request(1, ticket.clone());
     let denied = w.needs_view(&w.players[&1]);
@@ -186,19 +186,19 @@ fn near_spawn_claim_cannot_supply_a_driver_or_start_the_cooldown() {
         0,
         "reply={}, stock={:?}",
         denied.feedback,
-        &w.players[&1].inventory.slots[1..=2]
+        &w.players[&1].character.inventory.slots[1..=2]
     );
     assert_eq!(denied.request_id, 1);
     assert!(
         denied.feedback.contains("先下车"),
         "Missing dismount requirement for supplies"
     );
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
     assert!(!w.survival_dirty);
     leave(&mut w);
     w.needs_request(1, ticket.clone());
-    assert_eq!(w.players[&1].inventory, bag);
-    assert_eq!(w.players[&1].needs_reply, (1, denied.feedback));
+    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(w.players[&1].actions.needs_reply, (1, denied.feedback));
     w.needs_request(
         1,
         NeedsRequest {
@@ -208,9 +208,12 @@ fn near_spawn_claim_cannot_supply_a_driver_or_start_the_cooldown() {
     );
     let p = &w.players[&1];
     assert_eq!(w.needs_view(p).claim_in, 1800);
-    assert_eq!(p.inventory.revision, bag.revision + 1);
+    assert_eq!(p.character.inventory.revision, bag.revision + 1);
     for (slot, quantity) in [(1, 3), (2, 3), (8, 4)] {
-        assert_eq!(p.inventory.slots[slot].as_ref().unwrap().quantity, quantity);
+        assert_eq!(
+            p.character.inventory.slots[slot].as_ref().unwrap().quantity,
+            quantity
+        );
     }
     assert!(w.survival_dirty);
 }
@@ -220,7 +223,7 @@ fn seated_gather_cannot_drink_or_reserve_a_patch() {
     for expected in [WATER, LEAVES] {
         let (mut w, _peer) = world();
         for _ in 0..90 {
-            w.players.get_mut(&1).unwrap().needs.tick(false);
+            w.players.get_mut(&1).unwrap().character.needs.tick(false);
         }
         board(&mut w, false);
         let target = [35, 8, 28];
@@ -231,8 +234,8 @@ fn seated_gather_cannot_drink_or_reserve_a_patch() {
         // This really is a visible first surface above the chassis.
         let hit = w
             .frontier
-            .with_interaction(w.mode, 1, p.body.position, |view| {
-                view.gather_target(&w.terrain, p.body.position, 0., 0.)
+            .with_interaction(w.mode, 1, p.character.body.position, |view| {
+                view.gather_target(&w.terrain, p.character.body.position, 0., 0.)
             })
             .flatten();
         assert_eq!(hit, Some((target, expected)));
@@ -249,7 +252,7 @@ fn seated_gather_cannot_drink_or_reserve_a_patch() {
         reject(&mut w, &ticket);
         leave(&mut w);
         // Stage the pedestrian a step in front of the parked car, facing the same surface.
-        w.players.get_mut(&1).unwrap().body.position = [35.5, 7., 29.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [35.5, 7., 29.5];
         unchanged(&mut w, |w| w.needs_request(1, ticket.clone()));
         w.needs_request(
             1,
@@ -269,6 +272,7 @@ fn seated_gather_cannot_drink_or_reserve_a_patch() {
             assert_eq!(view.forage_in, 300);
             assert_eq!(w.survival.patches.get(&[4, 3]), Some(&w.clock));
             assert!(p
+                .character
                 .inventory
                 .iter()
                 .any(|i| i.item_id == BERRIES && i.quantity == 1));
@@ -286,7 +290,7 @@ fn seat_blocks_every_start_at_rest_and_in_motion_regardless_of_ground_contact() 
             .hurt(injury::Damage::Enemy(GameMode::Survival));
         board(&mut w, moving);
         for (i, grounded) in [true, false].into_iter().enumerate() {
-            w.players.get_mut(&1).unwrap().body.grounded = grounded;
+            w.players.get_mut(&1).unwrap().character.body.grounded = grounded;
             for action in [
                 NeedsAction::Claim,
                 NeedsAction::Gather {
@@ -304,7 +308,7 @@ fn seat_blocks_every_start_at_rest_and_in_motion_regardless_of_ground_contact() 
                 NeedsAction::StartRest,
                 bandage(),
             ] {
-                let ticket = needs(&w, w.players[&1].needs_reply.0 + 1, action);
+                let ticket = needs(&w, w.players[&1].actions.needs_reply.0 + 1, action);
                 reject(&mut w, &ticket);
             }
             let ticket = craft(&w, i as u64 + 1, planks());
@@ -317,7 +321,7 @@ fn seat_blocks_every_start_at_rest_and_in_motion_regardless_of_ground_contact() 
 fn carried_food_water_and_one_profession_remain_available() {
     let (mut w, _peer) = world();
     for _ in 0..90 {
-        w.players.get_mut(&1).unwrap().needs.tick(false);
+        w.players.get_mut(&1).unwrap().character.needs.tick(false);
     }
     board(&mut w, true);
     let initial = w.needs_view(&w.players[&1]);
@@ -336,17 +340,17 @@ fn carried_food_water_and_one_profession_remain_available() {
         w.needs_request(1, ticket.clone());
         let p = &w.players[&1];
         assert!(
-            p.needs_reply.1.contains("已使用"),
+            p.actions.needs_reply.1.contains("已使用"),
             "Missing consumption receipt"
         );
         assert_eq!(
-            p.inventory.slots[usize::from(slot)]
+            p.character.inventory.slots[usize::from(slot)]
                 .as_ref()
                 .unwrap()
                 .quantity,
             1
         );
-        assert_eq!(p.inventory.revision, revision + 1);
+        assert_eq!(p.character.inventory.revision, revision + 1);
         unchanged(&mut w, |w| w.needs_request(1, ticket));
     }
     let after = w.needs_view(&w.players[&1]);
@@ -380,7 +384,7 @@ fn carried_food_water_and_one_profession_remain_available() {
         CraftStatus::Rejected
     );
     assert_eq!(
-        w.players[&1].progression.profession(),
+        w.players[&1].character.progression.profession(),
         Some(Profession::Medic)
     );
     assert_eq!(scene(&w).unwrap(), before);

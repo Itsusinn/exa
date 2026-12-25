@@ -15,13 +15,13 @@ fn first_login_and_successor_receive_distinct_registered_tools() {
     world
         .register_profile(2, [2; 16], "Two".into(), tx)
         .unwrap();
-    let first = world.players[&1].inventory.slots[0]
+    let first = world.players[&1].character.inventory.slots[0]
         .as_ref()
         .unwrap()
         .instance
         .unwrap()
         .uuid;
-    let second = world.players[&2].inventory.slots[0]
+    let second = world.players[&2].character.inventory.slots[0]
         .as_ref()
         .unwrap()
         .instance
@@ -63,7 +63,7 @@ fn first_login_and_successor_receive_distinct_registered_tools() {
     world
         .register_profile(3, [2; 16], "Two after restart".into(), tx)
         .unwrap();
-    let reconnected = world.players[&3].inventory.slots[0]
+    let reconnected = world.players[&3].character.inventory.slots[0]
         .as_ref()
         .unwrap()
         .instance
@@ -83,7 +83,7 @@ fn first_login_and_successor_receive_distinct_registered_tools() {
         .hurt(injury::Damage::OutOfWorld);
     world.end_life(4);
     world.new_character(4, 1);
-    let successor = world.players[&4].inventory.slots[0]
+    let successor = world.players[&4].character.inventory.slots[0]
         .as_ref()
         .unwrap()
         .instance

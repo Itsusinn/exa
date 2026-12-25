@@ -12,7 +12,7 @@ fn current() -> (VehicleTarget, VehiclePose) {
     (TARGET, VehiclePose::new(CENTER, 0.).unwrap())
 }
 
-fn operate(operation: VehicleOperation) -> VehicleRequest {
+fn operate(operation: VehicleOperation) -> VehicleInteraction {
     request(Operate {
         target: TARGET,
         inventory_revision: BAG,
@@ -104,21 +104,18 @@ fn cargo_retains_both_revisions_direction_slots_and_quantity() {
 }
 
 #[test]
-fn malformed_wire_intents_never_reach_geometry_or_candidates() {
+fn malformed_interactions_never_reach_geometry_or_candidates() {
     let map = Grid::unknown();
     for req in [
-        VehicleRequest {
-            request_id: 0,
+        VehicleInteraction {
+            yaw: f32::INFINITY,
             ..place(GROUND)
         },
-        VehicleRequest {
+        VehicleInteraction {
             pitch: f32::NAN,
             ..request(Close)
         },
-        VehicleRequest {
-            generation: 0,
-            ..request(Leave { id: TARGET.id })
-        },
+        request(Leave { id: 0 }),
         operate(LoadFuel { source: 36 }),
         operate(DiscardFuel {
             expected_millijoules: 0,
@@ -189,7 +186,7 @@ fn live_id_revision_and_pose_are_required_but_inspection_binds_only_id() {
 fn board_requires_side_access_and_sight_but_close_and_leave_need_neither() {
     let mut map = road();
     let right = [1.25, 4., -0.5];
-    let board = VehicleRequest {
+    let board = VehicleInteraction {
         yaw: -FRAC_PI_2,
         pitch: -0.5,
         ..request(Board { target: TARGET })
@@ -205,7 +202,7 @@ fn board_requires_side_access_and_sight_but_close_and_leave_need_neither() {
     // The cable is under the sight line but crosses the transfer corridor.
     device(&mut map, [0, 4, -1], EquipmentKind::Cable);
     let before = map.clone();
-    let inspect = VehicleRequest {
+    let inspect = VehicleInteraction {
         action: Inspect { id: TARGET.id },
         ..board
     };
@@ -223,7 +220,7 @@ fn board_requires_side_access_and_sight_but_close_and_leave_need_neither() {
         (Close, Intent::Close),
         (Leave { id: TARGET.id }, Intent::Leave(TARGET.id)),
     ] {
-        let req = VehicleRequest {
+        let req = VehicleInteraction {
             yaw: PI,
             ..request(action)
         };
@@ -237,7 +234,7 @@ fn board_requires_side_access_and_sight_but_close_and_leave_need_neither() {
 #[test]
 fn selection_stops_at_reach_and_equal_or_nearer_obstacles() {
     let mut map = road();
-    let req = VehicleRequest {
+    let req = VehicleInteraction {
         pitch: 0.,
         ..request(Inspect { id: TARGET.id })
     };

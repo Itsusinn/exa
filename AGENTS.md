@@ -34,12 +34,12 @@
 
 | 模块 | 职责与约束 |
 | --- | --- |
-| `crates/model/` | 工业设备事实、设计、几何、成长与物性输入类型；不依赖协议消息、模拟引擎或网络。 |
+| `crates/model/` | 玩家输入、运动与伤势、背包、世界坐标、车辆动作、工业设备事实、设计、几何、成长与物性输入类型。独立于协议消息、模拟引擎和网络。 |
 | `crates/catalog/` | 编译并校验物品表，供权威服、离线漫游和中文名称显示共用。在线物品属性来自本次登录。 |
 | `crates/process/` | 纯 Rust 工业过程、电网、物性与设计求解；仅处理输入数据，不访问世界。服务端负责调度和提交。 |
-| `crates/protocol/` | 消息、共享数据类型及协议版本；设备网络记录与领域事实之间显式转换，不依赖窗口、GPU 或网络运行时。 |
+| `crates/protocol/` | 消息、协议版本、序列化适配和共享领域类型的兼容导出。设备网络记录与领域事实之间显式转换，车辆请求校验后只将视角和动作交给模拟。不依赖窗口、GPU 或网络运行时。 |
 | `crates/codec/` | Vest 验证的二进制编码/解码组合器与调色板位布局。 |
-| `crates/simulation/` | 客户端与服务端共用的固定步长运动、体素和实体碰撞、网格查询、制作试算、供水与视线规则；保持纯 Rust。 |
+| `crates/simulation/` | 客户端与服务端共用的固定步长运动、体素和实体碰撞、网格查询、制作试算、供水与视线规则。保持纯 Rust，工作区生产依赖限于 `exa-model`。 |
 | `crates/client-core/` | 状态、输入队列、预测、权威快照协调和未确认输入重放；不依赖窗口、GPU 或 Tokio。 |
 | `crates/client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期。只持有单人启动接口与非阻塞控制句柄。 |
 | `crates/local-server/` | 由桌面注入单人启动函数，在工作线程中锁定存档、监听回环 QUIC、运行同一权威服并在停服后保存。 |
@@ -53,6 +53,7 @@
 
 - [层级规则](scripts/layers.json)按 Cargo 包名列出允许的工作区直接依赖。新成员须归层，依赖只能指向[检查器](scripts/check_layers.rs)中排在前面的层。普通、可选、构建、可选构建依赖分别用 `normal`、`optional`、`build`、`optional_build`。所有平台的声明都要检查，开发依赖只用于测试等开发目标。
 - `just layers` 使用 stable Cargo 的锁定元数据检查所有特性，拒绝未列明的依赖、未使用的许可和未归类的本地生产依赖。`just check` 自动执行。用 `just layers --base origin/main` 复核合并基线，已有包不能换层或扩大依赖许可。基线尚无规则文件时只校验当前规则。[CI](.github/workflows/verus.yml) 对推送和拉取请求执行基线比较及分包构建。
+- `cargo tree --locked -p exa-simulation -e normal` 列出的工作区依赖应只有 `exa-model`。共享模拟使用模型定义，禁止经直接或间接生产依赖引入 `exa-protocol`。
 - `exa-client-core`、`exa-client`、`exa-native-client`、`exa-native-ui`、`exa-native-renderer` 的生产依赖树均不得引入 `exa-server` 或 `exa-local-server`。真实单人服测试用开发依赖。正式桌面启用 `desktop`，由 [main](crates/native-desktop/src/main.rs) 装配。分包验证命令见[原生回归](docs/r10/acceptance.md#原生回归)。
 
 ## 线程边界

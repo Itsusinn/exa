@@ -5,6 +5,9 @@
 
 use crate::utility::fuel_millijoules;
 
+mod interaction;
+pub use interaction::{VehicleAction, VehicleInteraction, VehicleOperation, VehicleTarget};
+
 /// One coal ore, four logs or sixteen planks. Independent of generator stock.
 pub const FUEL_CAPACITY_MILLIJOULES: u64 = 960_000_000;
 pub const CARGO_SLOTS: usize = 9;

@@ -25,7 +25,7 @@ fn park(w: &mut VoxelWorld, pose: VehiclePose) -> VehicleId {
     let actors: Vec<_> = w
         .players
         .values()
-        .map(|p| p.body.position)
+        .map(|p| p.character.body.position)
         .chain(
             w.npcs
                 .nearby(pose.position(), 3.)
@@ -51,8 +51,8 @@ fn pass(w: &mut VoxelWorld) {
     let walkers: Vec<_> = w
         .players
         .iter()
-        .filter(|&(&id, p)| p.hp > 0 && w.frontier.fleet.driven_by(id).is_none())
-        .map(|(&id, p)| (id, p.body.position))
+        .filter(|&(&id, p)| p.character.hp > 0 && w.frontier.fleet.driven_by(id).is_none())
+        .map(|(&id, p)| (id, p.character.body.position))
         .collect();
     w.step_npcs(&walkers);
 }
@@ -115,7 +115,7 @@ fn rotated_corner_hides_close_target_without_refreshing_or_spending_attack() {
     // Place at the other side of the corner. Both footprints fit, but the
     // diagonal chest segment cuts the reserved box while still in melee range.
     assert!(!w.frontier_occupied(hidden));
-    w.players.get_mut(&1).unwrap().body.position = hidden;
+    w.players.get_mut(&1).unwrap().character.body.position = hidden;
     let origin = w.npcs.npc(h).body.position;
     assert!(distance(origin, hidden) < 1.65);
     assert!(clear_line_grid(chest(origin), chest(hidden), &w.terrain));
@@ -170,7 +170,7 @@ fn pursuit_stops_at_frame_and_hidden_strafing_does_not_extend_memory() {
     let id = park(&mut w, pose);
     for elapsed in 1..=MEMORY_TICKS {
         let z = if elapsed.is_multiple_of(2) { 34. } else { 35. };
-        w.players.get_mut(&1).unwrap().body.position[2] = z;
+        w.players.get_mut(&1).unwrap().character.body.position[2] = z;
         pass(&mut w);
         let expected = (elapsed < MEMORY_TICKS).then_some((1, first, 30));
         assert_eq!(seen(&w, h), expected);
@@ -182,7 +182,10 @@ fn pursuit_stops_at_frame_and_hidden_strafing_does_not_extend_memory() {
     assert_eq!(w.npcs.npc(h).attack_tick, 0);
     w.frontier.fleet.recover(id, 1).unwrap();
     pass(&mut w);
-    assert_eq!(seen(&w, h), Some((1, w.players[&1].body.position, w.tick)));
+    assert_eq!(
+        seen(&w, h),
+        Some((1, w.players[&1].character.body.position, w.tick))
+    );
 }
 
 #[test]
@@ -217,11 +220,11 @@ fn missing_survival_roster_denies_close_hit_until_restored() {
     let roster = w.frontier.roster.take().unwrap();
     w.step_npcs(&[(1, to)]);
     assert_eq!(seen(&w, h), None);
-    assert_eq!(w.players[&1].hp, 100);
+    assert_eq!(w.players[&1].character.hp, 100);
     assert_eq!(w.npcs.npc(h).attack_tick, 0);
     w.frontier.roster = Some(roster);
     pass(&mut w);
     assert_eq!(seen(&w, h), Some((1, to, 31)));
-    assert_eq!(w.players[&1].hp, 96);
+    assert_eq!(w.players[&1].character.hp, 96);
     assert_eq!(w.npcs.npc(h).attack_tick, 31);
 }

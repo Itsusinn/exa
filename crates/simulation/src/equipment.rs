@@ -1,6 +1,10 @@
 //! Shared device geometry, occupancy and ray selection for authority and prediction.
 use crate::{grid::Grid, targeting::frontier::Obstacles, EYE_HEIGHT};
-use exa_protocol::{ColumnDesign, Equipment, EquipmentKind, TankSize, AIR, BLOCK_REACH, WATER};
+use exa_model::{
+    block::{AIR, WATER},
+    player::PlayerInput,
+    ColumnDesign, Equipment, EquipmentKind, TankSize, BLOCK_REACH,
+};
 
 pub use exa_model::geometry::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -279,7 +283,7 @@ pub fn gather_target(map: &Grid, feet: [f32; 3], yaw: f32, pitch: f32) -> Option
 }
 
 pub(super) fn gather_hit(map: &Grid, hit: WorldHit) -> Option<([i32; 3], u8)> {
-    use exa_protocol::{BIRCH_LEAVES, GRASS, LEAVES, PINE_LEAVES};
+    use exa_model::block::{BIRCH_LEAVES, GRASS, LEAVES, PINE_LEAVES};
     let block = map.get(hit.position);
     (hit.equipment.is_none()
         && hit.distance <= 3.0
@@ -295,12 +299,7 @@ pub(super) fn ray_target(
     water: bool,
     obstacles: Obstacles<'_>,
 ) -> Option<WorldHit> {
-    if !feet.iter().all(|v| v.is_finite())
-        || !yaw.is_finite()
-        || !pitch.is_finite()
-        || yaw.abs() > std::f32::consts::TAU
-        || pitch.abs() > 1.5
-    {
+    if !feet.iter().all(|v| v.is_finite()) || !PlayerInput::valid_view(yaw, pitch) {
         return None;
     }
     let eye = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
@@ -309,7 +308,7 @@ pub(super) fn ray_target(
         pitch.sin(),
         -yaw.cos() * pitch.cos(),
     ];
-    if !exa_protocol::valid_voxel(eye.map(|v| v.floor() as i32)) {
+    if !exa_model::valid_position(eye) {
         return None;
     }
     let mut closest = None;
@@ -377,7 +376,7 @@ pub(super) fn terrain_hit(
     while t <= reach {
         let block = map.get(cell);
         if Some(cell) != ignored && block != AIR && (water || block != WATER) {
-            let hit = if let Some(parts) = exa_protocol::block_parts(block) {
+            let hit = if let Some(parts) = exa_model::furniture::block_parts(block) {
                 parts
                     .iter()
                     .filter_map(|part| {
@@ -412,7 +411,7 @@ pub(super) fn terrain_hit(
 mod tests {
     use super::*;
     use crate::{overlaps_grid, step_player_in_grid};
-    use exa_protocol::{Body, PlayerInput, STONE};
+    use exa_model::{block::STONE, player::Body};
     fn device(kind: EquipmentKind, origin: [i32; 3], axis: u8) -> Equipment {
         Equipment {
             id: 1,
@@ -595,7 +594,7 @@ mod tests {
                             boxes.iter().any(|b| b.contains(inside)),
                             "{kind:?} {axis} {p:?}"
                         );
-                        let anchor = exa_protocol::PipeAnchor {
+                        let anchor = exa_model::PipeAnchor {
                             id: d.id,
                             revision: d.revision,
                             port: p.id,
@@ -608,7 +607,7 @@ mod tests {
                     }
                     assert!(crate::pipe_route::anchor_cell(
                         &grid,
-                        exa_protocol::PipeAnchor {
+                        exa_model::PipeAnchor {
                             id: d.id,
                             revision: d.revision,
                             port: ps.len() as u8

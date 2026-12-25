@@ -161,7 +161,7 @@ impl VoxelWorld {
     pub fn container_command(&mut self, id: u32, command: ContainerCommand) {
         let result = self.apply_container_command(id, command);
         if let Some(p) = self.players.get_mut(&id) {
-            p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
+            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }
 
@@ -171,7 +171,7 @@ impl VoxelWorld {
         }
         let p = self.players.get_mut(&id).context("unknown player")?;
         if command == ContainerCommand::Close {
-            p.open_container = None;
+            p.actions.open_container = None;
             return Ok(());
         }
         let position = match &command {
@@ -181,19 +181,19 @@ impl VoxelWorld {
             ContainerCommand::Close => unreachable!(),
         };
         anyhow::ensure!(
-            p.hp > 0
+            p.character.hp > 0
                 && self.frontier.container_reachable(
                     self.mode,
                     id,
                     &self.terrain,
-                    p.body.position,
+                    p.character.body.position,
                     position
                 ),
             "箱子太远或被遮挡。"
         );
         let c = self.containers.get_mut(&position).context("箱子不存在。")?;
         match command {
-            ContainerCommand::Open { .. } => p.open_container = Some(position),
+            ContainerCommand::Open { .. } => p.actions.open_container = Some(position),
             ContainerCommand::Transfer {
                 revision,
                 inventory_revision,
@@ -203,7 +203,7 @@ impl VoxelWorld {
                 deposit,
                 ..
             } => {
-                anyhow::ensure!(p.open_container == Some(position), "请先打开箱子。");
+                anyhow::ensure!(p.actions.open_container == Some(position), "请先打开箱子。");
                 /* Verify both versions and the all-or-nothing transfer together, with definition lookup kept in the world.
                  * Origin Rust: anyhow::ensure!(revision == c.revision, "Container contents changed. Try again.");
                  * anyhow::ensure!(
@@ -284,7 +284,7 @@ impl VoxelWorld {
                         .map_or(0, |item| self.registry.stack_limit(&item.item_id))
                 };
                 ownership::transfer(
-                    &mut p.inventory,
+                    &mut p.character.inventory,
                     c,
                     ownership::Transfer {
                         revision,
@@ -315,7 +315,7 @@ mod tests {
         for id in 1..=2 {
             let (tx, _rx) = mpsc::channel(64);
             w.register_player(id, tx).unwrap();
-            w.players.get_mut(&id).unwrap().body.position = [25.5 + id as f32, 7.0, 32.0];
+            w.players.get_mut(&id).unwrap().character.body.position = [25.5 + id as f32, 7.0, 32.0];
             w.apply_container_command(
                 id,
                 ContainerCommand::Open {
@@ -324,7 +324,7 @@ mod tests {
             )
             .unwrap();
         }
-        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+        w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
             instance: None,
             item_id: "exa:supplies".into(),
             quantity: 3,
@@ -363,9 +363,9 @@ mod tests {
         };
         for id in 1..=2 {
             let p = w.players.get_mut(&id).unwrap();
-            p.uuid = Some([id as u8; 16]);
-            p.name = format!("player{id}");
-            p.inventory.slots[0] = Some(tool(id as u8));
+            p.profile.uuid = Some([id as u8; 16]);
+            p.profile.name = format!("player{id}");
+            p.character.inventory.slots[0] = Some(tool(id as u8));
             w.apply_container_command(id, transfer((id - 1).into(), 1, true))
                 .unwrap();
         }
@@ -394,7 +394,7 @@ mod tests {
         let mut w = VoxelWorld::load(&path).unwrap();
         w.register_profile(3, [2; 16], "Bob".into(), tx).unwrap();
         assert_eq!(
-            &w.players[&3].inventory.slots[..2],
+            &w.players[&3].character.inventory.slots[..2],
             &[Some(tool(1)), Some(tool(3))]
         );
         assert!(w.items.is_empty());
@@ -408,12 +408,12 @@ mod tests {
     fn death_and_leaving_reach_close_the_authoritative_container() {
         let mut w = world();
         let (tx, mut rx) = mpsc::channel(64);
-        w.players.get_mut(&1).unwrap().tx = tx;
-        w.players.get_mut(&1).unwrap().body.position = [50.0, 7.0, 50.0];
+        w.players.get_mut(&1).unwrap().connection.tx = tx;
+        w.players.get_mut(&1).unwrap().character.body.position = [50.0, 7.0, 50.0];
         w.tick();
-        assert!(w.players[&1].open_container.is_none());
+        assert!(w.players[&1].actions.open_container.is_none());
         while rx.try_recv().is_ok() {}
-        w.players.get_mut(&1).unwrap().body.position = [26.5, 7.0, 32.0];
+        w.players.get_mut(&1).unwrap().character.body.position = [26.5, 7.0, 32.0];
         w.apply_container_command(
             1,
             ContainerCommand::Open {
@@ -421,10 +421,10 @@ mod tests {
             },
         )
         .unwrap();
-        w.players.get_mut(&1).unwrap().hp = 0;
+        w.players.get_mut(&1).unwrap().character.hp = 0;
         w.tick();
-        assert!(w.players[&1].open_container.is_none());
-        assert_eq!(w.players[&1].hp, 100);
+        assert!(w.players[&1].actions.open_container.is_none());
+        assert_eq!(w.players[&1].character.hp, 100);
     }
 
     #[test]
@@ -436,7 +436,7 @@ mod tests {
             item_id: "exa:supplies".into(),
             quantity: 130,
         }];
-        w.players.get_mut(&1).unwrap().inventory = PlayerInventory::default();
+        w.players.get_mut(&1).unwrap().character.inventory = PlayerInventory::default();
         w.apply_container_command(
             1,
             ContainerCommand::Transfer {
@@ -450,7 +450,7 @@ mod tests {
             },
         )
         .unwrap();
-        let bag = &w.players[&1].inventory;
+        let bag = &w.players[&1].character.inventory;
         assert_eq!(
             bag.iter().map(|s| s.quantity).collect::<Vec<_>>(),
             vec![64, 64, 2]
@@ -463,6 +463,7 @@ mod tests {
         w.players
             .get_mut(&1)
             .unwrap()
+            .character
             .inventory
             .slots
             .fill(Some(InventoryEntry {
@@ -470,8 +471,8 @@ mod tests {
                 item_id: "exa:supplies".into(),
                 quantity: 64,
             }));
-        w.players.get_mut(&1).unwrap().inventory.slots[35] = None;
-        let before = w.players[&1].inventory.clone();
+        w.players.get_mut(&1).unwrap().character.inventory.slots[35] = None;
+        let before = w.players[&1].character.inventory.clone();
         assert!(w
             .apply_container_command(
                 1,
@@ -486,7 +487,7 @@ mod tests {
                 }
             )
             .is_err());
-        assert_eq!(w.players[&1].inventory, before);
+        assert_eq!(w.players[&1].character.inventory, before);
         assert_eq!(w.containers[&position].items[0].quantity, 130);
         w.apply_container_command(
             1,
@@ -503,7 +504,10 @@ mod tests {
         .unwrap();
         assert_eq!(w.containers[&position].items[0].quantity, 66);
         assert_eq!(
-            w.players[&1].inventory.slots[35].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[35]
+                .as_ref()
+                .unwrap()
+                .quantity,
             64
         );
     }
@@ -513,7 +517,10 @@ mod tests {
         let mut w = world();
         w.apply_container_command(1, transfer(0, 2, true)).unwrap();
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             1
         );
         assert_eq!(w.containers[&CHEST_POS].items[0].quantity, 2);
@@ -521,11 +528,17 @@ mod tests {
         assert!(w.apply_container_command(1, transfer(1, 2, false)).is_err());
         assert!(w.containers[&CHEST_POS].items.is_empty());
         assert_eq!(
-            w.players[&2].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&2].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             2
         );
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             1
         );
         assert_eq!(w.containers[&CHEST_POS].revision, 2);
@@ -540,7 +553,10 @@ mod tests {
                 .is_err());
         }
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             3
         );
         assert_eq!(w.containers[&CHEST_POS].revision, 0);
@@ -560,7 +576,10 @@ mod tests {
         };
         assert!(w.apply_container_command(1, transfer(0, 1, true)).is_err());
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             3
         );
         assert_eq!(
@@ -589,13 +608,13 @@ mod tests {
                 deposit,
             };
         let reject = |w: &mut VoxelWorld, cmd, expected| {
-            let before = w.players[&1].inventory.clone();
+            let before = w.players[&1].character.inventory.clone();
             let chest = w.containers[&CHEST_POS].clone();
             assert_eq!(
                 w.apply_container_command(1, cmd).unwrap_err().to_string(),
                 expected
             );
-            assert_eq!(w.players[&1].inventory, before);
+            assert_eq!(w.players[&1].character.inventory, before);
             assert_eq!(w.containers[&CHEST_POS], chest);
         };
         reject(
@@ -614,12 +633,12 @@ mod tests {
             command(0, 0, Some(0), 62, false),
             "物品栏空间不足或目标物品不同。",
         );
-        w.players.get_mut(&1).unwrap().inventory.revision = max - 1;
+        w.players.get_mut(&1).unwrap().character.inventory.revision = max - 1;
         w.containers.get_mut(&CHEST_POS).unwrap().revision = max - 1;
         w.apply_container_command(1, command(max - 1, max - 1, None, 1, true))
             .unwrap();
         assert_eq!(w.containers[&CHEST_POS].items[0].quantity, 999);
-        assert_eq!(w.players[&1].inventory.revision, max);
+        assert_eq!(w.players[&1].character.inventory.revision, max);
         assert_eq!(w.containers[&CHEST_POS].revision, max);
         reject(
             &mut w,
@@ -692,10 +711,13 @@ mod tests {
         w.terrain.set([26, 8, 31], STONE);
         assert!(w.apply_container_command(1, transfer(0, 1, true)).is_err());
         w.terrain.set([26, 8, 31], AIR);
-        w.players.get_mut(&1).unwrap().body.position = [50.0, 7.0, 50.0];
+        w.players.get_mut(&1).unwrap().character.body.position = [50.0, 7.0, 50.0];
         assert!(w.apply_container_command(1, transfer(0, 1, true)).is_err());
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             3
         );
     }

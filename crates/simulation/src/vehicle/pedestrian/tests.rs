@@ -6,9 +6,10 @@ use crate::{
     vehicle::{Neighborhood, BODY_HEIGHT, DRIVER_FLOOR},
     Mobility, DT, HEIGHT, RADIUS, SPEED,
 };
-use exa_protocol::{
-    Body, Equipment, EquipmentKind, PlayerInput, Wound, AIR, GRAVEL, ROAD_STEP, STONE,
-    WORLD_HEIGHT, WORLD_LIMIT,
+use exa_model::{
+    block::{AIR, GRAVEL, ROAD_STEP, STONE},
+    player::{Body, PlayerInput, Wound},
+    Equipment, EquipmentKind, WORLD_HEIGHT, WORLD_LIMIT,
 };
 use std::f32::consts::FRAC_PI_4;
 
@@ -52,8 +53,8 @@ fn forward() -> PlayerInput {
 
 fn injured() -> Mobility {
     let mut wounds = [Wound::default(); 6];
-    wounds[exa_protocol::BodyPart::LeftLeg as usize].damage = 100;
-    wounds[exa_protocol::BodyPart::RightLeg as usize].damage = 100;
+    wounds[exa_model::player::BodyPart::LeftLeg as usize].damage = 100;
+    wounds[exa_model::player::BodyPart::RightLeg as usize].damage = 100;
     Mobility::from_wounds(&wounds)
 }
 

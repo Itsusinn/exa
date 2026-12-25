@@ -4,7 +4,7 @@
   "exa-codec": { "layer": "Data", "normal": ["exa-model"] },
   "exa-process": { "layer": "Data", "normal": ["exa-model"] },
   "exa-protocol": { "layer": "Protocol", "normal": ["exa-codec", "exa-model"] },
-  "exa-simulation": { "layer": "Rules", "normal": ["exa-model", "exa-protocol"] },
+  "exa-simulation": { "layer": "Rules", "normal": ["exa-model"] },
   "exa-render-replay": { "layer": "Rules", "normal": ["exa-protocol"] },
   "exa-server": {
     "layer": "Authority",

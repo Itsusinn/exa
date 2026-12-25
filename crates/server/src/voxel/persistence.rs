@@ -43,11 +43,11 @@ impl Player {
     pub(super) fn saved_data(&self, uuid: [u8; 16]) -> Result<PlayerData> {
         PlayerData::capture(
             uuid,
-            self.name.clone(),
-            self.body,
-            self.hp,
-            [self.yaw, self.pitch],
-            &self.inventory,
+            self.profile.name.clone(),
+            self.character.body,
+            self.character.hp,
+            [self.character.yaw, self.character.pitch],
+            &self.character.inventory,
         )
     }
 }
@@ -195,27 +195,13 @@ impl VoxelWorld {
         Ok(())
     }
 
-    pub fn register_profile(
-        &mut self,
+    // Rebuild only the facts that survive logout. The caller owns identity
+    // checks, starter allocation, and publication of the new connection.
+    pub(super) fn load_or_spawn_character(
+        &self,
         id: u32,
         uuid: [u8; 16],
-        name: String,
-        tx: mpsc::Sender<ServerMessage>,
-    ) -> Result<[f32; 2]> {
-        anyhow::ensure!(uuid != [0; 16], ProfileRejection::InvalidUuid);
-        anyhow::ensure!(
-            !name.trim().is_empty() && name.len() <= 128,
-            ProfileRejection::InvalidName
-        );
-        anyhow::ensure!(
-            !self.players.values().any(|p| p.uuid == Some(uuid)),
-            ProfileRejection::AlreadyOnline
-        );
-        anyhow::ensure!(
-            self.saved_players.contains_key(&uuid)
-                || self.saved_players.len() + self.players.len() < 10_000,
-            "player storage capacity reached"
-        );
+    ) -> Result<(player::Character, needs::Cooldowns)> {
         let restored = self
             .saved_players
             .get(&uuid)
@@ -225,45 +211,14 @@ impl VoxelWorld {
             .transpose()?;
         let saved_life = self.survival.lives.get(&uuid).copied();
         let life = saved_life.unwrap_or_default();
-        let body = self
-            .survival
-            .bodies
-            .get(&uuid)
-            .map(|&needs| {
-                let recovery = self
-                    .survival
-                    .recovery
-                    .as_ref()
-                    .and_then(|records| records.get(&uuid))
-                    .context("missing recovery record")?;
-                let thermal = self
-                    .survival
-                    .thermal
-                    .as_ref()
-                    .and_then(|records| records.get(&uuid))
-                    .context("missing thermal record")?;
-                let injuries = self
-                    .survival
-                    .injuries
-                    .as_ref()
-                    .and_then(|records| records.get(&uuid))
-                    .context("missing injury record")?;
-                let progression = self
-                    .survival
-                    .progression
-                    .as_ref()
-                    .and_then(|records| records.get(&uuid))
-                    .context("missing progression record")?;
-                Ok::<_, anyhow::Error>((needs, *recovery, *thermal, *injuries, progression.clone()))
-            })
-            .transpose()?;
+        let saved_needs = self.survival.bodies.get(&uuid).copied();
         anyhow::ensure!(
             self.mode != GameMode::Survival
-                || (restored.is_some() == body.is_some()
+                || (restored.is_some() == saved_needs.is_some()
                     && restored.is_some() == saved_life.is_some()),
             "survival profile mismatch"
         );
-        self.check_registration(id)?;
+        anyhow::ensure!(life.generation > 0, "invalid character generation");
         let saved_position = restored.as_ref().and_then(|((body, _), health, _)| {
             (life.died_at.is_some()
                 || (*health > 0.0 && self.position_available(body.position, id)))
@@ -272,76 +227,58 @@ impl VoxelWorld {
         let position = saved_position
             .or_else(|| self.spawn_position(id))
             .context("no unoccupied spawn position")?;
-        // Last fallible step. Reconnect only reads the existing binding.
-        let starter = match (self.mode, saved_life) {
-            (GameMode::Survival, Some(life)) => {
-                self.check_returning_profile(uuid, life)?;
-                None
-            }
-            (GameMode::Survival, None) => {
-                anyhow::ensure!(
-                    !self.restored_instances.contains(&uuid)
-                        && self.frontier.fleet.tool_owner(&uuid).is_none()
-                        && !self
-                            .frontier
-                            .roster
-                            .as_ref()
-                            .context("missing survival roster")?
-                            .taken(id, uuid),
-                    "survival identity conflict"
-                );
-                Some(self.starter(uuid)?)
-            }
-            (GameMode::Sandbox, _) => {
-                anyhow::ensure!(
-                    self.frontier.fleet.tool_owner(&uuid).is_none(),
-                    "sandbox profile conflicts with vehicle tool"
-                );
-                None
-            }
-        };
-        self.insert_player(id, tx, position);
-        let p = self
-            .players
-            .get_mut(&id)
-            .expect("just inserted this connection");
-        p.uuid = Some(uuid);
-        p.life = life;
-        p.death_cause = self
-            .survival
-            .deaths
-            .as_ref()
-            .and_then(|d| d.get(&uuid))
-            .map(|d| d.1);
-        if let Some((needs, recovery, thermal, injuries, progression)) = body {
-            p.progression = progression;
-            p.injuries = injuries;
-            p.needs = needs;
-            p.recovery = recovery;
-            p.thermal = thermal;
-        }
-        p.name = name;
-        if let Some(((body, inventory), health, rotation)) = restored {
-            p.inventory = inventory;
-            p.yaw = rotation[0];
-            p.pitch = rotation[1];
-            p.hp = if life.died_at.is_some() {
-                0
+        let mut character = if let Some(((body, inventory), health, [yaw, pitch])) = restored {
+            let mut character = player::Character::spawn(life, inventory, position);
+            character.yaw = yaw;
+            character.pitch = pitch;
+            if life.died_at.is_some() {
+                character.hp = 0;
             } else if health > 0.0 {
-                health as i32
-            } else {
-                100
-            };
+                character.hp = health as i32;
+            }
             if saved_position.is_some() {
-                p.body = body;
+                character.body = body;
             }
+            character
         } else {
-            p.inventory.slots[0] = starter;
-            if self.mode == GameMode::Survival {
-                p.provision();
-            }
+            player::Character::spawn(life, PlayerInventory::default(), position)
+        };
+        let mut cooldowns = needs::Cooldowns::default();
+        if let Some(saved) = saved_needs {
+            (character.needs, cooldowns) = saved.restore();
+            character.recovery = *self
+                .survival
+                .recovery
+                .as_ref()
+                .and_then(|records| records.get(&uuid))
+                .context("missing recovery record")?;
+            character.thermal = *self
+                .survival
+                .thermal
+                .as_ref()
+                .and_then(|records| records.get(&uuid))
+                .context("missing thermal record")?;
+            character.injuries = *self
+                .survival
+                .injuries
+                .as_ref()
+                .and_then(|records| records.get(&uuid))
+                .context("missing injury record")?;
+            character.progression = self
+                .survival
+                .progression
+                .as_ref()
+                .and_then(|records| records.get(&uuid))
+                .context("missing progression record")?
+                .clone();
+            character.death_cause = self
+                .survival
+                .deaths
+                .as_ref()
+                .and_then(|records| records.get(&uuid))
+                .map(|d| d.1);
         }
-        Ok([p.yaw, p.pitch])
+        Ok((character, cooldowns))
     }
 
     fn position_available(&self, position: [f32; 3], exclude: u32) -> bool {
@@ -367,7 +304,7 @@ impl VoxelWorld {
                 // the seat, never at the driver's last pedestrian position.
                 return distance(car.state.pose.driver_feet(), position) > SPACING;
             }
-            clear(p.body.position)
+            clear(p.character.body.position)
         }) && self
             .npcs
             .nearby(position, range)
@@ -389,7 +326,7 @@ impl VoxelWorld {
     pub(super) fn captured_players(&self) -> Result<PlayerArchive> {
         let mut records = self.saved_players.clone();
         for p in self.players.values() {
-            if let Some(uuid) = p.uuid {
+            if let Some(uuid) = p.profile.uuid {
                 records.insert(uuid, p.saved_data(uuid)?);
             }
         }
@@ -520,7 +457,7 @@ mod tests {
         w.terrain.set([-40, 20, 115], PLANK);
         w.npcs.clear();
         register(&mut w, 1, [8; 16], "Explorer");
-        w.players.get_mut(&1).unwrap().hp = 61;
+        w.players.get_mut(&1).unwrap().character.hp = 61;
         w.save_v14_fixture(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -578,7 +515,7 @@ mod tests {
         let mut w = VoxelWorld::fixture(17);
         w.npcs.clear();
         register(&mut w, 1, [8; 16], "Old explorer");
-        w.players.get_mut(&1).unwrap().hp = 63;
+        w.players.get_mut(&1).unwrap().character.hp = 63;
         w.save_v14_fixture(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let mut saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -663,12 +600,12 @@ mod tests {
                 instance: None,
             };
             match owner {
-                0 => w.players.get_mut(&1).unwrap().inventory.slots[3] = Some(item),
+                0 => w.players.get_mut(&1).unwrap().character.inventory.slots[3] = Some(item),
                 1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
                 2 => w.items[0].item_id = id.into(),
                 _ => {
                     let p = w.players.get_mut(&1).unwrap();
-                    p.inventory.slots[3] = Some(item);
+                    p.character.inventory.slots[3] = Some(item);
                     p.hurt(injury::Damage::OutOfWorld);
                     w.end_life(1);
                 }
@@ -801,9 +738,9 @@ mod tests {
             .unwrap();
         restored.tick = 119;
         restored.tick();
-        assert_eq!(restored.players[&1].hp, 100);
+        assert_eq!(restored.players[&1].character.hp, 100);
         restored.tick();
-        assert_eq!(restored.players[&1].hp, 96);
+        assert_eq!(restored.players[&1].character.hp, 96);
         // Kill the restored zombie via normal melee and persist its absence.
         let attack = PlayerInput {
             attack: true,
@@ -947,18 +884,18 @@ mod tests {
         w.npcs.clear();
         register(&mut w, 1, [1; 16], "Before");
         let p = w.players.get_mut(&1).unwrap();
-        p.body.position = [28.5, 8.0, 32.5];
-        p.body.velocity = [0.0, -2.0, 0.0];
-        p.body.grounded = false;
-        p.hp = 73;
-        p.yaw = 1.25;
-        p.pitch = -0.4;
-        p.inventory.slots[35] = Some(InventoryEntry {
+        p.character.body.position = [28.5, 8.0, 32.5];
+        p.character.body.velocity = [0.0, -2.0, 0.0];
+        p.character.body.grounded = false;
+        p.character.hp = 73;
+        p.character.yaw = 1.25;
+        p.character.pitch = -0.4;
+        p.character.inventory.slots[35] = Some(InventoryEntry {
             instance: None,
             item_id: FIELD_SUPPLIES.into(),
             quantity: 64,
         });
-        p.inventory.selected = 8;
+        p.character.inventory.selected = 8;
         let expected = p.saved_data([1; 16]).unwrap();
         w.items.clear();
         w.unregister_player(1);
@@ -994,7 +931,7 @@ mod tests {
         let mut w = VoxelWorld::fixture(1);
         w.npcs.clear();
         register(&mut w, 1, [1; 16], "Player");
-        w.players.get_mut(&1).unwrap().inventory.slots[0] = Some(InventoryEntry {
+        w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(InventoryEntry {
             instance: None,
             item_id: FIELD_SUPPLIES.into(),
             quantity: 5,
@@ -1021,7 +958,7 @@ mod tests {
             attack_tick: 0,
         },));
         let position = [26, 7, 30];
-        w.players.get_mut(&1).unwrap().body.position = [26.5, 7.0, 32.0];
+        w.players.get_mut(&1).unwrap().character.body.position = [26.5, 7.0, 32.0];
         w.container_command(1, ContainerCommand::Open { position });
         w.container_command(
             1,
@@ -1094,12 +1031,18 @@ mod tests {
         assert_eq!(std::fs::read(path.with_extension("v2.bak")).unwrap(), bytes);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         register(&mut world, 1, [1; 16], "Player");
-        world.players.get_mut(&1).unwrap().inventory.selected = 6;
+        world
+            .players
+            .get_mut(&1)
+            .unwrap()
+            .character
+            .inventory
+            .selected = 6;
         world.unregister_player(1);
         world.saved_players.get_mut(&[1; 16]).unwrap().pos = [0.0, 0.0, 0.0];
         register(&mut world, 2, [1; 16], "Renamed");
-        assert_ne!(world.players[&2].body.position, [0.0, 0.0, 0.0]);
-        assert_eq!(world.players[&2].inventory.selected, 6);
+        assert_ne!(world.players[&2].character.body.position, [0.0, 0.0, 0.0]);
+        assert_eq!(world.players[&2].character.inventory.selected, 6);
         world.save(&path).unwrap();
         assert!(VoxelWorld::load(&path).is_ok());
         assert_eq!(std::fs::read(path.with_extension("v2.bak")).unwrap(), bytes);
@@ -1116,7 +1059,7 @@ mod tests {
         let path = dir.path().join("world3d.bin");
         let mut w = VoxelWorld::fixture(47);
         register(&mut w, 1, [3; 16], "Legacy");
-        w.players.get_mut(&1).unwrap().inventory.selected = 8;
+        w.players.get_mut(&1).unwrap().character.inventory.selected = 8;
         w.containers
             .get_mut(&[26, 7, 30])
             .unwrap()

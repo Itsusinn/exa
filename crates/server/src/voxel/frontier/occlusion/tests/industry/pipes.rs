@@ -22,7 +22,7 @@ fn setup(mode: GameMode) -> (VoxelWorld, Receiver) {
     seed(&mut w, EquipmentKind::HeatExchanger, [-10, 15, 0]);
     seed(&mut w, EquipmentKind::HeatExchanger, [0, 15, 0]);
     hold(&mut w, PIPE_ITEM, 9);
-    w.players.get_mut(&1).unwrap().body.position = [-5., 15., 1.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [-5., 15., 1.5];
     (w, rx)
 }
 
@@ -48,10 +48,10 @@ fn attempt(
     assert_eq!(r.stage, stage, "Wrong route stage");
     assert_eq!(r.anchor, anchor);
     assert!(r.message == message, "Wrong obstruction response");
-    assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&r));
-    assert_eq!(w.players[&1].pipe_start(), anchor);
+    assert_eq!(w.players[&1].connection.pipe_reply.as_ref(), Some(&r));
+    assert_eq!(w.players[&1].connection.pipe_start(), anchor);
     assert!(
-        w.players[&1].container_error == message,
+        w.players[&1].actions.container_error == message,
         "Wrong obstruction response"
     );
     r
@@ -94,7 +94,7 @@ fn cover_port(w: &mut VoxelWorld, anchor: PipeAnchor) -> VehicleId {
     };
     let car = park(w, [x, 15., 0.2], FRAC_PI_2);
     let (yaw, pitch) = sight(w, anchor.id, [face, 15.5, 1.18]);
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     assert_eq!(
         pipe_route::resolve_anchor(&w.terrain, feet, yaw, pitch).unwrap(),
         anchor
@@ -127,7 +127,7 @@ fn a_rear_frame_cannot_change_a_visible_pump_wall_or_empty_ray_receipt() {
         let cmd = begin(&w, 1);
         attempt(&mut w, &mut rx, cmd, Started, Some(START), "");
         let feet = [-4.5, 15., 0.];
-        w.players.get_mut(&1).unwrap().body.position = feet;
+        w.players.get_mut(&1).unwrap().character.body.position = feet;
         let (yaw, pitch) = aim(&w, [-4.5, 15.7, -2.5]);
         if rear {
             park(&mut w, [-4.5, 15., -3.9], FRAC_PI_2);
@@ -209,14 +209,14 @@ fn begin_requires_both_rays_and_fresh_ticket_but_cancellation_needs_no_view() {
     );
     w.frontier.roster = Some(roster);
     request(&mut w, &mut rx, 6, Started, Some(START), "");
-    w.players.get_mut(&1).unwrap().body.position = [25., 15., 1.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [25., 15., 1.5];
     w.expire_pipe_starts();
     let expired = receive(&mut rx);
     assert_eq!(
         (expired.request_id, expired.stage, expired.anchor),
         (6, Cancelled, None)
     );
-    assert!(w.players[&1].pipe_start().is_none());
+    assert!(w.players[&1].connection.pipe_start().is_none());
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn near_end_rechecks_both_rays_and_commits_all_eight_segments_from_far_start_onc
     let cmd = begin(&w, 1);
     attempt(&mut w, &mut rx, cmd, Started, Some(START), "");
     let feet = [-3., 15., 1.5];
-    w.players.get_mut(&1).unwrap().body.position = feet;
+    w.players.get_mut(&1).unwrap().character.body.position = feet;
     let range = distance(feet, equipment::ports(&w.terrain.equipment[&1])[1].position);
     assert!(range > BLOCK_REACH && range < PIPE_START_RANGE);
     let frame = park(&mut w, [-1.5, 15., 1.5], FRAC_PI_2);
@@ -259,7 +259,7 @@ fn near_end_rechecks_both_rays_and_commits_all_eight_segments_from_far_start_onc
         stale.message == "铺管请求已过期。",
         "Wrong stale pipe request error"
     );
-    assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&denied));
+    assert_eq!(w.players[&1].connection.pipe_reply.as_ref(), Some(&denied));
     let mut wrong = lay(&w, 4);
     if let EquipmentCommand::LayPipe { end, .. } = &mut wrong {
         end.port = 2;
@@ -291,8 +291,8 @@ fn near_end_rechecks_both_rays_and_commits_all_eight_segments_from_far_start_onc
         (success.request_id, success.stage, success.anchor),
         (6, Laid, None)
     );
-    assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&success));
-    assert!(w.players[&1].pipe_start().is_none());
+    assert_eq!(w.players[&1].connection.pipe_reply.as_ref(), Some(&success));
+    assert!(w.players[&1].connection.pipe_start().is_none());
     assert_eq!(w.next_equipment_id, 11);
     assert_eq!(w.terrain.equipment.len(), 10);
     for (i, x) in (-8..0).enumerate() {
@@ -302,7 +302,7 @@ fn near_end_rechecks_both_rays_and_commits_all_eight_segments_from_far_start_onc
             (EquipmentKind::Pipe, [x, 15, 0], 1, Some([0, 1]))
         );
     }
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     assert_eq!(bag.revision, 1);
     assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 1);
     w.tick += 6;

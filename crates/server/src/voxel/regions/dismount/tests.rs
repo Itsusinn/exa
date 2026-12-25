@@ -81,7 +81,7 @@ fn car(w: &mut VoxelWorld, position: [f32; 3], yaw: f32) -> VehicleId {
 fn board(w: &mut VoxelWorld, id: VehicleId, driver: u32) {
     change(w, id, Change::Board(driver));
     let pose = w.frontier.fleet.driven_by(driver).unwrap().state.pose;
-    w.players.get_mut(&driver).unwrap().body.position = pose.driver_feet();
+    w.players.get_mut(&driver).unwrap().character.body.position = pose.driver_feet();
 }
 
 fn seated() -> VoxelWorld {
@@ -117,7 +117,7 @@ fn projected(frame: &Checkpoint, uuid: [u8; 16]) -> [f32; 3] {
 
 fn profile(w: &VoxelWorld, id: u32) -> PlayerData {
     let p = &w.players[&id];
-    p.saved_data(p.uuid.unwrap()).unwrap()
+    p.saved_data(p.profile.uuid.unwrap()).unwrap()
 }
 
 fn block_exits(w: &mut VoxelWorld, driver: u32) {

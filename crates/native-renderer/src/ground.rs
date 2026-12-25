@@ -1,7 +1,6 @@
 //! Cache the current region per Host. Read only published worlds and use renderer animation time.
-use exa_client::session::Model;
-use exa_native_client::{Flow, Frame};
-use exa_protocol::{frontier::ground::INLINE_LIMIT, CharacterLife, GroundItem3d, RemainsView};
+use exa_native_client::render::{Source, View};
+use exa_protocol::{frontier::ground::INLINE_LIMIT, GroundItem3d, RemainsView};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod batches;
@@ -29,60 +28,6 @@ impl From<&GroundItem3d> for Instance {
             position: row.position,
             id: row.id,
         }
-    }
-}
-
-fn kind<'a>(model: &Model, key: &'a str) -> &'a str {
-    if model
-        .item_registry
-        .as_ref()
-        .is_some_and(|r| r.get(key).is_some())
-    {
-        key
-    } else {
-        "unknown"
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Source {
-    session: u64,
-    connection: Option<u64>,
-    player: u32,
-    life: Option<CharacterLife>,
-}
-
-impl Source {
-    fn read(frame: &Frame<'_>) -> Option<(Self, Option<u64>)> {
-        let m = frame.world;
-        if frame.flow != Flow::World || !m.ready || m.player_id == 0 {
-            return None;
-        }
-        let changed = match (
-            frame.demo,
-            frame.connected,
-            frame.frontier_source,
-            m.online(),
-        ) {
-            (true, false, None, None) => None,
-            (false, true, Some(connection), Some(s))
-                if !s.failed()
-                    && s.source().connection == connection
-                    && s.source().player_id == m.player_id =>
-            {
-                Some(s.ground_changed_at()?)
-            }
-            _ => return None,
-        };
-        Some((
-            Self {
-                session: frame.generation,
-                connection: frame.frontier_source,
-                player: m.player_id,
-                life: m.survival.as_ref().map(|v| v.life),
-            },
-            changed,
-        ))
     }
 }
 
@@ -137,8 +82,8 @@ pub struct Ground {
 
 impl Ground {
     /// Call after every tick including world exit. Track publication separately from GPU upload.
-    pub fn update(&mut self, frame: &Frame<'_>) -> Work {
-        let Some((source, changed)) = Source::read(frame) else {
+    pub fn update(&mut self, frame: &View<'_>) -> Work {
+        let Some(ground) = &frame.ground else {
             if self.source.is_some() {
                 *self = Self {
                     drops: serial(),
@@ -148,16 +93,14 @@ impl Ground {
             }
             return Work::default();
         };
-        let m = frame.world;
+        let source = ground.source;
+        let changed = ground.changed;
         let reset = self.source != Some(source);
         if reset {
             self.epoch = serial();
             self.source = Some(source);
         }
-        let bags = m
-            .survival
-            .as_ref()
-            .map_or(&[][..], |s| s.remains.as_slice());
+        let bags = ground.remains;
         if reset || bags != self.remains {
             self.remains = bags.to_vec();
             self.bags = serial();
@@ -166,7 +109,7 @@ impl Ground {
             return Work::default();
         }
         self.changed = changed;
-        let rows = m.ground_items();
+        let rows = ground.items;
         let mut work = Work::default();
         // Roaming has no ground stamp. Compare each item in small sets even when counts match.
         if !reset && changed.is_none() && rows.len() == self.singles.len() && self.groups.is_empty()
@@ -175,7 +118,7 @@ impl Ground {
                 work.compared += 1;
                 row.id == old.id
                     && row.position.map(f32::to_bits) == old.position.map(f32::to_bits)
-                    && kind(m, &row.item_id) == key
+                    && ground.kind(&row.item_id) == key
             });
             if same {
                 return work;
@@ -192,11 +135,11 @@ impl Ground {
             self.singles.clear();
             self.groups = Groups::default();
             if rows.len() > INLINE_LIMIT {
-                self.groups = Groups::build(m, rows);
+                self.groups = Groups::build(ground);
             } else {
                 self.singles.extend(
                     rows.iter()
-                        .map(|row| (kind(m, &row.item_id).to_owned(), Instance::from(row))),
+                        .map(|row| (ground.kind(&row.item_id).to_owned(), Instance::from(row))),
                 );
             }
         }

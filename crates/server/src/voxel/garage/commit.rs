@@ -78,7 +78,11 @@ impl VoxelWorld {
     fn check_vehicle_tools(&self, player: u32, row: Option<&Vehicle>) -> Outcome<()> {
         let roster = self.frontier.roster.as_ref().ok_or(CONFLICT)?;
         let mut seen = BTreeSet::new();
-        let bag = self.players[&player].inventory.iter().map(|e| (None, e));
+        let bag = self.players[&player]
+            .character
+            .inventory
+            .iter()
+            .map(|e| (None, e));
         let cargo = row
             .into_iter()
             .flat_map(|v| v.cargo.iter().flatten().map(move |e| (Some(v.id), e)));
@@ -97,7 +101,8 @@ impl VoxelWorld {
         }
         if self.players.iter().any(|(&id, p)| {
             id != player
-                && p.inventory
+                && p.character
+                    .inventory
                     .iter()
                     .filter_map(|e| e.instance)
                     .any(|i| seen.contains(&i.uuid))
@@ -108,7 +113,7 @@ impl VoxelWorld {
     }
 
     pub(super) fn prepare_vehicle(&self, player: u32, intent: Intent) -> Outcome<Prepared> {
-        let bag = &self.players[&player].inventory;
+        let bag = &self.players[&player].character.inventory;
         let lookup = |target: VehicleTarget| {
             self.frontier
                 .fleet
@@ -295,8 +300,8 @@ impl VoxelWorld {
                 }
             }
         };
-        p.inventory = inventory;
-        p.edit_after = edit_after;
+        p.character.inventory = inventory;
+        p.actions.edit_after = edit_after;
         self.frontier.energy = energy;
         Ok(done)
     }

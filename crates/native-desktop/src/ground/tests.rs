@@ -46,7 +46,7 @@ fn demo(v6: bool) -> (Controls, Startup) {
 
 fn tick(controls: &mut Controls, scene: &mut GroundScene, now: Instant) -> Work {
     controls.tick_world(0.04, &NoPointer);
-    scene.tick(&controls.game.frame(), now)
+    scene.tick(&controls.game.frame().render(), now)
 }
 
 // Simulate device revisions and counts only. Check renderer time and deltas independently of individual spawn phase.

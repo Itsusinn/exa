@@ -62,12 +62,12 @@ impl Journey {
         let rx = connect(&mut w);
         assert!(w.actors_clear(feet, 1));
         let p = w.players.get_mut(&1).unwrap();
-        p.body = Body {
+        p.character.body = Body {
             position: feet,
             grounded: true,
             ..Default::default()
         };
-        let mut supplies = p.inventory.clone();
+        let mut supplies = p.character.inventory.clone();
         let mut cargo = std::array::from_fn(|_| None);
         cargo[8] = supplies.slots[0].take();
         assert!(cargo[8].as_ref().unwrap().instance.is_some());
@@ -86,7 +86,7 @@ impl Journey {
         let target = trip.inspect();
         trip.command(VehicleAction::Operate {
             target,
-            inventory_revision: trip.w.players[&1].inventory.revision,
+            inventory_revision: trip.w.players[&1].character.inventory.revision,
             operation: VehicleOperation::Deposit {
                 from: 0,
                 cargo_slot: 8,
@@ -107,10 +107,10 @@ impl Journey {
         let p = &self.w.players[&1];
         let req = VehicleRequest {
             player_id: 1,
-            generation: p.life.generation,
+            generation: p.character.life.generation,
             request_id: self.w.vehicle_result(1).map_or(1, |r| r.request_id + 1),
-            yaw: p.yaw,
-            pitch: p.pitch,
+            yaw: p.character.yaw,
+            pitch: p.character.pitch,
             action,
         };
         let revision =
@@ -131,7 +131,7 @@ impl Journey {
     }
 
     fn inspect(&mut self) -> VehicleTarget {
-        assert!(self.w.tick >= self.w.players[&1].edit_after);
+        assert!(self.w.tick >= self.w.players[&1].actions.edit_after);
         self.command(VehicleAction::Inspect { id: self.id.get() });
         let view = self.w.vehicle_cargo(1).unwrap();
         assert_eq!(view.slots.as_ref(), Some(&self.vehicle().cargo));
@@ -149,14 +149,17 @@ impl Journey {
         self.command(VehicleAction::Board { target });
         assert_eq!(self.vehicle().driver, Some(1));
         assert_eq!(self.vehicle().state, parked);
-        assert_eq!(self.w.players[&1].body.position, parked.pose.driver_feet());
+        assert_eq!(
+            self.w.players[&1].character.body.position,
+            parked.pose.driver_feet()
+        );
         assert!(self.w.vehicle_cargo(1).is_none());
     }
 
     // This trip sends at most one input per tick and never discards a queue.
     // Sample before sending and after execution, never infer an ACK from time.
     fn drained_seq(&self) -> u32 {
-        let inputs = &self.w.players[&1].inputs;
+        let inputs = &self.w.players[&1].connection.inputs;
         assert!(inputs.inbox.is_empty());
         assert_eq!(inputs.received, inputs.last_seq);
         assert_eq!(inputs.snapshot_seq(), inputs.last_seq);
@@ -170,12 +173,12 @@ impl Journey {
         let car = self.vehicle();
         println!(
             "frame seed={} tick={} seq={} driver={:?} pos={:?} yaw={} mm_s={} feet={:?} residents={} enemies={} hp={} bleeding={} driven_mJ={}",
-            self.w.world_seed, self.w.tick, p.inputs.snapshot_seq(), car.driver,
+            self.w.world_seed, self.w.tick, p.connection.inputs.snapshot_seq(), car.driver,
             car.state.pose.position(), car.state.pose.yaw(), car.state.speed_mm_s(),
-            p.body.position, self.w.frontier.roster.as_ref().unwrap().len(), self.w.npcs.len(),
-            p.hp, p.injuries.bleeding(), self.w.frontier.energy.driven_mj()
+            p.character.body.position, self.w.frontier.roster.as_ref().unwrap().len(), self.w.npcs.len(),
+            p.character.hp, p.character.injuries.bleeding(), self.w.frontier.energy.driven_mj()
         );
-        for (_, npc) in self.w.npcs.nearby(p.body.position, 4.) {
+        for (_, npc) in self.w.npcs.nearby(p.character.body.position, 4.) {
             if npc.attack_tick == self.w.tick {
                 println!(
                     "tick={} attack={} feet={:?}",
@@ -190,7 +193,7 @@ impl Journey {
     fn on_foot(&mut self, ticks: usize, idle_last: bool) {
         let parked = self.vehicle().state;
         let [x, y, z] = parked.pose.position();
-        let [a, b, c] = self.w.players[&1].body.position;
+        let [a, b, c] = self.w.players[&1].character.body.position;
         let look = PlayerInput {
             yaw: (x - a).atan2(c - z),
             pitch: (y + BODY_HEIGHT * 0.5 - b - EYE_HEIGHT).atan2((x - a).hypot(z - c)),
@@ -205,7 +208,7 @@ impl Journey {
             } else {
                 let next = before.checked_add(1).unwrap();
                 queue(&mut self.w, 1, look);
-                assert_eq!(self.w.players[&1].inputs.inbox, [(next, look)]);
+                assert_eq!(self.w.players[&1].connection.inputs.inbox, [(next, look)]);
                 next
             };
             self.w.tick();
@@ -218,12 +221,12 @@ impl Journey {
                 assert_ne!(u64::from(s.seq), self.w.tick);
                 println!("idle tick={} seq={} previous={before}", self.w.tick, s.seq);
             }
-            assert_eq!(s.seq, p.inputs.snapshot_seq());
-            assert_eq!((p.yaw, p.pitch), (look.yaw, look.pitch));
-            assert_eq!(s.body, p.body);
+            assert_eq!(s.seq, p.connection.inputs.snapshot_seq());
+            assert_eq!((p.character.yaw, p.character.pitch), (look.yaw, look.pitch));
+            assert_eq!(s.body, p.character.body);
             assert!(s.body.grounded && !s.flying && s.hp > 0);
-            assert_eq!(s.survival.unwrap().life, p.life);
-            assert_eq!(s.inventory, p.inventory);
+            assert_eq!(s.survival.unwrap().life, p.character.life);
+            assert_eq!(s.inventory, p.character.inventory);
             assert!(self.w.frontier.fleet.driven_by(1).is_none());
             assert_eq!(self.vehicle().state, parked);
             let scene = self.w.public_scene(1, &s.actors).unwrap();
@@ -234,17 +237,20 @@ impl Journey {
             self.trace_frame();
         }
         let p = &self.w.players[&1];
-        assert!(p.sent_columns.contains(&column_at(p.body.position)));
+        assert!(p
+            .view
+            .sent_columns
+            .contains(&column_at(p.character.body.position)));
         println!(
             "tick={} parked={parked:?} feet={:?} view={:?} residents={} enemies={} columns={} sent={} hp={} elapsed={:?}",
             self.w.tick,
-            p.body.position,
+            p.character.body.position,
             (look.yaw, look.pitch),
             self.w.frontier.roster.as_ref().unwrap().len(),
             self.w.npcs.len(),
             self.w.terrain.columns().len(),
-            p.sent_columns.len(),
-            p.hp,
+            p.view.sent_columns.len(),
+            p.character.hp,
             self.started.elapsed()
         );
     }
@@ -303,7 +309,7 @@ impl Journey {
         assert_eq!(energy.discarded_mj(), 0);
         assert_eq!(self.vehicle().assembly.fuel_millijoules(), FUEL - spent);
         assert_eq!(self.vehicle().cargo, self.cargo);
-        assert_eq!(self.w.players[&1].inventory, self.supplies);
+        assert_eq!(self.w.players[&1].character.inventory, self.supplies);
     }
 
     fn leave(&mut self, at: [f32; 3], spent: u64) {
@@ -320,9 +326,9 @@ impl Journey {
         println!(
             "drive={} exit={:?}",
             self.positions.len(),
-            self.w.players[&1].body.position
+            self.w.players[&1].character.body.position
         );
-        assert_eq!(self.w.players[&1].edit_after, self.w.tick + 6);
+        assert_eq!(self.w.players[&1].actions.edit_after, self.w.tick + 6);
         // Five look inputs and one real idle step, with the car still parked.
         self.on_foot(6, true);
         self.check_load(spent);
@@ -355,9 +361,9 @@ impl Journey {
             Some(self.id)
         );
         let p = &restored.players[&1];
-        assert_eq!(p.life, self.w.players[&1].life);
-        assert_eq!(p.body, self.w.players[&1].body);
-        assert_eq!(p.inventory.slots, self.supplies.slots);
+        assert_eq!(p.character.life, self.w.players[&1].character.life);
+        assert_eq!(p.character.body, self.w.players[&1].character.body);
+        assert_eq!(p.character.inventory.slots, self.supplies.slots);
         println!("v29 reconnected elapsed={:?}", self.started.elapsed());
     }
 }

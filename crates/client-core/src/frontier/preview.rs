@@ -186,7 +186,7 @@ impl Preview<'_> {
             vehicles: &vehicles,
         };
         if near
-            .resolve_vehicle(self.feet, &request, Some((key, state.pose)))
+            .resolve_vehicle(self.feet, &request.interaction()?, Some((key, state.pose)))
             .ok()?
             != Intent::Inspect(key)
         {

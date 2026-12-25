@@ -46,9 +46,9 @@ fn stride_accumulates_distance_only_on_ground_and_pushes_are_silent() {
     for mode in ["walking", "jump", "flying", "wall", "idle"] {
         let (mut w, h, mut rx) = arena();
         let p = w.players.get_mut(&1).unwrap();
-        p.flying = mode == "flying";
+        p.actions.flying = mode == "flying";
         if mode == "wall" {
-            p.body.position[0] = 33.7;
+            p.character.body.position[0] = 33.7;
             for y in 7..=9 {
                 w.terrain.set([34, y, 38], STONE);
             }
@@ -86,7 +86,7 @@ fn footfall_around_screen_is_heard_and_visible_player_takes_priority() {
     for y in [7, 9] {
         w.terrain.set([33, y, 36], AIR);
     }
-    w.players.get_mut(&1).unwrap().flying = false;
+    w.players.get_mut(&1).unwrap().actions.flying = false;
     for seq in 1..=8 {
         w.input(
             1,
@@ -102,7 +102,7 @@ fn footfall_around_screen_is_heard_and_visible_player_takes_priority() {
     }
     let (_, point, tick, remaining) = echo(&w, h).unwrap();
     assert_eq!(tick, w.tick);
-    assert_eq!(point, w.players[&1].body.position);
+    assert_eq!(point, w.players[&1].character.body.position);
     assert_eq!(remaining, 2);
     let mut second = player(&mut w, 2, [37.5, 7., 35.5]);
     let previous = w.npcs.npc(h).body.position;
@@ -110,7 +110,7 @@ fn footfall_around_screen_is_heard_and_visible_player_takes_priority() {
     assert!(echo(&w, h).is_none());
     assert_eq!(snapshot(&mut second).actors, snapshot(&mut rx).actors);
     assert!(w.npcs.npc(h).body.position[0] > previous[0]);
-    w.players.get_mut(&2).unwrap().body.position = [37.5, 7., 38.5];
+    w.players.get_mut(&2).unwrap().character.body.position = [37.5, 7., 38.5];
     swing(&mut w, 1, 9);
     w.tick();
     assert_eq!(w.npcs.noise_stats.heard, 1);
@@ -123,7 +123,7 @@ fn swing_hit_miss_cooldown_and_no_blind_attacks() {
     for hit in [false, true] {
         let (mut w, h, mut rx) = arena();
         w.npcs.update(h, |n| n.body.position = [32.5, 7., 35.68]);
-        w.players.get_mut(&1).unwrap().body.position = [32.5, 7., 37.31];
+        w.players.get_mut(&1).unwrap().character.body.position = [32.5, 7., 37.31];
         if hit {
             for y in 7..=9 {
                 w.terrain.set([32, y, 36], AIR);
@@ -162,7 +162,7 @@ fn static_goal_survives_hidden_motion_and_stops_on_arrival() {
     let (_, point, tick, _) = echo(&w, h).unwrap();
     assert_eq!((point, tick), (HIDDEN, 30));
     assert!(w.npcs.npc(h).body.position[2] > ORIGIN[2]);
-    w.players.get_mut(&1).unwrap().body.position = [46., 7., 38.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [46., 7., 38.5];
     for y in 7..=9 {
         w.terrain.set([32, y, 36], AIR);
     }
@@ -184,7 +184,7 @@ fn static_goal_survives_hidden_motion_and_stops_on_arrival() {
 fn simultaneous_sounds_prefer_remaining_strength_then_lower_id() {
     for (z, winner) in [(38.5, 1), (37.5, 2)] {
         let (mut w, h, mut rx) = arena();
-        w.players.get_mut(&1).unwrap().body.position[0] = 31.5;
+        w.players.get_mut(&1).unwrap().character.body.position[0] = 31.5;
         let mut b = player(&mut w, 2, [33.5, 7., z]);
         w.npcs.last_emitter = 1;
         swing(&mut w, 2, 1);
@@ -209,7 +209,7 @@ fn lifecycle_clears_stride_pending_and_investigation_without_empty_server_replay
         let before = w.npcs.npc(h).body.position;
         assert!(echo(&w, h).is_some());
         let p = w.players.get_mut(&1).unwrap();
-        p.noise.walked = 1.;
+        p.actions.noise.walked = 1.;
         p.construction(w.tick);
         match mode {
             "reconnect" => {
@@ -221,7 +221,7 @@ fn lifecycle_clears_stride_pending_and_investigation_without_empty_server_replay
             "travel" => {
                 w.player_command(1, "/tp 32.5 7 39.5");
                 w.finish_travel();
-                assert_eq!(w.players[&1].body.position, [32.5, 7., 39.5]);
+                assert_eq!(w.players[&1].character.body.position, [32.5, 7., 39.5]);
             }
             _ => {
                 p.hurt(injury::Damage::OutOfWorld);
@@ -229,7 +229,7 @@ fn lifecycle_clears_stride_pending_and_investigation_without_empty_server_replay
                 snapshot(&mut rx);
                 if mode == "survival" {
                     w.new_character(1, 1);
-                    assert_eq!(w.players[&1].life.generation, 2);
+                    assert_eq!(w.players[&1].character.life.generation, 2);
                     w.input_for_life(
                         1,
                         1,
@@ -241,13 +241,13 @@ fn lifecycle_clears_stride_pending_and_investigation_without_empty_server_replay
                     )
                     .unwrap();
                 }
-                w.players.get_mut(&1).unwrap().body.position = HIDDEN;
+                w.players.get_mut(&1).unwrap().character.body.position = HIDDEN;
             }
         }
         w.tick();
         snapshot(&mut rx);
         assert_eq!(w.npcs.noise_stats.sources, 0);
-        assert_eq!(w.players[&1].noise.walked, 0.);
+        assert_eq!(w.players[&1].actions.noise.walked, 0.);
         assert_eq!(echo(&w, h), None);
         assert!((w.npcs.npc(h).body.position[2] - before[2]).abs() < 0.001);
     }
@@ -285,7 +285,7 @@ fn off_phase_outer_listener_remembers_until_due_and_expires_on_wake() {
         }
     }
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = far;
+    p.character.body.position = far;
     p.construction(w.tick);
     assert_ne!(
         u64::from(w.npcs.npc(h).actor.id) % PERIOD,
@@ -301,13 +301,13 @@ fn off_phase_outer_listener_remembers_until_due_and_expires_on_wake() {
     }
     let pos = w.npcs.npc(h).body.position;
     assert!(pos[0] < ORIGIN[0] - 0.04);
-    w.players.get_mut(&1).unwrap().body.position = [1., 50., 1.];
+    w.players.get_mut(&1).unwrap().character.body.position = [1., 50., 1.];
     w.tick += LIFETIME;
     w.restart_inline_after_skip();
     w.tick();
     snapshot(&mut rx);
     assert_eq!(pos, w.npcs.npc(h).body.position);
-    w.players.get_mut(&1).unwrap().body.position = HIDDEN;
+    w.players.get_mut(&1).unwrap().character.body.position = HIDDEN;
     w.tick();
     snapshot(&mut rx);
     assert!(echo(&w, h).is_none());
@@ -317,7 +317,7 @@ fn off_phase_outer_listener_remembers_until_due_and_expires_on_wake() {
 #[test]
 fn airborne_action_has_a_ground_goal_and_blocked_echo_times_out() {
     let (mut w, h, mut rx) = arena();
-    w.players.get_mut(&1).unwrap().body.position[1] = 9.;
+    w.players.get_mut(&1).unwrap().character.body.position[1] = 9.;
     swing(&mut w, 1, 1);
     w.tick();
     snapshot(&mut rx);

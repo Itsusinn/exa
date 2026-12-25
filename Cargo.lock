@@ -931,7 +931,6 @@ name = "exa-simulation"
 version = "0.1.0"
 dependencies = [
  "exa-model",
- "exa-protocol",
  "rapier3d",
 ]
 

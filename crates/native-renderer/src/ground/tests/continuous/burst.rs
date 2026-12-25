@@ -78,7 +78,7 @@ fn burst(
         scenario.bag(&frame, ack, ack as u64)?;
         let previous = ground.revision();
         let update = Instant::now();
-        let work = ground.update(&frame);
+        let work = ground.update(&frame.render());
         let changes = ground.changes_since(Some(previous));
         let published = Instant::now();
         ensure!(ground.len() == MAX_ITEMS - ack && !changes.replace_remains);
@@ -168,7 +168,7 @@ fn verify_idle(
                 && f.connected
                 && f.local_running
                 && f.world.last_ack() <= seq
-                && ground.update(&f) == Work::default()
+                && ground.update(&f.render()) == Work::default()
         );
         scenario.bag(&f, total, total as u64)?;
         if f.world.last_ack() == seq && f.world.pending.is_empty() {

@@ -1,8 +1,9 @@
 use super::{apply, check_snapshot, Craft, CraftError, ToolAction, ToolChange};
-use exa_model::recipe::{
-    ItemAmount, RecipeOperation, RecipeOutput, RecipeRegistry, ToolRequirement,
+use exa_model::{
+    item::{ItemInstance, ItemRegistry},
+    recipe::{ItemAmount, RecipeOperation, RecipeOutput, RecipeRegistry, ToolRequirement},
+    InventoryEntry, PlayerInventory, INVENTORY_SLOTS,
 };
-use exa_protocol::{InventoryEntry, ItemInstance, ItemRegistry, PlayerInventory, INVENTORY_SLOTS};
 use std::cmp::Reverse;
 
 /// Bind only a recipe ID and an optional target to a specific inventory revision.

@@ -9,7 +9,7 @@ use crate::{
     equipment::{self, ray_box, CollisionBox, WorldHit},
     grid::Grid,
 };
-use exa_protocol::{valid_position, WORLD_HEIGHT, WORLD_LIMIT};
+use exa_model::{valid_position, WORLD_HEIGHT, WORLD_LIMIT};
 
 #[cfg(test)]
 mod tests;
@@ -89,7 +89,9 @@ impl<'a> Obstacles<'a> {
         // with the same single division as ray_box so equal faces tie even
         // on oblique rays. Parts and devices already report ray_box distance.
         let mut limit = hit.distance;
-        if hit.equipment.is_none() && exa_protocol::block_parts(map.get(hit.position)).is_none() {
+        if hit.equipment.is_none()
+            && exa_model::furniture::block_parts(map.get(hit.position)).is_none()
+        {
             if let Some(i) = hit.normal.iter().position(|&n| n != 0) {
                 let plane = hit.position[i] + i32::from(hit.normal[i] > 0);
                 limit = (plane as f32 - eye[i]) / direction[i];

@@ -17,8 +17,8 @@ fn frame(w: &VoxelWorld, peer: &mut Peer, id: u32, seq: u32) -> Snapshot3d {
     let s = received.unwrap();
     let p = &w.players[&id];
     assert_eq!(s.seq, seq);
-    assert_eq!(s.body, p.body);
-    assert_eq!(s.inventory, p.inventory);
+    assert_eq!(s.body, p.character.body);
+    assert_eq!(s.inventory, p.character.inventory);
     let scene = w.public_scene(id, &s.actors).unwrap();
     let row = scene.vehicle(1).unwrap();
     assert_eq!(row.target, target(w));
@@ -28,7 +28,10 @@ fn frame(w: &VoxelWorld, peer: &mut Peer, id: u32, seq: u32) -> Snapshot3d {
     if let Some(d) = row.driver {
         let actor = s.actors.iter().find(|a| a.id == d.player_id).unwrap();
         assert_eq!(actor.position, car(w).state.pose.driver_feet());
-        assert_eq!((d.yaw, d.pitch), (w.players[&1].yaw, w.players[&1].pitch));
+        assert_eq!(
+            (d.yaw, d.pitch),
+            (w.players[&1].character.yaw, w.players[&1].character.pitch)
+        );
     }
     s
 }
@@ -65,7 +68,7 @@ fn live_board_blocks_spawn_claim_and_reachable_chest_until_leave() {
     inspect(&mut w, 1);
     let enter = board(&w);
     switch(&mut w, enter);
-    let generation = w.players[&1].life.generation;
+    let generation = w.players[&1].character.life.generation;
     w.input_for_life(1, generation, 1, gas()).unwrap();
     w.input_for_life(1, generation, 2, gas()).unwrap();
     w.tick();
@@ -101,17 +104,17 @@ fn live_board_blocks_spawn_claim_and_reachable_chest_until_leave() {
     w.chat(1, "/spawn".into()).unwrap();
     w.needs_request(1, claim.clone());
     w.container_command(1, open.clone());
-    assert!(w.players[&1].open_container.is_none());
+    assert!(w.players[&1].actions.open_container.is_none());
     assert!(
-        w.players[&1].container_error.contains("先下车"),
+        w.players[&1].actions.container_error.contains("先下车"),
         "Missing dismount requirement in container"
     );
     w.container_command(1, deposit.clone());
     let p = &w.players[&1];
-    assert_eq!(p.body, first.body);
-    assert!(p.teleport.is_none() && p.command_after == 0);
-    assert_eq!(p.inputs.inbox, [(2, gas())]);
-    assert_eq!(p.inventory, first.inventory);
+    assert_eq!(p.character.body, first.body);
+    assert!(p.actions.teleport.is_none() && p.actions.command_after == 0);
+    assert_eq!(p.connection.inputs.inbox, [(2, gas())]);
+    assert_eq!(p.character.inventory, first.inventory);
     assert_eq!(w.containers[&position], chest);
     assert_eq!(w.frontier_snapshot().unwrap(), facts);
     assert_eq!(w.frontier.fleet.driven_by(1).unwrap().state, state);
@@ -148,16 +151,16 @@ fn live_board_blocks_spawn_claim_and_reachable_chest_until_leave() {
     switch(&mut w, leave);
     let parked = w.frontier.fleet.snapshot();
     w.needs_request(1, claim.clone());
-    assert_eq!(w.players[&1].inventory, first.inventory);
+    assert_eq!(w.players[&1].character.inventory, first.inventory);
     w.container_command(1, open);
-    assert_eq!(w.players[&1].open_container, Some(position));
+    assert_eq!(w.players[&1].actions.open_container, Some(position));
     w.container_command(1, deposit);
     let stored = &w.containers[&position];
     assert_eq!(stored.revision, 10);
     assert_eq!(stored.items.len(), 1);
     assert_eq!(stored.items[0].item_id, DRINK);
     assert_eq!(stored.items[0].quantity, 1);
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     assert_eq!(bag.revision, first.inventory.revision + 1);
     assert_eq!(bag.slots[2].as_ref().unwrap().quantity, 1);
     let revision = bag.revision;
@@ -172,7 +175,7 @@ fn live_board_blocks_spawn_claim_and_reachable_chest_until_leave() {
     );
     let spawn = w.spawn_position(1).unwrap();
     w.chat(1, "/spawn".into()).unwrap();
-    assert_eq!(w.players[&1].body.position, spawn);
+    assert_eq!(w.players[&1].character.body.position, spawn);
     w.input_for_life(1, generation, 4, PlayerInput::default())
         .unwrap();
     w.tick();
@@ -211,21 +214,21 @@ fn two_peers_cross_gaps_without_false_acks_replays_or_walking_actions() {
     queue(&mut w, 2, gas());
     let enter = board(&w);
     switch(&mut w, enter);
-    assert_eq!(w.players[&2].inputs.inbox.len(), 1);
+    assert_eq!(w.players[&2].connection.inputs.inbox.len(), 1);
     assert!(w.vehicle_result(2).is_none() && w.community_receipt(2).is_none());
     assert!(w.vehicle_cargo(1).is_none());
-    let other = w.players[&2].body.position;
+    let other = w.players[&2].character.body.position;
     w.tick();
     assert_eq!(car(&w).state.pose.position(), PARK);
-    assert_eq!(w.players[&1].yaw, 0.);
-    assert_ne!(w.players[&2].body.position, other);
+    assert_eq!(w.players[&1].character.yaw, 0.);
+    assert_ne!(w.players[&2].character.body.position, other);
     frame(&w, &mut a, 1, 0);
     frame(&w, &mut b, 2, 1);
 
     assert!(w.input(1, 2, old).is_err());
     queue(&mut w, 1, gas());
     w.vehicle_command(1, enter);
-    assert_eq!(w.players[&1].inputs.inbox, [(3, gas())]);
+    assert_eq!(w.players[&1].connection.inputs.inbox, [(3, gas())]);
     w.tick();
     frame(&w, &mut a, 1, 3);
     frame(&w, &mut b, 2, 1);
@@ -246,17 +249,17 @@ fn two_peers_cross_gaps_without_false_acks_replays_or_walking_actions() {
     queue(&mut w, 2, brake());
     let leave = request(&w, 1, LEAVE);
     switch(&mut w, leave);
-    let feet = w.players[&1].body.position;
-    let bag = w.players[&1].inventory.clone();
+    let feet = w.players[&1].character.body.position;
+    let bag = w.players[&1].character.inventory.clone();
     w.items[0].position = feet;
     let count = w.items.len();
     let parked = w.frontier.fleet.snapshot();
     w.tick();
     frame(&w, &mut a, 1, 4);
     frame(&w, &mut b, 2, 2);
-    assert_eq!(w.players[&1].body.position[0], feet[0]);
-    assert_eq!(w.players[&1].body.position[2], feet[2]);
-    assert_eq!(w.players[&1].yaw, gas().yaw);
+    assert_eq!(w.players[&1].character.body.position[0], feet[0]);
+    assert_eq!(w.players[&1].character.body.position[2], feet[2]);
+    assert_eq!(w.players[&1].character.yaw, gas().yaw);
     assert!(w.input(1, 6, old).is_err());
     let walk = PlayerInput {
         yaw: std::f32::consts::FRAC_PI_2,
@@ -266,18 +269,18 @@ fn two_peers_cross_gaps_without_false_acks_replays_or_walking_actions() {
     w.vehicle_command(1, leave);
     w.vehicle_command(1, enter);
     assert_eq!(w.vehicle_result(1).unwrap().request_id, leave.request_id);
-    assert_eq!(w.players[&1].inputs.inbox, [(7, walk)]);
+    assert_eq!(w.players[&1].connection.inputs.inbox, [(7, walk)]);
     w.tick();
     frame(&w, &mut a, 1, 7);
     frame(&w, &mut b, 2, 2);
-    assert!(w.players[&1].body.position[0] > feet[0]);
-    assert!(w.players[&1].inputs.inbox.is_empty());
+    assert!(w.players[&1].character.body.position[0] > feet[0]);
+    assert!(w.players[&1].connection.inputs.inbox.is_empty());
     w.tick();
     frame(&w, &mut a, 1, 7);
     frame(&w, &mut b, 2, 2);
     assert_eq!(w.frontier.fleet.snapshot(), parked);
-    assert_eq!(w.players[&1].inventory, bag);
-    assert_eq!(w.players[&1].attack_tick, 0);
+    assert_eq!(w.players[&1].character.inventory, bag);
+    assert_eq!(w.players[&1].actions.attack_tick, 0);
     assert_eq!(w.items.len(), count);
     assert_eq!(w.items[0].position, feet);
     assert_eq!(w.community_receipt(1).unwrap().request_id, 41);
@@ -295,7 +298,7 @@ fn reload(w: &VoxelWorld) {
     let expected = if live.driver.is_some() {
         exit(w).unwrap()
     } else {
-        w.players[&1].body.position
+        w.players[&1].character.body.position
     };
     w.save(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
@@ -311,14 +314,17 @@ fn reload(w: &VoxelWorld) {
     assert!(loaded.frontier.fleet.driven_by(1).is_none());
     let p = &loaded.players[&1];
     assert_eq!(
-        p.body,
+        p.character.body,
         Body {
             position: expected,
             grounded: true,
             velocity: [0.; 3]
         }
     );
-    assert_eq!(p.inventory.slots, w.players[&1].inventory.slots);
+    assert_eq!(
+        p.character.inventory.slots,
+        w.players[&1].character.inventory.slots
+    );
     assert!(loaded.vehicle_result(1).is_none());
     assert!(loaded.vehicle_cargo(1).is_none());
     let tool = live.cargo[8].as_ref().unwrap().instance.unwrap();
@@ -331,7 +337,7 @@ fn reload(w: &VoxelWorld) {
 fn v29_motion_parked_seat_and_live_leave_preserve_owners_and_fuel() {
     let (mut w, mut rx) = world();
     inspect(&mut w, 1);
-    w.players.get_mut(&1).unwrap().inventory.slots[9] = Some(InventoryEntry {
+    w.players.get_mut(&1).unwrap().character.inventory.slots[9] = Some(InventoryEntry {
         item_id: "exa:plank".into(),
         quantity: 1,
         instance: None,
@@ -349,7 +355,7 @@ fn v29_motion_parked_seat_and_live_leave_preserve_owners_and_fuel() {
             1,
             VehicleAction::Operate {
                 target: target(&w),
-                inventory_revision: w.players[&1].inventory.revision,
+                inventory_revision: w.players[&1].character.inventory.revision,
                 operation,
             },
         );

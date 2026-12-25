@@ -15,9 +15,9 @@ fn seed(dir: &Path) -> Result<()> {
     let _b = join(&mut w, 2, *ids[1].as_bytes());
     accept(&mut w, 1, resident(0));
     let a = w.players.get_mut(&1).unwrap();
-    a.body.position = TRADER;
-    a.yaw = 0.;
-    w.players.get_mut(&2).unwrap().body.position = BUILDER;
+    a.character.body.position = TRADER;
+    a.character.yaw = 0.;
+    w.players.get_mut(&2).unwrap().character.body.position = BUILDER;
     while w.clock.elapsed_ticks() < DELIVERY_TICKS - 12 * TICKS_PER_SECOND {
         w.advance_calendar()?;
     }
@@ -54,7 +54,7 @@ fn late_delivery_at_caravan_cannot_consume_goods_or_charge_twice() -> Result<()>
         w.advance_calendar()?;
     }
     let quote = view(&mut w, 1, resident(0));
-    let bag = w.players[&1].inventory.clone();
+    let bag = w.players[&1].character.inventory.clone();
     ensure!(quote.stock.bandages == 11 && quote.scores.valley_aid == 0);
     w.advance_calendar()?;
     for _ in 0..2 {
@@ -68,7 +68,7 @@ fn late_delivery_at_caravan_cannot_consume_goods_or_charge_twice() -> Result<()>
             },
             false,
         );
-        ensure!(w.players[&1].inventory == bag);
+        ensure!(w.players[&1].character.inventory == bag);
         // The fourth caravan supplies one bandage and emergency aid consumes one.
         let fresh = view(&mut w, 1, resident(0));
         ensure!(

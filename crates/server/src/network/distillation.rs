@@ -1,7 +1,7 @@
 //! A separate, single-slot design worker. Cancellation never releases the slot
 //! until the blocking calculation has actually returned.
 use exa_protocol::{
-    DistillationCommand, DistillationReply, DistillationResult, DistillationStatus, ServerMessage,
+    DistillationCommand, DistillationReply, DistillationResult, DistillationStatus,
 };
 use std::{
     collections::HashMap,
@@ -10,15 +10,8 @@ use std::{
         Arc,
     },
 };
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::task::JoinHandle;
 
-struct Session {
-    // The world owns the strong sender. A design session must not keep a player
-    // stream alive after authority-side removal (for example a slow consumer).
-    tx: mpsc::WeakSender<ServerMessage>,
-    connection: quinn::Connection,
-    latest: Option<DistillationReply>,
-}
 mod delivery;
 use delivery::Delivery;
 
@@ -44,24 +37,12 @@ impl Job {
 
 #[derive(Default)]
 pub(super) struct DesignService {
-    sessions: HashMap<u32, Session>,
+    sessions: HashMap<u32, Option<DistillationReply>>,
     job: Option<Job>,
 }
 impl DesignService {
-    pub(super) fn register(
-        &mut self,
-        player: u32,
-        tx: mpsc::Sender<ServerMessage>,
-        connection: quinn::Connection,
-    ) {
-        self.sessions.insert(
-            player,
-            Session {
-                tx: tx.downgrade(),
-                connection,
-                latest: None,
-            },
-        );
+    pub(super) fn register(&mut self, player: u32) {
+        self.sessions.insert(player, None);
     }
     pub(super) fn unregister(&mut self, player: u32) {
         self.sessions.remove(&player);
@@ -81,132 +62,98 @@ impl DesignService {
         }
     }
 
-    fn send(&self, player: u32, reply: DistillationReply) {
-        if let Some(session) = self.sessions.get(&player) {
-            if session
-                .tx
-                .upgrade()
-                .is_none_or(|tx| tx.try_send(ServerMessage::Distillation(reply)).is_err())
-            {
-                session
-                    .connection
-                    .close(0u32.into(), b"design reply queue full");
-            }
-        }
-    }
-    fn publish(&mut self, player: u32, reply: DistillationReply) {
-        if let Some(session) = self.sessions.get_mut(&player) {
-            session.latest = Some(reply.clone());
-        }
-        self.send(player, reply);
-    }
-    pub(super) fn command(&mut self, player: u32, command: DistillationCommand) {
+    // Keep only the replay cache. Both immediate and background results go
+    // through the authority's live queue for this exact connection ID.
+    pub(super) fn command(
+        &mut self,
+        player: u32,
+        command: DistillationCommand,
+    ) -> Option<DistillationReply> {
         let request = match &command {
             DistillationCommand::Calculate { request_id, .. }
             | DistillationCommand::Cancel { request_id } => *request_id,
         };
         if request == 0 || request > i64::MAX as u64 {
-            return;
+            return None;
         }
-        let Some(session) = self.sessions.get(&player) else {
-            return;
-        };
-        let previous = session.latest.clone();
-        match command {
+        let previous = self.sessions.get(&player)?.as_ref();
+        let answer = match command {
             DistillationCommand::Cancel { .. } => {
-                if let Some(last) = previous.filter(|last| last.request_id == request) {
-                    if last.status != DistillationStatus::Running {
-                        self.send(player, last);
-                        return;
-                    }
-                    self.cancel_for(player, Some(request));
-                    self.publish(
-                        player,
-                        reply(request, DistillationStatus::Cancelled, "计算已取消。"),
-                    );
-                } else {
-                    self.send(
-                        player,
-                        reply(
-                            request,
-                            DistillationStatus::Rejected,
-                            "取消请求已过期或不存在。",
-                        ),
-                    );
+                let Some(last) = previous.filter(|last| last.request_id == request) else {
+                    return Some(reply(
+                        request,
+                        DistillationStatus::Rejected,
+                        "取消请求已过期或不存在。",
+                    ));
+                };
+                if last.status != DistillationStatus::Running {
+                    return Some(last.clone());
                 }
+                self.cancel_for(player, Some(request));
+                reply(request, DistillationStatus::Cancelled, "计算已取消。")
             }
             DistillationCommand::Calculate { spec, .. } => {
                 if let Some(last) = previous {
                     if request == last.request_id {
-                        self.send(player, last);
-                        return;
+                        return Some(last.clone());
                     }
                     if request < last.request_id {
-                        self.send(
-                            player,
-                            reply(request, DistillationStatus::Rejected, "设计请求已过期。"),
-                        );
-                        return;
+                        return Some(reply(
+                            request,
+                            DistillationStatus::Rejected,
+                            "设计请求已过期。",
+                        ));
                     }
                 }
-                // A newer request supersedes the previous one, but its worker
-                // still occupies the only slot until cooperative cancellation ends.
+                // Cancellation revokes publication immediately, but the worker
+                // still occupies its slot until it returns.
                 self.cancel_for(player, None);
                 if !spec.valid() {
-                    self.publish(
-                        player,
-                        reply(
-                            request,
-                            DistillationStatus::Rejected,
-                            "参数超出二元蒸馏设计器范围。",
-                        ),
-                    );
-                    return;
-                }
-                if self.job.is_some() {
-                    self.publish(
-                        player,
-                        reply(
-                            request,
-                            DistillationStatus::Rejected,
-                            "设计计算器忙，请稍后重新计算。",
-                        ),
-                    );
-                    return;
-                }
-                let cancelled = Arc::new(AtomicBool::new(false));
-                let cancel = cancelled.clone();
-                let worker = tokio::task::spawn_blocking(move || {
-                    std::panic::catch_unwind(|| crate::distillation::solve(&spec, &cancel))
-                        .unwrap_or_else(|_| Err("设计计算异常，未发布任何结果。".into()))
-                });
-                self.job = Some(Job {
-                    delivery: Delivery::Running {
-                        player,
+                    reply(
                         request,
-                        cancelled,
-                    },
-                    worker,
-                });
-                self.publish(
-                    player,
+                        DistillationStatus::Rejected,
+                        "参数超出二元蒸馏设计器范围。",
+                    )
+                } else if self.job.is_some() {
+                    reply(
+                        request,
+                        DistillationStatus::Rejected,
+                        "设计计算器忙，请稍后重新计算。",
+                    )
+                } else {
+                    let cancelled = Arc::new(AtomicBool::new(false));
+                    let cancel = cancelled.clone();
+                    let worker = tokio::task::spawn_blocking(move || {
+                        std::panic::catch_unwind(|| crate::distillation::solve(&spec, &cancel))
+                            .unwrap_or_else(|_| Err("设计计算异常，未发布任何结果。".into()))
+                    });
+                    self.job = Some(Job {
+                        delivery: Delivery::Running {
+                            player,
+                            request,
+                            cancelled,
+                        },
+                        worker,
+                    });
                     reply(
                         request,
                         DistillationStatus::Running,
                         "正在计算稳态二元蒸馏设计…",
-                    ),
-                );
+                    )
+                }
             }
-        }
+        };
+        self.sessions.insert(player, Some(answer.clone()));
+        Some(answer)
     }
     /// Called on the server tick, but only awaits an already-finished handle.
-    pub(super) async fn poll(&mut self) {
+    pub(super) async fn poll(&mut self) -> Option<(u32, DistillationReply)> {
         if !self
             .job
             .as_ref()
             .is_some_and(|job| job.worker.is_finished())
         {
-            return;
+            return None;
         }
         let job = self.job.take().unwrap();
         let result = job
@@ -235,12 +182,10 @@ impl DesignService {
             Delivery::Running { player, .. } => self
                 .sessions
                 .get_key_value(player)
-                .and_then(|(&owner, session)| session.latest.as_ref().map(|last| (owner, last))),
+                .and_then(|(&owner, session)| session.as_ref().map(|last| (owner, last))),
             Delivery::Cancelling => None,
         };
-        let Some((player, request, result)) = job.delivery.finish(latest, result) else {
-            return;
-        };
+        let (player, request, result) = job.delivery.finish(latest, result)?;
         let answer = match result {
             Ok(result) if result.valid() => DistillationReply {
                 request_id: request,
@@ -255,7 +200,8 @@ impl DesignService {
             ),
             Err(error) => reply(request, DistillationStatus::Failed, &error),
         };
-        self.publish(player, answer);
+        self.sessions.insert(player, Some(answer.clone()));
+        Some((player, answer))
     }
     pub(super) async fn shutdown(&mut self) {
         self.sessions.clear();
@@ -346,7 +292,7 @@ mod tests {
             Delivery::Cancelling
         ));
         assert!(cancelled.load(Ordering::Relaxed));
-        service.poll().await;
+        assert!(service.poll().await.is_none());
         assert!(
             service.job.is_some(),
             "cancel cannot free a still-running blocking slot"

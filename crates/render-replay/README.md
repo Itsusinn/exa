@@ -90,7 +90,7 @@ if let Some(result) = scene.take_distant(&mut far) {
         tile: k.tile,
         version: Version { revision: k.revision, mesh_revision: k.mesh_revision },
     };
-    match display.stage(ticket, result.mesh.vertices.len()) {
+    match display.stage(ticket, result.mesh.vertex_count()) {
         Ok(()) => { cpu_meshes.insert(ticket, result.mesh); }
         Err(exa_render_replay::coverage::StageError::OverBudget) => panic!("mesh budget"),
         Err(_) => {} // Discard stale or duplicate results without removing the current resource for this key.

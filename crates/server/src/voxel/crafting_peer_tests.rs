@@ -92,7 +92,7 @@ fn checkpoint_for(dir: &Path, ids: [[u8; 16]; 2]) -> Result<Fixture> {
         let id = u32::from(role);
         world.register_profile(id, uuid, format!("Craft{role}"), tx.clone())?;
         let p = world.players.get_mut(&id).unwrap();
-        p.body.position = position;
+        p.character.body.position = position;
         let mut bag = PlayerInventory::default();
         bag.slots[0] = Some(tool(HAMMER, 30));
         let count = if role == 1 { 4 } else { 2 };
@@ -100,17 +100,17 @@ fn checkpoint_for(dir: &Path, ids: [[u8; 16]; 2]) -> Result<Fixture> {
         bag.slots[2] = Some(stack("exa:craft/scrap", count));
         if role == 1 {
             // ~37.5 seconds of idle water and then the full 60 second grace.
-            p.hp = 2;
+            p.character.hp = 2;
             for _ in 0..89_000 {
-                assert_eq!(p.needs.tick(true), 0);
+                assert_eq!(p.character.needs.tick(true), 0);
             }
         } else {
             // Same item, same wear. Only the second UUID may change condition.
             bag.slots[3] = Some(tool(CROWBAR, 20));
             bag.slots[4] = Some(tool(CROWBAR, 20));
         }
-        p.inventory = bag;
-        initial.push(rows(&p.inventory));
+        p.character.inventory = bag;
+        initial.push(rows(&p.character.inventory));
     }
     let fixture = json!({"chest":chest, "initial":initial, "feet":[feet,second]});
     println!("Checkpoint ready at {chest:?}");

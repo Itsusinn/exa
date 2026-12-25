@@ -360,7 +360,8 @@ mod tests {
 
     #[test]
     fn all_palette_widths_round_trip_and_thaw_on_edit() {
-        for count in [1, 2, 3, 4, 5, 8, 9, 16, 17, exa_protocol::BLOCK_IDS.len()] {
+        use exa_model::block::BLOCK_IDS;
+        for count in [1, 2, 3, 4, 5, 8, 9, 16, 17, BLOCK_IDS.len()] {
             let source: Vec<_> = (0..CELLS).map(|i| (i % count) as u8).collect();
             let raw = Section::raw(source.clone());
             let mut cold = raw.compact().unwrap();

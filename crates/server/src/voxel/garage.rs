@@ -51,9 +51,9 @@ impl VoxelWorld {
     fn vehicle_user(&self, id: u32) -> Option<&Player> {
         let p = self.players.get(&id)?;
         (self.mode == GameMode::Survival
-            && p.uuid.is_some()
-            && !p.tx.is_closed()
-            && p.hp > 0
+            && p.profile.uuid.is_some()
+            && !p.connection.tx.is_closed()
+            && p.character.hp > 0
             && p.life_phase() == LifePhase::Alive)
             .then_some(p)
     }
@@ -61,7 +61,7 @@ impl VoxelWorld {
     /// Private, for the authenticated connection only. No replay or invalid
     /// envelope can erase a failure or advance the independent watermark.
     pub fn vehicle_result(&self, id: u32) -> Option<&VehicleResult> {
-        self.vehicle_user(id)?.garage.reply.as_ref()
+        self.vehicle_user(id)?.actions.garage.reply.as_ref()
     }
 
     pub fn vehicle_command(&mut self, id: u32, request: VehicleRequest) {
@@ -70,8 +70,9 @@ impl VoxelWorld {
         };
         if !request.valid()
             || request.player_id != id
-            || request.generation != p.life.generation
-            || p.garage
+            || request.generation != p.character.life.generation
+            || p.actions
+                .garage
                 .reply
                 .as_ref()
                 .is_some_and(|r| r.request_id >= request.request_id)
@@ -80,7 +81,7 @@ impl VoxelWorld {
         }
         let result = self.apply_vehicle(&request);
         let p = self.players.get_mut(&id).expect("authenticated connection");
-        let session = &mut p.garage;
+        let session = &mut p.actions.garage;
         let requested = match request.action {
             VehicleAction::Inspect { id } | VehicleAction::Leave { id } => Some(id),
             VehicleAction::Operate { target, .. } | VehicleAction::Board { target } => {
@@ -92,7 +93,7 @@ impl VoxelWorld {
         let (id, revision, message) = match result {
             Ok(done) => {
                 if let Some(selected) = done.selected {
-                    if let Some(dialogue) = &mut p.dialogue {
+                    if let Some(dialogue) = &mut p.actions.dialogue {
                         dialogue.revoke();
                     }
                     session.inspected = match request.action {
@@ -129,10 +130,10 @@ impl VoxelWorld {
         if self.frontier.fleet.driven_by(id).is_some() {
             return Err("驾驶中不能维护车辆。");
         }
-        if p.open_container.is_some()
-            || p.rest.is_some()
-            || p.dressing.is_some()
-            || p.craft_action.is_some()
+        if p.actions.open_container.is_some()
+            || p.actions.rest.is_some()
+            || p.actions.dressing.is_some()
+            || p.actions.craft_action.is_some()
         {
             return Err("请先关闭容器或结束当前动作。");
         }
@@ -153,14 +154,14 @@ impl VoxelWorld {
             VehicleAction::Board { target } => return self.board_vehicle(request, target),
             VehicleAction::Leave { id: vehicle } => return self.leave_vehicle(id, vehicle),
             VehicleAction::Operate { target, .. }
-                if p.garage.selected.map(VehicleId::get) != Some(target.id) =>
+                if p.actions.garage.selected.map(VehicleId::get) != Some(target.id) =>
             {
                 return Err("请先检查这辆车。")
             }
             _ => {}
         }
         self.available_for_vehicle(id, p)?;
-        if self.tick < p.edit_after {
+        if self.tick < p.actions.edit_after {
             return Err("操作过快，请稍后重试。");
         }
         let (intent, actors) = self.resolve_garage(request)?;
@@ -182,10 +183,10 @@ impl VoxelWorld {
     /// from movement inputs. Never substitute the refreshed revision into a
     /// pending operation. Once revoked, access requires a new inspection.
     pub fn vehicle_cargo(&mut self, id: u32) -> Option<VehicleCargo> {
-        let selected = self.players.get(&id)?.garage.selected?;
+        let selected = self.players.get(&id)?.actions.garage.selected?;
         let view = self.current_cargo(id, selected);
         if view.is_none() {
-            self.players.get_mut(&id)?.garage.revoke();
+            self.players.get_mut(&id)?.actions.garage.revoke();
         }
         view
     }
@@ -195,10 +196,10 @@ impl VoxelWorld {
         self.available_for_vehicle(id, p).ok()?;
         let query = VehicleRequest {
             player_id: id,
-            generation: p.life.generation,
+            generation: p.character.life.generation,
             request_id: 1,
-            yaw: p.yaw,
-            pitch: p.pitch,
+            yaw: p.character.yaw,
+            pitch: p.character.pitch,
             action: VehicleAction::Inspect { id: selected.get() },
         };
         let (Intent::Inspect(target), _) = self.resolve_garage(&query).ok()? else {

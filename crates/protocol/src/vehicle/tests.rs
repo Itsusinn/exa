@@ -1,5 +1,5 @@
 use super::*;
-use crate::{WORLD_HEIGHT, WORLD_LIMIT};
+use crate::{ITEM_STACK_LIMIT, WORLD_HEIGHT, WORLD_LIMIT};
 use std::f32::consts::TAU;
 
 mod cargo;
@@ -42,6 +42,27 @@ fn operate(operation: VehicleOperation) -> VehicleAction {
         target: TARGET,
         inventory_revision: MAX - 1,
         operation,
+    }
+}
+
+#[test]
+fn malformed_envelopes_cannot_enter_simulation() {
+    let req = request(VehicleAction::Leave { id: TARGET.id });
+    for bad in [
+        VehicleRequest {
+            player_id: 0,
+            ..req
+        },
+        VehicleRequest {
+            generation: 0,
+            ..req
+        },
+        VehicleRequest {
+            request_id: 0,
+            ..req
+        },
+    ] {
+        assert!(bad.interaction().is_none());
     }
 }
 

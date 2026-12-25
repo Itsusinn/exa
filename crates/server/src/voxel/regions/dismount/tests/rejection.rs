@@ -54,7 +54,7 @@ fn v29_missing_spawn_after_blocked_exits_preserves_all_references_then_recovers(
     let mut loaded = VoxelWorld::load(&path).unwrap();
     assert_eq!(loaded.frontier_snapshot().unwrap(), before);
     let _rx = login(&mut loaded, 11, A);
-    assert_eq!(loaded.players[&11].body.position, safe);
+    assert_eq!(loaded.players[&11].character.body.position, safe);
 }
 
 #[test]
@@ -62,25 +62,25 @@ fn v29_refuses_unbound_duplicate_dead_or_misplaced_drivers_before_projection() {
     let dir = directory();
     let path = dir.path().join("world.bin");
     let mut w = seated();
-    let seat = w.players[&1].body.position;
+    let seat = w.players[&1].character.body.position;
     let _rx = login(&mut w, 2, B);
     let second = car(&mut w, [33.5, 7., 36.5], 0.);
     board(&mut w, second, 2);
-    let other = w.players[&2].body.position;
-    w.players.get_mut(&1).unwrap().body.position = other;
+    let other = w.players[&2].character.body.position;
+    w.players.get_mut(&1).unwrap().character.body.position = other;
     rejected(&w, &path, "invalid driver seat");
-    w.players.get_mut(&1).unwrap().body.position = seat;
-    w.players.get_mut(&2).unwrap().uuid = Some(A);
+    w.players.get_mut(&1).unwrap().character.body.position = seat;
+    w.players.get_mut(&2).unwrap().profile.uuid = Some(A);
     rejected(&w, &path, "duplicate driver");
-    w.players.get_mut(&2).unwrap().uuid = Some([91; 16]);
+    w.players.get_mut(&2).unwrap().profile.uuid = Some([91; 16]);
     rejected(&w, &path, "returning character");
-    w.players.get_mut(&2).unwrap().uuid = Some(B);
-    w.players.get_mut(&2).unwrap().life.generation += 1;
+    w.players.get_mut(&2).unwrap().profile.uuid = Some(B);
+    w.players.get_mut(&2).unwrap().character.life.generation += 1;
     rejected(&w, &path, "returning character");
-    w.players.get_mut(&2).unwrap().life.generation -= 1;
-    w.players.get_mut(&2).unwrap().body.velocity[0] = f32::NAN;
+    w.players.get_mut(&2).unwrap().character.life.generation -= 1;
+    w.players.get_mut(&2).unwrap().character.body.velocity[0] = f32::NAN;
     rejected(&w, &path, "Motion");
-    w.players.get_mut(&2).unwrap().body.velocity[0] = 0.;
+    w.players.get_mut(&2).unwrap().character.body.velocity[0] = 0.;
     w.players
         .get_mut(&2)
         .unwrap()
@@ -162,7 +162,7 @@ fn v29_projection_keeps_guest_tool_audit_and_writer_ordering() {
     w.save(&path).unwrap();
     let bytes = files(dir.path());
     assert_eq!(stale.write().unwrap_err().to_string(), "stale checkpoint");
-    w.players.get_mut(&2).unwrap().inventory.slots[4] = Some(knife());
+    w.players.get_mut(&2).unwrap().character.inventory.slots[4] = Some(knife());
     assert!(w
         .save(&path)
         .unwrap_err()
@@ -200,7 +200,7 @@ fn vertical_fallback(blocker: Airborne, has_alternative: bool) {
     let [first, next, above] = vertical_sites(&mut w);
     match &blocker {
         Airborne::Player => {
-            let body = &mut w.players.get_mut(&2).unwrap().body;
+            let body = &mut w.players.get_mut(&2).unwrap().character.body;
             body.position = above;
             body.grounded = false;
             body.velocity[1] = 1.;
@@ -209,7 +209,7 @@ fn vertical_fallback(blocker: Airborne, has_alternative: bool) {
             assert!(w
                 .players
                 .values()
-                .all(|p| distance(p.body.position, above) > 32.));
+                .all(|p| distance(p.character.body.position, above) > 32.));
             w.spawn_test_npc(99, above);
         }
     }
@@ -248,7 +248,7 @@ fn vertical_fallback(blocker: Airborne, has_alternative: bool) {
     let _other =
         (has_alternative && matches!(blocker, Airborne::Player)).then(|| login(&mut loaded, 8, B));
     let _rx = login(&mut loaded, 7, A);
-    assert_eq!(loaded.players[&7].body.position, expected);
+    assert_eq!(loaded.players[&7].character.body.position, expected);
 }
 
 #[test]

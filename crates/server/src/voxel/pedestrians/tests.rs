@@ -25,7 +25,7 @@ fn world(mode: GameMode) -> (VoxelWorld, Receiver) {
     w.npcs.clear();
     w.spawn_sites = vec![START];
     let rx = login(&mut w);
-    assert_eq!(w.players[&1].body.position, START);
+    assert_eq!(w.players[&1].character.body.position, START);
     (w, rx)
 }
 
@@ -47,8 +47,8 @@ fn tick(w: &mut VoxelWorld, rx: &mut Receiver) -> Body {
     }
     let frame = snapshot.unwrap();
     let p = &w.players[&1];
-    assert_eq!(frame.seq, p.inputs.last_seq);
-    assert_eq!(frame.body, p.body);
+    assert_eq!(frame.seq, p.connection.inputs.last_seq);
+    assert_eq!(frame.body, p.character.body);
     assert!(!w.frontier_occupied(frame.body.position));
     frame.body
 }
@@ -56,21 +56,21 @@ fn tick(w: &mut VoxelWorld, rx: &mut Receiver) -> Body {
 // Legacy sandbox collision rigs deliberately stage an impossible driver.
 // Retain their physical and FIFO assertions, and verify the scene is rejected.
 fn move_with_invalid_driver(w: &mut VoxelWorld, input: PlayerInput) -> Body {
-    let seq = w.players[&1].inputs.received + 1;
+    let seq = w.players[&1].connection.inputs.received + 1;
     w.input(1, seq, input).unwrap();
     let frame = w.rejected_step(1);
     assert_eq!(frame.seq, seq);
-    assert_eq!(w.players[&1].inputs.last_seq, seq);
-    assert_eq!(frame.body, w.players[&1].body);
+    assert_eq!(w.players[&1].connection.inputs.last_seq, seq);
+    assert_eq!(frame.body, w.players[&1].character.body);
     assert!(!w.frontier_occupied(frame.body.position));
     frame.body
 }
 
 fn move_once(w: &mut VoxelWorld, rx: &mut Receiver, input: PlayerInput) -> Body {
-    let seq = w.players[&1].inputs.received + 1;
+    let seq = w.players[&1].connection.inputs.received + 1;
     w.input(1, seq, input).unwrap();
     let body = tick(w, rx);
-    assert_eq!(w.players[&1].inputs.last_seq, seq);
+    assert_eq!(w.players[&1].connection.inputs.last_seq, seq);
     body
 }
 
@@ -78,7 +78,7 @@ fn park(w: &mut VoxelWorld, at: [f32; 3], yaw: f32) -> VehicleId {
     let pose = VehiclePose::new(at, yaw).unwrap();
     w.frontier
         .fleet
-        .create(pose, &w.terrain, &[w.players[&1].body.position])
+        .create(pose, &w.terrain, &[w.players[&1].character.body.position])
         .unwrap()
 }
 
@@ -91,7 +91,7 @@ fn change(w: &mut VoxelWorld, id: VehicleId, action: Change) {
             revision,
             action,
             &w.terrain,
-            &[w.players[&1].body.position],
+            &[w.players[&1].character.body.position],
         )
         .unwrap();
 }
@@ -115,7 +115,7 @@ fn round_trip(w: &VoxelWorld) {
     let path = dir.path().join("world3d.bin");
     let entities = w.captured_entities().unwrap();
     let frontier = w.frontier_snapshot().unwrap();
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     w.save(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     let manifest: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -126,7 +126,7 @@ fn round_trip(w: &VoxelWorld) {
     assert_eq!(loaded.frontier_snapshot().unwrap(), frontier);
     assert_eq!(loaded.saved_players[&UUID].pos, feet.map(f64::from));
     let _rx = login(&mut loaded);
-    assert_eq!(loaded.players[&1].body.position, feet);
+    assert_eq!(loaded.players[&1].character.body.position, feet);
     assert!(!loaded.frontier_occupied(feet));
     eprintln!("v29 rejoin feet={feet:?}, zombies={}", entities.len());
 }
@@ -136,11 +136,11 @@ fn fifo_and_wounded_walk_match_legacy_steps_until_contact() {
     for damage in [0, 80] {
         let (mut w, mut rx) = world(GameMode::Survival);
         let p = w.players.get_mut(&1).unwrap();
-        let leg = &mut p.injuries.wounds[BodyPart::LeftLeg as usize];
+        let leg = &mut p.character.injuries.wounds[BodyPart::LeftLeg as usize];
         leg.damage = damage;
         leg.bandaged = damage != 0;
-        let mobility = Mobility::from_wounds(&p.injuries.wounds);
-        let mut expected = p.body;
+        let mobility = Mobility::from_wounds(&p.character.injuries.wounds);
+        let mut expected = p.character.body;
         for seq in 1..=12 {
             w.input(
                 1,
@@ -163,11 +163,11 @@ fn fifo_and_wounded_walk_match_legacy_steps_until_contact() {
             );
             assert_eq!(tick(&mut w, &mut rx), expected);
             let p = &w.players[&1];
-            assert_eq!(p.inputs.last_seq, seq);
-            assert_eq!(p.inputs.inbox.len(), (12 - seq) as usize);
-            assert_eq!(p.pitch, seq as f32 / 100.);
+            assert_eq!(p.connection.inputs.last_seq, seq);
+            assert_eq!(p.connection.inputs.inbox.len(), (12 - seq) as usize);
+            assert_eq!(p.character.pitch, seq as f32 / 100.);
         }
-        assert_eq!(w.players[&1].recovery.fatigue(), 1);
+        assert_eq!(w.players[&1].character.recovery.fatigue(), 1);
         let dx = expected.position[0] - START[0];
         eprintln!("FIFO seq=12 damage={damage} dx={dx}");
         assert!((dx - if damage == 0 { 1.68 } else { 1.2768 }).abs() < 0.01);
@@ -176,7 +176,7 @@ fn fifo_and_wounded_walk_match_legacy_steps_until_contact() {
             move_once(&mut w, &mut rx, right());
         }
         let edge = w.frontier.fleet.get(id).unwrap().state.pose.bounds().min[0];
-        assert!((w.players[&1].body.position[0] + RADIUS - edge).abs() < 0.01);
+        assert!((w.players[&1].character.body.position[0] + RADIUS - edge).abs() < 0.01);
         w.frontier.fleet.recover(id, 1).unwrap();
         assert!(move_once(&mut w, &mut rx, right()).position[0] + RADIUS > edge);
     }
@@ -193,21 +193,24 @@ fn rotated_frame_crossing_negative_seam_blocks_and_releases() {
             w.terrain.set([x, 109, z], STONE);
         }
     }
-    w.players.get_mut(&1).unwrap().body.position = [-20., 110., 25.5];
+    w.players.get_mut(&1).unwrap().character.body.position = [-20., 110., 25.5];
     let id = park(&mut w, [-15.75, 110., 25.5], FRAC_PI_4);
     let edge = w.frontier.fleet.get(id).unwrap().state.pose.bounds().min[0];
     assert!(edge < -17.);
     for _ in 0..36 {
         move_once(&mut w, &mut rx, right());
     }
-    assert!((w.players[&1].body.position[0] + RADIUS - edge).abs() < 0.01);
-    eprintln!("negative seam edge={edge} blocked={:?}", w.players[&1].body);
+    assert!((w.players[&1].character.body.position[0] + RADIUS - edge).abs() < 0.01);
+    eprintln!(
+        "negative seam edge={edge} blocked={:?}",
+        w.players[&1].character.body
+    );
     w.frontier.fleet.recover(id, 1).unwrap();
     for _ in 0..16 {
         move_once(&mut w, &mut rx, right());
     }
-    assert!(w.players[&1].body.position[0] > -16.);
-    eprintln!("negative seam released={:?}", w.players[&1].body);
+    assert!(w.players[&1].character.body.position[0] > -16.);
+    eprintln!("negative seam released={:?}", w.players[&1].character.body);
 }
 
 #[test]
@@ -218,7 +221,7 @@ fn jumping_and_falling_onto_roof_allow_contact_and_checkpoint() {
         let roof = [PARK[0], 8.25, PARK[2]];
         assert!(!w.frontier_occupied(roof));
         assert!(w.frontier_occupied([PARK[0], 8.2499, PARK[2]]));
-        let body = &mut w.players.get_mut(&1).unwrap().body;
+        let body = &mut w.players.get_mut(&1).unwrap().character.body;
         if falling {
             body.position = [PARK[0], 12., PARK[2]];
             body.grounded = false;
@@ -235,9 +238,9 @@ fn jumping_and_falling_onto_roof_allow_contact_and_checkpoint() {
             move_once(&mut w, &mut rx, input);
         }
         let p = &w.players[&1];
-        assert!(p.body.grounded && (p.body.position[1] - roof[1]).abs() < 0.01);
+        assert!(p.character.body.grounded && (p.character.body.position[1] - roof[1]).abs() < 0.01);
         if !falling {
-            assert!(p.recovery.fatigue() >= 2);
+            assert!(p.character.recovery.fatigue() >= 2);
         }
         round_trip(&w);
     }
@@ -249,8 +252,8 @@ fn flying_over_frame_hits_only_the_seated_driver() {
     let id = park(&mut w, PARK, 0.);
     board(&mut w, id);
     let p = w.players.get_mut(&1).unwrap();
-    p.flying = true;
-    p.body.position[1] = 8.5;
+    p.actions.flying = true;
+    p.character.body.position[1] = 8.5;
     let input = PlayerInput {
         sprint: true,
         ..right()
@@ -259,13 +262,13 @@ fn flying_over_frame_hits_only_the_seated_driver() {
         move_with_invalid_driver(&mut w, input);
         assert!(rx.is_empty());
     }
-    let x = w.players[&1].body.position[0];
+    let x = w.players[&1].character.body.position[0];
     assert!((PARK[0] - x - 2. * RADIUS).abs() < 0.01);
     change(&mut w, id, Change::Leave(2));
     for _ in 0..4 {
         move_once(&mut w, &mut rx, input);
     }
-    assert!(w.players[&1].body.position[0] > PARK[0]);
+    assert!(w.players[&1].character.body.position[0] > PARK[0]);
     round_trip(&w);
 }
 
@@ -292,7 +295,9 @@ fn scheduled_pursuit_passes_the_empty_lane_but_stops_at_the_car() {
             for _ in 0..30 {
                 move_once(&mut w, &mut rx, right());
             }
-            assert!((w.players[&1].body.position[0] + RADIUS + 0.7 - PARK[0]).abs() < 0.01);
+            assert!(
+                (w.players[&1].character.body.position[0] + RADIUS + 0.7 - PARK[0]).abs() < 0.01
+            );
             round_trip(&w);
         } else {
             assert!(x < PARK[0] - 0.5);
@@ -317,8 +322,8 @@ fn walking_peer_blocks_until_fleet_takes_over_its_occupancy() {
         while peer.try_recv().is_ok() {}
     }
     let p = &w.players[&1];
-    assert_eq!(p.yaw, forward.yaw);
-    assert!((old[0] - p.body.position[0] - 2. * RADIUS).abs() < 0.01);
+    assert_eq!(p.character.yaw, forward.yaw);
+    assert!((old[0] - p.character.body.position[0] - 2. * RADIUS).abs() < 0.01);
 
     // Deliberately leave the old player feet in the lane to detect a second
     // obstacle. A real driving branch will publish the seat pose separately.
@@ -327,7 +332,7 @@ fn walking_peer_blocks_until_fleet_takes_over_its_occupancy() {
         move_with_invalid_driver(&mut w, forward);
         assert!(rx.is_empty() && peer.is_empty());
     }
-    let x = w.players[&1].body.position[0];
+    let x = w.players[&1].character.body.position[0];
     assert!((PARK[0] - x - 0.7 - RADIUS).abs() < 0.01);
     assert!(w.players.contains_key(&2));
     change(&mut w, id, Change::Leave(2));
@@ -349,19 +354,19 @@ fn authority_and_replay_agree_after_profile_restore_and_during_walking() {
                 }
             }
             at[1] = 12.;
-            w.players.get_mut(&1).unwrap().body = Body {
+            w.players.get_mut(&1).unwrap().character.body = Body {
                 position: [PARK[0], 7.1, PARK[2]],
                 velocity: [0., 100., 0.],
                 ..Default::default()
             };
             w.unregister_player(1);
             rx = login(&mut w);
-            assert_eq!(w.players[&1].body.velocity[1], 100.);
+            assert_eq!(w.players[&1].character.body.velocity[1], 100.);
         }
         let id = park(&mut w, at, 0.);
         let pose = w.frontier.fleet.get(id).unwrap().state.pose;
         let snapshot = VehicleObstacles::new([(pose, false)]).unwrap();
-        let mut replay = w.players[&1].body;
+        let mut replay = w.players[&1].character.body;
         for i in 0..32 {
             let input = if restored {
                 PlayerInput::default()

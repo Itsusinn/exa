@@ -105,19 +105,24 @@ impl VoxelWorld {
 
     fn command_result(&mut self, id: u32, result: Result<String>) {
         if let Some(p) = self.players.get_mut(&id) {
-            p.command_log.push(LogEntry {
+            p.actions.command_log.push(LogEntry {
                 text: result.unwrap_or_else(|e| e.to_string()),
                 color: 0xBEC9B2,
                 turn: self.tick,
             });
-            if p.command_log.len() > 4 {
-                p.command_log.remove(0);
+            if p.actions.command_log.len() > 4 {
+                p.actions.command_log.remove(0);
             }
         }
     }
 
     pub(super) fn player_log(&self, p: &Player) -> Vec<LogEntry> {
-        let mut log: Vec<_> = self.log.iter().chain(&p.command_log).cloned().collect();
+        let mut log: Vec<_> = self
+            .log
+            .iter()
+            .chain(&p.actions.command_log)
+            .cloned()
+            .collect();
         log.sort_by_key(|entry| entry.turn);
         log.drain(..log.len().saturating_sub(12));
         log
@@ -125,21 +130,24 @@ impl VoxelWorld {
 
     fn execute_command(&mut self, id: u32, text: &str) -> Result<String> {
         let p = self.players.get_mut(&id).context("玩家尚未连接。")?;
-        let command = parse(text, p.body.position)?;
+        let command = parse(text, p.character.body.position)?;
         if self.mode == GameMode::Survival {
             match command {
                 Command::Help => return Ok("生存模式指令 /spawn、/help。出生区 K 领食水与绷带，Tab 身体页包扎，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或采果。Z 原地短休或结束，移动和受击会打断。".into()),
-                Command::Spawn if p.hp > 0 && self.frontier.fleet.driven_by(id).is_some() => anyhow::bail!(driver::DISMOUNT),
-                Command::Spawn => { p.rest = None; p.interrupt_dressing("传送打断包扎。"); },
+                Command::Spawn if p.character.hp > 0 && self.frontier.fleet.driven_by(id).is_some() => anyhow::bail!(driver::DISMOUNT),
+                Command::Spawn => { p.actions.rest = None; p.interrupt_dressing("传送打断包扎。"); },
                 _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),
             }
         } else if command == Command::Help {
             return Ok(HELP.into());
         }
-        anyhow::ensure!(p.hp > 0, "请等待复活后再使用指令。");
-        anyhow::ensure!(self.tick >= p.command_after, "指令操作过快，请稍后重试。");
+        anyhow::ensure!(p.character.hp > 0, "请等待复活后再使用指令。");
+        anyhow::ensure!(
+            self.tick >= p.actions.command_after,
+            "指令操作过快，请稍后重试。"
+        );
         // Rate-limit even rejected destinations before potentially generating terrain.
-        self.players.get_mut(&id).unwrap().command_after = self.tick + 15;
+        self.players.get_mut(&id).unwrap().actions.command_after = self.tick + 15;
         match command {
             Command::Help => unreachable!(),
             Command::IndustryKit => {
@@ -168,10 +176,10 @@ impl VoxelWorld {
             }
             Command::Fly(value) => {
                 let p = self.players.get_mut(&id).unwrap();
-                p.flying = value.unwrap_or(!p.flying);
-                p.body.velocity = [0.0; 3];
-                p.body.grounded = false;
-                Ok(if p.flying {
+                p.actions.flying = value.unwrap_or(!p.actions.flying);
+                p.character.body.velocity = [0.0; 3];
+                p.character.body.grounded = false;
+                Ok(if p.actions.flying {
                     "飞行已开启：Space 上升，Shift 下降，Ctrl 加速；松键悬停。"
                 } else {
                     "飞行已关闭。"
@@ -196,7 +204,7 @@ impl VoxelWorld {
                         && position[1] + HEIGHT < WORLD_HEIGHT as f32,
                     "角色身体超出世界边界。"
                 );
-                self.players.get_mut(&id).unwrap().teleport = None;
+                self.players.get_mut(&id).unwrap().actions.teleport = None;
                 self.travel(id, position, command == Command::Spawn, &mut 0)
             }
         }
@@ -209,7 +217,7 @@ impl VoxelWorld {
         let mut ids: Vec<_> = self
             .players
             .iter()
-            .filter_map(|(&id, p)| p.teleport.map(|_| id))
+            .filter_map(|(&id, p)| p.actions.teleport.map(|_| id))
             .collect();
         ids.sort_unstable();
         if !ids.is_empty() {
@@ -218,10 +226,10 @@ impl VoxelWorld {
         }
         for id in ids {
             let p = self.players.get_mut(&id).unwrap();
-            let Some(position) = p.teleport.take() else {
+            let Some(position) = p.actions.teleport.take() else {
                 continue;
             };
-            if p.hp == 0 {
+            if p.character.hp == 0 {
                 continue;
             }
             // Consume a pre-boarding intention once, before any terrain request.
@@ -230,7 +238,7 @@ impl VoxelWorld {
                 continue;
             }
             let result = self.travel(id, position, false, &mut budget);
-            if self.players[&id].teleport.is_none() {
+            if self.players[&id].actions.teleport.is_none() {
                 self.command_result(id, result)
             }
         }
@@ -261,7 +269,7 @@ impl VoxelWorld {
                 }
             }
             if waiting {
-                self.players.get_mut(&id).unwrap().teleport = Some(position);
+                self.players.get_mut(&id).unwrap().actions.teleport = Some(position);
                 return Ok("正在准备传送目的地。".into());
             }
         }
@@ -275,10 +283,9 @@ impl VoxelWorld {
                 && (other[1] - position[1]).abs() < HEIGHT
         };
         anyhow::ensure!(
-            !self
-                .players
-                .iter()
-                .any(|(&other_id, p)| other_id != id && p.hp > 0 && collides(p.body.position))
+            !self.players.iter().any(|(&other_id, p)| other_id != id
+                && p.character.hp > 0
+                && collides(p.character.body.position))
                 && !self
                     .npcs
                     .nearby(position, 2. * RADIUS)
@@ -287,16 +294,16 @@ impl VoxelWorld {
             "传送落点被角色占用。"
         );
         let p = self.players.get_mut(&id).unwrap();
-        p.sight_token = Default::default();
-        p.noise = Default::default();
-        p.body = Body {
+        p.actions.sight_token = Default::default();
+        p.actions.noise = Default::default();
+        p.character.body = Body {
             position,
             ..Default::default()
         };
         p.interrupt_crafting("传送打断制作。");
-        p.open_container = None;
-        p.container_error.clear();
-        p.exposure = Default::default();
+        p.actions.open_container = None;
+        p.actions.container_error.clear();
+        p.character.exposure = Default::default();
         // Keep queued input sequence numbers: seq only acknowledges executed input.
         let destination = if spawn {
             "已返回出生点"
@@ -312,7 +319,7 @@ impl VoxelWorld {
     #[cfg(test)]
     pub(super) fn finish_travel(&mut self) {
         let start = std::time::Instant::now();
-        while self.players.values().any(|p| p.teleport.is_some()) {
+        while self.players.values().any(|p| p.actions.teleport.is_some()) {
             assert!(start.elapsed().as_secs() < 30);
             self.resume_teleports();
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -336,7 +343,7 @@ mod tests {
     fn survival_commands_cannot_grant_items_fly_or_teleport() {
         let (mut w, _rx) = world();
         w.mode = GameMode::Survival;
-        let position = w.players[&1].body.position;
+        let position = w.players[&1].character.body.position;
         for command in [
             "/tp 10 80 10",
             "/fly on",
@@ -354,9 +361,9 @@ mod tests {
                 "Missing survival command restriction"
             );
         }
-        assert!(!w.players[&1].flying);
-        assert!(w.players[&1].inventory.is_empty());
-        assert_eq!(w.players[&1].body.position, position);
+        assert!(!w.players[&1].actions.flying);
+        assert!(w.players[&1].character.inventory.is_empty());
+        assert_eq!(w.players[&1].character.body.position, position);
         assert!(!w.execute_command(1, "/help").unwrap().contains("/fly"));
         w.execute_command(1, "/spawn").unwrap();
     }
@@ -373,19 +380,19 @@ mod tests {
             },
         )
         .unwrap();
-        w.players.get_mut(&1).unwrap().open_container = Some([26, 7, 30]);
+        w.players.get_mut(&1).unwrap().actions.open_container = Some([26, 7, 30]);
         w.execute_command(1, "/tp -200.5 110 300.5").unwrap();
         w.finish_travel();
         assert!(w.terrain.nearby_known([-200.5, 110.0, 300.5]));
         let p = &w.players[&1];
-        assert_eq!(p.body.position, [-200.5, 110.0, 300.5]);
-        assert_eq!(p.body.velocity, [0.0; 3]);
-        assert_eq!(p.inputs.last_seq, 0);
-        assert_eq!(p.inputs.inbox.len(), 1);
-        assert!(p.open_container.is_none());
+        assert_eq!(p.character.body.position, [-200.5, 110.0, 300.5]);
+        assert_eq!(p.character.body.velocity, [0.0; 3]);
+        assert_eq!(p.connection.inputs.last_seq, 0);
+        assert_eq!(p.connection.inputs.inbox.len(), 1);
+        assert!(p.actions.open_container.is_none());
         w.tick();
-        assert_eq!(w.players[&1].inputs.last_seq, 1);
-        assert!(w.players[&1].body.position[0] > -200.5);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 1);
+        assert!(w.players[&1].character.body.position[0] > -200.5);
     }
 
     #[test]
@@ -407,10 +414,10 @@ mod tests {
     #[test]
     fn invalid_destinations_and_rate_limits_leave_player_unchanged() {
         let (mut w, _rx) = world();
-        let original = w.players[&1].body;
+        let original = w.players[&1].character.body;
         let (tx, _other_rx) = mpsc::channel(64);
         w.register_player(2, tx).unwrap();
-        let other = w.players[&2].body.position;
+        let other = w.players[&2].character.body.position;
         for text in [
             "/tp 0 0 0".into(),
             "/tp 1 127 1".into(),
@@ -419,10 +426,11 @@ mod tests {
         ] {
             w.tick += 15;
             if w.execute_command(1, &text).is_ok() {
-                assert!(w.players[&1].teleport.is_some());
+                assert!(w.players[&1].actions.teleport.is_some());
                 w.finish_travel();
                 assert!(
                     w.players[&1]
+                        .actions
                         .command_log
                         .last()
                         .unwrap()
@@ -431,56 +439,61 @@ mod tests {
                     "Missing obstruction in command log"
                 );
             }
-            assert_eq!(w.players[&1].body, original);
+            assert_eq!(w.players[&1].character.body, original);
         }
         w.tick += 15;
         assert!(w.execute_command(1, "/fly on").is_ok());
         assert!(w.execute_command(1, "/fly off").is_err());
-        assert!(w.players[&1].flying);
+        assert!(w.players[&1].actions.flying);
         assert!(w.execute_command(1, "/help").is_ok());
     }
 
     #[test]
     fn spawn_returns_to_free_slot_preserving_player_state_and_queued_input() {
         let (mut w, _rx) = world();
-        let spawn = w.players[&1].body.position;
+        let spawn = w.players[&1].character.body.position;
         w.execute_command(1, "/tp -200.5 110 300.5").unwrap();
         w.finish_travel();
         let (tx, _other_rx) = mpsc::channel(64);
         w.register_player(2, tx).unwrap();
-        assert_eq!(w.players[&2].body.position, spawn);
+        assert_eq!(w.players[&2].character.body.position, spawn);
         w.input(1, 1, PlayerInput::default()).unwrap();
         let p = w.players.get_mut(&1).unwrap();
-        p.hp = 42;
-        p.flying = true;
-        p.body.velocity = [1.0, -2.0, 3.0];
-        p.open_container = Some([26, 7, 30]);
-        p.container_error = "old error".into();
-        let inventory = p.inventory.clone();
-        let before = p.body;
+        p.character.hp = 42;
+        p.actions.flying = true;
+        p.character.body.velocity = [1.0, -2.0, 3.0];
+        p.actions.open_container = Some([26, 7, 30]);
+        p.actions.container_error = "old error".into();
+        let inventory = p.character.inventory.clone();
+        let before = p.character.body;
         assert!(w.execute_command(1, "/spawn").is_err());
-        assert_eq!(w.players[&1].body, before);
+        assert_eq!(w.players[&1].character.body, before);
         w.tick += 15;
         let expected = w.spawn_position(1).unwrap();
         assert_ne!(expected, spawn, "occupied spawn slot must be skipped");
         w.chat(1, "/spawn".into()).unwrap();
         let p = &w.players[&1];
-        assert_eq!(p.body.position, expected);
-        assert_eq!(p.body.velocity, [0.0; 3]);
-        assert_eq!(p.hp, 42);
-        assert!(p.flying);
-        assert_eq!(p.inventory, inventory);
-        assert!(p.open_container.is_none());
-        assert!(p.container_error.is_empty());
-        assert_eq!(p.inputs.last_seq, 0);
-        assert_eq!(p.inputs.inbox.len(), 1);
+        assert_eq!(p.character.body.position, expected);
+        assert_eq!(p.character.body.velocity, [0.0; 3]);
+        assert_eq!(p.character.hp, 42);
+        assert!(p.actions.flying);
+        assert_eq!(p.character.inventory, inventory);
+        assert!(p.actions.open_container.is_none());
+        assert!(p.actions.container_error.is_empty());
+        assert_eq!(p.connection.inputs.last_seq, 0);
+        assert_eq!(p.connection.inputs.inbox.len(), 1);
         assert!(
-            p.command_log.last().unwrap().text.contains("已返回出生点"),
+            p.actions
+                .command_log
+                .last()
+                .unwrap()
+                .text
+                .contains("已返回出生点"),
             "Missing return to spawn acknowledgement"
         );
         assert!(w.player_log(&w.players[&2]).is_empty());
         w.tick();
-        assert_eq!(w.players[&1].inputs.last_seq, 1);
+        assert_eq!(w.players[&1].connection.inputs.last_seq, 1);
     }
 
     #[test]
@@ -488,9 +501,9 @@ mod tests {
         let (mut w, _rx) = world();
         w.execute_command(1, "/tp -200.5 110 300.5").unwrap();
         w.finish_travel();
-        let original = w.players[&1].body;
+        let original = w.players[&1].character.body;
         w.tick += 15;
-        w.players.get_mut(&1).unwrap().hp = 0;
+        w.players.get_mut(&1).unwrap().character.hp = 0;
         assert!(
             w.execute_command(1, "/spawn")
                 .unwrap_err()
@@ -498,8 +511,8 @@ mod tests {
                 .contains("复活"),
             "Missing respawn requirement"
         );
-        assert_eq!(w.players[&1].body, original);
-        w.players.get_mut(&1).unwrap().hp = 100;
+        assert_eq!(w.players[&1].character.body, original);
+        w.players.get_mut(&1).unwrap().character.hp = 100;
         for p in w.spawn_sites.clone() {
             w.terrain.set(
                 [p[0].floor() as i32, WORLD_HEIGHT - 1, p[2].floor() as i32],
@@ -513,7 +526,7 @@ mod tests {
                 .contains("没有可用的出生点"),
             "Missing unavailable spawn warning"
         );
-        assert_eq!(w.players[&1].body, original);
+        assert_eq!(w.players[&1].character.body, original);
         assert!(
             w.execute_command(1, "/spawn")
                 .unwrap_err()
@@ -542,16 +555,16 @@ mod tests {
             .iter()
             .any(|e| e.text.contains("hello")));
         w.chat(1, "/fly".into()).unwrap();
-        assert!(w.players[&1].flying);
-        w.players.get_mut(&1).unwrap().hp = 0;
+        assert!(w.players[&1].actions.flying);
+        w.players.get_mut(&1).unwrap().character.hp = 0;
         w.tick();
-        assert!(!w.players[&1].flying);
+        assert!(!w.players[&1].actions.flying);
         w.tick += 15;
         w.chat(1, "/fly".into()).unwrap();
         w.unregister_player(1);
         let (tx, _reconnected) = mpsc::channel(64);
         w.register_player(1, tx).unwrap();
-        assert!(!w.players[&1].flying);
+        assert!(!w.players[&1].actions.flying);
     }
 
     #[test]

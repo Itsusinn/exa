@@ -1,6 +1,6 @@
-//! Ghost contracts over the actual protocol slots. No second executable inventory.
+//! Ghost contracts over the actual model slots. No second executable inventory.
 use super::*;
-use exa_protocol::ItemInstance;
+use exa_model::item::ItemInstance;
 
 verus! {
 

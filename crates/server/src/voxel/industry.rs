@@ -31,7 +31,7 @@ impl VoxelWorld {
         yaw: f32,
         pitch: f32,
     ) -> Option<WorldHit> {
-        let feet = p.body.position;
+        let feet = p.character.body.position;
         self.frontier
             .with_interaction(self.mode, viewer, feet, |view| {
                 view.target(&self.terrain, feet, yaw, pitch)
@@ -40,7 +40,7 @@ impl VoxelWorld {
 
     pub(super) fn industry_kit(&mut self, id: u32) -> Result<()> {
         let p = self.players.get_mut(&id).context("玩家尚未连接。")?;
-        let mut bag = p.inventory.clone();
+        let mut bag = p.character.inventory.clone();
         for (id, quantity) in [
             (TANK_ITEM, 2),
             (PIPE_ITEM, 16),
@@ -69,7 +69,7 @@ impl VoxelWorld {
             );
         }
         bag.revision = inventory::next_revision(bag.revision)?;
-        p.inventory = bag;
+        p.character.inventory = bag;
         Ok(())
     }
 
@@ -89,7 +89,7 @@ impl VoxelWorld {
             )
         {
             if let Some(p) = self.players.get_mut(&player) {
-                p.rest = None;
+                p.actions.rest = None;
             }
         }
         if let EquipmentCommand::CheckAssembly {
@@ -114,7 +114,7 @@ impl VoxelWorld {
         }
         let result = self.apply_equipment_command(player, command);
         if let Some(p) = self.players.get_mut(&player) {
-            p.container_error = result.err().map_or_else(String::new, |e| e.to_string());
+            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
         }
     }
 
@@ -155,9 +155,12 @@ impl VoxelWorld {
         }
         self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法操作设备。");
-        anyhow::ensure!(self.tick >= p.edit_after, "操作过快，请稍后重试。");
-        let mut bag = p.inventory.clone();
+        anyhow::ensure!(
+            p.character.hp > 0 && p.actions.open_container.is_none(),
+            "当前无法操作设备。"
+        );
+        anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");
+        let mut bag = p.character.inventory.clone();
         let revision = inventory::next_revision(self.industry_revision)?;
         let mut next_id = self.next_equipment_id;
         let (add, remove) = match command {
@@ -188,7 +191,7 @@ impl VoxelWorld {
                     item.item_id == kind.item_id() && item.quantity > 0,
                     "当前物品与设备不符。"
                 );
-                let feet = p.body.position;
+                let feet = p.character.body.position;
                 let hit = self
                     .frontier
                     .with_interaction(self.mode, player, feet, |view| {
@@ -254,7 +257,7 @@ impl VoxelWorld {
                     !self
                         .players
                         .values()
-                        .any(|p| p.hp > 0 && collides(p.body.position))
+                        .any(|p| p.character.hp > 0 && collides(p.character.body.position))
                         && !self.npcs.equipment_blocked(&equipment, collides),
                     "不能在角色身体内建造设备。"
                 );
@@ -325,8 +328,8 @@ impl VoxelWorld {
         self.industry_revision = revision;
         self.next_equipment_id = next_id;
         let p = self.players.get_mut(&player).unwrap();
-        p.inventory = bag;
-        p.edit_after = self.tick + 6;
+        p.character.inventory = bag;
+        p.actions.edit_after = self.tick + 6;
         p.construction(self.tick);
         Ok(())
     }
@@ -346,7 +349,9 @@ impl VoxelWorld {
         self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(
-            p.hp > 0 && p.open_container.is_none() && self.tick >= p.edit_after,
+            p.character.hp > 0
+                && p.actions.open_container.is_none()
+                && self.tick >= p.actions.edit_after,
             "当前无法操作设备。"
         );
         anyhow::ensure!(
@@ -370,7 +375,7 @@ impl VoxelWorld {
         changed.revision = revision;
         self.terrain.equipment.insert(id, changed);
         self.industry_revision = revision;
-        self.players.get_mut(&player).unwrap().edit_after = self.tick + 6;
+        self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
         Ok(())
     }
 
@@ -391,7 +396,7 @@ impl VoxelWorld {
             "无效单元请求编号。"
         );
         let p = self.players.get(&player).context("玩家尚未连接。")?;
-        if let Some((previous, error)) = &p.unit_request {
+        if let Some((previous, error)) = &p.connection.unit_request {
             let EquipmentCommand::SetUnitEnabled {
                 request_id: old_request,
                 ..
@@ -412,7 +417,9 @@ impl VoxelWorld {
             self.require_external_access(player)?;
             let p = self.players.get(&player).context("玩家尚未连接。")?;
             anyhow::ensure!(
-                p.hp > 0 && p.open_container.is_none() && self.tick >= p.edit_after,
+                p.character.hp > 0
+                    && p.actions.open_container.is_none()
+                    && self.tick >= p.actions.edit_after,
                 "当前无法操作设备。"
             );
             anyhow::ensure!(yaw.is_finite() && pitch.is_finite(), "无效视线参数。");
@@ -432,11 +439,15 @@ impl VoxelWorld {
             anyhow::ensure!(changed.valid(), "无效设备事实。");
             self.terrain.equipment.insert(id, changed);
             self.industry_revision = next;
-            self.players.get_mut(&player).unwrap().edit_after = self.tick + 6;
+            self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
             Ok(())
         })();
         let error = result.as_ref().err().map(ToString::to_string);
-        self.players.get_mut(&player).unwrap().unit_request = Some((command, error));
+        self.players
+            .get_mut(&player)
+            .unwrap()
+            .connection
+            .unit_request = Some((command, error));
         result
     }
 
@@ -457,7 +468,9 @@ impl VoxelWorld {
         self.require_external_access(player)?;
         let p = self.players.get(&player).context("玩家尚未连接。")?;
         anyhow::ensure!(
-            p.hp > 0 && p.open_container.is_none() && self.tick >= p.edit_after,
+            p.character.hp > 0
+                && p.actions.open_container.is_none()
+                && self.tick >= p.actions.edit_after,
             "当前无法操作设备。"
         );
         anyhow::ensure!(
@@ -478,7 +491,7 @@ impl VoxelWorld {
         changed.revision = revision;
         self.terrain.equipment.insert(id, changed);
         self.industry_revision = revision;
-        self.players.get_mut(&player).unwrap().edit_after = self.tick + 6;
+        self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
         Ok(())
     }
 
@@ -490,9 +503,12 @@ impl VoxelWorld {
         heat: Option<f64>,
     ) -> Result<()> {
         let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法操作设备。");
         anyhow::ensure!(
-            self.equipment_target(player, p, p.yaw, p.pitch)
+            p.character.hp > 0 && p.actions.open_container.is_none(),
+            "当前无法操作设备。"
+        );
+        anyhow::ensure!(
+            self.equipment_target(player, p, p.character.yaw, p.character.pitch)
                 .is_some_and(|hit| hit.equipment == Some(id)),
             "请在近处瞄准密闭容器。"
         );
@@ -563,9 +579,12 @@ impl VoxelWorld {
             return self.exchange_thermal(player, id, None, None);
         }
         let p = self.players.get(&player).context("玩家尚未连接。")?;
-        anyhow::ensure!(p.hp > 0 && p.open_container.is_none(), "当前无法操作设备。");
         anyhow::ensure!(
-            self.equipment_target(player, p, p.yaw, p.pitch)
+            p.character.hp > 0 && p.actions.open_container.is_none(),
+            "当前无法操作设备。"
+        );
+        anyhow::ensure!(
+            self.equipment_target(player, p, p.character.yaw, p.character.pitch)
                 .is_some_and(|hit| hit.equipment == Some(id)),
             "请在近处瞄准要注排的储罐。"
         );
@@ -827,43 +846,42 @@ impl VoxelWorld {
         self.expire_pipe_starts();
         let mut slow = Vec::new();
         for (&id, p) in &mut self.players {
-            if p.industry_revision == Some(self.industry_revision)
-                && p.industry_columns == p.sent_columns
+            if p.view.industry_revision == Some(self.industry_revision)
+                && p.view.industry_columns == p.view.sent_columns
             {
                 continue;
             }
             let visible = self
                 .terrain
                 .equipment
-                .in_columns(p.sent_columns.iter().copied());
+                .in_columns(p.view.sent_columns.iter().copied());
             // A remote group's step must not resend a stationary factory.
             // A changed subscription still requires a full replacement.
             let devices: Vec<_> = visible.collect();
-            if p.industry_columns == p.sent_columns
-                && devices.iter().copied().eq(&p.visible_devices)
+            if p.view.industry_columns == p.view.sent_columns
+                && devices.iter().copied().eq(&p.view.visible_devices)
             {
-                p.industry_revision = Some(self.industry_revision);
+                p.view.industry_revision = Some(self.industry_revision);
                 continue;
             }
-            p.visible_devices = devices.into_iter().cloned().collect();
-            if let Err(error) = p.tx.try_send(ServerMessage::EquipmentState {
+            let visible_devices: Vec<_> = devices.into_iter().cloned().collect();
+            if let Err(error) = p.connection.queue_required(ServerMessage::EquipmentState {
                 revision: self.industry_revision,
-                devices: p
-                    .visible_devices
+                devices: visible_devices
                     .iter()
                     .cloned()
                     .map(EquipmentSnapshot::from)
                     .collect(),
             }) {
-                tracing::warn!(player_id=id,tick=self.tick,capacity=p.tx.capacity(),error=%error,"equipment queue unavailable; disconnecting peer");
-                slow.push(id);
+                slow.push((id, error));
             } else {
-                p.industry_revision = Some(self.industry_revision);
-                p.industry_columns.clone_from(&p.sent_columns);
+                p.view.visible_devices = visible_devices;
+                p.view.industry_revision = Some(self.industry_revision);
+                p.view.industry_columns.clone_from(&p.view.sent_columns);
             }
         }
-        for id in slow {
-            self.unregister_player(id);
+        for (id, error) in slow {
+            self.delivery_failed(id, error);
         }
     }
 
@@ -950,13 +968,13 @@ mod tests {
         world
             .register_profile(1, uuid, "builder".into(), tx)
             .unwrap();
-        world.players.get_mut(&1).unwrap().body.position = [-0.5, 81.0, 18.5];
+        world.players.get_mut(&1).unwrap().character.body.position = [-0.5, 81.0, 18.5];
         world.industry_kit(1).unwrap();
         (world, rx)
     }
 
     fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
-        let p = w.players[&1].body.position;
+        let p = w.players[&1].character.body.position;
         let d = [
             point[0] - p[0],
             point[1] - p[1] - exa_simulation::EYE_HEIGHT,
@@ -979,7 +997,7 @@ mod tests {
                 axis: 0,
                 tank_size: None,
                 column_design: None,
-                inventory_revision: w.players[&1].inventory.revision,
+                inventory_revision: w.players[&1].character.inventory.revision,
                 slot: 0,
             },
         )
@@ -990,7 +1008,7 @@ mod tests {
     fn npc_blocks_tank_across_column_boundary() {
         let (mut w, _rx) = world();
         let (yaw, pitch) = aim(&w, [-0.5, 81., 15.5]);
-        let original = w.players[&1].inventory.clone();
+        let original = w.players[&1].character.inventory.clone();
         w.spawn_test_npc(1, [-0.5, 81., 15.5]);
         let err = w
             .apply_equipment_command(
@@ -1012,7 +1030,7 @@ mod tests {
             err.to_string().contains("角色身体"),
             "Missing tank obstruction warning"
         );
-        assert_eq!(w.players[&1].inventory, original);
+        assert_eq!(w.players[&1].character.inventory, original);
         assert!(w.terrain.equipment.is_empty());
     }
 
@@ -1022,7 +1040,7 @@ mod tests {
         let d = crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]);
         w.terrain.equipment.insert(1, d);
         w.next_equipment_id = 2;
-        w.players.get_mut(&1).unwrap().body.position = [1.5, 81.0, 19.0];
+        w.players.get_mut(&1).unwrap().character.body.position = [1.5, 81.0, 19.0];
         let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
         let command = |request_id, revision, enabled| EquipmentCommand::SetUnitEnabled {
             request_id,
@@ -1057,7 +1075,7 @@ mod tests {
             .apply_equipment_command(1, command(3, revision, true))
             .is_err());
         assert_eq!(w.terrain.equipment[&1], stopped);
-        w.players.get_mut(&1).unwrap().body.position = [15.0, 81.0, 19.0];
+        w.players.get_mut(&1).unwrap().character.body.position = [15.0, 81.0, 19.0];
         assert!(w
             .apply_equipment_command(1, command(4, stopped.revision, true))
             .is_err());
@@ -1214,11 +1232,11 @@ mod tests {
             crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]),
         );
         w.next_equipment_id = 2;
-        w.players.get_mut(&1).unwrap().body.position = [1.5, 81.0, 19.0];
+        w.players.get_mut(&1).unwrap().character.body.position = [1.5, 81.0, 19.0];
         let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
         let p = w.players.get_mut(&1).unwrap();
-        p.yaw = yaw;
-        p.pitch = pitch;
+        p.character.yaw = yaw;
+        p.character.pitch = pitch;
         w.exchange_thermal(1, 1, Some(([2000.0, 2000.0], 330.0)), None)
             .unwrap();
         let charged = w.terrain.equipment[&1].clone();
@@ -1242,9 +1260,9 @@ mod tests {
     #[test]
     fn sized_tank_build_is_atomic_costs_one_and_round_trips() {
         let (mut w, _rx) = world();
-        w.players.get_mut(&1).unwrap().body.position = [-0.5, 81.0, 13.0];
+        w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 81.0, 13.0];
         let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
-        let bag = w.players[&1].inventory.clone();
+        let bag = w.players[&1].character.inventory.clone();
         let command = |size| EquipmentCommand::Place {
             target: [-1, 80, 15],
             yaw,
@@ -1272,14 +1290,17 @@ mod tests {
         // Obstruction is in the expanded footprint, beyond the old 2x3x2 tank.
         w.terrain.set([4, 91, 20], STONE);
         assert!(w.apply_equipment_command(1, command(size)).is_err());
-        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].character.inventory, bag);
         assert_eq!(w.next_equipment_id, 1);
         assert!(w.terrain.equipment.is_empty());
         w.terrain.set([4, 91, 20], AIR);
         w.apply_equipment_command(1, command(size)).unwrap();
         assert_eq!(w.terrain.equipment[&1].tank_size, Some(size));
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             1
         );
         crate::process::fill_water(w.terrain.equipment.get_mut(&1).unwrap(), 20_000.0, 300.0)
@@ -1321,7 +1342,7 @@ mod tests {
             revision: e.revision,
             yaw,
             pitch,
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
         }
     }
     fn directory() -> tempfile::TempDir {
@@ -1493,8 +1514,8 @@ mod tests {
         w.terrain.equipment.get_mut(&1).unwrap().kind = EquipmentKind::Vessel;
         let (yaw, pitch) = aim(&w, [0.0, 82.4, 16.0]);
         let p = w.players.get_mut(&1).unwrap();
-        p.yaw = yaw;
-        p.pitch = pitch;
+        p.character.yaw = yaw;
+        p.character.pitch = pitch;
         w.exchange_thermal(1, 1, Some(([1000.0, 1000.0], 320.0)), None)
             .unwrap();
         assert_eq!(w.industry_ledger.hydro_injected_moles, [1000.0, 1000.0]);
@@ -1806,8 +1827,8 @@ mod tests {
         place_tank(&mut w);
         let (yaw, pitch) = aim(&w, [0.0, 82.4, 16.0]);
         let p = w.players.get_mut(&1).unwrap();
-        p.yaw = yaw;
-        p.pitch = pitch;
+        p.character.yaw = yaw;
+        p.character.pitch = pitch;
         w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
         let contents = w.terrain.equipment[&1].contents.clone();
         let ledger = w.industry_ledger.clone();
@@ -1915,7 +1936,10 @@ mod tests {
             4
         );
         assert_eq!(
-            w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+            w.players[&1].character.inventory.slots[0]
+                .as_ref()
+                .unwrap()
+                .quantity,
             1
         );
         w.tick = 6;
@@ -1929,7 +1953,7 @@ mod tests {
                 material: "game:water".into(),
                 moles: 55.5,
             });
-        let bag = w.players[&1].inventory.clone();
+        let bag = w.players[&1].character.inventory.clone();
         assert!(
             w.apply_equipment_command(1, remove.clone())
                 .unwrap_err()
@@ -1937,16 +1961,16 @@ mod tests {
                 .contains("物料"),
             "Missing nonempty device warning"
         );
-        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].character.inventory, bag);
         w.terrain.equipment.get_mut(&1).unwrap().contents.clear();
         assert_eq!(w.players[&1].pending_sounds(), 1);
         w.apply_equipment_command(1, remove.clone()).unwrap();
         assert_eq!(w.players[&1].pending_sounds(), 2);
-        let bag = w.players[&1].inventory.clone();
+        let bag = w.players[&1].character.inventory.clone();
         w.tick = 12;
         assert!(w.apply_equipment_command(1, remove).is_err());
         assert_eq!(w.players[&1].pending_sounds(), 2);
-        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].character.inventory, bag);
         assert!(w.terrain.equipment.is_empty());
         assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 2);
         assert_eq!(w.next_equipment_id, 2);
@@ -1994,7 +2018,7 @@ mod tests {
             EquipmentKind::WaterPurifier,
         ] {
             let (mut w, _rx) = world();
-            let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+            let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
             assert!(bag
                 .slots
                 .iter()
@@ -2019,10 +2043,10 @@ mod tests {
                 slot: 0,
             };
             assert!(w.apply_equipment_command(1, place(1)).is_err());
-            assert_eq!(w.players[&1].inventory, before);
+            assert_eq!(w.players[&1].character.inventory, before);
             assert!(w.terrain.equipment.is_empty());
             w.apply_equipment_command(1, place(0)).unwrap();
-            assert!(w.players[&1].inventory.slots[0].is_none());
+            assert!(w.players[&1].character.inventory.slots[0].is_none());
             let d = &w.terrain.equipment[&1];
             assert_eq!(d.kind, kind);
             assert_eq!(d.origin, [-1, 81, 15]);
@@ -2070,13 +2094,16 @@ mod tests {
                     "Missing residual material warning"
                 );
                 assert_eq!(w.terrain.equipment[&1].utility, stock);
-                assert!(w.players[&1].inventory.slots[0].is_none());
+                assert!(w.players[&1].character.inventory.slots[0].is_none());
                 w.terrain.equipment.get_mut(&1).unwrap().utility = kind.initial_utility();
             }
             w.apply_equipment_command(1, remove()).unwrap();
             assert!(w.terrain.equipment.is_empty());
-            assert_eq!(w.players[&1].inventory.slots, before.slots);
-            assert_eq!(w.players[&1].inventory.revision, before.revision + 2);
+            assert_eq!(w.players[&1].character.inventory.slots, before.slots);
+            assert_eq!(
+                w.players[&1].character.inventory.revision,
+                before.revision + 2
+            );
         }
     }
 
@@ -2088,7 +2115,7 @@ mod tests {
             (EquipmentKind::Cable, [-0.5, 81.5, 15.5], [-1, 81, 15]),
         ] {
             let (yaw, pitch) = aim(&w, point);
-            let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+            let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
             bag.slots[0] = Some(InventoryEntry {
                 item_id: kind.item_id().into(),
                 quantity: 1,
@@ -2152,8 +2179,8 @@ mod tests {
     fn pipes_keep_all_three_axes_and_reject_invalid_build_inputs() {
         for axis in 0..3 {
             let (mut w, _rx) = world();
-            w.players.get_mut(&1).unwrap().inventory.selected = 1;
-            let bag = w.players[&1].inventory.clone();
+            w.players.get_mut(&1).unwrap().character.inventory.selected = 1;
+            let bag = w.players[&1].character.inventory.clone();
             let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
             let command = |axis, yaw, revision| EquipmentCommand::Place {
                 target: [-1, 80, 15],
@@ -2172,14 +2199,17 @@ mod tests {
                 command(axis, yaw, bag.revision + 1),
             ] {
                 assert!(w.apply_equipment_command(1, invalid).is_err());
-                assert_eq!(w.players[&1].inventory, bag);
+                assert_eq!(w.players[&1].character.inventory, bag);
                 assert!(w.terrain.equipment.is_empty());
             }
             w.apply_equipment_command(1, command(axis, yaw, bag.revision))
                 .unwrap();
             assert_eq!(w.terrain.equipment[&1].axis, axis);
             assert_eq!(
-                w.players[&1].inventory.slots[1].as_ref().unwrap().quantity,
+                w.players[&1].character.inventory.slots[1]
+                    .as_ref()
+                    .unwrap()
+                    .quantity,
                 15
             );
             let dir = directory();
@@ -2196,19 +2226,19 @@ mod tests {
     fn kit_capacity_and_obstructed_placement_never_partially_commit() {
         let (mut w, _rx) = world();
         let p = w.players.get_mut(&1).unwrap();
-        p.inventory.slots.fill(Some(InventoryEntry {
+        p.character.inventory.slots.fill(Some(InventoryEntry {
             instance: None,
             item_id: "Full".into(),
             quantity: 64,
         }));
-        p.inventory.slots[0] = Some(InventoryEntry {
+        p.character.inventory.slots[0] = Some(InventoryEntry {
             instance: None,
             item_id: TANK_ITEM.into(),
             quantity: 62,
         });
-        let bag = p.inventory.clone();
+        let bag = p.character.inventory.clone();
         assert!(w.industry_kit(1).is_err());
-        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].character.inventory, bag);
         w.terrain.set([0, 82, 16], STONE);
         let (yaw, pitch) = aim(&w, [-0.5, 81.0, 15.5]);
         assert!(w
@@ -2227,7 +2257,7 @@ mod tests {
                 }
             )
             .is_err());
-        assert_eq!(w.players[&1].inventory, bag);
+        assert_eq!(w.players[&1].character.inventory, bag);
         assert_eq!(w.next_equipment_id, 1);
         assert!(w.terrain.equipment.is_empty());
     }
@@ -2241,7 +2271,7 @@ mod tests {
         if let EquipmentCommand::Remove { revision, .. } = &mut stale {
             *revision += 1;
         }
-        let bag = w.players[&1].inventory.clone();
+        let bag = w.players[&1].character.inventory.clone();
         assert!(
             w.apply_equipment_command(1, stale)
                 .unwrap_err()
@@ -2249,13 +2279,14 @@ mod tests {
                 .contains("已变化"),
             "Missing stale revision warning"
         );
-        assert_eq!(w.players[&1].inventory, bag);
-        let old_position = w.players[&1].body.position;
+        assert_eq!(w.players[&1].character.inventory, bag);
+        let old_position = w.players[&1].character.body.position;
         w.chat(1, "/tp 0 81 16".into()).unwrap();
         w.finish_travel();
-        assert_eq!(w.players[&1].body.position, old_position);
+        assert_eq!(w.players[&1].character.body.position, old_position);
         assert!(
             w.players[&1]
+                .actions
                 .command_log
                 .last()
                 .unwrap()
@@ -2264,13 +2295,13 @@ mod tests {
             "Missing occupied teleport warning"
         );
         let p = w.players.get_mut(&1).unwrap();
-        p.inventory.selected = 2;
-        p.inventory.slots[2] = Some(InventoryEntry {
+        p.character.inventory.selected = 2;
+        p.character.inventory.slots[2] = Some(InventoryEntry {
             instance: None,
             item_id: "exa:stone".into(),
             quantity: 3,
         });
-        let bag = p.inventory.clone();
+        let bag = p.character.inventory.clone();
         let (yaw, pitch) = aim(&w, [-0.99, 81.0, 15.01]);
         w.edit_block(
             1,
@@ -2284,8 +2315,8 @@ mod tests {
                 inventory_revision: bag.revision,
             },
         );
-        assert!(!w.players[&1].container_error.is_empty());
-        assert_eq!(w.players[&1].inventory, bag);
+        assert!(!w.players[&1].actions.container_error.is_empty());
+        assert_eq!(w.players[&1].character.inventory, bag);
         assert_eq!(w.terrain.get([-1, 81, 15]), AIR);
     }
 
@@ -2293,7 +2324,7 @@ mod tests {
     fn visible_cross_chunk_device_is_sent_once_and_unloaded_as_a_whole() {
         let (mut w, mut rx) = world();
         place_tank(&mut w);
-        w.players.get_mut(&1).unwrap().sent_columns =
+        w.players.get_mut(&1).unwrap().view.sent_columns =
             BTreeSet::from([[-1, 0], [0, 0], [-1, 1], [0, 1]]);
         w.broadcast_equipment();
         assert!(
@@ -2315,12 +2346,12 @@ mod tests {
             rx.try_recv().is_err(),
             "remote removal resent local equipment"
         );
-        w.players.get_mut(&1).unwrap().sent_columns = BTreeSet::from([[0, 1]]);
+        w.players.get_mut(&1).unwrap().view.sent_columns = BTreeSet::from([[0, 1]]);
         w.broadcast_equipment();
         assert!(
             matches!(rx.try_recv().unwrap(), ServerMessage::EquipmentState { devices, .. } if devices.len() == 1)
         );
-        w.players.get_mut(&1).unwrap().sent_columns = BTreeSet::from([[1, 1]]);
+        w.players.get_mut(&1).unwrap().view.sent_columns = BTreeSet::from([[1, 1]]);
         w.broadcast_equipment();
         assert!(
             matches!(rx.try_recv().unwrap(), ServerMessage::EquipmentState { devices, .. } if devices.is_empty())
@@ -2349,8 +2380,11 @@ mod tests {
         assert_eq!(restored.terrain.equipment, w.terrain.equipment);
         assert_eq!(restored.next_equipment_id, 2);
         let inventory = restored.saved_players[&[1; 16]].restore().unwrap().1;
-        assert_eq!(inventory.slots, w.players[&1].inventory.slots);
-        assert_eq!(inventory.selected, w.players[&1].inventory.selected);
+        assert_eq!(inventory.slots, w.players[&1].character.inventory.slots);
+        assert_eq!(
+            inventory.selected,
+            w.players[&1].character.inventory.selected
+        );
         assert_eq!(inventory.revision, 0);
         let bytes = std::fs::read(&path).unwrap();
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -2454,8 +2488,8 @@ mod tests {
         place_tank(&mut w);
         let (yaw, pitch) = aim(&w, [0.0, 82.4, 16.0]);
         let p = w.players.get_mut(&1).unwrap();
-        p.yaw = yaw;
-        p.pitch = pitch;
+        p.character.yaw = yaw;
+        p.character.pitch = pitch;
         w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
         let ledger = w.industry_ledger.clone();
         let before = w.terrain.equipment[&1].clone();

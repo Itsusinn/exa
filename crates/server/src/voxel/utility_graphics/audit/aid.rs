@@ -142,13 +142,13 @@ fn decode(dir: &Path, profile: &Profile) -> Result<Facts> {
     let p = &w.players[&1];
     ensure!(
         w.tick == tick
-            && p.uuid == Some(*id.as_bytes())
-            && p.hp == hp
-            && !p.flying
-            && p.life.generation == 1
-            && p.life.died_at.is_none()
-            && p.inventory == bag
-            && p.body.position == body.position
+            && p.profile.uuid == Some(*id.as_bytes())
+            && p.character.hp == hp
+            && !p.actions.flying
+            && p.character.life.generation == 1
+            && p.character.life.died_at.is_none()
+            && p.character.inventory == bag
+            && p.character.body.position == body.position
     );
     let n = w.needs_view(p);
     ensure!(

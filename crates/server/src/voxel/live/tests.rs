@@ -34,7 +34,7 @@ impl VoxelWorld {
     pub(in crate::voxel) fn restart_inline_after_skip(&mut self) {
         assert!(self.items.len() <= INLINE_LIMIT);
         for p in self.players.values_mut() {
-            let prev = p.ground_state.take().unwrap();
+            let prev = p.view.ground_state.take().unwrap();
             assert!(prev.tick < self.tick);
             assert_eq!(prev.total, self.items.len());
         }
@@ -73,7 +73,7 @@ fn world(total: usize) -> VoxelWorld {
 fn join(w: &mut VoxelWorld, id: u32, capacity: usize) -> Peer {
     let (tx, rx) = mpsc::channel(capacity);
     w.register_at(id, tx, [28.5 + id as f32, 7., 31.5]).unwrap();
-    assert!(w.players[&id].ground_state.is_none());
+    assert!(w.players[&id].view.ground_state.is_none());
     rx
 }
 
@@ -118,7 +118,7 @@ fn first_tick_preserves_inline_threshold_and_all_twenty_five_ordered_pages() {
             tick: w.tick,
             total,
         };
-        assert_eq!(w.players[&1].ground_state, Some(state));
+        assert_eq!(w.players[&1].view.ground_state, Some(state));
         let paged = total > INLINE_LIMIT;
         if paged {
             let mut offset = 0;
@@ -157,6 +157,7 @@ fn sync_batch_one_slot_short_and_closed_peer_do_not_affect_the_other_viewer() {
     let mut w = world(PAGE_SIZE + 1);
     let mut short = join(&mut w, 1, 4);
     w.players[&1]
+        .connection
         .tx
         .try_send(ServerMessage::Pong { seq: 9 })
         .unwrap();
@@ -205,19 +206,19 @@ fn no_prefix_or_cache_advance_on_full_queue_bad_ground_or_invalid_scene() {
     let mut w = world(1);
     let mut rx = join(&mut w, 1, 1);
     w.tick();
-    let previous = w.players[&1].ground_state.unwrap();
+    let previous = w.players[&1].view.ground_state.unwrap();
     assert_eq!(w.settle_tick().unwrap(), [1]);
     let actors = w.player_actors();
     assert!(w.queue_frame(1, &actors, false).is_err());
-    assert_eq!(w.players[&1].ground_state, Some(previous));
+    assert_eq!(w.players[&1].view.ground_state, Some(previous));
     assert_eq!(received(&mut rx).frontier.tick, previous.tick);
     assert!(w.queue_frame(1, &[], false).is_err());
     assert!(rx.is_empty());
-    assert_eq!(w.players[&1].ground_state, Some(previous));
+    assert_eq!(w.players[&1].view.ground_state, Some(previous));
     rx.close();
     assert!(w.queue_frame(1, &actors, false).is_err());
     assert!(rx.is_empty());
-    assert_eq!(w.players[&1].ground_state, Some(previous));
+    assert_eq!(w.players[&1].view.ground_state, Some(previous));
     let mut w = world(PAGE_SIZE + 1);
     let mut rx = join(&mut w, 1, 4);
     w.items[PAGE_SIZE].id = w.items[0].id;
@@ -240,11 +241,11 @@ fn same_tick_pickup_delta_and_new_baseline_keep_tracking_and_inventory_private()
         let (tx, rx) = mpsc::channel(4);
         w.register_profile(id, [uuid; 16], format!("Ground{id}"), tx)
             .unwrap();
-        assert!(w.players[&id].ground_state.is_none());
+        assert!(w.players[&id].view.ground_state.is_none());
         rx
     };
     let mut a = login(&mut w, 1, 11);
-    w.items[0].position = w.players[&1].body.position;
+    w.items[0].position = w.players[&1].character.body.position;
     let pickup = w.items[0].id;
     w.tick();
     assert!(matches!(
@@ -254,7 +255,7 @@ fn same_tick_pickup_delta_and_new_baseline_keep_tracking_and_inventory_private()
     let first = received(&mut a);
     assert_eq!(first.ground, GroundUpdate::Paged { total });
     let mut b = login(&mut w, 2, 22);
-    let bag = w.players[&2].inventory.clone();
+    let bag = w.players[&2].character.inventory.clone();
     w.tracking_request(
         1,
         PageRequest {
@@ -280,7 +281,7 @@ fn same_tick_pickup_delta_and_new_baseline_keep_tracking_and_inventory_private()
     let ServerMessage::GroundPage(page) = wire(b.try_recv().unwrap()) else {
         panic!("missing late baseline")
     };
-    page.validate_for(w.players[&2].ground_state.unwrap(), 0, w.registry)
+    page.validate_for(w.players[&2].view.ground_state.unwrap(), 0, w.registry)
         .unwrap();
     assert_eq!(page.rows(), w.items);
     let other = received(&mut b);
@@ -310,7 +311,7 @@ fn same_tick_pickup_delta_and_new_baseline_keep_tracking_and_inventory_private()
     let ServerMessage::GroundPage(page) = again.try_recv().unwrap() else {
         panic!("relogin needs baseline")
     };
-    page.validate_for(w.players[&3].ground_state.unwrap(), 0, w.registry)
+    page.validate_for(w.players[&3].view.ground_state.unwrap(), 0, w.registry)
         .unwrap();
     let fresh = received(&mut again);
     let tracking = fresh.frontier.private.unwrap();
@@ -341,14 +342,14 @@ fn max_sync_batch_reserves_exactly_twenty_seven_live_slots() {
         w.advance_calendar().unwrap();
     }
     let actors = w.player_actors();
-    let sender = w.players[&1].tx.clone();
+    let sender = w.players[&1].connection.tx.clone();
     for seq in 0..38 {
         sender.try_send(ServerMessage::Pong { seq }).unwrap();
     }
     assert_eq!(sender.capacity(), 26);
     assert!(w.queue_frame(1, &actors, true).is_err());
     assert_eq!(sender.capacity(), 26);
-    assert!(w.players[&1].ground_state.is_none());
+    assert!(w.players[&1].view.ground_state.is_none());
     assert_eq!(peer.try_recv().unwrap(), ServerMessage::Pong { seq: 0 });
     w.queue_frame(1, &actors, true).unwrap();
     assert_eq!(sender.capacity(), 0);
@@ -356,7 +357,7 @@ fn max_sync_batch_reserves_exactly_twenty_seven_live_slots() {
         assert_eq!(peer.try_recv().unwrap(), ServerMessage::Pong { seq });
     }
     assert_eq!(peer.try_recv().unwrap(), w.clock_sync());
-    let state = w.players[&1].ground_state.unwrap();
+    let state = w.players[&1].view.ground_state.unwrap();
     assert_eq!(state.total, MAX_ITEMS);
     for (i, expected) in w.items.chunks(PAGE_SIZE).enumerate() {
         let ServerMessage::GroundPage(page) = peer.try_recv().unwrap() else {

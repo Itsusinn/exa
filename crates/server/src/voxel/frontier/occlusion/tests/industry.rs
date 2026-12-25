@@ -25,11 +25,11 @@ fn hold(w: &mut VoxelWorld, item: &str, quantity: u32) {
         quantity,
         instance: None,
     });
-    w.players.get_mut(&1).unwrap().inventory = bag;
+    w.players.get_mut(&1).unwrap().character.inventory = bag;
 }
 
 fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
-    let [x, y, z] = w.players[&1].body.position;
+    let [x, y, z] = w.players[&1].character.body.position;
     let dx = point[0] - x;
     let dz = point[2] - z;
     (
@@ -40,7 +40,7 @@ fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
 
 fn sight(w: &VoxelWorld, id: u64, point: [f32; 3]) -> (f32, f32) {
     let (yaw, pitch) = aim(w, point);
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     let hit = equipment::target(&w.terrain, feet, yaw, pitch).unwrap();
     assert_eq!(hit.equipment, Some(id));
     (yaw, pitch)
@@ -50,8 +50,12 @@ fn sight(w: &VoxelWorld, id: u64, point: [f32; 3]) -> (f32, f32) {
 // feedback, request watermarks and command-specific rate limits may change.
 fn no_commit(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     let p = &w.players[&1];
-    let bag = p.inventory.clone();
-    let activity = (p.edit_after, p.pending_sounds(), p.recovery.fatigue());
+    let bag = p.character.inventory.clone();
+    let activity = (
+        p.actions.edit_after,
+        p.pending_sounds(),
+        p.character.recovery.fatigue(),
+    );
     let devices = w.terrain.equipment.clone();
     let counters = (
         w.industry_revision,
@@ -62,9 +66,13 @@ fn no_commit(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     let ledger = w.industry_ledger.clone();
     action(w);
     let p = &w.players[&1];
-    assert_eq!(p.inventory, bag);
+    assert_eq!(p.character.inventory, bag);
     assert_eq!(
-        (p.edit_after, p.pending_sounds(), p.recovery.fatigue()),
+        (
+            p.actions.edit_after,
+            p.pending_sounds(),
+            p.character.recovery.fatigue()
+        ),
         activity
     );
     assert_eq!(w.terrain.equipment, devices);
@@ -83,7 +91,7 @@ fn no_commit(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
 fn deny(w: &mut VoxelWorld, command: EquipmentCommand, reason: &str) {
     no_commit(w, |w| w.equipment_command(1, command));
     assert!(
-        w.players[&1].container_error == reason,
+        w.players[&1].actions.container_error == reason,
         "Wrong obstruction response"
     );
 }
@@ -92,9 +100,13 @@ fn accept(w: &mut VoxelWorld, command: EquipmentCommand) {
     let before = w.industry_revision;
     w.equipment_command(1, command);
     let p = &w.players[&1];
-    assert!(p.container_error.is_empty(), "{}", p.container_error);
+    assert!(
+        p.actions.container_error.is_empty(),
+        "{}",
+        p.actions.container_error
+    );
     assert_eq!(w.industry_revision, before + 1);
-    assert_eq!(p.edit_after, w.tick + 6);
+    assert_eq!(p.actions.edit_after, w.tick + 6);
 }
 
 // Its centre is in the neighbouring column. Even at 45 degrees the
@@ -157,7 +169,10 @@ fn building_and_removal_across_negative_seam_only_debit_on_visible_surface() {
     assert_eq!(w.terrain.equipment[&1].origin, [-1, 15, -4]);
     assert_eq!(w.terrain.equipment[&1].revision, 1);
     assert_eq!(
-        w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+        w.players[&1].character.inventory.slots[0]
+            .as_ref()
+            .unwrap()
+            .quantity,
         1
     );
     let (yaw, pitch) = sight(&w, 1, [-0.5, 15.5, -3.5]);
@@ -178,7 +193,7 @@ fn building_and_removal_across_negative_seam_only_debit_on_visible_surface() {
     accept(&mut w, remove);
     assert!(w.terrain.equipment.is_empty());
     assert_eq!(w.next_equipment_id, 2);
-    let bag = &w.players[&1].inventory;
+    let bag = &w.players[&1].character.inventory;
     assert_eq!(bag.revision, 2);
     assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 2);
     deny(&mut w, place(0), "操作过快，请稍后重试。");

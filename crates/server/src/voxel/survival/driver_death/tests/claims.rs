@@ -153,33 +153,33 @@ fn current_successor_and_needs_override_old_offline_copy() {
     let id = car(&mut w, PARK, 0.);
     board(&mut w, id, 1);
     let p = w.players.get_mut(&1).unwrap();
-    assert_eq!(p.life.generation, 2);
+    assert_eq!(p.character.life.generation, 2);
     assert_eq!(w.survival.lives[&A].generation, 1);
     // Fast-forward this body's needs alone to its first dehydration hit.
     for _ in 0..91_799 {
-        assert_eq!(p.needs.tick(true), 0);
+        assert_eq!(p.character.needs.tick(true), 0);
     }
-    assert_eq!(p.needs.tick(true), 2);
-    let needs = p.needs;
-    p.hp = 2;
+    assert_eq!(p.character.needs.tick(true), 2);
+    let needs = p.character.needs;
+    p.character.hp = 2;
     p.hurt(needs.damage_source());
-    assert_eq!(p.death_cause, Some(DeathCause::Dehydration));
+    assert_eq!(p.character.death_cause, Some(DeathCause::Dehydration));
     w.end_life(1);
     assert!(w.awaiting_successor(1));
     assert!(w.frontier.fleet.driven_by(1).is_none());
     w.unregister_player(1);
     assert_eq!(w.survival.last_id, 2);
     assert_eq!(w.survival.lives[&A].generation, 2);
-    assert_eq!(w.survival.bodies[&A], needs);
+    assert_eq!(w.survival.bodies[&A].restore().0, needs);
     let dir = scratch();
     let mut reopened = save_reopen(&w, &dir.path().join("current.bin"));
     let _new = login(&mut reopened, 8, A);
     assert!(reopened.awaiting_successor(8));
-    assert_eq!(reopened.players[&8].needs, needs);
+    assert_eq!(reopened.players[&8].character.needs, needs);
     assert_eq!(
-        reopened.players[&8].death_cause,
+        reopened.players[&8].character.death_cause,
         Some(DeathCause::Dehydration)
     );
     reopened.new_character(8, 2);
-    assert_eq!(reopened.players[&8].life.generation, 3);
+    assert_eq!(reopened.players[&8].character.life.generation, 3);
 }

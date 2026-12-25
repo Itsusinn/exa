@@ -21,7 +21,7 @@ fn login(w: &mut VoxelWorld, id: u32) -> Peer {
 }
 
 fn put(w: &mut VoxelWorld, id: u32, position: [f32; 3]) {
-    w.players.get_mut(&id).unwrap().body = Body {
+    w.players.get_mut(&id).unwrap().character.body = Body {
         position,
         grounded: true,
         ..Default::default()
@@ -102,7 +102,7 @@ fn compare(
     observer_first: bool,
 ) -> [FrontierSnapshot; 2] {
     let before = (w.tick, w.clock, w.survival_dirty);
-    let bags = [1, 2].map(|id| w.players[&id].inventory.clone());
+    let bags = [1, 2].map(|id| w.players[&id].character.inventory.clone());
     let (first, second) = if observer_first {
         let second = roundtrip(w, 2, b);
         (roundtrip(w, 1, a), second)
@@ -122,6 +122,9 @@ fn compare(
     }
     assert_eq!(w.frontier_snapshot().unwrap(), settled);
     assert_eq!((w.tick, w.clock, w.survival_dirty), before);
-    assert_eq!([1, 2].map(|id| w.players[&id].inventory.clone()), bags);
+    assert_eq!(
+        [1, 2].map(|id| w.players[&id].character.inventory.clone()),
+        bags
+    );
     [first, second]
 }

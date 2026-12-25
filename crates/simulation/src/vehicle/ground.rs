@@ -1,7 +1,10 @@
 //! R3 treads have half-cell boundaries in both horizontal axes. Visit
 //! every intersected patch, including arbitrarily thin edge overlaps.
 use super::{Blocked, CollisionBox, Neighborhood};
-use exa_protocol::{block_parts, road_step, valid_block, AIR, CHEST, GRAVEL, PLANK, WATER};
+use exa_model::{
+    block::{valid_block, AIR, CHEST, GRAVEL, PLANK, WATER},
+    furniture::{block_parts, road_step},
+};
 
 #[derive(Clone, Copy)]
 struct Surface {

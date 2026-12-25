@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "gpu")]
+use exa_native_client::Frame;
 
 #[cfg(feature = "gpu")]
 mod hardware;
@@ -21,7 +23,7 @@ fn publication_filters_local_and_invalidates_on_connection_change() {
             yaw: 0.,
         });
     }
-    actors.update(&world.frame(), [0.; 3], 0.1);
+    actors.update(&world.frame().render(), [0.; 3], 0.1);
     assert_eq!(
         actors.counts(),
         Counts {
@@ -34,22 +36,24 @@ fn publication_filters_local_and_invalidates_on_connection_change() {
         &Frame {
             frontier_source: Some(13),
             ..world.frame()
-        },
+        }
+        .render(),
         [0.; 3],
         0.1,
     );
     assert!(!actors.published());
     assert_eq!(actors.counts().total(), 0);
-    actors.update(&world.frame(), [0.; 3], 0.1);
+    actors.update(&world.frame().render(), [0.; 3], 0.1);
     world.model.actors.truncate(1);
-    actors.update(&world.frame(), [0.; 3], 0.1);
+    actors.update(&world.frame().render(), [0.; 3], 0.1);
     assert!(actors.published());
     assert_eq!(actors.counts().total(), 0);
     actors.update(
         &Frame {
             connected: false,
             ..world.frame()
-        },
+        }
+        .render(),
         [0.; 3],
         0.1,
     );

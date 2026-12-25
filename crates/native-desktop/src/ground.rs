@@ -1,6 +1,6 @@
 //! Desktop owns the publication and the device owns uploads. When skipping draws retire only invalid worlds.
 use anyhow::{ensure, Context, Result};
-use exa_native_client::{settings::Startup, Frame};
+use exa_native_client::{render::View, settings::Startup};
 use exa_native_renderer::{
     gpu::{ItemDraws, ItemUploads},
     ground::{Ground, Work},
@@ -47,7 +47,7 @@ impl GroundScene {
     }
 
     /// Run after every Controller tick including minimization, pause, disconnect and exit.
-    pub fn tick(&mut self, frame: &Frame<'_>, now: Instant) -> Work {
+    pub fn tick(&mut self, frame: &View<'_>, now: Instant) -> Work {
         self.invalidate();
         // Use global time for batches. The renderer timestamps individual arrivals on first successful handoff.
         self.seconds = self
@@ -61,7 +61,7 @@ impl GroundScene {
         let gesture = game.take_gesture();
         let feedback = game.take_feedback();
         let captured = game.capture() == exa_native_client::input::Capture::Captured;
-        let f = game.frame();
+        let f = game.render();
         self.tick(&f, now);
         if let Some(camera) = game.camera() {
             self.actors

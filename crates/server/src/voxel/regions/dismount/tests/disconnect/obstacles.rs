@@ -96,7 +96,7 @@ fn v29_disconnect_avoids_resident_and_keeps_the_pending_delivery() {
     assert_eq!(w.frontier_snapshot().unwrap().roster, before);
     let mut restored = save_reopen(&w, &path);
     let _new = login(&mut restored, 2, A);
-    assert_eq!(restored.players[&2].body.position, feet);
+    assert_eq!(restored.players[&2].character.body.position, feet);
     assert_eq!(
         restored
             .frontier
@@ -118,7 +118,7 @@ fn v29_disconnect_skips_close_walker_and_zombie_without_moving_them() {
     let _peer = login(&mut w, 2, B);
     let first = exit(&w, 1).unwrap();
     let walker = [first[0] + 0.8, first[1], first[2]];
-    w.players.get_mut(&2).unwrap().body.position = walker;
+    w.players.get_mut(&2).unwrap().character.body.position = walker;
     let untouched = profile(&w, 2);
     assert_eq!(exit(&w, 1).unwrap(), first);
     let opposite = projected(&w.snapshot_for(&path).unwrap(), A);
@@ -136,7 +136,7 @@ fn v29_disconnect_skips_close_walker_and_zombie_without_moving_them() {
     let mut restored = save_reopen(&w, &path);
     let _peer = login(&mut restored, 3, B);
     let _new = login(&mut restored, 4, A);
-    assert_eq!(restored.players[&4].body.position, third);
+    assert_eq!(restored.players[&4].character.body.position, third);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn v29_disconnect_blocked_doors_skip_water_car_and_sleeping_body_at_spawn() {
     let above = [first[0], first[1] + 1.2, first[2]];
     let safe = terrain::standing_position(&w.terrain, 0, 34).unwrap();
     w.spawn_test_npc(99, above);
-    assert!(distance(above, w.players[&1].body.position) > 32.);
+    assert!(distance(above, w.players[&1].character.body.position) > 32.);
     assert!(survivors::actor_bounds(above).overlaps(&survivors::actor_bounds(first)));
     w.spawn_sites = vec![[41.5, 7., 36.5], PARK, first, safe];
     assert!(distance(above, first) > 1.);
@@ -174,17 +174,17 @@ fn v29_disconnect_trapped_driver_retries_after_reopen_and_recovers_every_slot() 
     board(&mut w, id, 1);
     assert!(advance(&mut w, 1).state.speed_mm_s() > 0);
     let p = w.players.get_mut(&1).unwrap();
-    for slot in &mut p.inventory.slots {
+    for slot in &mut p.character.inventory.slots {
         slot.get_or_insert_with(|| InventoryEntry {
             item_id: "exa:plank".into(),
             instance: None,
             quantity: 1,
         });
     }
-    p.inventory.selected = 8;
-    p.hp = 78;
-    let life = p.life;
-    let seat = p.body.position;
+    p.character.inventory.selected = 8;
+    p.character.hp = 78;
+    let life = p.character.life;
+    let seat = p.character.body.position;
     let home = [28.5, 7., 32.5];
     for x in 0..64 {
         for z in 0..64 {
@@ -234,7 +234,7 @@ fn v29_disconnect_trapped_driver_retries_after_reopen_and_recovers_every_slot() 
     saved.pos = home.map(f64::from);
     saved.on_ground = true;
     assert_eq!(profile(&loaded, 4), saved);
-    assert_eq!(loaded.players[&4].life, life);
+    assert_eq!(loaded.players[&4].character.life, life);
     assert_eq!(loaded.frontier_snapshot().unwrap(), expected);
     loaded.unregister_player(4);
     let mut again = save_reopen(&loaded, &path);

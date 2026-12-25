@@ -53,8 +53,12 @@ fn warehouse_preserves_original_and_rejects_reuse() -> Result<()> {
         let (tx, _rx) = mpsc::channel(128);
         w.register_profile(player, *id.as_bytes(), name.into(), tx)?;
         let p = &w.players[&player];
-        ensure!(p.hp == 2 && p.body.position == FEET[i] && w.needs_view(p).damage_in == 60);
-        ensure!(p.inventory == initial.saved_players[id.as_bytes()].restore()?.1);
+        ensure!(
+            p.character.hp == 2
+                && p.character.body.position == FEET[i]
+                && w.needs_view(p).damage_in == 60
+        );
+        ensure!(p.character.inventory == initial.saved_players[id.as_bytes()].restore()?.1);
     }
     Ok(())
 }

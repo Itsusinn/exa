@@ -96,7 +96,7 @@ fn accept(w: &mut VoxelWorld, key: Identity) {
 fn first_login_rejects_conflicting_keys_without_replacing_or_registering_players() {
     let mut w = world();
     let _a = login(&mut w, 1, A);
-    let first = w.players[&1].inventory.clone();
+    let first = w.players[&1].character.inventory.clone();
     let tool = first.slots[0].as_ref().unwrap().instance.unwrap().uuid;
     let key = resident(&mut w, -2, FurnitureKind::MedicalCabinet);
     let before = w.frontier_snapshot().unwrap();
@@ -115,7 +115,7 @@ fn first_login_rejects_conflicting_keys_without_replacing_or_registering_players
             .register_profile(id, uuid, "conflict".into(), tx.clone())
             .is_err());
         assert_eq!(w.player_count(), 1);
-        assert_eq!(w.players[&1].inventory, first);
+        assert_eq!(w.players[&1].character.inventory, first);
         assert_eq!(w.frontier_snapshot().unwrap(), before);
     }
     assert!(w.register_player(1, tx.clone()).is_err());
@@ -131,7 +131,7 @@ fn first_login_rejects_conflicting_keys_without_replacing_or_registering_players
     assert_eq!(w.player_count(), 1);
     w.survival.lives.get_mut(&A).unwrap().generation = 1;
     let _again = login(&mut w, 3, A);
-    assert_eq!(w.players[&3].inventory, first);
+    assert_eq!(w.players[&3].character.inventory, first);
     assert_eq!(w.frontier_snapshot().unwrap().roster.scores.len(), 2);
 }
 
@@ -143,26 +143,26 @@ fn rejected_retirement_and_succession_do_not_move_items_or_publish_lives() {
     accept(&mut w, key);
     let before = w.frontier_snapshot().unwrap();
     let p = w.players.get_mut(&1).unwrap();
-    let bag = p.inventory.clone();
+    let bag = p.character.inventory.clone();
     p.hurt(injury::Damage::OutOfWorld);
-    p.life.generation = 2;
+    p.character.life.generation = 2;
     w.end_life(1);
-    assert_eq!(w.players[&1].inventory, bag);
+    assert_eq!(w.players[&1].character.inventory, bag);
     assert!(!w.awaiting_successor(1));
     assert!(!w.take_survival_dirty());
-    w.players.get_mut(&1).unwrap().life.generation = 1;
+    w.players.get_mut(&1).unwrap().character.life.generation = 1;
     assert_eq!(w.frontier_snapshot().unwrap(), before);
     w.end_life(1);
     assert!(w.take_survival_dirty());
     let dead = w.frontier_snapshot().unwrap();
     // Force a mismatch past the outer generation gate. Roster must reject
     // skipping a generation inside the starter allocator's commit.
-    w.players.get_mut(&1).unwrap().life.generation = 2;
+    w.players.get_mut(&1).unwrap().character.life.generation = 2;
     w.new_character(1, 2);
     assert!(w.awaiting_successor(1));
-    assert!(w.players[&1].inventory.is_empty());
+    assert!(w.players[&1].character.inventory.is_empty());
     assert!(!w.take_survival_dirty());
-    w.players.get_mut(&1).unwrap().life.generation = 1;
+    w.players.get_mut(&1).unwrap().character.life.generation = 1;
     assert_eq!(w.frontier_snapshot().unwrap(), dead);
 }
 
@@ -217,7 +217,7 @@ fn offline_deadline_pause_death_and_successor_settle_each_claim_once() {
         .hurt(injury::Damage::OutOfWorld);
     w.tick();
     assert!(w.awaiting_successor(3));
-    assert!(w.players[&3].inventory.is_empty());
+    assert!(w.players[&3].character.inventory.is_empty());
     let dead = w.frontier_snapshot().unwrap();
     let score = dead.roster.scores[0];
     assert_eq!(
@@ -252,9 +252,9 @@ fn offline_deadline_pause_death_and_successor_settle_each_claim_once() {
         (2, 0, 0)
     );
     assert_eq!(next.roster.residents, dead.roster.residents);
-    let bag = w.players[&4].inventory.clone();
+    let bag = w.players[&4].character.inventory.clone();
     w.new_character(4, 1);
-    assert_eq!(w.players[&4].inventory, bag);
+    assert_eq!(w.players[&4].character.inventory, bag);
     assert_eq!(w.frontier_snapshot().unwrap(), next);
     assert!(w
         .frontier
@@ -310,7 +310,7 @@ fn v28_reopen_seeds_complete_lives_without_backfill_or_disk_changes() {
     let _dead = login(&mut loaded, 3, B);
     assert!(loaded.awaiting_successor(3));
     let _alive = login(&mut loaded, 4, A);
-    assert_eq!(loaded.players[&4].life.generation, 2);
+    assert_eq!(loaded.players[&4].character.life.generation, 2);
     assert_eq!(loaded.frontier_snapshot().unwrap(), expected);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     drop(loaded);
@@ -447,7 +447,10 @@ fn mismatched_reconnect(dead: bool) {
     let _again = login(&mut w, 3, A);
     assert_eq!(w.awaiting_successor(3), dead);
     w.new_character(3, 1);
-    assert_eq!(w.players[&3].life.generation, if dead { 2 } else { 1 });
+    assert_eq!(
+        w.players[&3].character.life.generation,
+        if dead { 2 } else { 1 }
+    );
     assert!(w.frontier_snapshot().is_ok());
 }
 

@@ -46,8 +46,9 @@ R6 在随身制作中加入[生存供电与双罐净水](README.md#生存供电�
 | [native-client](crates/native-client/src/host.rs) | Controller 协调启动、焦点和虚拟输入，Host 持有会话并调度固定步、插值和场景切换。 |
 | [native-ui](crates/native-ui/src/lib.rs)、[native-renderer](crates/native-renderer/src/lib.rs) | 分别生成 egui 界面与 wgpu 场景，主线程管理 GPU 资源。 |
 | [client-core](crates/client-core/)、[client](crates/client/) | 前者负责状态、预测和重放，后者负责会话、Quinn/QUIC、输入提交、插值和 CPU 网格。网络与磁盘工作在后台执行。 |
-| [simulation](crates/simulation/)、[protocol](crates/protocol/) | 共享 Rapier 运动、体素与实体碰撞、射线、铺管、接罐与水源判定，以及随身制作、装料和领取的预检与结算。协议定义消息并在网络边界转换设备记录。 |
-| [model](crates/model/)、[process](crates/process/) | 前者定义时钟、物品、配方、职业技能、设备事实、几何与设计，后者计算物性、工业过程、蒸馏设计、电网连通和功耗。求解器只读输入快照。 |
+| [simulation](crates/simulation/) | 共享 Rapier 运动、体素与实体碰撞、射线、铺管、接罐与水源判定，以及随身制作、装料和领取的预检与结算。只从模型层取得工作区领域数据。 |
+| [protocol](crates/protocol/) | 定义消息和版本，负责序列化适配、设备记录转换与领域类型的兼容导出。 |
+| [model](crates/model/)、[process](crates/process/) | 前者定义时钟、玩家输入与身体状态、背包与物品、网格边界、车辆动作、配方、职业技能、设备事实、几何与设计，后者计算物性、工业过程、蒸馏设计、电网连通和功耗。求解器只读输入快照。 |
 | [codec](crates/codec/) | 纯 Rust 二进制编解码。Vest 组合器处理公共归档头和双方共用的网络帧。网络适配器负责流读写，服务端管理文件和映射生命周期。 |
 | [server](crates/server/) | `serve_world` 独占权威世界，处理命令、hecs 实体、战斗、制作计时与提交、生成、同步、工业调度、供电与库存记账和保存。单人通过回环 QUIC 使用同一服务端逻辑。 |
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
@@ -58,11 +59,18 @@ R6 在随身制作中加入[生存供电与双罐净水](README.md#生存供电�
 
 [依赖规则](scripts/layers.json)逐包列出层级和允许的直接依赖。[检查器](scripts/check_layers.rs)从 stable Cargo 取得所有特性、所有平台的声明及解析图，区分普通、可选、构建和开发依赖。仅测试使用的边不进入生产树。缺失分层、失效许可和越层均失败，[CI](.github/workflows/verus.yml) 还与合并基线比较已有包的权限。运行 `just layers` 可单独检查，规则说明见[依赖检查](AGENTS.md#依赖检查)。
 
+**P1-1 共享模拟**　`exa-simulation` 的工作区生产依赖只有 `exa-model`。协议 37 沿用原字段与次序，世界 v29 存档布局不变。车辆请求的玩家、世代与请求序号留在[协议层](crates/protocol/src/vehicle.rs)，预览与权威服共用[车辆动作与视角](crates/model/src/vehicle/interaction.rs)，服务端继续核验身份、世代、重放和提交条件。[兼容测试](crates/protocol/tests/shared_layout.rs)对照迁移前的 MessagePack 字节和旧背包物品键。分层复核执行 `just layers --base HEAD` 和 `cargo tree --locked -p exa-simulation -e normal`。
+
 客户端状态、远程会话、原生控制器、UI 和渲染器的生产依赖树都不能到达权威服或单人适配层。桌面通过 [Controller::open_with_launcher](crates/native-client/src/controller/startup.rs) 注入启动函数，离线漫游直接加载演示数据。单人和多人使用同一 [QUIC 客户端](crates/client/src/network_client.rs)和权威模拟。单人取消启动后忽略迟到的 Ready，保存完成后才允许开启下个世界。电网提示和排罐预览使用 [process](crates/process/src/lib.rs) 的纯计算，实际库存和能量仍由权威服提交。
 
 ### 运行与存档
 
 - **输入与同步**　Rust 以 30 Hz 模拟，未知空间和世界边界阻挡移动。输入进入有界队列后才预测。`World3d.seq` 确认该玩家最后执行的输入，客户端应用权威快照后重放未确认输入。纠正、复活和切换会话时重置插值。QUIC 验证 TLS 证书并拒绝协议版本不匹配的客户端。
+- **P1-2 消息交付**　[权威服](crates/server/src/voxel/delivery.rs)按连接维护 64 槽实时队列和 2 槽远景队列。[连接任务](crates/server/src/network/mod.rs)先写登录消息，再由唯一写入方优先发送实时消息。铺管、装配检查、蒸馏和 Pong 与已订阅地形变更、设备状态一样，入队失败即终止该连接。独立终止信号可打断卡在 QUIC 流量控制上的写入，登出仍清理设计任务并请求保存。已提交的铺管保留扣料与设备，重连读取权威状态，不自动重试。
+- **批次与限流**　[实时快照](crates/server/src/voxel/live.rs)一次预留当步可选的时钟、全部地面物品分页与对应 `World3d`，整批入队后才推进地面物品基线。容量不足时不发送前缀，完成同一轮广播后移除失败玩家。[近区](crates/server/src/voxel/streaming.rs)加载整列先预留 8 槽，未发的加载和卸载按最新位置重算。[远景](crates/server/src/voxel/distant.rs)拥堵时暂停预览，未入队的视图与瓦片不推进代次或修订。整批预留只保证入队，客户端仍须完整校验后才发布。
+- **P1-3 玩家生命周期**　[Player](crates/server/src/voxel/player.rs) 按五种职责组织在线状态。`Profile` 保存 UUID、名字及领取和采果冷却，`Character` 保存本代生命、身体、背包与成长。`Connection` 持有输入序号、发送通道、地形额度及按连接去重的工业请求，`Actions` 管理当前生命的操作和私人面板，`Subscriptions` 记录已入队的近区、远景、设备与地面物品基线。[登录恢复](crates/server/src/voxel/persistence.rs)只读取持久事实，确认角色绑定或发放起始工具后才发布连接。[食水存档](crates/server/src/voxel/needs.rs)按原顺序合并本代消耗与 UUID 冷却，协议 37、世界 v29 字节布局不变。
+- **生命与连接边界**　[输入队列](crates/server/src/voxel/inputs.rs)在死亡时丢弃未执行输入，保留接收序号和最后执行序号。沙盒没有可用出生点时继续等待，复活保留背包。生存先处理驾驶员和名册事务，再由[既有验证内核](crates/server/src/voxel/ownership/life.rs)结算遗物或提交继任。同一连接沿用观察基线，重连重建订阅和请求状态。[跨生命回归](crates/server/src/voxel/player/tests.rs)覆盖堵塞出生点、过期请求、分页增量和远景重订阅，[死亡重连回归](crates/server/src/voxel/personal/tests/lifecycle.rs)覆盖私人选择、回执、旧输入与新一代工具。这些跨模块行为由原生测试覆盖。
+- **P1-3 Linux 验收**　`just check`、`just layers --base HEAD`、`just scripts-test` 和 `just test-multiplayer` 通过。首次 `just test` 中，工业热控用例两次领取只隔 13 步，触发 15 步限速后超时。保留原限速与断言，改用 `RUST_TEST_THREADS=4 just test` 重跑，2301 项通过、173 项忽略。Verus 和 Vest 分别复核 167 项和 119 项证明。
 - **世界与时间**　已有存档决定模式。生存模式禁用 `/tp`、`/fly` 和 `/industry`，沙盒死亡自动复活并保留背包。第 1 天 08:00 起每 30 个模拟步推进一秒。无人时暂停日历、NPC 和工业，继续网络与保存，离线不补算。V7 客户端从同步日历推导昼夜和天气，不修改时间尺度。
 - **饥渴与补给**　[服务端](crates/server/src/voxel/needs.rs)每步只结算在线存活的生存角色。两项均为 0–10000 的整数，每步静止累计 4、实际位移超过 1 毫米累计 5，每 75 单位扣 1 饱食，每 45 单位扣 1 水分。耗尽任一项后第 1800 步首次扣 2 HP，随后每 150 步扣一次。饥渴及濒危计时独立于角色世代比较，快照只向本人同步。领取和采集按世界时钟限制 UUID 与采集区域，断线期间不补算身体消耗。见[玩家操作](README.md#生存食水)。
 - **疲劳与短休**　[服务端](crates/server/src/voxel/recovery.rs)以 1/36 点为最小单位，疲劳上限 10000 点。每步静止加 1 单位，实际位移超过 1 毫米加 4 单位。起跳、成功挖掘和命中分别另加 2、3、5 点。达到 6000、9000 点后近战间隔由 12 步增加到 18、24 步，运动预测不变。按 Z 在原地短休最多 5400 步，每步减 2 点。未流血、饱食水分均高于 6000、体温至少 35°C 时，每累计 150 个有效恢复步回 1 HP（不超过 100），每个伤处减 4 点损伤。满血仍能恢复局部损伤。寒冷或头躯干损伤时每两步累计一次，两者同时存在时每三步累计一次。当步受击先打断，休息保留实体碰撞与敌人目标。动作随断线结束，身体余量按角色保存。见[操作与打断条件](README.md#疲劳与短休)。

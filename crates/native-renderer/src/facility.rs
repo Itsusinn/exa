@@ -2,9 +2,14 @@
 //! Index devices by ID. Replace temporary outlines independently and exclude previews from connectivity.
 use crate::machinery::Shape;
 use anyhow::Result;
-use exa_client::{presentation::wiring, session::Model};
-use exa_native_client::{industry, input::Capture, Controller, Flow, Frame};
-use exa_protocol::{CharacterLife, Equipment, EquipmentKind as Kind, CHUNK_EDGE};
+use exa_client::presentation::{wiring, EquipmentView};
+use exa_native_client::{
+    industry,
+    input::Capture,
+    render::{Source, View},
+    Controller,
+};
+use exa_protocol::{Equipment, EquipmentKind as Kind, CHUNK_EDGE};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,40 +23,6 @@ mod tests;
 pub use overlay::{Ghost, Overlay, Segment, Trail};
 
 type Cell = [i32; 3];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Source {
-    generation: u64,
-    connection: Option<u64>,
-    player: u32,
-    life: Option<CharacterLife>,
-}
-
-impl Source {
-    fn read(f: &Frame<'_>) -> Option<Self> {
-        let m = f.world;
-        if f.flow != Flow::World || !m.ready || m.player_id == 0 {
-            return None;
-        }
-        match (f.demo, f.connected, f.frontier_source, m.online()) {
-            (true, false, None, None) => {}
-            (false, true, Some(id), Some(s))
-                if !s.failed()
-                    && s.source().connection == id
-                    && s.source().player_id == m.player_id =>
-            {
-                s.ground_changed_at()?;
-            }
-            _ => return None,
-        }
-        Some(Self {
-            generation: f.generation,
-            connection: f.frontier_source,
-            player: m.player_id,
-            life: m.survival.as_ref().map(|s| s.life),
-        })
-    }
-}
 
 /// Cable contact faces and pump meter clearance. With V5 off the renderer ignores meters and clearance.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -179,7 +150,7 @@ impl Facility {
             Capture::Captured => game.industry(),
             _ => None,
         };
-        self.sync(&game.frame(), build)
+        self.sync(&game.render(), build)
     }
 
     fn clear(&mut self) {
@@ -192,9 +163,9 @@ impl Facility {
         };
     }
 
-    fn sync(&mut self, frame: &Frame<'_>, build: Option<industry::Build<'_>>) -> Result<Work> {
+    fn sync(&mut self, frame: &View<'_>, build: Option<industry::Build<'_>>) -> Result<Work> {
         let mut work = Work::default();
-        let source = Source::read(frame);
+        let source = frame.facility.as_ref().map(|v| v.source);
         let reset = self.source != source;
         if reset {
             work.removed = self.devices.len();
@@ -202,15 +173,11 @@ impl Facility {
             self.clear();
             self.source = source;
         }
-        if source.is_none() {
+        let Some(facility) = &frame.facility else {
             return Ok(work);
-        }
-        let m = frame.world;
-        let stamp = (
-            m.equipment_revision,
-            m.equipment_geometry_revision,
-            m.revision,
-        );
+        };
+        let m = facility.equipment;
+        let stamp = (facility.records, facility.geometry, facility.terrain);
         let result = (|| {
             if reset || stamp != self.observed {
                 let layout = reset || stamp.1 != self.observed.1 || stamp.2 != self.observed.2;
@@ -232,34 +199,27 @@ impl Facility {
 }
 
 // Keep a cross-boundary device if its bounds intersect any published section.
-fn resident(m: &Model, d: &Equipment) -> bool {
+fn resident(m: EquipmentView<'_>, d: &Equipment) -> bool {
     let size = d.size();
     let first = d.origin.map(|v| v.div_euclid(CHUNK_EDGE));
     let last: Cell = std::array::from_fn(|i| (d.origin[i] + size[i] - 1).div_euclid(CHUNK_EDGE));
     (first[0]..=last[0]).any(|x| {
-        (first[1]..=last[1]).any(|y| {
-            (first[2]..=last[2]).any(|z| {
-                m.terrain
-                    .blocks
-                    .contains_key(&[x, y, z].map(|v| v * CHUNK_EDGE))
-            })
-        })
+        (first[1]..=last[1])
+            .any(|y| (first[2]..=last[2]).any(|z| m.has_section([x, y, z].map(|v| v * CHUNK_EDGE))))
     })
 }
 
-fn contacts(m: &Model, d: &Equipment, preview: bool) -> u8 {
+fn contacts(m: EquipmentView<'_>, d: &Equipment, preview: bool) -> u8 {
     wiring::faces(d.origin, d.kind, preview, |p| {
-        m.terrain
-            .equipment
-            .at_cell(p)
+        m.at_cell(p)
             .find(|other| other.origin == p && resident(m, other))
             .map(|other| other.kind)
     })
 }
 
 impl Facility {
-    fn refresh(&mut self, m: &Model, layout: bool, work: &mut Work) -> Result<()> {
-        let rows = &m.terrain.equipment;
+    fn refresh(&mut self, m: EquipmentView<'_>, layout: bool, work: &mut Work) -> Result<()> {
+        let rows = m.rows();
         let mut patches = Vec::new();
         if layout {
             self.devices.retain(|&id, _| {

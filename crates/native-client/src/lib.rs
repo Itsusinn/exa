@@ -4,6 +4,7 @@ pub mod controller;
 pub mod frontier;
 mod host;
 pub mod input;
+pub mod render;
 pub mod settings;
 pub mod terrain;
 pub mod weather;

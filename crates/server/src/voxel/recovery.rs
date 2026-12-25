@@ -61,11 +61,11 @@ pub(super) struct Rest {
 
 impl Player {
     pub(super) fn start_rest(&mut self, action_id: u64) -> Result<String> {
-        anyhow::ensure!(self.craft_action.is_none(), "制作期间不能短休。");
-        anyhow::ensure!(self.dressing.is_none(), "请先结束包扎。");
-        anyhow::ensure!(self.rest.is_none(), "正在短休。");
-        anyhow::ensure!(self.body.grounded, "请落地后再短休。");
-        self.rest = Some(Rest {
+        anyhow::ensure!(self.actions.craft_action.is_none(), "制作期间不能短休。");
+        anyhow::ensure!(self.actions.dressing.is_none(), "请先结束包扎。");
+        anyhow::ensure!(self.actions.rest.is_none(), "正在短休。");
+        anyhow::ensure!(self.character.body.grounded, "请落地后再短休。");
+        self.actions.rest = Some(Rest {
             action_id,
             remaining: REST_TICKS,
         });
@@ -74,25 +74,26 @@ impl Player {
 
     pub(super) fn cancel_rest(&mut self, action_id: u64) -> Result<String> {
         anyhow::ensure!(
-            self.rest.is_some_and(|r| r.action_id == action_id),
+            self.actions.rest.is_some_and(|r| r.action_id == action_id),
             "该次短休已结束。"
         );
-        self.rest = None;
+        self.actions.rest = None;
         Ok("已结束短休。".into())
     }
 
     pub(super) fn rest_view(&self) -> Option<RestView> {
-        self.rest.map(|r| RestView {
+        self.actions.rest.map(|r| RestView {
             action_id: r.action_id,
             remaining_seconds: r.remaining.div_ceil(SECOND),
-            healing_blocked: self.injuries.bleeding()
-                || !self.needs.nourished()
-                || self.thermal.numb(),
+            healing_blocked: self.character.injuries.bleeding()
+                || !self.character.needs.nourished()
+                || self.character.thermal.numb(),
             heal_in: self
+                .character
                 .thermal
                 .heal_wait(
-                    HEAL_TICKS - self.recovery.heal_ticks,
-                    self.injuries.impaired(),
+                    HEAL_TICKS - self.character.recovery.heal_ticks,
+                    self.character.injuries.impaired(),
                 )
                 .div_ceil(SECOND),
         })
@@ -101,13 +102,13 @@ impl Player {
     pub(super) fn exert(&mut self, input: PlayerInput, moved: bool, jumped: bool) {
         // Blocked movement and missed attacks interrupt but incur no extra cost.
         if moved
-            || !self.body.grounded
+            || !self.character.body.grounded
             || input.forward != 0.0
             || input.strafe != 0.0
             || input.jump
             || input.attack
         {
-            self.rest = None;
+            self.actions.rest = None;
             self.interrupt_crafting("移动、离地或攻击打断制作。");
             self.interrupt_dressing(if input.attack {
                 "攻击打断包扎。"
@@ -115,33 +116,38 @@ impl Player {
                 "移动打断包扎。"
             });
         }
-        if self.rest.is_none() {
-            self.recovery.add(if moved { 4 } else { 1 });
+        if self.actions.rest.is_none() {
+            self.character.recovery.add(if moved { 4 } else { 1 });
             if jumped {
-                self.recovery.add(2 * SCALE);
+                self.character.recovery.add(2 * SCALE);
             }
         }
     }
 
     // Run once after all damage and death settlement, before publishing snapshots.
     pub(super) fn recover(&mut self) {
-        let Some(rest) = &mut self.rest else { return };
-        self.recovery.units = self.recovery.units.saturating_sub(2 * SCALE);
-        if (self.hp < 100 || self.injuries.wounds.iter().any(|w| w.damage > 0))
-            && !self.injuries.bleeding()
-            && self.needs.nourished()
-            && self.thermal.can_heal(self.injuries.impaired())
+        let Some(rest) = &mut self.actions.rest else {
+            return;
+        };
+        self.character.recovery.units = self.character.recovery.units.saturating_sub(2 * SCALE);
+        if (self.character.hp < 100 || self.character.injuries.wounds.iter().any(|w| w.damage > 0))
+            && !self.character.injuries.bleeding()
+            && self.character.needs.nourished()
+            && self
+                .character
+                .thermal
+                .can_heal(self.character.injuries.impaired())
         {
-            self.recovery.heal_ticks += 1;
-            if self.recovery.heal_ticks == HEAL_TICKS {
-                self.recovery.heal_ticks = 0;
-                self.hp = (self.hp + 1).min(100);
-                self.injuries.heal();
+            self.character.recovery.heal_ticks += 1;
+            if self.character.recovery.heal_ticks == HEAL_TICKS {
+                self.character.recovery.heal_ticks = 0;
+                self.character.hp = (self.character.hp + 1).min(100);
+                self.character.injuries.heal();
             }
         }
         rest.remaining -= 1;
         if rest.remaining == 0 {
-            self.rest = None;
+            self.actions.rest = None;
         }
     }
 }
@@ -163,36 +169,45 @@ mod tests {
     fn exploration_thresholds_rest_duration_and_no_overheal() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        let mut idle = p.recovery;
+        let mut idle = p.character.recovery;
         let minute = 60 * TICKS_PER_SECOND;
         for _ in 1..30 * minute {
             p.exert(PlayerInput::default(), true, false);
             idle.add(1);
         }
-        assert_eq!(p.recovery.melee_ticks(), 12);
+        assert_eq!(p.character.recovery.melee_ticks(), 12);
         p.exert(PlayerInput::default(), true, false);
-        assert_eq!((p.recovery.fatigue(), p.recovery.melee_ticks()), (6000, 18));
-        assert_eq!(idle.fatigue(), 1499);
-        p.recovery.add(MAX);
         assert_eq!(
-            (p.recovery.fatigue(), p.recovery.melee_ticks()),
+            (
+                p.character.recovery.fatigue(),
+                p.character.recovery.melee_ticks()
+            ),
+            (6000, 18)
+        );
+        assert_eq!(idle.fatigue(), 1499);
+        p.character.recovery.add(MAX);
+        assert_eq!(
+            (
+                p.character.recovery.fatigue(),
+                p.character.recovery.melee_ticks()
+            ),
             (10000, 24)
         );
-        p.hp = 99;
+        p.character.hp = 99;
         p.start_rest(1).unwrap();
         for step in 1..=REST_TICKS {
             p.exert(PlayerInput::default(), false, false);
             p.recover();
             if step == 30 * SECOND {
-                assert_eq!(p.recovery.fatigue(), 8200);
+                assert_eq!(p.character.recovery.fatigue(), 8200);
             }
             if step == 60 * SECOND {
-                assert_eq!(p.recovery.fatigue(), 6400);
+                assert_eq!(p.character.recovery.fatigue(), 6400);
             }
-            assert_eq!(p.hp, if step < HEAL_TICKS { 99 } else { 100 });
-            assert_eq!(p.rest.is_some(), step < REST_TICKS);
+            assert_eq!(p.character.hp, if step < HEAL_TICKS { 99 } else { 100 });
+            assert_eq!(p.actions.rest.is_some(), step < REST_TICKS);
         }
-        assert_eq!(p.recovery, Recovery::new(1));
+        assert_eq!(p.character.recovery, Recovery::new(1));
     }
 
     #[test]
@@ -215,15 +230,15 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(w.players[&1].rest.is_some());
+        assert!(w.players[&1].actions.rest.is_some());
         w.tick();
-        assert!(w.players[&1].rest.is_none());
-        assert_eq!(w.players[&1].recovery.units, 1);
+        assert!(w.players[&1].actions.rest.is_none());
+        assert_eq!(w.players[&1].character.recovery.units, 1);
         w.players.get_mut(&1).unwrap().start_rest(2).unwrap();
         w.tick();
-        assert_eq!(w.players[&1].recovery.units, 5);
-        assert!(w.players[&1].rest.is_none());
-        let mut position = w.players[&1].body.position;
+        assert_eq!(w.players[&1].character.recovery.units, 5);
+        assert!(w.players[&1].actions.rest.is_none());
+        let mut position = w.players[&1].character.body.position;
         position[2] -= 1.5;
         let npc = w.npcs.spawn((Npc {
             uuid: [4; 16],
@@ -244,8 +259,8 @@ mod tests {
         },));
         w.tick += 12;
         w.action(1, attack);
-        assert_eq!(w.players[&1].recovery.units, 5 + 5 * SCALE);
-        w.players.get_mut(&1).unwrap().recovery.add(MAX);
+        assert_eq!(w.players[&1].character.recovery.units, 5 + 5 * SCALE);
+        w.players.get_mut(&1).unwrap().character.recovery.add(MAX);
         w.tick += 23;
         w.action(1, attack);
         assert_eq!(w.npcs.npc(npc).actor.hp, 20);
@@ -258,9 +273,9 @@ mod tests {
     fn damage_wins_on_healing_boundary_and_death_freezes_until_succession() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.hp = 8;
-        p.recovery.heal_ticks = HEAL_TICKS - 1;
-        p.recovery.add(10 * SCALE);
+        p.character.hp = 8;
+        p.character.recovery.heal_ticks = HEAL_TICKS - 1;
+        p.character.recovery.add(10 * SCALE);
         p.start_rest(1).unwrap();
         let position = [28.5, 7., 31.2];
         w.npcs.spawn((Npc {
@@ -283,34 +298,38 @@ mod tests {
         w.tick = 29;
         w.tick();
         let p = w.players.get_mut(&1).unwrap();
-        assert!(p.rest.is_none());
+        assert!(p.actions.rest.is_none());
         assert_eq!(
-            (p.hp, p.recovery.heal_ticks, p.recovery.fatigue()),
+            (
+                p.character.hp,
+                p.character.recovery.heal_ticks,
+                p.character.recovery.fatigue()
+            ),
             (4, HEAL_TICKS - 1, 10)
         );
         p.start_rest(2).unwrap();
         w.tick = 59;
         w.restart_inline_after_skip();
         w.tick();
-        let frozen = w.players[&1].recovery;
-        assert!(w.awaiting_successor(1) && w.players[&1].rest.is_none());
+        let frozen = w.players[&1].character.recovery;
+        assert!(w.awaiting_successor(1) && w.players[&1].actions.rest.is_none());
         w.tick();
-        assert_eq!(w.players[&1].recovery, frozen);
+        assert_eq!(w.players[&1].character.recovery, frozen);
         w.new_character(1, 1);
-        assert_eq!(w.players[&1].recovery, Recovery::new(2));
-        assert!(w.players[&1].rest.is_none());
+        assert_eq!(w.players[&1].character.recovery, Recovery::new(2));
+        assert!(w.players[&1].actions.rest.is_none());
     }
 
     #[test]
     fn partial_healing_persists_but_action_does_not_and_bad_records_fail_closed() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.hp = 90;
-        p.recovery.units = 300 * SCALE + 7;
-        p.recovery.heal_ticks = HEAL_TICKS - 2;
+        p.character.hp = 90;
+        p.character.recovery.units = 300 * SCALE + 7;
+        p.character.recovery.heal_ticks = HEAL_TICKS - 2;
         p.start_rest(1).unwrap();
         w.tick();
-        let before = w.players[&1].recovery;
+        let before = w.players[&1].character.recovery;
         assert_eq!(before.units, 298 * SCALE + 7);
         assert_eq!(before.heal_ticks, HEAL_TICKS - 1);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/recovery");
@@ -324,15 +343,15 @@ mod tests {
             .register_profile(2, [1; 16], "again".into(), tx)
             .unwrap();
         let p = loaded.players.get_mut(&2).unwrap();
-        assert!(p.rest.is_none());
-        assert_eq!((p.recovery, p.hp), (before, 90));
+        assert!(p.actions.rest.is_none());
+        assert_eq!((p.character.recovery, p.character.hp), (before, 90));
         loaded.tick();
         let p = loaded.players.get_mut(&2).unwrap();
-        assert_eq!(p.hp, 90);
+        assert_eq!(p.character.hp, 90);
         p.start_rest(1).unwrap();
         loaded.tick();
-        assert_eq!(loaded.players[&2].hp, 91);
-        assert_eq!(loaded.players[&2].recovery.heal_ticks, 0);
+        assert_eq!(loaded.players[&2].character.hp, 91);
+        assert_eq!(loaded.players[&2].character.recovery.heal_ticks, 0);
         let bytes = std::fs::read(&path).unwrap();
         for bad in [
             None,

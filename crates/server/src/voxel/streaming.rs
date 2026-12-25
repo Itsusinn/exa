@@ -9,19 +9,8 @@ enum StreamStep {
     Load([i32; 2]),
 }
 
-impl Player {
-    fn stream_step(&self, wanted: &[[i32; 2]]) -> StreamStep {
-        // Keep half the production queue for live updates during a short
-        // reader stall. Small channels still fit one column and two live frames.
-        let capacity = self.tx.max_capacity();
-        let reserve = (capacity / 2)
-            .min(capacity.saturating_sub(SECTIONS_PER_COLUMN))
-            .max(2);
-        let budget = self
-            .tx
-            .capacity()
-            .saturating_sub(reserve)
-            .min(SECTIONS_PER_COLUMN);
+impl player::Subscriptions {
+    fn stream_step(&self, wanted: &[[i32; 2]], budget: usize) -> StreamStep {
         if budget == 0 {
             return StreamStep::Backpressured;
         }
@@ -48,6 +37,7 @@ impl VoxelWorld {
         self.players
             .get_mut(&id)
             .unwrap()
+            .connection
             .terrain_budget
             .get_or_insert_default()
             .clone()
@@ -64,8 +54,8 @@ impl VoxelWorld {
         }
         for id in players {
             let p = self.players.get_mut(&id).unwrap();
-            let center = column_at(p.body.position);
-            p.near_waiting = false;
+            let center = column_at(p.character.body.position);
+            p.view.near_waiting = false;
             let mut wanted = Vec::new();
             for z in -VIEW_RADIUS..=VIEW_RADIUS {
                 for x in -VIEW_RADIUS..=VIEW_RADIUS {
@@ -80,33 +70,34 @@ impl VoxelWorld {
                 let z = c[1] - center[1];
                 (x.abs().max(z.abs()), x * x + z * z, *c)
             });
-            let column = match p.stream_step(&wanted) {
+            let column = match p.view.stream_step(&wanted, p.connection.near_budget()) {
                 StreamStep::Current | StreamStep::Backpressured => continue,
                 StreamStep::Unload(columns) => {
                     for column in columns {
-                        if p.tx
-                            .try_send(ServerMessage::UnloadColumn { column })
-                            .is_err()
-                        {
+                        if !delivery::try_stream(
+                            &p.connection.tx,
+                            ServerMessage::UnloadColumn { column },
+                        ) {
                             break;
                         }
-                        p.sent_columns.remove(&column);
+                        p.view.sent_columns.remove(&column);
                     }
                     continue;
                 }
                 StreamStep::Load(column) => column,
             };
-            if p.terrain_budget
+            if p.connection
+                .terrain_budget
                 .as_ref()
                 .is_some_and(|b| b.available() < terrain_budget::COLUMN)
             {
-                p.near_waiting = true;
+                p.view.near_waiting = true;
                 continue;
             }
             // Reserve the entire batch before generating a column or committing
             // its subscription. There is no partial-column send on saturation.
-            let tx = p.tx.clone();
-            let Ok(permits) = tx.try_reserve_many(SECTIONS_PER_COLUMN) else {
+            let tx = p.connection.tx.clone();
+            let Ok(batch) = delivery::Batch::reserve(&tx, SECTIONS_PER_COLUMN) else {
                 continue;
             };
             if !self.terrain.has_column(column) {
@@ -123,19 +114,23 @@ impl VoxelWorld {
                 }
                 generation_budget -= 1;
             }
-            if let Some(budget) = &self.players[&id].terrain_budget {
-                budget.spend(terrain_budget::COLUMN);
-            }
-            for (permit, y) in permits.zip((0..WORLD_HEIGHT).step_by(16)) {
+            let chunks = (0..WORLD_HEIGHT).step_by(16).map(|y| {
                 let origin = [column[0] * 16, y, column[1] * 16];
-                permit.send(ServerMessage::Chunk3d {
+                ServerMessage::Chunk3d {
                     origin,
                     blocks: self.terrain.chunk(origin),
-                });
+                }
+            });
+            if batch.send(chunks).is_err() {
+                continue;
+            }
+            if let Some(budget) = &self.players[&id].connection.terrain_budget {
+                budget.spend(terrain_budget::COLUMN);
             }
             self.players
                 .get_mut(&id)
                 .unwrap()
+                .view
                 .sent_columns
                 .insert(column);
         }
@@ -180,24 +175,24 @@ mod tests {
             assert!(drain(&mut rx, &mut cache) <= 8);
         }
         assert_eq!(cache.columns().len(), 49);
-        assert!(cache.nearby_known(w.players[&1].body.position));
+        assert!(cache.nearby_known(w.players[&1].character.body.position));
         w.stream_chunks();
         assert_eq!(drain(&mut rx, &mut cache), 0);
         let edited = [28, 6, 32];
         w.terrain.set(edited, PLANK);
-        let original = w.players[&1].body;
+        let original = w.players[&1].character.body;
         w.warm_region([-9, 13]);
         w.warm_region([-9, 10]);
-        w.players.get_mut(&1).unwrap().body.position = [-128.5, 10.0, 160.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [-128.5, 10.0, 160.5];
         for _ in 0..57 {
             w.stream_chunks();
             assert!(drain(&mut rx, &mut cache) <= 8);
         }
         assert_eq!(cache.columns().len(), 49);
-        assert!(cache.nearby_known(w.players[&1].body.position));
+        assert!(cache.nearby_known(w.players[&1].character.body.position));
         assert_eq!(cache.get(edited), 255);
         assert_eq!(w.terrain.get(edited), PLANK);
-        w.players.get_mut(&1).unwrap().body = original;
+        w.players.get_mut(&1).unwrap().character.body = original;
         for _ in 0..57 {
             w.stream_chunks();
             drain(&mut rx, &mut cache);
@@ -214,15 +209,15 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(SECTIONS_PER_COLUMN + 2);
         tx.try_send(ServerMessage::Pong { seq: 1 }).unwrap();
         w.register_player(1, tx).unwrap();
-        w.players.get_mut(&1).unwrap().body.position = [-100.5, 10.0, -100.5];
+        w.players.get_mut(&1).unwrap().character.body.position = [-100.5, 10.0, -100.5];
         let before = w.terrain.blocks.len();
         w.stream_chunks();
-        assert!(w.players[&1].sent_columns.is_empty());
+        assert!(w.players[&1].view.sent_columns.is_empty());
         assert_eq!(w.terrain.blocks.len(), before);
         rx.try_recv().unwrap();
         w.warm_region([-7, -7]);
         w.stream_chunks();
-        assert_eq!(w.players[&1].sent_columns.len(), 1);
+        assert_eq!(w.players[&1].view.sent_columns.len(), 1);
         assert_eq!(w.terrain.blocks.len(), before + SECTIONS_PER_COLUMN);
     }
     #[test]
@@ -241,7 +236,7 @@ mod tests {
             world.tick();
         }
         assert_eq!(world.player_count(), 1);
-        let sent = world.players[&1].sent_columns.len();
+        let sent = world.players[&1].view.sent_columns.len();
         assert!(sent > 0 && sent < 18);
         let mut snapshots = 0;
         let mut chunks = 0;
@@ -255,7 +250,7 @@ mod tests {
         assert_eq!(snapshots, 18);
         assert_eq!(chunks, sent * SECTIONS_PER_COLUMN);
         world.tick();
-        assert_eq!(world.players[&1].sent_columns.len(), sent + 1);
+        assert_eq!(world.players[&1].view.sent_columns.len(), sent + 1);
     }
 
     #[test]
@@ -267,7 +262,8 @@ mod tests {
             receivers.push(rx);
             w.register_player(id, tx).unwrap();
             w.warm_region([id as i32 * -32, 32]);
-            w.players.get_mut(&id).unwrap().body.position = [id as f32 * -512.0, 110.0, 512.0];
+            w.players.get_mut(&id).unwrap().character.body.position =
+                [id as f32 * -512.0, 110.0, 512.0];
         }
         let before = w.terrain.columns().len();
         w.stream_chunks();
@@ -275,7 +271,7 @@ mod tests {
         w.tick += 1;
         w.stream_chunks();
         assert_eq!(w.terrain.columns().len(), before + 4);
-        assert!(w.players.values().all(|p| !p.sent_columns.is_empty()));
+        assert!(w.players.values().all(|p| !p.view.sent_columns.is_empty()));
     }
     #[test]
     fn deterministic_generation_crosses_negative_seams_and_respects_limit() {

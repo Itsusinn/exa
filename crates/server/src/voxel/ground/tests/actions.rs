@@ -46,7 +46,7 @@ fn competing_pickups_late_join_and_discarded_candidates_share_one_ordered_world(
 
     // Only the first player drops the candidate. It must not advance the
     // connection or allow a skipped step to be disguised as a fresh delta.
-    w.players.get_mut(&2).unwrap().body.position = [34.5, 7., 31.5];
+    w.players.get_mut(&2).unwrap().character.body.position = [34.5, 7., 31.5];
     step(&mut w);
     assert!(w.ground_frame(7, Some(start.next)).is_err());
     assert_eq!(receive(&w, &mut b).seq, 2);
@@ -79,7 +79,7 @@ fn blocked_full_exhausted_and_attack_only_actions_emit_empty_deltas() {
             1 => pick(),
             2 => {
                 w.terrain.set([31, 7, 31], AIR);
-                p.inventory.slots.fill(Some(InventoryEntry {
+                p.character.inventory.slots.fill(Some(InventoryEntry {
                     item_id: "exa:stone".into(),
                     quantity: 1,
                     instance: None,
@@ -87,12 +87,12 @@ fn blocked_full_exhausted_and_attack_only_actions_emit_empty_deltas() {
                 pick()
             }
             3 => {
-                p.inventory.slots.fill(None);
-                p.inventory.revision = i64::MAX as u64;
+                p.character.inventory.slots.fill(None);
+                p.character.inventory.revision = i64::MAX as u64;
                 pick()
             }
             _ => {
-                p.inventory.revision = 0;
+                p.character.inventory.revision = 0;
                 PlayerInput {
                     attack: true,
                     ..Default::default()
@@ -112,7 +112,7 @@ fn blocked_full_exhausted_and_attack_only_actions_emit_empty_deltas() {
         assert_eq!(w.items, original);
         prev = delta(&w, prev, &[]);
     }
-    assert_eq!(w.players[&1].attack_tick, w.tick);
+    assert_eq!(w.players[&1].actions.attack_tick, w.tick);
     w.input(1, 5, pick()).unwrap();
     step(&mut w);
     receive(&w, &mut rx);
@@ -164,10 +164,10 @@ fn death_remains_and_successor_keep_the_connection_but_relogin_starts_over() {
     w.mode = GameMode::Survival;
     let mut rx = login(&mut w, 1, 11);
     let p = w.players.get_mut(&1).unwrap();
-    p.body.position = FEET;
-    let starter = p.inventory.slots[0].clone().unwrap();
+    p.character.body.position = FEET;
+    let starter = p.character.inventory.slots[0].clone().unwrap();
     let mut friend = login(&mut w, 2, 22);
-    w.players.get_mut(&2).unwrap().body.position = [31.5, 7., 31.5];
+    w.players.get_mut(&2).unwrap().character.body.position = [31.5, 7., 31.5];
     w.items[0].position = FEET;
     step(&mut w);
     receive(&w, &mut rx);
@@ -190,8 +190,8 @@ fn death_remains_and_successor_keep_the_connection_but_relogin_starts_over() {
     assert!(bag.slots.contains(&Some(starter)));
     let waiting = delta(&w, dead, &[]);
     w.new_character(1, 1);
-    assert_eq!(w.players[&1].life.generation, 2);
-    w.players.get_mut(&1).unwrap().body.position = FEET;
+    assert_eq!(w.players[&1].character.life.generation, 2);
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
     w.input_for_life(1, 1, 2, pick()).unwrap();
     step(&mut w);
     assert_eq!(receive(&w, &mut rx).seq, 0);

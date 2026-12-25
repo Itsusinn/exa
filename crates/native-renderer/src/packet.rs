@@ -38,7 +38,7 @@ impl<B> Packet<B> {
             min: Vec3::splat(f32::INFINITY),
             max: Vec3::splat(f32::NEG_INFINITY),
         };
-        let mut split = 0;
+        let split;
         let anchors = match data {
             Geometry::Near {
                 solid,
@@ -69,21 +69,14 @@ impl<B> Packet<B> {
                 anchors.clone()
             }
             Geometry::Far { mesh, .. } => {
-                let (triangles, tail) = mesh.vertices.as_chunks::<3>();
-                ensure!(tail.is_empty(), "missing distant vertices");
-                // Distant meshes already use world coordinates. Group complete triangles to distinguish unknown blocks
-                // without patterns from water. Match colours and IDs to client::presentation::terrain_finish.
-                for water in [false, true] {
-                    for tri in triangles {
-                        let is_water = tri[0].pattern == 0 && tri[0].color == [0.29, 0.49, 0.58];
-                        if is_water == water {
-                            for v in tri {
-                                vertices.push(pack(v, 255, &mut bounds)?);
-                            }
-                        }
-                    }
-                    if !water {
-                        split = vertices.len() as u32;
+                split = mesh.solid.vertices.len() as u32;
+                for surface in [&mesh.solid, &mesh.water] {
+                    ensure!(
+                        surface.vertices.len().is_multiple_of(3),
+                        "missing distant vertices"
+                    );
+                    for v in &surface.vertices {
+                        vertices.push(pack(v, 255, &mut bounds)?);
                     }
                 }
                 Vec::new()

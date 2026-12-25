@@ -92,7 +92,7 @@ fn login(r: &mut Run, scene: &mut GroundScene, total: usize, removed: usize) -> 
         r.frame()?;
         let f = r.c.game.frame();
         let w = f.world;
-        let work = scene.tick(&f, Instant::now());
+        let work = scene.tick(&f.render(), Instant::now());
         ensure!(
             w.ground_items().is_empty() || w.ground_items().len() == n,
             "Partial item baseline"
@@ -115,7 +115,7 @@ fn login(r: &mut Run, scene: &mut GroundScene, total: usize, removed: usize) -> 
         }
     }
     check::rows(r, scene, total, removed)?;
-    ensure!(scene.tick(&r.c.game.frame(), Instant::now()) == Work::default());
+    ensure!(scene.tick(&r.c.game.frame().render(), Instant::now()) == Work::default());
     Ok(())
 }
 
@@ -133,7 +133,7 @@ impl Visit<'_> {
         let old_stamp = f.world.online().unwrap().ground_changed_at().unwrap();
         let picks = scene
             .projection()
-            .candidates(&f)
+            .candidates(&f.render())
             .context("Missing candidates")?;
         let left = if self.total == 1026 { 3 - taken } else { 1 };
         ensure!(picks.len() == if self.owner { left } else { 0 });
@@ -168,16 +168,16 @@ impl Visit<'_> {
             if changed == old_stamp {
                 ensure!(
                     w.ground_items().len() == n + 1
-                        && scene.tick(&f, Instant::now()) == Work::default()
+                        && scene.tick(&f.render(), Instant::now()) == Work::default()
                 );
                 continue;
             }
             ensure!(
                 changed > old_stamp
                     && w.ground_items().len() == n
-                    && scene.projection().candidates(&f).is_none()
+                    && scene.projection().candidates(&f.render()).is_none()
             );
-            let work = scene.tick(&f, Instant::now());
+            let work = scene.tick(&f.render(), Instant::now());
             let g = scene.projection();
             let edit = g.changes_since(Some(previous));
             if n == 1024 {
@@ -236,7 +236,7 @@ fn play(r: &mut Run, index: usize, user: &Path, other: &Path) -> Result<()> {
     let before = check::inventory(r, v.owner, 0, 0)?;
     let candidate = scene
         .projection()
-        .candidates(&r.c.game.frame())
+        .candidates(&r.c.game.frame().render())
         .and_then(|mut c| c.pop());
     r.capture()?;
     let k = removed(total);
@@ -253,7 +253,7 @@ fn play(r: &mut Run, index: usize, user: &Path, other: &Path) -> Result<()> {
     r.wait("Drain ground connection", |g| {
         g.frame().flow == Flow::Home && !g.frame().connected && !g.frame().shutdown_pending
     })?;
-    scene.tick(&r.c.game.frame(), Instant::now());
+    scene.tick(&r.c.game.frame().render(), Instant::now());
     ensure!(
         !scene.projection().published()
             && scene.projection().is_empty()

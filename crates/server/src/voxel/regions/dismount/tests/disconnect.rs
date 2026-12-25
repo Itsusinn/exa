@@ -41,6 +41,7 @@ fn advance(w: &mut VoxelWorld, seq: u32) -> drive::DriveStep {
         .players
         .get_mut(&1)
         .unwrap()
+        .connection
         .inputs
         .execute(PlayerInput::default(), |_| {});
     let car = w.frontier.fleet.driven_by(1).unwrap();
@@ -70,7 +71,7 @@ fn advance(w: &mut VoxelWorld, seq: u32) -> drive::DriveStep {
         )
         .unwrap();
     w.frontier.energy = energy;
-    let body = &mut w.players.get_mut(&1).unwrap().body;
+    let body = &mut w.players.get_mut(&1).unwrap().character.body;
     body.position = receipt.state.pose.driver_feet();
     body.velocity = receipt
         .state
@@ -113,24 +114,24 @@ fn v29_disconnect_moving_driver_parks_once_before_relogin() {
     let mut w = world();
     let _rx = login(&mut w, 1, A);
     let p = w.players.get_mut(&1).unwrap();
-    let personal = p.inventory.slots[0]
+    let personal = p.character.inventory.slots[0]
         .as_ref()
         .unwrap()
         .instance
         .unwrap()
         .uuid;
-    p.inventory.selected = 2;
-    p.hp = 83;
-    p.yaw = 0.7;
-    p.pitch = -0.23;
-    let life = p.life;
+    p.character.inventory.selected = 2;
+    p.character.hp = 83;
+    p.character.yaw = 0.7;
+    p.character.pitch = -0.23;
+    let life = p.character.life;
     let id = loaded_car(&mut w);
     board(&mut w, id, 1);
     for seq in 1..=43 {
         assert_eq!(advance(&mut w, seq).stop, None);
     }
     w.input(1, 44, gas()).unwrap();
-    let stream = &w.players[&1].inputs;
+    let stream = &w.players[&1].connection.inputs;
     assert_eq!(
         (stream.last_seq, stream.received, stream.inbox.len()),
         (43, 44, 1)
@@ -148,7 +149,7 @@ fn v29_disconnect_moving_driver_parks_once_before_relogin() {
     assert_eq!(row.assembly.fuel_millijoules, 59_811_000);
     let before = (w.tick, w.clock);
     assert!(!w.take_survival_dirty());
-    assert!(!w.players[&1].tx.is_closed());
+    assert!(!w.players[&1].connection.tx.is_closed());
     w.unregister_player(1);
     assert!(w.frontier.fleet.driven_by(1).is_none());
     assert_eq!(w.frontier.fleet.get(id).unwrap().driver, None);
@@ -179,10 +180,13 @@ fn v29_disconnect_moving_driver_parks_once_before_relogin() {
         assert_eq!(world.player_count(), 1);
         assert_eq!(profile(world, 9), saved);
         let p = &world.players[&9];
-        assert_eq!(p.life, life);
-        assert_eq!((p.inputs.received, p.inputs.last_seq), (0, 0));
-        assert!(p.inputs.inbox.is_empty());
-        assert_eq!(p.inventory.revision, 0);
+        assert_eq!(p.character.life, life);
+        assert_eq!(
+            (p.connection.inputs.received, p.connection.inputs.last_seq),
+            (0, 0)
+        );
+        assert!(p.connection.inputs.inbox.is_empty());
+        assert_eq!(p.character.inventory.revision, 0);
         world.input_for_life(9, life.generation, 1, gas()).unwrap();
         assert_eq!(world.frontier_snapshot().unwrap(), expected);
     }
@@ -211,7 +215,7 @@ fn v29_disconnect_final_revision_after_powered_step_and_closed_tx() {
     assert_eq!(row.revision, fleet::MAX_REVISION - 1);
     assert_eq!(row.state.speed_mm_s(), 0);
     drop(rx);
-    assert!(w.players[&1].tx.is_closed());
+    assert!(w.players[&1].connection.tx.is_closed());
     let mut expected = w.frontier_snapshot().unwrap();
     expected.fleet.vehicles[0].revision = fleet::MAX_REVISION;
     let saved = offline(&w, Some(exit(&w, 1).unwrap()));
@@ -253,9 +257,14 @@ fn v29_disconnect_broken_axle_via_full_terrain_queue_keeps_other_driver() {
     expected.fleet.vehicles[0].revision += 1;
     let peer = profile(&w, 2);
     let state = w.frontier.fleet.driven_by(2).unwrap().state;
-    w.players.get_mut(&1).unwrap().sent_columns.insert([2, 1]);
+    w.players
+        .get_mut(&1)
+        .unwrap()
+        .view
+        .sent_columns
+        .insert([2, 1]);
     w.dirty_chunks.insert([32, 0, 16]);
-    assert_eq!(w.players[&1].tx.capacity(), 0);
+    assert_eq!(w.players[&1].connection.tx.capacity(), 0);
     w.broadcast_terrain();
     assert!(w.take_survival_dirty());
     assert_eq!(w.player_count(), 1);
@@ -264,7 +273,7 @@ fn v29_disconnect_broken_axle_via_full_terrain_queue_keeps_other_driver() {
     assert_eq!(w.saved_players[&A], saved);
     assert_eq!(profile(&w, 2), peer);
     assert!(!w.saved_players.contains_key(&B));
-    assert_eq!(w.players[&2].inputs.inbox[0], (1, gas()));
+    assert_eq!(w.players[&2].connection.inputs.inbox[0], (1, gas()));
     assert_eq!(w.frontier.fleet.get(other).unwrap().driver, Some(2));
     assert_eq!(w.frontier.fleet.driven_by(2).unwrap().state, state);
     let _new = login(&mut w, 3, A);

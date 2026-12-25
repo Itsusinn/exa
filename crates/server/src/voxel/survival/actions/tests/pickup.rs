@@ -6,8 +6,8 @@ fn input_and_same_tick_snapshot_do_not_replay_a_rejected_pickup() {
     let id = corner(&mut w);
     bag(&mut w, CORNER, tool());
     drop_item(&mut w, CORNER, stone(1));
-    let before = w.players[&1].inventory.clone();
-    let generation = w.players[&1].life.generation;
+    let before = w.players[&1].character.inventory.clone();
+    let generation = w.players[&1].character.life.generation;
     w.input_for_life(1, generation, 1, pick()).unwrap();
     let blocked = frame(&mut w, &mut rx);
     assert_eq!(blocked.seq, 1);
@@ -49,20 +49,27 @@ fn ground_skips_hidden_and_exactly_two_metres_then_retains_order_and_full_feedba
     w.players
         .get_mut(&1)
         .unwrap()
+        .character
         .inventory
         .slots
         .fill(Some(stone(64)));
     w.action(1, pick());
     assert!(
-        w.players[&1].container_error == "物品栏已满，物品留在地面。",
+        w.players[&1].actions.container_error == "物品栏已满，物品留在地面。",
         "Wrong ground item retention warning"
     );
-    assert_eq!(w.players[&1].inventory.revision, 0);
+    assert_eq!(w.players[&1].character.inventory.revision, 0);
     assert_eq!(w.items, items);
-    w.players.get_mut(&1).unwrap().inventory.slots.fill(None);
+    w.players
+        .get_mut(&1)
+        .unwrap()
+        .character
+        .inventory
+        .slots
+        .fill(None);
     w.action(1, pick());
-    assert_eq!(w.players[&1].inventory.slots[0], Some(tool()));
-    assert!(w.players[&1].container_error.is_empty());
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(tool()));
+    assert!(w.players[&1].actions.container_error.is_empty());
     assert_eq!(
         w.items,
         [items[0].clone(), items[1].clone(), items[3].clone()]
@@ -70,17 +77,17 @@ fn ground_skips_hidden_and_exactly_two_metres_then_retains_order_and_full_feedba
     w.action(1, pick());
     w.action(1, pick());
     assert_eq!(w.items, items[..2]);
-    assert_eq!(w.players[&1].inventory.revision, 2);
-    assert_eq!(w.players[&1].inventory.slots[1], Some(stone(1)));
+    assert_eq!(w.players[&1].character.inventory.revision, 2);
+    assert_eq!(w.players[&1].character.inventory.slots[1], Some(stone(1)));
     assert_eq!(w.survival.columns[&column_at(CORNER)][0].stacks, [stone(4)]);
     assert!(!w.survival_dirty);
     // Moving to the other side does not itself transfer either drop.
-    w.players.get_mut(&1).unwrap().body.position = [-1.8, 15., 2.];
+    w.players.get_mut(&1).unwrap().character.body.position = [-1.8, 15., 2.];
     assert!(markers(&w)[0].reachable);
-    assert_eq!(w.players[&1].inventory.revision, 2);
+    assert_eq!(w.players[&1].character.inventory.revision, 2);
     w.action(1, pick());
-    assert_eq!(w.players[&1].inventory.slots[1], Some(stone(5)));
-    assert_eq!(w.players[&1].inventory.revision, 3);
+    assert_eq!(w.players[&1].character.inventory.slots[1], Some(stone(5)));
+    assert_eq!(w.players[&1].character.inventory.revision, 3);
     assert!(w.survival_dirty);
 }
 
@@ -105,21 +112,22 @@ fn first_reachable_tail_bag_replaces_marker_32_and_preempts_ground_even_when_ful
     w.players
         .get_mut(&1)
         .unwrap()
+        .character
         .inventory
         .slots
         .fill(Some(stone(64)));
     w.action(1, pick());
     assert!(
-        w.players[&1].container_error == "背包已满，遗物仍留在原地。",
+        w.players[&1].actions.container_error == "背包已满，遗物仍留在原地。",
         "Wrong relic retention warning"
     );
-    assert_eq!(w.players[&1].inventory.revision, 0);
+    assert_eq!(w.players[&1].character.inventory.revision, 0);
     assert_eq!(markers(&w), shown);
     assert!(!w.survival_dirty);
-    w.players.get_mut(&1).unwrap().inventory.slots[0] = None;
+    w.players.get_mut(&1).unwrap().character.inventory.slots[0] = None;
     w.action(1, pick());
-    assert_eq!(w.players[&1].inventory.slots[0], Some(tool()));
-    assert_eq!(w.players[&1].inventory.revision, 1);
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(tool()));
+    assert_eq!(w.players[&1].character.inventory.revision, 1);
     assert_eq!(w.items.len(), 1);
     assert!(w.survival_dirty);
     assert_eq!(markers(&w)[31].id, 34);
@@ -140,7 +148,7 @@ fn water_only_floats_the_marker_and_range_is_strict() {
     assert!(view[1].reachable);
     assert!(w.collect_remains(1));
     assert!(!w.collect_remains(1));
-    assert_eq!(w.players[&1].inventory.slots[0], Some(tool()));
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(tool()));
     let remaining = &w.survival.columns[&column_at(FEET)][0];
     assert_eq!(remaining.position, [-0.5, 13., 0.]);
     assert_eq!(remaining.stacks, [stone(4)]);
@@ -149,7 +157,7 @@ fn water_only_floats_the_marker_and_range_is_strict() {
 #[test]
 fn terrain_and_pump_still_block_but_a_frame_beyond_the_endpoint_does_not() {
     let (mut w, _rx) = world();
-    w.players.get_mut(&1).unwrap().body.position[2] = 0.4;
+    w.players.get_mut(&1).unwrap().character.body.position[2] = 0.4;
     let at = [-0.5, 15., -1.4];
     park(&mut w, [-0.5, 15., -2.6], FRAC_PI_2);
     let enemy = zombie(&mut w, 9, at);
@@ -162,7 +170,7 @@ fn terrain_and_pump_still_block_but_a_frame_beyond_the_endpoint_does_not() {
     let denied = |w: &mut VoxelWorld| {
         w.action(1, input);
         assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
-        assert_eq!(w.players[&1].inventory.revision, 0);
+        assert_eq!(w.players[&1].character.inventory.revision, 0);
         assert_eq!(w.items.len(), 1);
         assert!(!w.survival_dirty);
         assert!(!markers(w)[0].reachable);
@@ -187,7 +195,7 @@ fn terrain_and_pump_still_block_but_a_frame_beyond_the_endpoint_does_not() {
     assert!(markers(&w)[0].reachable);
     w.action(1, input);
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
-    assert_eq!(w.players[&1].inventory.slots[0], Some(stone(2)));
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(2)));
     w.action(1, pick());
-    assert_eq!(w.players[&1].inventory.slots[1], Some(tool()));
+    assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
 }

@@ -52,9 +52,9 @@ fn stage(dir: &Path, count: usize) -> Result<()> {
     let _b = join(&mut w, 2, *ids[1].as_bytes());
     for (id, x) in [(1, 16.), (2, 19.)] {
         let p = w.players.get_mut(&id).unwrap();
-        p.body.position = [x, 7., 20.];
-        p.yaw = 0.;
-        ensure!(p.inventory.slots[8] == Some(stack("exa:bandage", 2)));
+        p.character.body.position = [x, 7., 20.];
+        p.character.yaw = 0.;
+        ensure!(p.character.inventory.slots[8] == Some(stack("exa:bandage", 2)));
     }
     w.items = (0..count).map(|i| row(i, count)).collect();
     let file = dir.join("world.bin");

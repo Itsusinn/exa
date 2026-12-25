@@ -57,7 +57,7 @@ fn publish(w: &mut VoxelWorld) -> Facts {
 }
 
 fn walk(w: &mut VoxelWorld, facts: Facts) {
-    w.players.get_mut(&1).unwrap().body.position = FEET;
+    w.players.get_mut(&1).unwrap().character.body.position = FEET;
     let id = facts.identity.network_id;
     for _ in 0..150 {
         w.advance_calendar().unwrap();
@@ -97,7 +97,7 @@ fn sleeping_then_moving_resident_closes_only_the_current_lane() {
         (feet, at)
     };
     let (feet, at) = lane(facts.start);
-    w.players.get_mut(&1).unwrap().body.position = feet;
+    w.players.get_mut(&1).unwrap().character.body.position = feet;
     bag(&mut w, at, stone(4));
     drop_item(&mut w, at, tool());
     let enemy = zombie(&mut w, 9, at);
@@ -106,29 +106,29 @@ fn sleeping_then_moving_resident_closes_only_the_current_lane() {
     assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
     assert!(!markers(&w)[0].reachable);
     assert!(!w.collect_remains(1));
-    assert_eq!(w.players[&1].inventory.revision, 0);
+    assert_eq!(w.players[&1].character.inventory.revision, 0);
     assert_eq!(w.items.len(), 1);
     assert!(!w.survival_dirty);
     w.npcs.clear();
     walk(&mut w, facts);
     let (other_feet, other_at) = lane(facts.end);
-    w.players.get_mut(&1).unwrap().body.position = other_feet;
+    w.players.get_mut(&1).unwrap().character.body.position = other_feet;
     bag(&mut w, other_at, stone(7));
     let second = zombie(&mut w, 10, other_at);
     assert!(markers(&w).iter().all(|m| !m.reachable));
     w.action(1, input);
     assert_eq!(w.npcs.npc(second).actor.hp, 30);
-    assert_eq!(w.players[&1].inventory.revision, 0);
+    assert_eq!(w.players[&1].character.inventory.revision, 0);
     w.tick += 12;
-    w.players.get_mut(&1).unwrap().body.position = feet;
+    w.players.get_mut(&1).unwrap().character.body.position = feet;
     let first = zombie(&mut w, 9, at);
     let shown = markers(&w);
     assert!(shown.iter().any(|m| m.id == 1 && m.reachable));
     assert!(shown.iter().any(|m| m.id == 2 && !m.reachable));
     w.action(1, input);
     assert_eq!(w.npcs.npc(first).actor.hp, 20);
-    assert_eq!(w.players[&1].inventory.slots[0], Some(stone(4)));
+    assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(4)));
     w.action(1, pick());
-    assert_eq!(w.players[&1].inventory.slots[1], Some(tool()));
+    assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
     assert!(w.items.is_empty());
 }

@@ -93,7 +93,7 @@ impl JobCost {
     pub fn far(window: Duration, ready: &ReadyMesh, polls: Polls) -> Self {
         let k = ready.key;
         Self {
-            vertices: ready.mesh.vertices.len(),
+            vertices: ready.mesh.vertex_count(),
             far: Some(Far {
                 session: k.generation,
                 epoch: k.epoch,

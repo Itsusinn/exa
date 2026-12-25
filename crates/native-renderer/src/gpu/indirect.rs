@@ -1,7 +1,7 @@
 //! Camera-local diffuse irradiance. Reproject in integer cells, never in screen space.
 use super::{shadow, Frame, Renderer};
 use anyhow::Result;
-use exa_native_client::{Controller, Flow};
+use exa_native_client::{render, Controller};
 use glam::{IVec3, Vec3};
 use wgpu::{self as w, BufferUsages as B, TextureUsages as T};
 mod cache;
@@ -27,11 +27,12 @@ pub(super) struct Destination {
 }
 
 impl Destination {
-    pub fn read(game: &Controller) -> Option<Self> {
-        let f = game.frame();
-        (f.flow == Flow::World && f.world.ready && (f.demo || f.connected)).then(|| Self {
-            key: (f.world.player_id, f.generation, f.frontier_source),
-            feet: f.world.body.position.into(),
+    pub fn read(view: &render::View<'_>) -> Option<Self> {
+        let actors = view.actors.as_ref()?;
+        let source = actors.source;
+        Some(Self {
+            key: (source.player, source.generation, source.connection),
+            feet: actors.position.into(),
         })
     }
     fn follows(self, last: Self) -> bool {
@@ -225,7 +226,7 @@ impl Renderer {
         self.indirect.as_ref().is_some_and(|v| {
             v.ready
                 && v.destination
-                    .zip(Destination::read(game))
+                    .zip(Destination::read(&game.render()))
                     .is_some_and(|(last, next)| next.follows(last))
         })
     }

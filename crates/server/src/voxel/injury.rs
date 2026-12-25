@@ -95,19 +95,19 @@ pub(super) struct Dressing {
 impl Player {
     // Single HP transition for all sources. Only the first lethal source can reach zero.
     pub(super) fn hurt(&mut self, source: Damage) {
-        if self.hp <= 0 {
+        if self.character.hp <= 0 {
             return;
         }
         self.interrupt_crafting("受伤打断制作。");
-        self.rest = None;
+        self.actions.rest = None;
         if !matches!(source, Damage::BloodLoss) {
             self.interrupt_dressing("受伤打断包扎。");
         }
         let (amount, cause) = match source {
-            Damage::OutOfWorld => (self.hp, DeathCause::OutOfWorld),
+            Damage::OutOfWorld => (self.character.hp, DeathCause::OutOfWorld),
             Damage::Enemy(mode) => {
                 if mode == GameMode::Survival {
-                    self.injuries.hit();
+                    self.character.injuries.hit();
                 }
                 (4, DeathCause::Combat)
             }
@@ -116,17 +116,17 @@ impl Player {
             Damage::Cold => (2, DeathCause::Hypothermia),
             Damage::BloodLoss => (1, DeathCause::BloodLoss),
         };
-        self.hp = (self.hp - amount).max(0);
-        if self.hp == 0 {
-            self.death_cause = Some(cause);
+        self.character.hp = (self.character.hp - amount).max(0);
+        if self.character.hp == 0 {
+            self.character.death_cause = Some(cause);
         }
     }
 
     pub(super) fn bleed(&mut self) {
-        if self.hp == 0 {
+        if self.character.hp == 0 {
             return;
         }
-        let i = &mut self.injuries;
+        let i = &mut self.character.injuries;
         i.loss_units += i
             .wounds
             .iter()
@@ -140,8 +140,8 @@ impl Player {
     }
 
     pub(super) fn interrupt_dressing(&mut self, reason: &str) {
-        if self.dressing.take().is_some() {
-            self.needs_reply.1 = reason.into();
+        if self.actions.dressing.take().is_some() {
+            self.actions.needs_reply.1 = reason.into();
         }
     }
 
@@ -153,10 +153,10 @@ impl Player {
         slot: u8,
         item_id: &str,
     ) -> Result<String> {
-        anyhow::ensure!(self.rest.is_none(), "请先结束短休。");
-        anyhow::ensure!(self.dressing.is_none(), "正在包扎。");
-        anyhow::ensure!(self.craft_action.is_none(), "制作期间不能包扎。");
-        anyhow::ensure!(self.body.grounded, "请落地后再包扎。");
+        anyhow::ensure!(self.actions.rest.is_none(), "请先结束短休。");
+        anyhow::ensure!(self.actions.dressing.is_none(), "正在包扎。");
+        anyhow::ensure!(self.actions.craft_action.is_none(), "制作期间不能包扎。");
+        anyhow::ensure!(self.character.body.grounded, "请落地后再包扎。");
         anyhow::ensure!(item_id == BANDAGE, "请选择绷带。");
         let action = Dressing {
             view: DressingView {
@@ -168,18 +168,19 @@ impl Player {
             slot,
         };
         self.check_dressing(action)?;
-        self.dressing = Some(action);
+        self.actions.dressing = Some(action);
         Ok("原地包扎中，请保持静止。".into())
     }
 
     fn check_dressing(&self, action: Dressing) -> Result<()> {
         anyhow::ensure!(
-            self.injuries.wounds[action.view.part as usize].bleeding > 0,
+            self.character.injuries.wounds[action.view.part as usize].bleeding > 0,
             "此处没有流血。"
         );
         anyhow::ensure!(
-            action.revision == self.inventory.revision
+            action.revision == self.character.inventory.revision
                 && self
+                    .character
                     .inventory
                     .slots
                     .get(action.slot as usize)
@@ -194,36 +195,36 @@ impl Player {
 
     // Called after movement, inventory actions, hazards, NPC hits and death settlement.
     pub(super) fn advance_dressing(&mut self) -> bool {
-        let Some(mut action) = self.dressing.take() else {
+        let Some(mut action) = self.actions.dressing.take() else {
             return false;
         };
         if let Err(e) = self.check_dressing(action) {
-            self.needs_reply.1 = e.to_string();
+            self.actions.needs_reply.1 = e.to_string();
             return false;
         }
         action.view.remaining -= 1;
         if action.view.remaining > 0 {
-            self.dressing = Some(action);
+            self.actions.dressing = Some(action);
             return false;
         }
         let Ok(revision) = inventory::next_revision(action.revision) else {
-            self.needs_reply.1 = "背包无法更新，包扎中止。".into();
+            self.actions.needs_reply.1 = "背包无法更新，包扎中止。".into();
             return false;
         };
-        let cell = &mut self.inventory.slots[action.slot as usize];
+        let cell = &mut self.character.inventory.slots[action.slot as usize];
         let item = cell.as_mut().unwrap();
         item.quantity -= 1;
         if item.quantity == 0 {
             *cell = None;
         }
-        self.inventory.revision = revision;
-        let wound = &mut self.injuries.wounds[action.view.part as usize];
+        self.character.inventory.revision = revision;
+        let wound = &mut self.character.injuries.wounds[action.view.part as usize];
         wound.bleeding = 0;
         wound.bandaged = true;
-        if !self.injuries.bleeding() {
-            self.injuries.loss_units = 0;
+        if !self.character.injuries.bleeding() {
+            self.character.injuries.loss_units = 0;
         }
-        self.needs_reply.1 = "已止血。短休可恢复伤势。".into();
+        self.actions.needs_reply.1 = "已止血。短休可恢复伤势。".into();
         true
     }
 }
@@ -287,12 +288,15 @@ mod tests {
         ] {
             p.hurt(source);
         }
-        assert_eq!((p.hp, p.injuries), (92, Injuries::new(1)));
+        assert_eq!(
+            (p.character.hp, p.character.injuries),
+            (92, Injuries::new(1))
+        );
         for (index, part) in HIT_ORDER.into_iter().enumerate() {
             p.hurt(Damage::Enemy(GameMode::Survival));
-            assert_eq!(p.hp, 88 - index as i32 * 4);
+            assert_eq!(p.character.hp, 88 - index as i32 * 4);
             assert_eq!(
-                p.injuries.wounds[part as usize],
+                p.character.injuries.wounds[part as usize],
                 Wound {
                     damage: 16,
                     bleeding: 1,
@@ -302,9 +306,10 @@ mod tests {
         }
         assert_eq!(p.melee_ticks(), 14);
         for _ in 0..60 {
-            p.injuries.hit();
+            p.character.injuries.hit();
         }
         assert!(p
+            .character
             .injuries
             .wounds
             .iter()
@@ -312,17 +317,17 @@ mod tests {
         for _ in 0..30 {
             p.bleed();
         }
-        assert_eq!(p.hp, 67);
+        assert_eq!(p.character.hp, 67);
         w.mode = GameMode::Sandbox;
         // Keep the fixture consistent with sandbox sight checks when switching
         // modes. A survival roster here would cause the contact to be rejected.
         w.frontier.roster = None;
-        let before = w.players[&1].injuries;
+        let before = w.players[&1].character.injuries;
         enemy(&mut w);
         w.tick = 29;
         w.tick();
-        assert_eq!(w.players[&1].injuries, before);
-        assert_eq!(w.players[&1].hp, 63);
+        assert_eq!(w.players[&1].character.injuries, before);
+        assert_eq!(w.players[&1].character.hp, 63);
         assert!(w.survival_view(&w.players[&1]).is_none());
     }
 
@@ -344,9 +349,9 @@ mod tests {
             w.npcs.clear();
             for (index, &part) in HIT_ORDER.iter().enumerate().skip(encounter * 2).take(2) {
                 let p = &w.players[&1];
-                assert_eq!(p.injuries.wounds[part as usize].bleeding, 1);
+                assert_eq!(p.character.injuries.wounds[part as usize].bleeding, 1);
                 let mut r = request(index as u64 + 2);
-                r.revision = p.inventory.revision;
+                r.revision = p.character.inventory.revision;
                 if let NeedsAction::Bandage { part: target, .. } = &mut r.action {
                     *target = part;
                 }
@@ -359,55 +364,55 @@ mod tests {
             println!(
                 "encounter {} hp={} dressings={:?} wounds={:?} cooldown={}",
                 encounter + 1,
-                p.hp,
-                p.inventory.slots[8],
-                p.injuries.wounds,
+                p.character.hp,
+                p.character.inventory.slots[8],
+                p.character.injuries.wounds,
                 w.needs_view(p).claim_in
             );
-            assert!(!p.injuries.bleeding() && p.hp >= 75);
+            assert!(!p.character.injuries.bleeding() && p.character.hp >= 75);
         }
-        assert!(w.players[&1].inventory.slots[8].is_none());
+        assert!(w.players[&1].character.inventory.slots[8].is_none());
         w.players.get_mut(&1).unwrap().start_rest(10).unwrap();
-        let hp = w.players[&1].hp;
+        let hp = w.players[&1].character.hp;
         for _ in 0..300 {
             w.tick();
         }
-        assert_eq!(w.players[&1].hp, hp + 1);
+        assert_eq!(w.players[&1].character.hp, hp + 1);
     }
 
     #[test]
     fn bleed_can_kill_on_final_tick_once_and_new_life_rejects_old_action() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.injuries.hit();
-        p.injuries.loss_units = 60;
-        p.hp = 1;
+        p.character.injuries.hit();
+        p.character.injuries.loss_units = 60;
+        p.character.hp = 1;
         w.needs_request(1, request(1));
         for _ in 1..90 {
             w.tick();
         }
-        assert_eq!(w.players[&1].hp, 1);
+        assert_eq!(w.players[&1].character.hp, 1);
         enemy(&mut w);
         w.tick();
         let p = &w.players[&1];
-        assert_eq!(p.hp, 0);
-        assert!(p.dressing.is_none() && p.life.died_at.is_some());
-        assert_eq!(p.injuries.next_hit, 1);
-        assert_eq!(p.death_cause, Some(DeathCause::BloodLoss));
-        let frozen = p.injuries;
+        assert_eq!(p.character.hp, 0);
+        assert!(p.actions.dressing.is_none() && p.character.life.died_at.is_some());
+        assert_eq!(p.character.injuries.next_hit, 1);
+        assert_eq!(p.character.death_cause, Some(DeathCause::BloodLoss));
+        let frozen = p.character.injuries;
         for _ in 0..90 {
             w.tick();
         }
-        assert_eq!(w.players[&1].injuries, frozen);
+        assert_eq!(w.players[&1].character.injuries, frozen);
         let view = w.survival_view(&w.players[&1]).unwrap();
         assert_eq!(view.remains.len(), 1);
         assert_eq!(view.remains[0].stacks, 4);
         w.new_character(1, 1);
         w.needs_request(1, request(99));
         let p = &w.players[&1];
-        assert_eq!(p.injuries, Injuries::new(2));
-        assert_eq!(p.needs_reply.0, 0);
-        assert_eq!(p.inventory.slots[8].as_ref().unwrap().quantity, 2);
+        assert_eq!(p.character.injuries, Injuries::new(2));
+        assert_eq!(p.actions.needs_reply.0, 0);
+        assert_eq!(p.character.inventory.slots[8].as_ref().unwrap().quantity, 2);
     }
 
     #[test]
@@ -418,7 +423,7 @@ mod tests {
             let (mut w, _rx) = fixture();
             let p = w.players.get_mut(&1).unwrap();
             p.hurt(Damage::Enemy(GameMode::Survival));
-            p.injuries.loss_units = 60;
+            p.character.injuries.loss_units = 60;
             assert!(p.start_dressing(1, 0, Head, 8, BANDAGE).is_err());
             assert!(p.start_dressing(1, 0, LeftLeg, 1, BANDAGE).is_err());
             assert!(p.start_dressing(1, 0, LeftLeg, 8, DRINK).is_err());
@@ -439,8 +444,8 @@ mod tests {
                 w.tick();
             }
             let p = &w.players[&1];
-            assert_eq!(p.dressing.unwrap().view.remaining, 1);
-            assert_eq!(p.inventory.slots[8].as_ref().unwrap().quantity, 2);
+            assert_eq!(p.actions.dressing.unwrap().view.remaining, 1);
+            assert_eq!(p.character.inventory.slots[8].as_ref().unwrap().quantity, 2);
             match reason {
                 "enemy" => enemy(&mut w),
                 "bag" => w.inventory_command(
@@ -476,24 +481,24 @@ mod tests {
             w.tick();
             w.needs_request(1, request(1));
             let p = &w.players[&1];
-            assert!(p.dressing.is_none(), "{reason}");
-            assert_eq!(p.hp, if reason == "enemy" { 91 } else { 95 });
+            assert!(p.actions.dressing.is_none(), "{reason}");
+            assert_eq!(p.character.hp, if reason == "enemy" { 91 } else { 95 });
             assert_eq!(
-                p.inventory.slots[8].as_ref().unwrap().quantity,
+                p.character.inventory.slots[8].as_ref().unwrap().quantity,
                 if reason == "success" { 1 } else { 2 }
             );
-            let wound = p.injuries.wounds[4];
+            let wound = p.character.injuries.wounds[4];
             assert_eq!(wound.damage, 16);
             assert_eq!(wound.bandaged, reason == "success");
             if reason == "success" {
                 assert_eq!(wound.bleeding, 0);
-                assert_eq!(p.inventory.revision, 1);
+                assert_eq!(p.character.inventory.revision, 1);
                 let p = w.players.get_mut(&1).unwrap();
                 for _ in 0..6 {
-                    p.injuries.hit();
+                    p.character.injuries.hit();
                 }
                 assert_eq!(
-                    p.injuries.wounds[4],
+                    p.character.injuries.wounds[4],
                     Wound {
                         damage: 32,
                         bleeding: 2,
@@ -508,18 +513,18 @@ mod tests {
     fn rest_heals_at_full_hp_but_not_while_bleeding_and_head_injury_slows_it() {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
-        p.injuries.hit();
+        p.character.injuries.hit();
         p.start_rest(1).unwrap();
         for _ in 0..150 {
             p.recover();
         }
-        assert_eq!(p.injuries.wounds[4].damage, 16);
-        p.injuries.wounds[4] = Wound {
+        assert_eq!(p.character.injuries.wounds[4].damage, 16);
+        p.character.injuries.wounds[4] = Wound {
             damage: 8,
             bleeding: 0,
             bandaged: true,
         };
-        p.injuries.wounds[0] = Wound {
+        p.character.injuries.wounds[0] = Wound {
             damage: 4,
             bleeding: 0,
             bandaged: true,
@@ -527,16 +532,22 @@ mod tests {
         for _ in 1..300 {
             w.tick();
         }
-        assert_eq!(w.players[&1].injuries.wounds[0].damage, 4);
+        assert_eq!(w.players[&1].character.injuries.wounds[0].damage, 4);
         w.tick();
         let p = w.players.get_mut(&1).unwrap();
-        assert_eq!((p.hp, p.injuries.wounds[4].damage), (100, 4));
-        p.hp = 99;
+        assert_eq!(
+            (p.character.hp, p.character.injuries.wounds[4].damage),
+            (100, 4)
+        );
+        p.character.hp = 99;
         for _ in 0..150 {
             w.tick();
         }
-        assert_eq!(w.players[&1].hp, 100);
-        assert_eq!(w.players[&1].injuries.wounds, [Wound::default(); 6]);
+        assert_eq!(w.players[&1].character.hp, 100);
+        assert_eq!(
+            w.players[&1].character.injuries.wounds,
+            [Wound::default(); 6]
+        );
     }
 
     #[test]
@@ -544,11 +555,11 @@ mod tests {
         let (mut w, _rx) = fixture();
         let p = w.players.get_mut(&1).unwrap();
         p.hurt(Damage::Enemy(GameMode::Survival));
-        p.injuries.loss_units = 148;
+        p.character.injuries.loss_units = 148;
         w.needs_request(1, request(1));
         w.tick();
-        let original = w.players[&1].injuries;
-        assert!(w.players[&1].dressing.is_some());
+        let original = w.players[&1].character.injuries;
+        assert!(w.players[&1].actions.dressing.is_some());
         w.unregister_player(1);
         let (tx, _rx) = mpsc::channel(1024);
         w.register_profile(2, [2; 16], "Bob".into(), tx.clone())
@@ -566,11 +577,11 @@ mod tests {
             .register_profile(3, [1; 16], "Alice".into(), tx)
             .unwrap();
         let p = &loaded.players[&3];
-        assert_eq!(p.injuries, original);
-        assert!(p.dressing.is_none());
-        assert_eq!(p.inventory.slots[8].as_ref().unwrap().quantity, 2);
+        assert_eq!(p.character.injuries, original);
+        assert!(p.actions.dressing.is_none());
+        assert_eq!(p.character.inventory.slots[8].as_ref().unwrap().quantity, 2);
         loaded.tick();
-        assert_eq!(loaded.players[&3].hp, 95);
+        assert_eq!(loaded.players[&3].character.hp, 95);
         let bytes = std::fs::read(&path).unwrap();
         for variant in 0..8 {
             let mut save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();

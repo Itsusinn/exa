@@ -16,12 +16,16 @@ fn boarding(
     req: &VehicleRequest,
 ) -> Result<Neighbors, InteractionError> {
     let row = w.frontier.fleet.get(id).unwrap();
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     let local = w.vehicle_neighbors(feet, 1, Some(id)).unwrap();
     let near = local.view(&w.terrain);
     let current = (target(w, id), row.state.pose);
     assert_eq!(
-        near.resolve_vehicle(feet, req, Some(current))?,
+        near.resolve_vehicle(
+            feet,
+            &req.interaction().ok_or(InteractionError::InvalidRequest)?,
+            Some(current)
+        )?,
         Intent::Board(current.0)
     );
     near.access(row.state.pose, feet)?;
@@ -54,7 +58,7 @@ fn advance(w: &mut VoxelWorld, input: PlayerInput) -> DriveStep {
     assert_eq!(done.state, step.state);
     assert_eq!(done.revision, revision + 1);
     assert_eq!(w.frontier.fleet.get(id).unwrap().assembly, step.assembly);
-    w.players.get_mut(&1).unwrap().body.position = done.state.pose.driver_feet();
+    w.players.get_mut(&1).unwrap().character.body.position = done.state.pose.driver_feet();
     step
 }
 
@@ -62,7 +66,7 @@ fn advance(w: &mut VoxelWorld, input: PlayerInput) -> DriveStep {
 fn board_rechecks_live_revision_ray_and_transfer_before_commit() {
     let (mut w, _rx) = world();
     let id = car(&mut w, CAR);
-    w.players.get_mut(&1).unwrap().body.position = [37.5, 7., 32.2];
+    w.players.get_mut(&1).unwrap().character.body.position = [37.5, 7., 32.2];
     let aim = |w: &VoxelWorld| {
         request(
             w,
@@ -131,7 +135,7 @@ fn boosted_negative_seam_trip_stops_and_waits_for_a_real_exit() {
         }
     }
     let id = car(&mut w, [-16., 7., 1.5]);
-    w.players.get_mut(&1).unwrap().body.position = [-16., 7., 3.2];
+    w.players.get_mut(&1).unwrap().character.body.position = [-16., 7., 3.2];
     let ticket = target(&w, id);
     let req = request(&w, VehicleAction::Board { target: ticket });
     let checked = boarding(&w, id, &req).unwrap();
@@ -146,7 +150,7 @@ fn boosted_negative_seam_trip_stops_and_waits_for_a_real_exit() {
             &checked.actors,
         )
         .unwrap();
-    w.players.get_mut(&1).unwrap().body.position = boarded.state.pose.driver_feet();
+    w.players.get_mut(&1).unwrap().character.body.position = boarded.state.pose.driver_feet();
 
     let gas = PlayerInput {
         forward: 1.,
@@ -234,7 +238,7 @@ fn boosted_negative_seam_trip_stops_and_waits_for_a_real_exit() {
         .fleet
         .replace(id, revision, Change::Leave(1), &w.terrain, &local.actors)
         .unwrap();
-    w.players.get_mut(&1).unwrap().body.position = feet;
+    w.players.get_mut(&1).unwrap().character.body.position = feet;
     assert!(w.frontier.fleet.driven_by(1).is_none());
     let after = w.vehicle_neighbors(feet, 2, None).unwrap();
     assert!(after.actors.contains(&feet));

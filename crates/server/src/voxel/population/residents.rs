@@ -66,7 +66,7 @@ impl VoxelWorld {
                     || self
                         .players
                         .iter()
-                        .any(|(&key, p)| key == id || p.uuid == Some(uuid))
+                        .any(|(&key, p)| key == id || p.profile.uuid == Some(uuid))
                     || self.saved_players.contains_key(&uuid)
                     || self.restored_instances.contains(&uuid)
                     || fleet.tool_owner(&uuid).is_some()
@@ -78,7 +78,10 @@ impl VoxelWorld {
                 // query, including a sleeping NPC across a cell boundary.
                 let center = std::array::from_fn(|i| (area.min[i] + area.max[i]) * 0.5);
                 zombie.is_some_and(|n| blocks(n.position))
-                    || self.players.values().any(|p| blocks(p.body.position))
+                    || self
+                        .players
+                        .values()
+                        .any(|p| blocks(p.character.body.position))
                     || self
                         .npcs
                         .nearby(center, 4.)

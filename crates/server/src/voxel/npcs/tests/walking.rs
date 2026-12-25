@@ -70,7 +70,7 @@ impl Arena {
     }
 
     fn hide(&mut self) {
-        self.w.players.get_mut(&1).unwrap().body.position = [34., 34., 34.];
+        self.w.players.get_mut(&1).unwrap().character.body.position = [34., 34., 34.];
     }
 
     fn wall(&mut self, x: i32, z: i32, block: u8) {
@@ -104,12 +104,12 @@ fn flat_pursuit_keeps_speed_yaw_stop_and_cooldown_without_search() {
     let stop = a.pos();
     assert!((1.20..=1.25).contains(&distance(stop, EAST)));
     let first = a.w.npcs.npc(a.h).attack_tick;
-    assert_eq!(a.w.players[&1].hp, 96);
+    assert_eq!(a.w.players[&1].character.hp, 96);
     while a.w.tick < first + 30 {
-        assert_eq!(a.w.players[&1].hp, 96);
+        assert_eq!(a.w.players[&1].character.hp, 96);
         assert_eq!(a.tick(), stop);
     }
-    assert_eq!(a.w.players[&1].hp, 92);
+    assert_eq!(a.w.players[&1].character.hp, 92);
     assert!((a.w.npcs.npc(a.h).actor.yaw - std::f32::consts::FRAC_PI_2).abs() < 0.001);
     assert_eq!(a.totals.requests, 0);
 }
@@ -143,12 +143,12 @@ fn unheard_motion_cannot_redirect_a_swing_detour_through_a_single_door() {
             west |= p[0] < 30.;
             around |= west && (p[2] - 34.5).abs() > 2.8;
             if !a.seen() {
-                assert_eq!(a.w.players[&1].hp, 100);
+                assert_eq!(a.w.players[&1].character.hp, 100);
                 assert_eq!(a.w.npcs.npc(a.h).attack_tick, 0);
             } else {
                 assert!(stay && around);
             }
-            if a.w.players[&1].hp < 100 || distance(p, point) <= ARRIVAL {
+            if a.w.players[&1].character.hp < 100 || distance(p, point) <= ARRIVAL {
                 break;
             }
         }
@@ -156,7 +156,7 @@ fn unheard_motion_cannot_redirect_a_swing_detour_through_a_single_door() {
         assert!(a.totals.requests <= 3);
         if stay {
             assert!(a.seen());
-            assert_eq!(a.w.players[&1].hp, 96);
+            assert_eq!(a.w.players[&1].character.hp, 96);
             assert!(distance(a.pos(), point) < 1.65);
         } else {
             let end = a.pos();
@@ -185,7 +185,7 @@ fn last_sighting_detours_to_original_point_or_expires_mid_route() {
         for _ in 1..MEMORY_TICKS {
             let p = a.tick();
             side |= (p[2] - 34.5).abs() > 0.9;
-            assert_eq!(a.w.players[&1].hp, 100);
+            assert_eq!(a.w.players[&1].character.hp, 100);
         }
         assert!(side);
         assert_eq!(a.seen(), long);
@@ -220,7 +220,7 @@ fn route_rechecks_a_new_cabinet_and_replans_through_the_other_gap() {
             assert!((36.3..36.7).contains(&z));
             crossed = true;
         }
-        if a.w.players[&1].hp < 100 {
+        if a.w.players[&1].character.hp < 100 {
             break;
         }
     }
@@ -230,7 +230,7 @@ fn route_rechecks_a_new_cabinet_and_replans_through_the_other_gap() {
         a.pos(),
         a.totals
     );
-    assert_eq!(a.w.players[&1].hp, 96);
+    assert_eq!(a.w.players[&1].character.hp, 96);
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn real_treads_and_narrow_lane_walk_both_ways() {
             a.totals
         );
         assert_eq!(a.totals.requests, 1);
-        assert!(a.w.players[&1].hp < 100);
+        assert!(a.w.players[&1].character.hp < 100);
     }
 }
 
@@ -369,12 +369,12 @@ fn a_device_inserted_during_a_detour_blocks_the_planned_segment() {
             assert!((z - 36.5).abs() < 0.1);
             crossed = true;
         }
-        if a.w.players[&1].hp < 100 {
+        if a.w.players[&1].character.hp < 100 {
             break;
         }
     }
     assert!(crossed && a.totals.replans > 0);
-    assert_eq!(a.w.players[&1].hp, 96);
+    assert_eq!(a.w.players[&1].character.hp, 96);
 }
 
 #[test]
@@ -393,7 +393,7 @@ fn changed_target_and_new_body_do_not_use_the_old_turn() {
             a.rx = player(&mut a.w, 1, EAST);
             a.w.terrain.set([33, 20, 34], AIR);
         } else {
-            a.w.players.get_mut(&1).unwrap().body.position = [28.5, 20., 35.5];
+            a.w.players.get_mut(&1).unwrap().character.body.position = [28.5, 20., 35.5];
         }
         let p = a.tick();
         assert_eq!(p[0] > before[0], replacement);
@@ -409,7 +409,7 @@ fn omitted_column_invalidates_the_route_without_generating_it() {
     a.swing();
     a.tick();
     assert!(a.searched());
-    a.w.players.get_mut(&1).unwrap().body.position = [30.5, 34., 34.5];
+    a.w.players.get_mut(&1).unwrap().character.body.position = [30.5, 34., 34.5];
     a.w.terrain.unload_column([2, 2]);
     let columns = a.w.terrain.columns();
     for _ in 0..110 {
@@ -443,11 +443,11 @@ fn route_is_discarded_on_wake_reopen_and_slot_reuse() {
             .searched
     );
     let prev = a.pos();
-    a.w.players.get_mut(&1).unwrap().body.position = [34., 65., 34.];
+    a.w.players.get_mut(&1).unwrap().character.body.position = [34., 65., 34.];
     for _ in 0..=PERIOD {
         assert_eq!(a.tick(), prev);
     }
-    a.w.players.get_mut(&1).unwrap().body.position = EAST;
+    a.w.players.get_mut(&1).unwrap().character.body.position = EAST;
     a.w.terrain.set([33, 20, 34], AIR);
     assert!(a.tick()[0] > prev[0]);
     assert!(!a.searched());
@@ -488,7 +488,7 @@ fn crowded_door_and_sealed_platform_profile_rotate_across_all_six_phases() {
         let target = [32.5, 20.5, 34.5];
         let mut rx = player(&mut w, 1, target);
         let p = w.players.get_mut(&1).unwrap();
-        p.flying = false;
+        p.actions.flying = false;
         p.construction(0);
         let mut handles = Vec::new();
         for i in 0..100 {
@@ -575,11 +575,11 @@ fn off_centre_grounded_sound_on_a_half_landing_finishes_after_the_last_waypoint(
         }
     }
     a.wall(33, 34, STONE);
-    a.w.players.get_mut(&1).unwrap().flying = false;
+    a.w.players.get_mut(&1).unwrap().actions.flying = false;
     a.swing();
     a.tick();
     assert!(!a.seen() && a.searched());
-    a.w.players.get_mut(&1).unwrap().flying = true;
+    a.w.players.get_mut(&1).unwrap().actions.flying = true;
     a.hide();
     for _ in 0..160 {
         a.tick();

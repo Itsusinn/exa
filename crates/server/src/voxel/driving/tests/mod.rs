@@ -79,11 +79,11 @@ fn board(w: &mut VoxelWorld, id: VehicleId, driver: u32) {
     change(w, id, Change::Board(driver));
     let pose = w.frontier.fleet.driven_by(driver).unwrap().state.pose;
     let p = w.players.get_mut(&driver).unwrap();
-    p.body = Body {
+    p.character.body = Body {
         position: pose.driver_feet(),
         ..Default::default()
     };
-    p.flying = false;
+    p.actions.flying = false;
 }
 
 fn seated() -> (VoxelWorld, Receiver) {
@@ -105,8 +105,13 @@ fn gas() -> PlayerInput {
 
 fn queue(w: &mut VoxelWorld, id: u32, input: PlayerInput) {
     let p = &w.players[&id];
-    w.input_for_life(id, p.life.generation, p.inputs.received + 1, input)
-        .unwrap();
+    w.input_for_life(
+        id,
+        p.character.life.generation,
+        p.connection.inputs.received + 1,
+        input,
+    )
+    .unwrap();
 }
 
 fn frame(rx: &mut Receiver) -> Snapshot3d {
@@ -127,9 +132,9 @@ fn check_frame(w: &VoxelWorld, rx: &mut Receiver, id: u32, seq: u32, view: Playe
     let pose = car.state.pose;
     let speed = car.state.speed_mm_s();
     assert_eq!(snapshot.seq, seq);
-    assert_eq!(p.inputs.snapshot_seq(), seq);
+    assert_eq!(p.connection.inputs.snapshot_seq(), seq);
     assert!(!snapshot.flying && !snapshot.body.grounded);
-    assert_eq!(snapshot.body, p.body);
+    assert_eq!(snapshot.body, p.character.body);
     assert_eq!(snapshot.body.position, pose.driver_feet());
     assert_eq!(
         snapshot.body.velocity,
@@ -166,11 +171,11 @@ fn simulate(w: &VoxelWorld, driver: u32, input: PlayerInput) -> DriveStep {
 // never reimplement acceleration, steering, collision or fuel consumption.
 fn advance(w: &mut VoxelWorld, rx: &mut Receiver) -> DriveStep {
     let p = &w.players[&1];
-    let (seq, input) = p.inputs.inbox.front().copied().unwrap_or((
-        p.inputs.last_seq,
+    let (seq, input) = p.connection.inputs.inbox.front().copied().unwrap_or((
+        p.connection.inputs.last_seq,
         PlayerInput {
-            yaw: p.yaw,
-            pitch: p.pitch,
+            yaw: p.character.yaw,
+            pitch: p.character.pitch,
             ..Default::default()
         },
     ));
@@ -246,20 +251,20 @@ fn one_per_tick_then_coast_brake_reverse_and_steer_independently_of_look() {
         yaw: -2.,
         ..gas()
     };
-    let generation = w.players[&1].life.generation;
+    let generation = w.players[&1].character.life.generation;
     w.input_for_life(1, generation + 1, 1, turn).unwrap();
     advance(&mut w, &mut rx);
-    assert_eq!(w.players[&1].inputs.last_seq, 0);
+    assert_eq!(w.players[&1].connection.inputs.last_seq, 0);
     queue(&mut w, 1, gas());
     queue(&mut w, 1, turn);
     let first = advance(&mut w, &mut rx);
     assert_eq!(first.state.pose.yaw(), 0.);
-    assert_eq!(w.players[&1].inputs.inbox[0], (3, turn));
+    assert_eq!(w.players[&1].connection.inputs.inbox[0], (3, turn));
     let second = advance(&mut w, &mut rx);
     assert!(second.state.pose.yaw() > 0.);
     let coast = advance(&mut w, &mut rx);
     assert_eq!(coast.state.speed_mm_s(), 225);
-    assert_eq!(w.players[&1].yaw, turn.yaw);
+    assert_eq!(w.players[&1].character.yaw, turn.yaw);
     let brake = PlayerInput { jump: true, ..turn };
     let stopped = drive_once(&mut w, &mut rx, brake);
     assert_eq!(stopped.state, DriveState::parked(coast.state.pose));
@@ -277,12 +282,12 @@ fn one_per_tick_then_coast_brake_reverse_and_steer_independently_of_look() {
 fn stationary_look_and_idle_skip_revisions_and_actions_but_keep_vitals() {
     let (mut w, mut rx) = seated();
     let p = w.players.get_mut(&1).unwrap();
-    let wound = &mut p.injuries.wounds[BodyPart::LeftArm as usize];
+    let wound = &mut p.character.injuries.wounds[BodyPart::LeftArm as usize];
     wound.damage = 80;
     wound.bleeding = 3;
-    let mut needs = p.needs;
-    let inventory = p.inventory.clone();
-    let feet = p.body.position;
+    let mut needs = p.character.needs;
+    let inventory = p.character.inventory.clone();
+    let feet = p.character.body.position;
     w.items[0].position = feet;
     let old = w.frontier.fleet.snapshot();
     w.take_survival_dirty();
@@ -301,18 +306,18 @@ fn stationary_look_and_idle_skip_revisions_and_actions_but_keep_vitals() {
         }
         advance(&mut w, &mut rx);
         let p = &w.players[&1];
-        assert_eq!(p.needs, needs);
-        assert_eq!(p.hp, if n == 50 { 99 } else { 100 });
-        assert_eq!(p.attack_tick, 0);
+        assert_eq!(p.character.needs, needs);
+        assert_eq!(p.character.hp, if n == 50 { 99 } else { 100 });
+        assert_eq!(p.actions.attack_tick, 0);
         assert_eq!(p.pending_sounds(), 0);
-        assert_eq!(p.inventory, inventory);
+        assert_eq!(p.character.inventory, inventory);
         assert_eq!(w.items[0].position, feet);
         assert!(!w.take_survival_dirty());
     }
     assert_eq!(w.frontier.fleet.snapshot(), old);
-    assert_eq!(w.players[&1].recovery.fatigue(), 1);
+    assert_eq!(w.players[&1].character.recovery.fatigue(), 1);
     assert_ne!(
-        w.players[&1].thermal,
-        thermal::Thermal::new(w.players[&1].life.generation)
+        w.players[&1].character.thermal,
+        thermal::Thermal::new(w.players[&1].character.life.generation)
     );
 }

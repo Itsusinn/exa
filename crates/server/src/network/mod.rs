@@ -130,7 +130,9 @@ async fn serve_loop(
                     distant.tick(world);
                     saves.start(world);
                 }).await;
-                designer.poll().await;
+                if let Some((id, answer)) = designer.poll().await {
+                    wm.with(|world| world.send_required(id, ServerMessage::Distillation(answer))).await;
+                }
                 // A busy authority tick must give the QUIC writer/readers an
                 // opportunity to run, including on current-thread runtimes.
                 tokio::task::yield_now().await;
@@ -244,135 +246,100 @@ async fn handle_connection(connection: Connection, commands: Commands) -> Result
         tokio::time::timeout(std::time::Duration::from_secs(10), read_frame(&mut recv)).await??;
     let msg: ClientMessage = rmp_serde::from_slice(&frame).context("deserialize login")?;
 
-    let (pid, player_rx, distant_rx, terrain_budget) = match msg {
-        ClientMessage::Login {
-            version,
-            player_name,
-            player_uuid,
-        } => {
-            anyhow::ensure!(
-                version == exa_protocol::PROTOCOL_VERSION,
-                "protocol version mismatch"
-            );
-            anyhow::ensure!(player_name.len() <= 128, "player name too long");
-            let Login {
-                terrain_budget,
-                id: pid,
-                initial,
-                live,
-                distant,
-            } = match commands
-                .login(player_name.clone(), player_uuid, connection.clone())
-                .await
-            {
-                Ok(login) => login,
-                Err(e) => {
-                    write_frame(&mut send, &rmp_serde::to_vec(&login_rejection(&e))?).await?;
-                    let _ = send.finish();
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), send.stopped())
-                        .await;
-                    return Err(e);
-                }
-            };
-            let login_result: Result<()> = async {
-                for message in initial {
-                    write_frame(&mut send, &rmp_serde::to_vec(&message)?).await?;
-                }
-                Ok(())
-            }
-            .await;
-            if let Err(e) = login_result {
-                commands.player(pid, ClientMessage::Logout).await?;
-                return Err(e);
-            }
-            info!(player_id = pid, %player_name, "Player logged in");
-            (pid, live, distant, terrain_budget)
+    let ClientMessage::Login {
+        version,
+        player_name,
+        player_uuid,
+    } = msg
+    else {
+        anyhow::bail!("expected login message");
+    };
+    anyhow::ensure!(
+        version == exa_protocol::PROTOCOL_VERSION,
+        "protocol version mismatch"
+    );
+    anyhow::ensure!(player_name.len() <= 128, "player name too long");
+    let Login {
+        id,
+        initial,
+        mut live,
+        mut distant,
+        terrain_budget,
+        mut disconnected,
+    } = match commands.login(player_name.clone(), player_uuid).await {
+        Ok(login) => login,
+        Err(e) => {
+            write_frame(&mut send, &rmp_serde::to_vec(&login_rejection(&e))?).await?;
+            let _ = send.finish();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), send.stopped()).await;
+            return Err(e);
         }
-        _ => anyhow::bail!("expected login message"),
     };
 
-    // Spawn forwarder: authority → client
-    let send_arc = Arc::new(Mutex::new(send));
-    let send_clone = send_arc.clone();
-    let writer_connection = connection.clone();
-    let forwarder_span = span!(Level::DEBUG, "msg_forwarder", player_id = pid);
-    let forwarder = tokio::spawn(
-        async move {
-            let mut rx = player_rx;
-            let mut distant_rx = distant_rx;
+    // The reader and sole writer live for the whole session. Only termination
+    // cancels an in-progress frame, including a blocked initial catalog write.
+    let session = async {
+        for message in initial {
+            write_frame(&mut send, &rmp_serde::to_vec(&message)?).await?;
+        }
+        info!(player_id = id, %player_name, "Player logged in");
+        let writer = async {
+            let mut in_snapshot = false;
             loop {
-                // Display traffic has its own bounded queue and cannot consume
-                // the reliable live queue's slots. Preserve far view/tile FIFO.
+                // The writer may run between two sends from the same reservation.
+                // Keep the clock/pages contiguous through the matching World3d.
                 let msg = tokio::select! {
                     biased;
-                    msg=rx.recv()=>msg,
-                    msg=distant_rx.recv()=>msg,
+                    msg = live.recv() => msg,
+                    msg = distant.recv(), if !in_snapshot => msg,
                 };
-                let Some(msg)=msg else {break;};
-                let data = match rmp_serde::to_vec(&msg) {
-                    Ok(d) => d,
-                    Err(e) => {
-                        error!(error = %e, "Serialize server message");
-                        break;
-                    }
+                let Some(msg) = msg else {
+                    return Ok(());
                 };
-                let mut s = send_clone.lock().await;
-                if let Err(error) = write_frame(&mut s, &data).await {
-                    warn!(player_id=pid,bytes=data.len(),live_queued=rx.len(),distant_queued=distant_rx.len(),error=%error,"server message write failed");
-                    break;
-                }
+                in_snapshot = matches!(
+                    msg,
+                    ServerMessage::ClockSync { .. } | ServerMessage::GroundPage(_)
+                );
+                let data = rmp_serde::to_vec(&msg).context("serialize server message")?;
+                write_frame(&mut send, &data).await?;
                 if matches!(msg, ServerMessage::World3d(_)) {
-                    let stats = writer_connection.stats().path;
+                    let stats = connection.stats().path;
                     terrain_budget.on_snapshot(stats.cwnd, stats.rtt);
                 }
             }
-            debug!("Message forwarder stopped");
-            writer_connection.close(0u32.into(), b"server stream ended");
-        }
-        .instrument(forwarder_span),
-    );
-
-    let player_id = pid;
-
-    // Main loop: handle client messages
-    let result: Result<()> = async {
-        loop {
-            let frame = match read_frame(&mut recv).await {
-                Ok(f) => f,
-                Err(_) => break,
-            };
-
-            let msg: ClientMessage = match rmp_serde::from_slice(&frame) {
-                Ok(m) => m,
-                Err(e) => {
-                    warn!(error = %e, "Deserialize client message failed");
-                    continue;
+        };
+        let reader = async {
+            while let Ok(frame) = read_frame(&mut recv).await {
+                let msg: ClientMessage = match rmp_serde::from_slice(&frame) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        warn!(error = %e, "Deserialize client message failed");
+                        continue;
+                    }
+                };
+                match msg {
+                    ClientMessage::Logout => break,
+                    ClientMessage::Login { .. } => debug!("Ignoring repeated login"),
+                    command => commands.player(id, command).await?,
                 }
-            };
-
-            match msg {
-                ClientMessage::Ping { seq } => {
-                    let pong = ServerMessage::Pong { seq };
-                    let data = rmp_serde::to_vec(&pong)?;
-                    let mut send = send_arc.lock().await;
-                    write_frame(&mut send, &data).await?;
-                }
-                ClientMessage::Logout => {
-                    info!("Player logged out");
-                    break;
-                }
-                ClientMessage::Login { .. } => debug!("Ignoring repeated login"),
-                command => commands.player(player_id, command).await?,
             }
+            Ok(())
+        };
+        tokio::select! {
+            result = writer => result,
+            result = reader => result,
         }
-        Ok(())
-    }
-    .await;
-
-    // Cleanup
-    let cleanup = commands.player(player_id, ClientMessage::Logout).await;
-    forwarder.abort();
-    info!(player_id, "Player disconnected");
+    };
+    let result: Result<()> = tokio::select! {
+        biased;
+        _ = &mut disconnected => {
+            connection.close(0u32.into(), b"server stream ended");
+            Ok(())
+        }
+        result = session => result,
+    };
+    let cleanup = commands.player(id, ClientMessage::Logout).await;
+    info!(player_id = id, "Player disconnected");
     connection.close(0u32.into(), b"bye");
     result.and(cleanup)
 }

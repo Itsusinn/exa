@@ -2,7 +2,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use exa_protocol::MAX_PIPE_ROUTE;
+use exa_model::MAX_PIPE_ROUTE;
 type Cell = [i32; 3];
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

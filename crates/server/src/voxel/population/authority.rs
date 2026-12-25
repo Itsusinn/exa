@@ -163,7 +163,7 @@ fn stream_travel_and_reverse_exploration_agree() {
     w.register_at(1, tx, [-384.5, 34., 203.5]).unwrap();
     w.warm_region(KEEP);
     w.stream_chunks();
-    assert!(w.players[&1].sent_columns.contains(&KEEP));
+    assert!(w.players[&1].view.sent_columns.contains(&KEEP));
     let original = guard(&w).unwrap();
     assert_eq!(original.position, AT);
     let directory = dir();
@@ -183,7 +183,7 @@ fn stream_travel_and_reverse_exploration_agree() {
     travel.register_player(1, tx).unwrap();
     travel.chat(1, "/tp -373.5 34 201.5".into()).unwrap();
     travel.finish_travel();
-    assert_eq!(travel.players[&1].body.position, EAST);
+    assert_eq!(travel.players[&1].character.body.position, EAST);
     assert_eq!(guard(&travel), Some(original));
     for world in [&mut travel, &mut other, &mut w] {
         assert!(world.try_column(KEEP).unwrap());
@@ -358,12 +358,12 @@ fn survivor(w: &mut VoxelWorld) -> mpsc::Receiver<ServerMessage> {
 }
 
 fn step(w: &mut VoxelWorld, rx: &mut mpsc::Receiver<ServerMessage>, input: PlayerInput) {
-    let seq = w.players[&1].inputs.last_seq + 1;
+    let seq = w.players[&1].connection.inputs.last_seq + 1;
     w.input_for_life(1, 1, seq, input).unwrap();
     w.tick();
     while rx.try_recv().is_ok() {}
-    assert_eq!(w.players[&1].inputs.last_seq, seq);
-    assert!(w.players[&1].hp > 0);
+    assert_eq!(w.players[&1].connection.inputs.last_seq, seq);
+    assert!(w.players[&1].character.hp > 0);
 }
 
 // Only move a fresh survivor. The first client visit must generate KEEP.
@@ -383,7 +383,7 @@ fn keep_graphics_start() {
     assert!(!overlaps_grid(start, &w.terrain));
     assert!(w.terrain.solid([-371, 33, 201]));
     assert!(!w.terrain.has_column(KEEP));
-    w.players.get_mut(&1).unwrap().body.position = start;
+    w.players.get_mut(&1).unwrap().character.body.position = start;
     w.save(&dir.join("world3d.bin")).unwrap();
     std::fs::write(
         dir.join("client.uuid"),
@@ -404,7 +404,7 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
     w.ensure_column(NEXT).unwrap();
     assert!(!overlaps_grid(start, &w.terrain));
     assert!(w.terrain.solid([-371, 33, 201]));
-    w.players.get_mut(&1).unwrap().body.position = start;
+    w.players.get_mut(&1).unwrap().character.body.position = start;
     w.warm_region(KEEP);
     for _ in 0..20 {
         step(&mut w, &mut rx, Default::default());
@@ -429,7 +429,7 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
     let investigating = guard(&w).unwrap();
     println!(
         "swing from {:?} investigation={investigating:?}",
-        w.players[&1].body.position
+        w.players[&1].character.body.position
     );
     assert!(
         distance(start, investigating.position) > 13. && column_at(investigating.position) == NEXT
@@ -448,11 +448,11 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
     }
     let seen = guard(&w).unwrap();
     assert!(seen.position[0] > investigating.position[0] + 1.);
-    assert!(distance(w.players[&1].body.position, seen.position) < 13.);
-    let door = w.players[&1].body.position;
+    assert!(distance(w.players[&1].character.body.position, seen.position) < 13.);
+    let door = w.players[&1].character.body.position;
     println!("chase at {door:?} guard={seen:?}");
     w.chat(1, "/spawn".into()).unwrap();
-    assert!(distance(w.players[&1].body.position, seen.position) > 48.);
+    assert!(distance(w.players[&1].character.body.position, seen.position) > 48.);
     for _ in 0..60 {
         step(&mut w, &mut rx, Default::default());
     }
@@ -462,10 +462,10 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
     let mut w = VoxelWorld::load(&path).unwrap();
     assert_eq!(guard(&w), Some(seen));
     let mut rx = survivor(&mut w);
-    w.players.get_mut(&1).unwrap().body.position = door;
+    w.players.get_mut(&1).unwrap().character.body.position = door;
     for _ in 0..320 {
         let Some(enemy) = guard(&w) else { break };
-        let d = distance(w.players[&1].body.position, enemy.position);
+        let d = distance(w.players[&1].character.body.position, enemy.position);
         step(
             &mut w,
             &mut rx,
@@ -479,7 +479,7 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
     }
     assert!(guard(&w).is_none());
     assert_eq!(
-        w.players[&1].inventory.slots[0]
+        w.players[&1].character.inventory.slots[0]
             .as_ref()
             .unwrap()
             .instance
@@ -487,7 +487,7 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
             .durability,
         57
     );
-    println!("kill tick={} hp={}", w.tick, w.players[&1].hp);
+    println!("kill tick={} hp={}", w.tick, w.players[&1].character.hp);
     w.save(&path).unwrap();
     let mut w = VoxelWorld::load(&path).unwrap();
     let mut rx = survivor(&mut w);
@@ -497,7 +497,7 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
     assert_eq!(w.npcs.len(), 3);
     for [x, z] in [[-383.5, 201.5], [-383.5, 198.5]] {
         for _ in 0..120 {
-            let [a, _, b] = w.players[&1].body.position;
+            let [a, _, b] = w.players[&1].character.body.position;
             if (x - a).hypot(z - b) < 0.1 {
                 break;
             }
@@ -511,26 +511,26 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
                 },
             );
         }
-        assert!(distance(w.players[&1].body.position, [x, 34., z]) < 0.12);
+        assert!(distance(w.players[&1].character.body.position, [x, 34., z]) < 0.12);
     }
     let loot = w.containers[&TOOL].items[0].clone();
     assert_eq!(
         exa_simulation::targeted_container(
             &w.terrain,
-            w.players[&1].body.position,
+            w.players[&1].character.body.position,
             -std::f32::consts::FRAC_PI_2,
             -0.92
         ),
         Some(TOOL)
     );
     w.container_command(1, ContainerCommand::Open { position: TOOL });
-    assert_eq!(w.players[&1].open_container, Some(TOOL));
+    assert_eq!(w.players[&1].actions.open_container, Some(TOOL));
     w.container_command(
         1,
         ContainerCommand::Transfer {
             position: TOOL,
             revision: 0,
-            inventory_revision: w.players[&1].inventory.revision,
+            inventory_revision: w.players[&1].character.inventory.revision,
             slot: 0,
             target: None,
             quantity: 1,
@@ -538,6 +538,7 @@ fn survival_keep_swing_crossing_sleep_reopen_kill_and_loot() {
         },
     );
     assert!(w.players[&1]
+        .character
         .inventory
         .slots
         .iter()

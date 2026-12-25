@@ -26,7 +26,7 @@ fn setup() -> (VoxelWorld, VehicleId, Receiver) {
 fn command(w: &VoxelWorld, request_id: u64, anchor: PipeAnchor) -> EquipmentCommand {
     let x = if anchor == START { -6.2 } else { 0.2 };
     let (yaw, pitch) = sight(w, anchor.id, [x, 16.5, 1.1]);
-    let feet = w.players[&1].body.position;
+    let feet = w.players[&1].character.body.position;
     let selected = w
         .frontier
         .with_interaction(w.mode, 1, feet, |view| {
@@ -74,10 +74,10 @@ fn attempt(
     unchanged(w, |w| w.equipment_command(1, cmd));
     let r = receive(rx);
     assert_eq!(r.stage, expected, "Wrong route stage");
-    assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&r));
-    assert_eq!(w.players[&1].pipe_start(), r.anchor);
+    assert_eq!(w.players[&1].connection.pipe_reply.as_ref(), Some(&r));
+    assert_eq!(w.players[&1].connection.pipe_start(), r.anchor);
     assert!(
-        w.players[&1].container_error == r.message,
+        w.players[&1].actions.container_error == r.message,
         "Wrong seated action rejection"
     );
     r
@@ -87,11 +87,11 @@ fn attempt(
 fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay() {
     let (mut w, car, mut rx) = setup();
     let p = w.players.get_mut(&1).unwrap();
-    p.body.grounded = true;
+    p.character.body.grounded = true;
     p.start_rest(1).unwrap();
     let invalid = command(&w, 0, START);
     reject(&mut w, invalid, "无效铺管请求编号。");
-    assert!(w.players[&1].pipe_reply.is_none() && rx.try_recv().is_err());
+    assert!(w.players[&1].connection.pipe_reply.is_none() && rx.try_recv().is_err());
     let begin = command(&w, 1, START);
     let first = attempt(&mut w, &mut rx, begin.clone(), Rejected);
     assert!(first.message == DENIED, "Wrong seated action rejection");
@@ -105,7 +105,7 @@ fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay(
     // Stage a surviving anchor independently of the boarding command.
     board(&mut w, car);
     let p = w.players.get_mut(&1).unwrap();
-    p.body.grounded = true;
+    p.character.body.grounded = true;
     p.start_rest(2).unwrap();
     let lay = command(&w, 3, END);
     let denied = attempt(&mut w, &mut rx, lay.clone(), Rejected);
@@ -122,7 +122,7 @@ fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay(
         stale.message == "铺管请求已过期。",
         "Wrong stale pipe request error"
     );
-    assert_eq!(w.players[&1].pipe_reply.as_ref(), Some(&denied));
+    assert_eq!(w.players[&1].connection.pipe_reply.as_ref(), Some(&denied));
     w.players.get_mut(&1).unwrap().cancel_rest(2).unwrap();
     leave(&mut w, car, AISLE);
     assert_eq!(attempt(&mut w, &mut rx, lay, Rejected), denied);
@@ -133,7 +133,10 @@ fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay(
     assert_eq!(w.next_equipment_id, 9);
     assert_eq!(w.terrain.equipment.len(), 8);
     assert_eq!(
-        w.players[&1].inventory.slots[0].as_ref().unwrap().quantity,
+        w.players[&1].character.inventory.slots[0]
+            .as_ref()
+            .unwrap()
+            .quantity,
         1
     );
 }
@@ -158,7 +161,7 @@ fn denied_begin_does_not_expire_a_peers_anchor_or_send_them_feedback() {
     let mut peer = login(&mut w, 2, AISLE);
     while rx.try_recv().is_ok() {}
     let p = w.players.get_mut(&2).unwrap();
-    p.inventory.slots[0] = Some(InventoryEntry {
+    p.character.inventory.slots[0] = Some(InventoryEntry {
         item_id: PIPE_ITEM.into(),
         quantity: 1,
         instance: None,
@@ -174,7 +177,7 @@ fn denied_begin_does_not_expire_a_peers_anchor_or_send_them_feedback() {
         },
     );
     assert_eq!(receive(&mut peer).anchor, Some(START));
-    w.players.get_mut(&2).unwrap().body.position = [30., 15., 1.5];
+    w.players.get_mut(&2).unwrap().character.body.position = [30., 15., 1.5];
     let begin = command(&w, 1, START);
     let r = attempt(&mut w, &mut rx, begin, Rejected);
     assert!(r.message == DENIED, "Wrong seated action rejection");

@@ -23,12 +23,12 @@ fn world() -> (VoxelWorld, Receiver) {
     let (tx, rx) = mpsc::channel(1024);
     w.register_profile(1, [1; 16], "Alice".into(), tx).unwrap();
     // Discard all starter supplies. Each scenario chooses the entire carried inventory.
-    w.players.get_mut(&1).unwrap().inventory = PlayerInventory::default();
+    w.players.get_mut(&1).unwrap().character.inventory = PlayerInventory::default();
     (w, rx)
 }
 
 fn stock(w: &mut VoxelWorld, entries: impl IntoIterator<Item = InventoryEntry>) {
-    let bag = &mut w.players.get_mut(&1).unwrap().inventory;
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
     for (i, entry) in entries.into_iter().enumerate() {
         w.restored_instances
             .check(&entry.item_id, entry.quantity, entry.instance)
@@ -66,9 +66,9 @@ fn request(w: &VoxelWorld, id: u32, request_id: u64, action: CraftAction) -> Cra
     let p = &w.players[&id];
     CraftRequest {
         player_id: id,
-        generation: p.life.generation,
+        generation: p.character.life.generation,
         request_id,
-        revision: p.inventory.revision,
+        revision: p.character.inventory.revision,
         action,
     }
 }
@@ -127,8 +127,8 @@ fn last_tick(
 fn facts(w: &VoxelWorld) -> (PlayerInventory, Progression, usize, bool) {
     let p = &w.players[&1];
     (
-        p.inventory.clone(),
-        p.progression.clone(),
+        p.character.inventory.clone(),
+        p.character.progression.clone(),
         w.restored_instances.registered_count(),
         w.survival_dirty,
     )
@@ -171,10 +171,10 @@ fn only_survival_profiles_have_requests_and_views() {
             assert_eq!(w.craft_view(id).is_some(), allowed);
             if let Some(p) = w.players.get(&id) {
                 assert_eq!(
-                    p.progression.profession(),
+                    p.character.progression.profession(),
                     allowed.then_some(Profession::Medic)
                 );
-                assert_eq!(p.craft_reply.is_some(), allowed);
+                assert_eq!(p.actions.craft_reply.is_some(), allowed);
             }
         }
         assert_eq!(w.survival_dirty, mode == GameMode::Survival);

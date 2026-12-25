@@ -2,14 +2,14 @@
 //! after decoding. The enclosing stream owns frame limits, visibility, ordering,
 //! uniqueness, session / generation checks and replay protection.
 
-use crate::{
-    valid_position, valid_voxel, InventoryEntry, ItemRegistry, PlayerInput, INVENTORY_SLOTS,
-    ITEM_STACK_LIMIT,
-};
-use exa_model::vehicle::{AssemblyFields, VehicleAssembly};
+use crate::{valid_position, InventoryEntry, ItemRegistry, PlayerInput};
+use exa_model::vehicle::{AssemblyFields, VehicleAssembly, VehicleInteraction};
 pub use exa_model::{
     utility::fuel_millijoules,
-    vehicle::{VehiclePart, VehicleSlot, CARGO_SLOTS, FUEL_CAPACITY_MILLIJOULES, MAX_DURABILITY},
+    vehicle::{
+        VehicleAction, VehicleOperation, VehiclePart, VehicleSlot, VehicleTarget, CARGO_SLOTS,
+        FUEL_CAPACITY_MILLIJOULES, MAX_DURABILITY,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,28 +24,6 @@ fn positive(value: u64) -> bool {
 
 fn player(id: u32) -> bool {
     (1..=i32::MAX as u32).contains(&id)
-}
-
-fn view(yaw: f32, pitch: f32) -> bool {
-    PlayerInput {
-        yaw,
-        pitch,
-        ..Default::default()
-    }
-    .valid()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VehicleTarget {
-    pub id: u64,
-    pub revision: u64,
-}
-
-impl VehicleTarget {
-    fn valid(self) -> bool {
-        positive(self.id) && positive(self.revision)
-    }
 }
 
 /// Session player ID and absolute gaze in radians, independent of the chassis.
@@ -97,7 +75,10 @@ impl VehicleSnapshot {
     /// still call VehiclePose::new and DriveState::new for bounds and speed,
     /// then check actual support and occupancy in the authoritative world.
     pub fn validated_assembly(&self) -> Option<VehicleAssembly> {
-        if !self.target.valid() || !valid_position(self.anchor) || !view(self.yaw, 0.) {
+        if !self.target.valid()
+            || !valid_position(self.anchor)
+            || !PlayerInput::valid_view(self.yaw, 0.)
+        {
             return None;
         }
         let [front_axle, rear_axle, seat, engine, cargo_box] = self.durability;
@@ -113,7 +94,7 @@ impl VehicleSnapshot {
         if let Some(driver) = self.driver {
             // Impact can leave an occupied vehicle stopped on a broken axle.
             if !player(driver.player_id)
-                || !view(driver.yaw, driver.pitch)
+                || !PlayerInput::valid_view(driver.yaw, driver.pitch)
                 || front_axle.is_none()
                 || rear_axle.is_none()
                 || seat.unwrap_or(0) == 0
@@ -220,148 +201,24 @@ pub struct VehicleRequest {
     pub action: VehicleAction,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub enum VehicleAction {
-    /// Selected ground voxel only. Derive hit, placement and heading on server.
-    PlaceFrame {
-        ground: [i32; 3],
-        source: u8,
-        inventory_revision: u64,
-    },
-    Inspect {
-        id: u64,
-    },
-    Close,
-    /// Expected revisions of both participants, even for discard confirmation.
-    Operate {
-        target: VehicleTarget,
-        inventory_revision: u64,
-        operation: VehicleOperation,
-    },
-    Board {
-        target: VehicleTarget,
-    },
-    /// Match the currently driven ID. Use its live revision after any drive ticks.
-    Leave {
-        id: u64,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub enum VehicleOperation {
-    RecoverFrame,
-    Install {
-        #[serde(with = "mount")]
-        mount: VehicleSlot,
-        source: u8,
-    },
-    Remove {
-        #[serde(with = "mount")]
-        mount: VehicleSlot,
-    },
-    Repair {
-        #[serde(with = "mount")]
-        mount: VehicleSlot,
-        source: u8,
-    },
-    LoadFuel {
-        source: u8,
-    },
-    /// Reuse the exact displayed positive balance and original target after
-    /// confirmation. Never interpret this as a requested partial drain.
-    DiscardFuel {
-        expected_millijoules: u64,
-    },
-    Deposit {
-        cargo_slot: u8,
-        from: u8,
-        quantity: u32,
-    },
-    Withdraw {
-        cargo_slot: u8,
-        target: Option<u8>,
-        quantity: u32,
-    },
-}
-
-// Encode indices into the same fixed order as the public array, never Rust
-// discriminants. Unknown mounts cannot reach an action handler.
-mod mount {
-    use super::*;
-
-    pub fn serialize<S: serde::Serializer>(slot: &VehicleSlot, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::Error;
-        let index = VehicleSlot::ALL
-            .iter()
-            .position(|v| v == slot)
-            .ok_or_else(|| S::Error::custom("unknown vehicle mount"))?;
-        s.serialize_u8(index as u8)
-    }
-
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<VehicleSlot, D::Error> {
-        let index = u8::deserialize(d)?;
-        VehicleSlot::ALL
-            .get(usize::from(index))
-            .copied()
-            .ok_or_else(|| serde::de::Error::custom("unknown vehicle mount"))
-    }
-}
-
-fn carried(slot: u8) -> bool {
-    usize::from(slot) < INVENTORY_SLOTS
-}
-
 impl VehicleRequest {
-    /// Wire ranges only. Stale and exhausted revisions and item-specific
-    /// limits are checked when recomputing the operation on live facts.
-    pub fn valid(&self) -> bool {
-        use VehicleAction::*;
-        player(self.player_id)
+    /// Check identity ranges before passing only the gameplay data to simulation.
+    /// Authentication and replay checks still belong to the authority.
+    pub fn interaction(&self) -> Option<VehicleInteraction> {
+        let interaction = VehicleInteraction {
+            yaw: self.yaw,
+            pitch: self.pitch,
+            action: self.action,
+        };
+        (player(self.player_id)
             && self.generation != 0
             && positive(self.request_id)
-            && view(self.yaw, self.pitch)
-            && match self.action {
-                PlaceFrame {
-                    ground,
-                    source,
-                    inventory_revision,
-                } => valid_voxel(ground) && carried(source) && inventory_revision <= MAX,
-                Inspect { id } | Leave { id } => positive(id),
-                Close => true,
-                Operate {
-                    target,
-                    inventory_revision,
-                    operation,
-                } => target.valid() && inventory_revision <= MAX && operation.valid(),
-                Board { target } => target.valid(),
-            }
+            && interaction.valid())
+        .then_some(interaction)
     }
-}
 
-impl VehicleOperation {
-    fn valid(self) -> bool {
-        use VehicleOperation::*;
-        let transfer =
-            |slot: u8, n| usize::from(slot) < CARGO_SLOTS && (1..=ITEM_STACK_LIMIT).contains(&n);
-        match self {
-            RecoverFrame | Remove { .. } => true,
-            Install { source, .. } | Repair { source, .. } | LoadFuel { source } => carried(source),
-            DiscardFuel {
-                expected_millijoules,
-            } => (1..=FUEL_CAPACITY_MILLIJOULES).contains(&expected_millijoules),
-            Deposit {
-                cargo_slot,
-                from,
-                quantity,
-            } => carried(from) && transfer(cargo_slot, quantity),
-            Withdraw {
-                cargo_slot,
-                target,
-                quantity,
-            } => target.is_none_or(carried) && transfer(cargo_slot, quantity),
-        }
+    pub fn valid(&self) -> bool {
+        self.interaction().is_some()
     }
 }
 
