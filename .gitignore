@@ -1,7 +1,6 @@
 # Local game state and build/export output
 /target/
 /save/
-/godot/save/
 *.log
 .env
 .env.*
@@ -13,20 +12,4 @@
 *.exp
 *.so
 *.dylib
-*.pck
-
-# Godot and .NET generated files (keep source resources and *.uid)
-.godot/
-gdextension_interface.h
-/godot/bin/
-/godot/obj/
-/godot/.vs/
-*.csproj.user
-
-# Reinstallable editor tooling and local agent configuration
-/godot/.ai-game-dev/
-/godot/.godot-mcp/
-/godot/addons/godot_mcp/
-/godot/.claude/
-/godot/.codex/
 refs/

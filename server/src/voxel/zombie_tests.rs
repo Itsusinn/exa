@@ -1,9 +1,9 @@
-//! Real Forward+ peers. Only read the world after standalone shutdown.
+//! Stopped-world courtyard audit helpers for two-client native runs.
 //! The independent reference world below never becomes a server fixture.
-use super::expedition_tests::{round, rows, Encounter};
+use super::expedition_tests::rows;
 use super::*;
 use serde_json::Value;
-use std::{fs, path::PathBuf};
+use std::fs;
 
 const GUARD: u32 = 0x817e780c;
 const BOX: [i32; 3] = [-385, 34, 198];
@@ -19,10 +19,6 @@ struct Observation {
     slots: Value,
     revision: u64,
     items: Value,
-}
-
-fn audit(dir: &Path, stages: &[&str], reference: &VoxelWorld) -> Result<VoxelWorld> {
-    audit_path(dir, stages, reference, &dir.join("world3d.bin"))
 }
 
 fn audit_path(
@@ -110,40 +106,6 @@ fn audit_path(
         saved.containers.len()
     );
     Ok(saved)
-}
-
-#[test]
-#[ignore = "requires just build, GODOT_BIN and a Windows graphics session"]
-fn zombie_graphics() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let godot = PathBuf::from(std::env::var_os("GODOT_BIN").context("set GODOT_BIN")?);
-    let server = root.join("target/debug/exa-server.exe");
-    anyhow::ensure!(
-        server.is_file() && godot.is_file(),
-        "run just build and set GODOT_BIN"
-    );
-    let dir = root
-        .join("target/r4-g1")
-        .join(uuid::Uuid::new_v4().to_string());
-    fs::create_dir_all(dir.parent().unwrap())?;
-    fs::create_dir(&dir)?;
-    println!("ZOMBIE_EVIDENCE={}", dir.display());
-    println!("server={} godot={}", server.display(), godot.display());
-    round(root, &dir, &godot, &server, "live", Encounter::Keep)?;
-    let mut reference = VoxelWorld::new(12345)?;
-    for column in COLUMNS {
-        reference.ensure_column(column)?;
-    }
-    let live = audit(&dir, &["live", "reconnect"], &reference)?;
-    round(root, &dir, &godot, &server, "reopen", Encounter::Keep)?;
-    assert_ne!(
-        fs::read(dir.join("live.der"))?,
-        fs::read(dir.join("reopen.der"))?
-    );
-    let reopened = audit(&dir, &["live", "reconnect", "reopen"], &reference)?;
-    assert_eq!(live.containers, reopened.containers);
-    println!("ZOMBIE_AUDIT=PASS");
-    Ok(())
 }
 
 fn audit_native(stages: &[&str]) -> Result<()> {

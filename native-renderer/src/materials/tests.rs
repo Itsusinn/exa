@@ -65,7 +65,7 @@ fn normal_and_roughness_share_rows_but_filter_independently() {
 
 #[test]
 fn embedded_files_follow_manifest_and_shader_order() {
-    let manifest = include_str!("../../../godot/materials/textures/sources.json");
+    let manifest = include_str!("../../../assets/textures/sources.json");
     let mut files = manifest.lines().filter_map(|line| {
         line.trim()
             .strip_prefix("\"file\": \"")?

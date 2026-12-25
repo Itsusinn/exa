@@ -4,7 +4,7 @@ use exa_native_client::audio::Mixer;
 const RATE: u32 = 48000;
 
 pub(super) fn river_mix(trial: &mut Trial, cam: Camera, opts: Options<'_>) -> Result<()> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../godot/audio");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/audio");
     let mut mix = Mixer::load(root, RATE, 17)?;
     let mut replay = Replay::default();
     let mut pcm = [[0.; 2]; RATE as usize / 30];

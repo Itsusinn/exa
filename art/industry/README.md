@@ -3,8 +3,7 @@
 本项目原创模型，沿用仓库 MIT 许可；无第三方模型、纹理或外部下载依赖。使用 Blender **5.2.3 LTS** 制作。
 
 - `chemical_equipment.blend`：可编辑源文件。`Chemical Equipment Library` 场景保存 15 个命名组件；`Equipment Overview` 场景是共享组件网格的展示排布，不是游戏世界布局。
-- `../../godot/assets/industry/chemical_equipment.glb`：游戏使用的 glTF 2.0 二进制资源，含网格和 PBR 材质。Godot 导入不需要安装 Blender。
-- `../../godot/src/industry_models.gd`：按 Rust 提供的尺寸、端口和方向拼装，按材质合并为一个设备网格；`industry_view.gd` 按形状复用资源，运行读数变化不重新拼装。预览和实际放置共用模型，退出会话清理缓存。
+- `../../assets/industry/chemical_equipment.glb`：游戏使用的 glTF 2.0 二进制资源，含网格和 PBR 材质，由 `native-renderer` 编译时嵌入，无需安装 Blender。
 
 覆盖常压罐、密闭罐、直管/两口弯管、泵、阀、双流换热器、单管架、三口蒸馏塔、五口回流蒸馏塔、冷凝器、再沸器和三通。设备的机械细节与仪表刻面仅用于外观，不代表新增过程功能或实时仪表读数。
 
@@ -12,9 +11,9 @@
 
 1. 在 Blender 打开源文件，切换到 `Chemical Equipment Library` 场景。保留组件名称、原点、材质和单位；不要导出展示场景或默认启动场景。
 2. 修改后全选该库场景的网格，导出 glTF 2.0，格式选择 **GLB**，启用 **Selected Objects / Active Scene / Apply Modifiers / +Y Up**，导出到上述游戏资源路径。必须限定当前场景，避免其他场景的选中物体混入。模型已三角化；硬边已拆分，圆柱侧面和封头保留平滑法线。不要导出相机、灯光或动画。
-3. 保留 `.glb.import` 的稳定 UID，运行 `just godot-industry-models-graphics`，再运行受影响设备的现有图形验收。更新下面的 SHA-256。
+3. 导出完成后运行 `just check` 和 `just test` 验证部件契约与渲染回归，并更新下面的 SHA-256。
 
-源文件使用 Blender Z 向上；下表坐标均指导出后的 Godot Y 向上坐标，1 单位 = 1 米。固定设备组件位于其占用格的局部坐标；缩放组件原点在底面轴心，接口组件原点在接口中心。
+源文件使用 Blender Z 向上；下表坐标均指导出后的 Y 向上坐标，1 单位 = 1 米。固定设备组件位于其占用格的局部坐标；缩放组件原点在底面轴心，接口组件原点在接口中心。
 
 | 组件 | 坐标约定与用途 |
 | --- | --- |

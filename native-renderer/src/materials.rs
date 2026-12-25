@@ -18,7 +18,7 @@ macro_rules! source {
     ($file:expr) => {
         Source {
             name: $file,
-            bytes: include_bytes!(concat!("../../godot/materials/textures/", $file)),
+            bytes: include_bytes!(concat!("../../assets/textures/", $file)),
         }
     };
 }

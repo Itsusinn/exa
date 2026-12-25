@@ -28,13 +28,10 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const DOCS: [(&str, &str); 4] = [
     ("README.md", "docs/r10/windows.md"),
-    (
-        "licenses/textures.md",
-        "godot/materials/textures/LICENSE.md",
-    ),
+    ("licenses/textures.md", "assets/textures/LICENSE.md"),
     (
         "licenses/texture-sources.json",
-        "godot/materials/textures/sources.json",
+        "assets/textures/sources.json",
     ),
     (
         "licenses/LICENSE-IChemE",

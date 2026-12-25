@@ -10,7 +10,7 @@ pub(super) fn assets() -> PathBuf {
         return root.into();
     }
     // Cargo runs from the package and standalone rustc tests from the repository root.
-    Path::new(option_env!("CARGO_MANIFEST_DIR").unwrap_or("native-client")).join("../godot/audio")
+    Path::new(option_env!("CARGO_MANIFEST_DIR").unwrap_or("native-client")).join("../assets/audio")
 }
 
 fn mixer(rate: u32) -> Mixer {

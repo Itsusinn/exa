@@ -8,7 +8,7 @@ const MAX_BYTES: usize = 1 << 20;
 macro_rules! clips {
     ($($name:literal),+ $(,)?) => {
         const FILES: [(&str, &[u8]); 22] = [
-            $(($name, include_bytes!(concat!("../../../godot/audio/", $name)))),+
+            $(($name, include_bytes!(concat!("../../../assets/audio/", $name)))),+
         ];
     };
 }

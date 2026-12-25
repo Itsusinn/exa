@@ -4,7 +4,7 @@
 
 ## 工业部件原件
 
-`components::Library::load()` 从程序内嵌的 [Blender 原件](../godot/assets/industry/chemical_equipment.glb) 解码 15 个部件。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。退出 Godot 对照阶段时应将此唯一源文件移到共享资源目录并更新 `include_bytes!`。
+`components::Library::load()` 从程序内嵌的 [Blender 原件](../assets/industry/chemical_equipment.glb) 解码 15 个部件。宿主加载一次后可用 `Arc` 跨线程共享，按 R7 节点名查询。
 
 原件与 R7 使用相同的右手坐标，Y 向上，全部根节点变换均为单位矩阵。保留 glTF 逆时针三角形、法线、原始 UV 和材质槽。`dished_head`、`open_shell`、`shell_band` 缺少 UV，填零。七种材质保留原名、线性 RGBA、金属度（缺省为 1）与粗糙度。校验双面与清漆参数，但并未向下游传递，也未复现 Godot 三平面细节贴图和动态覆色。解码器只支持当前紧密排列的 GLB 2 布局，重新导出时需复核变换、属性、材质和测试基准。
 
@@ -76,7 +76,7 @@ RX 7900 XTX Vulkan 补验逐项核对 16 类发布记录和形状，输出 768×
 
 ## 地形照片材质
 
-木板、石砖、草地和树皮沿用 [Poly Haven 的 12 张 CC0 原图](../godot/materials/textures/LICENSE.md)。原生绘制端已支持照片材质，桌面后台加载和实窗效果另行验收。开启 `gpu` 后，宿主在后台调用一次 [`materials::Maps::load()`](src/materials.rs)，失败时报告原图名和原因。绘制循环不等待加载，也不重复解码。原件编译时嵌入，无需 Godot、导入缓存或外部路径。
+木板、石砖、草地和树皮沿用 [Poly Haven 的 12 张 CC0 原图](../assets/textures/LICENSE.md)。原生绘制端已支持照片材质，桌面后台加载和实窗效果另行验收。开启 `gpu` 后，宿主在后台调用一次 [`materials::Maps::load()`](src/materials.rs)，失败时报告原图名和原因。绘制循环不等待加载，也不重复解码。原件编译时嵌入，无需外部路径或导入缓存。
 
 1. 准备好后调用 [`Renderer::install_materials(&maps)`](src/gpu/material.rs)。先检查所有尺寸，再排入 98 次纹理写入，约 44 MiB。首次成功返回 `true`，重复调用返回 `false`。之后可释放 CPU 数据，或保留一份供重建设备使用。切换世界可以沿用同一渲染器的贴图。
 2. `materials_ready()` 表示已有可供下次提交绑定的贴图。未安装时继续用程序材质。用 `set_material_options(gpu::MaterialOptions { enabled: false, ..Default::default() })` 对照原画面。其余开关默认全开，宿主按启动设置传入 `v4` 和 `vegetation`。后者控制树叶方块的明暗斑块和世界绘制时的近景植被。
@@ -193,10 +193,10 @@ cargo +stable clippy --locked --jobs 2 -p exa-native-renderer --all-targets --al
 
 ### 地形材质 CPU 专项
 
-沿用上面的环境变量，先对照[原件清单](../godot/materials/textures/sources.json)核查文件和摘要，再单独生成整组 mip。计时只含 `Maps::load()`，不含测试断言、GPU 上传和画面渲染。
+沿用上面的环境变量，先对照[原件清单](../assets/textures/sources.json)核查文件和摘要，再单独生成整组 mip。计时只含 `Maps::load()`，不含测试断言、GPU 上传和画面渲染。
 
 ```powershell
-$root = 'godot/materials/textures'
+$root = 'assets/textures'
 $records = Get-Content -Raw "$root/sources.json" | ConvertFrom-Json
 $actual = (Get-ChildItem "$root/*.jpg" -File).Name
 if ($records.Count -ne 12 -or (Compare-Object $actual $records.file)) { throw 'Source manifest mismatch' }

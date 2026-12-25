@@ -1,7 +1,5 @@
 //! Standalone two-client fixture. Only ignored tests export a fresh
 //! starting point or accept a checkpoint number from outside this process.
-#[path = "peer/graphics.rs"]
-mod graphics;
 
 use super::*;
 use anyhow::{ensure, Context, Result};

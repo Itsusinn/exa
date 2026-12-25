@@ -3,7 +3,7 @@
 use std::{
     env,
     error::Error,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -81,14 +81,6 @@ pub fn workspace_root(script: &str) -> Result<PathBuf> {
         return Err("Script must belong to the Rust workspace".into());
     }
     Ok(root.to_path_buf())
-}
-
-pub fn repo_root(script: &str) -> Result<PathBuf> {
-    let root = workspace_root(script)?;
-    if !root.join("godot/project.godot").is_file() {
-        return Err("Script must belong to the game repository".into());
-    }
-    Ok(root)
 }
 
 pub fn cargo(repo: &Path) -> Command {
@@ -192,58 +184,6 @@ pub fn project_var(suffix: &str) -> std::result::Result<String, env::VarError> {
         .map_err(env::VarError::NotUnicode)
 }
 
-pub struct Godot {
-    pub editor: PathBuf,
-    pub console: PathBuf,
-    sdk: Option<OsString>,
-}
-impl Godot {
-    pub fn load() -> Result<Self> {
-        let editor = PathBuf::from(
-            setting("GODOT_BIN")?.ok_or("Set GODOT_BIN to the Godot 4.7.2 executable")?,
-        );
-        if !editor.is_file() {
-            return Err(format!("Godot executable not found: {}", editor.display()).into());
-        }
-        let sibling = editor.with_file_name(format!(
-            "{}_console.exe",
-            editor
-                .file_stem()
-                .ok_or("Godot executable has no filename")?
-                .to_string_lossy()
-        ));
-        let console = if sibling.is_file() {
-            sibling
-        } else {
-            editor.clone()
-        };
-        Ok(Self {
-            editor,
-            console,
-            sdk: setting("DOTNET_ROOT")?,
-        })
-    }
-
-    pub fn configure(&self, command: &mut Command) -> Result {
-        if let Some(sdk) = &self.sdk {
-            let paths = std::iter::once(PathBuf::from(sdk))
-                .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default()))
-                .collect::<Vec<_>>();
-            command
-                .env("DOTNET_ROOT", sdk)
-                .env("PATH", env::join_paths(paths)?);
-        }
-        Ok(())
-    }
-
-    pub fn command(&self, project: &Path) -> Result<Command> {
-        let mut command = Command::new(&self.console);
-        hidden(&mut command).args([OsStr::new("--path"), project.as_os_str()]);
-        self.configure(&mut command)?;
-        Ok(command)
-    }
-}
-
 pub fn same_file_contents(a: &Path, b: &Path) -> io::Result<bool> {
     if !b.exists() || fs::metadata(a)?.len() != fs::metadata(b)?.len() {
         return Ok(false);
@@ -261,28 +201,6 @@ pub fn same_file_contents(a: &Path, b: &Path) -> io::Result<bool> {
             return Ok(false);
         }
     }
-}
-
-pub fn build_extension(repo: &Path, target: &Path, release: bool) -> Result {
-    let profile = if release { "release" } else { "debug" };
-    let mut command = cargo(repo);
-    command.args(["build", "-p", "exa-godot", "--jobs", "2"]);
-    if release {
-        command.arg("--release");
-    }
-    run(&mut command)?;
-    let dest = repo.join("godot/bin").join(profile).join("exa_godot.dll");
-    let source = target.join(profile).join("exa_godot.dll");
-    fs::create_dir_all(dest.parent().unwrap())?;
-    if !same_file_contents(&source, &dest)? {
-        fs::copy(&source, &dest).map_err(|e| {
-            format!(
-                "Close the Godot editor and game before replacing {}: {e}",
-                dest.display()
-            )
-        })?;
-    }
-    Ok(())
 }
 
 pub fn unique_directory(parent: &Path, prefix: &str) -> Result<PathBuf> {
@@ -317,22 +235,6 @@ pub fn copy_tree(source: &Path, dest: &Path) -> Result {
     Ok(())
 }
 
-pub fn runtime_project(text: &str) -> String {
-    let mut skip = false;
-    let mut output = String::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            skip = matches!(trimmed, "[dotnet]" | "[editor_plugins]");
-        }
-        if !skip {
-            output.push_str(line);
-            output.push('\n');
-        }
-    }
-    output
-}
-
 /// Closing stdin requests the authority's normal final-save shutdown, also on early error.
 pub struct Authority(pub Child);
 impl Authority {
@@ -355,56 +257,12 @@ impl Drop for Authority {
     }
 }
 
-/// npm's Windows shim needs a shell. Resolve its package entry point and invoke Node directly.
-pub fn godot_cli() -> Result<Command> {
-    for directory in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
-        if cfg!(windows) {
-            let package = directory.join("node_modules/godot-cli/package.json");
-            if !package.is_file() {
-                continue;
-            }
-            let metadata: serde_json::Value = serde_json::from_slice(&fs::read(&package)?)?;
-            let entry = metadata["bin"]
-                .as_str()
-                .or_else(|| metadata["bin"]["godot-cli"].as_str())
-                .ok_or("godot-cli package has no CLI entry point")?;
-            let local_node = directory.join("node.exe");
-            let mut command = Command::new(if local_node.is_file() {
-                local_node
-            } else {
-                PathBuf::from("node")
-            });
-            hidden(&mut command).arg(package.parent().unwrap().join(entry));
-            return Ok(command);
-        } else {
-            let cli = directory.join("godot-cli");
-            if cli.is_file() {
-                return Ok(Command::new(cli));
-            }
-        }
-    }
-    Err("Install godot-cli: npm install -g godot-cli@0.33.0".into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn export_strips_editor_sections_without_removing_runtime_settings() {
-        let source = "config_version=5\r\n[application]\r\nconfig/name=\"示例\"\r\n[dotnet]\r\nproject/assembly_name=\"Editor\"\r\n[rendering]\r\nrenderer=\"forward_plus\"\r\n[editor_plugins]\r\nenabled=[\"secret editor endpoint\"]\r\n";
-        let clean = runtime_project(source);
-        assert!(
-            clean.contains("config/name=\"示例\""),
-            "Export filtering changed the localized project name"
-        );
-        assert!(clean.contains("[rendering]\nrenderer=\"forward_plus\""));
-        assert!(!clean.contains("Editor") && !clean.contains("endpoint"));
-        assert!(runtime_project(&clean) == clean, "Export is not idempotent");
-    }
-
-    #[test]
-    fn staged_copy_preserves_unicode_paths_and_dll_comparison_detects_same_length_changes() {
+    fn staged_copy_preserves_unicode_paths_and_comparison_detects_same_length_changes() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -413,10 +271,10 @@ mod tests {
         let source = fixture.join("源 目录");
         let dest = fixture.join("输出 目录");
         fs::create_dir_all(source.join("sub")).unwrap();
-        fs::write(source.join("sub/a.dll"), b"test").unwrap();
+        fs::write(source.join("sub/a.bin"), b"test").unwrap();
         copy_tree(&source, &dest).unwrap();
-        let a = source.join("sub/a.dll");
-        let b = dest.join("sub/a.dll");
+        let a = source.join("sub/a.bin");
+        let b = dest.join("sub/a.bin");
         assert!(same_file_contents(&a, &b).unwrap());
         fs::write(&b, b"next").unwrap();
         assert!(!same_file_contents(&a, &b).unwrap());

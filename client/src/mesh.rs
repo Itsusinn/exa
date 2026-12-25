@@ -1,4 +1,4 @@
-//! Pure CPU geometry shared by the Godot presentation adapter.
+//! Pure CPU geometry shared by presentation adapters.
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 

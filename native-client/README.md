@@ -1,6 +1,6 @@
 # exa 原生客户端运行核心
 
-本包提供原生游戏控制器和会话接口。[原生桌面程序](../native-desktop/README.md)已接入控制器和 wgpu 地形绘制。默认通过 `just client` 启动，旧版对照使用 `just godot-client`。
+本包提供原生游戏控制器和会话接口。[原生桌面程序](../native-desktop/README.md)已接入控制器和 wgpu 地形绘制，通过 `just client` 启动。
 
 ## 窗口接入
 

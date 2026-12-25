@@ -1,7 +1,4 @@
-//! Opt-in two-window acceptance. Only the initial checkpoint is staged.
-//! Supply GODOT_BIN and two distinct hidden host HWNDs (EXA_CRAFT_WID_1/2).
-//! cargo test -p exa-server --lib --jobs 2 voxel::crafting_peer_tests::crafting_graphics -- --ignored --exact --nocapture
-mod launch;
+//! Two-client crafting checkpoint staging and stopped-world audit helpers.
 mod native;
 
 use super::{expedition_tests::rows, *};
@@ -36,10 +33,6 @@ struct Fixture {
     chest: [i32; 3],
     feet: [f32; 3],
     original: VoxelWorld,
-}
-
-fn checkpoint(dir: &Path) -> Result<Fixture> {
-    checkpoint_for(dir, ROLES.map(|i| [i; 16]))
 }
 
 fn checkpoint_for(dir: &Path, ids: [[u8; 16]; 2]) -> Result<Fixture> {
@@ -204,16 +197,6 @@ fn overlap(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn audit(dir: &Path, fixture: &Fixture, phase: &str) -> Result<()> {
-    audit_world(
-        dir,
-        fixture,
-        phase,
-        &dir.join("world3d.bin"),
-        ROLES.map(|role| (format!("Craft{role}"), format!("{role}.uuid"), [role; 16])),
-    )
-}
-
 fn audit_world(
     dir: &Path,
     fixture: &Fixture,
@@ -357,27 +340,5 @@ fn audit_world(
         println!("Checked {phase} role {role} at generation {gen}, experience {xp:?}");
     }
     assert_eq!((wins, tools.len()), (1, 7));
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires built server, installed extension and two hidden Windows host windows"]
-fn crafting_graphics() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let base = root.join("target/r5-f3-validation");
-    fs::create_dir_all(&base)?;
-    let dir = base.join(Uuid::new_v4().to_string());
-    fs::create_dir(&dir)?;
-    println!("CRAFTING_EVIDENCE={}", dir.display());
-    let fixture = checkpoint(&dir)?;
-    for phase in ["live", "reopen"] {
-        launch::run(root, &dir, phase)?;
-        audit(&dir, &fixture, phase)?;
-    }
-    assert_ne!(
-        fs::read(dir.join("live.der"))?,
-        fs::read(dir.join("reopen.der"))?
-    );
-    println!("CRAFTING_PEER_AUDIT=PASS");
     Ok(())
 }

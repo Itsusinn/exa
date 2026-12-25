@@ -79,7 +79,7 @@ fn prefer_packaged_audio_without_using_cwd() {
     let audio = root.join("audio");
     std::fs::create_dir_all(&audio).unwrap();
     assert!(open_mixer(Some(&exe), 48_000).is_err());
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../godot/audio");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/audio");
     let mut count = 0;
     for entry in std::fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();

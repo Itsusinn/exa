@@ -4,7 +4,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-const SOURCE: &[u8] = include_bytes!("../../godot/assets/industry/chemical_equipment.glb");
+const SOURCE: &[u8] = include_bytes!("../../assets/industry/chemical_equipment.glb");
 
 // The asset contract includes node order, per-surface materials and missing UVs on turned parts.
 const NODES: [(&str, &[usize]); 15] = [

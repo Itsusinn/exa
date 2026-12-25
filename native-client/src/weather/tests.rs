@@ -40,7 +40,7 @@ fn options<'a>(start: &'a Startup, settings: &'a Settings) -> Options<'a> {
 }
 
 fn mixer() -> Mixer {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../godot/audio");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/audio");
     Mixer::load(root, 48000, 17).unwrap()
 }
 
