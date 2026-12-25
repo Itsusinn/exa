@@ -2,12 +2,7 @@
 pub(crate) mod drops;
 pub(crate) mod horizon;
 pub(crate) mod industry;
-mod life;
 pub(crate) mod menu;
-pub(crate) mod quality;
-mod rescue;
-pub(crate) mod station;
-pub(crate) mod utility;
 pub(crate) mod world;
 
 use crate::{
@@ -31,12 +26,6 @@ use std::{
 };
 use winit::{dpi::PhysicalSize, window::Window};
 
-pub(crate) fn life_layout() -> bool {
-    std::env::var_os("EXA_R10_NATIVE_AID").is_some()
-        || std::env::var_os("EXA_R10_NATIVE_LIFE").is_some()
-        || std::env::var_os("EXA_R10_NATIVE_RESCUE").is_some()
-}
-
 const RESIZED: [u32; 2] = [961, 601];
 
 #[derive(Debug)]
@@ -55,158 +44,72 @@ pub struct Check {
     pub deadline: Instant,
     stage: Stage,
     menu: Option<menu::Driver>,
-    quality: Option<quality::Driver>,
     world: Option<world::Driver>,
     industry: Option<industry::Driver>,
-    utility: Option<utility::Driver>,
-    station: Option<station::Driver>,
-    operation: Option<station::operation::Driver>,
     drops: Option<drops::Driver>,
     horizon: Option<horizon::Driver>,
-    life: Option<life::Driver>,
-    rescue: Option<rescue::Driver>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Profile {
     Demo,
-    Quality,
     Menu,
     World,
     Industry,
-    Utility,
-    Station,
-    Operation,
     Drops,
     Horizon,
-    Life,
-    Aid,
-    Rescue,
 }
+
+const PROFILES: [(&str, Profile); 5] = [
+    ("EXA_R10_NATIVE_MENU", Profile::Menu),
+    ("EXA_R10_NATIVE_WORLD", Profile::World),
+    ("EXA_R10_NATIVE_INDUSTRY", Profile::Industry),
+    ("EXA_R10_NATIVE_DROPS", Profile::Drops),
+    ("EXA_R10_NATIVE_HORIZON", Profile::Horizon),
+];
 
 fn launch_profile(
-    modes: [Option<&std::ffi::OsStr>; 12],
+    mut lookup: impl FnMut(&str) -> Option<std::ffi::OsString>,
     args: &[std::ffi::OsString],
 ) -> Result<Profile> {
-    let [menu, world, industry, utility, station, operation, drops, horizon, quality, life, rescue, aid] =
-        modes;
-    if let Some(value) = aid {
-        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
-        return Ok(Profile::Aid);
-    }
-    if let Some(value) = rescue {
-        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
-        return Ok(Profile::Rescue);
-    }
-    if let Some(value) = life {
-        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
-        return Ok(Profile::Life);
-    }
-    if let Some(value) = quality {
-        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
-        return Ok(Profile::Quality);
-    }
-    if let Some(value) = horizon {
-        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
-        return Ok(Profile::Horizon);
-    }
-    if let Some(value) = drops {
-        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
-        return Ok(Profile::Drops);
-    }
-    if let Some(value) = operation.or(station) {
-        ensure!(value == "1" && modes.iter().flatten().count() == 1 && args.is_empty());
-        return Ok(if operation.is_some() {
-            Profile::Operation
-        } else {
-            Profile::Station
-        });
-    }
-    choose_profile(menu, world, industry, utility, args)
-}
-
-#[test]
-fn station_is_exclusive() {
-    let one = Some("1".as_ref());
-    for (slot, profile) in [
-        (4, Profile::Station),
-        (5, Profile::Operation),
-        (6, Profile::Drops),
-        (7, Profile::Horizon),
-        (8, Profile::Quality),
-        (9, Profile::Life),
-        (10, Profile::Rescue),
-        (11, Profile::Aid),
-    ] {
-        let mut only = [None; 12];
-        only[slot] = one;
-        assert_eq!(launch_profile(only, &[]).unwrap(), profile);
-        assert!(launch_profile(only, &["--demo".into()]).is_err());
-        for i in 0..12 {
-            let mut mixed = only;
-            mixed[i] = if i == slot { Some("0".as_ref()) } else { one };
-            assert!(launch_profile(mixed, &[]).is_err());
+    let mut selected = None;
+    for (key, mode) in PROFILES {
+        if let Some(value) = lookup(key) {
+            ensure!(
+                value == "1" && selected.is_none() && args.is_empty(),
+                "Invalid or conflicting window check"
+            );
+            selected = Some(mode);
         }
     }
-}
-
-fn choose_profile(
-    menu: Option<&std::ffi::OsStr>,
-    world: Option<&std::ffi::OsStr>,
-    industry: Option<&std::ffi::OsStr>,
-    utility: Option<&std::ffi::OsStr>,
-    args: &[std::ffi::OsString],
-) -> Result<Profile> {
-    if let Some(value) = utility {
-        ensure!(
-            value == "1"
-                && menu.is_none()
-                && world.is_none()
-                && industry.is_none()
-                && args.is_empty()
-        );
-        return Ok(Profile::Utility);
+    match (selected, args) {
+        (Some(mode), []) => Ok(mode),
+        (None, [arg]) if arg == "--demo" => Ok(Profile::Demo),
+        _ => anyhow::bail!("Select exactly one window check"),
     }
-    select_profile(menu, world, industry, args)
 }
 
 #[test]
-fn utility_requires_exclusive_mode_and_no_arguments() {
-    let one = Some("1".as_ref());
-    assert_eq!(
-        choose_profile(None, None, None, one, &[]).unwrap(),
-        Profile::Utility
-    );
-    for others in [(one, None, None), (None, one, None), (None, None, one)] {
-        assert!(choose_profile(others.0, others.1, others.2, one, &[]).is_err());
-    }
-    assert!(choose_profile(None, None, None, Some("0".as_ref()), &[]).is_err());
-    assert!(choose_profile(None, None, None, one, &["--demo".into()]).is_err());
-}
-
-fn select_profile(
-    menu: Option<&std::ffi::OsStr>,
-    world: Option<&std::ffi::OsStr>,
-    industry: Option<&std::ffi::OsStr>,
-    args: &[std::ffi::OsString],
-) -> Result<Profile> {
-    if let Some(value) = industry {
-        ensure!(menu.is_none() && world.is_none() && value == "1" && args.is_empty());
-        return Ok(Profile::Industry);
-    }
-    profile(menu, world, args)
-}
-
-fn profile(
-    menu: Option<&std::ffi::OsStr>,
-    world: Option<&std::ffi::OsStr>,
-    args: &[std::ffi::OsString],
-) -> Result<Profile> {
-    match (menu, world, args) {
-        (None, None, [arg]) if arg == "--demo" => Ok(Profile::Demo),
-        (Some(value), None, []) if value == "1" => Ok(Profile::Menu),
-        (None, Some(value), []) if value == "1" => Ok(Profile::World),
-        _ => anyhow::bail!("Run roaming, menu and single-player survival checks separately"),
+fn exclusive_profiles() {
+    let demo = ["--demo".into()];
+    assert_eq!(launch_profile(|_| None, &demo).unwrap(), Profile::Demo);
+    assert!(launch_profile(|_| None, &[]).is_err());
+    assert!(launch_profile(|_| None, &["--connect".into()]).is_err());
+    for (key, mode) in PROFILES {
+        let only = |k: &str| (k == key).then(|| "1".into());
+        assert_eq!(launch_profile(only, &[]).unwrap(), mode);
+        assert!(launch_profile(only, &demo).is_err());
+        for (other, _) in PROFILES {
+            assert!(launch_profile(
+                |k| if k == other {
+                    Some(if key == other { "0" } else { "1" }.into())
+                } else {
+                    only(k)
+                },
+                &[]
+            )
+            .is_err());
+        }
     }
 }
 
@@ -216,28 +119,9 @@ impl Check {
             .context("Dedicated check output directory required")?;
         let desktop = isolation::verify()?;
         let mode = launch_profile(
-            [
-                env::var_os("EXA_R10_NATIVE_MENU").as_deref(),
-                env::var_os("EXA_R10_NATIVE_WORLD").as_deref(),
-                env::var_os("EXA_R10_NATIVE_INDUSTRY").as_deref(),
-                env::var_os("EXA_R10_NATIVE_UTILITY").as_deref(),
-                env::var_os("EXA_R10_NATIVE_STATION").as_deref(),
-                env::var_os("EXA_R10_NATIVE_OPERATION").as_deref(),
-                env::var_os("EXA_R10_NATIVE_DROPS").as_deref(),
-                env::var_os("EXA_R10_NATIVE_HORIZON").as_deref(),
-                env::var_os("EXA_R10_NATIVE_QUALITY").as_deref(),
-                env::var_os("EXA_R10_NATIVE_LIFE").as_deref(),
-                env::var_os("EXA_R10_NATIVE_RESCUE").as_deref(),
-                env::var_os("EXA_R10_NATIVE_AID").as_deref(),
-            ],
+            |k| env::var_os(k),
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
-        let rescue = (mode == Profile::Rescue)
-            .then(|| rescue::Driver::open(Path::new(&path)))
-            .transpose()?;
-        let life = matches!(mode, Profile::Life | Profile::Aid)
-            .then(|| life::Driver::open(Path::new(&path), mode == Profile::Aid))
-            .transpose()?;
         let horizon = (mode == Profile::Horizon)
             .then(|| horizon::Driver::open(Path::new(&path)))
             .transpose()?;
@@ -247,37 +131,16 @@ impl Check {
         let industry = (mode == Profile::Industry)
             .then(|| industry::Driver::open(Path::new(&path)))
             .transpose()?;
-        let utility = (mode == Profile::Utility)
-            .then(|| utility::Driver::open(Path::new(&path)))
-            .transpose()?;
-        let station = (mode == Profile::Station)
-            .then(|| station::Driver::open(Path::new(&path)))
-            .transpose()?;
-        let guard = (mode == Profile::Operation)
-            .then(|| world::Guard::open_operation(Path::new(&path)))
-            .transpose()?;
         let drops = (mode == Profile::Drops)
             .then(|| drops::Driver::open(Path::new(&path)))
             .transpose()?;
         let out = fresh_output(Path::new(&path))?;
-        let operation = guard
-            .map(|g| station::operation::Driver::open(&out, g))
-            .transpose()?;
         let menu = (mode == Profile::Menu)
             .then(|| menu::Driver::open(&out))
             .transpose()?;
-        let quality = (mode == Profile::Quality)
-            .then(|| quality::Driver::open(&out))
-            .transpose()?;
         let events = File::create_new(out.join("events.jsonl"))?;
         let seconds = match mode {
-            Profile::Life
-            | Profile::Aid
-            | Profile::Horizon
-            | Profile::Industry
-            | Profile::Utility
-            | Profile::Station
-            | Profile::Operation => 210,
+            Profile::Industry | Profile::Horizon => 210,
             _ => 90,
         };
         let mut check = Self {
@@ -286,46 +149,22 @@ impl Check {
             start,
             deadline: start + Duration::from_secs(seconds),
             stage: Stage::First,
-            quality,
             menu,
             world,
             industry,
-            utility,
-            station,
-            operation,
             drops,
             horizon,
-            life,
-            rescue,
         };
         check.log(json!({"desktop":desktop,"pid":std::process::id(),"input":"virtual"}))?;
         Ok(check)
     }
 
     pub fn startup(&self) -> Result<Startup> {
-        if let Some(driver) = &self.quality {
-            return Ok(driver.startup.clone());
-        }
-        if let Some(d) = &self.rescue {
-            return Ok(d.files.startup.clone());
-        }
-        if let Some(d) = &self.life {
-            return Ok(d.startup.clone());
-        }
         if let Some(h) = &self.horizon {
             return Ok(h.startup.clone());
         }
         if let Some(driver) = &self.drops {
             return Ok(driver.files.startup.clone());
-        }
-        if let Some(driver) = &self.operation {
-            return Ok(driver.startup.clone());
-        }
-        if let Some(driver) = &self.station {
-            return Ok(driver.startup.clone());
-        }
-        if let Some(driver) = &self.utility {
-            return Ok(driver.startup.clone());
         }
         if let Some(driver) = &self.industry {
             return Ok(driver.startup.clone());
@@ -349,9 +188,7 @@ impl Check {
     }
 
     pub fn configure(&self, game: &mut exa_native_client::Controller) -> Result<()> {
-        if let Some(driver) = &self.rescue {
-            ensure!(game.set_identity_path(driver.files.identity.clone()));
-        } else if let Some(driver) = &self.drops {
+        if let Some(driver) = &self.drops {
             ensure!(game.set_identity_path(driver.files.identity.clone()));
         } else if self.is_menu() || self.is_world() {
             let user = self
@@ -393,27 +230,11 @@ impl Check {
         if let Some(h) = &mut self.horizon {
             h.account(row.len())?;
         }
-        if let Some(d) = &mut self.life {
-            d.account(row.len())?;
-        }
         if let Some(world) = &mut self.world {
             world.account(row.len())?;
         }
         if let Some(driver) = &mut self.industry {
             driver.account(row.len())?;
-        }
-        if let Some(driver) = &mut self.utility {
-            driver.account(row.len())?;
-        }
-        if let Some(driver) = &mut self.station {
-            driver.account(row.len())?;
-        }
-        if let Some(driver) = &mut self.operation {
-            driver.account(row.len())?;
-        }
-        if let Some(driver) = &mut self.rescue {
-            driver.bytes += row.len() + 1;
-            ensure!(row.len() <= 8192 && driver.bytes <= 64 * 1024 * 1024);
         }
         if let Some(driver) = &mut self.drops {
             driver.bytes += row.len() + 1;
@@ -425,15 +246,9 @@ impl Check {
 
     pub fn shot(&self, size: [u32; 2]) -> Option<Shot> {
         let name = match &self.menu {
-            None if self.quality.is_some() => self.quality.as_ref()?.shot()?,
             Some(menu) => menu.shot(size)?,
-            None if self.rescue.is_some() => self.rescue.as_ref()?.shot?,
-            None if self.life.is_some() => self.life.as_ref()?.shot?,
             None if self.horizon.is_some() => self.horizon.as_ref()?.shot?,
             None if self.drops.is_some() => self.drops.as_ref()?.shot()?,
-            None if self.operation.is_some() => self.operation.as_ref()?.shot()?,
-            None if self.station.is_some() => self.station.as_ref()?.shot()?,
-            None if self.utility.is_some() => self.utility.as_ref()?.shot()?,
             None if self.industry.is_some() => self.industry.as_ref()?.shot()?,
             None if self.is_world() => self.world.as_ref()?.shot()?,
             None => match self.stage {
@@ -550,29 +365,11 @@ impl Check {
         if let Some(menu) = &self.menu {
             menu.report(controls, &self.out, &mut report)?;
         }
-        if let Some(q) = &self.quality {
-            q.report(&self.out, controls, &mut report)?;
-        }
         self.world_report(controls, &mut report)?;
-        if let Some(d) = &self.rescue {
-            d.report(controls, &mut report)?;
-        }
-        if let Some(d) = &mut self.life {
-            d.report(controls, &mut report)?;
-        }
         if let Some(h) = &mut self.horizon {
             h.report(controls, &mut report)?;
         }
         if let Some(driver) = &mut self.industry {
-            driver.report(controls, &mut report)?;
-        }
-        if let Some(driver) = &mut self.utility {
-            driver.report(controls, &mut report)?;
-        }
-        if let Some(driver) = &mut self.station {
-            driver.report(controls, &mut report)?;
-        }
-        if let Some(driver) = &mut self.operation {
             driver.report(controls, &mut report)?;
         }
         if let Some(driver) = &self.drops {
@@ -582,38 +379,6 @@ impl Check {
         serde_json::to_writer_pretty(File::create_new(self.out.join("result.json"))?, &report)?;
         Ok(())
     }
-}
-
-#[test]
-fn industry_requires_an_exclusive_argument_free_launch() {
-    let one = Some("1".as_ref());
-    assert_eq!(
-        select_profile(None, None, one, &[]).unwrap(),
-        Profile::Industry
-    );
-    assert!(select_profile(one, None, one, &[]).is_err());
-    assert!(select_profile(None, one, one, &[]).is_err());
-    assert!(select_profile(None, None, Some("0".as_ref()), &[]).is_err());
-    for arg in ["--demo", "--singleplayer", "--connect"] {
-        assert!(select_profile(None, None, one, &[arg.into()]).is_err());
-    }
-}
-
-#[test]
-fn world_menu_and_demo_are_mutually_exclusive() {
-    let demo = ["--demo".into()];
-    let one = Some("1".as_ref());
-    assert_eq!(profile(None, None, &demo).unwrap(), Profile::Demo);
-    assert_eq!(profile(one, None, &[]).unwrap(), Profile::Menu);
-    assert_eq!(profile(None, one, &[]).unwrap(), Profile::World);
-    assert!(profile(None, None, &[]).is_err());
-    assert!(profile(one, one, &[]).is_err());
-    for (menu, world) in [(one, None), (None, one)] {
-        assert!(profile(menu, world, &demo).is_err());
-        assert!(profile(menu, world, &["--connect".into()]).is_err());
-    }
-    assert!(profile(Some("0".as_ref()), None, &[]).is_err());
-    assert!(profile(None, Some("0".as_ref()), &[]).is_err());
 }
 
 fn horizontal(a: [f32; 3], b: [f32; 3]) -> f32 {

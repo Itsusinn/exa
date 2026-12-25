@@ -7,9 +7,7 @@ const COLUMN: [i32; 2] = [59, -92];
 const FEET: [f32; 3] = [945.5, 36., -1458.5];
 
 fn save_dir() -> tempfile::TempDir {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r3a");
-    std::fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r3a")
 }
 
 #[test]

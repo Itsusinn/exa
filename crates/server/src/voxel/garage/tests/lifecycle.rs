@@ -112,9 +112,7 @@ fn death_successor_and_relogin_start_without_selection_or_receipt() {
 
 #[test]
 fn v29_shutdown_restart_then_transfer_and_save_again() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c2c2-validation/worlds");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c2c2-validation/worlds");
     let path = dir.path().join("world.bin");
     let (mut w, _a) = world();
     w.set_save_path(path.clone());

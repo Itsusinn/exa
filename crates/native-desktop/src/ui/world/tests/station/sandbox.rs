@@ -3,8 +3,8 @@ mod balance;
 mod fixture;
 mod input;
 
+use super::operation::record::seconds;
 use super::{Flow, Forbidden, Mode, Run};
-use crate::check::station::operation::record::seconds;
 use anyhow::{ensure, Context, Result};
 pub(super) use balance::Monitor;
 use balance::{Readings, EPS};

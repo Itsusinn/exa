@@ -14,8 +14,6 @@ enum Run {
     Survival,
     Industry,
     Horizon,
-    Life,
-    Aid,
 }
 
 impl Run {
@@ -24,8 +22,6 @@ impl Run {
             Self::Survival => "native-world.json",
             Self::Industry => "native-industry.json",
             Self::Horizon => "native-horizon.json",
-            Self::Life => "native-life.json",
-            Self::Aid => "native-aid.json",
         }
     }
 
@@ -34,8 +30,6 @@ impl Run {
             Self::Survival => &SHOTS,
             Self::Industry => &super::super::industry::SHOTS,
             Self::Horizon => &super::super::horizon::SHOTS,
-            Self::Life => &super::super::life::SHOTS,
-            Self::Aid => &super::super::aid::SHOTS,
         }
     }
 
@@ -188,16 +182,6 @@ pub(super) fn saved(user: &Path) -> Result<Value> {
     saved_for(user, Run::Survival)
 }
 
-pub(in super::super) fn aid_files(dir: &Path) -> Result<Value> {
-    inventory_for(dir, Run::Aid)?;
-    saved_for(&dir.join("user"), Run::Aid)
-}
-
-pub(in super::super) fn life_files(dir: &Path) -> Result<Value> {
-    inventory_for(dir, Run::Life)?;
-    saved_for(&dir.join("user"), Run::Life)
-}
-
 pub(in super::super) fn horizon_files(dir: &Path) -> Result<Value> {
     inventory_for(dir, Run::Horizon)?;
     saved_for(&dir.join("user"), Run::Horizon)
@@ -224,25 +208,10 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
     );
     let manifest = read(&user.join("world3d.bin"), (1 << 20) - 1)?;
     let id = generation(&manifest)?;
-    let mut hashes = json!({});
-    let mut remaining = 128_u64 << 20;
-    if run == Run::Aid {
-        hashes["client.uuid"] = json!(sha256(&identity));
-        hashes["world3d.bin"] = json!(sha256(&manifest));
-    }
     for (dir, magic) in ARCHIVES {
         let mut found = false;
         for item in fs::read_dir(user.join(dir))? {
             let item = item?;
-            if run == Run::Aid {
-                ensure!(hashes.as_object().unwrap().len() < 11);
-                let file = item.file_name();
-                let name = file.to_str().context("Invalid archive name")?;
-                ensure!(name.ends_with(".rkyv"));
-                let bytes = read(&item.path(), remaining.min(32 << 20))?;
-                remaining -= bytes.len() as u64;
-                hashes[format!("{dir}/{name}")] = json!(sha256(&bytes));
-            }
             if item
                 .file_name()
                 .to_str()
@@ -255,8 +224,7 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
                 File::open(item.path())?.read_exact(&mut header)?;
                 ensure!(!found && &header == magic, "archive header mismatch");
                 if run == Run::Industry && matches!(dir, "world3d.players" | "world3d.industry")
-                    || matches!(run, Run::Horizon | Run::Life | Run::Aid)
-                        && dir == "world3d.players"
+                    || run == Run::Horizon && dir == "world3d.players"
                 {
                     let bytes = read(&item.path(), 16 << 20)?;
                     archive(&bytes, &identity, dir == "world3d.players")?;
@@ -266,12 +234,9 @@ fn saved_for(user: &Path, run: Run) -> Result<Value> {
         }
         ensure!(found, "missing archive {dir}");
     }
-    let mut disk = json!({"version":29, "manifest_bytes":manifest.len(),"archive_headers":5,
+    let disk = json!({"version":29, "manifest_bytes":manifest.len(),"archive_headers":5,
+
         "uuid_v4":true,"locks_released":true,"independent_decode":false});
-    if run == Run::Aid {
-        ensure!(hashes.as_object().unwrap().len() == 11);
-        disk["sha256"] = hashes;
-    }
     Ok(disk)
 }
 

@@ -6,38 +6,13 @@ use exa_native_client::{
     settings::{Settings, Startup},
 };
 use exa_protocol::{DistillationResult, DistillationStage};
-use std::{
-    fs,
-    path::Path,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fs;
 
 mod online;
 mod scales;
 
 fn directory() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
-    fs::create_dir_all(&target).unwrap();
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(|| target.clone(), PathBuf::from);
-    fs::create_dir_all(&root).unwrap();
-    assert!(root
-        .canonicalize()
-        .unwrap()
-        .starts_with(target.canonicalize().unwrap()));
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = root.join(format!(
-        "m8e4-{}-{stamp}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&path).unwrap();
-    eprintln!("isolated designer directory {path:?}");
-    path
+    crate::host_dir::create("m8e4", false)
 }
 
 fn pointer(pos: Pos2, pressed: bool) -> Event {

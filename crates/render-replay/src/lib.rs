@@ -13,13 +13,10 @@ use exa_protocol::{valid_block, valid_column, valid_position, valid_voxel};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const R6_COMMIT: &str = "272f2f876c93a743db2b90626e43be11a85e5a2f";
-pub const R6_PROTOCOL: u32 = 35;
-pub const R6_HZ: u32 = 30;
-pub const R6_SEED: u64 = 12345;
-pub const R6_STRIDES: [u8; 6] = [1, 2, 4, 8, 16, 32];
+pub const CAPTURE_HZ: u32 = 30;
+pub const CAPTURE_SEED: u64 = 12345;
+pub const CAPTURE_STRIDES: [u8; 6] = [1, 2, 4, 8, 16, 32];
 /// A recorded wire layout, independent of the current login version.
-pub const V2_PROTOCOL: u32 = 36;
 pub const V3_PROTOCOL: u32 = 37;
 
 mod decimal {
@@ -41,28 +38,12 @@ mod decimal {
     }
 }
 
-// An absent field belongs to the other format. Explicit null is never a string.
-fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
-}
-
 /// Wire data is deliberately separate from a validated, playable Replay.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recording {
     pub version: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_string"
-    )]
-    pub commit: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_string"
-    )]
-    pub collector_sha256: Option<String>,
+    pub collector_sha256: String,
     pub protocol: u32,
     pub hz: u32,
     pub snapshot: Snapshot,
@@ -91,7 +72,6 @@ pub struct Snapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    Example,
     Capture,
 }
 
@@ -104,11 +84,11 @@ pub struct View {
     pub strides: [u8; 6],
 }
 
-pub const R6_VIEW: View = View {
+pub const CAPTURE_VIEW: View = View {
     near_radius: 3,
     guard_radius: 4,
     far_m: 2048,
-    strides: R6_STRIDES,
+    strides: CAPTURE_STRIDES,
 };
 
 fn valid_digest(s: &str) -> bool {
@@ -120,24 +100,16 @@ fn valid_digest(s: &str) -> bool {
 
 fn check_identity(data: &Recording) -> Result<(), String> {
     match data.version {
-        1 if data.commit.as_deref() == Some(R6_COMMIT)
-            && data.collector_sha256.is_none()
-            && data.protocol == R6_PROTOCOL => {}
-        2 | 3
-            if data.commit.is_none()
-                && data.collector_sha256.as_deref().is_some_and(valid_digest)
-                && matches!(
-                    (data.version, data.protocol),
-                    (2, V2_PROTOCOL) | (3, V3_PROTOCOL)
-                )
-                && data.snapshot.source == Source::Capture
-                && data.snapshot.mode == GameMode::Sandbox
-                && data.snapshot.seed == R6_SEED
-                && data
-                    .snapshot
-                    .id
-                    .strip_prefix("sha256-")
-                    .is_some_and(valid_digest) => {}
+        3 if data.protocol == V3_PROTOCOL
+            && valid_digest(&data.collector_sha256)
+            && data.snapshot.source == Source::Capture
+            && data.snapshot.mode == GameMode::Sandbox
+            && data.snapshot.seed == CAPTURE_SEED
+            && data
+                .snapshot
+                .id
+                .strip_prefix("sha256-")
+                .is_some_and(valid_digest) => {}
         _ => {
             return Err(format!(
                 "unsupported replay identity v{} (protocol {})",
@@ -145,17 +117,17 @@ fn check_identity(data: &Recording) -> Result<(), String> {
             ))
         }
     }
-    if data.hz != R6_HZ || data.view != R6_VIEW {
-        return Err("expected 30 Hz and R6 view".into());
+    if data.hz != CAPTURE_HZ || data.view != CAPTURE_VIEW {
+        return Err("expected 30 Hz and capture view".into());
     }
     Ok(())
 }
 
 // Playback needs compatible geometry and time. It never negotiates a login.
 fn check_runtime() -> Result<(), String> {
-    if TICKS_PER_SECOND != u64::from(R6_HZ) {
+    if TICKS_PER_SECOND != u64::from(CAPTURE_HZ) {
         return Err(format!(
-            "replay requires {R6_HZ} Hz, linked runtime uses {TICKS_PER_SECOND} Hz"
+            "replay requires {CAPTURE_HZ} Hz, linked runtime uses {TICKS_PER_SECOND} Hz"
         ));
     }
     if CHUNK_EDGE != 16
@@ -163,9 +135,9 @@ fn check_runtime() -> Result<(), String> {
         || exa_protocol::MAX_LOADED_SECTIONS != 392
         || exa_protocol::WORLD_HEIGHT != 128
         || exa_protocol::WORLD_LIMIT != 32768
-        || VIEW_RADIUS != R6_VIEW.near_radius
-        || FAR_FINE_RADIUS != R6_VIEW.guard_radius
-        || FAR_DISTANCE != R6_VIEW.far_m
+        || VIEW_RADIUS != CAPTURE_VIEW.near_radius
+        || FAR_FINE_RADIUS != CAPTURE_VIEW.guard_radius
+        || FAR_DISTANCE != CAPTURE_VIEW.far_m
     {
         return Err("linked world bounds, chunk layout or view incompatible with replay".into());
     }
@@ -200,7 +172,7 @@ pub struct Pose {
 impl Pose {
     fn valid(self) -> bool {
         let [x, y, z] = self.eye;
-        // R6 distant.gd also observes the world from above the voxel ceiling.
+        // An aerial camera can observe the world from above the voxel ceiling.
         valid_position([x, 0., z])
             && (0.0..exa_protocol::WORLD_LIMIT as f32).contains(&y)
             && (0.0..=std::f32::consts::TAU).contains(&self.yaw.abs())

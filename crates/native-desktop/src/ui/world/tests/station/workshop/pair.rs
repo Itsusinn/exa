@@ -148,6 +148,14 @@ pub(super) fn serve_mode(
         fs::create_dir(&dir)?;
     }
     let _dir = pin(&dir)?;
+    let _prior = if reopen {
+        let live = dir.join("live");
+        let held = pin(&live)?;
+        review(&live)?;
+        Some(held)
+    } else {
+        None
+    };
     let ids = [0, 1].map(|i| identity(&dir, i, court));
     let before = if court && !reopen {
         ensure!(
@@ -168,7 +176,7 @@ pub(super) fn serve_mode(
     let result = (|| -> Result<()> {
         if reopen {
             let prior = dir.join("live");
-            let _prior = pin(&prior)?;
+
             ensure!(
                 read(&prior.join("server.der"), 65536)? != read(&live.join("server.der"), 65536)?,
                 "Restart reused a certificate"

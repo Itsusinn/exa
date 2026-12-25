@@ -280,7 +280,7 @@ impl Client3d {
         }
     }
 
-    /// Bare snapshots belong to offline demos and historical recordings only.
+    /// Bare snapshots are a local offline state-update path.
     /// A live model must receive the full frame from its bound connection.
     pub fn apply_legacy_snapshot(&mut self, mut s: Snapshot3d) {
         if self.online.is_some() || s.seq < self.last_ack || !self.validate_survival(&mut s) {

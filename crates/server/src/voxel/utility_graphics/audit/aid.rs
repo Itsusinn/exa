@@ -1,8 +1,5 @@
 //! Decode a stopped survival checkpoint with the production loader, without ticking or saving.
-use super::{
-    package::{exited, hashes, sha},
-    *,
-};
+use super::*;
 use std::env;
 
 struct Profile {
@@ -15,11 +12,6 @@ const UI: Profile = Profile {
     world: "world.bin",
     identity: "id",
     lock: "id.uuid.lock",
-};
-const WINDOW: Profile = Profile {
-    world: "world3d.bin",
-    identity: "client.uuid",
-    lock: "client.uuid.lock",
 };
 
 fn target() -> Result<PathBuf> {
@@ -66,13 +58,7 @@ fn loopback(root: &Path, name: &str) -> Result<PathBuf> {
     selected.context("Missing first aid run")
 }
 
-struct Facts {
-    hp: i32,
-    tool: String,
-    files: Value,
-}
-
-fn decode(dir: &Path, profile: &Profile) -> Result<Facts> {
+fn decode(dir: &Path, profile: &Profile) -> Result<i32> {
     local(dir, true)?;
     let _locks = lock_pair(dir, profile.world, profile.lock)?;
     let snapshot = || snapshot_files(dir, profile.world, profile.identity, profile.lock, 37);
@@ -172,128 +158,19 @@ fn decode(dir: &Path, profile: &Profile) -> Result<Facts> {
         before == snapshot()?,
         "First aid archive changed during review"
     );
-    Ok(Facts {
-        hp,
-        tool: sha(&tool.uuid),
-        files: hashes(dir, &before)?,
-    })
-}
-
-fn bind(report: &Value, dir: &Path, facts: &Facts) -> Result<()> {
-    exited(report, "native-aid")?;
-    let audit = &report["audit"];
-    let shots = audit["shots"]
-        .as_array()
-        .context("Missing first aid captures")?;
-    ensure!(
-        report["passed"] == true
-            && report["profile"] == "exa-native-aid-v1"
-            && report["run"] == dir.to_str().context("Invalid directory")?
-            && report["adapter"] == "AMD Radeon RX 7900 XTX"
-            && audit["stops"] == 2
-            && audit["disk"]["locks_released"] == true
-            && audit["disk"]["sha256"] == facts.files
-            && audit["tool_sha256"] == facts.tool
-            && shots.len() == 9
-            && shots[7]["source"] != shots[8]["source"]
-    );
-    for (i, name, id, revision) in [(7, "rested.png", 6, 1), (8, "reopened.png", 0, 0)] {
-        let a = &shots[i]["authority"];
-        let c = &a["care"];
-        ensure!(
-            shots[i]["file"] == name
-                && shots[i]["source"].as_u64().is_some_and(|n| n > 0)
-                && a["hp"] == facts.hp
-                && a["life"] == 1
-                && a["wear"] == json!([60])
-                && a["revision"] == revision
-                && c["damage"] == 12
-                && c["bandaged"] == true
-                && c["bleeding"] == 0
-                && c["bandages"] == 1
-                && c["request"] == id
-                && c.get("rest") == Some(&Value::Null)
-                && c.get("dressing") == Some(&Value::Null)
-        );
-    }
-    Ok(())
+    ensure!(package::hashes(dir, &before)?.as_object().unwrap().len() == 11);
+    Ok(hp)
 }
 
 #[test]
 #[ignore = "Requires a closed natural_bandage_and_reopen checkpoint"]
 fn stopped_ui_aid() -> Result<()> {
     let dir = loopback(&target()?, &env::var("EXA_AID_UI_RUN")?)?;
-    let facts = decode(&dir, &UI)?;
+    let hp = decode(&dir, &UI)?;
     eprintln!(
         "First aid checkpoint verified: HP {}, 11 files, two released locks",
-        facts.hp
+        hp
     );
-    Ok(())
-}
-
-#[test]
-#[ignore = "Requires a reviewed native-aid window run and its report digest"]
-fn stopped_window_aid() -> Result<()> {
-    let id = env::var("EXA_R10_AID_ID")?;
-    let uuid = Uuid::parse_str(&id)?;
-    ensure!(
-        uuid.simple().to_string() == id
-            && uuid.get_version_num() == 4
-            && uuid.get_variant() == uuid::Variant::RFC4122
-    );
-    let run = target()?.join(format!("r10-native-{id}"));
-    local(&run, true)?;
-    let path = run.join("native-aid.json");
-    let report = bounded(&path, 1 << 20)?;
-    ensure!(sha(&report.1).eq_ignore_ascii_case(&env::var("EXA_R10_AID_SHA256")?));
-    let facts = decode(&run.join("user"), &WINDOW)?;
-    bind(&serde_json::from_slice(&report.1)?, &run, &facts)?;
-    ensure!(report == bounded(&path, 1 << 20)?);
-    eprintln!(
-        "Window checkpoint verified: HP {}, one bandage, no outstanding action",
-        facts.hp
-    );
-    Ok(())
-}
-
-#[test]
-fn report_requires_matching_sessions_tool_and_final_files() -> Result<()> {
-    let dir = Path::new("first-aid");
-    let facts = Facts {
-        hp: 97,
-        tool: sha(&[7; 16]),
-        files: json!({"world3d.bin":sha(&[1,2,3])}),
-    };
-    let mut shots = vec![Value::Null; 7];
-    for (name, source, id, revision) in [("rested.png", 1, 6, 1), ("reopened.png", 2, 0, 0)] {
-        shots.push(
-            json!({"file":name,"source":source,"authority":{"hp":97,"life":1,
-            "wear":[60],"revision":revision,"care":{"damage":12,"bandaged":true,
-                "bleeding":0,"bandages":1,"request":id,"rest":null,"dressing":null}}}),
-        );
-    }
-    let report = json!({"passed":true,"host":"wgpu","mode":"native-aid","profile":"exa-native-aid-v1",
-        "run":"first-aid","pid":77,"window_pid":77,"exit":0,"window_exit":0,"timeout":false,
-        "adapter":"AMD Radeon RX 7900 XTX","audit":{"stops":2,"disk":{"locks_released":true,
-        "sha256":facts.files},"tool_sha256":facts.tool,"shots":shots}});
-    bind(&report, dir, &facts)?;
-    for (path, value) in [
-        ("/run", json!("unrelated")),
-        ("/window_pid", json!(78)),
-        ("/audit/disk/sha256/world3d.bin", json!(sha(&[1, 2, 4]))),
-        ("/audit/tool_sha256", json!(sha(&[8; 16]))),
-        ("/audit/shots/8/source", json!(1)),
-        ("/audit/shots/7/authority/hp", json!(96)),
-        ("/audit/shots/8/authority/care/request", json!(6)),
-        ("/audit/shots/8/authority/care/bandages", json!(2)),
-    ] {
-        let mut bad = report.clone();
-        *bad.pointer_mut(path).unwrap() = value;
-        ensure!(
-            bind(&bad, dir, &facts).is_err(),
-            "Accepted changed checkpoint field {path}"
-        );
-    }
     Ok(())
 }
 

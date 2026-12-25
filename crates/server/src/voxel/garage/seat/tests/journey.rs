@@ -288,10 +288,7 @@ fn two_peers_cross_gaps_without_false_acks_replays_or_walking_actions() {
 }
 
 fn reload(w: &VoxelWorld) {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c3b3b-validation/worlds");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c3b3b-validation/worlds");
     let path = dir.path().join("world3d.bin");
     let before = w.frontier_snapshot().unwrap();
     let live = car(w);

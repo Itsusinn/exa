@@ -102,9 +102,7 @@ fn verify(before: &VoxelWorld, after: &VoxelWorld) {
 #[ignore = "Audit after native thermal operation, shutdown and reopen"]
 fn stopped() {
     let dir = directory();
-    let _locks = circuit::stopped(&dir);
-    let source = VoxelWorld::load(&dir.join("source/world3d.bin")).unwrap();
-    let live = VoxelWorld::load(&dir.join("live/world3d.bin")).unwrap();
+    let (_locks, source, live) = checkpoint::stopped(&dir, false);
     let revisions = [[0, 81, 16], [-2, 81, 16], [-2, 81, 18]].map(|origin| {
         live.terrain
             .equipment

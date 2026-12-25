@@ -96,7 +96,7 @@ jobs:
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 -- voxel::pipe_laying:: voxel::industrial_runtime:: voxel::industry::
       - name: Exercise industrial construction and flow over QUIC
-        run: cargo +stable test --locked -p exa-client --jobs 2 --test industry --test industry_units -- --test-threads=1
+        run: cargo +stable test --locked -p exa-client --jobs 2 --test industry -- --test-threads=1
       - name: Exercise checkpoint scheduling, cancellation and distant meshing
         run: |
           cargo +stable test --locked -p exa-server --jobs 2 --lib -- network::checkpoint:: network::distillation:: distant::

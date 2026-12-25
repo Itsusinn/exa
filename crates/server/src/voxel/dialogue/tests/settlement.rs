@@ -153,9 +153,7 @@ fn both_published_factions_trade_deliver_and_unlock_only_their_own_discount() {
 
 #[test]
 fn real_town_v29_persists_bag_stocks_claim_and_standing_without_the_session() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c4b2-validation/worlds");
-    fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c4b2-validation/worlds");
     let path = dir.path().join("world3d.bin");
     let mut w = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
     assert_eq!(w.world_seed, SEED);

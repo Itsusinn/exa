@@ -3,10 +3,7 @@
 use super::*;
 
 fn directory() -> tempfile::TempDir {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c1c2c-validation/worlds");
-    fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r7-c1c2c-validation/worlds")
 }
 
 fn manifest(path: &Path) -> Save {

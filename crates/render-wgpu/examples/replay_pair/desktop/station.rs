@@ -1,104 +1,83 @@
-//! Locate the single-use F0 fixture by run number. Verify player identity separately.
-use super::utility::{
+//! Validate the CPU operation receipt before running the packaged client on a copy.
+use super::storage::{
     archive::{self, Phase},
     disk::{cache, chunk, lock, regions},
     fixture::{copy, create, directory, exact, pin, read},
 };
-use super::{audit, records, sha256, ADAPTER};
-use anyhow::{ensure, Context, Result};
-use records::number;
-use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
-
-#[cfg(test)]
-#[path = "station/captured.rs"]
-mod captured;
+use super::{records, sha256};
 #[path = "station/checkpoint.rs"]
 mod checkpoint;
-#[path = "station/evidence.rs"]
-mod evidence;
-#[path = "station/frame.rs"]
-mod frame;
-#[path = "station/input.rs"]
-mod input;
-#[path = "station/ledger.rs"]
-mod ledger;
-#[path = "station/operation.rs"]
-pub(super) mod operation;
-#[path = "station/route.rs"]
-mod route;
-#[path = "station/stream.rs"]
-mod stream;
-#[path = "station/visual.rs"]
-mod visual;
+use anyhow::{ensure, Context, Result};
+use checkpoint::{hammer_hash, hashes, snapshot_with_identity};
+use serde_json::{json, Value};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+const LOCKS: [&str; 2] = ["client.uuid.lock", "world3d.bin.lock"];
 
-pub(super) use checkpoint::claim;
-
-const SIZE: [u32; 2] = [1280, 800];
-
-pub(super) const PROFILE: &str = "exa-native-station-v1";
-pub(super) const SHOTS: [&str; 15] = [
-    "toolbox.png",
-    "utility_tank.png",
-    "utility_generator.png",
-    "utility_purifier.png",
-    "preview-02.png",
-    "tank-line.png",
-    "preview-06.png",
-    "preview-08.png",
-    "preview-11.png",
-    "preview-15.png",
-    "wired.png",
-    "front.png",
-    "east.png",
-    "shutdown.png",
-    "reopened.png",
-];
-
-fn run(id: &str) -> Result<i64> {
-    ensure!(id.len() == 32);
-    let n = i64::from_str_radix(id, 16)?;
-    ensure!(
-        n > 0 && id == format!("{n:032x}"),
-        "noncanonical station run number"
-    );
+fn decimal(s: &str) -> Result<i64> {
+    let n = s.parse::<i64>()?;
+    ensure!(n > 0 && n.to_string() == s);
     Ok(n)
 }
 
-pub(super) fn validate_id(id: &str) -> Result<()> {
-    run(id).map(drop)
-}
-
-fn source(id: &str, dir: &Path) -> Result<PathBuf> {
-    let n = run(id)?;
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+fn target() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .and_then(Path::parent)
-        .context("missing workspace root")?
-        .join("target");
-    ensure!(dir.as_os_str() == target.join(format!("r10-native-{id}")).as_os_str());
-    Ok(target.join("r6-f0-validation").join(format!("run-{n}")))
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("target")
 }
 
-#[test]
-fn canonical_run_only() -> Result<()> {
-    for n in [1, 15, 1_800_000_000_000, i64::MAX] {
-        assert_eq!(run(&format!("{n:032x}"))?, n);
-    }
-    for id in [
-        "0",
-        "1",
-        "00000000000000000000000000000000",
-        "0000000000000000000000000000000A",
-        "+0000000000000000000000000000001",
-        "00000000000000008000000000000000",
-        "0000000000000000000000000000001/",
-    ] {
-        assert!(validate_id(id).is_err());
-    }
-    Ok(())
-}
+/// Run a distribution capture on an isolated copy of a verified stopped operation.
+pub(super) fn packaged(user: &Path, capture: impl FnOnce() -> Result<()>) -> Result<Value> {
+    let n = decimal(&env::var("EXA_UTILITY_RUN")?)?;
 
-pub(super) fn verify(dir: &Path, origin: &checkpoint::Origin, report: &mut Value) -> Result<()> {
-    evidence::verify(dir, origin, report)
+    let source = target().join("r6-f1b-validation").join(format!("run-{n}"));
+    let src = source.join("survival");
+    let _source = pin(&src)?;
+    let _dest = pin(user)?;
+    let _identity = lock(&src.join("1.uuid.lock"))?;
+    let _world = lock(&src.join(LOCKS[1]))?;
+    let report = source.join("operation.json");
+    let digest = env::var("EXA_OPERATION_REPORT_SHA256")?;
+    let raw = read(&report, 2 << 20)?;
+    ensure!(
+        digest.eq_ignore_ascii_case(&sha256(&raw)),
+        "Operation report changed"
+    );
+    let evidence = records::parse(std::str::from_utf8(&raw)?)?;
+
+    records::fields(
+        &evidence,
+        &json!({"passed":true,"run":format!("run-{n}"),"profile":"cpu-station-v1","stages":25}),
+    )?;
+    let before = snapshot_with_identity(&src, "1.uuid")?;
+    ensure!(evidence["sha256"] == hashes(&before));
+    let hammer = hammer_hash(&before)?;
+    let snapshot = |p: &Path| snapshot_with_identity(p, "client.uuid");
+    copy(user, &before)?;
+    for name in LOCKS {
+        create(&user.join(name), &[])?;
+    }
+    ensure!(snapshot(user)? == before);
+    let status = capture();
+    ensure!(
+        snapshot_with_identity(&src, "1.uuid")? == before && read(&report, 2 << 20)? == raw,
+        "Original changed"
+    );
+    let _dest_identity = lock(&user.join(LOCKS[0]))?;
+    let _dest_world = lock(&user.join(LOCKS[1]))?;
+    status?;
+    let after = snapshot(user)?;
+    let id = Path::new("client.uuid");
+    let manifest = Path::new("world3d.bin");
+    ensure!(after[id] == before[id] && hammer_hash(&after)? == hammer);
+    ensure!(checkpoint::saved(&after[manifest])? != checkpoint::saved(&before[manifest])?);
+    Ok(
+        json!({"source":n, "source_sha256":digest,"before":hashes(&before),"after":hashes(&after),
+        "identity_same":true,"hammer_sha256":hammer,"locks_released":true,"independent_decode":false}),
+    )
 }

@@ -98,39 +98,3 @@ fn rejects_mixed_capture_camera_layout_and_corruption() -> Result<()> {
     assert!(serde_json::from_value::<Gallery>(json!({"version":1})).is_err());
     Ok(())
 }
-
-#[test]
-#[ignore = "requires local A2 capture and R6 Godot export, see README"]
-fn accepts_r6_export() -> Result<()> {
-    let data = Dataset::load(std::env::var("EXA_CAPTURE")?)?;
-    let g = data.load_gallery(std::env::var("EXA_GALLERY")?)?;
-    let expected = if g.v5_enabled {
-        [5180, 6232, 5272, 6208, 6968, 2460]
-    } else {
-        [4180, 5040, 4808, 5520, 6200, 2252]
-    };
-    for (mesh, count) in g.meshes.iter().zip(expected) {
-        assert_eq!(
-            mesh.surfaces
-                .iter()
-                .map(|s| s.triangles().len())
-                .sum::<usize>(),
-            count
-        );
-        assert!(mesh.surfaces.iter().all(|s| !s.uv.is_empty()));
-        let steel = &mesh
-            .surfaces
-            .iter()
-            .find(|s| s.material.name == "Brushed stainless")
-            .context("missing steel")?
-            .material;
-        assert!((steel.albedo_linear[0] - 0.47).abs() < 1e-5 && steel.metallic == 1.);
-        let roughness = if g.v5_enabled {
-            0.34 / 0.80
-        } else {
-            0.34 / 0.92
-        };
-        assert!((steel.roughness - roughness).abs() < 1e-5);
-    }
-    Ok(())
-}

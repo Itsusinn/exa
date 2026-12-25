@@ -2,7 +2,7 @@
 use anyhow::{ensure, Result};
 use exa_client_core::voxel::Client3d;
 use exa_protocol::{column_at, GameMode, ServerMessage, MAX_LOADED_SECTIONS};
-use exa_render_replay::{Change, Coverage, Key, R6_SEED};
+use exa_render_replay::{Change, Coverage, Key, CAPTURE_SEED};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_BYTES: usize = 128 << 20;
@@ -11,7 +11,7 @@ pub const MAX_SAMPLES: usize = 512;
 /// Shared A2/live starting facts. No pre-generated replay geometry.
 pub fn target_world() -> Result<exa_server::voxel::VoxelWorld> {
     use exa_protocol::{AIR, PLANK, STONE};
-    let mut world = exa_server::voxel::VoxelWorld::new(R6_SEED)?;
+    let mut world = exa_server::voxel::VoxelWorld::new(CAPTURE_SEED)?;
     ensure!(world.mode() == GameMode::Sandbox && world.clock().elapsed_ticks() == 0);
     for x in [15, 16] {
         for (y, b) in [(107, STONE), (108, PLANK)] {
@@ -29,23 +29,11 @@ pub struct Producer {
     pub collector_sha256: String,
 }
 
-// Only v1 omits the field. A null value cannot stand in for an absent field.
-fn present_producer<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Option<Producer>, D::Error> {
-    Producer::deserialize(d).map(Some)
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Index {
     pub version: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_producer"
-    )]
-    pub producer: Option<Producer>,
+    pub producer: Producer,
     pub seed: u64,
     pub address: String,
     pub world_created_ms: u64,
@@ -154,17 +142,13 @@ pub struct Receiver {
     pub model: Client3d,
     pub session: u64,
     pub ack: u32,
-    r6_items: Option<Vec<exa_protocol::ItemDefinition>>,
-    version: Option<u32>,
     frame: Option<FrameStamp>,
     paging: bool,
-    // Both recorded sessions belong to one uninterrupted sandbox authority.
-    historical_clock: exa_protocol::WorldClock,
 }
 impl Receiver {
     /// A camera sample cannot end between a page and its committing world.
     pub fn complete(&self) -> bool {
-        !self.paging && self.has_catalog() && (self.version != Some(3) || self.frame.is_some())
+        !self.paging && self.has_catalog() && self.frame.is_some()
     }
 
     pub fn state(&self) -> Result<State> {
@@ -175,19 +159,11 @@ impl Receiver {
     }
 
     fn has_catalog(&self) -> bool {
-        self.model.item_registry.is_some() || self.r6_items.is_some()
+        self.model.item_registry.is_some()
     }
 
     fn awaiting_catalog(&self) -> bool {
         self.session > 0 && self.model.calendar.is_some() && !self.has_catalog()
-    }
-
-    fn bind(&mut self, version: u32) -> Result<()> {
-        ensure!(
-            *self.version.get_or_insert(version) == version,
-            "mixed recording layouts"
-        );
-        Ok(())
     }
 
     fn check_snapshot(&self, s: &exa_protocol::Snapshot3d) -> Result<()> {
@@ -212,13 +188,7 @@ impl Receiver {
     }
 
     pub fn apply(&mut self, msg: ServerMessage) -> Result<()> {
-        self.dispatch(3, msg)
-    }
-
-    fn dispatch(&mut self, version: u32, msg: ServerMessage) -> Result<()> {
         use ServerMessage::*;
-        self.bind(version)?;
-        let online = version == 3;
         ensure!(
             !self.paging || matches!(msg, GroundPage(_) | World3d(_)),
             "interrupted ground baseline"
@@ -229,31 +199,22 @@ impl Receiver {
                 player_id,
                 rotation,
             } => {
-                ensure!(seed == R6_SEED && player_id != 0);
+                ensure!(seed == CAPTURE_SEED && player_id != 0);
                 ensure!(
                     self.session < 2 && (self.session == 0 || self.complete()),
                     "unexpected welcome"
                 );
                 let source = self.session + 1;
-                if online {
-                    self.model
-                        .begin_online(source, player_id, rotation)
-                        .map_err(|e| anyhow::anyhow!("begin online: {e:?}"))?;
-                } else {
-                    self.model.apply(Welcome3d {
-                        seed,
-                        player_id,
-                        rotation,
-                    });
-                }
+                self.model
+                    .begin_online(source, player_id, rotation)
+                    .map_err(|e| anyhow::anyhow!("begin online: {e:?}"))?;
                 self.session = source;
                 self.ack = 0;
                 self.frame = None;
-                self.r6_items = None;
                 return Ok(());
             }
             GroundPage(page) => {
-                ensure!(online && self.has_catalog(), "unexpected ground page");
+                ensure!(self.has_catalog(), "unexpected ground page");
                 self.model
                     .receive_ground_page(self.session, page)
                     .map_err(|e| anyhow::anyhow!("ground page: {e:?}"))?;
@@ -261,7 +222,6 @@ impl Receiver {
                 return Ok(());
             }
             World3d(world) => {
-                ensure!(online, "unexpected world envelope");
                 self.check_snapshot(&world.snapshot)?;
                 let stamp = FrameStamp {
                     tick: world.frontier.tick,
@@ -281,25 +241,14 @@ impl Receiver {
         ensure!(self.session > 0, "missing welcome");
         match &msg {
             ClockSync { .. } if self.model.calendar.is_none() => {}
-            ItemCatalog(_) => ensure!(
-                version != 1 && self.awaiting_catalog(),
-                "unexpected catalog"
-            ),
+            ItemCatalog(_) => ensure!(self.awaiting_catalog(), "unexpected catalog"),
             _ => ensure!(self.has_catalog(), "missing login catalog"),
         }
         match &msg {
             ClockSync {
                 mode: GameMode::Sandbox,
-                clock,
-            } => {
-                if !online {
-                    ensure!(
-                        *clock >= self.historical_clock,
-                        "historical clock regression"
-                    );
-                    self.historical_clock = *clock;
-                }
-            }
+                ..
+            } => {}
             EquipmentState { .. } | ItemCatalog(_) => {}
             DistantView { center, epoch } => {
                 ensure!(*epoch > self.model.distant.epoch && exa_protocol::valid_column(*center))
@@ -316,13 +265,9 @@ impl Receiver {
             ),
             _ => anyhow::bail!("unexpected message: {:?}", std::mem::discriminant(&msg)),
         }
-        if online {
-            self.model
-                .receive_aux(self.session, msg)
-                .map_err(|e| anyhow::anyhow!("auxiliary message: {e:?}"))?;
-        } else {
-            self.model.apply(msg);
-        }
+        self.model
+            .receive_aux(self.session, msg)
+            .map_err(|e| anyhow::anyhow!("auxiliary message: {e:?}"))?;
         ensure!(self.model.terrain.blocks.len() <= MAX_LOADED_SECTIONS);
         Ok(())
     }

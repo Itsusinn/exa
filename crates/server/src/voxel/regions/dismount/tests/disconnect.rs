@@ -6,10 +6,7 @@ mod obstacles;
 mod rejection;
 
 fn scratch() -> tempfile::TempDir {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c3b2a-validation/worlds");
-    fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r7-c3b2a-validation/worlds")
 }
 
 fn loaded_car(w: &mut VoxelWorld) -> VehicleId {

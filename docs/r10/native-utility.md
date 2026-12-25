@@ -1,5 +1,7 @@
 # Windows 原生生存供电供水实窗验收
 
+> 历史实测。该实窗驱动已退役。当前复跑见[桌面 CPU 回环](../../crates/native-desktop/README.md#在已有站点检查设备)和[回归分工](test-matrix.md#当前回归分工)。
+
 从首页进入「单人游戏 → 生存世界」。本轮已有存档，玩家站在发电机、电缆、净水器和常压罐前。首击只取得视角控制。瞄准设备后按 E 检查，按 Esc 关页，等光标恢复自由再点击画面转向。不要使用工业补给或测试动力。
 
 | 操作 | 应看到的结果 | 回读图片 |
@@ -11,25 +13,6 @@
 | 依次停净水器和发电机，确认弃置燃料 | 损失 958200000 mJ，不返还煤 | discard.png |
 | 排空原水先取消，再重新打开确认并展开详情 | 损耗约 13.877 mol、20900 J。必要时按 PageDown 查看，PageUp 返回。确认排空不增加饮用水 | drain.png、details.png |
 | 返回主菜单等待停服，用同一身份重开，再返回首页退出 | 燃料为零，净水器仍有三份，背包未回滚，两台机器均停机，常压罐为空 | reopen.png、reserve.png |
-
-## 复跑
-
-仅在 Windows 获得独占构建、图形、回环和夹具授权后运行。使用 PowerShell 7.4+、本地缓存和可信工作树。先按[原生实窗构建](native-window.md#复跑)设置当前进程，清空 `RUSTC_WRAPPER`，启用 `CARGO_NET_OFFLINE=true`，将 `CARGO_TARGET_DIR` 设为本树 `target` 的绝对路径。每次都新建独立日志目录，将 `TEMP`、`TMP` 指向该目录。构建串行，所有构建命令补上 `--offline`。
-
-1. 在本树只生成一次全新初始档。保留日志，核对精确命中一项且通过。只取本次唯一的 `UTILITY_FIXTURE` 行，严格检查小写 v4 UUID，去掉四个连字符得到 `$id`。不要使用随机 ID、其他测试的输出或旧目录。
-
-   ```powershell
-   cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::utility_bridge_fixture -- --ignored --exact --test-threads=1 --nocapture
-   ```
-
-2. 在[构建步骤](native-window.md#复跑)中用上述 `$id` 替换随机标识生成行，创建全新 `$run.logs`、`$run.build.json` 并构建启动器和专用客户端。不要预建 `$run`。仅使用 AMD Radeon RX 7900 XTX、Vulkan、驱动 32.0.31036.5004。按[现场守卫](gpu-guard.md)和[单人生存端口采样](native-world.md#复跑)第 2、3 步运行，把两处 `--native-world` 改成 `--native-utility`，将报告文件改为 `native-utility.json`。只启动一次 `target/debug/examples/replay_pair.exe --native-utility <ID>`。严禁直接启动客户端。
-3. 核对窗口和客户端 PID，两次入场各采样本机服 `127.0.0.1:0` 和客户端 `0.0.0.0:0` 分配的临时 UDP 端口，确认最终退出和端口释放。客户端只连接内置单人服给出的回环地址，保持 QUIC 证书验证。端口表只能证明采样时的绑定，漏采应记录。使用非输入桌面、程序内虚拟输入，不触碰系统鼠标键盘、声音和剪贴板。设备、端口、桌面或其他隔离异常时立即停止，保留首错和现场，禁止自动重试。
-4. 逐张检查文字、按钮、读数与遮挡。另获实录复核授权后才运行以下只读测试。它不启动游戏。
-
-   ```powershell
-   $env:EXA_R10_UTILITY_ID = $id
-   cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::utility::captured::review_captured_utility -- --ignored --exact --test-threads=1 --nocapture
-   ```
 
 ## 缺电时选择领取份数
 
@@ -67,10 +50,6 @@
 | 保存后的副本 | x 为 −2 至 4，z 为 −1 至 5，共 49 列 | (−1,−1)、(−1,0)、(0,−1)、(0,0) | 312 字节 |
 
 首次尝试把保存后的四区要求误用于初始档，在写入 `started` 前退出，游戏未启动。第二次尝试在 1.25 倍布局下到达第 448 帧，缺电截图中「64 份」位于裁剪区外，未能点选。两轮均保留失败结论，原件不再用于启动。
-
-子进程为本树 `target/debug/exa.exe`，无参数，独占 `EXA_R10_NATIVE_UTILITY=1` 和 `exa-native-utility-v1`。控制器限时 210 秒，Job 限时 240 秒。[独立审核](../../crates/render-wgpu/examples/replay_pair/desktop/utility.rs)消费 `out/events.jsonl` 与 `out/result.json`，事件总计最多 64 MiB、每行最多 16384 字节、输入最多 256 批，结果最多 8192 字节。八次操作设备依次为 1、3、1、3、3、1、1、4。每次释放后先见待处理状态，仅首次完成计回执，至少再过七个权威 tick 才继续。核对两次停服记录、重开来源变化、最终两把空锁的独占可用性、原件与副本身份、区域索引引用和最终文件摘要。初始区域须与清单同代。保存后允许沿用旧区域，文件名与区域归档中的世代都必须匹配当前索引的对应引用。玩家档按同代文件名及负载中的唯一身份核验。完整存档语义仍由实际重开验证。
-
-十二张 1280×800 PNG 各自紧邻同阶段的合格呈现帧。按自上而下、无行填充、含 alpha 的 RGBA8 重算 `rgba_sha256`，另记 PNG 文件摘要。实录测试把每张原图交给其余十一组独立像素判据，要求 132 组全部拒绝，不用摘要替代图像内容检查。CPU 测试不证明实窗效果，回读也不能证明显示器扫描输出。
 
 ## 2026-12-22 第三轮实测
 

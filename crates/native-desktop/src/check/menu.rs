@@ -1,5 +1,5 @@
 //! No-argument menu validation under window-check. Share offline window and readback handling.
-pub(super) mod input;
+pub(crate) mod input;
 mod route;
 #[cfg(test)]
 mod tests;

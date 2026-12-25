@@ -1,7 +1,9 @@
 //! Two independent multiplayer controllers share an ephemeral loopback authority.
 mod split;
 use super::*;
-use exa_client::local_server::{LocalEvent, LocalServer};
+#[path = "../../../../../../tests/support/local_pair.rs"]
+mod local;
+
 use exa_protocol::{InventoryEntry, PlayerInput, PlayerInventory};
 use std::io::Write;
 
@@ -385,27 +387,11 @@ fn play(clients: &mut [Client; 2], dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn event(server: &mut LocalServer) -> Result<LocalEvent> {
-    let deadline = Instant::now() + Duration::from_secs(45);
-    loop {
-        if let Some(e) = server.poll() {
-            return Ok(e);
-        }
-        ensure!(Instant::now() < deadline, "Authority timeout");
-        thread::sleep(Duration::from_millis(5));
-    }
-}
-
 fn session(dir: &Path, clients: &mut [Client; 2], reopen: bool) -> Result<()> {
-    let mut server =
-        exa_local_server::start(dir.join("world.bin"), exa_protocol::GameMode::Sandbox)?;
+    let cert = dir.join(if reopen { "restart.der" } else { "first.der" });
+    let server = local::Authority::start(dir, &cert)?;
+    let address = server.address;
     let result = (|| -> Result<()> {
-        let LocalEvent::Ready(address, bytes) = event(&mut server)? else {
-            anyhow::bail!("Server startup failed")
-        };
-        ensure!(address.ip().is_loopback());
-        let cert = dir.join(if reopen { "restart.der" } else { "first.der" });
-        fs::File::create_new(&cert)?.write_all(&bytes)?;
         let count = if reopen { LIMIT } else { 0 };
         for i in if reopen { [1, 0] } else { [0, 1] } {
             clients[i].login(&address.to_string(), &cert, NAMES[i], count)?;
@@ -419,12 +405,7 @@ fn session(dir: &Path, clients: &mut [Client; 2], reopen: bool) -> Result<()> {
     let closed = clients
         .each_mut()
         .map(|c| stop(&mut c.game, &mut c.ground, reopen || result.is_err()));
-    server.stop();
-    let done = event(&mut server)?;
-    ensure!(
-        matches!(done, LocalEvent::Finished(Ok(()))),
-        "Authority shutdown failed"
-    );
+    server.stop()?;
     for exit in closed {
         exit?;
     }
@@ -436,17 +417,7 @@ fn session(dir: &Path, clients: &mut [Client; 2], reopen: bool) -> Result<()> {
 }
 
 fn stopped(dir: &Path, reopen: bool) -> Result<()> {
-    let mut locks = Vec::new();
-    for file in [
-        "world.bin.lock",
-        "alice/client.uuid.lock",
-        "bob/client.uuid.lock",
-    ] {
-        let lock = fs::File::open(dir.join(file))?;
-        ensure!(lock.metadata()?.len() == 0);
-        lock.try_lock()?;
-        locks.push(lock);
-    }
+    local::released(dir, ["alice/client.uuid", "bob/client.uuid"])?;
     let saved = fs::read(dir.join("world.bin"))?;
     ensure!(saved.starts_with(b"DNG3D001\xdc\x00\x10\x1d"));
     eprintln!(

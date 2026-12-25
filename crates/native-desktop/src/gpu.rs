@@ -261,19 +261,11 @@ impl Graphics {
         let flow = game.frame().flow;
         let demo = game.frame().demo;
         self.update_ground(ground, true)?;
-        #[cfg(feature = "window-check")]
-        let station = crate::check::station::active();
-        #[cfg(feature = "window-check")]
-        let mut station_upload = crate::check::station::Upload::default();
         let uploads = equipment.upload(|library, facility| {
             if let Some(library) = library {
                 self.renderer
                     .install_equipment(library)
                     .context("Industrial component installation failed")?;
-            }
-            #[cfg(feature = "window-check")]
-            if station {
-                station_upload = crate::check::station::Upload::read(facility);
             }
             self.renderer
                 .update_equipment_at(facility, camera.map(|c| c.eye))
@@ -416,18 +408,9 @@ impl Graphics {
                 ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
                 ui.horizon = sample;
             }
-            let utility = std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some();
-            if station || utility || std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
+            if std::env::var_os("EXA_R10_NATIVE_INDUSTRY").is_some() {
                 ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
-                let read = if station {
-                    ui.station.upload = station_upload;
-                    crate::check::station::drawing
-                } else if utility {
-                    crate::check::industry::Drawing::read_utility
-                } else {
-                    crate::check::industry::Drawing::read
-                };
-                ui.drawing = read(
+                ui.drawing = crate::check::industry::Drawing::read(
                     &self.renderer,
                     industrial.as_ref(),
                     &self.labels,
@@ -543,19 +526,6 @@ impl Graphics {
             );
             eprintln!("Read back frame {} to {:?}", self.count, shot.path);
         }
-        #[cfg(feature = "window-check")]
-        let ui = {
-            let mut ui = ui;
-            let life = crate::check::life_layout();
-            if life {
-                ui.surface_ready = self.materials_ready() && draws.photo > 0 && solid > 0;
-                ui.bags = ground.stats().map_or(0, |(_, d)| d.bags);
-            }
-            if life || std::env::var_os("EXA_R10_NATIVE_QUALITY").is_some() {
-                ui.draws = Some(Box::new(draws));
-            }
-            ui
-        };
         Ok(Some((
             Presented {
                 #[cfg(feature = "window-check")]

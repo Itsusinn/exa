@@ -57,13 +57,7 @@ fn court_live() -> Result<()> {
 #[test]
 #[ignore = "Requires a successful audited court_live run"]
 fn court_reopen() -> Result<()> {
-    let dir = directory()?;
-    let _t = pin(&pair::root())?;
-    let _d = pin(&dir)?;
-    let prior = dir.join("live");
-    let _p = pin(&prior)?;
-    review(&prior)?;
-    pair::serve_mode(dir, REOPEN, review, true, true)
+    pair::serve_mode(directory()?, REOPEN, review, true, true)
 }
 
 #[test]

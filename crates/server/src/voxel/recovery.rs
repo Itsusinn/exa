@@ -332,9 +332,7 @@ mod tests {
         let before = w.players[&1].character.recovery;
         assert_eq!(before.units, 298 * SCALE + 7);
         assert_eq!(before.heal_ticks, HEAL_TICKS - 1);
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/recovery");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("recovery");
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();

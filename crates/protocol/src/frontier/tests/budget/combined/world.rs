@@ -4,7 +4,7 @@
 
 use super::{
     catalog, frame, from_slice, ground, recipient, to_vec, GameMode, GroundItem3d, ItemRegistry,
-    V36Message, View, MAX_BODY, MAX_ITEM_KEY,
+    View, MAX_BODY, MAX_ITEM_KEY,
 };
 use crate::frontier::{
     ground::{
@@ -18,10 +18,7 @@ use crate::ServerMessage;
 mod validation;
 
 fn world(view: View) -> (u32, WorldFrame) {
-    let (id, message, frontier) = recipient(view);
-    let V36Message::World3d(snapshot) = message else {
-        panic!("expected world")
-    };
+    let (id, snapshot, frontier) = recipient(view);
     (
         id,
         WorldFrame {

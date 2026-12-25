@@ -1,6 +1,6 @@
 //! Lock the stopped source read-only and copy only F1a save files. Record absolute paths for F1c.
 use super::super::{
-    archive::{inspect, inspect_window, lock, pin, plain, single, Files},
+    archive::{inspect, lock, pin, plain, single, Files},
     fixture::{hashes, number, Hashes},
 };
 use anyhow::{ensure, Result};
@@ -14,34 +14,11 @@ use std::{
 
 const LOCKS: [&str; 2] = ["1.uuid.lock", "world3d.bin.lock"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Source {
-    Cpu,
-    Window,
-}
-
-impl Source {
-    pub(super) fn name(self, name: &str) -> &str {
-        match (self, name) {
-            (Self::Window, "1.uuid") => "client.uuid",
-            (Self::Window, "1.uuid.lock") => "client.uuid.lock",
-            _ => name,
-        }
-    }
-
-    fn inspect(self, root: &Path) -> Result<Files> {
-        match self {
-            Self::Cpu => inspect(root, false),
-            Self::Window => inspect_window(root),
-        }
-    }
-}
-
-fn stopped(root: &Path, kind: Source) -> Result<([File; 2], Files)> {
-    let player = lock(&root.join(kind.name(LOCKS[0])));
+fn stopped(root: &Path) -> Result<([File; 2], Files)> {
+    let player = lock(&root.join(LOCKS[0]));
     let world = lock(&root.join(LOCKS[1]));
     let locks = [player?, world?];
-    let mut files = kind.inspect(root)?;
+    let mut files = inspect(root, false)?;
     ensure!(files.len() == 11);
     for name in LOCKS {
         ensure!(files.insert(name.into(), Vec::new()).is_none());
@@ -51,15 +28,10 @@ fn stopped(root: &Path, kind: Source) -> Result<([File; 2], Files)> {
 
 type Times = BTreeMap<String, SystemTime>;
 
-fn times(root: &Path, kind: Source, files: &Files) -> Result<Times> {
+fn times(root: &Path, files: &Files) -> Result<Times> {
     files
         .keys()
-        .map(|name| {
-            Ok((
-                name.clone(),
-                fs::metadata(root.join(kind.name(name)))?.modified()?,
-            ))
-        })
+        .map(|name| Ok((name.clone(), fs::metadata(root.join(name))?.modified()?)))
         .collect()
 }
 
@@ -78,7 +50,6 @@ pub(super) struct Copy {
     pub save: PathBuf,
     pub identity: String,
     source: PathBuf,
-    kind: Source,
     original: Hashes,
     dates: Times,
     previous: [u8; 32],
@@ -86,7 +57,7 @@ pub(super) struct Copy {
 }
 
 impl Copy {
-    pub fn claim(kind: Source) -> Result<Self> {
+    pub fn claim() -> Result<Self> {
         let from = number("EXA_STATION_RUN")?;
         let to = number("EXA_UTILITY_RUN")?;
         ensure!(from != to);
@@ -98,35 +69,29 @@ impl Copy {
             .join("target");
         let mut held = vec![pin(&target)?];
         let mut source = target.clone();
-        let parts = match kind {
-            Source::Cpu => vec![
-                "m8j1-station".into(),
-                format!("run-{from}"),
-                "survival".into(),
-            ],
-            Source::Window => vec![format!("r10-native-{from:032x}"), "user".into()],
-        };
+        let parts = [
+            "m8j1-station".to_owned(),
+            format!("run-{from}"),
+            "survival".to_owned(),
+        ];
         for part in parts {
             source.push(part);
             held.push(pin(&source)?);
         }
-        let (locks, files) = stopped(&source, kind)?;
+        let (locks, files) = stopped(&source)?;
         held.extend(locks);
         for name in files.keys() {
             if let Some((dir, _)) = name.split_once('/') {
                 held.push(pin(&source.join(dir))?);
             }
             if !LOCKS.contains(&name.as_str()) {
-                let file = plain(&source.join(kind.name(name)), false)?;
+                let file = plain(&source.join(name), false)?;
                 single(&file)?;
                 held.push(file);
             }
         }
-        let dates = times(&source, kind, &files)?;
+        let dates = times(&source, &files)?;
         let original = hashes(&files);
-        if kind == Source::Window {
-            held.push(super::window::verify(source.parent().unwrap(), &original)?);
-        }
         let base = target.join("r6-f1b-validation");
         if !base.try_exists()? {
             fs::create_dir(&base)?;
@@ -143,7 +108,6 @@ impl Copy {
             previous: original["world3d.bin"].1,
             identity: String::from_utf8(files["1.uuid"].clone())?,
             source,
-            kind,
             original,
             dates,
             root,
@@ -172,7 +136,7 @@ impl Copy {
             writeln!(log, " {} {}", bytes.len(), path.display())?;
         }
         log.sync_all()?;
-        let (_locks, actual) = stopped(&copy.save, Source::Cpu)?;
+        let (_locks, actual) = stopped(&copy.save)?;
         ensure!(files == actual && hashes(&actual) == copy.original);
         copy.unchanged()?;
         write_new(&copy.root.join("verified.txt"), to.to_string().as_bytes())?;
@@ -180,9 +144,9 @@ impl Copy {
     }
 
     pub fn unchanged(&self) -> Result<()> {
-        let mut files = self.kind.inspect(&self.source)?;
+        let mut files = inspect(&self.source, false)?;
         for name in LOCKS {
-            let file = plain(&self.source.join(self.kind.name(name)), false)?;
+            let file = plain(&self.source.join(name), false)?;
             single(&file)?;
             ensure!(file.metadata()?.len() == 0);
             files.insert(name.into(), Vec::new());
@@ -191,12 +155,38 @@ impl Copy {
             &self.original,
             &self.dates,
             &hashes(&files),
-            &times(&self.source, self.kind, &files)?,
+            &times(&self.source, &files)?,
+        )
+    }
+
+    pub fn receipt(&self) -> Result<()> {
+        let (_locks, files) = stopped(&self.save)?;
+        let mut map = serde_json::Map::new();
+        for (name, (_, digest)) in hashes(&files) {
+            if LOCKS.contains(&name.as_str()) {
+                continue;
+            }
+            let key = if name == "1.uuid" {
+                "client.uuid".into()
+            } else {
+                name
+            };
+            use std::fmt::Write as _;
+            let mut hex = String::with_capacity(64);
+            for b in digest {
+                write!(hex, "{b:02x}")?;
+            }
+            map.insert(key, hex.into());
+        }
+        let receipt = serde_json::json!({"profile":"cpu-station-v1","passed":true,"run":self.root.file_name().unwrap().to_str().unwrap(),"stages":super::record::ORDER.len(),"sha256":map});
+        write_new(
+            &self.root.join("operation.json"),
+            &serde_json::to_vec(&receipt)?,
         )
     }
 
     pub fn stopped(&mut self) -> Result<()> {
-        let (_locks, files) = stopped(&self.save, Source::Cpu)?;
+        let (_locks, files) = stopped(&self.save)?;
         let current = hashes(&files);
         ensure!(current["1.uuid"] == self.original["1.uuid"]);
         ensure!(current["world3d.bin"].1 != self.previous);

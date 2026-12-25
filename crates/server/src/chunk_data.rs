@@ -451,9 +451,7 @@ mod tests {
         assert_eq!(restored.terrain.get([3, 2, 1]), 0);
         assert_eq!(restored.containers[0].items[0].quantity, 123);
         assert_eq!(restored.items[0].position, [16.5, 18.0, 47.5]);
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/chunk-tests");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("chunk-tests");
         let path = dir.path().join("chunks.rkyv");
         write_new(&path, &archive).unwrap();
         let bytes = std::fs::read(&path).unwrap();

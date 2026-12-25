@@ -12,10 +12,9 @@ use exa_protocol::{
 };
 use exa_simulation::{targeting::target_block, DT};
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const WOOD: &str = "exa:pine_wood";
@@ -44,19 +43,7 @@ fn wait(g: &mut Controller, done: impl Fn(&Controller) -> bool) {
 }
 
 fn directory() -> PathBuf {
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native-crafting"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!("crafting-{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
-    fs::create_dir(&dir).unwrap();
-    eprintln!("isolated crafting directory {dir:?}");
-    dir
+    crate::host_dir::create("crafting", false)
 }
 
 fn isolated() -> (Controller, Startup) {

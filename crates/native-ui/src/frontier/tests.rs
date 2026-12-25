@@ -10,8 +10,6 @@ use fixture::Scene;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 mod fixture;
@@ -57,24 +55,7 @@ fn tap(game: &mut Controller, key: Key, shift: bool) -> Intent<'static> {
 }
 
 fn directory() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!(
-        "m7b-{stamp}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(root).unwrap();
-    fs::create_dir(&dir).unwrap();
-    eprintln!("isolated V panel directory {dir:?}");
-    dir
+    crate::host_dir::create("m7b", false)
 }
 
 impl Driver {

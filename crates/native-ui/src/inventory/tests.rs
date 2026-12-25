@@ -5,12 +5,7 @@ use exa_native_client::{
     input::{self, Edge, Key, Mode},
     settings::Startup,
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, path::PathBuf};
 
 mod online;
 
@@ -32,37 +27,7 @@ struct Driver {
 }
 
 fn directory(online: bool) -> PathBuf {
-    static INDEX: AtomicUsize = AtomicUsize::new(0);
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("target");
-    let root = match std::env::var_os("EXA_HOST_TEST_DIR") {
-        Some(path) => PathBuf::from(path),
-        None if online => panic!("specify a separate loopback directory"),
-        None => target.join("m6c-ui"),
-    };
-    assert!(
-        root.starts_with(&target)
-            && root
-                .components()
-                .all(|c| c != std::path::Component::ParentDir)
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    fs::create_dir_all(&root).unwrap();
-    let dir = root.join(format!(
-        "inventory-{}-{stamp}-{}",
-        std::process::id(),
-        INDEX.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&dir).unwrap();
-    eprintln!("test directory {dir:?}");
-    dir
+    crate::host_dir::create("inventory", online)
 }
 
 impl Driver {

@@ -2,7 +2,7 @@
 //! The launcher owns the private desktops, profiles, server and evidence.
 use super::*;
 use std::{collections::BTreeSet, path::PathBuf};
-use utility::{
+use storage::{
     archive, disk,
     fixture::{directory, exact, pin, read},
 };
@@ -11,7 +11,7 @@ fn location(args: &[String], target: &Path) -> Result<(PathBuf, PathBuf)> {
     let [id, profile, stamp, case] = args else {
         bail!("Expected run ID, build profile, package timestamp and scenario")
     };
-    utility::validate_id(id)?;
+    storage::validate_id(id)?;
     ensure!(matches!(profile.as_str(), "debug" | "release"));
     ensure!(matches!(
         case.as_str(),
@@ -260,8 +260,7 @@ fn exercise(dir: &Path, run: &Path, case: &str, report: &mut Value) -> Result<()
     let exe = dir.join("exa.exe");
     fs::create_dir(run.join("user"))?;
     if case == "station" {
-        report["saved"] =
-            operation::packaged(&run.join("user"), || launch(&exe, run, case, report))?;
+        report["saved"] = station::packaged(&run.join("user"), || launch(&exe, run, case, report))?;
     } else if case == "server" {
         let world = run.join("host");
         fs::create_dir(&world)?;

@@ -672,9 +672,7 @@ mod tests {
     use super::*;
 
     fn directory() -> tempfile::TempDir {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/region-tests");
-        fs::create_dir_all(&root).unwrap();
-        tempfile::tempdir_in(root).unwrap()
+        crate::test_dir("region-tests")
     }
 
     fn generation(path: &Path) -> String {

@@ -245,9 +245,7 @@ mod tests {
         }
     }
     fn tempdir() -> tempfile::TempDir {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/container-tests");
-        std::fs::create_dir_all(&dir).unwrap();
-        tempfile::tempdir_in(dir).unwrap()
+        crate::test_dir("container-tests")
     }
 
     #[test]

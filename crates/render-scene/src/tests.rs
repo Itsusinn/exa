@@ -38,7 +38,7 @@ fn damaged_manifest_and_geometry_are_rejected() -> Result<()> {
     m.version = 0;
     write(&m)?;
     rejected("unsupported version");
-    m.version = LEGACY_VERSION;
+    m.version = VERSION;
     write(&m)?;
     fs::write(root.join("geometry.bin"), b"DATA")?;
     rejected("geometry digest");
@@ -83,7 +83,7 @@ fn raw_surface_covers_exactly_the_planes() {
 
 pub(super) fn empty() -> Manifest {
     Manifest {
-        version: LEGACY_VERSION,
+        version: VERSION,
         source: None,
         capture: format!("sha256-{}", sha256(b"capture")),
         gallery_sha256: sha256(b"gallery"),

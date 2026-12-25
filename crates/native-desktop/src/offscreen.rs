@@ -1,6 +1,6 @@
 //! Exercise the desktop scene-to-UI handoff without a surface or native input.
 use anyhow::{ensure, Context as _, Result};
-use exa_native_renderer::gpu::{Faults, Renderer, DEPTH};
+use exa_native_renderer::gpu::Faults;
 use exa_native_ui::{egui, painter::Painter, theme};
 use std::{
     env, fs,
@@ -10,7 +10,6 @@ use std::{
 use wgpu::{self as w, TextureUsages as Usage};
 
 mod menu;
-mod station;
 #[path = "readback/transfer.rs"]
 mod transfer;
 
@@ -21,12 +20,9 @@ struct Screen {
     device: w::Device,
     queue: w::Queue,
     faults: Faults,
-    scene: w::Texture,
     color: w::Texture,
-    depth: w::TextureView,
     ctx: egui::Context,
     painter: Painter,
-    renderer: Renderer,
     out: PathBuf,
 }
 
@@ -58,7 +54,7 @@ impl Screen {
         )?;
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let faults = Faults::watch(&device);
-        let target = |format, usage| {
+        let color = {
             device.create_texture(&w::TextureDescriptor {
                 label: Some("Desktop offscreen check"),
                 size: w::Extent3d {
@@ -69,28 +65,22 @@ impl Screen {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: w::TextureDimension::D2,
-                format,
-                usage: Usage::RENDER_ATTACHMENT | usage,
+                format: FORMAT,
+                usage: Usage::RENDER_ATTACHMENT | Usage::COPY_SRC,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             })
         };
-        let scene = target(FORMAT, Usage::COPY_SRC);
-        let color = target(FORMAT, Usage::COPY_SRC | Usage::COPY_DST);
-        let depth = target(DEPTH, Usage::TEXTURE_BINDING).create_view(&Default::default());
-        let renderer = Renderer::new(&device, &queue, faults.clone(), FORMAT)?;
+
         let painter = Painter::new(&device, &queue);
         faults.check()?;
         Ok(Self {
             device,
             queue,
             faults,
-            scene,
             color,
-            depth,
             ctx,
             painter,
-            renderer,
             out,
         })
     }

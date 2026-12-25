@@ -806,9 +806,7 @@ mod tests {
     #[test]
     fn offline_freezes_fractional_costs_and_bad_records_cannot_be_loaded() {
         let (mut w, _rx) = world();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/needs");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("needs");
         let path = dir.path().join("world.bin");
         w.needs_request(1, request(1, 0, NeedsAction::Claim));
         w.tick();

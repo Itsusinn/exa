@@ -3,30 +3,12 @@ use crate::settings::Startup;
 use exa_protocol::{
     DistillationReply, DistillationResult, DistillationStage, DistillationStatus as Status,
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, path::PathBuf};
 
 mod online;
 
 pub(super) fn directory() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let base = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        PathBuf::from,
-    );
-    fs::create_dir_all(&base).unwrap();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = base.join(format!("design-{}-{nanos}-{id}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    dir
+    crate::host_dir::create("design", false)
 }
 
 // Godot JSON.stringify sorts keys by default. Pressure in Pa and temperature in K.

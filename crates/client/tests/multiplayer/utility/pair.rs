@@ -12,8 +12,7 @@ pub(super) struct Pair {
     connection: quinn::Connection,
     client: quinn::Endpoint,
     world: Arc<Mutex<VoxelWorld>>,
-    stop: oneshot::Sender<()>,
-    server: tokio::task::JoinHandle<anyhow::Result<()>>,
+    server: crate::loopback::Server,
 }
 
 pub(super) fn aim(model: &Client3d, id: u64) -> (f32, f32) {
@@ -35,13 +34,7 @@ impl Pair {
         let world = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
         ));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, world.clone(), async {
-            let _ = stopped.await;
-        }));
-
+        let (address, cert, server) = crate::loopback::Server::start(world.clone());
         let certificate = fixture.root.join("server.cert.der");
         std::fs::write(&certificate, &cert).unwrap();
         let mut alice = Session::default();
@@ -73,7 +66,6 @@ impl Pair {
             connection,
             client,
             world,
-            stop,
             server,
         };
         p.until("login and subscriptions", Self::ready).await;
@@ -289,7 +281,6 @@ impl Pair {
         }
         self.connection.closed().await;
         self.client.wait_idle().await;
-        self.stop.send(()).unwrap();
-        self.server.await.unwrap().unwrap();
+        self.server.shutdown().await;
     }
 }

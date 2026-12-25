@@ -217,7 +217,7 @@ impl Display {
             let tile = fine(origin);
             let replaced = self.near.contains_key(&origin)
                 || self.cut.near_columns.contains(&tile)
-                || crate::R6_STRIDES
+                || crate::CAPTURE_STRIDES
                     .iter()
                     .any(|&s| self.cut.far.contains(&ancestor(tile, s)));
             if !replaced && self.roots.contains(&ancestor(tile, 32)) {

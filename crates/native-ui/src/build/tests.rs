@@ -6,12 +6,7 @@ use exa_native_client::{
     input::{Edge, Key, Mode},
     settings::{Paths, Settings, Startup},
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, path::PathBuf};
 
 mod online;
 
@@ -29,24 +24,7 @@ struct Driver {
 }
 
 fn directory() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        PathBuf::from,
-    );
-    fs::create_dir_all(&root).unwrap();
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!(
-        "m8e1-{stamp}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&dir).unwrap();
-    eprintln!("isolated specification directory {dir:?}");
-    dir
+    crate::host_dir::create("m8e1", false)
 }
 
 fn tap(game: &mut Controller, key: Key, shift: bool) -> Intent<'static> {

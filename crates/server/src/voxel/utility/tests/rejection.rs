@@ -201,9 +201,7 @@ fn reopen_preserves_equipment_ledger_and_inventory_but_forgets_reply() {
     let (mut w, _rx) = world(Generator);
     act(&mut w, LOAD, true);
     let bag = w.players[&1].character.inventory.clone();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r6-c3b-validation");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r6-c3b-validation");
     let path = dir.path().join("world.bin");
     w.save(&path).unwrap();
     let mut reopened = VoxelWorld::load(&path).unwrap();

@@ -58,12 +58,7 @@ fn drops_live() -> Result<()> {
 #[test]
 #[ignore = "Requires the audited live EXA_PICKUP_RUN"]
 fn drops_reopen() -> Result<()> {
-    let dir = directory()?;
-    let _root = pin(&pair::root())?;
-    let _dir = pin(&dir)?;
-    let _live = pin(&dir.join("live"))?;
-    review(&dir.join("live"))?;
-    pair::serve_round(dir, REOPEN, review, true)
+    pair::serve_round(directory()?, REOPEN, review, true)
 }
 
 #[test]

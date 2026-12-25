@@ -2,7 +2,7 @@
 //! establish support, spawn feasibility, line of sight or a full wire budget.
 
 use super::*;
-use crate::{messages::V36Message, Body, CharacterLife, Snapshot3d, SurvivalSnapshot};
+use crate::{Body, CharacterLife, Snapshot3d, SurvivalSnapshot};
 use exa_codec::frame::MAX_BODY;
 
 const PLAYERS: usize = 16;
@@ -82,47 +82,4 @@ fn sample() -> (PublicScene, Snapshot3d) {
         container_error: String::new(),
     };
     (scene, snapshot)
-}
-
-#[test]
-fn compact_scene_and_temporary_world_pair_fit_body_sample() {
-    let (scene, snapshot) = sample();
-    assert_eq!(MAX_BODY, 1_048_576);
-    assert_eq!(scene.vehicles().len(), 4096);
-    assert_eq!(scene.residents().len(), 98);
-    assert_eq!(
-        scene
-            .vehicles()
-            .iter()
-            .filter(|v| v.driver.is_some())
-            .count(),
-        PLAYERS
-    );
-    assert_eq!(snapshot.actors.len(), 9902 + PLAYERS);
-    scene
-        .validate_for(snapshot.body.position, &snapshot.actors)
-        .unwrap();
-
-    let public = roundtrip(&scene).len();
-    let outer = rmp_serde::to_vec(&snapshot).unwrap().len();
-    let pair = rmp_serde::to_vec(&(&snapshot, &scene)).unwrap();
-    let (decoded, received): (Snapshot3d, PublicScene) = rmp_serde::from_slice(&pair).unwrap();
-    assert_eq!(decoded, snapshot);
-    assert_eq!(received, scene);
-    received
-        .validate_for(decoded.body.position, &decoded.actors)
-        .unwrap();
-    assert_eq!(pair.len(), 1 + outer + public);
-
-    let message = V36Message::World3d(snapshot);
-    let wrapped = rmp_serde::to_vec(&(&message, &scene)).unwrap().len();
-    for (label, bytes) in [
-        ("PublicScene", public),
-        ("Snapshot3d", outer),
-        ("(Snapshot3d, PublicScene)", pair.len()),
-        ("(ServerMessage::World3d, PublicScene)", wrapped),
-    ] {
-        assert!(bytes <= MAX_BODY, "{label} exceeds body limit: {bytes}");
-        println!("4096 vehicles, 16 drivers, 98 residents, 9902 zombies, 16 players | {label}: {bytes} bytes, {} remaining of {MAX_BODY}", MAX_BODY - bytes);
-    }
 }

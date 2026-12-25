@@ -73,9 +73,7 @@ fn natural_spawn_matches_streamed_terrain_and_survives_reopen_and_edits() {
         "initial columns use exactly the streaming generator"
     );
     let p = w.spawn_position(0).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/spawn-tests");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("spawn-tests");
     let path = dir.path().join("world3d.bin");
     w.save(&path).unwrap();
     let restored = VoxelWorld::load(&path).unwrap();

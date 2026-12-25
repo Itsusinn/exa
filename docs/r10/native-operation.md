@@ -1,45 +1,8 @@
 # 岸边供水站投产实窗验收
 
+> 历史实测。该实窗驱动已退役。当前复跑见[桌面 CPU 回环](../../crates/native-desktop/README.md#从建好的站点取水和净水)和[回归分工](test-matrix.md#当前回归分工)。
+
 从[建站实窗](native-station.md)停服后复核通过的副本继续。投煤、启停、控制泵阀、断开再接通电缆，停机后领取 11 份饮用水，用 U、H、K 执行生存操作，再用原身份重开。产量随采样时间变化，按本轮实际流量和回执核账。
-
-## 复跑
-
-1. 按[实窗构建](native-window.md#复跑)设置隔离目录、离线 Cargo、驱动和设备，串行独占。保留建站时记录的正十进制编号和报告摘要。以这段替换随机编号生成行，示例源只适用于保有该份已复核原件的工作树。
-
-```powershell
-$env:EXA_STATION_RUN = '1797878517146'
-$env:EXA_STATION_REPORT_SHA256 = 'B847D95E6BE929A01214EA9D4DB56FF108A6AFC2D9A693527FDAC4315099B557'
-$n = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$id = $n.ToString('x32')
-if ("$n" -eq $env:EXA_STATION_RUN -or (Test-Path "target/r6-f1b-validation/run-$n")) { throw 'Use a fresh operation number' }
-```
-
-2. 用本轮编号重建并绑定启动器和验收版客户端。先核对建站原件的全部摘要和双锁。按[前后守卫](gpu-guard.md)与[端口采样](native-world.md#复跑)执行一次 `target/debug/examples/replay_pair.exe --native-operation $id`，报告为 `native-operation.json`。仅允许非输入桌面的受限 Job、虚拟输入和本机单人服。逐轮新建目录，保留首错，异常停测。[启动器](../../crates/render-wgpu/examples/replay_pair/desktop/station/operation.rs)按来源报告、身份和存档摘要核实副本，将来源编号与摘要写入 `origin.txt`。[客户端](../../crates/native-desktop/src/check/station/operation/window.rs)只在新副本运行。
-
-3. 确认退出码、报告、双锁、事件和资源检查通过。逐张查看 20 幅原图。第一条命令只读复验事件、账目、截图和反例。通过后再执行第二条，在未使用的 `target/r6-f1b-validation/run-<十进制编号>` 独占创建审计副本和时间线。每条必须恰好通过一项。
-
-```powershell
-$env:EXA_R10_OPERATION_ID = $id
-cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::station::operation::captured::review_captured_operation -- --ignored --exact --test-threads=1 --nocapture
-if ($LASTEXITCODE) { throw 'Capture review failed' }
-cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::station::operation::captured::export_stopped_operation -- --ignored --exact --test-threads=1 --nocapture
-if ($LASTEXITCODE) { throw 'Checkpoint export failed' }
-```
-
-4. 记录审计副本的目录清单、长度、修改时间及文件 SHA256，核对两把空锁可同时独占。对同号副本运行[服务端审计](../../crates/server/src/voxel/utility_graphics/audit.rs)。脱敏保存日志，核对恰好一项通过及 `F1C_AUDIT=PASS`，复核目录、锁、建站及投产原件。不要把存档、身份和生成物加入版本库。
-
-```powershell
-$env:EXA_UTILITY_RUN = "$n"
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::stopped_station -- --ignored --exact --test-threads=1 --nocapture 2>&1 |
-    ForEach-Object { $_.ToString() -replace '(?i)[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}', '[redacted]' -replace '(uuid|hammer)=\S+', '$1=[id]' }
-if ($LASTEXITCODE) { throw 'Station audit failed' }
-```
-
-新版选中状态和拆除反馈还需用同一组变量复验下面的单项。它核对「当前 全关」和拆除受阻提示的完整字框、颜色与笔画，并在内存遮去前半行，确认审核拒绝。仅对带这两项修正的新实录执行。
-
-```powershell
-cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::station::operation::captured::review_operation_feedback -- --ignored --exact --test-threads=1 --nocapture
-```
 
 ## 实测记录
 

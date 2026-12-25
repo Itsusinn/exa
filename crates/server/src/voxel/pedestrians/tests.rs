@@ -109,9 +109,7 @@ fn board(w: &mut VoxelWorld, id: VehicleId) {
 }
 
 fn round_trip(w: &VoxelWorld) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c3a1-validation/worlds");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c3a1-validation/worlds");
     let path = dir.path().join("world3d.bin");
     let entities = w.captured_entities().unwrap();
     let frontier = w.frontier_snapshot().unwrap();

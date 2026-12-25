@@ -1241,10 +1241,7 @@ mod tests {
             assert_eq!(guards(&a), guards(&b));
             let edited = local(&site, 0, 0, 0);
             a.terrain.set(edited, BASALT);
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/structure-tests");
-            std::fs::create_dir_all(&root).unwrap();
-            let dir = tempfile::tempdir_in(root).unwrap();
+            let dir = crate::test_dir("structure-tests");
             let path = dir.path().join("world3d.bin");
             a.save(&path).unwrap();
             let mut loaded = VoxelWorld::load(&path).unwrap();

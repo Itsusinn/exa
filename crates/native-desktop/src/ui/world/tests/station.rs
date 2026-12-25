@@ -13,7 +13,7 @@ mod peer;
 mod sandbox;
 mod workshop;
 
-use crate::check::station::plan;
+mod plan;
 use crate::ui::tests::Forbidden;
 use anyhow::{ensure, Context, Result};
 use craft::Ledger;

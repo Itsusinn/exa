@@ -4,9 +4,7 @@ use super::*;
 fn first_login_and_successor_receive_distinct_registered_tools() {
     let mut world = VoxelWorld::fixture(1);
     world.mode = GameMode::Survival;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r5-tool-tests");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r5-tool-tests");
     let path = dir.path().join("world.bin");
     let (tx, _rx) = mpsc::channel(32);
     world

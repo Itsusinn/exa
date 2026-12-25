@@ -6,10 +6,8 @@ use crate::{
     settings::{Mode as Launch, Startup},
 };
 use std::{
-    fs,
-    path::PathBuf,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 fn wait(
@@ -67,15 +65,7 @@ fn open_v(game: &mut Controller) {
 #[test]
 #[ignore = "requires isolated IPv4 TLS QUIC and EXA_HOST_TEST_DIR"]
 fn survival_tracking_reconnect() {
-    let root = PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap());
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!("frontier-{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
-    fs::create_dir(&dir).unwrap();
-    eprintln!("isolated directory {dir:?}");
+    let dir = crate::host_dir::create("frontier", true);
     let save = dir.join("world.bin");
     let start = Startup::resolve(["--singleplayer", "--survival"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| save.clone().into_os_string())

@@ -1,36 +1,8 @@
 # 岸边生存建站实窗验收
 
+> 历史实测。该实窗驱动已退役。当前复跑见[桌面 CPU 回环](../../crates/native-desktop/README.md#单人从原料建站)和[回归分工](test-matrix.md#当前回归分工)。
+
 本项从只有原料的 F0 档开始。用虚拟输入打开背包和制作页，制作、拆解共 15 笔，步行放置 15 件设备，停服后用原身份重开。建站结束时不投煤、不启动设备。后续生产、取水及能量审计见[投产实窗](native-operation.md)及[单人运行回归](../../crates/native-desktop/README.md)。
-
-## 复跑
-
-仅在 Windows 独占构建、图形和单人回环时段运行。使用 PowerShell 7.4+、本树本地缓存、AMD Radeon RX 7900 XTX、Vulkan 和驱动 32.0.31036.5004。窗口为 1280×800，系统和界面缩放均为 1.25。按[实窗构建](native-window.md#复跑)设置当前进程变量，使用仓库根目录下的 `target`，清空 `RUSTC_WRAPPER`，开启 Cargo 离线模式。仅使用受限 Job 和非输入桌面，不直接启动验收版客户端。
-
-1. 每次取一个从未用过的正十进制 i64 编号。以以下片段替换实窗构建中的随机编号生成行。新建独立的 `$run.logs` 并将当前进程的 TEMP 和 TMP 指向该目录。不要预建运行目录。
-
-```powershell
-$n = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$id = $n.ToString('x32')
-if (Test-Path -LiteralPath "target/r6-f0-validation/run-$n") { throw 'Fixture directory already exists' }
-```
-
-2. 在构建启动器之前，生成一次原料档。确认只运行一项并通过。保留原档和日志，后续失败也换新编号。
-
-```powershell
-$env:EXA_UTILITY_RUN = "$n"
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::utility_start -- --ignored --exact --test-threads=1 *> "$d/fixture.log"
-if ($LASTEXITCODE -or !(Select-String -LiteralPath "$d/fixture.log" -SimpleMatch 'test result: ok. 1 passed; 0 failed; 0 ignored;')) { throw 'Fixture generation failed' }
-Remove-Item Env:EXA_UTILITY_RUN
-```
-
-3. 串行离线构建 `replay_pair` 和 `exa` 的 `window-check` 版本。按实窗构建步骤写入同编号的 `.build.json`，核对可执行文件、特性、标记与 SHA-256。按[现场守卫](gpu-guard.md)和[单人生存端口采样](native-world.md#复跑)运行，把模式替换为 `--native-station`，报告文件替换为 `native-station.json`。每轮只运行一次 `target/debug/examples/replay_pair.exe --native-station <id>`。启动器验证原料档的 8 件文件后独占创建同级空文件 `started`，复制到新目录的 `user`，将 `1.uuid` 映射为 `client.uuid`。只允许内置单人服的本机 TLS QUIC。异常立即停下，保留首错，检查退出后端点、进程、事件、显卡和资源。
-
-4. 运行与后守卫均通过后，逐图核对制作进度、提示、预览及仪表，用同一编号只读复验。复验只在内存中篡改事件。
-
-```powershell
-$env:EXA_R10_STATION_ID = $id
-cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::station::captured::review_captured_station -- --ignored --exact --test-threads=1 --nocapture
-```
 
 ## 核对内容
 
@@ -61,17 +33,14 @@ cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pai
 
 [文字网格](../../crates/native-ui/src/world_text/depth.rs)按斜面深度梯度和物理尺寸计算采样偏移，只调整仪表字形的反向深度。沿视轴补偿小于 1 厘米，保留前景深度测试、背面剔除和原投影。关闭抗锯齿或使用 FXAA 时没有补偿。遗物标记沿用原深度。
 
-[像素审核](../../crates/render-wgpu/examples/replay_pair/desktop/station/panel.rs)在中心分别检查暗底和偏绿白字，另在两侧检查色调映射后的蓝灰钢材。金色压力条不能代替文字。Linux 上对失败轮 10 个表盘区域做只读复核，东侧两处检出 18 和 24 个文字像素，其余八处均为 0，全部仍检出钢材。CPU 回归覆盖五机位、两只罐和前景遮挡边界。实际修复效果须在 Windows 用新号重跑上述流程，含 15 图人工检查和 210 组互换拒绝。
+当时的像素审核在中心分别检查暗底和偏绿白字，另在两侧检查色调映射后的蓝灰钢材。金色压力条不能代替文字。Linux 上对失败轮 10 个表盘区域做只读复核，东侧两处检出 18 和 24 个文字像素，其余八处均为 0，全部仍检出钢材。CPU 回归覆盖五机位、两只罐和前景遮挡边界。实际修复效果须在 Windows 用新号重跑上述流程，含 15 图人工检查和 210 组互换拒绝。
 
 ## Linux 仪表离屏复核
 
-[桌面测试](../../crates/native-desktop/src/offscreen/station.rs)只读失败轮 `target/r10-native-0000000000000000000001a2a137c04f/user` 的身份与世界归档共 11 件。每轮另建副本，使用虚拟输入、单人生存 TLS QUIC、原身份、固定早晨光照、照片材质、四层阴影、间接光和 4× MSAA。近区 392 段和 15 件设备齐备、两罐均有液量读数后固定场景，使用桌面端的仪表布局、egui 绘制及 BGRA 回读。五个机位采用原实录的相机参数。每个机位先保存世界底图，再复用同一颜色和深度分别绘制原深度与补偿后的字形，最后以一米处的前景深度遮住仪表，要求整图回到无字底图。共用实窗的表盘像素分类器。
+现行离屏测试使用空闲硬件 Vulkan、系统中文字体和 `EXA_R10_ADAPTER` 指定的设备全名。使用全新输出目录并取消 DISPLAY、WAYLAND_DISPLAY。以下为旧存档的诊断记录。
 
-在本树配置离线构建目录、系统中文字体和空闲硬件 Vulkan，取消 DISPLAY、WAYLAND_DISPLAY。将 `EXA_R10_ADAPTER` 设为核对过的设备全名，`EXA_STATION_GPU_DIR` 设为本树 target 下的新空目录，驱动缓存单独隔离。运行前后检查适配器、设备状态与源目录文件摘要。设备丢失、复位或隔离异常时停止。
+当时的桌面测试只读失败轮 `target/r10-native-0000000000000000000001a2a137c04f/user` 的身份与世界归档共 11 件。每轮另建副本，使用虚拟输入、单人生存 TLS QUIC、原身份、固定早晨光照、照片材质、四层阴影、间接光和 4× MSAA。近区 392 段和 15 件设备齐备、两罐均有液量读数后固定场景，使用桌面端的仪表布局、egui 绘制及 BGRA 回读。五个机位采用原实录的相机参数。每个机位先保存世界底图，再复用同一颜色和深度分别绘制原深度与补偿后的字形，最后以一米处的前景深度遮住仪表，要求整图回到无字底图。共用实窗的表盘像素分类器。
 
-```bash
-cargo +stable test --offline --locked --jobs 2 -p exa-desktop --lib --features offscreen offscreen::station::station_panels -- --ignored --exact --test-threads=1 --nocapture
-```
 
 本机使用 Ryzen 9 7900X 集显、RADV 和系统 Noto Sans CJK 可变字体集合首面，物理画面 1280×800，每逻辑点 1.25 像素。首轮 `target/linux-r10/vulkan-1798139078571895840` 保存 20 幅图。原深度仅东侧两处检出白字，补偿后按接线、正面、东侧、停服前和重开机位，X 为 27／32 的两罐分别检出 11／13、6／8、7／10、6／10 和 15／12 个白字像素。十处暗底和钢材均通过。远处只能确认有字迹，不能判断每个数字可读。五个名称表示相机位置，此处未重放实窗建造、停服和重开操作，也未绘制 HUD。原实窗失败结论保留。
 

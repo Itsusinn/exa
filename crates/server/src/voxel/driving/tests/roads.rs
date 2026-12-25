@@ -335,10 +335,7 @@ impl Journey {
     }
 
     fn reopen(&self) {
-        let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c3c2-validation/worlds");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("r7-c3c2-validation/worlds");
         let path = dir.path().join("world3d.bin");
         self.w.save(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();

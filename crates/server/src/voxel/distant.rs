@@ -666,9 +666,7 @@ mod tests {
     }
 
     fn save_path() -> (tempfile::TempDir, std::path::PathBuf) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/distant-tests");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("distant-tests");
         let path = dir.path().join("world3d.bin");
         (dir, path)
     }

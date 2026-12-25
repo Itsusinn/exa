@@ -134,7 +134,7 @@ R2 的服务端在队列外核对输入世代。旧世代输入与等待继任�
 | --- | --- |
 | `cargo test --locked --jobs 2 -p exa-model -p exa-protocol -p exa-simulation -p exa-process` | 3、20、47、41 项通过，含 7 项路线回归、六向端口对照、非局部重复和极端坐标 |
 | `cargo test --locked --jobs 2 -p exa-server -- voxel::pipe_laying:: voxel::industrial_runtime:: voxel::industry::` | 40 项通过，含末段角色阻挡、跨槽扣管、回放缓存、编号和版本边界、替换拓扑、伪造输入、非有限功和带料暂停 |
-| `cargo test --locked -p exa-client --jobs 2 --test industry --test industry_units -- --test-threads=1` | 真实 QUIC 5 + 1 项通过，含双客户端铺管竞争、保存重开、流动及换热 |
+| `cargo test --locked -p exa-client --jobs 2 --test industry -- --test-threads=1` | 真实 QUIC 5 + 1 项通过，含双客户端铺管竞争、保存重开、流动及换热 |
 
 **负对照**　在 `target/` 的生产源码副本上使用相同验证入口和 `--no-cheating`。每次仅改变一处执行逻辑再复原。以下 20 次各为 155 项通过、1 项失败。
 

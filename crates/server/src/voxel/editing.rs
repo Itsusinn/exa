@@ -428,9 +428,7 @@ mod tests {
             assert!(w.players[&1].character.inventory.is_empty());
             w.terrain.set([block as i32, 100, 12], block);
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ecology-edit");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("ecology-edit");
         let path = dir.path().join("world3d.bin");
         w.save(&path).unwrap();
         assert_eq!(VoxelWorld::load(&path).unwrap().terrain, w.terrain);

@@ -1,6 +1,6 @@
 //! Copy one validated industrial flow checkpoint into an exclusive sandbox.
 use super::super::{
-    archive::{circuit, lock, pin, read, uuid},
+    archive::{circuit, lock, pin, uuid},
     fixture::{hashes, Hashes},
 };
 use anyhow::{ensure, Context, Result};
@@ -41,16 +41,6 @@ impl Sandbox {
         let base = target.join("industry-flow-quic");
         let source = base.join(&source_id);
         let mut pins = vec![pin(&target)?, pin(&base)?, pin(&source)?];
-        let pointer = read(&target.join("industry-flow-fixture-path.txt"), 4096)?;
-        let expected = tree
-            .join("client/../target/industry-flow-quic")
-            .join(&source_id)
-            .join("world3d.bin");
-        ensure!(
-            std::str::from_utf8(&pointer)?.replace('\\', "/")
-                == expected.to_string_lossy().replace('\\', "/"),
-            "Stale flow fixture pointer"
-        );
         let files = circuit(&source, true).context("Invalid flow source")?;
         let original = hashes(&files);
         let parent = target.join("r6-f3-validation");

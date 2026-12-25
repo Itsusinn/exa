@@ -2,7 +2,7 @@ use super::*;
 impl Manifest {
     pub(super) fn check_header(&self) -> Result<()> {
         ensure!(
-            matches!(self.version, LEGACY_VERSION | VERSION) && self.geometry_bytes <= MAX_BYTES,
+            self.version == VERSION && self.geometry_bytes <= MAX_BYTES,
             "unsupported version or size"
         );
         ensure!(

@@ -27,6 +27,7 @@ pub(super) fn hashes(root: &Path, files: &Snapshot) -> Result<Value> {
                 .strip_prefix(root)?
                 .to_str()
                 .context("invalid archive name")?;
+            let key = if key == "1.uuid" { IDENTITY } else { key };
             result[key.replace('\\', "/")] = json!(sha(data));
         }
     }
@@ -66,17 +67,13 @@ pub(super) fn exited(record: &Value, mode: &str) -> Result<()> {
     Ok(())
 }
 
-fn operation(report: &Value, root: &Path, disk: &Value, hammer: &str) -> Result<()> {
-    exited(report, "native-operation")?;
+fn operation(report: &Value, number: i64, disk: &Value) -> Result<()> {
     ensure!(
         report["passed"] == true
-            && report["profile"] == "exa-native-operation-v1"
-            && report["adapter"] == "AMD Radeon RX 7900 XTX"
-            && report["run"] == root.to_str().context("invalid source directory")?
-            && report["audit"]["hammer_sha256"] == hammer
-            && report["audit"]["disk"]["sha256"] == *disk
-            && report["audit"]["disk"]["identity_same"] == true
-            && report["audit"]["disk"]["locks_released"] == true,
+            && report["profile"] == "cpu-station-v1"
+            && report["stages"] == 25
+            && report["run"] == format!("run-{number}")
+            && report["sha256"] == *disk,
         "unbound operation report"
     );
     Ok(())
@@ -115,6 +112,7 @@ impl Origin<'_> {
 struct Checkpoint {
     _locks: Vec<File>,
     save: PathBuf,
+    identity: &'static str,
     files: Snapshot,
     report_path: PathBuf,
     report_file: (SystemTime, Vec<u8>),
@@ -123,8 +121,16 @@ struct Checkpoint {
 
 impl Checkpoint {
     fn open(target: &Path, id: &str, name: &str, digest: &str) -> Result<Self> {
-        let run = target.join(format!("r10-native-{id}"));
-        let save = run.join("user");
+        let cpu = name == "operation.json";
+        let run = if cpu {
+            let root = target.join("r6-f1b-validation");
+            local(&root, true)?;
+            root.join(format!("run-{id}"))
+        } else {
+            target.join(format!("r10-native-{id}"))
+        };
+        let identity = if cpu { "1.uuid" } else { IDENTITY };
+        let save = run.join(if cpu { "survival" } else { "user" });
         local(target, true)?;
         local(&run, true)?;
         local(&save, true)?;
@@ -150,9 +156,10 @@ impl Checkpoint {
                 "capture belongs to another run"
             );
         }
-        let locks = stopped_with_identity(&save, IDENTITY)?;
-        let files = snapshot_with_identity(&save, IDENTITY)?;
+        let locks = stopped_with_identity(&save, identity)?;
+        let files = snapshot_with_identity(&save, identity)?;
         Ok(Self {
+            identity,
             _locks: locks,
             save,
             files,
@@ -164,7 +171,7 @@ impl Checkpoint {
 
     fn unchanged(&self) -> Result<()> {
         ensure!(
-            self.files == snapshot_with_identity(&self.save, IDENTITY)?
+            self.files == snapshot_with_identity(&self.save, self.identity)?
                 && self.report_file == bounded(&self.report_path, 2 << 20)?,
             "audit input changed"
         );
@@ -179,8 +186,8 @@ struct Station {
 }
 
 impl Station {
-    fn read(save: &Path) -> Result<Self> {
-        let (world, player) = load_with_identity(save, IDENTITY)?;
+    fn read(save: &Path, identity: &str) -> Result<Self> {
+        let (world, player) = load_with_identity(save, identity)?;
         let manifest: Save = rmp_serde::from_slice(&fs::read(save.join("world3d.bin"))?[8..])?;
         let key = manifest.industry_archive.context("missing generation")?;
         let archive =
@@ -253,17 +260,11 @@ pub(super) fn verify() -> Result<()> {
         .parent()
         .unwrap()
         .join("target");
-    let source = Checkpoint::open(&target, &source_id, "native-operation.json", &digest)?;
+    let source = Checkpoint::open(&target, &number.to_string(), "operation.json", &digest)?;
     let disk = hashes(&source.save, &source.files)?;
-    ensure!(source.report["audit"]["disk"]["sha256"] == disk);
-    let baseline = Station::read(&source.save)?;
+    operation(&source.report, number, &disk)?;
+    let baseline = Station::read(&source.save, source.identity)?;
     let hammer = baseline.hammer()?;
-    operation(
-        &source.report,
-        source.save.parent().unwrap(),
-        &disk,
-        &hammer,
-    )?;
     let origin = Origin {
         number,
         digest: &digest,
@@ -283,7 +284,7 @@ pub(super) fn verify() -> Result<()> {
             profile,
             &hashes(&package.save, &package.files)?,
         )?;
-        let written = Station::read(&package.save)?;
+        let written = Station::read(&package.save, package.identity)?;
         baseline.compare(&written)?;
         ensure!(
             generations.insert(written.archive.generation),
@@ -352,16 +353,10 @@ fn canonical_ids_and_report_bindings() -> Result<()> {
             "accepted missing {field}"
         );
     }
-    let mut op = exit;
-    op["mode"] = json!("native-operation");
-    op["passed"] = json!(true);
-    op["profile"] = json!("exa-native-operation-v1");
-    op["adapter"] = json!("AMD Radeon RX 7900 XTX");
-    op["run"] = json!("source");
-    op["audit"] = json!({"hammer_sha256":origin.hammer,"disk":{"identity_same":true,"locks_released":true,"sha256":origin.disk}});
-    operation(&op, Path::new("source"), &origin.disk, &origin.hammer)?;
-    ensure!(operation(&op, Path::new("other"), &origin.disk, &origin.hammer).is_err());
-    ensure!(operation(&op, Path::new("source"), &after, &origin.hammer).is_err());
+    let op = json!({"profile":"cpu-station-v1","passed":true,"stages":25,"run":"run-14","sha256":origin.disk});
+    operation(&op, 14, &origin.disk)?;
+    ensure!(operation(&op, 15, &origin.disk).is_err());
+    ensure!(operation(&op, 14, &after).is_err());
     Ok(())
 }
 
@@ -384,38 +379,40 @@ fn compare_real_checkpoint_writes_and_reject_changed_facts() -> Result<()> {
         world.tick();
     }
     world.save(&path)?;
-    let first = Station::read(&save)?;
+    let first = Station::read(&save, IDENTITY)?;
     let files = snapshot_with_identity(&save, IDENTITY)?;
     ensure!(hashes(&save, &files)?.as_object().unwrap().len() == 11);
     ensure!(first.compare(&first).is_err());
-    let staging = temp.path().join("r10-native-unverified");
-    fs::create_dir(&staging)?;
-    let copy = staging.join("user");
+    let staging = temp.path().join("r6-f1b-validation/run-14");
+    fs::create_dir_all(&staging)?;
+    let copy = staging.join("survival");
     for (path, (_, content)) in &files {
         let dest = copy.join(path.strip_prefix(&save)?);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, content)?;
     }
-    let report = staging.join("native-operation.json");
+    fs::rename(copy.join(IDENTITY), copy.join("1.uuid"))?;
+    fs::rename(copy.join("client.uuid.lock"), copy.join("1.uuid.lock"))?;
+    let report = staging.join("operation.json");
     fs::write(&report, b"{}")?;
-    let open =
-        |hash: &str| Checkpoint::open(temp.path(), "unverified", "native-operation.json", hash);
+    let open = |hash: &str| Checkpoint::open(temp.path(), "14", "operation.json", hash);
     ensure!(open("bad").is_err());
     let checkpoint = open(&sha(b"{}"))?;
     checkpoint.unchanged()?;
-    ensure!(stopped_with_identity(&copy, IDENTITY).is_err());
+    ensure!(hashes(&copy, &checkpoint.files)? == hashes(&save, &files)?);
+    ensure!(stopped_with_identity(&copy, "1.uuid").is_err());
     fs::write(&report, b"[]")?;
     ensure!(checkpoint.unchanged().is_err());
     drop(checkpoint);
-    let _released = stopped_with_identity(&copy, IDENTITY)?;
+    let _released = stopped_with_identity(&copy, "1.uuid")?;
     fs::write(copy.join("unexpected"), b"")?;
-    ensure!(snapshot_with_identity(&copy, IDENTITY).is_err());
+    ensure!(snapshot_with_identity(&copy, "1.uuid").is_err());
 
     let mut second = VoxelWorld::load(&path)?;
     let _rx = join(&mut second, first.player)?;
     second.tick();
     second.save(&path)?;
-    let mut written = Station::read(&save)?;
+    let mut written = Station::read(&save, IDENTITY)?;
     first.compare(&written)?;
     ensure!(first.archive.last_update < written.archive.last_update);
     written.archive.ledger.utility.pump_mj += 1;

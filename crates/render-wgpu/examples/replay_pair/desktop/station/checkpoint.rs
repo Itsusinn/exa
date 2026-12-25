@@ -1,13 +1,8 @@
-//! Check a fixed set of F0 files. Never derive paths from event data or unchecked strings.
+//! Inspect the stopped station in a CPU run and its isolated package copy.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Files = BTreeMap<PathBuf, Vec<u8>>;
-
-pub(in super::super) struct Origin {
-    id: String,
-    hashes: Value,
-}
 
 // Crossing x=32 and z=32 expands the union of near columns beyond the initial 4 by 4 area.
 // The exact crossing position determines whether the last corner is explored.
@@ -39,7 +34,7 @@ pub(super) fn saved(data: &[u8]) -> Result<&str> {
     Ok(generation)
 }
 
-fn industry(body: &[u8], phase: Phase) -> Result<()> {
+fn industry(body: &[u8]) -> Result<()> {
     let mut total = 0;
     for (kind, count) in [
         ("tank", 2),
@@ -56,7 +51,7 @@ fn industry(body: &[u8], phase: Phase) -> Result<()> {
             .windows(name.len())
             .filter(|w| *w == name.as_bytes())
             .count();
-        ensure!(n == if phase == Phase::Saved { count } else { 0 });
+        ensure!(n == count);
         total += n;
     }
     ensure!(body.windows(5).filter(|w| *w == b"game:").count() == total);
@@ -64,7 +59,7 @@ fn industry(body: &[u8], phase: Phase) -> Result<()> {
 }
 
 // Follow DNGPLY01 relative pointers from the player, inventory and item name fields.
-fn player(body: &[u8], identity: &[u8], initial: bool, operated: bool) -> Result<()> {
+fn player(body: &[u8], identity: &[u8]) -> Result<()> {
     archive::player(body, identity)?;
     ensure!((132..=65536).contains(&body.len()));
     let word = |p: usize| -> Result<u32> {
@@ -85,23 +80,13 @@ fn player(body: &[u8], identity: &[u8], initial: bool, operated: bool) -> Result
     let hex = archive::canonical(identity)?.replace('-', "");
     ensure!(body[p + 4..p + 20] == u128::from_str_radix(&hex, 16)?.to_be_bytes());
     ensure!(body[p + 96] == 1 && word(p + 100)? == 100_f32.to_bits());
-    let expected = if initial {
-        [30.5, 48., 43.5]
-    } else {
-        [30.5, 48., 34.5]
-    };
+    let expected = [30.5, 48., 34.5];
     for (i, value) in expected.into_iter().enumerate() {
         let at = p + 40 + 8 * i;
         let pos = f64::from_le_bytes(body[at..at + 8].try_into()?);
-        ensure!((pos - value).abs() <= if initial { 0.001 } else { 0.09 });
+        ensure!((pos - value).abs() <= 0.09);
     }
-    let entries: &[(u8, u32)] = if initial {
-        &[(9, 4), (10, 4), (11, 12), (12, 4), (13, 1), (14, 1)]
-    } else if operated {
-        &[(0, 11), (1, 1), (2, 1), (3, 2), (4, 7), (6, 17)]
-    } else {
-        &[(1, 1), (4, 7), (6, 17), (9, 1), (14, 1)]
-    };
+    let entries: &[(u8, u32)] = &[(0, 11), (1, 1), (2, 1), (3, 2), (4, 7), (6, 17)];
     let start = pointer(p + 104)?;
     ensure!(
         word(p + 108)? as usize == entries.len()
@@ -112,11 +97,14 @@ fn player(body: &[u8], identity: &[u8], initial: bool, operated: bool) -> Result
     for (i, &(slot, count)) in entries.iter().enumerate() {
         let row = start + i * 16;
         ensure!(body[row] == slot && word(row + 12)? == count);
-        let key = match (operated, slot) {
-            (true, 0) => "exa:drinking_water",
-            (true, 2) => "exa:ration",
-            (true, 3) => "exa:bandage",
-            _ => ledger::ITEMS[slot as usize],
+        let key = match slot {
+            0 => "exa:drinking_water",
+            1 => "exa:craft/stone_hammer",
+            2 => "exa:ration",
+            3 => "exa:bandage",
+            4 => "exa:pipe",
+            6 => "exa:utility/cable",
+            _ => unreachable!(),
         }
         .as_bytes();
         // Eight-byte names like exa:wood and exa:pipe can be inline.
@@ -187,41 +175,19 @@ fn hammer_is_bound_to_bytes_wear_and_kind() -> Result<()> {
     Ok(())
 }
 
-fn snapshot(root: &Path, phase: Phase) -> Result<Files> {
-    let identity = if phase == Phase::Initial {
-        "1.uuid"
-    } else {
-        "client.uuid"
-    };
-    snapshot_with_identity(root, phase, identity, false)
-}
-
-pub(super) fn snapshot_with_identity(
-    root: &Path,
-    phase: Phase,
-    identity: &str,
-    operated: bool,
-) -> Result<Files> {
-    ensure!(!operated || phase == Phase::Saved);
-    let initial = phase == Phase::Initial;
+pub(super) fn snapshot_with_identity(root: &Path, identity: &str) -> Result<Files> {
     let mut names = BTreeSet::from([identity.to_owned(), "world3d.bin".into()]);
     names.extend(archive::KINDS.map(|(k, _)| format!("world3d.{k}")));
-    if !initial {
-        names.extend(["world3d.bin.lock".into(), format!("{identity}.lock")]);
-        if root.join(".cache").try_exists()? {
-            cache(&root.join(".cache"), 0, &mut 16384)?;
-            names.insert(".cache".into());
-        }
+    names.extend(["world3d.bin.lock".into(), format!("{identity}.lock")]);
+    if root.join(".cache").try_exists()? {
+        cache(&root.join(".cache"), 0, &mut 16384)?;
+        names.insert(".cache".into());
     }
     exact(root, names)?;
     let player = read(&root.join(identity), 36)?;
     archive::canonical(&player)?;
     let data = read(&root.join("world3d.bin"), (1 << 20) - 1)?;
-    let generation = if initial {
-        archive::manifest(&data, phase)?.generation
-    } else {
-        saved(&data)?
-    };
+    let generation = saved(&data)?;
     let index = format!("{generation}.rkyv");
     let mut files = Files::new();
     let mut left = 128_u64 << 20;
@@ -235,7 +201,7 @@ pub(super) fn snapshot_with_identity(
         let mut expected = BTreeSet::from([index.clone()]);
         match kind {
             "chunks" => {
-                for (name, key) in regions(body, generation, phase)? {
+                for (name, key) in regions(body, generation, Phase::Saved)? {
                     let part = read(&dir.join(&name), left.min(32 << 20))?;
                     left -= part.len() as u64;
                     chunk(archive::payload(&part, b"DNGCHK01")?, key)?;
@@ -243,11 +209,11 @@ pub(super) fn snapshot_with_identity(
                     expected.insert(name);
                 }
             }
-            "players" => self::player(body, &player, initial, operated)?,
+            "players" => self::player(body, &player)?,
             _ => {
                 ensure!(body.windows(36).any(|w| w == generation.as_bytes()));
                 if kind == "industry" {
-                    industry(body, phase)?;
+                    industry(body)?;
                 }
             }
         }
@@ -256,110 +222,15 @@ pub(super) fn snapshot_with_identity(
     }
     files.insert("world3d.bin".into(), data);
     files.insert("client.uuid".into(), player);
-    ensure!(files.len() == if initial { 8 } else { 11 });
+    ensure!(files.len() == 11);
     Ok(files)
 }
-
-#[test]
-#[ignore = "requires the original CPU fixture and its stopped station archive"]
-fn review_station_archives() -> Result<()> {
-    let number = |key: &str| -> Result<i64> {
-        let s = std::env::var(key)?;
-        let id = s.parse::<i64>()?;
-        ensure!(id > 0 && s == id.to_string());
-        Ok(id)
-    };
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("target");
-    let a = number("EXA_UTILITY_RUN")?;
-    let b = number("EXA_STATION_RUN")?;
-    ensure!(a != b);
-    let src = target.join("r6-f0-validation").join(format!("run-{a}"));
-    let dst = target
-        .join("m8j1-station")
-        .join(format!("run-{b}"))
-        .join("survival");
-    let _src = pin(&src)?;
-    let _dst = pin(&dst)?;
-    let _world = lock(&dst.join("world3d.bin.lock"))?;
-    let _client = lock(&dst.join("1.uuid.lock"))?;
-    let first = original(&src, false).context("initial archive")?;
-    let last =
-        snapshot_with_identity(&dst, Phase::Saved, "1.uuid", false).context("stopped archive")?;
-    let key = Path::new("client.uuid");
-    ensure!(first[key] == last[key]);
-    ensure!(first == original(&src, false)?);
-    ensure!(last == snapshot_with_identity(&dst, Phase::Saved, "1.uuid", false)?);
-    Ok(())
-}
-
 pub(super) fn hashes(files: &Files) -> Value {
     let mut out = json!({});
     for (path, bytes) in files {
         out[path.to_string_lossy().replace('\\', "/")] = json!(sha256(bytes));
     }
     out
-}
-
-fn original(root: &Path, started: bool) -> Result<Files> {
-    let mut names = BTreeSet::from(["survival".into()]);
-    if started {
-        names.insert("started".into());
-        ensure!(read(&root.join("started"), 0)?.is_empty());
-    }
-    exact(root, names)?;
-    let path = root.join("survival");
-    let _pin = directory(&path)?;
-    snapshot(&path, Phase::Initial)
-}
-
-pub(in super::super) fn claim(id: &str, dir: &Path) -> Result<Origin> {
-    let root = source(id, dir)?;
-    let _src = pin(&root)?;
-    let user = dir.join("user");
-    let _dst = pin(&user)?;
-    exact(dir, BTreeSet::from(["user".into()]))?;
-    exact(&user, BTreeSet::new())?;
-    let files = original(&root, false)?;
-    create(&root.join("started"), &[])?;
-    ensure!(original(&root, true)? == files);
-    copy(&user, &files)?;
-    Ok(Origin {
-        id: id.into(),
-        hashes: hashes(&files),
-    })
-}
-
-impl Origin {
-    pub(super) fn verify(&self, dir: &Path, hammer: &str) -> Result<Value> {
-        let root = source(&self.id, dir)?;
-        let _src = pin(&root)?;
-        let files = original(&root, true)?;
-        ensure!(hashes(&files) == self.hashes, "source fixture changed");
-        let user = dir.join("user");
-        let _dst = pin(&user)?;
-        let _world = lock(&user.join("world3d.bin.lock"))?;
-        let _client = lock(&user.join("client.uuid.lock"))?;
-        let current = snapshot(&user, Phase::Saved)?;
-        let player = Path::new("client.uuid");
-        ensure!(files[player] == current[player]);
-        let world = Path::new("world3d.bin");
-        let generation = saved(&current[world])?;
-        ensure!(generation != archive::manifest(&files[world], Phase::Initial)?.generation);
-        ensure!(
-            hammer_hash(&current)? == hammer,
-            "hammer identity changed in player archive"
-        );
-        Ok(
-            json!({"version":29,"identity_same":true,"locks_released":true,
-            "manifest_bytes":current[world].len(),"regions":4,"source":self.hashes,
-            "sha256":hashes(&current),"independent_decode":false}),
-        )
-    }
 }
 
 pub(super) fn hammer_hash(current: &Files) -> Result<String> {
@@ -375,14 +246,4 @@ pub(super) fn hammer_hash(current: &Files) -> Result<String> {
     ensure!(keys.next().is_none());
     let len = b"instance:".len() + 32 + b":13:exa:craft/stone_hammer".len();
     hammer_digest(body.get(at..at + len).context("truncated instance")?)
-}
-
-#[cfg(test)]
-pub(super) fn reopen(id: &str, dir: &Path) -> Result<Origin> {
-    let root = source(id, dir)?;
-    let _pin = pin(&root)?;
-    Ok(Origin {
-        id: id.into(),
-        hashes: hashes(&original(&root, true)?),
-    })
 }

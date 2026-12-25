@@ -1,7 +1,7 @@
 use exa_render_replay::*;
 use serde_json::{json, Value};
 
-const EXAMPLE: &[u8] = include_bytes!("../examples/r6.json");
+const EXAMPLE: &[u8] = include_bytes!("../examples/synthetic.json");
 
 fn recording() -> Recording {
     serde_json::from_slice(EXAMPLE).unwrap()
@@ -15,8 +15,8 @@ fn invalid(change: impl FnOnce(&mut Recording)) {
 }
 
 #[test]
-fn r6_view_matches_production_plan_at_negative_columns() {
-    assert_eq!((R6_PROTOCOL, TICKS_PER_SECOND), (35, 30));
+fn capture_view_matches_production_plan_at_negative_columns() {
+    assert_eq!((V3_PROTOCOL, TICKS_PER_SECOND), (37, 30));
     assert_eq!(
         (exa_protocol::WORLD_HEIGHT, exa_protocol::WORLD_LIMIT),
         (128, 32768)
@@ -25,13 +25,11 @@ fn r6_view_matches_production_plan_at_negative_columns() {
     assert_eq!((VIEW_RADIUS, FAR_FINE_RADIUS, FAR_DISTANCE), (3, 4, 2048));
     let replay = Replay::from_json(EXAMPLE).unwrap();
     let data = replay.recording();
-    assert_eq!((data.version, data.protocol, data.hz), (1, 35, 30));
-    assert_ne!(data.protocol, PROTOCOL_VERSION);
-    assert_eq!(data.commit.as_deref(), Some(R6_COMMIT));
-    assert!(data.collector_sha256.is_none());
-    assert_eq!(data.view, R6_VIEW);
-    assert_eq!(data.snapshot.seed, R6_SEED);
-    assert_eq!(data.snapshot.source, Source::Example);
+    assert_eq!((data.version, data.protocol, data.hz), (3, 37, 30));
+    assert_eq!(data.protocol, PROTOCOL_VERSION);
+    assert_eq!(data.view, CAPTURE_VIEW);
+    assert_eq!(data.snapshot.seed, CAPTURE_SEED);
+    assert_eq!(data.snapshot.source, Source::Capture);
     assert_eq!(data.snapshot.mode, GameMode::Sandbox);
     let center = exa_protocol::column_at(replay.sample(0).unwrap().eye);
     assert_eq!(center, data.snapshot.center);
@@ -46,13 +44,12 @@ fn r6_view_matches_production_plan_at_negative_columns() {
 #[test]
 fn exact_decimal_strings_survive_round_trip() {
     let mut data = recording();
-    data.snapshot.seed = u64::MAX;
     data.snapshot.sim_tick = u64::MAX - 120;
     data.snapshot.clock_tick = (1 << 53) + 1;
     let bytes = serde_json::to_vec(&data).unwrap();
     let replay = Replay::from_json(&bytes).unwrap();
     let snapshot = &replay.recording().snapshot;
-    assert_eq!(snapshot.seed, u64::MAX);
+    assert_eq!(snapshot.seed, CAPTURE_SEED);
     assert_eq!(snapshot.sim_tick, data.snapshot.sim_tick);
     assert_eq!(snapshot.clock_tick, data.snapshot.clock_tick);
     for value in [
@@ -72,15 +69,6 @@ fn exact_decimal_strings_survive_round_trip() {
 
 #[test]
 fn incompatible_or_ambiguous_data_is_rejected() {
-    invalid(|d| d.version = 2);
-    invalid(|d| d.version = 3);
-    invalid(|d| d.commit = None);
-    invalid(|d| d.commit = Some(String::new()));
-    invalid(|d| d.commit = Some("a".repeat(40)));
-    invalid(|d| d.collector_sha256 = Some("a".repeat(64)));
-    invalid(|d| d.protocol -= 1);
-    invalid(|d| d.protocol += 1);
-    invalid(|d| d.protocol = 37);
     invalid(|d| d.hz = 60);
     invalid(|d| d.view.near_radius = 4);
     invalid(|d| d.view.far_m = 1024);
@@ -90,10 +78,7 @@ fn incompatible_or_ambiguous_data_is_rejected() {
     invalid(|d| d.snapshot.center = [-2049, 0]);
     let raw = std::str::from_utf8(EXAMPLE).unwrap();
     for (from, to) in [
-        (
-            "\"version\": 1",
-            "\"version\": 1, \"collector_sha256\": null",
-        ),
+        ("\"version\": 3", "\"version\": 3, \"commit\": null"),
         ("\"pitch\": 0,", "\"pitch\": 1e500,"),
         ("\"pitch\": 0,", "\"pitch\": 0, \"roll\": 0,"),
         ("\"pitch\": 0,", "\"pitch\": 0, \"pitch\": 1,"),
@@ -108,56 +93,8 @@ fn incompatible_or_ambiguous_data_is_rejected() {
 }
 
 #[test]
-fn v2_is_a_distinct_capture_identity() {
-    let mut data = recording();
-    data.version = 2;
-    data.protocol = 36;
-    data.commit = None;
-    data.collector_sha256 = Some("ab".repeat(32));
-    data.snapshot.source = Source::Capture;
-    data.snapshot.id = format!("sha256-{}", "cd".repeat(32));
-    let bytes = serde_json::to_vec(&data).unwrap();
-    let replay = Replay::from_json(&bytes).unwrap();
-    assert_eq!(replay.recording().protocol, 36);
-    assert_eq!(replay.sample(0), Some(data.camera[0].pose));
-    let cases: &[fn(&mut Recording)] = &[
-        |d| d.version = 1,
-        |d| d.protocol = 35,
-        |d| d.protocol = 37,
-        |d| d.commit = Some(R6_COMMIT.into()),
-        |d| d.collector_sha256 = None,
-        |d| d.collector_sha256 = Some(R6_COMMIT.into()),
-        |d| d.collector_sha256 = Some("A".repeat(64)),
-        |d| d.collector_sha256 = Some("0".repeat(64)),
-        |d| d.collector_sha256 = Some("x".repeat(64)),
-        |d| d.snapshot.source = Source::Example,
-        |d| d.snapshot.id = "sha256-short".into(),
-        |d| d.snapshot.seed += 1,
-        |d| d.snapshot.mode = GameMode::Survival,
-        |d| d.hz = 31,
-        |d| d.view.strides[0] = 2,
-        |d| d.camera[0].pose.eye[0] = 32768.,
-    ];
-    for (i, change) in cases.iter().enumerate() {
-        let mut bad = data.clone();
-        change(&mut bad);
-        assert!(Replay::new(bad).is_err(), "case {i}");
-    }
-    let mut raw: Value = serde_json::from_slice(&bytes).unwrap();
-    assert!(raw.get("commit").is_none());
-    raw["commit"] = Value::Null;
-    assert!(Replay::from_json(&serde_json::to_vec(&raw).unwrap()).is_err());
-}
-
-#[test]
 fn v3_requires_protocol_37_and_a_real_capture_identity() {
-    let mut data = recording();
-    data.version = 3;
-    data.protocol = 37;
-    data.commit = None;
-    data.collector_sha256 = Some("01".repeat(32));
-    data.snapshot.source = Source::Capture;
-    data.snapshot.id = format!("sha256-{}", "cd".repeat(32));
+    let data = recording();
     let replay = Replay::from_json(&serde_json::to_vec(&data).unwrap()).unwrap();
     assert_eq!(replay.recording().protocol, 37);
     assert_eq!(replay.sample(0), Some(data.camera[0].pose));
@@ -168,11 +105,9 @@ fn v3_requires_protocol_37_and_a_real_capture_identity() {
         |d| d.protocol = 35,
         |d| d.protocol = 36,
         |d| d.protocol = 38,
-        |d| d.commit = Some(R6_COMMIT.into()),
-        |d| d.collector_sha256 = None,
-        |d| d.collector_sha256 = Some("0".repeat(64)),
-        |d| d.collector_sha256 = Some("A".repeat(64)),
-        |d| d.snapshot.source = Source::Example,
+        |d| d.collector_sha256 = "0".repeat(64),
+        |d| d.collector_sha256 = "A".repeat(64),
+        |d| d.collector_sha256 = "short".into(),
         |d| d.snapshot.id = "sha256-bad".into(),
         |d| d.snapshot.seed += 1,
         |d| d.snapshot.mode = GameMode::Survival,

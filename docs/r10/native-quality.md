@@ -180,6 +180,8 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 ### 颜色映射实窗回归
 
+以下内容是旧实窗路线的历史记录。当前窗口复跑入口见[回归分工](test-matrix.md#当前回归分工)，不再使用本节的旧颜色映射实窗流程。
+
 提交 `a22f03ae` 上按[实窗守卫](native-window.md)、[工业验收](native-industry.md)和[远景验收](native-horizon.md)串行运行，启动器与客户端在各轮的 SHA256 分别一致。离线构建时给服务端包设置开发配置优化级别 3。各轮使用独立目录和非输入桌面，1280×800，只用虚拟输入。退出后没有残留的采样进程或本机 UDP 端点。证据在各自的 `target/r10-native-<ID>` 和相邻 `.logs/verified-sha256.csv`。实录复核及雪地统计见 `target/m11h-window-e64e46f339e640ee9f9cc26062bcd907`。
 
 | 模式 | ID | 呈现帧 | 检查结果 |
@@ -253,23 +255,9 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 `03-gi` 单人回环中慢速林地曲线从 112.61 到 50.05，重开和全部曲线通过。明暗对比仍在，过渡后的树下亮度高于先前的 34.11。`04-bounce` 至 `07-contact` 的间接光、反射、阴影和接触遮蔽回归通过。两包非忽略测试共 295 项通过。以上为离屏结果。
 
-## 实窗切换画质
+## 已退役的实窗切换画质记录
 
-沿用[离线漫游](native-window.md#复跑)的构建回执、全新小写标识、非输入桌面、进程与驱动守卫。实测构建额外传入 `--config profile.dev.package.exa-server.opt-level=3`，与远景实窗一致。本轮不启动服务器。将启动行的 `--native-window` 换成 `--native-quality`，报告改读 `$run/native-quality.json`。守卫和启动器都通过后，在同一会话复核该轮。
-
-```powershell
-$env:EXA_R10_QUALITY_ID = $id
-try {
-    cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::quality::tests::review_captured_quality -- --ignored --exact --test-threads=1 --nocapture
-    if ($LASTEXITCODE) { throw 'Quality capture review failed' }
-} finally {
-    Remove-Item Env:EXA_R10_QUALITY_ID
-}
-```
-
-[桌面驱动](../../crates/native-desktop/src/check/quality.rs)只在隔离用户目录写入旧版 TAA、关闭间接光、83° 视野和未知键。等连续 12 次呈现都有完整漫游地形和照片材质后，虚拟 Esc 打开暂停页，用方向键、Enter 和 Tab 切换设置。首次操作画质前文件必须逐字节不变。每次改动后从磁盘重读，核对完整设置。画质操作后的下一次呈现才应用设置，再下一次呈现使用新管线。
-
-[启动器](../../crates/render-wgpu/examples/replay_pair/desktop/quality.rs)核对连续 420 帧，包括页面和控件焦点、实际 FXAA 和 TAA 解析、场景采样数、阴影层数和尺寸、地形投影、接触遮蔽和反射。间接光首次开启时要有区块上传，随后逐帧重算混合权重。切换到 TAA 首帧不能读旧历史，稳定后的 TAA 截图帧要求有历史。回读按同帧 RGBA 摘要核对，人工检查焦点、档名和背景。仅凭图像摘要不能验证字义。
+此节保留历史帧计时。专用画质窗口已退役，当前用[菜单测试](../../crates/native-desktop/src/ui/tests/quality.rs)检查八次切换、焦点和持久化，GPU 另按上方专项测量。
 
 | 操作 | 新设置 | 应用帧到下一帧的事件间隔（毫秒） |
 | --- | --- | ---: |

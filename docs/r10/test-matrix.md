@@ -2,6 +2,39 @@
 
 [原生 Rust + wgpu 桌面程序](../../crates/native-desktop/README.md)的验收分为本机回环、渲染回读、实窗和独立包。复跑命令见[分层验收](acceptance.md)。
 
+## 当前回归分工
+
+默认串行执行 `just check`、`just test`、`just scripts-test`。默认测试包含桌面逻辑和真实回环 QUIC。下表主测负责枚举边界，补充层只验证跨模块连接。标有“专项”的用例需要另行运行，历史实测记录不代表本次通过。
+
+| 核心行为 | 主测位置（相对 crates/） | 补充验证与条件 |
+| --- | --- | --- |
+| 30 Hz、碰撞、负坐标、未知空间阻挡 | simulation、server/src/voxel | client-core/src/voxel 验证已知范围与预测 |
+| 服务端权威、入队才预测、确认后重放、断线清理 | client-core/src、client/src/session | client/tests/multiplayer 真实 QUIC，含 TLS 与重连；server/src/network 保留慢客户端和流送边界 |
+| 协议 37、登录顺序、分页原子发布、1 MiB 上限 | protocol/src/frontier、client-core/src/voxel/online | codec 验帧，client/tests/frontier_ground 验传输，不复刻旧消息枚举 |
+| 世界 v29、工业 v8、原子提交、坏档与混版拒绝、备份 | server/src/voxel/regions、server/src/archive_io、server/src/industry_data.rs | 使用隔离副本重开，保留版本错误和原件未改写断言 |
+| 地形流送、编辑保护、工具实例、制作原子性、死亡与继任 | server/src/voxel、server/tests | native-client 验回执与状态清理，native-ui 验交互和中文投影 |
+| 物料与能量守恒、铺管事务 | process、server/src/voxel/industry | client/tests/industry 验双端竞争和回执，专项存档复核使用同一轮编号 |
+| 首击捕获、失焦清键、UI 互斥、过期事件 | native-client/src、native-desktop/src/ui | 专项实窗只用虚拟输入验证事件分发、呈现和退出 |
+| 近远交接、负坐标接缝、几何与碰撞 | native-renderer、render-scene | render-capture 与 render-replay 验当前采集和重放，render-wgpu 专项验 Vulkan 像素 |
+| 脚本、打包与依赖层级 | scripts/ 下 Cargo script | 独立包和双窗口在目标桌面专项复核 |
+
+同一行为新增案例优先扩展主测数据表。仅当真实传输、窗口呈现或磁盘重开能发现独立故障时才复制流程。临时世界按用例隔离，跨进程验收保留编号、文件锁、身份与审计记录。禁止用提高超时或改成忽略测试掩盖默认路径失败。
+
+### 专项入口
+
+真实网络回归另跑 `just test-multiplayer`。工业双端用 `cargo test --locked --jobs 2 -p exa-client --test industry`，同一目标内运行建塔、回流、单元和管路等场景。跨进程操作用 [工业检查页](../../crates/native-ui/README.md)的同号准备、操作和停服审计。供水在争用结算后重开核对归属与能量，再验证排空和停服。居民追踪的票据失效由离线 UI 验证，重连由 Controller 验证，双端到期保留独立世界。
+
+| 实窗入口 | 核对的交互 |
+| --- | --- |
+| [`--native-window`](native-window.md) | 离线首击捕获、转向、失焦清键与缩放 |
+| [`--native-menu`](native-menu.md) | 首页、设置持久化与退出 |
+| [`--native-world`](native-world.md) | 单人生存 UI、聊天、关服与同身份重开 |
+| [`--native-industry`](native-industry.md) | 工业设备、仪表与设计文件 |
+| [`--native-drops`](native-drops.md) | 双窗口地面拾取、分页发布与批绘交接 |
+| [`--native-horizon`](native-horizon.md) | 远景覆盖与近远交接 |
+
+上述六项通过 Windows 隔离启动器单独运行。默认 `just test` 不启动实窗。硬件回读与长时负载按各专项的设备和目录要求，使用精确测试名与 `--ignored --exact --test-threads=1`。独立包走[成品验收](native-package.md)。下文保留各版本的实测记录，已退役的画质、死亡、急救、救援、供水、建站、投产窗口不再作为复跑入口。
+
 ## Linux 原生窗口联机
 
 Linux x86-64 在独立 Xvfb 上运行普通 `desktop` 客户端，使用虚拟输入和 Vulkan llvmpipe。隔离目录均位于 `target/linux-r10/`，各自指定世界、证书、UUID、设置、设计文件和回环端口。
@@ -30,7 +63,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 
 | 范围与版本 | 已观察到的行为 | 证据与未覆盖部分 |
 | --- | --- | --- |
-| 单人实窗至 `2b2f0025` | [漫游](native-window.md)、[菜单](native-menu.md)、[生存重开](native-world.md)、[仪表与设计](native-industry.md)、[供水供电](native-utility.md)、[从原料建站](native-station.md)、[投产和停服审计](native-operation.md) | 各报告有独立编号、截图范围和错误轮次。不能推出双实窗、全部尺寸或独立发布成品通过 |
+| 单人实窗历史记录至 `2b2f0025` | [漫游](native-window.md)、[菜单](native-menu.md)、[生存重开](native-world.md)、[仪表与设计](native-industry.md)、[供水供电](native-utility.md)、[从原料建站](native-station.md)、[投产和停服审计](native-operation.md) | 各报告有独立编号、截图范围和错误轮次。供水、建站、投产专用驱动已退役，不能推出双实窗、全部尺寸或独立发布成品通过 |
 | 测试动力和供水争用 `d63dae9`、`89f4aad` | 沙盒逆压输送、调阀和重开，独立服下两名用户分别装料和领取，停服核账 | `m8k1-sandbox-1797882796384`、`m8k2-utility-peers-1797883446683`。缺双实窗及完整工艺链 |
 | 人物、车辆、手持与粒子 `2dc48b3` 至 `4efac6e` | [原生渲染](../../crates/native-renderer/README.md)分项验证人物关节、座位、第一人称手和世界事件触发 | `m9a-actors-1797883865486`、`m9b-fleet-1797884606661`、`m9c-hand-1797885126784`、`m9d-feedback-1797885996365`。离屏 GPU 不覆盖长时实窗帧率、实体遮挡全景或听感 |
 | 自然驾驶、工坊、货格、委托 `007ccf7` 至 `12e9d28` | 采掘、制作、驾驶，随后分档核维修交易、同修订争用和私人委托 | [桌面路线](../../crates/native-desktop/README.md#从自然出生到脚踏驾驶)列出四组编号。CPU 布局和回环，缺双实窗、弱网、长时补给 |
@@ -49,7 +82,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | quality_gi 与远景，`cdaac1e` 至 `9dcfa90` | [森林过渡](../../crates/native-renderer/README.md#森林过渡)按原取样区检查四组亮度曲线、失焦和重连。[远景实窗](native-horizon.md#近区光照与远景切换)逐帧检查切换和跨列历史，[工业实窗](native-industry.md#间接光启用后回归)检查仪表读数 | `m10w-indirect-1797903909663`、`m10x-forest-gi-1797904268704`、`m10y-light-window-1797904663662`、`m10z-industry-1797904884417`。仅近区地形参与反弹，非原 SDFGI。设置页操作、长程性能和画质取舍仍需核对 |
 | 画质与分场景计时 | [预设往返、全高对照、完整覆盖及四段场景](native-quality.md)。逐帧 GPU 时间戳与 CPU 计时，设备和人物使用独立显示夹具，真实单人服和远景流持续运行 | `m11a-quality-1797904981150`、`m11b-msaa-warm-1797905262145`、`m11c-scenes-1797905688288`。仅离屏，未含显示刷新、界面和多人负载 |
 | 流式加载与双会话飞行 | [飞行、急返与重开](native-quality.md#飞行急返与重开)核四次传送和两次登录共 600 秒加速飞行、移动中换向、回到观察点、释放与重建 | `m11e-flight-1797906103872`。长程两次观察末均完整，移动中有局部缺口。离屏 60 Hz 限速，未验长程实窗或显存回收 |
-| quality_settings | [暂停页画质设置](native-quality.md#暂停页画质设置)核旧配置、设置焦点、世界音量和重开 | `m11f-menu-1797907239668`。生产 egui CPU 布局与环境投影。[实窗切换画质](native-quality.md#实窗切换画质)核四档、恢复自定义、GI 与抗锯齿逐帧切换，`m11n-preferences-1797910343302`。[中断光照与重连](native-quality.md#中断光照与重连)核目的地等待、两种天气设置下撤销及重开，`m11o-cancel-1797910820135`。联网实窗切档和完整设置组合另验 |
+| quality_settings | [暂停页画质设置](native-quality.md#暂停页画质设置)核旧配置、设置焦点、世界音量和重开 | `m11f-menu-1797907239668`。生产 egui CPU 布局与环境投影。[历史实窗画质切换记录](native-quality.md#已退役的实窗切换画质记录)核四档、恢复自定义、GI 与抗锯齿逐帧切换，`m11n-preferences-1797910343302`。当前六项实窗矩阵不含在线画质切换与完整设置组合 |
 | lighting、distant、quality_gi | [世界颜色映射](native-quality.md#世界颜色映射)核固定曝光、白点、浮点颜色、多重采样边缘、两种雾效和间接光过渡。[屏幕空间环境遮蔽](native-quality.md#屏幕空间环境遮蔽)核近距接触、远断层、纯直射光与漫游深度。[屏幕空间反射](native-quality.md#屏幕空间反射)核红色标记倒影、粗糙面、射线落空与湿地切档 | `m11g-color-1797907420411`、`m11i-contact-1797908520322`、`m11j-reflections-1797909060376`。[远景与工业实窗](native-horizon.md#屏幕空间光照回归)核逐帧开关与仪表。未验各平台显示输出及与 R7 的视觉一致性 |
 | lighting | [固定光照机位](native-quality.md#固定光照机位)核原四机位、太阳、云层、三台设备深度对照、反射开关和 72 帧转向 | `m11l-lighting-1797909791403`。历史照明近似，尚未证明运动无闪烁，室内背光面偏暗 |
 
@@ -97,7 +130,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | [双端热控冲突](../../crates/native-ui/README.md#双端热控冲突) | `live-1798105089825327358` 实测修订 0 → 2 → 3，手动 25%、旧修订 340 K 私有拒绝、重读提交 350 K，反序重登与独立读档通过。首轮 `live-1798104932839674526` 缺编辑后重绘，已保留 | 未接管换热器，CPU 字框，双实窗待验 |
 | [双端委托到期](../../crates/native-ui/README.md#居民委托到期与重连) | `live-1798104016765318463` 全程在线，`live-1798103963489060378` 接单人断线跨过第 14400 拍。两组各三项精确测试通过，含旧票据拒绝、重开、独立读档，声望分别 −1 和 0，库存绷带 11。复用双端启动器后两组复验分别为 `live-1798105393039985432`、`live-1798105318317116118` | 预置已认领委托，CPU 布局，未测长期多轮补给与双实窗 |
 | [自然急救 Vulkan 回读](../../crates/native-ui/README.md#自然急救-vulkan-回读) | `aid-Us5lUQct` 七组原图和对照图，28 处文字差异均不少于 516 像素。重开和 11 文件独立审计通过 | Linux 集显，蓝底离屏，未验 Windows 实窗 |
-| [自然急救](../../crates/native-ui/README.md#自然受伤与包扎回环) | `aid-xizGotm0` 自然受伤、同点操作、六笔请求、取消与移动中断、短休及同身份重开，精确一项通过。`aid-uZA7tbAL` 补七组连续两帧字框。`aid-audit-7gYJePJa` 核合成双会话与反例。`aid-decode-ed674GW3` [停服复读](native-life.md#急救停服归档)核四格物品、左腿损伤 12 和 HP 97 | [急救实窗](native-life.md#单人急救实窗)已交叉检查，日志输入、九图读回和同号复审待 Windows 实测 |
+| [自然急救](../../crates/native-ui/README.md#自然受伤与包扎回环) | `aid-xizGotm0` 自然受伤、同点操作、六笔请求、取消与移动中断、短休及同身份重开，精确一项通过。`aid-uZA7tbAL` 补七组连续两帧字框。`aid-audit-7gYJePJa` 核合成双会话与反例。`aid-decode-ed674GW3` [停服复读](native-life.md#急救停服归档)核四格物品、左腿损伤 12 和 HP 97 | 旧急救实窗路线已退役。当前 CPU 回环通过，双窗口与 Windows 实窗尚未复跑 |
 
 ### R7 增量和跨层验收
 
@@ -111,9 +144,9 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | [居民与派系事件](../../crates/server/src/voxel/survivors/roster/notice)、[公共投影](../../crates/protocol/src/frontier/notices)、[客户端发布](../../crates/client-core/src/voxel/online.rs) | 巡逻迎客与遮挡、有限库存、声望、商队补给、等待／发布／已认领、排他期限、过期只结算一次、断线与重开保留、继任终止旧单。两端同一可见居民的公告一致且无持有人隐私。重复乱序、跨拍、公告与私有页冲突整拍拒绝。核模型与协议状态，不把 V 面板测试算作独立公告界面验收 |
 | [委托](../../crates/server/src/voxel/survivors/roster/tracking) | frontier 缺 3 板拒绝不增修订，接单只本人见，刷新不吞居民回执，交付一次、河谷声望 1。workshop 3 板换 1 绷带，17 项分 16+1，尾页 X=280 无下一页，刷新回 X=24，另一人 0 项。并验游标前插入、游标项交付及陈旧页拒绝 |
 | 自然路线 | 种子 12345 新世界，步行采松木 3、石 10、铁矿 27，逐块核瞄准和库存。制板三次、锤、车架、双轴和座共 8 笔，余板 2、石 8、矿 20、锤耐久 31。放架、装三件、检查、上车共 6 回执，核脚踏位移、驾驶员及权威位置。未覆盖自然获得动力机、任意种子和长途 |
-| [地面传输](../../crates/client/tests/frontier_ground.rs)与[队列](../../crates/server/src/voxel/live/tests.rs) | 9 项含真实 QUIC。十万件 25 页，第 24、25 页仍不可见，匹配 WorldFrame 才发布，移除上限每拍 16，1025→1024 转内联。正文上限 1 MiB，64 槽余 26 拒绝不推基线、余 27 整批准入。坏序、错拍、截断、旧裸包断开不污染重连。`max_sync_batch_reserves_exactly_twenty_seven_live_slots` 用 `EXA_EXPORT_GROUND_FIXTURE` 导出，传绝对路径 `EXA_GROUND_FIXTURE` 再验权威十万件，缺变量时该分支只验 1 件 |
+| [地面传输](../../crates/client/tests/frontier_ground.rs)与[队列](../../crates/server/src/voxel/live/tests.rs) | 8 项含真实 QUIC。十万件 25 页，第 24、25 页仍不可见，匹配 WorldFrame 才发布，移除上限每拍 16，1025→1024 转内联。正文上限 1 MiB，64 槽余 26 拒绝不推基线、余 27 整批准入。坏序、错拍、截断、旧裸包断开不污染重连。`max_sync_batch_reserves_exactly_twenty_seven_live_slots` 用 `EXA_EXPORT_GROUND_FIXTURE` 导出，传绝对路径 `EXA_GROUND_FIXTURE` 再验权威十万件，缺变量时该分支只验 1 件 |
 | [存档](../../crates/server/src/voxel/regions/v29.rs) | 世界清单和 chunks、players、entities、industry、frontier 五类边档，核角色世代、车辆和货物、居民库存、委托、地面、工业控制及账目。旧版、缺档、混代、损坏、尾随、计数错误拒载且无覆盖，发布失败仅撤新件，重启不复活已取物品 |
-| [共享输入](../../tests/support/r10_input.rs)与[采集](../../crates/render-capture/src/dataset.rs) | 当前采写 v3/37，分开 frame.tick、clock_sync 和输入 seq。旧 v1/35、v2/36 只读与诊断，校验来源摘要、历史物品目录和字节夹具，实服拒 35、36、38。v37 采集另验页组和损坏边界。无可信旧整包和配套 jobs 时标未验，不把旧 B2、GPU 结果转记为 R7 |
+| [共享输入](../../crates/client/src/distant/r10/r10_input.rs)与[采集](../../crates/render-capture/src/dataset.rs) | 当前采写 v3/37，分开 frame.tick、clock_sync 和输入 seq。读取器绑定消息摘要、登录顺序、分页和损坏边界，服务端拒绝旧协议。离线 `apply_legacy_snapshot` 仅作为本地状态更新路径保留，不解码历史录制格式。 |
 
 ### 原生、双端与发布入口
 

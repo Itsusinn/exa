@@ -77,10 +77,7 @@ fn close_doors(w: &mut VoxelWorld, id: VehicleId) {
 
 #[test]
 fn trapped_driver_reopens_v29_and_cannot_rejoin_inside_a_sleeping_zombie() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c3b2v-validation/worlds");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c3b2v-validation/worlds");
     let path = dir.path().join("world.bin");
     let mut w = world(GameMode::Survival);
     let _driver = login(&mut w, 1, A).unwrap();

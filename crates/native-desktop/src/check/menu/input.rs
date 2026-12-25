@@ -13,7 +13,7 @@ use winit::{
 pub(super) const PREEDIT: &str = "林";
 pub(super) const NAME: &str = "林川";
 
-pub(in crate::check) struct NoPointer;
+pub(crate) struct NoPointer;
 
 impl Pointer for NoPointer {
     fn grab(&self) -> Result<(), String> {
@@ -112,12 +112,7 @@ impl Input {
 }
 
 // Reuse WindowEvent::KeyboardInput conversion because winit KeyEvent has private platform fields.
-pub(in crate::check) fn stroke(
-    c: &mut Controls,
-    key: Key,
-    text: Option<&str>,
-    modifiers: ModifiersState,
-) {
+pub(crate) fn stroke(c: &mut Controls, key: Key, text: Option<&str>, modifiers: ModifiersState) {
     let ui = &mut c.ui;
     let editing = ui.editing();
     ui.input.modifiers(modifiers);

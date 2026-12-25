@@ -19,16 +19,7 @@ async fn prepare() {
 #[ignore = "Audit the restored four-tank report and the single new tank"]
 fn stopped() {
     let dir = directory();
-    let _locks = circuit::lock_files(
-        &dir,
-        [
-            "world.bin.lock",
-            "inspector.uuid.lock",
-            "mechanic.uuid.lock",
-        ],
-    );
-    let source = VoxelWorld::load(&dir.join("source/world.bin")).unwrap();
-    let live = VoxelWorld::load(&dir.join("live/world.bin")).unwrap();
+    let (_locks, source, live) = checkpoint::stopped(&dir, true);
     assert_eq!(source.industry_ledger(), live.industry_ledger());
     let a = &source.terrain.equipment;
     let b = &live.terrain.equipment;

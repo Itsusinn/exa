@@ -130,9 +130,7 @@ fn crossing_negative_column_reopen_and_stale_index_detection() {
     let before = w.captured_entities().unwrap();
     w.tick();
     assert_eq!(before, w.captured_entities().unwrap());
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/npc-reopen-tests");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("npc-reopen-tests");
     let path = dir.path().join("world3d.bin");
     w.save(&path).unwrap();
     let mut reopened = VoxelWorld::load(&path).unwrap();

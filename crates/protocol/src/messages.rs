@@ -36,7 +36,7 @@ pub enum NeedsAction {
     },
 }
 
-// v35/v36 World3d carries a bare snapshot. Require an exact login match.
+// The live wire format is fixed at protocol 37. Older peers are rejected at login.
 pub const PROTOCOL_VERSION: u32 = 37;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,18 +124,6 @@ pub enum ServerMessage {
     },
     /// Stage in order until World3d confirms the same recipient, tick and total.
     GroundPage(crate::frontier::ground::GroundPage),
-}
-
-// Test-only subset of the shared v35/v36 external tags. Keep the original
-// snapshot layout for size comparisons and sequential capture reads.
-#[cfg(test)]
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) enum V36Message {
-    World3d(crate::Snapshot3d),
-    ClockSync {
-        mode: crate::GameMode,
-        clock: crate::WorldClock,
-    },
 }
 
 #[cfg(test)]

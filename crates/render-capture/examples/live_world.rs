@@ -2,7 +2,7 @@
 //! same pipe, after the isolated job has exited. No save path argument.
 use anyhow::{ensure, Context, Result};
 use exa_protocol::{GameMode, AIR, PLANK, STONE};
-use exa_render_replay::R6_SEED;
+use exa_render_replay::CAPTURE_SEED;
 use exa_server::{player_data, voxel::VoxelWorld};
 use serde_json::json;
 use std::{
@@ -108,7 +108,7 @@ fn check(root: &Path, done: bool) -> Result<()> {
     let world = VoxelWorld::load(&path)?;
     let ticks = world.clock().elapsed_ticks();
     ensure!(
-        world.world_seed == R6_SEED
+        world.world_seed == CAPTURE_SEED
             && world.mode() == GameMode::Sandbox
             && (ticks > 0) == done
             && world.player_count() == 0,

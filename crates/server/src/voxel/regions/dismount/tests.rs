@@ -16,9 +16,7 @@ const TOOL: [u8; 16] = [56; 16];
 const PARK: [f32; 3] = [40.5, 7., 30.5];
 
 fn directory() -> tempfile::TempDir {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c3b1-validation/worlds");
-    fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r7-c3b1-validation/worlds")
 }
 
 fn login(w: &mut VoxelWorld, id: u32, uuid: [u8; 16]) -> mpsc::Receiver<ServerMessage> {

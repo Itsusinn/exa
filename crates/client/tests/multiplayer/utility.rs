@@ -101,10 +101,18 @@ fn paused(p: &Pair, reason: &str) -> bool {
 #[tokio::test]
 async fn powered_water_and_same_revision_races_survive_restart() {
     tokio::time::timeout(Duration::from_secs(45), async {
-        let fixture = Fixture::new();
+        let (fixture, id) = peer::prepare().unwrap();
+        {
+            let _lock = exa_server::voxel::lock_world(&fixture.root.join("world.bin")).unwrap();
+            let error = peer::inspect(&id, false).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("stop the standalone server first"));
+        }
         let mut p = fixture.start().await;
         let initial = p.device(TANK).clone();
         race(&mut p, GENERATOR, 101).await;
+        let loader = peer::NAMES[usize::from(p.reply().unwrap().success)];
 
         p.perform(PURIFIER, ON).await;
         p.until("unpowered dispatch", |p| paused(p, "供电不足"))
@@ -140,6 +148,11 @@ async fn powered_water_and_same_revision_races_survive_restart() {
         )
         .await;
         race(&mut p, PURIFIER, 104).await;
+        let collector = peer::NAMES[usize::from(p.reply().unwrap().success)];
+        peer::verify_paid(&fixture, &id, p, loader, collector)
+            .await
+            .unwrap();
+        let mut p = Pair::connect(&fixture).await;
 
         let bags = p.bags();
         p.reject(

@@ -16,12 +16,8 @@ impl Readback {
         let [width, height] = self.size();
         let data = self.pixels(device, submission, deadline)?;
         #[cfg(feature = "window-check")]
-        let digest = (std::env::var_os("EXA_R10_NATIVE_UTILITY").is_some()
-            || std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some()
-            || crate::check::life_layout()
-            || std::env::var_os("EXA_R10_NATIVE_QUALITY").is_some()
-            || std::env::var_os("EXA_R10_NATIVE_DROPS").is_some()
-            || crate::check::station::active())
+        let digest = (std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some()
+            || std::env::var_os("EXA_R10_NATIVE_DROPS").is_some())
         .then(|| sha256(&data));
         #[cfg(not(feature = "window-check"))]
         let digest = None;
@@ -50,7 +46,7 @@ pub(crate) fn sha256(data: &[u8]) -> String {
 
 #[cfg(feature = "window-check")]
 #[test]
-fn utility_hashes_tight_rgba_including_alpha_in_row_order() {
+fn readback_hashes_tight_rgba_including_alpha_in_row_order() {
     let rows = [1, 2, 3, 4, 99, 99, 99, 99, 5, 6, 7, 8, 99, 99, 99, 99];
     let hash = sha256(&transfer::rgba(&rows, 8, 1, true));
     assert_eq!(

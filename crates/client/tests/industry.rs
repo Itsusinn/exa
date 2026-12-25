@@ -2,15 +2,19 @@
 use exa_client::network_client::{connect_endpoint, read_message, write_message};
 use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
-use exa_server::{
-    network::{make_server_endpoint, serve_endpoint},
-    voxel::VoxelWorld,
-};
+use exa_server::voxel::VoxelWorld;
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{oneshot, Mutex};
-
+use tokio::sync::Mutex;
+#[path = "industry/column.rs"]
+mod column;
+#[path = "support/loopback.rs"]
+mod loopback;
 #[path = "support/online.rs"]
 mod online;
+#[path = "industry/reflux.rs"]
+mod reflux;
+#[path = "industry/units.rs"]
+mod units;
 
 struct Peer {
     _endpoint: quinn::Endpoint,
@@ -19,9 +23,136 @@ struct Peer {
     model: Arc<Mutex<Client3d>>,
     reader: tokio::task::JoinHandle<()>,
     sequence: u32,
+    timeout: Duration,
 }
 
 impl Peer {
+    async fn kit(&mut self, item: &str) {
+        let before = self.quantity(item).await;
+        tokio::time::sleep(Duration::from_millis(550)).await;
+        self.chat("/industry kit").await;
+        self.wait(|m| {
+            m.inventory
+                .iter()
+                .filter(|i| i.item_id == item)
+                .map(|i| i.quantity)
+                .sum::<u32>()
+                > before
+        })
+        .await;
+    }
+    async fn quantity(&self, name: &str) -> u32 {
+        self.model
+            .lock()
+            .await
+            .inventory
+            .iter()
+            .filter(|i| i.item_id == name)
+            .map(|i| i.quantity)
+            .sum()
+    }
+    async fn place_command(
+        &mut self,
+        kind: EquipmentKind,
+        origin: [i32; 3],
+        design: Option<ColumnDesign>,
+    ) -> ClientMessage {
+        let slot = self
+            .model
+            .lock()
+            .await
+            .inventory
+            .slots
+            .iter()
+            .position(|i| i.as_ref().is_some_and(|i| i.item_id == kind.item_id()))
+            .unwrap() as u8;
+        let slot = if slot >= 9 {
+            let m = self.model.lock().await;
+            let revision = m.inventory.revision;
+            let quantity = m.inventory.slots[slot as usize].as_ref().unwrap().quantity;
+            drop(m);
+            self.send(ClientMessage::Inventory(
+                0,
+                InventoryCommand::Move {
+                    revision,
+                    from: slot,
+                    to: 8,
+                    quantity,
+                },
+            ))
+            .await;
+            self.wait(|m| {
+                m.inventory.slots[8]
+                    .as_ref()
+                    .is_some_and(|i| i.item_id == kind.item_id())
+            })
+            .await;
+            8
+        } else {
+            slot
+        };
+        self.send(ClientMessage::Inventory(
+            0,
+            InventoryCommand::Select { slot },
+        ))
+        .await;
+        self.wait(|m| m.inventory.selected == slot).await;
+        let m = self.model.lock().await;
+        let (yaw, pitch) = aim(
+            m.body.position,
+            [
+                origin[0] as f32 + 0.5,
+                origin[1] as f32,
+                origin[2] as f32 + 0.5,
+            ],
+        );
+        ClientMessage::Equipment(
+            0,
+            EquipmentCommand::Place {
+                target: [origin[0], origin[1] - 1, origin[2]],
+                yaw,
+                pitch,
+                kind,
+                axis: 0,
+                tank_size: None,
+                column_design: design,
+                inventory_revision: m.inventory.revision,
+                slot,
+            },
+        )
+    }
+    async fn inspect(&mut self, id: u64, request_id: u64) -> AssemblyReport {
+        let m = self.model.lock().await;
+        let d = &m.terrain.equipment[&id];
+        let (yaw, pitch) = aim(
+            m.body.position,
+            [
+                d.origin[0] as f32 + 1.0,
+                d.origin[1] as f32 + 1.4,
+                d.origin[2] as f32 + 1.0,
+            ],
+        );
+        let message = ClientMessage::Equipment(
+            0,
+            EquipmentCommand::CheckAssembly {
+                request_id,
+                id,
+                revision: d.revision,
+                yaw,
+                pitch,
+            },
+        );
+        drop(m);
+        self.send(message).await;
+        self.wait(|m| {
+            m.assembly_reply
+                .as_ref()
+                .is_some_and(|r| r.request_id == request_id)
+        })
+        .await;
+        self.model.lock().await.assembly_reply.clone().unwrap()
+    }
+
     async fn select_equipment(&mut self, name: &str) {
         let slot = self
             .model
@@ -87,6 +218,15 @@ impl Peer {
     }
 
     async fn connect(address: std::net::SocketAddr, cert: Vec<u8>, identity: u8) -> Self {
+        Self::connect_with_timeout(address, cert, identity, Duration::from_secs(10)).await
+    }
+
+    async fn connect_with_timeout(
+        address: std::net::SocketAddr,
+        cert: Vec<u8>,
+        identity: u8,
+        timeout: Duration,
+    ) -> Self {
         let (endpoint, connection) = connect_endpoint(address, cert).await.unwrap();
         let source = online::Connection::new();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
@@ -114,6 +254,7 @@ impl Peer {
             model,
             reader,
             sequence: 0,
+            timeout,
         };
         peer.wait(|m| m.ready).await;
         peer
@@ -124,7 +265,7 @@ impl Peer {
     }
 
     async fn wait_for(&self, condition: &str, predicate: impl Fn(&Client3d) -> bool) {
-        let result = tokio::time::timeout(Duration::from_secs(10), async {
+        let result = tokio::time::timeout(self.timeout, async {
             loop {
                 if predicate(&*self.model.lock().await) {
                     return;
@@ -318,7 +459,7 @@ impl Peer {
 }
 
 #[tokio::test]
-async fn industrial_parameterized_tanks_and_assembly_emit_graphics_fixture() {
+async fn parameterized_tanks_and_assembly_survive_restart() {
     assembly_scenario(None).await;
 }
 
@@ -352,13 +493,8 @@ async fn assembly_scenario(native: Option<&std::path::Path>) {
                 }
             }
         }
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(world));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let mut first = Peer::connect(address, cert.clone(), 97).await;
         let mut second = Peer::connect(address, cert, 98).await;
         first.teleport([0.5, 81.0, 13.5]).await;
@@ -515,34 +651,15 @@ async fn assembly_scenario(native: Option<&std::path::Path>) {
             exa_server::assembly::inspect(&manager.lock().await.terrain.equipment, hx, 1)
         );
 
-        let path = match native {
-            Some(dir) => dir.join("source/world.bin"),
-            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/industry-design-quic")
-                .join(uuid::Uuid::new_v4().to_string())
-                .join("world3d.bin"),
-        };
-        let restored = {
-            let world = manager.lock().await;
-            world.save(&path).unwrap();
-            let restored = VoxelWorld::load(&path).unwrap();
-            for (&id, expected) in &world.terrain.equipment {
-                assert_eq!(restored.terrain.equipment[&id], facts(expected));
-            }
-            assert_eq!(restored.industry_ledger(), world.industry_ledger());
-            assert_eq!(
-                exa_server::assembly::inspect(&restored.terrain.equipment, hx, 1).status,
-                AssemblyStatus::Complete
-            );
-            checkpoint::live(native, &path, &world, &restored);
-            restored
-        };
-        if native.is_none() {
-            let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/industry-design-fixture-path.txt");
-            std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
-        }
-        println!("INDUSTRY_DESIGN_FIXTURE={}", path.display());
+        let restored = checkpoint::round_trip(
+            &*manager.lock().await,
+            native,
+            checkpoint::Scenario::Assembly,
+        );
+        assert_eq!(
+            exa_server::assembly::inspect(&restored.terrain.equipment, hx, 1).status,
+            AssemblyStatus::Complete
+        );
 
         // A physical edit invalidates both subscribers; a fresh request diagnoses the missing line.
         first.teleport([-1.5, 81.0, 13.5]).await;
@@ -582,20 +699,11 @@ async fn assembly_scenario(native: Option<&std::path::Path>) {
         assert!(!broken.lines[0].valid);
         drop(first);
         drop(second);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
 
         // Restore into a new authority and read the same specification over a new QUIC session.
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(
-            endpoint,
-            Arc::new(Mutex::new(restored)),
-            async {
-                let _ = stopped.await;
-            },
-        ));
+
+        let (address, cert, server) = loopback::Server::start(Arc::new(Mutex::new(restored)));
         let reopened = Peer::connect(address, cert, 97).await;
         reopened
             .wait(|m| m.terrain.equipment.contains_key(&large.id))
@@ -606,15 +714,14 @@ async fn assembly_scenario(native: Option<&std::path::Path>) {
         );
         assert!(reopened.model.lock().await.assembly_reply.is_none());
         drop(reopened);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("industrial parameterized build and assembly scenario timed out");
 }
 
 #[tokio::test]
-async fn industrial_pipe_routes_are_atomic_and_emit_graphics_fixture() {
+async fn industrial_pipe_routes_are_atomic() {
     pipe_scenario(None).await;
 }
 
@@ -655,13 +762,8 @@ async fn pipe_scenario(native: Option<&std::path::Path>) {
                 world.terrain.set([-13, y, z], STONE);
             }
         }
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(world));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let mut first = Peer::connect(address, cert.clone(), 95).await;
         let mut second = Peer::connect(address, cert, 96).await;
         first.teleport([-22.0, 81.0, 13.5]).await;
@@ -911,36 +1013,11 @@ async fn pipe_scenario(native: Option<&std::path::Path>) {
                     .is_some_and(|r| r.flow_m3_s > 0.0)
             })
             .await;
-        let path = match native {
-            Some(dir) => dir.join("source/world3d.bin"),
-            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/industry-route-quic")
-                .join(uuid::Uuid::new_v4().to_string())
-                .join("world3d.bin"),
-        };
-        {
-            let world = manager.lock().await;
-            world.save(&path).unwrap();
-            let restored = VoxelWorld::load(&path).unwrap();
-            for (&id, d) in &world.terrain.equipment {
-                assert_eq!(restored.terrain.equipment[&id], facts(d));
-            }
-            assert_eq!(restored.industry_ledger(), world.industry_ledger());
-            checkpoint::live(native, &path, &world, &restored);
-        }
-        if native.is_none() {
-            std::fs::write(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../target/industry-route-fixture-path.txt"),
-                path.to_string_lossy().replace('\\', "/"),
-            )
-            .unwrap();
-        }
-        println!("INDUSTRY_ROUTE_FIXTURE={}", path.display());
+        checkpoint::round_trip(&*manager.lock().await, native, checkpoint::Scenario::Single);
+
         drop(first);
         drop(second);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("industrial route scenario timed out");
@@ -991,13 +1068,8 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
                 }
             }
         }
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(world));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let mut first = Peer::connect(address, cert.clone(), 81).await;
         let mut second = Peer::connect(address, cert.clone(), 82).await;
         first.teleport([-3.0, 81.0, 16.5]).await;
@@ -1137,15 +1209,14 @@ async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
         assert_eq!(manager.lock().await.terrain.equipment.len(), 1);
         drop(first);
         drop(second);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("industrial multiplayer scenario timed out");
 }
 
 #[tokio::test]
-async fn industrial_flow_controls_conserve_and_emit_graphics_fixture() {
+async fn industrial_flow_controls_conserve() {
     valve_scenario(None).await;
 }
 
@@ -1173,13 +1244,8 @@ async fn valve_scenario(native: Option<&std::path::Path>) {
                 }
             }
         }
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(world));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let mut first = Peer::connect(address, cert.clone(), 91).await;
         let mut second = Peer::connect(address, cert, 92).await;
         first.teleport([-3.0, 81.0, 19.5]).await;
@@ -1332,29 +1398,8 @@ async fn valve_scenario(native: Option<&std::path::Path>) {
             );
         }
         // A full-world checkpoint captures both endpoints and the work ledger together.
-        let path = match native {
-            Some(dir) => dir.join("source/world.bin"),
-            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/industry-flow-quic")
-                .join(uuid::Uuid::new_v4().to_string())
-                .join("world3d.bin"),
-        };
-        {
-            let world = manager.lock().await;
-            world.save(&path).unwrap();
-            let restored = VoxelWorld::load(&path).unwrap();
-            for (&id, expected) in &world.terrain.equipment {
-                assert_eq!(restored.terrain.equipment[&id], facts(expected));
-            }
-            assert_eq!(restored.industry_ledger(), world.industry_ledger());
-            checkpoint::live(native, &path, &world, &restored);
-        }
-        if native.is_none() {
-            let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/industry-flow-fixture-path.txt");
-            std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
-        }
-        println!("INDUSTRY_FLOW_FIXTURE={}", path.display());
+        checkpoint::round_trip(&*manager.lock().await, native, checkpoint::Scenario::Valve);
+
         first.teleport([-3.0, 81.0, 19.5]).await;
         let tank = first.model.lock().await.terrain.equipment[&left].clone();
         first.point_at(&tank).await;
@@ -1390,15 +1435,14 @@ async fn valve_scenario(native: Option<&std::path::Path>) {
         }
         drop(first);
         drop(second);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("industrial flow scenario timed out");
 }
 
 #[tokio::test]
-async fn industrial_thermal_controls_sync_and_emit_graphics_fixture() {
+async fn industrial_thermal_controls_sync() {
     thermal_scenario(None).await;
 }
 
@@ -1429,13 +1473,8 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
                 }
             }
         }
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(world));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let mut first = Peer::connect(address, cert.clone(), 93).await;
         let mut second = Peer::connect(address, cert, 94).await;
         first.thermal_teleport([0.5, 81.0, 13.5]).await;
@@ -1696,33 +1735,11 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
                 .quality,
             ReadingQuality::NoFlow
         );
-        let path = match native {
-            Some(dir) => dir.join("source/world3d.bin"),
-            None => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/industry-thermal-quic")
-                .join(uuid::Uuid::new_v4().to_string())
-                .join("world3d.bin"),
-        };
-        {
-            let world = manager.lock().await;
-            world.save(&path).unwrap();
-            let restored = VoxelWorld::load(&path).unwrap();
-            for (&id, expected) in &world.terrain.equipment {
-                assert_eq!(restored.terrain.equipment[&id], facts(expected));
-            }
-            assert_eq!(restored.industry_ledger(), world.industry_ledger());
-            checkpoint::live(native, &path, &world, &restored);
-        }
-        if native.is_none() {
-            let pointer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/industry-thermal-fixture-path.txt");
-            std::fs::write(pointer, path.to_string_lossy().replace('\\', "/")).unwrap();
-        }
-        println!("INDUSTRY_THERMAL_FIXTURE={}", path.display());
+        checkpoint::round_trip(&*manager.lock().await, native, checkpoint::Scenario::Single);
+
         drop(first);
         drop(second);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("industrial thermal scenario timed out");

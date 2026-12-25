@@ -3,31 +3,18 @@ use super::*;
 #[test]
 fn native_mode_never_accepts_paths_or_replay_options() {
     let id = "deadc0de".repeat(4);
-    assert!(tag(Mode::Utility, std::slice::from_ref(&id)).is_err());
-    let valid = "0123456789ab4cde8abc0123456789ab".to_owned();
-    assert_eq!(
-        tag(Mode::Utility, std::slice::from_ref(&valid)).unwrap(),
-        valid
-    );
-    assert!(tag(Mode::Utility, &[valid.to_uppercase()]).is_err());
-    let run = format!("{:032x}", 42);
-    assert_eq!(tag(Mode::Station, std::slice::from_ref(&run)).unwrap(), run);
-    assert_eq!(
-        tag(Mode::Operation, std::slice::from_ref(&run)).unwrap(),
-        run
-    );
-    assert!(tag(Mode::Operation, std::slice::from_ref(&valid)).is_err());
-    assert!(tag(Mode::Station, &[valid]).is_err());
-    assert!(tag(Mode::Utility, &[run]).is_err());
-    for mode in [Mode::Demo, Mode::Menu, Mode::World, Mode::Industry] {
+    for mode in [
+        Mode::Demo,
+        Mode::Menu,
+        Mode::World,
+        Mode::Industry,
+        Mode::Horizon,
+    ] {
         assert_eq!(tag(mode, std::slice::from_ref(&id)).unwrap(), id);
         assert!(tag(mode, &[]).is_err());
+        assert_eq!(tag(mode, &[id.to_uppercase()]).is_ok(), mode == Mode::Demo);
+        assert!(tag(mode, &[id.clone(), "--native-menu".into()]).is_err());
     }
-    assert!(tag(Mode::Menu, &[id.to_uppercase()]).is_err());
-    assert!(tag(Mode::World, &[id.to_uppercase()]).is_err());
-    assert!(tag(Mode::Industry, &[id.to_uppercase()]).is_err());
-    assert!(tag(Mode::World, &[id.clone(), "--native-menu".into()]).is_err());
-    assert!(tag(Mode::Demo, &[id.to_uppercase()]).is_ok());
     for invalid in [
         String::new(),
         "a".repeat(31),
@@ -43,9 +30,7 @@ fn native_mode_never_accepts_paths_or_replay_options() {
             Mode::Menu,
             Mode::World,
             Mode::Industry,
-            Mode::Utility,
-            Mode::Station,
-            Mode::Operation,
+            Mode::Horizon,
         ] {
             assert!(tag(mode, std::slice::from_ref(&invalid)).is_err());
             assert!(tag(mode, &[id.clone(), invalid.clone()]).is_err());
@@ -63,40 +48,28 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
         "artifact":{
             "reason":"compiler-artifact", "target":{"name":"exa","kind":["bin"]},
             "features":["default","desktop","window-check"], "profile":{"test":false},
-            "manifest_path":repo.join(r"native-desktop\Cargo.toml"), "executable":exe
+            "manifest_path":repo.join(r"crates\native-desktop\Cargo.toml"), "executable":exe
         },
         "sha256":sha256(bytes)
     });
     check_build(Mode::Demo, &build, repo, &exe, bytes).unwrap();
-    assert!(check_build(Mode::Menu, &build, repo, &exe, bytes).is_err());
-    let menu = b"MZ-focus-left-motion-W-exa-native-menu-v1";
-    let mut both = build.clone();
-    both["sha256"] = json!(sha256(menu));
-    check_build(Mode::Menu, &both, repo, &exe, menu).unwrap();
-    assert!(check_build(Mode::World, &both, repo, &exe, menu).is_err());
-    let world = b"MZ-focus-left-motion-W-exa-native-world-v1";
-    both["sha256"] = json!(sha256(world));
-    check_build(Mode::World, &both, repo, &exe, world).unwrap();
-    assert!(check_build(Mode::Menu, &both, repo, &exe, world).is_err());
-    assert!(check_build(Mode::Industry, &both, repo, &exe, world).is_err());
-    let industry = b"MZ-focus-left-motion-W-exa-native-industry-v1";
-    both["sha256"] = json!(sha256(industry));
-    check_build(Mode::Industry, &both, repo, &exe, industry).unwrap();
-    assert!(check_build(Mode::Utility, &both, repo, &exe, industry).is_err());
-    let utility = b"MZ-focus-left-motion-W-exa-native-utility-v1";
-    let mut only = both.clone();
-    only["sha256"] = json!(sha256(utility));
-    check_build(Mode::Utility, &only, repo, &exe, utility).unwrap();
-    assert!(check_build(Mode::Industry, &only, repo, &exe, utility).is_err());
-    assert!(check_build(Mode::Station, &only, repo, &exe, utility).is_err());
-    let station = b"MZ-focus-left-motion-W-exa-native-station-v1";
-    let mut station_build = only.clone();
-    station_build["sha256"] = json!(sha256(station));
-    check_build(Mode::Station, &station_build, repo, &exe, station).unwrap();
-    assert!(check_build(Mode::Operation, &station_build, repo, &exe, station).is_err());
-    assert!(check_build(Mode::Utility, &station_build, repo, &exe, station).is_err());
-    assert!(check_build(Mode::World, &both, repo, &exe, industry).is_err());
-    assert!(check_build(Mode::Industry, &both, repo, &exe, b"MZ-ordinary").is_err());
+    for (mode, profile) in [
+        (Mode::Menu, menu::PROFILE),
+        (Mode::World, world::PROFILE),
+        (Mode::Industry, industry::PROFILE),
+        (Mode::Horizon, horizon::PROFILE),
+    ] {
+        assert!(check_build(mode, &build, repo, &exe, bytes).is_err());
+        let data = format!("MZ-focus-left-motion-W-{profile}");
+        let mut both = build.clone();
+        both["sha256"] = json!(sha256(data.as_bytes()));
+        check_build(mode, &both, repo, &exe, data.as_bytes()).unwrap();
+        for other in [Mode::Menu, Mode::World, Mode::Horizon, Mode::Industry] {
+            if other != mode {
+                assert!(check_build(other, &both, repo, &exe, data.as_bytes()).is_err());
+            }
+        }
+    }
     assert!(check_build(Mode::Demo, &build, repo, &exe, b"MZ-replaced").is_err());
     let mut ordinary = build.clone();
     ordinary["sha256"] = json!(sha256(b"MZ-ordinary"));
@@ -122,29 +95,16 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
 fn isolated_environment_has_no_inherited_paths_or_game_settings() {
     let dir = Path::new(r"C:\new run");
     let raw = String::from_utf16(&environment(Mode::Demo, dir, "desk").unwrap()).unwrap();
-    let menu = String::from_utf16(&environment(Mode::Menu, dir, "desk").unwrap()).unwrap();
-    assert_ne!(menu, raw);
-    assert_eq!(menu.replace("EXA_R10_NATIVE_MENU=1\0", ""), raw);
-    let world = String::from_utf16(&environment(Mode::World, dir, "desk").unwrap()).unwrap();
-    assert_ne!(world, raw);
-    assert_eq!(world.replace("EXA_R10_NATIVE_WORLD=1\0", ""), raw);
-    let quality = String::from_utf16(&environment(Mode::Quality, dir, "desk").unwrap()).unwrap();
-    assert_ne!(quality, raw);
-    assert_eq!(quality.replace("EXA_R10_NATIVE_QUALITY=1\0", ""), raw);
-    let horizon = String::from_utf16(&environment(Mode::Horizon, dir, "desk").unwrap()).unwrap();
-    assert_ne!(horizon, raw);
-    assert_eq!(horizon.replace("EXA_R10_NATIVE_HORIZON=1\0", ""), raw);
-    let industry = String::from_utf16(&environment(Mode::Industry, dir, "desk").unwrap()).unwrap();
-    assert_ne!(industry, raw);
-    assert_eq!(industry.replace("EXA_R10_NATIVE_INDUSTRY=1\0", ""), raw);
-    let utility = String::from_utf16(&environment(Mode::Utility, dir, "desk").unwrap()).unwrap();
-    assert_ne!(utility, raw);
-    assert_eq!(utility.replace("EXA_R10_NATIVE_UTILITY=1\0", ""), raw);
-    let station = String::from_utf16(&environment(Mode::Station, dir, "desk").unwrap()).unwrap();
-    assert_ne!(station, raw);
-    assert_eq!(station.replace("EXA_R10_NATIVE_STATION=1\0", ""), raw);
-    let op = String::from_utf16(&environment(Mode::Operation, dir, "desk").unwrap()).unwrap();
-    assert_eq!(op.replace("EXA_R10_NATIVE_OPERATION=1\0", ""), raw);
+    for (mode, name) in [
+        (Mode::Menu, "MENU"),
+        (Mode::World, "WORLD"),
+        (Mode::Industry, "INDUSTRY"),
+        (Mode::Horizon, "HORIZON"),
+    ] {
+        let env = String::from_utf16(&environment(mode, dir, "desk").unwrap()).unwrap();
+        assert_ne!(env, raw);
+        assert_eq!(env.replace(&format!("EXA_R10_NATIVE_{name}=1\0"), ""), raw);
+    }
     let vars = raw
         .strip_suffix("\0\0")
         .unwrap()

@@ -106,9 +106,7 @@ mod tests {
 
     #[tokio::test]
     async fn delayed_disk_coalesces_requests_and_preserves_latest_snapshot() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/checkpoint");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("checkpoint");
         let path = dir.path().join("world3d.bin");
         let mut world = VoxelWorld::new(12345).unwrap();
         world.set_save_path(path.clone());

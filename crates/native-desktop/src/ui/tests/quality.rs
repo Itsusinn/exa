@@ -15,7 +15,48 @@ fn startup(root: &Path) -> Startup {
 #[cfg(feature = "window-check")]
 #[test]
 fn window_sequence_dispatches_eight_changes() {
-    use crate::check::quality::{changed, send};
+    use crate::check::menu::input::{stroke, NoPointer};
+    use anyhow::{ensure, Result};
+    fn input(step: usize) -> Option<NamedKey> {
+        use NamedKey::*;
+        Some(match step {
+            0 | 376 | 378 => Escape,
+            1 => ArrowDown,
+            2 => Enter,
+            4 | 5 | 249..=251 | 293 => Tab,
+            44 | 85 | 126 | 167 | 208 | 252 | 294 => ArrowRight,
+            335 => ArrowLeft,
+            _ => return None,
+        })
+    }
+
+    fn changed(step: usize) -> bool {
+        step.checked_sub(1)
+            .and_then(input)
+            .is_some_and(|k| matches!(k, NamedKey::ArrowRight | NamedKey::ArrowLeft))
+    }
+
+    fn send(c: &mut Controls, step: usize) -> Result<()> {
+        if step == 0 {
+            for edge in [Edge::Press, Edge::Release] {
+                c.send(
+                    Event::Key {
+                        logical: Key::Escape,
+                        physical: Key::Escape,
+                        edge,
+                        modifiers: Default::default(),
+                    },
+                    false,
+                    &NoPointer,
+                );
+            }
+            ensure!(c.ui.menu.panel() == Panel::Pause);
+        } else if let Some(key) = input(step) {
+            stroke(c, Logical::Named(key), None, ModifiersState::empty());
+        }
+        Ok(())
+    }
+
     let root = Driver::root();
     let s = startup(&root);
     fs::write(&s.paths.settings, LEGACY).unwrap();

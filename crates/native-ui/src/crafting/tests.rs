@@ -7,12 +7,7 @@ use exa_native_client::{
     settings::{Settings, Startup},
 };
 use exa_protocol::{CraftResult, CraftStatus, CraftView, Progression, Skill};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::path::PathBuf;
 
 mod online;
 
@@ -79,24 +74,7 @@ struct Driver {
 }
 
 fn directory() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::var_os("EXA_HOST_TEST_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        PathBuf::from,
-    );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = root.join(format!(
-        "m6d-{stamp}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&root).unwrap();
-    fs::create_dir(&dir).unwrap();
-    eprintln!("crafting panel test {dir:?}");
-    dir
+    crate::host_dir::create("m6d", false)
 }
 
 fn tap(game: &mut Controller, key: Key, shift: bool) -> Intent<'static> {

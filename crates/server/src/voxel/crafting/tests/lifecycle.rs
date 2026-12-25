@@ -1,9 +1,7 @@
 use super::*;
 
 fn save_dir() -> tempfile::TempDir {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r5-d2a-validation/worlds");
-    std::fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r5-d2a-validation/worlds")
 }
 
 fn reopen(path: &Path) -> (VoxelWorld, Receiver) {

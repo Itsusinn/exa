@@ -7,10 +7,7 @@ fn last(w: &VoxelWorld, id: u32) -> &str {
 #[test]
 fn spawn_keeps_driver_at_seat_and_checkpoint_parkable() {
     let (mut w, _peer) = world();
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c3b3a-validation/worlds");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c3b3a-validation/worlds");
     let path = dir.path().join("world.bin");
     w.set_save_path(path.clone());
     board(&mut w, true);

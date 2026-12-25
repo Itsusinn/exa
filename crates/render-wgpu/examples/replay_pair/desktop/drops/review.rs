@@ -248,17 +248,12 @@ fn stream(rows: &[Value], total: u64, owner: bool) -> Result<Value> {
     Ok(json!({"shots":shots,"readbacks":photos,"transitions":transitions,"frames":rows.len()}))
 }
 
-pub(super) fn window_log(
-    out: &Path,
-    r: &Value,
-    role: &str,
-    scenario: Scenario,
-) -> Result<(Vec<Value>, String)> {
+pub(super) fn window_log(out: &Path, r: &Value, role: &str) -> Result<(Vec<Value>, String)> {
     let pid = number(r, "pid")?;
     ensure!(pid > 0 && pid <= u32::MAX as u64);
     fields(
         r,
-        &json!({"window_pid":pid,"role":role,"profile":scenario.profile(),"exit":0,"window_exit":0,"passed":true,"timeout":false}),
+        &json!({"window_pid":pid,"role":role,"profile":PROFILE,"exit":0,"window_exit":0,"passed":true,"timeout":false}),
     )?;
     let data = read(&out.join("events.jsonl"), 64 << 20)?;
     ensure!(data.ends_with(b"\n"));
@@ -294,7 +289,7 @@ pub(super) fn window_log(
     fields(
         end,
         &json!({"passed":true,"desktop":r["desktop"],"presented":frames.len(),"controller":"Exited",
-        "system_input":false,"scanout_verified":false,"profile":scenario.profile(),"owner":role=="alice"}),
+        "system_input":false,"scanout_verified":false,"profile":PROFILE,"owner":role=="alice"}),
     )?;
     ensure!(number(end, "elapsed_ms")? <= us / 1000);
     let result = read(&out.join("result.json"), 8192)?;
@@ -306,7 +301,7 @@ fn inspect(run: &Path, r: &Value, total: u64, role: &str) -> Result<Value> {
     let out = run.join(role).join("out");
     let _pins = pin(&out)?;
     let owner = role == "alice";
-    let (rows, events) = window_log(&out, r, role, Scenario::Drops)?;
+    let (rows, events) = window_log(&out, r, role)?;
     let [_, _, frames @ .., end] = rows.as_slice() else {
         bail!("Missing session")
     };
@@ -344,7 +339,7 @@ fn inspect(run: &Path, r: &Value, total: u64, role: &str) -> Result<Value> {
         shot["png"] = json!(sha256(&bytes));
     }
     ensure!(read(&out.join("offline"), 0)?.is_empty());
-    utility::fixture::exact(&out, files)?;
+    storage::fixture::exact(&out, files)?;
     info["events"] = json!(events);
     Ok(info)
 }
@@ -419,12 +414,8 @@ fn guard_requires_an_independent_count_and_visible_wall() -> Result<()> {
 #[test]
 #[ignore = "Read one completed pair under target without rewriting either result"]
 fn review_captured_drops() -> Result<()> {
-    captured(Scenario::Drops, env::var("EXA_R10_DROPS_ID")?)
-}
-
-#[cfg(test)]
-pub(super) fn captured(scenario: Scenario, id: String) -> Result<()> {
-    utility::validate_id(&id)?;
+    let id = env::var("EXA_R10_DROPS_ID")?;
+    storage::validate_id(&id)?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -433,14 +424,14 @@ pub(super) fn captured(scenario: Scenario, id: String) -> Result<()> {
     let run = repo.join("target").join(format!("r10-native-{id}"));
     let _pins = pin(&run)?;
     let r = records::parse(std::str::from_utf8(&read(
-        &run.join(format!("{}.json", scenario.mode())),
+        &run.join("native-drops.json"),
         1 << 20,
     )?)?)?;
-    fields(&r, &json!({"profile":scenario.profile(),"run":id}))?;
+    fields(&r, &json!({"profile":PROFILE,"run":id}))?;
     let src = String::from_utf8(read(&run.join("source"), 19)?)?;
     ensure!(r["source"] == src);
-    let (_, world) = paths(&[id, src], &repo.join("target"), scenario)?;
-    ensure!(r["after"] == server::stopped(&world, &run, &r["before"], scenario)?);
+    let (_, world) = paths(&[id, src], &repo.join("target"))?;
+    ensure!(r["after"] == server::stopped(&world, &run, &r["before"])?);
     for role in ROLES {
         let _dir = directory(&run.join(role))?;
         ensure!(
@@ -451,7 +442,7 @@ pub(super) fn captured(scenario: Scenario, id: String) -> Result<()> {
                 )?)?)?
         );
     }
-    let rebuilt = scenario.audit(&run, &r)?;
+    let rebuilt = audit(&run, &r)?;
     if r["passed"] == true {
         ensure!(rebuilt == r["audit"]);
     } else {

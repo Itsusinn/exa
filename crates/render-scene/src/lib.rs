@@ -8,7 +8,6 @@ use ring::digest;
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::Path};
 
-pub const LEGACY_VERSION: u32 = 1;
 pub const VERSION: u32 = 2;
 pub const LIMIT: usize = 32;
 pub const MAX_BYTES: usize = 1536 << 20;

@@ -2,16 +2,14 @@ use super::*;
 use crate::voxel::{terrain, Save, VoxelWorld};
 use exa_protocol::*;
 use exa_simulation::{container_reachable, grid::Grid, overlaps_grid, step_in_grid};
-use std::{collections::VecDeque, fs, path::Path, time::Instant};
+use std::{collections::VecDeque, fs, time::Instant};
 
 const REGION: [i32; 2] = [-2, -1];
 const SEED: u64 = 12345;
 const TOOL: [i32; 3] = [-256, 29, -77];
 
 fn dir() -> tempfile::TempDir {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r3d");
-    fs::create_dir_all(&path).unwrap();
-    tempfile::tempdir_in(path).unwrap()
+    crate::test_dir("r3d")
 }
 fn columns(w: &VoxelWorld) -> Vec<Column> {
     let site = w.towns.planner.candidate(REGION).unwrap();

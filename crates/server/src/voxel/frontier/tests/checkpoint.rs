@@ -7,10 +7,7 @@ const TOOL: [u8; 16] = [56; 16];
 const PARK: [f32; 3] = [37., 7., 30.];
 
 fn directory() -> tempfile::TempDir {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c1c2c-validation/worlds");
-    fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r7-c1c2c-validation/worlds")
 }
 
 fn knife() -> InventoryEntry {

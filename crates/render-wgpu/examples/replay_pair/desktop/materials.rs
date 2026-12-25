@@ -28,16 +28,10 @@ const WORLD: &[&str] = &[
 fn route(mode: Mode) -> (&'static str, &'static str, &'static [&'static str]) {
     match mode {
         Mode::Demo => ("native-window", "exa-desktop-demo-v1", DEMO),
-        Mode::Quality => ("native-quality", quality::PROFILE, &quality::SHOTS),
         Mode::Menu => ("native-menu", menu::PROFILE, MENU),
         Mode::World => ("native-world", world::PROFILE, WORLD),
         Mode::Horizon => ("native-horizon", horizon::PROFILE, &horizon::SHOTS),
-        Mode::Aid => ("native-aid", aid::PROFILE, &aid::SHOTS),
-        Mode::Life => ("native-life", life::PROFILE, &life::SHOTS),
         Mode::Industry => ("native-industry", industry::PROFILE, &industry::SHOTS),
-        Mode::Utility => ("native-utility", utility::PROFILE, &utility::SHOTS),
-        Mode::Station => ("native-station", station::PROFILE, &station::SHOTS),
-        Mode::Operation => ("native-operation", operation::PROFILE, &operation::SHOTS),
     }
 }
 
@@ -56,14 +50,10 @@ struct Frame {
 fn frames(mode: Mode, audit: &Value, stdout: &str) -> Result<()> {
     let expected = match mode {
         Mode::Demo => DEMO,
-        Mode::Quality => bail!("review the quality run independently"),
         Mode::Menu => &[],
         Mode::World => WORLD,
         Mode::Horizon => bail!("review the horizon independently"),
-        Mode::Life | Mode::Aid => bail!("review survival independently"),
         Mode::Industry => bail!("review the industrial sandbox independently"),
-        Mode::Utility => bail!("review survival utilities independently"),
-        Mode::Station | Mode::Operation => bail!("station runs require a separate review"),
     };
     let mut seen = 0;
     let mut last = 0;
@@ -169,13 +159,9 @@ fn review_captured_materials() -> Result<()> {
         match mode {
             Mode::Demo => audit::verify(&dir, &mut report),
             Mode::Menu => menu::verify(&dir, &mut report),
-            Mode::Quality => bail!("review the quality run independently"),
             Mode::World => world::verify(&dir, &mut report),
             Mode::Horizon => bail!("review the horizon independently"),
-            Mode::Life | Mode::Aid => bail!("review survival independently"),
             Mode::Industry => bail!("review the industrial sandbox independently"),
-            Mode::Utility => bail!("review survival utilities independently"),
-            Mode::Station | Mode::Operation => bail!("station runs require a separate review"),
         }
         .with_context(|| format!("review {name}"))?;
         let stdout = world::read(&dir.join("stdout.log"), 16 << 20)?;

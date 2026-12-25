@@ -182,9 +182,7 @@ fn reconnect_while_dead_cannot_reopen_private_panels_or_replay_controls() {
 
 #[test]
 fn isolated_v29_restores_scores_bag_and_claim_but_no_private_session() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c6b1-validation/worlds");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c6b1-validation/worlds");
     let path = dir.path().join("world3d.bin");
     let (mut w, _peer) = room(2);
     supply(&mut w);

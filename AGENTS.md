@@ -155,6 +155,12 @@
 - 测试应验证行为和边界；随机战斗等逻辑使用可控输入，避免概率性断言。
 - 仅修改文档时无需运行全量构建；检查 Markdown、链接、差异及 `git diff --check`。提交前检查暂存范围与 `git diff --cached --check`；交付时准确说明完成范围、验证结果和限制。
 
+### 测试分工
+
+- 按[当前回归分工](docs/r10/test-matrix.md#当前回归分工)在规则所属层枚举边界。双端、重开或窗口用例应指出只有跨层才能检测的故障。工业双端测试统一用 `cargo test --locked --jobs 2 -p exa-client --test industry`。会话、存档和测试夹具共享代码放在测试目录，避免扩大生产依赖。
+- Linux 构建与验证可用 `nix develop --command bash -lc 'just check && just test && just scripts-test && just test-multiplayer'`，包含 pkg-config 和 ALSA。桌面专项用 `cargo test --locked --jobs 2 -p exa-desktop --features window-check`，默认只跑无需窗口的用例。
+- 实窗只保留漫游输入、菜单、生存 UI 回环、工业、双窗口拾取和远景。真实 Vulkan、隔离双窗口和长时负载按场景单独启动。不要对全仓库批量使用 `--ignored`，需要分阶段运行的夹具必须按文档使用全新编号和隔离路径。
+
 ### 常用验证入口与形式化验证
 
 - **原生与跨平台检查**：串行执行 `just check`、`just test` 和 `just scripts-test`。Linux 另有 X11 窗口联机与 Vulkan 回读记录，Windows GNU 交叉包只用于静态复核。详见 [R7 行为验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)和[独立包验收](docs/r10/native-package.md)。旧档测试只用隔离副本。

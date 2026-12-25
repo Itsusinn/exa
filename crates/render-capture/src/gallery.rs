@@ -1,4 +1,4 @@
-//! R6 industrial display fixture. Local metres, Y up, clockwise triangle fronts.
+//! Industrial display fixture. Local metres, Y up, clockwise triangle fronts.
 //! Load through Dataset::load_gallery before submitting to either renderer.
 use crate::{dataset::bounded, Dataset};
 use anyhow::{ensure, Context, Result};
@@ -53,7 +53,7 @@ pub struct Instance {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mesh {
-    /// R6 presentation kind, not a protocol ordinal.
+    /// Gallery presentation kind, not a protocol ordinal.
     pub kind: u8,
     pub surfaces: Vec<Surface>,
 }
@@ -198,7 +198,7 @@ impl Surface {
                 && self.references().is_multiple_of(3),
             "invalid attribute or triangle count"
         );
-        // Match the 1 mm tolerance of tests/industry_models.gd for R6 fittings.
+        // Allow a 1 mm tolerance for industrial fittings.
         let size = device.size();
         ensure!(
             self.positions
@@ -219,7 +219,7 @@ impl Surface {
             let [x, y, z] = std::array::from_fn(|i| b[i] - a[i]);
             let [u, v, w] = std::array::from_fn(|i| c[i] - a[i]);
             let cross = [y * w - z * v, z * u - x * w, x * v - y * u];
-            // Godot's clockwise front has a negative dot with the outward normals.
+            // Clockwise fronts have a negative dot with the outward normals.
             let mut dot = 0.;
             for i in triangle {
                 dot += (0..3).map(|k| cross[k] * self.normals[i][k]).sum::<f32>();

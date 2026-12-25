@@ -225,9 +225,7 @@ fn road_bridge_trip() {
 }
 
 fn directory() -> tempfile::TempDir {
-    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r3e");
-    std::fs::create_dir_all(&base).unwrap();
-    tempfile::tempdir_in(base).unwrap()
+    crate::test_dir("r3e")
 }
 
 // Both fixture seeds have no guide road under either rule. Switch the

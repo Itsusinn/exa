@@ -9,7 +9,7 @@ use crate::{
 use exa_protocol::{Equipment, GameMode, UtilityAction};
 use exa_simulation::EYE_HEIGHT;
 use std::{
-    fs, thread,
+    thread,
     time::{Duration, Instant},
 };
 

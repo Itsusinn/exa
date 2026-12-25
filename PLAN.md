@@ -91,7 +91,7 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 **P2-2 补给规则**　[gameplay.toml](crates/server/assets/gameplay.toml) 在编译时嵌入，修改后须重新构建并重启服务端，单人模式须重建桌面程序。新建和读档共用[一次性解析与校验](crates/server/src/voxel/gameplay.rs)，物品引用沿用[物品表](crates/catalog/items/README.md)的稳定 ID。初代和继任物资分别指定背包槽位与数量，槽位 0 留给唯一工具。出生区落地物、领取半径与补给、采集产出与个人和区域冷却、沙盒工业套件均由权威服执行。旧角色保留原背包，世界 v29 保存历史领取和采集时刻，剩余时间按当前规则计算，协议 37 不变。
 
-在仓库根目录运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::gameplay:: voxel::needs:: kit_capacity_and_obstructed_placement` 检查非法定义、替换规则后的发放和提示、冷却边界、容量不足、重开及继任。双客户端热控回归使用 `cargo +stable test --locked -p exa-client --test industry --jobs 2 industrial_thermal_controls_sync_and_emit_graphics_fixture -- --exact`。
+在仓库根目录运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::gameplay:: voxel::needs:: kit_capacity_and_obstructed_placement` 检查非法定义、替换规则后的发放和提示、冷却边界、容量不足、重开及继任。双客户端热控回归使用 `cargo +stable test --locked -p exa-client --test industry --jobs 2 industrial_thermal_controls_sync -- --exact`。
 
 ### 工业与写实化路线
 

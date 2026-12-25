@@ -158,9 +158,7 @@ fn reopen(w: VoxelWorld, path: &Path) -> VoxelWorld {
 
 #[test]
 fn real_town_v29_reload_during_greeting_then_wait_and_settle_sleeping_claim() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c4p2-validation/worlds");
-    fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c4p2-validation/worlds");
     let path = dir.path().join("world3d.bin");
     let mut w = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
     let mut peer = [login(&mut w, 1)];

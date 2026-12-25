@@ -38,9 +38,6 @@ impl Layout {
         let mut labels = BTreeMap::new();
         let mut meter_id = None;
         let mut plus = 0;
-        let life = crate::check::life_layout();
-        let aid = std::env::var_os("EXA_R10_NATIVE_AID").is_some();
-        let rescue = std::env::var_os("EXA_R10_NATIVE_RESCUE").is_some();
         let scale = out.full.pixels_per_point;
         let survey =
             panel == Panel::Journal && std::env::var_os("EXA_R10_NATIVE_HORIZON").is_some();
@@ -61,50 +58,7 @@ impl Layout {
                     meter_id = id.parse().ok();
                 }
             }
-            if life && (t.galley.elided || !clipped.clip_rect.contains_rect(rect)) {
-                continue;
-            }
             let tag = match text {
-                "单人游戏" if life => "single",
-                "返回主菜单" if life => "home",
-                "退出游戏" if life => "quit",
-                "发送" if life => "send",
-                "生存世界" if life => "survival",
-                "创建下一代角色" if life => "successor",
-                "/unsent" if life => "draft",
-                "/spawn" if aid => "spawn",
-                "身体状况" if aid => "body",
-                "包扎左腿  Enter" if aid => "treat",
-                "取消包扎  Enter" if aid => "cancel",
-                "开始短休" if aid => "rest",
-                "结束短休" if aid => "finish",
-                _ if aid && text.starts_with("左腿    损伤 16 / 100\n流血 1 级") => "cut",
-                _ if aid && text.starts_with("左腿    损伤 16 / 100\n已包扎") => "wrapped",
-                _ if aid && text.starts_with("左腿    损伤 12 / 100\n已包扎") => "healed",
-                _ if aid && text.starts_with("绷带 ×2    优先使用随身第 9 格") => "two",
-                _ if aid && text.starts_with("绷带 ×1    优先使用随身第 9 格") => "one",
-                _ if aid && text.starts_with("正在包扎左腿") => "progress",
-                _ if aid && text.starts_with("行动 #2  已取消包扎") => "cancelled",
-                _ if aid && text.starts_with("行动 #3  移动打断包扎") => "interrupted",
-                _ if aid && text.starts_with("行动 #4  已止血") => "treated",
-                _ if aid && text.starts_with("行动 #6  已结束短休") => "rested",
-                "第 1 代结束 · 失温" if rescue => "cold",
-                _ if rescue && text.contains("背包已满") => "full",
-                _ if rescue
-                    && text.starts_with("G 拾取遗物包")
-                    && !text.starts_with("G 拾取遗物包 · 4 格") =>
-                {
-                    continue
-                }
-                "第 1 代结束 · 战斗" if life => "combat",
-                "第 1 代结束 · 失血" if life => "blood_loss",
-                _ if life && text.starts_with("第 ") && text.contains("    X ") => "location",
-                _ if life && text.contains("遗物包对所有人开放") => "public",
-                _ if life && text.contains("流血") => "bleeding",
-                _ if life && text.contains("第 2 代") => "second",
-                _ if life && text.starts_with("G 拾取遗物包") => "relic",
-                _ if life && text.starts_with("左键开始控制视角") => "free",
-                _ if life && !text.is_ascii() => continue,
                 "/fly on" if survey => "/fly on",
                 "/tp -191.5 53 0.5" if survey => "/tp -191.5 53 0.5",
                 "/tp 192.5 88 16.5" if survey => "/tp 192.5 88 16.5",
@@ -186,7 +140,7 @@ impl Layout {
     }
 
     pub fn pixel(&self, target: &str) -> Result<[f32; 2]> {
-        if target == "视角" || (target == "view" && crate::check::life_layout()) {
+        if target == "视角" {
             ensure!(self.panel == Panel::None && !self.consumes && self.has("free"));
             return Ok([640., 400.]);
         }
@@ -215,21 +169,6 @@ pub(crate) struct Drawing {
     pub meter: Option<[f32; 3]>,
 }
 
-fn within_limit(devices: usize, rows: usize, utility: bool) -> bool {
-    if utility {
-        devices <= 4 && rows <= 24
-    } else {
-        devices <= 2 && rows <= 8
-    }
-}
-
-#[test]
-fn utility_limits_never_apply_to_industry() {
-    assert!(within_limit(2, 8, false) && within_limit(4, 24, true));
-    assert!(!within_limit(3, 8, false) && !within_limit(2, 9, false));
-    assert!(!within_limit(5, 0, true) && !within_limit(4, 25, true));
-}
-
 impl Drawing {
     pub fn read(
         renderer: &Renderer,
@@ -237,30 +176,11 @@ impl Drawing {
         mesh: &Mesh,
         glyphs: usize,
     ) -> Result<Self> {
-        Self::measure(renderer, work, mesh, glyphs, false)
-    }
-
-    pub fn read_utility(
-        renderer: &Renderer,
-        work: Option<&(EquipmentUploads, EquipmentDraws)>,
-        mesh: &Mesh,
-        glyphs: usize,
-    ) -> Result<Self> {
-        Self::measure(renderer, work, mesh, glyphs, true)
-    }
-
-    fn measure(
-        renderer: &Renderer,
-        work: Option<&(EquipmentUploads, EquipmentDraws)>,
-        mesh: &Mesh,
-        glyphs: usize,
-        utility: bool,
-    ) -> Result<Self> {
         let Some((uploads, draws)) = work else {
             ensure!(glyphs == 0 && mesh.labels() == 0);
             return Ok(Self::default());
         };
-        ensure!(within_limit(uploads.devices, 0, utility) && mesh.indices().len() == glyphs * 6);
+        ensure!(uploads.devices <= 2 && mesh.indices().len() == glyphs * 6);
         let mut result = Self {
             devices: uploads.devices,
             solid: draws.solid_parts,
@@ -272,10 +192,7 @@ impl Drawing {
         };
         for (id, origin, rows) in renderer.equipment_labels() {
             for row in rows {
-                ensure!(
-                    within_limit(uploads.devices, result.rows.len() + 1, utility)
-                        && row.text.len() <= 96
-                );
+                ensure!(result.rows.len() < 8 && row.text.len() <= 96);
                 let role = format!("{:?}", row.role);
                 if role == "Quantity" {
                     result.meter = Some((origin + row.offset).to_array());

@@ -33,9 +33,7 @@ fn totals(world: &VoxelWorld) -> (f64, f64) {
 #[ignore = "Audit both routes, shared rack, tank inventory and pump work after shutdown"]
 fn stopped() {
     let root = directory();
-    let _locks = circuit::stopped(&root);
-    let before = VoxelWorld::load(&root.join("source/world3d.bin")).unwrap();
-    let after = VoxelWorld::load(&root.join("live/world3d.bin")).unwrap();
+    let (_locks, before, after) = checkpoint::stopped(&root, false);
     let a = &before.terrain.equipment;
     let b = &after.terrain.equipment;
     let old = |origin| {

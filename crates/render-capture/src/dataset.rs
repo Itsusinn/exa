@@ -2,8 +2,7 @@ use super::*;
 use anyhow::Context;
 use exa_client::distant::{Mesher, ReadyMesh};
 use exa_render_replay::{
-    Checkpoint, Event, Recording, Replay, Snapshot, Source, R6_COMMIT, R6_HZ, R6_PROTOCOL, R6_VIEW,
-    V2_PROTOCOL, V3_PROTOCOL,
+    Checkpoint, Event, Recording, Replay, Snapshot, Source, CAPTURE_HZ, CAPTURE_VIEW, V3_PROTOCOL,
 };
 use ring::digest;
 use std::{collections::BTreeSet, fs::File, io::Read, path::Path, sync::OnceLock};
@@ -49,8 +48,8 @@ impl Index {
     pub fn new(address: String, world_created_ms: u64) -> Result<Self> {
         Ok(Self {
             version: 3,
-            producer: Some(Producer::current()?),
-            seed: R6_SEED,
+            producer: Producer::current()?,
+            seed: CAPTURE_SEED,
             address,
             world_created_ms,
             samples: Vec::new(),
@@ -110,24 +109,19 @@ impl Dataset {
         );
         let index: Index = serde_json::from_slice(&metadata)?;
         ensure!(
-            index.seed == R6_SEED && (1..=MAX_SAMPLES).contains(&index.samples.len()),
+            index.seed == CAPTURE_SEED && (1..=MAX_SAMPLES).contains(&index.samples.len()),
             "unsupported capture"
         );
         if let Some(expected) = writer {
             ensure!(
-                index.version == 3 && index.producer.as_ref() == Some(&expected),
+                index.version == 3 && index.producer == expected,
                 "wrong collector identity"
             );
         }
-        let (protocol, commit, collector_sha256) = match (index.version, &index.producer) {
-            (1, None) => (R6_PROTOCOL, Some(R6_COMMIT.into()), None),
-            (version, Some(p))
-                if matches!((version, p.protocol), (2, V2_PROTOCOL) | (3, V3_PROTOCOL)) =>
-            {
-                (p.protocol, None, Some(p.collector_sha256.clone()))
-            }
-            _ => anyhow::bail!("unsupported capture index or producer"),
-        };
+        ensure!(
+            index.version == 3 && index.producer.protocol == V3_PROTOCOL,
+            "unsupported capture index or producer"
+        );
         let mut digest = digest::Context::new(&digest::SHA256);
         digest.update(&metadata);
         digest.update(&messages);
@@ -135,23 +129,17 @@ impl Dataset {
         let first = &index.samples[0];
         let mut recording = Recording {
             version: index.version,
-            commit,
-            collector_sha256,
-            protocol,
-            hz: R6_HZ,
-            view: R6_VIEW,
+            collector_sha256: index.producer.collector_sha256.clone(),
+            protocol: index.producer.protocol,
+            hz: CAPTURE_HZ,
+            view: CAPTURE_VIEW,
             snapshot: Snapshot {
                 source: Source::Capture,
                 id: format!("sha256-{id}"),
                 mode: GameMode::Sandbox,
                 seed: index.seed,
-                // Legacy tracks used the server calendar at sample time for both.
-                sim_tick: first.state.frame.map_or(first.authority_tick, |f| f.tick),
-                clock_tick: if index.version == 3 {
-                    first.state.clock_sync
-                } else {
-                    first.authority_tick
-                },
+                sim_tick: first.state.frame.context("missing first frame")?.tick,
+                clock_tick: first.state.clock_sync,
                 center: first.state.center,
             },
             camera: Vec::new(),
@@ -161,9 +149,8 @@ impl Dataset {
         let mut previous = first;
         for (i, s) in index.samples.iter().enumerate() {
             let tick = i as u32;
-            match (index.version, s.state.frame) {
-                (1 | 2, None) => {}
-                (3, Some(frame)) if frame.tick > 0 && frame.tick >= s.state.clock_sync => {}
+            match s.state.frame {
+                Some(frame) if frame.tick > 0 && frame.tick >= s.state.clock_sync => {}
                 _ => anyhow::bail!("bad sample frame at {tick}"),
             }
             ensure!(
@@ -246,12 +233,6 @@ pub struct Scene<'a> {
     rx: Receiver,
 }
 impl Scene<'_> {
-    /// Exact v1 login table for the current session. v2 and v3 use the
-    /// production registry on Client3d, which requires vehicle definitions.
-    pub fn r6_items(&self) -> Option<&[exa_protocol::ItemDefinition]> {
-        self.rx.r6_items.as_deref()
-    }
-
     pub fn model(&self) -> &Client3d {
         &self.rx.model
     }

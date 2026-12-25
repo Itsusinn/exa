@@ -1,33 +1,8 @@
 use super::*;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-fn plain(path: &Path) -> fs::Metadata {
-    let m = fs::symlink_metadata(path).unwrap();
-    assert!(!m.is_symlink());
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        assert_eq!(
-            m.file_attributes() & 0x400,
-            0,
-            "reparse point rejected at {path:?}"
-        );
-    }
-    m
-}
-
-fn check_tree(dir: &Path) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let p = entry.unwrap().path();
-        let m = plain(&p);
-        if m.is_dir() {
-            check_tree(&p);
-        } else {
-            assert!(m.is_file());
-        }
-    }
-}
-
+#[path = "../../../../../../../tests/support/utility_fixture.rs"]
+mod shared;
 pub(super) struct Fixture {
     dir: PathBuf,
     startup: Startup,
@@ -35,45 +10,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn claim() -> Self {
-        let id = std::env::var("EXA_UTILITY_FIXTURE").unwrap();
-        assert_eq!(id.len(), 36);
-        for (i, b) in id.bytes().enumerate() {
-            assert!(match i {
-                8 | 13 | 18 | 23 => b == b'-',
-                14 => b == b'4',
-                19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
-                _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-            });
-        }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let target = root.join("target");
-        let mut dir = target.clone();
-        assert!(plain(&dir).is_dir());
-        for name in ["r6-d2-validation", "quic", &id] {
-            dir.push(name);
-            assert!(plain(&dir).is_dir());
-        }
-        check_tree(&dir);
-        assert_eq!(
-            fs::read(dir.join("utility-bridge.txt")).unwrap(),
-            id.as_bytes()
-        );
-        for name in ["world.bin", "alice.uuid"] {
-            let m = plain(&dir.join(name));
-            assert!(m.is_file() && m.len() > 0);
-        }
-        assert!(!dir.join("world.bin.lock").try_exists().unwrap());
-        let user = target.join(format!("m8i1-host-{id}"));
-        assert_eq!(
-            PathBuf::from(std::env::var_os("EXA_HOST_TEST_DIR").unwrap()),
-            user
-        );
-        fs::create_dir(&user).unwrap();
-        fs::File::create_new(dir.join("started")).unwrap();
+        let (dir, user) = shared::claim("m8i1");
         let mut startup = Startup::resolve(
             ["--singleplayer", "--survival", "--name", "Alice"],
             &user,
@@ -82,7 +19,7 @@ impl Fixture {
         )
         .unwrap();
         startup.paths.save_override = Some(dir.join("world.bin"));
-        eprintln!("fixture {id}");
+
         Self { dir, startup }
     }
 
@@ -119,11 +56,7 @@ impl Fixture {
         let f = g.frame();
         assert!(!f.local_error && !f.connected && !f.local_running);
         assert_eq!(g.utility_status(), &UtilityStatus::Idle);
-        let lock = fs::OpenOptions::new()
-            .write(true)
-            .open(self.dir.join("world.bin.lock"))
-            .unwrap();
-        lock.try_lock().unwrap();
+        shared::released(&self.dir);
         eprintln!("clean exit and world lock released");
     }
 }

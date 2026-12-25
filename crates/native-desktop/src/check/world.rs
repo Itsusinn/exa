@@ -116,14 +116,7 @@ impl Driver {
 
 impl Check {
     pub fn is_world(&self) -> bool {
-        self.world.is_some()
-            || self.life.is_some()
-            || self.rescue.is_some()
-            || self.horizon.is_some()
-            || self.industry.is_some()
-            || self.utility.is_some()
-            || self.station.is_some()
-            || self.operation.is_some()
+        self.world.is_some() || self.horizon.is_some() || self.industry.is_some()
     }
 
     pub fn world_report(&mut self, c: &Controls, report: &mut Value) -> Result<()> {
@@ -135,23 +128,11 @@ impl Check {
 
     /// After failure keep ticking until shutdown. Record only stage and cleanup without raw errors or identities.
     pub fn world_failed(&mut self, c: &Controls, count: u64) {
-        if self.life.is_some() {
-            return self.life_failed(c, count);
-        }
         if self.horizon.is_some() {
             return self.horizon_failed(c, count);
         }
         if self.industry.is_some() {
             return self.industry_failed(c, count);
-        }
-        if self.utility.is_some() {
-            return self.utility_failed(c, count);
-        }
-        if self.station.is_some() {
-            return self.station_failed(c, count);
-        }
-        if self.operation.is_some() {
-            return self.operation_failed(c, count);
         }
         let Some(driver) = &self.world else { return };
         if driver.guard.verify(true).is_err() {
@@ -176,26 +157,11 @@ impl Check {
         ui: Overlay,
         count: u64,
     ) -> Result<bool> {
-        if self.rescue.is_some() {
-            return self.rescue_presented(window, c, frame, ui, count);
-        }
-        if self.life.is_some() {
-            return self.life_presented(window, c, frame, ui, count);
-        }
         if self.horizon.is_some() {
             return self.horizon_presented(window, c, frame, ui, count);
         }
         if self.industry.is_some() {
             return self.industry_presented(window, c, frame, ui, count);
-        }
-        if self.utility.is_some() {
-            return self.utility_presented(window, c, frame, ui, count);
-        }
-        if self.station.is_some() {
-            return self.station_presented(window, c, frame, ui, count);
-        }
-        if self.operation.is_some() {
-            return self.operation_presented(window, c, frame, ui, count);
         }
         let driver = self.world.as_mut().context("Missing world driver")?;
         let stage = driver.route.stage;

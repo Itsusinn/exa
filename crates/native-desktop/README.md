@@ -99,7 +99,7 @@ V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面�
 
 在岸边按 Tab 打开背包，按 C 进入制作页。先做三批木板和一把石锤，切到「拆解」选择背包第 5 格的工具箱。每笔都要先准备再开始，保持静止到结算。做齐双罐、管阀、水泵、电缆、发电机和两台水机后，按 Tab 收起，左键进入视角控制。选快捷栏，瞄准地面，核对「右键建造」和接线提示。取水机应显示岸边水源，净水器应显示使用罐内原水。电缆只说明近区连接，发电机尚未装料。
 
-[单人建站回归](src/ui/world/tests/station.rs)用生产布局和虚拟键鼠执行[制作和走位顺序](src/ui/world/tests/station/plan.rs)，不创建图形窗口。普通测试只检查合成账本、编号、归档索引和提示裁剪。以下两条忽略项仅在获准独占本机回环后从仓库根目录串行运行。
+[单人建站回归](src/ui/world/tests/station.rs)用生产布局和虚拟键鼠执行[制作和走位顺序](src/ui/world/tests/station/plan.rs)，不创建图形窗口。普通测试只检查合成账本、编号、归档索引和提示裁剪。以下两条是 CPU 布局与隔离单人服回环，不创建窗口。仅在独占本机回环时从仓库根目录串行运行。
 
 1. 将 `EXA_UTILITY_RUN` 设为全新正十进制整数，无前导零。执行第一条，确认恰好一项通过。保留本树 `target/r6-f0-validation/run-<编号>/survival` 原件。
 2. 保持源编号，另设不同的全新 `EXA_STATION_RUN`，执行第二条。测试逐文件核对 SHA256，在 `target/m8j1-station/run-<新编号>` 独占创建副本和用户目录。失败时保留现场，下轮两个编号都换新。不要传入真实存档、身份或证书路径。
@@ -109,7 +109,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utilit
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::survival_station_construction -- --ignored --exact --test-threads=1 --nocapture
 ```
 
-核对 15 笔制作和拆解、15 次放置及库存修订 1–30。同身份重开后修订从零开始，石锤应为 13/40，三项经验为 6/0/24，剩余 7 根管、17 段电缆和各一份木料、煤矿石。此项不覆盖运行取水、双人争用和实窗呈现。
+核对 15 笔制作和拆解、15 次放置及库存修订 1–30。同身份重开后修订从零开始，石锤应为 13/40，三项经验为 6/0/24，剩余 7 根管、17 段电缆和各一份木料、煤矿石。此项不覆盖运行取水、双人争用或图形呈现。
 
 ### 从建好的站点取水和净水
 
@@ -117,49 +117,33 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 在净水器将领取量重置为「单份」（默认已选），再加 10，整批领取 11 份。选中饮用水按 U，背包应剩 10 份。再次口渴后瞄准池面按 H，背包不变。在出生点附近按 K 领取应急补给，饮用水回到 11 份。
 
-[单人运行回归](src/ui/world/tests/station/operation.rs)用生产布局和虚拟输入核对 9 条本人设备回执、3 条生存回执及泵阀权威回读。保持建站停服档的 `EXA_STATION_RUN`，把 `EXA_UTILITY_RUN` 换成不同的全新正十进制编号，均须在 i64 范围内且无前导零。获准独占回环后从仓库根目录执行第一条。它持有源档双锁，校验 13 件文件并复制到 `target/r6-f1b-validation/run-<新编号>/survival`，仅启动副本。失败时保留现场，重试另换新目标编号。
+[单人运行回归](src/ui/world/tests/station/operation.rs)用生产布局和虚拟输入核对 9 条本人设备回执、3 条生存回执及泵阀权威回读。保持建站停服档的 `EXA_STATION_RUN`，把 `EXA_UTILITY_RUN` 换成不同的全新正十进制编号，均须在 i64 范围内且无前导零。此项是 CPU 布局与隔离单人服回环，不创建窗口。独占本机回环时从仓库根目录执行第一条。它持有源档双锁，校验 13 件文件并复制到 `target/r6-f1b-validation/run-<新编号>/survival`，仅启动副本。失败时保留现场，重试另换新目标编号。
 
 ```text
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::operation::survival_station_operation -- --ignored --exact --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utility_graphics::audit::stopped_station -- --ignored --exact --test-threads=1
 ```
 
-确认第一条恰好一项通过、同身份重开后再次停服、双锁释放且源档复核通过。保持新编号，另获授权后再执行第二条[只读审计](../server/src/voxel/utility_graphics/audit.rs)，按本次 25 阶段时间线核对水量和能耗。复制记录 `copied.log`、编号 `verified.txt` 和 `started/timeline.jsonl` 都在新编号目录内。时间线含测试身份，留在隔离目录。普通测试仅使用合成数据检查时序、来源、收支和归档变化，不覆盖实际回环或实窗。
+确认第一条恰好一项通过、同身份重开后再次停服、双锁释放且源档复核通过。保持新编号，再执行第二条[只读审计](../server/src/voxel/utility_graphics/audit.rs)，按本次 25 阶段时间线核对水量和能耗。复制记录 `copied.log`、编号 `verified.txt` 和 `started/timeline.jsonl` 都在新编号目录内。时间线含测试身份，留在隔离目录。普通测试仅使用合成数据检查时序、来源、收支和归档变化，不覆盖实际回环。
 
-也可从[原生建站实窗](../../docs/r10/native-station.md)已停服且实录复核通过的档案继续。设 `EXA_STATION_RUN` 为该轮的十进制编号，`EXA_STATION_REPORT_SHA256` 为复核时留存的 `native-station.json` SHA256，`EXA_UTILITY_RUN` 仍使用不同的新编号。用下面这条命令替换上面的第一条，完成后用同一新编号运行第二条。程序按源编号定位本树 `target/r10-native-<32 位小写十六进制编号>/user`，先核对报告摘要、进程退出、两次停服、15 幅截图与 210 组替图的审核结果，再逐一核对档案散列和锁。只在副本内将身份文件和锁映射为 `1.uuid`、`1.uuid.lock`，不复制图形缓存。此步骤使用 CPU 布局与虚拟输入，投产画面见[独立实窗验证](../../docs/r10/native-operation.md)。
-
-```text
-cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::operation::operate_window_checkpoint -- --ignored --exact --test-threads=1 --nocapture
-```
-
-在建站实窗编号 `1797878517146` 上，首次副本 `1797879794894` 的测试通过，但采样器漏掉了启动期的进程，保留为诊断。修正采样路径后，新副本 `1797879880444` 的回环和服务端只读审计各通过一次。断缆停产时库存保持 8 份，复接恢复至 10 份，停机累计 37 份，领取 11 份，重开后余 26 份。取水 1740 L，净耗 18.5 L，两罐合计余 1721.5 L，燃料余 1148954851 mJ。原始建站证据 57 项摘要未变，服务端审计拒绝三项内存篡改，13 件存档未变。进程退出时双锁可独占，采到的本机端点均已释放。记录在 `target/m8j4-1797879880444`。
-
-要逐帧验证[投产路线](src/check/station/operation/steps.rs)，沿用建站实窗的源编号及报告摘要，另设全新的目标编号。用下面的命令替换第一条，按相同条件执行停服审计。此测试用真实菜单、设备检查页、虚拟输入和单人服，模拟 GPU 就绪及 20 次截图回读，不能用于判断像素或遮挡。
-
-```text
-cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::operation::operation_presentation_route -- --ignored --exact --test-threads=1 --nocapture
-```
-
-同源第五轮副本 `1797880765587` 通过 25 阶段、9 次设备请求和 3 次生存操作。断缆时库存 9 份，复接后增加至 11 份。停机共生产 38 份，领取 11 份，重开余 27 份。服务端审计确认取水 1750 L，两罐余 1731 L，燃料余 1148314891 mJ，拒绝三项内存篡改。源档 57 项校验和审计前后 13 件存档均未变。前四轮暴露了测试驱动对背包请求、输入阻挡、回执可见性及领取后库存的判定错误，保留失败记录。
-
-[投产实窗驱动](src/check/station/operation/window.rs)仅在 `window-check` 下编译，标记为 `exa-native-operation-v1`。启动器须在新目录中提供独立的 `user`、`stdout.log` 及 `origin.txt`。来源文件按两行记录正十进制建站编号和原报告的 SHA256，每行以 LF 结尾。驱动核实报告、原件与副本、身份和空锁后，用 1280×800、每点 1.25 像素的窗口运行同一逐帧路线。每幅截图将实际 RGBA 摘要绑定至呈现帧，25 项时间线写入隔离的 `out/timeline.jsonl`。仅从隔离启动器执行 `replay_pair --native-operation <id>`。第三轮实窗、20 幅图、380 组替图和服务端独立审计结果见[投产实测](../../docs/r10/native-operation.md#实测记录)。
+成功停服后，测试在同轮目录写出 `operation.json`。该回执绑定 25 个阶段、运行编号和 11 份文件摘要。保留原始回执的 SHA-256 供[独立包验收](../../docs/r10/native-package.md)使用。独立包只启动副本，源档的 `1.uuid` 在复制时映射为 `client.uuid`。
 
 ### 在已有站点检查设备
 
 瞄准发电机按 E，在检查页选中随身燃料格，再点「装入」。启动净水器后还要检查供电状态。领取饮用水时先选份数，库存不足会拒绝整批。弃置燃料和排空原水会造成永久损耗，确认前可取消。小窗口用 PgUp、PgDn 翻页，在「展开详情」中核对原水和内能。
 
-[桌面检查页回环](src/ui/world/inspection/tests/utility.rs)使用虚拟键鼠和 egui 的 CPU 布局。只在独占本机 IPv4 回环时，从仓库根目录串行执行。先运行第一条并确认恰好一项通过。将本轮输出的 `UTILITY_FIXTURE` 小写 UUID 设为 `EXA_UTILITY_FIXTURE`，将 `EXA_HOST_TEST_DIR` 设为本树 `target/m8i2-host-<同一 UUID>` 的绝对路径，目录须尚未创建。再运行第二条。
+[桌面检查页回环](src/ui/world/inspection/tests/utility.rs)使用虚拟键鼠和 egui 的 CPU 布局。此项不创建窗口，只在独占本机 IPv4 回环时从仓库根目录串行执行。先运行第一条并确认恰好一项通过。将本轮输出的 `UTILITY_FIXTURE` 小写 UUID 设为 `EXA_UTILITY_FIXTURE`，将 `EXA_HOST_TEST_DIR` 设为本树 `target/m8i2-host-<同一 UUID>` 的绝对路径，目录须尚未创建。再运行第二条。
 
 ```text
 cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer utility::utility_bridge_fixture -- --exact --ignored --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::inspection::tests::utility::survival_utility_ui -- --exact --ignored --test-threads=1 --nocapture
 ```
 
-夹具在 `target/r6-d2-validation/quic/<UUID>`，一旦写入 `started` 即不可复用，失败保留原目录。核对第 12 格煤、满批拒绝、领取三份、两次损耗确认、八笔本人回执、两次停服释放锁及同身份重开。此项不覆盖建站、双人争用、实窗和物理设备。
+夹具在 `target/r6-d2-validation/quic/<UUID>`，一旦写入 `started` 即不可复用，失败保留原目录。核对第 12 格煤、满批拒绝、领取三份、两次损耗确认、八笔本人回执、两次停服释放锁及同身份重开。此项不覆盖建站、双人争用或物理设备。
 
 ## 事件与绘制
 
-- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵和生存供电供水回环均已用虚拟输入验证桌面布局与权威回读。生存场景另核对了八笔本人回执和保存重开。单人生存建站已通过虚拟输入和真实单人服回环，覆盖接线及水源提示的 CPU 布局、库存修订 1–30 和停服重开。建站和投产已分别通过单人实窗验证，双人争用仍待联验。
+- [设备检查](src/ui/world/inspection.rs)在借用帧前准备供电供水操作，与过程控制共用 HUD 留区。呈现后先派发原请求，再同步数字焦点和作用域，最后记录该帧。实窗复核时观察准星的 E 与 V 提示、生命告警留区、输入法切换及只响一次的点击音。对照 `Controller::inspection()` 的设备修订、字段、`feedback` 和 `assembly`，供电供水另核 `utility_status()` 的本人请求号。沙盒单泵和生存供电供水回环均已用虚拟输入验证桌面布局与权威回读。生存场景另核对了八笔本人回执和保存重开。单人生存建站已通过虚拟输入和真实单人服回环，覆盖接线及水源提示的 CPU 布局、库存修订 1–30 和停服重开。CPU 回环验证了建站和投产的真实输入、权威回执与存档重开。历史实窗记录见 R10 测试矩阵。
 - [建造规格](src/ui/world/build.rs)沿用世界面板的输入、HUD 留区和呈现后派发。数字框只切换平台文本输入，控制器始终保留本页作用域。导入使用启动时的 `Paths`，每次成功呈现后先处理离页，再尝试接收结果。离页帧未呈现时，保留尺寸和已受理的导入，下一批输入前清除旧按下和未派发的请求。实窗复核时可在 `App::presented` 前后对照面板、捕获状态及 `Controller::industry()` 的 `tank`、`column`、`preview.blocked`、`quantity` 和 `route`，另从权威快照核对已建设备的位置与规格。
 - `main.rs` 通过 winit 的 `ApplicationHandler` 运行。`Clock` 合并重绘与定时唤醒，每次给 `Controller::tick` 一份实际间隔。窗口最高调度频率 120 Hz，最小化和零尺寸时约每 33 毫秒继续轮询。30 Hz 模拟、预测和纠正保留在共享逻辑。
 - `ui/input.rs` 将绝对指针、滚动和客户区按同一倍率换算。文本仅在编辑焦点下接受，组合期间处理预编辑与提交，抑制同批重复字符。`keys.rs` 区分世界操作的物理键和布局键。菜单优先消费整批输入，控制器仍收到释放。失焦清除按键、拖动和组合输入。
@@ -191,42 +175,14 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 | `EXA_R10_WINDOW_CHECK` | 本工作树 `target` 内尚不存在的输出目录绝对路径，父目录已创建。拒绝复用。 |
 | `EXA_R10_ADAPTER` | 启动器指定的 Vulkan 硬件全名。记录实际设备和驱动，拒绝软件设备及名称不匹配。 |
 | `EXA_R10_NATIVE_MENU` | 菜单验收专用，值为 `1` 且游戏无参数。离线漫游必须省略此变量且只传 `--demo`。 |
-| `EXA_R10_NATIVE_QUALITY` | [离线画质切换](../../docs/r10/native-quality.md#实窗切换画质)专用，值为 `1` 且游戏无参数，与其他模式互斥。 |
 | `EXA_R10_NATIVE_WORLD` | 单人生存验收专用，值为 `1` 且游戏无参数。与菜单验收变量及 `--demo` 互斥。 |
 | `EXA_R10_NATIVE_INDUSTRY` | 工业沙盒验收专用，值为 `1` 且游戏无参数。不得同时设置菜单、生存变量或传入 `--demo`。 |
-| `EXA_R10_NATIVE_UTILITY` | 生存供水供电验收专用，值为 `1` 且游戏无参数。与其余模式互斥，只接受本轮一次性存档副本。 |
-| `EXA_R10_NATIVE_STATION` | 岸边建站专用，值为 `1` 且游戏无参数。与其余模式互斥，只接受本轮全新的原料起点。 |
-| `EXA_R10_NATIVE_OPERATION` | 岸边站点投产专用，值为 `1` 且游戏无参数。只接受经独立核验的已停服建站副本，与其余模式互斥。 |
+| `EXA_R10_NATIVE_DROPS` | 双窗口拾取，由启动器分别提供身份、证书和隔离目录。 |
+| `EXA_R10_NATIVE_HORIZON` | 远景交接，使用独立沙盒。 |
 
-验收使用同一个窗口循环。漫游、菜单、单人生存各限 90 秒，工业沙盒和生存供水供电子进程各限 210 秒，工业沙盒启动器 Job 限 240 秒。窗口系统的焦点、DPI 和尺寸事件单独记录，不把虚拟失焦计为真实切窗。启动器须另设进程超时，以处理驱动或系统调用无响应。
+验收使用同一个窗口循环。漫游、菜单、单人生存各限 90 秒，工业沙盒和远景子进程各限 210 秒，工业沙盒启动器 Job 限 240 秒。窗口系统的焦点、DPI 和尺寸事件单独记录，不把虚拟失焦计为真实切窗。启动器须另设进程超时，以处理驱动或系统调用无响应。
 
-### 生存岸边建站
-
-进入「单人游戏 → 生存世界」，左击取得视角控制，按 Tab 再按 C。从木板、石锤和拆解工具箱开始，逐笔准备、开工，等完成结算再继续。按[配方与站位](src/ui/world/tests/station/plan.rs)沿岸放置双罐、泵阀管线、取水机、净水器、电缆和发电机。核对取水机旁的水源、两个接罐提示、相邻电缆数和普通预览隐藏水电提示。返回主菜单后重开同一生存世界，检查 15 件设备、石锤耐久 13/40、技能经验 6/0/24、余管 7、余电缆 17、原木和煤各 1。此段不装燃料。
-
-[建站驱动](src/check/station.rs)使用 `exa-native-station-v1`。配套启动约定为 `replay_pair --native-station <id>`，仅把本轮 `utility_start` 的规范正十进制 i64 编号转换为 32 位补零小写十六进制。启动器核全 `target/r6-f0-validation/run-<十进制>/survival` 的 8 件原料档后独占创建同级空文件 `started`，复制到 `target/r10-native-<id>/user`，只把 `1.uuid` 改名为 `client.uuid`。失败也须换号。子端只读比较原件与副本，再创建 `out`。停服后核两把空锁和 v29 清单实际引用的四个区域，重开连接时背包修订归零。
-
-窗口为 1280×800、每点 1.25 像素，子端限 210 秒，启动器 Job 限 240 秒。`out/events.jsonl` 上限 128 MiB，每行含换行最多 32768 字节，最多 2048 批输入，`result.json` 上限 8192 字节。对照[路线](src/check/station/route.rs)审核 15 张 PNG 和各自 RGBA 摘要。`tank-line.png` 从表盘背面观察，可能看不到文字，其余总览需有实际文字绘制。候选行和绘制数不能证明文字无遮挡。第三轮单人实窗及实录复验通过，15 张原图、210 组替图和视角限制见[建站实测](../../docs/r10/native-station.md#实测记录)。
-
-### 生存供水供电
-
-进入「单人游戏 → 生存世界」，首次左击只控制视角。瞄准发电机按 E，选第 12 格煤矿石并装入一件。先取消弃料，在净水器上启动并查看供电不足，尝试整批取 64 份应被拒绝。启动发电机后，3.25 L 原水能制出 6 份饮用水，取走 3 份，再依次停净水器和发电机。确认弃置会损失余下的 958200000 mJ 燃料。排空原水先取消，再次打开确认页，展开详情核对余下的 0.25 L 原水及 20900 J 内能，确认后不返还物品。返回主菜单再进同一世界，随身和机内应各有 3 份水，两台机器均已停机，燃料和原水归零。
-
-实窗驱动标记为 `exa-native-utility-v1`。配套启动器使用 `replay_pair --native-utility <ID>`，ID 取本轮全新 `utility_bridge_fixture` 的小写 v4 UUID 去掉连字符。禁止传目录或复用旧档。子端在创建 `out` 前只读核对本树 `target/r6-d2-validation/quic/<标准 UUID>` 与 `target/r10-native-<ID>/user`，逐字节比较 36 字节身份、v29 清单与五类归档。初始档只含 16 个唯一列（横纵坐标均为 0 至 3），区块目录只允许同代的 128 字节负载索引和 `(0,0)` 区域文件。玩家归档按文件名绑定世代，负载核对唯一玩家身份。
-
-只在副本上运行。两次停服均同时持有世界锁和身份锁，复核身份、清单及 312 字节索引负载的根记录。进入世界后应保存 49 个唯一列（x 为 −2 至 4，z 为 −1 至 5），覆盖 `(-1,-1)`、`(-1,0)`、`(0,-1)`、`(0,0)` 四区。最终索引引用与区域文件由启动器独立复核。失败保留现场，不自动重跑。
-
-展开原水详情后，若物质的量或内能没有完整显示，驱动下翻一次。此后两行都须完整，沿用 900 毫秒和连续三帧同框的条件。达标当帧预约截图，下一帧须两行仍同框才接受回读，随即回页首。等待最多 256 帧，紧邻的回读帧另计。两行原本完整时直接预约。
-
-按 `events.jsonl` 的呈现序号和输入批复核八笔本人请求、回执、设备及库存。每行最多 16384 字节，合计不超过 64 MiB，最多 256 批输入。12 张图依次为 `hud`、`fuel`、`loaded`、`shortage`、`rejected`、`produced`、`claimed`、`discard`、`drain`、`details`、`reopen`、`reserve`。仅回读行有 `rgba_sha256`，解码对应 PNG，按从上到下、无行填充且含透明通道的 RGBA8 字节核对。摘要只验证像素与记录的对应关系，文字和遮挡仍须检查。非忽略 CPU 测试不覆盖实窗、回环与保存重开。
-
-若看不到「64 份」，按 PgDn 找到完整按钮，选中后按 PgUp 回到页首核对实际领取数量。驱动仅在缺电图回读后缺少完整字形框时下翻一次。下翻后每帧 MaxPage 都须看到完整按钮。以首帧日志的 `us` 起算，至少经过 900000 微秒且按钮四边连续三帧完全相同时，立即按当帧中心悬停。此前不发输入，含首帧最多 256 帧。选择后回翻一次（MaxTop）。全程核对净水器 #3、缺电账目和本人 #2 已完成。按钮已完整显示时不翻页。制出 6 份后，点击一次「+1」，看到领取 2 份时按一次 Enter 再激活已聚焦的「+1」。看到领取 3 份后再点击领取。只有八次真实请求的释放帧记录 `after_status`，本地调量和整批拒绝均不新增请求。
-
-[实窗路线的 CPU 回环](src/check/utility/tests/online.rs)须单独独占本机回环。按上文重新生成一次性 `utility_bridge_fixture`，设置 `EXA_UTILITY_FIXTURE` 和未创建的绝对目录 `EXA_HOST_TEST_DIR=本树/target/m8i3a4-host-<同一 UUID>`。本测试消耗该夹具，在 1280×800、每点 1.25 像素下使用生产菜单、虚拟键鼠和真实回执，模拟 GPU 就绪与截图完成，不能验证实窗像素。
-
-```text
-cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check check::utility::tests::online::survival_utility_route -- --exact --ignored --test-threads=1 --nocapture
-```
+生存供水、建站和投产沿用[单人 CPU 回环](#生存供电供水检查)。死亡、救援和急救使用下方的双进程或单人专项。画质切换由 [CPU 菜单测试](src/ui/tests/quality.rs)和[渲染器专项](../native-renderer/README.md)覆盖。
 
 ### 离线漫游
 
@@ -277,10 +233,10 @@ cargo +stable test --offline --locked --jobs 2 -p exa-client --test multiplayer 
 
 ### 沙盒测试动力与传统管路回环
 
-[沙盒专项](src/ui/world/tests/station/sandbox.rs)使用独立的本机 TLS QUIC 和 1280×800、1 倍缩放的 egui CPU 布局。串行独占回环，在仓库根目录将 `CARGO_TARGET_DIR` 固定为本树 `target` 的绝对路径，清空 `RUSTC_WRAPPER`。先保存旧的测试路径指针（若存在）。第一条命令会生成新的双客户端测试档并更新指针。须确认恰好一项通过且输出的路径与指针一致。把该路径的父目录名赋给 `EXA_SANDBOX_SOURCE`，另给 `EXA_SANDBOX_RUN` 一个不同的全新小写带连字符 v4 UUID，再执行第二条。
+[沙盒专项](src/ui/world/tests/station/sandbox.rs)使用独立的本机 TLS QUIC 和 1280×800、1 倍缩放的 egui CPU 布局。串行独占回环，在仓库根目录将 `CARGO_TARGET_DIR` 固定为本树 `target` 的绝对路径，清空 `RUSTC_WRAPPER`。第一条命令在全新目录生成双客户端测试档。确认只有一项通过，按输出设置 `EXA_SANDBOX_SOURCE`，另给 `EXA_SANDBOX_RUN` 一个不同的全新小写带连字符 v4 UUID，再执行第二条。
 
 ```text
-cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry industrial_flow_controls_conserve_and_emit_graphics_fixture -- --exact --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-client --test industry industrial_flow_controls_conserve -- --exact --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::sandbox::sandbox_flow_with_test_power -- --ignored --exact --test-threads=1 --nocapture
 ```
 

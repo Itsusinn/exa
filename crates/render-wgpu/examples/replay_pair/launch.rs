@@ -218,23 +218,12 @@ pub fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
         Some("--native-package") => return desktop::package::run(&args[1..]),
-        Some("--native-drops") => {
-            return desktop::drops::run(&args[1..], desktop::drops::Scenario::Drops)
-        }
-        Some("--native-rescue") => {
-            return desktop::drops::run(&args[1..], desktop::drops::Scenario::Rescue)
-        }
-        Some("--native-quality") => return desktop::run(desktop::Mode::Quality, &args[1..]),
+        Some("--native-drops") => return desktop::drops::run(&args[1..]),
         Some("--native-window") => return desktop::run(desktop::Mode::Demo, &args[1..]),
         Some("--native-menu") => return desktop::run(desktop::Mode::Menu, &args[1..]),
         Some("--native-world") => return desktop::run(desktop::Mode::World, &args[1..]),
-        Some("--native-aid") => return desktop::run(desktop::Mode::Aid, &args[1..]),
-        Some("--native-life") => return desktop::run(desktop::Mode::Life, &args[1..]),
         Some("--native-horizon") => return desktop::run(desktop::Mode::Horizon, &args[1..]),
         Some("--native-industry") => return desktop::run(desktop::Mode::Industry, &args[1..]),
-        Some("--native-utility") => return desktop::run(desktop::Mode::Utility, &args[1..]),
-        Some("--native-operation") => return desktop::run(desktop::Mode::Operation, &args[1..]),
-        Some("--native-station") => return desktop::run(desktop::Mode::Station, &args[1..]),
         _ => {}
     }
     let [input, sha, dest, rest @ ..] = args.as_slice() else {

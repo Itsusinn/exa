@@ -8,9 +8,7 @@ const AT: [f32; 3] = [-384.5, 34., 201.5];
 const ID: u32 = 0x817e780c;
 
 fn dir() -> tempfile::TempDir {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r4-e2");
-    std::fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r4-e2")
 }
 
 impl VoxelWorld {

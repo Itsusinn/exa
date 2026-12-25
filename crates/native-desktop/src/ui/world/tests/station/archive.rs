@@ -1,4 +1,4 @@
-//! Reuse read-only checks and v29 layout from check/utility/fixture. F0 lacks the D2 start marker.
+//! Read the isolated CPU fixture and validate v29 archives before copying.
 use anyhow::{ensure, Context, Result};
 use std::{
     collections::BTreeSet,
@@ -251,24 +251,14 @@ pub(super) fn inspect(root: &Path, initial: bool) -> Result<Files> {
     inspect_save(root, initial, Some("1.uuid"), false)
 }
 
-pub(super) fn inspect_window(root: &Path) -> Result<Files> {
-    inspect_save(root, false, Some("client.uuid"), false)
-}
-
 pub(super) fn circuit(root: &Path, fresh: bool) -> Result<Files> {
     inspect_save(root, fresh, (!fresh).then_some("1.uuid"), true)
 }
 
-// Normalize the identity name in memory so only the copy uses the F1c layout.
 fn inspect_save(root: &Path, initial: bool, account: Option<&str>, sandbox: bool) -> Result<Files> {
     let _dir = pin(root)?;
     let mut files = Files::new();
     let mut top = names(root, 10)?;
-    let _cache = if account == Some("client.uuid") && top.remove(".cache") {
-        Some(pin(&root.join(".cache"))?)
-    } else {
-        None
-    };
     ensure!(top.remove("world3d.bin"));
     let mut player = None;
     if let Some(account) = account {

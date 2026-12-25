@@ -25,10 +25,7 @@ const FREE: External<'static> = External {
 const GENERATION: &str = "77c0de01-1234-4abc-abcd-111111111111";
 
 pub(super) fn temp() -> tempfile::TempDir {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c1c1-validation/isolated");
-    fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("r7-c1c1-validation/isolated")
 }
 
 pub(super) fn clock(n: u64) -> WorldClock {

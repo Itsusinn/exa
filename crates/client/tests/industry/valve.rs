@@ -19,16 +19,7 @@ async fn prepare() {
 #[ignore = "Audit control changes, net transfer and energy after reconnection"]
 fn stopped() {
     let dir = directory();
-    let _locks = circuit::lock_files(
-        &dir,
-        [
-            "world.bin.lock",
-            "inspector.uuid.lock",
-            "mechanic.uuid.lock",
-        ],
-    );
-    let source = VoxelWorld::load(&dir.join("source/world.bin")).unwrap();
-    let live = VoxelWorld::load(&dir.join("live/world.bin")).unwrap();
+    let (_locks, source, live) = checkpoint::stopped(&dir, true);
     use exa_server::process::{stored_energy_j, water_moles};
     let a = &source.terrain.equipment;
     let b = &live.terrain.equipment;

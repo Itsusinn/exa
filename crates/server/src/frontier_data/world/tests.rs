@@ -79,10 +79,7 @@ fn reserve(index: &mut InstanceCheck, uuid: [u8; 16]) {
 
 #[test]
 fn three_real_archives_roundtrip_with_offline_owners_and_late_rejection() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c1c2b-validation/isolated");
-    fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c1c2b-validation/isolated");
     let [frontier, profiles, zombies] =
         ["frontier", "players", "entities"].map(|p| dir.path().join(p));
     let (mut data, mut grid) = populated();

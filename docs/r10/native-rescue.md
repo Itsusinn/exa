@@ -1,35 +1,12 @@
 # 双窗口失温救援与继任
 
-[生产虚拟输入](../../crates/native-desktop/src/check/rescue.rs)驱动两个 1280×800 的 Vulkan 窗口，在两张独立非输入桌面连接同一台独立生存服。[一次性场景](../../crates/server/src/voxel/personal/tests/workshop/rescue.rs)用雪地、4 点生命和严重失温启动第一名玩家，另一名玩家背包只容得下一份口粮。只有死亡者能看到死因、死亡位置和继任按钮。
+> 历史实测。该实窗驱动已退役。当前复跑见[桌面 CPU 回环](../../crates/native-desktop/README.md#双进程失温遗物救援与继任)和[回归分工](test-matrix.md#当前回归分工)。
 
-## 复跑
-
-按[双窗口地面物品](native-drops.md)和[实窗守卫](gpu-guard.md)独占本树构建、回环和 GPU。先按[实窗构建](native-window.md)生成全新窗口标识、日志及客户端回执，再按地面物品步骤生成独立服回执。三个程序均须核路径及 SHA-256。跳过地面物品的夹具和运行部分，改为执行下列专用步骤。
-
-```powershell
-$env:EXA_RESCUE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
-$world = Join-Path $env:CARGO_TARGET_DIR "m9j-world-$env:EXA_RESCUE_RUN"
-if (Test-Path $world) { throw 'Fixture exists' }
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::rescue::prepare_rescue -- --ignored --exact --test-threads=1 --nocapture
-if ($LASTEXITCODE) { throw 'Fixture creation failed' }
-Get-FileHash -LiteralPath $exe,$server,$pair,"$run.build.json","$run.server.json" | Export-Csv "$d/built.csv" -NoClobber
-```
-
-确认恰过一项。在地面物品的第二段命令中把 `--native-drops` 换成 `--native-rescue`、`EXA_PICKUP_RUN` 换成 `EXA_RESCUE_RUN`、`native-drops.json` 换成 `native-rescue.json`。原有的 PID、端口、显卡、内存、磁盘、系统事件和清理检查均保留。每次只运行一次，失败保留全套现场，下轮换两个新编号。
-
-仅在运行及后守卫通过时，记录世界目录、实录目录的文件清单、长度、修改时间和 SHA-256，再分别执行以下两项各一次。核对每项恰过一例，结束后重算清单，独立查看两端的七张图。
-
-```powershell
-$env:EXA_R10_RESCUE_ID = $id
-cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::drops::rescue::review_captured_rescue -- --ignored --exact --test-threads=1 --nocapture
-if ($LASTEXITCODE) { throw 'Rescue review failed' }
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_rescue -- --ignored --exact --test-threads=1 --nocapture
-if ($LASTEXITCODE) { throw 'Stopped rescue audit failed' }
-```
+当时的生产虚拟输入驱动两个 1280×800 的 Vulkan 窗口，在两张独立非输入桌面连接同一台独立生存服。[一次性场景](../../crates/server/src/voxel/personal/tests/workshop/rescue.rs)用雪地、4 点生命和严重失温启动第一名玩家，另一名玩家背包只容得下一份口粮。只有死亡者能看到死因、死亡位置和继任按钮。
 
 ## 证据边界
 
-[独立审核](../../crates/render-wgpu/examples/replay_pair/desktop/drops/rescue.rs)重算虚拟输入、死亡与重连、新旧工具、两端背包和遗物包变化。逐帧核服务器拍数与回执，两个进程的本地时钟不直接比较。工具身份只记录摘要。图像审查使用裁剪内的文字框、亮度和颜色，以及第四格物品等特征。两次死亡卡片内容相同，绑定具体呈现帧依赖 RGBA 摘要。最终角色、物品实例和归档由[服务端读档](../../crates/server/src/voxel/personal/tests/workshop/audit.rs)独立核对。
+当时的独立审核重算虚拟输入、死亡与重连、新旧工具、两端背包和遗物包变化。逐帧核服务器拍数与回执，两个进程的本地时钟不直接比较。工具身份只记录摘要。图像审查使用裁剪内的文字框、亮度和颜色，以及第四格物品等特征。两次死亡卡片内容相同，绑定具体呈现帧依赖 RGBA 摘要。最终角色、物品实例和归档由[服务端读档](../../crates/server/src/voxel/personal/tests/workshop/audit.rs)独立核对。
 
 ## M12e 实测
 

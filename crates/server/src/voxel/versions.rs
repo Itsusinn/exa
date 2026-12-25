@@ -94,9 +94,7 @@ mod tests {
     use super::*;
     #[test]
     fn archive_backup_is_complete_idempotent_and_preserves_reserved_copies() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/backup-tests");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("backup-tests");
         let path = dir.path().join("world3d.bin");
         std::fs::write(&path, b"manifest-v28").unwrap();
         for extension in regions::archive_directories() {

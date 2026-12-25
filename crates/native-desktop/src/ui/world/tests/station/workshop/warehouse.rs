@@ -50,13 +50,7 @@ fn warehouse_live() -> Result<()> {
 #[test]
 #[ignore = "Requires the same audited live EXA_WAREHOUSE_RUN"]
 fn warehouse_reopen() -> Result<()> {
-    let dir = directory()?;
-    let live = dir.join("live");
-    let _root = pin(&pair::root())?;
-    let _dir = pin(&dir)?;
-    let _old = pin(&live)?;
-    review(&live)?;
-    pair::serve_round(dir, NEXT, review, true)
+    pair::serve_round(directory()?, NEXT, review, true)
 }
 
 #[test]

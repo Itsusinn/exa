@@ -15,7 +15,7 @@ use std::{
 use uuid::Uuid;
 
 const MARKER: &str = "utility-peer.txt";
-const NAMES: [&str; 2] = ["Alice", "Bob"];
+pub(super) const NAMES: [&str; 2] = ["Alice", "Bob"];
 const PAID: UtilityLedger = UtilityLedger {
     fuel_loaded_mj: 240_000_000,
     fuel_discarded_mj: 0,
@@ -49,7 +49,7 @@ fn peer_root(id: &str) -> Result<PathBuf> {
         .join(id))
 }
 
-fn prepare() -> Result<(Fixture, String)> {
+pub(super) fn prepare() -> Result<(Fixture, String)> {
     let fixture = Fixture::new();
     let id = fixture
         .root
@@ -115,7 +115,7 @@ fn accounts(tank: &Equipment, ledger: &ExchangeLedger, paid: bool) -> Result<()>
     Ok(())
 }
 
-fn inspect(id: &str, paid: bool) -> Result<Option<[&'static str; 2]>> {
+pub(super) fn inspect(id: &str, paid: bool) -> Result<Option<[&'static str; 2]>> {
     let path = peer_root(id)?;
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -294,57 +294,6 @@ fn verify_peer() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn two_owner_races_survive_two_shutdowns() -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(45), async {
-        let (fixture, id) = prepare()?;
-        println!("UTILITY_PEER_REHEARSAL={id}");
-        {
-            let _lock = exa_server::voxel::lock_world(&fixture.root.join("world.bin"))?;
-            let error = inspect(&id, false).unwrap_err();
-            assert!(error
-                .to_string()
-                .contains("stop the standalone server first"));
-        }
-        let mut p = fixture.start().await;
-        race(&mut p, GENERATOR, 101).await;
-        let loader = NAMES[usize::from(p.reply().unwrap().success)];
-        p.perform(PURIFIER, ON).await;
-        p.perform(GENERATOR, ON).await;
-        p.until("six paid doses", |p| paused(p, "原水不足")).await;
-        assert_eq!(p.device(PURIFIER).utility, Some(DrinkingWater(6)));
-        p.perform(GENERATOR, OFF).await;
-        p.perform(PURIFIER, OFF).await;
-        race(&mut p, PURIFIER, 102).await;
-        let collector = NAMES[usize::from(p.reply().unwrap().success)];
-        let mut bags = p.bags();
-        p.shutdown().await;
-        let receipts = Some([loader, collector]);
-        assert_eq!(inspect(&id, true)?, receipts);
-        let reopened = Pair::connect(&fixture).await;
-        for bag in &mut bags {
-            bag.revision = 0;
-        }
-        assert_eq!(reopened.bags(), bags);
-        let tank = reopened.device(TANK).clone();
-        reopened.shutdown().await;
-        assert_eq!(inspect(&id, true)?, receipts);
-
-        // Wrong gross transfers can balance perfectly. Alter only memory.
-        let mut wrong = fixture.ledger();
-        wrong.utility.fuel_loaded_mj += 1;
-        wrong.utility.fuel_discarded_mj += 1;
-        assert!(wrong.valid());
-        assert!(accounts(&tank, &wrong, true).is_err());
-        let mut wrong = fixture.ledger();
-        wrong.drained_energy_j += 1.;
-        assert!(accounts(&tank, &wrong, true).is_err());
-        Ok(())
-    })
-    .await
-    .expect("two-client checkpoint timeout")
-}
-
 #[test]
 fn reject_extra_frontier_archive_during_peer_inspection() -> Result<()> {
     let (fixture, id) = prepare()?;
@@ -401,5 +350,37 @@ fn reject_wrong_fixture_and_inventory() -> Result<()> {
     bags[0].slots[1] = None;
     bags[1].slots[0] = stack("exa:wood", 2);
     assert!(winners(&bags).is_err());
+    Ok(())
+}
+
+pub(super) async fn verify_paid(
+    fixture: &Fixture,
+    id: &str,
+    p: Pair,
+    loader: &str,
+    collector: &str,
+) -> Result<()> {
+    let mut bags = p.bags();
+    p.shutdown().await;
+    let receipts = Some([loader, collector]);
+    assert_eq!(inspect(id, true)?, receipts);
+    let reopened = Pair::connect(fixture).await;
+    for bag in &mut bags {
+        bag.revision = 0;
+    }
+    assert_eq!(reopened.bags(), bags);
+    let tank = reopened.device(TANK).clone();
+    reopened.shutdown().await;
+    assert_eq!(inspect(id, true)?, receipts);
+
+    // Wrong gross transfers can balance perfectly. Alter only memory.
+    let mut wrong = fixture.ledger();
+    wrong.utility.fuel_loaded_mj += 1;
+    wrong.utility.fuel_discarded_mj += 1;
+    assert!(wrong.valid());
+    assert!(accounts(&tank, &wrong, true).is_err());
+    let mut wrong = fixture.ledger();
+    wrong.drained_energy_j += 1.;
+    assert!(accounts(&tank, &wrong, true).is_err());
     Ok(())
 }

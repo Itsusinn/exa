@@ -336,29 +336,20 @@ pub fn compile(capture: &Path, gallery_dir: &Path, out: &Path) -> Result<()> {
     let load = Instant::now();
     let data = Dataset::load(capture)?;
     let recording = data.replay().recording();
-    let (version, source) = match (recording.version, recording.protocol) {
-        (1, 35) | (2, 36) => (LEGACY_VERSION, None),
-        (3, 37) => (
-            VERSION,
-            Some(ReplaySource {
-                a2_version: recording.version,
-                protocol: recording.protocol,
-                collector_sha256: recording
-                    .collector_sha256
-                    .clone()
-                    .context("missing collector")?,
-                sim_tick: recording.snapshot.sim_tick.to_string(),
-                clock_tick: recording.snapshot.clock_tick.to_string(),
-            }),
-        ),
-        _ => bail!("unsupported A2 recording"),
-    };
+    let version = VERSION;
+    let source = Some(ReplaySource {
+        a2_version: recording.version,
+        protocol: recording.protocol,
+        collector_sha256: recording.collector_sha256.clone(),
+        sim_tick: recording.snapshot.sim_tick.to_string(),
+        clock_tick: recording.snapshot.clock_tick.to_string(),
+    });
     ensure!(
         data.index().samples.len() == 133
             && data.index().samples[1..=2]
                 .iter()
                 .all(|s| s.require == Some(exa_render_replay::Coverage::Full)),
-        "expected a full R6 tour"
+        "expected a full capture tour"
     );
     let capture_ns = load.elapsed().as_nanos();
     let load = Instant::now();

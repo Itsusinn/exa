@@ -1,3 +1,5 @@
+#[path = "support/loopback.rs"]
+mod loopback;
 use exa_client::network_client::{
     connect_endpoint, read_message, write_message, NetworkEvent, QuicSession, Transport,
 };
@@ -18,7 +20,7 @@ mod crafting;
 mod utility;
 
 #[tokio::test]
-async fn client_frames_match_legacy_quic_peer() -> anyhow::Result<()> {
+async fn client_frames_match_length_prefixed_quic_peer() -> anyhow::Result<()> {
     tokio::time::timeout(Duration::from_secs(10), async {
         let (server, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
         let (client, peer) = tokio::join!(connect_endpoint(server.local_addr()?, cert), async {
@@ -98,13 +100,8 @@ fn generated_chest(world: &VoxelWorld) -> [i32; 3] {
 #[tokio::test]
 async fn stalled_authority_bounds_client_inputs_and_resumes_without_disconnect() {
     tokio::time::timeout(Duration::from_secs(20), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let (_endpoint, connection) = connect_endpoint(address, cert).await.unwrap();
         let source = online::Connection::new();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
@@ -163,8 +160,7 @@ async fn stalled_authority_bounds_client_inputs_and_resumes_without_disconnect()
             }
         }
         connection.close(0u32.into(), b"done");
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("stalled authority recovery timed out");
@@ -208,13 +204,8 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
     }
     tokio::time::timeout(Duration::from_secs(20), async {
         stage!("creating authority");
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
-            let _ = stopped.await;
-        }));
+let (address,cert,server)=loopback::Server::start(manager);
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let source = online::Connection::new();
         let (mut send, mut recv) = c1.open_bi().await.unwrap();
@@ -431,8 +422,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
         stage!("observer passed; shutting down");
         c1.close(0u32.into(), b"done");
         c2.close(0u32.into(), b"done");
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .unwrap_or_else(|error| {
@@ -507,13 +497,8 @@ async fn run_negative_streaming_fixture(
         world.terrain.set(chest, CHEST);
         let initial_columns = world.terrain.columns().len();
         let manager = Arc::new(Mutex::new(world));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server_manager = manager.clone();
-        let server = tokio::spawn(serve_endpoint(endpoint, server_manager, async {
-            let _ = stopped.await;
-        }));
+
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         // Accelerate wall time only; every authority step still uses the shared 1/30 dt.
         let tick_manager = manager.clone();
         let ticker = tokio::spawn(async move {
@@ -600,8 +585,7 @@ async fn run_negative_streaming_fixture(
         assert!((model.body.position[0] - final_body.position[0]).abs() < 0.1);
         assert!(model.terrain.has_column([-3, 2]));
         c2.close(0u32.into(), b"done");
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("streaming QUIC exploration timed out");
@@ -692,13 +676,8 @@ fn welcome_player(message: &ServerMessage) -> u32 {
 
 #[tokio::test]
 async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
-    let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = endpoint.local_addr().unwrap();
     let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-    let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-        let _ = stopped.await;
-    }));
+    let (address, cert, server) = loopback::Server::start(manager.clone());
     let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
     let (mut s1, mut r1) = c1.open_bi().await.unwrap();
     login(&mut s1, &mut r1, "Builder").await;
@@ -821,19 +800,13 @@ async fn block_edits_reach_both_clients_and_consume_the_selected_stack() {
     assert_eq!(manager.lock().await.terrain.get(placed), expected);
     c1.close(0u32.into(), b"done");
     c2.close(0u32.into(), b"done");
-    stop.send(()).unwrap();
-    server.await.unwrap().unwrap();
+    server.shutdown().await;
 }
 
 #[tokio::test]
 async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identity() {
-    let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = endpoint.local_addr().unwrap();
     let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-    let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-        let _ = stopped.await;
-    }));
+    let (address, cert, server) = loopback::Server::start(manager.clone());
     let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
     let (mut s1, mut r1) = c1.open_bi().await.unwrap();
     let first = login_uuid(&mut s1, &mut r1, "Original", [5; 16]).await;
@@ -897,8 +870,7 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
         0,
         "same nickname with different UUID is a different player"
     );
-    let _ = stop.send(());
-    server.await.unwrap().unwrap();
+    server.shutdown().await;
 }
 
 #[tokio::test]
@@ -911,12 +883,8 @@ async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
         let manager = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
         ));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (mut s1, mut r1) = c1.open_bi().await.unwrap();
@@ -1072,8 +1040,7 @@ async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
                 break;
             }
         }
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("survival QUIC timeout");
@@ -1089,12 +1056,8 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
         let world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
         let position = generated_chest(&world);
         let manager = Arc::new(Mutex::new(world));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         // Use the same reachable spawn in succession, without a sandbox teleport.
         let mut donated = None;
         for (revision, name) in [(0, "Alice"), (1, "Bob")] {
@@ -1169,8 +1132,7 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("survival transfer timed out");
@@ -1179,14 +1141,9 @@ async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
 #[tokio::test]
 async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reopen() {
     tokio::time::timeout(Duration::from_secs(20), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
         let position = generated_chest(&*manager.lock().await);
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (mut s1, mut r1) = c1.open_bi().await.unwrap();
         login(&mut s1, &mut r1, "ChestAlice").await;
@@ -1403,8 +1360,7 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         manager.lock().await.save(&path).unwrap();
         c1.close(0u32.into(), b"test complete");
         c2.close(0u32.into(), b"test complete");
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
         let mut restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.get(position), CHEST);
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
@@ -1487,13 +1443,8 @@ async fn town_warehouse_tool_and_crate_are_shared_over_quic() {
 
 async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expected: &str) {
     tokio::time::timeout(Duration::from_secs(20), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager);
         let mut peers = Vec::new();
         let mut initial = None;
         for (name, destination) in ["Alice", "Bob"].into_iter().zip(destinations) {
@@ -1587,8 +1538,7 @@ async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expec
             conn.close(0u32.into(), b"done");
         }
         assert_eq!(won, 1);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("structure loot race timed out");
@@ -1597,13 +1547,8 @@ async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expec
 #[tokio::test]
 async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_quic() {
     tokio::time::timeout(Duration::from_secs(20), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (mut s1, mut r1) = c1.open_bi().await.unwrap();
         let id1 = login(&mut s1, &mut r1, "Alice").await;
@@ -1723,21 +1668,15 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
         write_message(&mut s1, &ClientMessage::Logout)
             .await
             .unwrap();
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("3D integration test timed out");
 }
 #[tokio::test]
 async fn quic_transport_delivers_3d_snapshots_and_closes_remote_session() {
-    let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = endpoint.local_addr().unwrap();
     let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-    let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-        let _ = stopped.await;
-    }));
+    let (address, cert, server) = loopback::Server::start(manager.clone());
     let identity = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/network-identities")
         .join(format!("{}.uuid", uuid::Uuid::new_v4()));
@@ -1762,8 +1701,7 @@ async fn quic_transport_delivers_3d_snapshots_and_closes_remote_session() {
     })
     .await
     .expect("remote session leaked");
-    let _ = stop.send(());
-    server.await.unwrap().unwrap();
+    server.shutdown().await;
 }
 #[tokio::test]
 async fn utility_inventories_reach_both_clients_over_verified_quic() {
@@ -1807,16 +1745,8 @@ async fn utility_inventories_reach_both_clients_over_verified_quic() {
                 },
             );
         }
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(
-            endpoint,
-            Arc::new(Mutex::new(world)),
-            async {
-                let _ = stopped.await;
-            },
-        ));
+
+        let (address, cert, server) = loopback::Server::start(Arc::new(Mutex::new(world)));
         let mut peers = vec![];
         for name in ["builder", "observer"] {
             let (client, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
@@ -1842,8 +1772,7 @@ async fn utility_inventories_reach_both_clients_over_verified_quic() {
             assert!(!devices[&1].is_empty() && !devices[&4].is_empty());
             peers.push((client, connection, tx, rx));
         }
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("utility subscription timed out");
@@ -1852,13 +1781,8 @@ async fn utility_inventories_reach_both_clients_over_verified_quic() {
 #[tokio::test]
 async fn old_protocol_cannot_join_the_3d_world() {
     assert_eq!(PROTOCOL_VERSION, 37);
-    let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = endpoint.local_addr().unwrap();
     let manager = Arc::new(Mutex::new(VoxelWorld::new(1).unwrap()));
-    let (stop, stopped) = oneshot::channel();
-    let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-        let _ = stopped.await;
-    }));
+    let (address, cert, server) = loopback::Server::start(manager.clone());
     for (identity, version) in [(1, 35), (2, 36), (3, 38)] {
         let (_endpoint, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
@@ -1909,8 +1833,7 @@ async fn old_protocol_cannot_join_the_3d_world() {
     })
     .await
     .expect("v37 disconnect did not release the player");
-    let _ = stop.send(());
-    server.await.unwrap().unwrap();
+    server.shutdown().await;
 }
 
 #[tokio::test]
@@ -1988,12 +1911,8 @@ async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
         let manager = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
         ));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
         let (mut s1, mut r1) = c1.open_bi().await.unwrap();
@@ -2055,8 +1974,7 @@ async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
         );
         assert_eq!((one.change, two.change), (-1, -1));
         assert_eq!(manager.lock().await.terrain.get(target), AIR);
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("shared shelter QUIC timeout");
@@ -2072,12 +1990,8 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
         let manager = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
         ));
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
         let source = online::Connection::new();
@@ -2261,8 +2175,7 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
                 break;
             }
         }
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("injury QUIC timeout");
@@ -2353,16 +2266,8 @@ async fn survival_partial_remains_succession_and_restart_over_quic() {
         let mut final_slots = None;
         for reopened in [false, true] {
             let world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
-            let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-            let address = endpoint.local_addr().unwrap();
-            let (stop, stopped) = oneshot::channel();
-            let server = tokio::spawn(serve_endpoint(
-                endpoint,
-                Arc::new(Mutex::new(world)),
-                async {
-                    let _ = stopped.await;
-                },
-            ));
+
+            let (address, cert, server) = loopback::Server::start(Arc::new(Mutex::new(world)));
             let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
             let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
             let (mut s1, mut r1) = c1.open_bi().await.unwrap();
@@ -2477,8 +2382,7 @@ async fn survival_partial_remains_succession_and_restart_over_quic() {
                 }
                 final_slots = Some((collected.inventory.slots, bob.inventory.slots));
             }
-            stop.send(()).unwrap();
-            server.await.unwrap().unwrap();
+            server.shutdown().await;
         }
     })
     .await
@@ -2510,13 +2414,8 @@ async fn paired_pursuit(audible: bool) {
     }
 
     tokio::time::timeout(Duration::from_secs(25), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(VoxelWorld::new(200).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager.clone());
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let (_e2, c2) = connect_endpoint(address, cert).await.unwrap();
         let (mut s1, mut r1) = c1.open_bi().await.unwrap();
@@ -2608,8 +2507,7 @@ async fn paired_pursuit(audible: bool) {
             .all(|pair| remaining(&pair[1]) < remaining(&pair[0])));
         c1.close(0u32.into(), b"done");
         c2.close(0u32.into(), b"done");
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("pursuit snapshots timed out");
@@ -2618,13 +2516,8 @@ async fn paired_pursuit(audible: bool) {
 #[tokio::test]
 async fn road_bridge_and_steps_sync_over_quic() {
     tokio::time::timeout(Duration::from_secs(35), async {
-        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-        let address = endpoint.local_addr().unwrap();
         let manager = Arc::new(Mutex::new(VoxelWorld::new(200).unwrap()));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_endpoint(endpoint, manager, async {
-            let _ = stopped.await;
-        }));
+        let (address, cert, server) = loopback::Server::start(manager);
         let mut peers = Vec::new();
         for (name, x, z) in [("Walker", 29.5, 25.5), ("Observer", 35.5, 24.5)] {
             let (ep, conn) = connect_endpoint(address, cert.clone()).await.unwrap();
@@ -2697,8 +2590,7 @@ async fn road_bridge_and_steps_sync_over_quic() {
         }
         c1.close(0u32.into(), b"done");
         c2.close(0u32.into(), b"done");
-        let _ = stop.send(());
-        server.await.unwrap().unwrap();
+        server.shutdown().await;
     })
     .await
     .expect("bridge walk timed out");
@@ -2788,12 +2680,8 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
         for restarted in [false, true] {
             let world = VoxelWorld::open_or_create(&path, GameMode::Sandbox).unwrap();
             let manager = Arc::new(Mutex::new(world));
-            let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
-            let address = endpoint.local_addr().unwrap();
-            let (stop, stopped) = oneshot::channel();
-            let server = tokio::spawn(serve_endpoint(endpoint, manager.clone(), async {
-                let _ = stopped.await;
-            }));
+
+            let (address, cert, server) = loopback::Server::start(manager.clone());
             let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
             let (_e2, c2) = connect_endpoint(address, cert.clone()).await.unwrap();
             let (mut s1, mut r1) = c1.open_bi().await.unwrap();
@@ -2891,8 +2779,7 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
             while manager.lock().await.player_count() != 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            stop.send(()).unwrap();
-            server.await.unwrap().unwrap();
+            server.shutdown().await;
             assert!(path.exists());
         }
     })

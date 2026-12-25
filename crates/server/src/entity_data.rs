@@ -280,9 +280,7 @@ mod tests {
 
     #[test]
     fn archive_round_trip_and_corrupt_bytes_are_rejected() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/entity-tests");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("entity-tests");
         let path = dir.path().join("entities.rkyv");
         let archive = sample();
         write_new(&path, &archive).unwrap();

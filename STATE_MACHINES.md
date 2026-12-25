@@ -131,7 +131,7 @@
 - 串行运行 `just check`、`just test`、`just scripts-test` 和 `just test-multiplayer`。单人服另可运行 `cargo +stable test --locked --jobs 2 -p exa-local-server --test singleplayer`，覆盖取消、锁档、保存失败和重开。
 - 制作的[配方与练习回归](crates/server/assets/recipes/README.md#修改后验收)区分生产表和测试配方。核对[最后一步受伤与死亡](crates/server/src/voxel/crafting/tests/lifecycle.rs)、[争用与继任](crates/client/tests/multiplayer/crafting/stock.rs)及[断线重开](crates/client/tests/multiplayer/crafting/lifecycle.rs)。界面入口见[制作页测试](crates/native-ui/src/crafting/tests.rs)。这些行为由测试覆盖，未纳入[既有形式化证明](verification/README.md)。
 - 会话与 UI 见[原生验收矩阵](docs/r10/test-matrix.md#r7-行为验收矩阵)和[桌面验证](crates/native-desktop/README.md)。用虚拟输入与隔离目录检查焦点、断线及退出。
-- 工业联机用 `cargo +stable test --locked --jobs 2 -p exa-client --test industry --test industry_units --test distillation -- --test-threads=1`，复查取消后重开、旧回复晚到和断线清理。
+- 工业联机用 `cargo +stable test --locked --jobs 2 -p exa-client --test industry --test distillation -- --test-threads=1`，复查取消后重开、旧回复晚到和断线清理。
 - [接收队列](crates/client/src/network_client/inbox.rs)用 `cargo test -p exa-client --lib --jobs 2 network_client::inbox::tests`，[双端争用与重连](crates/client/tests/multiplayer/utility.rs)用 `cargo test -p exa-client --test multiplayer --jobs 2 utility::`。另见[停服账目核对](crates/server/src/voxel/utility_graphics/audit.rs)，其中 `stopped_station` 依赖完整图形运行记录，默认忽略。
 
 此索引覆盖游戏运行时。已有协议枚举、单个可选载荷和集合成员关系直接表示状态。连续物理量、着色器参数、动画曲线和统计计数保持数值表示。

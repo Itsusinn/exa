@@ -61,7 +61,7 @@ fn packet(version: u32, rest: &mut &[u8]) -> Result<(Packet, Row)> {
     let mut tail = *rest;
     let msg = RecordedMessage::take(version, &mut tail)?;
     let source_ns = start.elapsed().as_nanos();
-    let kind = msg.kind(diagnostic::kind);
+    let kind = diagnostic::kind(msg.common());
     let start = Instant::now();
     let body = msg.encode()?;
     let (prefix, _) = frame::encode(&body).context("frame too large")?;
@@ -84,34 +84,6 @@ fn packet(version: u32, rest: &mut &[u8]) -> Result<(Packet, Row)> {
 fn decode(version: u32, p: &Packet) -> Result<RecordedMessage> {
     let body = frame::decode(&p.prefix).map_err(|_| anyhow::anyhow!("invalid prefix"))?;
     let data = body.finish(p.body.clone()).context("invalid length")?;
-    RecordedMessage::body(version, &data)
-}
-
-// Only the diagnostic endpoint accepts the v1/v2 layouts. A production login
-// must still use read_message and reject an R6 registry.
-async fn receive_message(
-    version: u32,
-    stream: &mut quinn::RecvStream,
-    expected: &Packet,
-) -> Result<RecordedMessage> {
-    if version == 3 {
-        return Ok(read_message(stream).await?.into());
-    }
-    ensure!(matches!(version, 1 | 2), "unknown A2 layout");
-    let mut prefix = [0; frame::HEADER];
-    stream.read_exact(&mut prefix).await?;
-    ensure!(
-        prefix == expected.prefix,
-        "historical frame length mismatch"
-    );
-    let body = frame::decode(&prefix).map_err(|_| anyhow::anyhow!("invalid prefix"))?;
-    let mut data = body.buffer();
-    stream.read_exact(&mut data).await?;
-    let data = body.finish(data).context("invalid length")?;
-    ensure!(
-        data == expected.body,
-        "historical payload or order mismatch"
-    );
     RecordedMessage::body(version, &data)
 }
 
@@ -203,8 +175,7 @@ impl Batch<'_> {
             while i < self.rows.len() && self.rows[i].tick == step.tick {
                 let row = &mut self.rows[i];
                 let t = Instant::now();
-                let msg =
-                    receive_message(self.data.index().version, stream, &self.packets[i]).await?;
+                let msg = RecordedMessage::from(read_message(stream).await?);
                 row.read_ns = t.elapsed().as_nanos();
                 let t = Instant::now();
                 ensure!(
@@ -365,145 +336,8 @@ pub async fn run(dir: PathBuf, id: String) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests/wire.rs"]
-mod wire;
-#[cfg(test)]
 mod tests {
     use super::*;
-    use exa_protocol::frontier::ground::{GroundPage, GroundUpdate, INLINE_LIMIT};
-
-    fn catalog35() -> Result<Vec<u8>> {
-        #[derive(Serialize)]
-        enum Old {
-            ItemCatalog(Vec<ItemDefinition>),
-        }
-        let rows = serde_json::from_str(include_str!("tests/r6-items.json"))?;
-        Ok(rmp_serde::to_vec(&Old::ItemCatalog(rows))?)
-    }
-
-    #[test]
-    fn catalog_packets_preserve_boundaries_and_reject_mixed_layouts() -> Result<()> {
-        let old = catalog35()?;
-        let current = rmp_serde::to_vec(&ServerMessage::ItemCatalog(
-            exa_server::items::registry()?.clone(),
-        ))?;
-        let historical36 = wire::catalog36()?;
-        for (version, bytes, other) in [(1, &old, 2), (2, &historical36, 1), (3, &current, 1)] {
-            let batch = [bytes.as_slice(), bytes.as_slice()].concat();
-            let mut rest = batch.as_slice();
-            let (mut p, row) = packet(version, &mut rest)?;
-            assert_eq!(row.kind, "ItemCatalog");
-            assert_eq!(rest, bytes.as_slice());
-            assert_eq!(p.body, *bytes);
-            assert_eq!(decode(version, &p)?.encode()?, *bytes);
-            let raw = [p.prefix.as_slice(), bytes.as_slice()].concat();
-            check_raw(&raw, std::slice::from_ref(&p))?;
-            assert!(packet(other, &mut rest).is_err());
-            assert_eq!(rest, bytes.as_slice());
-            assert!(decode(other, &p).is_err());
-            p.body.push(0);
-            p.prefix = frame::encode(&p.body).unwrap().0;
-            assert!(decode(version, &p).is_err());
-        }
-        assert!(RecordedMessage::body(1, &old[..old.len() - 1]).is_err());
-        assert!(RecordedMessage::body(3, &old).is_err());
-        assert_eq!(RecordedMessage::body(3, &current)?.encode()?, current);
-        assert!(RecordedMessage::body(4, &current).is_err());
-        Ok(())
-    }
-
-    fn world_packets() -> Result<Vec<(u32, Packet)>> {
-        let old = wire::old_world(wire::snapshot())?;
-        let rows: Vec<_> = (1..=INLINE_LIMIT + 1)
-            .map(|id| GroundItem3d {
-                id: id as u32,
-                position: [0., 1., 0.],
-                item_id: FIELD_SUPPLIES.into(),
-                instance: None,
-            })
-            .collect();
-        let page = ServerMessage::GroundPage(GroundPage::from_slice(1, 9, &rows, 0).unwrap());
-        let current = wire::frame(9, 123, GroundUpdate::Paged { total: rows.len() });
-        let mut packets = Vec::new();
-        for (version, bytes, kind) in [
-            (1, old.clone(), "LegacyWorld3d"),
-            (2, old, "LegacyWorld3d"),
-            (3, rmp_serde::to_vec(&page)?, "GroundPage"),
-            (3, rmp_serde::to_vec(&current)?, "World3d"),
-        ] {
-            let mut rest = bytes.as_slice();
-            let (p, row) = packet(version, &mut rest)?;
-            assert!(rest.is_empty());
-            assert_eq!(row.kind, kind);
-            assert_eq!(decode(version, &p)?.encode()?, bytes);
-            assert!(decode(if version == 3 { 2 } else { 3 }, &p).is_err());
-            packets.push((version, p));
-        }
-        Ok(packets)
-    }
-
-    #[tokio::test]
-    async fn historical_quic_reads_exact_frame_without_relaxing_live_decode() -> Result<()> {
-        timeout(Duration::from_secs(15), async {
-            let (server, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
-            let accept = async {
-                server
-                    .accept()
-                    .await
-                    .context("closed")?
-                    .await
-                    .map_err(anyhow::Error::from)
-            };
-            let ((client, connection), peer) =
-                tokio::try_join!(diagnostic::connect(server.local_addr()?, cert), accept)?;
-            let old = catalog35()?;
-            let (p, _) = packet(1, &mut old.as_slice())?;
-            let mut outgoing = peer.open_uni().await?;
-            for _ in 0..3 {
-                outgoing.write_all(&p.prefix).await?;
-                outgoing.write_all(&p.body).await?;
-            }
-            let packets = world_packets()?;
-            for (_, object) in &packets {
-                outgoing.write_all(&object.prefix).await?;
-                outgoing.write_all(&object.body).await?;
-            }
-            // A bare v36 world sent to the actual production decoder.
-            outgoing.write_all(&packets[1].1.prefix).await?;
-            outgoing.write_all(&packets[1].1.body).await?;
-            outgoing.finish()?;
-            let mut incoming = connection.accept_uni().await?;
-            let msg = receive_message(1, &mut incoming, &p).await?;
-            assert_eq!(msg.encode()?, old);
-            let mut wrong = Packet {
-                prefix: p.prefix,
-                body: p.body.clone(),
-            };
-            wrong.body[20] ^= 1;
-            let error = receive_message(1, &mut incoming, &wrong)
-                .await
-                .err()
-                .context("accepted wrong payload")?;
-            assert!(error.to_string().contains("historical payload"));
-            let error = read_message(&mut incoming).await.unwrap_err();
-            assert!(
-                format!("{error:#}").contains("missing or invalid vehicle part"),
-                "{error:#}"
-            );
-            for (version, object) in &packets {
-                let got = receive_message(*version, &mut incoming, object).await?;
-                assert_eq!(got.encode()?, object.body);
-            }
-            assert!(read_message(&mut incoming).await.is_err());
-            ensure!(incoming.read(&mut [0]).await?.is_none());
-            connection.close(0u32.into(), b"done");
-            peer.closed().await;
-            server.close(0u32.into(), b"done");
-            tokio::join!(client.wait_idle(), server.wait_idle());
-            Ok(())
-        })
-        .await?
-    }
 
     #[test]
     fn exact_id_and_order_required() -> Result<()> {
@@ -522,10 +356,10 @@ mod tests {
             bytes.extend(body);
         }
         let mut rest = bytes.as_slice();
-        let mut packets = [packet(2, &mut rest)?.0, packet(2, &mut rest)?.0];
+        let mut packets = [packet(3, &mut rest)?.0, packet(3, &mut rest)?.0];
         ensure!(rest.is_empty());
         for (packet, msg) in packets.iter().zip(messages) {
-            ensure!(decode(2, packet)?.common() == Some(&msg));
+            ensure!(decode(3, packet)?.common() == &msg);
         }
         check_raw(&wire, &packets)?;
         ensure!(check_raw(&wire[1..], &packets).is_err());
@@ -536,10 +370,10 @@ mod tests {
         packets.reverse();
         ensure!(check_raw(&wire, &packets).is_err());
         packets[0].prefix = [0xff; frame::HEADER];
-        ensure!(decode(2, &packets[0]).is_err());
+        ensure!(decode(3, &packets[0]).is_err());
         packets[1].body.pop();
-        ensure!(decode(2, &packets[1]).is_err());
-        ensure!(packet(2, &mut &bytes[..bytes.len() - 1 - packets[0].body.len()]).is_err());
+        ensure!(decode(3, &packets[1]).is_err());
+        ensure!(packet(3, &mut &bytes[..bytes.len() - 1 - packets[0].body.len()]).is_err());
         Ok(())
     }
 

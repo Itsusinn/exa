@@ -279,9 +279,7 @@ fn active_sighting_is_not_archived_or_inherited_by_reused_slot() {
     snapshot(&mut rx);
     assert!(remembered(&w, h).is_some());
     let facts = w.captured_entities().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r4-b");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r4-b");
     let path = dir.path().join("world3d.bin");
     w.save(&path).unwrap();
     let mut loaded = VoxelWorld::load(&path).unwrap();

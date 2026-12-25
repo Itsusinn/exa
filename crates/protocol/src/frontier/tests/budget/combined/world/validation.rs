@@ -6,35 +6,6 @@ use crate::{
     },
     ItemInstance, CROWBAR,
 };
-use std::io::Cursor;
-
-#[test]
-fn historical_world_and_new_envelope_cannot_decode_one_another() {
-    let (_, mut w) = world(View::Cargo);
-    w.snapshot.items = legacy_rows(INLINE_LIMIT);
-    let old = V36Message::World3d(w.snapshot);
-    let bytes = to_vec(&old).unwrap();
-    assert!(bytes.starts_with(b"\x81\xa7World3d\x9b"));
-    // Historical capture cursors read one value at a time from a stream.
-    let mut stream = Cursor::new(bytes.as_slice());
-    let decoded: V36Message = rmp_serde::from_read(&mut stream).unwrap();
-    assert_eq!(stream.position() as usize, bytes.len());
-    assert_eq!(decoded, old);
-    assert!(from_slice::<ServerMessage>(&bytes).is_err());
-
-    assert!(rmp_serde::from_read::<_, ServerMessage>(Cursor::new(bytes)).is_err());
-    let V36Message::World3d(snapshot) = decoded else {
-        panic!("expected old world")
-    };
-    w.snapshot = snapshot;
-    let new = ServerMessage::World3d(Box::new(w));
-    let bytes = to_vec(&new).unwrap();
-    assert!(bytes.starts_with(b"\x81\xa7World3d\x93\x9b"));
-    assert_eq!(from_slice::<ServerMessage>(&bytes).unwrap(), new);
-    assert!(from_slice::<V36Message>(&bytes).is_err());
-    assert!(rmp_serde::from_read::<_, V36Message>(Cursor::new(bytes)).is_err());
-}
-
 #[test]
 fn nested_clock_mismatch_rejected_inside_tagged_message() {
     let (_, mut w) = world(View::Driving);
@@ -150,7 +121,6 @@ fn tagged_pages_require_the_right_recipient_tick_and_offset() {
     let last = GroundPage::from_slice(8, 72, &source, PAGE_SIZE).unwrap();
     let expected = last.state;
     let bytes = to_vec(&ServerMessage::GroundPage(last)).unwrap();
-    assert!(from_slice::<V36Message>(&bytes).is_err());
     assert!(from_slice::<ServerMessage>(&bytes[..bytes.len() - 1]).is_err());
     let ServerMessage::GroundPage(page) = from_slice(&bytes).unwrap() else {
         panic!("expected page")

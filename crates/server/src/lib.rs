@@ -13,3 +13,12 @@ pub mod voxel;
 
 // Keep existing host and client code on the original public module paths.
 pub use exa_process::{distillation, power, process, thermo};
+
+#[cfg(test)]
+fn test_dir(suite: &str) -> tempfile::TempDir {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(suite);
+    std::fs::create_dir_all(&root).unwrap();
+    tempfile::tempdir_in(root).unwrap()
+}

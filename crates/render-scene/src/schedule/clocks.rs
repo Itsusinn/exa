@@ -6,7 +6,6 @@ impl Manifest {
         let first = self.frames.first().context("missing first frame")?;
         let mut authority = decimal(&first.authority_tick)?;
         let (sim, clock) = match (self.version, &self.source) {
-            (LEGACY_VERSION, None) => (authority, authority),
             (VERSION, Some(source)) => {
                 ensure!(
                     (source.a2_version, source.protocol) == (3, 37)
@@ -41,13 +40,6 @@ impl Manifest {
                 "invalid clock at {tick}"
             );
             authority = observed;
-            if self.version == LEGACY_VERSION {
-                ensure!(
-                    f.frame_tick.is_none(),
-                    "unexpected published frame at {tick}"
-                );
-                continue;
-            }
             let published = decimal(f.frame_tick.as_deref().context("missing published frame")?)?;
             ensure!(
                 published > 0 && published >= sync,
@@ -96,28 +88,6 @@ mod tests {
             });
         }
         m
-    }
-
-    #[test]
-    fn legacy_has_no_source_and_starts_at_authority() -> Result<()> {
-        let mut m = crate::tests::empty();
-        m.frames.push(sample());
-        m.check_clocks()?;
-        let v = serde_json::to_value(&m)?;
-        assert!(v.get("source").is_none() && v["frames"][0].get("frame_tick").is_none());
-        let mut explicit_null = v.clone();
-        explicit_null["source"] = Value::Null;
-        assert!(serde_json::from_value::<Manifest>(explicit_null).is_err());
-        let mut explicit_null = v;
-        explicit_null["frames"][0]["frame_tick"] = Value::Null;
-        assert!(serde_json::from_value::<Manifest>(explicit_null).is_err());
-        m.frames[0].sim_tick = "110".into();
-        m.frames[0].clock_tick = "110".into();
-        assert!(m.check_clocks().is_err());
-        m.frames[0] = sample();
-        m.frames[0].frame_tick = Some("111".into());
-        assert!(m.check_clocks().is_err());
-        Ok(())
     }
 
     #[test]

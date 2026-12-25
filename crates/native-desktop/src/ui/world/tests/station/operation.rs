@@ -1,9 +1,10 @@
 //! M8j2 survival station operation. Use virtual input and run the original F1c audit separately after shutdown.
 use super::{Flow, Forbidden, Mode, Run};
-use crate::check::station::operation::record::{seconds, Balance, Book, NEEDS};
+pub(super) mod record;
 use anyhow::{ensure, Context, Result};
 use copy::Copy as StationCopy;
 use exa_native_client::{input::Key, inventory::Gather, utility::UtilityStatus, Controller};
+use record::{seconds, Balance, Book, NEEDS};
 use std::time::{Duration, Instant};
 
 // Exclude only derived instruments. Keep every device field to avoid comparing rounded liters alone.
@@ -28,7 +29,6 @@ macro_rules! facts {
 mod copy;
 mod input;
 mod water;
-mod window;
 
 const NORTH: (f32, f32) = (30.5, 34.5);
 
@@ -187,37 +187,16 @@ impl Run {
         self.disconnect_wire(book)?;
         self.protect(book)?;
         self.drink(book)?;
-        self.reopen_station(book, copy)
+        self.reopen_station(book, copy)?;
+        ensure!(book.completed());
+        Ok(())
     }
 }
 
 #[test]
 #[ignore = "Requires exclusive single-player TLS loopback, a stopped EXA_STATION_RUN and a fresh EXA_UTILITY_RUN"]
 fn survival_station_operation() -> Result<()> {
-    exercise(StationCopy::claim(copy::Source::Cpu)?)
-}
-
-#[test]
-#[ignore = "Requires a verified native station report, exclusive TLS loopback and a fresh EXA_UTILITY_RUN"]
-fn operate_window_checkpoint() -> Result<()> {
-    exercise(StationCopy::claim(copy::Source::Window)?)
-}
-
-#[test]
-#[ignore = "Requires a verified native station, fresh destination and exclusive single-player TLS loopback"]
-fn operation_presentation_route() -> Result<()> {
-    let mut copy = StationCopy::claim(copy::Source::Window)?;
-    let file = std::fs::File::create_new(copy.root.join("started/timeline.jsonl"))?;
-    let book = Book::new(file, copy.identity.clone());
-    let result = crate::check::station::operation::online::exercise(
-        &copy.root.clone(),
-        &copy.save.clone(),
-        book,
-        || copy.stopped(),
-    );
-    let original = copy.unchanged();
-    result?;
-    original
+    exercise(StationCopy::claim()?)
 }
 
 fn exercise(mut copy: StationCopy) -> Result<()> {
@@ -251,6 +230,7 @@ fn exercise(mut copy: StationCopy) -> Result<()> {
     if let Some(error) = first {
         return Err(error);
     }
+    copy.receipt()?;
     eprintln!("Survival station operation complete: 25 stages, 9 device receipts, 3 survival receipts, stopped after reopening and released both locks");
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! Limit each participant to the two pre-created accounts and the isolated server.
+use super::fixture::{plain, read, uuid};
 use super::*;
 use crate::check::{
     menu,
-    utility::fixture::{plain, read, uuid},
     world::guard::{allowed, DIRS, FILES},
 };
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -29,14 +29,8 @@ fn number(raw: &str) -> Result<i64> {
     Ok(n)
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::check) enum Fixture {
-    Drops,
-    Rescue,
-}
-
 impl Files {
-    pub fn open(out: &Path, fixture: Fixture) -> Result<Self> {
+    pub fn open(out: &Path) -> Result<Self> {
         let dir = out.parent().context("Missing participant")?;
         let root = dir.parent().context("Missing run")?;
         menu::run_id(root)?;
@@ -76,32 +70,22 @@ impl Files {
         ensure!(
             env::current_exe()?.canonicalize()? == target.join("debug/exa.exe").canonicalize()?
         );
-        let (flag, prefix) = match fixture {
-            Fixture::Drops => ("EXA_R10_NATIVE_DROPS", "m9t"),
-            Fixture::Rescue => ("EXA_R10_NATIVE_RESCUE", "m9j"),
-        };
+        let flag = "EXA_R10_NATIVE_DROPS";
         ensure!(env::var(flag)? == "1");
         for (key, _) in env::vars_os() {
             let k = key.to_str().context("Invalid environment")?;
-            ensure!(k == flag || k != "EXA_R10_NATIVE_WORLD" && allowed(k, false, false));
+            ensure!(allowed(k, flag));
         }
         let os = PathBuf::from(env::var_os("SYSTEMROOT").context("Missing system directory")?);
         ensure!(os.is_absolute() && env::var_os("WINDIR").as_deref() == Some(os.as_os_str()));
         let source = number(&String::from_utf8(read(&root.join("source"), 19)?)?)?;
-        let world = target.join(format!("{prefix}-world-{source}"));
+        let world = target.join(format!("m9t-world-{source}"));
         pins.push(plain(&world, true)?);
         ensure!(read(&world.join("windows"), 43)? == root.file_name().unwrap().as_encoded_bytes());
-        let total = match fixture {
-            Fixture::Rescue => {
-                let initial = read(&world.join("inventory.mpk"), 1 << 20)?;
-                ensure!(initial.first() == Some(&0x92));
-                0
-            }
-            Fixture::Drops => match read(&world.join("count"), 6)?.as_slice() {
-                b"1026" => 1026,
-                b"100000" => 100_000,
-                _ => anyhow::bail!("Unknown fixture size"),
-            },
+        let total = match read(&world.join("count"), 6)?.as_slice() {
+            b"1026" => 1026,
+            b"100000" => 100_000,
+            _ => anyhow::bail!("Unknown fixture size"),
         };
         let identity = world.join(format!("{role}.uuid"));
         ensure!(uuid(&read(&identity, 36)?));
@@ -174,8 +158,8 @@ impl Files {
             return Ok(false);
         }
         // Another process may still own the creation handle.
-        let file = crate::check::utility::fixture::open_plain(&marker, false, true)?;
-        crate::check::utility::fixture::single(&file)?;
+        let file = super::fixture::open_plain(&marker, false, true)?;
+        super::fixture::single(&file)?;
         ensure!(file.metadata()?.len() == 0);
         Ok(true)
     }

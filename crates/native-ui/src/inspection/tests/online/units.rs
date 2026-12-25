@@ -233,7 +233,7 @@ fn isolate(d: &mut Driver) {
 }
 
 #[test]
-#[ignore = "Requires a new EXA_UNITS_RUN from industry_units native::prepare and exclusive loopback"]
+#[ignore = "Requires a new EXA_UNITS_RUN from industry units::prepare and exclusive loopback"]
 fn process_units() {
     let mut saved = None;
     run("EXA_UNITS_RUN", "units", |d, restart, _| {

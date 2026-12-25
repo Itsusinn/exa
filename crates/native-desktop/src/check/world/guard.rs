@@ -59,17 +59,9 @@ pub(in crate::check) const FILES: [(&str, &str); 5] = [
     ("EXA_COLUMN_DESIGN_PATH", "column-design.json"),
 ];
 
-pub(in crate::check) fn allowed(key: &str, industry: bool, utility: bool) -> bool {
-    if key == "EXA_R10_NATIVE_UTILITY" {
-        return utility && !industry;
-    }
-    if utility && matches!(key, "EXA_R10_NATIVE_WORLD" | "EXA_R10_NATIVE_INDUSTRY") {
-        return false;
-    }
-    if matches!(key, "EXA_R10_NATIVE_WORLD" | "EXA_R10_NATIVE_INDUSTRY") {
-        return industry == (key == "EXA_R10_NATIVE_INDUSTRY");
-    }
-    DIRS.contains(&key)
+pub(in crate::check) fn allowed(key: &str, flag: &str) -> bool {
+    key == flag
+        || DIRS.contains(&key)
         || FILES.iter().any(|(k, _)| key == *k)
         || matches!(
             key,
@@ -79,25 +71,6 @@ pub(in crate::check) fn allowed(key: &str, industry: bool, utility: bool) -> boo
                 | "EXA_R10_DESKTOP"
                 | "EXA_R10_WINDOW_CHECK"
         )
-}
-
-#[derive(Clone, Copy)]
-enum Station {
-    Construction,
-    Operation,
-}
-
-impl Station {
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Construction => "EXA_R10_NATIVE_STATION",
-            Self::Operation => "EXA_R10_NATIVE_OPERATION",
-        }
-    }
-
-    fn allowed(self, key: &str) -> bool {
-        key == self.flag() || key != "EXA_R10_NATIVE_UTILITY" && allowed(key, false, true)
-    }
 }
 
 fn run_dir<'a>(target: &Path, out: &'a Path) -> Result<&'a Path> {
@@ -138,10 +111,7 @@ fn check_user(user: &Path, fresh: bool, industry: bool) -> Result<()> {
 }
 
 pub(in crate::check) struct Guard {
-    alternate: Option<&'static str>,
-    industry: bool,
-    utility: bool,
-    station: Option<Station>,
+    flag: &'static str,
     out: PathBuf,
     user: PathBuf,
     identity: Option<Vec<u8>>,
@@ -150,44 +120,18 @@ pub(in crate::check) struct Guard {
 
 impl Guard {
     pub fn open(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, None, None)
+        Self::open_mode(out, "EXA_R10_NATIVE_WORLD")
     }
 
     pub fn open_industry(out: &Path) -> Result<Self> {
-        Self::open_mode(out, true, false, None, None)
+        Self::open_mode(out, "EXA_R10_NATIVE_INDUSTRY")
     }
 
     pub fn open_horizon(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_HORIZON"))
+        Self::open_mode(out, "EXA_R10_NATIVE_HORIZON")
     }
 
-    pub fn open_aid(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_AID"))
-    }
-
-    pub fn open_life(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, None, Some("EXA_R10_NATIVE_LIFE"))
-    }
-
-    pub fn open_utility(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, true, None, None)
-    }
-
-    pub fn open_station(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, Some(Station::Construction), None)
-    }
-
-    pub fn open_operation(out: &Path) -> Result<Self> {
-        Self::open_mode(out, false, false, Some(Station::Operation), None)
-    }
-
-    fn open_mode(
-        out: &Path,
-        industry: bool,
-        utility: bool,
-        station: Option<Station>,
-        alternate: Option<&'static str>,
-    ) -> Result<Self> {
+    fn open_mode(out: &Path, flag: &'static str) -> Result<Self> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -208,40 +152,21 @@ impl Guard {
         );
         for (key, _) in env::vars_os() {
             ensure!(
-                key.to_str().is_some_and(|k| if let Some(flag) = alternate {
-                    k == flag || k != "EXA_R10_NATIVE_WORLD" && allowed(k, false, false)
-                } else if let Some(mode) = station {
-                    mode.allowed(k)
-                } else {
-                    allowed(k, industry, utility)
-                }),
+                key.to_str().is_some_and(|k| allowed(k, flag)),
                 "Unexpected startup environment variable"
             );
         }
         let root = PathBuf::from(env::var_os("SYSTEMROOT").context("Missing system directory")?);
         ensure!(root.is_absolute() && env::var_os("WINDIR").as_deref() == Some(root.as_os_str()));
         ensure!(local(&root)?.is_dir());
-        let mut guard = Self {
-            alternate,
-            industry,
-            utility,
-            station,
+        let guard = Self {
+            flag,
             user: run.join("user"),
             out: out.to_owned(),
             identity: None,
             manifest: None,
         };
         guard.verify(false)?;
-        if utility || station.is_some() {
-            let initial = match station {
-                Some(Station::Construction) => crate::check::station::fixture::verify(run)?,
-                Some(Station::Operation) => crate::check::station::fixture::operation(run)?,
-                None => crate::check::utility::fixture::verify(run)?,
-            };
-            guard.identity = Some(initial.identity);
-            guard.manifest = Some(initial.manifest);
-            return Ok(guard);
-        }
         ensure!(
             fs::read_dir(&guard.user)?.next().is_none(),
             "Empty user directory required"
@@ -252,10 +177,7 @@ impl Guard {
     pub fn startup(&self) -> Result<Startup> {
         let start = menu::startup(&self.user)?;
         ensure!(
-            start
-                .paths
-                .world(!self.industry && self.alternate != Some("EXA_R10_NATIVE_HORIZON"))
-                == self.user.join("world3d.bin")
+            start.paths.world(self.flag == "EXA_R10_NATIVE_WORLD") == self.user.join("world3d.bin")
         );
         Ok(start)
     }
@@ -299,7 +221,8 @@ impl Guard {
                     ensure!(
                         meta.is_file()
                             && (matches!(name, "world3d.bin" | "client.uuid")
-                                || self.industry && name == "column-design.json"),
+                                || self.flag == "EXA_R10_NATIVE_INDUSTRY"
+                                    && name == "column-design.json"),
                         "Unexpected file {name}"
                     );
                 }
@@ -307,29 +230,10 @@ impl Guard {
                 Err(error) => return Err(error.into()),
             }
         }
-        let (required, forbidden) = if let Some(flag) = self.alternate {
-            ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
-            (flag, "EXA_R10_NATIVE_WORLD")
-        } else if let Some(mode) = self.station {
-            ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
-            (mode.flag(), "EXA_R10_NATIVE_WORLD")
-        } else if self.utility {
-            ensure!(env::var_os("EXA_R10_NATIVE_INDUSTRY").is_none());
-            ("EXA_R10_NATIVE_UTILITY", "EXA_R10_NATIVE_WORLD")
-        } else if self.industry {
-            ("EXA_R10_NATIVE_INDUSTRY", "EXA_R10_NATIVE_WORLD")
-        } else {
-            ("EXA_R10_NATIVE_WORLD", "EXA_R10_NATIVE_INDUSTRY")
-        };
-        ensure!(
-            env::var(required)? == "1"
-                && env::var_os(forbidden).is_none()
-                && env::var_os("EXA_R10_NATIVE_MENU").is_none()
-        );
-        for mode in [Station::Construction, Station::Operation] {
-            ensure!(required == mode.flag() || env::var_os(mode.flag()).is_none());
+        ensure!(env::var(self.flag)? == "1");
+        for (key, _) in crate::check::PROFILES {
+            ensure!(key == self.flag || env::var_os(key).is_none());
         }
-        ensure!(self.utility || env::var_os("EXA_R10_NATIVE_UTILITY").is_none());
         ensure!(env::var("EXA_R10_ADAPTER")? == "AMD Radeon RX 7900 XTX");
         let desktop = crate::isolation::verify()?;
         let id = desktop
@@ -342,7 +246,7 @@ impl Guard {
     /// Traverse at startup, shutdown and exit only to avoid walking chunk directories on every frame.
     pub fn boundary(&self, fresh: bool) -> Result<()> {
         self.verify(true)?;
-        check_user(&self.user, fresh, self.industry)
+        check_user(&self.user, fresh, self.flag == "EXA_R10_NATIVE_INDUSTRY")
     }
 
     pub fn identity(&mut self) -> Result<()> {
@@ -350,13 +254,6 @@ impl Guard {
         ensure!(local(&path)?.is_file());
         let mut bytes = vec![];
         fs::File::open(path)?.take(65).read_to_end(&mut bytes)?;
-        if self.utility || self.station.is_some() {
-            ensure!(
-                bytes.len() == 36 && self.identity.as_ref() == Some(&bytes),
-                "Survival save identity changed"
-            );
-            return Ok(());
-        }
         ensure!(bytes.len() == 37 && bytes.last() == Some(&b'\n'));
         ensure!(
             *self.identity.get_or_insert_with(|| bytes.clone()) == bytes,
@@ -374,7 +271,7 @@ impl Guard {
             .open(self.user.join("world3d.bin.lock"))?;
         lock.try_lock()
             .context("World still locked after shutdown")?;
-        let _identity_lock = if self.alternate.is_some() {
+        let _identity_lock = if self.flag == "EXA_R10_NATIVE_HORIZON" {
             let file = fs::File::options()
                 .write(true)
                 .open(self.user.join("client.uuid.lock"))?;
@@ -385,34 +282,10 @@ impl Guard {
         } else {
             None
         };
-        let data = if self.utility || self.station.is_some() {
-            let client = fs::File::options()
-                .write(true)
-                .open(self.user.join("client.uuid.lock"))?;
-            ensure!(lock.metadata()?.len() == 0 && client.metadata()?.len() == 0);
-            client
-                .try_lock()
-                .context("Identity still locked after shutdown")?;
-            let saved = if self.station.is_some() {
-                crate::check::station::fixture::saved
-            } else {
-                crate::check::utility::fixture::saved
-            };
-            saved(
-                &self.user,
-                self.identity
-                    .as_deref()
-                    .context("Missing initial identity")?,
-                &lock,
-                &client,
-            )?
-        } else {
-            let mut data = vec![];
-            fs::File::open(self.user.join("world3d.bin"))?
-                .take(1 << 20)
-                .read_to_end(&mut data)?;
-            data
-        };
+        let mut data = vec![];
+        fs::File::open(self.user.join("world3d.bin"))?
+            .take(1 << 20)
+            .read_to_end(&mut data)?;
         ensure!(data.starts_with(b"DNG3D001") && data.len() > 8 && data.len() < 1 << 20);
         ensure!(
             changed == (self.manifest.as_ref() != Some(&data)),
@@ -458,55 +331,26 @@ mod tests {
     }
 
     #[test]
-    fn station_environment_is_separate() {
-        for mode in [Station::Construction, Station::Operation] {
-            for key in ["EXA_R10_NATIVE_STATION", "EXA_R10_NATIVE_OPERATION"] {
-                assert_eq!(mode.allowed(key), key == mode.flag());
+    fn external_overrides_and_legacy_variables_are_rejected() {
+        for flag in [
+            "EXA_R10_NATIVE_WORLD",
+            "EXA_R10_NATIVE_INDUSTRY",
+            "EXA_R10_NATIVE_HORIZON",
+        ] {
+            for (key, _) in crate::check::PROFILES {
+                assert_eq!(allowed(key, flag), key == flag);
+            }
+            assert!(allowed("EXA_SAVE_PATH", flag));
+            for k in [
+                "EXA_SERVER",
+                "CDDA_SAVE_PATH",
+                "EXA_R10_NATIVE_MENU",
+                "EXA_SEED",
+                "PATH",
+            ] {
+                assert!(!allowed(k, flag));
             }
         }
-        for key in [
-            "EXA_R10_NATIVE_UTILITY",
-            "EXA_R10_NATIVE_MENU",
-            "EXA_R10_NATIVE_WORLD",
-            "EXA_R10_NATIVE_INDUSTRY",
-            "EXA_UTILITY_RUN",
-        ] {
-            assert!(!Station::Construction.allowed(key) && !Station::Operation.allowed(key));
-        }
-        for (industry, utility) in [(false, false), (true, false), (false, true)] {
-            assert!(!allowed("EXA_R10_NATIVE_STATION", industry, utility));
-            assert!(!allowed("EXA_R10_NATIVE_OPERATION", industry, utility));
-        }
-    }
-
-    #[test]
-    fn external_overrides_and_legacy_variables_are_rejected() {
-        assert!(allowed("EXA_R10_NATIVE_UTILITY", false, true));
-        for key in [
-            "EXA_R10_NATIVE_INDUSTRY",
-            "EXA_R10_NATIVE_WORLD",
-            "EXA_R10_NATIVE_MENU",
-            "EXA_SERVER",
-        ] {
-            assert!(!allowed(key, false, true));
-        }
-        for industry in [true, false] {
-            assert!(!allowed("EXA_R10_NATIVE_UTILITY", industry, false));
-        }
-        for k in [
-            "EXA_SERVER",
-            "CDDA_SAVE_PATH",
-            "EXA_R10_NATIVE_MENU",
-            "EXA_SEED",
-            "PATH",
-        ] {
-            assert!(!allowed(k, false, false) && !allowed(k, true, false));
-        }
-        assert!(allowed("EXA_R10_NATIVE_WORLD", false, false));
-        assert!(!allowed("EXA_R10_NATIVE_WORLD", true, false));
-        assert!(allowed("EXA_R10_NATIVE_INDUSTRY", true, false));
-        assert!(!allowed("EXA_R10_NATIVE_INDUSTRY", false, false));
-        assert!(allowed("EXA_SAVE_PATH", false, false));
     }
 
     #[test]

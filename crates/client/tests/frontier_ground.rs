@@ -513,41 +513,6 @@ async fn interrupted_pages_are_discarded_before_same_identity_reconnect() -> any
     Ok(())
 }
 
-#[tokio::test]
-async fn legacy_v36_bare_world_payload_ends_the_v37_session_without_fallback() -> anyhow::Result<()>
-{
-    let (endpoint, certificate) = make_server_endpoint("127.0.0.1:0".parse()?)?;
-    let (mut session, connection, mut send, _client_recv, _) =
-        accept_session(&endpoint, &certificate, "legacy-wire").await?;
-    let catalog = exa_server::items::registry()?.clone();
-    for message in [
-        ServerMessage::Welcome3d {
-            player_id: PLAYER,
-            seed: 5,
-            rotation: [0.0; 2],
-        },
-        ServerMessage::ClockSync {
-            mode: GameMode::Sandbox,
-            clock: Default::default(),
-        },
-        ServerMessage::ItemCatalog(catalog),
-    ] {
-        write_server(&mut send, &message).await?;
-    }
-    pump_until(&mut session, |s| s.model.item_registry.is_some()).await;
-    // v36 externally tagged enum with an eleven-field bare snapshot.
-    let snapshot = frame(1, GroundUpdate::Inline).snapshot;
-    let bytes = rmp_serde::to_vec(&std::collections::BTreeMap::from([("World3d", snapshot)]))?;
-    assert!(bytes.starts_with(b"\x81\xa7World3d\x9b"));
-    assert!(rmp_serde::from_slice::<ServerMessage>(&bytes).is_err());
-    write_bytes(&mut send, &bytes).await?;
-    pump_until(&mut session, |s| s.model.online().is_none()).await;
-    assert!(session.model.ground_items().is_empty());
-    assert!(!session.status.contains("Connected / 3D world"));
-    connection.close(0u32.into(), b"done");
-    Ok(())
-}
-
 #[test]
 fn page_builder_obeys_wire_page_and_one_mib_budgets_without_a_second_full_set() {
     let rows: Vec<_> = (1..=MAX_ITEMS as u32).map(row).collect();

@@ -144,9 +144,7 @@ fn stable_names_order_and_legacy_bytes() {
 
 #[test]
 fn mapped_payload_matches_reference_and_rejects_semantic_corruption() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/chunk-tests");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("chunk-tests");
     let mut grid = Grid::unknown();
     let ids: Vec<_> = (0..IDS.len() as u8)
         .rev()

@@ -21,18 +21,6 @@ fn main() -> anyhow::Result<()> {
     anyhow::bail!("R10 desktop isolation unavailable outside Windows")
 }
 
-#[cfg(all(test, not(windows)))]
-#[path = "replay_pair/desktop/station/panel.rs"]
-mod panel;
-
-#[cfg(all(test, not(windows)))]
-#[path = "replay_pair/desktop/gesture.rs"]
-mod gesture;
 #[cfg(any(windows, test))]
 #[path = "replay_pair/records.rs"]
 pub mod records;
-#[cfg(all(test, not(windows)))]
-const ADAPTER: &str = "AMD Radeon RX 7900 XTX";
-#[cfg(all(test, not(windows)))]
-#[path = "replay_pair/desktop/aid/review.rs"]
-mod aid_review;

@@ -61,13 +61,7 @@ fn bench_live() -> Result<()> {
 #[test]
 #[ignore = "Requires an audited bench_live world"]
 fn bench_reopen() -> Result<()> {
-    let dir = directory()?;
-    let _root = pin(&pair::root())?;
-    let _dir = pin(&dir)?;
-    let live = dir.join("live");
-    let _prior = pin(&live)?;
-    review(&live)?;
-    pair::serve_round(dir, REOPEN, review, true)
+    pair::serve_round(directory()?, REOPEN, review, true)
 }
 
 #[test]

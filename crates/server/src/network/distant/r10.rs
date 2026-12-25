@@ -336,126 +336,6 @@ impl Run {
     }
 }
 
-#[path = "../../../../../tests/support/r10_input.rs"]
-mod r10_input;
-
-fn read_forest(mut bytes: &[u8], mut reader: r10_input::Reader) -> Result<(Grid, View)> {
-    let mut grid = Grid::unknown();
-    let mut view = View::default();
-    while !bytes.is_empty() {
-        let r10_input::Record::Common(msg) = reader.take(&mut bytes)? else {
-            continue;
-        };
-        match *msg {
-            Msg::Chunk3d { origin, blocks } => assert!(grid.apply_chunk(origin, &blocks)),
-            Msg::UnloadColumn { column } => grid.unload_column(column),
-            Msg::DistantView { center, epoch } => view.change(epoch, center),
-            Msg::DistantTile {
-                epoch,
-                key,
-                revision,
-                blocks,
-            } => view.accept(epoch, key, revision, blocks),
-            _ => {}
-        }
-    }
-    reader.finish_sample()?;
-    anyhow::ensure!(reader.session == 1, "unexpected reconnect before forest");
-    Ok((grid, view))
-}
-
-#[test]
-fn forest_prefix_reads_r6_login() -> Result<()> {
-    let mut bytes = r10_input::login(1);
-    bytes.extend_from_slice(r10_input::WORLD35);
-    rmp_serde::encode::write(
-        &mut bytes,
-        &Msg::Chunk3d {
-            origin: [0; 3],
-            blocks: vec![STONE; 4096],
-        },
-    )?;
-    rmp_serde::encode::write(
-        &mut bytes,
-        &Msg::DistantView {
-            epoch: 1,
-            center: FOREST,
-        },
-    )?;
-    let key = *distant_plan(FOREST).roots.first().unwrap();
-    let blocks = vec![AIR; exa_protocol::distant_tile_block_count(key).unwrap()];
-    rmp_serde::encode::write(
-        &mut bytes,
-        &Msg::DistantTile {
-            epoch: 1,
-            key,
-            revision: 3,
-            blocks: blocks.clone(),
-        },
-    )?;
-    let end = bytes.len();
-    bytes.extend_from_slice(&r10_input::login(2));
-    let (grid, view) = read_forest(&bytes[..end], r10_input::Reader::fixture())?;
-    assert_eq!(grid.get([0; 3]), STONE);
-    assert_eq!(view.tiles.get(&key), Some(&(3, blocks)));
-    assert_eq!((view.epoch, view.center), (1, FOREST));
-    assert!(read_forest(&bytes[..end - 1], r10_input::Reader::fixture()).is_err());
-    assert!(read_forest(&bytes, r10_input::Reader::fixture()).is_err());
-    Ok(())
-}
-
-// Run after shutdown so decoding the optional local reference cannot warm the world.
-fn compare_a2(sink: &Sink, explored: &BTreeSet<[i32; 2]>) -> Result<serde_json::Value> {
-    let Some(dir) = std::env::var_os("EXA_R10_A2") else {
-        return Ok(serde_json::Value::Null);
-    };
-    let dir = Path::new(&dir);
-    let read = |name: &str, expected: &str| -> Result<serde_json::Value> {
-        let bytes = fs::read(dir.join(name))?;
-        r10_input::verify(&bytes, expected)?;
-        Ok(serde_json::from_slice(&bytes)?)
-    };
-    assert_eq!(
-        read(
-            "capture.json",
-            "8300b438abd9e705a42efd3dbd22c0b92a9356cd00d28fa1f54404c8752dc54a"
-        )?["snapshot"]["id"],
-        "sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8"
-    );
-    let sample = &read(
-        "index.json",
-        "b9747cd227a99c1d5160e76d0d2f8600ad2a0d221d9871ebb9d3dfe6fd3cbd05",
-    )?["samples"][1];
-    assert_eq!(sample["name"], "forest");
-    let original: BTreeSet<[i32; 2]> = serde_json::from_value(sample["explored"].clone())?;
-    let end = sample["end"].as_u64().unwrap();
-    let data = fs::read(dir.join("messages.rmp"))?;
-    let reader = r10_input::Reader::open(&data, None, None)?;
-    let prefix = data
-        .get(..usize::try_from(end)?)
-        .ok_or_else(|| anyhow::anyhow!("invalid forest boundary"))?;
-    let (grid, view) = read_forest(prefix, reader)?;
-    assert_eq!(
-        (view.center, view.epoch, view.tiles.len()),
-        (FOREST, 2, 581)
-    );
-    assert!(grid == sink.grid);
-    let mut different = Vec::new();
-    for (k, (rev, blocks)) in &view.tiles {
-        let (r, b) = &sink.view.tiles[k];
-        assert!(b == blocks, "A2 data mismatch {k:?}");
-        if rev != r {
-            different.push((k, *rev, *r));
-        }
-    }
-    Ok(
-        serde_json::json!({"sections":grid.blocks.len(),"tiles":view.tiles.len(),
-        "a2_only":original.difference(explored).collect::<Vec<_>>(),
-        "run_only":explored.difference(&original).collect::<Vec<_>>(),
-        "revision_differences":different}),
-    )
-}
-
 fn write(path: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let file = fs::File::create_new(path.join(name))?;
     let mut out = std::io::BufWriter::new(file);
@@ -465,7 +345,7 @@ fn write(path: &Path, name: &str, value: &impl Serialize) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "paced R6 server CPU sample, up to 25 min"]
+#[ignore = "paced server CPU sample, up to 25 min"]
 async fn forest() -> Result<()> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target")
@@ -609,11 +489,10 @@ async fn measure(path: &Path) -> Result<()> {
         picks.iter().map(|p| p.2).sum::<usize>(),
         run.batches.iter().map(|b| b.columns.len()).sum::<usize>()
     );
-    let a2 = compare_a2(&cold, &explored)?;
     let summary = serde_json::json!({"pid":std::process::id(),"debug_assertions":cfg!(debug_assertions),
         "created":created,"login":login,"registered":registered,"spawn":spawn,"tp":tp,"near":near,
         "full":full,"hold_end":hold_end,"relogin":relogin,"restored":restored,"hot_full":hot_full,
-        "shutdown":shutdown,"stopped":stopped,"initial":initial,"explored":explored,"a2":a2,
+        "shutdown":shutdown,"stopped":stopped,"initial":initial,"explored":explored,
         "batches":batches,"ticks":run.ticks.len(),
         "empty_tiles":hot.view.tiles.values().filter(|(_,b)|b.iter().all(|&v|v==AIR)).count()});
     write(path, "summary.json", &summary)?;

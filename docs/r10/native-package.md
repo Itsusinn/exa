@@ -44,7 +44,7 @@ foreach ($line in $members) {
 | server | 包内独立服，证书登录、断开和保存 | `0806a900e3d04aed87ed7265b4416c30` | `90aff830fd86432699b08fc54bb106ec` |
 | station | 既有停产供水站，隔离副本写回、双锁和身份检查 | `f9bd1a228b404187887e6b73720e862a` | `c76ea2d06bea4582a4c2a8fbcc8564c3` |
 
-仅 station 另设已通过[供水站运行验收](native-operation.md)的 `EXA_UTILITY_RUN` 和相应 `EXA_OPERATION_REPORT_SHA256`。本轮为 `1797882569995` 和 `D641D09258EBF90EDBBFEB17C58B9EEAA47E2749A8B1152E7CA70D68E304008D`。源档始终加锁，核归档集合、身份与锤实例后复制到新目录，创建两把空锁。退出后复核源档及原报告不变，副本换世代，身份及锤实例相同。启动器未完整解码工业账目。
+仅 station 需要先完成[单人投产及停服审计](../../crates/native-desktop/README.md#从建好的站点取水和净水)。保留该轮十进制 `EXA_UTILITY_RUN`，将独立记录的 `target/r6-f1b-validation/run-<编号>/operation.json` 的 SHA-256 作为 `EXA_OPERATION_REPORT_SHA256`。启动器持有源档双锁，核对 25 阶段回执、身份、11 份文件摘要和锤实例，复制到全新用户目录。退出后复核原件与副本清单。下方旧实窗的实测编号仅作历史记录。
 
 ## M13e 本机记录
 

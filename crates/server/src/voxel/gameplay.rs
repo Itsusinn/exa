@@ -453,9 +453,7 @@ mod tests {
             w.advance_calendar().unwrap();
         }
         assert_eq!(w.needs_view(&w.players[&1]).claim_in, 1);
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/needs");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("needs");
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
 

@@ -1,7 +1,0 @@
-[
-  {"id":"exa:vehicle/axle","name":"轮轴","kind":"supply","stack_limit":64,"mass_g":3500,"volume_ml":3000},
-  {"id":"exa:vehicle/cargo_box","name":"货箱","kind":"supply","stack_limit":64,"mass_g":3000,"volume_ml":4500},
-  {"id":"exa:vehicle/engine","name":"动力机","kind":"supply","stack_limit":64,"mass_g":6500,"volume_ml":5000},
-  {"id":"exa:vehicle/frame","name":"车架","kind":"supply","stack_limit":64,"mass_g":6000,"volume_ml":6500},
-  {"id":"exa:vehicle/seat","name":"驾驶座","kind":"supply","stack_limit":64,"mass_g":2200,"volume_ml":2500}
-]

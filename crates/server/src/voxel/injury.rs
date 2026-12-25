@@ -567,9 +567,7 @@ mod tests {
         for _ in 0..160 {
             w.tick();
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/injuries");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("injuries");
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();

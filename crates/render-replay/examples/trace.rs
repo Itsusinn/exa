@@ -4,7 +4,7 @@ use exa_render_replay::{Replay, Step};
 fn main() -> Result<(), String> {
     let bytes = match std::env::args_os().nth(1) {
         Some(path) => std::fs::read(path).map_err(|e| e.to_string())?,
-        None => include_bytes!("r6.json").to_vec(),
+        None => include_bytes!("synthetic.json").to_vec(),
     };
     let replay = Replay::from_json(&bytes)?;
     let mut cursor = replay.playback();

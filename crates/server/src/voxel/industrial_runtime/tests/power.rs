@@ -101,9 +101,7 @@ fn first_step_books_rounded_fuel_and_exact_work_once_and_reopens() {
     );
     assert!(dm.abs() < 1e-9 && de.abs() < 1e-6);
     w.unregister_player(1);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r6-c2b-validation");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r6-c2b-validation");
     let path = dir.path().join("world.bin");
     w.save(&path).unwrap();
     let mut loaded = VoxelWorld::load(&path).unwrap();

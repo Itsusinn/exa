@@ -208,9 +208,7 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
     assert!(rt.advance_online(&mut w, pending).is_empty());
     assert!(rt.advance_online(&mut w, vec![]).is_empty());
     assert_eq!(ledger, w.industry.ledger());
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r6-c2c-validation");
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r6-c2c-validation");
     let path = dir.path().join("world.bin");
     w.save(&path).unwrap();
     let mut loaded = VoxelWorld::load(&path).unwrap();

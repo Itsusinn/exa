@@ -8,11 +8,10 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-use utility::{archive, disk, fixture::exact};
+use storage::{archive, disk, fixture::exact};
 
-pub(super) fn snapshot(world: &Path, saved: bool, scenario: Scenario) -> Result<Value> {
-    let rescue = scenario == Scenario::Rescue;
-    let extra = if rescue { "inventory.mpk" } else { "count" };
+pub(super) fn snapshot(world: &Path, saved: bool) -> Result<Value> {
+    let extra = "count";
     let mut top = BTreeSet::from(["world.bin", "alice.uuid", "bob.uuid", extra].map(str::to_owned));
     top.extend(archive::KINDS.map(|(kind, _)| format!("world.{kind}")));
     if saved {
@@ -30,11 +29,7 @@ pub(super) fn snapshot(world: &Path, saved: bool, scenario: Scenario) -> Result<
     let a = read(&world.join("alice.uuid"), 36)?;
     let b = read(&world.join("bob.uuid"), 36)?;
     ensure!(a != b);
-    let mut state = if rescue {
-        let initial = read(&world.join(extra), 1 << 20)?;
-        ensure!(initial.first() == Some(&0x92));
-        json!({"initial_inventory":sha256(&initial)})
-    } else {
+    let mut state = {
         let total = match read(&world.join(extra), 6)?.as_slice() {
             b"1026" => 1026,
             b"100000" => 100_000,
@@ -44,11 +39,7 @@ pub(super) fn snapshot(world: &Path, saved: bool, scenario: Scenario) -> Result<
     };
     let data = read(&world.join("world.bin"), 1 << 20)?;
     let range = if saved { -2..=4 } else { -1..=3 };
-    let z = if saved && rescue {
-        -1..=5
-    } else {
-        range.clone()
-    };
+    let z = range.clone();
     let manifest = archive::columns(&data, range, z)?;
     let key = manifest.generation;
     state["profiles"] = json!([sha256(&a), sha256(&b)]);
@@ -88,23 +79,17 @@ pub(super) fn snapshot(world: &Path, saved: bool, scenario: Scenario) -> Result<
     Ok(state)
 }
 
-pub(super) fn stopped(
-    world: &Path,
-    run: &Path,
-    before: &Value,
-    scenario: Scenario,
-) -> Result<Value> {
+pub(super) fn stopped(world: &Path, run: &Path, before: &Value) -> Result<Value> {
     let _pins = pin(world)?;
     let _locks = ["world.bin.lock", "alice.uuid.lock", "bob.uuid.lock"]
         .map(|p| disk::lock(&world.join(p)))
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
     ensure!(read(&world.join("windows"), 43)? == run.file_name().unwrap().as_encoded_bytes());
-    let after = snapshot(world, true, scenario)?;
+    let after = snapshot(world, true)?;
     ensure!(
         after["profiles"] == before["profiles"]
             && after["count"] == before["count"]
-            && after["initial_inventory"] == before["initial_inventory"]
             && after["manifest"] != before["manifest"]
     );
     Ok(after)

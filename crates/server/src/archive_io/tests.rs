@@ -5,9 +5,7 @@ const MAGIC: &[u8; 8] = b"DNGIND08";
 const MAX: usize = 64 * 1024 * 1024;
 
 fn directory() -> tempfile::TempDir {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/archive-io-tests");
-    fs::create_dir_all(&root).unwrap();
-    tempfile::tempdir_in(root).unwrap()
+    crate::test_dir("archive-io-tests")
 }
 
 fn open_error(path: &Path) -> String {

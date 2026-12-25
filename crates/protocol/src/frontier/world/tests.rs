@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     frontier::{ground::INLINE_LIMIT, notices::Notices},
-    messages::V36Message,
     InventoryEntry, FIELD_SUPPLIES,
 };
 use rmp_serde::{from_slice, to_vec};
@@ -56,27 +55,6 @@ fn reject(w: &WorldFrame) {
 }
 
 #[test]
-fn capture_style_sandbox_stream_keeps_the_old_snapshot_and_next_boundary() {
-    use std::io::Cursor;
-    let old = V36Message::World3d(sample().snapshot);
-    let next = V36Message::ClockSync {
-        mode: crate::GameMode::Sandbox,
-        clock: Default::default(),
-    };
-    let mut bytes = to_vec(&old).unwrap();
-    assert!(from_slice::<crate::ServerMessage>(&bytes).is_err());
-    let boundary = bytes.len();
-    bytes.extend(to_vec(&next).unwrap());
-    let mut stream = Cursor::new(&bytes);
-    let first: V36Message = rmp_serde::from_read(&mut stream).unwrap();
-    assert_eq!(first, old);
-    assert_eq!(stream.position() as usize, boundary);
-    let second: V36Message = rmp_serde::from_read(&mut stream).unwrap();
-    assert_eq!(second, next);
-    assert_eq!(stream.position() as usize, bytes.len());
-}
-
-#[test]
 fn compact_snapshot_preserves_container_and_all_eleven_slots() {
     let mut w = sample();
     w.snapshot.container = Some(Box::new(ContainerSnapshot {
@@ -122,16 +100,10 @@ fn required_arrays_reject_wrong_lengths_types_and_missing_parts() {
 }
 
 #[test]
-fn only_wrapped_snapshot_rejects_oversized_or_invalid_inline_rows() {
+fn wrapped_snapshot_rejects_oversized_or_invalid_inline_rows() {
     let mut w = sample();
     w.snapshot.items = (0..=INLINE_LIMIT as u32).map(item).collect();
     reject(&w);
-    let old = V36Message::World3d(w.snapshot);
-    assert_eq!(
-        from_slice::<V36Message>(&to_vec(&old).unwrap()).unwrap(),
-        old
-    );
-
     let mut w = sample();
     w.snapshot.items = vec![item(1), item(1)];
     reject(&w);

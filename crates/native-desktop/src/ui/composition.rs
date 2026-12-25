@@ -25,37 +25,15 @@ pub(crate) struct Overlay {
     #[cfg(feature = "window-check")]
     pub industry: crate::check::industry::Layout,
     #[cfg(feature = "window-check")]
-    pub utility: crate::check::utility::Layout,
-    #[cfg(feature = "window-check")]
-    pub station: crate::check::station::Layout,
-    #[cfg(feature = "window-check")]
     pub drawing: crate::check::industry::Drawing,
     #[cfg(feature = "window-check")]
     pub surface_ready: bool,
     #[cfg(feature = "window-check")]
     pub horizon: crate::check::horizon::Sample,
-    #[cfg(feature = "window-check")]
-    pub draws: Option<Box<exa_native_renderer::gpu::Draws>>,
-    #[cfg(feature = "window-check")]
-    pub bags: usize,
 }
 
 #[cfg(feature = "window-check")]
 impl Overlay {
-    pub fn check_items(&self) -> Option<&exa_native_client::inventory::Action> {
-        match self.request.as_ref()? {
-            Request::Items(r) => Some(r.action()),
-            _ => None,
-        }
-    }
-
-    pub fn check_craft(&self) -> Option<exa_native_client::crafting::Action> {
-        match self.request.as_ref()? {
-            Request::Craft(r) => Some(r.action()),
-            _ => None,
-        }
-    }
-
     pub fn check_request(&self) -> &'static str {
         match self.request.as_ref() {
             None => "None",
@@ -113,14 +91,6 @@ impl Status {
         );
         #[cfg(feature = "window-check")]
         let industry = crate::check::industry::Layout::inspect(&output, panel, editing, consumes);
-        #[cfg(feature = "window-check")]
-        let utility = crate::check::utility::Layout::inspect(&output, panel, editing, consumes);
-        #[cfg(feature = "window-check")]
-        let station = if crate::check::station::active() {
-            crate::check::station::Layout::inspect(&output, panel, consumes)
-        } else {
-            Default::default()
-        };
         let glyph_quads = if let Some(depth) = labels.depth {
             painter.paint_with_world(
                 &self.context,
@@ -139,19 +109,11 @@ impl Status {
             #[cfg(feature = "window-check")]
             industry,
             #[cfg(feature = "window-check")]
-            utility,
-            #[cfg(feature = "window-check")]
-            station,
-            #[cfg(feature = "window-check")]
             drawing: Default::default(),
             #[cfg(feature = "window-check")]
             surface_ready: false,
             #[cfg(feature = "window-check")]
             horizon: Default::default(),
-            #[cfg(feature = "window-check")]
-            draws: None,
-            #[cfg(feature = "window-check")]
-            bags: 0,
             #[cfg(feature = "window-check")]
             hud_request: matches!(&request, Some(Request::Hud(_))),
             #[cfg(feature = "window-check")]

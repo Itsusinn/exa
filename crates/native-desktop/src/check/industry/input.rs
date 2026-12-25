@@ -106,71 +106,8 @@ pub(in crate::check) fn aimed(camera: Camera, point: [f32; 3]) -> bool {
     delta.sin().atan2(delta.cos()).abs() < 1e-5 && (camera.view.pitch - pitch).abs() < 1e-5
 }
 
-fn utility_key(
-    key: Key,
-    panel: Panel,
-    capture: Capture,
-    focused: bool,
-    consumed: bool,
-    utility: bool,
-) -> bool {
-    utility
-        && focused
-        && consumed
-        && panel == Panel::Inspection
-        && capture == Capture::Free
-        && matches!(key, Key::PageUp | Key::PageDown | Key::Enter)
-}
-
-#[test]
-fn utility_keys_require_focused_free_inspection() {
-    for k in [Key::PageUp, Key::PageDown, Key::Enter] {
-        assert!(!permitted(k, Panel::Inspection, Capture::Free));
-        assert!(utility_key(
-            k,
-            Panel::Inspection,
-            Capture::Free,
-            true,
-            true,
-            true
-        ));
-        for (p, c, f, u, d) in [
-            (Panel::Inspection, Capture::Free, true, true, false),
-            (Panel::Inspection, Capture::Free, false, true, true),
-            (Panel::Inspection, Capture::Free, true, false, true),
-            (Panel::None, Capture::Free, true, true, true),
-            (Panel::Inspection, Capture::Captured, true, true, true),
-        ] {
-            assert!(!utility_key(k, p, c, f, u, d));
-        }
-    }
-}
-
 impl Batch {
     pub fn send(self, c: &mut Controls, keys: &mut Keys, dpi: f64) -> Result<Value> {
-        self.send_inner(c, keys, dpi, false)
-    }
-
-    pub(in crate::check) fn send_utility_key(
-        self,
-        c: &mut Controls,
-        keys: &mut Keys,
-        dpi: f64,
-    ) -> Result<Value> {
-        ensure!(matches!(
-            self,
-            Self::Key(Key::PageUp | Key::PageDown | Key::Enter)
-        ));
-        self.send_inner(c, keys, dpi, true)
-    }
-
-    fn send_inner(
-        self,
-        c: &mut Controls,
-        keys: &mut Keys,
-        dpi: f64,
-        utility: bool,
-    ) -> Result<Value> {
         ensure!(c.mode == Mode::Virtual && (c.focused || matches!(self, Self::Focus)));
         let device_id = DeviceId::dummy();
         let mouse = |button, state| WindowEvent::MouseInput {
@@ -197,13 +134,8 @@ impl Batch {
                 json!({"virtual":"hover","target":target,"pixel":[x,y]})
             }
             Self::Down(target, pixel) => {
-                let life = crate::check::life_layout();
-                let view = target == if life { "view" } else { "视角" };
-                let death = life
-                    && c.game.frame().world.dead()
-                    && consumed
-                    && matches!(target, "successor" | "home");
-                ensure!(capture == Capture::Free && (view || death) == (panel == Panel::None));
+                let view = target == "视角";
+                ensure!(capture == Capture::Free && view == (panel == Panel::None));
                 ensure!(!view || !consumed);
                 let press = mouse(MouseButton::Left, ElementState::Pressed);
                 c.sync_ui(&NoPointer);
@@ -225,17 +157,7 @@ impl Batch {
                 json!({"virtual":"left-up","target":target})
             }
             Self::Key(key) => {
-                ensure!(
-                    !utility && permitted(key, panel, capture)
-                        || utility_key(
-                            key,
-                            panel,
-                            capture,
-                            c.focused && !c.ui.editing(),
-                            consumed,
-                            utility
-                        )
-                );
+                ensure!(permitted(key, panel, capture));
                 let digit;
                 let text = match key {
                     Key::Slash => Some("/"),

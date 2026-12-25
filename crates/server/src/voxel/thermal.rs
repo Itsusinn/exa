@@ -622,9 +622,7 @@ mod tests {
         assert_eq!(w.clock.elapsed_seconds(), 2);
         assert_eq!(w.survival.thermal.as_ref().unwrap()[&[1; 16]], original);
         w.unregister_player(3);
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/thermal");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("thermal");
         let path = dir.path().join("world.bin");
         w.save(&path).unwrap();
         let mut loaded = VoxelWorld::load(&path).unwrap();

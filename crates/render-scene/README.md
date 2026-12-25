@@ -25,7 +25,7 @@ Git 不含 target。先按 [A2 采集说明](../render-capture/README.md) 用 `c
 
 | A2 索引与协议 | B2 清单 | 模拟起点、日历起点 |
 | --- | --- | --- |
-| v1/35、v2/36 | v1，省略 source 和 frame_tick | 均取首个 authority_tick |
+| 历史 v1/35、v2/36 | 曾省略 source 和 frame_tick | 仅供旧包格式考古 |
 | v3/37 | v2，source 记录 a2_version、protocol、collector_sha256、sim_tick、clock_tick | 首个 state.frame.tick、state.clock_sync，允许不同 |
 
 v2 每步另存实录中最后发布的 `frame_tick`，须为正且不小于该步 `clock_sync`。同一连接可跳过或重复采样，已发布帧和日历不倒退，同帧日历相同。重连重建发布下界。首步两项须与 source 对应，不对帧号与权威日历强加先后关系。来源、起点或帧戳缺失、显式 null、错版和未知版本均拒绝。单独读包能检查内部一致性，来源真实性还须用可信外部指纹，或从可信 A2、A3 重编对照。
@@ -80,7 +80,7 @@ cargo +stable fmt -p exa-render-scene -- --check
 1. 固定文件名 `scene.json`（≤16 MiB）、`scene.sha256`（原始 JSON 的 64 个小写十六进制 SHA-256 字符，无换行）和 `geometry.bin`（≤1536 MiB）。JSON 内的 geometry_bytes 与 geometry_sha256 绑定完整缓冲。cpu.json 不参与。无清单指定路径。校验用于识别误用和损坏，不能认证来源。建议启动前运行 verify，在宿主内再次比对给定指纹和实际文件。两次单独采集或不同数学库的浮点结果不能假定一致。
 2. B4 在默认特性下用 [Package::open 和 planes](examples/read.rs)，其只读切片可直接作为独立的 Float32x3、Float32x3、Float32x2、可选 Float32x4 与 Float32x2、Uint32 缓冲。Rust 装载会一次性读取并检查整个缓冲，计时应单列。
 3. 表面内无填充，小端 f32，索引从本表面顶点 0 起的 u32，每三个索引一个三角形。每面字节数为地形 56n + 4k，工业 32n + 4k。地形位置已是世界坐标，不再加原点。工业保留局部坐标，按每个设备的四个 translations 各平移一次，原行列次序为先行再设备。CPU 地形原为逆时针，将 021、032 两面还原为四角，索引改成 012、023。工业原为顺时针，保留索引，缺索引则顺序生成。两者均验证叉积与三顶点法线之和点积为负。wgpu 用 TriangleList、Cw。仅额外镜像坐标时调整正面，避免双翻。
-4. 地形按 sRGB 函数转换一次，RGBA 的 A 为 1，UV2 是 pattern 和顶点 occlusion。R6 网格只提供色值与图案，用该版唯一水色 (0.29, 0.49, 0.58) 和图案 0 单独分面。工业保留 A3 线性 albedo_linear、材质原名、metallic 与 roughness。
+4. 地形按 sRGB 函数转换一次，RGBA 的 A 为 1，UV2 是 pattern 和顶点 occlusion。该网格只提供色值与图案，用该版唯一水色 (0.29, 0.49, 0.58) 和图案 0 单独分面。工业保留 A3 线性 albedo_linear、材质原名、metallic 与 roughness。
 5. 每批先按 upload 中的资源 ID 建立本批临时对象，引用 resources[id].surfaces 对应的 surfaces 表。几何去重只节省包空间，逻辑上传仍按每个新 ID 执行。空列表表示完成的空网格，必须登记和回执。有效键是包指纹、回放实例、session 和 ID，不能仅用位置、当前 epoch 或表面下标替代。每批可分帧准备，须等**全部**有效回执后才统一切换相机和 visible；Rust 可用 Batch::accepts 核对本批回执。缺失、重复、旧回放或失败应中止，保留诊断。重连时废止旧任务。
 6. visible 是完整有序列表，包含空结果及 fallback 子集，未选中但尚未释放的资源继续驻留。上传成功后核对宿主实际资源表、可见 ID 顺序和几何数，切换后按 release 移除，GPU 最后一次引用结束再物理销毁。每批至少提交一次对应画面，记录 tick、批内序号、上传/可见/释放 ID、完成时刻、提交与呈现证据。upload_triangles 按资源单份，visible_triangles 含实例、未做视锥或遮挡剔除。coverage 为 B1 的 CPU 计划报告，vertices 是远景索引展开数。每一步末批完成且宿主满足 gate 才前进，提前满足 near 也不得跳过后续批。退出先清可见集合，再处理 close，核实表和队列清空。
 

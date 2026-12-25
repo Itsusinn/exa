@@ -75,7 +75,7 @@ fn kit(g: &mut Controller) {
 }
 
 #[test]
-#[ignore = "Requires a new EXA_COLUMN_RUN from column native::prepare and exclusive loopback"]
+#[ignore = "Requires a new EXA_COLUMN_RUN from industry column::prepare and exclusive loopback"]
 fn three_vessels() {
     let mut first = None;
     run("EXA_COLUMN_RUN", "column", |d, restart, paths| {

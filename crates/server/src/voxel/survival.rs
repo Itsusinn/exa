@@ -869,9 +869,7 @@ mod tests {
     #[test]
     fn death_survives_reconnect_and_new_life_requires_matching_confirmation() {
         let (mut w, _rx) = fixture();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/life-tests");
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = tempfile::tempdir_in(root).unwrap();
+        let dir = crate::test_dir("life-tests");
         let path = dir.path().join("world.bin");
         let old = w.players[&1].character.inventory.clone();
         w.new_character(1, 1);

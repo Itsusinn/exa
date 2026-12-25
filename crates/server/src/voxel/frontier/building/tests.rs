@@ -170,10 +170,7 @@ fn rejected(w: &mut VoxelWorld, reason: &str, command: impl FnOnce(&mut VoxelWor
 }
 
 fn reopen(mut w: VoxelWorld) {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r7-c2c3a-validation/worlds");
-    fs::create_dir_all(&root).unwrap();
-    let dir = tempfile::tempdir_in(root).unwrap();
+    let dir = crate::test_dir("r7-c2c3a-validation/worlds");
     let path = dir.path().join("world.bin");
     w.unregister_player(1);
     let before = w.frontier_snapshot().unwrap();

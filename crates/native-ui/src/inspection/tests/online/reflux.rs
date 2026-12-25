@@ -182,7 +182,7 @@ fn construct(d: &mut Driver, paths: &Paths) {
 }
 
 #[test]
-#[ignore = "Requires a fresh EXA_REFLUX_RUN from column_loop native::prepare and exclusive loopback"]
+#[ignore = "Requires a fresh EXA_REFLUX_RUN from industry reflux::prepare and exclusive loopback"]
 fn planning_loop() {
     let mut saved = None;
     run("EXA_REFLUX_RUN", "reflux", |d, restart, paths| {
