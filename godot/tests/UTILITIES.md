@@ -1,6 +1,6 @@
 # 生存供电与供水验收
 
-下面先回归原工业设备，再分别检查接线、服务端回执、操作面板和沙盒测试动力。用 Windows 桌面上的 PowerShell 7.6，在仓库根目录按顺序执行。按[源码运行说明](../../README.md#从源码运行)准备 Rust stable、Cargo script 所需的 nightly、just 和 Godot 4.7.2。`GODOT_BIN` 设为主程序绝对路径，不用 `_console.exe`。Mono 版需能找到 .NET。客户端和服务端都用本树版本，当前协议 36、世界 v29、工业 v8。
+下面先回归原工业设备，再分别检查接线、服务端回执、操作面板和沙盒测试动力。用 Windows 桌面上的 PowerShell 7.6，在仓库根目录按顺序执行。按[工具链与链接器](../../AGENTS.md#工具链与链接器)准备 Rust stable、Cargo script 所需的 nightly、just 和 Godot 4.7.2。`GODOT_BIN` 设为主程序绝对路径，不用 `_console.exe`。Mono 版需能找到 .NET。客户端和服务端都用本树版本，当前协议 36、世界 v29、工业 v8。
 
 ## 隔离与启动
 

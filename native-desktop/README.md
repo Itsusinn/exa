@@ -4,7 +4,7 @@
 
 ## 进入游戏
 
-Linux 构建需要 pkg-config 和 ALSA 开发文件。窗口走 X11（Wayland 桌面需 XWayland），渲染使用 Vulkan。启动时通过 fontconfig 的 `fc-match` 选择简体中文字体并检查字形。文本复制粘贴仅限进程内。用 `just dev` 测试独立服联机，或按[从源码运行](../README.md#从源码运行)分别启动客户端和服务端。
+Linux 构建需要 pkg-config 和 ALSA 开发文件。窗口走 X11（Wayland 桌面需 XWayland），渲染使用 Vulkan。启动时通过 fontconfig 的 `fc-match` 选择简体中文字体并检查字形。文本复制粘贴仅限进程内。用 `just dev` 测试独立服联机，或按[本地启动命令](../AGENTS.md#本地启动命令)分别启动客户端和服务端。
 
 在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 Windows 的 `exa.exe` 或 Linux 的 `exa`。不要将验收构建用于发包。在 Windows 上用 `just native-package debug` 或 `just native-package release` 串行生成[独立包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内共九项，含按两次构建记录生成的依赖许可清单，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../docs/r10/native-package.md)。
 

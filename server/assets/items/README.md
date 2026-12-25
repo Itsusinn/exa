@@ -56,7 +56,7 @@
 
 背包按克和毫升对全部 36 格求和。缺少测量数据的旧物品仍可转移，界面另列数据不全的件数。重量和体积只供显示，不限制移动、拾取或制作。实际受格数、堆叠上限和独立实例占格约束。
 
-验证定义与迁移可依次运行以下命令。制作规则另见[配方验收](../recipes/README.md#修改后验收)。Godot 测试需先按[源码运行说明](../../../README.md#从源码运行)配置环境。另见[随身模型检查](../../../godot/tests/item_visual_v6.gd)与[设备模型检查](../../../godot/tests/industry_models.gd)。
+验证定义与迁移可依次运行以下命令。制作规则另见[配方验收](../recipes/README.md#修改后验收)。Godot 测试需先按[工具链与链接器](../../../AGENTS.md#工具链与链接器)配置环境。另见[随身模型检查](../../../godot/tests/item_visual_v6.gd)与[设备模型检查](../../../godot/tests/industry_models.gd)。
 
 ```powershell
 cargo test -p exa-server --lib --jobs 2 items::tests

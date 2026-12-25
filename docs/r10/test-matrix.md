@@ -20,9 +20,9 @@ Linux x86-64 在独立 Xvfb 上运行普通 `desktop` 客户端，使用虚拟�
 
 ## 使用方法
 
-- [从源码运行](../../README.md#从源码运行)及[验证](../../README.md#验证)给出完整步骤。Windows，Godot 4.7.2，正式 [godot 工程](../../godot/project.godot) 与本树匹配的 [GDExtension](../../godot/exa.gdextension)。先关闭占用 DLL 的实例，`just build` 后导入。大型 Cargo 操作串行、`--jobs 2`，不用 WASM。使用 `target/` 下独立世界、证书、身份、设置与独立端口，按手册隔离用户目录，绝不复用真实存档。
+- [本地启动命令](../../AGENTS.md#本地启动命令)及[旧版回归与对照](../../AGENTS.md#旧版回归与对照)给出完整步骤。Windows，Godot 4.7.2，正式 [godot 工程](../../godot/project.godot) 与本树匹配的 [GDExtension](../../godot/exa.gdextension)。先关闭占用 DLL 的实例，`just build` 后导入。大型 Cargo 操作串行、`--jobs 2`，不用 WASM。使用 `target/` 下独立世界、证书、身份、设置与独立端口，按手册隔离用户目录，绝不复用真实存档。
 - 下表的 **H** 表示无头检查，**G** 表示实际图形会话，按相应步骤使用 Forward+。小写配方名按 `just godot-` 加该名称执行，例如 `H smoke` 对应 `just godot-smoke`。工业表运行列标为 H／G 的配方分别用原名与追加 `-graphics` 的名称，只有小写配方名遵循此规则。远景三项共用 `just godot-distant`，顺序见下文。核对 [justfile](../../justfile) 与[启动器分派](../../scripts/godot.rs)，不能按任意脚本名推断有对应配方。
-- 中文主题和 V 版号指向上述 README「验证」内的同名主题或对照说明。[界面](../../README.md#界面回归)、[生存双窗口](../../README.md#生存双窗口复测)、[制作](../../godot/tests/CRAFTING.md)、[供水](../../godot/tests/UTILITIES.md)有专门步骤。独立 H 入口按 `godot --headless --audio-driver Dummy --path godot --script res://tests/distant_incremental.gd` 这一形式替换文件名。G 入口依手册传参和准备夹具，不能只去掉 `--headless`。图形自动化只用虚拟输入，不锁定、移动或隐藏桌面鼠标。
+- 中文主题和 V 版号指向上述 `AGENTS.md`「旧版回归与对照」内的同名主题或对照说明。[界面](../../AGENTS.md#界面回归)、[生存双窗口](../../AGENTS.md#生存双窗口复测)、[制作](../../godot/tests/CRAFTING.md)、[供水](../../godot/tests/UTILITIES.md)有专门步骤。独立 H 入口按 `godot --headless --audio-driver Dummy --path godot --script res://tests/distant_incremental.gd` 这一形式替换文件名。G 入口依手册传参和准备夹具，不能只去掉 `--headless`。图形自动化只用虚拟输入，不锁定、移动或隐藏桌面鼠标。
 - 核对退出码、无脚本错误和资源泄漏、对应终态或实际断言与产物。读回图像要核尺寸、机位、覆盖状态和像素条件。仅写 PNG 的场景须另做目视比较。计时、字节和截图数量均不代表测试项数。Dummy 只验软件混音。遇设备丢失或驱动错误保留日志和阶段记录，停止图形复跑。
 - 每个脚本只在入口表登记一次。继承或预加载会共享方法，派生脚本可覆盖 `run`，不会自动覆盖基类全部断言。89 个同名 `.gd.uid` 是资源身份，跟随对应脚本保留，无独立测试。两个 Markdown 文件是操作手册。图集、站点 JSON、起点档和截图不属于这里的 180 个跟踪文件。
 
@@ -196,11 +196,11 @@ Linux x86-64 在独立 Xvfb 上运行普通 `desktop` 客户端，使用虚拟�
 2. **完整森林。** 默认未设 `EXA_HORIZON_QUICK`，森林冷加载限 1800 秒，全程 2400 秒。验证 81 个独立 512 m 根按 9×9 排列、X/Z 覆盖玩家 ±2048 m。首度根齐与全部目标收敛分别记时。后者还要求目标集合非空，全部目标（含零顶点的空结果）已收到并完成上传交接，过期、待处理、在途、就绪未取均为零。完整验收另查回退为空。快速档设为 `1`，与荒漠、负向跨界、连续 A/B/A 折返及重连只要求各自的近区和守卫恢复，另报面积与根数。检查 epoch 推进、换代、退出后近区／远景／回退／任务清空。
 3. **实景证据。** 同机位远景开关、带大气和无雾对照，保持 ACES、曝光、天空与 MSAA 4×，每组至少 16 个样本变化。完整森林另抬高相机 110 m，无雾检查实际变换后的索引几何，视锥内须有水平距离超过 1536 m 且三维距离不超过 2048 m 的顶点。视锥查询未测遮挡，根齐和整图有差异也不能证明最远顶点实际贡献像素。后继 GPU 测试计划在同机位回读颜色并关联深度或可见对象，逐帧看接缝、孔洞、重复绘制、粗化跳变、透明排序和运动闪烁。保留原图、`progress.json`、`metrics.json` 与日志。
 4. **预算与持续性。** 实景采样核原始缓存 ≤1536 块且 ≤48 MiB、目标 ≤1024、待处理 ≤1536、在途和就绪各 ≤1，显示 ≤1536 节点、展开顶点 ≤1536×24576，回退 ≤96 段且 ≤300000 顶点。每帧近远合计至多两次上传，2 ms 为软预算，另报超时帧。区分近区排队、后台计算、完成待取、主线程转换、帧间隔、视口 CPU/GPU、Godot 内存与整卡显存。分位数不能相加，诊断全量拉取与截图读回会扰动结果。
-5. **可比复跑。** [README 验证](../../README.md#验证)的 V13、V8 步骤使用 `--diagnostic-60` 与 Dummy，相应配方默认路径有 120 FPS 上限，记录分辨率、驱动、冷暖缓存、档位、实际位移、排空、首次守卫和全覆盖时间。固定场景预热 120 帧取 360 帧。长测两会话各 10×30 秒，`--smoke` 各 2×5 秒。探针按 `EXA_PROBE_MODE` 分开跑 normal、legacy、off、continuous、paced、flora，保留补光过渡和卸载结果。还需多显卡、不同分辨率、双端、满回退、持续全景与工业负载。历史 AMD Vulkan 设备丢失原因仍未确认。
+5. **可比复跑。** [AGENTS.md 验证步骤](../../AGENTS.md#旧版回归与对照)的 V13、V8 步骤使用 `--diagnostic-60` 与 Dummy，相应配方默认路径有 120 FPS 上限，记录分辨率、驱动、冷暖缓存、档位、实际位移、排空、首次守卫和全覆盖时间。固定场景预热 120 帧取 360 帧。长测两会话各 10×30 秒，`--smoke` 各 2×5 秒。探针按 `EXA_PROBE_MODE` 分开跑 normal、legacy、off、continuous、paced、flora，保留补光过渡和卸载结果。还需多显卡、不同分辨率、双端、满回退、持续全景与工业负载。历史 AMD Vulkan 设备丢失原因仍未确认。
 
 ## 默认忽略项与跨进程验收
 
-以下 15 项均有 `#[ignore]`。服务端 11 项用 `cargo test -p exa-server --lib --jobs 2`，客户端 4 项用 `cargo test -p exa-client --test multiplayer --jobs 2`，接表中全名及 `-- --ignored --exact --nocapture`。按[验证步骤](../../README.md#验证)、[制作手册](../../godot/tests/CRAFTING.md)或[供水手册](../../godot/tests/UTILITIES.md)设置前置数据和环境。每次确认实际命中 1 项、0 忽略。四项标「启动」的 Rust 测试会拉起正式图形进程。其余为原生检查、准备或回读。
+以下 15 项均有 `#[ignore]`。服务端 11 项用 `cargo test -p exa-server --lib --jobs 2`，客户端 4 项用 `cargo test -p exa-client --test multiplayer --jobs 2`，接表中全名及 `-- --ignored --exact --nocapture`。按[验证步骤](../../AGENTS.md#旧版回归与对照)、[制作手册](../../godot/tests/CRAFTING.md)或[供水手册](../../godot/tests/UTILITIES.md)设置前置数据和环境。每次确认实际命中 1 项、0 忽略。四项标「启动」的 Rust 测试会拉起正式图形进程。其余为原生检查、准备或回读。
 
 | 包与用途 | 全名及源码 | 输入、证据和限制 |
 | --- | --- | --- |
@@ -222,7 +222,7 @@ Linux x86-64 在独立 Xvfb 上运行普通 `desktop` 客户端，使用虚拟�
 
 ### 真实 UI 与双端核账
 
-- **分清路径。** 无头 multiplayer 是独立服加一个 Godot 进程中的两个 GameBridge。救援另按 [README 双窗口步骤](../../README.md#生存双窗口复测)由 `survival_partial_remains` 生成带号档，独立服与两端分终端，角色 2 先启动再到 1，核两端 PASS 和三张图，正常停服。真正自动拉起两个独立客户端的四条路径如下。后继验收须继续经过正式 UI、真实 TLS/QUIC 和磁盘，不能只回放场景数据。
+- **分清路径。** 无头 multiplayer 是独立服加一个 Godot 进程中的两个 GameBridge。救援另按 [AGENTS.md 双窗口步骤](../../AGENTS.md#生存双窗口复测)由 `survival_partial_remains` 生成带号档，独立服与两端分终端，角色 2 先启动再到 1，核两端 PASS 和三张图，正常停服。真正自动拉起两个独立客户端的四条路径如下。后继验收须继续经过正式 UI、真实 TLS/QUIC 和磁盘，不能只回放场景数据。
 - **隔离与退出。** 两套启动器使用匹配的本树 debug 独立服、已安装扩展和 `GODOT_BIN` 主程序。检查其实际寻找的 `target/debug/exa-server.exe`，全局 Cargo 输出目录可能不同。每组新目录，每轮分配回环端口和新证书，客户端只信本轮证书，两角色 UUID、设置和用户目录分离。重连和 reopen 按角色复用 UUID，不能把会话玩家 ID 当持久身份。每轮核一服两端日志、退出码、无队列溢出或异常断流，等两端退出，关闭服的标准输入，等停服存盘，回读后同档重开再核。两轮共六次正常进程退出。
 - **远行和城堡。** [round](../../server/src/voxel/expedition_tests.rs) 使用 960×600。远行预置仓库、低生命和脱水宽限，两端开箱后屏障冻结轮询，同修订触发槽位激活信号。两端都见箱空，仅一人库存修订增加，另一人收到内容已变。核胜者死亡继任、另一人饮水救援和遗物归属。直接发控件信号未覆盖鼠标命中。城堡为独立沙盒，双方核互见、守卫、拾取和重连，按两端 JSON 比对坐标、角色、箱空且修订 1、工具只归一号。
 - **制作。** [共享启动器](../../tests/support/peer_launch.rs)用于制作和供水，分别传两个不同的隐藏父窗口句柄，1280×800、Forward+、Dummy。制作在可见槽中心经视口注入 Shift 点击，`EXA_CRAFT_FIRST` 只影响先后。两份 settled 恰一人 won，只有胜方制成石刀。中途断线不扣料，以多次世界秒和剩余步约束证明制撬棍与小修区间相交。核脱水继任、另一人保留修理、一包遗物和七件不同工具身份。起点预置材料且移除 NPC。
@@ -235,7 +235,7 @@ Linux x86-64 在独立 Xvfb 上运行普通 `desktop` 客户端，使用虚拟�
 | --- | --- | --- |
 | [正式场景](../../godot/src/main.gd)，`just demo`、`just client`、`just dev` 或 `just server` 加客户端 | 保留离线、单人、独立服与 CLI 直入截图分支。真人另验走跳碰撞、FOV、默认光标自由、主动首击只捕获、Esc／背包／聊天／失焦清按键、恢复不自动捕获、最小化、缩放、DPI、返回与退出 | 对照[待验收](../../PLAN.md#待验收)继续核双端移动纠正、近战和敌击、拾取背包、共享箱、方块、聊天、死亡复活和重连。实听天气、脚步、UI 与世界音量隔离，不动系统或 Master。隐藏父窗与虚拟输入无法覆盖真人操作 |
 | [脚本](../../scripts/godot.rs)及[共享辅助](../../scripts/support/mod.rs)，`just scripts-check`、`just scripts-test` | 保留四个 Cargo script 的格式与 Clippy。脚本测试四项分别查编辑器配置剥离、Unicode 复制与同长 DLL 差异、世界音频暂存、打包日志报错拒绝 | 不把脚本单测当作导出运行。可选 `just editor`、`just godot-mcp` 只作编辑器辅助，另核正式项目根目录与工具隔离 |
-| [导出说明](../../README.md#导出与编辑器)及[预设](../../godot/export_presets.cfg)，`just export-debug` 后 `just export-release` | Windows x86_64 标准模板、运行文件白名单、移除编辑器配置、无头 Dummy 导入打包，日志含 ERROR 即失败。另验各档 EXE、PCK 和 exa_godot.dll 哈希及模板匹配，主场景、扩展、脚本、模型、音频映射与非空采样，排除测试、插件、托管程序集、MCP、凭据和存档 | 配方不启动成品。关闭编辑器及 MCP 后按档在独立目录用原版入口做新建、同身份重开、当前证书独立服登录、停服供水站整档副本写回。逐场验 DLL、退出码、HUD、CAPTURE_DISTANT、日志、清单与事实，不能向发布模板注入测试脚本 |
+| [导出说明](../../AGENTS.md#导出与发布)及[预设](../../godot/export_presets.cfg)，`just export-debug` 后 `just export-release` | Windows x86_64 标准模板、运行文件白名单、移除编辑器配置、无头 Dummy 导入打包，日志含 ERROR 即失败。另验各档 EXE、PCK 和 exa_godot.dll 哈希及模板匹配，主场景、扩展、脚本、模型、音频映射与非空采样，排除测试、插件、托管程序集、MCP、凭据和存档 | 配方不启动成品。关闭编辑器及 MCP 后按档在独立目录用原版入口做新建、同身份重开、当前证书独立服登录、停服供水站整档副本写回。逐场验 DLL、退出码、HUD、CAPTURE_DISTANT、日志、清单与事实，不能向发布模板注入测试脚本 |
 | [形式化 CI](../../.github/workflows/verus.yml) | main 推送、PR、手动触发。Verus、Vest 及选定 stable 测试，含 codec、model、protocol、simulation、client-core、服务端库存存档与命令、帧与两项多人互操作、工业、调度、远景及蒸馏 | 保留过滤范围并核实际命中数，不能推断完整工作区或图形已过 |
 | [发布 CI](../../.github/workflows/release.yml) | 仅手动。检查标签、下载校验、`just check`、`just test`、脚本单测、冒烟、工业模型、双桥、Release 独立服和导出。核 DLL 哈希、原版无头 demo 与独立服登录、初始化、错误日志、超时、存盘退出 | 保留 ZIP 白名单、客户端三件套、独立服、README、许可与构建信息、SHA256SUMS、标签提交一致及不覆盖已有发布。默认发布，可选草稿。无 Debug 实跑、双窗口或 GPU 证据。本次未触发 |
 
@@ -314,7 +314,7 @@ git -c core.whitespace=blank-at-eol,blank-at-eof diff --no-index --check -- /dev
 | Godot 正式画质、光照与材质 | [D2b1](godot-quality-replay.md) 和 [D2b2](godot-quality-benchmark.md) 的 r6-daylight-v1 只验 Godot，核对资源、阴影、SDFGI、空绘和单端报告 | 固定太阳，未等 GI 收敛，缺方块标签、倒角、额外植被、实体、UI 和天气循环。保留 V7 开关、天空水面、动态补光及世界音频原用例 |
 | 正式游戏、权威编辑与读档 | [短程](godot-live.md)、[长程](godot-live-long.md) 和[四轮无回读报告](godot-live-report.md)。正式主场景和单人权威服，用虚拟左键采掘 X=15/16，核对 frames.jsonl、实际上传、重开身份、背包及停服两段。森林覆盖与飞行恢复分列 | 实时世界画廊坐标没有 A3 设备。飞行和重开仍可见截断。首次长程 capture 在洞穴丢失 Vulkan 设备，整轮失败，后续成功无法判定根因。保留独立服双端及真人验收 |
 | 服务端、回环和客户端分项 | [D2c1](server-cpu.md) 森林生成及调度、[D2c2](loopback.md) 编解码与 TLS 回环、[D2c3](mesh-cpu.md) 网格及交接。分别查 R10_CPU、固定流与 diagnose 实录、cpu.json 和独立 jobs 对照 | 不同进程、时钟和任务范围，不能相加解释某帧。单独保留 Verus、Vest、原生和真实端到端检查 |
-| 正式 UI、双端与交付 | 沿用上文全部脚本、Rust 双端驱动、[制作](../../godot/tests/CRAFTING.md)、[供水](../../godot/tests/UTILITIES.md)、[发布与导出](../../README.md#导出与编辑器) | 菜单、聊天、背包、HUD、交互焦点、实体和持物、音频及听感、双客户端同步与争用、停服核账、Debug/Release 导出、PCK 与 MCP 排除均未由回放替代 |
+| 正式 UI、双端与交付 | 沿用上文全部脚本、Rust 双端驱动、[制作](../../godot/tests/CRAFTING.md)、[供水](../../godot/tests/UTILITIES.md)、[发布与导出](../../AGENTS.md#导出与发布) | 菜单、聊天、背包、HUD、交互焦点、实体和持物、音频及听感、双客户端同步与争用、停服核账、Debug/Release 导出、PCK 与 MCP 排除均未由回放替代 |
 
 ### 驱动与辅助资源
 

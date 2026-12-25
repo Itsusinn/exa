@@ -116,7 +116,7 @@
 
 - Rust 运行 `just check`、`just test`。实际 QUIC 路径可单独运行 `just test-multiplayer`。发送队列边界见 `temporary_backpressure_pauses_bulk_streaming_but_keeps_live_snapshots`。
 - 制作的[配方与练习回归](server/assets/recipes/README.md#修改后验收)区分生产表和测试配方。核对[最后一步受伤与死亡](server/src/voxel/crafting/tests/lifecycle.rs)、[争用与继任](client/tests/multiplayer/crafting/stock.rs)及[断线重开](client/tests/multiplayer/crafting/lifecycle.rs)。界面入口见[制作页测试](godot/tests/crafting_ui.gd)。这些行为由测试覆盖，未纳入[既有形式化证明](verification/README.md)。
-- 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [README](README.md#界面回归)。
+- 会话和 UI 运行 `just godot-smoke`、`just godot-multiplayer`、`just godot-survival`、`just godot-containers`。菜单、音频和反馈的独立脚本见 [AGENTS.md](AGENTS.md#界面回归)。
 - 工业运行 `just godot-industry-route`、`just godot-industry-flow`、`just godot-industry-thermal`、`just godot-industry-units`、`just godot-distillation`。跨场景复查要覆盖取消后重开、旧回复晚到和断线清理。
 - [接收队列](client/src/network_client/inbox.rs)用 `cargo test -p exa-client --lib --jobs 2 network_client::inbox::tests`，[双端争用与重连](client/tests/multiplayer/utility.rs)用 `cargo test -p exa-client --test multiplayer --jobs 2 utility::`。另见[停服账目核对](server/src/voxel/utility_graphics/audit.rs)，其中 `stopped_station` 依赖完整图形运行记录，默认忽略。
 

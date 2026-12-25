@@ -1,6 +1,6 @@
 # 随身制作验收
 
-在 Windows 桌面新开 PowerShell 7.6，从仓库根目录按顺序执行。先按[源码运行说明](../../README.md#从源码运行)准备工具链，`GODOT_BIN` 指向 Godot 4.7.2 主程序的绝对路径，不用 `_console.exe`。Mono 版需要能找到 .NET。确认没有实例占用本树扩展后再构建。
+在 Windows 桌面新开 PowerShell 7.6，从仓库根目录按顺序执行。先按[工具链与链接器](../../AGENTS.md#工具链与链接器)准备工具链，`GODOT_BIN` 指向 Godot 4.7.2 主程序的绝对路径，不用 `_console.exe`。Mono 版需要能找到 .NET。确认没有实例占用本树扩展后再构建。
 
 只用虚拟输入和 Dummy 声音。图形项需要可运行 Vulkan Forward+ 的桌面，隐藏父窗口仍会实际绘制。每次复跑使用新目录，失败也保留现场。遇到设备丢失立即停止后续图形测试。以下示例只改变当前会话及其子进程的环境。
 
@@ -26,7 +26,7 @@ cargo test -p exa-client --test multiplayer --jobs 2 crafting:: -- --test-thread
 if ($LASTEXITCODE) { throw 'QUIC test failed' }
 ```
 
-隔离用户目录可能使编译缓存包装器找不到缓存，示例在本窗口禁用它。核对两份 DLL 的 SHA-256 一致，两个测试集都实际运行了用例。全仓回归入口见[验证](../../README.md#验证)。下文两项城堡检查点测试和一项双端测试默认忽略，需要逐项运行。每条带 `--ignored --exact` 的命令都应看到 `1 passed; 0 failed; 0 ignored`。
+隔离用户目录可能使编译缓存包装器找不到缓存，示例在本窗口禁用它。核对两份 DLL 的 SHA-256 一致，两个测试集都实际运行了用例。全仓回归入口见[常用验证入口与形式化验证](../../AGENTS.md#常用验证入口与形式化验证)。下文两项城堡检查点测试和一项双端测试默认忽略，需要逐项运行。每条带 `--ignored --exact` 的命令都应看到 `1 passed; 0 failed; 0 ignored`。
 
 ## 导入与无头回归
 
