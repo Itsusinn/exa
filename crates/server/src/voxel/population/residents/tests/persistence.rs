@@ -49,8 +49,8 @@ fn v29_two_reopens_keep_actual_stock_claim_generation_clock_loot_and_guard_absen
     let tool = chest.items.pop().unwrap();
     assert!(tool.instance.is_some() && chest.items.is_empty());
     chest.revision += 1;
-    w.items[0].item_id = tool.item_id;
-    w.items[0].instance = tool.instance;
+    w.ground.items_for_test_mut()[0].item_id = tool.item_id;
+    w.ground.items_for_test_mut()[0].instance = tool.instance;
     let facts = w.frontier_snapshot().unwrap();
     assert_ne!(facts.roster.residents[0].stock, initial.residents[0].stock);
     assert_eq!(facts.roster.scores.len(), 1);
@@ -88,7 +88,10 @@ fn v29_two_reopens_keep_actual_stock_claim_generation_clock_loot_and_guard_absen
         assert_eq!(loaded.saved_players, w.saved_players);
         assert_eq!(loaded.survival.lives, w.survival.lives);
         assert_eq!(loaded.containers, w.containers);
-        assert_eq!(loaded.items, w.items);
+        assert_eq!(
+            loaded.ground.items_for_test().clone(),
+            w.ground.items_for_test().clone()
+        );
         assert_eq!(loaded.terrain, w.terrain);
         assert_eq!(entities(&loaded), actors);
         assert!(!loaded.take_survival_dirty());
@@ -154,8 +157,8 @@ fn arbitrary_restored_keys_exclude_only_the_target_resident() {
                 w.unregister_player(1);
             }
             "tool" => {
-                w.items[0].item_id = CROWBAR.into();
-                w.items[0].instance = Some(ItemInstance {
+                w.ground.items_for_test_mut()[0].item_id = CROWBAR.into();
+                w.ground.items_for_test_mut()[0].instance = Some(ItemInstance {
                     uuid: key.uuid,
                     durability: 22,
                 });
@@ -173,7 +176,10 @@ fn arbitrary_restored_keys_exclude_only_the_target_resident() {
         let mut remaining = entities(&loaded);
         remaining.retain(|n| n.network_id != slot(WEST));
         assert_eq!(remaining, before);
-        assert_eq!(loaded.items, w.items);
+        assert_eq!(
+            loaded.ground.items_for_test().clone(),
+            w.ground.items_for_test().clone()
+        );
         assert_eq!(loaded.saved_players, w.saved_players);
         loaded.save(&path).unwrap();
         let mut reopened = VoxelWorld::load(&path).unwrap();

@@ -288,7 +288,7 @@ fn stationary_look_and_idle_skip_revisions_and_actions_but_keep_vitals() {
     let mut needs = p.character.needs;
     let inventory = p.character.inventory.clone();
     let feet = p.character.body.position;
-    w.items[0].position = feet;
+    w.ground.items_for_test_mut()[0].position = feet;
     let old = w.frontier.fleet.snapshot();
     w.take_survival_dirty();
     let input = PlayerInput {
@@ -311,7 +311,7 @@ fn stationary_look_and_idle_skip_revisions_and_actions_but_keep_vitals() {
         assert_eq!(p.actions.attack_tick, 0);
         assert_eq!(p.pending_sounds(), 0);
         assert_eq!(p.character.inventory, inventory);
-        assert_eq!(w.items[0].position, feet);
+        assert_eq!(w.ground.items_for_test().clone()[0].position, feet);
         assert!(!w.take_survival_dirty());
     }
     assert_eq!(w.frontier.fleet.snapshot(), old);

@@ -266,7 +266,7 @@ fn run_plant(w: &mut VoxelWorld, rx: &mut Receiver) {
             .map(industrial_runtime::Input::solve)
             .collect();
     }
-    let ledger = &w.industry_ledger.utility;
+    let ledger = &w.industry.ledger().utility;
     assert!(ledger.pump_mj > 0 && ledger.intake_mj > 0 && ledger.purifier_mj > 0);
     assert!(ledger.produced > 1);
     println!("Native rehearsal after 144 dispatches: {ledger:?}");

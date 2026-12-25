@@ -20,12 +20,12 @@ fn world(count: usize) -> VoxelWorld {
     let mut w = VoxelWorld::fixture(12345);
     w.npcs.clear();
     w.tick = 41;
-    let mut row = w.items.pop().unwrap();
+    let mut row = w.ground.items_for_test_mut().pop().unwrap();
     row.position = [38.5, 7., 31.5];
     // IDs deliberately differ from indices and run in reverse order.
     for i in (1..=count).rev() {
         row.id = i as u32;
-        w.items.push(row.clone());
+        w.ground.items_for_test_mut().push(row.clone());
     }
     w
 }
@@ -79,7 +79,7 @@ fn receive(w: &VoxelWorld, peer: &mut Peer) -> Snapshot3d {
     let expected = GroundState {
         player_id: peer.id,
         tick: w.tick,
-        total: w.items.len(),
+        total: w.ground.items_for_test().len(),
     };
     let mut staged = Vec::new();
     let mut result = None;
@@ -119,14 +119,14 @@ fn receive(w: &VoxelWorld, peer: &mut Peer) -> Snapshot3d {
         GroundUpdate::Inline => peer.rows.clone_from(&frame.snapshot.items),
         GroundUpdate::Paged { .. } => peer.rows = staged,
         GroundUpdate::Delta { removed, .. } => {
-            assert_eq!(removed, w.ground_removed);
+            assert_eq!(removed, w.ground.removed());
             for id in removed {
                 let index = peer.rows.iter().position(|row| row.id == id).unwrap();
                 peer.rows.remove(index);
             }
         }
     }
-    assert_eq!(peer.rows, w.items);
+    assert_eq!(peer.rows, w.ground.items_for_test().clone());
     peer.previous = Some(next);
     frame.snapshot
 }
@@ -138,29 +138,29 @@ fn first(w: &VoxelWorld, id: u32) -> GroundFrame {
         GroundState {
             player_id: id,
             tick: w.tick,
-            total: w.items.len(),
+            total: w.ground.items_for_test().len(),
         }
     );
-    if w.items.len() <= INLINE_LIMIT {
+    if w.ground.items_for_test().len() <= INLINE_LIMIT {
         assert_eq!(frame.update, GroundUpdate::Inline);
         assert!(frame.pages.is_empty());
-        assert_eq!(frame.inline, w.items);
+        assert_eq!(frame.inline, w.ground.items_for_test().clone());
     } else {
         assert_eq!(
             frame.update,
             GroundUpdate::Paged {
-                total: w.items.len()
+                total: w.ground.items_for_test().len()
             }
         );
         assert!(frame.inline.is_empty());
         let mut offset = 0;
         for page in &frame.pages {
             page.validate_for(frame.next, offset, w.registry).unwrap();
-            let end = (offset + PAGE_SIZE).min(w.items.len());
-            assert_eq!(page.rows(), &w.items[offset..end]);
+            let end = (offset + PAGE_SIZE).min(w.ground.items_for_test().len());
+            assert_eq!(page.rows(), &w.ground.items_for_test().clone()[offset..end]);
             offset = end;
         }
-        assert_eq!(offset, w.items.len());
+        assert_eq!(offset, w.ground.items_for_test().clone().len());
     }
     frame
 }
@@ -178,6 +178,6 @@ fn delta(w: &VoxelWorld, prev: GroundState, removed: &[u32]) -> GroundState {
     );
     assert_eq!(frame.next.tick, prev.tick + 1);
     assert_eq!(frame.next.player_id, prev.player_id);
-    assert_eq!(frame.next.total, w.items.len());
+    assert_eq!(frame.next.total, w.ground.items_for_test().clone().len());
     frame.next
 }

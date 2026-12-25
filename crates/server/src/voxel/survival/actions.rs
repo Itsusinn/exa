@@ -12,6 +12,54 @@ enum Pickup {
     Ground(usize),
 }
 
+pub(crate) fn commit_swing(
+    player: &mut Player,
+    npcs: &mut npcs::Npcs,
+    mode: GameMode,
+    tick: u64,
+    target: Option<hecs::Entity>,
+) -> Option<(String, bool)> {
+    player.actions.attack_tick = tick;
+    if let Some(target) = target {
+        let bag = &mut player.character.inventory;
+        let held = &mut bag.slots[usize::from(bag.selected)];
+        let mut broken = false;
+        if let Some(tool) = held.as_mut().filter(|i| i.item_id == CROWBAR) {
+            let (Some(instance), Ok(next)) = (
+                tool.instance.as_mut(),
+                inventory::next_revision(bag.revision),
+            ) else {
+                return None;
+            };
+            let remaining = instance.durability.checked_sub(1)?;
+            instance.durability = remaining;
+            bag.revision = next;
+            if remaining == 0 {
+                *held = None;
+                broken = true;
+            }
+        }
+        if mode == GameMode::Survival {
+            player.character.recovery.hit();
+        }
+        npcs.update(target, |n| n.actor.hp -= 10);
+        let killed = npcs.npc(target).actor.hp <= 0;
+        if killed {
+            npcs.despawn(target);
+        }
+        player.swing(tick);
+        return Some((
+            format!(
+                "hit a zombie for 10{}",
+                if killed { " (defeated)." } else { "." }
+            ),
+            broken,
+        ));
+    }
+    player.swing(tick);
+    None
+}
+
 impl VoxelWorld {
     fn with_action_view<T>(
         &self,
@@ -49,7 +97,8 @@ impl VoxelWorld {
 
     fn pickup_target(&self, view: Obstacles<'_>, pos: Point) -> Option<Pickup> {
         self.first_remains(view, pos).or_else(|| {
-            self.items
+            self.ground
+                .items()
                 .iter()
                 .position(|item| self.can_pick_up(view, pos, item.position))
                 .map(Pickup::Ground)

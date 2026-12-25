@@ -34,7 +34,7 @@ fn powered_world() -> VoxelWorld {
         e.revision = id;
         w.terrain.equipment.insert(id, e);
     }
-    w.industry_ledger.utility = UtilityLedger {
+    w.industry.ledger_for_test_mut().utility = UtilityLedger {
         fuel_loaded_mj: 120_000_000,
         fuel_discarded_mj: 1_000_000,
         pump_mj: 123,
@@ -43,7 +43,7 @@ fn powered_world() -> VoxelWorld {
         produced: 8,
         collected: 2,
     };
-    assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
+    assert!(w.industry.ledger().valid_for(w.terrain.equipment.values()));
     w
 }
 
@@ -70,12 +70,13 @@ fn v28_equipment_stocks_switches_and_balanced_transactions_roundtrip() {
         ]
     );
     let mut loaded = VoxelWorld::load(&path).unwrap();
-    assert_eq!(loaded.industry_ledger, w.industry_ledger);
+    assert_eq!(loaded.industry.ledger(), w.industry.ledger());
     assert_eq!(loaded.terrain.equipment, w.terrain.equipment);
     let snapshot = fs::read(&path).unwrap();
     let original = fs::read(&ip).unwrap();
     let next = loaded
-        .industry_ledger
+        .industry
+        .ledger()
         .utility
         .checked_add(UtilityLedger {
             collected: 4,
@@ -83,7 +84,7 @@ fn v28_equipment_stocks_switches_and_balanced_transactions_roundtrip() {
             ..Default::default()
         })
         .unwrap();
-    loaded.industry_ledger.utility = next;
+    loaded.industry.ledger_for_test_mut().utility = next;
     // Saving only the ledger or only one stock update must not publish either.
     assert!(loaded.save(&path).is_err());
     loaded.terrain.equipment.get_mut(&18).unwrap().utility = Some(Fuel(0));
@@ -97,7 +98,7 @@ fn v28_equipment_stocks_switches_and_balanced_transactions_roundtrip() {
     assert_eq!(manifest(&path).version, 29);
     let reopened = VoxelWorld::load(&path).unwrap();
     assert_eq!(reopened.terrain.equipment, loaded.terrain.equipment);
-    assert_eq!(reopened.industry_ledger, loaded.industry_ledger);
+    assert_eq!(reopened.industry.ledger(), loaded.industry.ledger());
 }
 
 #[test]
@@ -250,7 +251,7 @@ fn utility_items_roundtrip_every_owner_in_v28_and_are_rejected_in_v27() {
         match owner {
             0 => w.players.get_mut(&1).unwrap().character.inventory.slots[4] = Some(item),
             1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
-            2 => w.items[0].item_id = item.item_id,
+            2 => w.ground.items_for_test_mut()[0].item_id = item.item_id,
             _ => {
                 let p = w.players.get_mut(&2).unwrap();
                 p.character.inventory.slots[4] = Some(item);
@@ -264,7 +265,10 @@ fn utility_items_roundtrip_every_owner_in_v28_and_are_rejected_in_v27() {
         let loaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(loaded.saved_players[&[1; 16]], w.saved_players[&[1; 16]]);
         assert_eq!(loaded.containers, w.containers);
-        assert_eq!(loaded.items, w.items);
+        assert_eq!(
+            loaded.ground.items_for_test().clone(),
+            w.ground.items_for_test().clone()
+        );
         assert_eq!(
             rmp_serde::to_vec(&loaded.survival.columns).unwrap(),
             rmp_serde::to_vec(&w.survival.columns).unwrap()

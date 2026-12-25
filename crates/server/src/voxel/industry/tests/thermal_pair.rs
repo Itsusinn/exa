@@ -36,7 +36,7 @@ fn prepare(dir: &Path) -> Result<()> {
     w.register_profile(2, *ids[1].as_bytes(), "operator".into(), tx)?;
     let exchanger = crate::assembly::tests::device(1, EquipmentKind::HeatExchanger, [-1, 81, 15]);
     w.terrain.equipment.insert(1, exchanger);
-    w.next_equipment_id = 2;
+    *w.industry.next_equipment_id_for_test_mut() = 2;
     for (id, z) in [(1, 13.5), (2, 19.5)] {
         let p = w.players.get_mut(&id).unwrap();
         p.character.body.position = [0., 81., z];

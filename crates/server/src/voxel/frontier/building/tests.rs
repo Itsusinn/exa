@@ -25,7 +25,7 @@ fn world(mode: GameMode) -> VoxelWorld {
     }
     let mut w = VoxelWorld::with_map(12345, map).unwrap();
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     w.mode = mode;
     let (tx, _rx) = mpsc::channel(128);
     w.register_profile(1, [7; 16], "Builder".into(), tx)
@@ -115,14 +115,14 @@ fn rejected(w: &mut VoxelWorld, reason: &str, command: impl FnOnce(&mut VoxelWor
     let retired = w.retired_chests.clone();
     let frontier = w.frontier_snapshot().unwrap();
     let industry = (
-        w.next_equipment_id,
-        w.industry_revision,
-        w.industry_ledger.clone(),
+        w.industry.next_equipment_id(),
+        w.industry.revision(),
+        w.industry.ledger(),
     );
     let dirty = (
         w.dirty_chunks.clone(),
         w.survival_dirty,
-        w.industry_interrupted,
+        w.industry.interrupted_for_test(),
     );
     let p = &w.players[&1];
     let inventory = p.character.inventory.clone();
@@ -152,11 +152,19 @@ fn rejected(w: &mut VoxelWorld, reason: &str, command: impl FnOnce(&mut VoxelWor
     assert_eq!(w.retired_chests, retired);
     assert_eq!(w.frontier_snapshot().unwrap(), frontier);
     assert_eq!(
-        (w.next_equipment_id, w.industry_revision, &w.industry_ledger),
+        (
+            w.industry.next_equipment_id(),
+            w.industry.revision(),
+            &w.industry.ledger()
+        ),
         (industry.0, industry.1, &industry.2)
     );
     assert_eq!(
-        (&w.dirty_chunks, w.survival_dirty, w.industry_interrupted),
+        (
+            &w.dirty_chunks,
+            w.survival_dirty,
+            w.industry.interrupted_for_test()
+        ),
         (&dirty.0, dirty.1, dirty.2)
     );
 }
@@ -177,9 +185,12 @@ fn reopen(mut w: VoxelWorld) {
     assert_eq!(loaded.frontier_snapshot().unwrap(), before);
     assert_eq!(loaded.terrain, w.terrain);
     assert_eq!(loaded.containers, w.containers);
-    assert_eq!(loaded.next_equipment_id, w.next_equipment_id);
-    assert_eq!(loaded.industry_revision, w.industry_revision);
-    assert_eq!(loaded.industry_ledger, w.industry_ledger);
+    assert_eq!(
+        loaded.industry.next_equipment_id(),
+        w.industry.next_equipment_id()
+    );
+    assert_eq!(loaded.industry.revision(), w.industry.revision());
+    assert_eq!(loaded.industry.ledger(), w.industry.ledger());
     assert_eq!(loaded.saved_players, w.saved_players);
 }
 

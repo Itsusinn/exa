@@ -175,7 +175,7 @@ verus! {
             &&& placed(old(records)@, final(records)@, devices@, *old(start), 0)
         },
 ))]
-pub(super) fn commit(
+pub(crate) fn commit(
     records: &mut Records,
     start: &mut u64,
     rev: &mut u64,

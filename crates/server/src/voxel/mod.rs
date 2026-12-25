@@ -14,6 +14,7 @@ mod editing;
 mod expedition_tests;
 pub mod fleet;
 mod frontier;
+mod gameplay;
 mod garage;
 mod ground;
 mod industrial_commit;
@@ -35,6 +36,8 @@ mod population;
 mod recovery;
 mod regions;
 mod resident_tick;
+mod subsystems;
+mod tick;
 pub use ground::GroundFrame;
 pub use persistence::lock_world;
 pub(crate) use persistence::ProfileRejection;
@@ -150,9 +153,7 @@ pub struct VoxelWorld {
     pub terrain: Grid,
     players: HashMap<u32, Player>,
     npcs: npcs::Npcs,
-    items: Vec<GroundItem3d>,
-    // Only committed pickups in this simulation step, in action order.
-    ground_removed: Vec<u32>,
+    ground: subsystems::GroundStore,
     log: Vec<LogEntry>,
     next_id: u32,
     tick: u64,
@@ -169,18 +170,15 @@ pub struct VoxelWorld {
     save_path: Option<std::path::PathBuf>,
     checkpoints: regions::Checkpoints,
     spawn_sites: Vec<[f32; 3]>,
-    industry_revision: u64,
-    // Invalidate speculative jobs even when reconnect precedes the next dispatch.
-    industry_interrupted: bool,
-    next_equipment_id: u64,
-    industry_ledger: crate::industry_data::ExchangeLedger,
-    assembly_structure: Vec<crate::assembly::Structure>,
+    industry: subsystems::IndustryState,
+    gameplay: std::sync::Arc<gameplay::GameplayRules>,
 }
 impl VoxelWorld {
     /// Validate the embedded generation assets before accepting a session.
     pub fn validate_generation() -> Result<()> {
         crate::items::registry()?;
         crate::recipes::practice_table()?;
+        gameplay::rules()?;
         terrain::validate_structures()
     }
     /// Both hosts hold the world lock before selecting the new-world defaults.
@@ -216,7 +214,9 @@ impl VoxelWorld {
         terrain::generate(&mut world)?;
         world.npcs.clear();
         let spawn = *world.spawn_sites.first().context("no safe spawn surface")?;
-        world.items[0].position = spawn;
+        let mut initial_ground = world.ground.snapshot();
+        initial_ground[0].position = spawn;
+        world.ground.replace_items(initial_ground);
         // Keep the trail passable even before the initial chest is opened.
         let off_road = |p: &[f32; 3]| {
             let [x, y, z] = p.map(|v| v.floor() as i32);
@@ -291,6 +291,7 @@ impl VoxelWorld {
         terrain: Grid,
         archive: Option<terrain::towns::Archive>,
     ) -> Result<Self> {
+        let gameplay = gameplay::rules()?;
         let columns = terrain.columns();
         let towns = match archive {
             Some(saved) => terrain::towns::Towns::restore(seed, columns, saved)?,
@@ -339,13 +340,12 @@ impl VoxelWorld {
             terrain,
             players: HashMap::new(),
             npcs,
-            items: vec![GroundItem3d {
+            ground: subsystems::GroundStore::with_items(vec![GroundItem3d {
                 instance: None,
                 id: 1,
                 position: [30.5, 7.0, 30.5],
-                item_id: FIELD_SUPPLIES.into(),
-            }],
-            ground_removed: Vec::new(),
+                item_id: gameplay.birth_ground_item.clone(),
+            }]),
             log: vec![],
             next_id: 1,
             tick: 0,
@@ -358,11 +358,8 @@ impl VoxelWorld {
             save_path: None,
             checkpoints: regions::Checkpoints::default(),
             spawn_sites,
-            industry_revision: 0,
-            industry_interrupted: false,
-            industry_ledger: crate::industry_data::ExchangeLedger::default(),
-            next_equipment_id: 1,
-            assembly_structure: vec![],
+            industry: Default::default(),
+            gameplay,
         })
     }
     fn activity(&self) -> Activity {
@@ -478,139 +475,7 @@ impl VoxelWorld {
     }
 
     fn settle_tick(&mut self) -> Option<Vec<u32>> {
-        if self.activity() == Activity::Paused {
-            self.cool_saved_sections();
-            return None;
-        }
-        if let Err(error) = self.advance_calendar() {
-            tracing::error!(%error, "world calendar transition rejected");
-            return None;
-        }
-        self.ground_removed.clear();
-        self.resume_teleports();
-        self.stream_chunks();
-        self.broadcast_terrain();
-        self.broadcast_equipment();
-        let mut actions = Vec::new();
-        let mut occupants: Vec<_> = self
-            .players
-            .iter()
-            .filter(|&(&id, p)| p.character.hp > 0 && self.frontier.fleet.driven_by(id).is_none())
-            .map(|(&id, p)| (id, p.character.body.position))
-            .collect();
-        let mut ids: Vec<_> = self.players.keys().copied().collect();
-        ids.sort_unstable();
-        for &id in &ids {
-            let p = self.players.get_mut(&id).unwrap();
-            if p.life_phase() == LifePhase::AwaitingSuccessor || p.character.hp == 0 {
-                continue;
-            }
-            /* Publish the consumed sequence only after the movement step returns.
-             * Origin Rust: let input = if let Some((seq, input)) = p.inbox.pop_front() {
-             *     p.last_seq = seq;
-             *     input
-             * } else {
-             *     PlayerInput {
-             *         yaw: p.yaw,
-             *         pitch: p.pitch,
-             *         ..PlayerInput::default()
-             *     }
-             * };
-             * p.yaw = input.yaw;
-             * p.pitch = input.pitch;
-             * exa_simulation::step_player_in_grid(
-             *     &mut p.body,
-             *     input,
-             *     p.flying,
-             *     &self.terrain,
-             *     &obstacles,
-             * );
-             */
-            let idle = PlayerInput {
-                yaw: p.character.yaw,
-                pitch: p.character.pitch,
-                ..PlayerInput::default()
-            };
-            if self.frontier.fleet.driven_by(id).is_some() {
-                self.tick_driver(id, idle);
-                continue;
-            }
-            let obstacles = self.npcs.obstacles(id, p.character.body, &occupants);
-            let before = p.character.body.position;
-            let grounded = p.character.body.grounded;
-            let mobility = if self.mode == GameMode::Survival {
-                exa_simulation::Mobility::from_wounds(&p.character.injuries.wounds)
-            } else {
-                Default::default()
-            };
-            let input = p.connection.inputs.execute(idle, |input| {
-                p.character.yaw = input.yaw;
-                p.character.pitch = input.pitch;
-                pedestrians::step(
-                    &mut p.character.body,
-                    input,
-                    p.actions.flying,
-                    &self.terrain,
-                    &obstacles,
-                    mobility,
-                    &self.frontier,
-                );
-            });
-            if p.character.body.position[1] < -2.0 {
-                p.hurt(injury::Damage::OutOfWorld);
-                continue;
-            }
-            if let Some(a) = occupants.iter_mut().find(|a| a.0 == id) {
-                a.1 = p.character.body.position;
-            }
-            if self.mode == GameMode::Survival {
-                let moved = distance(before, p.character.body.position) > 0.001;
-                let jumped = grounded && input.jump && p.character.body.position[1] > before[1];
-                p.tick_vitals(&self.terrain, self.clock, input, moved, jumped);
-            }
-            if p.character.hp > 0 {
-                p.footsteps(before, grounded, self.tick);
-            }
-            if p.character.hp > 0 && (input.attack || input.pickup) {
-                actions.push((id, input));
-            }
-        }
-        for (id, input) in actions {
-            self.action(id, input);
-        }
-        self.step_npcs(&occupants);
-        let mut dead: Vec<_> = self
-            .players
-            .iter()
-            .filter(|(_, p)| p.life_phase() == LifePhase::Fatal)
-            .map(|(&id, _)| id)
-            .collect();
-        dead.sort_unstable();
-        for id in dead {
-            self.end_life(id);
-        }
-        ids.retain(|id| self.players.contains_key(id));
-        self.step_residents();
-        for (&id, p) in &mut self.players {
-            if self.mode == GameMode::Survival && p.life_phase() == LifePhase::Alive {
-                self.survival_dirty |= p.tick_crafting(self.registry, &mut self.restored_instances);
-                self.survival_dirty |= p.advance_dressing();
-                p.recover();
-            }
-            if p.actions.open_container.is_some_and(|position| {
-                !self.frontier.container_reachable(
-                    self.mode,
-                    id,
-                    &self.terrain,
-                    p.character.body.position,
-                    position,
-                )
-            }) {
-                p.actions.open_container = None;
-                p.actions.container_error = "距离箱子过远或被遮挡，已关闭。".into();
-            }
-        }
-        Some(ids)
+        tick::settle(self)
     }
 
     fn player_actors(&self) -> Vec<Actor3d> {
@@ -631,44 +496,19 @@ impl VoxelWorld {
         actors
     }
     fn commit_swing(&mut self, id: u32, target: Option<hecs::Entity>) {
-        self.players.get_mut(&id).unwrap().actions.attack_tick = self.tick;
-        if let Some(target) = target {
-            let bag = &mut self.players.get_mut(&id).unwrap().character.inventory;
-            let held = &mut bag.slots[usize::from(bag.selected)];
-            if let Some(tool) = held.as_mut().filter(|i| i.item_id == CROWBAR) {
-                let (Some(instance), Ok(next)) = (
-                    tool.instance.as_mut(),
-                    inventory::next_revision(bag.revision),
-                ) else {
-                    return;
-                };
-                let Some(remaining) = instance.durability.checked_sub(1) else {
-                    return;
-                };
-                instance.durability = remaining;
-                bag.revision = next;
-                if remaining == 0 {
-                    *held = None;
-                    self.note(format!("玩家 {id} 的撬棍已损坏。"));
-                }
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if let Some((detail, broken)) =
+            survival::commit_swing(player, &mut self.npcs, self.mode, self.tick, target)
+        {
+            if broken {
+                self.note(format!("玩家 {id} 的撬棍已损坏。"));
             }
-            if self.mode == GameMode::Survival {
-                self.players.get_mut(&id).unwrap().character.recovery.hit();
-            }
-            self.npcs.update(target, |n| n.actor.hp -= 10);
-            let killed = self.npcs.npc(target).actor.hp <= 0;
-            if killed {
-                self.npcs.despawn(target);
-            }
-            self.note(format!(
-                "Player {id} hit a zombie for 10{}",
-                if killed { " (defeated)." } else { "." }
-            ));
+            self.note(format!("Player {id} {detail}"));
         }
-        // A committed swing makes noise even on a miss. Failed tool
-        // transactions return above without publishing an impact.
-        self.players.get_mut(&id).unwrap().swing(self.tick);
     }
+
     pub fn load(path: &Path) -> Result<Self> {
         Self::validate_generation()?;
         let bytes = std::fs::read(path).context("read 3D world")?;
@@ -867,7 +707,7 @@ impl VoxelWorld {
             std::fs::create_dir_all(parent)?;
         }
         let player_archive = self.write_player_checkpoint(path)?;
-        let mut items = self.items.clone();
+        let mut items = self.ground.items().to_vec();
         for item in &mut items {
             if item.item_id == FIELD_SUPPLIES {
                 item.item_id = "Field supplies".into();
@@ -1143,7 +983,7 @@ mod tests {
                 w.players[&3].character.body.position
             ) > 1.0
         );
-        w.items[0].position = w.players[&3].character.body.position;
+        w.ground.items_for_test_mut()[0].position = w.players[&3].character.body.position;
         for _ in 0..2 {
             w.action(
                 3,
@@ -1153,7 +993,7 @@ mod tests {
                 },
             );
         }
-        assert!(w.items.is_empty());
+        assert!(w.ground.items_for_test().is_empty());
         assert_eq!(w.players[&3].character.inventory.len(), 1);
     }
     #[test]

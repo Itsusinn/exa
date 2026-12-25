@@ -21,7 +21,7 @@ fn road(mode: GameMode) -> VoxelWorld {
     }
     let mut w = VoxelWorld::with_map(SEED, map).unwrap();
     w.mode = mode;
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     w.npcs.clear();
     w
 }

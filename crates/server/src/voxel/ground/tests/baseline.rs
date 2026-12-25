@@ -6,9 +6,15 @@ fn largest_first_frame_preserves_all_rows_and_tools_without_legacy_broadcast() {
     // queue run with smaller baselines in the action tests.
     let mut w = world(MAX_ITEMS);
     let _rx = join(&mut w, 1, FEET);
-    w.items[0].id = 0;
-    w.items[MAX_ITEMS - 1].id = u32::MAX;
-    for (i, row) in w.items.iter_mut().step_by(PAGE_SIZE).enumerate() {
+    w.ground.items_for_test_mut()[0].id = 0;
+    w.ground.items_for_test_mut()[MAX_ITEMS - 1].id = u32::MAX;
+    for (i, row) in w
+        .ground
+        .items_for_test_mut()
+        .iter_mut()
+        .step_by(PAGE_SIZE)
+        .enumerate()
+    {
         tool(row, i as u8 + 1);
     }
     let frame = first(&w, 1);
@@ -17,10 +23,10 @@ fn largest_first_frame_preserves_all_rows_and_tools_without_legacy_broadcast() {
     assert_eq!(frame.pages.last().unwrap().rows().len(), 1696);
     w.tick += 1;
     delta(&w, frame.next, &[]);
-    w.items.push(GroundItem3d {
-        id: 1,
-        ..w.items[1].clone()
-    });
+    let template = w.ground.items_for_test()[1].clone();
+    w.ground
+        .items_for_test_mut()
+        .push(GroundItem3d { id: 1, ..template });
     assert_eq!(w.ground_frame(1, None), Err(Error::Total));
 }
 
@@ -28,20 +34,24 @@ fn largest_first_frame_preserves_all_rows_and_tools_without_legacy_broadcast() {
 fn last_page_conflicts_and_catalog_errors_reject_the_whole_candidate() {
     let mut w = world(PAGE_SIZE + 1);
     let _rx = join(&mut w, 1, FEET);
-    tool(&mut w.items[0], 45);
-    let id = w.items[PAGE_SIZE].id;
-    w.items[PAGE_SIZE].id = w.items[0].id;
+    tool(&mut w.ground.items_for_test_mut()[0], 45);
+    let id = w.ground.items_for_test_mut()[PAGE_SIZE].id;
+    w.ground.items_for_test_mut()[PAGE_SIZE].id = w.ground.items_for_test_mut()[0].id;
     assert_eq!(w.ground_frame(1, None), Err(Error::DuplicateId));
-    w.items[PAGE_SIZE].id = id;
-    tool(&mut w.items[PAGE_SIZE], 45);
+    w.ground.items_for_test_mut()[PAGE_SIZE].id = id;
+    tool(&mut w.ground.items_for_test_mut()[PAGE_SIZE], 45);
     assert_eq!(w.ground_frame(1, None), Err(Error::DuplicateUuid));
-    tool(&mut w.items[PAGE_SIZE], 46);
-    w.items[PAGE_SIZE].instance.as_mut().unwrap().durability = 61;
+    tool(&mut w.ground.items_for_test_mut()[PAGE_SIZE], 46);
+    w.ground.items_for_test_mut()[PAGE_SIZE]
+        .instance
+        .as_mut()
+        .unwrap()
+        .durability = 61;
     assert_eq!(w.ground_frame(1, None), Err(Error::Instance));
-    tool(&mut w.items[PAGE_SIZE], 46);
+    tool(&mut w.ground.items_for_test_mut()[PAGE_SIZE], 46);
     assert_eq!(first(&w, 1).pages.len(), 2);
-    w.items.truncate(INLINE_LIMIT);
-    w.items[0].instance = None;
+    w.ground.items_for_test_mut().truncate(INLINE_LIMIT);
+    w.ground.items_for_test_mut()[0].instance = None;
     assert_eq!(w.ground_frame(1, None), Err(Error::Instance));
 }
 
@@ -49,7 +59,7 @@ fn last_page_conflicts_and_catalog_errors_reject_the_whole_candidate() {
 fn recipient_tick_and_previous_count_must_match_even_at_the_inline_boundary() {
     let mut w = world(INLINE_LIMIT + 1);
     let mut rx = join(&mut w, 1, FEET);
-    w.items[1].position = FEET;
+    w.ground.items_for_test_mut()[1].position = FEET;
     w.tick = 0;
     assert_eq!(w.ground_frame(1, None), Err(Error::Tick));
     w.tick = i64::MAX as u64 + 1;
@@ -83,8 +93,8 @@ fn recipient_tick_and_previous_count_must_match_even_at_the_inline_boundary() {
     w.input(1, 1, pick()).unwrap();
     step(&mut w);
     receive(&w, &mut rx);
-    assert_eq!(w.ground_removed, [1024]);
-    assert_eq!(w.items.len(), 1024);
+    assert_eq!(w.ground.removed(), [1024]);
+    assert_eq!(w.ground.items_for_test().clone().len(), 1024);
     let wrong = GroundState {
         total: 1024,
         ..prev
@@ -109,7 +119,8 @@ fn bypassing_the_tick_limit_rejects_the_frame_without_truncating_ownership() {
     let prev = first(&w, 1).next;
     w.tick += 1;
     let ids: Vec<_> = w
-        .items
+        .ground
+        .items_for_test()
         .iter()
         .take(MAX_REMOVED + 1)
         .map(|row| row.id)
@@ -117,9 +128,9 @@ fn bypassing_the_tick_limit_rejects_the_frame_without_truncating_ownership() {
     for _ in &ids {
         w.pickup_item(1, 0);
     }
-    assert_eq!(w.ground_removed, ids);
+    assert_eq!(w.ground.removed(), ids);
     assert_eq!(w.players[&1].character.inventory.revision, 17);
-    assert_eq!(w.items.len(), INLINE_LIMIT + 1);
+    assert_eq!(w.ground.items_for_test().clone().len(), INLINE_LIMIT + 1);
     assert_eq!(w.ground_frame(1, Some(prev)), Err(Error::Removals));
     assert_eq!(w.ground_frame(1, None), Err(Error::Removals));
 }
@@ -129,7 +140,7 @@ fn exhausted_tick_retains_last_committed_removal_and_empty_inline() {
     let mut w = world(1);
     let mut rx = join(&mut w, 1, FEET);
     w.tick = i64::MAX as u64 - 1;
-    w.items[0].position = FEET;
+    w.ground.items_for_test_mut()[0].position = FEET;
     let base = first(&w, 1).next;
     w.input(1, 1, pick()).unwrap();
     step(&mut w);
@@ -137,7 +148,7 @@ fn exhausted_tick_retains_last_committed_removal_and_empty_inline() {
     let empty = first(&w, 1);
     w.tick();
     assert_eq!(w.tick, i64::MAX as u64);
-    assert_eq!(w.ground_removed, [1]);
+    assert_eq!(w.ground.removed(), [1]);
     assert_eq!(w.ground_frame(1, Some(base)).unwrap(), empty);
     assert!(rx.rx.is_empty());
 }
@@ -146,12 +157,12 @@ fn exhausted_tick_retains_last_committed_removal_and_empty_inline() {
 fn v29_reload_pages_the_restored_order_without_a_previous_record() {
     let mut w = world(INLINE_LIMIT + 2);
     let mut rx = login(&mut w, 1, 8);
-    w.items[0].position = w.players[&1].character.body.position;
-    tool(&mut w.items[1], 99);
+    w.ground.items_for_test_mut()[0].position = w.players[&1].character.body.position;
+    tool(&mut w.ground.items_for_test_mut()[1], 99);
     w.input(1, 1, pick()).unwrap();
     step(&mut w);
     receive(&w, &mut rx);
-    assert_eq!(w.ground_removed, [1026]);
+    assert_eq!(w.ground.removed(), [1026]);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("world3d.bin");
     w.save(&path).unwrap();
@@ -161,10 +172,13 @@ fn v29_reload_pages_the_restored_order_without_a_previous_record() {
     assert_eq!(save.version, 29);
     let mut loaded = VoxelWorld::load(&path).unwrap();
     assert_eq!(loaded.tick, w.tick);
-    assert!(loaded.ground_removed.is_empty());
+    assert!(loaded.ground.removed().is_empty());
     // Region restore orders by ID. Never reuse the pre-save Vec order.
-    w.items.sort_by_key(|row| row.id);
-    assert_eq!(loaded.items, w.items);
+    w.ground.items_for_test_mut().sort_by_key(|row| row.id);
+    assert_eq!(
+        loaded.ground.items_for_test().clone(),
+        w.ground.items_for_test().clone()
+    );
     let mut peer = login(&mut loaded, 2, 8);
     step(&mut loaded);
     receive(&loaded, &mut peer);

@@ -109,7 +109,8 @@ fn transfer(
     let records = &world.terrain.equipment;
     let mut machine = records[&id].clone();
     let old = &records[&tank_id];
-    if machine.id != id || old.id != tank_id || !machine.valid() || !world.industry_ledger.valid() {
+    if machine.id != id || old.id != tank_id || !machine.valid() || !world.industry.ledger().valid()
+    {
         return Err("设备或工业账目无效。".into());
     }
     if old
@@ -120,7 +121,7 @@ fn transfer(
         return Err("常压罐物料未知，已保留。".into());
     }
     let mut tank = old.clone();
-    let mut ledger = world.industry_ledger.clone();
+    let mut ledger = world.industry.ledger();
     let mut delta = UtilityLedger::default();
     let (energy_mj, status) = match machine.kind {
         EquipmentKind::WaterIntake => {
@@ -173,7 +174,15 @@ fn transfer(
         load_id: id,
         energy_mj,
     };
-    if !industry::power::publish(world, budget, &[demand], vec![machine, tank], ledger, delta)? {
+    if !industry::power::publish(
+        &mut world.terrain.equipment,
+        &mut world.industry,
+        budget,
+        &[demand],
+        vec![machine, tank],
+        ledger,
+        delta,
+    )? {
         return Err("工业状态未能提交。".into());
     }
     Ok(())

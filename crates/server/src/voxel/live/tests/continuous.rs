@@ -53,10 +53,14 @@ fn expected(point: [f32; 3], mixed: bool, taken: usize) -> impl Iterator<Item = 
 }
 
 fn verify(w: &VoxelWorld, mixed: bool, taken: usize) -> Result<()> {
-    ensure!(w.mode == GameMode::Sandbox && w.items.len() == MAX_ITEMS - taken);
+    ensure!(w.mode == GameMode::Sandbox && w.ground.items_for_test().len() == MAX_ITEMS - taken);
     let point = w.spawn_position(0).context("Missing spawn")?;
     ensure!(
-        w.items.iter().cloned().eq(expected(point, mixed, taken)),
+        w.ground
+            .items_for_test()
+            .iter()
+            .cloned()
+            .eq(expected(point, mixed, taken)),
         "Unexpected ground contents"
     );
     Ok(())
@@ -67,7 +71,7 @@ fn prepare(mixed: bool) -> Result<()> {
     fs::create_dir(&dir)?;
     let mut w = world(0);
     let point = w.spawn_position(0).context("Missing spawn")?;
-    w.items = expected(point, mixed, 0).collect();
+    w.ground.replace_items(expected(point, mixed, 0).collect());
     let file = dir.join("world.bin");
     w.save(&file)?;
     let saved = VoxelWorld::load(&file)?;
@@ -121,7 +125,10 @@ fn stopped(mixed: bool) -> Result<()> {
                 && slot.quantity == ITEM_STACK_LIMIT / kinds as u32
         );
     }
-    eprintln!("Verified {} saved rows and {kinds} stacks", w.items.len());
+    eprintln!(
+        "Verified {} saved rows and {kinds} stacks",
+        w.ground.items_for_test().len()
+    );
     Ok(())
 }
 
@@ -234,7 +241,7 @@ fn audit_pair() -> Result<()> {
     ensure!(fs::read(&path)? == before && fs::read(dir.join("owners.bin"))? == owners);
     eprintln!(
         "Verified {} rows, two profiles and three locks",
-        w.items.len()
+        w.ground.items_for_test().len()
     );
     Ok(())
 }

@@ -83,7 +83,7 @@ fn exact_v26_preserves_lives_worn_tools_remains_and_all_backups() {
     w.tick();
     die(&mut w, 2);
     w.unregister_player(1);
-    w.industry_ledger.pump_work_j = 123.;
+    w.industry.ledger_for_test_mut().pump_work_j = 123.;
     w.save(&path).unwrap();
     let bytes = write_v26(&path);
     let mut copies = Vec::new();
@@ -125,7 +125,7 @@ fn exact_v26_preserves_lives_worn_tools_remains_and_all_backups() {
     let mut reopened = VoxelWorld::load(&path).unwrap();
     assert_eq!(reopened.clock, w.clock);
     assert_eq!(reopened.terrain, w.terrain);
-    assert_eq!(reopened.industry_ledger, w.industry_ledger);
+    assert_eq!(reopened.industry.ledger(), w.industry.ledger());
     assert!(reopened.npcs.is_empty());
     assert_eq!(
         rmp_serde::to_vec(&reopened.captured_survival()).unwrap(),
@@ -361,8 +361,8 @@ fn craft_items_roundtrip_in_v27_but_fail_in_every_v26_owner() {
             0 => w.players.get_mut(&1).unwrap().character.inventory.slots[3] = Some(item.clone()),
             1 => w.containers.get_mut(&chest).unwrap().items = vec![item.clone()],
             2 => {
-                w.items[0].item_id = id.into();
-                w.items[0].instance = item.instance;
+                w.ground.items_for_test_mut()[0].item_id = id.into();
+                w.ground.items_for_test_mut()[0].instance = item.instance;
             }
             _ => {
                 w.players.get_mut(&2).unwrap().character.inventory.slots[3] = Some(item.clone());
@@ -382,7 +382,10 @@ fn craft_items_roundtrip_in_v27_but_fail_in_every_v26_owner() {
             w.players[&1].character.inventory
         );
         assert_eq!(loaded.containers, w.containers);
-        assert_eq!(loaded.items, w.items);
+        assert_eq!(
+            loaded.ground.items_for_test().clone(),
+            w.ground.items_for_test().clone()
+        );
         assert_eq!(
             rmp_serde::to_vec(&loaded.survival.columns).unwrap(),
             rmp_serde::to_vec(&w.survival.columns).unwrap()
@@ -410,9 +413,9 @@ fn old_names_and_legacy_keys_never_grant_craft_resources() {
             durability: 12,
         }),
     );
-    w.items[0].item_id = knife.into();
+    w.ground.items_for_test_mut()[0].item_id = knife.into();
     assert!(w.restore_item_ids(17).is_err());
-    w.items[0].item_id = key.clone();
+    w.ground.items_for_test_mut()[0].item_id = key.clone();
     w.containers.get_mut(&[26, 7, 30]).unwrap().items = [knife, "石刀", "exa:craft/cloth", "布料"]
         .into_iter()
         .map(|name| InventoryEntry {
@@ -424,8 +427,11 @@ fn old_names_and_legacy_keys_never_grant_craft_resources() {
     w.restore_item_ids(16).unwrap();
     w.save(&path).unwrap();
     let loaded = VoxelWorld::load(&path).unwrap();
-    assert_eq!(loaded.items[0].item_id, format!("legacy:{key}"));
-    assert!(loaded.items[0].instance.is_none());
+    assert_eq!(
+        loaded.ground.items_for_test().clone()[0].item_id,
+        format!("legacy:{key}")
+    );
+    assert!(loaded.ground.items_for_test()[0].instance.is_none());
     for (item, name) in
         loaded.containers[&[26, 7, 30]]
             .items

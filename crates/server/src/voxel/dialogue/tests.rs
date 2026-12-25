@@ -94,7 +94,7 @@ fn room(extra: Option<ResidentRecord>) -> (VoxelWorld, u32, Peer) {
     w.spawn_sites = vec![[16., 15., -8.5], [19., 15., -8.5]];
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let first = record(Faction::ValleyAid, MEDIC);
     let id = first.patrol.identity.network_id;
     let mut residents = vec![first];

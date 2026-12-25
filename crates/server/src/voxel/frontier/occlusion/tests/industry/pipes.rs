@@ -293,7 +293,7 @@ fn near_end_rechecks_both_rays_and_commits_all_eight_segments_from_far_start_onc
     );
     assert_eq!(w.players[&1].connection.pipe_reply.as_ref(), Some(&success));
     assert!(w.players[&1].connection.pipe_start().is_none());
-    assert_eq!(w.next_equipment_id, 11);
+    assert_eq!(w.industry.next_equipment_id(), 11);
     assert_eq!(w.terrain.equipment.len(), 10);
     for (i, x) in (-8..0).enumerate() {
         let d = &w.terrain.equipment[&(3 + i as u64)];

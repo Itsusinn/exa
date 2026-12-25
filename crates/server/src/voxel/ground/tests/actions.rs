@@ -3,11 +3,11 @@ use super::*;
 #[test]
 fn competing_pickups_late_join_and_discarded_candidates_share_one_ordered_world() {
     let mut w = world(INLINE_LIMIT + 4);
-    w.items[3].position = FEET;
-    w.items[3].id = u32::MAX;
-    tool(&mut w.items[3], 77);
-    w.items[7].id = 0;
-    w.items[7].position = [34.5, 7., 31.5];
+    w.ground.items_for_test_mut()[3].position = FEET;
+    w.ground.items_for_test_mut()[3].id = u32::MAX;
+    tool(&mut w.ground.items_for_test_mut()[3], 77);
+    w.ground.items_for_test_mut()[7].id = 0;
+    w.ground.items_for_test_mut()[7].position = [34.5, 7., 31.5];
     let mut a = join(&mut w, 7, [31.5, 7., 31.5]);
     let mut b = join(&mut w, 2, FEET);
     step(&mut w);
@@ -37,7 +37,7 @@ fn competing_pickups_late_join_and_discarded_candidates_share_one_ordered_world(
     );
     assert!(observer.items.is_empty());
     assert_eq!(c.rows, public);
-    assert_eq!(w.ground_removed, [u32::MAX]);
+    assert_eq!(w.ground.removed(), [u32::MAX]);
     let discarded = w.ground_frame(7, Some(start.next)).unwrap();
     let late = first(&w, 8);
     assert_eq!(late.pages[0].rows(), public);
@@ -53,14 +53,14 @@ fn competing_pickups_late_join_and_discarded_candidates_share_one_ordered_world(
     receive(&w, &mut a);
     receive(&w, &mut c);
     assert_eq!(public.remove(6).id, 0);
-    assert_eq!(w.items, public);
+    assert_eq!(w.ground.items_for_test().clone(), public);
     let b2 = delta(&w, b1, &[0]);
     let c2 = delta(&w, late.next, &[0]);
     step(&mut w);
     for rx in [&mut a, &mut b, &mut c] {
         receive(&w, rx);
     }
-    assert!(w.ground_removed.is_empty());
+    assert!(w.ground.removed().is_empty());
     delta(&w, c2, &[]);
     delta(&w, b2, &[]);
 }
@@ -69,9 +69,9 @@ fn competing_pickups_late_join_and_discarded_candidates_share_one_ordered_world(
 fn blocked_full_exhausted_and_attack_only_actions_emit_empty_deltas() {
     let mut w = world(INLINE_LIMIT + 2);
     let mut rx = join(&mut w, 1, [30.15, 7., 31.5]);
-    w.items[0].position = [32.05, 7., 31.5];
+    w.ground.items_for_test_mut()[0].position = [32.05, 7., 31.5];
     w.terrain.set([31, 7, 31], STONE);
-    let original = w.items.clone();
+    let original = w.ground.items_for_test_mut().clone();
     let mut prev = first(&w, 1).next;
     for seq in 1..=4 {
         let p = w.players.get_mut(&1).unwrap();
@@ -109,7 +109,7 @@ fn blocked_full_exhausted_and_attack_only_actions_emit_empty_deltas() {
                 "Missing full inventory warning"
             );
         }
-        assert_eq!(w.items, original);
+        assert_eq!(w.ground.items_for_test().clone(), original);
         prev = delta(&w, prev, &[]);
     }
     assert_eq!(w.players[&1].actions.attack_tick, w.tick);
@@ -128,11 +128,11 @@ fn sixteen_players_remove_in_execution_order_then_cross_to_inline_together() {
         let pos = [28.5 + 3. * (i % 4) as f32, 7., 29.5 + 3. * (i / 4) as f32];
         let id = (MAX_REMOVED - i) as u32;
         peers.push(join(&mut w, id, pos));
-        w.items[i].position = pos;
-        w.items[i].id = 5000 + i as u32 * 11;
-        ids.push(w.items[i].id);
+        w.ground.items_for_test_mut()[i].position = pos;
+        w.ground.items_for_test_mut()[i].id = 5000 + i as u32 * 11;
+        ids.push(w.ground.items_for_test_mut()[i].id);
         if id <= 2 {
-            w.items[MAX_REMOVED + i].position = pos;
+            w.ground.items_for_test_mut()[MAX_REMOVED + i].position = pos;
         }
         w.input(id, 1, pick()).unwrap();
     }
@@ -143,7 +143,7 @@ fn sixteen_players_remove_in_execution_order_then_cross_to_inline_together() {
     for rx in &mut peers {
         assert_eq!(receive(&w, rx).inventory.len(), 1);
     }
-    assert_eq!(w.ground_removed, ids);
+    assert_eq!(w.ground.removed(), ids);
     let prev = delta(&w, prev, &ids);
     assert_eq!(prev.total, 1026);
     for id in [2, 1] {
@@ -153,8 +153,8 @@ fn sixteen_players_remove_in_execution_order_then_cross_to_inline_together() {
     for rx in &mut peers {
         receive(&w, rx);
     }
-    assert_eq!(w.ground_removed.len(), 2);
-    assert_eq!(w.items.len(), INLINE_LIMIT);
+    assert_eq!(w.ground.removed().len(), 2);
+    assert_eq!(w.ground.items_for_test().clone().len(), INLINE_LIMIT);
     assert_eq!(w.ground_frame(1, Some(prev)).unwrap(), first(&w, 1));
 }
 
@@ -168,7 +168,7 @@ fn death_remains_and_successor_keep_the_connection_but_relogin_starts_over() {
     let starter = p.character.inventory.slots[0].clone().unwrap();
     let mut friend = login(&mut w, 2, 22);
     w.players.get_mut(&2).unwrap().character.body.position = [31.5, 7., 31.5];
-    w.items[0].position = FEET;
+    w.ground.items_for_test_mut()[0].position = FEET;
     step(&mut w);
     receive(&w, &mut rx);
     receive(&w, &mut friend);

@@ -29,7 +29,7 @@ fn world() -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     let mut w = VoxelWorld::with_map(12345, map).unwrap();
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let (tx, rx) = mpsc::channel(1024);
     w.register_profile(1, [7; 16], "Walker".into(), tx).unwrap();
     let p = w.players.get_mut(&1).unwrap();
@@ -123,8 +123,9 @@ fn stone(quantity: u32) -> InventoryEntry {
 
 fn drop_item(w: &mut VoxelWorld, position: Point, item: InventoryEntry) {
     assert_eq!(item.quantity, 1);
-    w.items.push(GroundItem3d {
-        id: w.items.len() as u32 + 1,
+    let next_ground_id = w.ground.items_for_test().len() as u32 + 1;
+    w.ground.items_for_test_mut().push(GroundItem3d {
+        id: next_ground_id,
         position,
         item_id: item.item_id,
         instance: item.instance,
@@ -174,7 +175,7 @@ fn death_missing_roster_and_missing_player_do_not_authorize_actions() {
         ..pick()
     };
     let inventory = w.players[&1].character.inventory.clone();
-    let items = w.items.clone();
+    let items = w.ground.items_for_test_mut().clone();
     let roster = w.frontier.roster.take().unwrap();
     let check = |w: &mut VoxelWorld| {
         assert!(!markers(w)[0].reachable);
@@ -183,7 +184,7 @@ fn death_missing_roster_and_missing_player_do_not_authorize_actions() {
         let p = &w.players[&1];
         assert_eq!((p.actions.attack_tick, p.pending_sounds()), (0, 0));
         assert_eq!(p.character.inventory, inventory);
-        assert_eq!(w.items, items);
+        assert_eq!(w.ground.items_for_test().clone(), items);
         assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
         assert!(!w.survival_dirty);
         assert_eq!(w.survival.columns[&column_at(FRONT)][0].stacks, [tool()]);
@@ -200,7 +201,7 @@ fn death_missing_roster_and_missing_player_do_not_authorize_actions() {
     assert!(!w.collect_remains(17));
     assert!(markers(&w)[0].reachable);
     w.action(1, input);
-    assert_eq!(w.items, items);
+    assert_eq!(w.ground.items_for_test().clone(), items);
     assert!(w.survival.columns.is_empty());
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
     let mut worn = tool();
@@ -230,7 +231,7 @@ fn own_driver_cannot_swing_or_take_either_drop_until_on_foot() {
     assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
     assert_eq!(w.players[&1].character.inventory.revision, 0);
     assert!(!w.survival_dirty);
-    assert_eq!(w.items.len(), 1);
+    assert_eq!(w.ground.items_for_test().clone().len(), 1);
     // Also isolate the membership gate without relying on a ray starting
     // inside the chassis. Artificially move the body before releasing the seat.
     w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 15., -3.5];
@@ -250,5 +251,5 @@ fn own_driver_cannot_swing_or_take_either_drop_until_on_foot() {
     assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(2)));
     w.action(1, pick());
     assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
-    assert!(w.items.is_empty());
+    assert!(w.ground.items_for_test().is_empty());
 }

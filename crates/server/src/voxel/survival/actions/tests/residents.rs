@@ -107,7 +107,7 @@ fn sleeping_then_moving_resident_closes_only_the_current_lane() {
     assert!(!markers(&w)[0].reachable);
     assert!(!w.collect_remains(1));
     assert_eq!(w.players[&1].character.inventory.revision, 0);
-    assert_eq!(w.items.len(), 1);
+    assert_eq!(w.ground.items_for_test().clone().len(), 1);
     assert!(!w.survival_dirty);
     w.npcs.clear();
     walk(&mut w, facts);
@@ -130,5 +130,5 @@ fn sleeping_then_moving_resident_closes_only_the_current_lane() {
     assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(4)));
     w.action(1, pick());
     assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
-    assert!(w.items.is_empty());
+    assert!(w.ground.items_for_test().is_empty());
 }

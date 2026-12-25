@@ -125,7 +125,7 @@ impl Runtime {
     }
 
     fn advance(&mut self, world: &mut VoxelWorld, mut completed: Vec<Output>) -> Vec<Input> {
-        if std::mem::take(&mut world.industry_interrupted) {
+        if world.industry.take_interrupted() {
             // Drop all tokens. Even a late result cannot match a new session.
             self.slots.clear();
         }
@@ -154,10 +154,10 @@ impl Runtime {
             else {
                 continue;
             };
-            let before = world.industry_revision;
+            let before = world.industry.revision();
             let ids = slot.group.ids();
             match result.and_then(|step| world.commit_flow(ids, step, power.as_mut())) {
-                Ok(true) if before == world.industry_revision => {
+                Ok(true) if before == world.industry.revision() => {
                     // Only a successful, unchanged process step may sleep.
                     slot.idle = Some(input.devices);
                 }
@@ -231,13 +231,14 @@ mod tests {
             d.enabled = kind == EquipmentKind::Pump;
             assert!(w.terrain.equipment.insert(d.id, d).is_none());
         }
-        w.next_equipment_id = w.next_equipment_id.max(offset + 6);
+        *w.industry.next_equipment_id_for_test_mut() =
+            w.industry.next_equipment_id().max(offset + 6);
         // Identical tanks at the same elevation, both above the outlet.
         for (id, liters) in [(1, 3000.0), (5, 4000.0)] {
             let tank = w.terrain.equipment.get_mut(&(offset + id)).unwrap();
             let (n, energy) = process::fill_water(tank, liters, 293.15).unwrap();
-            w.industry_ledger.injected_moles += n;
-            w.industry_ledger.injected_energy_j += energy;
+            w.industry.ledger_for_test_mut().injected_moles += n;
+            w.industry.ledger_for_test_mut().injected_energy_j += energy;
         }
     }
 
@@ -278,7 +279,7 @@ mod tests {
     }
 
     fn commit_pumped_step(rt: &mut Runtime, w: &mut VoxelWorld, out: Output) -> Vec<Input> {
-        let mut expected = w.industry_ledger.clone();
+        let mut expected = w.industry.ledger();
         let previous_j = expected.pump_work_j;
         expected.pump_work_j += out.result.as_ref().unwrap().pump_work_j;
         if w.mode == GameMode::Survival {
@@ -287,7 +288,7 @@ mod tests {
         }
         let before = w.terrain.equipment.clone();
         let work = rt.advance_online(w, vec![out]);
-        assert_eq!(w.industry_ledger, expected);
+        assert_eq!(w.industry.ledger(), expected);
         let after = &w.terrain.equipment;
         let dn = water_moles(&before[&1]) - water_moles(&after[&1]);
         let dv = dn * WATER_MOLAR_MASS_KG / WATER_DENSITY_KG_M3;
@@ -304,7 +305,7 @@ mod tests {
                 .sum::<f64>()
         };
         let delta_j = energy(after) - energy(&before);
-        let booked_j = w.industry_ledger.pump_work_j - previous_j;
+        let booked_j = w.industry.ledger().pump_work_j - previous_j;
         assert!(dn > 0.0);
         // Allow rounding when differencing ~4e5 mol and ~6e8 J totals.
         assert!((moles(after) - moles(&before)).abs() < 1e-9);
@@ -323,12 +324,12 @@ mod tests {
         let pending = powered_step(commit_pumped_step(&mut rt, &mut w, first));
         set_valve(&mut w, 0.0);
         let before = w.terrain.equipment.clone();
-        let ledger = w.industry_ledger.clone();
-        let revision = w.industry_revision;
+        let ledger = w.industry.ledger();
+        let revision = w.industry.revision();
         let work = rt.advance_online(&mut w, vec![pending]);
         assert_eq!(w.terrain.equipment, before);
-        assert_eq!(w.industry_ledger, ledger);
-        assert_eq!(w.industry_revision, revision);
+        assert_eq!(w.industry.ledger(), ledger);
+        assert_eq!(w.industry.revision(), revision);
 
         let closed = solve_loop(work);
         assert_eq!(closed.result.as_ref().unwrap().pump_work_j, 0.0);
@@ -343,7 +344,7 @@ mod tests {
             assert_eq!(d.internal_energy_j, before[id].internal_energy_j);
             assert_eq!(d.reading.as_ref().unwrap().flow_m3_s, 0.0);
         }
-        assert_eq!(w.industry_ledger, ledger);
+        assert_eq!(w.industry.ledger(), ledger);
         set_valve(&mut w, 1.0);
         let resumed = powered_step(rt.advance_online(&mut w, vec![]));
         commit_pumped_step(&mut rt, &mut w, resumed);
@@ -356,22 +357,22 @@ mod tests {
         let pending = powered_step(rt.advance_online(&mut w, vec![]));
         let one_step = pending.result.as_ref().unwrap().devices.clone();
         let before = w.terrain.equipment.clone();
-        let ledger = w.industry_ledger.clone();
-        let revision = w.industry_revision;
+        let ledger = w.industry.ledger();
+        let revision = w.industry.revision();
         w.unregister_player(1);
         assert!(rt.advance_online(&mut w, vec![pending]).is_empty());
         assert_eq!(w.terrain.equipment, before);
-        assert_eq!(w.industry_ledger, ledger);
+        assert_eq!(w.industry.ledger(), ledger);
         assert!(rt.advance_online(&mut w, vec![]).is_empty());
         let (tx, _rx2) = mpsc::channel(64);
         w.register_player(2, tx).unwrap();
         let resumed = powered_step(rt.advance_online(&mut w, vec![]));
         assert_eq!(w.terrain.equipment, before);
-        assert_eq!(w.industry_ledger, ledger);
-        assert_eq!(w.industry_revision, revision);
+        assert_eq!(w.industry.ledger(), ledger);
+        assert_eq!(w.industry.revision(), revision);
         commit_pumped_step(&mut rt, &mut w, resumed);
         assert!(w.terrain.equipment.values().eq(&one_step));
-        assert_eq!(w.industry_revision, revision + 1);
+        assert_eq!(w.industry.revision(), revision + 1);
     }
 
     #[test]
@@ -408,7 +409,7 @@ mod tests {
         assert_eq!(work.len(), 2);
         let unchanged = work[1].group.clone();
         w.terrain.equipment.get_mut(&1).unwrap().revision += 1;
-        w.industry_revision += 1;
+        *w.industry.revision_for_test_mut() += 1;
         w.terrain
             .equipment
             .insert(3, device(3, EquipmentKind::Tank, [-20, 81, 0]));
@@ -464,8 +465,8 @@ mod tests {
                 _ => input.devices[0].opening = 0.5, // Same ID and revision.
             }
             let records = w.terrain.equipment.clone();
-            let ledger = w.industry_ledger.clone();
-            let revision = w.industry_revision;
+            let ledger = w.industry.ledger();
+            let revision = w.industry.revision();
             let next = rt.advance(
                 &mut w,
                 vec![Output {
@@ -474,8 +475,8 @@ mod tests {
                 }],
             );
             assert_eq!(next.len(), 1);
-            assert_eq!(w.industry_revision, revision);
-            assert_eq!(w.industry_ledger, ledger);
+            assert_eq!(w.industry.revision(), revision);
+            assert_eq!(w.industry.ledger(), ledger);
             assert_eq!(w.terrain.equipment, records);
         }
     }
@@ -489,7 +490,7 @@ mod tests {
                 .insert(id, device(id, EquipmentKind::Tank, [id as i32 * 6, 81, 0]));
         }
         let neighbor = w.terrain.equipment[&2].clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let ids = [1, 3];
         let mut step = crate::process::solve(
             &[
@@ -503,13 +504,13 @@ mod tests {
         assert!(w.commit_group(&ids, Ok(step)));
         assert_eq!(w.terrain.equipment[&2], neighbor);
         let before = w.terrain.equipment.clone();
-        let revision = w.industry_revision;
+        let revision = w.industry.revision();
         let duplicate = FlowStep {
             devices: vec![before[&1].clone(); 2],
             pump_work_j: 0.0,
         };
         assert!(w.commit_group(&ids, Ok(duplicate)));
-        assert_eq!(w.industry_revision, revision + 1);
+        assert_eq!(w.industry.revision(), revision + 1);
         for id in ids {
             let mut actual = w.terrain.equipment[&id].clone();
             assert!(
@@ -522,9 +523,9 @@ mod tests {
         assert_eq!(w.terrain.equipment[&2], neighbor);
         let paused = w.terrain.equipment.clone();
         assert!(!w.apply_industry_result(revision, Err("stale".into())));
-        w.industry_revision = i64::MAX as u64;
+        *w.industry.revision_for_test_mut() = i64::MAX as u64;
         assert!(!w.commit_group(&ids, Err("exhausted".into())));
         assert_eq!(w.terrain.equipment, paused);
-        assert_eq!(w.industry_ledger, ledger);
+        assert_eq!(w.industry.ledger(), ledger);
     }
 }

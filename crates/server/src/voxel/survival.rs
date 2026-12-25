@@ -3,6 +3,7 @@ use super::*;
 use crate::{items::InstanceCheck, player_data::PlayerData};
 
 mod actions;
+pub(crate) use actions::commit_swing;
 mod driver_death;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -582,7 +583,7 @@ impl VoxelWorld {
          *     died_at: None,
          * };
          */
-        let next = p.start_successor(position, generation, instance);
+        let next = p.start_successor(position, generation, instance, &self.gameplay);
         /* The verified transition already installed the starter.
          * Origin Rust: p.inventory.slots[0] = Some(starter);
          */

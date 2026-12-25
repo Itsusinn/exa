@@ -11,7 +11,7 @@ fn v29_disconnect_invalid_seat_profile_or_capture_preserves_both_bindings_and_ol
     let _b = login(&mut w, 2, B);
     w.unregister_player(7);
     let _a = login(&mut w, 1, A);
-    assert!(!w.industry_interrupted && !w.survival_dirty);
+    assert!(!w.industry.interrupted_for_test() && !w.survival_dirty);
     let first = loaded_car(&mut w);
     let second = car(&mut w, [33.5, 7., 36.5], 0.);
     board(&mut w, first, 1);
@@ -62,7 +62,7 @@ fn v29_disconnect_invalid_seat_profile_or_capture_preserves_both_bindings_and_ol
         assert_eq!(w.frontier.fleet.get(second).unwrap().driver, Some(2));
         assert_eq!(w.saved_players, old);
         assert_eq!(profile(&w, 2), other);
-        assert!(!w.industry_interrupted && !w.take_survival_dirty());
+        assert!(!w.industry.interrupted_for_test() && !w.take_survival_dirty());
         let p = w.players.get_mut(&1).unwrap();
         assert_eq!(p.connection.inputs.inbox[0], (2, gas()));
         p.profile.uuid = Some(A);
@@ -149,13 +149,13 @@ fn v29_disconnect_sandbox_and_survival_pedestrians_keep_motion() {
         let before = profile(&w, 1);
         w.unregister_player(999);
         assert_eq!(w.player_count(), 1);
-        assert!(!w.industry_interrupted);
+        assert!(!w.industry.interrupted_for_test());
         w.unregister_player(1);
         w.unregister_player(1);
         assert_eq!(w.saved_players[&A], before);
         assert_eq!(w.player_count(), 0);
         assert!(!w.take_survival_dirty());
-        assert!(w.industry_interrupted);
+        assert!(w.industry.interrupted_for_test());
         let _again = login(&mut w, 2, A);
         assert_eq!(profile(&w, 2), before);
     }

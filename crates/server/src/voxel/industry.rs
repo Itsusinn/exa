@@ -1,4 +1,5 @@
 //! Authoritative equipment transactions and atomic publication of background fluid results.
+use super::subsystems::IndustryState;
 use super::*;
 pub(super) mod power;
 use exa_simulation::{
@@ -41,30 +42,17 @@ impl VoxelWorld {
     pub(super) fn industry_kit(&mut self, id: u32) -> Result<()> {
         let p = self.players.get_mut(&id).context("玩家尚未连接。")?;
         let mut bag = p.character.inventory.clone();
-        for (id, quantity) in [
-            (TANK_ITEM, 2),
-            (PIPE_ITEM, 16),
-            (PUMP_ITEM, 2),
-            (VALVE_ITEM, 4),
-            (exa_protocol::VESSEL_ITEM, 4),
-            (exa_protocol::HEAT_EXCHANGER_ITEM, 1),
-            (exa_protocol::PIPE_RACK_ITEM, 8),
-            (exa_protocol::COLUMN_ITEM, 1),
-            (exa_protocol::REFLUX_COLUMN_ITEM, 1),
-            (exa_protocol::CONDENSER_ITEM, 1),
-            (exa_protocol::REBOILER_ITEM, 1),
-            (exa_protocol::TEE_ITEM, 2),
-        ] {
+        for stack in &self.gameplay.industry_kit {
             anyhow::ensure!(
                 insert(
-                    self.registry.stack_limit(id),
+                    self.registry.stack_limit(&stack.item),
                     &mut bag.slots,
                     &InventoryEntry {
                         instance: None,
-                        item_id: id.into(),
-                        quantity
+                        item_id: stack.item.clone(),
+                        quantity: stack.quantity
                     }
-                ) == quantity,
+                ) == stack.quantity,
                 "物品栏空间不足，未领取任何工业补给。"
             );
         }
@@ -161,8 +149,8 @@ impl VoxelWorld {
         );
         anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");
         let mut bag = p.character.inventory.clone();
-        let revision = inventory::next_revision(self.industry_revision)?;
-        let mut next_id = self.next_equipment_id;
+        let revision = inventory::next_revision(self.industry.revision())?;
+        let mut next_id = self.industry.next_equipment_id();
         let (add, remove) = match command {
             EquipmentCommand::Place {
                 target: expected,
@@ -240,7 +228,8 @@ impl VoxelWorld {
                 );
                 anyhow::ensure!(
                     !self
-                        .items
+                        .ground
+                        .items()
                         .iter()
                         .any(|item| cells.contains(&item.position.map(|v| v.floor() as i32))),
                     "请先拾取设备占用位置的物品。"
@@ -318,15 +307,13 @@ impl VoxelWorld {
             | EquipmentCommand::Utility(_) => unreachable!(),
         };
         bag.revision = inventory::next_revision(bag.revision)?;
-        // One authority transaction: a failure above changes neither inventory nor world facts.
-        if let Some(equipment) = add {
-            self.terrain.equipment.insert(equipment.id, equipment);
-        }
-        if let Some(id) = remove {
-            self.terrain.equipment.remove(&id);
-        }
-        self.industry_revision = revision;
-        self.next_equipment_id = next_id;
+        self.industry.commit_equipment_set(
+            &mut self.terrain.equipment,
+            add,
+            remove,
+            revision,
+            next_id,
+        )?;
         let p = self.players.get_mut(&player).unwrap();
         p.character.inventory = bag;
         p.actions.edit_after = self.tick + 6;
@@ -371,10 +358,10 @@ impl VoxelWorld {
         changed.pump_reversed = pump_reversed;
         changed.reading = None;
         anyhow::ensure!(changed.valid(), "无效设备设置。");
-        let revision = inventory::next_revision(self.industry_revision)?;
+        let revision = inventory::next_revision(self.industry.revision())?;
         changed.revision = revision;
-        self.terrain.equipment.insert(id, changed);
-        self.industry_revision = revision;
+        self.industry
+            .commit_device_ledger(&mut self.terrain.equipment, changed, revision, None)?;
         self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
         Ok(())
     }
@@ -431,14 +418,14 @@ impl VoxelWorld {
             let old = self.terrain.equipment.get(&id).context("设备不存在。")?;
             anyhow::ensure!(old.revision == revision, "设备已变化，请重试。");
             anyhow::ensure!(old.kind.is_process_unit(), "此设备没有单元运行控制。");
-            let next = inventory::next_revision(self.industry_revision)?;
+            let next = inventory::next_revision(self.industry.revision())?;
             let mut changed = old.clone();
             changed.unit_enabled = enabled;
             changed.revision = next;
             changed.reading = None;
             anyhow::ensure!(changed.valid(), "无效设备事实。");
-            self.terrain.equipment.insert(id, changed);
-            self.industry_revision = next;
+            self.industry
+                .commit_device_ledger(&mut self.terrain.equipment, changed, next, None)?;
             self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
             Ok(())
         })();
@@ -452,7 +439,7 @@ impl VoxelWorld {
     }
 
     pub fn industry_ledger(&self) -> &crate::industry_data::ExchangeLedger {
-        &self.industry_ledger
+        self.industry.ledger_ref()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -484,13 +471,13 @@ impl VoxelWorld {
             old.kind.has_thermal_control() && settings.valid(),
             "无效换热设置。"
         );
-        let revision = inventory::next_revision(self.industry_revision)?;
+        let revision = inventory::next_revision(self.industry.revision())?;
         let mut changed = old.clone();
         changed.thermal = Some(settings);
         changed.reading = None;
         changed.revision = revision;
-        self.terrain.equipment.insert(id, changed);
-        self.industry_revision = revision;
+        self.industry
+            .commit_device_ledger(&mut self.terrain.equipment, changed, revision, None)?;
         self.players.get_mut(&player).unwrap().actions.edit_after = self.tick + 6;
         Ok(())
     }
@@ -525,7 +512,7 @@ impl VoxelWorld {
             ),
             "此指令需要密闭罐或再沸器。"
         );
-        let mut ledger = self.industry_ledger.clone();
+        let mut ledger = self.industry.ledger();
         if let Some((amounts, t)) = charge {
             let energy =
                 crate::process::charge(&mut changed, amounts, t).map_err(anyhow::Error::msg)?;
@@ -554,12 +541,15 @@ impl VoxelWorld {
             ledger.valid() && changed.valid(),
             "物料或能量交换超出范围。"
         );
-        let revision = inventory::next_revision(self.industry_revision)?;
+        let revision = inventory::next_revision(self.industry.revision())?;
         changed.revision = revision;
         changed.reading = None;
-        self.terrain.equipment.insert(id, changed);
-        self.industry_revision = revision;
-        self.industry_ledger = ledger;
+        self.industry.commit_device_ledger(
+            &mut self.terrain.equipment,
+            changed,
+            revision,
+            Some(ledger),
+        )?;
         Ok(())
     }
 
@@ -594,7 +584,7 @@ impl VoxelWorld {
             .get(&id)
             .context("设备不存在。")?
             .clone();
-        let mut ledger = self.industry_ledger.clone();
+        let mut ledger = self.industry.ledger();
         if let Some((liters, temperature)) = fill {
             let (moles, energy) = crate::process::fill_water(&mut changed, liters, temperature)
                 .map_err(anyhow::Error::msg)?;
@@ -607,12 +597,15 @@ impl VoxelWorld {
             ledger.drained_energy_j += energy;
         }
         anyhow::ensure!(ledger.valid() && changed.valid(), "注排结果超出有效范围。");
-        let revision = inventory::next_revision(self.industry_revision)?;
+        let revision = inventory::next_revision(self.industry.revision())?;
         changed.revision = revision;
         changed.reading = None;
-        self.terrain.equipment.insert(id, changed);
-        self.industry_revision = revision;
-        self.industry_ledger = ledger;
+        self.industry.commit_device_ledger(
+            &mut self.terrain.equipment,
+            changed,
+            revision,
+            Some(ledger),
+        )?;
         Ok(())
     }
 
@@ -620,7 +613,7 @@ impl VoxelWorld {
     pub fn industry_input(&self) -> Option<(u64, Vec<Equipment>)> {
         (!self.terrain.equipment.is_empty()).then(|| {
             (
-                self.industry_revision,
+                self.industry.revision(),
                 self.terrain.equipment.values().cloned().collect(),
             )
         })
@@ -632,11 +625,12 @@ impl VoxelWorld {
         result: Result<crate::process::FlowStep, String>,
     ) -> bool {
         /* Admit a global result only at its exact revision.
-         * Origin Rust: if expected != self.industry_revision {
+         * Origin Rust: if expected != self.industry.revision() {
          *             return false;
          *         }
          */
-        let Some(result) = industrial_commit::at_revision(expected, self.industry_revision, result)
+        let Some(result) =
+            industrial_commit::at_revision(expected, self.industry.revision(), result)
         else {
             return false;
         };
@@ -666,10 +660,30 @@ impl VoxelWorld {
     pub(super) fn commit_flow(
         &mut self,
         ids: &[u64],
+        step: crate::process::FlowStep,
+        budget: Option<&mut exa_process::power::PowerBudget>,
+    ) -> Result<bool, String> {
+        Self::commit_flow_state(
+            &mut self.terrain.equipment,
+            &mut self.industry,
+            self.mode,
+            self.tick,
+            ids,
+            step,
+            budget,
+        )
+    }
+
+    fn commit_flow_state(
+        equipment: &mut BTreeMap<u64, Equipment>,
+        industry: &mut IndustryState,
+        mode: GameMode,
+        tick: u64,
+        ids: &[u64],
         mut step: crate::process::FlowStep,
         budget: Option<&mut exa_process::power::PowerBudget>,
     ) -> Result<bool, String> {
-        if self.industry_revision >= i64::MAX as u64 {
+        if industry.revision() >= i64::MAX as u64 {
             return Ok(false);
         }
         if step.devices.len() != ids.len()
@@ -680,11 +694,7 @@ impl VoxelWorld {
         }
         let mut seen = BTreeSet::new();
         for device in &step.devices {
-            let old = self
-                .terrain
-                .equipment
-                .get(&device.id)
-                .ok_or("求解设备身份已变化。")?;
+            let old = equipment.get(&device.id).ok_or("求解设备身份已变化。")?;
             if ids.binary_search(&device.id).is_err()
                 || !seen.insert(device.id)
                 || !device.valid()
@@ -720,8 +730,7 @@ impl VoxelWorld {
                     .sum::<f64>(),
             )
         };
-        let (before, energy_before) =
-            totals(ids.iter().map(|id| &self.terrain.equipment[id]).collect());
+        let (before, energy_before) = totals(ids.iter().map(|id| &equipment[id]).collect());
         let (after, energy_after) = totals(step.devices.iter().collect());
         let close = |a: f64, b: f64| {
             a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-8 * a.abs().max(b.abs()).max(1.0)
@@ -735,12 +744,12 @@ impl VoxelWorld {
         {
             return Err("求解守恒校验失败，物料已保留。".into());
         }
-        let mut ledger = self.industry_ledger.clone();
+        let mut ledger = industry.ledger();
         ledger.pump_work_j += step.pump_work_j;
         if !ledger.valid() {
             return Err("工业账目超出范围。".into());
         }
-        let demands = if self.mode == GameMode::Survival {
+        let demands = if mode == GameMode::Survival {
             crate::process::pump_demands(&step, industrial_runtime::STEP_SECONDS)?
         } else {
             Vec::new()
@@ -748,33 +757,24 @@ impl VoxelWorld {
         for d in &mut step.devices {
             if let Some(t) = d.reading.as_mut().and_then(|r| r.thermal.as_mut()) {
                 // Identical observations retain their timestamp, avoiding idle broadcasts.
-                if let Some(old) = self
-                    .terrain
-                    .equipment
+                if let Some(old) = equipment
                     .get(&d.id)
                     .and_then(|e| e.reading.as_ref())
                     .and_then(|r| r.thermal.as_ref())
                 {
                     t.sampled_at_tick = old.sampled_at_tick;
                 }
-                if self
-                    .terrain
-                    .equipment
+                if equipment
                     .get(&d.id)
                     .and_then(|e| e.reading.as_ref())
                     .and_then(|r| r.thermal.as_ref())
                     != Some(t)
                 {
-                    t.sampled_at_tick = self.tick;
+                    t.sampled_at_tick = tick;
                 }
             }
         }
-        if step.pump_work_j == 0.0
-            && step
-                .devices
-                .iter()
-                .all(|e| self.terrain.equipment.get(&e.id) == Some(e))
-        {
+        if step.pump_work_j == 0.0 && step.devices.iter().all(|e| equipment.get(&e.id) == Some(e)) {
             return Ok(true);
         }
         if !demands.is_empty() {
@@ -783,7 +783,8 @@ impl VoxelWorld {
                 .try_fold(0_u64, |sum, d| sum.checked_add(d.energy_mj))
                 .ok_or("泵耗电量超出范围。")?;
             return power::publish(
-                self,
+                equipment,
+                industry,
                 budget.ok_or("供电网络无效。")?,
                 &demands,
                 step.devices,
@@ -796,17 +797,20 @@ impl VoxelWorld {
         }
         // Keep the floating point audit in process order, then align with authority IDs.
         step.devices.sort_unstable_by_key(|d| d.id);
-        Ok(industrial_commit::publish(
-            &mut self.terrain.equipment,
-            ids,
-            &mut self.industry_revision,
-            &mut self.industry_ledger,
-            Ok((step.devices, ledger)),
-        ))
+        Ok(industry.publish(equipment, ids, Ok((step.devices, ledger))))
     }
 
     pub(super) fn pause_group(&mut self, ids: &[u64], error: &str) -> bool {
-        if self.industry_revision >= i64::MAX as u64 {
+        Self::pause_group_state(&mut self.terrain.equipment, &mut self.industry, ids, error)
+    }
+
+    fn pause_group_state(
+        equipment: &mut BTreeMap<u64, Equipment>,
+        industry: &mut IndustryState,
+        ids: &[u64],
+        error: &str,
+    ) -> bool {
+        if industry.revision() >= i64::MAX as u64 {
             return false;
         }
         let reading = EquipmentReading {
@@ -820,18 +824,12 @@ impl VoxelWorld {
         };
         if ids
             .iter()
-            .map(|id| &self.terrain.equipment[id])
+            .map(|id| &equipment[id])
             .all(|e| e.reading.as_ref() == Some(&reading))
         {
             return true;
         }
-        industrial_commit::publish(
-            &mut self.terrain.equipment,
-            ids,
-            &mut self.industry_revision,
-            &mut self.industry_ledger,
-            Err(vec![reading; ids.len()]),
-        )
+        industry.publish(equipment, ids, Err(vec![reading; ids.len()]))
     }
 
     pub(super) fn equipment_occupies(&self, cell: [i32; 3]) -> bool {
@@ -846,7 +844,7 @@ impl VoxelWorld {
         self.expire_pipe_starts();
         let mut slow = Vec::new();
         for (&id, p) in &mut self.players {
-            if p.view.industry_revision == Some(self.industry_revision)
+            if p.view.industry_revision == Some(self.industry.revision())
                 && p.view.industry_columns == p.view.sent_columns
             {
                 continue;
@@ -861,12 +859,12 @@ impl VoxelWorld {
             if p.view.industry_columns == p.view.sent_columns
                 && devices.iter().copied().eq(&p.view.visible_devices)
             {
-                p.view.industry_revision = Some(self.industry_revision);
+                p.view.industry_revision = Some(self.industry.revision());
                 continue;
             }
             let visible_devices: Vec<_> = devices.into_iter().cloned().collect();
             if let Err(error) = p.connection.queue_required(ServerMessage::EquipmentState {
-                revision: self.industry_revision,
+                revision: self.industry.revision(),
                 devices: visible_devices
                     .iter()
                     .cloned()
@@ -876,7 +874,7 @@ impl VoxelWorld {
                 slow.push((id, error));
             } else {
                 p.view.visible_devices = visible_devices;
-                p.view.industry_revision = Some(self.industry_revision);
+                p.view.industry_revision = Some(self.industry.revision());
                 p.view.industry_columns.clone_from(&p.view.sent_columns);
             }
         }
@@ -893,9 +891,9 @@ impl VoxelWorld {
             self.world_seed,
             self.tick,
             generation.into(),
-            self.industry_revision,
-            self.next_equipment_id,
-            self.industry_ledger.clone(),
+            self.industry.revision(),
+            self.industry.next_equipment_id(),
+            self.industry.ledger(),
         )?;
         let folder = path.with_extension("industry");
         std::fs::create_dir_all(&folder)?;
@@ -931,9 +929,8 @@ impl VoxelWorld {
         );
         let equipment = archive.restore(&self.terrain)?;
         self.terrain.equipment.replace(equipment);
-        self.industry_revision = archive.revision;
-        self.next_equipment_id = archive.next_id;
-        self.industry_ledger = archive.ledger;
+        self.industry
+            .restore_archive(archive.revision, archive.next_id, archive.ledger);
         Ok(())
     }
 }
@@ -963,7 +960,7 @@ mod tests {
         }
         let mut world = VoxelWorld::with_map(7, grid).unwrap();
         world.npcs.clear();
-        world.items.clear();
+        world.ground.items_for_test_mut().clear();
         let (tx, rx) = mpsc::channel(256);
         world
             .register_profile(1, uuid, "builder".into(), tx)
@@ -1039,7 +1036,7 @@ mod tests {
         let (mut w, _rx) = world();
         let d = crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]);
         w.terrain.equipment.insert(1, d);
-        w.next_equipment_id = 2;
+        *w.industry.next_equipment_id_for_test_mut() = 2;
         w.players.get_mut(&1).unwrap().character.body.position = [1.5, 81.0, 19.0];
         let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
         let command = |request_id, revision, enabled| EquipmentCommand::SetUnitEnabled {
@@ -1052,15 +1049,15 @@ mod tests {
         };
         let first = command(1, 0, true);
         w.apply_equipment_command(1, first.clone()).unwrap();
-        let revision = w.industry_revision;
+        let revision = w.industry.revision();
         assert!(w.terrain.equipment[&1].unit_enabled);
         w.apply_equipment_command(1, first).unwrap();
-        assert_eq!(w.industry_revision, revision);
+        assert_eq!(w.industry.revision(), revision);
         assert!(w.apply_equipment_command(1, command(1, 0, false)).is_err());
         assert!(w.terrain.equipment[&1].unit_enabled);
         // A worker may publish new observations without invalidating a control handle.
         assert!(w.apply_industry_result(revision, Err("test observation".into())));
-        assert!(w.industry_revision > revision);
+        assert!(w.industry.revision() > revision);
         assert_eq!(w.terrain.equipment[&1].revision, revision);
         w.tick += 6;
         w.apply_equipment_command(1, command(2, revision, false))
@@ -1083,7 +1080,7 @@ mod tests {
         let mut changed = stopped.clone();
         changed.unit_enabled = true;
         assert!(w.apply_industry_result(
-            w.industry_revision,
+            w.industry.revision(),
             Ok(crate::process::FlowStep {
                 devices: vec![changed],
                 pump_work_j: 0.0,
@@ -1115,11 +1112,11 @@ mod tests {
             320.0,
         )
         .unwrap();
-        w.industry_ledger.hydro_injected_moles = [1000.0, 1000.0];
-        w.industry_ledger.hydro_injected_energy_j = energy;
-        w.next_equipment_id = 5;
+        w.industry.ledger_for_test_mut().hydro_injected_moles = [1000.0, 1000.0];
+        w.industry.ledger_for_test_mut().hydro_injected_energy_j = energy;
+        *w.industry.next_equipment_id_for_test_mut() = 5;
         let expected = w.terrain.equipment.clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save_v14_fixture(&path).unwrap();
@@ -1136,8 +1133,8 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let mut restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
-        assert_eq!(restored.industry_ledger, ledger);
-        assert_eq!(restored.next_equipment_id, 5);
+        assert_eq!(restored.industry.ledger(), ledger);
+        assert_eq!(restored.industry.next_equipment_id(), 5);
         assert_eq!(
             std::fs::read(path.with_extension("v13.bak")).unwrap(),
             bytes
@@ -1156,16 +1153,19 @@ mod tests {
         reboiler.unit_enabled = true;
         reboiler.thermal.as_mut().unwrap().mode = exa_protocol::HeatControlMode::Manual;
         let energy = crate::process::charge(reboiler, [2000.0, 2000.0], 330.0).unwrap();
-        restored.industry_ledger.hydro_injected_moles = [3000.0, 3000.0];
-        restored.industry_ledger.hydro_injected_energy_j += energy;
-        let final_ledger = restored.industry_ledger.clone();
+        restored.industry.ledger_for_test_mut().hydro_injected_moles = [3000.0, 3000.0];
+        restored
+            .industry
+            .ledger_for_test_mut()
+            .hydro_injected_energy_j += energy;
+        let final_ledger = restored.industry.ledger();
         let final_equipment = restored.terrain.equipment.clone();
         restored.save(&path).unwrap();
         let current: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         assert_eq!(current.version, regions::WORLD_VERSION);
         let reloaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(reloaded.terrain.equipment, final_equipment);
-        assert_eq!(reloaded.industry_ledger, final_ledger);
+        assert_eq!(reloaded.industry.ledger(), final_ledger);
         let current_ip = path
             .with_extension("industry")
             .join(format!("{}.rkyv", current.industry_archive.unwrap()));
@@ -1185,7 +1185,7 @@ mod tests {
             1,
             crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]),
         );
-        w.next_equipment_id = 2;
+        *w.industry.next_equipment_id_for_test_mut() = 2;
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save_v14_fixture(&path).unwrap();
@@ -1231,7 +1231,7 @@ mod tests {
             1,
             crate::assembly::tests::device(1, EquipmentKind::Reboiler, [0, 81, 15]),
         );
-        w.next_equipment_id = 2;
+        *w.industry.next_equipment_id_for_test_mut() = 2;
         w.players.get_mut(&1).unwrap().character.body.position = [1.5, 81.0, 19.0];
         let (yaw, pitch) = aim(&w, [1.5, 82.0, 17.5]);
         let p = w.players.get_mut(&1).unwrap();
@@ -1241,19 +1241,19 @@ mod tests {
             .unwrap();
         let charged = w.terrain.equipment[&1].clone();
         let energy = crate::process::stored_energy_j(&charged);
-        assert_eq!(w.industry_ledger.hydro_injected_moles, [2000.0, 2000.0]);
-        assert_eq!(w.industry_ledger.hydro_injected_energy_j, energy);
+        assert_eq!(w.industry.ledger().hydro_injected_moles, [2000.0, 2000.0]);
+        assert_eq!(w.industry.ledger().hydro_injected_energy_j, energy);
         assert!(w.apply_equipment_command(1, remove(&w, 1)).is_err());
         assert_eq!(w.terrain.equipment[&1], charged);
         assert!(w.exchange_water(1, 1, Some((10.0, 300.0))).is_err());
         assert_eq!(w.terrain.equipment[&1], charged);
         w.exchange_thermal(1, 1, None, Some(1000.0)).unwrap();
-        assert_eq!(w.industry_ledger.heat_added_j, 1000.0);
+        assert_eq!(w.industry.ledger().heat_added_j, 1000.0);
         w.exchange_water(1, 1, None).unwrap();
         assert!(w.terrain.equipment[&1].is_empty());
         assert_eq!(w.terrain.equipment[&1].internal_energy_j, 0.0);
-        assert_eq!(w.industry_ledger.hydro_drained_moles, [2000.0, 2000.0]);
-        assert!((w.industry_ledger.hydro_drained_energy_j - energy - 1000.0).abs() < 1e-6);
+        assert_eq!(w.industry.ledger().hydro_drained_moles, [2000.0, 2000.0]);
+        assert!((w.industry.ledger().hydro_drained_energy_j - energy - 1000.0).abs() < 1e-6);
         w.apply_equipment_command(1, remove(&w, 1)).unwrap();
         assert!(w.terrain.equipment.is_empty());
     }
@@ -1291,7 +1291,7 @@ mod tests {
         w.terrain.set([4, 91, 20], STONE);
         assert!(w.apply_equipment_command(1, command(size)).is_err());
         assert_eq!(w.players[&1].character.inventory, bag);
-        assert_eq!(w.next_equipment_id, 1);
+        assert_eq!(w.industry.next_equipment_id(), 1);
         assert!(w.terrain.equipment.is_empty());
         w.terrain.set([4, 91, 20], AIR);
         w.apply_equipment_command(1, command(size)).unwrap();
@@ -1408,10 +1408,10 @@ mod tests {
         place_tank(&mut w);
         crate::process::fill_water(w.terrain.equipment.get_mut(&1).unwrap(), 2345.0, 303.15)
             .unwrap();
-        w.industry_ledger.injected_moles = 456.0;
-        w.industry_ledger.pump_work_j = 123.0;
+        w.industry.ledger_for_test_mut().injected_moles = 456.0;
+        w.industry.ledger_for_test_mut().pump_work_j = 123.0;
         let expected = w.terrain.equipment.clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save_v14_fixture(&path).unwrap();
@@ -1431,7 +1431,7 @@ mod tests {
         std::fs::write(&path, &old).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
-        assert_eq!(restored.industry_ledger, ledger);
+        assert_eq!(restored.industry.ledger(), ledger);
         assert_eq!(std::fs::read(path.with_extension("v9.bak")).unwrap(), old);
         assert_eq!(
             std::fs::read(
@@ -1460,24 +1460,25 @@ mod tests {
         legacy.kind = EquipmentKind::Column;
         legacy.origin = [-10, 81, 8];
         world.terrain.equipment.insert(90, legacy.clone());
-        world.next_equipment_id = world.terrain.equipment.keys().max().unwrap() + 1;
+        *world.industry.next_equipment_id_for_test_mut() =
+            world.terrain.equipment.keys().max().unwrap() + 1;
         crate::process::charge(
             world.terrain.equipment.get_mut(&2).unwrap(),
             [1000.0, 500.0],
             320.0,
         )
         .unwrap();
-        world.industry_ledger.heat_added_j = 123.0;
-        world.industry_ledger.pump_work_j = 45.0;
+        world.industry.ledger_for_test_mut().heat_added_j = 123.0;
+        world.industry.ledger_for_test_mut().pump_work_j = 45.0;
         let expected = world.terrain.equipment.clone();
-        let ledger = world.industry_ledger.clone();
+        let ledger = world.industry.ledger();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         world.save(&path).unwrap();
         let before = std::fs::read(&path).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
-        assert_eq!(restored.industry_ledger, ledger);
+        assert_eq!(restored.industry.ledger(), ledger);
         assert_eq!(
             exa_simulation::equipment::ports(&restored.terrain.equipment[&90]).len(),
             3
@@ -1518,28 +1519,28 @@ mod tests {
         p.character.pitch = pitch;
         w.exchange_thermal(1, 1, Some(([1000.0, 1000.0], 320.0)), None)
             .unwrap();
-        assert_eq!(w.industry_ledger.hydro_injected_moles, [1000.0, 1000.0]);
+        assert_eq!(w.industry.ledger().hydro_injected_moles, [1000.0, 1000.0]);
         let (revision, input) = w.industry_input().unwrap();
         let before = w.terrain.equipment[&1].clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         assert!(w
             .exchange_thermal(1, 1, Some(([1.0, 1.0], 320.0)), None)
             .is_err());
         assert!(w.exchange_thermal(1, 1, None, Some(1e15)).is_err());
         assert_eq!(w.terrain.equipment[&1], before);
-        assert_eq!(w.industry_ledger, ledger);
+        assert_eq!(w.industry.ledger(), ledger);
         w.exchange_thermal(1, 1, None, Some(1000.0)).unwrap();
         assert!(!w.apply_industry_result(revision, crate::process::solve(&input, 0.2)));
-        assert_eq!(w.industry_ledger.heat_added_j, 1000.0);
+        assert_eq!(w.industry.ledger().heat_added_j, 1000.0);
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save(&path).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
-        assert_eq!(restored.industry_ledger, w.industry_ledger);
+        assert_eq!(restored.industry.ledger(), w.industry.ledger());
         assert_eq!(restored.terrain.equipment, w.terrain.equipment);
         w.exchange_water(1, 1, None).unwrap();
         assert!(w.terrain.equipment[&1].is_empty());
-        let ledger = w.industry_ledger();
+        let ledger = w.industry.ledger();
         assert_eq!(ledger.hydro_injected_moles, ledger.hydro_drained_moles);
         assert!(
             (ledger.hydro_injected_energy_j + ledger.heat_added_j - ledger.hydro_drained_energy_j)
@@ -1562,12 +1563,12 @@ mod tests {
         vessel.internal_energy_j = 0.0;
         let energy = crate::process::charge(&mut vessel, [1000.0, 1000.0], 320.0).unwrap();
         w.terrain.equipment.insert(2, vessel);
-        w.next_equipment_id = 3;
-        w.industry_ledger.hydro_injected_moles = [1000.0, 1000.0];
-        w.industry_ledger.hydro_injected_energy_j = energy;
-        w.industry_ledger.heat_added_j = 123.0;
+        *w.industry.next_equipment_id_for_test_mut() = 3;
+        w.industry.ledger_for_test_mut().hydro_injected_moles = [1000.0, 1000.0];
+        w.industry.ledger_for_test_mut().hydro_injected_energy_j = energy;
+        w.industry.ledger_for_test_mut().heat_added_j = 123.0;
         let expected = w.terrain.equipment.clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save_v14_fixture(&path).unwrap();
@@ -1584,7 +1585,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
-        assert_eq!(restored.industry_ledger, ledger);
+        assert_eq!(restored.industry.ledger(), ledger);
         assert_eq!(
             std::fs::read(path.with_extension("v10.bak")).unwrap(),
             bytes
@@ -1603,7 +1604,7 @@ mod tests {
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         assert_eq!(final_save.version, regions::WORLD_VERSION);
-        assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
+        assert_eq!(VoxelWorld::load(&path).unwrap().industry.ledger(), ledger);
     }
 
     #[test]
@@ -1633,16 +1634,16 @@ mod tests {
         rack.pipe_ends = None;
         w.terrain.equipment.insert(3, pipe);
         w.terrain.equipment.insert(4, rack);
-        w.next_equipment_id = 5;
-        w.industry_ledger.hydro_injected_moles = [1000.0, 1000.0];
-        w.industry_ledger.hydro_injected_energy_j = energy;
-        w.industry_ledger.heat_added_j = 123.0;
+        *w.industry.next_equipment_id_for_test_mut() = 5;
+        w.industry.ledger_for_test_mut().hydro_injected_moles = [1000.0, 1000.0];
+        w.industry.ledger_for_test_mut().hydro_injected_energy_j = energy;
+        w.industry.ledger_for_test_mut().heat_added_j = 123.0;
         w.terrain.equipment.get_mut(&1).unwrap().tank_size = Some(exa_protocol::TankSize {
             diameter: 3,
             height: 5,
         });
         let expected = w.terrain.equipment.clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save_v14_fixture(&path).unwrap();
@@ -1659,7 +1660,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
-        assert_eq!(restored.industry_ledger, ledger);
+        assert_eq!(restored.industry.ledger(), ledger);
         assert_eq!(
             std::fs::read(path.with_extension("v12.bak")).unwrap(),
             bytes
@@ -1678,7 +1679,7 @@ mod tests {
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         assert_eq!(final_save.version, regions::WORLD_VERSION);
-        assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
+        assert_eq!(VoxelWorld::load(&path).unwrap().industry.ledger(), ledger);
     }
 
     #[test]
@@ -1708,12 +1709,12 @@ mod tests {
         rack.pipe_ends = None;
         w.terrain.equipment.insert(3, pipe);
         w.terrain.equipment.insert(4, rack);
-        w.next_equipment_id = 5;
-        w.industry_ledger.hydro_injected_moles = [1000.0, 1000.0];
-        w.industry_ledger.hydro_injected_energy_j = energy;
-        w.industry_ledger.heat_added_j = 123.0;
+        *w.industry.next_equipment_id_for_test_mut() = 5;
+        w.industry.ledger_for_test_mut().hydro_injected_moles = [1000.0, 1000.0];
+        w.industry.ledger_for_test_mut().hydro_injected_energy_j = energy;
+        w.industry.ledger_for_test_mut().heat_added_j = 123.0;
         let expected = w.terrain.equipment.clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save_v14_fixture(&path).unwrap();
@@ -1730,7 +1731,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, expected);
-        assert_eq!(restored.industry_ledger, ledger);
+        assert_eq!(restored.industry.ledger(), ledger);
         assert_eq!(
             std::fs::read(path.with_extension("v11.bak")).unwrap(),
             bytes
@@ -1749,7 +1750,7 @@ mod tests {
         restored.save(&path).unwrap();
         let final_save: Save = rmp_serde::from_slice(&std::fs::read(&path).unwrap()[8..]).unwrap();
         assert_eq!(final_save.version, regions::WORLD_VERSION);
-        assert_eq!(VoxelWorld::load(&path).unwrap().industry_ledger, ledger);
+        assert_eq!(VoxelWorld::load(&path).unwrap().industry.ledger(), ledger);
     }
 
     #[test]
@@ -1831,38 +1832,41 @@ mod tests {
         p.character.pitch = pitch;
         w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
         let contents = w.terrain.equipment[&1].contents.clone();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let (revision, input) = w.industry_input().unwrap();
         let step = crate::process::solve(&input, 0.2).unwrap();
         w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
         assert!(!w.apply_industry_result(revision, Ok(step)));
         assert!((w.terrain.equipment[&1].contents[0].moles - 2.0 * contents[0].moles).abs() < 1e-9);
         let before = w.terrain.equipment[&1].clone();
-        let before_ledger = w.industry_ledger.clone();
+        let before_ledger = w.industry.ledger();
         for invalid in [(f64::NAN, 293.15), (1e12, 293.15), (10.0, -1.0)] {
             assert!(w.exchange_water(1, 1, Some(invalid)).is_err());
             assert_eq!(w.terrain.equipment[&1], before);
-            assert_eq!(w.industry_ledger, before_ledger);
+            assert_eq!(w.industry.ledger(), before_ledger);
         }
         w.exchange_water(1, 1, None).unwrap();
         assert!(w.terrain.equipment[&1].contents.is_empty());
-        assert!((w.industry_ledger.injected_moles - w.industry_ledger.drained_moles).abs() < 1e-9);
         assert!(
-            (w.industry_ledger.injected_energy_j - w.industry_ledger.drained_energy_j).abs() < 1e-5
+            (w.industry.ledger().injected_moles - w.industry.ledger().drained_moles).abs() < 1e-9
+        );
+        assert!(
+            (w.industry.ledger().injected_energy_j - w.industry.ledger().drained_energy_j).abs()
+                < 1e-5
         );
         assert_eq!(
-            w.industry_ledger.injected_moles,
+            w.industry.ledger().injected_moles,
             ledger.injected_moles * 2.0
         );
         let dir = directory();
         let path = dir.path().join("world3d.bin");
         w.save(&path).unwrap();
         assert_eq!(
-            VoxelWorld::load(&path).unwrap().industry_ledger,
-            w.industry_ledger
+            VoxelWorld::load(&path).unwrap().industry.ledger(),
+            w.industry.ledger()
         );
         assert!(
-            w.apply_industry_result(w.industry_revision, Err("错误".repeat(100))),
+            w.apply_industry_result(w.industry.revision(), Err("错误".repeat(100))),
             "Failed batch was not recorded"
         );
         assert!(w.terrain.equipment[&1].valid());
@@ -1889,11 +1893,12 @@ mod tests {
         let step = crate::process::solve(&input, 0.2).unwrap();
         assert!(w.apply_industry_result(revision, Ok(step)));
         assert_eq!(w.terrain.equipment[&1].revision, expected.revision);
-        let unchanged = w.industry_revision;
+        let unchanged = w.industry.revision();
         let (_, input) = w.industry_input().unwrap();
         assert!(w.apply_industry_result(unchanged, crate::process::solve(&input, 0.2)));
         assert_eq!(
-            w.industry_revision, unchanged,
+            w.industry.revision(),
+            unchanged,
             "steady-state facts must not rebroadcast"
         );
         let (revision, mut input) = w.industry_input().unwrap();
@@ -1973,7 +1978,7 @@ mod tests {
         assert_eq!(w.players[&1].character.inventory, bag);
         assert!(w.terrain.equipment.is_empty());
         assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 2);
-        assert_eq!(w.next_equipment_id, 2);
+        assert_eq!(w.industry.next_equipment_id(), 2);
         place_tank(&mut w);
         assert!(w.terrain.equipment.contains_key(&2));
         assert!(!w.terrain.equipment.contains_key(&1));
@@ -1984,7 +1989,7 @@ mod tests {
         place_tank(&mut w);
         let d = w.terrain.equipment.get_mut(&1).unwrap();
         d.kind = EquipmentKind::Pipe;
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let (revision, mut ds) = w.industry_input().unwrap();
         ds[0].pipe_ends = Some([0, 4]);
         assert!(ds[0].valid());
@@ -1996,7 +2001,7 @@ mod tests {
             })
         ));
         assert_eq!(w.terrain.equipment[&1].pipe_ends, None);
-        assert_eq!(w.industry_ledger, ledger);
+        assert_eq!(w.industry.ledger(), ledger);
         assert!(
             w.terrain.equipment[&1]
                 .reading
@@ -2153,9 +2158,9 @@ mod tests {
             w.world_seed,
             w.tick,
             uuid::Uuid::new_v4().to_string(),
-            w.industry_revision,
-            w.next_equipment_id,
-            w.industry_ledger.clone(),
+            w.industry.revision(),
+            w.industry.next_equipment_id(),
+            w.industry.ledger(),
         )
         .unwrap();
         for name in [
@@ -2258,7 +2263,7 @@ mod tests {
             )
             .is_err());
         assert_eq!(w.players[&1].character.inventory, bag);
-        assert_eq!(w.next_equipment_id, 1);
+        assert_eq!(w.industry.next_equipment_id(), 1);
         assert!(w.terrain.equipment.is_empty());
     }
 
@@ -2336,11 +2341,11 @@ mod tests {
         remote.id = 2;
         remote.origin = [160, 81, 160];
         w.terrain.equipment.insert(2, remote);
-        w.industry_revision += 1;
+        *w.industry.revision_for_test_mut() += 1;
         w.broadcast_equipment();
         assert!(rx.try_recv().is_err(), "remote edit resent local equipment");
         w.terrain.equipment.remove(&2);
-        w.industry_revision += 1;
+        *w.industry.revision_for_test_mut() += 1;
         w.broadcast_equipment();
         assert!(
             rx.try_recv().is_err(),
@@ -2378,7 +2383,7 @@ mod tests {
         w.save(&path).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.equipment, w.terrain.equipment);
-        assert_eq!(restored.next_equipment_id, 2);
+        assert_eq!(restored.industry.next_equipment_id(), 2);
         let inventory = restored.saved_players[&[1; 16]].restore().unwrap().1;
         assert_eq!(inventory.slots, w.players[&1].character.inventory.slots);
         assert_eq!(
@@ -2491,7 +2496,7 @@ mod tests {
         p.character.yaw = yaw;
         p.character.pitch = pitch;
         w.exchange_water(1, 1, Some((100.0, 293.15))).unwrap();
-        let ledger = w.industry_ledger.clone();
+        let ledger = w.industry.ledger();
         let before = w.terrain.equipment[&1].clone();
         assert!(!before.contents.is_empty());
         for pump_work_j in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
@@ -2501,7 +2506,7 @@ mod tests {
                 devices: vec![forged],
                 pump_work_j,
             };
-            assert!(w.apply_industry_result(w.industry_revision, Ok(step)));
+            assert!(w.apply_industry_result(w.industry.revision(), Ok(step)));
             let mut actual = w.terrain.equipment[&1].clone();
             assert!(
                 actual.reading.take().unwrap().status.contains("暂停"),
@@ -2509,7 +2514,7 @@ mod tests {
             );
             actual.reading = before.reading.clone();
             assert_eq!(actual, before);
-            assert_eq!(w.industry_ledger, ledger);
+            assert_eq!(w.industry.ledger(), ledger);
         }
     }
 }

@@ -96,7 +96,7 @@ fn in_order(ids: &[u64], ds: &[Equipment]) -> bool {
 }
 
 type Records = BTreeMap<u64, Equipment>;
-type Outcome<L> = Result<(Vec<Equipment>, L), Vec<EquipmentReading>>;
+pub(super) type Outcome<L> = Result<(Vec<Equipment>, L), Vec<EquipmentReading>>;
 
 #[cfg(verus_keep_ghost)]
 verus! {

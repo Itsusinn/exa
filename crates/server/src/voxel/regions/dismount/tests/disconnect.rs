@@ -158,11 +158,11 @@ fn v29_disconnect_moving_driver_parks_once_before_relogin() {
     assert_eq!(w.survival.lives[&A], life);
     assert_eq!(w.player_count(), 0);
     assert!(w.take_survival_dirty());
-    assert!(w.industry_interrupted);
+    assert!(w.industry.interrupted_for_test());
     assert!(industrial_runtime::Runtime::default()
         .advance_online(&mut w, vec![])
         .is_empty());
-    assert!(w.industry_interrupted);
+    assert!(w.industry.interrupted_for_test());
     w.tick(); // Paused world only.
     assert_eq!((w.tick, w.clock), before);
     w.unregister_player(1);
@@ -268,7 +268,7 @@ fn v29_disconnect_broken_axle_via_full_terrain_queue_keeps_other_driver() {
     w.broadcast_terrain();
     assert!(w.take_survival_dirty());
     assert_eq!(w.player_count(), 1);
-    assert!(!w.industry_interrupted);
+    assert!(!w.industry.interrupted_for_test());
     assert_eq!(w.frontier_snapshot().unwrap(), expected);
     assert_eq!(w.saved_players[&A], saved);
     assert_eq!(profile(&w, 2), peer);
@@ -296,7 +296,7 @@ fn v29_disconnect_broken_axle_via_full_terrain_queue_keeps_other_driver() {
     assert_eq!(profile(&loaded, 4), saved);
     w.unregister_player(2);
     assert_eq!(w.player_count(), 1);
-    assert!(!w.industry_interrupted);
+    assert!(!w.industry.interrupted_for_test());
     w.unregister_player(3);
-    assert!(w.industry_interrupted);
+    assert!(w.industry.interrupted_for_test());
 }

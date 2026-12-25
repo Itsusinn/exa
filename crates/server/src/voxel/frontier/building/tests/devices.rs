@@ -83,7 +83,7 @@ fn last_elbow_blocks_entire_batch_and_same_ticket_replays_after_frame_recovery()
     assert_eq!(reply(), cached);
     assert_eq!(cached.stage, PipeRouteStage::Rejected);
     assert_eq!(cached.anchor, Some(start));
-    assert_eq!(w.next_equipment_id, 3);
+    assert_eq!(w.industry.next_equipment_id(), 3);
     w.frontier.fleet.recover(frame, 1).unwrap();
     rejected(&mut w, "车辆", |w| w.equipment_command(1, lay(2)));
     assert_eq!(w.players[&1].connection.pipe_reply.as_ref(), Some(&cached));
@@ -103,9 +103,9 @@ fn last_elbow_blocks_entire_batch_and_same_ticket_replays_after_frame_recovery()
             .quantity,
         1
     );
-    assert_eq!(w.next_equipment_id, 6);
+    assert_eq!(w.industry.next_equipment_id(), 6);
     assert_eq!(w.terrain.equipment.len(), 5);
     assert_eq!(w.terrain.equipment[&5].pipe_ends, Some([0, 5]));
-    assert_eq!(w.industry_revision, 3);
+    assert_eq!(w.industry.revision(), 3);
     reopen(w);
 }

@@ -107,7 +107,7 @@ fn occupied_seat_alone_blocks_elevated_melee_and_pickup_segments() {
     assert!(markers(&w)[0].reachable);
     w.action(1, pick());
     w.action(1, pick());
-    assert!(w.items.is_empty());
+    assert!(w.ground.items_for_test().is_empty());
     assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
     w.players.get_mut(&1).unwrap().character.body.position = [-0.5, 15.6, 0.];
     w.tick += 12;
@@ -129,7 +129,7 @@ fn ordinary_player_does_not_hide_zombie_and_neither_hides_ground_loot() {
             ..pick()
         },
     );
-    assert!(w.items.is_empty());
+    assert!(w.ground.items_for_test().is_empty());
     assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(1)));
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
 }

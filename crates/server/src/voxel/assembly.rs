@@ -76,7 +76,8 @@ impl VoxelWorld {
                 message: error.to_string(),
             },
         };
-        self.assembly_structure = crate::assembly::structure(&self.terrain.equipment);
+        self.industry
+            .set_assembly_structure(crate::assembly::structure(&self.terrain.equipment));
         let p = self.players.get_mut(&player).unwrap();
         p.connection.assembly_after = self.tick.saturating_add(15);
         p.connection.assembly_report = Some(report.clone());
@@ -97,10 +98,10 @@ impl VoxelWorld {
             return;
         }
         let current = crate::assembly::structure(&self.terrain.equipment);
-        if self.assembly_structure == current {
+        if self.industry.assembly_structure() == current {
             return;
         }
-        self.assembly_structure = current;
+        self.industry.set_assembly_structure(current);
         let mut slow = vec![];
         for (&id, p) in &mut self.players {
             let Some(report) = &mut p.connection.assembly_report else {
@@ -133,7 +134,7 @@ mod tests {
         let mut w = VoxelWorld::fixture(7);
         w.terrain.equipment.replace(crate::assembly::tests::unit());
         w.npcs.clear();
-        w.items.clear();
+        w.ground.items_for_test_mut().clear();
         let (tx, rx) = mpsc::channel(256);
         w.register_player(1, tx).unwrap();
         // Inspection fixtures are at y=1; replace terrain locally with known air.

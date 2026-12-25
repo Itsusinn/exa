@@ -269,7 +269,7 @@ fn survival_catalog_and_owner_snapshots_fit_the_wire_and_settle_together() {
     let mut world = VoxelWorld::fixture(83);
     world.mode = GameMode::Survival;
     world.npcs.clear();
-    world.items.clear();
+    world.ground.items_for_test_mut().clear();
     let table = crate::recipes::practice_table().unwrap();
     let catalog_bytes = roundtrip(&ServerMessage::RecipeCatalog(table.into()));
     let (tx, mut rx) = mpsc::channel(128);

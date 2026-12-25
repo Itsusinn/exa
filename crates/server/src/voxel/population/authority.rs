@@ -330,8 +330,8 @@ fn restored_arbitrary_ids_are_reserved_without_replacing_the_owner() {
                 w.unregister_player(1);
             }
             _ => {
-                w.items[0].item_id = CROWBAR.into();
-                w.items[0].instance = Some(ItemInstance {
+                w.ground.items_for_test_mut()[0].item_id = CROWBAR.into();
+                w.ground.items_for_test_mut()[0].instance = Some(ItemInstance {
                     uuid,
                     durability: 22,
                 });

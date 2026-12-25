@@ -37,7 +37,7 @@ fn world(kind: EquipmentKind) -> (VoxelWorld, Receiver) {
     let mut w = VoxelWorld::fixture(83);
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let rx = login(&mut w, 1, 1);
     let p = w.players.get_mut(&1).unwrap();
     p.character.inventory = PlayerInventory::default();
@@ -46,8 +46,8 @@ fn world(kind: EquipmentKind) -> (VoxelWorld, Receiver) {
     d.utility = kind.initial_utility();
     d.revision = 3;
     w.terrain.equipment.insert(1, d);
-    w.next_equipment_id = 2;
-    w.industry_revision = 5;
+    *w.industry.next_equipment_id_for_test_mut() = 2;
+    *w.industry.revision_for_test_mut() = 5;
     (w, rx)
 }
 
@@ -86,10 +86,10 @@ fn send(w: &mut VoxelWorld, r: UtilityRequest, success: bool) -> UtilityResult {
     assert_eq!(reply.success, success, "Unexpected utility request outcome");
     assert!(!reply.message.is_empty() && reply.message.len() <= UTILITY_MESSAGE_BYTES);
     if success {
-        assert_eq!(w.industry_revision, before.2 + 1);
-        assert_eq!(w.terrain.equipment[&r.id].revision, w.industry_revision);
+        assert_eq!(w.industry.revision(), before.2 + 1);
+        assert_eq!(w.terrain.equipment[&r.id].revision, w.industry.revision());
         assert_eq!(p.actions.edit_after, w.tick + 6);
-        assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
+        assert!(w.industry.ledger().valid_for(w.terrain.equipment.values()));
     } else {
         assert_eq!(facts(w, r.player_id), before);
     }
@@ -104,8 +104,8 @@ fn facts(
     (
         p.character.inventory.clone(),
         w.terrain.equipment.values().cloned().collect(),
-        w.industry_revision,
-        w.industry_ledger.clone(),
+        w.industry.revision(),
+        w.industry.ledger(),
         p.actions.edit_after,
     )
 }
@@ -117,14 +117,14 @@ fn act(w: &mut VoxelWorld, action: UtilityAction, success: bool) -> UtilityResul
 
 fn produce(w: &mut VoxelWorld, n: u32) {
     let work = u64::from(n) * PURIFIER_MILLIJOULES_PER_SERVING;
-    w.industry_ledger.utility = UtilityLedger {
+    w.industry.ledger_for_test_mut().utility = UtilityLedger {
         produced: n.into(),
         purifier_mj: work,
         fuel_loaded_mj: work,
         ..Default::default()
     };
     w.terrain.equipment.get_mut(&1).unwrap().utility = Some(DrinkingWater(n));
-    w.industry_revision += 1;
+    *w.industry.revision_for_test_mut() += 1;
 }
 
 fn collect(servings: u32) -> UtilityAction {
@@ -161,7 +161,7 @@ fn switches_are_independent_of_resources_and_invalidate_old_results() {
             status: "旧".into(),
             thermal: None,
         });
-        let revision = w.industry_revision;
+        let revision = w.industry.revision();
         let bag = w.players[&1].character.inventory.clone();
         assert!(
             act(&mut w, ON, true).message.contains("开关"),
@@ -202,7 +202,7 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
     act(&mut w, collect(1), false);
     let mj = fuel_millijoules("exa:wood").unwrap();
     w.terrain.equipment.get_mut(&1).unwrap().utility = Some(Fuel(GENERATOR_CAPACITY_MILLIJOULES));
-    w.industry_ledger.utility.fuel_loaded_mj = GENERATOR_CAPACITY_MILLIJOULES;
+    w.industry.ledger_for_test_mut().utility.fuel_loaded_mj = GENERATOR_CAPACITY_MILLIJOULES;
     act(&mut w, LOAD, false);
     let discard = DiscardFuel {
         expected_millijoules: GENERATOR_CAPACITY_MILLIJOULES,
@@ -226,7 +226,7 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
     assert_eq!(w.players[&1].character.inventory.revision, 1);
     assert_eq!(w.terrain.equipment[&1].utility, Some(Fuel(mj)));
     assert_eq!(
-        w.industry_ledger.utility.fuel_loaded_mj,
+        w.industry.ledger().utility.fuel_loaded_mj,
         GENERATOR_CAPACITY_MILLIJOULES + mj
     );
     w.tick += 6;
@@ -253,7 +253,7 @@ fn exact_slot_load_full_generator_and_explicit_discard_only_when_stopped() {
     act(&mut w, discard, true);
     assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(
-        w.industry_ledger.utility.fuel_discarded_mj,
+        w.industry.ledger().utility.fuel_discarded_mj,
         GENERATOR_CAPACITY_MILLIJOULES + mj
     );
     w.tick += 6;
@@ -291,7 +291,7 @@ fn collect_uses_current_production_and_requires_full_batch_space() {
     assert_eq!(bag.slots[35], stack(DRINK, 64));
     assert_eq!(bag.slots[2], stack(DRINK, 61));
     assert_eq!(bag.revision, 1);
-    assert_eq!(w.industry_ledger.utility.collected, 64);
+    assert_eq!(w.industry.ledger().utility.collected, 64);
     assert_eq!(w.terrain.equipment[&1].utility, Some(DrinkingWater(0)));
 }
 
@@ -323,7 +323,7 @@ fn two_profiles_race_one_revision_with_private_sticky_receipts() {
     );
     let retry = request(&w, 2, collect(4));
     send(&mut w, retry, true);
-    assert_eq!(w.industry_ledger.utility.collected, 7);
+    assert_eq!(w.industry.ledger().utility.collected, 7);
     assert_eq!(w.players[&2].character.inventory.slots[0], stack(DRINK, 4));
     w.tick += 6;
     let mut older = request(&w, 2, ON);

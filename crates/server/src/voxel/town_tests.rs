@@ -282,8 +282,8 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     w.terrain.set(edit, BASALT);
     let device = crate::assembly::tests::device(1, EquipmentKind::Tank, [x + 8, 110, z + 8]);
     w.terrain.equipment.insert(1, device.clone());
-    w.next_equipment_id = 2;
-    w.industry_ledger.pump_work_j = 123.;
+    *w.industry.next_equipment_id_for_test_mut() = 2;
+    w.industry.ledger_for_test_mut().pump_work_j = 123.;
     w.save(&path).unwrap();
     // v24 ends at survival in the manifest and at deaths inside survival.
     let mut bytes = fs::read(&path).unwrap();
@@ -315,7 +315,7 @@ fn v24_exact_manifest_freezes_partial_old_column_and_preserves_other_archives() 
     assert_eq!(loaded.mode, GameMode::Survival);
     assert_eq!(loaded.terrain.get(edit), BASALT);
     assert_eq!(loaded.terrain.equipment[&1], device);
-    assert_eq!(loaded.industry_ledger, w.industry_ledger);
+    assert_eq!(loaded.industry.ledger(), w.industry.ledger());
     assert_eq!(
         rmp_serde::to_vec(&loaded.captured_survival()).unwrap(),
         rmp_serde::to_vec(&w.captured_survival()).unwrap()

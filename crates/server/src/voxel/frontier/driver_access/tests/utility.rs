@@ -79,9 +79,9 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
         w.terrain.equipment[&1].utility,
         Some(UtilityInventory::Fuel(0))
     );
-    assert_eq!(w.industry_ledger.utility.fuel_loaded_mj, 0);
+    assert_eq!(w.industry.ledger().utility.fuel_loaded_mj, 0);
     assert_eq!(w.players[&1].actions.edit_after, 0);
-    assert_eq!(w.industry_revision, 0);
+    assert_eq!(w.industry.revision(), 0);
     let denial = reply(&w, 1).unwrap();
     assert_eq!((denial.request_id, denial.id), (3, 1));
     assert!(!denial.success);
@@ -118,7 +118,7 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
         w.terrain.equipment[&1].utility,
         Some(UtilityInventory::Fuel(fuel))
     );
-    assert_eq!(w.industry_ledger.utility.fuel_loaded_mj, fuel);
+    assert_eq!(w.industry.ledger().utility.fuel_loaded_mj, fuel);
     w.tick += 6;
     w.take_survival_dirty();
     board(&mut w, car);
@@ -149,7 +149,7 @@ fn visible_generator_rejects_paid_load_once_without_spending_or_leaking_the_tick
         },
     );
     commit(&mut w, EquipmentCommand::Utility(discard));
-    assert_eq!(w.industry_ledger.utility.fuel_discarded_mj, fuel);
+    assert_eq!(w.industry.ledger().utility.fuel_discarded_mj, fuel);
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn neither_drinking_water_nor_raw_water_moves_until_a_fresh_request_on_foot() {
         let (mut w, car, _rx) = world(CAR, 0.);
         let action = if collect {
             seed(&mut w, EquipmentKind::WaterPurifier, [-1, 16, -3]);
-            let ledger = &mut w.industry_ledger.utility;
+            let ledger = &mut w.industry.ledger_for_test_mut().utility;
             ledger.produced = 2;
             ledger.purifier_mj = 2 * PURIFIER_MILLIJOULES_PER_SERVING;
             ledger.fuel_loaded_mj = ledger.purifier_mj;
@@ -172,15 +172,15 @@ fn neither_drinking_water_nor_raw_water_moves_until_a_fresh_request_on_foot() {
             seed(&mut w, EquipmentKind::Tank, [-1, 15, -5]);
             let tank = w.terrain.equipment.get_mut(&1).unwrap();
             let (moles, energy) = crate::process::fill_water(tank, 1., 293.15).unwrap();
-            w.industry_ledger.injected_moles += moles;
-            w.industry_ledger.injected_energy_j += energy;
+            w.industry.ledger_for_test_mut().injected_moles += moles;
+            w.industry.ledger_for_test_mut().injected_energy_j += energy;
             DrainWater {
                 expected_moles: tank.contents[0].moles,
                 expected_internal_energy_j: tank.internal_energy_j,
             }
         };
-        w.industry_revision += 1;
-        assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
+        *w.industry.revision_for_test_mut() += 1;
+        assert!(w.industry.ledger().valid_for(w.terrain.equipment.values()));
         let command = request(&w, 1, action);
         unchanged(&mut w, |w| {
             w.equipment_command(1, EquipmentCommand::Utility(command))
@@ -196,7 +196,7 @@ fn neither_drinking_water_nor_raw_water_moves_until_a_fresh_request_on_foot() {
         commit(&mut w, EquipmentCommand::Utility(fresh));
         assert!(reply(&w, 1).unwrap().success);
         if collect {
-            assert_eq!(w.industry_ledger.utility.collected, 2);
+            assert_eq!(w.industry.ledger().utility.collected, 2);
             assert_eq!(
                 w.players[&1].character.inventory.slots[0]
                     .as_ref()
@@ -206,7 +206,7 @@ fn neither_drinking_water_nor_raw_water_moves_until_a_fresh_request_on_foot() {
             );
         } else {
             assert!(w.terrain.equipment[&1].contents.is_empty());
-            assert!(w.industry_ledger.drained_moles > 0.);
+            assert!(w.industry.ledger().drained_moles > 0.);
         }
     }
 }

@@ -83,14 +83,14 @@ fn pedestrian_and_zombie_each_block_a_legal_step_without_impact() {
             yaw: 0.,
             ..gas()
         };
-        w.items[0].position = feet;
+        w.ground.items_for_test_mut()[0].position = feet;
         let inventory = w.players[&1].character.inventory.clone();
         w.take_survival_dirty();
         let step = drive_once(&mut w, &mut rx, input);
         assert_eq!(step.stop, Some(Stop::Blocked(Blocked::Actor)));
         assert!(step.impact.is_none());
         assert!(!w.take_survival_dirty());
-        assert_eq!(w.items[0].position, feet);
+        assert_eq!(w.ground.items_for_test().clone()[0].position, feet);
         assert_eq!(w.players[&1].character.inventory, inventory);
         if let Some(ref mut channel) = peer {
             assert_eq!(frame(channel).body.position[2], feet[2]);

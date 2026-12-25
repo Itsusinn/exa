@@ -19,7 +19,7 @@ fn world() -> (VoxelWorld, Receiver) {
     let mut w = VoxelWorld::fixture(83);
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let (tx, rx) = mpsc::channel(1024);
     w.register_profile(1, [1; 16], "Alice".into(), tx).unwrap();
     // Discard all starter supplies. Each scenario chooses the entire carried inventory.

@@ -18,12 +18,12 @@ fn utility(w: &mut VoxelWorld, id: u64, kind: EquipmentKind, at: [i32; 3], mj: u
     if kind == Generator {
         d.enabled = true;
         d.utility = Some(Fuel(mj));
-        w.industry_ledger.utility.fuel_loaded_mj += mj;
+        w.industry.ledger_for_test_mut().utility.fuel_loaded_mj += mj;
     }
     assert!(d.valid());
     assert!(w.terrain.equipment.insert(id, d).is_none());
-    w.next_equipment_id = w.next_equipment_id.max(id + 1);
-    w.industry_revision += 1;
+    *w.industry.next_equipment_id_for_test_mut() = w.industry.next_equipment_id().max(id + 1);
+    *w.industry.revision_for_test_mut() += 1;
 }
 
 fn wired(mj: u64) -> (VoxelWorld, mpsc::Receiver<ServerMessage>, Runtime) {
@@ -38,7 +38,7 @@ fn wired(mj: u64) -> (VoxelWorld, mpsc::Receiver<ServerMessage>, Runtime) {
 
 fn assert_stock(w: &VoxelWorld, id: u64, mj: u64) {
     assert_eq!(w.terrain.equipment[&id].utility, Some(Fuel(mj)));
-    assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
+    assert!(w.industry.ledger().valid_for(w.terrain.equipment.values()));
 }
 
 fn status(w: &VoxelWorld, id: u64) -> &str {
@@ -47,9 +47,9 @@ fn status(w: &VoxelWorld, id: u64) -> &str {
 
 fn rejected(rt: &mut Runtime, w: &mut VoxelWorld, out: Output, reason: &str) -> Output {
     let before = w.terrain.equipment.clone();
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     let next = rt.advance_online(w, vec![out]);
-    assert_eq!(ledger, w.industry_ledger);
+    assert_eq!(ledger, w.industry.ledger());
     for (&id, d) in &w.terrain.equipment {
         let mut expected = before[&id].clone();
         if !d.kind.is_utility() {
@@ -75,14 +75,14 @@ fn first_step_books_rounded_fuel_and_exact_work_once_and_reopens() {
     utility(&mut w, 9, WaterIntake, [30, 8, 40], 0);
     utility(&mut w, 10, WaterPurifier, [31, 8, 40], 0);
     w.pause_group(&[9, 10], "保留单机诊断");
-    let before = w.industry_revision;
+    let before = w.industry.revision();
     let out = powered_step(rt.advance_online(&mut w, vec![]));
     assert_eq!(rt.slots.len(), 1);
     let next = commit_pumped_step(&mut rt, &mut w, out);
     assert_eq!(next.len(), 1);
-    assert_eq!(w.industry_revision, before + 1);
-    assert_eq!(w.industry_ledger.utility.pump_mj, FIRST_MJ);
-    assert!((w.industry_ledger.pump_work_j - 115.36557516869).abs() < 1e-9);
+    assert_eq!(w.industry.revision(), before + 1);
+    assert_eq!(w.industry.ledger().utility.pump_mj, FIRST_MJ);
+    assert!((w.industry.ledger().pump_work_j - 115.36557516869).abs() < 1e-9);
     assert_stock(&w, 7, 1_000_000 - FIRST_MJ);
     assert_stock(&w, 8, 1234);
     for id in [9, 10] {
@@ -92,7 +92,7 @@ fn first_step_books_rounded_fuel_and_exact_work_once_and_reopens() {
         );
     }
     let total = |f: fn(&Equipment) -> f64| w.terrain.equipment.values().map(f).sum::<f64>();
-    let ledger = &w.industry_ledger;
+    let ledger = &w.industry.ledger();
     let dm = total(water_moles) - ledger.injected_moles;
     let de = total(process::stored_energy_j) - ledger.injected_energy_j - ledger.pump_work_j;
     println!(
@@ -108,7 +108,7 @@ fn first_step_books_rounded_fuel_and_exact_work_once_and_reopens() {
     w.save(&path).unwrap();
     let mut loaded = VoxelWorld::load(&path).unwrap();
     assert_eq!(loaded.mode, GameMode::Survival);
-    assert_eq!(loaded.industry_ledger, w.industry_ledger);
+    assert_eq!(loaded.industry.ledger(), w.industry.ledger());
     assert_stock(&loaded, 7, 1_000_000 - FIRST_MJ);
     for (&id, d) in &loaded.terrain.equipment {
         let mut expected = w.terrain.equipment[&id].clone();
@@ -122,7 +122,7 @@ fn first_step_books_rounded_fuel_and_exact_work_once_and_reopens() {
     assert_stock(
         &loaded,
         7,
-        1_000_000 - loaded.industry_ledger.utility.pump_mj,
+        1_000_000 - loaded.industry.ledger().utility.pump_mj,
     );
 }
 
@@ -131,28 +131,28 @@ fn live_disconnect_ambiguity_shutdown_and_one_mj_short_retry_without_edits() {
     let (mut w, _rx, mut rt) = wired(FIRST_MJ - 1);
     let out = powered_step(rt.advance_online(&mut w, vec![]));
     let cable = w.terrain.equipment.remove(&6).unwrap();
-    w.industry_revision += 1;
+    *w.industry.revision_for_test_mut() += 1;
     let out = rejected(&mut rt, &mut w, out, "未连接");
-    let revision = w.industry_revision;
+    let revision = w.industry.revision();
     let out = rejected(&mut rt, &mut w, out, "未连接");
-    assert_eq!(w.industry_revision, revision);
+    assert_eq!(w.industry.revision(), revision);
     w.terrain.equipment.insert(6, cable);
     utility(&mut w, 8, Cable, [29, 7, 39], 0);
     let out = rejected(&mut rt, &mut w, out, "多个独立电网");
     w.terrain.equipment.remove(&8);
-    w.industry_revision += 1;
+    *w.industry.revision_for_test_mut() += 1;
     let out = rejected(&mut rt, &mut w, out, "供电不足");
-    let revision = w.industry_revision;
+    let revision = w.industry.revision();
     let out = rejected(&mut rt, &mut w, out, "供电不足");
-    assert_eq!(w.industry_revision, revision);
+    assert_eq!(w.industry.revision(), revision);
     let generator = w.terrain.equipment.get_mut(&7).unwrap();
     generator.utility = Some(Fuel(FIRST_MJ));
     generator.enabled = false;
-    w.industry_ledger.utility.fuel_loaded_mj += 1;
-    w.industry_revision += 1;
+    w.industry.ledger_for_test_mut().utility.fuel_loaded_mj += 1;
+    *w.industry.revision_for_test_mut() += 1;
     let out = rejected(&mut rt, &mut w, out, "供电不足");
     w.terrain.equipment.get_mut(&7).unwrap().enabled = true;
-    w.industry_revision += 1;
+    *w.industry.revision_for_test_mut() += 1;
     commit_pumped_step(&mut rt, &mut w, out);
     assert_stock(&w, 7, 0);
     assert_eq!(w.terrain.equipment[&2].revision, 0);
@@ -175,8 +175,8 @@ fn series_rounds_each_pump_up_before_summing() {
     let work = out.result.as_ref().unwrap().pump_work_j;
     assert!((0.002..0.003).contains(&work));
     rt.advance_online(&mut w, vec![out]);
-    assert_eq!(w.industry_ledger.pump_work_j, work);
-    assert_eq!(w.industry_ledger.utility.pump_mj, 4);
+    assert_eq!(w.industry.ledger().pump_work_j, work);
+    assert_eq!(w.industry.ledger().utility.pump_mj, 4);
     assert_stock(&w, 7, 0);
 }
 
@@ -191,14 +191,14 @@ fn series_pumps_require_both_grids_and_split_payment_across_generators() {
     let out = powered_step(rt.advance_online(&mut w, vec![]));
     let out = rejected(&mut rt, &mut w, out, "供电不足");
     w.terrain.equipment.get_mut(&10).unwrap().enabled = true;
-    let revision = w.industry_revision;
+    let revision = w.industry.revision();
     rt.advance_online(&mut w, vec![out]);
-    assert_eq!(w.industry_revision, revision + 1);
+    assert_eq!(w.industry.revision(), revision + 1);
     for id in [7, 8, 10] {
         assert_stock(&w, id, 0);
     }
-    assert_eq!(w.industry_ledger.utility.pump_mj, 400_000);
-    assert_eq!(w.industry_ledger.pump_work_j, 400.);
+    assert_eq!(w.industry.ledger().utility.pump_mj, 400_000);
+    assert_eq!(w.industry.ledger().pump_work_j, 400.);
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn same_grid_reversed_batch_uses_stable_priority_and_one_step_cap() {
     }
     for z in [40, 43] {
         for x in [30, 31] {
-            let id = w.next_equipment_id;
+            let id = w.industry.next_equipment_id();
             utility(&mut w, id, Cable, [x, 8, z], 0);
         }
     }
@@ -223,8 +223,8 @@ fn same_grid_reversed_batch_uses_stable_priority_and_one_step_cap() {
     let out = batch.into_iter().rev().map(Input::solve).collect();
     let next = rt.advance_online(&mut w, out);
     assert_eq!(next.len(), 3);
-    assert_eq!(w.industry_ledger.utility.pump_mj, 800_000);
-    assert_eq!(w.industry_ledger.pump_work_j, 800.);
+    assert_eq!(w.industry.ledger().utility.pump_mj, 800_000);
+    assert_eq!(w.industry.ledger().pump_work_j, 800.);
     assert_stock(&w, 7, 1_200_000);
     assert_eq!(status(&w, 2), "flowing");
     assert_eq!(status(&w, 12), "flowing");
@@ -250,13 +250,13 @@ fn same_grid_reversed_batch_uses_stable_priority_and_one_step_cap() {
 fn last_disconnect_invalidates_even_a_fast_relogin_but_not_another_player_leaving() {
     let (mut w, _rx, mut rt) = wired(1_000_000);
     let before = w.terrain.equipment.clone();
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     let pending = powered_step(rt.advance_online(&mut w, vec![]));
     w.unregister_player(1);
     let _rx = login(&mut w, 1);
     let fresh = powered_step(rt.advance_online(&mut w, vec![pending]));
     assert_eq!(w.terrain.equipment, before);
-    assert_eq!(w.industry_ledger, ledger);
+    assert_eq!(w.industry.ledger(), ledger);
     let _rx2 = login(&mut w, 2);
     w.unregister_player(2);
     let pending = powered_step(commit_pumped_step(&mut rt, &mut w, fresh));
@@ -267,7 +267,7 @@ fn last_disconnect_invalidates_even_a_fast_relogin_but_not_another_player_leavin
     let fresh = powered_step(rt.advance_online(&mut w, vec![]));
     assert_stock(&w, 7, 1_000_000 - FIRST_MJ);
     commit_pumped_step(&mut rt, &mut w, fresh);
-    assert_stock(&w, 7, 1_000_000 - w.industry_ledger.utility.pump_mj);
+    assert_stock(&w, 7, 1_000_000 - w.industry.ledger().utility.pump_mj);
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn old_entry_points_bad_readings_and_worker_errors_cannot_grant_work_or_bill() {
     assert!(!w.apply_industry_result(revision, Ok(step)));
     let out = powered_step(rt.advance_online(&mut w, vec![]));
     assert!(!w.commit_group(out.input.group.ids(), out.result));
-    assert_eq!(w.industry_revision, revision);
+    assert_eq!(w.industry.revision(), revision);
     assert!(w.terrain.equipment.values().eq(&input));
     let mut out = powered_step(rt.advance_online(&mut w, vec![]));
     out.result.as_mut().unwrap().devices[1].reading = None;
@@ -347,7 +347,7 @@ fn stale_controls_do_not_bill_and_closed_valves_sleep_without_power() {
     assert!(rt.advance_online(&mut w, vec![again]).is_empty());
     assert_eq!(status(&w, 3), "closed");
     assert_stock(&w, 7, 1_000_000);
-    assert_eq!(w.industry_ledger.utility.pump_mj, 0);
+    assert_eq!(w.industry.ledger().utility.pump_mj, 0);
     set_valve(&mut w, 1.);
     let out = powered_step(rt.advance_online(&mut w, vec![]));
     utility(&mut w, 8, Cable, [29, 8, 40], 0);
@@ -370,25 +370,33 @@ fn candidate_rolls_back_on_bad_post_inventory_overflow_or_publication_failure() 
         ..Default::default()
     };
     let publish = |w: &mut VoxelWorld, budget: &mut _, delta| {
-        let mut ledger = w.industry_ledger.clone();
+        let mut ledger = w.industry.ledger();
         ledger.pump_work_j += step.pump_work_j;
-        industry::power::publish(w, budget, &requests, step.devices.clone(), ledger, delta)
+        industry::power::publish(
+            &mut w.terrain.equipment,
+            &mut w.industry,
+            budget,
+            &requests,
+            step.devices.clone(),
+            ledger,
+            delta,
+        )
     };
     let facts = w.terrain.equipment.clone();
-    let ledger = w.industry_ledger.clone();
-    let revision = w.industry_revision;
-    w.industry_ledger.utility.fuel_loaded_mj += 1;
+    let ledger = w.industry.ledger();
+    let revision = w.industry.revision();
+    w.industry.ledger_for_test_mut().utility.fuel_loaded_mj += 1;
     assert!(publish(&mut w, &mut budget, delta).is_err());
-    w.industry_ledger.utility.fuel_loaded_mj = u64::MAX;
-    w.industry_ledger.utility.pump_mj = u64::MAX - 1;
+    w.industry.ledger_for_test_mut().utility.fuel_loaded_mj = u64::MAX;
+    w.industry.ledger_for_test_mut().utility.pump_mj = u64::MAX - 1;
     assert!(publish(&mut w, &mut budget, delta).is_err());
-    w.industry_ledger = ledger.clone();
-    assert_eq!(w.industry_revision, revision);
-    w.industry_revision = i64::MAX as u64;
+    *w.industry.ledger_for_test_mut() = ledger.clone();
+    assert_eq!(w.industry.revision(), revision);
+    *w.industry.revision_for_test_mut() = i64::MAX as u64;
     assert!(!publish(&mut w, &mut budget, delta).unwrap());
     assert_eq!(w.terrain.equipment, facts);
-    assert_eq!(w.industry_ledger, ledger);
-    w.industry_revision = revision;
+    assert_eq!(w.industry.ledger(), ledger);
+    *w.industry.revision_for_test_mut() = revision;
     assert!(publish(&mut w, &mut budget, delta).unwrap());
     assert_stock(&w, 7, 0);
     assert!(budget.plan(&requests).is_err());

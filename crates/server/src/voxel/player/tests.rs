@@ -51,16 +51,16 @@ fn blocked_sandbox_respawn_discards_controls_without_acking_or_reusing_them() {
     ));
     w.input(1, 3, pickup).unwrap();
     w.spawn_sites = sites;
-    w.items[0].position = w.spawn_position(1).unwrap();
+    w.ground.items_for_test_mut()[0].position = w.spawn_position(1).unwrap();
     let spawned = next_frame(&mut w, &mut rx).snapshot;
     assert_eq!((spawned.hp, spawned.seq), (100, 1));
     assert_eq!(next_frame(&mut w, &mut rx).snapshot.seq, 1);
-    assert_eq!(w.items.len(), 1);
+    assert_eq!(w.ground.items_for_test().clone().len(), 1);
     assert!(w.input(1, 3, pickup).is_err());
     w.input_for_life(1, 0, 4, pickup).unwrap();
     let fresh = next_frame(&mut w, &mut rx).snapshot;
     assert_eq!(fresh.seq, 4);
-    assert!(w.items.is_empty());
+    assert!(w.ground.items_for_test().is_empty());
     assert_eq!(fresh.inventory.len(), 1);
 }
 
@@ -70,13 +70,15 @@ fn succession_continues_subscriptions_and_request_order_but_login_rebuilds_them(
     w.mode = GameMode::Survival;
     w.npcs.clear();
     let total = INLINE_LIMIT + 1;
-    let item = w.items.pop().unwrap();
-    w.items = (1..=total)
-        .map(|id| GroundItem3d {
-            id: id as u32,
-            ..item.clone()
-        })
-        .collect();
+    let item = w.ground.items_for_test_mut().pop().unwrap();
+    w.ground.replace_items(
+        (1..=total)
+            .map(|id| GroundItem3d {
+                id: id as u32,
+                ..item.clone()
+            })
+            .collect(),
+    );
     let mut rx = login(&mut w, 1);
     let (tx, mut far) = mpsc::channel(2);
     w.attach_distant_sender(1, tx).unwrap();
@@ -118,7 +120,7 @@ fn succession_continues_subscriptions_and_request_order_but_login_rebuilds_them(
     let view = &w.players[&1].view;
     assert!(view.sent_columns.contains(&column));
     assert_eq!(view.industry_columns, view.sent_columns);
-    assert_eq!(view.industry_revision, Some(w.industry_revision));
+    assert_eq!(view.industry_revision, Some(w.industry.revision()));
     w.stream_distant();
     assert!(far.is_empty());
     w.equipment_command(1, cancel(4));

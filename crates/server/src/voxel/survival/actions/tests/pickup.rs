@@ -45,7 +45,7 @@ fn ground_skips_hidden_and_exactly_two_metres_then_retains_order_and_full_feedba
     drop_item(&mut w, [-0.5, 15., -2.], stone(1));
     drop_item(&mut w, FRONT, tool());
     drop_item(&mut w, FEET, stone(1));
-    let items = w.items.clone();
+    let items = w.ground.items_for_test_mut().clone();
     w.players
         .get_mut(&1)
         .unwrap()
@@ -59,7 +59,7 @@ fn ground_skips_hidden_and_exactly_two_metres_then_retains_order_and_full_feedba
         "Wrong ground item retention warning"
     );
     assert_eq!(w.players[&1].character.inventory.revision, 0);
-    assert_eq!(w.items, items);
+    assert_eq!(w.ground.items_for_test().clone(), items);
     w.players
         .get_mut(&1)
         .unwrap()
@@ -71,12 +71,12 @@ fn ground_skips_hidden_and_exactly_two_metres_then_retains_order_and_full_feedba
     assert_eq!(w.players[&1].character.inventory.slots[0], Some(tool()));
     assert!(w.players[&1].actions.container_error.is_empty());
     assert_eq!(
-        w.items,
+        w.ground.items_for_test().clone(),
         [items[0].clone(), items[1].clone(), items[3].clone()]
     );
     w.action(1, pick());
     w.action(1, pick());
-    assert_eq!(w.items, items[..2]);
+    assert_eq!(w.ground.items_for_test().clone(), items[..2]);
     assert_eq!(w.players[&1].character.inventory.revision, 2);
     assert_eq!(w.players[&1].character.inventory.slots[1], Some(stone(1)));
     assert_eq!(w.survival.columns[&column_at(CORNER)][0].stacks, [stone(4)]);
@@ -128,7 +128,7 @@ fn first_reachable_tail_bag_replaces_marker_32_and_preempts_ground_even_when_ful
     w.action(1, pick());
     assert_eq!(w.players[&1].character.inventory.slots[0], Some(tool()));
     assert_eq!(w.players[&1].character.inventory.revision, 1);
-    assert_eq!(w.items.len(), 1);
+    assert_eq!(w.ground.items_for_test().clone().len(), 1);
     assert!(w.survival_dirty);
     assert_eq!(markers(&w)[31].id, 34);
 }
@@ -171,7 +171,7 @@ fn terrain_and_pump_still_block_but_a_frame_beyond_the_endpoint_does_not() {
         w.action(1, input);
         assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
         assert_eq!(w.players[&1].character.inventory.revision, 0);
-        assert_eq!(w.items.len(), 1);
+        assert_eq!(w.ground.items_for_test().clone().len(), 1);
         assert!(!w.survival_dirty);
         assert!(!markers(w)[0].reachable);
         assert!(!w.collect_remains(1));

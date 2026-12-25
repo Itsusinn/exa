@@ -219,9 +219,9 @@ impl Station {
             "terrain or equipment changed"
         );
         ensure!(
-            a.industry_ledger == b.industry_ledger
-                && a.industry_revision == b.industry_revision
-                && a.next_equipment_id == b.next_equipment_id,
+            a.industry.ledger() == b.industry.ledger()
+                && a.industry.revision() == b.industry.revision()
+                && a.industry.next_equipment_id() == b.industry.next_equipment_id(),
             "restored ledger changed"
         );
         let mut expected = self.archive.clone();

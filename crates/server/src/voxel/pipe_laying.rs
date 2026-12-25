@@ -1,5 +1,5 @@
 //! Two-click pipe construction. Validate the complete proposal before changing any fact.
-mod transaction;
+pub(super) mod transaction;
 use super::*;
 use exa_simulation::{
     equipment::{collision_boxes, ports},
@@ -160,8 +160,8 @@ impl VoxelWorld {
                         && self.terrain.equipment.len() + cells.len() <= MAX_EQUIPMENT,
                     "管路长度或设备数量超出上限。"
                 );
-                let revision = inventory::next_revision(self.industry_revision)?;
-                let mut next_id = self.next_equipment_id;
+                let revision = inventory::next_revision(self.industry.revision())?;
+                let mut next_id = self.industry.next_equipment_id();
                 let mut devices = Vec::with_capacity(cells.len());
                 for (&origin, pipe_ends) in cells.iter().zip(ends) {
                     let equipment = Equipment {
@@ -190,7 +190,8 @@ impl VoxelWorld {
                     );
                     anyhow::ensure!(
                         !self
-                            .items
+                            .ground
+                            .items()
                             .iter()
                             .any(|item| item.position.map(|v| v.floor() as i32) == origin),
                         "请先拾取管路位置的物品。"
@@ -239,21 +240,20 @@ impl VoxelWorld {
                  *                 for device in devices {
                  *                     self.terrain.equipment.insert(device.id, device);
                  *                 }
-                 *                 self.industry_revision = revision;
-                 *                 self.next_equipment_id = next_id;
+                 *                 self.industry.commit_revision(revision)?;
+                 *                 *self.industry.next_equipment_id_for_test_mut() = next_id;
                  *                 let p = self.players.get_mut(&player).unwrap();
                  *                 p.inventory = bag;
                  *                 p.edit_after = self.tick + 6;
                  */
                 let p = self.players.get_mut(&player).unwrap();
-                transaction::commit(
-                    &mut self.terrain.equipment,
-                    &mut self.next_equipment_id,
-                    &mut self.industry_revision,
-                    &mut p.character.inventory,
-                    devices,
-                )
-                .map_err(anyhow::Error::msg)?;
+                self.industry
+                    .commit_pipe(
+                        &mut self.terrain.equipment,
+                        &mut p.character.inventory,
+                        devices,
+                    )
+                    .map_err(anyhow::Error::msg)?;
                 p.actions.edit_after = self.tick.saturating_add(6);
                 p.construction(self.tick);
                 Ok((PipeRouteStage::Laid, None))
@@ -375,8 +375,8 @@ mod tests {
             .insert(2, device(2, EquipmentKind::Pump, [2, 82, 0]));
         let mut w = VoxelWorld::with_map(19, grid).unwrap();
         w.npcs.clear();
-        w.items.clear();
-        w.next_equipment_id = 3;
+        w.ground.items_for_test_mut().clear();
+        *w.industry.next_equipment_id_for_test_mut() = 3;
         let (tx, rx) = mpsc::channel(capacity);
         w.register_profile(1, [11; 16], "builder".into(), tx)
             .unwrap();
@@ -472,8 +472,8 @@ mod tests {
                 stop.try_recv().unwrap();
                 assert!(rx.is_closed() && !w.players.contains_key(&1));
                 assert_eq!(w.terrain.equipment.len(), 6);
-                assert_eq!(w.next_equipment_id, 7);
-                assert_eq!(w.industry_revision, 1);
+                assert_eq!(w.industry.next_equipment_id(), 7);
+                assert_eq!(w.industry.revision(), 1);
                 w.tick();
                 let ServerMessage::World3d(frame) = observer.try_recv().unwrap() else {
                     panic!("expected observer snapshot")
@@ -504,7 +504,7 @@ mod tests {
                 };
                 assert_eq!(frame.snapshot.inventory, bag);
                 assert_eq!(frame.snapshot.seq, 0);
-                assert_eq!(w.next_equipment_id, 7);
+                assert_eq!(w.industry.next_equipment_id(), 7);
             }
         }
     }
@@ -540,7 +540,7 @@ mod tests {
                 bag.slots
             );
             assert_eq!(w.terrain.equipment, facts);
-            assert_eq!(w.next_equipment_id, 3);
+            assert_eq!(w.industry.next_equipment_id(), 3);
         }
     }
 
@@ -571,7 +571,7 @@ mod tests {
             "Missing route obstruction warning"
         );
         assert_eq!(w.players[&1].character.inventory, before);
-        assert_eq!(w.next_equipment_id, 3);
+        assert_eq!(w.industry.next_equipment_id(), 3);
         assert_eq!(w.terrain.equipment.len(), 2);
     }
 
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(pipe_count(&w), before - 4);
         assert_eq!(w.players[&1].character.inventory.revision, bag_revision + 1);
         assert_eq!(w.terrain.equipment.len(), 6);
-        assert_eq!(w.next_equipment_id, 7);
+        assert_eq!(w.industry.next_equipment_id(), 7);
         assert_eq!(w.terrain.equipment[&4].pipe_ends, Some([0, 3]));
         assert_eq!(w.terrain.equipment[&5].pipe_ends, Some([1, 2]));
         let facts = w.terrain.equipment.clone();
@@ -638,7 +638,7 @@ mod tests {
         assert!(w.players[&1].connection.pipe_start().is_none());
         assert_eq!(w.players[&1].character.inventory, initial_bag);
         assert_eq!(w.terrain.equipment, facts);
-        assert_eq!(w.next_equipment_id, 3);
+        assert_eq!(w.industry.next_equipment_id(), 3);
         w.players.get_mut(&1).unwrap().character.inventory.selected = pipe_slot;
         w.pipe_command(
             1,
@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(w.players[&1].connection.pipe_start(), Some(start));
         assert_eq!(w.players[&1].character.inventory, bag);
         assert_eq!(w.terrain.equipment, facts);
-        assert_eq!(w.next_equipment_id, 3);
+        assert_eq!(w.industry.next_equipment_id(), 3);
         w.pipe_command(1, EquipmentCommand::CancelPipe { request_id: 4 });
         assert_eq!(
             w.players[&1].connection.pipe_reply.as_ref().unwrap().stage,
@@ -689,7 +689,7 @@ mod tests {
         assert_eq!(w.players[&1].connection.pipe_start(), Some(start));
         assert_eq!(w.terrain.equipment, facts);
         assert_eq!(w.players[&1].character.inventory, bag);
-        assert_eq!(w.next_equipment_id, 3);
+        assert_eq!(w.industry.next_equipment_id(), 3);
         w.terrain.set([0, 82, 0], AIR);
         w.pipe_command(1, command);
         assert_eq!(w.terrain.equipment, facts);
@@ -739,7 +739,7 @@ mod tests {
         w.terrain
             .equipment
             .insert(3, device(3, EquipmentKind::PipeRack, [-1, 81, 0]));
-        w.next_equipment_id = 4;
+        *w.industry.next_equipment_id_for_test_mut() = 4;
         let start = begin(&mut w);
         let command = lay(&mut w, start, 2);
         w.pipe_command(1, command);
@@ -778,14 +778,14 @@ mod tests {
         expected.slots[selected] = None;
         expected.slots[extra].as_mut().unwrap().quantity = 1;
         expected.revision = max;
-        w.next_equipment_id = max - 4;
-        w.industry_revision = max - 1;
+        *w.industry.next_equipment_id_for_test_mut() = max - 4;
+        *w.industry.revision_for_test_mut() = max - 1;
         let command = lay(&mut w, start, max);
         w.pipe_command(1, command);
         let reply = w.players[&1].connection.pipe_reply.clone().unwrap();
         assert_eq!(reply.stage, PipeRouteStage::Laid);
-        assert_eq!(w.industry_revision, max);
-        assert_eq!(w.next_equipment_id, max);
+        assert_eq!(w.industry.revision(), max);
+        assert_eq!(w.industry.next_equipment_id(), max);
         for id in max - 4..max {
             let d = &w.terrain.equipment[&id];
             assert_eq!((d.id, d.revision, d.kind), (id, max, EquipmentKind::Pipe));
@@ -818,8 +818,8 @@ mod tests {
             match case {
                 0 => bag.slots[bag.selected as usize].as_mut().unwrap().quantity = 3,
                 1 => bag.revision = max,
-                2 => w.industry_revision = max,
-                3 => w.next_equipment_id = max - 3,
+                2 => *w.industry.revision_for_test_mut() = max,
+                3 => *w.industry.next_equipment_id_for_test_mut() = max - 3,
                 _ => {
                     w.terrain
                         .equipment
@@ -830,8 +830,8 @@ mod tests {
             let bag = w.players[&1].character.inventory.clone();
             let records = w.terrain.equipment.clone();
             let counters = (
-                w.industry_revision,
-                w.next_equipment_id,
+                w.industry.revision(),
+                w.industry.next_equipment_id(),
                 w.players[&1].actions.edit_after,
             );
             w.pipe_command(1, cmd.clone());
@@ -844,8 +844,8 @@ mod tests {
             assert_eq!(w.terrain.equipment, records);
             assert_eq!(
                 (
-                    w.industry_revision,
-                    w.next_equipment_id,
+                    w.industry.revision(),
+                    w.industry.next_equipment_id(),
                     w.players[&1].actions.edit_after
                 ),
                 counters
@@ -888,7 +888,7 @@ mod tests {
         w.pipe_command(1, cmd);
         assert_eq!(w.players[&1].character.inventory, bag);
         assert_eq!(w.terrain.equipment, records);
-        assert_eq!(w.next_equipment_id, 3);
+        assert_eq!(w.industry.next_equipment_id(), 3);
         let retry = lay(&mut w, start, 4);
         w.pipe_command(1, retry);
         assert_eq!(

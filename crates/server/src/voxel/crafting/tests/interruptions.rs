@@ -100,7 +100,7 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
         stock(&mut w, [stack(WOOD_ID, 1)]);
         // Ground rows must already exist when the craft's first frame is sent.
         if case == "pickup" {
-            w.items.push(GroundItem3d {
+            w.ground.items_for_test_mut().push(GroundItem3d {
                 id: 1,
                 position: w.players[&1].character.body.position,
                 item_id: STONE_ID.into(),
@@ -206,7 +206,7 @@ fn final_step_mining_pickup_transfer_and_move_keep_their_own_inventory_changes()
         );
         assert_eq!(w.restored_instances.registered_count(), count);
         assert_eq!(w.survival_dirty, success);
-        assert!(w.items.is_empty());
+        assert!(w.ground.items_for_test().is_empty());
         if case == "transfer" {
             assert!(
                 submit(&mut w, start(PLANKS, None)).message == "随身材料不足。",

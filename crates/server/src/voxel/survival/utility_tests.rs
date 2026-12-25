@@ -80,9 +80,9 @@ fn legacy_world() -> VoxelWorld {
     let mut unit = device(12, EquipmentKind::Reboiler, [31, 20, 26]);
     unit.unit_enabled = true;
     w.terrain.equipment.insert(12, unit);
-    w.industry_revision = 30;
-    w.next_equipment_id = 37;
-    w.industry_ledger = ExchangeLedger {
+    *w.industry.revision_for_test_mut() = 30;
+    *w.industry.next_equipment_id_for_test_mut() = 37;
+    *w.industry.ledger_for_test_mut() = ExchangeLedger {
         injected_moles: 52.,
         drained_moles: 1.,
         injected_energy_j: 12345.,
@@ -133,7 +133,7 @@ fn check_upgrade(path: &Path) -> VoxelWorld {
     }
     let loaded = VoxelWorld::open_or_create(path, GameMode::Sandbox).unwrap();
     assert_eq!(loaded.mode, GameMode::Survival);
-    assert_eq!(loaded.industry_ledger.utility, UtilityLedger::default());
+    assert_eq!(loaded.industry.ledger().utility, UtilityLedger::default());
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(fs::read(path.with_extension("v27.bak")).unwrap(), bytes);
     loaded.checkpoint().unwrap();
@@ -150,7 +150,7 @@ fn check_upgrade(path: &Path) -> VoxelWorld {
     assert_eq!(&fs::read(industry_path(path)).unwrap()[..8], b"DNGIND08");
     let reopened = VoxelWorld::load(path).unwrap();
     assert_eq!(reopened.saved_players, loaded.saved_players);
-    assert_eq!(reopened.industry_ledger, loaded.industry_ledger);
+    assert_eq!(reopened.industry.ledger(), loaded.industry.ledger());
     assert_eq!(reopened.terrain, loaded.terrain);
     assert_eq!(reopened.clock, loaded.clock);
     let rollback = path.with_file_name("rollback.bin");
@@ -165,7 +165,7 @@ fn check_upgrade(path: &Path) -> VoxelWorld {
     let restored = VoxelWorld::load(&rollback).unwrap();
     assert_eq!(restored.saved_players, reopened.saved_players);
     assert_eq!(restored.terrain, reopened.terrain);
-    assert_eq!(restored.industry_ledger, reopened.industry_ledger);
+    assert_eq!(restored.industry.ledger(), reopened.industry.ledger());
     reopened
 }
 
@@ -176,9 +176,9 @@ fn exact_v27_preserves_old_controls_ledger_progression_and_recoverable_backups()
     let w = write_v27(&path);
     let mut reopened = check_upgrade(&path);
     assert_eq!(reopened.terrain.equipment, w.terrain.equipment);
-    assert_eq!(reopened.industry_ledger, w.industry_ledger);
-    assert_eq!(reopened.industry_revision, 30);
-    assert_eq!(reopened.next_equipment_id, 37);
+    assert_eq!(reopened.industry.ledger(), w.industry.ledger());
+    assert_eq!(reopened.industry.revision(), 30);
+    assert_eq!(reopened.industry.next_equipment_id(), 37);
     let (tx, _rx) = mpsc::channel(64);
     reopened
         .register_profile(3, [1; 16], "renamed".into(), tx)

@@ -138,8 +138,8 @@ fn streaming_and_teleport_match_preview_and_reject_archived_uuid_collision_atomi
     assert_eq!(&other.containers[&CHEST_POS], c);
 
     let mut conflict = VoxelWorld::new(12345).unwrap();
-    conflict.items[0].item_id = tool.item_id;
-    conflict.items[0].instance = tool.instance;
+    conflict.ground.items_for_test_mut()[0].item_id = tool.item_id;
+    conflict.ground.items_for_test_mut()[0].instance = tool.instance;
     conflict.save(&path).unwrap();
     let mut conflict = VoxelWorld::load(&path).unwrap();
     let before = std::fs::read(&path).unwrap();

@@ -143,7 +143,7 @@ fn assembly_replays_rejection_and_visible_report_then_invalidates_on_structure()
 }
 
 fn exchange(w: &mut VoxelWorld, text: &str, reason: &str) {
-    let before = w.industry_revision;
+    let before = w.industry.revision();
     let frame = diagonal(w);
     no_commit(w, |w| w.player_command(1, text));
     assert_eq!(
@@ -160,13 +160,13 @@ fn exchange(w: &mut VoxelWorld, text: &str, reason: &str) {
     w.tick += 15;
     w.player_command(1, text);
     assert_eq!(
-        w.industry_revision,
+        w.industry.revision(),
         before + 1,
         "{}",
         w.players[&1].actions.command_log.last().unwrap().text
     );
     assert_eq!(w.terrain.equipment[&1].revision, before + 1);
-    assert_eq!(w.next_equipment_id, 2);
+    assert_eq!(w.industry.next_equipment_id(), 2);
     w.tick += 15;
 }
 
@@ -182,19 +182,19 @@ fn sandbox_commands_use_confirmed_view_and_balance_only_successful_exchanges() {
         if kind == EquipmentKind::Tank {
             let hidden = "请在近处瞄准要注排的储罐。";
             exchange(&mut w, "/industry fill 1 10 300", hidden);
-            assert!(w.industry_ledger.injected_moles > 0.);
+            assert!(w.industry.ledger().injected_moles > 0.);
             assert!(!w.terrain.equipment[&1].is_empty());
             exchange(&mut w, "/industry drain 1", hidden);
-            let l = w.industry_ledger();
+            let l = w.industry.ledger();
             assert_eq!(l.drained_moles, l.injected_moles);
             assert!((l.injected_energy_j - l.drained_energy_j).abs() < 1e-5);
         } else {
             let hidden = "请在近处瞄准密闭容器。";
             exchange(&mut w, "/industry charge 1 1000 1000 320", hidden);
-            assert_eq!(w.industry_ledger.hydro_injected_moles, [1000., 1000.]);
+            assert_eq!(w.industry.ledger().hydro_injected_moles, [1000., 1000.]);
             exchange(&mut w, "/industry heat 1 1000", hidden);
             exchange(&mut w, "/industry drain 1", hidden);
-            let l = w.industry_ledger();
+            let l = w.industry.ledger();
             assert_eq!(l.hydro_drained_moles, l.hydro_injected_moles);
             assert_eq!(l.heat_added_j, 1000.);
             assert!((l.hydro_injected_energy_j + 1000. - l.hydro_drained_energy_j).abs() < 1e-5);

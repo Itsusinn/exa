@@ -3,9 +3,9 @@ use super::*;
 fn fill(w: &mut VoxelWorld, liters: f64) -> UtilityAction {
     let tank = w.terrain.equipment.get_mut(&1).unwrap();
     let (moles, energy) = crate::process::fill_water(tank, liters, 293.15).unwrap();
-    w.industry_ledger.injected_moles += moles;
-    w.industry_ledger.injected_energy_j += energy;
-    w.industry_revision += 1;
+    w.industry.ledger_for_test_mut().injected_moles += moles;
+    w.industry.ledger_for_test_mut().injected_energy_j += energy;
+    *w.industry.revision_for_test_mut() += 1;
     DrainWater {
         expected_moles: tank.contents[0].moles,
         expected_internal_energy_j: tank.internal_energy_j,
@@ -23,10 +23,10 @@ fn exact_residual_drain_accounts_for_gravity_and_never_grants_drinks() {
     let confirmation = fill(&mut w, 0.123);
     let mut neighbor = device(2, Tank, [32, 20, 30]);
     let (moles, energy) = crate::process::fill_water(&mut neighbor, 7., 288.15).unwrap();
-    w.industry_ledger.injected_moles += moles;
-    w.industry_ledger.injected_energy_j += energy;
+    w.industry.ledger_for_test_mut().injected_moles += moles;
+    w.industry.ledger_for_test_mut().injected_energy_j += energy;
     w.terrain.equipment.insert(2, neighbor.clone());
-    w.next_equipment_id = 3;
+    *w.industry.next_equipment_id_for_test_mut() = 3;
     remove(&mut w);
     assert!(
         w.players[&1].actions.container_error.contains("物料"),
@@ -38,9 +38,9 @@ fn exact_residual_drain_accounts_for_gravity_and_never_grants_drinks() {
     let joules = crate::process::stored_energy_j(tank);
     assert!(joules > tank.internal_energy_j);
     act(&mut w, confirmation, true);
-    assert_eq!(w.industry_ledger.drained_moles, moles);
-    assert_eq!(w.industry_ledger.drained_energy_j, joules);
-    assert_eq!(w.industry_ledger.utility, UtilityLedger::default());
+    assert_eq!(w.industry.ledger().drained_moles, moles);
+    assert_eq!(w.industry.ledger().drained_energy_j, joules);
+    assert_eq!(w.industry.ledger().utility, UtilityLedger::default());
     assert_eq!(w.players[&1].character.inventory, before);
     assert_eq!(w.terrain.equipment[&2], neighbor);
     assert!(w.terrain.equipment[&1].is_empty());
@@ -75,9 +75,9 @@ fn changing_water_or_energy_invalidates_confirmation_without_control_change() {
             false,
         );
     }
-    w.industry_ledger.drained_energy_j = 1e24;
+    w.industry.ledger_for_test_mut().drained_energy_j = 1e24;
     act(&mut w, current, false);
-    w.industry_ledger.drained_energy_j = 0.;
+    w.industry.ledger_for_test_mut().drained_energy_j = 0.;
     act(&mut w, current, true);
 }
 

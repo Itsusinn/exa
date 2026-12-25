@@ -255,11 +255,15 @@ fn load_with_identity(save: &Path, identity_name: &str) -> Result<(VoxelWorld, U
         local(&regions::region_path(&path, &key, region), false)?;
     }
     ensure!(w.saved_players.len() == 1 && w.saved_players.contains_key(uuid.as_bytes()));
-    ensure!(w.mode() == GameMode::Survival && w.items.is_empty() && w.terrain.get(SOURCE) == WATER);
     ensure!(
-        w.next_equipment_id == archive.next_id
-            && w.industry_revision == archive.revision
-            && w.industry_ledger == archive.ledger
+        w.mode() == GameMode::Survival
+            && w.ground.items_for_test().is_empty()
+            && w.terrain.get(SOURCE) == WATER
+    );
+    ensure!(
+        w.industry.next_equipment_id() == archive.next_id
+            && w.industry.revision() == archive.revision
+            && w.industry.ledger() == archive.ledger
     );
     let records = archive.restore(&w.terrain)?;
     ensure!(records.len() == 15 && records.iter().eq(w.terrain.equipment.iter()));
@@ -1008,15 +1012,15 @@ fn stopped_station() -> Result<()> {
             .unwrap(),
     )?;
     let last = events.last().unwrap();
-    balance(&w, &w.industry_ledger, last, closed)?;
+    balance(&w, &w.industry.ledger(), last, closed)?;
 
     // Preserve total fuel and servings: valid_for alone cannot catch this.
-    let mut wrong = w.industry_ledger.clone();
+    let mut wrong = w.industry.ledger();
     wrong.utility.pump_mj -= 1;
     wrong.utility.intake_mj += 1;
     ensure!(wrong.valid_for(w.terrain.equipment.values()));
     ensure!(balance(&w, &wrong, last, closed).is_err());
-    let mut heat = w.industry_ledger.clone();
+    let mut heat = w.industry.ledger();
     heat.drained_energy_j += 1.;
     ensure!(balance(&w, &heat, last, closed).is_err());
     let h = events.iter_mut().find(|e| e.label == Stage::Drink).unwrap();

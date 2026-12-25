@@ -258,7 +258,7 @@ fn restored_inventory_index_protects_offline_bag_remains_container_and_ground() 
     let chest = copy(4);
     let ground = copy(5);
     let encoded = |item: &InventoryEntry| crate::items::archive_key(&item.item_id, item.instance);
-    w.items[0].item_id = encoded(&ground);
+    w.ground.items_for_test_mut()[0].item_id = encoded(&ground);
     w.containers
         .values_mut()
         .next()

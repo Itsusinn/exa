@@ -100,7 +100,8 @@ impl VoxelWorld {
             );
             anyhow::ensure!(
                 !self
-                    .items
+                    .ground
+                    .items()
                     .iter()
                     .any(|item| item.position.map(|v| v.floor() as i32) == position),
                 "请先拾取放置位置的物品。"
@@ -229,7 +230,7 @@ mod tests {
         let mut w = VoxelWorld::with_map(1, map).unwrap();
         w.mode = mode;
         w.npcs.clear();
-        w.items.clear();
+        w.ground.items_for_test_mut().clear();
         let (tx, mut rx) = mpsc::channel(128);
         w.register_profile(1, [1; 16], "Builder".into(), tx)
             .unwrap();

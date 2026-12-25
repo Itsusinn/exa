@@ -162,11 +162,11 @@ fn audit_natural_spawn() -> Result<()> {
                     .all(|(a, b)| (a - b).abs() < 0.1)
         );
         ensure!(
-            expected.items.len() == 1
-                && expected.items[0].position == spawn
-                && expected.items[0].item_id == FIELD_SUPPLIES
+            expected.ground.items_for_test().len() == 1
+                && expected.ground.items_for_test()[0].position == spawn
+                && expected.ground.items_for_test()[0].item_id == FIELD_SUPPLIES
         );
-        ensure!(w.items.is_empty() && bag.iter().count() == 1);
+        ensure!(w.ground.items_for_test().is_empty() && bag.iter().count() == 1);
         let item = bag.iter().next().context("Missing collected supply")?;
         ensure!(item.item_id == FIELD_SUPPLIES && item.quantity == 1 && item.instance.is_none());
         ensure!(
@@ -195,7 +195,7 @@ fn audit_biomes() -> Result<()> {
         );
         ensure!(bag == Default::default());
         let expected = VoxelWorld::new(12345)?;
-        ensure!(w.items == expected.items);
+        ensure!(w.ground.items_for_test() == expected.ground.items_for_test());
         let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
         let centers = [
             spawn,
@@ -227,7 +227,7 @@ fn audit_settlements() -> Result<()> {
                     .all(|(a, b)| (a - b).abs() < 0.1)
         );
         let mut expected = VoxelWorld::new(12345)?;
-        ensure!(w.items == expected.items);
+        ensure!(w.ground.items_for_test() == expected.ground.items_for_test());
         let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
         let centers = [
             spawn,
@@ -332,7 +332,8 @@ fn audit_negative_streaming() -> Result<()> {
             "Expected newly generated negative columns beyond {old_columns}"
         );
         ensure!(
-            w.items == expected.items && w.containers == expected.containers,
+            w.ground.items_for_test() == expected.ground.items_for_test()
+                && w.containers == expected.containers,
             "Unexpected item or container change during streaming walk"
         );
         eprintln!(
@@ -379,7 +380,9 @@ fn audit_editing() -> Result<()> {
             instance: None,
         });
         ensure!(
-            bag == inventory && w.items == expected.items && w.containers == expected.containers
+            bag == inventory
+                && w.ground.items_for_test() == expected.ground.items_for_test()
+                && w.containers == expected.containers
         );
         eprintln!("Verified one removal at {cell:?}, one item and intact containers and drops");
         terrain(w, expected, &[column_at(spawn)], 49)

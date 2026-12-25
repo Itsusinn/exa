@@ -66,7 +66,7 @@ fn room_for(count: i32, uuid: [u8; 16]) -> (VoxelWorld, Peer) {
     w.mode = GameMode::Survival;
     w.spawn_sites = vec![[16., 7., 20.], [19., 7., 20.]];
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let faction = Faction::ValleyAid;
     let ledger = Relief::new(Stock::new(faction), 0).unwrap().fields();
     let residents = (0..count)

@@ -269,7 +269,10 @@ fn machinery(path: &Path, key: &str, w: &VoxelWorld) {
         (a.data_version, a.generation.as_str(), a.revision, a.next_id),
         (8, key, 443, 17)
     );
-    assert_eq!((w.industry_revision, w.next_equipment_id), (443, 17));
+    assert_eq!(
+        (w.industry.revision(), w.industry.next_equipment_id()),
+        (443, 17)
+    );
     let d = &w.terrain.equipment;
     assert_eq!(d.len(), 15);
     assert!(a.restore(&w.terrain).unwrap().iter().eq(d.iter()));
@@ -330,7 +333,7 @@ fn machinery(path: &Path, key: &str, w: &VoxelWorld) {
         println!("tank #{id}: {volume} L, {} J", e.internal_energy_j);
     }
     let l = &a.ledger;
-    assert_eq!(a.ledger, w.industry_ledger);
+    assert_eq!(a.ledger, w.industry.ledger());
     assert!((l.injected_moles * 0.01801528 - 1790.).abs() < 1e-8);
     assert!((l.drained_moles * 0.01801528 - 20.5).abs() < 1e-8);
     let mut dn = l.drained_moles - l.injected_moles;
@@ -451,7 +454,7 @@ fn check(path: &Path, w: &VoxelWorld, version: u32) -> String {
         fs::read_to_string(path.with_file_name("1.uuid")).unwrap(),
         PLAYER
     );
-    assert!(w.items.is_empty() && w.players.is_empty());
+    assert!(w.ground.items_for_test().is_empty() && w.players.is_empty());
     println!(
         "v{version} generation={key} tick={} calendar={} columns={} towns={}",
         w.tick,
@@ -469,12 +472,15 @@ fn preserved(old: &VoxelWorld, w: &VoxelWorld) {
     assert_eq!(w.saved_players, old.saved_players);
     assert_eq!(w.terrain, old.terrain);
     assert_eq!(w.containers, old.containers);
-    assert_eq!(w.items, old.items);
+    assert_eq!(
+        w.ground.items_for_test().clone(),
+        old.ground.items_for_test().clone()
+    );
     assert_eq!(
         w.captured_entities().unwrap(),
         old.captured_entities().unwrap()
     );
-    assert_eq!(w.industry_ledger, old.industry_ledger);
+    assert_eq!(w.industry.ledger(), old.industry.ledger());
     assert_eq!(
         w.frontier_snapshot().unwrap(),
         old.frontier_snapshot().unwrap()

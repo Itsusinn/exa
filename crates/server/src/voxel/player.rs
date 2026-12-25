@@ -212,6 +212,7 @@ impl Player {
         position: [f32; 3],
         generation: u32,
         starter: ItemInstance,
+        gameplay: &gameplay::GameplayRules,
     ) -> u32 {
         // The world already checked the successor gate before allocating this tool.
         let next = ownership::new_character(
@@ -222,7 +223,7 @@ impl Player {
         )
         .expect("same validated life and generation");
         let mut inventory = std::mem::take(&mut self.character.inventory);
-        needs::provision(&mut inventory);
+        gameplay.provision(&mut inventory, true);
         self.character = Character::spawn(self.character.life, inventory, position);
         self.actions = Actions::default();
         next
@@ -367,7 +368,7 @@ impl VoxelWorld {
                     "survival identity conflict"
                 );
                 character.inventory.slots[0] = Some(self.starter(uuid)?);
-                needs::provision(&mut character.inventory);
+                self.gameplay.provision(&mut character.inventory, false);
             }
             (GameMode::Sandbox, _) => {
                 anyhow::ensure!(
@@ -401,7 +402,7 @@ impl VoxelWorld {
         };
         if let Some(p) = self.players.remove(&id) {
             if self.players.is_empty() {
-                self.industry_interrupted = true;
+                self.industry.interrupt();
             }
             if let Some(uuid) = p.profile.uuid {
                 match driver.map_or_else(|| p.saved_data(uuid), Ok) {

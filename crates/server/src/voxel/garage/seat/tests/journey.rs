@@ -251,8 +251,8 @@ fn two_peers_cross_gaps_without_false_acks_replays_or_walking_actions() {
     switch(&mut w, leave);
     let feet = w.players[&1].character.body.position;
     let bag = w.players[&1].character.inventory.clone();
-    w.items[0].position = feet;
-    let count = w.items.len();
+    w.ground.items_for_test_mut()[0].position = feet;
+    let count = w.ground.items_for_test_mut().len();
     let parked = w.frontier.fleet.snapshot();
     w.tick();
     frame(&w, &mut a, 1, 4);
@@ -281,8 +281,8 @@ fn two_peers_cross_gaps_without_false_acks_replays_or_walking_actions() {
     assert_eq!(w.frontier.fleet.snapshot(), parked);
     assert_eq!(w.players[&1].character.inventory, bag);
     assert_eq!(w.players[&1].actions.attack_tick, 0);
-    assert_eq!(w.items.len(), count);
-    assert_eq!(w.items[0].position, feet);
+    assert_eq!(w.ground.items_for_test().clone().len(), count);
+    assert_eq!(w.ground.items_for_test().clone()[0].position, feet);
     assert_eq!(w.community_receipt(1).unwrap().request_id, 41);
     assert!(w.vehicle_result(2).is_none());
 }

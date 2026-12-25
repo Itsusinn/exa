@@ -63,11 +63,11 @@ impl VoxelWorld {
         );
         anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");
         let edit_after = self.tick.checked_add(6).context("操作时间已耗尽。")?;
-        let revision = inventory::next_revision(self.industry_revision)
+        let revision = inventory::next_revision(self.industry.revision())
             .map_err(|_| anyhow::anyhow!("设备版本已耗尽。"))?;
         let id = request.id;
         anyhow::ensure!(
-            (1..=i64::MAX as u64).contains(&id) && request.revision <= self.industry_revision,
+            (1..=i64::MAX as u64).contains(&id) && request.revision <= self.industry.revision(),
             "设备编号或版本无效。"
         );
         let old = self.terrain.equipment.get(&id).context("设备已被拆除。")?;
@@ -81,7 +81,7 @@ impl VoxelWorld {
         anyhow::ensure!(request.action.supports(old.kind), "此设备不支持该操作。");
 
         let mut changed = old.clone();
-        let mut ledger = self.industry_ledger.clone();
+        let mut ledger = self.industry.ledger();
         let mut delta = UtilityLedger::default();
         let mut bag = None;
         let message = match request.action {
@@ -176,16 +176,19 @@ impl VoxelWorld {
             .map(|(key, device)| if *key == id { &changed } else { device });
         anyhow::ensure!(ledger.valid_for(after), "设备库存与账目不符。");
 
-        // No fallible steps past this point. A concurrent simulation candidate
-        // still refers to the previous revision and device facts.
+        // The industrial owner validates and commits the candidate before the
+        // remaining player fields are assigned, which are infallible writes.
+        self.industry.commit_device_ledger(
+            &mut self.terrain.equipment,
+            changed,
+            revision,
+            Some(ledger),
+        )?;
         let p = self.players.get_mut(&player).unwrap();
         if let Some(bag) = bag {
             p.character.inventory = bag;
         }
         p.actions.edit_after = edit_after;
-        self.terrain.equipment.insert(id, changed);
-        self.industry_revision = revision;
-        self.industry_ledger = ledger;
         self.survival_dirty = true;
         Ok(message)
     }

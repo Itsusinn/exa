@@ -108,7 +108,7 @@ fn flat(residents: Vec<ResidentRecord>) -> VoxelWorld {
     w.spawn_sites = vec![FAR, [19., 15., -8.5]];
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     w.frontier.roster = Some(
         Roster::restore(
             SEED,

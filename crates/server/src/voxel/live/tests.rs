@@ -32,11 +32,11 @@ impl VoxelWorld {
     // Some simulation fixtures skip hundreds of ticks without any network
     // traffic. Their next inline snapshot starts a new observation window.
     pub(in crate::voxel) fn restart_inline_after_skip(&mut self) {
-        assert!(self.items.len() <= INLINE_LIMIT);
+        assert!(self.ground.items_for_test().len() <= INLINE_LIMIT);
         for p in self.players.values_mut() {
             let prev = p.view.ground_state.take().unwrap();
             assert!(prev.tick < self.tick);
-            assert_eq!(prev.total, self.items.len());
+            assert_eq!(prev.total, self.ground.items_for_test().clone().len());
         }
     }
 
@@ -58,15 +58,17 @@ impl VoxelWorld {
 fn world(total: usize) -> VoxelWorld {
     let mut w = VoxelWorld::fixture(12345);
     w.npcs.clear();
-    let row = w.items.pop().unwrap();
-    w.items = (1..=total)
-        .rev()
-        .map(|id| GroundItem3d {
-            id: id as u32,
-            position: [38.5, 7., 31.5],
-            ..row.clone()
-        })
-        .collect();
+    let row = w.ground.items_for_test_mut().pop().unwrap();
+    w.ground.replace_items(
+        (1..=total)
+            .rev()
+            .map(|id| GroundItem3d {
+                id: id as u32,
+                position: [38.5, 7., 31.5],
+                ..row.clone()
+            })
+            .collect(),
+    );
     w
 }
 
@@ -122,7 +124,7 @@ fn first_tick_preserves_inline_threshold_and_all_twenty_five_ordered_pages() {
         let paged = total > INLINE_LIMIT;
         if paged {
             let mut offset = 0;
-            for rows in w.items.chunks(PAGE_SIZE) {
+            for rows in w.ground.items_for_test().chunks(PAGE_SIZE) {
                 let ServerMessage::GroundPage(page) = wire(peer.try_recv().unwrap()) else {
                     panic!("missing page at {offset}")
                 };
@@ -146,7 +148,7 @@ fn first_tick_preserves_inline_threshold_and_all_twenty_five_ordered_pages() {
             assert!(frame.snapshot.items.is_empty());
             assert_eq!(frame.ground, GroundUpdate::Paged { total });
         } else {
-            assert_eq!(frame.snapshot.items, w.items);
+            assert_eq!(frame.snapshot.items, w.ground.items_for_test().clone());
             assert_eq!(frame.ground, GroundUpdate::Inline);
         }
     }
@@ -172,7 +174,7 @@ fn sync_batch_one_slot_short_and_closed_peer_do_not_affect_the_other_viewer() {
     assert!(short.is_empty() && short.is_closed() && closed.is_empty());
     assert_eq!(w.player_count(), 1);
     assert_eq!(open.try_recv().unwrap(), w.clock_sync());
-    for rows in w.items.chunks(PAGE_SIZE) {
+    for rows in w.ground.items_for_test().chunks(PAGE_SIZE) {
         let ServerMessage::GroundPage(page) = open.try_recv().unwrap() else {
             panic!("missing page")
         };
@@ -221,7 +223,7 @@ fn no_prefix_or_cache_advance_on_full_queue_bad_ground_or_invalid_scene() {
     assert_eq!(w.players[&1].view.ground_state, Some(previous));
     let mut w = world(PAGE_SIZE + 1);
     let mut rx = join(&mut w, 1, 4);
-    w.items[PAGE_SIZE].id = w.items[0].id;
+    w.ground.items_for_test_mut()[PAGE_SIZE].id = w.ground.items_for_test_mut()[0].id;
     for _ in 1..TICKS_PER_SECOND {
         w.advance_calendar().unwrap();
     }
@@ -245,8 +247,8 @@ fn same_tick_pickup_delta_and_new_baseline_keep_tracking_and_inventory_private()
         rx
     };
     let mut a = login(&mut w, 1, 11);
-    w.items[0].position = w.players[&1].character.body.position;
-    let pickup = w.items[0].id;
+    w.ground.items_for_test_mut()[0].position = w.players[&1].character.body.position;
+    let pickup = w.ground.items_for_test_mut()[0].id;
     w.tick();
     assert!(matches!(
         a.try_recv().unwrap(),
@@ -283,7 +285,7 @@ fn same_tick_pickup_delta_and_new_baseline_keep_tracking_and_inventory_private()
     };
     page.validate_for(w.players[&2].view.ground_state.unwrap(), 0, w.registry)
         .unwrap();
-    assert_eq!(page.rows(), w.items);
+    assert_eq!(page.rows(), w.ground.items_for_test().clone());
     let other = received(&mut b);
     assert_eq!(owner.frontier.tick, other.frontier.tick);
     assert_eq!(owner.snapshot.actors, other.snapshot.actors);
@@ -359,7 +361,7 @@ fn max_sync_batch_reserves_exactly_twenty_seven_live_slots() {
     assert_eq!(peer.try_recv().unwrap(), w.clock_sync());
     let state = w.players[&1].view.ground_state.unwrap();
     assert_eq!(state.total, MAX_ITEMS);
-    for (i, expected) in w.items.chunks(PAGE_SIZE).enumerate() {
+    for (i, expected) in w.ground.items_for_test().chunks(PAGE_SIZE).enumerate() {
         let ServerMessage::GroundPage(page) = peer.try_recv().unwrap() else {
             panic!("missing page {i}")
         };

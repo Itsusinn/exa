@@ -130,7 +130,7 @@ fn seated_begin_and_lay_cache_denials_and_preserve_a_real_start_until_fresh_lay(
     commit(&mut w, fresh);
     let done = receive(&mut rx);
     assert_eq!((done.request_id, done.stage, done.anchor), (4, Laid, None));
-    assert_eq!(w.next_equipment_id, 9);
+    assert_eq!(w.industry.next_equipment_id(), 9);
     assert_eq!(w.terrain.equipment.len(), 8);
     assert_eq!(
         w.players[&1].character.inventory.slots[0]

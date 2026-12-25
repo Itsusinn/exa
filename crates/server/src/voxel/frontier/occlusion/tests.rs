@@ -28,7 +28,7 @@ fn world(mode: GameMode) -> (VoxelWorld, mpsc::Receiver<ServerMessage>) {
     let mut w = VoxelWorld::with_map(12345, map).unwrap();
     w.mode = mode;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let (tx, rx) = mpsc::channel(256);
     w.register_profile(1, [7; 16], "Viewer".into(), tx).unwrap();
     w.players.get_mut(&1).unwrap().character.body.position = FEET;

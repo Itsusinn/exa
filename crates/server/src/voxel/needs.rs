@@ -4,8 +4,9 @@ use exa_simulation::inventory::insert;
 
 const FULL: u16 = 10_000;
 const MINUTE: u64 = TICKS_PER_SECOND * 60;
+#[cfg(test)]
 const CLAIM: u64 = MINUTE * 30;
-const FORAGE: u64 = MINUTE * 5;
+#[cfg(test)]
 const REGROW: u64 = MINUTE * 10;
 const GRACE: u16 = MINUTE as u16;
 const DAMAGE_INTERVAL: u16 = 5 * TICKS_PER_SECOND as u16;
@@ -176,13 +177,6 @@ fn stack(id: &str, quantity: u32) -> InventoryEntry {
     }
 }
 
-// Slot zero already holds the verified starter.
-pub(super) fn provision(inventory: &mut PlayerInventory) {
-    inventory.slots[1] = Some(stack(RATION, 2));
-    inventory.slots[2] = Some(stack(DRINK, 2));
-    inventory.slots[8] = Some(stack(BANDAGE, 2));
-}
-
 impl VoxelWorld {
     pub(super) fn needs_view(&self, p: &Player) -> NeedsView {
         let n = p.character.needs;
@@ -200,12 +194,19 @@ impl VoxelWorld {
             } else {
                 0
             },
-            near_spawn: self
-                .spawn_sites
-                .first()
-                .is_some_and(|&s| distance(s, p.character.body.position) <= 12.0),
-            claim_in: remaining(self.clock, p.profile.cooldowns.claimed, CLAIM),
-            forage_in: remaining(self.clock, p.profile.cooldowns.foraged, FORAGE),
+            near_spawn: self.spawn_sites.first().is_some_and(|&s| {
+                distance(s, p.character.body.position) <= self.gameplay.claim_radius
+            }),
+            claim_in: remaining(
+                self.clock,
+                p.profile.cooldowns.claimed,
+                self.gameplay.claim_ticks,
+            ),
+            forage_in: remaining(
+                self.clock,
+                p.profile.cooldowns.foraged,
+                self.gameplay.forage_player_ticks,
+            ),
             request_id: p.actions.needs_reply.0,
             feedback: p.actions.needs_reply.1.clone(),
         }
@@ -300,11 +301,11 @@ impl VoxelWorld {
                 let view = self.needs_view(p);
                 anyhow::ensure!(view.near_spawn, "请回出生区领取（/spawn）。");
                 anyhow::ensure!(view.claim_in == 0, "还需 {} 秒才能领取。", view.claim_in);
-                add(RATION, 1)?;
-                add(DRINK, 1)?;
-                add(BANDAGE, 2)?;
+                for supply in &self.gameplay.claim {
+                    add(&supply.item, supply.quantity)?;
+                }
                 cooldowns.claimed = Some(self.clock);
-                "已领取口粮和饮用水各一份、绷带两件。".into()
+                self.gameplay.claim_message(self.registry)
             }
             NeedsAction::Gather {
                 target,
@@ -326,16 +327,34 @@ impl VoxelWorld {
                     "已从水面饮水。".into()
                 } else {
                     let patch = [target[0].div_euclid(8), target[2].div_euclid(8)];
-                    let wait = remaining(self.clock, cooldowns.foraged, FORAGE).max(remaining(
+                    let wait = remaining(
+                        self.clock,
+                        cooldowns.foraged,
+                        self.gameplay.forage_player_ticks,
+                    )
+                    .max(remaining(
                         self.clock,
                         self.survival.patches.get(&patch).copied(),
-                        REGROW,
+                        self.gameplay.forage_region_ticks,
                     ));
-                    anyhow::ensure!(wait == 0, "此处还需等待 {wait} 秒才能采果。");
-                    add(BERRIES, 1)?;
+                    anyhow::ensure!(
+                        wait == 0,
+                        "此处还需等待 {wait} 秒才能{}。",
+                        self.gameplay.forage_action(self.registry)
+                    );
+                    add(&self.gameplay.forage_item, self.gameplay.forage_quantity)?;
                     harvest = Some(patch);
                     cooldowns.foraged = Some(self.clock);
-                    "采得一份野果。".into()
+                    let name = &self
+                        .registry
+                        .get(&self.gameplay.forage_item)
+                        .context("未知采集物品。")?
+                        .name;
+                    if self.gameplay.forage_item == BERRIES && self.gameplay.forage_quantity == 1 {
+                        "采得一份野果。".into()
+                    } else {
+                        format!("采得{}份{}。", self.gameplay.forage_quantity, name)
+                    }
                 }
             }
         };
@@ -343,9 +362,9 @@ impl VoxelWorld {
             bag.revision = inventory::next_revision(r.revision)?;
         }
         if let Some(patch) = harvest {
-            self.survival
-                .patches
-                .retain(|_, t| remaining(self.clock, Some(*t), REGROW) > 0);
+            self.survival.patches.retain(|_, t| {
+                remaining(self.clock, Some(*t), self.gameplay.forage_region_ticks) > 0
+            });
             self.survival.patches.insert(patch, self.clock);
         }
         let p = self.players.get_mut(&id).unwrap();

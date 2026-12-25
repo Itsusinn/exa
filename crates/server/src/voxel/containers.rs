@@ -370,8 +370,8 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(w.containers[&CHEST_POS].items, [tool(1), tool(2)]);
-        w.items[0].item_id = CROWBAR.into();
-        w.items[0].instance = tool(3).instance;
+        w.ground.items_for_test_mut()[0].item_id = CROWBAR.into();
+        w.ground.items_for_test_mut()[0].instance = tool(3).instance;
         w.save(&path).unwrap();
         let mut w = VoxelWorld::load(&path).unwrap();
         assert_eq!(w.containers[&CHEST_POS].items, [tool(1), tool(2)]);
@@ -397,7 +397,7 @@ mod tests {
             &w.players[&3].character.inventory.slots[..2],
             &[Some(tool(1)), Some(tool(3))]
         );
-        assert!(w.items.is_empty());
+        assert!(w.ground.items_for_test().is_empty());
         let before = std::fs::read(&path).unwrap();
         w.containers.get_mut(&CHEST_POS).unwrap().items[0] = tool(3);
         assert!(w.save(&path).is_err());

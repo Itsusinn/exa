@@ -114,7 +114,7 @@ fn seated_unit_request_is_cached_across_exit_then_new_control_and_thermal_succee
         w.players[&1].actions.container_error == DENIED,
         "Wrong seated action rejection"
     );
-    assert_eq!(w.industry_revision, 0);
+    assert_eq!(w.industry.revision(), 0);
     assert_eq!(w.players[&1].actions.edit_after, 0);
     let cached = Some((unit(2, true), Some(DENIED.to_owned())));
     assert_eq!(w.players[&1].connection.unit_request, cached);

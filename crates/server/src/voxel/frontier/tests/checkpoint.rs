@@ -251,8 +251,8 @@ fn v29_writer_checks_cargo_against_every_persistent_owner() {
                 .push(knife()),
             _ => {
                 let item = knife();
-                w.items[0].item_id = item.item_id;
-                w.items[0].instance = item.instance;
+                w.ground.items_for_test_mut()[0].item_id = item.item_id;
+                w.ground.items_for_test_mut()[0].instance = item.instance;
             }
         }
         assert_eq!(

@@ -69,7 +69,7 @@ fn world(position: [f32; 3], yaw: f32) -> (VoxelWorld, VehicleId, Receiver) {
     let mut w = VoxelWorld::with_map(12345, map).unwrap();
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let rx = login(&mut w, 1, [3., 15., 3.]);
     let pose = VehiclePose::new(position, yaw).unwrap();
     let car = w
@@ -99,12 +99,12 @@ fn hold(w: &mut VoxelWorld, item: &str, quantity: u32) {
 }
 
 fn seed(w: &mut VoxelWorld, kind: EquipmentKind, origin: [i32; 3]) {
-    let id = w.next_equipment_id;
+    let id = w.industry.next_equipment_id();
     let mut d = crate::assembly::tests::device(id, kind, origin);
     d.utility = kind.initial_utility();
     assert!(d.valid());
     w.terrain.equipment.insert(id, d);
-    w.next_equipment_id += 1;
+    *w.industry.next_equipment_id_for_test_mut() += 1;
 }
 
 fn aim(w: &VoxelWorld, point: [f32; 3]) -> (f32, f32) {
@@ -131,7 +131,7 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     let chest = w.containers.clone();
     let retired = w.retired_chests.clone();
     let dirty = w.dirty_chunks.clone();
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     let state = |w: &VoxelWorld| {
         let p = &w.players[&1];
         (
@@ -148,9 +148,9 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
                 p.craft_view(),
             ),
             (
-                w.industry_revision,
-                w.next_equipment_id,
-                w.industry_interrupted,
+                w.industry.revision(),
+                w.industry.next_equipment_id(),
+                w.industry.interrupted_for_test(),
                 w.survival_dirty,
             ),
             w.players.get(&2).map(|p| {
@@ -173,7 +173,7 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     assert_eq!(w.containers, chest);
     assert_eq!(w.retired_chests, retired);
     assert_eq!(w.dirty_chunks, dirty);
-    assert_eq!(w.industry_ledger, ledger);
+    assert_eq!(w.industry.ledger(), ledger);
     assert_eq!(w.terrain, terrain);
 }
 
@@ -187,10 +187,10 @@ fn reject(w: &mut VoxelWorld, command: EquipmentCommand, expected: &str) {
 }
 
 fn commit(w: &mut VoxelWorld, command: EquipmentCommand) {
-    let revision = w.industry_revision;
+    let revision = w.industry.revision();
     w.equipment_command(1, command);
     assert_eq!(
-        w.industry_revision,
+        w.industry.revision(),
         revision + 1,
         "{}",
         w.players[&1].actions.container_error

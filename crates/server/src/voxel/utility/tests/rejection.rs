@@ -161,9 +161,9 @@ fn container_rest_dressing_and_crafting_are_exclusive() {
 fn overflow_and_unbalanced_distant_stock_roll_back_every_fact() {
     let (mut w, _rx) = world(Generator);
     let max = i64::MAX as u64;
-    w.industry_revision = max;
+    *w.industry.revision_for_test_mut() = max;
     act(&mut w, LOAD, false);
-    w.industry_revision = 5;
+    *w.industry.revision_for_test_mut() = 5;
     w.players.get_mut(&1).unwrap().character.inventory.revision = max;
     act(
         &mut w,
@@ -174,20 +174,20 @@ fn overflow_and_unbalanced_distant_stock_roll_back_every_fact() {
         false,
     );
     w.players.get_mut(&1).unwrap().character.inventory.revision = 0;
-    w.industry_ledger.utility = UtilityLedger {
+    w.industry.ledger_for_test_mut().utility = UtilityLedger {
         fuel_loaded_mj: u64::MAX,
         fuel_discarded_mj: u64::MAX,
         ..Default::default()
     };
-    assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
+    assert!(w.industry.ledger().valid_for(w.terrain.equipment.values()));
     act(&mut w, LOAD, false);
-    w.industry_ledger.utility = UtilityLedger::default();
+    w.industry.ledger_for_test_mut().utility = UtilityLedger::default();
     let mut other = device(2, Generator, [55, 20, 55]);
     other.utility = Some(Fuel(1));
     w.terrain.equipment.insert(2, other);
-    w.next_equipment_id = 3;
+    *w.industry.next_equipment_id_for_test_mut() = 3;
     act(&mut w, LOAD, false);
-    w.industry_ledger.utility.fuel_loaded_mj = 1;
+    w.industry.ledger_for_test_mut().utility.fuel_loaded_mj = 1;
     w.players.get_mut(&1).unwrap().character.inventory.slots[11] = stack("exa:coal_ore", 1);
     act(&mut w, LOAD, true);
     assert_eq!(
@@ -208,7 +208,7 @@ fn reopen_preserves_equipment_ledger_and_inventory_but_forgets_reply() {
     w.save(&path).unwrap();
     let mut reopened = VoxelWorld::load(&path).unwrap();
     assert_eq!(reopened.terrain.equipment, w.terrain.equipment);
-    assert_eq!(reopened.industry_ledger, w.industry_ledger);
+    assert_eq!(reopened.industry.ledger(), w.industry.ledger());
     let _rx2 = login(&mut reopened, 2, 1);
     let restored = &reopened.players[&2].character.inventory;
     assert_eq!(restored.slots, bag.slots);

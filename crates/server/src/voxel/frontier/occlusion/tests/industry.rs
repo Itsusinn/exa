@@ -10,12 +10,12 @@ const HIDDEN: &str = "设备太远或被遮挡。";
 // Fixtures supply existing equipment, held stacks and viewpoints. All
 // transitions under test run through the player's actual command handlers.
 fn seed(w: &mut VoxelWorld, kind: EquipmentKind, origin: [i32; 3]) {
-    let id = w.next_equipment_id;
+    let id = w.industry.next_equipment_id();
     let mut d = crate::assembly::tests::device(id, kind, origin);
     d.utility = kind.initial_utility();
     assert!(d.valid());
     w.terrain.equipment.insert(id, d);
-    w.next_equipment_id += 1;
+    *w.industry.next_equipment_id_for_test_mut() += 1;
 }
 
 fn hold(w: &mut VoxelWorld, item: &str, quantity: u32) {
@@ -58,12 +58,12 @@ fn no_commit(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     );
     let devices = w.terrain.equipment.clone();
     let counters = (
-        w.industry_revision,
-        w.next_equipment_id,
+        w.industry.revision(),
+        w.industry.next_equipment_id(),
         w.survival_dirty,
-        w.industry_interrupted,
+        w.industry.interrupted_for_test(),
     );
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     action(w);
     let p = &w.players[&1];
     assert_eq!(p.character.inventory, bag);
@@ -78,14 +78,14 @@ fn no_commit(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
     assert_eq!(w.terrain.equipment, devices);
     assert_eq!(
         (
-            w.industry_revision,
-            w.next_equipment_id,
+            w.industry.revision(),
+            w.industry.next_equipment_id(),
             w.survival_dirty,
-            w.industry_interrupted
+            w.industry.interrupted_for_test()
         ),
         counters
     );
-    assert_eq!(w.industry_ledger, ledger);
+    assert_eq!(w.industry.ledger(), ledger);
 }
 
 fn deny(w: &mut VoxelWorld, command: EquipmentCommand, reason: &str) {
@@ -97,7 +97,7 @@ fn deny(w: &mut VoxelWorld, command: EquipmentCommand, reason: &str) {
 }
 
 fn accept(w: &mut VoxelWorld, command: EquipmentCommand) {
-    let before = w.industry_revision;
+    let before = w.industry.revision();
     w.equipment_command(1, command);
     let p = &w.players[&1];
     assert!(
@@ -105,7 +105,7 @@ fn accept(w: &mut VoxelWorld, command: EquipmentCommand) {
         "{}",
         p.actions.container_error
     );
-    assert_eq!(w.industry_revision, before + 1);
+    assert_eq!(w.industry.revision(), before + 1);
     assert_eq!(p.actions.edit_after, w.tick + 6);
 }
 
@@ -192,7 +192,7 @@ fn building_and_removal_across_negative_seam_only_debit_on_visible_surface() {
     park(&mut w, [-0.5, 15., -6.1], 0.);
     accept(&mut w, remove);
     assert!(w.terrain.equipment.is_empty());
-    assert_eq!(w.next_equipment_id, 2);
+    assert_eq!(w.industry.next_equipment_id(), 2);
     let bag = &w.players[&1].character.inventory;
     assert_eq!(bag.revision, 2);
     assert_eq!(bag.slots[0].as_ref().unwrap().quantity, 2);

@@ -97,7 +97,7 @@ fn create(dir: &Path) -> Result<()> {
     let mut w = VoxelWorld::with_map(12345, platform())?;
     w.mode = GameMode::Survival;
     w.npcs.clear();
-    w.items.clear();
+    w.ground.items_for_test_mut().clear();
     let _rx = join(&mut w, uuid)?;
     let p = w.players.get_mut(&1).unwrap();
     p.character.body.position = START;
@@ -132,7 +132,9 @@ fn reopen(dir: &Path) -> Result<(VoxelWorld, Receiver)> {
     assert_eq!(w.clock, WorldClock::default());
     assert_eq!(w.clock.calendar(), (1, 8, 0));
     assert_eq!(w.spawn_sites[0], [28.5, Y as f32, 32.5]);
-    assert!(w.npcs.is_empty() && w.items.is_empty() && w.terrain.equipment.is_empty());
+    assert!(
+        w.npcs.is_empty() && w.ground.items_for_test().is_empty() && w.terrain.equipment.is_empty()
+    );
     assert_eq!(w.terrain.get(SOURCE), WATER);
     assert_eq!(w.terrain.get([26, Y, 39]), AIR);
     assert_eq!(w.saved_players.len(), 1);

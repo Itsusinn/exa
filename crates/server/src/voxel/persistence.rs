@@ -117,10 +117,11 @@ impl VoxelWorld {
         }
         // v1/v2 have no saved ground items. Their newly spawned supplies already use IDs.
         if version >= 3 {
-            for item in &mut self.items {
+            self.ground.try_for_each_mut(|item| {
                 anyhow::ensure!(item.instance.is_none(), "unexpected inline instance");
                 item.instance = restore(&mut item.item_id, 1)?;
-            }
+                Ok(())
+            })?;
         }
         self.restored_instances = instances;
         Ok(())
@@ -379,7 +380,7 @@ impl VoxelWorld {
             );
         }
         self.saved_players = archive.players.into_iter().map(|p| (p.uuid, p)).collect();
-        self.items = items;
+        self.ground.replace_items(items);
         Ok(())
     }
 }
@@ -418,7 +419,7 @@ mod tests {
         let mut w = VoxelWorld::fixture(17);
         terrain::ensure_column(&mut w.terrain, 17, [-3, 7]).unwrap();
         w.terrain.set([-40, 20, 115], PLANK);
-        w.items.push(GroundItem3d {
+        w.ground.items_for_test_mut().push(GroundItem3d {
             instance: None,
             id: 70,
             position: [-40.5, 21.0, 115.5],
@@ -427,7 +428,10 @@ mod tests {
         w.save(&path).unwrap();
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain, w.terrain);
-        assert_eq!(restored.items, w.items);
+        assert_eq!(
+            restored.ground.items_for_test().clone(),
+            w.ground.items_for_test().clone()
+        );
         assert!(!restored.terrain.has_column([-4, 7]));
         let bytes = std::fs::read(&path).unwrap();
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -602,7 +606,7 @@ mod tests {
             match owner {
                 0 => w.players.get_mut(&1).unwrap().character.inventory.slots[3] = Some(item),
                 1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
-                2 => w.items[0].item_id = id.into(),
+                2 => w.ground.items_for_test_mut()[0].item_id = id.into(),
                 _ => {
                     let p = w.players.get_mut(&1).unwrap();
                     p.character.inventory.slots[3] = Some(item);
@@ -629,7 +633,7 @@ mod tests {
             }
             validate_saved_id(id, 29).unwrap();
             let mut w = VoxelWorld::fixture(1);
-            w.items[0].item_id = crate::items::archive_key(
+            w.ground.items_for_test_mut()[0].item_id = crate::items::archive_key(
                 id,
                 Some(ItemInstance {
                     uuid: [3; 16],
@@ -641,10 +645,16 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("unexpected vehicle item"));
-            w.items[0].item_id = id.into();
+            w.ground.items_for_test_mut()[0].item_id = id.into();
             w.restore_item_ids(16).unwrap();
-            assert_eq!(w.items[0].item_id, format!("legacy:{id}"));
-            assert!(w.registry.get(&w.items[0].item_id).is_none());
+            assert_eq!(
+                w.ground.items_for_test().clone()[0].item_id,
+                format!("legacy:{id}")
+            );
+            assert!(w
+                .registry
+                .get(&w.ground.items_for_test()[0].item_id)
+                .is_none());
         }
     }
 
@@ -657,9 +667,9 @@ mod tests {
                 assert!(validate_saved_id(&format!("legacy:{id}"), version).is_ok());
             }
             let mut w = VoxelWorld::fixture(1);
-            w.items[0].item_id = id.into();
+            w.ground.items_for_test_mut()[0].item_id = id.into();
             assert!(w.restore_item_ids(27).is_err());
-            w.items[0].item_id = crate::items::archive_key(
+            w.ground.items_for_test_mut()[0].item_id = crate::items::archive_key(
                 id,
                 Some(ItemInstance {
                     uuid: [1; 16],
@@ -671,10 +681,16 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("unexpected utility item"));
-            w.items[0].item_id = id.into();
+            w.ground.items_for_test_mut()[0].item_id = id.into();
             w.restore_item_ids(16).unwrap();
-            assert_eq!(w.items[0].item_id, format!("legacy:{id}"));
-            assert!(w.registry.get(&w.items[0].item_id).is_none());
+            assert_eq!(
+                w.ground.items_for_test().clone()[0].item_id,
+                format!("legacy:{id}")
+            );
+            assert!(w
+                .registry
+                .get(&w.ground.items_for_test()[0].item_id)
+                .is_none());
         }
     }
 
@@ -819,7 +835,10 @@ mod tests {
         assert_eq!(std::fs::read(player_path).unwrap(), players);
         let upgraded = VoxelWorld::load(&path).unwrap();
         assert_eq!(upgraded.saved_players, loaded.saved_players);
-        assert_eq!(upgraded.items, loaded.items);
+        assert_eq!(
+            upgraded.ground.items_for_test().clone(),
+            loaded.ground.items_for_test().clone()
+        );
         assert_eq!(upgraded.containers, loaded.containers);
         assert_eq!(upgraded.terrain.blocks, loaded.terrain.blocks);
         assert_eq!(
@@ -897,13 +916,13 @@ mod tests {
         });
         p.character.inventory.selected = 8;
         let expected = p.saved_data([1; 16]).unwrap();
-        w.items.clear();
+        w.ground.items_for_test_mut().clear();
         w.unregister_player(1);
         register(&mut w, 2, [2; 16], "Other");
         w.save(&path).unwrap();
         let mut restored = VoxelWorld::load(&path).unwrap();
         assert!(
-            restored.items.is_empty(),
+            restored.ground.items_for_test().is_empty(),
             "picked-up world items must not respawn"
         );
         register(&mut restored, 77, [1; 16], "After");
@@ -975,7 +994,7 @@ mod tests {
         assert_eq!(w.containers[&position].items[0].quantity, 2);
         let old_block = w.terrain.get([1, 20, 3]);
         w.terrain.set([1, 20, 3], STONE);
-        w.items.clear();
+        w.ground.items_for_test_mut().clear();
         std::fs::create_dir(path.with_extension("tmp")).unwrap();
         assert!(w.save(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
@@ -987,7 +1006,7 @@ mod tests {
         assert_eq!(before.saved_players[&[1; 16]].inventory[0].count, 5);
         assert!(before.containers[&position].items.is_empty());
         assert_eq!(before.terrain.get([1, 20, 3]), old_block);
-        assert!(!before.items.is_empty());
+        assert!(!before.ground.items_for_test().is_empty());
         std::fs::remove_dir(path.with_extension("tmp")).unwrap();
         w.save(&path).unwrap();
         let after = VoxelWorld::load(&path).unwrap();
@@ -998,7 +1017,7 @@ mod tests {
         assert_eq!(after.saved_players[&[1; 16]].inventory[0].count, 3);
         assert_eq!(after.containers[&position].items[0].quantity, 2);
         assert_eq!(after.terrain.get([1, 20, 3]), STONE);
-        assert!(after.items.is_empty());
+        assert!(after.ground.items_for_test().is_empty());
         let bytes = std::fs::read(&path).unwrap();
         let save: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
         let archive = path
@@ -1076,7 +1095,7 @@ mod tests {
         let player_bytes = std::fs::read(&player_path).unwrap();
         let mut original = b"DNG3D001".to_vec();
         // Seven-field v3 fixture predates the chunk reference field.
-        w.items[0].item_id = "Field supplies".into();
+        w.ground.items_for_test_mut()[0].item_id = "Field supplies".into();
         original.extend(
             rmp_serde::to_vec(&(
                 3u32,
@@ -1085,7 +1104,7 @@ mod tests {
                 &w.terrain.legacy_blocks(),
                 w.containers.values().collect::<Vec<_>>(),
                 Some(generation),
-                Some(&w.items),
+                Some(&w.ground.items_for_test()),
             ))
             .unwrap(),
         );
@@ -1093,9 +1112,12 @@ mod tests {
         let loaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(loaded.terrain.blocks, w.terrain.blocks);
         w.containers.get_mut(&[26, 7, 30]).unwrap().items[0].item_id = "exa:supplies".into();
-        w.items[0].item_id = FIELD_SUPPLIES.into();
+        w.ground.items_for_test_mut()[0].item_id = FIELD_SUPPLIES.into();
         assert_eq!(loaded.containers, w.containers);
-        assert_eq!(loaded.items, w.items);
+        assert_eq!(
+            loaded.ground.items_for_test().clone(),
+            w.ground.items_for_test().clone()
+        );
         assert_eq!(loaded.saved_players[&[3; 16]].selected_item_slot, 8);
         assert_eq!(std::fs::read(&path).unwrap(), original);
         assert_eq!(
@@ -1111,7 +1133,10 @@ mod tests {
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain.blocks, loaded.terrain.blocks);
         assert_eq!(restored.containers, loaded.containers);
-        assert_eq!(restored.items, loaded.items);
+        assert_eq!(
+            restored.ground.items_for_test().clone(),
+            loaded.ground.items_for_test().clone()
+        );
         assert_eq!(restored.saved_players, loaded.saved_players);
         assert_eq!(std::fs::read(player_path).unwrap(), player_bytes);
         let chunk_path = path

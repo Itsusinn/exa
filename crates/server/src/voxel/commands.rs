@@ -133,9 +133,20 @@ impl VoxelWorld {
         let command = parse(text, p.character.body.position)?;
         if self.mode == GameMode::Survival {
             match command {
-                Command::Help => return Ok("生存模式指令 /spawn、/help。出生区 K 领食水与绷带，Tab 身体页包扎，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或采果。Z 原地短休或结束，移动和受击会打断。".into()),
-                Command::Spawn if p.character.hp > 0 && self.frontier.fleet.driven_by(id).is_some() => anyhow::bail!(driver::DISMOUNT),
-                Command::Spawn => { p.actions.rest = None; p.interrupt_dressing("传送打断包扎。"); },
+                Command::Help => {
+                    let claim = gameplay::describe(&self.gameplay.claim, self.registry);
+                    let forage = self.gameplay.forage_action(self.registry);
+                    return Ok(format!("生存模式指令 /spawn、/help。出生区 K 领取{claim}，Tab 身体页包扎，U 使用快捷栏，靠近水面或草地、树叶按 H 饮水或{forage}。Z 原地短休或结束，移动和受击会打断。"));
+                }
+                Command::Spawn
+                    if p.character.hp > 0 && self.frontier.fleet.driven_by(id).is_some() =>
+                {
+                    anyhow::bail!(driver::DISMOUNT)
+                }
+                Command::Spawn => {
+                    p.actions.rest = None;
+                    p.interrupt_dressing("传送打断包扎。");
+                }
                 _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),
             }
         } else if command == Command::Help {
@@ -152,7 +163,8 @@ impl VoxelWorld {
             Command::Help => unreachable!(),
             Command::IndustryKit => {
                 self.industry_kit(id)?;
-                Ok("已领取工业测试补给，含罐体、管泵阀、蒸馏塔、冷凝器、再沸器与回流三通。背包中选择设备移至快捷栏；右键建造，R 旋转，E 检查。".into())
+                let items = gameplay::describe(&self.gameplay.industry_kit, self.registry);
+                Ok(format!("已领取工业测试补给，含{items}。背包中选择设备移至快捷栏；右键建造，R 旋转，E 检查。"))
             }
             Command::IndustryFill(equipment, liters, temperature) => {
                 self.exchange_water(id, equipment, Some((liters, temperature)))?;

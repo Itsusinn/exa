@@ -66,35 +66,14 @@ impl VoxelWorld {
 
     pub(super) fn pickup_item(&mut self, id: u32, item_index: usize) {
         let p = self.players.get_mut(&id).unwrap();
-        /* Verify insertion and ground removal together before emitting the world event.
-         * Origin Rust: let Ok(revision) = next_revision(p.inventory.revision) else {
-         *     return;
-         * };
-         * let item = &self.items[item_index];
-         * if insert(
-         *     self.registry.stack_limit(&item.item_id),
-         *     &mut p.inventory.slots,
-         *     &InventoryEntry {
-         *         instance: item.instance,
-         *         item_id: item.item_id.clone(),
-         *         quantity: 1,
-         *     },
-         * ) == 0
-         * {
-         *     p.container_error = "Inventory full. The item remains on the ground.".into();
-         *     return;
-         * }
-         * p.inventory.revision = revision;
-         * p.container_error.clear();
-         * let item = self.items.remove(item_index);
-         */
-        let limit = self.registry.stack_limit(&self.items[item_index].item_id);
-        let item = match ownership::pickup(
-            &mut p.character.inventory,
-            &mut self.items,
-            item_index,
-            limit,
-        ) {
+        let Some(ground_item) = self.ground.get(item_index) else {
+            return;
+        };
+        let limit = self.registry.stack_limit(&ground_item.item_id);
+        let item = match self
+            .ground
+            .pickup(&mut p.character.inventory, item_index, limit)
+        {
             Err(_) => return,
             Ok(None) => {
                 p.actions.container_error = "物品栏已满，物品留在地面。".into();
@@ -102,7 +81,6 @@ impl VoxelWorld {
             }
             Ok(Some(item)) => item,
         };
-        self.ground_removed.push(item.id);
         p.actions.container_error.clear();
         self.note(format!(
             "Player {id} picked up {}.",
@@ -167,24 +145,28 @@ mod tests {
     #[test]
     fn ground_pickup_removes_only_the_accepted_instance_in_place() {
         let mut w = world();
-        let mut tool = w.items[0].clone();
+        let mut tool = w.ground.items_for_test_mut()[0].clone();
         tool.item_id = CROWBAR.into();
         tool.instance = Some(ItemInstance {
             uuid: [17; 16],
             durability: 3,
         });
         tool.id = 75;
-        let mut last = w.items[0].clone();
+        let mut last = w.ground.items_for_test_mut()[0].clone();
         last.id = 76;
-        w.items = vec![w.items[0].clone(), tool.clone(), last];
-        let items = w.items.clone();
+        let first = w.ground.items_for_test()[0].clone();
+        w.ground.replace_items(vec![first, tool.clone(), last]);
+        let items = w.ground.items_for_test_mut().clone();
         w.players.get_mut(&1).unwrap().character.inventory.revision = i64::MAX as u64;
         w.pickup_item(1, 1);
-        assert_eq!(w.items, items);
+        assert_eq!(w.ground.items_for_test().clone(), items);
         assert!(w.players[&1].character.inventory.is_empty());
         w.players.get_mut(&1).unwrap().character.inventory.revision -= 1;
         w.pickup_item(1, 1);
-        assert_eq!(w.items, [items[0].clone(), items[2].clone()]);
+        assert_eq!(
+            w.ground.items_for_test().clone(),
+            [items[0].clone(), items[2].clone()]
+        );
         let bag = &w.players[&1].character.inventory;
         assert_eq!(bag.revision, i64::MAX as u64);
         assert_eq!(
@@ -211,13 +193,13 @@ mod tests {
                 item_id: "exa:supplies".into(),
                 quantity: 64,
             }));
-        let items = w.items.clone();
+        let items = w.ground.items_for_test_mut().clone();
         w.pickup_item(1, 0);
-        assert_eq!(w.items, items);
+        assert_eq!(w.ground.items_for_test().clone(), items);
         assert_eq!(w.players[&1].character.inventory.revision, 0);
         w.players.get_mut(&1).unwrap().character.inventory.slots[35] = None;
         w.pickup_item(1, 0);
-        assert!(w.items.is_empty());
+        assert!(w.ground.items_for_test().is_empty());
         assert_eq!(
             w.players[&1].character.inventory.slots[35]
                 .as_ref()

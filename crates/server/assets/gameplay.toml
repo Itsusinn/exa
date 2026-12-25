@@ -1,0 +1,95 @@
+[birth]
+ground_item = "exa:field_supplies"
+claim_radius = 12.0
+
+[survival.claim]
+cooldown_seconds = 1800
+supplies = [
+  { item = "exa:ration", quantity = 1 },
+  { item = "exa:drinking_water", quantity = 1 },
+  { item = "exa:bandage", quantity = 2 },
+]
+
+[survival.forage]
+player_cooldown_seconds = 300
+region_cooldown_seconds = 600
+item = "exa:berries"
+quantity = 1
+
+[[survival.initial]]
+slot = 1
+item = "exa:ration"
+quantity = 2
+
+[[survival.initial]]
+slot = 2
+item = "exa:drinking_water"
+quantity = 2
+
+[[survival.initial]]
+slot = 8
+item = "exa:bandage"
+quantity = 2
+
+[[survival.successor]]
+slot = 1
+item = "exa:ration"
+quantity = 2
+
+[[survival.successor]]
+slot = 2
+item = "exa:drinking_water"
+quantity = 2
+
+[[survival.successor]]
+slot = 8
+item = "exa:bandage"
+quantity = 2
+
+[[industry_kit]]
+item = "exa:tank"
+quantity = 2
+
+[[industry_kit]]
+item = "exa:pipe"
+quantity = 16
+
+[[industry_kit]]
+item = "exa:pump"
+quantity = 2
+
+[[industry_kit]]
+item = "exa:valve"
+quantity = 4
+
+[[industry_kit]]
+item = "exa:vessel"
+quantity = 4
+
+[[industry_kit]]
+item = "exa:heat_exchanger"
+quantity = 1
+
+[[industry_kit]]
+item = "exa:pipe_rack"
+quantity = 8
+
+[[industry_kit]]
+item = "exa:column"
+quantity = 1
+
+[[industry_kit]]
+item = "exa:reflux_column"
+quantity = 1
+
+[[industry_kit]]
+item = "exa:condenser"
+quantity = 1
+
+[[industry_kit]]
+item = "exa:reboiler"
+quantity = 1
+
+[[industry_kit]]
+item = "exa:tee"
+quantity = 2

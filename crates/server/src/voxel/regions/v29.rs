@@ -178,7 +178,7 @@ fn v28_four_directories_rollback_and_unowned_fifth_file_survive_retirement() {
     w.register_profile(1, [8; 16], "Offline".into(), tx)
         .unwrap();
     w.unregister_player(1);
-    w.items[0].item_id = "legacy:exa:vehicle/frame".into();
+    w.ground.items_for_test_mut()[0].item_id = "legacy:exa:vehicle/frame".into();
     w.save(&path).unwrap();
     legacy_manifest(&path, 28);
     let bytes = fs::read(&path).unwrap();
@@ -199,8 +199,14 @@ fn v28_four_directories_rollback_and_unowned_fifth_file_survive_retirement() {
     assert_eq!(fs::read(&partial).unwrap(), bytes);
     assert!(!path.with_extension("v28.bak.chunks").exists());
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(loaded.items, w.items);
-    assert!(loaded.registry.get(&loaded.items[0].item_id).is_none());
+    assert_eq!(
+        loaded.ground.items_for_test().clone(),
+        w.ground.items_for_test().clone()
+    );
+    assert!(loaded
+        .registry
+        .get(&loaded.ground.items_for_test()[0].item_id)
+        .is_none());
     assert_eq!(
         loaded.frontier_snapshot().unwrap(),
         w.frontier_snapshot().unwrap()
@@ -230,7 +236,10 @@ fn v28_four_directories_rollback_and_unowned_fifth_file_survive_retirement() {
     let reverted = VoxelWorld::load(&rollback).unwrap();
     let upgraded = VoxelWorld::load(&path).unwrap();
     assert_eq!(reverted.saved_players, upgraded.saved_players);
-    assert_eq!(reverted.items, upgraded.items);
+    assert_eq!(
+        reverted.ground.items_for_test().clone(),
+        upgraded.ground.items_for_test().clone()
+    );
     assert_eq!(reverted.terrain, upgraded.terrain);
     assert_eq!(
         reverted.frontier_snapshot().unwrap(),
@@ -255,7 +264,7 @@ fn v28_vehicle_items_rejected_in_each_owner_before_any_backup() {
         match owner {
             0 => w.players.get_mut(&1).unwrap().character.inventory.slots[4] = Some(item),
             1 => w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![item],
-            2 => w.items[0].item_id = item.item_id,
+            2 => w.ground.items_for_test_mut()[0].item_id = item.item_id,
             _ => {
                 let p = w.players.get_mut(&1).unwrap();
                 p.character.inventory.slots[4] = Some(item);

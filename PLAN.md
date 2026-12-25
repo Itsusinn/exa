@@ -86,6 +86,14 @@ R6 在随身制作中加入[生存供电与双罐净水](README.md#生存供电�
 - **保存**　`DNG3D001` [世界 v29](crates/server/src/voxel/regions.rs) 清单记录模式、时钟及生存角色世代、死亡时间、遗物包、身体状态和采集计时，原子提交区块（v3）、玩家（v1）、实体（v2）、工业（v8）和[车辆与居民（v1）](crates/server/src/frontier_data.rs)归档。定时及断线保存合并到后台任务，退出前排空命令并等待写盘。世界 v1–28 完整校验并独立备份清单和所有已有归档目录，下次成功保存升级。v1–15 默认沙盒，v16 起保留模式和时钟，v17 起保留稳定物品 ID，v18 起保留工具实例。v16–18 生存角色按第一代迁移，v19 保留已有世代，旧档不补发食水。v20 保留全部食水、扣血余量与采集计时。v21 追加疲劳和回血记录，v22 在原生存清单尾部追加体温、秒内进度、活动和低温扣血余量，v23 再按 UUID 追加外伤、部位序号与失血余量，旧档不按 HP 推算伤势、不补发绷带。v24 追加当前死者的世代与死因，迁移时旧死因标为未知。记录必须与玩家 UUID 和世代匹配，缺失或越界时拒载。遗物包也参与跨归档工具 UUID 唯一性校验。v25 再追加小镇规划、结构资源标识及升级时的旧探索边界。v26 单独记录道路规则和升级前的探索边界。
 - **成长存档**　v27 在[生存清单](crates/server/src/voxel/survival.rs)死因表后按 UUID 记录世代、可选职业与三项经验。从 v26 及更早版本迁入的生存角色保留物资和已有世代，未选职业、零经验，不补装备。死亡保留本代记录，成功继任后重置。沙盒无成长记录。制作中的动作和反馈不入档。v27 升级至 v28 时沿用成长记录、小镇和道路规则，仅工业归档升版。v29 引入车辆与居民归档（`DNGFRT01`），原有成长、道路和工业版本保持不变。回退须恢复[整套旧备份](README.md#存档与备份)。选择职业、完成制作、饮食、领取、采果、包扎成功、死亡、拾取遗物和创建下一代会请求后台保存，写盘成功前异常退出仍有回滚可能。加载失败禁止覆盖原档。区域索引和冷段仍随探索增长。
 
+### 权威世界与补给规则
+
+**P2-1 子系统边界**　[VoxelWorld](crates/server/src/voxel/mod.rs) 协调固定步进、跨玩家交互、死亡与继任、存档和广播。[每步结算](crates/server/src/voxel/tick.rs)按原顺序调度玩家、NPC 和居民。[GroundStore 与 IndustryState](crates/server/src/voxel/subsystems.rs)分别管理地面物品和工业状态。拾取成功才记录移除，工业设备变更与对应的修订、编号或账目校验后共同提交。事务拒绝与成功路径可运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 voxel::subsystems::tests::` 复核。
+
+**P2-2 补给规则**　[gameplay.toml](crates/server/assets/gameplay.toml) 在编译时嵌入，修改后须重新构建并重启服务端，单人模式须重建桌面程序。新建和读档共用[一次性解析与校验](crates/server/src/voxel/gameplay.rs)，物品引用沿用[物品表](crates/catalog/items/README.md)的稳定 ID。初代和继任物资分别指定背包槽位与数量，槽位 0 留给唯一工具。出生区落地物、领取半径与补给、采集产出与个人和区域冷却、沙盒工业套件均由权威服执行。旧角色保留原背包，世界 v29 保存历史领取和采集时刻，剩余时间按当前规则计算，协议 37 不变。
+
+在仓库根目录运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::gameplay:: voxel::needs:: kit_capacity_and_obstructed_placement` 检查非法定义、替换规则后的发放和提示、冷却边界、容量不足、重开及继任。双客户端热控回归使用 `cargo +stable test --locked -p exa-client --test industry --jobs 2 industrial_thermal_controls_sync_and_emit_graphics_fixture -- --exact`。
+
 ### 工业与写实化路线
 
 - **工业 1–4B** 已支持设备建拆、两点铺管、参数化罐体、泵阀输送、有限正丁烷/正戊烷物性和双流换热。服务端每 200 ms 检查活跃组，按组校验拓扑、库存和能量后提交，稳定组休眠。

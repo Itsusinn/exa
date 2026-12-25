@@ -122,9 +122,9 @@ fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
         w.terrain.equipment[&1].utility,
         Some(UtilityInventory::Fuel(fuel))
     );
-    assert_eq!(w.industry_ledger.utility.fuel_loaded_mj, fuel);
+    assert_eq!(w.industry.ledger().utility.fuel_loaded_mj, fuel);
     assert_eq!(w.terrain.equipment[&1].revision, 1);
-    assert!(w.industry_ledger.valid_for(w.terrain.equipment.values()));
+    assert!(w.industry.ledger().valid_for(w.terrain.equipment.values()));
     w.tick += 6;
     no_commit(&mut w, |w| w.equipment_command(1, load(3)));
     assert_eq!(w.players[&1].actions.utility_reply.as_ref(), Some(&reply));

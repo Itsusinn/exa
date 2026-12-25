@@ -41,14 +41,14 @@ impl VoxelWorld {
         if player.connection.tx.is_closed() {
             return Err(Error::PlayerId);
         }
-        let total = self.items.len();
+        let total = self.ground.items().len();
         if total > MAX_ITEMS {
             return Err(Error::Total);
         }
         // Registration caps the world at 16 players. Each executes at most
         // one pickup per tick. Fail the projection rather than lose any ID.
-        if self.ground_removed.len() > MAX_REMOVED
-            || previous.is_some_and(|prev| prev.total != total + self.ground_removed.len())
+        if self.ground.removed().len() > MAX_REMOVED
+            || previous.is_some_and(|prev| prev.total != total + self.ground.removed().len())
         {
             return Err(Error::Removals);
         }
@@ -56,13 +56,13 @@ impl VoxelWorld {
         let mut inline = Vec::new();
         let mut staged = None;
         let update = if total <= INLINE_LIMIT {
-            inline = self.items.clone();
+            inline = self.ground.items().to_vec();
             GroundUpdate::Inline
         } else if let Some(prev) = previous {
             GroundUpdate::Delta {
                 base_tick: prev.tick,
                 before: prev.total,
-                removed: self.ground_removed.clone(),
+                removed: self.ground.removed().to_vec(),
             }
         } else {
             let state = GroundState {
@@ -99,7 +99,8 @@ impl VoxelWorld {
         let mut tools = HashSet::new();
         let mut offset = 0;
         while offset < state.total {
-            let page = GroundPage::from_slice(state.player_id, state.tick, &self.items, offset)?;
+            let page =
+                GroundPage::from_slice(state.player_id, state.tick, self.ground.items(), offset)?;
             page.validate_for(state, offset, self.registry)?;
             for row in page.rows() {
                 if !ids.insert(row.id) {

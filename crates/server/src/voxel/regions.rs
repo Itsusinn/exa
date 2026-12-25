@@ -373,12 +373,12 @@ impl VoxelWorld {
             seed: self.world_seed,
             terrain: self.terrain.clone(),
             containers: self.containers.clone(),
-            items: self.items.clone(),
+            items: self.ground.items().to_vec(),
             players,
             entities: self.captured_entities()?,
-            industry_revision: self.industry_revision,
-            next_equipment_id: self.next_equipment_id,
-            ledger: self.industry_ledger.clone(),
+            industry_revision: self.industry.revision(),
+            next_equipment_id: self.industry.next_equipment_id(),
+            ledger: self.industry.ledger(),
             checkpoints: self.checkpoints.clone(),
             sequence: self.checkpoints.next.fetch_add(1, Ordering::Relaxed) + 1,
         })
@@ -803,7 +803,7 @@ mod tests {
         let path = dir.path().join("world.bin");
         let mut world = VoxelWorld::fixture(87);
         world.tick = 1234;
-        world.items[0].item_id = "Field supplies".into();
+        world.ground.items_for_test_mut()[0].item_id = "Field supplies".into();
         world.save(&path).unwrap();
         let bytes = fs::read(&path).unwrap();
         let saved: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -976,7 +976,7 @@ mod tests {
                 quantity: 999,
             })
             .collect();
-        w.items[0].item_id = "Field supplies".into();
+        w.ground.items_for_test_mut()[0].item_id = "Field supplies".into();
         w.save(&path).unwrap();
         let old: Save = rmp_serde::from_slice(&fs::read(&path).unwrap()[8..]).unwrap();
         v7_fixture(&path, &old);
@@ -990,7 +990,7 @@ mod tests {
         let mut reloaded = VoxelWorld::load(&path).unwrap();
         assert_eq!(reloaded.mode, w.mode);
         assert_eq!(reloaded.clock, w.clock);
-        assert_eq!(reloaded.items[0].item_id, FIELD_SUPPLIES);
+        assert_eq!(reloaded.ground.items()[0].item_id, FIELD_SUPPLIES);
         assert_eq!(reloaded.containers, upgraded.containers);
         let items = &reloaded.containers[&chest].items;
         assert_eq!(items[0].item_id, "exa:stone");
@@ -1024,7 +1024,7 @@ mod tests {
         };
         w.players.get_mut(&1).unwrap().character.inventory.slots[0] = Some(unknown.clone());
         w.containers.get_mut(&[26, 7, 30]).unwrap().items = vec![unknown.clone()];
-        w.items[0].item_id = unknown.item_id.clone();
+        w.ground.items_for_test_mut()[0].item_id = unknown.item_id.clone();
         w.save(&path).unwrap();
         let mut bytes = fs::read(&path).unwrap();
         let mut legacy: Save = rmp_serde::from_slice(&bytes[8..]).unwrap();
@@ -1039,7 +1039,7 @@ mod tests {
         migrated.save(&path).unwrap();
         assert_eq!(fs::read(path.with_extension("v24.bak")).unwrap(), bytes);
         let restored = VoxelWorld::load(&path).unwrap();
-        assert_eq!(restored.items[0].item_id, unknown.item_id);
+        assert_eq!(restored.ground.items()[0].item_id, unknown.item_id);
         assert_eq!(
             restored.saved_players[&[8; 16]].inventory[0].count,
             ITEM_STACK_LIMIT
@@ -1129,9 +1129,9 @@ mod tests {
         }
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(w.terrain, restored.terrain);
-        assert_eq!(w.items, restored.items);
+        assert_eq!(w.ground.items(), restored.ground.items());
         assert_eq!(w.containers, restored.containers);
-        assert_eq!(w.industry_ledger, restored.industry_ledger);
+        assert_eq!(w.industry.ledger(), restored.industry.ledger());
     }
 
     #[test]
@@ -1164,7 +1164,7 @@ mod tests {
         let next_west = region_path(&path, &third, [-1, 0]);
         assert_ne!(next_west, west);
         assert_eq!(east, region_path(&path, &third, [0, 0]));
-        world.items.clear();
+        world.ground.items_for_test_mut().clear();
         world.save(&path).unwrap();
         let fourth = generation(&path);
         assert!(!east.exists());
@@ -1181,7 +1181,7 @@ mod tests {
         let restored = VoxelWorld::load(&path).unwrap();
         assert_eq!(restored.terrain, world.terrain);
         assert_eq!(restored.containers, world.containers);
-        assert!(restored.items.is_empty());
+        assert!(restored.ground.items().is_empty());
     }
 
     #[test]
@@ -1202,7 +1202,7 @@ mod tests {
             before
         );
         let delayed = world.checkpoint_snapshot().unwrap().unwrap();
-        world.items.clear();
+        world.ground.items_for_test_mut().clear();
         world.save(&path).unwrap();
         let bytes = fs::read(&path).unwrap();
         /* Exercise equality under the real commit lock.
@@ -1224,7 +1224,7 @@ mod tests {
             "stale checkpoint"
         );
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        assert!(VoxelWorld::load(&path).unwrap().items.is_empty());
+        assert!(VoxelWorld::load(&path).unwrap().ground.items().is_empty());
 
         let region = region_path(&path, &generation(&path), [0, 0]);
         fs::write(&region, b"broken").unwrap();

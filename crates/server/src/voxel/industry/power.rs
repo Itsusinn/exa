@@ -52,7 +52,8 @@ fn diagnostic(error: PowerError) -> &'static str {
 /// fluid/heat/work already staged. Apply the utility delta here exactly once.
 /// False or Err leaves both facts and allowance unchanged.
 pub(in crate::voxel) fn publish(
-    world: &mut VoxelWorld,
+    records: &mut std::collections::BTreeMap<u64, Equipment>,
+    industry: &mut super::super::subsystems::IndustryState,
     budget: &mut PowerBudget,
     demands: &[Demand],
     mut devices: Vec<Equipment>,
@@ -60,8 +61,7 @@ pub(in crate::voxel) fn publish(
     delta: UtilityLedger,
 ) -> Result<bool, String> {
     let candidate = budget.plan(demands).map_err(diagnostic)?;
-    let records = &world.terrain.equipment;
-    if ledger.utility != world.industry_ledger.utility
+    if ledger.utility != industry.ledger_ref().utility
         || devices.iter().any(|d| {
             records
                 .get(&d.id)
@@ -102,13 +102,7 @@ pub(in crate::voxel) fn publish(
         return Err("供电账目与库存不符。".into());
     }
     let ids: Vec<_> = devices.iter().map(|d| d.id).collect();
-    let published = industrial_commit::publish(
-        &mut world.terrain.equipment,
-        &ids,
-        &mut world.industry_revision,
-        &mut world.industry_ledger,
-        Ok((devices, ledger)),
-    );
+    let published = industry.publish(records, &ids, Ok((devices, ledger)));
     if published {
         candidate.commit();
     }

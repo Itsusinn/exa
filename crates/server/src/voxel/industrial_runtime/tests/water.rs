@@ -22,8 +22,8 @@ fn add(w: &mut VoxelWorld, id: u64, kind: EquipmentKind, x: i32, z: i32) {
     d.enabled = matches!(kind, Pump | Generator | WaterIntake | WaterPurifier);
     assert!(d.valid() && !w.terrain.equipment.conflicts(&d));
     assert!(w.terrain.equipment.insert(id, d).is_none());
-    w.next_equipment_id = w.next_equipment_id.max(id + 1);
-    w.industry_revision += 1;
+    *w.industry.next_equipment_id_for_test_mut() = w.industry.next_equipment_id().max(id + 1);
+    *w.industry.revision_for_test_mut() += 1;
 }
 
 fn fuel(w: &mut VoxelWorld, mj: u64) {
@@ -32,8 +32,8 @@ fn fuel(w: &mut VoxelWorld, mj: u64) {
         panic!()
     };
     generator.utility = Some(Fuel(old + mj));
-    w.industry_ledger.utility.fuel_loaded_mj += mj;
-    w.industry_revision += 1;
+    w.industry.ledger_for_test_mut().utility.fuel_loaded_mj += mj;
+    *w.industry.revision_for_test_mut() += 1;
 }
 
 // Both layouts share a real horizontal cable run. A bank at x=26 supplies
@@ -68,18 +68,18 @@ fn plant(remote: bool, mj: u64) -> (VoxelWorld, mpsc::Receiver<ServerMessage>, R
 }
 
 fn enable(w: &mut VoxelWorld, id: u64, on: bool) {
-    w.industry_revision += 1;
+    *w.industry.revision_for_test_mut() += 1;
     let d = w.terrain.equipment.get_mut(&id).unwrap();
     d.enabled = on;
     d.reading = None;
-    d.revision = w.industry_revision;
+    d.revision = w.industry.revision();
 }
 
 fn seed(w: &mut VoxelWorld, id: u64, liters: f64) {
     let tank = w.terrain.equipment.get_mut(&id).unwrap();
     let dose = process::fill_water_up_to(tank, liters, 293.15).unwrap();
-    w.industry_ledger.injected_moles += dose.moles;
-    w.industry_ledger.injected_energy_j += dose.energy_j;
+    w.industry.ledger_for_test_mut().injected_moles += dose.moles;
+    w.industry.ledger_for_test_mut().injected_energy_j += dose.energy_j;
 }
 
 fn liters(w: &VoxelWorld, id: u64) -> f64 {
@@ -94,10 +94,10 @@ fn status(w: &VoxelWorld, id: u64) -> &str {
 
 fn unchanged(w: &mut VoxelWorld, rt: &mut Runtime, id: u64, reason: &str) {
     let facts = w.terrain.equipment.clone();
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     rt.advance_online(w, vec![]);
     assert!(status(w, id).contains(reason), "{}", status(w, id));
-    assert_eq!(w.industry_ledger, ledger);
+    assert_eq!(w.industry.ledger(), ledger);
     for (&id, d) in &w.terrain.equipment {
         let mut expected = facts[&id].clone();
         if d.kind.is_utility() && d.enabled {
@@ -108,7 +108,7 @@ fn unchanged(w: &mut VoxelWorld, rt: &mut Runtime, id: u64, reason: &str) {
 }
 
 fn audit(w: &VoxelWorld) -> (f64, f64) {
-    let ledger = &w.industry_ledger;
+    let ledger = &w.industry.ledger();
     assert!(ledger.valid_for(w.terrain.equipment.values()));
     let mut n = 0.;
     let mut e = 0.;
@@ -135,13 +135,13 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
     let mut paid = 0;
     let mut steps = 0;
     let mut pumped = 0;
-    while w.industry_ledger.utility.produced < u64::from(PURIFIER_CAPACITY) {
+    while w.industry.ledger().utility.produced < u64::from(PURIFIER_CAPACITY) {
         steps += 1;
         assert!(steps <= 220);
         let before = [1, 5].map(|id| liters(&w, id));
-        let old = w.industry_ledger.utility;
+        let old = w.industry.ledger().utility;
         let inputs = rt.advance_online(&mut w, pending);
-        let ledger = &w.industry_ledger;
+        let ledger = &w.industry.ledger();
         let now = ledger.utility;
         let (dn, de) = audit(&w);
         peak_n = peak_n.max(dn);
@@ -201,13 +201,13 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
     println!(
         "steps={steps} pumped={pumped} liters={:?} peak={peak_n:e} mol {peak_e:e} J ledger={:?}",
         [1, 5].map(|id| liters(&w, id)),
-        w.industry_ledger
+        w.industry.ledger()
     );
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     w.unregister_player(1);
     assert!(rt.advance_online(&mut w, pending).is_empty());
     assert!(rt.advance_online(&mut w, vec![]).is_empty());
-    assert_eq!(ledger, w.industry_ledger);
+    assert_eq!(ledger, w.industry.ledger());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r6-c2c-validation");
     std::fs::create_dir_all(&root).unwrap();
     let dir = tempfile::tempdir_in(root).unwrap();
@@ -215,7 +215,7 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
     w.save(&path).unwrap();
     let mut loaded = VoxelWorld::load(&path).unwrap();
     assert_eq!(loaded.mode, GameMode::Survival);
-    assert_eq!(ledger, loaded.industry_ledger);
+    assert_eq!(ledger, loaded.industry.ledger());
     for (&id, d) in &w.terrain.equipment {
         let mut expected = d.clone();
         expected.reading = None;
@@ -225,11 +225,11 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
     let mut rt = Runtime::default();
     let next = rt.advance_online(&mut loaded, vec![]);
     assert_eq!(
-        loaded.industry_ledger.utility.intake_mj,
+        loaded.industry.ledger().utility.intake_mj,
         ledger.utility.intake_mj + 200_000
     );
     assert_eq!(
-        loaded.industry_ledger.utility.pump_mj,
+        loaded.industry.ledger().utility.pump_mj,
         ledger.utility.pump_mj
     );
     assert!(
@@ -237,11 +237,11 @@ fn empty_tanks_to_full_stock_via_side_nozzle_pump_valve_and_pipe_then_reopen() {
         "Missing full stock status after reload"
     );
     rt.advance_online(&mut loaded, vec![solve_loop(next)]);
-    assert!(loaded.industry_ledger.utility.pump_mj > ledger.utility.pump_mj);
-    assert_eq!(loaded.industry_ledger.utility.produced, 64);
-    assert_eq!(loaded.industry_ledger.drained_moles, ledger.drained_moles);
+    assert!(loaded.industry.ledger().utility.pump_mj > ledger.utility.pump_mj);
+    assert_eq!(loaded.industry.ledger().utility.produced, 64);
+    assert_eq!(loaded.industry.ledger().drained_moles, ledger.drained_moles);
     assert_eq!(
-        loaded.industry_ledger.drained_energy_j,
+        loaded.industry.ledger().drained_energy_j,
         ledger.drained_energy_j
     );
     audit(&loaded);
@@ -261,7 +261,7 @@ fn pump_then_intake_then_purifiers_share_one_step_limit_and_retry() {
         enable(&mut w, id, true);
     }
     let work = rt.advance_online(&mut w, vec![out]);
-    let u = w.industry_ledger.utility;
+    let u = w.industry.ledger().utility;
     assert!((1..=200_000).contains(&u.pump_mj));
     assert_eq!(
         (u.intake_mj, u.purifier_mj, u.produced),
@@ -280,7 +280,7 @@ fn pump_then_intake_then_purifiers_share_one_step_limit_and_retry() {
     audit(&w);
     enable(&mut w, INTAKE, false);
     rt.advance_online(&mut w, vec![solve_loop(work)]);
-    let next = w.industry_ledger.utility;
+    let next = w.industry.ledger().utility;
     assert!(next.pump_mj > u.pump_mj);
     assert_eq!((next.intake_mj, next.produced), (200_000, 3));
     assert_eq!(w.terrain.equipment[&9].utility, Some(DrinkingWater(1)));
@@ -296,9 +296,9 @@ fn exact_budget_and_one_mj_short_retry_on_an_idle_group_with_shared_tank() {
     assert!(rt
         .advance_online(&mut w, next.into_iter().map(Input::solve).collect())
         .is_empty());
-    let revision = w.industry_revision;
+    let revision = w.industry.revision();
     unchanged(&mut w, &mut rt, INTAKE, "供电不足");
-    assert_eq!(w.industry_revision, revision);
+    assert_eq!(w.industry.revision(), revision);
     assert_eq!(liters(&w, 1), 0.);
     fuel(&mut w, 300_000);
     let work = rt.advance_online(&mut w, vec![]);
@@ -344,7 +344,7 @@ fn earlier_purifier_cannot_use_a_later_fill_or_block_a_cheaper_intake_on_failure
     );
     assert_eq!(liters(&w, 1), 20.);
     assert_eq!(w.terrain.equipment[&GEN].utility, Some(Fuel(0)));
-    assert_eq!(w.industry_ledger.utility.produced, 0);
+    assert_eq!(w.industry.ledger().utility.produced, 0);
     fuel(&mut w, 300_000);
     rt.advance_online(&mut w, work.into_iter().map(Input::solve).collect());
     assert_eq!(w.terrain.equipment[&2].utility, Some(DrinkingWater(1)));
@@ -365,7 +365,7 @@ fn same_tank_live_stock_and_exact_step_cap_include_all_successful_loads() {
     }
     rt.advance_online(&mut w, vec![]);
     assert_eq!(w.terrain.equipment[&GEN].utility, Some(Fuel(800_000)));
-    assert_eq!(w.industry_ledger.utility.produced, 2);
+    assert_eq!(w.industry.ledger().utility.produced, 2);
     assert!((liters(&w, 1) - 9.).abs() < 1e-12);
     let r = w.terrain.equipment[&1].reading.as_ref().unwrap();
     assert!((r.flow_m3_s - 0.045).abs() < 1e-12);
@@ -388,7 +388,7 @@ fn first_purifier_wins_last_full_dose_and_short_remainder_stays_in_tank() {
         );
         assert_eq!(w.terrain.equipment[&9].utility, Some(DrinkingWater(0)));
         assert_eq!(
-            w.industry_ledger.utility.purifier_mj,
+            w.industry.ledger().utility.purifier_mj,
             300_000 * u64::from(produced)
         );
         assert!((liters(&w, 1) - (liters_in - 0.5 * f64::from(produced))).abs() < 1e-12);
@@ -403,15 +403,15 @@ fn near_full_tank_bills_accepted_fraction_only_and_full_tank_costs_nothing() {
     enable(&mut w, PURIFIER, false);
     seed(&mut w, 1, process::TANK_CAPACITY_M3 * 1000. - 1.23456);
     rt.advance_online(&mut w, vec![]);
-    assert_eq!(w.industry_ledger.utility.intake_mj, 24_692);
+    assert_eq!(w.industry.ledger().utility.intake_mj, 24_692);
     assert_eq!(w.terrain.equipment[&GEN].utility, Some(Fuel(175_308)));
     let r = w.terrain.equipment[&1].reading.as_ref().unwrap();
     assert!((r.capacity_m3 - r.volume_m3).abs() < 1e-12);
     assert!((r.flow_m3_s - 0.00123456 / STEP_SECONDS).abs() < 1e-12);
     unchanged(&mut w, &mut rt, INTAKE, "已满");
-    let revision = w.industry_revision;
+    let revision = w.industry.revision();
     unchanged(&mut w, &mut rt, INTAKE, "已满");
-    assert_eq!(revision, w.industry_revision);
+    assert_eq!(revision, w.industry.revision());
     audit(&w);
 }
 
@@ -457,25 +457,25 @@ fn invalid_material_stock_or_ledger_and_failed_publication_preserve_facts() {
     unchanged(&mut w, &mut rt, INTAKE, "物料未知");
     unchanged(&mut w, &mut rt, PURIFIER, "物料未知");
     w.terrain.equipment.get_mut(&1).unwrap().contents[0].material = process::WATER_MATERIAL.into();
-    let saved = w.industry_ledger.clone();
-    w.industry_ledger.injected_moles = 1e24;
-    w.industry_ledger.drained_energy_j = 1e24;
+    let saved = w.industry.ledger();
+    w.industry.ledger_for_test_mut().injected_moles = 1e24;
+    w.industry.ledger_for_test_mut().drained_energy_j = 1e24;
     unchanged(&mut w, &mut rt, INTAKE, "账目超出");
     unchanged(&mut w, &mut rt, PURIFIER, "账目超出");
-    w.industry_ledger = saved.clone();
-    w.industry_ledger.utility.fuel_loaded_mj += 1;
+    *w.industry.ledger_for_test_mut() = saved.clone();
+    w.industry.ledger_for_test_mut().utility.fuel_loaded_mj += 1;
     unchanged(&mut w, &mut rt, PURIFIER, "账目与库存不符");
-    w.industry_ledger = saved;
+    *w.industry.ledger_for_test_mut() = saved;
     enable(&mut w, INTAKE, false);
     w.terrain.equipment.get_mut(&PURIFIER).unwrap().utility = Some(DrinkingWater(65));
     unchanged(&mut w, &mut rt, PURIFIER, "无效");
     w.terrain.equipment.get_mut(&PURIFIER).unwrap().utility = Some(DrinkingWater(0));
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     let facts = w.terrain.equipment.clone();
-    w.industry_revision = i64::MAX as u64;
+    *w.industry.revision_for_test_mut() = i64::MAX as u64;
     rt.advance_online(&mut w, vec![]);
     assert_eq!(w.terrain.equipment, facts);
-    assert_eq!(w.industry_ledger, ledger);
+    assert_eq!(w.industry.ledger(), ledger);
 }
 
 #[test]
@@ -493,10 +493,10 @@ fn invalid_grid_has_no_free_fallback_and_stopped_devices_preserve_diagnostics() 
         "Group did not enter the preserved pause state"
     );
     let facts = w.terrain.equipment.clone();
-    let ledger = w.industry_ledger.clone();
+    let ledger = w.industry.ledger();
     rt.advance_online(&mut w, vec![]);
     assert_eq!(w.terrain.equipment, facts);
-    assert_eq!(w.industry_ledger, ledger);
+    assert_eq!(w.industry.ledger(), ledger);
 }
 
 #[test]
@@ -508,12 +508,12 @@ fn fast_relogin_drops_pending_pump_and_runs_one_water_step_without_catchup() {
     w.unregister_player(1);
     let _rx = login(&mut w);
     let work = rt.advance_online(&mut w, vec![pending]);
-    assert_eq!(w.industry_ledger.utility.pump_mj, 0);
-    assert_eq!(w.industry_ledger.utility.intake_mj, 400_000);
+    assert_eq!(w.industry.ledger().utility.pump_mj, 0);
+    assert_eq!(w.industry.ledger().utility.intake_mj, 400_000);
     assert_eq!(liters(&w, 5), 0.);
     rt.advance_online(&mut w, vec![solve_loop(work)]);
-    assert!(w.industry_ledger.utility.pump_mj > 0);
-    assert_eq!(w.industry_ledger.utility.produced, 1);
+    assert!(w.industry.ledger().utility.pump_mj > 0);
+    assert_eq!(w.industry.ledger().utility.produced, 1);
     audit(&w);
 }
 
@@ -528,5 +528,5 @@ fn sandbox_still_pumps_without_billing_and_ignores_enabled_water_machines() {
     commit_pumped_step(&mut rt, &mut w, out);
     assert!(w.terrain.equipment[&INTAKE].reading.is_none());
     assert!(w.terrain.equipment[&PURIFIER].reading.is_none());
-    assert_eq!(w.industry_ledger.utility, Default::default());
+    assert_eq!(w.industry.ledger().utility, Default::default());
 }

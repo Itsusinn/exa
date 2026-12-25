@@ -56,11 +56,14 @@ fn stage(dir: &Path, count: usize) -> Result<()> {
         p.character.yaw = 0.;
         ensure!(p.character.inventory.slots[8] == Some(stack("exa:bandage", 2)));
     }
-    w.items = (0..count).map(|i| row(i, count)).collect();
+    w.ground
+        .replace_items((0..count).map(|i| row(i, count)).collect());
     let file = dir.join("world.bin");
     w.save(&file)?;
     let copy = VoxelWorld::load(&file)?;
-    ensure!(copy.items == w.items && copy.saved_players.len() == 2);
+    ensure!(
+        copy.ground.items_for_test() == w.ground.items_for_test() && copy.saved_players.len() == 2
+    );
     fs::File::create_new(dir.join("count"))?.write_all(count.to_string().as_bytes())?;
     Ok(())
 }
@@ -72,15 +75,16 @@ fn edge_snapshot_keeps_ids_and_names() -> Result<()> {
     stage(&dir, 1026)?;
     ensure!(stage(&dir, 1026).is_err());
     let w = VoxelWorld::load(&dir.join("world.bin"))?;
-    ensure!(w.items[0].id == 1 && w.items[1025].id == u32::MAX);
+    ensure!(w.ground.items_for_test()[0].id == 1 && w.ground.items_for_test()[1025].id == u32::MAX);
     ensure!(
-        w.items
+        w.ground
+            .items_for_test()
             .iter()
             .filter(|i| i.item_id == "exa:bandage")
             .count()
             == 1
     );
-    ensure!(w.items[3].item_id != w.items[4].item_id);
+    ensure!(w.ground.items_for_test()[3].item_id != w.ground.items_for_test()[4].item_id);
     Ok(())
 }
 
@@ -116,8 +120,8 @@ fn stopped_drops() -> Result<()> {
     };
     let w = VoxelWorld::load(&dir.join("world.bin"))?;
     ensure!(w.saved_players.len() == 2 && w.mode == GameMode::Survival);
-    ensure!(w.items.len() == count - taken);
-    for (index, drop) in w.items.iter().enumerate() {
+    ensure!(w.ground.items_for_test().len() == count - taken);
+    for (index, drop) in w.ground.items_for_test().iter().enumerate() {
         ensure!(
             *drop == row(index + taken, count),
             "Saved item mismatch at row {index}"
@@ -144,7 +148,7 @@ fn stopped_drops() -> Result<()> {
     }
     eprintln!(
         "Restored all {} ground rows and both inventories after {taken} pickups",
-        w.items.len()
+        w.ground.items_for_test().len()
     );
     Ok(())
 }
