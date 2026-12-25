@@ -5,13 +5,7 @@ const VISITOR: [f32; 3] = [8.5, 7., 11.5];
 const DRIVER: [f32; 3] = [14.75, 7., 16.5];
 
 fn prepare(dir: &Path) -> Result<()> {
-    fs::create_dir(dir)?;
-    let ids = [Uuid::new_v4(), Uuid::new_v4()];
-    for (file, id) in ["trader.uuid", "builder.uuid"].into_iter().zip(ids) {
-        write!(fs::File::create_new(dir.join(file))?, "{id}")?;
-    }
-    let (mut w, _a) = room_for(1, *ids[0].as_bytes());
-    let _b = join(&mut w, 2, *ids[1].as_bytes());
+    let (mut w, _peers) = create_pair(dir, 1, ["trader.uuid", "builder.uuid"])?;
     let a = w.players.get_mut(&1).unwrap();
     a.character.body.position = VISITOR;
     a.character.yaw = 0.;
@@ -50,9 +44,7 @@ fn relief_has_no_private_claim_or_trade_supplies() -> Result<()> {
 #[test]
 #[ignore = "Requires a new EXA_RELIEF_RUN and two native participants"]
 fn prepare_relief() -> Result<()> {
-    let value = std::env::var("EXA_RELIEF_RUN")?;
-    let id = value.parse::<i64>()?;
-    ensure!(id > 0 && value == id.to_string());
+    let id = run_number("EXA_RELIEF_RUN")?;
     prepare(&target()?.join(format!("m9h-world-{id}")))?;
     eprintln!("Prepared relief {id}: one patrol, one posted request and a parked car");
     Ok(())

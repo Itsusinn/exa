@@ -184,27 +184,9 @@ fn sleeping_home_across_negative_seam_uses_current_patrol_feet() {
 
     let (mut w, _rx) = world();
     let column = [-3, -15];
-    let [x, z] = column.map(|n| n * CHUNK_EDGE);
-    let mut staged = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-        assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
-    }
-    for i in x..x + CHUNK_EDGE {
-        for j in z..z + CHUNK_EDGE {
-            staged.set([i, 31, j], PLANK);
-            staged.set([i, 36, j], BASALT);
-        }
-    }
-    let position = [x + 8, 32, z + 11];
-    staged.set(
-        position,
-        FurnitureKind::MedicalCabinet.block(FurnitureFacing::PosZ),
-    );
-    let anchor = ContainerSnapshot {
-        position,
-        revision: 0,
-        items: vec![],
-    };
+    let (staged, anchor) =
+        crate::voxel::test_fixture::residents::room_at(column, FurnitureKind::MedicalCabinet, 11);
+    let position = anchor.position;
     let plan = FirstExploration {
         mode: w.mode,
         seed: w.world_seed,

@@ -3,7 +3,6 @@ use survivors::{
     actor_bounds,
     patrol::{Facts, Local},
     roster::{External, Roster},
-    FirstExploration,
 };
 
 const ANCHOR: [i32; 3] = [-24, 32, -152];
@@ -19,39 +18,9 @@ fn external() -> External<'static> {
 
 fn room() -> (VoxelWorld, Facts) {
     let mut w = world(GameMode::Survival);
-    let mut staged = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(16) {
-        assert!(staged.apply_chunk([-32, y, -160], &[AIR; 4096]));
-    }
-    for x in -32..-16 {
-        for z in -160..-144 {
-            staged.set([x, 31, z], PLANK);
-            staged.set([x, 36, z], BASALT);
-        }
-    }
-    staged.set(ANCHOR, FurnitureKind::Toolbox.block(FurnitureFacing::PosZ));
-    let anchor = ContainerSnapshot {
-        position: ANCHOR,
-        revision: 0,
-        items: vec![],
-    };
-    let plan = FirstExploration {
-        mode: w.mode,
-        seed: w.world_seed,
-        column: [-2, -10],
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
-        spawn: w.spawn_sites.first().copied(),
-        zombie: None,
-    };
-    let key = plan.candidates()[0].identity();
-    let roster = w.frontier.roster.as_mut().unwrap();
-    roster.create(&plan, key, w.clock, external()).unwrap();
-    let facts = roster.patrol(key.network_id).unwrap().facts();
-    w.terrain.blocks.extend(staged.blocks);
+    let facts =
+        crate::voxel::test_fixture::residents::publish(&mut w, [-2, -10], FurnitureKind::Toolbox);
     w.terrain.set([facts.end[0], 31, facts.end[2]], PINE_WOOD);
-    w.containers.insert(ANCHOR, anchor);
     w.towns = terrain::towns::Towns::new(w.world_seed, w.terrain.columns()).unwrap();
     (w, facts)
 }

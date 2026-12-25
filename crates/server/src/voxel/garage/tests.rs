@@ -381,26 +381,12 @@ fn local_roster_resident_alone_blocks_the_same_frame_placement() {
         let (mut w, _a) = world();
         let column = [-3, -15];
         let [x, z] = column.map(|n| n * CHUNK_EDGE);
-        let mut staged = Grid::unknown();
-        for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-            assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
-        }
-        for i in x..x + CHUNK_EDGE {
-            for j in z..z + CHUNK_EDGE {
-                staged.set([i, 31, j], PLANK);
-                staged.set([i, 36, j], BASALT);
-            }
-        }
-        let position = [x + 8, 32, z + 11];
-        staged.set(
-            position,
-            FurnitureKind::MedicalCabinet.block(FurnitureFacing::PosZ),
+        let (staged, anchor) = crate::voxel::test_fixture::residents::room_at(
+            column,
+            FurnitureKind::MedicalCabinet,
+            11,
         );
-        let anchor = ContainerSnapshot {
-            position,
-            revision: 0,
-            items: vec![],
-        };
+        let position = anchor.position;
         let plan = FirstExploration {
             mode: w.mode,
             seed: w.world_seed,

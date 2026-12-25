@@ -117,6 +117,21 @@ fn room_for(count: i32, uuid: [u8; 16]) -> (VoxelWorld, Peer) {
 }
 
 // D1c1 fixture only. These worlds have no zombies and at most one local car.
+fn players(w: &VoxelWorld, active_only: bool) -> Vec<Actor3d> {
+    w.players
+        .iter()
+        .filter(|(_, p)| !active_only || p.life_phase() != LifePhase::AwaitingSuccessor)
+        .map(|(&id, p)| Actor3d {
+            id,
+            kind: 0,
+            position: p.character.body.position,
+            yaw: p.character.yaw,
+            hp: p.character.hp,
+            max_hp: 100,
+        })
+        .collect()
+}
+
 fn scene(w: &VoxelWorld, id: u32) -> PublicScene {
     let position = w.players[&id].character.body.position;
     let [x, z] = column_at(position);
@@ -162,21 +177,22 @@ fn scene(w: &VoxelWorld, id: u32) -> PublicScene {
         })
         .into_iter()
         .collect();
-    let actors: Vec<_> = w
-        .players
-        .iter()
-        .map(|(&id, p)| Actor3d {
-            id,
-            kind: 0,
-            position: p.character.body.position,
-            yaw: p.character.yaw,
-            hp: p.character.hp,
-            max_hp: 100,
-        })
-        .collect();
+    let actors = players(w, false);
     let scene = PublicScene::new(vehicles, residents).unwrap();
     scene.validate_for(position, &actors).unwrap();
     scene
+}
+
+fn validate(w: &VoxelWorld, id: u32, public: &PublicScene, decoded: &PrivateSnapshot) {
+    decoded
+        .validate_for(
+            id,
+            w.players[&id].character.life.generation,
+            w.clock.elapsed_ticks(),
+            public,
+            w.registry,
+        )
+        .unwrap();
 }
 
 fn read(w: &mut VoxelWorld, id: u32) -> PrivateSnapshot {
@@ -185,15 +201,7 @@ fn read(w: &mut VoxelWorld, id: u32) -> PrivateSnapshot {
     let bytes = rmp_serde::to_vec(&frame).unwrap();
     let decoded: PrivateSnapshot = rmp_serde::from_slice(&bytes).unwrap();
     assert_eq!(frame, decoded);
-    decoded
-        .validate_for(
-            id,
-            w.players[&id].character.life.generation,
-            w.clock.elapsed_ticks(),
-            &public,
-            w.registry,
-        )
-        .unwrap();
+    validate(w, id, &public, &decoded);
     frame
 }
 

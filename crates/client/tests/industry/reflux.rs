@@ -66,66 +66,8 @@ fn stopped() {
 #[path = "../../../server/tests/support/reflux_fixture.rs"]
 mod reflux_fixture;
 fn seed_world(path: &std::path::Path) -> VoxelWorld {
-    let mut world = VoxelWorld::new(12345).unwrap();
-    for x in (-32..64).step_by(16) {
-        for z in (-32..64).step_by(16) {
-            for y in (0..WORLD_HEIGHT).step_by(16) {
-                if !world.terrain.blocks.contains_key(&[x, y, z]) {
-                    assert!(world.terrain.apply_chunk([x, y, z], &vec![AIR; 4096]));
-                }
-            }
-        }
-    }
-    for x in -32..64 {
-        for z in -32..64 {
-            world.terrain.set([x, 80, z], STONE);
-            for y in 81..110 {
-                world.terrain.set([x, y, z], AIR);
-            }
-        }
-    }
     let devices = reflux_fixture::fixture([0, 81, 16]);
-    // Support raised vessels without filling any occupied pipe or equipment cells.
-    let occupied: std::collections::BTreeSet<_> = devices
-        .values()
-        .flat_map(exa_simulation::equipment::occupied_cells)
-        .collect();
-    for device in devices
-        .values()
-        .filter(|d| matches!(d.kind, EquipmentKind::Vessel | EquipmentKind::Condenser))
-    {
-        for x in device.origin[0]..device.origin[0] + device.size()[0] {
-            for z in device.origin[2]..device.origin[2] + device.size()[2] {
-                let p = [x, device.origin[1] - 1, z];
-                if !occupied.contains(&p) {
-                    world.terrain.set(p, STONE);
-                }
-            }
-        }
-    }
-    world.save(path).unwrap();
-    // Seed only this fresh, isolated test archive through its public validated format.
-    let archive_path = std::fs::read_dir(path.with_extension("industry"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let old = exa_server::industry_data::read(&archive_path).unwrap();
-    world.terrain.equipment.replace(devices);
-    let archive = exa_server::industry_data::IndustryArchive::capture(
-        &world.terrain,
-        old.seed,
-        old.last_update,
-        old.generation,
-        1,
-        1000,
-        old.ledger,
-    )
-    .unwrap();
-    std::fs::remove_file(&archive_path).unwrap();
-    exa_server::industry_data::write_new(&archive_path, &archive).unwrap();
-    VoxelWorld::load(path).unwrap()
+    checkpoint::seed_devices(path, devices, None, false)
 }
 
 #[tokio::test]
@@ -136,10 +78,7 @@ async fn reflux_equipment_and_complete_loop() {
             .join(uuid::Uuid::new_v4().to_string())
             .join("world3d.bin");
         let world = seed_world(&path);
-        let manager = Arc::new(Mutex::new(world));
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut a = Peer::connect(address, cert.clone(), 111).await;
-        let mut b = Peer::connect(address, cert, 112).await;
+        let (manager, server, mut a, mut b) = start_pair(world, [111, 112]).await;
         a.teleport([1.5, 81.0, 13.5]).await;
         b.teleport([2.5, 81.0, 13.5]).await;
         let report = a.inspect(1, 1).await;

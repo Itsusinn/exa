@@ -3,9 +3,7 @@ use super::*;
 use exa_protocol::GroundItem3d;
 
 fn directory() -> Result<PathBuf> {
-    let raw = std::env::var("EXA_PICKUP_RUN")?;
-    let id = raw.parse::<i64>()?;
-    ensure!(id > 0 && raw == id.to_string());
+    let id = run_number("EXA_PICKUP_RUN")?;
     Ok(target()?.join(format!("m9t-world-{id}")))
 }
 
@@ -43,13 +41,7 @@ fn row(i: usize, count: usize) -> GroundItem3d {
 
 fn stage(dir: &Path, count: usize) -> Result<()> {
     ensure!(matches!(count, 1026 | 100_000));
-    fs::create_dir(dir)?;
-    let ids = [Uuid::new_v4(), Uuid::new_v4()];
-    for (file, id) in ["alice.uuid", "bob.uuid"].into_iter().zip(ids) {
-        write!(fs::File::create_new(dir.join(file))?, "{id}")?;
-    }
-    let (mut w, _a) = room_for(0, *ids[0].as_bytes());
-    let _b = join(&mut w, 2, *ids[1].as_bytes());
+    let (mut w, _peers) = create_pair(dir, 0, ["alice.uuid", "bob.uuid"])?;
     for (id, x) in [(1, 16.), (2, 19.)] {
         let p = w.players.get_mut(&id).unwrap();
         p.character.body.position = [x, 7., 20.];

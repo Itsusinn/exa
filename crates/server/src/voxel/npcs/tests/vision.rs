@@ -17,28 +17,7 @@ fn furniture_device_floor_and_unknown_section_occlude_real_ticks() {
                 [36.5, 7.5, 34.5]
             }
             "tank" => {
-                w.terrain.equipment.insert(
-                    1,
-                    Equipment {
-                        id: 1,
-                        revision: 0,
-                        kind: EquipmentKind::Tank,
-                        origin: [34, 7, 34],
-                        axis: 0,
-                        pipe_ends: None,
-                        tank_size: None,
-                        column_design: None,
-                        contents: vec![],
-                        internal_energy_j: 0.,
-                        enabled: false,
-                        unit_enabled: false,
-                        utility: None,
-                        opening: 1.,
-                        pump_reversed: false,
-                        thermal: None,
-                        reading: None,
-                    },
-                );
+                w.terrain.equipment.insert(1, tank([34, 7, 34]));
                 EAST
             }
             "floor" => {

@@ -176,7 +176,7 @@ fn natural_bandage_and_reopen() {
 }
 
 fn route(mut d: Driver) {
-    theme::fonts::install_windows(&d.ctx).unwrap();
+    theme::fonts::install_for_test(&d.ctx).unwrap();
     d.pixels = [1280, 800];
     d.scale = 1.25;
     d.wait(|f| f.world.ready && f.world.body.grounded && f.world.terrain.blocks.len() == 392);

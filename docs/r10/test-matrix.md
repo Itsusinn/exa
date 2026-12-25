@@ -20,9 +20,15 @@
 
 同一行为新增案例优先扩展主测数据表。仅当真实传输、窗口呈现或磁盘重开能发现独立故障时才复制流程。临时世界按用例隔离，跨进程验收保留编号、文件锁、身份与审计记录。禁止用提高超时或改成忽略测试掩盖默认路径失败。
 
+建造规格与设备检查的单人流程并入[工业双端回环](../../crates/native-ui/README.md#变径罐和双端换热报告)。制作页保留按下与松开之间的库存变化，设计页保留跨帧文件操作和图表回读，背包保留跨修订拖放。UI 核对取消按钮和斜杠交接，取消后的重算与制作结算由 Controller 验证。桌面急救随继任路线复跑。下文历史记录中的工坊、驾驶、救援、补给等单次停服读档已退役，现行命令见[桌面手册](../../crates/native-desktop/README.md#从自然出生到脚踏驾驶)。
+
+[村镇容器争用](../../crates/client/tests/multiplayer.rs)按七组坐标逐项启动新世界和两条连接，每组独立计时。失败时按日志中的坐标和物品定位。服务端的入驻和巡逻用例共用[居民夹具](../../crates/server/src/voxel/test_fixture/residents.rs)，各模块自行断言遮挡、交互、车辆和存档行为。
+
 ### 专项入口
 
 真实网络回归另跑 `just test-multiplayer`。工业双端用 `cargo test --locked --jobs 2 -p exa-client --test industry`，同一目标内运行建塔、回流、单元和管路等场景。跨进程操作用 [工业检查页](../../crates/native-ui/README.md)的同号准备、操作和停服审计。供水在争用结算后重开核对归属与能量，再验证排空和停服。居民追踪的票据失效由离线 UI 验证，重连由 Controller 验证，双端到期保留独立世界。
+
+[供水站查账](../../crates/server/src/voxel/utility_graphics/audit.rs)保留投产时间线与成品包写入的核对。[远景停服复读](../../crates/server/src/voxel/live/tests/horizon.rs)按各条路线检查磁盘上的探索范围和编辑结果，防止远景预览写入存档。[森林采样](server-cpu.md#复跑)在停表后自动复算本轮数据。
 
 | 实窗入口 | 核对的交互 |
 | --- | --- |
@@ -70,7 +76,7 @@ Windows 本机测试使用隔离目录、虚拟输入和串行构建。下列提
 | 救援、仓库和城堡 `fdff13c` 至 `5bc9b94` | 两个客户端进程与独立服，核失温死亡和拾取、共享容器冲突、继任重开、守卫追逐与战利品 | `m9j-rescue-1797888606228`、`m9k-warehouse-1797888989242`、`m9l-keep-1797889303257`。[M12e 双窗口救援](native-rescue.md)补失温死亡、他人取一份、满包拒绝、重连继任、遗物清空和两端停服背包。仓库及城堡双实窗和全部村镇内容待验 |
 | 争料、修理和新档制作 `98669fe` 至 `aa96a66` | 两名胜者分轮争用、断线取消及并行制修。另档核先后搜刮、储物和拆解 | `m9m-bench-1797889777936`、`m9n-salvage-1797890456462`、`m9o-skill-1797890959671`。先后搜刮未验证同时在线，均缺实窗 |
 | 自然补给 | [natural_provisions](../../crates/native-desktop/src/ui/world/tests/station/drive/provisions.rs) 核 K、U、背包点击、两种 H、Z、菜单拦截和跳跃。停服后核库存与冷却 | `m9p-needs-1797891641203`。背包和暂停菜单关闭后均要求首击重新捕获。未复现原截图及后续战斗 |
-| 寒区避难 | [cold_shelter](../../crates/native-desktop/src/ui/world/tests/station/drive/provisions/shelter.rs) 核雪地封顶、受寒、回血与拆顶。两轮分别用[停服审计](../../crates/server/src/voxel/personal/tests/workshop/audit.rs)复读 | `m9q-thermal-1797891928593`。原三面墙布置，原生档另用新身份和默认扩展种子。未验实窗天气 |
+| 寒区避难 | [cold_shelter](../../crates/native-desktop/src/ui/world/tests/station/drive/provisions/shelter.rs) 核雪地封顶、受寒、回血与拆顶。当时两轮分别停服复读 | `m9q-thermal-1797891928593`。原三面墙布置，原生档另用新身份和默认扩展种子。未验实窗天气 |
 | 急救 | [急救](../../crates/native-desktop/src/ui/world/tests/station/drive/provisions/aid.rs)核敌人伤害、取消、跳跃打断、单份耗材和恢复。[继任](../../crates/native-desktop/src/ui/world/tests/station/drive/provisions/aid/legacy.rs)核死亡后重开、旧追踪票据失效、重复确认、回程近战磨损和遗物取回 | `m9r-aid-1797892255204`、`m9s-succession-1797892607276`。单人虚拟输入和存档。M12a [继任音画检查](../../crates/native-desktop/src/ui/world/tests/station/life.rs)和 `m12a-succession-1797911119746` 补受伤双边、粒子、手持、虚拟混音与地面遗物清理。M12b [实窗继任](native-life.md)补受伤、日志草稿、两次死亡卡片、第二代和遗物回收八图。缺实际音频输出 |
 | R7 地面物品，`122b47a` | [两端回环](../../crates/native-desktop/src/ui/world/tests/station/workshop/drops.rs)逐项核权威发布、分组、单件索引和两人背包。1026 → 1025 → 1024、十万 → 99999，各含重连、独立服重启及两次[停服审计](../../crates/server/src/voxel/personal/tests/workshop/drops.rs) | `m9t-drops-1797892905265`。四高度、两旧名、最大 u32 编号。CPU 投影与本机网络，不覆盖真实 GPU 上传、帧率和弱网 |
 | R7 地面物品双实窗，`452d330`、`7aed0a8` | [隔离 Vulkan 窗口及独立服](native-drops.md)逐帧审核两档拾取、零行与单行更新、重建与重连、双身份背包、停服世界和 18 张图。1024 件仍合并为三次绘制 | `m9u-drops-1797893415225`、`m9v-pair-1797893415225`。十万件密排，不能逐件判遮挡。全景墙沿短亮线，未测显存释放、弱网和持续性能 |

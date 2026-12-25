@@ -5,9 +5,7 @@ use crate::ui::{
     world::tests::label,
 };
 use exa_native_client::input::{Capture, Edge, Event, Focus, Key};
-use winit::keyboard::{Key as Logical, ModifiersState, NamedKey};
-
-mod online;
+use winit::keyboard::{Key as Logical, NamedKey};
 
 // winit KeyEvent has private fields. Route through Input and then Controller as in the regular entry point.
 fn press(d: &mut Driver, key: Key, shift: bool, synthetic: bool) {

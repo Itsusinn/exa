@@ -1,12 +1,10 @@
 use super::*;
+use crate::voxel::test_fixture::residents::{plan, room};
 use exa_model::{
     community::Offer,
     relief::{Phase, DELIVERY_TICKS, OFFER_TICKS, SUPPLY_TICKS},
 };
-use exa_protocol::{
-    column_at, ContainerSnapshot, FurnitureFacing, FurnitureKind, GameMode, AIR, BASALT, PLANK,
-    WORLD_HEIGHT,
-};
+use exa_protocol::{column_at, FurnitureKind};
 use exa_simulation::grid::Grid;
 
 const SEED: u64 = 12345;
@@ -33,47 +31,6 @@ fn lives() -> BTreeMap<Uuid, CharacterLife> {
 
 fn who(uuid: Uuid) -> Character {
     Character::new(uuid, 1).unwrap()
-}
-
-fn room(home: [i32; 2], kind: FurnitureKind) -> (Grid, ContainerSnapshot) {
-    let [x, z] = home.map(|v| v * CHUNK_EDGE);
-    let mut grid = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(16) {
-        assert!(grid.apply_chunk([x, y, z], &[AIR; 4096]));
-    }
-    for i in x..x + 16 {
-        for j in z..z + 16 {
-            grid.set([i, 31, j], PLANK);
-            grid.set([i, 36, j], BASALT);
-        }
-    }
-    let position = [x + 8, 32, z + 8];
-    grid.set(position, kind.block(FurnitureFacing::PosZ));
-    (
-        grid,
-        ContainerSnapshot {
-            position,
-            revision: 0,
-            items: vec![],
-        },
-    )
-}
-
-fn plan<'a>(
-    known: &'a Grid,
-    staged: &'a Grid,
-    anchor: &'a ContainerSnapshot,
-) -> FirstExploration<'a> {
-    FirstExploration {
-        mode: GameMode::Survival,
-        seed: SEED,
-        column: column_at(anchor.position.map(|v| v as f32)),
-        known,
-        staged,
-        generated: std::slice::from_ref(anchor),
-        spawn: Some([80., 32., 80.]),
-        zombie: None,
-    }
 }
 
 fn setup() -> (Roster, Grid, [u32; 3]) {

@@ -1,87 +1,11 @@
 use super::*;
-use survivors::{
-    patrol::{Facts, Local},
-    roster::External,
-    FirstExploration,
-};
-
+use crate::voxel::test_fixture::residents::{publish, walk};
 const ANCHOR: [i32; 3] = [-24, 32, -152];
-
-// Keep the two parallel test rays reproducible, independent of the town
-// generator. The resident is admitted and advanced by the real Roster.
-fn publish(w: &mut VoxelWorld) -> Facts {
-    let mut staged = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-        assert!(staged.apply_chunk([-32, y, -160], &[AIR; 4096]));
-    }
-    for x in -32..-16 {
-        for z in -160..-144 {
-            staged.set([x, 31, z], PLANK);
-            staged.set([x, 36, z], BASALT);
-        }
-    }
-    staged.set(ANCHOR, FurnitureKind::Toolbox.block(FurnitureFacing::PosZ));
-    let anchor = ContainerSnapshot {
-        position: ANCHOR,
-        revision: 0,
-        items: vec![],
-    };
-    let plan = FirstExploration {
-        mode: w.mode,
-        seed: w.world_seed,
-        column: [-2, -10],
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
-        spawn: w.spawn_sites.first().copied(),
-        zombie: None,
-    };
-    let key = plan.candidates()[0].identity();
-    let roster = w.frontier.roster.as_mut().unwrap();
-    roster
-        .create(
-            &plan,
-            key,
-            w.clock,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap();
-    let facts = roster.patrol(key.network_id).unwrap().facts();
-    w.terrain.blocks.extend(staged.blocks);
-    w.containers.insert(ANCHOR, anchor);
-    facts
-}
-
-fn walk(w: &mut VoxelWorld, facts: Facts) {
-    w.players.get_mut(&1).unwrap().character.body.position = FEET;
-    let id = facts.identity.network_id;
-    for _ in 0..150 {
-        w.advance_calendar().unwrap();
-        let local = Local {
-            grid: &w.terrain,
-            players: &[(1, FEET)],
-            others: &[],
-            vehicles: &[],
-        };
-        let roster = w.frontier.roster.as_mut().unwrap();
-        roster.step(id, w.tick, &local).unwrap();
-        let current = roster.patrol(id).unwrap().facts();
-        if !current.outbound {
-            assert_eq!(current.position.map(|v| v.floor() as i32), facts.end);
-            return;
-        }
-    }
-    panic!("patrol never reached the second ray");
-}
 
 #[test]
 fn sleeping_resident_then_live_patrol_blocks_only_the_current_lane() {
     let (mut w, _rx) = world(GameMode::Survival);
-    let f = publish(&mut w);
+    let f = publish(&mut w, [-2, -10], FurnitureKind::Toolbox);
     let side = if f.start[0] == f.end[0] { 0 } else { 2 };
     let sign = if f.start[side] < ANCHOR[side] { -1 } else { 1 };
     let yaw = if side == 0 {
@@ -114,7 +38,7 @@ fn sleeping_resident_then_live_patrol_blocks_only_the_current_lane() {
     // The first observation is before any active patrol step.
     for (cell, ticket) in [(f.start, 1), (f.end, 2)] {
         if cell == f.end {
-            walk(&mut w, f);
+            walk(&mut w, f, FEET);
         }
         let target = lane(&mut w, cell);
         let request = gather(&w, ticket, target, yaw);

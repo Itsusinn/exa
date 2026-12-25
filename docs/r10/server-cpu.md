@@ -8,28 +8,13 @@
 $env:CARGO_TARGET_DIR = "$PWD/target"
 $env:RUSTC_WRAPPER = ""
 $env:CARGO_NET_OFFLINE = "true"
-$env:EXA_R10_A2 = "$PWD/target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416"
-Get-FileHash "$env:EXA_R10_A2/*"
 cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::forest -- --exact --ignored --nocapture --test-threads=1
 cargo +stable test --locked --jobs 2 -p exa-server --lib --release network::distant::r10::forest -- --exact --ignored --nocapture --test-threads=1
 ```
 
 每条命令只跑一轮。按需重复，等待上轮进程退出再跑下一轮。仅将实际执行 1 项、打印 `R10_CPU_PASS` 且退出成功的目录用于统计。每轮在本树 `target/r10-d2c1-<新 UUID>` 创建目录，路径见 `R10_CPU=`。原始数组在内存中累积，结束测量后才写文件，崩溃或提前断言失败可能没有完整文件。整体 Tokio 超时 1500 s，冷、热阶段分别在 tick 检查 1400 和 30 s 上限，不能抢占卡死的同步函数。
 
-可不设 `EXA_R10_A2` 独立重跑，此时 summary 的 a2 为 null，缺少跨实录核对。本轮使用[共享采集](../../crates/render-capture/README.md)原件 `sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8`。文件 SHA-256 如下，手工核对文件，测试内另校验标识。
-
-| 文件 | SHA-256 |
-| --- | --- |
-| capture.json | 8300b438abd9e705a42efd3dbd22c0b92a9356cd00d28fa1f54404c8752dc54a |
-| index.json | b9747cd227a99c1d5160e76d0d2f8600ad2a0d221d9871ebb9d3dfe6fd3cbd05 |
-| messages.rmp | 395f702d567c8d78b68c3b1a4106c4c9c37d0e4777be7c41f717430308fc7509 |
-
-将下方目录替换为任一轮的 `R10_CPU` 路径，单独[复算](../../crates/server/src/network/distant/r10/stats.rs)分布与重叠，dev 可读两档记录。无需再次生成。
-
-```powershell
-$env:EXA_R10_RUN = "$PWD/target/r10-d2c1-394204a5-8ab0-42fe-8834-0a88c996d5ca"
-cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::stats::report -- --exact --ignored --nocapture --test-threads=1
-```
+每轮写完原始记录后，自动从本轮目录[复算](../../crates/server/src/network/distant/r10/stats.rs)分布、并发重叠与热登录交付量。复算通过才打印成功标记。下文的 A2 实录对照属于历史测量，当前入口仅使用本轮采集。
 
 ## 实验边界
 
@@ -37,7 +22,7 @@ cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::
 - 沿用[登录分支](../../crates/server/src/network/commands.rs)的分配玩家 ID、注册 profile、挂远景发送端和 64 / 2 容量。省略 socket、命令邮箱、登录初始包、设计服务、工业调度和保存。主循环在当前线程按原 30 Hz interval 和 Skip 驱动 world.tick 与 [Service.tick / next / complete](../../crates/server/src/network/distant.rs)，各分支后 yield。两槽 spawn_blocking、每批最多 4 列、每 tick 4 ms 选取及应用软预算、32 次缓存补片、每人远景 64 KiB 预算均不改。tick 后先排空实时队列再排空远景。队列满会限制本 tick 的发送和选取，没有模拟慢网。
 - 出生先运行 38 tick，第 20 步后发 /fly on，再用 /tp -191.5 53 0.5 开始冷段。选择固定步数接近 [A2 行程](../../crates/render-capture/src/main.rs)两次指令前的等待，出生近区只收部分，传送准备期间仍可继续探索。保留出生阶段积累的源、远景、道路缓存与在途批次。冷指新进程首次到森林，未清操作系统页缓存。
 - 用权威快照检查脚位。接收端逐段比对权威内容、应用卸载，检查 7×7 全部 49 列 392 段。按实际中心、递增 epoch 和协议计划接收，同会话换中心仅保留仍在计划中的键，匹配生产发送端的保留规则。每次新交付检查 epoch、键、修订递增、载荷合法性及当前权威修订，每 tick 只计当前修订。森林中心 (-12,0)，冷 epoch 2、热 epoch 1。2,048 m 的 81 根和 581 个目标各按键集合核对，包含全空气载荷，祖先已计入目标。另测重复交付拒绝和旧修订全空气块不计覆盖。
-- 首次近区完整后快照固定地形，结束时比对整个 Grid，探索列限于初始、出生和森林近区。全就绪再驻留 360 tick，要求覆盖持续有效且无远景或近区段重发。注销并核实两队列关闭，同一身份在同世界重新登录、重新打开飞行，新玩家 ID、空近远接收端。热段要求实际重交付、无新增批次且最终数据与冷段逐键逐字节一致。注销、shutdown、确认无任务或列预留，释放世界。停表后解码 A2 至 forest 的消息边界，逐段、逐目标比较载荷，另列版本及探索集合差异。未将跨运行修订号当作通用内容哈希。
+- 首次近区完整后快照固定地形，结束时比对整个 Grid，探索列限于初始、出生和森林近区。全就绪再驻留 360 tick，要求覆盖持续有效且无远景或近区段重发。注销并核实两队列关闭，同一身份在同世界重新登录、重新打开飞行，新玩家 ID、空近远接收端。热段要求实际重交付、无新增批次且最终数据与冷段逐键逐字节一致。注销、shutdown、确认无任务或列预留，释放世界。
 
 ## 读数方法
 

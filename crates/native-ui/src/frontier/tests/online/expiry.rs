@@ -402,7 +402,7 @@ fn run(offline: bool) {
     let mut clients = identities.each_ref().map(|path| {
         let mut d = Driver::new(&[]);
         assert!(d.game.set_identity_path(path.clone()));
-        theme::fonts::install_windows(&d.ctx).unwrap();
+        theme::fonts::install_for_test(&d.ctx).unwrap();
         d.scale = 1.25;
         for _ in 0..2 {
             let _ = d.game.menu_presented();

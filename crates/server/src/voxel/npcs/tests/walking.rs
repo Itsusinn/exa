@@ -340,28 +340,7 @@ fn a_device_inserted_during_a_detour_blocks_the_planned_segment() {
         a.tick();
     }
     assert!(a.pos()[2] < 34.);
-    a.w.terrain.equipment.insert(
-        1,
-        Equipment {
-            id: 1,
-            revision: 0,
-            kind: EquipmentKind::Tank,
-            origin: [33, 20, 31],
-            axis: 0,
-            pipe_ends: None,
-            tank_size: None,
-            column_design: None,
-            contents: vec![],
-            internal_energy_j: 0.,
-            enabled: false,
-            unit_enabled: false,
-            utility: None,
-            opening: 1.,
-            pump_reversed: false,
-            thermal: None,
-            reading: None,
-        },
-    );
+    a.w.terrain.equipment.insert(1, tank([33, 20, 31]));
     let mut crossed = false;
     for _ in 0..310 {
         let [x, _, z] = a.tick();

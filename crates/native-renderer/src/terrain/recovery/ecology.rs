@@ -61,26 +61,11 @@ impl Trial {
             ensure!(all.contains(&id), "Missing block {id}");
         }
         let cave = self.game.frame().world.terrain.blocks.clone();
-        self.stop(false)?;
-        let _ = self.game.start(start, settings::Mode::Sandbox)?;
-        self.wait("rejoin", |g, r| {
-            let w = g.frame().world;
-            !w.flying && w.authoritative_body().grounded && r.near_current == 392
-        })?;
+        self.reopen_at(start, BIOMES[7].1)?;
         let f = self.game.frame();
-        ensure!(
-            f.frontier_source.is_some_and(|s| s != source)
-                && fs::read(self.dir.join("client.uuid"))? == identity
-        );
-        ensure!(f
-            .world
-            .authoritative_body()
-            .position
-            .into_iter()
-            .zip(BIOMES[7].1)
-            .all(|(a, b)| (a - b).abs() < 0.1));
+        ensure!(f.frontier_source.is_some_and(|s| s != source));
+        ensure!(fs::read(self.dir.join("client.uuid"))? == identity);
         ensure!(f.world.terrain.blocks == cave);
-        self.verify_near("reopened cave")?;
         Ok(())
     }
 }

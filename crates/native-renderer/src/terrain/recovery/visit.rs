@@ -18,6 +18,38 @@ pub(super) fn key(g: &mut Controller, key: Physical, edge: Edge) {
 }
 
 impl Trial {
+    pub(super) fn reopen_at(&mut self, start: &Startup, pos: [f32; 3]) -> Result<()> {
+        let source = self
+            .game
+            .frame()
+            .frontier_source
+            .context("Missing session")?;
+        let identity = fs::read(self.dir.join("client.uuid"))?;
+        let bag = self.game.frame().world.inventory.clone();
+        self.stop(false)?;
+        let _ = self.game.start(start, settings::Mode::Sandbox)?;
+        self.wait("rejoin", |g, r| {
+            g.frame().world.authoritative_body().grounded && r.near_current == 392
+        })?;
+        let f = self.game.frame();
+        ensure!(
+            f.frontier_source.is_some_and(|s| s != source)
+                && fs::read(self.dir.join("client.uuid"))? == identity
+        );
+        let w = f.world;
+        ensure!(
+            !w.flying
+                && w.authoritative_body()
+                    .position
+                    .into_iter()
+                    .zip(pos)
+                    .all(|(a, b)| (a - b).abs() < 0.1)
+        );
+        ensure!(bag.slots == w.inventory.slots && bag.selected == w.inventory.selected);
+        self.verify_near("reopened")?;
+        Ok(())
+    }
+
     pub(super) fn enter_world(&mut self) -> Result<()> {
         let _ = self.game.focus(true);
         let _ = self.game.menu_presented();

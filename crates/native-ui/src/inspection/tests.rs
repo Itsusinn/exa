@@ -206,14 +206,6 @@ struct Driver {
 }
 
 impl Driver {
-    fn new(online: bool) -> Self {
-        Self::open(if online {
-            &["--singleplayer"]
-        } else {
-            &["--demo"]
-        })
-    }
-
     fn open(args: &[&str]) -> Self {
         let online = !args.contains(&"--demo");
         let root = std::env::var_os("EXA_HOST_TEST_DIR").map(PathBuf::from);
@@ -422,7 +414,7 @@ fn fixture_exposes_only_enabled_extra_actions() {
 
 #[test]
 fn narrow_scroll_focus_multiframe_and_close() {
-    let mut d = Driver::new(false);
+    let mut d = Driver::open(&["--demo"]);
     d.size = vec2(320., 380.);
     d.idle();
     d.idle();
@@ -452,7 +444,7 @@ fn narrow_scroll_focus_multiframe_and_close() {
 
 #[test]
 fn only_presented_presses_pair_and_old_navigation_cannot_reactivate() {
-    let mut d = Driver::new(false);
+    let mut d = Driver::open(&["--demo"]);
     d.idle();
     d.page.presented();
     let pos = d.pos(&Button::Close);
@@ -485,7 +477,7 @@ fn only_presented_presses_pair_and_old_navigation_cannot_reactivate() {
 
 #[test]
 fn stale_press_scope_and_blur() {
-    let mut d = Driver::new(false);
+    let mut d = Driver::open(&["--demo"]);
     d.idle();
     d.idle();
     let pos = d.pos(&Button::Close);
@@ -513,7 +505,7 @@ fn stale_press_scope_and_blur() {
 
 #[test]
 fn diagrams_for_every_device() {
-    let mut d = Driver::new(false);
+    let mut d = Driver::open(&["--demo"]);
     for kind in Kind::ALL {
         d.fixture = Some(device(kind));
         {
@@ -526,7 +518,7 @@ fn diagrams_for_every_device() {
 #[test]
 fn live_channels_are_independent_and_pause_clears_both_views() {
     use exa_protocol::{ControlState, ReadingQuality, ThermalReading};
-    let mut d = Driver::new(false);
+    let mut d = Driver::open(&["--demo"]);
     let mut exchanger = device(Kind::HeatExchanger);
     exchanger.reading = Some(EquipmentReading {
         volume_m3: 0.,

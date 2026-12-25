@@ -55,11 +55,7 @@ fn overlap_is_clipped_and_counted_once() {
     );
 }
 
-#[test]
-#[ignore = "read one completed R10_CPU directory from EXA_R10_RUN"]
-fn report() -> Result<()> {
-    let path = std::env::var("EXA_R10_RUN")?;
-    let path = Path::new(&path);
+pub(super) fn report(path: &Path) -> Result<()> {
     let read = |file: &str| fs::read(path.join(file));
     let s: serde_json::Value = serde_json::from_slice(&read("summary.json")?)?;
     let raw = read("ticks.json")?;

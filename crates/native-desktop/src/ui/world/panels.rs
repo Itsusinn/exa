@@ -16,8 +16,6 @@ use exa_native_ui::{
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-use exa_native_client::inventory::Target;
 
 #[derive(Default)]
 pub(super) struct Panels {

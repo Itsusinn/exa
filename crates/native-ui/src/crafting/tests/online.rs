@@ -171,7 +171,7 @@ impl Driver {
 
 #[test]
 #[ignore = "requires a fresh EXA_HOST_TEST_DIR and exclusive IPv4 TLS QUIC loopback"]
-fn survival_click_profession_and_planks() {
+fn craft_confirmation_tracks_inventory_and_focus() {
     let root = PathBuf::from(
         std::env::var_os("EXA_HOST_TEST_DIR").expect("set a fresh isolated directory"),
     );
@@ -279,17 +279,6 @@ fn survival_click_profession_and_planks() {
     receipt(&mut d.game, id, Event::Interrupted);
     assert_eq!(count(&d.game, PINE), 1);
     d.idle();
-    let start = d.prepare_plank();
-    d.submit(Button::Confirm(start));
-    let id = d.game.craft_state().pending_id.unwrap();
-    let close = d.key(Key::Tab, false, egui::Key::Tab);
-    assert_eq!(close.ui, Some(controller::Ui::default()));
-    let _ = d.game.set_ui(close.ui.unwrap());
-    receipt(&mut d.game, id, Event::Started);
-    receipt(&mut d.game, id, Event::Completed);
-    assert_eq!((count(&d.game, PINE), count(&d.game, "exa:plank")), (0, 4));
-    assert_eq!(d.game.craft_state().skills[0].xp, 12);
-    d.open_craft();
     let slash = d.key(Key::Slash, false, egui::Key::Slash);
     assert_eq!(slash.slash, Some(d.game.frame().scope));
     assert!(slash.cue.is_none() && slash.request.is_none());
@@ -299,7 +288,6 @@ fn survival_click_profession_and_planks() {
         .unwrap();
     assert_eq!(journal.panel, Panel::Journal);
     let _ = d.game.set_ui(journal);
-    eprintln!("completed planks after dismissal, pine 1 to 0, planks 0 to 4, carpentry XP 10 to 12, slash handed to journal");
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

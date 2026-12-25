@@ -41,7 +41,7 @@ pub(super) fn paired(
     let mut clients = paths.each_ref().map(|p| {
         let mut d = Driver::open(&[]);
         assert!(d.game.set_identity_path(p.clone()));
-        theme::fonts::install_windows(&d.ctx).unwrap();
+        theme::fonts::install_for_test(&d.ctx).unwrap();
         for _ in 0..2 {
             let _ = d.game.menu_presented();
         }

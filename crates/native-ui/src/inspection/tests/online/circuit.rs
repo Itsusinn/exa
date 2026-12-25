@@ -163,7 +163,7 @@ pub(super) fn run(
     .unwrap();
     let mut d = Driver::open(&[]);
     assert!(d.game.set_identity_path(identity.clone()));
-    theme::fonts::install_windows(&d.ctx).unwrap();
+    theme::fonts::install_for_test(&d.ctx).unwrap();
     for _ in 0..2 {
         let _ = d.game.menu_presented();
     }

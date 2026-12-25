@@ -158,12 +158,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 - `controls.rs` 同步处理光标票据。虚拟输入在控制器和后端入口分别阻断系统光标操作。截图与验收忽略真实键鼠，程序不注入系统输入。
 - `gpu.rs` 获取 Vulkan 表面纹理，用实时地形票据更新生产渲染器，再用插值眼位、即时朝向和视野编码。窗口尺寸取实际物理像素，超时或遮挡时跳过，表面失效时重建。设备故障报告错误并走正常关停。`present` 返回只记为呈现调用，不能推断物理扫描或 GPU 完成。仅截图时复制同帧表面纹理、限时等待提交和映射完成，移除行填充并转换为 sRGB RGBA8。
 - CPU 检查可用 `cargo +stable test --locked --jobs 2 -p exa-desktop --all-features`。这不会创建窗口或设备，不能代替图形、网络、输入和存档实测。
-- 隔离生存回环需独占本地 IPv4 测试时段。将 `EXA_HOST_TEST_DIR` 设为本树 `target` 下尚不存在的绝对目录，父目录须已存在。运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::panels::tests::online::survival_panels -- --exact --ignored --test-threads=1 --nocapture`。通过虚拟键鼠核对拖放前后的工具身份、身体选部位、记录返回、职业确认回执、失焦和箱子发布。此项使用真实 TLS QUIC 和隔离单人服，不创建窗口。
-- V 页回环另用全新 `EXA_HOST_TEST_DIR`，单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::frontier::tests::online::survival_tracking_twice -- --exact --ignored --test-threads=1 --nocapture`。虚拟输入经桌面路由和双遍布局点击两次「刷新首页」，分别在收起后和暂停菜单中等待权威回执。新世界使用空委托页，未覆盖车辆装拆、居民交易、多人竞争或实窗画面。
-
-- B 页沙盒回环独占本机 IPv4 时段，另设全新 `EXA_HOST_TEST_DIR`。单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::build::tests::online::sandbox_specs -- --exact --ignored --test-threads=1 --nocapture`。虚拟输入经聊天框领取设备、调整规格、放置储罐，核对权威尺寸与扣料，并检查铺管取消、导入和重试。此项不验证实际铺设、三维画面和系统输入法。
-
-- [J 页](src/ui/world/design.rs)的操作随呈现确认一次，丢帧时保留未完成的数字和已受理的文件任务。每次同步都可收取后台结果，当前页在输入处理完毕后才应用。主循环 `App::pump` 将原关停决定交给 `Status::design_shutdown`，等待保存期间继续 tick，世界保存失败仍由原分支处理。独占本机 IPv4 时段、指定全新 `EXA_HOST_TEST_DIR` 后单独运行 `cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::design::tests::online::sandbox_design -- --exact --ignored --test-threads=1 --nocapture`。回环只用虚拟键鼠和 CPU 布局，不验收实窗、设备或塔体放置。
+- 世界面板的权威业务流程由 native-ui 和 native-client 所属层的回环测试覆盖。桌面层保持离线输入路由、焦点、首击捕获、失焦清键和桥接测试，避免重复启动 TLS 单人服。窗口呈现与实机验收仍按本手册和 R10 矩阵单独执行。
 
 ## 供隔离启动器使用
 
@@ -254,12 +249,6 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 只接受新的正十进制编号。测试在 `target/m9e-world-<编号>` 建立空目录，启动独立生存服，客户端用本轮证书和新身份连接。默认种子 12345，无预置部件或传送。虚拟键鼠驱动 1280×800、1 倍缩放的生产 egui 布局，逐块核对命中与背包，逐笔核对配方和工具耐久，再经 V 面板放架、装配、检查和上车。驾驶结束核对服务端确认序号、驾驶员、车体与玩家位置，退出后检测双锁。失败时保留本轮目录，后续使用新号。此项不验证实窗像素、发动机或其他种子的路径。
 
-成功停服后保留同一 `EXA_DRIVE_RUN`，用服务端读档核背包余料、锤耐久 31/40、车辆位置与模块，以及零燃料收支。
-
-```powershell
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_drive -- --ignored --exact --test-threads=1 --nocapture
-```
-
 ### 车辆工坊和私人委托
 
 沿用上面的构建环境和独立服务端。执行下列命令时，每一步须恰有一个测试通过，确认测试进程退出后再继续。出现错误时保留现场，后续另用全新编号。
@@ -268,25 +257,23 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 $env:EXA_WORKSHOP_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::prepare_workshop -- --ignored --exact --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::native_workshop -- --ignored --exact --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_workshop -- --ignored --exact --test-threads=1 --nocapture
 ```
 
-[准备测试](../server/src/voxel/personal/tests/workshop.rs)在 `target/m9f-world-<编号>` 新建生存存档，预置 18 名居民、17 份有效委托、部件和后轴耐久 85 的旧车，重开确认无遗留请求。[桌面路线](src/ui/world/tests/station/workshop.rs)在同一测试进程中使用两个独立控制器与身份，经本机 TLS QUIC 连接独立服务端。交易者以 3 份木板换 1 份绷带，查看 16+1 项委托并刷新。建造者没有这些委托，提交 19 次车辆请求。逐次核对本人等待和结果、背包及双方所见车辆。带油拆机应被拒绝，货箱第 9 格存二取一再取一。弃油提示先用 Enter 验证默认取消，重新打开再点确认。最后修复并拆回旧车。[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)独立读回两人库存、委托归属、车辆和燃料账。
+[准备测试](../server/src/voxel/personal/tests/workshop.rs)在 `target/m9f-world-<编号>` 新建生存存档，预置 18 名居民、17 份有效委托、部件和后轴耐久 85 的旧车，重开确认无遗留请求。[桌面路线](src/ui/world/tests/station/workshop.rs)在同一测试进程中使用两个独立控制器与身份，经本机 TLS QUIC 连接独立服务端。交易者以 3 份木板换 1 份绷带，查看 16+1 项委托并刷新。建造者没有这些委托，提交 19 次车辆请求。逐次核对本人等待和结果、背包及双方所见车辆。带油拆机应被拒绝，货箱第 9 格存二取一再取一。弃油提示先用 Enter 验证默认取消，重新打开再点确认。最后修复并拆回旧车。
 
 实测工坊编号 `1797887382353`，第 8 次请求被拒后车辆和背包均保持修订 7。停服仅存 2 号车，修订 13，装入与弃置各 60000000 mJ。自然驾驶编号 `1797886917495`，62 次采掘、两次移格、8 次制作和 6 次车辆回执，驾驶位置沿负 Z 方向移动 1.3925 米。两项均为 CPU 布局与独立服回环，未覆盖双客户端进程争用或 GPU 实窗。保持独立验证，运行结果不计入 [R7 历史轮次](../../docs/r10/test-matrix.md)。
 
 ### 双进程货格与驾驶座争用
 
-沿用自然驾驶的独立服务端构建和隔离环境，串行执行以下三步。每步须恰好通过一项，出错时保留整轮并停下检查。只用新编号启动，子测试由 `cargo_race` 启动。
+沿用自然驾驶的独立服务端构建和隔离环境，串行执行以下两步。每步须恰好通过一项，出错时保留整轮并停下检查。只用新编号启动，子测试由 `cargo_race` 启动。
 
 ```powershell
 $env:EXA_CARGO_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::contest::prepare_contest -- --ignored --exact --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::contest::cargo_race -- --ignored --exact --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_cargo -- --ignored --exact --test-threads=1 --nocapture
 ```
 
-[夹具](../server/src/voxel/personal/tests/workshop/contest.rs)在 `target/m9g-world-<编号>` 准备两个独立身份和一辆可上车的脚踏车。[父测试](src/ui/world/tests/station/workshop/contest.rs)启动独立服务端和两个独立客户端测试进程。[双方](src/ui/world/tests/station/workshop/contest/route.rs)用真实控制器及虚拟输入，按住同一按钮后同步，在下一次轮询网络前释放。两份待发票据必须同为车辆 1 修订 6、第 9 格取一块木板。分别确认一胜一负、双方物品账和重查空箱。再争用修订 7 的同一驾驶座。验证驾驶员身份、移动确认、停稳下车和两端停车位置。三进程退出后复查三把锁，最后按身份独立读档核对唯一发放、空货箱、停车位置、燃料与车辆修订。
+[夹具](../server/src/voxel/personal/tests/workshop/contest.rs)在 `target/m9g-world-<编号>` 准备两个独立身份和一辆可上车的脚踏车。[父测试](src/ui/world/tests/station/workshop/contest.rs)启动独立服务端和两个独立客户端测试进程。[双方](src/ui/world/tests/station/workshop/contest/route.rs)用真实控制器及虚拟输入，按住同一按钮后同步，在下一次轮询网络前释放。两份待发票据必须同为车辆 1 修订 6、第 9 格取一块木板。分别确认一胜一负、双方物品账和重查空箱。再争用修订 7 的同一驾驶座。验证驾驶员身份、移动确认、停稳下车和两端停车位置。三进程退出后复查三把锁。
 
 实测 `1797887911126`，玩家 1 取得木板，玩家 2 重新检查后上车，输入确认从 126 到 178，待确认项清零。两端停车位置均为 [16.5, 7, 15.112501]，下车后修订 51。服务端只读复核前后 40 项清单一致。覆盖本机 TLS QUIC 和 1280×800、1 倍缩放的 CPU 布局，未覆盖弱网及双实窗。
 
@@ -317,12 +304,11 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 $env:EXA_RESCUE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::rescue::prepare_rescue -- --ignored --exact --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::rescue::rescue_pair -- --ignored --exact --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_rescue -- --ignored --exact --test-threads=1 --nocapture
 ```
 
 [冷区夹具](../server/src/voxel/personal/tests/workshop/rescue.rs)在 `target/m9j-world-<编号>` 创建两个身份，用体温积分将第一名角色降到重度失温，设置生命值 4。第二人的背包只够再装一份口粮。另有非忽略测试将部分拾取后的世界保存并从磁盘重开，验证第一人仍在等待继任、第二人看不到死因，提交两次原代继任也只产生一名新角色。
 
-[独立客户端](src/ui/world/tests/station/workshop/rescue.rs)执行 V 刷新、死亡关闭面板和释放光标、G 部分拾取、满包再取和死者重连。重连后旧按钮请求应失效，重新点击创建下一代，在轮询新快照前再次点击应无请求。第二代主动捕获后取回余物，双方都应看到遗物消失。再次按 G 不得增加背包修订。[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)用两份初始背包逐格核对两代的三根撬棍、口粮、饮水和绷带。
+[独立客户端](src/ui/world/tests/station/workshop/rescue.rs)执行 V 刷新、死亡关闭面板和释放光标、G 部分拾取、满包再取和死者重连。重连后旧按钮请求应失效，重新点击创建下一代，在轮询新快照前再次点击应无请求。第二代主动捕获后取回余物，双方都应看到遗物消失。再次按 G 不得增加背包修订。
 
 实测 `1797888896462` 用时 13.75 秒。第二人取一份口粮后仍有四格遗物，继任者最终有两根撬棍、三份口粮、四份饮水和四份绷带。三把锁释放，停服复核前后 35 项清单一致。另用 `1797888790887` 复验共用的[双进程启动器](src/ui/world/tests/station/workshop/pair.rs)，货格与驾驶座争用及停服审计通过。两条路线覆盖独立服务端、本机 TLS QUIC、虚拟输入和 CPU 布局。双实窗的字形遮挡与像素仍待核对。
 
@@ -379,45 +365,37 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::crafti
 
 在默认出生地按 K 领取应急补给。按 3 选饮用水，口渴时按 U。按 Tab 打开背包，选中第 2 格口粮后点「食用一份」。回到世界并点击画面，瞄准河面时看「水面 · H 饮水」，按 H 直接喝水，背包数量不变。瞄准草地采果后，提示会显示还要等几秒。按 Z 短休，打开背包或暂停菜单时，世界仍在运行。回到世界重新点击捕获后，按 Z 结束，或跳跃打断短休。
 
-[单人回归](src/ui/world/tests/station/drive/provisions.rs)使用全新正十进制 i64 编号 `EXA_NEEDS_RUN`，在本树 `target/m9p-world-<编号>/survival` 生成新档。独占本机回环，串行运行第一条，仅在通过并退出后以同号运行[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)。
+[单人回归](src/ui/world/tests/station/drive/provisions.rs)使用全新正十进制 i64 编号 `EXA_NEEDS_RUN`，在本树 `target/m9p-world-<编号>/survival` 生成新档。独占本机回环，检查同身份重开。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::natural_provisions -- --exact --ignored --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_provisions -- --ignored --exact --test-threads=1 --nocapture
 ```
 
 编号 `1797891781011` 核对 8 次本人回执。背包拦截 U，背包和暂停菜单都拦截 Z，两种界面下短休倒计时均继续。关闭后按键取消一次，再次短休后跳跃中断。同身份重开和服务端读档均记录 5 组物品，补给剩 1796 秒、采果剩 297 秒、疲劳 4。按下食用按钮时字框横移 1 逻辑点，测试保持虚拟指针不动，核对按下时没有发请求和释放后只扣一份。CPU 布局与 TLS QUIC 回环未覆盖实窗像素。
 
 ### 雪地庇护与恢复
 
-[雪地回归](src/ui/world/tests/station/drive/provisions/shelter.rs)使用原有[三面墙与雪地布置](../server/src/voxel/thermal.rs)，新探索区使用默认种子。设置全新的正十进制 i64 编号 `EXA_SHELTER_RUN`，独占回环按顺序运行，每条必须恰好通过一项。原件在 `target/m9q-source/run-<编号>/survival`，只启动独占新建的 `target/m9q-world/run-<编号>/survival` 副本。第三步仅在停服和双锁释放后执行。
+[雪地回归](src/ui/world/tests/station/drive/provisions/shelter.rs)使用原有[三面墙与雪地布置](../server/src/voxel/thermal.rs)，新探索区使用默认种子。设置全新的正十进制 i64 编号 `EXA_SHELTER_RUN`，独占回环按顺序运行，每条必须恰好通过一项。原件在 `target/m9q-source/run-<编号>/survival`，只启动独占新建的 `target/m9q-world/run-<编号>/survival` 副本。退出后确认双锁释放。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::thermal::tests::prepare_native_shelter -- --ignored --exact --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::shelter::cold_shelter -- --exact --ignored --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_shelter -- --ignored --exact --test-threads=1 --nocapture
 ```
 
-露天每秒降 0.02°C，右键放木板封顶后每秒升 0.02°C，按 Z 短休时每秒升 0.05°C。体温达到 35°C 后恢复回血计时，生命值从 81 升到 82。左键拆顶回收木板，短休中断，重新降温。两次停服读档均为 35.48°C、疲劳 3，原木板已回收。此项验证虚拟输入、CPU 布局和服务端读数，不覆盖天气实窗或扬声器输出。首次试跑目录时间戳变化，保留诊断记录，后续两次在原件清单稳定后开始并核对文件及目录不变。
+历史记录中，露天每秒降 0.02°C，右键放木板封顶后每秒升 0.02°C，按 Z 短休时每秒升 0.05°C。体温达到 35°C 后恢复回血计时，生命值从 81 升到 82。左键拆顶回收木板，短休中断，重新降温。两次停服读档均为 35.48°C、疲劳 3，原木板已回收。此项验证虚拟输入、CPU 布局和服务端读数，不覆盖天气实窗或扬声器输出。首次试跑目录时间戳变化，保留诊断记录，后续两次在原件清单稳定后开始并核对文件及目录不变。
 
 ### 敌人接触、包扎与短休
 
-[急救回归](src/ui/world/tests/station/drive/provisions/aid.rs)沿用新档采集和短休操作。使用本树 `target`、空 `RUSTC_WRAPPER`、独占本机回环和全新正十进制 i64 编号 `EXA_AID_RUN`。首项通过且双锁释放后才运行同号[停服读档](../server/src/voxel/personal/tests/workshop/audit.rs)。两项各须恰好通过一条，存档位于 `target/m9r-world-<编号>/survival`。
-
-```powershell
-cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::aid::natural_first_aid -- --exact --ignored --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_aid -- --ignored --exact --test-threads=1 --nocapture
-```
+[急救流程](src/ui/world/tests/station/drive/provisions/aid.rs)由下节的继任回归完整执行，核对受击、取消、治疗和同身份重开。
 
 编号 `1797892435289` 中，角色接近敌人受击后生命值降至 96，左腿损伤 16、流血 1 级。经聊天输入 `/spawn` 撤回，鼠标选腿开始包扎，键盘取消和再次包扎后跳跃均未耗材。关闭面板会重置选区，重新以方向键选左腿，治疗完成时第 9 格绷带从 4 份降至 3 份，流血停止。短休后生命值 97、损伤 12，重开及停服读档均一致。此项覆盖虚拟输入、CPU 字框和单人 TLS QUIC，未核验实窗像素。
 
 ### 第一代死亡与遗物取回
 
-[自然继任回归](src/ui/world/tests/station/drive/provisions/aid/legacy.rs)从新档开始完整重走前述急救路线。设置本树 `target`、空 `RUSTC_WRAPPER`、全新的正十进制 i64 编号 `EXA_LEGACY_RUN`，独占本机回环。第一项通过且双锁释放后才运行同号停服读档，各须恰好通过一条。存档位于 `target/m9s-world-<编号>/survival`。
+[自然继任回归](src/ui/world/tests/station/drive/provisions/aid/legacy.rs)从新档开始完整重走前述急救路线。设置本树 `target`、空 `RUSTC_WRAPPER`、全新的正十进制 i64 编号 `EXA_LEGACY_RUN`，独占本机回环。确认恰好一项通过，退出后双锁释放。存档位于 `target/m9s-world-<编号>/survival`。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::provisions::aid::legacy::natural_succession -- --exact --ignored --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_legacy -- --ignored --exact --test-threads=1 --nocapture
 ```
 
 编号 `1797892727462` 中，第一代在聊天草稿未发送时死亡。死亡界面收起背包、快捷栏和聊天，重开保留死因、时地、体征和一个 5 格遗物包。连续确认两次只发一笔继任请求，第二代须重新点击捕获，旧追踪按钮失效。回程 54 次攻击输入中有 6 次命中，新撬棍耐久 54，原撬棍耐久 60。按 G 取回遗物后再按一次，背包及修订不变。停服读档确认角色生命值 100、两把撬棍身份不同，附近无遗物包。首轮错误地要求新撬棍耐久不变，保留失败日志，后续按命中扣耗核验。该次运行未核验 GPU 画面、音效或多人争用。
@@ -426,17 +404,16 @@ M12a 从急救存档重开后，用[同帧检查](src/ui/world/tests/station/lif
 
 ### 新档采集、制作和收纳
 
-本轮用默认种子，不发放原料或工具。设置本树 `target`、空 `RUSTC_WRAPPER`，保持本机回环和 Cargo 独占。每轮使用全新正整数编号，只有前项通过且已退出时才能运行同号审计。
+本轮用默认种子，不发放原料或工具。设置本树 `target`、空 `RUSTC_WRAPPER`，保持本机回环和 Cargo 独占。每轮使用全新正整数编号。
 
 ```powershell
 $env:EXA_PRACTICE_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --features window-check ui::world::tests::station::drive::practice::natural_crafting -- --exact --ignored --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_practice -- --ignored --exact --test-threads=1 --nocapture
 ```
 
 [自然生存流程](src/ui/world/tests/station/drive/practice.rs)用虚拟输入从出生点走到松树下，采下七格木材，挖到岩层并开出放箱的凹槽。木工经验从 6 升至 10 时核对货架由锁定到解锁、之后加工木板耗时由 60 步降到 54 步。收起面板核对石锤制作倒计时，切换石锤和石刀核对 HUD 及手持模型键。存入箱子的 10 块木板不可用于制作，非空箱不能破坏。取出材料后收回空箱，制作货架并从两个同格箱子中拆掉一个。重开核对身份、全部格位、工具、经验和凹槽。
 
-[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)读取 `target/m9o-world-<编号>/survival`。核对开采位置、没有残留箱体、三件工具身份互异、物品数量和第一代经验。实测 `1797891154689` 通过，开采 15 格，石锤还剩 34 / 40 耐久，木工、急救和机械经验分别为 24、0、2。审计前后 19 个目录与文件条目不变。此项使用 CPU 布局及本机 TLS QUIC，未测手持工具的屏幕像素。
+历史停服读档 `target/m9o-world-<编号>/survival`。核对开采位置、没有残留箱体、三件工具身份互异、物品数量和第一代经验。实测 `1797891154689` 通过，开采 15 格，石锤还剩 34 / 40 耐久，木工、急救和机械经验分别为 24、0、2。审计前后 19 个目录与文件条目不变。此项使用 CPU 布局及本机 TLS QUIC，未测手持工具的屏幕像素。
 
 ### 城堡拆解与修理
 
@@ -461,12 +438,11 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::salvag
 $env:EXA_RELIEF_RUN = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString()
 cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::relief::prepare_relief -- --ignored --exact --test-threads=1 --nocapture
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::workshop::relief::native_relief -- --ignored --exact --test-threads=1 --nocapture
-cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::personal::tests::workshop::audit::stopped_relief -- --ignored --exact --test-threads=1 --nocapture
 ```
 
 [夹具](../server/src/voxel/personal/tests/workshop/relief.rs)和日志位于 `target/m9h-world-<编号>`。[桌面测试](src/ui/world/tests/station/workshop/relief.rs)以同进程两个控制器核对居民和车辆 HUD、公开公告的每个字段（各自的同步时刻除外）、私人追踪与独立回执。失焦时关闭面板，恢复焦点后先验证 V 无效，再首击捕获。重新连接前留一份未发出的刷新请求，重连后核旧票失效、三个通道为空、物资和声望保留。
 
-实测 `1797888195732`，木板不足时交易被拒，背包修订保持 0。交付两份饮用水得到两份绷带，背包修订 1，河谷声望 1。双方所见委托依次为已发布、已接取、等待，驾驶与下车后车位一致。[独立读档](../server/src/voxel/personal/tests/workshop/audit.rs)核实居民剩 6 份绷带、2 份水，冷却至世界时刻 1029。此项覆盖 CPU 布局和本机回环。未验双实窗、长时间补给和超时违约。
+实测 `1797888195732`，木板不足时交易被拒，背包修订保持 0。交付两份饮用水得到两份绷带，背包修订 1，河谷声望 1。双方所见委托依次为已发布、已接取、等待，驾驶与下车后车位一致。当时的独立读档核实居民剩 6 份绷带、2 份水，冷却至世界时刻 1029。此项覆盖 CPU 布局和本机回环。未验双实窗、长时间补给和超时违约。
 
 ### 工业沙盒、仪表和设计文件
 

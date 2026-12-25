@@ -6,11 +6,9 @@ use crate::ui::{
 };
 use exa_native_client::{
     controller::Ui,
-    input::{Direction, Edge, Event, Key},
+    input::{Edge, Event, Key},
 };
 use winit::keyboard::Key as Logical;
-
-mod online;
 
 // winit KeyEvent has private fields. Route through Input and then Controller as on desktop.
 fn v(d: &mut Driver) {

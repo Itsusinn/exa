@@ -54,7 +54,7 @@ cargo +stable test --locked --jobs 2 @render --all-targets --all-features -- --t
 
 按需单跑，分别记录 dev 和 release。保留输入标识、原始行与统计，不能把独立实验的耗时相加减解释为端到端成本。
 
-- [服务端生成与调度](server-cpu.md#复跑)只精确选 `network::distant::r10::forest`，检查 R10_CPU_PASS。把打印目录设为 EXA_R10_RUN 后用 stats::report 复算。服务端分项只核对当前采集的统计，不读取历史录制。
+- [服务端生成与调度](server-cpu.md#复跑)只精确选 `network::distant::r10::forest`，检查 R10_CPU_PASS。每轮在停表后自动复算。服务端分项只核对当前采集的统计，不读取历史录制。
 - [编解码与回环](loopback.md#复跑)用 `exa-render-capture.exe loopback A2 SNAPSHOT_ID` 复放固定流，另跑 `diagnose` 后 verify 新实录。核对完整标识、帧和应用结果，保留实际到达与等待。
 - [网格和交接](mesh-cpu.md#复跑与复算)用同组 A2、A3 和 B2 的两项外部摘要，重复 compile/verify，核对 cpu.json 和 index.json 边界。按原段导出 jobs.txt，设置 EXA_MESSAGES、EXA_JOBS 后精确运行 `distant::r10::replay_build`，逐项核对键、步幅和顶点。未交付结果、轮询和写盘单列。
   [客户端测试读取器](../../crates/client/src/distant/r10/r10_input.rs)只接受当前 v37 `messages.rmp`，由 `EXA_R10_V37_SHA256` 绑定消息文件本身的 64 位小写 SHA-256。摘要不能填 snapshot.id、采集器或场景指纹。读取器对跨会话 ClockSync 检查非递减，不能据此推断生产连接共享时钟下界。

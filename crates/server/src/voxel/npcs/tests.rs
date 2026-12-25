@@ -5,6 +5,28 @@ use std::time::Instant;
 mod vision;
 mod walking;
 
+fn tank(origin: [i32; 3]) -> Equipment {
+    Equipment {
+        id: 1,
+        revision: 0,
+        kind: EquipmentKind::Tank,
+        origin,
+        axis: 0,
+        pipe_ends: None,
+        tank_size: None,
+        column_design: None,
+        contents: vec![],
+        internal_energy_j: 0.,
+        enabled: false,
+        unit_enabled: false,
+        utility: None,
+        opening: 1.,
+        pump_reversed: false,
+        thermal: None,
+        reading: None,
+    }
+}
+
 impl VoxelWorld {
     pub(in crate::voxel) fn spawn_test_npc(&mut self, i: u32, position: [f32; 3]) -> Entity {
         self.npcs.spawn((Npc {

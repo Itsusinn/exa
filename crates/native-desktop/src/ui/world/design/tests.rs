@@ -1,4 +1,4 @@
-//! Use the real controller and desktop routing. Test rejection and invalidation offline and success in the sandbox.
+//! Use the real controller and desktop routing. Test rejection and invalidation offline.
 use super::*;
 use crate::ui::{
     tests::{Driver, Forbidden},
@@ -6,8 +6,6 @@ use crate::ui::{
 };
 use exa_native_client::input::{Capture, Edge, Event, Key, Modifiers};
 use winit::keyboard::{Key as Logical, ModifiersState, NamedKey};
-
-mod online;
 
 fn key(d: &mut Driver, key: Key, shift: bool, synthetic: bool) {
     // winit KeyEvent has private fields. Route to text services and physical keys in normal desktop order.

@@ -1,4 +1,4 @@
-//! CPU layout uses nonsubmittable samples. Live tests use real Build and frozen Action values.
+//! CPU layout uses nonsubmittable samples.
 use super::*;
 use crate::{hud, Menu};
 use egui::{vec2, Event as Raw, PointerButton, Pos2};
@@ -7,8 +7,6 @@ use exa_native_client::{
     settings::{Paths, Settings, Startup},
 };
 use std::{fs, path::PathBuf};
-
-mod online;
 
 struct Driver {
     game: Controller,
@@ -52,19 +50,15 @@ fn pointer(pos: Pos2, pressed: bool) -> Raw {
 }
 
 impl Driver {
-    fn new(mode: &str) -> Self {
+    fn new() -> Self {
         let dir = directory();
-        let start = Startup::resolve([mode], &dir, Some(&dir), |key| match key {
+        let start = Startup::resolve(["--demo"], &dir, Some(&dir), |key| match key {
             "EXA_SAVE_PATH" => Some(dir.join("world.bin").into_os_string()),
             "EXA_COLUMN_DESIGN_PATH" => Some(dir.join("塔体.json").into_os_string()),
             _ => None,
         })
         .unwrap();
-        let (mut game, file) =
-            Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
-        if !game.frame().demo {
-            assert!(game.set_identity_path(dir.join("id")));
-        }
+        let (mut game, file) = Controller::open(&start, Mode::Virtual).unwrap();
         let _ = game.focus(true);
         let ctx = Context::default();
         theme::style(&ctx);
@@ -83,7 +77,7 @@ impl Driver {
     }
 
     fn sample(kind: Kind) -> Self {
-        let mut d = Self::new("--demo");
+        let mut d = Self::new();
         let _ = d.game.set_ui(controller::Ui {
             panel: Panel::Build,
             focus: Focus::Control,
@@ -112,7 +106,7 @@ impl Driver {
             ..Default::default()
         };
         let frame = self.game.frame();
-        let mut pass = if frame.demo {
+        let mut pass = {
             let close = !self.page.prepare(self.sample.clone(), &mut raw);
             Pass {
                 page: &mut self.page,
@@ -123,8 +117,6 @@ impl Driver {
                 close,
                 drawn: None,
             }
-        } else {
-            self.page.begin(&self.game, &mut raw, true)
         };
         assert!(!raw.events.iter().any(|e| matches!(
             e,

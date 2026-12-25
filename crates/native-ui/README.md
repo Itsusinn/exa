@@ -120,10 +120,10 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --lib crafting::tests:: --
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m6d-" + [guid]::NewGuid())
 cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib crafting::tests:: -- --test-threads=1
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m6d-" + [guid]::NewGuid())
-cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib crafting::tests::online::survival_click_profession_and_planks -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features --lib crafting::tests::online::craft_confirmation_tracks_inventory_and_focus -- --exact --ignored --test-threads=1 --nocapture
 ```
 
-CPU 测试用虚拟输入和不可提交的长名称样本检查多遍布局、滚动与焦点。单独的 IPv4 TLS QUIC 回环从默认种子新生存档步行采松木，使用真实目录和控件核对选职、撤销、修订变化、失焦、取消、收页后制板与日志跳转。未覆盖实窗、中文字体观感、硬件输入与听感、成功修理和拆解、双端争抢或继任。
+CPU 测试用虚拟输入和不可提交的长名称样本检查多遍布局、滚动与焦点。单独的 IPv4 TLS QUIC 回环从默认种子新生存档步行采松木，使用真实目录和控件核对选职、撤销、库存变化后松键失效、失焦后拒绝旧请求、重新提交、点击取消与斜杠转入行动记录。完成结算见 [Controller 制作回环](../native-client/src/host/crafting/tests/online.rs)。未覆盖实窗、中文字体观感、硬件输入与听感、成功修理和拆解、双端争抢或继任。
 
 ## 车辆、居民与委托追踪
 
@@ -151,7 +151,7 @@ $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m7b-" + [guid]::NewGu
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib frontier:: -- --test-threads=1
 ```
 
-CPU 测试覆盖按钮票据、旧报价、失焦与重开、双遍布局、缩放滚动及 16+1 追踪分页。真实回执与重连由 [Controller 回环](../native-client/src/frontier/tests/online.rs)验证。桌面层检查 [V 页与菜单、焦点及库存的交互](../native-desktop/src/ui/world/frontier/tests/online.rs)。以下双端到期测试保留在线页面刷新。
+CPU 测试覆盖按钮票据、旧报价、失焦与重开、双遍布局、缩放滚动及 16+1 追踪分页。真实回执与重连由 [Controller 回环](../native-client/src/frontier/tests/online.rs)验证。桌面层保留 V 页、菜单、焦点及库存的输入桥接单测。以下双端到期测试保留在线页面刷新。
 
 ### 居民委托到期与重连
 
@@ -199,11 +199,9 @@ $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e1-" + [guid]::NewG
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib build:: -- --test-threads=1
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e1-" + [guid]::NewGuid())
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib build:: -- --test-threads=1
-$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e1-" + [guid]::NewGuid())
-cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib build::tests::online::sandbox_tank_spec_and_placement -- --exact --ignored --test-threads=1 --nocapture
 ```
 
-CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、双遍布局、过期操作、文件失败及铺管提示。单人 IPv4 TLS QUIC 回环使用真实控制器和沙盒补给，核对取消与应用不扣料、右键放置的权威位置、规格、轴向、容量和扣料，以及过期导入、坏文件和 J 草稿隔离。桌面接线、三维预览、实窗字形、声音及真实铺管不在本组测试内。
+CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、双遍布局、过期操作、文件失败及铺管提示。权威放置和扣料由[变径罐双端回环](#变径罐和双端换热报告)检查，设计导入见[三口塔回环](#三口塔设计和接管)。
 
 ## 设备检查与过程控制
 
@@ -236,7 +234,7 @@ CPU 用例用离线布局样本和虚拟输入检查尺寸、焦点、滚动、�
 
 ### E 页定向验证
 
-在仓库根串行运行，每次使用新目录。最后一条仅运行指定的单人回环。
+在仓库根串行运行，每次使用新目录。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
@@ -245,11 +243,9 @@ $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e2-" + [guid]::NewG
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib inspection:: -- --test-threads=1
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e2-" + [guid]::NewGuid())
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib inspection:: -- --test-threads=1
-$env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e2-" + [guid]::NewGuid())
-cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib inspection::tests::online::sandbox_inspection_click_and_readback -- --exact --ignored --test-threads=1 --nocapture
 ```
 
-离线夹具用生产 Input 映射按键，检查双遍布局、窄屏滚动、失效按下、双流道、暂停与文字版。IPv4 TLS QUIC 回环通过生产 Controller、虚拟按键和 egui 点击核对启泵、反向、手动换热 25%、未接通的四条线路、关闭和停服。未覆盖真实阀门与单元投运、完整接管、双端争用、供电供水操作、桌面接线、实窗画面、字形或听感。
+离线夹具用生产 Input 映射按键，检查双遍布局、窄屏滚动、失效按下、双流道、暂停与文字版。启泵、反向与跨帧按钮失效见[双人泵阀联动](#双人泵阀联动)，热控冲突和接管报告由下列双端场景验证。
 
 ### 双端热控冲突
 
@@ -404,7 +400,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib design:: -
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e4-" + [guid]::NewGuid())
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design:: -- --test-threads=1
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("m8e4-" + [guid]::NewGuid())
-cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design::tests::online::sandbox_j_calculate_file_and_build -- --exact --ignored --test-threads=1 --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design::tests::online::design_file_tickets_and_build -- --exact --ignored --test-threads=1 --nocapture
 $env:EXA_HOST_TEST_DIR = Join-Path $env:CARGO_TARGET_DIR ("design-" + [guid]::NewGuid())
 cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features --lib design::tests::online::profile_check::live_stages_and_failure -- --ignored --exact --test-threads=1 --nocapture
 ```
@@ -413,7 +409,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --all-features -
 
 [图表回环](src/design/tests/online/profile_check.rs)在 1240×1050 逻辑点的生产布局中提交默认设计，计算时把回流比从 2 改为 3。原报告的温度和两条组成曲线须与七级返回值逐点一致。按最终字框和曲线点核选级、方向键、再沸器、科学记数残差。翻页后等控件矩形连续 12 帧不变，再核悬停、按下、松开同点。另用 100 kPa 和正丁烷摩尔分率 0.99 验证越界诊断、无残图，重算时失焦，重开不能显示旧结果。退出核世界和身份锁。
 
-CPU 测试检查多遍布局、窄窗、输入精度、丢帧恢复、修订与图表边界。回环使用生产控制器、虚拟输入和 egui 点击，覆盖计算、取消、改参旧图、后台文件与建造交接。桌面线程调度、实窗画面、字形、听感、实际放塔和接管另验。
+CPU 测试检查多遍布局、窄窗、输入精度、丢帧恢复、修订与图表边界。回环使用生产控制器、虚拟输入和 egui 点击，覆盖计算、点击取消、改参旧图、后台文件与建造交接。取消后的重算由 [Controller 设计回环](../native-client/src/host/design/tests/online.rs)验证。桌面线程调度、实窗画面、字形、听感、实际放塔和接管另验。
 
 ## 叠加到场景
 

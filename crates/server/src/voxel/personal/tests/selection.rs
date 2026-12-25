@@ -176,19 +176,7 @@ fn occupied_seat_revokes_cargo_only_and_keeps_the_drivers_private_page() {
 // Match the player prefix and live NPC query of World3d without advancing
 // another step between command commit and the two recipients' reads.
 fn seat_frame(w: &mut VoxelWorld, ticket: u64, driver: Option<u32>) -> PrivateSnapshot {
-    let mut players: Vec<_> = w
-        .players
-        .iter()
-        .filter(|(_, p)| p.life_phase() != LifePhase::AwaitingSuccessor)
-        .map(|(&id, p)| Actor3d {
-            id,
-            kind: 0,
-            position: p.character.body.position,
-            yaw: p.character.yaw,
-            hp: p.character.hp,
-            max_hp: 100,
-        })
-        .collect();
+    let mut players = players(w, true);
     players.sort_by_key(|a| a.id);
     let [mine, other] = [1, 2].map(|id| {
         let position = w.players[&id].character.body.position;
@@ -201,15 +189,7 @@ fn seat_frame(w: &mut VoxelWorld, ticket: u64, driver: Option<u32>) -> PrivateSn
         assert_eq!(public, scene);
         assert_eq!(private, frame);
         public.validate_for(position, &actors).unwrap();
-        private
-            .validate_for(
-                id,
-                w.players[&id].character.life.generation,
-                w.clock.elapsed_ticks(),
-                &public,
-                w.registry,
-            )
-            .unwrap();
+        validate(w, id, &public, &private);
         let row = public.vehicle(1).unwrap();
         assert_eq!(row.driver.map(|d| d.player_id), driver);
         if id == 1 {

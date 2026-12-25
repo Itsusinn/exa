@@ -103,7 +103,7 @@ fn body(d: &mut Driver) {
 #[ignore = "requires a system CJK font, isolated IPv4 loopback and EXA_HOST_TEST_DIR"]
 fn panel_navigation() {
     let mut d = Driver::new(true);
-    theme::fonts::install_windows(&d.ctx).unwrap();
+    theme::fonts::install_for_test(&d.ctx).unwrap();
     d.wait(|f| f.world.ready && f.world.body.grounded);
     let bag = d.game.frame().world.inventory.clone();
     for pixels in [[800, 500], [1280, 720], [1280, 800], [2560, 1600]] {

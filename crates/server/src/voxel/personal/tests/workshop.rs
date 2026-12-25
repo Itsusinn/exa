@@ -60,14 +60,26 @@ fn park(w: &mut VoxelWorld) {
         .unwrap();
 }
 
-fn create(dir: &Path) -> Result<()> {
+fn run_number(key: &str) -> Result<i64> {
+    let raw = std::env::var(key)?;
+    let id = raw.parse::<i64>()?;
+    ensure!(id > 0 && raw == id.to_string());
+    Ok(id)
+}
+
+fn create_pair(dir: &Path, residents: i32, names: [&str; 2]) -> Result<(VoxelWorld, [Peer; 2])> {
     fs::create_dir(dir)?;
     let ids = [Uuid::new_v4(), Uuid::new_v4()];
-    for (name, id) in ["trader.uuid", "builder.uuid"].into_iter().zip(ids) {
+    for (name, id) in names.into_iter().zip(ids) {
         write!(fs::File::create_new(dir.join(name))?, "{id}")?;
     }
-    let (mut w, _a) = room_for(18, *ids[0].as_bytes());
-    let _b = join(&mut w, 2, *ids[1].as_bytes());
+    let (mut world, first) = room_for(residents, *ids[0].as_bytes());
+    let second = join(&mut world, 2, *ids[1].as_bytes());
+    Ok((world, [first, second]))
+}
+
+fn create(dir: &Path) -> Result<()> {
+    let (mut w, _peers) = create_pair(dir, 18, ["trader.uuid", "builder.uuid"])?;
     for i in 1..18 {
         accept(&mut w, 1, resident(i));
     }
@@ -167,9 +179,7 @@ fn workshop_roundtrip_preserves_supplies_claims_and_damage() -> Result<()> {
 #[test]
 #[ignore = "Requires a fresh EXA_WORKSHOP_RUN for two isolated native clients"]
 fn prepare_workshop() -> Result<()> {
-    let value = std::env::var("EXA_WORKSHOP_RUN")?;
-    let id = value.parse::<i64>()?;
-    ensure!(id > 0 && value == id.to_string());
+    let id = run_number("EXA_WORKSHOP_RUN")?;
     let dir = target()?.join(format!("m9f-world-{id}"));
     create(&dir)?;
     reopen(&dir)?;

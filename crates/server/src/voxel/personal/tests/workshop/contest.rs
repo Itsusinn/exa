@@ -6,13 +6,7 @@ pub(super) const CAR: [f32; 3] = [16.5, 7., 16.5];
 pub(super) const MOUNTS: [Option<u8>; 5] = [Some(100), Some(100), Some(100), None, Some(100)];
 
 fn stage(dir: &Path) -> Result<()> {
-    fs::create_dir(dir)?;
-    let ids = [Uuid::new_v4(), Uuid::new_v4()];
-    for (name, id) in ["alice.uuid", "bob.uuid"].into_iter().zip(ids) {
-        write!(fs::File::create_new(dir.join(name))?, "{id}")?;
-    }
-    let (mut w, _a) = room_for(1, *ids[0].as_bytes());
-    let _b = join(&mut w, 2, *ids[1].as_bytes());
+    let (mut w, _peers) = create_pair(dir, 1, ["alice.uuid", "bob.uuid"])?;
     for (id, pos) in [1, 2].into_iter().zip(FEET) {
         let p = w.players.get_mut(&id).unwrap();
         p.character.body.position = pos;
@@ -101,9 +95,7 @@ fn contest_starts_with_one_plank_and_two_empty_claims() -> Result<()> {
 #[test]
 #[ignore = "Requires a fresh EXA_CARGO_RUN for two independent clients"]
 fn prepare_contest() -> Result<()> {
-    let value = std::env::var("EXA_CARGO_RUN")?;
-    let id = value.parse::<i64>()?;
-    ensure!(id > 0 && value == id.to_string());
+    let id = run_number("EXA_CARGO_RUN")?;
     stage(&target()?.join(format!("m9g-world-{id}")))?;
     eprintln!("Prepared cargo contest {id}: vehicle 1 v6, slot 9, one plank");
     Ok(())

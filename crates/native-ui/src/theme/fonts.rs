@@ -2,6 +2,11 @@ use super::display;
 use egui::{epaint::Fonts, Context, FontData, FontDefinitions, FontFamily, FontId};
 use std::{env, fs, io, path::Path};
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use install_linux as install_for_test;
+#[cfg(all(test, not(target_os = "linux")))]
+pub(crate) use install_windows as install_for_test;
+
 const CANDIDATES: &[(&str, &str)] = &[
     ("msyh.ttc", "msyhbd.ttc"),
     ("NotoSansSC-VF.ttf", "NotoSansSC-Bold.ttf"),

@@ -1,8 +1,6 @@
 use super::*;
-use crate::voxel::survivors::{
-    roster::{Action, External},
-    FirstExploration,
-};
+use crate::voxel::survivors::roster::{Action, External};
+use crate::voxel::test_fixture::residents::{plan, room};
 use exa_model::{
     community::Faction,
     relief::{Character, COOLDOWN_TICKS, DELIVERY_TICKS, OFFER_TICKS, SUPPLY_TICKS},
@@ -12,8 +10,7 @@ use exa_protocol::{
         NoticeState::{Claimed, Posted, Waiting},
         Panel, PanelKey,
     },
-    CharacterLife, ContainerSnapshot, FurnitureFacing, FurnitureKind, GameMode, AIR, BASALT,
-    CHUNK_EDGE, PLANK, WORLD_HEIGHT,
+    CharacterLife, FurnitureKind, GameMode,
 };
 use exa_simulation::grid::Grid;
 use std::collections::BTreeMap;
@@ -54,33 +51,8 @@ fn setup(lives: &Lives) -> (Roster, Grid, [u32; 2]) {
         ([-1, -2], FurnitureKind::Toolbox, Faction::RoadCrew),
     ]
     .map(|(column, kind, faction)| {
-        let [x, z] = column.map(|v| v * CHUNK_EDGE);
-        let mut staged = Grid::unknown();
-        for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-            assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
-        }
-        for i in x..x + CHUNK_EDGE {
-            for j in z..z + CHUNK_EDGE {
-                staged.set([i, 31, j], PLANK);
-                staged.set([i, 36, j], BASALT);
-            }
-        }
-        let position = [x + 8, 32, z + 8];
-        staged.set(position, kind.block(FurnitureFacing::PosZ));
-        let plan = FirstExploration {
-            mode: GameMode::Survival,
-            seed: SEED,
-            column,
-            known: &terrain,
-            staged: &staged,
-            generated: &[ContainerSnapshot {
-                position,
-                revision: 0,
-                items: vec![],
-            }],
-            spawn: Some([80., 32., 80.]),
-            zombie: None,
-        };
+        let (staged, anchor) = room(column, kind);
+        let plan = plan(&terrain, &staged, &anchor);
         let target = plan.candidates()[0].identity();
         assert_eq!(target.faction, faction);
         r.create(&plan, target, clock(CREATED), FREE).unwrap();

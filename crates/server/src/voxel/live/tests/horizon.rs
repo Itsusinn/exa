@@ -67,6 +67,19 @@ fn audit_profile(
     Ok(())
 }
 
+fn check_landing(body: &Body, expected: [f32; 3]) -> Result<()> {
+    ensure!(
+        body.grounded
+            && body
+                .position
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.1),
+        "Unexpected landing {body:?} near {expected:?}"
+    );
+    Ok(())
+}
+
 fn terrain(
     w: &VoxelWorld,
     mut expected: VoxelWorld,
@@ -123,14 +136,7 @@ fn compare(
 #[ignore = "Read the stopped EXA_TERRAIN_RUN after terrain recovery"]
 fn audit_rebuilt_world() -> Result<()> {
     audit(|w, body, bag| {
-        ensure!(
-            body.grounded
-                && body
-                    .position
-                    .into_iter()
-                    .zip([-191.5, 43.002, 0.5])
-                    .all(|(a, b)| (a - b).abs() < 0.1)
-        );
+        check_landing(&body, [-191.5, 43.002, 0.5])?;
         ensure!(bag == Default::default());
         let expected = VoxelWorld::new(12345)?;
         let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
@@ -153,14 +159,7 @@ fn audit_natural_spawn() -> Result<()> {
                 z.floor() as i32
             ) == Some(spawn)
         );
-        ensure!(
-            body.grounded
-                && body
-                    .position
-                    .into_iter()
-                    .zip(spawn)
-                    .all(|(a, b)| (a - b).abs() < 0.1)
-        );
+        check_landing(&body, spawn)?;
         ensure!(
             expected.ground.items_for_test().len() == 1
                 && expected.ground.items_for_test()[0].position == spawn
@@ -185,14 +184,7 @@ fn audit_natural_spawn() -> Result<()> {
 #[ignore = "Read the stopped EXA_TERRAIN_RUN after visiting all eight ecology sites"]
 fn audit_biomes() -> Result<()> {
     audit(|w, body, bag| {
-        ensure!(
-            body.grounded
-                && body
-                    .position
-                    .into_iter()
-                    .zip([328.5, 14., 327.5])
-                    .all(|(a, b)| (a - b).abs() < 0.1)
-        );
+        check_landing(&body, [328.5, 14., 327.5])?;
         ensure!(bag == Default::default());
         let expected = VoxelWorld::new(12345)?;
         ensure!(w.ground.items_for_test() == expected.ground.items_for_test());
@@ -218,14 +210,7 @@ fn audit_biomes() -> Result<()> {
 fn audit_settlements() -> Result<()> {
     use exa_protocol::{InventoryEntry, AIR, CROWBAR};
     audit(|w, body, bag| {
-        ensure!(
-            body.grounded
-                && body
-                    .position
-                    .into_iter()
-                    .zip([945.5, 36., -1458.5])
-                    .all(|(a, b)| (a - b).abs() < 0.1)
-        );
+        check_landing(&body, [945.5, 36., -1458.5])?;
         let mut expected = VoxelWorld::new(12345)?;
         ensure!(w.ground.items_for_test() == expected.ground.items_for_test());
         let spawn = column_at(expected.spawn_position(0).context("Missing spawn")?);
@@ -353,14 +338,7 @@ fn audit_editing() -> Result<()> {
     audit_profile(Some("editing"), None, |_, w, body, bag| {
         let mut expected = VoxelWorld::new(12345)?;
         let spawn = expected.spawn_position(0).context("Missing spawn")?;
-        ensure!(
-            body.grounded
-                && body
-                    .position
-                    .into_iter()
-                    .zip(spawn)
-                    .all(|(a, b)| (a - b).abs() < 0.1)
-        );
+        check_landing(&body, spawn)?;
         let cell = [
             spawn[0].floor() as i32 + 1,
             spawn[1].round() as i32 - 1,

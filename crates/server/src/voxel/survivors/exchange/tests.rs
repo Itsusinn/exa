@@ -1,14 +1,12 @@
 use super::*;
-use crate::voxel::survivors::{roster::External, FirstExploration};
+use crate::voxel::survivors::roster::External;
+use crate::voxel::test_fixture::residents::{plan, room};
 use exa_model::{
     community::{Faction, Good, Offer},
     item::{ItemInstance, CROWBAR},
     relief::{DELIVERY_TICKS, OFFER_TICKS, SUPPLY_TICKS},
 };
-use exa_protocol::{
-    ContainerSnapshot, FurnitureFacing, FurnitureKind, GameMode, InventoryEntry, AIR, BASALT,
-    CHUNK_EDGE, PLANK, WORLD_HEIGHT,
-};
+use exa_protocol::{FurnitureKind, InventoryEntry};
 use exa_simulation::grid::Grid;
 use std::collections::BTreeMap;
 use wire::{Action, Holder, Phase, Trade};
@@ -30,38 +28,13 @@ fn setup(tick: u64) -> (Roster, [Identity; 3]) {
     let mut roster = Roster::from_current_lives(SEED, clock(tick), &lives).unwrap();
     let mut terrain = Grid::unknown();
     let targets = [[-2, -2], [-1, -2], [2, -2]].map(|column| {
-        let [x, z] = column.map(|v| v * CHUNK_EDGE);
-        let mut staged = Grid::unknown();
-        for y in (0..WORLD_HEIGHT).step_by(16) {
-            assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
-        }
-        for i in x..x + 16 {
-            for j in z..z + 16 {
-                staged.set([i, 31, j], PLANK);
-                staged.set([i, 36, j], BASALT);
-            }
-        }
-        let kind = if x > 0 {
+        let kind = if column[0] > 0 {
             FurnitureKind::Toolbox
         } else {
             FurnitureKind::MedicalCabinet
         };
-        let position = [x + 8, 32, z + 8];
-        staged.set(position, kind.block(FurnitureFacing::PosZ));
-        let plan = FirstExploration {
-            mode: GameMode::Survival,
-            seed: SEED,
-            column,
-            known: &terrain,
-            staged: &staged,
-            generated: &[ContainerSnapshot {
-                position,
-                revision: 0,
-                items: vec![],
-            }],
-            spawn: Some([80., 32., 80.]),
-            zombie: None,
-        };
+        let (staged, anchor) = room(column, kind);
+        let plan = plan(&terrain, &staged, &anchor);
         let target = plan.candidates()[0].identity();
         roster
             .create(

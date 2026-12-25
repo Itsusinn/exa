@@ -1,61 +1,9 @@
 use super::*;
 use exa_model::relief::{Character, Phase, DELIVERY_TICKS};
-use survivors::{
-    roster::{Action, External},
-    FirstExploration, Identity,
-};
+use survivors::{roster::Action, Identity};
 
-// Stage a complete unseen room with a real generated anchor. Keep it away
-// from the spawn and streaming radius, with no other actors or equipment.
 fn resident(w: &mut VoxelWorld, x: i32, kind: FurnitureKind) -> Identity {
-    let mut staged = Grid::unknown();
-    let column = [x, -10];
-    let [x, z] = column.map(|n| n * CHUNK_EDGE);
-    for y in (0..WORLD_HEIGHT).step_by(16) {
-        assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
-    }
-    for i in x..x + 16 {
-        for j in z..z + 16 {
-            staged.set([i, 31, j], PLANK);
-            staged.set([i, 36, j], BASALT);
-        }
-    }
-    let position = [x + 8, 32, z + 8];
-    staged.set(position, kind.block(FurnitureFacing::PosZ));
-    let anchor = ContainerSnapshot {
-        position,
-        revision: 0,
-        items: vec![],
-    };
-    let plan = FirstExploration {
-        mode: w.mode,
-        seed: w.world_seed,
-        column,
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
-        spawn: w.spawn_sites.first().copied(),
-        zombie: None,
-    };
-    let key = plan.candidates()[0].identity();
-    w.frontier
-        .roster
-        .as_mut()
-        .unwrap()
-        .create(
-            &plan,
-            key,
-            w.clock,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap();
-    w.terrain.blocks.extend(staged.blocks);
-    w.containers.insert(position, anchor);
-    key
+    crate::voxel::test_fixture::residents::publish(w, [x, -10], kind).identity
 }
 
 fn accept(w: &mut VoxelWorld, key: Identity) {

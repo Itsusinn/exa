@@ -2,16 +2,13 @@ use super::*;
 use crate::voxel::survivors::{
     patrol::Local,
     roster::{Action, External},
-    FirstExploration,
 };
+use crate::voxel::test_fixture::residents::{plan, room};
 use exa_model::{
     community::Faction,
     relief::{DELIVERY_TICKS, SUPPLY_TICKS},
 };
-use exa_protocol::{
-    CharacterLife, ContainerSnapshot, FurnitureFacing, FurnitureKind, GameMode, AIR, BASALT,
-    CHUNK_EDGE, PLANK, WORLD_HEIGHT,
-};
+use exa_protocol::{CharacterLife, FurnitureKind};
 use exa_simulation::grid::Grid;
 use std::collections::BTreeMap;
 
@@ -46,38 +43,13 @@ fn setup<const N: usize>() -> (Roster, Grid, [u32; N]) {
     let mut ids = [0; N];
     for i in (0..N).rev() {
         let column = [i as i32 * 16 - 20, -2];
-        let [x, z] = column.map(|v| v * CHUNK_EDGE);
-        let mut staged = Grid::unknown();
-        for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-            assert!(staged.apply_chunk([x, y, z], &[AIR; 4096]));
-        }
-        for a in x..x + CHUNK_EDGE {
-            for b in z..z + CHUNK_EDGE {
-                staged.set([a, 31, b], PLANK);
-                staged.set([a, 36, b], BASALT);
-            }
-        }
-        let position = [x + 8, 32, z + 8];
         let kind = if i < N.div_ceil(2) {
             FurnitureKind::MedicalCabinet
         } else {
             FurnitureKind::Toolbox
         };
-        staged.set(position, kind.block(FurnitureFacing::PosZ));
-        let plan = FirstExploration {
-            mode: GameMode::Survival,
-            seed: SEED,
-            column,
-            known: &terrain,
-            staged: &staged,
-            generated: &[ContainerSnapshot {
-                position,
-                revision: 0,
-                items: vec![],
-            }],
-            spawn: Some([80., 32., 80.]),
-            zombie: None,
-        };
+        let (staged, anchor) = room(column, kind);
+        let plan = plan(&terrain, &staged, &anchor);
         let target = plan.candidates()[0].identity();
         roster.create(&plan, target, clock(0), FREE).unwrap();
         ids[i] = target.network_id;

@@ -2,13 +2,7 @@
 use super::*;
 
 fn stage(dir: &Path) -> Result<()> {
-    fs::create_dir(dir)?;
-    let ids = [Uuid::new_v4(), Uuid::new_v4()];
-    for (name, id) in ["alice.uuid", "bob.uuid"].into_iter().zip(ids) {
-        write!(fs::File::create_new(dir.join(name))?, "{id}")?;
-    }
-    let (mut w, _a) = room_for(1, *ids[0].as_bytes());
-    let _b = join(&mut w, 2, *ids[1].as_bytes());
+    let (mut w, _peers) = create_pair(dir, 1, ["alice.uuid", "bob.uuid"])?;
     w.terrain.set([28, 6, 32], SNOW);
     let p = w.players.get_mut(&1).unwrap();
     p.character.body.position = [28.5, 7., 32.5];
@@ -98,9 +92,7 @@ fn cold_checkpoint_reopens_with_only_one_free_unit() -> Result<()> {
 #[test]
 #[ignore = "Requires a fresh EXA_RESCUE_RUN for two independent clients"]
 fn prepare_rescue() -> Result<()> {
-    let value = std::env::var("EXA_RESCUE_RUN")?;
-    let id = value.parse::<i64>()?;
-    ensure!(id > 0 && value == id.to_string());
+    let id = run_number("EXA_RESCUE_RUN")?;
     stage(&target()?.join(format!("m9j-world-{id}")))?;
     eprintln!("Prepared rescue {id}: hypothermia, two lives, one free unit");
     Ok(())

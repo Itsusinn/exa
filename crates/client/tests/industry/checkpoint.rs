@@ -1,5 +1,6 @@
 //! Reopen every checkpoint. Create the second, mutable copy only for a native run.
-use super::{facts, VoxelWorld};
+use super::{facts, Equipment, EquipmentKind, VoxelWorld, STONE};
+use exa_server::industry_data::{ExchangeLedger, IndustryArchive};
 use std::{fs, io::Write, path::Path};
 pub(super) enum Scenario {
     Assembly,
@@ -106,4 +107,51 @@ pub(super) fn operators(dir: &Path) {
         .unwrap();
     }
     fs::File::create_new(dir.join("ready")).unwrap();
+}
+
+// Seed only the sole empty archive in a fresh test directory.
+pub(super) fn seed_devices(
+    path: &Path,
+    devices: std::collections::BTreeMap<u64, Equipment>,
+    ledger: Option<ExchangeLedger>,
+    supported_tanks: bool,
+) -> VoxelWorld {
+    let mut world = super::construction_pad(-32..64, -32..64, 110);
+    let occupied: std::collections::BTreeSet<_> = devices
+        .values()
+        .flat_map(exa_simulation::equipment::occupied_cells)
+        .collect();
+    for d in devices.values().filter(|d| {
+        matches!(d.kind, EquipmentKind::Vessel | EquipmentKind::Condenser)
+            || supported_tanks && d.kind == EquipmentKind::Tank
+    }) {
+        for x in d.origin[0]..d.origin[0] + d.size()[0] {
+            for z in d.origin[2]..d.origin[2] + d.size()[2] {
+                let p = [x, d.origin[1] - 1, z];
+                if !occupied.contains(&p) {
+                    world.terrain.set(p, STONE);
+                }
+            }
+        }
+    }
+    world.save(path).unwrap();
+    let mut files = fs::read_dir(path.with_extension("industry")).unwrap();
+    let archive_path = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none());
+    let old = exa_server::industry_data::read(&archive_path).unwrap();
+    world.terrain.equipment.replace(devices);
+    let archive = IndustryArchive::capture(
+        &world.terrain,
+        old.seed,
+        old.last_update,
+        old.generation,
+        1,
+        1000,
+        ledger.unwrap_or(old.ledger),
+    )
+    .unwrap();
+    // This is the sole empty archive of a freshly generated isolated test world.
+    std::fs::remove_file(&archive_path).unwrap();
+    exa_server::industry_data::write_new(&archive_path, &archive).unwrap();
+    VoxelWorld::load(path).unwrap()
 }

@@ -196,7 +196,7 @@ impl Driver {
     }
 
     fn exercise(&mut self) {
-        theme::fonts::install_windows(&self.ctx).unwrap();
+        theme::fonts::install_for_test(&self.ctx).unwrap();
         self.open();
         let bag = self.game.frame().world.inventory.slots.clone();
         let equipment = self.game.frame().world.equipment_revision;

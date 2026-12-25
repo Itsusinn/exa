@@ -101,10 +101,7 @@ fn stopped() {
     verify(&before, &after);
 }
 
-use exa_server::{
-    industry_data::{ExchangeLedger, IndustryArchive},
-    process,
-};
+use exa_server::{industry_data::ExchangeLedger, process};
 use std::{collections::BTreeMap, path::Path};
 #[path = "../../../server/tests/support/units_fixture.rs"]
 mod units_fixture;
@@ -164,24 +161,6 @@ fn close(a: f64, b: f64) {
     );
 }
 fn seed_world(path: &Path) -> VoxelWorld {
-    let mut world = VoxelWorld::new(12345).unwrap();
-    for x in (-32..64).step_by(16) {
-        for z in (-32..64).step_by(16) {
-            for y in (0..WORLD_HEIGHT).step_by(16) {
-                if !world.terrain.blocks.contains_key(&[x, y, z]) {
-                    assert!(world.terrain.apply_chunk([x, y, z], &vec![AIR; 4096]));
-                }
-            }
-        }
-    }
-    for x in -32..64 {
-        for z in -32..64 {
-            world.terrain.set([x, 80, z], STONE);
-            for y in 81..110 {
-                world.terrain.set([x, y, z], AIR);
-            }
-        }
-    }
     let mut devices = units_fixture::fixture([0, 81, 16]);
     for (id, amounts, t) in [
         (1, [1500.0, 1500.0], 330.0),
@@ -196,25 +175,6 @@ fn seed_world(path: &Path) -> VoxelWorld {
     }
     process::fill_water(devices.get_mut(&6).unwrap(), 4000.0, 365.0).unwrap();
     process::fill_water(devices.get_mut(&8).unwrap(), 4000.0, 300.0).unwrap();
-    let occupied: std::collections::BTreeSet<_> = devices
-        .values()
-        .flat_map(exa_simulation::equipment::occupied_cells)
-        .collect();
-    for d in devices.values().filter(|d| {
-        matches!(
-            d.kind,
-            EquipmentKind::Tank | EquipmentKind::Vessel | EquipmentKind::Condenser
-        )
-    }) {
-        for x in d.origin[0]..d.origin[0] + d.size()[0] {
-            for z in d.origin[2]..d.origin[2] + d.size()[2] {
-                let p = [x, d.origin[1] - 1, z];
-                if !occupied.contains(&p) {
-                    world.terrain.set(p, STONE);
-                }
-            }
-        }
-    }
     let mut ledger = ExchangeLedger::default();
     for d in devices.values().filter(|d| !d.is_empty()) {
         if d.kind == EquipmentKind::Tank {
@@ -228,29 +188,7 @@ fn seed_world(path: &Path) -> VoxelWorld {
             ledger.hydro_injected_energy_j += process::stored_energy_j(d);
         }
     }
-    world.save(path).unwrap();
-    let archive_path = std::fs::read_dir(path.with_extension("industry"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let old = exa_server::industry_data::read(&archive_path).unwrap();
-    world.terrain.equipment.replace(devices);
-    let archive = IndustryArchive::capture(
-        &world.terrain,
-        old.seed,
-        old.last_update,
-        old.generation,
-        1,
-        1000,
-        ledger,
-    )
-    .unwrap();
-    // This is the sole empty archive of a freshly generated isolated test world.
-    std::fs::remove_file(&archive_path).unwrap();
-    exa_server::industry_data::write_new(&archive_path, &archive).unwrap();
-    VoxelWorld::load(path).unwrap()
+    checkpoint::seed_devices(path, devices, Some(ledger), true)
 }
 
 #[tokio::test]

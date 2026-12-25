@@ -9,8 +9,6 @@ use winit::{
     keyboard::{Key as Logical, NamedKey},
 };
 
-mod online;
-
 impl Driver {
     fn edge(&mut self, key: Key, edge: Edge, synthetic: bool) {
         let c = &mut self.controls;

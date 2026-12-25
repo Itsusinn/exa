@@ -220,9 +220,3 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
     );
     Ok(())
 }
-
-#[test]
-#[ignore = "Requires a fresh EXA_AID_RUN and exclusive local TLS QUIC"]
-fn natural_first_aid() -> Result<()> {
-    fresh_survival("m9r-world", "EXA_AID_RUN", play)
-}

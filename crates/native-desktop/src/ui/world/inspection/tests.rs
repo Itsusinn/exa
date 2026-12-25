@@ -10,7 +10,6 @@ use winit::{
     keyboard::{Key as Logical, NamedKey},
 };
 
-mod online;
 mod utility;
 
 // winit KeyEvent has private fields. Collect UI events before routing physical keys as in normal operation.

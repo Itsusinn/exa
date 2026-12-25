@@ -496,6 +496,7 @@ async fn measure(path: &Path) -> Result<()> {
         "batches":batches,"ticks":run.ticks.len(),
         "empty_tiles":hot.view.tiles.values().filter(|(_,b)|b.iter().all(|&v|v==AIR)).count()});
     write(path, "summary.json", &summary)?;
+    stats::report(path)?;
     println!("R10_CPU_PASS {summary}");
     Ok(())
 }

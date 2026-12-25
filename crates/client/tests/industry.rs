@@ -16,6 +16,48 @@ mod reflux;
 #[path = "industry/units.rs"]
 mod units;
 
+// Clear only the footprint of the elevated pad, preserving the natural spawn.
+fn construction_pad(
+    xs: std::ops::Range<i32>,
+    zs: std::ops::Range<i32>,
+    ceiling: i32,
+) -> VoxelWorld {
+    let mut world = VoxelWorld::new(12345).unwrap();
+    let origins = |r: &std::ops::Range<i32>| {
+        (r.start.div_euclid(CHUNK_EDGE) * CHUNK_EDGE..r.end).step_by(CHUNK_EDGE as usize)
+    };
+    for x in origins(&xs) {
+        for z in origins(&zs) {
+            for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
+                let origin = [x, y, z];
+                if !world.terrain.blocks.contains_key(&origin) {
+                    assert!(world.terrain.apply_chunk(origin, &[AIR; 4096]));
+                }
+            }
+        }
+    }
+    for x in xs {
+        for z in zs.clone() {
+            world.terrain.set([x, 80, z], STONE);
+            for y in 81..ceiling {
+                world.terrain.set([x, y, z], AIR);
+            }
+        }
+    }
+    world
+}
+
+async fn start_pair(
+    world: VoxelWorld,
+    [a, b]: [u8; 2],
+) -> (Arc<Mutex<VoxelWorld>>, loopback::Server, Peer, Peer) {
+    let manager = Arc::new(Mutex::new(world));
+    let (address, cert, server) = loopback::Server::start(manager.clone());
+    let first = Peer::connect(address, cert.clone(), a).await;
+    let second = Peer::connect(address, cert, b).await;
+    (manager, server, first, second)
+}
+
 struct Peer {
     _endpoint: quinn::Endpoint,
     connection: quinn::Connection,
@@ -57,15 +99,7 @@ impl Peer {
         origin: [i32; 3],
         design: Option<ColumnDesign>,
     ) -> ClientMessage {
-        let slot = self
-            .model
-            .lock()
-            .await
-            .inventory
-            .slots
-            .iter()
-            .position(|i| i.as_ref().is_some_and(|i| i.item_id == kind.item_id()))
-            .unwrap() as u8;
+        let slot = self.item_slot(kind.item_id()).await;
         let slot = if slot >= 9 {
             let m = self.model.lock().await;
             let revision = m.inventory.revision;
@@ -91,12 +125,7 @@ impl Peer {
         } else {
             slot
         };
-        self.send(ClientMessage::Inventory(
-            0,
-            InventoryCommand::Select { slot },
-        ))
-        .await;
-        self.wait(|m| m.inventory.selected == slot).await;
+        self.select_slot(slot).await;
         let m = self.model.lock().await;
         let (yaw, pitch) = aim(
             m.body.position,
@@ -153,16 +182,25 @@ impl Peer {
         self.model.lock().await.assembly_reply.clone().unwrap()
     }
 
-    async fn select_equipment(&mut self, name: &str) {
-        let slot = self
-            .model
+    async fn item_slot(&self, name: &str) -> u8 {
+        self.model
             .lock()
             .await
             .inventory
             .slots
             .iter()
             .position(|item| item.as_ref().is_some_and(|item| item.item_id == name))
-            .unwrap() as u8;
+            .unwrap() as u8
+    }
+
+    async fn select_equipment(&mut self, name: &str) -> u8 {
+        let slot = self.item_slot(name).await;
+        self.select_slot(slot).await;
+        slot
+    }
+
+    async fn select_slot(&mut self, slot: u8) {
+        assert!(slot < HOTBAR_SLOTS as u8);
         self.send(ClientMessage::Inventory(
             0,
             InventoryCommand::Select { slot },
@@ -304,6 +342,20 @@ impl Peer {
         .await;
     }
 
+    async fn placed_id(&self, origin: [i32; 3]) -> u64 {
+        self.wait(|m| m.terrain.equipment.values().any(|e| e.origin == origin))
+            .await;
+        self.model
+            .lock()
+            .await
+            .terrain
+            .equipment
+            .values()
+            .find(|e| e.origin == origin)
+            .unwrap()
+            .id
+    }
+
     async fn place(&mut self, kind: EquipmentKind, axis: u8, target: [i32; 3]) {
         self.place_sized(kind, axis, target, None).await;
     }
@@ -315,23 +367,7 @@ impl Peer {
         target: [i32; 3],
         tank_size: Option<TankSize>,
     ) {
-        let name = kind.item_id();
-        let slot = self
-            .model
-            .lock()
-            .await
-            .inventory
-            .slots
-            .iter()
-            .position(|item| item.as_ref().is_some_and(|i| i.item_id == name))
-            .unwrap() as u8;
-        assert!(slot < HOTBAR_SLOTS as u8);
-        self.send(ClientMessage::Inventory(
-            0,
-            InventoryCommand::Select { slot },
-        ))
-        .await;
-        self.wait(|m| m.inventory.selected == slot).await;
+        let slot = self.select_equipment(kind.item_id()).await;
         let m = self.model.lock().await;
         let (yaw, pitch) = aim(
             m.body.position,
@@ -474,29 +510,8 @@ mod assembly;
 
 async fn assembly_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(120), async {
-        let mut world = VoxelWorld::new(12345).unwrap();
-        for x in [-16, 0, 16] {
-            for z in [0, 16, 32] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    let origin = [x, y, z];
-                    if !world.terrain.blocks.contains_key(&origin) {
-                        assert!(world.terrain.apply_chunk(origin, &vec![AIR; 4096]));
-                    }
-                }
-            }
-        }
-        for x in -10..28 {
-            for z in 10..39 {
-                world.terrain.set([x, 80, z], STONE);
-                for y in 81..100 {
-                    world.terrain.set([x, y, z], AIR);
-                }
-            }
-        }
-        let manager = Arc::new(Mutex::new(world));
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut first = Peer::connect(address, cert.clone(), 97).await;
-        let mut second = Peer::connect(address, cert, 98).await;
+        let world = construction_pad(-10..28, 10..39, 100);
+        let (manager, server, mut first, mut second) = start_pair(world, [97, 98]).await;
         first.teleport([0.5, 81.0, 13.5]).await;
         second.teleport([16.5, 81.0, 24.5]).await;
         for count in 1..=3 {
@@ -530,20 +545,7 @@ async fn assembly_scenario(native: Option<&std::path::Path>) {
             ] {
                 first.teleport([x as f32 + 0.5, 81.0, stand_z]).await;
                 first.place(kind, 0, [x, 80, z]).await;
-                first
-                    .wait(|m| m.terrain.equipment.values().any(|d| d.origin == [x, 81, z]))
-                    .await;
-                let id = first
-                    .model
-                    .lock()
-                    .await
-                    .terrain
-                    .equipment
-                    .values()
-                    .find(|d| d.origin == [x, 81, z])
-                    .unwrap()
-                    .id;
-                ids.insert((x, z), id);
+                ids.insert((x, z), first.placed_id([x, 81, z]).await);
             }
         }
         first.teleport([0.5, 81.0, 13.5]).await;
@@ -730,25 +732,7 @@ mod pipe;
 
 async fn pipe_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(150), async {
-        let mut world = VoxelWorld::new(12345).unwrap();
-        for x in [-32, -16, 0] {
-            for z in [0, 16] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    let origin = [x, y, z];
-                    if !world.terrain.blocks.contains_key(&origin) {
-                        assert!(world.terrain.apply_chunk(origin, &vec![AIR; 4096]));
-                    }
-                }
-            }
-        }
-        for x in -24..12 {
-            for z in 10..28 {
-                world.terrain.set([x, 80, z], STONE);
-                for y in 81..94 {
-                    world.terrain.set([x, y, z], AIR);
-                }
-            }
-        }
+        let mut world = construction_pad(-24..12, 10..28, 94);
         for x in -13..-5 {
             for z in 12..22 {
                 for y in 81..83 {
@@ -762,10 +746,7 @@ async fn pipe_scenario(native: Option<&std::path::Path>) {
                 world.terrain.set([-13, y, z], STONE);
             }
         }
-        let manager = Arc::new(Mutex::new(world));
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut first = Peer::connect(address, cert.clone(), 95).await;
-        let mut second = Peer::connect(address, cert, 96).await;
+        let (manager, server, mut first, mut second) = start_pair(world, [95, 96]).await;
         first.teleport([-22.0, 81.0, 13.5]).await;
         second.teleport([-22.5, 81.0, 22.5]).await;
         tokio::time::sleep(Duration::from_millis(550)).await;
@@ -1048,30 +1029,8 @@ fn facts(device: &Equipment) -> Equipment {
 #[tokio::test]
 async fn industrial_equipment_streams_to_two_clients_and_survives_reopen() {
     tokio::time::timeout(Duration::from_secs(45), async {
-        let mut world = VoxelWorld::new(12345).unwrap();
-        // An isolated elevated construction pad crossing x=0. Preserve the natural spawn.
-        for x in [-16, 0] {
-            for z in [0, 16] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    let origin = [x, y, z];
-                    if !world.terrain.blocks.contains_key(&origin) {
-                        assert!(world.terrain.apply_chunk(origin, &vec![AIR; 4096]));
-                    }
-                }
-            }
-        }
-        for x in -10..10 {
-            for z in 10..26 {
-                world.terrain.set([x, 80, z], STONE);
-                for y in 81..92 {
-                    world.terrain.set([x, y, z], AIR);
-                }
-            }
-        }
-        let manager = Arc::new(Mutex::new(world));
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut first = Peer::connect(address, cert.clone(), 81).await;
-        let mut second = Peer::connect(address, cert.clone(), 82).await;
+        let world = construction_pad(-10..10, 10..26, 92);
+        let (manager, server, mut first, mut second) = start_pair(world, [81, 82]).await;
         first.teleport([-3.0, 81.0, 16.5]).await;
         second.teleport([-3.0, 81.0, 20.5]).await;
         tokio::time::sleep(Duration::from_millis(550)).await;
@@ -1225,29 +1184,8 @@ mod valve;
 
 async fn valve_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(90), async {
-        let mut world = VoxelWorld::new(12345).unwrap();
-        for x in [-16, 0] {
-            for z in [0, 16] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    let origin = [x, y, z];
-                    if !world.terrain.blocks.contains_key(&origin) {
-                        assert!(world.terrain.apply_chunk(origin, &vec![AIR; 4096]));
-                    }
-                }
-            }
-        }
-        for x in -10..10 {
-            for z in 10..26 {
-                world.terrain.set([x, 80, z], STONE);
-                for y in 81..92 {
-                    world.terrain.set([x, y, z], AIR);
-                }
-            }
-        }
-        let manager = Arc::new(Mutex::new(world));
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut first = Peer::connect(address, cert.clone(), 91).await;
-        let mut second = Peer::connect(address, cert, 92).await;
+        let world = construction_pad(-10..10, 10..26, 92);
+        let (manager, server, mut first, mut second) = start_pair(world, [91, 92]).await;
         first.teleport([-3.0, 81.0, 19.5]).await;
         second.teleport([-3.0, 81.0, 22.5]).await;
         tokio::time::sleep(Duration::from_millis(550)).await;
@@ -1454,29 +1392,8 @@ mod thermal_commands;
 
 async fn thermal_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(150), async {
-        let mut world = VoxelWorld::new(12345).unwrap();
-        for x in [-16, 0] {
-            for z in [0, 16] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    let origin = [x, y, z];
-                    if !world.terrain.blocks.contains_key(&origin) {
-                        assert!(world.terrain.apply_chunk(origin, &vec![AIR; 4096]));
-                    }
-                }
-            }
-        }
-        for x in -10..12 {
-            for z in 10..29 {
-                world.terrain.set([x, 80, z], STONE);
-                for y in 81..92 {
-                    world.terrain.set([x, y, z], AIR);
-                }
-            }
-        }
-        let manager = Arc::new(Mutex::new(world));
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut first = Peer::connect(address, cert.clone(), 93).await;
-        let mut second = Peer::connect(address, cert, 94).await;
+        let world = construction_pad(-10..12, 10..29, 92);
+        let (manager, server, mut first, mut second) = start_pair(world, [93, 94]).await;
         first.thermal_teleport([0.5, 81.0, 13.5]).await;
         second.thermal_teleport([8.5, 81.0, 24.5]).await;
         for count in 1..=2 {
@@ -1496,20 +1413,7 @@ async fn thermal_scenario(native: Option<&std::path::Path>) {
                     .thermal_teleport([x as f32 + 0.5, 81.0, stand_z])
                     .await;
                 first.place(kind, 0, [x, 80, z]).await;
-                first
-                    .wait(|m| m.terrain.equipment.values().any(|e| e.origin == [x, 81, z]))
-                    .await;
-                let id = first
-                    .model
-                    .lock()
-                    .await
-                    .terrain
-                    .equipment
-                    .values()
-                    .find(|e| e.origin == [x, 81, z])
-                    .unwrap()
-                    .id;
-                ids.insert((x, z), id);
+                ids.insert((x, z), first.placed_id([x, 81, z]).await);
             }
         }
         first.thermal_teleport([0.5, 81.0, 13.5]).await;

@@ -58,17 +58,7 @@ impl Peer {
             .await;
         let message = self.place_command(kind, origin, None).await;
         self.send(message).await;
-        self.wait(|m| m.terrain.equipment.values().any(|e| e.origin == origin))
-            .await;
-        self.model
-            .lock()
-            .await
-            .terrain
-            .equipment
-            .values()
-            .find(|e| e.origin == origin)
-            .unwrap()
-            .id
+        self.placed_id(origin).await
     }
 }
 #[tokio::test]
@@ -78,33 +68,13 @@ async fn column_construction_and_external_connections() {
 
 async fn column_scenario(native: Option<&std::path::Path>) {
     tokio::time::timeout(Duration::from_secs(100), async {
-        let mut world = VoxelWorld::new(12345).unwrap();
-        for x in [-16, 0, 16] {
-            for z in [0, 16, 32] {
-                for y in (0..WORLD_HEIGHT).step_by(16) {
-                    if !world.terrain.blocks.contains_key(&[x, y, z]) {
-                        assert!(world.terrain.apply_chunk([x, y, z], &vec![AIR; 4096]));
-                    }
-                }
-            }
-        }
-        for x in -10..28 {
-            for z in 10..39 {
-                world.terrain.set([x, 80, z], STONE);
-                for y in 81..110 {
-                    world.terrain.set([x, y, z], AIR);
-                }
-            }
-        }
+        let mut world = construction_pad(-10..28, 10..39, 110);
         for (range, y) in [(-5..0, 83), (2..6, 85)] {
             for x in range {
                 world.terrain.set([x, y, 16], STONE);
             }
         }
-        let manager = Arc::new(Mutex::new(world));
-        let (address, cert, server) = loopback::Server::start(manager.clone());
-        let mut a = Peer::connect(address, cert.clone(), 101).await;
-        let mut b = Peer::connect(address, cert, 102).await;
+        let (manager, server, mut a, mut b) = start_pair(world, [101, 102]).await;
         a.teleport([0.5, 81.0, 13.5]).await;
         b.teleport([1.5, 81.0, 13.5]).await;
         a.kit(COLUMN_ITEM).await;

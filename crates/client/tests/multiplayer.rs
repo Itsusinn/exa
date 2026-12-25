@@ -84,6 +84,33 @@ async fn client_frames_match_length_prefixed_quic_peer() -> anyhow::Result<()> {
     .await?
 }
 
+fn world_path(suite: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(suite);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(format!("{}.bin", uuid::Uuid::new_v4()))
+}
+
+async fn chat(send: &mut quinn::SendStream, text: String) {
+    write_message(send, &ClientMessage::Chat3d { text })
+        .await
+        .unwrap();
+}
+
+async fn sandbox_input(send: &mut quinn::SendStream, seq: u32, input: PlayerInput) {
+    write_message(
+        send,
+        &ClientMessage::Input3d {
+            generation: 0,
+            seq,
+            input,
+        },
+    )
+    .await
+    .unwrap();
+}
+
 fn generated_chest(world: &VoxelWorld) -> [i32; 3] {
     for (origin, blocks) in &world.terrain.blocks {
         if let Some(i) = blocks.iter().position(|b| *b == CHEST) {
@@ -145,14 +172,7 @@ async fn stalled_authority_bounds_client_inputs_and_resumes_without_disconnect()
             assert_eq!(manager.lock().await.player_count(), 1);
         }
         // The session is still usable for non-movement messages after recovery.
-        write_message(
-            &mut send,
-            &ClientMessage::Chat3d {
-                text: "recovered".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut send, "recovered".into()).await;
         loop {
             let s = snapshot(&mut recv, last_sent).await;
             if s.log.iter().any(|entry| entry.text.contains("recovered")) {
@@ -205,7 +225,7 @@ async fn player_commands_sync_flight_teleport_and_private_feedback_over_quic() {
     tokio::time::timeout(Duration::from_secs(20), async {
         stage!("creating authority");
         let manager = Arc::new(Mutex::new(VoxelWorld::new(12345).unwrap()));
-let (address,cert,server)=loopback::Server::start(manager);
+        let (address, cert, server) = loopback::Server::start(manager);
         let (_e1, c1) = connect_endpoint(address, cert.clone()).await.unwrap();
         let source = online::Connection::new();
         let (mut send, mut recv) = c1.open_bi().await.unwrap();
@@ -280,14 +300,7 @@ let (address,cert,server)=loopback::Server::start(manager);
             }
             panic!("observer missed teleport, spawn return or public chat");
         });
-        write_message(
-            &mut send,
-            &ClientMessage::Chat3d {
-                text: "/fly on".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut send, "/fly on".into()).await;
         let start = loop {
             let s = online_snapshot(&mut model, source, &mut recv, 0).await;
             diagnostics.lock().unwrap().commander = format!("flight_wait pos={:?} seq={} flying={} log={:?}",s.body.position,s.seq,s.flying,s.log);
@@ -313,14 +326,7 @@ let (address,cert,server)=loopback::Server::start(manager);
         assert!(airborne.body.position[1] > start[1] + 0.3);
         stage!("ascent acknowledged; waiting command cooldown");
         tokio::time::sleep(Duration::from_millis(600)).await;
-        write_message(
-            &mut send,
-            &ClientMessage::Chat3d {
-                text: "/tp -200.5 110 300.5".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut send, "/tp -200.5 110 300.5".into()).await;
         stage!("teleport sent; waiting destination nearby-known");
         loop {
             online_snapshot(&mut model, source, &mut recv, 1).await;
@@ -344,14 +350,7 @@ let (address,cert,server)=loopback::Server::start(manager);
         let occupied_position = occupied_receiver.await.unwrap();
         assert!(exa_simulation::distance(occupied_position,initial_spawn)<0.02);
         stage!("destination ready; sending malformed command");
-        write_message(
-            &mut send,
-            &ClientMessage::Chat3d {
-                text: "/unknown".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut send, "/unknown".into()).await;
         loop {
             let s = online_snapshot(&mut model, source, &mut recv, 1).await;
             diagnostics.lock().unwrap().commander = format!("unknown_wait pos={:?} seq={} log={:?}",s.body.position,s.seq,s.log);
@@ -360,14 +359,7 @@ let (address,cert,server)=loopback::Server::start(manager);
             }
         }
         stage!("private malformed feedback received; sending public chat and descent");
-        write_message(
-            &mut send,
-            &ClientMessage::Chat3d {
-                text: "public message".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut send, "public message".into()).await;
         // Ordinary malformed commands must not disconnect the sending player.
         write_message(
             &mut send,
@@ -384,14 +376,7 @@ let (address,cert,server)=loopback::Server::start(manager);
         assert!(online_snapshot(&mut model, source, &mut recv, 2).await.body.position[1] < 110.0);
         stage!("descent acknowledged; waiting spawn cooldown");
         tokio::time::sleep(Duration::from_millis(600)).await;
-        write_message(
-            &mut send,
-            &ClientMessage::Chat3d {
-                text: "/spawn".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut send, "/spawn".into()).await;
         stage!("spawn sent; waiting private acknowledgement and safe return area");
         let mut returned_position = None;
         loop {
@@ -876,10 +861,7 @@ async fn stable_uuid_reconnects_after_rename_and_rejects_duplicate_online_identi
 #[tokio::test]
 async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
     tokio::time::timeout(Duration::from_secs(25), async {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/needs-quic")
-            .join(format!("{}.bin", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let path = world_path("needs-quic");
         let manager = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
         ));
@@ -989,14 +971,7 @@ async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
         write_message(&mut s2, &jump(1)).await.unwrap();
         let active = snapshot(&mut r2, 1).await.survival.unwrap().needs;
         assert!(active.rest.is_none() && active.fatigue >= 2);
-        write_message(
-            &mut s1,
-            &ClientMessage::Chat3d {
-                text: "Still here".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut s1, "Still here".into()).await;
         let before = loop {
             let n = snapshot(&mut r1, 0).await.survival.unwrap().needs;
             assert_eq!(n.rest.unwrap().action_id, 6);
@@ -1049,10 +1024,7 @@ async fn survival_needs_are_private_ordered_and_bound_to_quic_connection() {
 #[tokio::test]
 async fn survival_tools_keep_their_owner_independent_identity_over_quic() {
     tokio::time::timeout(Duration::from_secs(25), async {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/chest-quic")
-            .join(format!("tools-{}.bin", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let path = world_path("chest-quic");
         let world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
         let position = generated_chest(&world);
         let manager = Arc::new(Mutex::new(world));
@@ -1150,65 +1122,38 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
         snapshot(&mut r1, 0).await;
         // Supplies and the chest now follow natural safe ground.
         for seq in 1..=30 {
-            write_message(
+            sandbox_input(
                 &mut s1,
-                &ClientMessage::Input3d {
-                    generation: 0,
-                    seq,
-                    input: PlayerInput {
-                        pickup: true,
-                        ..Default::default()
-                    },
+                seq,
+                PlayerInput {
+                    pickup: true,
+                    ..Default::default()
                 },
             )
-            .await
-            .unwrap();
+            .await;
             snapshot(&mut r1, seq).await;
         }
         let alice = snapshot(&mut r1, 30).await;
         assert_eq!(alice.inventory.len(), 1);
-        write_message(
-            &mut s1,
-            &ClientMessage::Inventory(
-                0,
-                InventoryCommand::Move {
-                    revision: 1,
-                    from: 0,
-                    to: 9,
-                    quantity: 1,
-                },
-            ),
-        )
-        .await
-        .unwrap();
-        loop {
-            let s = snapshot(&mut r1, 30).await;
-            if s.inventory.revision == 2 {
-                assert!(s.inventory.slots[0].is_none());
-                assert!(s.inventory.slots[9].is_some());
-                break;
-            }
-        }
-        write_message(
-            &mut s1,
-            &ClientMessage::Inventory(
-                0,
-                InventoryCommand::Move {
-                    revision: 1,
-                    from: 9,
-                    to: 2,
-                    quantity: 1,
-                },
-            ),
-        )
-        .await
-        .unwrap();
-        loop {
-            let s = snapshot(&mut r1, 30).await;
-            if !s.container_error.is_empty() {
-                assert!(s.inventory.slots[9].is_some());
-                assert!(s.inventory.slots[2].is_none());
-                break;
+        // The second move reuses the stale revision and must leave the first move intact.
+        for (from, to, stale) in [(0, 9, false), (9, 2, true)] {
+            let command = InventoryCommand::Move {
+                revision: 1,
+                from,
+                to,
+                quantity: 1,
+            };
+            write_message(&mut s1, &ClientMessage::Inventory(0, command))
+                .await
+                .unwrap();
+            loop {
+                let s = snapshot(&mut r1, 30).await;
+                if s.inventory.revision == 2 && (!stale || !s.container_error.is_empty()) {
+                    assert!(s.inventory.slots[0].is_none());
+                    assert!(s.inventory.slots[9].is_some());
+                    assert!(s.inventory.slots[2].is_none());
+                    break;
+                }
             }
         }
         write_message(
@@ -1265,14 +1210,11 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
                 .first()
                 .expect("generated chest has a second safe approach")
         };
-        write_message(
+        chat(
             &mut s2,
-            &ClientMessage::Chat3d {
-                text: format!("/tp {} {} {}", approach[0], approach[1], approach[2]),
-            },
+            format!("/tp {} {} {}", approach[0], approach[1], approach[2]),
         )
-        .await
-        .unwrap();
+        .await;
         loop {
             let state = snapshot(&mut r2, 0).await;
             if exa_simulation::distance(state.body.position, approach) < 0.1 {
@@ -1354,9 +1296,7 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
                 break;
             }
         }
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/chest-quic");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("world-{}.bin", std::process::id()));
+        let path = world_path("chest-quic");
         manager.lock().await.save(&path).unwrap();
         c1.close(0u32.into(), b"test complete");
         c2.close(0u32.into(), b"test complete");
@@ -1384,61 +1324,48 @@ async fn shared_chest_transfers_over_quic_reject_stale_requests_and_survive_reop
     .expect("chest QUIC integration timed out");
 }
 #[tokio::test]
-async fn village_pantry_has_one_winner_for_the_same_worn_tool_over_quic() {
-    race_structure_stock(
-        [945, 36, -1461],
-        ["945.5 36 -1458.5", "946.5 36 -1459.5"],
-        CROWBAR,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn village_clinic_and_grocer_share_finite_stock_over_quic() {
-    race_structure_stock(
-        [926, 36, -1435],
-        ["926.5 36 -1437.5", "927.5 36 -1437.5"],
-        BANDAGE,
-    )
-    .await;
-    race_structure_stock(
-        [926, 36, -1457],
-        ["926.5 36 -1458.5", "927.5 36 -1458.5"],
-        RATION,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn village_medical_cabinet_and_food_shelf_are_shared_over_quic() {
-    race_structure_stock(
-        [923, 36, -1435],
-        ["925.5 36 -1435.5", "925.5 36 -1436.5"],
-        BANDAGE,
-    )
-    .await;
-    race_structure_stock(
-        [923, 36, -1457],
-        ["925.5 36 -1457.5", "925.5 36 -1458.5"],
-        RATION,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn town_warehouse_tool_and_crate_are_shared_over_quic() {
-    race_structure_stock(
-        [-256, 29, -77],
-        ["-253.5 29 -76.5", "-254.5 29 -75.5"],
-        CROWBAR,
-    )
-    .await;
-    race_structure_stock(
-        [-256, 29, -74],
-        ["-253.5 29 -73.5", "-254.5 29 -74.5"],
-        RATION,
-    )
-    .await;
+async fn village_and_town_stock_has_one_winner_over_quic() {
+    // Keep a fresh authority and an independent timeout for each container.
+    for (position, destinations, item) in [
+        (
+            [945, 36, -1461],
+            ["945.5 36 -1458.5", "946.5 36 -1459.5"],
+            CROWBAR,
+        ),
+        (
+            [926, 36, -1435],
+            ["926.5 36 -1437.5", "927.5 36 -1437.5"],
+            BANDAGE,
+        ),
+        (
+            [926, 36, -1457],
+            ["926.5 36 -1458.5", "927.5 36 -1458.5"],
+            RATION,
+        ),
+        (
+            [923, 36, -1435],
+            ["925.5 36 -1435.5", "925.5 36 -1436.5"],
+            BANDAGE,
+        ),
+        (
+            [923, 36, -1457],
+            ["925.5 36 -1457.5", "925.5 36 -1458.5"],
+            RATION,
+        ),
+        (
+            [-256, 29, -77],
+            ["-253.5 29 -76.5", "-254.5 29 -75.5"],
+            CROWBAR,
+        ),
+        (
+            [-256, 29, -74],
+            ["-253.5 29 -73.5", "-254.5 29 -74.5"],
+            RATION,
+        ),
+    ] {
+        eprintln!("Racing for {item} at {position:?}");
+        race_structure_stock(position, destinations, item).await;
+    }
 }
 
 async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expected: &str) {
@@ -1451,14 +1378,7 @@ async fn race_structure_stock(position: [i32; 3], destinations: [&str; 2], expec
             let (endpoint, connection) = connect_endpoint(address, cert.clone()).await.unwrap();
             let (mut tx, mut rx) = connection.open_bi().await.unwrap();
             login(&mut tx, &mut rx, name).await;
-            write_message(
-                &mut tx,
-                &ClientMessage::Chat3d {
-                    text: format!("/tp {destination}"),
-                },
-            )
-            .await
-            .unwrap();
+            chat(&mut tx, format!("/tp {destination}")).await;
             loop {
                 let state = snapshot(&mut rx, 0).await;
                 if state.log.iter().any(|e| e.text.contains("已传送至")) {
@@ -1611,20 +1531,16 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
         let bob = snapshot(&mut r2, 0).await;
         assert!(bob.actors.iter().any(|a| a.id == id1));
         assert_ne!(id1, id2);
-        write_message(
+        sandbox_input(
             &mut s1,
-            &ClientMessage::Input3d {
-                generation: 0,
-                seq: 1,
-                input: PlayerInput {
-                    forward: 1.0,
-                    jump: true,
-                    ..Default::default()
-                },
+            1,
+            PlayerInput {
+                forward: 1.0,
+                jump: true,
+                ..Default::default()
             },
         )
-        .await
-        .unwrap();
+        .await;
         let moved = snapshot(&mut r1, 1).await;
         assert!(moved.body.position[2] < initial.body.position[2]);
         assert!(moved.body.position[1] > initial.body.position[1] + 0.1);
@@ -1642,14 +1558,7 @@ async fn two_clients_receive_voxels_move_jump_chat_and_disconnect_over_verified_
             observed.seq, 0,
             "ack is per player, never the simulation tick"
         );
-        write_message(
-            &mut s1,
-            &ClientMessage::Chat3d {
-                text: "hello in 3D".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut s1, "hello in 3D".into()).await;
         loop {
             let s = snapshot(&mut r2, 0).await;
             if s.log.iter().any(|e| e.text.contains("hello in 3D")) {
@@ -1890,10 +1799,7 @@ async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
         }
     }
     tokio::time::timeout(Duration::from_secs(30), async {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/thermal-quic")
-            .join(format!("{}.bin", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let path = world_path("thermal-quic");
         let mut world = VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap();
         // Reopen the fixture to index a flat snowy platform for two diagonal spawns.
         for x in 23..=33 {
@@ -1983,10 +1889,7 @@ async fn shared_shelter_loses_a_wall_for_both_survivors_over_quic() {
 #[tokio::test]
 async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
     tokio::time::timeout(Duration::from_secs(40), async {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/injury-quic")
-            .join(format!("{}.bin", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let path = world_path("injury-quic");
         let manager = Arc::new(Mutex::new(
             VoxelWorld::open_or_create(&path, GameMode::Survival).unwrap(),
         ));
@@ -2065,14 +1968,7 @@ async fn leg_wound_prediction_replay_and_dressing_across_quic_reconnect() {
         }
         assert_eq!(model.hp, 96);
         assert_eq!(model.survival.as_ref().unwrap().needs.wounds[4].damage, 16);
-        write_message(
-            &mut s1,
-            &ClientMessage::Chat3d {
-                text: "/spawn".into(),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut s1, "/spawn".into()).await;
         loop {
             online::receive(&mut model, source, read_message(&mut r1).await.unwrap());
             if model.body.grounded
@@ -2458,14 +2354,7 @@ async fn paired_pursuit(audible: bool) {
                 })
                 .expect("clear pursuit lane")
         };
-        write_message(
-            &mut s1,
-            &ClientMessage::Chat3d {
-                text: format!("/tp {x} {y} {z}"),
-            },
-        )
-        .await
-        .unwrap();
+        chat(&mut s1, format!("/tp {x} {y} {z}")).await;
         if audible {
             let mut quiet = 0;
             while quiet < 14 {
@@ -2476,19 +2365,15 @@ async fn paired_pursuit(audible: bool) {
                     quiet += 1;
                 }
             }
-            write_message(
+            sandbox_input(
                 &mut s1,
-                &ClientMessage::Input3d {
-                    generation: 0,
-                    seq: 1,
-                    input: PlayerInput {
-                        attack: true,
-                        ..Default::default()
-                    },
+                1,
+                PlayerInput {
+                    attack: true,
+                    ..Default::default()
                 },
             )
-            .await
-            .unwrap();
+            .await;
         }
         let (a, b) = tokio::join!(movement(&mut r1, start), movement(&mut r2, start));
         assert_eq!(a, b);
@@ -2523,14 +2408,7 @@ async fn road_bridge_and_steps_sync_over_quic() {
             let (ep, conn) = connect_endpoint(address, cert.clone()).await.unwrap();
             let (mut tx, mut rx) = conn.open_bi().await.unwrap();
             let id = login(&mut tx, &mut rx, name).await;
-            write_message(
-                &mut tx,
-                &ClientMessage::Chat3d {
-                    text: format!("/tp {x} 27 {z}"),
-                },
-            )
-            .await
-            .unwrap();
+            chat(&mut tx, format!("/tp {x} 27 {z}")).await;
             let mut grid = exa_simulation::grid::Grid::unknown();
             let start = loop {
                 match read_message(&mut rx).await.unwrap() {
@@ -2559,16 +2437,7 @@ async fn road_bridge_and_steps_sync_over_quic() {
             ..Default::default()
         };
         for seq in 1..=125 {
-            write_message(
-                &mut s1,
-                &ClientMessage::Input3d {
-                    generation: 0,
-                    seq,
-                    input,
-                },
-            )
-            .await
-            .unwrap();
+            sandbox_input(&mut s1, seq, input).await;
             exa_simulation::step_in_grid(&mut predicted, input, &map, &[]);
             let (actual, _) = tokio::join!(snapshot(&mut r1, seq), snapshot(&mut r2, 0));
             assert!(!actual.flying);
@@ -2619,9 +2488,7 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
         text: &str,
         x: f32,
     ) -> Snapshot3d {
-        write_message(send, &ClientMessage::Chat3d { text: text.into() })
-            .await
-            .unwrap();
+        chat(send, text.into()).await;
         loop {
             let s = snapshot(recv, 0).await;
             if (s.body.position[0] - x).abs() < 0.1 {
@@ -2652,21 +2519,17 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
             if let Some(tx) = attack.as_deref_mut() {
                 if s.seq >= seq && exa_simulation::distance(a.position, s.body.position) < 2.45 {
                     seq += 1;
-                    write_message(
+                    sandbox_input(
                         tx,
-                        &ClientMessage::Input3d {
-                            generation: 0,
-                            seq,
-                            input: PlayerInput {
-                                yaw: -std::f32::consts::FRAC_PI_2,
-                                pitch: -0.35,
-                                attack: true,
-                                ..Default::default()
-                            },
+                        seq,
+                        PlayerInput {
+                            yaw: -std::f32::consts::FRAC_PI_2,
+                            pitch: -0.35,
+                            attack: true,
+                            ..Default::default()
                         },
                     )
-                    .await
-                    .unwrap();
+                    .await;
                 }
             }
         }
@@ -2720,14 +2583,7 @@ async fn keep_guard_is_shared_and_stays_dead_across_travel_reconnect_and_restart
                     }
                     travel(&mut s1, &mut r1, EAST, -379.5).await;
                     let hits = fight(&mut r1, Some(&mut s1)).await;
-                    write_message(
-                        &mut s1,
-                        &ClientMessage::Chat3d {
-                            text: "/spawn".into(),
-                        },
-                    )
-                    .await
-                    .unwrap();
+                    chat(&mut s1, "/spawn".into()).await;
                     while snapshot(&mut r1, 0).await.body.position[0] < 0. {}
                     for _ in 0..16 {
                         assert!(guard(&snapshot(&mut r1, 0).await).is_none());

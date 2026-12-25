@@ -126,6 +126,15 @@ fn operate(clients: &mut [Driver; 2]) {
         observe(d, true, 0.5, false, Some(initial));
     }
     let a = &mut clients[0];
+    // A completed frame invalidates an undispatched pump button.
+    let old = a.game.inspection().unwrap().toggle_pump().unwrap();
+    let stale = a.click(&Button::Process("停止泵", old)).request.unwrap();
+    a.idle();
+    assert_eq!(
+        stale.dispatch(&mut a.page, &mut a.game),
+        Err(CommandError::Stale)
+    );
+    assert!(a.game.inspection().unwrap().device.enabled);
     expand(a);
     visible(a, "生存需供电，沙盒使用测试动力。关闭时隔离流路。");
     let _ = a.key(Key::PageUp, false, egui::Key::PageUp);

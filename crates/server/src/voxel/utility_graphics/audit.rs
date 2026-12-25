@@ -91,10 +91,6 @@ fn run_dir(key: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn stopped(save: &Path) -> Result<Vec<File>> {
-    stopped_with_identity(save, "1.uuid")
-}
-
 fn stopped_with_identity(save: &Path, identity_name: &str) -> Result<Vec<File>> {
     lock_pair(save, "world3d.bin", &format!("{identity_name}.lock"))
 }
@@ -133,10 +129,6 @@ fn bounded(path: &Path, limit: u64) -> Result<(SystemTime, Vec<u8>)> {
 
 // Compare every byte and timestamp, including the two empty locks held throughout.
 // The F1b layout spans four regions, one index and four other archives.
-fn snapshot(save: &Path) -> Result<Snapshot> {
-    snapshot_with_identity(save, "1.uuid")
-}
-
 fn snapshot_with_identity(save: &Path, identity_name: &str) -> Result<Snapshot> {
     snapshot_files(
         save,
@@ -206,10 +198,6 @@ fn snapshot_files(
         ensure!(files.contains_key(&save.join(name)));
     }
     Ok(files)
-}
-
-fn load(save: &Path) -> Result<(VoxelWorld, Uuid)> {
-    load_with_identity(save, "1.uuid")
 }
 
 fn load_with_identity(save: &Path, identity_name: &str) -> Result<(VoxelWorld, Uuid)> {
@@ -975,18 +963,18 @@ fn strict_run_selection_and_per_dispatch_rounding() {
 }
 
 #[test]
-#[ignore = "requires a complete stopped F1b graphics run selected by EXA_UTILITY_RUN"]
+#[ignore = "requires the stopped station operation timeline selected by EXA_UTILITY_RUN"]
 fn stopped_station() -> Result<()> {
     let run = run_dir(&std::env::var("EXA_UTILITY_RUN")?)?;
     let save = run.join("survival");
-    let _locks = stopped(&save)?;
-    let before = snapshot(&save)?;
+    let _locks = stopped_with_identity(&save, "1.uuid")?;
+    let before = snapshot_with_identity(&save, "1.uuid")?;
     let text = fs::read_to_string(run.join("started/timeline.jsonl"))?;
     let mut events = text
         .lines()
         .map(serde_json::from_str::<Observation>)
         .collect::<Result<Vec<_>, _>>()?;
-    let (mut w, uuid) = load(&save)?;
+    let (mut w, uuid) = load_with_identity(&save, "1.uuid")?;
     connections(&w)?;
     timeline(&w, &events)?;
     let hammer = character(&mut w, uuid, &events)?;
@@ -1012,7 +1000,7 @@ fn stopped_station() -> Result<()> {
     h.inventory_slots[0]["quantity"] = json!(11);
     ensure!(slots(h, &w.players[&1].character.inventory, hammer).is_err());
     ensure!(
-        before == snapshot(&save)?
+        before == snapshot_with_identity(&save, "1.uuid")?
             && text == fs::read_to_string(run.join("started/timeline.jsonl"))?
     );
     println!(

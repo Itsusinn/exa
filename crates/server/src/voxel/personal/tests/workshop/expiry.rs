@@ -6,13 +6,7 @@ use exa_model::{
 };
 
 fn seed(dir: &Path) -> Result<()> {
-    fs::create_dir(dir)?;
-    let ids = [Uuid::new_v4(), Uuid::new_v4()];
-    for (file, id) in ["owner.uuid", "witness.uuid"].into_iter().zip(ids) {
-        write!(fs::File::create_new(dir.join(file))?, "{id}")?;
-    }
-    let (mut w, _a) = room_for(1, *ids[0].as_bytes());
-    let _b = join(&mut w, 2, *ids[1].as_bytes());
+    let (mut w, _peers) = create_pair(dir, 1, ["owner.uuid", "witness.uuid"])?;
     accept(&mut w, 1, resident(0));
     let a = w.players.get_mut(&1).unwrap();
     a.character.body.position = TRADER;
@@ -85,9 +79,7 @@ fn late_delivery_at_caravan_cannot_consume_goods_or_charge_twice() -> Result<()>
 #[test]
 #[ignore = "Requires a fresh EXA_EXPIRY_RUN and two isolated native clients"]
 fn prepare_expiry() -> Result<()> {
-    let value = std::env::var("EXA_EXPIRY_RUN")?;
-    let id = value.parse::<i64>()?;
-    ensure!(id > 0 && value == id.to_string());
+    let id = run_number("EXA_EXPIRY_RUN")?;
     let dir = target()?.join(format!("r10-expiry-{id}"));
     seed(&dir)?;
     let (w, _peers) = reopen(&dir)?;
