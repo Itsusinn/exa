@@ -1,10 +1,12 @@
 # R10-D2b1 · Godot 固定日照正式画质回放
 
-在 [B3 驱动](../../godot/tests/r10_replay.gd) 上单独运行 R6 的正式画质设置，复用 [D2a](common-quality-benchmark.md) 的 B2 v1 几何、逻辑时刻和逐批交接。本步验收宿主、正确性和一次四遍试跑。没有多轮统计、联机性能结论或优化收益。
+> 本文记录旧版 Godot 工程实验，复跑命令适用于当时的源码树。当前桌面入口和验证步骤见[原生回归](acceptance.md#原生回归)。
+
+在 [B3 驱动](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay.gd) 上单独运行 R6 的正式画质设置，复用 [D2a](common-quality-benchmark.md) 的 B2 v1 几何、逻辑时刻和逐批交接。本步验收宿主、正确性和一次四遍试跑。没有多轮统计、联机性能结论或优化收益。
 
 ## Windows 复跑
 
-在已导入且有对应扩展 DLL 的工作树根目录使用 PowerShell 7。独占构建和图形时段。仅由 [replay_pair](wgpu-window.md) 创建独立非输入桌面，禁止直接启动游戏及切换桌面。每次只给一个 Godot 三元组。沿用启动环境白名单、虚拟输入、各模式 user 目录的 EXA_SAVE_PATH、EXA_IDENTITY_PATH、EXA_CERT_PATH、EXA_SETTINGS_PATH、窗口 PID、Job 排空、退出和超时检查。隔离失败立即停止。若换用同路线[新包](../../render-scene/README.md)，同时替换目录和外部记录的完整指纹，勿从待验文件自选摘要。两端各自复核清单与几何，启动器先执行 Package::open_expected。
+在已导入且有对应扩展 DLL 的工作树根目录使用 PowerShell 7。独占构建和图形时段。仅由 [replay_pair](wgpu-window.md) 创建独立非输入桌面，禁止直接启动游戏及切换桌面。每次只给一个 Godot 三元组。沿用启动环境白名单、虚拟输入、各模式 user 目录的 EXA_SAVE_PATH、EXA_IDENTITY_PATH、EXA_CERT_PATH、EXA_SETTINGS_PATH、窗口 PID、Job 排空、退出和超时检查。隔离失败立即停止。若换用同路线[新包](../../crates/render-scene/README.md)，同时替换目录和外部记录的完整指纹，勿从待验文件自选摘要。两端各自复核清单与几何，启动器先执行 Package::open_expected。
 
 ```powershell
 $ErrorActionPreference='Stop'
@@ -31,14 +33,14 @@ foreach($name in 'compare','bench_report'){
 
 - 要求 run.json 和 launch.json 均 passed、paired 为 false（run）、profile 为 `r6-daylight-v1`。核对 out/result.json、逐批 profile、实际 graphics、引擎和控制台日志。单端 audit/comparison.json 的 mode 带 `quality-` 前缀，thresholds 为空值。离线 compare 以 `--godot-quality` 代替 wgpu 目录，只复核完整审核，保留原目录结构、run、launch 和日志。核验可信本地记录的一致性，无法防止整套伪造。
 - capture 按 B2 选帧，逐图核对文件集合、尺寸、sRGB、非纯色和解码，人工看图。公共档像素阈值不适用。no-readback 同样逐批重算覆盖、交接、姿态、可见性和清理。只有 capture 取图。无回读路径仅使用 ArrayMesh 元数据、引擎计数和 CPU 回执，不请求图像、网格缓冲或强制 GPU 同步。
-- `--bench` 仅限 no-readback，可省略 `--sample`。启动实参在模式后为 `--godot-quality --bench-v1`，复用[四遍时序](replay-benchmark.md)。run、launch、result 和可选 [resources v2](process-sampling.md) 均标 `benchmark=r10-d2b-v1`。启动器的 [verify_with](../../render-wgpu/examples/replay_pair/bench.rs) 在退出后查四遍的回执、选择、三角形、姿态、时序、材质数、阴影、空绘、锚点及清理。轻量行不做全驻留遍历。后续 [D2b2 单端实测](godot-quality-benchmark.md) 以 [bench_report --godot-quality](bench-report.md) 复核同档基线、计时和资源归属。
+- `--bench` 仅限 no-readback，可省略 `--sample`。启动实参在模式后为 `--godot-quality --bench-v1`，复用[四遍时序](replay-benchmark.md)。run、launch、result 和可选 [resources v2](process-sampling.md) 均标 `benchmark=r10-d2b-v1`。启动器的 [verify_with](../../crates/render-wgpu/examples/replay_pair/bench.rs) 在退出后查四遍的回执、选择、三角形、姿态、时序、材质数、阴影、空绘、锚点及清理。轻量行不做全驻留遍历。后续 [D2b2 单端实测](godot-quality-benchmark.md) 以 [bench_report --godot-quality](bench-report.md) 复核同档基线、计时和资源归属。
 
 ## 画质边界
 
-[画质节点](../../godot/tests/r10_replay_quality.gd) 独立于 world 的相机和网格，退出时显式释放。Windows Vulkan Forward+、1280×800、纵向 72°、0.05–2048 m、比例 1、MSAA 4×（枚举 2）、TAA 和屏幕 AA 关、VSync 和限帧为 0。用 [WorldLighting](../../godot/src/world_lighting.gd) 初始化太阳、天空与环境，按高档阴影及 [distant_view](../../godot/src/distant_view.gd) 已启用远景的分层雾固定。实读参数见 graphics.daylight，包括 4096 阴影贴图、100 m 四分区、ACES、曝光 1、SSAO、SSR、四级 0.35 m SDFGI。近区、工业和键步长 1 远景静态 GI 并投影，其他远景禁用两者。逐节点检查，步长取键值，保留原可见与回退选择。
+[画质节点](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay_quality.gd) 独立于 world 的相机和网格，退出时显式释放。Windows Vulkan Forward+、1280×800、纵向 72°、0.05–2048 m、比例 1、MSAA 4×（枚举 2）、TAA 和屏幕 AA 关、VSync 和限帧为 0。用 [WorldLighting](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/world_lighting.gd) 初始化太阳、天空与环境，按高档阴影及 [distant_view](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/distant_view.gd) 已启用远景的分层雾固定。实读参数见 graphics.daylight，包括 4096 阴影贴图、100 m 四分区、ACES、曝光 1、SSAO、SSR、四级 0.35 m SDFGI。近区、工业和键步长 1 远景静态 GI 并投影，其他远景禁用两者。逐节点检查，步长取键值，保留原可见与回退选择。
 
-- [读取器](../../godot/tests/r10_replay_data.gd) 在加载时把 B2 线性颜色转回 sRGB，按正式 ARRAY_COLOR 上传，保留原 CW 索引、法线、UV 与 UV2.x。按 [TerrainFace](../../client/src/presentation.rs) 的衰减规则从每角 (1−occlusion)/0.18 恢复 0–3，经 B2 角序 0、1、2、3 打包至每顶点 UV2.y 低八位。B2 缺 [正式桥接](../../godot-extension/src/terrain.rs) 的方块标签和倒角，沿用未标记 alpha=255，倒角位 0，无法恢复依赖标签的近景自然材质变化或边缘倒角。内建顶点色有量化。公共档仍用 CUSTOM0。
-- 按 [main.gd](../../godot/src/main.gd) 绑定原 voxel、水着色器、四组三张贴图和 granular_normal，校验路径、RID 和绑定。水走透明深度着色，保留 TIME，天气参数取初始化值。工业按包内名称、线性底色转 sRGB、金属度和粗糙度建立逐像素受光 StandardMaterial3D，缺少完整设备表面细节、仪表和动态状态。重复引用表面仍按资源逐份上传，同一工业 ID 的实例共享网格。
+- [读取器](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay_data.gd) 在加载时把 B2 线性颜色转回 sRGB，按正式 ARRAY_COLOR 上传，保留原 CW 索引、法线、UV 与 UV2.x。按 [TerrainFace](../../crates/client/src/presentation.rs) 的衰减规则从每角 (1−occlusion)/0.18 恢复 0–3，经 B2 角序 0、1、2、3 打包至每顶点 UV2.y 低八位。B2 缺 [正式桥接](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot-extension/src/terrain.rs) 的方块标签和倒角，沿用未标记 alpha=255，倒角位 0，无法恢复依赖标签的近景自然材质变化或边缘倒角。内建顶点色有量化。公共档仍用 CUSTOM0。
+- 按 [main.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/main.gd) 绑定原 voxel、水着色器、四组三张贴图和 granular_normal，校验路径、RID 和绑定。水走透明深度着色，保留 TIME，天气参数取初始化值。工业按包内名称、线性底色转 sRGB、金属度和粗糙度建立逐像素受光 StandardMaterial3D，缺少完整设备表面细节、仪表和动态状态。重复引用表面仍按资源逐份上传，同一工业 ID 的实例共享网格。
 - 逻辑按包内 30 Hz 轨迹，每批一绘，不按墙钟配速。每遍开始前及结束后相机归位、空场关闭 GI 绘制一帧，相邻遍共用该帧。每批检查 SDFGI 开启，遍内保留历史，未等待探针收敛。此重置仅验证开关与帧序，未证明驱动缓存、探针或其他时间历史完全清零。天空和材质跨遍复用，水的时间不重置。正式客户端会按脚下位置、近区完整性及队列处理 _gi_pending 和临时补光，B2 无完整运行状态，故固定开启，不补灯、不补帧。没有额外植被实例、天气循环、动态实体、UI、联机生成或传输。加载转换、瞬态暗部和缺失工作都不能解释为正式客户端收益。
 
 ## 本机记录 · 2026-12-21

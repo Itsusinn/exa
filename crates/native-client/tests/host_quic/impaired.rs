@@ -130,7 +130,8 @@ fn flight(duration: Duration, endurance: bool) {
     let (mut a, dir) = isolated("impaired");
     let mut b = Host::default();
     assert!(b.set_identity_path(dir.join("observer.uuid")));
-    let mut server = LocalServer::start(dir.join("world.bin")).unwrap();
+    let mut server =
+        exa_local_server::start(dir.join("world.bin"), exa_protocol::GameMode::Sandbox).unwrap();
     let LocalEvent::Ready(addr, der) = server_event(&mut server) else {
         panic!("Server failed")
     };

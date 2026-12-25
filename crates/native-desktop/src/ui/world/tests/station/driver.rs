@@ -181,7 +181,8 @@ impl Run {
     }
 
     pub(super) fn open_with(start: Startup, identity: std::path::PathBuf) -> Result<Self> {
-        let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
+        let (mut game, file) =
+            Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
         ensure!(game.set_identity_path(identity));
         let mut ui = Status::new(&start, file, Mode::Virtual);
         ui.install_for_layout_test();

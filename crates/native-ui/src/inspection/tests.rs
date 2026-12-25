@@ -234,7 +234,9 @@ impl Driver {
             (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
         })
         .unwrap();
-        let (mut game, file) = Controller::open(&start, input::Mode::Virtual).unwrap();
+        let (mut game, file) =
+            Controller::open_with_launcher(&start, input::Mode::Virtual, exa_local_server::start)
+                .unwrap();
         if online {
             assert!(game.set_identity_path(dir.join("client.uuid")));
         }

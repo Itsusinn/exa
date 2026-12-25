@@ -1,6 +1,6 @@
 # Windows 原生照片地表实窗复核
 
-在[离线漫游](native-window.md)看石墙、木板与草地，在[主菜单](native-menu.md)检查首页能否先显示，在[单人生存](native-world.md)核对林地、水岸和背包遮挡。三轮使用同一份 Windows 验收版，读取 14 张实际窗口表面回读图。玩家日常使用的[桌面包](../../native-desktop/README.md)可以先显示程序地表，后台准备好照片后再切换。验收包只接受专用启动器。
+在[离线漫游](native-window.md)看石墙、木板与草地，在[主菜单](native-menu.md)检查首页能否先显示，在[单人生存](native-world.md)核对林地、水岸和背包遮挡。三轮使用同一份 Windows 验收版，读取 14 张实际窗口表面回读图。玩家日常使用的[桌面包](../../crates/native-desktop/README.md)可以先显示程序地表，后台准备好照片后再切换。验收包只接受专用启动器。
 
 ## 从同一构建复跑
 
@@ -21,9 +21,9 @@ cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pai
 if ($LASTEXITCODE) { throw 'Check the original files and capture review log' }
 ```
 
-确认输出为一项通过。默认 CPU 反例用同一命令去掉测试全名、`--exact` 和 `--ignored` 执行。[实录审核](../../render-wgpu/examples/replay_pair/desktop/materials.rs)只从本树 `target/r10-native-标识` 和相邻的 `.build.json` 取固定文件，拒绝重解析点、超限文件和错误构建。比较构建时仅允许 Cargo 的缓存命中字段 `fresh` 不同。核对启动产物、模式、命令和目录，复用各自原审核重新计算事件、退出、像素和哈希，与原始报告逐字节比较。仅适用于可信本机构建，不能认证外部提供的整套记录。
+确认输出为一项通过。默认 CPU 反例用同一命令去掉测试全名、`--exact` 和 `--ignored` 执行。[实录审核](../../crates/render-wgpu/examples/replay_pair/desktop/materials.rs)只从本树 `target/r10-native-标识` 和相邻的 `.build.json` 取固定文件，拒绝重解析点、超限文件和错误构建。比较构建时仅允许 Cargo 的缓存命中字段 `fresh` 不同。核对启动产物、模式、命令和目录，复用各自原审核重新计算事件、退出、像素和哈希，与原始报告逐字节比较。仅适用于可信本机构建，不能认证外部提供的整套记录。
 
-每次成功回读世界图片后，[验收日志](../../native-desktop/src/materials/audit.rs)在 `stdout.log` 中写一行 `EXA_MATERIAL_FRAME` 和 JSON。按回读顺序核对文件名、呈现号、设备就绪、同帧照片绘制数大于零和不透明绘制数与事件一致。漫游两次回读由原审核按输入边界定位，单人六次按阶段和文件名定位。菜单六次都应无此标记且世界绘制为零。旧实录仍按各模式原流程审核。
+每次成功回读世界图片后，[验收日志](../../crates/native-desktop/src/materials/audit.rs)在 `stdout.log` 中写一行 `EXA_MATERIAL_FRAME` 和 JSON。按回读顺序核对文件名、呈现号、设备就绪、同帧照片绘制数大于零和不透明绘制数与事件一致。漫游两次回读由原审核按输入边界定位，单人六次按阶段和文件名定位。菜单六次都应无此标记且世界绘制为零。旧实录仍按各模式原流程审核。
 
 ## 2026-12-21 实测
 
@@ -37,7 +37,7 @@ if ($LASTEXITCODE) { throw 'Check the original files and capture review log' }
 
 - 客户端 SHA-256 为 `bc3a307d559e99ab5a79b2f6c831576a776418d8a625a9b793b759e4b1f7eff6`，启动器为 `90063b18c1cb4b4b405b700e2f13ef2110c251e5e3d5180061d630bcde4bc8b3`。
 - 漫游第 2 帧使用程序回退，照片绘制为 0，不透明绘制为 2。菜单在安装日志前已回读首页。仅单人验收在首次呈现世界前允许为材质跳过绘制，仍更新控制器、轮询设备并检查超时。此次额外等待为 0，未触发正时长等待。首次与重开分别在第 443、1005 帧满足近区和确认条件，紧接着第 444、1006 帧回读。普通游玩回退策略由代码核对，本次没有运行普通包。
-- 漫游和菜单分别采样 59、172 次，均无端点。单人采样 267 次，两次依次见服务端回环和客户端通配 UDP 端口 65530／65531、53394／53395，中间及退出后为空。相邻采样最大间隔 66.66 毫秒以内，进程发现前和最后一条后也有空窗。对端依据是[单人服](../../client/src/local_server.rs)绑定 `127.0.0.1:0`，由[会话](../../client/src/session/connection.rs)传递本机地址与内存证书，[客户端](../../client/src/network_client.rs)以 `0.0.0.0:0` 临时绑定并验证证书。端口表无法证明每包去向。
+- 漫游和菜单分别采样 59、172 次，均无端点。单人采样 267 次，两次依次见服务端回环和客户端通配 UDP 端口 65530／65531、53394／53395，中间及退出后为空。相邻采样最大间隔 66.66 毫秒以内，进程发现前和最后一条后也有空窗。对端依据是[单人服](../../crates/local-server/src/lib.rs)绑定 `127.0.0.1:0`，由[会话](../../crates/client/src/session/connection.rs)传递本机地址与内存证书，[客户端](../../crates/client/src/network_client.rs)以 `0.0.0.0:0` 临时绑定并验证证书。端口表无法证明每包去向。
 - 单人两次停服确认在第 508、1018 帧，清单分别为 627、629 字节。复核 v29 文件头、五类归档头、身份格式与两个锁均已释放，未独立完整解码存档。
 
 ## 逐图对照

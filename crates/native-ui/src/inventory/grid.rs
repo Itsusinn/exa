@@ -33,7 +33,7 @@ impl Filter {
     }
 
     fn category(s: &Stack<'_>) -> Self {
-        match exa_native_client::item_category(&s.entry.item_id) {
+        match s.definition.and_then(exa_native_client::item_category) {
             Some(ItemKind::Block(_)) => Self::Block,
             Some(ItemKind::Equipment(_)) => Self::Equipment,
             Some(ItemKind::Tool) => Self::Tool,

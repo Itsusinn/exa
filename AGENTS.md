@@ -35,17 +35,25 @@
 | 模块 | 职责与约束 |
 | --- | --- |
 | `crates/model/` | 工业设备事实、设计、几何、成长与物性输入类型；不依赖协议消息、模拟引擎或网络。 |
+| `crates/catalog/` | 编译并校验物品表，供权威服、离线漫游和中文名称显示共用。在线物品属性来自本次登录。 |
 | `crates/process/` | 纯 Rust 工业过程、电网、物性与设计求解；仅处理输入数据，不访问世界。服务端负责调度和提交。 |
 | `crates/protocol/` | 消息、共享数据类型及协议版本；设备网络记录与领域事实之间显式转换，不依赖窗口、GPU 或网络运行时。 |
 | `crates/codec/` | Vest 验证的二进制编码/解码组合器与调色板位布局。 |
 | `crates/simulation/` | 客户端与服务端共用的固定步长运动、体素和实体碰撞、网格查询、制作试算、供水与视线规则；保持纯 Rust。 |
 | `crates/client-core/` | 状态、输入队列、预测、权威快照协调和未确认输入重放；不依赖窗口、GPU 或 Tokio。 |
-| `crates/client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期，与呈现分离。 |
+| `crates/client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期。只持有单人启动接口与非阻塞控制句柄。 |
+| `crates/local-server/` | 由桌面注入单人启动函数，在工作线程中锁定存档、监听回环 QUIC、运行同一权威服并在停服后保存。 |
 | `crates/native-desktop/`、`crates/native-client/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/render-*` | 原生 Rust + wgpu 桌面客户端、渲染器、UI 与离线回放/捕获验证。 |
 | `assets/` | 编译期嵌入与打包共享原件：22 份原始 WAV（`assets/audio/`）、工业设备 GLB（`assets/industry/chemical_equipment.glb`）与 Poly Haven 纹理及许可（`assets/textures/`）。 |
 | `crates/server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
 
 避免把项目创建在只用于安装验证的外部沙盒中；正式项目和可复现的构建配置应属于本仓库。
+
+### 依赖检查
+
+- [层级规则](scripts/layers.json)按 Cargo 包名列出允许的工作区直接依赖。新成员须归层，依赖只能指向[检查器](scripts/check_layers.rs)中排在前面的层。普通、可选、构建、可选构建依赖分别用 `normal`、`optional`、`build`、`optional_build`。所有平台的声明都要检查，开发依赖只用于测试等开发目标。
+- `just layers` 使用 stable Cargo 的锁定元数据检查所有特性，拒绝未列明的依赖、未使用的许可和未归类的本地生产依赖。`just check` 自动执行。用 `just layers --base origin/main` 复核合并基线，已有包不能换层或扩大依赖许可。基线尚无规则文件时只校验当前规则。[CI](.github/workflows/verus.yml) 对推送和拉取请求执行基线比较及分包构建。
+- `exa-client-core`、`exa-client`、`exa-native-client`、`exa-native-ui`、`exa-native-renderer` 的生产依赖树均不得引入 `exa-server` 或 `exa-local-server`。真实单人服测试用开发依赖。正式桌面启用 `desktop`，由 [main](crates/native-desktop/src/main.rs) 装配。分包验证命令见[原生回归](docs/r10/acceptance.md#原生回归)。
 
 ## 线程边界
 
@@ -69,7 +77,7 @@
 - 默认保留现有协议和序列化格式。确需修改消息时，同步处理协议版本（见 `crates/protocol/src/messages.rs`）、两端实现和序列化测试，并明确旧客户端兼容策略。
 - **协议 37 细节**：
   - 要求客户端和服务端同时更新，旧协议登录会被拒绝。沿用 4 字节大端长度前缀与 MessagePack 正文，单条消息正文上限 1 MiB（帧头另计），两端均在写入帧头前校验上限。
-  - 登录时依次发送 `Welcome3d`、`ClockSync` 和 `ItemCatalog`（[63 项物品](crates/server/assets/items/README.md)）。仅生存模式随后发送一次 `RecipeCatalog`（38 条配方：28 制作、8 拆解、2 修理及练习规则），客户端用本次登录的物品定义校验配方。职业、经验、制作进度和结果随本人世代、背包一起进入 `World3d` 快照，其他玩家不可见。
+  - 登录时依次发送 `Welcome3d`、`ClockSync` 和 `ItemCatalog`（[63 项物品](crates/catalog/items/README.md)）。仅生存模式随后发送一次 `RecipeCatalog`（38 条配方：28 制作、8 拆解、2 修理及练习规则），客户端用本次登录的物品定义校验配方。职业、经验、制作进度和结果随本人世代、背包一起进入 `World3d` 快照，其他玩家不可见。
   - 地面物品超过 1024 件时，登录基线先用 `GroundPage` 分页传输，客户端收到对应 `World3d` 并完成校验后一起发布，后续大集合按移除记录更新。车辆操作、居民交互和委托翻页各自等待本人回执，断线、死亡和继任清空私人面板。
   - 原生随身制作页通过 [Rust 会话](crates/client/src/session/crafting.rs)预检配方、选择职业、开始和取消行动；服务端按模拟步计时，完成时才结算物品和经验。
   - 丧尸按最近在线存活玩家调度：≤16 m 每秒 30 次，16–32 m 每秒 5 次，更远休眠；每名玩家仅同步相对自身 X/Z 偏移 ≤48 m 的丧尸。寻路与听觉由服务端独立计算（开阔地单轴最远传 6/14/20 格），关闭世界音量、`EXA_V7=0` 或改变帧率不影响听觉。
@@ -139,7 +147,7 @@
 ### 导出与发布
 
 - **原生发布流程**：[手动发布工作流](.github/workflows/release.yml)生成原生 Release 包（ZIP 和 `SHA256SUMS.txt`），校验解压内容、客户端版本和独立服启动保存；勾选 `draft` 可保留草稿，已有 Release 不覆盖。GPU、输入、双窗口和成品联机仍需在 Windows 桌面单独验证。详见[独立包验收](docs/r10/native-package.md)。
-- **打包检查**：`just scripts-check` 和 `just scripts-test` 检查脚本、包清单、通知和错误日志处理。
+- **打包检查**：`just scripts-check` 和 `just scripts-test` 检查依赖规则、脚本、包清单、通知和错误日志处理。
 
 ## 后续工作
 
@@ -164,7 +172,7 @@
 
 | 范围 | 命令 |
 | --- | --- |
-| 格式、严格 Clippy、脚本检查 | `just check`、`just scripts-check` |
+| 格式、依赖边界、严格 Clippy、脚本检查 | `just check`、`just layers`、`just scripts-check` |
 | 全工作区 Rust 测试、脚本测试、真实 QUIC 联机测试 | `just test`、`just scripts-test`、`just test-multiplayer` |
 | 构建原生客户端与独立服、Windows 打包 | `just build`、`just export-debug`、`just export-release` |
 | Rust 专项（供电/供水、聚落丧尸、感知寻路、远行、道路与小镇、生存模块） | 分别运行 `cargo test -p exa-server ...` 与 `cargo test -p exa-client --test multiplayer ...` |
@@ -198,5 +206,5 @@
 ## 内部文档与资产参考
 
 - [架构与验收进度](PLAN.md) · [运行时状态机索引](STATE_MACHINES.md) · [原生桌面端](crates/native-desktop/README.md) · [原生渲染器](crates/native-renderer/README.md) · [R7 行为验收矩阵](docs/r10/test-matrix.md) · [独立包验收](docs/r10/native-package.md) · [Windows 原生包说明](docs/r10/windows.md) · [形式化验证](verification/README.md)
-- [物品定义](crates/server/assets/items/README.md) · [配方定义](crates/server/assets/recipes/README.md) · [结构模板](crates/server/assets/structures/README.md) · [工业模型](art/industry/README.md) · [热物性数据与数值限制](crates/server/assets/thermo/README.md) · [IChemE 许可](crates/server/assets/thermo/LICENSE-IChemE) · [Poly Haven 纹理许可](assets/textures/LICENSE.md) · [素材来源与校验值](assets/textures/sources.json)
+- [物品定义](crates/catalog/items/README.md) · [配方定义](crates/server/assets/recipes/README.md) · [结构模板](crates/server/assets/structures/README.md) · [工业模型](art/industry/README.md) · [热物性数据与数值限制](crates/process/assets/thermo/README.md) · [IChemE 许可](crates/process/assets/thermo/LICENSE-IChemE) · [Poly Haven 纹理许可](assets/textures/LICENSE.md) · [素材来源与校验值](assets/textures/sources.json)
 - 历史参考：[R1-A 完整说明](https://github.com/Itsusinn/exa/blob/0d52dae735977d994f4d7b26c5d1539a49a37fa2/README.md)

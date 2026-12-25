@@ -4,7 +4,7 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn local_world_message(error: &anyhow::Error) -> String {
-    if error.is::<exa_server::voxel::InsufficientSpawnLand>() {
+    if error.is::<crate::local_server::NoSpawnLand>() {
         "单人世界错误：出生区域没有足够的安全陆地，请使用其他世界种子。".into()
     } else {
         format!("单人世界错误：{error:#}")
@@ -13,7 +13,8 @@ fn local_world_message(error: &anyhow::Error) -> String {
 
 #[test]
 fn safe_spawn_errors_are_localized_only_in_the_session() {
-    let error = anyhow::Error::new(exa_server::voxel::InsufficientSpawnLand)
+    let error = anyhow::anyhow!("spawn failed")
+        .context(crate::local_server::NoSpawnLand)
         .context("Cannot generate terrain");
     assert!(format!("{error:#}").is_ascii() && format!("{error:?}").is_ascii());
     assert!(
@@ -196,4 +197,20 @@ impl Session {
             _ => {}
         }
     }
+}
+
+#[test]
+fn remote_session_needs_no_launcher_for_demo_or_shutdown() {
+    let mut session = Session::default();
+    session.start_singleplayer("unused.bin".into());
+    assert!(session.local_error && !session.local_running());
+    assert_eq!(session.status, "当前客户端未配置单人服务。");
+    session.load_demo();
+    assert!(session.demo() && session.model.ready && !session.connected());
+    assert_eq!(
+        session.model.item_registry.as_ref().unwrap().iter().len(),
+        63
+    );
+    session.disconnect();
+    assert!(!session.shutdown_pending() && !session.demo());
 }

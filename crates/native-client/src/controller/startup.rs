@@ -4,8 +4,25 @@ use exa_protocol::GameMode;
 use std::{io, path::PathBuf};
 
 impl Controller {
-    /// Read preferences once at startup. Retain SettingsFile for menu edits and explicit saves.
+    /// Open a remote or demo controller. Retain SettingsFile for menu edits and explicit saves.
     pub fn open(start: &Startup, mode: input::Mode) -> io::Result<(Self, SettingsFile)> {
+        Self::open_host(start, mode, Host::default())
+    }
+
+    /// Enable single-player with a host-provided loopback authority.
+    pub fn open_with_launcher(
+        start: &Startup,
+        mode: input::Mode,
+        launch: exa_client::local_server::Launcher,
+    ) -> io::Result<(Self, SettingsFile)> {
+        Self::open_host(start, mode, Host::with_launcher(launch))
+    }
+
+    fn open_host(
+        start: &Startup,
+        mode: input::Mode,
+        host: Host,
+    ) -> io::Result<(Self, SettingsFile)> {
         let settings = start.open_settings()?;
         let mode = if start.launch.capture.is_some() {
             input::Mode::Virtual
@@ -15,7 +32,7 @@ impl Controller {
         let mut input = Input::new(mode);
         input.set_sensitivity(settings.values.sensitivity());
         let mut game = Self {
-            host: Host::default(),
+            host,
             input,
             context: Context::default(),
             menu_draws: 0,

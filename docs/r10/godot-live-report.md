@@ -1,5 +1,7 @@
 # R10-D2b3b2 · 正式 R6 长程无回读复测
 
+> 本文记录旧版 Godot 工程实验，复跑命令适用于当时的源码树。当前桌面入口和验证步骤见[原生回归](acceptance.md#原生回归)。
+
 **四个进程均在森林完整驻留约 12 秒，冷加载到全就绪需要 281.356–283.538 秒。** 实时飞行有约一半帧不足 81 根，松键后 0.862–0.963 秒恢复全就绪。首击到合格后绘为 1.739–2.100 秒，次击为 24.984–49.679 毫秒。全载驻留的帧间隔不能代表进入世界、传送、飞行或首次采掘。
 
 | 实际顺序 | 来源 | 窗口 PID | 帧数 | 采样点 | 宿主时钟交集宽 µs |
@@ -286,7 +288,7 @@ foreach($i in 1,2){
 }
 ```
 
-本次实际图形命令如下，每轮单独执行，使用 plan.json 中预定的新 ID。未来测量须另取新 ID，勿重用原件。仅在获得图形时段且隔离检查通过时运行。每轮前后检查 Win32_VideoController 的状态、错误码、驱动版本，检查 Godot、replay_pair、live_world 是否退出，筛查 System、Application 中 Display、AMD、Dxg、WHEA、应用崩溃、LiveKernelEvent 和复位事件，核对 launch.json 与日志。发生隔离或设备异常立即停止，失败不追加重试。仅通过[固定启动器](../../render-wgpu/examples/replay_pair/live.rs)在独立非输入 Win32 桌面运行，保留 NO_FOCUS、虚拟输入和每轮独立用户、身份、设置、证书与世界路径。图形运行与编译、批量分析互斥。
+本次实际图形命令如下，每轮单独执行，使用 plan.json 中预定的新 ID。未来测量须另取新 ID，勿重用原件。仅在获得图形时段且隔离检查通过时运行。每轮前后检查 Win32_VideoController 的状态、错误码、驱动版本，检查 Godot、replay_pair、live_world 是否退出，筛查 System、Application 中 Display、AMD、Dxg、WHEA、应用崩溃、LiveKernelEvent 和复位事件，核对 launch.json 与日志。发生隔离或设备异常立即停止，失败不追加重试。仅通过[固定启动器](../../crates/render-wgpu/examples/replay_pair/live.rs)在独立非输入 Win32 桌面运行，保留 NO_FOCUS、虚拟输入和每轮独立用户、身份、设置、证书与世界路径。图形运行与编译、批量分析互斥。
 
 ```powershell
 $n1,$n2,$s1=1..3 | ForEach-Object {[guid]::NewGuid().ToString('N')}
@@ -299,10 +301,10 @@ $pkg=(Resolve-Path $p).Path
 
 ## 输出口径
 
-- [离线命令](../../render-wgpu/examples/replay_pair/live_report.rs)逐进程打开记录。用 Package::open_expected 和实际机位、移动、编辑、重开步骤重建 route.json。检查启动参数与日志、引擎事件、结果、图形配置、视角、独立进程和目录、采样身份、设置、存档头与 before/after 核账。两段支撑、双靶、背包 0→2、保存时钟与身份一致性依赖原 live_world 退出核账，离线命令不重新加载整个存档。复用[逐帧和首个事件审核](../../render-wgpu/examples/replay_pair/live_audit.rs)与[集合重建](../../render-wgpu/examples/replay_pair/live_cut.rs)。旧 audit.json 只兼容六站均缺 fill_frames 的布局，输出补入重算值。摘要用于追溯，不能防止有人协调改写整套原件。
-- [分段计算](../../render-wgpu/examples/replay_pair/live_stats.rs)的 report.json 按 runs 顺序输出 evidence、events、audit、bands、hits、spikes、all、resources。events 含原始夹取和该帧状态。相邻事件逐段列出，另给 cold、forest_hold、flight、recovery、landing_hold、各站、双靶、重启和清理等合并视图，重叠视图不可相加。事件耗时取起点 before 到终点 after。帧取左开右闭，pre_pre_us 和 post_next_us 只取段内相邻帧，pre_post_us 取段内每帧。all 和 spikes 保留跨段间隔。最近秩为排序后第 ⌈np⌉ 个，最大值并列取末帧，间隔记终点帧。over 依次为超过 16666、33333、50000、100000 µs 的间隔数，首档列出帧号。空分布为 null。后绘通知不代表 GPU 完成。
+- [离线命令](../../crates/render-wgpu/examples/replay_pair/live_report.rs)逐进程打开记录。用 Package::open_expected 和实际机位、移动、编辑、重开步骤重建 route.json。检查启动参数与日志、引擎事件、结果、图形配置、视角、独立进程和目录、采样身份、设置、存档头与 before/after 核账。两段支撑、双靶、背包 0→2、保存时钟与身份一致性依赖原 live_world 退出核账，离线命令不重新加载整个存档。复用[逐帧和首个事件审核](../../crates/render-wgpu/examples/replay_pair/live_audit.rs)与[集合重建](../../crates/render-wgpu/examples/replay_pair/live_cut.rs)。旧 audit.json 只兼容六站均缺 fill_frames 的布局，输出补入重算值。摘要用于追溯，不能防止有人协调改写整套原件。
+- [分段计算](../../crates/render-wgpu/examples/replay_pair/live_stats.rs)的 report.json 按 runs 顺序输出 evidence、events、audit、bands、hits、spikes、all、resources。events 含原始夹取和该帧状态。相邻事件逐段列出，另给 cold、forest_hold、flight、recovery、landing_hold、各站、双靶、重启和清理等合并视图，重叠视图不可相加。事件耗时取起点 before 到终点 after。帧取左开右闭，pre_pre_us 和 post_next_us 只取段内相邻帧，pre_post_us 取段内每帧。all 和 spikes 保留跨段间隔。最近秩为排序后第 ⌈np⌉ 个，最大值并列取末帧，间隔记终点帧。over 依次为超过 16666、33333、50000、100000 µs 的间隔数，首档列出帧号。空分布为 null。后绘通知不代表 GPU 完成。
 - metrics 对 ready 行统计近景任务排队、工作、等待和调度、网格、上传、远景交接等。非 ready 单列，防止重复旧计数。任务按取回帧计，累积计数查看事件端点，不把各帧累积值相加解释为总次数。observe_us、prev_write_us、probe_cost_us 及绘制计数含所有行，后两项来自前帧，另列非零分布。计时存在嵌套，尤其 far_inner_us 已在外层内。未扣减任何观测开销。
-- 资源复用 [D1c2](bench-report.md) 的 v2 原始计数校验、生命周期与[UTC 对时](../../render-wgpu/examples/bench_report/alignment.rs)。startup、每个 events.time、finished 全部取交集。宿主预算 1010 µs、采样器 10 µs，边界再扣各自夹取宽度。命中帧的单调时刻用偏移交集上界换算起点、下界换算终点。时钟无交集则报错，不能给出该轮对齐结果。点含完整调用和引擎计时，区间含相邻两点完整窗口。resources.stages 逐边界互斥，unassigned 单列，ranges 按 bands 下标另算完整落入的点和区间。S 的同名 JSONL 按零基 index 保留窗口、归属和差分。N 的 resources 为 null。CPU 核按 CPU 增量除以墙钟，PDH 每引擎按总忙时除以总计时，工作集、私有和显存为点峰值。无样无速率，不外推至进程首尾，不把采样当 GPU 帧或子系统占用。
+- 资源复用 [D1c2](bench-report.md) 的 v2 原始计数校验、生命周期与[UTC 对时](../../crates/render-wgpu/examples/bench_report/alignment.rs)。startup、每个 events.time、finished 全部取交集。宿主预算 1010 µs、采样器 10 µs，边界再扣各自夹取宽度。命中帧的单调时刻用偏移交集上界换算起点、下界换算终点。时钟无交集则报错，不能给出该轮对齐结果。点含完整调用和引擎计时，区间含相邻两点完整窗口。resources.stages 逐边界互斥，unassigned 单列，ranges 按 bands 下标另算完整落入的点和区间。S 的同名 JSONL 按零基 index 保留窗口、归属和差分。N 的 resources 为 null。CPU 核按 CPU 增量除以墙钟，PDH 每引擎按总忙时除以总计时，工作集、私有和显存为点峰值。无样无速率，不外推至进程首尾，不把采样当 GPU 帧或子系统占用。
 
 ## 验证和本机索引
 

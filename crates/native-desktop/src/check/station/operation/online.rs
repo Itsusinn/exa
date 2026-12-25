@@ -18,7 +18,8 @@ pub(crate) fn exercise(
 ) -> Result<()> {
     let mut start = menu::startup(root)?;
     start.paths.save_override = Some(save.join("world3d.bin"));
-    let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, file) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(save.join("1.uuid")));
     let mut ui = Ui::new(&start, file, Mode::Virtual);
     ui.install_for_layout_test();

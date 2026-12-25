@@ -1,18 +1,18 @@
 # R10 游戏世界的近景植被
 
-桌面世界调用 [encode_world](../../native-renderer/src/gpu/actors.rs) 时绘制 [11 种近景实例](../../native-renderer/src/gpu/foliage.rs)。离线、单人和多人共享此路径。标题河谷独立。只调用 `encode` 的纯地形探针仍保留无实例的对照路径。
+桌面世界调用 [encode_world](../../crates/native-renderer/src/gpu/actors.rs) 时绘制 [11 种近景实例](../../crates/native-renderer/src/gpu/foliage.rs)。离线、单人和多人共享此路径。标题河谷独立。只调用 `encode` 的纯地形探针仍保留无实例的对照路径。
 
-- [近区生成器](../../client/src/presentation/near/vegetation.rs) 根据可见树冠面、已知地表、邻水、净空和设备占位挑选锚点。渲染端保留整块树叶的碰撞和遮挡，不会把草丛、树冠细枝和地表碎石变成可采物。设 `EXA_VEGETATION=0` 关闭新增几何与树叶明暗斑块。
-- [网格](../../native-renderer/src/gpu/foliage/mesh.rs) 采用 [R7 的本地尺寸、折叶和颜色](../../godot/src/vegetation_assets.gd)。宽叶、桦叶、松针、草、花、灌木、卵石、落叶、干草、灯心草和霜石共享一份静态顶点缓冲。顶点保存线性色和柔性。每个锚点的缩放、转角、相位和色差由世界坐标决定。散列算法与 Godot 有差异，不要求逐株方向相同。
-- [显示选择](../../native-renderer/src/gpu/foliage/selection.rs) 按四舍五入到整米的相机距离保留半径 47 米内的锚点。上限 512 批、每批 256 株、合计 16384 株，满载时优先近段。静止且票据、锚点修订和 V4 开关均未变时不重选。每帧最多上传 6 批，从第 2 批开始检查 750 微秒预算。该预算不包括重选和 GPU 执行时间，也不能中断正在写入的一批。
+- [近区生成器](../../crates/client/src/presentation/near/vegetation.rs) 根据可见树冠面、已知地表、邻水、净空和设备占位挑选锚点。渲染端保留整块树叶的碰撞和遮挡，不会把草丛、树冠细枝和地表碎石变成可采物。设 `EXA_VEGETATION=0` 关闭新增几何与树叶明暗斑块。
+- [网格](../../crates/native-renderer/src/gpu/foliage/mesh.rs) 采用 [R7 的本地尺寸、折叶和颜色](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/vegetation_assets.gd)。宽叶、桦叶、松针、草、花、灌木、卵石、落叶、干草、灯心草和霜石共享一份静态顶点缓冲。顶点保存线性色和柔性。每个锚点的缩放、转角、相位和色差由世界坐标决定。散列算法与 Godot 有差异，不要求逐株方向相同。
+- [显示选择](../../crates/native-renderer/src/gpu/foliage/selection.rs) 按四舍五入到整米的相机距离保留半径 47 米内的锚点。上限 512 批、每批 256 株、合计 16384 株，满载时优先近段。静止且票据、锚点修订和 V4 开关均未变时不重选。每帧最多上传 6 批，从第 2 批开始检查 750 微秒预算。该预算不包括重选和 GPU 执行时间，也不能中断正在写入的一批。
 - 每个实例占 32 字节。设备预留 512 个定长槽位，实例缓冲共 4 MiB。网格票据变化、回退、设备遮挡刷新或会话退出会撤下失效批次。仅半径改变时 V4 可保留同票同修订旧批次直至替换。视锥裁剪使用向外扩 1 米的段边界。
-- [着色器](../../native-renderer/src/gpu/foliage.wgsl) 在地形后、人物与透明水面前以双面不透明几何写入反向深度，随同帧太阳与天空补光。风动按单调时间和株相位计算，石头和落叶不摆动。V4 下树冠在 42–46 米、地表细节在 40–44 米内错开消失，从各自终点前 18 米开始收缩。设 `EXA_V4=0` 回到统一的 32–46 米收缩并关闭强化背光，照片纹理开关独立。
+- [着色器](../../crates/native-renderer/src/gpu/foliage.wgsl) 在地形后、人物与透明水面前以双面不透明几何写入反向深度，随同帧太阳与天空补光。风动按单调时间和株相位计算，石头和落叶不摆动。V4 下树冠在 42–46 米、地表细节在 40–44 米内错开消失，从各自终点前 18 米开始收缩。设 `EXA_V4=0` 回到统一的 32–46 米收缩并关闭强化背光，照片纹理开关独立。
 
 ## 验证范围
 
-[CPU 用例](../../native-renderer/src/gpu/foliage/tests.rs) 检查网格、柔性、同票修订、跨界折返、限额和槽位回收。[正交探针](../../native-renderer/src/gpu/foliage/tests/hardware.rs) 对照 [R7 着色用例](../../godot/tests/vegetation_shader.gd)，读取 320×320 透明背景的 alpha 与深度，逐像素核对覆盖。相机距离变化不改变正交投影倍率。
+[CPU 用例](../../crates/native-renderer/src/gpu/foliage/tests.rs) 检查网格、柔性、同票修订、跨界折返、限额和槽位回收。[正交探针](../../crates/native-renderer/src/gpu/foliage/tests/hardware.rs) 对照 [R7 着色用例](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/vegetation_shader.gd)，读取 320×320 透明背景的 alpha 与深度，逐像素核对覆盖。相机距离变化不改变正交投影倍率。
 
-[生态实景](../../native-renderer/src/gpu/horizon/vegetation.rs) 沿用 [R7 生态点与河岸机位](../../godot/tests/vegetation_world.gd)，使用本机单人 TLS QUIC、虚拟输入和 Vulkan 离屏回读。服务端默认种子 12345，按真实地表生成器给出的固定坐标传送，保留 392 段。每次到位后暂停消费新快照再排空植被上传，以分离地形变化与风动。V3 对关闭实例的同机位深度不得变远，V4 固定时间复画必须逐字节相同。
+[生态实景](../../crates/native-renderer/src/gpu/horizon/vegetation.rs) 沿用 [R7 生态点与河岸机位](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/vegetation_world.gd)，使用本机单人 TLS QUIC、虚拟输入和 Vulkan 离屏回读。服务端默认种子 12345，按真实地表生成器给出的固定坐标传送，保留 392 段。每次到位后暂停消费新快照再排空植被上传，以分离地形变化与风动。V3 对关闭实例的同机位深度不得变远，V4 固定时间复画必须逐字节相同。
 
 ## 复跑与实测
 
@@ -37,7 +37,7 @@ RX 7900 XTX Vulkan 的本地记录在 `target/m10i-vegetation-1797899579777`。�
 
 ## 跨段建拆与采掘
 
-[跨段用例](../../native-renderer/src/gpu/horizon/vegetation/tank.rs) 沿用生态项的 Release、设备、端点及双锁检查，换新目录，使用 `EXA_M10K_DIR` 和 `gpu::horizon::vegetation::tank::cross_section_occupancy`。虚拟点击、数字键与相对转向经控制器处理，聊天命令走控制器命令接口。固定相机和风动时间，待 392 段与植被队列就绪后读中央 160×160 像素的深度。单独绘制罐体，地表对照图中不绘制设备，避免用罐体自身遮挡代替落点检查。
+[跨段用例](../../crates/native-renderer/src/gpu/horizon/vegetation/tank.rs) 沿用生态项的 Release、设备、端点及双锁检查，换新目录，使用 `EXA_M10K_DIR` 和 `gpu::horizon::vegetation::tank::cross_section_occupancy`。虚拟点击、数字键与相对转向经控制器处理，聊天命令走控制器命令接口。固定相机和风动时间，待 392 段与植被队列就绪后读中央 160×160 像素的深度。单独绘制罐体，地表对照图中不绘制设备，避免用罐体自身遮挡代替落点检查。
 
 `target/m10k-anchors-1797900495809/04-tank` 用时 12.83 秒。常压罐从 `[-193,36,8]` 跨入 X 为 -192 的相邻段，落叶锚点从近段数据与实例缓存中消失，中央区域 712 个像素深度变化。加水、排空后设备修订由 1 变为 3、5，几何修订保持 1，中央深度与刚放置时一致。拆罐后几何修订升至 2，原段同一票据的锚点修订从 0 升到 2，落叶与原深度恢复。再采掘支撑方块，背包修订上升，原格变为空气，原落点消失，深度相对初始改变 11645 个像素。两把锁可再次独占，退出无采样端点残留。
 
@@ -45,13 +45,13 @@ RX 7900 XTX Vulkan 的本地记录在 `target/m10i-vegetation-1797899579777`。�
 
 ## 实际顶点标签
 
-当前 `ecology_sites` 还会在八个机位执行[顶点检查](../../native-renderer/src/gpu/horizon/vegetation/tags.rs)。[诊断着色器](../../native-renderer/src/gpu/horizon/vegetation/tags.wgsl) 用生产顶点布局直接读取驻留顶点缓冲，将每个顶点的图案和标志映射到独立的双通道整数像素。近区参照来自同一时刻重新遍历的地形，核对每个面的六个顶点、图案、邻接标签、四角遮蔽及倒角掩码。近区水面与每处抽取的第一个非空远景缓冲必须使用 255 标签。人物与物品有各自的顶点布局，不使用此地形字段。
+当前 `ecology_sites` 还会在八个机位执行[顶点检查](../../crates/native-renderer/src/gpu/horizon/vegetation/tags.rs)。[诊断着色器](../../crates/native-renderer/src/gpu/horizon/vegetation/tags.wgsl) 用生产顶点布局直接读取驻留顶点缓冲，将每个顶点的图案和标志映射到独立的双通道整数像素。近区参照来自同一时刻重新遍历的地形，核对每个面的六个顶点、图案、邻接标签、四角遮蔽及倒角掩码。近区水面与每处抽取的第一个非空远景缓冲必须使用 255 标签。人物与物品有各自的顶点布局，不使用此地形字段。
 
 `target/m10l-tags-1797900723370/02-eco` 的 Release 实测用时 53.08 秒。八处共核 1571824 个近区不透明面、43632 个水面顶点和 25146 个抽样远景顶点。实景同时覆盖草地、泥土、沙、冰、苔石和松叶，以及邻水、上有草地、邻苔石三种标记。河岸有 12318 个水面顶点。以上计数允许跨机位重复。通过原生态项的风动、回退、重开和清理检查。该检查可发现打包或 GPU 取值错误，材质着色效果另验。
 
 ## 静止与移动计时
 
-[离屏计时](../../native-renderer/src/gpu/horizon/vegetation/timing.rs) 沿用生态项的 Release 和守卫步骤，换用 `EXA_M10N_DIR` 与 `gpu::horizon::vegetation::timing::stationary_and_moving`。此测试另外要求设备支持时间戳和编码器内写入时间戳。各机位在近区与周边就绪后固定地形，未等远景全部到齐。依次关闭植被及 V4、开启植被、再开启 V4。每种配置先静止再沿 X 轴正弦往返，振幅 2 米。各组预热一圈 96 帧，再取一圈 96 帧，风动每帧推进 1/60 秒。
+[离屏计时](../../crates/native-renderer/src/gpu/horizon/vegetation/timing.rs) 沿用生态项的 Release 和守卫步骤，换用 `EXA_M10N_DIR` 与 `gpu::horizon::vegetation::timing::stationary_and_moving`。此测试另外要求设备支持时间戳和编码器内写入时间戳。各机位在近区与周边就绪后固定地形，未等远景全部到齐。依次关闭植被及 V4、开启植被、再开启 V4。每种配置先静止再沿 X 轴正弦往返，振幅 2 米。各组预热一圈 96 帧，再取一圈 96 帧，风动每帧推进 1/60 秒。
 
 `target/m10n-vegetation-timing-1797900992701/03-timing` 在 RX 7900 XTX Vulkan 上通过。分辨率 1280×800。表中为各组按耗时从小到大的第 48、92、96 个样本，单位毫秒。CPU 从创建编码器前到提交返回，GPU 为世界绘制命令间的时间戳差，不含先前的队列写入。完成时间从 CPU 起点计到等待该次提交完成，包含同步开销。每组结束才读时间戳。无交换链、界面、人物与计时内图像回读，数据不能换算为实窗帧率。
 
@@ -70,4 +70,4 @@ RX 7900 XTX Vulkan 的本地记录在 `target/m10i-vegetation-1797899579777`。�
 | grove-v4-moving | 0.144/0.312/0.351 | 0.394/0.415/0.430 | 0.624/0.813/1.090 |
 | grove-v4-still | 0.118/0.160/0.287 | 0.407/0.419/0.421 | 0.594/0.660/0.948 |
 
-林地静止时 V3 与 V4 各驻留 6786 株，沙地各 2360 株，采样期间均无上传。林地移动时两种模式最多积压 54 批，每帧上传不超过 6 批。与 [R7 替换规则](../../godot/src/vegetation_view.gd) 一致，V3 先撤掉半径筛选发生变化的整批，驻留最少 4883 株，可能短暂缺株。V4 能保留有效的旧批次，最少 6691 株。计时后另在林地固定风动，逐步横移 8 厘米至 24 厘米后原路返回。七帧中每一步都有变化，返回同机位的 PNG 和反向深度分别逐字节相同。该项在上传完成后取图，不能排除移动过程中批次切换引起的闪动。
+林地静止时 V3 与 V4 各驻留 6786 株，沙地各 2360 株，采样期间均无上传。林地移动时两种模式最多积压 54 批，每帧上传不超过 6 批。与 [R7 替换规则](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/vegetation_view.gd) 一致，V3 先撤掉半径筛选发生变化的整批，驻留最少 4883 株，可能短暂缺株。V4 能保留有效的旧批次，最少 6691 株。计时后另在林地固定风动，逐步横移 8 厘米至 24 厘米后原路返回。七帧中每一步都有变化，返回同机位的 PNG 和反向深度分别逐字节相同。该项在上传完成后取图，不能排除移动过程中批次切换引起的闪动。

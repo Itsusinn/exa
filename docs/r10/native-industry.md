@@ -42,9 +42,9 @@ if ($LASTEXITCODE) { throw 'Industrial capture review failed' }
 
 每张仪表图按自己的投影框分五行检查笔画、底色、红色蒙层和穿字亮线。另核对液位框与泵图形、控制确认绿字、塔体两行参数和设置栏。实录复核要求原图各自通过，另外 132 组互换全部拒绝。像素判据无法替代对字义和局部遮挡的人工核对。
 
-[启动器](../../render-wgpu/examples/replay_pair/desktop.rs)只运行本树 `target/debug/exa.exe`，无参数，检查构建路径、特性、SHA-256 与 `exa-native-industry-v1` 标记，独占模式变量 `EXA_R10_NATIVE_INDUSTRY=1`。子进程限时 210 秒，Windows Job 限时 240 秒。仅信任本机构建，散列不能认证外来程序。
+[启动器](../../crates/render-wgpu/examples/replay_pair/desktop.rs)只运行本树 `target/debug/exa.exe`，无参数，检查构建路径、特性、SHA-256 与 `exa-native-industry-v1` 标记，独占模式变量 `EXA_R10_NATIVE_INDUSTRY=1`。子进程限时 210 秒，Windows Job 限时 240 秒。仅信任本机构建，散列不能认证外来程序。
 
-[独立审核](../../render-wgpu/examples/replay_pair/desktop/industry.rs)按呈现顺序读 `events.jsonl`，限 64 MiB、单行 8192 字节、256 批输入。`result.json` 限 8192 字节。核对每次呈现与随后输入、实际控件坐标、相机转向、权威 tick 和 ACK、设备身份与修订、保存和导入参数、两次停服及退出。图片检查覆盖颜色、笔画、文字区域和仪表背景。人工确认字义与可读性，回读不证明显示器扫描输出。
+[独立审核](../../crates/render-wgpu/examples/replay_pair/desktop/industry.rs)按呈现顺序读 `events.jsonl`，限 64 MiB、单行 8192 字节、256 批输入。`result.json` 限 8192 字节。核对每次呈现与随后输入、实际控件坐标、相机转向、权威 tick 和 ACK、设备身份与修订、保存和导入参数、两次停服及退出。图片检查覆盖颜色、笔画、文字区域和仪表背景。人工确认字义与可读性，回读不证明显示器扫描输出。
 
 检查 `user/world3d.bin` 的 v29 头、同一批次的五份归档头、玩家与工业边档负载长度、玩家归档中的 UUID 字节和工业边档中的两种设备名称。退出后复查锁可用、`client.uuid` 格式及 `column-design.json` 全部参数。拒绝重解析点、临时文件、落盘证书和意外用户文件。只在工业模式允许设计文件。审核不独立解码整个 rkyv 归档，设备状态恢复依据生产重开后的权威快照。结果保存在 `native-industry.json`，包括日志与图片散列，不复制身份内容。完整工艺运行、多人交互及长期稳定性另验。
 

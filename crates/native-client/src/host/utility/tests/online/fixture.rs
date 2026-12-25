@@ -87,7 +87,9 @@ impl Fixture {
     }
 
     pub(super) fn login(&self) -> Controller {
-        let (mut g, _) = Controller::open(&self.startup, Mode::Virtual).unwrap();
+        let (mut g, _) =
+            Controller::open_with_launcher(&self.startup, Mode::Virtual, exa_local_server::start)
+                .unwrap();
         assert!(g.set_identity_path(self.dir.join("alice.uuid")));
         let _ = g.focus(true);
         let _ = g.menu_presented();

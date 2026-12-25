@@ -60,7 +60,7 @@ fn main() -> Result<()> {
         Mode::Native
     };
     let materials = materials::Materials::new(&launch.features);
-    let (game, settings) = Controller::open(&launch, mode)?;
+    let (game, settings) = Controller::open_with_launcher(&launch, mode, exa_local_server::start)?;
     #[cfg(feature = "window-check")]
     let game = {
         let mut game = game;

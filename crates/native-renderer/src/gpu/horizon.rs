@@ -325,7 +325,8 @@ fn run_sandbox(
     let start = Startup::resolve(["--singleplayer", "--fov", "72"], &out, Some(&out), |k| {
         (k == "EXA_SAVE_PATH").then(|| out.join("world.bin").into_os_string())
     })?;
-    let (mut game, _) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(out.join("client.uuid")));
     let reader = probe::Reader::new(&renderer);
     let mut trial = Trial {

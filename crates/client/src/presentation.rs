@@ -14,15 +14,17 @@ pub fn item_name<'a>(model: &'a Client3d, id: &'a str) -> &'a str {
     match id {
         FIELD_SUPPLIES => "野外补给",
         "exa:supplies" => "补给品",
-        _ => exa_server::items::registry()
+        _ => exa_catalog::registry()
             .ok()
             .and_then(|r| r.get(id))
             .map_or_else(|| model.item_label(id), |d| d.name.as_str()),
     }
 }
 
-pub fn item_category(id: &str) -> Option<&'static ItemKind> {
-    exa_server::items::registry().ok()?.get(id).map(|d| &d.kind)
+/// Only known IDs have a localized category. Use the current login's kind for them.
+pub fn item_category(definition: &ItemDefinition) -> Option<&ItemKind> {
+    exa_catalog::registry().ok()?.get(&definition.id)?;
+    Some(&definition.kind)
 }
 
 pub mod near;

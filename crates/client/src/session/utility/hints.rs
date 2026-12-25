@@ -2,7 +2,7 @@
 //! placement (kind/origin), then on terrain/equipment revision or login
 //! changes. Never run a graph traversal per visible device or render frame.
 use super::*;
-use exa_server::power::{Connection as Wiring, PowerBudget, PowerNode, PowerRole};
+use exa_process::power::{Connection as Wiring, PowerBudget, PowerNode, PowerRole};
 use exa_simulation::utility::{water_connection, WaterConnectionError};
 
 /// Show server_status first. The other lines describe visible geometry and

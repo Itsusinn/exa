@@ -1,6 +1,6 @@
 # R10 分层验收
 
-先跑原生回归。只查代码可停在第一层，有可信包可直接离线复核，从干净检出做图形对照需依次完成 A2 → A3 → B2 → 正确性 → 计时。各层单独报告通过、失败和未验。[测试矩阵](test-matrix.md)保留 R6 全部入口。迁移期间保留可运行的 Godot Forward+ 与 SDFGI 对照。本页回放只覆盖既有路线，不能替代原生客户端对 R7 玩法、交互、预测与纠正的等价验收。
+先跑原生回归。只查代码可停在第一层，有可信包可直接离线复核，从干净检出做图形对照需依次完成 A2 → A3 → B2 → 正确性 → 计时。各层单独报告通过、失败和未验。[测试矩阵](test-matrix.md)保留 R6 全部入口。Godot 已从当前工作区移除。涉及 Godot、GDExtension 或旧 DLL 的步骤只用于对应历史提交，参见[历史工程](https://github.com/Itsusinn/exa/tree/7f50a64565e4eb1e37f6711d0c091ae287373601/godot)。本页回放只覆盖既有路线，不能替代原生客户端对 R7 玩法、交互、预测与纠正的等价验收。
 
 ## 环境与隔离
 
@@ -26,36 +26,37 @@ $env:EXA_SETTINGS_PATH="$work/settings.cfg"
 
 ## 原生回归
 
-无需 Godot 可执行文件、场景包或显卡。允许本机动态端口上的 TLS 回环。以下等价于 [just check 和 just test](../../justfile) 加锁、单线程执行测试，再补脚本单测与实验特性。全特性会编译 GPU 和窗口代码，普通测试不创建设备。可将各命令输出用 `*> "$work/名称.log"` 分开保存。
+在仓库根目录串行运行[检查和测试](../../justfile)，包含正式桌面特性和真实 TLS 回环。普通测试不需要物理显卡。四个实验包的全特性测试另跑。可将各命令输出用 `*> "$work/名称.log"` 分开保存。
 
 ```powershell
-cargo +stable fmt --all -- --check
-rustfmt --edition 2021 --check verification/lib.rs
-cargo +stable clippy --locked --workspace --all-targets --jobs 2 -- -D warnings
-just scripts-check
+just check
+just test
 just scripts-test
-cargo +stable test --locked --workspace --jobs 2 -- --test-threads=1
+just test-multiplayer
+foreach ($pkg in 'exa-client','exa-native-ui','exa-native-renderer') {
+    cargo +stable build --locked --jobs 2 -p $pkg --all-features
+    cargo +stable tree --locked -p $pkg --all-features --target all -e normal,build --prefix none
+}
+cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin exa
+cargo +stable tree --locked -p exa-desktop --features desktop -e normal,build
+cargo +stable tree --locked -p exa-server -e normal,build
+cargo +stable test --locked --jobs 2 -p exa-local-server --test singleplayer
 $render=@('-p','exa-render-replay','-p','exa-render-capture','-p','exa-render-scene','-p','exa-render-wgpu')
 cargo +stable clippy --locked --jobs 2 @render --all-targets --all-features -- -D warnings
 cargo +stable test --locked --jobs 2 @render --all-targets --all-features -- --test-threads=1
-foreach($pkg in 'exa-server','exa-godot','exa-client','exa-render-scene','exa-render-wgpu'){
-    cargo +stable tree --locked -p $pkg -e normal,build --prefix none
-}
-cargo +stable tree --locked --workspace --prefix none
-cargo +stable tree --locked --workspace --features exa-render-wgpu/window -i wgpu
 ```
 
-检查每组 `test result`。工作区须含 [multiplayer.rs](../../client/tests/multiplayer.rs) 真实 QUIC，包括错误证书及旧协议拒绝。可用 `cargo +stable test --locked --jobs 2 -p exa-client --test multiplayer -- --test-threads=1` 单跑。重复项不累加。服务端、正式 Godot 和客户端不能依赖实验包或 wgpu，服务端也不能依赖 Godot。默认 scene 不带 compiler 依赖，默认 workspace 无 wgpu，显式 window 后 wgpu 只由 exa-render-wgpu 引入。保留[形式化检查](../../verification/README.md) `just verus`、`just vest`，分别记账。
+检查每组 `test result`，重复项不累加。[依赖规则](../../AGENTS.md#依赖检查)要求三个分包即使开启全部特性也不引入 `exa-server` 或 `exa-local-server`，桌面应经 `exa-local-server` 引入同一权威服。独立服不依赖窗口或 GPU。核对[单人](../../crates/local-server/tests/singleplayer.rs)的取消、锁档、保存与重开，以及[多人](../../crates/client/tests/multiplayer.rs)的证书与旧协议拒绝。[形式化检查](../../verification/README.md) `just verus`、`just vest` 分别记账。
 
-[发布工作流](../../.github/workflows/release.yml)含默认检查、测试、脚本、Godot 冒烟和发布导出。[验证工作流](../../.github/workflows/verus.yml)含 Verus、Vest 和选定原生测试。以上无 GPU 命令可在具备依赖和本机回环的 Windows CI 运行，现有工作流没有覆盖整套 R10 特性、采集、GPU 和实窗。
+[发布工作流](../../.github/workflows/release.yml)检查原生构建、工作区测试、脚本、发布包及独立服启动保存。[验证工作流](../../.github/workflows/verus.yml)检查分层、分包构建、单人回环、Verus、Vest 和选定原生测试。整套 R10 特性、采集、GPU 和实窗仍需专项验收。
 
 ## 获取同一组输入
 
-**版本与证据。** 生产登录为协议 37，世界存档 v29。新录制只写 A2 索引与轨迹 v3/37，历史 v1/35、v2/36 只读，可做离线验证和固定流诊断回环。A3 画廊为 v1。A2 v1/35、v2/36 编译为 B2 v1，A2 v3/37 编译为 B2 v2。公共档基准记录 `r10-d1b-v1` 对应[汇总](../../render-wgpu/examples/bench_report.rs) `r10-d1c2-v1`，Godot 固定日照 `r10-d2b-v1` 对应 `r10-d2b2-v1`，[长程报告](../../render-wgpu/examples/replay_pair/live_report.rs)为 `r10-long-report-v1`，进程采样 `resources.json` 为 v2。各版本独立。
+**版本与证据。** 生产登录为协议 37，世界存档 v29。新录制只写 A2 索引与轨迹 v3/37，历史 v1/35、v2/36 只读，可做离线验证和固定流诊断回环。A3 画廊为 v1。A2 v1/35、v2/36 编译为 B2 v1，A2 v3/37 编译为 B2 v2。公共档基准记录 `r10-d1b-v1` 对应[汇总](../../crates/render-wgpu/examples/bench_report.rs) `r10-d1c2-v1`，Godot 固定日照 `r10-d2b-v1` 对应 `r10-d2b2-v1`，[长程报告](../../crates/render-wgpu/examples/replay_pair/live_report.rs)为 `r10-long-report-v1`，进程采样 `resources.json` 为 v2。各版本独立。
 
-[R7 联验记录](../../render-capture/README.md#r7-联验记录与限制)仅确认新采集、验证和回环等相应项目。该沙盒未发地面分页，旧裸快照也无 R7 世界包装。分页发布、车辆、社区和追踪回执另查生产链路。本轮离线复核见下方 R7 时钟专项。
+[R7 联验记录](../../crates/render-capture/README.md#r7-联验记录与限制)仅确认新采集、验证和回环等相应项目。该沙盒未发地面分页，旧裸快照也无 R7 世界包装。分页发布、车辆、社区和追踪回执另查生产链路。本轮离线复核见下方 R7 时钟专项。
 
-**复核 R6 固定原件。** Git 不带这些目录。有固定 B2 时只需 `$b`、`$fp` 和下方「两条路径汇合」。另有源件时可按 [A2 原组 ID](../../render-capture/README.md#cpu-与-ipv4-回环分项)补 verify、loopback 和下方 A3 验证。缺件可另建新组，不能用它补齐旧组证据。
+**复核 R6 固定原件。** Git 不带这些目录。有固定 B2 时只需 `$b`、`$fp` 和下方「两条路径汇合」。另有源件时可按 [A2 原组 ID](../../crates/render-capture/README.md#cpu-与-ipv4-回环分项)补 verify、loopback 和下方 A3 验证。缺件可另建新组，不能用它补齐旧组证据。
 
 ```powershell
 $a2="$PWD/target/r10-a2-5fc83064-cea0-4037-b849-6b9690cc9416"
@@ -64,18 +65,18 @@ $b="$PWD/target/r10-b2-7fd24d1c/run1"
 $fp='ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5'
 ```
 
-**新建 A2。** 执行[完整采集](../../render-capture/README.md#复跑)的 PowerShell 段，核对 `$a2`、`$id` 和采集程序摘要。采集使用种子 12345 的内存世界、临时 UUID、动态 IPv4 回环端口、本轮证书和真实 TLS/QUIC。保留 `messages.rmp`、`index.json`、`capture.json` 和打印的 snapshot.id。`pilot` 不满足完整门槛。检查 133 步、森林 392 段、81 根、581 目标、两次跨列编辑及重连。飞行等非门控步骤据实报告缺口。
+**新建 A2。** 执行[完整采集](../../crates/render-capture/README.md#复跑)的 PowerShell 段，核对 `$a2`、`$id` 和采集程序摘要。采集使用种子 12345 的内存世界、临时 UUID、动态 IPv4 回环端口、本轮证书和真实 TLS/QUIC。保留 `messages.rmp`、`index.json`、`capture.json` 和打印的 snapshot.id。`pilot` 不满足完整门槛。检查 133 步、森林 392 段、81 根、581 目标、两次跨列编辑及重连。飞行等非门控步骤据实报告缺口。
 
-**R7 时钟专项。** 使用 [B2 版本表](../../render-scene/README.md#在干净工作树建立新基线)选择对应读者。v3 实录的首个已发布帧、客户端日历和权威日历可以不同。只读原件时跳过采集，先用本树构建的采集器核对三件和已知标识，再导出配套画廊。
+**R7 时钟专项。** 使用 [B2 版本表](../../crates/render-scene/README.md#在干净工作树建立新基线)选择对应读者。v3 实录的首个已发布帧、客户端日历和权威日历可以不同。只读原件时跳过采集，先用本树构建的采集器核对三件和已知标识，再导出配套画廊。
 
 ```powershell
 Get-FileHash "$a2/capture.json","$a2/index.json","$a2/messages.rmp"
 target/debug/exa-render-capture.exe verify $a2
 ```
 
-**新建 A3。** 准备 Godot 4.7.2 Mono Windows x64，`GODOT_BIN` 指向 `Godot_v4.7.2-stable_mono_win64.exe` 绝对路径，旁边须有同版 `_console.exe`。`DOTNET_ROOT` 指向含 SDK 8 的目录，放在 PATH 前。先关闭占用本树 DLL 的实例，按[构建配方](../../justfile)运行 `just build`，核对 `Get-FileHash target/debug/exa_godot.dll,godot/bin/debug/exa_godot.dll` 一致。已有固定包要跑 Godot 也需构建并无头导入。
+**旧版工程新建 A3。** 准备 Godot 4.7.2 Mono Windows x64，`GODOT_BIN` 指向 `Godot_v4.7.2-stable_mono_win64.exe` 绝对路径，旁边须有同版 `_console.exe`。`DOTNET_ROOT` 指向含 SDK 8 的目录，放在 PATH 前。先关闭占用本树 DLL 的实例，按[当时的构建配方](https://github.com/Itsusinn/exa/blob/5f33eebcdb612e9b7b1365004b01b7a28abb7824/justfile)运行 `just build`，核对 `Get-FileHash target/debug/exa_godot.dll,godot/bin/debug/exa_godot.dll` 一致。已有固定包要跑 Godot 也需构建并无头导入。
 
-另开终端，重新指定 `$a2`、GODOT_BIN、DOTNET_ROOT。按 [A3 隔离导入与导出](../../render-capture/README.md#复跑与验收)第一段执行，先导入再运行 `r10_gallery.gd`。核对导入日志、两份 V5 开启的 gallery.json 同哈希、各自摘要和 V5 关闭对照。回到原生终端，逐份把 `$a3` 设为输出目录的绝对路径，验证六种网格、材质及采集绑定。编译 B2 前将 `$a3` 和 `EXA_GALLERY` 都切回 V5 开启的 run1。
+另开终端，重新指定 `$a2`、GODOT_BIN、DOTNET_ROOT。按 [A3 隔离导入与导出](../../crates/render-capture/README.md#复跑与验收)第一段执行，先导入再运行 `r10_gallery.gd`。核对导入日志、两份 V5 开启的 gallery.json 同哈希、各自摘要和 V5 关闭对照。回到原生终端，逐份把 `$a3` 设为输出目录的绝对路径，验证六种网格、材质及采集绑定。编译 B2 前将 `$a3` 和 `EXA_GALLERY` 都切回 V5 开启的 run1。
 
 ```powershell
 $env:EXA_CAPTURE=(Resolve-Path $a2).Path
@@ -84,7 +85,7 @@ cargo +stable run --locked --jobs 2 -p exa-render-capture --example gallery -- $
 cargo +stable test --locked --jobs 2 -p exa-render-capture --lib gallery::tests::accepts_r6_export -- --exact --ignored --test-threads=1
 ```
 
-**新建 B2。** [场景编译](../../render-scene/README.md#在干净工作树建立新基线)使用同一次 A2 和 A3。对相同输入编译两份，比较清单及几何，独立保存第一份的完整小写 SHA-256，再用它验第二份。`cpu.json` 单列耗时。新采集的到达次序、时钟、批号和指纹都可能变化，固定包的 288 批只适用于该组。
+**新建 B2。** [场景编译](../../crates/render-scene/README.md#在干净工作树建立新基线)使用同一次 A2 和 A3。对相同输入编译两份，比较清单及几何，独立保存第一份的完整小写 SHA-256，再用它验第二份。`cpu.json` 单列耗时。新采集的到达次序、时钟、批号和指纹都可能变化，固定包的 288 批只适用于该组。
 
 ```powershell
 cargo +stable build --locked --jobs 2 -p exa-render-scene --features compiler
@@ -105,18 +106,18 @@ $env:EXA_SCENE=(Resolve-Path $b).Path
 cargo +stable test --locked --jobs 2 -p exa-render-scene --lib tests::actual_handoffs_and_corrupt_references -- --exact --ignored --test-threads=1
 ```
 
-**无头读包。** 先完成上面的 Rust 核验。另开终端按 [A3 隔离步骤](../../render-capture/README.md#复跑与验收)设置新用户目录、存档、身份、证书、设置、PATH、`$godot` 和 `$common`，其中 `$common` 含 `--headless --audio-driver Dummy --path` 及 Godot 工程路径。沿用经过核验的绝对路径 `$b` 和外部指纹 `$fp`，每组使用新目录。检查普通及画质模式各一行、退出码 0 和引擎无错误。
+**无头读包。** 先完成上面的 Rust 核验。另开终端按 [A3 隔离步骤](../../crates/render-capture/README.md#复跑与验收)设置新用户目录、存档、身份、证书、设置、PATH、`$godot` 和 `$common`，其中 `$common` 含 `--headless --audio-driver Dummy --path` 及 Godot 工程路径。沿用经过核验的绝对路径 `$b` 和外部指纹 `$fp`，每组使用新目录。检查普通及画质模式各一行、退出码 0 和引擎无错误。
 
 ```powershell
 & $godot @common --log-file "$d/reader.log" --script "$PWD/render-scene/tests/reader.gd" -- $b $fp
 if ($LASTEXITCODE -or (Select-String 'ERROR:' "$d/reader.log")) { throw 'reader' }
 ```
 
-**M1e 离线记录（2026-12-21）**　本树 `target/r10-m1e-8c59fda81554` 保留输入摘要、命令与结果。A2 只读副本在 `target/r10-migration-5f33eebc/r7-v37-a2`，核对 [R7 完整 ID](../../render-capture/README.md#r7-联验记录与限制) 后验证 133 步。两次无头默认 V5 画廊摘要均为 `b2b9e38f5eae809c47dff61498dba46a66e0b833c1d50f3008b9457c0be0bd80`。旧编译器在首样本 110、110、111 复现 `invalid clock at 0`。新版保留三项事实。第 1 步回放为 111、111，实际已发布帧与客户端日历均为 6703。
+**M1e 离线记录（2026-12-21）**　本树 `target/r10-m1e-8c59fda81554` 保留输入摘要、命令与结果。A2 只读副本在 `target/r10-migration-5f33eebc/r7-v37-a2`，核对 [R7 完整 ID](../../crates/render-capture/README.md#r7-联验记录与限制) 后验证 133 步。两次无头默认 V5 画廊摘要均为 `b2b9e38f5eae809c47dff61498dba46a66e0b833c1d50f3008b9457c0be0bd80`。旧编译器在首样本 110、110、111 复现 `invalid clock at 0`。新版保留三项事实。第 1 步回放为 111、111，实际已发布帧与客户端日历均为 6703。
 
 - `run1`、`run2` 的 B2 v2 清单均为 `77b03fb7c1e774b551a5be5dbf3a66aa5d4101c4261583a7e9313ed05fe7678d`，几何均为 `5a4fbe35d023fcf7ffaa43398a51795e79a9a1ec88512f4f1bd2eea414b86995`。286 批，5451 个上传 ID，含 2506 个空结果，释放 4964 个、关闭 487 个。见 `clocks.csv`、`recomputed.log` 和 `verify-new.log`。
 - R6 固定包读取通过，原组三件和配套画廊重编为 `r6`，清单、几何和摘要文件与固定包一致。两组互换画廊或外部指纹均拒绝。两组实物交接测试通过。A2 v2/36 只跑版本夹具，未取得对应整组重编证据。
-- Godot 4.7.2 Mono 无头读取两版，两种数据解码均通过，见 `new2.log`、`old2.log`。首次 `new.log` 的版本判断误拒已修正。wgpu 使用相同的 [Rust 读包入口](../../render-wgpu/src/main.rs)。使用更新后的 Godot 脚本并重新构建 Rust 宿主，旧读者拒绝新清单。只验数据和编译，未启动图形宿主、GPU、联机或服务端，未验证像素、性能或完整 R7 玩法。
+- Godot 4.7.2 Mono 无头读取两版，两种数据解码均通过，见 `new2.log`、`old2.log`。首次 `new.log` 的版本判断误拒已修正。wgpu 使用相同的 [Rust 读包入口](../../crates/render-wgpu/src/main.rs)。使用更新后的 Godot 脚本并重新构建 Rust 宿主，旧读者拒绝新清单。只验数据和编译，未启动图形宿主、GPU、联机或服务端，未验证像素、性能或完整 R7 玩法。
 
 ## 图形正确性
 
@@ -175,7 +176,7 @@ foreach($f in 'report.json','batches.jsonl','baseline/comparison.json','baseline
 
 按需单跑，分别记录 dev 和 release。保留输入标识、原始行与统计，不能把独立实验的耗时相加减解释为端到端成本。
 
-- [服务端生成与调度](server-cpu.md#复跑)只精确选 `network::distant::r10::forest`，检查 R10_CPU_PASS。把打印目录设为 EXA_R10_RUN 后用 stats::report 复算。[compare_a2](../../server/src/network/distant/r10.rs) 固定核对 R6 原组三件的原始摘要和 snapshot.id。新采集**不设 EXA_R10_A2**，报告 a2=null，缺少该项跨记录对照。
+- [服务端生成与调度](server-cpu.md#复跑)只精确选 `network::distant::r10::forest`，检查 R10_CPU_PASS。把打印目录设为 EXA_R10_RUN 后用 stats::report 复算。[compare_a2](../../crates/server/src/network/distant/r10.rs) 固定核对 R6 原组三件的原始摘要和 snapshot.id。新采集**不设 EXA_R10_A2**，报告 a2=null，缺少该项跨记录对照。
 - [编解码与回环](loopback.md#复跑)用 `exa-render-capture.exe loopback A2 SNAPSHOT_ID` 复放固定流，另跑 `diagnose` 后 verify 新实录。核对完整标识、帧和应用结果，保留实际到达与等待。
 - [网格和交接](mesh-cpu.md#复跑与复算)用同组 A2、A3 和 B2 的两项外部摘要，重复 compile/verify，核对 cpu.json 和 index.json 边界。按原段导出 jobs.txt，设置 EXA_MESSAGES、EXA_JOBS 后精确运行 `distant::r10::replay_build`，逐项核对键、步幅和顶点。未交付结果、轮询和写盘单列。
   [测试读取器](../../tests/support/r10_input.rs)默认只接受 R6 固定原组的 `messages.rmp`。其他受支持的录制须另有可信消息文件摘要和同组 jobs。v2/36 只设 `EXA_R10_V36_SHA256`，v3/37 只设 `EXA_R10_V37_SHA256`，填消息文件本身的 64 位小写 SHA-256，不能填 snapshot.id、采集器或场景指纹。两变量同时存在会拒绝。测试读取器对跨会话 ClockSync 也检查非递减，不能据此推断生产连接共享时钟下界。

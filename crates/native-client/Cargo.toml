@@ -13,4 +13,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 
 [dev-dependencies]
+exa-local-server = { path = "../local-server" }
 exa-simulation = { path = "../simulation" }

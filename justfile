@@ -30,7 +30,7 @@ build:
 fmt:
     cargo fmt --all
     rustfmt --edition 2021 verification/lib.rs
-    rustup run nightly rustfmt --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs
+    rustup run nightly rustfmt --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs scripts/check_layers.rs
 
 # Check Rust formatting without modifying files
 fmt-check:
@@ -43,8 +43,12 @@ desktop_features := if os() =~ "^(windows|linux)$" { "--features exa-desktop/des
 clippy:
     cargo clippy --workspace --all-targets {{desktop_features}} --jobs 2 -- -D warnings
 
-# Check formatting and then run strict Clippy
-check: fmt-check clippy scripts-check
+# Check all workspace dependencies, optionally comparing with a Git revision
+layers *args:
+    cargo +nightly -Zscript scripts/check_layers.rs {{args}}
+
+# Check architecture before compiling the workspace
+check: fmt-check layers clippy scripts-check
 
 # Existing Windows terminals can retain an old PATH. CI reads the version here too.
 verus_version := "0.2026.11.22.1ce6a59"
@@ -75,13 +79,15 @@ native-package-gnu profile="debug":
 
 # Check all Cargo script entry points without starting the server
 scripts-check:
-    rustup run nightly rustfmt --check --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs
+    rustup run nightly rustfmt --check --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs scripts/check_layers.rs
+    cargo +nightly clippy -Zscript --manifest-path scripts/check_layers.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/native.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/dev.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/thermo_oracle.rs --all-targets --jobs 2 -- -D warnings
 
 # Test package receipts, notices, build paths, and launcher helpers
 scripts-test:
+    cargo +nightly -Zscript test --manifest-path scripts/check_layers.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/dev.rs --jobs 2
     cargo +nightly -Zscript test --manifest-path scripts/native.rs --jobs 2 -- --test-threads=1
 

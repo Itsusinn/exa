@@ -150,7 +150,8 @@ fn isolated_controller_clock_and_disconnect() {
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
     std::fs::create_dir(&dir).unwrap();
     eprintln!("weather test {dir:?}");
-    let (mut game, file) = Controller::open(&start, Mode::Virtual).unwrap();
+    let (mut game, file) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
     assert!(game.set_identity_path(dir.join("client.uuid")));
     let _ = game.focus(true);
     let _ = game.menu_presented();

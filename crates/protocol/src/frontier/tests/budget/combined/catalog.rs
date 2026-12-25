@@ -1,5 +1,5 @@
 //! Test registry like frontier/frame/tests. Keep the three exercised definitions
-//! aligned with server/assets/items/supplies.json. Other rows satisfy catalog
+//! aligned with crates/catalog/items/supplies.json. Other rows satisfy catalog
 //! coverage only. No server dependency or JSON loader in exa-protocol.
 
 use crate::{

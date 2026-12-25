@@ -65,7 +65,8 @@ fn isolated() -> (Controller, Startup) {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
     .unwrap();
-    let (mut game, _) = Controller::open(&start, Mode::Virtual).unwrap();
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
     assert!(game.set_identity_path(dir.join("id")));
     let _ = game.focus(true);
     let _ = game.menu_presented();
@@ -85,7 +86,7 @@ fn isolated() -> (Controller, Startup) {
 #[test]
 fn repair_preflight_pins_target_and_hammer_with_same_revision() {
     let dir = directory();
-    let mut h = Host::default();
+    let mut h = Host::with_launcher(exa_local_server::start);
     assert!(h.set_identity_path(dir.join("id")));
     h.enter(Destination::Singleplayer {
         save: dir.join("world.bin"),

@@ -1,20 +1,20 @@
 # R10-B4 · wgpu 同场景离屏回放
 
-实验程序只读 [B2 v1](../render-scene/README.md)，使用和 [Godot B3](../docs/r10/godot-replay.md) 相同的轨迹、批次和公共画质。B4 离屏路径没有窗口、输入、音频、网络、存档或生产客户端入口。**离屏提交和 GPU 完成均不能证明窗口呈现。** 独立的 [C2a Windows 实窗回放](../docs/r10/wgpu-window.md) 需显式开启 `window` 特性并在隔离桌面启动。本轮不比较跨引擎性能，正式 Godot 的 Forward+、SDFGI 和独立服务端不变。
+实验程序只读 [B2 v1](../render-scene/README.md)，使用和 [Godot B3](../../docs/r10/godot-replay.md) 相同的轨迹、批次和公共画质。B4 离屏路径没有窗口、输入、音频、网络、存档或生产客户端入口。**离屏提交和 GPU 完成均不能证明窗口呈现。** 独立的 [C2a Windows 实窗回放](../../docs/r10/wgpu-window.md) 需显式开启 `window` 特性并在隔离桌面启动。涉及 Godot 的双宿主实验仅适用于旧版工程。[现行桌面入口](../native-desktop/README.md)使用原生渲染器。
 
-Windows 使用 [C2b 双宿主复跑命令](../docs/r10/wgpu-window.md#构建与隔离启动)。`--features pair --example replay_pair` 在独立非交互桌面串行启动指定宿主，并自动核验。仅重新审计实录可用 [CPU compare](../docs/r10/replay-comparison.md) 的 `window` 和 `window-check`。这两个 example 各自单独构建时均不启用 wgpu。
+Windows 使用 [C2b 双宿主复跑命令](../../docs/r10/wgpu-window.md#构建与隔离启动)。`--features pair --example replay_pair` 在独立非交互桌面串行启动指定宿主，并自动核验。仅重新审计实录可用 [CPU compare](../../docs/r10/replay-comparison.md) 的 `window` 和 `window-check`。这两个 example 各自单独构建时均不启用 wgpu。
 
-无回读实窗可以在输出目录参数后加 `--sample`，详见 [D1a2 进程资源采样与对时](../docs/r10/process-sampling.md)。启动器先预热查询，再从本轮 Job 尽早绑定实际宿主，独立复核可见窗口。v2 明列首窗前样本和 GPU 可观测区间，旧命令不采样。
+无回读实窗可以在输出目录参数后加 `--sample`，详见 [D1a2 进程资源采样与对时](../../docs/r10/process-sampling.md)。启动器先预热查询，再从本轮 Job 尽早绑定实际宿主，独立复核可见窗口。v2 明列首窗前样本和 GPU 可观测区间，旧命令不采样。
 
-[D2b3a 正式游戏双靶实测](../docs/r10/godot-live.md) 使用独立的 `replay_pair --live` 语法。只从 B2 提取姿态和编辑目标，在全新单人世界经回环权威服采掘、保存、重开并核账。该入口没有离线配对或固定日照模式。
+[D2b3a 正式游戏双靶实测](../../docs/r10/godot-live.md) 使用独立的 `replay_pair --live` 语法。只从 B2 提取姿态和编辑目标，在全新单人世界经回环权威服采掘、保存、重开并核账。该入口没有离线配对或固定日照模式。
 
-使用 [D1b 公共画质实窗基准](../docs/r10/replay-benchmark.md) 的 release 命令可在同一进程连续重放四遍，单列加载、每批交接、绘制事件和关闭。启动器用 `--bench`，可另加 `--sample`。基准记录只用于采样，完整正确性审计仍用无 `--bench` 的命令。
+使用 [D1b 公共画质实窗基准](../../docs/r10/replay-benchmark.md) 的 release 命令可在同一进程连续重放四遍，单列加载、每批交接、绘制事件和关闭。启动器用 `--bench`，可另加 `--sample`。基准记录只用于采样，完整正确性审计仍用无 `--bench` 的命令。
 
-[D1c2 离线审计](../docs/r10/bench-report.md) 使用 `--features compare --example bench_report`。只读同包的普通实窗对照与一组或多组双宿主基准，重核工作量，输出逐批、逐场景和逐遍主机计时。带采样的基准自动核对 resources v2，分阶段列出 CPU、内存、逐引擎占用、显存和覆盖缺口。无需启动宿主或采样器。
+[D1c2 离线审计](../../docs/r10/bench-report.md) 使用 `--features compare --example bench_report`。只读同包的普通实窗对照与一组或多组双宿主基准，重核工作量，输出逐批、逐场景和逐遍主机计时。带采样的基准自动核对 resources v2，分阶段列出 CPU、内存、逐引擎占用、显存和覆盖缺口。无需启动宿主或采样器。
 
-另见 [C1a 真机深度与可见标识验收](../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
+另见 [C1a 真机深度与可见标识验收](../../docs/r10/gpu-probes.md)。独立的 `probe` 模式对所有原批次回读，并追加固定编辑机位。
 
-[E1a 地形缓冲试验](../docs/r10/terrain-buffers.md) 保留默认分面布局。显式 `--packed-terrain` 才将单个固体或水表面合并上传。离屏程序在模式后加开关，replay_pair 在新目录后、其他开关前加，compare 在新目录后加，bench_report 在包路径前加。同一报告只接收一种布局。
+[E1a 地形缓冲试验](../../docs/r10/terrain-buffers.md) 保留默认分面布局。显式 `--packed-terrain` 才将单个固体或水表面合并上传。离屏程序在模式后加开关，replay_pair 在新目录后、其他开关前加，compare 在新目录后加，bench_report 在包路径前加。同一报告只接收一种布局。
 
 ## 构建和核验
 
@@ -28,7 +28,7 @@ cargo +stable test --locked --jobs 2 -p exa-render-wgpu
 cargo +stable test --locked --jobs 2 -p exa-render-wgpu --all-features
 cargo +stable clippy --locked --jobs 2 -p exa-render-wgpu --all-targets --all-features -- -D warnings
 cargo +stable tree --locked -p exa-server --prefix none
-cargo +stable tree --locked -p exa-godot --prefix none
+cargo +stable tree --locked -p exa-desktop --features desktop -e normal,build --prefix none
 cargo +stable tree --locked --workspace --prefix none
 cargo +stable tree --locked -p exa-render-wgpu --features gpu --prefix none
 cargo +stable tree --locked --workspace --features exa-render-wgpu/gpu -i wgpu

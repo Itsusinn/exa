@@ -394,7 +394,8 @@ fn event(server: &mut LocalServer) -> Result<LocalEvent> {
 }
 
 fn session(dir: &Path, clients: &mut [Client; 2], reopen: bool) -> Result<()> {
-    let mut server = LocalServer::start(dir.join("world.bin"))?;
+    let mut server =
+        exa_local_server::start(dir.join("world.bin"), exa_protocol::GameMode::Sandbox)?;
     let result = (|| -> Result<()> {
         let LocalEvent::Ready(address, bytes) = event(&mut server)? else {
             anyhow::bail!("Server startup failed")

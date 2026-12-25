@@ -35,7 +35,7 @@ const DOCS: [(&str, &str); 4] = [
     ),
     (
         "licenses/LICENSE-IChemE",
-        "crates/server/assets/thermo/LICENSE-IChemE",
+        "crates/process/assets/thermo/LICENSE-IChemE",
     ),
 ];
 

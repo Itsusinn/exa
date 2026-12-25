@@ -1,12 +1,14 @@
 # R10-C2 · Windows 实窗回放与双宿主核验
 
-[实验二进制](../../render-wgpu/src/main.rs) 的非默认 `window` 启用 `gpu`。Windows 额外使用锁内 windows-sys 0.61.2，直接处理 HWND、物理尺寸和消息，句柄类型来自 wgpu::rwh。这样可以明确禁用激活、核验线程所属桌面并保持原依赖版本。锁文件只增加实验包的一项引用。默认 workspace、compare、exa-server、exa-godot 不启用本窗口路径。正式两端原有其他 windows-sys 引用仍在。非 Windows 或只编译 gpu 时，实窗命令报未验证并退出。正式 Godot、游戏输入、服务端、协议和存档均不参与。
+本文记录 R10-C2 实验。双宿主、`exa-godot` 和旧扩展命令只适用于当时的源码树。正式桌面使用[原生窗口验收](native-window.md)。
+
+[实验二进制](../../crates/render-wgpu/src/main.rs) 的非默认 `window` 启用 `gpu`。Windows 额外使用锁内 windows-sys 0.61.2，直接处理 HWND、物理尺寸和消息，句柄类型来自 wgpu::rwh。这样可以明确禁用激活、核验线程所属桌面并保持原依赖版本。锁文件只增加实验包的一项引用。默认 workspace、compare、exa-server、exa-godot 不启用本窗口路径。正式两端原有其他 windows-sys 引用仍在。非 Windows 或只编译 gpu 时，实窗命令报未验证并退出。正式 Godot、游戏输入、服务端、协议和存档均不参与。
 
 四遍无回读模式见 [D1b 基准命令及计时约定](replay-benchmark.md)。下文为单遍完整审计。
 
 ## 构建与隔离启动
 
-在本树根目录用新的 PowerShell 7 进程，清除外部 EXA/CDDA 覆盖，独占 Cargo 和 GPU。按 [B2](../../render-scene/README.md) 准备可信只读包，固定组几何为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。重建同路线时，同时更换两端输入和独立约定的完整指纹。宿主用 Package::open_expected 验证，不从包内提取期望值。下列命令串行，任一失败停止。沿用 [C1a](gpu-probes.md) 的包级构建参数方便复跑 CPU 光栅核验。
+在本树根目录用新的 PowerShell 7 进程，清除外部 EXA/CDDA 覆盖，独占 Cargo 和 GPU。按 [B2](../../crates/render-scene/README.md) 准备可信只读包，固定组几何为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。重建同路线时，同时更换两端输入和独立约定的完整指纹。宿主用 Package::open_expected 验证，不从包内提取期望值。下列命令串行，任一失败停止。沿用 [C1a](gpu-probes.md) 的包级构建参数方便复跑 CPU 光栅核验。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -34,7 +36,7 @@ cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features compare --ex
 
 ### C2b 双宿主命令
 
-**严禁直接在用户输入桌面开窗。** 仅运行 [replay_pair](../../render-wgpu/examples/replay_pair.rs)。准备本树已导入的 [B3 工程和匹配扩展](godot-replay.md)，将 GODOT_BIN 设为可信 Godot 4.7.2 Mono 主程序的绝对路径。按本机需要在 PATH 前放 SDK 目录。新开 PowerShell 7 时同样设置上面的错误处理和构建环境。给启动器传可信本地文件，输出目录的父目录须已存在。以下路径对应上面的 dev 构建，运行其他档位时改用对应的可执行文件路径。
+**严禁直接在用户输入桌面开窗。** 仅运行 [replay_pair](../../crates/render-wgpu/examples/replay_pair.rs)。准备本树已导入的 [B3 工程和匹配扩展](godot-replay.md)，将 GODOT_BIN 设为可信 Godot 4.7.2 Mono 主程序的绝对路径。按本机需要在 PATH 前放 SDK 目录。新开 PowerShell 7 时同样设置上面的错误处理和构建环境。给启动器传可信本地文件，输出目录的父目录须已存在。以下路径对应上面的 dev 构建，运行其他档位时改用对应的可执行文件路径。
 
 ```powershell
 $b = 'target/r10-b2-7fd24d1c/run1'
@@ -52,8 +54,8 @@ $r = (New-Item -ItemType Directory "target/r10-c2b-$([guid]::NewGuid())").FullNa
 & $compare $b $fp "$r/forward/no-readback/out" "$r/check/window-check/out" window-check "$r/check-again"
 ```
 
-- 前三项参数为包、外部清单 SHA-256、全新输出目录。随后传一组或两组“宿主 模式 程序路径”。[启动器](../../render-wgpu/examples/replay_pair/launch.rs)先调 Package::open_expected，再依参数顺序串行启动。成对时只接受 Godot no-readback 和 wgpu window 或 window-check，单独采图可用 Godot capture 或 wgpu 离屏 capture。后者也在独立桌面运行，只核 Job 退出并拒绝观测到的可见窗，成对像素核验另用 compare。每个宿主都按 B2 实际批次独立审计，失败即停。pair 特性引入 compare 及 Windows 上可选的 windows-sys，启动器本身不链接 wgpu。非 Windows 明确失败。
-- [Win32 启动](../../render-wgpu/examples/replay_pair/native.rs)每轮创建随机 ASCII 名桌面，与 OpenInputDesktop 名称核对，指定 STARTUPINFOEXW.lpDesktop 和 EXA_R10_DESKTOP。CreateProcessW 直接传程序全路径和逐项引用的实参，CREATE_NO_WINDOW 仅隐藏控制台。只继承 NUL 输入和本轮日志句柄，创建进程时加入独立的关闭即清理的 Job。每 25 ms 检查一次，仅在新桌面观察该 Job 的可见窗口，核对其进程及启动程序退出码，包括 Godot 控制台的子进程。最长等待 240 秒，超时只终止该 Job。无隔离、无日志、异常退出以及实窗模式缺少窗口证据均失败。不切换桌面、不控制系统键鼠。Godot 取本树工程、固定回放脚本、Forward+、Vulkan、Dummy、关闭 VSync 和限帧。设备全名对照实际日志与报告，Godot 自选 GPU 不匹配就拒绝。
+- 前三项参数为包、外部清单 SHA-256、全新输出目录。随后传一组或两组“宿主 模式 程序路径”。[启动器](../../crates/render-wgpu/examples/replay_pair/launch.rs)先调 Package::open_expected，再依参数顺序串行启动。成对时只接受 Godot no-readback 和 wgpu window 或 window-check，单独采图可用 Godot capture 或 wgpu 离屏 capture。后者也在独立桌面运行，只核 Job 退出并拒绝观测到的可见窗，成对像素核验另用 compare。每个宿主都按 B2 实际批次独立审计，失败即停。pair 特性引入 compare 及 Windows 上可选的 windows-sys，启动器本身不链接 wgpu。非 Windows 明确失败。
+- [Win32 启动](../../crates/render-wgpu/examples/replay_pair/native.rs)每轮创建随机 ASCII 名桌面，与 OpenInputDesktop 名称核对，指定 STARTUPINFOEXW.lpDesktop 和 EXA_R10_DESKTOP。CreateProcessW 直接传程序全路径和逐项引用的实参，CREATE_NO_WINDOW 仅隐藏控制台。只继承 NUL 输入和本轮日志句柄，创建进程时加入独立的关闭即清理的 Job。每 25 ms 检查一次，仅在新桌面观察该 Job 的可见窗口，核对其进程及启动程序退出码，包括 Godot 控制台的子进程。最长等待 240 秒，超时只终止该 Job。无隔离、无日志、异常退出以及实窗模式缺少窗口证据均失败。不切换桌面、不控制系统键鼠。Godot 取本树工程、固定回放脚本、Forward+、Vulkan、Dummy、关闭 VSync 和限帧。设备全名对照实际日志与报告，Godot 自选 GPU 不匹配就拒绝。
 - 环境白名单保留系统路径及 SDK 查找所需变量。APPDATA、LOCALAPPDATA、HOME、USERPROFILE、TEMP、TMP、DOTNET_CLI_HOME 和 EXA 存档、证书、身份、设置全部指向各轮 user 下。不会继承其他 EXA 或 CDDA 覆盖。此隔离仅用于可信测试程序，不能隔离机器级驱动缓存。日志不转储环境。
 - 检查进程退出 0 与 run.json 的 passed。每个模式目录含 launch.log、launch.json、stdout.log、exit.txt、Godot 的 engine.log、原始 out 和单端 audit。launch.json 记录实参、设备、运行目录、桌面、启动 PID、实窗的窗口 PID、超时和退出状态。成对运行还需根下 audit/comparison.json 的 passed 与 paired 同为真。draws.json 分列两端逐批统计。单端核验不表示已完成跨端对照。比较器须保留 out 同级的日志和退出码，详见[对照约定](replay-comparison.md)。
 - **D 复用**时用第一条双宿主命令，下一轮交换两组三元组的顺序，保留 window 和 no-readback，逐轮更换输出目录。将冷暖缓存、构建档位和驱动另外记录。启动器的包检查、进程等待、两轮间 CPU 审计及日志写盘均不能计作帧耗时。window-check、capture 和 probe 仅供诊断。本轮未运行 D 性能采样。
@@ -72,11 +74,11 @@ foreach ($mode in 'window','window-check') {
 
 ## 证据约定
 
-- [窗口](../../render-wgpu/src/window/native.rs) 为独立的无边框 WS_POPUP，使用线程级 Per Monitor V2、WS_EX_NOACTIVATE、SW_SHOWNOACTIVATE、SWP_NOACTIVATE。检查客户区可见、未收到激活或焦点。进程内仅主动请求改尺寸和关窗，按包推进相机。消息队列每次最多泵 1024 条，提前关闭即失败。
-- [交换链](../../render-wgpu/src/window.rs) 从受支持的 8 位 sRGB 格式中选择首项，优先 Immediate，其次 Mailbox、Fifo。记录能力、实际配置、单队列和请求的最大延迟，驱动内部排队深度未知。无主动帧率限制。原序每批一个 surface texture，在任何上传或切换前先获取。零尺寸或最小化暂停，Timeout 和 Occluded 等待，Outdated 重配，Lost 用现有 HWND 重建 surface，Suboptimal 成功出帧后下批前重配。每批至多重试 8 次，每次间隔 20 ms，已耗 5 秒不再重试。意外非零尺寸、设备丢失、验证错误或超限直接失败。驱动调用本身可能阻塞，由外层超时兜底。
-- 共享 [B4](../../render-wgpu/README.md) 的发布、审计、Renderer::draw、shader、CW、Depth32Float 反向 Z、单采样和全选择投递。1280×800 物理像素，纵向 72°，0.05–2048 米。每批 submit 成功后注册唯一 GPU 回调，再调用 Queue::present。window 只请求 RENDER_ATTACHMENT，全程无回读。两模式原批次均无复制、映射或 PNG，captures 只计原批次。
+- [窗口](../../crates/render-wgpu/src/window/native.rs) 为独立的无边框 WS_POPUP，使用线程级 Per Monitor V2、WS_EX_NOACTIVATE、SW_SHOWNOACTIVATE、SWP_NOACTIVATE。检查客户区可见、未收到激活或焦点。进程内仅主动请求改尺寸和关窗，按包推进相机。消息队列每次最多泵 1024 条，提前关闭即失败。
+- [交换链](../../crates/render-wgpu/src/window.rs) 从受支持的 8 位 sRGB 格式中选择首项，优先 Immediate，其次 Mailbox、Fifo。记录能力、实际配置、单队列和请求的最大延迟，驱动内部排队深度未知。无主动帧率限制。原序每批一个 surface texture，在任何上传或切换前先获取。零尺寸或最小化暂停，Timeout 和 Occluded 等待，Outdated 重配，Lost 用现有 HWND 重建 surface，Suboptimal 成功出帧后下批前重配。每批至多重试 8 次，每次间隔 20 ms，已耗 5 秒不再重试。意外非零尺寸、设备丢失、验证错误或超限直接失败。驱动调用本身可能阻塞，由外层超时兜底。
+- 共享 [B4](../../crates/render-wgpu/README.md) 的发布、审计、Renderer::draw、shader、CW、Depth32Float 反向 Z、单采样和全选择投递。1280×800 物理像素，纵向 72°，0.05–2048 米。每批 submit 成功后注册唯一 GPU 回调，再调用 Queue::present。window 只请求 RENDER_ATTACHMENT，全程无回读。两模式原批次均无复制、映射或 PNG，captures 只计原批次。
 - batches.jsonl 保留 B4 原始字段。新增 presentation.begin_us 在泵消息前，acquire_us、acquired_us 包围成功获取，之后才是 start_us。重试原因按顺序记入 retries，generation 是从 1 起的配置序号，size 与实际纹理核对。submit_us、post_draw_us 包围提交，present_us、returned_us 包围应用呈现调用，ordinal 从 1 起，end_us 在返回后。gpu_done_us 为主机观测到的异步完成，可晚于 end_us。配置等待另外列在 window.configurations，最终排空在 drain_start_us 至 drained_us。全部时间戳从进程主函数开始用单调钟记录，非 GPU 时间戳。Queue::present 无状态返回，presented 计调用正常返回并通过设备检查，无法证明合成器显示、实际扫描或显示丢帧，scanout 和 display_drops 为 null。
-- window-check 额外请求 COPY_SRC，原批次结束后单列 diagnostics。先记录 wait_us 至 drained_us 的排空，再用最后一批相同的实景选择与相机出三帧。1280×800 → 960×640 → 1280×800，改变宽高比以检验投影。SetWindowPos 后必须同时有新 WM_SIZE 和匹配 GetClientRect，重建交换链和深度，按当前物理尺寸重写相机。每帧以同一命令编码器直接复制即将呈现的纹理，必要时 BGRA 转 RGBA。检查 GPU 完成、长度、全不透明、非纯色、还原前后逐字节相同。逐像素对照 [独立 CPU 投影](../../render-wgpu/src/reference.rs) 的内部几何命中与背景方向，排除不确定边缘。未以颜色推断具体 ID 或深度。map_us 到 mapped_us 含等待，随后核验 CPU 参考，write_us 到 end_us 含 PNG 写盘。诊断时间包含在此模式 elapsed_ms 中，不用于性能对照。
+- window-check 额外请求 COPY_SRC，原批次结束后单列 diagnostics。先记录 wait_us 至 drained_us 的排空，再用最后一批相同的实景选择与相机出三帧。1280×800 → 960×640 → 1280×800，改变宽高比以检验投影。SetWindowPos 后必须同时有新 WM_SIZE 和匹配 GetClientRect，重建交换链和深度，按当前物理尺寸重写相机。每帧以同一命令编码器直接复制即将呈现的纹理，必要时 BGRA 转 RGBA。检查 GPU 完成、长度、全不透明、非纯色、还原前后逐字节相同。逐像素对照 [独立 CPU 投影](../../crates/render-wgpu/src/reference.rs) 的内部几何命中与背景方向，排除不确定边缘。未以颜色推断具体 ID 或深度。map_us 到 mapped_us 含等待，随后核验 CPU 参考，write_us 到 end_us 含 PNG 写盘。诊断时间包含在此模式 elapsed_ms 中，不用于性能对照。
 - result.json 中 batches、gpu_completed 仅计原序，window.acquired、submitted、presented 包括额外帧。核验 close 有序释放和零残留，设备排空后释放 surface，再给自身发送 WM_CLOSE，核验 WM_DESTROY、IsWindow 为假和 WM_QUIT 零码。最后才允许 passed 为真。主日志与汇总写盘不在逐批时间内。还须检查进程正常退出。
 
 ## 2026-12-21 本机结果

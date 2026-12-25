@@ -687,13 +687,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "exa-catalog"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "exa-model",
+ "serde_json",
+]
+
+[[package]]
 name = "exa-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "exa-catalog",
  "exa-client-core",
  "exa-codec",
  "exa-model",
+ "exa-process",
  "exa-protocol",
  "exa-server",
  "exa-simulation",
@@ -728,6 +739,7 @@ dependencies = [
  "anyhow",
  "clipboard-win",
  "cpal",
+ "exa-local-server",
  "exa-native-client",
  "exa-native-renderer",
  "exa-native-ui",
@@ -738,6 +750,18 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "exa-local-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "exa-client",
+ "exa-protocol",
+ "exa-server",
+ "exa-simulation",
+ "tokio",
 ]
 
 [[package]]
@@ -753,6 +777,7 @@ version = "0.1.0"
 dependencies = [
  "exa-client",
  "exa-client-core",
+ "exa-local-server",
  "exa-protocol",
  "exa-render-replay",
  "exa-simulation",
@@ -767,6 +792,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "exa-client",
+ "exa-local-server",
  "exa-native-client",
  "exa-protocol",
  "glam 0.33.12",
@@ -786,6 +812,7 @@ dependencies = [
  "bytemuck",
  "egui",
  "exa-client",
+ "exa-local-server",
  "exa-native-client",
  "exa-protocol",
  "png",
@@ -876,6 +903,7 @@ name = "exa-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "exa-catalog",
  "exa-codec",
  "exa-model",
  "exa-process",

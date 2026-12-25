@@ -84,7 +84,8 @@ impl Driver {
             (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
         })
         .unwrap();
-        let (mut game, file) = Controller::open(&start, Mode::Virtual).unwrap();
+        let (mut game, file) =
+            Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
         let scene = if game.frame().demo {
             let _ = game.set_ui(Frontier::ui());
             Some(Scene::new(&game))

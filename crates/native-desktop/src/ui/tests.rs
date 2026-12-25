@@ -87,7 +87,8 @@ impl Driver {
     }
 
     fn open(start: Startup, root: &Path) -> Self {
-        let (mut game, settings) = Controller::open(&start, Mode::Virtual).unwrap();
+        let (mut game, settings) =
+            Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
         if start.launch.mode != Launch::Demo {
             assert!(game.set_identity_path(root.join("identity")));
         }

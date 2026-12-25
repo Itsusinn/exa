@@ -30,6 +30,36 @@ fn entry(id: &str, quantity: u32) -> InventoryEntry {
 }
 
 #[test]
+fn known_item_uses_login_category_and_measurements() {
+    let mut session = Session::default();
+    session.load_demo();
+    let model = &mut session.model;
+    let mut rows: Vec<_> = model
+        .item_registry
+        .take()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect();
+    let cloth = rows
+        .iter_mut()
+        .find(|row| row.id == "exa:craft/cloth")
+        .unwrap();
+    cloth.kind = ItemKind::Tool;
+    cloth.stack_limit = 1;
+    cloth.durability_max = Some(12);
+    cloth.mass_g = Some(210);
+    cloth.name = "Custom tool".into();
+    model.item_registry = Some(ItemRegistry::try_from(rows).unwrap());
+    let e = entry("exa:craft/cloth", 1);
+    let s = Stack::from_entry(model, &e);
+    assert!(Filter::Tool.accepts(&s) && !Filter::Supply.accepts(&s));
+    assert_eq!(s.name, "布料");
+    assert_eq!((s.limit, s.mass_g), (1, Some(210)));
+    assert_eq!(s.definition.unwrap().durability_max, Some(12));
+}
+
+#[test]
 fn local_captions_survive_a_renamed_catalog_without_replacing_server_facts() {
     use Filter::*;
     let ctx = egui::Context::default();

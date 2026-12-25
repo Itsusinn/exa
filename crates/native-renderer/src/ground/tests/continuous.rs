@@ -338,7 +338,8 @@ fn play(
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |key| {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })?;
-    let (mut game, _) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     let identity = dir.join("client.uuid");
     ensure!(game.set_identity_path(identity.clone()));
     let mut ground = Ground::default();

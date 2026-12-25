@@ -71,11 +71,11 @@ cargo +stable fmt -p exa-render-scene -- --check
 
 ### D2c3 CPU 分解
 
-原 `compile` 命令在同一份 `cpu.json` 追加[分段计时与复算数据](../docs/r10/mesh-cpu.md)。原字段仍为微秒，新增时间后缀 `_ns` 为纳秒。按 tick、批内序号和 job.id 关联同目录清单。jobs 按实际收集顺序记录，含没有新资源 ID 的重复或过期结果。远景 delivery 包含与后台线程并行的轮询及休眠，不能从中扣除 sleep 推算 worker CPU。sidecar 与报告写出时间单列在标准输出，均不参与工作负载指纹。
+原 `compile` 命令在同一份 `cpu.json` 追加[分段计时与复算数据](../../docs/r10/mesh-cpu.md)。原字段仍为微秒，新增时间后缀 `_ns` 为纳秒。按 tick、批内序号和 job.id 关联同目录清单。jobs 按实际收集顺序记录，含没有新资源 ID 的重复或过期结果。远景 delivery 包含与后台线程并行的轮询及休眠，不能从中扣除 sleep 推算 worker CPU。sidecar 与报告写出时间单列在标准输出，均不参与工作负载指纹。
 
 ## B3 与 B4 读取同一目录
 
-`Package::surface_bytes(sid)` 在同一验证完成后按表面索引借出只读原字节，范围与 `planes(sid)` 的全部分区一致，含表面局部索引。无此表面、长度或偏移溢出、越界均返回 None。见 [E1a 地形上传](../docs/r10/terrain-buffers.md)，包格式和生成过程不变。
+`Package::surface_bytes(sid)` 在同一验证完成后按表面索引借出只读原字节，范围与 `planes(sid)` 的全部分区一致，含表面局部索引。无此表面、长度或偏移溢出、越界均返回 None。见 [E1a 地形上传](../../docs/r10/terrain-buffers.md)，包格式和生成过程不变。
 
 1. 两端使用该组约定的同一指纹。固定文件名 `scene.json`（≤16 MiB）、`scene.sha256`（原始 JSON 的 64 个小写十六进制 SHA-256 字符，无换行）和 `geometry.bin`（≤1536 MiB）。JSON 内的 geometry_bytes 与 geometry_sha256 绑定完整缓冲。cpu.json 不参与。无清单指定路径。校验用于识别误用和损坏，不能认证来源。建议启动前运行 verify，在宿主内再次比对给定指纹和实际文件。两次单独采集或不同数学库的浮点结果不能假定一致。
 2. B3 的 Godot 测试脚本可用 FileAccess.get_sha256、JSON.parse 和 FileAccess.open，逐面 seek 到 **字节** offset。下面是已验证文件中单个表面的读取顺序，实际宿主还要检查每次读取长度和数组长度。B4 在默认特性下用 [Package::open 和 planes](examples/read.rs)，其只读切片可直接作为独立的 Float32x3、Float32x3、Float32x2、可选 Float32x4 与 Float32x2、Uint32 缓冲。Rust 装载会一次性读取并检查整个缓冲，计时应单列。
@@ -94,7 +94,7 @@ var indices := file.get_buffer(4*k).to_int32_array()
 ```
 
 3. 表面内无填充，小端 f32，索引从本表面顶点 0 起的 u32，每三个索引一个三角形。每面字节数为地形 56n + 4k，工业 32n + 4k。地形位置已是世界坐标，不再加原点。工业保留局部坐标，按每个设备的四个 translations 各平移一次，原行列次序为先行再设备。CPU 地形原为逆时针，将 021、032 两面还原为四角，索引改成 012、023。工业原为顺时针，保留索引，缺索引则顺序生成。两者均验证叉积与三顶点法线之和点积为负。Godot 用原包顺序，wgpu 用 TriangleList、Cw。仅额外镜像坐标时调整正面，避免双翻。
-4. 地形按 [R6 voxel 着色器](../godot/materials/voxel.gdshader) 的 sRGB 函数转换一次，RGBA 的 A 为 1，UV2 是 pattern 和顶点 occlusion。R6 网格只提供色值与图案，用该版唯一水色 (0.29, 0.49, 0.58) 和图案 0 单独分面。工业保留 A3 线性 albedo_linear、材质原名、metallic 与 roughness。建议共同基础档直接用线性色和法线，水也按不透明独立材质处理。给 Godot 着色器直接传线性值，若赋给需要 sRGB 的 albedo_color 先转回。未带纹理贴图、倒角掩码、整面 AO 编码、风动植被、动态水、其他实体、天气、UI、光照或后处理。没有还原正式 Forward+ 和 SDFGI 画面，也没有真实工业运行。
+4. 地形按 [R6 voxel 着色器](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/materials/voxel.gdshader) 的 sRGB 函数转换一次，RGBA 的 A 为 1，UV2 是 pattern 和顶点 occlusion。R6 网格只提供色值与图案，用该版唯一水色 (0.29, 0.49, 0.58) 和图案 0 单独分面。工业保留 A3 线性 albedo_linear、材质原名、metallic 与 roughness。建议共同基础档直接用线性色和法线，水也按不透明独立材质处理。给 Godot 着色器直接传线性值，若赋给需要 sRGB 的 albedo_color 先转回。未带纹理贴图、倒角掩码、整面 AO 编码、风动植被、动态水、其他实体、天气、UI、光照或后处理。没有还原正式 Forward+ 和 SDFGI 画面，也没有真实工业运行。
 5. 每批先按 upload 中的资源 ID 建立本批临时对象，引用 resources[id].surfaces 对应的 surfaces 表。几何去重只节省包空间，逻辑上传仍按每个新 ID 执行。空列表表示完成的空网格，必须登记和回执。有效键是包指纹、回放实例、session 和 ID，不能仅用位置、当前 epoch 或表面下标替代。每批可分帧准备，须等**全部**有效回执后才统一切换相机和 visible；Rust 可用 Batch::accepts 核对本批回执。缺失、重复、旧回放或失败应中止，保留诊断。重连时废止旧任务。
 6. visible 是完整有序列表，包含空结果及 fallback 子集，未选中但尚未释放的资源继续驻留。上传成功后核对宿主实际资源表、可见 ID 顺序和几何数，切换后按 release 移除，GPU 最后一次引用结束再物理销毁。每批至少提交一次对应画面，记录 tick、批内序号、上传/可见/释放 ID、完成时刻、提交与呈现证据。upload_triangles 按资源单份，visible_triangles 含实例、未做视锥或遮挡剔除。coverage 为 B1 的 CPU 计划报告，vertices 是远景索引展开数。每一步末批完成且宿主满足 gate 才前进，提前满足 near 也不得跳过后续批。退出先清可见集合，再处理 close，核实表和队列清空。
 

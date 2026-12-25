@@ -202,7 +202,8 @@ fn survival_utility_route() -> Result<()> {
     let (start, root) = claim()?;
     let identity = root.join("alice.uuid");
     let original = fs::read(&identity)?;
-    let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, file) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(identity.clone()));
     let mut ui = Ui::new(&start, file, Mode::Virtual);
     ui.install_for_layout_test();

@@ -4,7 +4,7 @@
 
 ## 复跑
 
-在 `Itsusinn/exa-r10-render` 的 `cdbcb3bf43d1488de91b6454112235b6f2af4781` 上开发，已含 R6 `272f2f876c93a743db2b90626e43be11a85e5a2f`。本机 Windows 11 专业工作站版 10.0.26200，Ryzen 9 7900X，12 核 24 线程，31.1 GiB 可见内存，stable 1.100.1 x86_64-pc-windows-msvc。仅 CPU。固定输入为 [A2](../../render-capture/README.md) 的原始消息实录，未使用 B2 网格。
+在 `Itsusinn/exa-r10-render` 的 `cdbcb3bf43d1488de91b6454112235b6f2af4781` 上开发，已含 R6 `272f2f876c93a743db2b90626e43be11a85e5a2f`。本机 Windows 11 专业工作站版 10.0.26200，Ryzen 9 7900X，12 核 24 线程，31.1 GiB 可见内存，stable 1.100.1 x86_64-pc-windows-msvc。仅 CPU。固定输入为 [A2](../../crates/render-capture/README.md) 的原始消息实录，未使用 B2 网格。
 
 ```powershell
 $env:CARGO_TARGET_DIR = "$PWD/target"
@@ -41,17 +41,17 @@ cargo +stable tree --locked -p exa-render-capture --edges normal
 
 ## 固定流怎样计时
 
-[实验代码](../../render-capture/src/loopback.rs)按顺序写出 `loopback.json`。时间均为进程内 Instant 墙钟的纳秒表示，含抢占和计时开销，未测线程 CPU 周期。每轮新进程，首次与重复运行分列，没有清文件缓存或控制 CPU 睿频。下列区间有嵌套，不能全部相加。
+[实验代码](../../crates/render-capture/src/loopback.rs)按顺序写出 `loopback.json`。时间均为进程内 Instant 墙钟的纳秒表示，含抢占和计时开销，未测线程 CPU 周期。每轮新进程，首次与重复运行分列，没有清文件缓存或控制 CPU 睿频。下列区间有嵌套，不能全部相加。
 
 1. `load_ns` 含 Dataset 读盘、摘要、轨迹与外部标识检查。`prepare_ns` 包住以下内存工作。每步独立计 `scene_ns`，用既有 Scene 逐步校验状态、编辑前后近远方块、库存修订、探索与覆盖。步骤 `end` 是累计消息数，允许零消息。对应 A2 的 end 是累计载荷字节。
 2. 每个消息的 `source_ns` 从有界 A2 步差量读出一个对象。`encode_ns` 用生产相同的 rmp_serde::to_vec 和 exa_codec::frame::encode 重建帧，随后断言与对象原字节相同。`decode_ns` 在内存解前缀、复制一次载荷、校验长度并 from_slice，`apply_ns` 直接计 Receiver::apply。每步核对 State。它们与真实接收有不同的分配和缓存条件。
-3. `server_ns` 创建一次服务端与证书。每个会话依次跑 raw 和 typed，各新建一条连接、一条服务端单向流。两种路径均用 [make_server_endpoint](../../server/src/network/mod.rs)。生产 [connect_endpoint](../../client/src/network_client.rs) 的 IPv4 客户端绑定通配地址，故两个诊断命令用[实验适配](../../render-capture/src/diagnostic.rs)绑定 127.0.0.1:0，沿用 AWS-LC、TLS 1.3、单一证书根和 localhost 校验。固定流无登录或玩家身份，模拟的是服务端到客户端方向的完整有序字节，不执行实时调度、生成、客户端命令或原间隔等待。
+3. `server_ns` 创建一次服务端与证书。每个会话依次跑 raw 和 typed，各新建一条连接、一条服务端单向流。两种路径均用 [make_server_endpoint](../../crates/server/src/network/mod.rs)。生产 [connect_endpoint](../../crates/client/src/network_client.rs) 的 IPv4 客户端绑定通配地址，故两个诊断命令用[实验适配](../../crates/render-capture/src/diagnostic.rs)绑定 127.0.0.1:0，沿用 AWS-LC、TLS 1.3、单一证书根和 localhost 校验。固定流无登录或玩家身份，模拟的是服务端到客户端方向的完整有序字节，不执行实时调度、生成、客户端命令或原间隔等待。
 4. `connect_ns` 至双端握手完成。`wall_ns` 从打开流前至接收完预期数据并确认 FIN。逐条两次 write_all，`raw_write_ns` 或 `typed_write_ns` 含可能的背压与调度，和接收重叠。raw 一次 read_exact 到预分配缓冲，计时外用 `raw_compare_ns` 检查全部前缀、内容、次序和长度。typed 内部逐条计生产 read_message（`read_ns`）、重编码比对（`compare_ns`）、应用（`received_apply_ns`），各步 `check_ns` 再核对状态与门槛。额外验证会使接收变慢。两遍都检查无尾字节，`join_ns` 是 FIN 后剩余的发送任务等待，含确认，`close_ns` 含关闭与两端 wait_idle。每条连接整体限 120 s，连接发起限 5 s，最后服务端 idle 限 10 s。
 5. 对 messages 按 tick 或 kind 分组。载荷取 bytes 之和，帧字节再加每条 4 字节。帧 MiB/s = 帧字节 × 10⁹ ÷ 2²⁰ ÷ 同路径两次 wall_ns 之和。没有统计 UDP、QUIC、TLS 包头、ACK 和重传。吞吐不代表外网，握手、发送停顿和读等待均不能作为玩家 RTT。JSON 序列化和写文件由标准输出单列，不保证物理落盘。进程启动、结果目录和退出不计。
 
 ## 真实采集怎样计时
 
-[diagnose](../../render-capture/src/main.rs) 沿用 target_world、serve_endpoint、login、tour 与 finish。内存世界不配置保存路径。随机 UUID 只在本轮两次登录使用。保留 A2 三件，附加的 `live.json` 不参与摘要。带有界读门槛、2400 s 路线总超时、60 s 停服和 10 s 端点 idle 上限。超时不能抢占同步函数。
+[diagnose](../../crates/render-capture/src/main.rs) 沿用 target_world、serve_endpoint、login、tour 与 finish。内存世界不配置保存路径。随机 UUID 只在本轮两次登录使用。保留 A2 三件，附加的 `live.json` 不参与摘要。带有界读门槛、2400 s 路线总超时、60 s 停服和 10 s 端点 idle 上限。超时不能抢占同步函数。
 
 - `spans` 从建世界前计 start_ns，ns 为持续时间。tick 对应下一个检查点，末步之后的收尾用样本总数。connect 含客户端设置和握手，login_write 含开双向流。pace 是主动等待，command_write 是指令序列化和写出。各 wait 标签覆盖从进入等待到条件达成，内嵌同标签消息，不能再加逐条时间。checkpoint 包含状态、锁等待、按门槛核对权威近区与建立索引项。write_messages_index 含两件写出和索引编码，verify_write_capture 包含重建、Scene 核验与第三件写出。附加报告另计。
 - `messages` 按读取顺序。read_ns 含等待服务端调度和生成、传输、生产解码与类别识别。record_ns 是另一次录制编码及限长，bytes 是本次录制增量。apply_ns 是 Receiver 应用。采集器在等待条件中直接读取，按步等待输入确认，另有日志、权威世界共用锁与检查开销。正式会话有独立读写、收件队列与宿主消费节奏。这里无宿主帧预算、网格或 GPU。离线 verify 的 CPU 网格仅用于正确性核验。

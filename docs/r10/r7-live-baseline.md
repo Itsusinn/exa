@@ -6,7 +6,7 @@
 
 本轮只采集旧宿主，未实现或验收新客户端。以 `Itsusinn/exa-r10-render` 的 `5f33eebcdb612e9b7b1365004b01b7a28abb7824` 重建 debug DLL、世界工具和启动器。并行提交仅涉及文档。沿用[短程驱动](godot-live.md)的 `r10-live-r6-v1` 路线标签。B2 v1 仅取 129–131 的机位与双靶，旧 sim_tick、authority_tick 和几何不参与实时世界。两轮 route.json SHA-256 为 `576a55b2cc3fdfa5adfacffd7fc7b72bea42cb508fb80270f5d17259eef2cdaf`。下文命令固定 B2 清单。
 
-[世界工具](../../render-capture/examples/live_world.rs)以种子 12345 新建沙盒，放置两木两石，落盘再读。运行[正式主场景](../../godot/tests/r10_live.gd)，R7 协议 37、内置单人权威服、30 Hz、localhost TLS QUIC，证书按次在内存交付并校验，隔离 user 下无 cert.der。两次进入均检查 local_running、connected、ready，使用 /fly on、/tp 及准星虚拟左键。UDP 为窗口进程的回环绑定观测，未抓包。
+[世界工具](../../crates/render-capture/examples/live_world.rs)以种子 12345 新建沙盒，放置两木两石，落盘再读。运行[正式主场景](https://github.com/Itsusinn/exa/blob/5f33eebcdb612e9b7b1365004b01b7a28abb7824/godot/tests/r10_live.gd)，R7 协议 37、内置单人权威服、30 Hz、localhost TLS QUIC，证书按次在内存交付并校验，隔离 user 下无 cert.der。两次进入均检查 local_running、connected、ready，使用 /fly on、/tp 及准星虚拟左键。UDP 为窗口进程的回环绑定观测，未抓包。
 
 | 轮次与本机 target 下目录 | 窗口 PID | 两个 UDP 端口 | 后绘行 | 终态 tick |
 | --- | ---: | --- | ---: | ---: |
@@ -37,7 +37,7 @@ RX 7900 XTX，驱动 32.0.31036.5004，Vulkan 1.4.349、Forward+、1280×800、�
 
 ### 两次采掘
 
-按[原审计](../../render-wgpu/examples/replay_pair/live_audit.rs)从虚拟输入调用返回起计，调用本身单列。下表单位 ms，括号为 out/frames.jsonl 的一基帧。权威为绘制前首次看到靶格为空且地形修订增长，入账要求背包修订增长、格子与数量正确。两段均须上传替换且选中。首次合格后绘取上述条件齐备的首个 post，远景另取目标细级源和网格修订均增长。调用返回不保证发送，远景变化不保证已绘，后绘不代表物理显示。
+按[原审计](../../crates/render-wgpu/examples/replay_pair/live_audit.rs)从虚拟输入调用返回起计，调用本身单列。下表单位 ms，括号为 out/frames.jsonl 的一基帧。权威为绘制前首次看到靶格为空且地形修订增长，入账要求背包修订增长、格子与数量正确。两段均须上传替换且选中。首次合格后绘取上述条件齐备的首个 post，远景另取目标细级源和网格修订均增长。调用返回不保证发送，远景变化不保证已绘，后绘不代表物理显示。
 
 | 轮次与 X | 调用 | 权威与入账 | 两段替换 | 合格后绘 | 远景 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -71,8 +71,8 @@ RX 7900 XTX，驱动 32.0.31036.5004，Vulkan 1.4.349、Forward+、1280×800、�
 - **协议与录制**　`r7-v37-integration-validation` 的 31-full 为 v3/37、133 样本、2 会话、2 次编辑。回环 13,210 条消息中有 7,326 条 World3d，小量沙盒无 GroundPage。该录制与本页 B2 输入分开，不能代替大地面分页测试。
 - **1026→1025→1024**　`r7-final-acceptance` 的 `final-mixed.engine.log` 和 `final-edge.engine.log` 分别从 1026 和 1025 件开始，各按一次 G。33 列、间距 0.75 m、四种高度，绷带 1、石块 256、木板 257 或 256、两种旧名共 512。前者 4 批变 3 批，释放绷带节点及资源。后者释放全部 4 批，恢复 1024 个逐件节点。按 truth.csv 逐 ID 核类型、位置、变换、重连及释放。两次 `authority.log` 均仅少 ID 1，绷带 2→3。重连按格核账，背包版本归零。导出包仅测 392 段、1026 件 4 批及退出，未拾取。
 - **十万件**　`r7-ground-budget-validation` 的 baseline 与 final 为同位置 exa:field_supplies，独立服真实 QUIC。带审计无头主场景拾取整步 822.679→13.417 ms，Godot 静态峰值 1,037,182,358→153,358,826 B。图形旧路径超时，无拾取对照。final-gfx 单批 100000→99999→0，诊断相机隐藏该批少 13,200,000 图元。reconnect 连续三代 99999、99999、0。另组 vulkan-serial 限 60 FPS，ready 52.630 ms、拾取 23.552 ms、稳定及拾取后间隔 P95 32.285 ms、最大 189.941 ms。未证稳定帧率、异构十万件或反复拾取，静态峰值不含全部进程内存。
-- **双端**　`r7-godot-validation/gfx4` 和 `r7-godot-vehicle-ui-validation` 均为同进程两个正式主场景、独立身份和视口（1280×800、960×600），连接同一独立服。后者 [frontier](../../godot/tests/frontier.gd) 图形 59 检查，驾驶 Z 30.5→29.0975，ACK 5→54，旁观收敛、下车、缺料拒绝、委托交付、重连清理。[workshop](../../godot/tests/workshop.gd) 图形 249 检查，19 笔车辆请求，预置部件和受损车，燃料 60000000 mJ 时拒拆，货箱第 9 格存取、后轴 85→100、收架。3 木板换 1 绷带，17 项私有委托分页 16+1，另一人 0 项。最终专项两例仅重跑无头，未验证两个独立图形进程。
-- **自然采集到脚踏驾驶**　`r7-final-acceptance/drive-final.engine.log` 的[生存路线](../../godot/tests/survival_drive.gd)用独立服默认种子 12345，从 (35.5,25.002,28.5) 徒步到已知矿脉，未发料或传送。松木 3、石 10、铁矿 27，8 笔制作后余板 2、石 8、铁矿 20、石锤耐久 31。车架、双轴、驾驶座、检查和上车共 6 笔成功，脚踏 Z 27.5→26.255，前进 1.245 m，ACK 1022，待确认 0。无头另测 1.2 m。未测任意种子寻矿、自然取得动力机或长途驾驶。
+- **双端**　`r7-godot-validation/gfx4` 和 `r7-godot-vehicle-ui-validation` 均为同进程两个正式主场景、独立身份和视口（1280×800、960×600），连接同一独立服。后者 [frontier](https://github.com/Itsusinn/exa/blob/5f33eebcdb612e9b7b1365004b01b7a28abb7824/godot/tests/frontier.gd) 图形 59 检查，驾驶 Z 30.5→29.0975，ACK 5→54，旁观收敛、下车、缺料拒绝、委托交付、重连清理。[workshop](https://github.com/Itsusinn/exa/blob/5f33eebcdb612e9b7b1365004b01b7a28abb7824/godot/tests/workshop.gd) 图形 249 检查，19 笔车辆请求，预置部件和受损车，燃料 60000000 mJ 时拒拆，货箱第 9 格存取、后轴 85→100、收架。3 木板换 1 绷带，17 项私有委托分页 16+1，另一人 0 项。最终专项两例仅重跑无头，未验证两个独立图形进程。
+- **自然采集到脚踏驾驶**　`r7-final-acceptance/drive-final.engine.log` 的[生存路线](https://github.com/Itsusinn/exa/blob/5f33eebcdb612e9b7b1365004b01b7a28abb7824/godot/tests/survival_drive.gd)用独立服默认种子 12345，从 (35.5,25.002,28.5) 徒步到已知矿脉，未发料或传送。松木 3、石 10、铁矿 27，8 笔制作后余板 2、石 8、铁矿 20、石锤耐久 31。车架、双轴、驾驶座、检查和上车共 6 笔成功，脚踏 Z 27.5→26.255，前进 1.245 m，ACK 1022，待确认 0。无头另测 1.2 m。未测任意种子寻矿、自然取得动力机或长途驾驶。
 
 ## 在本树复测
 
@@ -130,7 +130,7 @@ git status --short -- godot
 git diff --exit-code -- godot
 ```
 
-只用[隔离启动器](../../render-wgpu/examples/replay_pair/native.rs)开窗。每次随机非输入桌面和独立 Job，不切换桌面。核查每轮 launch.json 的 passed、exit、窗口 PID 和两个端口，engine.log 与 stdout.log 均须有 PASS，核查 before、after、audit 和 out/result。采样另查 resources.json v2 的 available。
+只用[隔离启动器](../../crates/render-wgpu/examples/replay_pair/native.rs)开窗。每次随机非输入桌面和独立 Job，不切换桌面。核查每轮 launch.json 的 passed、exit、窗口 PID 和两个端口，engine.log 与 stdout.log 均须有 PASS，核查 before、after、audit 和 out/result。采样另查 resources.json v2 的 available。
 
 ```powershell
 $pair='target/debug/examples/replay_pair.exe'

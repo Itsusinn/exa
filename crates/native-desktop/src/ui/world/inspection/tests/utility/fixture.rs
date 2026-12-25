@@ -86,7 +86,8 @@ impl Fixture {
         )
         .unwrap();
         start.paths.save_override = Some(self.root.join("world.bin"));
-        let (mut game, settings) = Controller::open(&start, Mode::Virtual).unwrap();
+        let (mut game, settings) =
+            Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
         assert!(game.set_identity_path(self.root.join("alice.uuid")));
         let mut ui = Status::new(&start, settings, Mode::Virtual);
         ui.install_for_layout_test();

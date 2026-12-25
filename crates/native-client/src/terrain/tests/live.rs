@@ -53,7 +53,7 @@ fn isolated_login_teleport_disconnect_and_reconnect() {
     let dir = base.join(format!("terrain-{}-{stamp}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     eprintln!("terrain test {dir:?}");
-    let mut host = Host::default();
+    let mut host = Host::with_launcher(exa_local_server::start);
     assert!(host.set_identity_path(dir.join("client.uuid")));
     let enter = || Destination::Singleplayer {
         save: dir.join("world.bin"),

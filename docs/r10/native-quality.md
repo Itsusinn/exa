@@ -12,7 +12,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release 
 if ($LASTEXITCODE) { throw 'Quality sample failed' }
 ```
 
-[实测程序](../../native-renderer/src/gpu/horizon/quality.rs)沿用 [R7 档位顺序](../../godot/tests/quality_performance.gd)和[森林亮度区域](../../native-renderer/README.md#森林过渡)。设置在内存中切换，按档位使用 FXAA、2×、4×、4×，48、72、100、144 米阴影和对应粒子密度，低档关闭间接光。每帧要求近区与最细守卫就绪、照片材质和远景绘制、植被稳定在 6786 个。保持实际单人 TLS QUIC、日历和远景加载，1280×800、72°、晴天。使用离屏目标，无窗口呈现、界面、手持物与显示刷新等待。
+[实测程序](../../crates/native-renderer/src/gpu/horizon/quality.rs)沿用 [R7 档位顺序](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/quality_performance.gd)和[森林亮度区域](../../crates/native-renderer/README.md#森林过渡)。设置在内存中切换，按档位使用 FXAA、2×、4×、4×，48、72、100、144 米阴影和对应粒子密度，低档关闭间接光。每帧要求近区与最细守卫就绪、照片材质和远景绘制、植被稳定在 6786 个。保持实际单人 TLS QUIC、日历和远景加载，1280×800、72°、晴天。使用离屏目标，无窗口呈现、界面、手持物与显示刷新等待。
 
 - `forest_presets` 从高档开始，低到极高再返回低档，最后切回高档。
 - `forest_control` 同样十段，全程高档。
@@ -43,7 +43,7 @@ if ($LASTEXITCODE) { throw 'Quality sample failed' }
 
 ## 提前创建多重采样管线
 
-桌面初始化和画质测试都调用 [prepare_msaa](../../native-renderer/src/gpu/msaa.rs)。同一渲染器内保留受支持的绘制和深度解析管线，附件随当前尺寸和采样数分配。离屏测试核对反复调用、缩放及切回后引用相同，并验证 2× 和 4× 的分别三档和五档覆盖值、反向深度和关闭后的画面。证据 `target/m11b-msaa-warm-1797905262145` 共 93 项，`evidence.csv` 摘要 `A0BC49A8C1C2F16F4723252F20B848DEEA70A7B29FAADDDB1B23A3AE9DAD485F`。首轮 CPU 因菜单测试目录重名失败，改为独立目录后复验通过。
+桌面初始化和画质测试都调用 [prepare_msaa](../../crates/native-renderer/src/gpu/msaa.rs)。同一渲染器内保留受支持的绘制和深度解析管线，附件随当前尺寸和采样数分配。离屏测试核对反复调用、缩放及切回后引用相同，并验证 2× 和 4× 的分别三档和五档覆盖值、反向深度和关闭后的画面。证据 `target/m11b-msaa-warm-1797905262145` 共 93 项，`evidence.csv` 摘要 `A0BC49A8C1C2F16F4723252F20B848DEEA70A7B29FAADDDB1B23A3AE9DAD485F`。首轮 CPU 因菜单测试目录重名失败，改为独立目录后复验通过。
 
 `03-full` 的 Release 离屏预建耗时 25.591 毫秒，十段设置分别为 0.949、0.776、0.874、0.126、8.576、0、0.103、0.116、0.711、0.861 毫秒。两次中档均低于 1 毫秒，首次极高档仍需分配更大的阴影附件。81 根覆盖完整，3600 个计时间隔中最长 4.663 毫秒，高档首尾亮度 43.35、43.36。未清除驱动缓存，无法据此判断首次安装时的编译成本。
 
@@ -55,7 +55,7 @@ if ($LASTEXITCODE) { throw 'Quality sample failed' }
 
 ## 高档分场景计时
 
-[原生路线](../../native-renderer/src/gpu/horizon/quality/scene.rs)沿用 [R7 观察点、排列和顺序](../../godot/tests/scene_performance.gd)，按本页守卫单独运行。
+[原生路线](../../crates/native-renderer/src/gpu/horizon/quality/scene.rs)沿用 [R7 观察点、排列和顺序](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/scene_performance.gd)，按本页守卫单独运行。
 
 ```powershell
 $env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
@@ -79,7 +79,7 @@ if ($LASTEXITCODE) { throw 'Scene measurement failed' }
 
 ## 十万件地面物品
 
-[密排测试](../../native-renderer/src/gpu/horizon/quality/drops.rs)走独立的分页发布、批次更新和 V6 正式绘制，在远眺点前方 6 到 37.2 米范围内分四层摆放。真实单人服负责地形与日历，未向服务器写入物品。守卫同上。
+[密排测试](../../crates/native-renderer/src/gpu/horizon/quality/drops.rs)走独立的分页发布、批次更新和 V6 正式绘制，在远眺点前方 6 到 37.2 米范围内分四层摆放。真实单人服负责地形与日历，未向服务器写入物品。守卫同上。
 
 ```powershell
 $env:EXA_R10_ADAPTER = 'AMD Radeon RX 7900 XTX'
@@ -106,7 +106,7 @@ RX 7900 XTX 高档，七段 3360 帧全程保持 81 根覆盖。依次记录空�
 
 ## 飞行、急返与重开
 
-[飞行驱动](../../native-renderer/src/gpu/horizon/quality/flight.rs)对照 [R7 流式加载](../../godot/tests/streaming_performance.gd)和[双会话稳定性](../../godot/tests/stability_v8.gd)。按[单人远景守卫](native-horizon.md#复跑)隔离进程、路径、TLS、端口和设备，预编译与实测均用同一个测试名。每轮设全新 `EXA_M11E_DIR`，只在前后守卫之间运行一个精确项。长程预留 20 分钟。禁止并行构建。
+[飞行驱动](../../crates/native-renderer/src/gpu/horizon/quality/flight.rs)对照 [R7 流式加载](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/streaming_performance.gd)和[双会话稳定性](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/stability_v8.gd)。按[单人远景守卫](native-horizon.md#复跑)隔离进程、路径、TLS、端口和设备，预编译与实测均用同一个测试名。每轮设全新 `EXA_M11E_DIR`，只在前后守卫之间运行一个精确项。长程预留 20 分钟。禁止并行构建。
 
 ```powershell
 $name = 'stability_smoke'
@@ -140,7 +140,7 @@ if ($LASTEXITCODE) { throw 'Flight failed' }
 
 ## 暂停页画质设置
 
-[桌面测试](../../native-desktop/src/ui/tests/quality.rs)用虚拟按键从离线漫游进入暂停页和设置页，按实际焦点顺序切换选项。每次改动都经过桌面宿主的设置应用和保存，并重新从独立目录读取。
+[桌面测试](../../crates/native-desktop/src/ui/tests/quality.rs)用虚拟按键从离线漫游进入暂停页和设置页，按实际焦点顺序切换选项。每次改动都经过桌面宿主的设置应用和保存，并重新从独立目录读取。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features desktop --bin exa ui::tests::quality:: -- --test-threads=1 --nocapture
@@ -153,11 +153,11 @@ if ($LASTEXITCODE) { throw 'Preference tests failed' }
 
 ## 世界颜色映射
 
-[世界场景](../../native-renderer/src/gpu.rs)与 [R7 光照设置](../../godot/src/world_lighting.gd)一样固定曝光和白点为 1。天空、地表、植被、角色、掉落物、工业设备、预览、水面与降水先在 RGBA16Float 中完成照明、混合与多重采样解析。随后[着色器](../../native-renderer/src/gpu/tone.wgsl)用 1.8 的输入比例和白点归一化做一次 ACES 拟合，参考 [Godot 的曝光与白点说明](https://docs.godotengine.org/en/4.4/tutorials/3d/environment_and_post_processing.html)及 [Stephen Hill 的拟合系数](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl)。sRGB 附件由硬件编码，普通 UNORM 由着色器编码。FXAA 或 TAA 仍取映射后的颜色，界面与深度文字在其后绘制。首页河谷有自己的渲染管线。这一实现输出 SDR，未接显示器 HDR 或自动曝光。
+[世界场景](../../crates/native-renderer/src/gpu.rs)与 [R7 光照设置](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/world_lighting.gd)一样固定曝光和白点为 1。天空、地表、植被、角色、掉落物、工业设备、预览、水面与降水先在 RGBA16Float 中完成照明、混合与多重采样解析。随后[着色器](../../crates/native-renderer/src/gpu/tone.wgsl)用 1.8 的输入比例和白点归一化做一次 ACES 拟合，参考 [Godot 的曝光与白点说明](https://docs.godotengine.org/en/4.4/tutorials/3d/environment_and_post_processing.html)及 [Stephen Hill 的拟合系数](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl)。sRGB 附件由硬件编码，普通 UNORM 由着色器编码。FXAA 或 TAA 仍取映射后的颜色，界面与深度文字在其后绘制。首页河谷有自己的渲染管线。这一实现输出 SDR，未接显示器 HDR 或自动曝光。
 
-以下容量数据对应加入屏幕空间环境遮蔽之前的版本。[单采样场景目标](../../native-renderer/src/gpu/tone.rs)按尺寸复用。1280×800 占 7.8125 MiB，4× MSAA 的场景颜色和反向深度另占 46.875 MiB。两者合计比原有 4× 方案增加 23.4375 MiB，未计驱动开销。多重采样的草叶边缘使用覆盖区域内的插值点，防止细三角形外推产生的负光照抵消其他样本。
+以下容量数据对应加入屏幕空间环境遮蔽之前的版本。[单采样场景目标](../../crates/native-renderer/src/gpu/tone.rs)按尺寸复用。1280×800 占 7.8125 MiB，4× MSAA 的场景颜色和反向深度另占 46.875 MiB。两者合计比原有 4× 方案增加 23.4375 MiB，未计驱动开销。多重采样的草叶边缘使用覆盖区域内的插值点，防止细三角形外推产生的负光照抵消其他样本。
 
-按本页守卫设置全新 `EXA_M11G_DIR`，离屏色块无需网络。用以下命令单独运行[固定曝光测试](../../native-renderer/src/gpu/tone/tests.rs)。
+按本页守卫设置全新 `EXA_M11G_DIR`，离屏色块无需网络。用以下命令单独运行[固定曝光测试](../../crates/native-renderer/src/gpu/tone/tests.rs)。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::tone::tests::fixed_exposure -- --ignored --exact --test-threads=1 --nocapture
@@ -172,9 +172,9 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 ### 世界颜色与真实单人服
 
-同一证据目录的三项测试各一次通过。按[原生渲染器](../../native-renderer/README.md)的隔离规则执行 `gpu::horizon::streamed_horizon`、`gpu::horizon::diffuse::forest_transition` 和本页的 `forest_full`。三次退出后两把空锁均可独占，采样的本机 UDP 端点均已释放。
+同一证据目录的三项测试各一次通过。按[原生渲染器](../../crates/native-renderer/README.md)的隔离规则执行 `gpu::horizon::streamed_horizon`、`gpu::horizon::diffuse::forest_transition` 和本页的 `forest_full`。三次退出后两把空锁均可独占，采样的本机 UDP 端点均已释放。
 
-- `27-horizon` 的[远雾检查](../../native-renderer/src/gpu/horizon/images/haze.rs)另读无雾原帧 RGBA16Float，在 CPU 按距离混合，再独立做颜色映射，和最终 sRGB 解码值逐通道比，误差须小于 0.016。两种雾效在 600–1200 m 和至少 1950 m 两段分别有 84161、4858 个向下、非饱和、不透明深度样本，均符合预期。取样时不透明深度前可有水面，不能把它当作水面距离。
+- `27-horizon` 的[远雾检查](../../crates/native-renderer/src/gpu/horizon/images/haze.rs)另读无雾原帧 RGBA16Float，在 CPU 按距离混合，再独立做颜色映射，和最终 sRGB 解码值逐通道比，误差须小于 0.016。两种雾效在 600–1200 m 和至少 1950 m 两段分别有 84161、4858 个向下、非饱和、不透明深度样本，均符合预期。取样时不透明深度前可有水面，不能把它当作水面距离。
 - `28-forest` 林地直射参照区均值 113.54，间接光过渡后 34.11。四条曲线每条 61 帧，最大相邻变化约 3.26，低于 12 的上限。树干阴面仍很暗。重开观察点变化，未把落地首帧当成原机位。
 - `29-forest` 等待完整覆盖 16.36 秒，分十段采集。低、中、高、极高的 GPU 中位数分别处于 0.738–0.752、0.863–0.886、0.990–1.101、1.120–1.121 ms 范围内。十段合计 3600 个计时帧，最长帧间隔 4.8721 ms。数值包括整个离屏世界绘制，不能由不同轮次的差值精确拆出颜色映射单独的耗时。
 
@@ -192,7 +192,7 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 ## 屏幕空间环境遮蔽
 
-完整世界绘制在深度纹理可读时使用[接触遮蔽](../../native-renderer/src/gpu/tone/contact.wgsl)。`Draws.screen_contacts` 记录这一帧的实际选择。简化的地形、物品和设备入口以及仅作附件使用的深度纹理跳过采样。体素角遮蔽仍由地形材质计算。
+完整世界绘制在深度纹理可读时使用[接触遮蔽](../../crates/native-renderer/src/gpu/tone/contact.wgsl)。`Draws.screen_contacts` 记录这一帧的实际选择。简化的地形、物品和设备入口以及仅作附件使用的深度纹理跳过采样。体素角遮蔽仍由地形材质计算。
 
 - 各物体分别输出浮点场景光和 RGBA8Unorm 环境漫反射。透明叠层按不透明度衰减后方的漫反射。多重采样先解析颜色与最近不透明深度，再按当前帧投影重建相对位置。接触遮蔽只扣减漫反射，发生在颜色映射、抗锯齿后处理和文字绘制之前。
 - 沿横纵方向分别选较短的一侧计算切线，减少轮廓两侧深度差造成的法线偏转。半径 0.45 米，屏幕投影半径限制在 2–64 像素，八个方向各看两个位置，逐方向取较强的遮挡。昼夜启用时强度 0.38，其余按增强材质开关取 0.50 或 0.65，24–40 米逐渐淡出。
@@ -206,7 +206,7 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 ## 屏幕空间反射
 
-完整世界入口在深度可读、昼夜或增强材质启用且使用照片材质或工业绘制时，增加[半分辨率反射](../../native-renderer/src/gpu/tone/reflection.wgsl)。`Draws.screen_reflections` 记录是否执行。每四个像素取一条射线，反射方向由不透明深度重建的几何法线决定。沿屏幕插值深度倒数，最多 48 步、16 米，表面容差 0.2 米。靠近起点、画面边缘和可追踪范围末端时淡出。射线落空保留原有环境光。
+完整世界入口在深度可读、昼夜或增强材质启用且使用照片材质或工业绘制时，增加[半分辨率反射](../../crates/native-renderer/src/gpu/tone/reflection.wgsl)。`Draws.screen_reflections` 记录是否执行。每四个像素取一条射线，反射方向由不透明深度重建的几何法线决定。沿屏幕插值深度倒数，最多 48 步、16 米，表面容差 0.2 米。靠近起点、画面边缘和可追踪范围末端时淡出。射线落空保留原有环境光。
 
 - 先解析不透明颜色与深度。按命中颜色和同方向天空亮度之差计算修正量，另外记录接收面的深度。1280×800 增加一张 640×400 RGBA16Float 纹理，约 1.95 MiB。多重采样附件保留到透明层结束。设备预览、粒子、光学水面和雨雪在追踪后绘制，按覆盖衰减后方的反射。透明水仍用自己的天空反射和折射。
 - 环境漫反射附件的透明通道保存反射权重的补数。照片材质按粗糙度、视角和材质反射率调节，设备金属使用近似权重。按接收面局部深度斜率加权重建，在颜色映射前合成。未追踪画外、遮挡后、极细结构或多次反射。凹凸贴图和几何法线可能不一致，设备的环境光与天空参考存在偏差，仍可能漏光、闪烁或出现轮廓断续。
@@ -219,11 +219,11 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 ## 固定光照机位
 
-对照 R7 `5f33eebc` 的 [lighting.gd](../../godot/tests/lighting.gd) 第 70–149、169–201 和 245 行至末尾。[原生测试](../../native-renderer/src/gpu/equipment/tests/lighting.rs)使用漫游地形的四个原机位、垂直视场角 72°、1280×800、4× MSAA 和高档阴影。按原坐标放置密闭罐、冷凝器和双流换热器，复用正式设备库。设备为本地展示用夹具，不向服务器发送建造请求。固定相机和天气时间，关闭材质风化，保留几何、植被和物品。两种历史照明近似均沿用当前阴影与环境遮蔽实现，使用同一朝向、原有冷暖配色和不同直射能量。第一种关闭屏幕空间反射，第二种开启。第三种采用正式晨光和云层。
+对照 R7 `5f33eebc` 的 [lighting.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/lighting.gd) 第 70–149、169–201 和 245 行至末尾。[原生测试](../../crates/native-renderer/src/gpu/equipment/tests/lighting.rs)使用漫游地形的四个原机位、垂直视场角 72°、1280×800、4× MSAA 和高档阴影。按原坐标放置密闭罐、冷凝器和双流换热器，复用正式设备库。设备为本地展示用夹具，不向服务器发送建造请求。固定相机和天气时间，关闭材质风化，保留几何、植被和物品。两种历史照明近似均沿用当前阴影与环境遮蔽实现，使用同一朝向、原有冷暖配色和不同直射能量。第一种关闭屏幕空间反射，第二种开启。第三种采用正式晨光和云层。
 
 按[离屏守卫](terrain-buffer-benchmark.md)给 `EXA_M11L_DIR` 指定新空目录。执行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::equipment::tests::lighting::review_profiles -- --ignored --exact --test-threads=1 --nocapture`。证据在 `target/m11l-lighting-1797909791403`。首次 `02-profiles` 切换 V4 材质同时改变了植被，室外第 424–446 行有 439 个深度像素不同。固定 V4 后 `03-fixed` 通过，所有同机位对照均核对整幅深度。渲染器另通过 110 项非忽略测试与严格 Clippy。
 
-每次预热 96 帧，采 64 帧，16 段共 1024 个有效样本。[计时程序](../../native-renderer/src/gpu/equipment/tests/lighting/meter.rs)分别保留编码提交、等待提交完成、GPU 时间戳与周期。每帧等 GPU 完成，图像回读和计时结果下载在采样之外。下表是 RX 7900 XTX Vulkan 的 GPU 中位耗时，单位为毫秒。取画面下方四分之三、中间 80% 宽度，每四像素采一点，共 38400 点，RGB 绝对差之和超过 0.015 计为变化。
+每次预热 96 帧，采 64 帧，16 段共 1024 个有效样本。[计时程序](../../crates/native-renderer/src/gpu/equipment/tests/lighting/meter.rs)分别保留编码提交、等待提交完成、GPU 时间戳与周期。每帧等 GPU 完成，图像回读和计时结果下载在采样之外。下表是 RX 7900 XTX Vulkan 的 GPU 中位耗时，单位为毫秒。取画面下方四分之三、中间 80% 宽度，每四像素采一点，共 38400 点，RGB 绝对差之和超过 0.015 计为变化。
 
 | 机位 | 历史一 | 历史二 | 晨光 | 一到二变化点 | 二到晨光变化点 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -238,7 +238,7 @@ RX 7900 XTX Vulkan 记录在 `target/m11g-color-1797907420411`。同目录保留
 
 ### 背光墙面可读性
 
-上轮室内背光区很暗。局部光照体积用整球方向平均值，含射向接收面自身的样本。[接收面](../../native-renderer/src/gpu/shadow.wgsl)对低照度做平滑补偿。用三通道最大值计算相同的倍率，最大值从 0 到 1 时倍率从 2 平滑降到 1，超过 1 保持原值。只作用于间接光接收阶段，不写入反弹历史。改动可能使洞穴和部分金属偏亮。
+上轮室内背光区很暗。局部光照体积用整球方向平均值，含射向接收面自身的样本。[接收面](../../crates/native-renderer/src/gpu/shadow.wgsl)对低照度做平滑补偿。用三通道最大值计算相同的倍率，最大值从 0 到 1 时倍率从 2 平滑降到 1，超过 1 保持原值。只作用于间接光接收阶段，不写入反弹历史。改动可能使洞穴和部分金属偏亮。
 
 复用上节命令和守卫，改用新目录。证据在 `target/m11m-interior-1797910027427` 的 `02-shade`、`before.csv` 和 `after.csv`。对比 `03-fixed`，按 sRGB 通道加权取整到 0–255。低亮像素指亮度不超过 5，水平变化指同一行相邻两点亮度相差至少四级。选择从左上角起算的固定矩形。
 
@@ -267,9 +267,9 @@ try {
 }
 ```
 
-[桌面驱动](../../native-desktop/src/check/quality.rs)只在隔离用户目录写入旧版 TAA、关闭间接光、83° 视野和未知键。等连续 12 次呈现都有完整漫游地形和照片材质后，虚拟 Esc 打开暂停页，用方向键、Enter 和 Tab 切换设置。首次操作画质前文件必须逐字节不变。每次改动后从磁盘重读，核对完整设置。画质操作后的下一次呈现才应用设置，再下一次呈现使用新管线。
+[桌面驱动](../../crates/native-desktop/src/check/quality.rs)只在隔离用户目录写入旧版 TAA、关闭间接光、83° 视野和未知键。等连续 12 次呈现都有完整漫游地形和照片材质后，虚拟 Esc 打开暂停页，用方向键、Enter 和 Tab 切换设置。首次操作画质前文件必须逐字节不变。每次改动后从磁盘重读，核对完整设置。画质操作后的下一次呈现才应用设置，再下一次呈现使用新管线。
 
-[启动器](../../render-wgpu/examples/replay_pair/desktop/quality.rs)核对连续 420 帧，包括页面和控件焦点、实际 FXAA 和 TAA 解析、场景采样数、阴影层数和尺寸、地形投影、接触遮蔽和反射。间接光首次开启时要有区块上传，随后逐帧重算混合权重。切换到 TAA 首帧不能读旧历史，稳定后的 TAA 截图帧要求有历史。回读按同帧 RGBA 摘要核对，人工检查焦点、档名和背景。仅凭图像摘要不能验证字义。
+[启动器](../../crates/render-wgpu/examples/replay_pair/desktop/quality.rs)核对连续 420 帧，包括页面和控件焦点、实际 FXAA 和 TAA 解析、场景采样数、阴影层数和尺寸、地形投影、接触遮蔽和反射。间接光首次开启时要有区块上传，随后逐帧重算混合权重。切换到 TAA 首帧不能读旧历史，稳定后的 TAA 截图帧要求有历史。回读按同帧 RGBA 摘要核对，人工检查焦点、档名和背景。仅凭图像摘要不能验证字义。
 
 | 操作 | 新设置 | 应用帧到下一帧的事件间隔（毫秒） |
 | --- | --- | ---: |
@@ -290,7 +290,7 @@ try {
 
 ## 中断光照与重连
 
-对照 R7 的 [quality_settings.gd](../../godot/tests/quality_settings.gd) 中 `check_pending_gi` 和 `check_gi_cancel`。[回环测试](../../native-renderer/src/gpu/horizon/preferences.rs)使用单人 TLS QUIC、真实地形上传和离屏 1280×800、4× MSAA。按[植被计时](native-vegetation.md)的 Vulkan 专用时段、虚拟输入和前后守卫，在本树 `target` 为 `EXA_M11O_DIR` 指定全新目录。
+对照 R7 的 [quality_settings.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/quality_settings.gd) 中 `check_pending_gi` 和 `check_gi_cancel`。[回环测试](../../crates/native-renderer/src/gpu/horizon/preferences.rs)使用单人 TLS QUIC、真实地形上传和离屏 1280×800、4× MSAA。按[植被计时](native-vegetation.md)的 Vulkan 专用时段、虚拟输入和前后守卫，在本树 `target` 为 `EXA_M11O_DIR` 指定全新目录。
 
 ```powershell
 cargo +stable test --offline --locked --jobs 2 -p exa-native-renderer --release --all-features --lib gpu::horizon::preferences::cancel_indirect_in_flight -- --ignored --exact --test-threads=1 --nocapture

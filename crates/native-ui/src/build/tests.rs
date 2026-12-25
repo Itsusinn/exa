@@ -82,7 +82,8 @@ impl Driver {
             _ => None,
         })
         .unwrap();
-        let (mut game, file) = Controller::open(&start, Mode::Virtual).unwrap();
+        let (mut game, file) =
+            Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
         if !game.frame().demo {
             assert!(game.set_identity_path(dir.join("id")));
         }

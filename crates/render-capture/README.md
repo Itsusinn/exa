@@ -24,7 +24,7 @@
 
 ## 复跑
 
-在仓库根目录用 PowerShell 7.4+，沿用[隔离环境](../docs/r10/acceptance.md#环境与隔离)。首次构建与采集分开，以下均使用 dev 档。完整采集可能需要数分钟。可先把 `capture` 换成 `pilot`，此时森林和航拍只等待近区，可做 `verify` 和 `trace`，不能用于完整远景、回环或 B2 验收。
+在仓库根目录用 PowerShell 7.4+，沿用[隔离环境](../../docs/r10/acceptance.md#环境与隔离)。首次构建与采集分开，以下均使用 dev 档。完整采集可能需要数分钟。可先把 `capture` 换成 `pilot`，此时森林和航拍只等待近区，可做 `verify` 和 `trace`，不能用于完整远景、回环或 B2 验收。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
@@ -65,7 +65,7 @@ target/debug/exa-render-capture.exe verify $a2
 target/debug/exa-render-capture.exe loopback $a2 $id
 ```
 
-`loopback` 在新建的 `target/r10-d2c2-<UUID>/loopback.json` 给出内存、无节流 QUIC 和应用观测。它要求末样本为会话 2、至少一个 `full` 门槛及恰好两次编辑，不要求固定 133 步。无权威生成、网格或 GPU。另跑 `target/debug/exa-render-capture.exe diagnose` 会重新采集 v3，在新建的 A2 目录附加 `live.json`，再用 `verify` 检查该目录。两种模式均限定在 IPv4 回环，使用内存证书和 TLS 校验。参见 [R6 计时边界与实测](../docs/r10/loopback.md)。
+`loopback` 在新建的 `target/r10-d2c2-<UUID>/loopback.json` 给出内存、无节流 QUIC 和应用观测。它要求末样本为会话 2、至少一个 `full` 门槛及恰好两次编辑，不要求固定 133 步。无权威生成、网格或 GPU。另跑 `target/debug/exa-render-capture.exe diagnose` 会重新采集 v3，在新建的 A2 目录附加 `live.json`，再用 `verify` 检查该目录。两种模式均限定在 IPv4 回环，使用内存证书和 TLS 校验。参见 [R6 计时边界与实测](../../docs/r10/loopback.md)。
 
 ## 离线消费
 
@@ -98,7 +98,7 @@ let ready = scene.take_distant(&mut far);
 
 2026-12-21 的 R7 交接证据见原工作树 `exa-r7-frontier/target/r7-v37-integration-validation/report.md`、`dataset-id.log` 和 `logs/31-full-verify.log`。当时 v3/37 的 pilot、完整采集、两次 verify 和完整回环均通过。完整 ID 为 `sha256-7f6b321d1e5830c51a40fbc5d90046987574f57e6d678a55b3fa141327480ed4`，133 步、2 会话、2 次编辑，森林 224.111 秒时收到 81 根和 581/581 目标。13210 条消息中有 7326 条世界消息，无 `GroundPage`。分页另有夹具和真实 QUIC 测试，不能由这份小量沙盒推断大地面、车辆或居民玩法验收通过。
 
-首样本 `frame.tick=110`、`clock_sync=110`、`authority_tick=111`。旧编译器在第 0 步拒绝此组，现按 [B2 v2](../render-scene/README.md#在干净工作树建立新基线)保留独立起点。两轮离线编包与旧版回归见[分层验收](../docs/r10/acceptance.md#获取同一组输入)。原 R7 联验未取得可信 35/36 完整旧包和对应 jobs。
+首样本 `frame.tick=110`、`clock_sync=110`、`authority_tick=111`。旧编译器在第 0 步拒绝此组，现按 [B2 v2](../render-scene/README.md#在干净工作树建立新基线)保留独立起点。两轮离线编包与旧版回归见[分层验收](../../docs/r10/acceptance.md#获取同一组输入)。原 R7 联验未取得可信 35/36 完整旧包和对应 jobs。
 
 ## 本机记录
 
@@ -123,7 +123,7 @@ let ready = scene.take_distant(&mut far);
 | 130、131 | 原位依次采掘 | 7783、7829 | 72 / 493、508 | 近区修订 3047 → 3048 → 3049，1 m 瓦片源修订分别到 304、305 |
 | 132 | 重连 16, 84.36339, 11.5 | 7879 | 0 / 95 | 会话 2、epoch 1，飞行解除，下降中两靶均空 |
 
-地标依据本机 `target/ecology-sites.json` 和[城堡庭院](../README.md#小镇村庄城堡与地表细节)。唯一开服前布置为已生成出生区 X=15、16，Z=8，Y=107 各一块石支撑，Y=108 各一块木板，仅覆盖已知空气。瞄准用共享射线核对，服务端按正式 `EditBlock` 验证，两个区段各自从木板 7 变为空气 0。远景只在靶块所在精细瓦片核实变化，未等待全部祖先更新。
+地标依据本机 `target/ecology-sites.json` 和[城堡庭院](../../README.md#小镇村庄城堡与地表细节)。唯一开服前布置为已生成出生区 X=15、16，Z=8，Y=107 各一块石支撑，Y=108 各一块木板，仅覆盖已知空气。瞄准用共享射线核对，服务端按正式 `EditBlock` 验证，两个区段各自从木板 7 变为空气 0。远景只在靶块所在精细瓦片核实变化，未等待全部祖先更新。
 
 ### 最终命令复核
 
@@ -133,11 +133,13 @@ let ready = scene.take_distant(&mut far);
 
 ## R10-A3 工业画廊 v1
 
-[导出器](../godot/tests/r10_gallery.gd) 只读 A2 元数据。它按 [scene_performance.gd](../godot/tests/scene_performance.gd) 的四排六列布置，使用 [测试输入](../godot/tests/industry_models.gd)、R6 `GameBridge.equipment_model_layout` 与 [生产装配](../godot/src/industry_models.gd) 各建一次储罐、密闭罐、双流换热器、冷凝器、再沸器和泵。这是生产几何展示夹具。没有开服、放置权威设备、运行工业流程或写回录像。两个宿主使用同一次本地导出的两件文件，保留在忽略目录，不分发几何或素材。
+以下导出与无头复跑步骤针对仍有 Godot 工程的历史版本。当前 Rust 工具仍可读取并验证已导出的数据。
+
+[导出器](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_gallery.gd) 只读 A2 元数据。它按 [scene_performance.gd](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/scene_performance.gd) 的四排六列布置，使用 [测试输入](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/industry_models.gd)、R6 `GameBridge.equipment_model_layout` 与 [生产装配](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/src/industry_models.gd) 各建一次储罐、密闭罐、双流换热器、冷凝器、再沸器和泵。这是生产几何展示夹具。没有开服、放置权威设备、运行工业流程或写回录像。两个宿主使用同一次本地导出的两件文件，保留在忽略目录，不分发几何或素材。
 
 ### 复跑与验收
 
-干净检出先按[分层验收](../docs/r10/acceptance.md#获取同一组输入)构建并核对当前 debug DLL。另开隔离 PowerShell，在仓库根目录重新设置 `$a2` 为本次已核验的采集绝对目录，`GODOT_BIN` 指向 Godot 4.7.2 Mono，`DOTNET_ROOT` 指向含 SDK 的目录。只运行无头导入和脚本，不接收桌面输入。每次导出须指定尚不存在的绝对目录。
+干净检出先按[分层验收](../../docs/r10/acceptance.md#获取同一组输入)构建并核对当前 debug DLL。另开隔离 PowerShell，在仓库根目录重新设置 `$a2` 为本次已核验的采集绝对目录，`GODOT_BIN` 指向 Godot 4.7.2 Mono，`DOTNET_ROOT` 指向含 SDK 的目录。只运行无头导入和脚本，不接收桌面输入。每次导出须指定尚不存在的绝对目录。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -197,7 +199,7 @@ for instance in &gallery.instances {
 - `gallery.json` 为 UTF-8，`gallery.json.sha256` 是其原字节 SHA-256 的 64 位小写十六进制文本，无换行。来源须可信。[装载器](src/gallery.rs)核对 `capture_id` 与 A2 重算标识、`gallery` 近区检查点、脚位 [64.5, 110, 32.5]、回放第 128 步及完整相机键。相机 [64.5, 111.58, 32.5]，yaw 0，pitch −0.3，竖直视场角 72°。权威步 7706 仅属于 R6 原组。重采必须配套重导，B2 只收开启 V5 的画廊。
 - 右手系，米，Y 向上，零朝向看 −Z。实例按行引用网格下标 0–5，对应展示编号 0、4、5、9、10、2。变换仅有世界平移，法线不变。每个表面含局部位置、单位法线、原 UV1、从零开始的局部索引。空 UV 表示缺失，空索引表示按顶点顺序每三个绘制一面。Godot 用 ArrayMesh 三角形和原绕序，空索引留空。wgpu 在保持相同投影方向时用 TriangleList、Cw，按索引是否存在选择 draw_indexed 或 draw。若宿主额外镜像坐标系需相应翻转正面。
 - 导出时启用 JSON 完整浮点精度，装载为 f32。保留材质原名（空格和下划线有区别）、从 Godot sRGB 转换一次的线性 RGBA、metallic 与装配完成后的 roughness 标量。Godot 若赋回 albedo_color 先转回 sRGB，wgpu 着色直接使用线性值。记录 V5 开关，表面细节沿用生产默认开启。公共子集未带三平面纹理、法线扰动、粗糙度贴图或清漆，不能据此声称完整 PBR 一致。
-- v1 文件上限 12 MiB，每网格 1–16 个表面，每面最多 16,384 个顶点、65,536 个引用。校验长度、有限值、设备尺寸（1 mm 容差）、UV 绝对值 ≤16、材质范围、索引、非退化及叉积与平均法线方向。正常 [导出清单](../scripts/godot.rs) 未包含 tests，Windows 预设也排除 `tests/*`。本轮未打包。
+- v1 文件上限 12 MiB，每网格 1–16 个表面，每面最多 16,384 个顶点、65,536 个引用。校验长度、有限值、设备尺寸（1 mm 容差）、UV 绝对值 ≤16、材质范围、索引、非退化及叉积与平均法线方向。正常 [导出清单](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/scripts/godot.rs) 未包含 tests，Windows 预设也排除 `tests/*`。本轮未打包。
 
 ### 2026-12-21 本机无头记录
 

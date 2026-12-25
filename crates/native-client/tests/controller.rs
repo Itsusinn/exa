@@ -169,7 +169,8 @@ fn cold_menu_cancellation_and_connection_errors_return_control() {
     assert!(game.frame().status.contains("failed"));
     assert!(!dir.join("id").exists());
 
-    let mut server = LocalServer::start(dir.join("remote.bin")).unwrap();
+    let mut server =
+        exa_local_server::start(dir.join("remote.bin"), exa_protocol::GameMode::Sandbox).unwrap();
     let next = |server: &mut LocalServer| {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -228,7 +229,8 @@ fn aim(game: &mut Controller, target: [i32; 3]) {
 #[test]
 fn survival_cancellation_reentry_and_failed_save_keep_the_original_world() {
     let (start, dir) = isolated(&["--singleplayer", "--survival"]);
-    let (mut game, _) = Controller::open(&start, Mode::Virtual).unwrap();
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
     assert!(game.set_identity_path(dir.join("client.uuid")));
     quiet(game.menu_presented());
     quiet(game.menu_presented());
@@ -271,7 +273,8 @@ fn survival_cancellation_reentry_and_failed_save_keep_the_original_world() {
 #[test]
 fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     let (start, dir) = isolated(&["--singleplayer", "--yaw", "123"]);
-    let (mut game, _) = Controller::open(&start, Mode::Virtual).unwrap();
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
     assert!(game.set_identity_path(dir.join("client.uuid")));
     quiet(game.focus(true));
     quiet(game.menu_presented());

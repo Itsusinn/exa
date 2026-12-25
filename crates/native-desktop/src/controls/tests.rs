@@ -38,7 +38,8 @@ fn controls(args: &[&str], mode: Mode) -> Controls {
         (k == "EXA_SAVE_PATH").then(|| root.join("world.bin").into_os_string())
     })
     .unwrap();
-    let (game, settings) = Controller::open(&start, mode).unwrap();
+    let (game, settings) =
+        Controller::open_with_launcher(&start, mode, exa_local_server::start).unwrap();
     Controls::new(game, mode, Status::new(&start, settings, mode))
 }
 

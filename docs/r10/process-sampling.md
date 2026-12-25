@@ -26,7 +26,7 @@ $r = (New-Item -ItemType Directory "target/r10-d1a2-$([guid]::NewGuid())").FullN
 & $pair $b $fp "$r/plain" wgpu window $app godot no-readback $console
 ```
 
-只在目标目录后加一次 `--sample`，可交换两组三元组或只留任一端。采样只接受上述两种模式，capture、window-check 在启动前拒绝。不开启时不加载计数器、不写采样证据。复用 [B2 同路线新包](../../render-scene/README.md) 时同时换两端共用的输入和独立约定的完整指纹。Package::open_expected 先校验包与几何，宿主和比较器仍用实际每步的记录。固定组 geometry_sha256 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。
+只在目标目录后加一次 `--sample`，可交换两组三元组或只留任一端。采样只接受上述两种模式，capture、window-check 在启动前拒绝。不开启时不加载计数器、不写采样证据。复用 [B2 同路线新包](../../crates/render-scene/README.md) 时同时换两端共用的输入和独立约定的完整指纹。Package::open_expected 先校验包与几何，宿主和比较器仍用实际每步的记录。固定组 geometry_sha256 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。
 
 ## 判读顺序
 
@@ -45,12 +45,12 @@ $r = (New-Item -ItemType Directory "target/r10-d1a2-$([guid]::NewGuid())").FullN
 
 ### 两版共同字段
 
-[启动器](../../render-wgpu/examples/replay_pair/launch.rs) 在每端 mode 目录新建文件。使用支持 64 位整数的解析器。按 fingerprint、geometry_sha256、mode、desktop、adapter、launcher_pid、window_pid、window_exit 与 launch.json、run.json、out/result.json 对照，launch.json 保留实参及运行配置。数据只用于可信本地复核。
+[启动器](../../crates/render-wgpu/examples/replay_pair/launch.rs) 在每端 mode 目录新建文件。使用支持 64 位整数的解析器。按 fingerprint、geometry_sha256、mode、desktop、adapter、launcher_pid、window_pid、window_exit 与 launch.json、run.json、out/result.json 对照，launch.json 保留实参及运行配置。数据只用于可信本地复核。
 
-- [可见窗口核验](../../render-wgpu/examples/replay_pair/native.rs) 沿用约 25 ms 轮询，只取独立桌面上本 Job 的可见窗口。v1 从此处复制句柄，v2 独立复核此前的绑定。Godot 控制台 PID 必须与窗口不同，wgpu 必须相同。独立线程按进程句柄等待，遇退出丢弃交叠样本并记录 discarded_exit_overlap。Job 的 240 秒限时和关闭清理保持，结束后最多等采样结果 3 秒。样本留内存，退出后写盘。启动器读包、两端之间的 CPU 审计和写证据不计入窗口进程。
-- [采样区间](../../render-wgpu/examples/replay_pair/sampling.rs) 从 launch（CreateProcessW 前）、discovery、trace.setup_begin / setup_end、trace.samples 每项 begin / end、trace.exit_seen 到 job_empty 分别记录锚点。exit_seen 和 job_empty 由不同线程观察。每个锚点的 before_us、after_us 是本轮同一 Instant 原点下夹住 GetSystemTimePreciseAsFileTime 的单调微秒，filetime_100ns 为 UTC 自 1601 起的 100 ns 数。目标间隔 interval_ms 为 75，扣除采样耗时后等待。summary 给出起点间隔最小、上中位、最大和超过两周期的次数、首尾空窗及采样调用包络总和 sampling_wall_us。trace.sampler_cpu_100ns 是该线程截至关闭查询后的用户态与内核态 CPU 合计，含初始化和处理，计费粒度有限，不含其他线程、驱动开销或后续写盘。
+- [可见窗口核验](../../crates/render-wgpu/examples/replay_pair/native.rs) 沿用约 25 ms 轮询，只取独立桌面上本 Job 的可见窗口。v1 从此处复制句柄，v2 独立复核此前的绑定。Godot 控制台 PID 必须与窗口不同，wgpu 必须相同。独立线程按进程句柄等待，遇退出丢弃交叠样本并记录 discarded_exit_overlap。Job 的 240 秒限时和关闭清理保持，结束后最多等采样结果 3 秒。样本留内存，退出后写盘。启动器读包、两端之间的 CPU 审计和写证据不计入窗口进程。
+- [采样区间](../../crates/render-wgpu/examples/replay_pair/sampling.rs) 从 launch（CreateProcessW 前）、discovery、trace.setup_begin / setup_end、trace.samples 每项 begin / end、trace.exit_seen 到 job_empty 分别记录锚点。exit_seen 和 job_empty 由不同线程观察。每个锚点的 before_us、after_us 是本轮同一 Instant 原点下夹住 GetSystemTimePreciseAsFileTime 的单调微秒，filetime_100ns 为 UTC 自 1601 起的 100 ns 数。目标间隔 interval_ms 为 75，扣除采样耗时后等待。summary 给出起点间隔最小、上中位、最大和超过两周期的次数、首尾空窗及采样调用包络总和 sampling_wall_us。trace.sampler_cpu_100ns 是该线程截至关闭查询后的用户态与内核态 CPU 合计，含初始化和处理，计费粒度有限，不含其他线程、驱动开销或后续写盘。
 - 样本 index 从 0 连续递增。times 与 trace.final_times 来自 GetProcessTimes，含创建、退出 UTC FILETIME 和进程累计 user_100ns、kernel_100ns。存活时退出字段为 0，以退出后所取终值确定进程寿命。memory 来自 K32GetProcessMemoryInfo 的 PROCESS_MEMORY_COUNTERS_EX，记录工作集、峰值工作集、私有提交与 PeakPagefileUsage 提交峰值，均为字节。提交峰值不能解释为实际换页 I/O。瞬时采样峰值可能遗漏尖峰。
-- [GPU 实例筛选](../../render-wgpu/examples/replay_pair/counters.rs) 用 D3DKMT 枚举并精确匹配唯一可读 AdapterString，trace.luid 为高、低 DWORD 十六进制。未取得名称的查询状态保留在 unnamed_adapter_status，不能据此辨别这些设备。拒绝无匹配或重名。通过 [PdhAddEnglishCounterW](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw) 注册 paths 的英文通配路径，每次重读原始数组，仅落盘精确 PID、LUID 匹配的实例，保留 phys、eng 和 engtype。两端仍须通过宿主设备名审计。多卡机器上只证明命名设备上有该 PID 的活动，不能排除同时使用其他设备。
+- [GPU 实例筛选](../../crates/render-wgpu/examples/replay_pair/counters.rs) 用 D3DKMT 枚举并精确匹配唯一可读 AdapterString，trace.luid 为高、低 DWORD 十六进制。未取得名称的查询状态保留在 unnamed_adapter_status，不能据此辨别这些设备。拒绝无匹配或重名。通过 [PdhAddEnglishCounterW](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw) 注册 paths 的英文通配路径，每次重读原始数组，仅落盘精确 PID、LUID 匹配的实例，保留 phys、eng 和 engtype。两端仍须通过宿主设备名审计。多卡机器上只证明命名设备上有该 PID 的活动，不能排除同时使用其他设备。
 - gpu.dedicated_bytes 与 shared_bytes 的 first 分别为 GPU Process Memory 专用、共享字节。engines 按引擎独立记录 Utilization Percentage 的 PERF_100NSEC_TIMER。各实例保留 status、filetime_100ns、first、second、multi，status 只接受 0 或 1。相邻有效同名引擎的 percent 为 `100 × Δfirst / Δsecond`，分子为忙碌累计量之差，分母为计时差，均按 100 ns。未截顶，勿相加。首次、计数回退、分母不增长或状态异常时不给速率。PDH 的 collected_filetime_100ns 和实例时间保留原值，本机为本地时间，不能直接与 UTC 锚点相减。检查时间递增、实例与查询时间偏差、引擎 second 与采样 UTC 区间的偏差，容忍一个目标周期的计数器时间偏移。此容差不保证驱动刷新到该精度。
 - gpu_state 可为 warmup、rate、memory_only、no_instance、invalid、discontinuity、unavailable。缺少实例时相应映射为空，接口失败时 gpu 为 null。summary 列出预热、缺实例、异常索引、有效速率及有活动样本数和末次速率到退出间隔。保留有效零读数。驱动统计的进程专用和共享值不能说明每种资源实际驻留量，不能用整卡值、逻辑缓冲大小、主机回调或呈现返回替代。
 
@@ -81,7 +81,7 @@ $r = (New-Item -ItemType Directory "target/r10-d1a2-$([guid]::NewGuid())").FullN
 
 复核摘要见 `verification.json`，逐轮原件在 `{forward,reverse}/{no-readback,window}/resources.json`。早期 PID、创建时间与持有窗口句柄的结果四轮均一致。每轮首个 GPU 实例之前均为 no_instance，首次显存与引擎预热同条。正序 Godot 末条为 no_instance，两轮 wgpu 末条为 memory_only，逆序 Godot 另丢弃一次与退出重叠的采样。无内部缺失或超过两周期的间隔。每条有效速率样本均有 14 个引擎，按同名相邻原始计数独立复算 1204、924、924、1246 个百分比，绝对差均小于 1e-10。例如正序 wgpu 第 117 号样本 3D 引擎 0 的增量为 4782 / 751535，约 0.6363%。
 
-两序中大约 145–146 ms 的首次初始化均在启动首个宿主前完成。进程 CPU 与内存现在可观察两端首窗前的变化。[wgpu](../../render-wgpu/src/main.rs) 在开窗前读包，该段已有连续进程样本。[Godot](../../godot/tests/r10_replay.gd) 在引擎启动后由回放脚本异步读包，不能把窗前 CPU 直接归为读包。创建到首样、末样到退出、GPU 实例未出现及消失后仍有空窗。采样线程开销、外部轮询、调度和缓存影响仍在。缺少宿主阶段锚点，无法对齐精确加载边界、判定首次 GPU 工作或归因到单批。此处只核验采样工具。
+两序中大约 145–146 ms 的首次初始化均在启动首个宿主前完成。进程 CPU 与内存现在可观察两端首窗前的变化。[wgpu](../../crates/render-wgpu/src/main.rs) 在开窗前读包，该段已有连续进程样本。[Godot](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay.gd) 在引擎启动后由回放脚本异步读包，不能把窗前 CPU 直接归为读包。创建到首样、末样到退出、GPU 实例未出现及消失后仍有空窗。采样线程开销、外部轮询、调度和缓存影响仍在。缺少宿主阶段锚点，无法对齐精确加载边界、判定首次 GPU 工作或归因到单批。此处只核验采样工具。
 
 默认测试 6 项，全特性全目标 44 项（6 + 9 + 11 + 18，包含两份 example 分别执行的公共审计测试）。格式、严格 Clippy、pair 构建和依赖树检查通过。构建和测试日志见同目录 `*.log`，依赖清单见 `*.tree`。默认 workspace、pair、compare 均未引入 wgpu，exa-server、exa-godot 未引入实验包或 wgpu。
 

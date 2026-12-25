@@ -1,6 +1,6 @@
 # R10-C1b / C2b 离线回放对照
 
-[compare](../../render-wgpu/examples/compare.rs) 只读已完成的 [B2 场景包](../../render-scene/README.md)、[B3 窗口回放](godot-replay.md) 和 [B4 离屏回放](../../render-wgpu/README.md)或 [C2a 实窗回放](wgpu-window.md)。只开启 `compare` 时新增的可选依赖只有现有 png，不加载 Godot、wgpu、窗口或服务器。默认特性、正式客户端和独立服不变。本工具核对同一份逻辑负载与采样颜色，不给出性能结论。
+[compare](../../crates/render-wgpu/examples/compare.rs) 只读已完成的 [B2 场景包](../../crates/render-scene/README.md)、[B3 窗口回放](godot-replay.md) 和 [B4 离屏回放](../../crates/render-wgpu/README.md)或 [C2a 实窗回放](wgpu-window.md)。只开启 `compare` 时新增的可选依赖只有现有 png，不加载 Godot、wgpu、窗口或服务器。默认特性、正式客户端和独立服不变。本工具核对同一份逻辑负载与采样颜色，不给出性能结论。
 
 ## 在仓库根目录复跑
 
@@ -36,21 +36,21 @@ if ($LASTEXITCODE) { throw 'probe' }
 
 运行 [Windows 复跑与历史实录命令](wgpu-window.md#构建与隔离启动)。`compare PACKAGE SHA256 GODOT_OUT WGPU_OUT window|window-check NEW_OUTPUT` 强制 Godot 使用 no-readback，不接受 --b4-log。将 EXA_R10_ADAPTER 设为指定设备全名时，同时核对两端报告。当前 wgpu 必须给出匹配的 expected。各 out 上级须保留 exit.txt 和 stdout.log，Godot 另需 engine.log，wgpu 另需含桌面名的 launch.log。原 B3 和 C2a 无 launch.json，只有新启动器验证实际桌面可见窗口和独立子进程退出。重新审计时若有 launch.json，也检查两份退出码、PID、超时、桌面、设备、模式和启动指纹。原始日志和报告属于可信本地记录，无法由离线工具证明产生过程或防止整套伪造。
 
-[窗口审计](../../render-wgpu/examples/compare/window.rs)在下述逐批核对之外，要求实际 Vulkan 表面为能力表中首选的 8 位 sRGB 格式、Opaque、Auto、单队列、请求最大帧延迟 2、Immediate、无主动帧率限制，与 B3 关闭 VSync 和限帧对齐。逐批核对初始配置、序号、尺寸、代次、获取、上传、提交、呈现调用与返回的先后，独立核验 GPU 完成和排空。拒绝重试、Suboptimal、跳批、额外重配、意外回读标记、激活或未有序销毁。原批次的 captures 为零，双方无 PNG。window 仅允许 RENDER_ATTACHMENT。无法从记录推知驱动排队深度、物理扫描或显示丢帧。
+[窗口审计](../../crates/render-wgpu/examples/compare/window.rs)在下述逐批核对之外，要求实际 Vulkan 表面为能力表中首选的 8 位 sRGB 格式、Opaque、Auto、单队列、请求最大帧延迟 2、Immediate、无主动帧率限制，与 B3 关闭 VSync 和限帧对齐。逐批核对初始配置、序号、尺寸、代次、获取、上传、提交、呈现调用与返回的先后，独立核验 GPU 完成和排空。拒绝重试、Suboptimal、跳批、额外重配、意外回读标记、激活或未有序销毁。原批次的 captures 为零，双方无 PNG。window 仅允许 RENDER_ATTACHMENT。无法从记录推知驱动排队深度、物理扫描或显示丢帧。
 
-window-check 允许交换链另有 COPY_SRC。仅在原批次全部排空后验三帧，复核末批姿态、选择、投递、WM_SIZE 计数、配置顺序、提交、映射与写盘边界。按原尺寸、960×640、恢复原尺寸检查三个固定格式文件名与不透明 sRGB RGBA8 图像。复用 [CPU 投影](../../render-wgpu/src/reference.rs)从包重新光栅化，核对每张图的确定前景和背景、三类像素计数及恢复前后像素一致性。不审计边缘内的精确颜色、ID 或深度，不生成 Godot 缩放截图。诊断在 comparison.json 的 window.diagnostics，frames 只列跨端截图对照。window.normal_present_returns 只计应用呈现调用正常返回，scanout 和 display_drops 保持 null。
+window-check 允许交换链另有 COPY_SRC。仅在原批次全部排空后验三帧，复核末批姿态、选择、投递、WM_SIZE 计数、配置顺序、提交、映射与写盘边界。按原尺寸、960×640、恢复原尺寸检查三个固定格式文件名与不透明 sRGB RGBA8 图像。复用 [CPU 投影](../../crates/render-wgpu/src/reference.rs)从包重新光栅化，核对每张图的确定前景和背景、三类像素计数及恢复前后像素一致性。不审计边缘内的精确颜色、ID 或深度，不生成 Godot 缩放截图。诊断在 comparison.json 的 window.diagnostics，frames 只列跨端截图对照。window.normal_present_returns 只计应用呈现调用正常返回，scanout 和 display_drops 保持 null。
 
 ## 核验范围
 
-- [解析和设置](../../render-wgpu/examples/compare/records.rs)拒绝重复 JSON 键、缺失必需字段、空行、错序、多余或截断的记录。按值核对有序数组、整数和显式 null，包括 B3 用双精度表示的整数。姿态、FOV 和裁面按 f32 对齐。两端清单和几何指纹、模式、成功和零残留必须一致。核对设备全名、Vulkan、视口、缩放和单采样。B3 为 Windows Forward+，关闭 MSAA、屏幕 AA、TAA、垂直同步和帧率限制。离屏 wgpu 为硬件设备、反向深度 Depth32Float、Rgba8UnormSrgb、无呈现。B3 只报告适配器名称和 API，不能独立辨别两块同名显卡或验证驱动二进制相同。
-- [逐批重建](../../render-wgpu/examples/compare/audit.rs)从 B2 每步取 session、tick、batch、末批、机位、cut、逻辑中心、两种 epoch、sim_tick、logical_ms、门控、编辑与完整计划。clock_tick 在 B2 等于 sim_tick。authority_tick、clock_sync 和 terrain_revision 由读包校验，两宿主没有另记这些字段。按有序上传和释放维护驻留 ID，逐项比对两端 upload、visible、fallback、release、live 和 close，重连首批不得残留旧会话。按几何面和工业平移重算非空网格、对象、画廊实例、上传与可见三角形、wgpu 缓冲数和字节、非空 submitted 顺序及逐面调用。用 [Cut](../../render-wgpu/src/lib.rs) 排除画廊与回退，重算近段、编辑段、完整列、根、guard 和末批门控。空段也计逻辑覆盖。该步骤复用 B4 的覆盖算法，以 B2 计划和 B3 独立报告交叉核验。
+- [解析和设置](../../crates/render-wgpu/examples/compare/records.rs)拒绝重复 JSON 键、缺失必需字段、空行、错序、多余或截断的记录。按值核对有序数组、整数和显式 null，包括 B3 用双精度表示的整数。姿态、FOV 和裁面按 f32 对齐。两端清单和几何指纹、模式、成功和零残留必须一致。核对设备全名、Vulkan、视口、缩放和单采样。B3 为 Windows Forward+，关闭 MSAA、屏幕 AA、TAA、垂直同步和帧率限制。离屏 wgpu 为硬件设备、反向深度 Depth32Float、Rgba8UnormSrgb、无呈现。B3 只报告适配器名称和 API，不能独立辨别两块同名显卡或验证驱动二进制相同。
+- [逐批重建](../../crates/render-wgpu/examples/compare/audit.rs)从 B2 每步取 session、tick、batch、末批、机位、cut、逻辑中心、两种 epoch、sim_tick、logical_ms、门控、编辑与完整计划。clock_tick 在 B2 等于 sim_tick。authority_tick、clock_sync 和 terrain_revision 由读包校验，两宿主没有另记这些字段。按有序上传和释放维护驻留 ID，逐项比对两端 upload、visible、fallback、release、live 和 close，重连首批不得残留旧会话。按几何面和工业平移重算非空网格、对象、画廊实例、上传与可见三角形、wgpu 缓冲数和字节、非空 submitted 顺序及逐面调用。用 [Cut](../../crates/render-wgpu/src/lib.rs) 排除画廊与回退，重算近段、编辑段、完整列、根、guard 和末批门控。空段也计逻辑覆盖。该步骤复用 B4 的覆盖算法，以 B2 计划和 B3 独立报告交叉核验。
 - 两端分别检查绘制帧连续、批内时序、相邻批不倒退。wgpu 还核对编码、提交、完成回调、回读等待和末尾排空。异步完成可晚于普通批的 end_us。B3 的 elapsed_ms 从脚本启动起算，行时间从引擎启动起算。B3 的 post_draw 不证明 GPU 完成或物理显示。每批 `draws.json` 和汇总分列视口统计、全量投递，前者受 Godot 剔除和合批影响。
-- capture 从重建后的根数与中心调用 [Samples](../../render-wgpu/src/lib.rs)，对应 [B3](../../godot/tests/r10_replay.gd) 的森林非零未齐根数变化、飞行末批中心变化、其余末批。逐行只许出现该批预期的文件名，目录只许预期的非空普通文件。no-readback 仅允许 result.json 和 batches.jsonl，无 png 字段，wgpu captures 为零。该检查不能直接观测进程内部是否读回。
+- capture 从重建后的根数与中心调用 [Samples](../../crates/render-wgpu/src/lib.rs)，对应 [B3](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay.gd) 的森林非零未齐根数变化、飞行末批中心变化、其余末批。逐行只许出现该批预期的文件名，目录只许预期的非空普通文件。no-readback 仅允许 result.json 和 batches.jsonl，无 png 字段，wgpu captures 为零。该检查不能直接观测进程内部是否读回。
 - probe 是 B3 capture 对 [C1a](gpu-probes.md) 的补充复核。检查原批与固定编辑机位的探针行、标签直方图总数与合法 ID、CPU 核对记录和映射摘要，核对三平面文件名、长度和采样 RGBA 与 PNG 一致。未重新光栅化 CPU 参考或重新验证全部深度。旧报告没有每张图的独立可信摘要，无法鉴别两端同时换成内容相同的伪造图、等像素帧互换或落在容差内的改动。
 
 ## 固定颜色判据
 
-[逐像素比较](../../render-wgpu/examples/compare/images.rs)要求包指定尺寸，Godot 为带 sRGB 标记的 RGB8，wgpu 为带 sRGB 标记且完全不透明的 RGBA8。拒绝动画、纯色、截断和格式错误。在左上原点、零起点的同一坐标比较 RGB 编码值，不做配准、缩放、线性化或边缘豁免。
+[逐像素比较](../../crates/render-wgpu/examples/compare/images.rs)要求包指定尺寸，Godot 为带 sRGB 标记的 RGB8，wgpu 为带 sRGB 标记且完全不透明的 RGBA8。拒绝动画、纯色、截断和格式错误。在左上原点、零起点的同一坐标比较 RGB 编码值，不做配准、缩放、线性化或边缘豁免。
 
 | 每帧指标 | 通过上限 | 用途 |
 | --- | ---: | --- |

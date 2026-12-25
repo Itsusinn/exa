@@ -376,7 +376,8 @@ fn run_isolated(
     let start = Startup::resolve(["--singleplayer"], &dir, Some(&dir), |k| {
         (k == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })?;
-    let (mut game, _) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(dir.join("client.uuid")));
     let mut log = File::create_new(dir.join("frames.csv"))?;
     writeln!(

@@ -9,7 +9,7 @@ pub use crafting::{CraftContext, CraftFailure, CraftPlan};
 pub use online::{FrontierEvents, Interaction, PageTurn, SubmitError, VehicleClick, VehicleEffect};
 pub use utility::{UtilityHints, UtilityIntent, UtilityPlan, UtilityStatus, UtilityTarget};
 
-use crate::local_server::{LocalEvent, LocalServer};
+use crate::local_server::{Launcher, LocalEvent, LocalServer};
 use crate::network_client::{NetworkEvent, QuicSession, Transport};
 use connection::Connection;
 use exa_client_core::voxel::Client3d;
@@ -30,6 +30,7 @@ struct PipePlanKey {
 pub struct Session {
     pub model: Client3d,
     connection: Connection,
+    launcher: Option<Launcher>,
     pub address: String,
     pub name: String,
     pub identity_path: std::path::PathBuf,
@@ -70,6 +71,7 @@ impl Default for Session {
         Self {
             model: Client3d::default(),
             connection: Connection::Offline,
+            launcher: None,
             address: "127.0.0.1:9876".into(),
             name: "Explorer".into(),
             identity_path: crate::identity::default_path(),
@@ -112,6 +114,13 @@ impl Session {
         self.connection = Connection::remote(t);
     }
 
+    pub fn with_launcher(launcher: Launcher) -> Self {
+        Self {
+            launcher: Some(launcher),
+            ..Self::default()
+        }
+    }
+
     pub fn start_singleplayer(&mut self, path: std::path::PathBuf) {
         self.start_singleplayer_mode(path, GameMode::Sandbox);
     }
@@ -122,7 +131,12 @@ impl Session {
             return;
         }
         self.local_error = false;
-        match LocalServer::start_with_mode(path, mode) {
+        let Some(launch) = self.launcher else {
+            self.local_error = true;
+            self.status = "当前客户端未配置单人服务。".into();
+            return;
+        };
+        match launch(path, mode) {
             Ok(server) => {
                 self.connection = Connection::Starting(server);
                 self.status = "正在启动单人世界…".into();
@@ -1038,7 +1052,7 @@ impl Session {
                 blocks: grid.chunk(origin),
             });
         }
-        if let Ok(items) = exa_server::items::registry() {
+        if let Ok(items) = exa_catalog::registry() {
             // Offline demo has no network login or clock and never receives recipes.
             self.model.item_registry = Some(items.clone());
         }

@@ -307,7 +307,8 @@ fn trial(name: &str, v6: bool, v11: bool) -> Result<()> {
             },
         )?;
     ensure!(start.features.v6 == v6 && start.features.v11 == v11);
-    let (mut game, _) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(out.join("client.uuid")));
     let mut t = Trial {
         game,

@@ -40,17 +40,17 @@ exit $code
 
 ## 入口、隔离与判定
 
-1. [正式脚本](../../scripts/godot.rs) 由 `just godot-distant` 调用。扩展构建后顺序运行 `cargo test -p exa-client --test distant --jobs 2`、`cargo test -p exa-server --jobs 2 ecology_sites_cover_materials_and_emit_graphics_fixture`，再无头导入、无头跑 `distant_coverage.gd` 和 `distant_handoff.gd`。后两项只测覆盖和交接逻辑。
-2. 图形步骤为 `--path <工作树>/godot --script res://tests/distant.gd`。[远景脚本](../../godot/tests/distant.gd) 继承 [lighting.gd](../../godot/tests/lighting.gd) 的采样和截图方法，实例化正式的 `scenes/main.tscn`，关闭场景自动处理和输入回调，手动推进。脚本模式只使用虚拟指针和动作，未操作桌面鼠标。保留原始冷加载 1800 s、总计 2400 s 超时与全部断言。
-3. [生态测试](../../server/src/voxel/ecology.rs) 用种子 12345 实算 `target/ecology-sites.json`。图形流程只选 Forest 和 Desert。单人沙盒由 [本地权威服](../../client/src/local_server.rs) 回环 QUIC 绑定 `127.0.0.1:0`，系统分配端口，证书随启动结果在内存传递。脚本在创建场景前将存档、身份、证书和设置路径改到 `target/distant-world-<微秒值>/`。新档由 `VoxelWorld::open_or_create` 用种子 12345 创建，重连读取本轮停服保存的同一世界。
-4. [服务端](../../server/src/voxel/distant.rs) 取真实已知列，对未知列调用 `terrain::preview`，按完整体素列[逐级归约](../../server/src/voxel/distant_source.rs)。未知预览不计探索。近区 7×7 列，每列 8 段，空段也计上传；精细保护圈要求中心 9×9 列由完整近区或 1 m 远景覆盖。粗级父块可在子块到齐前维持覆盖，父子不得重叠。
+1. [正式脚本](https://github.com/Itsusinn/exa/blob/272f2f876c93a743db2b90626e43be11a85e5a2f/scripts/godot.rs) 由 `just godot-distant` 调用。扩展构建后顺序运行 `cargo test -p exa-client --test distant --jobs 2`、`cargo test -p exa-server --jobs 2 ecology_sites_cover_materials_and_emit_graphics_fixture`，再无头导入、无头跑 `distant_coverage.gd` 和 `distant_handoff.gd`。后两项只测覆盖和交接逻辑。
+2. 图形步骤为 `--path <工作树>/godot --script res://tests/distant.gd`。[远景脚本](https://github.com/Itsusinn/exa/blob/272f2f876c93a743db2b90626e43be11a85e5a2f/godot/tests/distant.gd) 继承 [lighting.gd](https://github.com/Itsusinn/exa/blob/272f2f876c93a743db2b90626e43be11a85e5a2f/godot/tests/lighting.gd) 的采样和截图方法，实例化正式的 `scenes/main.tscn`，关闭场景自动处理和输入回调，手动推进。脚本模式只使用虚拟指针和动作，未操作桌面鼠标。保留原始冷加载 1800 s、总计 2400 s 超时与全部断言。
+3. [生态测试](../../crates/server/src/voxel/ecology.rs) 用种子 12345 实算 `target/ecology-sites.json`。图形流程只选 Forest 和 Desert。单人沙盒由 [本地权威服](../../crates/local-server/src/lib.rs) 回环 QUIC 绑定 `127.0.0.1:0`，系统分配端口，证书随启动结果在内存传递。脚本在创建场景前将存档、身份、证书和设置路径改到 `target/distant-world-<微秒值>/`。新档由 `VoxelWorld::open_or_create` 用种子 12345 创建，重连读取本轮停服保存的同一世界。
+4. [服务端](../../crates/server/src/voxel/distant.rs) 取真实已知列，对未知列调用 `terrain::preview`，按完整体素列[逐级归约](../../crates/server/src/voxel/distant_source.rs)。未知预览不计探索。近区 7×7 列，每列 8 段，空段也计上传；精细保护圈要求中心 9×9 列由完整近区或 1 m 远景覆盖。粗级父块可在子块到齐前维持覆盖，父子不得重叠。
 5. 森林从发出传送开始计时。首次覆盖要求近区、保护圈和所有根区实际有覆盖，按四个齐全子块向上合并。完全就绪还要目标全部收到并上传、版本匹配、无排队、计算中或待取结果，检查回退已释放。判定约每 100 ms 轮询。覆盖率为已覆盖列数 /（根区数 × 1024）。其他检查点只等待近区和保护圈，不能从它们的等待时间推出完整远景耗时。
 
 ## 实测环境与相机
 
 扩展 dev 档（未优化，含调试信息）构建 2 分 06 秒，构建输出与项目内 DLL 的 SHA-256 均为 `37F9D353243CCE2C7BB77BC1A9BF536E063B73B22C55538E188CEF89BB4FD5AF`。客户端远景测试 4/4、服务端生态筛选项 1/1 通过，无头 coverage、handoff 均 PASS。导入警告为本工作树未安装可选的 `res://addons/godot_mcp/plugin.cfg`。实测进程启动日志为 Godot `4.7.2.stable.mono.official.ed1daf0bf`、Vulkan 1.4.349、Forward+、设备 0 RX 7900 XTX。首会话采样的服务端地址为 `127.0.0.1:49641`（`udp.txt`），复跑及重开时动态分配。
 
-- 窗口 1280×800，FOV 滑块 72°，MSAA 4×，ACES，曝光 1，SDFGI 选项开启。沿用 [main.gd](../../godot/src/main.gd) 的传送策略，目的地近区不齐时可暂时停用 GI，齐后恢复。报告没有逐帧记录 GI 状态。脚本设置并检查 `Engine.max_fps=120`，无快速模式、60 帧诊断、强制关闭垂直同步或音频驱动覆盖。
+- 窗口 1280×800，FOV 滑块 72°，MSAA 4×，ACES，曝光 1，SDFGI 选项开启。沿用 [main.gd](https://github.com/Itsusinn/exa/blob/272f2f876c93a743db2b90626e43be11a85e5a2f/godot/src/main.gd) 的传送策略，目的地近区不齐时可暂时停用 GI，齐后恢复。报告没有逐帧记录 GI 状态。脚本设置并检查 `Engine.max_fps=120`，无快速模式、60 帧诊断、强制关闭垂直同步或音频驱动覆盖。
 - 新建沙盒后发送 `/fly on`。森林 A 为 `/tp -191.5 53 0.5`，荒漠 B 为 `/tp 192.5 88 16.5`。隐藏 HUD，常规机位为脚位加 (0, 1.58, 0)，看向 (0.35, -0.28, -1) 方向。依次保留大气和关闭雾，每组先关后开远景显示，期间不更改权威范围。森林另在脚位上方 110 m 看向 (0.35, -0.035, -1)，无雾对照后扫描几何。
 - 森林拍摄后回到玩家视角，yaw 0、pitch −0.55 rad，虚拟按住 left + sprint 飞行 60 帧，每帧截图，释放后等待保护圈恢复。之后到 B，再以每次发令前等待 0.6 s、逐次确认位置的方式折返 A → B → A，最后保存、断开并重开。
 
@@ -69,7 +69,7 @@ exit $code
 - **近区耗时的精度**。按脚本启动时钟，14.371 s 仍在启动单人世界，24.379 s 的首个森林样本已齐 392 段和保护圈，列覆盖仅 0.2520%。进度约每 10 s 记录一次，脚本未单独计量森林近区首次就绪、跨界恢复、折返恢复或重连耗时。森林完整覆盖与就绪使用前述传送计时，两次判定相隔 122 ms。荒漠复用了同一会话缓存。
 - **2048 m 范围**。森林的 9×9 个不同 512 m 根区覆盖 X 为 [−2560, 2048)、Z 为 [−2048, 2560)，包含脚位沿两轴各向外 2048 m。全部机位远裁面 2048 m。无雾航拍 (−191.5, 163, 0.5) 检查 407 个可见非空网格、1,248,162 个三角形顶点引用，视锥内且三维距离不超过 2048 m 的有 130,661 个。水平超过 1536 m 的有 13,120 个，分布于 16 块，超过 1900 m 的有 3,592 个。水平最远 2045.639 m，空间最远 2047.844 m。计数含重复顶点，未做遮挡测试。森林就绪时 241 个驻留网格按预算降级，完整覆盖不保证远端方块精度。
 - **移动与失效**。飞行从 X = −191.5 到 −241.060，Y = 53、Z = 0.5；越过 −192、−208、−224、−240。60 帧中近区已上传最少 241 段，列覆盖最低 99.9518%，保护圈曾不齐。重开后脚位约 (−191.500, 43.002, 0.500)，未沿用飞行高度。Rust 网格任务丢弃计数含取消或失效回复，Godot 的 `stale_results` 在表中各点均为 0。断开和最终退出通过近区、远景、临时回退、后台槽位清理断言。
-- **回退**。本次临时近区回退峰值和各检查点未替换即到期数均为 0。脚本检查上限 96 段、300,000 顶点，[显示层](../../godot/src/distant_view.gd) 设置 3000 ms 期限。本次没有实测回退池占用、满载或超时替换，不能据此保证运动时无空洞。
+- **回退**。本次临时近区回退峰值和各检查点未替换即到期数均为 0。脚本检查上限 96 段、300,000 顶点，[显示层](https://github.com/Itsusinn/exa/blob/272f2f876c93a743db2b90626e43be11a85e5a2f/godot/src/distant_view.gd) 设置 3000 ms 期限。本次没有实测回退池占用、满载或超时替换，不能据此保证运动时无空洞。
 
 ## 图像与资源
 

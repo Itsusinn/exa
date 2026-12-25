@@ -42,7 +42,7 @@ fn wait(session: &mut Session, done: impl Fn(&Session) -> bool) {
 #[test]
 fn local_world_connects_plays_saves_unlocks_and_reopens() {
     let path = test_path("lifecycle");
-    let mut session = Session::default();
+    let mut session = Session::with_launcher(exa_local_server::start);
     session.identity_path = path.with_extension("client.uuid");
     session.start_singleplayer(path.clone());
     wait(&mut session, |s| s.model.ready);
@@ -78,7 +78,7 @@ fn local_world_connects_plays_saves_unlocks_and_reopens() {
     wait(&mut session, |s| s.model.inventory.selected == 8);
     let inventory = session.model.inventory.slots.clone();
     let position = session.model.body.position;
-    let mut other = Session::default();
+    let mut other = Session::with_launcher(exa_local_server::start);
     other.identity_path = path.with_extension("other.uuid");
     other.start_singleplayer(path.clone());
     wait(&mut other, |s| !s.local_running());
@@ -95,7 +95,7 @@ fn local_world_connects_plays_saves_unlocks_and_reopens() {
     assert!(!session.connected());
     exa_server::voxel::VoxelWorld::load(&path).unwrap();
     // A new client session reads the same local UUID even after changing name.
-    session = Session::default();
+    session = Session::with_launcher(exa_local_server::start);
     session.identity_path = path.with_extension("client.uuid");
     session.name = "Renamed".into();
     session.start_singleplayer(path);
@@ -113,7 +113,7 @@ fn local_world_connects_plays_saves_unlocks_and_reopens() {
 #[test]
 fn survival_clock_syncs_over_loopback_and_saved_mode_wins_on_reopen() {
     let path = test_path("survival");
-    let mut session = Session::default();
+    let mut session = Session::with_launcher(exa_local_server::start);
     session.identity_path = path.with_extension("client.uuid");
     session.start_singleplayer_mode(path.clone(), GameMode::Survival);
     wait(&mut session, |s| s.model.ready);
@@ -175,7 +175,7 @@ fn survival_clock_syncs_over_loopback_and_saved_mode_wins_on_reopen() {
 fn corrupt_save_is_reported_and_preserved() {
     let path = test_path("corrupt");
     std::fs::write(&path, b"invalid world").unwrap();
-    let mut session = Session::default();
+    let mut session = Session::with_launcher(exa_local_server::start);
     session.identity_path = path.with_extension("client.uuid");
     session.start_singleplayer(path.clone());
     wait(&mut session, |s| !s.local_running());
@@ -192,7 +192,7 @@ fn save_failure_is_reported_without_replacing_previous_map() {
         .save(&path)
         .unwrap();
     let original = std::fs::read(&path).unwrap();
-    let mut session = Session::default();
+    let mut session = Session::with_launcher(exa_local_server::start);
     session.identity_path = path.with_extension("client.uuid");
     session.start_singleplayer(path.clone());
     wait(&mut session, |s| s.model.ready);
@@ -209,7 +209,7 @@ fn save_failure_is_reported_without_replacing_previous_map() {
 #[test]
 fn cancel_during_start_does_not_connect_a_stale_session() {
     let path = test_path("cancel");
-    let mut session = Session::default();
+    let mut session = Session::with_launcher(exa_local_server::start);
     session.identity_path = path.with_extension("client.uuid");
     session.start_singleplayer(path.clone());
     session.disconnect();

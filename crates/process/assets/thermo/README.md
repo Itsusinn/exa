@@ -51,12 +51,14 @@ oracle fixture checks PR volume, residual enthalpy and fugacity against the unch
 reference kernel; it does not prove the entire flash solver correct.
 
 Regenerate the 250-state oracle fixture from the repository root with
-`cargo +nightly -Zscript scripts/thermo_oracle.rs` (JDK 21+ and the reference checkout
-required). It compiles the original Java kernel and deterministic math classes in
+`cargo +nightly -Zscript scripts/thermo_oracle.rs` with JDK 21+ and the reference source
+at the snapshot listed above. Newer kernels can require additional Java classes.
+Use an isolated copy of the reference snapshot for reproducible comparisons.
+The script compiles the original Java kernel and deterministic math classes in
 `target/thermo-oracle/`; it does not call or copy results from the Rust solver.
 The fixture and data are tracked; compiled Java classes are build outputs.
 
-The binary distillation design calculator (`process/src/distillation.rs`) uses
+The [binary distillation design calculator](../../src/distillation.rs) uses
 these same phase roots, fugacities and enthalpies at a fixed column pressure.
 It models 2–12 ideal trays, one feed, a saturated-liquid total condenser and an
 equilibrium reboiler. A damped Newton solve closes component and enthalpy balances;

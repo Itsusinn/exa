@@ -6,7 +6,7 @@
 
 Linux 构建需要 pkg-config 和 ALSA 开发文件。窗口走 X11（Wayland 桌面需 XWayland），渲染使用 Vulkan。启动时通过 fontconfig 的 `fc-match` 选择简体中文字体并检查字形。文本复制粘贴仅限进程内。用 `just dev` 测试独立服联机，或按[本地启动命令](../../AGENTS.md#本地启动命令)分别启动客户端和服务端。
 
-在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 Windows 的 `exa.exe` 或 Linux 的 `exa`。不要将验收构建用于发包。在 Windows 上用 `just native-package debug` 或 `just native-package release` 串行生成[独立包](../docs/r10/windows.md)。[打包脚本](../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内共九项，含按两次构建记录生成的依赖许可清单，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../docs/r10/native-package.md)。
+在仓库根目录用 stable 工具链构建。默认特性只提供不依赖窗口和 GPU 的调度、光标及关停逻辑。普通桌面包指定 `desktop`，生成 Windows 的 `exa.exe` 或 Linux 的 `exa`。[桌面入口](src/main.rs)将[单人服启动函数](../local-server/src/lib.rs)传给控制器。单人模式使用当次证书连接回环 QUIC，退出时等待存档写完。远程联机与离线漫游均不启动单人服。不要将验收构建用于发包。在 Windows 上用 `just native-package debug` 或 `just native-package release` 串行生成[独立包](../../docs/r10/windows.md)。[打包脚本](../../scripts/native.rs)用 stable Cargo 锁定构建普通桌面和独立服，核对程序与档位，输出到本树 `target/native-package/<档位>-<时间戳>/`。ZIP 内共九项，含按两次构建记录生成的依赖许可清单，逐项读回比对。构建回执与 ZIP 校验和在包外。脚本不会启动游戏或上传产物。另见[独立包实窗验收](../../docs/r10/native-package.md)。
 
 ```text
 cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin exa
@@ -54,19 +54,19 @@ V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面�
 
 在背包或身体页点「行动记录」，可随时点「返回背包」。离线漫游的背包和记录仅供查看。单人和多人可输入消息，控制视角或查看背包、身体、制作时按 `/` 可直接输入指令。切出窗口会关闭记录并清除草稿。PgUp / PgDn 翻页，Enter 或「发送」提交。使用输入法选词后再按一次 Enter 发送。请在记录中查看服务器回显。生存角色死亡后可查看死因和遗物位置，选择创建下一代或返回首页。创建请求以服务器更新的角色世代为准。
 
-在设置页用 ← → 切换选项，PgUp / PgDn 翻页。界面缩放、菜单动效、全屏、视野和鼠标灵敏度即时生效。改动沿用原设置文件，保存失败保留当前值，排除原因后点“重试保存”。若文件已在别处改动，请重新启动读取新版，避免覆盖。画质和声音选项会保存并传给环境与混音接口。世界天空、日月、云层与地形照明使用[同帧天气投影](../docs/r10/native-weather.md)。关闭 V7 时回到静态早晨，并隐藏雨雪粒子和世界音量、静音选项。[画质设置回归](../docs/r10/native-quality.md#暂停页画质设置)涵盖新旧配置与重新启用天气。雨雪和溅水使用画质设置中的粒子密度，地表受潮取决于天气与上方遮蔽。低画质或自定义 FXAA 会在世界绘制之后、仪表文字与界面之前应用[抗锯齿](../native-renderer/README.md#世界画面抗锯齿)。中画质使用 2× MSAA，高和极高使用 4× MSAA。显卡不支持所需的双采样格式时，中画质按 4× 渲染，日志提示这一变化。自定义 TAA 会合并多帧世界画面，切换视野或大幅转向时丢弃旧画面。世界[方向光阴影](../native-renderer/README.md#世界方向光阴影)按设置覆盖 48、72、100 或 144 米，随日月移动。全局光照选项控制[近区体素间接光](../native-renderer/README.md#近区体素间接光)。可用 `--lighting direct` 关闭，`--lighting gi` 沿用画质设置。进入世界和远距离传送后等目的地近区上传完毕，随后逐帧过渡。
+在设置页用 ← → 切换选项，PgUp / PgDn 翻页。界面缩放、菜单动效、全屏、视野和鼠标灵敏度即时生效。改动沿用原设置文件，保存失败保留当前值，排除原因后点“重试保存”。若文件已在别处改动，请重新启动读取新版，避免覆盖。画质和声音选项会保存并传给环境与混音接口。世界天空、日月、云层与地形照明使用[同帧天气投影](../../docs/r10/native-weather.md)。关闭 V7 时回到静态早晨，并隐藏雨雪粒子和世界音量、静音选项。[画质设置回归](../../docs/r10/native-quality.md#暂停页画质设置)涵盖新旧配置与重新启用天气。雨雪和溅水使用画质设置中的粒子密度，地表受潮取决于天气与上方遮蔽。低画质或自定义 FXAA 会在世界绘制之后、仪表文字与界面之前应用[抗锯齿](../native-renderer/README.md#世界画面抗锯齿)。中画质使用 2× MSAA，高和极高使用 4× MSAA。显卡不支持所需的双采样格式时，中画质按 4× 渲染，日志提示这一变化。自定义 TAA 会合并多帧世界画面，切换视野或大幅转向时丢弃旧画面。世界[方向光阴影](../native-renderer/README.md#世界方向光阴影)按设置覆盖 48、72、100 或 144 米，随日月移动。全局光照选项控制[近区体素间接光](../native-renderer/README.md#近区体素间接光)。可用 `--lighting direct` 关闭，`--lighting gi` 沿用画质设置。进入世界和远距离传送后等目的地近区上传完毕，随后逐帧过渡。
 
 关闭窗口会等待会话和本地服关停。保存失败回到首页，标题栏和终端保留错误，重新关闭窗口可退出。自动截图在世界未能进入、超过 120 秒、回读或保存失败时以非零状态退出。截图文件的父目录须已存在，拒绝覆盖。离线要求 16 列 128 段，在线要求 49 列 392 段，均须近区待处理数为零。远景覆盖、网格待办及地面物品记录数输出到终端。世界截图采用虚拟焦点，在地形和天空上叠加 HUD。首页截图包含界面与背景，不含系统标题栏。
 
 ## 照片地表
 
-在线地形和水面采用[远景大气](../docs/r10/native-horizon.md#地形大气对照)。默认从 52 米开始，保留远山轮廓。设置 `EXA_V9=0` 或关闭上游 V7 后从 320 米开始，1950 米处完全混入天空。离线漫游不启用该远景效果。
+在线地形和水面采用[远景大气](../../docs/r10/native-horizon.md#地形大气对照)。默认从 52 米开始，保留远山轮廓。设置 `EXA_V9=0` 或关闭上游 V7 后从 320 米开始，1950 米处完全混入天空。离线漫游不启用该远景效果。
 
-游戏世界的[水面](../docs/r10/native-weather.md#水深与波纹)默认可见波纹、天光反射和透出的浅水河床。设 `EXA_WATER=0` 切换为不透明方块，兼容 `CDDA_WATER`。此开关与 V7 分开。
+游戏世界的[水面](../../docs/r10/native-weather.md#水深与波纹)默认可见波纹、天光反射和透出的浅水河床。设 `EXA_WATER=0` 切换为不透明方块，兼容 `CDDA_WATER`。此开关与 V7 分开。
 
-`replay_pair --native-horizon <新标识>` 使用独立桌面验收森林全覆盖、跨列飞行、荒漠与连续传送、重开落地。仅使用隔离启动器，按[远景实窗步骤](../docs/r10/native-horizon.md#远景实窗)构建并复核。
+`replay_pair --native-horizon <新标识>` 使用独立桌面验收森林全覆盖、跨列飞行、荒漠与连续传送、重开落地。仅使用隔离启动器，按[远景实窗步骤](../../docs/r10/native-horizon.md#远景实窗)构建并复核。
 
-离线漫游、单人和多人共用木板、石砖、草地和树皮照片。启动时在后台准备纹理，期间仍可操作，先用程序材质显示世界。首页的河谷独立绘制。设置 `EXA_V4=0` 后重启可关闭近景地表过渡并使用统一的植被淡出距离。`EXA_VEGETATION=0` 关闭树叶方块的明暗斑块和 [11 种近景实例](../docs/r10/native-vegetation.md)。两者都保留照片纹理。间接光和方向光阴影跟随画质设置。
+离线漫游、单人和多人共用木板、石砖、草地和树皮照片。启动时在后台准备纹理，期间仍可操作，先用程序材质显示世界。首页的河谷独立绘制。设置 `EXA_V4=0` 后重启可关闭近景地表过渡并使用统一的植被淡出距离。`EXA_VEGETATION=0` 关闭树叶方块的明暗斑块和 [11 种近景实例](../../docs/r10/native-vegetation.md)。两者都保留照片纹理。间接光和方向光阴影跟随画质设置。
 
 如果生成失败，终端会报告原因，游戏沿用程序材质，本次运行不重试。世界截图会报错退出，首页截图不受影响。上传或设备出错时走正常关停流程。拍摄世界时请让不透明地形进入视野，只有天空或水面的画面不会完成截图。
 
@@ -126,7 +126,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utilit
 
 确认第一条恰好一项通过、同身份重开后再次停服、双锁释放且源档复核通过。保持新编号，另获授权后再执行第二条[只读审计](../server/src/voxel/utility_graphics/audit.rs)，按本次 25 阶段时间线核对水量和能耗。复制记录 `copied.log`、编号 `verified.txt` 和 `started/timeline.jsonl` 都在新编号目录内。时间线含测试身份，留在隔离目录。普通测试仅使用合成数据检查时序、来源、收支和归档变化，不覆盖实际回环或实窗。
 
-也可从[原生建站实窗](../docs/r10/native-station.md)已停服且实录复核通过的档案继续。设 `EXA_STATION_RUN` 为该轮的十进制编号，`EXA_STATION_REPORT_SHA256` 为复核时留存的 `native-station.json` SHA256，`EXA_UTILITY_RUN` 仍使用不同的新编号。用下面这条命令替换上面的第一条，完成后用同一新编号运行第二条。程序按源编号定位本树 `target/r10-native-<32 位小写十六进制编号>/user`，先核对报告摘要、进程退出、两次停服、15 幅截图与 210 组替图的审核结果，再逐一核对档案散列和锁。只在副本内将身份文件和锁映射为 `1.uuid`、`1.uuid.lock`，不复制图形缓存。此步骤使用 CPU 布局与虚拟输入，投产画面见[独立实窗验证](../docs/r10/native-operation.md)。
+也可从[原生建站实窗](../../docs/r10/native-station.md)已停服且实录复核通过的档案继续。设 `EXA_STATION_RUN` 为该轮的十进制编号，`EXA_STATION_REPORT_SHA256` 为复核时留存的 `native-station.json` SHA256，`EXA_UTILITY_RUN` 仍使用不同的新编号。用下面这条命令替换上面的第一条，完成后用同一新编号运行第二条。程序按源编号定位本树 `target/r10-native-<32 位小写十六进制编号>/user`，先核对报告摘要、进程退出、两次停服、15 幅截图与 210 组替图的审核结果，再逐一核对档案散列和锁。只在副本内将身份文件和锁映射为 `1.uuid`、`1.uuid.lock`，不复制图形缓存。此步骤使用 CPU 布局与虚拟输入，投产画面见[独立实窗验证](../../docs/r10/native-operation.md)。
 
 ```text
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-check --bin exa ui::world::tests::station::operation::operate_window_checkpoint -- --ignored --exact --test-threads=1 --nocapture
@@ -142,7 +142,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 同源第五轮副本 `1797880765587` 通过 25 阶段、9 次设备请求和 3 次生存操作。断缆时库存 9 份，复接后增加至 11 份。停机共生产 38 份，领取 11 份，重开余 27 份。服务端审计确认取水 1750 L，两罐余 1731 L，燃料余 1148314891 mJ，拒绝三项内存篡改。源档 57 项校验和审计前后 13 件存档均未变。前四轮暴露了测试驱动对背包请求、输入阻挡、回执可见性及领取后库存的判定错误，保留失败记录。
 
-[投产实窗驱动](src/check/station/operation/window.rs)仅在 `window-check` 下编译，标记为 `exa-native-operation-v1`。启动器须在新目录中提供独立的 `user`、`stdout.log` 及 `origin.txt`。来源文件按两行记录正十进制建站编号和原报告的 SHA256，每行以 LF 结尾。驱动核实报告、原件与副本、身份和空锁后，用 1280×800、每点 1.25 像素的窗口运行同一逐帧路线。每幅截图将实际 RGBA 摘要绑定至呈现帧，25 项时间线写入隔离的 `out/timeline.jsonl`。仅从隔离启动器执行 `replay_pair --native-operation <id>`。第三轮实窗、20 幅图、380 组替图和服务端独立审计结果见[投产实测](../docs/r10/native-operation.md#实测记录)。
+[投产实窗驱动](src/check/station/operation/window.rs)仅在 `window-check` 下编译，标记为 `exa-native-operation-v1`。启动器须在新目录中提供独立的 `user`、`stdout.log` 及 `origin.txt`。来源文件按两行记录正十进制建站编号和原报告的 SHA256，每行以 LF 结尾。驱动核实报告、原件与副本、身份和空锁后，用 1280×800、每点 1.25 像素的窗口运行同一逐帧路线。每幅截图将实际 RGBA 摘要绑定至呈现帧，25 项时间线写入隔离的 `out/timeline.jsonl`。仅从隔离启动器执行 `replay_pair --native-operation <id>`。第三轮实窗、20 幅图、380 组替图和服务端独立审计结果见[投产实测](../../docs/r10/native-operation.md#实测记录)。
 
 ### 在已有站点检查设备
 
@@ -170,7 +170,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 - `ui/composition.rs` 在同一编码器内将遮罩与文字叠加到河谷或世界，再按需回读。上下文、字形图集和绘制器跨帧复用，取得表面后才布局。空帧仍处理图集增量。多遍布局完成后，`ui/bridge.rs` 只在提交和呈现调用成功后消费一次操作，先处理取消，再计入启动帧。最小化、遮挡跳帧和重绘请求不计入。
 - `Controls::sync_ui` 在焦点变化、事件分派前和每次 tick 后同步菜单与 HUD。HUD 要求关闭记录时立即更新控制器并重新取帧。`Status::layout` 用同一控制器构造当帧视图，菜单和世界共用一次 egui 布局流程。`ui/world/panels.rs` 先准备当前面板，再在 HUD 留出的区域逐遍绘制，结束时只取一次结果。容器请求后和每次 tick 后都用 `inventory::sync` 核对等待、打开和关闭状态。普通选格不重复调用 `set_ui`。`Overlay.request` 随帧移交，呈现成功后由 `Controls::dispatch_world` 用原来源、角色和作用域派发。按键释放仍经控制器处理。
 - [车辆与居民](src/ui/world/frontier.rs)通过 `Controls::tick_world` 在每次 tick 后调用一次 `Frontier::observe`，独占读取三路事件。隐藏、打开菜单或跳过绘制时仍继续接收。换座清除旧按钮和输入，失焦或离页调用 `reset`，同一角色的回执仍可查看。实窗复核可在布局前读 `Panel::Frontier`，绘制前定位「收起」「刷新首页」及「追踪 #」文字，呈现后核对 `Request::Frontier` 的原动作和 `feedback().page`，再与私人页的请求号及游标对照。原有生存实窗驱动只验收它指定的页面。
-- 虚拟窗口复核可沿用 `Controls::focus`、`Controls::route` 和内存平台。按键文本沿用菜单驱动的 `Input::key`，控制器按键经 `Controls::translated(event, consumed, synthetic, pointer)` 传入当时的消费状态和合成标记。背包、身体、容器和制作页的按键由控制器解释，指针只操作控件。应在 `Painter::paint` 前查看 `output.full.shapes` 和 `pixels_per_point`，对照 `game.frame()` 的来源、世代、座位等待、连接和作用域，以及 `game.capture()`、`ui.editing()`。CPU 测试用离线模型与只读连接标记检查输入和过期请求。[单人生存实窗验收](../docs/r10/native-world.md)已核对聊天回显、背包和重开。V 页实窗、死亡继任和双端同步仍待联验。
+- 虚拟窗口复核可沿用 `Controls::focus`、`Controls::route` 和内存平台。按键文本沿用菜单驱动的 `Input::key`，控制器按键经 `Controls::translated(event, consumed, synthetic, pointer)` 传入当时的消费状态和合成标记。背包、身体、容器和制作页的按键由控制器解释，指针只操作控件。应在 `Painter::paint` 前查看 `output.full.shapes` 和 `pixels_per_point`，对照 `game.frame()` 的来源、世代、座位等待、连接和作用域，以及 `game.capture()`、`ui.editing()`。CPU 测试用离线模型与只读连接标记检查输入和过期请求。[单人生存实窗验收](../../docs/r10/native-world.md)已核对聊天回显、背包和重开。V 页实窗、死亡继任和双端同步仍待联验。
 - `controls.rs` 同步处理光标票据。虚拟输入在控制器和后端入口分别阻断系统光标操作。截图与验收忽略真实键鼠，程序不注入系统输入。
 - `gpu.rs` 获取 Vulkan 表面纹理，用实时地形票据更新生产渲染器，再用插值眼位、即时朝向和视野编码。窗口尺寸取实际物理像素，超时或遮挡时跳过，表面失效时重建。设备故障报告错误并走正常关停。`present` 返回只记为呈现调用，不能推断物理扫描或 GPU 完成。仅截图时复制同帧表面纹理、限时等待提交和映射完成，移除行填充并转换为 sRGB RGBA8。
 - CPU 检查可用 `cargo +stable test --locked --jobs 2 -p exa-desktop --all-features`。这不会创建窗口或设备，不能代替图形、网络、输入和存档实测。
@@ -183,7 +183,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 ## 供隔离启动器使用
 
-单独构建 `--features window-check --bin exa`。由[专用启动器](../docs/r10/native-window.md)在新建的非输入桌面启动，禁止直接在活动桌面运行。普通 `desktop` 构建不包含验收驱动。启动器隔离用户目录和临时目录，传入以下变量。
+单独构建 `--features window-check --bin exa`。由[专用启动器](../../docs/r10/native-window.md)在新建的非输入桌面启动，禁止直接在活动桌面运行。普通 `desktop` 构建不包含验收驱动。启动器隔离用户目录和临时目录，传入以下变量。
 
 | 变量 | 约定 |
 | --- | --- |
@@ -191,7 +191,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 | `EXA_R10_WINDOW_CHECK` | 本工作树 `target` 内尚不存在的输出目录绝对路径，父目录已创建。拒绝复用。 |
 | `EXA_R10_ADAPTER` | 启动器指定的 Vulkan 硬件全名。记录实际设备和驱动，拒绝软件设备及名称不匹配。 |
 | `EXA_R10_NATIVE_MENU` | 菜单验收专用，值为 `1` 且游戏无参数。离线漫游必须省略此变量且只传 `--demo`。 |
-| `EXA_R10_NATIVE_QUALITY` | [离线画质切换](../docs/r10/native-quality.md#实窗切换画质)专用，值为 `1` 且游戏无参数，与其他模式互斥。 |
+| `EXA_R10_NATIVE_QUALITY` | [离线画质切换](../../docs/r10/native-quality.md#实窗切换画质)专用，值为 `1` 且游戏无参数，与其他模式互斥。 |
 | `EXA_R10_NATIVE_WORLD` | 单人生存验收专用，值为 `1` 且游戏无参数。与菜单验收变量及 `--demo` 互斥。 |
 | `EXA_R10_NATIVE_INDUSTRY` | 工业沙盒验收专用，值为 `1` 且游戏无参数。不得同时设置菜单、生存变量或传入 `--demo`。 |
 | `EXA_R10_NATIVE_UTILITY` | 生存供水供电验收专用，值为 `1` 且游戏无参数。与其余模式互斥，只接受本轮一次性存档副本。 |
@@ -206,7 +206,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 [建站驱动](src/check/station.rs)使用 `exa-native-station-v1`。配套启动约定为 `replay_pair --native-station <id>`，仅把本轮 `utility_start` 的规范正十进制 i64 编号转换为 32 位补零小写十六进制。启动器核全 `target/r6-f0-validation/run-<十进制>/survival` 的 8 件原料档后独占创建同级空文件 `started`，复制到 `target/r10-native-<id>/user`，只把 `1.uuid` 改名为 `client.uuid`。失败也须换号。子端只读比较原件与副本，再创建 `out`。停服后核两把空锁和 v29 清单实际引用的四个区域，重开连接时背包修订归零。
 
-窗口为 1280×800、每点 1.25 像素，子端限 210 秒，启动器 Job 限 240 秒。`out/events.jsonl` 上限 128 MiB，每行含换行最多 32768 字节，最多 2048 批输入，`result.json` 上限 8192 字节。对照[路线](src/check/station/route.rs)审核 15 张 PNG 和各自 RGBA 摘要。`tank-line.png` 从表盘背面观察，可能看不到文字，其余总览需有实际文字绘制。候选行和绘制数不能证明文字无遮挡。第三轮单人实窗及实录复验通过，15 张原图、210 组替图和视角限制见[建站实测](../docs/r10/native-station.md#实测记录)。
+窗口为 1280×800、每点 1.25 像素，子端限 210 秒，启动器 Job 限 240 秒。`out/events.jsonl` 上限 128 MiB，每行含换行最多 32768 字节，最多 2048 批输入，`result.json` 上限 8192 字节。对照[路线](src/check/station/route.rs)审核 15 张 PNG 和各自 RGBA 摘要。`tank-line.png` 从表盘背面观察，可能看不到文字，其余总览需有实际文字绘制。候选行和绘制数不能证明文字无遮挡。第三轮单人实窗及实录复验通过，15 张原图、210 组替图和视角限制见[建站实测](../../docs/r10/native-station.md#实测记录)。
 
 ### 生存供水供电
 
@@ -246,7 +246,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 ### 单人生存、聊天和重开
 
-客户端验收标记为 `exa-native-world-v1`。仅供配套的 `replay_pair --native-world <新标识>` 在非输入桌面启动固定的 `target/debug/exa.exe`。启动器核验、实窗图像和复跑命令见[单人生存实窗验收](../docs/r10/native-world.md)。沿用菜单验收的全新运行目录和设备约定，子进程只增加单人生存模式变量，省略菜单模式变量。不要在日常用户目录直接启动验收版。
+客户端验收标记为 `exa-native-world-v1`。仅供配套的 `replay_pair --native-world <新标识>` 在非输入桌面启动固定的 `target/debug/exa.exe`。启动器核验、实窗图像和复跑命令见[单人生存实窗验收](../../docs/r10/native-world.md)。沿用菜单验收的全新运行目录和设备约定，子进程只增加单人生存模式变量，省略菜单模式变量。不要在日常用户目录直接启动验收版。
 
 启动器将 HOME、USERPROFILE、APPDATA、LOCALAPPDATA、TEMP、TMP 都指向空白 `user/`。分别将 `EXA_SAVE_PATH`、`EXA_IDENTITY_PATH`、`EXA_CERT_PATH`、`EXA_SETTINGS_PATH`、`EXA_COLUMN_DESIGN_PATH` 设为其中的 `world3d.bin`、`client.uuid`、`cert.der`、`settings.cfg`、`column-design.json`。生存模式直接使用覆盖路径。驱动预先核对目录、重解析点和启动环境，在控制器进入世界前绑定身份。只准菜单启动本机生存模式，默认种子 12345。生产单人服绑定 `127.0.0.1:0`，客户端使用系统分配的临时端口，按本次内存证书校验 TLS，不写证书文件。
 
@@ -317,7 +317,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 [准备测试](../server/src/voxel/personal/tests/workshop.rs)在 `target/m9f-world-<编号>` 新建生存存档，预置 18 名居民、17 份有效委托、部件和后轴耐久 85 的旧车，重开确认无遗留请求。[桌面路线](src/ui/world/tests/station/workshop.rs)在同一测试进程中使用两个独立控制器与身份，经本机 TLS QUIC 连接独立服务端。交易者以 3 份木板换 1 份绷带，查看 16+1 项委托并刷新。建造者没有这些委托，提交 19 次车辆请求。逐次核对本人等待和结果、背包及双方所见车辆。带油拆机应被拒绝，货箱第 9 格存二取一再取一。弃油提示先用 Enter 验证默认取消，重新打开再点确认。最后修复并拆回旧车。[停服审计](../server/src/voxel/personal/tests/workshop/audit.rs)独立读回两人库存、委托归属、车辆和燃料账。
 
-实测工坊编号 `1797887382353`，第 8 次请求被拒后车辆和背包均保持修订 7。停服仅存 2 号车，修订 13，装入与弃置各 60000000 mJ。自然驾驶编号 `1797886917495`，62 次采掘、两次移格、8 次制作和 6 次车辆回执，驾驶位置沿负 Z 方向移动 1.3925 米。两项均为 CPU 布局与独立服回环，未覆盖双客户端进程争用或 GPU 实窗。保持独立验证，运行结果不计入 [R7 历史轮次](../docs/r10/test-matrix.md)。
+实测工坊编号 `1797887382353`，第 8 次请求被拒后车辆和背包均保持修订 7。停服仅存 2 号车，修订 13，装入与弃置各 60000000 mJ。自然驾驶编号 `1797886917495`，62 次采掘、两次移格、8 次制作和 6 次车辆回执，驾驶位置沿负 Z 方向移动 1.3925 米。两项均为 CPU 布局与独立服回环，未覆盖双客户端进程争用或 GPU 实窗。保持独立验证，运行结果不计入 [R7 历史轮次](../../docs/r10/test-matrix.md)。
 
 ### 双进程货格与驾驶座争用
 
@@ -466,7 +466,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::person
 
 编号 `1797892727462` 中，第一代在聊天草稿未发送时死亡。死亡界面收起背包、快捷栏和聊天，重开保留死因、时地、体征和一个 5 格遗物包。连续确认两次只发一笔继任请求，第二代须重新点击捕获，旧追踪按钮失效。回程 54 次攻击输入中有 6 次命中，新撬棍耐久 54，原撬棍耐久 60。按 G 取回遗物后再按一次，背包及修订不变。停服读档确认角色生命值 100、两把撬棍身份不同，附近无遗物包。首轮错误地要求新撬棍耐久不变，保留失败日志，后续按命中扣耗核验。该次运行未核验 GPU 画面、音效或多人争用。
 
-M12a 从急救存档重开后，用[同帧检查](src/ui/world/tests/station/life.rs)跟踪受伤直至遗物取回。仅在测试进程内静音世界声，保留界面声。编号 `1797911274318` 中，生命值从 97 降至 93，受伤帧两侧各有一条完整红边、5 个粒子，48 kHz 双声道虚拟队列从静音变为峰值 0.06672。第一次死亡及重开死亡首帧均无手持物、动作、粒子和界面声。第二代首帧无旧提示音，主动点击后显示新撬棍，地面投影中的遗物包从一个变为零。停服审计确认新旧撬棍耐久 51、60，审计前后 18 项一致。证据在 `target/m12a-succession-1797911119746` 的 `04-*` 和 `05-audit/`。首轮采样脚本未匹配 Cargo 新的测试路径，中途才补采，保留记录。复验按本树测试 PID 核对三次连接并确认退出后无残留，采样不覆盖间隙。此项只核 CPU 场景、界面图元和内存混音，未验音频设备或双端。遗物包按权威位置的 16 米范围同步，继任者出生时可能还看不见，回程进入范围后才要求同一遗物包出现。另见 [M12b 死亡与继任实窗](../docs/r10/native-life.md)的两次登录、八张截图和独立审核。另有 [M12e 双客户端救援](../docs/r10/native-rescue.md)，可在独立生存服验证帮手部分拾取、满包拒绝和原角色重连后的继任。
+M12a 从急救存档重开后，用[同帧检查](src/ui/world/tests/station/life.rs)跟踪受伤直至遗物取回。仅在测试进程内静音世界声，保留界面声。编号 `1797911274318` 中，生命值从 97 降至 93，受伤帧两侧各有一条完整红边、5 个粒子，48 kHz 双声道虚拟队列从静音变为峰值 0.06672。第一次死亡及重开死亡首帧均无手持物、动作、粒子和界面声。第二代首帧无旧提示音，主动点击后显示新撬棍，地面投影中的遗物包从一个变为零。停服审计确认新旧撬棍耐久 51、60，审计前后 18 项一致。证据在 `target/m12a-succession-1797911119746` 的 `04-*` 和 `05-audit/`。首轮采样脚本未匹配 Cargo 新的测试路径，中途才补采，保留记录。复验按本树测试 PID 核对三次连接并确认退出后无残留，采样不覆盖间隙。此项只核 CPU 场景、界面图元和内存混音，未验音频设备或双端。遗物包按权威位置的 16 米范围同步，继任者出生时可能还看不见，回程进入范围后才要求同一遗物包出现。另见 [M12b 死亡与继任实窗](../../docs/r10/native-life.md)的两次登录、八张截图和独立审核。另有 [M12e 双客户端救援](../../docs/r10/native-rescue.md)，可在独立生存服验证帮手部分拾取、满包拒绝和原角色重连后的继任。
 
 ### 新档采集、制作和收纳
 

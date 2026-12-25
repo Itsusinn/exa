@@ -26,7 +26,8 @@ pub(crate) fn session<T>(
     restart: bool,
     run: impl FnOnce(&[Startup; 2]) -> T,
 ) -> T {
-    let mut server = LocalServer::start(dir.join("world.bin")).unwrap();
+    let mut server =
+        exa_local_server::start(dir.join("world.bin"), exa_protocol::GameMode::Sandbox).unwrap();
     let LocalEvent::Ready(address, bytes) = event(&mut server) else {
         panic!("Local startup failed")
     };

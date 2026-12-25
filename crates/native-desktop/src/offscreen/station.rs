@@ -371,7 +371,8 @@ fn station_panels() -> Result<()> {
     s.renderer.set_indirect(true)?;
     s.renderer.set_msaa(4, SIZE)?;
     s.renderer.set_water_surface(Some(&s.depth), 0.)?;
-    let (mut game, _) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(identity.clone()));
     let _ = game.start(&start, settings::Mode::Survival)?;
     let result = load(&mut s, &mut game).and_then(|f| inspect(&mut s, &f));

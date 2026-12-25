@@ -34,9 +34,9 @@ if ($LASTEXITCODE) { throw 'Window capture or cross-page review failed' }
 ## 判读
 
 - 先看 `native-menu.json` 的 `passed`、窗口 PID、两份退出码和超时标记，再核对 `audit` 与 `sha256`。仅有客户端 `out/result.json` 成功不足以通过。启动器要求窗口归属同一 PID 和 Job，等待 Job 清空。原[漫游验收](native-window.md)仍使用 `--native-window`、`--demo` 和独立的 `native-window.json`。
-- [事件审核](../../render-wgpu/examples/replay_pair/desktop/menu/route.rs)逐行检查 `out/events.jsonl`。系统尺寸与焦点单列。每个 `virtual` 在 `after_present` 对应的呈现后投递，下一帧消费。入口 `page/focus/scale_percent` 衔接上帧派发后的 `after_*`。一次合成预编辑、一次提交并附带重复字符回显，实际布局须从预编辑变成完整测试名且不重复。设置只允许一次保存，从自动改为 100%。缩放请求后须见实际尺寸变化和系统事件。最后一对按下、释放触发 `RequestExit`。每帧要求自由光标、零世界绘制、未连接、未开服。
+- [事件审核](../../crates/render-wgpu/examples/replay_pair/desktop/menu/route.rs)逐行检查 `out/events.jsonl`。系统尺寸与焦点单列。每个 `virtual` 在 `after_present` 对应的呈现后投递，下一帧消费。入口 `page/focus/scale_percent` 衔接上帧派发后的 `after_*`。一次合成预编辑、一次提交并附带重复字符回显，实际布局须从预编辑变成完整测试名且不重复。设置只允许一次保存，从自动改为 100%。缩放请求后须见实际尺寸变化和系统事件。最后一对按下、释放触发 `RequestExit`。每帧要求自由光标、零世界绘制、未连接、未开服。
 - 逐字节检查 `user/settings.cfg` 的首次保存格式与默认值。隔离用户目录只另允许 AMD 驱动在 `.cache/AMD/DxcCache` 和 `.cache/AMD/VkCache` 下的十六进制与点号命名的 `.parc` 缓存，拒绝重解析点、身份、证书、世界、设计和其他文件。
-- [像素审核](../../render-wgpu/examples/replay_pair/desktop/menu/images.rs)检查不透明 sRGB RGBA8、尺寸、罐壁明暗和带文字的控件色带。首页需四行按钮，单人页需三行按钮与两段说明，多人页需三个有内容的输入框及连接、返回，设置页需至少七行选项与右侧读数。首页两帧景观时间相隔至少一秒，河面、草木区域各须超过 100 个像素有 RGB 通道差大于 3，塔身对照区应无此变化。判据针对当前主题、布局与测试环境，不能代替中文可读性检查。
+- [像素审核](../../crates/render-wgpu/examples/replay_pair/desktop/menu/images.rs)检查不透明 sRGB RGBA8、尺寸、罐壁明暗和带文字的控件色带。首页需四行按钮，单人页需三行按钮与两段说明，多人页需三个有内容的输入框及连接、返回，设置页需至少七行选项与右侧读数。首页两帧景观时间相隔至少一秒，河面、草木区域各须超过 100 个像素有 RGB 通道差大于 3，塔身对照区应无此变化。判据针对当前主题、布局与测试环境，不能代替中文可读性检查。
 
 ## 2026-12-21 实测
 
@@ -59,15 +59,15 @@ if ($LASTEXITCODE) { throw 'Window capture or cross-page review failed' }
 
 ## 菜单文字裁剪回归
 
-[菜单布局](../../native-ui/src/menu/layout.rs)给贴边标题和说明留出取整余量。单人页的可用高度低于 160 逻辑点时，标题字号从 30 调至 24，取消标题后的 6 点附加间距，以便同时显示换行说明和首个焦点按钮。[实窗驱动](../../native-desktop/src/check/menu/route.rs)在单人、多人和设置页等待读回及读回当帧都要求对应标题的原始浮点字框完整。
+[菜单布局](../../crates/native-ui/src/menu/layout.rs)给贴边标题和说明留出取整余量。单人页的可用高度低于 160 逻辑点时，标题字号从 30 调至 24，取消标题后的 6 点附加间距，以便同时显示换行说明和首个焦点按钮。[实窗驱动](../../crates/native-desktop/src/check/menu/route.rs)在单人、多人和设置页等待读回及读回当帧都要求对应标题的原始浮点字框完整。
 
-在本树设置可用的系统字体目录后，运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib menu:: -- --test-threads=1`。[标题测试](../../native-ui/src/menu/tests.rs)在五种尺寸和 DPI 组合、四档界面缩放、三个子页下同时核对标题和首行竖向范围，分别使用系统字体及无字体布局。640×400、2 倍 DPI 另核自定义和默认存档说明、标题间距及沙盒按钮点击。无字体分支只验布局。
+在本树设置可用的系统字体目录后，运行 `cargo +stable test --offline --locked --jobs 2 -p exa-native-ui --lib menu:: -- --test-threads=1`。[标题测试](../../crates/native-ui/src/menu/tests.rs)在五种尺寸和 DPI 组合、四档界面缩放、三个子页下同时核对标题和首行竖向范围，分别使用系统字体及无字体布局。640×400、2 倍 DPI 另核自定义和默认存档说明、标题间距及沙盒按钮点击。无字体分支只验布局。
 
 Linux 证据位于 `target/linux-r10`。修前 `menu-title-LCUiqroQ` 的设置标题在 1.25 倍时上缘越界 0.012497 逻辑点，`menu-title-924hPF1f` 的小窗单人标题因滚动越界 8 点，`menu-title-gt4soDpG` 的存档说明左缘越界 0.1 点。修后 `menu-title-cCHJqd3l` 菜单 12 项及全特性 UI 106 项通过，后者忽略 9 项。临时记录 `menu-probe-Rh4aWZzk` 和 `menu-probe-RQtC0dyY` 的 464 个控件矩形中，仅小窗单人页自动和 125% 两档各三个按钮位置改变。Windows GNU 交叉检查见 `menu-check-KM6Za5Cx`，仍需按上文重跑 Windows 实窗。
 
 ## 独立服证书失败和菜单重试
 
-[菜单](../../native-ui/src/menu.rs)和窗口标题将已知的文件读取、DER 解析和握手证书校验错误转换为中文提示。会话仍保留原诊断，未改变 TLS 校验、信任来源或协议。匹配依赖当前错误文本，其他错误保留原提示。证书路径在多人设置中仍可编辑。
+[菜单](../../crates/native-ui/src/menu.rs)和窗口标题将已知的文件读取、DER 解析和握手证书校验错误转换为中文提示。会话仍保留原诊断，未改变 TLS 校验、信任来源或协议。匹配依赖当前错误文本，其他错误保留原提示。证书路径在多人设置中仍可编辑。
 
 用 [Vulkan 离屏配置](native-station.md#linux-仪表离屏复核)和本树空目录 `EXA_MENU_GPU_DIR`。先用 `cargo +stable build --offline --locked --jobs 2 -p exa-server --bin exa-server` 构建独立服。串行开启两次，设 `EXA_GAME_MODE=sandbox`、`EXA_SHUTDOWN_ON_STDIN_CLOSE=1`，各用新回环端口 `EXA_BIND`、独立子目录和其中的 `EXA_SAVE_PATH`，两次 `EXA_CERT_PATH` 分别指向测试根下的 `other.der`、`current.der`。首服就绪后关闭标准输入并确认保存退出。第二次就绪后将 `EXA_MENU_ADDRESS` 设为该服回环地址与端口，运行下列命令。结束后同样关闭标准输入，核对保存、正常退出及两份日志。
 
@@ -75,7 +75,7 @@ Linux 证据位于 `target/linux-r10`。修前 `menu-title-LCUiqroQ` 的设置�
 cargo +stable test --offline --locked --jobs 2 -p exa-desktop --lib --features offscreen offscreen::menu::certificate_retry -- --ignored --exact --test-threads=1 --nocapture
 ```
 
-[测试](../../native-desktop/src/offscreen/menu.rs)按 egui 实际文字中心虚拟按下、松开，逐次打开多人页并连接。使用同一控制器、同一身份与同一信任文件路径，检查失败后无已发布世界、待执行输入或会话来源。先缺文件，再放入无效 DER，随后使用另一台服的证书，最后换成本轮证书。仅允许一次成功登录。成功后用三次失败时的作用域分别提交过期请求，全部须拒绝。断线后回首页点击退出，验证身份锁释放和客户端没有新建本地世界。
+[测试](../../crates/native-desktop/src/offscreen/menu.rs)按 egui 实际文字中心虚拟按下、松开，逐次打开多人页并连接。使用同一控制器、同一身份与同一信任文件路径，检查失败后无已发布世界、待执行输入或会话来源。先缺文件，再放入无效 DER，随后使用另一台服的证书，最后换成本轮证书。仅允许一次成功登录。成功后用三次失败时的作用域分别提交过期请求，全部须拒绝。断线后回首页点击退出，验证身份锁释放和客户端没有新建本地世界。
 
 在 `target/linux-r10/vulkan-1798139600045534310` 复现缺证书诊断包含本机路径、占七行、退出按钮不可见。修后 `vulkan-1798139742456533961` 九幅 1280×800 离屏回读，三种中文警告区域分别有 1125、915、1104 个橙色像素，首页四个按钮文字完整。独立服仅一次预期的 BadSignature 握手拒绝，一次登录、一次断开并保存。另有 `menu-check-1798139735638055748` 在三组尺寸与 DPI、四档缩放下检查提示和多人按钮字框及重试点击。首版 `menu-check-1798139669687005253` 误把按钮按像素对齐后的外边界当作文字裁剪范围，已改核两个文字原始字框与实际点击结果。
 

@@ -6,6 +6,8 @@ members = [
     "crates/protocol",
     "crates/server",
     "crates/client",
+    "crates/catalog",
+    "crates/local-server",
     "crates/native-client",
     "crates/native-ui",
     "crates/native-renderer",

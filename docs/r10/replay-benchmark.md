@@ -6,7 +6,7 @@
 
 沿用 [C2b](wgpu-window.md) 的 Windows 和 [Godot 工程准备](godot-replay.md)，设置 GODOT_BIN 为可信 Godot 4.7.2 Mono 主程序绝对路径。只用本树已导入工程和匹配扩展。在根目录开新的 PowerShell 7，独占 Cargo 与 GPU，串行执行。**图形进程全部由 replay_pair 在独立非输入桌面启动。** 不要直接运行宿主或切换桌面。隔离失败立即停止。每个宿主有独立 Job、桌面、日志、user、EXA 证书、存档、身份和设置路径，使用虚拟回放。240 秒超时和 Godot 原有帧循环限时不变。
 
-固定 [B2 包](../../render-scene/README.md) 的 geometry.bin SHA-256 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。同路线重建时，两端同时更换路径和独立约定的完整指纹。启动器与 wgpu 各用 Package::open_expected，Godot 在线程中校验同一指纹与几何字节并解码。
+固定 [B2 包](../../crates/render-scene/README.md) 的 geometry.bin SHA-256 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。同路线重建时，两端同时更换路径和独立约定的完整指纹。启动器与 wgpu 各用 Package::open_expected，Godot 在线程中校验同一指纹与几何字节并解码。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -42,7 +42,7 @@ $d = (New-Item -ItemType Directory "target/r10-d1b-$([guid]::NewGuid())").FullNa
 
 按 run.json 的 order 找各 mode 目录。要求进程成功，run.json、launch.json、out/result.json 均 passed，三者都有 `benchmark = r10-d1b-v1`。如指定采样，还必须有同标记的 resources.json v2、available 和总报告 sampling_available。用指纹、几何摘要、环境指定的完整设备名、mode、独立桌面与 PID 串联。launch.host 区分宿主，result.pid 等于 launch.window_pid，Godot 的控制台 pid 另列。采样再核同一进程创建时间。以可信本地报告为限。
 
-[启动核验](../../render-wgpu/examples/replay_pair/bench.rs) 在每个子进程退出后按清单逐行核对，沿用 C 的日志、设备、图形、窗口、时间轴及文件检查。只写 result.json 和 batches.jsonl 到 out，不生成 C 的 comparison.json。两端共享 1280×800、纵向 72°、裁面 0.05 到 2048 米、原始比例、无抗锯齿、无帧率上限及 VSync。沿用公共材质、原有变换与剔除，Godot 为 Forward+，wgpu 必须 Immediate。保持同一个设备、窗口、渲染器及加载好的包。每遍从空场景按原序重建，包括零上传批、空网格、画廊、编辑和重连。
+[启动核验](../../crates/render-wgpu/examples/replay_pair/bench.rs) 在每个子进程退出后按清单逐行核对，沿用 C 的日志、设备、图形、窗口、时间轴及文件检查。只写 result.json 和 batches.jsonl 到 out，不生成 C 的 comparison.json。两端共享 1280×800、纵向 72°、裁面 0.05 到 2048 米、原始比例、无抗锯齿、无帧率上限及 VSync。沿用公共材质、原有变换与剔除，Godot 为 Forward+，wgpu 必须 Immediate。保持同一个设备、窗口、渲染器及加载好的包。每遍从空场景按原序重建，包括零上传批、空网格、画廊、编辑和重连。
 
 - result.batches 是全进程工作批数。passes 数组每遍含 pass（1 起）、steps、batches、uploads、empty、upload_triangles、gallery_instances、released、有序 close 和清空后的 remaining_ids、remaining_objects。零残留指宿主场景引用，不断言驱动已释放所有内存。每遍 begin 至 end 覆盖回放，end 至 closed 为关闭，closed 至 reset 单列重置。Godot 在此段多等一次空画面的 frame_post_draw，blank_draw_frame 单列，至下一遍 begin 还包含计数器初始化。wgpu 不插空白帧或遍间排空。上一遍的 GPU 回调可以落入下一遍。
 - batches.jsonl 按 `(pass, session, tick, batch)` 与 B2 对应，tick、batch 从零起。eye、yaw、pitch 取发布输入，按 f32 比较。upload、visible、release 是保序的实际回执、逻辑选择与移除。empty 计当批空上传，upload_triangles 计单份，visible_triangles、visible_objects、gallery_instances 含实例。Godot 从交接对象和选择表计数，wgpu 从选中的驻留网格计数。基准跳过 Godot 节点全扫和 wgpu 全驻留与覆盖重算。逐节点状态、父子覆盖、像素及深度仍需 [C 审计](replay-comparison.md) 和 [探针](gpu-probes.md)。

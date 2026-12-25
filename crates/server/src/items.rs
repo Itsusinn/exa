@@ -1,40 +1,9 @@
-//! Embedded to keep the standalone server and exported game self-contained.
 use anyhow::{Context, Result};
-use exa_model::item::{ItemDefinition, ItemInstance, ItemRegistry};
-use std::sync::LazyLock;
+pub use exa_catalog::registry;
+use exa_model::item::ItemInstance;
+#[cfg(test)]
+use exa_model::item::{ItemDefinition, ItemRegistry};
 use uuid::Uuid;
-
-fn load() -> Result<ItemRegistry> {
-    let mut definitions = Vec::new();
-    for (file, data) in [
-        ("blocks.json", include_str!("../assets/items/blocks.json")),
-        (
-            "equipment.json",
-            include_str!("../assets/items/equipment.json"),
-        ),
-        (
-            "supplies.json",
-            include_str!("../assets/items/supplies.json"),
-        ),
-        (
-            "crafting.json",
-            include_str!("../assets/items/crafting.json"),
-        ),
-    ] {
-        definitions.extend(
-            serde_json::from_str::<Vec<ItemDefinition>>(data)
-                .with_context(|| format!("parse item definitions in {file}"))?,
-        );
-    }
-    ItemRegistry::try_from(definitions).map_err(anyhow::Error::msg)
-}
-
-pub fn registry() -> Result<&'static ItemRegistry> {
-    static REGISTRY: LazyLock<Result<ItemRegistry>> = LazyLock::new(load);
-    REGISTRY
-        .as_ref()
-        .map_err(|e| anyhow::anyhow!("item registry: {e:#}"))
-}
 
 // v18 keeps the immutable rkyv layouts. The reserved prefix cannot occur in a
 // v17 definition ID, and arbitrary v1–16 names are migrated before decoding.

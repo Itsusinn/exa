@@ -248,13 +248,13 @@ impl Session {
                 let [water] = device.contents.as_slice() else {
                     return Err("只能排空装有单一原水的常压罐。".into());
                 };
-                let (moles, total_j) = exa_server::process::drain_water(&mut device.clone())
+                let (moles, total_j) = exa_process::process::drain_water(&mut device.clone())
                     .map_err(|_| "常压罐原水成分或状态无效。")?;
                 if moles <= 0.0 || total_j <= 0.0 {
                     return Err("没有可排出的原水。".into());
                 }
                 // Invert process::fill_water's liters-to-moles conversion for display only.
-                let liters = moles * exa_server::process::WATER_MOLAR_MASS_KG;
+                let liters = moles * exa_process::process::WATER_MOLAR_MASS_KG;
                 (
                     UtilityAction::DrainWater {
                         expected_moles: water.moles,

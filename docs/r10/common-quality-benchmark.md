@@ -17,8 +17,8 @@
 
 - 在 `Itsusinn/exa-r10-render` 的 `8c1f0d4efad8972024e9001e694666f03ae22670` 干净工作树开始，确认包含 R6 `272f2f876c93a743db2b90626e43be11a85e5a2f`。当天 UTC+8 04:34–04:38 完成构建、测量与 CPU 复核。证据根 **`target/r10-d2a-8c1f0d4e-0927/`**，下文实录路径均相对于它。只用了本次新进程和新目录。
 - Windows 11 专业工作站版 10.0.26200，Ryzen 9 7900X，12 核 24 线程，32 GiB 内存，AMD Radeon RX 7900 XTX，注册表专用容量 25,753,026,560 B（约 24 GiB）。Vulkan 1.4.349，AMD 驱动 32.0.31036.5004，wgpu 记录 AMD proprietary 26.7.1 (LLPC)。单机独占本轮 GPU 和 Cargo，未控制系统后台负载、温度、功耗和缓存。
-- Rust stable 1.100.1 (20ddd0171)，LLVM 23.1.5，Cargo 1.100.1，x86_64-pc-windows-msvc，按锁文件分别 release 构建。Godot 4.7.2 Mono official ed1daf0bf，非编辑器控制台启动源码工程，日志有 godot-rust API 4.7 初始化，工程仅安装 debug 扩展。其加载计入进程，独立 [SceneTree 脚本](../../godot/tests/r10_replay.gd) 没有调用正式桥接、模拟或联网来回放。并非两份同档导出游戏。
-- [B2 v1](../../render-scene/README.md) 固定输入 `target/r10-b2-7fd24d1c/run1`，外部约定的 scene.json SHA-256 为 `ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5`，geometry.bin 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`，594,658,856 B。启动器、Rust 宿主及审计用 Package::open_expected，Godot 独立验包。按实际每步相机、选择、上传、释放和会话执行，30 Hz 逻辑步不按墙钟限速。重建同路线要同时替换包和独立指纹，重新取所有证据，不能套用本文的批号或统计。
+- Rust stable 1.100.1 (20ddd0171)，LLVM 23.1.5，Cargo 1.100.1，x86_64-pc-windows-msvc，按锁文件分别 release 构建。Godot 4.7.2 Mono official ed1daf0bf，非编辑器控制台启动源码工程，日志有 godot-rust API 4.7 初始化，工程仅安装 debug 扩展。其加载计入进程，独立 [SceneTree 脚本](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay.gd) 没有调用正式桥接、模拟或联网来回放。并非两份同档导出游戏。
+- [B2 v1](../../crates/render-scene/README.md) 固定输入 `target/r10-b2-7fd24d1c/run1`，外部约定的 scene.json SHA-256 为 `ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5`，geometry.bin 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`，594,658,856 B。启动器、Rust 宿主及审计用 Package::open_expected，Godot 独立验包。按实际每步相机、选择、上传、释放和会话执行，30 Hz 逻辑步不按墙钟限速。重建同路线要同时替换包和独立指纹，重新取所有证据，不能套用本文的批号或统计。
 - [Godot](godot-replay.md) Forward+ 和 [wgpu](wgpu-window.md) Vulkan Immediate，1280×800 原比例，纵向 72°，0.05–2048 m，关闭 VSync、帧率上限及抗锯齿，使用同一公共底色与法线光照，水不透明，无 GI、动态光影、雾、额外纹理或 UI。普通 Godot 加载空帧限速，bench 加载也不限速。没有改系统设置、切换桌面或使用真实输入。
 - 预先记录 `plan.txt` 和 `before.txt`、`icd-before.txt`。先跑 `plain` 双端普通无回读，再单独 `capG` 窗口与 `capW` 离屏回读和 `images` 对照，最后依次 **01-NG、02-SW、03-NW、04-SG、05-SG、06-NW、07-SW、08-NG**。N 无外部采样，S 带 v2 采样，组名末字母是先启动端，G 为 Godot，W 为 wgpu。每组两端串行，每端独立 Job、桌面、进程、用户目录和 EXA 路径。每个进程一次加载，四遍均从空场景开始。
 - 每次启动限 240 秒/端。组后各自审核 `audit-组名/`，最后按上述顺序一起核验。全部一次通过，未重试、未删除慢样本。前后快照及 ICD 文件指纹一致。八组 16 个计时进程、64 遍、18,432 条批记录。旧证据、普通轮、图像轮均未并入性能分布。
@@ -106,7 +106,7 @@
 
 ### 完整遍成本分解
 
-各遍按批求和后取算术均值。按 [stats.rs](../../render-wgpu/examples/bench_report/stats.rs) 的 phases 分割，批内和为 end − begin。批间是相邻 begin − 上批 end，遍边是 replay 扣除所有批内和批间后的余量。close、reset、after_reset 在 replay 外，G 重置多等一次空绘制，W 遍间不排空。获取、绘制、提交和呈现调用均可包含等待，无法进一步划分真实阻塞或 GPU 时间。
+各遍按批求和后取算术均值。按 [stats.rs](../../crates/render-wgpu/examples/bench_report/stats.rs) 的 phases 分割，批内和为 end − begin。批间是相邻 begin − 上批 end，遍边是 replay 扣除所有批内和批间后的余量。close、reset、after_reset 在 replay 外，G 重置多等一次空绘制，W 遍间不排空。获取、绘制、提交和呈现调用均可包含等待，无法进一步划分真实阻塞或 GPU 时间。
 
 | 分层 | replay | 构建(内含API) | 切换/释放 | 准备/绘前 | G绘制 | W获取/编码/完成/提交/呈现 | 其余批内/批间/遍边 | close/reset/后隙 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -163,7 +163,7 @@
 
 ### 覆盖、编辑和重连
 
-[事件核验](../../render-wgpu/examples/bench_report/events.rs)以本遍实际选择和包内事实计算。起算于离线首批 start，含获取改从该批 begin，终点同主间隔，最慢定位按 start 口径。森林两行均从 0.0 开始，1.17 同时满足眼位水平 ±2048 m 的 81/81 根、82944/82944 列覆盖，以及 Full、581/581 目标接收并上传、392/392 近段和 81/81 保护项就绪。空网格计入逻辑交接。两个条件独立判断，不能由根齐推断所有目标已交付。
+[事件核验](../../crates/render-wgpu/examples/bench_report/events.rs)以本遍实际选择和包内事实计算。起算于离线首批 start，含获取改从该批 begin，终点同主间隔，最慢定位按 start 口径。森林两行均从 0.0 开始，1.17 同时满足眼位水平 ±2048 m 的 81/81 根、82944/82944 列覆盖，以及 Full、581/581 目标接收并上传、392/392 近段和 81/81 保护项就绪。空网格计入逻辑交接。两个条件独立判断，不能由根齐推断所有目标已交付。
 
 130.0 起破坏 (15,108,8)，同批看到两段新修订均已上传并选中。131.0 起破坏 (16,108,8)，到 131.2 才同时命中，两次均检查旧 ID 不回流。132.0 从重连首批到首终点，只度量失效和新批交接，整段重建见上表。未计启动、读包、生成、传输或 CPU 网格，不证明对应像素已改变。
 
@@ -251,14 +251,14 @@
 ## 给 E 的交接
 
 1. **先定位 G 的构建与选择。** N 暖候选每遍约 728 ms 用于构建上传，其中 671 ms 在 ArrayMesh 调用内，另有 144 ms 切换。优先用相同山地 125.0、125.14 核对表面构建、数据转换与选择维护，保持票据、空结果和交接顺序。把首次 0.0、128.16 绘制另列验证，不能把所有异常都归给上传。
-2. **W 优先查重连释放，随后查完成编码。** 约 109 ms/遍在释放，132.0 独占其中约 41 ms。可先区分 [retire](../../render-wgpu/src/scene.rs) 中的驻留表移除、资源析构和驱动等待，任何延后回收试验都要保持旧 ID 立即不可见和资源上界。另有约 110 ms 在完成编码及错误检查，宜结合全量投递量查证。仅约 7 ms 在获取纹理，缺乏优先调整交换链的依据。75 ms PDH 样本也不足以断言着色器饱和。
+2. **W 优先查重连释放，随后查完成编码。** 约 109 ms/遍在释放，132.0 独占其中约 41 ms。可先区分 [retire](../../crates/render-wgpu/src/scene.rs) 中的驻留表移除、资源析构和驱动等待，任何延后回收试验都要保持旧 ID 立即不可见和资源上界。另有约 110 ms 在完成编码及错误检查，宜结合全量投递量查证。仅约 7 ms 在获取纹理，缺乏优先调整交换链的依据。75 ms PDH 样本也不足以断言着色器饱和。
 3. **分开补证。** 正式画质要保留原 Forward+ 与 SDFGI、材质、动态环境和正式相机，按[行为矩阵](test-matrix.md)验证，参考 [R6 实景](r6-baseline.md)的入口与覆盖定义。生产链另从服务端生成、传输、客户端解码、网格队列、上传限额量到完整显示，保留未就绪、回退与重连。不能把离线事件和旧 R6 时间相除。本次未做上述试验、渲染优化或迁移决策。
 
 ## 复跑与复核
 
 ### 新测一套
 
-在对应 Windows 工作树根使用 PowerShell 7（本次 7.6.11）。先按 [B3 工程准备](godot-replay.md) 确认本树已导入、匹配的扩展和可信的 `GODOT_BIN` 主程序绝对路径。下列命令按本机 AMD ICD 写法记录驱动，换机器应核实对应的 ICD 文件。先确保独占时段。只有 [replay_pair](../../render-wgpu/examples/replay_pair/launch.rs) 启动图形宿主，单独设置 USERPROFILE、APPDATA、TEMP、EXA_SAVE_PATH、EXA_CERT_PATH、EXA_IDENTITY_PATH、EXA_SETTINGS_PATH 等。失败即停，隔离失败不再启动图形。其他核验失败保留整个原件、记录原因，在新目录按原条件和顺序重跑整个失败组再继续，最后按组号仅传入合格整组并披露替换。
+在对应 Windows 工作树根使用 PowerShell 7（本次 7.6.11）。先按 [B3 工程准备](godot-replay.md) 确认本树已导入、匹配的扩展和可信的 `GODOT_BIN` 主程序绝对路径。下列命令按本机 AMD ICD 写法记录驱动，换机器应核实对应的 ICD 文件。先确保独占时段。只有 [replay_pair](../../crates/render-wgpu/examples/replay_pair/launch.rs) 启动图形宿主，单独设置 USERPROFILE、APPDATA、TEMP、EXA_SAVE_PATH、EXA_CERT_PATH、EXA_IDENTITY_PATH、EXA_SETTINGS_PATH 等。失败即停，隔离失败不再启动图形。其他核验失败保留整个原件、记录原因，在新目录按原条件和顺序重跑整个失败组再继续，最后按组号仅传入合格整组并披露替换。
 
 ```powershell
 $ErrorActionPreference='Stop'

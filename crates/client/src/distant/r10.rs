@@ -72,7 +72,7 @@ fn control_replays_r6_login_and_reconnect() -> anyhow::Result<()> {
 fn explicit_v36_uses_the_production_registry() -> anyhow::Result<()> {
     let mut bytes = r10_input::login(1);
     bytes.truncate(bytes.len() - r10_input::CATALOG35.len());
-    let registry = exa_server::items::registry()?.clone();
+    let registry = exa_catalog::registry()?.clone();
     rmp_serde::encode::write(&mut bytes, &ServerMessage::ItemCatalog(registry.clone()))?;
     bytes.extend_from_slice(r10_input::WORLD35);
     let mut model = Client3d::default();
@@ -164,7 +164,7 @@ fn frame_control_rejects_partial_pages_and_never_downgrades_to_bare_worlds() -> 
 
     let mut bytes = r10_input::login(1);
     bytes.truncate(bytes.len() - r10_input::CATALOG35.len());
-    let catalog = ServerMessage::ItemCatalog(exa_server::items::registry()?.clone());
+    let catalog = ServerMessage::ItemCatalog(exa_catalog::registry()?.clone());
     rmp_serde::encode::write(&mut bytes, &catalog)?;
     let login_end = bytes.len();
     let rows: Vec<_> = (1..=PAGE_SIZE as u32 + 1)

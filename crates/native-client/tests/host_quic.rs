@@ -25,7 +25,7 @@ fn isolated(name: &str) -> (Host, PathBuf) {
     fs::create_dir_all(&root).unwrap();
     fs::create_dir(&dir).unwrap();
     eprintln!("host test {dir:?}");
-    let mut host = Host::default();
+    let mut host = Host::with_launcher(exa_local_server::start);
     assert!(host.set_identity_path(dir.join("client.uuid")));
     (host, dir)
 }
@@ -221,7 +221,8 @@ fn server_event(server: &mut LocalServer) -> LocalEvent {
 #[test]
 fn remote_rejects_other_server_certificate_then_accepts_this_server() {
     let (mut host, dir) = isolated("tls");
-    let mut server = LocalServer::start(dir.join("other.bin")).unwrap();
+    let mut server =
+        exa_local_server::start(dir.join("other.bin"), exa_protocol::GameMode::Sandbox).unwrap();
     let LocalEvent::Ready(_, wrong) = server_event(&mut server) else {
         panic!("other failed")
     };
@@ -230,7 +231,8 @@ fn remote_rejects_other_server_certificate_then_accepts_this_server() {
         server_event(&mut server),
         LocalEvent::Finished(Ok(()))
     ));
-    let mut server = LocalServer::start(dir.join("world.bin")).unwrap();
+    let mut server =
+        exa_local_server::start(dir.join("world.bin"), exa_protocol::GameMode::Sandbox).unwrap();
     let LocalEvent::Ready(address, correct) = server_event(&mut server) else {
         panic!("server failed")
     };

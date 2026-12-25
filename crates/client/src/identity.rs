@@ -6,7 +6,9 @@ use std::{
 };
 
 pub fn default_path() -> PathBuf {
-    if let Some(path) = exa_server::config::var_os("IDENTITY_PATH") {
+    if let Some(path) =
+        std::env::var_os("EXA_IDENTITY_PATH").or_else(|| std::env::var_os("CDDA_IDENTITY_PATH"))
+    {
         return path.into();
     }
     let base = std::env::var_os("APPDATA")

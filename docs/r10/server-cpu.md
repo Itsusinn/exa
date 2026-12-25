@@ -16,7 +16,7 @@ cargo +stable test --locked --jobs 2 -p exa-server --lib --release network::dist
 
 每条命令只跑一轮。按需重复，等待上轮进程退出再跑下一轮。仅将实际执行 1 项、打印 `R10_CPU_PASS` 且退出成功的目录用于统计。每轮在本树 `target/r10-d2c1-<新 UUID>` 创建目录，路径见 `R10_CPU=`。原始数组在内存中累积，结束测量后才写文件，崩溃或提前断言失败可能没有完整文件。整体 Tokio 超时 1500 s，冷、热阶段分别在 tick 检查 1400 和 30 s 上限，不能抢占卡死的同步函数。
 
-可不设 `EXA_R10_A2` 独立重跑，此时 summary 的 a2 为 null，缺少跨实录核对。本轮使用[共享采集](../../render-capture/README.md)原件 `sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8`。文件 SHA-256 如下，手工核对文件，测试内另校验标识。
+可不设 `EXA_R10_A2` 独立重跑，此时 summary 的 a2 为 null，缺少跨实录核对。本轮使用[共享采集](../../crates/render-capture/README.md)原件 `sha256-257151665aa5d3076c70516f3b1a0d3074a8d52c2e56748961676517e8d9c0a8`。文件 SHA-256 如下，手工核对文件，测试内另校验标识。
 
 | 文件 | SHA-256 |
 | --- | --- |
@@ -24,7 +24,7 @@ cargo +stable test --locked --jobs 2 -p exa-server --lib --release network::dist
 | index.json | b9747cd227a99c1d5160e76d0d2f8600ad2a0d221d9871ebb9d3dfe6fd3cbd05 |
 | messages.rmp | 395f702d567c8d78b68c3b1a4106c4c9c37d0e4777be7c41f717430308fc7509 |
 
-将下方目录替换为任一轮的 `R10_CPU` 路径，单独[复算](../../server/src/network/distant/r10/stats.rs)分布与重叠，dev 可读两档记录。无需再次生成。
+将下方目录替换为任一轮的 `R10_CPU` 路径，单独[复算](../../crates/server/src/network/distant/r10/stats.rs)分布与重叠，dev 可读两档记录。无需再次生成。
 
 ```powershell
 $env:EXA_R10_RUN = "$PWD/target/r10-d2c1-394204a5-8ab0-42fe-8834-0a88c996d5ca"
@@ -33,9 +33,9 @@ cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::
 
 ## 实验边界
 
-- [原生用例](../../server/src/network/distant/r10.rs)只编入 exa-server 的测试目标。进程内新建 `VoxelWorld::new(12345)`，Sandbox、时钟 0，依照 [target_world](../../render-capture/src/lib.rs) 在 x=15、16，z=8 放 y=107 石、108 木板。创建计时在设靶前结束。全程不设存档路径。
-- 沿用[登录分支](../../server/src/network/commands.rs)的分配玩家 ID、注册 profile、挂远景发送端和 64 / 2 容量。省略 socket、命令邮箱、登录初始包、设计服务、工业调度和保存。主循环在当前线程按原 30 Hz interval 和 Skip 驱动 world.tick 与 [Service.tick / next / complete](../../server/src/network/distant.rs)，各分支后 yield。两槽 spawn_blocking、每批最多 4 列、每 tick 4 ms 选取及应用软预算、32 次缓存补片、每人远景 64 KiB 预算均不改。tick 后先排空实时队列再排空远景。队列满会限制本 tick 的发送和选取，没有模拟慢网。
-- 出生先运行 38 tick，第 20 步后发 /fly on，再用 /tp -191.5 53 0.5 开始冷段。选择固定步数接近 [A2 行程](../../render-capture/src/main.rs)两次指令前的等待，出生近区只收部分，传送准备期间仍可继续探索。保留出生阶段积累的源、远景、道路缓存与在途批次。冷指新进程首次到森林，未清操作系统页缓存。
+- [原生用例](../../crates/server/src/network/distant/r10.rs)只编入 exa-server 的测试目标。进程内新建 `VoxelWorld::new(12345)`，Sandbox、时钟 0，依照 [target_world](../../crates/render-capture/src/lib.rs) 在 x=15、16，z=8 放 y=107 石、108 木板。创建计时在设靶前结束。全程不设存档路径。
+- 沿用[登录分支](../../crates/server/src/network/commands.rs)的分配玩家 ID、注册 profile、挂远景发送端和 64 / 2 容量。省略 socket、命令邮箱、登录初始包、设计服务、工业调度和保存。主循环在当前线程按原 30 Hz interval 和 Skip 驱动 world.tick 与 [Service.tick / next / complete](../../crates/server/src/network/distant.rs)，各分支后 yield。两槽 spawn_blocking、每批最多 4 列、每 tick 4 ms 选取及应用软预算、32 次缓存补片、每人远景 64 KiB 预算均不改。tick 后先排空实时队列再排空远景。队列满会限制本 tick 的发送和选取，没有模拟慢网。
+- 出生先运行 38 tick，第 20 步后发 /fly on，再用 /tp -191.5 53 0.5 开始冷段。选择固定步数接近 [A2 行程](../../crates/render-capture/src/main.rs)两次指令前的等待，出生近区只收部分，传送准备期间仍可继续探索。保留出生阶段积累的源、远景、道路缓存与在途批次。冷指新进程首次到森林，未清操作系统页缓存。
 - 用权威快照检查脚位。接收端逐段比对权威内容、应用卸载，检查 7×7 全部 49 列 392 段。按实际中心、递增 epoch 和协议计划接收，同会话换中心仅保留仍在计划中的键，匹配生产发送端的保留规则。每次新交付检查 epoch、键、修订递增、载荷合法性及当前权威修订，每 tick 只计当前修订。森林中心 (-12,0)，冷 epoch 2、热 epoch 1。2,048 m 的 81 根和 581 个目标各按键集合核对，包含全空气载荷，祖先已计入目标。另测重复交付拒绝和旧修订全空气块不计覆盖。
 - 首次近区完整后快照固定地形，结束时比对整个 Grid，探索列限于初始、出生和森林近区。全就绪再驻留 360 tick，要求覆盖持续有效且无远景或近区段重发。注销并核实两队列关闭，同一身份在同世界重新登录、重新打开飞行，新玩家 ID、空近远接收端。热段要求实际重交付、无新增批次且最终数据与冷段逐键逐字节一致。注销、shutdown、确认无任务或列预留，释放世界。停表后解码 A2 至 forest 的消息边界，逐段、逐目标比较载荷，另列版本及探索集合差异。未将跨运行修订号当作通用内容哈希。
 
@@ -47,9 +47,9 @@ cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::
 | --- | --- |
 | summary.json | 时间戳相对创建前，tp 在发传送前，relogin 在新登录前，near 与 full 取收完相应 tick 队列处，shutdown 至 stopped 含注销及释放世界。 |
 | ticks.json | 每步 begin、world_ns、service_ns、其中 stream_ns 和队列排空后的 received。tick 为 world + service，排空含接收端逐包核验，之后计算覆盖与缓存占用的开销未单列。delivery 的 live/far 为排空前消息数，chunks 每段 4096 字节，bytes 仅远景方块载荷。cache 为源项数、源载荷、块项数、块装配字节的逐步采样，不代表堆内存或步间瞬时峰值。jobs 含完成待回收。 |
-| ticks.json 的 costs | [commit_column](../../server/src/voxel/terrain.rs) 成功提交时间含生成、道路绘制、校验与失效，排除先前请求道路补片的耗时，创建阶段未开启。已知列的 8 段拼接复制计入选取。两者自上次 tick 取数后累计，含步间调用。 |
+| ticks.json 的 costs | [commit_column](../../crates/server/src/voxel/terrain.rs) 成功提交时间含生成、道路绘制、校验与失效，排除先前请求道路补片的耗时，创建阶段未开启。已知列的 8 段拼接复制计入选取。两者自上次 tick 取数后累计，含步间调用。 |
 | picks.json | 每项为结束时刻、预留集合整理及 distant_batch 耗时、返回列数、剩余补片数。包括空选取。可能嵌在 tick 或 complete 中。 |
-| batches.json | queued 在 spawn_blocking 前，begin 为 [build_batch](../../server/src/voxel/distant.rs) 首列取得来源前，end 为末列归约后。queue 包含提交和 worker 进入首列的开销，reaped 在 next 返回后，reap 含退出、通知及回收等待。complete_ns 包括 apply_ns 及后续补位，apply 含检查、缓存及父层装配。 |
+| batches.json | queued 在 spawn_blocking 前，begin 为 [build_batch](../../crates/server/src/voxel/distant.rs) 首列取得来源前，end 为末列归约后。queue 包含提交和 worker 进入首列的开销，reaped 在 next 返回后，reap 含退出、通知及回收等待。complete_ns 包括 apply_ns 及后续补位，apply 含检查、缓存及父层装配。 |
 | batches.json 的 columns | key 为列坐标。未知列 source_ns 包含 terrain::preview 的逐方块生成、结构和道路处理，已知列仅取出已有缓冲。reduce_ns 包含 Summary::from_column 逐层归约及紧邻的结果构造。work 为 end − begin，含列间开销。 |
 
 工作累计量按整批相加，可超过墙钟。另把每个 [begin, end) 裁到 [tp, full)，按起止事件扫描并发占用。0 批时间含节拍、预算、队列限制、任务切换等可能因素，不能逐项归因。权威线程与后台可重叠，选取、应用、stream、复制、提交等存在嵌套，未将它们相加解释总墙钟。未测线程 CPU 周期、QUIC、编解码、客户端网格、上传、后绘或显示。队列交付也不代表玩家看到画面的时刻。不能从[原版基线](r6-baseline.md)、[长程](godot-live-long.md)或[宿主报告](godot-live-report.md)减去本轮结果来估算网络或 GPU 成本。

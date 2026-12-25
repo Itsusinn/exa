@@ -1,5 +1,7 @@
 # R10-D2b3b1 · R6 实时森林、飞行与跨区块采掘
 
+> 本文记录旧版 Godot 工程实验，复跑命令适用于当时的源码树。当前桌面入口和验证步骤见[原生回归](acceptance.md#原生回归)。
+
 **三次独立长程中，一次发生 Vulkan 设备丢失，随后无回读采样和一次 capture 重试通过。** 采样轮森林 281.348 秒首覆盖，281.356 秒全就绪，四次跨界后从松键到全就绪 0.868 秒。首次故障仍未归因，不能据两次成功断言稳定。
 
 ## 复跑
@@ -26,17 +28,17 @@ cargo +stable test --locked --jobs 2 -p exa-render-wgpu --features pair --exampl
 ```
 
 - 长程 profile 为 `r10-live-r6-long-v1`。可去掉性能轮末尾的 `--sample`，用新 ID 跑无采样的无回读进程。capture 禁止采样。省略 `--long` 仍是短程 v1，短程无回读必须采样。长程冷加载等待上限 1800 秒，游戏总计时器 2400 秒，独立 Windows Job 看门狗 2520 秒。短程 210/240 秒及其他模式时限不变。
-- [启动器](../../render-wgpu/examples/replay_pair/live.rs) 通过 Package::open_expected 核验[完整 B2 包](../../render-scene/README.md)，再校验 A2 机位、负向飞行、编辑与重开意图，写入独立 route.json，SHA-256 传给游戏。完整包绑定本轮所有离线步骤，sites、motion 和 steps 保留原时钟、位置和方向作为参照。实窗不读离线网格。双靶仍由原 live_world 准备并在 Job 退出后核对身份、归档、背包和两段体素。
-- [原生启动](../../render-wgpu/examples/replay_pair/native.rs) 继续使用独立非输入桌面、固定命令和环境白名单。NO_FOCUS、虚拟操作、EXA 路径、窗口 PID、动态回环 UDP 端口、关闭和重启均沿用[短程约束](godot-live.md#数据隔离和核账)。每轮检查 launch.json 的 passed、退出码、设备、桌面、窗口、DLL 和包摘要、before.json、after.json、audit.json、out/result.json。带采样时还要求 resources.json v2 的 available。long_recorded 可只读重算观察值和负例，不替代启动时的隔离和停服核账。
-- [实窗驱动](../../godot/tests/r10_live.gd) 走正式主场景、单人沙盒、/fly on 与 /tp。保留自动 _process、30 Hz 模拟、120 FPS 上限、关闭 VSync、Forward+、MSAA4、生产 SDFGI 的等待和补光、植被、实体、天气和 HUD。保留 Dummy 声音驱动。全部性能数据包含同进程权威服、QUIC、客户端和记录器。
+- [启动器](../../crates/render-wgpu/examples/replay_pair/live.rs) 通过 Package::open_expected 核验[完整 B2 包](../../crates/render-scene/README.md)，再校验 A2 机位、负向飞行、编辑与重开意图，写入独立 route.json，SHA-256 传给游戏。完整包绑定本轮所有离线步骤，sites、motion 和 steps 保留原时钟、位置和方向作为参照。实窗不读离线网格。双靶仍由原 live_world 准备并在 Job 退出后核对身份、归档、背包和两段体素。
+- [原生启动](../../crates/render-wgpu/examples/replay_pair/native.rs) 继续使用独立非输入桌面、固定命令和环境白名单。NO_FOCUS、虚拟操作、EXA 路径、窗口 PID、动态回环 UDP 端口、关闭和重启均沿用[短程约束](godot-live.md#数据隔离和核账)。每轮检查 launch.json 的 passed、退出码、设备、桌面、窗口、DLL 和包摘要、before.json、after.json、audit.json、out/result.json。带采样时还要求 resources.json v2 的 available。long_recorded 可只读重算观察值和负例，不替代启动时的隔离和停服核账。
+- [实窗驱动](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_live.gd) 走正式主场景、单人沙盒、/fly on 与 /tp。保留自动 _process、30 Hz 模拟、120 FPS 上限、关闭 VSync、Forward+、MSAA4、生产 SDFGI 的等待和补光、植被、实体、天气和 HUD。保留 Dummy 声音驱动。全部性能数据包含同进程权威服、QUIC、客户端和记录器。
 
 ## 观测口径
 
-[长程脚本](../../godot/tests/r10_live_tour.gd) 在 forest 眼高机位等待全就绪，再观察 12 秒。从 takeoff 姿态连续按虚拟 left 和 sprint，已处理远景中心越过四个负 X 边界后松开，等待实际停点全就绪并观察 3 秒。mountain、cave、castle、gallery 逐站等待近区、保护圈和 GI 恢复，各保留约 1 秒。随后回到原双靶，复用两击、保存、重开及退出。B2 的 aerial 眼高 163 m 超过 128 m 世界上界，只作离线参照。gallery 仅访同坐标，A3 的 24 台设备不在此沙盒。重开在新会话重新 /fly 和 /tp 到原靶确认，不要求复现 B2 重连过程中的下落坐标。
+[长程脚本](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_live_tour.gd) 在 forest 眼高机位等待全就绪，再观察 12 秒。从 takeoff 姿态连续按虚拟 left 和 sprint，已处理远景中心越过四个负 X 边界后松开，等待实际停点全就绪并观察 3 秒。mountain、cave、castle、gallery 逐站等待近区、保护圈和 GI 恢复，各保留约 1 秒。随后回到原双靶，复用两击、保存、重开及退出。B2 的 aerial 眼高 163 m 超过 128 m 世界上界，只作离线参照。gallery 仅访同坐标，A3 的 24 台设备不在此沙盒。重开在新会话重新 /fly 和 /tp 到原靶确认，不要求复现 B2 重连过程中的下落坐标。
 
 1. out/result.json 的 events.time 在进程单调时钟两次读取之间记录 Unix 微秒。站点起点是传送调用前事件的 before_us，着陆用松键后 release，终点取对应观测事件 after_us，包含本次检查耗时。arrived 表示客户端收到传送结果后第一次在后绘观察到 body 达到目标，near 表示 392 段装载、上传且 7×7 列完整、无待办。body 是包含预测与未确认输入重放的位置，position 是插值位置，eye 和 rotation 是实际相机。未暴露原始逐 tick 权威坐标。服务端远景计划中心、epoch、地形与物品修订和存档时钟可独立核对，不能将 B2 的 authority_tick 当作本次时钟。离线路线逐次等输入确认，实时飞行由生产循环提交输入。
 2. guard 在处理后的中心、generation、epoch 与当前桥接状态一致时检查 9×9 细级保护圈。约每 100 ms 在后绘检查一次，受帧停顿影响。每次探测的单调时刻 probe_us 记在下一行，0 表示没有探测。相邻实测间隔提供持续状态的观测误差范围，另计证据生成和事件开销。coverage 是首次通过实际集合复核的 81 根覆盖。full 另等全部目标当前有效、队列清空、无回退及 GI 恢复。两项可能落在同一帧。hold 要求在线、视角、GI、天气、HUD，森林必须有植被批次。全载驻留期间不允许换 epoch、新上传、版本变化或覆盖回退。
-3. [集合快照](../../godot/tests/r10_live_cut.gd) 仅在里程碑、跨界与全就绪候选写 out/cuts.jsonl。sections 只计桥接仍有该段、已上传且无待办的段。near_visible 和 near_hidden 是实际近区节点。nodes 每行依次为 x、步幅、z、来源修订、网格修订、顶点数、树中可见。wanted 每行是键、桥接来源与网格修订、显示缓存来源与网格修订，缺项为 −1。零顶点完成结果也须交接。脚本合并四个齐全子区，[CPU 复核](../../render-wgpu/examples/replay_pair/live_cut.rs) 独立重建负坐标下的 9×9 个 512 m 根和分层目标计划，核对对齐、归属、父子互斥、粗级避让保护圈、近远互斥。只给完整 8 段列和实际选中网格计面积，每根 1024 列，合计 82944 列。检查范围覆盖玩家四向至少 2048 m。覆盖不代表每个像素都有地形，也不保证粗化地形保真。里程碑之外不逐帧遍历全部集合。
+3. [集合快照](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_live_cut.gd) 仅在里程碑、跨界与全就绪候选写 out/cuts.jsonl。sections 只计桥接仍有该段、已上传且无待办的段。near_visible 和 near_hidden 是实际近区节点。nodes 每行依次为 x、步幅、z、来源修订、网格修订、顶点数、树中可见。wanted 每行是键、桥接来源与网格修订、显示缓存来源与网格修订，缺项为 −1。零顶点完成结果也须交接。脚本合并四个齐全子区，[CPU 复核](../../crates/render-wgpu/examples/replay_pair/live_cut.rs) 独立重建负坐标下的 9×9 个 512 m 根和分层目标计划，核对对齐、归属、父子互斥、粗级避让保护圈、近远互斥。只给完整 8 段列和实际选中网格计面积，每根 1024 列，合计 82944 列。检查范围覆盖玩家四向至少 2048 m。覆盖不代表每个像素都有地形，也不保证粗化地形保真。里程碑之外不逐帧遍历全部集合。
 4. out/frames.jsonl 每行一帧，frame 从 1 连续，pre_us 在绘制前，post_us 为后绘通知，draw 为引擎计数。calls、primitives 为后绘读出的可见视口统计。near 是生产调度器统计，jobs 每个三元组为已取结果的排队、工作和完成后等待微秒。upload_us 包含主线程地形预算路径，dirty、geometry、mesh、nodes、equipment、select、sync、far 的 _us 分别对应脏区、取几何、建网格、节点、设备刷新、近区调度、远景交接和远景上传。far_inner_us 已包含在外层耗时中。非 ready 行可能保留上次统计。todo、queued、in_flight 来自最近一次生产轮询，polled_ms 给出时刻。stale、discarded、expired 是分会话累计值。observe_us 为绘制前基础观测开销，prev_write_us 含上一帧后绘统计、序列化及定期刷新，probe_cost_us 含上一帧集合快照和写盘。未涵盖全部回调、判定和最终写盘成本。
 5. 仅 capture 读 PNG 和双靶实际网格。无回读不截图、不取表面数组、不强制同步。后绘通知不是 GPU 完成或物理呈现时间。双靶事件时延沿用[短程计时语义](godot-live.md#计时语义)。
 

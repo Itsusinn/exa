@@ -14,7 +14,7 @@ $id = $n.ToString('x32')
 if ("$n" -eq $env:EXA_STATION_RUN -or (Test-Path "target/r6-f1b-validation/run-$n")) { throw 'Use a fresh operation number' }
 ```
 
-2. 用本轮编号重建并绑定启动器和验收版客户端。先核对建站原件的全部摘要和双锁。按[前后守卫](terrain-buffer-benchmark.md)与[端口采样](native-world.md#复跑)执行一次 `target/debug/examples/replay_pair.exe --native-operation $id`，报告为 `native-operation.json`。仅允许非输入桌面的受限 Job、虚拟输入和本机单人服。逐轮新建目录，保留首错，异常停测。[启动器](../../render-wgpu/examples/replay_pair/desktop/station/operation.rs)按来源报告、身份和存档摘要核实副本，将来源编号与摘要写入 `origin.txt`。[客户端](../../native-desktop/src/check/station/operation/window.rs)只在新副本运行。
+2. 用本轮编号重建并绑定启动器和验收版客户端。先核对建站原件的全部摘要和双锁。按[前后守卫](terrain-buffer-benchmark.md)与[端口采样](native-world.md#复跑)执行一次 `target/debug/examples/replay_pair.exe --native-operation $id`，报告为 `native-operation.json`。仅允许非输入桌面的受限 Job、虚拟输入和本机单人服。逐轮新建目录，保留首错，异常停测。[启动器](../../crates/render-wgpu/examples/replay_pair/desktop/station/operation.rs)按来源报告、身份和存档摘要核实副本，将来源编号与摘要写入 `origin.txt`。[客户端](../../crates/native-desktop/src/check/station/operation/window.rs)只在新副本运行。
 
 3. 确认退出码、报告、双锁、事件和资源检查通过。逐张查看 20 幅原图。第一条命令只读复验事件、账目、截图和反例。通过后再执行第二条，在未使用的 `target/r6-f1b-validation/run-<十进制编号>` 独占创建审计副本和时间线。每条必须恰好通过一项。
 
@@ -26,7 +26,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pai
 if ($LASTEXITCODE) { throw 'Checkpoint export failed' }
 ```
 
-4. 记录审计副本的目录清单、长度、修改时间及文件 SHA256，核对两把空锁可同时独占。对同号副本运行[服务端审计](../../server/src/voxel/utility_graphics/audit.rs)。脱敏保存日志，核对恰好一项通过及 `F1C_AUDIT=PASS`，复核目录、锁、建站及投产原件。不要把存档、身份和生成物加入版本库。
+4. 记录审计副本的目录清单、长度、修改时间及文件 SHA256，核对两把空锁可同时独占。对同号副本运行[服务端审计](../../crates/server/src/voxel/utility_graphics/audit.rs)。脱敏保存日志，核对恰好一项通过及 `F1C_AUDIT=PASS`，复核目录、锁、建站及投产原件。不要把存档、身份和生成物加入版本库。
 
 ```powershell
 $env:EXA_UTILITY_RUN = "$n"

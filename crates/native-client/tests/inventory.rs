@@ -92,7 +92,8 @@ fn isolated() -> (Controller, Startup, PathBuf) {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
     .unwrap();
-    let (mut game, _) = Controller::open(&start, Mode::Virtual).unwrap();
+    let (mut game, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
     assert!(game.set_identity_path(dir.join("id")));
     let _ = game.focus(true);
     let _ = game.menu_presented();

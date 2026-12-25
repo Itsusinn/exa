@@ -1,13 +1,13 @@
 # 结构资源
 
-`definitions.json`、`templates.json` 和 `loot.json` 由 `server/src/voxel/structures.rs` 嵌入；单人和独立服务端使用同一份资源。修改后重新构建 Rust 服务端及扩展。没有运行时热加载，也不读取 Minecraft NBT。
+`definitions.json`、`templates.json` 和 `loot.json` 由[服务端](../../src/voxel/structures.rs)嵌入。单人和独立服务端使用同一份资源。修改后重新构建独立服和桌面客户端。没有运行时热加载，也不读取 Minecraft NBT。
 
 ## 添加结构
 
 1. 在 `templates.json` 添加命名模板。`fills` 按列表顺序覆盖，`from` / `to` 是包含端点的本地 `[x,y,z]`；`block` 使用 `exa_protocol::BLOCK_IDS` 中的稳定名称。显式 `game:air` 用于门窗与内部空间；未被填充指令覆盖的位置保持整地后的状态。
 2. 在 `definitions.json` 的 `structures` 中添加唯一 `id`，设置非零 `weight`、`biomes`、`max_slope`、`max_distance_from_center` 和 `pieces`。
 3. 每个 piece 在同一结构内有唯一 `id`，`offset` 是相对中心的 `[x,z]`，`rotation` 为 0–3 次 90° 旋转，变换为 `[x,z] -> [-z,x]`。模板池中的各项包含 `template` 引用和非零 `weight`。所有 piece 共享结构地坪，模板 y=0 对应地坪表面；结构整体还会按种子旋转。
-4. 执行 `cargo test -p exa-server --jobs 2 voxel::terrain::structures`、`just check`、`just test` 和 `just godot-structures`，检查入口、跨区块拼接、种子分布、保存与截图。新增结构时同步调整测试的类型覆盖，不删除已有回归。
+4. 执行 `cargo test -p exa-server --jobs 2 voxel::terrain::structures`、`just check` 和 `just test`，检查入口、跨区块拼接、种子分布与保存。图形验收见[原生聚落测试](../../../native-renderer/src/terrain/recovery/structures.rs)。新增结构时同步调整测试的类型覆盖，不删除已有回归。
 
 ## 参数与限制
 
@@ -32,7 +32,7 @@
 
 门槛在模板局部 `[0,0,4]`，门廊延伸到 Z=6，Z=7 是同高的临街格。住宅和诊所宽 11 格，杂货店和仓库宽 13 格，纵向均为 −5 至 6。住宅、杂货店、诊所复用村庄同名模板及锚点，仓库独用 `warehouse` 模板和定义顶层同名锚点组。抽取按种子、房屋原点、用途模板和锚点区分，同名房屋不共用库存。原村庄与城堡的抽取键不变。
 
-世界 v25 保存规则 1、三个嵌入 JSON 文件的内容标识（忽略 CR）、旧列集合及其校验值和每座已开始小镇的道路、出口、地块与朝向。修改资源即使只改空白也可能改变标识。调整规划、资源或抽取规则时应保留对应版本或提供显式迁移，不能悄悄用新模板续建。本版遇标识不符拒载。测试见 `server/src/voxel/town_tests.rs` 和 `godot/tests/town.gd`。
+世界 v25 保存规则 1、三个嵌入 JSON 文件的内容标识（忽略 CR）、旧列集合及其校验值和每座已开始小镇的道路、出口、地块与朝向。修改资源即使只改空白也可能改变标识。调整规划、资源或抽取规则时应保留对应版本或提供显式迁移，不能悄悄用新模板续建。本版遇标识不符拒载。测试见 [小镇回归](../../src/voxel/town_tests.rs)和[旧版场景记录](../../../../PLAN.md#r3-d-小镇街区与规划存档2026-12-20)。
 
 世界 v26 在该记录后追加独立的道路规则 1、升级前探索列与校验值。跨镇规划沿用布局出口。村庄取中心四向、城堡只取旋转后的城门方向，接入点在距中心 20 格的平整区边缘。其外四格过渡土坡可整平。修改这两种模板时要复核出入口净空、半径和旧档续建兼容。道路按世界种子和两份冻结边界重算，后续已生成的列以存档为准。
 

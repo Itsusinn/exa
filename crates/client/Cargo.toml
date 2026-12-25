@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+exa-catalog = { path = "../catalog" }
 exa-codec = { path = "../codec" }
 exa-simulation = { path = "../simulation" }
 exa-client-core = { path = "../client-core" }
@@ -14,10 +15,11 @@ rmp-serde = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
-exa-server = { path = "../server" }
+exa-process = { path = "../process" }
 uuid = { version = "1.29", features = ["v4"] }
 
 [dev-dependencies]
+exa-server = { path = "../server" }
 exa-model = { path = "../model" }
 
 [lints.rust]

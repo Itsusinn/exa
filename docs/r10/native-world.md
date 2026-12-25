@@ -56,7 +56,7 @@ if ($LASTEXITCODE -or $left.Count) { throw 'Endpoint release not confirmed' }
 Get-Content "$d/ports.txt" | ForEach-Object { $_.Substring(34) } | Group-Object -NoElement
 ```
 
-核对两次进入都采到回环和通配 UDP 端口，退出后本 PID 无端点。采样未命中要单独标明。对端依据是[单人服](../../client/src/local_server.rs)绑定 `127.0.0.1:0`，通过 [Ready](../../client/src/session/connection.rs) 把地址与内存证书交给 [QUIC 客户端](../../client/src/network_client.rs)。后者绑定 `0.0.0.0:0`，仅连接这个回环地址，沿用 TLS 1.3 和证书验证。本地 UDP 表不能证明远端地址、每包去向或采样间隙内的行为。
+核对两次进入都采到回环和通配 UDP 端口，退出后本 PID 无端点。采样未命中要单独标明。对端依据是[单人服](../../crates/local-server/src/lib.rs)绑定 `127.0.0.1:0`，通过 [Ready](../../crates/client/src/session/connection.rs) 把地址与内存证书交给 [QUIC 客户端](../../crates/client/src/network_client.rs)。后者绑定 `0.0.0.0:0`，仅连接这个回环地址，沿用 TLS 1.3 和证书验证。本地 UDP 表不能证明远端地址、每包去向或采样间隙内的行为。
 
 4. 查看六张 PNG，核对下面列出的画面和文字。用同一 ID 只读复核实录，额外反例全部在内存中执行。此命令只运行这一项实录测试，不开窗、不开服、不写原件。
 
@@ -68,11 +68,11 @@ if ($LASTEXITCODE) { throw 'Survival capture review failed' }
 
 ## 审核依据
 
-- [启动器](../../render-wgpu/examples/replay_pair/desktop.rs)固定本树 `target/debug/exa.exe`，核对本轮独立 `.build.json` 的产物路径、desktop 和 window-check 特性、SHA-256、验收入口与 `exa-native-world-v1` 标记，持有只读句柄直至 Job 退出。子进程无参数，仅传 Windows 根目录、六个隔离目录变量、五个文件路径及本轮显卡、桌面、输出和 `EXA_R10_NATIVE_WORLD=1`。每轮独立用户目录，身份、世界和锁在 `user/` 下，设置、设计及证书文件不应生成。控制器限时 90 秒，Job 限时 240 秒。只信任本机自建产物，构建记录不认证外来二进制。
-- [逐帧审核](../../render-wgpu/examples/replay_pair/desktop/world/route.rs)按固定路线消费 `out/events.jsonl`，总量不超过 64 MiB，单行至多 8192 字节，至多 64 批虚拟输入。核对呈现号、时序、输入前后控制权、按钮坐标、焦点、捕获、派发、连接、面板、退出及 `out/result.json`。系统事件单列。点击根据上帧实际字形中心定位，视角点击取画面中心；此处只核对虚拟事件及生产状态的变化。
-- [权威记录](../../render-wgpu/examples/replay_pair/desktop/world/authority.rs)按连接核对玩家、生命代、tick、ACK、选格、物品及地形修订。按住 W 跨权威 tick，输入 7，预测和权威水平位置都须保持不变。驱动只接受服务端日志中本人的完整测试行，审核端另核对发送时序、回显数量、回合稳定及可见次数。连续帧中同一条消息只计一次。未抓包或独立读取服务端聊天队列。
-- [落盘核对](../../render-wgpu/examples/replay_pair/desktop/world/files.rs)退出后直接检查 v29 文件头、清单大小、五次相同的归档批次标记及对应五类文件头、UUID v4 格式、身份锁与世界锁可独占。固定文件名、有界读取、拒绝重解析点。驱动在两次停服边界另核对身份字节一致、清单变化和锁释放。相同角色恢复依据生产重开路径、新连接、相同生命代以及第 9 格恢复推断。没有独立完整解码清单、角色或区块，也没有把 UUID、归档批次、证书内容写入审核报告。
-- [画面审核](../../render-wgpu/examples/replay_pair/desktop/world/images.rs)要求 1280×800 不透明非纯色 sRGB RGBA8，近区 49 列 392 段、待处理为零且有实体地形绘制。按当前主题检查 HUD 的选格描边、地形色彩、生命与食水文字区域，背包格阵列、双列部位、制作选中行和详情底色、聊天记录与编辑框区域。像素判据不能识字，需逐图查看。PNG 哈希和各图的呈现号在 `native-world.json`。
+- [启动器](../../crates/render-wgpu/examples/replay_pair/desktop.rs)固定本树 `target/debug/exa.exe`，核对本轮独立 `.build.json` 的产物路径、desktop 和 window-check 特性、SHA-256、验收入口与 `exa-native-world-v1` 标记，持有只读句柄直至 Job 退出。子进程无参数，仅传 Windows 根目录、六个隔离目录变量、五个文件路径及本轮显卡、桌面、输出和 `EXA_R10_NATIVE_WORLD=1`。每轮独立用户目录，身份、世界和锁在 `user/` 下，设置、设计及证书文件不应生成。控制器限时 90 秒，Job 限时 240 秒。只信任本机自建产物，构建记录不认证外来二进制。
+- [逐帧审核](../../crates/render-wgpu/examples/replay_pair/desktop/world/route.rs)按固定路线消费 `out/events.jsonl`，总量不超过 64 MiB，单行至多 8192 字节，至多 64 批虚拟输入。核对呈现号、时序、输入前后控制权、按钮坐标、焦点、捕获、派发、连接、面板、退出及 `out/result.json`。系统事件单列。点击根据上帧实际字形中心定位，视角点击取画面中心；此处只核对虚拟事件及生产状态的变化。
+- [权威记录](../../crates/render-wgpu/examples/replay_pair/desktop/world/authority.rs)按连接核对玩家、生命代、tick、ACK、选格、物品及地形修订。按住 W 跨权威 tick，输入 7，预测和权威水平位置都须保持不变。驱动只接受服务端日志中本人的完整测试行，审核端另核对发送时序、回显数量、回合稳定及可见次数。连续帧中同一条消息只计一次。未抓包或独立读取服务端聊天队列。
+- [落盘核对](../../crates/render-wgpu/examples/replay_pair/desktop/world/files.rs)退出后直接检查 v29 文件头、清单大小、五次相同的归档批次标记及对应五类文件头、UUID v4 格式、身份锁与世界锁可独占。固定文件名、有界读取、拒绝重解析点。驱动在两次停服边界另核对身份字节一致、清单变化和锁释放。相同角色恢复依据生产重开路径、新连接、相同生命代以及第 9 格恢复推断。没有独立完整解码清单、角色或区块，也没有把 UUID、归档批次、证书内容写入审核报告。
+- [画面审核](../../crates/render-wgpu/examples/replay_pair/desktop/world/images.rs)要求 1280×800 不透明非纯色 sRGB RGBA8，近区 49 列 392 段、待处理为零且有实体地形绘制。按当前主题检查 HUD 的选格描边、地形色彩、生命与食水文字区域，背包格阵列、双列部位、制作选中行和详情底色、聊天记录与编辑框区域。像素判据不能识字，需逐图查看。PNG 哈希和各图的呈现号在 `native-world.json`。
 
 ## 2026-12-21 实测
 

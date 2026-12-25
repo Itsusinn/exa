@@ -17,13 +17,14 @@ offscreen = [
     "dep:exa-native-ui", "exa-native-ui/gpu", "dep:png", "dep:pollster", "dep:wgpu",
 ]
 desktop = [
-    "dep:anyhow", "dep:exa-native-renderer", "exa-native-renderer/gpu",
+    "dep:exa-local-server", "dep:anyhow", "dep:exa-native-renderer", "exa-native-renderer/gpu",
     "dep:exa-native-ui", "exa-native-ui/gpu", "dep:clipboard-win", "dep:cpal",
     "dep:png", "dep:pollster", "dep:wgpu", "dep:winit", "dep:windows-sys",
 ]
 window-check = ["desktop", "dep:serde_json", "dep:ring"]
 
 [dependencies]
+exa-local-server = { path = "../local-server", optional = true }
 exa-native-client = { path = "../native-client" }
 anyhow = { version = "1", optional = true }
 cpal = { version = "=0.17.3", default-features = false, optional = true }
@@ -42,3 +43,6 @@ winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = { version = "=5.4.3", default-features = false, optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_System_StationsAndDesktops", "Win32_System_Threading"], optional = true }
+
+[dev-dependencies]
+exa-local-server = { path = "../local-server" }

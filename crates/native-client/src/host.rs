@@ -153,6 +153,13 @@ pub struct Host {
 }
 
 impl Host {
+    pub fn with_launcher(launcher: exa_client::local_server::Launcher) -> Self {
+        Self {
+            session: Session::with_launcher(launcher),
+            ..Self::default()
+        }
+    }
+
     /// Hand off once after each tick without advancing simulation. Collect releases even after disconnect.
     pub fn update_terrain(
         &mut self,

@@ -4,9 +4,9 @@
 
 ## 实现与审计
 
-- [B2](../../render-scene/README.md) 的 `Package::open_expected` 验证外部完整指纹、几何摘要、表面、轨迹及引用。[上传](../../render-wgpu/src/gpu.rs) 只在显式 `--packed-terrain` 时将单个 Solid 或 Water 表面的连续原字节写入一个 VERTEX | INDEX | COPY_DST 缓冲。按五个原顶点平面与局部 Uint32 索引的实际长度累加边界，核对非零、四字节对齐、加法溢出、总长、设备上限和用量。网格拥有缓冲和偏移，绘制时才借出切片。无重新编码、跨表面或跨 ID 共享。
+- [B2](../../crates/render-scene/README.md) 的 `Package::open_expected` 验证外部完整指纹、几何摘要、表面、轨迹及引用。[上传](../../crates/render-wgpu/src/gpu.rs) 只在显式 `--packed-terrain` 时将单个 Solid 或 Water 表面的连续原字节写入一个 VERTEX | INDEX | COPY_DST 缓冲。按五个原顶点平面与局部 Uint32 索引的实际长度累加边界，核对非零、四字节对齐、加法溢出、总长、设备上限和用量。网格拥有缓冲和偏移，绘制时才借出切片。无重新编码、跨表面或跨 ID 共享。
 - 设顶点数为 n、索引数为 k。地形每面 56n + 4k 字节，分面六次、合并一次。工业仍为五次、32n + 4k 加每实例 28 字节。空网格保留逻辑 ID，物理数为零。相机和探针标签不计入几何。无改动材质、可见选择、剔除、绘制顺序、同步或 [D2c3](mesh-cpu.md) 的生成任务。
-- [驻留表](../../render-wgpu/src/scene.rs) 按原批次切换并立即移除 release，close 释放剩余项。普通回放从实际持有的缓冲统计驻留 buffers 和 buffer_bytes。普通和基准的 upload_api_calls、upload_bytes 都来自该批实际几何与实例写入，每个新缓冲写一次。[审计](../../render-wgpu/examples/compare/records.rs) 从清单独立重算每批新建量与普通回放驻留量。四遍基准沿用轻量观察，不在计时区增加驻留扫描。主机引用清零不能证明驱动在同一时刻释放内存。
+- [驻留表](../../crates/render-wgpu/src/scene.rs) 按原批次切换并立即移除 release，close 释放剩余项。普通回放从实际持有的缓冲统计驻留 buffers 和 buffer_bytes。普通和基准的 upload_api_calls、upload_bytes 都来自该批实际几何与实例写入，每个新缓冲写一次。[审计](../../crates/render-wgpu/examples/compare/records.rs) 从清单独立重算每批新建量与普通回放驻留量。四遍基准沿用轻量观察，不在计时区增加驻留扫描。主机引用清零不能证明驱动在同一时刻释放内存。
 - `terrain_layout` 贯穿含 wgpu 的 run.json、wgpu 的启动记录、采样 resources.json、result.json、每批记录、comparison.json 和 [bench_report](bench-report.md) 的根及 wgpu 身份。启动器只向 wgpu 传开关，Godot 保持公共参照，不接收布局字段。未知模式、重复参数、错配或混组均拒绝。旧记录无字段时仅接受默认分面计数，同一组的 wgpu 普通和基准记录须使用相同标记形式。历史 Godot 固定日照和正式游戏没有此入口。
 - [四遍计时](replay-benchmark.md) 仍将 write_buffer 的嵌套时间包含在构建内，切换后至 published 为释放，另列 close、reset、after_reset 和全进程末尾一次 drain。E1b 应同时看这些区间、遍总量、重连、创建、清理和[采样覆盖](process-sampling.md)，防止只看某个阶段。不要把主机区间直接归因于驱动内部。
 

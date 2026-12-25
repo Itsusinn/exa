@@ -412,7 +412,7 @@ fn drain_summary_shows_liters_first_and_keeps_small_residues_visible() {
         (1e-10, "1.00e-10", "5.55e-9", "8.36e-6"),
     ] {
         let (mut s, _peer) = setup(Tank);
-        exa_server::process::fill_water(machine(&mut s), liters, 293.15).unwrap();
+        exa_process::process::fill_water(machine(&mut s), liters, 293.15).unwrap();
         let plan = prepare(&s, DrainWater).unwrap();
         assert!(
             plan.summary()
@@ -428,7 +428,7 @@ fn drain_summary_shows_liters_first_and_keeps_small_residues_visible() {
 #[test]
 fn drain_rejects_one_ulp_changes_even_when_the_summary_is_identical() {
     let (mut s, mut peer) = setup(Tank);
-    exa_server::process::fill_water(machine(&mut s), 0.25, 293.15).unwrap();
+    exa_process::process::fill_water(machine(&mut s), 0.25, 293.15).unwrap();
     let original = machine(&mut s).clone();
     let old = prepare(&s, DrainWater).unwrap();
     machine(&mut s).contents[0].moles = original.contents[0].moles.next_up();
@@ -448,7 +448,7 @@ fn drain_rejects_one_ulp_changes_even_when_the_summary_is_identical() {
 fn drain_rejects_bad_material_and_single_bit_changes_without_mutating_the_tank() {
     let (mut s, mut peer) = setup(Tank);
     assert!(prepare(&s, DrainWater).is_err());
-    exa_server::process::fill_water(machine(&mut s), 1.2345, 301.234).unwrap();
+    exa_process::process::fill_water(machine(&mut s), 1.2345, 301.234).unwrap();
     let tank = machine(&mut s).clone();
     machine(&mut s).contents[0].material = "unknown".into();
     assert!(prepare(&s, DrainWater).is_err());

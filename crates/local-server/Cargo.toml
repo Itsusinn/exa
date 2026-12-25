@@ -1,0 +1,15 @@
+[package]
+name = "exa-local-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+exa-client = { path = "../client" }
+exa-protocol = { path = "../protocol" }
+exa-server = { path = "../server" }
+tokio = { version = "1", features = ["rt", "sync"] }
+
+[dev-dependencies]
+exa-simulation = { path = "../simulation" }

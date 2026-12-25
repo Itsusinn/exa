@@ -1,0 +1,36 @@
+{
+  "exa-model": { "layer": "Domain" },
+  "exa-catalog": { "layer": "Data", "normal": ["exa-model"] },
+  "exa-codec": { "layer": "Data", "normal": ["exa-model"] },
+  "exa-process": { "layer": "Data", "normal": ["exa-model"] },
+  "exa-protocol": { "layer": "Protocol", "normal": ["exa-codec", "exa-model"] },
+  "exa-simulation": { "layer": "Rules", "normal": ["exa-model", "exa-protocol"] },
+  "exa-render-replay": { "layer": "Rules", "normal": ["exa-protocol"] },
+  "exa-server": {
+    "layer": "Authority",
+    "normal": ["exa-catalog", "exa-codec", "exa-model", "exa-process", "exa-protocol", "exa-simulation"]
+  },
+  "exa-client-core": { "layer": "State", "normal": ["exa-protocol", "exa-simulation"] },
+  "exa-client": {
+    "layer": "Session",
+    "normal": ["exa-catalog", "exa-client-core", "exa-codec", "exa-process", "exa-protocol", "exa-simulation"]
+  },
+  "exa-native-client": {
+    "layer": "Controller",
+    "normal": ["exa-client", "exa-client-core", "exa-protocol", "exa-render-replay"]
+  },
+  "exa-native-ui": { "layer": "View", "normal": ["exa-native-client", "exa-protocol"] },
+  "exa-native-renderer": { "layer": "View", "normal": ["exa-client", "exa-native-client", "exa-protocol"] },
+  "exa-local-server": { "layer": "Loopback", "normal": ["exa-client", "exa-protocol", "exa-server"] },
+  "exa-desktop": {
+    "layer": "Desktop",
+    "normal": ["exa-native-client"],
+    "optional": ["exa-local-server", "exa-native-renderer", "exa-native-ui"]
+  },
+  "exa-render-capture": {
+    "layer": "Capture",
+    "normal": ["exa-client", "exa-client-core", "exa-codec", "exa-protocol", "exa-render-replay", "exa-server", "exa-simulation"]
+  },
+  "exa-render-scene": { "layer": "Scene", "optional": ["exa-client", "exa-render-capture", "exa-render-replay"] },
+  "exa-render-wgpu": { "layer": "Comparison", "normal": ["exa-render-scene"] }
+}

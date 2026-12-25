@@ -182,7 +182,7 @@ N 暖候选，首列数值为每遍该站主间隔合计的均值，随后是该
 本轮在 `Itsusinn/exa-r10-render` 干净起点 `69ee5a9283d47e0b0569f1d799497bd41b11af84`，已核含 R6 `272f2f876c93a743db2b90626e43be11a85e5a2f`。证据根为本树 **`target/r10-e1b-69ee5a92-c71b/`**，下文路径相对它。2026-12-21 UTC+8，07:27:00 写 `plan.txt` 并依序构建，07:27:27–07:28:29 正确性，07:28:49–07:32:12 首轮计时，07:32:40–07:34:16 补跑。全部本次重测，旧 [D2a](common-quality-benchmark.md) 和 E1a 不进入分布。原始证据仅在本机。
 
 - Windows 11 专业工作站版 10.0.26200，Ryzen 9 7900X，12 核 24 线程，系统可见 31.10 GiB。AMD Radeon RX 7900 XTX 独显，32.0.31036.5004，Vulkan 1.4.349，AMD proprietary 26.7.1 (LLPC)。Rust stable 1.100.1、LLVM 23.1.5、x86_64-pc-windows-msvc，release 优化。已导入 Godot 4.7.2 Mono ed1daf0bf 源码项目，控制台包装器拉起引擎，加载 debug 扩展 API 4.7，独立回放脚本不调用游戏模拟。实窗要求 Windows 独立桌面、该 Vulkan 适配器支持 Immediate、S 组有对应 PDH 计数器。
-- [B2 固定包](../../render-scene/README.md) `target/r10-b2-7fd24d1c/run1`，外部指定 scene.json SHA-256 `ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5`，geometry.bin `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。Rust 调 Package::open_expected，Godot 独立核验。重建同路线时同步替换目录与独立指纹，重取全部数据，批号与数值按新包重算。
+- [B2 固定包](../../crates/render-scene/README.md) `target/r10-b2-7fd24d1c/run1`，外部指定 scene.json SHA-256 `ecf88dc030e0ccb9e4707a0a08a548560af7baea56f1a8cc4d539745f52a59a5`，geometry.bin `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。Rust 调 Package::open_expected，Godot 独立核验。重建同路线时同步替换目录与独立指纹，重取全部数据，批号与数值按新包重算。
 - [公共画质](godot-replay.md) 使用实际 30 Hz 逻辑步轨迹，不按墙钟限速。1280×800，纵向 72°，0.05–2048 m，VSync 关，无帧率上限，背面剔除，深度写入，公共底色和法线光照，不透明水。无 AA、GI、阴影、雾、额外贴图及 UI。G 为 Godot Forward+ 视口统计，W 为 wgpu Vulkan 全选择投递。维持两端各自可见性和实例策略，逐批核对同端普通值。每遍 G 46,537 次绘制、57,089,494 图元，W 167,363 次、174,134,132 三角形。两端工作量与终点不同。
 - 先在根目录执行 [E1a 构建和正确性命令](terrain-buffers.md#可复跑命令) 的前两段，含中间的共用 Godot capture，第二段分别对 split、packed 执行一次。独占本轮 Cargo 和 GPU，PowerShell 7.4+，清空本进程 RUSTC_WRAPPER，CARGO_TARGET_DIR 指向本树 target，显式 EXA_R10_ADAPTER 为上述全名。只用 replay_pair [独立非输入桌面](wgpu-window.md) 开窗，虚拟输入，每端新 Job、用户目录、EXA 身份、设置、存档、证书。离屏只走 E1a 无窗口命令。
 - 在每次图形命令前后，用 `Get-CimInstance Win32_VideoController`、`Get-Process` 和 `Get-WinEvent` 核对控制器状态与驱动版本、相关进程以及本轮起始前一分钟以来 System、Application 的 Display、AMD、WHEA、DxgKrnl、4101、崩溃和 LiveKernelEvent 等记录。设备丢失、重置、桌面或隔离异常立即停止全部图形尝试并保留现场。严禁切换桌面和真实输入。33 组图形前后控制器正常，未发现相关进程残留或异常事件。本轮未运行 live、长程、编辑器或导出。[R10-D2b3b1 首次长程截图](godot-live-long.md) 在洞穴阶段出现过一次 Vulkan 设备丢失，原因仍未知。
@@ -253,7 +253,7 @@ foreach($layout in 'split','packed'){
 
 ### 采样审核失败与补跑
 
-原 16 组回放均正常退出。首次离线审计在两组 Godot 的 resources.json 样本 14 拒绝了进程计数。packed/04-SG 私有提交 912,424,960 B 大于同点 peak_pagefile 912,388,096 B，split/05-SG 工作集 650,698,752 B 大于 peak_working_set 650,694,656 B。可确定的是[计数关系检查](../../render-wgpu/examples/bench_report/resources.rs)失败，无法从快照确定成因。原路径及两份 `report.log` 和未完成的 `report/` 均保留，`excluded.txt` 另记原两对每遍 replay / 重连间隔 / 释放的微秒原数。未按耗时挑选。
+原 16 组回放均正常退出。首次离线审计在两组 Godot 的 resources.json 样本 14 拒绝了进程计数。packed/04-SG 私有提交 912,424,960 B 大于同点 peak_pagefile 912,388,096 B，split/05-SG 工作集 650,698,752 B 大于 peak_working_set 650,694,656 B。可确定的是[计数关系检查](../../crates/render-wgpu/examples/bench_report/resources.rs)失败，无法从快照确定成因。原路径及两份 `report.log` 和未完成的 `report/` 均保留，`excluded.txt` 另记原两对每遍 replay / 重连间隔 / 释放的微秒原数。未按耗时挑选。
 
 按计划在 08 后补齐两整对，04 先 split，05 先 packed，仍为 SG，各组新目录加 `-r1`。首次补跑的 packed/04-SG-r1 中，Godot 样本 6 又出现工作集 308,854,784 B 大于同点峰值 308,850,688 B，见 `packed/final.log`。保留该对原件和中间版本 `final/`、`split/repeat/`，04 整对按原序再跑至 `04-SG-r2`。因此正式八对的 04、05 实测位置偏后，采样与时序可能混杂。无采样主分析不受替换。复核这批原件时，在上面报告循环前将 `$seq[3]`、`$seq[4]` 分别设为 `'04-SG-r2'`、`'05-SG-r1'`，用全新报告目录并保留原输入的绝对路径。
 

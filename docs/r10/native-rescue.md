@@ -1,6 +1,6 @@
 # 双窗口失温救援与继任
 
-[生产虚拟输入](../../native-desktop/src/check/rescue.rs)驱动两个 1280×800 的 Vulkan 窗口，在两张独立非输入桌面连接同一台独立生存服。[一次性场景](../../server/src/voxel/personal/tests/workshop/rescue.rs)用雪地、4 点生命和严重失温启动第一名玩家，另一名玩家背包只容得下一份口粮。只有死亡者能看到死因、死亡位置和继任按钮。
+[生产虚拟输入](../../crates/native-desktop/src/check/rescue.rs)驱动两个 1280×800 的 Vulkan 窗口，在两张独立非输入桌面连接同一台独立生存服。[一次性场景](../../crates/server/src/voxel/personal/tests/workshop/rescue.rs)用雪地、4 点生命和严重失温启动第一名玩家，另一名玩家背包只容得下一份口粮。只有死亡者能看到死因、死亡位置和继任按钮。
 
 ## 复跑
 
@@ -29,7 +29,7 @@ if ($LASTEXITCODE) { throw 'Stopped rescue audit failed' }
 
 ## 证据边界
 
-[独立审核](../../render-wgpu/examples/replay_pair/desktop/drops/rescue.rs)重算虚拟输入、死亡与重连、新旧工具、两端背包和遗物包变化。逐帧核服务器拍数与回执，两个进程的本地时钟不直接比较。工具身份只记录摘要。图像审查使用裁剪内的文字框、亮度和颜色，以及第四格物品等特征。两次死亡卡片内容相同，绑定具体呈现帧依赖 RGBA 摘要。最终角色、物品实例和归档由[服务端读档](../../server/src/voxel/personal/tests/workshop/audit.rs)独立核对。
+[独立审核](../../crates/render-wgpu/examples/replay_pair/desktop/drops/rescue.rs)重算虚拟输入、死亡与重连、新旧工具、两端背包和遗物包变化。逐帧核服务器拍数与回执，两个进程的本地时钟不直接比较。工具身份只记录摘要。图像审查使用裁剪内的文字框、亮度和颜色，以及第四格物品等特征。两次死亡卡片内容相同，绑定具体呈现帧依赖 RGBA 摘要。最终角色、物品实例和归档由[服务端读档](../../crates/server/src/voxel/personal/tests/workshop/audit.rs)独立核对。
 
 ## M12e 实测
 

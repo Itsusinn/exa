@@ -1,6 +1,8 @@
 # R10-B3 · Godot 同场景回放
 
-[回放入口](../../godot/tests/r10_replay.gd) 在已导入的源码工程中用独立 SceneTree 播放 [B2 v1](../../render-scene/README.md)。它只读离线数据，不实例化正式主场景、连接服务器或写世界。原工程 Forward+、SDFGI、正式入口和导出排除 `tests/*` 保持原样。这里测公共画质子集的批次交接。完整画质、GI 差异、端到端性能及长期帧时间留给 D，原版结果见 [R6 基线](r6-baseline.md)。
+> 本文记录旧版 Godot 工程实验，复跑命令适用于当时的源码树。当前桌面入口和验证步骤见[原生回归](acceptance.md#原生回归)。
+
+[回放入口](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay.gd) 在已导入的源码工程中用独立 SceneTree 播放 [B2 v1](../../crates/render-scene/README.md)。它只读离线数据，不实例化正式主场景、连接服务器或写世界。原工程 Forward+、SDFGI、正式入口和导出排除 `tests/*` 保持原样。这里测公共画质子集的批次交接。完整画质、GI 差异、端到端性能及长期帧时间留给 D，原版结果见 [R6 基线](r6-baseline.md)。
 
 单 Godot 的 [D2b1 固定日照正式画质回放](godot-quality-replay.md) 另用显式选项，不能并入下文的公共档像素或计时对照。
 
@@ -32,9 +34,9 @@ foreach ($mode in 'capture','no-readback') {
 
 - 实测 Windows，Godot 4.7.2 Mono，Vulkan 1.4.349，Forward+，AMD Radeon RX 7900 XTX。1280×800，纵向 72°，裁面 0.05–2048 m，右手 Y 向上，零朝向 −Z。按 eye 和弧度 `(pitch, -yaw, 0)` 使用 Camera3D，核对实际位置与前向。禁用插值，cut 额外重置。30 Hz 逻辑时间只随步推进，不做墙钟配速。加载期限制空帧 60 FPS，回放期读取 max_fps 和 vsync 均为 0。未测 DWM 或显示器刷新。
 - 独立 Environment 使用线性映射、默认单位曝光与 sRGB 背景 `#97b9d0`，PNG 实测同色。渲染比例 1，MSAA、TAA、FXAA、去色带、GI、雾、阴影、动态灯光、额外贴图和 UI 均关闭。CW、背面剔除、正常深度测试和不透明写深度，水同样不透明。
-- [着色器](../../godot/tests/r10_replay.gdshader) 用 MODEL_NORMAL_MATRIX 在顶点阶段转到世界空间，片元归一化。输出 `base_linear.rgb * (0.35 + 0.65 * max(0, dot(normalize(world_normal), normalize(vec3(0.45,0.82,0.35)))))`，由 Forward+ 做 sRGB 输出。地形以 CUSTOM0 RGBA32F 保存原始线性色，避免内建顶点色的 8 位量化。工业直接传线性 albedo_linear.rgb，未使用金属度和粗糙度。UV 和地形 UV2 仍上传。Godot 内部法线打包、渲染目标精度及输出舍入可能带来像素差异。
-- [后台读取](../../godot/tests/r10_replay_data.gd) 对实际解码的 JSON 字节、scene.sha256 和清单绑定的几何缓冲独立复核 SHA-256，检查版本、尺寸、连续偏移、属性和索引。纯数据一次批量解码，不在帧内读包。主线程为每个非空新 ID 新建 ArrayMesh，即使多个 ID 指向同一表面也逐份上传。每个工业模型内的四个平移实例共享该 ID 的网格。空结果有回执、无节点。核验表面数量、格式、材质、顶点和索引长度后，在同一主线程回调切换相机和完整选择集，随后释放旧节点。未选中的驻留节点隐藏，重连后检查所有存活 ID 的 session。close 先清可见再逐个回收，额外等待一帧。底层 GPU 资源寿命由引擎管理。
-- 每批对照所有实际节点的网格、场景树可见性、工业位置、驻留远景瓦片和三角形。[覆盖检查](../../godot/tests/r10_replay_cut.gd) 从可见 ID 重数完整八段列和远景瓦片，按 512 m 根分区，排除回退、重复与父子重叠，空结果也计覆盖。仅末批按 gate 要求近区或完整森林。版本与目标的就绪性仍取自已核验 B2 计划。逻辑覆盖不代表 GPU 像素覆盖。
+- [着色器](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay.gdshader) 用 MODEL_NORMAL_MATRIX 在顶点阶段转到世界空间，片元归一化。输出 `base_linear.rgb * (0.35 + 0.65 * max(0, dot(normalize(world_normal), normalize(vec3(0.45,0.82,0.35)))))`，由 Forward+ 做 sRGB 输出。地形以 CUSTOM0 RGBA32F 保存原始线性色，避免内建顶点色的 8 位量化。工业直接传线性 albedo_linear.rgb，未使用金属度和粗糙度。UV 和地形 UV2 仍上传。Godot 内部法线打包、渲染目标精度及输出舍入可能带来像素差异。
+- [后台读取](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay_data.gd) 对实际解码的 JSON 字节、scene.sha256 和清单绑定的几何缓冲独立复核 SHA-256，检查版本、尺寸、连续偏移、属性和索引。纯数据一次批量解码，不在帧内读包。主线程为每个非空新 ID 新建 ArrayMesh，即使多个 ID 指向同一表面也逐份上传。每个工业模型内的四个平移实例共享该 ID 的网格。空结果有回执、无节点。核验表面数量、格式、材质、顶点和索引长度后，在同一主线程回调切换相机和完整选择集，随后释放旧节点。未选中的驻留节点隐藏，重连后检查所有存活 ID 的 session。close 先清可见再逐个回收，额外等待一帧。底层 GPU 资源寿命由引擎管理。
+- 每批对照所有实际节点的网格、场景树可见性、工业位置、驻留远景瓦片和三角形。[覆盖检查](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/tests/r10_replay_cut.gd) 从可见 ID 重数完整八段列和远景瓦片，按 512 m 根分区，排除回退、重复与父子重叠，空结果也计覆盖。仅末批按 gate 要求近区或完整森林。版本与目标的就绪性仍取自已核验 B2 计划。逻辑覆盖不代表 GPU 像素覆盖。
 - 每批从 process_frame 发布后等待 frame_pre_draw 和 frame_post_draw，检查连续绘制帧号和可绘窗口。只有 capture 在该批 post_draw 后、下一次切换前读回根视口，在内存中暂存并排除纯色图。按森林根数变化、飞行中心变化和其他机位末批采样。日志与 PNG 在回放后落盘。no-readback 路径只读 CPU 网格元数据与引擎统计，禁用图像和几何缓冲回读。绘制通知与统计反映引擎帧提交，未测独立 GPU 完成时间、交换链呈现或物理屏幕可见性。
 
 ## B4 与 D 对照

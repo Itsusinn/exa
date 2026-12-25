@@ -27,7 +27,7 @@ pub(super) fn login() -> [ServerMessage; 4] {
             mode: GameMode::Survival,
             clock: Default::default(),
         },
-        ServerMessage::ItemCatalog(exa_server::items::registry().unwrap().clone()),
+        ServerMessage::ItemCatalog(exa_catalog::registry().unwrap().clone()),
         ServerMessage::RecipeCatalog(exa_server::recipes::practice_table().unwrap().into()),
     ]
 }

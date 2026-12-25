@@ -41,7 +41,8 @@ fn game() -> Controller {
         (key == "EXA_SAVE_PATH").then(|| dir.join("world.bin").into_os_string())
     })
     .unwrap();
-    let (mut g, _) = Controller::open(&start, Mode::Virtual).unwrap();
+    let (mut g, _) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start).unwrap();
     assert!(g.set_identity_path(dir.join("id")));
     let _ = g.focus(true);
     let _ = g.menu_presented();

@@ -329,7 +329,8 @@ fn sandbox_sites() -> Result<()> {
     fs::create_dir(&root)?;
     let mut start = menu::startup(&root)?;
     start.launch.mode = Launch::Sandbox;
-    let (mut game, file) = Controller::open(&start, Mode::Virtual)?;
+    let (mut game, file) =
+        Controller::open_with_launcher(&start, Mode::Virtual, exa_local_server::start)?;
     ensure!(game.set_identity_path(root.join("client.uuid")));
     let mut ui = Status::new(&start, file, Mode::Virtual);
     ui.install_for_layout_test();

@@ -10,7 +10,7 @@
 
 默认只生成 CPU 界面。启用 `gpu` 后，`painter::Painter` 可把同一份 egui 0.37.0 输出叠加到 wgpu 31.0.1 场景。桌面负责平台输入、剪贴板、IME、帧提交和控制器副作用。
 
-1. 用 `theme::fonts::install_windows` 初始化一次。优先读取 Windows 已安装的微软雅黑 UI，依次尝试微软雅黑、Noto Sans SC、思源黑体、等线和宋体。缺少粗体时标题沿用常规字重。没有可用的中文字体时，请在启动器显示返回的目录和安装提示。禁止把系统字体复制进资源或发行包。egui 与 epaint 使用 MIT 或 Apache-2.0 许可，未启用内嵌默认字体。标志按项目原有 [exa.svg](../godot/materials/exa.svg) 坐标绘制。
+1. 用 `theme::fonts::install_windows` 初始化一次。优先读取 Windows 已安装的微软雅黑 UI，依次尝试微软雅黑、Noto Sans SC、思源黑体、等线和宋体。缺少粗体时标题沿用常规字重。没有可用的中文字体时，请在启动器显示返回的目录和安装提示。禁止把系统字体复制进资源或发行包。egui 与 epaint 使用 MIT 或 Apache-2.0 许可，未启用内嵌默认字体。标志按项目原有 [exa.svg](https://github.com/Itsusinn/exa/blob/7f50a64565e4eb1e37f6711d0c091ae287373601/godot/materials/exa.svg) 坐标绘制。
 2. 将 `Controller::open` 使用的启动参数和返回的设置值交给 `Menu::new`。同步会话后、分派事件前调用 `Menu::sync`。按顺序处理失焦、释放键和控制器的每个 Effects。菜单可见时把输入交给 egui，并让 `Controller::event` 知道事件已消费。游戏中由控制器发出 `Open(Pause)` 后调用 `Menu::pause` 并立即 `set_ui`，不再转发这次 Esc。
 3. 用 `theme::pixels_per_point` 根据界面偏好、物理尺寸与系统 DPI 倍率计算有效倍率。将其写入当前 viewport 的 `native_pixels_per_point`，客户区和绝对指针坐标都除以该倍率。跳过最小化的窗口。每次显示帧调用一次 `Menu::run`，或用 `run_with` 在同一帧内绘制游戏界面。多遍布局回调里不派发命令。
 4. 处理返回的 `ui` 时仅对 Some 调用 `Controller::set_ui`。关闭菜单的最后一批输入仍标记为 `consumed`，不能用它捕获鼠标。将 `cue` 交给现有 Mixer。接收 `full` 的平台输出和视口请求，按实际 `pixels_per_point` 细分形状，绘制前上传纹理，绘制后释放纹理。背景和菜单实际完成呈现后才回报 `Controller::menu_presented`，交由控制器判断两帧门槛。
@@ -431,7 +431,7 @@ CPU 测试检查多遍布局、窄窗、输入精度、丢帧恢复、修订与�
 
 在安装了微软雅黑 UI 常规与粗体的 Windows 上，另运行 `cargo +stable test --locked --jobs 2 -p exa-native-ui windows_yahei_glyphs_and_regular_fallback -- --ignored`。此项要求两个真实字体集合，检查字面、中文、拉丁字符、数字、方向符号及无粗体回退。普通 CI 结果不能代替字形验收。CPU 布局、字形和三角化检查不覆盖实窗、硬件输入、图形后端、实际听感或 TLS 连接。
 
-`cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features` 还会检查裁剪、坐标变换、网格和图集更新边界，不主动访问 GPU。硬件专项显式忽略，复跑前后按[驱动与系统事件检查](../docs/r10/terrain-buffer-benchmark.md)核对显卡、相关进程和系统日志。设备丢失、重置或隔离异常时立即停止并保留证据。
+`cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features` 还会检查裁剪、坐标变换、网格和图集更新边界，不主动访问 GPU。硬件专项显式忽略，复跑前后按[驱动与系统事件检查](../../docs/r10/terrain-buffer-benchmark.md)核对显卡、相关进程和系统日志。设备丢失、重置或隔离异常时立即停止并保留证据。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''
@@ -470,7 +470,7 @@ cargo +stable test --locked --jobs 2 -p exa-native-ui --all-features painter::ha
 
 ## 物品名称和分类
 
-对照 R7 的 `godot/tests/hud.gd` 第 32–102、225–266 行及后续旧物品与大堆叠断言。原生显示按稳定 ID 在内嵌目录取名称和分类，两个旧补给 ID 分别显示“野外补给”和“补给品”。未知 ID 用服务端名称或原键，旧名去掉一次 `legacy:` 前缀，格子内换行与制表符转为空格。详情增加分类与图标。数量、重量、体积、用途和耐久仍取当前会话，服务器日志匹配仍用原名。
+对照 R7 的 `godot/tests/hud.gd` 第 32–102、225–266 行及后续旧物品与大堆叠断言。原生显示按稳定 ID 在[内嵌目录](../catalog/items/README.md)取中文名称，已知物品的分类取自[本次会话的定义](../client/src/presentation.rs)，两个旧补给 ID 分别显示“野外补给”和“补给品”。未知 ID 归入“其他”，用服务端名称或原键，旧名去掉一次 `legacy:` 前缀，格子内换行与制表符转为空格。详情增加分类与图标。数量、重量、体积、用途和耐久仍取当前会话，服务器日志匹配仍用原名。
 
 使用本树新建的 `target/linux-r10/<编号>` 作为 `EXA_HOST_TEST_DIR`，每轮换目录。设置 `SystemRoot/Fonts` 下的系统中文字体。离屏专项另设 `EXA_R10_ADAPTER` 为已核实的空闲 Vulkan 硬件全名，前后核对设备与驱动状态，设备丢失或复位即停。仅用虚拟输入。
 

@@ -1,5 +1,7 @@
 # R10-D2b2 · Godot 固定日照实窗成本
 
+> 本文记录旧版 Godot 工程实验，复跑命令适用于当时的源码树。当前桌面入口和验证步骤见[原生回归](acceptance.md#原生回归)。
+
 **首遍首批耗时约 2.6 秒，后三遍每遍都在工业画廊停顿。** 无采样四进程首批中位 2552.107 ms，首遍整条轨迹均值 5767.380 ms。后三遍均值 1351.007 ms，主间隔 p99 只有 16.031 ms，但 12 遍各有一次超过 50 ms 的画廊末批。带采样的另四进程也出现相同位置的停顿。首遍大部分时间花在绘制前后信号之间，后三遍该批主要花在主机构建上传段，不能从这些时间直接断定着色器编译、驱动或 GI 各占多少。
 
 本次只测 [Godot 固定日照回放](godot-quality-replay.md)。[公共档](common-quality-benchmark.md) 的光照、抗锯齿、材质、加载转换、脚本检查及遍间重置不同。不能把差值全归因于 GI，也不与缺少对应画质的 wgpu 求收益比。
@@ -177,7 +179,7 @@
 2026-12-21 在 `Itsusinn/exa-r10-render` 的 `6adaf6ddbc9691fbe67bd21dda5738b7d559b3ae` 开始，包含 R6 `272f2f876c93a743db2b90626e43be11a85e5a2f`。本机原件根 **`target/r10-d2b2-6adaf6dd-59cb`**。预先记录 plan.txt、env.txt 和 before.txt，测量后复查 after.txt。构建和 GPU 时段独占，系统后台、驱动缓存、功耗和温度未锁定。
 
 - Windows 11 专业工作站版 10.0.26200，Ryzen 9 7900X，12 核 24 线程，可见物理内存 33,396,600,832 B，RX 7900 XTX 驱动 32.0.31036.5004，Vulkan 1.4.349。Rust stable 1.100.1 (20ddd0171)、LLVM 23.1.5、Cargo 1.100.1、x86_64-pc-windows-msvc。Godot 4.7.2 Mono official ed1daf0bf，源码工程已导入，加载 debug 扩展，独立 SceneTree 回放没有调用正式桥接运行模拟。
-- [B2 v1](../../render-scene/README.md) 的 scene.json 指纹见命令，geometry.bin 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。使用外部约定指纹验包，逐步使用实际相机、上传、可见选择、释放和会话。重建同路线须同时换包、独立指纹和全部实录，本文批号只属于该包。
+- [B2 v1](../../crates/render-scene/README.md) 的 scene.json 指纹见命令，geometry.bin 为 `8ed5131fe23a299ef044339cd69a5ca024be1a13524412720c29d643f39d55d3`。使用外部约定指纹验包，逐步使用实际相机、上传、可见选择、释放和会话。重建同路线须同时换包、独立指纹和全部实录，本文批号只属于该包。
 - [固定日照](godot-quality-replay.md) 为 Windows Vulkan Forward+，1280×800 原比例，纵向 72°，0.05–2048 m，MSAA 4×，VSync、限帧、TAA 和屏幕 AA 关。4096 阴影图、100 m 四分区、ACES、SSAO、SSR、雾、四级 0.35 m SDFGI，正式体素材质和透明水，工业简化材质。近区、工业和步长 1 远景静态 GI 且投影。30 Hz 逻辑轨迹每批一绘，无墙钟配速。
 - 仅由 [replay_pair](wgpu-window.md) 创建独立非输入桌面、Job、进程、用户目录和 EXA 身份、设置、证书、存档路径。仅虚拟输入，隔离失败立即停止。PowerShell 7 在仓库根执行，GODOT_BIN 指向主程序。计时前的两次完整审核另存，不能并入计时。保留原路径，离线工具核验绝对启动参数。
 

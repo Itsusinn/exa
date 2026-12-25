@@ -1,6 +1,6 @@
 # Windows 独立包验收
 
-[打包脚本](../../scripts/native.rs)负责生成包，[成品启动器](../../render-wgpu/examples/replay_pair/desktop/package.rs)只在本机验证。随包提供[用户说明](windows.md)。普通客户端启用 `desktop`，不带 `window-check`。启动器留在包外。当前流程未切换正式发布入口。
+[打包脚本](../../scripts/native.rs)负责生成包，[成品启动器](../../crates/render-wgpu/examples/replay_pair/desktop/package.rs)只在本机验证。随包提供[用户说明](windows.md)。普通客户端启用 `desktop`，不带 `window-check`。启动器留在包外。当前流程未切换正式发布入口。
 
 ## 构建与解压
 
@@ -73,7 +73,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-server --lib voxel::utilit
 if ($LASTEXITCODE -or !(Select-String -LiteralPath "$d/package-audit.log" -SimpleMatch 'test result: ok. 1 passed; 0 failed; 0 ignored;')) { throw 'Station archive audit failed' }
 ```
 
-[独立审计](../../server/src/voxel/utility_graphics/audit/package.rs)核三份报告的摘要、程序与窗口退出、源号、档位、截图及每份档案的 11 项摘要，持有三组双锁，使用服务端加载器读取 v29 存档。检查玩家、地图、设备、下一设备号和交换账目。工业归档允许世代不同和保存时钟前进，时间须与各自世界 tick 一致。结束前复核三份报告和各 13 件含空锁的字节与修改时间。驱动缓存由外层守卫另查。退出后复核锁可独占、目录和摘要不变。
+[独立审计](../../crates/server/src/voxel/utility_graphics/audit/package.rs)核三份报告的摘要、程序与窗口退出、源号、档位、截图及每份档案的 11 项摘要，持有三组双锁，使用服务端加载器读取 v29 存档。检查玩家、地图、设备、下一设备号和交换账目。工业归档允许世代不同和保存时钟前进，时间须与各自世界 tick 一致。结束前复核三份报告和各 13 件含空锁的字节与修改时间。驱动缓存由外层守卫另查。退出后复核锁可独占、目录和摘要不变。
 
 Linux 已验证合成报告拒绝路径、隔离建站和再次保存、玩家或设备缺失及账目改动拒绝。迁机后的工作树缺少 M13e 原始成品目录。实际 Debug、Release 成品写回尚待 Windows 新轮复验。
 
