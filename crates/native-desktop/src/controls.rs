@@ -94,6 +94,14 @@ impl Controls {
         handled
     }
 
+    /// Feed a local acceptance event through the same controller path as a real
+    /// event. The caller owns the event queue and is responsible for pacing it.
+    #[cfg(feature = "mcp")]
+    pub fn mcp_event(&mut self, event: Event<'_>, pointer: &impl Pointer) -> bool {
+        self.sync_ui(pointer);
+        self.translated(event, false, false, pointer)
+    }
+
     pub fn apply(&mut self, effects: Effects<'_>, pointer: &impl Pointer) {
         if let Some(cursor) = effects.cursor {
             let result = self.owner.apply(cursor, pointer);

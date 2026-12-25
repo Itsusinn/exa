@@ -40,6 +40,8 @@
 
             packages = with pkgs; [
               noto-fonts-cjk-sans
+              vulkan-tools
+              xorg.xvfb
             ];
 
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;

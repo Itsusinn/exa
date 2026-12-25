@@ -71,6 +71,16 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// Enter a destination requested by a local acceptance driver.
+    ///
+    /// The destination still goes through the normal stop/save transition, so the
+    /// acceptance bridge cannot bypass the session lifecycle.
+    pub fn enter_destination(&mut self, destination: Destination) -> Effects<'static> {
+        self.deferred = None;
+        self.host.enter(destination);
+        self.sync()
+    }
+
     /// Release the pointer after J opens successfully. Consume Effects in order.
     pub fn open_design(&mut self, intent: &Intent<'_>) -> Result<Effects<'static>, CommandError> {
         if !self.context.focused

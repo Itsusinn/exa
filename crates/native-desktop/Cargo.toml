@@ -21,6 +21,7 @@ desktop = [
     "dep:exa-native-ui", "exa-native-ui/gpu", "dep:clipboard-win", "dep:cpal",
     "dep:png", "dep:pollster", "dep:wgpu", "dep:winit", "dep:windows-sys",
 ]
+mcp = ["desktop", "dep:serde_json"]
 window-check = ["desktop", "dep:serde_json", "dep:ring"]
 
 [dependencies]

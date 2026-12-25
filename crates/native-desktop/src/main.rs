@@ -9,6 +9,8 @@ mod isolation;
 mod keys;
 mod labels;
 mod materials;
+#[cfg(feature = "mcp")]
+mod mcp;
 mod readback;
 mod sound;
 mod ui;
@@ -40,6 +42,8 @@ fn main() -> Result<()> {
         println!("exa {} (wgpu)", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    #[cfg(feature = "mcp")]
+    let mcp = mcp::Bridge::from_process()?;
     let start = Instant::now();
     #[cfg(feature = "window-check")]
     let check = check::Check::open(start)?;
@@ -48,7 +52,9 @@ fn main() -> Result<()> {
     #[cfg(not(feature = "window-check"))]
     let launch = exa_native_client::settings::Startup::from_process()?;
     let capture = launch.launch.capture.clone();
-    let virtual_input = cfg!(feature = "window-check") || capture.is_some();
+    let virtual_input = cfg!(feature = "window-check")
+        || capture.is_some()
+        || cfg!(feature = "mcp") && mcp.is_some();
     let isolated = env::var_os("EXA_R10_DESKTOP").is_some();
     if isolated {
         ensure!(virtual_input, "Isolated desktop accepts only virtual input");
@@ -60,7 +66,15 @@ fn main() -> Result<()> {
         Mode::Native
     };
     let materials = materials::Materials::new(&launch.features);
-    let (game, settings) = Controller::open_with_launcher(&launch, mode, exa_local_server::start)?;
+    let (mut game, settings) =
+        Controller::open_with_launcher(&launch, mode, exa_local_server::start)?;
+    #[cfg(feature = "mcp")]
+    if let Some(bridge) = &mcp {
+        ensure!(
+            game.set_identity_path(bridge.root().join("client.uuid")),
+            "MCP identity path must be set before entering a world"
+        );
+    }
     #[cfg(feature = "window-check")]
     let game = {
         let mut game = game;
@@ -84,6 +98,10 @@ fn main() -> Result<()> {
         keys: keys::Keys::default(),
         deadline: start + Capture::TIMEOUT,
         capture,
+        #[cfg(feature = "mcp")]
+        mcp,
+        #[cfg(feature = "mcp")]
+        mcp_shot: None,
         ready_frames: 0,
         isolated,
         closing: false,
@@ -132,6 +150,10 @@ struct App {
     keys: keys::Keys,
     deadline: Instant,
     capture: Option<Capture>,
+    #[cfg(feature = "mcp")]
+    mcp: Option<mcp::Bridge>,
+    #[cfg(feature = "mcp")]
+    mcp_shot: Option<mcp::PendingScreenshot>,
     ready_frames: u32,
     isolated: bool,
     closing: bool,
@@ -166,7 +188,7 @@ impl App {
         if native {
             self.controls
                 .focus(window.has_focus(), &SystemPointer(&window));
-        } else if self.capture.is_some() {
+        } else if self.capture.is_some() || cfg!(feature = "mcp") && self.mcp.is_some() {
             // Automatic screenshots set only virtual focus to include the world HUD.
             self.controls.focus(true, &SystemPointer(&window));
         }
@@ -197,6 +219,13 @@ impl App {
     }
 
     fn shot(&self, _size: [u32; 2]) -> Option<Shot> {
+        #[cfg(feature = "mcp")]
+        if let Some(shot) = &self.mcp_shot {
+            return Some(Shot {
+                path: shot.path.clone(),
+                deadline: shot.deadline,
+            });
+        }
         #[cfg(feature = "window-check")]
         if let Some(check) = &self.check {
             return check.shot(_size);
@@ -215,6 +244,12 @@ impl App {
     }
 
     fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
+        #[cfg(feature = "mcp")]
+        if frame.saved {
+            if let Some(shot) = self.mcp_shot.take() {
+                eprintln!("MCP screenshot saved to {:?}", shot.path);
+            }
+        }
         #[cfg(feature = "window-check")]
         if let Some(check) = self.check.as_mut().filter(|check| check.is_quality()) {
             let count = self.gpu.as_ref().context("Missing graphics device")?.count;
@@ -298,6 +333,8 @@ impl App {
             events.exit();
             return Ok(());
         };
+        #[cfg(feature = "mcp")]
+        self.service_mcp(&window);
         let pointer = SystemPointer(&window);
         let size = window.inner_size();
         let drawable = !self.suspended
@@ -406,6 +443,26 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    #[cfg(feature = "mcp")]
+    fn service_mcp(&mut self, window: &Window) {
+        let Some(bridge) = &self.mcp else { return };
+        if self
+            .mcp_shot
+            .as_ref()
+            .is_some_and(|shot| Instant::now() >= shot.deadline)
+        {
+            self.mcp_shot = None;
+        }
+        let pointer = SystemPointer(window);
+        for _ in 0..32 {
+            let Some(call) = bridge.next() else { break };
+            let response = bridge.handle(&call, &mut self.controls, &pointer, &mut self.mcp_shot);
+            if let Some(response) = response {
+                mcp::Bridge::reply(call, response);
+            }
+        }
     }
 
     fn dispatch(&mut self, window: &Window, event: WindowEvent) -> Result<()> {
