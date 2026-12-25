@@ -10,11 +10,11 @@
 - 使用中文沟通，提交信息使用英文。仅在用户授权时提交或推送；提交授权不等于推送授权。
 - 代码注释、变量名和调试信息只用英文。面向玩家的中文提示与调试输出分开处理，验证本地化的测试保留真实界面文案。
 - `scripts/` 下的所有可执行脚本统一使用 `cargo script`（`cargo +nightly -Zscript scripts/<name>.rs`），不新增 PowerShell、Python 或 Shell 脚本入口；可复用 Rust 辅助代码放在 `scripts/support/`。脚本调用项目 Cargo 时使用仓库 stable 工具链，大型构建仍串行且 `--jobs 2`。
-- 架构已全面切换为原生 Rust + wgpu 桌面端（`native-desktop/`、`native-renderer/`、`native-ui/`、`native-client/`、`render-*`），旧版 Godot 工程与 GDExtension 桥接已移除，共享音频、模型和材质原件统一存放在 `assets/`。其他影响架构、依赖体系或玩法范围的选择，应先说明取舍并询问；常规实现细节自行处理。
+- 架构已全面切换为原生 Rust + wgpu 桌面端（全部 Rust workspace crate 统一位于 `crates/` 下，含 `crates/native-desktop/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/native-client/`、`crates/render-*`、`crates/server/` 等），旧版 Godot 工程与 GDExtension 桥接已移除，共享音频、模型和材质原件统一存放在 `assets/`。其他影响架构、依赖体系或玩法范围的选择，应先说明取舍并询问；常规实现细节自行处理。
 
 ## 本轮范围与已确认方向
 
-- **唯一客户端入口为原生 Rust + wgpu（winit + wgpu + egui）**，单人和多人共用独立 Rust 权威服务端（`server/`），Windows 与 Linux 桌面并行维护。
+- **唯一客户端入口为原生 Rust + wgpu（winit + wgpu + egui）**，单人和多人共用独立 Rust 权威服务端（`crates/server/`），Windows 与 Linux 桌面并行维护。
 - 保留 Rust stable、Cargo workspace、`just`、服务端 `hecs` 与经过 TLS 验证的 Quinn/QUIC。独立服务端不依赖窗口系统、GPU 或动态库。
 - 保留并扩展现有玩法：连续移动、跳跃、碰撞、近战、敌人、拾取、背包、聊天、死亡复活、多人同步、生存生理（食水、疲劳、体温、受伤与包扎、遗物与世代）、随身制作与职业、生存供电与双罐净水、车辆与居民委托、沙盒工业与蒸馏设计器。
 - 用户已授权 V7 昼夜、天气与世界音频表现。沿用服务端日历与时间尺度，客户端按同步时刻和已知地表呈现日月、云、雨雪、湿润、水面、环境声和本人脚步。仅调节独立世界音量，不改变系统音量或 Master。保留 `EXA_V7=0` 回退，不增加天气玩法、协议字段或存档事实。
@@ -22,7 +22,7 @@
 - 用户已追加授权按需持续扩展世界：X/Z 支持正负坐标，高度 128，仅保留技术坐标上限。使用稀疏区块，以玩家权威位置提前生成/发送附近区块，显式卸载远处客户端区块；保存已探索区域，迁移先验证并保留旧存档备份。
 - 用户已追加授权出生区域自动生成：新世界统一使用自然地形与结构生成，按实际地表选择安全出生点、箱子、补给和敌人位置；已有存档不回填，默认种子保持不变。
 - 用户已追加授权六类自然生态与 15 种方块、山脊河谷和多层洞穴；旧已探索地形保留，上方补空气。
-- 用户已选择数据驱动结构定义与可复用建筑模板，覆盖村庄、城堡与小镇及碎石道路。服务端按种子、生态和间距生成，使用现有方块与区块存档，只写未探索区块。定义与模板位于 `server/assets/structures/`，变更时验证跨区块、负坐标、保存重开与既有方块保护。
+- 用户已选择数据驱动结构定义与可复用建筑模板，覆盖村庄、城堡与小镇及碎石道路。服务端按种子、生态和间距生成，使用现有方块与区块存档，只写未探索区块。定义与模板位于 `crates/server/assets/structures/`，变更时验证跨区块、负坐标、保存重开与既有方块保护。
 - 用户已追加授权所有玩家在单人和多人中使用 `/tp`、`/fly` 指令（仅沙盒）；飞行按 Space 上升、Shift 下降、Ctrl 加速、松键悬停。由服务端执行并同步，保留碰撞和坐标边界；飞行模式仅在当前生命/会话有效，不扩展账号权限或存档格式。
 - 工业设备阶段演进（均已授权）：
   - 第一至三阶段：储罐、三轴管道、泵、阀门、密闭罐、双流换热器、内置仪表调节、原生 Rust 真实物性与气液平衡（正丁烷/正戊烷 PR78）、物料与能量交换记账、冷热流道隔离。
@@ -34,16 +34,16 @@
 
 | 模块 | 职责与约束 |
 | --- | --- |
-| `model/` | 工业设备事实、设计、几何、成长与物性输入类型；不依赖协议消息、模拟引擎或网络。 |
-| `process/` | 纯 Rust 工业过程、电网、物性与设计求解；仅处理输入数据，不访问世界。服务端负责调度和提交。 |
-| `protocol/` | 消息、共享数据类型及协议版本；设备网络记录与领域事实之间显式转换，不依赖窗口、GPU 或网络运行时。 |
-| `codec/` | Vest 验证的二进制编码/解码组合器与调色板位布局。 |
-| `simulation/` | 客户端与服务端共用的固定步长运动、体素和实体碰撞、网格查询、制作试算、供水与视线规则；保持纯 Rust。 |
-| `client-core/` | 状态、输入队列、预测、权威快照协调和未确认输入重放；不依赖窗口、GPU 或 Tokio。 |
-| `client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期，与呈现分离。 |
-| `native-desktop/`、`native-client/`、`native-renderer/`、`native-ui/`、`render-*` | 原生 Rust + wgpu 桌面客户端、渲染器、UI 与离线回放/捕获验证。 |
+| `crates/model/` | 工业设备事实、设计、几何、成长与物性输入类型；不依赖协议消息、模拟引擎或网络。 |
+| `crates/process/` | 纯 Rust 工业过程、电网、物性与设计求解；仅处理输入数据，不访问世界。服务端负责调度和提交。 |
+| `crates/protocol/` | 消息、共享数据类型及协议版本；设备网络记录与领域事实之间显式转换，不依赖窗口、GPU 或网络运行时。 |
+| `crates/codec/` | Vest 验证的二进制编码/解码组合器与调色板位布局。 |
+| `crates/simulation/` | 客户端与服务端共用的固定步长运动、体素和实体碰撞、网格查询、制作试算、供水与视线规则；保持纯 Rust。 |
+| `crates/client-core/` | 状态、输入队列、预测、权威快照协调和未确认输入重放；不依赖窗口、GPU 或 Tokio。 |
+| `crates/client/` | 可复用会话和 Quinn/QUIC 传输；管理后台任务、有界队列和连接生命周期，与呈现分离。 |
+| `crates/native-desktop/`、`crates/native-client/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/render-*` | 原生 Rust + wgpu 桌面客户端、渲染器、UI 与离线回放/捕获验证。 |
 | `assets/` | 编译期嵌入与打包共享原件：22 份原始 WAV（`assets/audio/`）、工业设备 GLB（`assets/industry/chemical_equipment.glb`）与 Poly Haven 纹理及许可（`assets/textures/`）。 |
-| `server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
+| `crates/server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
 
 避免把项目创建在只用于安装验证的外部沙盒中；正式项目和可复现的构建配置应属于本仓库。
 
@@ -66,12 +66,12 @@
 - 不把 `hecs::Entity` 或宿主实例 ID 当作协议 ID；保持玩家与 NPC 的 ID 空间分离，地面物品 ID 按区域解释。
 - 网络读取任务持续拥有接收流，避免发送事件取消半帧读取；队列有界，每帧消费消息有上限，慢客户端不能阻塞世界广播。
 - 断开连接应释放任务并通知对端。保持 TLS 证书验证，客户端使用服务端当前证书，不能通过跳过验证修复连接问题。
-- 默认保留现有协议和序列化格式。确需修改消息时，同步处理协议版本（见 `protocol/src/messages.rs`）、两端实现和序列化测试，并明确旧客户端兼容策略。
+- 默认保留现有协议和序列化格式。确需修改消息时，同步处理协议版本（见 `crates/protocol/src/messages.rs`）、两端实现和序列化测试，并明确旧客户端兼容策略。
 - **协议 37 细节**：
   - 要求客户端和服务端同时更新，旧协议登录会被拒绝。沿用 4 字节大端长度前缀与 MessagePack 正文，单条消息正文上限 1 MiB（帧头另计），两端均在写入帧头前校验上限。
-  - 登录时依次发送 `Welcome3d`、`ClockSync` 和 `ItemCatalog`（[63 项物品](server/assets/items/README.md)）。仅生存模式随后发送一次 `RecipeCatalog`（38 条配方：28 制作、8 拆解、2 修理及练习规则），客户端用本次登录的物品定义校验配方。职业、经验、制作进度和结果随本人世代、背包一起进入 `World3d` 快照，其他玩家不可见。
+  - 登录时依次发送 `Welcome3d`、`ClockSync` 和 `ItemCatalog`（[63 项物品](crates/server/assets/items/README.md)）。仅生存模式随后发送一次 `RecipeCatalog`（38 条配方：28 制作、8 拆解、2 修理及练习规则），客户端用本次登录的物品定义校验配方。职业、经验、制作进度和结果随本人世代、背包一起进入 `World3d` 快照，其他玩家不可见。
   - 地面物品超过 1024 件时，登录基线先用 `GroundPage` 分页传输，客户端收到对应 `World3d` 并完成校验后一起发布，后续大集合按移除记录更新。车辆操作、居民交互和委托翻页各自等待本人回执，断线、死亡和继任清空私人面板。
-  - 原生随身制作页通过 [Rust 会话](client/src/session/crafting.rs)预检配方、选择职业、开始和取消行动；服务端按模拟步计时，完成时才结算物品和经验。
+  - 原生随身制作页通过 [Rust 会话](crates/client/src/session/crafting.rs)预检配方、选择职业、开始和取消行动；服务端按模拟步计时，完成时才结算物品和经验。
   - 丧尸按最近在线存活玩家调度：≤16 m 每秒 30 次，16–32 m 每秒 5 次，更远休眠；每名玩家仅同步相对自身 X/Z 偏移 ≤48 m 的丧尸。寻路与听觉由服务端独立计算（开阔地单轴最远传 6/14/20 格），关闭世界音量、`EXA_V7=0` 或改变帧率不影响听觉。
 
 ## 渲染、画面、场景与 UI
@@ -79,7 +79,7 @@
 - 静态地形按区块组织网格，保留隐藏面剔除与增量更新，静态地形与动态实体分开更新，明确资源所有权、复用与释放时机。
 - 超过 1024 件的地面物品按模型批量显示（每件仍有独立 ID 和位置，按整批包围盒剔除，材质可能与单件略有差异）；降到 1024 件及以下时恢复逐件显示。
 - 自然写实方向：真实石材、木材和柔和日光，简洁低干扰 UI；第三方素材随仓库保留来源、许可和校验信息（[assets/textures/](assets/textures/)）。
-- 原生渲染器（wgpu）的水面、金属、阴影和光照实现与验收记录见[原生渲染器说明](native-renderer/README.md)。
+- 原生渲染器（wgpu）的水面、金属、阴影和光照实现与验收记录见[原生渲染器说明](crates/native-renderer/README.md)。
 - **画面表现与回退开关**：
   - `EXA_V7=0`：恢复 V6 静态日光、静态云和无世界音频，并同时关闭 V9。
   - `EXA_V9=0`：关闭 V9 光照对照 V8。V9 默认开启：林下和洞内用附近已知地表估计天光遮挡，叠加低强度漫反射并保留暗部纹理，固定曝光；阴影高/极高两档分别计算近处 38/58 m 内体积光，中低档关闭，低档直射回退；远景按距离染上天色。
@@ -90,10 +90,10 @@
 ## 存档与仓库安全
 
 - 保留三维地图存档 `DNG3D001` 标记与默认 `save/world3d.bin` 路径，继续使用 rkyv + memmap2、客户端持久 UUID。保留读取用户既有 `%APPDATA%\Godot\app_userdata\exa\` 配置与设计文件的兼容逻辑，不重置用户设置。
-- **[世界 v29](server/src/voxel/regions.rs)**：清单共同提交区块 v3（引用不可变区域文件）、玩家 v1、实体 v2、[工业 v8](server/src/industry_data.rs)（`DNGIND08`）及[车辆和居民归档 v1](server/src/frontier_data.rs)（`DNGFRT01`）。工业归档保存设备编号与下一编号、规格、控制、物料、内能、燃料余额、成品和交换账目；接线、读数、操作回执和进行中的制作不入档。
+- **[世界 v29](crates/server/src/voxel/regions.rs)**：清单共同提交区块 v3（引用不可变区域文件）、玩家 v1、实体 v2、[工业 v8](crates/server/src/industry_data.rs)（`DNGIND08`）及[车辆和居民归档 v1](crates/server/src/frontier_data.rs)（`DNGFRT01`）。工业归档保存设备编号与下一编号、规格、控制、物料、内能、燃料余额、成品和交换账目；接线、读数、操作回执和进行中的制作不入档。
 - **升级、兼容与旧版布局**：
   - 旧版 `DNG3D001` 世界 v1–28 先完整校验，再备份世界文件及当时存在的 `.chunks/`、`.players/`、`.entities/`、`.industry/`、`.frontier/` 目录（`.vN.bak*`），下次成功保存时升级；回退须成套恢复。v1–15 按沙盒迁移，v16 起由存档决定模式。
-  - [工业旧档](server/src/voxel/industry.rs)：世界 v1–7 无工业归档，v8–13 依次读取工业 v1–6，v14–27 读取工业 v7（`DNGIND07`）。升级保留设备、控制、物料、内能与旧账，新增燃料、耗电和饮用水账从零开始；历史 `pump_work_j` 含测试动力，不能折算成生存耗电。未知物料保留并暂停；只有同格一根水平管与一架可共享占位；改变物性或能量基准必须定义迁移。
+  - [工业旧档](crates/server/src/voxel/industry.rs)：世界 v1–7 无工业归档，v8–13 依次读取工业 v1–6，v14–27 读取工业 v7（`DNGIND07`）。升级保留设备、控制、物料、内能与旧账，新增燃料、耗电和饮用水账从零开始；历史 `pump_work_j` 含测试动力，不能折算成生存耗电。未知物料保留并暂停；只有同格一根水平管与一架可共享占位；改变物性或能量基准必须定义迁移。
   - **职业、道路与历史版本字段**：
     - 世界 v29 沿用 v27 生存成长记录（UUID、世代、职业、木工/急救/机械经验；v26 及更早从未选职业、零经验开始）与 v26–28 道路规则（新世界及 v25 及更早升级用道路规则 2，已有规则 1 保留，未知规则拒载）。
     - 世界 v26 在小镇记录内追加道路规则、升级前探索列及校验值；v25 在 v24 清单末尾追加小镇规则、结构资源标识、冻结旧探索列与已开始布局（与旧列相交的小镇取消）。
@@ -118,7 +118,7 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `just client` | 构建并运行 [exa-desktop](native-desktop/README.md) 的 `exa`，打开中文首页 |
+| `just client` | 构建并运行 [exa-desktop](crates/native-desktop/README.md) 的 `exa`，打开中文首页 |
 | `just demo` | 离线漫游 |
 | `just build` | 依次构建原生客户端与独立服，输出在 Cargo 目标目录的 `debug/` |
 | `just server` | 仅启动独立 Rust 服务端 |
@@ -197,6 +197,6 @@
 
 ## 内部文档与资产参考
 
-- [架构与验收进度](PLAN.md) · [运行时状态机索引](STATE_MACHINES.md) · [原生桌面端](native-desktop/README.md) · [原生渲染器](native-renderer/README.md) · [R7 行为验收矩阵](docs/r10/test-matrix.md) · [独立包验收](docs/r10/native-package.md) · [Windows 原生包说明](docs/r10/windows.md) · [形式化验证](verification/README.md)
-- [物品定义](server/assets/items/README.md) · [配方定义](server/assets/recipes/README.md) · [结构模板](server/assets/structures/README.md) · [工业模型](art/industry/README.md) · [热物性数据与数值限制](server/assets/thermo/README.md) · [IChemE 许可](server/assets/thermo/LICENSE-IChemE) · [Poly Haven 纹理许可](assets/textures/LICENSE.md) · [素材来源与校验值](assets/textures/sources.json)
+- [架构与验收进度](PLAN.md) · [运行时状态机索引](STATE_MACHINES.md) · [原生桌面端](crates/native-desktop/README.md) · [原生渲染器](crates/native-renderer/README.md) · [R7 行为验收矩阵](docs/r10/test-matrix.md) · [独立包验收](docs/r10/native-package.md) · [Windows 原生包说明](docs/r10/windows.md) · [形式化验证](verification/README.md)
+- [物品定义](crates/server/assets/items/README.md) · [配方定义](crates/server/assets/recipes/README.md) · [结构模板](crates/server/assets/structures/README.md) · [工业模型](art/industry/README.md) · [热物性数据与数值限制](crates/server/assets/thermo/README.md) · [IChemE 许可](crates/server/assets/thermo/LICENSE-IChemE) · [Poly Haven 纹理许可](assets/textures/LICENSE.md) · [素材来源与校验值](assets/textures/sources.json)
 - 历史参考：[R1-A 完整说明](https://github.com/Itsusinn/exa/blob/0d52dae735977d994f4d7b26c5d1539a49a37fa2/README.md)

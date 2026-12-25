@@ -6,60 +6,60 @@ extern crate self as exa_model;
 extern crate self as exa_protocol;
 extern crate self as exa_simulation;
 
-#[path = "../model/src/item/instance.rs"]
+#[path = "../crates/model/src/item/instance.rs"]
 pub mod item;
-#[path = "../model/src/time.rs"]
+#[path = "../crates/model/src/time.rs"]
 pub mod time;
 pub use item::{ItemInstance, CROWBAR};
-#[path = "../protocol/src/types.rs"]
+#[path = "../crates/protocol/src/types.rs"]
 pub mod types;
 pub use types::InventoryEntry;
-#[path = "../protocol/src/inventory.rs"]
+#[path = "../crates/protocol/src/inventory.rs"]
 pub mod protocol_inventory;
 pub use protocol_inventory::*;
-#[path = "../simulation/src/inventory.rs"]
+#[path = "../crates/simulation/src/inventory.rs"]
 pub mod inventory;
 pub use time::WorldClock;
-#[path = "../protocol/src/voxel/ownership.rs"]
+#[path = "../crates/protocol/src/voxel/ownership.rs"]
 pub mod facts;
 pub use facts::*;
-#[path = "../server/src/chunk_data/codec.rs"]
+#[path = "../crates/server/src/chunk_data/codec.rs"]
 pub mod codec;
-#[path = "../protocol/src/voxel/input.rs"]
+#[path = "../crates/protocol/src/voxel/input.rs"]
 pub mod input;
-#[path = "../server/src/voxel/ownership.rs"]
+#[path = "../crates/server/src/voxel/ownership.rs"]
 pub mod ownership;
-#[path = "../simulation/src/palette.rs"]
+#[path = "../crates/simulation/src/palette.rs"]
 pub mod palette;
-#[path = "../simulation/src/grid/section.rs"]
+#[path = "../crates/simulation/src/grid/section.rs"]
 pub mod section;
 pub use input::*;
-#[path = "../client-core/src/voxel/inputs.rs"]
+#[path = "../crates/client-core/src/voxel/inputs.rs"]
 pub mod client_inputs;
-#[path = "../server/src/voxel/inputs.rs"]
+#[path = "../crates/server/src/voxel/inputs.rs"]
 pub mod server_inputs;
 
 // V6 operates on the same equipment records as the native authority.
-#[path = "../model/src/distillation.rs"]
+#[path = "../crates/model/src/distillation.rs"]
 pub mod distillation;
 pub use distillation::{DistillationResult, DistillationSpec, DistillationStage};
-#[path = "../model/src/equipment.rs"]
+#[path = "../crates/model/src/equipment.rs"]
 pub mod equipment;
 pub use equipment::*;
-#[path = "../server/src/voxel/industrial_commit.rs"]
+#[path = "../crates/server/src/voxel/industrial_commit.rs"]
 pub mod industrial_commit;
-#[path = "../simulation/src/pipe_route/path.rs"]
+#[path = "../crates/simulation/src/pipe_route/path.rs"]
 pub mod path;
-#[path = "../server/src/voxel/pipe_laying/transaction.rs"]
+#[path = "../crates/server/src/voxel/pipe_laying/transaction.rs"]
 pub mod transaction;
 
 // V7 scheduling. The terrain and mesh proofs run under just vest (terrain.rs).
-#[path = "../server/src/network/checkpoint/state.rs"]
+#[path = "../crates/server/src/network/checkpoint/state.rs"]
 pub mod checkpoint;
-#[path = "../protocol/src/distillation.rs"]
+#[path = "../crates/protocol/src/distillation.rs"]
 pub mod design_reply;
-#[path = "../server/src/voxel/regions/sequence.rs"]
+#[path = "../crates/server/src/voxel/regions/sequence.rs"]
 pub mod sequence;
 pub use design_reply::{DistillationReply, DistillationStatus};
-#[path = "../server/src/network/distillation/delivery.rs"]
+#[path = "../crates/server/src/network/distillation/delivery.rs"]
 pub mod delivery;

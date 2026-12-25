@@ -62,7 +62,7 @@ public class ThermoOracle {
     if !run.status.success() {
         return Err(String::from_utf8_lossy(&run.stderr).to_string().into());
     }
-    let fixture = root.join("server/assets/thermo/pr78-java-oracle.csv");
+    let fixture = root.join("crates/server/assets/thermo/pr78-java-oracle.csv");
     fs::write(&fixture, run.stdout)?;
     println!("Generated {}", fixture.display());
     Ok(())

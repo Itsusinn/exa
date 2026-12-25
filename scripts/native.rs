@@ -35,7 +35,7 @@ const DOCS: [(&str, &str); 4] = [
     ),
     (
         "licenses/LICENSE-IChemE",
-        "server/assets/thermo/LICENSE-IChemE",
+        "crates/server/assets/thermo/LICENSE-IChemE",
     ),
 ];
 
@@ -94,7 +94,7 @@ fn artifact(
             continue;
         }
         let features = row["features"].as_array().ok_or("No feature record")?;
-        let valid = if package == "native-desktop" {
+        let valid = if package == "crates/native-desktop" {
             features.iter().any(|f| f == "desktop")
                 && features.iter().all(|f| f == "default" || f == "desktop")
         } else {
@@ -154,9 +154,9 @@ fn build(
     build: Build,
 ) -> Result<Vec<u8>> {
     let (package, name, folder) = if client {
-        ("exa-desktop", "exa", "native-desktop")
+        ("exa-desktop", "exa", "crates/native-desktop")
     } else {
-        ("exa-server", "exa-server", "server")
+        ("exa-server", "exa-server", "crates/server")
     };
     let mut cmd = support::cargo(root);
     cmd.env("CARGO_TARGET_DIR", target).args([
@@ -356,7 +356,7 @@ mod tests {
     fn only_an_exact_production_receipt_is_accepted() {
         let root = Path::new("root");
         let target = root.join("target/cargo");
-        let row = json!({"reason":"compiler-artifact","manifest_path":root.join("native-desktop").join("Cargo.toml"),
+        let row = json!({"reason":"compiler-artifact","manifest_path":root.join("crates/native-desktop").join("Cargo.toml"),
             "executable":target.join("debug").join("exa.exe"),"target":{"kind":["bin"],"name":"exa"},
             "profile":{"test":false,"opt_level":"0","debug_assertions":true},"features":["desktop","default"]});
         let accept = |text: &str| {
@@ -364,7 +364,7 @@ mod tests {
                 text.as_bytes(),
                 root,
                 &target,
-                "native-desktop",
+                "crates/native-desktop",
                 "exa",
                 "debug",
             )
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(native, target);
         assert_eq!(cross, target.join("x86_64-pc-windows-gnu"));
         for output in [&native, &cross] {
-            let row = json!({"reason":"compiler-artifact","manifest_path":root.join("server").join("Cargo.toml"),
+            let row = json!({"reason":"compiler-artifact","manifest_path":root.join("crates/server").join("Cargo.toml"),
                 "executable":output.join("release").join("exa-server.exe"),"target":{"kind":["bin"],"name":"exa-server"},
                 "profile":{"test":false,"opt_level":"3","debug_assertions":false},"features":[]});
             let end = json!({"reason":"build-finished","success":true});
@@ -412,7 +412,7 @@ mod tests {
                         log.as_bytes(),
                         root,
                         expected,
-                        "server",
+                        "crates/server",
                         "exa-server",
                         "release"
                     )

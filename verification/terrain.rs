@@ -3,22 +3,22 @@
 extern crate exa_model as native_model;
 const _: [(); block::BLOCK_IDS.len()] = [(); native_model::block::BLOCK_IDS.len()];
 
-#[path = "../model/src/block.rs"]
+#[path = "../crates/model/src/block.rs"]
 pub mod block;
-#[path = "../model/src/bounds.rs"]
+#[path = "../crates/model/src/bounds.rs"]
 pub mod bounds;
 pub use bounds::*;
-#[path = "../protocol/src/voxel/column.rs"]
+#[path = "../crates/protocol/src/voxel/column.rs"]
 pub mod column;
 pub use column::*;
-#[path = "../simulation/src/grid/coordinates.rs"]
+#[path = "../crates/simulation/src/grid/coordinates.rs"]
 pub mod coordinates;
-#[path = "../protocol/src/distant/layout.rs"]
+#[path = "../crates/protocol/src/distant/layout.rs"]
 pub mod layout;
 pub use layout::*;
-#[path = "../client/src/mesh.rs"]
+#[path = "../crates/client/src/mesh.rs"]
 pub mod mesh;
-#[path = "../client-core/src/distant/receive.rs"]
+#[path = "../crates/client-core/src/distant/receive.rs"]
 pub mod receive;
-#[path = "../client/src/distant/slot.rs"]
+#[path = "../crates/client/src/distant/slot.rs"]
 pub mod slot;

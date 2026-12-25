@@ -1,9 +1,9 @@
 //! V4 production sources and V11's bitfield format, compiled only by Verus.
-#[path = "../server/src/chunk_data/codec.rs"]
+#[path = "../crates/server/src/chunk_data/codec.rs"]
 pub mod codec;
-#[path = "../simulation/src/palette.rs"]
+#[path = "../crates/simulation/src/palette.rs"]
 pub mod palette;
-#[path = "../server/src/chunk_data/codec_tests/repack.rs"]
+#[path = "../crates/server/src/chunk_data/codec_tests/repack.rs"]
 mod repack;
 
 use vest_lib::prelude::*;

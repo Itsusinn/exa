@@ -77,7 +77,7 @@ pub fn workspace_root(script: &str) -> Result<PathBuf> {
         .parent()
         .and_then(Path::parent)
         .ok_or("Script has no repository parent")?;
-    if !root.join("Cargo.toml").is_file() || !root.join("server/Cargo.toml").is_file() {
+    if !root.join("Cargo.toml").is_file() || !root.join("crates/server/Cargo.toml").is_file() {
         return Err("Script must belong to the Rust workspace".into());
     }
     Ok(root.to_path_buf())

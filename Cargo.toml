@@ -1,22 +1,22 @@
 [workspace]
 resolver = "2"
 members = [
-    "codec",
-    "model",
-    "protocol",
-    "server",
-    "client",
-    "native-client",
-    "native-ui",
-    "native-renderer",
-    "native-desktop",
-    "client-core",
-    "simulation",
-    "process",
-    "render-replay",
-    "render-capture",
-    "render-scene",
-    "render-wgpu",
+    "crates/codec",
+    "crates/model",
+    "crates/protocol",
+    "crates/server",
+    "crates/client",
+    "crates/native-client",
+    "crates/native-ui",
+    "crates/native-renderer",
+    "crates/native-desktop",
+    "crates/client-core",
+    "crates/simulation",
+    "crates/process",
+    "crates/render-replay",
+    "crates/render-capture",
+    "crates/render-scene",
+    "crates/render-wgpu",
 ]
 
 [workspace.package]
