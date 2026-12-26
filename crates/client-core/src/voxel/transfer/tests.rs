@@ -4,7 +4,7 @@ use crate::voxel::inputs;
 use exa_protocol::{
     community::Scores,
     frontier::{frame::FrontierSnapshot, notices::Notices, private::TrackingPage, PublicScene},
-    vehicle::{Driver, VehicleCargo, VehicleSnapshot},
+    vehicle::{Driver, VehicleCargo, VehicleOperation, VehicleResult, VehicleSnapshot},
     Actor3d, Body, CharacterLife, DeathCause,
     GameMode::Survival,
     Snapshot3d, SurvivalSnapshot, WorldClock,
@@ -13,6 +13,7 @@ use exa_simulation::vehicle::VehiclePose;
 use VehicleAction::*;
 
 mod queue;
+mod receipts;
 
 const ME: u32 = 1;
 const OTHER: u32 = 2;

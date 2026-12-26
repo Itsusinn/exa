@@ -6,9 +6,11 @@
 use crate::frontier::PreparedScene;
 use exa_protocol::{
     frontier::private::{PrivateSnapshot, Selection},
-    vehicle::{VehicleAction, VehicleOperation, VehicleRequest, VehicleResult, VehicleTarget},
+    vehicle::{VehicleAction, VehicleRequest, VehicleTarget},
 };
+use receipt::Receipt;
 
+mod receipt;
 #[cfg(test)]
 mod tests;
 
@@ -47,108 +49,6 @@ impl Effect {
     /// on a switch. Only life_changed affects spawn rotation.
     pub fn switched(self) -> bool {
         matches!(self, Self::Boarded(_) | Self::Left(_))
-    }
-}
-
-// Text is presentation only. Retain the semantic fields to detect a rewritten
-// receipt even while another request is pending.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Receipt {
-    number: u64,
-    success: bool,
-    id: Option<u64>,
-    revision: Option<u64>,
-}
-
-impl Receipt {
-    fn read(result: &VehicleResult) -> Result<Self, FrameError> {
-        if !result.valid() {
-            return Err(FrameError::InvalidResult);
-        }
-        Ok(Self {
-            number: result.request_id,
-            success: result.success,
-            id: result.id,
-            revision: result.revision,
-        })
-    }
-
-    fn resolve(
-        self,
-        action: VehicleAction,
-        before: Option<VehicleTarget>,
-        after: Option<VehicleTarget>,
-        scene: &PreparedScene,
-    ) -> Result<Effect, FrameError> {
-        use VehicleAction::*;
-        let conflict = FrameError::ConflictingResult(self.number);
-        let requested = action.requested_id();
-        let creates = self.success && matches!(action, PlaceFrame { .. });
-        if !creates && self.id != requested {
-            return Err(conflict);
-        }
-        if !self.success || !matches!(action, Board { .. } | Leave { .. }) {
-            same_seat(before, after)?;
-        }
-        if !self.success {
-            // Close always succeeds for an accepted envelope.
-            if self.revision.is_some() || action == Close {
-                return Err(conflict);
-            }
-            return Ok(Effect::Rejected);
-        }
-        if before.is_some() && !matches!(action, Leave { .. } | Close) {
-            return Err(conflict);
-        }
-        match action {
-            Board { target } => {
-                if self.revision != Some(target.revision + 1) {
-                    return Err(conflict);
-                }
-                if !after.is_some_and(|v| v.id == target.id && v.revision > target.revision) {
-                    return Err(FrameError::Binding);
-                }
-                Ok(Effect::Boarded(target.id))
-            }
-            Leave { id } => {
-                if after.is_some() {
-                    return Err(FrameError::Binding);
-                }
-                // Drive ticks may have advanced the revision while waiting.
-                let Some(revision) = self.revision else {
-                    return Err(conflict);
-                };
-                if !before.is_some_and(|v| v.id == id && v.revision < revision) {
-                    return Err(conflict);
-                }
-                // A subsequent transaction may already have removed the car
-                // or seated somebody else. The latter spends another revision.
-                if scene.vehicle(id).is_some_and(|(row, _)| {
-                    row.target.revision < revision
-                        || (row.target.revision == revision && row.driver.is_some())
-                }) {
-                    return Err(conflict);
-                }
-                Ok(Effect::Left(id))
-            }
-            Close
-            | Operate {
-                operation: VehicleOperation::RecoverFrame,
-                ..
-            } if self.revision.is_none() => Ok(Effect::Completed),
-            Inspect { .. } if self.revision.is_some() => Ok(Effect::Completed),
-            PlaceFrame { .. } if self.id.is_some() && self.revision == Some(1) => {
-                Ok(Effect::Completed)
-            }
-            Operate {
-                target, operation, ..
-            } if operation != VehicleOperation::RecoverFrame
-                && self.revision == Some(target.revision + 1) =>
-            {
-                Ok(Effect::Completed)
-            }
-            _ => Err(conflict),
-        }
     }
 }
 
@@ -292,6 +192,27 @@ impl Transfer {
         Ok(sent)
     }
 
+    /// Only the enqueued action can explain a new receipt. An echo must
+    /// preserve every semantic field, even while a later request is pending.
+    fn matching_reply(
+        &self,
+        incoming: Option<Receipt>,
+    ) -> Result<Option<(Receipt, VehicleAction)>, FrameError> {
+        let Some(reply) = incoming else {
+            return Ok(None);
+        };
+        if let Some(request) = self.pending.filter(|r| r.request_id == reply.number) {
+            return Ok(Some((reply, request.action)));
+        }
+        match self.last {
+            Some(last) if last == reply => Ok(None),
+            Some(last) if last.number == reply.number => {
+                Err(FrameError::ConflictingResult(reply.number))
+            }
+            _ => Err(FrameError::UnexpectedRequest(reply.number)),
+        }
+    }
+
     /// Same live connection and generation only. Never acknowledge an input
     /// or publish any part of the world if this check fails.
     pub fn prepare(
@@ -300,30 +221,18 @@ impl Transfer {
         scene: &PreparedScene,
     ) -> Result<Candidate<'_>, FrameError> {
         let mut next = Self::new(self.player, self.generation, private, scene)?;
-        let effect = match (next.last, self.pending) {
-            (Some(reply), Some(request)) if request.request_id == reply.number => {
-                reply.resolve(request.action, self.driving, next.driving, scene)?
-            }
-            (Some(reply), _) if Some(reply) != self.last => {
-                return Err(if self.last.is_some_and(|r| r.number == reply.number) {
-                    FrameError::ConflictingResult(reply.number)
-                } else {
-                    FrameError::UnexpectedRequest(reply.number)
-                });
-            }
-            _ => {
-                // The server normally repeats the last result even after
-                // selection loss. A missing echo in an otherwise validated
-                // private view proves nothing: keep both the watermark and
-                // the outstanding request. It cannot authorize a seat change.
-                same_seat(self.driving, next.driving)?;
-                next.last = self.last;
-                next.pending = self.pending;
-                if self.pending.is_some() {
-                    Effect::Waiting
-                } else {
-                    Effect::Unchanged
-                }
+        let effect = if let Some((reply, action)) = self.matching_reply(next.last)? {
+            reply.resolve(action, self.driving, next.driving, scene)?
+        } else {
+            // An omitted or repeated receipt cannot authorize a switch or
+            // release a pending request, even if the selection has changed.
+            same_seat(self.driving, next.driving)?;
+            next.last = self.last;
+            next.pending = self.pending;
+            if self.pending.is_some() {
+                Effect::Waiting
+            } else {
+                Effect::Unchanged
             }
         };
         Ok(Candidate {
