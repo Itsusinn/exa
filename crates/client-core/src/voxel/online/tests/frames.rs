@@ -185,6 +185,46 @@ fn no_skips_duplicate_tick_wrong_owner_or_mutated_life() {
 }
 
 #[test]
+fn last_protocol_tick_is_adopted_but_its_successor_is_out_of_range() {
+    let mut c = client(Sandbox);
+    let last = i64::MAX as u64;
+    let _ = Packet::new(last - 1, 0).sandbox().adopt(&mut c);
+    let _ = Packet::new(last, 0).sandbox().adopt(&mut c);
+    c.input(forward(), |_| Ok(())).unwrap();
+    let body = c.body;
+    assert_eq!(
+        Packet::new(last + 1, 1).sandbox().deliver(&mut c),
+        Err(Error::Frontier(frame::Error::Tick))
+    );
+    assert_eq!(c.online().unwrap().tick(), Some(last));
+    assert_eq!((c.last_ack(), c.pending.len()), (0, 1));
+    assert_eq!(c.body, body);
+}
+
+#[test]
+fn order_errors_precede_clock_body_and_protocol_errors() {
+    for (tick, seq) in [(u64::MAX, 1), (11, 0)] {
+        let mut c = client(Sandbox);
+        let _ = Packet::new(10, 1).sandbox().adopt(&mut c);
+        let mut next = Packet::new(tick, seq).sandbox();
+        next.world.body.velocity[0] = f32::NAN;
+        let mut floor = WorldClock::default();
+        floor.advance_tick();
+        c.receive_aux(
+            SOURCE,
+            ServerMessage::ClockSync {
+                mode: Sandbox,
+                clock: floor,
+            },
+        )
+        .unwrap();
+        assert_eq!(next.deliver(&mut c), Err(Error::Order));
+        assert_eq!(c.online().unwrap().tick(), Some(10));
+        assert_eq!(c.last_ack(), 1);
+    }
+}
+
+#[test]
 fn calendar_cannot_rewind_exceed_tick_or_publish_a_sync_early() {
     for case in 0..4 {
         let mut c = client(Sandbox);
@@ -313,6 +353,37 @@ fn paged_rows_are_private_until_adoption_and_delta_survives_death_and_successor(
 }
 
 #[test]
+fn complete_pages_with_a_mismatched_first_frame_publish_neither_life_nor_streams() {
+    let mut c = client(Survival);
+    let rows = ground_rows(INLINE_LIMIT + 1);
+    let page = GroundPage::from_slice(ME, 40, &rows, 0).unwrap();
+    c.receive_ground_page(SOURCE, page).unwrap();
+    let calendar = c.calendar;
+    let body = c.authoritative_body();
+    let mut first = Packet::new(41, 6).cars(vec![car(7, Some(ME))]);
+    first.frontier.clock.advance_tick();
+    first.view().elapsed_ticks = first.frontier.clock.elapsed_ticks();
+    first.view().vehicle_result = Some(receipt(3, None));
+    first.world.inventory.revision = 5;
+    first.update = GroundUpdate::Paged { total: rows.len() };
+    assert_eq!(
+        first.deliver(&mut c),
+        Err(Error::Ground(ground::Error::Protocol(
+            exa_protocol::frontier::ground::Error::Staging
+        )))
+    );
+    let state = c.online().unwrap();
+    assert!(state.failed());
+    assert!(state.scene().is_none() && state.prediction().is_none());
+    assert!(state.private().is_none() && state.transfer().is_none() && state.dialogue().is_none());
+    assert!(state.ground_state().is_none() && state.ground_changed_at().is_none());
+    assert!(c.ground_items().is_empty() && c.survival.is_none() && !c.ready);
+    assert_eq!(c.calendar, calendar);
+    assert_eq!(c.authoritative_body(), body);
+    assert_eq!((c.last_ack(), c.inventory.revision), (0, 0));
+}
+
+#[test]
 fn incomplete_page_and_unexpected_page_fail_closed_including_aux_and_requests() {
     let mut c = client(Survival);
     let total = exa_protocol::frontier::ground::PAGE_SIZE + 1;
@@ -338,6 +409,44 @@ fn incomplete_page_and_unexpected_page_fail_closed_including_aux_and_requests() 
     assert_eq!(c.receive_aux(SOURCE, chunk([0, 0, 0])), Err(Error::Failed));
     assert!(c.request_vehicle(SOURCE, board(), never).is_err());
     assert_eq!(Packet::new(2, 0).deliver(&mut c), Err(Error::Failed));
+}
+
+#[test]
+fn boarding_cannot_reset_input_until_both_streams_and_ground_are_valid() {
+    for (echo, page, error) in [
+        (
+            2,
+            1,
+            Error::Vehicle(transfer::FrameError::UnexpectedRequest(2)),
+        ),
+        (1, 1, Error::Dialogue(dialogue::FrameError::Page)),
+        (1, 0, Error::Ground(ground::Error::ChangedRow(1))),
+    ] {
+        let mut c = client(Survival);
+        let mut first = Packet::new(30, 0).selected();
+        first.world.items = ground_rows(1);
+        let _ = first.adopt(&mut c);
+        for _ in 0..2 {
+            c.input(forward(), |_| Ok(())).unwrap();
+        }
+        let request = c.request_vehicle(SOURCE, board(), |_| Ok(())).unwrap();
+        let pending = c.pending.clone();
+        let body = c.body;
+        let mut bad = Packet::new(31, 1).cars(vec![car(8, Some(ME))]);
+        bad.view().vehicle_result = Some(receipt(echo, Some(8)));
+        bad.view().tracking.request_id = page;
+        bad.world.items = ground_rows(1);
+        bad.world.items[0].position[0] += 1.;
+        assert_eq!(bad.deliver(&mut c), Err(error));
+        let state = c.online().unwrap();
+        assert_eq!(state.tick(), Some(30));
+        assert_eq!(state.transfer().unwrap().pending(), Some(&request));
+        assert!(state.prediction().is_none());
+        assert!(state.private().unwrap().vehicle_result.is_none());
+        assert_eq!(c.last_ack(), 0);
+        assert_eq!(c.pending, pending);
+        assert_eq!(c.body, body);
+    }
 }
 
 #[test]

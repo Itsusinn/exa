@@ -13,10 +13,10 @@ use exa_protocol::{
         notices::Notices,
         private::PrivateSnapshot,
     },
-    Body, GameMode, GroundItem3d, ServerMessage, Snapshot3d, WorldClock, HOTBAR_SLOTS,
-    INVENTORY_SLOTS,
+    Body, GameMode, GroundItem3d, ServerMessage, Snapshot3d, WorldClock,
 };
 
+mod adoption;
 mod movement;
 mod requests;
 pub use requests::{SubmitError, VehicleClick};
@@ -55,6 +55,7 @@ pub struct Effects {
 }
 
 struct Streams {
+    private: Box<PrivateSnapshot>,
     transfer: transfer::Transfer,
     dialogue: dialogue::Dialogue,
 }
@@ -62,7 +63,6 @@ struct Streams {
 struct Published {
     scene: PreparedScene,
     notices: Notices,
-    private: Option<Box<PrivateSnapshot>>,
     prediction: Option<driving::Prediction>,
     pause: Option<driving::Pause>,
 }
@@ -100,7 +100,7 @@ impl Online {
         Some(&self.published.as_ref()?.notices)
     }
     pub fn private(&self) -> Option<&PrivateSnapshot> {
-        self.published.as_ref()?.private.as_deref()
+        Some(&self.streams.as_ref()?.private)
     }
     pub fn transfer(&self) -> Option<&transfer::Transfer> {
         Some(&self.streams.as_ref()?.transfer)
@@ -291,148 +291,6 @@ impl Client3d {
     ) -> Result<Effects, Error> {
         self.receive(connection, |client| {
             client.adopt_frame(world, frontier, ground)
-        })
-    }
-
-    fn adopt_frame(
-        &mut self,
-        mut world: Snapshot3d,
-        frontier: FrontierSnapshot,
-        update: GroundUpdate,
-    ) -> Result<Effects, Error> {
-        let state = self.online().ok_or(Error::NoWelcome)?;
-        let id = state.source.player_id;
-        let (mode, floor) = state.login_clock.ok_or(Error::Login)?;
-        let items = self.item_registry.as_ref().ok_or(Error::Login)?;
-        if self.player_id != id
-            || !state.catalog_received
-            || self.calendar.is_none_or(|(current, _)| current != mode)
-        {
-            return Err(Error::Login);
-        }
-        let tick = frontier.tick;
-        if tick == 0 || state.tick().is_some_and(|old| tick != old + 1) || world.seq < self.last_ack
-        {
-            return Err(Error::Order);
-        }
-        if frontier.clock.elapsed_ticks() > tick || frontier.clock < floor {
-            return Err(Error::Clock);
-        }
-        // Match player_data's position and motion envelope before replay.
-        // Negative Y during a fall is valid. Unbounded Y cannot safely be
-        // converted to integer collider endpoints by the shared controller.
-        if !world
-            .body
-            .position
-            .into_iter()
-            .all(|v| v.abs() <= 1_000_000.)
-            || !world.body.velocity.into_iter().all(|v| v.abs() <= 100.)
-        {
-            return Err(Error::Body);
-        }
-        if world.inventory.slots.len() != INVENTORY_SLOTS
-            || usize::from(world.inventory.selected) >= HOTBAR_SLOTS
-        {
-            return Err(Error::Inventory);
-        }
-        if !self.validate_survival(&mut world) {
-            return Err(Error::Survival);
-        }
-        frontier
-            .validate_for(mode, id, &world, items)
-            .map_err(Error::Frontier)?;
-        let scene =
-            PreparedScene::new(mode, id, world.body.position, &world.actors, frontier.scene)
-                .map_err(Error::Scene)?;
-        let prediction = if scene.driven_by(id).is_some() {
-            if world.flying {
-                return Err(Error::Body);
-            }
-            Some(driving::Prediction::new(&scene, id, world.body).map_err(Error::Seat)?)
-        } else {
-            None
-        };
-        let old_life = self.survival.as_ref().map(|s| s.life);
-        let life = world.survival.as_ref().map(|s| s.life);
-        let life_changed = old_life != life;
-        let state = self.online.as_deref_mut().ok_or(Error::NoWelcome)?;
-        let view = frontier.private.as_deref();
-        let mut initial = None;
-        let mut vehicle = None;
-        let mut dialogue = None;
-        if let Some(private) = view {
-            let generation = life.ok_or(Error::Survival)?.generation;
-            if life_changed {
-                initial = Some(Streams {
-                    transfer: transfer::Transfer::new(id, generation, private, &scene)
-                        .map_err(Error::Vehicle)?,
-                    dialogue: dialogue::Dialogue::new(&world, &scene, private)
-                        .map_err(Error::Dialogue)?,
-                });
-            } else {
-                let streams = state.streams.as_mut().ok_or(Error::Survival)?;
-                vehicle = Some(
-                    streams
-                        .transfer
-                        .prepare(private, &scene)
-                        .map_err(Error::Vehicle)?,
-                );
-                dialogue = Some(
-                    streams
-                        .dialogue
-                        .prepare(&world, &scene, private)
-                        .map_err(Error::Dialogue)?,
-                );
-            }
-        }
-        let ground = state
-            .ground
-            .prepare(
-                state.source,
-                tick,
-                &update,
-                std::mem::take(&mut world.items),
-                items,
-            )
-            .map_err(Error::Ground)?;
-        let effect = vehicle
-            .as_ref()
-            .map_or(transfer::Effect::Unchanged, transfer::Candidate::effect);
-        let reset = life_changed || effect.switched();
-
-        // Commit boundary. acknowledge rejects stale seq without mutation.
-        // From here onward no fallible validation, callbacks or transport.
-        if !inputs::acknowledge(&mut self.pending, &mut self.last_ack, world.seq, reset) {
-            return Err(Error::Order);
-        }
-        if let Some(candidate) = vehicle {
-            candidate.adopt();
-        }
-        let events = dialogue.map(dialogue::Candidate::adopt).unwrap_or_default();
-        if life_changed || view.is_none() {
-            state.streams = initial;
-        }
-        ground.adopt();
-        let ground_changed = state.ground.changed_at() == Some(tick);
-        state.published = Some(Published {
-            scene,
-            notices: frontier.notices,
-            private: frontier.private,
-            prediction,
-            pause: None,
-        });
-        state.login_clock = Some((mode, frontier.clock));
-        self.calendar = Some((mode, frontier.clock));
-        if life_changed && self.ready {
-            self.spawn_rotation = [0.0, -0.1];
-        }
-        self.publish_snapshot(world);
-        Ok(Effects {
-            vehicle: effect,
-            dialogue: events,
-            life_changed,
-            reset_interpolation: reset,
-            ground_changed,
         })
     }
 }
