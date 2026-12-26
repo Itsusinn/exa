@@ -4,10 +4,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+mod cache;
 #[path = "distant_source.rs"]
 mod source;
 #[path = "distant_tile.rs"]
 mod tile;
+use cache::{Cache, Payload};
 use source::Summary;
 use tile::Assembly;
 
@@ -33,29 +35,35 @@ pub(super) struct View {
 struct CachedSource {
     revision: u64,
     known: bool,
-    used: u64,
     summary: Arc<Summary>,
 }
+
+impl Payload for CachedSource {
+    fn bytes(&self) -> usize {
+        self.summary.bytes()
+    }
+}
+
 struct CachedTile {
     revision: u64,
-    used: u64,
     assembly: Assembly,
+}
+
+impl Payload for CachedTile {
+    fn bytes(&self) -> usize {
+        self.assembly.bytes()
+    }
 }
 
 #[derive(Default)]
 pub(super) struct State {
     #[cfg(test)]
     pub(super) costs: Option<Costs>,
-    sources: BTreeMap<[i32; 2], CachedSource>,
-    source_lru: BTreeSet<(u64, [i32; 2])>,
-    source_bytes: usize,
-    tiles: BTreeMap<Key, CachedTile>,
-    tile_lru: BTreeSet<(u64, Key)>,
-    tile_bytes: usize,
+    sources: Cache<[i32; 2], CachedSource, SOURCE_ENTRIES, SOURCE_BYTES>,
+    tiles: Cache<Key, CachedTile, TILE_ENTRIES, TILE_BYTES>,
     revisions: BTreeMap<[i32; 2], u64>,
     tile_revisions: BTreeMap<Key, u64>,
     revision: u64,
-    clock: u64,
     turn: usize,
     views: Vec<(u32, [i32; 2])>,
     wanted: BTreeSet<Key>,
@@ -98,10 +106,6 @@ impl State {
             .find(|&s| self.wanted.contains(&key_for(c, s)))
             .map(|s| s.min(16))
     }
-    fn next_clock(&mut self) -> u64 {
-        self.clock += 1;
-        self.clock
-    }
 
     pub(super) fn invalidate(&mut self, c: [i32; 2]) {
         self.revision = self
@@ -109,63 +113,28 @@ impl State {
             .checked_add(1)
             .expect("terrain revision exhausted");
         self.revisions.insert(c, self.revision);
-        if let Some(old) = self.sources.remove(&c) {
-            self.source_bytes -= old.summary.bytes();
-            self.source_lru.remove(&(old.used, c));
-        }
+        self.sources.remove(c);
         for stride in [1, 2, 4, 8, 16, 32] {
             let key = key_for(c, stride);
             self.tile_revisions.insert(key, self.revision);
-            if let Some(tile) = self.tiles.get_mut(&key) {
-                let before = tile.assembly.bytes();
+            self.tiles.update(key, |tile| {
                 tile.assembly.clear(c);
                 tile.revision = self.revision;
-                self.tile_bytes -= before - tile.assembly.bytes();
-            }
+            });
         }
     }
 
-    fn trim_sources(&mut self) {
-        while self.sources.len() > SOURCE_ENTRIES || self.source_bytes > SOURCE_BYTES {
-            let Some((_, c)) = self.source_lru.pop_first() else {
-                break;
-            };
-            self.source_bytes -= self.sources.remove(&c).unwrap().summary.bytes();
-        }
-    }
-    fn trim_tiles(&mut self) {
-        while self.tiles.len() > TILE_ENTRIES || self.tile_bytes > TILE_BYTES {
-            let Some((_, key)) = self.tile_lru.pop_first() else {
-                break;
-            };
-            self.tile_bytes -= self.tiles.remove(&key).unwrap().assembly.bytes();
-        }
-    }
-    fn touch_tile(&mut self, key: Key) {
-        let used = self.next_clock();
-        if let Some(tile) = self.tiles.get_mut(&key) {
-            self.tile_lru.remove(&(tile.used, key));
-            tile.used = used;
-            self.tile_lru.insert((used, key));
-        }
-    }
     fn ensure_tile(&mut self, key: Key) {
-        if self.tiles.contains_key(&key) {
+        if self.tiles.peek(key).is_some() {
             return;
         }
-        let assembly = Assembly::new(key);
-        let used = self.next_clock();
-        self.tile_bytes += assembly.bytes();
         self.tiles.insert(
             key,
             CachedTile {
                 revision: self.tile_revision(key),
-                used,
-                assembly,
+                assembly: Assembly::new(key),
             },
         );
-        self.tile_lru.insert((used, key));
-        self.trim_tiles();
     }
     fn feed(&mut self, c: [i32; 2], summary: &Summary) {
         // One fully read/generated source contributes to every requested level.
@@ -175,35 +144,24 @@ impl State {
                 continue;
             }
             self.ensure_tile(key);
-            if let Some(tile) = self.tiles.get_mut(&key) {
-                let before = tile.assembly.bytes();
+            // Completing a root can grow it and trigger eviction during update.
+            self.tiles.touch(key);
+            self.tiles.update(key, |tile| {
                 tile.assembly.add(c, summary);
-                self.tile_bytes += tile.assembly.bytes() - before;
-            }
-            self.touch_tile(key);
-            self.trim_tiles();
+            });
         }
     }
     fn cache_source(&mut self, output: Output) {
         let c = output.column;
-        if let Some(old) = self.sources.remove(&c) {
-            self.source_bytes -= old.summary.bytes();
-            self.source_lru.remove(&(old.used, c));
-        }
         let summary = Arc::new(output.summary);
-        let used = self.next_clock();
-        self.source_bytes += summary.bytes();
         self.sources.insert(
             c,
             CachedSource {
                 revision: output.revision,
                 known: output.known,
-                used,
                 summary: Arc::clone(&summary),
             },
         );
-        self.source_lru.insert((used, c));
-        self.trim_sources();
         self.feed(c, &summary);
     }
 
@@ -222,7 +180,7 @@ impl State {
             self.ensure_tile(key);
             if self
                 .tiles
-                .get(&key)
+                .peek(key)
                 .is_some_and(|t| t.assembly.blocks().is_some())
             {
                 continue;
@@ -233,30 +191,23 @@ impl State {
                 for x in 0..n {
                     let c = [start[0] + x, start[1] + z];
                     if selected.contains(&c)
-                        || self.tiles.get(&key).is_some_and(|t| t.assembly.has(c))
+                        || self.tiles.peek(key).is_some_and(|t| t.assembly.has(c))
                     {
                         continue;
                     }
                     let minimum = self.minimum(c).unwrap_or(key.stride.min(16));
-                    let cached = self
-                        .sources
-                        .get(&c)
-                        .filter(|s| {
-                            s.revision == self.source_revision(c)
-                                && s.known == terrain.has_column(c)
-                                && s.summary.get(minimum).is_some()
-                        })
-                        .map(|s| Arc::clone(&s.summary));
-                    if let Some(summary) = cached {
+                    let cached = self.sources.peek(c).filter(|s| {
+                        s.revision == self.source_revision(c)
+                            && s.known == terrain.has_column(c)
+                            && s.summary.get(minimum).is_some()
+                    });
+                    if let Some(source) = cached {
                         if *patches == 0 {
                             return None;
                         }
                         *patches -= 1;
-                        let used = self.next_clock();
-                        let old = self.sources.get_mut(&c).unwrap();
-                        self.source_lru.remove(&(old.used, c));
-                        old.used = used;
-                        self.source_lru.insert((used, c));
+                        let summary = Arc::clone(&source.summary);
+                        self.sources.touch(c);
                         self.feed(c, &summary);
                     } else {
                         return Some((c, minimum));
@@ -420,7 +371,7 @@ impl VoxelWorld {
                 if player.view.distant.sent.get(&key) == Some(&revision) {
                     continue;
                 }
-                let Some(tile) = self.distant.tiles.get(&key) else {
+                let Some(tile) = self.distant.tiles.peek(key) else {
                     continue;
                 };
                 let Some(blocks) = tile.assembly.blocks() else {
@@ -456,7 +407,7 @@ impl VoxelWorld {
                 }
                 bytes += size;
                 player.view.distant.sent.insert(key, revision);
-                self.distant.touch_tile(key);
+                self.distant.tiles.touch(key);
             }
         }
         let mut views: Vec<_> = self
@@ -477,17 +428,9 @@ impl VoxelWorld {
 
     #[cfg(test)]
     pub(crate) fn distant_occupancy(&self) -> [usize; 4] {
-        let state = &self.distant;
-        assert!(state.source_bytes <= SOURCE_BYTES && state.sources.len() <= SOURCE_ENTRIES);
-        assert!(state.tile_bytes <= TILE_BYTES && state.tiles.len() <= TILE_ENTRIES);
-        assert_eq!(state.source_lru.len(), state.sources.len());
-        assert_eq!(state.tile_lru.len(), state.tiles.len());
-        [
-            state.sources.len(),
-            state.source_bytes,
-            state.tiles.len(),
-            state.tile_bytes,
-        ]
+        let [sources, source_bytes] = self.distant.sources.occupancy();
+        let [tiles, tile_bytes] = self.distant.tiles.occupancy();
+        [sources, source_bytes, tiles, tile_bytes]
     }
 
     #[cfg(test)]
@@ -598,6 +541,10 @@ impl VoxelWorld {
 mod tests {
     use super::*;
 
+    fn assembly(state: &State, key: Key) -> &Assembly {
+        &state.tiles.peek(key).unwrap().assembly
+    }
+
     struct Observer {
         live: mpsc::Receiver<ServerMessage>,
         far: mpsc::Receiver<ServerMessage>,
@@ -647,6 +594,7 @@ mod tests {
         world.stream_distant();
         assert!(rx.try_recv().is_err());
         assert!(world.players[&1].view.distant.sent.is_empty());
+        assert_eq!(world.distant.tiles.least_recent(), Some(key_for(c, 1)));
         assert_eq!(world.players[&1].view.sent_columns.len(), 1);
         assert_eq!(budget.available(), terrain_budget::COLUMN - 1);
         budget.grant(1);
@@ -660,6 +608,7 @@ mod tests {
             panic!("Missing deferred tile")
         };
         assert_eq!(key, key_for(c, 1));
+        assert_eq!(world.distant.tiles.least_recent(), Some(key_for(c, 2)));
         assert_eq!(budget.available(), terrain_budget::COLUMN - blocks.len());
         world.stream_distant();
         assert!(rx.try_recv().is_err());
@@ -750,10 +699,7 @@ mod tests {
         assert!(
             matches!(rx.try_recv().unwrap(),ServerMessage::DistantTile{key,..} if key==key_for(c,1))
         );
-        assert!(world.distant.tiles[&key_for(c, 32)]
-            .assembly
-            .blocks()
-            .is_none());
+        assert!(assembly(&world.distant, key_for(c, 32)).blocks().is_none());
         assert_eq!(world.terrain, before);
         assert!(world.dirty_chunks.is_empty());
         let (_dir, path) = save_path();
@@ -779,7 +725,7 @@ mod tests {
         assert_eq!(outputs[0].summary.get(1).unwrap()[32767], PLANK);
         world.apply_distant(outputs);
         for stride in [1, 2, 4, 8, 16, 32] {
-            assert!(world.distant.tiles[&key_for(c, stride)].assembly.has(c));
+            assert!(assembly(&world.distant, key_for(c, stride)).has(c));
         }
         world.players.get_mut(&1).unwrap().view.distant.sent.clear();
         let stale = Input {
@@ -795,15 +741,12 @@ mod tests {
         world.distant.invalidate(c);
         world.apply_distant(build_batch(vec![stale], &AtomicBool::new(false)));
         for stride in [1, 2, 4, 8, 16, 32] {
-            assert!(!world.distant.tiles[&key_for(c, stride)].assembly.has(c));
+            assert!(!assembly(&world.distant, key_for(c, stride)).has(c));
         }
         let inputs = single(&mut world, c);
         world.apply_distant(build_batch(inputs, &AtomicBool::new(false)));
         assert_eq!(
-            world.distant.tiles[&key_for(c, 1)]
-                .assembly
-                .blocks()
-                .unwrap()[32767],
+            assembly(&world.distant, key_for(c, 1)).blocks().unwrap()[32767],
             STONE
         );
     }
@@ -861,7 +804,7 @@ mod tests {
         for stride in [1, 2, 4, 8, 16, 32] {
             let key = key_for(column, stride);
             assert!(world.distant.tile_revision(key) > 0);
-            assert!(!world.distant.tiles[&key].assembly.has(column));
+            assert!(!assembly(&world.distant, key).has(column));
         }
         world.tick += 30;
         let revisions = world.distant.tile_revisions.clone();
@@ -886,20 +829,74 @@ mod tests {
             known: true,
             summary: Summary::from_column(vec![AIR; 32768], 1),
         });
-        assert!(world.distant.tiles[&key_for(c, 1)]
-            .assembly
+        assert!(assembly(&world.distant, key_for(c, 1))
             .blocks()
             .unwrap()
             .iter()
             .all(|&b| b == AIR));
+        let other = [1, 0];
+        world.distant.cache_source(Output {
+            sample: None,
+            column: other,
+            revision: 0,
+            known: world.terrain.has_column(other),
+            summary: Summary::from_column(vec![AIR; 32768], 16),
+        });
         // Evict one derived tile; the full source is not generated/read again.
         let key = key_for(c, 1);
-        let removed = world.distant.tiles.remove(&key).unwrap();
-        world.distant.tile_bytes -= removed.assembly.bytes();
-        world.distant.tile_lru.remove(&(removed.used, key));
+        world.distant.tiles.remove(key);
         world.players.get_mut(&1).unwrap().view.distant.nodes = vec![key];
-        assert!(world.distant_input().is_empty());
-        assert!(world.distant.tiles[&key].assembly.blocks().is_some());
+        let mut patches = 0;
+        assert!(world
+            .distant_batch(BTreeSet::new(), &mut patches)
+            .is_empty());
+        assert!(assembly(&world.distant, key).blocks().is_none());
+        assert_eq!(world.distant.sources.least_recent(), Some(c));
+        patches = 1;
+        assert!(world
+            .distant_batch(BTreeSet::new(), &mut patches)
+            .is_empty());
+        assert_eq!(patches, 0);
+        assert_eq!(world.distant.sources.least_recent(), Some(other));
+        assert!(assembly(&world.distant, key).blocks().is_some());
+    }
+
+    #[test]
+    fn invalidating_a_complete_root_releases_only_the_source_and_coarse_layer() {
+        let mut state = State::default();
+        let column = [31, 31];
+        let root = key_for(column, 32);
+        state.wanted.insert(root);
+        let summary = Summary::from_column(vec![AIR; 32768], 16);
+        for z in 0..32 {
+            for x in 0..32 {
+                if [x, z] != column {
+                    state.feed([x, z], &summary);
+                }
+            }
+        }
+        let partial = assembly(&state, root).bytes();
+        for revision in [0, 2] {
+            assert_eq!(state.sources.occupancy(), [0, 0]);
+            assert_eq!(state.tiles.occupancy(), [1, partial]);
+            assert!(assembly(&state, root).blocks().is_none());
+            state.cache_source(Output {
+                sample: None,
+                column,
+                revision,
+                known: false,
+                summary: summary.clone(),
+            });
+            let coarse = assembly(&state, root).blocks().unwrap().len();
+            assert_eq!(state.sources.occupancy(), [1, summary.bytes()]);
+            assert_eq!(state.tiles.occupancy(), [1, partial + coarse]);
+            assert_eq!(state.tiles.peek(root).unwrap().revision, revision);
+            for _ in 0..2 {
+                state.invalidate(column);
+                assert_eq!(state.sources.occupancy(), [0, 0]);
+                assert_eq!(state.tiles.occupancy(), [1, partial]);
+            }
+        }
     }
 
     #[test]
@@ -911,13 +908,13 @@ mod tests {
         let outputs = build_batch(inputs, &AtomicBool::new(false));
         terrain::ensure_column(&mut world.terrain, 17, c).unwrap();
         world.apply_distant(outputs);
-        assert!(world.distant.sources.is_empty());
+        assert_eq!(world.distant.sources.occupancy(), [0, 0]);
         let inputs = single(&mut world, c);
         let outputs = build_batch(inputs, &AtomicBool::new(false));
         world.players.get_mut(&1).unwrap().character.body.position[0] += 16.0;
         world.stream_distant();
         world.apply_distant(outputs);
-        assert!(world.distant.sources.contains_key(&c));
+        assert!(world.distant.sources.peek(c).is_some());
         let stale = Input {
             queued: None,
             column: c,
@@ -929,11 +926,9 @@ mod tests {
         };
         world.players.get_mut(&1).unwrap().character.body.position = [20000.0, 110.0, 20000.0];
         world.stream_distant();
-        world.distant.sources.clear();
-        world.distant.source_lru.clear();
-        world.distant.source_bytes = 0;
+        world.distant.sources.remove(c);
         world.apply_distant(build_batch(vec![stale], &AtomicBool::new(false)));
-        assert!(world.distant.sources.is_empty());
+        assert_eq!(world.distant.sources.occupancy(), [0, 0]);
     }
 
     #[test]
@@ -1084,12 +1079,11 @@ mod tests {
                 known: false,
                 summary: summary.clone(),
             });
-            assert!(state.source_bytes <= SOURCE_BYTES);
+            state.sources.occupancy();
         }
-        assert!(!state.sources.contains_key(&[0, 0]));
-        assert!(state.sources.len() <= SOURCE_ENTRIES);
+        assert!(state.sources.peek([0, 0]).is_none());
         assert_eq!(
-            state.source_bytes,
+            state.sources.occupancy()[1],
             state
                 .sources
                 .values()
@@ -1101,10 +1095,10 @@ mod tests {
                 origin: [(i as i32 % 1024 - 512) * 32, (i as i32 / 1024) * 32],
                 stride: 2,
             });
-            assert!(state.tiles.len() <= TILE_ENTRIES && state.tile_bytes <= TILE_BYTES);
+            state.tiles.occupancy();
         }
         assert_eq!(
-            state.tile_bytes,
+            state.tiles.occupancy()[1],
             state
                 .tiles
                 .values()
