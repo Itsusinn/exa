@@ -15,10 +15,7 @@ impl VoxelWorld {
         anyhow::ensure!(car.driver == Some(id), "occupied vehicle driver mismatch");
         let uuid = self.checkpoint_driver(id, car)?;
         anyhow::ensure!(
-            self.saved_players
-                .get(&uuid)
-                .is_none_or(|old| old.uuid == uuid)
-                && self.frontier.fleet.tool_owner(&uuid).is_none(),
+            self.driver_uuid_consistent_with_storage(uuid),
             "conflicting driver identity"
         );
         let p = &self.players[&id];

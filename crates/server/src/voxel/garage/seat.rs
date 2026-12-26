@@ -16,11 +16,7 @@ impl VoxelWorld {
         let p = &self.players[&id];
         let uuid = p.profile.uuid.ok_or(PROFILE)?;
         if !self.unique_driver_uuid(id, uuid)
-            || self
-                .saved_players
-                .get(&uuid)
-                .is_some_and(|old| old.uuid != uuid)
-            || self.frontier.fleet.tool_owner(&uuid).is_some()
+            || !self.driver_uuid_consistent_with_storage(uuid)
             || !p.alive_for_driving()
         {
             return Err(PROFILE);

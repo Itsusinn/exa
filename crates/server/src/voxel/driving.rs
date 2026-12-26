@@ -27,14 +27,21 @@ impl fleet::Vehicle {
 }
 
 impl VoxelWorld {
-    // The caller reads uuid from this registered player. A previous offline
-    // record for the same identity may exist across succession.
+    // The caller reads uuid from this registered player.
     pub(super) fn unique_driver_uuid(&self, id: u32, uuid: [u8; 16]) -> bool {
         uuid != [0; 16]
             && self
                 .players
                 .iter()
                 .all(|(&other, q)| other == id || q.profile.uuid != Some(uuid))
+    }
+
+    // An offline record may predate succession. Only its UUID must match the key.
+    pub(super) fn driver_uuid_consistent_with_storage(&self, uuid: [u8; 16]) -> bool {
+        self.saved_players
+            .get(&uuid)
+            .is_none_or(|old| old.uuid == uuid)
+            && self.frontier.fleet.tool_owner(&uuid).is_none()
     }
 
     pub(super) fn tick_driver(&mut self, id: u32, idle: PlayerInput) {

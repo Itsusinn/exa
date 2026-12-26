@@ -37,14 +37,10 @@ pub(super) fn prepare(w: &VoxelWorld, id: u32, p: &Player) -> Result<(Option<Par
         "invalid fatal driver binding or revision"
     );
     let uuid = p.profile.uuid.context("anonymous fatal driver")?;
-    // A closed sender does not release the registered body. The offline
-    // generation can predate succession. retire checks the live roster.
+    // A closed sender does not release the registered body. retire checks the live roster.
     anyhow::ensure!(
         w.unique_driver_uuid(id, uuid)
-            && w.saved_players
-                .get(&uuid)
-                .is_none_or(|old| old.uuid == uuid)
-            && fleet.tool_owner(&uuid).is_none()
+            && w.driver_uuid_consistent_with_storage(uuid)
             && p.life_phase() == LifePhase::Fatal
             && !matches!(p.character.death_cause, None | Some(DeathCause::Unknown)),
         "invalid fatal driver profile or cause"
