@@ -286,6 +286,19 @@ impl Run {
         Ok(())
     }
 
+    pub(super) fn close_journal(&mut self) -> Result<()> {
+        self.command_key(Key::Escape, None)?;
+        self.frame()?;
+        ensure!(
+            !self.c.ui.editing() && !self.c.ui.modal(),
+            "Journal did not close"
+        );
+        // The layout that closes the journal consumes the rest of its input batch.
+        self.frame()?;
+        ensure!(!self.c.ui.consumes(), "Journal did not release world input");
+        Ok(())
+    }
+
     pub fn tap(&mut self, key: Key) -> Result<()> {
         self.edge(key, Edge::Press);
         self.edge(key, Edge::Release);

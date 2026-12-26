@@ -56,7 +56,10 @@ fn aim(r: &mut Run, action: Gather) -> Result<()> {
 fn click(r: &mut Run, label: &str) -> Result<()> {
     // Keep the pointer fixed. The pressed style moves the label by one logical point.
     let id = body(r)?.needs.request_id;
-    let p = r.frame()?.hit(label).context("Missing inventory action")?;
+    let p = r
+        .frame()?
+        .hit(label)
+        .with_context(|| format!("Missing inventory action {label:?}"))?;
     r.point(p);
     for _ in 0..12 {
         ensure!(

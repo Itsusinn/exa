@@ -44,10 +44,7 @@ impl Run {
         })?;
         let layout = self.frame()?;
         ensure!(layout.has(receipt), "Command receipt clipped or missing");
-        self.command_key(Key::Escape, None)?;
-        self.frame()?;
-        ensure!(!self.c.ui.editing());
-        Ok(())
+        self.close_journal()
     }
 
     pub(super) fn aim_flow_device(&mut self, id: u64) -> Result<()> {

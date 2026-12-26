@@ -175,6 +175,22 @@ fn leaving_roaming_restores_home_and_both_play_modes_without_a_connection_warnin
 }
 
 #[test]
+fn closing_the_journal_blocks_tab_until_the_next_world_layout() {
+    let mut d = Driver::new(&["--demo"]);
+    let c = &mut d.controls;
+    c.journal(c.game.frame().scope, Open::Journal, &Forbidden);
+    d.idle();
+    assert!(d.controls.ui.modal());
+    d.key(NamedKey::Escape);
+    assert!(!d.controls.ui.modal() && d.controls.ui.consumes());
+    d.tap(Key::Tab);
+    assert_eq!(d.controls.ui.world.ui.panel, Panel::None);
+    assert!(!d.controls.ui.consumes());
+    d.tap(Key::Tab);
+    assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
+}
+
+#[test]
 fn blur_and_disconnect_clear_the_modal_without_a_layout() {
     let mut d = Driver::new(&["--demo"]);
     let c = &mut d.controls;

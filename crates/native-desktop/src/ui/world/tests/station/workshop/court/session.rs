@@ -20,10 +20,7 @@ impl Court<'_> {
         ensure!(r.frame()?.has(line), "Missing chat draft");
         r.command_key(Key::Enter, None)?;
         r.frame()?;
-        r.command_key(Key::Escape, None)?;
-        r.frame()?;
-        ensure!(!r.c.ui.editing());
-        Ok(())
+        r.close_journal()
     }
 
     pub(super) fn arrive(&mut self, stage: &str) -> Result<()> {
