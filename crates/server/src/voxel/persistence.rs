@@ -1,4 +1,5 @@
 use super::*;
+use crate::items::InstanceCheck;
 use crate::player_data::{self, PlayerArchive, PlayerData, DATA_VERSION};
 
 #[derive(Debug)]
@@ -25,6 +26,25 @@ pub(super) fn validate_saved_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Player records keep canonical instance keys until login. Check the same
+/// catalog limits and ownership before publishing and when loading a world.
+pub(super) fn validate_player_items<'a>(
+    players: impl IntoIterator<Item = &'a PlayerData>,
+    instances: &mut InstanceCheck,
+) -> Result<()> {
+    let registry = crate::items::registry()?;
+    for item in players.into_iter().flat_map(|p| &p.inventory) {
+        let (id, instance) = crate::items::split_key(&item.id)?;
+        validate_saved_id(id)?;
+        instances.check(id, item.count, instance)?;
+        anyhow::ensure!(
+            item.count <= registry.stack_limit(id),
+            "oversized player stack"
+        );
+    }
+    Ok(())
+}
+
 impl Player {
     pub(super) fn saved_data(&self, uuid: [u8; 16]) -> Result<PlayerData> {
         PlayerData::capture(
@@ -40,33 +60,22 @@ impl Player {
 
 impl VoxelWorld {
     pub(super) fn restore_item_ids(&mut self) -> Result<()> {
-        let registry = self.registry;
-        let mut instances = crate::items::InstanceCheck::default();
+        let mut instances = InstanceCheck::default();
         if self.mode == GameMode::Survival {
             self.survival
                 .validate(self.saved_players.values(), self.clock, &mut instances)?;
         }
+        validate_player_items(self.saved_players.values(), &mut instances)?;
         let mut restore = |key: &mut String, quantity: u32| -> Result<Option<ItemInstance>> {
             let (id, instance) = crate::items::split_key(key)?;
             validate_saved_id(id)?;
             instances.check(id, quantity, instance)?;
             if instance.is_some() {
-                *key = id.to_owned();
+                // Live container and ground items store the instance separately.
+                key.drain(..key.len() - id.len());
             }
             Ok(instance)
         };
-        for player in self.saved_players.values_mut() {
-            for item in &mut player.inventory {
-                let instance = restore(&mut item.id, item.count)?;
-                anyhow::ensure!(
-                    item.count <= registry.stack_limit(&item.id),
-                    "oversized player stack"
-                );
-                if instance.is_some() {
-                    item.id = crate::items::archive_key(&item.id, instance);
-                }
-            }
-        }
         for chest in self.containers.values_mut() {
             for item in &mut chest.items {
                 anyhow::ensure!(item.instance.is_none(), "unexpected inline instance");
@@ -531,6 +540,14 @@ mod tests {
             .is_err());
         assert_eq!(restored.player_count(), 1);
         restored.save(&path).unwrap();
+        let chair = "exa:furniture/chair";
+        let too_many = test_fixture::stack(chair, restored.registry.stack_limit(chair) + 1);
+        let bag = &mut restored.players.get_mut(&77).unwrap().character.inventory;
+        bag.slots[35] = Some(too_many);
+        assert_eq!(
+            restored.save(&path).unwrap_err().to_string(),
+            "oversized player stack"
+        );
         assert_eq!(
             VoxelWorld::load(&path).unwrap().saved_players.len(),
             2,

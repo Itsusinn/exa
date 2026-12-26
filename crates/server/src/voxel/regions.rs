@@ -402,19 +402,16 @@ impl Checkpoint {
         // Validate all owners together, including offline players and unchanged regions.
         self.players.validate()?;
         let mut instances = crate::items::InstanceCheck::default();
-        for item in self.players.players.iter().flat_map(|p| &p.inventory) {
-            let (id, instance) = crate::items::split_key(&item.id)?;
-            instances.check(id, item.count, instance)?;
+        persistence::validate_player_items(&self.players.players, &mut instances)?;
+        for item in self.containers.values().flat_map(|c| &c.items) {
+            persistence::validate_saved_id(&item.item_id)?;
+            instances.check(&item.item_id, item.quantity, item.instance)?;
         }
-        for item in self
-            .containers
-            .values()
-            .flat_map(|c| &c.items)
-            .chain(&self.guest_items)
-        {
+        for item in &self.guest_items {
             instances.check(&item.item_id, item.quantity, item.instance)?;
         }
         for item in &self.items {
+            persistence::validate_saved_id(&item.item_id)?;
             instances.check(&item.item_id, 1, item.instance)?;
         }
         if let Some(survival) = &self.survival {
@@ -667,6 +664,14 @@ mod tests {
             VoxelWorld::load(&path).unwrap().terrain.get([5, 120, 8]),
             before
         );
+        let published = generation(&path);
+        let mut invalid = world.checkpoint_snapshot().unwrap().unwrap();
+        invalid.items[0].item_id = "exa:missing/item".into();
+        assert_eq!(
+            invalid.write().unwrap_err().to_string(),
+            "invalid saved item ID"
+        );
+        assert_eq!(generation(&path), published);
         let delayed = world.checkpoint_snapshot().unwrap().unwrap();
         world.ground.items_for_test_mut().clear();
         world.save(&path).unwrap();
