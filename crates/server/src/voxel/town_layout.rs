@@ -58,6 +58,29 @@ pub(crate) enum BuildingUse {
 }
 
 impl BuildingUse {
+    // Inclusive template limits in local coordinates, including the roof and porch.
+    pub(crate) const BACK_Z: i32 = -5;
+    pub(crate) const FRONT_Z: i32 = 6;
+    pub(crate) const ROOF_Y: i32 = 10;
+    const MAX_HALF_WIDTH: i32 = 6;
+    // Rotating a plot can put either dimension along the grading scan.
+    const MAX_SPAN: usize = {
+        let width = 2 * Self::MAX_HALF_WIDTH + 1;
+        let depth = Self::FRONT_Z - Self::BACK_Z + 1;
+        if width > depth {
+            width as usize
+        } else {
+            depth as usize
+        }
+    };
+
+    pub(crate) const fn half_width(self) -> i32 {
+        match self {
+            Self::Home | Self::Clinic => 5,
+            Self::Grocer | Self::Warehouse => Self::MAX_HALF_WIDTH,
+        }
+    }
+
     pub fn template(self) -> &'static str {
         match self {
             Self::Home => "cottage",
@@ -133,7 +156,8 @@ pub(crate) fn plan_town(
         }
         let s = sample(p)?;
         // Leave space for the tallest cottage roof at +10.
-        (!s.water && !s.protected && (1..WORLD_HEIGHT - 10).contains(&s.height)).then_some(s.height)
+        (!s.water && !s.protected && (1..WORLD_HEIGHT - BuildingUse::ROOF_Y).contains(&s.height))
+            .then_some(s.height)
     };
 
     let streets = streets::plan_streets(center, radius, &mut rng, &mut ground)?;

@@ -2,7 +2,7 @@
 //! entire set of alternatives before checking its anchors against those pieces.
 use super::{loot, rotate, Catalog, Definition, Fill, Piece, Template};
 use anyhow::{ensure, Context, Result};
-use exa_protocol::{container_block, BLOCK_IDS};
+use exa_protocol::{container_block, BLOCK_IDS, CHUNK_EDGE};
 use std::collections::BTreeSet;
 
 impl Catalog {
@@ -94,7 +94,8 @@ impl Definition {
         ensure!((0..=12).contains(&self.max_slope), "invalid slope");
         let radius = self.max_distance_from_center;
         ensure!(
-            (8..=32).contains(&radius) && radius * 2 < (catalog.placement.separation + 1) * 16,
+            (8..=32).contains(&radius)
+                && radius * 2 < (catalog.placement.separation + 1) * CHUNK_EDGE,
             "structure footprints can overlap"
         );
         ensure!((1..=64).contains(&self.pieces.len()), "invalid piece count");

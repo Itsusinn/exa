@@ -88,17 +88,13 @@ impl Catalog {
         ] {
             let name = usage.template();
             let template = self.templates.get(name).context("missing town template")?;
-            let half = if matches!(usage, BuildingUse::Home | BuildingUse::Clinic) {
-                5
-            } else {
-                6
-            };
+            let half = usage.half_width();
             ensure!(
                 template.fills.iter().all(|f| f.from[0] >= -half
                     && f.to[0] <= half
-                    && f.from[2] >= -5
-                    && f.to[2] <= 6
-                    && f.to[1] <= 10),
+                    && f.from[2] >= BuildingUse::BACK_Z
+                    && f.to[2] <= BuildingUse::FRONT_Z
+                    && f.to[1] <= BuildingUse::ROOF_Y),
                 "town template exceeds lot: {name}"
             );
             let anchors = self.town_anchors(usage).context("missing town room")?;

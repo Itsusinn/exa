@@ -73,15 +73,10 @@ impl Frontage {
         let front = FACING[self.turn];
         let side = FACING[(self.turn + 1) % 4];
         let y = *roads.get(&self.street)?;
-        let origin = offset(self.street, front, -7);
-        // Exact template envelopes in templates.json: z=-5..6 including
-        // overhangs. Include the full front canopy.
-        let half = match usage {
-            BuildingUse::Home | BuildingUse::Clinic => 5,
-            BuildingUse::Grocer | BuildingUse::Warehouse => 6,
-        };
-        let a = offset(offset(origin, front, -5), side, -half);
-        let b = offset(offset(origin, front, 6), side, half);
+        let origin = offset(self.street, front, -BuildingUse::FRONT_Z - 1);
+        let half = usage.half_width();
+        let a = offset(offset(origin, front, BuildingUse::BACK_Z), side, -half);
+        let b = offset(offset(origin, front, BuildingUse::FRONT_Z), side, half);
         let min = [a[0].min(b[0]), a[1].min(b[1])];
         let max = [a[0].max(b[0]), a[1].max(b[1])];
         if lots
@@ -92,7 +87,7 @@ impl Frontage {
         }
         // A low total relief can still hide a cliff or hole. Check both
         // horizontal neighbors in a single pass over the rotated footprint.
-        let mut previous = [y; 13];
+        let mut previous = [y; BuildingUse::MAX_SPAN];
         for x in min[0]..=max[0] {
             let mut last = None::<i32>;
             for z in min[1]..=max[1] {

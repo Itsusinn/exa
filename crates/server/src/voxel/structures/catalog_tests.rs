@@ -170,6 +170,32 @@ fn final_fills_must_support_storage_in_every_room_alternative() {
 }
 
 #[test]
+fn warehouse_template_respects_the_inclusive_lot_and_roof_limits() {
+    let (definitions, original) = assets();
+    for point in [
+        [-6, 10, -5],
+        [6, 10, 6],
+        [-7, 10, 0],
+        [7, 10, 0],
+        [0, 10, -6],
+        [0, 10, 7],
+        [0, 11, 0],
+    ] {
+        let mut templates = original.clone();
+        templates["warehouse"]["fills"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from": point, "to": point, "block": "game:wood"}));
+        let result = parse(&definitions, &templates);
+        if matches!(point, [-6, 10, -5] | [6, 10, 6]) {
+            result.unwrap();
+        } else {
+            assert_eq!(first_error(result), "town template exceeds lot: warehouse");
+        }
+    }
+}
+
+#[test]
 fn town_rooms_require_a_single_template_and_warehouse_has_its_own_anchors() {
     let (mut definitions, templates) = assets();
     definitions["warehouse"][1]["at"] = definitions["warehouse"][0]["at"].clone();
