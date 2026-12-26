@@ -45,7 +45,7 @@
 | 流程 | 状态归属与转换 | 失效或恢复 |
 | --- | --- | --- |
 | 上下车与驾驶 | [控制器](crates/native-client/src/frontier.rs)提交原始票据。[回执检查](crates/client-core/src/voxel/transfer/receipt.rs)核对接收者、请求和座位。[座位切换](crates/client-core/src/voxel/transfer.rs)等待角色和车辆状态一起发布 | 换座等待期间暂停移动并重置插值，失焦或角色切换撤销旧操作 |
-| 驾驶和离座 | [权威驾驶](crates/server/src/voxel/driving.rs)在当前位置重采邻居，检查试步与燃料账目，提交成功才确认输入。[短期预测](crates/client-core/src/frontier/driving.rs)只使用当帧已知障碍，未知地形暂停重放 | 最后一次驾驶强制停车，留一次修订给下车。此后仍能转头。[正常下车](crates/server/src/voxel/garage/seat.rs)要求安全出口，[存档投影与断线](crates/server/src/voxel/regions/dismount.rs)及[死亡停车](crates/server/src/voxel/survival/driver_death.rs)分别处理退路 |
+| 驾驶和离座 | [权威驾驶](crates/server/src/voxel/driving.rs)在当前位置重采邻居，检查试步与燃料账目，提交成功才确认输入。[短期预测](crates/client-core/src/frontier/driving.rs)只使用当帧已知障碍，未知地形暂停重放 | 上下车、死亡和断线停车复核离线记录的 UUID 与车载工具归属，允许离线记录仍属上一代。最后一次驾驶强制停车，留一次修订给下车。此后仍能转头。[正常下车](crates/server/src/voxel/garage/seat.rs)要求安全出口，[存档投影与断线](crates/server/src/voxel/regions/dismount.rs)及[死亡停车](crates/server/src/voxel/survival/driver_death.rs)分别处理退路 |
 | 车辆维护和货箱 | [车库](crates/server/src/voxel/garage/commit.rs)按当前修订试算背包、燃料或货物。[车队](crates/server/src/voxel/fleet/replace.rs)校验后一次更新车身、座位、空间和工具索引 | 失败只更新回执，成功后才提交背包和冷却。检查车辆可取得上车权限，同车维护可以保留权限 |
 | 票据复核 | [面板](crates/native-client/src/frontier/view.rs)绘制时分开签发操作与翻页票据。观察和按键时比较来源、角色、朝向和动作顺序，车辆及居民操作另核对目标、页签和背包修订 | 条件短暂失效后，恢复相同内容也不能复用旧票据。委托游标变化不撤销仍有效的车辆按钮 |
 | 车辆与居民面板 | [会话](crates/client/src/session/online.rs)分别处理车辆操作、居民交互和委托翻页。[车库](crates/server/src/voxel/garage.rs)和[居民对话](crates/server/src/voxel/dialogue.rs)分别校验并结算 | 同类操作等待本人回执。死亡、继任、断线清除私人面板，不能用旧票据操作新目标 |
@@ -148,12 +148,12 @@
 | --- | --- | --- |
 | 权威近区 | [选择器](crates/server/src/voxel/streaming/selection.rs)按当前脚点、已发列和剩余容量决定卸载、加载或等待，[流送](crates/server/src/voxel/streaming.rs)成功后才改订阅 | 先卸后装。生产队列为实时更新保留一半容量，整列先预留 8 个槽。持续拥堵使实时队列满时仍移除慢客户端 |
 | 近区网格 | [Near](crates/client/src/presentation/near/scheduler.rs)按[局部快照](crates/client/src/presentation/neighborhood.rs)构建 CPU 网格或只重算植被。设备增删按占位外扩一格标记受影响段 | 世代变化撤销旧槽位。邻块、卸载或设备几何变化撤销结果。空段也是有效交接 |
-| 地形上传 | [帧预算](crates/native-client/src/terrain/upload.rs)允许首次尝试，已用时间小于 2 ms 时才允许第二次。每帧最多尝试一次远景上传。植被只更新原有近段，其余结果交给[显示层](crates/render-replay/src/coverage/upload.rs) | 拒收时保留待传结果。空批次仍检查暂留期限。切换视图时按[快照](crates/render-replay/src/coverage/sync.rs)撤销或更换票据，校验失败保留原会话 |
+| 地形上传 | [帧预算](crates/native-client/src/terrain/upload.rs)允许首次尝试，已用时间小于 2 ms 时才允许第二次。每帧最多尝试一次远景上传。植被只更新原有近段，其余结果交给[显示层](crates/render-replay/src/coverage/upload.rs) | 满载时预检可否腾出空间，上传完成时才选定淘汰项。拒收时保留待传结果。空批次仍检查暂留期限。切换视图时按[快照](crates/render-replay/src/coverage/sync.rs)撤销或更换票据，校验失败保留原会话 |
 | 村庄储藏箱 | [权威列生成](crates/server/src/voxel/terrain/column.rs)只在整列未知时创建方块和[库存](crates/server/src/voxel/loot.rs)。打开和转移共用[箱子事务](crates/server/src/voxel/containers.rs)，检查世代、可达性及箱子和背包两个版本 | 搜空仍保存箱子，拆除后列仍已探索。同次服务端运行中保留已拆箱子的末次版本，原地重建从下一版开始。断线后旧会话请求失效 |
 | 远景生成 | [服务端调度](crates/server/src/network/distant.rs)持有批次和列占用记录。[选列](crates/server/src/voxel/distant/batch.rs)按玩家轮换并共享缓存补齐额度。[源列与瓦片缓存](crates/server/src/voxel/distant/cache.rs)各自按最近使用顺序、条数和字节预算淘汰 | 失败或部分返回都释放批次占用。地形编辑使源列和对应各级瓦片失效。临时预览不进入探索、碰撞和存档 |
 | 远景视图 | [服务端](crates/server/src/voxel/distant/dispatch.rs)按入队成功的视图和瓦片推进连接基线。[DistantCache](crates/client-core/src/distant.rs)只接受更新的有效视图，细瓦片进出目标集合时通知[近区遮蔽更新](crates/client-core/src/voxel/replication.rs) | 离开目标集合就停止取样。重新进入时即使原始数据仍在缓存，也须重新排队建网格 |
 | 远景网格 | [调度器](crates/client/src/distant.rs)通过单个 [MeshSlot](crates/client/src/distant/slot.rs) 执行 Idle → Building → Ready → Idle。[后台线程](crates/client/src/distant/worker.rs)只读任务数据并返回网格或取消回执 | 构建中失效先转 Cancelling 并等待回执。就绪后失效直接丢弃。会话代次、目标、数据修订和网格修订均有效时可跨视图复用。交付才清除待重建标记，空网格也可交付 |
-| 显示覆盖 | [覆盖选择](crates/render-replay/src/coverage/)与[显示缓存](crates/native-renderer/src/terrain.rs)区分可用、选中和临时回退 | 子层未齐时保留可用父层。近区列收到八段上传才接管。无完整覆盖时单独报告比例 |
+| 显示覆盖 | [覆盖选择](crates/render-replay/src/coverage/)与[显示缓存](crates/native-renderer/src/terrain.rs)区分可用、选中和临时回退 | 子层未齐时保留可用父层。近区列收到八段上传才接管。[计数](crates/render-replay/src/coverage/selection.rs)只认当前票据，包含空网格。无完整覆盖时单独报告比例 |
 
 ## 调用方迁移
 

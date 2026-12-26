@@ -92,7 +92,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 | [server](crates/server/) | `serve_world` 独占权威世界，处理命令、hecs 实体、战斗、制作计时与提交、生成、同步、工业调度、供电与库存记账和保存。单人通过回环 QUIC 使用同一服务端逻辑。 |
 | [local-server](crates/local-server/src/lib.rs) | 桌面注入单人启动函数。工作线程持有存档锁，提供当次证书，退出时等待权威服停机并完成保存。 |
 | [catalog](crates/catalog/src/lib.rs) | 共用物品资源供服务端、离线漫游和本地化使用。联网时以登录表为物品事实来源。 |
-| [render-replay](crates/render-replay/) | [正式客户端](crates/native-client/src/terrain.rs)和离线回放共用 [coverage](crates/render-replay/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。离线回放另用 [Playback](crates/render-replay/src/playback.rs) 按步交付相机姿态和世界事件。 |
+| [render-replay](crates/render-replay/) | [正式客户端](crates/native-client/src/terrain.rs)和离线回放共用 [coverage](crates/render-replay/src/coverage/mod.rs) 管理近远景覆盖、上传票据与旧网格退役。离线回放先[校验录制格式和时序](crates/render-replay/src/recording.rs)，再由 [Playback](crates/render-replay/src/playback.rs) 按步交付相机姿态和世界事件。 |
 | [render-capture](crates/render-capture/) | 启动隔离权威服，记录真实网络消息和采样时点，供多次回放共用。 |
 | [render-scene](crates/render-scene/) | 用可选的 [compiler](crates/render-scene/src/compiler/mod.rs) 将采集结果和画廊转换为场景包，默认库只读并校验网格与交接顺序。 |
 | [render-wgpu](crates/render-wgpu/) | 在独立进程里回放场景包，核对可见物体、深度和性能。正式桌面端调用 [native-renderer](crates/native-renderer/)。 |
@@ -142,7 +142,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 服务端按连接已排队的近区列确定[可见设备](crates/server/src/voxel/industry/subscription.rs)。列集合变化会替换整份清单。仅工业修订变化时，比较设备全部内容，包含原地变化的控制量和派生读数。远处工厂运行不会让本地重复接收同一份清单。
 
-[远景预览](crates/server/src/voxel/distant.rs)分别给源列摘要和组装瓦片分配 32 MiB 载荷预算，条数上限分别为 131072 和 2048。两者复用[缓存实现](crates/server/src/voxel/distant/cache.rs)，独立记录使用顺序。客户端按[目标集合变化](crates/client-core/src/distant.rs)更新细瓦片采样和近区遮蔽。[调度器](crates/client/src/distant.rs)复核后台结果的归属和修订，[网格生成](crates/client/src/distant/geometry.rs)只处理单块体积数据。各阶段的失效条件见[状态机索引](STATE_MACHINES.md)。
+[远景预览](crates/server/src/voxel/distant.rs)分别给源列摘要和组装瓦片分配 32 MiB 载荷预算，条数上限分别为 131072 和 2048。两者复用[缓存实现](crates/server/src/voxel/distant/cache.rs)，独立记录使用顺序。[瓦片规划](crates/protocol/src/distant.rs)、客户端缓存和显示层共用瓦片层级与根区坐标。客户端按[目标集合变化](crates/client-core/src/distant.rs)更新细瓦片采样和近区遮蔽。[调度器](crates/client/src/distant.rs)复核后台结果的归属和修订，[网格生成](crates/client/src/distant/geometry.rs)只处理单块体积数据。各阶段的失效条件见[状态机索引](STATE_MACHINES.md)。
 
 ### 运行与存档
 
