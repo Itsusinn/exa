@@ -317,6 +317,19 @@ impl Player {
 }
 
 impl VoxelWorld {
+    /// Inventory, container, terrain and equipment commands share one private
+    /// error field. A successful command clears the previous diagnostic.
+    pub(super) fn report_inventory_result(&mut self, id: u32, result: Result<()>) {
+        if let Some(player) = self.players.get_mut(&id) {
+            player.actions.container_error =
+                result.err().map_or_else(String::new, |e| e.to_string());
+        }
+    }
+
+    pub(super) fn next_edit_tick(&self) -> Result<u64> {
+        self.tick.checked_add(6).context("操作时间已耗尽。")
+    }
+
     pub(crate) fn matches_life(&self, id: u32, generation: u32) -> bool {
         self.players.get(&id).is_some_and(|p| {
             p.life_phase() == LifePhase::Alive

@@ -94,9 +94,7 @@ impl VoxelWorld {
             return;
         }
         let result = self.apply_equipment_command(player, command);
-        if let Some(p) = self.players.get_mut(&player) {
-            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
-        }
+        self.report_inventory_result(player, result);
     }
 
     fn apply_equipment_command(&mut self, player: u32, command: EquipmentCommand) -> Result<()> {
@@ -114,10 +112,6 @@ impl VoxelWorld {
             | EquipmentCommand::CheckAssembly { .. }
             | EquipmentCommand::Utility(_) => unreachable!("handled by equipment_command"),
         }
-    }
-
-    fn equipment_edit_after(&self) -> Result<u64> {
-        self.tick.checked_add(6).context("操作时间已耗尽。")
     }
 
     pub fn industry_ledger(&self) -> &crate::industry_data::ExchangeLedger {

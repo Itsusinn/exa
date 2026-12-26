@@ -4,7 +4,7 @@ use super::*;
 impl VoxelWorld {
     pub(super) fn apply_control(&mut self, player: u32, command: &EquipmentCommand) -> Result<()> {
         let changed = self.control_candidate(player, command)?;
-        let edit_after = self.equipment_edit_after()?;
+        let edit_after = self.next_edit_tick()?;
         let revision = changed.revision;
         let p = self.players.get_mut(&player).unwrap();
         self.industry

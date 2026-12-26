@@ -11,9 +11,7 @@ pub(super) fn next_revision(revision: u64) -> Result<u64> {
 impl VoxelWorld {
     pub fn inventory_command(&mut self, id: u32, command: InventoryCommand) {
         let result = self.apply_inventory_command(id, command);
-        if let Some(p) = self.players.get_mut(&id) {
-            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
-        }
+        self.report_inventory_result(id, result);
     }
 
     fn apply_inventory_command(&mut self, id: u32, command: InventoryCommand) -> Result<()> {

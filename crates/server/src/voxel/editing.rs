@@ -4,9 +4,7 @@ use exa_simulation::{equipment::Footprint, inventory::insert, targeting::target_
 impl VoxelWorld {
     pub fn edit_block(&mut self, id: u32, command: BlockEdit) {
         let result = self.apply_block_edit(id, command);
-        if let Some(p) = self.players.get_mut(&id) {
-            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
-        }
+        self.report_inventory_result(id, result);
     }
 
     fn apply_block_edit(&mut self, id: u32, c: BlockEdit) -> Result<()> {
@@ -143,6 +141,7 @@ impl VoxelWorld {
             0
         };
         self.check_frontier_edit(position, block)?;
+        let edit_after = self.next_edit_tick()?;
         // Commit terrain, container and inventory together after all checks pass.
         self.terrain.set(position, block);
         self.distant
@@ -173,7 +172,7 @@ impl VoxelWorld {
         if !c.place && self.mode == GameMode::Survival {
             p.character.recovery.mine();
         }
-        p.actions.edit_after = self.tick + 6;
+        p.actions.edit_after = edit_after;
         self.dirty_chunks.insert(Grid::origin(position));
         p.construction(self.tick);
         Ok(())
@@ -251,6 +250,35 @@ mod tests {
             inventory_revision: p.character.inventory.revision,
         }
     }
+    #[test]
+    fn exhausted_edit_deadline_preserves_terrain_and_inventory_until_a_valid_retry() {
+        let (mut w, _rx) = world();
+        let before = w.players[&1].character.inventory.clone();
+        let dirty = w.dirty_chunks.clone();
+        let edit = command(&w, false);
+        let target = edit.target;
+        let block = edit.expected;
+        w.tick = u64::MAX - 5;
+        w.edit_block(1, edit);
+        let p = &w.players[&1];
+        assert_eq!(p.actions.container_error, "操作时间已耗尽。");
+        assert_eq!(p.actions.edit_after, 0);
+        assert_eq!(p.pending_sounds(), 0);
+        assert_eq!(p.character.inventory, before);
+        assert_eq!(w.terrain.get(target), block);
+        assert_eq!(w.dirty_chunks, dirty);
+
+        w.tick = u64::MAX - 6;
+        w.edit_block(1, command(&w, false));
+        let p = &w.players[&1];
+        assert!(p.actions.container_error.is_empty());
+        assert_eq!(p.actions.edit_after, u64::MAX);
+        assert_eq!(p.pending_sounds(), 1);
+        assert_eq!(p.character.inventory.revision, before.revision + 1);
+        assert_eq!(w.terrain.get(target), AIR);
+        assert!(w.dirty_chunks.contains(&Grid::origin(target)));
+    }
+
     #[test]
     fn npc_across_boundary_blocks_placement_without_debit() {
         let (mut w, _rx) = world();

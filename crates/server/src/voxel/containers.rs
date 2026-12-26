@@ -62,9 +62,7 @@ impl VoxelWorld {
 
     pub fn container_command(&mut self, id: u32, command: ContainerCommand) {
         let result = self.apply_container_command(id, command);
-        if let Some(p) = self.players.get_mut(&id) {
-            p.actions.container_error = result.err().map_or_else(String::new, |e| e.to_string());
-        }
+        self.report_inventory_result(id, result);
     }
 
     fn apply_container_command(&mut self, id: u32, command: ContainerCommand) -> Result<()> {

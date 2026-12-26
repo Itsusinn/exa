@@ -20,7 +20,7 @@ impl VoxelWorld {
         anyhow::ensure!(self.tick >= p.actions.edit_after, "操作过快，请稍后重试。");
         let revision = inventory::next_revision(self.industry.revision())?;
         let bag = &p.character.inventory;
-        let edit_after = self.equipment_edit_after()?;
+        let edit_after = self.next_edit_tick()?;
         let builder = match command {
             EquipmentCommand::Place {
                 target: expected,
