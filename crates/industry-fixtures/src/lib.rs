@@ -110,7 +110,50 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exa_model::geometry::connected;
     use exa_model::HeatControlMode;
+
+    #[test]
+    fn only_the_expected_process_ports_are_open() {
+        fn open_ports(devices: BTreeMap<u64, Equipment>) -> Vec<(u64, u8)> {
+            let all: Vec<_> = devices
+                .values()
+                .flat_map(|d| ports(d).into_iter().map(move |p| (d.id, p)))
+                .collect();
+            let mut open = Vec::new();
+            for &(id, port) in &all {
+                let peers = all
+                    .iter()
+                    .filter(|(_, other)| connected(port, *other))
+                    .count();
+                assert!(peers <= 1, "ambiguous port {id}/{}", port.id);
+                if peers == 0 {
+                    open.push((id, port.id));
+                }
+            }
+            open
+        }
+
+        assert_eq!(
+            open_ports(reflux([-32, 81, 16])),
+            [(2, 0), (3, 2), (3, 3), (6, 1), (7, 3), (7, 4), (8, 1)]
+        );
+        assert_eq!(
+            open_ports(units([-32, 81, 16])),
+            [
+                (3, 0),
+                (4, 1),
+                (5, 1),
+                (6, 0),
+                (7, 1),
+                (8, 0),
+                (9, 1),
+                (20, 0),
+                (22, 1),
+                (23, 1),
+            ]
+        );
+    }
 
     #[test]
     fn moving_a_layout_only_translates_its_devices() {
