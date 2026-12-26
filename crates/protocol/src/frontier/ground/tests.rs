@@ -212,6 +212,97 @@ fn page_boundaries_and_connection_context() {
 }
 
 #[test]
+fn checked_pages_match_construction_then_validation_and_wire_bytes() {
+    let catalog = catalog();
+    let mut source = rows(PAGE_SIZE + 3);
+    source[PAGE_SIZE - 1] = tool(1);
+    source[PAGE_SIZE] = tool(2);
+    source[PAGE_SIZE + 1].item_id = "exa:unknown_17".into();
+    let expected = state(LAST_TICK, source.len());
+    let compare = |expected: GroundState, source: &[GroundItem3d], offset| {
+        let reference = GroundPage::from_slice(expected.player_id, expected.tick, source, offset)
+            .and_then(|page| {
+                page.validate_for(expected, offset, &catalog)?;
+                Ok(page)
+            });
+        let checked = GroundPage::from_slice_for(expected, source, offset, &catalog);
+        assert_eq!(checked, reference);
+        if let Ok(page) = &checked {
+            let bytes = to_vec(page).unwrap();
+            assert_eq!(bytes, to_vec(&reference.unwrap()).unwrap());
+            let end = (offset + PAGE_SIZE).min(source.len());
+            let wire = (
+                expected.player_id,
+                expected.tick,
+                source.len(),
+                offset,
+                &source[offset..end],
+            );
+            assert_eq!(bytes, to_vec(&wire).unwrap());
+        }
+        checked
+    };
+    compare(expected, &source, 0).unwrap();
+    compare(expected, &source, PAGE_SIZE).unwrap();
+    assert_eq!(compare(expected, &source, usize::MAX), Err(Error::Offset));
+    let invalid_player = GroundState {
+        player_id: 0,
+        ..expected
+    };
+    assert_eq!(compare(invalid_player, &source, 0), Err(Error::PlayerId));
+    assert_eq!(
+        compare(state(0, source.len()), &source, 0),
+        Err(Error::Tick)
+    );
+    let wrong_total = state(LAST_TICK, PAGE_SIZE);
+    assert_eq!(compare(wrong_total, &source, PAGE_SIZE), Err(Error::Total));
+
+    // The first tail row fails only the catalog. Later structural errors
+    // still win, even over a mismatch with the expected baseline size.
+    source[PAGE_SIZE].instance.as_mut().unwrap().durability = 61;
+    assert_eq!(compare(expected, &source, PAGE_SIZE), Err(Error::Instance));
+    assert_eq!(compare(wrong_total, &source, PAGE_SIZE), Err(Error::Total));
+    source[PAGE_SIZE + 2] = item(2);
+    assert_eq!(
+        compare(expected, &source, PAGE_SIZE),
+        Err(Error::DuplicateId)
+    );
+    source[PAGE_SIZE + 2] = GroundItem3d {
+        instance: tool(2).instance,
+        ..tool(3)
+    };
+    assert_eq!(
+        compare(expected, &source, PAGE_SIZE),
+        Err(Error::DuplicateUuid)
+    );
+    source[PAGE_SIZE + 2].item_id.clear();
+    assert_eq!(
+        compare(wrong_total, &source, PAGE_SIZE),
+        Err(Error::ItemKey)
+    );
+    source[PAGE_SIZE + 2].position[1] = -1.;
+    assert_eq!(compare(expected, &source, PAGE_SIZE), Err(Error::Position));
+    compare(expected, &source, 0).unwrap();
+}
+
+#[test]
+fn received_pages_and_inline_validation_keep_row_order_for_mixed_errors() {
+    let catalog = catalog();
+    let mut page = GroundPage::from_slice(PLAYER, 1, &rows(LARGE), 0).unwrap();
+    page.rows[0].item_id = CROWBAR.into();
+    page.rows[1].position[1] = -1.;
+    reject_page(&page, Error::Position);
+    assert_eq!(
+        page.validate_for(page.state, 0, &catalog),
+        Err(Error::Instance)
+    );
+    assert_eq!(
+        check_inline(&page.rows[..2], Some(&catalog)),
+        Err(Error::Instance)
+    );
+}
+
+#[test]
 fn rows_reject_invalid_keys_positions_instances_and_local_duplicates_both_ways() {
     let mut page = GroundPage::from_slice(1, 1, &rows(LARGE), 0).unwrap();
     page.rows[0] = tool(0);

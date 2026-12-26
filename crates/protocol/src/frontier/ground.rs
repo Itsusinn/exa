@@ -4,7 +4,8 @@
 //! this state across lives and discard it at disconnect. Online insertions
 //! and edits would need a new synchronization scheme.
 //!
-//! Serde checks local structure. Both peers must also call validate_for.
+//! Serde checks local structure. Senders can use GroundPage::from_slice_for
+//! to check the catalog at construction. Receivers must call validate_for.
 //! The session owns ordered staging, global uniqueness, removal membership
 //! and atomic adoption with the enclosing world. Reject the entire frame
 //! and disconnect on mismatch.
@@ -86,8 +87,16 @@ fn page_len(state: GroundState, offset: usize) -> Result<usize, Error> {
     Ok(PAGE_SIZE.min(state.total - offset))
 }
 
-// The same rules apply to both transports. Without a catalog we can only
-// check structural durability. Unknown saved IDs without instances are inert.
+// Unknown saved IDs without instances are inert.
+fn check_catalog_item(row: &GroundItem3d, catalog: &ItemRegistry) -> Result<(), Error> {
+    let max = catalog.get(&row.item_id).and_then(|def| def.durability_max);
+    match (row.instance, max) {
+        (None, None) => Ok(()),
+        (Some(tool), Some(limit)) if tool.durability <= limit => Ok(()),
+        _ => Err(Error::Instance),
+    }
+}
+
 fn check_rows(rows: &[GroundItem3d], catalog: Option<&ItemRegistry>) -> Result<(), Error> {
     let mut ids = HashSet::with_capacity(rows.len());
     let mut uuids = HashSet::new();
@@ -110,12 +119,7 @@ fn check_rows(rows: &[GroundItem3d], catalog: Option<&ItemRegistry>) -> Result<(
             }
         }
         if let Some(items) = catalog {
-            let max = items.get(&row.item_id).and_then(|def| def.durability_max);
-            match (row.instance, max) {
-                (None, None) => {}
-                (Some(tool), Some(limit)) if tool.durability <= limit => {}
-                _ => return Err(Error::Instance),
-            }
+            check_catalog_item(row, items)?;
         }
     }
     Ok(())
@@ -126,6 +130,23 @@ fn check_inline(rows: &[GroundItem3d], catalog: Option<&ItemRegistry>) -> Result
         return Err(Error::InlineItems);
     }
     check_rows(rows, catalog)
+}
+
+fn page_rows(
+    player_id: u32,
+    tick: u64,
+    source: &[GroundItem3d],
+    offset: usize,
+) -> Result<(GroundState, &[GroundItem3d]), Error> {
+    let state = GroundState {
+        player_id,
+        tick,
+        total: source.len(),
+    };
+    let len = page_len(state, offset)?;
+    let rows = &source[offset..offset + len];
+    check_rows(rows, None)?;
+    Ok((state, rows))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,14 +164,30 @@ impl GroundPage {
         source: &[GroundItem3d],
         offset: usize,
     ) -> Result<Self, Error> {
-        let state = GroundState {
-            player_id,
-            tick,
-            total: source.len(),
-        };
-        let len = page_len(state, offset)?;
-        let rows = &source[offset..offset + len];
-        check_rows(rows, None)?;
+        let (state, rows) = page_rows(player_id, tick, source, offset)?;
+        Ok(Self {
+            state,
+            offset,
+            rows: rows.to_vec(),
+        })
+    }
+
+    /// Build a page for this login from the complete ordered source.
+    /// Check the entire page's structure before any catalog errors, as in
+    /// from_slice followed by validate_for. The sender checks cross-page keys.
+    pub fn from_slice_for(
+        expected: GroundState,
+        source: &[GroundItem3d],
+        offset: usize,
+        catalog: &ItemRegistry,
+    ) -> Result<Self, Error> {
+        let (state, rows) = page_rows(expected.player_id, expected.tick, source, offset)?;
+        if state.total != expected.total {
+            return Err(Error::Total);
+        }
+        for row in rows {
+            check_catalog_item(row, catalog)?;
+        }
         Ok(Self {
             state,
             offset,

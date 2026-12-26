@@ -56,6 +56,23 @@ fn last_page_conflicts_and_catalog_errors_reject_the_whole_candidate() {
 }
 
 #[test]
+fn tail_catalog_error_precedes_earlier_cross_page_conflicts() {
+    let mut w = world(PAGE_SIZE + 2);
+    let _rx = join(&mut w, 1, FEET);
+    let rows = w.ground.items_for_test_mut();
+    tool(&mut rows[0], 45);
+    tool(&mut rows[PAGE_SIZE], 45);
+    let id = rows[PAGE_SIZE].id;
+    rows[PAGE_SIZE].id = rows[0].id;
+    rows[PAGE_SIZE + 1].item_id = CROWBAR.into();
+    assert_eq!(w.ground_frame(1, None), Err(Error::Instance));
+    tool(&mut w.ground.items_for_test_mut()[PAGE_SIZE + 1], 46);
+    assert_eq!(w.ground_frame(1, None), Err(Error::DuplicateId));
+    w.ground.items_for_test_mut()[PAGE_SIZE].id = id;
+    assert_eq!(w.ground_frame(1, None), Err(Error::DuplicateUuid));
+}
+
+#[test]
 fn recipient_tick_and_previous_count_must_match_even_at_the_inline_boundary() {
     let mut w = world(INLINE_LIMIT + 1);
     let mut rx = join(&mut w, 1, FEET);

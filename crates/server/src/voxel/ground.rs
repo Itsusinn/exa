@@ -102,8 +102,7 @@ impl VoxelWorld {
         let mut offset = 0;
         while offset < state.total {
             let page =
-                GroundPage::from_slice(state.player_id, state.tick, self.ground.items(), offset)?;
-            page.validate_for(state, offset, self.registry)?;
+                GroundPage::from_slice_for(state, self.ground.items(), offset, self.registry)?;
             for row in page.rows() {
                 if !ids.insert(row.id) {
                     return Err(Error::DuplicateId);
