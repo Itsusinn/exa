@@ -88,8 +88,11 @@ fn exact_click_and_both_outcomes_once_for_every_action() {
                 (request.player_id, request.generation, request.request_id),
                 (PLAYER, LIFE, 1)
             );
-            assert_eq!(d.inventory_revision, BAG);
-            assert_eq!(d.panel.as_ref().map(|p| p.key), action.expected_panel());
+            assert_eq!(d.display.inventory_revision, BAG);
+            assert_eq!(
+                d.display.panel.as_ref().map(|p| p.key),
+                action.expected_panel()
+            );
             assert_eq!(d.submit(click(VIEW), never), Err(SubmitError::Pending));
 
             // The target may already be out of view at publication time.
@@ -116,7 +119,7 @@ fn exact_click_and_both_outcomes_once_for_every_action() {
             assert_eq!(effects.resident, Some((request, receipt(1, success))));
             assert_eq!(effects.page, None);
             assert_eq!(d.pending_resident(), None);
-            assert_eq!(d.inventory_revision, f.world.inventory.revision);
+            assert_eq!(d.display.inventory_revision, f.world.inventory.revision);
             assert_eq!(f.apply(&mut d), Effects::default());
         }
     }

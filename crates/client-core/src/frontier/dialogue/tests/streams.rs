@@ -91,6 +91,8 @@ fn either_bad_half_or_outer_discard_keeps_both_pending_and_the_old_display() {
     f.view.tracking = tail(page);
     f.view.tracking.request_id += 1;
     assert_eq!(f.stage(&mut d).err(), Some(FrameError::Page));
+    f.view.receipt = Some(receipt(2, true));
+    assert_eq!(f.stage(&mut d).err(), Some(FrameError::Receipt));
     f.view.tracking = tail(page);
     for bad in [
         Receipt {
@@ -109,8 +111,8 @@ fn either_bad_half_or_outer_discard_keeps_both_pending_and_the_old_display() {
     }
     assert_eq!(d.pending_resident(), Some(trade));
     assert_eq!(d.pending_page(), Some(page));
-    assert_eq!(d.panel, Some(panel(Holder::Posted)));
-    assert_eq!(d.inventory_revision, BAG);
+    assert_eq!(d.display.panel, Some(panel(Holder::Posted)));
+    assert_eq!(d.display.inventory_revision, BAG);
     assert_eq!(d.next_page(), old_button);
 
     assert_eq!(
@@ -120,10 +122,69 @@ fn either_bad_half_or_outer_discard_keeps_both_pending_and_the_old_display() {
             page: Some(page)
         }
     );
-    assert_eq!(d.panel, None);
-    assert_eq!(d.inventory_revision, BAG + 1);
+    assert_eq!(d.display.panel, None);
+    assert_eq!(d.display.inventory_revision, BAG + 1);
     assert_eq!(d.next_page(), None);
     assert_eq!(f.apply(&mut d), Effects::default());
+}
+
+#[test]
+fn unchanged_ids_and_receipt_keep_their_storage_while_quotes_refresh() {
+    let mut f = Frame::new();
+    f.select(panel(Holder::Posted));
+    f.view.receipt = Some(receipt(41, false));
+    let mut d = f.start();
+    let ids = d.residents.as_ptr();
+    let message = d.receipt.as_ref().unwrap().message.as_ptr();
+    let mut refreshed = panel(Holder::Posted);
+    refreshed.key.revision += 1;
+    refreshed.key.token += 1;
+    f.select(refreshed);
+    f.world.inventory.revision += 1;
+    for _ in 0..2 {
+        let candidate = f.stage(&mut d).unwrap();
+        assert!(candidate.changed_residents.is_none());
+        assert_eq!(candidate.adopt(), Effects::default());
+        assert_eq!(d.residents.as_ptr(), ids);
+        assert_eq!(d.receipt.as_ref().unwrap().message.as_ptr(), message);
+    }
+    assert_eq!(d.submit(click(TRADE), never), Err(SubmitError::Stale));
+    let fresh = Action::Trade {
+        panel: refreshed.key,
+        offer: Trade::Trusted,
+        expected_inventory_revision: BAG + 1,
+    };
+    assert_eq!(submit(&mut d, fresh).request_id, 42);
+}
+
+#[test]
+fn same_count_resident_replacement_and_late_receipt_publish_together() {
+    let mut f = Frame::new();
+    let mut d = f.start();
+    let request = submit(&mut d, VIEW);
+    let mut neighbor = panel(Holder::Posted);
+    neighbor.key.id = NPC + 1;
+    f.public = Some(neighbor);
+    f.view.receipt = Some(receipt(request.request_id, false));
+    {
+        let _discarded = f.stage(&mut d).unwrap();
+    }
+    assert_eq!(d.residents, [NPC]);
+    assert_eq!(d.pending_resident(), Some(request));
+    assert_eq!(d.receipt, None);
+    assert_eq!(f.apply(&mut d).resident, Some((request, receipt(1, false))));
+    assert_eq!(f.apply(&mut d), Effects::default());
+    assert_eq!(d.submit(click(VIEW), never), Err(SubmitError::Unavailable));
+    assert_eq!(
+        submit(
+            &mut d,
+            Action::View {
+                id: neighbor.key.id
+            }
+        )
+        .request_id,
+        2
+    );
 }
 
 #[test]
@@ -322,6 +383,12 @@ fn reject_other_lives_then_reinitialize_only_at_the_connection_boundary() {
     let mut other = Frame::new();
     other.world.actors[0].id += 1;
     other.view.player_id += 1;
+    assert_eq!(other.stage(&mut old).err(), Some(FrameError::Recipient));
+    other.view.receipt = Some(Receipt {
+        player_id: other.view.player_id,
+        ..receipt(2, true)
+    });
+    other.view.tracking.request_id = 2;
     assert_eq!(other.stage(&mut old).err(), Some(FrameError::Recipient));
 
     let mut successor = Frame::new();

@@ -68,17 +68,41 @@ pub struct Effects {
     pub page: Option<PageRequest>,
 }
 
+/// Refresh click targets even when neither request stream has advanced.
+#[derive(Debug)]
+struct Display {
+    inventory_revision: u64,
+    driving: bool,
+    panel: Option<Panel>,
+    page: PageKey,
+    next_after: Option<u32>,
+}
+
+impl Display {
+    fn read(world: &Snapshot3d, scene: &PreparedScene, view: &PrivateSnapshot) -> Self {
+        Self {
+            inventory_revision: world.inventory.revision,
+            driving: scene.driven_by(view.player_id).is_some(),
+            panel: match &view.selection {
+                Some(Selection::Resident(panel)) => Some(*panel),
+                _ => None,
+            },
+            page: PageKey {
+                request_id: view.tracking.request_id,
+                after: view.tracking.after,
+            },
+            next_after: view.tracking.next_after,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Dialogue {
     player_id: u32,
     generation: u32,
-    inventory_revision: u64,
-    driving: bool,
+    display: Display,
     residents: Vec<u32>,
-    panel: Option<Panel>,
     receipt: Option<Receipt>,
-    page: PageKey,
-    next_after: Option<u32>,
     pending_resident: Option<Request>,
     pending_page: Option<PageRequest>,
 }
@@ -88,15 +112,42 @@ pub struct Dialogue {
 #[must_use]
 pub struct Candidate<'a> {
     current: &'a mut Dialogue,
-    next: Dialogue,
+    display: Display,
+    changed_residents: Option<Vec<u32>>,
     effects: Effects,
 }
 
 impl Candidate<'_> {
     pub fn adopt(self) -> Effects {
-        *self.current = self.next;
+        if let Some((_, receipt)) = &self.effects.resident {
+            self.current.receipt = Some(receipt.clone());
+            self.current.pending_resident = None;
+        }
+        if self.effects.page.is_some() {
+            self.current.pending_page = None;
+        }
+        if let Some(ids) = self.changed_residents {
+            self.current.residents = ids;
+        }
+        self.current.display = self.display;
         self.effects
     }
+}
+
+fn recipient(
+    world: &Snapshot3d,
+    scene: &PreparedScene,
+    view: &PrivateSnapshot,
+) -> Result<(u32, u32), FrameError> {
+    let owner = world.survival.as_deref().ok_or(FrameError::Recipient)?;
+    if world.hp <= 0
+        || owner.life.died_at.is_some()
+        || owner.life.generation != view.generation
+        || scene.receiver() != view.player_id
+    {
+        return Err(FrameError::Recipient);
+    }
+    Ok((view.player_id, view.generation))
 }
 
 impl Dialogue {
@@ -107,30 +158,13 @@ impl Dialogue {
         scene: &PreparedScene,
         view: &PrivateSnapshot,
     ) -> Result<Self, FrameError> {
-        let owner = world.survival.as_deref().ok_or(FrameError::Recipient)?;
-        if world.hp <= 0
-            || owner.life.died_at.is_some()
-            || owner.life.generation != view.generation
-            || scene.receiver != view.player_id
-        {
-            return Err(FrameError::Recipient);
-        }
+        let (player_id, generation) = recipient(world, scene, view)?;
         Ok(Self {
-            player_id: view.player_id,
-            generation: view.generation,
-            inventory_revision: world.inventory.revision,
-            driving: scene.driven_by(view.player_id).is_some(),
+            player_id,
+            generation,
+            display: Display::read(world, scene, view),
             residents: scene.rows().residents().iter().map(|r| r.id).collect(),
-            panel: match &view.selection {
-                Some(Selection::Resident(panel)) => Some(*panel),
-                _ => None,
-            },
             receipt: view.receipt.clone(),
-            page: PageKey {
-                request_id: view.tracking.request_id,
-                after: view.tracking.after,
-            },
-            next_after: view.tracking.next_after,
             pending_resident: None,
             pending_page: None,
         })
@@ -143,40 +177,62 @@ impl Dialogue {
         scene: &PreparedScene,
         view: &PrivateSnapshot,
     ) -> Result<Candidate<'_>, FrameError> {
-        let mut next = Self::new(world, scene, view)?;
-        if (next.player_id, next.generation) != (self.player_id, self.generation) {
+        if recipient(world, scene, view)? != (self.player_id, self.generation) {
             return Err(FrameError::Recipient);
         }
 
-        let mut effects = Effects::default();
-        // A previous receipt must be identical, including its outcome. Only
-        // matches() correlates a new one, never the message or current panel.
-        if next.receipt == self.receipt {
-            next.pending_resident = self.pending_resident;
-        } else {
-            let receipt = next.receipt.as_ref().ok_or(FrameError::Receipt)?;
-            let request = self
-                .pending_resident
-                .filter(|r| receipt.matches(r))
-                .ok_or(FrameError::Receipt)?;
-            effects.resident = Some((request, receipt.clone()));
-        }
+        let display = Display::read(world, scene, view);
+        let resident = self.matching_receipt(view.receipt.as_ref())?;
+        let page = self.matching_page(display.page, view)?;
 
-        // Total, rows and next_after can all change under an unchanged key.
-        if next.page == self.page {
-            next.pending_page = self.pending_page;
-        } else {
-            let request = self
-                .pending_page
-                .filter(|r| view.echoes(r))
-                .ok_or(FrameError::Page)?;
-            effects.page = Some(request);
-        }
+        // Own only changes, after both streams have passed validation.
+        let ids = scene.rows().residents().iter().map(|r| r.id);
+        let changed_residents = ids
+            .clone()
+            .ne(self.residents.iter().copied())
+            .then(|| ids.collect());
         Ok(Candidate {
             current: self,
-            next,
-            effects,
+            display,
+            changed_residents,
+            effects: Effects {
+                resident: resident.map(|(request, receipt)| (request, receipt.clone())),
+                page,
+            },
         })
+    }
+
+    fn matching_receipt<'a>(
+        &self,
+        incoming: Option<&'a Receipt>,
+    ) -> Result<Option<(Request, &'a Receipt)>, FrameError> {
+        // An echo must retain its exact outcome and text. Only matches()
+        // correlates a new receipt, independently of the displayed panel.
+        if incoming == self.receipt.as_ref() {
+            return Ok(None);
+        }
+        let receipt = incoming.ok_or(FrameError::Receipt)?;
+        let request = self
+            .pending_resident
+            .filter(|r| receipt.matches(r))
+            .ok_or(FrameError::Receipt)?;
+        Ok(Some((request, receipt)))
+    }
+
+    fn matching_page(
+        &self,
+        page: PageKey,
+        view: &PrivateSnapshot,
+    ) -> Result<Option<PageRequest>, FrameError> {
+        // Total, rows and next_after can all change under an unchanged key.
+        if page == self.display.page {
+            return Ok(None);
+        }
+        let request = self
+            .pending_page
+            .filter(|r| view.echoes(r))
+            .ok_or(FrameError::Page)?;
+        Ok(Some(request))
     }
 
     pub fn pending_resident(&self) -> Option<Request> {
@@ -214,7 +270,7 @@ impl Dialogue {
     }
 
     fn check_action(&self, action: Action) -> Result<(), SubmitError> {
-        if self.driving || self.residents.binary_search(&action.id()).is_err() {
+        if self.display.driving || self.residents.binary_search(&action.id()).is_err() {
             return Err(SubmitError::Unavailable);
         }
         let Some(key) = action.expected_panel() else {
@@ -223,6 +279,7 @@ impl Dialogue {
             return Ok(());
         };
         let panel = self
+            .display
             .panel
             .filter(|p| p.key == key)
             .ok_or(SubmitError::Stale)?;
@@ -231,7 +288,7 @@ impl Dialogue {
             Action::Trade {
                 expected_inventory_revision,
                 ..
-            } => expected_inventory_revision == self.inventory_revision,
+            } => expected_inventory_revision == self.display.inventory_revision,
             Action::Accept { serial, .. } => {
                 serial == panel.serial
                     && matches!(
@@ -248,7 +305,7 @@ impl Dialogue {
                 ..
             } => {
                 serial == panel.serial
-                    && expected_inventory_revision == self.inventory_revision
+                    && expected_inventory_revision == self.display.inventory_revision
                     && matches!(
                         panel.phase,
                         Phase::Active {
@@ -265,14 +322,14 @@ impl Dialogue {
         PageTurn {
             player_id: self.player_id,
             generation: self.generation,
-            source: self.page,
+            source: self.display.page,
             after: None,
         }
     }
 
     pub fn next_page(&self) -> Option<PageTurn> {
         Some(PageTurn {
-            after: Some(self.next_after?),
+            after: Some(self.display.next_after?),
             ..self.first_page()
         })
     }
@@ -291,7 +348,7 @@ impl Dialogue {
         let request = PageRequest {
             player_id: turn.player_id,
             generation: turn.generation,
-            request_id: next_id(self.page.request_id)?,
+            request_id: next_id(self.display.page.request_id)?,
             after: turn.after,
         };
         request
