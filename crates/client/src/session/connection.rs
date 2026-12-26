@@ -1,7 +1,14 @@
 //! Own exactly the resources of the current connection. A closing authority
 //! keeps its save lock until Finished, but can no longer accept Ready.
 use super::*;
+use crate::local_server::{LocalEvent, LocalServer};
+use crate::network_client::QuicSession;
+use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(test)]
+mod tests;
 
 fn local_world_message(error: &anyhow::Error) -> String {
     if error.is::<crate::local_server::NoSpawnLand>() {
@@ -9,24 +16,6 @@ fn local_world_message(error: &anyhow::Error) -> String {
     } else {
         format!("单人世界错误：{error:#}")
     }
-}
-
-#[test]
-fn safe_spawn_errors_are_localized_only_in_the_session() {
-    let error = anyhow::anyhow!("spawn failed")
-        .context(crate::local_server::NoSpawnLand)
-        .context("Cannot generate terrain");
-    assert!(format!("{error:#}").is_ascii() && format!("{error:?}").is_ascii());
-    assert!(
-        local_world_message(&error)
-            == "单人世界错误：出生区域没有足够的安全陆地，请使用其他世界种子。",
-        "Missing localized spawn advice"
-    );
-    let other = anyhow::anyhow!("missing checkpoint");
-    assert!(
-        local_world_message(&other) == "单人世界错误：missing checkpoint",
-        "Other errors must retain their details"
-    );
 }
 
 fn next_source() -> Option<u64> {
@@ -54,6 +43,11 @@ impl Feed {
             source: next_source(),
             welcomed: false,
         }
+    }
+
+    fn retire(mut self, retired: &mut Vec<Box<dyn Transport>>) {
+        self.transport.close();
+        retired.push(self.transport);
     }
 
     fn receive(&mut self, event: NetworkEvent) -> Result<(u64, ServerMessage), String> {
@@ -88,11 +82,29 @@ pub(super) enum Connection {
 }
 
 impl Connection {
+    fn start_local(
+        launcher: Option<Launcher>,
+        path: PathBuf,
+        mode: GameMode,
+    ) -> Result<Self, String> {
+        let launch = launcher.ok_or("当前客户端未配置单人服务。")?;
+        launch(path, mode)
+            .map(Self::Starting)
+            .map_err(|error| format!("单人游戏启动失败：{error:#}"))
+    }
+
     pub(super) fn remote(transport: impl Transport + 'static) -> Self {
         Self::Remote(Feed::new(transport))
     }
 
     fn feed(&self) -> Option<&Feed> {
+        match self {
+            Self::Remote(feed) | Self::Local(_, feed) => Some(feed),
+            _ => None,
+        }
+    }
+
+    fn feed_mut(&mut self) -> Option<&mut Feed> {
         match self {
             Self::Remote(feed) | Self::Local(_, feed) => Some(feed),
             _ => None,
@@ -112,29 +124,73 @@ impl Connection {
     }
 
     pub(super) fn request_sender(&mut self) -> Option<(&dyn Transport, &mut requests::RequestIds)> {
-        match self {
-            Self::Remote(feed) | Self::Local(_, feed) => {
-                Some((feed.transport.as_ref(), &mut feed.requests))
-            }
-            _ => None,
-        }
+        let feed = self.feed_mut()?;
+        Some((feed.transport.as_ref(), &mut feed.requests))
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<(u64, ServerMessage), String>> {
-        match self {
-            Self::Remote(feed) | Self::Local(_, feed) => {
-                let event = feed.transport.poll()?;
-                Some(feed.receive(event))
-            }
-            _ => None,
-        }
+        let feed = self.feed_mut()?;
+        let event = feed.transport.poll()?;
+        Some(feed.receive(event))
     }
 
-    fn poll_local(&mut self) -> Option<LocalEvent> {
-        match self {
-            Self::Starting(server) | Self::Local(server, _) | Self::Saving(server) => server.poll(),
-            _ => None,
+    fn saving(mut server: LocalServer) -> Self {
+        server.stop();
+        Self::Saving(server)
+    }
+
+    // Repeated closes during shutdown must not reset the world or its diagnostic.
+    fn stop(&mut self, retired: &mut Vec<Box<dyn Transport>>) -> bool {
+        match std::mem::take(self) {
+            Self::Starting(server) => *self = Self::saving(server),
+            Self::Local(server, feed) => {
+                feed.retire(retired);
+                *self = Self::saving(server);
+            }
+            Self::Remote(feed) => feed.retire(retired),
+            Self::Offline => return retired.is_empty(),
+            Self::Demo => {}
+            saving @ Self::Saving(_) => {
+                *self = saving;
+                return false;
+            }
         }
+        true
+    }
+
+    // Consume one control event before the network inbox. Only connection
+    // failure and authority completion produce a status for the session.
+    fn poll_local<T: Transport + 'static>(
+        &mut self,
+        retired: &mut Vec<Box<dyn Transport>>,
+        connect: impl FnOnce(SocketAddr, Vec<u8>) -> anyhow::Result<T>,
+    ) -> Option<Result<(), String>> {
+        let event = match self {
+            Self::Starting(server) | Self::Local(server, _) | Self::Saving(server) => {
+                server.poll()?
+            }
+            _ => return None,
+        };
+        match (std::mem::take(self), event) {
+            (Self::Starting(server), LocalEvent::Ready(address, certificate)) => {
+                match connect(address, certificate) {
+                    Ok(transport) => *self = Self::Local(server, Feed::new(transport)),
+                    Err(error) => {
+                        *self = Self::saving(server);
+                        return Some(Err(format!("本地连接失败：{error:#}")));
+                    }
+                }
+            }
+            (state, LocalEvent::Ready(..)) => *self = state,
+            (state, LocalEvent::Finished(result)) => {
+                // The authority can exit before QUIC reports disconnection.
+                if let Self::Local(_, feed) = state {
+                    feed.retire(retired);
+                }
+                return Some(result.map_err(|error| local_world_message(&error)));
+            }
+        }
+        None
     }
 }
 
@@ -158,76 +214,110 @@ impl Session {
         matches!(self.connection, Connection::Saving(_)) || !self.retired_transports.is_empty()
     }
 
-    pub(super) fn stop_connection(&mut self) {
-        let (local, transport) = match std::mem::take(&mut self.connection) {
-            Connection::Remote(t) => (None, Some(t.transport)),
-            Connection::Local(server, t) => (Some(server), Some(t.transport)),
-            Connection::Starting(server) | Connection::Saving(server) => (Some(server), None),
-            Connection::Offline | Connection::Demo => return,
+    // Only the local save lock prevents replacement. Retired transports
+    // have no feed and can finish independently of the next world.
+    pub(super) fn prepare_world(&mut self) -> bool {
+        self.disconnect();
+        if self.local_running() {
+            return false;
+        }
+        self.local_error = false;
+        true
+    }
+
+    pub fn start_singleplayer(&mut self, path: PathBuf) {
+        self.start_singleplayer_mode(path, GameMode::Sandbox);
+    }
+
+    pub fn start_singleplayer_mode(&mut self, path: PathBuf, mode: GameMode) {
+        if !self.prepare_world() {
+            return;
+        }
+        match Connection::start_local(self.launcher, path, mode) {
+            Ok(starting) => {
+                self.connection = starting;
+                self.status = "正在启动单人世界…".into();
+            }
+            Err(error) => {
+                self.local_error = true;
+                self.status = error;
+            }
+        }
+    }
+
+    pub fn connect(&mut self) {
+        self.connect_remote(|session| {
+            QuicSession::connect_file_identity(
+                session.address.parse()?,
+                session.name.clone(),
+                session.certificate.clone(),
+                session.identity_path.clone(),
+            )
+        });
+    }
+
+    fn connect_remote<T: Transport + 'static>(
+        &mut self,
+        connect: impl FnOnce(&Self) -> anyhow::Result<T>,
+    ) {
+        if !self.prepare_world() {
+            return;
+        }
+        match connect(self) {
+            Ok(t) => {
+                self.connection = Connection::remote(t);
+                self.status = "Connecting...".into();
+            }
+            Err(e) => self.status = format!("Connection failed: {e:#}"),
+        }
+    }
+
+    pub fn disconnect(&mut self) {
+        if !self.connection.stop(&mut self.retired_transports) {
+            return;
+        }
+        self.clear_world();
+        self.status = if self.local_running() {
+            "正在保存并关闭单人世界…"
+        } else {
+            "Disconnected"
+        }
+        .into();
+    }
+
+    pub(super) fn connection_failed(&mut self, reason: String) {
+        self.local_error |= self.local_running();
+        self.disconnect();
+        self.status = reason;
+    }
+
+    pub(super) fn poll_workers(&mut self) {
+        self.retired_transports
+            .retain(|transport| !transport.finished());
+        let had_feed = self.connected();
+        let Some(result) =
+            self.connection
+                .poll_local(&mut self.retired_transports, |address, certificate| {
+                    QuicSession::connect_identity(
+                        address,
+                        self.name.clone(),
+                        certificate,
+                        self.identity_path.clone(),
+                    )
+                })
+        else {
+            return;
         };
-        if let Some(mut server) = local {
-            server.stop();
-            self.connection = Connection::Saving(server);
+        if had_feed {
+            self.clear_world();
         }
-        if let Some(mut transport) = transport {
-            transport.close();
-            self.retired_transports.push(transport);
+        match result {
+            Err(error) => {
+                self.local_error = true;
+                self.status = error;
+            }
+            Ok(()) if !self.local_error => self.status = "单人世界已保存并关闭".into(),
+            Ok(()) => {}
         }
     }
-
-    pub(super) fn poll_local(&mut self) {
-        match self.connection.poll_local() {
-            Some(LocalEvent::Ready(address, certificate))
-                if matches!(self.connection, Connection::Starting(_)) =>
-            {
-                match QuicSession::connect_identity(
-                    address,
-                    self.name.clone(),
-                    certificate,
-                    self.identity_path.clone(),
-                ) {
-                    Ok(transport) => {
-                        if let Connection::Starting(server) = std::mem::take(&mut self.connection) {
-                            self.connection = Connection::Local(server, Feed::new(transport));
-                        }
-                    }
-                    Err(e) => {
-                        self.status = format!("本地连接失败：{e:#}");
-                        self.local_error = true;
-                        self.stop_connection();
-                    }
-                }
-            }
-            Some(LocalEvent::Finished(result)) => {
-                if self.connected() {
-                    // The authority can exit before QUIC reports disconnection.
-                    self.disconnect();
-                }
-                self.connection = Connection::Offline;
-                if let Err(e) = result {
-                    self.local_error = true;
-                    self.status = local_world_message(&e);
-                } else if !self.local_error {
-                    self.status = "单人世界已保存并关闭".into();
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-#[test]
-fn remote_session_needs_no_launcher_for_demo_or_shutdown() {
-    let mut session = Session::default();
-    session.start_singleplayer("unused.bin".into());
-    assert!(session.local_error && !session.local_running());
-    assert_eq!(session.status, "当前客户端未配置单人服务。");
-    session.load_demo();
-    assert!(session.demo() && session.model.ready && !session.connected());
-    assert_eq!(
-        session.model.item_registry.as_ref().unwrap().iter().len(),
-        63
-    );
-    session.disconnect();
-    assert!(!session.shutdown_pending() && !session.demo());
 }

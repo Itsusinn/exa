@@ -11,8 +11,8 @@ pub use crafting::{CraftContext, CraftFailure, CraftPlan};
 pub use online::{FrontierEvents, Interaction, PageTurn, SubmitError, VehicleClick, VehicleEffect};
 pub use utility::{UtilityHints, UtilityIntent, UtilityPlan, UtilityStatus, UtilityTarget};
 
-use crate::local_server::{Launcher, LocalEvent, LocalServer};
-use crate::network_client::{NetworkEvent, QuicSession, Transport};
+use crate::local_server::Launcher;
+use crate::network_client::{NetworkEvent, Transport};
 use connection::Connection;
 use exa_client_core::voxel::Client3d;
 use exa_protocol::*;
@@ -115,66 +115,10 @@ impl Session {
         }
     }
 
-    pub fn start_singleplayer(&mut self, path: std::path::PathBuf) {
-        self.start_singleplayer_mode(path, GameMode::Sandbox);
-    }
-
-    pub fn start_singleplayer_mode(&mut self, path: std::path::PathBuf, mode: GameMode) {
-        self.disconnect();
-        if self.local_running() {
-            return;
-        }
-        self.local_error = false;
-        let Some(launch) = self.launcher else {
-            self.local_error = true;
-            self.status = "当前客户端未配置单人服务。".into();
-            return;
-        };
-        match launch(path, mode) {
-            Ok(server) => {
-                self.connection = Connection::Starting(server);
-                self.status = "正在启动单人世界…".into();
-            }
-            Err(e) => {
-                self.local_error = true;
-                self.status = format!("单人游戏启动失败：{e:#}");
-            }
-        }
-    }
-
-    pub fn connect(&mut self) {
-        self.disconnect();
-        if self.local_running() {
-            return;
-        }
-        self.local_error = false;
-        let result = (|| -> anyhow::Result<QuicSession> {
-            QuicSession::connect_file_identity(
-                self.address.parse()?,
-                self.name.clone(),
-                self.certificate.clone(),
-                self.identity_path.clone(),
-            )
-        })();
-        match result {
-            Ok(t) => {
-                self.connection = Connection::remote(t);
-                self.status = "Connecting...".into();
-            }
-            Err(e) => self.status = format!("Connection failed: {e:#}"),
-        }
-    }
-    pub fn disconnect(&mut self) {
-        self.stop_connection();
+    fn clear_world(&mut self) {
         self.model = Client3d::default();
         self.reset_world();
         self.containers = Default::default();
-        self.status = if self.local_running() {
-            "正在保存并关闭单人世界…"
-        } else {
-            "Disconnected"
-        }
-        .into();
     }
 
     // Also used when a new Welcome arrives on the same transport. Keep request
@@ -198,9 +142,7 @@ impl Session {
     }
 
     pub fn tick(&mut self) {
-        self.retired_transports
-            .retain(|transport| !transport.finished());
-        self.poll_local();
+        self.poll_workers();
         for _ in 0..256 {
             let Some(event) = self.connection.poll() else {
                 break;
@@ -208,9 +150,7 @@ impl Session {
             if let Err(reason) =
                 event.and_then(|(source, message)| self.receive_message(source, message))
             {
-                self.local_error |= self.local_running();
-                self.disconnect();
-                self.status = reason;
+                self.connection_failed(reason);
                 break;
             }
             // Drain before another message can overwrite a terminal reply.
@@ -766,11 +706,9 @@ impl Session {
     }
 
     pub fn load_demo(&mut self) {
-        self.disconnect();
-        if self.local_running() {
+        if !self.prepare_world() {
             return;
         }
-        self.local_error = false;
         self.connection = Connection::Demo;
         self.status = "Offline 3D walkthrough / connect for combat and multiplayer".into();
         let mut grid = Grid::empty();
