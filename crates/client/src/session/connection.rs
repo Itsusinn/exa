@@ -40,6 +40,8 @@ fn next_source() -> Option<u64> {
 // No shared backlog can later be drained under a replacement feed's label.
 pub(super) struct Feed {
     transport: Box<dyn Transport>,
+    // In-band Welcome rotates the world, not the transport's request IDs.
+    requests: requests::RequestIds,
     source: Option<u64>,
     welcomed: bool,
 }
@@ -48,6 +50,7 @@ impl Feed {
     fn new(transport: impl Transport + 'static) -> Self {
         Self {
             transport: Box::new(transport),
+            requests: Default::default(),
             source: next_source(),
             welcomed: false,
         }
@@ -89,16 +92,30 @@ impl Connection {
         Self::Remote(Feed::new(transport))
     }
 
-    pub(super) fn source(&self) -> Option<u64> {
+    fn feed(&self) -> Option<&Feed> {
         match self {
-            Self::Remote(feed) | Self::Local(_, feed) if feed.welcomed => feed.source,
+            Self::Remote(feed) | Self::Local(_, feed) => Some(feed),
             _ => None,
         }
     }
 
+    pub(super) fn source(&self) -> Option<u64> {
+        self.feed().filter(|feed| feed.welcomed)?.source
+    }
+
     pub(super) fn transport(&self) -> Option<&dyn Transport> {
+        Some(self.feed()?.transport.as_ref())
+    }
+
+    pub(super) fn request_ids(&self) -> Option<&requests::RequestIds> {
+        Some(&self.feed()?.requests)
+    }
+
+    pub(super) fn request_sender(&mut self) -> Option<(&dyn Transport, &mut requests::RequestIds)> {
         match self {
-            Self::Remote(t) | Self::Local(_, t) => Some(t.transport.as_ref()),
+            Self::Remote(feed) | Self::Local(_, feed) => {
+                Some((feed.transport.as_ref(), &mut feed.requests))
+            }
             _ => None,
         }
     }

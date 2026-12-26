@@ -96,7 +96,9 @@ impl Session {
                 self.utility_status = UtilityStatus::Superseded { request_id, id };
             }
         }
-        self.utility_request = self.utility_request.max(received);
+        if let Some((_, ids)) = self.connection.request_sender() {
+            ids.utility.observe(received);
+        }
     }
 
     fn panel_device(
@@ -106,13 +108,14 @@ impl Session {
         pitch: f32,
     ) -> Result<&Equipment, String> {
         let device = self.checked_utility_device(target, yaw, pitch)?;
-        if target.watermark != self.utility_request || target.geometry != device.geometry() {
+        let ids = self.connection.request_ids().ok_or("连接已关闭。")?;
+        if target.watermark != ids.utility.last() || target.geometry != device.geometry() {
             return Err("设备或操作已变化，请重新选择。".into());
         }
         if self.craft_pending().is_some() {
             return Err("请等待制作请求的回复。".into());
         }
-        if self.utility_request >= i64::MAX as u64 || device.revision >= i64::MAX as u64 {
+        if ids.utility.exhausted() || device.revision >= i64::MAX as u64 {
             return Err("设备操作编号或版本已用尽。".into());
         }
         Ok(device)

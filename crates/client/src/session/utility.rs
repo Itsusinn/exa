@@ -67,7 +67,7 @@ impl Session {
             id: device.id,
             revision: device.revision,
             geometry: device.geometry(),
-            watermark: self.utility_request,
+            watermark: self.connection.request_ids()?.utility.last(),
         })
     }
 
@@ -154,30 +154,25 @@ impl Session {
         if !available {
             return Err("设备状态或背包已变化，请重新确认。".into());
         }
-        let request_id = self
-            .utility_request
-            .checked_add(1)
-            .filter(|v| *v <= i64::MAX as u64)
+        let (wire, ids) = self.connection.request_sender().ok_or("连接已关闭。")?;
+        let prepared = ids
+            .utility
+            .prepare(wire)
             .ok_or("设备操作编号已用尽，请重连。")?;
         let request = UtilityRequest {
             player_id: target.player_id,
             generation: target.generation,
-            request_id,
+            request_id: prepared.id(),
             id: target.id,
             revision: target.revision,
             yaw,
             pitch,
             action,
         };
-        self.connection
-            .transport()
-            .ok_or("连接已关闭。")?
-            .send(ClientMessage::Equipment(
-                request.generation,
-                EquipmentCommand::Utility(request),
-            ))?;
-        self.utility_request = request_id;
-        Ok(request_id)
+        prepared.send(ClientMessage::Equipment(
+            request.generation,
+            EquipmentCommand::Utility(request),
+        ))
     }
 }
 
@@ -260,9 +255,10 @@ mod tests {
         };
         s.model.terrain.equipment.get_mut(&1).unwrap().utility = Some(UtilityInventory::Fuel(9));
         assert!(s.send_utility(&target, discard, 0., pitch).is_err());
-        assert_eq!(s.utility_request, 0);
+        assert_eq!(s.connection.request_ids().unwrap().utility.last(), 0);
         assert!(rx.try_recv().is_err());
-        s.utility_request = i64::MAX as u64;
+        let (_, ids) = s.connection.request_sender().unwrap();
+        ids.utility.observe(i64::MAX as u64);
         assert!(s
             .send_utility(
                 &target,
@@ -284,7 +280,7 @@ mod tests {
         assert!(s.send_utility(&target, on, f32::NAN, pitch).is_err());
         assert_eq!(s.send_utility(&target, on, 0., pitch), Ok(1));
         assert!(s.send_utility(&target, on, 0., pitch).is_err());
-        assert_eq!(s.utility_request, 1);
+        assert_eq!(s.connection.request_ids().unwrap().utility.last(), 1);
         let ClientMessage::Equipment(1, EquipmentCommand::Utility(r)) = rx.try_recv().unwrap()
         else {
             panic!()

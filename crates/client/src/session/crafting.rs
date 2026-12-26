@@ -6,21 +6,12 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(super) struct Requests {
     login: Arc<()>,
-    pub(super) last: u64,
     pending: Option<Pending>,
 }
 
 struct Pending {
     id: u64,
     start: bool,
-}
-
-impl Requests {
-    pub(super) fn reset_login(&mut self) {
-        self.login = Arc::new(());
-        self.pending = None;
-        // A second Welcome on the same transport must not recycle a sent ID.
-    }
 }
 
 /// Keep this handle with the displayed controls, including profession and cancel buttons.
@@ -101,14 +92,19 @@ impl Session {
     }
 
     pub(super) fn observe_crafting(&mut self, previous_generation: u32) {
-        if previous_generation != 0 && previous_generation != self.life_generation() {
+        let successor = previous_generation != 0 && previous_generation != self.life_generation();
+        let Some((_, ids)) = self.connection.request_sender() else {
+            return;
+        };
+        if successor {
             self.craft = Requests::default();
+            ids.craft = Default::default();
         }
         let Some(view) = self.model.craft_view() else {
             return;
         };
         // The event may refer to a start older than an already rejected cancellation.
-        self.craft.last = self.craft.last.max(view.request_id);
+        ids.craft.observe(view.request_id);
         if self.model.dead()
             || self
                 .craft
@@ -276,30 +272,28 @@ impl Session {
                 return Err(CraftFailure::Pending);
             }
         }
-        let request_id = self
+        let (wire, ids) = self
+            .connection
+            .request_sender()
+            .ok_or(CraftFailure::Unavailable("连接已断开。"))?;
+        let prepared = ids
             .craft
-            .last
-            .max(context.watermark)
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)
+            .prepare_after(wire, context.watermark)
             .ok_or(CraftFailure::Unavailable("制作请求编号已用尽，请重连。"))?;
         let start = matches!(action, CraftAction::Start { .. });
         let request = CraftRequest {
             player_id: context.player_id,
             generation: context.generation,
             revision: context.revision,
-            request_id,
+            request_id: prepared.id(),
             action,
         };
         if !request.valid_envelope() {
             return Err(CraftFailure::Stale);
         }
-        self.connection
-            .transport()
-            .ok_or(CraftFailure::Unavailable("连接已断开。"))?
+        let request_id = prepared
             .send(ClientMessage::Craft(request))
             .map_err(CraftFailure::Transport)?;
-        self.craft.last = request_id;
         self.craft.pending = Some(Pending {
             id: request_id,
             start,

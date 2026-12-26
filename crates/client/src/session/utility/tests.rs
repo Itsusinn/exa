@@ -246,7 +246,10 @@ fn full_queue_never_arms_waiting_or_auto_retries() {
     let plan = prepare(&s, SetEnabled(true)).unwrap();
     assert!(s.submit_utility(plan, 0., pitch()).is_err());
     assert_eq!(
-        (s.utility_request, s.utility_status()),
+        (
+            s.connection.request_ids().unwrap().utility.last(),
+            s.utility_status()
+        ),
         (0, &UtilityStatus::Idle)
     );
     assert!(matches!(
@@ -562,7 +565,7 @@ fn death_successor_welcome_and_disconnect_retire_requests_and_plans() {
     s.tick();
     assert_eq!(s.utility_status(), &UtilityStatus::Idle);
     assert!(s.utility_target(0., pitch()).is_none());
-    assert_eq!(s.utility_request, 0);
+    assert!(s.connection.request_ids().is_none());
 }
 
 #[test]

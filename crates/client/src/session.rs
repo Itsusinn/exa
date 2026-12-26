@@ -46,17 +46,12 @@ pub struct Session {
     pub tank_size: TankSize,
     pub column_design: Option<ColumnDesign>,
     assembly: Assembly,
-    needs_request: u64,
     provision_request: Option<(u32, u64)>,
     craft: crafting::Requests,
-    unit_request: u64,
-    utility_request: u64,
     utility_status: UtilityStatus,
     utility_login: std::sync::Arc<()>,
-    assembly_request: u64,
     design: Design,
     pub distillation_message: String,
-    distillation_request: u64,
     // A full send queue can delay cancellation beyond closing the panel.
     distillation_cancel_pending: Option<u64>,
     route: Route,
@@ -64,7 +59,6 @@ pub struct Session {
     pub pipe_status: String,
     pub pipe_plan: Vec<([i32; 3], [u8; 2])>,
     pub pipe_plan_revision: u64,
-    pipe_request: u64,
     pipe_plan_key: Option<PipePlanKey>,
     pub local_error: bool,
     retired_transports: Vec<Box<dyn Transport>>,
@@ -89,24 +83,18 @@ impl Default for Session {
             tank_size: TankSize::default(),
             column_design: None,
             assembly: Assembly::Idle,
-            needs_request: 0,
             provision_request: None,
             craft: Default::default(),
-            unit_request: 0,
-            utility_request: 0,
             utility_status: UtilityStatus::Idle,
             utility_login: Default::default(),
-            assembly_request: 0,
             design: Design::Closed,
             distillation_message: String::new(),
-            distillation_request: 0,
             distillation_cancel_pending: None,
             route: Route::Off,
             pipe_target: None,
             pipe_status: String::new(),
             pipe_plan: vec![],
             pipe_plan_revision: 0,
-            pipe_request: 0,
             pipe_plan_key: None,
             local_error: false,
             retired_transports: Vec::new(),
@@ -180,13 +168,6 @@ impl Session {
         self.model = Client3d::default();
         self.reset_world();
         self.containers = Default::default();
-        self.assembly_request = 0;
-        self.needs_request = 0;
-        self.craft.last = 0;
-        self.unit_request = 0;
-        self.utility_request = 0;
-        self.distillation_request = 0;
-        self.pipe_request = 0;
         self.status = if self.local_running() {
             "正在保存并关闭单人世界…"
         } else {
@@ -201,7 +182,7 @@ impl Session {
         self.reset_containers();
         self.frontier_events = FrontierEvents::default();
         self.provision_request = None;
-        self.craft.reset_login();
+        self.craft = Default::default();
         self.utility_login = Default::default();
         self.utility_status = UtilityStatus::Idle;
         self.generation += 1;
@@ -316,25 +297,21 @@ impl Session {
             self.distillation_message = "请等待当前计算，或先取消。".into();
             return false;
         }
-        let Some(request_id) = self
-            .distillation_request
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)
-        else {
+        let Some((wire, ids)) = self.connection.request_sender() else {
+            return false;
+        };
+        let Some(request) = ids.distillation.prepare(wire) else {
             self.distillation_message = "计算请求编号已用尽，请重连。".into();
             return false;
         };
-        let Some(transport) = self.connection.transport() else {
-            return false;
-        };
-        match transport.send(ClientMessage::Distillation(
+        let request_id = request.id();
+        match request.send(ClientMessage::Distillation(
             DistillationCommand::Calculate {
                 request_id,
                 spec: spec.clone(),
             },
         )) {
-            Ok(()) => {
-                self.distillation_request = request_id;
+            Ok(request_id) => {
                 self.design = Design::Computing {
                     id: request_id,
                     spec,
@@ -360,10 +337,7 @@ impl Session {
     }
 
     fn accept_assembly_reply(&mut self, reply: AssemblyReport) {
-        if self.assembly.master() == Some(reply.master_id)
-            && reply.request_id == self.assembly_request
-            && reply.valid()
-        {
+        if self.assembly.matches(&reply) && reply.valid() {
             // A reported assembly can still be invalidated by the authority.
             self.assembly = Assembly::Report(reply);
         }
@@ -373,19 +347,17 @@ impl Session {
         if !self.model.ready || self.demo() {
             return;
         }
-        let Some(request_id) = self
-            .assembly_request
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)
-        else {
+        let generation = self.life_generation();
+        let Some((wire, ids)) = self.connection.request_sender() else {
+            return;
+        };
+        let Some(request) = ids.assembly.prepare(wire) else {
             self.model.container_error = "结构检查请求编号已用尽，请重连。".into();
             return;
         };
-        let Some(transport) = self.connection.transport() else {
-            return;
-        };
-        match transport.send(ClientMessage::Equipment(
-            self.life_generation(),
+        let request_id = request.id();
+        match request.send(ClientMessage::Equipment(
+            generation,
             EquipmentCommand::CheckAssembly {
                 request_id,
                 id,
@@ -394,9 +366,11 @@ impl Session {
                 pitch,
             },
         )) {
-            Ok(()) => {
-                self.assembly_request = request_id;
-                self.assembly = Assembly::Checking { master: id };
+            Ok(request_id) => {
+                self.assembly = Assembly::Checking {
+                    master: id,
+                    request_id,
+                };
             }
             Err(error) => self.model.container_error = error,
         }
@@ -411,18 +385,15 @@ impl Session {
     }
 
     fn send_pipe(&mut self, make: impl FnOnce(u64) -> EquipmentCommand) -> bool {
-        let Some(id) = self
-            .pipe_request
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)
-        else {
+        let generation = self.life_generation();
+        let Some((wire, ids)) = self.connection.request_sender() else {
+            return false;
+        };
+        let Some(request) = ids.pipe.prepare(wire) else {
             self.pipe_status = "铺管请求编号已用尽，请重连。".into();
             return false;
         };
-        self.pipe_request = id;
-        let Some(transport) = self.connection.transport() else {
-            return false;
-        };
+        let id = request.id();
         let command = make(id);
         let next = match &command {
             EquipmentCommand::BeginPipe { .. } => Route::Starting(id),
@@ -430,8 +401,8 @@ impl Session {
             EquipmentCommand::CancelPipe { .. } => Route::Cancelling(id),
             _ => return false,
         };
-        match transport.send(ClientMessage::Equipment(self.life_generation(), command)) {
-            Ok(()) => {
+        match request.send(ClientMessage::Equipment(generation, command)) {
+            Ok(_) => {
                 self.route = next;
                 true
             }
@@ -645,34 +616,35 @@ impl Session {
     }
 
     pub fn needs(&mut self, action: NeedsAction) -> bool {
+        let generation = self.life_generation();
         let provision = matches!(
             action,
             NeedsAction::Claim | NeedsAction::Use { .. } | NeedsAction::Gather { .. }
         );
         if !self.model.ready
             || self.model.dead()
-            || self.life_generation() == 0
+            || generation == 0
             || provision && self.provision_pending()
-            || self.needs_request >= i64::MAX as u64
         {
             return false;
         }
-        let Some(transport) = self.connection.transport() else {
+        let Some((wire, ids)) = self.connection.request_sender() else {
             return false;
         };
-        let request_id = self.needs_request + 1;
+        let Some(request) = ids.needs.prepare(wire) else {
+            return false;
+        };
         let message = ClientMessage::Needs(NeedsRequest {
             player_id: self.model.player_id,
-            generation: self.life_generation(),
-            request_id,
+            generation,
+            request_id: request.id(),
             revision: self.model.inventory.revision,
             action,
         });
-        match transport.send(message) {
-            Ok(()) => {
-                self.needs_request = request_id;
+        match request.send(message) {
+            Ok(request_id) => {
                 if provision {
-                    self.provision_request = Some((self.life_generation(), request_id));
+                    self.provision_request = Some((generation, request_id));
                 }
                 true
             }
@@ -885,19 +857,17 @@ impl Session {
         if !self.model.ready || self.demo() {
             return false;
         }
-        let Some(request_id) = self
-            .unit_request
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)
-        else {
+        let generation = self.life_generation();
+        let Some((wire, ids)) = self.connection.request_sender() else {
+            return false;
+        };
+        let Some(request) = ids.unit.prepare(wire) else {
             self.model.container_error = "单元控制请求编号已用尽，请重连。".into();
             return false;
         };
-        let Some(transport) = self.connection.transport() else {
-            return false;
-        };
-        match transport.send(ClientMessage::Equipment(
-            self.life_generation(),
+        let request_id = request.id();
+        match request.send(ClientMessage::Equipment(
+            generation,
             EquipmentCommand::SetUnitEnabled {
                 request_id,
                 id,
@@ -907,10 +877,7 @@ impl Session {
                 enabled,
             },
         )) {
-            Ok(()) => {
-                self.unit_request = request_id;
-                true
-            }
+            Ok(_) => true,
             Err(error) => {
                 self.model.container_error = error;
                 false
@@ -1125,22 +1092,23 @@ mod tests {
     #[test]
     fn distillation_send_cancel_retry_and_late_results_obey_session_lifetime() {
         let mut session = Session::default();
-        session.model.ready = true;
-        session.connection = Connection::remote(Queue { fail: true });
+        let peer = fixture::Peer::attach(&mut session);
+        peer.login(&mut session);
+        assert!(session.needs(NeedsAction::Claim));
         assert!(session.open_distillation());
         assert!(!session.calculate_distillation(DistillationSpec::default()));
-        assert_eq!(session.distillation_request, 0);
         assert!(!session.distillation_pending());
-        session.connection = Connection::remote(Queue { fail: false });
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Needs(_))
+        ));
         assert!(session.calculate_distillation(DistillationSpec::default()));
         assert_eq!(session.design.active(), Some(1));
-        session.connection = Connection::remote(Queue { fail: true });
         session.close_distillation();
         assert!(!session.distillation_open() && !session.distillation_pending());
         assert_eq!(session.distillation_cancel_pending, Some(1));
         assert!(session.open_distillation());
         assert!(!session.calculate_distillation(DistillationSpec::default()));
-        assert_eq!(session.distillation_request, 1);
         assert!(session.design.active().is_none());
         session.close_distillation();
         session.accept_distillation_reply(DistillationReply {
@@ -1150,11 +1118,21 @@ mod tests {
             result: None,
         });
         assert!(session.distillation_reply().is_none());
-        session.connection = Connection::remote(Queue { fail: false });
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Distillation(
+                DistillationCommand::Calculate { request_id: 1, .. }
+            ))
+        ));
         session.tick();
         assert!(session.distillation_cancel_pending.is_none());
+        assert_eq!(
+            peer.outgoing.try_recv().unwrap(),
+            ClientMessage::Distillation(DistillationCommand::Cancel { request_id: 1 })
+        );
         assert!(session.open_distillation());
         assert!(session.calculate_distillation(DistillationSpec::default()));
+        assert_eq!(session.design.active(), Some(2));
         session.accept_distillation_reply(DistillationReply {
             request_id: 1,
             status: DistillationStatus::Failed,
@@ -1184,7 +1162,7 @@ mod tests {
         assert!(
             session.distillation_spec().is_none() && session.distillation_cancel_pending.is_none()
         );
-        assert_eq!(session.distillation_request, 0);
+        assert!(session.connection.request_ids().is_none());
     }
 
     #[test]
@@ -1204,7 +1182,16 @@ mod tests {
             ..Default::default()
         };
         assert!(!session.calculate_distillation(spec));
-        assert!(!session.distillation_pending() && session.distillation_request == 0);
+        assert!(!session.distillation_pending());
+        assert_eq!(
+            session
+                .connection
+                .request_ids()
+                .unwrap()
+                .distillation
+                .last(),
+            0
+        );
         session.model.hp = 0;
         assert!(!session.calculate_distillation(DistillationSpec::default()));
     }
@@ -1220,8 +1207,10 @@ mod tests {
             message: "check".into(),
         };
         let mut session = Session {
-            assembly: Assembly::Checking { master: 3 },
-            assembly_request: 4,
+            assembly: Assembly::Checking {
+                master: 3,
+                request_id: 4,
+            },
             ..Default::default()
         };
         session.accept_assembly_reply(report(3, 3, AssemblyStatus::Rejected));
@@ -1243,7 +1232,7 @@ mod tests {
         };
         session.disconnect();
         assert_eq!(session.tank_size, TankSize::default());
-        assert_eq!(session.assembly_request, 0);
+        assert!(session.connection.request_ids().is_none());
     }
     struct Incoming(std::collections::VecDeque<ServerMessage>);
     impl Transport for Incoming {
@@ -1292,8 +1281,11 @@ mod tests {
             .into(),
         ));
         session.model.ready = true;
-        session.route = Route::Starting(1);
-        session.pipe_request = 1;
+        assert!(session.send_pipe(|request_id| EquipmentCommand::BeginPipe {
+            request_id,
+            yaw: 0.,
+            pitch: 0.,
+        }));
         session.check_assembly(2, 0, 0.0, 0.0);
         assert!(session.open_distillation());
         assert!(session.calculate_distillation(DistillationSpec::default()));
@@ -1301,15 +1293,68 @@ mod tests {
         assert!(
             !session.pipe_mode() && !session.assembly_pending() && !session.distillation_open()
         );
+        let ids = session.connection.request_ids().unwrap();
         assert_eq!(
             (
-                session.pipe_request,
-                session.assembly_request,
-                session.distillation_request
+                ids.pipe.last(),
+                ids.assembly.last(),
+                ids.distillation.last()
             ),
             (1, 1, 1)
         );
         assert!(session.connected() && !session.model.ready);
+    }
+
+    #[test]
+    fn final_assembly_id_survives_queue_rejection_and_exhaustion_is_stream_local() {
+        let mut session = Session::default();
+        let peer = fixture::Peer::attach(&mut session);
+        peer.login(&mut session);
+        let max = i64::MAX as u64;
+        let (_, ids) = session.connection.request_sender().unwrap();
+        ids.assembly.observe(max - 1);
+        assert!(session.needs(NeedsAction::Claim));
+        session.check_assembly(3, 0, 0., 0.);
+        assert!(!session.assembly_pending());
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Needs(NeedsRequest { request_id: 1, .. }))
+        ));
+        session.check_assembly(3, 0, 0., 0.);
+        assert!(session.assembly_pending());
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Equipment(
+                1,
+                EquipmentCommand::CheckAssembly { request_id, .. }
+            )) if request_id == max
+        ));
+        session.check_assembly(4, 0, 0., 0.);
+        assert_eq!(
+            session.model.container_error,
+            "结构检查请求编号已用尽，请重连。"
+        );
+        assert!(peer.outgoing.try_recv().is_err());
+        assert!(session.needs(NeedsAction::StartRest));
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Needs(NeedsRequest { request_id: 2, .. }))
+        ));
+
+        peer.login(&mut session);
+        session.check_assembly(3, 0, 0., 0.);
+        assert!(!session.assembly_pending() && peer.outgoing.try_recv().is_err());
+        session.disconnect();
+        let fresh = fixture::Peer::attach(&mut session);
+        fresh.login(&mut session);
+        session.check_assembly(3, 0, 0., 0.);
+        assert!(matches!(
+            fresh.outgoing.try_recv(),
+            Ok(ClientMessage::Equipment(
+                1,
+                EquipmentCommand::CheckAssembly { request_id: 1, .. }
+            ))
+        ));
     }
 
     #[test]
@@ -1322,7 +1367,7 @@ mod tests {
         session.click_pipe_route(0.0, 0.0);
         assert_eq!(session.route, Route::Cancelling(1));
         session.cancel_pipe_route();
-        assert_eq!(session.pipe_request, 1);
+        assert_eq!(session.connection.request_ids().unwrap().pipe.last(), 1);
     }
 
     struct Queue {
@@ -1391,12 +1436,12 @@ mod tests {
             remains: vec![],
         }));
         assert!(!session.needs(NeedsAction::Claim));
-        assert_eq!(session.needs_request, 0);
+        assert_eq!(session.connection.request_ids().unwrap().needs.last(), 0);
         session.connection = Connection::remote(Queue { fail: false });
         session.tick();
-        assert_eq!(session.needs_request, 0);
+        assert_eq!(session.connection.request_ids().unwrap().needs.last(), 0);
         assert!(session.needs(NeedsAction::Claim));
-        assert_eq!(session.needs_request, 1);
+        assert_eq!(session.connection.request_ids().unwrap().needs.last(), 1);
         assert!(session.provision_pending());
         assert!(!session.needs(NeedsAction::Claim));
         session.model.survival.as_mut().unwrap().life.generation += 1;
@@ -1410,7 +1455,7 @@ mod tests {
             heal_in: 5,
         });
         session.edit_block(0., 1.4, false);
-        assert_eq!(session.needs_request, 3);
+        assert_eq!(session.connection.request_ids().unwrap().needs.last(), 3);
         assert!(session.provision_pending());
         session.model.survival.as_mut().unwrap().needs.request_id = 2;
         assert!(!session.provision_pending());
@@ -1428,7 +1473,7 @@ mod tests {
             "a cancellation waits for the authoritative snapshot"
         );
         session.disconnect();
-        assert_eq!(session.needs_request, 0);
+        assert!(session.connection.request_ids().is_none());
         assert!(!session.needs(NeedsAction::Claim));
     }
     #[test]
@@ -1438,21 +1483,22 @@ mod tests {
             ..Default::default()
         };
         assert!(!session.set_unit_enabled(5, 2, true, 0.0, 0.0));
-        assert_eq!(session.unit_request, 0);
+        assert_eq!(session.connection.request_ids().unwrap().unit.last(), 0);
         session.model.ready = true;
         session.connection = Connection::remote(Queue { fail: true });
         assert!(!session.set_unit_enabled(5, 2, true, 0.0, 0.0));
-        assert_eq!(session.unit_request, 0);
+        assert_eq!(session.connection.request_ids().unwrap().unit.last(), 0);
         assert_eq!(session.model.container_error, "queue full");
         session.connection = Connection::remote(Queue { fail: false });
         assert!(session.set_unit_enabled(5, 2, true, 0.0, 0.0));
-        assert_eq!(session.unit_request, 1);
+        assert_eq!(session.connection.request_ids().unwrap().unit.last(), 1);
         assert!(session.set_unit_enabled(5, 3, false, 0.0, 0.0));
-        assert_eq!(session.unit_request, 2);
-        session.unit_request = i64::MAX as u64;
+        assert_eq!(session.connection.request_ids().unwrap().unit.last(), 2);
+        let (_, ids) = session.connection.request_sender().unwrap();
+        ids.unit.observe(i64::MAX as u64);
         assert!(!session.set_unit_enabled(5, 4, true, 0.0, 0.0));
         session.disconnect();
-        assert_eq!(session.unit_request, 0);
+        assert!(session.connection.request_ids().is_none());
     }
     fn anchor() -> PipeAnchor {
         PipeAnchor {
@@ -1464,7 +1510,6 @@ mod tests {
     #[test]
     fn fresh_authority_cancel_clears_an_accepted_start_but_old_cancel_is_ignored() {
         let mut session = Session {
-            pipe_request: 2,
             route: Route::Routing {
                 id: 2,
                 start: anchor(),
@@ -1482,7 +1527,6 @@ mod tests {
             !session.pipe_mode() && session.pipe_start().is_none() && session.pipe_plan.is_empty()
         );
         assert_eq!(session.pipe_status, "expired");
-        session.pipe_request = 4;
         session.route = Route::Laying {
             id: 4,
             start: anchor(),
@@ -1500,7 +1544,7 @@ mod tests {
     #[test]
     fn rejected_missing_anchor_and_disconnect_clear_route_state() {
         let mut session = Session {
-            pipe_request: 2,
+            connection: Connection::remote(Queue { fail: false }),
             route: Route::Laying {
                 id: 2,
                 start: anchor(),
@@ -1529,14 +1573,14 @@ mod tests {
                 && session.pipe_start().is_none()
                 && session.pipe_pending().is_none()
         );
-        assert_eq!(session.pipe_request, 0);
+        assert!(session.connection.request_ids().is_none());
     }
     #[test]
     fn failed_send_does_not_enter_pending_and_requests_never_wrap() {
-        let mut session = Session {
-            connection: Connection::remote(Queue { fail: true }),
-            ..Default::default()
-        };
+        let mut session = Session::default();
+        let peer = fixture::Peer::attach(&mut session);
+        peer.login(&mut session);
+        assert!(session.set_unit_enabled(5, 2, true, 0., 0.));
         assert!(
             !session.send_pipe(|request_id| EquipmentCommand::BeginPipe {
                 request_id,
@@ -1545,16 +1589,39 @@ mod tests {
             })
         );
         assert!(session.pipe_pending().is_none());
-        assert_eq!(session.pipe_request, 1);
-        session.connection = Connection::remote(Queue { fail: false });
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Equipment(
+                1,
+                EquipmentCommand::SetUnitEnabled { request_id: 1, .. }
+            ))
+        ));
+        assert!(
+            !session.send_pipe(|request_id| EquipmentCommand::CheckAssembly {
+                request_id,
+                id: 5,
+                revision: 2,
+                yaw: 0.,
+                pitch: 0.,
+            })
+        );
+        assert!(peer.outgoing.try_recv().is_err());
         assert!(session.send_pipe(|request_id| EquipmentCommand::BeginPipe {
             request_id,
             yaw: 0.0,
             pitch: 0.0
         }));
-        assert_eq!(session.pipe_pending(), Some(2));
+        assert_eq!(session.pipe_pending(), Some(1));
+        assert!(matches!(
+            peer.outgoing.try_recv(),
+            Ok(ClientMessage::Equipment(
+                1,
+                EquipmentCommand::BeginPipe { request_id: 1, .. }
+            ))
+        ));
         session.route = Route::Selecting;
-        session.pipe_request = i64::MAX as u64;
+        let (_, ids) = session.connection.request_sender().unwrap();
+        ids.pipe.observe(i64::MAX as u64);
         assert!(!session.send_pipe(|request_id| EquipmentCommand::CancelPipe { request_id }));
         assert!(session.pipe_pending().is_none());
     }
@@ -1572,7 +1639,7 @@ mod tests {
             quantity: 4,
         });
         session.cancel_pipe_route();
-        let cancelled = session.pipe_request;
+        let cancelled = session.connection.request_ids().unwrap().pipe.last();
         assert_eq!(session.pipe_pending(), Some(cancelled));
         session.toggle_pipe_mode();
         assert!(

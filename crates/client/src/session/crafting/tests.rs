@@ -342,7 +342,7 @@ fn full_queue_needs_and_craft_have_independent_commits_and_bounded_numbers() {
             .experience(Skill::FirstAid),
         10
     );
-    assert_eq!(session.needs_request, 1);
+    assert_eq!(session.connection.request_ids().unwrap().needs.last(), 1);
     event(&mut s, i64::MAX as u64, CraftStatus::Rejected);
     peer.snapshot(&mut session, &s);
     let plan = session
@@ -350,6 +350,46 @@ fn full_queue_needs_and_craft_have_independent_commits_and_bounded_numbers() {
         .unwrap();
     assert!(session.start_craft(&plan).is_err());
     assert!(peer.outgoing.try_recv().is_err());
+}
+
+#[test]
+fn succession_resets_only_crafting_after_independent_authoritative_watermarks() {
+    let (mut session, mut peer) = world();
+    let mut owner = state(1);
+    event(&mut owner, 8, CraftStatus::Rejected);
+    owner.survival.as_mut().unwrap().utility = Some(UtilityResult {
+        request_id: 13,
+        id: 1,
+        success: false,
+        message: "rejected".into(),
+    });
+    peer.snapshot(&mut session, &owner);
+    let context = session.craft_context().unwrap();
+    assert_eq!(
+        session.select_profession(&context, Profession::Medic),
+        Ok(9)
+    );
+    assert_eq!(peer.request().request_id, 9);
+    assert!(session.needs(NeedsAction::Claim));
+    assert!(matches!(
+        peer.outgoing.try_recv(),
+        Ok(ClientMessage::Needs(NeedsRequest { request_id: 1, .. }))
+    ));
+    peer.snapshot(&mut session, &fixture::dead(owner));
+    assert_eq!(session.craft_pending(), None);
+    let ids = session.connection.request_ids().unwrap();
+    assert_eq!((ids.craft.last(), ids.utility.last()), (9, 13));
+
+    peer.snapshot(&mut session, &state(2));
+    let context = session.craft_context().unwrap();
+    assert_eq!(
+        session.select_profession(&context, Profession::Medic),
+        Ok(1)
+    );
+    let request = peer.request();
+    assert_eq!((request.generation, request.request_id), (2, 1));
+    let ids = session.connection.request_ids().unwrap();
+    assert_eq!((ids.utility.last(), ids.needs.last()), (13, 1));
 }
 
 #[test]
