@@ -2,7 +2,8 @@
 //! passages and the single liquid splitter have zero holdup. All proposals read
 //! one snapshot and are committed together after the ordinary conservation audit.
 use super::*;
-use super::{hydraulics::Resistance, solver::audit, topology::Links};
+use super::{hydraulics::Resistance, topology::Links};
+
 use exa_model::{ControlState, HeatControlMode, ReadingQuality, ThermalReading};
 
 mod heat;
@@ -308,12 +309,7 @@ fn commit(
         ds[i].internal_energy_j += q;
     }
     readings::populate(&mut ds, input, states, &rates, heat_readings)?;
-    let step = FlowStep {
-        devices: ds,
-        pump_work_j: work,
-    };
-    audit(input, &step)?;
-    Ok(step)
+    FlowStep::checked(input, ds, work)
 }
 
 pub(super) fn paths(input: &[Equipment], connections: &Links) -> Result<Vec<Line>, String> {

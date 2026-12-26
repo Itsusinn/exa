@@ -1,6 +1,6 @@
 //! Coupled, bounded lumped-vessel transport. Hydraulic circuits exchange heat but never material.
+use super::topology::Links;
 use super::*;
-use super::{solver::audit, topology::Links};
 
 mod exchange;
 mod readings;
@@ -141,10 +141,5 @@ fn attempt(
     let mut devices = input.to_vec();
     let (pump_work_j, rates) = transport::commit(&mut devices, &packets, scale)?;
     readings::populate(&mut devices, input, states, &rates, heat_readings)?;
-    let step = FlowStep {
-        devices,
-        pump_work_j,
-    };
-    audit(input, &step)?;
-    Ok(step)
+    FlowStep::checked(input, devices, pump_work_j)
 }

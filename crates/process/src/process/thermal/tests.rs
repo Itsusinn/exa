@@ -78,7 +78,7 @@ fn stopped_channels_do_not_retain_flow_or_temperature_from_the_previous_step() {
             assert_eq!(r.inlet_temperature_k[side].is_some(), flowing);
             assert_eq!(r.flow_m3_s[side] != 0.0, flowing);
         }
-        audit(&ds, &step).unwrap();
+        step.check_conservation(&ds).unwrap();
     }
 }
 
@@ -97,7 +97,7 @@ fn counterflow_uses_signed_passages_and_the_equal_capacity_limit() {
     let expected_w = (295.0 - 350.0) / (1.0 / 1500.0 + 1.0 / capacity_w_k);
     assert!((r.heat_w - expected_w).abs() < 1e-8);
     assert!(r.heat_w < exchanger(&parallel).heat_w);
-    audit(&ds, &step).unwrap();
+    step.check_conservation(&ds).unwrap();
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn eighth_candidate_matches_fresh_short_step_with_rates_over_original_duration()
     }
     assert_eq!(step.devices, short.devices);
     assert_eq!(step.pump_work_j, short.pump_work_j);
-    audit(&ds, &step).unwrap();
+    step.check_conservation(&ds).unwrap();
 }
 
 #[test]
@@ -375,13 +375,11 @@ fn coupled_water_transport_respects_different_tank_areas() {
     for _ in 0..20 {
         ds = solve_coupled(&ds, 0.2, &paths).unwrap().devices;
     }
-    audit(
-        &before,
-        &FlowStep {
-            devices: ds.clone(),
-            pump_work_j: 0.0,
-        },
-    )
+    FlowStep {
+        devices: ds.clone(),
+        pump_work_j: 0.0,
+    }
+    .check_conservation(&before)
     .unwrap();
     assert!(water_moles(&ds[0]) < water_moles(&before[0]));
     assert!(volume(&ds[0]) / a > volume(&ds[2]) / b);
@@ -518,7 +516,7 @@ fn exchanger_conserves_two_circuits_and_total_energy_with_control_limits() {
         let after: f64 = pair.iter().map(|&i| water_moles(&step.devices[i])).sum();
         assert!((before - after).abs() < 1e-8);
     }
-    audit(&initial, &step).unwrap();
+    step.check_conservation(&initial).unwrap();
     let mut target = initial.clone();
     let settings = target[3].thermal.as_mut().unwrap();
     settings.mode = HeatControlMode::OutletTemperature;
@@ -707,7 +705,7 @@ fn hydrocarbon_water_exchanger_transports_phases_without_cross_contamination() {
             .iter()
             .all(|c| c.material == WATER_MATERIAL));
     }
-    audit(&before, &result).unwrap();
+    result.check_conservation(&before).unwrap();
     // A pump is not a compressor: no material crosses a pure-gas suction.
     for i in [0, 5] {
         ds[i].contents.clear();

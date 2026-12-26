@@ -179,7 +179,7 @@ fn reboiler_and_condenser_transfer_the_actual_phases_and_conserve_finite_utiliti
             .iter()
             .all(|c| c.material == WATER_MATERIAL));
     }
-    audit(&before, &result).unwrap();
+    result.check_conservation(&before).unwrap();
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn units_stop_without_mutation_and_independent_splitter_keeps_running() {
         "{:?}",
         get(&result.devices, 21).reading
     );
-    audit(&before, &result).unwrap();
+    result.check_conservation(&before).unwrap();
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn stopped_utility_pumps_cannot_supply_heat_and_temperature_targets_are_limited(
         reading(&result.devices, 2).control_state,
         ControlState::Limited
     );
-    audit(&targets, &result).unwrap();
+    result.check_conservation(&targets).unwrap();
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn liquid_splitter_uses_branch_resistance_and_rejects_multiple_inlets() {
     let ta = changed(&throttled, &next.devices, 22).iter().sum::<f64>();
     let tb = changed(&throttled, &next.devices, 23).iter().sum::<f64>();
     assert!(ta / tb < a / b);
-    audit(&throttled, &next).unwrap();
+    next.check_conservation(&throttled).unwrap();
     let mut wrong = before;
     for (id, count, t) in [(20, 200.0, 310.0), (22, 7000.0, 330.0), (23, 7000.0, 330.0)] {
         let d = get_mut(&mut wrong, id);
@@ -422,7 +422,7 @@ fn splitter_refuses_pressure_drop_flashing_and_retains_both_component_inventorie
         .unwrap()
         .status
         .contains("flashes"));
-    audit(&before, &after).unwrap();
+    after.check_conservation(&before).unwrap();
 }
 
 #[test]

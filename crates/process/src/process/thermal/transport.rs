@@ -145,35 +145,13 @@ pub(super) fn commit(
     let mut rates = vec![0.0; ds.len()];
     let mut work = 0.0;
     for p in packets {
-        let before_pe = potential(&ds[p.from]) + potential(&ds[p.to]);
-        for (i, sign) in [(p.from, -1.0), (p.to, 1.0)] {
-            if p.water > 0.0 {
-                let n = water_moles(&ds[i]) + sign * p.water;
-                if n < 0.0 {
-                    return Err("depleted water".into());
-                }
-                ds[i].contents = if n == 0.0 {
-                    vec![]
-                } else {
-                    vec![MaterialAmount {
-                        material: WATER_MATERIAL.into(),
-                        moles: n,
-                    }]
-                };
-            } else {
-                let mut n = thermo::amounts_from_materials(&ds[i].contents)?;
-                for (amount, moved) in n.iter_mut().zip(p.amounts) {
-                    *amount += sign * moved;
-                    if *amount < 0.0 {
-                        return Err("depleted component".into());
-                    }
-                }
-                ds[i].contents = thermo::materials_from_amounts(n);
-            }
-        }
-        ds[p.from].internal_energy_j -= p.base_h;
-        ds[p.to].internal_energy_j +=
-            p.h + p.work + before_pe - potential(&ds[p.from]) - potential(&ds[p.to]);
+        p.apply(
+            ds,
+            Depletion {
+                water: "depleted water",
+                component: "depleted component",
+            },
+        )?;
         work += p.work;
         let signed = p.rate * scale;
         rates[p.from] -= signed.abs();

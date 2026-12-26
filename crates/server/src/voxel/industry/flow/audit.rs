@@ -1,6 +1,6 @@
 //! Check a worker proposal without mutating authority records or re-solving the group.
 use crate::installation::same_installation;
-use crate::process::{stored_energy_j, FlowStep};
+use crate::process::FlowStep;
 use exa_model::Equipment;
 use std::collections::BTreeMap;
 
@@ -40,44 +40,12 @@ fn same_settings(device: &Equipment, old: &Equipment) -> bool {
         && device.thermal == old.thermal
 }
 
-struct Totals<'a> {
-    moles: BTreeMap<&'a str, f64>,
-    energy_j: f64,
-}
-
-fn totals<'a>(devices: impl Iterator<Item = &'a Equipment>) -> Totals<'a> {
-    let mut moles = BTreeMap::new();
-    let energy_j = devices
-        .map(|device| {
-            for component in &device.contents {
-                *moles.entry(component.material.as_str()).or_default() += component.moles;
-            }
-            stored_energy_j(device)
-        })
-        .sum();
-    Totals { moles, energy_j }
-}
-
-fn close(a: f64, b: f64) -> bool {
-    a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-8 * a.abs().max(b.abs()).max(1.0)
-}
-
 pub(super) fn validate_conservation(
     equipment: &BTreeMap<u64, Equipment>,
     ids: &[u64],
     step: &FlowStep,
 ) -> Result<(), &'static str> {
     // Membership was checked above. Preserve both floating-point summation orders.
-    let before = totals(ids.iter().map(|id| &equipment[id]));
-    let after = totals(step.devices.iter());
-    if before.moles.keys().chain(after.moles.keys()).any(|key| {
-        !close(
-            *before.moles.get(key).unwrap_or(&0.0),
-            *after.moles.get(key).unwrap_or(&0.0),
-        )
-    }) || !close(after.energy_j, before.energy_j + step.pump_work_j)
-    {
-        return Err("求解守恒校验失败，物料已保留。");
-    }
-    Ok(())
+    step.check_conservation(ids.iter().map(|id| &equipment[id]))
+        .map_err(|_| "求解守恒校验失败，物料已保留。")
 }

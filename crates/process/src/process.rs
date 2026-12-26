@@ -276,7 +276,47 @@ fn hydrostatic_drive(base: f64, rho_a: f64, rho_b: f64, elevation: f64) -> Resul
     }
     Ok(if a > 0.0 { a } else { b })
 }
+struct Depletion {
+    water: &'static str,
+    component: &'static str,
+}
+
 impl<P> Packet<P> {
+    // Apply to a private candidate in route order. Discard the entire trial
+    // on error, including any earlier changes to the source inventory.
+    fn apply(&self, ds: &mut [Equipment], depleted: Depletion) -> Result<(), String> {
+        let before_pe = potential(&ds[self.from]) + potential(&ds[self.to]);
+        for (i, sign) in [(self.from, -1.0), (self.to, 1.0)] {
+            if self.water > 0.0 {
+                let n = water_moles(&ds[i]) + sign * self.water;
+                if n < 0.0 {
+                    return Err(depleted.water.into());
+                }
+                ds[i].contents = if n == 0.0 {
+                    vec![]
+                } else {
+                    vec![MaterialAmount {
+                        material: WATER_MATERIAL.into(),
+                        moles: n,
+                    }]
+                };
+            } else {
+                let mut n = thermo::amounts_from_materials(&ds[i].contents)?;
+                for (amount, moved) in n.iter_mut().zip(self.amounts) {
+                    *amount += sign * moved;
+                    if *amount < 0.0 {
+                        return Err(depleted.component.into());
+                    }
+                }
+                ds[i].contents = thermo::materials_from_amounts(n);
+            }
+        }
+        ds[self.from].internal_energy_j -= self.base_h;
+        ds[self.to].internal_energy_j +=
+            self.h + self.work + before_pe - potential(&ds[self.from]) - potential(&ds[self.to]);
+        Ok(())
+    }
+
     fn temperature_at(&self, h: f64) -> Result<f64, String> {
         if self.water > 0.0 {
             Ok(273.15 + h / (self.water * WATER_MOLAR_MASS_KG * WATER_HEAT_CAPACITY_J_KG_K))

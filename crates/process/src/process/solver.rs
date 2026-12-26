@@ -53,13 +53,11 @@ impl RouteCache {
         let circuit = self.0.get_or_init(|| Circuit::trace(batch, connections));
         // Thermal and unit solvers validate live states before reporting a
         // cached route error. This ordering determines the pause diagnostic.
-        let step = match circuit {
+        match circuit {
             Circuit::Water(paths) => water::solve(batch, dt, paths),
             Circuit::Thermal(paths) => thermal::solve_coupled(batch, dt, paths),
             Circuit::Units(paths) => units::solve(batch, dt, paths),
-        }?;
-        audit(batch, &step)?;
-        Ok(step)
+        }
     }
 }
 
@@ -134,30 +132,59 @@ pub fn solve(input: &[Equipment], dt: f64) -> Result<FlowStep, String> {
         pump_work_j: work,
     })
 }
-pub(super) fn audit(before: &[Equipment], after: &FlowStep) -> Result<(), String> {
-    fn totals(ds: &[Equipment]) -> BTreeMap<&str, f64> {
-        let mut n = BTreeMap::<&str, f64>::new();
-        for d in ds {
-            for c in &d.contents {
-                *n.entry(&c.material).or_default() += c.moles;
-            }
+
+impl FlowStep {
+    /// Each trial must balance before it can leave the retry loop.
+    pub(super) fn checked(
+        input: &[Equipment],
+        devices: Vec<Equipment>,
+        pump_work_j: f64,
+    ) -> Result<Self, String> {
+        let step = Self {
+            devices,
+            pump_work_j,
+        };
+        step.check_conservation(input)?;
+        Ok(step)
+    }
+
+    /// Recompute material and energy totals in the supplied order. This checks
+    /// balances only. The authority must also validate membership, settings and
+    /// pump work before comparing a proposal against current equipment.
+    pub fn check_conservation<'a>(
+        &'a self,
+        before: impl IntoIterator<Item = &'a Equipment>,
+    ) -> Result<(), &'static str> {
+        let mut amounts = BTreeMap::new();
+        let initial = accumulate(before, &mut amounts, 0);
+        let final_energy = accumulate(&self.devices, &mut amounts, 1);
+        if !close(initial + self.pump_work_j, final_energy)
+            || amounts.values().any(|&[a, b]| !close(a, b))
+        {
+            return Err("group conservation check failed");
         }
-        n
+        Ok(())
     }
-    let a = totals(before);
-    let b = totals(&after.devices);
-    let close = |a: f64, b: f64| {
-        a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-8 * a.abs().max(b.abs()).max(1.0)
-    };
-    if a.keys()
-        .chain(b.keys())
-        .any(|k| !close(*a.get(k).unwrap_or(&0.0), *b.get(k).unwrap_or(&0.0)))
-        || !close(
-            before.iter().map(stored_energy_j).sum::<f64>() + after.pump_work_j,
-            after.devices.iter().map(stored_energy_j).sum(),
-        )
-    {
-        return Err("group conservation check failed".into());
-    }
-    Ok(())
+}
+
+// Keep separate sums for each side. Accumulating a running difference would
+// change rounding and the scale used for the relative tolerance.
+fn accumulate<'a>(
+    devices: impl IntoIterator<Item = &'a Equipment>,
+    amounts: &mut BTreeMap<&'a str, [f64; 2]>,
+    side: usize,
+) -> f64 {
+    devices
+        .into_iter()
+        .map(|device| {
+            for component in &device.contents {
+                amounts.entry(&component.material).or_default()[side] += component.moles;
+            }
+            stored_energy_j(device)
+        })
+        .sum()
+}
+
+fn close(a: f64, b: f64) -> bool {
+    a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-8 * a.abs().max(b.abs()).max(1.0)
 }

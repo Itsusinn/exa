@@ -136,8 +136,5 @@ pub(super) fn solve(input: &[Equipment], dt_s: f64, paths: &[Path]) -> Result<Fl
     {
         return Err("process conservation check failed".into());
     }
-    Ok(FlowStep {
-        devices,
-        pump_work_j: work,
-    })
+    FlowStep::checked(input, devices, work)
 }
