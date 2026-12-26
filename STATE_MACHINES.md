@@ -88,16 +88,18 @@
 | 流程 | 转换入口 | 回应规则 |
 | --- | --- | --- |
 | 设备检查与建造 | [设备检查](crates/native-client/src/host/inspection.rs)和[建造预览](crates/native-client/src/host/industry.rs)按作用域和目标修订绑定操作。泵阀控制、热参数和单元许可各自携带预期值 | 发送成功才禁用控件。比对新版本与预期值，冲突显示提示，超过 2 秒可人工重试。关闭丢弃这类等待态。[生存供电与供水](#生存供电与供水)另等私人回执 |
-| 放置设备 | [会话](crates/client/src/session/building.rs)从选中格提取方向、罐尺寸或塔设计，供预览和发包共用。[共享模拟](crates/simulation/src/equipment/placement.rs)按命中面确定原点，保留提交的规格供校验 | [权威服](crates/server/src/voxel/industry.rs)重新判定命中并核对背包。建造和铺管都检查地形、设备、物品、角色与车辆等占位。全部通过后才扣料和发布设备 |
+| 放置设备 | [会话](crates/client/src/session/building.rs)从选中格提取方向、罐尺寸或塔设计，供预览和发包共用。[共享模拟](crates/simulation/src/equipment/placement.rs)按命中面确定原点，保留提交的规格供校验 | [权威服](crates/server/src/voxel/industry/construction.rs)重新判定命中并核对背包。建造和铺管都检查地形、设备、物品、角色与车辆等占位。[设备提交](crates/server/src/voxel/industry/state.rs)成功后才扣料，拆除不消耗编号 |
+| 设备控制 | [控制候选](crates/server/src/voxel/industry/control.rs)核对视线、设备修订与冷却时间。工艺单元按连接缓存上次请求及结果 | 同号同内容重放原结果，同号异义拒绝。控制不可改变安装规格、库存或内能 |
 | 设备可见性 | [设备索引](crates/simulation/src/equipment_store.rs)按占用范围检查区块段。卸载一列后，只要还有一个相交段留在客户端，就保留该设备 | 卸载时只有实际移除设备才推进设备和几何修订。权威设备列表仍可在相同服务端修订下更新可见范围 |
-| 铺管 | [Route::receive](crates/client/src/session/requests.rs) 处理 Off → Selecting → Starting → Routing → Laying。成功回到 Selecting，拒绝时按回复决定是否保留起点。取消进入 Cancelling | [服务端](crates/server/src/voxel/pipe_laying.rs) 从最后回复取起点，重复请求重发缓存结果。成功、拒绝、重放和取消回执都须入队，失败则断开。断线后清除等待，已提交的扣料与设备保留，不自动重试 |
-| 结构检查 | [Assembly](crates/client/src/session/requests.rs) 从 Idle → Checking → Report。[服务端](crates/server/src/voxel/assembly.rs) 可再发 Stale | 同时核对主设备和请求号。诊断可失效，不改变设备运行许可 |
-| 蒸馏计算 | [Design](crates/client/src/session/requests.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](crates/server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |
+| 铺管 | [Route::receive](crates/client/src/session/pipe.rs) 处理 Off → Selecting → Starting → Routing → Laying。成功回到 Selecting，拒绝时按回复决定是否保留起点。取消进入 Cancelling | [服务端](crates/server/src/voxel/pipe_laying.rs) 从最后回复取起点，重复请求重发缓存结果。成功、拒绝、重放和取消回执都须入队，失败则断开。断线后清除等待，已提交的扣料与设备保留，不自动重试 |
+| 结构检查 | [Assembly](crates/client/src/session/assembly.rs) 从 Idle → Checking → Report。[服务端](crates/server/src/voxel/assembly.rs) 可再发 Stale | 同时核对主设备和请求号。报告只接受一次失效通知，迟到的同号回执不能恢复旧报告。诊断不改变设备运行许可 |
+| 蒸馏计算 | [Design](crates/client/src/session/distillation.rs) 从 Closed → Idle → Computing → Finished。取消回到 Idle，关闭返回 Closed。[Delivery](crates/server/src/network/distillation.rs) 从 Running 转 Cancelling | 客户端按到达顺序处理回复，终态拒绝迟到的进度。取消入队失败时保留待发编号。服务端等工作线程返回才释放槽位 |
 | 蒸馏草稿与建造 | [设计面板](crates/native-client/src/host/design.rs) 以已提交规格区分草稿、当前结果和过期图表 | 工艺参数变化显示上次结果。塔径仅改变建造几何。保存草稿和建造都不表示求解成功 |
 | 塔体设计温度 | [Summary](crates/native-client/src/host/design.rs) 从 Empty → Submitted → Completed。关页时从匹配报告取顶板、底板与再沸器温度 | 仅向完整设计匹配的规划塔显示设计值。编辑、重算、取消、观察到死亡、换代或会话重置时失效。沙盒即时复活若没有发布死亡或换代信息，客户端无从识别 |
 | 沙盒物料与热量交换 | [Exchange](crates/server/src/voxel/industry/exchange.rs)区分注水、装料、加减热和排空。核验玩家和目标后在设备与账目副本上试算 | 提交时一起更新设备、账目和修订，清除旧读数。任何一步拒绝均保留原值 |
 | 管路求解 | [端口拓扑](crates/process/src/process/topology.rs)按设备编号分组，组内使用局部索引。[求解器](crates/process/src/process/solver.rs)按水路、热回路或工艺单元选择路径，完成守恒检查后返回结果 | 路径按几何缓存，每步重新读取库存和控制。成员或几何不匹配时拒绝求解。新增设备可能造成并组，由权威服重建拓扑 |
-| 输送、稳态与暂停 | [Runtime](crates/server/src/voxel/industrial_runtime.rs) 按连通组提交，稳态记录输入后休眠。拓扑或设备变化唤醒。空服丢弃在途解 | 提交前同时核对组身份与原始设备。失败保留事实。[OperatingState、ControlState、ReadingQuality](crates/model/src/equipment.rs) 分别描述运行、调节和读数质量 |
+| 双流换热 | 每次[试步](crates/process/src/process/thermal.rs)重算输送量，按设备索引登记[活跃流道](crates/process/src/process/thermal/exchange.rs)，按设备顺序换热，最后核对守恒 | 最多试算八次，失败后将步长减半。流量按原步长折算，失败试步不写入物料、热量或读数 |
+| 输送、稳态与暂停 | [Runtime](crates/server/src/voxel/industrial_runtime.rs) 按连通组提交，稳态记录输入后休眠。拓扑或设备变化唤醒。空服丢弃在途解 | [提交前审计](crates/server/src/voxel/industry/flow/audit.rs)核对成员、安装规格、控制、库存与守恒。失败保留事实。[OperatingState、ControlState、ReadingQuality](crates/model/src/equipment.rs) 分别描述运行、调节和读数质量 |
 | 设备读数 | [Instruments](crates/native-client/src/host/inspection/instruments.rs)按读数质量给出可用测量值、暂停和故障状态 | 零流量是有效读数。缺失时不补零，暂停或未知状态不得沿用旧液位 |
 
 ### 生存供电与供水
@@ -126,7 +128,7 @@
 | 下一轮 | 水机结算后才截取下轮管组输入。稳态且输入未变可休眠，过期解丢弃，变化后重算 | [最后一人离开](crates/server/src/voxel/mod.rs)后暂停，不提交在途解。恢复时废弃旧组身份，不补离线生产 |
 | 世界 v29 | [工业 v8](crates/server/src/industry_data.rs)（`DNGIND08`）保存设备身份、控制、物料、内能、燃料、成品、下一 ID 与[账目](crates/server/src/industry_data/ledger.rs)。读数、接线、预算和回执不入档 | 全部发电机余额等于装入减丢弃及泵、取水、净水耗电。全部成品等于产出减领取，净水耗电须与产量相符。缺档、混版、溢出或不平衡拒载 |
 
-[工业读档](crates/server/src/voxel/industry.rs)校验文件标记、数据版本、提交批次与库存。见[坏档保护与重开回归](crates/server/src/voxel/survival/utility_tests.rs)。
+[工业读档](crates/server/src/voxel/industry.rs)校验文件标记、数据版本、提交批次与库存。[设备转换](crates/server/src/industry_data/records.rs)使用稳定的存档名称，塔体设计只接受一条完整且不超过 1024 字节的 MessagePack 记录。见[坏档保护与重开回归](crates/server/src/voxel/survival/utility_tests.rs)。
 
 ## 地形与异步结果
 

@@ -109,7 +109,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 ### 设备建造与几何
 
-[建造输入](crates/simulation/src/equipment/placement.rs)共用于预览和权威放置，自动铺管保留显式端口。设备编号、修订与扣料由权威服决定。[角色占位](crates/simulation/src/lib.rs)按完整身高检查设备、居民和车辆冲突，地形移动单独保留上下各 0.001 米的容差。
+[建造输入](crates/simulation/src/equipment/placement.rs)共用于预览和权威放置，自动铺管保留显式端口。[建拆事务](crates/server/src/voxel/industry/construction.rs)在改写设备表前核对冷却时间、占位、物品和修订，放置时只扣选中格，回收时先试算退料。[设备控制](crates/server/src/voxel/industry/control.rs)另行处理工艺单元请求的重放。[角色占位](crates/simulation/src/lib.rs)按完整身高检查设备、居民和车辆冲突，地形移动单独保留上下各 0.001 米的容差。
 
 [设备几何](crates/model/src/geometry.rs)按类型列出端口。管路拓扑和交互取世界坐标，[原生模型](crates/native-renderer/src/machinery.rs)取相对占地原点的局部坐标，无需复制物料或读数。预览和放置使用[整数占地](crates/simulation/src/equipment/footprint.rs)依次检查地形格子，按三轴范围判断地面物品是否挡住设备，角色碰撞仍取实际形状。卸载区块列时按[相交区块段](crates/simulation/src/equipment_store.rs)保留设备。跨负坐标接缝且越过高度分段的 6 × 12 米储罐覆盖 432 格，最多检查 8 段。验收入口见[当前回归分工](docs/r10/test-matrix.md#当前回归分工)。
 
@@ -156,6 +156,8 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 在仓库根目录运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::gameplay:: voxel::needs:: kit_capacity_and_obstructed_placement` 检查非法定义、替换规则后的发放和提示、冷却边界、容量不足、重开及继任。双客户端热控回归使用 `cargo +stable test --locked -p exa-client --test industry --jobs 2 industrial_thermal_controls_sync -- --exact`。
 
 ### 工业与写实化路线
+
+[换热试步](crates/process/src/process/thermal.rs)先[计算输送](crates/process/src/process/thermal/transport.rs)，再按设备索引[匹配流道并交换热量](crates/process/src/process/thermal/exchange.rs)，最后生成[读数](crates/process/src/process/thermal/readings.rs)。[后台结果](crates/server/src/voxel/industry/flow.rs)经[成员与守恒校验](crates/server/src/voxel/industry/flow/audit.rs)后才可使用权威预算。设备发布顺序、热量和存档互读见[工业回归](docs/r10/test-matrix.md#2026-12-26-工业事务与换热)。
 
 - **工业 1–4B** 已支持设备建拆、两点铺管、参数化罐体、泵阀输送、有限正丁烷/正戊烷物性和双流换热。服务端每 200 ms 检查活跃组，按组校验拓扑、库存和能量后提交，稳定组休眠。
 - **工业 5A–5D** 已支持二元稳态设计、塔体建造、接管检查及独立再沸、部分冷凝和单入口双出口液体分流。设计报告与接管检查不驱动运行。新单元默认停用，含塔管组仍暂停，整塔连续分离尚未实现。

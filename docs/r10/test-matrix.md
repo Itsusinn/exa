@@ -112,6 +112,14 @@ Linux [补给与短休](../../crates/native-desktop/README.md#出生补给野果
 
 在 `5963eac` 上复跑[单人继任](../../crates/native-desktop/README.md#第一代死亡与遗物取回)，编号 `1798286967566`。重开后第二代生命值为 100，原撬棍仅取回一次。用例在 Linux 上使用虚拟输入与 QUIC 回环，未操作桌面鼠标。
 
+### 2026-12-26 工业事务与换热
+
+- [建造和控制](../../crates/server/src/voxel/industry/tests/construction.rs)覆盖末尾编号、背包容量、操作冷却溢出、账目拒绝后的重试和单元请求重放。[后台提交](../../crates/server/src/voxel/industry/flow/tests.rs)核对重复、越组或缺失的设备编号、安装规格、燃料、控制、浮点累加顺序和读数时间。客户端还检查[同帧交错回执](../../crates/client/src/session.rs)，已失效的装配检查不能被旧报告覆盖。
+- 在 `81289ba` 上，给塔体设计追加一个 MessagePack 空值后，工业归档仍可恢复。[回归](../../crates/server/src/industry_data/tests/records.rs)保留有效的文件头和 rkyv 布局，现会拒绝多余值、第二份设计、截断和超长载荷。正常元组和具名对象仍可读取。用 `81289ba` 和 `ff70028` 的设备归档代码双向读写 16 类设备，16 份工业归档与 16 份网络记录逐字节一致。读数只出现在网络记录中。
+- 对照 `5963eac` 与 `ea9992b` 的换热求解，取纯水回路和密闭烃类与水换热两种布置，各取六组控制、六组泵与设备顺序。每组按 0.2、0.1、0.001、0.2、0.2、0、0.21 秒依次试步。176 步发生换热，184 步成功且无换热，144 步拒绝。泵功、完整设备快照或错误消息组成的 491,088 字节记录完全相同。[常规单测](../../crates/process/src/process/thermal/tests.rs)另查最后一次折半、单侧断流、逆流和独立换热器。
+- 在 `1fff64e` 上用 Linux 复跑[双端热控](../../crates/native-ui/README.md#双端热控冲突)编号 `1798288045305435838`，停服复核修订 4、目标 350 K、手动功率 25%，库存未变。[热流](../../crates/native-ui/README.md#双流换热和密闭罐)编号 `1798288060425088910`，两边各保留 6,000 升，计入泵功后能量差小于 0.000001 焦耳。两组均按准备、原生界面操作和[停服审计](../../crates/client/tests/industry/thermal_flow.rs)分阶段运行，审计前后文件清单与摘要一致。
+- 同一版本在三个独立存档中以虚拟输入连接单人服。[建拆与铺管](../../crates/native-client/src/host/industry/tests/online.rs)确认取消、超距失效与再次铺设。[泵与装配检查](../../crates/native-client/src/host/inspection/tests/online.rs)确认失焦前的操作失效，第二次检查收到四条换热线路。[蒸馏设计](../../crates/native-client/src/host/design/tests/online.rs)确认取消后重算完成，越界参数报告失败，退出后世界文件存在。未操作真实窗口或鼠标。
+
 ## R7 行为验收矩阵
 
 当前协议 37、世界 v29、工业 v8。下列记录对应实测时的版本，尚未验证的项目单列。
