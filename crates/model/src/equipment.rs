@@ -5,7 +5,9 @@ use vstd::prelude::*;
 #[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
+// The verification root also loads equipment.rs by path.
 #[cfg(not(verus_keep_ghost))]
+#[path = "equipment/validation.rs"]
 mod validation;
 
 pub const COLUMN_THERMO_REVISION: &str = "butane-pentane-pr78-cp298-r1";
