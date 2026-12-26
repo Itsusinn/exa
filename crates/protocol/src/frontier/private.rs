@@ -11,6 +11,7 @@ use crate::{
     vehicle::{VehicleCargo, VehicleResult},
     ItemRegistry, ITEM_STACK_LIMIT,
 };
+use exa_model::population::ResidentId;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -116,11 +117,11 @@ impl TrackingPage {
     // how many claims precede it. Both resident prefixes cover 24 home bits.
     // A visible panel is one extra fact about the omitted ranges.
     fn check_total(&self, panel: Option<(u32, bool)>) -> Result<(), Error> {
-        const FIRST: u32 = 0x8200_0000;
-        const LAST: u32 = 0x83ff_ffff;
         let after = self.after.unwrap_or_default();
-        let mut before = after.min(LAST).saturating_sub(FIRST - 1);
-        let mut beyond = self.next_after.map_or(0, |id| LAST - id);
+        let mut before = after
+            .min(ResidentId::LAST)
+            .saturating_sub(ResidentId::FIRST - 1);
+        let mut beyond = self.next_after.map_or(0, |id| ResidentId::LAST - id);
         let mut minimum = u32::from(self.next_after.is_some());
         if let Some((id, mine)) = panel {
             if id <= after {

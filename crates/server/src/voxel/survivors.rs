@@ -4,11 +4,11 @@ pub mod exchange;
 pub mod patrol;
 pub mod roster;
 
-use exa_model::community::Faction;
+use exa_model::{community::Faction, population::ResidentId};
 use exa_protocol::{
     column_at, container_block, furniture, valid_column, valid_position, valid_voxel,
     ContainerSnapshot, FurnitureKind, GameMode, AIR, BASALT, CHUNK_EDGE, PINE_WOOD, PLANK,
-    WORLD_HEIGHT, WORLD_LIMIT,
+    WORLD_HEIGHT,
 };
 pub use exa_simulation::targeting::resident::actor_bounds;
 use exa_simulation::{container_reachable, equipment::CollisionBox, grid::Grid, overlaps_grid};
@@ -29,26 +29,8 @@ pub struct Identity {
 
 impl Identity {
     pub fn for_home(seed: u64, home: [i32; 2], faction: Faction) -> Option<Self> {
-        if !valid_column(home) {
-            return None;
-        }
-        const HALF: i32 = WORLD_LIMIT / CHUNK_EDGE;
-        const { assert!(HALF == 2048) };
-        let [x, z] = home.map(|v| (v + HALF) as u32);
-        // Players use the low half; starters and R4 own 0x80 and 0x81.
-        let prefix = match faction {
-            Faction::ValleyAid => 0x8200_0000,
-            Faction::RoadCrew => 0x8300_0000,
-        };
-        let network_id = prefix | (x << 12) | z;
-        // UUIDv8, variant 10. Byte 8 separates us from generated equipment
-        // (0x80) and zombies (0x81). Preserve every seed and network bit.
-        let mut uuid = [0; 16];
-        let bytes = seed.to_be_bytes();
-        uuid[..6].copy_from_slice(&bytes[..6]);
-        uuid[6..10].copy_from_slice(&[0x80, b'S', 0x82, b'R']);
-        uuid[10..12].copy_from_slice(&bytes[6..]);
-        uuid[12..].copy_from_slice(&network_id.to_be_bytes());
+        let network_id = ResidentId::for_home(home, faction)?.get();
+        let uuid = super::population::resident_uuid(seed, network_id);
         Some(Self {
             home,
             faction,

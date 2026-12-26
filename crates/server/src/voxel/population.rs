@@ -1,9 +1,10 @@
 //! First exploration reserves the R4 zombie before optional survival residents.
 mod residents;
 
+use exa_model::population::zombie_id;
 use exa_protocol::{
-    container_block, valid_column, valid_position, valid_voxel, ContainerSnapshot, AIR, BASALT,
-    CHUNK_EDGE, PINE_WOOD, PLANK, STONE, WOOD, WORLD_LIMIT,
+    container_block, valid_position, valid_voxel, ContainerSnapshot, AIR, BASALT, CHUNK_EDGE,
+    PINE_WOOD, PLANK, STONE, WOOD,
 };
 use exa_simulation::{grid::Grid, overlaps_grid};
 
@@ -68,25 +69,30 @@ pub(super) struct ZombieCandidate {
     pub(super) network_id: u32,
 }
 
-// After valid_column, each biased axis needs exactly 12 bits. Reserve
-// 0x81xxxxxx, away from players and the three starters at 0x80000000..=0x80000002.
+#[cfg(test)]
 fn slot(column: [i32; 2]) -> u32 {
-    const HALF: i32 = WORLD_LIMIT / CHUNK_EDGE;
-    const { assert!(HALF == 2048) };
-    let [x, z] = column.map(|v| (v + HALF) as u32);
-    0x8100_0000 | (x << 12) | z
+    zombie_id(column).expect("valid test column")
+}
+
+// UUIDv8, variant 10. Byte 8 distinguishes generated tools (0x80),
+// zombies (0x81) and residents (0x82). All seed and network bits survive.
+fn actor_uuid(seed: u64, network_id: u32, tag: [u8; 3]) -> [u8; 16] {
+    let mut uuid = [0; 16];
+    let bytes = seed.to_be_bytes();
+    uuid[..6].copy_from_slice(&bytes[..6]);
+    uuid[6] = 0x80;
+    uuid[7..10].copy_from_slice(&tag);
+    uuid[10..12].copy_from_slice(&bytes[6..]);
+    uuid[12..].copy_from_slice(&network_id.to_be_bytes());
+    uuid
 }
 
 fn zombie_uuid(seed: u64, network_id: u32) -> [u8; 16] {
-    // UUIDv8, variant 10. Generated tools use byte 8 = 0x80, random
-    // starter/player UUIDs are v4. Retain all seed and column bits.
-    let mut id = [0; 16];
-    let bytes = seed.to_be_bytes();
-    id[..6].copy_from_slice(&bytes[..6]);
-    id[6..10].copy_from_slice(&[0x80, b'Z', 0x81, b'Z']);
-    id[10..12].copy_from_slice(&bytes[6..]);
-    id[12..].copy_from_slice(&network_id.to_be_bytes());
-    id
+    actor_uuid(seed, network_id, [b'Z', 0x81, b'Z'])
+}
+
+pub(super) fn resident_uuid(seed: u64, network_id: u32) -> [u8; 16] {
+    actor_uuid(seed, network_id, [b'S', 0x82, b'R'])
 }
 
 // SplitMix64 finalizer, independent of loot draws and runtime RNG.
@@ -108,14 +114,10 @@ pub(super) fn zombie_candidate(
     generated: &[ContainerSnapshot],
     spawn: [f32; 3],
 ) -> Option<ZombieCandidate> {
-    if generated.is_empty()
-        || generated.len() > MAX_ANCHORS
-        || !valid_column(column)
-        || !valid_position(spawn)
-    {
+    if generated.is_empty() || generated.len() > MAX_ANCHORS || !valid_position(spawn) {
         return None;
     }
-    let network_id = slot(column);
+    let network_id = zombie_id(column)?;
     let roll = draw(seed, network_id);
     if roll % 100 >= DENSITY_PERCENT || !staged.has_column(column) {
         return None;
@@ -267,6 +269,33 @@ mod tests {
             grid.set(a.position, CHEST);
         }
         (grid, anchors)
+    }
+
+    #[test]
+    fn generated_uuids_retain_the_saved_seed_tags_and_network_ids() {
+        use crate::voxel::survivors::Identity;
+        use exa_model::community::Faction;
+        let seed = 0x0123_4567_89ab_cdef;
+        let home = [-1, 0];
+        assert_eq!(
+            zombie_uuid(seed, slot(home)),
+            0x0123_4567_89ab_805a_815a_cdef_817f_f800u128.to_be_bytes()
+        );
+        for (faction, expected) in [
+            (
+                Faction::ValleyAid,
+                0x0123_4567_89ab_8053_8252_cdef_827f_f800u128,
+            ),
+            (
+                Faction::RoadCrew,
+                0x0123_4567_89ab_8053_8252_cdef_837f_f800u128,
+            ),
+        ] {
+            assert_eq!(
+                Identity::for_home(seed, home, faction).unwrap().uuid,
+                expected.to_be_bytes()
+            );
+        }
     }
 
     #[test]

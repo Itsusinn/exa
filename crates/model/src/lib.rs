@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod inventory;
 pub mod item;
 pub mod player;
+pub mod population;
 pub mod progression;
 pub mod recipe;
 pub mod relief;

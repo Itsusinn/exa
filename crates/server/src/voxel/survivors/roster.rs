@@ -9,6 +9,7 @@ use super::{
 use crate::entity_data::MAX_ENTITIES;
 use exa_model::{
     community::{Faction, Reputation, Stock},
+    population::ResidentId,
     relief::{self, Character, Relief, Standing},
 };
 use exa_protocol::{CharacterLife, WorldClock, CHUNK_EDGE, WORLD_LIMIT};
@@ -203,9 +204,9 @@ impl Roster {
         let mut ids = BTreeSet::new();
         for home in columns {
             for faction in Faction::ALL {
-                if let Some(key) = Identity::for_home(self.seed, home, faction) {
-                    if self.ids.contains_key(&key.network_id) {
-                        ids.insert(key.network_id);
+                if let Some(key) = ResidentId::for_home(home, faction) {
+                    if self.ids.contains_key(&key.get()) {
+                        ids.insert(key.get());
                     }
                 }
             }
@@ -226,9 +227,9 @@ impl Roster {
         for x in column(area.min[0])..=column(area.max[0]) {
             for faction in Faction::ALL {
                 let key = |z| {
-                    Identity::for_home(self.seed, [x, column(z)], faction)
+                    ResidentId::for_home([x, column(z)], faction)
                         .expect("clamped column")
-                        .network_id
+                        .get()
                 };
                 if self
                     .ids
@@ -266,8 +267,8 @@ impl Roster {
         if Faction::ALL
             .into_iter()
             .filter(|&f| f != facts.identity.faction)
-            .filter_map(|f| Identity::for_home(self.seed, facts.identity.home, f))
-            .filter_map(|key| self.patrol(key.network_id))
+            .filter_map(|f| ResidentId::for_home(facts.identity.home, f))
+            .filter_map(|key| self.patrol(key.get()))
             .any(|other| area.overlaps(&actor_bounds(other.facts().position)))
         {
             return Err(Error::Conflict);

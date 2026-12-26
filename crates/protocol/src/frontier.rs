@@ -9,6 +9,7 @@ use crate::{
     column_at, community::Resident, vehicle::VehicleSnapshot, Actor3d, NearColumns,
     MAX_LOADED_COLUMNS,
 };
+use exa_model::{community::Faction, population::ResidentId};
 use std::collections::BTreeMap;
 
 pub mod frame;
@@ -22,7 +23,7 @@ pub mod world;
 
 pub use exa_model::vehicle::MAX_VEHICLES;
 /// At most one resident per faction per home column.
-pub const MAX_RESIDENTS: usize = MAX_LOADED_COLUMNS * 2;
+pub const MAX_RESIDENTS: usize = MAX_LOADED_COLUMNS * Faction::ALL.len();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -140,7 +141,7 @@ impl PublicScene {
         for actor in actors {
             // Entity v2 can restore a zombie anywhere in the high half.
             // Only these two prefixes can collide with a resident row.
-            if matches!(actor.id >> 24, 0x82 | 0x83)
+            if ResidentId::from_raw(actor.id).is_some()
                 && (actor.kind != 1 || self.resident(actor.id).is_some())
             {
                 return Err(Error::ResidentAsActor);

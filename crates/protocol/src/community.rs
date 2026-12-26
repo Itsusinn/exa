@@ -1,11 +1,12 @@
 //! Single rows for nearby residents and recipient-only interaction.
 //! Resident and Notice are public world data. Validate outgoing rows too. Neither a
 //! decoded message nor a successful local preview grants access or commits facts.
-//! All u64 values exposed to the UI must fit a Godot int (never use a float).
+//! Exposed u64 values stay within the signed 64-bit wire range.
 
-use crate::{column_at, valid_position, PlayerInput, CHUNK_EDGE, WORLD_LIMIT};
+use crate::{column_at, valid_position, PlayerInput};
 use exa_model::{
     community::{Faction, Offer, Reputation, Stock, StockFields},
+    population::ResidentId,
     relief::{self, Character, Relief, Standing},
 };
 use serde::{Deserialize, Serialize};
@@ -60,23 +61,15 @@ pub use notice::{Notice, NoticeState};
 mod tests;
 
 fn resident_faction(id: u32) -> Result<Faction, Error> {
-    match id >> 24 {
-        0x82 => Ok(Faction::ValleyAid),
-        0x83 => Ok(Faction::RoadCrew),
-        _ => Err(Error::Resident),
-    }
+    Ok(ResidentId::from_raw(id).ok_or(Error::Resident)?.faction())
 }
 
 fn check_location(id: u32, faction: u8, position: [f32; 3]) -> Result<(), Error> {
-    if resident_faction(id)? as u8 != faction {
+    let id = ResidentId::from_raw(id).ok_or(Error::Resident)?;
+    if id.faction() as u8 != faction {
         return Err(Error::Resident);
     }
-    // B3a packs the immutable home column into the lower 24 bits.
-    // B3b patrols never leave that column.
-    const HALF: i32 = WORLD_LIMIT / CHUNK_EDGE;
-    const { assert!(HALF == 2048) };
-    let home = [id >> 12, id].map(|v| (v & 0xfff) as i32 - HALF);
-    if !valid_position(position) || column_at(position) != home {
+    if !valid_position(position) || column_at(position) != id.home() {
         return Err(Error::Pose);
     }
     Ok(())
