@@ -2,23 +2,25 @@
 use super::{MAX_COARSE_VERTICES, MAX_FINE_VERTICES};
 use crate::mesh::{TerrainMesh, NORMALS};
 use exa_protocol::{DistantTileKey, AIR, WATER, WORLD_HEIGHT};
+use std::borrow::Cow;
 
-struct Cells {
+struct Cells<'a> {
     dimensions: [usize; 3],
     step: [usize; 3],
-    blocks: Vec<u8>,
+    blocks: Cow<'a, [u8]>,
 }
 
-impl Cells {
-    fn from_tile(tile: DistantTileKey, source: &[u8], factor: usize) -> Self {
+impl<'a> Cells<'a> {
+    fn from_tile(tile: DistantTileKey, source: &'a [u8], factor: usize) -> Self {
         let edge = 16 / factor;
         let y_stride = usize::from(tile.y_stride());
         let height = WORLD_HEIGHT as usize / y_stride;
         let horizontal = usize::from(tile.stride) * factor;
-        let mut blocks = vec![AIR; edge * edge * height];
-        if factor == 1 {
-            blocks.copy_from_slice(source);
+        let blocks = if factor == 1 {
+            assert_eq!(source.len(), edge * edge * height);
+            Cow::Borrowed(source)
         } else {
+            let mut blocks = vec![AIR; edge * edge * height];
             for y in 0..height {
                 for z in 0..edge {
                     for x in 0..edge {
@@ -46,7 +48,8 @@ impl Cells {
                     }
                 }
             }
-        }
+            Cow::Owned(blocks)
+        };
         Self {
             dimensions: [edge, height, edge],
             step: [horizontal, y_stride, horizontal],
@@ -101,7 +104,12 @@ enum Build {
     Cancelled,
 }
 
-fn mesh(origin: [i32; 2], cells: &Cells, budget: usize, cancelled: &impl Fn() -> bool) -> Build {
+fn mesh(
+    origin: [i32; 2],
+    cells: &Cells<'_>,
+    budget: usize,
+    cancelled: &impl Fn() -> bool,
+) -> Build {
     let mut result = TerrainMesh::default();
     let dimensions = cells.dimensions;
     let base = [origin[0], 0, origin[1]];
@@ -222,6 +230,24 @@ mod tests {
                 && (3.0 * tile.y_stride() as f32..=4.0 * tile.y_stride() as f32)
                     .contains(&v.position[1])));
         }
+    }
+
+    #[test]
+    fn native_cells_borrow_the_payload_and_reduction_leaves_it_unchanged() {
+        let tile = DistantTileKey {
+            origin: [-16, 0],
+            stride: 1,
+        };
+        let mut source = vec![AIR; distant_tile_block_count(tile).unwrap()];
+        source[1] = STONE;
+        source[16] = WATER;
+        let native = Cells::from_tile(tile, &source, 1);
+        assert!(std::ptr::eq(native.blocks.as_ref(), source.as_slice()));
+        let reduced = Cells::from_tile(tile, &source, 2);
+        assert_eq!(reduced.get([0, 0, 0]), STONE);
+        assert_eq!(native.get([0, 0, 0]), AIR);
+        assert_eq!(native.get([1, 0, 0]), STONE);
+        assert_eq!(native.get([0, 0, 1]), WATER);
     }
 
     #[test]
