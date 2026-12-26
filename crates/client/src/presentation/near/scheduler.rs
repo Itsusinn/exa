@@ -1,7 +1,7 @@
 //! One CPU worker per host. No engine calls or resource handles on this thread.
 //! Each submission has a private reply channel. Dropping the slot revokes the
 //! only route to publication, even if a replacement uses identical coordinates.
-use super::{terrain_surfaces, Anchors, Origin, SolidFaces};
+use super::{Anchors, Origin, SolidFaces, SurfaceInput};
 use crate::{mesh::Mesh, presentation, session::Model};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -16,8 +16,7 @@ use std::{
 const LIMIT: usize = 2;
 
 struct Job<S> {
-    origin: Origin,
-    snapshot: Box<Model>,
+    input: SurfaceInput,
     anchors_only: bool,
     queued: Instant,
     live: Weak<AtomicBool>,
@@ -47,20 +46,15 @@ pub struct Output<S = SolidFaces> {
 
 fn build<S: From<SolidFaces> + Default>(job: &Job<S>) -> Output<S> {
     let start = Instant::now();
-    let air = presentation::AirSection::from_snapshot(&job.snapshot, job.origin);
-    let (solid, water, anchors) = if air.is_some() {
-        Default::default()
+    let (faces, water, anchors, air) = job.input.build(job.anchors_only);
+    let solid = if air.is_some() || job.anchors_only {
+        S::default()
     } else {
-        let (faces, water, anchors) = terrain_surfaces(&job.snapshot, job.origin);
-        if job.anchors_only {
-            (S::default(), Mesh::default(), anchors)
-        } else {
-            (S::from(faces), water, anchors)
-        }
+        S::from(faces)
     };
     let finished = Instant::now();
     Output {
-        origin: job.origin,
+        origin: job.input.terrain.origin,
         anchors_only: job.anchors_only,
         solid,
         water,
@@ -244,9 +238,8 @@ impl<S: From<SolidFaces> + Default + Send + 'static> Near<S> {
             let (reply, rx) = mpsc::sync_channel(1);
             let live = Arc::new(AtomicBool::new(false));
             let job = Job {
-                origin,
+                input: SurfaceInput::capture(model, origin),
                 anchors_only,
-                snapshot: presentation::terrain_snapshot(model, origin),
                 queued: Instant::now(),
                 live: Arc::downgrade(&live),
                 work_us: self.work_us.clone(),

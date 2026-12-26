@@ -1,8 +1,9 @@
-use crate::session::Model;
+use super::Neighborhood;
 use exa_protocol::{
     AIR, BASALT, BIRCH_LEAVES, CLAY, DIRT, GRASS, GRAVEL, LEAVES, MOSS_STONE, PINE_LEAVES, SAND,
     SANDSTONE, SNOW, STONE,
 };
+use exa_simulation::equipment::Footprint;
 use std::collections::BinaryHeap;
 
 #[derive(Clone, Copy)]
@@ -58,7 +59,50 @@ fn leaf(block: u8) -> Option<Kind> {
     }
 }
 
-fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32, wet: bool) -> Option<Kind> {
+// One 18-bit X row per Y/Z pair. Rasterize the few local build volumes once
+// on the mesh worker, including equipment anchored in adjacent columns.
+pub(super) struct Habitat<'a> {
+    terrain: &'a Neighborhood,
+    rows: Vec<u32>,
+}
+
+impl<'a> Habitat<'a> {
+    pub fn new(terrain: &'a Neighborhood, devices: &[Footprint]) -> Self {
+        let mut rows = Vec::new();
+        if !devices.is_empty() {
+            rows.resize(18 * 18, 0);
+            for device in devices {
+                for cell in device.cells() {
+                    let [x, y, z] = Self::local(terrain, cell);
+                    if x < 18 && y < 18 && z < 18 {
+                        rows[z + 18 * y] |= 1 << x;
+                    }
+                }
+            }
+        }
+        Self { terrain, rows }
+    }
+
+    fn local(terrain: &Neighborhood, cell: Point) -> [usize; 3] {
+        std::array::from_fn(|i| (cell[i] - terrain.origin[i] + 1) as usize)
+    }
+
+    fn occupied(&self, cell: Point) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        let [x, y, z] = Self::local(self.terrain, cell);
+        self.rows[z + 18 * y] & (1 << x) != 0
+    }
+}
+
+fn ground(
+    terrain: &Neighborhood,
+    [x, y, z]: Point,
+    block: u8,
+    roll: u32,
+    wet: bool,
+) -> Option<Kind> {
     // Offset overlapping patch scales across section boundaries. Only compute
     // the noise on the surfaces that need it.
     let patch = || {
@@ -70,7 +114,7 @@ fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32, wet: bool) -> O
             // Stop at the first obstruction. Never infer canopy through a roof or missing section.
             if roll < 54 {
                 for dy in 2..=9 {
-                    let above = model.terrain.get([x, y + dy, z]);
+                    let above = terrain.canopy_block([x, y + dy, z]);
                     if above != AIR {
                         if leaf(above).is_some() {
                             return Some(Litter);
@@ -107,7 +151,7 @@ fn ground(model: &Model, [x, y, z]: Point, block: u8, roll: u32, wet: bool) -> O
 impl Anchors {
     pub(super) fn consider_faces(
         &mut self,
-        model: &Model,
+        habitat: &Habitat<'_>,
         cell: Point,
         block: u8,
         neighbors: [u8; 6],
@@ -125,7 +169,7 @@ impl Anchors {
         for (face, neighbor) in neighbors.into_iter().enumerate() {
             if candidates & (1 << face) != 0 && neighbor == AIR {
                 self.consider(
-                    model,
+                    habitat,
                     cell,
                     crate::mesh::NORMALS[face].map(|n| n as i32),
                     block,
@@ -135,7 +179,14 @@ impl Anchors {
         }
     }
 
-    fn consider(&mut self, model: &Model, cell: Point, normal: Point, block: u8, wet: bool) {
+    fn consider(
+        &mut self,
+        habitat: &Habitat<'_>,
+        cell: Point,
+        normal: Point,
+        block: u8,
+        wet: bool,
+    ) {
         let centre = std::array::from_fn(|i| cell[i] * 2 + 1 + normal[i]);
         let sample = hash(centre);
         let roll = sample % 100;
@@ -149,13 +200,12 @@ impl Anchors {
             if normal != [0, 1, 0] || roll >= 78 {
                 return;
             }
-            let Some(kind) = ground(model, cell, block, roll, wet) else {
+            let Some(kind) = ground(habitat.terrain, cell, block, roll, wet) else {
                 return;
             };
             kind
         };
-        let grid = &model.terrain;
-        if !grid.equipment.is_empty() && grid.equipment.at_cell(adjacent).next().is_some() {
+        if habitat.occupied(adjacent) {
             return;
         }
         self.insert(kind, centre, sample);
@@ -210,6 +260,7 @@ impl Anchors {
 mod tests {
     use super::super::terrain_surfaces;
     use super::*;
+    use crate::session::Model;
     use exa_protocol::WATER;
 
     const ORIGIN: Point = [-16, 0, -16];

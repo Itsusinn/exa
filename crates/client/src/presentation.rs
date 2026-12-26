@@ -1,3 +1,4 @@
+use self::neighborhood::Neighborhood;
 use crate::mesh::{Mesh, Vertex};
 pub use exa_client_core::frontier::preview::Target as FrontierTarget;
 use exa_client_core::voxel::Client3d;
@@ -121,6 +122,7 @@ impl<'a> EquipmentView<'a> {
 }
 
 pub mod near;
+mod neighborhood;
 pub mod weather;
 pub mod wiring;
 
@@ -131,10 +133,21 @@ pub struct AirSection(std::sync::Weak<exa_simulation::grid::Section>);
 
 impl AirSection {
     pub fn from_snapshot(model: &Client3d, origin: [i32; 3]) -> Option<Self> {
-        let section = model.terrain.blocks.get(&origin)?;
-        let mut bytes = Vec::with_capacity(4096);
-        section.append_to(&mut bytes);
-        (bytes == [AIR; 4096]).then(|| Self(std::sync::Arc::downgrade(section)))
+        Self::inspect(
+            model.terrain.blocks.get(&origin)?,
+            &mut Vec::with_capacity(4096),
+        )
+    }
+
+    fn inspect(
+        section: &std::sync::Arc<exa_simulation::grid::Section>,
+        bytes: &mut Vec<u8>,
+    ) -> Option<Self> {
+        section.append_to(bytes);
+        bytes
+            .iter()
+            .all(|&b| b == AIR)
+            .then(|| Self(std::sync::Arc::downgrade(section)))
     }
 
     pub fn unchanged(&self, model: &Client3d, origin: [i32; 3]) -> bool {
@@ -149,32 +162,21 @@ impl AirSection {
 /// Immutable 3x3x3 neighborhood used by culling, AO and canopy queries.
 /// Keep fine previews independent of collision data and copy only devices
 /// whose footprint intersects the nine columns.
-pub fn terrain_snapshot(model: &Client3d, [x, y, z]: [i32; 3]) -> Box<Client3d> {
+pub fn terrain_snapshot(model: &Client3d, origin: [i32; 3]) -> Box<Client3d> {
     let mut snapshot = Box::<Client3d>::default();
-    let mut columns = Vec::with_capacity(9);
-    for dx in [-16, 0, 16] {
-        for dz in [-16, 0, 16] {
-            let key = DistantTileKey {
-                origin: [x + dx, z + dz],
-                stride: 1,
-            };
-            columns.push(key.origin.map(|c| c.div_euclid(16)));
-            if model.distant.desired.contains(&key) {
-                if let Some(tile) = model.distant.tiles.get(&key) {
-                    snapshot.distant.desired.insert(key);
-                    snapshot.distant.tiles.insert(key, tile.clone());
-                }
-            }
-            for dy in [-16, 0, 16] {
-                let p = [x + dx, y + dy, z + dz];
-                if let Some(section) = model.terrain.blocks.get(&p) {
-                    snapshot.terrain.blocks.insert(p, section.clone());
-                }
+    for key in neighborhood::keys(origin).into_iter().flatten() {
+        if let Some(tile) = neighborhood::fine_tile(model, key) {
+            snapshot.distant.desired.insert(key);
+            snapshot.distant.tiles.insert(key, tile.clone());
+        }
+        for p in neighborhood::positions(key.origin, origin[1]) {
+            if let Some(section) = model.terrain.blocks.get(&p) {
+                snapshot.terrain.blocks.insert(p, section.clone());
             }
         }
     }
     if !model.terrain.equipment.is_empty() {
-        for device in model.terrain.equipment.in_columns(columns) {
+        for device in neighborhood::devices(model, origin) {
             snapshot.terrain.equipment.insert(device.id, device.clone());
         }
     }
@@ -289,99 +291,34 @@ impl TerrainFace {
     }
 }
 
-// A sealed section needs no AO halo. Only the six touching planes matter:
-// at y=0 the missing lower plane never exposes a face.
-fn sealed(model: &Client3d, [x, y, z]: [i32; 3]) -> bool {
-    for (pos, offset, row, col) in [
-        ([x - 16, y, z], 15, 256, 16),
-        ([x + 16, y, z], 0, 256, 16),
-        ([x, y - 16, z], 3840, 16, 1),
-        ([x, y + 16, z], 0, 16, 1),
-        ([x, y, z - 16], 240, 256, 1),
-        ([x, y, z + 16], 0, 256, 1),
-    ] {
-        if pos[1] < 0 {
-            continue;
-        }
-        let Some(section) = model.terrain.blocks.get(&pos) else {
-            return false;
-        };
-        for r in 0..16 {
-            for c in 0..16 {
-                if !occupied(section[offset + r * row + c * col]) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
 pub fn visit_terrain_faces(
     model: &Client3d,
     origin: [i32; 3],
-    mut emit: impl FnMut(TerrainFace),
-    mut visible: impl FnMut([i32; 3], u8, [u8; 6], u8),
+    emit: impl FnMut(TerrainFace),
+    visible: impl FnMut([i32; 3], u8, [u8; 6], u8),
 ) {
-    let Some(center) = model.terrain.blocks.get(&origin) else {
-        return;
-    };
+    if model.terrain.blocks.contains_key(&origin) {
+        visit_faces(&Neighborhood::capture(model, origin), Some(emit), visible);
+    }
+}
+
+fn visit_faces(
+    terrain: &Neighborhood,
+    mut emit: Option<impl FnMut(TerrainFace)>,
+    mut visible: impl FnMut([i32; 3], u8, [u8; 6], u8),
+) -> Option<AirSection> {
+    let origin = terrain.origin;
+    let center = terrain.center()?;
     let mut bytes = Vec::with_capacity(4096);
-    center.append_to(&mut bytes);
-    if bytes.iter().all(|&b| b == AIR) {
-        return;
+    if let Some(air) = AirSection::inspect(center, &mut bytes) {
+        return Some(air);
     }
     let opaque = bytes.iter().copied().all(occupied);
-    if opaque && sealed(model, origin) {
-        return;
+    if opaque && terrain.sealed() {
+        return None;
     }
     let mut halo = [255; 18 * 18 * 18];
-    // Copy contiguous center rows and just the touching slice of each neighbor.
-    // Resolve each optional fine tile once instead of querying it per cell.
-    let spans = [(-16, 0usize..1, 15usize), (0, 1..17, 0), (16, 17..18, 0)];
-    for (dy, ys, sy) in spans.clone() {
-        let y = origin[1] + dy;
-        if !(0..WORLD_HEIGHT).contains(&y) {
-            continue;
-        }
-        for (dz, zs, sz) in spans.clone() {
-            for (dx, xs, sx) in spans.clone() {
-                let pos = [origin[0] + dx, y, origin[2] + dz];
-                let near = model.terrain.blocks.get(&pos);
-                let key = DistantTileKey {
-                    origin: [pos[0], pos[2]],
-                    stride: 1,
-                };
-                let far = if near.is_none() && model.distant.desired.contains(&key) {
-                    model.distant.tiles.get(&key)
-                } else {
-                    None
-                };
-                if near.is_none() && far.is_none() {
-                    continue;
-                }
-                for (iy, hy) in ys.clone().enumerate() {
-                    for (iz, hz) in zs.clone().enumerate() {
-                        let dst = xs.start + 18 * (hz + 18 * hy);
-                        let src = sx + 16 * (sz + iz + 16 * (sy + iy));
-                        if pos == origin {
-                            halo[dst..dst + 16].copy_from_slice(&bytes[src..src + 16]);
-                        } else if let Some(section) = near {
-                            for i in 0..xs.len() {
-                                halo[dst + i] = section[src + i];
-                            }
-                        } else if let Some(tile) = far {
-                            for i in 0..xs.len() {
-                                if occupied(tile.blocks[256 * y as usize + src + i]) {
-                                    halo[dst + i] = FAR_SOLID;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    terrain.fill_halo(&bytes, &mut halo);
     // Even a uniformly solid section can expose a boundary against missing,
     // water or empty neighbors. Only its strict interior is unconditionally hidden.
     for ly in 0..16 {
@@ -391,7 +328,7 @@ pub fn visit_terrain_faces(
             for lx in (0..16).step_by(if boundary_only { 15 } else { 1 }) {
                 let i = row + lx;
                 let block = halo[i];
-                if matches!(block, AIR | 255) {
+                if matches!(block, AIR | 255) || (emit.is_none() && block == WATER) {
                     continue;
                 }
                 let neighbors = [
@@ -414,6 +351,7 @@ pub fn visit_terrain_faces(
                         || block_parts(b).is_some()
                 };
                 if let Some(parts) = block_parts(block) {
+                    let Some(emit) = &mut emit else { continue };
                     for part in parts {
                         let mut mask = 0;
                         for (side, neighbor) in neighbors.into_iter().enumerate() {
@@ -454,6 +392,7 @@ pub fn visit_terrain_faces(
                         continue;
                     }
                     mask |= 1 << face;
+                    let Some(emit) = &mut emit else { continue };
                     let [bottom, right] = UV_STEPS[face];
                     let edges = [bottom, right, -bottom, -right];
                     let base = i as i32 + STEPS[face];
@@ -492,6 +431,7 @@ pub fn visit_terrain_faces(
             }
         }
     }
+    None
 }
 
 fn furniture_finish(material: FurnitureMaterial) -> ([f32; 3], u32) {
@@ -673,18 +613,18 @@ mod tests {
         for (section, _) in adjacent {
             assert!(m.terrain.apply_chunk(section, &[DIRT; 4096]));
         }
-        assert!(sealed(&m, origin));
+        assert!(Neighborhood::capture(&m, origin).sealed());
         for (section, cell) in adjacent {
             for block in [AIR, WATER] {
                 m.terrain.set(cell, block);
-                assert!(!sealed(&m, origin));
+                assert!(!Neighborhood::capture(&m, origin).sealed());
                 assert_eq!(terrain_chunk(&m, origin).vertices.len(), 6);
             }
             m.terrain.blocks.remove(&section);
-            assert!(!sealed(&m, origin));
+            assert!(!Neighborhood::capture(&m, origin).sealed());
             assert_eq!(terrain_chunk(&m, origin).vertices.len(), 256 * 6);
             assert!(m.terrain.apply_chunk(section, &[DIRT; 4096]));
-            assert!(sealed(&m, origin));
+            assert!(Neighborhood::capture(&m, origin).sealed());
         }
     }
 
