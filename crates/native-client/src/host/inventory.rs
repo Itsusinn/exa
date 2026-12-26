@@ -94,6 +94,12 @@ pub struct Action {
     operation: Operation,
 }
 
+impl Action {
+    pub(crate) fn world_request(&self) -> bool {
+        matches!(self.operation, Operation::Needs(_) | Operation::Open(..))
+    }
+}
+
 /// The industrial panel retains the device and revision from the hit.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shortcut {
@@ -282,7 +288,7 @@ impl Host {
                 if !items.current(&request) {
                     return Err(Stale);
                 }
-                if !self.session.needs(request) {
+                if !self.try_action(|s| s.needs(request))? {
                     return Err(Unavailable);
                 }
             }
@@ -292,7 +298,7 @@ impl Host {
                 {
                     return Err(Stale);
                 }
-                self.session.container(ContainerCommand::Open { position });
+                self.try_action(|s| s.container(ContainerCommand::Open { position }))?;
                 self.inventory.access = Some(Access {
                     chest: Chest::Waiting(position),
                     since: Instant::now(),

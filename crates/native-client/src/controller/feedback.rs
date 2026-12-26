@@ -2,7 +2,7 @@
 //! An edit has no receipt. Discard ambiguous evidence instead of chasing the current aim.
 use super::{Flow, Frame, Scope};
 use exa_client::session::Model;
-use exa_protocol::{CharacterLife, AIR, HOTBAR_SLOTS};
+use exa_protocol::{placed_block, CharacterLife, PlayerInventory, AIR, HOTBAR_SLOTS};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -17,6 +17,14 @@ pub enum Contact {
     Mine { cell: Cell, item: String },
     Place { cell: Cell, item: String },
     Pickup { position: [f32; 3] },
+}
+
+/// Independent of the renderer's one-shot contact. Inventory deltas are observations, not edit receipts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActionNotice {
+    Waiting(&'static str),
+    Problem(&'static str),
+    Inventory(String),
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -87,15 +95,21 @@ struct Drop {
 }
 
 pub(super) enum Intent {
-    Edit { target: Option<Cell>, place: bool },
+    Edit {
+        target: Cell,
+        face: Cell,
+        place: bool,
+        yaw: f32,
+    },
     Pickup,
 }
 
 enum Target {
     Edit {
         cells: Vec<Cell>,
+        expected: (Cell, u8),
         item: String,
-        before: i64,
+        before: PlayerInventory,
         place: bool,
     },
     Pickup(Vec<Drop>),
@@ -130,16 +144,21 @@ impl Target {
                 }
                 (!drops.is_empty()).then_some(Self::Pickup(drops))
             }
-            Intent::Edit { target, place } => {
-                let target = target?;
+            Intent::Edit {
+                target,
+                face,
+                place,
+                yaw,
+            } => {
                 let registry = m.item_registry.as_ref()?;
-                let (cells, item) = if place {
+                let (cells, item, expected) = if place {
                     let slot = usize::from(m.inventory.selected);
                     if slot >= HOTBAR_SLOTS {
                         return None;
                     }
                     let row = m.inventory.slots.get(slot)?.as_ref()?;
-                    registry.item_block(&row.item_id)?;
+                    let block = placed_block(registry.item_block(&row.item_id)?, yaw);
+                    let cell = std::array::from_fn(|i| target[i] + face[i]);
                     let mut cells = Vec::with_capacity(6);
                     for axis in 0..3 {
                         for sign in [-1, 1] {
@@ -150,18 +169,19 @@ impl Target {
                             }
                         }
                     }
-                    if row.quantity == 0 || cells.is_empty() {
+                    if row.quantity == 0 || !cells.contains(&cell) {
                         return None;
                     }
-                    (cells, row.item_id.as_str())
+                    (cells, row.item_id.as_str(), (cell, block))
                 } else {
                     let block = m.terrain.get(target);
-                    (vec![target], registry.block_item_id(block)?)
+                    (vec![target], registry.block_item_id(block)?, (target, AIR))
                 };
                 Some(Self::Edit {
                     cells,
+                    expected,
                     item: item.into(),
-                    before: count(m, item),
+                    before: m.inventory.clone(),
                     place,
                 })
             }
@@ -172,6 +192,7 @@ impl Target {
         match self {
             Self::Edit {
                 cells,
+                expected,
                 item,
                 before,
                 place,
@@ -194,12 +215,15 @@ impl Target {
                 if !received {
                     return Decision::Wait;
                 }
-                if count(m, item) - before != if *place { -1 } else { 1 } {
+                if !single_change(before, &m.inventory, item, *place) {
                     return Decision::Reject;
                 }
                 let Some(cell) = hit else {
                     return Decision::Wait;
                 };
+                if (cell, m.terrain.get(cell)) != *expected {
+                    return Decision::Reject;
+                }
                 Decision::Emit(if *place {
                     Contact::Place {
                         cell,
@@ -232,6 +256,37 @@ impl Target {
     }
 }
 
+// One edit changes exactly one stack. Placement must consume the clicked slot.
+fn single_change(
+    before: &PlayerInventory,
+    after: &PlayerInventory,
+    item: &str,
+    place: bool,
+) -> bool {
+    let mut changed = before
+        .slots
+        .iter()
+        .zip(&after.slots)
+        .enumerate()
+        .filter(|(_, (a, b))| a != b);
+    let Some((index, (a, b))) = changed.next() else {
+        return false;
+    };
+    if changed.next().is_some() || (place && index != usize::from(before.selected)) {
+        return false;
+    }
+    let (more, less) = if place { (a, b) } else { (b, a) };
+    let Some(row) = more else { return false };
+    row.item_id == item
+        && row.instance.is_none()
+        && match less {
+            None => row.quantity == 1,
+            Some(other) => {
+                other.stacks_with(row) && other.quantity.checked_add(1) == Some(row.quantity)
+            }
+        }
+}
+
 enum Decision {
     Wait,
     Reject,
@@ -240,12 +295,14 @@ enum Decision {
 
 struct Observation {
     target: Target,
-    status: String,
     revision: u64,
 }
 
 struct Window {
     until: Instant,
+    status: String,
+    previous_error: String,
+    unresolved: Option<&'static str>,
     // None extends the ambiguity window after overlapping commands.
     observation: Option<Observation>,
 }
@@ -255,29 +312,49 @@ pub(super) struct Observer {
     previous: Option<(Owner, [f32; 3], i32)>,
     window: Option<Window>,
     pub output: Feedback,
+    pub notice: Option<(Instant, ActionNotice)>,
 }
 
 impl Observer {
+    pub fn report(&mut self, notice: ActionNotice, now: Instant) {
+        self.notice = Some((now, notice));
+        if let Some(window) = &mut self.window {
+            window.observation = None;
+            window.unresolved = None;
+        }
+    }
+
     pub fn observe(&mut self, f: &Frame<'_>, intent: Intent, now: Instant) {
         let Some(owner) = Owner::read(f) else { return };
         let m = f.world;
         let overlap = self.window.as_ref().is_some_and(|w| now < w.until);
+        let (waiting, unresolved) = match intent {
+            Intent::Pickup => (
+                "拾取已提交，等待同步…",
+                "拾取未确认 · 靠近物品，检查背包空位",
+            ),
+            Intent::Edit { place: true, .. } => {
+                ("放置已提交，等待同步…", "放置未确认 · 核对目标和快捷栏")
+            }
+            Intent::Edit { place: false, .. } => {
+                ("采集已提交，等待同步…", "采集未确认 · 核对目标和背包")
+            }
+        };
         let observation = if overlap {
             None
         } else {
-            let Some(target) = Target::read(m, intent) else {
-                self.window = None;
-                return;
-            };
-            Some(Observation {
+            Target::read(m, intent).map(|target| Observation {
                 target,
-                status: f.status.into(),
                 revision: m.inventory.revision,
             })
         };
+        self.notice = Some((now, ActionNotice::Waiting(waiting)));
         self.previous = Some((owner, m.body.position, m.hp));
         self.window = Some(Window {
             until: now + TIMEOUT,
+            status: f.status.into(),
+            previous_error: m.container_error.clone(),
+            unresolved: Some(unresolved),
             observation,
         });
     }
@@ -293,26 +370,57 @@ impl Observer {
         let Some((id, pos, hp)) = last else { return };
         if id != owner || distance2(pos, m.body.position) > 4. {
             self.window = None;
+            self.notice = None;
             return;
         }
         self.output.hurt = m.hp < hp;
-        let Some(w) = self.window.take().filter(|w| now < w.until) else {
+        let Some(mut w) = self.window.take() else {
             return;
         };
+        if f.status != w.status
+            || (!m.container_error.is_empty() && m.container_error != w.previous_error)
+        {
+            // The HUD shows new server errors separately. A stale error may precede a valid edit.
+            self.notice = None;
+            return;
+        }
+        let Some(unresolved) = w.unresolved else {
+            if now < w.until {
+                self.window = Some(w);
+            }
+            return;
+        };
+        if now >= w.until {
+            self.notice = Some((now, ActionNotice::Problem(unresolved)));
+            return;
+        }
+        if m.container_error.is_empty() {
+            w.previous_error.clear();
+        }
         let Some(obs) = &w.observation else {
             self.window = Some(w);
             return;
         };
-        if f.status != obs.status || !m.container_error.is_empty() {
-            return;
-        }
-        let Some(diff @ 0..=1) = m.inventory.revision.checked_sub(obs.revision) else {
-            return;
+        let decision = match m.inventory.revision.checked_sub(obs.revision) {
+            Some(diff @ 0..=1) => obs.target.check(m, diff == 1),
+            _ => Decision::Reject,
         };
-        match obs.target.check(m, diff == 1) {
-            Decision::Emit(hit) => self.output.contact = Some(hit),
+        match decision {
+            Decision::Emit(hit) if m.container_error.is_empty() => {
+                let text = match &hit {
+                    Contact::Mine { item, .. } => {
+                        format!("采集 · 背包 {} +1", crate::item_name(m, item))
+                    }
+                    Contact::Place { item, .. } => {
+                        format!("放置 · 背包 {} −1", crate::item_name(m, item))
+                    }
+                    Contact::Pickup { .. } => "已拾取 · 物品已入包".into(),
+                };
+                self.notice = Some((now, ActionNotice::Inventory(text)));
+                self.output.contact = Some(hit);
+            }
             Decision::Wait => self.window = Some(w),
-            Decision::Reject => (),
+            _ => self.notice = Some((now, ActionNotice::Problem(unresolved))),
         }
     }
 }

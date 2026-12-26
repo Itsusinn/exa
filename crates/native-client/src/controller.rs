@@ -6,11 +6,12 @@ use crate::{
     inventory::{Chest, Inventory, Shortcut},
     terrain, utility, Command, CommandError, Destination, Flow, Frame, Host, Scope,
 };
-use exa_client::session::FrontierEvents;
+use exa_client::{presentation::InteractionObstacles, session::FrontierEvents};
 use exa_protocol::PlayerInput;
+use std::time::Instant;
 
 mod feedback;
-pub use feedback::{Contact, Feedback};
+pub use feedback::{ActionNotice, Contact, Feedback};
 mod startup;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -263,6 +264,13 @@ impl Controller {
         std::mem::take(&mut self.observer.output)
     }
 
+    /// Stable across repeated UI passes and independent of the renderer consuming particles.
+    pub fn action_notice(&self) -> Option<(Instant, &ActionNotice)> {
+        let (at, notice) = self.observer.notice.as_ref()?;
+        (self.capture() == Capture::Captured && self.context.focused && !self.frame().demo)
+            .then_some((*at, notice))
+    }
+
     pub fn capture_result(&mut self, ticket: u64, success: bool) -> Effects<'static> {
         let out = self.input.capture_result(ticket, success);
         self.consume(out)
@@ -308,7 +316,7 @@ impl Controller {
             && (!matches!(command, Command::EditBlock { .. } | Command::SelectSlot(_))
                 || self.capture() == Capture::Captured)
         {
-            self.host.dispatch(scope, command)
+            self.submit(scope, command)
         } else {
             Err(CommandError::Unavailable)
         };
@@ -316,6 +324,64 @@ impl Controller {
             dispatch: Some(result),
             ..self.sync()
         }
+    }
+
+    fn submit(&mut self, scope: Scope, command: Command) -> Result<(), CommandError> {
+        if scope != self.host.frame().scope || self.capture() != Capture::Captured {
+            return self.host.dispatch(scope, command);
+        }
+        let edit = match &command {
+            Command::EditBlock { yaw, pitch, place } => Some((*yaw, *pitch, *place)),
+            Command::Inventory(action) if action.world_request() => None,
+            _ => return self.host.dispatch(scope, command),
+        };
+        let result = self.host.dispatch(scope, command);
+        let now = Instant::now();
+        let frame = self.host.frame();
+        if let Err(error) = &result {
+            let message = match error {
+                CommandError::NotSent(e) if e.starts_with("未瞄准") => {
+                    "未发送 · 靠近并瞄准方块表面"
+                }
+                CommandError::NotSent(e) if e.starts_with("请按 J") => {
+                    "未发送 · 按 J 准备塔体设计"
+                }
+                CommandError::Unavailable if edit.is_some() => "未发送 · 等快捷栏同步后再试",
+                CommandError::Stale => "未发送 · 目标或物品已变化，请重选",
+                _ => "未发送 · 检查连接，稍后重试",
+            };
+            self.observer.report(ActionNotice::Problem(message), now);
+        } else if let Some((yaw, pitch, place)) = edit {
+            let m = frame.world;
+            let equipment = place
+                && m.inventory
+                    .slots
+                    .get(usize::from(m.inventory.selected))
+                    .and_then(Option::as_ref)
+                    .is_some_and(|s| exa_protocol::EquipmentKind::from_item(&s.item_id).is_some());
+            if let Some(hit) = InteractionObstacles::default()
+                .target_block(&m.terrain, m.body.position, yaw, pitch)
+                .filter(|_| !equipment)
+            {
+                self.observer.observe(
+                    &frame,
+                    feedback::Intent::Edit {
+                        target: hit.position,
+                        face: hit.normal,
+                        place,
+                        yaw,
+                    },
+                    now,
+                );
+            } else {
+                self.observer
+                    .report(ActionNotice::Waiting("设备操作已提交，等待同步…"), now);
+            }
+        } else {
+            self.observer
+                .report(ActionNotice::Waiting("行动已提交，等待确认…"), now);
+        }
+        result
     }
 
     pub fn take_frontier_events(&mut self) -> FrontierEvents {
@@ -327,11 +393,6 @@ impl Controller {
         let controls = self.input.take_frame().map(|i| {
             if i.pickup {
                 self.gesture = Some(Gesture::Pickup);
-                self.observer.observe(
-                    &self.host.frame(),
-                    feedback::Intent::Pickup,
-                    std::time::Instant::now(),
-                );
             } else if i.attack {
                 self.gesture = Some(Gesture::Melee);
             }
@@ -348,10 +409,24 @@ impl Controller {
             };
             (scope, input)
         });
+        let previous = self.host.frame().world.pending.back().map(|(seq, _)| *seq);
         self.host.tick(elapsed, controls);
         if self.input.capture() == Capture::Captured {
-            self.observer
-                .advance(&self.host.frame(), std::time::Instant::now());
+            let frame = self.host.frame();
+            let now = Instant::now();
+            self.observer.advance(&frame, now);
+            // An input edge can be latched for several frames or fail to enter the send queue.
+            if scope == frame.scope
+                && frame
+                    .world
+                    .pending
+                    .iter()
+                    .rev()
+                    .take_while(|(seq, _)| Some(*seq) > previous)
+                    .any(|(_, input)| input.pickup)
+            {
+                self.observer.observe(&frame, feedback::Intent::Pickup, now);
+            }
         } else {
             self.observer = Default::default();
         }
@@ -476,13 +551,6 @@ impl Controller {
                 Key::Mine | Key::Place => {
                     let place = command == Key::Place;
                     self.gesture = Some(if place { Gesture::Place } else { Gesture::Mine });
-                    let target = self.host.block_target(view.yaw, view.pitch);
-                    self.observer.observe(
-                        &self.host.frame(),
-                        feedback::Intent::Edit { target, place },
-                        std::time::Instant::now(),
-                    );
-
                     Command::EditBlock {
                         yaw: view.yaw,
                         pitch: view.pitch,
@@ -491,22 +559,30 @@ impl Controller {
                 }
                 Key::SelectSlot(slot) => Command::SelectSlot(slot),
                 _ => {
+                    let inventory = self
+                        .inventory()
+                        .and_then(|i| i.shortcut(self.context.panel, command));
+                    if inventory == Some(Shortcut::Unavailable) && self.context.panel == Panel::None
+                    {
+                        let reason = match command {
+                            Key::Interact => "未找到目标 · 靠近并瞄准容器或设备再按 E",
+                            Key::Gather => "未找到采集点 · 瞄准近处水面、草地或树叶再按 H",
+                            Key::UseSlot(_) => "快捷栏为空 · 选中食物或饮用水再按 U",
+                            _ => "当前无法操作，请稍后重试",
+                        };
+                        self.observer
+                            .report(ActionNotice::Problem(reason), Instant::now());
+                    }
                     effects.intent = Some(Intent {
                         scope,
                         view,
                         command,
-                        inventory: self
-                            .inventory()
-                            .and_then(|i| i.shortcut(self.context.panel, command)),
+                        inventory,
                     });
                     return effects;
                 }
             };
-            let result = self.host.dispatch(scope, action);
-            if result.is_err() && matches!(command, Key::Mine | Key::Place) {
-                self.observer = Default::default();
-            }
-            effects.dispatch = Some(result);
+            effects.dispatch = Some(self.submit(scope, action));
             if matches!(command, Key::SelectSlot(_)) {
                 self.host.sync_slot(&mut self.input);
             }

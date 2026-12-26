@@ -1,6 +1,7 @@
 //! The crafting page retains the drawn Action. The HUD reads craft_state without building or preflighting recipes.
 use super::{CommandError, Host, Scope};
-use exa_client::session::{CraftContext, CraftFailure, Session};
+pub use exa_client::session::CraftFailure;
+use exa_client::session::{CraftContext, Session};
 use exa_protocol::{
     CraftStatus, CraftView, InventoryEntry, Profession, Progression, Skill, EXPERIENCE_THRESHOLDS,
 };

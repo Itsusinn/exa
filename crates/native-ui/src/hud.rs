@@ -59,10 +59,11 @@ pub struct View<'a> {
     pub hint: Option<Hint<'a>>,
     pub utility: Option<Utility>,
     craft_pending: bool,
+    action: Option<(std::time::Instant, &'a controller::ActionNotice)>,
 }
 
 impl<'a> View<'a> {
-    pub fn new(game: &Controller, panel: Panel, settings: &'a Settings) -> Self {
+    pub fn new(game: &'a Controller, panel: Panel, settings: &'a Settings) -> Self {
         let capture = game.capture();
         let items = (capture == Capture::Captured && panel == Panel::None)
             .then(|| game.inventory())
@@ -76,6 +77,7 @@ impl<'a> View<'a> {
             block: items.as_ref().and_then(|_| game.block_hint()),
             hint: None,
             utility: None,
+            action: game.action_notice(),
             craft_pending: game.frame().world.craft_view().is_some()
                 && game.craft_state().pending_id.is_some(),
         }
@@ -301,7 +303,9 @@ impl Pass<'_, '_> {
         } else {
             let in_panel = self.hud.journal.open || self.view.panel != Panel::None;
             if first {
-                self.hud.feedback.update(self.frame, self.now, in_panel);
+                self.hud
+                    .feedback
+                    .update(self.frame, self.now, in_panel, &self.view);
                 if utility::eligible(self.frame) {
                     self.hud.goals.observe(self.frame, self.view.panel);
                     if !in_panel {

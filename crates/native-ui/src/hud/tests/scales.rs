@@ -263,6 +263,10 @@ fn narrow_warnings_fit_before_goals_and_panels() {
     n.thermal.shelter = Shelter::Enclosed;
     for dpi in [1., 1.25] {
         d.dpi = dpi;
+        d.panel = Panel::None;
+        d.world.container_error.clear();
+        d.idle();
+        d.world.container_error = "目标太远或被遮挡。".into();
         for panel in [Panel::None, Panel::Inventory, Panel::Craft] {
             d.panel = panel;
             let _ = d.layout(vec![], None, |out| {
@@ -270,6 +274,9 @@ fn narrow_warnings_fit_before_goals_and_panels() {
                 visible(out, "脱水且饥饿 · 1 秒后扣血 · 补水并进食");
                 visible(out, "生命垂危");
                 if panel == Panel::None {
+                    let result = visible(out, "靠近后重新瞄准");
+                    assert!(result.top() > visible(out, "生命垂危").bottom());
+                    assert!(result.bottom() < visible(out, "左键开始控制视角").top());
                     visible(out, "短休 158 秒 · 暂停回血");
                     visible(out, "饱食 0.00%");
                     visible(out, "水分 0.00%");

@@ -2,6 +2,7 @@ use super::View;
 use crate::theme::{ACCENT, DANGER, GOOD, PAPER};
 use egui::Color32;
 use exa_native_client::{
+    controller::ActionNotice,
     inventory::{Gather, Stack, Target},
     Frame,
 };
@@ -24,27 +25,19 @@ pub(super) struct Feedback {
     needs: Option<(u64, String)>,
     craft: Option<CraftResult>,
     session_warning: String,
-    warning_until: f64,
+    job: Option<(u64, String)>,
+    action_at: Option<std::time::Instant>,
+    pending: bool,
+    message: Option<(String, Color32)>,
+    until: f64,
     pub hurt_until: f64,
     pub held_until: f64,
-    needs_until: f64,
-    craft_until: f64,
 }
 
 impl Feedback {
-    pub fn update(&mut self, frame: &Frame<'_>, now: f64, in_panel: bool) {
+    pub fn update(&mut self, frame: &Frame<'_>, now: f64, in_panel: bool, view: &View<'_>) {
         let m = frame.world;
-        // The server can repeat the same text for many snapshots. Only announce
-        // transitions seen in play, never the baseline after a session or focus change.
-        if self.session_warning != m.container_error {
-            self.session_warning.clone_from(&m.container_error);
-            if self.hp.is_some() {
-                self.warning_until = now + 3.;
-            }
-        }
-        if in_panel || self.session_warning.is_empty() {
-            self.warning_until = 0.;
-        }
+        let initialized = self.hp.is_some();
         if self.hp.replace(m.hp).is_some_and(|hp| hp > m.hp) {
             self.hurt_until = now + 1.8;
         }
@@ -62,6 +55,26 @@ impl Feedback {
             self.held = Some((selected, entry.cloned()));
             self.held_until = now + 1.8;
         }
+        if frame.demo || !frame.connected {
+            self.message = None;
+            return;
+        }
+
+        // One short-lived line. New evidence replaces older text instead of revealing it again
+        // after a higher-priority message expires. A login or refocus establishes a baseline.
+        let mut next = None;
+        let action_at = view.action.map(|(at, _)| at);
+        if self.action_at != action_at {
+            self.action_at = action_at;
+            self.message = None;
+            if let Some((_, notice)) = view.action {
+                next = Some(match notice {
+                    ActionNotice::Waiting(text) => ((*text).into(), ACCENT),
+                    ActionNotice::Problem(text) => ((*text).into(), DANGER),
+                    ActionNotice::Inventory(text) => (text.clone(), GOOD),
+                });
+            }
+        }
         if let Some(s) = &m.survival {
             let n = &s.needs;
             if self
@@ -70,44 +83,96 @@ impl Feedback {
                 .is_none_or(|(id, text)| *id != n.request_id || *text != n.feedback)
             {
                 self.needs = Some((n.request_id, n.feedback.clone()));
-                self.needs_until = now + 3.;
+                if initialized && !n.feedback.is_empty() {
+                    next = Some((remedy(&n.feedback).into(), PAPER));
+                }
             }
         }
-        let result = m.craft_view().and_then(|view| view.result.as_ref());
+        let craft = m.craft_view();
+        let active = craft.and_then(|v| v.active.as_ref());
+        if let Some(job) = active {
+            if self.job.as_ref().is_none_or(|(id, _)| *id != job.action_id) {
+                self.job = crate::crafting::job_label(frame, &job.recipe_id)
+                    .map(|name| (job.action_id, name));
+            }
+        }
+        let result = craft.and_then(|v| v.result.as_ref());
         if self.craft.as_ref() != result {
             self.craft = result.cloned();
-            self.craft_until = now + 3.;
+            if let Some(r) = result.filter(|_| initialized) {
+                match r.status {
+                    CraftStatus::Success if active.is_some() => self.message = None,
+                    CraftStatus::Success => {
+                        let text = self
+                            .job
+                            .as_ref()
+                            .filter(|(id, _)| *id == r.request_id)
+                            .map_or_else(
+                                || r.message.clone(),
+                                |(_, label)| format!("已完成 · {label}"),
+                            );
+                        next = Some((text, GOOD));
+                    }
+                    CraftStatus::Interrupted | CraftStatus::Rejected => {
+                        next = Some((crate::crafting::retry(r), DANGER));
+                    }
+                }
+            }
+        }
+        if active.is_none() {
+            self.job = None;
+        }
+        if self.session_warning != m.container_error {
+            self.session_warning.clone_from(&m.container_error);
+            if initialized && !in_panel && !m.container_error.is_empty() {
+                next = Some((remedy(&m.container_error).into(), DANGER));
+            }
+        }
+        if view.craft_pending && !self.pending {
+            self.message = None;
+        }
+        self.pending = view.craft_pending;
+        if in_panel {
+            self.message = None;
+        } else if next.is_some() {
+            self.message = next;
+            self.until = now + 3.;
         }
     }
 
     pub fn message(&self, f: &Frame<'_>, now: f64) -> Option<(String, Color32)> {
-        if let Some((_, text)) = self
-            .needs
-            .as_ref()
-            .filter(|(_, t)| !t.is_empty() && now < self.needs_until)
-        {
-            return Some((text.clone(), PAPER));
+        if f.demo || !f.connected {
+            return None;
         }
-        if !self.session_warning.is_empty() && now < self.warning_until {
-            return Some((self.session_warning.clone(), DANGER));
+        if let Some(message) = self.message.as_ref().filter(|_| now < self.until) {
+            return Some(message.clone());
         }
-        if let Some(job) = f.world.craft_view().and_then(|v| v.active.as_ref()) {
-            let left = job.remaining_ticks as f32 / TICKS_PER_SECOND as f32;
-            return Some((format!("制作中 · 剩余 {left:.1} 秒    Tab → C"), ACCENT));
+        if self.pending {
+            return Some(("制作请求已提交，等待确认…".into(), ACCENT));
         }
-        self.craft
-            .as_ref()
-            .filter(|_| now < self.craft_until)
-            .map(|r| {
-                (
-                    r.message.clone(),
-                    if r.status == CraftStatus::Success {
-                        GOOD
-                    } else {
-                        DANGER
-                    },
-                )
-            })
+        let job = f.world.craft_view()?.active.as_ref()?;
+        let left = job.remaining_ticks as f32 / TICKS_PER_SECOND as f32;
+        Some((format!("制作中 · 剩余 {left:.1} 秒    Tab → C"), ACCENT))
+    }
+}
+
+fn remedy(text: &str) -> &str {
+    match text {
+        "目标太远或被遮挡。" | "目标已变化、被遮挡或过远。" => {
+            "目标太远或被遮挡 · 靠近后重新瞄准"
+        }
+        "当前快捷栏为空。" => "快捷栏为空 · 按 1–9 选择方块",
+        "当前物品不是可放置方块。" => "当前物品无法放置 · 按 1–9 选择方块",
+        "物品已变化。" => "物品已变化 · 重新选中食物或饮用水",
+        "放置位置被占用或超出世界边界。" => "位置被占用或越界 · 换一个空位",
+        "不能在玩家或角色身体内放置方块。" => "角色挡住了位置 · 退后或换个空位",
+        "请先取空容器再破坏。" => "容器非空 · 按 E 打开，取空后再拆",
+        "物品栏已满，无法收取方块。" | "背包空间不足。" => {
+            "背包空间不足 · 按 Tab 整理后重试"
+        }
+        "物品栏已满，物品留在地面。" => "背包已满 · 按 Tab 整理后再按 G",
+        "请先拾取放置位置的物品。" => "地面有物品 · 靠近按 G 拾取后再放置",
+        _ => text,
     }
 }
 

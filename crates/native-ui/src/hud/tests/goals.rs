@@ -177,3 +177,45 @@ fn toggle_is_local_to_a_live_survival_character_and_survives_blur() {
     d.idle();
     assert!(!d.labels.contains("开局"));
 }
+
+#[test]
+fn receipts_expire_and_new_lives_or_refocus_do_not_replay_them() {
+    let mut d = Driver::new();
+    d.redraw = true;
+    let n = &mut d.world.survival.as_mut().unwrap().needs;
+    n.request_id = 8;
+    n.feedback = "采得一份野果。".into();
+    d.idle();
+    assert!(d.labels.contains("采得一份野果"));
+    d.world.container_error = "请先取空容器再破坏。".into();
+    d.idle();
+    assert!(d.labels.contains("按 E 打开，取空后再拆"));
+    assert!(!d.labels.contains("采得一份野果"));
+    d.time += 4.;
+    d.idle();
+    assert!(!d.labels.contains("取空后再拆"));
+    d.world.survival.as_mut().unwrap().needs.request_id += 1;
+    d.idle();
+    assert!(d.labels.contains("采得一份野果"));
+    craft_state(&mut d).result = Some(CraftResult {
+        request_id: 2,
+        status: CraftStatus::Interrupted,
+        message: "移动打断制作。".into(),
+    });
+    d.idle();
+    assert!(d.labels.contains("移动打断制作 · 站稳后重新准备"));
+    assert!(!d.labels.contains("采得一份野果"));
+    d.focused = false;
+    d.idle();
+    d.focused = true;
+    d.idle();
+    assert!(!d.labels.contains("移动打断制作"));
+    let result = craft_state(&mut d).result.as_mut().unwrap();
+    result.status = CraftStatus::Rejected;
+    result.message = "请落地后再制作。".into();
+    d.idle();
+    assert!(d.labels.contains("请落地后再制作"));
+    d.world.survival.as_mut().unwrap().life.generation += 1;
+    d.idle();
+    assert!(!d.labels.contains("请落地后再制作") && !d.labels.contains("采得一份野果"));
+}

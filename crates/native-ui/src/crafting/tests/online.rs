@@ -84,7 +84,13 @@ fn harvest(g: &mut Controller) {
         },
     );
     assert_eq!(result.dispatch, Some(Ok(())));
-    wait(g, |g| count(g, PINE) == 1);
+    wait(g, |g| {
+        count(g, PINE) == 1
+            && matches!(
+                g.action_notice(),
+                Some((_, controller::ActionNotice::Inventory(_)))
+            )
+    });
     eprintln!("gathered pine at {:?}", g.frame().world.body.position);
 }
 
@@ -361,6 +367,13 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             })
         };
         let mut ok = visible(expected);
+        ok &= match name {
+            "pine" => visible("采集 · 背包 松木 +1"),
+            "pending" => visible("制作请求已提交") && !visible("已完成"),
+            "working" => visible("制作中 · 剩余") && !visible("已完成"),
+            "done" | "narrow" => visible("已完成 · 木板 ×4"),
+            _ => true,
+        };
         if fixture.is_some() {
             ok &= visible("失温 · 2 秒后扣血 · 找庇护") && visible("2 处流血 · 最高 3 级");
             ok &= match panel {
@@ -394,6 +407,45 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         "pine",
         [800, 500],
         "按 Tab 打开背包",
+        None,
+    )?;
+    // A virtual right-click with the starting crowbar reaches the server but cannot place a block.
+    let tick = |g: &Controller| g.frame().world.online().unwrap().tick().unwrap();
+    let ready = tick(&d.game) + 7;
+    wait(&mut d.game, |g| tick(g) >= ready);
+    let _ = d
+        .game
+        .event(input::Event::Motion { dx: 0., dy: 700. }, false);
+    let click = |g: &mut Controller, button| {
+        let result = g.event(input::Event::Button(button, Edge::Press), false);
+        let _ = g.event(input::Event::Button(button, Edge::Release), true);
+        result.dispatch
+    };
+    assert_eq!(click(&mut d.game, input::Button::Right), Some(Ok(())));
+    capture(
+        &mut d,
+        Panel::None,
+        "placing",
+        [430, 370],
+        "放置已提交",
+        None,
+    )?;
+    wait(&mut d.game, |g| !g.frame().world.container_error.is_empty());
+    capture(
+        &mut d,
+        Panel::None,
+        "rejected",
+        [430, 370],
+        "按 1–9 选择方块",
+        None,
+    )?;
+    let _ = tap(&mut d.game, Key::E, false);
+    capture(
+        &mut d,
+        Panel::None,
+        "interact",
+        [430, 370],
+        "靠近并瞄准容器或设备",
         None,
     )?;
     d.open_craft();
@@ -430,6 +482,44 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         None,
     )?;
     capture(&mut d, Panel::None, "narrow", [430, 370], "下一步", None)?;
+    // Select the actual output slot and place one board beside the player.
+    assert_eq!(click(&mut d.game, input::Button::Left), None);
+    let f = d.game.frame();
+    let slot = f
+        .world
+        .inventory
+        .slots
+        .iter()
+        .position(|s| s.as_ref().is_some_and(|i| i.item_id == "exa:plank"))
+        .unwrap() as u8;
+    let scope = f.scope;
+    assert_eq!(
+        d.game.dispatch(scope, Command::SelectSlot(slot)).dispatch,
+        Some(Ok(()))
+    );
+    wait(&mut d.game, |g| g.frame().world.inventory.selected == slot);
+    let view = d.game.camera().unwrap().view;
+    let _ = d.game.event(
+        input::Event::Motion {
+            dx: f64::from(-std::f32::consts::FRAC_PI_2 - view.yaw) / 0.0025,
+            dy: f64::from(view.pitch + 1.0) / 0.0025,
+        },
+        false,
+    );
+    assert_eq!(click(&mut d.game, input::Button::Right), Some(Ok(())));
+    wait(&mut d.game, |g| {
+        count(g, "exa:plank") == 3
+            && g.action_notice()
+                .is_some_and(|(_, n)| matches!(n, controller::ActionNotice::Inventory(_)))
+    });
+    capture(
+        &mut d,
+        Panel::None,
+        "placed",
+        [430, 370],
+        "放置 · 背包 木板 −1",
+        None,
+    )?;
     // Overlay a read-only risk fixture on the live panels without mutating the session.
     let source = d.game.frame().world;
     let mut risk = Model::default();

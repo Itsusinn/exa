@@ -6,11 +6,15 @@ use exa_simulation::grid::Grid;
 const CELL: Cell = [-3, 8, 6];
 const NEXT: Cell = [-3, 9, 6];
 const MINE: Intent = Intent::Edit {
-    target: Some(CELL),
+    target: CELL,
+    face: [0, 1, 0],
+    yaw: 0.,
     place: false,
 };
 const PLACE: Intent = Intent::Edit {
-    target: Some(CELL),
+    target: CELL,
+    face: [0, 1, 0],
+    yaw: 0.,
     place: true,
 };
 
@@ -241,7 +245,10 @@ fn pickup_requires_one_removed_id_local_log_and_balance() {
         let scope = f.scope;
         let mut o = Observer::default();
         o.observe(&f, Intent::Pickup, now);
-        assert_eq!(o.window.is_none(), matches!(case, "many" | "outside"));
+        assert_eq!(
+            o.window.as_ref().unwrap().observation.is_none(),
+            matches!(case, "many" | "outside")
+        );
         if case != "duplicate" {
             m.log.push(entry);
         }
@@ -280,4 +287,74 @@ fn hurt_requires_a_continuous_living_character() {
         o.advance(&Frame { scope, ..frame(&m) }, now);
         assert_eq!(o.output.hurt, hurt);
     }
+}
+
+#[test]
+fn exact_face_and_single_inventory_change_are_required_for_a_notice() {
+    let now = Instant::now();
+    for case in [
+        "other face",
+        "other slot",
+        "extra item",
+        "terrain only",
+        "bag only",
+    ] {
+        let mut m = sample();
+        stock(&mut m, 1);
+        m.inventory.slots[1] = m.inventory.slots[0].clone();
+        let (mut o, scope) = observe(&m, now, PLACE);
+        if case != "bag only" {
+            m.terrain.set(
+                if case == "other face" {
+                    [-3, 7, 6]
+                } else {
+                    NEXT
+                },
+                STONE,
+            );
+        }
+        if case != "terrain only" {
+            m.inventory.revision += 1;
+            m.inventory.slots[usize::from(case == "other slot")] = None;
+        }
+        if case == "extra item" {
+            m.inventory.slots[2] = Some(InventoryEntry {
+                item_id: "exa:wood".into(),
+                quantity: 1,
+                instance: None,
+            });
+        }
+        let f = Frame { scope, ..frame(&m) };
+        o.advance(&f, now);
+        assert!(o.output.contact.is_none(), "{case}");
+        o.advance(&f, now + TIMEOUT);
+        assert!(
+            matches!(o.notice, Some((_, ActionNotice::Problem(_)))),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn old_errors_do_not_block_a_retry_or_confirm_repeated_requests() {
+    let now = Instant::now();
+    let mut m = sample();
+    m.container_error = "old warning".into();
+    let (mut o, scope) = observe(&m, now, MINE);
+    o.advance(&Frame { scope, ..frame(&m) }, now);
+    assert!(matches!(o.notice, Some((_, ActionNotice::Waiting(_)))));
+    m.container_error.clear();
+    stock(&mut m, 1);
+    m.terrain.set(CELL, AIR);
+    let f = Frame { scope, ..frame(&m) };
+    o.advance(&f, now);
+    assert!(matches!(o.notice, Some((_, ActionNotice::Inventory(_)))));
+    let notice = o.notice.clone();
+    o.advance(&f, now + TIMEOUT);
+    assert_eq!(o.notice, notice);
+    o.observe(&f, PLACE, now + TIMEOUT);
+    o.observe(&f, PLACE, now + TIMEOUT);
+    let f = Frame { scope, ..frame(&m) };
+    o.advance(&f, now + TIMEOUT * 2);
+    assert!(matches!(o.notice, Some((_, ActionNotice::Problem(_)))));
 }

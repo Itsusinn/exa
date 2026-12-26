@@ -6,7 +6,8 @@ use egui::{ProgressBar, RichText, Ui};
 use exa_native_client::crafting::{Item, Training};
 use exa_native_client::item_name;
 use exa_protocol::{
-    CraftView, EXPERIENCE_THRESHOLDS, HOTBAR_SLOTS, MAX_EXPERIENCE, TICKS_PER_SECOND,
+    CraftResult, CraftStatus, CraftView, EXPERIENCE_THRESHOLDS, HOTBAR_SLOTS, MAX_EXPERIENCE,
+    TICKS_PER_SECOND,
 };
 
 fn slot(index: u8) -> String {
@@ -59,6 +60,28 @@ fn product(f: &Frame<'_>, output: &RecipeOutput) -> String {
         RecipeOutput::NewTool { item_id } => {
             format!("{} ×1（新工具）", item_name(f.world, item_id))
         }
+    }
+}
+
+// Read the login catalog without building the crafting page or running preflight in the HUD.
+pub(crate) fn job_label(f: &Frame<'_>, id: &str) -> Option<String> {
+    let (recipe, _) = f.world.recipe_table().ok()?.get(id)?;
+    Some(match &recipe.operation {
+        RecipeOperation::Craft { outputs } => product(f, outputs.first()?),
+        RecipeOperation::Dismantle { target, .. } => format!("拆解 {}", item_name(f.world, target)),
+        RecipeOperation::Repair { target, restore } => {
+            format!("{} +{restore} 耐久", item_name(f.world, target))
+        }
+    })
+}
+
+pub(crate) fn retry(result: &CraftResult) -> String {
+    let reason = result.message.trim_end_matches('。');
+    match result.status {
+        CraftStatus::Interrupted if reason.starts_with("已取消") => reason.into(),
+        CraftStatus::Interrupted => format!("{reason} · 站稳后重新准备"),
+        CraftStatus::Rejected => format!("{reason} · 核对制作条件"),
+        CraftStatus::Success => result.message.clone(),
     }
 }
 
@@ -118,7 +141,11 @@ pub(super) fn receipt(
     let name = job
         .filter(|(n, _)| *n == id)
         .map_or("", |(_, label)| label.as_str());
-    Some(format!("回执 #{id}　{name} {kind}　{}", result.message))
+    let mut line = format!("最近回执 #{id}　{name} {kind}");
+    if !matches!(event, Event::Completed | Event::Started) {
+        line.push_str(&format!("　{}", retry(result)));
+    }
+    Some(line)
 }
 
 fn skill_progress(skill: &Training) -> (String, f32) {
@@ -162,7 +189,7 @@ impl Drawing {
         }
         if let Some(id) = v.pending_id {
             ui.colored_label(ACCENT, format!("请求 #{id} 已提交，等待服务器确认…"));
-        } else if v.selection.is_none() && page.profession.is_none() {
+        } else if page.notice.is_empty() && v.selection.is_none() && page.profession.is_none() {
             if let Some(event) = v.event {
                 if let Some(line) = receipt(owner, event, page.job.as_ref()) {
                     let warning = matches!(event, Event::Rejected | Event::Interrupted);
@@ -380,7 +407,14 @@ impl Drawing {
                 }
             }
             if let Some(reason) = &r.reason {
-                ui.colored_label(DANGER, reason);
+                let missing = r.materials.iter().find(|m| m.have < u64::from(m.required));
+                if let Some(m) = missing {
+                    let item = item_name(f.world, &m.item_id);
+                    let count = u64::from(m.required) - m.have;
+                    ui.colored_label(DANGER, format!("{reason} 还需带上{item} ×{count}。"));
+                } else {
+                    ui.colored_label(DANGER, reason);
+                }
             }
             let choice = r.prepare.or(page.target.map(|(_, action)| action));
             self.button(

@@ -5,7 +5,7 @@ use egui::{Context, RawInput, Rect, Ui};
 use exa_native_client::{
     audio::Cue,
     controller::{self, Effects, Intent},
-    crafting::{Action, Event, Recipe, View},
+    crafting::{Action, CraftFailure, Event, Recipe, View},
     input::{self, Direction, Focus, Panel},
     Command, CommandError, Controller, Flow, Frame, Scope,
 };
@@ -17,6 +17,7 @@ mod details;
 mod tests;
 
 use controls::{Controls, Drawing};
+pub(crate) use details::{job_label, retry};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -113,8 +114,11 @@ impl Request {
         let result = game.dispatch(self.scope, Command::Craft(self.action));
         if let Some(Err(error)) = &result.dispatch {
             page.notice = match error {
-                CommandError::Craft(reason) => reason.to_string(),
-                _ => "操作已失效，请重新核对。".into(),
+                CommandError::Craft(CraftFailure::Transport(_)) => {
+                    "未发送 · 检查连接后重试。".into()
+                }
+                CommandError::Craft(reason) => format!("未发送 · {reason}"),
+                _ => "未发送 · 操作已失效，请重新核对。".into(),
             };
             page.controls.top(false);
         }

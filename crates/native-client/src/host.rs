@@ -127,6 +127,7 @@ pub enum CommandError {
     Stale,
     Unavailable,
     InvalidRotation,
+    NotSent(String),
     UnreadReply,
     Craft(exa_client::session::CraftFailure),
     Frontier(SubmitError),
@@ -422,7 +423,20 @@ impl Host {
         std::mem::take(&mut self.events)
     }
 
-    /// Indicates handoff to Session. Chat and edits retain their status hints. Later frames publish authoritative outcomes.
+    // These Session methods report synchronous failures through the same field as snapshots.
+    // Preserve the published value, even if the next attempt produces identical text.
+    fn try_action<T>(&mut self, send: impl FnOnce(&mut Session) -> T) -> Result<T, CommandError> {
+        let previous = std::mem::take(&mut self.session.model.container_error);
+        let value = send(&mut self.session);
+        let error = std::mem::replace(&mut self.session.model.container_error, previous);
+        if error.is_empty() {
+            Ok(value)
+        } else {
+            Err(CommandError::NotSent(error))
+        }
+    }
+
+    /// Indicates handoff to Session. Later frames publish authoritative outcomes.
     pub fn dispatch(&mut self, scope: Scope, command: Command) -> Result<(), CommandError> {
         use CommandError::*;
         if self.scope != scope {
@@ -460,8 +474,9 @@ impl Host {
                 {
                     return Err(InvalidRotation);
                 }
-                self.session.edit_block(yaw, pitch, place);
+                let sent = self.try_action(|s| s.edit_block(yaw, pitch, place));
                 self.crafting.refresh(&self.session);
+                return sent;
             }
             Command::Vehicle(..) if self.events.vehicle.is_some() => return Err(UnreadReply),
             Command::Resident(..) if self.events.resident.is_some() => return Err(UnreadReply),

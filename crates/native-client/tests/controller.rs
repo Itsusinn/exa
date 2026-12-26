@@ -1,6 +1,6 @@
 use exa_client::local_server::{LocalEvent, LocalServer};
 use exa_native_client::{
-    controller::{Contact, Effects, Gesture, Ui},
+    controller::{ActionNotice, Contact, Effects, Gesture, Ui},
     input::{Button, Capture, Command as Intent, Cursor, Edge, Event, Focus, Key, Mode, Panel},
     settings::{Mode as Launch, Startup},
     Command, CommandError, Controller, Flow, Frame,
@@ -330,6 +330,9 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     assert!(game.frame().world.inventory.is_empty());
 
     assert_eq!(click(&mut game, Button::Left).dispatch, Some(Ok(())));
+    assert!(
+        matches!(game.action_notice(), Some((_, ActionNotice::Waiting(s))) if s.contains("采集"))
+    );
     assert_eq!(game.take_gesture(), Some(Gesture::Mine));
     wait(&mut game, |f| {
         f.world.terrain.get(target) == AIR && f.world.inventory.slots[0].is_some()
@@ -345,12 +348,18 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
         })
     );
     assert!(game.take_feedback().contact.is_none());
+    assert!(
+        matches!(game.action_notice(), Some((_, ActionNotice::Inventory(s))) if s.ends_with("+1"))
+    );
     let tick = game.frame().world.online().unwrap().tick().unwrap();
     wait(&mut game, |f| {
         f.world.online().unwrap().tick() >= Some(tick + 9)
     });
     aim(&mut game, [target[0], target[1] - 1, target[2]]);
     assert_eq!(click(&mut game, Button::Right).dispatch, Some(Ok(())));
+    assert!(
+        matches!(game.action_notice(), Some((_, ActionNotice::Waiting(s))) if s.contains("放置"))
+    );
     assert_eq!(game.take_gesture(), Some(Gesture::Place));
     wait(&mut game, |f| {
         f.world.terrain.get(target) == block && f.world.inventory.is_empty()
@@ -358,6 +367,21 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     assert_eq!(
         game.take_feedback().contact,
         Some(Contact::Place { cell: target, item })
+    );
+    assert!(
+        matches!(game.action_notice(), Some((_, ActionNotice::Inventory(s))) if s.ends_with("−1"))
+    );
+    let missed = Command::EditBlock {
+        yaw: 0.,
+        pitch: 1.5,
+        place: false,
+    };
+    assert!(matches!(
+        game.dispatch(game.frame().scope, missed).dispatch,
+        Some(Err(CommandError::NotSent(_)))
+    ));
+    assert!(
+        matches!(game.action_notice(), Some((_, ActionNotice::Problem(s))) if s.contains("未发送"))
     );
     assert_eq!(tap(&mut game, Key::Digit(2)).dispatch, Some(Ok(())));
     wait(&mut game, |f| f.world.inventory.selected == 1);
@@ -371,7 +395,14 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
     quiet(tap(&mut game, Key::G));
     quiet(game.tick(0.));
     assert_eq!(game.take_gesture(), Some(Gesture::Pickup));
+    assert!(!matches!(
+        game.action_notice(),
+        Some((_, ActionNotice::Waiting(_)))
+    ));
     quiet(game.tick(2.25 * DT));
+    assert!(
+        matches!(game.action_notice(), Some((_, ActionNotice::Waiting(s))) if s.contains("拾取"))
+    );
     assert_eq!(game.take_gesture(), None);
     let f = game.frame();
     let mut steps = f.world.pending.iter().rev();
@@ -387,6 +418,7 @@ fn singleplayer_clicks_chat_focus_and_reopen_reach_authority() {
         focus: Focus::Chat,
         ..Ui::default()
     }));
+    assert!(game.action_notice().is_none());
     let text = "controller check";
     let typed = game.event(Event::Text(text), false).intent.unwrap();
     assert_eq!(typed.command, Intent::Text(text));

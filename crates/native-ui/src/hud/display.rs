@@ -248,7 +248,7 @@ impl Pass<'_, '_> {
         if let Some((text, color)) = self.hud.feedback.message(self.frame, self.now) {
             let rect = centered(area, screen.center().y - 44. * unit, 484., 26. * unit);
             self.plate(ui, rect);
-            line(ui, rect, &text, color, 16.);
+            shortcut_line(ui, rect, &text, color, false);
             bottom = rect.top() - 2.;
         }
         if let Some(tip) = self.goal_tip() {

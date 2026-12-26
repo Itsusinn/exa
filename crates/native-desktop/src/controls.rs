@@ -136,9 +136,12 @@ impl Controls {
                 );
             }
         }
-        if let Some(Err(error)) = effects.dispatch {
-            self.ui
-                .warn("Command submission failed", format!("操作未提交 {error:?}"));
+        if let Some(Err(_)) = effects.dispatch {
+            // The HUD or owning panel supplies context. Keep transport diagnostics out of the title.
+            self.ui.warn(
+                "Command submission failed",
+                "操作未提交，请核对当前状态后重试。".into(),
+            );
         }
     }
 }
