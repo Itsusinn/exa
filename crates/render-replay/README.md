@@ -1,6 +1,8 @@
-# exa-render-replay 轨迹 v3
+# exa-render-replay 地形显示与轨迹 v3
 
-本库交付同一条观察轨迹和同一批有序世界事实。每次离线回放使用独立的 `Playback`，共享 Rust 采样、列坐标、方块 ID 和远景计划。库只依赖纯 Rust 的 `exa-protocol`、`serde` 和 `serde_json`，不接管正式客户端、服务端、生成器、存档、传输或 GPU。
+[正式客户端](../native-client/src/terrain.rs)与[场景编译器](../render-scene/src/compiler/mod.rs)共用 [Display](src/coverage/mod.rs) 决定近远景覆盖、网格交接和资源退役。实时显示直接使用协议中的瓦片层级，不读取离线轨迹。GPU 资源由宿主管理。
+
+离线回放先按 [v3 录制格式](src/recording.rs)校验相机和世界事件，再由独立的 [Playback](src/playback.rs) 按步推进。录制格式固定视距、步幅和时钟频率，加载时检查它们与当前运行时是否匹配。
 
 ```powershell
 cargo +stable test -p exa-render-replay --jobs 2
@@ -13,7 +15,7 @@ cargo +stable run -p exa-render-replay --jobs 2 --example trace
 
 ## 数据与时序
 
-UTF-8 JSON 字段见 [Recording](src/lib.rs)，版本反例见[身份测试](tests/replay.rs)。`version` 是轨迹格式，`protocol` 是录制协议。离线读取不发起登录。[生产登录](../server/src/network/mod.rs)只接受[协议 37](../protocol/src/messages.rs)，联机测试覆盖旧协议拒绝。
+UTF-8 JSON 字段见 [Recording](src/recording.rs)，版本反例见[身份测试](tests/replay.rs)。`version` 是轨迹格式，`protocol` 是录制协议。离线读取不发起登录。[生产登录](../server/src/network/mod.rs)只接受[协议 37](../protocol/src/messages.rs)，联机测试覆盖旧协议拒绝。
 
 | 格式 | 来源 | 协议 | 身份字段 |
 | --- | --- | --- | --- |

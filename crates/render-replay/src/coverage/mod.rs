@@ -1,4 +1,5 @@
-//! Display ownership for replay hosts. No mesh, renderer, clock or network is owned here.
+//! Terrain selection and display ownership for live clients and replay hosts.
+//! The host owns the meshes, renderer, clock and network.
 //! See the crate README for the boundary between staging and publishing a resource.
 
 mod selection;

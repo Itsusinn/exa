@@ -7,7 +7,7 @@ impl Replay {
     }
 
     fn camera_at(&self, tick: u32) -> Option<(Pose, bool)> {
-        let track = &self.0.camera;
+        let track = &self.recording().camera;
         match track.binary_search_by_key(&tick, |key| key.tick) {
             Ok(i) => Some((track[i].pose, track[i].motion == Motion::Cut)),
             Err(i) => {
@@ -47,7 +47,7 @@ impl Replay {
             stream: Stream {
                 session: 1,
                 epoch: 1,
-                center: self.0.snapshot.center,
+                center: self.recording().snapshot.center,
             },
             waiting: None,
         }
