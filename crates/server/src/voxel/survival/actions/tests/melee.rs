@@ -133,3 +133,118 @@ fn ordinary_player_does_not_hide_zombie_and_neither_hides_ground_loot() {
     assert_eq!(w.players[&1].character.inventory.slots[0], Some(stone(1)));
     assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
 }
+
+#[test]
+fn cooldown_allows_pickup_then_exactly_one_swing_at_tick_limit() {
+    let (mut w, _rx) = world();
+    let enemy = zombie(&mut w, 9, FRONT);
+    w.tick = u64::MAX - 12;
+    w.action(1, swing(0.));
+    assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
+
+    drop_item(&mut w, FRONT, tool());
+    w.tick = u64::MAX - 1;
+    w.action(
+        1,
+        PlayerInput {
+            pickup: true,
+            ..swing(0.)
+        },
+    );
+    let p = &w.players[&1];
+    assert_eq!(p.character.inventory.slots[0], Some(tool()));
+    assert_eq!(
+        (p.actions.attack_tick, p.pending_sounds()),
+        (u64::MAX - 12, 1)
+    );
+
+    w.tick = u64::MAX;
+    w.action(1, swing(0.));
+    w.action(1, swing(0.));
+    let p = &w.players[&1];
+    assert_eq!((p.actions.attack_tick, p.pending_sounds()), (u64::MAX, 2));
+    assert_eq!(p.character.inventory.revision, 2);
+    assert_eq!(p.character.recovery.fatigue(), 10);
+    assert_eq!(w.npcs.npc(enemy).actor.hp, 10);
+}
+
+#[test]
+fn hit_breaks_only_the_selected_crowbar_after_picking_up_a_spare() {
+    let (mut w, _rx) = world();
+    let enemy = zombie(&mut w, 9, FRONT);
+    let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
+    bag.selected = 3;
+    bag.slots[3] = Some(InventoryEntry {
+        instance: Some(ItemInstance {
+            uuid: [82; 16],
+            durability: 1,
+        }),
+        ..tool()
+    });
+    drop_item(&mut w, FRONT, tool());
+    w.action(
+        1,
+        PlayerInput {
+            pickup: true,
+            ..swing(0.)
+        },
+    );
+    let bag = &w.players[&1].character.inventory;
+    assert_eq!((bag.selected, bag.revision), (3, 2));
+    assert_eq!(bag.slots[0], Some(tool()));
+    assert!(bag.slots[3].is_none());
+    assert_eq!(w.npcs.npc(enemy).actor.hp, 20);
+}
+
+#[test]
+fn pickup_using_last_revision_survives_rejected_tool_wear() {
+    let (mut w, _rx) = world();
+    let enemy = zombie(&mut w, 9, FRONT);
+    drop_item(&mut w, FRONT, tool());
+    w.players.get_mut(&1).unwrap().character.inventory.revision = i64::MAX as u64 - 1;
+    let before = w.log.len();
+    w.action(
+        1,
+        PlayerInput {
+            pickup: true,
+            ..swing(0.)
+        },
+    );
+
+    assert!(w.ground.items().is_empty());
+    assert_eq!(w.ground.removed(), [1]);
+    let p = &w.players[&1];
+    assert_eq!(p.character.inventory.revision, i64::MAX as u64);
+    assert_eq!(p.character.inventory.slots[0], Some(tool()));
+    assert_eq!((p.actions.attack_tick, p.pending_sounds()), (w.tick, 0));
+    assert_eq!(p.character.recovery.fatigue(), 0);
+    assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
+    assert_eq!(w.log.len(), before + 1);
+    assert!(w.log.last().unwrap().text.contains("picked up"));
+}
+
+#[test]
+fn invalid_held_crowbar_consumes_only_cooldown() {
+    let (mut w, _rx) = world();
+    let enemy = zombie(&mut w, 9, FRONT);
+    let before = w.log.len();
+    for instance in [
+        None,
+        Some(ItemInstance {
+            uuid: [83; 16],
+            durability: 0,
+        }),
+    ] {
+        let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
+        bag.slots[0] = Some(InventoryEntry { instance, ..tool() });
+        let saved = bag.clone();
+        w.action(1, swing(0.));
+        let p = &w.players[&1];
+        assert_eq!(p.character.inventory, saved);
+        assert_eq!((p.actions.attack_tick, p.pending_sounds()), (w.tick, 0));
+        assert_eq!(p.character.recovery.fatigue(), 0);
+        assert_eq!(w.npcs.npc(enemy).actor.hp, 30);
+        assert_eq!(w.log.len(), before);
+        w.tick += 12;
+    }
+}

@@ -199,3 +199,73 @@ fn terrain_and_pump_still_block_but_a_frame_beyond_the_endpoint_does_not() {
     w.action(1, pick());
     assert_eq!(w.players[&1].character.inventory.slots[1], Some(tool()));
 }
+
+#[test]
+fn same_tick_competitor_sees_both_the_removed_crowbar_and_the_kill() {
+    use exa_protocol::frontier::ground::INLINE_LIMIT;
+
+    let (mut w, _rx) = world();
+    let (tx, _second) = mpsc::channel(32);
+    w.register_at(2, tx, [0.25, 15., 0.]).unwrap();
+    let mut worn = tool();
+    worn.instance.as_mut().unwrap().durability = 1;
+    drop_item(&mut w, FRONT, worn);
+    // Both players query the spatial index, including after the first removal.
+    for _ in 0..=INLINE_LIMIT {
+        drop_item(&mut w, [18., 15., 18.], stone(1));
+    }
+    let enemy = zombie(&mut w, 9, FRONT);
+    w.npcs.update(enemy, |n| n.actor.hp = 10);
+    let input = PlayerInput {
+        pickup: true,
+        ..swing(0.)
+    };
+    let before = w.log.len();
+    assert!(matches!(
+        w.plan_action(2, input),
+        Some(ActionPlan {
+            pickup: Some(Pickup::Ground(0)),
+            melee: Melee::Hit(target),
+        }) if target == enemy
+    ));
+    w.action(1, input);
+    w.action(2, input);
+
+    assert_eq!(w.ground.removed(), [1]);
+    assert_eq!(w.ground.items().len(), INLINE_LIMIT + 1);
+    assert!(!w.npcs.handles().contains(&enemy));
+    for (id, revision, fatigue) in [(1, 2, 5), (2, 0, 0)] {
+        let p = &w.players[&id];
+        assert!(p.character.inventory.is_empty());
+        assert_eq!(p.character.inventory.revision, revision);
+        assert_eq!(p.character.recovery.fatigue(), fatigue);
+        assert_eq!((p.actions.attack_tick, p.pending_sounds()), (w.tick, 1));
+    }
+    let log = &w.log[before..];
+    assert_eq!(log.len(), 3);
+    assert!(log[0].text.contains("picked up"));
+    assert!(log[1].text.contains("撬棍已损坏"));
+    assert!(log[2].text.contains("defeated"));
+}
+
+#[test]
+fn marker_limit_preserves_the_prefix_with_a_reachable_bag_or_no_view() {
+    let (mut w, _rx) = world();
+    bag(&mut w, FRONT, tool());
+    for _ in 1..32 {
+        bag(&mut w, [-0.5, 15., -4.], stone(1));
+    }
+    bag(&mut w, FRONT, stone(2));
+    let shown = markers(&w);
+    assert_eq!(shown.len(), 32);
+    assert!(shown[0].reachable);
+    assert_eq!(shown[31].id, 32);
+
+    w.frontier.roster = None;
+    let unavailable = markers(&w);
+    assert_eq!(unavailable.len(), 32);
+    assert!(unavailable
+        .iter()
+        .enumerate()
+        .all(|(i, m)| m.id == i as u64 + 1 && !m.reachable));
+}
