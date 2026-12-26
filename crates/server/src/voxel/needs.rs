@@ -1,6 +1,7 @@
 //! Profile cooldowns survive succession. Only a living, connected player accrues costs.
 use super::*;
-use exa_simulation::inventory::insert;
+
+mod actions;
 
 const FULL: u16 = 10_000;
 const MINUTE: u64 = TICKS_PER_SECOND * 60;
@@ -178,6 +179,28 @@ fn stack(id: &str, quantity: u32) -> InventoryEntry {
 }
 
 impl VoxelWorld {
+    fn in_claim_range(&self, p: &Player) -> bool {
+        self.spawn_sites
+            .first()
+            .is_some_and(|&s| distance(s, p.character.body.position) <= self.gameplay.claim_radius)
+    }
+
+    fn claim_wait(&self, p: &Player) -> u16 {
+        remaining(
+            self.clock,
+            p.profile.cooldowns.claimed,
+            self.gameplay.claim_ticks,
+        )
+    }
+
+    fn forage_wait(&self, p: &Player) -> u16 {
+        remaining(
+            self.clock,
+            p.profile.cooldowns.foraged,
+            self.gameplay.forage_player_ticks,
+        )
+    }
+
     pub(super) fn needs_view(&self, p: &Player) -> NeedsView {
         let n = p.character.needs;
         NeedsView {
@@ -194,19 +217,9 @@ impl VoxelWorld {
             } else {
                 0
             },
-            near_spawn: self.spawn_sites.first().is_some_and(|&s| {
-                distance(s, p.character.body.position) <= self.gameplay.claim_radius
-            }),
-            claim_in: remaining(
-                self.clock,
-                p.profile.cooldowns.claimed,
-                self.gameplay.claim_ticks,
-            ),
-            forage_in: remaining(
-                self.clock,
-                p.profile.cooldowns.foraged,
-                self.gameplay.forage_player_ticks,
-            ),
+            near_spawn: self.in_claim_range(p),
+            claim_in: self.claim_wait(p),
+            forage_in: self.forage_wait(p),
             request_id: p.actions.needs_reply.0,
             feedback: p.actions.needs_reply.1.clone(),
         }
@@ -222,157 +235,9 @@ impl VoxelWorld {
             return;
         }
         let request_id = r.request_id;
-        let result = match r.action {
-            _ if self.driver_blocks_needs(id, &r.action) => {
-                Err(anyhow::anyhow!(commands::driver::DISMOUNT))
-            }
-            NeedsAction::Bandage {
-                part,
-                slot,
-                item_id,
-            } => self
-                .players
-                .get_mut(&id)
-                .unwrap()
-                .start_dressing(request_id, r.revision, part, slot, &item_id),
-            NeedsAction::CancelBandage { action_id } => {
-                let p = self.players.get_mut(&id).unwrap();
-                if p.actions
-                    .dressing
-                    .is_some_and(|d| d.view.action_id == action_id)
-                {
-                    p.actions.dressing = None;
-                    Ok("已取消包扎，未消耗绷带。".into())
-                } else {
-                    Err(anyhow::anyhow!("该次包扎已结束。"))
-                }
-            }
-            NeedsAction::StartRest => self.players.get_mut(&id).unwrap().start_rest(request_id),
-            NeedsAction::CancelRest { action_id } => {
-                self.players.get_mut(&id).unwrap().cancel_rest(action_id)
-            }
-            _ => self.apply_needs(id, r),
-        };
-        self.players.get_mut(&id).unwrap().actions.needs_reply =
-            (request_id, result.unwrap_or_else(|e| e.to_string()));
-    }
-
-    fn apply_needs(&mut self, id: u32, r: NeedsRequest) -> Result<String> {
-        let p = &self.players[&id];
-        anyhow::ensure!(
-            r.revision == p.character.inventory.revision,
-            "背包已变化，请重试。"
-        );
-        let mut n = p.character.needs;
-        let mut cooldowns = p.profile.cooldowns;
-        let mut bag = p.character.inventory.clone();
-        let mut harvest = None;
-        let mut add = |item: &str, quantity| -> Result<()> {
-            anyhow::ensure!(
-                insert(
-                    self.registry.stack_limit(item),
-                    &mut bag.slots,
-                    &stack(item, quantity)
-                ) == quantity,
-                "背包空间不足。"
-            );
-            Ok(())
-        };
-        let message = match r.action {
-            NeedsAction::Bandage { .. }
-            | NeedsAction::CancelBandage { .. }
-            | NeedsAction::StartRest
-            | NeedsAction::CancelRest { .. } => unreachable!(),
-            NeedsAction::Use { slot, item_id } => {
-                let cell = bag.slots.get_mut(slot as usize).context("无效槽位。")?;
-                let item = cell
-                    .as_mut()
-                    .filter(|s| s.item_id == item_id && s.instance.is_none() && s.quantity > 0)
-                    .context("物品已变化。")?;
-                let def = self.registry.get(&item_id).context("未知物品。")?;
-                n.restore(def.effect.context("请选中食物或饮用水。")?)?;
-                item.quantity -= 1;
-                if item.quantity == 0 {
-                    *cell = None;
-                }
-                format!("已使用 {}", def.name)
-            }
-            NeedsAction::Claim => {
-                let view = self.needs_view(p);
-                anyhow::ensure!(view.near_spawn, "请回出生区领取（/spawn）。");
-                anyhow::ensure!(view.claim_in == 0, "还需 {} 秒才能领取。", view.claim_in);
-                for supply in &self.gameplay.claim {
-                    add(&supply.item, supply.quantity)?;
-                }
-                cooldowns.claimed = Some(self.clock);
-                self.gameplay.claim_message(self.registry)
-            }
-            NeedsAction::Gather {
-                target,
-                expected,
-                yaw,
-                pitch,
-            } => {
-                anyhow::ensure!(
-                    self.frontier
-                        .with_interaction(self.mode, id, p.character.body.position, |view| {
-                            view.gather_target(&self.terrain, p.character.body.position, yaw, pitch)
-                        })
-                        .flatten()
-                        == Some((target, expected)),
-                    "目标已变化、被遮挡或过远。"
-                );
-                if expected == WATER {
-                    n.restore(UseEffect::Water(FULL))?;
-                    "已从水面饮水。".into()
-                } else {
-                    let patch = [target[0].div_euclid(8), target[2].div_euclid(8)];
-                    let wait = remaining(
-                        self.clock,
-                        cooldowns.foraged,
-                        self.gameplay.forage_player_ticks,
-                    )
-                    .max(remaining(
-                        self.clock,
-                        self.survival.patches.get(&patch).copied(),
-                        self.gameplay.forage_region_ticks,
-                    ));
-                    anyhow::ensure!(
-                        wait == 0,
-                        "此处还需等待 {wait} 秒才能{}。",
-                        self.gameplay.forage_action(self.registry)
-                    );
-                    add(&self.gameplay.forage_item, self.gameplay.forage_quantity)?;
-                    harvest = Some(patch);
-                    cooldowns.foraged = Some(self.clock);
-                    let name = &self
-                        .registry
-                        .get(&self.gameplay.forage_item)
-                        .context("未知采集物品。")?
-                        .name;
-                    if self.gameplay.forage_item == BERRIES && self.gameplay.forage_quantity == 1 {
-                        "采得一份野果。".into()
-                    } else {
-                        format!("采得{}份{}。", self.gameplay.forage_quantity, name)
-                    }
-                }
-            }
-        };
-        if bag != p.character.inventory {
-            bag.revision = inventory::next_revision(r.revision)?;
-        }
-        if let Some(patch) = harvest {
-            self.survival.patches.retain(|_, t| {
-                remaining(self.clock, Some(*t), self.gameplay.forage_region_ticks) > 0
-            });
-            self.survival.patches.insert(patch, self.clock);
-        }
-        let p = self.players.get_mut(&id).unwrap();
-        p.character.inventory = bag;
-        p.character.needs = n;
-        p.profile.cooldowns = cooldowns;
-        self.survival_dirty = true;
-        Ok(message)
+        // Accepted requests advance the watermark even when the action fails.
+        let feedback = self.apply_needs(id, r).unwrap_or_else(|e| e.to_string());
+        self.players.get_mut(&id).unwrap().actions.needs_reply = (request_id, feedback);
     }
 }
 
@@ -399,6 +264,155 @@ mod tests {
             revision,
             action,
         }
+    }
+
+    fn rejected(w: &mut VoxelWorld, r: NeedsRequest, feedback: &str) {
+        let p = &w.players[&1];
+        let bag = p.character.inventory.clone();
+        let needs = p.character.needs;
+        let cooldowns = p.profile.cooldowns;
+        let patches = w.survival.patches.clone();
+        let request_id = r.request_id;
+        w.survival_dirty = false;
+        w.needs_request(1, r);
+        let p = &w.players[&1];
+        assert_eq!(p.actions.needs_reply, (request_id, feedback.into()));
+        assert_eq!(p.character.inventory, bag);
+        assert_eq!(p.character.needs, needs);
+        assert_eq!(p.profile.cooldowns, cooldowns);
+        assert_eq!(w.survival.patches, patches);
+        assert!(!w.survival_dirty);
+    }
+
+    #[test]
+    fn drinking_rescues_at_the_revision_limit_but_still_requires_a_current_request() {
+        let (mut w, _rx) = world();
+        let limit = i64::MAX as u64;
+        let p = w.players.get_mut(&1).unwrap();
+        p.character.inventory.revision = limit;
+        p.character.body.position = [28.5, 7., 32.5];
+        p.character.needs.water = 0;
+        p.character.needs.damage_ticks = GRACE - 1;
+        let bag = p.character.inventory.clone();
+        let target = [28, 8, 30];
+        let drink = NeedsAction::Gather {
+            target,
+            expected: WATER,
+            yaw: 0.,
+            pitch: 0.,
+        };
+
+        // A stale revision takes precedence even when there is no surface.
+        rejected(
+            &mut w,
+            request(1, limit - 1, drink.clone()),
+            "背包已变化，请重试。",
+        );
+        w.terrain.set(target, WATER);
+        for id in [1, limit + 1] {
+            w.needs_request(1, request(id, limit, drink.clone()));
+            assert_eq!(w.players[&1].actions.needs_reply.0, 1);
+            assert_eq!(w.players[&1].character.needs.water, 0);
+        }
+        w.needs_request(1, request(limit, limit, drink));
+        let p = &w.players[&1];
+        assert_eq!(p.actions.needs_reply, (limit, "已从水面饮水。".into()));
+        assert_eq!(p.character.needs, Needs::new(1));
+        assert_eq!(p.character.inventory, bag);
+        assert_eq!(p.profile.cooldowns, Cooldowns::default());
+        assert!(w.survival.patches.is_empty());
+        assert!(w.survival_dirty);
+        assert_eq!(w.players[&2].actions.needs_reply, (0, String::new()));
+    }
+
+    #[test]
+    fn exhausted_revision_rolls_back_food_and_claim_after_action_checks() {
+        let (mut w, _rx) = world();
+        let limit = i64::MAX as u64;
+        let p = w.players.get_mut(&1).unwrap();
+        p.character.inventory.revision = limit;
+        let eat = NeedsAction::Use {
+            slot: 1,
+            item_id: RATION.into(),
+        };
+        rejected(
+            &mut w,
+            request(1, limit, eat.clone()),
+            "已经满了，无需使用。",
+        );
+        let needs = &mut w.players.get_mut(&1).unwrap().character.needs;
+        needs.food = 0;
+        needs.damage_ticks = GRACE - 1;
+        rejected(
+            &mut w,
+            request(2, limit, eat),
+            "inventory revision exhausted",
+        );
+        rejected(
+            &mut w,
+            request(3, limit, NeedsAction::Claim),
+            "inventory revision exhausted",
+        );
+
+        let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
+        bag.slots.fill(Some(stack(RATION, 64)));
+        bag.slots[0] = None;
+        bag.slots[1] = None;
+        rejected(
+            &mut w,
+            request(4, limit, NeedsAction::Claim),
+            "背包空间不足。",
+        );
+    }
+
+    #[test]
+    fn negative_patch_is_only_pruned_and_replaced_on_successful_forage_retry() {
+        let (mut w, _rx) = world();
+        let target = [-1, 8, -9];
+        assert!(w
+            .terrain
+            .apply_chunk(Grid::origin(target), &vec![AIR; CHUNK_EDGE.pow(3) as usize]));
+        w.terrain.set(target, LEAVES);
+        let gather = NeedsAction::Gather {
+            target,
+            expected: LEAVES,
+            yaw: 0.,
+            pitch: 0.,
+        };
+        let limit = i64::MAX as u64;
+        let p = w.players.get_mut(&1).unwrap();
+        p.character.body.position = [-0.5, 7., -6.5];
+        p.character.inventory.revision = limit;
+        p.profile.cooldowns.foraged = Some(w.clock);
+        w.survival.patches.insert([0, 0], w.clock);
+        w.survival.patches.insert([-1, -2], w.clock);
+        for _ in 0..REGROW {
+            w.clock.advance_tick();
+        }
+        rejected(
+            &mut w,
+            request(1, limit, gather.clone()),
+            "inventory revision exhausted",
+        );
+
+        let bag = &mut w.players.get_mut(&1).unwrap().character.inventory;
+        bag.revision = limit - 1;
+        bag.slots.fill(Some(stack(RATION, 64)));
+        rejected(
+            &mut w,
+            request(2, limit - 1, gather.clone()),
+            "背包空间不足。",
+        );
+        w.players.get_mut(&1).unwrap().character.inventory.slots[3] = None;
+        w.needs_request(1, request(2, limit - 1, gather.clone()));
+        assert_eq!(w.players[&1].character.inventory.slots[3], None);
+        w.needs_request(1, request(3, limit - 1, gather));
+        let p = &w.players[&1];
+        assert_eq!(p.character.inventory.revision, limit);
+        assert_eq!(p.character.inventory.slots[3], Some(stack(BERRIES, 1)));
+        assert_eq!(p.profile.cooldowns.foraged, Some(w.clock));
+        assert_eq!(w.survival.patches, BTreeMap::from([([-1, -2], w.clock)]));
+        assert!(w.survival_dirty);
     }
 
     #[test]
