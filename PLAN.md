@@ -105,6 +105,8 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 客户端状态、远程会话、原生控制器、UI 和渲染器的生产依赖树都不能到达权威服或单人适配层。桌面通过 [Controller::open_with_launcher](crates/native-client/src/controller/startup.rs) 注入启动函数，离线漫游直接加载演示数据。单人和多人使用同一 [QUIC 客户端](crates/client/src/network_client.rs)和权威模拟。单人取消启动后忽略迟到的 Ready，保存完成后才允许开启下个世界。电网提示和排罐预览使用 [process](crates/process/src/lib.rs) 的纯计算，实际库存和能量仍由权威服提交。
 
+[连接生命周期](crates/client/src/session/connection.rs)将本地权威服的保存与网络线程的退出分开。主动关闭后立即停止收发，旧线程结束前可重新连接远端。对端断开时按队列顺序交付至唯一的终止事件。服务端的[命令队列](crates/server/src/network/commands.rs)在登记登录前检查接收者，发布失败时清理已登记的连接。每个连接的握手、连续读帧和写入顺序由[连接任务](crates/server/src/network/peer.rs)维护，世界循环独占模拟和存档调度。边界用例见[联机回归](docs/r10/test-matrix.md#当前回归分工)。
+
 ### 设备建造与几何
 
 [建造输入](crates/simulation/src/equipment/placement.rs)共用于预览和权威放置，自动铺管保留显式端口。设备编号、修订与扣料由权威服决定。[角色占位](crates/simulation/src/lib.rs)按完整身高检查设备、居民和车辆冲突，地形移动单独保留上下各 0.001 米的容差。
@@ -122,7 +124,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 - **小文件持久化**　在本机 Linux 的 NTFS 卷上，用 228、304、328 字节的归档分别做 50 轮写入对照。旧方式扩展文件、写入映射、刷新并同步后，普通读取正常，直接读取的 150 份均为全零。[新写法](crates/server/src/archive_io.rs)用 `write_all` 顺序写入原有文件头和载荷，完成 `sync_all` 后才允许发布清单，两种读取结果均与写入的 150 份一致。[回归测试](crates/server/src/archive_io/tests.rs)覆盖小文件重开和全零文件拒载，在支持直接 I/O 的 Linux x86-64 文件系统上额外核对直接读取的字节。隔离副本连续三次启动和保存成功，另通过原生单人回环及 Vulkan 回读。尚未验证跨系统重启的持久性。
 
 - **输入与同步**　Rust 以 30 Hz 模拟，未知空间和世界边界阻挡移动。输入进入有界队列后才预测。`World3d.seq` 确认该玩家最后执行的输入，客户端应用权威快照后重放未确认输入。纠正、复活和切换会话时重置插值。QUIC 验证 TLS 证书并拒绝协议版本不匹配的客户端。
-- **P1-2 消息交付**　[权威服](crates/server/src/voxel/delivery.rs)按连接维护 64 槽实时队列和 2 槽远景队列。[连接任务](crates/server/src/network/mod.rs)先写登录消息，再由唯一写入方优先发送实时消息。铺管、装配检查、蒸馏和 Pong 与已订阅地形变更、设备状态一样，入队失败即终止该连接。独立终止信号可打断卡在 QUIC 流量控制上的写入，登出仍清理设计任务并请求保存。已提交的铺管保留扣料与设备，重连读取权威状态，不自动重试。
+- **P1-2 消息交付**　[权威服](crates/server/src/voxel/delivery.rs)按连接维护 64 槽实时队列和 2 槽远景队列。[连接任务](crates/server/src/network/peer.rs)先写登录消息，再由唯一写入方优先发送实时消息。铺管、装配检查、蒸馏和 Pong 与已订阅地形变更、设备状态一样，入队失败即终止该连接。独立终止信号可打断卡在 QUIC 流量控制上的写入，登出仍清理设计任务并请求保存。已提交的铺管保留扣料与设备，重连读取权威状态，不自动重试。
 - **批次与限流**　[实时快照](crates/server/src/voxel/live.rs)一次预留当步可选的时钟、全部地面物品分页与对应 `World3d`，整批入队后才推进地面物品基线。容量不足时不发送前缀，完成同一轮广播后移除失败玩家。[近区](crates/server/src/voxel/streaming.rs)加载整列先预留 8 槽，未发的加载和卸载按最新位置重算。[远景](crates/server/src/voxel/distant.rs)拥堵时暂停预览，未入队的视图与瓦片不推进代次或修订。整批预留只保证入队，客户端仍须完整校验后才发布。
 - **P1-3 玩家生命周期**　[Player](crates/server/src/voxel/player.rs) 按五种职责组织在线状态。`Profile` 保存 UUID、名字及领取和采果冷却，`Character` 保存本代生命、身体、背包与成长。`Connection` 持有输入序号、发送通道、地形额度及按连接去重的工业请求，`Actions` 管理当前生命的操作和私人面板，`Subscriptions` 记录已入队的近区、远景、设备与地面物品基线。[登录恢复](crates/server/src/voxel/persistence.rs)只读取持久事实，确认角色绑定或发放起始工具后才发布连接。[食水存档](crates/server/src/voxel/needs.rs)按原顺序合并本代消耗与 UUID 冷却，协议 37、世界 v29 字节布局不变。
 - **生命与连接边界**　[输入队列](crates/server/src/voxel/inputs.rs)在死亡时丢弃未执行输入，保留接收序号和最后执行序号。沙盒没有可用出生点时继续等待，复活保留背包。生存死亡先[核对遗物编号及停车条件](crates/server/src/voxel/survival/driver_death.rs)，再处理车辆和名册事务，最后由[既有验证内核](crates/server/src/voxel/ownership/life.rs)结算遗物或提交继任。非空背包要求下一遗物编号小于 `i64::MAX`。若[结算或离线记录生成失败](crates/server/src/voxel/survival/death_tests.rs)，保留当前角色供重试，禁止发布残缺的离线记录。同一连接沿用观察基线，重连重建订阅和请求状态。[跨生命回归](crates/server/src/voxel/player/tests.rs)覆盖堵塞出生点、过期请求、分页增量和远景重订阅，[死亡重连回归](crates/server/src/voxel/personal/tests/lifecycle.rs)覆盖私人选择、回执、旧输入与新一代工具。这些跨模块行为由原生测试覆盖。

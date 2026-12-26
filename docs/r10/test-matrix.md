@@ -31,6 +31,8 @@
 
 [村镇容器争用](../../crates/client/tests/multiplayer/storage.rs)按七组坐标逐项启动新世界和两条连接，每组独立计时。失败时按日志中的坐标和物品定位。服务端的入驻和巡逻用例共用[居民夹具](../../crates/server/src/voxel/test_fixture/residents.rs)，各模块自行断言遮挡、交互、车辆和存档行为。
 
+[联机回归入口](../../crates/client/tests/multiplayer.rs)保留负坐标跑道的精确夹具名 `prepare_negative_streaming`。传输和登录用 [transport](../../crates/client/tests/multiplayer/transport.rs)，方块和联机动作归 [world](../../crates/client/tests/multiplayer/world.rs)，容器和工具归 [storage](../../crates/client/tests/multiplayer/storage.rs)，伤势与庇护归 [survival](../../crates/client/tests/multiplayer/survival.rs)，遗物和重开归 [succession](../../crates/client/tests/multiplayer/succession.rs)，追击和城堡守卫归 [exploration](../../crates/client/tests/multiplayer/exploration.rs)。保留原有制作和供水模块。各组共用[回环权威服](../../crates/client/tests/support/loopback.rs)，停服需成功通知并等待任务退出。
+
 ### 专项入口
 
 真实网络回归另跑 `just test-multiplayer`。工业双端用 `cargo test --locked --jobs 2 -p exa-client --test industry`，同一目标内运行建塔、回流、单元和管路等场景。跨进程操作用 [工业检查页](../../crates/native-ui/README.md)的同号准备、操作和停服审计。供水在争用结算后重开核对归属与能量，再验证排空和停服。居民追踪的票据失效由离线 UI 验证，重连由 Controller 验证，双端到期保留独立世界。
@@ -97,6 +99,18 @@ Linux [补给与短休](../../crates/native-desktop/README.md#出生补给野果
 [急救与继任](../../crates/native-desktop/README.md#第一代死亡与遗物取回)首次运行 `1798285494193` 时，返回出生点后 Tab 未能打开背包。关闭聊天的那帧仍拦截按键，若回执已到，测试会跳过下一帧。改为[检查输入已归还](../../crates/native-desktop/src/ui/world/tests/station/driver.rs)再按 Tab，另在[离线测试](../../crates/native-desktop/src/ui/world/tests.rs)中分别检查这两帧的按键归属。
 
 在 `38894c5` 上复跑编号 `1798285788936`。生命值降到 96 后，经鼠标选左腿包扎，取消和跳跃打断均未扣绷带。完成包扎并短休后重开，生命值 97、左腿损伤 12、绷带 3 份。第一代死亡和重开均显示六处流血、遗物包 1。重复点击未再次请求继任，第二代取回原撬棍一次，退出后世界锁和身份锁均可重新取得。以上桌面用例使用 Linux 虚拟输入、CPU 布局与 TLS QUIC 回环，未验证实机键鼠、GPU 画面或 Windows。
+
+### 2026-12-26 连接关闭和登录复核
+
+在 `612fd1e` 上用独占的测试身份锁阻止首次登录。主动关闭后发送 Ping 仍成功，网络线程直到锁释放才退出，且创建了 UUID。真实 QUIC 对端另发两条 Pong 和终止原因，主动关闭仍能取到消息。在 `58e5f2a` 的实现上重试，关闭后立即拒绝 Ping、丢弃旧事件，网络线程在释放身份锁前已结束，未创建 UUID。[远端断开用例](../../crates/client/tests/multiplayer/transport.rs)仍依次收到两条 Pong 和一次终止原因。关闭时保留已有身份的检查见[启动测试](../../crates/client/src/network_client/tests.rs)。
+
+[服务端写入顺序](../../crates/server/src/network/peer/tests.rs)把远景消息提前放入队列，逐次提交 25 个地面物品分页和世界快照。带时钟和无时钟两种情况下，远景都等到快照后才可发送。[命令接纳测试](../../crates/server/src/network/commands/tests/lifecycle.rs)分别检查注册前和应答前失去登录接收方、已入队命令失去接收方、重复登出及旧世代输入。
+
+[继任回归](../../crates/client/tests/multiplayer/succession.rs)使用全新正整数 `EXA_RESCUE_FIXTURE` 时，初始存档和两份身份位于 `target/rescue-quic/<编号>/`。原测试在 `1798286428435` 上通过，但漏复制了车辆和居民归档，独立读档失败。改为读回初始存档，再由正式写入方生成运行副本。编号 `1798286514723` 通过双客户端继任和重开，上一轮读档器独立重开 49 列并另存，初始目录内各文件 SHA256 未变。
+
+原 [CI](../../.github/workflows/verus.yml) 用两个精确名称只选中背压用例，手写帧对端的旧名称未命中。改为运行完整的 `multiplayer` 与 `frontier_ground` 测试目标。Linux 本地复跑时 40 项通过、4 项专项夹具默认忽略。另用 actionlint 检查工作流，未运行 GitHub 的 Windows 作业。
+
+在 `5963eac` 上复跑[单人继任](../../crates/native-desktop/README.md#第一代死亡与遗物取回)，编号 `1798286967566`。重开后第二代生命值为 100，原撬棍仅取回一次。用例在 Linux 上使用虚拟输入与 QUIC 回环，未操作桌面鼠标。
 
 ## R7 行为验收矩阵
 

@@ -9,12 +9,13 @@
 | 玩家看到的流程 | 状态归属与转换 | 必须保留的边界 |
 | --- | --- | --- |
 | 开始、取消、返回或退出 | [Controller](crates/native-client/src/controller/startup.rs) 在菜单与背景呈现两次后才提交首次单人或联机请求。离线演示直接进入世界。[Host](crates/native-client/src/host.rs) 按就绪状态切换 Home、Entering、World，Stopping 等待清理，AfterStop 记录返回、切换或退出 | 取消时清除延迟请求。退出后不再换场。保存失败返回首页并显示错误，允许再次退出 |
-| 联机与本地服 | [Session](crates/client/src/session.rs) 持有[桌面](crates/native-desktop/src/main.rs)注入的[启动函数](crates/local-server/src/lib.rs)。[Connection](crates/client/src/session/connection.rs) 从 Offline 进入 Demo、Remote 或 Starting。只有 Starting 接受 Ready 并转 Local。停服进入 Saving，工作线程持锁到保存结束，再由 Finished 通知会话 | 已关闭的传输单独等待回收。保存期间迟到的 Ready 不得再发起连接 |
-| 权威服发送 | [交付策略](crates/server/src/voxel/delivery.rs)将关键回执和[整批快照](crates/server/src/voxel/live.rs)放入实时队列。远景独立排队。[QUIC 写入方](crates/server/src/network/mod.rs)优先取实时消息，时钟、分页和对应的世界快照连续写出 | 关键消息入队失败时终止该会话，独立信号能打断阻塞中的写入。[回环测试](crates/server/src/network/commands.rs)用 1 字节接收窗口验证终止与登出 |
+| 联机与本地服 | [Session](crates/client/src/session.rs) 持有[桌面](crates/native-desktop/src/main.rs)注入的[启动函数](crates/local-server/src/lib.rs)。[Connection](crates/client/src/session/connection.rs) 从 Offline 进入 Demo、Remote 或 Starting。只有 Starting 接受 Ready 并转 Local。停服进入 Saving，工作线程持锁到保存结束，再由 Finished 通知会话 | 保存期间迟到的 Ready 不得再发起连接。Finished 先到时也须关闭本地传输。重复关闭保留错误，保存错误优先。旧传输单独回收，不得向新会话投递消息 |
+| 权威服发送 | [交付策略](crates/server/src/voxel/delivery.rs)将关键回执和[整批快照](crates/server/src/voxel/live.rs)放入实时队列。远景独立排队。[单连接写入方](crates/server/src/network/peer.rs)优先取实时消息。从时钟或首张地面分页起，一直写到对应的 World3d 才能恢复远景。成功写出快照后更新地形额度 | 关键消息入队失败时终止该会话，独立信号能打断阻塞中的写入。[回环测试](crates/server/src/network/commands/tests.rs)用 1 字节接收窗口验证终止与登出 |
 | 桌面接收 | [单一 FIFO](crates/client/src/network_client/inbox.rs)按完整帧入队。普通消息 256 槽，仅 `Chunk3d.blocks` 长度和容量均为 4096 时用独立的 392 槽，另留 1 槽给断开事件。[Session::tick](crates/client/src/session.rs) 每次合计最多取 256 个事件 | 出队释放对应额度。某类满时唯一读者等在当前消息，后帧不能越过。持续拥堵仍可能触发服务端慢端保护 |
 | 收到世界快照 | [帧校验与发布](crates/client-core/src/voxel/online/adoption.rs)准备场景、驾驶预测、私人回执和地面物品，全部通过后才确认输入、更新世界并重放 | 私人视图与车辆、对话请求流一起创建、延续或清除。任一候选失败时，旧帧、输入队列和确认序号保持不变 |
 | 发送请求 | 连接持有[七组独立编号](crates/client/src/session/requests.rs)，分别用于食水与护理、制作、工艺单元、供电供水、装配检查、蒸馏和铺管。客户端只在消息成功入队后推进发送编号 | 制作和供电供水还要跟进本人快照已处理的最大编号。换代重置制作编号，同一连接再次收到 Welcome 时保留发号进度。移动与容器 Ping 独立处理 |
-| 网络断开 | [QuicSession](crates/client/src/network_client.rs) 关闭接收端唤醒等待，停止信号可取消读写。发送端只发布一次终止事件，工作线程意外消失且未发终止时由轮询补报一次 | 队列暂空继续等。断线清空世界，不自动重发。新 Welcome 更新代次、清除请求和网格，沿用同一连接的请求序号 |
+| 网络断开 | [QuicSession](crates/client/src/network_client.rs) 分开记录收发状态与线程退出。远端断开时按序取完已排队消息再报告一次原因。工作线程意外退出且未发终止事件时，轮询补报一次 | 本地主动关闭立即拒收新动作，丢弃积压和迟到事件，取消[身份锁等待](crates/client/src/identity.rs)和网络读写。已开始的 UUID 写入仍持锁完成。断线清空世界，不自动重发 |
+| 登录与命令 | [接纳登录](crates/server/src/network/commands/login.rs)后若回执无人接收，撤销注册、注销设计任务并请求保存。[玩家命令](crates/server/src/network/commands/player.rs)入队后即使发起方停止等待也按序处理 | 上一代移动输入只推进接收序号。登出与发送失败可重复触发清理，旧连接的注销不能影响同一 UUID 的新连接 |
 | 出生与角色切换 | [WorldPhase](crates/client-core/src/voxel.rs) 从 AwaitWelcome 到 Loading，首次邻域就绪后进入 Playing 或 AwaitSuccessor。[Host::advance](crates/native-client/src/host.rs) 比较会话代次、阶段与生命状态 | 变化时重置世界操作与插值，当帧跳过移动。已就绪的角色仍受未知空间阻挡。死亡界面仍在线 |
 | 运动、飞行、纠正 | [Locomotion](crates/simulation/src/lib.rs) 从权威飞行和接地事实选择地面、空中或飞行规则。[预测队列](crates/client-core/src/voxel.rs) 入队后才预测，快照确认后重放。[Movement](crates/client/src/movement.rs) 插值 | `seq` 只确认已执行输入。飞行优先于接地，仍做碰撞。纠正与新生命不能从旧位置插值 |
 | 生存食水 | [Needs](crates/server/src/voxel/needs.rs) 从正常消耗进入零值抢救期，再进入持续扣血。两项都大于零才清除倒计时。扣至零 HP 走原有死亡结算 | 离线或死亡时停止消耗。继任在已验证的角色切换后重置身体并发食水，保留 UUID 的领取和采果时间。区域再生使用世界时钟。[即时操作](crates/server/src/voxel/needs/actions.rs)试算失败只更新本次请求的反馈与编号，保留身体、背包和冷却 |
@@ -50,7 +51,7 @@
 
 | 流程 | 状态归属与转换 | 失效或恢复 |
 | --- | --- | --- |
-| 协议 37 登录 | [服务端](crates/server/src/network/commands.rs)先校验生存配方，再注册角色。依次发 Welcome3d、时钟、ItemCatalog，仅生存追加 RecipeCatalog（配方与练习）。[客户端](crates/client-core/src/voxel/crafting.rs)在首次生存快照前按本次物品表建索引，AwaitRecipes → Ready 或 Invalid | 版本不符拒绝登录。缺表或坏表时制作不可用，重复或迟到的表不替换已有状态。换代保留表，重连重新接收。World3d 只向本人同步本代成长、动作及最近事件 |
+| 协议 37 登录 | [服务端](crates/server/src/network/commands/login.rs)先校验生存配方，再注册角色。依次发 Welcome3d、时钟、ItemCatalog，仅生存追加 RecipeCatalog（配方与练习）。[客户端](crates/client-core/src/voxel/crafting.rs)在首次生存快照前按本次物品表建索引，AwaitRecipes → Ready 或 Invalid | 版本不符拒绝登录。缺表或坏表时制作不可用，重复或迟到的表不替换已有状态。换代保留表，重连重新接收。World3d 只向本人同步本代成长、动作及最近事件 |
 | 职业与练习 | [Progression](crates/model/src/progression.rs)初始未选职业，三项经验均为零。可先练习。每代只能选一次，制作中不能选。木匠、医护员、机械师分别为木工、急救、机械加 10 经验，不发装备 | 成功结算才奖励配方经验，每项封顶 60。0、10、30、60 对应 0–3 级。达到门槛才可开始，按开始时等级取基础耗时的 100%、90%、80%、70%，向上取整到模拟步，至少一步 |
 | 预检与发送 | [会话](crates/client/src/session/crafting.rs)绑定本次登录、玩家、世代、背包版本及已处理的最大请求号。开始前重做[预检](crates/simulation/src/crafting/practice.rs)，比对目标与预览。开始动作参数只有配方 ID 和可选目标格。成功入队才更新本地制作请求号并等待，库存和经验由快照更新 | 等待期间制作通道只允许取消刚入队的开始请求。快照中的已处理最大号达到待确认号即解除等待，与运动 seq、食水请求无关。同一连接再收 Welcome 会作废旧确认与等待，保留发号进度。断线或成功换代重置，不重发 |
 | 去重与反馈 | [服务端](crates/server/src/voxel/crafting/request.rs)校验连接对应玩家、在线档案、存活世代及[请求范围](crates/protocol/src/crafting.rs)。请求号 1 至 i64::MAX，背包版本 0 至 i64::MAX。忽略身份或范围不符、重复或倒序的请求。通过后先更新 `CraftView.request_id`，再核对版本和动作，拒绝也占号。请求号用尽须重连 | 开始成功仅表示进入倒计时，开始号即动作号。主动取消须版本和动作号都匹配，反馈用取消请求号。完成或被动中断的 `result.request_id` 用开始号。例如 2 号取消被拒，1 号仍可完成，已处理最大号保持 2 |
