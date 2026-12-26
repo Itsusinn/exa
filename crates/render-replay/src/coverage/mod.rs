@@ -2,14 +2,12 @@
 //! See the crate README for the boundary between staging and publishing a resource.
 
 mod selection;
+mod sync;
 mod upload;
 
-use crate::{distant_plan, CHUNK_EDGE, FAR_FINE_RADIUS, VIEW_RADIUS};
+use crate::{CHUNK_EDGE, FAR_FINE_RADIUS};
+use exa_protocol::valid_column;
 pub use exa_protocol::DistantTileKey as Tile;
-use exa_protocol::{
-    distant_tile_block_count, valid_column, valid_voxel, MAX_CACHED_TILES, MAX_DISTANT_CACHE_BYTES,
-    MAX_LOADED_SECTIONS,
-};
 pub use selection::{Cut, Report, Work};
 use std::collections::{BTreeMap, BTreeSet};
 pub use upload::{StageError, Uploads};
@@ -180,170 +178,6 @@ impl Display {
             .map(|s| &self.near[s])
             .chain(&self.fallback)
             .chain(self.cut.far.iter().map(|k| &self.far[k]))
-    }
-
-    /// Applies a complete roster, including silent removals of empty sections.
-    /// All validation precedes mutation. A new session resets every watermark.
-    pub fn sync(&mut self, input: Snapshot, now_ms: u64) -> Result<Changes, &'static str> {
-        let Snapshot {
-            network,
-            center,
-            world_ready,
-            raw,
-            sections,
-            dirty,
-        } = input;
-        if network.session == 0
-            || network.epoch == 0
-            || network < self.network
-            || (network == self.network && self.roots.is_empty())
-            || (network == self.network && center != self.center)
-            || !valid_column(center)
-        {
-            return Err("invalid or stale network view");
-        }
-        if sections.len() > MAX_LOADED_SECTIONS
-            || sections
-                .iter()
-                .any(|&s| !valid_voxel(s) || s.iter().any(|v| v % CHUNK_EDGE != 0))
-        {
-            return Err("invalid near grid");
-        }
-        if raw.len() > MAX_CACHED_TILES
-            || raw
-                .keys()
-                .copied()
-                .map(distant_tile_block_count)
-                .sum::<Option<usize>>()
-                .is_none_or(|bytes| bytes > MAX_DISTANT_CACHE_BYTES)
-        {
-            return Err("invalid raw cache");
-        }
-
-        let mut changes = if network.session != self.network.session {
-            self.close()
-        } else {
-            Changes::default()
-        };
-        self.now = self.now.max(now_ms);
-        let replan = network != self.network;
-        let mut changed = BTreeSet::new();
-        if replan {
-            let plan = distant_plan(center);
-            self.roots = plan.roots.into_iter().collect();
-            self.leaves = plan.leaves;
-            self.wanted = plan.nodes.into_iter().collect();
-            self.network = network;
-            self.center = center;
-            self.far.retain(|&tile, old| {
-                if self.roots.contains(&ancestor(tile, 32)) {
-                    return true;
-                }
-                changes.released.insert(old.ticket);
-                self.vertices -= old.vertices;
-                false
-            });
-        }
-        self.world_ready = world_ready;
-        self.raw = raw;
-        for (&tile, &version) in &self.raw {
-            let stamp = self.known.entry(tile).or_insert(version);
-            if version.mesh_revision > stamp.mesh_revision {
-                *stamp = version;
-                if self.far.contains_key(&tile) {
-                    changed.insert(ancestor(tile, 32));
-                }
-            }
-        }
-        self.prune_watermarks();
-        self.targets
-            .retain(|&s, _| sections.contains(&s) && in_radius(fine(s), center, VIEW_RADIUS));
-        for origin in sections {
-            if !in_radius(fine(origin), center, VIEW_RADIUS) {
-                continue;
-            }
-            let old = self.targets.get(&origin);
-            let installed = self.near.get(&origin).map(|r| &r.ticket);
-            if dirty.contains(&origin)
-                || old.is_none()
-                || (old != installed
-                    && !matches!(old, Some(Ticket::Near { network: n, .. }) if *n == network))
-            {
-                if installed.is_some() {
-                    changed.insert(ancestor(fine(origin), 32));
-                }
-                self.serial += 1;
-                self.targets.insert(
-                    origin,
-                    Ticket::Near {
-                        network,
-                        origin,
-                        serial: self.serial,
-                    },
-                );
-            }
-        }
-        self.reconcile_ready(&mut changes);
-
-        // Select against the new watermarks before deciding which old terrain
-        // still needs temporary coverage. Retire replaced slots before admission.
-        let mut removed = Vec::new();
-        self.near.retain(|&s, r| {
-            if self.targets.contains_key(&s) {
-                return true;
-            }
-            changed.insert(ancestor(fine(s), 32));
-            removed.push((s, *r));
-            false
-        });
-        self.select(&mut changes, (!replan).then_some(&changed));
-        let mut vertices = self.fallback_vertices();
-        for (origin, mut old) in removed {
-            changes.unloaded.insert(old.ticket);
-            if old.vertices > 0
-                && in_radius(fine(origin), center, FAR_FINE_RADIUS)
-                && !self.cut.far.contains(&fine(origin))
-                && self.fallback.len() < MAX_FALLBACK
-                && old.vertices <= MAX_FALLBACK_VERTICES - vertices
-            {
-                old.since_ms = self.now;
-                vertices += old.vertices;
-                self.fallback.push(old);
-            } else {
-                changes.released.insert(old.ticket);
-            }
-        }
-        Ok(changes)
-    }
-
-    fn prune_watermarks(&mut self) {
-        self.known
-            .retain(|tile, _| self.raw.contains_key(tile) || self.far.contains_key(tile));
-    }
-
-    // Scene::take_distant already removed the CPU dirty flag. If a retained
-    // tile still matches BOTH revisions, don't lose that work on an epoch
-    // change. A previous-session queue was dropped by close() above.
-    fn reconcile_ready(&mut self, changes: &mut Changes) {
-        for ticket in self.ready.keys().copied().collect::<Vec<_>>() {
-            if self.current(ticket) {
-                continue;
-            }
-            let count = self.ready.remove(&ticket).unwrap();
-            if let Ticket::Far { tile, version, .. } = ticket {
-                let new = Ticket::Far {
-                    network: self.network,
-                    tile,
-                    version,
-                };
-                if self.current(new) {
-                    self.ready.insert(new, count);
-                    changes.retagged.insert(ticket, new);
-                    continue;
-                }
-            }
-            changes.cancelled.insert(ticket);
-        }
     }
 
     /// Oldest outstanding first. Pass these origins to Mesher::set_fallback_columns.

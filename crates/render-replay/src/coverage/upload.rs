@@ -179,6 +179,10 @@ impl Display {
                     }
                     for key in victims {
                         let victim = self.far.remove(&key).unwrap();
+                        // Only evicting a far key can retire its last reference.
+                        if !self.raw.contains_key(&key) {
+                            self.known.remove(&key);
+                        }
                         changes.released.insert(victim.ticket);
                     }
                     self.vertices = total;
@@ -194,7 +198,6 @@ impl Display {
         if changes.installed.is_empty() {
             self.expire(&mut changes);
         } else {
-            self.prune_watermarks();
             let roots = changes
                 .installed
                 .iter()

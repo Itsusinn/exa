@@ -543,7 +543,11 @@ fn filled_display(count: usize) -> (Display, Snapshot) {
 
 #[test]
 fn full_cache_defers_fine_then_replaces_256_and_retries() {
-    let (mut d, s) = filled_display(MAX_NODES);
+    let (mut d, mut s) = filled_display(MAX_NODES);
+    // One child still has raw data when its displayed mesh is evicted.
+    let retained = tile(1024, 1024, 1);
+    s.raw.insert(retained, d.watermarks()[&retained]);
+    let _ = sync(&mut d, &s);
     assert_eq!(d.reclaimable().count(), 0);
     let coarse = tile(1024, 1024, 16);
     let fine = tile(384, 384, 1);
@@ -580,6 +584,15 @@ fn full_cache_defers_fine_then_replaces_256_and_retries() {
     let swap = d.complete([c], 2);
     assert_eq!(swap.installed, [c]);
     assert_eq!(swap.released, retired);
+    for ticket in &retired {
+        let Ticket::Far { tile, .. } = ticket else {
+            unreachable!()
+        };
+        assert_eq!(d.watermarks().get(tile), s.raw.get(tile));
+    }
+    s.raw.remove(&retained);
+    let _ = sync(&mut d, &s);
+    assert!(!d.watermarks().contains_key(&retained));
     assert_eq!(d.far().len(), 1281);
     assert_eq!(d.cut().covered_columns, 1536);
     assert!(d.cut().far.contains(&coarse));
@@ -653,6 +666,87 @@ fn staged_cpu_result_survives_motion_but_old_callback_does_not() {
     let _ = publish(&mut d, [edited], 6);
     assert_eq!(d.cut().near, s.sections);
     assert!(d.cut().far.is_empty());
+}
+
+#[test]
+fn raw_updates_preserve_pending_near_work_and_same_size_swaps_cancel_only_removed_keys() {
+    let mut d = Display::default();
+    let mut s = snapshot([-1, 0], 1);
+    let left = [-16, 0, 0];
+    let right = [0, 0, 0];
+    let remote = tile(-32, 0, 1);
+    s.sections.extend([left, right]);
+    s.raw.insert(remote, version(1));
+    let _ = sync(&mut d, &s);
+    let kept = d.near_targets()[&left];
+    let replaced = d.near_targets()[&right];
+    let old_far = far(&s, remote);
+    for t in [kept, replaced, old_far] {
+        d.stage(t, 6).unwrap();
+    }
+
+    s.raw.insert(remote, version(2));
+    let changed = sync(&mut d, &s);
+    assert_eq!(changed.cancelled, BTreeSet::from([old_far]));
+    assert_eq!(d.uploads(3).tickets, [kept, replaced]);
+    let fresh = far(&s, remote);
+    d.stage(fresh, 12).unwrap();
+    s.sections.remove(&right);
+    let added = [0, 16, 0];
+    s.sections.insert(added);
+    let changed = sync(&mut d, &s);
+    assert_eq!(changed.cancelled, BTreeSet::from([replaced]));
+    assert_eq!(
+        d.pending_near().collect::<Vec<_>>(),
+        [(added, d.near_targets()[&added])]
+    );
+    assert_eq!(
+        d.complete([replaced, old_far, kept, fresh], 2).installed,
+        [kept, fresh]
+    );
+    assert_eq!(d.far()[&remote].vertices, 12);
+    assert_eq!(d.near()[&left].ticket, kept);
+}
+
+#[test]
+fn invalid_replacement_session_preserves_staged_jobs_and_fallback_deadline() {
+    let mut d = Display::default();
+    let mut s = snapshot([0, 0], 1);
+    let remote = tile(16, 0, 1);
+    s.raw.insert(remote, version(1));
+    s.sections.insert([0; 3]);
+    let _ = sync(&mut d, &s);
+    let first = d.near_targets()[&[0; 3]];
+    let _ = publish(&mut d, [first], 12);
+    s.sections.clear();
+    let _ = d.sync(s.clone(), 2).unwrap();
+    let pending = far(&s, remote);
+    d.stage(pending, 24).unwrap();
+
+    // A malformed future view must not close the current session, expire
+    // previous terrain, or consume the next session number.
+    let mut bad = snapshot([0, 0], 1);
+    bad.network.session += 1;
+    bad.raw.insert(tile(1, 0, 1), version(7));
+    bad.sections.insert([0, -16, 0]);
+    assert_eq!(
+        d.sync(bad.clone(), u64::MAX).unwrap_err(),
+        "invalid near grid"
+    );
+    bad.sections.clear();
+    assert_eq!(d.sync(bad, u64::MAX).unwrap_err(), "invalid raw cache");
+    assert_eq!(d.fallback()[0].ticket, first);
+    assert_eq!(d.ready()[&pending], 24);
+    let accepted = d.complete([pending], 2 + FALLBACK_MS);
+    assert_eq!(accepted.installed, [pending]);
+    assert!(accepted.released.is_empty());
+    assert_eq!(
+        d.complete([], 3 + FALLBACK_MS).released,
+        BTreeSet::from([first])
+    );
+    assert_eq!(report(&d).expired, 1);
+    s.network.session += 1;
+    assert_eq!(sync(&mut d, &s).released, BTreeSet::from([pending]));
 }
 
 #[test]
