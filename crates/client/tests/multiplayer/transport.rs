@@ -321,3 +321,65 @@ async fn wrong_certificate_is_rejected_and_missing_file_surfaces_asynchronously(
     drop(transport);
     server.shutdown().await;
 }
+
+async fn finished_with_backlog() -> anyhow::Result<QuicSession> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (endpoint, cert) = make_server_endpoint("127.0.0.1:0".parse()?)?;
+        let identity = identity_path();
+        let session =
+            QuicSession::connect_identity(endpoint.local_addr()?, "reader".into(), cert, identity)?;
+        let connection = endpoint.accept().await.unwrap().await?;
+        let (mut send, _login) = connection.accept_bi().await?;
+        // Leave the UI idle until both payloads and the terminal reason are queued.
+        for message in [
+            ServerMessage::Pong { seq: 7 },
+            ServerMessage::Pong { seq: 8 },
+            ServerMessage::Error {
+                code: 1,
+                text: "end of test".into(),
+            },
+        ] {
+            let bytes = rmp_serde::to_vec(&message)?;
+            send.write_all(&u32::try_from(bytes.len())?.to_be_bytes())
+                .await?;
+            send.write_all(&bytes).await?;
+        }
+        let mut poll = tokio::time::interval(Duration::from_millis(5));
+        while !session.finished() {
+            poll.tick().await;
+        }
+        Ok::<_, anyhow::Error>(session)
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn peer_disconnect_drains_messages_in_order_before_one_reason() -> anyhow::Result<()> {
+    let mut session = finished_with_backlog().await?;
+    for expected in [7, 8] {
+        assert!(matches!(
+            session.poll(),
+            Some(NetworkEvent::Message(ServerMessage::Pong { seq })) if seq == expected
+        ));
+    }
+    assert!(matches!(
+        session.poll(),
+        Some(NetworkEvent::Disconnected(reason)) if reason == "end of test"
+    ));
+    assert!(session.poll().is_none());
+    assert!(session.send(ClientMessage::Ping { seq: 9 }).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_close_discards_unread_messages_and_terminal_reason() -> anyhow::Result<()> {
+    let mut session = finished_with_backlog().await?;
+    session.close();
+    session.close();
+    assert!(
+        session.poll().is_none(),
+        "Retired session delivered an event"
+    );
+    assert!(session.send(ClientMessage::Ping { seq: 9 }).is_err());
+    Ok(())
+}

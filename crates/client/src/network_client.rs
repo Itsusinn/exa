@@ -5,14 +5,7 @@ use exa_codec::frame;
 use anyhow::{Context, Result};
 use exa_protocol::{ClientMessage, ServerMessage, PROTOCOL_VERSION};
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
-use std::{
-    net::SocketAddr,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Duration,
-};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, thread::JoinHandle, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
 mod inbox;
@@ -30,25 +23,34 @@ pub trait Transport {
     }
 }
 
-struct Finished(Arc<AtomicBool>);
-impl Drop for Finished {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
+// Delivery and thread completion are independent. A finished worker can
+// still have unread events, and a closed session can still be shutting down.
+enum Delivery {
+    Open {
+        outgoing: mpsc::Sender<ClientMessage>,
+        incoming: inbox::Receiver,
+        shutdown: oneshot::Sender<()>,
+    },
+    Closed,
+    Reported,
+}
+
+struct Worker<'a> {
+    outgoing: mpsc::Receiver<ClientMessage>,
+    incoming: &'a inbox::Sender,
+    shutdown: oneshot::Receiver<()>,
 }
 
 pub struct QuicSession {
-    outgoing: mpsc::Sender<ClientMessage>,
-    incoming: inbox::Receiver,
-    shutdown: Option<oneshot::Sender<()>>,
-    finished: Arc<AtomicBool>,
+    delivery: Delivery,
+    worker: JoinHandle<()>,
 }
 impl QuicSession {
     pub fn connect_identity(
         address: SocketAddr,
         name: String,
         certificate: Vec<u8>,
-        identity: std::path::PathBuf,
+        identity: PathBuf,
     ) -> Result<Self> {
         Self::connect_with(address, name, identity, move || Ok(certificate))
     }
@@ -56,7 +58,7 @@ impl QuicSession {
         address: SocketAddr,
         name: String,
         path: String,
-        identity: std::path::PathBuf,
+        identity: PathBuf,
     ) -> Result<Self> {
         Self::connect_with(address, name, identity, move || {
             std::fs::read(&path).with_context(|| format!("read server certificate: {path}"))
@@ -65,99 +67,80 @@ impl QuicSession {
     fn connect_with(
         address: SocketAddr,
         name: String,
-        identity: std::path::PathBuf,
+        identity: PathBuf,
         certificate: impl FnOnce() -> Result<Vec<u8>> + Send + 'static,
     ) -> Result<Self> {
+        Self::spawn(move |worker| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(run_session(address, name, identity, certificate, worker))
+        })
+    }
+
+    fn spawn(run: impl FnOnce(Worker<'_>) -> Result<()> + Send + 'static) -> Result<Self> {
         let (outgoing, outgoing_rx) = mpsc::channel(64);
         let (incoming_tx, incoming) = inbox::channel();
         let (shutdown, shutdown_rx) = oneshot::channel();
-        let finished = Arc::new(AtomicBool::new(false));
-        let worker_finished = finished.clone();
-        let _ = std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("exa-network".into())
             .spawn(move || {
-                let _finished = Finished(worker_finished);
-                let player_uuid = match crate::identity::load_or_create(&identity) {
-                    Ok(id) => id,
-                    Err(e) => {
-                        incoming_tx.disconnect(format!("client identity: {e:#}"));
-                        return;
-                    }
-                };
-                let certificate = match certificate() {
-                    Ok(bytes) => bytes,
-                    Err(e) => {
-                        incoming_tx.disconnect(format!("{e:#}"));
-                        return;
-                    }
-                };
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(r) => r,
-                    Err(e) => {
-                        incoming_tx.disconnect(e.to_string());
-                        return;
-                    }
-                };
-                runtime.block_on(async move {
-                    let result = run_session(
-                        address,
-                        name,
-                        player_uuid,
-                        certificate,
-                        outgoing_rx,
-                        &incoming_tx,
-                        shutdown_rx,
-                    )
-                    .await;
-                    let reason = match result {
-                        Ok(()) => "Connection closed".into(),
-                        Err(e) => format!("{e:#}"),
-                    };
-                    incoming_tx.disconnect(reason);
+                let result = run(Worker {
+                    outgoing: outgoing_rx,
+                    incoming: &incoming_tx,
+                    shutdown: shutdown_rx,
                 });
+                let reason = match result {
+                    Ok(()) => "Connection closed".into(),
+                    Err(e) => format!("{e:#}"),
+                };
+                incoming_tx.disconnect(reason);
             })?;
         Ok(Self {
-            outgoing,
-            incoming,
-            shutdown: Some(shutdown),
-            finished,
+            delivery: Delivery::Open {
+                outgoing,
+                incoming,
+                shutdown,
+            },
+            worker,
         })
     }
 }
 impl Transport for QuicSession {
     fn send(&self, message: ClientMessage) -> Result<(), String> {
-        self.outgoing
-            .try_send(message)
-            .map_err(|e| format!("Unable to queue action: {e}"))
+        match &self.delivery {
+            Delivery::Open { outgoing, .. } => outgoing.try_send(message),
+            _ => Err(mpsc::error::TrySendError::Closed(message)),
+        }
+        .map_err(|e| format!("Unable to queue action: {e}"))
     }
     fn poll(&mut self) -> Option<NetworkEvent> {
-        match self.incoming.try_recv() {
-            Ok((event, _permit)) => {
-                if matches!(event, NetworkEvent::Disconnected(_)) {
-                    self.shutdown.take();
-                }
-                Some(event)
-            }
-            Err(mpsc::error::TryRecvError::Empty) => None,
+        let Delivery::Open { incoming, .. } = &mut self.delivery else {
+            return None;
+        };
+        let event = match incoming.try_recv() {
+            Ok((event, _permit)) => event,
+            Err(mpsc::error::TryRecvError::Empty) => return None,
             // A worker that stopped before publishing its terminal event
             // must not leave the menu waiting for a connection forever.
-            Err(mpsc::error::TryRecvError::Disconnected) => self
-                .shutdown
-                .take()
-                .map(|_| NetworkEvent::Disconnected("网络任务意外结束，请重新连接。".into())),
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                NetworkEvent::Disconnected("网络任务意外结束，请重新连接。".into())
+            }
+        };
+        if matches!(event, NetworkEvent::Disconnected(_)) {
+            self.delivery = Delivery::Reported;
         }
+        Some(event)
     }
     fn close(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
+        if let Delivery::Open { shutdown, .. } =
+            std::mem::replace(&mut self.delivery, Delivery::Closed)
+        {
+            let _ = shutdown.send(());
         }
-        self.incoming.close();
     }
     fn finished(&self) -> bool {
-        self.finished.load(Ordering::Acquire)
+        self.worker.is_finished()
     }
 }
 impl Drop for QuicSession {
@@ -197,21 +180,56 @@ pub async fn connect_endpoint(
     .await??;
     Ok((endpoint, connection))
 }
+
+async fn receive_messages(mut recv: RecvStream, incoming: &inbox::Sender) -> Result<()> {
+    loop {
+        let message = read_message(&mut recv).await?;
+        if let ServerMessage::Error { text, .. } = &message {
+            anyhow::bail!("{text}");
+        }
+        incoming.send(message).await?;
+    }
+}
+
+async fn send_actions(
+    mut send: SendStream,
+    mut outgoing: mpsc::Receiver<ClientMessage>,
+) -> Result<()> {
+    while let Some(message) = outgoing.recv().await {
+        write_message(&mut send, &message).await?;
+    }
+    Ok(())
+}
+
 async fn run_session(
     address: SocketAddr,
     name: String,
-    player_uuid: [u8; 16],
-    certificate: Vec<u8>,
-    mut outgoing: mpsc::Receiver<ClientMessage>,
-    incoming: &inbox::Sender,
-    mut shutdown: oneshot::Receiver<()>,
+    identity: PathBuf,
+    certificate: impl FnOnce() -> Result<Vec<u8>>,
+    worker: Worker<'_>,
 ) -> Result<()> {
+    let Worker {
+        outgoing,
+        incoming,
+        mut shutdown,
+    } = worker;
+    let Some(player_uuid) = crate::identity::load_or_create_cancellable(&identity, &mut shutdown)
+        .await
+        .context("client identity")?
+    else {
+        return Ok(());
+    };
+    if shutdown.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
+        return Ok(());
+    }
+    let certificate = certificate()?;
     let (endpoint, connection) = tokio::select! {
+        biased;
         _ = &mut shutdown => return Ok(()),
         result = connect_endpoint(address, certificate) => result?,
     };
     let io = async {
-        let (mut send, mut recv) = connection.open_bi().await?;
+        let (mut send, recv) = connection.open_bi().await?;
         write_message(
             &mut send,
             &ClientMessage::Login {
@@ -221,26 +239,14 @@ async fn run_session(
             },
         )
         .await?;
-        let read = async {
-            loop {
-                let message = read_message(&mut recv).await?;
-                if let ServerMessage::Error { text, .. } = &message {
-                    anyhow::bail!("{text}");
-                }
-                incoming.send(message).await?;
-            }
-            #[allow(unreachable_code)]
-            Ok::<(), anyhow::Error>(())
-        };
-        let write = async {
-            while let Some(message) = outgoing.recv().await {
-                write_message(&mut send, &message).await?;
-            }
-            Ok::<(), anyhow::Error>(())
-        };
-        tokio::select! { result = read => result, result = write => result }
+        // Keep the reader alive across every action, including partial frames.
+        tokio::select! {
+            result = receive_messages(recv, incoming) => result,
+            result = send_actions(send, outgoing) => result,
+        }
     };
     let result = tokio::select! {
+        biased;
         _ = &mut shutdown => Ok(()),
         result = io => result,
     };
@@ -249,6 +255,7 @@ async fn run_session(
     let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
     result
 }
+
 pub async fn write_message(send: &mut SendStream, message: &ClientMessage) -> Result<()> {
     let data = rmp_serde::to_vec(message)?;
     /* Send the original slice paired with its checked prefix.
@@ -285,32 +292,4 @@ pub async fn read_message(recv: &mut RecvStream) -> Result<ServerMessage> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn worker_exit_reports_exactly_one_terminal_event() {
-        for graceful in [true, false] {
-            let (outgoing, _rx) = mpsc::channel(1);
-            let (events, incoming) = inbox::channel();
-            let (shutdown, _stop) = oneshot::channel();
-            let mut session = QuicSession {
-                outgoing,
-                incoming,
-                shutdown: Some(shutdown),
-                finished: Arc::new(AtomicBool::new(false)),
-            };
-            assert!(session.poll().is_none());
-            if graceful {
-                events.disconnect("bye".into());
-            } else {
-                drop(events);
-            }
-            let Some(NetworkEvent::Disconnected(reason)) = session.poll() else {
-                panic!("missing disconnect");
-            };
-            assert_eq!(reason == "bye", graceful);
-            assert!(session.poll().is_none());
-        }
-    }
-}
+mod tests;
