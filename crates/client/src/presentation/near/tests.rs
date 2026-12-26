@@ -2,6 +2,52 @@ use super::*;
 use exa_protocol::{ServerMessage, AIR, CHEST, DIRT, GRASS, ICE, MOSS_STONE, STONE, WATER};
 
 #[test]
+fn anchor_refresh_tracks_the_sections_that_capture_moved_or_removed_equipment() {
+    use exa_simulation::equipment::routed_pipe;
+    let mut model = Model::default();
+    let mut occlusion = AnchorOcclusion::default();
+    let mut refresh = BTreeSet::new();
+    let mut previous = BTreeSet::new();
+    let mut old_position = None;
+    for (revision, position, affected) in [
+        (1, Some([-1, 15, 0]), 8),
+        (2, Some([-1, 15, 0]), 8),
+        (3, Some([22, 22, 22]), 1),
+        (4, Some([23, 22, 22]), 1),
+        (5, None, 0),
+    ] {
+        model.terrain.equipment.clear();
+        if let Some(p) = position {
+            model
+                .terrain
+                .equipment
+                .insert(1, routed_pipe(p, [0, 1], 1, revision));
+        }
+        let mut captured = BTreeSet::new();
+        for x in [-16, 0, 16] {
+            for y in [0, 16] {
+                for z in [-16, 0, 16] {
+                    let origin = [x, y, z];
+                    if !SurfaceInput::capture(&model, origin).devices.is_empty() {
+                        captured.insert(origin);
+                    }
+                }
+            }
+        }
+        assert_eq!(captured.len(), affected);
+        refresh.clear();
+        occlusion.update(&model, &mut refresh);
+        if old_position == position {
+            assert!(refresh.is_empty());
+        } else {
+            assert_eq!(refresh, previous.union(&captured).copied().collect());
+        }
+        old_position = position;
+        previous = captured;
+    }
+}
+
+#[test]
 fn signed_section_tags_follow_load_edit_and_unload() {
     let mut model = Model::default();
     let origin = [-16, 0, -16];

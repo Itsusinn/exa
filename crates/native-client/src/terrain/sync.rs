@@ -1,5 +1,4 @@
 use super::*;
-use exa_protocol::CHUNK_EDGE;
 
 impl Terrain {
     fn clear(&mut self) -> Changes {
@@ -8,7 +7,7 @@ impl Terrain {
         self.network = Network::default();
         self.staged.clear();
         self.refresh.clear();
-        self.bounds.clear();
+        self.occlusion = AnchorOcclusion::default();
         self.equipment = 0;
         self.far_error = None;
         changes
@@ -109,7 +108,7 @@ impl Terrain {
             self.revision = m.revision;
             if first {
                 self.refresh.clear();
-                self.bounds.clear();
+                self.occlusion = AnchorOcclusion::default();
                 self.equipment = 0;
                 self.far_error = None;
             }
@@ -134,7 +133,8 @@ impl Terrain {
             }
         }
         if first || equipment_changed {
-            self.update_bounds(m);
+            self.equipment = m.equipment_geometry_revision;
+            self.occlusion.update(m, &mut self.refresh);
         }
         if changed || equipment_changed {
             let current = |p: &Section| {
@@ -150,31 +150,5 @@ impl Terrain {
             });
         }
         Ok(changes)
-    }
-
-    fn update_bounds(&mut self, m: &Model) {
-        self.equipment = m.equipment_geometry_revision;
-        let next = m
-            .terrain
-            .equipment
-            .values()
-            .map(|d| (d.origin, d.size()))
-            .collect();
-        // Occupied equipment cells hide neighbouring block anchors. Include a one-cell halo and floor negative coordinates.
-        for &(origin, size) in self.bounds.symmetric_difference(&next) {
-            let range = |i: usize| {
-                let low = (origin[i] - 1).div_euclid(CHUNK_EDGE);
-                let high = (origin[i] + size[i]).div_euclid(CHUNK_EDGE);
-                (low..=high).map(|c| c * CHUNK_EDGE)
-            };
-            for x in range(0) {
-                for y in range(1) {
-                    for z in range(2) {
-                        self.refresh.insert([x, y, z]);
-                    }
-                }
-            }
-        }
-        self.bounds = next;
     }
 }

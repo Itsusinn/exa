@@ -2,7 +2,7 @@
 use crate::grid::Grid;
 use exa_model::{Equipment, CHUNK_EDGE};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Footprint {
     first: [i32; 3],
     last: [i32; 3],
@@ -28,6 +28,25 @@ impl Footprint {
         Self {
             first: position,
             last: position,
+        }
+    }
+
+    /// The section starting at the given block origin.
+    pub fn section(origin: [i32; 3]) -> Self {
+        Self {
+            first: origin,
+            last: origin.map(|v| v.saturating_add(CHUNK_EDGE - 1)),
+        }
+    }
+
+    /// Include all adjacent cells, even across edges and corners.
+    pub fn with_border(self) -> Self {
+        if !self.contains(self.first) {
+            return self;
+        }
+        Self {
+            first: self.first.map(|v| v.saturating_sub(1)),
+            last: self.last.map(|v| v.saturating_add(1)),
         }
     }
 
@@ -157,6 +176,27 @@ mod tests {
     }
 
     #[test]
+    fn bordered_sections_cover_exactly_one_extra_cell_on_every_side() {
+        for origin in [[-16, 0, 16], [i32::MIN; 3], [i32::MAX - 15; 3]] {
+            let section = Footprint::section(origin);
+            assert_eq!(section.cells().count(), 4096);
+            let expanded = section.with_border();
+            let mut expected = BTreeSet::new();
+            for p in section.cells() {
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            let d = [dx, dy, dz];
+                            expected.insert(std::array::from_fn(|i| p[i].saturating_add(d[i])));
+                        }
+                    }
+                }
+            }
+            assert_eq!(expanded.cells().collect::<BTreeSet<_>>(), expected);
+        }
+    }
+
+    #[test]
     fn zero_sized_draft_has_no_cells_or_sections_even_when_inside_a_tank() {
         let mut tank = Placement {
             kind: EquipmentKind::Tank,
@@ -171,6 +211,7 @@ mod tests {
             height: 0,
         });
         verify(&tank);
+        assert_eq!(Footprint::of(&tank).with_border().cells().count(), 0);
         assert!(!full.overlaps(Footprint::of(&tank)));
     }
 }

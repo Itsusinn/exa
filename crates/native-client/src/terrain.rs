@@ -3,7 +3,7 @@
 //! Retain no borrows or stale callbacks. Submission does not imply GPU completion.
 use exa_client::{
     mesh::{Mesh, TerrainMesh},
-    presentation::near::{Near, Output, SolidFaces},
+    presentation::near::{AnchorOcclusion, Near, Output, SolidFaces},
     session::{Model, Session},
 };
 use exa_render_replay::coverage::{Display, Snapshot, Version};
@@ -73,7 +73,7 @@ pub(crate) struct Terrain {
     revision: u64,
     near: Near,
     equipment: u64,
-    bounds: BTreeSet<(Section, Section)>,
+    occlusion: AnchorOcclusion,
     refresh: BTreeSet<Section>,
     staged: BTreeMap<Ticket, Geometry>,
     rebuild: bool,

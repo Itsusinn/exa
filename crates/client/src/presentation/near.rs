@@ -5,6 +5,7 @@
 use super::{neighborhood, visit_faces, AirSection, Neighborhood, TerrainFace};
 use crate::{mesh::Mesh, session::Model};
 use exa_simulation::equipment::Footprint;
+use std::collections::BTreeSet;
 
 mod scheduler;
 mod vegetation;
@@ -60,6 +61,27 @@ pub fn terrain_surfaces(model: &Model, origin: Origin) -> (SolidFaces, Mesh, Anc
     (solid, water, anchors)
 }
 
+/// Per-world equipment volumes that can hide vegetation next to a solid face.
+#[derive(Default)]
+pub struct AnchorOcclusion(BTreeSet<Footprint>);
+
+impl AnchorOcclusion {
+    /// Enqueue sections that sampled either an added or a removed volume.
+    /// Shape-preserving changes to a device do not affect vegetation.
+    pub fn update(&mut self, model: &Model, refresh: &mut impl Extend<Origin>) {
+        let next = model
+            .terrain
+            .equipment
+            .values()
+            .map(Footprint::of)
+            .collect();
+        for volume in self.0.symmetric_difference(&next) {
+            refresh.extend(volume.with_border().sections());
+        }
+        self.0 = next;
+    }
+}
+
 struct SurfaceInput {
     terrain: Neighborhood,
     devices: Vec<Footprint>,
@@ -69,13 +91,10 @@ impl SurfaceInput {
     fn capture(model: &Model, origin: Origin) -> Self {
         let mut devices = Vec::new();
         if !model.terrain.equipment.is_empty() {
+            let halo = Footprint::section(origin).with_border();
             for device in neighborhood::devices(model, origin) {
-                // The closest point in the halo to the device's minimum corner
-                // lies in its footprint exactly when the two boxes intersect.
                 let footprint = Footprint::of(device);
-                let closest =
-                    std::array::from_fn(|i| device.origin[i].clamp(origin[i] - 1, origin[i] + 16));
-                if footprint.contains(closest) {
+                if halo.overlaps(footprint) {
                     devices.push(footprint);
                 }
             }
