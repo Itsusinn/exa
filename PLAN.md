@@ -22,6 +22,14 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 玩家操作见 [README](README.md)，构建、测试与协作约定见 [AGENTS.md](AGENTS.md)。历次实现细节和测试日志可查 [精简前的计划](https://github.com/Itsusinn/exa/blob/0d52dae735977d994f4d7b26c5d1539a49a37fa2/PLAN.md)。
 
+### 开局引导与交互反馈（2026-12-26）
+
+生存模式的 [F1 开局目标](crates/native-ui/src/hud/goals.rs)按本次会话和角色世代记录移动、随身木料、打开背包和木板进度。[准星提示](crates/native-client/src/host/industry/blocks.rs)依据已知地形和当前快捷格显示采放操作。[生存预警](crates/native-ui/src/hud/alerts.rs)优先显示致命倒计时和流血，身体页列出短休恢复条件。以上状态不写入存档。
+
+[方块反馈](crates/native-client/src/controller/feedback.rs)在提交后最多观察 850 毫秒。目标格、背包修订和单格增减吻合时显示物品变化。请求重叠或证据不足时可能显示「未确认」。制作沿用本人的权威回执。[离线漫游](README.md#离线漫游)保留只读练习场，隐藏固定生命值与空快捷栏。
+
+Linux 隔离实窗使用虚拟输入，覆盖首击控制、采放、开箱、漫游走跳与碰撞、背包、菜单和返回首页。[单人生存回环与 Vulkan 回读](crates/native-ui/src/crafting/tests/online.rs)覆盖松木制板、操作拒绝和背包变化。430×370 多风险画面采用合成状态，另用[急救回环](crates/native-ui/src/inventory/tests/online/aid.rs)检查实际包扎。Windows、实体键鼠与双客户端实窗仍待验收。
+
 ## 待验收
 
 - [ ] **实机键鼠与窗口**　离线漫游和单人游戏中检查行走、跳跃、碰撞、鼠标捕获与释放、菜单和聊天输入隔离。切换 DPI、缩放窗口、最小化、失焦再返回，确认画面、焦点和按键状态恢复正常。

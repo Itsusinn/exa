@@ -60,6 +60,7 @@ impl Menu {
             ui.set_width((ui.available_width() - 12.).max(1.));
             let height = match self.page {
                 Panel::Home => 334.,
+                Panel::Pause if frame.demo => 370.,
                 Panel::Pause => 316.,
                 Panel::Busy => 180.,
                 Panel::SinglePlayer | Panel::Multiplayer => 410.,
@@ -78,6 +79,7 @@ impl Menu {
     fn content(&mut self, ui: &mut Ui, frame: &Frame<'_>) -> Option<Click> {
         let title = match self.page {
             Panel::Home => "",
+            Panel::Pause if frame.demo => "离线漫游",
             Panel::Pause => "游戏菜单",
             Panel::SinglePlayer => "单人游戏",
             Panel::Multiplayer => "多人游戏",
@@ -91,8 +93,10 @@ impl Menu {
             ui.add_space(22.);
         } else {
             let top_gap = ui.available_rect_before_wrap().top() - ui.clip_rect().top();
-            // A wrapped save note and the first focused button share the shortest viewport.
-            let compact = self.page == Panel::SinglePlayer && ui.clip_rect().height() < 160.;
+            // Keep the note and first focused button together in the shortest viewport.
+            let compact = (self.page == Panel::SinglePlayer
+                || self.page == Panel::Pause && frame.demo)
+                && ui.clip_rect().height() < 160.;
             let size = if compact { 24. } else { 30. };
             inset_label(
                 ui,
@@ -123,10 +127,22 @@ impl Menu {
                 button!("退出游戏", Quiet, Click::Exit);
             }
             Panel::Pause => {
-                note(ui, "世界仍在运行", ACCENT);
-                button!("继续游戏", Primary, Click::Back);
+                if frame.demo {
+                    note(ui, "只读场景 · 不联机，不存档", ACCENT);
+                    button!("继续漫游", Primary, Click::Back);
+                } else {
+                    note(ui, "世界仍在运行", ACCENT);
+                    button!("继续游戏", Primary, Click::Back);
+                }
                 button!("设置", Normal, Click::Open(Panel::Settings));
                 button!("返回主菜单", Normal, Click::Disconnect);
+                if frame.demo {
+                    note(
+                        ui,
+                        "想采集、建造或战斗？\n选「单人游戏」或「多人游戏」。",
+                        PAPER,
+                    );
+                }
                 button!("退出游戏", Quiet, Click::Exit);
             }
             Panel::SinglePlayer => {

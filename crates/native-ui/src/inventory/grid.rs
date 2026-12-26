@@ -97,7 +97,10 @@ impl<'a> Pass<'a> {
             }
             ui.colored_label(GOOD, label);
         } else if self.frame.demo {
-            ui.colored_label(MUTED, "离线漫游仅供查看。进入单人或多人世界后可整理物品。");
+            ui.colored_label(
+                MUTED,
+                "漫游时背包和快捷栏始终为空。进入单人或多人游戏后可采集、拾取和整理物品。",
+            );
         } else {
             ui.colored_label(MUTED, "尚无重量和体积数据");
         }

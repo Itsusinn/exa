@@ -11,7 +11,7 @@ use exa_protocol::{
     TICKS_PER_SECOND,
 };
 
-/// Show published items independently of inventory access, including roaming and seat waits.
+/// Show published items independently of inventory access during seat waits.
 pub(super) fn stack<'a>(f: &Frame<'a>, slot: u8) -> Option<Stack<'a>> {
     let m = f.world;
     let entry = m.inventory.slots.get(usize::from(slot))?.as_ref()?;
@@ -177,9 +177,6 @@ fn remedy(text: &str) -> &str {
 }
 
 pub(super) fn heading(f: &Frame<'_>) -> String {
-    if f.demo {
-        return "离线漫游".into();
-    }
     let m = f.world;
     let kind = if f.local_running {
         "单人"

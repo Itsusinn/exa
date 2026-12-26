@@ -107,6 +107,13 @@ impl Pass<'_, '_> {
 
     pub(super) fn banner(&mut self, ui: &Ui) -> Rect {
         let mut area = ui.max_rect();
+        if self.frame.demo {
+            let rect = centered(area, area.top() + 4., 300., 30.);
+            self.plate(ui, rect);
+            reading(ui, rect, "离线漫游 · 只读    不联机，不存档", PAPER, 15.);
+            area.min.y = rect.bottom() + 4.;
+            return area;
+        }
         let mut hp = self.hp();
         let alerts = self.alerts();
         if let Some(r) = self.needs().and_then(|n| n.rest) {
@@ -161,9 +168,37 @@ impl Pass<'_, '_> {
         area
     }
 
+    fn roaming(&mut self, ui: &Ui, area: Rect) {
+        let size = vec2(area.width().min(238.), area.height().min(30.));
+        let badge = Rect::from_min_size(area.right_top() - vec2(size.x, 0.), size);
+        self.plate(ui, badge);
+        reading(ui, badge, "离线漫游 · 只读    Esc 菜单", PAPER, 16.);
+        if self.view.capture == Capture::Captured {
+            sight(ui, false, false);
+        } else if self.view.capture == Capture::Free {
+            // Keep the centre clear for the click that starts camera control.
+            let height = (area.height() * 0.45).min(84.);
+            let guide = centered(area, area.bottom() - height, 372., height);
+            self.plate(ui, guide);
+            for (i, (text, color)) in [
+                ("左击画面控制视角    WASD / 方向键移动", ACCENT),
+                ("Space 跳跃    试试贴墙走、跳上石阶", PAPER),
+                ("不能采集或拾取，不联机，不存档", MUTED),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                reading(ui, row(guide, i, 3), text, color, 16.);
+            }
+        }
+    }
+
     pub(super) fn play(&mut self, ui: &Ui) {
         let screen = ui.max_rect();
         let area = screen.shrink(8.);
+        if self.frame.demo {
+            return self.roaming(ui, area);
+        }
         let mut unit = (area.height() / 312.).clamp(0.1, 1.);
         // Reserve space for two readings and the held name in short windows. Preserve normal HUD proportions.
         if self.view.utility.is_some() {
@@ -212,8 +247,6 @@ impl Pass<'_, '_> {
             readings::interaction(self.frame, &self.view)
         } else if self.view.capture != Capture::Free {
             String::new()
-        } else if self.frame.demo {
-            "左键开始控制视角    Esc 释放鼠标".into()
         } else {
             "左键开始控制视角（首击不采集）    Esc 释放鼠标".into()
         };

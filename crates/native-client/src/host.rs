@@ -229,7 +229,12 @@ impl Host {
             return;
         }
         if self.flow != Flow::Home {
+            let was_demo = self.session.demo();
             self.session.disconnect();
+            if was_demo {
+                // Leaving the practice scene is not a connection failure.
+                self.session.status.clear();
+            }
             self.reset_world();
             self.flow = Flow::Stopping;
         }
@@ -251,7 +256,10 @@ impl Host {
             AfterStop::Exit => self.flow = Flow::Exited,
             AfterStop::Enter(destination) => {
                 match destination {
-                    Destination::Demo => self.session.load_demo(),
+                    Destination::Demo => {
+                        self.session.load_demo();
+                        self.session.status = "离线漫游 · 只读".into();
+                    }
                     Destination::Singleplayer { save, name, mode } => {
                         self.session.name = name;
                         self.session.start_singleplayer_mode(save, mode);

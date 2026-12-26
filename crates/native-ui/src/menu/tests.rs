@@ -626,7 +626,7 @@ fn pause_does_not_capture_or_leak_clicks() {
         d.menu.focused_label() == Some("设置"),
         "Settings focus was not restored"
     );
-    assert_eq!(d.click("继续游戏"), None);
+    assert_eq!(d.click("继续漫游"), None);
     assert!(d.consumed);
     let _ = d.controller.event(left, d.consumed);
     assert_eq!(d.controller.capture(), Capture::Free);
@@ -719,7 +719,7 @@ fn menu_title_bounds() {
         let _ = d.controller.start(&d.menu.startup, Mode::Demo).unwrap();
         d.idle();
         let _ = d.controller.set_ui(d.menu.pause().unwrap());
-        check(&mut d, Panel::Pause, "游戏菜单");
+        check(&mut d, Panel::Pause, "离线漫游");
         assert_eq!(d.click("返回主菜单"), Some(Action::Disconnect));
     }
 }

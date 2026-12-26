@@ -75,6 +75,14 @@ fn demo_view_interpolation_and_modal_input_use_one_clock() {
     quiet(game.focus(true));
     quiet(click(&mut game, Button::Left));
     assert_eq!(game.capture(), Capture::Captured);
+    for button in [Button::Left, Button::Right] {
+        quiet(click(&mut game, button));
+    }
+    quiet(game.event(Event::Wheel(1.), false));
+    for key in [Key::Digit(2), Key::P, Key::R] {
+        quiet(tap(&mut game, key));
+    }
+    assert!(game.take_gesture().is_none() && game.action_notice().is_none());
     quiet(key(&mut game, Key::W, Edge::Press));
     quiet(game.tick(1.5 * DT));
     let [x, y, z] = game.frame().render_position;

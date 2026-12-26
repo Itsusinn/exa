@@ -219,6 +219,54 @@ fn check(d: &mut Driver, clock: WorldClock) {
 }
 
 #[test]
+fn roaming_guide_fits_above_the_bottom_edge_and_yields_to_play_and_focus() {
+    let mut d = Driver::new();
+    if let Err(e) = theme::fonts::install_for_test(&d.ctx) {
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
+    d.demo = true;
+    d.redraw = true;
+    d.settings.scale = UiScale::Percent125;
+    for (pixels, dpi) in [([1280, 800], 1.), ([430, 370], 1.25), ([640, 400], 2.)] {
+        d.pixels = pixels;
+        d.dpi = dpi;
+        let _ = d.layout(vec![], None, |out| {
+            let center = pixels[1] as f32 / out.pixels_per_point / 2.;
+            assert!(visible(out, "离线漫游 · 只读").bottom() < center);
+            visible(out, "Esc 菜单");
+            for text in [
+                "左击画面控制视角",
+                "WASD / 方向键移动",
+                "Space 跳跃",
+                "不能采集或拾取",
+                "不联机，不存档",
+            ] {
+                assert!(visible(out, text).top() > center);
+            }
+        });
+        assert!(!d.labels.contains("HP ") && !d.labels.contains("空手"));
+        assert!(!d.labels.lines().any(|s| s == "1"));
+    }
+    d.redraw = false;
+    let _ = d
+        .game
+        .event(input::Event::Button(Button::Left, Edge::Press), false);
+    d.idle();
+    assert!(d.labels.contains("离线漫游") && !d.labels.contains("左击画面"));
+    d.focused = false;
+    d.idle();
+    assert!(!d.labels.contains("离线漫游") && d.hud.regions.is_empty());
+    d.focused = true;
+    d.demo = false;
+    for mode in [GameMode::Survival, GameMode::Sandbox] {
+        d.world.calendar.as_mut().unwrap().0 = mode;
+        d.idle();
+        assert!(!d.labels.contains("离线漫游"));
+        assert!(d.labels.contains("HP ") && d.labels.lines().any(|s| s == "1"));
+    }
+}
+
+#[test]
 #[ignore = "requires a system CJK font"]
 fn narrow_shortcuts_keep_full_names_and_cost() {
     let mut d = Driver::new();

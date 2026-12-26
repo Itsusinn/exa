@@ -51,17 +51,16 @@ fn scaled_hud_blocks_capture_only_under_a_free_pointer() {
     let (mut out, request) = c.ui.layout(&mut c.game, [2560, 1600], 2.);
     assert!(request.is_none());
     assert_eq!(out.full.pixels_per_point, 2.);
-    let hp = label(&out, "HP ").unwrap();
-    assert!(label(&out, "离线漫游").is_some(), "Missing offline status");
+    let badge = label(&out, "离线漫游 · 只读").unwrap();
     out.full.textures_delta.clear();
     d.finish(out);
-    point(&mut d, hp, 2.);
+    point(&mut d, badge, 2.);
     d.click();
     assert_eq!(d.controls.game.capture(), Capture::Free);
     point(&mut d, egui::pos2(300., 300.), 2.);
     d.click();
     assert_eq!(d.controls.game.capture(), Capture::Captured);
-    point(&mut d, hp, 2.);
+    point(&mut d, badge, 2.);
     let press = WindowEvent::MouseInput {
         device_id: DeviceId::dummy(),
         state: winit::event::ElementState::Pressed,
@@ -82,6 +81,9 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
     assert!(d.controls.ui.modal() && !d.controls.ui.editing());
     d.idle();
     assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
+    let bag = d.layout();
+    assert!(label(&bag, "背包和快捷栏始终为空").is_some());
+    d.finish(bag);
     d.choose("行动记录");
     let out = d.layout();
     assert!(
@@ -136,12 +138,40 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
     edge(&mut d.controls, Key::Escape, Edge::Release);
     let pause = d.layout();
     assert_eq!(d.controls.ui.menu.panel(), Panel::Pause);
-    assert!(label(&pause, "HP ").is_none());
+    assert!(label(&pause, "继续漫游").is_some());
+    assert!(label(&pause, "「单人游戏」或「多人游戏」").is_some());
+    assert!(label(&pause, "世界仍在运行").is_none());
     d.finish(pause);
     d.key(NamedKey::Enter);
     let play = d.layout();
-    assert!(label(&play, "HP ").is_some());
+    assert!(label(&play, "左击画面控制视角").is_some());
     d.finish(play);
+}
+
+#[test]
+fn leaving_roaming_restores_home_and_both_play_modes_without_a_connection_warning() {
+    let mut d = Driver::new(&["--demo"]);
+    let frame = d.controls.game.frame();
+    assert!(frame.demo && !frame.connected && !frame.local_running);
+    assert!(frame.status.contains("离线漫游"));
+    d.click();
+    d.tap(Key::Escape);
+    d.choose("返回主菜单");
+    let frame = d.controls.game.frame();
+    assert_eq!(frame.flow, Flow::Home);
+    assert!(!frame.demo && !frame.world.ready && frame.status.is_empty());
+    assert_eq!(d.controls.game.capture(), Capture::Free);
+    let home = d.layout();
+    for text in ["离线漫游", "左击画面控制视角", "Disconnected"] {
+        assert!(label(&home, text).is_none());
+    }
+    d.finish(home);
+    d.choose("单人游戏");
+    assert_eq!(d.controls.ui.menu.panel(), Panel::SinglePlayer);
+    d.key(NamedKey::Escape);
+    d.choose("多人游戏");
+    assert_eq!(d.controls.ui.menu.panel(), Panel::Multiplayer);
+    assert_eq!(d.controls.game.frame().flow, Flow::Home);
 }
 
 #[test]
@@ -174,6 +204,44 @@ fn connected(game: &Controller, source: u64) -> Frame<'_> {
         connected: true,
         frontier_source: Some(source),
         ..game.frame()
+    }
+}
+
+#[test]
+fn short_pause_keeps_roaming_controls_visible_and_uses_the_current_world_mode() {
+    let mut d = Driver::new(&["--demo"]);
+    d.tap(Key::Escape);
+    let c = &mut d.controls;
+    let out = c.ui.run(&c.game.frame(), [640, 400], 2.);
+    for label in ["离线漫游", "只读场景 · 不联机，不存档", "继续漫游"] {
+        let (rect, clip) = out
+            .full
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            clip.expand(0.51).contains_rect(rect),
+            "{rect:?} exceeds {clip:?}"
+        );
+    }
+    out.full.drop_without_applying_deltas();
+    for local_running in [false, true] {
+        let frame = Frame {
+            local_running,
+            ..connected(&c.game, 1)
+        };
+        let out = c.ui.run(&frame, [1280, 800], 1.);
+        for text in ["世界仍在运行", "继续游戏", "返回主菜单"] {
+            assert!(label(&out, text).is_some());
+        }
+        assert!(label(&out, "漫游").is_none());
+        out.full.drop_without_applying_deltas();
     }
 }
 

@@ -543,6 +543,12 @@ impl Controller {
             let scope = self.host.frame().scope;
             let view = self.input.view();
             let action = match command {
+                // A read-only scene cannot submit edits or change slots. Avoid retry prompts.
+                Key::Mine | Key::Place | Key::SelectSlot(_) | Key::TogglePipe | Key::Rotate
+                    if self.context.world.is_some_and(|world| world.demo) =>
+                {
+                    return effects;
+                }
                 Key::TogglePipe | Key::PipePoint | Key::Rotate => {
                     effects.dispatch = Some(self.host.industry_key(view, command));
                     self.host.sync_route(&mut self.input, &mut self.context);

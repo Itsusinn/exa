@@ -46,7 +46,8 @@ fn scene_text_stays_out_of_hud_and_pause_layouts() {
             });
         assert_eq!(passes, 2);
         assert_eq!(out.full.platform_output.num_completed_passes, 2);
-        assert_eq!(tests::label(&out, "HP ").is_some(), !pause);
+        assert_eq!(tests::label(&out, "左击画面控制视角").is_some(), !pause);
+        assert_eq!(tests::label(&out, "继续漫游").is_some(), pause);
         assert!(tests::label(&out, "101.33").is_none());
         assert!(request.is_none() && out.action.is_none());
         out.full.textures_delta.clear();
