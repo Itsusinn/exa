@@ -155,6 +155,14 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 - **归档索引**　[区块归档](crates/server/src/chunk_data.rs)按列定位箱子和地面物品，保留列内输入顺序，落盘按 Z、X 排列。[工业归档](crates/server/src/industry_data.rs)按边长 4 格的立方体寻找可能相交的已读设备，再以整数占地核对重叠和支架共格规则。地形仍逐格验证，加载时只信任本次归档中的设备。
 - **生存记录**　[生存清单](crates/server/src/voxel/survival.rs)在 v29 中必须含七张 UUID 表及遗物列、采集区域两张坐标表。无人登录时可为空表。[解码](crates/server/src/voxel/survival/maps.rs)拒绝缺表、空值及重复键。[角色记录](crates/server/src/voxel/survival/profile.rs)按 UUID 关联世代、死因、食水、恢复、体温、伤势、职业与经验，读档和重连共用同一查询。死亡保留本代成长，成功继任后重置。沙盒无成长记录。制作进度和回执不入档。
 
+### 丧尸调度与局部查询
+
+[分格索引](crates/server/src/voxel/npcs/spatial.rs)统一枚举水平 4 米格，按 X、Z 和格内顺序返回候选。调度再看三维距离，快照按接收者的水平范围裁剪，听觉单独轮查每类声音的听者。[步行占位](crates/server/src/voxel/pedestrians.rs)在一步内复用障碍列表的内存，每次移动前重新查询邻居。玩家移动后更新脚位，丧尸移动或移除后立即更新索引。
+
+[目标选择](crates/server/src/voxel/npcs/decision.rs)在每只丧尸决策时重新检查玩家存活状态，依距离和玩家 ID 依次投射视线，找到第一名可见玩家即停止。同一步内前一只丧尸击杀的玩家不再参与后续决策。声音的[材料衰减与读格预算](crates/server/src/voxel/acoustics/samples.rs)由直达探测和绕行传播共用。
+
+[行动计划](crates/server/src/voxel/npcs/steering.rs)持有目标身份、计划位置、等待或重试状态及让行进度。[调度器](crates/server/src/voxel/npcs/steering/search.rs)按连续等待时间分配搜索额度。[半格站位](crates/server/src/voxel/navigation/stand.rs)、[地形通行](crates/server/src/voxel/navigation/terrain.rs)与[搜索和回溯](crates/server/src/voxel/navigation/search.rs)均不访问玩家或连接。详见[状态机](STATE_MACHINES.md)与[回归记录](docs/r10/test-matrix.md#丧尸感知与行动复核)。
+
 ### 权威世界与补给规则
 
 **P2-1 子系统边界**　[VoxelWorld](crates/server/src/voxel/mod.rs) 协调固定步进、跨玩家交互、死亡与继任、存档和广播。[每步结算](crates/server/src/voxel/tick.rs)按原顺序调度玩家、NPC 和居民。[GroundStore](crates/server/src/voxel/ground/store.rs)只在拾取成功后记录移除。[IndustryState](crates/server/src/voxel/industry/state.rs)管理设备编号、修订和账目。放置成功时分配下一个编号，拆除只推进修订。控制请求和后台结果共用设备身份与安装规格校验。运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::ground::store:: voxel::industry::state::` 复核两类事务。
@@ -211,7 +219,7 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 ### R4-D 丧尸有界地面寻路与动态改道（2026-12-20）
 
-[决策与行动](crates/server/src/voxel/npcs.rs)只处理 R4-A 本步调度的实体。先按协议 ID 判定视线、选择意图并依次结算伤害，再分配搜索预算，最后按同一 ID 顺序调用共享 `step_in_grid` 并立即更新碰撞索引。追击使用 `Approach`，调查静态点使用 `At`。保留 0.32 前进输入、贴身停步、攻击距离与冷却。寻路层只接收当步意图，不读取玩家表。听见或记得目标都不能授权攻击。
+[决策与行动](crates/server/src/voxel/npcs.rs)只处理 R4-A 本步调度的实体。先按协议 ID 判定视线、选择意图并依次结算伤害，再分配搜索预算，最后按同一 ID 顺序经 [pedestrians::step](crates/server/src/voxel/pedestrians.rs) 调用共享 `step_player_with_frontier` 并立即更新碰撞索引。追击使用 `Approach`，调查静态点使用 `At`。保留 0.32 前进输入、贴身停步、攻击距离与冷却。寻路层只接收当步意图，不读取玩家表。听见或记得目标都不能授权攻击。
 
 [行走控制](crates/server/src/voxel/npcs/steering.rs)在已知平地检查前方最多 0.55 米，无法直行时排队。按首次等待步、协议 ID 分配预算，降频圈跨步保留排位。每世界步最多 4 次搜索、合计 480 次展开，剩余不足一次完整搜索时留到后续调度。[四邻接 A*](crates/server/src/voxel/navigation.rs)限起点 X/Z 各 ±20 格、Y ±8 米，每次至多展开 384 个站位，发现和排队各限 512，路径至多 64 点。端点无效、局部无路、超界或耗尽分别等 12、24、45、45 步再试。未知地形不加载，失败不跟随残缺路线。
 

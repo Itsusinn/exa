@@ -9,6 +9,7 @@
 | 核心行为 | 主测位置（相对 crates/） | 补充验证与条件 |
 | --- | --- | --- |
 | 30 Hz、碰撞、负坐标、未知空间阻挡 | simulation、server/src/voxel | client-core/src/voxel 验证已知范围与预测 |
+| 丧尸调度、感知、行走、攻击与局部碰撞 | server/src/voxel 下的 npcs、acoustics、navigation、pedestrians | client/tests/multiplayer 的 exploration 检查两个客户端看到的追击与调查结果。聚落生成与重开在 server/src/voxel/population 复核 |
 | 服务端权威、入队才预测、确认后重放、断线清理 | client-core/src、client/src/session | client/tests/multiplayer 真实 QUIC，含 TLS 与重连；server/src/network 保留慢客户端和流送边界 |
 | 协议 37、登录顺序、分页原子发布、1 MiB 上限 | protocol/src/frontier、client-core/src/voxel/online | codec 验帧，client/tests/frontier_ground 验传输，不复刻旧消息枚举 |
 | 世界 v29、工业 v8、原子提交、坏档与混版拒绝、备份 | server/src/voxel/regions、server/src/archive_io、server/src/industry_data.rs | 使用隔离副本重开，保留版本错误和原件未改写断言 |
@@ -150,6 +151,13 @@ Linux [补给与短休](../../crates/native-desktop/README.md#出生补给野果
 - 在同一台 Linux 主机交替执行新旧代码。独立选列探针以 `rustc -O` 编译，中心为 `[-7, -13]`，49 列已齐，队列余额 32，各测 10 轮，每轮 10 万次的耗时中位数从 128.97 ms 降至 11.03 ms。显示层使用开发构建，各 9 轮。300 次远景修订、300 次单段变更、392 次逐段确认的中位耗时分别从 191.42、195.80、135.32 ms 降至 90.04、110.98、73.82 ms。这些样本只计各自的 CPU 操作，不含网络和绘制。
 - 用 `9ee71b6` 的桌面端在 Linux Xvfb 下以虚拟输入和 Vulkan llvmpipe 回读。世界角落与离线漫游分别在第 108 和 65 帧完成，均为 16 列 128 段，见 `target/linux-r10/terrain-EgUQ0J7q/`。新建和重开同一沙盒分别在第 261 和 263 帧完成，均为 49 列 392 段，见 `target/linux-r10/terrain-VcXGV0Un/`。四次均无近区待传段，重开前后身份文件一致。新建和重开时覆盖 81/82,944 列，未测远景满覆盖、硬件显卡性能或 Windows 实机。
 - `9ee71b6` 通过工作区依赖基线、格式与严格 Clippy。工作区测试通过 2,529 项，原有 170 项继续忽略。逐名对照 `17c945a` 增加 25 项，无删除和新增忽略。脚本测试 21 项通过。独立重跑多人 QUIC 通过 32 项，4 项按原标记忽略。远景集成 4 项通过。Verus 验证 167 项，零错误，Vest 复用缓存通过。
+
+### 丧尸感知与行动复核
+
+- Linux 上用临时 Rust 对照程序分别编译 `9ee71b6` 和 `a0bee7d` 的寻路与声学模块。在平地、门洞、围墙、混合材料、缺列和错开通道上，组合两类目标、六档搜索预算和八档声学预算。3,456 次寻路中成功 451 次，共 6,870 个路点。1,728 次声波各交入 128 个听者，其中 684 次耗尽预算。18,261 次听见，读格 917,635 次。逐路点通行判定、搜索统计、各听者结果和读格数的输出合计 2,356,638 字节，两版完全相同。
+- [视线测试](../../crates/server/src/voxel/npcs/decision.rs)用 32 种可见性组合对照穷举，另在[真实世界步](../../crates/server/src/voxel/npcs/tests/vision.rs)验证同一步内发生致死攻击后，下一只丧尸会重新选择目标。[步行回归](../../crates/server/src/voxel/npcs/steering/tests.rs)和[听觉回归](../../crates/server/src/voxel/npcs/hearing/tests.rs)检查同优先级排队、剩余额度、让行与重试、轮转和传播中断。
+- 单线程复跑 125 项服务端专项，原有计数逐项一致。附近有 4 只丧尸时，远处分别放 0 和 9,996 只，120 步均访问 2,978 个候选，快照最大 295 字节。附近 100 只时，同样步数内有 123 次寻路请求、848 次展开和 2 次推迟。24 座小镇的 1,192 列产生 133 只守卫。
+- `a0bee7d` 通过依赖基线、格式、严格 Clippy 和桌面窗口特性检查。工作区通过 2,552 项，原有 170 项继续忽略。与上一轮逐名对照增加 23 项，无丢失或新增忽略。脚本通过 21 项，真实 QUIC 通过 32 项、原有 4 项忽略，单线程探索联机另跑 4 项通过。Verus 验证 167 项、零错误，Vest 复用缓存通过。这些证明只覆盖[既有验证范围](../../verification/README.md)。
 
 ## R7 行为验收矩阵
 
