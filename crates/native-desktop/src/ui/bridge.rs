@@ -86,17 +86,16 @@ impl Controls {
                 self.apply(effects, pointer);
                 self.restore(pointer);
             }
-            Some(Action::Settings(settings)) => {
+            Some(Action::Settings(mut settings)) => {
+                settings.survival_tutorial_complete |=
+                    self.ui.file.values.survival_tutorial_complete;
                 self.game.apply_settings(&settings);
                 self.ui.file.values = settings;
             }
             None => {}
         }
         self.ui.audio(&self.game.frame(), cue);
-        if save {
-            let result = self.ui.file.save();
-            self.ui.menu.saved(result);
-        }
+        self.ui.save_settings(save);
         if menu_drawn && matches!(self.game.frame().flow, Flow::Home | Flow::Entering) {
             let effects = self.game.menu_presented();
             self.apply(effects, pointer);

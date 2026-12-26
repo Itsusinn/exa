@@ -330,6 +330,15 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             focused: true,
             ..Default::default()
         };
+        if name == "review" {
+            raw.events.extend([true, false].map(|pressed| Raw::Key {
+                key: egui::Key::F1,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }));
+        }
         let mut frame = d.game.frame();
         if let Some(world) = fixture {
             frame.world = world;
@@ -372,9 +381,11 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
             "pending" => visible("制作请求已提交") && !visible("已完成"),
             "working" => visible("制作中 · 剩余") && !visible("已完成"),
             "done" | "narrow" => visible("已完成 · 木板 ×4"),
+            "knife" => !visible("向树") && !visible("做石刀"),
+            "review" => visible("开局目标 5/5") && visible("F1 收起"),
             _ => true,
         };
-        if fixture.is_some() {
+        if name.starts_with("risk-") {
             ok &= visible("失温 · 2 秒后扣血 · 找庇护") && visible("2 处流血 · 最高 3 级");
             ok &= match panel {
                 Panel::Inventory => !visible("开局") && visible("随身物品"),
@@ -397,7 +408,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         Panel::None,
         "spawn",
         [1280, 800],
-        "开局目标 0/4",
+        "开局目标 0/5",
         None,
     )?;
     harvest(&mut d.game);
@@ -478,7 +489,7 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         Panel::None,
         "done",
         [1280, 800],
-        "开局目标 4/4",
+        "开局目标 4/5",
         None,
     )?;
     capture(&mut d, Panel::None, "narrow", [430, 370], "下一步", None)?;
@@ -555,6 +566,51 @@ fn opening_goals_pixels() -> anyhow::Result<()> {
         });
         capture(&mut d, panel, name, [430, 370], expected, Some(&risk))?;
     }
+    // Read-only held tool fixture. The desktop natural_crafting route checks actual settlement.
+    let _ = d.game.set_ui(controller::Ui::default());
+    let source = d.game.frame().world;
+    let mut knife = Model::default();
+    knife.ready = true;
+    knife.player_id = source.player_id;
+    knife.calendar = source.calendar;
+    knife.hp = source.hp;
+    knife.item_registry = source.item_registry.clone();
+    knife.survival = source.survival.clone();
+    knife.inventory = source.inventory.clone();
+    knife.inventory.slots[usize::from(knife.inventory.selected)] =
+        Some(exa_protocol::InventoryEntry {
+            item_id: "exa:craft/stone_knife".into(),
+            quantity: 1,
+            instance: Some(exa_protocol::ItemInstance {
+                uuid: [4; 16],
+                durability: 24,
+            }),
+        });
+    d.hud = hud::Hud::default();
+    capture(
+        &mut d,
+        Panel::None,
+        "knife",
+        [1280, 800],
+        "F1 开局回顾",
+        Some(&knife),
+    )?;
+    capture(
+        &mut d,
+        Panel::None,
+        "review",
+        [1280, 800],
+        "食水和绷带",
+        Some(&knife),
+    )?;
+    capture(
+        &mut d,
+        Panel::None,
+        "review-small",
+        [430, 370],
+        "天黑前",
+        Some(&knife),
+    )?;
     let _ = d.game.request_exit();
     wait(&mut d.game, |g| {
         g.frame().flow == Flow::Exited && !g.frame().shutdown_pending

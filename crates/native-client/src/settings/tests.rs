@@ -49,6 +49,33 @@ fn fixture(text: &str) -> Startup {
 }
 
 #[test]
+fn tutorial_updates_only_the_preference_and_preserves_external_edits() {
+    let old = "[video]\r\nfov=79\r\n[interface]\r\nmotion=false ; keep\r\nunknown=[1, 2]\r\n";
+    let app = fixture(old);
+    let mut file = app.open_settings().unwrap();
+    assert!(!file.values.survival_tutorial_complete);
+    file.values.set_fov(90.).unwrap();
+    let path = &app.paths.settings;
+    fs::write(path, "external=true").unwrap();
+    assert!(file.save_tutorial_completion().is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "external=true");
+    fs::write(path, old).unwrap();
+    assert!(file.save_tutorial_completion().unwrap());
+    assert!(!file.save_tutorial_completion().unwrap());
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{old}survival_tutorial_complete=true\r\n")
+    );
+    let mut reopened = app.open_settings().unwrap();
+    assert_eq!(reopened.values.fov(), 79.);
+    assert!(!reopened.values.motion);
+    assert!(reopened.values.survival_tutorial_complete);
+    reopened.values.motion = true;
+    assert!(reopened.save().unwrap());
+    assert_eq!(app.open_settings().unwrap().values, reopened.values);
+}
+
+#[test]
 fn defaults_do_not_write_on_open_or_resize() {
     let base = root();
     let app = startup(

@@ -121,7 +121,10 @@ impl Ledger {
                 shelf(r, Gate::Ready)?;
             }
         }
-        for job in [BLADE, CRATE, CRATE] {
+        ensure!(!r.c.ui.file.values.survival_tutorial_complete);
+        self.craft_one(r, BLADE)?;
+        ensure!(r.c.ui.file.values.survival_tutorial_complete);
+        for job in [CRATE, CRATE] {
             self.craft_one(r, job)?;
         }
         ensure!(self.items.get(PLANK) == Some(&10) && self.items.get(CHEST) == Some(&2));

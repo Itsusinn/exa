@@ -7,7 +7,7 @@ use std::{
 };
 
 /// Keep original text for unknown settings. Surface open failures without overwriting originals with defaults.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SettingsFile {
     pub values: Settings,
     path: PathBuf,
@@ -30,7 +30,17 @@ impl SettingsFile {
     /// Return true after a write. Leave identical files untouched.
     pub fn save(&mut self) -> io::Result<bool> {
         let doc = Document::parse(self.original.as_deref().unwrap_or_default())?;
-        let next = doc.encode(&self.values);
+        self.commit(doc.encode(&self.values))
+    }
+
+    /// Automatic writes must not persist launch overrides or alter unrelated legacy settings.
+    pub fn save_tutorial_completion(&mut self) -> io::Result<bool> {
+        self.values.survival_tutorial_complete = true;
+        let doc = Document::parse(self.original.as_deref().unwrap_or_default())?;
+        self.commit(doc.complete_tutorial())
+    }
+
+    fn commit(&mut self, next: String) -> io::Result<bool> {
         if self.original.as_ref() == Some(&next) {
             return Ok(false);
         }

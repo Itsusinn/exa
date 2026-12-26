@@ -24,7 +24,9 @@ R7 加入车辆装配、驾驶、货箱、居民交易与求援委托。地面�
 
 ### 开局引导与交互反馈（2026-12-26）
 
-生存模式的 [F1 开局目标](crates/native-ui/src/hud/goals.rs)按本次会话和角色世代记录移动、随身木料、打开背包和木板进度。[准星提示](crates/native-client/src/host/industry/blocks.rs)依据已知地形和当前快捷格显示采放操作。[生存预警](crates/native-ui/src/hud/alerts.rs)优先显示致命倒计时和流血，身体页列出短休恢复条件。以上状态不写入存档。
+生存模式的 [F1 开局目标](crates/native-ui/src/hud/goals.rs)依次引导移动、采木、打开背包、制板和制刀。随身材料允许跳步，持有石刀或收到对应制刀动作的成功完工回执后自动收起。临时进度按会话和角色世代隔离，仅将教学完成标记写入[本机设置](crates/native-client/src/settings/storage.rs)。[单人回环](crates/native-desktop/src/ui/world/tests/station/drive/practice.rs)验证自然采集、制刀、收纳和重开，Vulkan 回读另用持刀夹具检查 F1 回顾和窄屏布局。
+
+[准星提示](crates/native-client/src/host/industry/blocks.rs)依据已知地形和当前快捷格显示采放操作。[生存预警](crates/native-ui/src/hud/alerts.rs)优先显示致命倒计时和流血，身体页列出短休恢复条件。以上状态不写入世界存档。
 
 [方块反馈](crates/native-client/src/controller/feedback.rs)在提交后最多观察 850 毫秒。目标格、背包修订和单格增减吻合时显示物品变化。请求重叠或证据不足时可能显示「未确认」。制作沿用本人的权威回执。[离线漫游](README.md#离线漫游)保留只读练习场，隐藏固定生命值与空快捷栏。
 

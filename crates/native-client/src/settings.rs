@@ -137,6 +137,7 @@ impl Preset {
 pub struct Settings {
     pub scale: UiScale,
     pub motion: bool,
+    pub survival_tutorial_complete: bool,
     pub ui_sound: bool,
     pub world_muted: bool,
     pub fullscreen: bool,
@@ -152,6 +153,7 @@ impl Default for Settings {
         Self {
             scale: UiScale::Auto,
             motion: true,
+            survival_tutorial_complete: false,
             ui_sound: true,
             world_muted: false,
             fullscreen: false,

@@ -174,6 +174,8 @@ impl Ledger {
 
 fn play(r: &mut Run, save: &Path) -> Result<()> {
     r.enter(0)?;
+    ensure!(r.frame()?.has("开局目标 0/5"));
+    ensure!(!r.start.paths.settings.exists());
     let mut ledger = Ledger::birth();
     ledger.verify(r)?;
     collect(r)?;
@@ -182,6 +184,8 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
     }
     ledger.verify(r)?;
     ledger.practice(r)?;
+    ensure!(r.frame()?.has("F1 开局回顾"));
+    ensure!(r.c.ui.file.values.survival_tutorial_complete);
     storage::round_trip(r)?;
     ledger.verify(r)?;
     ledger.finish(r)?;
@@ -202,9 +206,11 @@ fn play(r: &mut Run, save: &Path) -> Result<()> {
         f.flow == Flow::Home && !f.connected && !f.local_running && !f.shutdown_pending
     })?;
     ensure!(stop(save)? == identity);
+    ensure!(r.start.open_settings()?.values.survival_tutorial_complete);
     let effects = r.c.game.start(&r.start, Mode::Survival)?;
     r.c.apply(effects, &Forbidden);
     r.enter(0)?;
+    ensure!(r.frame()?.has("F1 开局回顾"));
     let f = r.c.game.frame();
     ensure!(
         f.generation > generation

@@ -8,13 +8,41 @@ use exa_native_client::{
     weather, Controller, Flow, Frame,
 };
 use exa_native_ui::{egui, theme, Menu, Output};
-use std::time::Instant;
+use std::{io, sync::mpsc, time::Instant};
 use winit::{event::WindowEvent, window::Window};
+
+#[test]
+fn menu_edit_during_tutorial_save_keeps_both_preferences() {
+    use super::tests::Driver;
+    use exa_native_ui::Action;
+
+    let mut d = Driver::new(&[]);
+    let mut out = d.layout();
+    let ui = &mut d.controls.ui;
+    let mut menu = ui.file.values.clone();
+    menu.motion = false;
+    out.action = Some(Action::Settings(menu));
+    let (tx, rx) = mpsc::sync_channel(1);
+    ui.file.values.survival_tutorial_complete = true;
+    let mut saving = ui.file.clone();
+    ui.tutorial_save = Some(rx);
+    assert!(!d.finish(out));
+    assert!(d.controls.ui.settings_pending());
+    assert!(saving.save_tutorial_completion().unwrap());
+    tx.send(Ok(saving)).unwrap();
+    let ui = &mut d.controls.ui;
+    assert!(!ui.settings_pending());
+    let file = SettingsFile::open(&ui.paths.settings).unwrap();
+    assert!(file.values.survival_tutorial_complete && !file.values.motion);
+    assert_eq!(file.values, ui.file.values);
+}
 
 pub(crate) struct Status {
     pub context: egui::Context,
     pub menu: Menu,
     pub file: SettingsFile,
+    tutorial_save: Option<mpsc::Receiver<io::Result<SettingsFile>>>,
+    menu_save: bool,
     pub(super) paths: Paths,
     pub platform: Platform,
     pub input: Input,
@@ -34,6 +62,8 @@ impl Status {
             menu: Menu::new(start, &file.values),
             sound: Sound::new(mode),
             file,
+            tutorial_save: None,
+            menu_save: false,
             paths: start.paths.clone(),
             platform: Platform::new(mode),
             input: Input::default(),
@@ -44,6 +74,50 @@ impl Status {
             title: String::new(),
             notice: String::new(),
         }
+    }
+
+    /// Only a presented world can teach the tutorial. Serialize menu edits with the one
+    /// background write so the external-change check always sees our latest file.
+    pub(super) fn save_settings(&mut self, menu_save: bool) {
+        self.menu_save |= menu_save;
+        if self.world.hud.tutorial_complete() && !self.file.values.survival_tutorial_complete {
+            self.file.values.survival_tutorial_complete = true;
+            let mut file = self.file.clone();
+            let (tx, rx) = mpsc::sync_channel(1);
+            match std::thread::Builder::new()
+                .name("exa-tutorial-settings".into())
+                .spawn(move || {
+                    let _ = tx.send(file.save_tutorial_completion().map(|_| file));
+                }) {
+                Ok(_) => self.tutorial_save = Some(rx),
+                Err(error) => self.menu.saved(Err(error)),
+            }
+        }
+        self.settings_pending();
+    }
+
+    pub(crate) fn settings_pending(&mut self) -> bool {
+        if let Some(rx) = &self.tutorial_save {
+            let result = match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Err(io::Error::other("Settings worker stopped"))
+                }
+                Ok(result) => result,
+            };
+            self.tutorial_save = None;
+            match result {
+                Ok(mut saved) => {
+                    saved.values = self.file.values.clone();
+                    self.file = saved;
+                }
+                Err(error) => self.menu.saved(Err(error)),
+            }
+        }
+        if std::mem::take(&mut self.menu_save) {
+            self.menu.saved(self.file.save());
+        }
+        false
     }
 
     pub fn install(&mut self) -> std::io::Result<()> {

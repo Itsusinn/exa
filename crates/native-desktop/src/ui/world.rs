@@ -57,7 +57,7 @@ fn scene_text_stays_out_of_hud_and_pause_layouts() {
 
 #[derive(Default)]
 pub(super) struct World {
-    hud: Hud,
+    pub(super) hud: Hud,
     panels: panels::Panels,
     frontier: frontier::Page,
     inspection: inspection::Page,

@@ -366,6 +366,9 @@ impl App {
             gpu.update_ground(&mut self.ground, false)?;
         }
         let world = shutdown(f.flow, self.closing, f.local_error);
+        if world == Shutdown::Exit && self.controls.ui.settings_pending() {
+            return Ok(());
+        }
         let Some(decision) = self.controls.ui.design_shutdown(world) else {
             return Ok(());
         };

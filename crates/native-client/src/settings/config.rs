@@ -88,6 +88,7 @@ impl<'a> Document<'a> {
             _ => UiScale::Auto,
         };
         s.motion = boolean("interface", "motion", s.motion)?;
+        s.survival_tutorial_complete = boolean("interface", "survival_tutorial_complete", false)?;
         s.ui_sound = boolean("audio", "ui_sound", s.ui_sound)?;
         s.world_muted = boolean("audio", "world_muted", s.world_muted)?;
         s.fullscreen = boolean("video", "fullscreen", s.fullscreen)?;
@@ -144,6 +145,11 @@ impl<'a> Document<'a> {
         let mut fields = vec![
             ("interface", "scale_percent", (s.scale as u8).to_string()),
             ("interface", "motion", s.motion.to_string()),
+            (
+                "interface",
+                "survival_tutorial_complete",
+                s.survival_tutorial_complete.to_string(),
+            ),
             ("audio", "ui_sound", s.ui_sound.to_string()),
             ("input", "sensitivity", format!("{:?}", s.sensitivity)),
             ("video", "fov", format!("{:?}", s.fov)),
@@ -170,7 +176,17 @@ impl<'a> Document<'a> {
         if let Some(q) = s.custom {
             quality("custom_quality", q);
         }
+        self.edit(fields)
+    }
 
+    pub fn complete_tutorial(&self) -> String {
+        self.edit([("interface", "survival_tutorial_complete", "true".into())])
+    }
+
+    fn edit(
+        &self,
+        fields: impl IntoIterator<Item = (&'static str, &'static str, String)>,
+    ) -> String {
         let newline = if self.text.contains("\r\n") {
             "\r\n"
         } else {

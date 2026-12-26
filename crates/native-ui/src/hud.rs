@@ -180,6 +180,10 @@ pub struct Pass<'a, 'w> {
 }
 
 impl Hud {
+    pub fn tutorial_complete(&self) -> bool {
+        self.goals.complete
+    }
+
     fn edit_id(&self) -> Id {
         Id::unique(("exa-chat", self.epoch))
     }
@@ -307,7 +311,11 @@ impl Pass<'_, '_> {
                     .feedback
                     .update(self.frame, self.now, in_panel, &self.view);
                 if utility::eligible(self.frame) {
-                    self.hud.goals.observe(self.frame, self.view.panel);
+                    self.hud.goals.observe(
+                        self.frame,
+                        self.view.panel,
+                        self.view.settings.survival_tutorial_complete,
+                    );
                     if !in_panel {
                         self.hud.goals.shortcut(ui);
                     }

@@ -300,6 +300,7 @@ impl Pass<'_, '_> {
         let folded = self.hud.goals.folded;
         let steps = self.hud.goals.steps();
         let count = steps.iter().filter(|&&done| done).count();
+        let total = steps.len();
         let compact = space.height() < 50. || space.width() < 450.;
         let (width, height) = if folded {
             (130., 26.)
@@ -324,7 +325,7 @@ impl Pass<'_, '_> {
             line(
                 ui,
                 rect,
-                &format!("F1  开局 {count}/4    {tip}"),
+                &format!("F1  开局 {count}/{total}    {tip}"),
                 PAPER,
                 size,
             );
@@ -332,12 +333,12 @@ impl Pass<'_, '_> {
             let head = row(rect, 0, 2);
             let mut title = head;
             title.max.x = title.left() + 104.;
-            line(ui, title, &format!("开局目标 {count}/4"), ACCENT, 15.);
+            line(ui, title, &format!("开局目标 {count}/{total}"), ACCENT, 15.);
             let mut toggle = head;
             toggle.min.x = toggle.right() - 70.;
             line(ui, toggle, "F1 收起", MUTED, 14.);
-            let width = (toggle.left() - title.right()) / 4.;
-            for (i, label) in ["WASD 移动", "左键采木", "Tab 背包", "C 制板"]
+            let width = (toggle.left() - title.right()) / total as f32;
+            for (i, label) in ["WASD", "左键采木", "Tab 背包", "C 制板", "石刀"]
                 .iter()
                 .enumerate()
             {

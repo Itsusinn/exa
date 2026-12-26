@@ -102,7 +102,7 @@ fn check(d: &mut Driver, clock: WorldClock) {
     d.time += 3.;
     let _ = d.layout(vec![], None, |out| {
         assert!(visible(out, "左键开始控制视角").top() > center.y);
-        assert!(visible(out, "开局目标 0/4").bottom() < center.y);
+        assert!(visible(out, "开局目标 0/5").bottom() < center.y);
         visible(out, "F1 收起");
         visible(out, "按 WASD 向树走几步");
         for text in [
