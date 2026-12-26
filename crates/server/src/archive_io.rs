@@ -1,4 +1,4 @@
-//! Shared immutable mmap envelope. The file handle outlives all archived borrows.
+//! Checkpoint I/O. The mapped file handle outlives all archived borrows.
 use exa_codec::archive::{self, Error, HEADER};
 
 use anyhow::{Context, Result};
@@ -7,6 +7,17 @@ use std::{
     io::Write,
     path::Path,
 };
+
+/// Each MessagePack payload holds exactly one value, including nested design records.
+pub(crate) fn decode_exact<T: serde::de::DeserializeOwned>(
+    mut bytes: &[u8],
+    decode_error: &'static str,
+    trailing_error: &'static str,
+) -> Result<T> {
+    let value = rmp_serde::from_read(&mut bytes).context(decode_error)?;
+    anyhow::ensure!(bytes.is_empty(), trailing_error);
+    Ok(value)
+}
 
 pub(crate) fn write_new(path: &Path, magic: &[u8; 8], bytes: &[u8]) -> Result<()> {
     let (header, _) = archive::encode(magic, bytes.len()).context("archive too large")?;

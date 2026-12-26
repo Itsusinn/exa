@@ -191,7 +191,11 @@ impl EquipmentData {
                 .as_ref()
                 .map(|bytes| -> Result<exa_model::ColumnDesign> {
                     anyhow::ensure!(bytes.len() <= 1024, "oversized column design");
-                    Ok(rmp_serde::from_slice(bytes)?)
+                    archive_io::decode_exact(
+                        bytes,
+                        "decode column design",
+                        "trailing column design data",
+                    )
                 })
                 .transpose()?,
             pipe_ends: self.pipe_ends,

@@ -5,6 +5,8 @@ use exa_simulation::{
     palette::CELLS,
 };
 
+mod records;
+
 const ORIGIN: [i32; 3] = [-17, 15, -1];
 const OVERLAP: &str = "equipment overlaps terrain, unknown space or another device";
 

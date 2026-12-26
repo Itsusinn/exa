@@ -3,7 +3,7 @@ use super::{regions, survival, terrain, FrontierReference, Save, VoxelWorld};
 use anyhow::{ensure, Context, Result};
 use exa_protocol::{GameMode, WorldClock, WORLD_HEIGHT};
 use exa_simulation::grid::Grid;
-use std::{io::Cursor, path::Path};
+use std::path::Path;
 
 #[cfg(test)]
 mod tests;
@@ -12,13 +12,7 @@ fn decode(bytes: &[u8]) -> Result<Save> {
     let payload = bytes.strip_prefix(b"DNG3D001").context(
         "not a 3D save; 2D saves are preserved and cannot be loaded here. Use a new EXA_SAVE_PATH",
     )?;
-    let mut cursor = Cursor::new(payload);
-    let saved = rmp_serde::from_read(&mut cursor).context("decode 3D world")?;
-    ensure!(
-        cursor.position() as usize == payload.len(),
-        "trailing world manifest data"
-    );
-    Ok(saved)
+    crate::archive_io::decode_exact(payload, "decode 3D world", "trailing world manifest data")
 }
 
 struct Manifest {
