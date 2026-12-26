@@ -1,63 +1,12 @@
 use super::*;
-use survivors::{patrol::Facts, roster::External, FirstExploration};
-
-fn publish(w: &mut VoxelWorld) -> Facts {
-    // A staged, previously unknown house, with one genuine patrol.
-    let mut staged = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-        assert!(staged.apply_chunk([-32, y, -160], &[AIR; 4096]));
-    }
-    for x in -32..-16 {
-        for z in -160..-144 {
-            staged.set([x, 31, z], PLANK);
-            staged.set([x, 36, z], BASALT);
-        }
-    }
-    let anchor = ContainerSnapshot {
-        position: [-24, 32, -152],
-        revision: 0,
-        items: vec![],
-    };
-    staged.set(
-        anchor.position,
-        FurnitureKind::Toolbox.block(FurnitureFacing::PosZ),
-    );
-    let plan = FirstExploration {
-        mode: w.mode,
-        seed: w.world_seed,
-        column: [-2, -10],
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
-        spawn: w.spawn_sites.first().copied(),
-        zombie: None,
-    };
-    let identity = plan.candidates()[0].identity();
-    let roster = w.frontier.roster.as_mut().unwrap();
-    roster
-        .create(
-            &plan,
-            identity,
-            w.clock,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap();
-    let facts = roster.patrol(identity.network_id).unwrap().facts();
-    w.terrain.blocks.extend(staged.blocks);
-    w.containers.insert(anchor.position, anchor);
-    facts
-}
+use crate::voxel::test_fixture::residents::{facts, publish};
 
 #[test]
 fn patrol_changes_which_close_lane_blocks_enemy_damage() {
     let mut w = world();
     w.mode = GameMode::Survival;
     w.ensure_new_roster().unwrap();
-    let f = publish(&mut w);
+    let f = publish(&mut w, [-2, -10], FurnitureKind::Toolbox);
     let id = f.identity.network_id;
     let side = if f.start[0] == f.end[0] { 0 } else { 2 };
     let lane = |cell: [i32; 3]| {
@@ -86,23 +35,14 @@ fn patrol_changes_which_close_lane_blocks_enemy_damage() {
     blocked(&mut w, lane(f.start));
 
     // Drive only the production resident scheduler between two NPC samples.
-    let current = |w: &VoxelWorld| {
-        w.frontier
-            .roster
-            .as_ref()
-            .unwrap()
-            .patrol(id)
-            .unwrap()
-            .facts()
-    };
     for _ in 0..150 {
         w.advance_calendar().unwrap();
         w.step_residents();
-        if !current(&w).outbound {
+        if !facts(&w, id).outbound {
             break;
         }
     }
-    assert_eq!(current(&w).position.map(|v| v.floor() as i32), f.end);
+    assert_eq!(facts(&w, id).position.map(|v| v.floor() as i32), f.end);
     blocked(&mut w, lane(f.end));
     w.npcs.update(h, |n| n.body.position = origin);
     w.players.get_mut(&1).unwrap().character.body.position = target;

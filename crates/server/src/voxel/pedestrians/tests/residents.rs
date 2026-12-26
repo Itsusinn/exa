@@ -1,58 +1,12 @@
 use super::*;
-use survivors::{roster::External, FirstExploration};
+use crate::voxel::test_fixture::residents::publish;
 
 fn room(w: &mut VoxelWorld) -> [f32; 3] {
-    // C1c2b's negative-column room. Create a real patrol, never wake it.
-    let mut staged = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(16) {
-        assert!(staged.apply_chunk([-32, y, -32], &[AIR; 4096]));
-    }
-    for x in -32..-16 {
-        for z in -32..-16 {
-            staged.set([x, 31, z], PLANK);
-            staged.set([x, 36, z], BASALT);
-        }
-    }
-    let position = [-24, 32, -24];
-    staged.set(
-        position,
-        FurnitureKind::Toolbox.block(FurnitureFacing::PosZ),
-    );
-    let anchor = ContainerSnapshot {
-        position,
-        revision: 0,
-        items: vec![],
-    };
-    let plan = FirstExploration {
-        mode: w.mode,
-        seed: w.world_seed,
-        column: [-2, -2],
-        known: &w.terrain,
-        staged: &staged,
-        generated: std::slice::from_ref(&anchor),
-        spawn: Some(START),
-        zombie: None,
-    };
-    let site = plan.candidates()[0];
-    w.frontier
-        .roster
-        .as_mut()
-        .unwrap()
-        .create(
-            &plan,
-            site.identity(),
-            w.clock,
-            External {
-                other_entities: 0,
-                taken: &|_, _| false,
-                occupied: &|_| false,
-            },
-        )
-        .unwrap();
-    w.terrain.blocks.extend(staged.blocks);
-    w.containers.insert(position, anchor);
+    // Publish the patrol with the walker's spawn and leave it asleep.
+    assert_eq!(w.spawn_sites.first(), Some(&START));
+    let patrol = publish(w, [-2, -2], FurnitureKind::Toolbox);
     w.towns = terrain::towns::Towns::new(w.world_seed, w.terrain.columns()).unwrap();
-    site.position()
+    patrol.position
 }
 
 #[test]

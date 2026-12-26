@@ -7,25 +7,10 @@ mod vehicles;
 
 const SEED: u64 = 12345;
 
-// For staged bindings a tick would move the pedestrian body. Reproduce the
-// tick's player prefix, then use the real spatial query and actor ordering.
+// A tick would move the pedestrian body during staged bindings.
 fn actors(w: &VoxelWorld, viewer: u32) -> Vec<Actor3d> {
-    let mut players: Vec<_> = w
-        .players
-        .iter()
-        .filter(|(_, p)| p.life_phase() != LifePhase::AwaitingSuccessor)
-        .map(|(&id, p)| Actor3d {
-            id,
-            kind: 0,
-            position: p.character.body.position,
-            yaw: p.character.yaw,
-            hp: p.character.hp,
-            max_hp: 100,
-        })
-        .collect();
-    players.sort_by_key(|a| a.id);
-    w.npcs
-        .actors(w.players[&viewer].character.body.position, &players)
+    let position = w.players[&viewer].character.body.position;
+    w.npcs.actors(position, &w.player_actors())
 }
 
 fn roundtrip(w: &VoxelWorld, viewer: u32, frame: &[Actor3d]) -> PublicScene {

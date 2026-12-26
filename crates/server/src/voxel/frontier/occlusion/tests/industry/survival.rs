@@ -1,32 +1,13 @@
 use super::*;
-use survivors::patrol::{Facts, Local};
+use crate::voxel::test_fixture::residents::{room, roster, walk};
+use survivors::patrol::Facts;
 
-// A deterministic indoor column, with the same toolbox and seed as the
-// gathering test. Let publication pick the patrol, then aim across its start.
-fn room(w: &mut VoxelWorld) -> Facts {
-    let mut staged = Grid::unknown();
-    for y in (0..WORLD_HEIGHT).step_by(CHUNK_EDGE as usize) {
-        assert!(staged.apply_chunk([-32, y, -160], &[AIR; 4096]));
-    }
-    for x in -32..-16 {
-        for z in -160..-144 {
-            staged.set([x, 31, z], PLANK);
-            staged.set([x, 36, z], BASALT);
-        }
-    }
-    let anchor = ContainerSnapshot {
-        position: [-24, 32, -152],
-        revision: 0,
-        items: vec![],
-    };
-    staged.set(
-        anchor.position,
-        FurnitureKind::Toolbox.block(FurnitureFacing::PosZ),
-    );
+fn publish_patrol(w: &mut VoxelWorld) -> Facts {
     let column = [-2, -10];
+    let (staged, anchor) = room(column, FurnitureKind::Toolbox);
     w.publish_residents(column, &staged, std::slice::from_ref(&anchor), None)
         .unwrap();
-    let roster = w.frontier.roster.as_ref().unwrap();
+    let roster = roster(w);
     let id = roster.nearby([column])[0];
     let facts = roster.patrol(id).unwrap().facts();
     w.terrain.blocks.extend(staged.blocks);
@@ -34,34 +15,10 @@ fn room(w: &mut VoxelWorld) -> Facts {
     facts
 }
 
-fn move_off_ray(w: &mut VoxelWorld, f: Facts) {
-    let id = f.identity.network_id;
-    let viewer = w.players[&1].character.body.position;
-    w.players.get_mut(&1).unwrap().character.body.position = FEET;
-    for _ in 0..150 {
-        w.advance_calendar().unwrap();
-        let local = Local {
-            grid: &w.terrain,
-            players: &[(1, FEET)],
-            others: &[],
-            vehicles: &[],
-        };
-        let roster = w.frontier.roster.as_mut().unwrap();
-        roster.step(id, w.tick, &local).unwrap();
-        let now = roster.patrol(id).unwrap().facts();
-        if !now.outbound {
-            assert_eq!(now.position.map(|x| x.floor() as i32), f.end);
-            w.players.get_mut(&1).unwrap().character.body.position = viewer;
-            return;
-        }
-    }
-    panic!("resident did not reach the other end");
-}
-
 #[test]
 fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
     let (mut w, _rx) = world(GameMode::Survival);
-    let f = room(&mut w);
+    let f = publish_patrol(&mut w);
     let side = if f.start[0] == f.end[0] { 0 } else { 2 };
     let mut origin = f.start;
     let mut viewer = f.position;
@@ -96,7 +53,9 @@ fn loading_checks_live_patrol_and_requires_a_roster_even_after_it_moves() {
     assert_eq!(denied.request_id, 1);
     assert!(!denied.success);
     assert!(denied.message == HIDDEN, "Wrong obstruction response");
-    move_off_ray(&mut w, f);
+    let viewer = w.players[&1].character.body.position;
+    walk(&mut w, f, FEET);
+    w.players.get_mut(&1).unwrap().character.body.position = viewer;
     no_commit(&mut w, |w| w.equipment_command(1, load(1)));
     assert_eq!(w.players[&1].actions.utility_reply.as_ref(), Some(&denied));
     let roster = w.frontier.roster.take().unwrap();

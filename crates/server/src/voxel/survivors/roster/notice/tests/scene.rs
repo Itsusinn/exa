@@ -1,29 +1,15 @@
 use super::*;
 use crate::voxel::VoxelWorld;
-use exa_protocol::{frontier::notices::Notices, Actor3d, Body};
+use exa_protocol::{frontier::notices::Notices, Body};
 use tokio::sync::mpsc;
 
 const CLINIC: u32 = 0x827e_c7f6;
 const WEST: u32 = 0x837e_c7fc;
 
-// Match C6a's player prefix and use the actual local NPC query. Both
-// viewers are living pedestrians, without a private interaction session.
+// Both viewers are living pedestrians without a private interaction session.
 fn visible(world: &VoxelWorld, viewer: u32) -> Notices {
-    let mut players: Vec<_> = world
-        .players
-        .iter()
-        .map(|(&id, p)| Actor3d {
-            id,
-            kind: 0,
-            position: p.character.body.position,
-            yaw: p.character.yaw,
-            hp: p.character.hp,
-            max_hp: 100,
-        })
-        .collect();
-    players.sort_by_key(|p| p.id);
     let position = world.players[&viewer].character.body.position;
-    let actors = world.npcs.actors(position, &players);
+    let actors = world.npcs.actors(position, &world.player_actors());
     let scene = world.public_scene(viewer, &actors).unwrap();
     let roster = world.frontier.roster.as_ref().unwrap();
     let rows = scene

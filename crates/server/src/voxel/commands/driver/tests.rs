@@ -110,26 +110,11 @@ fn leave(w: &mut VoxelWorld) {
     };
 }
 
-// Recreate the player prefix from this same frame without moving the body.
+// Inspect the current frame without advancing the driver.
 fn scene(w: &VoxelWorld) -> Result<PublicScene> {
-    let mut players: Vec<_> = w
-        .players
-        .iter()
-        .map(|(&id, p)| Actor3d {
-            id,
-            kind: 0,
-            position: p.character.body.position,
-            yaw: p.character.yaw,
-            hp: p.character.hp,
-            max_hp: 100,
-        })
-        .collect();
-    players.sort_by_key(|p| p.id);
-    w.public_scene(
-        1,
-        &w.npcs
-            .actors(w.players[&1].character.body.position, &players),
-    )
+    let position = w.players[&1].character.body.position;
+    let actors = w.npcs.actors(position, &w.player_actors());
+    w.public_scene(1, &actors)
 }
 
 // Compare all action state except the separate feedback/watermark fields.
