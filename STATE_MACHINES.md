@@ -49,6 +49,8 @@
 | 车辆维护和货箱 | [车库](crates/server/src/voxel/garage/commit.rs)按当前修订试算背包、燃料或货物。[车队](crates/server/src/voxel/fleet/replace.rs)校验后一次更新车身、座位、空间和工具索引 | 失败只更新回执，成功后才提交背包和冷却。检查车辆可取得上车权限，同车维护可以保留权限 |
 | 票据复核 | [面板](crates/native-client/src/frontier/view.rs)绘制时分开签发操作与翻页票据。观察和按键时比较来源、角色、朝向和动作顺序，车辆及居民操作另核对目标、页签和背包修订 | 条件短暂失效后，恢复相同内容也不能复用旧票据。委托游标变化不撤销仍有效的车辆按钮 |
 | 车辆与居民面板 | [会话](crates/client/src/session/online.rs)分别处理车辆操作、居民交互和委托翻页。[车库](crates/server/src/voxel/garage.rs)和[居民对话](crates/server/src/voxel/dialogue.rs)分别校验并结算 | 同类操作等待本人回执。死亡、继任、断线清除私人面板，不能用旧票据操作新目标 |
+| 居民报价与委托 | [报价](crates/server/src/voxel/survivors/roster/ledger/panel.rs)允许只变时刻的刷新。交易提交要求刷新后的来源完全一致。[日历结算](crates/server/src/voxel/survivors/roster/ledger/settlement.rs)独立生效 | 重新查看签发新令牌。失去交互资格关闭对应报价，保留上一条回执和请求编号。交易失败也要反映已结算的到期事件 |
+| 委托翻页与公告 | [名册](crates/server/src/voxel/survivors/roster/tracking.rs)按居民编号从游标之后读取至多 16 条，多查一条确定续页。[整帧校验](crates/protocol/src/frontier/frame.rs)用权威位置的近区范围核对公告和本页委托 | 同一页的行、总数和后续游标能随交付或到期而变化。[对话候选](crates/client-core/src/frontier/dialogue.rs)分别核对居民回执和翻页回显，整帧采纳时才更新二者。丢弃候选保留待确认请求 |
 | 地面物品查询与移除 | [GroundStore](crates/server/src/voxel/ground/store.rs)保存权威顺序。超过 1,024 件时按[4 米立方格](crates/server/src/voxel/ground/store/cells.rs)缩小候选范围，拾取仍取当前列表中首个可达物品。方块、设备和管段放置复用相同索引，按整数占地复核 | [所有权转移](crates/server/src/voxel/ownership.rs)成功后才修正后续下标和登记本步移除的 ID。降至 1,024 件时释放索引。读档使用恢复后的顺序，索引不入档 |
 | 地面物品同步与显示 | [客户端](crates/client-core/src/ground.rs)同步暂存分页、ID 集合与格内件数，在对应 World3d 通过校验后一起发布。[建造与反馈查询](crates/client-core/src/ground/view.rs)只读已发布数据 | 采纳移除时扣减格内件数，最后一件移除后才腾空。回到 1,024 件及以下时释放索引并恢复[逐件显示](crates/native-renderer/src/ground.rs)。离线和小集合直接遍历 |
 

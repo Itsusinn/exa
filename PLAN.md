@@ -177,6 +177,10 @@ Linux [单人和双客户端回环](crates/native-ui/src/inventory/tests/online/
 
 [居民名册](crates/server/src/voxel/survivors/roster.rs)按编号查询附近列，无需为每个候选创建 UUID。占位查询按阵营与 X 列检索有序区间，区间数超过居民数时直接核对全部已登记居民。两条路径均按身体实际交集判断，休眠居民仍占位。[公开场景](crates/server/src/voxel/frontier/scene.rs)从同一条记录取位置、朝向和本步问候，[公告](crates/server/src/voxel/survivors/roster/notice.rs)按同一规则复核。
 
+[委托账本](crates/server/src/voxel/survivors/roster/ledger/settlement.rs)按到期时刻和居民编号结算。同一世代的多笔违约连续计入暂存声望，整批通过后才更新居民、持有人索引、声望和日历。角色死亡先结算到期批次，再单独处理仍持有的委托。死亡处理失败后重试不会重复扣除已到期委托的声望。
+
+[居民交互](crates/server/src/voxel/dialogue.rs)先排除远目标，再用一次巡逻视线查询核对站位、遮挡和瞄准。[会话](crates/server/src/voxel/survivors/exchange.rs)保管报价与最近的回执。[结算](crates/server/src/voxel/survivors/exchange/settlement.rs)从同一请求导出名册操作和背包交易，分别试算，核对两者的交易结果和声望，再以名册提交作为最后一个可失败步骤。接单不改背包。
+
 ### 权威世界与补给规则
 
 **P2-1 子系统边界**　[VoxelWorld](crates/server/src/voxel/mod.rs) 协调固定步进、跨玩家交互、死亡与继任、存档和广播。[每步结算](crates/server/src/voxel/tick.rs)按原顺序调度玩家、NPC 和居民。[GroundStore](crates/server/src/voxel/ground/store.rs)只在拾取成功后记录移除。[IndustryState](crates/server/src/voxel/industry/state.rs)管理设备编号、修订和账目。放置成功时分配下一个编号，拆除只推进修订。控制请求和后台结果共用设备身份与安装规格校验。运行 `cargo +stable test --locked -p exa-server --lib --jobs 2 -- voxel::ground::store:: voxel::industry::state::` 复核两类事务。
