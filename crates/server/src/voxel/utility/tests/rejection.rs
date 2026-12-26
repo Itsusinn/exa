@@ -137,7 +137,7 @@ fn container_rest_dressing_and_crafting_are_exclusive() {
         .unwrap();
     act(&mut w, LOAD, false);
     let p = w.players.get_mut(&1).unwrap();
-    assert!(p.actions.dressing.is_some());
+    assert!(p.actions.dressing().is_some());
     p.interrupt_dressing("取消");
     w.craft_request(
         1,
@@ -152,9 +152,9 @@ fn container_rest_dressing_and_crafting_are_exclusive() {
             },
         },
     );
-    assert!(w.players[&1].actions.craft_action.is_some());
+    assert!(w.players[&1].actions.craft().is_some());
     act(&mut w, LOAD, false);
-    assert!(w.players[&1].actions.craft_action.is_some());
+    assert!(w.players[&1].actions.craft().is_some());
 }
 
 #[test]

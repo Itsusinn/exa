@@ -51,7 +51,7 @@ impl Player {
         }
         match request.action {
             CraftAction::SelectProfession { profession } => {
-                if self.actions.craft_action.is_some() {
+                if self.actions.craft().is_some() {
                     return Err("制作期间不能更换职业。");
                 }
                 if !self.character.progression.select_profession(profession) {
@@ -60,10 +60,14 @@ impl Player {
                 Ok(Applied::ProfessionSelected)
             }
             CraftAction::Cancel { action_id } => {
-                self.actions
-                    .craft_action
-                    .take_if(|action| action.id == action_id)
-                    .ok_or("该次制作已结束。")?;
+                if self
+                    .actions
+                    .craft()
+                    .is_none_or(|action| action.id != action_id)
+                {
+                    return Err("该次制作已结束。");
+                }
+                self.actions.timed = None;
                 Ok(Applied::Cancelled)
             }
             CraftAction::Start {
@@ -77,22 +81,24 @@ impl Player {
                 if recipe_id.len() > 64 {
                     return Err("配方编号过长。");
                 }
-                if self.actions.craft_action.is_some() {
-                    return Err("已有制作正在进行。");
-                }
-                if self.actions.rest.is_some() || self.actions.dressing.is_some() {
-                    return Err("短休或包扎期间不能制作。");
+                match self.actions.timed {
+                    Some(TimedAction::Craft(_)) => return Err("已有制作正在进行。"),
+                    Some(TimedAction::Rest(_) | TimedAction::Dressing(_)) => {
+                        return Err("短休或包扎期间不能制作。");
+                    }
+                    None => {}
                 }
                 if !self.character.body.grounded {
                     return Err("请落地后再制作。");
                 }
-                self.actions.craft_action = Some(Action::prepare(
+                let action = Action::prepare(
                     request.request_id,
                     &self.character,
                     registry,
                     recipe_id,
                     target_slot,
-                )?);
+                )?;
+                self.actions.timed = Some(TimedAction::Craft(action));
                 Ok(Applied::Started)
             }
         }

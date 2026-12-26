@@ -144,7 +144,7 @@ fn unchanged(w: &mut VoxelWorld, action: impl FnOnce(&mut VoxelWorld)) {
             ),
             (
                 p.rest_view(),
-                p.actions.dressing.map(|d| d.view),
+                p.actions.dressing().map(|d| d.view),
                 p.craft_view(),
             ),
             (

@@ -165,7 +165,7 @@ impl VoxelWorld {
                     anyhow::bail!(driver::DISMOUNT)
                 }
                 Command::Spawn => {
-                    p.actions.rest = None;
+                    p.actions.interrupt_rest();
                     p.interrupt_dressing("传送打断包扎。");
                 }
                 _ => anyhow::bail!("生存模式已禁用传送坐标、飞行和工业测试指令。"),

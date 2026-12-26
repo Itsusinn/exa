@@ -282,7 +282,8 @@ fn no_delayed_intent_or_busy_action_can_be_carried_aboard() {
     .unwrap();
     deny_board(&mut w);
     let p = w.players.get_mut(&1).unwrap();
-    assert!(p.actions.dressing.take().is_some());
+    assert!(p.actions.dressing().is_some());
+    p.interrupt_dressing("test interruption");
     p.character.inventory.slots[9] = Some(InventoryEntry {
         item_id: "exa:wood".into(),
         quantity: 1,
@@ -302,9 +303,9 @@ fn no_delayed_intent_or_busy_action_can_be_carried_aboard() {
             },
         },
     );
-    assert!(w.players[&1].actions.craft_action.is_some());
+    assert!(w.players[&1].actions.craft().is_some());
     deny_board(&mut w);
-    assert!(w.players[&1].actions.craft_action.is_some());
+    assert!(w.players[&1].actions.craft().is_some());
 }
 
 #[test]

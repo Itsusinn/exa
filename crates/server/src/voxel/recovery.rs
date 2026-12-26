@@ -61,28 +61,33 @@ pub(super) struct Rest {
 
 impl Player {
     pub(super) fn start_rest(&mut self, action_id: u64) -> Result<String> {
-        anyhow::ensure!(self.actions.craft_action.is_none(), "制作期间不能短休。");
-        anyhow::ensure!(self.actions.dressing.is_none(), "请先结束包扎。");
-        anyhow::ensure!(self.actions.rest.is_none(), "正在短休。");
+        match self.actions.timed {
+            Some(TimedAction::Craft(_)) => anyhow::bail!("制作期间不能短休。"),
+            Some(TimedAction::Dressing(_)) => anyhow::bail!("请先结束包扎。"),
+            Some(TimedAction::Rest(_)) => anyhow::bail!("正在短休。"),
+            None => {}
+        }
         anyhow::ensure!(self.character.body.grounded, "请落地后再短休。");
-        self.actions.rest = Some(Rest {
+        self.actions.timed = Some(TimedAction::Rest(Rest {
             action_id,
             remaining: REST_TICKS,
-        });
+        }));
         Ok("移动、攻击或受伤会中断短休。".into())
     }
 
     pub(super) fn cancel_rest(&mut self, action_id: u64) -> Result<String> {
         anyhow::ensure!(
-            self.actions.rest.is_some_and(|r| r.action_id == action_id),
+            self.actions
+                .rest()
+                .is_some_and(|r| r.action_id == action_id),
             "该次短休已结束。"
         );
-        self.actions.rest = None;
+        self.actions.timed = None;
         Ok("已结束短休。".into())
     }
 
     pub(super) fn rest_view(&self) -> Option<RestView> {
-        self.actions.rest.map(|r| RestView {
+        self.actions.rest().map(|r| RestView {
             action_id: r.action_id,
             remaining_seconds: r.remaining.div_ceil(SECOND),
             healing_blocked: self.character.injuries.bleeding()
@@ -108,7 +113,7 @@ impl Player {
             || input.jump
             || input.attack
         {
-            self.actions.rest = None;
+            self.actions.interrupt_rest();
             self.interrupt_crafting("移动、离地或攻击打断制作。");
             self.interrupt_dressing(if input.attack {
                 "攻击打断包扎。"
@@ -116,7 +121,7 @@ impl Player {
                 "移动打断包扎。"
             });
         }
-        if self.actions.rest.is_none() {
+        if self.actions.rest().is_none() {
             self.character.recovery.add(if moved { 4 } else { 1 });
             if jumped {
                 self.character.recovery.add(2 * SCALE);
@@ -125,10 +130,7 @@ impl Player {
     }
 
     // Run once after all damage and death settlement, before publishing snapshots.
-    pub(super) fn recover(&mut self) {
-        let Some(rest) = &mut self.actions.rest else {
-            return;
-        };
+    pub(super) fn recover(&mut self, mut rest: Rest) {
         self.character.recovery.units = self.character.recovery.units.saturating_sub(2 * SCALE);
         if (self.character.hp < 100 || self.character.injuries.wounds.iter().any(|w| w.damage > 0))
             && !self.character.injuries.bleeding()
@@ -146,8 +148,8 @@ impl Player {
             }
         }
         rest.remaining -= 1;
-        if rest.remaining == 0 {
-            self.actions.rest = None;
+        if rest.remaining > 0 {
+            self.actions.timed = Some(TimedAction::Rest(rest));
         }
     }
 }
@@ -197,7 +199,7 @@ mod tests {
         p.start_rest(1).unwrap();
         for step in 1..=REST_TICKS {
             p.exert(PlayerInput::default(), false, false);
-            p.recover();
+            assert!(!p.advance_timed_action(w.registry, &mut w.restored_instances));
             if step == 30 * SECOND {
                 assert_eq!(p.character.recovery.fatigue(), 8200);
             }
@@ -205,7 +207,7 @@ mod tests {
                 assert_eq!(p.character.recovery.fatigue(), 6400);
             }
             assert_eq!(p.character.hp, if step < HEAL_TICKS { 99 } else { 100 });
-            assert_eq!(p.actions.rest.is_some(), step < REST_TICKS);
+            assert_eq!(p.actions.rest().is_some(), step < REST_TICKS);
         }
         assert_eq!(p.character.recovery, Recovery::new(1));
     }
@@ -230,14 +232,14 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(w.players[&1].actions.rest.is_some());
+        assert!(w.players[&1].actions.rest().is_some());
         w.tick();
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         assert_eq!(w.players[&1].character.recovery.units, 1);
         w.players.get_mut(&1).unwrap().start_rest(2).unwrap();
         w.tick();
         assert_eq!(w.players[&1].character.recovery.units, 5);
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         let mut position = w.players[&1].character.body.position;
         position[2] -= 1.5;
         let npc = w.npcs.spawn((Npc {
@@ -298,7 +300,7 @@ mod tests {
         w.tick = 29;
         w.tick();
         let p = w.players.get_mut(&1).unwrap();
-        assert!(p.actions.rest.is_none());
+        assert!(p.actions.rest().is_none());
         assert_eq!(
             (
                 p.character.hp,
@@ -312,12 +314,12 @@ mod tests {
         w.restart_inline_after_skip();
         w.tick();
         let frozen = w.players[&1].character.recovery;
-        assert!(w.awaiting_successor(1) && w.players[&1].actions.rest.is_none());
+        assert!(w.awaiting_successor(1) && w.players[&1].actions.rest().is_none());
         w.tick();
         assert_eq!(w.players[&1].character.recovery, frozen);
         w.new_character(1, 1);
         assert_eq!(w.players[&1].character.recovery, Recovery::new(2));
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
     }
 
     #[test]
@@ -341,7 +343,7 @@ mod tests {
             .register_profile(2, [1; 16], "again".into(), tx)
             .unwrap();
         let p = loaded.players.get_mut(&2).unwrap();
-        assert!(p.actions.rest.is_none());
+        assert!(p.actions.rest().is_none());
         assert_eq!((p.character.recovery, p.character.hp), (before, 90));
         loaded.tick();
         let p = loaded.players.get_mut(&2).unwrap();

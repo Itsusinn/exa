@@ -51,6 +51,14 @@ pub(super) struct Connection {
     pub(super) unit_request: Option<(EquipmentCommand, Option<String>)>,
 }
 
+/// Rest, dressing, and crafting are mutually exclusive. Request watermarks
+/// and replies remain independent of the currently running action.
+pub(super) enum TimedAction {
+    Rest(recovery::Rest),
+    Dressing(injury::Dressing),
+    Craft(crafting::Action),
+}
+
 /// Private operations belong to one connected incarnation of the character.
 #[derive(Default)]
 pub(super) struct Actions {
@@ -65,12 +73,10 @@ pub(super) struct Actions {
     pub(super) command_after: u64,
     pub(super) open_container: Option<[i32; 3]>,
     pub(super) container_error: String,
-    pub(super) dressing: Option<injury::Dressing>,
-    pub(super) rest: Option<recovery::Rest>,
+    pub(super) timed: Option<TimedAction>,
     pub(super) needs_reply: (u64, String),
     pub(super) craft_request_id: u64,
     pub(super) craft_reply: Option<CraftResult>,
-    pub(super) craft_action: Option<crafting::Action>,
     pub(super) utility_reply: Option<UtilityResult>,
     pub(super) dialogue: Option<survivors::exchange::Session>,
     pub(super) garage: garage::Session,
@@ -81,10 +87,34 @@ impl Actions {
     /// Shared gate for vehicles, residents and utility devices. Each caller
     /// still owns its driver, reachability and request checks.
     pub(super) fn available_for_interaction(&self) -> bool {
-        self.open_container.is_none()
-            && self.rest.is_none()
-            && self.dressing.is_none()
-            && self.craft_action.is_none()
+        self.open_container.is_none() && self.timed.is_none()
+    }
+
+    pub(super) fn rest(&self) -> Option<&recovery::Rest> {
+        match &self.timed {
+            Some(TimedAction::Rest(rest)) => Some(rest),
+            _ => None,
+        }
+    }
+
+    pub(super) fn dressing(&self) -> Option<&injury::Dressing> {
+        match &self.timed {
+            Some(TimedAction::Dressing(dressing)) => Some(dressing),
+            _ => None,
+        }
+    }
+
+    pub(super) fn craft(&self) -> Option<&crafting::Action> {
+        match &self.timed {
+            Some(TimedAction::Craft(craft)) => Some(craft),
+            _ => None,
+        }
+    }
+
+    pub(super) fn interrupt_rest(&mut self) {
+        if self.rest().is_some() {
+            self.timed = None;
+        }
     }
 }
 
@@ -245,6 +275,24 @@ impl Player {
             LifePhase::Fatal
         } else {
             LifePhase::Alive
+        }
+    }
+
+    /// Advance only the action that survived this step's hazards and interactions.
+    /// A continuing action puts itself back. Completion and interruption leave it idle.
+    pub(super) fn advance_timed_action(
+        &mut self,
+        registry: &ItemRegistry,
+        instances: &mut crate::items::InstanceCheck,
+    ) -> bool {
+        match self.actions.timed.take() {
+            Some(TimedAction::Craft(action)) => self.tick_crafting(action, registry, instances),
+            Some(TimedAction::Dressing(action)) => self.advance_dressing(action),
+            Some(TimedAction::Rest(action)) => {
+                self.recover(action);
+                false
+            }
+            None => false,
         }
     }
 

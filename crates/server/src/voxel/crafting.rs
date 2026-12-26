@@ -51,7 +51,7 @@ impl Player {
     pub(super) fn craft_view(&self) -> Option<CraftView> {
         self.has_craft_profile().then(|| CraftView {
             progression: self.character.progression.clone(),
-            active: self.actions.craft_action.as_ref().map(Action::view),
+            active: self.actions.craft().map(Action::view),
             request_id: self.actions.craft_request_id,
             result: self.actions.craft_reply.clone(),
         })
@@ -71,21 +71,21 @@ impl Player {
     }
 
     pub(super) fn interrupt_crafting(&mut self, reason: &str) {
-        if let Some(action) = self.actions.craft_action.take() {
-            self.reply_to_craft(action.id, CraftStatus::Interrupted, reason);
+        if let Some(action) = self.actions.craft() {
+            let id = action.id;
+            self.actions.timed = None;
+            self.reply_to_craft(id, CraftStatus::Interrupted, reason);
         }
     }
 
-    /// Called once for each surviving player after damage and death resolution.
+    /// Called for a surviving crafter after damage and death resolution.
     /// Only a completed transition changes persistent state.
     pub(super) fn tick_crafting(
         &mut self,
+        mut action: Action,
         registry: &ItemRegistry,
         instances: &mut InstanceCheck,
     ) -> bool {
-        let Some(mut action) = self.actions.craft_action.take() else {
-            return false;
-        };
         // The snapshot sender may notice a disconnected peer later in this same tick.
         if !self.has_craft_profile() || !action.matches(&self.character) {
             self.reply_to_craft(
@@ -97,7 +97,7 @@ impl Player {
         }
         if action.remaining_ticks > 1 {
             action.remaining_ticks -= 1;
-            self.actions.craft_action = Some(action);
+            self.actions.timed = Some(TimedAction::Craft(action));
             return false;
         }
 

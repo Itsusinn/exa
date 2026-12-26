@@ -99,7 +99,7 @@ impl Player {
             return;
         }
         self.interrupt_crafting("受伤打断制作。");
-        self.actions.rest = None;
+        self.actions.interrupt_rest();
         if !matches!(source, Damage::BloodLoss) {
             self.interrupt_dressing("受伤打断包扎。");
         }
@@ -140,9 +140,21 @@ impl Player {
     }
 
     pub(super) fn interrupt_dressing(&mut self, reason: &str) {
-        if self.actions.dressing.take().is_some() {
+        if self.actions.dressing().is_some() {
+            self.actions.timed = None;
             self.actions.needs_reply.1 = reason.into();
         }
+    }
+
+    pub(super) fn cancel_dressing(&mut self, action_id: u64) -> Result<String> {
+        anyhow::ensure!(
+            self.actions
+                .dressing()
+                .is_some_and(|d| d.view.action_id == action_id),
+            "该次包扎已结束。"
+        );
+        self.actions.timed = None;
+        Ok("已取消包扎，未消耗绷带。".into())
     }
 
     pub(super) fn start_dressing(
@@ -153,9 +165,12 @@ impl Player {
         slot: u8,
         item_id: &str,
     ) -> Result<String> {
-        anyhow::ensure!(self.actions.rest.is_none(), "请先结束短休。");
-        anyhow::ensure!(self.actions.dressing.is_none(), "正在包扎。");
-        anyhow::ensure!(self.actions.craft_action.is_none(), "制作期间不能包扎。");
+        match self.actions.timed {
+            Some(TimedAction::Rest(_)) => anyhow::bail!("请先结束短休。"),
+            Some(TimedAction::Dressing(_)) => anyhow::bail!("正在包扎。"),
+            Some(TimedAction::Craft(_)) => anyhow::bail!("制作期间不能包扎。"),
+            None => {}
+        }
         anyhow::ensure!(self.character.body.grounded, "请落地后再包扎。");
         anyhow::ensure!(item_id == BANDAGE, "请选择绷带。");
         let action = Dressing {
@@ -168,7 +183,7 @@ impl Player {
             slot,
         };
         self.check_dressing(action)?;
-        self.actions.dressing = Some(action);
+        self.actions.timed = Some(TimedAction::Dressing(action));
         Ok("原地包扎中，请保持静止。".into())
     }
 
@@ -194,17 +209,14 @@ impl Player {
     }
 
     // Called after movement, inventory actions, hazards, NPC hits and death settlement.
-    pub(super) fn advance_dressing(&mut self) -> bool {
-        let Some(mut action) = self.actions.dressing.take() else {
-            return false;
-        };
+    pub(super) fn advance_dressing(&mut self, mut action: Dressing) -> bool {
         if let Err(e) = self.check_dressing(action) {
             self.actions.needs_reply.1 = e.to_string();
             return false;
         }
         action.view.remaining -= 1;
         if action.view.remaining > 0 {
-            self.actions.dressing = Some(action);
+            self.actions.timed = Some(TimedAction::Dressing(action));
             return false;
         }
         let Ok(revision) = inventory::next_revision(action.revision) else {
@@ -396,7 +408,7 @@ mod tests {
         w.tick();
         let p = &w.players[&1];
         assert_eq!(p.character.hp, 0);
-        assert!(p.actions.dressing.is_none() && p.character.life.died_at.is_some());
+        assert!(p.actions.dressing().is_none() && p.character.life.died_at.is_some());
         assert_eq!(p.character.injuries.next_hit, 1);
         assert_eq!(p.character.death_cause, Some(DeathCause::BloodLoss));
         let frozen = p.character.injuries;
@@ -444,7 +456,7 @@ mod tests {
                 w.tick();
             }
             let p = &w.players[&1];
-            assert_eq!(p.actions.dressing.unwrap().view.remaining, 1);
+            assert_eq!(p.actions.dressing().unwrap().view.remaining, 1);
             assert_eq!(p.character.inventory.slots[8].as_ref().unwrap().quantity, 2);
             match reason {
                 "enemy" => enemy(&mut w),
@@ -481,7 +493,7 @@ mod tests {
             w.tick();
             w.needs_request(1, request(1));
             let p = &w.players[&1];
-            assert!(p.actions.dressing.is_none(), "{reason}");
+            assert!(p.actions.dressing().is_none(), "{reason}");
             assert_eq!(p.character.hp, if reason == "enemy" { 91 } else { 95 });
             assert_eq!(
                 p.character.inventory.slots[8].as_ref().unwrap().quantity,
@@ -516,7 +528,7 @@ mod tests {
         p.character.injuries.hit();
         p.start_rest(1).unwrap();
         for _ in 0..150 {
-            p.recover();
+            assert!(!p.advance_timed_action(w.registry, &mut w.restored_instances));
         }
         assert_eq!(p.character.injuries.wounds[4].damage, 16);
         p.character.injuries.wounds[4] = Wound {
@@ -559,7 +571,7 @@ mod tests {
         w.needs_request(1, request(1));
         w.tick();
         let original = w.players[&1].character.injuries;
-        assert!(w.players[&1].actions.dressing.is_some());
+        assert!(w.players[&1].actions.dressing().is_some());
         w.unregister_player(1);
         let (tx, _rx) = mpsc::channel(1024);
         w.register_profile(2, [2; 16], "Bob".into(), tx.clone())
@@ -576,7 +588,7 @@ mod tests {
             .unwrap();
         let p = &loaded.players[&3];
         assert_eq!(p.character.injuries, original);
-        assert!(p.actions.dressing.is_none());
+        assert!(p.actions.dressing().is_none());
         assert_eq!(p.character.inventory.slots[8].as_ref().unwrap().quantity, 2);
         loaded.tick();
         assert_eq!(loaded.players[&3].character.hp, 95);

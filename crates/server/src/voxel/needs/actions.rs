@@ -32,16 +32,7 @@ impl VoxelWorld {
             } => {
                 return p.start_dressing(r.request_id, r.revision, part, slot, &item_id);
             }
-            NeedsAction::CancelBandage { action_id } => {
-                anyhow::ensure!(
-                    p.actions
-                        .dressing
-                        .is_some_and(|d| d.view.action_id == action_id),
-                    "该次包扎已结束。"
-                );
-                p.actions.dressing = None;
-                return Ok("已取消包扎，未消耗绷带。".into());
-            }
+            NeedsAction::CancelBandage { action_id } => return p.cancel_dressing(action_id),
             NeedsAction::StartRest => return p.start_rest(r.request_id),
             NeedsAction::CancelRest { action_id } => return p.cancel_rest(action_id),
             _ if r.revision != p.character.inventory.revision => {

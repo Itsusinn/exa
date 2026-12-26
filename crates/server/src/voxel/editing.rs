@@ -12,7 +12,7 @@ impl VoxelWorld {
     fn apply_block_edit(&mut self, id: u32, c: BlockEdit) -> Result<()> {
         self.require_external_access(id)?;
         let p = self.players.get_mut(&id).context("unknown player")?;
-        p.actions.rest = None;
+        p.actions.interrupt_rest();
         p.interrupt_dressing("方块操作打断包扎。");
         p.interrupt_crafting("方块操作打断制作。");
         anyhow::ensure!(
@@ -284,7 +284,7 @@ mod tests {
         w.edit_block(1, mine.clone());
         assert!(w.players[&1].actions.container_error.is_empty());
         assert_eq!(w.terrain.get([10, 2, 7]), AIR);
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         assert_eq!(w.players[&1].character.recovery.fatigue(), 3);
         w.players.get_mut(&1).unwrap().start_rest(2).unwrap();
         w.edit_block(1, mine);
@@ -292,13 +292,13 @@ mod tests {
             w.players[&1].actions.container_error == "操作过快，请稍后重试。",
             "Wrong edit cooldown error"
         );
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         assert_eq!(w.players[&1].character.recovery.fatigue(), 3);
         w.tick += 6;
         w.players.get_mut(&1).unwrap().start_rest(3).unwrap();
         w.edit_block(1, command(&w, true));
         assert!(w.players[&1].actions.container_error.is_empty());
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         assert_eq!(w.players[&1].character.recovery.fatigue(), 3);
         assert_eq!(w.terrain.get([10, 2, 7]), STONE);
     }

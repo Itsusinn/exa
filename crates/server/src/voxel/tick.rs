@@ -69,12 +69,9 @@ fn maintain_player(
     frontier: &crate::frontier_data::Restored,
     terrain: &exa_simulation::grid::Grid,
 ) -> bool {
-    let mut dirty = false;
-    if mode == GameMode::Survival && player.life_phase() == LifePhase::Alive {
-        dirty |= player.tick_crafting(registry, restored_instances);
-        dirty |= player.advance_dressing();
-        player.recover();
-    }
+    let dirty = mode == GameMode::Survival
+        && player.life_phase() == LifePhase::Alive
+        && player.advance_timed_action(registry, restored_instances);
     if player.actions.open_container.is_some_and(|position| {
         !frontier.container_reachable(mode, id, terrain, player.character.body.position, position)
     }) {

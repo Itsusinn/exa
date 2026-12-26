@@ -232,7 +232,7 @@ fn denied_edits_cannot_interrupt_dressing_or_crafting() {
         }
         board(&mut w, car);
         if dressing {
-            assert!(w.players[&1].actions.dressing.is_some());
+            assert!(w.players[&1].actions.dressing().is_some());
         } else {
             assert!(w.craft_view(1).unwrap().active.is_some());
         }

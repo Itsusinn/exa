@@ -217,7 +217,7 @@ fn spawn_cannot_interrupt_actions_but_owner_can_cancel_matching_ids() {
         );
         w.needs_request(1, needs(&w, 3, cancel));
         let p = &w.players[&1];
-        assert!(p.actions.rest.is_none() && p.actions.dressing.is_none());
+        assert!(p.actions.rest().is_none() && p.actions.dressing().is_none());
         assert_eq!(p.character.inventory, bag);
     }
 

@@ -252,9 +252,9 @@ fn crafting_and_recovery_actions_are_mutually_exclusive_both_ways() {
         };
         let recovering = |w: &VoxelWorld| {
             if bandage {
-                w.players[&1].actions.dressing.is_some()
+                w.players[&1].actions.dressing().is_some()
             } else {
-                w.players[&1].actions.rest.is_some()
+                w.players[&1].actions.rest().is_some()
             }
         };
         needs(&mut w, 1, None);

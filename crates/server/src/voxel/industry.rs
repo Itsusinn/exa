@@ -86,7 +86,7 @@ impl VoxelWorld {
             )
         {
             if let Some(p) = self.players.get_mut(&player) {
-                p.actions.rest = None;
+                p.actions.interrupt_rest();
             }
         }
         if let EquipmentCommand::CheckAssembly {

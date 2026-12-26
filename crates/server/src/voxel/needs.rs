@@ -205,7 +205,7 @@ impl VoxelWorld {
         let n = p.character.needs;
         NeedsView {
             wounds: p.character.injuries.wounds,
-            dressing: p.actions.dressing.map(|d| d.view),
+            dressing: p.actions.dressing().map(|d| d.view),
             fatigue: p.character.recovery.fatigue(),
             melee_ticks: p.melee_ticks(),
             thermal: p.thermal_view(),
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(w.players[&1].rest_view().unwrap().action_id, 4);
         assert_eq!(w.players[&1].connection.inputs.last_seq, 0);
         w.chat(1, "/spawn".into()).unwrap();
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         w.tick();
         let p = w.players.get_mut(&1).unwrap();
         p.character.needs.water = FULL;
@@ -501,13 +501,13 @@ mod tests {
         p.character.needs.damage_ticks = GRACE - 1;
         w.tick();
         assert_eq!(w.players[&1].character.hp, 88);
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         w.mode = GameMode::Sandbox;
         w.frontier.roster = None; // A sandbox has no survival roster.
         w.needs_request(1, start(7));
         let before = w.players[&1].character.recovery;
         w.tick();
-        assert!(w.players[&1].actions.rest.is_none());
+        assert!(w.players[&1].actions.rest().is_none());
         assert_eq!(w.players[&1].character.recovery, before);
     }
 
@@ -828,7 +828,7 @@ mod tests {
         assert!(before.food_cost > 0);
         let recovery = w.players[&1].character.recovery;
         w.needs_request(1, request(2, 1, NeedsAction::StartRest));
-        assert!(w.players[&1].actions.rest.is_some());
+        assert!(w.players[&1].actions.rest().is_some());
         w.unregister_player(1);
         for _ in 0..30 {
             w.tick();
@@ -841,7 +841,7 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.players[&4].character.needs, before);
         assert_eq!(loaded.players[&4].character.recovery, recovery);
-        assert!(loaded.players[&4].actions.rest.is_none());
+        assert!(loaded.players[&4].actions.rest().is_none());
         assert_eq!(
             loaded.players[&4].character.inventory.slots[1],
             Some(stack(RATION, 3))

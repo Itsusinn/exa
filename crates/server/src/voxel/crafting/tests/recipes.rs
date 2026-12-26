@@ -4,7 +4,7 @@ fn complete(w: &mut VoxelWorld, rx: &mut Receiver, recipe: &str, slot: Option<u8
     let before = w.players[&1].character.inventory.revision;
     assert!(!w.survival_dirty);
     let action = last_tick(w, rx, recipe, slot);
-    let preview = w.players[&1].actions.craft_action.as_ref().unwrap().preview;
+    let preview = w.players[&1].actions.craft().unwrap().preview;
     let count = w.restored_instances.registered_count();
     let mut expected = w.players[&1].character.progression.clone();
     assert!(expected.practice(preview.skill, preview.success_experience));
@@ -287,8 +287,7 @@ fn failed_last_tick_tool_settlement_registers_nothing_and_rolls_back() {
     assert_eq!(
         w.players[&1]
             .actions
-            .craft_action
-            .as_ref()
+            .craft()
             .unwrap()
             .preview
             .new_tool_uuid_count,

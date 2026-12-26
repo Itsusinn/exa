@@ -185,7 +185,7 @@ impl Player {
     pub(super) fn regulate(&mut self, grid: &Grid, clock: WorldClock, moved: bool) {
         let damage = self.character.thermal.advance(
             moved,
-            self.actions.rest.is_some(),
+            self.actions.rest().is_some(),
             &mut self.character.exposure,
             || Exposure::sample(self.character.body.position, clock, |cell| grid.get(cell)),
         );
@@ -517,7 +517,7 @@ mod tests {
                     _ => None,
                 }
             );
-            assert!(p.actions.rest.is_none());
+            assert!(p.actions.rest().is_none());
             if hp == 7 {
                 continue;
             }
@@ -668,7 +668,7 @@ mod tests {
             .unwrap();
         let p = &loaded.players[&2];
         assert_eq!(p.character.thermal, original);
-        assert!(p.actions.rest.is_none() && p.character.exposure.shelter == Shelter::Surveying);
+        assert!(p.actions.rest().is_none() && p.character.exposure.shelter == Shelter::Surveying);
         loaded.tick();
         let p = &loaded.players[&2];
         assert_eq!(
