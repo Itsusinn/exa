@@ -3,6 +3,61 @@ use super::*;
 const LAST: u64 = i64::MAX as u64 - 1;
 
 #[test]
+fn failed_death_and_delivery_cannot_publish_an_unsettled_offline_profile() {
+    let (mut w, mut rx) = tests::fixture();
+    let dir = crate::test_dir("unsettled-death");
+    let path = dir.path().join("world.bin");
+    w.survival.last_id = LAST;
+    w.save(&path).unwrap();
+    let saved = crate::archive_io::snapshot_files(dir.path());
+    let uuid = [1; 16];
+    let p = w.players.get_mut(&1).unwrap();
+    let (stop, mut disconnected) = tokio::sync::oneshot::channel();
+    p.connection.disconnect = Some(stop);
+    let inventory = p.character.inventory.clone();
+    p.hurt(injury::Damage::OutOfWorld);
+    w.tick();
+
+    // The unpublishable frame terminates transport, but commits no offline owner.
+    assert!(disconnected.try_recv().is_ok());
+    w.unregister_player(1);
+    assert!(w.players.contains_key(&1));
+    assert_eq!(w.players[&1].life_phase(), LifePhase::Fatal);
+    assert_eq!(w.players[&1].character.inventory, inventory);
+    assert!(!w.saved_players.contains_key(&uuid));
+    assert!(!w.survival.lives.contains_key(&uuid));
+    assert!(w.survival.columns.is_empty());
+    assert!(w.save(&path).is_err());
+    assert_eq!(crate::archive_io::snapshot_files(dir.path()), saved);
+    let delivered: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            ServerMessage::World3d(frame) => Some(frame.snapshot.hp),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(delivered, [w.players[&2].character.hp]);
+
+    // Simulate successful retry after resolving the failed precondition.
+    w.survival.last_id = LAST - 1;
+    w.tick();
+    w.unregister_player(1);
+    assert!(!w.players.contains_key(&1));
+    assert!(w.saved_players[&uuid].inventory.is_empty());
+    w.save(&path).unwrap();
+    let reopened = VoxelWorld::load(&path).unwrap();
+    assert!(reopened.survival.lives[&uuid].died_at.is_some());
+    let bags = reopened
+        .survival
+        .columns
+        .values()
+        .flatten()
+        .collect::<Vec<_>>();
+    assert_eq!(bags.len(), 1);
+    assert_eq!(bags[0].id, LAST);
+    assert!(bags[0].stacks.iter().eq(inventory.iter()));
+}
+
+#[test]
 fn exhausted_remains_counter_preserves_fallen_survivor_until_retry() {
     let (mut w, _rx) = tests::fixture();
     let input = PlayerInput {

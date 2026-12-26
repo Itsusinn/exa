@@ -449,31 +449,47 @@ impl VoxelWorld {
         self.ensure_new_roster()
     }
 
+    // Capture the last authoritative body before removing it. A failed
+    // retirement must stay registered for the simulation to retry, even
+    // when the frame failure has already stopped the transport.
+    fn prepare_disconnect(&mut self, id: u32) -> Result<Option<crate::player_data::PlayerData>> {
+        if let Some(parked) = self.park_disconnecting_driver(id)? {
+            return Ok(Some(parked));
+        }
+        let Some(p) = self.players.get(&id) else {
+            return Ok(None);
+        };
+        let Some(uuid) = p.profile.uuid else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            self.mode != GameMode::Survival || p.life_phase() != LifePhase::Fatal,
+            "pending survival death"
+        );
+        p.saved_data(uuid).map(Some)
+    }
+
     pub fn unregister_player(&mut self, id: u32) {
-        let driver = match self.park_disconnecting_driver(id) {
+        let record = match self.prepare_disconnect(id) {
             Ok(data) => data,
             Err(error) => {
-                tracing::error!(player_id = id, %error, "driver disconnect rejected");
+                tracing::error!(player_id = id, %error, "player disconnect rejected");
                 return;
             }
         };
-        if let Some(p) = self.players.remove(&id) {
-            if self.players.is_empty() {
-                self.industry.interrupt();
+        let Some(p) = self.players.remove(&id) else {
+            return;
+        };
+        if self.players.is_empty() {
+            self.industry.interrupt();
+        }
+        if let Some(data) = record {
+            if self.mode == GameMode::Survival {
+                // Only the live body moves offline. Its standing and indexed
+                // deadlines stay in the world roster.
+                self.survival.record(data.uuid, &p);
             }
-            if let Some(uuid) = p.profile.uuid {
-                match driver.map_or_else(|| p.saved_data(uuid), Ok) {
-                    Ok(data) => {
-                        if self.mode == GameMode::Survival {
-                            // Only the live body moves offline. Its standing
-                            // and indexed deadlines stay in the world roster.
-                            self.survival.record(uuid, &p);
-                        }
-                        self.saved_players.insert(uuid, data);
-                    }
-                    Err(e) => tracing::error!(error=%e, "cannot capture disconnected player"),
-                }
-            }
+            self.saved_players.insert(data.uuid, data);
         }
     }
 }

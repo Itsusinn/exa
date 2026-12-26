@@ -3,8 +3,8 @@ use super::*;
 use crate::{items::InstanceCheck, player_data::PlayerData};
 
 impl VoxelWorld {
-    /// Called only by unregister_player, which immediately removes the player
-    /// and publishes this record. None leaves the normal pedestrian path intact.
+    /// The caller removes the player and publishes a parked record immediately.
+    /// None leaves the pedestrian capture path intact.
     pub(in crate::voxel) fn park_disconnecting_driver(
         &mut self,
         id: u32,

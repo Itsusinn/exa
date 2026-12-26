@@ -23,6 +23,29 @@ fn next_frame(
 }
 
 #[test]
+fn failed_pedestrian_capture_preserves_the_live_body_and_last_offline_record() {
+    let mut w = VoxelWorld::fixture(1);
+    w.mode = GameMode::Survival;
+    let _old = login(&mut w, 1);
+    w.unregister_player(1);
+    let old = w.saved_players[&UUID].clone();
+    let _rx = login(&mut w, 2);
+    let p = w.players.get_mut(&2).unwrap();
+    p.character.hp = 73;
+    p.character.inventory.selected = u8::MAX;
+    w.unregister_player(2);
+    assert_eq!(w.saved_players[&UUID], old);
+    assert!(w.players.contains_key(&2));
+    assert_eq!(w.players[&2].character.hp, 73);
+    w.players.get_mut(&2).unwrap().character.inventory.selected = 2;
+    w.unregister_player(2);
+    assert!(!w.players.contains_key(&2));
+    assert_eq!(w.saved_players[&UUID].selected_item_slot, 2);
+    let _rx = login(&mut w, 3);
+    assert_eq!(w.players[&3].character.hp, 73);
+}
+
+#[test]
 fn cancellation_requires_the_action_kind_even_when_request_ids_overlap() {
     let mut w = VoxelWorld::fixture(1);
     w.mode = GameMode::Survival;
