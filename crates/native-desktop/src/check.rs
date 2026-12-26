@@ -123,6 +123,14 @@ impl Check {
             |k| env::var_os(k),
             &env::args_os().skip(1).collect::<Vec<_>>(),
         )?;
+        crate::mcp::authorize(match mode {
+            Profile::Demo => "window",
+            Profile::Menu => "menu",
+            Profile::World => "world",
+            Profile::Industry => "industry",
+            Profile::Drops => "drops",
+            Profile::Horizon => "horizon",
+        })?;
         let horizon = (mode == Profile::Horizon)
             .then(|| horizon::Driver::open(Path::new(&path)))
             .transpose()?;

@@ -1,6 +1,6 @@
 # Windows 原生菜单实窗验收
 
-`replay_pair --native-menu <新标识>` 在独立非输入桌面启动无参数的验收版客户端，用进程内虚拟事件操作菜单，依次查看首页河谷、单人世界说明、多人表单、设置和缩小后的首页，最后点击“退出游戏”。全程不启动世界、不联网，不使用系统键鼠、输入法、剪贴板或音频设备。
+`acceptance --native-menu <新标识>` 在独立非输入桌面启动无参数的验收版客户端，用进程内虚拟事件操作菜单，依次查看首页河谷、单人世界说明、多人表单、设置和缩小后的首页，最后点击“退出游戏”。全程不启动世界、不联网，不使用系统键鼠、输入法、剪贴板或音频设备。
 
 进入世界核对生存面板、聊天回显与重开请用[单人生存实窗验收](native-world.md)，设备建造、仪表读数和设计导入见[工业沙盒验收](native-industry.md)。
 
@@ -12,8 +12,8 @@
 ```powershell
 Test-ReplayState 'before'
 try {
-    "target/debug/examples/replay_pair.exe --native-menu $id" > "$d/command.txt"
-    & target/debug/examples/replay_pair.exe --native-menu $id *> "$d/launch.log"
+    "target/debug/examples/acceptance.exe --native-menu $id" > "$d/command.txt"
+    & target/debug/examples/acceptance.exe --native-menu $id *> "$d/launch.log"
     if ($LASTEXITCODE) { throw 'Check launch.log, stdout.log and the report for this run' }
 } finally {
     Test-ReplayState 'after'
@@ -25,16 +25,16 @@ Get-Content "$run/native-menu.json"
 
 ```powershell
 $env:EXA_R10_MENU_ID = $id
-cargo +stable test --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair review_captured_pages -- --ignored --nocapture
+cargo +stable test --locked --jobs 2 -p exa-desktop --features acceptance --example acceptance review_captured_pages -- --ignored --nocapture
 if ($LASTEXITCODE) { throw 'Window capture or cross-page review failed' }
 ```
 
 ## 判读
 
 - 先看 `native-menu.json` 的 `passed`、窗口 PID、两份退出码和超时标记，再核对 `audit` 与 `sha256`。启动器要求窗口归属同一 PID 和 Job，并等待 Job 清空。
-- [事件审核](../../crates/render-wgpu/examples/replay_pair/desktop/menu/route.rs)逐行检查 `out/events.jsonl`：每个 `virtual` 在 `after_present` 对应的呈现后投递，下一帧消费；一次合成预编辑、一次提交并附带重复字符回显，实际布局须变成完整测试名且不重复；设置从自动改为 100% 且仅保存一次；缩放请求后须见实际尺寸变化；最后触发 `RequestExit`。每帧要求自由光标、零世界绘制、未连接、未开服。
+- [事件审核](../../crates/native-desktop/examples/acceptance/desktop/menu/route.rs)逐行检查 `out/events.jsonl`：每个 `virtual` 在 `after_present` 对应的呈现后投递，下一帧消费；一次合成预编辑、一次提交并附带重复字符回显，实际布局须变成完整测试名且不重复；设置从自动改为 100% 且仅保存一次；缩放请求后须见实际尺寸变化；最后触发 `RequestExit`。每帧要求自由光标、零世界绘制、未连接、未开服。
 - 逐字节检查 `user/settings.cfg` 的首次保存格式与默认值。隔离用户目录除驱动着色器缓存外拒绝重解析点、身份、证书、世界、设计和其他文件。
-- [像素审核](../../crates/render-wgpu/examples/replay_pair/desktop/menu/images.rs)检查不透明 sRGB RGBA8、尺寸、控件色带，以及首页两帧间隔至少一秒时河面与草木的动态像素变化（塔身对照区保持不变）。
+- [像素审核](../../crates/native-desktop/examples/acceptance/desktop/menu/images.rs)检查不透明 sRGB RGBA8、尺寸、控件色带，以及首页两帧间隔至少一秒时河面与草木的动态像素变化（塔身对照区保持不变）。
 
 ## 菜单文字裁剪与证书重试回归
 

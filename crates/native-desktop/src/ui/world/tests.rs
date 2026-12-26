@@ -54,6 +54,21 @@ fn scaled_hud_blocks_capture_only_under_a_free_pointer() {
     let badge = label(&out, "离线漫游 · 只读").unwrap();
     out.full.textures_delta.clear();
     d.finish(out);
+    #[cfg(feature = "mcp")]
+    {
+        use crate::ui::UiAction::{Click, Inspect};
+        let c = &mut d.controls;
+        let view = c.ui.virtual_ui(&c.game, [2560, 1600], 2., Inspect).unwrap();
+        assert!(view["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["text"].as_str().unwrap().contains("离线漫游 · 只读")));
+        assert!(c
+            .ui
+            .virtual_ui(&c.game, [2560, 1600], 2., Click(egui::pos2(600., 600.)))
+            .is_err());
+    }
     point(&mut d, badge, 2.);
     d.click();
     assert_eq!(d.controls.game.capture(), Capture::Free);
@@ -98,8 +113,17 @@ fn read_only_journal_releases_play_and_owns_the_last_batch() {
         assert!(d.controls.ui.modal());
     }
     edge(&mut d.controls, Key::W, Edge::Release);
-    point(&mut d, back, scale);
-    d.click();
+    #[cfg(feature = "mcp")]
+    {
+        let c = &mut d.controls;
+        let click = crate::ui::UiAction::Click((back.to_vec2() * scale).to_pos2());
+        c.ui.virtual_ui(&c.game, [1280, 800], 1., click).unwrap();
+    }
+    #[cfg(not(feature = "mcp"))]
+    {
+        point(&mut d, back, scale);
+        d.click();
+    }
     d.idle();
     assert_eq!(d.controls.ui.world.ui.panel, Panel::Inventory);
     d.tap(Key::Tab);

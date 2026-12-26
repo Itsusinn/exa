@@ -64,7 +64,7 @@ V 或 Esc 收起面板，左击画面恢复视角。切出窗口也会收起面�
 
 游戏世界的[水面](../native-renderer/src/gpu/water.rs)显示波纹、天光反射和浅水河床透光。
 
-`replay_pair --native-horizon <新标识>` 使用独立桌面验收森林全覆盖、跨列飞行、荒漠与连续传送、重开落地。仅使用隔离启动器，按[远景实窗步骤](../../docs/r10/native-horizon.md#远景实窗)构建并复核。
+`acceptance --native-horizon <新标识>` 使用独立桌面验收森林全覆盖、跨列飞行、荒漠与连续传送、重开落地。仅使用隔离启动器，按[远景实窗步骤](../../docs/r10/native-horizon.md#远景实窗)构建并复核。
 
 离线漫游、单人和多人共用木板、石砖、草地和树皮照片。启动时在后台准备纹理，期间仍可操作，先用程序材质显示世界。首页的河谷独立绘制。近景地表过渡、植被明暗斑块和 [11 种近景实例](../native-renderer/src/gpu/foliage.rs)沿用默认表现。间接光和方向光阴影跟随画质设置。
 
@@ -160,12 +160,17 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 - CPU 检查可用 `cargo +stable test --locked --jobs 2 -p exa-desktop --all-features`。这不会创建窗口或设备，不能代替图形、网络、输入和存档实测。
 - 世界面板的权威业务流程由 native-ui 和 native-client 所属层的回环测试覆盖。桌面层保持离线输入路由、焦点、首击捕获、失焦清键和桥接测试，避免重复启动 TLS 单人服。窗口呈现与实机验收仍按本手册和 R10 矩阵单独执行。
 
+## 本地 MCP 验收
+
+[交互版](../../docs/r10/local-mcp.md)使用 `mcp` 特性和独立数据目录，支持查询当前画面、虚拟操作、回环联机、等待呈现和截图。在 Linux 上运行 `just mcp-test smoke` 和 `just mcp-test multi` 会各自创建 Xvfb 并回收进程。
+
 ## 供隔离启动器使用
 
 单独构建 `--features window-check --bin exa`。由[专用启动器](../../docs/r10/native-window.md)在新建的非输入桌面启动，禁止直接在活动桌面运行。普通 `desktop` 构建不包含验收驱动。启动器隔离用户目录和临时目录，传入以下变量。
 
 | 变量 | 约定 |
 | --- | --- |
+| `EXA_MCP`、`EXA_MCP_ROOT` | 启动器传入 `1` 和本次子进程的工作目录。仅接受与场景一致的 `exa_acceptance` 请求，随后开始记录。 |
 | `EXA_R10_DESKTOP` | 必须等于窗口线程所在桌面名。拒绝 Default、当前输入桌面及无法核验的桌面。 |
 | `EXA_R10_WINDOW_CHECK` | 本工作树 `target` 内尚不存在的输出目录绝对路径，父目录已创建。拒绝复用。 |
 | `EXA_R10_ADAPTER` | 启动器指定的 Vulkan 硬件全名。记录实际设备和驱动，拒绝软件设备及名称不匹配。 |
@@ -197,7 +202,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --bin exa --featur
 
 ### 单人生存、聊天和重开
 
-客户端验收标记为 `exa-native-world-v1`。仅供配套的 `replay_pair --native-world <新标识>` 在非输入桌面启动固定的 `target/debug/exa.exe`。启动器核验、实窗图像和复跑命令见[单人生存实窗验收](../../docs/r10/native-world.md)。沿用菜单验收的全新运行目录和设备约定，子进程只增加单人生存模式变量，省略菜单模式变量。不要在日常用户目录直接启动验收版。
+客户端验收标记为 `exa-native-world-v1`。仅供配套的 `acceptance --native-world <新标识>` 在非输入桌面启动固定的 `target/debug/exa.exe`。启动器核验、实窗图像和复跑命令见[单人生存实窗验收](../../docs/r10/native-world.md)。沿用菜单验收的全新运行目录和设备约定，子进程只增加单人生存模式变量，省略菜单模式变量。不要在日常用户目录直接启动验收版。
 
 启动器将 HOME、USERPROFILE、APPDATA、LOCALAPPDATA、TEMP、TMP 都指向空白 `user/`。分别将 `EXA_SAVE_PATH`、`EXA_IDENTITY_PATH`、`EXA_CERT_PATH`、`EXA_SETTINGS_PATH`、`EXA_COLUMN_DESIGN_PATH` 设为其中的 `world3d.bin`、`client.uuid`、`cert.der`、`settings.cfg`、`column-design.json`。生存模式直接使用覆盖路径。驱动预先核对目录、重解析点和启动环境，在控制器进入世界前绑定身份。只准菜单启动本机生存模式，默认种子 12345。生产单人服绑定 `127.0.0.1:0`，客户端使用系统分配的临时端口，按本次内存证书校验 TLS，不写证书文件。
 
@@ -425,7 +430,7 @@ cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features window-
 
 ### 工业沙盒、仪表和设计文件
 
-工业路线使用 `exa-native-industry-v1`。仅由配套启动器 `replay_pair --native-industry <新标识>` 启动。沿用单人生存的独立桌面、空目录、身份、回环与内存 TLS 证书，选择「沙盒世界」。每轮用新的 32 位小写十六进制标识。禁止直接启动验收版。
+工业路线使用 `exa-native-industry-v1`。仅由配套启动器 `acceptance --native-industry <新标识>` 启动。沿用单人生存的独立桌面、空目录、身份、回环与内存 TLS 证书，选择「沙盒世界」。每轮用新的 32 位小写十六进制标识。禁止直接启动验收版。
 
 1. 首击捕获视角，输入 `/industry kit`。核对补给回执和快捷栏。按 B 将常压罐调到直径 3 米、高 4 米，查看受阻和有效预览，右键放置后应少一件。近看表盘，按 E 复核液量和压力。另建一台泵，在检查页启动，等同一台泵的修订增加且开关回读为开启。
 2. 按 J 计算默认设计。收到匹配报告后保存，等保存成功再把理想板数从 6 调到 7。重新导入应恢复 6 块，选「用于建造」，手持蒸馏塔按 B 复核塔高和进料板。只有工业模式接受新生成的 `user/column-design.json`，不接受残留的原子写入临时文件。

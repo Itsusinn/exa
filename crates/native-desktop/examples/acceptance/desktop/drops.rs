@@ -69,7 +69,7 @@ fn participant(exe: &Path, root: &Path, world: &Path, role: &str, desk: &str) ->
     let mut r = json!({"host":"wgpu","mode":"native-drops","profile":PROFILE,
         "command":[app],"desktop":desk,"adapter":ADAPTER,"role":role,"run":path(&dir)?,
         "timeout_seconds":native::LIMIT,"timeout":false,"passed":false});
-    let result = native::run(app, &cmd, desk, &block, &dir, &mut r, None);
+    let result = run_client(app, &cmd, desk, &block, &dir, &mut r, "drops");
     save(&dir.join("window.json"), &mut r, &result)?;
     result.with_context(|| format!("{role} window failed"))?;
     Ok(r)

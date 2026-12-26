@@ -23,7 +23,7 @@ UTF-8 JSON 字段见 [Recording](src/recording.rs)，版本反例见[身份测�
 
 程序摘要为 64 位小写十六进制，快照 ID 为同格式摘要加 `sha256-` 前缀，两者均拒绝全零。轨迹固定 30 Hz、近区半径 3、精细圈半径 4、远景 2048 米及步幅 1/2/4/8/16/32。加载另查运行时步频、世界边界、高度、区段边长、每列段数、近区段数与视距。身份字段缺失、混用、显式 null、未知字段或不支持的版本组合均拒绝。
 
-`Replay` 只校验轨迹。序列化既有轨迹不构成新采集。A2 实录由 [Dataset::load](../render-capture/src/dataset.rs) 绑定原索引和消息，限定 `capture`、沙盒、种子 12345，另需对照可信清单并逐步 `advance`。内嵌样例不能用作实测 A2、画廊或场景包输入。
+`Replay` 只校验轨迹。序列化既有轨迹不构成新采集。A2 实录由 [Dataset::load](../render-capture/src/dataset.rs) 绑定原索引和消息，限定 `capture`、沙盒、种子 12345，另需对照可信清单并逐步 `advance`。内嵌样例不能用作实测 A2 输入。
 
 - `snapshot` 给出 `source`（`capture` 实采）、外部快照唯一 `id`、`mode`（仅 `sandbox`）、种子、模拟起点、日历起点和初始权威列。种子与两个起点是规范无符号十进制 **字符串**，支持完整 u64，禁止前导零、正号和 JSON 数字。不要先转为浮点数或有符号整数。当前采集只接受种子 `"12345"`。
 - 相对 `tick` 为 u32，从 0 到最后一个相机键，包含两端。两个起点各加相对步数，预检溢出。采集分别取首样本 `state.frame.tick` 和 `state.clock_sync`，允许不同，也不要求等于采样时的权威日历。回放压缩实际等待，不能用输入确认号 `snapshot.seq`、渲染帧号或逐样本实测间隔推算。
@@ -52,7 +52,7 @@ UTF-8 JSON 字段见 [Recording](src/recording.rs)，版本反例见[身份测�
 
 ## B1 显示交接
 
-[R10-B2](../render-scene/README.md) 已将下述逐步调用集中到离线编译器。wgpu 读取场景包，按资源完成通知执行逐批交接。下文说明直接使用 B1 的接口，回放计划不能证明宿主已完成上传或显示。
+下文说明回放宿主如何使用交接接口。实际上传、地形覆盖与显示结果由[原生桌面验收](../../docs/r10/local-mcp.md)检查。
 
 每个回放实例持有一份 [Display](../terrain-display/src/coverage/mod.rs)、[A2 Scene 和 Mesher](../render-capture/README.md) 及按 `Ticket` 索引的资源表。宿主在每次 `Frame` 调用一次 `scene.advance(frame.tick)` 后，按事件顺序同步。检查点等待期间只处理任务、交接和计时。下列片段使用 A2 的类型，时间取本次运行的单调毫秒，地形坐标为段的米制原点。
 

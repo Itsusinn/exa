@@ -1,16 +1,13 @@
-//! Serial R10 desktop replays. Never falls back to the input desktop.
+//! Windows desktop acceptance. Never falls back to the input desktop.
 #[cfg(windows)]
-#[path = "replay_pair/launch.rs"]
+#[path = "acceptance/launch.rs"]
 mod launch;
 #[cfg(windows)]
-#[path = "replay_pair/native.rs"]
+#[path = "acceptance/native.rs"]
 mod native;
 #[cfg(any(windows, test))]
 #[path = "../../../scripts/support/native_target.rs"]
 mod native_target;
-#[cfg(windows)]
-#[path = "replay_pair/sampling.rs"]
-mod sampling;
 
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
@@ -22,5 +19,5 @@ fn main() -> anyhow::Result<()> {
 }
 
 #[cfg(any(windows, test))]
-#[path = "replay_pair/records.rs"]
+#[path = "acceptance/records.rs"]
 pub mod records;

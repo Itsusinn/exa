@@ -537,6 +537,48 @@ fn dpi_conversion_uses_the_frame_size_and_drops_stale_input_on_blur() {
     d.controls.focus(true, &Forbidden);
     d.idle();
     assert_eq!(d.controls.ui.menu.panel(), Panel::Home);
+
+    #[cfg(feature = "mcp")]
+    {
+        use super::UiAction::{Click, Inspect, Text};
+        let c = &mut d.controls;
+        let size = [2560, 1600];
+        let (mut out, _) = c.ui.layout(&mut c.game, size, 2.);
+        out.full.textures_delta.clear();
+        assert!(c.ui.virtual_ui(&c.game, size, 2., Inspect).is_err());
+        c.finish_ui(out, false, None, &Forbidden);
+        assert!(c.ui.virtual_ui(&c.game, size, 1., Inspect).is_err());
+        let view = c.ui.virtual_ui(&c.game, size, 2., Inspect).unwrap();
+        let row = view["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["text"] == "多人游戏")
+            .unwrap();
+        let point = egui::pos2(
+            row["x"].as_f64().unwrap() as f32,
+            row["y"].as_f64().unwrap() as f32,
+        );
+        c.ui.virtual_ui(&c.game, size, 2., Click(point)).unwrap();
+        let (mut out, _) = c.ui.layout(&mut c.game, size, 2.);
+        out.full.textures_delta.clear();
+        c.finish_ui(out, false, None, &Forbidden);
+        assert_eq!(c.ui.menu.panel(), Panel::Multiplayer);
+        assert!(c.ui.virtual_ui(&c.game, size, 2., Inspect).is_err());
+        d.idle();
+        d.idle();
+        let c = &mut d.controls;
+        c.ui.virtual_ui(&c.game, [1280, 800], 1., Text("林".into()))
+            .unwrap();
+        d.idle();
+        let c = &mut d.controls;
+        let view = c.ui.virtual_ui(&c.game, [1280, 800], 1., Inspect).unwrap();
+        assert!(view["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["text"].as_str().unwrap().contains('林')));
+    }
 }
 
 #[test]

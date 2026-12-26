@@ -17,7 +17,7 @@
 | 物料与能量守恒、铺管事务 | process、server/src/voxel/industry | client/tests/industry 验双端竞争和回执，专项存档复核使用同一轮编号 |
 | 首击捕获、失焦清键、UI 互斥、过期事件 | native-client/src、native-desktop/src/ui | 专项实窗只用虚拟输入验证事件分发、呈现和退出 |
 | 远景缓存、视图变更、网格取消与交付 | server/src/voxel/distant、client-core/src/distant、client/src/distant | [双端 QUIC](../../crates/client/tests/distant/stream.rs)检查挖掘后旧结果丢弃、新结果交付、折返和重连。完整覆盖与重建另跑[原生专项](native-horizon.md#远景缓存重建与停服复读) |
-| 近远交接、负坐标接缝、几何与碰撞 | [terrain-display](../../crates/terrain-display/)、native-client、native-renderer | render-capture 与 render-replay 核对录制和重放，render-scene 核验场景包，render-wgpu 单独回读固定场景 |
+| 近远交接、负坐标接缝、几何与碰撞 | [terrain-display](../../crates/terrain-display/)、native-client、native-renderer | render-capture 与 render-replay 核对录制和重放，[MCP](local-mcp.md) 检查实际呈现帧和 PNG，原生渲染器负责 Vulkan 回读 |
 | 脚本、打包与依赖层级 | scripts/ 下 Cargo script | 独立包和双窗口在目标桌面专项复核 |
 
 同一行为新增案例优先扩展主测数据表，仅当真实传输、窗口呈现或磁盘重开能发现独立故障时才跨层复验。临时世界按用例隔离，跨进程验收保留编号、文件锁、身份与审计记录；禁止用提高超时或改成忽略测试掩盖默认路径失败。
@@ -38,11 +38,13 @@
 | [`--native-drops`](native-drops.md) | 双窗口地面拾取、分页发布与批绘交接 |
 | [`--native-horizon`](native-horizon.md) | 远景覆盖、植被、光照过渡与近远交接 |
 
-上述六项通过 Windows 隔离启动器 `replay_pair` 单独运行，默认 `just test` 不启动实窗。硬件回读与长时负载按各模块要求使用精确测试名与 `--ignored --exact --test-threads=1`。独立包走[成品验收](native-package.md)。
+上述六项通过 Windows [隔离启动器](native-window.md) 发出 MCP 场景请求。Linux 在 Xvfb 上单独运行[单人和双端验收](local-mcp.md)，默认 `just test` 不启动实窗。硬件回读与长时负载按各模块要求使用精确测试名与 `--ignored --exact --test-threads=1`。独立包走[成品验收](native-package.md)。
 
 ## Linux 原生窗口联机
 
-Linux x86-64 可在独立 Xvfb 上运行普通 `desktop` 客户端（虚拟输入 + Vulkan 软件或硬件驱动），隔离目录统一放在 `target/` 下，分别指定世界、证书、UUID、设置、设计文件与回环端口：
+本次迁移在 Xvfb 与 Mesa 软件 Vulkan 上通过了 `just mcp-test smoke` 和 `just mcp-test multi`，包括 960×600 的实窗截图、单人生存保存重开和双端互见与退出。另在 AMD RADV 硬件上通过了[离线漫游和联网地形回读](native-horizon.md#linux-联网地形回读与方块编辑)，后者在 16 个视角核对了 29,252 个不透明深度样本。Windows GNU Debug 交叉包已核对 9 个成员、文件摘要与构建特性。Windows 实窗仍待实机复验。
+
+[MCP 自动验收](local-mcp.md#linux-自动验收)由脚本创建虚拟显示，覆盖菜单、缩放、截图、生存重开与双端玩家互见。还可直接验证发布所用的普通 `desktop` 客户端（虚拟输入 + Vulkan 软件或硬件驱动），隔离目录统一放在 `target/` 下，分别指定世界、证书、UUID、设置、设计文件与回环端口：
 
 - `exa --demo --capture <绝对路径> --capture-frames 64` 与无参数首页可验证中文排版、离线漫游 16 列 128 段近区与正常退出。
 - `exa --singleplayer --capture <绝对路径> --capture-frames 3` 与 `cargo +nightly -Zscript scripts/dev.rs --capture <绝对路径> --capture-frames 3` 可验证内置服与独立服的 QUIC TLS 登录、近区就绪（内陆 49 列 392 段、世界角落 16 列 128 段）、照片材质绘制、退出保存及同身份重开。

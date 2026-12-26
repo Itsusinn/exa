@@ -67,6 +67,8 @@ pub(in crate::check) fn allowed(key: &str, flag: &str) -> bool {
             key,
             "SYSTEMROOT"
                 | "WINDIR"
+                | "EXA_MCP"
+                | "EXA_MCP_ROOT"
                 | "EXA_R10_ADAPTER"
                 | "EXA_R10_DESKTOP"
                 | "EXA_R10_WINDOW_CHECK"
@@ -340,7 +342,9 @@ mod tests {
             for (key, _) in crate::check::PROFILES {
                 assert_eq!(allowed(key, flag), key == flag);
             }
-            assert!(allowed("EXA_SAVE_PATH", flag));
+            for key in ["EXA_SAVE_PATH", "EXA_MCP", "EXA_MCP_ROOT"] {
+                assert!(allowed(key, flag));
+            }
             for k in [
                 "EXA_SERVER",
                 "CDDA_SAVE_PATH",

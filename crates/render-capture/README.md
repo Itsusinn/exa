@@ -18,7 +18,7 @@
 
 ## 复跑
 
-在仓库根目录用 PowerShell 7.4+，沿用[隔离环境](../../docs/r10/acceptance.md#环境与隔离)。首次构建与采集分开，完整采集可能需要数分钟；可先把 `capture` 换成 `pilot`（森林和航拍只等待近区，可做 `verify` 和 `trace`，不能用于完整远景、回环或场景包编译）。
+在仓库根目录用 PowerShell 7.4+，沿用[隔离环境](../../docs/r10/acceptance.md#环境与隔离)。首次构建与采集分开，完整采集可能需要数分钟；可先把 `capture` 换成 `pilot`（森林和航拍只等待近区，可做 `verify` 和 `trace`，不能用于完整远景或回环）。
 
 ```powershell
 $env:RUSTC_WRAPPER = ''

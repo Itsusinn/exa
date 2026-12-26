@@ -57,14 +57,14 @@ cargo +stable test --offline --locked --jobs 2 -p exa-terrain-display --release 
 1. 构建 `exa` 时显式加 `--offline` 与 `--config profile.dev.package.exa-server.opt-level=3`（仅加速本机权威服生成，不用于估算 Release 帧率）。
 2. 将启动命令和报告名中的 `native-world` 替换为 `native-horizon`（独占变量 `EXA_R10_NATIVE_HORIZON=1`，内层限时 210 秒，外层 Job 限时 240 秒）。
 3. 路线从首页进入单人沙盒，保护圈就绪后首击捕获，聊天输入 `/fly on`、`/tp -191.5 53 0.5`，西移跨列后依次传送荒漠 `/tp 192.5 88 16.5` 并连续往返，停服重开后验证飞行清除与落地，依次回读 `forest.png`、`west.png`、`desert.png`、`return.png`、`landing.png`。
-4. [启动器审核](../../crates/render-wgpu/examples/replay_pair/desktop/horizon.rs)核对：五图均有近区 392 段、81 列精细保护圈、零回退段、实际远景与近景植被绘制（上传队列排空），首图满足 81 根 82,944 列满覆盖；[近区体素间接光](../../crates/native-renderer/README.md#近区体素间接光)在目的地 392 段齐备后完成 36 帧渐入且四层阴影最外层含地形与植被投影；每个世界帧均编码屏幕空间接触遮蔽与反射，首页/进入/停止帧不执行；两次停服后 v29 清单、五类归档头、身份字节与双锁正常。
+4. [启动器审核](../../crates/native-desktop/examples/acceptance/desktop/horizon.rs)核对：五图均有近区 392 段、81 列精细保护圈、零回退段、实际远景与近景植被绘制（上传队列排空），首图满足 81 根 82,944 列满覆盖；[近区体素间接光](../../crates/native-renderer/README.md#近区体素间接光)在目的地 392 段齐备后完成 36 帧渐入且四层阴影最外层含地形与植被投影；每个世界帧均编码屏幕空间接触遮蔽与反射，首页/进入/停止帧不执行；两次停服后 v29 清单、五类归档头、身份字节与双锁正常。
 
 实窗和后守卫通过后，在同一会话运行只读复核（5 图 RGBA 摘要匹配，拒绝 20 组错配及事件/光照篡改反例）：
 
 ```powershell
 $env:EXA_R10_HORIZON_ID = $id
 try {
-    cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair launch::desktop::horizon::tests::review_captured_horizon -- --ignored --exact --test-threads=1 --nocapture
+    cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features acceptance --example acceptance launch::desktop::horizon::tests::review_captured_horizon -- --ignored --exact --test-threads=1 --nocapture
     if ($LASTEXITCODE) { throw 'Horizon evidence review failed' }
 } finally {
     Remove-Item Env:EXA_R10_HORIZON_ID

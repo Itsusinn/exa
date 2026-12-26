@@ -1,7 +1,7 @@
 //! Single-player window checks use a local server. Demo and menu checks run offline.
 use super::{command, native, path, records, save};
 use anyhow::{bail, ensure, Context, Result};
-use exa_render_scene::sha256;
+use ring::digest;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -38,6 +38,14 @@ mod tests;
 mod world;
 
 const ADAPTER: &str = "AMD Radeon RX 7900 XTX";
+
+fn sha256(bytes: &[u8]) -> String {
+    digest::digest(&digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -89,6 +97,7 @@ fn check_build(mode: Mode, build: &Value, repo: &Path, exe: &Path, bytes: &[u8])
     let marker = b"focus-left-motion-W";
     ensure!(
         features.iter().any(|s| s == "window-check")
+            && features.iter().any(|s| s == "mcp")
             && features.iter().any(|s| s == "desktop")
             && artifact["profile"]["test"] == false
             && bytes.starts_with(b"MZ")
@@ -127,6 +136,8 @@ fn child_environment(
     let mut vars = BTreeMap::from([
         ("SYSTEMROOT", root.clone()),
         ("WINDIR", root),
+        ("EXA_MCP", "1".to_owned()),
+        ("EXA_MCP_ROOT", path(dir)?.to_owned()),
         ("EXA_R10_ADAPTER", ADAPTER.to_owned()),
         ("EXA_R10_DESKTOP", desktop.to_owned()),
         ("EXA_R10_WINDOW_CHECK", path(&dir.join("out"))?.to_owned()),
@@ -171,6 +182,20 @@ fn child_environment(
     Ok(block)
 }
 
+fn run_client(
+    exe: &str,
+    cmd: &str,
+    desktop: &str,
+    block: &[u16],
+    dir: &Path,
+    report: &mut Value,
+    profile: &str,
+) -> Result<()> {
+    native::run(exe, cmd, desktop, block, dir, report, Some(profile))?;
+    let log = storage::fixture::read(&dir.join("stdout.log"), 16 << 20)?;
+    records::started(std::str::from_utf8(&log)?, profile)
+}
+
 pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let id = tag(mode, args)?;
     ensure!(
@@ -213,15 +238,15 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     let desktop = native::random_name()?;
     let block = environment(mode, &dir, &desktop)?;
     let exe = path(&exe)?;
-    let (name, profile, args): (_, _, &[&str]) = match mode {
-        Mode::Demo => ("native-window", "exa-desktop-demo-v1", &[exe, "--demo"]),
-        Mode::Menu => ("native-menu", menu::PROFILE, &[exe]),
-        Mode::World => ("native-world", world::PROFILE, &[exe]),
-        Mode::Horizon => ("native-horizon", horizon::PROFILE, &[exe]),
-        Mode::Industry => ("native-industry", industry::PROFILE, &[exe]),
+    let (route, profile, args): (_, _, &[&str]) = match mode {
+        Mode::Demo => ("window", "exa-desktop-demo-v1", &[exe, "--demo"]),
+        Mode::Menu => ("menu", menu::PROFILE, &[exe]),
+        Mode::World => ("world", world::PROFILE, &[exe]),
+        Mode::Horizon => ("horizon", horizon::PROFILE, &[exe]),
+        Mode::Industry => ("industry", industry::PROFILE, &[exe]),
     };
+    let name = format!("native-{route}");
     let cmd = command(args)?;
-    // native::run requires the wgpu window owner to match the launched PID. Standalone mode emits no replay report.
     let mut report = json!({
         "host":"wgpu", "mode":name, "profile":profile,
         "build":build, "command":args, "desktop":desktop, "adapter":ADAPTER,
@@ -229,7 +254,7 @@ pub(super) fn run(mode: Mode, args: &[String]) -> Result<()> {
     });
     println!("{}", dir.display());
     let status =
-        native::run(exe, &cmd, &desktop, &block, &dir, &mut report, None).and_then(
+        run_client(exe, &cmd, &desktop, &block, &dir, &mut report, route).and_then(
             |()| match mode {
                 Mode::Demo => audit::verify(&dir, &mut report),
                 Mode::Menu => menu::verify(&dir, &mut report),

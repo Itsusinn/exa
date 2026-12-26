@@ -34,6 +34,7 @@ enum Layer {
     Desktop,
     Replay,
     Capture,
+    // Retain old layer names for policies read from a merge base.
     Scene,
     Comparison,
     // Only development dependencies may point here.

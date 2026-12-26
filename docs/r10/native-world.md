@@ -2,7 +2,7 @@
 
 从首页进入单人游戏，选择生存世界，检查生命和食水读数。首击只控制视角，按 9 选绷带，Tab 打开背包，依次查看身体、随身制作和行动记录。聊天框内输入“河谷w7”，应只收到一次本人的回显。返回主菜单，等待停服和保存，用同一身份再进同一世界：第 9 格仍选中，聊天与面板已关闭，光标自由。最后返回首页并退出。
 
-`replay_pair --native-world <新标识>` 在独立非输入桌面执行这条路线。此模式和[工业沙盒验收](native-industry.md)分别启动本机单人服，各用独立目录；另见[无参数菜单验收](native-menu.md)和[离线漫游](native-window.md)。所有模式均使用程序内虚拟输入，不移动系统鼠标，不使用系统剪贴板或音频设备。
+`acceptance --native-world <新标识>` 在独立非输入桌面执行这条路线。此模式和[工业沙盒验收](native-industry.md)分别启动本机单人服，各用独立目录；另见[无参数菜单验收](native-menu.md)和[离线漫游](native-window.md)。所有模式均使用程序内虚拟输入，不移动系统鼠标，不使用系统剪贴板或音频设备。
 
 ## 复跑
 
@@ -11,8 +11,8 @@
 3. 仅通过配套启动器运行，按本树进程路径采样本地 UDP 端口并在退出后与窗口 PID 交叉核对：
 
 ```powershell
-$pair = Join-Path $env:CARGO_TARGET_DIR 'debug\examples\replay_pair.exe'
-Get-FileHash $exe,$pair | Export-Csv "$d/hash.csv" -NoClobber
+$launcher = Join-Path $env:CARGO_TARGET_DIR 'debug\examples\acceptance.exe'
+Get-FileHash $exe,$launcher | Export-Csv "$d/hash.csv" -NoClobber
 function Save-ExaResources($tag) {
     $os = Get-CimInstance Win32_OperatingSystem
     [pscustomobject]@{time=Get-Date -Format o; FreeKB=$os.FreePhysicalMemory; DiskFree=(Get-PSDrive C).Free} |
@@ -22,8 +22,8 @@ Test-ReplayState 'before'
 Save-ExaResources 'before'
 $ownerId = 0
 try {
-    "$pair --native-world $id" > "$d/command.txt"
-    $jobProcess = Start-Process -FilePath $pair -ArgumentList '--native-world',$id -WindowStyle Hidden -PassThru -RedirectStandardOutput "$d/launch.log" -RedirectStandardError "$d/launch.err"
+    "$launcher --native-world $id" > "$d/command.txt"
+    $jobProcess = Start-Process -FilePath $launcher -ArgumentList '--native-world',$id -WindowStyle Hidden -PassThru -RedirectStandardOutput "$d/launch.log" -RedirectStandardError "$d/launch.err"
     while (!$jobProcess.WaitForExit(35)) {
         if (!$ownerId) {
             $game = Get-Process -Name exa -ErrorAction SilentlyContinue | Where-Object Path -EQ $exe
@@ -59,14 +59,14 @@ if ($LASTEXITCODE -or $left.Count) { throw 'Endpoint release not confirmed' }
 
 ```powershell
 $env:EXA_R10_WORLD_ID = $id
-cargo +stable test --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair review_captured_world -- --ignored --nocapture
+cargo +stable test --offline --locked --jobs 2 -p exa-desktop --features acceptance --example acceptance review_captured_world -- --ignored --nocapture
 if ($LASTEXITCODE) { throw 'Survival capture review failed' }
 ```
 
 ## 审核依据
 
-- [启动器](../../crates/render-wgpu/examples/replay_pair/desktop.rs)固定运行本树 `target/debug/exa.exe`，核对 `.build.json` 的产物路径、`desktop` 与 `window-check` 特性、SHA-256 及 `exa-native-world-v1` 标记，传入六个隔离目录、五个文件路径与 `EXA_R10_NATIVE_WORLD=1`。身份、世界和锁位于 `user/` 下，设置、设计及落盘证书文件不应生成。控制器限时 90 秒，Job 限时 240 秒。
-- [逐帧审核](../../crates/render-wgpu/examples/replay_pair/desktop/world/route.rs)按固定路线消费 `out/events.jsonl`（上限 64 MiB、单行 8192 字节、至多 64 批虚拟输入），核对呈现号、输入前后控制权、实际字形点击坐标、焦点、捕获、连接、面板与退出。
-- [权威记录](../../crates/render-wgpu/examples/replay_pair/desktop/world/authority.rs)按连接核对玩家、生命代、tick、ACK、选格、物品及地形修订；聊天框编辑期间按住 W 跨权威 tick，预测与权威水平位置须保持不变，且只收到一次本人测试消息回显。
-- [落盘核对](../../crates/render-wgpu/examples/replay_pair/desktop/world/files.rs)退出后检查 v29 清单头、同批次五类归档文件头、UUID v4 格式，以及两次停服边界的身份一致、清单变化与世界锁/身份锁释放。
-- [画面审核](../../crates/render-wgpu/examples/replay_pair/desktop/world/images.rs)要求六张图均为 1280×800 不透明非纯色 sRGB RGBA8，近区 49 列 392 段就绪、待处理为零且有实体地形与照片材质绘制，仍需人工逐图确认中文字形清晰无遮挡。
+- [启动器](../../crates/native-desktop/examples/acceptance/desktop.rs)固定运行本树 `target/debug/exa.exe`，核对 `.build.json` 的产物路径、`desktop`、`mcp` 与 `window-check` 特性、SHA-256 及 `exa-native-world-v1` 标记，传入六个隔离目录、五个文件路径与 `EXA_R10_NATIVE_WORLD=1`。身份、世界和锁位于 `user/` 下，设置、设计及落盘证书文件不应生成。控制器限时 90 秒，Job 限时 240 秒。
+- [逐帧审核](../../crates/native-desktop/examples/acceptance/desktop/world/route.rs)按固定路线消费 `out/events.jsonl`（上限 64 MiB、单行 8192 字节、至多 64 批虚拟输入），核对呈现号、输入前后控制权、实际字形点击坐标、焦点、捕获、连接、面板与退出。
+- [权威记录](../../crates/native-desktop/examples/acceptance/desktop/world/authority.rs)按连接核对玩家、生命代、tick、ACK、选格、物品及地形修订；聊天框编辑期间按住 W 跨权威 tick，预测与权威水平位置须保持不变，且只收到一次本人测试消息回显。
+- [落盘核对](../../crates/native-desktop/examples/acceptance/desktop/world/files.rs)退出后检查 v29 清单头、同批次五类归档文件头、UUID v4 格式，以及两次停服边界的身份一致、清单变化与世界锁/身份锁释放。
+- [画面审核](../../crates/native-desktop/examples/acceptance/desktop/world/images.rs)要求六张图均为 1280×800 不透明非纯色 sRGB RGBA8，近区 49 列 392 段就绪、待处理为零且有实体地形与照片材质绘制，仍需人工逐图确认中文字形清晰无遮挡。

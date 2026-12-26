@@ -34,6 +34,17 @@ impl Controls {
         }
     }
 
+    fn start_from_menu(
+        &mut self,
+        start: &exa_native_client::settings::Startup,
+    ) -> std::io::Result<exa_native_client::controller::Effects<'static>> {
+        #[cfg(feature = "mcp")]
+        if let Some(root) = self.ui.automation.as_ref().and_then(|l| l.root.as_deref()) {
+            crate::mcp::check_menu(start, root).map_err(std::io::Error::other)?;
+        }
+        self.game.start(start, start.launch.mode)
+    }
+
     /// Return whether exit was requested. Cancel before counting the frame to prevent a cancelled connection on frame two.
     pub fn finish_ui(
         &mut self,
@@ -68,7 +79,7 @@ impl Controls {
         let mut closing = false;
         let save = matches!(action, Some(Action::Settings(_)));
         match action {
-            Some(Action::Start(start)) => match self.game.start(&start, start.launch.mode) {
+            Some(Action::Start(start)) => match self.start_from_menu(&start) {
                 Ok(effects) => self.apply(effects, pointer),
                 Err(e) => {
                     self.ui.menu.error(format!("无法进入世界。{e}"));
@@ -104,6 +115,10 @@ impl Controls {
         self.ui.inspection_presented();
         self.ui.poll_build(&mut self.game);
         self.ui.poll_design(&mut self.game, true);
+        #[cfg(feature = "mcp")]
+        if let Some(layout) = &mut self.ui.automation {
+            layout.presented = true;
+        }
         closing
     }
 }

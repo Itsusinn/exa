@@ -1,6 +1,6 @@
 # exa-terrain-display 地形显示
 
-[原生客户端](../native-client/src/terrain.rs)和[离线场景编译器](../render-scene/src/compiler/mod.rs)共用 [Display](src/coverage/mod.rs)。它根据协议中的目标视图和资源票据选择要显示的地形。宿主管理网格、GPU 资源、时钟和网络。
+[原生客户端](../native-client/src/terrain.rs)和[离线回放](../render-replay/README.md#b1-显示交接)共用 [Display](src/coverage/mod.rs)。它根据协议中的目标视图和资源票据选择要显示的地形。宿主管理网格、GPU 资源、时钟和网络。
 
 1. 每步用 `sync` 同步完整快照。只为当前会话和修订生成上传票据。
 2. 用 `stage` 登记已生成的网格，按 `uploads` 的顺序交接。可绘制后才调用 `complete`，空网格也需要完成通知。

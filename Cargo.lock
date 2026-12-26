@@ -751,6 +751,7 @@ dependencies = [
  "png",
  "pollster",
  "ring",
+ "serde",
  "serde_json",
  "wgpu",
  "windows-sys 0.61.2",
@@ -899,35 +900,6 @@ dependencies = [
  "exa-terrain-display",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "exa-render-scene"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "exa-client",
- "exa-render-capture",
- "exa-render-replay",
- "ring",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exa-render-wgpu"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "exa-render-scene",
- "glam 0.33.12",
- "png",
- "pollster",
- "serde",
- "serde_json",
- "wgpu",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

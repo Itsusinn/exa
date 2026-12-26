@@ -11,7 +11,7 @@
 - 使用中文沟通，提交信息使用英文。仅在用户授权时提交或推送；提交授权不等于推送授权。
 - 代码注释、变量名和调试信息只用英文。面向玩家的中文提示与调试输出分开处理，验证本地化的测试保留真实界面文案。
 - `scripts/` 下的所有可执行脚本统一使用 `cargo script`（`cargo +nightly -Zscript scripts/<name>.rs`），不新增 PowerShell、Python 或 Shell 脚本入口；可复用 Rust 辅助代码放在 `scripts/support/`。脚本调用项目 Cargo 时使用仓库 stable 工具链，大型构建仍串行且 `--jobs 2`。
-- 架构已全面切换为原生 Rust + wgpu 桌面端（全部 Rust workspace crate 统一位于 `crates/` 下，含 `crates/native-desktop/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/native-client/`、`crates/render-*`、`crates/server/` 等），旧版 Godot 工程与 GDExtension 桥接已移除，共享音频、模型和材质原件统一存放在 `assets/`。其他影响架构、依赖体系或玩法范围的选择，应先说明取舍并询问；常规实现细节自行处理。
+- 架构已全面切换为原生 Rust + wgpu 桌面端（全部 Rust workspace crate 统一位于 `crates/` 下，含 `crates/native-desktop/`、`crates/native-renderer/`、`crates/native-ui/`、`crates/native-client/`、`crates/terrain-display/`、`crates/server/` 等），旧版 Godot 工程与 GDExtension 桥接已移除，共享音频、模型和材质原件统一存放在 `assets/`。其他影响架构、依赖体系或玩法范围的选择，应先说明取舍并询问；常规实现细节自行处理。
 
 ## 本轮范围与已确认方向
 
@@ -46,7 +46,7 @@
 | `crates/local-server/` | 由桌面注入单人启动函数，在工作线程中锁定存档、监听回环 QUIC、运行同一权威服并在停服后保存。 |
 | `crates/native-desktop/`、`crates/native-client/`、`crates/native-renderer/`、`crates/native-ui/` | 正式桌面入口、控制器、wgpu 渲染器与 egui 界面。 |
 | [terrain-display](crates/terrain-display/) | [正式地形显示](crates/native-client/src/terrain.rs)和离线回放共用的近远景选择、上传票据、驻留与回退规则。只依赖协议和 serde，宿主持有网格与 GPU 资源。 |
-| [render-replay](crates/render-replay/)、`render-capture`、`render-scene`、`render-wgpu` | 离线轨迹、联机采集、场景编译和独立回放验收。四个包都在 `Desktop` 层之后，正式桌面与独立服的生产依赖树不引入它们。详见[模块职责](PLAN.md#当前架构)。 |
+| [render-replay](crates/render-replay/)、[render-capture](crates/render-capture/) | 离线轨迹和联机采集。正式桌面与独立服的生产依赖树不引入它们。实窗验收使用 [MCP](docs/r10/local-mcp.md) 驱动原生桌面端。 |
 | [industry-fixtures](crates/industry-fixtures/)、[snapshot-fixtures](crates/snapshot-fixtures/)、[host-fixtures](crates/host-fixtures/) | 只作开发依赖。分别提供工业布局和设计报告样本、客户端协议快照、原生回环服和隔离存档。 |
 | `assets/` | 编译期嵌入与打包共享原件：22 份原始 WAV（`assets/audio/`）、工业设备 GLB（`assets/industry/chemical_equipment.glb`）与 Poly Haven 纹理及许可（`assets/textures/`）。 |
 | `crates/server/` | 独立权威服务端：世界、ECS、AI、战斗、生存、工业、车辆与居民、可见性、存档和网络。 |
@@ -165,7 +165,7 @@
 - 重构优先复用已有回归和数据表。单列新用例要能捕获独立故障。大批量新旧版本对照、临时计数和计时留在 `target/`。物品表从 `exa-catalog` 取得，按需覆盖场景特有的限制。
 - 按[当前回归分工](docs/r10/test-matrix.md#当前回归分工)在规则所属层枚举边界。双端、重开或窗口用例应指出只有跨层才能检测的故障。工业双端测试统一用 `cargo test --locked --jobs 2 -p exa-client --test industry`。单包测试夹具放在本包测试目录。跨包复用工业布局、设计报告样本、客户端快照或原生回环环境时，使用对应的测试包，避免通过 `#[path]` 引用其他包的私有测试文件。原生测试共用的 `EXA_HOST_TEST_DIR` 指向本树 `target/` 下的绝对路径。
 - Linux 构建与验证可用 `nix develop --command bash -lc 'just check && just test && just scripts-test && just test-multiplayer'`，包含 pkg-config 和 ALSA。桌面专项用 `cargo test --locked --jobs 2 -p exa-desktop --features window-check`，默认只跑无需窗口的用例。
-- 实窗只保留漫游输入、菜单、生存 UI 回环、工业、双窗口拾取和远景。真实 Vulkan、隔离双窗口和长时负载按场景单独启动。不要对全仓库批量使用 `--ignored`，需要分阶段运行的夹具必须按文档使用全新编号和隔离路径。
+- [本地 MCP](docs/r10/local-mcp.md) 只在开发构建中显式启用。Linux 在独立 Xvfb 上串行执行 `just mcp-test smoke` 和 `just mcp-test multi`，Windows 使用[隔离启动器](docs/r10/native-window.md)运行漫游、菜单、生存 UI 回环、工业、双窗口拾取和远景。真实 Vulkan、隔离双窗口和长时负载按场景单独启动。不要对全仓库批量使用 `--ignored`，需要分阶段运行的夹具必须按文档使用全新编号和隔离路径。
 
 ### 常用验证入口与形式化验证
 

@@ -3,13 +3,58 @@ use serde::{
     de::{self, MapAccess, SeqAccess, Visitor},
     Deserialize, Deserializer,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fmt;
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, fs, io::Write, path::Path};
+
+const PROTOCOL: &str = "2024-11-05";
+
+pub fn start(mut stdin: impl Write, profile: &str) -> Result<()> {
+    for request in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":PROTOCOL, "capabilities":{},
+            "clientInfo":{"name":"acceptance","version":env!("CARGO_PKG_VERSION")}
+        }}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+            "name":"exa_acceptance","arguments":{"profile":profile}
+        }}),
+    ] {
+        writeln!(stdin, "{request}")?;
+    }
+    Ok(())
+}
+
+// The existing evidence log includes stderr diagnostics alongside MCP replies.
+pub fn started(log: &str, profile: &str) -> Result<()> {
+    let mut replies = log
+        .lines()
+        .filter(|line| line.trim_start().starts_with('{') && line.contains("\"jsonrpc\""));
+    let mut response = |id: u64| -> Result<Value> {
+        let row = parse(
+            replies
+                .next()
+                .with_context(|| format!("missing MCP reply {id}"))?,
+        )?;
+        ensure!(
+            row["jsonrpc"] == "2.0" && row["id"] == id && row.get("error").is_none(),
+            "invalid MCP reply {id}: {row}"
+        );
+        Ok(row)
+    };
+    ensure!(
+        response(1)?["result"]["protocolVersion"] == PROTOCOL,
+        "wrong MCP version"
+    );
+    let call = response(2)?;
+    ensure!(
+        call["result"]["isError"] == false
+            && call["result"]["structuredContent"] == json!({"started":true,"profile":profile}),
+        "MCP acceptance did not start {profile}: {call}"
+    );
+    ensure!(replies.next().is_none(), "unexpected MCP reply");
+    Ok(())
+}
 
 pub fn inventory(dir: &Path, expected: &BTreeSet<String>) -> Result<()> {
     let mut remaining = expected.clone();
@@ -32,26 +77,6 @@ pub fn inventory(dir: &Path, expected: &BTreeSet<String>) -> Result<()> {
         dir.display()
     );
     Ok(())
-}
-
-pub fn output(path: &Path, inputs: &[&Path]) -> Result<PathBuf> {
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .canonicalize()?;
-    let parent = path.parent().context("output parent")?.canonicalize()?;
-    ensure!(
-        parent.starts_with(target),
-        "output outside workspace target"
-    );
-    for dir in inputs {
-        ensure!(
-            !parent.starts_with(dir.canonicalize()?),
-            "output inside evidence"
-        );
-    }
-    let dest = parent.join(path.file_name().context("output directory name")?);
-    fs::create_dir(&dest)?;
-    Ok(dest)
 }
 
 // Value alone silently accepts duplicate keys. Reject them even inside plan and edit.
@@ -136,31 +161,41 @@ pub fn number(row: &Value, k: &str) -> Result<u64> {
         .as_u64()
         .with_context(|| format!("missing or invalid unsigned integer {k}"))
 }
-pub fn float(row: &Value, k: &str, expected: f32) -> Result<()> {
-    ensure!(
-        row[k].as_f64().map(|n| n as f32) == Some(expected),
-        "{k} expected {expected}, got {}",
-        row[k]
-    );
-    Ok(())
-}
-
-pub fn result(dir: &Path) -> Result<Value> {
-    parse(&fs::read_to_string(dir.join("result.json"))?)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::fs::File;
+
+    #[test]
+    fn require_matching_acceptance_reply() -> Result<()> {
+        let (mut reader, writer) = std::io::pipe()?;
+        start(writer, "drops")?;
+        let input = std::io::read_to_string(&mut reader)?;
+        let rows = input.lines().map(parse).collect::<Result<Vec<_>>>()?;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["params"]["protocolVersion"], PROTOCOL);
+        assert_eq!(rows[1]["method"], "notifications/initialized");
+        assert_eq!(
+            rows[2]["params"],
+            json!({"name":"exa_acceptance","arguments":{"profile":"drops"}})
+        );
+        let init = json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":PROTOCOL}});
+        let call = json!({"jsonrpc":"2.0","id":2,"result":{"isError":false,"structuredContent":{"started":true,"profile":"drops"}}});
+        let log = format!("{init}\n{call}\nGraphics adapter\n");
+        started(&log, "drops")?;
+        assert!(started(&log, "world").is_err());
+        assert!(started(&log.replace("false", "true"), "drops").is_err());
+        assert!(started(&log.repeat(2), "drops").is_err());
+        Ok(())
+    }
 
     #[test]
     fn missing_unlisted_or_empty_evidence_is_rejected() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target")
             .join(format!(
-                "replay-test-{}-{}",
+                "acceptance-test-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

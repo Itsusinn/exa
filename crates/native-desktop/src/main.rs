@@ -42,15 +42,20 @@ fn main() -> Result<()> {
         println!("exa {} (wgpu)", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    #[cfg(feature = "mcp")]
-    let mcp = mcp::Bridge::from_process()?;
     let start = Instant::now();
     #[cfg(feature = "window-check")]
     let check = check::Check::open(start)?;
+    #[cfg(feature = "mcp")]
+    let mcp = mcp::Bridge::from_process()?;
     #[cfg(feature = "window-check")]
     let launch = check.startup()?;
     #[cfg(not(feature = "window-check"))]
     let launch = exa_native_client::settings::Startup::from_process()?;
+    #[cfg(feature = "mcp")]
+    let launch = match &mcp {
+        Some(bridge) => bridge.isolate(launch)?,
+        None => launch,
+    };
     let capture = launch.launch.capture.clone();
     #[cfg(feature = "mcp")]
     let virtual_input = cfg!(feature = "window-check") || capture.is_some() || mcp.is_some();
@@ -84,6 +89,10 @@ fn main() -> Result<()> {
         game
     };
     let mut ui = ui::Status::new(&launch, settings, mode);
+    #[cfg(feature = "mcp")]
+    if let Some(bridge) = &mcp {
+        ui.enable_automation(bridge.root());
+    }
     ui.install()?;
     let events = EventLoop::new()?;
     if virtual_input {
@@ -102,8 +111,6 @@ fn main() -> Result<()> {
         capture,
         #[cfg(feature = "mcp")]
         mcp,
-        #[cfg(feature = "mcp")]
-        mcp_shot: None,
         ready_frames: 0,
         isolated,
         closing: false,
@@ -154,8 +161,6 @@ struct App {
     capture: Option<Capture>,
     #[cfg(feature = "mcp")]
     mcp: Option<mcp::Bridge>,
-    #[cfg(feature = "mcp")]
-    mcp_shot: Option<mcp::PendingScreenshot>,
     ready_frames: u32,
     isolated: bool,
     closing: bool,
@@ -186,6 +191,12 @@ impl App {
         if let Some(check) = &mut self.check {
             check.adapter(gpu.info())?;
         }
+        #[cfg(feature = "mcp")]
+        let gpu = {
+            let mut gpu = gpu;
+            gpu.observation = self.mcp.as_ref().map(|_| mcp::Render::default());
+            gpu
+        };
         self.gpu = Some(gpu);
         if native {
             self.controls
@@ -228,11 +239,8 @@ impl App {
 
     fn shot(&self, _size: [u32; 2]) -> Option<Shot> {
         #[cfg(feature = "mcp")]
-        if let Some(shot) = &self.mcp_shot {
-            return Some(Shot {
-                path: shot.path.clone(),
-                deadline: shot.deadline,
-            });
+        if let Some(shot) = self.mcp.as_ref().and_then(mcp::Bridge::shot) {
+            return Some(shot);
         }
         #[cfg(feature = "window-check")]
         if let Some(check) = &self.check {
@@ -254,8 +262,8 @@ impl App {
     fn presented(&mut self, window: &Window, frame: Presented, ui: ui::Overlay) -> Result<()> {
         #[cfg(feature = "mcp")]
         if frame.saved {
-            if let Some(shot) = self.mcp_shot.take() {
-                eprintln!("MCP screenshot saved to {:?}", shot.path);
+            if let Some(bridge) = &mut self.mcp {
+                bridge.saved(self.gpu.as_ref().context("Missing graphics device")?.count);
             }
         }
         #[cfg(feature = "window-check")]
@@ -334,7 +342,14 @@ impl App {
             return Ok(());
         };
         #[cfg(feature = "mcp")]
-        self.service_mcp(&window);
+        if let (Some(bridge), Some(render)) = (
+            &mut self.mcp,
+            self.gpu.as_ref().and_then(|g| g.observation.as_ref()),
+        ) {
+            if bridge.service(&mut self.controls, &SystemPointer(&window), render) {
+                self.close();
+            }
+        }
         let pointer = SystemPointer(&window);
         let size = window.inner_size();
         let drawable = !self.suspended
@@ -451,26 +466,6 @@ impl App {
             }
         }
         Ok(())
-    }
-
-    #[cfg(feature = "mcp")]
-    fn service_mcp(&mut self, window: &Window) {
-        let Some(bridge) = &self.mcp else { return };
-        if self
-            .mcp_shot
-            .as_ref()
-            .is_some_and(|shot| Instant::now() >= shot.deadline)
-        {
-            self.mcp_shot = None;
-        }
-        let pointer = SystemPointer(window);
-        for _ in 0..32 {
-            let Some(call) = bridge.next() else { break };
-            let response = bridge.handle(&call, &mut self.controls, &pointer, &mut self.mcp_shot);
-            if let Some(response) = response {
-                mcp::Bridge::reply(call, response);
-            }
-        }
     }
 
     fn dispatch(&mut self, window: &Window, event: WindowEvent) -> Result<()> {

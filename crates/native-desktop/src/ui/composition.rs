@@ -47,7 +47,7 @@ impl Overlay {
 }
 
 impl Status {
-    #[cfg(feature = "window-check")]
+    #[cfg(any(feature = "window-check", feature = "mcp"))]
     pub fn check_panel(&self) -> exa_native_client::input::Panel {
         if self.menu.visible() {
             self.menu.panel()

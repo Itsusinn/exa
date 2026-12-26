@@ -1,8 +1,10 @@
 # Windows 原生客户端实窗验收
 
-`replay_pair --native-window <新标识>` 在独立非输入桌面运行一次[原生客户端](../../crates/native-desktop/README.md)的离线漫游。玩家当前桌面上看不到窗口，不会开服、连接网络、操作桌面鼠标或注入系统按键。用输出目录中的两张 PNG 和事件记录查看结果。验收版仅接受隔离启动，不用于日常游玩或发布。
+`acceptance --native-window <新标识>` 在独立非输入桌面运行一次[原生客户端](../../crates/native-desktop/README.md)的离线漫游。玩家当前桌面上看不到窗口，不会开服、连接网络、操作桌面鼠标或注入系统按键。用输出目录中的两张 PNG 和事件记录查看结果。验收版仅接受隔离启动，不用于日常游玩或发布。
 
 设置页画质变更由 [CPU 菜单测试](../../crates/native-desktop/src/ui/tests/quality.rs)复跑。当前实窗入口共六项：本页离线漫游、[无参数菜单](native-menu.md)、[单人生存 UI](native-world.md)、[工业沙盒](native-industry.md)、[双窗口地面拾取](native-drops.md)和[远景交接](native-horizon.md)。
+
+启动器通过 [MCP](local-mcp.md#windows-隔离与成品验收) 发送 `initialize`、`notifications/initialized` 和 `exa_acceptance`。专用客户端核对桌面、目录和场景。启动器在 `stdout.log` 中校验初始化与场景回执，并在进程退出后独立复核证据。
 
 ## 复跑
 
@@ -23,7 +25,7 @@ $run = Join-Path $env:CARGO_TARGET_DIR "r10-native-$id"
 if ((Test-Path $run) -or (Test-Path "$run.build.json")) { throw 'Use a new run ID' }
 $d = (New-Item -ItemType Directory -Path "$run.logs").FullName
 $env:TEMP = $env:TMP = $d
-cargo +stable build --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair
+cargo +stable build --locked --jobs 2 -p exa-desktop --features acceptance --example acceptance
 if ($LASTEXITCODE) { throw 'Launcher build failed' }
 cargo +stable build --locked --jobs 2 -p exa-desktop --features window-check --bin exa --config profile.dev.package.exa-desktop.incremental=false --message-format=json-render-diagnostics > "$d/rebuild.jsonl" 2> "$d/rebuild.log"
 if ($LASTEXITCODE) { throw 'Check rebuild.log' }
@@ -36,6 +38,7 @@ $a = $items[0]
 $exe = Join-Path $env:CARGO_TARGET_DIR 'debug\exa.exe'
 if ($a.manifest_path -cne (Resolve-Path crates/native-desktop/Cargo.toml).Path -or
     $a.executable -cne $exe -or $a.features -cnotcontains 'window-check' -or
+    $a.features -cnotcontains 'mcp' -or $a.features -cnotcontains 'desktop' -or
     $a.profile.test) { throw 'Build mismatch' }
 $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 @{artifact=$a;sha256=$sha} | ConvertTo-Json -Depth 10 |
@@ -47,8 +50,8 @@ $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 ```powershell
 Test-ReplayState 'before'
 try {
-    "target/debug/examples/replay_pair.exe --native-window $id" > "$d/command.txt"
-    & target/debug/examples/replay_pair.exe --native-window $id *> "$d/launch.log"
+    "target/debug/examples/acceptance.exe --native-window $id" > "$d/command.txt"
+    & target/debug/examples/acceptance.exe --native-window $id *> "$d/launch.log"
     if ($LASTEXITCODE) { throw 'Acceptance failed. Check launch.log and the run directory' }
 } finally {
     Test-ReplayState 'after'

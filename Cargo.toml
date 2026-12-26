@@ -21,8 +21,6 @@ members = [
     "crates/process",
     "crates/render-replay",
     "crates/render-capture",
-    "crates/render-scene",
-    "crates/render-wgpu",
 ]
 
 [workspace.package]

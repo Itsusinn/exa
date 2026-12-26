@@ -12,7 +12,6 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG},
     System::{JobObjects::*, StationsAndDesktops::*, Threading::*},
     UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible},
 };
@@ -92,19 +91,11 @@ impl Desktop {
 }
 
 pub fn random_name() -> Result<String> {
+    use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0u8; 16];
-    // SAFETY: buffer has 16 writable bytes, using the system RNG.
-    unsafe {
-        ensure!(
-            BCryptGenRandom(
-                null_mut(),
-                bytes.as_mut_ptr(),
-                16,
-                BCRYPT_USE_SYSTEM_PREFERRED_RNG
-            ) == 0,
-            "desktop name RNG"
-        );
-    }
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("desktop name RNG"))?;
     Ok(format!("exa-r10-{:032x}", u128::from_ne_bytes(bytes)))
 }
 
@@ -121,7 +112,6 @@ impl Drop for Attributes {
 struct Observer {
     job: HANDLE,
     gui: Option<(u32, OwnedHandle)>,
-    access: u32,
 }
 unsafe extern "system" fn observe(hwnd: HWND, arg: LPARAM) -> i32 {
     // SAFETY: EnumDesktopWindows calls synchronously with our exclusive pointer.
@@ -133,7 +123,7 @@ unsafe extern "system" fn observe(hwnd: HWND, arg: LPARAM) -> i32 {
             && IsWindowVisible(hwnd) != 0
             && GetWindowThreadProcessId(hwnd, &mut pid) != 0
         {
-            let h = OpenProcess(state.access, 0, pid);
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if !h.is_null() {
                 let process = OwnedHandle::from_raw_handle(h);
                 let mut member = 0;
@@ -162,14 +152,19 @@ pub fn run(
     env: &[u16],
     dir: &Path,
     report: &mut Value,
-    mut monitor: Option<&mut crate::sampling::Monitor>,
+    profile: Option<&str>,
 ) -> Result<()> {
     let desk = Desktop::create(desktop)?;
     let mut name = wide(desktop);
     let exe = wide(app);
     let mut args = wide(cmd);
     let cwd = wide(dir.to_str().context("run directory")?);
-    let stdin = File::open("NUL")?;
+    let (stdin, request): (OwnedHandle, _) = if let Some(profile) = profile {
+        let (reader, writer) = io::pipe()?;
+        (reader.into(), Some((writer, profile)))
+    } else {
+        (File::open("NUL")?.into(), None)
+    };
     let log = File::create_new(dir.join("stdout.log"))?;
     let streams = [stdin.as_raw_handle(), log.as_raw_handle()];
     // SAFETY: the attribute list references these two arrays only through
@@ -227,9 +222,6 @@ pub fn run(
         si.StartupInfo.hStdOutput = streams[1];
         si.StartupInfo.hStdError = streams[1];
         let mut pi = PROCESS_INFORMATION::default();
-        if let Some(m) = monitor.as_deref_mut() {
-            m.launch();
-        }
         check(CreateProcessW(
             exe.as_ptr(),
             args.as_mut_ptr(),
@@ -254,18 +246,12 @@ pub fn run(
     drop(log);
     report["pid"] = json!(pid);
     let start = Instant::now();
-    if let Some(m) = monitor.as_deref_mut() {
-        m.bind(&process, app);
+    if let Some((writer, profile)) = request {
+        crate::records::start(writer, profile)?;
     }
     let mut state = Observer {
         job: job.as_raw_handle(),
         gui: None,
-        access: PROCESS_QUERY_LIMITED_INFORMATION
-            | if monitor.is_some() {
-                PROCESS_SYNCHRONIZE
-            } else {
-                0
-            },
     };
     loop {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
@@ -280,9 +266,6 @@ pub fn run(
             ))
             .context("job accounting")?;
             if info.ActiveProcesses == 0 {
-                if let Some(m) = monitor.as_deref_mut() {
-                    m.job_empty();
-                }
                 break;
             }
             if state.gui.is_none() {
@@ -292,9 +275,6 @@ pub fn run(
                 let found = EnumDesktopWindows(desk.0, Some(observe), (&raw mut state) as isize);
                 if found == 0 && GetLastError() != 0 {
                     return Err(io::Error::last_os_error()).context("enumerate isolated desktop");
-                }
-                if let (Some(m), Some((id, handle))) = (monitor.as_deref_mut(), &state.gui) {
-                    m.discover(*id, handle);
                 }
             }
         }
@@ -312,10 +292,6 @@ pub fn run(
     report["exit"] = json!(status);
     std::fs::write(dir.join("exit.txt"), format!("{status}\n"))?;
     ensure!(status == 0, "launcher exit {status}");
-    if report["host"] == "wgpu" && report["mode"] == "capture" {
-        ensure!(state.gui.is_none(), "unexpected visible offscreen window");
-        return Ok(());
-    }
     let (gui_pid, gui) = state
         .gui
         .context("no visible job window on isolated desktop")?;

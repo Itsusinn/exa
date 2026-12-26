@@ -165,6 +165,24 @@ impl Status {
         dpi: f64,
         background: impl FnMut(&exa_native_ui::egui::Context),
     ) -> (Output, Option<Request>) {
+        #[cfg(feature = "mcp")]
+        if let Some(mut layout) = self.automation.take() {
+            layout.begin(self, game, size, dpi);
+            let result = self.compose(game, size, dpi, background);
+            layout.record(&result.0);
+            self.automation = Some(layout);
+            return result;
+        }
+        self.compose(game, size, dpi, background)
+    }
+
+    fn compose(
+        &mut self,
+        game: &mut Controller,
+        size: [u32; 2],
+        dpi: f64,
+        background: impl FnMut(&exa_native_ui::egui::Context),
+    ) -> (Output, Option<Request>) {
         if self.menu.visible() {
             return (
                 self.run_with_background(&game.frame(), size, dpi, background),

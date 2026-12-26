@@ -26,7 +26,7 @@ $env:EXA_SETTINGS_PATH="$work/settings.cfg"
 
 ## 原生回归
 
-在仓库根目录串行运行[检查和测试](../../justfile)，包含正式桌面特性和真实 TLS 回环。普通测试不需要物理显卡。地形显示与四个回放采集包的全特性测试另跑。可将各命令输出用 `*> "$work/名称.log"` 分开保存。
+在仓库根目录串行运行[检查和测试](../../justfile)，包含正式桌面特性和真实 TLS 回环。普通测试不需要物理显卡。地形显示与两个回放采集包的全特性测试另跑。可将各命令输出用 `*> "$work/名称.log"` 分开保存。
 
 ```powershell
 just check
@@ -41,7 +41,7 @@ cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin ex
 cargo +stable tree --locked -p exa-desktop --features desktop -e normal,build
 cargo +stable tree --locked -p exa-server -e normal,build
 cargo +stable test --locked --jobs 2 -p exa-local-server --test singleplayer
-$render=@('-p','exa-terrain-display','-p','exa-render-replay','-p','exa-render-capture','-p','exa-render-scene','-p','exa-render-wgpu')
+$render=@('-p','exa-terrain-display','-p','exa-render-replay','-p','exa-render-capture')
 cargo +stable clippy --locked --jobs 2 @render --all-targets --all-features -- -D warnings
 cargo +stable test --locked --jobs 2 @render --all-targets --all-features -- --test-threads=1
 ```
@@ -56,4 +56,8 @@ cargo +stable test --locked --jobs 2 @render --all-targets --all-features -- --t
 
 - **服务端森林生成与调度**：精确运行 `cargo +stable test --locked --jobs 2 -p exa-server --lib network::distant::r10::forest -- --exact --ignored --nocapture --test-threads=1`（按需加 `--release`），检查 `R10_CPU_PASS` 及本树 `target/r10-d2c1-<UUID>` 输出目录。
 - **消息编解码与回环**：按[场景采集说明](../../crates/render-capture/README.md#cpu-与-ipv4-回环分项)运行 `exa-render-capture loopback <A2目录> <SNAPSHOT_ID>` 复放固定流，或运行 `diagnose` 重新采集并用 `verify` 校验。
-- **离线网格与交接**：按[场景包说明](../../crates/render-scene/README.md#用配套输入重建基线)执行 `compile` / `verify`，核对 `cpu.json` 与清单边界。导出任务表后，设置 `EXA_MESSAGES`、`EXA_JOBS` 与绑定 `messages.rmp` 64 位小写 SHA-256 的 `EXA_R10_V37_SHA256`，精确运行 `cargo +stable test --locked --jobs 2 -p exa-client --lib distant::r10::replay_build -- --exact --ignored --nocapture --test-threads=1` 逐项核对键、步幅和顶点。
+- **离线轨迹与交接**　用 [Playback](../../crates/render-replay/README.md) 核对事件顺序和覆盖票据。实际网格安装、绘制和截图通过客户端验证。
+
+## 实窗与回读
+
+Linux 在独立 Xvfb 上按[本地 MCP 说明](local-mcp.md)串行运行 `just mcp-test smoke` 和 `just mcp-test multi`。Windows 使用[隔离启动器](native-window.md)在非输入桌面运行六条场景。硬件 Vulkan 回读见[原生渲染器](../../crates/native-renderer/README.md)，发布包走[独立包验收](native-package.md)。

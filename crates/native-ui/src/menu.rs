@@ -116,6 +116,15 @@ impl Menu {
         self.page != Panel::None
     }
 
+    /// Navigation labels and hit areas in logical points, including editors whose
+    /// captions are drawn outside the widget and controls with no current value.
+    pub fn visible_controls(&self) -> impl Iterator<Item = (&'static str, egui::Rect)> + '_ {
+        self.navigation.rows.iter().filter_map(|row| {
+            let rect = row.rect.intersect(self.navigation.viewport);
+            rect.is_positive().then_some((row.label, rect))
+        })
+    }
+
     pub fn focused_label(&self) -> Option<&'static str> {
         self.navigation
             .rows

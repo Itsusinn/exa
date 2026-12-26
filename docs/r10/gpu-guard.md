@@ -8,7 +8,7 @@
 $since=(Get-Item $d).CreationTime.AddMinutes(-1)
 function Test-ReplayState($tag) {
     $v=Get-CimInstance Win32_VideoController
-    $p=Get-Process | Where-Object ProcessName -Match '^exa($|-)|^cargo$|^rustc$|replay_pair'
+    $p=Get-Process | Where-Object ProcessName -Match '^exa($|-)|^cargo$|^rustc$|acceptance'
     $e=foreach($log in 'System','Application'){
         try {
             Get-WinEvent -FilterHashtable @{LogName=$log;StartTime=$since} -ErrorAction Stop |

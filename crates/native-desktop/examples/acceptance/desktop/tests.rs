@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn native_mode_never_accepts_paths_or_replay_options() {
+fn native_mode_never_accepts_paths_or_extra_options() {
     let id = "deadc0de".repeat(4);
     for mode in [
         Mode::Demo,
@@ -23,7 +23,7 @@ fn native_mode_never_accepts_paths_or_replay_options() {
         format!("..\\{}", &id[3..]),
         format!("C:/{}", &id[3..]),
         format!("{}:", &id[1..]),
-        "--sample".into(),
+        "--demo".into(),
     ] {
         for mode in [
             Mode::Demo,
@@ -36,7 +36,6 @@ fn native_mode_never_accepts_paths_or_replay_options() {
             assert!(tag(mode, &[id.clone(), invalid.clone()]).is_err());
         }
     }
-    assert!(super::super::options(&["--native-window".into()]).is_err());
 }
 
 #[test]
@@ -47,7 +46,7 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
     let build = json!({
         "artifact":{
             "reason":"compiler-artifact", "target":{"name":"exa","kind":["bin"]},
-            "features":["default","desktop","window-check"], "profile":{"test":false},
+            "features":["default","desktop","mcp","window-check"], "profile":{"test":false},
             "manifest_path":repo.join(r"crates\native-desktop\Cargo.toml"), "executable":exe
         },
         "sha256":sha256(bytes)
@@ -76,9 +75,13 @@ fn rejects_ordinary_build_wrong_host_or_replaced_image() {
     assert!(check_build(Mode::Demo, &ordinary, repo, &exe, b"MZ-ordinary").is_err());
     for (key, value) in [
         ("/artifact/features", json!(["default", "desktop"])),
+        (
+            "/artifact/features",
+            json!(["default", "desktop", "window-check"]),
+        ),
         ("/artifact/executable", json!(r"C:\other\exa.exe")),
         ("/artifact/manifest_path", json!(r"C:\other\Cargo.toml")),
-        ("/artifact/target/name", json!("exa-render-wgpu")),
+        ("/artifact/target/name", json!("exa-server")),
         ("/artifact/profile/test", json!(true)),
         ("/sha256", Value::Null),
     ] {
@@ -111,13 +114,17 @@ fn isolated_environment_has_no_inherited_paths_or_game_settings() {
         .split('\0')
         .map(|entry| entry.split_once('=').unwrap())
         .collect::<BTreeMap<_, _>>();
-    assert_eq!(vars.len(), 16);
+    assert_eq!(vars.len(), 18);
+    assert_eq!(vars["EXA_MCP"], "1");
+    assert_eq!(vars["EXA_MCP_ROOT"], dir.to_str().unwrap());
     assert_eq!(vars["EXA_R10_ADAPTER"], ADAPTER);
     assert_eq!(vars["EXA_R10_DESKTOP"], "desk");
     assert_eq!(vars["EXA_R10_WINDOW_CHECK"], r"C:\new run\out");
     assert!(!vars.contains_key("PATH"));
     for (key, value) in vars {
-        if !key.starts_with("EXA_R10_") && !matches!(key, "SYSTEMROOT" | "WINDIR") {
+        if !key.starts_with("EXA_R10_")
+            && !matches!(key, "SYSTEMROOT" | "WINDIR" | "EXA_MCP" | "EXA_MCP_ROOT")
+        {
             assert!(Path::new(value).starts_with(dir.join("user")), "{key}");
         }
     }

@@ -38,6 +38,8 @@ fn menu_edit_during_tutorial_save_keeps_both_preferences() {
 }
 
 pub(crate) struct Status {
+    #[cfg(feature = "mcp")]
+    pub(super) automation: Option<super::automation::Layout>,
     pub context: egui::Context,
     pub menu: Menu,
     pub file: SettingsFile,
@@ -58,6 +60,8 @@ pub(crate) struct Status {
 impl Status {
     pub fn new(start: &Startup, file: SettingsFile, mode: Mode) -> Self {
         Self {
+            #[cfg(feature = "mcp")]
+            automation: (cfg!(test) && mode == Mode::Virtual).then(Default::default),
             context: egui::Context::default(),
             menu: Menu::new(start, &file.values),
             sound: Sound::new(mode),
@@ -201,6 +205,10 @@ impl Status {
 
     pub fn focus(&mut self, focused: bool) {
         if !focused {
+            #[cfg(feature = "mcp")]
+            if let Some(layout) = &mut self.automation {
+                *layout = Default::default();
+            }
             self.menu.cancel_binding();
             self.sound.silence();
             self.input.reset(&self.context);

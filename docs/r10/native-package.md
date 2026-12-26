@@ -1,6 +1,6 @@
 # Windows 独立包验收
 
-[打包脚本](../../scripts/native.rs)负责生成包，[成品启动器](../../crates/render-wgpu/examples/replay_pair/desktop/package.rs)只在本机验证。随包提供[用户说明](windows.md)。普通客户端启用 `desktop`，不带 `window-check`。启动器留在包外。
+[打包脚本](../../scripts/native.rs)负责生成包，[成品启动器](../../crates/native-desktop/examples/acceptance/desktop/package.rs)只在本机验证。随包提供[用户说明](windows.md)。普通客户端启用 `desktop`，不带 `mcp`、`window-check` 或 `acceptance`。启动器留在包外，用普通命令行参数、截图和退出记录复核成品。
 
 ## 构建与解压
 
@@ -32,9 +32,9 @@ foreach ($line in $members) {
 }
 ```
 
-核对两份 `*.build.json` 中的程序摘要、档位、包和特性。用 `cargo +stable build --offline --locked --jobs 2 -p exa-render-wgpu --features pair --example replay_pair` 构建启动器。逐轮前后检查显卡、内存、驱动事件、进程与文件，按 PID 采样端口，遇错保留现场停止。使用非输入桌面与虚拟输入，设置 `EXA_R10_ADAPTER` 为核实过的硬件全名。每轮都将 `$id` 设为新建的 `[Guid]::NewGuid().ToString('N')`，为本轮新建相邻 `.logs` 并将 `TMP`、`TEMP` 指向该目录。
+核对两份 `*.build.json` 中的程序摘要、档位、包和特性。用 `cargo +stable build --offline --locked --jobs 2 -p exa-desktop --features acceptance --example acceptance` 构建启动器。逐轮前后检查显卡、内存、驱动事件、进程与文件，按 PID 采样端口，遇错保留现场停止。使用非输入桌面与虚拟输入，设置 `EXA_R10_ADAPTER` 为核实过的硬件全名。每轮都将 `$id` 设为新建的 `[Guid]::NewGuid().ToString('N')`，为本轮新建相邻 `.logs` 并将 `TMP`、`TEMP` 指向该目录。
 
-`target/debug/examples/replay_pair.exe --native-package $id $kind $stamp $case` 每次仅执行一行场景。客户端和服务器均取自解压目录，在独立目录启动。结果写入 `target/r10-native-<id>/native-package.json`，分场景核对窗口归属、退出码、输出和 `screen.png`（两次进入的场景第二张在 `reopen/`），每张截图均需人工核查。
+`target/debug/examples/acceptance.exe --native-package $id $kind $stamp $case` 每次仅执行一行场景。客户端和服务器均取自解压目录，在独立目录启动。结果写入 `target/r10-native-<id>/native-package.json`，分场景核对窗口归属、退出码、输出和 `screen.png`（两次进入的场景第二张在 `reopen/`），每张截图均需人工核查。
 
 | 场景 | 验证内容 |
 | --- | --- |

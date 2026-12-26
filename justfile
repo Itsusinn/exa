@@ -21,6 +21,12 @@ dev:
 demo:
     cargo +stable run --locked --jobs 2 -p exa-desktop --features desktop --bin exa -- --demo
 
+# Drive the real client over stdio on an isolated Linux Xvfb (smoke or multi)
+mcp-test mode="smoke":
+    cargo +stable build --locked --jobs 2 -p exa-desktop --features mcp --bin exa
+    cargo +stable build --locked --jobs 2 -p exa-server --bin exa-server
+    cargo +nightly -Zscript scripts/acceptance.rs {{quote(mode)}}
+
 # Build production binaries separately to avoid feature unification
 build:
     cargo +stable build --locked --jobs 2 -p exa-desktop --features desktop --bin exa
@@ -30,7 +36,7 @@ build:
 fmt:
     cargo fmt --all
     rustfmt --edition 2021 verification/lib.rs
-    rustup run nightly rustfmt --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs scripts/check_layers.rs
+    rustup run nightly rustfmt --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs scripts/check_layers.rs scripts/acceptance.rs
 
 # Check Rust formatting without modifying files
 fmt-check:
@@ -38,10 +44,12 @@ fmt-check:
     rustfmt --edition 2021 --check verification/lib.rs
 
 desktop_features := if os() =~ "^(windows|linux)$" { "--features exa-desktop/desktop" } else { "" }
+check_features := if os() =~ "^(windows|linux)$" { "--features exa-desktop/window-check,exa-desktop/acceptance" } else { "" }
 
 # Run strict Clippy on the workspace
 clippy:
     cargo clippy --workspace --all-targets {{desktop_features}} --jobs 2 -- -D warnings
+    cargo clippy --locked -p exa-desktop --all-targets {{check_features}} --jobs 2 -- -D warnings
 
 # Check workspace dependencies and test-only boundaries, optionally against a Git revision
 layers *args:
@@ -79,7 +87,8 @@ native-package-gnu profile="debug":
 
 # Check all Cargo script entry points without starting the server
 scripts-check:
-    rustup run nightly rustfmt --check --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs scripts/check_layers.rs
+    rustup run nightly rustfmt --check --edition 2024 scripts/native.rs scripts/dev.rs scripts/thermo_oracle.rs scripts/check_layers.rs scripts/acceptance.rs
+    cargo +nightly clippy -Zscript --manifest-path scripts/acceptance.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/check_layers.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/native.rs --all-targets --jobs 2 -- -D warnings
     cargo +nightly clippy -Zscript --manifest-path scripts/dev.rs --all-targets --jobs 2 -- -D warnings
@@ -93,7 +102,7 @@ scripts-test:
 
 # Run workspace tests
 test:
-    cargo test --workspace {{desktop_features}} --jobs 2
+    cargo test --workspace {{check_features}} --jobs 2
 
 # Run the multi-client QUIC integration tests separately
 test-multiplayer:

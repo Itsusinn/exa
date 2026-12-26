@@ -30,6 +30,8 @@ pub struct Graphics {
     labels: exa_native_ui::world_text::Mesh,
     retries: u32,
     pub count: u64,
+    #[cfg(feature = "mcp")]
+    pub observation: Option<crate::mcp::Render>,
 }
 
 pub struct Shot {
@@ -127,6 +129,8 @@ impl Graphics {
             landscape: None,
             retries: 0,
             count: 0,
+            #[cfg(feature = "mcp")]
+            observation: None,
         })
     }
 
@@ -259,6 +263,8 @@ impl Graphics {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let camera = game.camera();
         let flow = game.frame().flow;
+        #[cfg(feature = "mcp")]
+        let generation = game.frame().generation;
         let demo = game.frame().demo;
         self.update_ground(ground, true)?;
         let uploads = equipment.upload(|library, facility| {
@@ -357,12 +363,14 @@ impl Graphics {
             Some(_) if !surface_frame.allow_shot(flow, demo)? => None,
             request => request,
         };
-        let shot = shot.filter(|_| match flow {
-            Flow::World => terrain.destination_ready(),
-            Flow::Home => true,
-            _ => false,
-        });
-        let distant = shot.as_ref().map(|_| terrain.capture_distant());
+        #[cfg(feature = "mcp")]
+        let observing = self.observation.is_some();
+        #[cfg(not(feature = "mcp"))]
+        let observing = false;
+        let destination_ready =
+            (shot.is_some() || observing) && flow == Flow::World && terrain.destination_ready();
+        let shot = shot.filter(|_| flow == Flow::Home || destination_ready);
+        let distant = (shot.is_some() || observing).then(|| terrain.capture_distant());
         if shot.is_some() {
             eprintln!(
                 "Near terrain {scene:?} workload {:?} far terrain {:?}",
@@ -494,6 +502,16 @@ impl Graphics {
             self.depth = None;
         }
         let saved = copy.is_some();
+        let projection = ground.projection();
+        let ground_counts = ((saved || observing) && flow == Flow::World).then(|| {
+            let mut batches = 0;
+            let mut instances = 0;
+            for batch in projection.batches() {
+                batches += 1;
+                instances += batch.instances.len();
+            }
+            (batches, instances)
+        });
         #[cfg(feature = "window-check")]
         let mut rgba_sha256 = None;
         if let Some((shot, copy)) = copy {
@@ -508,23 +526,45 @@ impl Graphics {
                 #[cfg(feature = "window-check")]
                 surface_frame.readback(self.count, &shot.path)?;
             }
-            if flow == Flow::World {
-                let projection = ground.projection();
-                let instances: usize = projection.batches().map(|b| b.instances.len()).sum();
+            if let Some((batches, instances)) = ground_counts {
                 ensure!(
                     projection.singles().len() + instances == projection.len(),
                     "Incomplete ground projection"
                 );
+                if !observing {
+                    println!(
+                        "CAPTURE_GROUND={{\"published\":{},\"individual\":{},\"batches\":{},\"instances\":{}}}",
+                        projection.len(), projection.singles().len(), batches, instances
+                    );
+                }
+            }
+            if !observing {
                 println!(
-                    "CAPTURE_GROUND={{\"published\":{},\"individual\":{},\"batches\":{},\"instances\":{}}}",
-                    projection.len(), projection.singles().len(), projection.batches().count(), instances
+                    "CAPTURE_DISTANT={}",
+                    distant.as_ref().context("Missing terrain snapshot")?
                 );
             }
-            println!(
-                "CAPTURE_DISTANT={}",
-                distant.context("Missing terrain snapshot")?
-            );
             eprintln!("Read back frame {} to {:?}", self.count, shot.path);
+        }
+        #[cfg(feature = "mcp")]
+        if let Some(observation) = &mut self.observation {
+            *observation = crate::mcp::Render {
+                number: self.count,
+                generation,
+                flow,
+                destination_ready,
+                stats: serde_json::json!({
+                    "frame":self.count,"width":width,"height":height,"solid":solid,
+                    "columns":scene.columns,"current":scene.current,"pending":scene.pending,
+                    "destination_ready":destination_ready,"distant":distant,
+                    "materials_ready": self.renderer.materials_ready(),
+                    "ground_items":projection.len(),
+                    "ground":ground_counts.map(|(batches, instances)| serde_json::json!({
+                        "published":projection.len(),"individual":projection.singles().len(),
+                        "batches":batches,"instances":instances
+                    })),
+                }),
+            };
         }
         Ok(Some((
             Presented {
