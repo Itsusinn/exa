@@ -6,7 +6,7 @@ use super::{
     patrol::{Behavior, Local, Patrol},
     FirstExploration, Identity,
 };
-use crate::entity_data::MAX_ENTITIES;
+use crate::{entity_data::MAX_ENTITIES, player_data::MAX_PROFILES};
 use exa_model::{
     community::{Faction, Reputation, Stock},
     population::ResidentId,
@@ -30,8 +30,6 @@ pub use snapshot::{ResidentRecord, ScoreRecord, Snapshot};
 pub use tracking::{TrackingPage, TRACKING_PAGE_SIZE};
 
 type Uuid = [u8; 16];
-// Same bound as PlayerArchive, independent of the shared NPC budget.
-const MAX_PROFILES: usize = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

@@ -4,6 +4,7 @@
 use crate::{
     archive_io::{self, MappedArchive},
     entity_data::MAX_ENTITIES,
+    player_data::MAX_PROFILES as MAX_SCORES,
     voxel::{
         fleet::{Fleet, FleetSnapshot, MAX_VEHICLES},
         survivors::roster::{External, Roster, Snapshot},
@@ -26,8 +27,6 @@ pub use world::WorldFacts;
 
 pub const DATA_VERSION: u32 = 1;
 const MAGIC: &[u8; 8] = b"DNGFRT01";
-// PlayerArchive and Roster use the same bound.
-const MAX_SCORES: usize = 10_000;
 // 36,864 cargo slots with <=135-byte IDs, 10k patrols and 10k scores.
 // The shared envelope also checks its own cap before mapping.
 const MAX_PAYLOAD: usize = 12 * 1024 * 1024;

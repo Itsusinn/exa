@@ -5,6 +5,7 @@ use rkyv::{rancor::Error, Archive, Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
 
 pub const DATA_VERSION: u32 = 1;
+pub(crate) const MAX_PROFILES: usize = 10_000;
 pub const DIMENSION: &str = "game:overworld";
 const MAGIC: &[u8; 8] = b"DNGPLY01";
 #[cfg(test)]
@@ -171,7 +172,7 @@ impl PlayerArchive {
             self.data_version == DATA_VERSION,
             "unsupported player archive version"
         );
-        anyhow::ensure!(self.players.len() <= 10_000, "too many saved players");
+        anyhow::ensure!(self.players.len() <= MAX_PROFILES, "too many saved players");
         let mut ids = HashSet::new();
         for player in &self.players {
             player.validate()?;

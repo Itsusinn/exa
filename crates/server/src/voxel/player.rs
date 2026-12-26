@@ -416,12 +416,11 @@ impl VoxelWorld {
             ProfileRejection::InvalidName
         );
         anyhow::ensure!(
-            !self.players.values().any(|p| p.profile.uuid == Some(uuid)),
+            !self.online_profiles().any(|(other, _)| other == uuid),
             ProfileRejection::AlreadyOnline
         );
         anyhow::ensure!(
-            self.saved_players.contains_key(&uuid)
-                || self.saved_players.len() + self.players.len() < 10_000,
+            self.has_profile_slot(&uuid),
             "player storage capacity reached"
         );
         let (mut character, cooldowns) = self.load_or_spawn_character(id, uuid)?;

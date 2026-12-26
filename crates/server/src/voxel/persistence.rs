@@ -241,12 +241,29 @@ impl VoxelWorld {
         Ok(())
     }
 
+    pub(super) fn online_profiles(&self) -> impl Iterator<Item = ([u8; 16], &Player)> {
+        self.players
+            .values()
+            .filter_map(|p| p.profile.uuid.map(|uuid| (uuid, p)))
+    }
+
+    pub(super) fn has_profile_slot(&self, uuid: &[u8; 16]) -> bool {
+        let free = player_data::MAX_PROFILES.saturating_sub(self.saved_players.len());
+        if self.players.len() < free || self.saved_players.contains_key(uuid) {
+            return true;
+        }
+        // Returning players replace their saved records at the next checkpoint.
+        let new_profiles = self
+            .online_profiles()
+            .filter(|(id, _)| !self.saved_players.contains_key(id))
+            .count();
+        new_profiles < free
+    }
+
     pub(super) fn captured_players(&self) -> Result<PlayerArchive> {
         let mut records = self.saved_players.clone();
-        for p in self.players.values() {
-            if let Some(uuid) = p.profile.uuid {
-                records.insert(uuid, p.saved_data(uuid)?);
-            }
+        for (uuid, p) in self.online_profiles() {
+            records.insert(uuid, p.saved_data(uuid)?);
         }
         Ok(PlayerArchive {
             data_version: DATA_VERSION,

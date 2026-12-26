@@ -129,10 +129,8 @@ impl VoxelWorld {
             return None;
         }
         let mut archive = self.survival.clone();
-        for p in self.players.values() {
-            if let Some(uuid) = p.profile.uuid {
-                archive.record(uuid, p);
-            }
+        for (uuid, p) in self.online_profiles() {
+            archive.record(uuid, p);
         }
         Some(archive)
     }

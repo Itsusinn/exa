@@ -23,6 +23,38 @@ fn next_frame(
 }
 
 #[test]
+fn returning_players_and_guests_do_not_reserve_another_archive_slot() {
+    use crate::player_data::MAX_PROFILES;
+
+    let mut w = VoxelWorld::fixture(1);
+    let _rx = login(&mut w, 1);
+    w.unregister_player(1);
+    let mut saved = w.saved_players[&UUID].clone();
+    for i in 1..MAX_PROFILES - 1 {
+        saved.uuid = (i as u128).to_le_bytes();
+        w.saved_players.insert(saved.uuid, saved.clone());
+    }
+
+    let _returning = login(&mut w, 2);
+    let (tx, _peer) = mpsc::channel(1);
+    w.register_player(3, tx.clone()).unwrap();
+    w.register_profile(4, [4; 16], "last".into(), tx.clone())
+        .unwrap();
+    assert_eq!(
+        w.register_profile(5, [5; 16], "extra".into(), tx)
+            .unwrap_err()
+            .to_string(),
+        "player storage capacity reached"
+    );
+    let archive = w.captured_players().unwrap();
+    assert_eq!(archive.players.len(), MAX_PROFILES);
+    archive.validate().unwrap();
+    w.unregister_player(4);
+    w.unregister_player(2);
+    let _reconnected = login(&mut w, 5);
+}
+
+#[test]
 fn failed_pedestrian_capture_preserves_the_live_body_and_last_offline_record() {
     let mut w = VoxelWorld::fixture(1);
     w.mode = GameMode::Survival;
